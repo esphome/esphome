@@ -13,6 +13,7 @@ from esphome.components.esp32 import (
     add_idf_sdkconfig_option,
     add_partition,
     include_builtin_idf_component,
+    require_mbedtls_curve25519,
     require_mbedtls_tls_extras,
     require_vfs_select,
 )
@@ -77,6 +78,7 @@ from .const_esp32 import (
     CONNECT,
     DEVICE_ID,
     DEVICE_TYPE,
+    DEVICE_TYPES_WITH_HELPER_CASES,
     KEY_ZIGBEE_ATTRIBUTES,
     KEY_ZIGBEE_EP,
     ROLE,
@@ -430,6 +432,18 @@ async def _zigbee_add_sdkconfigs(config: ConfigType) -> None:
         add_idf_sdkconfig_option("CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE", 4096)
 
 
+def add_zigbee_defines(ep_dict: dict[int, dict]) -> None:
+    for ep in ep_dict.values():
+        if (device_type := ep.get(DEVICE_TYPE)) in DEVICE_TYPES_WITH_HELPER_CASES:
+            cg.add_define(f"USE_ZB_DEVICE_{device_type}")
+        for cluster in ep.get(CONF_CLUSTERS, []):
+            if (cluster_id := cluster[CONF_ID]) in CLUSTER_ID and cluster_id not in (
+                "BASIC",
+                "IDENTIFY",
+            ):
+                cg.add_define(f"USE_ZB_CLUSTER_{cluster_id}")
+
+
 async def attributes_to_code(
     var: cg.Pvariable, ep_num: int, cl: dict[str, Any]
 ) -> None:
@@ -470,12 +484,14 @@ async def attributes_to_code(
 async def esp32_to_code(config: ConfigType) -> "MockObj":
     add_idf_component(
         name="espressif/esp-zigbee-lib",
-        ref="2.0.5",
+        ref="2.1.1",
     )
 
     # Zigbee's crypto platform uses AES-CCM directly.
     # Keep the esp32 component from trimming them out of mbedTLS.
     require_mbedtls_tls_extras({"CONFIG_MBEDTLS_CCM_C"})
+    # The Zigbee 4.0 dynamic link key exchange uses Curve25519
+    require_mbedtls_curve25519()
 
     if CONF_WIFI in CORE.config:
         # zigbee_esp32.cpp uses esp_coexist.h when WiFi is present
@@ -490,6 +506,7 @@ async def esp32_to_code(config: ConfigType) -> "MockObj":
     # create endpoints
     zb_data = CORE.data.get(KEY_ZIGBEE, {})
     ep_dict: dict[int, dict] = zb_data.get(KEY_ZIGBEE_EP, {})
+    add_zigbee_defines(ep_dict)
 
     # setup zigbee components
     var = cg.new_Pvariable(config[CONF_ID])

@@ -209,9 +209,7 @@ class EthernetComponent final : public Component {
 #ifdef USE_SPI
   void set_spi_parent(spi::SPIComponent *parent) { this->spi_parent_ = parent; }
 #endif
-#ifdef USE_ETHERNET_SPI_POLLING_SUPPORT
   void set_polling_interval(uint32_t polling_interval) { this->polling_interval_ = polling_interval; }
-#endif
 #else
   void set_phy_addr(uint8_t phy_addr) { this->phy_addr_ = phy_addr; }
   void set_power_pin(int power_pin) { this->power_pin_ = power_pin; }
@@ -241,10 +239,13 @@ class EthernetComponent final : public Component {
             ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS)
 
 #ifdef USE_ETHERNET_CONNECT_TRIGGER
-  Trigger<> *get_connect_trigger() { return &this->connect_trigger_; }
+  void set_on_connect(void (*callback)()) { this->on_connect_ = callback; }
 #endif
 #ifdef USE_ETHERNET_DISCONNECT_TRIGGER
-  Trigger<> *get_disconnect_trigger() { return &this->disconnect_trigger_; }
+  void set_on_disconnect(void (*callback)()) { this->on_disconnect_ = callback; }
+#endif
+#ifdef USE_ETHERNET_LINK_DETECT_TRIGGER
+  void set_on_link_detected(void (*callback)()) { this->on_link_detected_ = callback; }
 #endif
 
  protected:
@@ -264,6 +265,11 @@ class EthernetComponent final : public Component {
   // from enable() on first runtime enable. Mirrors wifi_lazy_init_() in WiFi.
   void ethernet_lazy_init_();
   bool stop_driver_();
+#ifdef USE_ETHERNET_LINK_DETECT_TRIGGER
+  // Polls the PHY link bit while the driver is not installed; see w5500_link_probe_start().
+  void start_link_detect_();
+  void stop_link_detect_();
+#endif
 #endif
 
 #ifdef USE_ETHERNET_IP_STATE_LISTENERS
@@ -311,9 +317,7 @@ class EthernetComponent final : public Component {
   // and the ethernet chip only adds a device to it.
   spi::SPIComponent *spi_parent_{nullptr};
 #endif
-#ifdef USE_ETHERNET_SPI_POLLING_SUPPORT
   uint32_t polling_interval_{0};
-#endif
 #else
   // Group all 32-bit members first
   int power_pin_{-1};
@@ -347,20 +351,21 @@ class EthernetComponent final : public Component {
   static constexpr uint32_t RESET_DELAY_MS = 10;
 #endif
 #if defined(USE_ETHERNET_W5500)
-  Wiznet5500lwIP *eth_{nullptr};
+  using Device = Wiznet5500lwIP;
 #elif defined(USE_ETHERNET_W5100)
-  Wiznet5100lwIP *eth_{nullptr};
+  using Device = Wiznet5100lwIP;
 #elif defined(USE_ETHERNET_W6100)
-  Wiznet6100lwIP *eth_{nullptr};
+  using Device = Wiznet6100lwIP;
 #elif defined(USE_ETHERNET_W6300)
-  Wiznet6300lwIPFixed *eth_{nullptr};
+  using Device = Wiznet6300lwIPFixed;
 #elif defined(USE_ETHERNET_ENC28J60)
-  ENC28J60lwIP *eth_{nullptr};
+  using Device = ENC28J60lwIP;
 #elif defined(USE_ETHERNET_USB)
-  NCMEthernetlwIP *eth_{nullptr};
+  using Device = NCMEthernetlwIP;
 #else
 #error "Unsupported RP2040 Ethernet type"
 #endif
+  Device *eth_{nullptr};
   uint32_t last_link_check_{0};
   uint8_t clk_pin_;
   uint8_t miso_pin_;
@@ -394,6 +399,11 @@ class EthernetComponent final : public Component {
   std::atomic<bool> link_up_{false};
   // Last link state loop() saw; a rising edge restarts the connect timeout.
   bool link_was_up_{false};
+#ifdef USE_ETHERNET_LINK_DETECT_TRIGGER
+  bool link_detected_{false};
+  // Limits the read-failure warning to once per run of failures.
+  bool link_detect_read_failed_{false};
+#endif
 #endif
 #if LWIP_IPV6
   uint8_t ipv6_count_{0};
@@ -410,10 +420,13 @@ class EthernetComponent final : public Component {
 #endif
 
 #ifdef USE_ETHERNET_CONNECT_TRIGGER
-  Trigger<> connect_trigger_;
+  void (*on_connect_)(){nullptr};
 #endif
 #ifdef USE_ETHERNET_DISCONNECT_TRIGGER
-  Trigger<> disconnect_trigger_;
+  void (*on_disconnect_)(){nullptr};
+#endif
+#ifdef USE_ETHERNET_LINK_DETECT_TRIGGER
+  void (*on_link_detected_)(){nullptr};
 #endif
  private:
   // Stores a pointer to a string literal (static storage duration).
@@ -425,8 +438,7 @@ class EthernetComponent final : public Component {
 extern EthernetComponent *global_eth_component;
 
 #ifdef USE_ESP32
-#if defined(USE_ETHERNET_JL1101) && (ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0) || \
-                                     ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(5, 4, 2) || !defined(PLATFORMIO))
+#if defined(USE_ETHERNET_JL1101) && (ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0) || !defined(PLATFORMIO))
 extern "C" esp_eth_phy_t *esp_eth_phy_new_jl1101(const eth_phy_config_t *config);
 #endif
 #endif  // USE_ESP32

@@ -11,6 +11,7 @@ class LibreTinyComponent:
     board_pins: dict[str, dict[str, int]]
     pin_validation: Callable[[int], int]
     usage_validation: Callable[[dict], dict]
+    manufacturer: str  # Sent as the device manufacturer by the API and MQTT
     supports_atomics: bool = False  # True for Cortex-M4(F) with LDREX/STREX
 
 
@@ -108,4 +109,4 @@ FAMILY_COMPONENT = {
 # FAMILIES - end
 
 libretiny_ns = cg.esphome_ns.namespace("libretiny")
-LTComponent = libretiny_ns.class_("LTComponent", cg.PollingComponent)
+LTComponent = libretiny_ns.class_("LTComponent", cg.Component)

@@ -13,6 +13,10 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
+#ifdef ESPHOME_DEBUG_SCHEDULER
+#include "esphome/core/scheduler.h"  // SCHEDULER_LOG_TAG, skipped by on_message
+#include "esphome/core/time_64.h"    // TIME_64_LOG_TAG
+#endif
 
 #include "log_buffer.h"
 #include "task_log_buffer_host.h"
@@ -46,6 +50,9 @@ struct device;
 
 namespace esphome::logger {
 
+/// Log level names, indexed by log level (0-7); packed into flash on ESP8266
+PROGMEM_STRING_TABLE(LogLevelStrings, "NONE", "ERROR", "WARN", "INFO", "CONFIG", "DEBUG", "VERBOSE", "VERY_VERBOSE");
+
 /** Lightweight callback for receiving log messages without virtual dispatch overhead.
  *
  * Usage:
@@ -56,13 +63,7 @@ namespace esphome::logger {
  *           static_cast<MyComponent *>(self)->on_log(level, tag, message, message_len);
  *         });
  */
-struct LogCallback {
-  void *instance;
-  void (*fn)(void *, uint8_t, const char *, const char *, size_t);
-  void invoke(uint8_t level, const char *tag, const char *message, size_t message_len) const {
-    this->fn(this->instance, level, tag, message, message_len);
-  }
-};
+using LogCallback = InstanceCallback<void(uint8_t, const char *, const char *, size_t)>;
 
 #ifdef USE_LOGGER_LEVEL_LISTENERS
 /** Interface for receiving log level changes without std::function overhead.
@@ -291,7 +292,9 @@ class Logger final : public Component {
 #ifdef USE_LOGGER_ZEPHYR_CDC_LOOP
   void cdc_loop_();
 #endif
-  void process_messages_();
+  // Bounded per loop() call so tasks that keep logging to a slow console cannot starve the loop (task watchdog)
+  static constexpr uint16_t TASK_LOG_MESSAGES_PER_LOOP = 8;
+  void process_messages_(uint16_t max_messages = TASK_LOG_MESSAGES_PER_LOOP);
 #ifdef USE_LOGGER_WAIT_TX_DONE
   void wait_tx_done_();
 #endif
@@ -566,6 +569,16 @@ void on_message_callback(void * /*instance*/, uint8_t level, const char *tag, co
                          size_t /*message_len*/) {
   if (level > LEVEL)
     return;
+#ifdef ESPHOME_DEBUG_SCHEDULER
+  // The scheduler (and time_64's rollover line) log these with a lock held: an automation that schedules would
+  // re-enter it, and its own timers would log again and trigger it forever. Their errors are skipped too.
+  if (tag == SCHEDULER_LOG_TAG)
+    return;
+#ifndef USE_NATIVE_64BIT_TIME
+  if (tag == TIME_64_LOG_TAG)
+    return;
+#endif
+#endif
 #ifdef USE_ESP8266
   // User lambdas may strcmp the tag, which may be in PROGMEM. Each automation has its own copy so one
   // that suspends (delay) still sees a valid tag.

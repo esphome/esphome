@@ -185,9 +185,8 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
 
 
 async def to_code(config):
-    var = await climate.new_climate(config)
-    await cg.register_component(var, config)
-    await uart.register_uart_device(var, config)
+    var = await uart.new_uart_component(config)
+    await climate.register_climate(var, config)
     cg.add(var.set_period(config[CONF_PERIOD].total_milliseconds))
     cg.add(var.set_response_timeout(config[CONF_TIMEOUT].total_milliseconds))
     cg.add(var.set_request_attempts(config[CONF_NUM_ATTEMPTS]))
@@ -205,10 +204,9 @@ async def to_code(config):
     cg.add_optional(var.set_supported_presets, config.get(CONF_SUPPORTED_PRESETS))
     climate.set_custom_presets(var, config.get(CONF_CUSTOM_PRESETS, []))
     climate.set_custom_fan_modes(var, config.get(CONF_CUSTOM_FAN_MODES, []))
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_OUTDOOR_TEMPERATURE, var.set_outdoor_temperature_sensor)
-    await sensors(CONF_POWER_USAGE, var.set_power_sensor)
-    await sensors(CONF_HUMIDITY_SETPOINT, var.set_humidity_setpoint_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_OUTDOOR_TEMPERATURE, CONF_POWER_USAGE, CONF_HUMIDITY_SETPOINT
+    )
     # MideaUART uses the Arduino WiFi API for the network-notify frame
     # (WiFi auto-enables Network via dependency mapping). On ESP-IDF the
     # library talks to esp_wifi directly, so no library entry is needed.

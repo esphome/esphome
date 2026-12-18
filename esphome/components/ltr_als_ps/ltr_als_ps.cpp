@@ -2,6 +2,7 @@
 #include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 #include <limits>
 
 using esphome::i2c::ErrorCode;
@@ -9,6 +10,9 @@ using esphome::i2c::ErrorCode;
 namespace esphome::ltr_als_ps {
 
 ESPHOME_LOG_TAG(TAG, "ltr_als_ps");
+
+// Indexed by LtrType
+PROGMEM_STRING_TABLE(DeviceTypeStrings, "Unknown", "ALS only", "PS only", "ALS + PS");
 
 static const uint8_t MAX_TRIES = 5;
 
@@ -68,21 +72,9 @@ void LTRAlsPsComponent::setup() {
 }
 
 void LTRAlsPsComponent::dump_config() {
-  auto get_device_type = [](LtrType typ) {
-    switch (typ) {
-      case LtrType::LTR_TYPE_ALS_ONLY:
-        return "ALS only";
-      case LtrType::LTR_TYPE_PS_ONLY:
-        return "PS only";
-      case LtrType::LTR_TYPE_ALS_AND_PS:
-        return "ALS + PS";
-      default:
-        return "Unknown";
-    }
-  };
-
   LOG_I2C_DEVICE(this);
-  ESP_LOGCONFIG(TAG, "  Device type: %s", get_device_type(this->ltr_type_));
+  ESP_LOGCONFIG(TAG, "  Device type: %s",
+                LOG_STR_ARG(DeviceTypeStrings::get_log_str(this->ltr_type_, LtrType::LTR_TYPE_UNKNOWN)));
   if (this->is_als_()) {
     ESP_LOGCONFIG(TAG,
                   "  Automatic mode: %s\n"
@@ -106,7 +98,7 @@ void LTRAlsPsComponent::dump_config() {
                   "  Proximity low threshold: %d",
                   get_ps_gain_coeff(this->ps_gain_), this->ps_cooldown_time_s_, this->ps_threshold_high_,
                   this->ps_threshold_low_);
-    LOG_SENSOR("  ", "Proximity counts", this->proximity_counts_sensor_);
+    LOG_SENSOR("  ", "Proximity counts", this->ps_counts_sensor_);
   }
   LOG_UPDATE_INTERVAL(this);
 }
@@ -494,7 +486,7 @@ void LTRAlsPsComponent::apply_lux_calculation_(AlsReadings &data) {
 }
 
 void LTRAlsPsComponent::publish_data_part_1_(AlsReadings &data) {
-  PUBLISH_STATE(this->proximity_counts_sensor_, this->ps_readings_);
+  PUBLISH_STATE(this->ps_counts_sensor_, this->ps_readings_);
   PUBLISH_STATE(this->ambient_light_sensor_, data.lux);
   PUBLISH_STATE(this->infrared_counts_sensor_, data.ch1);
   PUBLISH_STATE(this->full_spectrum_counts_sensor_, data.ch0);

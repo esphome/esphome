@@ -87,7 +87,6 @@ void CANopenComponent::init_node_monitor_() {
   this->config_.CNT_HB_CONS = 0;
   // as a first pass leaves it, so that pass doesn't drop a heartbeat received before our first loop()
   hb->NMTisPreOrOperationalPrev = true;
-  this->pending_node_events_.init(2 * this->hb_cons_.size());
   for (uint8_t i = 0, n = this->hb_cons_.size(); i < n; i++) {
     CO_HBconsumer_initCallbackHeartbeatStarted(hb, i, this, on_hb_started);
     CO_HBconsumer_initCallbackNmtChanged(hb, i, this, on_hb_nmt_changed);

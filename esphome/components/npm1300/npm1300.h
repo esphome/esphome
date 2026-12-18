@@ -126,7 +126,6 @@ class NPM1300Component : public PollingComponent, public i2c::I2CDevice {
   void hibernate(uint32_t duration_ms);
 
  protected:
-  NPM1300Config load_config_() const;
   bool apply_vbus_current_limit_();
   bool configure_charger_(const NPM1300Config &config);
   bool configure_output_(uint8_t index, const NPM1300OutputConfig &config);

@@ -25,9 +25,8 @@ CONFIG_SCHEMA = cv.All(
     )
     .extend(
         {
-            cv.Required(CONF_MAX_LIFETIME): cv.All(
-                cv.positive_time_period_minutes,
-                cv.Range(min=cv.TimePeriod(minutes=1)),
+            cv.Required(CONF_MAX_LIFETIME): cv.time_period_range(
+                cv.positive_time_period_minutes, min="1min"
             ),
             cv.Optional(CONF_IS_ON): cv.returning_lambda,
             cv.Optional(CONF_IS_ON_SENSOR): cv.use_id(binary_sensor.BinarySensor),
@@ -70,9 +69,9 @@ async def to_code(config: ConfigType) -> None:
         var.set_current_speed_sensor, config.get(CONF_CURRENT_SPEED_SENSOR)
     )
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_RUNTIME_HOURS, var.set_runtime_hours_sensor)
-    await sensors(CONF_REMAINING_DAYS, var.set_remaining_days_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_RUNTIME_HOURS, CONF_REMAINING_DAYS
+    )
 
 
 automation.register_apply_action(

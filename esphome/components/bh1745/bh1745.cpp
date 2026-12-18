@@ -108,10 +108,10 @@ void BH1745Component::dump_config() {
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
 
-  LOG_SENSOR("  ", "Red Counts", this->red_counts_sensor_);
-  LOG_SENSOR("  ", "Green Counts", this->green_counts_sensor_);
-  LOG_SENSOR("  ", "Blue Counts", this->blue_counts_sensor_);
-  LOG_SENSOR("  ", "Clear Counts", this->clear_counts_sensor_);
+  LOG_SENSOR("  ", "Red Counts", this->red_channel_sensor_);
+  LOG_SENSOR("  ", "Green Counts", this->green_channel_sensor_);
+  LOG_SENSOR("  ", "Blue Counts", this->blue_channel_sensor_);
+  LOG_SENSOR("  ", "Clear Counts", this->clear_channel_sensor_);
   LOG_SENSOR("  ", "Illuminance", this->illuminance_sensor_);
   LOG_SENSOR("  ", "Color Temperature", this->color_temperature_sensor_);
 }
@@ -137,10 +137,10 @@ void BH1745Component::update() {
   const uint16_t clear = buffer[3];
   ESP_LOGV(TAG, "Red: %u, Green: %u, Blue: %u, Clear: %u", red, green, blue, clear);
 
-  PUBLISH_STATE(this->red_counts_sensor_, red);
-  PUBLISH_STATE(this->green_counts_sensor_, green);
-  PUBLISH_STATE(this->blue_counts_sensor_, blue);
-  PUBLISH_STATE(this->clear_counts_sensor_, clear);
+  PUBLISH_STATE(this->red_channel_sensor_, red);
+  PUBLISH_STATE(this->green_channel_sensor_, green);
+  PUBLISH_STATE(this->blue_channel_sensor_, blue);
+  PUBLISH_STATE(this->clear_channel_sensor_, clear);
 
   // The datasheet picks its coefficients by whether clear / green < 0.160 (= 4 / 25).
   const bool low_clear_ratio = static_cast<uint32_t>(clear) * 25 < static_cast<uint32_t>(green) * 4;

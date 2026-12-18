@@ -49,7 +49,7 @@ bool MotionComponent::save_calibration() {
   CalibrationPref pref{this->base_hash_, {}};
   memcpy(pref.matrix, this->matrix_, sizeof(pref.matrix));
   if (this->pref_.save(&pref)) {
-    global_preferences->sync();
+    this->pref_.sync();
     ESP_LOGI(TAG, "Saved calibration to NVS");
     return true;
   }
@@ -229,6 +229,16 @@ void MotionComponent::report_double_tap_(uint8_t chip_axis, bool chip_negative) 
   bool negative;
   this->resolve_tap_axis_(chip_axis, chip_negative, axis, negative);
   this->double_tap_callback_.call(axis, negative);
+}
+
+void MotionComponent::report_triple_tap_(uint8_t chip_axis, bool chip_negative) {
+  this->tap_held_ = false;
+#ifdef USE_MOTION_TRIPLE_TAP
+  uint8_t axis;
+  bool negative;
+  this->resolve_tap_axis_(chip_axis, chip_negative, axis, negative);
+  this->triple_tap_callback_.call(axis, negative);
+#endif
 }
 
 void MotionComponent::hold_tap_(uint8_t chip_axis, bool chip_negative, uint32_t now) {

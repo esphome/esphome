@@ -1,0 +1,121 @@
+# send and send_as cases (constant, empty, lambda, 15-byte, broadcast), TV queries and a 2 s cycle switch;
+# own frames are logged as "Sending:"
+hdmi_cec:
+  id: cec
+  pin: ${cec_pin}
+  address: ${cec_addr}
+  physical_address: 0x1000
+  osd_name: "SLWF08 Test"
+  promiscuous_mode: true
+  on_message:
+    - opcode: 0x8F
+      destination: ${cec_addr}
+      then:
+        - hdmi_cec.send:
+            destination: !lambda return source;
+            data: [0x90, 0x00]
+button:
+  - platform: template
+    id: b1
+    name: "C1 const"
+    on_press:
+      - hdmi_cec.send: {destination: 0x0, data: [0x8F]}
+  - platform: template
+    id: b2
+    name: "C2 empty"
+    on_press:
+      - hdmi_cec.send: {destination: 0x0, data: []}
+  - platform: template
+    id: b3
+    name: "C3 lambda"
+    on_press:
+      - hdmi_cec.send:
+          destination: 0x0
+          data: !lambda 'return std::vector<uint8_t>{0x9F};'
+  - platform: template
+    id: b4
+    name: "C4 send_as"
+    on_press:
+      - hdmi_cec.send_as: {source: 0x8, destination: 0x0, data: [0x8F]}
+  - platform: template
+    id: b5
+    name: "C5 long const"
+    on_press:
+      - hdmi_cec.send: {destination: 0xF, data: [0x47, 0x53, 0x4C, 0x57, 0x46, 0x30, 0x38, 0x2D, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37]}
+  - platform: template
+    id: b6
+    name: "C6 send_as bcast"
+    on_press:
+      - hdmi_cec.send_as: {source: 0xB, destination: 0xF, data: [0x87, 0x00, 0x09, 0xB0]}
+  - platform: template
+    id: b7
+    name: "C7 send_as lambda"
+    on_press:
+      - hdmi_cec.send_as:
+          source: !lambda 'return 0x8;'
+          destination: 0x0
+          data: !lambda 'return std::vector<uint8_t>{0x46};'
+  - platform: template
+    id: b8
+    name: "C8 send_as empty"
+    on_press:
+      - hdmi_cec.send_as: {source: 0x8, destination: 0x0, data: []}
+  - platform: template
+    id: b9
+    name: "C9 const 3B"
+    on_press:
+      - hdmi_cec.send: {destination: 0xF, data: [0x87, 0x00, 0x09]}
+  - platform: template
+    id: b11
+    name: "C11 lambda empty"
+    on_press:
+      - hdmi_cec.send:
+          destination: 0x0
+          data: !lambda 'return std::vector<uint8_t>{};'
+  - platform: template
+    id: b12
+    name: "C12 send_as lambda empty"
+    on_press:
+      - hdmi_cec.send_as:
+          source: 0x8
+          destination: 0x0
+          data: !lambda 'return std::vector<uint8_t>{};'
+  - platform: template
+    name: "Q1 osd"
+    on_press:
+      - hdmi_cec.send: {destination: 0x0, data: [0x46]}
+  - platform: template
+    name: "Q2 ver"
+    on_press:
+      - hdmi_cec.send: {destination: 0x0, data: [0x9F]}
+  - platform: template
+    name: "Q3 vendor"
+    on_press:
+      - hdmi_cec.send: {destination: 0x0, data: [0x8C]}
+  - platform: template
+    name: "Q4 phys"
+    on_press:
+      - hdmi_cec.send: {destination: 0x0, data: [0x83]}
+interval:
+  - interval: 2s
+    then:
+      - lambda: |-
+          if (!id(cyc_on)) return;
+          static uint8_t step = 0;
+          ESP_LOGI("cectest", "cycle step %u", step % 4);
+          switch (step++ % 4) {
+            case 0: id(b1).press(); break;
+            case 1: id(b6).press(); break;
+            case 2: id(b5).press(); break;
+            case 3: id(b9).press(); break;
+          }
+globals:
+  - id: cyc_on
+    type: bool
+    initial_value: "false"
+switch:
+  - platform: template
+    name: "Cycle"
+    optimistic: true
+    on_turn_on: [lambda: "id(cyc_on) = true;"]
+    on_turn_off: [lambda: "id(cyc_on) = false;"]

@@ -4,9 +4,9 @@ Phases, all injected after the Start Scenario button press:
   1. Older firmware header and two battery lines publish exact values
   2. Garbage bytes are skipped
   3. A truncated battery line publishes nothing and is counted in a warning
-  4. A line over the 199 character limit is dropped with a warning
-  5. Recovery: a newer firmware header, itself over the limit, still selects the
-     layout with the extra Id columns, so its battery lines parse correctly
+  4. An unknown line over the 255 character limit is skipped
+  5. Recovery: a newer firmware header and battery line, both over 200 characters,
+     select the layout with the extra Id columns and parse correctly
 """
 
 from __future__ import annotations
@@ -114,11 +114,6 @@ async def test_uart_mock_pylontech(
         for name, values in EXPECTED_TEXT.items():
             assert collector.text_sensor_states[name] == values, name
 
-        # Phase 4 and the phase 5 header both overflow
-        overflow_lines = [
-            line for line in waiter.lines if "Line over 199 chars dropped" in line
-        ]
-        assert len(overflow_lines) == 2, overflow_lines
         # The phase 3 cut line is counted and reported once the UART is idle
         assert any("malformed lines" in line for line in waiter.lines), (
             "no rejected-line summary logged"

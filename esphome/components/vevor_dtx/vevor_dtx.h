@@ -23,7 +23,7 @@ class VevorDtxComponent : public Component, public remote_base::RemoteReceiverLi
   SUB_SENSOR(humidity)
   SUB_SENSOR(wind_speed)
   SUB_SENSOR(wind_gust)
-  SUB_SENSOR(wind_direction)
+  SUB_SENSOR(wind_direction_degrees)
   SUB_SENSOR(rain)
   SUB_SENSOR(uv_index)
   SUB_SENSOR(illuminance)

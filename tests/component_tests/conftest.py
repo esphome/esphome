@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Collection, Generator
 from pathlib import Path
 import sys
 from typing import Any
@@ -147,8 +147,9 @@ def choose_variant_with_pins() -> Generator[Callable[[list], None]]:
     from esphome.const import CONF_INPUT, CONF_OUTPUT
     from esphome.pins import PIN_SCHEMA_REGISTRY, gpio_pin_schema
 
-    def chooser(pins: list) -> None:
-        for variant in VARIANTS:
+    def chooser(pins: list, variants: Collection[str] | None = None) -> None:
+        # A model can name the variants it is on; only those are tried, in the usual order
+        for variant in (v for v in VARIANTS if not variants or v in variants):
             try:
                 CORE.data[KEY_ESP32][KEY_VARIANT] = variant
                 for pin in pins:

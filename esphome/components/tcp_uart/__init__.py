@@ -58,6 +58,12 @@ def _consume_replacement_socket(config: ConfigType) -> ConfigType:
     return config
 
 
+def _mark_multi_client(config: ConfigType) -> ConfigType:
+    if config.get(CONF_MAX_CONNECTIONS, 1) > 1:
+        uart.mark_multi_client(config[CONF_ID])
+    return config
+
+
 def _validate_turn_timeout(config: ConfigType) -> ConfigType:
     if CONF_TURN_TIMEOUT in config and config[CONF_MAX_CONNECTIONS] == 1:
         raise cv.Invalid(
@@ -84,8 +90,7 @@ CONFIG_SCHEMA = cv.All(
                     # 0 would end every turn before its reply is written.
                     cv.Optional(CONF_TURN_TIMEOUT): cv.All(
                         cv.positive_not_null_time_period,
-                        cv.positive_time_period_milliseconds,
-                        cv.Range(max=cv.TimePeriod(milliseconds=65535)),
+                        cv.uint16_milliseconds(),
                     ),
                 }
             ),
@@ -97,6 +102,7 @@ CONFIG_SCHEMA = cv.All(
     socket.consume_role_sockets("tcp_uart", CONF_MAX_CONNECTIONS),
     _consume_replacement_socket,
     _validate_turn_timeout,
+    _mark_multi_client,
 )
 
 FINAL_VALIDATE_SCHEMA = socket.final_validate_idle_timeout
