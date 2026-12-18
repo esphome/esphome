@@ -1,3 +1,7 @@
+power_supply:
+  - id: spi_led_strip_power_supply
+    pin: 4
+
 light:
   - platform: spi_led_strip
     num_leds: 4
@@ -5,6 +9,7 @@ light:
     id: rgb_led
     name: RGB LED
     data_rate: 8MHz
+    power_supply: spi_led_strip_power_supply
     power_estimation:
       ma_per_led_red: 16.0
       ma_per_led_green: 11.0
