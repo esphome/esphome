@@ -6,7 +6,6 @@ from esphome.const import (
     CONF_COLD_WHITE,
     CONF_COLD_WHITE_COLOR_TEMPERATURE,
     CONF_COLOR_INTERLOCK,
-    CONF_CONSTANT_BRIGHTNESS,
     CONF_GREEN,
     CONF_OUTPUT_ID,
     CONF_RED,
@@ -20,7 +19,8 @@ RGBWWLightOutput = rgbww_ns.class_("RGBWWLightOutput", light.LightOutput)
 
 
 CONFIG_SCHEMA = cv.All(
-    light.light_schema(RGBWWLightOutput, light.LightType.RGB).extend(
+    light.light_schema(RGBWWLightOutput, light.LightType.RGB)
+    .extend(
         {
             cv.Required(CONF_RED): cv.use_id(output.FloatOutput),
             cv.Required(CONF_GREEN): cv.use_id(output.FloatOutput),
@@ -29,10 +29,10 @@ CONFIG_SCHEMA = cv.All(
             cv.Required(CONF_WARM_WHITE): cv.use_id(output.FloatOutput),
             cv.Optional(CONF_COLD_WHITE_COLOR_TEMPERATURE): cv.color_temperature,
             cv.Optional(CONF_WARM_WHITE_COLOR_TEMPERATURE): cv.color_temperature,
-            cv.Optional(CONF_CONSTANT_BRIGHTNESS, default=False): cv.boolean,
             cv.Optional(CONF_COLOR_INTERLOCK, default=False): cv.boolean,
         }
-    ),
+    )
+    .extend(light.CONSTANT_BRIGHTNESS_SCHEMA),
     cv.has_none_or_all_keys(
         [CONF_COLD_WHITE_COLOR_TEMPERATURE, CONF_WARM_WHITE_COLOR_TEMPERATURE]
     ),
@@ -57,5 +57,5 @@ async def to_code(config: ConfigType) -> None:
         var.set_warm_white_temperature, config.get(CONF_WARM_WHITE_COLOR_TEMPERATURE)
     )
 
-    cg.add(var.set_constant_brightness(config[CONF_CONSTANT_BRIGHTNESS]))
+    light.constant_brightness_to_code(var, config)
     cg.add(var.set_color_interlock(config[CONF_COLOR_INTERLOCK]))
