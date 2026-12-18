@@ -165,6 +165,16 @@ CONF_AGC_VALUE = "agc_value"
 CONF_AGC_GAIN_CEILING = "agc_gain_ceiling"
 # white balance
 CONF_WB_MODE = "wb_mode"
+CONF_AWB = "awb"
+CONF_AWB_GAIN = "awb_gain"
+# image processing
+CONF_SHARPNESS = "sharpness"
+CONF_DENOISE = "denoise"
+CONF_LENC = "lenc"
+CONF_BPC = "bpc"
+CONF_WPC = "wpc"
+CONF_DCW = "dcw"
+CONF_RAW_GAMMA = "raw_gamma"
 # test pattern
 CONF_TEST_PATTERN = "test_pattern"
 # framerates
@@ -202,6 +212,17 @@ def validate_fb_location_(value: Any) -> MockObj:
     if value.lower() == psram_domain:
         validator = cv.All(validator, cv.requires_component(psram_domain))
     return validator(value)
+
+
+def validate_awb_wb_mode(config: ConfigType) -> ConfigType:
+    # A preset white balance turns the automatic one off, so both cannot be requested
+    if config.get(CONF_AWB) and config[CONF_WB_MODE] != "AUTO":
+        raise cv.Invalid(
+            f"'{CONF_AWB}: true' cannot be combined with a '{CONF_WB_MODE}' preset, "
+            f"use '{CONF_WB_MODE}: AUTO' or turn '{CONF_AWB}' off",
+            path=[CONF_AWB],
+        )
+    return config
 
 
 def validate_jpeg_quality(config: ConfigType) -> ConfigType:
@@ -287,6 +308,16 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_WB_MODE, default="AUTO"): cv.enum(
                 ENUM_WB_MODE, upper=True
             ),
+            cv.Optional(CONF_AWB): cv.boolean,
+            cv.Optional(CONF_AWB_GAIN): cv.boolean,
+            # image processing, left to the sensor default unless set; not every sensor supports all of them
+            cv.Optional(CONF_SHARPNESS): cv.int_range(min=-3, max=3),
+            cv.Optional(CONF_DENOISE): cv.int_range(min=0, max=8),
+            cv.Optional(CONF_LENC): cv.boolean,
+            cv.Optional(CONF_BPC): cv.boolean,
+            cv.Optional(CONF_WPC): cv.boolean,
+            cv.Optional(CONF_DCW): cv.boolean,
+            cv.Optional(CONF_RAW_GAMMA): cv.boolean,
             # test pattern
             cv.Optional(CONF_TEST_PATTERN, default=False): cv.boolean,
             # framerates
@@ -330,6 +361,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(cv.COMPONENT_SCHEMA),
     validate_jpeg_quality,
+    validate_awb_wb_mode,
     cv.has_exactly_one_key(CONF_I2C_PINS, CONF_I2C_ID),
 )
 
@@ -386,6 +418,15 @@ SETTERS = {
     CONF_AGC_GAIN_CEILING: "set_agc_gain_ceiling",
     # white balance
     CONF_WB_MODE: "set_wb_mode",
+    CONF_AWB: "set_awb",
+    CONF_AWB_GAIN: "set_awb_gain",
+    CONF_SHARPNESS: "set_sharpness",
+    CONF_DENOISE: "set_denoise",
+    CONF_LENC: "set_lenc",
+    CONF_BPC: "set_bpc",
+    CONF_WPC: "set_wpc",
+    CONF_DCW: "set_dcw",
+    CONF_RAW_GAMMA: "set_raw_gamma",
     # test pattern
     CONF_TEST_PATTERN: "set_test_pattern",
     CONF_FRAME_BUFFER_LOCATION: "set_frame_buffer_location",

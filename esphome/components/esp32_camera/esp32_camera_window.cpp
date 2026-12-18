@@ -342,6 +342,12 @@ void ESP32Camera::apply_window_() {
   this->set_window(this->window_.offset_x, this->window_.offset_y, this->window_.width, this->window_.height);
 }
 
+// Writing a window reloads the OV2640's mode table, which turns DCW on again
+void ESP32Camera::restore_dcw_(sensor_t *sensor) const {
+  if (this->dcw_.has_value() && sensor->set_dcw != nullptr)
+    sensor->set_dcw(sensor, *this->dcw_);
+}
+
 void ESP32Camera::dump_window_config_(sensor_t *sensor) {
   ESP_LOGCONFIG(TAG,
                 "  Sensor: %s\n"
@@ -402,6 +408,7 @@ bool ESP32Camera::set_window(int offset_x, int offset_y, int width, int height) 
   const Window window{offset_x, offset_y, width, height};
   if (apply_window(sensor, window, frame)) {
     this->window_ = window;
+    this->restore_dcw_(sensor);
     return true;
   }
   // A failed window can leave the sensor half set up; put the previous window back, or the full readout
@@ -409,6 +416,7 @@ bool ESP32Camera::set_window(int offset_x, int offset_y, int width, int height) 
     this->window_ = {};
     restore_full_readout(sensor);
   }
+  this->restore_dcw_(sensor);
   return false;
 }
 
@@ -418,7 +426,9 @@ bool ESP32Camera::reset_window() {
     return false;
 
   // set_framesize() programs the full readout again; the next captures drain stale frames on their own.
-  if (!restore_full_readout(sensor))
+  const bool restored = restore_full_readout(sensor);
+  this->restore_dcw_(sensor);
+  if (!restored)
     return false;
   this->window_ = {};
 
