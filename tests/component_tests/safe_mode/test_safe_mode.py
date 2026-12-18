@@ -1,8 +1,13 @@
 """Tests for the safe_mode component."""
 
 from collections.abc import Callable
+import re
 
 from esphome.core import CORE
+from tests.component_tests.helpers import (
+    registered_before_safe_mode,
+    registered_components,
+)
 
 SHUTDOWN_DEFINE = "USE_SAFE_MODE_BOOT_IS_GOOD_ON_SHUTDOWN"
 
@@ -43,3 +48,23 @@ def test_safe_mode_disabled(generate_main: Callable[[str], str]) -> None:
 
     assert "safe_mode::SafeModeComponent" not in main_cpp
     assert not _has_define(SHUTDOWN_DEFINE)
+
+
+def test_components_registered_before_safe_mode_check(
+    generate_main: Callable[[str], str],
+) -> None:
+    """Safe mode runs App.setup() early, so only the components constructed before
+    its check may be registered then; the rest are registered at the end of setup()."""
+    main_cpp = generate_main(
+        "tests/component_tests/safe_mode/test_safe_mode_late_components.yaml"
+    )
+    early = registered_before_safe_mode(main_cpp)
+    everything = registered_components(main_cpp)
+    assert "safe_mode_safemodecomponent_id" in early
+    assert "interval_intervalcallback_id" in everything
+    assert "interval_intervalcallback_id" not in early
+    # The rest are registered once, after the safe mode check
+    after_check = main_cpp[main_cpp.index("should_enter_safe_mode(") :]
+    assert re.findall(r"App\.register_components_\((\d+)\);", after_check) == [
+        str(len(everything))
+    ]

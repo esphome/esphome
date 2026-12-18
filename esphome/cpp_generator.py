@@ -5,7 +5,7 @@ import functools
 import inspect
 import math
 import re
-from typing import Any
+from typing import Any, NamedTuple
 
 from esphome.core import (
     CORE,
@@ -1034,20 +1034,30 @@ def Pvariable(id_: ID, rhs: SafeExpType, type_: "MockObj" = None) -> "MockObj":
         placement_new = CallExpression(f"new({id_.id}) {actual_type}", *call_expr.args)
         CORE.add(ExpressionStatement(placement_new))
         CORE.data.setdefault(_STATIC_POINTER_IDS, set()).add(id_.id)
-        CORE.data.setdefault(_STATIC_POINTER_ADDRESSES, {})[id_.id] = address
+        CORE.data.setdefault(_STATIC_POINTERS, {})[id_.id] = StaticPointer(
+            address, str(pointer_type)
+        )
     else:
         decl = VariableDeclarationExpression(id_.type, "*", id_, static=True)
         CORE.add_global(decl)
         CORE.add(AssignmentExpression(None, None, id_, rhs))
-        if (address := static_pointer_address(rhs)) is not None:
-            CORE.data[_STATIC_POINTER_ADDRESSES][id_.id] = address
+        if (pointer := static_pointer(rhs)) is not None:
+            CORE.data[_STATIC_POINTERS][id_.id] = pointer
 
     CORE.register_variable(id_, obj)
     return obj
 
 
 _STATIC_POINTER_IDS = "static_pointer_ids"
-_STATIC_POINTER_ADDRESSES = "static_pointer_addresses"
+_STATIC_POINTERS = "static_pointers"
+
+
+class StaticPointer(NamedTuple):
+    """Where a static Pvariable, or an alias of one, lives."""
+
+    address: str
+    # The storage's declared type, which APP_COMPONENT_LIST converts from
+    cpp_type: str
 
 
 def is_static_pointer(obj: SafeExpType) -> bool:
@@ -1061,18 +1071,28 @@ def is_static_pointer(obj: SafeExpType) -> bool:
     )
 
 
-def static_pointer_address(obj: SafeExpType) -> str | None:
-    """Constant address expression of a static Pvariable or an alias of one, else None."""
+def static_pointer(obj: SafeExpType) -> StaticPointer | None:
+    """``StaticPointer`` of a static Pvariable or an alias of one, else None."""
     if not isinstance(obj, MockObj):
         return None
-    return CORE.data.get(_STATIC_POINTER_ADDRESSES, {}).get(str(obj.base))
+    return CORE.data.get(_STATIC_POINTERS, {}).get(str(obj.base))
+
+
+def static_pointer_address(obj: SafeExpType) -> str | None:
+    """Constant address expression of a static Pvariable or an alias of one, else None."""
+    return None if (pointer := static_pointer(obj)) is None else pointer.address
+
+
+def require_static_pointer(var: SafeExpType, what: str) -> StaticPointer:
+    """``static_pointer`` of ``var``; ``what`` ends the error raised when it has none."""
+    if (pointer := static_pointer(var)) is None:
+        raise EsphomeError(f"{var} must be created with cg.new_Pvariable {what}")
+    return pointer
 
 
 def require_static_address(var: SafeExpType, what: str) -> str:
     """``static_pointer_address`` of ``var``; ``what`` ends the error raised when it has none."""
-    if (address := static_pointer_address(var)) is None:
-        raise EsphomeError(f"{var} must be created with cg.new_Pvariable {what}")
-    return address
+    return require_static_pointer(var, what).address
 
 
 def new_Pvariable(id_: ID, *args: SafeExpType) -> "MockObj":
