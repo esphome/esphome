@@ -61,8 +61,8 @@ static void load_session_fingerprint([[maybe_unused]] uint32_t *fingerprint) {
   s_session_fingerprint_pref = global_preferences->make_preference<uint32_t>(SESSION_FINGERPRINT_HASH, false);
   s_session_fingerprint_pref.load(fingerprint);
 #elif defined(USE_MQTT_SESSION_FINGERPRINT_RTC_NOINIT)
-  rtc_pref_decode(s_session_fingerprint, SESSION_FINGERPRINT_HASH, 1, reinterpret_cast<uint8_t *>(fingerprint),
-                  sizeof(*fingerprint));
+  rtc_pref_decode_record(reinterpret_cast<const uint8_t *>(s_session_fingerprint), SESSION_FINGERPRINT_HASH,
+                         sizeof(*fingerprint), reinterpret_cast<uint8_t *>(fingerprint), sizeof(*fingerprint));
 #endif
 }
 
@@ -70,8 +70,8 @@ static void store_session_fingerprint([[maybe_unused]] const uint32_t *fingerpri
 #ifdef USE_ESP8266
   s_session_fingerprint_pref.save(fingerprint);
 #elif defined(USE_MQTT_SESSION_FINGERPRINT_RTC_NOINIT)
-  rtc_pref_encode(s_session_fingerprint, SESSION_FINGERPRINT_HASH, 1, reinterpret_cast<const uint8_t *>(fingerprint),
-                  sizeof(*fingerprint));
+  rtc_pref_encode_record(reinterpret_cast<uint8_t *>(s_session_fingerprint), SESSION_FINGERPRINT_HASH,
+                         sizeof(*fingerprint), reinterpret_cast<const uint8_t *>(fingerprint), sizeof(*fingerprint));
 #endif
 }
 #endif
