@@ -110,6 +110,8 @@ def test_can_inside_a_name_is_not_can_driver(symbol: str) -> None:
         ("w5500_phy_reset", "ethernet_phy"),
         ("emac_wiznet_read_phy_reg", "ethernet_phy"),
         ("phy_lan87xx_init", "ethernet_phy"),
+        ("eth_phy_reg_read", "ethernet_phy"),
+        ("eth_on_state_changed", "ethernet_phy"),
         # Flash chip drivers and chip info
         ("esp_flash_chip_generic", "flash_ops"),
         ("chip_name", "spi_flash"),
