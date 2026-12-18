@@ -2541,6 +2541,15 @@ def test_validate_bytes_invalid_suffix() -> None:
         cv.validate_bytes("5xx")
 
 
+@pytest.mark.parametrize("value", ["64KB", "64K"])
+def test_validate_bytes_uppercase_kilo_points_at_kB(value: str) -> None:
+    # an uppercase K is deliberately not accepted (storage sizes conventionally
+    # use it for 1024 bytes), but the error should point at the spelling that
+    # works instead of a generic suffix error
+    with pytest.raises(Invalid, match="use kB"):
+        cv.validate_bytes(value)
+
+
 def test_validate_bytes_negative_exponent() -> None:
     with pytest.raises(Invalid, match="positive exponents"):
         cv.validate_bytes("5m")
