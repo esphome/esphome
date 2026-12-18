@@ -5,6 +5,7 @@
 #include <type_traits>
 
 #include "esphome/core/defines.h"
+#include "esphome/core/helpers.h"
 #include "zigbee_entity_base_esp32.h"
 
 #ifdef USE_ESP32
@@ -18,7 +19,7 @@ namespace esphome::zigbee {
 class ZigbeeAttributeBase : public ZigbeeEntityBase {
  public:
   ZigbeeAttributeBase(ZigbeeComponent *parent, uint8_t endpoint_id, uint16_t cluster_id, uint8_t role, uint16_t attr_id,
-                      uint8_t attr_type, uint8_t max_size = 0)
+                      uint8_t attr_type, uint8_t max_size = 254)
       : ZigbeeEntityBase(parent, endpoint_id),
         cluster_id_(cluster_id),
         attr_id_(attr_id),
@@ -28,7 +29,7 @@ class ZigbeeAttributeBase : public ZigbeeEntityBase {
 
   template<typename T> void add_attr(uint8_t attr_access, T value);
   /// Add the attribute with the value kept in caller-owned storage.
-  template<typename T> void add_attr(uint8_t attr_access, T value, T *storage);
+  template<typename T, typename U> void add_attr(uint8_t attr_access, T value, U *storage);
   template<typename T> void set_attr(const T &value);
   uint8_t attr_type() { return attr_type_; }
 
@@ -47,19 +48,47 @@ class ZigbeeAttributeBase : public ZigbeeEntityBase {
 
 template<typename T> void ZigbeeAttributeBase::add_attr(uint8_t attr_access, T value) {
   // Attribute type does never change and add_attr is only called once during startup, so this is safe.
-  // For now we need to support only simple numeric/bool types for (binary) sensors.
-  // For strings and arrays we would need to allocate a buffer of the maximum size.
-  this->add_attr(attr_access, std::move(value), new T);
+  // For strings and arrays we need to allocate a buffer of the maximum size.
+  if (this->attr_type_ == EZB_ZCL_ATTR_TYPE_STRING) {
+    if constexpr ((std::is_same<T, std::string>::value) || (std::is_convertible<T, const char *>::value)) {
+      this->add_attr(attr_access, std::move(value), new uint8_t[this->max_size_ + 1]);
+    } else {
+      // not a valid type for a string attribute
+      this->mark_failed(LOG_STR("String type attribute needs to be added with a string or const char * value"));
+      return;
+    }
+  } else {
+    this->add_attr(attr_access, std::move(value), new T);
+  }
 }
 
-template<typename T> void ZigbeeAttributeBase::add_attr(uint8_t attr_access, T value, T *storage) {
+template<typename T, typename U> void ZigbeeAttributeBase::add_attr(uint8_t attr_access, T value, U *storage) {
   this->value_p_ = storage;
-  this->zb_->add_attr(this, this->endpoint_id_, this->cluster_id_, this->role_, this->attr_id_, this->max_size_,
-                      this->attr_type_, attr_access, std::move(value));
+  this->zb_->add_attr(this, this->endpoint_id_, this->cluster_id_, this->role_, this->attr_id_, this->attr_type_,
+                      attr_access, std::move(value));
 }
 
 template<typename T> void ZigbeeAttributeBase::set_attr(const T &value) {
-  *static_cast<T *>(this->value_p_) = value;
+  if constexpr ((std::is_same<T, std::string>::value) || (std::is_convertible<T, const char *>::value)) {
+    if (this->attr_type_ != EZB_ZCL_ATTR_TYPE_STRING) {
+      // not a valid type for a non-string attribute
+      this->status_set_error(LOG_STR("Set non-string type attribute needs to be called with a numeric value"));
+      return;
+    }
+    if constexpr (std::is_same<T, std::string>::value) {
+      get_zcl_string(value.c_str(), this->max_size_, static_cast<uint8_t *>(this->value_p_));
+    } else {
+      get_zcl_string(value, this->max_size_, static_cast<uint8_t *>(this->value_p_));
+    }
+  } else {
+    if (this->attr_type_ == EZB_ZCL_ATTR_TYPE_STRING) {
+      // not a valid type for a string attribute
+      this->status_set_error(
+          LOG_STR("Set string type attribute needs to be called with a string or const char * value"));
+      return;
+    }
+    *static_cast<T *>(this->value_p_) = value;
+  }
   this->set_attr_requested_ = true;
   this->enable_loop();
 }

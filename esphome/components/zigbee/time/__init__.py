@@ -1,13 +1,13 @@
 import esphome.codegen as cg
 from esphome.components import time as time_
+from esphome.components.const import CONF_ROLE
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_UPDATE_INTERVAL
 from esphome.core import CORE
 from esphome.types import ConfigType
 
 from .. import consume_endpoint
-from ..const import CONF_ZIGBEE_ID, ZigbeeComponent, zigbee_ns
-from ..const_esp32 import ROLE
+from ..const import CONF_CLUSTER_ID, CONF_ZIGBEE_ID, ZigbeeComponent, zigbee_ns
 from ..endpoints_zephyr import endpoint_ids
 from ..zigbee_ep_esp32 import add_clusters_to_first_ep, get_first_ep_num
 from ..zigbee_zephyr import (
@@ -32,12 +32,12 @@ def _validate_zigbee_time(config: ConfigType) -> ConfigType:
     if CORE.is_esp32:
         cl = [
             {
-                CONF_ID: "TIME",
-                ROLE: "CLIENT",
+                CONF_CLUSTER_ID: "TIME",
+                CONF_ROLE: "CLIENT",
             },
             {
-                CONF_ID: "TIME",
-                ROLE: "SERVER",
+                CONF_CLUSTER_ID: "TIME",
+                CONF_ROLE: "SERVER",
             },
         ]
         add_clusters_to_first_ep(cl)
