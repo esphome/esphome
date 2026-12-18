@@ -174,7 +174,7 @@ bool EmonTxUpdate::start_flash(const std::string &url, const uint8_t *expected_s
   }
 
   // The download and the flash take about 70 s; a task keeps the main loop and the API running meanwhile
-  if (xTaskCreate(flash_task_fn, "emontx_flash", 32768, this, DOWNLOAD_TASK_PRIORITY, &this->flash_task_) != pdPASS) {
+  if (xTaskCreate(flash_task_fn, "emontx_flash", 8192, this, DOWNLOAD_TASK_PRIORITY, &this->flash_task_) != pdPASS) {
     ESP_LOGE(TAG, "Failed to create flash task - aborting");
     this->release_update_lock_();
     this->status_set_error(LOG_STR("Failed to start flash task"));
