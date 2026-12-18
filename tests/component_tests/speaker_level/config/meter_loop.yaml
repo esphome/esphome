@@ -1,0 +1,10 @@
+packages:
+  base: !include base.yaml
+
+speaker:
+  - platform: speaker_level
+    id: loop_a
+    output_speaker: loop_b
+  - platform: speaker_level
+    id: loop_b
+    output_speaker: loop_a
