@@ -282,7 +282,7 @@ DEFAULT_EXCLUDED_IDF_COMPONENTS = (
     "bt",  # Bluetooth stack - re-included by request_bluetooth(); its REQUIRES pulls the WiFi stack back
     "cmock",  # Unit testing mock framework - ESPHome doesn't use IDF's testing
     "console",  # Console REPL - unused by ESPHome; espressif/mdns needs it only for its CLI, which mdns disables
-    "driver",  # Legacy driver shim - only needed by esp32_touch, esp32_can for legacy headers
+    "driver",  # Legacy driver shim - only needed by esp32_touch for legacy headers
     "esp-tls",  # TLS wrapper - re-included by request_tls()
     "esp_adc",  # ADC driver - only needed by adc component
     "esp_coex",  # WiFi/BT coexistence - re-included by esp32_ble_tracker, zigbee; esp_wifi/bt pull it back
