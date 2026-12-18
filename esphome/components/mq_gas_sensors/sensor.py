@@ -600,7 +600,7 @@ def _check_burst_time(
         )
 
 
-def _final_validate_voltage_source(config: ConfigType) -> ConfigType:
+def _final_validate_voltage_source(config: ConfigType) -> None:
     """Check the sampler `voltage:` reads from and the wiring that feeds it.
 
     ``voltage:`` names another component's sensor, so what it reads from is only
@@ -611,7 +611,7 @@ def _final_validate_voltage_source(config: ConfigType) -> ConfigType:
     range of its own that has to be declared with ``adc_input_max:``.
     """
     if CONF_VOLTAGE not in config:
-        return config
+        return
 
     from esphome.components.adc import sensor as adc_sensor
 
@@ -627,7 +627,7 @@ def _final_validate_voltage_source(config: ConfigType) -> ConfigType:
                 label_for(config[CONF_SENSOR_TYPE]),
             )
         _check_burst_time(config, sampler.get(CONF_PLATFORM), sampler)
-        return config
+        return
 
     if sampler.get(CONF_RAW):
         # The `sample()` of such a sensor returns ADC counts, not volts, so every
@@ -663,7 +663,7 @@ def _final_validate_voltage_source(config: ConfigType) -> ConfigType:
         ),
         float(config.get(CONF_ADC_PIN_MAX, ESP32_ADC_PIN_MAX_V)),
     )
-    return config
+    return
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate_voltage_source
