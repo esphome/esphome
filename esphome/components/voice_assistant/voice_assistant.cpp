@@ -759,7 +759,8 @@ void VoiceAssistant::write_speaker_() {
 void VoiceAssistant::client_subscription(api::APIConnection *client, bool subscribe, uint32_t flags) {
   if (!subscribe) {
     if (this->api_client_ == nullptr || client != this->api_client_) {
-      ESP_LOGE(TAG, "Client attempting to unsubscribe that is not the current API Client");
+      // A replaced client that leaves later is expected with newest-wins
+      ESP_LOGV(TAG, "Ignoring unsubscribe from a client that is not subscribed");
       return;
     }
     this->api_client_ = nullptr;
@@ -788,8 +789,9 @@ void VoiceAssistant::client_subscription(api::APIConnection *client, bool subscr
              client->get_peername_to(new_peername), this->api_client_->get_name(),
              this->api_client_->get_peername_to(current_peername));
     this->client_subscription(this->api_client_, false);
-    this->abandon_replaced_client_();
   }
+  // Also ends a run whose client unsubscribed earlier in this loop pass, before loop() could stop it
+  this->abandon_replaced_client_();
 
   this->api_client_ = client;
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
@@ -1200,7 +1202,10 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         text += "...";
       }
       ESP_LOGD(TAG, "Response: \"%s\"", text.c_str());
-      this->defer([this, text]() {
+      this->defer([this, text, client = this->api_client_]() {
+        // A client that replaced the sender in the meantime did not ask for this response
+        if (this->api_client_ != client)
+          return;
         this->fire_text_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_TTS_START, text);
 #ifdef USE_SPEAKER
         if (this->speaker_ != nullptr) {

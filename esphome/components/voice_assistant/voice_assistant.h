@@ -355,7 +355,7 @@ class VoiceAssistant final : public Component {
   /// Return to idle after the client of the current pipeline is gone, also from a microphone shutdown that is
   /// already running
   void stop_pipeline_without_client_();
-  /// Stop what a replaced client left running, its response included, before the new client gets the device
+  /// Stop what the previous client left running, its response included, before a new client gets the device
   void abandon_replaced_client_();
   /// Stop a playing or queued response and tell Home Assistant when the TTS stream is still open
   void cancel_response_();
