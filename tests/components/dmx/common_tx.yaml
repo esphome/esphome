@@ -1,0 +1,94 @@
+# Shared DMX TX configuration
+
+dmx:
+  id: dmx_bus
+  mode: tx
+  uart_num: ${dmx_uart_num}
+  tx_pin: ${dmx_tx_pin}
+  rx_pin: ${dmx_rx_pin}
+  tx_interval: ${dmx_tx_interval}
+
+# DMX output-Number
+number:
+  - platform: dmx
+    dmx_id: dmx_bus
+    channels:
+      - channel: 7
+        name: "DMX Out 7"
+
+# DMX Lights
+light:
+  - platform: dmx
+    name: "DMX Dimmer"
+    dmx_id: dmx_bus
+    first_channel: 30
+    type: dimmer
+
+  - platform: dmx
+    name: "DMX RGB"
+    dmx_id: dmx_bus
+    first_channel: 50
+    type: rgb
+
+  - platform: dmx
+    name: "DMX RGBW"
+    dmx_id: dmx_bus
+    first_channel: 60
+    type: rgbw
+
+  - platform: monochromatic
+    name: "DMX Mono Light"
+    output: dmx_out_plain
+
+  - platform: cwww
+    name: "DMX CWWW Light"
+    cold_white: dmx_out_cold
+    warm_white: dmx_out_warm
+    cold_white_color_temperature: 153 mireds
+    warm_white_color_temperature: 500 mireds
+
+# DMX outputs (one float output per slot)
+output:
+  - platform: dmx
+    id: dmx_out_plain
+    dmx_id: dmx_bus
+    channel: 70
+
+  - platform: dmx
+    id: dmx_out_scaled
+    dmx_id: dmx_bus
+    channel: 71
+    min_power: 10%
+    max_power: 90%
+
+  - platform: dmx
+    id: dmx_out_inverted
+    dmx_id: dmx_bus
+    channel: 72
+    inverted: true
+
+  - platform: dmx
+    id: dmx_out_cold
+    dmx_id: dmx_bus
+    channel: 73
+
+  - platform: dmx
+    id: dmx_out_warm
+    dmx_id: dmx_bus
+    channel: 74
+
+  - platform: dmx
+    id: dmx_out_fan
+    dmx_id: dmx_bus
+    channel: 75
+
+  - platform: dmx
+    id: dmx_out_default_hub
+    channel: 76
+
+# Standard ESPHome fan on a DMX output
+fan:
+  - platform: speed
+    name: "DMX Fan"
+    output: dmx_out_fan
+    speed_count: 3
