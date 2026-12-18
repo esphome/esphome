@@ -56,15 +56,15 @@ TEST(EmonTxManifest, ValidManifest) {
 TEST(EmonTxManifest, RejectedManifestLeavesOfferUntouched) {
   ManifestOffer offer;
   offer.version = "v1.1.1";
-  EXPECT_FALSE(parse("<html>Sign in to the network</html>", offer));      // not JSON
-  EXPECT_FALSE(parse(std::string(VALID).substr(0, 200), offer));          // cut short
-  EXPECT_FALSE(parse(NO_SHA256, offer));                                  // no checksum
-  EXPECT_FALSE(parse(replaced(VALID, "SAMD21", "ESP32"), offer));         // no SAMD21 build
-  EXPECT_FALSE(parse(replaced(VALID, "638645", "63864z"), offer));        // bad hex
-  EXPECT_FALSE(parse(replaced(VALID, "7c7206\"", "7c720600\""), offer));  // checksum too long
+  EXPECT_FALSE(parse("<html>Sign in to the network</html>", offer));          // not JSON
+  EXPECT_FALSE(parse(std::string(VALID).substr(0, 200), offer));              // cut short
+  EXPECT_FALSE(parse(NO_SHA256, offer));                                      // no checksum
+  EXPECT_FALSE(parse(replaced(VALID, "SAMD21", "ESP32"), offer));             // no SAMD21 build
+  EXPECT_FALSE(parse(replaced(VALID, "638645", "63864z"), offer));            // bad hex
+  EXPECT_FALSE(parse(replaced(VALID, R"(7c7206")", R"(7c720600")"), offer));  // checksum too long
   EXPECT_FALSE(parse(NO_VERSION, offer));
-  EXPECT_FALSE(parse(replaced(VALID, "\"version\":\"v1.2.0\"", "\"version\":\"\""), offer));   // empty version
-  EXPECT_FALSE(parse(replaced(VALID, "\"path\":", "\"paths\":"), offer));                      // no ota.path
+  EXPECT_FALSE(parse(replaced(VALID, R"("version":"v1.2.0")", R"("version":"")"), offer));     // empty version
+  EXPECT_FALSE(parse(replaced(VALID, R"("path":)", R"("paths":)"), offer));                    // no ota.path
   EXPECT_FALSE(parse(R"({"name":"emon32 firmware","version":"v1.2.0","builds":[]})", offer));  // no builds
   EXPECT_EQ(offer.version, "v1.1.1");
 }
@@ -82,8 +82,8 @@ TEST(EmonTxManifest, Samd21BuildIsUsedAfterAnotherChip) {
 }
 
 TEST(EmonTxManifest, NameAbsentAndSummaryPresent) {
-  std::string manifest = replaced(VALID, "\"name\":\"emon32 firmware\",", "");
-  manifest = replaced(manifest, "\"size\":62616,", "\"size\":62616,\"summary\":\"Fixes the pulse count\",");
+  std::string manifest = replaced(VALID, R"("name":"emon32 firmware",)", "");
+  manifest = replaced(manifest, R"("size":62616,)", R"("size":62616,"summary":"Fixes the pulse count",)");
   ManifestOffer offer;
   ASSERT_TRUE(parse(manifest, offer));
   EXPECT_EQ(offer.title, "");
