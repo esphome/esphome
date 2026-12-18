@@ -1186,36 +1186,6 @@ def test_preference_key_identifies_the_hardware() -> None:
     assert key != _preference_key(**{**base, "vcc": 3.3})
 
 
-def test_sampler_identity_follows_the_hardware_of_a_named_adc(monkeypatch) -> None:
-    """Moving a named ADC to another pin must not restore the R0 of the old one."""
-    from esphome.components.mq_gas_sensors.sensor import _sampler_identity
-    from esphome.core import CORE, ID
-
-    def entry(pin: int, **extra) -> dict:
-        return {
-            "id": ID("mq_adc", is_declaration=True),
-            "platform": "adc",
-            "pin": pin,
-            "attenuation": "12db",
-            "name": "MQ ADC",
-            **extra,
-        }
-
-    config = {"voltage": ID("mq_adc")}
-
-    def identity(sensor_entry: dict) -> str:
-        monkeypatch.setattr(CORE, "config", {"sensor": [sensor_entry]}, raising=False)
-        return _sampler_identity(config)
-
-    base = identity(entry(34))
-    assert base == identity(entry(34))
-    assert base != identity(entry(35))
-    assert base != identity({**entry(34), "attenuation": "6db"})
-    # What only presents the value does not change the input it comes from.
-    assert base == identity(entry(34, filters=[{"offset": 1}], update_interval="5s"))
-    assert base == identity({**entry(34), "name": "Renamed"})
-
-
 def test_sampler_identity_of_an_own_pin() -> None:
     from esphome.components.mq_gas_sensors.sensor import _sampler_identity
 
@@ -1245,3 +1215,70 @@ def test_stored_r0_is_not_restored_after_the_adc_moves_to_another_pin(
     assert before
     assert keys(original) == before
     assert keys(moved) != before
+
+
+def test_stored_r0_is_not_restored_after_the_ads1115_hub_changes_address(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    tmp_path: Path,
+) -> None:
+    """The ADS1115 sensor keeps its ID when its hub moves to another I2C address."""
+
+    def key(text: str, name: str) -> list[str]:
+        path = tmp_path / name
+        path.write_text(text, encoding="utf-8")
+        CORE.reset()
+        return re.findall(r"set_preference_key\((\d+)", generate_main(path))
+
+    text = component_config_path("ads1115_burst.yaml").read_text(encoding="utf-8")
+    # The fixture is a burst that has to fail validation: one conversion fits.
+    text = text.replace("sample_count: 16", "sample_count: 1").replace(
+        "    r0: 10.0", "    calibration:\n      persist: true"
+    )
+    before = key(text, "ads_48.yaml")
+    assert before
+    assert key(text, "ads_48_again.yaml") == before
+    assert key(text.replace("address: 0x48", "address: 0x49"), "ads_49.yaml") != before
+    assert key(text.replace("sda: GPIO21", "sda: GPIO25"), "ads_sda.yaml") != before
+    # A different name of the sampler is not different hardware.
+    assert key(text.replace("MQ AO voltage", "Renamed"), "ads_name.yaml") == before
+
+
+def test_filters_may_refer_to_the_diagnostics_of_the_sensor(
+    generate_main: Callable[[str | Path], str],
+    tmp_path: Path,
+) -> None:
+    """A lambda filter that reads a diagnostic must not stall the code generation."""
+    config = tmp_path / "filter_on_diagnostic.yaml"
+    config.write_text(
+        """
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+
+sensor:
+  - platform: mq_gas_sensors
+    id: mq_filtered
+    name: MQ-8 H2
+    sensor_type: MQ-8
+    gas: H2
+    pin: GPIO34
+    voltage_divider:
+      r1: 20.0
+      r2: 10.0
+    r0: 10.0
+    ratio_sensor:
+      id: mq_ratio
+      name: MQ ratio
+    filters:
+      - lambda: return x * id(mq_ratio).state;
+""".lstrip(),
+        encoding="utf-8",
+    )
+
+    main_cpp = generate_main(config)
+
+    assert "mq_ratio" in main_cpp
+    assert "set_ratio_sensor" in main_cpp

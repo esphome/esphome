@@ -145,6 +145,12 @@ void MQGasSensor::setup() {
                          LOG_STR("R0 already known (%.4f kOhm) - automatic calibration skipped (clear the stored R0 to "
                                  "recalibrate)"),
                          this->r0_);
+    } else if (this->calibrating_ || this->calibration_pending_) {
+      // An action that ran before this setup (a high-priority `on_boot`) already
+      // asked for a run: scheduling another would recalibrate once it is done, when
+      // the sensor may no longer be in clean air.
+      this->log_message_(LogSeverity::LOG_SEVERITY_INFO,
+                         LOG_STR("a calibration was already requested - automatic calibration not scheduled"));
     } else {
       // The warm-up window starts here, so all of it still lies ahead of the calibration.
       const uint32_t delay = std::max(this->calibration_delay_, this->warmup_time_);

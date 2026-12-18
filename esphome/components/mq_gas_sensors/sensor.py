@@ -346,6 +346,7 @@ def _preference_key(
 
 #: Keys of a sampler that say nothing about the hardware it reads. They are left out
 #: of its identity so that renaming or filtering it does not discard a stored R0.
+#: Keys the framework derives itself (``_entity_*``) and automations are left out too.
 _SAMPLER_PRESENTATION_KEYS = frozenset(
     {
         CONF_ID,
@@ -367,46 +368,62 @@ _SAMPLER_PRESENTATION_KEYS = frozenset(
 )
 
 
-def _canonical(value: Any) -> str:
-    """Stable text of a configuration value, with IDs reduced to their name."""
+def _declaring_config(id_: Any) -> ConfigType | None:
+    """The configuration block that declares ``id_``, or ``None`` if there is none."""
+    config = CORE.config
+    try:
+        declaring = config.get_config_for_path(config.get_path_for_id(id_)[:-1])
+    except (AttributeError, IndexError, KeyError, TypeError):
+        return None
+    return declaring if isinstance(declaring, dict) else None
+
+
+def _canonical(value: Any, seen: frozenset[str] = frozenset()) -> str:
+    """Stable text of a configuration value.
+
+    A reference to another component (an ``ads1115_id:``, an ``i2c_id:``) stands for
+    the configuration that component was declared with, so the address of a hub or the
+    pins of a bus are part of what a sampler is, and the name of the ID is not.
+    """
     if isinstance(value, dict):
         return (
             "{"
             + ",".join(
-                f"{key}={_canonical(item)}"
+                f"{key}={_canonical(item, seen)}"
                 for key, item in sorted(value.items(), key=lambda kv: str(kv[0]))
+                if key not in _SAMPLER_PRESENTATION_KEYS
+                and not str(key).startswith(("on_", "_"))
             )
             + "}"
         )
     if isinstance(value, (list, tuple)):
-        return "[" + ",".join(_canonical(item) for item in value) + "]"
-    return str(getattr(value, "id", value))
+        return "[" + ",".join(_canonical(item, seen) for item in value) + "]"
+    if hasattr(value, "id") and not isinstance(value, str):
+        referenced = None if value.id in seen else _declaring_config(value)
+        if referenced is None:
+            return str(value.id)
+        return _canonical(referenced, seen | {value.id})
+    return str(value)
 
 
 def _sampler_identity(config: ConfigType) -> str:
     """Name the hardware input the sensor reads, for the persistence key.
 
     An own ``pin:`` is the input. A ``voltage:`` source is identified by its
-    configuration (platform, pin, attenuation, channel, address, ...) and not only
-    by its ID: moving a named ``adc`` from one pin to another keeps the ID, but the
-    reference measured on the old input does not describe the new one.
+    configuration and by that of the components it refers to (platform, pin,
+    attenuation, channel, hub address, bus, ...) and not only by its ID: moving a
+    named ``adc`` to another pin or an ``ads1115`` hub to another address keeps the
+    ID, but the reference measured on the old input does not describe the new one.
     """
     if CONF_PIN in config:
         return f"pin:{config[CONF_PIN]}"
     sampler_id = config[CONF_VOLTAGE]
-    for entry in CORE.config.get(sensor.DOMAIN, []):
-        declared = entry.get(CONF_ID)
-        if declared is not None and declared.id == sampler_id.id:
-            details = {
-                key: value
-                for key, value in entry.items()
-                if key not in _SAMPLER_PRESENTATION_KEYS
-                and not str(key).startswith("on_")
-            }
-            return f"voltage:{sampler_id.id}:{_canonical(details)}"
-    # Not found among the sensors (a sampler of another domain): the ID is all
-    # there is to tell it apart by.
-    return f"voltage:{sampler_id.id}"
+    declared = _declaring_config(sampler_id)
+    if declared is None:
+        # Not found (a sampler declared outside the configuration): the ID is all
+        # there is to tell it apart by.
+        return f"voltage:{sampler_id.id}"
+    return f"voltage:{sampler_id.id}:{_canonical(declared, frozenset({sampler_id.id}))}"
 
 
 CALIBRATION_SCHEMA = cv.Schema(
@@ -1054,7 +1071,10 @@ async def to_code(config: ConfigType) -> None:
         source = await cg.get_variable(source_id)
     else:
         source = await _create_internal_adc(config)
-    var = await sensor.new_sensor(config, source)
+    # Created now, registered once the diagnostics exist: the filters of this sensor
+    # may refer to them (`id(ratio).state`), and registering waits for every ID a
+    # filter uses, so the diagnostics must be declared before that wait begins.
+    var = cg.new_Pvariable(config[CONF_ID], source)
     await cg.register_component(var, config)
 
     cg.add(var.set_type(resolved.label))
@@ -1141,6 +1161,7 @@ async def to_code(config: ConfigType) -> None:
     await sensors(CONF_R0_SENSOR, var.set_r0_sensor)
     logs = text_sensor.sub_text_sensors(config)
     await logs(CONF_LOG_SENSOR, var.set_log_sensor)
+    await sensor.register_sensor(var, config)
 
     _LOGGER.debug(
         "%s %s: coefficient_a=%s coefficient_b=%s method=%s curve=%s "

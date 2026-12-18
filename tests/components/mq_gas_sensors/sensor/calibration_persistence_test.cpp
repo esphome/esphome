@@ -114,6 +114,38 @@ TEST_F(CalibrationPersistenceTest, TwoValidSamplesBecomeTheReference) {
   EXPECT_NEAR(40.0f / 70.0f, sensor.get_r0(), 1e-4f);
 }
 
+TEST_F(CalibrationPersistenceTest, ARunRequestedBeforeSetupIsNotFollowedByAnAutomaticOne) {
+  CalibrationSampler sampler;
+  sampler.value = 1.0f;
+  MQGasSensor sensor{&sampler};
+  CalibrationTimerGuard guard(sensor);
+  configure(sensor);
+  sensor.set_calibration(true, 70.0f, 60000, 0, 2, true);
+
+  // A high-priority `on_boot` action runs before the setup of the component.
+  sensor.start_calibration();
+  sensor.setup();
+
+  // No start timer was armed by setup(): the request already made is the run.
+  EXPECT_FALSE(App.scheduler.cancel_timeout(&sensor, uint32_t{0}));
+  for (int i = 0; i < 8 && !sensor.has_r0(); i++)
+    sensor.loop();
+  EXPECT_TRUE(sensor.has_r0());
+}
+
+TEST_F(CalibrationPersistenceTest, WithoutARequestSetupSchedulesTheAutomaticRun) {
+  CalibrationSampler sampler;
+  sampler.value = 1.0f;
+  MQGasSensor sensor{&sampler};
+  CalibrationTimerGuard guard(sensor);
+  configure(sensor);
+  sensor.set_calibration(true, 70.0f, 60000, 0, 2, true);
+
+  sensor.setup();
+
+  EXPECT_TRUE(App.scheduler.cancel_timeout(&sensor, uint32_t{0}));
+}
+
 TEST_F(CalibrationPersistenceTest, OneSampleIsNotEnough) {
   CalibrationSampler sampler;
   sampler.value = 1.0f;
