@@ -214,6 +214,17 @@ def validate_fb_location_(value: Any) -> MockObj:
     return validator(value)
 
 
+def validate_awb_wb_mode(config: ConfigType) -> ConfigType:
+    # A preset white balance turns the automatic one off, so both cannot be requested
+    if config.get(CONF_AWB) and config[CONF_WB_MODE] != "AUTO":
+        raise cv.Invalid(
+            f"'{CONF_AWB}: true' cannot be combined with a '{CONF_WB_MODE}' preset, "
+            f"use '{CONF_WB_MODE}: AUTO' or turn '{CONF_AWB}' off",
+            path=[CONF_AWB],
+        )
+    return config
+
+
 def validate_jpeg_quality(config: ConfigType) -> ConfigType:
     quality = config.get(CONF_JPEG_QUALITY)
     pixel_format = config.get(CONF_PIXEL_FORMAT, "JPEG")
@@ -350,6 +361,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(cv.COMPONENT_SCHEMA),
     validate_jpeg_quality,
+    validate_awb_wb_mode,
     cv.has_exactly_one_key(CONF_I2C_PINS, CONF_I2C_ID),
 )
 

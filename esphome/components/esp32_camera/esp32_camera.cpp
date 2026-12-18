@@ -70,9 +70,15 @@ static const char *frame_size_to_str(framesize_t size) {
 
 // Applies an option that was configured; sensors that lack the feature leave the function pointer unset
 template<typename T>
-static void apply_sensor_option(sensor_t *s, int (*setter)(sensor_t *, int), const optional<T> &value) {
-  if (value.has_value() && setter != nullptr)
-    setter(s, (int) *value);
+static void apply_sensor_option(sensor_t *s, int (*setter)(sensor_t *, int), const optional<T> &value,
+                                const char *name) {
+  if (!value.has_value())
+    return;
+  if (setter == nullptr) {
+    ESP_LOGW(TAG, "The sensor has no '%s' setting", name);
+  } else if (setter(s, (int) *value) != 0) {
+    ESP_LOGW(TAG, "The sensor rejected '%s'", name);
+  }
 }
 
 static const char *pixel_format_to_str(pixformat_t format) {
@@ -550,16 +556,16 @@ void ESP32Camera::update_camera_parameters() {
   s->set_gainceiling(s, (gainceiling_t) this->agc_gain_ceiling_);
   /* update white balance mode */
   s->set_wb_mode(s, (int) this->wb_mode_);  // 0 to 4
-  apply_sensor_option(s, s->set_whitebal, this->awb_);
-  apply_sensor_option(s, s->set_awb_gain, this->awb_gain_);
+  apply_sensor_option(s, s->set_whitebal, this->awb_, "awb");
+  apply_sensor_option(s, s->set_awb_gain, this->awb_gain_, "awb_gain");
   /* update image processing, a sensor without the feature leaves the function pointer unset */
-  apply_sensor_option(s, s->set_sharpness, this->sharpness_);
-  apply_sensor_option(s, s->set_denoise, this->denoise_);
-  apply_sensor_option(s, s->set_lenc, this->lenc_);
-  apply_sensor_option(s, s->set_bpc, this->bpc_);
-  apply_sensor_option(s, s->set_wpc, this->wpc_);
-  apply_sensor_option(s, s->set_dcw, this->dcw_);
-  apply_sensor_option(s, s->set_raw_gma, this->raw_gamma_);
+  apply_sensor_option(s, s->set_sharpness, this->sharpness_, "sharpness");
+  apply_sensor_option(s, s->set_denoise, this->denoise_, "denoise");
+  apply_sensor_option(s, s->set_lenc, this->lenc_, "lenc");
+  apply_sensor_option(s, s->set_bpc, this->bpc_, "bpc");
+  apply_sensor_option(s, s->set_wpc, this->wpc_, "wpc");
+  apply_sensor_option(s, s->set_dcw, this->dcw_, "dcw");
+  apply_sensor_option(s, s->set_raw_gma, this->raw_gamma_, "raw_gamma");
   /* update test pattern */
   s->set_colorbar(s, this->test_pattern_);
 #ifdef USE_ESP32_CAMERA_WINDOW
