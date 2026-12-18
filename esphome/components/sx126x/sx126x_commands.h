@@ -28,7 +28,7 @@ class SX126xCommands {
   void calibrate_image(uint32_t frequency);
   void set_frequency(uint32_t frequency);
   void standby(SX126xStandbyMode mode);
-  void receive(bool boosted_gain = false);
+  void receive();
   void transmit(uint32_t timeout_ms = 0);
   void sleep(bool cold = false);
   void clear_irqs(uint16_t mask = 0xFFFF);
@@ -57,5 +57,6 @@ class SX126xCommands {
   static void encode_packet_params(const RadioProfile &profile, AppliedProfile &applied);
   SX126xSpiDevice spi_device_;
   bool receiving_{false};
+  bool rx_boosted_gain_{false};
 };
 }  // namespace esphome::sx126x

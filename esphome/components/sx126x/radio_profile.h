@@ -95,7 +95,6 @@ struct AppliedProfile {
   uint8_t payload_length{0};
   uint8_t modulation{PACKET_TYPE_LORA};
   bool rx_start{false};
-  bool rx_boosted_gain{false};
   size_t max_packet_size() const { return this->payload_length > 0 ? this->payload_length : 255; }
 };
 }  // namespace esphome::sx126x

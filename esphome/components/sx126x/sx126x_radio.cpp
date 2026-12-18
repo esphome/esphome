@@ -64,7 +64,7 @@ RadioEffects SX126xRadio::retune(uint32_t frequency) {
   // A radio that sleeps keeps a received packet in standby, held, so that reading it puts the radio back to sleep
   const bool hold = !this->applied_.rx_start && this->packet_waiting_();
   if (this->applied_.rx_start) {
-    this->commands_.receive(this->applied_.rx_boosted_gain);
+    this->commands_.receive();
   } else if (!hold) {
     // A CRC error or timeout left flagged would keep DIO1 high, and reading it would wake the radio
     this->commands_.clear_irqs();
@@ -92,7 +92,7 @@ RadioEffects SX126xRadio::change_mode(ModeCommand command, uint8_t arg) {
   this->bus().begin();
   switch (command) {
     case ModeCommand::MODE_COMMAND_RX:
-      this->commands_.receive(this->applied_.rx_boosted_gain);
+      this->commands_.receive();
       break;
     case ModeCommand::MODE_COMMAND_TX:
       this->commands_.transmit();
@@ -220,7 +220,7 @@ bool SX126xRadio::restore_() {
     this->commands_.set_packet_length(this->applied_, this->max_packet_size());
   }
   if (this->applied_.rx_start) {
-    this->commands_.receive(this->applied_.rx_boosted_gain);
+    this->commands_.receive();
   } else {
     this->commands_.sleep();
   }
