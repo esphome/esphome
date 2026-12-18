@@ -319,6 +319,23 @@ api:
             sidebar: true
         - script.execute: report
 
+    - action: nest_hide_msgbox
+      then:
+        - lvgl.widget.hide: nest_msgbox
+        - script.execute: report
+    - action: nest_show_page_b
+      then:
+        - lvgl.page.show:
+            id: nest_page_b
+            lvgl_id: nest_lvgl
+        - script.execute: report
+    - action: nest_show_page_c
+      then:
+        - lvgl.page.show:
+            id: nest_page_c
+            lvgl_id: nest_lvgl
+        - script.execute: report
+
 globals:
   - id: page_a_button_clicks
     type: int
@@ -388,6 +405,12 @@ display:
     dimensions:
       width: 320
       height: 240
+  - platform: snapshot
+    id: nest_display
+    auto_clear_enabled: false
+    dimensions:
+      width: 320
+      height: 240
 
 binary_sensor:
   - platform: template
@@ -436,6 +459,15 @@ binary_sensor:
   - platform: template
     id: menu_encoder_enter
     name: menu_encoder_enter
+  - platform: template
+    id: nest_encoder_left
+    name: nest_encoder_left
+  - platform: template
+    id: nest_encoder_right
+    name: nest_encoder_right
+  - platform: template
+    id: nest_encoder_enter
+    name: nest_encoder_enter
 
 script:
   - id: report
@@ -499,6 +531,11 @@ script:
                 {id(menu_nav_button), "nav_button"},
                 {lv_menu_get_sidebar_header_back_button(id(menu_widget)), "sidebar_back_button"},
                 {id(menu_page_b_button), "page_b_button"},
+                {id(nest_top_button), "top_button"},
+                {id(nest_msgbox_ok), "msgbox_ok"},
+                {id(nest_page_a_button), "page_a_button"},
+                {id(nest_page_b_button), "page_b_button"},
+                {id(nest_page_d_button), "page_d_button"},
             });
           };
           lv_indev_t *encoder = id(paged_encoder)->get_drv();
@@ -540,6 +577,9 @@ script:
           lv_indev_t *menu = id(menu_encoder)->get_drv();
           ESP_LOGI("report", "menu_report page=%u encoder=%s encoder_pressed=%d",
                    (unsigned) id(menu_lvgl).get_current_page(), name(lvgl_test_focused(menu)), lvgl_test_pressed(menu));
+          lv_indev_t *nest = id(nest_encoder)->get_drv();
+          ESP_LOGI("report", "nest_report page=%u encoder=%s encoder_pressed=%d",
+                   (unsigned) id(nest_lvgl).get_current_page(), name(lvgl_test_focused(nest)), lvgl_test_pressed(nest));
 
 lvgl:
   - id: paged_lvgl
@@ -844,6 +884,63 @@ lvgl:
         widgets:
           - button:
               id: menu_page_b_button
+
+  # Focus actions that change the page or a msgbox while an update moves the inputs. On pages B and C the first widget
+  # is disabled but keeps the focus that codegen gave it, so the update moves the focus to the next widget and runs
+  # its on_focus.
+  - id: nest_lvgl
+    displays: nest_display
+    encoders:
+      id: nest_encoder
+      enter_button: nest_encoder_enter
+      sensor:
+        left_button: nest_encoder_left
+        right_button: nest_encoder_right
+    top_layer:
+      widgets:
+        - button:
+            id: nest_top_button
+            align: bottom_left
+    msgboxes:
+      - id: nest_msgbox
+        title: Buttons
+        close_button: false
+        buttons:
+          - id: nest_msgbox_ok
+            text: OK
+    pages:
+      - id: nest_page_a
+        widgets:
+          - button:
+              id: nest_page_a_button
+      - id: nest_page_b
+        widgets:
+          - button:
+              id: nest_page_b_disabled
+              state:
+                disabled: true
+          - button:
+              id: nest_page_b_button
+              y: 50
+              on_focus:
+                - lvgl.widget.show: nest_msgbox
+      - id: nest_page_c
+        widgets:
+          - button:
+              id: nest_page_c_disabled
+              state:
+                disabled: true
+          - button:
+              id: nest_page_c_button
+              y: 50
+              on_focus:
+                - lvgl.page.show:
+                    id: nest_page_d
+                    lvgl_id: nest_lvgl
+      - id: nest_page_d
+        widgets:
+          - button:
+              id: nest_page_d_button
 
   # List items that actions add at run time. This instance is the last, so codegen leaves one of its msgbox
   # groups as the default group of LVGL.

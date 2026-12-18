@@ -332,7 +332,7 @@ class LvglComponent final : public PollingComponent {
   SLOT_LIST_REQUIRES(LVGL_MSGBOX_COUNT)
   void add_msgbox(lv_obj_t *outer, lv_group_t *group) { this->msgboxes_.push_back({outer, group}); }
   /// Move the inputs that have no group of their own to the group of the topmost visible msgbox or the current page.
-  void update_input_group() { this->update_input_group_(nullptr); }
+  void update_input_group();
   lv_group_t *get_focus_group() { return this->active_group_(); }
   /// Make the group of the page or msgbox that shows `parent` the default group of LVGL.
   /// Then the list entries that an action adds to `parent` go into that group.
@@ -408,6 +408,7 @@ class LvglComponent final : public PollingComponent {
                    uint32_t height_rounded);
 #endif
   void flush_cb_(lv_display_t *disp_drv, const lv_area_t *area, uint8_t *color_p);
+  void load_current_page_(lv_screen_load_anim_t anim, uint32_t time);
 
   std::vector<display::Display *> displays_{};
   size_t buffer_frac_{1};
@@ -418,6 +419,11 @@ class LvglComponent final : public PollingComponent {
   uint8_t *draw_buf_{};
   lv_display_t *disp_{};
   lv_group_t *default_group_{};
+#ifdef USE_LVGL_INPUT_GROUPS
+  // The group of the page that the layer widgets are in. It lags the current page while a show_page() called during
+  // an update waits for the update's next pass.
+  lv_group_t *layer_group_{};
+#endif
   // The display's own periodic refresh timer, effectively paused while the display is busy (see
   // displays_busy_()) so LVGL neither renders nor flushes to it, without losing track of
   // invalidated areas. Other timers (indev reading, animations, ...) keep running as normal.
@@ -434,6 +440,9 @@ class LvglComponent final : public PollingComponent {
   bool show_snow_{};
   bool page_wrap_{true};
   bool big_endian_{};
+#ifdef USE_LVGL_INPUT_GROUPS
+  bool updating_input_groups_{};
+#endif
   std::map<lv_group_t *, lv_obj_t *> focus_marks_{};
 
 #ifdef USE_LVGL_IDLE_TRIGGER
@@ -471,15 +480,22 @@ class LvglComponent final : public PollingComponent {
   /// Return nullptr if `outer` is not the outer widget of a msgbox.
   lv_group_t *msgbox_group_(lv_obj_t *outer);
   lv_group_t *active_group_();
-  /// Return the group of the msgbox or page that shows `obj`. A layer widget is in the group of the current page.
+  /// Return the group of the msgbox or page that shows `obj`. A layer widget is in the group that the layer widgets
+  /// were last moved to.
   lv_group_t *get_group_for_(lv_obj_t *obj);
   bool is_on_layer_(lv_obj_t *obj);
   /// Move the top and bottom layer widgets from the group of one page to the group of another page.
   /// Return the widget that had the focus in `from` if it moved to `to`, also when `to` is frozen and does not
   /// give it the focus. Else return nullptr.
   lv_obj_t *move_layer_objs_(lv_group_t *from, lv_group_t *to);
+  /// Return the focused widget that the last move took to the shown page's group, or nullptr. Return `moved_focus`
+  /// if the layer widgets were already there.
+  lv_obj_t *move_layer_objs_to_shown_page_(lv_obj_t *moved_focus);
+  bool input_groups_settled_(lv_group_t *input_group);
+  /// Repeat the moves of the layer widgets and the inputs until nothing that they run changes what is shown.
   /// `moved_focus` is the focused widget that show_page() moved out of the group of the inputs, or nullptr.
-  void update_input_group_(lv_obj_t *moved_focus);
+  void settle_input_groups_(lv_obj_t *moved_focus);
+  void move_inputs_to_(lv_group_t *group, lv_obj_t *moved_focus);
 
   [[no_unique_address]] SlotList<LvMsgboxGroup, LVGL_MSGBOX_COUNT> msgboxes_;
 #endif

@@ -282,35 +282,38 @@ void LvglComponent::add_page(LvPageType *page) {
   page->set_parent(this);
   lv_display_set_default(this->disp_);
   page->setup(this->pages_.size() - 1);
+#ifdef USE_LVGL_INPUT_GROUPS
+  // Codegen puts the layer widgets in the group of the first page
+  if (this->layer_group_ == nullptr)
+    this->layer_group_ = page->group;
+#endif
 }
 
 void LvglComponent::show_page(size_t index, lv_screen_load_anim_t anim, uint32_t time) {
   if (index >= this->pages_.size())
     return;
-#ifdef USE_LVGL_INPUT_GROUPS
-  lv_group_t *previous_group = this->pages_[this->current_page_]->group;
-#endif
   this->current_page_ = index;
 #ifdef USE_LVGL_INPUT_GROUPS
-  lv_group_t *target = this->pages_[index]->group;
-  lv_obj_t *moved_focus = this->move_layer_objs_(previous_group, target);
-  // Focus events during the move can show another page. The bound stops an action that changes page on every move.
-  for (size_t hops = 0; hops != this->pages_.size(); hops++) {
-    lv_group_t *shown = this->pages_[this->current_page_]->group;
-    if (shown == target)
-      break;
-    moved_focus = this->move_layer_objs_(target, shown);
-    target = shown;
+  if (this->updating_input_groups_) {
+    this->load_current_page_(anim, time);
+    return;
   }
+  this->updating_input_groups_ = true;
+  lv_obj_t *moved_focus = this->move_layer_objs_to_shown_page_(nullptr);
 #endif
+  this->load_current_page_(anim, time);
+#ifdef USE_LVGL_INPUT_GROUPS
+  this->settle_input_groups_(moved_focus);
+  this->updating_input_groups_ = false;
+#endif
+}
+
+void LvglComponent::load_current_page_(lv_screen_load_anim_t anim, uint32_t time) {
   if (anim == LV_SCREEN_LOAD_ANIM_NONE) {
     lv_screen_load(this->pages_[this->current_page_]->obj);
   } else {
     lv_screen_load_anim(this->pages_[this->current_page_]->obj, anim, time, 0, false);
   }
-#ifdef USE_LVGL_INPUT_GROUPS
-  this->update_input_group_(moved_focus);
-#endif
 }
 
 #ifdef USE_LVGL_INPUT_GROUPS
@@ -331,8 +334,6 @@ bool LvglComponent::is_on_layer_(lv_obj_t *obj) {
 // except the old focus. The old focus is used only after group_contains() finds it in `to`. The loop moves
 // forward, so the layer widgets keep their order in the new group.
 lv_obj_t *LvglComponent::move_layer_objs_(lv_group_t *from, lv_group_t *to) {
-  if (from == to)
-    return nullptr;
   lv_obj_t *focused = lv_group_get_focused(from);
   // lv_group_add_obj() removes the widget from `from` but does not stop edit mode. Then the next widget that gets
   // the focus in `from` is in edit mode.
@@ -351,6 +352,24 @@ lv_obj_t *LvglComponent::move_layer_objs_(lv_group_t *from, lv_group_t *to) {
   // lv_group_focus_obj() does nothing to a frozen group, so a frozen focus on the new page does not change
   lv_group_focus_obj(focused);
   return group_contains(to, focused) ? focused : nullptr;
+}
+
+lv_obj_t *LvglComponent::move_layer_objs_to_shown_page_(lv_obj_t *moved_focus) {
+  // Focus events during a move can show another page. The bound stops an action that changes page on every move.
+  for (size_t hops = 0; hops != this->pages_.size(); hops++) {
+    lv_group_t *shown = this->pages_[this->current_page_]->group;
+    if (shown == this->layer_group_)
+      break;
+    lv_group_t *from = this->layer_group_;
+    this->layer_group_ = shown;
+    moved_focus = this->move_layer_objs_(from, shown);
+  }
+  return moved_focus;
+}
+
+bool LvglComponent::input_groups_settled_(lv_group_t *input_group) {
+  bool layers_settled = this->pages_.empty() || this->pages_[this->current_page_]->group == this->layer_group_;
+  return layers_settled && this->active_group_() == input_group;
 }
 
 lv_group_t *LvglComponent::msgbox_group_(lv_obj_t *outer) {
@@ -389,12 +408,35 @@ lv_group_t *LvglComponent::get_group_for_(lv_obj_t *obj) {
       return page->group;
   }
   if (this->is_on_layer_(obj))
-    return this->pages_[this->current_page_]->group;
+    return this->layer_group_;
   return this->default_group_;
 }
 
-void LvglComponent::update_input_group_(lv_obj_t *moved_focus) {
-  lv_group_t *group = this->active_group_();
+void LvglComponent::update_input_group() {
+  if (this->updating_input_groups_)
+    return;
+  this->updating_input_groups_ = true;
+  this->settle_input_groups_(nullptr);
+  this->updating_input_groups_ = false;
+}
+
+// The events sent by each pass run user actions. A show_page() or update_input_group() that one of them calls only
+// changes the page or returns, and the next pass moves the layer widgets and the inputs. The bound allows a change
+// through every group once and stops actions that change the group on every pass.
+void LvglComponent::settle_input_groups_(lv_obj_t *moved_focus) {
+  const size_t max_passes = this->pages_.size() + this->msgboxes_.size() + 1;
+  for (size_t pass = 0; pass != max_passes; pass++) {
+    moved_focus = this->move_layer_objs_to_shown_page_(moved_focus);
+    lv_group_t *group = this->active_group_();
+    this->move_inputs_to_(group, moved_focus);
+    if (this->input_groups_settled_(group))
+      return;
+    moved_focus = nullptr;
+  }
+  ESP_LOGW(TAG, "Focus actions kept changing the page or msgbox; encoders and keypads may not be in the shown group");
+}
+
+void LvglComponent::move_inputs_to_(lv_group_t *group, lv_obj_t *moved_focus) {
   lv_group_set_default(group);
   // lv_group_add_obj() gives the focus to the first widget in a group before codegen hides or disables it. Do
   // this check before the inputs move, because the press check below must use the new focus.
@@ -404,6 +446,9 @@ void LvglComponent::update_input_group_(lv_obj_t *moved_focus) {
     // as LVGL does on all changes of edit mode.
     lv_group_set_editing(group, false);
     lv_group_focus_next(group);
+    // An action run by these events changed what is shown. Leave the inputs where they are for the next pass.
+    if (this->active_group_() != group)
+      return;
   }
   bool input_moved = false;
   for (lv_indev_t *indev : this->ungrouped_inputs_) {
@@ -446,10 +491,6 @@ void LvglComponent::update_input_group_(lv_obj_t *moved_focus) {
       lv_group_set_editing(group, false);
     }
   }
-  // The events sent above run user actions. If one of them showed or hid a msgbox or changed the page, its own
-  // update ran first, and this update then moved the inputs back to the group it found at the start.
-  if (this->active_group_() != group)
-    this->update_input_group_(nullptr);
 }
 #endif
 
