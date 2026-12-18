@@ -52,6 +52,7 @@ CONF_I2S_LRCLK_PIN = "i2s_lrclk_pin"
 
 CONF_I2S_AUDIO_ID = "i2s_audio_id"
 CONF_FULL_DUPLEX = "full_duplex"
+CONF_KEEP_TX_ACTIVE = "keep_tx_active"
 CONF_I2S_COMM_FMT = "i2s_comm_fmt"
 CONF_SPDIF_MODE = "spdif_mode"
 
@@ -228,6 +229,7 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_I2S_BCLK_PIN): pins.internal_gpio_output_pin_number,
         cv.Optional(CONF_I2S_MCLK_PIN): pins.internal_gpio_output_pin_number,
         cv.Optional(CONF_FULL_DUPLEX, default=False): cv.boolean,
+        cv.Optional(CONF_KEEP_TX_ACTIVE, default=False): cv.boolean,
     },
 )
 
@@ -284,7 +286,7 @@ def _assign_ports() -> None:
             next_port += 1
 
 
-def _validate_full_duplex(bus_id: ID) -> None:
+def _validate_full_duplex(bus_id: ID, *, keep_tx_active: bool) -> None:
     """Check that a full duplex bus has one microphone and speakers that can share its clocks and TX channel."""
     on_bus = {CONF_I2S_AUDIO_ID: bus_id}
     microphones = fv.platform_entries(
@@ -315,6 +317,11 @@ def _validate_full_duplex(bus_id: ID) -> None:
                     f"The microphone and speaker '{speaker[CONF_ID]}' on '{CONF_FULL_DUPLEX}' bus "
                     f"'{bus_id}' must use the same '{key}'"
                 )
+    if keep_tx_active and microphone[CONF_I2S_MODE] != CONF_PRIMARY:
+        raise cv.Invalid(
+            f"'{CONF_KEEP_TX_ACTIVE}' requires '{CONF_I2S_MODE}: {CONF_PRIMARY}' "
+            f"on bus '{bus_id}'"
+        )
     # The TX channel is set up once from one speaker's configuration, and the speakers take turns using it
     first = speakers[0]
     for speaker in speakers[1:]:
@@ -360,9 +367,13 @@ def _final_validate(_: ConfigType) -> None:
 
     data = _get_data()
     for config in i2s_audio_configs:
+        if config.get(CONF_KEEP_TX_ACTIVE, False) and not config[CONF_FULL_DUPLEX]:
+            raise cv.Invalid(f"'{CONF_KEEP_TX_ACTIVE}' requires '{CONF_FULL_DUPLEX}'")
         bus_id = config[CONF_ID]
         if config[CONF_FULL_DUPLEX]:
-            _validate_full_duplex(bus_id)
+            _validate_full_duplex(
+                bus_id, keep_tx_active=config.get(CONF_KEEP_TX_ACTIVE, False)
+            )
             data.full_duplex_buses.add(str(bus_id))
         on_bus = {CONF_I2S_AUDIO_ID: bus_id}
         users = len(
@@ -403,6 +414,8 @@ async def to_code(config: ConfigType) -> None:
     cg.add_optional(var.set_mclk_pin, config.get(CONF_I2S_MCLK_PIN))
     if config[CONF_FULL_DUPLEX]:
         cg.add_define("USE_I2S_AUDIO_FULL_DUPLEX")
+        if config[CONF_KEEP_TX_ACTIVE]:
+            cg.add(var.set_keep_tx_active(True))
 
 
 FILTER_SOURCE_FILES = filter_source_files_from_defines(
