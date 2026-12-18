@@ -2,8 +2,12 @@
 
 from functools import cache
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .const import PLACEHOLDER_SECTION_MARKERS, SECTION_MAPPING
+
+if TYPE_CHECKING:
+    from esphome.types import ConfigType
 
 # Import namespace constant from parent module
 # Note: This would create a circular import if done at module level,
@@ -121,3 +125,38 @@ def parse_symbol_line(line: str) -> tuple[str, str, int, str] | None:
         return (section, name, size, address)
 
     return None
+
+
+def describe_auto_ids(config: "ConfigType") -> dict[str, str]:
+    """Label each generated id with its type and where it sits in the YAML.
+
+    "applyaction_id_3" -> "ApplyAction switch.turn_on in gate.open_action.then[0]"; the
+    path starts at the nearest block with a user-set id, or at the top-level key.
+    """
+    from esphome.config import iter_ids
+    from esphome.const import CONF_ID, CONF_TYPE_ID
+    from esphome.core import ID
+    from esphome.yaml_util import _fmt_segment
+
+    labels: dict[str, str] = {}
+    for id_, path in iter_ids(config):
+        if not id_.is_declaration or id_.is_manual or id_.type is None:
+            continue
+        segment = path[:-1]
+        node = config
+        for depth, key in enumerate(path[:-1], 1):
+            node = node[key]
+            if (
+                isinstance(node, dict)
+                and isinstance(owner := node.get(CONF_ID), ID)
+                and owner.is_manual
+            ):
+                segment = [owner.id, *path[depth:-1]]
+        type_name = str(id_.type).split("<", 1)[0].rsplit("::", 1)[-1]
+        # An action's type_id sits next to its key ("delay", "switch.turn_on")
+        if path[-1] == CONF_TYPE_ID and (
+            action := next((k for k in node if k != CONF_TYPE_ID), None)
+        ):
+            type_name = f"{type_name} {action}"
+        labels[id_.id] = f"{type_name} in {_fmt_segment(segment, sep='.')}"
+    return labels

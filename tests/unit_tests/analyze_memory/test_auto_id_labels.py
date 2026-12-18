@@ -1,0 +1,70 @@
+"""Tests for labelling generated ids with their place in the YAML."""
+
+from esphome import codegen as cg
+from esphome.analyze_memory.cli import _format_pstorage_name
+from esphome.analyze_memory.helpers import describe_auto_ids
+from esphome.core import ID
+
+
+def _id(name: str, type_name: str, *, manual: bool = False) -> ID:
+    return ID(
+        name,
+        is_declaration=True,
+        type=cg.esphome_ns.class_(type_name),
+        is_manual=manual,
+    )
+
+
+def test_describe_auto_ids() -> None:
+    config = {
+        "cover": [
+            {
+                "id": _id("gate", "Cover", manual=True),
+                "open_action": {
+                    "automation_id": _id("automation_id", "Automation"),
+                    "then": [
+                        {
+                            "switch.turn_on": {"id": "relay"},
+                            "type_id": _id("applyaction_id", "ApplyAction"),
+                        },
+                        {
+                            "if": {
+                                "then": [
+                                    {
+                                        "delay": 200,
+                                        "type_id": _id("delayaction_id", "DelayAction"),
+                                    }
+                                ]
+                            },
+                            "type_id": _id("ifaction_id", "IfAction"),
+                        },
+                    ],
+                },
+            }
+        ],
+        "logger": {"id": _id("logger_logger_id", "Logger"), "baud_rate": 0},
+    }
+    assert describe_auto_ids(config) == {
+        "automation_id": "Automation in gate.open_action",
+        "applyaction_id": "ApplyAction switch.turn_on in gate.open_action.then[0]",
+        "ifaction_id": "IfAction if in gate.open_action.then[1]",
+        "delayaction_id": "DelayAction delay in gate.open_action.then[1].if.then[0]",
+        "logger_logger_id": "Logger in logger",
+    }
+
+
+def test_format_pstorage_name_uses_label() -> None:
+    labels = {"delayaction_id_3": "DelayAction delay in gate.open_action.then[2]"}
+    assert (
+        _format_pstorage_name("esphome__delayaction_id_3__pstorage", labels)
+        == "storage for DelayAction delay in gate.open_action.then[2]"
+    )
+    # Without a label, and outside analyze-memory (CI extract), the id is kept
+    assert (
+        _format_pstorage_name("esphome__delayaction_id_4__pstorage", labels)
+        == "storage for delayaction_id_4"
+    )
+    assert (
+        _format_pstorage_name("esphome__delayaction_id_3__pstorage")
+        == "storage for delayaction_id_3"
+    )

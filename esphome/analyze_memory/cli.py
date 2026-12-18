@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import heapq
 import json
 from operator import itemgetter
 from pathlib import Path
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from . import (
     _COMPONENT_API,
@@ -27,19 +27,28 @@ if TYPE_CHECKING:
     from . import ComponentMemory, StringLiteral
 
 
-def _format_pstorage_name(name: str) -> str:
-    """Format a __pstorage symbol as 'storage for {id}'."""
+def _format_pstorage_name(name: str, labels: Mapping[str, str] | None = None) -> str:
+    """Format a __pstorage symbol as 'storage for {id}', or its label from the config."""
     if not name.endswith(_PSTORAGE_SUFFIX):
         return name
     prefix = name[: -len(_PSTORAGE_SUFFIX)]
     # Strip component namespace prefix: {component}__{id} -> {id}
     dunder_pos = prefix.find("__")
     var_id = prefix[dunder_pos + 2 :] if dunder_pos != -1 else prefix
+    if labels and (label := labels.get(var_id)):
+        return f"storage for {label}"
     return f"storage for {var_id}"
 
 
 class MemoryAnalyzerCLI(MemoryAnalyzer):
     """Memory analyzer with CLI-specific report generation."""
+
+    def __init__(
+        self, *args: Any, id_labels: Mapping[str, str] | None = None, **kwargs: Any
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        # Generated id -> what it is and where in the YAML, from describe_auto_ids()
+        self.id_labels: Mapping[str, str] = id_labels or {}
 
     # Symbol size threshold for detailed analysis
     SYMBOL_SIZE_THRESHOLD: int = (
@@ -168,7 +177,7 @@ class MemoryAnalyzerCLI(MemoryAnalyzer):
 
         Placement new storage symbols are formatted as "storage for {id}".
         """
-        display_name = _format_pstorage_name(demangled)
+        display_name = _format_pstorage_name(demangled, self.id_labels)
         section_label = ""
         if section in RAM_SECTIONS:
             section_label = f" [{section[1:]}]"  # .data -> [data], .bss -> [bss]
@@ -196,7 +205,7 @@ class MemoryAnalyzerCLI(MemoryAnalyzer):
             # Format section label
             section_label = f"[{section[1:]}]" if section else ""
             # Format storage symbols readably
-            display_name = _format_pstorage_name(demangled)
+            display_name = _format_pstorage_name(demangled, self.id_labels)
             # Truncate if too long
             demangled_display = (
                 f"{display_name[:truncate_limit]}..."
@@ -748,7 +757,7 @@ class MemoryAnalyzerCLI(MemoryAnalyzer):
                 for _symbol, demangled, size, section in large_ram_syms[:10]:
                     # Format section label consistently by stripping leading dot
                     section_label = section.lstrip(".") if section else ""
-                    display_name = _format_pstorage_name(demangled)
+                    display_name = _format_pstorage_name(demangled, self.id_labels)
                     # Add ellipsis if name is truncated
                     display_name = (
                         f"{display_name[:70]}..."
