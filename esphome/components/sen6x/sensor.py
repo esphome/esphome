@@ -33,6 +33,7 @@ from esphome.const import (
     CONF_PMC_10_0,
     CONF_STARTUP_DELAY,
     CONF_STD_INITIAL,
+    CONF_STORE_BASELINE,
     CONF_TEMPERATURE,
     CONF_TEMPERATURE_COMPENSATION,
     CONF_TIME_CONSTANT,
@@ -195,6 +196,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_STARTUP_DELAY, default="60s"): cv.time_period_range(
                 cv.positive_time_period_milliseconds, max="1h"
             ),
+            cv.Optional(CONF_STORE_BASELINE, default=True): cv.boolean,
             cv.Optional(CONF_TEMPERATURE_COMPENSATION): cv.Schema(
                 {
                     cv.Optional(CONF_OFFSET, default=0): cv.float_range(
@@ -230,6 +232,10 @@ async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_SEN6X_NUMBER_CONCENTRATION")
 
     cg.add(var.set_startup_delay(config[CONF_STARTUP_DELAY]))
+    # Only the VOC algorithm has a state the device can hand out and take back
+    if config[CONF_STORE_BASELINE] and CONF_VOC_INDEX in config:
+        cg.add_define("USE_SEN6X_STORE_BASELINE")
+        cg.add(var.set_store_baseline(True))
 
     if (comp := config.get(CONF_TEMPERATURE_COMPENSATION)) is not None:
         cg.add(
