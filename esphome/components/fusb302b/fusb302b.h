@@ -98,7 +98,7 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   void publish_state_(PdState state);
   void queue_event_(uint8_t event);
 
-  InternalGPIOPin *interrupt_pin_;
+  InternalGPIOPin *interrupt_pin_;  // nullptr means the task polls the chip.
   StaticTask task_;
 
   // PHY task only
