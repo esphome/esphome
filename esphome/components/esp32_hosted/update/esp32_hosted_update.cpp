@@ -1,4 +1,4 @@
-#if defined(USE_ESP32_VARIANT_ESP32H2) || defined(USE_ESP32_VARIANT_ESP32P4)
+#if defined(USE_ESP32_VARIANT_ESP32C5) || defined(USE_ESP32_VARIANT_ESP32H2) || defined(USE_ESP32_VARIANT_ESP32P4)
 #include "esp32_hosted_update.h"
 #include "esphome/components/watchdog/watchdog.h"
 #include "esphome/components/sha256/sha256.h"
@@ -120,8 +120,8 @@ void Esp32HostedUpdate::setup() {
   esp_err_t err;
   {
     watchdog::WatchdogManager wdt(VERSION_WDT_TIMEOUT_MS);
-#ifndef USE_WIFI
-    // If WiFi is not present, connect to the coprocessor
+#if !defined(USE_WIFI) || defined(CONFIG_SOC_WIFI_SUPPORTED)
+    // Only WiFi through the coprocessor has already connected to it
     esp_hosted_connect_to_slave();  // NOLINT
 #endif
     err = esp_hosted_get_coprocessor_fwversion(&ver_info);
@@ -576,9 +576,11 @@ void Esp32HostedUpdate::perform(bool force) {
     if (err != ESP_OK) {
       ESP_LOGE(TAG, "Failed to activate OTA: %s", esp_err_to_name(err));
     }
+#ifndef CONFIG_SOC_WIFI_SUPPORTED
     // esp_wifi_remote registers esp_wifi_stop with esp_restart; that RPC to the
     // rebooting coprocessor blocks until the task watchdog fires
     esp_unregister_shutdown_handler(reinterpret_cast<shutdown_handler_t>(esp_wifi_stop));
+#endif
     arch_restart();
   });
 }
