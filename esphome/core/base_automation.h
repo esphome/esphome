@@ -233,9 +233,26 @@ template<typename... Ts> class DelayAction : public Action<Ts...> {
   }
 };
 
+/// A before or after run of an ApplyDelayAction in progress, on the stack. The delay's num_running_ also counts
+/// a pending delay, which a restart from inside the run can start, so the run checks its own flag instead.
+struct ApplyDelayRun {
+  int running;
+  const void *owner;
+  ApplyDelayRun *prev;
+};
+/// Runs in progress, innermost first; one pointer for all delays, as automations run only on the main loop.
+inline ApplyDelayRun *apply_delay_runs{nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+/// Marks the runs of `owner` in progress as stopped; one shared copy, as only a stop reaches it.
+inline void __attribute__((noinline)) apply_delay_stop_runs(const void *owner) {
+  for (ApplyDelayRun *run = apply_delay_runs; run != nullptr; run = run->prev) {
+    if (run->owner == owner)
+      run->running = 0;
+  }
+}
+
 /// A delay with the merged runs of synchronous actions before and after it, so the three take one object.
-/// Before and After are ApplyRunAction-style functions, or nullptr when that side has none. Both read
-/// num_running_: a stop during Before skips the delay, and a stop during After skips the rest of the list.
+/// Before and After are ApplyRunAction-style functions, or nullptr when that side has none. A stop during
+/// Before skips the delay, and a stop during After skips the rest of the list.
 template<auto Before, auto After, typename... Ts> class ApplyDelayAction final : public DelayAction<Ts...> {
  public:
   // User provided, not "= default": `new(p) ApplyDelayAction()` would zero-fill .bss that is already zero.
@@ -244,8 +261,7 @@ template<auto Before, auto After, typename... Ts> class ApplyDelayAction final :
   void play_complex(const Ts &...x) override {
     this->num_running_++;
     if constexpr (!std::is_null_pointer_v<decltype(Before)>) {
-      Before(this->num_running_, x...);
-      if (this->num_running_ == 0)
+      if (!this->run_<Before>(x...))
         return;
     }
     if constexpr (std::is_null_pointer_v<decltype(After)>) {
@@ -253,13 +269,26 @@ template<auto Before, auto After, typename... Ts> class ApplyDelayAction final :
     } else {
       this->schedule_(
           [this, x...]() mutable {
-            if (this->num_running_ == 0)
-              return;
-            After(this->num_running_, x...);
-            this->play_next_(x...);
+            if (this->num_running_ > 0 && this->run_<After>(x...))
+              this->play_next_(x...);
           },
           x...);
     }
+  }
+
+  void stop() override {
+    DelayAction<Ts...>::stop();
+    apply_delay_stop_runs(this);
+  }
+
+ protected:
+  /// Returns false if the automation was stopped during the run.
+  template<auto Fn> bool run_(const Ts &...x) {
+    ApplyDelayRun run{1, this, apply_delay_runs};
+    apply_delay_runs = &run;
+    Fn(run.running, x...);
+    apply_delay_runs = run.prev;
+    return run.running != 0;
   }
 };
 

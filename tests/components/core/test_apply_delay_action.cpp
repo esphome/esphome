@@ -16,13 +16,25 @@ struct DelayState {
   std::vector<int> log{};
   ActionList<DelayState *> *stop_in_before{nullptr};
   ActionList<DelayState *> *stop_in_after{nullptr};
+  // Restarted once from inside the run, like a script in restart mode executing itself
+  ActionList<DelayState *> *restart_in_before{nullptr};
+  ActionList<DelayState *> *restart_in_after{nullptr};
 };
+
+void restart(ActionList<DelayState *> *&list, DelayState *state) {
+  ActionList<DelayState *> *to_restart = list;
+  list = nullptr;
+  to_restart->stop();
+  to_restart->play(state);
+}
 
 // Generated-style run functions: one block per action, with a stop check between them
 void before_run(const int &running, DelayState *const &state) {
   state->log.push_back(1);
   if (state->stop_in_before != nullptr)
     state->stop_in_before->stop();
+  if (state->restart_in_before != nullptr)
+    restart(state->restart_in_before, state);
   if (!running)
     return;
   state->log.push_back(2);
@@ -32,6 +44,8 @@ void after_run(const int &running, DelayState *const &state) {
   state->log.push_back(3);
   if (state->stop_in_after != nullptr)
     state->stop_in_after->stop();
+  if (state->restart_in_after != nullptr)
+    restart(state->restart_in_after, state);
   if (!running)
     return;
   state->log.push_back(4);
@@ -108,6 +122,35 @@ TEST(ApplyDelayAction, StopInAfterSkipsTheRestOfTheList) {
   f.list_.play(&f.state_);
   run_scheduler();
   EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 3}));
+  EXPECT_FALSE(f.list_.is_running());
+}
+
+TEST(ApplyDelayAction, RestartInBeforeStopsOnlyTheOuterRun) {
+  ApplyDelayFixture<before_run, after_run> f;
+  f.state_.restart_in_before = &f.list_;
+
+  f.list_.play(&f.state_);
+  // The outer run stops after its first action; the restarted run reaches its delay
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 1, 2}));
+  EXPECT_TRUE(f.list_.is_running());
+
+  run_scheduler();
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 1, 2, 3, 4, 5}));
+  EXPECT_FALSE(f.list_.is_running());
+}
+
+TEST(ApplyDelayAction, RestartInAfterStopsOnlyTheOuterRun) {
+  ApplyDelayFixture<before_run, after_run> f;
+
+  f.list_.play(&f.state_);
+  f.state_.restart_in_after = &f.list_;
+  run_scheduler();
+  // The outer run stops after its first after-action; the restarted run waits in its delay
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 3, 1, 2}));
+  EXPECT_TRUE(f.list_.is_running());
+
+  run_scheduler();
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 3, 1, 2, 3, 4, 5}));
   EXPECT_FALSE(f.list_.is_running());
 }
 
