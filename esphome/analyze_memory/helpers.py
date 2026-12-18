@@ -133,6 +133,7 @@ def describe_auto_ids(config: "ConfigType") -> dict[str, str]:
     "applyaction_id_3" -> "ApplyAction switch.turn_on in gate.open_action.then[0]"; the
     path starts at the nearest block with a user-set id, or at the top-level key.
     """
+    from esphome.automation import ACTION_REGISTRY, CONDITION_REGISTRY
     from esphome.config import iter_ids
     from esphome.const import CONF_ID, CONF_TYPE_ID
     from esphome.core import ID
@@ -153,9 +154,13 @@ def describe_auto_ids(config: "ConfigType") -> dict[str, str]:
             ):
                 segment = [owner.id, *path[depth:-1]]
         type_name = str(id_.type).split("<", 1)[0].rsplit("::", 1)[-1]
-        # An action's type_id sits next to its key ("delay", "switch.turn_on")
+        # An action's or condition's type_id sits next to its registry key ("delay",
+        # "switch.turn_on"); other type_id users (remote_receiver) have none
         if path[-1] == CONF_TYPE_ID and (
-            action := next((k for k in node if k != CONF_TYPE_ID), None)
+            action := next(
+                (k for k in node if k in ACTION_REGISTRY or k in CONDITION_REGISTRY),
+                None,
+            )
         ):
             type_name = f"{type_name} {action}"
         labels[id_.id] = f"{type_name} in {_fmt_segment(segment, sep='.')}"

@@ -1,8 +1,9 @@
 """Tests for labelling generated ids with their place in the YAML."""
 
 from esphome import codegen as cg
-from esphome.analyze_memory.cli import _format_pstorage_name
+from esphome.analyze_memory.cli import _format_pstorage_name, _truncate_name
 from esphome.analyze_memory.helpers import describe_auto_ids
+from esphome.components import switch  # noqa: F401  registers switch.turn_on
 from esphome.core import ID
 
 
@@ -43,6 +44,13 @@ def test_describe_auto_ids() -> None:
             }
         ],
         "logger": {"id": _id("logger_logger_id", "Logger"), "baud_rate": 0},
+        # remote_receiver binary sensors carry a type_id but are not actions
+        "binary_sensor": [
+            {
+                "platform": "remote_receiver",
+                "type_id": _id("rawbinarysensor_id", "RawBinarySensor"),
+            }
+        ],
     }
     assert describe_auto_ids(config) == {
         "automation_id": "Automation in gate.open_action",
@@ -50,6 +58,7 @@ def test_describe_auto_ids() -> None:
         "ifaction_id": "IfAction if in gate.open_action.then[1]",
         "delayaction_id": "DelayAction delay in gate.open_action.then[1].if.then[0]",
         "logger_logger_id": "Logger in logger",
+        "rawbinarysensor_id": "RawBinarySensor in binary_sensor[0]",
     }
 
 
@@ -57,7 +66,7 @@ def test_format_pstorage_name_uses_label() -> None:
     labels = {"delayaction_id_3": "DelayAction delay in gate.open_action.then[2]"}
     assert (
         _format_pstorage_name("esphome__delayaction_id_3__pstorage", labels)
-        == "storage for DelayAction delay in gate.open_action.then[2]"
+        == "storage for delayaction_id_3: DelayAction delay in gate.open_action.then[2]"
     )
     # Without a label, and outside analyze-memory (CI extract), the id is kept
     assert (
@@ -68,3 +77,14 @@ def test_format_pstorage_name_uses_label() -> None:
         _format_pstorage_name("esphome__delayaction_id_3__pstorage")
         == "storage for delayaction_id_3"
     )
+
+
+def test_truncate_name_keeps_the_ends_of_storage_lines() -> None:
+    name = "storage for delayaction_id_3: DelayAction delay in gate.on_release[0].then[1].if.then[1]"
+    short = _truncate_name(name, 55)
+    assert len(short) == 55
+    assert short.startswith("storage for delayaction_id_3")
+    assert short.endswith("if.then[1]")
+    # Other names keep their start, as before
+    assert _truncate_name("x" * 60, 55) == "x" * 52 + "..."
+    assert _truncate_name("short", 55) == "short"
