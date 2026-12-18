@@ -353,12 +353,13 @@ void VoiceAssistant::handle_channel_stall_(size_t available, size_t available2) 
 }
 
 void VoiceAssistant::stop_pipeline_without_client_() {
-  if (this->state_ == State::IDLE || this->state_ == State::STOP_MICROPHONE ||
-      this->state_ == State::STOPPING_MICROPHONE) {
+  if (this->state_ == State::IDLE)
     return;
-  }
-  if (this->mic_source_->is_running() || (this->mic_source2_ && this->mic_source2_->is_running()) ||
-      this->state_ == State::STARTING_MICROPHONE) {
+  if (this->state_ == State::STOP_MICROPHONE || this->state_ == State::STOPPING_MICROPHONE) {
+    // A response or follow-up queued behind the shutdown waits for the client that is gone
+    this->desired_state_ = State::IDLE;
+  } else if (this->mic_source_->is_running() || (this->mic_source2_ && this->mic_source2_->is_running()) ||
+             this->state_ == State::STARTING_MICROPHONE) {
     this->set_state_(State::STOP_MICROPHONE, State::IDLE);
   } else {
     this->set_state_(State::IDLE, State::IDLE);
@@ -373,11 +374,40 @@ void VoiceAssistant::stop_pipeline_without_client_() {
 #endif
 }
 
+void VoiceAssistant::abandon_replaced_client_() {
+#ifdef USE_MEDIA_PLAYER
+  if ((this->media_player_ != nullptr) && ((this->media_player_response_state_ == MediaPlayerResponseState::URL_SENT) ||
+                                           (this->media_player_response_state_ == MediaPlayerResponseState::PLAYING))) {
+    this->media_player_->make_call()
+        .set_command(media_player::MEDIA_PLAYER_COMMAND_STOP)
+        .set_announcement(true)
+        .perform();
+  }
+  this->media_player_response_state_ = MediaPlayerResponseState::IDLE;
+  this->started_streaming_tts_ = false;
+#endif
+#ifdef USE_SPEAKER
+  if ((this->speaker_ != nullptr) &&
+      ((this->state_ == State::STREAMING_RESPONSE) || (this->state_ == State::RESPONSE_FINISHED) ||
+       (this->desired_state_ == State::STREAMING_RESPONSE))) {
+    this->speaker_->stop();
+  }
+  this->cancel_timeout(SPEAKER_IDLE_TIMEOUT_ID);
+  this->wait_for_stream_end_ = false;
+  this->stream_ended_ = false;
+#endif
+  this->stop_pipeline_without_client_();
+}
+
 void VoiceAssistant::loop() {
   if (this->api_client_ == nullptr && this->state_ != State::IDLE && this->state_ != State::STOP_MICROPHONE &&
       this->state_ != State::STOPPING_MICROPHONE) {
     this->stop_pipeline_without_client_();
     return;
+  }
+  if (this->client_connected_pending_ && this->state_ == State::IDLE) {
+    this->client_connected_pending_ = false;
+    this->fire_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_CLIENT_CONNECTED);
   }
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
   this->update_wake_word_audio_();
@@ -733,13 +763,17 @@ void VoiceAssistant::client_subscription(api::APIConnection *client, bool subscr
       return;
     }
     this->api_client_ = nullptr;
+    // A client that never got on_client_connected gets no on_client_disconnected either
+    const bool connected = !this->client_connected_pending_;
+    this->client_connected_pending_ = false;
     // on_client_connected re-arms the wake word, so a pipeline cut off by the disconnect fires no on_end
     this->end_pending_ = false;
     this->end_run_();
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
     this->wake_word_audio_requested_ = false;
 #endif
-    this->fire_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_CLIENT_DISCONNECTED);
+    if (connected)
+      this->fire_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_CLIENT_DISCONNECTED);
     return;
   }
 
@@ -754,8 +788,7 @@ void VoiceAssistant::client_subscription(api::APIConnection *client, bool subscr
              client->get_peername_to(new_peername), this->api_client_->get_name(),
              this->api_client_->get_peername_to(current_peername));
     this->client_subscription(this->api_client_, false);
-    // The new client must not get the audio of a pipeline it did not start
-    this->stop_pipeline_without_client_();
+    this->abandon_replaced_client_();
   }
 
   this->api_client_ = client;
@@ -766,6 +799,11 @@ void VoiceAssistant::client_subscription(api::APIConnection *client, bool subscr
   // So is_wake_word_audio_active() reflects a failed allocation in on_client_connected
   this->update_wake_word_audio_();
 #endif
+  if (this->state_ != State::IDLE) {
+    // A start from on_client_connected would be dropped while the old pipeline shuts down
+    this->client_connected_pending_ = true;
+    return;
+  }
   this->fire_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_CLIENT_CONNECTED);
 }
 
@@ -1184,9 +1222,10 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         return;
       }
       ESP_LOGD(TAG, "Response URL: \"%s\"", url.c_str());
-      this->defer([this, url]() {
+      this->defer([this, url, client = this->api_client_]() {
 #ifdef USE_MEDIA_PLAYER
-        if ((this->media_player_ != nullptr) && (!this->started_streaming_tts_)) {
+        // A client that replaced the sender in the meantime did not ask for this response
+        if ((this->media_player_ != nullptr) && (!this->started_streaming_tts_) && (this->api_client_ == client)) {
           this->expect_media_player_response_();
 
           this->media_player_->make_call().set_media_url(url).set_announcement(true).perform();

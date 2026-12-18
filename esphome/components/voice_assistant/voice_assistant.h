@@ -352,8 +352,11 @@ class VoiceAssistant final : public Component {
   }
   /// Mark Home Assistant's run as over and drop the RUN_END fallback timer
   void end_run_();
-  /// Return to idle after the client of the current pipeline is gone
+  /// Return to idle after the client of the current pipeline is gone, also from a microphone shutdown that is
+  /// already running
   void stop_pipeline_without_client_();
+  /// Stop what a replaced client left running, its response included, before the new client gets the device
+  void abandon_replaced_client_();
   /// Stop a playing or queued response and tell Home Assistant when the TTS stream is still open
   void cancel_response_();
   bool start_udp_socket_();
@@ -471,6 +474,8 @@ class VoiceAssistant final : public Component {
   // Set by each local start; a conversation that Home Assistant starts first uses the default
   bool silence_detection_{true};
   bool continue_conversation_{false};
+  // A new client replaced a stale one; on_client_connected waits until the old pipeline is idle
+  bool client_connected_pending_{false};
   bool udp_socket_running_{false};
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
   bool wake_word_audio_requested_{false};

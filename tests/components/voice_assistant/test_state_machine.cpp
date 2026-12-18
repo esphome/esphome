@@ -722,6 +722,80 @@ TEST_F(VoiceAssistantStateMachine, NewSubscriberEndsTheRunOfTheStaleOne) {
   EXPECT_TRUE(reconnected.requests[0].start);
 }
 
+TEST_F(VoiceAssistantStateMachine, NewSubscriberAfterTheEndOfSpeechCanStartAPipeline) {
+  this->start_pipeline();
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_START);
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_STT_START);
+  // The microphone is still stopping and the device waits for the response of the old client
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_STT_VAD_END);
+
+  api::VoiceAssistantTestConnection reconnected;
+  this->va_.client_subscription(&reconnected, true);
+  this->run_loop();
+  EXPECT_FALSE(this->va_.is_running());
+
+  this->va_.request_start(false, true);
+  this->run_loop();
+  ASSERT_EQ(reconnected.requests.size(), 1);
+  EXPECT_TRUE(reconnected.requests[0].start);
+}
+
+TEST_F(VoiceAssistantStateMachine, ContinuousStartFromOnClientConnectedResumesListening) {
+  api::VoiceAssistantTestConnection reconnected;
+  // The callback outlives the test body
+  auto connected = std::make_shared<int>(0);
+  this->va_.add_on_event_callback([this, connected](voice_assistant::VoiceAssistantEvent event) {
+    if (event == voice_assistant::VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_CLIENT_CONNECTED) {
+      (*connected)++;
+      this->va_.request_start(true, true);
+    }
+  });
+  this->start_pipeline(true);
+  ASSERT_TRUE(this->mic_.is_running());
+
+  this->va_.client_subscription(&reconnected, true);
+  // on_client_connected waits until the old pipeline has shut down
+  EXPECT_EQ(*connected, 0);
+  this->run_loop();
+  EXPECT_EQ(*connected, 1);
+  ASSERT_EQ(reconnected.requests.size(), 1);
+  EXPECT_TRUE(reconnected.requests[0].start);
+  EXPECT_TRUE(this->va_.is_running());
+}
+
+TEST_F(VoiceAssistantStateMachine, NewSubscriberStopsTheResponseOfTheStaleOne) {
+  this->start_pipeline();
+  this->respond(false);
+  this->start_playback();
+  ASSERT_EQ(this->player_.stops, 0);
+
+  api::VoiceAssistantTestConnection reconnected;
+  this->va_.client_subscription(&reconnected, true);
+  this->run_loop();
+  EXPECT_EQ(this->player_.stops, 1);
+  EXPECT_FALSE(this->va_.is_running());
+  this->finish_playback();
+  EXPECT_EQ(reconnected.announcements_finished, 0);
+}
+
+TEST_F(VoiceAssistantStateMachine, ResponseQueuedBeforeAReplacementIsNotPlayed) {
+  this->start_pipeline();
+  this->hear_command();
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_INTENT_END,
+              {{"conversation_id", "abc"}, {"continue_conversation", "0"}});
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_TTS_START, {{"text", "Done"}});
+  // The old client's response arrives in the same batch as the new subscription
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_TTS_END, {{"url", "http://tts/response"}});
+  api::VoiceAssistantTestConnection reconnected;
+  this->va_.client_subscription(&reconnected, true);
+  this->run_loop();
+  EXPECT_TRUE(this->player_.urls.empty());
+
+  this->wait_for_playback_start_timeout();
+  EXPECT_EQ(reconnected.announcements_finished, 0);
+  EXPECT_FALSE(this->va_.is_running());
+}
+
 TEST_F(VoiceAssistantStateMachine, RepeatedSubscriptionKeepsTheRun) {
   this->start_pipeline();
   this->va_.client_subscription(&this->connection_, true);
