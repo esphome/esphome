@@ -120,12 +120,18 @@ class APIServer final : public Component
 
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
   // Action response handling
-  using ActionResponseCallback = std::function<void(const class ActionResponse &)>;
+  using ActionResponseCallback = Callback<void(const class ActionResponse &)>;
   /// Call ids shared by every action that waits for a response, starting at 1.
   uint32_t next_action_response_call_id() { return ++this->action_response_call_id_; }
   /// Keeps the callback until the response comes, or fails it with "Not sent" on the next loop pass when `sent` is
-  /// false.
-  void register_action_response_callback(uint32_t call_id, bool sent, ActionResponseCallback callback);
+  /// false. A [this] lambda is stored inline; a larger one is boxed and freed once it has run.
+  template<typename F> void register_action_response_callback(uint32_t call_id, bool sent, F &&callback) {
+    constexpr bool boxed = !ActionResponseCallback::fits_inline<F>();
+    this->register_action_response_(call_id, sent,
+                                    boxed ? ActionResponseCallback::create_boxed(std::forward<F>(callback))
+                                          : ActionResponseCallback::create(std::forward<F>(callback)),
+                                    boxed);
+  }
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
   void handle_action_response(uint32_t call_id, bool success, StringRef error_message, const uint8_t *response_data,
                               size_t response_data_len);
@@ -435,9 +441,11 @@ class APIServer final : public Component
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
   struct PendingActionResponse {
     uint32_t call_id;
-    bool sent;  // false: failed with "Not sent" by loop()
     ActionResponseCallback callback;
+    bool sent;   // false: failed with "Not sent" by loop()
+    bool boxed;  // made by create_boxed(), freed after it runs
   };
+  void register_action_response_(uint32_t call_id, bool sent, ActionResponseCallback callback, bool boxed);
   void fail_action_response_(uint32_t call_id, StringRef error_message);
   /// Fails the pending calls whose `sent` matches, in the order they were made.
   void fail_pending_action_responses_(bool sent, StringRef error_message);

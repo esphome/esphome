@@ -501,8 +501,8 @@ bool APIServer::send_homeassistant_action(const HomeassistantActionRequest &call
   return sent;
 }
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
-void APIServer::register_action_response_callback(uint32_t call_id, bool sent, ActionResponseCallback callback) {
-  this->action_response_callbacks_.push_back({call_id, sent, std::move(callback)});
+void APIServer::register_action_response_(uint32_t call_id, bool sent, ActionResponseCallback callback, bool boxed) {
+  this->action_response_callbacks_.push_back({call_id, callback, sent, boxed});
   // Failed on the next loop pass, so an on_error that sends the action again does not recurse
   if (!sent)
     this->action_response_unsent_ = true;
@@ -537,14 +537,16 @@ void APIServer::handle_action_response(uint32_t call_id, bool success, StringRef
 #endif
   for (auto it = this->action_response_callbacks_.begin(); it != this->action_response_callbacks_.end(); ++it) {
     if (it->call_id == call_id) {
-      auto callback = std::move(it->callback);
+      const PendingActionResponse pending = *it;
       this->action_response_callbacks_.erase(it);
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
       ActionResponse response(success, error_message, response_data, response_data_len);
 #else
       ActionResponse response(success, error_message);
 #endif
-      callback(response);
+      pending.callback.call(response);
+      if (pending.boxed)
+        pending.callback.free_boxed();
       return;
     }
   }
