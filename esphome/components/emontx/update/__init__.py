@@ -156,12 +156,8 @@ async def flash_firmware_to_code(
     var = cg.new_Pvariable(action_id, template_arg)
     cg.add(var.set_parent(parent))
     cg.add(var.set_url(await cg.templatable(config[CONF_URL], args, cg.std_string)))
-    if CONF_SHA256 in config:
-        cg.add(
-            var.set_sha256(
-                await cg.templatable(config[CONF_SHA256], args, cg.std_string)
-            )
-        )
+    if (sha256 := config.get(CONF_SHA256)) is not None:
+        cg.add(var.set_sha256(await cg.templatable(sha256, args, cg.std_string)))
     return var
 
 

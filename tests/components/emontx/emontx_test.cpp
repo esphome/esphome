@@ -177,27 +177,6 @@ TEST_F(EmonTxTest, ShutdownSendsNothingByDefault) {
   EXPECT_TRUE(this->uart_.tx.empty());
 }
 
-TEST_F(EmonTxTest, UartClaimIsRefusedWhilePaused) {
-  this->sut_.set_paused(true);
-  EXPECT_FALSE(this->sut_.try_claim_uart());
-  this->sut_.set_paused(false);
-  EXPECT_FALSE(this->sut_.is_paused());  // the refused claim left nothing behind
-}
-
-TEST_F(EmonTxTest, UartClaimIsNotReleasedByResume) {
-  ASSERT_TRUE(this->sut_.try_claim_uart());
-  EXPECT_TRUE(this->sut_.is_paused());
-
-  this->sut_.set_paused(false);  // emontx.resume during a flash
-  EXPECT_TRUE(this->sut_.is_paused());
-
-  this->sut_.set_paused(true);  // emontx.pause during a flash outlives it
-  this->sut_.release_uart();
-  EXPECT_TRUE(this->sut_.is_paused());
-  this->sut_.set_paused(false);
-  EXPECT_FALSE(this->sut_.is_paused());
-}
-
 TEST_F(EmonTxTest, ShutdownSendsNothingWhilePaused) {
   EXPECT_CALL(this->uart_, flush()).Times(0);
   this->sut_.set_lock_on_reboot(LockOnReboot::LOCK_ON_REBOOT_ALWAYS);

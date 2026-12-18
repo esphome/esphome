@@ -63,24 +63,28 @@ class EmonTx final : public Component, public uart::UARTDevice {
 
   /// Stop reading the UART and sending commands, so another component can use it.
   /// Atomic, so it can be called from any task. Hold the pause for at least one loop() pass.
-  void set_paused(bool paused) { this->paused_.store(paused); }
+  void set_paused(bool paused) { this->paused_.store(paused, std::memory_order_relaxed); }
 
+#ifdef USE_EMONTX_VERSION_CALLBACK
   /// True while paused by set_paused() or while the UART is claimed.
-  bool is_paused() const { return this->paused_.load() || this->uart_claimed_.load(); }
+  bool is_paused() const {
+    return this->paused_.load(std::memory_order_relaxed) || this->uart_claimed_.load(std::memory_order_relaxed);
+  }
 
   /// Takes the UART for exclusive use: false when the hub is paused. Unlike set_paused(), the claim is not
-  /// released by set_paused(false), only by release_uart(). From any task, for a single claiming component.
+  /// released by set_paused(false), only by release_uart(). Main loop only, for a single claiming component:
+  /// nothing of the hub is under way then, and a pause set after this check is a pause during the claim.
   bool try_claim_uart() {
-    // Claim first, then look: a pause is either seen here, or comes after the claim. Only loads and stores,
-    // as not every platform has atomic read-modify-write.
-    this->uart_claimed_.store(true);
-    if (this->paused_.load()) {
-      this->uart_claimed_.store(false);
+    if (this->paused_.load(std::memory_order_relaxed)) {
       return false;
     }
+    this->uart_claimed_.store(true, std::memory_order_relaxed);
     return true;
   }
-  void release_uart() { this->uart_claimed_.store(false); }
+  void release_uart() { this->uart_claimed_.store(false, std::memory_order_relaxed); }
+#else
+  bool is_paused() const { return this->paused_.load(std::memory_order_relaxed); }
+#endif
 
   /// Lock the emonTx ('emonlock') before a reboot, so serial garbage during the reboot is not taken
   /// as a command, and unlock it after boot. Needs emonTx firmware v1.2.0 or later, which AUTO checks.
@@ -119,7 +123,9 @@ class EmonTx final : public Component, public uart::UARTDevice {
   LazyCallbackManager<void(StringRef)> version_callbacks_;
 #endif
   std::atomic<bool> paused_{false};
+#ifdef USE_EMONTX_VERSION_CALLBACK
   std::atomic<bool> uart_claimed_{false};
+#endif
   bool was_paused_{false};
   LockOnReboot lock_on_reboot_{LockOnReboot::LOCK_ON_REBOOT_NEVER};
 #ifdef USE_EMONTX_VERSION

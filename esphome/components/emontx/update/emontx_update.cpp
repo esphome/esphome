@@ -25,6 +25,9 @@ constexpr size_t MAX_MANIFEST_SIZE = 4096;
 // The download shares the processor with the main loop; the SAM-BA exchange then runs ahead of it
 constexpr UBaseType_t DOWNLOAD_TASK_PRIORITY = 1;
 constexpr UBaseType_t FLASH_TASK_PRIORITY = 5;
+// Answers of the main loop to the flash task asking for the UART
+constexpr uint32_t UART_GRANTED = 1;
+constexpr uint32_t UART_REFUSED = 2;
 
 void EmonTxUpdate::set_emontx(EmonTx *emontx) {
   this->emontx_ = emontx;
@@ -334,8 +337,13 @@ bool EmonTxUpdate::stage_firmware_(http_request::HttpContainer *container, size_
   size_t image_end = 0;
   esp_image_metadata_t meta = {};
   const esp_partition_pos_t pos = {.offset = part->address, .size = part->size};
-  if (esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &pos, &meta) == ESP_OK)
+  if (esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &pos, &meta) == ESP_OK) {
     image_end = meta.image_len;
+#ifdef USE_OTA_SIGNED_VERIFICATION
+    // The signature sector follows the image, padded to 64 KB, and is not part of image_len
+    image_end = (image_end + 0xFFFF) / 0x10000 * 0x10000 + sector;
+#endif
+  }
   const size_t offset = total <= part->size ? (part->size - total) / sector * sector : 0;
   if (total > part->size || offset < image_end) {
     ESP_LOGE(TAG, "Not enough room after the app image in partition '%s' (image %zu, slot %" PRIu32 " bytes)",

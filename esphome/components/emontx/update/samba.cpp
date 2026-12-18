@@ -54,7 +54,8 @@ bool EmonTxUpdate::validate_firmware_() {
     return false;
   }
   const uint32_t image_end = SAMD21_APP_ADDR + static_cast<uint32_t>(fw_size);
-  if (reset_addr < SAMD21_APP_ADDR || reset_addr >= image_end) {
+  // The handler lies after the two words read here, with at least one instruction inside the image
+  if (reset_addr < SAMD21_APP_ADDR + FW_MIN_SIZE || reset_addr + 2 > image_end) {
     ESP_LOGE(TAG,
              "Invalid vector table: reset vector 0x%08" PRIX32 " outside the image (0x%08" PRIX32 "-0x%08" PRIX32 ")",
              reset_vec, SAMD21_APP_ADDR, image_end);
@@ -166,7 +167,8 @@ bool EmonTxUpdate::do_flash_() {
     this->uart_flush_rx_();
     this->uart_write_("V#", 2);
     uint8_t answer;
-    if (!this->uart_read_bytes_(&answer, 1, 300)) {
+    // Its version starts with 'v'; anything else comes from the application starting
+    if (!this->uart_read_bytes_(&answer, 1, 300) || answer != 'v') {
       return true;
     }
     ESP_LOGW(TAG, "The emonTx is still in its bootloader after the reset (attempt %u of %u)", attempt,
