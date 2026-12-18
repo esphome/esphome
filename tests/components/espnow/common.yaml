@@ -87,6 +87,14 @@ sensor:
   - platform: template
     id: espnow_temp_sensor
     lambda: return 21.5;
+    on_value:
+      - espnow.send:
+          address: 11:22:33:44:55:66
+          data: !lambda 'return {static_cast<uint8_t>(x)};'
+          on_sent:
+            - logger.log:
+                format: "Sent %.1f"
+                args: [x]
 
   - platform: packet_transport
     transport_id: transport1
