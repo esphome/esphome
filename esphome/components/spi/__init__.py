@@ -669,7 +669,7 @@ def _validate_nrf52_hw_data_rate(value: float, rates: tuple[float, ...]) -> None
         )
 
 
-def _final_validate(config: Any) -> Any:
+def _final_validate(config: Any) -> None:
     buses = config if isinstance(config, list) else [config]
     software_bus_ids = {
         bus[CONF_ID] for bus in buses if CONF_INTERFACE_INDEX not in bus
@@ -685,7 +685,7 @@ def _final_validate(config: Any) -> Any:
         else {}
     )
     if not software_bus_ids and not nrf52_spims:
-        return config
+        return
     for candidate, path in _walk_config(fv.full_config.get()):
         if (spi_id := candidate.get(CONF_SPI_ID)) is None:
             continue
@@ -711,7 +711,6 @@ def _final_validate(config: Any) -> Any:
                 raise cv.Invalid(
                     f"'{CONF_RX_DELAY}' is only available on {nodes}, but this device's bus uses {used}"
                 )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

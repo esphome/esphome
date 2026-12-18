@@ -258,4 +258,12 @@ bool esphome_lwip_set_nodelay(struct lwip_sock *sock, bool enable) {
   return true;
 }
 
+bool esphome_lwip_tcp_all_acked(struct lwip_sock *sock) {
+  if (sock == NULL || sock->conn == NULL || NETCONNTYPE_GROUP(sock->conn->type) != NETCONN_TCP)
+    return true;
+  const struct tcp_pcb *pcb = sock->conn->pcb.tcp;
+  // A listening pcb is the smaller tcp_pcb_listen, which has no send queues
+  return pcb == NULL || pcb->state == LISTEN || (pcb->unacked == NULL && pcb->unsent == NULL);
+}
+
 #endif  // USE_LWIP_FAST_SELECT

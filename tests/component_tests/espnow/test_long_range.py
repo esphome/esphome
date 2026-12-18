@@ -45,7 +45,9 @@ def validate(
             full_config={} if wifi is None else {"wifi": wifi},
         )
         # Without wifi in the config, espnow needs a channel
-        return FINAL_VALIDATE_SCHEMA(CONFIG_SCHEMA({"channel": 1, **espnow}))
+        config = CONFIG_SCHEMA({"channel": 1, **espnow})
+        FINAL_VALIDATE_SCHEMA(config)
+        return config
 
     return _validate
 
