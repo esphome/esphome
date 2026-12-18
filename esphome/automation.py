@@ -1488,10 +1488,15 @@ async def delay_action_to_code(
     template_arg: cg.TemplateArguments,
     args: TemplateArgsType,
 ) -> MockObj:
-    template_ = await cg.templatable(config, args, cg.uint32)
-    if _collect_action(_InlineDelay(action_id, template_)):
-        return _COLLECTED_ACTION
-    return _emit_delay(action_id, template_arg, template_)
+    if not _is_collecting(action_id):
+        # Declared before the duration is built, so a lambda can refer to it by its type_id
+        var = cg.new_Pvariable(action_id, template_arg)
+        cg.add(var.set_delay(await cg.templatable(config, args, cg.uint32)))
+        return var
+    _collect_action(
+        _InlineDelay(action_id, await cg.templatable(config, args, cg.uint32))
+    )
+    return _COLLECTED_ACTION
 
 
 def _emit_delay(

@@ -12,7 +12,7 @@ import pytest
 from esphome.components.api import ACTIONS_SCHEMA
 from esphome.config_validation import Invalid
 from esphome.helpers import fnv1_hash
-from tests.component_tests.helpers import constructed, function_body
+from tests.component_tests.helpers import constructed, delay_functions, function_body
 
 CONFIG = "tests/component_tests/api/test_user_services.yaml"
 LEGACY_CONFIG = "tests/component_tests/api/test_user_services_legacy.yaml"
@@ -77,26 +77,6 @@ def _triggered_automation(main_cpp: str, function: str, args: str) -> str:
     return match.group(1)
 
 
-def _action_code(main_cpp: str, action: str) -> str:
-    """Return the code an action runs: its generated function, or its constructor."""
-    code = constructed(main_cpp, action)
-    if match := re.match(r"Apply(?:Run)?Action<(\w+)[,>]", code):
-        return function_body(main_cpp, match.group(1))
-    return code
-
-
-def _delay_functions(main_cpp: str, action: str) -> tuple[str, str]:
-    """Return the functions an ApplyDelayAction runs before and after its delay."""
-    code = constructed(main_cpp, action)
-    match = re.match(r"ApplyDelayAction<(\w+), (\w+)[,>]", code)
-    assert match is not None, code
-    return match.group(1), match.group(2)
-
-
-def _action_class(main_cpp: str, action: str) -> str:
-    return re.match(r"[\w:]+", constructed(main_cpp, action)).group(0)
-
-
 def test_no_args_service(generate_main) -> None:
     """Inline actions run in one function the service calls, with no Automation."""
     main_cpp = generate_main(CONFIG)
@@ -150,7 +130,7 @@ def test_delay_uses_owning_args(generate_main) -> None:
     automation = _triggered_automation(main_cpp, function, "name, int_arr")
     assert constructed(main_cpp, automation) == f"Automation<{types}>()"
     (delay,) = _actions_of(main_cpp, automation)
-    _, after = _delay_functions(main_cpp, delay)
+    _, after = delay_functions(main_cpp, delay)
     assert (
         "[](std::string name, std::vector<int32_t> int_arr) -> void"
         in function_body(main_cpp, after)
@@ -276,7 +256,7 @@ def test_unregister_merges_with_trailing_inline_actions(generate_main) -> None:
     function = _service_function(main_cpp, "respond_then_log", STATUS)
     automation = _triggered_automation(main_cpp, function, "call_id")
     (delay,) = _actions_of(main_cpp, automation)
-    respond, log = _delay_functions(main_cpp, delay)
+    respond, log = delay_functions(main_cpp, delay)
     assert (
         'send_action_response(call_id, true, ::esphome::StringRef::from_lit(""));'
         in function_body(main_cpp, respond)
@@ -385,7 +365,7 @@ def test_cleanup_action_id_avoids_config_ids(generate_main) -> None:
     """The response cleanup action does not take an id the config already uses."""
     main_cpp = generate_main(CONFIG)
     (delay,) = _actions_of(main_cpp, "worker")
-    _, after = _delay_functions(main_cpp, delay)
+    _, after = delay_functions(main_cpp, delay)
     assert after.startswith("esphome__worker__after")
     assert after != "esphome__worker__after__fn"
     assert function_body(main_cpp, after).endswith(f"\n  {UNREGISTER}\n  }}")

@@ -234,41 +234,67 @@ template<typename... Ts> class DelayAction : public Action<Ts...> {
   }
 };
 
-/// ApplyDelayAction::stop(), one copy for all of them.
-inline void __attribute__((noinline)) apply_delay_stop(const void *action, uint8_t &running) {
-  running = 0;
-  App.scheduler.cancel_timeout(action);
+/// The functions of an ApplyDelayAction class, so the shared code needs no per-class copies.
+template<typename... Ts> struct ApplyDelayFns {
+  void (*before)(const uint8_t &, const Ts &...);
+  void (*after)(const uint8_t &, const Ts &...);
+  uint8_t *running;
+};
+
+/// run_stoppable() for a function pointer, one copy per argument list.
+template<typename... Ts>
+bool __attribute__((noinline)) run_stoppable_ptr(uint8_t &running, void (*fn)(const uint8_t &, const Ts &...),
+                                                 const Ts &...x) {
+  return run_stoppable(running, fn, x...);
 }
+
+/// The code of every ApplyDelayAction with the same argument list.
+template<typename... Ts> class ApplyDelayActionBase : public DelayAction<Ts...> {
+ public:
+  void play_complex(const Ts &...x) override {
+    this->num_running_++;
+    const ApplyDelayFns<Ts...> fns = this->get_fns();
+    if (fns.before != nullptr && !run_stoppable_ptr<Ts...>(*fns.running, fns.before, x...))
+      return;
+    this->schedule_(
+        [this, x...]() mutable {
+          if (this->num_running_ == 0)
+            return;
+          const ApplyDelayFns<Ts...> fns = this->get_fns();
+          if (fns.after == nullptr || run_stoppable_ptr<Ts...>(*fns.running, fns.after, x...))
+            this->play_next_(x...);
+        },
+        x...);
+  }
+
+  void stop() override {
+    *this->get_fns().running = 0;
+    DelayAction<Ts...>::stop();
+  }
+
+ protected:
+  // Built in code, not a static table: GCC 10 (ESP8266) puts template data in RAM despite PROGMEM
+  virtual ApplyDelayFns<Ts...> get_fns() const = 0;
+};
 
 /// A delay with the merged runs of synchronous actions before and after it, so the three take one object.
 /// Before and After are ApplyRunAction-style functions taking `const uint8_t &running`, or nullptr when that side
 /// has none. A stop during Before skips the delay, and a stop during After skips the rest of the list.
-template<auto Before, auto After, typename... Ts> class ApplyDelayAction final : public DelayAction<Ts...> {
+template<auto Before, auto After, typename... Ts> class ApplyDelayAction final : public ApplyDelayActionBase<Ts...> {
  public:
   // User provided, not "= default": `new(p) ApplyDelayAction()` would zero-fill .bss that is already zero.
   constexpr explicit ApplyDelayAction() noexcept {}
 
-  void play_complex(const Ts &...x) override {
-    this->num_running_++;
-    if constexpr (!std::is_null_pointer_v<decltype(Before)>) {
-      if (!run_stoppable<Before>(running, x...))
-        return;
-    }
-    if constexpr (std::is_null_pointer_v<decltype(After)>) {
-      this->schedule_([this, x...]() mutable { this->play_next_(x...); }, x...);
-    } else {
-      this->schedule_(
-          [this, x...]() mutable {
-            if (this->num_running_ > 0 && run_stoppable<After>(running, x...))
-              this->play_next_(x...);
-          },
-          x...);
-    }
+ protected:
+  ApplyDelayFns<Ts...> get_fns() const override {
+    // Field by field: a braced initializer becomes a .rodata template, which is RAM on ESP8266
+    ApplyDelayFns<Ts...> fns;
+    fns.before = Before;
+    fns.after = After;
+    fns.running = &running;
+    return fns;
   }
 
-  void stop() override { apply_delay_stop(this, running); }
-
- protected:
   // ApplyRunAction can check num_running_, which is back to 0 before it hands on; this one's also counts its pending
   // delay, which a restart from inside a run starts again. One flag per class: its functions are unique to one object.
   static inline uint8_t running;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)

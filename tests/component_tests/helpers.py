@@ -61,6 +61,14 @@ def function_body(main_cpp: str, name: str) -> str:
     return match.group(1)
 
 
+def delay_functions(main_cpp: str, var: str) -> tuple[str, str]:
+    """The functions the ApplyDelayAction ``var`` runs before and after its delay; ``nullptr`` for a missing side."""
+    code = constructed(main_cpp, var)
+    match = re.match(r"ApplyDelayAction<(\w+), (\w+)[,>]", code)
+    assert match is not None, code
+    return match.group(1), match.group(2)
+
+
 def callback_function(main_cpp: str, var: str) -> str:
     """The function a callback component ``var`` is built on, its first template argument."""
     match = re.match(r"[\w:]+<(\w+)[,>]", constructed(main_cpp, var))

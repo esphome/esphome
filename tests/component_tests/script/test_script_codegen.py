@@ -6,7 +6,7 @@ ids, so adding or changing one script does not break the others.
 
 import re
 
-from tests.component_tests.helpers import constructed, function_body
+from tests.component_tests.helpers import constructed, delay_functions, function_body
 
 CONFIG = "tests/component_tests/script/test_script_codegen.yaml"
 
@@ -124,26 +124,42 @@ def test_calls_itself_with_parameter(generate_main) -> None:
     assert "::calls_itself->execute(std::move(esphome__arg_0));" in body
 
 
-def _delay_functions(code: str) -> tuple[str, str]:
-    match = re.match(r"ApplyDelayAction<(\w+), (\w+)>\(\)$", code)
-    assert match is not None, code
-    return match.group(1), match.group(2)
-
-
 def test_two_delays(generate_main) -> None:
     """A delay and the runs around it are one ApplyDelayAction; a run between two delays goes after the first."""
     main_cpp = generate_main(CONFIG)
     first, second = _actions_of(main_cpp, _automation(main_cpp, "two_delays"))
-    before, middle = _delay_functions(constructed(main_cpp, first))
+    before, middle = delay_functions(main_cpp, first)
     body = function_body(main_cpp, before)
     assert '"TWO first"' in body
     assert "counter->value() += 1;" in body
     assert "if (!esphome__running)\n    return;" in body
     assert '"TWO middle"' in function_body(main_cpp, middle)
     assert re.search(rf"\b{first}->set_delay\(", main_cpp)
-    none, last = _delay_functions(constructed(main_cpp, second))
+    none, last = delay_functions(main_cpp, second)
     assert none == "nullptr"
     assert '"TWO last"' in function_body(main_cpp, last)
+
+
+def test_delay_with_type_id_keeps_its_object(generate_main) -> None:
+    """A delay with its own type_id stays a DelayAction, declared before the lambda that uses it."""
+    main_cpp = generate_main(CONFIG)
+    before, delay, after = _actions_of(main_cpp, _automation(main_cpp, "named_delay"))
+    assert delay == "my_delay"
+    assert constructed(main_cpp, delay) == "DelayAction<>()"
+    assert '"NAMED before"' in constructed(main_cpp, before)
+    assert '"NAMED after"' in constructed(main_cpp, after)
+    assert "my_delay->num_running_total()" in main_cpp
+
+
+def test_delay_in_if_branch(generate_main) -> None:
+    """A delay in a branch takes the inline actions around it, so the branch has one action."""
+    main_cpp = generate_main(CONFIG)
+    (if_action,) = _actions_of(main_cpp, _automation(main_cpp, "delay_in_if"))
+    branch = re.findall(rf"\b{if_action}->add_then_action\((\w+)\);", main_cpp)
+    assert len(branch) == 1
+    before, after = delay_functions(main_cpp, branch[0])
+    assert '"IF before"' in function_body(main_cpp, before)
+    assert '"IF after"' in function_body(main_cpp, after)
 
 
 def test_delay_alone_stays_a_delay_action(generate_main) -> None:
@@ -157,7 +173,7 @@ def test_delay_before_an_object(generate_main) -> None:
     """Actions that keep their object stay separate after the delay."""
     main_cpp = generate_main(CONFIG)
     delay, wait, done = _actions_of(main_cpp, _automation(main_cpp, "delay_then_wait"))
-    none, after = _delay_functions(constructed(main_cpp, delay))
+    none, after = delay_functions(main_cpp, delay)
     assert none == "nullptr"
     assert '"WAIT after delay"' in function_body(main_cpp, after)
     assert constructed(main_cpp, wait).startswith("script::ScriptWaitAction<")

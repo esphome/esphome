@@ -860,12 +860,13 @@ template<auto Body, typename... Ts> void trigger_target_call(TriggerTargetOp op,
   Body(*x...);
 }
 
-/// Calls `Body(running, x...)` with `running` set to 1; Body returns once a stop sets it to 0. A stop inside a
+/// Calls `body(running, x...)` with `running` set to 1; body returns once a stop sets it to 0. A stop inside a
 /// nested run ends the outer run too, as Automation::stop() does. Returns false if the run was stopped.
-template<auto Body, typename... Ts> bool run_stoppable(uint8_t &running, const Ts &...x) {
+/// The arguments keep their qualifiers, so a body taking a mutable reference gets one.
+template<typename F, typename... Args> bool run_stoppable(uint8_t &running, F &&body, Args &&...x) {
   const uint8_t outer = running;
   running = 1;
-  Body(running, x...);
+  body(running, x...);
   const bool ok = running != 0;
   if (!outer)
     running = 0;
@@ -880,7 +881,7 @@ template<auto Body, typename... Ts> void trigger_target_stoppable(TriggerTargetO
     running = 0;
     return;
   }
-  run_stoppable<Body>(running, *x...);
+  run_stoppable(running, Body, *x...);
 }
 
 /// Replaces a Trigger member: set by a setter from build_trigger_target(), checked with has_value().

@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include <chrono>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -104,6 +105,34 @@ TEST(ApplyDelayAction, StopInBeforeSkipsTheDelay) {
   EXPECT_EQ(f.state_.log, (std::vector<int>{1}));
 }
 
+TEST(ApplyDelayAction, StopDuringTheDelaySkipsAfter) {
+  ApplyDelayFixture<before_run, after_run> f;
+
+  f.list_.play(&f.state_);
+  f.list_.stop();
+  EXPECT_FALSE(f.list_.is_running());
+
+  run_scheduler();
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2}));
+  EXPECT_FALSE(f.list_.is_running());
+}
+
+TEST(ApplyDelayAction, StopInOneAfterCancelsTheOtherPendingRun) {
+  ApplyDelayFixture<before_run, after_run> f;
+
+  // Two runs wait in the delay at once, as in a parallel script
+  f.list_.play(&f.state_);
+  f.list_.play(&f.state_);
+  EXPECT_EQ(f.list_.num_running(), 2);
+  f.state_.stop_in_after = &f.list_;
+
+  run_scheduler();
+  run_scheduler();
+  // The first run stops in its After; the second never reaches After or the next action
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 1, 2, 3}));
+  EXPECT_FALSE(f.list_.is_running());
+}
+
 TEST(ApplyDelayAction, StopInAfterSkipsTheRestOfTheList) {
   ApplyDelayFixture<before_run, after_run> f;
   f.state_.stop_in_after = &f.list_;
@@ -159,6 +188,30 @@ TEST(ApplyDelayAction, OnlyAfter) {
   EXPECT_TRUE(f.state_.log.empty());
   run_scheduler();
   EXPECT_EQ(f.state_.log, (std::vector<int>{3, 4, 5}));
+}
+
+void append_before(const uint8_t &running, std::string &text) { text += "b"; }
+std::string after_saw;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+void append_after(const uint8_t &running, std::string &text) {
+  text += "a";
+  after_saw = text;
+}
+
+TEST(ApplyDelayAction, MutableReferenceArgument) {
+  // Like a trigger that passes its data by mutable reference (opentherm before_send)
+  ApplyDelayAction<append_before, append_after, std::string &> delay;
+  delay.set_delay([](std::string &) -> uint32_t { return 1; });
+  ActionList<std::string &> list;
+  list.add_action(&delay);
+  std::string text;
+
+  list.play(text);
+  EXPECT_EQ(text, "b");
+  run_scheduler();
+  // After changes the copy the delay keeps, like the actions after a plain delay
+  EXPECT_EQ(after_saw, "ba");
+  EXPECT_EQ(text, "b");
+  EXPECT_FALSE(list.is_running());
 }
 
 TEST(ApplyDelayAction, SameSizeAsDelayAction) {

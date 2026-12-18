@@ -99,6 +99,25 @@ script:
       - delay: !lambda return id(counter);
       - logger.log: "TWO last"
 
+  # A delay with its own type_id keeps its object, which its duration lambda can use
+  - id: named_delay
+    mode: parallel
+    then:
+      - logger.log: "NAMED before"
+      - type_id: my_delay
+        delay: !lambda return id(my_delay)->num_running_total() * 100;
+      - logger.log: "NAMED after"
+
+  - id: delay_in_if
+    then:
+      - if:
+          condition:
+            lambda: return id(counter) > 0;
+          then:
+            - logger.log: "IF before"
+            - delay: 1s
+            - logger.log: "IF after"
+
   - id: only_delay
     mode: restart
     then:
