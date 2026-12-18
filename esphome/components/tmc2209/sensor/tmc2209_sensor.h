@@ -13,13 +13,9 @@ class TMC2209Sensor : public PollingComponent {
   void update() override;
   void dump_config() override;
 
-  SUB_SENSOR(actual_current)
-  SUB_SENSOR(stallguard_result)
-  SUB_SENSOR(motor_load)
-  SUB_SENSOR(pwm_scale_sum)
-  SUB_SENSOR(pwm_scale_auto)
-  SUB_SENSOR(pwm_ofs_auto)
-  SUB_SENSOR(pwm_grad_auto)
+  SUB_SENSORS((actual_current, "Actual Current"), (stallguard_result, "StallGuard Result"), (motor_load, "Motor Load"),
+              (pwm_scale_sum, "PWM Scale Sum"), (pwm_scale_auto, "PWM Scale Auto"), (pwm_ofs_auto, "PWM Offset Auto"),
+              (pwm_grad_auto, "PWM Gradient Auto"))
 
  protected:
   TMC2209Stepper *parent_;

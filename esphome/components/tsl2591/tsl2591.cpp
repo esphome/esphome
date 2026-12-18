@@ -113,12 +113,7 @@ void TSL2591Component::dump_config() {
                 "  Glass attenuation factor: %f",
                 gain, gain_word.c_str(), timing_ms, ONOFF(this->power_save_mode_enabled_), this->device_factor_,
                 this->glass_attenuation_factor_);
-  LOG_SENSOR("  ", "Full spectrum:", this->full_spectrum_sensor_);
-  LOG_SENSOR("  ", "Infrared:", this->infrared_sensor_);
-  LOG_SENSOR("  ", "Visible:", this->visible_sensor_);
-  LOG_SENSOR("  ", "Calculated lux:", this->calculated_lux_sensor_);
-  LOG_SENSOR("  ", "Actual gain:", this->actual_gain_sensor_);
-
+  LOG_SUB_SENSORS(this);
   LOG_UPDATE_INTERVAL(this);
 }
 

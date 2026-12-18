@@ -234,13 +234,7 @@ bool CSE7766Component::parse_data_(uint8_t header1, const uint8_t *d) {
 
 void CSE7766Component::dump_config() {
   ESP_LOGCONFIG(TAG, "CSE7766:");
-  LOG_SENSOR("  ", "Voltage", this->voltage_sensor_);
-  LOG_SENSOR("  ", "Current", this->current_sensor_);
-  LOG_SENSOR("  ", "Power", this->power_sensor_);
-  LOG_SENSOR("  ", "Energy", this->energy_sensor_);
-  LOG_SENSOR("  ", "Apparent Power", this->apparent_power_sensor_);
-  LOG_SENSOR("  ", "Reactive Power", this->reactive_power_sensor_);
-  LOG_SENSOR("  ", "Power Factor", this->power_factor_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::cse7766

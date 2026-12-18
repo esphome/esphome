@@ -49,19 +49,9 @@ bool AirthingsWavePlus::is_valid_radon_value_(uint16_t radon) { return radon <= 
 bool AirthingsWavePlus::is_valid_co2_value_(uint16_t co2) { return co2 <= 16383; }
 
 void AirthingsWavePlus::dump_config() {
-  // these really don't belong here, but there doesn't seem to be a
-  // practical way to have the base class use LOG_SENSOR and include
-  // the TAG from this component
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Pressure", this->pressure_sensor_);
-  LOG_SENSOR("  ", "TVOC", this->tvoc_sensor_);
+  this->AirthingsWaveBase::dump_sub_sensors_(TAG);
   LOG_SENSOR("  ", "Battery Voltage", this->battery_voltage_);
-
-  LOG_SENSOR("  ", "Radon", this->radon_sensor_);
-  LOG_SENSOR("  ", "Radon Long Term", this->radon_long_term_sensor_);
-  LOG_SENSOR("  ", "CO2", this->co2_sensor_);
-  LOG_SENSOR("  ", "Illuminance", this->illuminance_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void AirthingsWavePlus::setup() {

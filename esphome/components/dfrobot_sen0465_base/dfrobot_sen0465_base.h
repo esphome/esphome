@@ -30,8 +30,7 @@ enum class SetupStep : uint8_t {
 /// DFRobot "Factory Calibrated Electrochemical Gas Sensor" series (SEN0465 to SEN0476).
 /// The bus variants only send request frames and deliver the answers.
 class DFRobotSEN0465Component : public PollingComponent {
-  SUB_SENSOR(concentration)
-  SUB_SENSOR(temperature)
+  SUB_SENSORS((concentration, "Concentration"), (temperature, "Temperature"))
 
  public:
   /// @param gas_type gas type code the configured probe reports

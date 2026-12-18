@@ -316,8 +316,7 @@ class ATM90E32Component final : public PollingComponent,
   bool gain_calibration_mismatch_[3]{false, false, false};
 
   // Last, so no member below them becomes public
-  SUB_SENSOR(frequency)
-  SUB_SENSOR(chip_temperature)
+  SUB_SENSORS((frequency, "Frequency"), (chip_temperature, "Chip Temp"))
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(frequency_status)
 #endif

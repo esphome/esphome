@@ -39,8 +39,7 @@ void MAX17043Component::dump_config() {
   ESP_LOGCONFIG(TAG, "MAX17043:");
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Battery Voltage", this->battery_voltage_sensor_);
-  LOG_SENSOR("  ", "Battery Level", this->battery_level_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::max17043

@@ -103,10 +103,7 @@ void LTRAlsPs501Component::dump_config() {
 
   LOG_UPDATE_INTERVAL(this);
 
-  LOG_SENSOR("  ", "ALS calculated lux", this->ambient_light_sensor_);
-  LOG_SENSOR("  ", "CH1 Infrared counts", this->infrared_counts_sensor_);
-  LOG_SENSOR("  ", "CH0 Visible+IR counts", this->full_spectrum_counts_sensor_);
-  LOG_SENSOR("  ", "Actual gain", this->actual_gain_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void LTRAlsPs501Component::update() {

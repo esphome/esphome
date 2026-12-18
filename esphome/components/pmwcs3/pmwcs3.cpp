@@ -56,10 +56,7 @@ void PMWCS3Component::dump_config() {
   ESP_LOGCONFIG(TAG, "PMWCS3");
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "e25", this->e25_sensor_);
-  LOG_SENSOR("  ", "ec", this->ec_sensor_);
-  LOG_SENSOR("  ", "temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "vwc", this->vwc_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 void PMWCS3Component::read_data_() {
   /////// Super important !!!! first activate reading PMWCS3_REG_READ_START (if not, return always the same values) ////

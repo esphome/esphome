@@ -410,8 +410,7 @@ void ATM90E32Component::dump_config() {
   LOG_SENSOR("  ", "Harmonic Power C", this->phase_[PHASEC].harmonic_active_power_sensor_);
   LOG_SENSOR("  ", "Phase Angle C", this->phase_[PHASEC].phase_angle_sensor_);
   LOG_SENSOR("  ", "Peak Current C", this->phase_[PHASEC].peak_current_sensor_);
-  LOG_SENSOR("  ", "Frequency", this->frequency_sensor_);
-  LOG_SENSOR("  ", "Chip Temp", this->chip_temperature_sensor_);
+  LOG_SUB_SENSORS(this);
   if (this->restored_offset_calibration_ || this->restored_power_offset_calibration_ ||
       this->restored_gain_calibration_ || !this->enable_offset_calibration_ || !this->enable_gain_calibration_) {
     this->log_calibration_status_();

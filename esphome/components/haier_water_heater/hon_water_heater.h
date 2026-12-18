@@ -25,11 +25,9 @@ class HonWaterHeater : public Component, public water_heater::WaterHeater, publi
 
   void set_communication_timeout(uint32_t value) { this->communication_timeout_ = value; }
 #ifdef USE_SENSOR
-  SUB_SENSOR(primary_temperature)
-  SUB_SENSOR(secondary_temperature)
-  SUB_SENSOR(target_temperature)
-  SUB_SENSOR(estimated_heating_time)
-  SUB_SENSOR(available_water)
+  SUB_SENSORS((primary_temperature, "Primary temperature"), (secondary_temperature, "Secondary temperature"),
+              (target_temperature, "Target temperature"), (estimated_heating_time, "Estimated heating time"),
+              (available_water, "Available water"))
 #endif
 #ifdef USE_BINARY_SENSOR
   SUB_BINARY_SENSOR(communication)

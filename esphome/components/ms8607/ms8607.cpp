@@ -131,9 +131,7 @@ void MS8607Component::dump_config() {
     ESP_LOGCONFIG(TAG, "  Address: 0x%02X", this->humidity_device_->get_i2c_address());
   }
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Pressure", this->pressure_sensor_);
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
+  LOG_SUB_SENSORS(this);
   // Empty at boot, since the PROM is read after a delay; useful on a device that is already running
   ESP_LOGVV(TAG,
             "  Calibration Values:\n"

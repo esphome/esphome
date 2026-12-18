@@ -8,11 +8,7 @@ ESPHOME_LOG_TAG(TAG, "b_parasite");
 
 void BParasite::dump_child_config() {
   ESP_LOGCONFIG(TAG, "b_parasite");
-  LOG_SENSOR("  ", "Battery Voltage", this->battery_voltage_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
-  LOG_SENSOR("  ", "Soil Moisture", this->moisture_sensor_);
-  LOG_SENSOR("  ", "Illuminance", this->illuminance_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 bool BParasite::parse_device(const ble_device_base::ESPBTDevice &device) {

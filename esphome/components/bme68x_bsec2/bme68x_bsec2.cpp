@@ -101,18 +101,14 @@ void BME68xBSEC2Component::dump_config() {
                 BME68X_BSEC2_VOLTAGE_LOG(this->voltage_), this->state_save_interval_ms_, this->temperature_offset_);
 
 #ifdef USE_SENSOR
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  ESP_LOGCONFIG(TAG, "    Sample rate: %s", BME68X_BSEC2_SAMPLE_RATE_LOG(this->temperature_sample_rate_));
-  LOG_SENSOR("  ", "Pressure", this->pressure_sensor_);
-  ESP_LOGCONFIG(TAG, "    Sample rate: %s", BME68X_BSEC2_SAMPLE_RATE_LOG(this->pressure_sample_rate_));
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
-  ESP_LOGCONFIG(TAG, "    Sample rate: %s", BME68X_BSEC2_SAMPLE_RATE_LOG(this->humidity_sample_rate_));
-  LOG_SENSOR("  ", "Gas resistance", this->gas_resistance_sensor_);
-  LOG_SENSOR("  ", "CO2 equivalent", this->co2_equivalent_sensor_);
-  LOG_SENSOR("  ", "Breath VOC equivalent", this->breath_voc_equivalent_sensor_);
-  LOG_SENSOR("  ", "IAQ", this->iaq_sensor_);
-  LOG_SENSOR("  ", "IAQ static", this->iaq_static_sensor_);
-  LOG_SENSOR("  ", "Numeric IAQ accuracy", this->iaq_accuracy_sensor_);
+  ESP_LOGCONFIG(TAG,
+                "  Temperature sample rate: %s\n"
+                "  Pressure sample rate: %s\n"
+                "  Humidity sample rate: %s",
+                BME68X_BSEC2_SAMPLE_RATE_LOG(this->temperature_sample_rate_),
+                BME68X_BSEC2_SAMPLE_RATE_LOG(this->pressure_sample_rate_),
+                BME68X_BSEC2_SAMPLE_RATE_LOG(this->humidity_sample_rate_));
+  LOG_SUB_SENSORS(this);
 #endif
 #ifdef USE_TEXT_SENSOR
   LOG_TEXT_SENSOR("  ", "IAQ accuracy", this->iaq_accuracy_text_sensor_);

@@ -492,7 +492,7 @@ void Sim800LComponent::dump_config() {
   LOG_BINARY_SENSOR("  ", "Registered", this->registered_binary_sensor_);
 #endif
 #ifdef USE_SENSOR
-  LOG_SENSOR("  ", "Rssi", this->rssi_sensor_);
+  LOG_SUB_SENSORS(this);
 #endif
 }
 void Sim800LComponent::dial(const std::string &recipient) {

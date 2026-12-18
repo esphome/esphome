@@ -81,17 +81,10 @@ union DataPacket {  // NOLINT(altera-struct-pack-align)
 
 class BL0939 final : public PollingComponent, public uart::UARTDevice {
  public:
-  SUB_SENSOR(voltage)
-  SUB_SENSOR(current_1)
-  SUB_SENSOR(current_2)
-  // NB This may be negative as the circuits is seemingly able to measure
-  // power in both directions
-  SUB_SENSOR(active_power_1)
-  SUB_SENSOR(active_power_2)
-  SUB_SENSOR(energy_1)
-  SUB_SENSOR(energy_2)
-  SUB_SENSOR(energy_total)
-  SUB_SENSOR(internal_temperature)
+  // Power may be negative: the chip measures both directions
+  SUB_SENSORS((voltage, "Voltage"), (current_1, "Current 1"), (current_2, "Current 2"), (active_power_1, "Power 1"),
+              (active_power_2, "Power 2"), (energy_1, "Energy 1"), (energy_2, "Energy 2"), (energy_total, "Energy sum"),
+              (internal_temperature, "Internal Temperature"))
   // Inline so a constant mode from codegen folds down to plain stores.
   void set_mode(BL0939Mode mode) {
     this->mode_ = mode;

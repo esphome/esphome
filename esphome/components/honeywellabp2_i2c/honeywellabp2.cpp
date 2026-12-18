@@ -91,6 +91,7 @@ void HONEYWELLABP2Sensor::dump_config() {
     ESP_LOGCONFIG(TAG, "  Transfer function B");
   }
   LOG_UPDATE_INTERVAL(this);
+  LOG_SUB_SENSORS(this);
 }
 
 void HONEYWELLABP2Sensor::set_transfer_function(ABP2TRANFERFUNCTION transfer_function) {

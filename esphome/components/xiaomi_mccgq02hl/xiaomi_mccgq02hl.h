@@ -17,7 +17,7 @@ namespace esphome::xiaomi_mccgq02hl {
 class XiaomiMCCGQ02HL final : public binary_sensor::BinarySensorInitiallyOff,
                               public ble_device_base::ESPBTDeviceListener {
   SUB_BINARY_SENSOR(light)
-  SUB_SENSOR(battery_level)
+  SUB_SENSORS((battery_level, "Battery Level"))
 
  public:
   void set_address(uint64_t address) { this->address_ = address; }

@@ -339,29 +339,9 @@ void SelecMeter::dump_config() {
                 this->model_ == Model::MODEL_EM4M ? LOG_STR_LITERAL("EM4M") : LOG_STR_LITERAL("EM2M"),
                 this->word_swap_ ? LOG_STR_LITERAL("little_endian (LSRF)") : LOG_STR_LITERAL("big_endian (MSRF)"),
                 this->address_);
-  LOG_SENSOR("  ", "Total Active Energy", this->total_active_energy_sensor_);
-  LOG_SENSOR("  ", "Import Active Energy", this->import_active_energy_sensor_);
-  LOG_SENSOR("  ", "Export Active Energy", this->export_active_energy_sensor_);
-  LOG_SENSOR("  ", "Total Reactive Energy", this->total_reactive_energy_sensor_);
-  LOG_SENSOR("  ", "Import Reactive Energy", this->import_reactive_energy_sensor_);
-  LOG_SENSOR("  ", "Export Reactive Energy", this->export_reactive_energy_sensor_);
-  LOG_SENSOR("  ", "Apparent Energy", this->apparent_energy_sensor_);
-  LOG_SENSOR("  ", "Active Power", this->active_power_sensor_);
-  LOG_SENSOR("  ", "Reactive Power", this->reactive_power_sensor_);
-  LOG_SENSOR("  ", "Apparent Power", this->apparent_power_sensor_);
-  LOG_SENSOR("  ", "Voltage", this->voltage_sensor_);
-  LOG_SENSOR("  ", "Current", this->current_sensor_);
-  LOG_SENSOR("  ", "Power Factor", this->power_factor_sensor_);
-  LOG_SENSOR("  ", "Frequency", this->frequency_sensor_);
-  LOG_SENSOR("  ", "Maximum Demand Active Power", this->maximum_demand_active_power_sensor_);
-  LOG_SENSOR("  ", "Maximum Demand Reactive Power", this->maximum_demand_reactive_power_sensor_);
-  LOG_SENSOR("  ", "Maximum Demand Apparent Power", this->maximum_demand_apparent_power_sensor_);
+  LOG_SUB_SENSORS(this);
 #ifdef USE_SELEC_METER_EM4M
   if (this->model_ == Model::MODEL_EM4M) {
-    LOG_SENSOR("  ", "Voltage L1-L2", this->voltage_l12_sensor_);
-    LOG_SENSOR("  ", "Voltage L2-L3", this->voltage_l23_sensor_);
-    LOG_SENSOR("  ", "Voltage L3-L1", this->voltage_l31_sensor_);
-    LOG_SENSOR("  ", "Average Voltage LL", this->average_voltage_ll_sensor_);
     for (uint8_t phase = 0; phase < 3; phase++) {
       const auto &p = this->phases_[phase];
       ESP_LOGCONFIG(TAG, "  Phase %c", 'A' + phase);
@@ -377,12 +357,6 @@ void SelecMeter::dump_config() {
       LOG_SENSOR("    ", "Export Reactive Energy", p.export_reactive_energy_sensor_);
       LOG_SENSOR("    ", "Apparent Energy", p.apparent_energy_sensor_);
     }
-    LOG_SENSOR("  ", "Net Active Energy (Mains)", this->net_active_energy_mains_sensor_);
-    LOG_SENSOR("  ", "Net Reactive Energy (Mains)", this->net_reactive_energy_mains_sensor_);
-    LOG_SENSOR("  ", "Net Apparent Energy (Mains)", this->net_apparent_energy_mains_sensor_);
-    LOG_SENSOR("  ", "Net Active Energy (DG)", this->net_active_energy_dg_sensor_);
-    LOG_SENSOR("  ", "Net Reactive Energy (DG)", this->net_reactive_energy_dg_sensor_);
-    LOG_SENSOR("  ", "Net Apparent Energy (DG)", this->net_apparent_energy_dg_sensor_);
   }
 #ifdef USE_TEXT_SENSOR
   LOG_TEXT_SENSOR("  ", "Serial Number", this->serial_number_text_sensor_);

@@ -150,8 +150,7 @@ void MLX90614Component::dump_config() {
     ESP_LOGW(TAG, "  Emissivity not written yet, will retry");
   }
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Ambient", this->ambient_sensor_);
-  LOG_SENSOR("  ", "Object", this->object_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void MLX90614Component::update() {

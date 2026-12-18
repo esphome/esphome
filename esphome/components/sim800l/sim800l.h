@@ -54,7 +54,7 @@ class Sim800LComponent final : public uart::UARTDevice, public PollingComponent 
   SUB_BINARY_SENSOR(registered)
 #endif
 #ifdef USE_SENSOR
-  SUB_SENSOR(rssi)
+  SUB_SENSORS((rssi, "Rssi"))
 #endif
 
  public:

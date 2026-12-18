@@ -7,8 +7,7 @@ ESPHOME_LOG_TAG(TAG, "xiaomi_hhccpot002");
 
 void XiaomiHHCCPOT002::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Xiaomi HHCCPOT002");
-  LOG_SENSOR("  ", "Moisture", this->moisture_sensor_);
-  LOG_SENSOR("  ", "Conductivity", this->conductivity_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void XiaomiHHCCPOT002::publish_result(const xiaomi_ble::XiaomiParseResult &res) {

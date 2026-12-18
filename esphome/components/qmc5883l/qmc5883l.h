@@ -8,11 +8,8 @@
 namespace esphome::qmc5883l {
 
 class QMC5883LComponent final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(field_strength_x)
-  SUB_SENSOR(field_strength_y)
-  SUB_SENSOR(field_strength_z)
-  SUB_SENSOR(heading)
-  SUB_SENSOR(temperature)
+  SUB_SENSORS((field_strength_x, "X Axis"), (field_strength_y, "Y Axis"), (field_strength_z, "Z Axis"),
+              (heading, "Heading"), (temperature, "Temperature"))
 
  public:
   /// µT per LSB and the CONTROL_1 register byte, worked out in codegen.
