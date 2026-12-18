@@ -10,22 +10,28 @@
 #include "hardware/watchdog.h"
 #include "pico/stdlib.h"
 #endif
+#ifdef USE_LIBRETINY
+#include "esphome/core/hal.h"
+#include <lt_api.h>
+#endif
 
 namespace esphome::watchdog {
 
 // Elsewhere a scope can change nothing
-#if defined(USE_ESP32_TASK_WDT) || defined(USE_RP2)
+#if defined(USE_ESP32_TASK_WDT) || defined(USE_RP2) || defined(USE_LIBRETINY)
 
 namespace {
 
 #ifdef USE_ESP32_TASK_WDT
 constexpr uint32_t CONFIGURED_TIMEOUT_MS = CONFIG_ESP_TASK_WDT_TIMEOUT_S * 1000;
-#else
+#elif defined(USE_RP2)
 constexpr uint32_t CONFIGURED_TIMEOUT_MS = USE_RP2_WATCHDOG_TIMEOUT;
+#else
+constexpr uint32_t CONFIGURED_TIMEOUT_MS = libretiny::WDT_TIMEOUT_MS;  // what arch_init() enables
 #endif
 
-// Only scopes on the main loop change the watchdog (on ESP32 the only task it watches; on RP2 the only
-// task that opens scopes), so they nest in order
+// Only scopes on the main loop change the watchdog (on ESP32 the only task it watches; on RP2 and
+// LibreTiny the only task that opens scopes), so they nest in order
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 uint32_t applied_timeout_ms = CONFIGURED_TIMEOUT_MS;
 
@@ -51,6 +57,18 @@ void set_timeout(uint32_t timeout_ms) {
 
 #ifdef USE_RP2
   watchdog_enable(timeout_ms, true);
+#endif
+
+#ifdef USE_LIBRETINY
+#if defined(USE_BK72XX) || defined(USE_LN882X)
+  // BK72xx keeps 16 bits of the period; LN882x overflows its conversion above twice this
+  timeout_ms = std::min<uint32_t>(timeout_ms, 0xFFFF);
+#endif
+#ifdef USE_LN882X
+  // lt_wdt_enable() rounds down to a power-of-two period; twice the request rounds it up instead
+  timeout_ms *= 2;
+#endif
+  lt_wdt_enable(timeout_ms);
 #endif
 }
 
