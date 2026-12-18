@@ -2044,17 +2044,27 @@ class MemoryAnalyzer:
         """Record the ARCHIVE_CATEGORIES category of symbols placed in those archives.
 
         Categories go by name, so a name defined in more than one object (static
-        __func__$0 copies) gets none.
+        __func__$0 copies) gets none, and neither does an address that overlapping
+        input sections of different objects cover. CSWTCH$ tables are left to
+        _analyze_cswtch_symbols().
         """
         inputs = sorted(self._map_inputs, key=lambda s: s.address)
         starts = [s.address for s in inputs]
+        # Furthest end of any section starting at or before each index
+        reach: list[int] = []
+        for section in inputs:
+            reach.append(max(reach[-1] if reach else 0, section.address + section.size))
         sources: dict[str, str | None] = {}
         for address, _, name in self._symbol_spans:
+            if name.startswith("CSWTCH$"):
+                continue
+            owners: set[str] = set()
             index = bisect_right(starts, address) - 1
-            if index < 0 or address >= inputs[index].address + inputs[index].size:
-                source = None
-            else:
-                source = inputs[index].source
+            while index >= 0 and reach[index] > address:
+                if address < inputs[index].address + inputs[index].size:
+                    owners.add(inputs[index].source)
+                index -= 1
+            source = owners.pop() if len(owners) == 1 else None
             sources[name] = source if sources.get(name, source) == source else None
         for name, source in sources.items():
             if (
@@ -2136,15 +2146,16 @@ class MemoryAnalyzer:
             if unnamed <= 0:
                 continue
             obj = Path(section.source).name
-            if obj_weights := weights.get(section.source):
+            archive = _archive_name(obj)
+            if archive in ARCHIVE_CATEGORIES:
+                component = ARCHIVE_CATEGORIES[archive]
+            elif obj_weights := weights.get(section.source):
                 # A named component wins over "other" (switch tables stay there)
                 component = max(
                     obj_weights.items(), key=lambda item: (item[0] != "other", item[1])
                 )[0]
-            elif archive := _archive_name(obj):
-                component = ARCHIVE_CATEGORIES.get(
-                    archive, f"{_COMPONENT_PREFIX_LIB}{archive}"
-                )
+            elif archive:
+                component = f"{_COMPONENT_PREFIX_LIB}{archive}"
             else:
                 component = self._source_file_to_component(section.source)
             self._unnamed_ram[(obj, ram_section, component)] += unnamed

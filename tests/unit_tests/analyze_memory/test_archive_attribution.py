@@ -2,7 +2,7 @@
 
 import pytest
 
-from esphome.analyze_memory import _archive_name
+from esphome.analyze_memory import MemorySection, _archive_name
 
 from . import make_analyzer
 from .test_unnamed_ram import MAP_TEXT, SDK
@@ -91,3 +91,47 @@ def test_name_in_two_objects_gets_no_archive_category() -> None:
     ]
     analyzer._map_symbol_archives()
     assert analyzer._symbol_archive_categories == {"spi_only": "spi_flash"}
+
+
+def _map(*lines: str) -> str:
+    return "Linker script and memory map\n\n.data 0x1000 0x40\n" + "".join(
+        f" {line}\n" for line in lines
+    )
+
+
+def test_overlapping_sections_of_two_objects_get_no_archive_category() -> None:
+    analyzer = make_analyzer()
+    analyzer.__dict__["_map_text"] = _map(
+        ".data 0x0000000000001000 0x30 /sdk/libspi_flash.a(a.o)",
+        ".data 0x0000000000001000 0x20 /sdk/libphy.a(b.o)",
+    )
+    analyzer._symbol_spans = [(0x1008, 4, "shared"), (0x1028, 4, "flash_tail")]
+    analyzer._map_symbol_archives()
+    assert analyzer._symbol_archive_categories == {"flash_tail": "spi_flash"}
+
+
+def test_cswtch_tables_are_left_to_the_cswtch_pass() -> None:
+    analyzer = make_analyzer()
+    analyzer.__dict__["_map_text"] = _map(
+        ".data 0x0000000000001000 0x20 /sdk/libpp.a(pp.o)"
+    )
+    analyzer._symbol_spans = [(0x1000, 8, "CSWTCH$12"), (0x1008, 4, "ppTask")]
+    analyzer._map_symbol_archives()
+    assert analyzer._symbol_archive_categories == {"ppTask": "wifi_phy_pp"}
+
+
+def test_unnamed_ram_in_a_mapped_archive_ignores_symbol_weights() -> None:
+    """A listed archive's unnamed RAM goes to its category, not its symbols' names."""
+    analyzer = make_analyzer()
+    analyzer.__dict__["_map_text"] = MAP_TEXT
+    for section in (".data", ".bss"):
+        analyzer.sections[section] = MemorySection(section)
+    analyzer._symbol_spans = [(0x3FFE8040, 0x40, "wDevCtrl")]
+    analyzer._symbol_components = {"wDevCtrl": "wifi_stack"}
+    analyzer._attribute_unnamed_ram()
+    assert (
+        "libpp.a(wdev.o)",
+        ".bss",
+        "wifi_phy_pp",
+        0x3000 - 0x40,
+    ) in analyzer.get_unnamed_ram()

@@ -13,6 +13,7 @@ from esphome.analyze_memory import (
     _parse_map_input_sections,
 )
 from esphome.analyze_memory.cli import MemoryAnalyzerCLI
+from esphome.analyze_memory.const import ARCHIVE_CATEGORIES
 
 from . import completed, make_analyzer
 
@@ -105,7 +106,8 @@ def _analyzer[T: MemoryAnalyzer](
 def test_attribute_unnamed_ram() -> None:
     """Bytes no symbol covers go to the component most of the object's symbols name."""
     analyzer = _analyzer(rodata_in_ram=False)
-    analyzer._attribute_unnamed_ram()
+    with patch.dict(ARCHIVE_CATEGORIES, clear=True):
+        analyzer._attribute_unnamed_ram()
 
     # trc.o's .data is all named; .rodata is flash here
     assert analyzer.get_unnamed_ram() == [
@@ -193,7 +195,8 @@ def test_attribute_unnamed_ram_without_map() -> None:
 def test_report_lists_unnamed_ram() -> None:
     """The report lists the objects and the components they were charged to."""
     analyzer = _analyzer(rodata_in_ram=False, cls=MemoryAnalyzerCLI)
-    analyzer._attribute_unnamed_ram()
+    with patch.dict(ARCHIVE_CATEGORIES, clear=True):
+        analyzer._attribute_unnamed_ram()
     report = analyzer.generate_report()
     assert "RAM without symbols, charged by the linker map: 12,248 B" in report
     assert "12,224 B [bss] libpp.a(wdev.o) -> wifi_stack" in report
