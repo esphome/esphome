@@ -48,6 +48,8 @@ class HttpRequestUpdateTest : public ::testing::Test {
     EXPECT_TRUE(update.is_poller_armed_());
     return update.next_update_ - from;
   }
+  // The boot retry would outlive the test in the shared scheduler
+  static void cancel_boot_retry(HttpRequestUpdate &update) { EXPECT_TRUE(update.cancel_interval(uint32_t{0})); }
 };
 
 // setup() registers on the global OTA list, which keeps the pointer, so these live for the whole run
@@ -179,14 +181,17 @@ TEST_F(HttpRequestUpdateTest, BootRetryPushesTheFirstPollAFullIntervalOut) {
   boot_update.set_update_interval(interval);
   boot_update.call_setup();
   EXPECT_EQ(first_poll_in(boot_update, App.get_loop_component_start_time()), interval);
+  cancel_boot_retry(boot_update);
 }
 
 // An interval inside the retry window arms no retry, so the first poll keeps its usual staggered start
 TEST_F(HttpRequestUpdateTest, NoBootRetryKeepsTheStaggeredFirstPoll) {
   constexpr uint32_t interval = 30 * 1000;
   short_update.set_update_interval(interval);
+  // Read before setup: the staggered offset may be 0, so a later read could pass the deadline
+  const uint32_t before = millis();
   short_update.call_setup();
-  EXPECT_LT(first_poll_in(short_update, millis()), interval / 2);
+  EXPECT_LT(first_poll_in(short_update, before), interval / 2);
 }
 
 }  // namespace esphome::http_request::testing
