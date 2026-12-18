@@ -34,7 +34,30 @@ uint8_t *get_zcl_string(const char *str, uint8_t max_size, bool use_max_size = f
 class ZigbeeAttributeInterface {
  public:
   virtual void on_value(ezb_zcl_attribute_t attribute) = 0;
+};
+
+class ZigbeeReportInterface {
+ public:
   virtual void report() = 0;
+};
+
+template<typename T, typename Owner> class ZigbeeOnValueForwarder final : public ZigbeeAttributeInterface {
+ public:
+  using Callback = void (Owner::*)(T);
+  // only one ZigbeeOnValueForwarder per owner should should set report=true
+  ZigbeeOnValueForwarder(Owner *owner, uint8_t type, Callback callback)
+      : owner_(owner), type_(type), callback_(callback) {}
+
+  void on_value(ezb_zcl_attribute_t attribute) override {
+    if (attribute.data.value && attribute.data.type == this->type_) {
+      (this->owner_->*this->callback_)(*static_cast<T *>(attribute.data.value));
+    }
+  }
+
+ protected:
+  Owner *owner_;
+  uint8_t type_;
+  Callback callback_;
 };
 
 class ZigbeeComponent final : public Component {
@@ -52,7 +75,11 @@ class ZigbeeComponent final : public Component {
                          uint8_t power_source, uint8_t app_version);
   void add_cluster(uint8_t endpoint_id, uint16_t cluster_id, uint8_t role);
   void create_default_cluster(uint8_t endpoint_id, uint16_t device_id);
+  void update_device_id(uint8_t endpoint_id, uint16_t device_id);
   bool register_device();
+#if ZIGBEE_MAX_REPORTS
+  void add_report_entity(ZigbeeReportInterface *e) { this->report_list_.push_back(e); }
+#endif
 
   template<typename T>
   void add_attr(ZigbeeAttributeInterface *attr, uint8_t endpoint_id, uint16_t cluster_id, uint8_t role,
@@ -109,6 +136,9 @@ class ZigbeeComponent final : public Component {
   // automations
   // key tuple could be replaced by single 64 (48) bit int with bit fields for endpoint, cluster, role and attr_id
   std::map<std::tuple<uint8_t, uint16_t, uint8_t, uint16_t>, ZigbeeAttributeInterface *> attributes_;
+#if ZIGBEE_MAX_REPORTS
+  StaticVector<ZigbeeReportInterface *, ZIGBEE_MAX_REPORTS> report_list_;
+#endif
   ezb_af_device_desc_t dev_desc_ = ezb_af_create_device_desc();
   CallbackManager<void(bool)> join_cb_{};
   template<typename... Args> friend void enqueue_zb_event(Args... args);

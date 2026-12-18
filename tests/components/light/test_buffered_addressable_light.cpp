@@ -33,6 +33,13 @@ class LateCountStrip final : public BufferedAddressableLight {
   using BufferedAddressableLight::get_buffer_size_;
 };
 
+class InspectableAddressableTransformer : public AddressableLightTransformer {
+ public:
+  using AddressableLightTransformer::AddressableLightTransformer;
+  float last_transition_progress() const { return this->last_transition_progress_; }
+  void set_last_transition_progress(float progress) { this->last_transition_progress_ = progress; }
+};
+
 }  // namespace
 
 struct LayoutCase {
@@ -84,6 +91,18 @@ TEST(BufferedAddressableLight, ReservedWhiteCorrectedBuffer) {
   EXPECT_EQ(buf[8], 0);
   EXPECT_EQ(buf[9], 0);
   EXPECT_EQ(buf[5], 100);
+}
+
+TEST(AddressableLightTransformer, ResetsProgressOnReuse) {
+  BufferedStrip strip(ChannelColors{0, 1, 2}, 1);
+  InspectableAddressableTransformer transformer(strip);
+  LightColorValues values;
+  transformer.setup(values, values, 100);
+  transformer.set_last_transition_progress(0.9f);
+
+  transformer.setup(values, values, 100);
+
+  EXPECT_FLOAT_EQ(transformer.last_transition_progress(), 0.0f);
 }
 
 }  // namespace esphome::light::testing

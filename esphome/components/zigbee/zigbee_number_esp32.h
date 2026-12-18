@@ -9,7 +9,7 @@
 
 namespace esphome::zigbee {
 
-class ZigbeeNumber final : public ZigbeeAttributeBase {
+class ZigbeeNumber final : public ZigbeeAttributeBase, public ZigbeeAttributeInterface {
  public:
   ZigbeeNumber(ZigbeeComponent *parent, uint8_t endpoint_id, number::Number *number)
       : ZigbeeAttributeBase(parent, endpoint_id, EZB_ZCL_CLUSTER_ID_ANALOG_OUTPUT, EZB_ZCL_CLUSTER_SERVER,
