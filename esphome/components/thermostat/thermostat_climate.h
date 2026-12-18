@@ -99,8 +99,10 @@ class ThermostatClimate final : public climate::Climate, public Component {
   void dump_config() override;
   void loop() override;
 
+#ifdef USE_THERMOSTAT_PRESETS
   void set_default_preset(const char *custom_preset);
   void set_default_preset(climate::ClimatePreset preset) { this->default_preset_ = preset; }
+#endif
   void set_on_boot_restore_from(thermostat::OnBootRestoreFrom on_boot_restore_from) {
     this->on_boot_restore_from_ = on_boot_restore_from;
   }
@@ -183,6 +185,7 @@ class ThermostatClimate final : public climate::Climate, public Component {
   void set_supports_humidification(bool supports_humidification);
   void set_supports_two_points(bool supports_two_points) { this->supports_two_points_ = supports_two_points; }
 
+#ifdef USE_THERMOSTAT_PRESETS
   /// `presets` is a PROGMEM table that outlives the thermostat.
   void set_preset_config(const PresetEntry *presets, uint8_t count) {
     this->preset_config_ = presets;
@@ -192,6 +195,7 @@ class ThermostatClimate final : public climate::Climate, public Component {
     this->custom_preset_config_ = presets;
     this->custom_preset_count_ = count;
   }
+#endif
 
   Trigger<> *get_cool_action_trigger();
   Trigger<> *get_supplemental_cool_action_trigger();
@@ -223,7 +227,9 @@ class ThermostatClimate final : public climate::Climate, public Component {
   Trigger<> *get_swing_mode_vertical_trigger();
   Trigger<> *get_humidity_change_trigger();
   Trigger<> *get_temperature_change_trigger();
+#ifdef USE_THERMOSTAT_PRESETS
   Trigger<> *get_preset_change_trigger();
+#endif
   Trigger<> *get_humidity_control_dehumidify_action_trigger();
   Trigger<> *get_humidity_control_humidify_action_trigger();
   Trigger<> *get_humidity_control_off_action_trigger();
@@ -258,6 +264,7 @@ class ThermostatClimate final : public climate::Climate, public Component {
   /// Override control to change settings of the climate device.
   void control(const climate::ClimateCall &call) override;
 
+#ifdef USE_THERMOSTAT_PRESETS
   /// Change to a provided preset setting; will reset temperature, mode, fan, and swing modes accordingly
   void change_preset_(climate::ClimatePreset preset);
   /// Change to a provided custom preset setting; will reset temperature, mode, fan, and swing modes accordingly
@@ -273,6 +280,7 @@ class ThermostatClimate final : public climate::Climate, public Component {
   /// This is agnostic of custom vs built in preset
   /// Returns true if something was changed
   bool change_preset_internal_(const ThermostatClimateTargetTempConfig &config);
+#endif
 
   /// Return the traits of this controller.
   climate::ClimateTraits traits() override;
@@ -342,10 +350,12 @@ class ThermostatClimate final : public climate::Climate, public Component {
   bool dehumidification_required_();
   bool humidification_required_();
 
+#ifdef USE_THERMOSTAT_PRESETS
   void dump_preset_config_(const char *preset_name, const ThermostatClimateTargetTempConfig &config);
   /// Table entries; the tables live in PROGMEM and hold byte-sized fields.
   progmem_ref_t<PresetEntry> preset_entry_(uint8_t index) const;
   progmem_ref_t<CustomPresetEntry> custom_preset_entry_(uint8_t index) const;
+#endif
 
   /// Minimum allowable duration in seconds for action timers
   const uint8_t min_timer_duration_{1};
@@ -360,15 +370,19 @@ class ThermostatClimate final : public climate::Climate, public Component {
   /// The current supplemental action
   climate::ClimateAction supplemental_action_{climate::CLIMATE_ACTION_OFF};
 
+#ifdef USE_THERMOSTAT_PRESETS
   /// Default standard preset to use on start up
   climate::ClimatePreset default_preset_{};
+#endif
 
   /// If set to DEFAULT_PRESET then the default preset is always used. When MEMORY prior
   /// state will attempt to be restored if possible
   OnBootRestoreFrom on_boot_restore_from_{OnBootRestoreFrom::MEMORY};
 
+#ifdef USE_THERMOSTAT_PRESETS
   uint8_t preset_count_{0};
   uint8_t custom_preset_count_{0};
+#endif
 
   /// Whether the controller supports auto/cooling/drying/fanning/heating.
   ///
@@ -522,8 +536,10 @@ class ThermostatClimate final : public climate::Climate, public Component {
   /// Trigger for target temperature changes
   Trigger<> temperature_change_trigger_;
 
+#ifdef USE_THERMOSTAT_PRESETS
   /// Trigger for preset mode changes
   Trigger<> preset_change_trigger_;
+#endif
 
   /// Humidity control triggers
   Trigger<> humidity_control_dehumidify_action_trigger_;
@@ -543,6 +559,7 @@ class ThermostatClimate final : public climate::Climate, public Component {
   /// Climate action timers
   std::array<ThermostatClimateTimer, THERMOSTAT_TIMER_COUNT> timer_{};
 
+#ifdef USE_THERMOSTAT_PRESETS
   /// Standard preset configurations (Eg. AWAY, ECO, etc), a PROGMEM table of preset_count_ entries
   const PresetEntry *preset_config_{nullptr};
   /// Custom preset configurations (eg. "My Custom Preset"), a PROGMEM table of custom_preset_count_ entries
@@ -551,6 +568,7 @@ class ThermostatClimate final : public climate::Climate, public Component {
  private:
   /// Default custom preset to use on start up (name pointer from an entry in custom_preset_config_)
   const char *default_custom_preset_{nullptr};
+#endif
 };
 
 }  // namespace esphome::thermostat

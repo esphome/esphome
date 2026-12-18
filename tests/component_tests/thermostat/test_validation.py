@@ -398,6 +398,7 @@ def test_all_triggers_codegen(
         "(thermo->get_humidity_control_humidify_action_trigger());",
         "(thermo->get_humidity_control_off_action_trigger());",
         "thermo->set_humidity_hysteresis(0.5f);",
+        "thermo->set_preset_config(thermostat_presets, 1);",
         "(thermo->get_preset_change_trigger());",
     ]
     _assert_thermo_calls(main_cpp, expected)

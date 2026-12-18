@@ -660,6 +660,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_humidity_hysteresis(config[CONF_HUMIDITY_HYSTERESIS]))
 
     if CONF_PRESET in config:
+        cg.add_define("USE_THERMOSTAT_PRESETS")
         # Presets live in shared PROGMEM tables; the thermostat keeps a pointer and a count.
         standard_presets: list[cg.StructInitializer] = []
         custom_presets: list[cg.StructInitializer] = []
@@ -719,4 +720,8 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add_optional(var.set_on_boot_restore_from, config.get(CONF_ON_BOOT_RESTORE_FROM))
 
-    await _build_trigger(var, config, CONF_PRESET_CHANGE, "get_preset_change_trigger")
+    # Without presets nothing can fire preset_change, so it is accepted and dropped
+    if CONF_PRESET in config:
+        await _build_trigger(
+            var, config, CONF_PRESET_CHANGE, "get_preset_change_trigger"
+        )
