@@ -1,0 +1,36 @@
+knx:
+  id: knx_hub
+  individual_address: 1.1.250
+  ip: {}
+  on_telegram:
+    - group_address: 0/0/1
+      then:
+        - logger.log: "telegram on 0/0/1"
+    - group_address: [0/0/2, 0/0/3]
+      then:
+        - lambda: ESP_LOGD("test", "telegram on %u", group_address);
+    - then:
+        - lambda: |-
+            ESP_LOGD("test", "from %u to %u service %u, %u bytes", source, group_address,
+                     static_cast<unsigned>(service), static_cast<unsigned>(data.size()));
+
+button:
+  - platform: template
+    name: Send setpoint
+    on_press:
+      - knx.write:
+          group_address: 3/1/0
+          dpt: "9.001"
+          value: 21.5
+      - knx.write:
+          group_address: 3/1/1
+          dpt: 9
+          value: !lambda "return 20.0f;"
+      - knx.respond:
+          group_address: 3/1/4
+          dpt: 1
+          value: 1
+      - knx.read:
+          group_address: 3/1/5
+      - lambda: |-
+          id(knx_hub).group_write(knx::ga(3, 1, 6), knx::Dpt::DPT_9, 21.5f);
