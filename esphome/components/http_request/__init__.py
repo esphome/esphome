@@ -103,6 +103,8 @@ WATCHDOG_TIMEOUT_MULTIPLIER = 3
 WATCHDOG_TIMEOUT_MARGIN_MS = 1000
 # libretiny::WDT_TIMEOUT_MS, the hardware watchdog arch_init() arms
 LIBRETINY_WDT_TIMEOUT_MS = 10000
+# The BK72xx watchdog period register is 16 bits wide
+BK72XX_WDT_MAX_MS = 0xFFFF
 
 
 def default_watchdog_timeout(config: ConfigType) -> None:
@@ -112,6 +114,7 @@ def default_watchdog_timeout(config: ConfigType) -> None:
     widened `esp32.watchdog_timeout` or overrode it in sdkconfig_options keeps
     that window during requests.
     When the ESP32 task watchdog is disabled, the request watchdog cannot be set.
+    On BK72xx it is capped at the longest period the hardware can hold.
     """
     if CORE.is_libretiny:
         platform_ms = LIBRETINY_WDT_TIMEOUT_MS
@@ -120,15 +123,23 @@ def default_watchdog_timeout(config: ConfigType) -> None:
         platform_ms = esp32.effective_task_wdt_timeout_ms()
     else:
         return
-    if platform_ms == 0 or CONF_WATCHDOG_TIMEOUT in config:
+    max_ms = BK72XX_WDT_MAX_MS if CORE.is_bk72xx else None
+    if (explicit := config.get(CONF_WATCHDOG_TIMEOUT)) is not None:
+        if max_ms is not None and explicit.total_milliseconds > max_ms:
+            raise cv.Invalid(
+                f"Must be at most {max_ms}ms on BK72xx", path=[CONF_WATCHDOG_TIMEOUT]
+            )
         return
-    derived_ms = (
+    if platform_ms == 0:
+        return
+    derived_ms = max(
         config[CONF_TIMEOUT].total_milliseconds * WATCHDOG_TIMEOUT_MULTIPLIER
-        + WATCHDOG_TIMEOUT_MARGIN_MS
+        + WATCHDOG_TIMEOUT_MARGIN_MS,
+        platform_ms,
     )
-    config[CONF_WATCHDOG_TIMEOUT] = TimePeriodMilliseconds(
-        milliseconds=max(derived_ms, platform_ms)
-    )
+    if max_ms is not None:
+        derived_ms = min(derived_ms, max_ms)
+    config[CONF_WATCHDOG_TIMEOUT] = TimePeriodMilliseconds(milliseconds=derived_ms)
 
 
 def _declare_request_class(value: Any) -> ID:

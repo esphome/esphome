@@ -59,7 +59,10 @@ void set_timeout(uint32_t timeout_ms) {
   watchdog_enable(timeout_ms, true);
 #endif
 
-#ifdef USE_LIBRETINY
+#ifdef USE_BK72XX
+  // The period register is 16 bits wide, so a longer timeout would wrap to a much shorter one
+  lt_wdt_enable(std::min<uint32_t>(timeout_ms, 0xFFFF));
+#elif defined(USE_LIBRETINY)
   lt_wdt_enable(timeout_ms);
 #endif
 }
