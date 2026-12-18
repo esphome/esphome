@@ -72,10 +72,6 @@ struct MDNSService {
 };
 
 class MDNSComponent final : public Component
-#ifdef USE_MDNS_WIFI_LISTENER
-    ,
-                            public wifi::WiFiIPStateListener
-#endif
 #ifdef USE_MDNS_ETHERNET_LISTENER
     ,
                             public ethernet::EthernetIPStateListener
@@ -149,13 +145,16 @@ class MDNSComponent final : public Component
   void on_active_interface(network::NetworkInterface interface) override;
 #endif
 
-#ifdef USE_MDNS_EVENT_DRIVEN_POLLING
+#ifdef USE_MDNS_ETHERNET_LISTENER
   void on_ip_state(const network::IPAddresses &ips, const network::IPAddress &dns1,
-                   const network::IPAddress &dns2) override;
+                   const network::IPAddress &dns2) override {
+    this->on_ip_state_(ips, dns1, dns2);
+  }
 #endif
 
  protected:
 #ifdef USE_MDNS_EVENT_DRIVEN_POLLING
+  void on_ip_state_(const network::IPAddresses &ips, const network::IPAddress &dns1, const network::IPAddress &dns2);
   /// Arm a fresh MDNS_POLL_WINDOW_MS polling window; re-arming moves the end of the window.
   void start_polling_window_();
   /// Platform-specific: one MDNS.update() pass.
