@@ -32,10 +32,15 @@ void EmonTxUpdate::set_emontx(EmonTx *emontx) {
   // EmonTx decides in its own setup() whether to ask for the version, so register before any setup() runs
   emontx->add_on_version_callback([this](StringRef version) {
     this->update_info_.current_version.assign(version.data(), version.size());
-    // Also before a manifest has been read: the installed version is worth showing on its own
-    if (this->state_ != update::UPDATE_STATE_INSTALLING) {
-      this->publish_offer_state_();
+    if (this->state_ == update::UPDATE_STATE_INSTALLING) {
+      return;
     }
+    // Until a manifest has been read, show the installed version as the latest one: Home Assistant
+    // reports an update as available when the latest version is empty
+    if (this->update_info_.firmware_url.empty()) {
+      this->update_info_.latest_version = this->update_info_.current_version;
+    }
+    this->publish_offer_state_();
   });
 }
 
@@ -95,6 +100,9 @@ void EmonTxUpdate::loop() {
       this->status_set_error(LOG_STR("Firmware flash failed"));
       // The emonTx may no longer have a working application; its version comes back when it answers again
       this->update_info_.current_version.clear();
+      if (this->update_info_.firmware_url.empty()) {
+        this->update_info_.latest_version.clear();  // it only mirrored the installed version
+      }
       this->end_flash_(this->state_before_flash_);
     }
   }
