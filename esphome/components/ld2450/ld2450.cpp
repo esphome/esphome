@@ -110,7 +110,7 @@ void LD2450Component::setup() {
     this->connected_binary_sensor_->publish_initial_state(false);
   }
 #endif
-#ifdef USE_NUMBER
+#ifdef USE_LD2450_PREFERENCES
   if (this->presence_timeout_number_ != nullptr) {
     this->pref_ = this->presence_timeout_number_->make_entity_preference<float>();
     this->set_presence_timeout();
@@ -1026,7 +1026,7 @@ void LD2450Component::set_zone_numbers(uint8_t zone, number::Number *x1, number:
 #endif
 
 // Set Presence Timeout load and save from flash
-#ifdef USE_NUMBER
+#ifdef USE_LD2450_PREFERENCES
 void LD2450Component::set_presence_timeout() {
   if (this->presence_timeout_number_ == nullptr)
     return;

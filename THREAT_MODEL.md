@@ -93,22 +93,26 @@ is choosing an open control surface, in the same way that running native OTA
 without a password leaves OTA open. The API is documented and is meant to be
 called by other devices, scripts, and pages.
 
-As defense-in-depth, the web server checks the `Origin` header on browser requests
-to every endpoint served through it, including the web OTA `/update` endpoint
-(the captive portal pages are open by design): a request whose `Origin` does not match
-the `Host` header of the same request is rejected, and the `allowed_origins` option
-widens that list. This blocks the common "confused deputy" (CSRF) case where a page
-the operator visits drives the device through their browser. It is **not** an
-authentication boundary: it only constrains browsers. Any client that omits the
-`Origin` header — `curl`, scripts, or other non-browser callers on the same
-network — reaches every endpoint exactly as before. The device performs no CSRF-token or `Referer`
-validation. The following are therefore **not** vulnerabilities in this repository:
+Web pages are a different matter. A page on another site that the operator opens
+must not be able to drive the device through the operator's browser. The web server
+checks the `Origin` header on browser requests to every endpoint served through it,
+including the web OTA `/update` endpoint (the captive portal pages are open by design,
+as a recovery path): a request whose `Origin` does not match the `Host` header of the
+same request is rejected, and the `allowed_origins` option widens that list. A page on
+another site that gets past this check, with or without `web_server` `auth:` (for
+example by using credentials the browser has saved for the device), is in scope.
+
+The check only applies to browsers. Clients that send no `Origin` header (`curl`,
+scripts, other devices) are clients on the network and reach every endpoint as
+described above. The device performs no CSRF-token or `Referer` validation. The
+following are therefore **not** vulnerabilities in this repository:
 
 - Requests without an `Origin` header (for example `curl`) reaching the control
   endpoints, whether or not `web_server` `auth:` is set.
 - Requests from an origin the operator added to `allowed_origins`.
 - DNS rebinding: a page whose host name resolves to the device sends a matching
-  `Origin` and `Host`, so the check lets it through.
+  `Origin` and `Host`, so the check lets it through. The browser holds no saved
+  credentials for the attacker's host name, so `web_server` `auth:` stops it.
 - Firmware upload through the web OTA endpoint (`/update`) by a client that sends no
   `Origin` header when web OTA is enabled without `web_server` `auth:`; this is the
   same exposure as running OTA without a password.
@@ -118,6 +122,7 @@ a native OTA password), and keeping devices on a trusted, segmented network. See
 the security best practices guide linked above.
 
 What remains in scope is bypassing `web_server` `auth:` when it *is* configured,
+a page on another site driving the device through a browser as described above,
 and any memory-safety or protocol bug in the server reachable without credentials.
 
 This section documents the current design and scope; it is not a judgment that the
@@ -180,8 +185,8 @@ The following are **not** vulnerabilities, by design:
   holds the API key / OTA / web credentials).
 - Access to the device web server or its web OTA endpoint by non-browser clients
   (those that send no `Origin` header). The web server is an open HTTP API by
-  design (see above); browser cross-origin requests are blocked by default, but the
-  real controls are `web_server` `auth:` and network isolation.
+  design (see above); the controls against such clients are `web_server` `auth:`
+  and network isolation.
 - Anything in the dashboard / device-builder — report that in its own repository
   (linked at the top).
 - Deployments where the operator removed protections or exposed credentials. See

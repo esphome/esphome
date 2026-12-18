@@ -97,6 +97,8 @@ async def to_code(config: ConfigType) -> None:
     await cg.add_pin(var.set_pin_b, config[CONF_PIN_B])
     cg.add(var.set_publish_initial_value(config[CONF_PUBLISH_INITIAL_VALUE]))
     cg.add(var.set_restore_mode(config[CONF_RESTORE_MODE]))
+    if config[CONF_RESTORE_MODE] == "RESTORE_DEFAULT_ZERO":
+        cg.add_define("USE_ROTARY_ENCODER_PREFERENCES")
 
     await cg.add_pin(var.set_reset_pin, config.get(CONF_PIN_RESET))
     cg.add(var.set_resolution(config[CONF_RESOLUTION]))

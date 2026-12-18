@@ -120,32 +120,27 @@ class WebServerData:
 _get_data = core_data_accessor(DOMAIN, WebServerData)
 
 
-# (css_url, js_url) filled in for each version when the config leaves them out.
-DEFAULT_URLS = {
-    1: (
-        "https://oi.esphome.io/v1/webserver-v1.min.css",
-        "https://oi.esphome.io/v1/webserver-v1.min.js",
-    ),
-    2: ("", "https://oi.esphome.io/v2/www.js"),
-    3: ("", "https://oi.esphome.io/v3/www.js"),
+# js_url filled in for each version when the config leaves it out; css_url defaults to "".
+DEFAULT_JS_URLS = {
+    2: "https://oi.esphome.io/v2/www.js",
+    3: "https://oi.esphome.io/v3/www.js",
 }
 
 
 def default_url(config: ConfigType) -> ConfigType:
     config = config.copy()
-    css_url, js_url = DEFAULT_URLS[config[CONF_VERSION]]
-    config.setdefault(CONF_CSS_URL, css_url)
-    config.setdefault(CONF_JS_URL, js_url)
+    config.setdefault(CONF_CSS_URL, "")
+    config.setdefault(CONF_JS_URL, DEFAULT_JS_URLS[config[CONF_VERSION]])
     return config
 
 
-def validate_version_deprecated(config: ConfigType) -> ConfigType:
-    if config[CONF_VERSION] == 1:
-        _LOGGER.warning(
-            "Version 1 of 'web_server' is deprecated and will be removed in "
-            "2027.1.0. Please migrate to version 2 (the default) or version 3."
+def validate_version_removed(value: int) -> int:
+    if value == 1:
+        raise cv.Invalid(
+            "Version 1 of 'web_server' was removed in 2027.1.0. "
+            "Use version 2 (the default) or version 3."
         )
-    return config
+    return value
 
 
 def validate_auth_type_deprecated(auth: ConfigType) -> ConfigType:
@@ -274,7 +269,9 @@ CONFIG_SCHEMA = cv.All(
         {
             cv.GenerateID(): cv.declare_id(WebServer),
             cv.Optional(CONF_PORT, default=DEFAULT_PORT): cv.port,
-            cv.Optional(CONF_VERSION, default=2): cv.one_of(1, 2, 3, int=True),
+            cv.Optional(CONF_VERSION, default=2): cv.All(
+                cv.int_, validate_version_removed, cv.one_of(2, 3)
+            ),
             cv.Optional(CONF_CSS_URL): cv.string,
             cv.Optional(CONF_CSS_INCLUDE): cv.file_,
             cv.Optional(CONF_JS_URL): cv.string,
@@ -321,8 +318,6 @@ CONFIG_SCHEMA = cv.All(
         ]
     ),
     default_url,
-    validate_version_deprecated,
-    cv.only_when(CONF_LOCAL, CONF_VERSION, 1, negate=True),
     cv.only_when(CONF_SORTING_GROUPS, CONF_VERSION, 3),
     validate_ota,
     validate_private_network_access,
@@ -403,34 +398,28 @@ def wifi_is_ap_only(wifi_config: ConfigType | None) -> bool:
 def custom_frontend(config: ConfigType) -> bool:
     """The config loads its own interface: a URL other than the default. Includes alone
     still depend on the default hosted script, so they do not count."""
-    css_url, js_url = DEFAULT_URLS[config[CONF_VERSION]]
+    js_url = DEFAULT_JS_URLS[config[CONF_VERSION]]
     return (
-        config.get(CONF_CSS_URL, css_url) != css_url
-        or config.get(CONF_JS_URL, js_url) != js_url
+        config.get(CONF_CSS_URL, "") != "" or config.get(CONF_JS_URL, js_url) != js_url
     )
 
 
 def loads_remote_assets(config: ConfigType) -> bool:
     """The hosted page fetches a URL from another host; empty, relative and data URLs
     are served by the device or inline."""
-    css_url, js_url = DEFAULT_URLS[config[CONF_VERSION]]
+    js_url = DEFAULT_JS_URLS[config[CONF_VERSION]]
     return any(
         url.lower().startswith(("http://", "https://", "//"))
-        for url in (config.get(CONF_CSS_URL, css_url), config.get(CONF_JS_URL, js_url))
+        for url in (config.get(CONF_CSS_URL, ""), config.get(CONF_JS_URL, js_url))
     )
 
 
 def serve_local(config: ConfigType, wifi_config: ConfigType | None) -> bool:
     """Embed the interface for AP only WiFi, which has no internet for the hosted page,
-    unless ``local:`` is set or the config brings its own interface. Version 1 has no
-    local mode."""
+    unless ``local:`` is set or the config brings its own interface."""
     if (local := config.get(CONF_LOCAL)) is not None:
         return local
-    return (
-        config[CONF_VERSION] != 1
-        and wifi_is_ap_only(wifi_config)
-        and not custom_frontend(config)
-    )
+    return wifi_is_ap_only(wifi_config) and not custom_frontend(config)
 
 
 def _captive_portal_configured(full_config: ConfigType) -> bool:
@@ -510,11 +499,7 @@ def _final_validate_ap_mode(config: ConfigType) -> None:
             "'local: true' (which replaces the custom js_url/css_url with the "
             "built-in interface)"
         )
-        if config[CONF_VERSION] == 1:
-            hint = "Migrate to version 2 or 3"
-            if custom_frontend(config):
-                hint += f" and set {local_true}"
-        elif custom_frontend(config):
+        if custom_frontend(config):
             hint = f"Set {local_true}"
         else:
             hint = "Remove 'local: false'"
@@ -579,8 +564,6 @@ async def to_code(config: ConfigType) -> None:
 
     CORE.register_controller(var)
 
-    version = config[CONF_VERSION]
-
     # Skip the setter when the config matches the C++ initializer (DEFAULT_PORT).
     if (port := config[CONF_PORT]) != DEFAULT_PORT:
         cg.add(paren.set_port(port))
@@ -590,13 +573,9 @@ async def to_code(config: ConfigType) -> None:
         # The event source builds state documents in a 2 KB stack arena; LibreTiny's main task has 8 KB,
         # ESP8266 and RP2040 only 4 KB
         enable_arena()
-    cg.add_define("USE_WEBSERVER_VERSION", version)
-    if version >= 2:
-        # Don't compress the index HTML as the data sizes are almost the same.
-        add_resource_as_progmem("INDEX_HTML", build_index_html(config), compress=False)
-    else:
-        cg.add(var.set_css_url(config[CONF_CSS_URL]))
-        cg.add(var.set_js_url(config[CONF_JS_URL]))
+    cg.add_define("USE_WEBSERVER_VERSION", config[CONF_VERSION])
+    # Don't compress the index HTML as the data sizes are almost the same.
+    add_resource_as_progmem("INDEX_HTML", build_index_html(config), compress=False)
     # OTA is now handled by the web_server OTA platform
     # The CONF_OTA option is kept to allow explicitly disabling OTA for web_server
     # IMPORTANT: This ONLY affects the web_server component, NOT captive_portal
@@ -673,24 +652,8 @@ async def to_code(config: ConfigType) -> None:
 
 
 def FILTER_SOURCE_FILES() -> list[str]:
-    """Filter out web_server_v1.cpp when version is not 1, and the server on host."""
-    files_to_filter: list[str] = []
-
+    """Filter out the server on host."""
     # The host has no web server; it builds only sse_chunk.cpp, for its unit tests
     if CORE.is_host:
-        files_to_filter.extend(
-            (
-                "event_source.cpp",
-                "list_entities.cpp",
-                "web_server.cpp",
-                "web_server_v1.cpp",
-            )
-        )
-        return files_to_filter
-
-    # web_server_v1.cpp is only needed when version is 1
-    config = CORE.config.get(DOMAIN, {})
-    if config.get(CONF_VERSION, 2) != 1:
-        files_to_filter.append("web_server_v1.cpp")
-
-    return files_to_filter
+        return ["event_source.cpp", "list_entities.cpp", "web_server.cpp"]
+    return []
