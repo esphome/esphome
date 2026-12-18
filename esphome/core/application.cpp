@@ -162,6 +162,7 @@ void Application::process_dump_config_() {
 }
 
 uint32_t Application::run_due_polls_(uint32_t now) {
+  // Registration order, not setup priority: pollers due in the same tick never had a defined order
   now = PollingComponent::run_due_polls(app_lists::APP_COMPONENT_LIST,
                                         app_lists::APP_COMPONENT_LIST + this->component_count_, now);
 #ifndef ESPHOME_THREAD_SINGLE
