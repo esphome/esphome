@@ -1,0 +1,10 @@
+name: "ESPHome CodeQL config"
+
+paths-ignore:
+  - tests
+  - .agents
+
+query-filters:
+  # Matches on identifier names such as "password" and "secret"
+  - exclude:
+      id: py/clear-text-logging-sensitive-data

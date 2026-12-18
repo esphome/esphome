@@ -39,7 +39,7 @@ CONFIG_SCHEMA = (
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     hub_config = fv.get_declaring_config(config[CONF_ADS131M0X_ID])
     channels = MODELS[hub_config[CONF_MODEL]]
     if config[CONF_CHANNEL] >= channels:
@@ -47,7 +47,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
             f"{hub_config[CONF_MODEL]} has {channels} channels (0..{channels - 1})",
             [CONF_CHANNEL],
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

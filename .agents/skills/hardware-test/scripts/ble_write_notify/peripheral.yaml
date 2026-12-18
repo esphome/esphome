@@ -1,0 +1,106 @@
+# GATT peripheral (ESP32-C3) for the ble_client write and notify kit: logs every write with handle, write type and bytes
+substitutions:
+  name: blwnperi
+
+esphome:
+  name: ${name}
+
+esp32:
+  board: esp32-c3-devkitm-1
+  variant: esp32c3
+  framework:
+    type: esp-idf
+
+logger:
+  level: DEBUG
+  hardware_uart: USB_SERIAL_JTAG
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+
+api:
+  reboot_timeout: 0s
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [gattslog]
+
+esp32_ble:
+  name: ${name}
+
+gattslog:
+  id: glog
+
+esp32_ble_server:
+  on_connect:
+    - logger.log: {format: "SRV on_connect", level: INFO}
+  on_disconnect:
+    - logger.log: {format: "SRV on_disconnect", level: INFO}
+  services:
+    - uuid: 5ec30000-0000-1000-8000-00805f9b34fb
+      advertise: true
+      characteristics:
+        - id: c_all
+          uuid: 5ec30001-0000-1000-8000-00805f9b34fb
+          read: true
+          write: true
+          write_no_response: true
+          notify: true
+          value: [0]
+        - id: c_rsp
+          uuid: 5ec30002-0000-1000-8000-00805f9b34fb
+          write: true
+          value: [0]
+        - id: c_nr
+          uuid: 5ec30003-0000-1000-8000-00805f9b34fb
+          write_no_response: true
+          value: [0]
+    - uuid: 0xFFE0
+      characteristics:
+        - id: anv
+          uuid: 0xFFE1
+          read: true
+          write: true
+          write_no_response: true
+          notify: true
+          value: [0]
+          on_write:
+            - lambda: |-
+                std::string cmd(x.begin(), x.end());
+                const char *reply = nullptr;
+                if (cmd.rfind("set unit ", 0) == 0) reply = cmd.size() > 9 && cmd[9] == 'f' ? "f\r" : "c\r";
+                else if (cmd == "status\r") reply = "stopped\r";
+                else if (cmd == "read set temp\r") reply = "56.5\r";
+                else if (cmd == "read temp\r") reply = "54.3\r";
+                if (reply == nullptr) {
+                  // Not an Anova command (the helper test): answer with a marker notification
+                  ESP_LOGI("peri", "FFE1 other write len=%u, notify 0x48", (unsigned) x.size());
+                  reply = "H\r";
+                }
+                ESP_LOGI("peri", "ANOVA reply '%.*s'", (int) strlen(reply) - 1, reply);
+                id(anv).set_value(std::vector<uint8_t>(reply, reply + strlen(reply)));
+                id(anv).notify();
+
+globals:
+  - {id: cnt, type: uint8_t, initial_value: "0"}
+
+interval:
+  - interval: 3s
+    then:
+      - lambda: |-
+          uint8_t n = ++id(cnt);
+          id(c_all).set_value(std::vector<uint8_t>{n});
+          id(c_all).notify();
+          ESP_LOGD("peri", "SRV notify c_all %u", n);
+
+button:
+  - platform: restart
+    name: P Restart
+  - platform: template
+    name: P Drop
+    on_press:
+      - lambda: id(glog)->drop();
