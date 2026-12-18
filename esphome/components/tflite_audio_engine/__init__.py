@@ -61,7 +61,7 @@ async def setup_engine(
     if stack_in_psram:
         cg.add(engine.set_task_stack_in_psram(True))
         psram.request_external_task_stack()
-    ota.request_ota_state_listeners()
+    ota.request_ota_global_state_listener()
     esp32.add_idf_component(name="esphome/esp-micro-speech-features", ref="1.2.3")
     await cg.register_component(engine, {})
     mic_source = await microphone.microphone_source_to_code(config[CONF_MICROPHONE])
