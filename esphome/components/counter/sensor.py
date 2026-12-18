@@ -53,6 +53,8 @@ async def to_code(config):
     var = cg.new_Pvariable(
         config[CONF_ID], config[CONF_RESTORE], config[CONF_INITIAL_VALUE]
     )
+    if config[CONF_RESTORE]:
+        cg.add_define("USE_COUNTER_PREFERENCES")
     await cg.register_component(var, config)
     await sensor.register_sensor(var, config)
     await cg.add_variable(var.count_updates_from, config.get(CONF_SENSOR))

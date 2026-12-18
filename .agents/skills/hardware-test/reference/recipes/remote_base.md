@@ -184,6 +184,46 @@ or no raw frames, or on a frame or sequence difference.
   such as the M5Stack Atom Lite only work at 115200: esptool reads fail at 230400 and up, and logs at 460800 or 921600
   arrive as garbage, so `esp32.yaml` logs at 115200.
 
+## New protocol loopback, serial only (#23368, Denon)
+
+`scripts/remote_base/denon/gen.py OUTDIR` writes `dn32p`/`dn32d` (ESP32, GPIO27) and `dn66p`/`dn66d` (D1 mini,
+GPIO12) one-pin loopback configs with no Wi-Fi: an `on_boot` sequence logs `MARK <case>` before each press and `DONE`
+at the end. The `p` builds use `transmit_denon`, `on_denon` and a binary sensor; the `d` builds send only Pronto and
+raw frames built from the published format, so they also run on a tree without the protocol.
+`scripts/remote_base/genrun.sh denon NAME PORT BAUD [SECS]` writes the configs into `denon/out/`, flashes NAME with
+`pio_build.sh`, captures with `serial_capture.py --reset` and runs `ana.py`, which counts decoder lines, triggers and
+binary sensor edges per case and classifies every raw frame (`ana.py SERIAL rep` limits the timing statistics to the
+cases starting with `rep`; `genrun.sh` passes `--build p` or `d` from the last letter of NAME, so a `p` build without
+`denon aAcC` cases fails). `range-check.tmpl` (`@A@`, `@C@`) is the out-of-range config check: fill in a bad address
+or command and `esphome config` must reject it. Adapt `classify()` and the cases for another protocol.
+
+- Several ESP32 receivers on one pin each print their own `Received X` line: count the protocol's trigger on the
+  `dump: [proto]` receiver to get one number per press.
+- A gap between frames longer than the 10 ms idle: an extra ESP32 receiver with `idle: 50ms`,
+  `clock_resolution: 500000` (the classic ESP32 idle limit is 32767 ticks) and an `on_raw` lambda gets both frames and
+  the gap in one buffer. On the ESP8266 the trailing space of the first frame in `on_raw` is the gap.
+- ESP32 RMT misses a frame that starts 10 ms after the previous one ends (default idle 10 ms; the next receive is
+  armed from the main loop), with `transmit_raw` on dev too. The D1 mini catches it.
+- `transmit_pronto` rounds the Pronto unit down to whole µs (26 µs at 0x6D), so published codes go out about 1 % short.
+- rc_switch's dumper prints `RCSwitch Raw` for frames with long runs of short spaces (Denon 0/0, 0/255), on dev too.
+
+## KeeLoq / Jarolift frames from the protocol, serial only (#20928)
+
+`scripts/remote_base/keeloq/gen.py OUTDIR` writes `kq32p`/`kq32d` (M5Stack Atom Lite, GPIO25, three receivers:
+`dump: [keeloq]` at the default tolerance, 40 % tolerance, `dump: all`) and `kq66p`/`kq66d` (Adafruit HUZZAH ESP8266,
+GPIO13 one-pin loopback, one `dump: all` receiver), plus `frames.txt`. Frames are built from the HCS301 and Jarolift
+timings, not with the component's encoder (except the `transmit_keeloq` cases), and other protocols are sent after
+them to catch false KeeLoq decodes. `genrun.sh keeloq NAME PORT BAUD [SECS]` runs it like the Denon kit (the Atom
+logs at 115200); `ana.py` prints frames sent and `TRIG <rx>` lines per case with the decoded fields.
+
+- Boards with an FTDI USB bridge such as the Atom Lite only work at 115200 (see above).
+- A percentage tolerance of 1/3 or more makes the 380 and 760 µs windows overlap; at 55 % every 1 bit (380 µs mark)
+  matches the 2-TE test first and nothing decodes. 40 % still decodes and gives a 456 to 532 µs band where a mark is
+  both a preamble pulse and a leading burst (the case the PR's `!peek_mark` guard is for).
+- The burst skip is only considered when the capture has 158+ items; a plain 66-bit HCS frame has 156, so a guard
+  test needs a longer frame (the 72-bit Jarolift word at HCS timing, `tdef380_lead500`).
+- Jarolift frames have 13 preamble marks, so skipping one still leaves a valid preamble.
+
 ## Fujitsu reference encoder A/B (#23423)
 
 `scripts/climate_ir_loop/fujitsu/`: TX-only and RX climates per model on the D1 mini one-pin loopback
@@ -209,3 +249,42 @@ frame is dumped raw on serial (460800) and decoded on the host.
 - IRremote's ARREW4E encoder leaves byte 14 at 0x00 (it sets the 0x20 bit only for ARRAH2E and friends); the real
   ARREW4E handset sends 0x20, and ESPHome sends 0x20 for both models. The analysis compares with 0x20 and reports the
   strict IRremote count separately.
+
+## Gree YAA1FB8 and iFeel loopback (#23500)
+
+`scripts/climate_ir_loop/gree/`: Gree climates on the D1 mini one-pin loopback (`../esp8266-ir.yaml`) with a 6 KB
+receive buffer. Every capture is dumped raw on serial (460800) and decoded on the host. The `mark` API action logs
+`STEP i` before each step, so captures are matched to steps by serial order, not by time, and `on_raw` logs the device
+millis of each capture, which gives the iFeel report intervals. `inject_raw` replays an `int[]` of raw timings.
+
+- `gree_ref.py`: YAA1FB8 reference encoder (IRremoteESP8266 GreeProtocol field layout; IRremote has no YAA1FB8 model,
+  so byte 5, the second message and the iFeel report follow the remote captures in the PR), the component's exact
+  timings, and `decode_raw()` (Gree frames, iFeel reports, long gaps).
+- Configs: `pr.yaml` (all nine other models TX, five RX, and the YAA1FB8 TX, iFeel TX with 30 s reports from a template
+  room sensor, RX and feature switches, 250 ms idle so a command, its two follow-up messages and the report 200 ms
+  later land in one capture), `short.yaml` (the same with a 30 ms idle, messages captured one by one) and `base.yaml`
+  (the other models only, for a build without YAA1FB8). `yaa.yaml` also has a `YI Warning` binary sensor on
+  `status_has_warning()` of the iFeel climate.
+- `run.sh RUN PORT PLAN [FILTER]` captures the serial log from a reset and runs `drive.py`. Plans (`steps.py`): `pr`
+  (YAA1FB8 TX sweep of modes, 6 fans, swing, temperatures, sleep, feature switches and off; long-idle RX injects of
+  good and bad second and third messages; the other models' TX; the iFeel phase with room values 21.4, 0.3, 63.2,
+  49.6, NaN and 19.5, then off), `warn` (YAA1FB8 TX and the warning phase: NaN while on gives one warning, the next
+  report clears it, off with NaN stays quiet, off clears a set warning at the next interval), `short` (RX injects for
+  `short.yaml`) and `base`.
+- `analyze.py RUN [BASE_RUN]` prints per step the decoded captures, the Y RX state and inject verdict, YAA1FB8 TX
+  against `gree_ref` (bytes and the largest deviation from the exact timings), the 40 ms and 200 ms gaps, the
+  standalone report intervals and the warnings (read these; they are not checked); with a base run it compares bytes
+  and RX states step by step. It exits 1 on a TX mismatch, a failed inject, a comparison difference or an unfinished
+  drive.
+- `host/zz_dump_test.cpp`: copy into `tests/components/gree/` and run `GREE_DUMP=out.txt script/cpp_unit_test.py
+  gree` in each tree: exact `transmit_state()` timings for 10 models x 6 modes x 5 temperatures x 6 fans x 4 swings x
+  2 presets x 5 feature sets (plus YAA1FB8 iFeel rooms), and every model's receive of each, whole and split at 30 ms.
+  `cmp` the dumps between trees, then delete the copy. `checkref.py out.txt` checks `gree_ref` against every YAA1FB8
+  line; `host/txbytes.py out.txt [FILTER]` prints the TX bytes.
+- The ESP8266 loopback measures the 40 ms and 200 ms gaps to within 1 µs.
+- The YAA1FB8 RX climate also accepts the other legacy models' single frames (shared legacy decoder), so wait on the
+  RX entity you mean.
+- A climate_ir platform's warning logs as `climate_ir set Warning flag`, not under the platform's tag.
+- Entity state (the preset too) restores across reflashes of builds with the same entity names, so A/B steps set
+  every field they compare; the first YAA1FB8 and iFeel steps and the other-model steps pin `preset: none`, and the
+  feature switches boot to fixed states (Light on, the rest off).

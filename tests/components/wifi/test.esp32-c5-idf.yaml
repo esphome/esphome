@@ -1,5 +1,7 @@
 wifi:
   band_mode: 5GHZ
+  ap:
+    ssid: Fallback AP
 
 packages:
   - !include common.yaml
