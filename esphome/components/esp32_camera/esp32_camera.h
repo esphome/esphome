@@ -197,6 +197,19 @@ class ESP32Camera final : public camera::Camera {
     this->capture_callback_.add(std::forward<F>(callback));
   }
 #endif  // USE_ESP32_CAMERA_CAPTURE
+#ifdef USE_ESP32_CAMERA_SENSOR_REGISTERS
+  /// Reserve room for the registers the configuration lists; call before add_sensor_register()
+  void init_sensor_registers(size_t count) { this->sensor_registers_.init(count); }
+  /// Write to a sensor register after every driver start, for options the component does not model. They are
+  /// written before the window, mirror and flip settings, which win over a raw write to the same registers.
+  void add_sensor_register(uint16_t address, uint8_t mask, uint8_t value) {
+    this->sensor_registers_.push_back({address, mask, value});
+  }
+  /// Write the bits of value selected by mask to a sensor register now; false when the write fails.
+  /// Not kept across a driver restart (a frame size change resets the sensor): put writes that have to
+  /// persist in the sensor_registers list.
+  bool set_sensor_register(int address, int mask, int value);
+#endif
 
   /* public API (derivated) */
   void setup() override;
@@ -296,6 +309,16 @@ class ESP32Camera final : public camera::Camera {
   uint32_t max_update_interval_{1000};
   uint32_t idle_update_interval_{15000};
 
+#ifdef USE_ESP32_CAMERA_SENSOR_REGISTERS
+  struct SensorRegister {
+    uint16_t address;
+    uint8_t mask;
+    uint8_t value;
+  };
+  FixedVector<SensorRegister> sensor_registers_;
+  // Set when the driver starts, a live parameter change must not undo later set_sensor_register() writes
+  bool sensor_registers_pending_{false};
+#endif
   esp_err_t init_error_{ESP_OK};
   bool driver_restart_pending_{false};
   std::atomic<FramebufferTaskState> task_state_{FramebufferTaskState::FRAMEBUFFER_TASK_STATE_STOPPED};

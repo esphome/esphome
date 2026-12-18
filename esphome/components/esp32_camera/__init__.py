@@ -10,6 +10,7 @@ from esphome.components.psram import DOMAIN as psram_domain
 from esphome.config_helpers import filter_source_files_from_defines
 import esphome.config_validation as cv
 from esphome.const import (
+    CONF_ADDRESS,
     CONF_BRIGHTNESS,
     CONF_CONTRAST,
     CONF_DATA_PINS,
@@ -26,6 +27,7 @@ from esphome.const import (
     CONF_SCL,
     CONF_SDA,
     CONF_TRIGGER_ID,
+    CONF_VALUE,
     CONF_VSYNC_PIN,
     CONF_WIDTH,
 )
@@ -179,10 +181,27 @@ CONF_CAPTURE_DELAY = "capture_delay"
 CONF_ON_CAPTURE_START = "on_capture_start"
 CONF_ON_CAPTURE_END = "on_capture_end"
 
+# sensor registers
+CONF_SENSOR_REGISTERS = "sensor_registers"
+CONF_MASK = "mask"
+
 # stream trigger
 CONF_ON_STREAM_START = "on_stream_start"
 CONF_ON_STREAM_STOP = "on_stream_stop"
 CONF_ON_IMAGE = "on_image"
+
+_REGISTER_VALIDATORS = {
+    CONF_ADDRESS: cv.int_range(min=0, max=0xFFFF),
+    CONF_VALUE: cv.int_range(min=0, max=0xFF),
+}
+SENSOR_REGISTER_SCHEMA = cv.Schema(
+    {
+        cv.Required(CONF_ADDRESS): _REGISTER_VALIDATORS[CONF_ADDRESS],
+        cv.Required(CONF_VALUE): _REGISTER_VALIDATORS[CONF_VALUE],
+        cv.Optional(CONF_MASK, default=0xFF): cv.int_range(min=0, max=0xFF),
+    }
+)
+
 
 camera_range_param = cv.int_range(min=-2, max=2)
 
@@ -306,6 +325,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_ON_CAPTURE_START): automation.validate_automation({}),
             cv.Optional(CONF_ON_CAPTURE_END): automation.validate_automation({}),
             cv.Optional(CONF_WINDOW): WINDOW_SCHEMA,
+            cv.Optional(CONF_SENSOR_REGISTERS): cv.ensure_list(SENSOR_REGISTER_SCHEMA),
             cv.Optional(CONF_ON_STREAM_START): automation.validate_automation(
                 {
                     cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(
@@ -454,6 +474,16 @@ async def to_code(config: ConfigType) -> None:
             )
         )
 
+    if registers := config.get(CONF_SENSOR_REGISTERS):
+        cg.add_define("USE_ESP32_CAMERA_SENSOR_REGISTERS")
+        cg.add(var.init_sensor_registers(len(registers)))
+        for register in registers:
+            cg.add(
+                var.add_sensor_register(
+                    register[CONF_ADDRESS], register[CONF_MASK], register[CONF_VALUE]
+                )
+            )
+
     add_idf_component(name="espressif/esp32-camera", ref="2.2.0")
     add_idf_sdkconfig_option("CONFIG_SCCB_HARDWARE_I2C_DRIVER_NEW", True)
     add_idf_sdkconfig_option("CONFIG_SCCB_HARDWARE_I2C_DRIVER_LEGACY", False)
@@ -535,6 +565,46 @@ async def reset_window_to_code(
 ) -> MockObj:
     cg.add_define("USE_ESP32_CAMERA_WINDOW")
     return await _reset_window_builder(config, action_id, template_arg, args)
+
+
+SET_SENSOR_REGISTER_SCHEMA = cv.Schema(
+    {
+        cv.Required(CONF_ID): cv.use_id(ESP32Camera),
+        cv.Required(CONF_ADDRESS): cv.templatable(_REGISTER_VALIDATORS[CONF_ADDRESS]),
+        cv.Required(CONF_VALUE): cv.templatable(_REGISTER_VALIDATORS[CONF_VALUE]),
+        cv.Optional(CONF_MASK, default=0xFF): cv.templatable(
+            cv.int_range(min=0, max=0xFF)
+        ),
+    }
+)
+_set_sensor_register_builder = automation.apply_action_builder(
+    f"{DOMAIN}.set_sensor_register",
+    SET_SENSOR_REGISTER_SCHEMA,
+    automation.ApplyCall(
+        "set_sensor_register({}, {}, {})",
+        (
+            (CONF_ADDRESS, cg.int_),
+            (CONF_MASK, cg.int_),
+            (CONF_VALUE, cg.int_),
+        ),
+    ),
+)
+
+
+@automation.register_action(
+    f"{DOMAIN}.set_sensor_register",
+    automation.ApplyAction,
+    SET_SENSOR_REGISTER_SCHEMA,
+    synchronous=True,
+)
+async def set_sensor_register_to_code(
+    config: ConfigType,
+    action_id: ID,
+    template_arg: cg.TemplateArguments,
+    args: TemplateArgsType,
+) -> MockObj:
+    cg.add_define("USE_ESP32_CAMERA_SENSOR_REGISTERS")
+    return await _set_sensor_register_builder(config, action_id, template_arg, args)
 
 
 FILTER_SOURCE_FILES = filter_source_files_from_defines(
