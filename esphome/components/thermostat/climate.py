@@ -616,7 +616,10 @@ async def _build_trigger(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await climate.new_climate(config)
+    var = await climate.new_climate(
+        config,
+        preferences=config.get(CONF_ON_BOOT_RESTORE_FROM, "MEMORY") == "MEMORY",
+    )
     await cg.register_component(var, config)
 
     two_points_available = CONF_HEAT_ACTION in config and (

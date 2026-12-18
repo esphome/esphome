@@ -30,6 +30,7 @@ CONFIG_SCHEMA = cv.All(
     )
     .extend(cv.COMPONENT_SCHEMA),
     cv.only_on_esp32,
+    audio.validate_micro_decoder_framework,
     _request_micro_decoder,
 )
 
