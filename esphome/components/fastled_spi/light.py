@@ -9,6 +9,8 @@ from esphome.const import (
     CONF_DATA_RATE,
     CONF_NUM_LEDS,
     CONF_RGB_ORDER,
+    PLATFORM_ESP32,
+    PLATFORM_ESP8266,
     Framework,
 )
 from esphome.types import ConfigType
@@ -35,6 +37,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_DATA_RATE): cv.frequency,
         }
     ),
+    cv.only_on([PLATFORM_ESP32, PLATFORM_ESP8266]),
     cv.only_with_framework(
         frameworks=Framework.ARDUINO,
         suggestions={
