@@ -2381,6 +2381,91 @@ def test_merge_include_no_overlap_records_nothing(
     assert yaml_util_module.take_dropped_merge_keys() == []
 
 
+@pytest.mark.parametrize("track_document_range", [True, False])
+@pytest.mark.parametrize(
+    ("files", "main_content", "expected"),
+    [
+        (
+            {},
+            """\
+switch:
+  - &garage_control
+      platform: gpio
+      pin: GPIO10
+      id: relay_garage1
+  - <<: *garage_control
+    pin: GPIO11
+    id: relay_garage2
+""",
+            {"platform": "gpio", "pin": "GPIO11", "id": "relay_garage2"},
+        ),
+        (
+            {"base.yaml": "platform: gpio\npin: GPIO10\nid: relay_garage1\n"},
+            """\
+switch:
+  - <<: !include base.yaml
+    pin: GPIO11
+    id: relay_garage2
+""",
+            {"platform": "gpio", "pin": "GPIO11", "id": "relay_garage2"},
+        ),
+    ],
+    ids=["anchor_override", "include_override"],
+)
+def test_merge_explicit_override_records_nothing(
+    tmp_path: Path,
+    yaml_util_module: ModuleType,
+    track_document_range: bool,
+    files: dict[str, str],
+    main_content: str,
+    expected: dict[str, str],
+) -> None:
+    """Explicit keys written next to `<<` intentionally override merged keys without warning."""
+    for filename, content in files.items():
+        (tmp_path / filename).write_text(content)
+    test_yaml = tmp_path / "test.yaml"
+    test_yaml.write_text(main_content)
+
+    with patch.object(core.CORE, "config_path", test_yaml):
+        result = yaml_util_module.load_yaml(
+            test_yaml, track_document_range=track_document_range
+        )
+
+    assert dict(result["switch"][-1]) == expected
+    assert yaml_util_module.take_dropped_merge_keys() == []
+
+
+def test_merge_sequence_overlap_records_only_merge_conflicts(
+    tmp_path: Path, yaml_util_module: ModuleType
+) -> None:
+    """Overlapping `<<` sequence merges still warn while explicit overrides do not."""
+    test_yaml = tmp_path / "test.yaml"
+    test_yaml.write_text(
+        "first: &first\n"
+        "  pin: GPIO10\n"
+        "  mode: output\n"
+        "second: &second\n"
+        "  pin: GPIO11\n"
+        "  mode: input\n"
+        "  inverted: true\n"
+        "target:\n"
+        "  <<: [*first, *second]\n"
+        "  pin: GPIO12\n"
+    )
+
+    with patch.object(core.CORE, "config_path", test_yaml):
+        result = yaml_util_module.load_yaml(test_yaml)
+
+    assert dict(result["target"]) == {
+        "pin": "GPIO12",
+        "mode": "output",
+        "inverted": True,
+    }
+    dropped = yaml_util_module.take_dropped_merge_keys()
+    assert len(dropped) == 1
+    assert dropped[0][0] == "mode"
+
+
 def test_wrapper_representers_consult_is_secret(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -2528,16 +2613,25 @@ def test_load_yaml_fast_mode_rejects_custom_loader() -> None:
 
 
 def test_load_yaml_fast_mode_records_dropped_merge_keys(
-    fast_mode_config_dir: Path, yaml_util_module: ModuleType
+    tmp_path: Path, yaml_util_module: ModuleType
 ) -> None:
     """The duplicate-merge-key bookkeeping must not crash on plain str keys.
 
     With plain keys there is no esp_range, so the recorded location falls
     back to the parent file name.
     """
-    yaml_file = fast_mode_config_dir / "main.yaml"
+    yaml_file = tmp_path / "main.yaml"
+    yaml_file.write_text(
+        "first: &first\n"
+        "  port: 6053\n"
+        "second: &second\n"
+        "  port: 6054\n"
+        "api:\n"
+        "  <<: [*first, *second]\n"
+    )
 
-    yaml_util_module.load_yaml(yaml_file, track_document_range=False)
+    result = yaml_util_module.load_yaml(yaml_file, track_document_range=False)
+    assert result["api"]["port"] == 6053
     assert yaml_util_module.take_dropped_merge_keys() == [("port", str(yaml_file))]
 
 
