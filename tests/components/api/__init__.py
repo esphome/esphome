@@ -36,6 +36,8 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
                 "USE_API_WIZARD_STANDALONE_INPUTS",
             ):
                 cg.add_define(define)
+            # test_proto_repeated_field_count.cpp decodes a user action's array arguments
+            cg.add_define("USE_API_USER_DEFINED_ACTIONS")
             cg.add_define("API_WIZARD_DATA_SIZE", 200)
             cg.add_define("API_WIZARD_INPUT_COUNT", 3)
             # The tests build at DEBUG, so turn the message dumps on for test_proto_dump.cpp
