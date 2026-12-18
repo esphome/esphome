@@ -13,6 +13,13 @@ esphome:
             epaper_spi.is_updating: epaper_partial
           then:
             - component.update: epaper_partial
+      - component.update: epaper_e1002
+
+interval:
+  - interval: 60s
+    then:
+      - lambda: |-
+          id(epaper_e1002).partial_update(0, 0, 300, 90);
 
 sensor:
   - platform: template
@@ -163,7 +170,13 @@ display:
       inverted: true
 
   - platform: epaper_spi
+    id: epaper_e1002
     model: seeed-reterminal-e1002
+    update_interval: never
+    auto_clear_enabled: false
+    lambda: |-
+      it.fill(Color::WHITE);
+      it.rectangle(0, 0, 300, 90, Color::BLACK);
   - platform: epaper_spi
     model: seeed-reterminal-e1004
     cs_pin: 33
