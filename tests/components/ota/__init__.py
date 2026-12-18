@@ -11,5 +11,6 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("OTA_STATE_CALLBACK_COUNT", 5)
         # The ota and http_request unit tests each register one global listener
         cg.add_define("ESPHOME_OTA_GLOBAL_LISTENER_COUNT", 2)
+        cg.add_define("OTA_PARTITION_TABLE_CALLBACK_COUNT", 2)
 
     manifest.to_code = to_code_testing

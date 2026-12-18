@@ -70,7 +70,7 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_MEASUREMENT_MODE, default="continuous"): cv.enum(
                 MEASUREMENT_MODE_OPTIONS, lower=True
             ),
-            cv.Optional(CONF_UPDATE_INTERVAL): cv.update_interval,
+            cv.Optional(CONF_UPDATE_INTERVAL): cv.poll_update_interval,
         }
     )
     .extend(cv.COMPONENT_SCHEMA)

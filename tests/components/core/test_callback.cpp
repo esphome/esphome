@@ -327,6 +327,85 @@ TEST(LazyCallbackManager, ArgumentTypeMayBeIncompleteAtDeclaration) {
   EXPECT_EQ(seen, 7);
 }
 
+class BoundTarget {
+ public:
+  int total{0};
+  const int *last_ref{nullptr};
+  void register_with(StaticCallbackManager<1, void(int)> &list) { list.add(bind_method<&BoundTarget::on_add_>(this)); }
+  void register_ref_with(LazyCallbackManager<void(const int &)> &list) {
+    list.add(bind_method<&BoundTarget::on_ref_>(this));
+  }
+  bool is_positive(int x) const { return x > 0; }
+  void on_ref_public(const int &x) { this->on_ref_(x); }
+  void bump(int &x) { this->total += ++x; }
+
+ protected:
+  void on_add_(int x) { this->total += x; }
+  void on_ref_(const int &x) { this->last_ref = &x; }
+};
+static_assert(IntCallback::fits_inline<BoundMethod<&BoundTarget::is_positive, BoundTarget>>());
+
+TEST(BindMethod, ProtectedMethodRegisteredFromInsideTheClass) {
+  BoundTarget target;
+  StaticCallbackManager<1, void(int)> list;
+  target.register_with(list);
+  list.call(3);
+  list.call(4);
+  EXPECT_EQ(target.total, 7);
+}
+
+TEST(BindMethod, ReferenceArgumentReachesTheMethodUncopied) {
+  BoundTarget target;
+  LazyCallbackManager<void(const int &)> list;
+  target.register_ref_with(list);
+  const int value = 5;
+  list.call(value);
+  EXPECT_EQ(target.last_ref, &value);
+}
+
+TEST(BindMethod, FillsASingleSubscriberSlot) {
+  BoundTarget target;
+  const InstanceCallback<bool(int)> slot = bind_method<&BoundTarget::is_positive>(&target);
+  EXPECT_EQ(slot.instance, &target);
+  EXPECT_TRUE(slot.invoke(1));
+  EXPECT_FALSE(slot.invoke(0));
+}
+
+TEST(BindMethod, SlotForwardsReferencesAndDropsAResultForVoid) {
+  BoundTarget target;
+  const InstanceCallback<void(const int &)> ref_slot = bind_method<&BoundTarget::on_ref_public>(&target);
+  const int value = 5;
+  ref_slot.invoke(value);
+  EXPECT_EQ(target.last_ref, &value);
+  const InstanceCallback<void(int)> void_slot = bind_method<&BoundTarget::is_positive>(&target);
+  void_slot.invoke(1);
+}
+
+// Only a slot the method can be called through is offered, so overloads on the slot type stay unambiguous
+static_assert(std::is_convertible_v<BoundMethod<&BoundTarget::is_positive, BoundTarget>, InstanceCallback<bool(int)>>);
+static_assert(!std::is_convertible_v<BoundMethod<&BoundTarget::is_positive, BoundTarget>, InstanceCallback<void()>>);
+
+TEST(BindMethod, ConstObjectFillsASlot) {
+  const BoundTarget target;
+  const InstanceCallback<bool(int)> slot = bind_method<&BoundTarget::is_positive>(&target);
+  EXPECT_TRUE(slot.invoke(3));
+}
+
+TEST(BindMethod, LvalueReferenceHandlerTakesTheListArgument) {
+  BoundTarget target;
+  StaticCallbackManager<1, void(int)> list;
+  list.add(bind_method<&BoundTarget::bump>(&target));
+  list.call(4);
+  EXPECT_EQ(target.total, 5);
+}
+
+TEST(BindMethod, ReturnValueIsPassedBack) {
+  BoundTarget target;
+  auto cb = Callback<bool(int)>::create(bind_method<&BoundTarget::is_positive>(&target));
+  EXPECT_TRUE(cb.call(2));
+  EXPECT_FALSE(cb.call(-2));
+}
+
 struct Ready {
   bool ready;
   bool is_ready() const { return this->ready; }
