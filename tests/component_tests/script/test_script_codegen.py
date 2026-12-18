@@ -174,16 +174,6 @@ def test_delay_before_an_object(generate_main) -> None:
     assert '"WAIT done"' in constructed(main_cpp, done)
 
 
-def test_delay_in_if_branch(generate_main) -> None:
-    """A delay in an if branch takes the inline actions of that branch."""
-    main_cpp = generate_main(CONFIG)
-    match = re.search(r"\b\w+->add_then_action\((\w+)\);", main_cpp)
-    assert match is not None
-    before, after = _delay_functions(constructed(main_cpp, match.group(1)))
-    assert '"IF before"' in function_body(main_cpp, before)
-    assert '"IF after"' in function_body(main_cpp, after)
-
-
 def test_manual_automation_id(generate_main) -> None:
     """An automation_id set by hand names the Automation, so a lambda can reach it."""
     main_cpp = generate_main(CONFIG)

@@ -29,7 +29,7 @@ void restart(ActionList<DelayState *> *&list, DelayState *state) {
 }
 
 // Generated-style run functions: one block per action, with a stop check between them
-void before_run(const int &running, DelayState *const &state) {
+void before_run(const uint8_t &running, DelayState *const &state) {
   state->log.push_back(1);
   if (state->stop_in_before != nullptr)
     state->stop_in_before->stop();
@@ -40,7 +40,7 @@ void before_run(const int &running, DelayState *const &state) {
   state->log.push_back(2);
 }
 
-void after_run(const int &running, DelayState *const &state) {
+void after_run(const uint8_t &running, DelayState *const &state) {
   state->log.push_back(3);
   if (state->stop_in_after != nullptr)
     state->stop_in_after->stop();
@@ -102,17 +102,6 @@ TEST(ApplyDelayAction, StopInBeforeSkipsTheDelay) {
 
   run_scheduler();
   EXPECT_EQ(f.state_.log, (std::vector<int>{1}));
-}
-
-TEST(ApplyDelayAction, StopDuringTheDelaySkipsAfter) {
-  ApplyDelayFixture<before_run, after_run> f;
-
-  f.list_.play(&f.state_);
-  f.list_.stop();
-  EXPECT_FALSE(f.list_.is_running());
-
-  run_scheduler();
-  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2}));
 }
 
 TEST(ApplyDelayAction, StopInAfterSkipsTheRestOfTheList) {

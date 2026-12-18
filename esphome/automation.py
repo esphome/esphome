@@ -2026,8 +2026,15 @@ def _emit_inline_run(
         return run[0].emit()
     id_ = run[0].id_.copy()
     id_.type = ApplyRunAction
-    fn = _run_function(id_, cg.int_, args, _run_statements(run))
+    fn = _run_fn(run, cg.int_, args)
     return cg.new_Pvariable(id_, cg.TemplateArguments(fn, *template_arg))
+
+
+def _run_fn(
+    run: list[_InlineAction], running_type: MockObj, args: TemplateArgsType
+) -> MockObj:
+    """The function of a merged run, named after its first action."""
+    return _run_function(run[0].id_, running_type, args, _run_statements(run))
 
 
 async def _build_action_plan(
@@ -2057,28 +2064,36 @@ def _emit_action_plan(
     arg_type: TemplateArgsType,
 ) -> list[MockObj]:
     """Emit the plan; a delay takes the inline run after it, and the one before it if no delay took that."""
-
-    def run_at(index: int) -> list[_InlineAction] | None:
-        if 0 <= index < len(plan) and isinstance(plan[index], list):
-            return plan[index]
-        return None
-
-    def is_delay(index: int) -> bool:
-        return 0 <= index < len(plan) and isinstance(plan[index], _InlineDelay)
-
     emitted: list[MockObj] = []
-    for index, item in enumerate(plan):
+    # A run not emitted yet, which the next delay takes as its Before
+    held: list[_InlineAction] | None = None
+    # A delay and its Before, waiting to see whether a run follows as its After
+    waiting: tuple[_InlineDelay, list[_InlineAction] | None] | None = None
+
+    def emit_waiting(after: list[_InlineAction] | None) -> None:
+        nonlocal waiting
+        if waiting is not None:
+            emitted.append(_emit_delay_with_runs(*waiting, after, templ, arg_type))
+            waiting = None
+
+    for item in plan:
+        if isinstance(item, list):
+            if waiting is not None:
+                emit_waiting(item)
+            else:
+                held = item
+            continue
+        emit_waiting(None)
         if isinstance(item, _InlineDelay):
-            before = None if is_delay(index - 2) else run_at(index - 1)
-            emitted.append(
-                _emit_delay_with_runs(item, before, run_at(index + 1), templ, arg_type)
-            )
-        elif isinstance(item, list):
-            # Taken by the delay after it, or by the one before it
-            if not is_delay(index - 1) and not is_delay(index + 1):
-                emitted.append(_emit_inline_run(item, templ, arg_type))
-        else:
-            emitted.append(item)
+            waiting, held = (item, held), None
+            continue
+        if held is not None:
+            emitted.append(_emit_inline_run(held, templ, arg_type))
+            held = None
+        emitted.append(item)
+    emit_waiting(None)
+    if held is not None:
+        emitted.append(_emit_inline_run(held, templ, arg_type))
     return emitted
 
 
@@ -2092,10 +2107,9 @@ def _emit_delay_with_runs(
     """One ``ApplyDelayAction`` for a delay and its neighboring inline runs, or a plain delay without them."""
     if before is None and after is None:
         return _emit_delay(delay.id_, templ, delay.delay)
+    # uint8_t like a stoppable trigger target: the flag is ApplyDelayAction's, not num_running_
     functions = [
-        cg.nullptr
-        if run is None
-        else _run_function(run[0].id_, cg.int_, arg_type, _run_statements(run))
+        cg.nullptr if run is None else _run_fn(run, cg.uint8, arg_type)
         for run in (before, after)
     ]
     id_ = delay.id_.copy()

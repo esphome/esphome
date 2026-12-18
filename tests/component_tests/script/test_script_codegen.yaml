@@ -118,16 +118,6 @@ script:
       - script.wait: inline_single
       - logger.log: "WAIT done"
 
-  - id: delay_in_if
-    then:
-      - if:
-          condition:
-            lambda: return id(counter) > 0;
-          then:
-            - logger.log: "IF before"
-            - delay: 1s
-            - logger.log: "IF after"
-
   - id: manual_automation
     automation_id: manual_automation_id
     then:

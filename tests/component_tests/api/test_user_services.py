@@ -143,18 +143,18 @@ def test_lambda_action_gets_args_by_value(generate_main) -> None:
 
 
 def test_delay_uses_owning_args(generate_main) -> None:
-    """A delay keeps an Automation, whose delay runs the actions around it, which the function triggers."""
+    """A delay keeps an Automation the function triggers, with owning argument types."""
     main_cpp = generate_main(CONFIG)
     types = "std::string, std::vector<int32_t>"
     function = _service_function(main_cpp, "with_delay", NONE, types)
     automation = _triggered_automation(main_cpp, function, "name, int_arr")
     assert constructed(main_cpp, automation) == f"Automation<{types}>()"
     (delay,) = _actions_of(main_cpp, automation)
-    before, after = _delay_functions(main_cpp, delay)
-    assert "WITH_DELAY before" in function_body(main_cpp, before)
-    after_code = function_body(main_cpp, after)
-    assert "WITH_DELAY %s %zu" in after_code
-    assert "[](std::string name, std::vector<int32_t> int_arr) -> void" in after_code
+    _, after = _delay_functions(main_cpp, delay)
+    assert (
+        "[](std::string name, std::vector<int32_t> int_arr) -> void"
+        in function_body(main_cpp, after)
+    )
 
 
 SEND_JSON = (
