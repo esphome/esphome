@@ -6,6 +6,10 @@ text_sensor:
       - logger.log:
           format: "iButton %s"
           args: [x.c_str()]
+    on_ibutton_removed:
+      - logger.log:
+          format: "iButton %s removed"
+          args: [x.c_str()]
   - platform: dallas_ibutton
     one_wire_id: one_wire_bus
     name: iButton Serial Number

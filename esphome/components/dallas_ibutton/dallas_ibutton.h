@@ -32,17 +32,26 @@ class DallasIbuttonComponent final : public text_sensor::TextSensor, public Poll
 #ifdef DALLAS_IBUTTON_ON_IBUTTON_COUNT
   void add_on_ibutton_automation(Automation<std::string> *automation) { this->ibutton_automations_.add(automation); }
 #endif
+#ifdef DALLAS_IBUTTON_ON_IBUTTON_REMOVED_COUNT
+  void add_on_ibutton_removed_automation(Automation<std::string> *automation) {
+    this->ibutton_removed_automations_.add(automation);
+  }
+#endif
 
  protected:
   /// Write the ID of `address` to `buffer` (at least 17 bytes) in the configured format.
   void format_id_(uint64_t address, char *buffer) const;
   void clear_();
+  void trigger_removed_(uint64_t address);
 
   /// ROM ID of the iButton currently on the reader, 0 when there is none.
   uint64_t last_address_{0};
   one_wire::OneWireBus *bus_;
 #ifdef DALLAS_IBUTTON_ON_IBUTTON_COUNT
   AutomationList<DALLAS_IBUTTON_ON_IBUTTON_COUNT, std::string> ibutton_automations_;
+#endif
+#ifdef DALLAS_IBUTTON_ON_IBUTTON_REMOVED_COUNT
+  AutomationList<DALLAS_IBUTTON_ON_IBUTTON_REMOVED_COUNT, std::string> ibutton_removed_automations_;
 #endif
   uint32_t reset_value_after_;
   IdFormat id_format_;

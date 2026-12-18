@@ -106,6 +106,9 @@ void DallasIbuttonComponent::update() {
   this->set_timeout(RESET_TIMEOUT_ID, this->reset_value_after_, [this]() { this->clear_(); });
   if (found == this->last_address_)
     return;
+  // Another iButton took the place of the last one before the timeout
+  if (this->last_address_ != 0)
+    this->trigger_removed_(this->last_address_);
   this->last_address_ = found;
 
   char id[ID_BUFFER_SIZE];
@@ -119,8 +122,18 @@ void DallasIbuttonComponent::update() {
 }
 
 void DallasIbuttonComponent::clear_() {
+  const uint64_t removed = this->last_address_;
   this->last_address_ = 0;
   this->publish_state("");
+  this->trigger_removed_(removed);
+}
+
+void DallasIbuttonComponent::trigger_removed_(uint64_t address) {
+#ifdef DALLAS_IBUTTON_ON_IBUTTON_REMOVED_COUNT
+  char id[ID_BUFFER_SIZE];
+  this->format_id_(address, id);
+  this->ibutton_removed_automations_.trigger(id);
+#endif
 }
 
 void DallasIbuttonComponent::format_id_(uint64_t address, char *buffer) const {

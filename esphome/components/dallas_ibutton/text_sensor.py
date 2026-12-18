@@ -9,6 +9,7 @@ DEPENDENCIES = ["one_wire"]
 
 CONF_ID_FORMAT = "id_format"
 CONF_ON_IBUTTON = "on_ibutton"
+CONF_ON_IBUTTON_REMOVED = "on_ibutton_removed"
 CONF_RESET_VALUE_AFTER = "reset_value_after"
 
 dallas_ibutton_ns = cg.esphome_ns.namespace("dallas_ibutton")
@@ -26,6 +27,11 @@ ID_FORMATS = {
 _AUTOMATION_LISTS = (
     automation.AutomationList(
         CONF_ON_IBUTTON, "DALLAS_IBUTTON_ON_IBUTTON_COUNT", [(cg.std_string, "x")]
+    ),
+    automation.AutomationList(
+        CONF_ON_IBUTTON_REMOVED,
+        "DALLAS_IBUTTON_ON_IBUTTON_REMOVED_COUNT",
+        [(cg.std_string, "x")],
     ),
 )
 
@@ -52,6 +58,7 @@ CONFIG_SCHEMA = cv.All(
                 CONF_RESET_VALUE_AFTER, default="3s"
             ): cv.positive_time_period_milliseconds,
             cv.Optional(CONF_ON_IBUTTON): automation.validate_automation(),
+            cv.Optional(CONF_ON_IBUTTON_REMOVED): automation.validate_automation(),
         }
     )
     .extend(cv.polling_component_schema("1s")),
