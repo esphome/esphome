@@ -13,9 +13,10 @@ class RP2PreferenceBackend final {
   bool sync();
   bool is_valid() const { return this->offset != INVALID_OFFSET; }
 
-  static constexpr size_t INVALID_OFFSET = SIZE_MAX;
-  size_t offset = INVALID_OFFSET;
+  static constexpr uint16_t INVALID_OFFSET = UINT16_MAX;
   uint32_t type = 0;
+  uint16_t offset = INVALID_OFFSET;
+  uint16_t old_offset = 0;  // pre-2027.1.0 layout
 };
 
 class RP2Preferences;

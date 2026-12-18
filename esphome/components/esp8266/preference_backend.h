@@ -21,7 +21,7 @@ class ESP8266PreferenceBackend final {
   bool is_flash() const { return this->storage == PreferenceStorage::PREFERENCE_STORAGE_FLASH; }
 
   uint32_t type = 0;
-  uint16_t offset = 0;
+  uint16_t offset = 0;       // in bytes
   uint8_t length_words = 0;  // Max 255 words (1020 bytes of data)
   PreferenceStorage storage = PreferenceStorage::PREFERENCE_STORAGE_NONE;
 };
