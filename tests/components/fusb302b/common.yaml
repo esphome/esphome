@@ -3,6 +3,7 @@ fusb302b:
   i2c_id: i2c_bus
   interrupt_pin: ${interrupt_pin}
   request_voltage: 20
+  pps: true
   on_connect:
     - logger.log: "Source attached"
   on_disconnect:
@@ -20,6 +21,7 @@ fusb302b:
     - fusb302b.request_voltage:
         id: pd
         voltage: !lambda "return 9;"
+    - fusb302b.request_voltage: 7.4
 
 sensor:
   - platform: fusb302b
