@@ -129,6 +129,14 @@ TEST(EmonTxManifest, ResolveFirmwareUrl) {
   url = "/releases/emon32.bin";
   resolve_firmware_url(source, url);
   EXPECT_EQ(url, "https://example.com/releases/emon32.bin");  // from the root of the host
+
+  url = "/http/emon32-http-fix.bin";
+  resolve_firmware_url(source, url);
+  EXPECT_EQ(url, "https://example.com/http/emon32-http-fix.bin");  // "http" in a relative path
+
+  url = "emon32.bin";
+  resolve_firmware_url("https://example.com", url);
+  EXPECT_EQ(url, "https://example.com/emon32.bin");  // source without a path
 }
 
 TEST(EmonTxManifest, OfferState) {

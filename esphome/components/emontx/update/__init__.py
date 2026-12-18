@@ -14,7 +14,14 @@ from esphome.components.http_request import (
     HttpRequestComponent,
 )
 import esphome.config_validation as cv
-from esphome.const import CONF_DEBUG, CONF_ID, CONF_SOURCE, CONF_UART_ID, CONF_URL
+from esphome.const import (
+    CONF_DEBUG,
+    CONF_ID,
+    CONF_SOURCE,
+    CONF_TX_PIN,
+    CONF_UART_ID,
+    CONF_URL,
+)
 from esphome.core import ID
 from esphome.cpp_generator import MockObj, TemplateArgsType
 import esphome.final_validate as fv
@@ -58,11 +65,17 @@ CONFIG_SCHEMA = cv.All(
 def final_validate(config: ConfigType) -> None:
     full_config = fv.full_config.get()
     emontx_conf = full_config[EMONTX_DOMAIN]
-    # The hub only needs RX; entering the bootloader and every SAM-BA command need TX
-    uart.final_validate_device_schema("update.emontx", require_tx=True)(emontx_conf)
-    # The flash runs on a task, and the UART debugger is only safe on the main loop
     for uart_conf in full_config[uart.DOMAIN]:
-        if uart_conf[CONF_ID] == emontx_conf[CONF_UART_ID] and CONF_DEBUG in uart_conf:
+        if uart_conf[CONF_ID] != emontx_conf[CONF_UART_ID]:
+            continue
+        # The hub only needs RX; entering the bootloader and every SAM-BA command need TX
+        if CONF_TX_PIN not in uart_conf:
+            raise cv.Invalid(
+                "Platform emontx of update requires 'tx_pin' on the UART of the emonTx.",
+                path=[CONF_EMONTX_ID],
+            )
+        # The flash runs on a task, and the UART debugger is only safe on the main loop
+        if CONF_DEBUG in uart_conf:
             raise cv.Invalid(
                 "Platform emontx of update cannot be used with 'debug' on the UART of the emonTx: "
                 "the firmware is flashed from a task, where the UART debugger must not run. "

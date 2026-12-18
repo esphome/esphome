@@ -50,19 +50,23 @@ bool parse_manifest(const uint8_t *data, size_t len, ManifestOffer &offer) {
 }
 
 void resolve_firmware_url(const char *source_url, std::string &firmware_url) {
-  if (firmware_url.empty() || firmware_url.find("http") != std::string::npos) {
+  if (firmware_url.empty() || firmware_url.starts_with("http://") || firmware_url.starts_with("https://")) {
     return;
   }
-  const size_t source_len = strlen(source_url);
+  const char *scheme_end = strstr(source_url, "://");
+  const char *host = scheme_end != nullptr ? scheme_end + 3 : source_url;
+  const char *path = strchr(host, '/');
   size_t prefix_len;
-  if (firmware_url[0] == '/') {
-    // Scheme and host, up to the first slash after "https://"
-    const char *host_end = source_len > 8 ? strchr(source_url + 8, '/') : nullptr;
-    prefix_len = host_end != nullptr ? host_end - source_url : source_len;
+  if (path == nullptr) {
+    // A source without a path: the firmware is at the root of the host
+    prefix_len = strlen(source_url);
+    if (firmware_url[0] != '/') {
+      firmware_url.insert(0, 1, '/');
+    }
+  } else if (firmware_url[0] == '/') {
+    prefix_len = path - source_url;  // scheme and host
   } else {
-    // Directory of the manifest, up to and including its last slash
-    const char *dir_end = strrchr(source_url, '/');
-    prefix_len = dir_end != nullptr ? dir_end - source_url + 1 : 0;
+    prefix_len = strrchr(path, '/') - source_url + 1;  // directory of the manifest
   }
   firmware_url.insert(0, source_url, prefix_len);
 }

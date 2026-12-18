@@ -107,6 +107,12 @@ bool EmonTxUpdate::do_flash_() {
     ESP_LOGE(TAG, "Row erase failed at page 0");
     return false;
   }
+  // The erase command has no reply either, and everything below relies on this word being blank
+  uint32_t first_word;
+  if (!this->samba_read_word_(SAMD21_APP_ADDR, first_word) || first_word != 0xFFFFFFFF) {
+    ESP_LOGE(TAG, "Row 0 is not blank after its erase");
+    return false;
+  }
   uint8_t page_data[SAMD21_PAGE_SIZE];
   for (uint32_t done = 0; done < pages_needed; done++) {
     const uint32_t page = (done + 1) % pages_needed;
@@ -133,6 +139,9 @@ bool EmonTxUpdate::do_flash_() {
              page / SAMD21_PAGES_PER_ROW);
     if (!this->nvm_write_page_(page, page_data)) {
       ESP_LOGE(TAG, "Page write failed at page %" PRIu32, page);
+      if (page == 0) {
+        this->nvm_erase_row_(SAMD21_APP_ADDR);  // it may have been written all the same
+      }
       return false;
     }
 
