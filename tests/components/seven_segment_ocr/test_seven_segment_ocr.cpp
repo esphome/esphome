@@ -181,6 +181,37 @@ TEST(SevenSegmentOcr, ReadsThinStrokedSeven) {
   EXPECT_EQ(result.value, 7u);
 }
 
+TEST(SevenSegmentOcr, ReadsEveryDigitWithThinStrokesInATightCrop) {
+  // The strokes are three pixels thick and the crop leaves a single row above the top stroke and
+  // below the bottom one, so the horizontal probes must land on the strokes themselves.
+  Metrics tight = NORMAL;
+  tight.stroke = 3;
+  tight.top = 3;
+  tight.bottom = 86;
+  for (char digit = '0'; digit <= '9'; digit++) {
+    Image image = render(std::string(1, digit), tight);
+    SevenSegmentOCR ocr;
+    ASSERT_TRUE(ocr.reserve(image.width));
+    const OcrResult result = ocr.recognize(image.pixels.data(), image.width, tight.height, 1);
+    EXPECT_TRUE(result.complete()) << "digit " << digit;
+    EXPECT_EQ(result.value, static_cast<uint32_t>(digit - '0')) << "digit " << digit;
+  }
+}
+
+TEST(SevenSegmentOcr, ReadsANarrowOneAtAnyHeight) {
+  // The bar is seven pixels wide and 50 rows tall in a 60x90 crop, so it spans more than half of the
+  // crop whether it sits at the top, in the middle or at the bottom.
+  for (const int top : {5, 20, 35}) {
+    Image image{std::vector<uint8_t>(static_cast<size_t>(NORMAL.width) * NORMAL.height, 0), NORMAL.width};
+    fill_rect(image.pixels.data(), image.width, NORMAL, 53, top, 59, top + 49);
+    SevenSegmentOCR ocr;
+    ASSERT_TRUE(ocr.reserve(image.width));
+    const OcrResult result = ocr.recognize(image.pixels.data(), image.width, NORMAL.height, 1);
+    EXPECT_TRUE(result.complete()) << "top " << top;
+    EXPECT_EQ(result.value, 1u) << "top " << top;
+  }
+}
+
 TEST(SevenSegmentOcr, SkipsDecimalPoint) {
   Image image = render("125");
   draw_point(image, NORMAL.width + (DIGIT_GAP - 6) / 2, NORMAL.bottom - 4, NORMAL);

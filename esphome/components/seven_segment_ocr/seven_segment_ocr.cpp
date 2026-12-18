@@ -15,9 +15,14 @@ namespace {
 // The probes are placed from the digit itself: vertically between its first and last lit row, horizontally on
 // its stroke columns, so a crop may be tight or loose.
 constexpr uint8_t SEGMENT_COUNT = 7;
+// A and D (entries 0 and 3) are probed at the centre of their stroke instead, see stroke_center().
 constexpr uint8_t PROBE_Y[SEGMENT_COUNT] PROGMEM = {8, 69, 186, 247, 186, 69, 128};
 // PROBE_Y positions are scaled from 0..PROBE_SCALE to the lit rows of the digit.
 constexpr int PROBE_SCALE = 255;
+constexpr uint8_t SEGMENT_A = 0;
+constexpr uint8_t SEGMENT_D = 3;
+// A horizontal stroke is at most this fraction of the digit's height thick.
+constexpr int MAX_STROKE_DIVISOR = 4;
 
 constexpr uint8_t PIXEL_LIT = 255;
 constexpr uint8_t PIXEL_DARK = 0;
@@ -59,6 +64,35 @@ float probe_ratio(const uint8_t *image, int width, int height, int stride, int x
   }
   // The centre is always inside the image, so at least one pixel is sampled.
   return static_cast<float>(lit) / static_cast<float>(sampled);
+}
+
+/// Finds the first and last row of the digit, the rows with at least MIN_ROW_PIXELS lit pixels.
+/// Returns false when they span less than half of the image height, which no digit does.
+bool lit_extent(const uint8_t *image, int width, int height, int stride, int &top, int &bottom) {
+  top = -1;
+  bottom = -1;
+  for (int y = 0; y < height; y++) {
+    const uint8_t *row = image + static_cast<size_t>(y) * static_cast<size_t>(stride);
+    if (std::count(row, row + width, PIXEL_LIT) < MIN_ROW_PIXELS)
+      continue;
+    if (top < 0)
+      top = y;
+    bottom = y;
+  }
+  return top >= 0 && (bottom - top + 1) * MIN_EXTENT_DIVISOR >= height;
+}
+
+/// Row at the centre of the horizontal stroke that starts at edge_y and runs in direction step (1 down, -1 up)
+/// through column x. A stroke may be thin, so its centre is measured instead of being placed proportionally.
+int stroke_center(const uint8_t *image, int width, int stride, int x, int edge_y, int step, int max_rows) {
+  int rows = 0;
+  for (; rows < max_rows; rows++) {
+    const uint8_t *row = image + static_cast<size_t>(edge_y + step * rows) * static_cast<size_t>(stride);
+    // A speck in the stroke does not end it, so the neighbouring columns count too.
+    if (std::count(row + std::max(x - 1, 0), row + std::min(x + 2, width), PIXEL_LIT) == 0)
+      break;
+  }
+  return rows > 0 ? edge_y + step * ((rows - 1) / 2) : edge_y;
 }
 
 }  // namespace
@@ -168,11 +202,18 @@ OcrResult SevenSegmentOCR::recognize(uint8_t *image, int width, int height, uint
 
 int8_t SevenSegmentOCR::recognize_narrow(const uint8_t *image, int digit_width, int height, int image_stride,
                                          float &confidence) {
+  // The bar may sit anywhere in the crop, so its halves are found from its own rows.
+  int top = 0;
+  int bottom = 0;
+  if (!lit_extent(image, digit_width, height, image_stride, top, bottom)) {
+    confidence = 0.0f;
+    return -1;
+  }
   const int probe_x = digit_width / 2;
   float margin = 0.0f;
   bool complete = true;
   for (uint8_t half = 0; half < 2; half++) {
-    const int probe_y = half == 0 ? height / 3 : (2 * height) / 3;
+    const int probe_y = top + (half == 0 ? bottom - top : 2 * (bottom - top)) / NARROW_DIVISOR;
     const float ratio = probe_ratio(image, digit_width, height, image_stride, probe_x, probe_y);
     margin += std::abs(ratio - LIT_RATIO) * 2.0f;
     if (ratio <= LIT_RATIO)
@@ -216,25 +257,25 @@ int8_t SevenSegmentOCR::recognize_digit(const uint8_t *image, const uint16_t *co
   const int left_x = left_sum / left_columns;
   const int right_x = right_sum / right_columns;
 
-  int top = -1;
-  int bottom = -1;
-  for (int y = 0; y < height; y++) {
-    const uint8_t *row = image + static_cast<size_t>(y) * image_stride;
-    if (std::count(row, row + digit_width, PIXEL_LIT) < MIN_ROW_PIXELS)
-      continue;
-    if (top < 0)
-      top = y;
-    bottom = y;
-  }
-  if (top < 0 || (bottom - top + 1) * MIN_EXTENT_DIVISOR < height)
+  int top = 0;
+  int bottom = 0;
+  if (!lit_extent(image, digit_width, height, image_stride, top, bottom))
     return -1;
+  const int max_stroke = (bottom - top + 1) / MAX_STROKE_DIVISOR;
 
   uint8_t mask = 0;
   float margin = 0.0f;
   for (uint8_t i = 0; i < SEGMENT_COUNT; i++) {
-    const int offset = static_cast<int>(progmem_read_byte(&PROBE_Y[i])) * (bottom - top);
-    const int probe_y = top + (offset + PROBE_SCALE / 2) / PROBE_SCALE;
     const int probe_x = (i == 1 || i == 2) ? right_x : ((i == 4 || i == 5) ? left_x : digit_width / 2);
+    int probe_y;
+    if (i == SEGMENT_A) {
+      probe_y = stroke_center(image, digit_width, image_stride, probe_x, top, 1, max_stroke);
+    } else if (i == SEGMENT_D) {
+      probe_y = stroke_center(image, digit_width, image_stride, probe_x, bottom, -1, max_stroke);
+    } else {
+      const int offset = static_cast<int>(progmem_read_byte(&PROBE_Y[i])) * (bottom - top);
+      probe_y = top + (offset + PROBE_SCALE / 2) / PROBE_SCALE;
+    }
     const float ratio = probe_ratio(image, digit_width, height, image_stride, probe_x, probe_y);
     margin += std::abs(ratio - LIT_RATIO) * 2.0f;
     if (ratio > LIT_RATIO)
