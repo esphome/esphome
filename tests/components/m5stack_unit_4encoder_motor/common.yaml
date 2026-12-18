@@ -1,0 +1,61 @@
+m5stack_unit_4encoder_motor:
+  i2c_id: i2c_bus
+  id: motor_hub
+  encoder_mode: ab
+  motor_1:
+    mode: pwm
+    soft_start: true
+  motor_2:
+    mode: speed
+    pid:
+      p: 10
+      i: 1
+      d: 15
+  motor_3:
+    mode: position
+    max_speed: 60
+    pid:
+      p: 20
+      i: 0
+      d: 10
+  motor_4:
+    mode: pwm
+
+number:
+  - platform: m5stack_unit_4encoder_motor
+    m5stack_unit_4encoder_motor_id: motor_hub
+    motor_1:
+      pwm:
+        name: Motor 1 PWM
+    motor_2:
+      speed:
+        name: Motor 2 Speed
+    motor_3:
+      position:
+        name: Motor 3 Position
+
+output:
+  - platform: m5stack_unit_4encoder_motor
+    m5stack_unit_4encoder_motor_id: motor_hub
+    id: motor_4_output
+    motor: 4
+    reversed: true
+
+light:
+  - platform: m5stack_unit_4encoder_motor
+    m5stack_unit_4encoder_motor_id: motor_hub
+    name: Motor Driver LED
+
+sensor:
+  - platform: m5stack_unit_4encoder_motor
+    m5stack_unit_4encoder_motor_id: motor_hub
+    current:
+      name: Motor Driver Current
+    voltage:
+      name: Motor Driver Voltage
+    motor_2:
+      speed:
+        name: Motor 2 Measured Speed
+    motor_3:
+      encoder:
+        name: Motor 3 Encoder
