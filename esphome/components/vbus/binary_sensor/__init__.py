@@ -3,13 +3,8 @@ from esphome.components import binary_sensor
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BINARY_SENSORS,
-    CONF_COMMAND,
     CONF_CUSTOM,
-    CONF_DEST,
-    CONF_ID,
-    CONF_LAMBDA,
     CONF_MODEL,
-    CONF_SOURCE,
     DEVICE_CLASS_PROBLEM,
     ENTITY_CATEGORY_DIAGNOSTIC,
 )
@@ -23,18 +18,16 @@ from .. import (
     CONF_DELTASOL_CS2,
     CONF_DELTASOL_CS4,
     CONF_DELTASOL_CS_PLUS,
-    CONF_VBUS_ID,
-    VBus,
+    Field,
+    add_custom_entities,
+    custom_schema,
+    listener_schema,
+    new_listener,
+    new_model_listener,
     vbus_ns,
 )
 
-DeltaSol_BS_Plus = vbus_ns.class_("DeltaSolBSPlusBSensor")
-DeltaSol_BS_2009 = vbus_ns.class_("DeltaSolBS2009BSensor")
-DeltaSol_BS2 = vbus_ns.class_("DeltaSolBS2BSensor")
-DeltaSol_C = vbus_ns.class_("DeltaSolCBSensor")
-DeltaSol_CS2 = vbus_ns.class_("DeltaSolCS2BSensor")
-DeltaSol_CS4 = vbus_ns.class_("DeltaSolCS4BSensor")
-DeltaSol_CS_Plus = vbus_ns.class_("DeltaSolCSPlusBSensor")
+DeltaSolBSensor = vbus_ns.class_("DeltaSolBSensor")
 VBusCustom = vbus_ns.class_("VBusCustomBSensor")
 VBusCustomSub = vbus_ns.class_("VBusCustomSubBSensor", binary_sensor.BinarySensor)
 
@@ -51,210 +44,82 @@ CONF_TUBE_COLLECTOR = "tube_collector"
 CONF_RECOOLING = "recooling"
 CONF_HQM = "hqm"
 CONF_FROST_PROTECTION_ACTIVE = "frost_protection_active"
-SENSOR_ERRORS = (
-    CONF_SENSOR1_ERROR,
-    CONF_SENSOR2_ERROR,
-    CONF_SENSOR3_ERROR,
-    CONF_SENSOR4_ERROR,
+
+RELAY_SCHEMA = binary_sensor.binary_sensor_schema()
+ERROR_SCHEMA = binary_sensor.binary_sensor_schema(
+    device_class=DEVICE_CLASS_PROBLEM,
+    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
 )
+OPTION_SCHEMA = binary_sensor.binary_sensor_schema(
+    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+)
+
+# Each binary sensor key a model can have and its schema.
+BSENSOR_FIELDS = {
+    CONF_RELAY1: RELAY_SCHEMA,
+    CONF_RELAY2: RELAY_SCHEMA,
+    CONF_SENSOR1_ERROR: ERROR_SCHEMA,
+    CONF_SENSOR2_ERROR: ERROR_SCHEMA,
+    CONF_SENSOR3_ERROR: ERROR_SCHEMA,
+    CONF_SENSOR4_ERROR: ERROR_SCHEMA,
+    CONF_COLLECTOR_MAX: OPTION_SCHEMA,
+    CONF_COLLECTOR_MIN: OPTION_SCHEMA,
+    CONF_COLLECTOR_FROST: OPTION_SCHEMA,
+    CONF_TUBE_COLLECTOR: OPTION_SCHEMA,
+    CONF_RECOOLING: OPTION_SCHEMA,
+    CONF_HQM: OPTION_SCHEMA,
+    CONF_FROST_PROTECTION_ACTIVE: OPTION_SCHEMA,
+}
+
+
+def _sensor_errors(offset: int) -> dict[str, Field]:
+    """The four sensor failure flags, which every model reports as bits 0 to 3 of one byte."""
+    return {
+        CONF_SENSOR1_ERROR: Field(offset, 0x01),
+        CONF_SENSOR2_ERROR: Field(offset, 0x02),
+        CONF_SENSOR3_ERROR: Field(offset, 0x04),
+        CONF_SENSOR4_ERROR: Field(offset, 0x08),
+    }
+
+
+# Model -> the payload byte and bit mask of each binary sensor it offers.
+MODELS = {
+    CONF_DELTASOL_BS_PLUS: {
+        CONF_RELAY1: Field(10, 0x01),
+        CONF_RELAY2: Field(10, 0x02),
+        **_sensor_errors(11),
+        CONF_COLLECTOR_MAX: Field(15, 0x01),
+        CONF_COLLECTOR_MIN: Field(15, 0x02),
+        CONF_COLLECTOR_FROST: Field(15, 0x04),
+        CONF_TUBE_COLLECTOR: Field(15, 0x08),
+        CONF_RECOOLING: Field(15, 0x10),
+        CONF_HQM: Field(15, 0x20),
+    },
+    CONF_DELTASOL_BS_2009: {
+        **_sensor_errors(20),
+        CONF_FROST_PROTECTION_ACTIVE: Field(25, 0x01),
+    },
+    CONF_DELTASOL_BS2: _sensor_errors(10),
+    CONF_DELTASOL_C: _sensor_errors(10),
+    CONF_DELTASOL_CS2: _sensor_errors(18),
+    CONF_DELTASOL_CS4: _sensor_errors(20),
+    CONF_DELTASOL_CS_PLUS: _sensor_errors(20),
+}
 
 CONFIG_SCHEMA = cv.typed_schema(
     {
-        CONF_DELTASOL_BS_PLUS: cv.Schema(
-            {
-                cv.GenerateID(): cv.declare_id(DeltaSol_BS_Plus),
-                cv.GenerateID(CONF_VBUS_ID): cv.use_id(VBus),
-                cv.Optional(CONF_RELAY1): binary_sensor.binary_sensor_schema(),
-                cv.Optional(CONF_RELAY2): binary_sensor.binary_sensor_schema(),
-                cv.Optional(CONF_SENSOR1_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_SENSOR2_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_SENSOR3_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_SENSOR4_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_COLLECTOR_MAX): binary_sensor.binary_sensor_schema(
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_COLLECTOR_MIN): binary_sensor.binary_sensor_schema(
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_COLLECTOR_FROST): binary_sensor.binary_sensor_schema(
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_TUBE_COLLECTOR): binary_sensor.binary_sensor_schema(
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_RECOOLING): binary_sensor.binary_sensor_schema(
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_HQM): binary_sensor.binary_sensor_schema(
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-            }
-        ),
-        CONF_DELTASOL_BS_2009: cv.Schema(
-            {
-                cv.GenerateID(): cv.declare_id(DeltaSol_BS_2009),
-                cv.GenerateID(CONF_VBUS_ID): cv.use_id(VBus),
-                cv.Optional(CONF_SENSOR1_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_SENSOR2_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_SENSOR3_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_SENSOR4_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(
-                    CONF_FROST_PROTECTION_ACTIVE
-                ): binary_sensor.binary_sensor_schema(
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-            }
-        ),
-        CONF_DELTASOL_BS2: cv.Schema(
-            {
-                cv.GenerateID(): cv.declare_id(DeltaSol_BS2),
-                cv.GenerateID(CONF_VBUS_ID): cv.use_id(VBus),
-                cv.Optional(CONF_SENSOR1_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_SENSOR2_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_SENSOR3_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_SENSOR4_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-            }
-        ),
-        CONF_DELTASOL_C: cv.Schema(
-            {
-                cv.GenerateID(): cv.declare_id(DeltaSol_C),
-                cv.GenerateID(CONF_VBUS_ID): cv.use_id(VBus),
-                cv.Optional(CONF_SENSOR1_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_SENSOR2_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_SENSOR3_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_SENSOR4_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-            }
-        ),
-        CONF_DELTASOL_CS2: cv.Schema(
-            {
-                cv.GenerateID(): cv.declare_id(DeltaSol_CS2),
-                cv.GenerateID(CONF_VBUS_ID): cv.use_id(VBus),
-                cv.Optional(CONF_SENSOR1_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_SENSOR2_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_SENSOR3_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_SENSOR4_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-            }
-        ),
-        CONF_DELTASOL_CS4: cv.Schema(
-            {
-                cv.GenerateID(): cv.declare_id(DeltaSol_CS4),
-                cv.GenerateID(CONF_VBUS_ID): cv.use_id(VBus),
-                cv.Optional(CONF_SENSOR1_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_SENSOR2_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_SENSOR3_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_SENSOR4_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-            }
-        ),
-        CONF_DELTASOL_CS_PLUS: cv.Schema(
-            {
-                cv.GenerateID(): cv.declare_id(DeltaSol_CS_Plus),
-                cv.GenerateID(CONF_VBUS_ID): cv.use_id(VBus),
-                cv.Optional(CONF_SENSOR1_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_SENSOR2_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_SENSOR3_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-                cv.Optional(CONF_SENSOR4_ERROR): binary_sensor.binary_sensor_schema(
-                    device_class=DEVICE_CLASS_PROBLEM,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                ),
-            }
-        ),
-        CONF_CUSTOM: cv.Schema(
-            {
-                cv.GenerateID(): cv.declare_id(VBusCustom),
-                cv.GenerateID(CONF_VBUS_ID): cv.use_id(VBus),
-                cv.Optional(CONF_COMMAND): cv.uint16_t,
-                cv.Optional(CONF_SOURCE): cv.uint16_t,
-                cv.Optional(CONF_DEST): cv.uint16_t,
-                cv.Required(CONF_BINARY_SENSORS): cv.ensure_list(
-                    binary_sensor.binary_sensor_schema().extend(
-                        {
-                            cv.GenerateID(): cv.declare_id(VBusCustomSub),
-                            cv.Required(CONF_LAMBDA): cv.lambda_,
-                        }
-                    )
-                ),
-            }
+        **{
+            model: listener_schema(
+                DeltaSolBSensor,
+                {cv.Optional(key): BSENSOR_FIELDS[key] for key in fields},
+            )
+            for model, fields in MODELS.items()
+        },
+        CONF_CUSTOM: custom_schema(
+            VBusCustom,
+            VBusCustomSub,
+            CONF_BINARY_SENSORS,
+            binary_sensor.binary_sensor_schema(),
         ),
     },
     key=CONF_MODEL,
@@ -264,76 +129,10 @@ CONFIG_SCHEMA = cv.typed_schema(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    binary_sensors = binary_sensor.sub_binary_sensors(config, hub=var)
-
-    if config[CONF_MODEL] == CONF_DELTASOL_BS_PLUS:
-        cg.add(var.set_command(0x0100))
-        cg.add(var.set_source(0x4221))
-        cg.add(var.set_dest(0x0010))
-        await binary_sensors.each(
-            CONF_RELAY1,
-            CONF_RELAY2,
-            *SENSOR_ERRORS,
-            CONF_COLLECTOR_MAX,
-            CONF_COLLECTOR_MIN,
-            CONF_COLLECTOR_FROST,
-            CONF_TUBE_COLLECTOR,
-            CONF_RECOOLING,
-            CONF_HQM,
+    if (fields := MODELS.get(config[CONF_MODEL])) is not None:
+        await new_model_listener(config, fields, binary_sensor.new_binary_sensor)
+    else:
+        var = await new_listener(config)
+        await add_custom_entities(
+            var, config[CONF_BINARY_SENSORS], binary_sensor.new_binary_sensor, cg.bool_
         )
-
-    elif config[CONF_MODEL] == CONF_DELTASOL_BS_2009:
-        cg.add(var.set_command(0x0100))
-        cg.add(var.set_source(0x427B))
-        cg.add(var.set_dest(0x0010))
-        await binary_sensors.each(*SENSOR_ERRORS, CONF_FROST_PROTECTION_ACTIVE)
-
-    elif config[CONF_MODEL] == CONF_DELTASOL_BS2:
-        cg.add(var.set_command(0x0100))
-        cg.add(var.set_source(0x4278))
-        cg.add(var.set_dest(0x0010))
-        await binary_sensors.each(*SENSOR_ERRORS)
-
-    elif config[CONF_MODEL] == CONF_DELTASOL_C:
-        cg.add(var.set_command(0x0100))
-        cg.add(var.set_source(0x4212))
-        cg.add(var.set_dest(0x0010))
-        await binary_sensors.each(*SENSOR_ERRORS)
-
-    elif config[CONF_MODEL] == CONF_DELTASOL_CS2:
-        cg.add(var.set_command(0x0100))
-        cg.add(var.set_source(0x1121))
-        cg.add(var.set_dest(0x0010))
-        await binary_sensors.each(*SENSOR_ERRORS)
-
-    elif config[CONF_MODEL] == CONF_DELTASOL_CS4:
-        cg.add(var.set_command(0x0100))
-        cg.add(var.set_source(0x1122))
-        cg.add(var.set_dest(0x0010))
-        await binary_sensors.each(*SENSOR_ERRORS)
-
-    elif config[CONF_MODEL] == CONF_DELTASOL_CS_PLUS:
-        cg.add(var.set_command(0x0100))
-        cg.add(var.set_source(0x2211))
-        cg.add(var.set_dest(0x0010))
-        await binary_sensors.each(*SENSOR_ERRORS)
-
-    elif config[CONF_MODEL] == CONF_CUSTOM:
-        cg.add_optional(var.set_command, config.get(CONF_COMMAND))
-        cg.add_optional(var.set_source, config.get(CONF_SOURCE))
-        cg.add_optional(var.set_dest, config.get(CONF_DEST))
-        bsensors = []
-        for conf in config[CONF_BINARY_SENSORS]:
-            bsens = await binary_sensor.new_binary_sensor(conf)
-            lambda_ = await cg.process_lambda(
-                conf[CONF_LAMBDA],
-                [(cg.std_vector.template(cg.uint8), "x")],
-                return_type=cg.bool_,
-            )
-            cg.add(bsens.set_message_parser(lambda_))
-            bsensors.append(bsens)
-        cg.add(var.set_bsensors(bsensors))
-
-    vbus = await cg.get_variable(config[CONF_VBUS_ID])
-    cg.add(vbus.register_listener(var))
