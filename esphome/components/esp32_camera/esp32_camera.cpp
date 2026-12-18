@@ -63,6 +63,16 @@ static const char *frame_size_to_str(framesize_t size) {
       return "1280x720 (HD)";
     case FRAMESIZE_5MP:
       return "2592x1944 (5MP)";
+    case FRAMESIZE_96X96:
+      return "96x96";
+    case FRAMESIZE_128X128:
+      return "128x128";
+    case FRAMESIZE_240X240:
+      return "240x240";
+    case FRAMESIZE_320X320:
+      return "320x320";
+    case FRAMESIZE_HVGA:
+      return "480x320 (HVGA)";
     default:
       return "UNKNOWN";
   }
@@ -430,6 +440,21 @@ void ESP32Camera::set_frame_size(ESP32CameraFrameSize size) {
       break;
     case ESP32_CAMERA_SIZE_2592X1944:
       this->config_.frame_size = FRAMESIZE_5MP;
+      break;
+    case ESP32_CAMERA_SIZE_96X96:
+      this->config_.frame_size = FRAMESIZE_96X96;
+      break;
+    case ESP32_CAMERA_SIZE_128X128:
+      this->config_.frame_size = FRAMESIZE_128X128;
+      break;
+    case ESP32_CAMERA_SIZE_240X240:
+      this->config_.frame_size = FRAMESIZE_240X240;
+      break;
+    case ESP32_CAMERA_SIZE_320X320:
+      this->config_.frame_size = FRAMESIZE_320X320;
+      break;
+    case ESP32_CAMERA_SIZE_480X320:
+      this->config_.frame_size = FRAMESIZE_HVGA;
       break;
   }
 }
