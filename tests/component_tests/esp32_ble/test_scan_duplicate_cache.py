@@ -11,6 +11,7 @@ from esphome.components import esp32_ble
 from esphome.components.esp32 import RawSdkconfigValue
 from esphome.components.esp32.const import KEY_ESP32, KEY_SDKCONFIG_OPTIONS
 from esphome.core import CORE
+from esphome.types import ConfigType
 
 FRAMEWORK = "{type: esp-idf, version: 6.1.1}"
 
@@ -67,7 +68,7 @@ def test_scan_duplicate_cache_size(
     """The smallest cache unless a component asks for more or the user sets it."""
     original_to_code = esp32_ble.to_code
 
-    async def to_code_with_requests(config):
+    async def to_code_with_requests(config: ConfigType) -> None:
         for count in requests:
             esp32_ble.request_scan_duplicate_cache_size(count)
         await original_to_code(config)
