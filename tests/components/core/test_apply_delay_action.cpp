@@ -1,0 +1,136 @@
+#include <gtest/gtest.h>
+#include <chrono>
+#include <thread>
+#include <vector>
+
+#include "esphome/core/application.h"
+#include "esphome/core/automation.h"
+#include "esphome/core/base_automation.h"
+#include "esphome/core/hal.h"
+
+namespace esphome::core::testing {
+
+namespace {
+
+struct DelayState {
+  std::vector<int> log{};
+  ActionList<DelayState *> *stop_in_before{nullptr};
+  ActionList<DelayState *> *stop_in_after{nullptr};
+};
+
+// Generated-style run functions: one block per action, with a stop check between them
+void before_run(const int &running, DelayState *const &state) {
+  state->log.push_back(1);
+  if (state->stop_in_before != nullptr)
+    state->stop_in_before->stop();
+  if (!running)
+    return;
+  state->log.push_back(2);
+}
+
+void after_run(const int &running, DelayState *const &state) {
+  state->log.push_back(3);
+  if (state->stop_in_after != nullptr)
+    state->stop_in_after->stop();
+  if (!running)
+    return;
+  state->log.push_back(4);
+}
+
+class RecordAction : public Action<DelayState *> {
+ public:
+  void play(DelayState *const &state) override { state->log.push_back(5); }
+};
+
+void run_scheduler() {
+  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  App.scheduler.call(millis());
+}
+
+template<auto Before, auto After> class ApplyDelayFixture {
+ public:
+  ApplyDelayFixture() {
+    this->delay_.set_delay([](DelayState *) -> uint32_t { return 1; });
+    this->list_.add_action(&this->delay_);
+    this->list_.add_action(&this->next_);
+  }
+  ~ApplyDelayFixture() {
+    this->list_.stop();
+    App.scheduler.call(millis());
+  }
+
+  ApplyDelayAction<Before, After, DelayState *> delay_;
+  RecordAction next_;
+  ActionList<DelayState *> list_;
+  DelayState state_;
+};
+
+}  // namespace
+
+TEST(ApplyDelayAction, RunsBeforeThenDelayThenAfterThenTheChain) {
+  ApplyDelayFixture<before_run, after_run> f;
+
+  f.list_.play(&f.state_);
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2}));
+  EXPECT_TRUE(f.list_.is_running());
+
+  run_scheduler();
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 3, 4, 5}));
+  EXPECT_FALSE(f.list_.is_running());
+}
+
+TEST(ApplyDelayAction, StopInBeforeSkipsTheDelay) {
+  ApplyDelayFixture<before_run, after_run> f;
+  f.state_.stop_in_before = &f.list_;
+
+  f.list_.play(&f.state_);
+  EXPECT_FALSE(f.list_.is_running());
+
+  run_scheduler();
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1}));
+}
+
+TEST(ApplyDelayAction, StopDuringTheDelaySkipsAfter) {
+  ApplyDelayFixture<before_run, after_run> f;
+
+  f.list_.play(&f.state_);
+  f.list_.stop();
+  EXPECT_FALSE(f.list_.is_running());
+
+  run_scheduler();
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2}));
+}
+
+TEST(ApplyDelayAction, StopInAfterSkipsTheRestOfTheList) {
+  ApplyDelayFixture<before_run, after_run> f;
+  f.state_.stop_in_after = &f.list_;
+
+  f.list_.play(&f.state_);
+  run_scheduler();
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 3}));
+  EXPECT_FALSE(f.list_.is_running());
+}
+
+TEST(ApplyDelayAction, OnlyBefore) {
+  ApplyDelayFixture<before_run, nullptr> f;
+
+  f.list_.play(&f.state_);
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2}));
+  run_scheduler();
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 5}));
+}
+
+TEST(ApplyDelayAction, OnlyAfter) {
+  ApplyDelayFixture<nullptr, after_run> f;
+
+  f.list_.play(&f.state_);
+  EXPECT_TRUE(f.state_.log.empty());
+  run_scheduler();
+  EXPECT_EQ(f.state_.log, (std::vector<int>{3, 4, 5}));
+}
+
+TEST(ApplyDelayAction, SameSizeAsDelayAction) {
+  EXPECT_EQ(sizeof(ApplyDelayAction<before_run, after_run, DelayState *>), sizeof(DelayAction<DelayState *>));
+}
+
+}  // namespace esphome::core::testing

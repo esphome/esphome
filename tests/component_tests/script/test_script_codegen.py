@@ -124,14 +124,64 @@ def test_calls_itself_with_parameter(generate_main) -> None:
     assert "::calls_itself->execute(std::move(esphome__arg_0));" in body
 
 
-def test_delay_keeps_separate_actions(generate_main) -> None:
-    """A delay keeps the Automation and its separate actions."""
+def _delay_functions(code: str) -> tuple[str, str]:
+    match = re.match(r"ApplyDelayAction<(\w+), (\w+)>\(\)$", code)
+    assert match is not None, code
+    return match.group(1), match.group(2)
+
+
+def test_delay_takes_the_actions_around_it(generate_main) -> None:
+    """A delay and the inline actions before and after it are one ApplyDelayAction."""
     main_cpp = generate_main(CONFIG)
     assert constructed(main_cpp, "with_delay") == "script::SingleScript<>()"
-    before, delay, after = _actions_of(main_cpp, _automation(main_cpp, "with_delay"))
+    (delay,) = _actions_of(main_cpp, _automation(main_cpp, "with_delay"))
+    before, after = _delay_functions(constructed(main_cpp, delay))
+    assert '"DELAY before"' in function_body(main_cpp, before)
+    assert '"DELAY after"' in function_body(main_cpp, after)
+    assert re.search(rf"\b{delay}->set_delay\(", main_cpp)
+
+
+def test_two_delays(generate_main) -> None:
+    """The run between two delays goes after the first; the second takes only the run after it."""
+    main_cpp = generate_main(CONFIG)
+    first, second = _actions_of(main_cpp, _automation(main_cpp, "two_delays"))
+    before, middle = _delay_functions(constructed(main_cpp, first))
+    body = function_body(main_cpp, before)
+    assert '"TWO first"' in body
+    assert "counter->value() += 1;" in body
+    assert "if (!esphome__running)\n    return;" in body
+    assert '"TWO middle"' in function_body(main_cpp, middle)
+    none, last = _delay_functions(constructed(main_cpp, second))
+    assert none == "nullptr"
+    assert '"TWO last"' in function_body(main_cpp, last)
+
+
+def test_delay_alone_stays_a_delay_action(generate_main) -> None:
+    """A delay with no inline neighbors is the plain DelayAction."""
+    main_cpp = generate_main(CONFIG)
+    (delay,) = _actions_of(main_cpp, _automation(main_cpp, "only_delay"))
     assert constructed(main_cpp, delay) == "DelayAction<>()"
-    assert '"DELAY before"' in constructed(main_cpp, before)
-    assert '"DELAY after"' in constructed(main_cpp, after)
+
+
+def test_delay_before_an_object(generate_main) -> None:
+    """Actions that keep their object stay separate after the delay."""
+    main_cpp = generate_main(CONFIG)
+    delay, wait, done = _actions_of(main_cpp, _automation(main_cpp, "delay_then_wait"))
+    none, after = _delay_functions(constructed(main_cpp, delay))
+    assert none == "nullptr"
+    assert '"WAIT after delay"' in function_body(main_cpp, after)
+    assert constructed(main_cpp, wait).startswith("script::ScriptWaitAction<")
+    assert '"WAIT done"' in constructed(main_cpp, done)
+
+
+def test_delay_in_if_branch(generate_main) -> None:
+    """A delay in an if branch takes the inline actions of that branch."""
+    main_cpp = generate_main(CONFIG)
+    match = re.search(r"\b\w+->add_then_action\((\w+)\);", main_cpp)
+    assert match is not None
+    before, after = _delay_functions(constructed(main_cpp, match.group(1)))
+    assert '"IF before"' in function_body(main_cpp, before)
+    assert '"IF after"' in function_body(main_cpp, after)
 
 
 def test_manual_automation_id(generate_main) -> None:

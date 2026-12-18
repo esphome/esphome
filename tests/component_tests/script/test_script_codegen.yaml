@@ -95,6 +95,39 @@ script:
       - delay: 1s
       - logger.log: "DELAY after"
 
+  - id: two_delays
+    mode: parallel
+    then:
+      - logger.log: "TWO first"
+      - lambda: id(counter) += 1;
+      - delay: 1s
+      - logger.log: "TWO middle"
+      - delay: !lambda return id(counter);
+      - logger.log: "TWO last"
+
+  - id: only_delay
+    mode: restart
+    then:
+      - delay: 1s
+
+  - id: delay_then_wait
+    mode: queued
+    then:
+      - delay: 1s
+      - logger.log: "WAIT after delay"
+      - script.wait: inline_single
+      - logger.log: "WAIT done"
+
+  - id: delay_in_if
+    then:
+      - if:
+          condition:
+            lambda: return id(counter) > 0;
+          then:
+            - logger.log: "IF before"
+            - delay: 1s
+            - logger.log: "IF after"
+
   - id: manual_automation
     automation_id: manual_automation_id
     then:

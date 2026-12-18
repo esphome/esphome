@@ -265,6 +265,7 @@ validate_condition_list = cv.validate_registry("condition", CONDITION_REGISTRY)
 
 ApplyAction = cg.esphome_ns.class_("ApplyAction", Action)
 ApplyRunAction = cg.esphome_ns.class_("ApplyRunAction", Action)
+ApplyDelayAction = cg.esphome_ns.class_("ApplyDelayAction", Action)
 ApplyCondition = cg.esphome_ns.class_("ApplyCondition", Condition)
 # A component whose logic calls fire(); FireCallback<fn, Base> implements it, so pass the base in template_args
 FiringComponent = cg.esphome_ns.class_("FiringComponent", cg.Component)
@@ -292,6 +293,17 @@ class _InlineCondition:
     can_stop: bool = True
 
 
+@dataclass(frozen=True)
+class _InlineDelay:
+    """A delay not yet emitted, so it can take the inline runs next to it into its object."""
+
+    id_: ID
+    delay: SafeExpType
+
+
+_PlanItem = MockObj | list[_InlineAction] | _InlineDelay
+
+
 @dataclass
 class _InlineCollector:
     """Takes the statements of the action being built, instead of it emitting an object."""
@@ -299,7 +311,7 @@ class _InlineCollector:
     action_id: ID
     # For errors, from _builder_name
     name: str
-    action: _InlineAction | None = None
+    action: _InlineAction | _InlineDelay | None = None
 
 
 _INLINE_COLLECTOR: ContextVar[_InlineCollector | None] = ContextVar(
@@ -375,7 +387,7 @@ def _control_flow_builders(action_id: ID) -> tuple[Callable, Callable]:
     return build_condition, build_action_list
 
 
-def _plans_inline(*plans: list[MockObj | list[_InlineAction]] | None) -> bool:
+def _plans_inline(*plans: list[_PlanItem] | None) -> bool:
     return all(
         not plan or (len(plan) == 1 and isinstance(plan[0], list)) for plan in plans
     )
@@ -391,7 +403,7 @@ def _run_statements(run: list[_InlineAction]) -> list[str]:
     return statements
 
 
-def _plan_statements(plan: list[MockObj | list[_InlineAction]] | None) -> list[str]:
+def _plan_statements(plan: list[_PlanItem] | None) -> list[str]:
     return _run_statements(plan[0]) if plan else []
 
 
@@ -1476,9 +1488,18 @@ async def delay_action_to_code(
     template_arg: cg.TemplateArguments,
     args: TemplateArgsType,
 ) -> MockObj:
-    var = cg.new_Pvariable(action_id, template_arg)
     template_ = await cg.templatable(config, args, cg.uint32)
-    cg.add(var.set_delay(template_))
+    if _is_collecting(action_id):
+        _INLINE_COLLECTOR.get().action = _InlineDelay(action_id, template_)
+        return _COLLECTED_ACTION
+    return _emit_delay(action_id, template_arg, template_)
+
+
+def _emit_delay(
+    id_: ID, template_arg: cg.TemplateArguments, delay: SafeExpType
+) -> MockObj:
+    var = cg.new_Pvariable(id_, template_arg)
+    cg.add(var.set_delay(delay))
     return var
 
 
@@ -2011,16 +2032,16 @@ def _emit_inline_run(
 
 async def _build_action_plan(
     config: list[ConfigType], templ: cg.TemplateArguments, arg_type: TemplateArgsType
-) -> list[MockObj | list[_InlineAction]]:
+) -> list[_PlanItem]:
     """Build the actions of ``config``; adjacent inline actions stay together, not yet emitted."""
-    plan: list[MockObj | list[_InlineAction]] = []
+    plan: list[_PlanItem] = []
     for conf in config:
         _plan_append(plan, await _build_action_or_inline(conf, templ, arg_type))
     return plan
 
 
 def _plan_append(
-    plan: list[MockObj | list[_InlineAction]], action: MockObj | _InlineAction
+    plan: list[_PlanItem], action: MockObj | _InlineAction | _InlineDelay
 ) -> None:
     if not isinstance(action, _InlineAction):
         plan.append(action)
@@ -2031,14 +2052,57 @@ def _plan_append(
 
 
 def _emit_action_plan(
-    plan: list[MockObj | list[_InlineAction]],
+    plan: list[_PlanItem],
     templ: cg.TemplateArguments,
     arg_type: TemplateArgsType,
 ) -> list[MockObj]:
-    return [
-        _emit_inline_run(item, templ, arg_type) if isinstance(item, list) else item
-        for item in plan
+    """Emit the plan; a delay takes the inline run after it, and the one before it if no delay took that."""
+
+    def run_at(index: int) -> list[_InlineAction] | None:
+        if 0 <= index < len(plan) and isinstance(plan[index], list):
+            return plan[index]
+        return None
+
+    def is_delay(index: int) -> bool:
+        return 0 <= index < len(plan) and isinstance(plan[index], _InlineDelay)
+
+    emitted: list[MockObj] = []
+    for index, item in enumerate(plan):
+        if isinstance(item, _InlineDelay):
+            before = None if is_delay(index - 2) else run_at(index - 1)
+            emitted.append(
+                _emit_delay_with_runs(item, before, run_at(index + 1), templ, arg_type)
+            )
+        elif isinstance(item, list):
+            # Taken by the delay after it, or by the one before it
+            if not is_delay(index - 1) and not is_delay(index + 1):
+                emitted.append(_emit_inline_run(item, templ, arg_type))
+        else:
+            emitted.append(item)
+    return emitted
+
+
+def _emit_delay_with_runs(
+    delay: _InlineDelay,
+    before: list[_InlineAction] | None,
+    after: list[_InlineAction] | None,
+    templ: cg.TemplateArguments,
+    arg_type: TemplateArgsType,
+) -> MockObj:
+    """One ``ApplyDelayAction`` for a delay and its neighboring inline runs, or a plain delay without them."""
+    if before is None and after is None:
+        return _emit_delay(delay.id_, templ, delay.delay)
+    functions = [
+        cg.nullptr
+        if run is None
+        else _run_function(run[0].id_, cg.int_, arg_type, _run_statements(run))
+        for run in (before, after)
     ]
+    id_ = delay.id_.copy()
+    id_.type = ApplyDelayAction
+    var = cg.new_Pvariable(id_, cg.TemplateArguments(*functions, *templ))
+    cg.add(var.set_delay(delay.delay))
+    return var
 
 
 async def build_action_list(
@@ -2175,12 +2239,12 @@ async def new_automation(
 
 async def _build_automation_plan(
     args: TemplateArgsType, config: ConfigType
-) -> list[MockObj | list[_InlineAction]]:
+) -> list[_PlanItem]:
     return await _build_action_plan(config[CONF_THEN], _args_templ(args), args)
 
 
 def _automation_from_plan(
-    plan: list[MockObj | list[_InlineAction]],
+    plan: list[_PlanItem],
     args: TemplateArgsType,
     config: ConfigType,
     *ctor_args: MockObj,
@@ -2192,7 +2256,7 @@ def _automation_from_plan(
     return obj
 
 
-def _is_direct(plan: list[MockObj | list[_InlineAction]], config: ConfigType) -> bool:
+def _is_direct(plan: list[_PlanItem], config: ConfigType) -> bool:
     """Whether a plan is all inline actions, so it needs no objects.
 
     Callbacks drop its stop checks; a stoppable target keeps them.
@@ -2204,16 +2268,14 @@ def _is_direct(plan: list[MockObj | list[_InlineAction]], config: ConfigType) ->
     )
 
 
-def _direct_statements(
-    plan: list[MockObj | list[_InlineAction]], config: ConfigType
-) -> list[str] | None:
+def _direct_statements(plan: list[_PlanItem], config: ConfigType) -> list[str] | None:
     if not _is_direct(plan, config):
         return None
     return [line for line in _run_statements(plan[0]) if line != _STOP_CHECK]
 
 
 def _direct_function(
-    plan: list[MockObj | list[_InlineAction]],
+    plan: list[_PlanItem],
     args: TemplateArgsType,
     config: ConfigType,
 ) -> MockObj | None:
@@ -2225,7 +2287,7 @@ def _direct_function(
 
 
 def _call_target(
-    plan: list[MockObj | list[_InlineAction]],
+    plan: list[_PlanItem],
     args: TemplateArgsType,
     config: ConfigType,
 ) -> MockObj:
@@ -2392,7 +2454,7 @@ async def build_trigger_target(
 
 
 async def _trigger_callback(
-    plan: list[MockObj | list[_InlineAction]],
+    plan: list[_PlanItem],
     args: TemplateArgsType,
     config: ConfigType,
     params: TemplateArgsType,
