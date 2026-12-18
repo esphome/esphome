@@ -346,9 +346,10 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
   TuyaCommandType command_type = (TuyaCommandType) command;
 
 #ifdef USE_TUYA_WEATHER
-  if (this->weather_tx_stalled_ &&
-      (command_type == TuyaCommandType::WEATHER_ENABLE || command_type == TuyaCommandType::EXTENDED_SERVICES)) {
-    ESP_LOGW(TAG, "MCU request dropped, the UART takes no bytes");  // an answer would only add to the queue
+  const bool weather_request = command_type == TuyaCommandType::WEATHER_ENABLE ||  // or 0x34/0x03
+                               (command_type == TuyaCommandType::EXTENDED_SERVICES && len != 0 && buffer[0] == 0x03);
+  if (this->weather_tx_stalled_ && weather_request) {  // an answer would only add to the queue
+    ESP_LOGW(TAG, "Weather request 0x%02X dropped, the UART takes no bytes", command);
     return;
   }
   if (this->weather_tx_active_ && command_type == TuyaCommandType::WEATHER_DATA) {
