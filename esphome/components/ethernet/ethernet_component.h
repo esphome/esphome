@@ -227,7 +227,7 @@ class EthernetComponent final : public Component {
 #endif  // USE_RP2
 
 #ifdef USE_ETHERNET_IP_STATE_LISTENERS
-  /** Add a callback for IP state changes; needs ethernet.request_ethernet_ip_state_listener() in to_code.
+  /** Add a callback for IP state changes; needs ethernet.request_ip_state_listener() in to_code.
    * Receives: IP addresses, DNS address 1, DNS address 2
    */
   template<typename F> void add_ip_state_callback(F &&cb) { this->ip_state_callbacks_.add(std::forward<F>(cb)); }
@@ -239,7 +239,7 @@ class EthernetComponent final : public Component {
 #endif  // USE_ETHERNET_IP_STATE_LISTENERS
 #ifdef USE_ETHERNET_CONNECT_STATE_LISTENERS
   /// Add a callback called on the main loop with the on_connect and on_disconnect triggers;
-  /// needs ethernet.request_ethernet_connect_state_listener() in to_code.
+  /// needs ethernet.request_connect_state_listener() in to_code.
   template<typename F> void add_connect_state_callback(F &&cb) {
     this->connect_state_callbacks_.add(std::forward<F>(cb));
   }

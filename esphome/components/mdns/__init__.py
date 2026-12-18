@@ -246,11 +246,11 @@ async def to_code(config: ConfigType) -> None:
             if "wifi" in CORE.config:
                 from esphome.components import wifi
 
-                wifi.request_wifi_ip_state_listener()
+                wifi.request_ip_state_listener()
             if CORE.is_rp2 and "ethernet" in CORE.config:
                 from esphome.components import ethernet
 
-                ethernet.request_ethernet_ip_state_listener()
+                ethernet.request_ip_state_listener()
 
     if CORE.is_esp32:
         add_idf_component(name="espressif/mdns", ref="1.16.1")
