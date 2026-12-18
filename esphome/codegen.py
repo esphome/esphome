@@ -61,8 +61,10 @@ from esphome.cpp_generator import (  # noqa: F401
     with_local_variable,
 )
 from esphome.cpp_helpers import (  # noqa: F401
+    EntityListeners,
     HubFunction,
     RegisterField,
+    add_after_listener_install,
     add_optional,
     add_pin,
     add_variable,

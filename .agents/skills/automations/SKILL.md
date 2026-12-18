@@ -85,6 +85,19 @@ automation.CallbackAutomation(
 )
 ```
 
+A `LazyCallbackManager` member takes `listeners=cg.EntityListeners(...)`: each entity's listeners become one
+flash block (a runtime add copies it once), and the entity class declares `ESPHOME_FRIEND_GENERATED_SETUP;`. Every
+listener generated code adds to it goes through `register(entity, call)` or `register(entity, method=(obj, Class,
+"name"))`; blocks run from boot, so a former `setup()` listener checks `is_ready()` and passes `follower=True`. A
+block runs the other listeners in the order added, then the followers in the order registered. Callbacks a
+`setup()` still adds at run time run after the block.
+```python
+PRESS_LISTENERS = cg.EntityListeners(Button, "press_callback_", [])
+CALLBACKS = (automation.CallbackAutomation(CONF_ON_PRESS, listeners=PRESS_LISTENERS),)
+```
+With `listeners=`, give a filter as `params`, `forward` and `when` without `forwarder`; only `TriggerOnTrueForwarder`
+and `TriggerOnFalseForwarder` may be passed, alone.
+
 **C++: no trigger class needed.** The callback registration method must be templatized to accept both
 `std::function` and lightweight forwarder structs (which avoid heap allocation):
 ```cpp

@@ -15,10 +15,6 @@
 #include "device.h"
 #endif
 
-// Forward declarations for friend access from codegen-generated setup()
-void setup();           // NOLINT(readability-redundant-declaration) - may be declared in Arduino.h
-void original_setup();  // NOLINT(readability-redundant-declaration) - used by cpp unit tests
-
 namespace esphome {
 
 // MQTT registers on every exposed entity, so the list is held inline instead of allocated on first add.
@@ -223,8 +219,7 @@ class EntityBase {
   }
 
  protected:
-  friend void ::setup();
-  friend void ::original_setup();
+  ESPHOME_FRIEND_GENERATED_SETUP;
   friend class Application;
 
   /// Combined entity setup from codegen: set name, entity key, entity string indices, and flags.

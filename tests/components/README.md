@@ -7,6 +7,9 @@
 testing binaries that combine many components. By convention, this unique namespace is `esphome::component::testing`
 (where "component" is the component under test), for example: `esphome::uart::testing`.
 
+Headers directly in `tests/components/` (such as `listener_block_testing.h`) are part of every test build;
+include them by name.
+
 ### Platform components
 
 For components that expose to a platform component, create a folder under your component test folder with the platform component name, e.g. `binary_sensor` and
