@@ -281,10 +281,12 @@ def _parse_map_input_sections(map_text: str) -> list[MapInputSection]:
 
 def _archive_name(source: str) -> str | None:
     """The archive name, phy for .../libphy.a(obj.o); None outside an archive."""
-    archive, found, _ = source.partition("(")
+    # The member follows the last "(" (a directory may hold one); Windows maps use "\\"
+    archive, found, _ = source.rpartition("(")
     if not found:
         return None
-    return archive.rsplit("/", 1)[-1].removeprefix("lib").removesuffix(".a")
+    name = archive.replace("\\", "/").rsplit("/", 1)[-1]
+    return name.removeprefix("lib").removesuffix(".a")
 
 
 def _merge_spans(spans: list[tuple[int, int, str]]) -> list[tuple[int, int]]:

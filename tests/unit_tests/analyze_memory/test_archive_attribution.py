@@ -15,6 +15,8 @@ from .test_unnamed_ram import MAP_TEXT, SDK
         ("esp-idf/esp_phy/libesp_phy.a(phy_init.c.obj)", "esp_phy"),
         ("libFrameworkArduino.a(core.cpp.o)", "FrameworkArduino"),
         ("obj/src/main.cpp.o", None),
+        ("C:\\sdk\\libpp.a(wdev.o)", "pp"),
+        ("/sdk (cached)/libphy.a(phy.o)", "phy"),
     ],
 )
 def test_archive_name(source: str, expected: str | None) -> None:
