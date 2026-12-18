@@ -1,9 +1,9 @@
 uart:
-  - id: uart_bus
+  - id: serial_api_uart
     baud_rate: 115200
     port: /dev/ttyS0
 
 api:
 
 serial_api:
-  uart_id: uart_bus
+  uart_id: serial_api_uart
