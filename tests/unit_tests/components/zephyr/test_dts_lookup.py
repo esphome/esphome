@@ -27,6 +27,7 @@ from esphome.components.zephyr.dts_lookup import (
     _DtsReadError,
     _get_edt,
     _load_edtlib,
+    get_rng_node_label,
 )
 from esphome.components.zephyr.variants import ZEPHYR_MAINLINE
 from esphome.const import CONF_ENVIRONMENT_VARIABLES, CONF_ESPHOME
@@ -742,11 +743,13 @@ class _FakeNode:
         buses: list[str],
         status: str = "okay",
         path: str = "/soc/serial@40004400",
+        compats: list[str] | None = None,
     ) -> None:
         self.labels = labels
         self.buses = buses
         self.status = status
         self.path = path
+        self.compats = compats or []
 
 
 class _FakeEdt:
@@ -761,6 +764,9 @@ class _FakeEdt:
     def nodes(self) -> list[_FakeNode]:
         self.scans += 1
         return self._nodes
+
+    def chosen_node(self, name: str) -> _FakeNode | None:
+        return self.chosen_nodes.get(name)
 
 
 @pytest.fixture
@@ -842,3 +848,63 @@ def test_bus_nodes_without_a_label_warn_once(
         f"Board '{BOARD}': {message}: /soc/serial@40004400, {listed}"
     ]
     assert edt.scans == 1
+
+
+def _rng(label: str, status: str = "okay") -> _FakeNode:
+    return _FakeNode([label], [], status=status, compats=["st,stm32-rng"])
+
+
+@pytest.mark.parametrize(
+    ("nodes", "compat", "expected"),
+    [
+        # The SoC file ships it disabled; the variant enables it
+        ([_FakeNode(["usart1"], []), _rng("rng", "disabled")], "st,stm32-rng", "rng"),
+        ([_rng("rng")], "st,stm32-rng", "rng"),
+        # A matching node without a label can't be referenced
+        (
+            [_FakeNode([], [], compats=["st,stm32-rng"]), _rng("rng2")],
+            "st,stm32-rng",
+            "rng2",
+        ),
+        ([_FakeNode(["usart1"], [])], "st,stm32-rng", None),
+        # Another vendor's compatible
+        (
+            [_rng("rng"), _FakeNode(["trng"], [], compats=["nxp,els-trng"])],
+            "nxp,els-trng",
+            "trng",
+        ),
+    ],
+)
+def test_rng_node_label(
+    board_edt: Callable[..., _FakeEdt],
+    nodes: list[_FakeNode],
+    compat: str,
+    expected: str | None,
+) -> None:
+    edt = board_edt(nodes)
+    # Read once per board and compatible
+    for _ in range(2):
+        assert get_rng_node_label("nucleo_c5a3zg", compat) == expected
+    assert edt.scans == 1
+
+
+@pytest.mark.parametrize(
+    ("entropy", "expected"),
+    [
+        # Zephyr's own choice, whatever its compatible
+        (_FakeNode(["trng"], [], compats=["nxp,els-trng"]), "trng"),
+        # One without a label, by its path
+        (
+            _FakeNode([], [], path="/soc/rng@420c0800", compats=["st,stm32-rng"]),
+            "{/soc/rng@420c0800}",
+        ),
+    ],
+)
+def test_rng_node_label_from_zephyr_entropy(
+    board_edt: Callable[..., _FakeEdt], entropy: _FakeNode, expected: str
+) -> None:
+    edt = board_edt([entropy, _rng("rng")], {"zephyr,entropy": entropy})
+    assert get_rng_node_label("nucleo_c5a3zg", "st,stm32-rng") == expected
+    # The chosen node is read once too
+    edt.chosen_nodes = {}
+    assert get_rng_node_label("nucleo_c5a3zg", "st,stm32-rng") == expected
