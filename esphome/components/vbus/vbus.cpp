@@ -19,6 +19,33 @@ void VBus::dump_config() {
     listener->dump_child_config();
 }
 
+#ifdef USE_VBUS_SEND_ACTION
+bool VBus::request_datagram(uint16_t command, uint16_t value_id, uint32_t value, bool expect_reply,
+                            std::optional<uint16_t> destination, DatagramResponseHandler response,
+                            DatagramErrorHandler error) {
+#ifdef USE_VBUS_TRANSACTIONS
+  if (this->transaction_pending_()) {
+    ESP_LOGW(TAG, "Datagram not sent: transaction in progress");
+    if (error != nullptr)
+      error("busy");
+    return false;
+  }
+#endif
+  return this->transmitter_ != nullptr &&
+         this->transmitter_->request_datagram(command, value_id, value, expect_reply, destination, response, error);
+}
+#endif
+
+#ifdef USE_VBUS_TRANSACTION_ACTION
+bool VBus::request_write_value(uint16_t value_id, uint32_t value, uint16_t command) {
+  if (command != 0x0200 && command != 0x0400) {
+    ESP_LOGW(TAG, "Transaction rejected: unsupported write command");
+    return false;
+  }
+  return this->transactions_ != nullptr && this->transactions_->request_value(command, value_id, value);
+}
+#endif
+
 static void septet_spread(uint8_t *data, int start, int count, uint8_t septet) {
   for (int i = 0; i < count; i++, septet >>= 1) {
     if (septet & 1)

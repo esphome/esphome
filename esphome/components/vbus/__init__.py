@@ -24,11 +24,15 @@ CODEOWNERS = ["@ssieb", "@labodj"]
 DEPENDENCIES = ["uart"]
 DOMAIN = "vbus"
 MULTI_CONF = True
-FILTER_SOURCE_FILES = filter_source_files_from_defines({"vbus_tx.cpp": "USE_VBUS_TX"})
+FILTER_SOURCE_FILES = filter_source_files_from_defines(
+    {"vbus_tx.cpp": "USE_VBUS_TX", "vbus_transactions.cpp": "USE_VBUS_TRANSACTIONS"}
+)
 
 vbus_ns = cg.esphome_ns.namespace("vbus")
 VBus = vbus_ns.class_("VBus", uart.UARTDevice, cg.Component)
 VBusTransmitter = vbus_ns.class_("VBusTransmitter", cg.Component)
+VBusTransactions = vbus_ns.class_("VBusTransactions", cg.Component)
+TransactionStatus = vbus_ns.enum("TransactionStatus", is_class=True)
 
 CONF_VBUS_ID = "vbus_id"
 CONF_GRANT_SOURCE = "grant_source"
@@ -37,12 +41,17 @@ CONF_TRANSMIT = "transmit"
 CONF_LEASE_DURATION = "lease_duration"
 CONF_VALUE_ID = "value_id"
 CONF_EXPECT_REPLY = "expect_reply"
+CONF_TRANSACTIONS = "transactions"
+CONF_RESPONSE_TIMEOUT = "response_timeout"
+CONF_ON_RESULT = "on_result"
 
 
 @dataclass
 class VBusData:
     """Action users recorded for final configuration validation."""
 
+    transaction_actions: list[ID] = field(default_factory=list)
+    write_actions: list[ID] = field(default_factory=list)
     tx_actions: list[ID] = field(default_factory=list)
 
 
@@ -61,6 +70,16 @@ def validate_address(value: object) -> int:
     return address
 
 
+def validate_write_lease(transmit: ConfigType) -> None:
+    reply_ms = transmit[CONF_TRANSACTIONS][CONF_RESPONSE_TIMEOUT].total_milliseconds
+    # Contention (100 ms), release margin (90 ms), both replies and the verification send window.
+    minimum_ms = 190 + 2 * reply_ms + min(reply_ms, 50)
+    if transmit[CONF_LEASE_DURATION].total_milliseconds <= minimum_ms:
+        raise cv.Invalid(
+            f"VBus lease_duration must exceed {minimum_ms}ms to verify a write with this response_timeout"
+        )
+
+
 def validate_transmit(config: ConfigType) -> ConfigType:
     if config[CONF_SOURCE] == config.get(CONF_GRANT_SOURCE):
         raise cv.Invalid("VBus source and grant source must differ")
@@ -76,6 +95,20 @@ def validate_command(value: object) -> int:
     return command
 
 
+TRANSACTIONS_SCHEMA = cv.Schema(
+    {
+        cv.GenerateID(): cv.declare_id(VBusTransactions),
+        cv.Optional(CONF_RESPONSE_TIMEOUT, default="100ms"): cv.All(
+            cv.positive_time_period_milliseconds,
+            # At 9600 8N1, a 16-byte request and a 16-byte reply take 33.3 ms on the wire.
+            cv.Range(
+                min=cv.TimePeriod(milliseconds=40), max=cv.TimePeriod(milliseconds=1000)
+            ),
+        ),
+        cv.Optional(CONF_ON_RESULT): automation.validate_automation({}),
+    }
+)
+
 TRANSMIT_SCHEMA = cv.All(
     cv.Schema(
         {
@@ -89,6 +122,7 @@ TRANSMIT_SCHEMA = cv.All(
                     max=cv.TimePeriod(milliseconds=1000),
                 ),
             ),
+            cv.Optional(CONF_TRANSACTIONS): TRANSACTIONS_SCHEMA,
         }
     ),
     validate_transmit,
@@ -113,6 +147,10 @@ CONFIG_SCHEMA = uart.UART_DEVICE_SCHEMA.extend(
 
 def final_validate(config: ConfigType) -> None:
     transmit = config.get(CONF_TRANSMIT)
+    if config[CONF_ID] in _get_data().transaction_actions and (
+        transmit is None or CONF_TRANSACTIONS not in transmit
+    ):
+        raise cv.Invalid("VBus value actions require transmit.transactions on this hub")
     if transmit is None and config[CONF_ID] in _get_data().tx_actions:
         raise cv.Invalid("VBus actions require transmit to be configured on this hub")
     if transmit is not None:
@@ -121,10 +159,20 @@ def final_validate(config: ConfigType) -> None:
             raise cv.Invalid(
                 "VBus transmit requires a UART that preserves serial line timing"
             )
-        if get_loop_interval().total_milliseconds > 25:
+        loop_ms = get_loop_interval().total_milliseconds
+        if loop_ms > 25:
             raise cv.Invalid(
                 "VBus transmit requires esphome.loop_interval of at most 25ms"
             )
+        if CONF_TRANSACTIONS in transmit:
+            # At 9600 8N1 two 16-byte frames take 33.3 ms. Allow one RX polling interval.
+            timeout = transmit[CONF_TRANSACTIONS][CONF_RESPONSE_TIMEOUT]
+            if timeout.total_milliseconds < 34 + loop_ms:
+                raise cv.Invalid(
+                    f"VBus response_timeout must be at least {34 + loop_ms}ms with this loop_interval"
+                )
+            if config[CONF_ID] in _get_data().write_actions:
+                validate_write_lease(transmit)
         uart.claim_exclusive(config, DOMAIN)
         if any(
             hub[CONF_UART_ID] == uart_id and hub[CONF_ID] != config[CONF_ID]
@@ -186,6 +234,29 @@ async def to_code(config: ConfigType) -> None:
         if CONF_GRANT_SOURCE in transmit:
             cg.add(tx.set_grant_source(transmit[CONF_GRANT_SOURCE]))
         cg.add(tx.set_lease_duration(transmit[CONF_LEASE_DURATION]))
+        if transactions := transmit.get(CONF_TRANSACTIONS):
+            cg.add_define("USE_VBUS_TRANSACTIONS")
+            cg.add_define("USE_VBUS_DATAGRAM")
+            manager = cg.new_Pvariable(transactions[CONF_ID], var, tx)
+            await cg.register_component(manager, transactions)
+            cg.add(var.set_transactions(manager))
+            if config[CONF_ID] in _get_data().transaction_actions:
+                cg.add_define("USE_VBUS_TRANSACTION_ACTION")
+                cg.add(manager.enable_standalone())
+            cg.add(manager.set_response_timeout(transactions[CONF_RESPONSE_TIMEOUT]))
+            for conf in transactions.get(CONF_ON_RESULT, []):
+                await automation.build_callback_automation(
+                    manager,
+                    "add_on_result_callback",
+                    [
+                        (cg.uint32, "grant_id"),
+                        (cg.uint16, "command"),
+                        (cg.uint16, "value_id"),
+                        (cg.uint32, "value"),
+                        (TransactionStatus, "status"),
+                    ],
+                    conf,
+                )
         if config[CONF_ID] in _get_data().tx_actions:
             cg.add_define("USE_VBUS_SEND_ACTION")
 
@@ -267,3 +338,48 @@ async def send_datagram_to_code(config, action_id, template_arg, args):
             else cg.nullptr
         )
     return await _build_send_action(fields, action_id, template_arg, args)
+
+
+def validate_transaction_action(config: ConfigType) -> ConfigType:
+    _get_data().transaction_actions.append(config[CONF_ID])
+    if CONF_VALUE in config:
+        _get_data().write_actions.append(config[CONF_ID])
+    return config
+
+
+VALUE_SCHEMA = TX_ID_SCHEMA.extend(
+    {
+        cv.Required(CONF_VALUE_ID): cv.templatable(cv.uint16_t),
+    }
+)
+
+READ_VALUE_SCHEMA = cv.All(VALUE_SCHEMA, validate_transaction_action)
+WRITE_VALUE_SCHEMA = cv.All(
+    VALUE_SCHEMA.extend(
+        {
+            cv.Required(CONF_VALUE): cv.templatable(cv.uint32_t),
+            cv.Optional(CONF_COMMAND, default=0x0200): cv.templatable(
+                cv.one_of(0x0200, 0x0400, int=True)
+            ),
+        }
+    ),
+    validate_transaction_action,
+)
+
+automation.register_apply_action(
+    "vbus.read_value",
+    READ_VALUE_SCHEMA,
+    automation.ApplyCall("request_read_value({})", ((CONF_VALUE_ID, cg.uint16),)),
+)
+automation.register_apply_action(
+    "vbus.write_value",
+    WRITE_VALUE_SCHEMA,
+    automation.ApplyCall(
+        "request_write_value({}, {}, {})",
+        (
+            (CONF_VALUE_ID, cg.uint16),
+            (CONF_VALUE, cg.uint32),
+            (CONF_COMMAND, cg.uint16),
+        ),
+    ),
+)
