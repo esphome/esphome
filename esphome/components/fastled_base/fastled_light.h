@@ -17,6 +17,13 @@
 
 namespace esphome::fastled_base {
 
+#ifdef FASTLED_HAS_BLOCKLESS
+/// Timing for the block controllers: they count CPU cycles, so the times in ns are converted with NS().
+template<uint32_t T1_NS, uint32_t T2_NS, uint32_t T3_NS, uint32_t RESET_US = 50> struct BlockTiming {
+  enum : uint32_t { T1 = NS(T1_NS), T2 = NS(T2_NS), T3 = NS(T3_NS), RESET = RESET_US };
+};
+#endif
+
 class FastLEDLightOutput final : public light::BufferedAddressableLight {
  public:
   /// Only for custom effects: Get the internal controller.
@@ -171,25 +178,25 @@ class FastLEDLightOutput final : public light::BufferedAddressableLight {
     switch (CHIPSET) {
 #ifdef PORTA_FIRST_PIN
       case WS2811_PORTA:
-        return add_leds(new fl::InlineBlockClocklessController<NUM_LANES, PORTA_FIRST_PIN,
-                                                               fl::TIMING_WS2811_800KHZ_LEGACY, RGB_ORDER>(),
-                        num_leds);
+        return add_leds(
+            new fl::InlineBlockClocklessController<NUM_LANES, PORTA_FIRST_PIN, BlockTiming<320, 320, 640>, RGB_ORDER>(),
+            num_leds);
       case WS2811_400_PORTA:
         return add_leds(
-            new fl::InlineBlockClocklessController<NUM_LANES, PORTA_FIRST_PIN, fl::TIMING_WS2811_400KHZ, RGB_ORDER>(),
+            new fl::InlineBlockClocklessController<NUM_LANES, PORTA_FIRST_PIN, BlockTiming<800, 800, 900>, RGB_ORDER>(),
             num_leds);
       case WS2813_PORTA:
-        return add_leds(new fl::InlineBlockClocklessController<NUM_LANES, PORTA_FIRST_PIN, fl::TIMING_WS2813, RGB_ORDER,
-                                                               0, false>(),
+        return add_leds(new fl::InlineBlockClocklessController<NUM_LANES, PORTA_FIRST_PIN,
+                                                               BlockTiming<320, 320, 640, 300>, RGB_ORDER>(),
                         num_leds);
       case TM1803_PORTA:
-        return add_leds(
-            new fl::InlineBlockClocklessController<NUM_LANES, PORTA_FIRST_PIN, fl::TIMING_TM1803_400KHZ, RGB_ORDER>(),
-            num_leds);
+        return add_leds(new fl::InlineBlockClocklessController<NUM_LANES, PORTA_FIRST_PIN, BlockTiming<700, 1100, 700>,
+                                                               RGB_ORDER>(),
+                        num_leds);
       case UCS1903_PORTA:
-        return add_leds(
-            new fl::InlineBlockClocklessController<NUM_LANES, PORTA_FIRST_PIN, fl::TIMING_UCS1903_400KHZ, RGB_ORDER>(),
-            num_leds);
+        return add_leds(new fl::InlineBlockClocklessController<NUM_LANES, PORTA_FIRST_PIN, BlockTiming<500, 1500, 500>,
+                                                               RGB_ORDER>(),
+                        num_leds);
 #endif
     }
   }
