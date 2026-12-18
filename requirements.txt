@@ -1,6 +1,6 @@
 cryptography==51.0.1
 voluptuous==0.16.0
-PyYAML==6.0.4
+PyYAML==6.0.5
 paho-mqtt==2.2.0
 colorama==0.4.6
 tzlocal==5.4.5    # from time
