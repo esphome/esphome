@@ -9,6 +9,7 @@ from esphome import automation, external_files, git
 from esphome.bundle import add_bundle_file
 import esphome.codegen as cg
 from esphome.components import esp32, microphone, ota, psram
+from esphome.components.const import CONF_WINDOW
 from esphome.components.http_request import validate_url
 import esphome.config_validation as cv
 from esphome.const import (
@@ -46,6 +47,7 @@ CONF_TASK_CORE = "task_core"
 CONF_FEATURE_STEP_SIZE = "feature_step_size"
 CONF_MODELS = "models"
 CONF_RING_BUFFER_DURATION = "ring_buffer_duration"
+CONF_PLAYBACK_REJECTION = "playback_rejection"
 CONF_ON_WAKE_WORD_DETECTED = "on_wake_word_detected"
 CONF_PREFER_INTERNAL_RAM = "prefer_internal_ram"
 CONF_PROBABILITY_CUTOFF = "probability_cutoff"
@@ -444,6 +446,16 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_MODELS, default=[]): cv.ensure_list(
                 cv.maybe_simple_value(MODEL_SCHEMA, key=CONF_MODEL)
             ),
+            cv.Optional(CONF_PLAYBACK_REJECTION): cv.Schema(
+                {
+                    cv.Required(CONF_MODEL): cv.use_id(WakeWordModel),
+                    cv.Required(CONF_MICROPHONE): microphone.microphone_source_schema(),
+                    cv.Optional(CONF_WINDOW, default="250ms"): cv.All(
+                        cv.positive_time_period_milliseconds,
+                        cv.Range(max=cv.TimePeriod(milliseconds=1000)),
+                    ),
+                }
+            ),
             cv.Optional(CONF_ON_WAKE_WORD_DETECTED): automation.validate_automation(
                 single=True
             ),
@@ -510,6 +522,14 @@ def _model_config_to_manifest_data(model_config):
     return _load_model_data(file)
 
 
+def _validate_playback_model(config):
+    if (rejection := config.get(CONF_PLAYBACK_REJECTION)) and not any(
+        model[CONF_ID] == rejection[CONF_MODEL] for model in config[CONF_MODELS]
+    ):
+        raise cv.Invalid("Playback rejection requires a compiled-in wake word model")
+    return config
+
+
 def _feature_step_size_validate(config):
     features_step_size = None
 
@@ -533,10 +553,21 @@ FINAL_VALIDATE_SCHEMA = cv.All(
             ): microphone.final_validate_microphone_source_schema(
                 "micro_wake_word", sample_rate=16000
             ),
+            cv.Optional(CONF_PLAYBACK_REJECTION): cv.Schema(
+                {
+                    cv.Required(
+                        CONF_MICROPHONE
+                    ): microphone.final_validate_microphone_source_schema(
+                        "micro_wake_word playback", sample_rate=16000
+                    ),
+                },
+                extra=cv.ALLOW_EXTRA,
+            ),
         },
         extra=cv.ALLOW_EXTRA,
     ),
     _validate_task_core,
+    _validate_playback_model,
     _feature_step_size_validate,
 )
 
@@ -633,6 +664,31 @@ async def to_code(config):
                 cg.add(wake_word_model.add_trained_language(lang))
 
             cg.add(var.add_wake_word_model(wake_word_model))
+            rejection = config.get(CONF_PLAYBACK_REJECTION)
+            if rejection and rejection[CONF_MODEL] == model_parameters[CONF_ID]:
+                cg.add_define("USE_MICRO_WAKE_WORD_PLAYBACK")
+                playback_mic = await microphone.microphone_source_to_code(
+                    rejection[CONF_MICROPHONE]
+                )
+                reference = WakeWordModel.new(
+                    str(model_parameters[CONF_ID]) + "_playback",
+                    prog_arr,
+                    len(data),
+                    quantized_probability_cutoff,
+                    sliding_window_size,
+                    manifest[KEY_WAKE_WORD],
+                    manifest[KEY_MICRO][CONF_TENSOR_ARENA_SIZE],
+                    True,
+                    True,
+                )
+                cg.add(
+                    var.set_playback_rejection(
+                        playback_mic,
+                        wake_word_model,
+                        reference,
+                        rejection[CONF_WINDOW].total_milliseconds,
+                    )
+                )
 
     cg.add(var.set_features_step_size(feature_step_size))
     if (ring_buffer_duration := config.get(CONF_RING_BUFFER_DURATION)) is not None:
