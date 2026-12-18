@@ -1782,9 +1782,10 @@ static constexpr size_t JSON_ESCAPE_MAX_EXPANSION = 6;
 
 /// Copy value into buf, escaping the characters that cannot appear raw inside a JSON string literal.
 ///
-/// Escapes " and \ along with the control characters below 0x20. Bytes >= 0x20 are copied verbatim, so text
-/// containing valid UTF-8 survives intact. The result is always null terminated; anything that would not fit is
-/// dropped rather than written partially. Returns buf so the call can be used directly as an argument.
+/// Escapes " and \ along with the control characters below 0x20. Other ASCII and valid UTF-8 sequences are copied
+/// verbatim. Each byte that is not part of a valid UTF-8 sequence is replaced with U+FFFD, so the
+/// result is always valid UTF-8. The result is always null terminated; anything that would not fit is dropped
+/// rather than written partially. Returns buf so the call can be used directly as an argument.
 ///
 /// With short_control_escapes the five control characters JSON gives a short form get it (\n \r \t \b \f) and the
 /// rest become \u00XX. Pass false to write every control character as \u00XX, which some consumers expect.
@@ -2257,6 +2258,32 @@ template<typename R, typename... Ts> struct InstanceCallback<R(Ts...)> {
   bool is_set() const { return this->fn != nullptr; }
   R invoke(Ts... args) const { return this->fn(this->instance, std::forward<Ts>(args)...); }
 };
+
+/// Built by bind_method(); one pointer, so Callback stores it inline.
+template<auto Method, typename T> struct BoundMethod {
+  T *self;
+  template<typename... Args>
+    requires std::is_invocable_v<decltype(Method), T *, Args...>
+  decltype(auto) operator()(Args &&...args) const {
+    return (this->self->*Method)(std::forward<Args>(args)...);
+  }
+  /// Also fills a single subscriber slot.
+  template<typename R, typename... Ts>
+    requires std::is_invocable_r_v<R, decltype(Method), T *, Ts...>
+  operator InstanceCallback<R(Ts...)>() const {
+    return {const_cast<std::remove_cv_t<T> *>(this->self), [](void *self, Ts... args) -> R {
+              if constexpr (std::is_void_v<R>) {
+                (static_cast<T *>(self)->*Method)(std::forward<Ts>(args)...);
+              } else {
+                return (static_cast<T *>(self)->*Method)(std::forward<Ts>(args)...);
+              }
+            }};
+  }
+};
+
+/// Register a member function as a callback without restating its arguments:
+///   parent->add_on_state_callback(bind_method<&MyComponent::on_state_>(this));
+template<auto Method, typename T> constexpr BoundMethod<Method, T> bind_method(T *self) { return {self}; }
 
 /// Grow a CallbackManager's backing array to exactly size+1. Defined in helpers.cpp.
 void *callback_manager_grow(void *data, uint16_t size, uint16_t &capacity, size_t elem_size);
