@@ -74,14 +74,18 @@ class EmonTxUpdate final : public update::UpdateEntity, public PollingComponent 
 
   /// Leaves the INSTALLING state for `state` and publishes it. The caller releases the lock and the pause.
   void end_flash_(update::UpdateState state);
+  /// One flash at a time uses the spare partition, among the instances of this platform and with ESPHome OTA.
+  bool acquire_update_lock_();
   void release_update_lock_();
   static void flash_task_fn(void *param);
 
   /// Downloads, checks and validates the image. Returns why it failed, or nullptr when it is ready to flash.
   const LogString *prepare_firmware_();
-  bool download_firmware_(sha256::SHA256 &hasher);
+  bool download_firmware_();
+  /// True when the staged image has the SHA256 start_flash() was given.
+  bool staged_sha256_matches_();
   /// Streams the body of an open HTTP response into the spare OTA partition.
-  bool stage_firmware_(http_request::HttpContainer *container, size_t total, sha256::SHA256 &hasher);
+  bool stage_firmware_(http_request::HttpContainer *container, size_t total);
   /// Checks the size and the ARM vector table of the staged image, without touching the SAMD21.
   bool validate_firmware_();
   void enter_bootloader_();

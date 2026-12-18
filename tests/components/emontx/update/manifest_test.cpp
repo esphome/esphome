@@ -110,6 +110,21 @@ TEST(EmonTxManifest, ParseSha256) {
   EXPECT_EQ(out, untouched);
 }
 
+TEST(EmonTxManifest, ResolveFirmwareUrl) {
+  const char *source = "https://example.com/fw/latest/manifest.json";
+  std::string url = "https://other.example.com/fw.bin";
+  resolve_firmware_url(source, url);
+  EXPECT_EQ(url, "https://other.example.com/fw.bin");  // absolute: unchanged
+
+  url = "emon32.bin";
+  resolve_firmware_url(source, url);
+  EXPECT_EQ(url, "https://example.com/fw/latest/emon32.bin");  // next to the manifest
+
+  url = "/releases/emon32.bin";
+  resolve_firmware_url(source, url);
+  EXPECT_EQ(url, "https://example.com/releases/emon32.bin");  // from the root of the host
+}
+
 TEST(EmonTxManifest, OfferState) {
   EXPECT_EQ(offer_state("v1.2.0", "v1.1.1"), update::UPDATE_STATE_AVAILABLE);
   EXPECT_EQ(offer_state("v1.2.0", "v1.2.0"), update::UPDATE_STATE_NO_UPDATE);

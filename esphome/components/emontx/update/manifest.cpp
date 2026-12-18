@@ -48,6 +48,24 @@ bool parse_manifest(const uint8_t *data, size_t len, ManifestOffer &offer) {
   });
 }
 
+void resolve_firmware_url(const char *source_url, std::string &firmware_url) {
+  if (firmware_url.empty() || firmware_url.find("http") != std::string::npos) {
+    return;
+  }
+  const size_t source_len = strlen(source_url);
+  size_t prefix_len;
+  if (firmware_url[0] == '/') {
+    // Scheme and host, up to the first slash after "https://"
+    const char *host_end = source_len > 8 ? strchr(source_url + 8, '/') : nullptr;
+    prefix_len = host_end != nullptr ? host_end - source_url : source_len;
+  } else {
+    // Directory of the manifest, up to and including its last slash
+    const char *dir_end = strrchr(source_url, '/');
+    prefix_len = dir_end != nullptr ? dir_end - source_url + 1 : 0;
+  }
+  firmware_url.insert(0, source_url, prefix_len);
+}
+
 namespace {
 
 struct Version {

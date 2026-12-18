@@ -24,7 +24,6 @@ bool EmonTxUpdate::validate_firmware_() {
   static constexpr size_t FW_MIN_SIZE = 8u;
   static constexpr uint32_t SRAM_BASE = 0x20000000u;
   static constexpr uint32_t SRAM_TOP = 0x20004000u;  // 16 KB
-  static constexpr uint32_t APP_END = 0x00020000u;   // 128 KB flash
 
   if (fw_size < FW_MIN_SIZE) {
     ESP_LOGE(TAG, "Firmware too small (%zu bytes)", fw_size);
@@ -54,10 +53,11 @@ bool EmonTxUpdate::validate_firmware_() {
     ESP_LOGE(TAG, "Invalid vector table: reset vector 0x%08" PRIX32 " has no Thumb bit", reset_vec);
     return false;
   }
-  if (reset_addr < SAMD21_APP_ADDR || reset_addr >= APP_END) {
+  const uint32_t image_end = SAMD21_APP_ADDR + static_cast<uint32_t>(fw_size);
+  if (reset_addr < SAMD21_APP_ADDR || reset_addr >= image_end) {
     ESP_LOGE(TAG,
-             "Invalid vector table: reset vector 0x%08" PRIX32 " outside app flash (0x%08" PRIX32 "-0x%08" PRIX32 ")",
-             reset_vec, SAMD21_APP_ADDR, APP_END);
+             "Invalid vector table: reset vector 0x%08" PRIX32 " outside the image (0x%08" PRIX32 "-0x%08" PRIX32 ")",
+             reset_vec, SAMD21_APP_ADDR, image_end);
     return false;
   }
 

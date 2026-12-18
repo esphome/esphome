@@ -2,7 +2,7 @@ from typing import Any
 
 from esphome import automation
 import esphome.codegen as cg
-from esphome.components import update
+from esphome.components import uart, update
 from esphome.components.const import CONF_SHA256
 from esphome.components.http_request import (
     CONF_BUFFER_SIZE_TX,
@@ -19,7 +19,7 @@ from esphome.cpp_generator import MockObj, TemplateArgsType
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
-from .. import CONF_EMONTX_ID, EmonTx, emontx_ns
+from .. import CONF_EMONTX_ID, DOMAIN as EMONTX_DOMAIN, EmonTx, emontx_ns
 
 AUTO_LOAD = ["sha256"]
 DEPENDENCIES = ["emontx", "http_request"]
@@ -55,6 +55,11 @@ CONFIG_SCHEMA = cv.All(
 
 
 def final_validate(config: ConfigType) -> None:
+    # The hub only needs RX; entering the bootloader and every SAM-BA command need TX
+    uart.final_validate_device_schema("update.emontx", require_tx=True)(
+        fv.full_config.get()[EMONTX_DOMAIN]
+    )
+
     http_request_conf = fv.full_config.get()[HTTP_REQUEST_DOMAIN]
     current_buffer_size = http_request_conf[CONF_BUFFER_SIZE_TX]
     if current_buffer_size < MINIMUM_HTTP_BUFFER_SIZE_TX:

@@ -21,6 +21,7 @@ ESPHOME_LOG_TAG(TAG, "emontx.update");
 constexpr uint32_t INITIAL_CHECK_INTERVAL_ID = 0;
 // Connect, TLS, the redirects of a GitHub release download and each stalled read
 constexpr uint32_t HTTP_TIMEOUT_MS = 30000;
+constexpr size_t MAX_MANIFEST_SIZE = 4096;
 // The download shares the processor with the main loop; the SAM-BA exchange then runs ahead of it
 constexpr UBaseType_t DOWNLOAD_TASK_PRIORITY = 1;
 constexpr UBaseType_t FLASH_TASK_PRIORITY = 5;
@@ -122,6 +123,11 @@ bool EmonTxUpdate::start_flash_hex(const std::string &url, const std::string &sh
 }
 
 bool EmonTxUpdate::start_flash(const std::string &url, const uint8_t *expected_sha256) {
+  if (this->flash_events_ == nullptr) {
+    // An on_boot automation runs before this component is set up
+    ESP_LOGW(TAG, "Not set up yet - ignoring flash request");
+    return false;
+  }
   if (this->state_ == update::UPDATE_STATE_INSTALLING) {
     ESP_LOGW(TAG, "Flash already in progress - ignoring new request");
     return false;
@@ -132,12 +138,10 @@ bool EmonTxUpdate::start_flash(const std::string &url, const uint8_t *expected_s
   }
 
   ESP_LOGI(TAG, "Flash request received for URL: %s", url.c_str());
-#ifdef USE_OTA
-  if (!this->update_lock_.try_acquire()) {
-    ESP_LOGW(TAG, "An ESPHome OTA update is in progress - ignoring flash request");
+  if (!this->acquire_update_lock_()) {
+    ESP_LOGW(TAG, "Another update is writing the flash - ignoring flash request");
     return false;
   }
-#endif
 
   this->state_before_flash_ = this->state_;
   this->state_ = update::UPDATE_STATE_INSTALLING;
@@ -201,9 +205,28 @@ void EmonTxUpdate::flash_task_fn(void *param) {
   vTaskDelete(nullptr);
 }
 
+#ifndef USE_OTA
+// Without ESPHome OTA there is no update lock: this keeps two instances from staging at the same time.
+// Main loop only.
+static bool staging_in_use = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+#endif
+
+bool EmonTxUpdate::acquire_update_lock_() {
+#ifdef USE_OTA
+  return this->update_lock_.try_acquire();
+#else
+  if (staging_in_use)
+    return false;
+  staging_in_use = true;
+  return true;
+#endif
+}
+
 void EmonTxUpdate::release_update_lock_() {
 #ifdef USE_OTA
   this->update_lock_.release();
+#else
+  staging_in_use = false;
 #endif
 }
 
@@ -216,20 +239,15 @@ void EmonTxUpdate::post_flash_event_(FlashEvent::Kind kind, uint8_t progress, co
 }
 
 const LogString *EmonTxUpdate::prepare_firmware_() {
-  sha256::SHA256 hasher;
-  hasher.init();
-  if (!this->download_firmware_(hasher)) {
+  if (!this->download_firmware_()) {
     ESP_LOGE(TAG, "Firmware download failed - aborting");
     return LOG_STR("Firmware download failed");
   }
   ESP_LOGI(TAG, "Downloaded %zu bytes", this->staged_size_);
 
-  if (this->flash_has_sha256_) {
-    hasher.calculate();
-    if (!hasher.equals_bytes(this->flash_sha256_.data())) {
-      ESP_LOGE(TAG, "Firmware SHA256 mismatch - aborting before bootloader entry");
-      return LOG_STR("SHA256 verification failed");
-    }
+  if (this->flash_has_sha256_ && !this->staged_sha256_matches_()) {
+    ESP_LOGE(TAG, "Firmware SHA256 mismatch - aborting before bootloader entry");
+    return LOG_STR("SHA256 verification failed");
   }
 
   if (!this->validate_firmware_()) {
@@ -239,7 +257,26 @@ const LogString *EmonTxUpdate::prepare_firmware_() {
   return nullptr;
 }
 
-bool EmonTxUpdate::download_firmware_(sha256::SHA256 &hasher) {
+// Hashes what was written to the partition, which is what gets flashed. The hasher stays in this function:
+// see the note on the SHA256 class.
+bool EmonTxUpdate::staged_sha256_matches_() {
+  sha256::SHA256 hasher;
+  hasher.init();
+  uint8_t buf[512];
+  for (size_t done = 0; done < this->staged_size_; done += sizeof(buf)) {
+    const size_t len = std::min(sizeof(buf), this->staged_size_ - done);
+    esp_err_t err = esp_partition_read(this->staging_partition_, this->staging_offset_ + done, buf, len);
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "Failed to read staged firmware at byte %zu: %s", done, esp_err_to_name(err));
+      return false;
+    }
+    hasher.add(buf, len);
+  }
+  hasher.calculate();
+  return hasher.equals_bytes(this->flash_sha256_.data());
+}
+
+bool EmonTxUpdate::download_firmware_() {
   ESP_LOGI(TAG, "Download request for URL: %s", this->flash_url_.c_str());
 
   auto container = this->http_request_parent_->start(this->flash_url_.c_str(), "GET", "", {}, {}, HTTP_TIMEOUT_MS);
@@ -257,12 +294,12 @@ bool EmonTxUpdate::download_firmware_(sha256::SHA256 &hasher) {
     container->end();
     return false;
   }
-  bool ok = this->stage_firmware_(container.get(), container->content_length, hasher);
+  bool ok = this->stage_firmware_(container.get(), container->content_length);
   container->end();
   return ok;
 }
 
-bool EmonTxUpdate::stage_firmware_(http_request::HttpContainer *container, size_t total, sha256::SHA256 &hasher) {
+bool EmonTxUpdate::stage_firmware_(http_request::HttpContainer *container, size_t total) {
   if (total > FW_MAX_SIZE) {
     ESP_LOGE(TAG, "Firmware too large (%zu bytes, max %zu)", total, FW_MAX_SIZE);
     return false;
@@ -319,7 +356,6 @@ bool EmonTxUpdate::stage_firmware_(http_request::HttpContainer *container, size_
     }
     if (result != http_request::HttpReadLoopResult::DATA)
       break;  // COMPLETE
-    hasher.add(buf, len);
     esp_err_t err = esp_partition_write(part, offset + received, buf, len);
     if (err != ESP_OK) {
       ESP_LOGE(TAG, "Partition write failed at byte %zu: %s", received, esp_err_to_name(err));
@@ -426,28 +462,33 @@ const LogString *EmonTxUpdate::fetch_manifest_(ManifestOffer &offer) {
     return LOG_STR("Failed to fetch manifest");
   }
 
-  // The manifest is small (under 1 KB)
+  // The manifest is under 1 KB. Read until the response is complete, so a chunked one is read too, and
+  // stop at MAX_MANIFEST_SIZE: the server decides how much it sends.
   // NOTE: HttpContainer::read() has non-BSD socket semantics - see http_request.h
   std::string body;
-  body.reserve(container->content_length);
   uint8_t buf[256];
   uint32_t last_data_time = millis();
-  while (container->get_bytes_read() < container->content_length) {
+  while (body.size() <= MAX_MANIFEST_SIZE) {
     int read_or_error = container->read(buf, sizeof(buf));
     auto result = http_request::http_read_loop_result(read_or_error, last_data_time, HTTP_TIMEOUT_MS,
                                                       container->is_read_complete());
     if (result == http_request::HttpReadLoopResult::RETRY)
       continue;
     if (result != http_request::HttpReadLoopResult::DATA)
-      break;  // ERROR or TIMEOUT
+      break;  // COMPLETE, ERROR or TIMEOUT
     body.append(reinterpret_cast<char *>(buf), read_or_error);
   }
   container->end();
 
+  if (body.size() > MAX_MANIFEST_SIZE) {
+    ESP_LOGE(TAG, "Manifest larger than %zu bytes", MAX_MANIFEST_SIZE);
+    return LOG_STR("Manifest too large");
+  }
   if (!parse_manifest(reinterpret_cast<const uint8_t *>(body.data()), body.size(), offer)) {
     ESP_LOGE(TAG, "Failed to parse manifest");
     return LOG_STR("Failed to parse manifest");
   }
+  resolve_firmware_url(this->source_url_, offer.firmware_url);
   return nullptr;
 }
 
