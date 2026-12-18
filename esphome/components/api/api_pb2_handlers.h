@@ -127,6 +127,9 @@ void on_date_command_request(const DateCommandRequest &msg);
 #ifdef USE_DATETIME_TIME
 void on_time_command_request(const TimeCommandRequest &msg);
 #endif
+#ifdef USE_HUMIDIFIER
+void on_humidifier_command_request(const HumidifierCommandRequest &msg);
+#endif
 #ifdef USE_VALVE
 void on_valve_command_request(const ValveCommandRequest &msg);
 #endif

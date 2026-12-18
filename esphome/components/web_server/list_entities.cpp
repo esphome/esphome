@@ -164,6 +164,10 @@ bool ListEntitiesIterator::on_update(update::UpdateEntity *obj) {
 }
 #endif
 
+#ifdef USE_HUMIDIFIER
+bool ListEntitiesIterator::on_humidifier(humidifier::Humidifier *obj) { return true; }
+#endif
+
 #ifdef USE_MEDIA_PLAYER
 bool ListEntitiesIterator::on_media_player(media_player::MediaPlayer *obj) { return true; }
 #endif

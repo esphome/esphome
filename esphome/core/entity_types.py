@@ -5,6 +5,7 @@ ENTITY_PLATFORMS: tuple[str, ...] = (
     "binary_sensor",
     "cover",
     "fan",
+    "humidifier",
     "light",
     "sensor",
     "switch",
