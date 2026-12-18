@@ -122,6 +122,12 @@ extern const uint8_t ETHERNET_MANUAL_IP[ETHERNET_MANUAL_IP_SIZE] PROGMEM;
 ManualIP load_manual_ip();
 #endif
 
+#ifdef USE_ETHERNET_IP_CONFIG_PROVIDER
+/// Fill the effective static IPv4 settings and return true, or return false for DHCP.
+/// Called during connection setup and again on reconnect. The callback must not block or allocate.
+using IPConfigProvider = InstanceCallback<bool(ManualIP &)>;
+#endif
+
 struct PHYRegister {
   uint32_t address;
   uint32_t value;
@@ -177,6 +183,12 @@ class EthernetComponent final : public Component {
   /// esp_netif handle, used by network for default-route arbitration.
   /// nullptr until the driver/netif installation has run.
   esp_netif_t *get_esp_netif() { return this->eth_netif_; }
+#endif
+
+#ifdef USE_ETHERNET_IP_CONFIG_PROVIDER
+  /// Register during generated setup. The bound instance must outlive Ethernet and be
+  /// ready before Ethernet setup. Its effective configuration is fixed until reboot.
+  void set_ip_config_provider(IPConfigProvider provider) { this->ip_config_provider_ = provider; }
 #endif
 
   void set_type(EthernetType type) { this->type_ = type; }
@@ -249,6 +261,19 @@ class EthernetComponent final : public Component {
 #endif
 
  protected:
+#if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_IP_CONFIG_PROVIDER)
+  ManualIP get_manual_ip_(bool &use_manual_ip) const {
+#ifdef USE_ETHERNET_IP_CONFIG_PROVIDER
+    ManualIP manual_ip{};
+    // Safe mode skips lower-priority setters. Use DHCP if the provider was skipped.
+    use_manual_ip = this->ip_config_provider_.is_set() && this->ip_config_provider_.invoke(manual_ip);
+    return manual_ip;
+#else
+    use_manual_ip = true;
+    return load_manual_ip();
+#endif
+  }
+#endif
   void start_connect_();
   void finish_connect_();
 #if LWIP_IPV6
@@ -376,6 +401,9 @@ class EthernetComponent final : public Component {
 #endif  // USE_RP2
 
   // Common members
+#ifdef USE_ETHERNET_IP_CONFIG_PROVIDER
+  IPConfigProvider ip_config_provider_{};
+#endif
   uint32_t connect_begin_;
 
   // Group all uint8_t types together (enums and bools)

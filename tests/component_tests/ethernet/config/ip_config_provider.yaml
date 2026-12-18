@@ -1,0 +1,12 @@
+packages:
+  ethernet: !include rmii_defaults.yaml
+  provider: !include ../../../components/ethernet/common-ip-config-provider.yaml
+
+ethernet:
+  id: test_ethernet
+
+safe_mode:
+  id: test_safe_mode
+
+test_ip_config_provider:
+  ethernet_id: test_ethernet
