@@ -130,6 +130,7 @@ class Cover : public EntityBase {
   /// Construct a new cover call used to control the cover.
   CoverCall make_call() { return {this}; }
 
+  /// Add a callback for each published state; cover.register_state_listener() in to_code needs no RAM.
   template<typename F> void add_on_state_callback(F &&f) { this->state_callback_.add(std::forward<F>(f)); }
 
   /** Publish the current state of the cover.
@@ -150,6 +151,7 @@ class Cover : public EntityBase {
 
  protected:
   friend CoverCall;
+  ESPHOME_FRIEND_GENERATED_SETUP;
 
   virtual void control(const CoverCall &call) = 0;
 
@@ -157,7 +159,8 @@ class Cover : public EntityBase {
   optional<CoverRestoreState> restore_state_();
 #endif
 
-  EntityCallbackManager<void()> state_callback_{};
+  // A null pointer until listeners are installed or added
+  LazyCallbackManager<void()> state_callback_{};
 
 #ifdef USE_COVER_PREFERENCES
   ESPPreferenceObject rtc_;
