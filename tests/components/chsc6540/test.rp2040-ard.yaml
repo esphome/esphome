@@ -1,0 +1,11 @@
+substitutions:
+  cs_pin: GPIO20
+  dc_pin: GPIO21
+  interrupt_pin: GPIO22
+  reset_pin: GPIO15
+
+packages:
+  i2c: !include ../../test_build_components/common/i2c/rp2040-ard.yaml
+  spi: !include ../../test_build_components/common/spi/rp2040-ard.yaml
+
+<<: !include common.yaml
