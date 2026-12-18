@@ -1,0 +1,21 @@
+# Compiled Wi-Fi bridge with a cellular fallback: the WISP access point passes on
+# the resolvers of whichever interface holds the default route.
+wifi:
+  networks:
+    - ssid: MySSID
+      password: password1
+  ap:
+    ssid: WISP AP
+    password: wisp12345678
+    ap_mode: WISP
+
+modem:
+  rx_pin: GPIO26
+  tx_pin: GPIO27
+  model: SIM7670
+  apn: internet
+
+network:
+  priority:
+    - wifi
+    - modem
