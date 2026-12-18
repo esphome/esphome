@@ -1059,6 +1059,11 @@ async def _create_internal_adc(config: ConfigType) -> MockObj:
     return await cg.get_variable(adc_config[CONF_ID])
 
 
+async def _create_diagnostic(create: Any, key: str, setter: Any) -> None:
+    """Create one diagnostic entity (a plain coroutine function, so it can be a job)."""
+    await create(key, setter)
+
+
 async def to_code(config: ConfigType) -> None:
     resolved = _resolve_sensor(config)
 
@@ -1154,13 +1159,19 @@ async def to_code(config: ConfigType) -> None:
     # The diagnostics are this component's own entities: they are created from its
     # configuration instead of being wired to sensors the user has to declare.
     sensors = sensor.sub_sensors(config)
-    await sensors(CONF_RATIO_SENSOR, var.set_ratio_sensor)
-    await sensors(CONF_RS_SENSOR, var.set_rs_sensor)
-    await sensors(CONF_VOLTAGE_SENSOR, var.set_voltage_sensor)
-    await sensors(CONF_CORRECTION_SENSOR, var.set_correction_sensor)
-    await sensors(CONF_R0_SENSOR, var.set_r0_sensor)
     logs = text_sensor.sub_text_sensors(config)
-    await logs(CONF_LOG_SENSOR, var.set_log_sensor)
+    # Each one is its own job: a filter of one diagnostic may read another
+    # (`id(r0).state`), and creating them one after the other would leave the first
+    # waiting for an ID that is only declared once it returns.
+    for key, setter in (
+        (CONF_RATIO_SENSOR, var.set_ratio_sensor),
+        (CONF_RS_SENSOR, var.set_rs_sensor),
+        (CONF_VOLTAGE_SENSOR, var.set_voltage_sensor),
+        (CONF_CORRECTION_SENSOR, var.set_correction_sensor),
+        (CONF_R0_SENSOR, var.set_r0_sensor),
+    ):
+        CORE.add_job(_create_diagnostic, sensors, key, setter)
+    CORE.add_job(_create_diagnostic, logs, CONF_LOG_SENSOR, var.set_log_sensor)
     await sensor.register_sensor(var, config)
 
     _LOGGER.debug(

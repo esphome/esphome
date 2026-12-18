@@ -1282,3 +1282,46 @@ sensor:
 
     assert "mq_ratio" in main_cpp
     assert "set_ratio_sensor" in main_cpp
+
+
+def test_diagnostic_filters_may_refer_to_a_later_diagnostic(
+    generate_main: Callable[[str | Path], str],
+    tmp_path: Path,
+) -> None:
+    """A diagnostic that reads one created after it must not stall the generation."""
+    config = tmp_path / "diagnostic_filters.yaml"
+    config.write_text(
+        """
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+
+sensor:
+  - platform: mq_gas_sensors
+    id: mq_chained
+    name: MQ-8 H2
+    sensor_type: MQ-8
+    gas: H2
+    pin: GPIO34
+    voltage_divider:
+      r1: 20.0
+      r2: 10.0
+    r0: 10.0
+    ratio_sensor:
+      id: mq_ratio
+      name: MQ ratio
+      filters:
+        - lambda: return x * id(mq_r0).state;
+    r0_sensor:
+      id: mq_r0
+      name: MQ R0
+""".lstrip(),
+        encoding="utf-8",
+    )
+
+    main_cpp = generate_main(config)
+
+    assert "set_ratio_sensor" in main_cpp
+    assert "set_r0_sensor" in main_cpp
