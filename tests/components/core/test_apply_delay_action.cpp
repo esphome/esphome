@@ -190,10 +190,10 @@ TEST(ApplyDelayAction, OnlyAfter) {
   EXPECT_EQ(f.state_.log, (std::vector<int>{3, 4, 5}));
 }
 
-void append_before(const uint8_t &running, std::string &text) { text += "b"; }
+void append_before(const uint8_t &running, std::string &text) { text += 'b'; }
 std::string after_saw;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 void append_after(const uint8_t &running, std::string &text) {
-  text += "a";
+  text += 'a';
   after_saw = text;
 }
 
