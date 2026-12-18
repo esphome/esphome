@@ -35,6 +35,7 @@ from esphome.components.openthread import (
     _validate_border_router,
     _validate_platform,
     request_connect_state_listener,
+    reserve_response_quick_fetch,
 )
 from esphome.components.openthread.const import (
     CONF_BACKBONE,
@@ -63,6 +64,7 @@ from esphome.const import (
     PlatformFramework,
 )
 from esphome.core import CORE
+from esphome.cpp_helpers import get_slot_count
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 from tests.component_tests.helpers import get_define_value
@@ -569,4 +571,23 @@ def test_mtd_timeout_minimums_follow_core_options(
     assert get_define_value("ESPHOME_OPENTHREAD_CHILD_TIMEOUT_MIN") == "960"
     assert (
         get_define_value("ESPHOME_OPENTHREAD_CHILD_SUPERVISION_INTERVAL_MIN") == "129"
+    )
+
+
+@pytest.mark.parametrize(
+    ("config", "reserved"),
+    [
+        ({CONF_OPENTHREAD: {CONF_DEVICE_TYPE: DEVICE_TYPE_MTD}}, True),
+        ({CONF_OPENTHREAD: {CONF_DEVICE_TYPE: DEVICE_TYPE_FTD}}, False),
+        ({}, False),
+    ],
+)
+def test_reserve_response_quick_fetch_only_on_mtd(
+    set_core_config: SetCoreConfigCallable, config: ConfigType, reserved: bool
+) -> None:
+    _set_esp32_idf_core(set_core_config)
+    CORE.config = config
+    assert reserve_response_quick_fetch() is reserved
+    assert get_slot_count("ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT") == int(
+        reserved
     )
