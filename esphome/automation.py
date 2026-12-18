@@ -1937,7 +1937,7 @@ async def build_action(
 
 async def _build_action_or_inline(
     full_config: ConfigType, template_arg: cg.TemplateArguments, args: TemplateArgsType
-) -> MockObj | _InlineAction:
+) -> MockObj | _InlineAction | _InlineDelay:
     """Run the action's builder, and return what it collected if it emitted no object.
 
     An action with a manual ``type_id`` keeps its object: a lambda can reach it by that id.
