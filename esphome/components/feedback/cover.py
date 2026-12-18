@@ -115,6 +115,16 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
+async def _add_sensor(
+    var: cg.MockObj, setter: str, sensor_id: object, method: str
+) -> None:
+    """Set the binary sensor if configured and send its state to the cover's ``method``."""
+    if (sensor := await cg.add_variable(getattr(var, setter), sensor_id)) is not None:
+        binary_sensor.register_state_listener(
+            sensor, method=(var, FeedbackCover, method)
+        )
+
+
 async def to_code(config: ConfigType) -> None:
     var = await cover.new_cover(config)
     await cg.register_component(var, config)
@@ -133,21 +143,35 @@ async def to_code(config: ConfigType) -> None:
 
     if CONF_OPEN_ENDSTOP in config or CONF_CLOSE_ENDSTOP in config:
         cg.add_define("USE_FEEDBACK_COVER_ENDSTOP")
-        await cg.add_variable(var.set_open_endstop, config.get(CONF_OPEN_ENDSTOP))
-        await cg.add_variable(var.set_close_endstop, config.get(CONF_CLOSE_ENDSTOP))
+        await _add_sensor(
+            var, "set_open_endstop", config.get(CONF_OPEN_ENDSTOP), "on_open_endstop"
+        )
+        await _add_sensor(
+            var, "set_close_endstop", config.get(CONF_CLOSE_ENDSTOP), "on_close_endstop"
+        )
     # validation requires both movement sensors or neither
     if CONF_OPEN_SENSOR in config:
         cg.add_define("USE_FEEDBACK_COVER_MOVEMENT")
-        await cg.add_variable(var.set_open_sensor, config[CONF_OPEN_SENSOR])
-        await cg.add_variable(var.set_close_sensor, config[CONF_CLOSE_SENSOR])
+        await _add_sensor(
+            var, "set_open_sensor", config[CONF_OPEN_SENSOR], "on_open_feedback"
+        )
+        await _add_sensor(
+            var, "set_close_sensor", config[CONF_CLOSE_SENSOR], "on_close_feedback"
+        )
         cg.add(var.set_infer_endstop(config[CONF_INFER_ENDSTOP_FROM_MOVEMENT]))
     if CONF_OPEN_OBSTACLE_SENSOR in config or CONF_CLOSE_OBSTACLE_SENSOR in config:
         cg.add_define("USE_FEEDBACK_COVER_OBSTACLE")
-        await cg.add_variable(
-            var.set_open_obstacle_sensor, config.get(CONF_OPEN_OBSTACLE_SENSOR)
+        await _add_sensor(
+            var,
+            "set_open_obstacle_sensor",
+            config.get(CONF_OPEN_OBSTACLE_SENSOR),
+            "on_open_obstacle",
         )
-        await cg.add_variable(
-            var.set_close_obstacle_sensor, config.get(CONF_CLOSE_OBSTACLE_SENSOR)
+        await _add_sensor(
+            var,
+            "set_close_obstacle_sensor",
+            config.get(CONF_CLOSE_OBSTACLE_SENSOR),
+            "on_close_obstacle",
         )
         cg.add(var.set_obstacle_rollback(config[CONF_OBSTACLE_ROLLBACK]))
 

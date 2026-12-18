@@ -20,18 +20,33 @@ class FeedbackCover final : public cover::Cover, public Component {
   Trigger<> *get_close_trigger() { return &this->close_trigger_; }
   Trigger<> *get_stop_trigger() { return &this->stop_trigger_; }
 
+  // The on_* methods are called from the binary sensors' listener blocks
 #ifdef USE_FEEDBACK_COVER_ENDSTOP
-  void set_open_endstop(binary_sensor::BinarySensor *open_endstop);
-  void set_close_endstop(binary_sensor::BinarySensor *close_endstop);
+  void set_open_endstop(binary_sensor::BinarySensor *open_endstop) { this->open_endstop_ = open_endstop; }
+  void set_close_endstop(binary_sensor::BinarySensor *close_endstop) { this->close_endstop_ = close_endstop; }
+  void on_open_endstop(bool state) {
+    if (state)
+      this->endstop_reached_(true);
+  }
+  void on_close_endstop(bool state) {
+    if (state)
+      this->endstop_reached_(false);
+  }
 #endif
 #ifdef USE_FEEDBACK_COVER_MOVEMENT
-  void set_open_sensor(binary_sensor::BinarySensor *open_feedback);
-  void set_close_sensor(binary_sensor::BinarySensor *close_feedback);
+  void set_open_sensor(binary_sensor::BinarySensor *open_feedback) { this->open_feedback_ = open_feedback; }
+  void set_close_sensor(binary_sensor::BinarySensor *close_feedback) { this->close_feedback_ = close_feedback; }
+  void on_open_feedback(bool state) { this->on_feedback_(true, state); }
+  void on_close_feedback(bool state) { this->on_feedback_(false, state); }
   void set_infer_endstop(bool infer_endstop) { this->infer_endstop_ = infer_endstop; }
 #endif
 #ifdef USE_FEEDBACK_COVER_OBSTACLE
-  void set_open_obstacle_sensor(binary_sensor::BinarySensor *open_obstacle);
-  void set_close_obstacle_sensor(binary_sensor::BinarySensor *close_obstacle);
+  void set_open_obstacle_sensor(binary_sensor::BinarySensor *open_obstacle) { this->open_obstacle_ = open_obstacle; }
+  void set_close_obstacle_sensor(binary_sensor::BinarySensor *close_obstacle) {
+    this->close_obstacle_ = close_obstacle;
+  }
+  void on_open_obstacle(bool state) { this->on_obstacle_(true, state); }
+  void on_close_obstacle(bool state) { this->on_obstacle_(false, state); }
   void set_obstacle_rollback(float obstacle_rollback) { this->obstacle_rollback_ = obstacle_rollback; }
 #endif
   void set_open_duration(uint32_t duration) { this->open_duration_ = duration; }

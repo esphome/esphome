@@ -262,7 +262,7 @@ async def setup_binary_sensor(entity: cg.MockObj, config: ConfigType) -> None:
     if CORE.using_zephyr:
         from .zigbee_zephyr import add_binary_sensor
     else:
-        from .zigbee_esp32 import add_component as add_binary_sensor
+        from .zigbee_esp32 import add_binary_sensor
     CORE.add_job(add_binary_sensor, entity, config)
 
 

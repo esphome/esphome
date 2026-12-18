@@ -194,9 +194,14 @@ def test_boolean_endpoint_generates_valid_cpp(
     ("entity", "member", "method"),
     [
         ("sample", "callback_", "ZigbeeSensor::on_sensor_state), float>"),
+        (
+            "contact",
+            "state_callbacks_",
+            "ZigbeeBinarySensor::on_binary_sensor_state), bool>",
+        ),
         ("toggle", "state_callback_", "ZigbeeSwitch::on_switch_state), bool>"),
     ],
-    ids=["sensor", "switch"],
+    ids=["sensor", "binary_sensor", "switch"],
 )
 def test_listener_calls_its_own_zigbee_wrapper(
     fixture_config: Config, build: Build, entity: str, member: str, method: str

@@ -45,3 +45,10 @@ async def test_multi_click_trigger(
             assert match is not None and match.group(1) == "1", (
                 f"Expected {label} count=1, got: {line}"
             )
+        # Four presses: on_press from the flash block runs before a callback added at run time each time
+        order = [
+            "PRESS" if "ORDER PRESS" in line else "RUNTIME"
+            for line in waiter.lines
+            if "ORDER PRESS" in line or "ORDER RUNTIME" in line
+        ]
+        assert order == ["PRESS", "RUNTIME"] * 4
