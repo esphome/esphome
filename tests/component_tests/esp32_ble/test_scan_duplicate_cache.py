@@ -82,9 +82,16 @@ def test_scan_duplicate_cache_size(
     assert CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS].get(option) == expected
 
 
-def test_request_after_write_raises() -> None:
+def test_request_after_write_raises(
+    generate_main: Callable[[str | Path], str], tmp_path: Path
+) -> None:
     """A request after the FINAL job wrote the size would be dropped, so it raises."""
-    esp32_ble._get_scan_duplicate_cache().written = True
+    config = tmp_path / "test.yaml"
+    config.write_text(
+        f"esphome:\n  name: test\n\nesp32:\n  variant: esp32c3\n"
+        f"  framework: {FRAMEWORK}\n\nesp32_ble_tracker: {{}}\n"
+    )
+    generate_main(config)
     with pytest.raises(ValueError, match="call it from to_code"):
         esp32_ble.request_scan_duplicate_cache_size(50)
 
