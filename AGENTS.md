@@ -298,6 +298,11 @@ file does, and it is the authority when they disagree. The most useful starting 
         `set_<name>_sensor(idx, s)` stores into `this->array[idx].field`.
         Publish to an optional child with `PUBLISH_STATE(this->x_sensor_, value);`, not a hand-written null check.
     *   **An unset float is `NAN`**, not `optional<float>`; the optional costs 4 to 8 bytes of padding per member.
+    *   **A preference only some configs use** (`restore: true`, `restore_value`, a restore mode) is compiled only
+        for them: the `ESPPreferenceObject` member and every `make_entity_preference()`, `load()` and `save()` sit
+        inside `#ifdef USE_<NAME>_PREFERENCES`, which `to_code` adds on the same condition and `esphome/core/defines.h`
+        lists. Entity platforms pass `preferences=` to `register_<x>()` / `new_<x>()` instead. A C++ unit test that
+        restores adds the define in its `override_manifest`. A preference every instance creates needs no define.
     *   **`PollingComponent` first runs `update()`** after a random share of the interval; call `this->update()` at the
         end of `setup()` when the entities need a state at boot.
     *   **A multi-step command sequence** leaves the step pending when the answer is malformed, so the existing
