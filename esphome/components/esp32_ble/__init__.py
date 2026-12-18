@@ -34,11 +34,13 @@ from esphome.components.esp32 import (
 )
 from esphome.components.esp32.const import (
     VARIANT_ESP32C2,
+    VARIANT_ESP32C3,
     VARIANT_ESP32C5,
     VARIANT_ESP32C6,
     VARIANT_ESP32C61,
     VARIANT_ESP32H2,
     VARIANT_ESP32H21,
+    VARIANT_ESP32S3,
 )
 from esphome.components.esp32_hosted import DOMAIN as ESP32_HOSTED_DOMAIN
 from esphome.components.psram import DOMAIN as PSRAM_DOMAIN
@@ -297,6 +299,7 @@ CONF_MAX_DISCOVERED_CHARACTERISTICS = "max_discovered_characteristics"
 # - ADV + SCAN: up to 8 connections
 DEFAULT_MAX_CONNECTIONS = 3
 IDF_MAX_CONNECTIONS = 9
+CTRL_BLE_MAX_ACT_LIMIT = 10  # CONFIG_BT_CTRL_BLE_MAX_ACT range on the C3/S3 controller
 # Controllers whose link limit is CONFIG_BT_LE_MAX_CONNECTIONS (the C2's maximum is already 2)
 LE_MAX_CONNECTIONS_VARIANTS = frozenset(
     {
@@ -660,6 +663,22 @@ def final_validation(config: ConfigType) -> None:
     # For newer chips (C3/S3/etc), different configs are used automatically
     add_idf_sdkconfig_option("CONFIG_BTDM_CTRL_BLE_MAX_CONN", max_connections)
 
+    # C3/S3 controller: 828 B of DMA-capable RAM per activity slot, IDF default 6. Size it for the
+    # connections and one scan, plus two while advertising: the controller refuses the last link
+    # (Memory Full) with only one. BLE 5.0 keeps the default, as extended advertising and periodic
+    # sync take slots of their own.
+    _, ble_50 = ble_feature_sets()
+    if get_esp32_variant() in (VARIANT_ESP32C3, VARIANT_ESP32S3) and not ble_50:
+        scanning = "esp32_ble_tracker" in full_config
+        advertising = (
+            config[CONF_ADVERTISING]
+            or has_ble_server
+            or "esp32_ble_beacon" in full_config
+        )
+        set_idf_sdkconfig_default(
+            "CONFIG_BT_CTRL_BLE_MAX_ACT",
+            min(max_connections + scanning + 2 * advertising, CTRL_BLE_MAX_ACT_LIMIT),
+        )
     # These controllers refuse links past CONFIG_BT_LE_MAX_CONNECTIONS (IDF default 3) with Conn Limit Exceeded
     if get_esp32_variant() in LE_MAX_CONNECTIONS_VARIANTS:
         add_idf_sdkconfig_option("CONFIG_BT_LE_MAX_CONNECTIONS", max_connections)
