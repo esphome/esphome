@@ -83,7 +83,7 @@ def test_controller_activities(
     components: str,
     expected: int | RawSdkconfigValue | None,
 ) -> None:
-    """Connections plus one scan and one advertising set, unless the user or BLE 5.0 says otherwise."""
+    """Connections plus one scan and two for advertising, unless the user or BLE 5.0 says otherwise."""
     config = tmp_path / "test.yaml"
     config.write_text(
         f"esphome:\n  name: test\n\nesp32:\n  variant: {variant}\n"
