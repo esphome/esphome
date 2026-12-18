@@ -1,4 +1,5 @@
 import logging
+import re
 from typing import Any
 
 from esphome import automation, pins
@@ -334,7 +335,103 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
+def _check_window_fits(config: ConfigType) -> None:
+    """Warn about a window the configured frame size cannot hold.
+
+    ``resolution`` takes names such as ``QVGA`` as well as ``320X240``, and the
+    enum member name always ends in ``_<W>X<H>``, so the check works from the
+    resolved frame size rather than the spelling in the config.
+
+    How far a window may reach depends on the sensor, which is not known here, so
+    the warning is worded per case. A sensor that does not support the configured
+    resolution runs at its own largest frame size instead, which is not known
+    here either, so the checks are against the configured one.
+
+    * a window larger than the configured frame has to be made smaller;
+    * a full-resolution window with an offset keeps that offset on the SC
+      sensors, which count it in pixels of the whole sensor, only while the
+      window fits their readout (1280x720 on the SC101IOT, 640x480 on the
+      SC030IOT); so a VGA window at an offset is clamped back to 0 on the
+      SC030IOT. The OV sensors drop the offset;
+    * a window that is not the resolution is clamped by the OV sensors, and
+      rejected by the SC sensors, which require the size to equal it.
+
+    The OV2640 takes a window only with JPEG output. The OV3660 and OV5640 only
+    scale down, so they reject a window covering fewer sensor pixels than the
+    frame.
+    """
+    window = config.get(CONF_WINDOW)
+    if window is None:
+        return
+
+    match = re.search(r"(\d+)X(\d+)$", str(config[CONF_RESOLUTION].enum_value))
+    if match is None:
+        return
+    frame_width = int(match.group(1))
+    frame_height = int(match.group(2))
+
+    offset_x = window[CONF_OFFSET_X]
+    offset_y = window[CONF_OFFSET_Y]
+    width = window[CONF_WIDTH]
+    height = window[CONF_HEIGHT]
+    right = offset_x + width
+    bottom = offset_y + height
+    if right <= frame_width and bottom <= frame_height:
+        return
+
+    if width > frame_width or height > frame_height:
+        _LOGGER.warning(
+            "The camera window at (%d,%d) sized %dx%d is larger than the configured "
+            "%dx%d resolution; reduce its size to fit. This does not apply if the "
+            "sensor cannot run at that resolution and uses another frame size.",
+            offset_x,
+            offset_y,
+            width,
+            height,
+            frame_width,
+            frame_height,
+        )
+        return
+
+    if width == frame_width and height == frame_height:
+        _LOGGER.warning(
+            "The camera window at (%d,%d) is the whole %dx%d resolution, so it "
+            "reaches (%d,%d). The OV3660, OV5640 and, with JPEG output, the OV2640 "
+            "drop the offset; reduce the window size, or use a larger `resolution` "
+            "if the sensor supports one. The SC101IOT and SC030IOT count the offset "
+            "in pixels of the whole sensor, so the offset is preserved there only "
+            "while the window fits within that sensor's readout (1280x720 for "
+            "SC101IOT, 640x480 for SC030IOT); otherwise it is clamped as well.",
+            offset_x,
+            offset_y,
+            frame_width,
+            frame_height,
+            right,
+            bottom,
+        )
+        return
+
+    _LOGGER.warning(
+        "The camera window at (%d,%d) sized %dx%d reaches (%d,%d), outside the "
+        "%dx%d resolution; reduce its offset or size to fit. The OV3660, OV5640 "
+        "and, with JPEG output, the OV2640 move such a window inside the frame, "
+        "which changes the crop, and the OV3660 and OV5640 reject it if it covers "
+        "fewer sensor pixels than the frame. The SC101IOT and SC030IOT require the "
+        "window size to equal the `resolution`, so this window cannot be used there.",
+        offset_x,
+        offset_y,
+        width,
+        height,
+        right,
+        bottom,
+        frame_width,
+        frame_height,
+    )
+
+
 def _final_validate(config: ConfigType) -> None:
+    _check_window_fits(config)
+
     # Check psram requirement for non-JPEG formats
     if (
         config.get(CONF_PIXEL_FORMAT, "JPEG") != "JPEG"
