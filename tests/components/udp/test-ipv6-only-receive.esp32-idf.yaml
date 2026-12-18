@@ -1,0 +1,16 @@
+wifi:
+  ssid: MySSID
+  password: password1
+
+network:
+  enable_ipv6: true
+  enable_ipv4: false
+
+# Receive only: no addresses, so no IPv6 send path is compiled
+udp:
+  addresses: []
+  listen_address: ff12::cafe
+  on_receive:
+    - logger.log:
+        format: "Received %zu bytes"
+        args: [data.size()]

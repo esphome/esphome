@@ -1,0 +1,17 @@
+wifi:
+  ssid: MySSID
+  password: password1
+
+network:
+  enable_ipv6: true
+  enable_ipv4: false
+
+udp:
+  addresses: ["fd69:deca:fbad:4:8177:b9c7:4cf9:1d8"]
+
+time:
+  - platform: host
+    id: host_time
+
+syslog:
+  port: 514

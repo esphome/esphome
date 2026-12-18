@@ -89,6 +89,7 @@ def test_require_ipv6_and_request_ipv4_off_record_state() -> None:
         ("nrf52_network_no_openthread.yaml", "false", "true"),
         ("wifi_ipv6_only.yaml", "false", "true"),
         ("ethernet_ipv6_only.yaml", "false", "true"),
+        ("udp_ipv6_only.yaml", "false", "true"),
     ],
 )
 def test_ip_family_defines(
@@ -113,6 +114,8 @@ def test_ip_family_defines(
         "ethernet_manual_ip_ipv4_disabled_rejected.yaml",
         "wake_on_lan_ipv4_disabled_rejected.yaml",
         "udp_ipv4_disabled_rejected.yaml",
+        "udp_default_addresses_ipv4_disabled_rejected.yaml",
+        "udp_ipv6_only_ipv4_listen_rejected.yaml",
         "tcp_uart_ipv4_disabled_rejected.yaml",
         "uart_tcp_ipv4_disabled_rejected.yaml",
         "esp8266_ipv4_disabled_rejected.yaml",
