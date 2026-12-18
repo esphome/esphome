@@ -373,12 +373,18 @@ def test_workspace_is_installed_before_the_variants_toolchain(
     monkeypatch.setattr(
         framework, "check_and_install", lambda *args: calls.append(("workspace", *args))
     )
-    monkeypatch.setattr(
-        framework, "install_toolchain", lambda *args: calls.append(("toolchain", *args))
+    sdk_path = Path("/sdk")
+
+    def install_toolchain(*args: object) -> Path:
+        calls.append(("toolchain", *args))
+        return sdk_path
+
+    monkeypatch.setattr(framework, "install_toolchain", install_toolchain)
+
+    assert framework.install_workspace_and_toolchain() == (
+        *framework.get_build_paths(ZEPHYR_MAINLINE, VERSION),
+        sdk_path,
     )
-
-    framework.install_workspace_and_toolchain()
-
     assert calls == [
         ("workspace", ZEPHYR_MAINLINE, VERSION, HALS),
         ("toolchain", workspace, TOOLCHAIN),

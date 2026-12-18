@@ -2,8 +2,8 @@
 
 from argparse import Namespace
 
-from esphome.const import PLATFORM_STM32
-from esphome.core import EsphomeError
+from esphome.const import CONF_VARIANT, PLATFORM_STM32
+from esphome.core import CoroPriority, coroutine_with_priority
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType
 
@@ -24,6 +24,23 @@ def CONFIG_SCHEMA(config: ConfigType) -> ConfigType:
     return zephyr_config_schema(config, VARIANT_MODULES, PLATFORM_STM32)
 
 
+@coroutine_with_priority(CoroPriority.PLATFORM)
+async def to_code(config: ConfigType) -> None:
+    from esphome.components import zephyr
+
+    from .zephyr_variants import VARIANT_MODULES
+
+    await zephyr.zephyr_toolchain_to_code(config, VARIANT_MODULES[config[CONF_VARIANT]])
+
+
+# Called by writer.py
+def copy_files() -> None:
+    from esphome.components import zephyr
+
+    zephyr.copy_files()
+
+
 def run_compile(args: Namespace, config: ConfigType) -> bool:
-    # Until the Zephyr build lands; without this the build falls through to PlatformIO
-    raise EsphomeError("Building stm32 firmware is not supported yet")
+    from esphome.components import zephyr
+
+    return zephyr.run_compile(args, config)

@@ -27,6 +27,10 @@ from esphome.components.zephyr.dts_lookup import (
     _DtsReadError,
     _get_edt,
     _load_edtlib,
+    get_console_uart_label,
+    get_rng_node_label,
+    get_watchdog_node_label,
+    resolve_uart_node_label,
 )
 from esphome.components.zephyr.variants import ZEPHYR_MAINLINE
 from esphome.const import CONF_ENVIRONMENT_VARIABLES, CONF_ESPHOME
@@ -742,11 +746,17 @@ class _FakeNode:
         buses: list[str],
         status: str = "okay",
         path: str = "/soc/serial@40004400",
+        compats: list[str] | None = None,
+        aliases: list[str] | None = None,
+        matching_compat: str | None = None,
     ) -> None:
         self.labels = labels
         self.buses = buses
         self.status = status
         self.path = path
+        self.compats = compats or []
+        self.aliases = aliases or []
+        self.matching_compat = matching_compat
 
 
 class _FakeEdt:
@@ -756,11 +766,18 @@ class _FakeEdt:
         self._nodes = nodes
         self.chosen_nodes = chosen_nodes
         self.scans = 0
+        self.compat2nodes: dict[str, list[_FakeNode]] = {}
+        for node in nodes:
+            for compat in node.compats:
+                self.compat2nodes.setdefault(compat, []).append(node)
 
     @property
     def nodes(self) -> list[_FakeNode]:
         self.scans += 1
         return self._nodes
+
+    def chosen_node(self, name: str) -> _FakeNode | None:
+        return self.chosen_nodes.get(name)
 
 
 @pytest.fixture
@@ -773,13 +790,25 @@ def board_edt(monkeypatch: pytest.MonkeyPatch) -> Callable[..., _FakeEdt]:
         CORE.data[KEY_ZEPHYR] = {}
         edt = _FakeEdt(nodes, chosen_nodes or {})
         monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
+        monkeypatch.setattr(
+            dts_lookup,
+            "zephyr_variant",
+            lambda: SimpleNamespace(compatible_watchdogs=(_WDT_COMPAT,)),
+        )
         return edt
 
     return _set
 
 
+_WDT_COMPAT: str = "st,stm32-watchdog"
+
+
 def _uart(label: str, status: str = "okay") -> _FakeNode:
     return _FakeNode([label], ["uart"], status)
+
+
+def _cdc_acm(label: str, status: str = "okay") -> _FakeNode:
+    return _FakeNode([label], ["uart"], status, compats=["zephyr,cdc-acm-uart"])
 
 
 def test_bus_node_labels_enabled_first(board_edt: Callable[..., _FakeEdt]) -> None:
@@ -842,3 +871,318 @@ def test_bus_nodes_without_a_label_warn_once(
         f"Board '{BOARD}': {message}: /soc/serial@40004400, {listed}"
     ]
     assert edt.scans == 1
+
+
+def _rng(label: str, status: str = "okay") -> _FakeNode:
+    return _FakeNode([label], [], status=status, compats=["st,stm32-rng"])
+
+
+@pytest.mark.parametrize(
+    ("nodes", "compat", "expected"),
+    [
+        # The SoC file ships it disabled; the variant enables it
+        ([_FakeNode(["usart1"], []), _rng("rng", "disabled")], "st,stm32-rng", "rng"),
+        ([_rng("rng")], "st,stm32-rng", "rng"),
+        # A matching node without a label can't be referenced
+        (
+            [_FakeNode([], [], compats=["st,stm32-rng"]), _rng("rng2")],
+            "st,stm32-rng",
+            "rng2",
+        ),
+        ([_FakeNode(["usart1"], [])], "st,stm32-rng", None),
+        # Another vendor's compatible
+        (
+            [_rng("rng"), _FakeNode(["trng"], [], compats=["nxp,els-trng"])],
+            "nxp,els-trng",
+            "trng",
+        ),
+    ],
+)
+def test_rng_node_label(
+    board_edt: Callable[..., _FakeEdt],
+    nodes: list[_FakeNode],
+    compat: str,
+    expected: str | None,
+) -> None:
+    edt = board_edt(nodes)
+    # Read once per board and compatible
+    for _ in range(2):
+        assert get_rng_node_label("nucleo_c5a3zg", compat) == expected
+    assert edt.scans == 1
+
+
+@pytest.mark.parametrize(
+    ("entropy", "expected"),
+    [
+        # Zephyr's own choice, whatever its compatible
+        (_FakeNode(["trng"], [], compats=["nxp,els-trng"]), "trng"),
+        # One without a label, by its path
+        (
+            _FakeNode([], [], path="/soc/rng@420c0800", compats=["st,stm32-rng"]),
+            "{/soc/rng@420c0800}",
+        ),
+    ],
+)
+def test_rng_node_label_from_zephyr_entropy(
+    board_edt: Callable[..., _FakeEdt], entropy: _FakeNode, expected: str
+) -> None:
+    edt = board_edt([entropy, _rng("rng")], {"zephyr,entropy": entropy})
+    assert get_rng_node_label("nucleo_c5a3zg", "st,stm32-rng") == expected
+    # The chosen node is read once too
+    edt.chosen_nodes = {}
+    assert get_rng_node_label("nucleo_c5a3zg", "st,stm32-rng") == expected
+
+
+@pytest.mark.parametrize(
+    ("nodes", "expected"),
+    [
+        # The board already aliases watchdog0 to an enabled node
+        (
+            [
+                _FakeNode(
+                    ["wdt0"], [], aliases=["watchdog0"], matching_compat=_WDT_COMPAT
+                )
+            ],
+            ("wdt0", True),
+        ),
+        (
+            [_FakeNode([], [], aliases=["watchdog0"], matching_compat=_WDT_COMPAT)],
+            (None, True),
+        ),
+        # A watchdog node exists, but nothing aliases it
+        (
+            [
+                _FakeNode(["uart0"], [], matching_compat="st,stm32-uart"),
+                _FakeNode([], [], matching_compat=_WDT_COMPAT),
+                _FakeNode(["iwdg"], [], status="disabled", matching_compat=_WDT_COMPAT),
+            ],
+            ("iwdg", False),
+        ),
+        # An alias on a disabled node doesn't count as working
+        (
+            [
+                _FakeNode(
+                    ["iwdg"],
+                    [],
+                    status="disabled",
+                    aliases=["watchdog0"],
+                    matching_compat=_WDT_COMPAT,
+                )
+            ],
+            ("iwdg", False),
+        ),
+        # The board's alias wins over a guess even when its node is disabled
+        (
+            [
+                _FakeNode(
+                    ["wdt30"], [], status="disabled", matching_compat=_WDT_COMPAT
+                ),
+                _FakeNode(
+                    ["wdt31"],
+                    [],
+                    status="disabled",
+                    aliases=["watchdog0"],
+                    matching_compat=_WDT_COMPAT,
+                ),
+            ],
+            ("wdt31", False),
+        ),
+        # Without an alias, an enabled watchdog before a disabled one listed first
+        (
+            [
+                _FakeNode(["wdt0"], [], status="disabled", matching_compat=_WDT_COMPAT),
+                _FakeNode(["iwdg"], [], matching_compat=_WDT_COMPAT),
+            ],
+            ("iwdg", False),
+        ),
+        ([_FakeNode(["uart0"], [])], (None, False)),
+    ],
+)
+def test_watchdog_node_label(
+    board_edt: Callable[..., _FakeEdt],
+    nodes: list[_FakeNode],
+    expected: tuple[str | None, bool],
+) -> None:
+    edt = board_edt(nodes)
+    assert get_watchdog_node_label("nucleo_c5a3zg") == expected
+    scans = edt.scans
+    # Read once per board
+    assert get_watchdog_node_label("nucleo_c5a3zg") == expected
+    assert edt.scans == scans
+
+
+@pytest.mark.parametrize(
+    ("others", "expected", "instead"),
+    [
+        ([_FakeNode(["iwdg"], [], matching_compat=_WDT_COMPAT)], "iwdg", "iwdg"),
+        ([], None, "no watchdog"),
+    ],
+)
+def test_watchdog_node_label_unlabeled_alias(
+    board_edt: Callable[..., _FakeEdt],
+    caplog: pytest.LogCaptureFixture,
+    others: list[_FakeNode],
+    expected: str | None,
+    instead: str,
+) -> None:
+    """A disabled aliased node without a label can't be enabled: the guess, with a warning."""
+    aliased = _FakeNode(
+        [],
+        [],
+        status="disabled",
+        aliases=["watchdog0"],
+        matching_compat=_WDT_COMPAT,
+        path="/soc/watchdog@40003000",
+    )
+    board_edt([aliased, *others])
+    with caplog.at_level(logging.WARNING, logger=dts_lookup.__name__):
+        # Warns once however often it is asked
+        for _ in range(2):
+            assert get_watchdog_node_label("nucleo_c5a3zg") == (expected, False)
+    message = (
+        "Board 'nucleo_c5a3zg': its watchdog0 alias names /soc/watchdog@40003000, "
+        f"which is disabled and has no label to enable it by; using {instead} instead"
+    )
+    assert [r.getMessage() for r in caplog.records] == [message]
+
+
+def _console(node: _FakeNode | None) -> dict[str, _FakeNode]:
+    return {} if node is None else {"zephyr,console": node}
+
+
+@pytest.mark.parametrize(
+    ("console", "expected"),
+    [(_uart("usart2"), "usart2"), (_FakeNode([], []), None), (None, None)],
+)
+def test_console_uart_label(
+    board_edt: Callable[..., _FakeEdt],
+    console: _FakeNode | None,
+    expected: str | None,
+) -> None:
+    board_edt([], _console(console))
+    assert get_console_uart_label("nucleo_c5a3zg") == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "label"),
+    [("USART1", "usart1"), ("usart2", "usart2"), ("LPUART1", "lpuart1")],
+)
+def test_resolve_uart_node_label(
+    board_edt: Callable[..., _FakeEdt], name: str, label: str
+) -> None:
+    """The name is the label in any case, enabled or not, and the console doesn't
+    change it."""
+    console = _uart("usart2")
+    edt = board_edt(
+        [_uart("usart1", "disabled"), console, _uart("lpuart1")],
+        _console(console),
+    )
+    for _ in range(2):
+        assert resolve_uart_node_label("nucleo_c5a3zg", name) == label
+    # The UART map is worked out once
+    assert edt.scans == 1
+
+
+@pytest.mark.parametrize(
+    ("nodes", "label"),
+    [
+        # Enabled before disabled
+        (
+            [_cdc_acm("cdc_acm_uart0", "disabled"), _cdc_acm("cdc_acm_uart1")],
+            "cdc_acm_uart1",
+        ),
+        # Then by label
+        ([_cdc_acm("cdc_acm_uart10"), _cdc_acm("cdc_acm_uart2")], "cdc_acm_uart2"),
+    ],
+)
+def test_resolve_uart_node_label_usb_cdc(
+    board_edt: Callable[..., _FakeEdt], nodes: list[_FakeNode], label: str
+) -> None:
+    board_edt([_uart("usart1"), *nodes])
+    assert resolve_uart_node_label("xiao_stm32c5", "USB_CDC") == label
+    # Its own name still works
+    assert resolve_uart_node_label("xiao_stm32c5", label.upper()) == label
+
+
+@pytest.mark.parametrize(
+    ("nodes", "name", "error"),
+    [
+        (
+            [_uart("usart2"), _uart("lpuart1")],
+            "UART0",
+            r"no 'UART0': its devicetree has 2 UART\(s\): LPUART1, USART2$",
+        ),
+        ([_uart("usart1")], "USB_CDC", r"no 'USB_CDC': .* 1 UART\(s\): USART1$"),
+        ([], "USART1", r"0 UART\(s\): none$"),
+        # USB_CDC is a second name, not a second UART
+        (
+            [_cdc_acm("cdc_acm_uart0")],
+            "UART0",
+            r"1 UART\(s\): USB_CDC, CDC_ACM_UART0$",
+        ),
+    ],
+)
+def test_resolve_uart_node_label_rejects_a_missing_uart(
+    board_edt: Callable[..., _FakeEdt],
+    nodes: list[_FakeNode],
+    name: str,
+    error: str,
+) -> None:
+    board_edt(nodes)
+    with pytest.raises(EsphomeError, match=error):
+        resolve_uart_node_label("nucleo_c5a3zg", name)
+
+
+@pytest.mark.parametrize(
+    ("wwdg", "iwdg", "expected", "warnings"),
+    [
+        # The fallback skips the unlisted one
+        (("disabled", []), ("disabled", []), ("iwdg", False), []),
+        # An alias to an unlisted one counts as no alias (nucleo_f401re)
+        (
+            ("okay", ["watchdog0"]),
+            ("disabled", []),
+            ("iwdg", False),
+            [
+                (
+                    "Board 'nucleo_c5a3zg': its watchdog0 alias names "
+                    "/soc/watchdog@40002c00, which is st,stm32-window-watchdog, not "
+                    "in the variant's compatible_watchdogs; using iwdg instead"
+                )
+            ],
+        ),
+        # An alias to a listed one (nucleo_c5a3zg)
+        (("okay", []), ("okay", ["watchdog0"]), ("iwdg", True), []),
+    ],
+)
+def test_watchdog_node_label_variant_compatibles(
+    board_edt: Callable[..., _FakeEdt],
+    caplog: pytest.LogCaptureFixture,
+    wwdg: tuple[str, list[str]],
+    iwdg: tuple[str, list[str]],
+    expected: tuple[str | None, bool],
+    warnings: list[str],
+) -> None:
+    """A watchdog whose compatible the variant doesn't list is never picked."""
+    board_edt(
+        [
+            _FakeNode(
+                ["wwdg"],
+                [],
+                status=wwdg[0],
+                path="/soc/watchdog@40002c00",
+                aliases=wwdg[1],
+                matching_compat="st,stm32-window-watchdog",
+            ),
+            _FakeNode(
+                ["iwdg"],
+                [],
+                status=iwdg[0],
+                aliases=iwdg[1],
+                matching_compat=_WDT_COMPAT,
+            ),
+        ]
+    )
+    with caplog.at_level(logging.WARNING, logger=dts_lookup.__name__):
+        assert get_watchdog_node_label("nucleo_c5a3zg") == expected
+    assert [r.getMessage() for r in caplog.records] == warnings

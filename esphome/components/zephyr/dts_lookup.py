@@ -375,3 +375,125 @@ def _scan_bus_node_labels(board: str, bus: str) -> list[str]:
     )
     _LOGGER.debug("Nodes with bus '%s' on board '%s': %s", bus, board, result)
     return result
+
+
+def _find_node_label_by_compat(board: str, compat: str) -> str | None:
+    """The label of the first node whose ``compatible`` has ``compat``, enabled or
+    not, or None if the board has no labelled one. Read once per board."""
+
+    def build() -> str | None:
+        for node in _get_edt(board).nodes:
+            if compat in node.compats and node.labels:
+                return node.labels[0]
+        return None
+
+    return _cached_for_board(board, ("compat", compat), build)
+
+
+def get_rng_node_label(board: str, compat: str) -> str | None:
+    """The board's RNG as ``&`` takes it: the ``zephyr,entropy`` node, else the first
+    labelled ``compat`` node, which SoC files may ship disabled. An unlabelled chosen
+    node comes as ``{path}``."""
+
+    def build() -> str | None:
+        node = _get_edt(board).chosen_node("zephyr,entropy")
+        if node is not None:
+            return node.labels[0] if node.labels else f"{{{node.path}}}"
+        return _find_node_label_by_compat(board, compat)
+
+    return _cached_for_board(board, ("rng", compat), build)
+
+
+def get_watchdog_node_label(board: str) -> tuple[str | None, bool]:
+    """``(label, already_working)`` for the board's watchdog, read once per board.
+
+    The watchdog0 alias wins, even disabled, unless the variant's compatible_watchdogs
+    leaves it out: some boards alias a window watchdog too short for hal.cpp. Otherwise
+    the first listed one, enabled first. With already_working True the label may be
+    None, as nothing needs it; with it False, None means no usable watchdog, which a
+    caller enabling one must report."""
+    return _cached_for_board(board, "watchdog", lambda: _find_watchdog(board))
+
+
+def _find_watchdog(board: str) -> tuple[str | None, bool]:
+    edt = _get_edt(board)
+    compatible = zephyr_variant().compatible_watchdogs
+    aliased = None
+    unlisted = None
+    for node in edt.nodes:
+        if "watchdog0" not in node.aliases:
+            continue
+        # An alias to a watchdog the variant doesn't list counts as no alias
+        if node.matching_compat not in compatible:
+            unlisted = node
+        elif node.status == "okay":
+            return (node.labels[0] if node.labels else None), True
+        else:
+            aliased = node
+    # The board's own choice, though disabled, before any guess
+    if aliased is not None and aliased.labels:
+        return aliased.labels[0], False
+    watchdogs = [
+        node for node in edt.nodes if node.labels and node.matching_compat in compatible
+    ]
+    # Enabled ones first; sort() keeps devicetree order otherwise
+    watchdogs.sort(key=lambda node: node.status != "okay")
+    label = watchdogs[0].labels[0] if watchdogs else None
+    replaced = aliased if aliased is not None else unlisted
+    if replaced is not None:
+        _LOGGER.warning(
+            "Board '%s': its watchdog0 alias names %s, which %s; using %s instead",
+            board,
+            replaced.path,
+            "is disabled and has no label to enable it by"
+            if aliased is not None
+            else f"is {replaced.matching_compat}, not in the variant's "
+            "compatible_watchdogs",
+            label or "no watchdog",
+        )
+    return label, False
+
+
+def get_console_uart_label(board: str) -> str | None:
+    """The label of the board's ``zephyr,console`` UART, or None."""
+    node = _get_edt(board).chosen_node("zephyr,console")
+    if node is None or not node.labels:
+        return None
+    return node.labels[0]
+
+
+def get_uart_controller_labels(board: str) -> list[str]:
+    """The board's UART labels, enabled ones first."""
+    return _bus_node_labels(board, "uart")
+
+
+def _discover_uart_node_labels(board: str) -> dict[str, str]:
+    """The board's UART labels by ESPHome name, the label in upper case. USB_CDC is
+    also the first CDC ACM UART, enabled ones first."""
+
+    def build() -> dict[str, str]:
+        labels = get_uart_controller_labels(board)
+        cdc_acm = {
+            node.labels[0]
+            for node in _get_edt(board).compat2nodes.get("zephyr,cdc-acm-uart", [])
+            if node.labels
+        }
+        mapping = {label.upper(): label for label in labels}
+        if (usb_cdc := next((x for x in labels if x in cdc_acm), None)) is not None:
+            mapping = {"USB_CDC": usb_cdc, **mapping}
+        return mapping
+
+    return _cached_for_board(board, "uart_map", build)
+
+
+def resolve_uart_node_label(board: str, hw_uart: str) -> str:
+    """The devicetree label of ``hw_uart`` ("USART2", "LPUART1", ...) on ``board``.
+    Runs during code generation, so it raises EsphomeError."""
+    mapping = _discover_uart_node_labels(board)
+    if (label := mapping.get(hw_uart.upper())) is None:
+        raise EsphomeError(
+            f"Board '{board}' has no '{hw_uart}': its devicetree has "
+            f"{len(set(mapping.values()))} UART(s): {', '.join(mapping) or 'none'}"
+        )
+    _LOGGER.debug("%s on board '%s' is %s", hw_uart, board, label)
+    return label
