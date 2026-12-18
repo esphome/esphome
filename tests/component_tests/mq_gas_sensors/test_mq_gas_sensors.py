@@ -1184,3 +1184,64 @@ def test_preference_key_identifies_the_hardware() -> None:
     assert key != _preference_key(**{**base, "sampler": "voltage:mq_adc"})
     assert key != _preference_key(**{**base, "correction_mode": "mqdatascience"})
     assert key != _preference_key(**{**base, "vcc": 3.3})
+
+
+def test_sampler_identity_follows_the_hardware_of_a_named_adc(monkeypatch) -> None:
+    """Moving a named ADC to another pin must not restore the R0 of the old one."""
+    from esphome.components.mq_gas_sensors.sensor import _sampler_identity
+    from esphome.core import CORE, ID
+
+    def entry(pin: int, **extra) -> dict:
+        return {
+            "id": ID("mq_adc", is_declaration=True),
+            "platform": "adc",
+            "pin": pin,
+            "attenuation": "12db",
+            "name": "MQ ADC",
+            **extra,
+        }
+
+    config = {"voltage": ID("mq_adc")}
+
+    def identity(sensor_entry: dict) -> str:
+        monkeypatch.setattr(CORE, "config", {"sensor": [sensor_entry]}, raising=False)
+        return _sampler_identity(config)
+
+    base = identity(entry(34))
+    assert base == identity(entry(34))
+    assert base != identity(entry(35))
+    assert base != identity({**entry(34), "attenuation": "6db"})
+    # What only presents the value does not change the input it comes from.
+    assert base == identity(entry(34, filters=[{"offset": 1}], update_interval="5s"))
+    assert base == identity({**entry(34), "name": "Renamed"})
+
+
+def test_sampler_identity_of_an_own_pin() -> None:
+    from esphome.components.mq_gas_sensors.sensor import _sampler_identity
+
+    assert _sampler_identity({"pin": 34}) == "pin:34"
+    assert _sampler_identity({"pin": 34}) != _sampler_identity({"pin": 35})
+
+
+def test_stored_r0_is_not_restored_after_the_adc_moves_to_another_pin(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    tmp_path: Path,
+) -> None:
+    """A named ADC keeps its ID when its pin changes, but not the persistence key."""
+
+    def keys(config_path: Path) -> list[str]:
+        CORE.reset()
+        main_cpp = generate_main(config_path)
+        return re.findall(r"set_preference_key\((\d+)", main_cpp)
+
+    original = component_config_path("mq_gas_sensors.yaml")
+    text = original.read_text(encoding="utf-8")
+    assert "pin: GPIO34" in text
+    moved = tmp_path / "moved.yaml"
+    moved.write_text(text.replace("pin: GPIO34", "pin: GPIO35"), encoding="utf-8")
+
+    before = keys(original)
+    assert before
+    assert keys(original) == before
+    assert keys(moved) != before

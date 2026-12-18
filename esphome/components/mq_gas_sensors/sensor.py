@@ -344,6 +344,71 @@ def _preference_key(
     )
 
 
+#: Keys of a sampler that say nothing about the hardware it reads. They are left out
+#: of its identity so that renaming or filtering it does not discard a stored R0.
+_SAMPLER_PRESENTATION_KEYS = frozenset(
+    {
+        CONF_ID,
+        CONF_NAME,
+        CONF_INTERNAL,
+        CONF_ACCURACY_DECIMALS,
+        "filters",
+        "update_interval",
+        "unit_of_measurement",
+        "icon",
+        "device_class",
+        "state_class",
+        "entity_category",
+        "disabled_by_default",
+        "samples",
+        "mqtt_id",
+        "web_server",
+    }
+)
+
+
+def _canonical(value: Any) -> str:
+    """Stable text of a configuration value, with IDs reduced to their name."""
+    if isinstance(value, dict):
+        return (
+            "{"
+            + ",".join(
+                f"{key}={_canonical(item)}"
+                for key, item in sorted(value.items(), key=lambda kv: str(kv[0]))
+            )
+            + "}"
+        )
+    if isinstance(value, (list, tuple)):
+        return "[" + ",".join(_canonical(item) for item in value) + "]"
+    return str(getattr(value, "id", value))
+
+
+def _sampler_identity(config: ConfigType) -> str:
+    """Name the hardware input the sensor reads, for the persistence key.
+
+    An own ``pin:`` is the input. A ``voltage:`` source is identified by its
+    configuration (platform, pin, attenuation, channel, address, ...) and not only
+    by its ID: moving a named ``adc`` from one pin to another keeps the ID, but the
+    reference measured on the old input does not describe the new one.
+    """
+    if CONF_PIN in config:
+        return f"pin:{config[CONF_PIN]}"
+    sampler_id = config[CONF_VOLTAGE]
+    for entry in CORE.config.get(sensor.DOMAIN, []):
+        declared = entry.get(CONF_ID)
+        if declared is not None and declared.id == sampler_id.id:
+            details = {
+                key: value
+                for key, value in entry.items()
+                if key not in _SAMPLER_PRESENTATION_KEYS
+                and not str(key).startswith("on_")
+            }
+            return f"voltage:{sampler_id.id}:{_canonical(details)}"
+    # Not found among the sensors (a sampler of another domain): the ID is all
+    # there is to tell it apart by.
+    return f"voltage:{sampler_id.id}"
+
+
 CALIBRATION_SCHEMA = cv.Schema(
     {
         cv.Optional(CONF_RATIO_IN_CLEAN_AIR): positive_finite_float,
@@ -1018,11 +1083,7 @@ async def to_code(config: ConfigType) -> None:
                     _effective_rl(config, resolved.rl),
                     ratio_in_clean_air,
                     sensor_type=f"{resolved.type_key}/{resolved.gas}",
-                    sampler=(
-                        f"pin:{config[CONF_PIN]}"
-                        if CONF_PIN in config
-                        else f"voltage:{config[CONF_VOLTAGE].id}"
-                    ),
+                    sampler=_sampler_identity(config),
                     correction_mode=str(config[CONF_CORRECTION_MODE]),
                 )
             )
