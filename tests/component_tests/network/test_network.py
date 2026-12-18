@@ -15,6 +15,7 @@ from esphome.components.network import (
     _final_validate,
     _get_data,
     configured_interfaces,
+    ipv4_enabled,
     request_ipv4_off,
     require_ipv4,
     require_ipv6,
@@ -101,6 +102,7 @@ def test_ip_family_defines(
     """Each config resolves USE_NETWORK_IPV4 and USE_NETWORK_IPV6 as expected."""
     generate_main(component_config_path(config_file))
     assert _define_value("USE_NETWORK_IPV4") == ipv4
+    assert ipv4_enabled() is (ipv4 == "true")
     assert _define_value("USE_NETWORK_IPV6") == ipv6
 
 
@@ -118,6 +120,8 @@ def test_ip_family_defines(
         "esp8266_ipv4_disabled_rejected.yaml",
         "esp32_arduino_ipv4_disabled_rejected.yaml",
         "captive_portal_ipv4_disabled_rejected.yaml",
+        "esp32_hosted_wifi_ipv4_disabled_rejected.yaml",
+        "esp32_hosted_espnow_ipv4_disabled_rejected.yaml",
     ],
 )
 def test_require_ipv4_registration_rejects_explicit_disable(
@@ -140,6 +144,14 @@ def test_require_ipv4_registration_rejects_explicit_disable(
         ("wifi_lease_cache_ipv4_disabled_rejected.yaml", "wifi: lease_cache"),
         ("ethernet_manual_ip_ipv4_disabled_rejected.yaml", "ethernet: manual_ip"),
         ("captive_portal_ipv4_disabled_rejected.yaml", "captive_portal"),
+        (
+            "esp32_hosted_wifi_ipv4_disabled_rejected.yaml",
+            "wifi through esp32_hosted",
+        ),
+        (
+            "esp32_hosted_espnow_ipv4_disabled_rejected.yaml",
+            "espnow through esp32_hosted",
+        ),
     ],
 )
 def test_ipv4_error_names_the_requirer(

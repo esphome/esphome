@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 from esphome import pins
-from esphome.components import esp32
+from esphome.components import esp32, network
 from esphome.components.const import CONF_ACTIVE_HIGH, CONF_SLOT, CONF_USE_PSRAM
 import esphome.config_validation as cv
 from esphome.const import (
@@ -18,9 +18,10 @@ from esphome.const import (
     CONF_TYPE,
     CONF_VARIANT,
 )
-from esphome.core import core_data_accessor
+from esphome.core import CORE, core_data_accessor
 from esphome.cpp_generator import add_build_flag, add_define
 import esphome.final_validate as fv
+from esphome.helpers import write_file_if_changed
 from esphome.types import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
@@ -357,7 +358,18 @@ async def to_code(config: ConfigType) -> None:
     os.environ["ESP_IDF_VERSION"] = f"{idf_ver.major}.{idf_ver.minor}"
     esp32.add_idf_component(name="espressif/esp_wifi_remote", ref="1.6.5")
     esp32.add_idf_component(name="espressif/wifi_remote_over_eppp", ref="0.3.3")
-    esp32.add_idf_component(name="espressif/eppp_link", ref="1.1.6")
+    if network.ipv4_enabled():
+        esp32.add_idf_component(name="espressif/eppp_link", ref="1.1.6")
+    else:
+        # eppp_link (an IP link for remote Wi-Fi; wifi and espnow require IPv4 on a
+        # host without Wi-Fi) needs IPv4. The IDF component manager still pulls and
+        # builds it as a dependency of wifi_remote_over_eppp, so replace it with an
+        # empty one.
+        esp32.add_idf_sdkconfig_option("CONFIG_ESP_HOSTED_HOST_FEAT_WIFI", False)
+        stub = CORE.relative_build_path("component_stubs/eppp_link")
+        stub.mkdir(parents=True, exist_ok=True)
+        write_file_if_changed(stub / "CMakeLists.txt", "idf_component_register()\n")
+        esp32.add_idf_component(name="espressif/eppp_link", path=str(stub))
     esp32.add_idf_component(name="espressif/esp_hosted", ref="3.1.0")
     esp32.add_extra_script(
         "post",
