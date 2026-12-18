@@ -217,14 +217,20 @@ class MotionFeature:
 
 MOTION_FEATURES = {
     CONF_ANY_MOTION: MotionFeature(
-        0xE000, 0x8000, 11, (0x01, 0x3C, 0x3E), (0x01, 0x36, 0x38)
+        0x0000, 0x8000, 11, (0x01, 0x3C, 0x3E), (0x01, 0x36, 0x38)
     ),
     CONF_NO_MOTION: MotionFeature(
-        0xE000, 0x8000, 11, (0x02, 0x30, 0x32), (0x01, 0x3A, 0x3C)
+        0x0000, 0x8000, 11, (0x02, 0x30, 0x32), (0x01, 0x3A, 0x3C)
     ),
     CONF_SIGNIFICANT_MOTION: MotionFeature(
         0x0000, 0x0001, 1, (0x02, 0x34, 0x3E), (0x03, 0x34, 0x3E)
     ),
+}
+
+AXIS_SELECT = {
+    "x": 0x2000,
+    "y": 0x4000,
+    "z": 0x8000,
 }
 
 
@@ -238,6 +244,7 @@ def _feature_rows(sensor: ConfigType, legacy: bool) -> list[tuple[int, int, int]
     sensor_type = sensor[CONF_TYPE]
     feature = MOTION_FEATURES[sensor_type]
     page, word1_reg, word2_reg = feature.legacy if legacy else feature.standard
+    axes = sum(AXIS_SELECT[axis] for axis in sensor.get(CONF_AXES, []))
     threshold = math.floor(sensor.get(CONF_THRESHOLD, 0) * MOTION_THRESHOLD_STEPS + 0.5)
     output = INTERRUPTS[sensor_type].bit_length()
     return [
@@ -245,6 +252,7 @@ def _feature_rows(sensor: ConfigType, legacy: bool) -> list[tuple[int, int, int]
             page,
             word1_reg,
             sensor[CONF_DURATION].total_milliseconds // MOTION_DURATION_STEP_MS
+            | axes
             | feature.word1_flags,
         ),
         (

@@ -24,6 +24,7 @@ from . import (
 )
 from .motion import (
     CONF_ANY_MOTION,
+    CONF_AXES,
     CONF_NO_MOTION,
     CONF_SIGNIFICANT_MOTION,
     CONF_SINGLE_TAP,
@@ -32,6 +33,7 @@ from .motion import (
     MOTION_DURATION_STEP_MS,
     TAP_ACTIVITY_SHIFT,
     TAPS,
+    validate_axes,
 )
 
 AUTO_LOAD = ["bmi270"]
@@ -57,11 +59,16 @@ THRESHOLD = cv.All(ACCELERATION_G, cv.float_range(max=1.0))
 
 
 def _schema(
-    icon: str, duration: str | None = None, threshold: str | None = None
+    icon: str,
+    duration: str | None = None,
+    axes: list[str] | None = None,
+    threshold: str | None = None,
 ) -> cv.Schema:
     options = {}
     if duration is not None:
         options[cv.Optional(CONF_DURATION, default=duration)] = DURATION
+    if axes is not None:
+        options[cv.Optional(CONF_AXES, default=axes)] = validate_axes
     if threshold is not None:
         options[cv.Optional(CONF_THRESHOLD, default=threshold)] = THRESHOLD
     return (
@@ -74,8 +81,8 @@ def _schema(
 # Bosch's defaults
 CONFIG_SCHEMA = cv.typed_schema(
     {
-        CONF_ANY_MOTION: _schema(ICON_VIBRATE, "100ms", "0.083g"),
-        CONF_NO_MOTION: _schema(ICON_VIBRATE_OFF, "100ms", "0.07g"),
+        CONF_ANY_MOTION: _schema(ICON_VIBRATE, "100ms", ["x", "y", "z"], "0.083g"),
+        CONF_NO_MOTION: _schema(ICON_VIBRATE_OFF, "100ms", ["x", "y", "z"], "0.07g"),
         CONF_SIGNIFICANT_MOTION: _schema(ICON_VIBRATE, "5000ms"),
         # Tap settings come from the hub's tap block
         CONF_SINGLE_TAP: _schema(ICON_TAP),

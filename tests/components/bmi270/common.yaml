@@ -4,12 +4,20 @@ binary_sensor:
     type: any_motion
     name: "BMI270 Any motion"
     duration: 200ms
+    axes:
+      - x
+      - y
+      - z
     threshold: 0.1g
   - platform: bmi270
     bmi270_id: bmi270_motion
     type: no_motion
     name: "BMI270 No motion"
     duration: 100ms
+    axes:
+      - x
+      - y
+      - z
     threshold: 70mg
   - platform: bmi270
     bmi270_id: bmi270_motion
