@@ -10,28 +10,16 @@ display:
     id: test_waveshare_lcd_2
     spi_id: spi_bus
     model: WAVESHARE-ESP32-S3-LCD-2
-    cs_pin:
-      number: GPIO1
-      allow_other_uses: true
-    dc_pin:
-      number: GPIO2
-      allow_other_uses: true
-    enable_pin:
-      number: GPIO3
-      allow_other_uses: true
+    cs_pin: GPIO1
+    dc_pin: GPIO2
+    enable_pin: GPIO8
   - platform: mipi_spi
     id: test_waveshare_touch_lcd_2
     spi_id: spi_bus
     model: WAVESHARE-ESP32-S3-TOUCH-LCD-2
-    cs_pin:
-      number: GPIO4
-      allow_other_uses: true
-    dc_pin:
-      number: GPIO5
-      allow_other_uses: true
-    enable_pin:
-      number: GPIO6
-      allow_other_uses: true
+    cs_pin: GPIO4
+    dc_pin: GPIO5
+    enable_pin: GPIO7
 
 lvgl:
   displays:
