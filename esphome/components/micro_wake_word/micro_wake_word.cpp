@@ -33,8 +33,8 @@ static const size_t DATA_TIMEOUT_MS = 50;
 // significantly more stack than other variants, causing stack protection faults at 3072.
 static const uint32_t INFERENCE_TASK_STACK_SIZE = 8192;
 #elif defined(CONFIG_IDF_TARGET_ESP32S3)
-// esp-nn 1.6.0 kernels need about 1 KB more stack on ESP32-S3.
-static const uint32_t INFERENCE_TASK_STACK_SIZE = 4096;
+// esp-nn 1.6.0 kernels peak at about 2.9 KB of stack on ESP32-S3 with five models, too close to 3072.
+static const uint32_t INFERENCE_TASK_STACK_SIZE = 3584;
 #else
 static const uint32_t INFERENCE_TASK_STACK_SIZE = 3072;
 #endif
