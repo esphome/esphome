@@ -353,6 +353,9 @@ void VoiceAssistant::handle_channel_stall_(size_t available, size_t available2) 
 }
 
 void VoiceAssistant::stop_pipeline_without_client_() {
+  // A continuous run is IDLE for one loop pass between pipelines
+  this->continuous_ = false;
+  this->continue_conversation_ = false;
   if (this->state_ == State::IDLE)
     return;
   if (this->state_ == State::STOP_MICROPHONE || this->state_ == State::STOPPING_MICROPHONE) {
@@ -364,8 +367,6 @@ void VoiceAssistant::stop_pipeline_without_client_() {
   } else {
     this->set_state_(State::IDLE, State::IDLE);
   }
-  this->continuous_ = false;
-  this->continue_conversation_ = false;
   this->cancel_timeout(PLAYBACK_TIMEOUT_ID);
   this->signal_stop_();
   this->clear_buffers_();
@@ -387,9 +388,9 @@ void VoiceAssistant::abandon_replaced_client_() {
   this->started_streaming_tts_ = false;
 #endif
 #ifdef USE_SPEAKER
+  // TTS_START starts the speaker while the run still awaits the response
   if ((this->speaker_ != nullptr) &&
-      ((this->state_ == State::STREAMING_RESPONSE) || (this->state_ == State::RESPONSE_FINISHED) ||
-       (this->desired_state_ == State::STREAMING_RESPONSE))) {
+      ((this->state_ != State::IDLE) || (this->desired_state_ == State::STREAMING_RESPONSE))) {
     this->speaker_->stop();
   }
   this->cancel_timeout(SPEAKER_IDLE_TIMEOUT_ID);
@@ -852,9 +853,9 @@ void VoiceAssistant::end_session_() {
     return;
   this->end_pending_ = false;
 #ifdef USE_VOICE_ASSISTANT_EVENT_CALLBACK
-  // The client can unsubscribe before the deferred trigger runs
-  this->defer([this]() {
-    if (this->api_client_ != nullptr)
+  // The client can unsubscribe or be replaced before the deferred trigger runs
+  this->defer([this, client = this->api_client_]() {
+    if (this->is_current_client_(client))
       this->event_callback_.call(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_END);
   });
 #endif
@@ -1203,8 +1204,7 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
       }
       ESP_LOGD(TAG, "Response: \"%s\"", text.c_str());
       this->defer([this, text, client = this->api_client_]() {
-        // A client that replaced the sender in the meantime did not ask for this response
-        if (this->api_client_ != client)
+        if (!this->is_current_client_(client))
           return;
         this->fire_text_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_TTS_START, text);
 #ifdef USE_SPEAKER
@@ -1228,8 +1228,7 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
       }
       ESP_LOGD(TAG, "Response URL: \"%s\"", url.c_str());
       this->defer([this, url, client = this->api_client_]() {
-        // A client that replaced the sender in the meantime did not ask for this response
-        if (this->api_client_ != client)
+        if (!this->is_current_client_(client))
           return;
 #ifdef USE_MEDIA_PLAYER
         if ((this->media_player_ != nullptr) && (!this->started_streaming_tts_)) {
@@ -1288,7 +1287,10 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         return;
       } else if (code == "wake-provider-missing" || code == "wake-engine-missing") {
         // Wake word is not set up or not ready on Home Assistant so stop and do not retry until user starts again.
-        this->defer([this]() { this->request_stop(); });
+        this->defer([this, client = this->api_client_]() {
+          if (this->is_current_client_(client))
+            this->request_stop();
+        });
         this->defer_error_(std::move(code), std::move(message));
         return;
       }

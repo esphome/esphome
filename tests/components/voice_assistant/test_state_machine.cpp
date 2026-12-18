@@ -851,6 +851,40 @@ TEST_F(VoiceAssistantStateMachine, ResponseTextQueuedBeforeAReplacementIsNotShow
   EXPECT_EQ(*tts_starts, 0);
 }
 
+TEST_F(VoiceAssistantStateMachine, EventsQueuedBeforeAReplacementDoNotFire) {
+  // The callback outlives the test body
+  auto events = std::make_shared<std::vector<voice_assistant::VoiceAssistantEvent>>();
+  this->va_.add_on_event_callback([events](voice_assistant::VoiceAssistantEvent event) { events->push_back(event); });
+  this->start_pipeline();
+  this->hear_command();
+  events->clear();
+  // The old client's last events arrive in the same batch as the new subscription
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_INTENT_END,
+             {{"conversation_id", "abc"}, {"continue_conversation", "0"}});
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+  api::VoiceAssistantTestConnection reconnected;
+  this->va_.client_subscription(&reconnected, true);
+  this->run_loop();
+  for (auto event : *events) {
+    EXPECT_NE(event, voice_assistant::VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_INTENT_END);
+    EXPECT_NE(event, voice_assistant::VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_END);
+  }
+}
+
+TEST_F(VoiceAssistantStateMachine, ContinuousRunBetweenPipelinesIsNotRestartedForANewClient) {
+  this->start_pipeline(true);
+  this->hear_command();
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_INTENT_END,
+              {{"conversation_id", "abc"}, {"continue_conversation", "0"}});
+  // The run ends and the new client subscribes before the loop starts the next pipeline
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+  api::VoiceAssistantTestConnection reconnected;
+  this->va_.client_subscription(&reconnected, true);
+  this->run_loop();
+  EXPECT_TRUE(reconnected.requests.empty());
+  EXPECT_FALSE(this->va_.is_running());
+}
+
 TEST_F(VoiceAssistantStateMachine, RepeatedSubscriptionKeepsTheRun) {
   this->start_pipeline();
   this->va_.client_subscription(&this->connection_, true);

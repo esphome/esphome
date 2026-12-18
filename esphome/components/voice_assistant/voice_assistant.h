@@ -313,9 +313,17 @@ class VoiceAssistant final : public Component {
     this->event_callback_.call(event);
 #endif
   }
+  /// Whether the client that queued a deferred event is still subscribed. Events of a client that left or was
+  /// replaced in the same loop pass are dropped, so they do not reach the automations of the next client.
+  bool is_current_client_(api::APIConnection *client) const {
+    return (client != nullptr) && (client == this->api_client_);
+  }
   void defer_event_(VoiceAssistantEvent event) {
 #ifdef USE_VOICE_ASSISTANT_EVENT_CALLBACK
-    this->defer([this, event]() { this->event_callback_.call(event); });
+    this->defer([this, event, client = this->api_client_]() {
+      if (this->is_current_client_(client))
+        this->event_callback_.call(event);
+    });
 #endif
   }
   void fire_text_event_(VoiceAssistantEvent event, const std::string &text) {
@@ -325,13 +333,18 @@ class VoiceAssistant final : public Component {
   }
   void defer_text_event_(VoiceAssistantEvent event, std::string text) {
 #ifdef USE_VOICE_ASSISTANT_TEXT_EVENT_CALLBACK
-    this->defer([this, event, text = std::move(text)]() { this->text_event_callback_.call(event, text); });
+    this->defer([this, event, text = std::move(text), client = this->api_client_]() {
+      if (this->is_current_client_(client))
+        this->text_event_callback_.call(event, text);
+    });
 #endif
   }
   void defer_error_(std::string code, std::string message) {
 #ifdef USE_VOICE_ASSISTANT_ERROR_CALLBACK
-    this->defer(
-        [this, code = std::move(code), message = std::move(message)]() { this->error_callback_.call(code, message); });
+    this->defer([this, code = std::move(code), message = std::move(message), client = this->api_client_]() {
+      if (this->is_current_client_(client))
+        this->error_callback_.call(code, message);
+    });
 #endif
   }
   // Literals: this plus two pointers fits the scheduler's inline storage, no heap box
