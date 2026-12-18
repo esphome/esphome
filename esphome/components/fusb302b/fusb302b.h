@@ -32,6 +32,9 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   SUB_SENSOR(voltage)
   SUB_SENSOR(current)
 #endif
+#ifdef USE_FUSB302B_VBUS_VOLTAGE
+  SUB_SENSOR(vbus_voltage)
+#endif
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(contract)
 #endif
@@ -48,6 +51,10 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   /// Negotiate a new contract with the highest source voltage that does not exceed `voltage`.
   /// Values outside 5-20 V are clamped with a warning.
   void request_voltage(int voltage);
+
+#ifdef USE_FUSB302B_VBUS_VOLTAGE
+  void set_vbus_voltage_update_interval(uint32_t interval) { this->vbus_voltage_update_interval_ = interval; }
+#endif
 
   /// Callbacks receive each new state in order, with the state before it.
   template<typename F> void add_on_state_callback(F &&callback) {
@@ -94,6 +101,21 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   void check_source_caps_();
   void enter_error_();
 
+#ifdef USE_FUSB302B_VBUS_VOLTAGE
+  void request_vbus_voltage_();
+  bool can_measure_vbus_();
+  void measure_vbus_();
+
+  static constexpr uint16_t VBUS_VOLTAGE_NONE = UINT16_MAX - 1;
+  // The search returns UINT16_MAX above its range.
+  static constexpr uint16_t VBUS_VOLTAGE_ERROR = UINT16_MAX;
+  uint32_t vbus_voltage_update_interval_{60000};
+  std::atomic<uint16_t> vbus_voltage_mv_{VBUS_VOLTAGE_NONE};
+  // PHY task only
+  VbusVoltageSearch vbus_voltage_search_;
+  VbusFallCheck vbus_fall_check_;
+#endif
+
   void publish_contract_(PackedContract contract);
   void publish_state_(PdState state);
   void queue_event_(uint8_t event);
@@ -108,6 +130,9 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   bool waiting_for_source_caps_{false};
   bool cc_ambiguous_logged_{false};
   bool request_pending_{false};
+#ifdef USE_FUSB302B_VBUS_VOLTAGE
+  bool vbus_voltage_pending_{false};
+#endif
   // Last state put in the queue
   PdState queued_state_{PdState::PD_STATE_DISCONNECTED};
 

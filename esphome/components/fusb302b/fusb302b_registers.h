@@ -41,6 +41,7 @@ static constexpr uint8_t FUSB_SWITCHES1_TXCC1 = 1 << 0;
 
 // MEASURE value used for CC detection
 static constexpr uint8_t FUSB_MEASURE_MDAC_CC = 49;
+static constexpr uint8_t FUSB_MEASURE_MEAS_VBUS = 1 << 6;
 
 // CONTROL0 bits
 static constexpr uint8_t FUSB_CONTROL0_TX_FLUSH = 1 << 6;
@@ -53,8 +54,8 @@ static constexpr uint8_t FUSB_CONTROL3_N_RETRIES_SHIFT = 1;
 static constexpr uint8_t FUSB_CONTROL3_N_RETRIES_MASK = 0x3 << FUSB_CONTROL3_N_RETRIES_SHIFT;
 static constexpr uint8_t FUSB_CONTROL3_AUTO_RETRY = 1 << 0;
 
-// MASK1: mask the ACTIVITY, CRC_CHK and BC_LVL interrupts
-static constexpr uint8_t FUSB_MASK1_DEFAULT = 0x51;
+// MASK1: mask the ACTIVITY, COMP_CHNG, CRC_CHK and BC_LVL interrupts
+static constexpr uint8_t FUSB_MASK1_DEFAULT = 0x71;
 
 // POWER bits
 static constexpr uint8_t FUSB_POWER_ALL = 0x0F;
@@ -73,6 +74,7 @@ static constexpr uint8_t FUSB_INTERRUPT_I_VBUSOK = 1 << 7;
 
 // STATUS0 bits
 static constexpr uint8_t FUSB_STATUS0_VBUSOK = 1 << 7;
+static constexpr uint8_t FUSB_STATUS0_COMP = 1 << 5;
 static constexpr uint8_t FUSB_STATUS0_BC_LVL = 0x03;
 
 // STATUS1 bits

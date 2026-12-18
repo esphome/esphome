@@ -28,6 +28,9 @@ sensor:
       name: PD Voltage
     current:
       name: PD Current
+    vbus_voltage:
+      name: VBUS Voltage
+      update_interval: 1s
 
 text_sensor:
   - platform: fusb302b

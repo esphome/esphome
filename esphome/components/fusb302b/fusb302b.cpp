@@ -19,6 +19,13 @@ ESPHOME_LOG_TAG(TAG, "fusb302b");
 static constexpr uint32_t NOTIFY_IRQ = 1 << 0;
 static constexpr uint32_t NOTIFY_STOP = 1 << 1;
 static constexpr uint32_t NOTIFY_REQUEST = 1 << 2;
+#ifdef USE_FUSB302B_VBUS_VOLTAGE
+static constexpr uint32_t NOTIFY_VBUS_VOLTAGE = 1 << 3;
+static constexpr uint32_t VBUS_COMPARISON_INTERVAL_MS = 2;
+// Settle time of the comparator after a MEASURE write. On the bench at 400 kHz, COMP was stale in the first read after
+// the write and correct in the second, about 0.2 ms after it. A busy wait is the same at every bus speed and tick rate.
+static constexpr uint32_t VBUS_SETTLE_US = 1000;
+#endif
 
 static constexpr uint32_t TASK_STACK_SIZE = 4096;
 static constexpr UBaseType_t TASK_PRIORITY = 18;
@@ -71,6 +78,12 @@ void FUSB302B::setup() {
           LOG_STR("Failed to create task")))
     return;
   this->interrupt_pin_->attach_interrupt(&FUSB302B::gpio_intr, this, gpio::INTERRUPT_FALLING_EDGE);
+#ifdef USE_FUSB302B_VBUS_VOLTAGE
+  if (this->vbus_voltage_sensor_ != nullptr) {
+    this->set_interval(this->vbus_voltage_update_interval_, [this]() { this->request_vbus_voltage_(); });
+    this->request_vbus_voltage_();
+  }
+#endif
 }
 
 void FUSB302B::queue_event_(uint8_t event) {
@@ -87,6 +100,18 @@ void FUSB302B::queue_event_(uint8_t event) {
 }
 
 void FUSB302B::on_state_changed() {
+#ifdef USE_FUSB302B_VBUS_VOLTAGE
+  this->vbus_voltage_search_ = {};
+  // VBUS may have changed, so measure again as soon as can_measure_vbus_() allows it
+  if (this->vbus_voltage_sensor_ != nullptr) {
+    this->vbus_voltage_pending_ = true;
+    if (this->state_ == PdState::PD_STATE_DISCONNECTED) {
+      this->vbus_fall_check_.start();
+    } else {
+      this->vbus_fall_check_.stop();
+    }
+  }
+#endif
   const PdState state = this->state_;
   if (state == this->queued_state_) {
     // Only the contract changed
@@ -100,6 +125,11 @@ void FUSB302B::on_state_changed() {
 void FUSB302B::on_request_failed() { this->queue_event_(EVENT_REQUEST_FAILED); }
 
 void FUSB302B::loop() {
+#ifdef USE_FUSB302B_VBUS_VOLTAGE
+  const uint16_t vbus_voltage = this->vbus_voltage_mv_.exchange(VBUS_VOLTAGE_NONE);
+  if (vbus_voltage != VBUS_VOLTAGE_NONE)
+    PUBLISH_STATE(this->vbus_voltage_sensor_, vbus_voltage == VBUS_VOLTAGE_ERROR ? NAN : vbus_voltage * 0.001f);
+#endif
   const uint32_t contract = this->contract_;
   if (contract != this->published_contract_) {
     this->published_contract_ = contract;
@@ -173,6 +203,9 @@ void FUSB302B::dump_config() {
   LOG_SENSOR("  ", "Voltage", this->voltage_sensor_);
   LOG_SENSOR("  ", "Current", this->current_sensor_);
 #endif
+#ifdef USE_FUSB302B_VBUS_VOLTAGE
+  LOG_SENSOR("  ", "VBUS Voltage", this->vbus_voltage_sensor_);
+#endif
 #ifdef USE_TEXT_SENSOR
   LOG_TEXT_SENSOR("  ", "Contract", this->contract_text_sensor_);
 #endif
@@ -213,8 +246,12 @@ void FUSB302B::run_task_() {
                         this->check_ams_();
       wait_ms = busy ? PD_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS;
     }
+#ifdef USE_FUSB302B_VBUS_VOLTAGE
+    if (this->vbus_voltage_pending_ && this->can_measure_vbus_())
+      wait_ms = VBUS_COMPARISON_INTERVAL_MS;
+#endif
     uint32_t bits = 0;
-    xTaskNotifyWait(0, UINT32_MAX, &bits, pdMS_TO_TICKS(wait_ms));
+    xTaskNotifyWait(0, UINT32_MAX, &bits, std::max<TickType_t>(1, pdMS_TO_TICKS(wait_ms)));
 
     if (bits & NOTIFY_STOP) {
       while (true)
@@ -223,7 +260,14 @@ void FUSB302B::run_task_() {
     if (bits & NOTIFY_REQUEST) {
       // When unattached, the new voltage is simply used at the next attach
       this->request_pending_ = this->attached_;
+#ifdef USE_FUSB302B_VBUS_VOLTAGE
+      this->vbus_voltage_search_ = {};
+#endif
     }
+#ifdef USE_FUSB302B_VBUS_VOLTAGE
+    if (bits & NOTIFY_VBUS_VOLTAGE)
+      this->vbus_voltage_pending_ = true;
+#endif
 
     // INT_N is held low until the interrupt registers are read, so a new event that arrives while it is
     // already low has no falling edge: keep servicing while the pin stays asserted.
@@ -234,6 +278,13 @@ void FUSB302B::run_task_() {
 
     if (!this->attached_) {
       this->try_attach_();
+#ifdef USE_FUSB302B_VBUS_VOLTAGE
+      // Checked on the unattached poll, so it adds no wake-ups
+      if (this->vbus_fall_check_.due(millis()))
+        this->vbus_voltage_pending_ = true;
+      if (this->vbus_voltage_pending_)
+        this->measure_vbus_();
+#endif
       continue;
     }
     this->check_transition_timeout_();
@@ -244,8 +295,50 @@ void FUSB302B::run_task_() {
       this->start_negotiation_();
     }
     this->check_source_caps_();
+#ifdef USE_FUSB302B_VBUS_VOLTAGE
+    if (this->vbus_voltage_pending_)
+      this->measure_vbus_();
+#endif
   }
 }
+
+#ifdef USE_FUSB302B_VBUS_VOLTAGE
+void FUSB302B::request_vbus_voltage_() { xTaskNotify(this->task_.get_handle(), NOTIFY_VBUS_VOLTAGE, eSetBits); }
+
+bool FUSB302B::can_measure_vbus_() {
+  return this->state_ != PdState::PD_STATE_ERROR &&
+         (!this->attached_ ||
+          (!this->waiting_for_source_caps_ && !this->request_pending_ && !this->retry_request_pending_ &&
+           !this->check_ams_() && this->state_ != PdState::PD_STATE_TRANSITION));
+}
+
+void FUSB302B::measure_vbus_() {
+  if (!this->can_measure_vbus_())
+    return;
+  // Publish on the next pass, after servicing any interrupt raised during the last comparison.
+  if (this->vbus_voltage_search_.done()) {
+    const uint16_t result_mv = this->vbus_voltage_search_.result_mv();
+    this->vbus_voltage_mv_ = result_mv;
+    this->vbus_fall_check_.on_result(result_mv, millis());
+    this->vbus_voltage_pending_ = false;
+    this->vbus_voltage_search_ = {};
+    this->enable_loop_soon_any_context();
+    return;
+  }
+
+  uint8_t status0 = 0;
+  bool ok = this->write_byte(FUSB_MEASURE, FUSB_MEASURE_MEAS_VBUS | this->vbus_voltage_search_.next_code());
+  if (ok) {
+    delayMicroseconds(VBUS_SETTLE_US);
+    ok = this->read_byte(FUSB_STATUS0, &status0) && this->write_byte(FUSB_MEASURE, FUSB_MEASURE_MDAC_CC);
+  }
+  if (!ok) {
+    this->enter_error_();
+    return;
+  }
+  this->vbus_voltage_search_.advance(status0 & FUSB_STATUS0_COMP);
+}
+#endif
 
 bool FUSB302B::init_chip_() {
   // Software reset restores all registers to their defaults
@@ -474,6 +567,12 @@ void FUSB302B::enter_error_() {
   if (this->state_ == PdState::PD_STATE_ERROR)
     return;
   ESP_LOGW(TAG, "Communication with the chip failed");
+#ifdef USE_FUSB302B_VBUS_VOLTAGE
+  if (this->vbus_voltage_sensor_ != nullptr) {
+    this->vbus_voltage_mv_ = VBUS_VOLTAGE_ERROR;
+    this->enable_loop_soon_any_context();
+  }
+#endif
   this->attached_ = false;
   this->waiting_for_source_caps_ = false;
   this->request_pending_ = false;
