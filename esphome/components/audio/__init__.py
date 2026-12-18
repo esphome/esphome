@@ -34,7 +34,7 @@ MICRO_DECODER_VERSION = "0.5.1"
 validate_micro_decoder_framework = require_idf_version(
     cv.Version(5, 5, 4), "microDecoder"
 )
-MICRO_FLAC_VERSION = "0.5.0"
+MICRO_FLAC_VERSION = "0.5.1"
 
 MEMORY_PSRAM = "psram"
 MEMORY_INTERNAL = "internal"
