@@ -285,7 +285,8 @@ void USBUartTypeFT23XX::start_input(USBUartChannelBase *channel) {
 
   const auto *ep = channel->cdc_dev_.in_ep;
 
-  auto callback = [this, channel](const usb_host::TransferStatus &status) {
+  auto callback = [channel](const usb_host::TransferStatus &status) {
+    auto *self = channel->get_parent();
     if (!status.success) {
       ESP_LOGE(TAG, "RX Transfer failed, status=%s", esp_err_to_name(status.error_code));
       channel->input_started_.store(false);
@@ -298,13 +299,13 @@ void USBUartTypeFT23XX::start_input(USBUartChannelBase *channel) {
     if (uart_data_len > 0) {
       ESP_LOGV(TAG, "RX callback: Received %zu bytes, channel=%d", uart_data_len, channel->index_);
       if (!channel->dummy_receiver_) {
-        UsbDataChunk *chunk = this->chunk_pool_.allocate();
+        UsbDataChunk *chunk = self->chunk_pool_.allocate();
         if (chunk == nullptr) {
-          this->usb_data_queue_.increment_dropped_count();
+          self->usb_data_queue_.increment_dropped_count();
           channel->input_started_.store(false);
           // Queue is full — wake the main loop to drain it, then let read_array()
           // retrigger start_input() rather than spinning here in the USB task.
-          this->enable_loop_soon_any_context();
+          self->enable_loop_soon_any_context();
           App.wake_loop_threadsafe();
           return;
         }
@@ -312,8 +313,8 @@ void USBUartTypeFT23XX::start_input(USBUartChannelBase *channel) {
         memcpy(chunk->data, status.data + 2, uart_data_len);
         chunk->length = static_cast<uint16_t>(uart_data_len);
         chunk->channel = channel;
-        this->usb_data_queue_.push(chunk);
-        this->enable_loop_soon_any_context();
+        self->usb_data_queue_.push(chunk);
+        self->enable_loop_soon_any_context();
         App.wake_loop_threadsafe();
       }
     } else if (status.data_len >= 2) {
@@ -322,9 +323,10 @@ void USBUartTypeFT23XX::start_input(USBUartChannelBase *channel) {
     }
 
     channel->input_started_.store(false);
-    this->start_input(channel);
+    self->start_input(channel);
   };
 
+  static_assert(usb_host::TransferCallback::fits_inline<decltype(callback)>());
   if (!this->transfer_in(ep->bEndpointAddress, callback, ep->wMaxPacketSize)) {
     ESP_LOGE(TAG, "RX transfer submission failed for ep=0x%02X", ep->bEndpointAddress);
     channel->input_started_.store(false);
