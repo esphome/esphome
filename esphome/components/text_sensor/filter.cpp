@@ -2,6 +2,7 @@
 #ifdef USE_TEXT_SENSOR_FILTER
 
 #include "filter.h"
+#include <limits>
 #include "text_sensor.h"
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
@@ -115,18 +116,18 @@ bool ThrottleWithPriorityFilter::new_value(std::string &value) {
 
 // Timeout
 bool TimeoutFilterBase::new_value(std::string &value) {
-  this->timeout_start_time_ = App.get_loop_component_start_time();
-  this->enable_loop();
+  this->arm_poller_(App.get_loop_component_start_time() + poll_deadline_interval(this->update_interval_));
   return true;
 }
 
-void TimeoutFilterBase::loop() {
-  if (App.get_loop_component_start_time() - this->timeout_start_time_ < this->time_period_)
-    return;
+void TimeoutFilterBase::update() {
   // Before sending, so a callback that publishes to this sensor again re-arms the timeout
-  this->disable_loop();
+  this->stop_poller();
   this->send_timeout_value();
 }
+
+// Last in App's list, so a producer due in the same poll walk publishes before the timeout fires
+float TimeoutFilterBase::get_setup_priority() const { return std::numeric_limits<float>::lowest(); }
 
 void TimeoutFilterBase::send_(const char *text, size_t len) {
   if (this->link_.is_owner()) {
@@ -143,11 +144,11 @@ bool TimeoutFilterLast::new_value(std::string &value) {
 
 bool TimeoutThrottleFilter::new_value(std::string &value) {
   TimeoutFilterLast::new_value(value);
-  return throttle_passes(this->last_input_, this->time_period_, value, this->prioritized_);
+  return throttle_passes(this->last_input_, this->update_interval_, value, this->prioritized_);
 }
 
 void TimeoutThrottleFilter::send_timeout_value() {
-  if (throttle_passes(this->last_input_, this->time_period_, this->last_, this->prioritized_))
+  if (throttle_passes(this->last_input_, this->update_interval_, this->last_, this->prioritized_))
     this->send_(this->last_.data(), this->last_.size());
 }
 
