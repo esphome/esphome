@@ -108,8 +108,10 @@ void TFLiteAudio::loop() {
   }
 
   // An engine that failed after start() runs no task for anyone.
-  if (this->engine_->is_failed() && this->wanted_)
+  if (this->engine_->is_failed() && this->wanted_) {
+    ESP_LOGE(TAG, "'%s' stopped: the audio engine failed", this->wake_word_);
     this->abort();  // as a refused start(), so a gate stays closed
+  }
 
   // The engine sees this and brings up its task. Not before setup is done: a model file may still be awaited.
   if (this->setup_done_ && this->should_listen_() && this->state_ == State::STATE_STOPPED)
