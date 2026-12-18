@@ -43,10 +43,10 @@ class HttpRequestUpdateTest : public ::testing::Test {
  protected:
   static void begin_check(HttpRequestUpdate &update, TaskResult &result) { update.begin_check_(&result); }
   static void end_check(HttpRequestUpdate &update, TaskResult &result) { update.end_check_(&result); }
-  // How long after now the first poll is armed for
-  static uint32_t first_poll_in(HttpRequestUpdate &update) {
+  // How long after `from` the first poll is armed for
+  static uint32_t first_poll_in(HttpRequestUpdate &update, uint32_t from) {
     EXPECT_TRUE(update.is_poller_armed_());
-    return update.next_update_ - millis();
+    return update.next_update_ - from;
   }
 };
 
@@ -178,7 +178,7 @@ TEST_F(HttpRequestUpdateTest, BootRetryPushesTheFirstPollAFullIntervalOut) {
   constexpr uint32_t interval = 6 * 60 * 60 * 1000;
   boot_update.set_update_interval(interval);
   boot_update.call_setup();
-  EXPECT_GT(first_poll_in(boot_update), interval - 1000);
+  EXPECT_EQ(first_poll_in(boot_update, App.get_loop_component_start_time()), interval);
 }
 
 // An interval inside the retry window arms no retry, so the first poll keeps its usual staggered start
@@ -186,7 +186,7 @@ TEST_F(HttpRequestUpdateTest, NoBootRetryKeepsTheStaggeredFirstPoll) {
   constexpr uint32_t interval = 30 * 1000;
   short_update.set_update_interval(interval);
   short_update.call_setup();
-  EXPECT_LT(first_poll_in(short_update), interval / 2);
+  EXPECT_LT(first_poll_in(short_update, millis()), interval / 2);
 }
 
 }  // namespace esphome::http_request::testing

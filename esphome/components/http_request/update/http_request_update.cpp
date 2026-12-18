@@ -39,7 +39,7 @@ void HttpRequestUpdate::setup() {
     this->initial_check_remaining_ = INITIAL_CHECK_MAX_ATTEMPTS;
     // The retry makes the boot check; the first poll, staggered by its own random offset, could otherwise land
     // right after it and fetch the same manifest again
-    this->arm_poller_(millis() + poll_deadline_interval(this->get_update_interval()));
+    this->arm_poller_(App.get_loop_component_start_time() + poll_deadline_interval(this->get_update_interval()));
     this->set_interval(INITIAL_CHECK_INTERVAL_ID, INITIAL_CHECK_INTERVAL_MS, [this]() {
       bool connected = network::is_connected();
       if (--this->initial_check_remaining_ == 0 || connected) {
