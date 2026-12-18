@@ -36,12 +36,18 @@ KEY_HIGH_PERFORMANCE_WIFI = "high_performance_wifi"  # WiFi driver buffers
 CONF_ENABLE_HIGH_PERFORMANCE = "enable_high_performance"
 CONF_TCP_SEND_BUFFER = "tcp_send_buffer"
 
-# TCP receive window of the optimized lwip tier (PSRAM not guaranteed)
+# TCP receive windows of the PSRAM and optimized (PSRAM not guaranteed) lwip tiers
+TCP_WND_PSRAM = 512000
 TCP_WND_OPTIMIZED = 65534
+TCP_MSS_PSRAM = 1436
+TCP_MSS_DEFAULT = 1440
+# A full Ethernet frame plus the header a MAC chip stores with it (8 bytes at most)
+BUFFERED_FRAME_SIZE = 1526
 # Ethernet drivers keep every queued frame in internal RAM, so ethernet-only builds
 # get a window sized for a LAN round trip and the stock lwip input mailbox. Dual
 # wifi + ethernet builds keep wifi's sizes; the ethernet component moves their
-# received frames to PSRAM instead.
+# received frames to PSRAM instead. Every window is capped further when an
+# interface reports its receive buffer with limit_tcp_window_to_receive_buffer().
 TCP_WND_ETHERNET = 16384
 TCPIP_RECVMBOX_ETHERNET = 32
 TCPIP_RECVMBOX_OPTIMIZED = 64
@@ -63,6 +69,7 @@ class NetworkData:
     require_ipv4: set[str] = field(default_factory=set)
     require_ipv6: set[str] = field(default_factory=set)
     request_ipv4_off: set[str] = field(default_factory=set)
+    receive_buffer_limit: int | None = None
 
 
 # Network priority tracking infrastructure
@@ -227,6 +234,7 @@ def require_high_performance_networking() -> None:
     - Without PSRAM: Conservative optimized settings (64 buffers, 65KB TCP windows)
     - Ethernet only: 16KB TCP windows regardless of PSRAM, because ESP-IDF
       ethernet drivers keep received frames in internal RAM
+    - SPI Ethernet chip configured: TCP windows that fit the chip's receive buffer
 
     Example:
         from esphome.components import network
@@ -279,6 +287,26 @@ def has_high_performance_networking() -> bool:
 
 
 _get_data = core_data_accessor(DOMAIN, NetworkData)
+
+
+def limit_tcp_window_to_receive_buffer(size: int) -> None:
+    """Keep the high performance TCP receive window inside a hardware receive buffer.
+
+    Call this during validation from an interface whose hardware holds at most
+    ``size`` bytes of received frames and drops the rest, such as an SPI Ethernet
+    chip. A sender may put a whole window on the wire at once, so the window is
+    capped to the full segments that fit. The window is global, so the cap also
+    applies to the other interfaces of the build; the smallest buffer wins.
+    """
+    data = _get_data()
+    if data.receive_buffer_limit is None or size < data.receive_buffer_limit:
+        data.receive_buffer_limit = size
+
+
+def _cap_tcp_window(window: int, mss: int) -> int:
+    if (limit := _get_data().receive_buffer_limit) is None:
+        return window
+    return min(window, limit // BUFFERED_FRAME_SIZE * mss)
 
 
 def _ip_request(
@@ -580,8 +608,10 @@ async def to_code(config: ConfigType) -> None:
         ethernet_only = configured_interfaces() == {INTERFACE_ETHERNET}
 
         if psram_guaranteed and not ethernet_only:
+            tcp_window = _cap_tcp_window(TCP_WND_PSRAM, TCP_MSS_PSRAM)
             _LOGGER.info(
-                "Applying high-performance lwip settings (PSRAM guaranteed): 512KB TCP windows, 512 mailbox sizes"
+                "Applying high-performance lwip settings (PSRAM guaranteed): %dKB TCP windows, 512 mailbox sizes",
+                tcp_window // 1000,
             )
             # PSRAM is guaranteed - use aggressive settings
             # Higher maximum values are allowed because CONFIG_LWIP_WND_SCALE is set to true
@@ -594,7 +624,7 @@ async def to_code(config: ConfigType) -> None:
 
             # Large TCP buffers and windows (requires PSRAM)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_SND_BUF_DEFAULT", 65534)
-            add_idf_sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT", 512000)
+            add_idf_sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT", tcp_window)
 
             # Large mailboxes for high throughput
             add_idf_sdkconfig_option("CONFIG_LWIP_TCPIP_RECVMBOX_SIZE", 512)
@@ -607,7 +637,7 @@ async def to_code(config: ConfigType) -> None:
             # TCP optimizations
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_MAXRTX", 12)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_SYNMAXRTX", 6)
-            add_idf_sdkconfig_option("CONFIG_LWIP_TCP_MSS", 1436)
+            add_idf_sdkconfig_option("CONFIG_LWIP_TCP_MSS", TCP_MSS_PSRAM)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_MSL", 60000)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_OVERSIZE_MSS", True)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_QUEUE_OOSEQ", True)
@@ -618,6 +648,7 @@ async def to_code(config: ConfigType) -> None:
                 tcp_window, tcpip_mailbox = TCP_WND_ETHERNET, TCPIP_RECVMBOX_ETHERNET
             else:
                 tcp_window, tcpip_mailbox = TCP_WND_OPTIMIZED, TCPIP_RECVMBOX_OPTIMIZED
+            tcp_window = _cap_tcp_window(tcp_window, TCP_MSS_DEFAULT)
             _LOGGER.info(
                 "Applying optimized lwip settings: %dKB TCP windows, %d entry input mailbox",
                 tcp_window // 1000,
