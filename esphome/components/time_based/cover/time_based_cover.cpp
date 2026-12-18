@@ -176,8 +176,8 @@ void TimeBasedCover::recompute_position_() {
   }
 
   const uint32_t now = millis();
-  this->position += dir * (now - this->last_recompute_time_) / action_dur;
-  this->position = clamp(this->position, 0.0f, 1.0f);
+  this->position =
+      this->position_calibration_.advance(this->position, dir * (now - this->last_recompute_time_) / action_dur);
 
   this->last_recompute_time_ = now;
 }

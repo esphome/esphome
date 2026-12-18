@@ -1,6 +1,7 @@
 #pragma once
 
 #include "esphome/components/cover/cover.h"
+#include "esphome/components/cover/position_calibration.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
@@ -39,6 +40,11 @@ class CurrentBasedCover final : public cover::Cover, public Component {
 
   void set_max_duration(uint32_t max_duration) { this->max_duration_ = max_duration; }
   void set_obstacle_rollback(float obstacle_rollback) { this->obstacle_rollback_ = obstacle_rollback; }
+#ifdef USE_COVER_POSITION_CALIBRATION
+  void set_position_calibration(const cover::PositionCalibration::Point *points) {
+    this->position_calibration_.set_points(points);
+  }
+#endif
 
   void set_malfunction_detection(bool malfunction_detection) { this->malfunction_detection_ = malfunction_detection; }
   void set_start_sensing_delay(uint32_t start_sensing_delay) { this->start_sensing_delay_ = start_sensing_delay; }
@@ -86,6 +92,7 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   uint32_t start_dir_time_{0};
   uint32_t last_publish_time_{0};
   float target_position_{0};
+  [[no_unique_address]] cover::PositionCalibration position_calibration_;
 
   cover::CoverOperation last_operation_{cover::COVER_OPERATION_OPENING};
 };
