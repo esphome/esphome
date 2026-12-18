@@ -84,5 +84,7 @@ async def to_code(config: ConfigType) -> None:
     # the handler waits until captive_portal starts it
     if not {"web_server", "prometheus"} & CORE.config.keys():
         cg.add_define("USE_WEBSERVER_BASE_PENDING_HANDLER")
+    # no MD5: the ESP8266 backend checks the image by its structure instead
+    cg.add_define("USE_OTA_WITHOUT_MD5")
     if CORE.is_esp32:
         add_idf_component(name="zorxx/multipart-parser", ref="1.0.1")
