@@ -1,0 +1,37 @@
+esphome:
+  on_boot:
+    then:
+      - drv2605.play:
+          id: haptic_lra
+          effect: 47
+      - drv2605.play:
+          id: haptic_lra
+          effect: !lambda return 1;
+      - drv2605.play:
+          id: haptic_lra
+          sequence:
+            - 1
+            - wait: 100ms
+            - 47
+      - drv2605.play:
+          id: haptic_erm
+          sequence: !lambda return std::vector<uint8_t>{1, 2};
+      - if:
+          condition:
+            drv2605.is_playing: haptic_lra
+          then:
+            - drv2605.stop: haptic_lra
+
+drv2605:
+  - id: haptic_lra
+    i2c_id: i2c_bus
+    actuator: LRA
+    rated_voltage: 2.0V
+    overdrive_voltage: 2.5V
+    resonant_frequency: 170Hz
+  - id: haptic_erm
+    i2c_id: i2c_bus
+    address: 0x5B
+    actuator: ERM
+    library: B
+    auto_calibrate: false
