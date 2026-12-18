@@ -5,6 +5,20 @@ display:
   - platform: mipi_spi
     spi_id: spi_bus
     model: t-display-s3-pro
+  - platform: mipi_spi
+    id: test_waveshare_lcd_2
+    spi_id: spi_bus
+    model: WAVESHARE-ESP32-S3-LCD-2
+    cs_pin: GPIO10
+    dc_pin: GPIO11
+    enable_pin: GPIO12
+  - platform: mipi_spi
+    id: test_waveshare_touch_lcd_2
+    spi_id: spi_bus
+    model: WAVESHARE-ESP32-S3-TOUCH-LCD-2
+    cs_pin: GPIO13
+    dc_pin: GPIO14
+    enable_pin: GPIO15
 
 lvgl:
 
