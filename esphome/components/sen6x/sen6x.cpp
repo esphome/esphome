@@ -304,7 +304,7 @@ bool SEN6XComponent::write_setup_step_(SetupStep step) {
 #ifdef USE_SEN6X_STORE_BASELINE
       // The reset in setup() cleared the learned VOC baseline; the device takes a saved state only while
       // idle and applies it when the next measurement starts, so this is the last step before the start
-      if (this->voc_sensor_ == nullptr || !this->store_baseline_)
+      if (this->voc_index_sensor_ == nullptr || !this->store_baseline_)
         return false;
       // Keyed by serial number, so each sensor gets its own state back
       this->voc_state_pref_ = global_preferences->make_preference<uint16_t[4]>(fnv1a_hash(this->serial_number_), true);
@@ -385,8 +385,8 @@ void SEN6XComponent::dump_config() {
                 this->firmware_version_major_, this->firmware_version_minor_, this->address_, this->startup_delay_ms_);
   LOG_UPDATE_INTERVAL(this);
 #ifdef USE_SEN6X_STORE_BASELINE
-  // setup() clears voc_sensor_ once it detects a variant without VOC
-  if (this->voc_sensor_ != nullptr) {
+  // setup() clears voc_index_sensor_ once it detects a variant without VOC
+  if (this->voc_index_sensor_ != nullptr) {
     ESP_LOGCONFIG(TAG, "  Store VOC baseline: %s", YESNO(this->store_baseline_));
   }
 #endif
@@ -748,7 +748,7 @@ void SEN6XComponent::parse_and_publish_number_concentration_() {
 // Last step of the poll chain, so its two transfers never interleave with another command. A failed or skipped
 // read is retried on the next update; only a state that was read is saved.
 void SEN6XComponent::store_voc_state_if_due_() {
-  if (this->voc_sensor_ == nullptr || !this->store_baseline_ ||
+  if (this->voc_index_sensor_ == nullptr || !this->store_baseline_ ||
       App.get_loop_component_start_time() - this->voc_state_stored_at_ < VOC_STATE_STORE_INTERVAL)
     return;
   // A callback of the sensors published just before may have stopped the measurement or started another command
@@ -773,7 +773,7 @@ void SEN6XComponent::store_voc_state_if_due_() {
 // last 2 hour save. The preferences syncer writes it to flash in on_shutdown(), which runs after every
 // on_safe_shutdown().
 void SEN6XComponent::on_safe_shutdown() {
-  if (this->voc_sensor_ == nullptr || !this->store_baseline_ || !this->measuring_ || this->command_blocked_())
+  if (this->voc_index_sensor_ == nullptr || !this->store_baseline_ || !this->measuring_ || this->command_blocked_())
     return;
   // Drop the poll chain, and give a command it may have just sent time to finish
   this->cancel_timeout(TIMEOUT_POLL);
