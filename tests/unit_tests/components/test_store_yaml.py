@@ -524,6 +524,15 @@ def test_redacted_inline_value_becomes_secret_ref(
             "URL with credentials",
             id="url_beside_gfonts_shorthand",
         ),
+        *(
+            pytest.param(
+                {"entry.yaml": f'x: "{scheme}://bob:hunter2@host"\n'},
+                {},
+                "URL with credentials",
+                id=f"scheme_ending_in_gfonts_{scheme}",
+            )
+            for scheme in ("web+gfonts", "x-gfonts", "a.gfonts", "mygfonts")
+        ),
         pytest.param(
             {
                 "entry.yaml": "substitutions:\n  pkg_password: hunter2\n"
