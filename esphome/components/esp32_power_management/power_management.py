@@ -42,6 +42,7 @@ CODEOWNERS = ["@rwrozelle"]
 DEPENDENCIES = ["esp32"]
 
 CONF_ENABLE_LIGHT_SLEEP = "enable_light_sleep"
+CONF_ENABLE_GPIO_WAKEUP = "enable_gpio_wakeup"
 CONF_IDLE_TIME_BEFORE_SLEEP = "idle_time_before_sleep"
 CONF_MAX_FREQUENCY = "max_frequency"
 CONF_MIN_FREQUENCY = "min_frequency"
@@ -131,7 +132,11 @@ def _validate(config: ConfigType) -> ConfigType:
             path=[CONF_MIN_FREQUENCY],
         )
     if not config[CONF_ENABLE_LIGHT_SLEEP]:
-        for key in (CONF_POWER_DOWN_PERIPHERALS, CONF_POWER_DOWN_FLASH):
+        for key in (
+            CONF_POWER_DOWN_PERIPHERALS,
+            CONF_POWER_DOWN_FLASH,
+            CONF_ENABLE_GPIO_WAKEUP,
+        ):
             if config.get(key):
                 raise cv.Invalid(
                     f"{key} requires {CONF_ENABLE_LIGHT_SLEEP}: true", path=[key]
@@ -161,6 +166,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_POWER_DOWN_PERIPHERALS): cv.boolean,
             cv.Optional(CONF_POWER_DOWN_FLASH, default=False): cv.boolean,
             cv.Optional(CONF_PROFILING, default=False): cv.boolean,
+            cv.Optional(CONF_ENABLE_GPIO_WAKEUP, default=False): cv.boolean,
             # Repurposes GPIOs as trace outputs, so keep it out of the visual editor.
             cv.Optional(
                 CONF_TRACE, default=False, visibility=cv.Visibility.YAML_ONLY
@@ -204,9 +210,12 @@ async def to_code(config: ConfigType) -> None:
             cg.add_build_flag(f"-Wl,--undefined=__wrap_{symbol}")
     if config[CONF_POWER_DOWN_PERIPHERALS]:
         add_idf_sdkconfig_option("CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP", True)
-        add_idf_sdkconfig_option("CONFIG_PM_LIGHT_SLEEP_CALLBACKS", True)
+        if config[CONF_ENABLE_GPIO_WAKEUP]:
+            add_idf_sdkconfig_option("CONFIG_PM_LIGHT_SLEEP_CALLBACKS", True)
     if config[CONF_POWER_DOWN_FLASH]:
         add_idf_sdkconfig_option("CONFIG_ESP_SLEEP_POWER_DOWN_FLASH", True)
+    if config[CONF_ENABLE_GPIO_WAKEUP]:
+        cg.add_define("USE_GPIO_LIGHTSLEEP_WAKEUP")
 
     ot_conf = CORE.config.get(CONF_OPENTHREAD)
     # A polling (sleepy) Thread end device cannot answer neighbour solicitations.

@@ -57,7 +57,7 @@ static gpio_mode_t flags_to_mode(gpio::Flags flags) {
   return GPIO_MODE_DISABLE;
 }
 
-#ifdef CONFIG_FREERTOS_USE_TICKLESS_IDLE
+#ifdef USE_GPIO_LIGHTSLEEP_WAKEUP
 #ifdef CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP
 static ISRFuncArg *wakeup_args = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static portMUX_TYPE wakeup_args_mux =
@@ -215,7 +215,7 @@ ISRInternalGPIOPin ESP32InternalGPIOPin::to_isr() const {
   return ISRInternalGPIOPin(this);
 }
 
-#ifdef CONFIG_FREERTOS_USE_TICKLESS_IDLE
+#ifdef USE_GPIO_LIGHTSLEEP_WAKEUP
 static void IRAM_ATTR arm_opposite(const ISRFuncArg *arg, bool level) {
   gpio_int_type_t type = level ? GPIO_INTR_LOW_LEVEL : GPIO_INTR_HIGH_LEVEL;
   gpio_hal_set_intr_type(&GPIO_HAL, arg->pin, type);
@@ -281,7 +281,7 @@ void ESP32InternalGPIOPin::attach_interrupt_(void (*func)(void *), void *arg, gp
     isr_service_installed = true;
   }
 
-#ifndef CONFIG_FREERTOS_USE_TICKLESS_IDLE
+#ifndef USE_GPIO_LIGHTSLEEP_WAKEUP
   gpio_set_intr_type(this->get_pin_num(), idf_type);
   gpio_isr_handler_add(this->get_pin_num(), func, arg);
   return;
@@ -402,7 +402,7 @@ void ESP32InternalGPIOPin::setup() {
 }
 
 void ESP32InternalGPIOPin::pin_mode(gpio::Flags flags) {
-#if defined(CONFIG_FREERTOS_USE_TICKLESS_IDLE) && defined(CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP) && \
+#if defined(USE_GPIO_LIGHTSLEEP_WAKEUP) && defined(CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP) && \
     (SOC_RTCIO_PIN_COUNT > 0)
   // in case ext1 wakeup was used normal gpio mode needs to be re-enabled
   if (this->wake_enabled_) {
@@ -439,7 +439,7 @@ void ESP32InternalGPIOPin::digital_write(bool value) {
 }
 void ESP32InternalGPIOPin::detach_interrupt() const {
   gpio_intr_disable(this->get_pin_num());
-#ifdef CONFIG_FREERTOS_USE_TICKLESS_IDLE
+#ifdef USE_GPIO_LIGHTSLEEP_WAKEUP
 #ifdef CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP
   gpio_isr_handler_remove(this->get_pin_num());
   if (esp_sleep_is_valid_wakeup_gpio(this->get_pin_num())) {
@@ -495,7 +495,7 @@ void IRAM_ATTR ISRInternalGPIOPin::clear_interrupt() {
 void IRAM_ATTR ISRInternalGPIOPin::pin_mode(gpio::Flags flags) {
   auto *pin = static_cast<ESP32InternalGPIOPin *>(this->arg_);
   const gpio_num_t num = pin->get_pin_num();
-#if defined(CONFIG_FREERTOS_USE_TICKLESS_IDLE) && defined(CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP) && \
+#if defined(USE_GPIO_LIGHTSLEEP_WAKEUP) && defined(CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP) && \
     (SOC_RTCIO_PIN_COUNT > 0)
   // in case ext1 wakeup was used normal gpio mode needs to be re-enabled
   if (pin->wake_enabled_) {

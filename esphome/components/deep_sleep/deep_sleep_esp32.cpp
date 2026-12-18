@@ -126,7 +126,7 @@ void DeepSleepComponent::deep_sleep_() {
 #endif
 #endif
 
-#ifdef CONFIG_FREERTOS_USE_TICKLESS_IDLE
+#ifdef USE_GPIO_LIGHTSLEEP_WAKEUP
   // disable other gpio wakesources
   esp32::disable_gpio_wakeups();
 #endif

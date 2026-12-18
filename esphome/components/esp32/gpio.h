@@ -11,7 +11,7 @@ namespace esphome::esp32 {
 static_assert(GPIO_NUM_MAX <= 256, "gpio_num_t has too many values for uint8_t");
 static_assert(GPIO_DRIVE_CAP_MAX <= 4, "gpio_drive_cap_t has too many values for 2-bit field");
 
-#ifdef CONFIG_FREERTOS_USE_TICKLESS_IDLE
+#ifdef USE_GPIO_LIGHTSLEEP_WAKEUP
 struct ISRFuncArg {
   uint8_t pin;
   int8_t rtc_pin;
@@ -69,7 +69,7 @@ class ESP32InternalGPIOPin final : public GPIOPin {
 
  protected:
   void attach_interrupt_(void (*func)(void *), void *arg, gpio::InterruptType type) const;
-#ifdef CONFIG_FREERTOS_USE_TICKLESS_IDLE
+#ifdef USE_GPIO_LIGHTSLEEP_WAKEUP
   void enable_wakeup_(gpio_int_type_t type) const;
 #ifdef CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP
   void disable_wakeup_() const;
@@ -86,7 +86,7 @@ class ESP32InternalGPIOPin final : public GPIOPin {
     uint8_t rtc_io : 5;          // RTC IO number + 1, 0 when not an RTC IO; set by to_isr()
   } pin_flags_{};                // Total: 1 byte
   gpio::Flags isr_flags_{};      // Mode last set by ISRInternalGPIOPin::pin_mode()
-#ifdef CONFIG_FREERTOS_USE_TICKLESS_IDLE
+#ifdef USE_GPIO_LIGHTSLEEP_WAKEUP
 #ifdef CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP
   mutable bool wake_enabled_{false};
 #endif
