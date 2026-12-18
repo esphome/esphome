@@ -1,0 +1,14 @@
+# OV5640 autofocus
+packages:
+  i2c_camera: !include ../../test_build_components/common/i2c_camera/esp32-idf.yaml
+
+esp32_camera:
+  autofocus:
+    mode: MANUAL
+    timeout: 1s
+
+esphome:
+  on_boot:
+    - priority: -100
+      then:
+        - esp32_camera.trigger_focus: test_camera

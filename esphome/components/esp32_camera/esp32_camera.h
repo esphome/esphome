@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <esp_camera.h>
+#include <esp_camera_af.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include "esphome/core/automation.h"
@@ -85,6 +86,11 @@ enum ESP32SpecialEffect {
   ESP32_SPECIAL_EFFECT_GREEN_TINT = 4U,
   ESP32_SPECIAL_EFFECT_BLUE_TINT = 5U,
   ESP32_SPECIAL_EFFECT_SEPIA = 6U,
+};
+
+enum ESP32AutofocusMode {
+  ESP32_AF_MODE_AUTO = 0,    // the sensor keeps the image in focus
+  ESP32_AF_MODE_MANUAL = 1,  // focus on trigger_focus()
 };
 
 enum class FramebufferTaskState : uint8_t {
@@ -197,6 +203,17 @@ class ESP32Camera final : public camera::Camera {
     this->capture_callback_.add(std::forward<F>(callback));
   }
 #endif  // USE_ESP32_CAMERA_CAPTURE
+#ifdef USE_ESP32_CAMERA_AUTOFOCUS
+  /// timeout_ms bounds the wait for the autofocus firmware only, the driver fixes the other waits
+  void set_autofocus(ESP32AutofocusMode mode, uint32_t timeout_ms) {
+    this->af_mode_ = mode;
+    this->af_timeout_ms_ = timeout_ms;
+  }
+  /// Run one autofocus cycle (OV5640 only); false when the sensor has no autofocus.
+  bool trigger_focus();
+  /// True when the sensor has autofocus; meant for lambdas.
+  bool supports_autofocus() const { return this->af_supported_; }
+#endif  // USE_ESP32_CAMERA_AUTOFOCUS
 
   /* public API (derivated) */
   void setup() override;
@@ -250,6 +267,11 @@ class ESP32Camera final : public camera::Camera {
   bool start_framebuffer_task_();
   void release_current_image_(bool return_frame);
   void restart_driver_step_();
+#ifdef USE_ESP32_CAMERA_AUTOFOCUS
+  void init_autofocus_();
+  /// Upload the autofocus firmware, which blocks for a few seconds; the caller raises the task watchdog.
+  bool load_autofocus_();
+#endif
 #ifdef USE_ESP32_CAMERA_CAPTURE
   void cancel_capture_();
   bool advance_capture_(uint32_t now, uint8_t requesters);
@@ -296,6 +318,14 @@ class ESP32Camera final : public camera::Camera {
   uint32_t max_update_interval_{1000};
   uint32_t idle_update_interval_{15000};
 
+#ifdef USE_ESP32_CAMERA_AUTOFOCUS
+  // Manual unless an autofocus: block says otherwise, so a trigger_focus action alone starts nothing at boot
+  ESP32AutofocusMode af_mode_{ESP32_AF_MODE_MANUAL};
+  uint32_t af_timeout_ms_{2000};
+  bool af_supported_{false};
+  // The sensor loses the autofocus firmware whenever the driver starts
+  bool af_loaded_{false};
+#endif
   esp_err_t init_error_{ESP_OK};
   bool driver_restart_pending_{false};
   std::atomic<FramebufferTaskState> task_state_{FramebufferTaskState::FRAMEBUFFER_TASK_STATE_STOPPED};
