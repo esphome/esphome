@@ -77,40 +77,8 @@ void ESPHomeOTAComponent::setup() {
     }
   }
 #endif
-  // monitored for incoming connections
-  if (!this->server_.open(socket::IP_DOMAIN, SOCK_STREAM, 0, true)) {
-    this->server_failed_(LOG_STR("creation"));
-    return;
-  }
-  int enable = 1;
-  int err = this->server_.setsockopt(SOL_SOCKET, SO_REUSEADDR, &enable, sizeof(int));
-  if (err != 0) {
-    this->log_socket_error_(LOG_STR("reuseaddr"));
-    // we can still continue
-  }
-  err = this->server_.setblocking(false);
-  if (err != 0) {
-    this->server_failed_(LOG_STR("nonblocking"));
-    return;
-  }
-
-  struct sockaddr_storage server;
-
-  socklen_t sl = socket::set_sockaddr_any((struct sockaddr *) &server, sizeof(server), this->port_);
-  if (sl == 0) {
-    this->server_failed_(LOG_STR("set sockaddr"));
-    return;
-  }
-
-  err = this->server_.bind((struct sockaddr *) &server, sl);
-  if (err != 0) {
-    this->server_failed_(LOG_STR("bind"));
-    return;
-  }
-
-  err = this->server_.listen(1);  // Only one client at a time
-  if (err != 0) {
-    this->server_failed_(LOG_STR("listen"));
+  if (!socket::socket_ip_listen_tcp(this->server_, this->port_, 1, TAG)) {  // Only one client at a time
+    this->mark_failed(LOG_STR("listen socket failed"));
     return;
   }
 
@@ -826,12 +794,6 @@ void ESPHomeOTAComponent::log_start_(const LogString *phase) {
 
 void ESPHomeOTAComponent::log_remote_closed_(const LogString *during) {
   ESP_LOGW(TAG, "Remote closed at %s", LOG_STR_ARG(during));
-}
-
-void ESPHomeOTAComponent::server_failed_(const LogString *msg) {
-  this->log_socket_error_(msg);
-  this->server_.close();
-  this->mark_failed();
 }
 
 bool ESPHomeOTAComponent::handle_read_error_(ssize_t read, const LogString *desc) {
