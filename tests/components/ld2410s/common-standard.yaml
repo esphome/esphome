@@ -1,0 +1,19 @@
+ld2410s:
+  id: ld2410s_standard
+  uart_id: uart_bus
+
+# Standard output without any settings entity: the output mode session must build without the parameter code
+switch:
+  - platform: ld2410s
+    ld2410s_id: ld2410s_standard
+    standard_output:
+      name: Standard Output
+
+sensor:
+  - platform: ld2410s
+    ld2410s_id: ld2410s_standard
+    target_gate:
+      name: Target Gate
+    gate_3:
+      energy:
+        name: Gate 3 Energy

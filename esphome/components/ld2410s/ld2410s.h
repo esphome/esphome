@@ -10,13 +10,20 @@
 #endif
 #ifdef USE_SENSOR
 #include "esphome/components/sensor/sensor.h"
+#include "esphome/components/sensor/sensor_with_dedup.h"
 #endif
 #include "esphome/components/ld24xx/ld24xx.h"
-#ifdef USE_LD2410S_VERSION
+#if defined(USE_LD2410S_VERSION) || (defined(USE_TEXT_SENSOR) && defined(USE_LD2410S_STANDARD_OUTPUT))
 #include "esphome/components/text_sensor/text_sensor.h"
+#endif
+#if defined(USE_SWITCH) && defined(USE_LD2410S_STANDARD_OUTPUT)
+#include "esphome/components/switch/switch.h"
 #endif
 #if defined(USE_NUMBER) && defined(USE_LD2410S_PARAMETERS)
 #include "esphome/components/number/number.h"
+#endif
+#ifdef USE_LD2410S_CALIBRATION_START
+#include "esphome/core/preferences.h"
 #endif
 #if defined(USE_SELECT) && defined(USE_LD2410S_PARAMETERS)
 #include "esphome/components/select/select.h"
@@ -30,20 +37,39 @@ static_assert(RX_BUFFER_SIZE <= 255, "frame lengths are kept in a byte");
 // Minimal output: header, state, distance low, distance high, footer
 using ShortDataFrameFormat = FrameFormat<FrameHeader<0x6E>, FrameFixedLength<5>>;
 
-/// The module's common parameters, in the order the parameter read answers them
+/// The module's common parameters, in the order they are written and the parameter read answers them. The module
+/// checks the nearest and the farthest gate against the other's current value, so the nearest gate goes first.
 enum class Parameter : uint8_t {
-  PARAMETER_MAX_DISTANCE,
   PARAMETER_MIN_DISTANCE,
+  PARAMETER_MAX_DISTANCE,
   PARAMETER_NO_DELAY,
   PARAMETER_STATUS_FREQUENCY,
   PARAMETER_DISTANCE_FREQUENCY,
   PARAMETER_RESPONSE_SPEED,
+#ifdef USE_LD2410S_WAKE_UP_EXTENSION
+  PARAMETER_WAKE_UP_RANGE_EXTENSION,
+#endif
   PARAMETER_COUNT,
 };
 static constexpr uint8_t PARAMETER_COUNT = static_cast<uint8_t>(Parameter::PARAMETER_COUNT);
 // Response speed values, in the order of the select's options (Normal, Fast)
 static constexpr uint8_t RESPONSE_SPEEDS[] PROGMEM = {5, 10};
 static constexpr uint8_t RESPONSE_SPEED_COUNT = sizeof(RESPONSE_SPEEDS);
+#if defined(USE_LD2410S_STANDARD_OUTPUT) || defined(USE_LD2410S_FACTORY_RESET) || defined(USE_LD2410S_THRESHOLDS)
+// Distance gates of 0.7 m the module reports energy and takes thresholds for
+static constexpr uint8_t GATE_COUNT = 16;
+#endif
+#ifdef USE_LD2410S_THRESHOLDS
+/// The gate threshold tables, in dB, in the order of the detection states that use them
+enum class Threshold : uint8_t {
+  THRESHOLD_TRIGGER,  // state 0: the first movement
+  THRESHOLD_CONFIRM,  // state 1: confirms that movement before presence is reported
+  THRESHOLD_HOLD,     // state 2: every movement above it keeps presence
+  THRESHOLD_STILL,    // state 3: a person sitting still, gates 0 to 7 only
+  THRESHOLD_COUNT,
+};
+static constexpr uint8_t THRESHOLD_COUNT = static_cast<uint8_t>(Threshold::THRESHOLD_COUNT);
+#endif
 
 class LD2410SComponent final : public Component, public uart::UARTDevice {
 #ifdef USE_BINARY_SENSOR
@@ -58,9 +84,30 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
 #if defined(USE_SELECT) && defined(USE_LD2410S_PARAMETERS)
   SUB_SELECT(response_speed)
 #endif
+#ifdef USE_LD2410S_CALIBRATION
+#ifdef USE_SENSOR
+  SUB_SENSOR_WITH_DEDUP(calibration_progress, uint8_t)
+#endif
+#ifdef USE_BINARY_SENSOR
+  SUB_BINARY_SENSOR(calibration_running)
+#endif
+#endif
+#if defined(USE_NUMBER) && defined(USE_LD2410S_CALIBRATION_START)
+  SUB_NUMBER(scan_time)
+#endif
+#if defined(USE_SWITCH) && defined(USE_LD2410S_STANDARD_OUTPUT)
+  SUB_SWITCH(standard_output)
+#endif
+#if defined(USE_SENSOR) && defined(USE_LD2410S_STANDARD_OUTPUT)
+  SUB_SENSOR(detection_state)
+  SUB_SENSOR_WITH_DEDUP(target_gate, uint8_t)
+#endif
+#if defined(USE_TEXT_SENSOR) && defined(USE_LD2410S_STANDARD_OUTPUT)
+  SUB_TEXT_SENSOR(detection_state)
+#endif
 
  public:
-  void setup() override { this->status_set_warning(); }  // cleared once the module acknowledged the init sequence
+  void setup() override;
   void loop() override;
   void dump_config() override;
 
@@ -78,6 +125,34 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
 #ifdef USE_SELECT
   void control_response_speed(select::Select *select, size_t index);
 #endif
+#ifdef USE_LD2410S_THRESHOLDS
+  void set_threshold_number(Threshold table, uint8_t gate, number::Number *number) {
+    this->threshold_numbers_[static_cast<uint8_t>(table)][gate] = number;
+  }
+  /// Stores the number's gate threshold; loop() then writes the changed gates to the module.
+  void control_threshold(number::Number *number, float value);
+#endif
+#endif
+#ifdef USE_LD2410S_CALIBRATION_START
+  /// Starts the module's automatic threshold generation with the pressed button's factors (dB); the area must be
+  /// empty while it runs.
+  void start_calibration(uint8_t trigger_factor, uint8_t hold_factor);
+#ifdef USE_NUMBER
+  /// Stores the scan time on this device; the module gets it with the next calibration.
+  void control_scan_time(number::Number *number, float value);
+#endif
+#endif
+#ifdef USE_LD2410S_STANDARD_OUTPUT
+#ifdef USE_SENSOR
+  void set_energy_sensor(uint8_t gate, sensor::Sensor *sensor) { this->energy_sensors_[gate].set_sensor(sensor); }
+#endif
+  /// Switches between minimal frames and standard frames that carry the energy of every gate.
+  void set_standard_output(bool standard);
+#endif
+#ifdef USE_LD2410S_FACTORY_RESET
+  /// Writes every stored parameter and all four gate threshold tables with the values the module takes when its
+  /// settings flash is empty, then reads the parameters back.
+  void factory_reset();
 #endif
 
  protected:
@@ -89,8 +164,25 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
 #ifdef USE_LD2410S_PARAMETERS
   bool handle_parameters_(const uint8_t *values, uint16_t len);
 #endif
-#ifdef USE_LD2410S_VERSION
   bool handle_version_(const uint8_t *values, uint16_t len);
+#ifdef USE_LD2410S_THRESHOLDS
+  /// Returns false when the answer is cut short.
+  bool handle_thresholds_(uint8_t table, const uint8_t *values, uint16_t len);
+  void publish_thresholds_(uint8_t table);
+#endif
+#ifdef USE_LD2410S_STANDARD_OUTPUT
+  /// Publishes the detection state and, from standard frames (target_gate_distance >= 0), the gate of the target.
+  void publish_detection_(uint8_t state, int32_t target_gate_distance);
+#ifdef USE_SENSOR
+  void handle_energy_(const uint8_t *values, uint8_t state);
+#endif
+#endif
+#ifdef USE_LD2410S_CALIBRATION
+  void handle_calibration_progress_(uint16_t progress, uint32_t now);
+  /// True from the start of a calibration session until the scan is over and settled.
+  bool scanning_() const;
+  /// Runs the whole init again: the module restarted at the end of the scan.
+  void finish_calibration_(uint32_t now);
 #endif
   void count_dropped_frame_() {
     if (this->dropped_frames_ < UINT8_MAX) {
@@ -98,10 +190,21 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
     }
   }
   void start_sequence_(const uint16_t *sequence, uint8_t length, uint32_t now);
+#if defined(USE_LD2410S_PARAMETERS) || defined(USE_LD2410S_STANDARD_OUTPUT)
+  /// Starts a configuration session after the pause, keeping presence through the detection restart it causes.
+  void start_session_(const uint16_t *sequence, uint8_t length, uint32_t now);
+#endif
+#ifdef USE_LD2410S_FACTORY_RESET
+  void start_factory_reset_(uint32_t now);
+#endif
   void restart_init_(uint32_t at);
   void run_sequence_(uint32_t now);
+  /// Moves to the next command of the sequence, after the pause; ends the sequence after its last command.
+  void next_step_(uint32_t now);
   uint16_t current_command_() const;
   void send_command_(uint16_t command);
+  /// Logs once when the bytes outside a frame start an error text the module prints when it stops.
+  void check_error_text_(uint8_t c);
   void publish_target_(bool target, uint16_t distance);
 #ifdef USE_LD2410S_PARAMETERS
   void publish_parameters_();
@@ -110,12 +213,40 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
 #if defined(USE_NUMBER) && defined(USE_LD2410S_PARAMETERS)
   number::Number *numbers_[PARAMETER_COUNT]{};  // null for parameters without a number
 #endif
+#ifdef USE_LD2410S_THRESHOLDS
+  number::Number *threshold_numbers_[THRESHOLD_COUNT][GATE_COUNT]{};  // null for gates without a number
+#endif
+#if defined(USE_SENSOR) && defined(USE_LD2410S_STANDARD_OUTPUT)
+  sensor::SensorWithDedup<uint8_t> energy_sensors_[GATE_COUNT]{};
+#endif
 
   const uint16_t *sequence_{nullptr};  // PROGMEM; null while nothing is being sent
   uint32_t next_send_at_{0};
   uint32_t last_frame_at_{0};
   uint32_t last_rx_{0};
+#ifdef USE_LD2410S_STANDARD_OUTPUT
+  uint32_t output_mode_sent_at_{0};  // when the module last acknowledged the output mode
+#endif
+#ifdef USE_LD2410S_CALIBRATION
+  uint32_t last_progress_at_{0};
+#endif
+#ifdef USE_LD2410S_CALIBRATION_START
+  ESPPreferenceObject scan_time_pref_;
+  uint16_t scan_time_{120};  // seconds
+  uint8_t trigger_factor_{2};
+  uint8_t hold_factor_{1};
+#endif
+  uint32_t error_text_{0};  // the last four bytes outside a frame
 #ifdef USE_LD2410S_PARAMETERS
+  uint32_t parameters_changed_at_{0};
+#ifdef USE_LD2410S_THRESHOLDS
+  uint32_t thresholds_changed_at_{0};
+  uint16_t thresholds_changed_[THRESHOLD_COUNT]{};     // one bit per gate still to be written
+  uint16_t thresholds_sent_{0};                        // gates of the threshold write waiting for its acknowledgement
+  uint8_t thresholds_[THRESHOLD_COUNT][GATE_COUNT]{};  // dB; the wire field is 32 bits
+  uint8_t thresholds_known_{0};                        // one bit per table the module answered since the last init
+#endif
+  uint32_t presence_held_at_{0};
   uint8_t parameters_[PARAMETER_COUNT]{};  // all fit a byte: gates, seconds, tenths of a hertz, speed
 #endif
   LengthFrameReader<RX_BUFFER_SIZE, ld24xx::CmdFrameFormat, ld24xx::DataFrameFormat, ShortDataFrameFormat> reader_;
@@ -123,11 +254,36 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   uint8_t step_{0};
   uint8_t step_timeouts_{0};
   uint8_t dropped_frames_{0};  // since the last accepted data frame, saturates at 255
+  uint8_t failed_inits_{0};    // sessions given up without an answer since the last init finished, up to 4
+#ifdef USE_LD2410S_FACTORY_RESET
+  uint8_t factory_reset_attempts_{0};  // sessions started for the pending reset
+  bool factory_reset_pending_{false};  // kept through a re-init, so an interrupted reset runs again
+#endif
+#ifdef USE_LD2410S_CALIBRATION
+  uint8_t calibration_progress_{0};  // percent, last reported by the module
+  bool calibrating_{false};
+#endif
+#ifdef USE_LD2410S_CALIBRATION_START
+  bool calibration_pending_{false};
+#endif
+#if defined(USE_SENSOR) && defined(USE_LD2410S_STANDARD_OUTPUT)
+  uint8_t energy_last_frame_[GATE_COUNT * 4]{};  // raw energy bytes of the last frame, to skip repeats
+  uint8_t energy_zero_frames_[GATE_COUNT]{};     // new frames in a row with a raw 0, up to ENERGY_ZERO_FRAMES
+#endif
+#ifdef USE_LD2410S_STANDARD_OUTPUT
+  Deduplicator<uint8_t> detection_state_{};
+  bool standard_output_{false};
+  bool output_mode_pending_{false};
+#endif
   bool awaiting_ack_{false};
   bool init_done_{false};
+  bool error_text_logged_{false};
+  bool firmware_supported_{false};  // the module reported firmware 1.1.1 in the current init
 #ifdef USE_LD2410S_PARAMETERS
   bool parameters_known_{false};  // the module answered the parameter read at least once
   bool parameters_dirty_{false};
+  bool target_{false};         // presence in the module's last frame
+  bool presence_held_{false};  // presence stays published through a write session until the module confirms it
 #endif
 };
 
