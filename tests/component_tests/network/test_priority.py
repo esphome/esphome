@@ -16,6 +16,7 @@ from esphome.components.network import (
     _validate_priority_list,
     get_network_priority,
 )
+from esphome.config import load_config
 from esphome.const import CONF_PRIORITY, PlatformFramework
 from esphome.core import CORE
 import esphome.final_validate as fv
@@ -44,20 +45,16 @@ def test_normalizes_mixed_case_to_lowercase() -> None:
 
 
 def test_accepts_all_supported_interface_types() -> None:
-    # Only ethernet and wifi are currently accepted. Other interface types
-    # (openthread, modem) will be added when their setup-priority consumers
-    # land — see NETWORK_PLAN.md.
-    result = _validate_priority_list(["ethernet", "wifi"])
-    assert [e["interface"] for e in result] == ["ethernet", "wifi"]
+    # openthread will be added when its setup-priority consumer lands.
+    result = _validate_priority_list(["ethernet", "modem", "wifi"])
+    assert [e["interface"] for e in result] == ["ethernet", "modem", "wifi"]
 
 
 def test_rejects_not_yet_supported_interface() -> None:
-    # openthread / modem are in the long-term roadmap but no setup-priority
-    # consumer is wired yet, so VALID_NETWORK_TYPES excludes them today.
+    # openthread is on the roadmap but has no setup-priority consumer yet, so
+    # VALID_NETWORK_TYPES excludes it today.
     with pytest.raises(Invalid):
         _validate_priority_list(["ethernet", "openthread"])
-    with pytest.raises(Invalid):
-        _validate_priority_list(["wifi", "modem"])
 
 
 def test_single_interface_is_valid() -> None:
@@ -217,6 +214,100 @@ def test_no_primary_interface_define_without_priority(
     )
 
 
+def _priority_order_define() -> str | None:
+    return next(
+        (str(d.value) for d in CORE.defines if d.name == "NETWORK_PRIORITY_ORDER"),
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("config_file", "order"),
+    [
+        ("priority_wifi_first.yaml", ["WIFI", "ETHERNET"]),
+        ("priority_ethernet_first.yaml", ["ETHERNET", "WIFI"]),
+        ("priority_wifi_modem.yaml", ["WIFI", "MODEM"]),
+        ("priority_modem_wifi.yaml", ["MODEM", "WIFI"]),
+        ("priority_single.yaml", ["WIFI"]),
+        # A Wi-Fi that stays an access point needs no place in the list
+        ("priority_modem_only_with_wifi_ap.yaml", ["MODEM"]),
+    ],
+)
+def test_priority_order_define_follows_declared_order(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    config_file: str,
+    order: list[str],
+) -> None:
+    generate_main(component_config_path(config_file))
+    assert _priority_order_define() == ", ".join(
+        f"esphome::network::NetworkInterface::NETWORK_INTERFACE_{iface}"
+        for iface in order
+    )
+
+
+@pytest.mark.parametrize(
+    ("config_file", "missing"),
+    [
+        ("priority_wifi_only_with_modem_rejected.yaml", "modem"),
+        ("priority_modem_only_with_wifi_rejected.yaml", "wifi"),
+    ],
+)
+def test_priority_must_list_every_configured_interface(
+    component_config_path: Callable[[str], Path],
+    config_file: str,
+    missing: str,
+) -> None:
+    """An unlisted interface would stay up outside the arbitration and the reported address."""
+    CORE.config_path = component_config_path(config_file)
+    res = load_config({})
+    message = (
+        "'network: priority:' must list every configured network interface; "
+        f"missing: {missing}"
+    )
+    assert any(message in str(err) for err in res.errors), res.errors
+
+
+def test_wifi_and_ethernet_missing_from_list_reported_once(
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """The ethernet component already reports a list that misses wifi or ethernet."""
+    CORE.config_path = component_config_path("priority_ethernet_only_with_wifi.yaml")
+    res = load_config({})
+    errors = [str(err) for err in res.errors]
+    assert any("must list both interfaces; missing: wifi" in err for err in errors)
+    assert not any("every configured network interface" in err for err in errors)
+
+
+def test_no_priority_order_define_without_priority(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """Without a priority list the reported address keeps its fixed order."""
+    generate_main(component_config_path("wifi_only.yaml"))
+    assert _priority_order_define() is None
+
+
+def test_modem_takes_its_setup_priority_from_the_list(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    main_cpp = generate_main(component_config_path("priority_wifi_modem.yaml"))
+    modem_priority = NETWORK_PRIORITY_BASE - NETWORK_PRIORITY_STEP
+    assert re.search(
+        rf"modem_modemcomponent_id->set_setup_priority\({modem_priority}f?\);",
+        main_cpp,
+    )
+
+
+def test_modem_keeps_its_own_setup_priority_without_a_list(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    main_cpp = generate_main(component_config_path("modem_wifi_no_priority.yaml"))
+    assert "modem_modemcomponent_id->set_setup_priority(" not in main_cpp
+
+
 def _dns_per_default_netif_option() -> bool | None:
     return sdkconfig_option("CONFIG_ESP_NETIF_SET_DNS_PER_DEFAULT_NETIF")
 
@@ -227,6 +318,8 @@ def _dns_per_default_netif_option() -> bool | None:
         "priority_wifi_first.yaml",
         "priority_ethernet_first.yaml",
         "priority_arduino.yaml",
+        "priority_wifi_modem.yaml",
+        "priority_modem_wifi.yaml",
     ],
 )
 def test_multi_interface_priority_enables_default_route_arbitration(
