@@ -14,6 +14,7 @@
 #include "esphome/core/util.h"
 
 #include <cstdlib>
+#include <type_traits>
 
 #ifdef USE_LIGHT
 #include "esphome/components/light/light_json_schema.h"
@@ -1758,187 +1759,136 @@ void WebServer::water_heater_json_(water_heater::WaterHeater *obj, JsonDetail st
 }
 #endif
 
-#ifdef USE_INFRARED
-void WebServer::handle_infrared_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (infrared::Infrared *obj : App.get_infrareds()) {
+#if defined(USE_INFRARED) || defined(USE_RADIO_FREQUENCY)
+// The shared helpers only save flash when both domains call them; with one, inline them into their only caller
+#if defined(USE_INFRARED) && defined(USE_RADIO_FREQUENCY)
+#define IR_RF_SHARED_HELPER
+#else
+#define IR_RF_SHARED_HELPER ESPHOME_ALWAYS_INLINE inline
+#endif
+
+template<auto SET_FREQUENCY, typename Entities>
+void WebServer::handle_ir_rf_request_(AsyncWebServerRequest *request, const UrlMatch &match, const Entities &entities,
+                                      ParamNameType frequency_param) {
+  using Entity = std::remove_pointer_t<typename Entities::value_type>;
+  for (Entity *obj : entities) {
     auto entity_match = match.match_entity(obj);
     if (!entity_match.matched)
       continue;
 
-    if (request->method() == HTTP_GET && entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->infrared_json_(obj, detail, builder);
-      send_json(request, builder);
+    IrRfTransmitArgs args;
+    if (!this->ir_rf_request_(
+            request, match, entity_match.action_is_empty, obj, frequency_param, args,
+            [](WebServer *web_server, ir_rf_base::IrRfEntity *entity, JsonDetail detail, json::JsonBuilder &builder) {
+              web_server->ir_rf_json_(static_cast<Entity *>(entity), detail, builder);
+            }))
       return;
-    }
-    if (!match.method_equals(ESPHOME_F("transmit"))) {
-      request->send(404);
-      return;
-    }
 
-    // Only allow transmit if the device supports it
-    if (!obj->has_transmitter()) {
-      request->send(400, ESPHOME_F("text/plain"), ESPHOME_F("Device does not support transmission"));
-      return;
-    }
-
-    // Parse parameters
     auto call = obj->make_call();
-
-    // Parse carrier frequency (optional)
-    {
-      auto value = parse_number<uint32_t>(request->arg(ESPHOME_F("carrier_frequency")).c_str());
-      if (value.has_value()) {
-        call.set_carrier_frequency(*value);
-      }
-    }
-
-    // Parse repeat count (optional, defaults to 1)
-    {
-      auto value = parse_number<uint32_t>(request->arg(ESPHOME_F("repeat_count")).c_str());
-      if (value.has_value()) {
-        call.set_repeat_count(*value);
-      }
-    }
-
-    // Parse base64url-encoded raw timings (required)
-    // Base64url is URL-safe: uses A-Za-z0-9-_ (no special characters needing escaping)
-    const auto &data_arg = request->arg(ESPHOME_F("data"));
-
-    // Validate base64url is not empty (also catches missing parameter since arg() returns empty string)
-    // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
-    if (data_arg.length() == 0) {  // NOLINT(readability-container-size-empty)
-      request->send(400, ESPHOME_F("text/plain"), ESPHOME_F("Missing or empty 'data' parameter"));
-      return;
-    }
-
-    // Defer to main loop for thread safety. Move encoded string into lambda to ensure
-    // it outlives the call - set_raw_timings_base64url stores a pointer, so the string
-    // must remain valid until perform() completes.
-    // ESP8266 also needs this because ESPAsyncWebServer callbacks run in "sys" context.
-    this->defer([call, encoded = std::string(data_arg.c_str(), data_arg.length())]() mutable {
-      call.set_raw_timings_base64url(encoded);
+    if (args.frequency.has_value())
+      (call.*SET_FREQUENCY)(*args.frequency);
+    call.set_repeat_count(args.repeat_count);
+    // Defer to the main loop for thread safety; ESP8266 needs it too, since ESPAsyncWebServer callbacks run in "sys"
+    // context. set_raw_timings_base64url stores a pointer, so the lambda owns the string until perform() is done.
+    this->defer([call, data = args.take_data()]() mutable {
+      call.set_raw_timings_base64url(data);
       call.perform();
     });
-
-    request->send(200);
     return;
   }
   request->send(404);
 }
 
-void WebServer::infrared_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
-  // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
-  web_server->infrared_json_(static_cast<infrared::Infrared *>(source), DETAIL_ALL, builder);
+IR_RF_SHARED_HELPER bool WebServer::ir_rf_request_(AsyncWebServerRequest *request, const UrlMatch &match,
+                                                   bool action_is_empty, ir_rf_base::IrRfEntity *obj,
+                                                   ParamNameType frequency_param, IrRfTransmitArgs &args,
+                                                   IrRfJsonFn json_fn) {
+  if (request->method() == HTTP_GET && action_is_empty) {
+    auto detail = get_request_detail(request);
+    json::JsonBuilder builder;
+    json_fn(this, obj, detail, builder);
+    send_json(request, builder);
+    return false;
+  }
+  if (!match.method_equals(ESPHOME_F("transmit"))) {
+    request->send(404);
+    return false;
+  }
+  ProgmemStr error = nullptr;
+  if (!obj->get_supports_transmitter()) {
+    error = ESPHOME_F("Device does not support transmission");
+  } else {
+    // Base64url-encoded raw timings (required); base64url uses only URL-safe characters
+#ifdef USE_ESP32
+    args.data = request->arg(ESPHOME_F("data"));
+#else
+    const auto &data_arg = request->arg(ESPHOME_F("data"));
+    args.data = data_arg.c_str();
+    args.data_len = data_arg.length();
+#endif
+    // Also catches a missing parameter, since arg() returns an empty string
+    if (!args.has_data())
+      error = ESPHOME_F("Missing or empty 'data' parameter");
+  }
+  if (error != nullptr) {
+    request->send(400, ESPHOME_F("text/plain"), error);
+    return false;
+  }
+  args.frequency = parse_number<uint32_t>(request->arg(frequency_param).c_str());
+  // A call starts at one transmission, so a missing or invalid repeat_count keeps that
+  args.repeat_count = parse_number<uint32_t>(request->arg(ESPHOME_F("repeat_count")).c_str()).value_or(1);
+  // The caller queues the transmit; nothing after this point can fail
+  request->send(200);
+  return true;
 }
 
-void WebServer::infrared_json_(infrared::Infrared *obj, JsonDetail start_config, json::JsonBuilder &builder) {
+IR_RF_SHARED_HELPER JsonObject WebServer::ir_rf_common_json_(ir_rf_base::IrRfEntity *obj, ProgmemStr domain,
+                                                             JsonDetail start_config, json::JsonBuilder &builder) {
   JsonObject root = builder.root();
-
-  set_json_icon_state_value(root, obj, ESPHOME_F("infrared"), "", 0, start_config);
-
+  set_json_icon_state_value(root, obj, domain, "", 0, start_config);
   root[ESPHOME_F("supports_transmitter")] = obj->get_supports_transmitter();
   root[ESPHOME_F("supports_receiver")] = obj->get_supports_receiver();
-
   if (start_config == DETAIL_ALL) {
     this->add_sorting_info_(root, obj);
   }
+  return root;
+}
+#undef IR_RF_SHARED_HELPER
+#endif
+
+#ifdef USE_INFRARED
+void WebServer::handle_infrared_request(AsyncWebServerRequest *request, const UrlMatch &match) {
+  this->handle_ir_rf_request_<&infrared::InfraredCall::set_carrier_frequency>(request, match, App.get_infrareds(),
+                                                                              ESPHOME_F("carrier_frequency"));
+}
+
+void WebServer::infrared_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
+  // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
+  web_server->ir_rf_json_(static_cast<infrared::Infrared *>(source), DETAIL_ALL, builder);
+}
+
+void WebServer::ir_rf_json_(infrared::Infrared *obj, JsonDetail start_config, json::JsonBuilder &builder) {
+  this->ir_rf_common_json_(obj, ESPHOME_F("infrared"), start_config, builder);
 }
 #endif
 
 #ifdef USE_RADIO_FREQUENCY
 void WebServer::handle_radio_frequency_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (radio_frequency::RadioFrequency *obj : App.get_radio_frequencies()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
-      continue;
-
-    if (request->method() == HTTP_GET && entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->radio_frequency_json_(obj, detail, builder);
-      send_json(request, builder);
-      return;
-    }
-    if (!match.method_equals(ESPHOME_F("transmit"))) {
-      request->send(404);
-      return;
-    }
-
-    // Only allow transmit if the device supports it
-    if (!(obj->get_capability_flags() & radio_frequency::CAPABILITY_TRANSMITTER)) {
-      request->send(400, ESPHOME_F("text/plain"), ESPHOME_F("Device does not support transmission"));
-      return;
-    }
-
-    auto call = obj->make_call();
-
-    // Parse carrier frequency (optional — overrides IC default)
-    {
-      auto value = parse_number<uint32_t>(request->arg(ESPHOME_F("frequency")).c_str());
-      if (value.has_value()) {
-        call.set_frequency(*value);
-      }
-    }
-
-    // Parse repeat count (optional, defaults to 1)
-    {
-      auto value = parse_number<uint32_t>(request->arg(ESPHOME_F("repeat_count")).c_str());
-      if (value.has_value()) {
-        call.set_repeat_count(*value);
-      }
-    }
-
-    // Parse base64url-encoded raw timings (required)
-    // Base64url is URL-safe: uses A-Za-z0-9-_ (no special characters needing escaping)
-    const auto &data_arg = request->arg(ESPHOME_F("data"));
-
-    // Validate base64url is not empty (also catches missing parameter since arg() returns empty string)
-    // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
-    if (data_arg.length() == 0) {  // NOLINT(readability-container-size-empty)
-      request->send(400, ESPHOME_F("text/plain"), ESPHOME_F("Missing or empty 'data' parameter"));
-      return;
-    }
-
-    // Defer to main loop for thread safety. Move encoded string into lambda to ensure
-    // it outlives the call - set_raw_timings_base64url stores a pointer, so the string
-    // must remain valid until perform() completes.
-    // ESP8266 also needs this because ESPAsyncWebServer callbacks run in "sys" context.
-    this->defer([call, encoded = std::string(data_arg.c_str(), data_arg.length())]() mutable {
-      call.set_raw_timings_base64url(encoded);
-      call.perform();
-    });
-
-    request->send(200);
-    return;
-  }
-  request->send(404);
+  this->handle_ir_rf_request_<&radio_frequency::RadioFrequencyCall::set_frequency>(
+      request, match, App.get_radio_frequencies(), ESPHOME_F("frequency"));
 }
 
 void WebServer::radio_frequency_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
   // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
-  web_server->radio_frequency_json_(static_cast<radio_frequency::RadioFrequency *>(source), DETAIL_ALL, builder);
+  web_server->ir_rf_json_(static_cast<radio_frequency::RadioFrequency *>(source), DETAIL_ALL, builder);
 }
 
-void WebServer::radio_frequency_json_(radio_frequency::RadioFrequency *obj, JsonDetail start_config,
-                                      json::JsonBuilder &builder) {
-  JsonObject root = builder.root();
-
-  set_json_icon_state_value(root, obj, ESPHOME_F("radio_frequency"), "", 0, start_config);
-
+void WebServer::ir_rf_json_(radio_frequency::RadioFrequency *obj, JsonDetail start_config, json::JsonBuilder &builder) {
+  JsonObject root = this->ir_rf_common_json_(obj, ESPHOME_F("radio_frequency"), start_config, builder);
   const auto &traits = obj->get_traits();
-  auto caps = obj->get_capability_flags();
-
-  root[ESPHOME_F("supports_transmitter")] = bool(caps & radio_frequency::CAPABILITY_TRANSMITTER);
-  root[ESPHOME_F("supports_receiver")] = bool(caps & radio_frequency::CAPABILITY_RECEIVER);
   if (traits.get_frequency_min_hz() != 0) {
     root[ESPHOME_F("frequency_min")] = traits.get_frequency_min_hz();
     root[ESPHOME_F("frequency_max")] = traits.get_frequency_max_hz();
-  }
-
-  if (start_config == DETAIL_ALL) {
-    this->add_sorting_info_(root, obj);
   }
 }
 #endif
