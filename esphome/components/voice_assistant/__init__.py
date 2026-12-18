@@ -1,6 +1,7 @@
 from esphome import automation, core
 import esphome.codegen as cg
 from esphome.components import media_player, micro_wake_word, microphone, speaker
+from esphome.components.const import CONF_ON_WAKE_WORD_DETECTED
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BUFFER_DURATION,
@@ -35,7 +36,6 @@ CONF_ON_TTS_END = "on_tts_end"
 CONF_ON_TTS_START = "on_tts_start"
 CONF_ON_TTS_STREAM_START = "on_tts_stream_start"
 CONF_ON_TTS_STREAM_END = "on_tts_stream_end"
-CONF_ON_WAKE_WORD_DETECTED = "on_wake_word_detected"
 CONF_ON_WAKE_WORD_REJECTED = "on_wake_word_rejected"
 
 CONF_SILENCE_DETECTION = "silence_detection"
