@@ -43,6 +43,11 @@ on_denon:
     - logger.log:
         format: "on_denon: %u %u"
         args: ["x.address", "x.command"]
+on_sofucor:
+  then:
+    - logger.log:
+        format: "on_sofucor: %u %u"
+        args: ["x.address", "x.command"]
 on_dish:
   then:
     - logger.log:
