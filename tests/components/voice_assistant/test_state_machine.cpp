@@ -203,6 +203,7 @@ class VoiceAssistantTestAudioSource {
 
 #define USE_VOICE_ASSISTANT
 #define USE_VOICE_ASSISTANT_EVENT_CALLBACK
+#define USE_VOICE_ASSISTANT_TEXT_EVENT_CALLBACK
 #ifndef USE_MEDIA_PLAYER
 #define USE_MEDIA_PLAYER
 #endif
@@ -596,6 +597,32 @@ TEST_F(VoiceAssistantStateMachine, QuestionWithoutIntentStageEndsTheConversation
   this->run_loop();
   ASSERT_EQ(this->pipelines(), 2);
   EXPECT_TRUE(this->last_pipeline_waits_for_wake_word());
+}
+
+TEST_F(VoiceAssistantStateMachine, StopFromTtsStartCancelsDeferredPlayback) {
+  int tts_ends = 0;
+  this->va_.add_on_text_event_callback(
+      [this, &tts_ends](voice_assistant::VoiceAssistantEvent event, const std::string &text) {
+        if (event == voice_assistant::VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_TTS_START)
+          this->va_.request_stop();
+        if (event == voice_assistant::VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_TTS_END) {
+          EXPECT_EQ(text, "http://tts/response");
+          tts_ends++;
+        }
+      });
+  this->start_pipeline();
+  this->hear_command();
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_INTENT_END, {{"continue_conversation", "1"}});
+  // Home Assistant can deliver both events before the deferred on_tts_start runs.
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_TTS_START, {{"text", "Done"}});
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_TTS_END, {{"url", "http://tts/response"}});
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+
+  EXPECT_TRUE(this->player_.urls.empty());
+  EXPECT_EQ(tts_ends, 1);
+  EXPECT_EQ(this->connection_.announcements_finished, 1);
+  EXPECT_EQ(this->pipelines(), 1);
+  EXPECT_FALSE(this->va_.is_running());
 }
 
 TEST_F(VoiceAssistantStateMachine, StopDuringResponseCancelsTheFollowUp) {
