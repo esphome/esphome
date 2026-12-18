@@ -26,6 +26,9 @@ class PZEMAC final : public PollingComponent, public modbus::ModbusClientDevice 
 
   void dump_config() override;
   void reset_energy();
+
+ protected:
+  uint32_t last_update_time_{0};
 };
 
 }  // namespace esphome::pzemac
