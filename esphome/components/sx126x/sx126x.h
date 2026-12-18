@@ -2,7 +2,6 @@
 
 #include "sx126x_radio.h"
 #include "esphome/components/spi/spi.h"
-#include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
@@ -113,10 +112,16 @@ class SX126x final : public Component {
   void register_listener(SX126xListener *listener) { this->listeners_.push_back(listener); }
   // True while a packet is being received, or has been received and not yet read; sending would lose it.
   bool is_receiving() { return this->radio_.is_receiving(); }
-  Trigger<ByteView, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
+  // The power on the channel, in dBm, while the radio listens with no packet arriving, which is the noise floor;
+  // NAN while it sends, sleeps or receives a packet
+  float get_rssi_instant();
+#ifdef USE_SX126X_PACKET_TRIGGER
+  // Runs the on_packet automation after the listeners
+  using PacketCallback = void (*)(const ByteView &, const float &, const float &);
+  void set_on_packet(PacketCallback callback) { this->on_packet_ = callback; }
+#endif
 
  private:
-  static void IRAM_ATTR gpio_intr(SX126x *arg) { arg->enable_loop_soon_any_context(); }
   void change_mode_(ModeCommand command, uint8_t arg = 0);
   // The only place that runs user code for a radio operation: loop scheduling, then status,
   // then the completion or packet listeners. SX126xRadio has already committed its state.
@@ -126,7 +131,9 @@ class SX126x final : public Component {
   SX126xRadio radio_;
   RadioProfile requested_profile_;
   char version_[16]{};
-  Trigger<ByteView, float, float> packet_trigger_;
+#ifdef USE_SX126X_PACKET_TRIGGER
+  PacketCallback on_packet_{nullptr};
+#endif
   std::vector<SX126xListener *> listeners_;
   std::array<uint8_t, SX126X_MAX_PACKET_SIZE> packet_;
   bool rx_dispatching_{false};

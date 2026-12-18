@@ -1,0 +1,20 @@
+esphome:
+  name: dnbad
+esp8266:
+  board: d1_mini
+remote_transmitter:
+  pin: GPIO12
+  carrier_duty_percent: 50%
+remote_receiver:
+  pin: GPIO14
+binary_sensor:
+  - platform: remote_receiver
+    name: x
+    denon: {address: @A@, command: @C@}
+button:
+  - platform: template
+    name: b
+    on_press:
+      - remote_transmitter.transmit_denon:
+          address: @A@
+          command: @C@

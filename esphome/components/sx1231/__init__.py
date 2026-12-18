@@ -285,15 +285,16 @@ FINAL_VALIDATE_SCHEMA = spi.final_validate_device_schema(
 
 async def to_code(config: ConfigType) -> None:
     var = await spi.new_spi_component(config)
-    if CONF_ON_PACKET in config:
-        await automation.build_automation(
-            var.get_packet_trigger(),
+    if (on_packet := config.get(CONF_ON_PACKET)) is not None:
+        await automation.build_callback_automation(
+            var,
+            "add_on_packet_callback",
             [
                 (cg.ByteView, "x"),
                 (cg.float_, "rssi"),
                 (cg.float_, "snr"),
             ],
-            config[CONF_ON_PACKET],
+            on_packet,
         )
     await cg.add_pin(var.set_dio0_pin, config.get(CONF_DIO0_PIN))
     await cg.add_pin(var.set_rst_pin, config.get(CONF_RST_PIN))

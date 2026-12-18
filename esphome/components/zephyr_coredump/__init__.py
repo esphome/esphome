@@ -72,9 +72,8 @@ def _partition_address() -> int:
     return flash_size - PARTITION_SIZE
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     _partition_address()
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

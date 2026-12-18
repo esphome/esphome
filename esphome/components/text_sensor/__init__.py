@@ -358,10 +358,13 @@ async def new_text_sensor(config, *args):
 
 
 def sub_text_sensors(
-    config: ConfigType, *, parent: MockObj | ID | None = None
+    config: ConfigType,
+    *,
+    parent: MockObj | ID | None = None,
+    hub: MockObj | ID | None = None,
 ) -> SubEntities:
     """Return a SubEntities bound to new_text_sensor."""
-    return SubEntities(new_text_sensor, config, parent)
+    return SubEntities(new_text_sensor, config, parent, hub=hub, domain="text_sensor")
 
 
 def add_table_on_change(

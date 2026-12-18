@@ -1,0 +1,80 @@
+# Shared harness for the filesystem bench test. Per-board files set name, the platform and fake_size.
+# Phase 0 runs the suites, writes /shut.txt without a sync and calls App.safe_reboot(); on_powerdown logs the
+# shutdown verdict (SUMMARY shutdown) just before the reboot. The phase survives in a restore_value global and
+# goes back to 0 after that boot, so any later boot runs again.
+esphome:
+  name: ${name}
+  includes:
+    - fstest.hpp
+  on_boot:
+    - priority: -100
+      then:
+        - delay: 3s
+        - lambda: |-
+            // A new build starts again at phase 0
+            const uint32_t key = fnv1_hash(__DATE__ " " __TIME__);
+            if (id(run_key) != key) {
+              id(run_key) = key;
+              id(phase) = 0;
+            }
+            ESP_LOGI("fstest", "BOOT phase=%d key=%u", id(phase), (unsigned) key);
+            if (id(dfake)->is_failed()) {
+              ESP_LOGE("fstest", "swapdisk setup failed, suites skipped");
+              id(phase) = 0;
+              return;
+            }
+            if (id(phase) == 0) {
+              fstest::basic(id(ffake), "fake");
+              fstest::pools(id(ffake), "fake", 5, 2);
+              fstest::media(id(ffake), id(dfake), "fake");
+              fstest::wrap(id(ffake), id(dfake), "fake");
+              fstest::cycles(id(ffake), id(dfake), "fake", 300);
+              fstest::mount_fail(id(ffake), id(dfake), "fake");
+              fstest::heap(id(ffake), "fake", 1000);
+              fstest::prep_shutdown(id(ffake), "fake", id(ffake), id(dfake));
+              fstest::summary("phase0");
+              id(phase) = 1;
+              ESP_LOGI("fstest", "REBOOT via App.safe_reboot()");
+            } else {
+              ESP_LOGI("fstest", "ALL DONE: no SUMMARY shutdown line before this boot means on_powerdown never ran");
+              id(phase) = 0;  // the next boot, e.g. after flashing a component change, runs again
+            }
+        - delay: 1s
+        - lambda: |-
+            if (id(phase) == 1) App.safe_reboot();
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [swapdisk, fakefs]
+
+logger:
+  level: DEBUG
+
+# the phase reset after ALL DONE reaches flash before a quick reset or serial flash
+preferences:
+  flash_write_interval: 1s
+
+globals:
+  - id: phase
+    type: int
+    restore_value: true
+    initial_value: "0"
+  - id: run_key
+    type: uint32_t
+    restore_value: true
+    initial_value: "0"
+
+storage:
+  - platform: swapdisk
+    id: dfake
+    size: ${fake_size}
+
+filesystem:
+  - platform: fakefs
+    id: ffake
+    storage_id: dfake
+    max_open_files: 5
+    max_open_dirs: 2
+    format_if_mount_failed: true
