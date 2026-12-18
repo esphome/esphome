@@ -120,6 +120,8 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_fixed_interval(config[CONF_INTERVAL]))
     cg.add(var.set_report(config[CONF_REPORT]))
     cg.add(var.set_restore(config[CONF_RESTORE]))
+    if config[CONF_RESTORE]:
+        cg.add_define("USE_PERIOD_DELTA_PREFERENCES")
 
 
 automation.register_apply_action(
