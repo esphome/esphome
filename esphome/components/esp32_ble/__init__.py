@@ -172,9 +172,11 @@ class ScanDuplicateCache:
     written: bool = False
 
 
-_get_scan_duplicate_cache = core_data_accessor(
-    "esp32_ble_scan_duplicate_cache", ScanDuplicateCache
-)
+def _get_scan_duplicate_cache() -> ScanDuplicateCache:
+    # CORE.data[DOMAIN] is already a dict, shared with the connection slot list
+    return CORE.data.setdefault(DOMAIN, {}).setdefault(
+        "scan_duplicate_cache", ScanDuplicateCache()
+    )
 
 
 def request_scan_duplicate_cache_size(size: int) -> None:
