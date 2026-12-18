@@ -535,6 +535,24 @@ def test_redacted_inline_value_becomes_secret_ref(
         ),
         pytest.param(
             {
+                "entry.yaml": "substitutions:\n  gfonts: https\n"
+                'x: "$gfonts://bob:hunter2@host/font.ttf"\n'
+            },
+            {},
+            "URL with credentials",
+            id="substitution_named_gfonts_as_scheme",
+        ),
+        pytest.param(
+            {
+                "entry.yaml": "substitutions:\n  prefix: web+\n"
+                'x: "${prefix}gfonts://bob:hunter2@host"\n'
+            },
+            {},
+            "URL with credentials",
+            id="substitution_before_gfonts_scheme",
+        ),
+        pytest.param(
+            {
                 "entry.yaml": "substitutions:\n  pkg_password: hunter2\n"
                 "packages:\n  private:\n    url: https://host/repo\n    password: ${pkg_password}\n"
             },
