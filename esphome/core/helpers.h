@@ -2259,6 +2259,32 @@ template<typename R, typename... Ts> struct InstanceCallback<R(Ts...)> {
   R invoke(Ts... args) const { return this->fn(this->instance, std::forward<Ts>(args)...); }
 };
 
+/// Built by bind_method(); one pointer, so Callback stores it inline.
+template<auto Method, typename T> struct BoundMethod {
+  T *self;
+  template<typename... Args>
+    requires std::is_invocable_v<decltype(Method), T *, Args...>
+  decltype(auto) operator()(Args &&...args) const {
+    return (this->self->*Method)(std::forward<Args>(args)...);
+  }
+  /// Also fills a single subscriber slot.
+  template<typename R, typename... Ts>
+    requires std::is_invocable_r_v<R, decltype(Method), T *, Ts...>
+  operator InstanceCallback<R(Ts...)>() const {
+    return {const_cast<std::remove_cv_t<T> *>(this->self), [](void *self, Ts... args) -> R {
+              if constexpr (std::is_void_v<R>) {
+                (static_cast<T *>(self)->*Method)(std::forward<Ts>(args)...);
+              } else {
+                return (static_cast<T *>(self)->*Method)(std::forward<Ts>(args)...);
+              }
+            }};
+  }
+};
+
+/// Register a member function as a callback without restating its arguments:
+///   parent->add_on_state_callback(bind_method<&MyComponent::on_state_>(this));
+template<auto Method, typename T> constexpr BoundMethod<Method, T> bind_method(T *self) { return {self}; }
+
 /// Grow a CallbackManager's backing array to exactly size+1. Defined in helpers.cpp.
 void *callback_manager_grow(void *data, uint16_t size, uint16_t &capacity, size_t elem_size);
 
