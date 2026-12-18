@@ -9,6 +9,18 @@ mqtt:
       qos: 1
       then:
         - logger.log: Got livingroom/ota_mode ON
+    # x is a StringRef view here: every action is synchronous
+    - topic: livingroom/view
+      then:
+        - lambda: |-
+            std::string copy = x;
+            ESP_LOGD("test", "%s %zu %d %s", x.c_str(), x.size(), x == "ON", copy.c_str());
+    # x is a std::string copy here: the delay keeps it past the callback
+    - topic: livingroom/deferred
+      then:
+        - delay: 10ms
+        - lambda: |-
+            ESP_LOGD("test", "%s", x.c_str());
 
 esphome:
   on_boot:
