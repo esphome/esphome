@@ -282,7 +282,7 @@ async def setup_switch(entity: cg.MockObj, config: ConfigType) -> None:
     if CORE.using_zephyr:
         from .zigbee_zephyr import add_switch
     else:
-        from .zigbee_esp32 import add_component as add_switch
+        from .zigbee_esp32 import add_switch
     CORE.add_job(add_switch, entity, config)
 
 
