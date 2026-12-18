@@ -35,6 +35,8 @@ cover:
       - logger.log: Open Action
     close_action:
       - logger.log: Close Action
+      - delay: 15s
+      - logger.log: Close Action Done
     stop_action:
       - logger.log: Stop Action
   # Time-only cover with overshoot next to one without: the define is global, so both paths compile
