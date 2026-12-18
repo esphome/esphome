@@ -765,13 +765,38 @@ void SEN6XComponent::store_voc_state_if_due_() {
       return;
     }
     this->voc_state_stored_at_ = App.get_loop_component_start_time();
-    if (!this->voc_state_pref_.save(&this->voc_state_)) {
-      ESP_LOGW(TAG, "Saving VOC algorithm state failed");
-      return;
-    }
-    ESP_LOGD(TAG, "VOC algorithm state saved: %04X %04X %04X %04X", this->voc_state_[0], this->voc_state_[1],
-             this->voc_state_[2], this->voc_state_[3]);
+    this->save_voc_state_();
   });
+}
+
+// A safe reboot (OTA, restart) reads the state once more, so the next boot resumes from it rather than from the
+// last 2 hour save. The preferences syncer writes it to flash in on_shutdown(), which runs after every
+// on_safe_shutdown().
+void SEN6XComponent::on_safe_shutdown() {
+  if (this->voc_sensor_ == nullptr || !this->store_baseline_ || !this->measuring_ || this->command_blocked_())
+    return;
+  // Drop the poll chain, and give a command it may have just sent time to finish
+  this->cancel_timeout(TIMEOUT_POLL);
+  delay(I2C_READ_DELAY);
+  if (!this->write_command(SEN6X_CMD_VOC_ALGORITHM_STATE)) {
+    ESP_LOGD(TAG, "Read VOC algorithm state failed (%d)", this->last_error_);
+    return;
+  }
+  delay(I2C_READ_DELAY);
+  if (!this->read_data(this->voc_state_, 4)) {
+    ESP_LOGD(TAG, "Read VOC algorithm state failed (%d)", this->last_error_);
+    return;
+  }
+  this->save_voc_state_();
+}
+
+void SEN6XComponent::save_voc_state_() {
+  if (!this->voc_state_pref_.save(&this->voc_state_)) {
+    ESP_LOGW(TAG, "Saving VOC algorithm state failed");
+    return;
+  }
+  ESP_LOGD(TAG, "VOC algorithm state saved: %04X %04X %04X %04X", this->voc_state_[0], this->voc_state_[1],
+           this->voc_state_[2], this->voc_state_[3]);
 }
 #endif
 

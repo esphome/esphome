@@ -90,6 +90,9 @@ class SEN6XComponent final : public PollingComponent, public sensirion_common::S
   void setup() override;
   void dump_config() override;
   void update() override;
+#ifdef USE_SEN6X_STORE_BASELINE
+  void on_safe_shutdown() override;
+#endif
 
   enum Sen6xType : uint8_t { SEN62, SEN63C, SEN65, SEN66, SEN68, SEN69C, UNKNOWN };
 
@@ -171,6 +174,7 @@ class SEN6XComponent final : public PollingComponent, public sensirion_common::S
 #endif
 #ifdef USE_SEN6X_STORE_BASELINE
   void store_voc_state_if_due_();
+  void save_voc_state_();
 #endif
 #ifdef USE_SEN6X_NUMBER_CONCENTRATION
   bool has_number_concentration_sensor_() const;
