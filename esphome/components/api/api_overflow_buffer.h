@@ -23,6 +23,10 @@ class APIOverflowBuffer {
  public:
   /// True when no backlogged data is waiting.
   bool empty() const { return this->count_ == 0; }
+#ifdef USE_API_RESPONSE_QUICK_FETCH
+  /// Changes whenever a drain writes bytes; tells a drain that wrote from one that did not.
+  uint32_t drain_mark() const { return (static_cast<uint32_t>(this->count_) << 16) | this->head_; }
+#endif
 
   /// Drain queued messages to the socket.
   /// Returns bytes written, 0 for a re-entrant call, -1 on error (check errno

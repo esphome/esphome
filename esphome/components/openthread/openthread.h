@@ -34,6 +34,10 @@ enum class TeardownStage : uint8_t {
   TEARDOWN_STAGE_COMPLETED,
 };
 
+#ifdef ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT
+static_assert(ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT <= 32, "one bit per response quick fetch slot");
+#endif
+
 #ifdef USE_OPENTHREAD_BORDER_ROUTER
 #ifdef USE_OPENTHREAD_BACKBONE_ETHERNET
 static constexpr const char *const BACKBONE_NAME = "Ethernet";
@@ -113,6 +117,19 @@ class OpenThreadComponent final : public Component {
 #endif
   /// Set the poll period and re-apply the link mode under the OT lock; a warning only on FTD builds.
   void apply_poll_period(uint32_t poll_period);
+#if CONFIG_OPENTHREAD_MTD
+#ifdef ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT
+  /// Register one instance that waits for responses on a sleepy child and return its slot. Call once per instance,
+  /// from setup(), after its to_code called openthread.reserve_response_quick_fetch(). response_fetched, when set, is
+  /// asked before each poll and ends the slot's wait once it returns true; its instance must stay valid.
+  uint8_t register_response_quick_fetch(InstanceCallback<bool()> response_fetched = {});
+  /// A sleepy child (poll_period over 188 ms) polls its parent up to 8 times, 188 ms apart, instead of waiting for
+  /// the next poll; a new request refills the count. Polls stop when no slot waits any more. Main loop only.
+  void start_response_quick_fetch(uint8_t slot);
+  /// The slot's response has been fetched.
+  void stop_response_quick_fetch(uint8_t slot);
+#endif
+#endif
   void set_output_power(int8_t output_power) { this->output_power_ = output_power; }
   void set_connected(bool connected) { this->connected_ = connected; }
   static void on_state_changed(otChangedFlags flags, void *context);
@@ -125,6 +142,13 @@ class OpenThreadComponent final : public Component {
    * Callers running outside the OpenThread task must hold InstanceLock.
    */
   void apply_linkmode_(otInstance *instance);
+#if CONFIG_OPENTHREAD_MTD
+#ifdef ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT
+  void schedule_response_poll_();
+  void send_response_poll_();
+  void stop_response_polls_();
+#endif
+#endif
 #ifdef USE_ESP32
   void ot_main_();
   void mark_task_failed_(const LogString *reason);
@@ -158,6 +182,10 @@ class OpenThreadComponent final : public Component {
 #endif
 #if CONFIG_OPENTHREAD_MTD
   uint32_t poll_period_{0};
+#ifdef ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT
+  StaticVector<InstanceCallback<bool()>, ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT> response_quick_fetches_;
+  uint32_t response_polls_waiting_{0};  // one bit per response quick fetch slot
+#endif
 #endif
   std::optional<int8_t> output_power_{};
   std::atomic<bool> lock_initialized_{false};
@@ -171,6 +199,12 @@ class OpenThreadComponent final : public Component {
 #endif
 #if CONFIG_OPENTHREAD_MTD
   bool timeouts_derived_{false};
+#ifdef ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT
+  uint8_t remaining_response_polls_{0};
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERY_VERBOSE
+  uint8_t response_polls_sent_{0};
+#endif
+#endif
 #endif
 #ifdef USE_OPENTHREAD_RCP_UART
   uint32_t rcp_baud_rate_{0};
