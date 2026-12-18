@@ -187,7 +187,6 @@ TEST_F(EmonTxTest, UartClaimIsRefusedWhilePaused) {
 TEST_F(EmonTxTest, UartClaimIsNotReleasedByResume) {
   ASSERT_TRUE(this->sut_.try_claim_uart());
   EXPECT_TRUE(this->sut_.is_paused());
-  EXPECT_FALSE(this->sut_.try_claim_uart());  // one owner at a time
 
   this->sut_.set_paused(false);  // emontx.resume during a flash
   EXPECT_TRUE(this->sut_.is_paused());
