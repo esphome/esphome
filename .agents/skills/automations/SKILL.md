@@ -97,6 +97,9 @@ CALLBACKS = (automation.CallbackAutomation(CONF_ON_PRESS, listeners=PRESS_LISTEN
 ```
 With `listeners=`, give a filter as `params`, `forward` and `when` without `forwarder`; only `TriggerOnTrueForwarder`
 and `TriggerOnFalseForwarder` may be passed, alone.
+The entity component wraps this in a `register_*_listener()` function for other components (see
+`button.register_press_listener()`). Existing entity types keep `add_on_*_callback()` for backwards
+compatibility; a **new** entity type has no callers yet, so it gets only the member and the wrapper.
 
 **C++: no trigger class needed.** The callback registration method must be templatized to accept both
 `std::function` and lightweight forwarder structs (which avoid heap allocation):

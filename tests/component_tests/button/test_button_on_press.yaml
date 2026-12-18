@@ -1,0 +1,30 @@
+---
+esphome:
+  name: test
+
+esp8266:
+  board: d1_mini_lite
+
+logger:
+
+button:
+  - platform: template
+    id: btn_a
+    name: Button A
+    on_press:
+      # The delay makes this one an Automation object
+      - logger.log: first
+      - delay: 1s
+      - logger.log: second
+  - platform: template
+    id: btn_b
+    name: Button B
+    # Two automations
+    on_press:
+      - then:
+          - logger.log: only
+      - then:
+          - logger.log: again
+  - platform: template
+    id: btn_c
+    name: Button C

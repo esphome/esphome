@@ -1,3 +1,4 @@
+import esphome.codegen as cg
 from esphome.components.binary_sensor import (
     BinarySensor,
     binary_sensor_schema,
@@ -37,17 +38,15 @@ async def to_code(config):
     test_expr = widget.is_pressed() if is_pressed else widget.is_checked()
     async with LambdaContext(EVENT_ARG) as test_ctx:
         test_ctx.add(sensor.publish_state(test_expr))
-    async with LvContext() as ctx:
-        ctx.add(sensor.publish_initial_state(test_expr))
-        if is_pressed:
-            events = [LV_EVENT.PRESSED, LV_EVENT.RELEASED]
+    if is_pressed:
+        events = [LV_EVENT.PRESSED, LV_EVENT.RELEASED]
+        async with LvContext():
             widget.set_flag(CONF_CLICKABLE, True)
-        else:
-            events = [LV_EVENT.VALUE_CHANGED, UPDATE_EVENT]
-        ctx.add(
-            lvgl_static.add_event_cb(
-                widget.obj,
-                await test_ctx.get_lambda(),
-                *events,
-            )
-        )
+    else:
+        events = [LV_EVENT.VALUE_CHANGED, UPDATE_EVENT]
+    # After the listener blocks are installed, so the entities its automations reach run theirs. The event
+    # handler follows the initial publish, as before, so startup events from earlier sensors do not publish it
+    cg.add_after_listener_install(sensor.publish_initial_state(test_expr))
+    cg.add_after_listener_install(
+        lvgl_static.add_event_cb(widget.obj, await test_ctx.get_lambda(), *events)
+    )

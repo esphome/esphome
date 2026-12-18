@@ -1,6 +1,13 @@
 """Tests for the button component"""
 
-from tests.component_tests.helpers import INTERNAL_BIT, extract_packed_value
+from collections.abc import Callable
+from pathlib import Path
+
+from tests.component_tests.helpers import (
+    INTERNAL_BIT,
+    extract_packed_value,
+    listener_blocks,
+)
 
 
 def test_button_is_setup(generate_main):
@@ -48,3 +55,23 @@ def test_button_config_value_internal_set(generate_main):
     # Then: wol_1 has internal: true, wol_2 has internal: false
     assert extract_packed_value(main_cpp, "wol_1") & INTERNAL_BIT != 0
     assert extract_packed_value(main_cpp, "wol_2") & INTERNAL_BIT == 0
+
+
+def test_button_on_press_is_one_flash_block_per_button(
+    generate_main: Callable[[str | Path], str],
+) -> None:
+    """YAML on_press automations become constant blocks in flash, with no per-button callback list."""
+    main_cpp = generate_main("tests/component_tests/button/test_button_on_press.yaml")
+
+    blocks = listener_blocks(main_cpp)
+    assert "esphome::ConstantCallbackBlock<void(), 1> r0;" in blocks
+    # btn_b has two automations
+    assert "esphome::ConstantCallbackBlock<void(), 2> r1;" in blocks
+    assert "__btn_a__pstorage" in blocks
+    assert "__btn_b__pstorage" in blocks
+    assert "__btn_c__pstorage" not in blocks
+    # Installed after the automations are built, so an early press runs none of them
+    assert main_cpp.index(
+        "esphome::callback_blocks_install((&esphome__listener_blocks), 2);"
+    ) > main_cpp.rindex("new(automation_id")
+    assert "add_on_press_callback" not in main_cpp

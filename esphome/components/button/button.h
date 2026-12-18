@@ -30,7 +30,7 @@ class Button : public EntityBase {
    */
   void press();
 
-  /** Set callback for state changes.
+  /** Add a callback for presses; button.register_press_listener() in to_code needs no RAM.
    *
    * @param callback The void() callback.
    */
@@ -42,6 +42,8 @@ class Button : public EntityBase {
   /** You should implement this virtual method if you want to create your own button.
    */
   virtual void press_action() = 0;
+
+  ESPHOME_FRIEND_GENERATED_SETUP;
 
   LazyCallbackManager<void()> press_callback_{};
 };
