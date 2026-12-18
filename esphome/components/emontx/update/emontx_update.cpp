@@ -42,8 +42,8 @@ void EmonTxUpdate::setup() {
   this->flash_events_ = xQueueCreateStatic(FLASH_EVENT_QUEUE_LENGTH, sizeof(FlashEvent),
                                            this->flash_events_storage_.data(), &this->flash_events_struct_);
 
-  // Check every 10 s until the network is up, at most 6 times
-  if (this->get_update_interval() > 60000) {
+  // Check every 10 s until the network is up, at most 6 times; not with `update_interval: never`
+  if (this->get_update_interval() != SCHEDULER_DONT_RUN && this->get_update_interval() > 60000) {
     this->initial_check_remaining_ = 6;
     this->set_interval(INITIAL_CHECK_INTERVAL_ID, 10000, [this]() {
       bool connected = network::is_connected();
