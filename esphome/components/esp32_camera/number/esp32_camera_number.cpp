@@ -33,9 +33,7 @@ void ESP32CameraNumber::setup() {
       value = this->parent_->get_jpeg_quality();
       break;
   }
-  // A JPEG quality of 0 stands for no conversion, there is no value to show
-  if (this->type_ != ESP32CameraNumberType::JPEG_QUALITY || value != 0)
-    this->publish_state(value);
+  this->publish_state(value);
 }
 
 void ESP32CameraNumber::dump_config() { LOG_NUMBER("", "ESP32 Camera Number", this); }
