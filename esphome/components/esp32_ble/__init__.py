@@ -1,4 +1,5 @@
 from collections.abc import Callable, MutableMapping
+from dataclasses import dataclass
 from enum import Enum
 import logging
 from typing import Any
@@ -32,7 +33,12 @@ from esphome.components.esp32 import (
     set_idf_task_stack_default,
     uses_picolibc,
 )
-from esphome.components.esp32.const import VARIANT_ESP32C2
+from esphome.components.esp32.const import (
+    VARIANT_ESP32,
+    VARIANT_ESP32C2,
+    VARIANT_ESP32C3,
+    VARIANT_ESP32S3,
+)
 from esphome.components.esp32_hosted import DOMAIN as ESP32_HOSTED_DOMAIN
 from esphome.components.psram import DOMAIN as PSRAM_DOMAIN
 from esphome.config_helpers import filter_source_files_from_defines
@@ -45,7 +51,7 @@ from esphome.const import (
     CONF_NAME,
     CONF_NAME_ADD_MAC_SUFFIX,
 )
-from esphome.core import CORE, core_data_accessor
+from esphome.core import CORE, CoroPriority, core_data_accessor, coroutine_with_priority
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -146,6 +152,53 @@ ESP32_BLE_REQUIRED_LOGGERS_KEY = "esp32_ble_required_loggers"
 _get_required_loggers = core_data_accessor(
     ESP32_BLE_REQUIRED_LOGGERS_KEY, set[BTLoggers]
 )
+
+
+# The controller's scan duplicate filter: ESPHome never turns filtering on, so its cache (IDF
+# default 100 entries) only takes RAM. 10 is the smallest the Kconfig allows; turning the option
+# off instead falls back to a 20-entry cache.
+SCAN_DUPLICATE_CACHE_SIZE_OPTION = {
+    VARIANT_ESP32: "CONFIG_BTDM_SCAN_DUPL_CACHE_SIZE",
+    VARIANT_ESP32C3: "CONFIG_BT_CTRL_SCAN_DUPL_CACHE_SIZE",
+    VARIANT_ESP32S3: "CONFIG_BT_CTRL_SCAN_DUPL_CACHE_SIZE",
+}
+MIN_SCAN_DUPLICATE_CACHE_SIZE = 10
+
+
+@dataclass
+class ScanDuplicateCache:
+    size: int = MIN_SCAN_DUPLICATE_CACHE_SIZE
+    written: bool = False
+
+
+_get_scan_duplicate_cache = core_data_accessor(
+    "esp32_ble_scan_duplicate_cache", ScanDuplicateCache
+)
+
+
+def request_scan_duplicate_cache_size(size: int) -> None:
+    """Keep room for ``size`` devices in the controller's scan duplicate filter.
+
+    For components that scan with duplicate filtering on. Call it from to_code; the largest
+    request wins, and a CONFIG_*_SCAN_DUPL_CACHE_SIZE in sdkconfig_options overrides it.
+    """
+    cache = _get_scan_duplicate_cache()
+    if cache.written:
+        raise ValueError(
+            "request_scan_duplicate_cache_size() called after the cache size was "
+            "written; call it from to_code"
+        )
+    cache.size = max(cache.size, size)
+
+
+@coroutine_with_priority(CoroPriority.FINAL)
+async def _set_scan_duplicate_cache_size() -> None:
+    cache = _get_scan_duplicate_cache()
+    cache.written = True
+    if (
+        option := SCAN_DUPLICATE_CACHE_SIZE_OPTION.get(get_esp32_variant())
+    ) is not None:
+        set_idf_sdkconfig_default(option, cache.size)
 
 
 # Handler slot counters sizing the StaticCallbackManager storage in ble.h;
@@ -672,6 +725,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_ESP32_BLE_MAX_CONNECTIONS", max_connections)
 
     request_bluetooth()
+    CORE.add_job(_set_scan_duplicate_cache_size)
 
     # Replace Bluedroid's only two sscanf callers so the C library's scanf engine is
     # not linked; see bluedroid_hex_wraps.cpp. The ROM only provides sscanf for newlib,
