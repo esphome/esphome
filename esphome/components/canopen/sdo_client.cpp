@@ -152,6 +152,34 @@ bool CANopenComponent::sdo_reply_is_stale_(const uint8_t *data, uint8_t len) con
   return encode_uint16(data[2], data[1]) != this->sdo_active_.index || data[3] != this->sdo_active_.sub;
 }
 
+bool CANopenComponent::cancel_unsent_write(SDOCallback callback, void *context) {
+  const auto matches = [callback, context](const SDORequest &request) {
+    return request.kind == SDOKind::SDO_KIND_WRITE && request.callback == callback && request.context == context;
+  };
+  if (this->sdo_busy_ && matches(this->sdo_active_)) {
+    auto *cli = this->co_->SDOclient;
+    // The expedited download request is still in the software TX buffer.
+    if (cli->CANtxBuff->bufferFull && (cli->CANtxBuff->data[0] & 0xE0) == 0x20) {
+      CO_SDOclientClose(cli);
+      discard_pending_tx(cli->CANdevTx, cli->CANtxBuff);
+      this->sdo_busy_ = false;
+      return true;
+    }
+    return false;
+  }
+  bool cancelled = false;
+  for (size_t remaining = this->sdo_queue_.size(); remaining != 0; remaining--) {
+    const auto request = this->sdo_queue_.front();
+    this->sdo_queue_.pop();
+    if (!cancelled && matches(request)) {
+      cancelled = true;
+    } else {
+      this->sdo_queue_.push(request);
+    }
+  }
+  return cancelled;
+}
+
 void CANopenComponent::cancel_sdo(void *context) {
   // one turn of the ring keeps the other requests in order
   for (size_t n = this->sdo_queue_.size(); n > 0; n--) {
