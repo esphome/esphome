@@ -94,6 +94,7 @@ from esphome.automation import (
     validate_synchronous_automation,
 )
 import esphome.codegen as cg
+from esphome.components import cover, fan, light
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ALL,
@@ -4492,3 +4493,19 @@ async def test_new_automation(mock_cg: MockCodegen) -> None:
 def test_float_bits(value: float, bits: int) -> None:
     """A priority is a float's bit pattern; out of range is signed infinity."""
     assert _float_bits(value) == bits
+
+
+@pytest.mark.parametrize(
+    ("schema", "entries"),
+    [
+        pytest.param(cover._COVER_SCHEMA, cover._STATE_AUTOMATIONS, id="cover"),
+        pytest.param(fan._FAN_SCHEMA, fan._CHANGE_AUTOMATIONS, id="fan"),
+        pytest.param(light._LIGHT_SCHEMA, light._TRIGGER_AUTOMATIONS, id="light"),
+    ],
+)
+def test_grouped_automation_tables_use_schema_keys(
+    schema: cv.Schema, entries: tuple[GroupedAutomation, ...]
+) -> None:
+    """A conf_key missing from the schema would drop that trigger's automations silently."""
+    keys = {str(key) for key in schema.schema}
+    assert [e.conf_key for e in entries if e.conf_key not in keys] == []
