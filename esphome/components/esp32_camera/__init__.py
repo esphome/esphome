@@ -474,13 +474,15 @@ async def to_code(config: ConfigType) -> None:
             )
         )
 
-    for register in config.get(CONF_SENSOR_REGISTERS, []):
+    if registers := config.get(CONF_SENSOR_REGISTERS):
         cg.add_define("USE_ESP32_CAMERA_SENSOR_REGISTERS")
-        cg.add(
-            var.add_sensor_register(
-                register[CONF_ADDRESS], register[CONF_MASK], register[CONF_VALUE]
+        cg.add(var.init_sensor_registers(len(registers)))
+        for register in registers:
+            cg.add(
+                var.add_sensor_register(
+                    register[CONF_ADDRESS], register[CONF_MASK], register[CONF_VALUE]
+                )
             )
-        )
 
     add_idf_component(name="espressif/esp32-camera", ref="2.2.0")
     add_idf_sdkconfig_option("CONFIG_SCCB_HARDWARE_I2C_DRIVER_NEW", True)
