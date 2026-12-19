@@ -33,7 +33,7 @@ template<typename T> T *word_only_alloc(size_t count) {
 }
 
 /// Copy whole words out of a word-only buffer into ordinary RAM.
-inline void word_copy_out(uint32_t *dst, const void *src, size_t words) {
+__attribute__((always_inline)) inline void word_copy_out(uint32_t *dst, const void *src, size_t words) {
   const auto *in = static_cast<const uint32_t *>(src);
   for (size_t i = 0; i < words; i++)
     dst[i] = word_load(in + i);
