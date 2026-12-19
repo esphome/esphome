@@ -1,0 +1,29 @@
+esphome:
+  name: test
+
+esp8266:
+  board: d1_mini
+
+logger:
+
+i2c:
+  sda: GPIO4
+  scl: GPIO5
+
+motion:
+  - platform: bmi270
+    id: imu
+    interrupts:
+      tap: pin2
+    pin2:
+      output_enabled: true
+    tap:
+      threshold: 1g
+      axes: x
+      max_gesture_duration: 500ms
+      quiet_time_after_gesture: 300ms
+      wait_for_gesture_end: true
+      on_tap:
+        - logger.log: tap
+      on_triple_tap:
+        - logger.log: triple tap

@@ -6,6 +6,9 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/progmem.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace esphome::bmi270 {
 
 #ifdef USE_BMI270_BMM150
@@ -313,12 +316,57 @@ bool BMI270Component::update_data(motion::MotionData &data) {
     this->magnetometer_publisher_(mag_data);
   }
 #endif
-#ifdef USE_BMI270_FEATURE_STATUS
+#if defined(USE_BMI270_FEATURE_STATUS) || (defined(USE_MOTION_TAP) && defined(USE_BMI270_LEGACY_CONFIG))
   static constexpr uint8_t INT_STATUS_0_OFFS = BMI270_REG_INT_STATUS_0 - BMI270_REG_DATA_8;
+  static constexpr uint8_t FEAT_ACT_OFFS = BMI270_REG_FEAT_ACT - BMI270_REG_DATA_8;
+  const uint8_t status = raw_data[INT_STATUS_0_OFFS];
+  const uint8_t activity = raw_data[FEAT_ACT_OFFS];
+#endif
+#ifdef USE_BMI270_FEATURE_STATUS
   if (this->feature_status_publisher_ != nullptr)
-    this->feature_status_publisher_(raw_data[INT_STATUS_0_OFFS]);
+    this->feature_status_publisher_(status, activity);
+#endif
+#if defined(USE_MOTION_TAP) && defined(USE_BMI270_LEGACY_CONFIG)
+  // On a sensor with the standard file this bit is the wrist wear feature, which stays off
+  if ((status & BMI270_INT_STATUS_TAP) != 0)
+    this->report_taps_(activity);
 #endif
   return true;
 }
+
+#if defined(USE_MOTION_TAP) && defined(USE_BMI270_LEGACY_CONFIG)
+void BMI270Component::report_taps_(uint8_t activity) {
+  // The chip does not report the side of a tap
+  const uint8_t axis = progmem_read_byte(&this->settings_->tap_axis);
+  if ((activity & BMI270_SINGLE_TAP) != 0)
+    this->report_tap_(axis, false);
+  if ((activity & BMI270_DOUBLE_TAP) != 0)
+    this->report_double_tap_(axis, false);
+  if ((activity & BMI270_TRIPLE_TAP) != 0)
+    this->report_triple_tap_(axis, false);
+}
+
+void BMI270Component::set_tap_threshold(float threshold_g) {
+  // Before setup() the settings already hold the configured threshold
+  if (!this->is_ready())
+    return;
+  const auto requested = static_cast<int32_t>(std::lround(threshold_g * BMI270_TAP_STEPS_PER_G));
+  const auto steps = static_cast<uint16_t>(std::clamp<int32_t>(requested, 0, BMI270_TAP_THRESHOLD_MAX));
+  if (requested != steps) {
+    ESP_LOGW(TAG, "Tap threshold %.3fg is out of range, using %u steps", threshold_g, steps);
+  }
+  const uint8_t pwr_conf = progmem_read_byte(&this->settings_->pwr_conf);
+  // Feature registers are written with advanced power save off, as in setup()
+  bool ok = this->write_byte(BMI270_REG_PWR_CONF, pwr_conf & ~BMI270_PWR_CONF_ADV_POWER_SAVE);
+  delay(1);
+  ok = ok && this->write_byte(BMI270_REG_FEAT_PAGE, BMI270_TAP_2_PAGE) &&
+       this->write_byte_16_le(BMI270_REG_TAP_2, steps);
+  // Restore power save even when the threshold write failed
+  ok = this->write_byte(BMI270_REG_PWR_CONF, pwr_conf) && ok;
+  if (!this->status_comm_result(ok, LOG_STR("Failed to set tap threshold")))
+    return;
+  ESP_LOGD(TAG, "Tap threshold set to %u steps", steps);
+}
+#endif
 
 }  // namespace esphome::bmi270

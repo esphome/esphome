@@ -28,6 +28,7 @@ class Bmi270Bus final : public i2c::I2CBus {
   std::array<std::array<uint8_t, FEATURE_REGS>, FEATURE_PAGES> feature_pages{};
   std::array<uint8_t, std::max(sizeof(BMI270_LEGACY_CONFIG_FILE), sizeof(BMI270_STANDARD_CONFIG_FILE))> config_memory{};
   unsigned upload_writes{0};
+  int fail_write_reg{-1};  // A register whose writes fail, or -1
 
   Bmi270Bus() {
     this->regs[BMI270_REG_CHIP_ID] = BMI270_CHIP_ID_VALUE;
@@ -52,6 +53,8 @@ class Bmi270Bus final : public i2c::I2CBus {
     if (size == 0)
       return i2c::ERROR_INVALID_ARGUMENT;
     uint8_t reg = data[0];
+    if (size > 1 && reg == this->fail_write_reg)
+      return i2c::ERROR_NOT_ACKNOWLEDGED;
     if (size > 1) {
       if (reg == BMI270_REG_INIT_ADDR_0 || reg == BMI270_REG_INIT_ADDR_0 + 1 || reg == BMI270_REG_INIT_DATA)
         ++this->upload_writes;
@@ -122,14 +125,16 @@ TEST(BMI270ConfigUpload, WritesTheSettings) {
 }
 
 static uint8_t s_feature_status;
+static uint8_t s_feature_activity;
 static unsigned s_feature_status_calls;
-static void record_feature_status(uint8_t status) {
+static void record_feature_status(uint8_t status, uint8_t activity) {
   s_feature_status = status;
+  s_feature_activity = activity;
   ++s_feature_status_calls;
 }
 static void ignore_magnetometer(const bmm150::BMM150Data & /*data*/) {}
 
-TEST(BMI270Update, PublishesIntStatus0WithAndWithoutTheMagnetometerBurst) {
+TEST(BMI270Update, PublishesIntStatus0AndFeatureActivityWithAndWithoutTheMagnetometerBurst) {
   for (const bool with_mag : {false, true}) {
     SCOPED_TRACE(with_mag ? "with BMM150" : "without BMM150");
     Bmi270Bus bus;
@@ -151,11 +156,90 @@ TEST(BMI270Update, PublishesIntStatus0WithAndWithoutTheMagnetometerBurst) {
     bus.regs[BMI270_REG_INT_STATUS_0 - 1] = 0x11;
     bus.regs[BMI270_REG_INT_STATUS_0] = 0x44;
     bus.regs[BMI270_REG_INT_STATUS_0 + 1] = 0x22;
+    bus.regs[BMI270_REG_FEAT_ACT - 1] = 0x33;
+    bus.regs[BMI270_REG_FEAT_ACT] = 0x55;
+    bus.regs[BMI270_REG_FEAT_ACT + 1] = 0x66;
     s_feature_status_calls = 0;
     imu.update();
     EXPECT_EQ(s_feature_status_calls, 1u);
     EXPECT_EQ(s_feature_status, 0x44);
+    EXPECT_EQ(s_feature_activity, 0x55);
   }
+}
+
+TEST(BMI270Update, ReportsTapsOnTheConfiguredAxis) {
+  Bmi270Bus bus;
+  const BMI270Settings settings{.variant = &BMI270_LEGACY_VARIANT, .tap_axis = 1};
+  BMI270Component imu(&settings);
+  imu.set_i2c_bus(&bus);
+  imu.set_i2c_address(0x68);
+  std::array<unsigned, 3> calls{};
+  std::array<uint8_t, 3> axes{};
+  imu.add_on_tap_callback([&](uint8_t axis, bool negative) {
+    ++calls[0];
+    axes[0] = axis;
+    EXPECT_FALSE(negative);
+  });
+  imu.add_on_double_tap_callback([&](uint8_t axis, bool /*negative*/) {
+    ++calls[1];
+    axes[1] = axis;
+  });
+  imu.add_on_triple_tap_callback([&](uint8_t axis, bool /*negative*/) {
+    ++calls[2];
+    axes[2] = axis;
+  });
+  imu.setup();
+  ASSERT_FALSE(imu.is_failed());
+
+  // ORIENT_ACT holds a single and a triple tap, but INT_STATUS_0 has no tap yet
+  bus.regs[BMI270_REG_FEAT_ACT] = BMI270_SINGLE_TAP | BMI270_TRIPLE_TAP;
+  imu.update();
+  EXPECT_EQ(calls, (std::array<unsigned, 3>{0, 0, 0}));
+
+  bus.regs[BMI270_REG_INT_STATUS_0] = BMI270_INT_STATUS_TAP;
+  imu.update();
+  EXPECT_EQ(calls, (std::array<unsigned, 3>{1, 0, 1}));
+  EXPECT_EQ(axes[0], 1);
+  EXPECT_EQ(axes[2], 1);
+
+  bus.regs[BMI270_REG_FEAT_ACT] = BMI270_DOUBLE_TAP;
+  imu.update();
+  EXPECT_EQ(calls, (std::array<unsigned, 3>{1, 1, 1}));
+  EXPECT_EQ(axes[1], 1);
+}
+
+TEST(BMI270Update, SetsTheTapThresholdAndRestoresPowerSave) {
+  Bmi270Bus bus;
+  // Advanced power save and FIFO self wakeup on
+  const BMI270Settings settings{.variant = &BMI270_LEGACY_VARIANT, .pwr_conf = 0x03};
+  BMI270Component imu(&settings);
+  imu.set_i2c_bus(&bus);
+  imu.set_i2c_address(0x68);
+  imu.call();
+  ASSERT_TRUE(imu.is_ready());
+
+  // 1 g is 12.8 steps of 78.125 mg, rounded to 13
+  imu.set_tap_threshold(1.0f);
+  EXPECT_EQ(bus.feature_word(BMI270_TAP_2_PAGE, BMI270_REG_TAP_2), 13);
+  EXPECT_EQ(bus.regs[BMI270_REG_PWR_CONF], 0x03);
+  EXPECT_FALSE(imu.status_has_warning());
+
+  // Clamped to Bosch's recommended maximum
+  imu.set_tap_threshold(18.0f);
+  EXPECT_EQ(bus.feature_word(BMI270_TAP_2_PAGE, BMI270_REG_TAP_2), BMI270_TAP_THRESHOLD_MAX);
+
+  // A failed write keeps the old threshold, restores power save and sets a warning
+  bus.fail_write_reg = BMI270_REG_TAP_2;
+  imu.set_tap_threshold(0.3f);
+  EXPECT_EQ(bus.feature_word(BMI270_TAP_2_PAGE, BMI270_REG_TAP_2), BMI270_TAP_THRESHOLD_MAX);
+  EXPECT_EQ(bus.regs[BMI270_REG_PWR_CONF], 0x03);
+  EXPECT_TRUE(imu.status_has_warning());
+
+  // The next successful change clears it
+  bus.fail_write_reg = -1;
+  imu.set_tap_threshold(0.3f);
+  EXPECT_EQ(bus.feature_word(BMI270_TAP_2_PAGE, BMI270_REG_TAP_2), 4);
+  EXPECT_FALSE(imu.status_has_warning());
 }
 
 }  // namespace esphome::bmi270::testing
