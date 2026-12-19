@@ -13,7 +13,7 @@ import logging
 from pathlib import Path
 
 from esphome.core import CORE, EsphomeError, core_data_accessor
-from esphome.helpers import write_file_if_changed
+from esphome.helpers import write_file, write_file_if_changed
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -54,18 +54,27 @@ _get_data = core_data_accessor("word_only_features", WordOnlyFeaturesData)
 def _heap_poisoning() -> bool:
     """From the resolved sdkconfig of the build when there is one (menuconfig may differ from the YAML), else the
     requested options. An unreadable sdkconfig raises OSError, which the post-link check turns into all off."""
+    import re
+
     from esphome.components.esp32 import is_idf_sdkconfig_option_enabled
     from esphome.components.esp32.const import KEY_ESP32, KEY_SDKCONFIG_OPTIONS
 
     if CORE.build_path is not None:
+        sdkconfig_h = CORE.relative_build_path("build", "config", "sdkconfig.h")
         try:
-            resolved = CORE.relative_build_path(
-                "build", "config", "sdkconfig.h"
-            ).read_text(encoding="utf-8")
+            resolved = sdkconfig_h.read_text(encoding="utf-8")
         except FileNotFoundError:
+            # Always written by the link; the YAML options can differ from menuconfig
+            _LOGGER.warning(
+                "Word-only IRAM: %s not found, heap poisoning taken from the YAML",
+                sdkconfig_h,
+            )
             resolved = None
         if resolved is not None:
-            return any(f"#define {name} 1" in resolved for name in _POISONING_OPTIONS)
+            return any(
+                re.search(rf"^#define\s+{name}\s+1\b", resolved, re.MULTILINE)
+                for name in _POISONING_OPTIONS
+            )
     if KEY_SDKCONFIG_OPTIONS not in CORE.data.get(KEY_ESP32, {}):
         return False
     return any(is_idf_sdkconfig_option_enabled(name) for name in _POISONING_OPTIONS)
@@ -75,8 +84,11 @@ def heap_bytes(count: int, size: int) -> int:
     """Heap the word-only allocator uses for ``count`` blocks of ``size`` bytes.
 
     Heap poisoning adds its canaries to the request first; TLSF then rounds that to a word, raises it to its
-    smallest payload, and splits a free block down to it, so only its block header adds to the result.
+    smallest payload, and splits a free block down to it, so only its block header adds to the result. An empty
+    block is no allocation (``word_only_calloc(0)`` returns nullptr), so it costs nothing.
     """
+    if size == 0:
+        return 0
     request = size + (HEAP_POISONING_OVERHEAD if _heap_poisoning() else 0)
     return count * (max((request + 3) // 4 * 4, HEAP_MIN_PAYLOAD) + HEAP_BLOCK_OVERHEAD)
 
@@ -142,9 +154,10 @@ def write_header(path: Path) -> bool:
     except FileNotFoundError:
         previous = ""
     except (OSError, UnicodeDecodeError) as err:
-        # Every feature starts on again; the link decides anew. Written directly: comparing would read it again.
+        # Every feature starts on again; the link decides anew. Replaced, not compared: comparing would read it
+        # again, and an unreadable file may not be writable in place either.
         _LOGGER.warning("Could not read %s: %s", path, err)
-        path.write_text(_render(_initial_decisions({})), encoding="utf-8")
+        write_file(path, _render(_initial_decisions({})))
         return True
     return write_file_if_changed(
         path, _render(_initial_decisions(_decisions_in(previous)))
@@ -211,12 +224,21 @@ def check_after_link(elf: Path) -> bool:
     features = _get_data().features
     if not features or CORE.testing_mode:
         return False
+    # A file it cannot read turns every feature off with a warning, never fails the build
     try:
-        decisions, summary = decide(spare_iram(elf))
-        _LOGGER.info("%s", summary)
+        spare = spare_iram(elf)
     except (OSError, ValueError) as err:
-        decisions = dict.fromkeys(features, False)
-        _LOGGER.warning(
-            "Word-only IRAM: all off, could not read the free IRAM: %s", err
-        )
+        return _all_off(features, f"could not read the free IRAM from {elf}: {err}")
+    try:
+        decisions, summary = decide(spare)
+    except OSError as err:
+        return _all_off(features, f"could not read the resolved sdkconfig: {err}")
+    _LOGGER.info("%s", summary)
     return write_file_if_changed(_header_path(), _render(decisions))
+
+
+def _all_off(features: dict[str, Blocks], reason: str) -> bool:
+    _LOGGER.warning("Word-only IRAM: all off, %s", reason)
+    return write_file_if_changed(
+        _header_path(), _render(dict.fromkeys(features, False))
+    )

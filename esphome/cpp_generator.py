@@ -854,6 +854,9 @@ def word_only_feature(
     Native ESP-IDF builds on the original ESP32 only (not with ``psram=True`` when PSRAM is on), and always on in
     testing mode there; never set elsewhere. The build decides from the linked firmware and rebuilds once if the
     answer changed. Repeated calls for one define add up. C++ includes ``esphome/core/word_only_features.h``.
+
+    The code and data ``define`` gates must not change the linked IRAM use (no ``IRAM_ATTR`` code, no static IRAM
+    data): the decision is measured with the previous answer compiled in, and the rebuild is not measured again.
     """
     # The define goes through the generated header and is read back from it
     if not isinstance(define, str) or not re.fullmatch(
