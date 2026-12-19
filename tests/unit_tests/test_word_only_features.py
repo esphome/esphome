@@ -101,37 +101,27 @@ def test_heap_bytes_without_esp32_data() -> None:
     assert word_only_features.heap_bytes(1, 84) == 88
 
 
-@pytest.mark.parametrize(("spare", "expected"), [(23116, 23116), (0, 0)])
+def test_empty_blocks_cost_nothing() -> None:
+    """word_only_calloc(0) allocates nothing, so an empty reservation leaves the whole budget."""
+    word_only_features.add_reserved(0, count=4)
+    word_only_features.add_feature(FIRST, 0)
+    assert word_only_features.costs() == ({FIRST: 0}, 0)
+    assert word_only_features.decide(MARGIN)[0] == {FIRST: True}
+
+
+@pytest.mark.parametrize(
+    ("spare", "expected"),
+    [
+        (23116, 23116),
+        (0, 0),
+        # The code reaches past the end of SRAM0
+        (-0x100, 0),
+    ],
+)
 def test_spare_iram_reads_the_linked_symbols(
     tmp_path: Path, spare: int, expected: int
 ) -> None:
     assert word_only_features.spare_iram(_write_elf(tmp_path, spare)) == expected
-
-
-def test_spare_iram_is_zero_when_the_code_reaches_sram1(tmp_path: Path) -> None:
-    elf = tmp_path / "test.elf"
-    elf.write_bytes(
-        _elf({"_sram1_iram_start": SRAM0_END, "_iram_end": SRAM0_END + 0x100})
-    )
-    assert word_only_features.spare_iram(elf) == 0
-
-
-@pytest.mark.parametrize(
-    "damage",
-    [
-        pytest.param(lambda data: data[:40], id="short_header"),
-        pytest.param(lambda data: b"\x7fELF\x02\x01" + data[6:], id="elf64"),
-        pytest.param(lambda data: data[:-30], id="truncated_section_table"),
-        pytest.param(lambda data: data[:60], id="truncated_symbols"),
-    ],
-)
-def test_elf_reader_rejects_damaged_files(
-    tmp_path: Path, damage: Callable[[bytes], bytes]
-) -> None:
-    elf = tmp_path / "test.elf"
-    elf.write_bytes(damage(_elf({"_iram_end": 1, "_sram1_iram_start": 2})))
-    with pytest.raises(ValueError):
-        elf32.symbol_values(elf, ["_iram_end"])
 
 
 def _patch(data: bytes, offset: int, fmt: str, *values: int) -> bytes:
@@ -149,6 +139,18 @@ def _symtab_header(data: bytes) -> int:
 @pytest.mark.parametrize(
     ("damage", "message"),
     [
+        pytest.param(lambda d: d[:40], "not a 32-bit", id="short_header"),
+        pytest.param(lambda d: b"\x7fELF\x02\x01" + d[6:], "not a 32-bit", id="elf64"),
+        pytest.param(
+            lambda d: d[:-30],
+            "truncated section header table",
+            id="truncated_section_table",
+        ),
+        pytest.param(
+            lambda d: d[:60],
+            "truncated section header table",
+            id="cut_after_the_header",
+        ),
         pytest.param(
             lambda d: _patch(d, 0x2E, "<H", 20), "section header size", id="shentsize"
         ),
@@ -254,7 +256,10 @@ def test_unreadable_elf_turns_every_feature_off(
     with caplog.at_level(logging.INFO):
         assert word_only_features.check_after_link(elf)
     assert "#define" not in _header_path().read_text()
-    assert any("all off, could not read" in r.message for r in caplog.records)
+    assert any(
+        "all off, could not read the free IRAM from" in r.getMessage()
+        for r in caplog.records
+    )
 
 
 def test_calls_for_one_define_add_up() -> None:
@@ -293,7 +298,7 @@ def test_log_line_gives_each_decision_and_why(
     _write_header()
     with caplog.at_level(logging.INFO):
         word_only_features.check_after_link(_write_elf(build, MARGIN + 500 + 2500))
-    lines = [r.getMessage() for r in caplog.records if "Word-only IRAM" in r.message]
+    lines = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
     expected = (
         f"Word-only IRAM: {MARGIN + 3000} B free after code, 500 B reserved, {MARGIN} B margin; "
         f"{FIRST} on (2000 B), {SECOND} off (needs 1000 B, 500 B left)"
@@ -361,6 +366,10 @@ def test_undefined_symbol_is_not_a_definition(tmp_path: Path) -> None:
         ("#define CONFIG_HEAP_POISONING_LIGHT 1\n", True),
         ("#define CONFIG_HEAP_POISONING_COMPREHENSIVE 1\n", True),
         ("#define CONFIG_HEAP_POISONING_DISABLED 1\n", False),
+        # Spacing the generator could change
+        ("#define  CONFIG_HEAP_POISONING_LIGHT\t1\n", True),
+        # Another option whose name starts with the same text
+        ("#define CONFIG_HEAP_POISONING_LIGHT_X 1\n", False),
     ],
 )
 def test_heap_bytes_follows_the_resolved_sdkconfig(
@@ -386,6 +395,24 @@ def test_unreadable_sdkconfig_turns_every_feature_off(
     with caplog.at_level(logging.WARNING):
         assert word_only_features.check_after_link(_write_elf(build, MARGIN + 1000))
     assert "#define" not in _header_path().read_text()
+    assert any(
+        "all off, could not read the resolved sdkconfig" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_missing_sdkconfig_warns_and_uses_the_yaml(
+    build: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    CORE.data[KEY_ESP32] = {
+        KEY_SDKCONFIG_OPTIONS: {"CONFIG_HEAP_POISONING_LIGHT": True}
+    }
+    with caplog.at_level(logging.WARNING):
+        assert word_only_features.heap_bytes(1, 84) == 100
+    assert any(
+        "sdkconfig.h not found, heap poisoning taken from the YAML" in r.getMessage()
+        for r in caplog.records
+    )
 
 
 @pytest.mark.parametrize(("size", "plain", "poisoned"), [(4, 16, 20), (84, 88, 100)])
