@@ -125,7 +125,7 @@ async def to_code(config: ConfigType) -> None:
 
     await automation.build_callback_automations(var, config, _CALLBACK_AUTOMATIONS)
 
-    add_idf_component(name="espressif/esp_tinyusb", ref="2.2.1")
+    add_idf_component(name="espressif/esp_tinyusb", ref="3.0.1")
 
     add_idf_sdkconfig_option("CONFIG_TINYUSB_DESC_USE_ESPRESSIF_VID", False)
     add_idf_sdkconfig_option("CONFIG_TINYUSB_DESC_USE_DEFAULT_PID", False)

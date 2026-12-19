@@ -4021,3 +4021,45 @@ def test_git_schema_password_is_sensitive() -> None:
     )
     assert isinstance(config["password"], Sensitive)
     assert config["password"] == "hunter2"
+
+
+@pytest.mark.parametrize("validator", [cv.poll_update_interval, cv.poll_interval])
+def test_poll_interval__rejects_over_int32_max(
+    validator: Callable[[str], cv.TimePeriodMilliseconds],
+) -> None:
+    """Pollers keep 32-bit wrapping deadlines, so intervals over INT32_MAX ms are rejected."""
+    assert validator("2147483647ms").total_milliseconds == 2**31 - 1
+    with pytest.raises(cv.Invalid, match="about 24.8 days"):
+        validator("2147483648ms")
+    with pytest.raises(cv.Invalid, match="about 24.8 days"):
+        validator("30d")
+
+
+def test_update_interval__not_capped() -> None:
+    """Non-polling options share cv.update_interval, so it keeps accepting long intervals."""
+    assert cv.update_interval("30d").total_milliseconds == 30 * 24 * 3600 * 1000
+
+
+def test_polling_component_schema__caps_update_interval() -> None:
+    """The polling update_interval is capped, and 'never' still disables polling."""
+    schema = cv.polling_component_schema("60s")
+    assert schema({"update_interval": "never"})["update_interval"] == (
+        cv.TimePeriodMilliseconds(milliseconds=SCHEDULER_DONT_RUN)
+    )
+    with pytest.raises(cv.Invalid, match="about 24.8 days"):
+        schema({"update_interval": "30d"})
+
+
+def test_poll_update_interval__numeric_never() -> None:
+    """The numeric form of never (4294967295ms) still disables polling."""
+    never = cv.TimePeriodMilliseconds(milliseconds=SCHEDULER_DONT_RUN)
+    assert cv.poll_update_interval("4294967295ms") == never
+    # interval:, component.resume and addressable_light accepted it before the cap too
+    assert cv.poll_interval("4294967295ms") == never
+    with pytest.raises(cv.Invalid, match="about 24.8 days"):
+        cv.poll_interval("4294967294ms")
+    schema = cv.polling_component_schema("60s")
+    assert schema({"update_interval": "4294967295ms"})["update_interval"] == never
+    # One below the sentinel is just a too-long interval
+    with pytest.raises(cv.Invalid, match="about 24.8 days"):
+        cv.poll_update_interval("4294967294ms")
