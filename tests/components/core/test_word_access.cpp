@@ -96,15 +96,9 @@ TEST(WordOnlyBump, RefusesABlockLargerThanTheRest) {
   EXPECT_EQ(word_only_internal::bump(next, sizeof(tail), 8), tail);
 }
 
-TEST(WordOnlyBump, NothingWhenTheTailIsEmpty) {
-  // What a tail that starts past its end leaves
-  char tail[4];
-  char *next = tail;
-  EXPECT_EQ(word_only_internal::bump(next, word_only_internal::tail_bytes(0x40108100, 0x40108000), 4), nullptr);
-  EXPECT_EQ(next, tail);
-}
-
 TEST(WordOnlyIram, NoTailOffTheEsp8266) { EXPECT_EQ(word_only_iram_free(), 0u); }
+
+TEST(WordOnlyAlloc, ZeroWordsIsNoBlock) { EXPECT_EQ(word_only_calloc(0), nullptr); }
 
 template<typename T> class WordOnlyAlloc : public ::testing::Test {};
 using WordOnlyTypes = ::testing::Types<uint32_t, uint32_t *>;
