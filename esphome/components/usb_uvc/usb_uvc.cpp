@@ -3,9 +3,9 @@
 #if defined(USE_ESP32_VARIANT_ESP32P4) || defined(USE_ESP32_VARIANT_ESP32S2) || defined(USE_ESP32_VARIANT_ESP32S3)
 
 #include <cinttypes>
-#include <cstdlib>
 
 #include <esp_heap_caps.h>
+#include <memory>
 
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
@@ -157,18 +157,15 @@ void UVCCamera::worker_task(void *param) {
 void UVCCamera::log_formats_(uint8_t address, size_t count) {
   if (count > MAX_LOGGED_FORMATS)
     count = MAX_LOGGED_FORMATS;
-  auto *list = static_cast<uvc_host_frame_info_t *>(calloc(count, sizeof(uvc_host_frame_info_t)));
-  if (list == nullptr)
-    return;
+  auto list = std::make_unique<uvc_host_frame_info_t[]>(count);
   size_t size = count;
-  if (uvc_host_get_frame_list(address, 0, reinterpret_cast<uvc_host_frame_info_t(*)[]>(list), &size) == ESP_OK) {
+  if (uvc_host_get_frame_list(address, 0, reinterpret_cast<uvc_host_frame_info_t(*)[]>(list.get()), &size) == ESP_OK) {
     for (size_t i = 0; i < size; i++) {
       const auto &f = list[i];
       ESP_LOGD(TAG, "  %s %ux%u, default %.1f fps", LOG_STR_ARG(format_name(f.format)), f.h_res, f.v_res,
                f.default_interval != 0 ? 10000000.0f / static_cast<float>(f.default_interval) : 0.0f);
     }
   }
-  free(list);
 }
 
 // Worker task
