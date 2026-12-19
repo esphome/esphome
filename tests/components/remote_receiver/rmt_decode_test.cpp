@@ -33,9 +33,10 @@ Symbol sym(uint16_t d0, bool l0, uint16_t d1, bool l1) {
   return s;
 }
 
-std::vector<int32_t> decode(const std::vector<Symbol> &items, uint32_t filter_ticks, bool inverted) {
+std::vector<int32_t> decode(const std::vector<Symbol> &items, uint32_t filter_ticks, bool inverted,
+                            uint32_t ticks_per_ten_us = TICKS_PER_TEN_US) {
   std::vector<int32_t> out(items.size() * 2 + 2);
-  const int32_t *end = decode_rmt_symbols(items.data(), items.size(), filter_ticks, TICKS_PER_TEN_US, inverted,
+  const int32_t *end = decode_rmt_symbols(items.data(), items.size(), filter_ticks, ticks_per_ten_us, inverted,
                                           static_cast<uint32_t>(IDLE_US), out.data());
   out.resize(end - out.data());
   return out;
@@ -51,11 +52,12 @@ std::vector<int32_t> signed_for(std::vector<int32_t> pulses, bool inverted) {
 // NEC address 0x04, command 0x08: leader, 32 bits, stop mark, then the end of the frame
 constexpr uint32_t NEC_DATA = 0x04 | (0xFB << 8) | (0x08 << 16) | (0xF7u << 24);
 
-std::vector<Symbol> nec() {
-  std::vector<Symbol> items{sym(9000, true, 4500, false)};
+// `ticks_per_us` scales the durations to the RMT clock: 1 at 1 MHz, 2 at 2 MHz
+std::vector<Symbol> nec(uint16_t ticks_per_us = 1) {
+  std::vector<Symbol> items{sym(9000 * ticks_per_us, true, 4500 * ticks_per_us, false)};
   for (uint32_t bit = 0; bit < 32; bit++)
-    items.push_back(sym(560, true, 560 + 1130 * ((NEC_DATA >> bit) & 1), false));
-  items.push_back(sym(560, true, 0, false));
+    items.push_back(sym(560 * ticks_per_us, true, (560 + 1130 * ((NEC_DATA >> bit) & 1)) * ticks_per_us, false));
+  items.push_back(sym(560 * ticks_per_us, true, 0, false));
   return items;
 }
 
@@ -115,5 +117,8 @@ TEST(RmtDecodeLong, EveryHalfIsAPulse) {
   pulses.push_back(IDLE_US);
   EXPECT_EQ(decode(items, 0, false), pulses);
 }
+
+// The same NEC frame at a 2 MHz RMT clock: ticks are converted back to the same µs
+TEST(RmtDecodeClock, TwoMegahertzGivesTheSamePulses) { EXPECT_EQ(decode(nec(2), 100, false, 20), nec_pulses()); }
 
 }  // namespace esphome::remote_receiver::testing
