@@ -225,7 +225,7 @@ TEST(BMI270Update, SetsTheTapThresholdAndRestoresPowerSave) {
   EXPECT_FALSE(imu.status_has_warning());
 
   // Clamped to Bosch's recommended maximum
-  imu.set_tap_threshold(5.0f);
+  imu.set_tap_threshold(18.0f);
   EXPECT_EQ(bus.feature_word(BMI270_TAP_2_PAGE, BMI270_REG_TAP_2), BMI270_TAP_THRESHOLD_MAX);
 
   // A failed write keeps the old threshold, restores power save and sets a warning
