@@ -95,7 +95,10 @@ class QueuedTestAction : public QueuedAsyncAction<RunState *> {
   void stop() override { this->queue_.clear(); }
 
  protected:
-  void wait_(const void * /*self*/, RunState *const &state) { this->queue_.push_back(state); }
+  void wait_(const void * /*self*/, RunState *const &state) {
+    this->queue_.push_back(state);
+    this->enable_loop();
+  }
 
   std::vector<RunState *> queue_;
 };
@@ -330,6 +333,22 @@ TEST(ApplyAsyncWaitUntilAction, PlainConditionAlreadyTrueSkipsTheTimeout) {
   list.play(&state);
   EXPECT_EQ(state.log, (std::vector<int>{5}));
   EXPECT_EQ(state.timeout_calls, 0);
+}
+
+// A queued wait that nothing has started is idle once set up, so component.is_idle holds before its first loop
+TEST(QueuedAsyncAction, IdleAfterSetup) {
+  QueuedTestAction wait;
+  wait.setup();
+  EXPECT_TRUE(wait.is_idle());
+}
+
+// A wait started before setup (an on_boot trigger at the same priority) keeps its loop running
+TEST(QueuedAsyncAction, StartedBeforeSetupStaysActive) {
+  QueuedTestAction wait;
+  RunState state;
+  wait.play_complex(&state);
+  wait.setup();
+  EXPECT_FALSE(wait.is_idle());
 }
 
 namespace {
