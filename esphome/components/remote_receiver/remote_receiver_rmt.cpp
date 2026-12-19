@@ -51,7 +51,9 @@ void RemoteReceiverComponent::fail_(esp_err_t error, const LogString *reason) {
 void RemoteReceiverComponent::setup() {
 #ifdef USE_ESP32_VARIANT_ESP32
   if (this->store_.buffer == nullptr) {
-    this->mark_failed(LOG_STR("Buffer allocation failed"));
+    // Out of heap: the allocation-free overload, so recording the reason cannot allocate
+    ESP_LOGE(TAG, "Buffer allocation failed");
+    this->mark_failed();
     return;
   }
 #endif
