@@ -16,6 +16,7 @@ union Half {
 
 static std::vector<uint16_t> unpack(const RmtHalfWords<Half> &buf) {
   std::vector<uint16_t> out;
+  out.reserve(buf.size());
   for (size_t i = 0; i < buf.size(); i++)
     out.push_back(rmt_half_at(buf.data(), i));
   return out;
@@ -42,6 +43,7 @@ TEST(RmtHalfWords, GrowsPastReserveAndKeepsCapacity) {
   buf.reserve(3);
   EXPECT_EQ(buf.capacity(), 4u);
   std::vector<uint16_t> expected;
+  expected.reserve(41);
   for (uint16_t v = 1; v <= 41; v++) {
     buf.push_back({.duration = v, .level = static_cast<uint16_t>(v & 1)});
     expected.push_back(v | (v & 1) << 15);

@@ -807,7 +807,6 @@
 #define ESPHOME_LOOP_TASK_STACK_SIZE 8192
 #define ESPHOME_SUSPEND_LOOP
 #define USE_ESP32_CAMERA_JPEG_ENCODER
-#define USE_REMOTE_TRANSMITTER_WORD_BUFFER
 #define USE_HTTP_REQUEST_RESPONSE
 #define USE_I2C
 #define USE_IMPROV_BLE
@@ -1001,6 +1000,7 @@
 #endif
 #if defined(USE_ESP32_VARIANT_ESP32)
 #define USE_I2C_ISR_GUARD
+#define USE_REMOTE_TRANSMITTER_WORD_BUFFER
 #endif
 #if defined(USE_ESP32_VARIANT_ESP32S3)
 // Border router with a UART RCP; a native-radio border router (C5/C6) adds only the coexistence call
