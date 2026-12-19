@@ -130,7 +130,7 @@ def _parse_lib_deps(platformio_ini: Path) -> list:
     ``cg.add_library`` (ArduinoJson, dlms_parser, ...); their headers must be
     on the tidy translation unit's include path. Mirrors the pio nrf52 env's
     ``lib_deps`` composition (``common.lib_deps_base`` +
-    ``common:idf-component-libs``).
+    ``common:idf-component-libs`` + the libraries listed in ``common:nrf52-zephyr``).
     """
     import configparser
 
@@ -143,6 +143,7 @@ def _parse_lib_deps(platformio_ini: Path) -> list:
     for section, key in (
         ("common", "lib_deps_base"),
         ("common:idf-component-libs", "lib_deps"),
+        ("common:nrf52-zephyr", "lib_deps"),
     ):
         if parser.has_option(section, key):
             tokens += parser.get(section, key).splitlines()

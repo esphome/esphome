@@ -232,9 +232,12 @@ void Fan::publish_state() {
 #if defined(USE_FAN) && defined(USE_CONTROLLER_REGISTRY)
   ControllerRegistry::notify_fan_update(this);
 #endif
+#ifdef USE_FAN_PREFERENCES
   this->save_state_();
+#endif
 }
 
+#ifdef USE_FAN_PREFERENCES
 // Random 32-bit value, change this every time the layout of the FanRestoreState struct changes.
 constexpr uint32_t RESTORE_STATE_VERSION = 0x71700ABB;
 optional<FanRestoreState> Fan::restore_state_() {
@@ -295,6 +298,7 @@ void Fan::save_state_() {
 
   this->rtc_.save(&state);
 }
+#endif
 
 void Fan::dump_traits_(const char *tag, const char *prefix) {
   auto traits = this->get_traits();
