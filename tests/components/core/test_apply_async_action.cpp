@@ -76,6 +76,26 @@ struct DelayKind {
   };
 };
 
+class ReadyCondition : public Condition<RunState *> {
+ public:
+  bool check(RunState *const & /*state*/) override { return this->ready; }
+  bool ready{false};
+};
+
+struct WaitUntilKind {
+  using Plain = WaitUntilAction<RunState *>;
+  template<auto Before, auto After> struct Wait {
+    // The queued resume: loop() continues the waits whose condition now holds
+    void end_wait() {
+      this->condition.ready = true;
+      this->action.loop();
+    }
+    using Folded = ApplyAsyncAction<Plain, Before, After, RunState *>;
+    ReadyCondition condition;
+    Folded action{&this->condition};
+  };
+};
+
 template<class Kind, auto Before, auto After> class Fixture {
  public:
   Fixture() {
@@ -96,7 +116,7 @@ template<class Kind, auto Before, auto After> class Fixture {
 }  // namespace
 
 template<class Kind> class ApplyAsyncActionTest : public ::testing::Test {};
-using AsyncKinds = ::testing::Types<DelayKind>;
+using AsyncKinds = ::testing::Types<DelayKind, WaitUntilKind>;
 TYPED_TEST_SUITE(ApplyAsyncActionTest, AsyncKinds);
 
 TYPED_TEST(ApplyAsyncActionTest, RunsBeforeThenWaitsThenAfterThenTheChain) {
@@ -207,6 +227,24 @@ TYPED_TEST(ApplyAsyncActionTest, OnlyAfter) {
 TYPED_TEST(ApplyAsyncActionTest, SameSizeAsThePlainAction) {
   EXPECT_EQ(sizeof(typename TypeParam::template Wait<before_run, after_run>::Folded),
             sizeof(typename TypeParam::Plain));
+}
+
+TEST(ApplyAsyncWaitUntilAction, ConditionAlreadyTrueContinuesAtOnce) {
+  Fixture<WaitUntilKind, before_run, after_run> f;
+  f.wait_.condition.ready = true;
+
+  f.list_.play(&f.state_);
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 3, 4, 5}));
+  EXPECT_FALSE(f.list_.is_running());
+}
+
+TEST(ApplyAsyncWaitUntilAction, ElapsedTimeoutRunsAfter) {
+  Fixture<WaitUntilKind, before_run, after_run> f;
+  f.wait_.action.set_timeout_value([](RunState *) -> uint32_t { return 0; });
+
+  f.list_.play(&f.state_);
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 3, 4, 5}));
+  EXPECT_FALSE(f.list_.is_running());
 }
 
 namespace {

@@ -604,25 +604,15 @@ template<typename... Ts> void RepeatLoopContinuation<Ts...>::play(const uint32_t
  * (e.g., rapid button presses, high-frequency sensor updates), so we use
  * queue-based storage for correctness.
  */
-template<typename... Ts> class WaitUntilAction : public Action<Ts...>, public Component {
+template<typename... Ts> class WaitUntilAction : public QueuedAsyncAction<Ts...> {
  public:
   WaitUntilAction(Condition<Ts...> *condition) : condition_(condition) {}
 
   TEMPLATABLE_VALUE(uint32_t, timeout_value)
 
-  void setup() override {
-    // Start with loop disabled - only enable when there's work to do
-    // IMPORTANT: Only disable if num_running_ is 0, otherwise play_complex() was already
-    // called before our setup() (e.g., from on_boot trigger at same priority level)
-    // and we must not undo its enable_loop() call
-    if (this->num_running_ == 0) {
-      this->disable_loop();
-    }
-  }
-
   void play_complex(const Ts &...x) override {
     this->num_running_++;
-    this->wait_until_(x...);
+    this->wait_(this, x...);
   }
 
   void loop() override {
@@ -634,8 +624,6 @@ template<typename... Ts> class WaitUntilAction : public Action<Ts...>, public Co
   }
 
   void stop() override {
-    // Also stops an ApplyAsyncAction's before or after run in progress
-    async_action_stop_runs(this);
     this->var_queue_.clear();
     // Tell any process_queue_() call further down the stack that the items it is
     // still holding were cancelled
@@ -643,14 +631,9 @@ template<typename... Ts> class WaitUntilAction : public Action<Ts...>, public Co
     this->disable_loop();
   }
 
-  void play(const Ts &...x) override { /* ignore - see play_complex */ }
-
  protected:
-  /// The async action hook (see ApplyAsyncActionBase). A queued wait continues from loop(), so the run continues
-  /// through the virtual resume_() and the code is not copied for each Self.
-  template<class Self> void ESPHOME_ALWAYS_INLINE wait_(Self * /*self*/, const Ts &...x) { this->wait_until_(x...); }
-  /// Continues at once if the condition holds, else queues the wait.
-  void wait_until_(const Ts &...x) {
+  /// Continues at once if the condition holds, else queues the wait; the run continues through resume_().
+  void wait_(const void * /*self*/, const Ts &...x) {
     // Check if we can continue immediately.
     if (this->condition_->check(x...)) {
       if (this->num_running_ > 0) {
@@ -671,10 +654,6 @@ template<typename... Ts> class WaitUntilAction : public Action<Ts...>, public Co
       this->enable_loop();
     }
   }
-  /// Where a wait continues; virtual, as queued waits continue from loop(). ApplyAsyncAction runs After first.
-  /// Named like the non-virtual hook of the other async bases (ApplyAsyncActionBase), hence the NOLINT.
-  virtual void resume_(const Ts &...x) { this->play_next_(x...); }  // NOLINT(readability-identifier-naming)
-
   // Plain sentinel instead of optional<uint32_t> keeps each queued wait 4 bytes smaller
   static constexpr uint32_t NO_TIMEOUT = UINT32_MAX;
 

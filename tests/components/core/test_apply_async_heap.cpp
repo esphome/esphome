@@ -64,6 +64,28 @@ struct DelayKind {
   };
 };
 
+bool g_ready = false;
+
+template<typename... Ts> class ReadyCondition : public Condition<Ts...> {
+ public:
+  bool check(const Ts &...x) override { return g_ready; }
+};
+
+struct WaitUntilKind {
+  // Each queued wait is a list node
+  static constexpr bool SCALAR_RUN_ALLOCATES = true;
+  template<typename... Ts> struct Waits {
+    template<class A> void start_wait(A & /*action*/) { g_ready = false; }
+    template<class A> void end_wait(A &action) {
+      g_ready = true;
+      action.loop();
+    }
+    ReadyCondition<Ts...> condition;
+    WaitUntilAction<Ts...> plain{&this->condition};
+    ApplyAsyncAction<WaitUntilAction<Ts...>, count_run<Ts...>, count_run<Ts...>, Ts...> merged{&this->condition};
+  };
+};
+
 /// Allocations of one run, from play_complex() until the rest of the list has run. A first run fills anything
 /// allocated once (the scheduler's item pool), so the count is of the steady state.
 template<class W, typename A, typename... Ts> size_t allocations_of_one_run(W &waits, A &action, const Ts &...x) {
@@ -97,7 +119,7 @@ template<class Kind, typename... Ts> size_t expect_same_as_plain(const Ts &...x)
 }  // namespace
 
 template<class Kind> class ApplyAsyncHeapTest : public ::testing::Test {};
-using AsyncHeapKinds = ::testing::Types<DelayKind>;
+using AsyncHeapKinds = ::testing::Types<DelayKind, WaitUntilKind>;
 TYPED_TEST_SUITE(ApplyAsyncHeapTest, AsyncHeapKinds);
 
 TYPED_TEST(ApplyAsyncHeapTest, ScalarArgsSameAsPlain) {

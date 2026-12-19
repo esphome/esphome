@@ -1,4 +1,4 @@
-"""Integration test that a wait_until with merged runs around it behaves like separate actions."""
+"""Integration test that a wait with merged runs around it behaves like separate actions."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from .types import APIClientConnectedFactory, RunCompiledFunction
 
 
 @pytest.mark.asyncio
-async def test_wait_until_merged_runs(
+async def test_wait_merged_runs(
     yaml_config: str,
     run_compiled: RunCompiledFunction,
     api_client_connected: APIClientConnectedFactory,
