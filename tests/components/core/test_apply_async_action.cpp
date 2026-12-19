@@ -88,7 +88,7 @@ class QueuedTestAction : public QueuedAsyncAction<RunState *> {
     std::vector<RunState *> queue = std::move(this->queue_);
     this->queue_.clear();
     for (RunState *state : queue)
-      this->resume_(state);
+      this->resume(state);
   }
   void stop() override { this->queue_.clear(); }
 
@@ -103,7 +103,7 @@ struct QueuedKind {
   // The test action has no constant member for the entry pointer to replace
   static constexpr size_t EXTRA_SIZE = sizeof(void *);
   template<auto Before, auto After> struct Wait {
-    // The queued resume: the virtual resume_ that ApplyAsyncAction overrides
+    // The queued resume: the virtual resume that ApplyAsyncAction overrides
     void end_wait() { this->action.loop(); }
     using Folded = ApplyAsyncAction<Plain, ApplyAsyncFns<RunState *>, RunState *>;
     static constexpr ApplyAsyncFns<RunState *> ENTRY{Before, After};
