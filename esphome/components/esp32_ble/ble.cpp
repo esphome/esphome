@@ -156,7 +156,7 @@ static constexpr uint32_t DISMANTLE_WDT_TIMEOUT_MS = 10000;
 void ESP32BLE::setup() {
   global_ble = this;
   if (!this->ble_events_.slots_allocated() || !this->ble_event_pool_.slots_allocated()) {
-    ESP_LOGE(TAG, "Event queue allocation failed");
+    ESP_LOGE(TAG, "Event queue or pool slot allocation failed");
     this->mark_failed();
     return;
   }
