@@ -233,7 +233,7 @@ BOTH_SIDES_CASES = [
 
 @pytest.mark.parametrize(("script", "fold", "text"), BOTH_SIDES_CASES)
 def test_wait_takes_runs_on_both_sides(
-    generate_main, script: str, fold: str, text: str
+    generate_main: Callable[[str | Path], str], script: str, fold: str, text: str
 ) -> None:
     """A queued wait and the runs around it are one fold, registered after it is declared."""
     main_cpp = generate_main(CONFIG)
@@ -246,7 +246,9 @@ def test_wait_takes_runs_on_both_sides(
     )
 
 
-def test_wait_until_timeout_is_in_the_fold_entry(generate_main) -> None:
+def test_wait_until_timeout_is_in_the_fold_entry(
+    generate_main: Callable[[str | Path], str],
+) -> None:
     """A folded wait_until's 2 s timeout is in its flash entry, not set at boot."""
     main_cpp = generate_main(CONFIG)
     (wait,) = _actions_of(main_cpp, _automation(main_cpp, "wait_both"))
@@ -257,7 +259,9 @@ def test_wait_until_timeout_is_in_the_fold_entry(generate_main) -> None:
     assert f"{wait}->set_timeout_value(" not in main_cpp
 
 
-def test_wait_until_takes_only_the_run_after(generate_main) -> None:
+def test_wait_until_takes_only_the_run_after(
+    generate_main: Callable[[str | Path], str],
+) -> None:
     """A wait_until first in the list takes only the run after it."""
     main_cpp = generate_main(CONFIG)
     (wait,) = _actions_of(main_cpp, _automation(main_cpp, "wait_after_only"))
