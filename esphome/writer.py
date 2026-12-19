@@ -213,7 +213,7 @@ VERSION_H_TARGET = "esphome/core/version.h"
 BUILD_INFO_DATA_H_TARGET = "esphome/core/build_info_data.h"
 BUILD_INFO_DATA_CPP_TARGET = "esphome/core/build_info_data.cpp"
 ENTITY_TYPES_H_TARGET = "esphome/core/entity_types.h"
-WORD_ONLY_FEATURES_H_TARGET = "esphome/core/word_only_features.h"
+WORD_ONLY_FEATURES_H_TARGET = word_only_features.HEADER_TARGET
 # Headers that must not be included bare from esphome.h or the clang-tidy
 # all-headers file: X-macro files and headers main.cpp includes itself.
 ESPHOME_H_EXCLUDE = {

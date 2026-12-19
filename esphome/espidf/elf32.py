@@ -29,7 +29,13 @@ class Section:
     entsize: int
 
 
-def _read_sections(f: BinaryIO, elf: Path) -> list[Section]:
+def _file_size(f: BinaryIO) -> int:
+    end = f.seek(0, 2)
+    f.seek(0)
+    return end
+
+
+def _read_sections(f: BinaryIO, elf: Path, size: int) -> list[Section]:
     header = f.read(_HEADER_SIZE)
     if len(header) < _HEADER_SIZE or header[:6] != b"\x7fELF\x01\x01":
         raise ValueError(f"{elf} is not a 32-bit little-endian ELF")
@@ -37,16 +43,17 @@ def _read_sections(f: BinaryIO, elf: Path) -> list[Section]:
     e_shentsize, e_shnum = struct.unpack_from("<HH", header, 0x2E)
     if e_shentsize < _SHDR_SIZE:
         raise ValueError(f"{elf} has an invalid section header size")
+    # Checked against the file before reading: the header alone could ask for 4 GiB
+    if e_shoff + e_shnum * e_shentsize > size:
+        raise ValueError(f"{elf} has a truncated section header table")
     f.seek(e_shoff)
     table = f.read(e_shnum * e_shentsize)
-    if len(table) < e_shnum * e_shentsize:
-        raise ValueError(f"{elf} has a truncated section header table")
     sections = []
     for off in range(0, len(table), e_shentsize):
-        _, sh_type, flags, _, offset, size, link, _, _, entsize = struct.unpack_from(
+        _, sh_type, flags, _, offset, sh_size, link, _, _, entsize = struct.unpack_from(
             "<10I", table, off
         )
-        sections.append(Section(sh_type, flags, offset, size, link, entsize))
+        sections.append(Section(sh_type, flags, offset, sh_size, link, entsize))
     return sections
 
 
@@ -60,29 +67,38 @@ def _read_range(f: BinaryIO, elf: Path, size: int, section: Section) -> bytes:
 def section_headers(elf: Path) -> list[Section]:
     """The section header table, read without loading the whole file."""
     with elf.open("rb") as f:
-        return _read_sections(f, elf)
+        return _read_sections(f, elf, _file_size(f))
 
 
 def symbol_values(elf: Path, names: Iterable[str]) -> dict[str, int]:
-    """Values of the named symbols, reading only the symbol and string tables."""
+    """Values of the named symbols, reading only the symbol and string tables.
+
+    A name defined twice with different values is ambiguous and raises ``ValueError``.
+    """
     wanted = set(names)
     found: dict[str, int] = {}
-    size = elf.stat().st_size
     with elf.open("rb") as f:
-        sections = _read_sections(f, elf)
+        size = _file_size(f)
+        sections = _read_sections(f, elf, size)
         for section in sections:
             if section.type != SHT_SYMTAB:
                 continue
-            if section.entsize < _SYM_SIZE or section.link >= len(sections):
+            if (
+                section.entsize < _SYM_SIZE
+                or section.size % section.entsize
+                or section.link >= len(sections)
+            ):
                 raise ValueError(f"{elf} has an invalid symbol table")
             symbols = _read_range(f, elf, size, section)
             strings = _read_range(f, elf, size, sections[section.link])
-            for pos in range(0, len(symbols) - _SYM_SIZE + 1, section.entsize):
+            for pos in range(0, len(symbols), section.entsize):
                 st_name, st_value = struct.unpack_from("<II", symbols, pos)
                 end = strings.find(b"\0", st_name)
                 if end < 0:
                     raise ValueError(f"{elf} has a truncated string table")
                 name = strings[st_name:end].decode("ascii", "replace")
-                if name in wanted:
-                    found[name] = st_value
+                if name not in wanted:
+                    continue
+                if found.setdefault(name, st_value) != st_value:
+                    raise ValueError(f"{elf} defines {name} twice")
     return found
