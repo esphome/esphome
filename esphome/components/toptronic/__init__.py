@@ -383,11 +383,21 @@ def _register_preset_entities(config: ConfigType) -> None:
     from esphome import final_validate as fv
 
     hubs = fv.full_config.get().get(DOMAIN) or []
-    prefix = (
-        f"{config[CONF_DEVICE_TYPE]} {config[CONF_DEVICE_ADDR]}: "
-        if len(hubs) > 1
-        else ""
-    )
+    prefix = ""
+    if len(hubs) > 1:
+        prefix = f"{config[CONF_DEVICE_TYPE]} {config[CONF_DEVICE_ADDR]}"
+        # The same type and address on two buses are two devices: tell them apart by hub
+        if (
+            sum(
+                1
+                for hub in hubs
+                if str(hub[CONF_DEVICE_TYPE]) == str(config[CONF_DEVICE_TYPE])
+                and hub[CONF_DEVICE_ADDR] == config[CONF_DEVICE_ADDR]
+            )
+            > 1
+        ):
+            prefix += f" {config[CONF_ID]}"
+        prefix += ": "
 
     entities = _load_entities(config[CONF_DEVICE_TYPE], config[CONF_LANGUAGE])
     _hide_linked_text_sensors(entities)
@@ -572,9 +582,10 @@ async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID], cbus, device_id)
     await cg.register_component(var, config)
     _request_hub()
-    # Pause bus traffic while an OTA update runs
-    ota.request_ota_state_listeners()
-    cg.add_define("USE_TOPTRONIC_OTA_PAUSE")
+    # Pause bus traffic while an OTA update runs; without the ota component its headers are not built
+    if "ota" in CORE.loaded_integrations:
+        ota.request_ota_state_listeners()
+        cg.add_define("USE_TOPTRONIC_OTA_PAUSE")
     max_pending = config[CONF_MAX_PENDING_MESSAGES]
     max_frames = config[CONF_MAX_FRAMES_PER_MESSAGE]
     for _ in range(max_pending):

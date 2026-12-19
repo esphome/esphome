@@ -793,6 +793,12 @@ void TopTronic::interpret_message_(const uint8_t *data, size_t len) {
     return;
   }
   const size_t value_len = len - value_off;
+  // A device may follow a 0x42 value with a 0x56 record whose value bytes are all zero. It is a
+  // placeholder, not a reading; a zero in a 0x42 record is a real one.
+  if (data[0] == RESPONSE_EXT && std::all_of(data + value_off, data + len, [](uint8_t byte) { return byte == 0; })) {
+    ESP_LOGD(TAG, "Zero-filled 0x56 record for %s, ignoring", LOG_STR_ARG(sensor_base->get_log_name()));
+    return;
+  }
   size_t required_value_len = 1;
   if (sensor_base->type() == SensorType::SENSOR_TYPE_SENSOR)
     required_value_len = static_cast<TopTronicSensor *>(sensor_base)->value_width();

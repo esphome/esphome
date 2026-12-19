@@ -4,6 +4,7 @@ import pytest
 
 from esphome.components.toptronic import (
     CONF_DATAPOINT,
+    CONF_DEVICE_ADDR,
     CONF_DEVICE_TYPE,
     CONF_FUNCTION_GROUP,
     CONF_FUNCTION_NUMBER,
@@ -11,6 +12,8 @@ from esphome.components.toptronic import (
     CONF_TOPTRONIC_ID,
     CONF_VALUES,
     _final_validate,
+    _get_data,
+    _register_preset_entities,
     button as tt_button,
     number as tt_number,
     select as tt_select,
@@ -26,6 +29,7 @@ from esphome.const import (
     PlatformFramework,
 )
 from esphome.core import ID
+from tests.component_tests.types import SetCoreConfigCallable
 
 HUB = "tt_hub"
 COORDS = {
@@ -42,7 +46,9 @@ def _entity(**extra: object) -> dict:
     return {"platform": "toptronic", **COORDS, **extra}
 
 
-def test_two_read_entities_on_one_datapoint_are_rejected(set_core_config) -> None:
+def test_two_read_entities_on_one_datapoint_are_rejected(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
     """The second entity would never be polled, so it has to fail at config time."""
     set_core_config(
         PlatformFramework.ESP32_IDF,
@@ -52,7 +58,9 @@ def test_two_read_entities_on_one_datapoint_are_rejected(set_core_config) -> Non
         _final_validate(HUB_CONFIG)
 
 
-def test_number_and_sensor_on_one_datapoint_are_allowed(set_core_config) -> None:
+def test_number_and_sensor_on_one_datapoint_are_allowed(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
     """A write entity takes its state from the read entity, so sharing the key is the normal case."""
     set_core_config(
         PlatformFramework.ESP32_IDF,
@@ -61,7 +69,9 @@ def test_number_and_sensor_on_one_datapoint_are_allowed(set_core_config) -> None
     _final_validate(HUB_CONFIG)
 
 
-def test_two_write_entities_on_one_datapoint_are_rejected(set_core_config) -> None:
+def test_two_write_entities_on_one_datapoint_are_rejected(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
     """The hub keys inputs by datapoint, so the second entity would overwrite the first."""
     set_core_config(
         PlatformFramework.ESP32_IDF,
@@ -71,7 +81,9 @@ def test_two_write_entities_on_one_datapoint_are_rejected(set_core_config) -> No
         _final_validate(HUB_CONFIG)
 
 
-def test_two_buttons_on_one_datapoint_are_rejected(set_core_config) -> None:
+def test_two_buttons_on_one_datapoint_are_rejected(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
     """Buttons for two different values on one datapoint would leave the first one dead."""
     button = {
         "platform": "toptronic",
@@ -91,7 +103,9 @@ def test_two_buttons_on_one_datapoint_are_rejected(set_core_config) -> None:
         _final_validate(HUB_CONFIG)
 
 
-def test_select_paired_with_a_numeric_sensor_is_rejected(set_core_config) -> None:
+def test_select_paired_with_a_numeric_sensor_is_rejected(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
     """The hub would cast the select to a number, which is undefined behaviour."""
     set_core_config(
         PlatformFramework.ESP32_IDF,
@@ -101,7 +115,9 @@ def test_select_paired_with_a_numeric_sensor_is_rejected(set_core_config) -> Non
         _final_validate(HUB_CONFIG)
 
 
-def test_preset_entity_counts_as_the_read_entity(set_core_config) -> None:
+def test_preset_entity_counts_as_the_read_entity(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
     """HV ships a preset sensor on 50/0/40651; a second sensor on that key is a duplicate."""
     set_core_config(
         PlatformFramework.ESP32_IDF,
@@ -277,7 +293,9 @@ def test_debug_switch_rejects_inverted() -> None:
 NUMBER = {CONF_TYPE: "S16", "min_value": 100, "max_value": 300, "step": 5}
 
 
-def test_linked_number_and_sensor_must_share_the_wire_type(set_core_config) -> None:
+def test_linked_number_and_sensor_must_share_the_wire_type(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
     set_core_config(
         PlatformFramework.ESP32_IDF,
         full_config={
@@ -289,7 +307,9 @@ def test_linked_number_and_sensor_must_share_the_wire_type(set_core_config) -> N
         _final_validate(HUB_CONFIG)
 
 
-def test_linked_select_and_text_sensor_must_share_the_mapping(set_core_config) -> None:
+def test_linked_select_and_text_sensor_must_share_the_mapping(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
     set_core_config(
         PlatformFramework.ESP32_IDF,
         full_config={
@@ -302,7 +322,7 @@ def test_linked_select_and_text_sensor_must_share_the_mapping(set_core_config) -
 
 
 def test_linked_select_may_list_the_same_mapping_in_another_order(
-    set_core_config,
+    set_core_config: SetCoreConfigCallable,
 ) -> None:
     set_core_config(
         PlatformFramework.ESP32_IDF,
@@ -378,3 +398,46 @@ def test_duplicate_select_labels_are_rejected() -> None:
                 CONF_VALUES: [0, 1],
             }
         )
+
+
+def _hub(hub_id: str, device_type: str, addr: int) -> dict:
+    return {
+        CONF_ID: ID(hub_id),
+        CONF_DEVICE_TYPE: device_type,
+        CONF_DEVICE_ADDR: addr,
+        CONF_LANGUAGE: "en",
+    }
+
+
+def _generated_names(hub: dict) -> set[str]:
+    return {
+        entity["name"]
+        for _, entity in _get_data().generated_entities[str(hub[CONF_ID])]
+    }
+
+
+def test_preset_names_are_qualified_by_hub_when_type_and_address_repeat(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """Two HV/8 devices on different buses would otherwise get identical names."""
+    first, second = _hub("hv_a", "HV", 8), _hub("hv_b", "HV", 8)
+    set_core_config(
+        PlatformFramework.ESP32_IDF, full_config={"toptronic": [first, second]}
+    )
+    _register_preset_entities(first)
+    _register_preset_entities(second)
+    names_a, names_b = _generated_names(first), _generated_names(second)
+    assert names_a
+    assert all(name.startswith("HV 8 hv_a: ") for name in names_a)
+    assert not names_a & names_b
+
+
+def test_preset_names_use_type_and_address_when_they_differ(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    first, second = _hub("hv_a", "HV", 8), _hub("hv_b", "HV", 9)
+    set_core_config(
+        PlatformFramework.ESP32_IDF, full_config={"toptronic": [first, second]}
+    )
+    _register_preset_entities(first)
+    assert all(name.startswith("HV 8: ") for name in _generated_names(first))
