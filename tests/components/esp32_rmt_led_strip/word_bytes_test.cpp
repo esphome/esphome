@@ -1,11 +1,12 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
-#include <cstring>
 #include <tuple>
 #include <vector>
 
 #include "esphome/components/esp32_rmt_led_strip/word_bytes.h"
+#include "esphome/core/word_access.h"
 
 namespace esphome::esp32_rmt_led_strip::testing {
 
