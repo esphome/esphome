@@ -25,6 +25,10 @@ int take(CopyCounter counter) { return counter.copies_so_far(); }
 // As a string of that many 'x's
 std::string take_text(CopyCounter counter) { return std::string(counter.copies_so_far(), 'x'); }
 
+// By reference, as for a trigger that passes its data by (mutable) reference
+int take_const_ref(const CopyCounter &counter) { return *counter.copies; }
+int take_ref(CopyCounter &counter) { return counter.copies_so_far(); }
+
 }  // namespace
 
 // The argument is copied once into the call, then moved on to the function, not copied again
@@ -72,6 +76,33 @@ TEST(TemplatableValue, StringCopiesTheArgumentOnce) {
   EXPECT_EQ(stateful.value(stateful_arg), "x!");
   EXPECT_EQ(stateless.value_or(value_or_arg, "none"), "x");
   EXPECT_EQ(stateless.optional_value(optional_arg).value_or("none"), "x");
+}
+
+// Reference argument types pass through as references, with no copy; std::move would not compile for `CopyCounter &`
+TEST(TemplatableFn, ReferenceArgumentsAreNotCopied) {
+  const TemplatableFn<int, const CopyCounter &> by_const_ref(take_const_ref);
+  const TemplatableFn<int, CopyCounter &> by_ref(take_ref);
+  int copies = 0;
+  CopyCounter counter(&copies);
+  EXPECT_EQ(by_const_ref.value(counter), 0);
+  EXPECT_EQ(by_const_ref.value_or(counter, -1), 0);
+  EXPECT_EQ(by_const_ref.optional_value(counter).value_or(-1), 0);
+  EXPECT_EQ(by_ref.value(counter), 0);
+  EXPECT_EQ(by_ref.value_or(counter, -1), 0);
+  EXPECT_EQ(by_ref.optional_value(counter).value_or(-1), 0);
+}
+
+TEST(TemplatableValue, ReferenceArgumentsAreNotCopied) {
+  const TemplatableValue<int, const CopyCounter &> by_const_ref(take_const_ref);
+  const TemplatableValue<int, CopyCounter &> by_ref(take_ref);
+  int copies = 0;
+  CopyCounter counter(&copies);
+  EXPECT_EQ(by_const_ref.value(counter), 0);
+  EXPECT_EQ(by_const_ref.value_or(counter, -1), 0);
+  EXPECT_EQ(by_const_ref.optional_value(counter).value_or(-1), 0);
+  EXPECT_EQ(by_ref.value(counter), 0);
+  EXPECT_EQ(by_ref.value_or(counter, -1), 0);
+  EXPECT_EQ(by_ref.optional_value(counter).value_or(-1), 0);
 }
 
 }  // namespace esphome::core::testing
