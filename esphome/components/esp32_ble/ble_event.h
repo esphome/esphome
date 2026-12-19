@@ -10,11 +10,8 @@
 
 #include "ble_scan_result.h"
 
-// The build writes this header on the original ESP32 without PSRAM: it defines USE_ESP32_BLE_WORD_ONLY_EVENTS when
-// the IRAM left after the code holds the whole event pool (esphome/espidf/word_only_gates.py)
-#if __has_include("word_only_gates.h")
-#include "word_only_gates.h"
-#endif
+// USE_ESP32_BLE_WORD_ONLY_EVENTS when the IRAM left after the code holds the whole event pool
+#include "esphome/core/word_only_gates.h"
 
 namespace esphome::esp32_ble {
 

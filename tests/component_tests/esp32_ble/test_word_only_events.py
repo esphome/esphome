@@ -37,9 +37,9 @@ def test_word_only_event_gate(
     )
     generate_main(config)
     data = CORE.data.get("word_only_gates")
-    gates = data.gates if data is not None else {}
+    requests = data.requests if data is not None else {}
     if gated:
-        assert gates == {GATE: 87 * 88}
-        assert data.other_bytes == 2 * (352 + 4)
+        # 87 events and the queue's two slot arrays, each with the heap block header
+        assert requests == {GATE: 87 * 88 + 2 * (352 + 4)}
     else:
-        assert GATE not in gates
+        assert GATE not in requests
