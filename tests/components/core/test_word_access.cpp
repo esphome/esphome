@@ -17,20 +17,6 @@ TEST(WordAccess, LoadStoreRoundTrip) {
   EXPECT_EQ(word_load(&word), 0xA1B2C3D4u);
 }
 
-TEST(WordAccess, CopyOut) {
-  const std::array<uint32_t, 3> src{1, 2, 0xDEADBEEF};
-  std::array<uint32_t, 3> dst{};
-  word_copy_out(dst.data(), src.data(), src.size());
-  EXPECT_EQ(dst, src);
-}
-
-TEST(WordAccess, CopyIn) {
-  const std::array<uint32_t, 3> src{0xCAFEF00D, 7, 0};
-  std::array<uint32_t, 3> dst{9, 9, 9};
-  word_copy_in(dst.data(), src.data(), src.size());
-  EXPECT_EQ(dst, src);
-}
-
 TEST(WordAccess, CopyInAndOutOfAnyType) {
   // Ordinary RAM of any 4-byte aligned type: a struct round-trips through a word-only buffer
   struct alignas(4) Item {
@@ -39,9 +25,9 @@ TEST(WordAccess, CopyInAndOutOfAnyType) {
   };
   const Item item{{1, 2, 3, 4, 5, 6}, 0xBEEF};
   std::array<uint32_t, sizeof(Item) / 4> words{};
-  word_copy_in(words.data(), &item, words.size());
+  word_copy(words.data(), &item, words.size());
   Item back{};
-  word_copy_out(&back, words.data(), words.size());
+  word_copy(&back, words.data(), words.size());
   EXPECT_EQ(memcmp(&back, &item, sizeof(Item)), 0);
 }
 
@@ -120,19 +106,11 @@ class WordCopyCount : public ::testing::TestWithParam<size_t> {
   }
 };
 
-TEST_P(WordCopyCount, CopyOutCopiesExactlyTheCount) {
+TEST_P(WordCopyCount, CopiesExactlyTheCount) {
   const auto src = source();
   std::array<uint32_t, MAX_WORDS + 1> dst{};
   dst.fill(GUARD);
-  word_copy_out(dst.data(), src.data(), GetParam());
-  EXPECT_EQ(dst, expected(GetParam()));
-}
-
-TEST_P(WordCopyCount, CopyInCopiesExactlyTheCount) {
-  const auto src = source();
-  std::array<uint32_t, MAX_WORDS + 1> dst{};
-  dst.fill(GUARD);
-  word_copy_in(dst.data(), src.data(), GetParam());
+  word_copy(dst.data(), src.data(), GetParam());
   EXPECT_EQ(dst, expected(GetParam()));
 }
 
