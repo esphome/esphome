@@ -15,6 +15,7 @@ extern struct rst_info resetInfo;
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/preferences_rtc.h"
+#include "esphome/core/word_access.h"
 
 #include <cstring>
 
@@ -44,10 +45,11 @@ static constexpr uint32_t MAX_PREFERENCE_WORDS = 255;
 // Smaller without restore_from_flash, when only explicit flash preferences live here
 static constexpr uint32_t ESP8266_FLASH_STORAGE_SIZE = ESP8266_PREFERENCES_FLASH_WORDS;
 
-static uint32_t
-    s_flash_storage[ESP8266_FLASH_STORAGE_SIZE];  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static bool s_prevent_write = false;              // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static bool s_flash_dirty = false;                // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// Word-only: may be in IRAM, so every access is word_load()/word_store()
+static uint32_t s_flash_storage
+    [ESP8266_FLASH_STORAGE_SIZE] ESPHOME_IRAM_WORD_DATA;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool s_prevent_write = false;                      // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool s_flash_dirty = false;                        // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static inline bool esp_rtc_user_mem_read(uint32_t index, uint32_t *dest) {
   if (index >= ESP_RTC_USER_MEM_SIZE_WORDS) {
@@ -91,9 +93,9 @@ static bool save_to_flash(size_t offset, const uint32_t *data, size_t len) {
       return false;
     uint32_t v = data[i];
     uint32_t *ptr = &s_flash_storage[j];
-    if (*ptr != v)
+    if (word_load(ptr) != v)
       s_flash_dirty = true;
-    *ptr = v;
+    word_store(ptr, v);
   }
   return true;
 }
@@ -103,7 +105,7 @@ static bool load_from_flash(size_t offset, uint32_t *data, size_t len) {
     uint32_t j = offset + i;
     if (j >= ESP8266_FLASH_STORAGE_SIZE)
       return false;
-    data[i] = s_flash_storage[j];
+    data[i] = word_load(&s_flash_storage[j]);
   }
   return true;
 }
@@ -229,6 +231,20 @@ ESPPreferenceObject ESP8266Preferences::make_preference(size_t length, uint32_t 
   return ESPPreferenceObject(pref);
 }
 
+// spi_flash_write is not known to read its source with 32-bit loads only, so it gets a stack copy
+static SpiFlashOpResult write_flash_storage(uint32_t address) {
+  static constexpr size_t BOUNCE_WORDS = 16;
+  static_assert(ESP8266_FLASH_STORAGE_SIZE % BOUNCE_WORDS == 0);
+  uint32_t bounce[BOUNCE_WORDS];
+  for (size_t i = 0; i < ESP8266_FLASH_STORAGE_SIZE; i += BOUNCE_WORDS) {
+    word_copy_out(bounce, &s_flash_storage[i], BOUNCE_WORDS);
+    SpiFlashOpResult res = spi_flash_write(address + i * 4, bounce, sizeof(bounce));
+    if (res != SPI_FLASH_RESULT_OK)
+      return res;
+  }
+  return SPI_FLASH_RESULT_OK;
+}
+
 bool ESP8266Preferences::sync() {
   if (!s_flash_dirty)
     return true;
@@ -241,7 +257,7 @@ bool ESP8266Preferences::sync() {
   SpiFlashOpResult erase_res = spi_flash_erase_sector(get_esp8266_flash_sector());
   SpiFlashOpResult write_res = SPI_FLASH_RESULT_OK;
   if (erase_res == SPI_FLASH_RESULT_OK) {
-    write_res = spi_flash_write(get_esp8266_flash_address(), s_flash_storage, ESP8266_FLASH_STORAGE_SIZE * 4);
+    write_res = write_flash_storage(get_esp8266_flash_address());
   }
   if (erase_res != SPI_FLASH_RESULT_OK) {
     ESP_LOGE(TAG, "Erasing failed");
