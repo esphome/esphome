@@ -252,10 +252,21 @@ _USAGE = """Memory region         Used Size  Region Size  %age Used
 """
 _OVERFLOW = "ld: region `iram1_0_seg' overflowed by 200 bytes\n"
 _NO_FIT = "ld: firmware.elf section `.text1' will not fit in region `iram1_0_seg'\n"
-_MAP = """\
+_DISCARDED = """\
+Discarded input sections
+
+ .iram.word_data
+                0x00000000      0x100 src/unused.cpp.o
+"""
+_MAP = (
+    _DISCARDED
+    + """
+Linker script and memory map
+
  .iram.word_data
                 0x40107e00      0x200 src/esphome/components/esp8266/preferences.cpp.o
 """
+)
 _LINK_CMD = ["g++", "-o", "firmware.elf", "a.o"]
 
 
@@ -338,10 +349,10 @@ def test_link_word_data_bad_arguments(
     assert "link_word_data" in capsys.readouterr().err
 
 
-def test_link_word_data_unreadable_map_is_quiet(
+def test_link_word_data_unreadable_map_warns(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A link that succeeds without a readable map still succeeds, with no log line."""
+    """A link that succeeds without a readable map still succeeds, and says why there is no placement line."""
     with (
         patch.object(
             build_tool.sys,
@@ -361,4 +372,29 @@ def test_link_word_data_unreadable_map_is_quiet(
         ),
     ):
         assert build_tool.main() == 0
+    out, err = capsys.readouterr()
+    assert "word data" not in out
+    assert "cannot read" in err and "missing.map" in err
+
+
+def test_link_word_data_ignores_discarded_sections(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, _ = _run_link(tmp_path, [(0, _USAGE)], _DISCARDED)
+    assert rc == 0
     assert "word data" not in capsys.readouterr().out
+
+
+def test_link_word_data_reports_where_the_section_landed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Placement comes from the map address, not from whether a relink ran."""
+    rc, mock_run = _run_link(
+        tmp_path, [(0, "")], _MAP.replace("0x40107e00", "0x3fff0000")
+    )
+    assert rc == 0
+    assert mock_run.call_count == 1
+    out = capsys.readouterr().out
+    assert "kept 512 B in DRAM (not placed in IRAM)\n" in out
+    # No usage table parsed: no IRAM figure instead of a wrong 0
+    assert "IRAM used" not in out

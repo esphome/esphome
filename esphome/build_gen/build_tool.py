@@ -97,8 +97,11 @@ _USAGE_RE = re.compile(
 _UNITS = {"B": 1, "KB": 1024, "MB": 1024**2, "GB": 1024**3}
 # Input section in the map; ld wraps names longer than its column onto their own line
 _WORD_DATA_MAP_RE = re.compile(
-    r"^ \.iram\.word_data\s*\n?\s+0x[0-9a-f]+\s+0x([0-9a-f]+)", re.MULTILINE
+    r"^ \.iram\.word_data\s*\n?\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)", re.MULTILINE
 )
+# Sections gc-sections discarded are listed before this header
+_MAP_LAYOUT_HEADER = "Linker script and memory map"
+_IRAM_RANGE = range(0x40100000, 0x40110000)
 
 
 def _link(kind: str, cmd: list[str]) -> tuple[int, str]:
@@ -125,15 +128,23 @@ def _run_link_word_data(map_file: str, cmd: list[str]) -> int:
         return rc
     try:
         map_text = Path(map_file).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        map_text = ""
-    size = sum(int(m.group(1), 16) for m in _WORD_DATA_MAP_RE.finditer(map_text))
-    if size:
-        iram = f"IRAM used {usage.get(_IRAM_REGION, 0)} B"
-        if overflowed:
-            print(f"ESP8266 word data: kept {size} B in DRAM (IRAM overflowed, {iram})")
+    except OSError as err:
+        print(f"ESP8266 word data: cannot read {map_file}: {err}", file=sys.stderr)
+        return 0
+    _, _, layout = map_text.partition(_MAP_LAYOUT_HEADER)
+    in_iram = in_dram = 0
+    for m in _WORD_DATA_MAP_RE.finditer(layout):
+        size = int(m.group(2), 16)
+        if int(m.group(1), 16) in _IRAM_RANGE:
+            in_iram += size
         else:
-            print(f"ESP8266 word data: moved {size} B to IRAM ({iram})")
+            in_dram += size
+    iram = f" (IRAM used {usage[_IRAM_REGION]} B)" if _IRAM_REGION in usage else ""
+    if in_iram:
+        print(f"ESP8266 word data: moved {in_iram} B to IRAM{iram}")
+    if in_dram:
+        why = "IRAM overflowed" if overflowed else "not placed in IRAM"
+        print(f"ESP8266 word data: kept {in_dram} B in DRAM ({why}){iram}")
     return 0
 
 
