@@ -52,18 +52,23 @@ def test_pulse_ring_default_holds_1000_pulses(
 
 @pytest.mark.parametrize(
     ("value", "expected"),
-    [("32b", None), ("64b", 64), ("65b", 65), ("65535b", 65535), ("65536b", None)],
+    [("64b", 64), ("65b", 65), ("65535b", 65535)],
 )
 def test_buffer_size_range(
-    set_core_config: SetCoreConfigCallable, value: str, expected: int | None
+    set_core_config: SetCoreConfigCallable, value: str, expected: int
 ) -> None:
     set_core_config(PlatformFramework.ESP8266_ARDUINO)
     config = {"pin": "GPIO4", "buffer_size": value}
-    if expected is None:
-        with pytest.raises(Invalid):
-            remote_receiver.CONFIG_SCHEMA(config)
-    else:
-        assert remote_receiver.CONFIG_SCHEMA(config)["buffer_size"] == expected
+    assert remote_receiver.CONFIG_SCHEMA(config)["buffer_size"] == expected
+
+
+@pytest.mark.parametrize("value", ["32b", "65536b"])
+def test_buffer_size_out_of_range(
+    set_core_config: SetCoreConfigCallable, value: str
+) -> None:
+    set_core_config(PlatformFramework.ESP8266_ARDUINO)
+    with pytest.raises(Invalid):
+        remote_receiver.CONFIG_SCHEMA({"pin": "GPIO4", "buffer_size": value})
 
 
 @pytest.mark.parametrize(
