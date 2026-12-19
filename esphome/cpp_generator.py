@@ -788,9 +788,13 @@ def progmem_lookup_table(
     return "\n".join(lines) + "\n"
 
 
-def _owned_static_name(owner: ID, suffix: str, type_: "MockObjClass") -> tuple[ID, str]:
+def _check_buffer_owner(owner: ID) -> None:
     if not isinstance(owner, ID) or owner.type is None:
         raise EsphomeError(f"Buffer owner '{owner}' must be the owning component's ID")
+
+
+def _owned_static_name(owner: ID, suffix: str, type_: "MockObjClass") -> tuple[ID, str]:
+    _check_buffer_owner(owner)
     base = unique_global_id(f"{owner.id}_{suffix}", type_)
     return base, _pstorage_name(owner.type, base)
 
@@ -819,6 +823,7 @@ def word_only_buffer(owner: ID, words: int, *, psram: bool = False) -> "MockObj"
     must check. It counts as ``word_only_reserve()``. Elsewhere, or for a PSRAM buffer, it is
     ``static_buffer(owner, uint32_t, words, psram=psram)``. ``words`` is an int so the IRAM can be counted.
     """
+    _check_buffer_owner(owner)
     if not isinstance(words, int):
         raise TypeError(
             f"word_only_buffer() takes the size in words as an int, got {words!r}"

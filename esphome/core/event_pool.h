@@ -88,8 +88,6 @@ template<class T, uint8_t SIZE, bool HEAP_SLOTS = false, bool WORD_ONLY = false>
   // (entries that already exist are counted, not re-created); must not run
   // concurrently with allocate()/release().
   bool warm() {
-    if (HEAP_SLOTS && this->slot_storage() == nullptr)
-      return false;
     // NOLINTNEXTLINE(clang-analyzer-unix.Malloc) -- ownership transfers to the free list
     while (this->total_created_ < SIZE) {
       T *event = this->create_();
@@ -114,9 +112,15 @@ template<class T, uint8_t SIZE, bool HEAP_SLOTS = false, bool WORD_ONLY = false>
       // Pool is at capacity
       return nullptr;
     }
+    if (HEAP_SLOTS && this->slot_storage() == nullptr) {
+      // No free list to return the object to
+      return nullptr;
+    }
     T *event;
     if constexpr (WORD_ONLY) {
-      event = word_only_alloc<T>(1);
+      // Zeroed a word at a time and never constructed: only the caller's whole-word copies touch it
+      static_assert(sizeof(T) % 4 == 0, "word-only objects are whole words");
+      event = static_cast<T *>(word_only_calloc(sizeof(T) / 4));
       if (event == nullptr)
         return nullptr;
     } else {
