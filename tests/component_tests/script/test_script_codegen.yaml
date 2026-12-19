@@ -131,6 +131,31 @@ script:
       - script.wait: inline_single
       - logger.log: "WAIT done"
 
+  - id: wait_both
+    mode: parallel
+    then:
+      - logger.log: "WAIT_UNTIL before"
+      - wait_until:
+          condition:
+            lambda: return id(counter) > 0;
+          timeout: 2s
+      - logger.log: "WAIT_UNTIL after"
+
+  - id: wait_after_only
+    then:
+      - wait_until:
+          lambda: return id(counter) > 1;
+      - logger.log: "WAIT_UNTIL only after"
+
+  # A wait_until with its own type_id keeps its object
+  - id: named_wait
+    then:
+      - logger.log: "NAMED_WAIT before"
+      - type_id: my_wait
+        wait_until:
+          lambda: return id(counter) > 2;
+      - logger.log: "NAMED_WAIT after"
+
   - id: manual_automation
     automation_id: manual_automation_id
     then:

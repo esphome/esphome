@@ -386,6 +386,20 @@ def _collect_async(
     return _COLLECTED_ACTION
 
 
+def _register_component_now(var: MockObj) -> None:
+    """``cg.register_component`` for an object emitted from a plan, which is not built inside a coroutine.
+
+    It never awaits, so running it to its end here registers the component where the object is declared.
+    """
+    coro = cg.register_component(var, {})
+    try:
+        coro.send(None)
+    except StopIteration:
+        return
+    coro.close()
+    raise EsphomeError("register_component awaited, so it cannot run from a plan")
+
+
 def _collect_control_flow(action_id: ID, statements: list[str]) -> MockObj:
     _collect_action(_InlineAction(action_id, statements, None))
     return _COLLECTED_ACTION
@@ -1847,12 +1861,26 @@ async def wait_until_action_to_code(
     args: TemplateArgsType,
 ) -> MockObj:
     condition = await build_condition(config[CONF_CONDITION], template_arg, args)
-    var = cg.new_Pvariable(action_id, template_arg, condition)
+    if not _is_collecting(action_id):
+        # Declared before the timeout is built, so a lambda can refer to it by its type_id
+        var = cg.new_Pvariable(action_id, template_arg, condition)
+        if CONF_TIMEOUT in config:
+            template_ = await cg.templatable(config[CONF_TIMEOUT], args, cg.uint32)
+            cg.add(var.set_timeout_value(template_))
+        await cg.register_component(var, {})
+        return var
+    timeout = None
     if CONF_TIMEOUT in config:
-        template_ = await cg.templatable(config[CONF_TIMEOUT], args, cg.uint32)
-        cg.add(var.set_timeout_value(template_))
-    await cg.register_component(var, {})
-    return var
+        timeout = await cg.templatable(config[CONF_TIMEOUT], args, cg.uint32)
+
+    def emit(id_: ID, templ: cg.TemplateArguments) -> MockObj:
+        var = cg.new_Pvariable(id_, templ, condition)
+        if timeout is not None:
+            cg.add(var.set_timeout_value(timeout))
+        _register_component_now(var)
+        return var
+
+    return _collect_async(action_id, emit)
 
 
 # Lambda executes user C++ inline and returns — synchronous by execution model.

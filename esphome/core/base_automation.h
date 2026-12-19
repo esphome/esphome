@@ -612,10 +612,39 @@ template<typename... Ts> class WaitUntilAction : public Action<Ts...>, public Co
 
   void play_complex(const Ts &...x) override {
     this->num_running_++;
+    this->wait_until_(x...);
+  }
+
+  void loop() override {
+    // Safe to use cached time - only called from Application::loop()
+    if (this->num_running_ > 0 && !this->process_queue_(App.get_loop_component_start_time())) {
+      // If queue is now empty, disable loop until next play_complex
+      this->disable_loop();
+    }
+  }
+
+  void stop() override {
+    // Also stops an ApplyAsyncAction's before or after run in progress
+    async_action_stop_runs(this);
+    this->var_queue_.clear();
+    // Tell any process_queue_() call further down the stack that the items it is
+    // still holding were cancelled
+    this->stop_generation_++;
+    this->disable_loop();
+  }
+
+  void play(const Ts &...x) override { /* ignore - see play_complex */ }
+
+ protected:
+  /// The async action hook (see ApplyAsyncActionBase). A queued wait continues from loop(), so the run continues
+  /// through the virtual resume_() and the code is not copied for each Self.
+  template<class Self> void ESPHOME_ALWAYS_INLINE wait_(Self * /*self*/, const Ts &...x) { this->wait_until_(x...); }
+  /// Continues at once if the condition holds, else queues the wait.
+  void wait_until_(const Ts &...x) {
     // Check if we can continue immediately.
     if (this->condition_->check(x...)) {
       if (this->num_running_ > 0) {
-        this->play_next_(x...);
+        this->resume_(x...);
       }
       return;
     }
@@ -632,26 +661,10 @@ template<typename... Ts> class WaitUntilAction : public Action<Ts...>, public Co
       this->enable_loop();
     }
   }
+  /// Where a wait continues; virtual, as queued waits continue from loop(). ApplyAsyncAction runs After first.
+  /// Named like the non-virtual hook of the other async bases (ApplyAsyncActionBase), hence the NOLINT.
+  virtual void resume_(const Ts &...x) { this->play_next_(x...); }  // NOLINT(readability-identifier-naming)
 
-  void loop() override {
-    // Safe to use cached time - only called from Application::loop()
-    if (this->num_running_ > 0 && !this->process_queue_(App.get_loop_component_start_time())) {
-      // If queue is now empty, disable loop until next play_complex
-      this->disable_loop();
-    }
-  }
-
-  void stop() override {
-    this->var_queue_.clear();
-    // Tell any process_queue_() call further down the stack that the items it is
-    // still holding were cancelled
-    this->stop_generation_++;
-    this->disable_loop();
-  }
-
-  void play(const Ts &...x) override { /* ignore - see play_complex */ }
-
- protected:
   // Plain sentinel instead of optional<uint32_t> keeps each queued wait 4 bytes smaller
   static constexpr uint32_t NO_TIMEOUT = UINT32_MAX;
 
@@ -692,7 +705,7 @@ template<typename... Ts> class WaitUntilAction : public Action<Ts...>, public Co
       std::list<QueueItem> completed;
       completed.splice(completed.begin(), queue, it);
       uint8_t generation = this->stop_generation_;
-      std::apply([this](auto &...args) { this->play_next_(args...); }, completed.front().args);
+      std::apply([this](auto &...args) { this->resume_(args...); }, completed.front().args);
       if (generation != this->stop_generation_) {
         // stop() ran inside the chain - the items still held locally were cancelled
         pending.clear();

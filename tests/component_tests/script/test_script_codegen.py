@@ -180,6 +180,40 @@ def test_delay_before_an_object(generate_main) -> None:
     assert '"WAIT done"' in constructed(main_cpp, done)
 
 
+def test_wait_until_takes_runs_on_both_sides(generate_main) -> None:
+    """A wait_until and the runs around it are one ApplyAsyncAction, still a registered component."""
+    main_cpp = generate_main(CONFIG)
+    (wait,) = _actions_of(main_cpp, _automation(main_cpp, "wait_both"))
+    before, after = delay_functions(main_cpp, wait, "WaitUntilAction")
+    assert '"WAIT_UNTIL before"' in function_body(main_cpp, before)
+    assert '"WAIT_UNTIL after"' in function_body(main_cpp, after)
+    assert re.search(rf"\b{wait}->set_timeout_value\(", main_cpp)
+    # Registered after it is built, as a plain wait_until is
+    assert main_cpp.index(f"new({wait})") < main_cpp.index(
+        f"App.register_component_({wait}"
+    )
+
+
+def test_wait_until_takes_only_the_run_after(generate_main) -> None:
+    """A wait_until first in the list takes only the run after it."""
+    main_cpp = generate_main(CONFIG)
+    (wait,) = _actions_of(main_cpp, _automation(main_cpp, "wait_after_only"))
+    none, after = delay_functions(main_cpp, wait, "WaitUntilAction")
+    assert none == "nullptr"
+    assert '"WAIT_UNTIL only after"' in function_body(main_cpp, after)
+    assert f"{wait}->set_timeout_value(" not in main_cpp
+
+
+def test_wait_until_with_type_id_keeps_its_object(generate_main) -> None:
+    """A wait_until with its own type_id stays a WaitUntilAction between its neighbors."""
+    main_cpp = generate_main(CONFIG)
+    before, wait, after = _actions_of(main_cpp, _automation(main_cpp, "named_wait"))
+    assert wait == "my_wait"
+    assert constructed(main_cpp, wait).startswith("WaitUntilAction<>(")
+    assert '"NAMED_WAIT before"' in constructed(main_cpp, before)
+    assert '"NAMED_WAIT after"' in constructed(main_cpp, after)
+
+
 def test_manual_automation_id(generate_main) -> None:
     """An automation_id set by hand names the Automation, so a lambda can reach it."""
     main_cpp = generate_main(CONFIG)
