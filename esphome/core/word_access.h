@@ -36,8 +36,8 @@ __attribute__((always_inline)) inline void word_store(void *ptr, uint32_t value)
 }
 
 /// `words` zeroed words from the 32-bit-only IRAM heap on the original ESP32 when it has room, internal DRAM
-/// otherwise (plain malloc() elsewhere); nullptr if the heap is exhausted or `words` is 0, which callers must check.
-/// Release with free().
+/// otherwise (plain malloc() elsewhere); nullptr if the heap is exhausted, `words` is 0 or its byte size does not
+/// fit a size_t, which callers must check. Release with free().
 void *word_only_calloc(size_t words);
 
 /// `count` zeroed elements from word_only_calloc(); only uint32_t and pointer slots, which are always accessed whole.
