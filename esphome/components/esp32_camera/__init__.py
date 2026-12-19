@@ -138,6 +138,17 @@ ENUM_SPECIAL_EFFECT = ESP32SpecialEffect.options(
 )
 
 camera_fb_location_t = cg.global_ns.enum("camera_fb_location_t")
+ESP32JpegChroma = esp32_camera_ns.enum("ESP32JpegChroma")
+ENUM_JPEG_CHROMA = {
+    "4:4:4": ESP32JpegChroma.ESP32_JPEG_CHROMA_444,
+    "4:2:2": ESP32JpegChroma.ESP32_JPEG_CHROMA_422,
+    "4:2:0": ESP32JpegChroma.ESP32_JPEG_CHROMA_420,
+}
+ENUM_RGB565_BYTE_ORDER = {
+    "BIG_ENDIAN": True,
+    "LITTLE_ENDIAN": False,
+}
+
 ENUM_FB_LOCATION = {
     "PSRAM": cg.global_ns.CAMERA_FB_IN_PSRAM,
     "DRAM": cg.global_ns.CAMERA_FB_IN_DRAM,
@@ -179,6 +190,10 @@ CONF_CAPTURE_DELAY = "capture_delay"
 CONF_ON_CAPTURE_START = "on_capture_start"
 CONF_ON_CAPTURE_END = "on_capture_end"
 
+# JPEG conversion of non-JPEG pixel formats
+CONF_JPEG_CHROMA_SUBSAMPLING = "jpeg_chroma_subsampling"
+CONF_RGB565_BYTE_ORDER = "rgb565_byte_order"
+
 # stream trigger
 CONF_ON_STREAM_START = "on_stream_start"
 CONF_ON_STREAM_STOP = "on_stream_stop"
@@ -216,6 +231,26 @@ def validate_jpeg_quality(config: ConfigType) -> ConfigType:
     elif quality < 6 or quality > 63:
         raise cv.Invalid(f"jpeg_quality must be between 6 and 63, got {quality}")
 
+    return config
+
+
+def validate_jpeg_conversion_options(config: ConfigType) -> ConfigType:
+    converting = (
+        config.get(CONF_PIXEL_FORMAT, "JPEG") != "JPEG"
+        and config[CONF_JPEG_QUALITY] != 0
+    )
+    for key in (CONF_JPEG_CHROMA_SUBSAMPLING, CONF_RGB565_BYTE_ORDER):
+        if key in config and not converting:
+            raise cv.Invalid(
+                f"'{key}' only applies when a non-JPEG '{CONF_PIXEL_FORMAT}' is converted to JPEG, "
+                f"which needs a '{CONF_JPEG_QUALITY}' other than 0",
+                path=[key],
+            )
+    if CONF_RGB565_BYTE_ORDER in config and config[CONF_PIXEL_FORMAT] != "RGB565":
+        raise cv.Invalid(
+            f"'{CONF_RGB565_BYTE_ORDER}' only applies to the RGB565 pixel format",
+            path=[CONF_RGB565_BYTE_ORDER],
+        )
     return config
 
 
@@ -300,6 +335,10 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(
                 CONF_FRAME_BUFFER_LOCATION, default="PSRAM"
             ): validate_fb_location_,
+            cv.Optional(CONF_JPEG_CHROMA_SUBSAMPLING): cv.enum(ENUM_JPEG_CHROMA),
+            cv.Optional(CONF_RGB565_BYTE_ORDER): cv.enum(
+                ENUM_RGB565_BYTE_ORDER, upper=True
+            ),
             cv.Optional(CONF_CAPTURE_DELAY, default="0s"): cv.time_period_range(
                 cv.positive_time_period_milliseconds, max="3s"
             ),
@@ -330,6 +369,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(cv.COMPONENT_SCHEMA),
     validate_jpeg_quality,
+    validate_jpeg_conversion_options,
     cv.has_exactly_one_key(CONF_I2C_PINS, CONF_I2C_ID),
 )
 
@@ -443,6 +483,10 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_CAMERA")
     if config[CONF_JPEG_QUALITY] != 0 and config[CONF_PIXEL_FORMAT] != "JPEG":
         cg.add_define("USE_ESP32_CAMERA_JPEG_CONVERSION")
+    if (chroma := config.get(CONF_JPEG_CHROMA_SUBSAMPLING)) is not None:
+        cg.add(var.set_jpeg_chroma_subsampling(chroma))
+    if (rgb565_be := config.get(CONF_RGB565_BYTE_ORDER)) is not None:
+        cg.add(var.set_rgb565_big_endian(rgb565_be))
     if (window := config.get(CONF_WINDOW)) is not None:
         cg.add_define("USE_ESP32_CAMERA_WINDOW")
         cg.add(

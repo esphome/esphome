@@ -1,0 +1,105 @@
+"""Tests for the esp32_camera JPEG encoder options of converted pixel formats."""
+
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from esphome.components.const import CONF_JPEG_QUALITY, CONF_PIXEL_FORMAT
+from esphome.components.esp32_camera import (
+    CONF_JPEG_CHROMA_SUBSAMPLING,
+    CONF_RGB565_BYTE_ORDER,
+    validate_jpeg_conversion_options,
+)
+import esphome.config_validation as cv
+from esphome.core import CORE
+
+BASE = """
+esphome:
+  name: test
+esp32:
+  board: esp32cam
+logger:
+psram:
+i2c:
+  id: camera_bus
+  sda: 26
+  scl: 27
+esp32_camera:
+  id: cam
+  name: Camera
+  data_pins: [5, 18, 19, 21, 36, 39, 34, 35]
+  vsync_pin: 25
+  href_pin: 23
+  pixel_clock_pin: 22
+  external_clock:
+    pin: 0
+    frequency: 20MHz
+  i2c_id: camera_bus
+  power_down_pin: 32
+"""
+
+
+CONVERTED = "  pixel_format: RGB565\n  jpeg_quality: 20\n"
+CHROMA_422 = '  jpeg_chroma_subsampling: "4:2:2"\n'
+CHROMA_444 = '  jpeg_chroma_subsampling: "4:4:4"\n'
+LITTLE_ENDIAN = "  rgb565_byte_order: LITTLE_ENDIAN\n"
+BIG_ENDIAN = "  rgb565_byte_order: big_endian\n"
+
+
+@pytest.mark.parametrize(
+    ("options", "chroma", "big_endian"),
+    [
+        (CONVERTED, None, None),
+        (CONVERTED + CHROMA_422, "ESP32_JPEG_CHROMA_422", None),
+        (CONVERTED + LITTLE_ENDIAN, None, "false"),
+        (CONVERTED + CHROMA_444 + BIG_ENDIAN, "ESP32_JPEG_CHROMA_444", "true"),
+    ],
+)
+def test_jpeg_encoder_options_codegen(
+    generate_main: Callable[[str | Path], str],
+    tmp_path: Path,
+    options: str,
+    chroma: str | None,
+    big_endian: str | None,
+) -> None:
+    path = tmp_path / "test.yaml"
+    path.write_text(BASE + options)
+    main_cpp = generate_main(path)
+
+    if chroma is None:
+        assert "set_jpeg_chroma_subsampling" not in main_cpp
+    else:
+        assert f"cam->set_jpeg_chroma_subsampling(esp32_camera::{chroma});" in main_cpp
+    if big_endian is None:
+        assert "set_rgb565_big_endian" not in main_cpp
+    else:
+        assert f"cam->set_rgb565_big_endian({big_endian});" in main_cpp
+    assert "USE_ESP32_CAMERA_JPEG_CONVERSION" in {d.name for d in CORE.defines}
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        # Nothing is converted to JPEG
+        {
+            CONF_PIXEL_FORMAT: "JPEG",
+            CONF_JPEG_QUALITY: 10,
+            CONF_JPEG_CHROMA_SUBSAMPLING: "x",
+        },
+        {
+            CONF_PIXEL_FORMAT: "RGB565",
+            CONF_JPEG_QUALITY: 0,
+            CONF_RGB565_BYTE_ORDER: "x",
+        },
+        # The byte order only applies to RGB565
+        {
+            CONF_PIXEL_FORMAT: "YUV422",
+            CONF_JPEG_QUALITY: 20,
+            CONF_RGB565_BYTE_ORDER: "x",
+        },
+    ],
+)
+def test_jpeg_encoder_options_rejected(config: dict) -> None:
+    with pytest.raises(cv.Invalid, match="only applies"):
+        validate_jpeg_conversion_options(config)

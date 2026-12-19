@@ -1,0 +1,9 @@
+# JPEG encoder options for converted non-JPEG pixel formats
+packages:
+  i2c_camera: !include ../../test_build_components/common/i2c_camera/esp32-idf.yaml
+
+esp32_camera:
+  pixel_format: RGB565
+  jpeg_quality: 20
+  jpeg_chroma_subsampling: "4:2:2"
+  rgb565_byte_order: LITTLE_ENDIAN

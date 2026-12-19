@@ -87,6 +87,12 @@ enum ESP32SpecialEffect {
   ESP32_SPECIAL_EFFECT_SEPIA = 6U,
 };
 
+enum ESP32JpegChroma {
+  ESP32_JPEG_CHROMA_444,
+  ESP32_JPEG_CHROMA_422,
+  ESP32_JPEG_CHROMA_420,
+};
+
 enum class FramebufferTaskState : uint8_t {
   FRAMEBUFFER_TASK_STATE_STOPPED,   // not running, or about to end
   FRAMEBUFFER_TASK_STATE_RUNNING,   // fetching frames from the driver
@@ -197,6 +203,12 @@ class ESP32Camera final : public camera::Camera {
     this->capture_callback_.add(std::forward<F>(callback));
   }
 #endif  // USE_ESP32_CAMERA_CAPTURE
+#ifdef USE_ESP32_CAMERA_JPEG_CONVERSION
+  /// Chroma subsampling of the JPEG encoder used for non-JPEG pixel formats, 4:2:0 by default
+  void set_jpeg_chroma_subsampling(ESP32JpegChroma chroma) { this->jpeg_chroma_ = chroma; }
+  /// Byte order of RGB565 frames fed to the JPEG encoder, big endian by default
+  void set_rgb565_big_endian(bool big_endian) { this->rgb565_big_endian_ = big_endian; }
+#endif
 
   /* public API (derivated) */
   void setup() override;
@@ -250,6 +262,9 @@ class ESP32Camera final : public camera::Camera {
   bool start_framebuffer_task_();
   void release_current_image_(bool return_frame);
   void restart_driver_step_();
+#ifdef USE_ESP32_CAMERA_JPEG_CONVERSION
+  void set_jpeg_encoder_options_(bool configured);
+#endif
 #ifdef USE_ESP32_CAMERA_CAPTURE
   void cancel_capture_();
   bool advance_capture_(uint32_t now, uint8_t requesters);
@@ -296,6 +311,10 @@ class ESP32Camera final : public camera::Camera {
   uint32_t max_update_interval_{1000};
   uint32_t idle_update_interval_{15000};
 
+#ifdef USE_ESP32_CAMERA_JPEG_CONVERSION
+  optional<ESP32JpegChroma> jpeg_chroma_{};
+  optional<bool> rgb565_big_endian_{};
+#endif
   esp_err_t init_error_{ESP_OK};
   bool driver_restart_pending_{false};
   std::atomic<FramebufferTaskState> task_state_{FramebufferTaskState::FRAMEBUFFER_TASK_STATE_STOPPED};
