@@ -200,21 +200,20 @@ def _parse_platform_version(value: Any) -> str:
 
 # The default/recommended arduino framework version
 #  - https://github.com/earlephilhower/arduino-pico/releases
-RECOMMENDED_ARDUINO_FRAMEWORK_VERSION = cv.Version(6, 4, 0)
+RECOMMENDED_ARDUINO_FRAMEWORK_VERSION = cv.Version(6, 5, 0)
 
 # The raspberrypi platform version to use for arduino frameworks
 #  - https://github.com/maxgerhardt/platform-raspberrypi/tags
-# develop-branch commit carrying the arduino-pico 6.1.0 update; it predates
-# 6.1.1, so the boards added since have no board JSON on it yet; replace
-# with a release tag when one is cut
-RECOMMENDED_ARDUINO_PLATFORM_VERSION = "5d4561a05e3b212660ac6fdd3fbfb328d1988aa1"
+# develop-branch commit whose board JSON matches arduino-pico 6.5.0 (CYW43 pin
+# flags, RP2040 at 200 MHz); replace with a release tag when one is cut
+RECOMMENDED_ARDUINO_PLATFORM_VERSION = "b106a2793bfc7d17ad6914f17bc8c8e2ddafb723"
 
 
 def _arduino_check_versions(value: ConfigType) -> ConfigType:
     value = value.copy()
     lookups = {
-        "dev": (cv.Version(6, 4, 0), "https://github.com/earlephilhower/arduino-pico"),
-        "latest": (cv.Version(6, 4, 0), None),
+        "dev": (cv.Version(6, 5, 0), "https://github.com/earlephilhower/arduino-pico"),
+        "latest": (cv.Version(6, 5, 0), None),
         "recommended": (RECOMMENDED_ARDUINO_FRAMEWORK_VERSION, None),
     }
 
@@ -324,6 +323,7 @@ CONFIG_SCHEMA = cv.All(
 @coroutine_with_priority(CoroPriority.PLATFORM)
 async def to_code(config: ConfigType) -> None:
     cg.add(rp2_ns.setup_preferences())
+    cg.add_define("USE_PREFERENCE_SLOT_SEARCH")
 
     # Allow LDF to properly discover dependency including those in preprocessor
     # conditionals
@@ -339,6 +339,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_NATIVE_64BIT_TIME")
     cg.set_cpp_standard("gnu++20")
     cg.add_define("ESPHOME_BOARD", config[CONF_BOARD])
+    cg.add_define("ESPHOME_MANUFACTURER", "Raspberry Pi")
     variant = config[CONF_VARIANT]
     cg.add_build_flag(f"-DUSE_RP2040_VARIANT_{variant}")
     cg.add_define("ESPHOME_VARIANT", VARIANT_FRIENDLY[variant])
