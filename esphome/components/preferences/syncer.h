@@ -18,7 +18,6 @@ class IntervalSyncer final : public PollingComponent {
   void update() override { global_preferences->sync(); }
   void on_shutdown() override { global_preferences->sync(); }
   float get_setup_priority() const override { return setup_priority::BUS; }
-  void dump_config() override { global_preferences->dump_config(); }
 };
 
 }  // namespace esphome::preferences

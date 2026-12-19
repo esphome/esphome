@@ -192,9 +192,16 @@ void ESP8266Preferences::setup() {
   // Before global_preferences is set, so nothing reads or writes it earlier; never freed
   s_flash_storage = word_only_alloc<uint32_t>(ESP8266_FLASH_STORAGE_SIZE);
   if (s_flash_storage == nullptr) {
-    // Flash preferences then load and save nothing (dump_config() says so); RTC ones are unaffected
+    // Flash preferences then load and save nothing; RTC ones are unaffected
+    ESP_LOGE(TAG, "Buffer allocation failed; flash preferences disabled");
     return;
   }
+  // The logger is up (its pre_setup() runs first); once, at boot
+  const auto addr = reinterpret_cast<uintptr_t>(s_flash_storage);
+  ESP_LOGCONFIG(TAG, "IRAM word data: %u B at 0x%08X %s, %u B IRAM free",
+                static_cast<unsigned>(ESP8266_FLASH_STORAGE_SIZE * 4), static_cast<unsigned>(addr),
+                addr >= 0x40100000 ? LOG_STR_LITERAL("in IRAM") : LOG_STR_LITERAL("in DRAM"),
+                static_cast<unsigned>(word_only_iram_free()));
   {
     InterruptLock lock;
     spi_flash_read(get_esp8266_flash_address(), s_flash_storage, ESP8266_FLASH_STORAGE_SIZE * 4);
@@ -294,18 +301,6 @@ void setup_preferences() {
   global_preferences = &s_preferences;
 }
 void preferences_prevent_write(bool prevent) { s_prevent_write = prevent; }
-
-void ESP8266Preferences::dump_config() {
-  if (s_flash_storage == nullptr) {
-    ESP_LOGE(TAG, "Buffer allocation failed; flash preferences disabled");
-    return;
-  }
-  const auto addr = reinterpret_cast<uintptr_t>(s_flash_storage);
-  ESP_LOGCONFIG(TAG, "IRAM word data: %u B at 0x%08X %s, %u B IRAM free",
-                static_cast<unsigned>(ESP8266_FLASH_STORAGE_SIZE * 4), static_cast<unsigned>(addr),
-                addr >= 0x40100000 ? LOG_STR_LITERAL("in IRAM") : LOG_STR_LITERAL("in DRAM"),
-                static_cast<unsigned>(word_only_iram_free()));
-}
 
 }  // namespace esphome::esp8266
 

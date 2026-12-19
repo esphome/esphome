@@ -136,9 +136,6 @@ template<typename Derived> class PreferencesMixin {
     return static_cast<Derived *>(this)->make_preference(sizeof(T), type);
   }
 
-  /// Config lines about the storage, logged by the preferences component; a platform hides this to add some.
-  void dump_config() {}
-
  private:
   PreferencesMixin() = default;
   friend Derived;
