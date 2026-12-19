@@ -45,6 +45,29 @@ struct DelayKind {
   };
 };
 
+template<typename... Ts> class ReadyCondition : public Condition<Ts...> {
+ public:
+  bool check(const Ts &...x) override { return this->ready; }
+  bool ready{false};
+};
+
+struct WaitUntilKind {
+  // Each queued wait is a list node
+  static constexpr size_t SCALAR_ALLOCATIONS = 1;
+  static constexpr size_t STRING_FOLD_SAVES = 0;
+  template<typename... Ts> struct Waits {
+    template<class A> void start_wait(A & /*action*/) { this->condition.ready = false; }
+    template<class A> void end_wait(A &action) {
+      this->condition.ready = true;
+      action.loop();
+    }
+    static constexpr ApplyWaitUntilEntry<Ts...> ENTRY{{count_run<Ts...>, count_run<Ts...>}, nullptr};
+    ReadyCondition<Ts...> condition;
+    WaitUntilAction<Ts...> plain{&this->condition};
+    ApplyWaitUntilAction<Ts...> merged{&ENTRY, &this->condition};
+  };
+};
+
 /// Allocations of one run, from play_complex() until the rest of the list has run. A first run fills anything
 /// allocated once (the scheduler's item pool), so the count is of the steady state.
 template<class W, typename A, typename... Ts>
@@ -91,7 +114,7 @@ template<class Kind> class ApplyAsyncHeapTest : public ::testing::Test {
     ASSERT_TRUE(esphome::testing::async_heap::install()) << "AddressSanitizer refused another malloc hook pair";
   }
 };
-using AsyncHeapKinds = ::testing::Types<DelayKind>;
+using AsyncHeapKinds = ::testing::Types<DelayKind, WaitUntilKind>;
 TYPED_TEST_SUITE(ApplyAsyncHeapTest, AsyncHeapKinds);
 
 TYPED_TEST(ApplyAsyncHeapTest, NoArgsSameAsPlain) {

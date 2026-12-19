@@ -25,6 +25,13 @@ def _actions_of(main_cpp: str, automation: str) -> list[str]:
     return re.findall(rf"\b{automation}->add_action\((\w+)\);", main_cpp)
 
 
+def _registration(main_cpp: str, var: str) -> int:
+    """Where ``var`` is registered as a component; the id must end there, so ``foo`` does not match ``foo_2``."""
+    match = re.search(rf"App\.register_component_\({var}[,)]", main_cpp)
+    assert match is not None, var
+    return match.start()
+
+
 def _single_action(main_cpp: str, script: str) -> str:
     (action,) = _actions_of(main_cpp, _automation(main_cpp, script))
     return action
@@ -148,6 +155,9 @@ def test_two_delays(generate_main: Callable[[str | Path], str]) -> None:
 # A waiting action with its own type_id keeps its object between its neighbors
 TYPE_ID_CASES = [
     pytest.param("named_delay", "my_delay", "DelayAction<>(", "NAMED", id="delay"),
+    pytest.param(
+        "named_wait", "my_wait", "WaitUntilAction<>(", "NAMED_WAIT", id="wait_until"
+    ),
 ]
 
 
@@ -169,7 +179,10 @@ def test_type_id_keeps_its_object(
 
 
 # A lambda of a waiting action with its own type_id that refers to it by that id
-SELF_REFERENCE_CASES = [pytest.param("my_delay->num_running_total()", id="delay")]
+SELF_REFERENCE_CASES = [
+    pytest.param("my_delay->num_running_total()", id="delay"),
+    pytest.param("my_wait->num_running_total()", id="wait_until"),
+]
 
 
 @pytest.mark.parametrize("expression", SELF_REFERENCE_CASES)
@@ -192,7 +205,10 @@ def test_delay_in_if_branch(generate_main: Callable[[str | Path], str]) -> None:
 
 
 # A waiting action with no inline neighbor stays its plain class
-ALONE_CASES = [pytest.param("only_delay", "DelayAction<>(", id="delay")]
+ALONE_CASES = [
+    pytest.param("only_delay", "DelayAction<>(", id="delay"),
+    pytest.param("only_wait_until", "WaitUntilAction<>(", id="wait_until"),
+]
 
 
 @pytest.mark.parametrize(("script", "constructor"), ALONE_CASES)
@@ -214,6 +230,98 @@ def test_delay_before_an_object(generate_main) -> None:
     assert '"WAIT after delay"' in function_body(main_cpp, after)
     assert constructed(main_cpp, wait).startswith("script::ScriptWaitAction<")
     assert '"WAIT done"' in constructed(main_cpp, done)
+
+
+# A queued wait and the runs around it are one fold, still a registered component
+BOTH_SIDES_CASES = [
+    pytest.param("wait_both", "ApplyWaitUntilAction", "WAIT_UNTIL", id="wait_until"),
+]
+
+
+@pytest.mark.parametrize(("script", "fold", "text"), BOTH_SIDES_CASES)
+def test_wait_takes_runs_on_both_sides(
+    generate_main: Callable[[str | Path], str], script: str, fold: str, text: str
+) -> None:
+    """A queued wait and the runs around it are one fold, registered after it is declared."""
+    main_cpp = generate_main(CONFIG)
+    (wait,) = _actions_of(main_cpp, _automation(main_cpp, script))
+    before, after = async_functions(main_cpp, wait, fold)
+    assert f'"{text} before"' in function_body(main_cpp, before)
+    assert f'"{text} after"' in function_body(main_cpp, after)
+    assert main_cpp.index(f"new({wait})") < _registration(main_cpp, wait)
+
+
+def test_wait_until_timeout_is_in_the_fold_entry(
+    generate_main: Callable[[str | Path], str],
+) -> None:
+    """A folded wait_until's 2 s timeout is in its flash entry, not set at boot."""
+    main_cpp = generate_main(CONFIG)
+    (wait,) = _actions_of(main_cpp, _automation(main_cpp, "wait_both"))
+    entry = re.match(
+        r"ApplyWaitUntilAction<>\((\w+),", constructed(main_cpp, wait)
+    ).group(1)
+    assert re.search(rf"\b{entry}\[\] PROGMEM = .*?return 2000;", main_cpp, re.DOTALL)
+    assert f"{wait}->set_timeout_value(" not in main_cpp
+
+
+# A wait_until in a plan that took no inline run: the plan declares the plain object, with its timeout
+PLAIN_FROM_PLAN_CASES = [
+    pytest.param("lone_wait_with_timeout", "3000", id="alone"),
+    pytest.param("wait_then_script_wait", "4000", id="next_to_script_wait"),
+]
+
+
+@pytest.mark.parametrize(("script", "timeout"), PLAIN_FROM_PLAN_CASES)
+def test_wait_until_without_runs_is_plain_from_the_plan(
+    generate_main: Callable[[str | Path], str], script: str, timeout: str
+) -> None:
+    """A collected wait_until with no inline neighbor is its plain class, timeout set and registered."""
+    main_cpp = generate_main(CONFIG)
+    wait = _actions_of(main_cpp, _automation(main_cpp, script))[0]
+    assert re.fullmatch(r"WaitUntilAction<>\(\w+\)", constructed(main_cpp, wait))
+    assert re.search(
+        rf"\b{wait}->set_timeout_value\(.*?return {timeout};", main_cpp, re.DOTALL
+    )
+    assert main_cpp.index(f"new({wait})") < _registration(main_cpp, wait)
+
+
+# Scripts whose actions are all waits that register a component
+REGISTRATION_ORDER_CASES = [
+    pytest.param("wait_then_script_wait", 2, id="wait_until_then_script_wait"),
+    pytest.param("order_script_wait_then_wait", 2, id="script_wait_then_wait_until"),
+    pytest.param("order_folded_then_plain", 2, id="folded_then_plain"),
+    pytest.param("order_named_then_folded", 2, id="own_id_then_folded"),
+]
+
+
+@pytest.mark.parametrize(("script", "waits"), REGISTRATION_ORDER_CASES)
+def test_waits_register_in_yaml_order(
+    generate_main: Callable[[str | Path], str], script: str, waits: int
+) -> None:
+    """Every wait registers its component where it is in the YAML, as on dev, even one declared later as a fold."""
+    main_cpp = generate_main(CONFIG)
+    actions = _actions_of(main_cpp, _automation(main_cpp, script))
+    registrations = [_registration(main_cpp, action) for action in actions]
+    assert len(registrations) == waits
+    assert registrations == sorted(registrations)
+
+
+def test_wait_until_takes_only_the_run_after(
+    generate_main: Callable[[str | Path], str],
+) -> None:
+    """A wait_until first in the list takes only the run after it."""
+    main_cpp = generate_main(CONFIG)
+    (wait,) = _actions_of(main_cpp, _automation(main_cpp, "wait_after_only"))
+    none, after = async_functions(main_cpp, wait, "ApplyWaitUntilAction")
+    assert none == "nullptr"
+    assert '"WAIT_UNTIL only after"' in function_body(main_cpp, after)
+    # No timeout: the entry's last field is nullptr
+    entry = re.match(
+        r"ApplyWaitUntilAction<>\((\w+),", constructed(main_cpp, wait)
+    ).group(1)
+    assert re.search(
+        rf"\b{entry}\[\] PROGMEM = \{{\{{\{{\w+, \w+\}}, nullptr\}}\}};", main_cpp
+    )
 
 
 def test_manual_automation_id(generate_main) -> None:
