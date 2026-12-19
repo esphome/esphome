@@ -76,6 +76,7 @@ struct DelayKind {
   };
 };
 
+<<<<<<< HEAD
 class ReadyCondition : public Condition<RunState *> {
  public:
   bool check(RunState *const & /*state*/) override { return this->ready; }
@@ -93,6 +94,37 @@ struct WaitUntilKind {
     using Folded = ApplyAsyncAction<Plain, Before, After, RunState *>;
     ReadyCondition condition;
     Folded action{&this->condition};
+=======
+/// A minimal queued wait, standing in for wait_until and script.wait: loop() continues every queued run.
+class QueuedTestAction : public QueuedAsyncAction<RunState *> {
+ public:
+  void play_complex(RunState *const &state) override {
+    this->num_running_++;
+    this->wait_(this, state);
+  }
+  void loop() override {
+    // Moved out first, as a continued run can queue again or stop this action
+    std::vector<RunState *> queue = std::move(this->queue_);
+    this->queue_.clear();
+    for (RunState *state : queue)
+      this->resume_(state);
+  }
+  void stop() override { this->queue_.clear(); }
+
+ protected:
+  void wait_(const void * /*self*/, RunState *const &state) { this->queue_.push_back(state); }
+
+  std::vector<RunState *> queue_;
+};
+
+struct QueuedKind {
+  using Plain = QueuedTestAction;
+  template<auto Before, auto After> struct Wait {
+    // The queued resume: the virtual resume_ that ApplyAsyncActionBase overrides
+    void end_wait() { this->action.loop(); }
+    using Folded = ApplyAsyncAction<Plain, Before, After, RunState *>;
+    Folded action;
+>>>>>>> automation-delay-merge
   };
 };
 
@@ -116,7 +148,7 @@ template<class Kind, auto Before, auto After> class Fixture {
 }  // namespace
 
 template<class Kind> class ApplyAsyncActionTest : public ::testing::Test {};
-using AsyncKinds = ::testing::Types<DelayKind, WaitUntilKind>;
+using AsyncKinds = ::testing::Types<DelayKind, QueuedKind, WaitUntilKind>;
 TYPED_TEST_SUITE(ApplyAsyncActionTest, AsyncKinds);
 
 TYPED_TEST(ApplyAsyncActionTest, RunsBeforeThenWaitsThenAfterThenTheChain) {
