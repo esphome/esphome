@@ -55,7 +55,7 @@ def make_patch(base: Path, new: Path) -> bytes:
         import detools
     except ImportError as err:
         raise EsphomeError(
-            "--delta-from needs the 'detools' package: pip install detools"
+            "Delta patches need the optional 'detools' package: pip install detools"
         ) from err
     try:
         base_img = base.read_bytes()
