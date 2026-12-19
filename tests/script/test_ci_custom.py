@@ -662,6 +662,45 @@ def test_every_component_defines_its_domain() -> None:
     assert missing == []
 
 
+# --- rule: validators assigned to FINAL_VALIDATE_SCHEMA return nothing ---
+
+_FV = "\n\nFINAL_VALIDATE_SCHEMA = _fv\n"
+
+
+def _lint_final_validate(content: str) -> list:
+    return ci_custom.lint_final_validate_returns_nothing(
+        Path("esphome/components/x/__init__.py"), content
+    )
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "def _fv(config):\n    if config:\n        return\n    check(config)\n" + _FV,
+        "def _fv(config):\n    return None\n" + _FV,
+        # Results of nested functions are consumed by their callers
+        "def _fv(config):\n    def inner(c):\n        return c\n\n    inner(config)\n"
+        + _FV,
+        # A validator built by a call (cv.All, a factory) is not checked here
+        "def _v(config):\n    return config\n\n\nFINAL_VALIDATE_SCHEMA = cv.All(_v)\n",
+    ],
+)
+def test_final_validate_returning_nothing_passes(content: str) -> None:
+    assert _lint_final_validate(content) == []
+
+
+def test_final_validate_returning_a_value_is_flagged() -> None:
+    content = (
+        "def _fv(config):\n"
+        "    if config:\n"
+        "        return config\n"
+        "    return check(config)\n" + _FV
+    )
+    errs = _lint_final_validate(content)
+    assert sorted((line, col) for line, col, _ in errs) == [(3, 9), (4, 5)]
+    assert all("bare return" in msg and "_fv" in msg for _, _, msg in errs)
+
+
 GY39_NO_ID = "sensor:\n  - platform: gy39\n    illuminance:\n      name: Lux\n"
 
 

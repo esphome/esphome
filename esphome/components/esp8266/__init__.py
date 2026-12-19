@@ -412,6 +412,7 @@ def _choose_ld_script(board: str) -> str:
 async def to_code(config: ConfigType) -> None:
     use_platformio = CORE.using_toolchain_platformio
     cg.add(esp8266_ns.setup_preferences())
+    cg.add_define("USE_PREFERENCE_SLOT_SEARCH")
 
     if use_platformio:
         cg.add_platformio_option("lib_ldf_mode", "off")
@@ -420,6 +421,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add_build_flag("-DUSE_ESP8266")
     cg.set_cpp_standard("gnu++20")
     cg.add_define("ESPHOME_BOARD", config[CONF_BOARD])
+    cg.add_define("ESPHOME_MANUFACTURER", "Espressif")
     cg.add_define("ESPHOME_VARIANT", "ESP8266")
     cg.add_define(ThreadModel.SINGLE)
     cg.add_define("USE_ESP8266_CRASH_HANDLER")
