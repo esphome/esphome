@@ -247,6 +247,14 @@ uint8_t OtaHttpRequestComponent::do_ota_() {
     return error_code;
   }
 
+#ifdef USE_OTA_DELTA
+  // end() has verified the rebuilt image against md5_expected; report that image,
+  // not the patch, so md5_computed() and md5_expected() agree for on_end.
+  if (delta) {
+    this->request_->md5_computed = this->request_->md5_expected;
+  }
+#endif
+
   ESP_LOGI(TAG, "Update complete");
   return ota::OTA_RESPONSE_OK;
 }
