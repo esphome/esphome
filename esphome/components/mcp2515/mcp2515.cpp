@@ -334,18 +334,57 @@ canbus::Error MCP2515::read_message_(RXBn rxbn, struct canbus::CanFrame *frame) 
 }
 
 canbus::Error MCP2515::read_message(struct canbus::CanFrame *frame) {
-  canbus::Error rc;
-  uint8_t stat = get_status_();
-
-  if (stat & STAT_RX0IF) {
-    rc = read_message_(RXB0, frame);
-  } else if (stat & STAT_RX1IF) {
-    rc = read_message_(RXB1, frame);
-  } else {
-    rc = canbus::ERROR_NOMSG;
+  // Serve staged frames first.
+  if (this->rx_fifo_pos_ < this->rx_fifo_len_) {
+    *frame = this->rx_fifo_[this->rx_fifo_pos_++];
+    if (this->rx_fifo_pos_ >= this->rx_fifo_len_) {
+      this->rx_fifo_len_ = 0;
+      this->rx_fifo_pos_ = 0;
+    }
+    return canbus::ERROR_OK;
   }
 
-  return rc;
+  // A single status read tells whether RXB0 and/or RXB1 hold a frame. Read whichever buffers are
+  // full back-to-back into the staging buffer: one SPI status transaction instead of one per
+  // frame, and both hardware buffers are emptied in the same pass, so a frame arriving right
+  // behind them still finds free space instead of setting the overflow flags.
+  const uint32_t now = millis();
+  const uint8_t stat = get_status_();
+  const bool has_rx0 = stat & STAT_RX0IF;
+  const bool has_rx1 = stat & STAT_RX1IF;
+  if (!has_rx0 && !has_rx1) {
+    if (now - this->last_rx_time_ >= RX_DRAIN_IDLE_MS) {
+      // No frame for a while: return to the default loop cadence.
+      this->high_freq_.stop();
+    }
+    return canbus::ERROR_NOMSG;
+  }
+
+  // Frames are pending: keep the loop running continuously while they arrive, instead of waiting
+  // the default 16 ms between passes. The MCP2515 has only two RX buffers, and response bursts
+  // arrive faster than 16 ms apart, so without this the hardware overflows between iterations.
+  // The request is held for RX_DRAIN_IDLE_MS after the last frame as well, so a burst tail
+  // arriving just after an empty poll finds the buffers polled instead of 16 ms away.
+  this->high_freq_.start();
+  this->last_rx_time_ = now;
+
+  this->rx_fifo_len_ = 0;
+  this->rx_fifo_pos_ = 0;
+  if (has_rx0 && read_message_(RXB0, &this->rx_fifo_[this->rx_fifo_len_]) == canbus::ERROR_OK)
+    this->rx_fifo_len_++;
+  if (has_rx1 && read_message_(RXB1, &this->rx_fifo_[this->rx_fifo_len_]) == canbus::ERROR_OK)
+    this->rx_fifo_len_++;
+
+  if (this->rx_fifo_len_ == 0) {
+    // Every flagged buffer failed to read (a rejected DLC leaves its RXnIF set): the next pass
+    // would retry them forever with the loop running continuously, so signal the failure and
+    // drop back to the default cadence.
+    this->high_freq_.stop();
+    return canbus::ERROR_FAIL;
+  }
+
+  *frame = this->rx_fifo_[this->rx_fifo_pos_++];
+  return canbus::ERROR_OK;
 }
 
 bool MCP2515::check_receive_() {
