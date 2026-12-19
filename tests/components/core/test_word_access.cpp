@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <cstring>
@@ -98,6 +99,44 @@ TEST(WordOnlyBump, RefusesABlockLargerThanTheRest) {
 }
 
 TEST(WordOnlyIram, NoTailOffTheEsp8266) { EXPECT_EQ(word_only_iram_free(), 0u); }
+
+// Every count around the unroll by four and its remainder, then one past the buffer end that must stay untouched
+class WordCopyCount : public ::testing::TestWithParam<size_t> {
+ protected:
+  static constexpr size_t MAX_WORDS = 21;
+  static constexpr uint32_t GUARD = 0x5A5A5A5A;
+  static std::array<uint32_t, MAX_WORDS + 1> source() {
+    std::array<uint32_t, MAX_WORDS + 1> src{};
+    for (size_t i = 0; i < src.size(); i++)
+      src[i] = 0x01000000u * (i + 1) + i;
+    return src;
+  }
+  static std::array<uint32_t, MAX_WORDS + 1> expected(size_t words) {
+    std::array<uint32_t, MAX_WORDS + 1> want{};
+    want.fill(GUARD);
+    const auto src = source();
+    std::copy_n(src.begin(), words, want.begin());
+    return want;
+  }
+};
+
+TEST_P(WordCopyCount, CopyOutCopiesExactlyTheCount) {
+  const auto src = source();
+  std::array<uint32_t, MAX_WORDS + 1> dst{};
+  dst.fill(GUARD);
+  word_copy_out(dst.data(), src.data(), GetParam());
+  EXPECT_EQ(dst, expected(GetParam()));
+}
+
+TEST_P(WordCopyCount, CopyInCopiesExactlyTheCount) {
+  const auto src = source();
+  std::array<uint32_t, MAX_WORDS + 1> dst{};
+  dst.fill(GUARD);
+  word_copy_in(dst.data(), src.data(), GetParam());
+  EXPECT_EQ(dst, expected(GetParam()));
+}
+
+INSTANTIATE_TEST_SUITE_P(Counts, WordCopyCount, ::testing::Values(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 20, 21));
 
 class WordOnlyNoBytes : public ::testing::TestWithParam<size_t> {};
 
