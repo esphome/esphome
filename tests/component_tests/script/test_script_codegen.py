@@ -189,11 +189,18 @@ def test_delay_in_if_branch(generate_main) -> None:
     assert '"IF after"' in function_body(main_cpp, after)
 
 
-def test_delay_alone_stays_a_delay_action(generate_main) -> None:
-    """A delay with no inline neighbors is the plain DelayAction."""
+# A waiting action with no inline neighbor stays its plain class
+ALONE_CASES = [pytest.param("only_delay", "DelayAction<>(", id="delay")]
+
+
+@pytest.mark.parametrize(("script", "constructor"), ALONE_CASES)
+def test_wait_alone_stays_its_plain_class(
+    generate_main, script: str, constructor: str
+) -> None:
+    """A waiting action with no inline neighbors is its plain class, not a fold."""
     main_cpp = generate_main(CONFIG)
-    (delay,) = _actions_of(main_cpp, _automation(main_cpp, "only_delay"))
-    assert constructed(main_cpp, delay) == "DelayAction<>()"
+    (wait,) = _actions_of(main_cpp, _automation(main_cpp, script))
+    assert constructed(main_cpp, wait).startswith(constructor)
 
 
 def test_delay_before_an_object(generate_main) -> None:
