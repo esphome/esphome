@@ -61,10 +61,11 @@ def function_body(main_cpp: str, name: str) -> str:
     return match.group(1)
 
 
-def delay_functions(
-    main_cpp: str, var: str, base: str = "DelayAction"
-) -> tuple[str, str]:
-    """The functions the ApplyAsyncAction ``var`` around a ``base`` runs before and after it; ``nullptr`` for a missing side."""
+def async_functions(main_cpp: str, var: str, base: str) -> tuple[str, str]:
+    """The functions the ApplyAsyncAction ``var`` around a ``base`` runs before and after its wait.
+
+    ``nullptr`` for a missing side.
+    """
     code = constructed(main_cpp, var)
     match = re.match(rf"ApplyAsyncAction<{base}<.*?>, (\w+), (\w+)[,>]", code)
     assert match is not None, code
