@@ -386,3 +386,32 @@ def test_unreadable_sdkconfig_turns_every_feature_off(
     with caplog.at_level(logging.WARNING):
         assert word_only_features.check_after_link(_write_elf(build, MARGIN + 1000))
     assert "#define" not in _header_path().read_text()
+
+
+@pytest.mark.parametrize(("size", "plain", "poisoned"), [(4, 16, 20), (84, 88, 100)])
+def test_poisoning_is_added_before_the_smallest_payload(
+    size: int, plain: int, poisoned: int
+) -> None:
+    """The canaries are part of the request TLSF raises to its 12 B minimum."""
+    CORE.data[KEY_ESP32] = {KEY_SDKCONFIG_OPTIONS: {}}
+    assert word_only_features.heap_bytes(1, size) == plain
+    CORE.data[KEY_ESP32] = {
+        KEY_SDKCONFIG_OPTIONS: {"CONFIG_HEAP_POISONING_LIGHT": True}
+    }
+    assert word_only_features.heap_bytes(1, size) == poisoned
+
+
+def test_truncated_define_line_is_skipped(build: Path) -> None:
+    """A header cut after "#define " is regenerated, not a crash."""
+    word_only_features.add_feature(FIRST, 96)
+    _header_path().write_text("#pragma once\n#define \n")
+    assert f"#define {FIRST}" in _write_header()
+
+
+def test_excluded_define_stays_off(build: Path) -> None:
+    word_only_features.add_feature(FIRST, 96)
+    word_only_features.exclude(FIRST)
+    assert f"// {FIRST}: off" in _write_header()
+    decisions, summary = word_only_features.decide(MARGIN + 10000)
+    assert decisions == {FIRST: False}
+    assert f"{FIRST} off (a request opted out with PSRAM)" in summary

@@ -44,6 +44,8 @@ class WordOnlyFeaturesData:
     features: dict[str, Blocks] = field(default_factory=dict)
     # Blocks that are always allocated (cg.word_only_reserve, cg.word_only_buffer)
     reserved: Blocks = field(default_factory=list)
+    # Defines a request left out (psram=True with PSRAM on): off whatever the other requests for them say
+    excluded: set[str] = field(default_factory=set)
 
 
 _get_data = core_data_accessor("word_only_features", WordOnlyFeaturesData)
@@ -72,13 +74,11 @@ def _heap_poisoning() -> bool:
 def heap_bytes(count: int, size: int) -> int:
     """Heap the word-only allocator uses for ``count`` blocks of ``size`` bytes.
 
-    TLSF splits a free block down to the word-rounded size, so only its header, its smallest payload and
-    heap poisoning add to the request.
+    Heap poisoning adds its canaries to the request first; TLSF then rounds that to a word, raises it to its
+    smallest payload, and splits a free block down to it, so only its block header adds to the result.
     """
-    overhead = HEAP_BLOCK_OVERHEAD + (
-        HEAP_POISONING_OVERHEAD if _heap_poisoning() else 0
-    )
-    return count * (max((size + 3) // 4 * 4, HEAP_MIN_PAYLOAD) + overhead)
+    request = size + (HEAP_POISONING_OVERHEAD if _heap_poisoning() else 0)
+    return count * (max((request + 3) // 4 * 4, HEAP_MIN_PAYLOAD) + HEAP_BLOCK_OVERHEAD)
 
 
 def _cost(blocks: Blocks) -> int:
@@ -87,6 +87,11 @@ def _cost(blocks: Blocks) -> int:
 
 def add_feature(define: str, nbytes: int, count: int = 1) -> None:
     _get_data().features.setdefault(define, []).append((count, nbytes))
+
+
+def exclude(define: str) -> None:
+    """Keep ``define`` off: one of its requests does not use the word-only heap."""
+    _get_data().excluded.add(define)
 
 
 def add_reserved(nbytes: int, count: int = 1) -> None:
@@ -109,8 +114,9 @@ def _decisions_in(text: str) -> dict[str, bool]:
     """Decisions in a header the last build left: define -> on."""
     decisions: dict[str, bool] = {}
     for line in text.splitlines():
-        if line.startswith("#define "):
-            decisions[line.split()[1]] = True
+        # A truncated "#define " line names nothing
+        if line.startswith("#define ") and len(words := line.split()) > 1:
+            decisions[words[1]] = True
         elif line.startswith("// ") and line.endswith(_OFF_MARK):
             decisions[line[3 : -len(_OFF_MARK)]] = False
     return decisions
@@ -147,9 +153,11 @@ def write_header(path: Path) -> bool:
 
 def _initial_decisions(last: dict[str, bool]) -> dict[str, bool]:
     """The last decisions, a new feature on; all on in testing mode."""
+    data = _get_data()
     return {
-        define: CORE.testing_mode or last.get(define, True)
-        for define in _get_data().features
+        define: define not in data.excluded
+        and (CORE.testing_mode or last.get(define, True))
+        for define in data.features
     }
 
 
@@ -181,9 +189,12 @@ def decide(spare: int) -> tuple[dict[str, bool], str]:
     budget = spare - reserved - SPARE_MARGIN
     decisions: dict[str, bool] = {}
     parts: list[str] = []
+    excluded = _get_data().excluded
     for define, need in features.items():
-        decisions[define] = need <= budget
-        if decisions[define]:
+        decisions[define] = define not in excluded and need <= budget
+        if define in excluded:
+            parts.append(f"{define} off (a request opted out with PSRAM)")
+        elif decisions[define]:
             budget -= need
             parts.append(f"{define} on ({need} B)")
         else:

@@ -1263,6 +1263,19 @@ class TestWordOnlyBuffer:
         with pytest.raises(TypeError, match="must be a non-negative int"):
             request_(nbytes, count)
 
+    @pytest.mark.parametrize("order", [(True, False), (False, True)])
+    def test_a_psram_opt_out_keeps_the_define_off(
+        self, order: tuple[bool, bool]
+    ) -> None:
+        """One request left out for PSRAM keeps the define off, in either request order."""
+        CORE.config = {"psram": {"disabled": False}}
+        CORE.toolchain = Toolchain.ESP_IDF
+        CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: "esp32"}
+        CORE.data[KEY_ESP32] = {KEY_VARIANT: "ESP32"}
+        for psram in order:
+            cg.word_only_feature("USE_X", 84, psram=psram)
+        assert word_only_features.decide(10**6)[0] == {"USE_X": False}
+
     def test_word_only_buffer_is_reserved(self) -> None:
         CORE.config = {}
         CORE.toolchain = Toolchain.ESP_IDF

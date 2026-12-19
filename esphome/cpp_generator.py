@@ -860,10 +860,13 @@ def word_only_feature(
         r"[A-Za-z_][A-Za-z0-9_]*", define
     ):
         raise TypeError(f"define must be a C identifier, got {define!r}")
-    if not _word_only_features_apply(nbytes, count, psram):
-        return
     from esphome import word_only_features
 
+    if not _word_only_features_apply(nbytes, count, psram):
+        if CORE.using_toolchain_esp_idf and word_only_heap_used():
+            # Left out only for PSRAM: the define must stay off, whatever other requests for it say
+            word_only_features.exclude(define)
+        return
     word_only_features.add_feature(define, nbytes, count)
 
 
