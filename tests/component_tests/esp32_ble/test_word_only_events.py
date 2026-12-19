@@ -37,9 +37,16 @@ def test_word_only_event_gate(
     )
     generate_main(config)
     data = CORE.data.get("word_only_features")
+    queue_size = 100 if extra else 88
+    # ble.h takes the queue size from here
+    defines = {define.name: define.value for define in CORE.defines}
+    assert str(defines["ESPHOME_ESP32_BLE_QUEUE_SIZE"]) == str(queue_size)
     if gated:
         # 87 events with the heap block header; the queue's two slot arrays are reserved
         assert data.features == {GATE: 87 * 88}
         assert data.reserved == 2 * (352 + 4)
     else:
         assert data is None or GATE not in data.features
+    if variant == "esp32" and extra:
+        # With PSRAM the slot arrays are still word-only; the events stay put
+        assert data.reserved == 2 * (400 + 4)

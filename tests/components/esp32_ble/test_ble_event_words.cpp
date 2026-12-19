@@ -240,7 +240,7 @@ TEST(BLEEventWords, GattsWithoutDataRoundTrip) {
 
 TEST(BLEEventWords, PoolNeverTouchesTheEvents) {
   // The word-only pool hands out zeroed words and leaves what the caller stored there alone
-  EventPool<BLEEventWords, 3, true, true> pool;
+  EventPool<BLEEventWords, 3, EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY> pool;
   BLEEventWords *pooled = pool.allocate();
   ASSERT_NE(pooled, nullptr);
   for (uint32_t word : pooled->words)

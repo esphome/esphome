@@ -206,6 +206,8 @@ class BLEEvent {
   BLEEvent &operator=(const BLEEvent &) = delete;
 
   union {
+    // Holds no pointers: the word copies move an event as plain words, and rebind_inline_data_() only fixes the
+    // GATTC/GATTS value pointers. A GAP member that points into the event must be rebound there too.
     // NOLINTNEXTLINE(readability-identifier-naming)
     struct gap_event {
       esp_gap_ble_cb_event_t gap_event;
@@ -268,7 +270,8 @@ class BLEEvent {
 
  private:
 #ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
-  // Point the param's value at this copy's inline data, which the word copy moved
+  // Point the param's value at this copy's inline data, which the word copy moved. Every pointer into the event
+  // must be fixed here; GAP events hold none (see gap_event).
   void rebind_inline_data_();
 #endif
 

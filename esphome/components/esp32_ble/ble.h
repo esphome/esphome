@@ -30,17 +30,9 @@
 
 namespace esphome::esp32_ble {
 
-// Maximum size of the BLE event queue
-// Increased to absorb the ring buffer capacity from esp32_ble_tracker
-#ifdef USE_PSRAM
-static constexpr uint8_t MAX_BLE_QUEUE_SIZE = 100;  // 64 + 36 (ring buffer size with PSRAM)
-#else
-static constexpr uint8_t MAX_BLE_QUEUE_SIZE = 88;  // 64 + 24 (ring buffer size without PSRAM)
-#endif
-#ifdef ESPHOME_ESP32_BLE_WORD_ONLY_QUEUE_SIZE
-// The word-only IRAM budget counts the slot arrays from BLE_QUEUE_SIZE in esp32_ble/__init__.py
-static_assert(MAX_BLE_QUEUE_SIZE == ESPHOME_ESP32_BLE_WORD_ONLY_QUEUE_SIZE, "update BLE_QUEUE_SIZE in __init__.py");
-#endif
+// Maximum size of the BLE event queue, set by esp32_ble/__init__.py (which counts its word-only IRAM): 64 plus the
+// ring buffer esp32_ble_tracker used to have, 88 without PSRAM and 100 with it
+static constexpr uint8_t MAX_BLE_QUEUE_SIZE = ESPHOME_ESP32_BLE_QUEUE_SIZE;
 #ifdef USE_ESP32_VARIANT_ESP32
 // The queue and pool slot arrays go to the 32-bit-only IRAM heap when it has room
 static constexpr bool BLE_QUEUE_HEAP_SLOTS = true;
