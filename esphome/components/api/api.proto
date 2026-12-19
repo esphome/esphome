@@ -257,7 +257,7 @@ message SerialProxyInfo {
 // DeviceInfoResponse max_data_length values:
 //   name = 31 (ESPHOME_DEVICE_NAME_MAX_LEN, validated by validate_hostname)
 //   friendly_name = 120 (core/config.FRIENDLY_NAME_MAX_LEN)
-//   mac_address/bluetooth_mac_address = 17 (MAC_ADDRESS_PRETTY_BUFFER_SIZE - 1, constexpr)
+//   mac_address/bluetooth_mac_address/ethernet_mac_address = 17 (MAC_ADDRESS_PRETTY_BUFFER_SIZE - 1, constexpr)
 //   esphome_version = 32 (ESPHOME_VERSION string literal)
 //   compilation_time = 25 (Application::BUILD_TIME_STR_SIZE - 1, constexpr)
 //   manufacturer = 20 (longest hardcoded literal: "Nordic Semiconductor")
@@ -354,6 +354,12 @@ message DeviceInfoResponse {
   // Device is built with the api outgoing_connection option and can open
   // the TCP connection to a dial-back target itself
   bool api_outgoing_connection_supported = 27 [(field_ifdef) = "USE_API_OUTGOING_CONNECTION"];
+
+  // The MAC address the Ethernet interface uses on the wire. For example "AC:BC:32:89:0E:AC".
+  // mac_address stays the device identifier (on ESP32 the base/WiFi STA MAC);
+  // this is the address routers and DHCP servers see on the Ethernet port.
+  // On ESP32 it is the base MAC + 3 unless ethernet: mac_address: is set.
+  string ethernet_mac_address = 28 [(max_data_length) = 17, (force) = true, (field_ifdef) = "USE_ETHERNET"];
 }
 
 // ==================== DEVICE CAPABILITIES ====================

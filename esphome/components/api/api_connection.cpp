@@ -58,6 +58,9 @@
 #ifdef USE_SENDSPIN
 #include "esphome/components/sendspin/sendspin_hub.h"
 #endif
+#ifdef USE_ETHERNET
+#include "esphome/components/ethernet/ethernet_component.h"
+#endif
 #ifdef USE_WATER_HEATER
 #include "esphome/components/water_heater/water_heater.h"
 #endif
@@ -1899,6 +1902,12 @@ void APIConnection::on_device_info_request() {
   get_mac_address_raw(mac);
   format_mac_addr_upper(mac, mac_address);
   resp.mac_address = StringRef(mac_address);
+#ifdef USE_ETHERNET
+  // mac_address is the device identifier; this is the address the Ethernet interface uses
+  char ethernet_mac_address[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
+  resp.ethernet_mac_address =
+      StringRef(ethernet::global_eth_component->get_eth_mac_address_pretty_into_buffer(ethernet_mac_address));
+#endif
 
   resp.esphome_version = esphome_version_ref();
 

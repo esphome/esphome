@@ -191,6 +191,9 @@ uint8_t *DeviceInfoResponse::encode_msg(const void *self, uint8_t *__restrict__ 
 #ifdef USE_API_OUTGOING_CONNECTION
   pos = ProtoEncode::encode_bool(pos PROTO_ENCODE_DEBUG_ARG, 27, msg.api_outgoing_connection_supported);
 #endif
+#ifdef USE_ETHERNET
+  pos = ProtoEncode::encode_string_force(pos PROTO_ENCODE_DEBUG_ARG, 28, msg.ethernet_mac_address);
+#endif
   return pos;
 }
 uint32_t DeviceInfoResponse::calc_size_msg(const void *self) {
@@ -259,6 +262,9 @@ uint32_t DeviceInfoResponse::calc_size_msg(const void *self) {
 #endif
 #ifdef USE_API_OUTGOING_CONNECTION
   size += ProtoSize::calc_bool(2, msg.api_outgoing_connection_supported);
+#endif
+#ifdef USE_ETHERNET
+  size += 3 + msg.ethernet_mac_address.size();
 #endif
   return size;
 }
