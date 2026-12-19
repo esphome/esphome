@@ -4,19 +4,9 @@
 #include <cstdint>
 #include <type_traits>
 
-#include "esphome/core/defines.h"
-
 // Instruction RAM on the ESP8266 and the original ESP32 allows only aligned 32-bit loads and stores; an 8 or 16-bit
 // access raises LoadStoreError. Buffers placed there (in its spare room when it has some, DRAM otherwise) are only
 // ever accessed through these helpers.
-
-#ifdef USE_ESP8266_IRAM_WORD_DATA
-/// Static word-only data: linked into spare IRAM when it fits, into .bss otherwise. Zero-initialized only: the
-/// section is NOBITS, so a non-zero initializer fails to assemble instead of being lost in the .bss fallback.
-#define ESPHOME_IRAM_WORD_DATA __attribute__((section(".iram.word_data,\"aw\",@nobits#"), aligned(4)))
-#else
-#define ESPHOME_IRAM_WORD_DATA __attribute__((aligned(4)))
-#endif
 
 namespace esphome {
 
@@ -33,8 +23,27 @@ __attribute__((always_inline)) inline void word_store(void *ptr, uint32_t value)
 
 /// `words` zeroed words from the 32-bit-only IRAM heap on the original ESP32 when it has room, internal DRAM
 /// otherwise (plain malloc() elsewhere); nullptr if the heap is exhausted, which callers must check. Release with
-/// free().
+/// free(), except on the ESP8266: there a block from the IRAM left after the code can never be freed, so word-only
+/// buffers there must live for the whole run.
 void *word_only_calloc(size_t words);
+
+/// Bytes of IRAM after the code still free for word_only_calloc() on the ESP8266; 0 elsewhere.
+size_t word_only_iram_free();
+
+namespace word_only_internal {
+/// First word after the IRAM code: the end of .text1 or of .lit4, whichever is later, rounded up to a word.
+constexpr uintptr_t iram_tail_start(uintptr_t text_end, uintptr_t lit4_end) {
+  return ((text_end > lit4_end ? text_end : lit4_end) + 3) & ~uintptr_t{3};
+}
+/// Take `bytes` from [`next`, `end`) and advance `next`; 0 when they do not fit. Blocks are never given back.
+inline uintptr_t bump(uintptr_t &next, uintptr_t end, size_t bytes) {
+  if (bytes > end - next)
+    return 0;
+  uintptr_t block = next;
+  next += bytes;
+  return block;
+}
+}  // namespace word_only_internal
 
 /// `count` zeroed elements from word_only_calloc(); only uint32_t and pointer slots, which are always accessed whole.
 template<typename T> T *word_only_alloc(size_t count) {
