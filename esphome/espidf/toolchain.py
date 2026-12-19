@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 
+from esphome import word_only_features
 from esphome.build_helpers.tool_runner import run_build_tool
 from esphome.const import (
     CONF_COMPILE_PROCESS_LIMIT,
@@ -931,15 +932,30 @@ def run_compile(config, verbose: bool) -> int:
 
     write_pch_checksum()
 
+    def ninja(*targets: str) -> int:
+        return _run_ninja(
+            *targets, verbose=verbose, jobs=jobs, progress=True, extra_env=_size_env()
+        )
+
+    # Word-only IRAM features are settled on the linked ELF, before the image, its partition check and the
+    # size report; turning one on does not move the IRAM end, so the final run rebuilds at most once
+    rebuilt = False
+    if word_only_features.requested():
+        elf = get_elf_path()
+        if (rc := ninja(elf.name)) != 0:
+            return rc
+        if rebuilt := word_only_features.check_after_link(elf):
+            _LOGGER.info("Rebuilding for the word-only IRAM features")
     # idf.py's ``build size`` in one ninja run; size needs the map, so it
     # runs after the link.
-    rc = _run_ninja(
-        "all", "size", verbose=verbose, jobs=jobs, progress=True, extra_env=_size_env()
-    )
+    rc = ninja("all", "size")
     if rc == 0:
         size_json = CORE.relative_build_path("build", "esp_idf_size.json")
         partitions = CORE.relative_build_path("partitions.csv")
         print_summary(size_json, partitions, get_elf_path())
+        # Only a changed header relinked: the usual build reads the ELF once
+        if rebuilt:
+            word_only_features.check_after_rebuild(get_elf_path())
     return rc
 
 

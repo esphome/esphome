@@ -5,6 +5,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 import json
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -154,6 +155,95 @@ def _up_to_date_compile(ninja_side_effect=None) -> Iterator[tuple]:
         patch.object(toolchain, "print_summary") as mock_summary,
     ):
         yield mock_ninja, mock_summary
+
+
+@pytest.mark.parametrize(
+    (
+        "requested",
+        "after_link",
+        "ninja_rcs",
+        "calls",
+        "checked",
+        "rebuilds",
+        "rechecked",
+        "rc",
+    ),
+    [
+        pytest.param(
+            False, False, [0], [("all", "size")], [], False, [], 0, id="no_features"
+        ),
+        pytest.param(
+            True,
+            False,
+            [0, 0],
+            [("test.elf",), ("all", "size")],
+            ["test.elf"],
+            False,
+            [],
+            0,
+            id="settled",
+        ),
+        # The final run rebuilds what the changed header touches
+        pytest.param(
+            True,
+            True,
+            [0, 0],
+            [("test.elf",), ("all", "size")],
+            ["test.elf"],
+            True,
+            ["test.elf"],
+            0,
+            id="changed",
+        ),
+        pytest.param(
+            True, False, [1], [("test.elf",)], [], False, [], 1, id="link_fails"
+        ),
+        pytest.param(
+            True,
+            True,
+            [0, 1],
+            [("test.elf",), ("all", "size")],
+            ["test.elf"],
+            True,
+            [],
+            1,
+            id="image_fails",
+        ),
+    ],
+)
+def test_run_compile_settles_word_only_features_before_the_size_report(
+    setup_core: Path,
+    caplog: pytest.LogCaptureFixture,
+    requested: bool,
+    after_link: bool,
+    ninja_rcs: list[int],
+    calls: list[tuple[str, ...]],
+    checked: list[str],
+    rebuilds: bool,
+    rechecked: list[str],
+    rc: int,
+) -> None:
+    """With word-only features the ELF is linked and settled before the image, its checks and one size run."""
+    _setup_build(setup_core)
+    with (
+        _up_to_date_compile(ninja_side_effect=ninja_rcs) as (mock_ninja, _),
+        patch.object(toolchain, "_sync_component_mirror"),
+        patch.object(toolchain.word_only_features, "requested", return_value=requested),
+        patch.object(
+            toolchain.word_only_features, "check_after_link", return_value=after_link
+        ) as mock_check,
+        patch.object(
+            toolchain.word_only_features, "check_after_rebuild"
+        ) as mock_recheck,
+        caplog.at_level(logging.INFO),
+    ):
+        assert toolchain.run_compile({CONF_ESPHOME: {}}, verbose=False) == rc
+    assert [c.args for c in mock_ninja.call_args_list] == calls
+    # The decision reads the ELF the link just wrote
+    assert [c.args[0].name for c in mock_check.call_args_list] == checked
+    assert ("Rebuilding for the word-only IRAM features" in caplog.text) == rebuilds
+    # Only a relinked build that succeeded reads the ELF again
+    assert [c.args[0].name for c in mock_recheck.call_args_list] == rechecked
 
 
 def test_has_outdated_files_detects_exclusion_change(setup_core: Path) -> None:
