@@ -5,6 +5,7 @@
 #include <cstdlib>
 
 #include "esphome/core/helpers.h"
+#include "esphome/core/log.h"
 #include "esphome/core/word_access.h"
 
 namespace esphome::remote_transmitter {
@@ -49,6 +50,7 @@ template<typename Half> class RmtHalfWords {
     const size_t words = (halves + 1) / 2;
     auto *grown = word_only_alloc<uint32_t>(words);
     if (grown == nullptr) {
+      ESP_LOGE("remote_transmitter", "Out of memory for %u RMT symbols", static_cast<unsigned>(halves));
       this->size_ = 0;
       this->failed_ = true;
       return false;

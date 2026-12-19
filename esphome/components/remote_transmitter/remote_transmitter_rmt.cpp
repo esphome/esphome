@@ -90,11 +90,14 @@ void RemoteTransmitterComponent::digital_write(bool value) {
       .duration = 1,
       .level = value,
   };
+  // A whole aligned word: the encoder may read the payload a word at a time
+  const uint32_t payload = symbol.val;
   rmt_transmit_config_t config;
   memset(&config, 0, sizeof(config));
   config.flags.eot_level = value;
   this->store_.times = 1;
   this->store_.index = 0;
+  esp_err_t error = rmt_transmit(this->channel_, this->encoder_, &payload, sizeof(symbol), &config);
 #else
   rmt_symbol_word_t symbol = {
       .duration0 = 1,
@@ -105,8 +108,8 @@ void RemoteTransmitterComponent::digital_write(bool value) {
   rmt_transmit_config_t config;
   memset(&config, 0, sizeof(config));
   config.flags.eot_level = value;
-#endif
   esp_err_t error = rmt_transmit(this->channel_, this->encoder_, &symbol, sizeof(symbol), &config);
+#endif
   if (error != ESP_OK) {
     ESP_LOGW(TAG, "rmt_transmit failed: %s", esp_err_to_name(error));
     this->status_set_warning();
