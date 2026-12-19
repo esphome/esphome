@@ -20,7 +20,8 @@ enum class EventPoolStorage : uint8_t {
   /// Objects from internal RAM, free list slot array from word_only_alloc().
   EVENT_POOL_STORAGE_WORD_ONLY_SLOTS,
   /// Slot array and objects from the word-only heap. Objects are zeroed a word at a time and never constructed,
-  /// destroyed or given release(), so only the caller's whole-word accesses touch them; T must be trivial.
+  /// destroyed or given release(); T must be trivial, whole words and word aligned, and the caller may touch an
+  /// object only through word_load()/word_store() or word_copy_in()/word_copy_out().
   EVENT_POOL_STORAGE_WORD_ONLY,
 };
 
@@ -46,8 +47,6 @@ class EventPool {
   // pool), and LockFreeQueue reserves one slot — so it is sized SIZE + 1,
   // which caps SIZE at 254.
   static_assert(SIZE < 255, "EventPool SIZE must be at most 254");
-  static_assert(!WORD_ONLY || std::is_trivial_v<T>, "word-only objects are never constructed or destroyed");
-  static_assert(!WORD_ONLY || sizeof(T) % sizeof(uint32_t) == 0, "word-only objects are whole words");
 
  public:
   EventPool() : total_created_(0) {}
@@ -129,6 +128,10 @@ class EventPool {
     }
     T *event;
     if constexpr (WORD_ONLY) {
+      // Here rather than at class scope, so a pool of a forward-declared T still compiles in the other modes
+      static_assert(std::is_trivial_v<T>, "word-only objects are never constructed or destroyed");
+      static_assert(sizeof(T) % sizeof(uint32_t) == 0, "word-only objects are whole words");
+      static_assert(alignof(T) <= alignof(uint32_t), "word_only_calloc() gives word alignment only");
       event = static_cast<T *>(word_only_calloc(sizeof(T) / sizeof(uint32_t)));
       if (event == nullptr)
         return nullptr;
