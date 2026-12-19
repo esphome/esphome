@@ -24,11 +24,11 @@ extern const char *const SCHEDULER_LOG_TAG;
 #endif
 
 class Scheduler {
-  // Allow DelayAction to call set_timer_common_ with skip_cancel=true for parallel script delays.
-  // This is needed to fix issue #10264 where parallel scripts with delays interfere with each other.
+  // Allow DelayAction (through delay_action_schedule) to call set_timer_common_ with skip_cancel=true for parallel
+  // script delays. This is needed to fix issue #10264 where parallel scripts with delays interfere with each other.
   // We use friend instead of a public API because skip_cancel is dangerous - it can cause delays
   // to accumulate and overload the scheduler if misused.
-  template<typename... Ts> friend class DelayAction;
+  friend void delay_action_schedule(const void *action, uint32_t delay, bool skip_cancel, SchedulerCallback &&f);
 
  public:
   /// Random delay in [0, min(interval / 2, 5 s)) before an interval's first run.

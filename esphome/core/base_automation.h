@@ -196,6 +196,36 @@ template<auto Fn> class ProjectUpdateCallback final : public Component {
 };
 #endif
 
+/// Schedules the rest of a delay's run; one copy for every argument list. skip_cancel lets parallel runs of the
+/// same delay coexist (issue #10264), which can accumulate delays if scripts are triggered faster than they finish.
+inline void __attribute__((noinline)) delay_action_schedule(const void *action, uint32_t delay, bool skip_cancel,
+                                                            SchedulerCallback &&f) {
+  // The owner is the running script (if any), so the blocking warning can name it; it propagates across
+  // chained delays. Read after the delay is evaluated, so it is not held across that call.
+  App.scheduler.set_timer_common_(/* owner= */ App.get_current_source(), Scheduler::SchedulerItem::TIMEOUT,
+                                  Scheduler::NameType::SELF_POINTER, /* key= */ Scheduler::name_key(action), delay,
+                                  std::move(f), skip_cancel);
+}
+
+/// A before or after run of an ApplyDelayAction in progress, on the stack. The action's num_running_ also counts its
+/// pending delay, which a restart from inside the run starts again, so the run checks its own flag instead.
+struct DelayActionRun {
+  uint8_t running;
+  const void *owner;
+  DelayActionRun *prev;
+};
+/// Runs in progress, innermost first; one pointer for all delays, as automations run only on the main loop.
+inline DelayActionRun *delay_action_runs{nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+/// Stops an ApplyDelayAction: marks its runs in progress as stopped and cancels its pending delays; one copy for all.
+inline void __attribute__((noinline)) delay_action_stop(const void *action) {
+  for (DelayActionRun *run = delay_action_runs; run != nullptr; run = run->prev) {
+    if (run->owner == action)
+      run->running = 0;
+  }
+  App.scheduler.cancel_timeout(action);
+}
+
 template<typename... Ts> class DelayAction : public Action<Ts...> {
  public:
   // User provided, not "= default": `new(p) DelayAction()` would zero-fill .bss that is already zero.
@@ -213,24 +243,14 @@ template<typename... Ts> class DelayAction : public Action<Ts...> {
 
   void play(const Ts &...x) override { /* ignore - see play_complex */ }
 
-  void stop() override { App.scheduler.cancel_timeout(this); }
+  // Also stops an ApplyDelayAction's before or after run in progress
+  void stop() override { delay_action_stop(this); }
 
  protected:
-  // One copy per argument list, shared by every delay with it
-  void __attribute__((noinline)) schedule_(SchedulerCallback &&f, const Ts &...x) {
-    // If num_running_ > 1, we have multiple instances running in parallel
-    // In single/restart/queued modes, only one instance runs at a time
-    // Parallel mode uses skip_cancel=true to allow multiple delays to coexist
-    // WARNING: This can accumulate delays if scripts are triggered faster than they complete!
-    // Users should set max_runs on parallel scripts to limit concurrent executions.
-    // Issue #10264: This is a workaround for parallel script delays interfering with each other.
-
-    // The owner is the running script (if any), so the blocking warning can name it; it propagates across
-    // chained delays. Read after the delay is evaluated, so it is not held across that call.
+  /// Schedules `f` after the delay; parallel runs (num_running_ > 1) keep each other's timers.
+  void schedule_(SchedulerCallback &&f, const Ts &...x) {
     const uint32_t delay = this->delay_.value(x...);
-    App.scheduler.set_timer_common_(/* owner= */ App.get_current_source(), Scheduler::SchedulerItem::TIMEOUT,
-                                    Scheduler::NameType::SELF_POINTER, /* key= */ Scheduler::name_key(this), delay,
-                                    std::move(f), /* skip_cancel= */ this->num_running_ > 1);
+    delay_action_schedule(this, delay, this->num_running_ > 1, std::move(f));
   }
 };
 
@@ -238,14 +258,28 @@ template<typename... Ts> class DelayAction : public Action<Ts...> {
 template<typename... Ts> struct ApplyDelayFns {
   void (*before)(const uint8_t &, const Ts &...);
   void (*after)(const uint8_t &, const Ts &...);
-  uint8_t *running;
 };
 
-/// run_stoppable() for a function pointer, one copy per argument list.
+/// Starts a run of `owner` in `run`; one copy for all.
+inline void __attribute__((noinline)) delay_action_run_begin(DelayActionRun *run, const void *owner) {
+  run->running = 1;
+  run->owner = owner;
+  run->prev = delay_action_runs;
+  delay_action_runs = run;
+}
+/// Ends `run`; returns false if its owner was stopped during it. One copy for all.
+inline bool __attribute__((noinline)) delay_action_run_end(DelayActionRun *run) {
+  delay_action_runs = run->prev;
+  return run->running != 0;
+}
+
+/// Runs `fn` as a run of `owner`; returns false if `owner` was stopped during it.
 template<typename... Ts>
-bool __attribute__((noinline)) run_stoppable_ptr(uint8_t &running, void (*fn)(const uint8_t &, const Ts &...),
-                                                 const Ts &...x) {
-  return run_stoppable(running, fn, x...);
+bool delay_action_run(const void *owner, void (*fn)(const uint8_t &, const Ts &...), const Ts &...x) {
+  DelayActionRun run;
+  delay_action_run_begin(&run, owner);
+  fn(run.running, x...);
+  return delay_action_run_end(&run);
 }
 
 /// The code of every ApplyDelayAction with the same argument list.
@@ -254,22 +288,17 @@ template<typename... Ts> class ApplyDelayActionBase : public DelayAction<Ts...> 
   void play_complex(const Ts &...x) override {
     this->num_running_++;
     const ApplyDelayFns<Ts...> fns = this->get_fns();
-    if (fns.before != nullptr && !run_stoppable_ptr<Ts...>(*fns.running, fns.before, x...))
+    if (fns.before != nullptr && !delay_action_run<Ts...>(this, fns.before, x...))
       return;
     this->schedule_(
         [this, x...]() mutable {
           if (this->num_running_ == 0)
             return;
           const ApplyDelayFns<Ts...> fns = this->get_fns();
-          if (fns.after == nullptr || run_stoppable_ptr<Ts...>(*fns.running, fns.after, x...))
+          if (fns.after == nullptr || delay_action_run<Ts...>(this, fns.after, x...))
             this->play_next_(x...);
         },
         x...);
-  }
-
-  void stop() override {
-    *this->get_fns().running = 0;
-    DelayAction<Ts...>::stop();
   }
 
  protected:
@@ -291,13 +320,8 @@ template<auto Before, auto After, typename... Ts> class ApplyDelayAction final :
     ApplyDelayFns<Ts...> fns;
     fns.before = Before;
     fns.after = After;
-    fns.running = &running;
     return fns;
   }
-
-  // ApplyRunAction can check num_running_, which is back to 0 before it hands on; this one's also counts its pending
-  // delay, which a restart from inside a run starts again. One flag per class: its functions are unique to one object.
-  static inline uint8_t running;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 };
 
 template<typename... Ts> class LambdaAction : public Action<Ts...> {
