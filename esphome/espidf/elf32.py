@@ -57,9 +57,11 @@ def _read_sections(f: BinaryIO, elf: Path, size: int) -> list[Section]:
     return sections
 
 
-def _read_range(f: BinaryIO, elf: Path, size: int, section: Section) -> bytes:
+def _read_range(
+    f: BinaryIO, elf: Path, size: int, section: Section, what: str
+) -> bytes:
     if section.offset + section.size > size:
-        raise ValueError(f"{elf} has a truncated symbol table")
+        raise ValueError(f"{elf} has a truncated {what}")
     f.seek(section.offset)
     return f.read(section.size)
 
@@ -90,8 +92,8 @@ def symbol_values(elf: Path, names: Iterable[str]) -> dict[str, int]:
                 or section.link >= len(sections)
             ):
                 raise ValueError(f"{elf} has an invalid symbol table")
-            symbols = _read_range(f, elf, size, section)
-            strings = _read_range(f, elf, size, sections[section.link])
+            symbols = _read_range(f, elf, size, section, "symbol table")
+            strings = _read_range(f, elf, size, sections[section.link], "string table")
             for pos in range(0, len(symbols), section.entsize):
                 st_name, st_value = struct.unpack_from("<II", symbols, pos)
                 end = strings.find(b"\0", st_name)

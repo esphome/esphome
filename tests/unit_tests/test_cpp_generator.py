@@ -11,6 +11,7 @@ from esphome import (
     config_validation as cv,
     cpp_generator as cg,
     cpp_types as ct,
+    word_only_features,
 )
 from esphome.const import (
     KEY_CORE,
@@ -1156,14 +1157,28 @@ class TestWordOnlyBuffer:
             ]
 
     @pytest.mark.parametrize(
-        ("toolchain", "variant", "psram", "config", "applies"),
+        ("toolchain", "variant", "psram", "config", "expected"),
         [
-            (Toolchain.ESP_IDF, "ESP32", False, {}, True),
-            (Toolchain.ESP_IDF, "ESP32", True, {"psram": {"disabled": True}}, True),
-            (Toolchain.ESP_IDF, "ESP32", True, {"psram": {"disabled": False}}, False),
-            (Toolchain.ESP_IDF, "ESP32", False, {"psram": {"disabled": False}}, True),
-            (Toolchain.ESP_IDF, "ESP32S3", False, {}, False),
-            (Toolchain.PLATFORMIO, "ESP32", False, {}, False),
+            # Calls for one define add up; each block rounds to words and adds the heap block header, and an
+            # 8 B block still takes the 12 B smallest payload
+            (Toolchain.ESP_IDF, "ESP32", False, {}, ({"USE_X": 87 * 88 + 16}, 712)),
+            (
+                Toolchain.ESP_IDF,
+                "ESP32",
+                True,
+                {"psram": {"disabled": True}},
+                ({"USE_X": 87 * 88 + 16}, 712),
+            ),
+            (Toolchain.ESP_IDF, "ESP32", True, {"psram": {"disabled": False}}, ({}, 0)),
+            (
+                Toolchain.ESP_IDF,
+                "ESP32",
+                False,
+                {"psram": {"disabled": False}},
+                ({"USE_X": 87 * 88 + 16}, 712),
+            ),
+            (Toolchain.ESP_IDF, "ESP32S3", False, {}, ({}, 0)),
+            (Toolchain.PLATFORMIO, "ESP32", False, {}, ({}, 0)),
         ],
     )
     def test_word_only_features_only_where_the_build_decides(
@@ -1172,23 +1187,16 @@ class TestWordOnlyBuffer:
         variant: str,
         psram: bool,
         config: ConfigType,
-        applies: bool,
+        expected: tuple[dict[str, int], int],
     ) -> None:
         CORE.config = config
         CORE.toolchain = toolchain
         CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: "esp32"}
         CORE.data[KEY_ESP32] = {KEY_VARIANT: variant}
-        # Calls for one define add up; each block rounds to words and adds the heap block header
         cg.word_only_feature("USE_X", 84, count=87, psram=psram)
         cg.word_only_feature("USE_X", 8, psram=psram)
         cg.word_only_reserve(352, count=2, psram=psram)
-        data = CORE.data.get("word_only_features")
-        if not applies:
-            assert data is None
-            return
-        # An 8 B block still takes the 12 B smallest payload
-        assert data.features == {"USE_X": 87 * 88 + 16}
-        assert data.reserved == 2 * 356
+        assert word_only_features.costs() == expected
 
     def test_word_only_buffer_is_reserved(self) -> None:
         CORE.config = {}
@@ -1201,7 +1209,7 @@ class TestWordOnlyBuffer:
             type=ct.esphome_ns.namespace("uart").class_("Hub"),
         )
         cg.word_only_buffer(hub, 8)
-        assert CORE.data["word_only_features"].reserved == 36
+        assert word_only_features.costs() == ({}, 36)
 
 
 def test_word_only_buffer_needs_an_int_size() -> None:

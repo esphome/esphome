@@ -854,7 +854,7 @@ def word_only_feature(
         return
     from esphome import word_only_features
 
-    word_only_features.add_feature(define, word_only_features.heap_bytes(count, nbytes))
+    word_only_features.add_feature(define, nbytes, count)
 
 
 def word_only_reserve(nbytes: int, *, count: int = 1, psram: bool = False) -> None:
@@ -865,7 +865,7 @@ def word_only_reserve(nbytes: int, *, count: int = 1, psram: bool = False) -> No
         return
     from esphome import word_only_features
 
-    word_only_features.add_reserved(word_only_features.heap_bytes(count, nbytes))
+    word_only_features.add_reserved(nbytes, count)
 
 
 def static_buffer(

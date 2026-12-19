@@ -160,12 +160,17 @@ def _up_to_date_compile(ninja_side_effect=None) -> Iterator[tuple]:
     ("requested", "after_link", "ninja_rcs", "calls", "rc"),
     [
         pytest.param(False, False, [0], [("all", "size")], 0, id="no_features"),
-        pytest.param(True, False, [0, 0], [("all",), ("size",)], 0, id="settled"),
         pytest.param(
-            True, True, [0, 0, 0], [("all",), ("all",), ("size",)], 0, id="rebuild"
+            True, False, [0, 0], [("test.elf",), ("all", "size")], 0, id="settled"
         ),
-        pytest.param(True, True, [0, 1], [("all",), ("all",)], 1, id="rebuild_fails"),
-        pytest.param(True, False, [1], [("all",)], 1, id="link_fails"),
+        # The final run rebuilds what the changed header touches
+        pytest.param(
+            True, True, [0, 0], [("test.elf",), ("all", "size")], 0, id="changed"
+        ),
+        pytest.param(True, False, [1], [("test.elf",)], 1, id="link_fails"),
+        pytest.param(
+            True, True, [0, 1], [("test.elf",), ("all", "size")], 1, id="image_fails"
+        ),
     ],
 )
 def test_run_compile_settles_word_only_features_before_the_size_report(
@@ -176,7 +181,7 @@ def test_run_compile_settles_word_only_features_before_the_size_report(
     calls: list[tuple[str, ...]],
     rc: int,
 ) -> None:
-    """With word-only features the firmware is linked, rebuilt once if a decision changed, and sized once."""
+    """With word-only features the ELF is linked and settled before the image, its checks and one size run."""
     _setup_build(setup_core)
     with (
         _up_to_date_compile(ninja_side_effect=ninja_rcs) as (mock_ninja, _),

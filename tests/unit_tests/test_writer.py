@@ -3165,7 +3165,7 @@ def test_copy_src_tree_writes_word_only_features(
     _run_copy_src_tree()
     assert "#define" not in header.read_text()
 
-    word_only_features.add_feature("USE_TEST_FEATURE", 100)
+    word_only_features.add_feature("USE_TEST_FEATURE", 96)
     _run_copy_src_tree()
     assert "#define USE_TEST_FEATURE" in header.read_text()
     header.write_text("// USE_TEST_FEATURE: off\n")
@@ -3187,7 +3187,7 @@ def test_copy_src_tree_warns_on_an_unreadable_word_only_features_header(
     _setup_build_info_mocks(mock_core, mock_iter_components, mock_walk_files, tmp_path)
     header = tmp_path / "src" / "esphome" / "core" / "word_only_features.h"
     header.write_bytes(b"// USE_TEST_FEATURE: off\n\xff\xfe")
-    word_only_features.add_feature("USE_TEST_FEATURE", 100)
+    word_only_features.add_feature("USE_TEST_FEATURE", 96)
     with caplog.at_level(logging.WARNING):
         _run_copy_src_tree()
     assert "#define USE_TEST_FEATURE" in header.read_text()
