@@ -42,9 +42,8 @@ void USBHost::setup() {
 #ifdef USE_USB_HOST_JTAG_PORT
   // Swap the two full-speed PHYs: the full-speed controller takes GPIO24/25, and the USB JTAG unit moves to GPIO26/27
   usb_wrap_ll_phy_select(&USB_WRAP, 0);
-  config.peripheral_map = BIT1;
 #endif
-#ifdef USE_USB_HOST_DUAL_PORT
+#if defined(USE_USB_HOST_DUAL_PORT)
   // Both controllers: root port 0 is the high-speed one, root port 1 the full-speed one
   config.peripheral_map = BIT0 | BIT1;
   // Each port gets its own FIFO split, sized in Python for its FIFO; fifo_settings_custom is ignored with two ports
@@ -58,6 +57,8 @@ void USBHost::setup() {
   config.fifo_settings_custom_port[1].nptx_fifo_lines = USB_HOST_FIFO_PORT1_NPTX_LINES;
   config.fifo_settings_custom_port[1].ptx_fifo_lines = USB_HOST_FIFO_PORT1_PTX_LINES;
 #endif
+#elif defined(USE_USB_HOST_JTAG_PORT)
+  config.peripheral_map = BIT1;
 #endif
 
   if (usb_host_install(&config) != ESP_OK) {
