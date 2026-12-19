@@ -21,26 +21,27 @@ __attribute__((always_inline)) inline void word_store(void *ptr, uint32_t value)
   *static_cast<volatile word_alias_t *>(ptr) = value;
 }
 
-/// `words` zeroed words from the 32-bit-only IRAM heap on the original ESP32 when it has room, internal DRAM
-/// otherwise (plain malloc() elsewhere); nullptr if the heap is exhausted, which callers must check. Release with
-/// free(), except on the ESP8266: there a block from the IRAM left after the code can never be freed, so word-only
-/// buffers there must live for the whole run.
+/// `words` zeroed words: from the 32-bit-only IRAM heap on the original ESP32 or the IRAM left after the code on
+/// the ESP8266 when they have room, DRAM otherwise (plain malloc() elsewhere); nullptr if the heap is exhausted,
+/// which callers must check. Firmware never frees a block, on any platform: on the ESP8266 it may be IRAM that
+/// free() cannot take back, and a caller cannot tell. Word-only buffers live for the whole run.
 void *word_only_calloc(size_t words);
 
 /// Bytes of IRAM after the code still free for word_only_calloc() on the ESP8266; 0 elsewhere.
 size_t word_only_iram_free();
 
 namespace word_only_internal {
-/// First word after the IRAM code: the end of .text1 or of .lit4, whichever is later, rounded up to a word.
-constexpr uintptr_t iram_tail_start(uintptr_t text_end, uintptr_t lit4_end) {
-  return ((text_end > lit4_end ? text_end : lit4_end) + 3) & ~uintptr_t{3};
-}
-/// Take `bytes` from [`next`, `end`) and advance `next`; 0 when they do not fit. Blocks are never given back.
-inline uintptr_t bump(uintptr_t &next, uintptr_t end, size_t bytes) {
-  if (bytes > end - next)
-    return 0;
-  uintptr_t block = next;
+/// Bytes from `addr` up to the next word boundary.
+constexpr size_t word_padding(uintptr_t addr) { return (4 - (addr & 3)) & 3; }
+/// Bytes from `start` to `end`; 0 when the code already reaches past `end`.
+constexpr size_t tail_bytes(uintptr_t start, uintptr_t end) { return start < end ? end - start : 0; }
+/// Take `bytes` of the `left` bytes at `next`, advancing both; nullptr when they do not fit. Never given back.
+inline void *bump(char *&next, size_t &left, size_t bytes) {
+  if (bytes > left)
+    return nullptr;
+  char *block = next;
   next += bytes;
+  left -= bytes;
   return block;
 }
 }  // namespace word_only_internal
