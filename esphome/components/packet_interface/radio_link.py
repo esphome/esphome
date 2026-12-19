@@ -256,12 +256,12 @@ def radio_link_final_validate(
     rx_start_key: str,
     check: Callable[[ConfigType, ConfigType], None] | None = None,
     receive_limit: ReceiveLimit = lambda radio: MAX_PACKET_SIZE,
-) -> Callable[[ConfigType], ConfigType]:
+) -> Callable[[ConfigType], None]:
     """Final validation for a radio link: packets vary in length, the radio listens after sending when a layer needs
     replies, and check(link, radio) checks the rest.
     """
 
-    def validator(config: ConfigType) -> ConfigType:
+    def validator(config: ConfigType) -> None:
         radio = fv.get_declaring_config(config[radio_id_key])
         if radio[payload_length_key] != 0:
             raise cv.Invalid(
@@ -281,7 +281,6 @@ def radio_link_final_validate(
             config, radio, channel_packet_size(radio, receive_limit(radio))
         )
         _warn_long_sends(config, radio)
-        return config
 
     return validator
 

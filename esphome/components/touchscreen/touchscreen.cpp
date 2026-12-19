@@ -122,14 +122,20 @@ void Touchscreen::send_touches_() {
     touches.push_back(tp.second);
   }
   if (this->need_update_ || (!this->is_touched_ && this->was_touched_)) {
-    this->update_trigger_.trigger(touches);
+#ifdef USE_TOUCHSCREEN_UPDATE_TRIGGER
+    if (this->on_update_ != nullptr)
+      this->on_update_(touches);
+#endif
     for (auto *listener : this->touch_listeners_) {
       listener->update(touches);
     }
   }
   if (!this->is_touched_) {
     if (this->was_touched_) {
-      this->release_trigger_.trigger();
+#ifdef USE_TOUCHSCREEN_RELEASE_TRIGGER
+      if (this->on_release_ != nullptr)
+        this->on_release_();
+#endif
       for (auto *listener : this->touch_listeners_)
         listener->release();
       this->touches_.clear();
@@ -137,7 +143,10 @@ void Touchscreen::send_touches_() {
   } else {
     if (this->first_touch_) {
       TouchPoint tp = this->touches_.begin()->second;
-      this->touch_trigger_.trigger(tp, touches);
+#ifdef USE_TOUCHSCREEN_TOUCH_TRIGGER
+      if (this->on_touch_ != nullptr)
+        this->on_touch_(tp, touches);
+#endif
       for (auto *listener : this->touch_listeners_) {
         listener->touch(tp);
       }
