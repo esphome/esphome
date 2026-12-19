@@ -133,6 +133,8 @@ class EventPool {
       // Here rather than at class scope, so a pool of a forward-declared T still compiles in the other modes
       static_assert(std::is_trivial_v<T>, "word-only objects are never constructed or destroyed");
       static_assert(sizeof(T) % sizeof(uint32_t) == 0, "word-only objects are whole words");
+      // A copy of one in ordinary RAM is moved with word_copy(), whose s32i/l32i fault at an unaligned address
+      static_assert(alignof(T) >= alignof(uint32_t), "word-only objects are word aligned");
 #ifdef USE_HOST
       // malloc() there, so a pointer member's 8-byte alignment on 64-bit hosts is fine
       static_assert(alignof(T) <= alignof(std::max_align_t), "malloc() alignment");
