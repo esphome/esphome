@@ -411,13 +411,20 @@ def build_async_action(
 
 
 def async_fold_entry(
-    entry_type: MockObjClass, fns: list[SafeExpType], *rest: SafeExpType
+    entry_type: MockObjClass,
+    fns: list[SafeExpType],
+    *rest: SafeExpType,
+    constexpr: bool = True,
 ) -> MockObj:
-    """A fold's PROGMEM entry: its Before and After, then the Base's own constant (``rest``)."""
+    """A fold's PROGMEM entry: its Before and After, then the Base's own constant (``rest``).
+
+    ``constexpr=False`` is for an entry that holds an object's static address (``cg.require_static_address``).
+    """
     return cg.shared_progmem_array(
         "esphome__async_fold",
         entry_type,
         cg.ArrayInitializer(cg.ArrayInitializer(cg.ArrayInitializer(*fns), *rest)),
+        constexpr=constexpr,
     )
 
 
