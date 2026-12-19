@@ -6,6 +6,7 @@
 
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "word_bytes.h"
 
 #include <esp_attr.h>
 #include <esp_clk_tree.h>
@@ -154,6 +155,9 @@ void ESP32RMTLEDStripLightOutput::set_led_params(uint32_t bit0_high, uint32_t bi
 }
 
 void ESP32RMTLEDStripLightOutput::write_state(light::LightState *state) {
+  // setup() failed (a buffer allocation or the RMT channel), there is nothing to send with
+  if (this->is_failed())
+    return;
   // Previous frame still on the wire, inside its reset gap, or refreshing too often: try again next loop
   if (this->throttle_show_(micros(), this->last_refresh_, std::max(this->frame_time_us_, this->max_refresh_rate_)))
     return;
