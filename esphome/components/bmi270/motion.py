@@ -143,7 +143,7 @@ def _validate_tap(config: ConfigType) -> ConfigType:
         _LOGGER.warning(
             "bmi270: %s is outside Bosch's recommended range of 0g to %sg",
             CONF_THRESHOLD,
-            TAP_THRESHOLD_RECOMMENDED_MAX_STEPS,
+            TAP_THRESHOLD_RECOMMENDED_MAX_STEPS * TAP_THRESHOLD_STEP_G,
         )
     for key, low, high in (
         (CONF_MAX_GESTURE_DURATION, 250, 1000),
