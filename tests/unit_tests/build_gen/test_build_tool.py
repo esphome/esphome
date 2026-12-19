@@ -420,9 +420,9 @@ def test_link_word_data_needs_the_patched_script(
     error = _OVERFLOW + _USAGE
     rc, mock_run = _run_link(tmp_path, [(1, error), (0, _USAGE)], scripts=present)
     assert rc == 1
-    assert f"ld/word_{missing}/local.eagle.app.v6.common.ld is missing" in (
-        capsys.readouterr().out
-    )
+    # The message formats a Path, so the separator follows the platform
+    script = Path("ld", f"word_{missing}", build_tool._WORD_DATA_SCRIPT)
+    assert f"{script} is missing" in capsys.readouterr().out
 
 
 def test_link_word_data_relink_without_word_data_is_reported(
