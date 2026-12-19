@@ -42,7 +42,6 @@ from esphome.cpp_generator import (
     UnaryOpExpression,
     call_lambda,
 )
-from esphome.cpp_helpers import _register_component
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType, SafeExpType
 from esphome.util import Registry
@@ -301,19 +300,28 @@ class _InlineCondition:
 
 @dataclass(frozen=True)
 class _InlineAsync:
-    """An async action not yet emitted, so it can take the inline runs next to it into its object.
+    """An async action not yet emitted, so it can take the inline runs next to it into its fold.
 
-    Its C++ classes provide the ``wait_`` hook ``ApplyAsyncActionBase`` uses.
+    Its C++ classes provide the ``wait_`` hook ``ApplyAsyncAction`` uses.
     """
 
     id_: ID
-    # Declares the plain object as the given id
+    # Declares the plain action as the given id, when it took no run
     emit: Callable[[ID], MockObj]
     # Declares the fold as the given id, given its Before and After functions (or nullptr)
     emit_folded: Callable[[ID, list[SafeExpType]], MockObj]
 
 
-_PlanItem = MockObj | list[_InlineAction] | _InlineAsync
+@dataclass
+class _PendingAsync:
+    """An async action in a plan with the inline runs it takes: the free one before it and every one after it."""
+
+    action: _InlineAsync
+    before: list[_InlineAction] | None = None
+    after: list[_InlineAction] | None = None
+
+
+_PlanItem = MockObj | list[_InlineAction] | _PendingAsync
 
 
 @dataclass
@@ -383,33 +391,20 @@ def _collect_action(action: _InlineAction | _InlineAsync) -> bool:
     return True
 
 
-def _collect_async(
+def collect_async_action(
     action_id: ID,
     emit: Callable[[ID], MockObj],
     emit_folded: Callable[[ID, list[SafeExpType]], MockObj],
-) -> MockObj:
-    """Leave the async action being collected in the plan, so it can take the inline runs next to it.
+) -> MockObj | None:
+    """Leave an action that waits and then continues in its plan, to take the runs next to it.
 
-    ``emit(id_)`` declares the plain object; ``emit_folded(id_, fns)`` declares the fold with its Before and After.
+    The plan calls ``emit(id_)`` if it took no run, else ``emit_folded(id_, fns)`` with nullptr for a side without
+    one. Returns the result the builder returns unchanged, or None when the action is not collected (it has a
+    user-set id): the builder then declares the plain action itself.
     """
-    collected = _collect_action(_InlineAsync(action_id, emit, emit_folded))
-    # Callers check _is_collecting(action_id) first, so this cannot be False
-    assert collected, "_collect_async called outside its collector"
+    if not _collect_action(_InlineAsync(action_id, emit, emit_folded)):
+        return None
     return _COLLECTED_ACTION
-
-
-def build_async_action(
-    action_id: ID,
-    emit: Callable[[ID], MockObj],
-    emit_folded: Callable[[ID, list[SafeExpType]], MockObj],
-) -> MockObj:
-    """Declare an action that waits and then continues, or leave it in the plan to take the runs next to it.
-
-    The builder returns the result unchanged.
-    """
-    if _is_collecting(action_id):
-        return _collect_async(action_id, emit, emit_folded)
-    return emit(action_id)
 
 
 def async_fold_entry(
@@ -418,21 +413,18 @@ def async_fold_entry(
     *rest: SafeExpType,
     constexpr: bool = True,
 ) -> MockObj:
-    """A fold's PROGMEM entry: its Before and After, then the Base's own constant (``rest``).
+    """A fold's PROGMEM entry: its Before and After, then the Base's own constant (``rest``), if any.
 
     ``constexpr=False`` is for an entry that holds an object's static address (``cg.require_static_address``).
     """
+    fns_init = cg.ArrayInitializer(*fns)
+    entry = cg.ArrayInitializer(fns_init, *rest) if rest else fns_init
     return cg.shared_progmem_array(
         "esphome__async_fold",
         entry_type,
-        cg.ArrayInitializer(cg.ArrayInitializer(cg.ArrayInitializer(*fns), *rest)),
+        cg.ArrayInitializer(entry),
         constexpr=constexpr,
     )
-
-
-def register_component_now(var: MockObj) -> None:
-    """``cg.register_component`` for an object emitted from a plan, which is not built inside a coroutine."""
-    _register_component(var, {})
 
 
 def _collect_control_flow(action_id: ID, statements: list[str]) -> MockObj:
@@ -1569,7 +1561,7 @@ async def delay_action_to_code(
         entry = async_fold_entry(ApplyDelayEntry.template(template_arg), fns, delay)
         return cg.new_Pvariable(id_, template_arg, entry)
 
-    return _collect_async(action_id, emit, emit_folded)
+    return collect_async_action(action_id, emit, emit_folded)
 
 
 def _wrap_bare_if_condition(value: Any) -> Any:
@@ -1917,7 +1909,7 @@ async def wait_until_action_to_code(
     def emit(id_: ID) -> MockObj:
         var = cg.new_Pvariable(id_, template_arg, condition)
         cg.add_optional(var.set_timeout_value, timeout)
-        register_component_now(var)
+        cg.register_component_now(var, {})
         return var
 
     def emit_folded(id_: ID, fns: list[SafeExpType]) -> MockObj:
@@ -1927,10 +1919,10 @@ async def wait_until_action_to_code(
             entry_type, fns, cg.nullptr if timeout is None else timeout
         )
         var = cg.new_Pvariable(id_, template_arg, entry, condition)
-        register_component_now(var)
+        cg.register_component_now(var, {})
         return var
 
-    return _collect_async(action_id, emit, emit_folded)
+    return collect_async_action(action_id, emit, emit_folded)
 
 
 # Lambda executes user C++ inline and returns — synchronous by execution model.
@@ -2143,10 +2135,17 @@ async def _build_action_plan(
 def _plan_append(
     plan: list[_PlanItem], action: MockObj | _InlineAction | _InlineAsync
 ) -> None:
-    if not isinstance(action, _InlineAction):
+    """Add ``action`` to the plan; an async action takes the free run before it and every run after it."""
+    last = plan[-1] if plan else None
+    if isinstance(action, _InlineAsync):
+        before = plan.pop() if isinstance(last, list) else None
+        plan.append(_PendingAsync(action, before))
+    elif not isinstance(action, _InlineAction):
         plan.append(action)
-    elif plan and isinstance(plan[-1], list):
-        plan[-1].append(action)
+    elif isinstance(last, _PendingAsync):
+        last.after = [*(last.after or []), action]
+    elif isinstance(last, list):
+        last.append(action)
     else:
         plan.append([action])
 
@@ -2156,57 +2155,29 @@ def _emit_action_plan(
     templ: cg.TemplateArguments,
     arg_type: TemplateArgsType,
 ) -> list[MockObj]:
-    """Emit the plan; an async action takes the inline runs on both sides.
-
-    A run between two async actions goes to the first as After. ``_plan_append`` never leaves two runs next to
-    each other.
-    """
-
-    def run_at(index: int) -> list[_InlineAction] | None:
-        if index < len(plan) and isinstance(plan[index], list):
-            return plan[index]
-        return None
-
-    emitted: list[MockObj] = []
-    index = 0
-    while index < len(plan):
-        before = None
-        if (
-            (run := run_at(index)) is not None
-            and index + 1 < len(plan)
-            and isinstance(plan[index + 1], _InlineAsync)
-        ):
-            before = run
-            index += 1
-        item = plan[index]
-        if isinstance(item, _InlineAsync):
-            after = run_at(index + 1)
-            emitted.append(_emit_async_with_runs(item, before, after, templ, arg_type))
-            index += 1 if after is None else 2
-            continue
-        emitted.append(
-            _emit_inline_run(item, templ, arg_type) if isinstance(item, list) else item
-        )
-        index += 1
-    return emitted
+    return [_emit_plan_item(item, templ, arg_type) for item in plan]
 
 
-def _emit_async_with_runs(
-    action: _InlineAsync,
-    before: list[_InlineAction] | None,
-    after: list[_InlineAction] | None,
-    templ: cg.TemplateArguments,
-    arg_type: TemplateArgsType,
+def _emit_plan_item(
+    item: _PlanItem, templ: cg.TemplateArguments, arg_type: TemplateArgsType
 ) -> MockObj:
-    """One fold of an async action and its neighboring runs, or the plain action."""
-    if before is None and after is None:
-        return action.emit(action.id_)
+    if isinstance(item, _PendingAsync):
+        return _emit_async(item, arg_type)
+    if isinstance(item, list):
+        return _emit_inline_run(item, templ, arg_type)
+    return item
+
+
+def _emit_async(pending: _PendingAsync, arg_type: TemplateArgsType) -> MockObj:
+    """The fold of an async action and the runs it took (nullptr for a side without one), or the plain action."""
+    if pending.before is None and pending.after is None:
+        return pending.action.emit(pending.action.id_)
     # uint8_t: the run's own stop flag, cleared by async_action_stop_runs
     functions = [
         cg.nullptr if run is None else _run_fn(run, cg.uint8, arg_type)
-        for run in (before, after)
+        for run in (pending.before, pending.after)
     ]
-    return action.emit_folded(action.id_.copy(), functions)
+    return pending.action.emit_folded(pending.action.id_.copy(), functions)
 
 
 async def build_action_list(

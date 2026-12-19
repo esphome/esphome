@@ -20,6 +20,8 @@ struct RunState {
   // Restarted once from inside the run, like a script in restart mode executing itself
   ActionList<RunState *> *restart_in_before{nullptr};
   ActionList<RunState *> *restart_in_after{nullptr};
+  // How often a wait_until's timeout was evaluated (counted_timeout)
+  int timeout_calls{0};
 };
 
 void restart(ActionList<RunState *> *&list, RunState *state) {
@@ -299,9 +301,8 @@ TEST(ApplyAsyncWaitUntilAction, PendingTimeoutKeepsWaiting) {
 }
 
 namespace {
-int timeout_calls = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-uint32_t counted_timeout(RunState * /*state*/) {
-  timeout_calls++;
+uint32_t counted_timeout(RunState *state) {
+  state->timeout_calls++;
   return 1000000;
 }
 }  // namespace
@@ -310,11 +311,10 @@ uint32_t counted_timeout(RunState * /*state*/) {
 TEST(ApplyAsyncWaitUntilAction, ConditionAlreadyTrueSkipsTheTimeout) {
   Fixture<WaitUntilKind, before_run, after_run, counted_timeout> f;
   f.wait_.condition.ready = true;
-  timeout_calls = 0;
 
   f.list_.play(&f.state_);
   EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 3, 4, 5}));
-  EXPECT_EQ(timeout_calls, 0);
+  EXPECT_EQ(f.state_.timeout_calls, 0);
 }
 
 TEST(ApplyAsyncWaitUntilAction, PlainConditionAlreadyTrueSkipsTheTimeout) {
@@ -326,41 +326,15 @@ TEST(ApplyAsyncWaitUntilAction, PlainConditionAlreadyTrueSkipsTheTimeout) {
   ActionList<RunState *> list;
   list.add_actions({&wait, &next});
   RunState state;
-  timeout_calls = 0;
 
   list.play(&state);
   EXPECT_EQ(state.log, (std::vector<int>{5}));
-  EXPECT_EQ(timeout_calls, 0);
+  EXPECT_EQ(state.timeout_calls, 0);
 }
 
 namespace {
 void append_before(const uint8_t &running, std::string &text) { text += 'b'; }
-std::string after_saw;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-void append_after(const uint8_t &running, std::string &text) {
-  text += 'a';
-  after_saw = text;
-}
-}  // namespace
-
-TEST(ApplyAsyncDelayAction, MutableReferenceArgument) {
-  // Like a trigger that passes its data by mutable reference (opentherm before_send)
-  static constexpr ApplyDelayEntry<std::string &> ENTRY{{append_before, append_after},
-                                                        [](std::string &) -> uint32_t { return 1; }};
-  ApplyDelayAction<std::string &> delay(&ENTRY);
-  ActionList<std::string &> list;
-  list.add_action(&delay);
-  std::string text;
-
-  list.play(text);
-  EXPECT_EQ(text, "b");
-  run_scheduler();
-  // After changes the copy the delay keeps, like the actions after a plain delay
-  EXPECT_EQ(after_saw, "ba");
-  EXPECT_EQ(text, "b");
-  EXPECT_FALSE(list.is_running());
-}
-
-namespace {
+void append_after(const uint8_t &running, std::string &text) { text += 'a'; }
 uint32_t append_in_duration(std::string &text) {
   text += 'd';
   return 1;
@@ -372,6 +346,25 @@ class RecordTextAction : public Action<std::string &> {
   std::string seen;
 };
 }  // namespace
+
+TEST(ApplyAsyncDelayAction, MutableReferenceArgument) {
+  // Like a trigger that passes its data by mutable reference (opentherm before_send)
+  static constexpr ApplyDelayEntry<std::string &> ENTRY{{append_before, append_after},
+                                                        [](std::string &) -> uint32_t { return 1; }};
+  ApplyDelayAction<std::string &> delay(&ENTRY);
+  RecordTextAction next;
+  ActionList<std::string &> list;
+  list.add_actions({&delay, &next});
+  std::string text;
+
+  list.play(text);
+  EXPECT_EQ(text, "b");
+  run_scheduler();
+  // After changes the copy the delay keeps, like the actions after a plain delay
+  EXPECT_EQ(next.seen, "ba");
+  EXPECT_EQ(text, "b");
+  EXPECT_FALSE(list.is_running());
+}
 
 // The arguments are captured before the duration is evaluated, so a duration that changes a mutable argument does
 // not reach the actions after the delay

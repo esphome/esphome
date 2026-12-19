@@ -68,15 +68,15 @@ template<typename T, typename... X> class TemplatableFn {
 
   bool has_value() const { return this->f_ != nullptr; }
 
-  T value(X... x) const { return this->f_ ? this->f_(std::forward<X>(x)...) : T{}; }
+  T value(X... x) const { return this->f_ ? this->f_(x...) : T{}; }
 
   optional<T> optional_value(X... x) const {
     if (!this->f_)
       return {};
-    return this->f_(std::forward<X>(x)...);
+    return this->f_(x...);
   }
 
-  T value_or(X... x, T default_value) const { return this->f_ ? this->f_(std::forward<X>(x)...) : default_value; }
+  T value_or(X... x, T default_value) const { return this->f_ ? this->f_(x...) : default_value; }
 
  protected:
   T (*f_)(X...){nullptr};

@@ -281,6 +281,8 @@ def clang_options(idedata, environment):
 
     # add the esphome include directory using -I
     cmd.extend(["-I", root_path])
+    # headers shared by C++ tests in several component directories, as script/cpp_unit_test.py adds them
+    cmd.extend(["-I", f"{root_path}/tests/cpp_test_helpers"])
 
     return cmd
 

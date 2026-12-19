@@ -529,11 +529,11 @@ async def register_component(var, config):
     :param var: The variable representing the component.
     :param config: The configuration for the component.
     """
-    return _register_component(var, config)
+    return register_component_now(var, config)
 
 
-def _register_component(var, config):
-    """``register_component`` without the coroutine, for code that is not run inside one."""
+def register_component_now(var, config):
+    """``register_component`` without the coroutine, for code that is not run inside one (an action plan)."""
     import inspect
 
     id_ = str(var.base)
