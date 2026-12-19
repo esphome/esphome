@@ -48,7 +48,8 @@ __attribute__((always_inline)) inline size_t used_words(const BLEEvent &event) {
     if (event.event_.gap.gap_event != ESP_GAP_BLE_SCAN_RESULT_EVT)
       return BLEEventWords::WORDS;
     const auto &scan = event.event_.gap.scan_result;
-    bytes = SCAN_DATA_OFFSET + scan.adv_data_len + scan.scan_rsp_len;
+    // No more than ble_adv holds, so the copy in never reads past the stack's buffer
+    bytes = SCAN_DATA_OFFSET + std::min<size_t>(scan.adv_data_len + scan.scan_rsp_len, sizeof(scan.ble_adv));
   } else {
     bytes = event.type_ == BLEEvent::GATTC ? gatt_bytes(event.event_.gattc, GATTC_DATA_OFFSET)
                                            : gatt_bytes(event.event_.gatts, GATTS_DATA_OFFSET);

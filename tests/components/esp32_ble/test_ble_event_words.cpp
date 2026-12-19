@@ -142,7 +142,8 @@ TEST(BLEEventWords, ScanLengthsPastTheDataStopAtTheEvent) {
   } slot;
   slot.guard = STALE;
   BLEEvent::pool_gap_event(slot.pooled, ESP_GAP_BLE_SCAN_RESULT_EVT, &param);
-  EXPECT_EQ(stored_count(slot.pooled), WORDS);
+  // The header and a full ble_adv, no more: the copy never reads past the stack's buffer
+  EXPECT_EQ(stored_count(slot.pooled), SCAN_HEADER_WORDS + (sizeof(param.scan_rst.ble_adv) + 3) / 4);
   EXPECT_EQ(slot.guard, STALE);
   BLEEvent copy(slot.pooled);
   EXPECT_EQ(copy.scan_result().adv_data_len, 200);
