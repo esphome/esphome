@@ -36,7 +36,7 @@ struct Slot {
 
 /// What a transaction hook is told about the transaction it was called for.
 struct TransactionInfo {
-  /// The slot's receive buffer, transaction_size bytes long; null for the pre hook.
+  /// The slot's receive buffer, at least transaction_size bytes long; null for the pre hook.
   const uint8_t *rx_data;
   /// Clock edges counted while CS was active; 0 for the pre hook. Can exceed transaction_size * 8.
   uint32_t bits;
@@ -50,7 +50,8 @@ class SPIPeripheralDevice {
   /// Called for each transaction in which at least one bit was clocked. `bits` is the clock edges counted
   /// while CS was active; `len` is the bytes of `data` that hold them, rounded up and at most
   /// transaction_size. A `bits` that is not a multiple of 8 means the last byte is incomplete; one above
-  /// transaction_size * 8 means the rest of the transfer was lost.
+  /// transaction_size * 8 means the rest of the transfer was lost. A transfer longer than the hardware
+  /// buffer (SOC_SPI_MAXIMUM_BUFFER_SIZE bytes) continues in the next transaction on the original ESP32.
   /// Runs on the bus's pump task, not the main loop: hand work to the main loop with defer() and do
   /// not touch entities here.
   virtual void on_bytes_received(const uint8_t *data, size_t len, uint32_t bits) = 0;
@@ -58,20 +59,22 @@ class SPIPeripheralDevice {
 
 class SPIPeripheralComponent final : public Component {
  public:
-  /// `slot_storage` holds queue_depth slots and `pool` 2 * transaction_size * queue_depth bytes, both
-  /// static buffers from code generation.
+  /// `slot_size` is the bytes of each slot buffer: transaction_size, or the hardware maximum on the original
+  /// ESP32, which ends a transaction when the slot is full instead of when CS goes high. `slot_storage` holds
+  /// queue_depth slots and `pool` 2 * slot_size * queue_depth bytes, both static buffers from code generation.
   SPIPeripheralComponent(InternalGPIOPin *mosi_pin, InternalGPIOPin *miso_pin, InternalGPIOPin *clk_pin,
-                         InternalGPIOPin *cs_pin, SPIMode mode, uint8_t transaction_size, uint8_t queue_depth,
-                         spi_host_device_t host, std::span<Slot> slot_storage, uint8_t *pool)
+                         InternalGPIOPin *cs_pin, SPIMode mode, uint8_t transaction_size, uint8_t slot_size,
+                         uint8_t queue_depth, spi_host_device_t host, std::span<Slot> slot_storage, uint8_t *pool)
       : mosi_pin_(mosi_pin),
         miso_pin_(miso_pin),
         clk_pin_(clk_pin),
         cs_pin_(cs_pin),
         rx_pool_(pool),
-        tx_pool_(pool + static_cast<size_t>(transaction_size) * queue_depth),
+        tx_pool_(pool + static_cast<size_t>(slot_size) * queue_depth),
         host_(host),
         mode_(mode),
         transaction_size_(transaction_size),
+        slot_size_(slot_size),
         queue_depth_(queue_depth) {
     this->slots_.init(slot_storage);
   }
@@ -137,6 +140,7 @@ class SPIPeripheralComponent final : public Component {
 
   SPIMode mode_;
   uint8_t transaction_size_;
+  uint8_t slot_size_;
   uint8_t queue_depth_;
 };
 

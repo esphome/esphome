@@ -1,7 +1,7 @@
 from esphome import pins
 import esphome.codegen as cg
 from esphome.components.const import CONF_HOST
-from esphome.components.esp32 import variant_filtered_enum
+from esphome.components.esp32 import get_esp32_variant, variant_filtered_enum
 from esphome.components.esp32.const import (
     VARIANT_ESP32,
     VARIANT_ESP32C2,
@@ -37,6 +37,8 @@ MULTI_CONF = True
 
 CONF_TRANSACTION_SIZE = "transaction_size"
 CONF_QUEUE_DEPTH = "queue_depth"
+# The smallest SOC_SPI_MAXIMUM_BUFFER_SIZE (hardware buffer, bytes) of any variant.
+SLOT_SIZE_MAX = 64
 
 # SPI1_HOST belongs to flash and PSRAM. SPI3_HOST exists where SOC_SPI_PERIPH_NUM > 2 in the chip's
 # soc_caps.h, which includes the ESP32-H4 but not the other H variants.
@@ -114,7 +116,9 @@ CONFIG_SCHEMA = cv.All(
                 SPI_MODE_OPTIONS, upper=True
             ),
             # 1 for a controller that toggles CS per byte, more for one that holds it per frame.
-            cv.Optional(CONF_TRANSACTION_SIZE, default=1): cv.int_range(min=1, max=64),
+            cv.Optional(CONF_TRANSACTION_SIZE, default=1): cv.int_range(
+                min=1, max=SLOT_SIZE_MAX
+            ),
             cv.Optional(CONF_QUEUE_DEPTH, default=4): cv.int_range(min=2, max=16),
             cv.Optional(CONF_HOST, default="SPI2_HOST"): _validate_host,
         }
@@ -149,11 +153,15 @@ async def to_code(config: ConfigType) -> None:
     cs = await cg.gpio_pin_expression(config[CONF_CS_PIN])
     transaction_size = config[CONF_TRANSACTION_SIZE]
     queue_depth = config[CONF_QUEUE_DEPTH]
-    slots = cg.static_storage(config[CONF_ID], Slot, queue_depth)
-    # Receive buffers, then transmit buffers, one transaction each per slot.
-    pool = cg.static_buffer(
-        config[CONF_ID], cg.uint8, 2 * transaction_size * queue_depth
+    # The original ESP32 ends a transaction when the slot is full, not when CS goes
+    # high: a full slot leaves an empty transaction behind and a longer transfer
+    # spills into the next one. Slots the size of the hardware buffer avoid that.
+    slot_size = (
+        SLOT_SIZE_MAX if get_esp32_variant() == VARIANT_ESP32 else transaction_size
     )
+    slots = cg.static_storage(config[CONF_ID], Slot, queue_depth)
+    # Receive buffers, then transmit buffers, one slot each.
+    pool = cg.static_buffer(config[CONF_ID], cg.uint8, 2 * slot_size * queue_depth)
     var = cg.new_Pvariable(
         config[CONF_ID],
         mosi,
@@ -162,6 +170,7 @@ async def to_code(config: ConfigType) -> None:
         cs,
         config[CONF_SPI_MODE],
         transaction_size,
+        slot_size,
         queue_depth,
         cg.RawExpression(config[CONF_HOST]),
         slots,

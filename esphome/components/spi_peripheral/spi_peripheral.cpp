@@ -51,9 +51,9 @@ void SPIPeripheralComponent::setup() {
     slot->self = this;
     slot->index = i;
     slot->trans = {};
-    slot->trans.length = static_cast<size_t>(this->transaction_size_) * 8;
-    slot->trans.rx_buffer = &this->rx_pool_[i * this->transaction_size_];
-    slot->trans.tx_buffer = &this->tx_pool_[i * this->transaction_size_];
+    slot->trans.length = static_cast<size_t>(this->slot_size_) * 8;
+    slot->trans.rx_buffer = &this->rx_pool_[i * this->slot_size_];
+    slot->trans.tx_buffer = &this->tx_pool_[i * this->slot_size_];
     slot->trans.user = slot;
 
     err = this->queue_(&slot->trans);
@@ -93,7 +93,7 @@ esp_err_t SPIPeripheralComponent::queue_(spi_slave_transaction_t *trans) {  // N
 
 void SPIPeripheralComponent::requeue_(spi_slave_transaction_t *trans) {  // NOLINT
   const size_t idx = static_cast<Slot *>(trans->user)->index;
-  uint8_t *tx_ptr = &this->tx_pool_[idx * this->transaction_size_];
+  uint8_t *tx_ptr = &this->tx_pool_[idx * this->slot_size_];
 
   taskENTER_CRITICAL(&this->tx_lock_);
   const size_t staged_len = this->next_tx_len_;
@@ -101,7 +101,7 @@ void SPIPeripheralComponent::requeue_(spi_slave_transaction_t *trans) {  // NOLI
   this->next_tx_len_ = 0;
   taskEXIT_CRITICAL(&this->tx_lock_);
   // A slot with nothing staged sends zeros, not the bytes it sent last time.
-  std::memset(tx_ptr + staged_len, 0, this->transaction_size_ - staged_len);
+  std::memset(tx_ptr + staged_len, 0, this->slot_size_ - staged_len);
 
   esp_err_t err = this->queue_(trans);
   if (err != ESP_OK) {
