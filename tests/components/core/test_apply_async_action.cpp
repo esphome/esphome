@@ -275,15 +275,6 @@ TYPED_TEST(ApplyAsyncActionTest, SameSizeAsThePlainAction) {
             sizeof(typename TypeParam::Plain) + TypeParam::EXTRA_SIZE);
 }
 
-TEST(ApplyAsyncWaitUntilAction, ConditionAlreadyTrueContinuesAtOnce) {
-  Fixture<WaitUntilKind, before_run, after_run> f;
-  f.wait_.condition.ready = true;
-
-  f.list_.play(&f.state_);
-  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 3, 4, 5}));
-  EXPECT_FALSE(f.list_.is_running());
-}
-
 uint32_t timed_out(RunState * /*state*/) { return 0; }
 
 TEST(ApplyAsyncWaitUntilAction, ElapsedTimeoutRunsAfter) {
@@ -310,17 +301,18 @@ uint32_t counted_timeout(RunState *state) {
 }
 }  // namespace
 
-// The timeout is only evaluated for a wait that is queued, not when the condition already holds
-TEST(ApplyAsyncWaitUntilAction, ConditionAlreadyTrueSkipsTheTimeout) {
+// A condition that already holds continues at once; the timeout is only evaluated for a wait that is queued
+TEST(ApplyAsyncWaitUntilAction, ConditionAlreadyTrueContinuesAtOnce) {
   Fixture<WaitUntilKind, before_run, after_run, counted_timeout> f;
   f.wait_.condition.ready = true;
 
   f.list_.play(&f.state_);
   EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 3, 4, 5}));
+  EXPECT_FALSE(f.list_.is_running());
   EXPECT_EQ(f.state_.timeout_calls, 0);
 }
 
-TEST(ApplyAsyncWaitUntilAction, PlainConditionAlreadyTrueSkipsTheTimeout) {
+TEST(ApplyAsyncWaitUntilAction, PlainConditionAlreadyTrueContinuesAtOnce) {
   ReadyCondition condition;
   condition.ready = true;
   WaitUntilAction<RunState *> wait(&condition);
@@ -332,6 +324,7 @@ TEST(ApplyAsyncWaitUntilAction, PlainConditionAlreadyTrueSkipsTheTimeout) {
 
   list.play(&state);
   EXPECT_EQ(state.log, (std::vector<int>{5}));
+  EXPECT_FALSE(list.is_running());
   EXPECT_EQ(state.timeout_calls, 0);
 }
 

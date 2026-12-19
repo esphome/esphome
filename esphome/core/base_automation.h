@@ -634,9 +634,8 @@ template<typename... Ts> class WaitUntilActionBase : public QueuedAsyncAction<Ts
   explicit WaitUntilActionBase(Condition<Ts...> *condition) : condition_(condition) {}
 
   void loop() override {
-    // Safe to use cached time - only called from Application::loop(). Also turns the loop off before the first
-    // wait, so no setup() is needed.
-    if (this->num_running_ == 0 || !this->process_queue_(App.get_loop_component_start_time())) {
+    // Safe to use cached time - only called from Application::loop()
+    if (this->num_running_ > 0 && !this->process_queue_(App.get_loop_component_start_time())) {
       // If queue is now empty, disable loop until next play_complex
       this->disable_loop();
     }
@@ -650,17 +649,19 @@ template<typename... Ts> class WaitUntilActionBase : public QueuedAsyncAction<Ts
     this->disable_loop();
   }
 
- protected:
   // Plain sentinel instead of optional<uint32_t> keeps each queued wait 4 bytes smaller
   static constexpr uint32_t NO_TIMEOUT = UINT32_MAX;
 
+ protected:
   /// Continues at once if the condition holds, else queues the wait with the timeout `self->wait_value_(x...)`, which
-  /// is only evaluated when the wait is queued.
+  /// is only evaluated when the wait is queued. The wait starts before the timeout is evaluated, so the time that
+  /// takes counts toward it.
   template<class Self> void ESPHOME_ALWAYS_INLINE wait_(Self *self, const Ts &...x) {
     if (this->continue_if_ready_(x...))
       return;
+    const uint32_t now = millis();
     const uint32_t timeout = self->wait_value_(x...);
-    this->queue_wait_(timeout, x...);
+    this->queue_wait_(now, timeout, x...);
   }
 
   /// Continues the run through resume() if the condition already holds; returns whether it did.
@@ -673,10 +674,9 @@ template<typename... Ts> class WaitUntilActionBase : public QueuedAsyncAction<Ts
     return true;
   }
 
-  /// Queues the wait; the run continues through resume() from loop().
-  void queue_wait_(uint32_t timeout, const Ts &...x) {
+  /// Queues the wait, started at `now`; the run continues through resume() from loop().
+  void queue_wait_(uint32_t now, uint32_t timeout, const Ts &...x) {
     // Store for later processing
-    auto now = millis();
     this->var_queue_.emplace_back(now, timeout, x...);
 
     // Do immediate check with fresh timestamp - don't call loop() synchronously!
@@ -764,8 +764,9 @@ template<typename... Ts> class WaitUntilAction : public WaitUntilActionBase<Ts..
 /// A fold's runs and its timeout (nullptr for none), in flash.
 template<typename... Ts> struct ApplyWaitUntilEntry : ApplyAsyncFns<Ts...> {
   uint32_t (*timeout)(Ts...);
-  /// UINT32_MAX (WaitUntilActionBase's NO_TIMEOUT) without a timeout
-  uint32_t value(const Ts &...x) const { return this->timeout != nullptr ? this->timeout(x...) : UINT32_MAX; }
+  uint32_t value(const Ts &...x) const {
+    return this->timeout != nullptr ? this->timeout(x...) : WaitUntilActionBase<Ts...>::NO_TIMEOUT;
+  }
 };
 
 /// A wait_until with the merged runs before and after it.
