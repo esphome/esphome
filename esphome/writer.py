@@ -312,7 +312,11 @@ def copy_src_tree():
     features_h = CORE.relative_src_path(*WORD_ONLY_FEATURES_H_TARGET.split("/"))
     try:
         previous = features_h.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+    except FileNotFoundError:
+        previous = ""
+    except (OSError, UnicodeDecodeError) as err:
+        # Every feature starts on again; the link decides anew
+        _LOGGER.warning("Could not read %s: %s", features_h, err)
         previous = ""
     if write_file_if_changed(features_h, word_only_features.generate_header(previous)):
         _LOGGER.debug("Source changed: %s", WORD_ONLY_FEATURES_H_TARGET)

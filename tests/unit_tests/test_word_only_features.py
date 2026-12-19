@@ -107,6 +107,59 @@ def test_elf_reader_rejects_damaged_files(tmp_path: Path, damage) -> None:
         elf32.symbol_values(elf, ["_iram_end"])
 
 
+def _patch(data: bytes, offset: int, fmt: str, *values: int) -> bytes:
+    out = bytearray(data)
+    struct.pack_into(fmt, out, offset, *values)
+    return bytes(out)
+
+
+def _symtab_header(data: bytes) -> int:
+    """Offset of the symbol table's section header in a file from _elf()."""
+    (shoff,) = struct.unpack_from("<I", data, 0x20)
+    return shoff + 40
+
+
+@pytest.mark.parametrize(
+    ("damage", "message"),
+    [
+        pytest.param(
+            lambda d: _patch(d, 0x2E, "<H", 20), "section header size", id="shentsize"
+        ),
+        pytest.param(
+            lambda d: _patch(d, _symtab_header(d) + 36, "<I", 8),
+            "invalid symbol table",
+            id="symbol_entry_size",
+        ),
+        pytest.param(
+            lambda d: _patch(d, _symtab_header(d) + 24, "<I", 9),
+            "invalid symbol table",
+            id="string_table_link",
+        ),
+        pytest.param(
+            lambda d: _patch(d, _symtab_header(d) + 20, "<I", 0x10000),
+            "truncated symbol table",
+            id="symbol_table_size",
+        ),
+        pytest.param(
+            # The string table ends before the last name's terminator
+            lambda d: _patch(d, _symtab_header(d) + 40 + 20, "<I", 5),
+            "truncated string table",
+            id="string_table_size",
+        ),
+    ],
+)
+def test_elf_reader_rejects_bad_tables(tmp_path: Path, damage, message: str) -> None:
+    elf = tmp_path / "test.elf"
+    elf.write_bytes(damage(_elf({"_iram_end": 1, "_sram1_iram_start": 2})))
+    with pytest.raises(ValueError, match=message):
+        elf32.symbol_values(elf, ["_sram1_iram_start"])
+
+
+def test_spare_iram_needs_both_symbols(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="_iram_end"):
+        word_only_features.spare_iram(_write_elf(tmp_path, None))
+
+
 def test_header_without_features_defines_nothing(build: Path) -> None:
     assert "#define" not in _write_header()
 
@@ -199,3 +252,30 @@ def test_log_line_gives_each_decision_and_why(
         f"{FIRST} on (2000 B), {SECOND} off (needs 1000 B, 500 B left)"
     )
     assert lines == [expected]
+
+
+def test_rebuild_that_moves_the_iram_end_warns(
+    build: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    word_only_features.add_feature(FIRST, 1000)
+    _write_header()
+    # The firmware built with the feature on no longer has room for it
+    with caplog.at_level(logging.WARNING):
+        word_only_features.warn_if_unsettled(_write_elf(build, MARGIN + 999))
+    assert any(
+        f"switching {FIRST} moved the IRAM end" in r.message for r in caplog.records
+    )
+
+
+def test_settled_rebuild_does_not_warn(
+    build: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    word_only_features.add_feature(FIRST, 1000)
+    _write_header()
+    elf = _write_elf(build, MARGIN + 1000)
+    bad = build / "bad.elf"
+    bad.write_bytes(b"")
+    with caplog.at_level(logging.WARNING):
+        word_only_features.warn_if_unsettled(elf)
+        word_only_features.warn_if_unsettled(bad)
+    assert not caplog.records

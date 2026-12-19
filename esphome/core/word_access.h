@@ -32,7 +32,8 @@ template<typename T> T *word_only_alloc(size_t count) {
   return static_cast<T *>(word_only_calloc(count * (sizeof(T) / 4)));
 }
 
-/// Copy whole words out of a word-only buffer into ordinary RAM, which may hold any type.
+/// Copy whole words out of a word-only buffer into ordinary RAM, which may hold any type but must be 4-byte
+/// aligned: the words are stored with s32i, which faults on Xtensa at an unaligned address.
 inline void word_copy_out(void *dst, const void *src, size_t words) {
   auto *out = static_cast<word_alias_t *>(dst);
   const auto *in = static_cast<const uint32_t *>(src);
@@ -40,7 +41,8 @@ inline void word_copy_out(void *dst, const void *src, size_t words) {
     out[i] = word_load(in + i);
 }
 
-/// Copy whole words from ordinary RAM, which may hold any type, into a word-only buffer.
+/// Copy whole words from ordinary RAM, which may hold any type but must be 4-byte aligned, into a word-only
+/// buffer.
 inline void word_copy_in(void *dst, const void *src, size_t words) {
   auto *out = static_cast<uint32_t *>(dst);
   const auto *in = static_cast<const word_alias_t *>(src);
