@@ -11,6 +11,7 @@ from esphome.components.esp32 import (
     add_idf_sdkconfig_option,
     const,
     get_esp32_variant,
+    idf_version,
     only_on_variant,
     request_wifi,
     require_idf_version,
@@ -173,6 +174,7 @@ DEFAULT_REBOOT_TIMEOUT = "15min"
 # Similar to AP timeout, but reduced to allow repetitive enrollment attempts
 # in the case of failure. Does not affect AP or scanning.
 DEFAULT_DPP_TIMEOUT = "1min"
+DEFAULT_DPP_CHANNEL = 6
 
 wifi_ns = cg.esphome_ns.namespace("wifi")
 EAPAuth = wifi_ns.struct("EAPAuth")
@@ -183,6 +185,9 @@ WiFiPowerSaveMode = wifi_ns.enum("WiFiPowerSaveMode")
 WIFI_POWER_SAVE_MODES = WiFiPowerSaveMode.options(
     "NONE", "LIGHT", "HIGH", prefix="WIFI_POWER_SAVE_"
 )
+
+# Variants whose soc_caps.h defines SOC_WIFI_SUPPORT_5G
+WIFI_5GHZ_VARIANTS = [const.VARIANT_ESP32C5]
 
 WiFiBandMode = cg.global_ns.enum("wifi_band_mode_t")
 WIFI_BAND_MODES = {
@@ -328,9 +333,8 @@ DPP_SCHEMA = cv.Schema(
     {
         cv.Optional(CONF_PRIVATE_KEY): cv.sensitive(_validate_dpp_private_key),
         cv.Optional(CONF_DEVICE_INFO): _validate_dpp_device_info,
-        cv.Optional(CONF_CHANNELS, default=[6]): cv.ensure_list(
-            cv.int_range(min=1, max=14)
-        ),
+        # Default: the AP's channel, else DEFAULT_DPP_CHANNEL
+        cv.Optional(CONF_CHANNELS): cv.ensure_list(cv.int_range(min=1, max=14)),
         cv.Optional(
             CONF_TIMEOUT, default=DEFAULT_DPP_TIMEOUT
         ): cv.positive_time_period_milliseconds,
@@ -591,6 +595,40 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 )
 
 
+def _match_dpp_and_ap_channels(config: ConfigType) -> ConfigType:
+    """Listening for DPP takes the radio off every other channel, so next to an access point
+    it listens on the access point's channel only."""
+    if (dpp := config.get(CONF_DPP)) is None:
+        return config
+    channels = dpp.get(CONF_CHANNELS)
+    if (ap := config.get(CONF_AP)) is None:
+        if channels is not None:
+            return config
+        ap_channel = None
+    else:
+        if str(config.get(CONF_BAND_MODE)) == "5GHZ":
+            # The AP moves to a 5 GHz channel, while DPP listens on 2.4 GHz channels only
+            raise cv.Invalid(
+                "DPP cannot run next to an access point in 5 GHz only mode. Set 'band_mode' to "
+                "'AUTO' or '2.4GHZ', or remove 'ap:' or 'dpp:'",
+                path=[CONF_DPP],
+            )
+        ap_channel = ap.get(CONF_CHANNEL)
+    if channels is None:
+        channels = [ap_channel or DEFAULT_DPP_CHANNEL]
+    elif len(channels) != 1 or ap_channel not in (None, channels[0]):
+        raise cv.Invalid(
+            "With 'ap:', DPP can only listen on the access point's channel. Set 'dpp: channels:' "
+            "to one channel and 'ap: channel:' to the same channel, or remove one of them",
+            path=[CONF_DPP, CONF_CHANNELS],
+        )
+    config = config.copy()
+    config[CONF_DPP] = {**dpp, CONF_CHANNELS: channels}
+    if ap is not None and ap_channel is None:
+        config[CONF_AP] = {**ap, CONF_CHANNEL: channels[0]}
+    return config
+
+
 def _validate(config: ConfigType) -> ConfigType:
     if CONF_SSID in config:
         # Automatically move single network to 'networks' section
@@ -754,7 +792,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_BAND_MODE): cv.All(
                 cv.enum(WIFI_BAND_MODES, upper=True),
                 cv.only_on_esp32,
-                only_on_variant(supported=[const.VARIANT_ESP32C5]),
+                only_on_variant(supported=WIFI_5GHZ_VARIANTS),
             ),
             cv.Optional(CONF_PHY_MODE): cv.All(
                 cv.enum(WIFI_8266_PHY_MODES, upper=True),
@@ -786,6 +824,7 @@ CONFIG_SCHEMA = cv.All(
     _apply_min_auth_mode_default,
     _apply_power_save_mode_default,
     _validate,
+    _match_dpp_and_ap_channels,
     _report_provisioning_credentials,
 )
 
@@ -1079,6 +1118,10 @@ async def to_code(config):
         set_idf_sdkconfig_default(
             "CONFIG_ESP_WIFI_ENABLE_SAE_PK", config[CONF_ENABLE_SAE_PK]
         )
+        if idf_version() >= cv.Version(6, 0, 0):
+            # A station in WPA3 compatible mode is refused by an access point that only
+            # has an RSNE Override 2 element. ESP-IDF 5 has no such mode.
+            set_idf_sdkconfig_default("CONFIG_ESP_WIFI_WPA3_COMPATIBLE_SUPPORT", False)
         cg.add_optional(var.set_band_mode, config.get(CONF_BAND_MODE))
 
     if config.get(CONF_USE_PSRAM):
@@ -1146,22 +1189,12 @@ async def to_code(config):
     for conf_key, define, setter in (
         (CONF_ON_AP_START, "USE_WIFI_AP_START_TRIGGER", var.set_on_ap_start),
         (CONF_ON_AP_STOP, "USE_WIFI_AP_STOP_TRIGGER", var.set_on_ap_stop),
+        (CONF_ON_CONNECT, "USE_WIFI_CONNECT_TRIGGER", var.set_on_connect),
+        (CONF_ON_DISCONNECT, "USE_WIFI_DISCONNECT_TRIGGER", var.set_on_disconnect),
     ):
         if (conf := config.get(conf_key)) is not None:
             cg.add_define(define)
             cg.add(setter(await automation.build_trigger_callback([], conf, params=[])))
-
-    if on_connect_config := config.get(CONF_ON_CONNECT):
-        cg.add_define("USE_WIFI_CONNECT_TRIGGER")
-        await automation.build_automation(
-            var.get_connect_trigger(), [], on_connect_config
-        )
-
-    if on_disconnect_config := config.get(CONF_ON_DISCONNECT):
-        cg.add_define("USE_WIFI_DISCONNECT_TRIGGER")
-        await automation.build_automation(
-            var.get_disconnect_trigger(), [], on_disconnect_config
-        )
 
     if (on_dpp_uri := config.get(CONF_ON_DPP_URI)) is not None:
         cg.add_define("USE_WIFI_DPP_URI_TRIGGER")
@@ -1266,6 +1299,17 @@ def force_power_save_off(reason: str) -> None:
     reasons: list[str] = CORE.data.setdefault(POWER_SAVE_OFF_REASONS_KEY, [])
     if reason not in reasons:
         reasons.append(reason)
+
+
+def request_long_range() -> None:
+    """Add Espressif Long Range to the ESP32 station protocols, set before the driver starts."""
+    cg.add_define("USE_WIFI_LONG_RANGE")
+
+
+def station_band_is_2ghz_only() -> bool:
+    """Return whether wifi is configured with band_mode 2.4GHZ; for final validation."""
+    wifi_config = fv.full_config.get().get(DOMAIN)
+    return wifi_config is not None and wifi_config.get(CONF_BAND_MODE) == "2.4GHZ"
 
 
 def enable_runtime_power_save_control():
@@ -1403,12 +1447,12 @@ async def wifi_set_sta_to_code(config, action_id, template_arg, args):
     cg.add(var.set_password(password))
     cg.add(var.set_save(save))
     cg.add(var.set_connection_timeout(timeout))
-    if on_connect_config := config.get(CONF_ON_CONNECT):
-        await automation.build_automation(
-            var.get_connect_trigger(), [], on_connect_config
-        )
-    if on_error_config := config.get(CONF_ON_ERROR):
-        await automation.build_automation(var.get_error_trigger(), [], on_error_config)
+    for conf_key, setter in (
+        (CONF_ON_CONNECT, var.set_on_connect),
+        (CONF_ON_ERROR, var.set_on_error),
+    ):
+        if (conf := config.get(conf_key)) is not None:
+            cg.add(setter(await automation.build_trigger_callback([], conf, params=[])))
     await cg.register_component(var, config)
     return var
 

@@ -7,25 +7,6 @@
 
 namespace esphome::qmc5883l {
 
-enum QMC5883LDatarate {
-  QMC5883L_DATARATE_10_HZ = 0b00,
-  QMC5883L_DATARATE_50_HZ = 0b01,
-  QMC5883L_DATARATE_100_HZ = 0b10,
-  QMC5883L_DATARATE_200_HZ = 0b11,
-};
-
-enum QMC5883LRange {
-  QMC5883L_RANGE_200_UT = 0b00,
-  QMC5883L_RANGE_800_UT = 0b01,
-};
-
-enum QMC5883LOversampling {
-  QMC5883L_SAMPLING_512 = 0b00,
-  QMC5883L_SAMPLING_256 = 0b01,
-  QMC5883L_SAMPLING_128 = 0b10,
-  QMC5883L_SAMPLING_64 = 0b11,
-};
-
 class QMC5883LComponent final : public PollingComponent, public i2c::I2CDevice {
   SUB_SENSOR(field_strength_x)
   SUB_SENSOR(field_strength_y)
@@ -34,23 +15,22 @@ class QMC5883LComponent final : public PollingComponent, public i2c::I2CDevice {
   SUB_SENSOR(temperature)
 
  public:
+  /// µT per LSB and the CONTROL_1 register byte, worked out in codegen.
+  QMC5883LComponent(float ut_per_lsb, uint8_t control_1) : ut_per_lsb_(ut_per_lsb), control_1_(control_1) {}
+
   void setup() override;
   void dump_config() override;
   void update() override;
   void loop() override;
 
   void set_drdy_pin(GPIOPin *pin) { drdy_pin_ = pin; }
-  void set_datarate(QMC5883LDatarate datarate) { datarate_ = datarate; }
-  void set_range(QMC5883LRange range) { range_ = range; }
-  void set_oversampling(QMC5883LOversampling oversampling) { oversampling_ = oversampling; }
 
  protected:
   void read_sensor_();
 
-  QMC5883LDatarate datarate_{QMC5883L_DATARATE_10_HZ};
-  QMC5883LRange range_{QMC5883L_RANGE_200_UT};
-  QMC5883LOversampling oversampling_{QMC5883L_SAMPLING_512};
+  float ut_per_lsb_;
   GPIOPin *drdy_pin_{nullptr};
+  uint8_t control_1_;
   bool drdy_use_isr_{false};
   i2c::ErrorCode read_bytes_16_le_(uint8_t a_register, uint16_t *data, uint8_t len = 1);
   HighFrequencyLoopRequester high_freq_;

@@ -55,10 +55,12 @@ void LightState::setup() {
   auto call = this->make_call();
   LightStateRTCState recovered{};
   bool restored = false;
+#ifdef USE_LIGHT_PREFERENCES
   if (this->save_enabled_) {
     this->rtc_ = this->make_entity_preference<LightStateRTCState>();
     restored = this->rtc_.load(&recovered);
   }
+#endif
   if (this->state_callback_) {
     this->state_callback_(recovered, restored);
     this->state_callback_ = nullptr;  // One-shot — no longer needed
@@ -105,6 +107,12 @@ void LightState::setup() {
 void LightState::dump_config() {
   ESP_LOGCONFIG(TAG, "Light '%s'", LOG_STR_ARG(this->get_log_name()));
   auto traits = this->get_traits();
+#ifndef USE_LIGHT_BRIGHTNESS
+  // Every light in this build is declared on/off only, so brightness and color requests are dropped
+  if (traits.supports_color_capability(ColorCapability::BRIGHTNESS)) {
+    ESP_LOGE(TAG, "  Has brightness but is LightType.BINARY");
+  }
+#else
   if (traits.supports_color_capability(ColorCapability::BRIGHTNESS)) {
 #ifdef USE_LIGHT_GAMMA_LUT
     // Read the stored gamma * 100 directly so dump_config does not pull in get_gamma_correct()
@@ -131,6 +139,7 @@ void LightState::dump_config() {
                   "  Max Mireds: %.1f",
                   traits.get_min_mireds(), traits.get_max_mireds());
   }
+#endif
 }
 void LightState::loop() {
   this->apply_effect_and_transformer_();
@@ -453,6 +462,7 @@ void LightState::set_transformer_remote_values_(const LightColorValues &target, 
 }
 #endif
 
+#ifdef USE_LIGHT_PREFERENCES
 void LightState::save_remote_values_() {
   if (!this->save_enabled_)
     return;
@@ -474,5 +484,6 @@ void LightState::save_remote_values_() {
   saved.effect = static_cast<uint32_t>(this->active_effect_index_);  // the saved layout stays uint32_t
   this->rtc_.save(&saved);
 }
+#endif
 
 }  // namespace esphome::light
