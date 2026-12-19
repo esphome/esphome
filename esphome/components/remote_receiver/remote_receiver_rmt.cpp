@@ -185,6 +185,8 @@ void RemoteReceiverComponent::decode_rmt_(rmt_symbol_word_t *item, size_t item_c
 #endif
   // Up to two pulses per symbol, the last pulse and the idle one; written through a pointer, then trimmed. temp_ is
   // handed to the listeners as is, so on_raw takes it without a copy.
+  // reserve() first so growing from a nonzero size allocates the exact size instead of doubling the capacity
+  this->temp_.reserve(item_count * 2 + 2);
   this->temp_.resize(item_count * 2 + 2);
   // Mirrors RemoteRMTChannel::to_microseconds_(); the two must change together
   const uint32_t ticks_per_ten_us = this->clock_resolution_ / 100000u;
