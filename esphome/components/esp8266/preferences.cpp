@@ -45,11 +45,12 @@ static constexpr uint32_t MAX_PREFERENCE_WORDS = 255;
 // Smaller without restore_from_flash, when only explicit flash preferences live here
 static constexpr uint32_t ESP8266_FLASH_STORAGE_SIZE = ESP8266_PREFERENCES_FLASH_WORDS;
 
-// Word-only: may be in IRAM, so every access is word_load()/word_store()
-static uint32_t s_flash_storage
-    [ESP8266_FLASH_STORAGE_SIZE] ESPHOME_IRAM_WORD_DATA;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static bool s_prevent_write = false;                      // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static bool s_flash_dirty = false;                        // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// Word-only: may be in IRAM, so every access is word_load()/word_store(); the one exception is spi_flash_read() in
+// setup(), which fills it with aligned 32-bit stores.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static uint32_t s_flash_storage[ESP8266_FLASH_STORAGE_SIZE] ESPHOME_IRAM_WORD_DATA;
+static bool s_prevent_write = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool s_flash_dirty = false;    // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static inline bool esp_rtc_user_mem_read(uint32_t index, uint32_t *dest) {
   if (index >= ESP_RTC_USER_MEM_SIZE_WORDS) {
