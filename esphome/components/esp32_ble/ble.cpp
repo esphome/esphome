@@ -540,8 +540,8 @@ void ESP32BLE::loop() {
     return;
   }
 
-  BLEEvent *ble_event = this->ble_events_.pop();
-  if (ble_event == nullptr) {
+  PooledBLEEvent *pooled = this->ble_events_.pop();
+  if (pooled == nullptr) {
     this->advertising_loop_();
     return;
   }
@@ -549,6 +549,14 @@ void ESP32BLE::loop() {
   // Bound the pass so loop() returns; the rest waits for the next pass and a full queue counts drops
   uint8_t budget = MAX_EVENTS_PER_LOOP;
   do {
+#ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
+    // Handle a copy: the pooled event may be in 32-bit-only IRAM. The copy owns any heap data.
+    BLEEvent event_copy(*pooled);
+    this->ble_event_pool_.release(pooled);
+    BLEEvent *ble_event = &event_copy;
+#else
+    BLEEvent *ble_event = pooled;
+#endif
     switch (ble_event->type_) {
 #if defined(USE_ESP32_BLE_SERVER) && defined(ESPHOME_ESP32_BLE_GATTS_EVENT_HANDLER_COUNT)
       case BLEEvent::GATTS: {
@@ -639,9 +647,11 @@ void ESP32BLE::loop() {
       default:
         break;
     }
+#ifndef USE_ESP32_BLE_WORD_ONLY_EVENTS
     // Return the event to the pool
     this->ble_event_pool_.release(ble_event);
-  } while (--budget != 0 && (ble_event = this->ble_events_.pop()) != nullptr);
+#endif
+  } while (--budget != 0 && (pooled = this->ble_events_.pop()) != nullptr);
   // Stopped by the budget: run the next pass now, not after loop_interval
   if (budget == 0)
     App.wake_loop_threadsafe();
@@ -704,6 +714,7 @@ void ESP32BLE::loop_handle_state_transition_not_active_() {
   }
 }
 
+#ifndef USE_ESP32_BLE_WORD_ONLY_EVENTS
 // Helper function to load new event data based on type
 void load_ble_event(BLEEvent *event, esp_gap_ble_cb_event_t e, esp_ble_gap_cb_param_t *p) {
   event->load_gap_event(e, p);
@@ -720,20 +731,27 @@ void load_ble_event(BLEEvent *event, esp_gatts_cb_event_t e, esp_gatt_if_t i, es
   event->load_gatts_event(e, i, p);
 }
 #endif
+#endif  // USE_ESP32_BLE_WORD_ONLY_EVENTS
 
 void ESP32BLE::count_dropped_event() { global_ble->ble_events_.increment_dropped_count(); }
 
 template<typename... Args> void enqueue_ble_event(Args... args) {
   // Allocate an event from the pool
-  BLEEvent *event = global_ble->ble_event_pool_.allocate();
+  PooledBLEEvent *event = global_ble->ble_event_pool_.allocate();
   if (event == nullptr) {
     // No events available - queue is full or we're out of memory
     ESP32BLE::count_dropped_event();
     return;
   }
 
+#ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
+  // Build the event in ordinary RAM, then copy it whole words at a time into the pooled one
+  BLEEvent built(args...);
+  built.move_to(*event);
+#else
   // Load new event data (replaces previous event)
   load_ble_event(event, args...);
+#endif
 
   // Push the event to the queue
   // Push always succeeds: pool is sized to queue capacity (N-1), so if
@@ -972,6 +990,23 @@ void ESP32BLE::dump_config() {
 }
 
 ESP32BLE *global_ble = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+// ESP32 ABI sizes of the event layout; here rather than in ble_event.h, which the host tests compile against
+// 64-bit doubles of the IDF types
+static_assert(sizeof(esp_ble_gattc_cb_param_t) == GATTC_PARAM_SIZE, "GATTC param size unexpected");
+static_assert(sizeof(esp_ble_gatts_cb_param_t) == GATTS_PARAM_SIZE, "GATTS param size unexpected");
+// The gap member in the union should be 80 bytes (including the gap_event enum)
+static_assert(sizeof(decltype(((BLEEvent *) nullptr)->event_.gap)) <= 80, "gap_event struct has grown beyond 80 bytes");
+// GATTC and GATTS fit in GAP, so the union size is set by GAP (the most common event type)
+static_assert(sizeof(decltype(((BLEEvent *) nullptr)->event_.gattc)) <=
+                  sizeof(decltype(((BLEEvent *) nullptr)->event_.gap)),
+              "gattc_event struct exceeds gap_event size - union size would increase");
+static_assert(sizeof(decltype(((BLEEvent *) nullptr)->event_.gatts)) <=
+                  sizeof(decltype(((BLEEvent *) nullptr)->event_.gap)),
+              "gatts_event struct exceeds gap_event size - union size would increase");
+#ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
+static_assert(sizeof(BLEEvent) == 84, "a BLEEvent is 21 words; update BLE_EVENT_SIZE in esp32_ble/__init__.py");
+#endif
 
 }  // namespace esphome::esp32_ble
 
