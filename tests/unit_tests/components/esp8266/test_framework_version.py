@@ -12,20 +12,33 @@ from esphome.const import CONF_PLATFORM_VERSION, CONF_VERSION
 from esphome.core import EsphomeError
 
 
-def test_versions_before_3_are_rejected() -> None:
-    with pytest.raises(cv.Invalid, match="no longer supported") as excinfo:
-        _arduino_check_versions({CONF_VERSION: "2.7.4"})
+@pytest.mark.parametrize("version", ["2.7.4", "3.0.0", "3.0.2"])
+def test_versions_before_3_1_are_rejected(version: str) -> None:
+    with pytest.raises(cv.Invalid, match="requires Arduino core 3.1.0") as excinfo:
+        _arduino_check_versions({CONF_VERSION: version})
     assert excinfo.value.path == [CONF_VERSION]
 
 
-def test_supported_versions_pass() -> None:
-    value = _arduino_check_versions({CONF_VERSION: "3.0.2"})
-    assert value[CONF_VERSION] == "3.0.2"
-    assert "espressif8266@3.2.0" in value[CONF_PLATFORM_VERSION]
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [
+        ("3.1.0", "3.1.0"),
+        ("3.1.2", "3.1.2"),
+        ("recommended", "3.1.2"),
+        ("latest", "3.1.2"),
+    ],
+)
+def test_supported_versions_pass(version: str, expected: str) -> None:
+    value = _arduino_check_versions({CONF_VERSION: version})
+    assert value[CONF_VERSION] == expected
+    assert value[CONF_PLATFORM_VERSION] == "platformio/espressif8266@4.2.1"
 
-    value = _arduino_check_versions({CONF_VERSION: "recommended"})
-    assert value[CONF_VERSION] == "3.1.2"
-    assert "espressif8266@4.2.1" in value[CONF_PLATFORM_VERSION]
+
+def test_custom_platform_version_kept() -> None:
+    value = _arduino_check_versions(
+        {CONF_VERSION: "3.1.0", CONF_PLATFORM_VERSION: "custom/platform"}
+    )
+    assert value[CONF_PLATFORM_VERSION] == "custom/platform"
 
 
 def test_framework_package_version() -> None:
