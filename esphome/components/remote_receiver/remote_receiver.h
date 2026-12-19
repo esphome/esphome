@@ -157,7 +157,8 @@ class RemoteReceiverComponent final : public remote_base::RemoteReceiverBase,
 
  protected:
 #if defined(USE_ESP32) && SOC_RMT_SUPPORTED
-  void decode_rmt_(rmt_symbol_word_t *item, size_t item_count);
+  /// Decode into temp_; returns the pulses written, which temp_.size() may exceed.
+  size_t decode_rmt_(rmt_symbol_word_t *item, size_t item_count);
   // log the failed RMT call and mark the component failed
   void fail_(esp_err_t error, const LogString *reason);
   rmt_channel_handle_t channel_{NULL};
