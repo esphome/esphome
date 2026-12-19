@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <type_traits>
 
-// Instruction RAM on the original ESP32 allows only aligned 32-bit loads and stores; an 8 or 16-bit
+// Instruction RAM on the ESP8266 and the original ESP32 allows only aligned 32-bit loads and stores; an 8 or 16-bit
 // access raises LoadStoreError. Buffers placed there (in its spare room when it has some, DRAM otherwise) are only
 // ever accessed through these helpers.
 
