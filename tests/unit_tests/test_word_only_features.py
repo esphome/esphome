@@ -484,3 +484,73 @@ def test_excluded_define_stays_off(build: Path) -> None:
     decisions, summary = word_only_features.decide(MARGIN + 10000)
     assert decisions == {FIRST: False}
     assert f"{FIRST} off (a request opted out with PSRAM)" in summary
+
+
+def _rebuild_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.getMessage().startswith(
+            (
+                "Word-only IRAM: the rebuild changed",
+                "Word-only IRAM: could not check the rebuilt",
+            )
+        )
+    ]
+
+
+def _link_turning_on(build: Path, spare: int) -> None:
+    """A link that turns FIRST and SECOND on, as the build before the rebuild does."""
+    CORE.relative_build_path("build", "config").mkdir(parents=True)
+    CORE.relative_build_path("build", "config", "sdkconfig.h").write_text("")
+    word_only_features.add_feature(FIRST, 996)
+    word_only_features.add_feature(SECOND, 996)
+    _header_path().write_text(f"// {FIRST}: off\n// {SECOND}: off\n")
+    assert word_only_features.check_after_link(_write_elf(build, spare))
+
+
+def test_rebuild_that_moved_the_iram_warns_with_the_features(
+    build: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _link_turning_on(build, MARGIN + 2000)
+    with caplog.at_level(logging.WARNING):
+        word_only_features.check_after_rebuild(_write_elf(build, MARGIN + 1000))
+    (warning,) = _rebuild_warnings(caplog)
+    assert f"the next build turns them off: {SECOND}." in warning
+
+
+def test_rebuild_that_still_fits_is_quiet(
+    build: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _link_turning_on(build, MARGIN + 2000)
+    with caplog.at_level(logging.WARNING):
+        word_only_features.check_after_rebuild(_write_elf(build, MARGIN + 2000))
+    assert _rebuild_warnings(caplog) == []
+
+
+def test_unreadable_rebuilt_elf_warns(
+    build: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _link_turning_on(build, MARGIN + 2000)
+    elf = build / "test.elf"
+    elf.write_bytes(b"not an elf")
+    with caplog.at_level(logging.WARNING):
+        word_only_features.check_after_rebuild(elf)
+    (warning,) = _rebuild_warnings(caplog)
+    assert (
+        "could not check the rebuilt firmware, could not read the free IRAM" in warning
+    )
+
+
+def test_rebuild_with_every_feature_off_reads_nothing(
+    build: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Nothing turned on, nothing to check: the ELF is not read (a bad one would warn)."""
+    word_only_features.add_feature(FIRST, 996)
+    _write_header()
+    assert word_only_features.check_after_link(_write_elf(build, 0))
+    elf = build / "test.elf"
+    elf.write_bytes(b"not an elf")
+    with caplog.at_level(logging.WARNING):
+        word_only_features.check_after_rebuild(elf)
+    assert _rebuild_warnings(caplog) == []
