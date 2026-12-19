@@ -6,8 +6,8 @@ import esphome.codegen as cg
 from esphome.components.const import CONF_ON_STOP
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_MODE, CONF_PARAMETERS, CONF_RESTART
-from esphome.core import CORE, EsphomeError
-from esphome.cpp_generator import AssignmentExpression, call_lambda
+from esphome.core import CORE, ID, EsphomeError
+from esphome.cpp_generator import AssignmentExpression, MockObj, call_lambda
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@esphome/core"]
@@ -295,10 +295,15 @@ automation.register_apply_action(
 )
 async def script_wait_action_to_code(config, action_id, template_arg, args):
     full_id, paren = await cg.get_variable_with_full_id(config[CONF_ID])
-    template_arg = cg.TemplateArguments(full_id.type, *template_arg)
-    var = cg.new_Pvariable(action_id, template_arg, paren)
-    await cg.register_component(var, {})
-    return var
+
+    def emit(id_: ID, templ: cg.TemplateArguments) -> MockObj:
+        var = cg.new_Pvariable(id_, templ, paren)
+        automation.register_component_now(var)
+        return var
+
+    return automation.build_async_action(
+        action_id, template_arg, emit, base_args=(full_id.type,)
+    )
 
 
 automation.register_apply_condition(

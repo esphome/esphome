@@ -5,6 +5,7 @@
 #include <tuple>
 #include "esphome/core/application.h"
 #include "esphome/core/automation.h"
+#include "esphome/core/base_automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
@@ -253,7 +254,7 @@ template<typename... Ts> class ParallelScript : public Script<Ts...> {
  * (e.g., rapid button presses, high-frequency sensor updates), so we use
  * queue-based storage for correctness.
  */
-template<class C, typename... Ts> class ScriptWaitAction final : public Action<Ts...>, public Component {
+template<class C, typename... Ts> class ScriptWaitAction : public Action<Ts...>, public Component {
  public:
   ScriptWaitAction(C *script) : script_(script) {}
 
@@ -269,17 +270,7 @@ template<class C, typename... Ts> class ScriptWaitAction final : public Action<T
 
   void play_complex(const Ts &...x) override {
     this->num_running_++;
-    // Check if we can continue immediately.
-    if (!this->script_->is_running()) {
-      this->play_next_(x...);
-      return;
-    }
-
-    // Store parameters for later execution
-    this->param_queue_.emplace_back(x...);
-    // Enable loop now that we have work to do - don't call loop() synchronously!
-    // Let the event loop call it to avoid reentrancy issues
-    this->enable_loop();
+    this->wait_script_(x...);
   }
 
   void loop() override {
@@ -299,7 +290,7 @@ template<class C, typename... Ts> class ScriptWaitAction final : public Action<T
       // Take the item out first: the chain may call stop(), which clears the queue
       auto params = std::move(this->param_queue_.front());
       this->param_queue_.pop_front();
-      std::apply([this](auto &...args) { this->play_next_(args...); }, params);
+      std::apply([this](auto &...args) { this->resume_(args...); }, params);
     } else {
       // Queue is now empty - disable loop until next play_complex
       this->disable_loop();
@@ -309,11 +300,34 @@ template<class C, typename... Ts> class ScriptWaitAction final : public Action<T
   void play(const Ts &...x) override { /* ignore - see play_complex */ }
 
   void stop() override {
+    // Also stops an ApplyAsyncAction's before or after run in progress
+    async_action_stop_runs(this);
     this->param_queue_.clear();
     this->disable_loop();
   }
 
  protected:
+  /// The async action hook (see ApplyAsyncActionBase). A queued wait continues from loop(), so the run continues
+  /// through the virtual resume_() and the code is not copied for each Self.
+  template<class Self> void ESPHOME_ALWAYS_INLINE wait_(Self * /*self*/, const Ts &...x) { this->wait_script_(x...); }
+  /// Continues at once if the script is not running, else queues the wait.
+  void wait_script_(const Ts &...x) {
+    // Check if we can continue immediately.
+    if (!this->script_->is_running()) {
+      this->resume_(x...);
+      return;
+    }
+
+    // Store parameters for later execution
+    this->param_queue_.emplace_back(x...);
+    // Enable loop now that we have work to do - don't call loop() synchronously!
+    // Let the event loop call it to avoid reentrancy issues
+    this->enable_loop();
+  }
+  /// Where a wait continues; virtual, as queued waits continue from loop(). ApplyAsyncAction runs After first.
+  /// Named like the non-virtual hook of the other async bases (ApplyAsyncActionBase), hence the NOLINT.
+  virtual void resume_(const Ts &...x) { this->play_next_(x...); }  // NOLINT(readability-identifier-naming)
+
   C *script_;
   std::list<std::tuple<stored_trigger_arg_t<Ts>...>> param_queue_;
 };

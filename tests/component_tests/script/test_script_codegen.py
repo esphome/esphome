@@ -169,15 +169,53 @@ def test_delay_alone_stays_a_delay_action(generate_main) -> None:
     assert constructed(main_cpp, delay) == "DelayAction<>()"
 
 
-def test_delay_before_an_object(generate_main) -> None:
-    """Actions that keep their object stay separate after the delay."""
+def test_delay_then_script_wait(generate_main) -> None:
+    """A run between a delay and a script.wait goes after the delay; the wait takes the run after it."""
     main_cpp = generate_main(CONFIG)
-    delay, wait, done = _actions_of(main_cpp, _automation(main_cpp, "delay_then_wait"))
+    delay, wait = _actions_of(main_cpp, _automation(main_cpp, "delay_then_wait"))
     none, after = delay_functions(main_cpp, delay)
     assert none == "nullptr"
     assert '"WAIT after delay"' in function_body(main_cpp, after)
+    none, done = delay_functions(main_cpp, wait, "script::ScriptWaitAction")
+    assert none == "nullptr"
+    assert '"WAIT done"' in function_body(main_cpp, done)
+
+
+def test_script_wait_takes_runs_on_both_sides(generate_main) -> None:
+    """A script.wait and the runs around it are one ApplyAsyncAction, still a registered component."""
+    main_cpp = generate_main(CONFIG)
+    (wait,) = _actions_of(main_cpp, _automation(main_cpp, "script_wait_both"))
+    assert constructed(main_cpp, wait).startswith(
+        "ApplyAsyncAction<script::ScriptWaitAction<script::SingleScript<>>, "
+    )
+    before, after = delay_functions(main_cpp, wait, "script::ScriptWaitAction")
+    assert '"SCRIPT_WAIT before"' in function_body(main_cpp, before)
+    assert '"SCRIPT_WAIT after"' in function_body(main_cpp, after)
+    assert main_cpp.index(f"new({wait})") < main_cpp.index(
+        f"App.register_component_({wait}"
+    )
+
+
+def test_script_wait_alone_stays_its_object(generate_main) -> None:
+    """A script.wait with no inline neighbors is the plain ScriptWaitAction."""
+    main_cpp = generate_main(CONFIG)
+    (wait,) = _actions_of(main_cpp, _automation(main_cpp, "only_script_wait"))
+    assert constructed(main_cpp, wait).startswith(
+        "script::ScriptWaitAction<script::SingleScript<>>("
+    )
+    assert f"App.register_component_({wait}" in main_cpp
+
+
+def test_script_wait_with_type_id_keeps_its_object(generate_main) -> None:
+    """A script.wait with its own type_id stays separate from its neighbors."""
+    main_cpp = generate_main(CONFIG)
+    before, wait, after = _actions_of(
+        main_cpp, _automation(main_cpp, "named_script_wait")
+    )
+    assert wait == "my_script_wait"
     assert constructed(main_cpp, wait).startswith("script::ScriptWaitAction<")
-    assert '"WAIT done"' in constructed(main_cpp, done)
+    assert '"NAMED_SCRIPT_WAIT before"' in constructed(main_cpp, before)
+    assert '"NAMED_SCRIPT_WAIT after"' in constructed(main_cpp, after)
 
 
 def test_wait_until_takes_runs_on_both_sides(generate_main) -> None:
