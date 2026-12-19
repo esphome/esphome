@@ -205,13 +205,14 @@ def test_wait_until_takes_only_the_run_after(generate_main) -> None:
 
 
 def test_wait_until_with_type_id_keeps_its_object(generate_main) -> None:
-    """A wait_until with its own type_id stays a WaitUntilAction between its neighbors."""
+    """A wait_until with its own type_id stays a WaitUntilAction, declared before the timeout lambda that uses it."""
     main_cpp = generate_main(CONFIG)
     before, wait, after = _actions_of(main_cpp, _automation(main_cpp, "named_wait"))
     assert wait == "my_wait"
     assert constructed(main_cpp, wait).startswith("WaitUntilAction<>(")
     assert '"NAMED_WAIT before"' in constructed(main_cpp, before)
     assert '"NAMED_WAIT after"' in constructed(main_cpp, after)
+    assert "my_wait->num_running_total()" in main_cpp
 
 
 def test_manual_automation_id(generate_main) -> None:

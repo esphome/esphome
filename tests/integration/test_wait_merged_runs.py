@@ -48,12 +48,13 @@ async def test_wait_merged_runs(
         await client.execute_service(service["run_wait"], {"value": 100})
         await waiter.wait_for_each("WAIT before 100", "WAIT after 100", timeout=5.0)
 
-        # A stop during the wait skips the run after it
+        # A stop during the wait skips the run after it. Run 5 queues behind run 4, so a run 4 that survived the
+        # stop would continue first.
         await client.execute_service(service["run_wait"], {"value": 4})
         await waiter.wait_for("WAIT before 4", timeout=5.0)
         await client.execute_service(service["stop_wait"], {})
-        await asyncio.sleep(0.2)
-        await client.execute_service(service["release"], {})
         await client.execute_service(service["run_wait"], {"value": 5})
+        await waiter.wait_for("WAIT before 5", timeout=5.0)
+        await client.execute_service(service["release"], {})
         await waiter.wait_for("WAIT after 5", timeout=5.0)
         assert count("WAIT after 4") == 0

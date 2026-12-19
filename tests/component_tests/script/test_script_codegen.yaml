@@ -147,13 +147,16 @@ script:
           lambda: return id(counter) > 1;
       - logger.log: "WAIT_UNTIL only after"
 
-  # A wait_until with its own type_id keeps its object
+  # A wait_until with its own type_id keeps its object, which its timeout lambda can use
   - id: named_wait
+    mode: parallel
     then:
       - logger.log: "NAMED_WAIT before"
       - type_id: my_wait
         wait_until:
-          lambda: return id(counter) > 2;
+          condition:
+            lambda: return id(counter) > 2;
+          timeout: !lambda return id(my_wait)->num_running_total() * 100;
       - logger.log: "NAMED_WAIT after"
 
   - id: manual_automation
