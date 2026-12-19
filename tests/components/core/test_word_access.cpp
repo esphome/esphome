@@ -103,8 +103,10 @@ class WordOnlyNoBytes : public ::testing::TestWithParam<size_t> {};
 
 TEST_P(WordOnlyNoBytes, IsNoBlock) { EXPECT_EQ(word_only_calloc(GetParam()), nullptr); }
 
-// Zero words, and a count whose byte size wraps to zero
-INSTANTIATE_TEST_SUITE_P(Counts, WordOnlyNoBytes, ::testing::Values(0, std::numeric_limits<size_t>::max() / 4 + 1));
+// Zero words, and counts whose byte size wraps (to zero, and to a short non-zero block)
+INSTANTIATE_TEST_SUITE_P(Counts, WordOnlyNoBytes,
+                         ::testing::Values(0, std::numeric_limits<size_t>::max() / 4 + 1,
+                                           std::numeric_limits<size_t>::max() / 4 + 2));
 
 template<typename T> class WordOnlyAlloc : public ::testing::Test {};
 using WordOnlyTypes = ::testing::Types<uint32_t, uint32_t *>;
