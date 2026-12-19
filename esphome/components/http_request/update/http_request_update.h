@@ -1,5 +1,9 @@
 #pragma once
 
+#include <cstring>
+#include <string>
+#include <strings.h>
+
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 
@@ -25,7 +29,11 @@ struct TaskResult {
   const char *source_url{nullptr};  // the URL this check reads, fixed before it starts
   update::UpdateInfo info;
   const LogString *error_str{nullptr};  // set on failure, nullptr on success
-  bool owns_source_url{false};          // the check holds the buffer until it ends, see begin_check_()
+#ifdef USE_OTA_DELTA
+  std::string delta_url;
+  std::string delta_md5;
+#endif
+  bool owns_source_url{false};  // the check holds the buffer until it ends, see begin_check_()
 };
 
 class HttpRequestUpdate final : public update::UpdateEntity,
@@ -63,10 +71,32 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   OtaHttpRequestComponent *ota_parent_;
 
   static void update_task(void *params);
+  // Inline: emitted only where it is called (delta builds and the unit tests), so builds without delta keep dev's
+  // own URL resolution and its size.
+  static void merge_url(std::string &path, const char *source) {
+    if (path.empty() || strncasecmp(path.c_str(), "http://", 7) == 0 || strncasecmp(path.c_str(), "https://", 8) == 0)
+      return;
+    const size_t source_len = strlen(source);
+    const char *host_end = source_len > 8 ? strchr(source + 8, '/') : nullptr;
+    if (path[0] == '/') {
+      // scheme and host, up to the first slash after "https://"
+      path.insert(0, source, host_end != nullptr ? host_end - source : source_len);
+    } else if (host_end == nullptr) {
+      path.insert(0, 1, '/');
+      path.insert(0, source, source_len);
+    } else {
+      // directory of the manifest, up to and including its last slash
+      path.insert(0, source, strrchr(host_end, '/') - source + 1);
+    }
+  }
 #ifdef USE_ESP32
   TaskResult *task_result_{nullptr};  // set while a check runs on the update task
 #endif
   uint8_t initial_check_remaining_{0};
+#ifdef USE_OTA_DELTA
+  std::string delta_url_;
+  std::string delta_md5_;
+#endif
 
  private:
   friend class testing::HttpRequestUpdateTest;
