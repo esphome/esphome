@@ -16,7 +16,6 @@ namespace esphome::esp32_rmt_led_strip {
 
 ESPHOME_LOG_TAG(TAG, "esp32_rmt_led_strip");
 
-static const size_t RMT_SYMBOLS_PER_BYTE = 8;
 // Idle time the line must stay low between frames so the strip latches
 static constexpr uint32_t RESET_GAP_US = 50;
 // Idle time after the last frame before the channel is disabled, so running effects do not toggle it every frame
@@ -37,29 +36,18 @@ static size_t IRAM_ATTR HOT encoder_callback(const void *data, size_t size, size
   auto *params = static_cast<LedParams *>(arg);
   size_t index = symbols_written / RMT_SYMBOLS_PER_BYTE;
 
-  // convert byte to symbols
+  // convert bytes to symbols, as many as fit
   if (index < size) {
     if (symbols_free < RMT_SYMBOLS_PER_BYTE) {
       return 0;
     }
-#ifdef USE_ESP32_RMT_LED_STRIP_WORD_BUFFER
-    const uint8_t byte = word_byte_at(data, index);
-#else
-    const uint8_t byte = static_cast<const uint8_t *>(data)[index];
-#endif
-    for (size_t i = 0; i < RMT_SYMBOLS_PER_BYTE; i++) {
-      if (byte & (1 << (7 - i))) {
-        symbols[i] = params->bit1;
-      } else {
-        symbols[i] = params->bit0;
-      }
-    }
+    const size_t bytes = encode_bytes(data, size, index, symbols_free, symbols, params->bit0, params->bit1);
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 1)
-    if ((index + 1) >= size && params->reset.duration0 == 0 && params->reset.duration1 == 0) {
+    if ((index + bytes) >= size && params->reset.duration0 == 0 && params->reset.duration1 == 0) {
       *done = true;
     }
 #endif
-    return RMT_SYMBOLS_PER_BYTE;
+    return bytes * RMT_SYMBOLS_PER_BYTE;
   }
 
   // send reset
