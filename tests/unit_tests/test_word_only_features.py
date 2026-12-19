@@ -155,6 +155,12 @@ def _symtab_header(data: bytes) -> int:
             lambda d: _patch(d, 0x2E, "<H", 20), "section header size", id="shentsize"
         ),
         pytest.param(
+            # Extended numbering: the count would be in section 0
+            lambda d: _patch(d, 0x30, "<H", 0),
+            "no section header count",
+            id="extended_section_count",
+        ),
+        pytest.param(
             lambda d: _patch(d, _symtab_header(d) + 36, "<I", 8),
             "invalid symbol table",
             id="symbol_entry_size",
