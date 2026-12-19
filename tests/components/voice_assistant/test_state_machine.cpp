@@ -431,6 +431,35 @@ TEST_F(VoiceAssistantStateMachine, ResponseEndsThePipeline) {
   EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_END), 1);
 }
 
+TEST_F(VoiceAssistantStateMachine, SingleRequestSignalsIdleAfterRunEnd) {
+  this->va_.add_on_event_callback([this](TriggerEvent event) {
+    if (event == TriggerEvent::VOICE_ASSISTANT_EVENT_IDLE)
+      EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_END), 1);
+  });
+  this->start_pipeline();
+  this->stream_response();
+  this->finish_playback();
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_IDLE), 0);
+  this->finish_streamed_response(false);
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_IDLE), 1);
+}
+
+TEST_F(VoiceAssistantStateMachine, StopFromIdlePreventsContinuousRestart) {
+  this->va_.add_on_event_callback([this](TriggerEvent event) {
+    if (event == TriggerEvent::VOICE_ASSISTANT_EVENT_IDLE)
+      this->va_.request_stop();
+  });
+  this->start_pipeline(true);
+  this->respond(false);
+  this->start_playback();
+  this->finish_playback();
+
+  EXPECT_EQ(this->pipelines(), 1);
+  EXPECT_FALSE(this->mic_.is_running());
+  EXPECT_FALSE(this->va_.is_running());
+}
+
 TEST_F(VoiceAssistantStateMachine, PipelineWithoutResponseEndsAtRunEnd) {
   this->start_pipeline();
   this->hear_command();
@@ -681,6 +710,7 @@ TEST_F(VoiceAssistantStateMachine, DisconnectDuringResponseEndsTheConversation) 
 
   this->va_.client_subscription(&this->connection_, false);
   this->run_loop();
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_IDLE), 1);
   EXPECT_FALSE(this->va_.is_running());
   this->va_.client_subscription(&this->connection_, true);
 
@@ -720,6 +750,7 @@ TEST_F(VoiceAssistantStateMachine, NewSubscriberEndsTheRunOfTheStaleOne) {
   api::VoiceAssistantTestConnection reconnected;
   this->va_.client_subscription(&reconnected, true);
   this->run_loop();
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_IDLE), 0);
   EXPECT_FALSE(this->va_.is_running());
   EXPECT_FALSE(this->mic_.is_running());
   // The new client gets no audio of a pipeline that it did not start
@@ -740,6 +771,7 @@ TEST_F(VoiceAssistantStateMachine, NewSubscriberAfterTheEndOfSpeechCanStartAPipe
   api::VoiceAssistantTestConnection reconnected;
   this->va_.client_subscription(&reconnected, true);
   this->run_loop();
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_IDLE), 0);
   EXPECT_FALSE(this->va_.is_running());
 
   this->va_.request_start(false, true);
@@ -810,6 +842,7 @@ TEST_F(VoiceAssistantStateMachine, UnsubscribeAndNewSubscriberInOnePassEndsTheOl
   api::VoiceAssistantTestConnection reconnected;
   this->va_.client_subscription(&reconnected, true);
   this->run_loop();
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_IDLE), 0);
   EXPECT_FALSE(this->va_.is_running());
   EXPECT_FALSE(this->mic_.is_running());
   EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_CLIENT_CONNECTED), 1);
@@ -833,6 +866,17 @@ TEST_F(VoiceAssistantStateMachine, ResponseTextQueuedBeforeAReplacementIsNotShow
   EXPECT_EQ(this->text_fired(TriggerEvent::VOICE_ASSISTANT_EVENT_TTS_START), 0);
 }
 
+TEST_F(VoiceAssistantStateMachine, DisconnectAfterRunEndStillSignalsIdle) {
+  this->start_pipeline();
+  this->hear_command();
+  // The client disconnects before the scheduler delivers on_idle. No replacement subscribes.
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+  this->va_.client_subscription(&this->connection_, false);
+  this->run_loop();
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_IDLE), 1);
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_END), 0);
+}
+
 TEST_F(VoiceAssistantStateMachine, EventsQueuedBeforeAReplacementDoNotFire) {
   this->start_pipeline();
   this->hear_command();
@@ -843,6 +887,7 @@ TEST_F(VoiceAssistantStateMachine, EventsQueuedBeforeAReplacementDoNotFire) {
   api::VoiceAssistantTestConnection reconnected;
   this->va_.client_subscription(&reconnected, true);
   this->run_loop();
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_IDLE), 0);
   EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_INTENT_END), 0);
   EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_END), 0);
 }
@@ -857,6 +902,7 @@ TEST_F(VoiceAssistantStateMachine, EventsQueuedBeforeTheSameClientSubscribesAgai
   this->va_.client_subscription(&this->connection_, false);
   this->va_.client_subscription(&this->connection_, true);
   this->run_loop();
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_IDLE), 0);
   EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_INTENT_END), 0);
   EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_END), 0);
   EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_CLIENT_CONNECTED), 2);

@@ -307,6 +307,11 @@ class VoiceAssistant final : public Component {
   void set_state_after_mic_stop_(State state);
   /// Fire on_end once for the requested pipeline
   void end_session_();
+#ifdef USE_VOICE_ASSISTANT_EVENT_CALLBACK
+  void defer_idle_event_();
+  /// Fire an on_idle that waited for Home Assistant's run to end
+  void release_pending_idle_();
+#endif
   // Each runs the automations of its group; empty when no automation uses that group
   void fire_event_(VoiceAssistantEvent event) {
 #ifdef USE_VOICE_ASSISTANT_EVENT_CALLBACK
@@ -485,6 +490,10 @@ class VoiceAssistant final : public Component {
   bool end_pending_{false};
   // Set on RUN_START; cleared by RUN_END, the next start or an unsubscribe
   bool run_active_{false};
+#ifdef USE_VOICE_ASSISTANT_EVENT_CALLBACK
+  // on_idle waits for Home Assistant's run to end
+  bool idle_pending_{false};
+#endif
   // Set by each local start; a conversation that Home Assistant starts first uses the default
   bool silence_detection_{true};
   bool continue_conversation_{false};
