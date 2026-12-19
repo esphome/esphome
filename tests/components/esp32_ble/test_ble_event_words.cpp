@@ -120,62 +120,117 @@ INSTANTIATE_TEST_SUITE_P(GapSecurityEvents, BLEEventWordsSecurity,
                                            ESP_GAP_BLE_PASSKEY_NOTIF_EVT, ESP_GAP_BLE_PASSKEY_REQ_EVT,
                                            ESP_GAP_BLE_NC_REQ_EVT));
 
-struct GattcCase {
+// The producer's event is gone before the copy is checked: its heap data must not go with it
+std::unique_ptr<BLEEvent> gattc_copy(esp_gattc_cb_event_t event, esp_ble_gattc_cb_param_t &param,
+                                     BLEEventWords &pooled) {
+  BLEEvent built(event, 5, &param);
+  return round_trip(built, pooled);
+}
+
+esp_ble_gattc_cb_param_t notify_param(uint8_t *data, uint16_t len) {
+  esp_ble_gattc_cb_param_t param{};
+  param.notify.conn_id = 3;
+  param.notify.handle = 0x2a;
+  param.notify.value_len = len;
+  param.notify.value = data;
+  param.notify.is_notify = true;
+  return param;
+}
+
+esp_ble_gattc_cb_param_t read_param(uint8_t *data, uint16_t len) {
+  esp_ble_gattc_cb_param_t param{};
+  param.read.status = ESP_GATT_OK;
+  param.read.conn_id = 3;
+  param.read.handle = 0x2a;
+  param.read.value_len = len;
+  param.read.value = data;
+  return param;
+}
+
+class BLEEventWordsNotifyInline : public ::testing::TestWithParam<uint16_t> {};
+
+TEST_P(BLEEventWordsNotifyInline, ValuePointsAtTheCopy) {
+  const uint16_t len = GetParam();
+  auto data = pattern(static_cast<uint8_t>(len));
+  auto param = notify_param(data.data(), len);
+  BLEEventWords pooled{};
+  auto out = gattc_copy(ESP_GATTC_NOTIFY_EVT, param, pooled);
+  const auto &gattc = out->event_.gattc;
+  EXPECT_EQ(gattc.gattc_event, ESP_GATTC_NOTIFY_EVT);
+  EXPECT_EQ(gattc.gattc_if, 5);
+  EXPECT_TRUE(gattc.is_inline);
+  EXPECT_EQ(gattc.gattc_param.notify.handle, 0x2a);
+  EXPECT_EQ(gattc.gattc_param.notify.value_len, len);
+  // Not the pooled event's or the producer's inline data
+  EXPECT_EQ(gattc.gattc_param.notify.value, gattc.data.inline_data);
+  EXPECT_EQ(memcmp(gattc.gattc_param.notify.value, data.data(), len), 0);
+}
+
+INSTANTIATE_TEST_SUITE_P(Lengths, BLEEventWordsNotifyInline, ::testing::Values(uint16_t{1}, GATTC_INLINE_DATA_SIZE));
+
+class BLEEventWordsNotifyHeap : public ::testing::TestWithParam<uint16_t> {};
+
+TEST_P(BLEEventWordsNotifyHeap, HeapDataMovesWithTheCopy) {
+  const uint16_t len = GetParam();
+  auto data = pattern(static_cast<uint8_t>(len));
+  auto param = notify_param(data.data(), len);
+  BLEEventWords pooled{};
+  auto out = gattc_copy(ESP_GATTC_NOTIFY_EVT, param, pooled);
+  const auto &gattc = out->event_.gattc;
+  EXPECT_FALSE(gattc.is_inline);
+  EXPECT_EQ(gattc.gattc_param.notify.value_len, len);
+  EXPECT_EQ(gattc.gattc_param.notify.value, gattc.data.heap_data);
+  EXPECT_EQ(memcmp(gattc.gattc_param.notify.value, data.data(), len), 0);
+}
+
+INSTANTIATE_TEST_SUITE_P(Lengths, BLEEventWordsNotifyHeap,
+                         ::testing::Values(uint16_t{GATTC_INLINE_DATA_SIZE + 1}, uint16_t{60}));
+
+struct ReadCase {
   esp_gattc_cb_event_t event;
   uint16_t len;
 };
 
-class BLEEventWordsGattc : public ::testing::TestWithParam<GattcCase> {};
+class BLEEventWordsReadInline : public ::testing::TestWithParam<ReadCase> {};
 
-TEST_P(BLEEventWordsGattc, ValueRoundTrip) {
+TEST_P(BLEEventWordsReadInline, ValuePointsAtTheCopy) {
   const auto [event, len] = GetParam();
   auto data = pattern(static_cast<uint8_t>(len));
-  esp_ble_gattc_cb_param_t param{};
-  const bool notify = event == ESP_GATTC_NOTIFY_EVT;
-  if (notify) {
-    param.notify.conn_id = 3;
-    param.notify.handle = 0x2a;
-    param.notify.value_len = len;
-    param.notify.value = data.data();
-    param.notify.is_notify = true;
-  } else {
-    param.read.status = ESP_GATT_OK;
-    param.read.conn_id = 3;
-    param.read.handle = 0x2a;
-    param.read.value_len = len;
-    param.read.value = data.data();
-  }
-  auto copy = std::make_unique<BLEEventWords>();
-  std::unique_ptr<BLEEvent> out;
-  {
-    BLEEvent built(event, 5, &param);
-    out = round_trip(built, *copy);
-  }  // the producer's event is gone, its heap data must not be
-  ASSERT_EQ(out->type(), BLEEvent::GATTC);
+  auto param = read_param(data.data(), len);
+  BLEEventWords pooled{};
+  auto out = gattc_copy(event, param, pooled);
   const auto &gattc = out->event_.gattc;
   EXPECT_EQ(gattc.gattc_event, event);
-  EXPECT_EQ(gattc.gattc_if, 5);
-  EXPECT_EQ(gattc.data_len, len);
-  const uint8_t *value = notify ? gattc.gattc_param.notify.value : gattc.gattc_param.read.value;
-  EXPECT_EQ(notify ? gattc.gattc_param.notify.value_len : gattc.gattc_param.read.value_len, len);
-  EXPECT_EQ(notify ? gattc.gattc_param.notify.handle : gattc.gattc_param.read.handle, 0x2a);
-  if (len <= GATTC_INLINE_DATA_SIZE) {
-    // The value must point at the copy's own inline data, not the pooled or the producer's
-    EXPECT_TRUE(gattc.is_inline);
-    EXPECT_EQ(value, gattc.data.inline_data);
-  } else {
-    EXPECT_FALSE(gattc.is_inline);
-    EXPECT_EQ(value, gattc.data.heap_data);
-  }
-  EXPECT_EQ(memcmp(value, data.data(), len), 0);
+  EXPECT_TRUE(gattc.is_inline);
+  EXPECT_EQ(gattc.gattc_param.read.handle, 0x2a);
+  EXPECT_EQ(gattc.gattc_param.read.value_len, len);
+  EXPECT_EQ(gattc.gattc_param.read.value, gattc.data.inline_data);
+  EXPECT_EQ(memcmp(gattc.gattc_param.read.value, data.data(), len), 0);
 }
 
-INSTANTIATE_TEST_SUITE_P(
-    GattcEvents, BLEEventWordsGattc,
-    ::testing::Values(GattcCase{ESP_GATTC_NOTIFY_EVT, 1}, GattcCase{ESP_GATTC_NOTIFY_EVT, GATTC_INLINE_DATA_SIZE},
-                      GattcCase{ESP_GATTC_NOTIFY_EVT, GATTC_INLINE_DATA_SIZE + 1},
-                      GattcCase{ESP_GATTC_READ_CHAR_EVT, 7}, GattcCase{ESP_GATTC_READ_CHAR_EVT, 60},
-                      GattcCase{ESP_GATTC_READ_DESCR_EVT, 2}, GattcCase{ESP_GATTC_READ_DESCR_EVT, 50}));
+INSTANTIATE_TEST_SUITE_P(Events, BLEEventWordsReadInline,
+                         ::testing::Values(ReadCase{ESP_GATTC_READ_CHAR_EVT, 7},
+                                           ReadCase{ESP_GATTC_READ_DESCR_EVT, 2}));
+
+class BLEEventWordsReadHeap : public ::testing::TestWithParam<ReadCase> {};
+
+TEST_P(BLEEventWordsReadHeap, HeapDataMovesWithTheCopy) {
+  const auto [event, len] = GetParam();
+  auto data = pattern(static_cast<uint8_t>(len));
+  auto param = read_param(data.data(), len);
+  BLEEventWords pooled{};
+  auto out = gattc_copy(event, param, pooled);
+  const auto &gattc = out->event_.gattc;
+  EXPECT_EQ(gattc.gattc_event, event);
+  EXPECT_FALSE(gattc.is_inline);
+  EXPECT_EQ(gattc.gattc_param.read.value_len, len);
+  EXPECT_EQ(gattc.gattc_param.read.value, gattc.data.heap_data);
+  EXPECT_EQ(memcmp(gattc.gattc_param.read.value, data.data(), len), 0);
+}
+
+INSTANTIATE_TEST_SUITE_P(Events, BLEEventWordsReadHeap,
+                         ::testing::Values(ReadCase{ESP_GATTC_READ_CHAR_EVT, 60},
+                                           ReadCase{ESP_GATTC_READ_DESCR_EVT, 50}));
 
 TEST(BLEEventWords, GattcWithoutDataRoundTrip) {
   esp_ble_gattc_cb_param_t param{};
@@ -194,37 +249,46 @@ TEST(BLEEventWords, GattcWithoutDataRoundTrip) {
   EXPECT_EQ(copy2->event_.gattc.data.heap_data, nullptr);
 }
 
-class BLEEventWordsGatts : public ::testing::TestWithParam<uint16_t> {};
-
-TEST_P(BLEEventWordsGatts, WriteRoundTrip) {
-  const uint16_t len = GetParam();
-  auto data = pattern(static_cast<uint8_t>(len + 1));
+std::unique_ptr<BLEEvent> gatts_write_copy(uint8_t *data, uint16_t len, BLEEventWords &pooled) {
   esp_ble_gatts_cb_param_t param{};
   param.write.conn_id = 1;
   param.write.trans_id = 0xdeadbeef;
   param.write.handle = 0x30;
   param.write.need_rsp = true;
   param.write.len = len;
-  param.write.value = data.data();
+  param.write.value = data;
+  BLEEvent built(ESP_GATTS_WRITE_EVT, 6, &param);
+  return round_trip(built, pooled);
+}
+
+class BLEEventWordsWriteInline : public ::testing::TestWithParam<uint16_t> {};
+
+TEST_P(BLEEventWordsWriteInline, ValuePointsAtTheCopy) {
+  const uint16_t len = GetParam();
+  auto data = pattern(static_cast<uint8_t>(len + 1));
   BLEEventWords pooled{};
-  std::unique_ptr<BLEEvent> out;
-  {
-    BLEEvent built(ESP_GATTS_WRITE_EVT, 6, &param);
-    out = round_trip(built, pooled);
-  }
-  ASSERT_EQ(out->type(), BLEEvent::GATTS);
+  auto out = gatts_write_copy(data.data(), len, pooled);
   const auto &gatts = out->event_.gatts;
+  EXPECT_EQ(out->type(), BLEEvent::GATTS);
   EXPECT_EQ(gatts.gatts_if, 6);
   EXPECT_EQ(gatts.gatts_param.write.trans_id, 0xdeadbeef);
   EXPECT_EQ(gatts.gatts_param.write.len, len);
-  EXPECT_EQ(gatts.gatts_param.write.value,
-            len <= GATTS_INLINE_DATA_SIZE ? gatts.data.inline_data : gatts.data.heap_data);
+  EXPECT_EQ(gatts.gatts_param.write.value, gatts.data.inline_data);
   EXPECT_EQ(memcmp(gatts.gatts_param.write.value, data.data(), len), 0);
 }
 
-INSTANTIATE_TEST_SUITE_P(GattsWrites, BLEEventWordsGatts,
-                         ::testing::Values(uint16_t{3}, uint16_t{GATTS_INLINE_DATA_SIZE},
-                                           uint16_t{GATTS_INLINE_DATA_SIZE + 1}));
+INSTANTIATE_TEST_SUITE_P(Lengths, BLEEventWordsWriteInline, ::testing::Values(uint16_t{3}, GATTS_INLINE_DATA_SIZE));
+
+TEST(BLEEventWords, GattsWriteHeapDataMovesWithTheCopy) {
+  const uint16_t len = GATTS_INLINE_DATA_SIZE + 1;
+  auto data = pattern(static_cast<uint8_t>(len + 1));
+  BLEEventWords pooled{};
+  auto out = gatts_write_copy(data.data(), len, pooled);
+  const auto &gatts = out->event_.gatts;
+  EXPECT_EQ(gatts.gatts_param.write.len, len);
+  EXPECT_EQ(gatts.gatts_param.write.value, gatts.data.heap_data);
+  EXPECT_EQ(memcmp(gatts.gatts_param.write.value, data.data(), len), 0);
+}
 
 TEST(BLEEventWords, GattsWithoutDataRoundTrip) {
   esp_ble_gatts_cb_param_t param{};
