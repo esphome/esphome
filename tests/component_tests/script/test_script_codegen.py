@@ -25,6 +25,13 @@ def _actions_of(main_cpp: str, automation: str) -> list[str]:
     return re.findall(rf"\b{automation}->add_action\((\w+)\);", main_cpp)
 
 
+def _registration(main_cpp: str, var: str) -> int:
+    """Where ``var`` is registered as a component; the id must end there, so ``foo`` does not match ``foo_2``."""
+    match = re.search(rf"App\.register_component_\({var}[,)]", main_cpp)
+    assert match is not None, var
+    return match.start()
+
+
 def _single_action(main_cpp: str, script: str) -> str:
     (action,) = _actions_of(main_cpp, _automation(main_cpp, script))
     return action
@@ -271,9 +278,7 @@ def test_wait_takes_runs_on_both_sides(
     before, after = async_functions(main_cpp, wait, fold)
     assert f'"{text} before"' in function_body(main_cpp, before)
     assert f'"{text} after"' in function_body(main_cpp, after)
-    assert main_cpp.index(f"new({wait})") < main_cpp.index(
-        f"App.register_component_({wait}"
-    )
+    assert main_cpp.index(f"new({wait})") < _registration(main_cpp, wait)
 
 
 def test_wait_until_timeout_is_in_the_fold_entry(
@@ -307,9 +312,7 @@ def test_wait_until_without_runs_is_plain_from_the_plan(
     assert re.search(
         rf"\b{wait}->set_timeout_value\(.*?return {timeout};", main_cpp, re.DOTALL
     )
-    assert main_cpp.index(f"new({wait})") < main_cpp.index(
-        f"App.register_component_({wait}"
-    )
+    assert main_cpp.index(f"new({wait})") < _registration(main_cpp, wait)
 
 
 def test_wait_until_takes_only_the_run_after(
