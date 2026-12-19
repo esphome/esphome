@@ -41,7 +41,9 @@ static size_t IRAM_ATTR HOT encoder_callback(const void *data, size_t size, size
     if (symbols_free < RMT_SYMBOLS_PER_BYTE) {
       return 0;
     }
-    const size_t bytes = encode_bytes(data, size, index, symbols_free, symbols, params->bit0, params->bit1);
+    // Whole symbol words: rmt_symbol_word_t is a union over its uint32_t val
+    const size_t bytes = encode_bytes(data, size, index, symbols_free, reinterpret_cast<uint32_t *>(symbols),
+                                      params->bit0.val, params->bit1.val);
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 1)
     if ((index + bytes) >= size && params->reset.duration0 == 0 && params->reset.duration1 == 0) {
       *done = true;
