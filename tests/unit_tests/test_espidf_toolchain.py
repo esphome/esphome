@@ -170,9 +170,12 @@ def test_run_compile_rebuilds_for_a_word_only_feature(
             "check_after_link",
             return_value=decision_changes,
         ),
+        patch.object(toolchain.word_only_features, "warn_if_unsettled") as unsettled,
     ):
         assert toolchain.run_compile({CONF_ESPHOME: {}}, verbose=False) == 0
     assert mock_ninja.call_count == builds
+    # The rebuilt firmware is checked once more
+    assert unsettled.call_count == builds - 1
 
 
 def test_has_outdated_files_detects_exclusion_change(setup_core: Path) -> None:

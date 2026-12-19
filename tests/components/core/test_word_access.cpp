@@ -30,8 +30,8 @@ TEST(WordAccess, CopyIn) {
 }
 
 TEST(WordAccess, CopyInAndOutOfAnyType) {
-  // Ordinary RAM of any type: a struct round-trips through a word-only buffer
-  struct Item {
+  // Ordinary RAM of any 4-byte aligned type: a struct round-trips through a word-only buffer
+  struct alignas(4) Item {
     uint8_t bytes[6];
     uint16_t half;
   };

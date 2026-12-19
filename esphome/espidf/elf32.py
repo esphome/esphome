@@ -9,6 +9,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 import struct
+from typing import BinaryIO
 
 SHT_PROGBITS = 1
 SHT_SYMTAB = 2
@@ -28,16 +29,20 @@ class Section:
     entsize: int
 
 
-def _parse_sections(elf: Path, header: bytes, table: bytes) -> list[Section]:
+def _read_sections(f: BinaryIO, elf: Path) -> list[Section]:
+    header = f.read(_HEADER_SIZE)
     if len(header) < _HEADER_SIZE or header[:6] != b"\x7fELF\x01\x01":
         raise ValueError(f"{elf} is not a 32-bit little-endian ELF")
+    (e_shoff,) = struct.unpack_from("<I", header, 0x20)
     e_shentsize, e_shnum = struct.unpack_from("<HH", header, 0x2E)
     if e_shentsize < _SHDR_SIZE:
         raise ValueError(f"{elf} has an invalid section header size")
+    f.seek(e_shoff)
+    table = f.read(e_shnum * e_shentsize)
     if len(table) < e_shnum * e_shentsize:
         raise ValueError(f"{elf} has a truncated section header table")
     sections = []
-    for off in range(0, e_shnum * e_shentsize, e_shentsize):
+    for off in range(0, len(table), e_shentsize):
         _, sh_type, flags, _, offset, size, link, _, _, entsize = struct.unpack_from(
             "<10I", table, off
         )
@@ -45,54 +50,39 @@ def _parse_sections(elf: Path, header: bytes, table: bytes) -> list[Section]:
     return sections
 
 
-def _table_bounds(header: bytes) -> tuple[int, int]:
-    (e_shoff,) = struct.unpack_from("<I", header, 0x20)
-    e_shentsize, e_shnum = struct.unpack_from("<HH", header, 0x2E)
-    return e_shoff, e_shnum * e_shentsize
+def _read_range(f: BinaryIO, elf: Path, size: int, section: Section) -> bytes:
+    if section.offset + section.size > size:
+        raise ValueError(f"{elf} has a truncated symbol table")
+    f.seek(section.offset)
+    return f.read(section.size)
 
 
 def section_headers(elf: Path) -> list[Section]:
     """The section header table, read without loading the whole file."""
     with elf.open("rb") as f:
-        header = f.read(_HEADER_SIZE)
-        if len(header) < _HEADER_SIZE:
-            raise ValueError(f"{elf} is not a 32-bit little-endian ELF")
-        shoff, length = _table_bounds(header)
-        f.seek(shoff)
-        table = f.read(length)
-    return _parse_sections(elf, header, table)
+        return _read_sections(f, elf)
 
 
 def symbol_values(elf: Path, names: Iterable[str]) -> dict[str, int]:
-    """Values of the named symbols found in the symbol table."""
+    """Values of the named symbols, reading only the symbol and string tables."""
     wanted = set(names)
-    data = elf.read_bytes()
-    header = data[:_HEADER_SIZE]
-    if len(header) < _HEADER_SIZE:
-        raise ValueError(f"{elf} is not a 32-bit little-endian ELF")
-    shoff, length = _table_bounds(header)
-    sections = _parse_sections(elf, header, data[shoff : shoff + length])
     found: dict[str, int] = {}
-    for section in sections:
-        if section.type != SHT_SYMTAB:
-            continue
-        if section.entsize < _SYM_SIZE or section.link >= len(sections):
-            raise ValueError(f"{elf} has an invalid symbol table")
-        strtab = sections[section.link]
-        size = len(data)
-        if section.offset + section.size > size or strtab.offset + strtab.size > size:
-            raise ValueError(f"{elf} has a truncated symbol table")
-        strings = data[strtab.offset : strtab.offset + strtab.size]
-        for pos in range(
-            section.offset,
-            section.offset + section.size - _SYM_SIZE + 1,
-            section.entsize,
-        ):
-            st_name, st_value = struct.unpack_from("<II", data, pos)
-            end = strings.find(b"\0", st_name)
-            if end < 0:
-                raise ValueError(f"{elf} has a truncated string table")
-            name = strings[st_name:end].decode("ascii", "replace")
-            if name in wanted:
-                found[name] = st_value
+    size = elf.stat().st_size
+    with elf.open("rb") as f:
+        sections = _read_sections(f, elf)
+        for section in sections:
+            if section.type != SHT_SYMTAB:
+                continue
+            if section.entsize < _SYM_SIZE or section.link >= len(sections):
+                raise ValueError(f"{elf} has an invalid symbol table")
+            symbols = _read_range(f, elf, size, section)
+            strings = _read_range(f, elf, size, sections[section.link])
+            for pos in range(0, len(symbols) - _SYM_SIZE + 1, section.entsize):
+                st_name, st_value = struct.unpack_from("<II", symbols, pos)
+                end = strings.find(b"\0", st_name)
+                if end < 0:
+                    raise ValueError(f"{elf} has a truncated string table")
+                name = strings[st_name:end].decode("ascii", "replace")
+                if name in wanted:
+                    found[name] = st_value
     return found

@@ -132,8 +132,24 @@ def check_after_link(elf: Path) -> bool:
         return False
     try:
         decisions, summary = decide(spare_iram(elf))
+        _LOGGER.info("%s", summary)
     except (OSError, ValueError) as err:
         decisions = dict.fromkeys(features, False)
-        summary = f"Word-only IRAM: all off, could not read the free IRAM: {err}"
-    _LOGGER.info("%s", summary)
+        _LOGGER.warning(
+            "Word-only IRAM: all off, could not read the free IRAM: %s", err
+        )
     return write_file_if_changed(_header_path(), _render(decisions))
+
+
+def warn_if_unsettled(elf: Path) -> None:
+    """After the rebuild, warn when the decisions no longer hold: gated code moved the IRAM end."""
+    try:
+        decisions, _ = decide(spare_iram(elf))
+    except (OSError, ValueError):
+        return  # Already reported, and every feature is off
+    built = _decisions_in(_header_path().read_text(encoding="utf-8"))
+    if moved := [define for define, on in decisions.items() if built.get(define) != on]:
+        _LOGGER.warning(
+            "Word-only IRAM: switching %s moved the IRAM end; gated code must run from flash",
+            ", ".join(moved),
+        )

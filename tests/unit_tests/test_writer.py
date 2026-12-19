@@ -3171,3 +3171,24 @@ def test_copy_src_tree_writes_word_only_features(
     header.write_text("// USE_TEST_FEATURE: off\n")
     _run_copy_src_tree()
     assert "#define USE_TEST_FEATURE" not in header.read_text()
+
+
+@patch("esphome.writer.CORE")
+@patch("esphome.writer.iter_components")
+@patch("esphome.writer.walk_files")
+def test_copy_src_tree_warns_on_an_unreadable_word_only_features_header(
+    mock_walk_files: MagicMock,
+    mock_iter_components: MagicMock,
+    mock_core: MagicMock,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A damaged header is replaced, with a warning, and every feature starts on again."""
+    _setup_build_info_mocks(mock_core, mock_iter_components, mock_walk_files, tmp_path)
+    header = tmp_path / "src" / "esphome" / "core" / "word_only_features.h"
+    header.write_bytes(b"// USE_TEST_FEATURE: off\n\xff\xfe")
+    word_only_features.add_feature("USE_TEST_FEATURE", 100)
+    with caplog.at_level(logging.WARNING):
+        _run_copy_src_tree()
+    assert "#define USE_TEST_FEATURE" in header.read_text()
+    assert any("word_only_features.h" in r.message for r in caplog.records)
