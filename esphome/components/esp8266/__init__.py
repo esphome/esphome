@@ -413,9 +413,6 @@ async def to_code(config: ConfigType) -> None:
     use_platformio = CORE.using_toolchain_platformio
     cg.add(esp8266_ns.setup_preferences())
     cg.add_define("USE_PREFERENCE_SLOT_SEARCH")
-    if not use_platformio:
-        # Only the native linker scripts place .iram.word_data
-        cg.add_define("USE_ESP8266_IRAM_WORD_DATA")
 
     if use_platformio:
         cg.add_platformio_option("lib_ldf_mode", "off")

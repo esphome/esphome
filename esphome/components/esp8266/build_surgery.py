@@ -5,8 +5,7 @@ These mirror the PlatformIO extra scripts in this directory
 inside SCons and must stay self-contained. The native build generator applies
 the same patches to the linker scripts it generates, so the logic lives here
 as plain functions. Keep both in sync when changing either.
-``segment_length`` and ``place_word_data`` are native-toolchain-only and have
-no script twin.
+``segment_length`` is native-toolchain-only and has no script twin.
 """
 
 from __future__ import annotations
@@ -49,34 +48,6 @@ def relocate_ratetable(content: str) -> str:
         + f"\n    {RATETABLE_RULE}"
         + content[insert_pos:]
     )
-
-
-# Word-only data (ESPHOME_IRAM_WORD_DATA). Inside .text1 elf2bin copies it with the code and
-# eboot loads its zeros; the DRAM fallback puts it at the start of the NOLOAD .bss.
-WORD_DATA_SECTION = ".iram.word_data"
-_WORD_DATA_RULE = f"*({WORD_DATA_SECTION})"
-_TEXT_END_ANCHOR = re.compile(r"^\s*_text_end = ABSOLUTE\(\.\);", re.MULTILINE)
-_BSS_START_ANCHOR = re.compile(r"^\s*_bss_start = ABSOLUTE\(\.\);", re.MULTILINE)
-
-
-def place_word_data(content: str, in_iram: bool) -> str:
-    """Map the word-only data section to the end of .text1 (IRAM) or .bss (DRAM)."""
-    if _WORD_DATA_RULE in content:
-        raise RuntimeError("word data section is already placed")
-    if in_iram:
-        match = _TEXT_END_ANCHOR.search(content)
-        insert = f"\n    . = ALIGN(4);\n    {_WORD_DATA_RULE}\n    . = ALIGN(4);\n"
-        pos = match.start() if match else -1
-    else:
-        match = _BSS_START_ANCHOR.search(content)
-        insert = f"\n    {_WORD_DATA_RULE}"
-        pos = match.end() if match else -1
-    if match is None:
-        raise RuntimeError(
-            "word data anchor not found in the generated linker script "
-            "(has the Arduino core linker script changed?)"
-        )
-    return content[:pos] + insert + content[pos:]
 
 
 _TESTING_SEGMENT_SIZES = {
