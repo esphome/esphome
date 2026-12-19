@@ -28,8 +28,8 @@ extern "C" void _lit4_end();
 namespace esphome {
 
 #ifdef ESPHOME_WORD_ONLY_IRAM_TAIL
-static constexpr uintptr_t IRAM_START = 0x40100000;  // XCHAL_INSTRAM1_VADDR
-static constexpr uintptr_t IRAM_END = IRAM_START + MMU_IRAM_SIZE;
+static constexpr uintptr_t WORD_IRAM_START = 0x40100000;  // XCHAL_INSTRAM1_VADDR
+static constexpr uintptr_t WORD_IRAM_END = WORD_IRAM_START + MMU_IRAM_SIZE;
 #ifdef MMU_ICACHE_SIZE
 static constexpr uintptr_t ICACHE_SIZE = MMU_ICACHE_SIZE;
 #else
@@ -38,7 +38,7 @@ static constexpr uintptr_t ICACHE_SIZE = 0x8000;
 #endif
 // The flash cache is the top ICACHE_SIZE of the 64 KB block (the 3216 layout's second heap sits between): the
 // tail must end before it
-static_assert(IRAM_END + ICACHE_SIZE <= IRAM_START + 0x10000, "IRAM would reach the flash cache");
+static_assert(WORD_IRAM_END + ICACHE_SIZE <= WORD_IRAM_START + 0x10000, "IRAM would reach the flash cache");
 // Next free byte of the tail, started on the first use. Kept as a pointer from the linker symbol, so no address
 // is ever made from an integer.
 static char *&iram_next() {
@@ -54,7 +54,9 @@ static char *&iram_next() {
 }
 
 // What is left of the tail
-static size_t iram_left() { return word_only_internal::tail_bytes(reinterpret_cast<uintptr_t>(iram_next()), IRAM_END); }
+static size_t iram_left() {
+  return word_only_internal::tail_bytes(reinterpret_cast<uintptr_t>(iram_next()), WORD_IRAM_END);
+}
 
 size_t word_only_iram_free() { return iram_left(); }
 #else
