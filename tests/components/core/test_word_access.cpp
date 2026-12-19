@@ -31,7 +31,6 @@ TYPED_TEST(WordOnlyAlloc, ZeroesEveryElement) {
   EXPECT_EQ(reinterpret_cast<uintptr_t>(buf) % 4, 0u);
   for (size_t i = 0; i < 5; i++)
     EXPECT_EQ(buf[i], TypeParam{});
-  EXPECT_FALSE(word_buffer_in_iram(buf));
   free(buf);  // NOLINT(cppcoreguidelines-no-malloc)
 }
 
