@@ -45,6 +45,7 @@ COMPONENT_DATA = LibreTinyComponent(
     board_pins=LN882X_BOARD_PINS,
     pin_validation=None,
     usage_validation=None,
+    manufacturer="Lightning",
     supports_atomics=True,
 )
 

@@ -2,6 +2,10 @@
 
 #include "esphome/core/component_iterator.h"
 
+#ifdef USE_API_USER_DEFINED_ACTIONS
+#include "esphome/components/api/api_server.h"
+#endif
+
 #ifdef USE_SENSOR
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/core/application.h"
@@ -30,6 +34,13 @@ class RefusingIterator : public ComponentIterator {
   int end_calls{0};
   int begin_refusals{0};
   int end_refusals{0};
+#ifdef USE_API_USER_DEFINED_ACTIONS
+  // The service state reads global_api_server; give the walk a server with no services
+  struct ApiServerScope {
+    api::APIServer server;
+    ~ApiServerScope() { api::global_api_server = nullptr; }
+  } api_server_scope_;
+#endif
 
  protected:
   static bool step(int &calls, int &refusals) {
