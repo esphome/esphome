@@ -14,7 +14,9 @@ from esphome import (
 )
 from esphome.const import (
     KEY_CORE,
+    KEY_ESP32,
     KEY_TARGET_PLATFORM,
+    KEY_VARIANT,
     PLATFORM_ESP32,
     PLATFORM_ESP8266,
 )
@@ -1101,6 +1103,54 @@ class TestStaticBuffer:
             cg.static_buffer("hub", ct.uint8, 8)
         with pytest.raises(EsphomeError, match="owning component's ID"):
             cg.static_buffer(ID("hub"), ct.uint8, 8)
+
+
+class TestWordOnlyBuffer:
+    @pytest.mark.parametrize(
+        ("platform", "variant", "psram", "config", "expected"),
+        [
+            ("esp32", "ESP32", False, {}, "word_only_alloc<uint32_t>(8)"),
+            (
+                "esp32",
+                "ESP32",
+                True,
+                {"psram": {"disabled": True}},
+                "word_only_alloc<uint32_t>(8)",
+            ),
+            (
+                "esp32",
+                "ESP32",
+                True,
+                {"psram": {"disabled": False}},
+                "psram_buffer<uint32_t>(8)",
+            ),
+            ("esp32", "ESP32S3", False, {}, "uart__hub_buffer__pstorage"),
+            ("esp8266", None, False, {}, "uart__hub_buffer__pstorage"),
+        ],
+    )
+    def test_word_only_heap_on_the_original_esp32(
+        self,
+        platform: str,
+        variant: str | None,
+        psram: bool,
+        config: ConfigType,
+        expected: str,
+    ) -> None:
+        hub = ID(
+            "hub",
+            is_declaration=True,
+            type=ct.esphome_ns.namespace("uart").class_("Hub"),
+        )
+        CORE.config = config
+        CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: platform}
+        if variant is not None:
+            CORE.data[KEY_ESP32] = {KEY_VARIANT: variant}
+        assert str(cg.word_only_buffer(hub, 8, psram=psram)) == expected
+        assert cg.word_only_heap_used(psram=psram) == expected.startswith("word_only")
+        if expected.endswith("pstorage"):
+            assert [str(st) for st in CORE.global_statements] == [
+                "static uint32_t uart__hub_buffer__pstorage[8];"
+            ]
 
 
 class TestStaticStorage:

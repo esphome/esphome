@@ -795,6 +795,36 @@ def _owned_static_name(owner: ID, suffix: str, type_: "MockObjClass") -> tuple[I
     return base, _pstorage_name(owner.type, base)
 
 
+def _psram_enabled() -> bool:
+    # Same condition as the USE_PSRAM define: psram is configured and not disabled
+    return not CORE.config.get("psram", {"disabled": True}).get("disabled")
+
+
+def word_only_heap_used(*, psram: bool = False) -> bool:
+    """Whether ``word_only_buffer(..., psram=psram)`` allocates from the word-only heap."""
+    if psram and _psram_enabled():
+        return False
+    if not CORE.is_esp32:
+        return False
+    from esphome.components.esp32 import VARIANT_ESP32, get_esp32_variant
+
+    return get_esp32_variant() == VARIANT_ESP32
+
+
+def word_only_buffer(
+    owner: ID, words: "int | str | Expression", *, psram: bool = False
+) -> "MockObj":
+    """A ``uint32_t`` buffer of ``words`` words that is only ever accessed a whole word at a time.
+
+    On the original ESP32 it is ``word_only_alloc<uint32_t>(words)``, which takes the 32-bit-only IRAM
+    heap when it has room and DRAM otherwise (nullptr if both are full); elsewhere, or for a PSRAM
+    buffer, it is ``static_buffer(owner, uint32_t, words, psram=psram)``.
+    """
+    if word_only_heap_used(psram=psram):
+        return MockObj(f"word_only_alloc<uint32_t>({words})", ".")
+    return static_buffer(owner, MockObj("uint32_t", "::"), words, psram=psram)
+
+
 def static_buffer(
     owner: ID,
     type_: "MockObjClass",
@@ -816,8 +846,7 @@ def static_buffer(
             "A PSRAM buffer can only be aligned to 4 bytes, the heap alignment"
         )
     base, name = _owned_static_name(owner, "buffer", type_)
-    # Same condition as the USE_PSRAM define: psram is configured and not disabled
-    if psram and not CORE.config.get("psram", {"disabled": True}).get("disabled"):
+    if psram and _psram_enabled():
         return MockObj(f"psram_buffer<{type_}>({size})", ".")
     prefix = "" if align is None else f"alignas({align}) "
     CORE.add_global(RawStatement(f"{prefix}static {type_} {name}[{size}];"))

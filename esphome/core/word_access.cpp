@@ -1,0 +1,26 @@
+#include "esphome/core/word_access.h"
+#include "esphome/core/defines.h"
+
+#include <cstdlib>
+
+#ifdef USE_ESP32_VARIANT_ESP32
+#include <esp_heap_caps.h>
+#endif
+
+namespace esphome {
+
+void *word_only_calloc(size_t words) {
+#ifdef USE_ESP32_VARIANT_ESP32
+  auto *buf = static_cast<uint32_t *>(heap_caps_malloc(words * 4, MALLOC_CAP_32BIT));
+#else
+  auto *buf = static_cast<uint32_t *>(malloc(words * 4));  // NOLINT(cppcoreguidelines-no-malloc)
+#endif
+  // Not calloc()/memset(): they may use byte stores
+  if (buf != nullptr) {
+    for (size_t i = 0; i < words; i++)
+      word_store(buf + i, 0);
+  }
+  return buf;
+}
+
+}  // namespace esphome
