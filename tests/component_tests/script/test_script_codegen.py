@@ -158,6 +158,13 @@ TYPE_ID_CASES = [
     pytest.param(
         "named_wait", "my_wait", "WaitUntilAction<>(", "NAMED_WAIT", id="wait_until"
     ),
+    pytest.param(
+        "named_script_wait",
+        "my_script_wait",
+        "script::ScriptWaitAction<",
+        "NAMED_SCRIPT_WAIT",
+        id="script_wait",
+    ),
 ]
 
 
@@ -221,20 +228,43 @@ def test_wait_alone_stays_its_plain_class(
     assert constructed(main_cpp, wait).startswith(constructor)
 
 
-def test_delay_before_an_object(generate_main) -> None:
-    """Actions that keep their object stay separate after the delay."""
+def test_delay_then_script_wait(generate_main: Callable[[str | Path], str]) -> None:
+    """A run between a delay and a script.wait goes after the delay; the wait takes the run after it."""
     main_cpp = generate_main(CONFIG)
-    delay, wait, done = _actions_of(main_cpp, _automation(main_cpp, "delay_then_wait"))
+    delay, wait = _actions_of(main_cpp, _automation(main_cpp, "delay_then_wait"))
     none, after = async_functions(main_cpp, delay, "ApplyDelayAction")
     assert none == "nullptr"
     assert '"WAIT after delay"' in function_body(main_cpp, after)
-    assert constructed(main_cpp, wait).startswith("script::ScriptWaitAction<")
-    assert '"WAIT done"' in constructed(main_cpp, done)
+    none, done = async_functions(main_cpp, wait, "script::ApplyScriptWaitAction")
+    assert none == "nullptr"
+    assert '"WAIT done"' in function_body(main_cpp, done)
+
+
+def test_script_wait_fold_keeps_its_script_in_the_entry(
+    generate_main: Callable[[str | Path], str],
+) -> None:
+    """A folded script.wait reads its script from the flash entry, as the script's static address."""
+    main_cpp = generate_main(CONFIG)
+    (wait,) = _actions_of(main_cpp, _automation(main_cpp, "script_wait_both"))
+    entry = re.match(
+        r"script::ApplyScriptWaitAction<script::SingleScript<>>\((\w+)\)",
+        constructed(main_cpp, wait),
+    ).group(1)
+    assert re.search(
+        rf"\b{entry}\[\] PROGMEM = \{{\{{\{{\w+, \w+\}}, reinterpret_cast<script::SingleScript<> \*>",
+        main_cpp,
+    )
 
 
 # A queued wait and the runs around it are one fold, still a registered component
 BOTH_SIDES_CASES = [
     pytest.param("wait_both", "ApplyWaitUntilAction", "WAIT_UNTIL", id="wait_until"),
+    pytest.param(
+        "script_wait_both",
+        "script::ApplyScriptWaitAction",
+        "SCRIPT_WAIT",
+        id="script_wait",
+    ),
 ]
 
 
@@ -291,6 +321,7 @@ REGISTRATION_ORDER_CASES = [
     pytest.param("order_script_wait_then_wait", 2, id="script_wait_then_wait_until"),
     pytest.param("order_folded_then_plain", 2, id="folded_then_plain"),
     pytest.param("order_named_then_folded", 2, id="own_id_then_folded"),
+    pytest.param("order_folded_script_waits", 2, id="folded_script_waits"),
 ]
 
 
@@ -340,3 +371,4 @@ def test_script_wait(generate_main) -> None:
         constructed(main_cpp, action)
         == "script::ScriptWaitAction<script::SingleScript<>>(inline_single)"
     )
+    assert main_cpp.index(f"new({action})") < _registration(main_cpp, action)

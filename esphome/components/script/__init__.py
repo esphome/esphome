@@ -6,8 +6,8 @@ import esphome.codegen as cg
 from esphome.components.const import CONF_ON_STOP
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_MODE, CONF_PARAMETERS, CONF_RESTART
-from esphome.core import CORE, EsphomeError
-from esphome.cpp_generator import AssignmentExpression, call_lambda
+from esphome.core import CORE, ID, EsphomeError
+from esphome.cpp_generator import AssignmentExpression, MockObj, call_lambda
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@esphome/core"]
@@ -15,6 +15,11 @@ DOMAIN = "script"
 script_ns = cg.esphome_ns.namespace("script")
 Script = script_ns.class_("Script", automation.Trigger.template())
 ScriptWaitAction = script_ns.class_("ScriptWaitAction", automation.Action, cg.Component)
+# The fold of a script.wait with the merged runs around it
+ApplyScriptWaitAction = script_ns.class_(
+    "ApplyScriptWaitAction", automation.Action, cg.Component
+)
+ApplyScriptWaitEntry = script_ns.struct("ApplyScriptWaitEntry")
 SingleScript = script_ns.class_("SingleScript", Script)
 RestartScript = script_ns.class_("RestartScript", Script)
 QueueingScript = script_ns.class_("QueueingScript", Script, cg.Component)
@@ -295,10 +300,33 @@ automation.register_apply_action(
 )
 async def script_wait_action_to_code(config, action_id, template_arg, args):
     full_id, paren = await cg.get_variable_with_full_id(config[CONF_ID])
-    template_arg = cg.TemplateArguments(full_id.type, *template_arg)
-    var = cg.new_Pvariable(action_id, template_arg, paren)
-    await cg.register_component(var, {})
-    return var
+    wait_args = cg.TemplateArguments(full_id.type, *template_arg)
+    # Declared when the plan is emitted, but registered where it is in the YAML
+    registration = cg.reserve_component_registration()
+
+    def emit(id_: ID) -> MockObj:
+        var = cg.new_Pvariable(id_, wait_args, paren)
+        registration.register(var)
+        return var
+
+    def emit_folded(id_: ID, fns: list[Any]) -> MockObj:
+        # The script's static address is in the flash entry, not in RAM
+        id_.type = ApplyScriptWaitAction
+        entry = automation.async_fold_entry(
+            ApplyScriptWaitEntry.template(wait_args),
+            fns,
+            cg.RawExpression(cg.require_static_address(paren, "for script.wait")),
+            constexpr=False,
+        )
+        var = cg.new_Pvariable(id_, wait_args, entry)
+        registration.register(var)
+        return var
+
+    if (
+        collected := automation.collect_async_action(action_id, emit, emit_folded)
+    ) is not None:
+        return collected
+    return emit(action_id)
 
 
 automation.register_apply_condition(
