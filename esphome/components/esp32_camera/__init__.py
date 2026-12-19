@@ -242,7 +242,8 @@ def validate_jpeg_conversion_options(config: ConfigType) -> ConfigType:
     for key in (CONF_JPEG_CHROMA_SUBSAMPLING, CONF_RGB565_BYTE_ORDER):
         if key in config and not converting:
             raise cv.Invalid(
-                f"'{key}' only applies when a non-JPEG pixel format is converted to JPEG, set '{CONF_JPEG_QUALITY}'",
+                f"'{key}' only applies when a non-JPEG '{CONF_PIXEL_FORMAT}' is converted to JPEG, "
+                f"which needs a '{CONF_JPEG_QUALITY}' other than 0",
                 path=[key],
             )
     if CONF_RGB565_BYTE_ORDER in config and config[CONF_PIXEL_FORMAT] != "RGB565":
