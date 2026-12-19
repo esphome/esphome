@@ -272,13 +272,21 @@ template<typename... Ts> class DelayAction : public DelayActionBase<Ts...> {
   uint32_t wait_value_(const Ts &...x) const { return this->delay_.value(x...); }
 };
 
-/// The base of an async action that queues its waits and continues them from loop(). The derived class's loop() turns
-/// itself off once nothing is queued, so this base needs no setup().
+/// The base of an async action that queues its waits and continues them from loop(), which runs only while a wait is
+/// queued.
 /// Marks a queued Base for ApplyAsyncAction, whatever its argument list, so a fold with other Ts fails to compile.
 struct QueuedAsyncActionTag {};
 
 template<typename... Ts> class QueuedAsyncAction : public Action<Ts...>, public Component, public QueuedAsyncActionTag {
  public:
+  void setup() override {
+    // Idle from setup on, so component.is_idle holds before the first loop. Only if nothing is waiting: play_complex()
+    // may have run before setup() (e.g. from an on_boot trigger at the same priority) and enabled the loop.
+    if (this->num_running_ == 0) {
+      this->disable_loop();
+    }
+  }
+
   void play(const Ts &...x) override { /* ignore - see play_complex */ }
 
  protected:
