@@ -29,19 +29,20 @@ static constexpr uintptr_t IRAM_END = IRAM_START + MMU_IRAM_SIZE;
 // The flash cache is the top MMU_ICACHE_SIZE of the 64 KB block (the 3216 layout's second heap sits between):
 // the tail must end before it
 static_assert(IRAM_END + MMU_ICACHE_SIZE <= IRAM_START + 0x10000, "IRAM would reach the flash cache");
-// Next free byte of the tail; nullptr until the first use. Kept as a pointer from the linker symbol, so no
-// address is ever made from an integer.
-static char *s_iram_next;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-
-// What is left of the tail, starting it on the first use
-static size_t iram_left() {
-  if (s_iram_next == nullptr) {
+// Next free byte of the tail, started on the first use. Kept as a pointer from the linker symbol, so no address
+// is ever made from an integer.
+static char *&iram_next() {
+  static char *next = nullptr;
+  if (next == nullptr) {
     char *code_end =
         reinterpret_cast<uintptr_t>(_lit4_end) > reinterpret_cast<uintptr_t>(_text_end) ? _lit4_end : _text_end;
-    s_iram_next = code_end + word_only_internal::word_padding(reinterpret_cast<uintptr_t>(code_end));
+    next = code_end + word_only_internal::word_padding(reinterpret_cast<uintptr_t>(code_end));
   }
-  return word_only_internal::tail_bytes(reinterpret_cast<uintptr_t>(s_iram_next), IRAM_END);
+  return next;
 }
+
+// What is left of the tail
+static size_t iram_left() { return word_only_internal::tail_bytes(reinterpret_cast<uintptr_t>(iram_next()), IRAM_END); }
 
 size_t word_only_iram_free() { return iram_left(); }
 #else
@@ -51,13 +52,16 @@ size_t word_only_iram_free() { return 0; }
 void *word_only_calloc(size_t words) {
 #if defined(USE_ESP32_VARIANT_ESP32)
   auto *buf = static_cast<uint32_t *>(heap_caps_malloc(words * 4, MALLOC_CAP_32BIT | MALLOC_CAP_INTERNAL));
-#elif defined(ESPHOME_WORD_ONLY_IRAM_TAIL)
+#else
+#ifdef ESPHOME_WORD_ONLY_IRAM_TAIL
   const size_t left = iram_left();
-  auto *buf = static_cast<uint32_t *>(word_only_internal::bump(s_iram_next, left, words * 4));
+  auto *buf = static_cast<uint32_t *>(word_only_internal::bump(iram_next(), left, words * 4));
+#else
+  uint32_t *buf = nullptr;
+#endif
+  // DRAM when the tail has no room (and everywhere without one)
   if (buf == nullptr)
     buf = static_cast<uint32_t *>(malloc(words * 4));  // NOLINT(cppcoreguidelines-no-malloc)
-#else
-  auto *buf = static_cast<uint32_t *>(malloc(words * 4));  // NOLINT(cppcoreguidelines-no-malloc)
 #endif
   // Not calloc()/memset(): they may use byte stores
   if (buf != nullptr) {
