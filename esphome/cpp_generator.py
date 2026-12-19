@@ -815,16 +815,19 @@ def word_only_heap_used(*, psram: bool = False) -> bool:
     return get_esp32_variant() == VARIANT_ESP32
 
 
-def word_only_buffer(
-    owner: ID, words: "int | str | Expression", *, psram: bool = False
-) -> "MockObj":
+def word_only_buffer(owner: ID, words: int, *, psram: bool = False) -> "MockObj":
     """A ``uint32_t`` buffer of ``words`` words that is only ever accessed a whole word at a time.
 
     On the original ESP32 it is ``esphome::word_only_alloc<uint32_t>(words)``, which takes the 32-bit-only
     IRAM heap when it has room and internal DRAM otherwise; it is nullptr if both are full, which callers
     must check. Elsewhere, or for a PSRAM buffer, it is ``static_buffer(owner, uint32_t, words, psram=psram)``.
+    ``words`` is an int, worked out in Python, so the memory it takes can be counted.
     """
     _check_buffer_owner(owner)
+    if not isinstance(words, int):
+        raise TypeError(
+            f"word_only_buffer() takes the size in words as an int, got {words!r}"
+        )
     if word_only_heap_used(psram=psram):
         # Qualified: generated IDs share the global namespace
         return MockObj(f"esphome::word_only_alloc<uint32_t>({words})", ".")
