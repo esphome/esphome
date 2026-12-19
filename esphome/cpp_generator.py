@@ -836,7 +836,11 @@ def word_only_buffer(owner: ID, words: int, *, psram: bool = False) -> "MockObj"
     return static_buffer(owner, MockObj("uint32_t", "::"), words, psram=psram)
 
 
-def _word_only_features_apply(psram: bool) -> bool:
+def _word_only_features_apply(nbytes: int, count: int, psram: bool) -> bool:
+    # Checked on every platform, so a bad size fails at codegen, not after the link
+    for name, value in (("nbytes", nbytes), ("count", count)):
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise TypeError(f"{name} must be a non-negative int, got {value!r}")
     return CORE.using_toolchain_esp_idf and word_only_heap_used(psram=psram)
 
 
@@ -850,7 +854,7 @@ def word_only_feature(
     testing mode there; never set elsewhere. The build decides from the linked firmware and rebuilds once if the
     answer changed. Repeated calls for one define add up. C++ includes ``esphome/core/word_only_features.h``.
     """
-    if not _word_only_features_apply(psram):
+    if not _word_only_features_apply(nbytes, count, psram):
         return
     from esphome import word_only_features
 
@@ -861,7 +865,7 @@ def word_only_reserve(nbytes: int, *, count: int = 1, psram: bool = False) -> No
     """Count ``count`` ``word_only_alloc()`` blocks of ``nbytes`` bytes each that are always allocated; they come
     ahead of every ``word_only_feature()``. ``word_only_buffer()`` does this itself.
     """
-    if not _word_only_features_apply(psram):
+    if not _word_only_features_apply(nbytes, count, psram):
         return
     from esphome import word_only_features
 

@@ -11,6 +11,7 @@ from pathlib import Path
 import struct
 from typing import BinaryIO
 
+SHN_UNDEF = 0
 SHT_PROGBITS = 1
 SHT_SYMTAB = 2
 SHF_ALLOC = 0x2
@@ -96,6 +97,10 @@ def symbol_values(elf: Path, names: Iterable[str]) -> dict[str, int]:
             strings = _read_range(f, elf, size, sections[section.link], "string table")
             for pos in range(0, len(symbols), section.entsize):
                 st_name, st_value = struct.unpack_from("<II", symbols, pos)
+                (st_shndx,) = struct.unpack_from("<H", symbols, pos + 14)
+                if st_shndx == SHN_UNDEF:
+                    # A reference, not a definition: its value means nothing
+                    continue
                 end = strings.find(b"\0", st_name)
                 if end < 0:
                     raise ValueError(f"{elf} has a truncated string table")
