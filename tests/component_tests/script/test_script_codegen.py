@@ -4,6 +4,8 @@ Objects are found from the script ids and the links between them, not from auto-
 ids, so adding or changing one script does not break the others.
 """
 
+from collections.abc import Callable
+from pathlib import Path
 import re
 
 import pytest
@@ -126,7 +128,7 @@ def test_calls_itself_with_parameter(generate_main) -> None:
     assert "::calls_itself->execute(std::move(esphome__arg_0));" in body
 
 
-def test_two_delays(generate_main) -> None:
+def test_two_delays(generate_main: Callable[[str | Path], str]) -> None:
     """A delay and the runs around it are one ApplyAsyncAction; a run between two delays goes after the first."""
     main_cpp = generate_main(CONFIG)
     first, second = _actions_of(main_cpp, _automation(main_cpp, "two_delays"))
@@ -154,7 +156,11 @@ TYPE_ID_CASES = [
 
 @pytest.mark.parametrize(("script", "var", "constructor", "text"), TYPE_ID_CASES)
 def test_type_id_keeps_its_object(
-    generate_main, script: str, var: str, constructor: str, text: str
+    generate_main: Callable[[str | Path], str],
+    script: str,
+    var: str,
+    constructor: str,
+    text: str,
 ) -> None:
     """A waiting action with its own type_id stays its plain class between its neighbors."""
     main_cpp = generate_main(CONFIG)
@@ -173,12 +179,14 @@ SELF_REFERENCE_CASES = [
 
 
 @pytest.mark.parametrize("expression", SELF_REFERENCE_CASES)
-def test_type_id_lambda_refers_to_its_object(generate_main, expression: str) -> None:
+def test_type_id_lambda_refers_to_its_object(
+    generate_main: Callable[[str | Path], str], expression: str
+) -> None:
     """The object is declared before its own lambda is built, so the lambda can use it."""
     assert expression in generate_main(CONFIG)
 
 
-def test_delay_in_if_branch(generate_main) -> None:
+def test_delay_in_if_branch(generate_main: Callable[[str | Path], str]) -> None:
     """A delay in a branch takes the inline actions around it, so the branch has one action."""
     main_cpp = generate_main(CONFIG)
     (if_action,) = _actions_of(main_cpp, _automation(main_cpp, "delay_in_if"))
@@ -198,7 +206,7 @@ ALONE_CASES = [
 
 @pytest.mark.parametrize(("script", "constructor"), ALONE_CASES)
 def test_wait_alone_stays_its_plain_class(
-    generate_main, script: str, constructor: str
+    generate_main: Callable[[str | Path], str], script: str, constructor: str
 ) -> None:
     """A waiting action with no inline neighbors is its plain class, not a fold."""
     main_cpp = generate_main(CONFIG)
