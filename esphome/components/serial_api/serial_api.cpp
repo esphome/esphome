@@ -19,11 +19,15 @@ static constexpr size_t ARGUMENT_OFFSET = MAGIC_SIZE + 1;
 static constexpr size_t LENGTH_OFFSET = MAGIC_SIZE + 2;
 // A frame that stops arriving for this long is given up, so the next one is not read as its payload
 static constexpr uint32_t FRAME_TIMEOUT_MS = 1000;
+// Bytes held as a possible magic may end another reader's packet, which must not wait long for them
+static constexpr uint32_t MAGIC_TIMEOUT_MS = 50;
 // Most bytes read from the port in one loop pass
 static constexpr size_t READ_BUDGET = 8 * MAX_PAYLOAD;
 // Payload of the frames sent to the port; small enough to build on the stack
 static constexpr size_t TX_PAYLOAD = 256;
 static constexpr uint8_t TX_FRAMES_PER_LOOP = 8;
+// DATA frames leave room for one OPEN or CLOSE frame, which a full port would drop
+static constexpr size_t TX_RESERVED = 2 * (HEADER_SIZE + CRC_SIZE);
 #ifdef USE_SERIAL_API_BAUD_RATE_WARNING
 static constexpr uint32_t RECOMMENDED_BAUD_RATE = 115200;
 #endif
@@ -87,7 +91,8 @@ void SerialAPI::read_port_() {
   while (budget != 0) {
     const size_t available = this->available();
     if (available == 0) {
-      if (this->pos_ != 0 && App.get_loop_component_start_time() - this->last_rx_ms_ > FRAME_TIMEOUT_MS) {
+      const uint32_t timeout = this->pos_ < MAGIC_SIZE ? MAGIC_TIMEOUT_MS : FRAME_TIMEOUT_MS;
+      if (this->pos_ != 0 && App.get_loop_component_start_time() - this->last_rx_ms_ > timeout) {
         const size_t held = this->pos_;
         this->pos_ = 0;
         if (held < MAGIC_SIZE) {
@@ -210,11 +215,11 @@ void SerialAPI::read_link_() {
   for (uint8_t i = 0; i < TX_FRAMES_PER_LOOP; i++) {
     // Take from the link only what the port accepts now, so TCP flow control holds the API server back
     const size_t room = this->parent_->available_for_write();
-    if (room <= HEADER_SIZE + CRC_SIZE) {
+    if (room <= TX_RESERVED) {
       this->link_rx_pending_ = true;
       return;
     }
-    const size_t want = std::min(room - HEADER_SIZE - CRC_SIZE, TX_PAYLOAD);
+    const size_t want = std::min(room - TX_RESERVED, TX_PAYLOAD);
     const ssize_t count = this->link_.read(frame + HEADER_SIZE, want);
     if (count <= 0) {
       this->link_rx_pending_ = false;

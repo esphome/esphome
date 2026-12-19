@@ -8,7 +8,8 @@ Covered:
   1. OPEN is answered with OPEN and the protocol version
   2. A hello request in a DATA frame reaches the API server, and its response
      comes back in a DATA frame with a valid CRC
-  3. An Improv request between two frames is answered while the session is open
+  3. An Improv request between two frames is answered while the session is open,
+     also one that ends with the first byte of a frame
   4. DATA out of order, DATA with a bad CRC and a frame cut short each close
      the session with CLOSE and the bad-frame reason
   5. DATA without a session is answered with CLOSE and the no-session reason,
@@ -42,6 +43,8 @@ PING_RESPONSE = bytes([0x00, 0x00, 0x08])
 # improv_serial: Get Current State request, and the AUTHORIZED state it reports
 IMPROV_GET_STATE = b"IMPROV" + bytes([1, 3, 2, 2, 0])
 IMPROV_AUTHORIZED = b"IMPROV" + bytes([1, 1, 1, 2])
+# The same request with one data byte chosen so that the checksum is "E", the first byte of MAGIC
+IMPROV_GET_STATE_E = b"IMPROV" + bytes([1, 3, 3, 2, 1, 94])
 
 
 def crc16(data: bytes) -> int:
@@ -124,6 +127,12 @@ async def test_serial_api(
         )
         await waiter.wait(improv, msg="no Improv reply during a session")
         await waiter.wait(pong, msg="no ping response after an Improv frame")
+
+        # 3. A last byte that could start a frame is not held past improv_serial's timeout
+        assert with_checksum(IMPROV_GET_STATE_E)[-1:] == MAGIC[:1]
+        improv = waiter.expect(tx_line(with_checksum(IMPROV_AUTHORIZED) + b"\n"))
+        await inject(with_checksum(IMPROV_GET_STATE_E))
+        await waiter.wait(improv, msg="no Improv reply to a request ending in E")
 
         # 4. A repeated sequence number closes the session
         closed = waiter.expect(bad_frame)
