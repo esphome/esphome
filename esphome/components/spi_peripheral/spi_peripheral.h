@@ -1,5 +1,7 @@
 #pragma once
 
+#ifdef USE_ESP32
+
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
@@ -139,3 +141,5 @@ class SPIPeripheralComponent final : public Component {
 };
 
 }  // namespace esphome::spi_peripheral
+
+#endif  // USE_ESP32

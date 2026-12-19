@@ -1,3 +1,5 @@
+#ifdef USE_ESP32
+
 #include "spi_peripheral.h"
 #include "esphome/core/gpio_pin.h"
 #include "esphome/core/log.h"
@@ -184,3 +186,5 @@ void SPIPeripheralComponent::dump_config() {
 }
 
 }  // namespace esphome::spi_peripheral
+
+#endif  // USE_ESP32
