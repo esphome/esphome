@@ -217,8 +217,8 @@ struct AsyncActionRun {
 /// Runs in progress, innermost first; one pointer for all actions, as automations run only on the main loop.
 inline AsyncActionRun *async_action_runs{nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-/// Marks the runs in progress of `action` as stopped; the stop() of every async base that can carry runs calls it.
-inline void ESPHOME_ALWAYS_INLINE async_action_stop_runs(const void *action) {
+/// Marks the runs in progress of `action` as stopped; the stop() of every async base calls it. One copy for all.
+inline void __attribute__((noinline)) async_action_stop_runs(const void *action) {
   for (AsyncActionRun *run = async_action_runs; run != nullptr; run = run->prev) {
     if (run->owner == action)
       run->running = 0;
@@ -298,9 +298,12 @@ bool async_action_run(const void *owner, void (*fn)(const uint8_t &, const Ts &.
 
 /// The code of every ApplyAsyncAction with the same async base. Base is an action that resumes later through
 /// play_next_ and provides the hook `template<class Self> void wait_(Self *self, const Ts &...x)`: it starts the wait
-/// and, when the wait ends, calls `self->resume_(x...)`. Its stop() must call async_action_stop_runs(this).
+/// and, when the wait ends, calls `self->resume_(x...)`. Its stop() must call async_action_stop_runs(this). A base
+/// that resumes from a stored queue instead declares `resume_` virtual, which this class's `resume_` overrides.
 template<class Base, typename... Ts> class ApplyAsyncActionBase : public Base {
  public:
+  using Base::Base;
+
   void play_complex(const Ts &...x) override {
     this->num_running_++;
     const ApplyAsyncFns<Ts...> fns = this->get_fns();
@@ -312,14 +315,22 @@ template<class Base, typename... Ts> class ApplyAsyncActionBase : public Base {
  protected:
   friend Base;
 
+  // Overrides the Base's resume_ when that is virtual, but not otherwise, so it cannot say `override`
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Winconsistent-missing-override"
+#endif
   /// Runs After, then the rest of the list; Base calls it when its wait ends.
-  void resume_(const Ts &...x) {
+  void resume_(const Ts &...x) {  // NOLINT(modernize-use-override,cppcoreguidelines-explicit-virtual-functions)
     if (this->num_running_ == 0)
       return;
     const ApplyAsyncFns<Ts...> fns = this->get_fns();
     if (fns.after == nullptr || async_action_run<Ts...>(this, fns.after, x...))
       this->play_next_(x...);
   }
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
 
   // Built in code, not a static table: GCC 10 (ESP8266) puts template data in RAM despite PROGMEM
   virtual ApplyAsyncFns<Ts...> get_fns() const = 0;
@@ -334,6 +345,7 @@ class ApplyAsyncAction final : public ApplyAsyncActionBase<Base, Ts...> {
  public:
   // User provided, not "= default": `new(p) ApplyAsyncAction()` would zero-fill .bss that is already zero.
   constexpr explicit ApplyAsyncAction() noexcept {}
+  using ApplyAsyncActionBase<Base, Ts...>::ApplyAsyncActionBase;
 
  protected:
   ApplyAsyncFns<Ts...> get_fns() const override {
