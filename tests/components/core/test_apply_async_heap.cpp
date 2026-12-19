@@ -74,7 +74,7 @@ struct DelayKind {
   };
 };
 
-bool g_ready = false;
+bool g_ready = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 template<typename... Ts> class ReadyCondition : public Condition<Ts...> {
  public:
