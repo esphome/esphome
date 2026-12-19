@@ -106,6 +106,8 @@ TEST(WordOnlyBump, NothingWhenTheTailIsEmpty) {
 
 TEST(WordOnlyIram, NoTailOffTheEsp8266) { EXPECT_EQ(word_only_iram_free(), 0u); }
 
+TEST(WordOnlyAlloc, ZeroWordsIsNoBlock) { EXPECT_EQ(word_only_calloc(0), nullptr); }
+
 template<typename T> class WordOnlyAlloc : public ::testing::Test {};
 using WordOnlyTypes = ::testing::Types<uint32_t, uint32_t *>;
 TYPED_TEST_SUITE(WordOnlyAlloc, WordOnlyTypes);
