@@ -88,3 +88,34 @@ def test_truncate_name_keeps_the_ends_of_storage_lines() -> None:
     # Other names keep their start, as before
     assert _truncate_name("x" * 60, 55) == "x" * 52 + "..."
     assert _truncate_name("short", 55) == "short"
+
+
+def test_describe_auto_ids_starts_at_a_user_set_trigger_id() -> None:
+    """A block named by trigger_id or automation_id is an anchor too; a reference is not."""
+    config = {
+        "esphome": {
+            "on_boot": [
+                {
+                    "trigger_id": _id("boot_trigger", "StartupTrigger", manual=True),
+                    "automation_id": _id("automation_id", "Automation"),
+                    "then": [
+                        {
+                            "delay": 1000,
+                            "type_id": _id("delayaction_id", "DelayAction"),
+                        },
+                        {
+                            "switch.turn_on": {
+                                "id": ID("relay", is_declaration=False, is_manual=True)
+                            },
+                            "type_id": _id("applyaction_id", "ApplyAction"),
+                        },
+                    ],
+                }
+            ]
+        }
+    }
+    labels = describe_auto_ids(config)
+    assert labels["delayaction_id"] == "DelayAction delay in boot_trigger.then[0]"
+    assert (
+        labels["applyaction_id"] == "ApplyAction switch.turn_on in boot_trigger.then[1]"
+    )

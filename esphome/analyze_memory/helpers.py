@@ -147,10 +147,16 @@ def describe_auto_ids(config: "ConfigType") -> dict[str, str]:
         node = config
         for depth, key in enumerate(path[:-1], 1):
             node = node[key]
-            if (
-                isinstance(node, dict)
-                and isinstance(owner := node.get(CONF_ID), ID)
-                and owner.is_manual
+            # Any user-set id the block declares: id, trigger_id, automation_id, ...
+            if isinstance(node, dict) and (
+                owner := next(
+                    (
+                        v
+                        for v in (node.get(CONF_ID), *node.values())
+                        if isinstance(v, ID) and v.is_manual and v.is_declaration
+                    ),
+                    None,
+                )
             ):
                 segment = [owner.id, *path[depth:-1]]
         type_name = str(id_.type).split("<", 1)[0].rsplit("::", 1)[-1]
