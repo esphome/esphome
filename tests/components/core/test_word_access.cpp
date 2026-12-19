@@ -43,6 +43,8 @@ TEST(WordAccess, CopyInAndOutOfAnyType) {
   EXPECT_EQ(memcmp(&back, &item, sizeof(Item)), 0);
 }
 
+TEST(WordOnlyAlloc, ZeroWordsIsNoBlock) { EXPECT_EQ(word_only_calloc(0), nullptr); }
+
 template<typename T> class WordOnlyAlloc : public ::testing::Test {};
 using WordOnlyTypes = ::testing::Types<uint32_t, uint32_t *>;
 TYPED_TEST_SUITE(WordOnlyAlloc, WordOnlyTypes);

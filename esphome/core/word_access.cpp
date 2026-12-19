@@ -10,6 +10,9 @@
 namespace esphome {
 
 void *word_only_calloc(size_t words) {
+  // Nothing to allocate: no block, rather than malloc(0)'s implementation-defined one
+  if (words == 0)
+    return nullptr;
 #ifdef USE_ESP32_VARIANT_ESP32
   auto *buf = static_cast<uint32_t *>(heap_caps_malloc(words * 4, MALLOC_CAP_32BIT | MALLOC_CAP_INTERNAL));
 #else
