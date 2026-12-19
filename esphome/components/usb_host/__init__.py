@@ -204,6 +204,28 @@ def request_periodic_fifo(in_bytes: int = 0, out_bytes: int = 0) -> None:
     requested[1] = max(requested[1], out_bytes)
 
 
+# CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE; large enough for the configuration descriptor of most devices
+CONTROL_TRANSFER_SIZE_DEFAULT = 1024
+KEY_CONTROL_TRANSFER_SIZE = "control_transfer_size"
+
+
+def request_control_transfer_size(size: int) -> None:
+    """Request room for a control transfer of `size` bytes, such as a long configuration descriptor.
+
+    Call from CONFIG_SCHEMA validation. A device whose configuration descriptor does not fit is not enumerated.
+    """
+    data = CORE.data.setdefault(DOMAIN, {})
+    data[KEY_CONTROL_TRANSFER_SIZE] = max(data.get(KEY_CONTROL_TRANSFER_SIZE, 0), size)
+
+
+def control_transfer_size() -> int:
+    """The control transfer size usb_host sets unless the user set one: the default or the largest request."""
+    return max(
+        CONTROL_TRANSFER_SIZE_DEFAULT,
+        CORE.data.get(DOMAIN, {}).get(KEY_CONTROL_TRANSFER_SIZE, 0),
+    )
+
+
 def _fifo_lines(size: int) -> int:
     return -(-size // FIFO_LINE_BYTES)
 
@@ -362,7 +384,9 @@ async def to_code(config: ConfigType) -> None:
     # IDF 6.0 moved USB host to an external component
     if idf_version() >= cv.Version(6, 0, 0):
         add_idf_component(name="espressif/usb", ref="1.7.0")
-    set_idf_sdkconfig_default("CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE", 1024)
+    set_idf_sdkconfig_default(
+        "CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE", control_transfer_size()
+    )
     if config.get(CONF_ENABLE_HUBS):
         add_idf_sdkconfig_option("CONFIG_USB_HOST_HUBS_SUPPORTED", True)
         # The USB driver in ESP-IDF 5.x resets a hub port once and starts its 30 ms wait when it sends
