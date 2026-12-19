@@ -1,0 +1,41 @@
+esphome:
+  name: test
+
+esp32:
+  board: nodemcu-32s
+  framework:
+    type: esp-idf
+
+wifi:
+  ssid: MySSID
+  password: password1
+
+i2s_audio:
+  - id: main_bus
+    i2s_lrclk_pin: GPIO25
+    i2s_bclk_pin: GPIO26
+  - id: secondary_bus
+    i2s_lrclk_pin: GPIO32
+    i2s_bclk_pin: GPIO33
+
+speaker:
+  - platform: i2s_audio
+    id: announcement_speaker
+    i2s_audio_id: main_bus
+    dac_type: external
+    i2s_dout_pin: GPIO22
+  - platform: i2s_audio
+    id: media_speaker
+    i2s_audio_id: secondary_bus
+    dac_type: external
+    i2s_dout_pin: GPIO23
+
+media_player:
+  - platform: speaker
+    id: player
+    announcement_pipeline:
+      speaker: announcement_speaker
+      format: MP3
+    media_pipeline:
+      speaker: media_speaker
+      format: MP3

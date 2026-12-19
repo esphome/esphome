@@ -223,9 +223,9 @@ CALIBRATION_SCHEMA = cv.Schema(
         cv.Optional(CONF_SAMPLE_COUNT, default=10): cv.int_range(
             min=2, max=MAX_SAMPLE_COUNT
         ),
-        cv.Optional(CONF_SAMPLE_INTERVAL, default="20ms"): cv.All(
+        cv.Optional(CONF_SAMPLE_INTERVAL, default="20ms"): cv.time_period_range(
             cv.positive_time_period_milliseconds,
-            cv.Range(min=cv.TimePeriod(milliseconds=MIN_SAMPLE_INTERVAL_MS)),
+            min=cv.TimePeriod(milliseconds=MIN_SAMPLE_INTERVAL_MS),
         ),
         cv.Optional(CONF_PERSIST, default=True): cv.boolean,
     }
@@ -429,6 +429,8 @@ async def to_code(config: ConfigType) -> None:
     at_boot = calibration is not None
     if calibration is None:
         calibration = CALIBRATION_SCHEMA({})
+    elif calibration[CONF_PERSIST]:
+        cg.add_define("USE_MICS_5524_PREFERENCES")
     cg.add(
         var.set_calibration(
             calibration[CONF_DELAY],

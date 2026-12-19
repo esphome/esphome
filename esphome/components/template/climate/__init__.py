@@ -43,6 +43,8 @@ from esphome.types import ConfigType
 
 from .. import template_ns
 
+# The root package holds the shared set_action.h header.
+AUTO_LOAD = ["template"]
 _LOGGER = logging.getLogger(__name__)
 
 CONF_CURRENT_HUMIDITY = "current_humidity"
@@ -72,38 +74,18 @@ CLIMATE_RESTORE_MODES = TemplateClimateRestoreMode.options(
     "NO_RESTORE", "RESTORE", prefix="TEMPLATE_CLIMATE_RESTORE_MODE_"
 )
 
-# Per-field actions that forward a requested value on. The third item is the type of `x`.
+# Per-field actions that forward a requested value on, with the type of `x`.
 SET_ACTIONS = (
-    (CONF_SET_MODE_ACTION, "get_set_mode_trigger", climate.ClimateMode),
-    (
-        CONF_SET_TARGET_TEMPERATURE_ACTION,
-        "get_set_target_temperature_trigger",
-        cg.float_,
-    ),
-    (
-        CONF_SET_TARGET_TEMPERATURE_LOW_ACTION,
-        "get_set_target_temperature_low_trigger",
-        cg.float_,
-    ),
-    (
-        CONF_SET_TARGET_TEMPERATURE_HIGH_ACTION,
-        "get_set_target_temperature_high_trigger",
-        cg.float_,
-    ),
-    (CONF_SET_TARGET_HUMIDITY_ACTION, "get_set_target_humidity_trigger", cg.float_),
-    (CONF_SET_FAN_MODE_ACTION, "get_set_fan_mode_trigger", climate.ClimateFanMode),
-    (
-        CONF_SET_CUSTOM_FAN_MODE_ACTION,
-        "get_set_custom_fan_mode_trigger",
-        cg.StringRef,
-    ),
-    (
-        CONF_SET_SWING_MODE_ACTION,
-        "get_set_swing_mode_trigger",
-        climate.ClimateSwingMode,
-    ),
-    (CONF_SET_PRESET_ACTION, "get_set_preset_trigger", climate.ClimatePreset),
-    (CONF_SET_CUSTOM_PRESET_ACTION, "get_set_custom_preset_trigger", cg.StringRef),
+    (CONF_SET_MODE_ACTION, climate.ClimateMode),
+    (CONF_SET_TARGET_TEMPERATURE_ACTION, cg.float_),
+    (CONF_SET_TARGET_TEMPERATURE_LOW_ACTION, cg.float_),
+    (CONF_SET_TARGET_TEMPERATURE_HIGH_ACTION, cg.float_),
+    (CONF_SET_TARGET_HUMIDITY_ACTION, cg.float_),
+    (CONF_SET_FAN_MODE_ACTION, climate.ClimateFanMode),
+    (CONF_SET_CUSTOM_FAN_MODE_ACTION, cg.StringRef),
+    (CONF_SET_SWING_MODE_ACTION, climate.ClimateSwingMode),
+    (CONF_SET_PRESET_ACTION, climate.ClimatePreset),
+    (CONF_SET_CUSTOM_PRESET_ACTION, cg.StringRef),
 )
 
 # supports_* keys have no default so that an omitted key can mean "derive it from the sensor or
@@ -306,10 +288,10 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _sensor_reports_in_the_entity_unit(config: ConfigType) -> ConfigType:
+def _sensor_reports_in_the_entity_unit(config: ConfigType) -> None:
     """A sensor's state is copied as is, so a temperature sensor must report in the climate's unit."""
     if (sensor_id := config.get(CONF_SENSOR)) is None:
-        return config
+        return
     unit = entity_temperature_unit(config)
     sensor_unit = resolve_inherited_property(sensor_id, CONF_UNIT_OF_MEASUREMENT)
     if sensor_unit is UNRESOLVED_PROPERTY:
@@ -318,13 +300,12 @@ def _sensor_reports_in_the_entity_unit(config: ConfigType) -> ConfigType:
             sensor_id,
             unit,
         )
-        return config
+        return
     if sensor_unit in TEMPERATURE_UNITS and sensor_unit != unit:
         raise cv.Invalid(
             f"'{CONF_SENSOR}' reports in {sensor_unit} but the climate reports in {unit}",
             path=[CONF_SENSOR],
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _sensor_reports_in_the_entity_unit
@@ -333,7 +314,9 @@ FINAL_VALIDATE_SCHEMA = _sensor_reports_in_the_entity_unit
 async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
-    await climate.register_climate(var, config)
+    await climate.register_climate(
+        var, config, preferences=config[CONF_RESTORE_MODE] == "RESTORE"
+    )
 
     await cg.add_variable(var.set_temperature_sensor, config.get(CONF_SENSOR))
     await cg.add_variable(var.set_humidity_sensor, config.get(CONF_HUMIDITY_SENSOR))
@@ -370,10 +353,14 @@ async def to_code(config: ConfigType) -> None:
 
     climate.set_custom_presets(var, config.get(CONF_CUSTOM_PRESETS, []))
 
-    for key, trigger_getter, arg_type in SET_ACTIONS:
+    for key, arg_type in SET_ACTIONS:
         if (conf := config.get(key)) is not None:
-            await automation.build_automation(
-                getattr(var, trigger_getter)(), [(arg_type, "x")], conf
+            cg.add_define(f"USE_TEMPLATE_CLIMATE_{key.upper()}")
+            args = [(arg_type, "x")]
+            cg.add(
+                getattr(var, f"set_{key}")(
+                    await automation.build_trigger_callback(args, conf, args)
+                )
             )
 
     cg.add(var.set_optimistic(config[CONF_OPTIMISTIC]))

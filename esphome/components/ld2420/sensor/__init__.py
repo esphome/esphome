@@ -27,5 +27,4 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2420_ID])
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_MOVING_DISTANCE, hub.set_distance_sensor)
+    await sensor.sub_sensors(config, hub=hub)(CONF_MOVING_DISTANCE)

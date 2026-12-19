@@ -27,14 +27,17 @@ RGB_ORDERS = [
     "BGR",
 ]
 
-BASE_SCHEMA = light.ADDRESSABLE_LIGHT_SCHEMA.extend(
-    {
-        cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(FastLEDLightOutput),
-        cv.Required(CONF_NUM_LEDS): cv.positive_not_null_int,
-        cv.Optional(CONF_RGB_ORDER): cv.one_of(*RGB_ORDERS, upper=True),
-        cv.Optional(CONF_MAX_REFRESH_RATE): cv.positive_time_period_microseconds,
-    }
-).extend(cv.COMPONENT_SCHEMA)
+BASE_SCHEMA = (
+    light.light_schema(FastLEDLightOutput, light.LightType.ADDRESSABLE)
+    .extend(
+        {
+            cv.Required(CONF_NUM_LEDS): cv.int_range(min=1, max=65535),
+            cv.Optional(CONF_RGB_ORDER): cv.one_of(*RGB_ORDERS, upper=True),
+            cv.Optional(CONF_MAX_REFRESH_RATE): cv.positive_time_period_microseconds,
+        }
+    )
+    .extend(cv.COMPONENT_SCHEMA)
+)
 
 
 async def new_fastled_light(config: ConfigType) -> MockObj:
@@ -51,7 +54,7 @@ async def new_fastled_light(config: ConfigType) -> MockObj:
         add_idf_component(
             name="fastled/FastLED",
             repo="https://github.com/FastLED/FastLED.git",
-            ref="d44c800a9e876a8394caefc2ce4915dd96dac77b",
+            ref="5e831b8203bc9237394f7f5b01b1a2ca40740e81",
         )
         cg.add_library("SPI", None)
         # FastLED's RMT5 driver hard-codes intr_priority=3, which conflicts with
@@ -60,6 +63,6 @@ async def new_fastled_light(config: ConfigType) -> MockObj:
         # output. Override to 0 so it shares the interrupt. See #17063.
         cg.add_build_flag("-DFL_RMT5_INTERRUPT_LEVEL=0")
     else:
-        cg.add_library("fastled/FastLED", "3.9.16")
+        cg.add_library("fastled/FastLED", "3.10.10")
     await light.register_light(var, config)
     return var

@@ -10,7 +10,6 @@ from esphome.const import (
     DEVICE_CLASS_LIGHT,
     DEVICE_CLASS_MOTION,
 )
-from esphome.core import TimePeriod
 from esphome.types import ConfigType
 
 from . import XiaomiRTCGQ02LM
@@ -25,10 +24,7 @@ CONFIG_SCHEMA = cv.Schema(
             device_class=DEVICE_CLASS_MOTION
         ).extend(
             {
-                cv.Optional(CONF_TIMEOUT, default="5s"): cv.All(
-                    cv.positive_time_period_milliseconds,
-                    cv.Range(max=TimePeriod(milliseconds=65535)),
-                ),
+                cv.Optional(CONF_TIMEOUT, default="5s"): cv.uint16_milliseconds(),
             }
         ),
         cv.Optional(CONF_LIGHT): binary_sensor.binary_sensor_schema(
@@ -36,10 +32,7 @@ CONFIG_SCHEMA = cv.Schema(
         ),
         cv.Optional(CONF_BUTTON): binary_sensor.binary_sensor_schema().extend(
             {
-                cv.Optional(CONF_TIMEOUT, default="200ms"): cv.All(
-                    cv.positive_time_period_milliseconds,
-                    cv.Range(max=TimePeriod(milliseconds=65535)),
-                ),
+                cv.Optional(CONF_TIMEOUT, default="200ms"): cv.uint16_milliseconds(),
             }
         ),
     }
@@ -49,9 +42,9 @@ CONFIG_SCHEMA = cv.Schema(
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_ID])
 
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
-    if await binary_sensors(CONF_MOTION, hub.set_motion_binary_sensor):
+    binary_sensors = binary_sensor.sub_binary_sensors(config, hub=hub)
+    if await binary_sensors(CONF_MOTION):
         cg.add(hub.set_motion_timeout(config[CONF_MOTION][CONF_TIMEOUT]))
-    await binary_sensors(CONF_LIGHT, hub.set_light_binary_sensor)
-    if await binary_sensors(CONF_BUTTON, hub.set_button_binary_sensor):
+    await binary_sensors(CONF_LIGHT)
+    if await binary_sensors(CONF_BUTTON):
         cg.add(hub.set_button_timeout(config[CONF_BUTTON][CONF_TIMEOUT]))

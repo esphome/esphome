@@ -386,8 +386,10 @@ class LightState : public EntityBase, public Component {
   }
 #endif
 
+#ifdef USE_LIGHT_PREFERENCES
   /// Internal method to save the current remote_values to the preferences
   void save_remote_values_();
+#endif
 
   /// Disable loop if neither transformer nor effect is active
   void disable_loop_if_idle_();
@@ -409,8 +411,10 @@ class LightState : public EntityBase, public Component {
   // No light has effects; the effect paths fold away
   static constexpr ConstVector<LightEffect *> effects_ PROGMEM{};
 #endif
+#ifdef USE_LIGHT_PREFERENCES
   /// Object used to store the persisted values of the light.
   ESPPreferenceObject rtc_;
+#endif
 
   /** Listeners for remote values changes.
    *
@@ -419,10 +423,10 @@ class LightState : public EntityBase, public Component {
    * color value may change continuously, but the remote values will be reported as the target values
    * starting with the beginning of the transition.
    *
-   * Lazily allocated - only created when a listener is actually registered.
+   * Held inline on MQTT builds, which always register here, and lazily allocated otherwise.
    * Holds the listeners and the on_turn_on and on_state callbacks in registration order.
    */
-  LazyCallbackManager<void()> remote_values_callback_;
+  EntityCallbackManager<void()> remote_values_callback_;
 
   /** Listeners for target state reached.
    * Notified when the state of current_values and remote_values are equal
