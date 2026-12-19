@@ -4,7 +4,13 @@ from typing import Any
 from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import i2c
-from esphome.components.const import CONF_JPEG_QUALITY, CONF_PIXEL_FORMAT, CONF_WINDOW
+from esphome.components.const import (
+    CONF_FRAME_BUFFER_COUNT,
+    CONF_IDLE_FRAMERATE,
+    CONF_JPEG_QUALITY,
+    CONF_PIXEL_FORMAT,
+    CONF_WINDOW,
+)
 from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
 from esphome.components.psram import DOMAIN as psram_domain
 from esphome.config_helpers import filter_source_files_from_defines
@@ -169,9 +175,7 @@ CONF_WB_MODE = "wb_mode"
 CONF_TEST_PATTERN = "test_pattern"
 # framerates
 CONF_MAX_FRAMERATE = "max_framerate"
-CONF_IDLE_FRAMERATE = "idle_framerate"
 # frame buffer
-CONF_FRAME_BUFFER_COUNT = "frame_buffer_count"
 CONF_FRAME_BUFFER_LOCATION = "frame_buffer_location"
 
 # single image capture
