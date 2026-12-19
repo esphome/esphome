@@ -20,8 +20,7 @@ async def test_wait_merged_runs(
     """Waiting, continuing at once, the timeout and a stop during the wait are unchanged."""
     waiter = LineWaiter()
 
-    def count(text: str) -> int:
-        return sum(text in line for line in waiter.lines)
+    count = waiter.count
 
     async with (
         run_compiled(yaml_config, line_callback=waiter.callback),

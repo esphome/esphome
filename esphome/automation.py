@@ -1876,19 +1876,19 @@ async def wait_until_action_to_code(
     if not _is_collecting(action_id):
         # Declared before the timeout is built, so a lambda can refer to it by its type_id
         var = cg.new_Pvariable(action_id, template_arg, condition)
-        if CONF_TIMEOUT in config:
-            template_ = await cg.templatable(config[CONF_TIMEOUT], args, cg.uint32)
-            cg.add(var.set_timeout_value(template_))
+        if (timeout := config.get(CONF_TIMEOUT)) is not None:
+            cg.add(
+                var.set_timeout_value(await cg.templatable(timeout, args, cg.uint32))
+            )
         await cg.register_component(var, {})
         return var
     timeout = None
-    if CONF_TIMEOUT in config:
-        timeout = await cg.templatable(config[CONF_TIMEOUT], args, cg.uint32)
+    if (timeout_conf := config.get(CONF_TIMEOUT)) is not None:
+        timeout = await cg.templatable(timeout_conf, args, cg.uint32)
 
     def emit(id_: ID, templ: cg.TemplateArguments) -> MockObj:
         var = cg.new_Pvariable(id_, templ, condition)
-        if timeout is not None:
-            cg.add(var.set_timeout_value(timeout))
+        cg.add_optional(var.set_timeout_value, timeout)
         register_component_now(var)
         return var
 
