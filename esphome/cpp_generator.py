@@ -854,6 +854,11 @@ def word_only_feature(
     testing mode there; never set elsewhere. The build decides from the linked firmware and rebuilds once if the
     answer changed. Repeated calls for one define add up. C++ includes ``esphome/core/word_only_features.h``.
     """
+    # The define goes through the generated header and is read back from it
+    if not isinstance(define, str) or not re.fullmatch(
+        r"[A-Za-z_][A-Za-z0-9_]*", define
+    ):
+        raise TypeError(f"define must be a C identifier, got {define!r}")
     if not _word_only_features_apply(nbytes, count, psram):
         return
     from esphome import word_only_features
