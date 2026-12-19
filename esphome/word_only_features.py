@@ -51,7 +51,7 @@ class WordOnlyFeaturesData:
 _get_data = core_data_accessor("word_only_features", WordOnlyFeaturesData)
 
 
-def _heap_poisoning() -> bool:
+def heap_poisoning() -> bool:
     """From the resolved sdkconfig of the build when there is one (menuconfig may differ from the YAML), else the
     requested options. An unreadable sdkconfig raises OSError or UnicodeDecodeError, which the post-link check turns
     into all off."""
@@ -81,8 +81,8 @@ def _heap_poisoning() -> bool:
     return any(is_idf_sdkconfig_option_enabled(name) for name in _POISONING_OPTIONS)
 
 
-def heap_bytes(count: int, size: int) -> int:
-    """Heap the word-only allocator uses for ``count`` blocks of ``size`` bytes.
+def heap_bytes(count: int, size: int, poisoning: bool) -> int:
+    """Heap the word-only allocator uses for ``count`` blocks of ``size`` bytes, with ``heap_poisoning()``.
 
     Heap poisoning adds its canaries to the request first; TLSF then rounds that to a word, raises it to its
     smallest payload, and splits a free block down to it, so only its block header adds to the result. An empty
@@ -90,12 +90,12 @@ def heap_bytes(count: int, size: int) -> int:
     """
     if size == 0:
         return 0
-    request = size + (HEAP_POISONING_OVERHEAD if _heap_poisoning() else 0)
+    request = size + (HEAP_POISONING_OVERHEAD if poisoning else 0)
     return count * (max((request + 3) // 4 * 4, HEAP_MIN_PAYLOAD) + HEAP_BLOCK_OVERHEAD)
 
 
-def _cost(blocks: Blocks) -> int:
-    return sum(heap_bytes(count, nbytes) for count, nbytes in blocks)
+def _cost(blocks: Blocks, poisoning: bool) -> int:
+    return sum(heap_bytes(count, nbytes, poisoning) for count, nbytes in blocks)
 
 
 def add_feature(define: str, nbytes: int, count: int = 1) -> None:
@@ -112,11 +112,12 @@ def add_reserved(nbytes: int, count: int = 1) -> None:
 
 
 def costs() -> tuple[dict[str, int], int]:
-    """Heap bytes each feature needs, in request order, and the reserved bytes."""
+    """Heap bytes each feature needs, in request order, and the reserved bytes. Reads the sdkconfig once."""
     data = _get_data()
-    return {define: _cost(blocks) for define, blocks in data.features.items()}, _cost(
-        data.reserved
-    )
+    poisoning = heap_poisoning()
+    return {
+        define: _cost(blocks, poisoning) for define, blocks in data.features.items()
+    }, _cost(data.reserved, poisoning)
 
 
 def _header_path() -> Path:
@@ -184,7 +185,8 @@ def spare_iram(elf: Path) -> int:
     """Bytes of SRAM0 IRAM after the code: the 32-bit-only heap. 0 when the code reaches SRAM1.
 
     Raises ``ValueError`` or ``OSError`` when the ELF cannot be read, and ``EsphomeError`` when a readable ELF lacks
-    the linker symbols: the linker script changed, which must not silently turn every feature off.
+    the linker symbols or defines one twice: the linker script changed, which must not silently turn every feature
+    off.
     """
     from esphome.espidf.elf32 import symbol_values
 

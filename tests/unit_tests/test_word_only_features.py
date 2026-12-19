@@ -72,10 +72,10 @@ def _write_header() -> str:
 
 
 def test_heap_bytes_rounds_to_words_and_adds_the_block_header() -> None:
-    assert word_only_features.heap_bytes(87, 84) == 87 * 88
-    assert word_only_features.heap_bytes(1, 13) == 16 + 4
+    assert word_only_features.heap_bytes(87, 84, False) == 87 * 88
+    assert word_only_features.heap_bytes(1, 13, False) == 16 + 4
     # The smallest payload TLSF hands out
-    assert word_only_features.heap_bytes(1024, 4) == 1024 * (12 + 4)
+    assert word_only_features.heap_bytes(1024, 4, False) == 1024 * (12 + 4)
 
 
 @pytest.mark.parametrize(
@@ -90,15 +90,15 @@ def test_heap_bytes_rounds_to_words_and_adds_the_block_header() -> None:
         (False, False),
     ],
 )
-def test_heap_bytes_counts_heap_poisoning(
+def test_heap_poisoning_follows_the_yaml(
     option: str, value: bool | RawSdkconfigValue, poisoned: bool
 ) -> None:
     CORE.data[KEY_ESP32] = {KEY_SDKCONFIG_OPTIONS: {option: value}}
-    assert word_only_features.heap_bytes(1, 84) == 88 + 12 * poisoned
+    assert word_only_features.heap_poisoning() == poisoned
 
 
-def test_heap_bytes_without_esp32_data() -> None:
-    assert word_only_features.heap_bytes(1, 84) == 88
+def test_no_heap_poisoning_without_esp32_data() -> None:
+    assert not word_only_features.heap_poisoning()
 
 
 def test_empty_blocks_cost_nothing() -> None:
@@ -163,6 +163,12 @@ def _symtab_header(data: bytes) -> int:
             lambda d: _patch(d, _symtab_header(d) + 24, "<I", 9),
             "invalid symbol table",
             id="string_table_link",
+        ),
+        pytest.param(
+            # The symbol table names itself as its string table
+            lambda d: _patch(d, _symtab_header(d) + 24, "<I", 1),
+            "invalid symbol table",
+            id="string_table_link_to_the_symbols",
         ),
         pytest.param(
             # A section table far past the end of the file is refused before it is read
@@ -319,12 +325,23 @@ def test_symbol_defined_twice_is_refused(tmp_path: Path) -> None:
     # A second _iram_end with another value: rename "_iram_enX" after building
     data = _elf({"_iram_end": 1, "_sram1_iram_start": 2, "_iram_enX": 3})
     elf.write_bytes(data.replace(b"_iram_enX", b"_iram_end"))
-    with pytest.raises(ValueError, match="twice"):
+    with pytest.raises(EsphomeError, match="twice"):
         elf32.symbol_values(elf, ["_iram_end"])
     # The same value twice is fine
     data = _elf({"_iram_end": 1, "_iram_enX": 1})
     elf.write_bytes(data.replace(b"_iram_enX", b"_iram_end"))
     assert elf32.symbol_values(elf, ["_iram_end"]) == {"_iram_end": 1}
+
+
+def test_symbol_defined_twice_fails_the_build(build: Path) -> None:
+    """Two values for a linker symbol mean the link went wrong: an error, not every feature off."""
+    word_only_features.add_feature(FIRST, 96)
+    _write_header()
+    elf = build / "test.elf"
+    data = _elf({"_iram_end": 1, "_sram1_iram_start": SRAM0_END, "_iram_enX": 3})
+    elf.write_bytes(data.replace(b"_iram_enX", b"_iram_end"))
+    with pytest.raises(EsphomeError, match="twice"):
+        word_only_features.check_after_link(elf)
 
 
 def test_requested_follows_the_features() -> None:
@@ -372,7 +389,7 @@ def test_undefined_symbol_is_not_a_definition(tmp_path: Path) -> None:
         ("#define CONFIG_HEAP_POISONING_LIGHT_X 1\n", False),
     ],
 )
-def test_heap_bytes_follows_the_resolved_sdkconfig(
+def test_heap_poisoning_follows_the_resolved_sdkconfig(
     build: Path, resolved: str, poisoned: bool
 ) -> None:
     """Menuconfig can turn poisoning on or off whatever the YAML asked for."""
@@ -382,7 +399,7 @@ def test_heap_bytes_follows_the_resolved_sdkconfig(
     sdkconfig_h = CORE.relative_build_path("build", "config", "sdkconfig.h")
     sdkconfig_h.parent.mkdir(parents=True)
     sdkconfig_h.write_text(resolved)
-    assert word_only_features.heap_bytes(1, 84) == 88 + 12 * poisoned
+    assert word_only_features.heap_poisoning() == poisoned
 
 
 def _sdkconfig_directory(path: Path) -> None:
@@ -419,18 +436,23 @@ def test_unreadable_sdkconfig_turns_every_feature_off(
     )
 
 
-def test_missing_sdkconfig_warns_and_uses_the_yaml(
+def test_missing_sdkconfig_warns_once_and_uses_the_yaml(
     build: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     CORE.data[KEY_ESP32] = {
         KEY_SDKCONFIG_OPTIONS: {"CONFIG_HEAP_POISONING_LIGHT": True}
     }
+    word_only_features.add_reserved(84)
+    word_only_features.add_feature(FIRST, 84)
+    word_only_features.add_feature(SECOND, 84)
     with caplog.at_level(logging.WARNING):
-        assert word_only_features.heap_bytes(1, 84) == 100
-    assert any(
-        "sdkconfig.h not found, heap poisoning taken from the YAML" in r.getMessage()
+        assert word_only_features.costs() == ({FIRST: 100, SECOND: 100}, 100)
+    warnings = [
+        r
         for r in caplog.records
-    )
+        if "sdkconfig.h not found, heap poisoning taken from the YAML" in r.getMessage()
+    ]
+    assert len(warnings) == 1
 
 
 @pytest.mark.parametrize(("size", "plain", "poisoned"), [(4, 16, 20), (84, 88, 100)])
@@ -438,12 +460,8 @@ def test_poisoning_is_added_before_the_smallest_payload(
     size: int, plain: int, poisoned: int
 ) -> None:
     """The canaries are part of the request TLSF raises to its 12 B minimum."""
-    CORE.data[KEY_ESP32] = {KEY_SDKCONFIG_OPTIONS: {}}
-    assert word_only_features.heap_bytes(1, size) == plain
-    CORE.data[KEY_ESP32] = {
-        KEY_SDKCONFIG_OPTIONS: {"CONFIG_HEAP_POISONING_LIGHT": True}
-    }
-    assert word_only_features.heap_bytes(1, size) == poisoned
+    assert word_only_features.heap_bytes(1, size, False) == plain
+    assert word_only_features.heap_bytes(1, size, True) == poisoned
 
 
 def test_truncated_define_line_is_skipped(build: Path) -> None:
