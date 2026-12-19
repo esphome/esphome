@@ -63,7 +63,7 @@ void SPIPeripheralComponent::setup() {
     }
   }
 
-  if (xTaskCreate(&SPIPeripheralComponent::pump_task_, "spi_peripheral", PUMP_TASK_STACK_SIZE, this, PUMP_TASK_PRIORITY,
+  if (xTaskCreate(&SPIPeripheralComponent::pump_task, "spi_peripheral", PUMP_TASK_STACK_SIZE, this, PUMP_TASK_PRIORITY,
                   &this->pump_task_handle_) != pdPASS) {
     // Without the pump task nothing drains the queue, so release the host and pins.
     spi_slave_free(this->host_);  // NOLINT
@@ -134,7 +134,7 @@ void IRAM_ATTR SPIPeripheralComponent::s_post_trans_cb_(spi_slave_transaction_t 
   }
 }
 
-void SPIPeripheralComponent::pump_task_(void *param) {
+void SPIPeripheralComponent::pump_task(void *param) {
   auto *self = static_cast<SPIPeripheralComponent *>(param);
   while (true) {
     spi_slave_transaction_t *trans;                                                  // NOLINT
