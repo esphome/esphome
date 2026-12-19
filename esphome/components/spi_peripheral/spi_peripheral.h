@@ -92,6 +92,19 @@ class SPIPeripheralComponent final : public Component {
   /// suits a continuous stream, not a reply to the transaction in progress.
   void stage_tx_bytes(const uint8_t *data, size_t len);
 
+  /// From the post hook only: sets the bytes the slot loaded next sends, `len` at most transaction_size and zeros
+  /// after them, and returns that slot's index. The bytes of a slot are read when it is loaded, so this is the
+  /// way to answer the transaction that just ended in the next one.
+  uint8_t set_next_tx_bytes(const uint8_t *data, size_t len);
+
+  /// Drops the queued slots, including the loaded one, and queues them again with `len` bytes (at most
+  /// transaction_size) in slot 0, which is loaded first. Call it from the main loop while CS is inactive: a
+  /// transfer in progress is cut short. It runs on the pump task; finished transactions are still delivered.
+  void restart_tx(const uint8_t *data, size_t len);
+
+  /// Whether the controller holds CS active now.
+  bool is_selected() const { return !this->cs_pin_->digital_read(); }
+
   /// Runs in the SPI interrupt, also while flash is busy: code in IRAM and data in RAM only, no logging,
   /// heap or blocking.
   using TransactionHook = InstanceCallback<void(const TransactionInfo &)>;
@@ -108,8 +121,11 @@ class SPIPeripheralComponent final : public Component {
  protected:
   static void pump_task(void *param);
   void start_();
-  esp_err_t queue_(spi_slave_transaction_t *trans);                        // NOLINT
-  void requeue_(spi_slave_transaction_t *trans);                           // NOLINT
+  esp_err_t queue_(spi_slave_transaction_t *trans);  // NOLINT
+  void requeue_(spi_slave_transaction_t *trans);     // NOLINT
+  void deliver_(spi_slave_transaction_t *trans);     // NOLINT
+  void fill_tx_(size_t idx);
+  void restart_();
   static void IRAM_ATTR s_post_setup_cb_(spi_slave_transaction_t *trans);  // NOLINT
   static void IRAM_ATTR s_post_trans_cb_(spi_slave_transaction_t *trans);  // NOLINT
 
@@ -128,10 +144,17 @@ class SPIPeripheralComponent final : public Component {
   TransactionHook pre_hook_{};
   TransactionHook post_hook_{};
 
-  // Guards next_tx_data_ and next_tx_len_ between stage_tx_bytes() and the pump task.
+  // Guards the staged and restart bytes and preset_slots_ between the callers, the pump task and the interrupt.
   portMUX_TYPE tx_lock_ = portMUX_INITIALIZER_UNLOCKED;
   size_t next_tx_len_{0};
   std::array<uint8_t, SOC_SPI_MAXIMUM_BUFFER_SIZE> next_tx_data_{};
+  size_t restart_len_{0};
+  std::array<uint8_t, SOC_SPI_MAXIMUM_BUFFER_SIZE> restart_data_{};
+  // Slots whose bytes set_next_tx_bytes() set; the pump task leaves them alone until the slot is loaded.
+  uint32_t preset_slots_{0};
+  std::atomic<uint8_t> restart_pending_{0};
+  // The slot whose post hook is running.
+  uint8_t completing_slot_{0};
 
   // Each has one writer: queued_total_ the pump task (and setup()), the others the post_trans interrupt.
   // When a completion brings completed_total_ up to queued_total_, no slot is left for the hardware.
