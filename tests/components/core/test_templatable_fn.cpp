@@ -105,4 +105,20 @@ TEST(TemplatableValue, ReferenceArgumentsAreNotCopied) {
   EXPECT_EQ(by_ref.optional_value(counter).value_or(-1), 0);
 }
 
+// A stateless lambda whose return type only converts to T goes through the deprecated casting trampoline, which
+// forwards the argument too
+TEST(TemplatableFn, CastingTrampolineCopiesTheArgumentOnce) {
+  const TemplatableFn<int, CopyCounter> fn([](CopyCounter counter) -> int16_t { return counter.copies_so_far(); });
+  int copies = 0;
+  const CopyCounter counter(&copies);
+  EXPECT_EQ(fn.value(counter), 1);
+}
+
+TEST(TemplatableValue, CastingTrampolineCopiesTheArgumentOnce) {
+  const TemplatableValue<int, CopyCounter> fn([](CopyCounter counter) -> int16_t { return counter.copies_so_far(); });
+  int copies = 0;
+  const CopyCounter counter(&copies);
+  EXPECT_EQ(fn.value(counter), 1);
+}
+
 }  // namespace esphome::core::testing
