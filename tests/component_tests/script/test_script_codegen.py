@@ -349,4 +349,4 @@ def test_script_wait(generate_main) -> None:
         constructed(main_cpp, action)
         == "script::ScriptWaitAction<script::SingleScript<>>(inline_single)"
     )
-    assert f"App.register_component_({action}" in main_cpp
+    assert main_cpp.index(f"new({action})") < _registration(main_cpp, action)
