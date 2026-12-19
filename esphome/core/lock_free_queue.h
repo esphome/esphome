@@ -105,7 +105,8 @@ template<class T, uint8_t SIZE> struct HeapSlots {
 }  // namespace lockfree_internal
 
 // Base lock-free queue without task notification
-// @tparam HEAP_SLOTS Keep the slot array in a word_only_alloc() heap buffer instead of inside the queue
+// @tparam HEAP_SLOTS Keep the slot array in a word_only_alloc() heap buffer instead of inside the queue; check
+//                    slot_storage() before use, the queue must not be used when it is nullptr
 template<class T, uint8_t SIZE, bool HEAP_SLOTS = false> class LockFreeQueue {
  public:
   LockFreeQueue() : dropped_count_(0), head_(0), tail_(0) {}
