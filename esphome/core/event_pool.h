@@ -28,7 +28,7 @@ enum class EventPoolStorage : uint8_t {
 // Event Pool - On-demand pool of objects to avoid heap fragmentation
 // Events are allocated on first use and reused thereafter, growing to peak
 // usage; warm() pre-creates every entry up front for malloc-free producers
-// @tparam T The type of objects managed by the pool (must have a release() method)
+// @tparam T The type of objects managed by the pool (must have a release() method, except in word-only storage)
 // @tparam SIZE The maximum number of objects in the pool (1-254, limited by uint8_t and the +1 free-list slot)
 //
 // SIZING: When paired with a LockFreeQueue<T, Q_SIZE>, the pool SIZE should be
