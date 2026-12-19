@@ -101,7 +101,8 @@ _WORD_DATA_MAP_RE = re.compile(
 )
 # Sections gc-sections discarded are listed before this header
 _MAP_LAYOUT_HEADER = "Linker script and memory map"
-_IRAM_RANGE = range(0x40100000, 0x40110000)
+# DRAM ends below it; testing mode grows iram1_0_seg past the 64 KB of real IRAM
+_IRAM_START = 0x40100000
 
 
 def _link(kind: str, cmd: list[str]) -> tuple[int, str]:
@@ -135,7 +136,7 @@ def _run_link_word_data(map_file: str, cmd: list[str]) -> int:
     in_iram = in_dram = 0
     for m in _WORD_DATA_MAP_RE.finditer(layout):
         size = int(m.group(2), 16)
-        if int(m.group(1), 16) in _IRAM_RANGE:
+        if int(m.group(1), 16) >= _IRAM_START:
             in_iram += size
         else:
             in_dram += size
