@@ -43,6 +43,9 @@ async def to_code(config: ConfigType) -> None:
     var = await uart.new_uart_component(config)
     socket.require_tcp_client_link()
     api.keep_loopback_clients()
+    # A port such as USB has no real baud rate.
+    if not uart.is_unclocked(config[CONF_UART_ID]):
+        cg.add_define("USE_SERIAL_API_BAUD_RATE_WARNING")
     if (passthrough_id := config.get(CONF_PASSTHROUGH_UART_ID)) is not None:
         port = await cg.get_variable(config[CONF_UART_ID])
         cg.add(var.set_passthrough(cg.new_Pvariable(passthrough_id, port)))

@@ -6,6 +6,7 @@
 #include "esphome/core/log.h"
 
 #include <algorithm>
+#include <cinttypes>
 #include <cstring>
 
 namespace esphome::serial_api {
@@ -23,6 +24,9 @@ static constexpr size_t READ_BUDGET = 8 * MAX_PAYLOAD;
 // Payload of the frames sent to the port; small enough to build on the stack
 static constexpr size_t TX_PAYLOAD = 256;
 static constexpr uint8_t TX_FRAMES_PER_LOOP = 8;
+#ifdef USE_SERIAL_API_BAUD_RATE_WARNING
+static constexpr uint32_t RECOMMENDED_BAUD_RATE = 115200;
+#endif
 
 void SerialAPI::setup() {
   this->link_.set_host("127.0.0.1");
@@ -38,6 +42,12 @@ void SerialAPI::dump_config() {
                 "  API Port: %u\n"
                 "  Passthrough: %s",
                 this->link_.port(), YESNO(this->passthrough_ != nullptr));
+#ifdef USE_SERIAL_API_BAUD_RATE_WARNING
+  if (this->parent_->get_baud_rate() < RECOMMENDED_BAUD_RATE) {
+    ESP_LOGW(TAG, "  Baud rate %" PRIu32 " is below %" PRIu32 "; log lines may be dropped and large transfers are slow",
+             this->parent_->get_baud_rate(), RECOMMENDED_BAUD_RATE);
+  }
+#endif
 }
 
 void SerialAPI::on_shutdown() {
