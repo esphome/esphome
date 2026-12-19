@@ -284,8 +284,8 @@ template<typename... Ts> class QueuedAsyncAction : public Action<Ts...>, public 
 
  protected:
   /// Where a queued wait continues; ApplyAsyncAction runs its After first. Virtual, as the queue is processed
-  /// from loop(); named like the non-virtual hook of DelayAction, hence the NOLINT.
-  virtual void resume_(const Ts &...x) { this->play_next_(x...); }  // NOLINT(readability-identifier-naming)
+  /// from loop().
+  virtual void resume(const Ts &...x) { this->play_next_(x...); }
 };
 
 /// The functions of an ApplyAsyncAction class, so the shared code needs no per-class copies.
@@ -316,17 +316,48 @@ bool async_action_run(const void *owner, void (*fn)(const uint8_t &, const Ts &.
   return async_action_run_end(&run);
 }
 
-/// A fold around a Base: the runs before and after its wait, read from `entry_`, a PROGMEM Entry
-/// that starts with ApplyAsyncFns and holds whatever else the Base needs (a delay's duration). Base's
-/// `wait_(self, x...)` starts the wait and then calls `self->resume_(x...)`; a queued Base's virtual resume_ is
-/// overridden here instead.
-template<class Base, class Entry, typename... Ts> class ApplyAsyncAction final : public Base {
-  // resume_ below overrides a queued Base's virtual only on an exact signature match, with the diagnostic silenced
-  static_assert(!std::is_base_of_v<Component, Base> || std::is_base_of_v<QueuedAsyncAction<Ts...>, Base>,
-                "a queued Base must derive from QueuedAsyncAction<Ts...> with the fold's own Ts");
+/// The data and the After run of a fold: `entry_`, a PROGMEM Entry that starts with ApplyAsyncFns and holds whatever
+/// else the Base needs (a delay's duration), in place of the Base's own constant member.
+template<class Base, class Entry, typename... Ts> class ApplyAsyncActionData : public Base {
+ protected:
+  template<typename... A> explicit ApplyAsyncActionData(const Entry *entry, A... a) : Base(a...), entry_(entry) {}
 
+  /// Runs After, then the rest of the list.
+  void resume_after_(const Ts &...x) {
+    if (this->num_running_ == 0)
+      return;
+    if (this->entry_->after == nullptr || async_action_run<Ts...>(this, this->entry_->after, x...))
+      this->play_next_(x...);
+  }
+
+  const Entry *entry_;
+};
+
+/// How a fold continues when its wait ends. A Base like DelayAction calls `self->resume_(x...)` statically.
+template<class Base, class Entry, bool Queued, typename... Ts>
+class ApplyAsyncResume : public ApplyAsyncActionData<Base, Entry, Ts...> {
+ protected:
+  using ApplyAsyncActionData<Base, Entry, Ts...>::ApplyAsyncActionData;
+  void resume_(const Ts &...x) { this->resume_after_(x...); }
+};
+
+/// A queued Base (QueuedAsyncAction) continues through its virtual resume(), which this overrides.
+template<class Base, class Entry, typename... Ts>
+class ApplyAsyncResume<Base, Entry, true, Ts...> : public ApplyAsyncActionData<Base, Entry, Ts...> {
+ protected:
+  using ApplyAsyncActionData<Base, Entry, Ts...>::ApplyAsyncActionData;
+  void resume(const Ts &...x) override { this->resume_after_(x...); }
+};
+
+/// A fold around a Base: the runs before and after its wait, read from a flash entry. Base's `wait_(self, x...)` starts
+/// the wait and then continues the run (see ApplyAsyncResume).
+template<class Base, class Entry, typename... Ts>
+class ApplyAsyncAction final
+    : public ApplyAsyncResume<Base, Entry, std::is_base_of_v<QueuedAsyncAction<Ts...>, Base>, Ts...> {
  public:
-  template<typename... A> explicit ApplyAsyncAction(const Entry *entry, A... a) : Base(a...), entry_(entry) {}
+  template<typename... A>
+  explicit ApplyAsyncAction(const Entry *entry, A... a)
+      : ApplyAsyncResume<Base, Entry, std::is_base_of_v<QueuedAsyncAction<Ts...>, Base>, Ts...>(entry, a...) {}
 
   void play_complex(const Ts &...x) override {
     this->num_running_++;
@@ -342,25 +373,6 @@ template<class Base, class Entry, typename... Ts> class ApplyAsyncAction final :
 
  protected:
   friend Base;
-
-  // Overrides the Base's resume_ when that is virtual, but not otherwise, so it cannot say `override`
-#ifdef __clang__
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Winconsistent-missing-override"
-#endif
-  /// Runs After, then the rest of the list; Base calls it when its wait ends.
-  void resume_(const Ts &...x) {  // NOLINT(modernize-use-override,cppcoreguidelines-explicit-virtual-functions)
-    if (this->num_running_ == 0)
-      return;
-    if (this->entry_->after == nullptr || async_action_run<Ts...>(this, this->entry_->after, x...))
-      this->play_next_(x...);
-  }
-#ifdef __clang__
-#pragma clang diagnostic pop
-#endif
-
-  /// In flash; replaces the Base's own constant member, so the fold takes no more RAM than the plain action
-  const Entry *entry_;
 };
 
 /// A fold's runs and its delay, in flash.
