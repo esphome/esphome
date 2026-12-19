@@ -509,23 +509,32 @@ def _link_turning_on(build: Path, spare: int) -> None:
     assert word_only_features.check_after_link(_write_elf(build, spare))
 
 
-def test_rebuild_that_moved_the_iram_warns_with_the_features(
-    build: Path, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize(
+    ("rebuilt_spare", "expected"),
+    [
+        pytest.param(MARGIN + 2000, [], id="still_fits"),
+        # The rebuild took IRAM: SECOND no longer fits
+        pytest.param(
+            MARGIN + 1000,
+            [f"the next build turns them off: {SECOND}."],
+            id="moved",
+        ),
+    ],
+)
+def test_rebuild_warns_with_the_features_that_no_longer_fit(
+    build: Path,
+    caplog: pytest.LogCaptureFixture,
+    rebuilt_spare: int,
+    expected: list[str],
 ) -> None:
     _link_turning_on(build, MARGIN + 2000)
     with caplog.at_level(logging.WARNING):
-        word_only_features.check_after_rebuild(_write_elf(build, MARGIN + 1000))
-    (warning,) = _rebuild_warnings(caplog)
-    assert f"the next build turns them off: {SECOND}." in warning
-
-
-def test_rebuild_that_still_fits_is_quiet(
-    build: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    _link_turning_on(build, MARGIN + 2000)
-    with caplog.at_level(logging.WARNING):
-        word_only_features.check_after_rebuild(_write_elf(build, MARGIN + 2000))
-    assert _rebuild_warnings(caplog) == []
+        word_only_features.check_after_rebuild(_write_elf(build, rebuilt_spare))
+    warnings = _rebuild_warnings(caplog)
+    # One warning per expected text, each holding it (strict: a missing or extra warning fails)
+    assert all(
+        text in warning for text, warning in zip(expected, warnings, strict=True)
+    )
 
 
 def test_unreadable_rebuilt_elf_warns(
