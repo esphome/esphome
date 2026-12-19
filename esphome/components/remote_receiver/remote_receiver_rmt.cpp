@@ -164,16 +164,16 @@ void RemoteReceiverComponent::loop() {
     if (next_read + event_size + this->store_.receive_size > this->store_.buffer_size) {
       next_read = 0;
     }
-    const size_t pulses = this->decode_rmt_(event->received_symbols, event->num_symbols);
+    this->decode_rmt_(event->received_symbols, event->num_symbols);
     this->store_.buffer_read = next_read;
 
-    if (pulses != 0) {
-      this->call_listeners_dumpers_({this->temp_.data(), pulses});
+    if (!this->temp_.empty()) {
+      this->call_listeners_dumpers_();
     }
   }
 }
 
-size_t RemoteReceiverComponent::decode_rmt_(rmt_symbol_word_t *item, size_t item_count) {
+void RemoteReceiverComponent::decode_rmt_(rmt_symbol_word_t *item, size_t item_count) {
 #ifdef ESPHOME_LOG_HAS_VERY_VERBOSE
   for (size_t i = 0; i < item_count; i++) {
     rmt_symbol_word_t sym;
@@ -183,17 +183,15 @@ size_t RemoteReceiverComponent::decode_rmt_(rmt_symbol_word_t *item, size_t item
               sym.level1 ? LOG_STR_LITERAL("ON") : LOG_STR_LITERAL("OFF"), this->to_microseconds_(sym.duration1));
   }
 #endif
-  // Up to two pulses per symbol, the last pulse and the idle one. Grown when too small, never shrunk: the frame is
-  // dispatched as a view of what was written.
-  const size_t needed = item_count * 2 + 2;
-  if (this->temp_.size() < needed)
-    this->temp_.resize(needed);
+  // Up to two pulses per symbol, the last pulse and the idle one; written through a pointer, then trimmed. temp_ is
+  // handed to the listeners as is, so on_raw takes it without a copy.
+  this->temp_.resize(item_count * 2 + 2);
   // Mirrors RemoteRMTChannel::to_microseconds_(); the two must change together
   const uint32_t ticks_per_ten_us = this->clock_resolution_ / 100000u;
   const int32_t *end =
       decode_rmt_symbols(item, item_count, this->from_microseconds_(this->filter_us_), ticks_per_ten_us,
                          this->pin_->is_inverted(), this->idle_us_, this->temp_.data());
-  return end - this->temp_.data();
+  this->temp_.resize(end - this->temp_.data());
 }
 
 }  // namespace esphome::remote_receiver
