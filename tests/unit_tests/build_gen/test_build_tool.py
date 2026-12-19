@@ -398,3 +398,16 @@ def test_link_word_data_reports_where_the_section_landed(
     assert "kept 512 B in DRAM (not placed in IRAM)\n" in out
     # No usage table parsed: no IRAM figure instead of a wrong 0
     assert "IRAM used" not in out
+
+
+def test_link_word_data_relink_without_word_data_is_reported(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An overflow that needed a relink is reported even when no word data was linked."""
+    rc, mock_run = _run_link(tmp_path, [(1, _OVERFLOW), (0, _USAGE)], _DISCARDED)
+    assert rc == 0
+    assert mock_run.call_count == 2
+    assert (
+        "ESP8266 word data: relinked after an iram1_0_seg overflow (IRAM used 30000 B)"
+        in capsys.readouterr().out
+    )

@@ -11,9 +11,9 @@
 // ever accessed through these helpers.
 
 #ifdef USE_ESP8266_IRAM_WORD_DATA
-/// Static word-only data: linked into spare IRAM when it fits, into .bss otherwise. Zero-initialized only (no
-/// initializer): the .bss fallback discards initial values.
-#define ESPHOME_IRAM_WORD_DATA __attribute__((section(".iram.word_data"), aligned(4)))
+/// Static word-only data: linked into spare IRAM when it fits, into .bss otherwise. Zero-initialized only: the
+/// section is NOBITS, so a non-zero initializer fails to assemble instead of being lost in the .bss fallback.
+#define ESPHOME_IRAM_WORD_DATA __attribute__((section(".iram.word_data,\"aw\",@nobits#"), aligned(4)))
 #else
 #define ESPHOME_IRAM_WORD_DATA __attribute__((aligned(4)))
 #endif

@@ -145,6 +145,8 @@ def _run_link_word_data(map_file: str, cmd: list[str]) -> int:
     if in_dram:
         why = "IRAM overflowed" if overflowed else "not placed in IRAM"
         print(f"ESP8266 word data: kept {in_dram} B in DRAM ({why}){iram}")
+    elif overflowed and not in_iram:
+        print(f"ESP8266 word data: relinked after an {_IRAM_REGION} overflow{iram}")
     return 0
 
 
