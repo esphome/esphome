@@ -41,10 +41,12 @@ void DutyTimeSensor::loop() {
 void DutyTimeSensor::setup() {
   uint32_t seconds = 0;
 
+#ifdef USE_DUTY_TIME_PREFERENCES
   if (this->restore_) {
     this->pref_ = this->make_entity_preference<uint32_t>();
     this->pref_.load(&seconds);
   }
+#endif
 
   this->set_value(seconds);
   // Only a lambda is polled; a binary sensor source reports through its callback
@@ -90,8 +92,10 @@ void DutyTimeSensor::publish_and_save_(const uint32_t sec, const uint32_t ms) {
   this->total_sec_ = sec;
   this->publish_state(sec + ms * 1e-3f);
 
+#ifdef USE_DUTY_TIME_PREFERENCES
   if (this->restore_)
     this->pref_.save(&sec);
+#endif
 }
 
 void DutyTimeSensor::dump_config() {

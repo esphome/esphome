@@ -3,6 +3,7 @@ from typing import Any
 
 from esphome import automation
 import esphome.codegen as cg
+from esphome.components.const import CONF_MAX_HUMIDITY, CONF_MIN_HUMIDITY
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ACTION_STATE_TOPIC,
@@ -142,8 +143,6 @@ CLIMATE_ACTIONS = ClimateAction.options(
 
 validate_climate_action = cv.enum(CLIMATE_ACTIONS, upper=True)
 
-CONF_MIN_HUMIDITY = "min_humidity"
-CONF_MAX_HUMIDITY = "max_humidity"
 CONF_TARGET_HUMIDITY = "target_humidity"
 
 VISUAL_TEMPERATURE_STEP_SCHEMA = cv.Schema(
@@ -504,7 +503,12 @@ def set_custom_presets(var: MockObj, presets: list[str]) -> None:
         cg.add(var.set_supported_custom_presets_static(table, len(presets)))
 
 
-async def register_climate(var: MockObj, config: ConfigType) -> None:
+async def register_climate(
+    var: MockObj, config: ConfigType, *, preferences: bool = True
+) -> None:
+    """Register a climate; pass preferences=False when it never calls restore_state_()."""
+    if preferences:
+        cg.add_define("USE_CLIMATE_PREFERENCES")
     if not CORE.has_id(config[CONF_ID]):
         var = cg.Pvariable(config[CONF_ID], var)
     queue_entity_register("climate", config)
@@ -512,9 +516,11 @@ async def register_climate(var: MockObj, config: ConfigType) -> None:
     await setup_climate_core_(var, config)
 
 
-async def new_climate(config: ConfigType, *args: SafeExpType) -> MockObj:
+async def new_climate(
+    config: ConfigType, *args: SafeExpType, preferences: bool = True
+) -> MockObj:
     var = cg.new_Pvariable(config[CONF_ID], *args)
-    await register_climate(var, config)
+    await register_climate(var, config, preferences=preferences)
     return var
 
 

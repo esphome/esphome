@@ -97,16 +97,15 @@ CONFIG_SCHEMA = cv.Schema(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     hub = fv.get_declaring_config(config[CONF_AS734X_ID])
     if hub[CONF_TYPE] != "AS7341":
-        return config
+        return
     for key in _BAND_KEYS:
         if extra := [band for band in config.get(key, {}) if band not in BANDS_41]:
             raise cv.Invalid(
                 f"The AS7341 has no {', '.join(extra)} band", path=[key, extra[0]]
             )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
