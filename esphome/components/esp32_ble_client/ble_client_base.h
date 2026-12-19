@@ -63,12 +63,7 @@ class BLEClientBase : public espbt::ESPBTClient, public Component {
 
   virtual void set_address(uint64_t address) {
     this->address_ = address;
-    this->remote_bda_[0] = (address >> 40) & 0xFF;
-    this->remote_bda_[1] = (address >> 32) & 0xFF;
-    this->remote_bda_[2] = (address >> 24) & 0xFF;
-    this->remote_bda_[3] = (address >> 16) & 0xFF;
-    this->remote_bda_[4] = (address >> 8) & 0xFF;
-    this->remote_bda_[5] = (address >> 0) & 0xFF;
+    ble_device_base::uint64_to_mac_msb_first(address, this->remote_bda_);
     if (address == 0) {
       this->address_str_[0] = '\0';
     } else {
