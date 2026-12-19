@@ -157,7 +157,8 @@ void ESP32BLE::setup() {
   global_ble = this;
   if (BLE_QUEUE_HEAP_SLOTS &&
       (this->ble_events_.slot_storage() == nullptr || this->ble_event_pool_.slot_storage() == nullptr)) {
-    this->mark_failed(LOG_STR("Event queue allocation failed"));
+    ESP_LOGE(TAG, "Event queue allocation failed");
+    this->mark_failed();
     return;
   }
   // Preferences opens NVS in app_main(); a zero handle means it could not be opened, even after an erase
