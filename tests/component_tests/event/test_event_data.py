@@ -57,6 +57,16 @@ def test_text_variables_reach_the_codegen(
     )
 
 
+def test_data_block_avoids_a_configured_id(
+    generate_main: Callable[[str | Path], str],
+    tmp_path: Path,
+) -> None:
+    path = _trigger_config(tmp_path, "steps: 3")
+    path.write_text(path.read_text().replace("id: doorbell", "id: dimmer__data"))
+    main_cpp = generate_main(path)
+    assert "dimmer->set_data(&dimmer__data_2, event_variables, 4);" in main_cpp
+
+
 def test_trigger_waits_for_register_event(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
@@ -184,6 +194,8 @@ def test_short_and_full_form() -> None:
         ({"steps": "text"}, "Unknown value 'text'"),
         ({"step count": "int"}, "The character ' ' cannot be used"),
         ({"event_type": "int"}, "Home Assistant uses it"),
+        # A parameter name of the functions generated for automations
+        ({"esphome__running": "int"}, "for generated code"),
         ({"friendly_name": "int"}, "Home Assistant uses it"),
         ({"restored": "int"}, "Home Assistant uses it"),
         ({f"value_{i}": "int" for i in range(17)}, "at most 16 variables"),

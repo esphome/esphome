@@ -127,6 +127,13 @@ TEST(EventData, TooLongTextIsLeftOut) {
   EXPECT_EQ(dimmer.data().get_int(STEPS), 3);
 }
 
+TEST(EventData, TextWithAZeroByteIsLeftOut) {
+  Dimmer dimmer;
+  dimmer.event.trigger("rotate_left", {{ACTION, std::string("a\0b", 3)}, {STEPS, 3}});
+  EXPECT_FALSE(dimmer.data().has(ACTION));
+  EXPECT_EQ(dimmer.data().get_int(STEPS), 3);
+}
+
 TEST(EventData, TextIsNotANumber) {
   Dimmer dimmer;
   dimmer.event.trigger("rotate_left", {{STEPS, "3"}, {ACTION, 3}});

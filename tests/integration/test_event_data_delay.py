@@ -25,7 +25,7 @@ async def test_event_data_delay(
         _, services = await client.list_entities_services()
         await client.execute_service(require_service(services, "turn_twice"), {})
 
-        await waiter.wait_for("later rotate_left 2", timeout=5.0)
-        later = [line for line in waiter.lines if "later rotate_left" in line]
-        assert "later rotate_left 1 first" in later[0]
-        assert "later rotate_left 2 second" in later[1]
+        # Both delays can end in the same millisecond, so the lines have no fixed order
+        await waiter.wait_for_each(
+            "later rotate_left 1 first", "later rotate_left 2 second", timeout=5.0
+        )
