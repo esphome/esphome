@@ -353,3 +353,36 @@ def test_undefined_symbol_is_not_a_definition(tmp_path: Path) -> None:
     }
     with pytest.raises(EsphomeError, match="_iram_end"):
         word_only_features.spare_iram(elf)
+
+
+@pytest.mark.parametrize(
+    ("resolved", "poisoned"),
+    [
+        ("#define CONFIG_HEAP_POISONING_LIGHT 1\n", True),
+        ("#define CONFIG_HEAP_POISONING_COMPREHENSIVE 1\n", True),
+        ("#define CONFIG_HEAP_POISONING_DISABLED 1\n", False),
+    ],
+)
+def test_heap_bytes_follows_the_resolved_sdkconfig(
+    build: Path, resolved: str, poisoned: bool
+) -> None:
+    """Menuconfig can turn poisoning on or off whatever the YAML asked for."""
+    CORE.data[KEY_ESP32] = {
+        KEY_SDKCONFIG_OPTIONS: {"CONFIG_HEAP_POISONING_LIGHT": not poisoned}
+    }
+    sdkconfig_h = CORE.relative_build_path("build", "config", "sdkconfig.h")
+    sdkconfig_h.parent.mkdir(parents=True)
+    sdkconfig_h.write_text(resolved)
+    assert word_only_features.heap_bytes(1, 84) == 88 + 12 * poisoned
+
+
+def test_unreadable_sdkconfig_turns_every_feature_off(
+    build: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    word_only_features.add_feature(FIRST, 96)
+    _write_header()
+    # A directory where the file should be: reading it fails with an OSError other than "not found"
+    CORE.relative_build_path("build", "config", "sdkconfig.h").mkdir(parents=True)
+    with caplog.at_level(logging.WARNING):
+        assert word_only_features.check_after_link(_write_elf(build, MARGIN + 1000))
+    assert "#define" not in _header_path().read_text()

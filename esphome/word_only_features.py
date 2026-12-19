@@ -50,9 +50,20 @@ _get_data = core_data_accessor("word_only_features", WordOnlyFeaturesData)
 
 
 def _heap_poisoning() -> bool:
+    """From the resolved sdkconfig of the build when there is one (menuconfig may differ from the YAML), else the
+    requested options. An unreadable sdkconfig raises OSError, which the post-link check turns into all off."""
     from esphome.components.esp32 import is_idf_sdkconfig_option_enabled
     from esphome.components.esp32.const import KEY_ESP32, KEY_SDKCONFIG_OPTIONS
 
+    if CORE.build_path is not None:
+        try:
+            resolved = CORE.relative_build_path(
+                "build", "config", "sdkconfig.h"
+            ).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            resolved = None
+        if resolved is not None:
+            return any(f"#define {name} 1" in resolved for name in _POISONING_OPTIONS)
     if KEY_SDKCONFIG_OPTIONS not in CORE.data.get(KEY_ESP32, {}):
         return False
     return any(is_idf_sdkconfig_option_enabled(name) for name in _POISONING_OPTIONS)
@@ -125,19 +136,21 @@ def write_header(path: Path) -> bool:
     except FileNotFoundError:
         previous = ""
     except (OSError, UnicodeDecodeError) as err:
-        # Every feature starts on again; the link decides anew
+        # Every feature starts on again; the link decides anew. Written directly: comparing would read it again.
         _LOGGER.warning("Could not read %s: %s", path, err)
-        previous = ""
-    last = _decisions_in(previous)
+        path.write_text(_render(_initial_decisions({})), encoding="utf-8")
+        return True
     return write_file_if_changed(
-        path,
-        _render(
-            {
-                define: CORE.testing_mode or last.get(define, True)
-                for define in _get_data().features
-            }
-        ),
+        path, _render(_initial_decisions(_decisions_in(previous)))
     )
+
+
+def _initial_decisions(last: dict[str, bool]) -> dict[str, bool]:
+    """The last decisions, a new feature on; all on in testing mode."""
+    return {
+        define: CORE.testing_mode or last.get(define, True)
+        for define in _get_data().features
+    }
 
 
 def requested() -> bool:

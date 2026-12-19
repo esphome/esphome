@@ -820,7 +820,8 @@ def word_only_buffer(owner: ID, words: int, *, psram: bool = False) -> "MockObj"
 
     On the original ESP32 it is ``esphome::word_only_alloc<uint32_t>(words)``, which takes the 32-bit-only
     IRAM heap when it has room and internal DRAM otherwise; it is nullptr if both are full, which callers
-    must check. It counts as ``word_only_reserve()``. Elsewhere, or for a PSRAM buffer, it is
+    must check. It counts as ``word_only_reserve()`` once, so emit the returned expression once (pass it to one
+    setter): every copy in the generated code allocates again. Elsewhere, or for a PSRAM buffer, it is
     ``static_buffer(owner, uint32_t, words, psram=psram)``. ``words`` is an int, worked out in Python, so the
     memory it takes can be counted.
     """

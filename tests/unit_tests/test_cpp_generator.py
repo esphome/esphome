@@ -1232,14 +1232,6 @@ class TestWordOnlyBuffer:
 
     _BAD_SIZES = [("84", 1), (84.0, 1), (-4, 1), (84, -1), (True, 1), (84, "2")]
 
-    @pytest.mark.parametrize(("nbytes", "count"), _BAD_SIZES)
-    def test_word_only_feature_needs_non_negative_ints(
-        self, nbytes: object, count: object
-    ) -> None:
-        """Checked on every platform, before the build would trip over it after the link."""
-        with pytest.raises(TypeError, match="must be a non-negative int"):
-            cg.word_only_feature("USE_X", nbytes, count=count)
-
     @pytest.mark.parametrize(
         "define", ["", "USE X", "USE_X: off", "1USE", "USE-X", None]
     )
@@ -1249,11 +1241,27 @@ class TestWordOnlyBuffer:
             cg.word_only_feature(define, 4)
 
     @pytest.mark.parametrize(("nbytes", "count"), _BAD_SIZES)
-    def test_word_only_reserve_needs_non_negative_ints(
-        self, nbytes: object, count: object
+    @pytest.mark.parametrize(
+        "request_",
+        [
+            pytest.param(
+                lambda nbytes, count: cg.word_only_feature(
+                    "USE_X", nbytes, count=count
+                ),
+                id="feature",
+            ),
+            pytest.param(
+                lambda nbytes, count: cg.word_only_reserve(nbytes, count=count),
+                id="reserve",
+            ),
+        ],
+    )
+    def test_word_only_sizes_must_be_non_negative_ints(
+        self, request_: Callable[[object, object], None], nbytes: object, count: object
     ) -> None:
+        """Checked on every platform, before the build would trip over it after the link."""
         with pytest.raises(TypeError, match="must be a non-negative int"):
-            cg.word_only_reserve(nbytes, count=count)
+            request_(nbytes, count)
 
     def test_word_only_buffer_is_reserved(self) -> None:
         CORE.config = {}
