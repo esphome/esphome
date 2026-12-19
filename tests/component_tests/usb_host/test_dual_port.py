@@ -65,22 +65,57 @@ def test_dual_port_allows_full_speed_only_with_jtag_port(
     assert config[usb_host.CONF_DUAL_PORT] is True
 
 
-def test_dual_port_leaves_the_fifo_to_the_library(
+def test_dual_port_leaves_fifo_settings_custom_alone(
     set_core_config: SetCoreConfigCallable,
 ) -> None:
-    # espressif/usb ignores fifo_settings_custom with two root ports
     set_variant(set_core_config, VARIANT_ESP32P4, IDF_6_0)
     usb_host.CONFIG_SCHEMA({usb_host.CONF_DUAL_PORT: True})
+    # espressif/usb ignores fifo_settings_custom with two root ports
     usb_host.request_periodic_fifo(in_bytes=1024)
     assert usb_host.fifo_split() is None
 
 
-def test_dual_port_warns_about_a_dropped_fifo_request(
-    set_core_config: SetCoreConfigCallable, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize(
+    ("in_bytes", "out_bytes", "expected"),
+    [
+        # Fits the default split of both ports
+        (0, 64, (None, None)),
+        # A 48 kHz stereo headset: 192 bytes OUT every 1 ms fits the high-speed default, not the full-speed one
+        (0, 192, (None, (34, 16, 150))),
+        # 512 bytes IN is more than the full-speed default leaves for RX
+        (512, 0, (None, (152, 16, 32))),
+    ],
+)
+def test_dual_port_sizes_each_port(
+    set_core_config: SetCoreConfigCallable,
+    in_bytes: int,
+    out_bytes: int,
+    expected: tuple,
 ) -> None:
     set_variant(set_core_config, VARIANT_ESP32P4, IDF_6_0)
     usb_host.CONFIG_SCHEMA({usb_host.CONF_DUAL_PORT: True})
-    usb_host.request_periodic_fifo(in_bytes=1024)
+    usb_host.request_periodic_fifo(in_bytes=in_bytes, out_bytes=out_bytes)
+    assert usb_host.port_fifo_splits() == expected
+
+
+def test_dual_port_emits_a_port_fifo_define(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    set_variant(set_core_config, VARIANT_ESP32P4, IDF_6_0)
+    usb_host.CONFIG_SCHEMA({usb_host.CONF_DUAL_PORT: True})
+    usb_host.request_periodic_fifo(out_bytes=192)
     usb_host._reconcile_fifo()
-    assert "not reserved" in caplog.text
-    assert "USE_USB_HOST_FIFO_CONFIG" not in {d.name for d in CORE.defines}
+    defines = {d.name: d.value for d in CORE.defines}
+    assert "USE_USB_HOST_FIFO_PORT0_CONFIG" not in defines
+    assert "USE_USB_HOST_FIFO_CONFIG" not in defines
+    assert str(defines["USB_HOST_FIFO_PORT1_PTX_LINES"]) == "150"
+
+
+def test_dual_port_refuses_a_request_too_large_for_the_full_speed_port(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    set_variant(set_core_config, VARIANT_ESP32P4, IDF_6_0)
+    usb_host.CONFIG_SCHEMA({usb_host.CONF_DUAL_PORT: True})
+    usb_host.request_periodic_fifo(in_bytes=1023, out_bytes=600)
+    with pytest.raises(cv.Invalid, match="full-speed controller"):
+        usb_host.port_fifo_splits()

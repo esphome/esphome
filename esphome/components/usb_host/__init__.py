@@ -213,20 +213,10 @@ def _bias_option() -> str | None:
     return next((o for o in FIFO_BIAS_OPTIONS if user_sdkconfig_bool(o)), None)
 
 
-def fifo_split() -> tuple[int, int, int] | None:
-    """(RX, NPTX, PTX) lines for the requests, or None when the default split fits them."""
-    data = CORE.data.get(DOMAIN, {})
-    if (requested := data.get(KEY_PERIODIC_FIFO)) is None:
-        return None
-    # With two root ports espressif/usb ignores fifo_settings_custom and takes its default split
-    if data.get(CONF_DUAL_PORT):
-        return None
-    controller = f"the {get_esp32_variant()}"
-    if data.get(CONF_JTAG_PORT):
-        geometry = FIFO_GEOMETRY_FULL_SPEED
-        controller += "'s full-speed controller"
-    elif (geometry := FIFO_GEOMETRY.get(get_esp32_variant())) is None:
-        return None
+def _split_for(
+    geometry: FifoGeometry, controller: str, requested: list[int]
+) -> tuple[int, int, int] | None:
+    """(RX, NPTX, PTX) lines on one controller for the requests, or None when its default split fits them."""
     in_bytes, out_bytes = requested
     rx = _fifo_lines(in_bytes) + FIFO_RX_STATUS_LINES
     ptx = _fifo_lines(out_bytes)
@@ -258,16 +248,53 @@ def fifo_split() -> tuple[int, int, int] | None:
     return rx, geometry.nptx, ptx
 
 
-def _reconcile_fifo() -> None:
+def fifo_split() -> tuple[int, int, int] | None:
+    """(RX, NPTX, PTX) lines for the requests with one root port, or None when the default split fits them."""
     data = CORE.data.get(DOMAIN, {})
-    if data.get(CONF_DUAL_PORT) and (requested := data.get(KEY_PERIODIC_FIFO)):
-        _LOGGER.warning(
-            "'%s': ESP-IDF uses its default USB FIFO split on both ports, so the FIFO space requested "
-            "for periodic packets (IN %d, OUT %d bytes) is not reserved",
-            CONF_DUAL_PORT,
-            requested[0],
-            requested[1],
-        )
+    if (requested := data.get(KEY_PERIODIC_FIFO)) is None or data.get(CONF_DUAL_PORT):
+        return None
+    controller = f"the {get_esp32_variant()}"
+    if data.get(CONF_JTAG_PORT):
+        geometry = FIFO_GEOMETRY_FULL_SPEED
+        controller += "'s full-speed controller"
+    elif (geometry := FIFO_GEOMETRY.get(get_esp32_variant())) is None:
+        return None
+    return _split_for(geometry, controller, requested)
+
+
+def port_fifo_splits() -> tuple[tuple[int, int, int] | None, ...]:
+    """With dual_port, the split of root port 0 (high-speed) and 1 (full-speed), each None when its default fits.
+
+    A device can be plugged into either port, so every request is sized for both.
+    """
+    data = CORE.data.get(DOMAIN, {})
+    if (requested := data.get(KEY_PERIODIC_FIFO)) is None or not data.get(
+        CONF_DUAL_PORT
+    ):
+        return (None, None)
+    return (
+        _split_for(
+            FIFO_GEOMETRY[VARIANT_ESP32P4],
+            "the ESP32-P4's high-speed controller",
+            requested,
+        ),
+        _split_for(
+            FIFO_GEOMETRY_FULL_SPEED,
+            "the ESP32-P4's full-speed controller",
+            requested,
+        ),
+    )
+
+
+def _reconcile_fifo() -> None:
+    for port, split in enumerate(port_fifo_splits()):
+        if split is None:
+            continue
+        rx, nptx, ptx = split
+        cg.add_define(f"USE_USB_HOST_FIFO_PORT{port}_CONFIG")
+        cg.add_define(f"USB_HOST_FIFO_PORT{port}_RX_LINES", rx)
+        cg.add_define(f"USB_HOST_FIFO_PORT{port}_NPTX_LINES", nptx)
+        cg.add_define(f"USB_HOST_FIFO_PORT{port}_PTX_LINES", ptx)
     if (split := fifo_split()) is None:
         return
     require_idf_version(

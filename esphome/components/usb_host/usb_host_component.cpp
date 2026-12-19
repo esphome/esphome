@@ -47,6 +47,17 @@ void USBHost::setup() {
 #ifdef USE_USB_HOST_DUAL_PORT
   // Both controllers: root port 0 is the high-speed one, root port 1 the full-speed one
   config.peripheral_map = BIT0 | BIT1;
+  // Each port gets its own FIFO split, sized in Python for its FIFO; fifo_settings_custom is ignored with two ports
+#ifdef USE_USB_HOST_FIFO_PORT0_CONFIG
+  config.fifo_settings_custom_port[0].rx_fifo_lines = USB_HOST_FIFO_PORT0_RX_LINES;
+  config.fifo_settings_custom_port[0].nptx_fifo_lines = USB_HOST_FIFO_PORT0_NPTX_LINES;
+  config.fifo_settings_custom_port[0].ptx_fifo_lines = USB_HOST_FIFO_PORT0_PTX_LINES;
+#endif
+#ifdef USE_USB_HOST_FIFO_PORT1_CONFIG
+  config.fifo_settings_custom_port[1].rx_fifo_lines = USB_HOST_FIFO_PORT1_RX_LINES;
+  config.fifo_settings_custom_port[1].nptx_fifo_lines = USB_HOST_FIFO_PORT1_NPTX_LINES;
+  config.fifo_settings_custom_port[1].ptx_fifo_lines = USB_HOST_FIFO_PORT1_PTX_LINES;
+#endif
 #endif
 
   if (usb_host_install(&config) != ESP_OK) {
