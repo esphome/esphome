@@ -169,7 +169,10 @@ void TFLiteAudio::check_detection() {
 }
 
 void TFLiteAudio::fail_(Error error) {
-  this->unload_streaming_model_();
+  if (!this->unload_streaming_model_()) {
+    // The task stops after a failure, so the next start() retries the unload.
+    ESP_LOGW(TAG, "'%s': the failed model stays in memory until the next start", this->wake_word_);
+  }
   this->error_ = error;
   // The main loop applies it, so that it cannot interleave with a start().
   this->state_ = State::STATE_FAILED;
@@ -216,7 +219,8 @@ bool TFLiteAudio::load_stateful_model_() {
       this->proven_arena_size_ = arena_size;
       return true;
     }
-    this->unload_streaming_model_();  // the next attempt needs fresh resource variables
+    if (!this->unload_streaming_model_())  // the next attempt needs fresh resource variables
+      break;                               // a refused unload keeps them, and load_streaming_model_() retries it
   }
   return false;
 }
