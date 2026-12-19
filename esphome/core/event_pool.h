@@ -27,7 +27,7 @@ namespace esphome {
 //    preserving the SPSC contract on the internal free list
 // @tparam HEAP_SLOTS Keep the free list's slot array in a word_only_alloc() buffer; check slot_storage() (or warm())
 //                    before use, the pool must not be used when it is nullptr
-// @tparam WORD_ONLY Take each object from word_only_alloc(), zeroed a word at a time; the pool never constructs,
+// @tparam WORD_ONLY Take each object from word_only_calloc(), zeroed a word at a time; the pool never constructs,
 //   destroys or calls release() on it, so only the caller's whole-word accesses ever touch it
 template<class T, uint8_t SIZE, bool HEAP_SLOTS = false, bool WORD_ONLY = false> class EventPool {
   // The free list ring must hold all SIZE objects at once (a fully drained
@@ -97,9 +97,6 @@ template<class T, uint8_t SIZE, bool HEAP_SLOTS = false, bool WORD_ONLY = false>
     }
     return true;
   }
-
-  /// Objects created so far: the peak number in use at once, since the pool never frees one.
-  uint8_t created_count() const { return this->total_created_; }
 
   /// The free list's slot array, nullptr if a HEAP_SLOTS allocation failed.
   const void *slot_storage() const { return this->free_list_.slot_storage(); }

@@ -668,8 +668,10 @@ def final_validation(config: ConfigType) -> None:
 FINAL_VALIDATE_SCHEMA = final_validation
 
 
-# Event queue length without PSRAM and the size of one event (MAX_BLE_QUEUE_SIZE in ble.h, BLEEvent in ble_event.h)
+# Event queue length without and with PSRAM, and the size of one event (MAX_BLE_QUEUE_SIZE in ble.h, BLEEvent in
+# ble_event.h)
 BLE_QUEUE_SIZE = 88
+BLE_QUEUE_SIZE_PSRAM = 100
 BLE_EVENT_SIZE = 84
 WORD_ONLY_EVENTS = "USE_ESP32_BLE_WORD_ONLY_EVENTS"
 
@@ -699,12 +701,14 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_ESP32_BLE_MAX_CONNECTIONS", max_connections)
 
     request_bluetooth()
-    # Pool the events in the original ESP32's 32-bit-only IRAM heap when it holds them, with the queue and pool
-    # slot arrays (BLE_QUEUE_HEAP_SLOTS) that already live there; with PSRAM the events stay put
-    cg.request_word_only_iram(
+    # Pool the events in the original ESP32's 32-bit-only IRAM heap when it holds them; with PSRAM they stay put
+    no_psram = cg.word_only_heap_used(psram=True)
+    cg.word_only_feature(
         WORD_ONLY_EVENTS, BLE_EVENT_SIZE, count=BLE_QUEUE_SIZE - 1, psram=True
     )
-    cg.request_word_only_iram(WORD_ONLY_EVENTS, BLE_QUEUE_SIZE * 4, count=2, psram=True)
+    # The queue and pool slot arrays (BLE_QUEUE_HEAP_SLOTS) are always allocated there
+    queue_size = BLE_QUEUE_SIZE if no_psram else BLE_QUEUE_SIZE_PSRAM
+    cg.word_only_reserve(queue_size * 4, count=2)
 
     # Replace Bluedroid's only two sscanf callers so the C library's scanf engine is
     # not linked; see bluedroid_hex_wraps.cpp. The ROM only provides sscanf for newlib,

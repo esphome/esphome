@@ -9,16 +9,12 @@ namespace esphome::esp32_ble {
 
 // Out of line, one copy loop each (a zero-overhead hardware loop on Xtensa): they run for every queued event
 BLEEvent::BLEEvent(const BLEEventWords &pooled) {
-  auto *dst = reinterpret_cast<word_alias_t *>(this);
-  for (size_t i = 0; i < BLEEventWords::WORDS; i++)
-    dst[i] = word_load(&pooled.words[i]);
+  word_copy_out(this, pooled.words, BLEEventWords::WORDS);
   this->rebind_inline_data_();
 }
 
 void BLEEvent::move_to(BLEEventWords &pooled) {
-  const auto *src = reinterpret_cast<const word_alias_t *>(this);
-  for (size_t i = 0; i < BLEEventWords::WORDS; i++)
-    word_store(&pooled.words[i], src[i]);
+  word_copy_in(pooled.words, this, BLEEventWords::WORDS);
   // The pooled event owns the heap data now; GAP events release nothing
   this->type_ = GAP;
 }

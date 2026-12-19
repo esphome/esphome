@@ -36,10 +36,10 @@ def test_word_only_event_gate(
         f"  framework: {FRAMEWORK}\n\n{extra}esp32_ble_tracker: {{}}\n"
     )
     generate_main(config)
-    data = CORE.data.get("word_only_gates")
-    requests = data.requests if data is not None else {}
+    data = CORE.data.get("word_only_features")
     if gated:
-        # 87 events and the queue's two slot arrays, each with the heap block header
-        assert requests == {GATE: 87 * 88 + 2 * (352 + 4)}
+        # 87 events with the heap block header; the queue's two slot arrays are reserved
+        assert data.features == {GATE: 87 * 88}
+        assert data.reserved == 2 * (352 + 4)
     else:
-        assert GATE not in requests
+        assert data is None or GATE not in data.features

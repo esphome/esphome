@@ -245,7 +245,6 @@ TEST(BLEEventWords, PoolNeverTouchesTheEvents) {
   ASSERT_NE(pooled, nullptr);
   for (uint32_t word : pooled->words)
     EXPECT_EQ(word, 0u);
-  EXPECT_EQ(pool.created_count(), 1);
 
   esp_ble_gattc_cb_param_t param{};
   auto data = pattern(9);
@@ -260,7 +259,6 @@ TEST(BLEEventWords, PoolNeverTouchesTheEvents) {
   }
   EXPECT_EQ(memcmp(&before, pooled, sizeof(before)), 0);
   EXPECT_EQ(pool.allocate(), pooled);
-  EXPECT_EQ(pool.created_count(), 1);
 }
 
 }  // namespace esphome::esp32_ble::testing

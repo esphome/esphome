@@ -11,7 +11,7 @@
 #include "ble_scan_result.h"
 
 // USE_ESP32_BLE_WORD_ONLY_EVENTS when the IRAM left after the code holds the whole event pool
-#include "esphome/core/word_only_gates.h"
+#include "esphome/core/word_only_features.h"
 
 namespace esphome::esp32_ble {
 
@@ -483,7 +483,6 @@ static_assert(sizeof(decltype(((BLEEvent *) nullptr)->event_.gatts)) <=
 struct BLEEventWords {
   static constexpr size_t WORDS = sizeof(BLEEvent) / sizeof(uint32_t);
   uint32_t words[WORDS];
-  void release() {}  // EventPool hook; the heap data left with the copy
 };
 static_assert(sizeof(BLEEvent) % sizeof(uint32_t) == 0 && alignof(BLEEvent) >= alignof(uint32_t),
               "BLEEvent must be whole, aligned words");

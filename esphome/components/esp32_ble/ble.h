@@ -10,6 +10,7 @@
 
 #include <functional>
 #include <span>
+#include <type_traits>
 
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
@@ -46,11 +47,10 @@ static constexpr bool BLE_QUEUE_HEAP_SLOTS = false;
 #ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
 // Pooled events live in the 32-bit-only IRAM heap and are only ever copied in and out
 using PooledBLEEvent = BLEEventWords;
-static constexpr bool BLE_EVENT_WORD_ONLY = true;
 #else
 using PooledBLEEvent = BLEEvent;
-static constexpr bool BLE_EVENT_WORD_ONLY = false;
 #endif
+static constexpr bool BLE_EVENT_WORD_ONLY = !std::is_same_v<PooledBLEEvent, BLEEvent>;
 // Handlers can be slower than the stack refills the queue (VERY_VERBOSE UART logs, heavy GATT traffic)
 static constexpr uint8_t MAX_EVENTS_PER_LOOP = 32;
 // Loop passes that empty a full queue
@@ -130,8 +130,6 @@ class ESP32BLE final : public Component {
   SUB_SWITCH(enabled)
 #endif
   ESPHOME_ALWAYS_INLINE bool is_active() { return this->state_ == BLE_COMPONENT_STATE_ACTIVE; }
-  /// Most events ever queued at once (the pool never frees an event), for sizing checks from a lambda.
-  uint8_t get_event_pool_peak() const { return this->ble_event_pool_.created_count(); }
   void setup() override;
   void loop() override;
   void dump_config() override;
