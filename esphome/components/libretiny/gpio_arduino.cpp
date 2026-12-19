@@ -309,7 +309,7 @@ void IRAM_ATTR ISRInternalGPIOPin::open_drain_pull_low() {
   pin->digital_write(pin->is_inverted());
   pin->pin_mode(gpio::FLAG_OUTPUT);
 #endif
-#if defined(USE_BK72XX) || (!defined(CLANG_TIDY) && (defined(USE_RTL87XX) || defined(USE_LN882X)))
+#if defined(LT_HAS_WIRING_DATA)
   pin->level_ = false;
   pin->output_ = true;
 #endif
@@ -334,7 +334,7 @@ void IRAM_ATTR ISRInternalGPIOPin::open_drain_release() {
 #else
   pin->pin_mode(pin->get_flags());
 #endif
-#if defined(USE_BK72XX) || (!defined(CLANG_TIDY) && (defined(USE_RTL87XX) || defined(USE_LN882X)))
+#if defined(LT_HAS_WIRING_DATA)
   data->gpioMode = (pin->flags_ & gpio::FLAG_PULLUP) ? INPUT_PULLUP : INPUT;
   pin->output_ = false;
 #endif
