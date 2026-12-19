@@ -6,7 +6,7 @@ ids, so adding or changing one script does not break the others.
 
 import re
 
-from tests.component_tests.helpers import constructed, delay_functions, function_body
+from tests.component_tests.helpers import async_functions, constructed, function_body
 
 CONFIG = "tests/component_tests/script/test_script_codegen.yaml"
 
@@ -128,14 +128,14 @@ def test_two_delays(generate_main) -> None:
     """A delay and the runs around it are one ApplyAsyncAction; a run between two delays goes after the first."""
     main_cpp = generate_main(CONFIG)
     first, second = _actions_of(main_cpp, _automation(main_cpp, "two_delays"))
-    before, middle = delay_functions(main_cpp, first)
+    before, middle = async_functions(main_cpp, first, "DelayAction")
     body = function_body(main_cpp, before)
     assert '"TWO first"' in body
     assert "counter->value() += 1;" in body
     assert "if (!esphome__running)\n    return;" in body
     assert '"TWO middle"' in function_body(main_cpp, middle)
     assert re.search(rf"\b{first}->set_delay\(", main_cpp)
-    none, last = delay_functions(main_cpp, second)
+    none, last = async_functions(main_cpp, second, "DelayAction")
     assert none == "nullptr"
     assert '"TWO last"' in function_body(main_cpp, last)
 
@@ -157,7 +157,7 @@ def test_delay_in_if_branch(generate_main) -> None:
     (if_action,) = _actions_of(main_cpp, _automation(main_cpp, "delay_in_if"))
     branch = re.findall(rf"\b{if_action}->add_then_action\((\w+)\);", main_cpp)
     assert len(branch) == 1
-    before, after = delay_functions(main_cpp, branch[0])
+    before, after = async_functions(main_cpp, branch[0], "DelayAction")
     assert '"IF before"' in function_body(main_cpp, before)
     assert '"IF after"' in function_body(main_cpp, after)
 
@@ -173,10 +173,10 @@ def test_delay_then_script_wait(generate_main) -> None:
     """A run between a delay and a script.wait goes after the delay; the wait takes the run after it."""
     main_cpp = generate_main(CONFIG)
     delay, wait = _actions_of(main_cpp, _automation(main_cpp, "delay_then_wait"))
-    none, after = delay_functions(main_cpp, delay)
+    none, after = async_functions(main_cpp, delay, "DelayAction")
     assert none == "nullptr"
     assert '"WAIT after delay"' in function_body(main_cpp, after)
-    none, done = delay_functions(main_cpp, wait, "script::ScriptWaitAction")
+    none, done = async_functions(main_cpp, wait, "script::ScriptWaitAction")
     assert none == "nullptr"
     assert '"WAIT done"' in function_body(main_cpp, done)
 
@@ -188,7 +188,7 @@ def test_script_wait_takes_runs_on_both_sides(generate_main) -> None:
     assert constructed(main_cpp, wait).startswith(
         "ApplyAsyncAction<script::ScriptWaitAction<script::SingleScript<>>, "
     )
-    before, after = delay_functions(main_cpp, wait, "script::ScriptWaitAction")
+    before, after = async_functions(main_cpp, wait, "script::ScriptWaitAction")
     assert '"SCRIPT_WAIT before"' in function_body(main_cpp, before)
     assert '"SCRIPT_WAIT after"' in function_body(main_cpp, after)
     assert main_cpp.index(f"new({wait})") < main_cpp.index(
@@ -222,7 +222,7 @@ def test_wait_until_takes_runs_on_both_sides(generate_main) -> None:
     """A wait_until and the runs around it are one ApplyAsyncAction, still a registered component."""
     main_cpp = generate_main(CONFIG)
     (wait,) = _actions_of(main_cpp, _automation(main_cpp, "wait_both"))
-    before, after = delay_functions(main_cpp, wait, "WaitUntilAction")
+    before, after = async_functions(main_cpp, wait, "WaitUntilAction")
     assert '"WAIT_UNTIL before"' in function_body(main_cpp, before)
     assert '"WAIT_UNTIL after"' in function_body(main_cpp, after)
     assert re.search(rf"\b{wait}->set_timeout_value\(", main_cpp)
@@ -236,7 +236,7 @@ def test_wait_until_takes_only_the_run_after(generate_main) -> None:
     """A wait_until first in the list takes only the run after it."""
     main_cpp = generate_main(CONFIG)
     (wait,) = _actions_of(main_cpp, _automation(main_cpp, "wait_after_only"))
-    none, after = delay_functions(main_cpp, wait, "WaitUntilAction")
+    none, after = async_functions(main_cpp, wait, "WaitUntilAction")
     assert none == "nullptr"
     assert '"WAIT_UNTIL only after"' in function_body(main_cpp, after)
     assert f"{wait}->set_timeout_value(" not in main_cpp

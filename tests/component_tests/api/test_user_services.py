@@ -13,7 +13,7 @@ from esphome.components.api import ACTIONS_SCHEMA
 from esphome.config_validation import Invalid
 from esphome.helpers import fnv1_hash
 from tests.component_tests.helpers import (
-    delay_functions,
+    async_functions,
     delayed_automation,
     function_body,
 )
@@ -133,7 +133,7 @@ def test_delay_uses_owning_args(generate_main) -> None:
     function = _service_function(main_cpp, "with_delay", NONE, types)
     automation = delayed_automation(main_cpp, function, "name, int_arr", types)
     (delay,) = _actions_of(main_cpp, automation)
-    _, after = delay_functions(main_cpp, delay)
+    _, after = async_functions(main_cpp, delay, "DelayAction")
     assert (
         "[](std::string name, std::vector<int32_t> int_arr) -> void"
         in function_body(main_cpp, after)
@@ -259,7 +259,7 @@ def test_unregister_merges_with_trailing_inline_actions(generate_main) -> None:
     function = _service_function(main_cpp, "respond_then_log", STATUS)
     automation = _triggered_automation(main_cpp, function, "call_id")
     (delay,) = _actions_of(main_cpp, automation)
-    respond, log = delay_functions(main_cpp, delay)
+    respond, log = async_functions(main_cpp, delay, "DelayAction")
     assert (
         'send_action_response(call_id, true, ::esphome::StringRef::from_lit(""));'
         in function_body(main_cpp, respond)
@@ -368,7 +368,7 @@ def test_cleanup_action_id_avoids_config_ids(generate_main) -> None:
     """The response cleanup action does not take an id the config already uses."""
     main_cpp = generate_main(CONFIG)
     (delay,) = _actions_of(main_cpp, "worker")
-    _, after = delay_functions(main_cpp, delay)
+    _, after = async_functions(main_cpp, delay, "DelayAction")
     assert after.startswith("esphome__worker__after")
     assert after != "esphome__worker__after__fn"
     assert function_body(main_cpp, after).endswith(f"\n  {UNREGISTER}\n  }}")

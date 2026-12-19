@@ -1,5 +1,5 @@
 esphome:
-  name: test-wait-until-merged
+  name: test-wait-merged
 
 host:
 

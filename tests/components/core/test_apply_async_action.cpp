@@ -1,0 +1,276 @@
+#include <gtest/gtest.h>
+#include <chrono>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "esphome/core/application.h"
+#include "esphome/core/automation.h"
+#include "esphome/core/base_automation.h"
+#include "esphome/core/hal.h"
+
+namespace esphome::core::testing {
+
+namespace {
+
+struct RunState {
+  std::vector<int> log{};
+  ActionList<RunState *> *stop_in_before{nullptr};
+  ActionList<RunState *> *stop_in_after{nullptr};
+  // Restarted once from inside the run, like a script in restart mode executing itself
+  ActionList<RunState *> *restart_in_before{nullptr};
+  ActionList<RunState *> *restart_in_after{nullptr};
+};
+
+void restart(ActionList<RunState *> *&list, RunState *state) {
+  ActionList<RunState *> *to_restart = list;
+  list = nullptr;
+  to_restart->stop();
+  to_restart->play(state);
+}
+
+// Generated-style run functions: one block per action, with a stop check between them
+void before_run(const uint8_t &running, RunState *const &state) {
+  state->log.push_back(1);
+  if (state->stop_in_before != nullptr)
+    state->stop_in_before->stop();
+  if (state->restart_in_before != nullptr)
+    restart(state->restart_in_before, state);
+  if (!running)
+    return;
+  state->log.push_back(2);
+}
+
+void after_run(const uint8_t &running, RunState *const &state) {
+  state->log.push_back(3);
+  if (state->stop_in_after != nullptr)
+    state->stop_in_after->stop();
+  if (state->restart_in_after != nullptr)
+    restart(state->restart_in_after, state);
+  if (!running)
+    return;
+  state->log.push_back(4);
+}
+
+class RecordAction : public Action<RunState *> {
+ public:
+  void play(RunState *const &state) override { state->log.push_back(5); }
+};
+
+void run_scheduler() {
+  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  App.scheduler.call(millis());
+}
+
+/// Each kind of wait: its plain action, a holder of the folded action, and end_wait(), which lets every pending
+/// wait end and stay open for later runs.
+struct DelayKind {
+  using Plain = DelayAction<RunState *>;
+  template<auto Before, auto After> struct Wait {
+    Wait() {
+      this->action.set_delay([](RunState *) -> uint32_t { return 1; });
+    }
+    void end_wait() { run_scheduler(); }
+    using Folded = ApplyAsyncAction<Plain, Before, After, RunState *>;
+    Folded action;
+  };
+};
+
+class ReadyCondition : public Condition<RunState *> {
+ public:
+  bool check(RunState *const & /*state*/) override { return this->ready; }
+  bool ready{false};
+};
+
+struct WaitUntilKind {
+  using Plain = WaitUntilAction<RunState *>;
+  template<auto Before, auto After> struct Wait {
+    // The queued resume: loop() continues the waits whose condition now holds
+    void end_wait() {
+      this->condition.ready = true;
+      this->action.loop();
+    }
+    using Folded = ApplyAsyncAction<Plain, Before, After, RunState *>;
+    ReadyCondition condition;
+    Folded action{&this->condition};
+  };
+};
+
+template<class Kind, auto Before, auto After> class Fixture {
+ public:
+  Fixture() {
+    this->list_.add_action(&this->wait_.action);
+    this->list_.add_action(&this->next_);
+  }
+  ~Fixture() {
+    this->list_.stop();
+    App.scheduler.call(millis());
+  }
+
+  typename Kind::template Wait<Before, After> wait_;
+  RecordAction next_;
+  ActionList<RunState *> list_;
+  RunState state_;
+};
+
+}  // namespace
+
+template<class Kind> class ApplyAsyncActionTest : public ::testing::Test {};
+using AsyncKinds = ::testing::Types<DelayKind, WaitUntilKind>;
+TYPED_TEST_SUITE(ApplyAsyncActionTest, AsyncKinds);
+
+TYPED_TEST(ApplyAsyncActionTest, RunsBeforeThenWaitsThenAfterThenTheChain) {
+  Fixture<TypeParam, before_run, after_run> f;
+
+  f.list_.play(&f.state_);
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2}));
+  EXPECT_TRUE(f.list_.is_running());
+
+  f.wait_.end_wait();
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 3, 4, 5}));
+  EXPECT_FALSE(f.list_.is_running());
+}
+
+TYPED_TEST(ApplyAsyncActionTest, StopInBeforeSkipsTheWait) {
+  Fixture<TypeParam, before_run, after_run> f;
+  f.state_.stop_in_before = &f.list_;
+
+  f.list_.play(&f.state_);
+  EXPECT_FALSE(f.list_.is_running());
+
+  f.wait_.end_wait();
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1}));
+}
+
+TYPED_TEST(ApplyAsyncActionTest, StopDuringTheWaitSkipsAfter) {
+  Fixture<TypeParam, before_run, after_run> f;
+
+  f.list_.play(&f.state_);
+  f.list_.stop();
+  EXPECT_FALSE(f.list_.is_running());
+
+  f.wait_.end_wait();
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2}));
+  EXPECT_FALSE(f.list_.is_running());
+}
+
+TYPED_TEST(ApplyAsyncActionTest, StopInOneAfterCancelsTheOtherPendingRun) {
+  Fixture<TypeParam, before_run, after_run> f;
+
+  // Two runs wait at once, as in a parallel script
+  f.list_.play(&f.state_);
+  f.list_.play(&f.state_);
+  EXPECT_EQ(f.list_.num_running(), 2);
+  f.state_.stop_in_after = &f.list_;
+
+  f.wait_.end_wait();
+  f.wait_.end_wait();
+  // The first run stops in its After; the second never reaches After or the next action
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 1, 2, 3}));
+  EXPECT_FALSE(f.list_.is_running());
+}
+
+TYPED_TEST(ApplyAsyncActionTest, StopInAfterSkipsTheRestOfTheList) {
+  Fixture<TypeParam, before_run, after_run> f;
+  f.state_.stop_in_after = &f.list_;
+
+  f.list_.play(&f.state_);
+  f.wait_.end_wait();
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 3}));
+  EXPECT_FALSE(f.list_.is_running());
+}
+
+TYPED_TEST(ApplyAsyncActionTest, RestartInBeforeStopsOnlyTheOuterRun) {
+  Fixture<TypeParam, before_run, after_run> f;
+  f.state_.restart_in_before = &f.list_;
+
+  f.list_.play(&f.state_);
+  // The outer run stops after its first action; the restarted run reaches its wait
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 1, 2}));
+  EXPECT_TRUE(f.list_.is_running());
+
+  f.wait_.end_wait();
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 1, 2, 3, 4, 5}));
+  EXPECT_FALSE(f.list_.is_running());
+}
+
+TYPED_TEST(ApplyAsyncActionTest, RestartInAfterStopsOnlyTheOuterRun) {
+  Fixture<TypeParam, before_run, after_run> f;
+
+  f.list_.play(&f.state_);
+  f.state_.restart_in_after = &f.list_;
+  f.wait_.end_wait();
+  f.wait_.end_wait();
+  // The outer run stops after its first after-action; the restarted run goes through once
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 3, 1, 2, 3, 4, 5}));
+  EXPECT_FALSE(f.list_.is_running());
+}
+
+TYPED_TEST(ApplyAsyncActionTest, OnlyBefore) {
+  Fixture<TypeParam, before_run, nullptr> f;
+
+  f.list_.play(&f.state_);
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2}));
+  f.wait_.end_wait();
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 5}));
+}
+
+TYPED_TEST(ApplyAsyncActionTest, OnlyAfter) {
+  Fixture<TypeParam, nullptr, after_run> f;
+
+  f.list_.play(&f.state_);
+  EXPECT_TRUE(f.state_.log.empty());
+  f.wait_.end_wait();
+  EXPECT_EQ(f.state_.log, (std::vector<int>{3, 4, 5}));
+}
+
+TYPED_TEST(ApplyAsyncActionTest, SameSizeAsThePlainAction) {
+  EXPECT_EQ(sizeof(typename TypeParam::template Wait<before_run, after_run>::Folded),
+            sizeof(typename TypeParam::Plain));
+}
+
+TEST(ApplyAsyncWaitUntilAction, ConditionAlreadyTrueContinuesAtOnce) {
+  Fixture<WaitUntilKind, before_run, after_run> f;
+  f.wait_.condition.ready = true;
+
+  f.list_.play(&f.state_);
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 3, 4, 5}));
+  EXPECT_FALSE(f.list_.is_running());
+}
+
+TEST(ApplyAsyncWaitUntilAction, ElapsedTimeoutRunsAfter) {
+  Fixture<WaitUntilKind, before_run, after_run> f;
+  f.wait_.action.set_timeout_value([](RunState *) -> uint32_t { return 0; });
+
+  f.list_.play(&f.state_);
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 3, 4, 5}));
+  EXPECT_FALSE(f.list_.is_running());
+}
+
+namespace {
+void append_before(const uint8_t &running, std::string &text) { text += 'b'; }
+std::string after_saw;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+void append_after(const uint8_t &running, std::string &text) {
+  text += 'a';
+  after_saw = text;
+}
+}  // namespace
+
+TEST(ApplyAsyncDelayAction, MutableReferenceArgument) {
+  // Like a trigger that passes its data by mutable reference (opentherm before_send)
+  ApplyAsyncAction<DelayAction<std::string &>, append_before, append_after, std::string &> delay;
+  delay.set_delay([](std::string &) -> uint32_t { return 1; });
+  ActionList<std::string &> list;
+  list.add_action(&delay);
+  std::string text;
+
+  list.play(text);
+  EXPECT_EQ(text, "b");
+  run_scheduler();
+  // After changes the copy the delay keeps, like the actions after a plain delay
+  EXPECT_EQ(after_saw, "ba");
+  EXPECT_EQ(text, "b");
+  EXPECT_FALSE(list.is_running());
+}
+
+}  // namespace esphome::core::testing
