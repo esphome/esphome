@@ -1,6 +1,10 @@
 import esphome.codegen as cg
 from esphome.components.const import CONF_BORDER_ROUTER
-from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
+from esphome.components.esp32 import (
+    add_idf_component,
+    add_idf_sdkconfig_option,
+    set_idf_task_stack_default,
+)
 from esphome.components.network import (
     INTERFACE_ETHERNET,
     INTERFACE_WIFI_AP,
@@ -250,7 +254,7 @@ async def to_code(config: ConfigType) -> None:
                 ethernet.request_ethernet_ip_state_listener()
 
     if CORE.is_esp32:
-        add_idf_component(name="espressif/mdns", ref="1.15.0")
+        add_idf_component(name="espressif/mdns", ref="1.16.1")
         # ESPHome only advertises; the browse APIs are unused
         add_idf_sdkconfig_option("CONFIG_MDNS_ENABLE_BROWSE", False)
         # The mdns console CLI is never used by ESPHome
@@ -268,8 +272,10 @@ async def to_code(config: ConfigType) -> None:
         add_idf_sdkconfig_option(
             "CONFIG_MDNS_PREDEF_NETIF_ETH", INTERFACE_ETHERNET in interfaces
         )
-        # mdns 1.15.0 reads a second slot in mdns_priv_pcb_check_for_duplicates(), so keep two
-        add_idf_sdkconfig_option("CONFIG_MDNS_MAX_INTERFACES", max(2, len(interfaces)))
+        # At least one slot: an OpenThread-only config has no predefined interface
+        add_idf_sdkconfig_option("CONFIG_MDNS_MAX_INTERFACES", max(1, len(interfaces)))
+        # mdns's Kconfig default
+        set_idf_task_stack_default("CONFIG_MDNS_TASK_STACK_SIZE", 4096)
 
     cg.add_define("USE_MDNS")
 

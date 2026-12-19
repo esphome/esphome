@@ -114,10 +114,10 @@ def _redact(
     )
 
 
-def _run_final_validate(full_config: dict, config: dict) -> dict:
+def _run_final_validate(full_config: dict, config: dict) -> None:
     token = fv.full_config.set(full_config)
     try:
-        return _final_validate(config)
+        _final_validate(config)
     finally:
         fv.full_config.reset(token)
 
@@ -515,6 +515,41 @@ def test_redacted_inline_value_becomes_secret_ref(
             {},
             "URL with credentials",
             id="second_url_in_a_scalar",
+        ),
+        pytest.param(
+            {
+                "entry.yaml": 'x: !lambda \'use("gfonts://Roboto@700", "https://bob:hunter2@other");\'\n'
+            },
+            {},
+            "URL with credentials",
+            id="url_beside_gfonts_shorthand",
+        ),
+        *(
+            pytest.param(
+                {"entry.yaml": f'x: "{scheme}://bob:hunter2@host"\n'},
+                {},
+                "URL with credentials",
+                id=f"scheme_ending_in_gfonts_{scheme}",
+            )
+            for scheme in ("web+gfonts", "x-gfonts", "a.gfonts", "mygfonts")
+        ),
+        pytest.param(
+            {
+                "entry.yaml": "substitutions:\n  gfonts: https\n"
+                'x: "$gfonts://bob:hunter2@host/font.ttf"\n'
+            },
+            {},
+            "URL with credentials",
+            id="substitution_named_gfonts_as_scheme",
+        ),
+        pytest.param(
+            {
+                "entry.yaml": "substitutions:\n  prefix: web+\n"
+                'x: "${prefix}gfonts://bob:hunter2@host"\n'
+            },
+            {},
+            "URL with credentials",
+            id="substitution_before_gfonts_scheme",
         ),
         pytest.param(
             {
@@ -996,6 +1031,21 @@ def test_redacted_fails_closed(
             },
             id="lambda_reading_an_entity_is_kept",
         ),
+        pytest.param(
+            {"entry.yaml": 'font:\n  - file: "gfonts://Roboto@700"\n'},
+            {},
+            {"entry.yaml": "gfonts://Roboto@700"},
+            id="gfonts_shorthand_is_kept",
+        ),
+        pytest.param(
+            {
+                "entry.yaml": "substitutions:\n  family: Roboto\n"
+                'font:\n  - file: "gfonts://${family}@bold"\n'
+            },
+            {},
+            {"entry.yaml": "gfonts://${family}@bold"},
+            id="gfonts_shorthand_with_substitution_is_kept",
+        ),
     ],
 )
 def test_redacted_hides_credentials(
@@ -1281,7 +1331,7 @@ def test_unpack_envelope_rejects(blob: bytes, match: str) -> None:
 def test_final_validate_requires_a_key(api: dict, ok: bool) -> None:
     config = {CONF_ALLOW_UNENCRYPTED: False}
     if ok:
-        assert _run_final_validate({"api": api}, config) is config
+        _run_final_validate({"api": api}, config)
         return
     with pytest.raises(cv.Invalid, match="requires API encryption"):
         _run_final_validate({"api": api}, config)
@@ -1298,7 +1348,7 @@ def test_final_validate_allows_unencrypted_with_escape_hatch(
     caplog: pytest.LogCaptureFixture, include_secrets: bool, expected: str
 ) -> None:
     config = {CONF_ALLOW_UNENCRYPTED: True, "include_secrets": include_secrets}
-    assert _run_final_validate({"api": {}}, config) is config
+    _run_final_validate({"api": {}}, config)
     assert expected in caplog.text
 
 

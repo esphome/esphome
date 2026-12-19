@@ -15,6 +15,8 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional("bench", default=True): cv.boolean,
         cv.Optional("rx", default=0): cv.positive_int,
         cv.Optional("start_ms", default=15000): cv.int_range(min=3000),
+        cv.Optional("idle_loop_ms", default=0): cv.positive_int,
+        cv.Optional("idle_mode", default=1): cv.int_range(min=1, max=2),
     }
 ).extend(cv.COMPONENT_SCHEMA)
 
@@ -31,3 +33,5 @@ async def to_code(config: ConfigType) -> None:
             config["start_ms"],
         )
     )
+    if idle := config["idle_loop_ms"]:
+        cg.add(var.set_idle(idle, config["idle_mode"]))
