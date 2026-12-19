@@ -111,7 +111,7 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper, public
   bool load_streaming_model_();
   bool load_stateful_model_();
   bool create_variables_();
-  void unload_streaming_model_();
+  bool unload_streaming_model_();  // false when the runtime refused, and the model is still loaded
   /// Add one feature slice to the model input and invoke once the input is ready.
   bool invoke_on_(const int8_t *features);
   /// On the task: unload and report why.
