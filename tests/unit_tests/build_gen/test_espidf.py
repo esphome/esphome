@@ -21,9 +21,8 @@ from esphome.components.esp32 import (
     KEY_REPO,
     register_exclude_components_cmake_arg,
 )
-from esphome.components.esp32.const import VARIANT_ESP32C3, VARIANT_ESP32S3
 import esphome.config_validation as cv
-from esphome.const import KEY_CORE, KEY_TARGET_FRAMEWORK, KEY_VARIANT, Framework
+from esphome.const import KEY_CORE
 from esphome.core import CORE
 
 
@@ -31,9 +30,8 @@ from esphome.core import CORE
 def _reset_core(tmp_path: Path) -> None:
     """Give each test its own CORE.build_path and a clean esp32 data slot."""
     CORE.build_path = str(tmp_path)
-    CORE.data.setdefault(KEY_CORE, {})[KEY_TARGET_FRAMEWORK] = Framework.ESP_IDF
+    CORE.data.setdefault(KEY_CORE, {})
     CORE.data[KEY_ESP32] = {
-        KEY_VARIANT: VARIANT_ESP32C3,
         KEY_COMPONENTS: {},
         KEY_EXCLUDE_COMPONENTS: set(),
         KEY_IDF_VERSION: cv.Version(5, 5, 4),
@@ -544,45 +542,21 @@ def test_get_component_cmakelists_without_src_cmake_blocks() -> None:
 
 
 @pytest.mark.parametrize("pch_enabled", ["0", "1"])
-def test_get_component_cmakelists_esp32s3_main_literals(
+def test_get_component_cmakelists_xtensa_literal_pools(
     monkeypatch: pytest.MonkeyPatch, pch_enabled: str
 ) -> None:
-    """Only the generated S3 main gets a source-local flag and skips the shared PCH."""
+    """Xtensa GCC application sources and their optional PCH share the flag."""
     from esphome.build_gen.espidf import get_component_cmakelists
 
-    CORE.data[KEY_ESP32][KEY_VARIANT] = VARIANT_ESP32S3
     monkeypatch.setenv("ESPHOME_PCH_ENABLE", pch_enabled)
     content = get_component_cmakelists()
-    assert (
-        """if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/main.cpp" APPEND
-        PROPERTY COMPILE_OPTIONS -mtext-section-literals)
-    set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/main.cpp"
-        PROPERTY SKIP_PRECOMPILE_HEADERS ON)
+    option = """if(CONFIG_IDF_TARGET_ARCH_XTENSA AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(${COMPONENT_LIB} PRIVATE -mauto-litpools)
 endif()"""
-        in content
-    )
-    assert content.count("-mtext-section-literals") == 1
+    assert content.index("idf_component_register(") < content.index(option)
     assert ("target_precompile_headers(" in content) == (pch_enabled == "1")
-
-
-@pytest.mark.parametrize(
-    ("variant", "framework"),
-    [(VARIANT_ESP32C3, Framework.ESP_IDF), (VARIANT_ESP32S3, Framework.ARDUINO)],
-)
-def test_get_component_cmakelists_other_targets_keep_shared_pch(
-    monkeypatch: pytest.MonkeyPatch, variant: str, framework: Framework
-) -> None:
-    """RISC-V and Arduino builds keep the existing compile and PCH settings."""
-    from esphome.build_gen.espidf import get_component_cmakelists
-
-    CORE.data[KEY_ESP32][KEY_VARIANT] = variant
-    CORE.data[KEY_CORE][KEY_TARGET_FRAMEWORK] = framework
-    monkeypatch.setenv("ESPHOME_PCH_ENABLE", "1")
-    content = get_component_cmakelists()
-    assert "-mtext-section-literals" not in content
-    assert "SKIP_PRECOMPILE_HEADERS" not in content
-    assert "target_precompile_headers(" in content
+    if pch_enabled == "1":
+        assert content.index(option) < content.index("target_precompile_headers(")
 
 
 def test_get_component_cmakelists_multiple_link_flags_sorted() -> None:

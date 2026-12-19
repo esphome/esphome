@@ -15,9 +15,8 @@ from esphome.components.esp32 import (
     get_managed_component_require_names,
     idf_version,
 )
-from esphome.components.esp32.const import VARIANT_ESP32S3
 import esphome.config_validation as cv
-from esphome.const import KEY_ESP32, Framework
+from esphome.const import KEY_ESP32
 from esphome.core import CORE
 from esphome.espidf import variant_to_idf_target
 from esphome.framework_helpers import (
@@ -466,21 +465,6 @@ def get_component_cmakelists() -> str:
     # get_project_cmakelists so they reach every component, not just src/.
     link_opts = quote_cmake_args(get_cmake_link_flags(lex_cmake_build_flags("ESP-IDF")))
     link_opts_str = "\n    ".join(link_opts) if link_opts else ""
-    main_cmake = ""
-    if (
-        get_esp32_variant() == VARIANT_ESP32S3
-        and CORE.target_framework == Framework.ESP_IDF
-    ):
-        main_cmake = """
-# Keep Xtensa L32R literal pools in range in large generated applications.
-# The shared GCC precompiled header is built with different target options.
-if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/main.cpp" APPEND
-        PROPERTY COMPILE_OPTIONS -mtext-section-literals)
-    set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/main.cpp"
-        PROPERTY SKIP_PRECOMPILE_HEADERS ON)
-endif()
-"""
     src_cmake = "\n".join(CORE.data[KEY_ESP32].get(KEY_SRC_CMAKE, []))
 
     return f"""\
@@ -527,7 +511,12 @@ idf_component_register(
 target_link_options(${{COMPONENT_LIB}} PUBLIC
     {link_opts_str}
 )
-{main_cmake}{src_cmake}
+{src_cmake}
+# Large generated setup functions can need literal pools within the function.
+# Use the same Xtensa option for the application sources and the shared PCH.
+if(CONFIG_IDF_TARGET_ARCH_XTENSA AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(${{COMPONENT_LIB}} PRIVATE -mauto-litpools)
+endif()
 {_pch_cmake_block()}"""
 
 
