@@ -512,6 +512,11 @@ target_link_options(${{COMPONENT_LIB}} PUBLIC
     {link_opts_str}
 )
 {src_cmake}
+# Large generated setup functions can need literal pools within the function.
+# Use the same Xtensa option for the application sources and the shared PCH.
+if(CONFIG_IDF_TARGET_ARCH_XTENSA AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(${{COMPONENT_LIB}} PRIVATE -mauto-litpools)
+endif()
 {_pch_cmake_block()}"""
 
 
