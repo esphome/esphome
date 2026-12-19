@@ -182,13 +182,18 @@ def test_delay_before_an_object(generate_main) -> None:
 
 
 def test_wait_until_takes_runs_on_both_sides(generate_main) -> None:
-    """A wait_until and the runs around it are one ApplyAsyncAction, still a registered component."""
+    """A wait_until and the runs around it are one ApplyWaitUntilAction, still a registered component."""
     main_cpp = generate_main(CONFIG)
     (wait,) = _actions_of(main_cpp, _automation(main_cpp, "wait_both"))
-    before, after = async_functions(main_cpp, wait, "WaitUntilAction")
+    before, after = async_functions(main_cpp, wait, "ApplyWaitUntilAction")
     assert '"WAIT_UNTIL before"' in function_body(main_cpp, before)
     assert '"WAIT_UNTIL after"' in function_body(main_cpp, after)
-    assert re.search(rf"\b{wait}->set_timeout_value\(", main_cpp)
+    # The 2 s timeout is in the fold's flash entry
+    entry = re.match(
+        r"ApplyWaitUntilAction<>\((\w+),", constructed(main_cpp, wait)
+    ).group(1)
+    assert re.search(rf"\b{entry}\[\] PROGMEM = .*?return 2000;", main_cpp, re.DOTALL)
+    assert f"{wait}->set_timeout_value(" not in main_cpp
     # Registered after it is built, as a plain wait_until is
     assert main_cpp.index(f"new({wait})") < main_cpp.index(
         f"App.register_component_({wait}"
@@ -199,10 +204,16 @@ def test_wait_until_takes_only_the_run_after(generate_main) -> None:
     """A wait_until first in the list takes only the run after it."""
     main_cpp = generate_main(CONFIG)
     (wait,) = _actions_of(main_cpp, _automation(main_cpp, "wait_after_only"))
-    none, after = async_functions(main_cpp, wait, "WaitUntilAction")
+    none, after = async_functions(main_cpp, wait, "ApplyWaitUntilAction")
     assert none == "nullptr"
     assert '"WAIT_UNTIL only after"' in function_body(main_cpp, after)
-    assert f"{wait}->set_timeout_value(" not in main_cpp
+    # No timeout: the entry's last field is nullptr
+    entry = re.match(
+        r"ApplyWaitUntilAction<>\((\w+),", constructed(main_cpp, wait)
+    ).group(1)
+    assert re.search(
+        rf"\b{entry}\[\] PROGMEM = \{{\{{\{{\w+, \w+\}}, nullptr\}}\}};", main_cpp
+    )
 
 
 def test_wait_until_with_type_id_keeps_its_object(generate_main) -> None:

@@ -600,20 +600,14 @@ template<typename... Ts> void RepeatLoopContinuation<Ts...>::play(const uint32_t
  * (e.g., rapid button presses, high-frequency sensor updates), so we use
  * queue-based storage for correctness.
  */
-template<typename... Ts> class WaitUntilAction : public QueuedAsyncAction<Ts...> {
+template<typename... Ts> class WaitUntilActionBase : public QueuedAsyncAction<Ts...> {
  public:
-  WaitUntilAction(Condition<Ts...> *condition) : condition_(condition) {}
-
-  TEMPLATABLE_VALUE(uint32_t, timeout_value)
-
-  void play_complex(const Ts &...x) override {
-    this->num_running_++;
-    this->wait_(this, x...);
-  }
+  explicit WaitUntilActionBase(Condition<Ts...> *condition) : condition_(condition) {}
 
   void loop() override {
-    // Safe to use cached time - only called from Application::loop()
-    if (this->num_running_ > 0 && !this->process_queue_(App.get_loop_component_start_time())) {
+    // Safe to use cached time - only called from Application::loop(). Also turns the loop off before the first
+    // wait, so no setup() is needed.
+    if (this->num_running_ == 0 || !this->process_queue_(App.get_loop_component_start_time())) {
       // If queue is now empty, disable loop until next play_complex
       this->disable_loop();
     }
@@ -628,8 +622,22 @@ template<typename... Ts> class WaitUntilAction : public QueuedAsyncAction<Ts...>
   }
 
  protected:
+  // Plain sentinel instead of optional<uint32_t> keeps each queued wait 4 bytes smaller
+  static constexpr uint32_t NO_TIMEOUT = UINT32_MAX;
+
+  /// Starts the wait with the timeout of `self`: a fold keeps it in its flash entry.
+  template<class Self> void ESPHOME_ALWAYS_INLINE wait_(Self *self, const Ts &...x) {
+    uint32_t timeout;
+    if constexpr (requires { self->entry_; }) {
+      timeout = self->entry_->timeout != nullptr ? self->entry_->timeout(x...) : NO_TIMEOUT;
+    } else {
+      timeout = self->timeout_ms_(x...);
+    }
+    this->wait_for_(timeout, x...);
+  }
+
   /// Continues at once if the condition holds, else queues the wait; the run continues through resume_().
-  void wait_(const void * /*self*/, const Ts &...x) {
+  void wait_for_(uint32_t timeout, const Ts &...x) {
     // Check if we can continue immediately.
     if (this->condition_->check(x...)) {
       if (this->num_running_ > 0) {
@@ -640,7 +648,6 @@ template<typename... Ts> class WaitUntilAction : public QueuedAsyncAction<Ts...>
 
     // Store for later processing
     auto now = millis();
-    auto timeout = this->timeout_value_.value_or(x..., NO_TIMEOUT);
     this->var_queue_.emplace_back(now, timeout, x...);
 
     // Do immediate check with fresh timestamp - don't call loop() synchronously!
@@ -650,8 +657,6 @@ template<typename... Ts> class WaitUntilAction : public QueuedAsyncAction<Ts...>
       this->enable_loop();
     }
   }
-  // Plain sentinel instead of optional<uint32_t> keeps each queued wait 4 bytes smaller
-  static constexpr uint32_t NO_TIMEOUT = UINT32_MAX;
 
   struct QueueItem {
     QueueItem(uint32_t start, uint32_t timeout, const Ts &...x) : start(start), timeout(timeout), args(x...) {}
@@ -710,5 +715,30 @@ template<typename... Ts> class WaitUntilAction : public QueuedAsyncAction<Ts...>
   // Bumped by stop() so process_queue_() can detect a stop from inside play_next_()
   uint8_t stop_generation_{0};
 };
+
+template<typename... Ts> class WaitUntilAction : public WaitUntilActionBase<Ts...> {
+ public:
+  WaitUntilAction(Condition<Ts...> *condition) : WaitUntilActionBase<Ts...>(condition) {}
+
+  TEMPLATABLE_VALUE(uint32_t, timeout_value)
+
+  void play_complex(const Ts &...x) override {
+    this->num_running_++;
+    this->wait_(this, x...);
+  }
+
+ protected:
+  friend WaitUntilActionBase<Ts...>;
+  uint32_t timeout_ms_(const Ts &...x) const { return this->timeout_value_.value_or(x..., this->NO_TIMEOUT); }
+};
+
+/// A fold's runs and its timeout (nullptr for none), in flash.
+template<typename... Ts> struct ApplyWaitUntilEntry : ApplyAsyncFns<Ts...> {
+  uint32_t (*timeout)(Ts...);
+};
+
+/// A wait_until with the merged runs before and after it.
+template<typename... Ts>
+using ApplyWaitUntilAction = ApplyAsyncAction<WaitUntilActionBase<Ts...>, ApplyWaitUntilEntry<Ts...>, Ts...>;
 
 }  // namespace esphome

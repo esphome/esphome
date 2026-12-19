@@ -268,6 +268,10 @@ ApplyAction = cg.esphome_ns.class_("ApplyAction", Action)
 ApplyRunAction = cg.esphome_ns.class_("ApplyRunAction", Action)
 ApplyDelayAction = cg.esphome_ns.class_("ApplyDelayAction", Action)
 ApplyDelayEntry = cg.esphome_ns.struct("ApplyDelayEntry")
+ApplyWaitUntilAction = cg.esphome_ns.class_(
+    "ApplyWaitUntilAction", Action, cg.Component
+)
+ApplyWaitUntilEntry = cg.esphome_ns.struct("ApplyWaitUntilEntry")
 ApplyCondition = cg.esphome_ns.class_("ApplyCondition", Condition)
 # A component whose logic calls fire(); FireCallback<fn, Base> implements it, so pass the base in template_args
 FiringComponent = cg.esphome_ns.class_("FiringComponent", cg.Component)
@@ -1901,13 +1905,23 @@ async def wait_until_action_to_code(
     if (timeout_conf := config.get(CONF_TIMEOUT)) is not None:
         timeout = await cg.templatable(timeout_conf, args, cg.uint32)
 
-    def emit(id_: ID, templ: cg.TemplateArguments) -> MockObj:
-        var = cg.new_Pvariable(id_, templ, condition)
+    def emit(id_: ID) -> MockObj:
+        var = cg.new_Pvariable(id_, template_arg, condition)
         cg.add_optional(var.set_timeout_value, timeout)
         register_component_now(var)
         return var
 
-    return _collect_async(action_id, emit)
+    def emit_folded(id_: ID, fns: list[SafeExpType]) -> MockObj:
+        id_.type = ApplyWaitUntilAction
+        entry_type = ApplyWaitUntilEntry.template(template_arg)
+        entry = async_fold_entry(
+            entry_type, fns, cg.nullptr if timeout is None else timeout
+        )
+        var = cg.new_Pvariable(id_, template_arg, entry, condition)
+        register_component_now(var)
+        return var
+
+    return _collect_async(action_id, emit, emit_folded)
 
 
 # Lambda executes user C++ inline and returns — synchronous by execution model.

@@ -117,17 +117,22 @@ class ReadyCondition : public Condition<RunState *> {
   bool ready{false};
 };
 
+uint32_t no_timeout_yet(RunState * /*state*/) { return 1000000; }
+
 struct WaitUntilKind {
   using Plain = WaitUntilAction<RunState *>;
-  template<auto Before, auto After> struct Wait {
+  // The entry pointer replaces the timeout
+  static constexpr size_t EXTRA_SIZE = 0;
+  template<auto Before, auto After, auto Timeout = nullptr> struct Wait {
     // The queued resume: loop() continues the waits whose condition now holds
     void end_wait() {
       this->condition.ready = true;
       this->action.loop();
     }
-    using Folded = ApplyAsyncAction<Plain, Before, After, RunState *>;
+    using Folded = ApplyWaitUntilAction<RunState *>;
+    static constexpr ApplyWaitUntilEntry<RunState *> ENTRY{{Before, After}, Timeout};
     ReadyCondition condition;
-    Folded action{&this->condition};
+    Folded action{&ENTRY, &this->condition};
   };
 };
 
@@ -273,13 +278,34 @@ TEST(ApplyAsyncWaitUntilAction, ConditionAlreadyTrueContinuesAtOnce) {
   EXPECT_FALSE(f.list_.is_running());
 }
 
-TEST(ApplyAsyncWaitUntilAction, ElapsedTimeoutRunsAfter) {
-  Fixture<WaitUntilKind, before_run, after_run> f;
-  f.wait_.action.set_timeout_value([](RunState *) -> uint32_t { return 0; });
+uint32_t timed_out(RunState * /*state*/) { return 0; }
 
-  f.list_.play(&f.state_);
-  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 3, 4, 5}));
-  EXPECT_FALSE(f.list_.is_running());
+TEST(ApplyAsyncWaitUntilAction, ElapsedTimeoutRunsAfter) {
+  WaitUntilKind::Wait<before_run, after_run, timed_out> wait;
+  RecordAction next;
+  ActionList<RunState *> list;
+  list.add_action(&wait.action);
+  list.add_action(&next);
+  RunState state;
+
+  list.play(&state);
+  EXPECT_EQ(state.log, (std::vector<int>{1, 2, 3, 4, 5}));
+  EXPECT_FALSE(list.is_running());
+}
+
+TEST(ApplyAsyncWaitUntilAction, PendingTimeoutKeepsWaiting) {
+  WaitUntilKind::Wait<before_run, after_run, no_timeout_yet> wait;
+  RecordAction next;
+  ActionList<RunState *> list;
+  list.add_action(&wait.action);
+  list.add_action(&next);
+  RunState state;
+
+  // play() checks the queue at once with a fresh timestamp
+  list.play(&state);
+  EXPECT_EQ(state.log, (std::vector<int>{1, 2}));
+  EXPECT_TRUE(list.is_running());
+  list.stop();
 }
 
 namespace {
