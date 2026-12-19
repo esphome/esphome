@@ -154,6 +154,14 @@ TEST(EventPool, WordSlotsLiveOutsideThePool) {
     EXPECT_EQ(created.count(pool.allocate()), 1u);
 }
 
+TEST(EventPool, WarmFillsHeapSlots) {
+  esphome::EventPool<PoolItem, 4, true> pool;
+  EXPECT_TRUE(pool.warm());
+  for (size_t i = 0; i < 4; i++)
+    EXPECT_NE(pool.allocate(), nullptr);
+  EXPECT_EQ(pool.allocate(), nullptr);
+}
+
 TEST(LockFreeQueueWordSlots, FifoAcrossWrapAround) {
   esphome::LockFreeQueue<PoolItem, 4, true> q;
   ASSERT_NE(q.slot_storage(), nullptr);
