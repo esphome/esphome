@@ -3,7 +3,10 @@
 #include "esphome/components/canbus/canbus.h"
 #include "esphome/components/spi/spi.h"
 #include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
 #include "mcp2515_defs.h"
+
+#include <array>
 
 namespace esphome::mcp2515 {
 static const uint32_t SPI_CLOCK = 10000000;  // 10MHz
@@ -83,6 +86,17 @@ class MCP2515 final : public canbus::Canbus,
   CanctrlReqopMode mcp_mode_ = CANCTRL_REQOP_NORMAL;
 
   uint8_t last_error_flags_{0};
+
+  // Frames drained from the hardware RX buffers in a single pass are staged here so one status
+  // read plus both buffers are consumed before returning to the caller. Two frames max, no heap.
+  std::array<struct canbus::CanFrame, N_RXBUFFERS> rx_fifo_{};
+  size_t rx_fifo_len_{0};
+  size_t rx_fifo_pos_{0};
+
+  // While frames are pending in the hardware RX buffers, request the main loop to run
+  // continuously so Canbus::loop() is polled back-to-back instead of at the default 16 ms
+  // cadence. Stopped again as soon as the buffers come back empty.
+  HighFrequencyLoopRequester high_freq_;
 
   bool setup_internal() override;
   canbus::CanEventFlags get_events() override;
