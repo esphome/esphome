@@ -552,7 +552,6 @@ void ESP32BLE::loop() {
 #ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
     // Handle a copy: the pooled event may be in 32-bit-only IRAM. The copy owns any heap data.
     BLEEvent event_copy(*pooled);
-    this->ble_event_pool_.release(pooled);
     BLEEvent *ble_event = &event_copy;
 #else
     BLEEvent *ble_event = pooled;
@@ -647,10 +646,8 @@ void ESP32BLE::loop() {
       default:
         break;
     }
-#ifndef USE_ESP32_BLE_WORD_ONLY_EVENTS
     // Return the event to the pool
-    this->ble_event_pool_.release(ble_event);
-#endif
+    this->ble_event_pool_.release(pooled);
   } while (--budget != 0 && (pooled = this->ble_events_.pop()) != nullptr);
   // Stopped by the budget: run the next pass now, not after loop_interval
   if (budget == 0)
@@ -714,7 +711,6 @@ void ESP32BLE::loop_handle_state_transition_not_active_() {
   }
 }
 
-#ifndef USE_ESP32_BLE_WORD_ONLY_EVENTS
 // Helper function to load new event data based on type
 void load_ble_event(BLEEvent *event, esp_gap_ble_cb_event_t e, esp_ble_gap_cb_param_t *p) {
   event->load_gap_event(e, p);
@@ -731,7 +727,6 @@ void load_ble_event(BLEEvent *event, esp_gatts_cb_event_t e, esp_gatt_if_t i, es
   event->load_gatts_event(e, i, p);
 }
 #endif
-#endif  // USE_ESP32_BLE_WORD_ONLY_EVENTS
 
 void ESP32BLE::count_dropped_event() { global_ble->ble_events_.increment_dropped_count(); }
 
@@ -1004,7 +999,7 @@ static_assert(sizeof(decltype(((BLEEvent *) nullptr)->event_.gattc)) <=
 static_assert(sizeof(decltype(((BLEEvent *) nullptr)->event_.gatts)) <=
                   sizeof(decltype(((BLEEvent *) nullptr)->event_.gap)),
               "gatts_event struct exceeds gap_event size - union size would increase");
-#ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
+#ifdef USE_ESP32_VARIANT_ESP32
 static_assert(sizeof(BLEEvent) == 84, "a BLEEvent is 21 words; update BLE_EVENT_SIZE in esp32_ble/__init__.py");
 #endif
 

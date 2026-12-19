@@ -30,8 +30,7 @@
 
 namespace esphome::esp32_ble {
 
-// Maximum size of the BLE event queue, set by esp32_ble/__init__.py (which counts its word-only IRAM): 64 plus the
-// ring buffer esp32_ble_tracker used to have, 88 without PSRAM and 100 with it
+// Set by esp32_ble/__init__.py
 static constexpr uint8_t MAX_BLE_QUEUE_SIZE = ESPHOME_ESP32_BLE_QUEUE_SIZE;
 #ifdef USE_ESP32_VARIANT_ESP32
 // The queue and pool slot arrays go to the 32-bit-only IRAM heap when it has room
@@ -43,12 +42,11 @@ static constexpr bool BLE_QUEUE_HEAP_SLOTS = false;
 // Pooled events live in the 32-bit-only IRAM heap too, and are only ever copied in and out
 using PooledBLEEvent = BLEEventWords;
 static constexpr EventPoolStorage BLE_EVENT_POOL_STORAGE = EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY;
-#elif defined(USE_ESP32_VARIANT_ESP32)
-using PooledBLEEvent = BLEEvent;
-static constexpr EventPoolStorage BLE_EVENT_POOL_STORAGE = EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY_SLOTS;
 #else
 using PooledBLEEvent = BLEEvent;
-static constexpr EventPoolStorage BLE_EVENT_POOL_STORAGE = EventPoolStorage::EVENT_POOL_STORAGE_INLINE;
+static constexpr EventPoolStorage BLE_EVENT_POOL_STORAGE = BLE_QUEUE_HEAP_SLOTS
+                                                               ? EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY_SLOTS
+                                                               : EventPoolStorage::EVENT_POOL_STORAGE_INLINE;
 #endif
 // Handlers can be slower than the stack refills the queue (VERY_VERBOSE UART logs, heavy GATT traffic)
 static constexpr uint8_t MAX_EVENTS_PER_LOOP = 32;

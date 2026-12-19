@@ -42,7 +42,7 @@ std::array<uint8_t, 64> pattern(uint8_t seed) {
 struct ScanCase {
   uint8_t adv_len;
   uint8_t rsp_len;
-  size_t words;  // union words the pooled copy carries; the type word always goes too
+  size_t data_words;  // words of ble_adv the pooled copy carries after the header words
 };
 
 esp_ble_gap_cb_param_t scan_param(uint8_t adv_len, uint8_t rsp_len, const std::array<uint8_t, 64> &adv) {
@@ -59,13 +59,12 @@ esp_ble_gap_cb_param_t scan_param(uint8_t adv_len, uint8_t rsp_len, const std::a
 }
 
 constexpr uint32_t STALE = 0xA5A5A5A5;
-// The word holding type_ (word 20 on the ESP32; the host doubles may differ)
-constexpr size_t TYPE_WORD = offsetof(BLEEvent, type_) / sizeof(uint32_t);
+constexpr size_t WORDS = BLEEventWords::WORDS;
 
 class BLEEventWordsScan : public ::testing::TestWithParam<ScanCase> {};
 
 TEST_P(BLEEventWordsScan, RoundTripsTheUsedFields) {
-  const auto [adv_len, rsp_len, words] = GetParam();
+  const auto [adv_len, rsp_len, data_words] = GetParam();
   const auto adv = pattern(3);
   auto param = scan_param(adv_len, rsp_len, adv);
   BLEEvent built(ESP_GAP_BLE_SCAN_RESULT_EVT, &param);
@@ -85,18 +84,22 @@ TEST_P(BLEEventWordsScan, RoundTripsTheUsedFields) {
 }
 
 TEST_P(BLEEventWordsScan, CopyInStoresOnlyTheUsedWords) {
-  const auto [adv_len, rsp_len, words] = GetParam();
+  const auto [adv_len, rsp_len, data_words] = GetParam();
+  const size_t words = HEADER_WORDS + data_words;
   auto param = scan_param(adv_len, rsp_len, pattern(3));
   BLEEvent built(ESP_GAP_BLE_SCAN_RESULT_EVT, &param);
   BLEEventWords pooled;
   std::fill(std::begin(pooled.words), std::end(pooled.words), STALE);
   built.move_to(pooled);
-  EXPECT_EQ(std::count(pooled.words + words, pooled.words + TYPE_WORD, STALE), TYPE_WORD - words);
-  EXPECT_EQ(pooled.words[TYPE_WORD] & 0xFF, BLEEvent::GAP);
+  EXPECT_EQ(std::count(pooled.words, pooled.words + words, STALE), 0);
+  EXPECT_EQ(std::count(pooled.words + words, pooled.words + WORDS, STALE), WORDS - words);
+  // type_ is the first byte
+  EXPECT_EQ(pooled.words[0] & 0xFF, BLEEvent::GAP);
 }
 
 TEST_P(BLEEventWordsScan, CopyOutLoadsOnlyTheUsedWords) {
-  const auto [adv_len, rsp_len, words] = GetParam();
+  const auto [adv_len, rsp_len, data_words] = GetParam();
+  const size_t words = HEADER_WORDS + data_words;
   auto param = scan_param(adv_len, rsp_len, pattern(3));
   BLEEvent built(ESP_GAP_BLE_SCAN_RESULT_EVT, &param);
   BLEEventWords pooled{};
@@ -106,18 +109,19 @@ TEST_P(BLEEventWordsScan, CopyOutLoadsOnlyTheUsedWords) {
   storage.fill(STALE);
   auto *copy = new (storage.data()) BLEEvent(pooled);
   EXPECT_EQ(std::count(storage.begin(), storage.begin() + words, STALE), 0);
-  EXPECT_EQ(std::count(storage.begin() + words, storage.begin() + TYPE_WORD, STALE), TYPE_WORD - words);
+  EXPECT_EQ(std::count(storage.begin() + words, storage.end(), STALE), WORDS - words);
   EXPECT_EQ(copy->type(), BLEEvent::GAP);
   copy->~BLEEvent();
 }
 
-// ble_adv starts 15 bytes into the event, so 4 header words hold up to one data byte
+// ble_adv starts on a word boundary after the header words (5 on the ESP32)
 INSTANTIATE_TEST_SUITE_P(Lengths, BLEEventWordsScan,
-                         ::testing::Values(ScanCase{0, 0, 4}, ScanCase{1, 0, 4}, ScanCase{0, 1, 4}, ScanCase{1, 1, 5},
-                                           ScanCase{31, 0, 12}, ScanCase{0, 31, 12}, ScanCase{31, 12, 15},
-                                           ScanCase{31, 31, 20}, ScanCase{62, 0, 20}, ScanCase{0, 62, 20}));
+                         ::testing::Values(ScanCase{0, 0, 0}, ScanCase{1, 0, 1}, ScanCase{0, 1, 1}, ScanCase{1, 1, 1},
+                                           ScanCase{4, 0, 1}, ScanCase{5, 0, 2}, ScanCase{31, 0, 8}, ScanCase{0, 31, 8},
+                                           ScanCase{31, 12, 11}, ScanCase{31, 31, 16}, ScanCase{62, 0, 16},
+                                           ScanCase{0, 62, 16}));
 
-TEST(BLEEventWords, ScanLengthsPastTheDataStopAtTheUnion) {
+TEST(BLEEventWords, ScanLengthsPastTheDataStopAtTheEvent) {
   auto param = scan_param(200, 200, pattern(3));
   BLEEvent built(ESP_GAP_BLE_SCAN_RESULT_EVT, &param);
   struct {
