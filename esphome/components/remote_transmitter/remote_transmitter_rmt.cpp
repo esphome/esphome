@@ -280,7 +280,12 @@ void RemoteTransmitterComponent::send_internal(uint32_t send_times, uint32_t sen
   }
 
   if ((this->rmt_temp_.data() == nullptr) || this->rmt_temp_.size() <= offset) {
-    ESP_LOGE(TAG, "Empty data");
+    const LogString *reason = LOG_STR("Empty data");
+#ifdef USE_REMOTE_TRANSMITTER_WORD_BUFFER
+    if (this->rmt_temp_.failed())
+      reason = LOG_STR("Out of memory for RMT symbols");
+#endif
+    ESP_LOGE(TAG, "%s", LOG_STR_ARG(reason));
     this->fire_transmit_();
     this->fire_complete_(false);
     return;

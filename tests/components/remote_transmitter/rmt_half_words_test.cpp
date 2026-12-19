@@ -47,6 +47,7 @@ TEST(RmtHalfWords, GrowsPastReserveAndKeepsCapacity) {
     expected.push_back(v | (v & 1) << 15);
   }
   EXPECT_EQ(unpack(buf), expected);
+  EXPECT_FALSE(buf.failed());
   const size_t capacity = buf.capacity();
   EXPECT_GE(capacity, 41u);
   buf.clear();
