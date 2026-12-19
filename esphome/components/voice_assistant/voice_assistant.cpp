@@ -878,9 +878,10 @@ void VoiceAssistant::defer_idle_event_() {
   // The microphone is finishing the old client's run while the new subscriber waits for on_client_connected.
   if (this->client_connected_pending_)
     return;
-  // Queue after on_end. A disconnect can report idle, but a new subscription must not inherit it.
+  // Queue after on_end. Allow a disconnect on its own, but never pass the old event to a new subscriber.
   this->defer([this, generation = this->client_generation_]() {
-    if (this->state_ == State::IDLE && this->client_generation_ == generation)
+    const uint8_t changes = this->client_generation_ - generation;
+    if (this->state_ == State::IDLE && (changes == 0 || (changes == 1 && this->api_client_ == nullptr)))
       this->event_callback_.call(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_IDLE);
   });
 }

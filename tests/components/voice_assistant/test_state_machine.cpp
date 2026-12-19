@@ -866,6 +866,17 @@ TEST_F(VoiceAssistantStateMachine, ResponseTextQueuedBeforeAReplacementIsNotShow
   EXPECT_EQ(this->text_fired(TriggerEvent::VOICE_ASSISTANT_EVENT_TTS_START), 0);
 }
 
+TEST_F(VoiceAssistantStateMachine, DisconnectAfterRunEndStillSignalsIdle) {
+  this->start_pipeline();
+  this->hear_command();
+  // The client disconnects before the scheduler delivers on_idle. No replacement subscribes.
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+  this->va_.client_subscription(&this->connection_, false);
+  this->run_loop();
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_IDLE), 1);
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_END), 0);
+}
+
 TEST_F(VoiceAssistantStateMachine, EventsQueuedBeforeAReplacementDoNotFire) {
   this->start_pipeline();
   this->hear_command();
