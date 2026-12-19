@@ -140,14 +140,14 @@ def _run_link_word_data(map_file: str, cmd: list[str]) -> int:
             in_iram += size
         else:
             in_dram += size
-    iram = f" (IRAM used {usage[_IRAM_REGION]} B)" if _IRAM_REGION in usage else ""
+    used = f" ({usage[_IRAM_REGION]} B used)" if _IRAM_REGION in usage else ""
     if in_iram:
-        print(f"ESP8266 word data: moved {in_iram} B to IRAM{iram}")
+        print(f"ESP8266 word data: moved {in_iram} B to IRAM{used}")
     if in_dram:
         why = "IRAM overflowed" if overflowed else "not placed in IRAM"
-        print(f"ESP8266 word data: kept {in_dram} B in DRAM ({why}){iram}")
+        print(f"ESP8266 word data: kept {in_dram} B in DRAM: {why}{used}")
     elif overflowed and not in_iram:
-        print(f"ESP8266 word data: relinked after an {_IRAM_REGION} overflow{iram}")
+        print(f"ESP8266 word data: relinked after an {_IRAM_REGION} overflow{used}")
     return 0
 
 

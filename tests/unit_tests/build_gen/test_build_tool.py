@@ -299,7 +299,7 @@ def test_link_word_data_fits_in_iram(
         "-Wl,--print-memory-usage",
     ]
     out = capsys.readouterr().out
-    assert "moved 512 B to IRAM (IRAM used 30000 B)" in out
+    assert "moved 512 B to IRAM (30000 B used)" in out
     assert "Memory region" not in out
 
 
@@ -315,7 +315,7 @@ def test_link_word_data_overflow_relinks_in_dram(
         "-Lld/word_dram",
     ]
     out = capsys.readouterr().out
-    assert "kept 512 B in DRAM (IRAM overflowed" in out
+    assert "kept 512 B in DRAM: IRAM overflowed (30000 B used)\n" in out
     # The failed IRAM link's errors are not shown
     assert "iram1_0_seg'" not in out
 
@@ -395,9 +395,9 @@ def test_link_word_data_reports_where_the_section_landed(
     assert rc == 0
     assert mock_run.call_count == 1
     out = capsys.readouterr().out
-    assert "kept 512 B in DRAM (not placed in IRAM)\n" in out
+    assert "kept 512 B in DRAM: not placed in IRAM\n" in out
     # No usage table parsed: no IRAM figure instead of a wrong 0
-    assert "IRAM used" not in out
+    assert "B used" not in out
 
 
 def test_link_word_data_relink_without_word_data_is_reported(
@@ -408,7 +408,7 @@ def test_link_word_data_relink_without_word_data_is_reported(
     assert rc == 0
     assert mock_run.call_count == 2
     assert (
-        "ESP8266 word data: relinked after an iram1_0_seg overflow (IRAM used 30000 B)"
+        "ESP8266 word data: relinked after an iram1_0_seg overflow (30000 B used)"
         in capsys.readouterr().out
     )
 
