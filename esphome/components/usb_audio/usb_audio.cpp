@@ -118,9 +118,12 @@ void USBAudioComponent::dump_config() {
                 "USB Audio:\n"
                 "  Device connected: %s\n"
                 "  Speaker registered: %s\n"
-                "  Microphone registered: %s",
+                "  Speaker device: %04X:%04X (0000 is any)\n"
+                "  Microphone registered: %s\n"
+                "  Microphone device: %04X:%04X (0000 is any)",
                 YESNO(speaker.handle.load() != nullptr || microphone.handle.load() != nullptr),
-                YESNO(speaker.platform != nullptr), YESNO(microphone.platform != nullptr));
+                YESNO(speaker.platform != nullptr), speaker.vid, speaker.pid, YESNO(microphone.platform != nullptr),
+                microphone.vid, microphone.pid);
 }
 
 bool USBAudioComponent::teardown() {
@@ -334,6 +337,8 @@ void USBAudioComponent::open_stream_(Endpoint endpoint, uint8_t addr, uint8_t if
   op.endpoint = endpoint;
   op.addr = addr;
   op.iface_num = iface_num;
+  op.vid = ep.vid;
+  op.pid = ep.pid;
   if (!this->queue_op_(op)) {
     // The event is already off the queue, so post it again for a later loop() instead of losing the device.
     USBAudioEvent event;
@@ -362,6 +367,14 @@ void USBAudioComponent::on_opened_(const USBAudioEvent &event) {
     // Only a pending open can still claim an entry; a failed one reports no handle, so its entry would stay behind
     // and could match a later device that reuses the freed handle.
     this->lost_while_opening_.fill(nullptr);
+  }
+  if (event.ignored) {
+    // Another device than the configured one; wait for the next connect, or try the one that arrived meanwhile.
+    if (ep.connect_deferred) {
+      ep.connect_deferred = false;
+      this->open_stream_(event.endpoint, ep.deferred_addr, ep.deferred_iface);
+    }
+    return;
   }
   if (!event.ok) {
     if (ep.connect_deferred) {
@@ -651,6 +664,20 @@ void USBAudioComponent::run_op_(const Op &op) {
       esp_err_t err = uac_host_device_open(&dev_cfg, &handle);
       if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to open %s interface: %s", LOG_STR_ARG(name), esp_err_to_name(err));
+      } else if (op.vid != 0 || op.pid != 0) {
+        uac_host_dev_info_t info{};
+        if (uac_host_get_device_info(handle, &info) == ESP_OK &&
+            ((op.vid != 0 && info.VID != op.vid) || (op.pid != 0 && info.PID != op.pid))) {
+          ESP_LOGD(TAG, "Ignoring %s interface of %04X:%04X", LOG_STR_ARG(name), info.VID, info.PID);
+          uac_host_device_close(handle);
+          result.type = USBAudioEvent::Type::OPENED;
+          result.ok = false;
+          result.ignored = true;
+          result.addr = op.addr;
+          result.iface_num = op.iface_num;
+          this->post_event_(result);
+          return;
+        }
       }
       result.type = USBAudioEvent::Type::OPENED;
       result.ok = err == ESP_OK;

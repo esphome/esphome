@@ -79,6 +79,8 @@ struct USBAudioEvent {
   // STARTED: the start will fail the same way until the device reconnects: the device does not support the configured
   // format, or the host cannot allocate its pipe.
   bool rejected{false};
+  // OPENED: the device is not the one the platform is configured for; the worker closed it again.
+  bool ignored{false};
 };
 
 class USBAudioComponent : public Component {
@@ -90,8 +92,13 @@ class USBAudioComponent : public Component {
   float get_setup_priority() const override { return setup_priority::BUS - 1.0f; }
   bool teardown() override;
 
-  void register_speaker(USBAudioStream *speaker) { this->endpoint_(Endpoint::SPEAKER).platform = speaker; }
-  void register_microphone(USBAudioStream *microphone) { this->endpoint_(Endpoint::MICROPHONE).platform = microphone; }
+  /// A vid or pid of 0 matches any device.
+  void register_speaker(USBAudioStream *speaker, uint16_t vid, uint16_t pid) {
+    this->register_endpoint_(Endpoint::SPEAKER, speaker, vid, pid);
+  }
+  void register_microphone(USBAudioStream *microphone, uint16_t vid, uint16_t pid) {
+    this->register_endpoint_(Endpoint::MICROPHONE, microphone, vid, pid);
+  }
 
   /// Main loop only. An open speaker is available even while idle.
   /// If the initial open and the idle retry both fail, the speaker stays unavailable. A playback request or a
@@ -126,6 +133,9 @@ class USBAudioComponent : public Component {
     // A lost device, closed by the worker once the platform reports stream_idle().
     uac_host_device_handle_t closing{nullptr};
     USBAudioStream *platform{nullptr};
+    // The device the platform is configured for; 0 matches any.
+    uint16_t vid{0};
+    uint16_t pid{0};
     uint8_t iface{0};
     bool stream_started{false};
     // The platform asked for the stream and has not stopped it.
@@ -170,6 +180,9 @@ class USBAudioComponent : public Component {
     };
 
     uac_host_device_handle_t handle{nullptr};
+    // OPEN: the device the platform is configured for; 0 matches any.
+    uint16_t vid{0};
+    uint16_t pid{0};
     uint8_t addr{0};
     uint8_t iface_num{0};
     // RESUME: copied to the result, see EndpointState::request_seq.
@@ -182,6 +195,12 @@ class USBAudioComponent : public Component {
 
   EndpointState &endpoint_(Endpoint endpoint) { return this->endpoints_[static_cast<size_t>(endpoint)]; }
   const EndpointState &endpoint_(Endpoint endpoint) const { return this->endpoints_[static_cast<size_t>(endpoint)]; }
+  void register_endpoint_(Endpoint endpoint, USBAudioStream *platform, uint16_t vid, uint16_t pid) {
+    auto &ep = this->endpoint_(endpoint);
+    ep.platform = platform;
+    ep.vid = vid;
+    ep.pid = pid;
+  }
   void process_events_(uint32_t now);
   void process_event_(const USBAudioEvent &event, uint32_t now);
   void open_stream_(Endpoint endpoint, uint8_t addr, uint8_t iface_num);

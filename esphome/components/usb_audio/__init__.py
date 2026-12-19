@@ -2,6 +2,7 @@ from collections.abc import Callable
 
 import esphome.codegen as cg
 from esphome.components import audio, esp32, usb_host
+from esphome.components.const import CONF_PID
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BITS_PER_SAMPLE,
@@ -51,6 +52,9 @@ def stream_schema(default_sample_rate: int, default_num_channels: int) -> cv.Sch
             ),
             # The default depends on the format; see apply_buffer_size()
             cv.Optional(CONF_BUFFER_SIZE): cv.positive_not_null_int,
+            # 0 takes the first device that offers the stream
+            cv.Optional(usb_host.CONF_VID, default=0): cv.hex_uint16_t,
+            cv.Optional(CONF_PID, default=0): cv.hex_uint16_t,
         }
     ).extend(cv.COMPONENT_SCHEMA)
 

@@ -1,5 +1,6 @@
 import esphome.codegen as cg
-from esphome.components import microphone
+from esphome.components import microphone, usb_host
+from esphome.components.const import CONF_PID
 import esphome.config_validation as cv
 from esphome.const import CONF_BUFFER_SIZE, CONF_ID, CONF_SAMPLE_RATE
 from esphome.types import ConfigType
@@ -63,4 +64,4 @@ async def to_code(config: ConfigType) -> None:
     await microphone.register_microphone(var, config)
     hub = await cg.get_variable(config[CONF_USB_AUDIO_ID])
     await cg.register_parented(var, hub)
-    cg.add(hub.register_microphone(var))
+    cg.add(hub.register_microphone(var, config[usb_host.CONF_VID], config[CONF_PID]))
