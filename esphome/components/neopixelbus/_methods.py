@@ -204,7 +204,7 @@ class MethodDescriptor:
     method_schema: Any
     to_code: Any
     supported_chips: list[str]
-    extra_validate: Any = None
+    extra_validate: Any
 
 
 METHODS = {

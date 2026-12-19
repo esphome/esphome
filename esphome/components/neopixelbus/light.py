@@ -114,8 +114,7 @@ def _validate(config):
     method_desc = METHODS[method_type]
     if variant not in method_desc.supported_chips:
         raise cv.Invalid(f"Method {method_type} does not support {variant}")
-    if method_desc.extra_validate is not None:
-        method_desc.extra_validate(config)
+    method_desc.extra_validate(config)
 
     return config
 
