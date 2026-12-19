@@ -31,7 +31,10 @@ static constexpr uint8_t INITIAL_CHECK_MAX_ATTEMPTS = 6;
 
 void HttpRequestUpdate::setup() {
   ota::get_global_ota_callback()->add_global_state_listener(this);
+  this->arm_boot_check_();
+}
 
+void HttpRequestUpdate::arm_boot_check_() {
   // Check periodically until network is ready
   // Only if update interval is > total retry window to avoid redundant checks
   if (this->get_update_interval() != SCHEDULER_DONT_RUN &&
