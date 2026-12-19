@@ -33,7 +33,7 @@ def test_bare_receiver_emits_no_counts(
     component_config_path: Callable[[str], Path],
 ) -> None:
     main_cpp = generate_main(component_config_path("receiver_bare.yaml"))
-    assert "esphome::word_only_alloc<uint32_t>(780)" in (main_cpp)
+    assert "esphome::word_only_alloc<uint32_t>(780)" in main_cpp
     assert get_define_value("REMOTE_BASE_DUMPER_COUNT") is None
     assert get_define_value("REMOTE_BASE_LISTENER_COUNT") is None
 
