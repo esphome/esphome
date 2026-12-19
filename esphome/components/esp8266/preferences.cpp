@@ -190,10 +190,9 @@ bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
 void ESP8266Preferences::setup() {
   ESP_LOGVV(TAG, "Loading preferences from flash");
   // Before global_preferences is set, so nothing reads or writes it earlier; never freed
-  s_flash_storage = static_cast<uint32_t *>(word_only_calloc(ESP8266_FLASH_STORAGE_SIZE));
+  s_flash_storage = word_only_alloc<uint32_t>(ESP8266_FLASH_STORAGE_SIZE);
   if (s_flash_storage == nullptr) {
-    // Flash preferences then load and save nothing
-    s_prevent_write = true;
+    // Flash preferences then load and save nothing (dump_config() says so); RTC ones are unaffected
     return;
   }
   {
@@ -296,7 +295,11 @@ void setup_preferences() {
 }
 void preferences_prevent_write(bool prevent) { s_prevent_write = prevent; }
 
-void dump_flash_storage() {
+void ESP8266Preferences::dump_config() {
+  if (s_flash_storage == nullptr) {
+    ESP_LOGE(TAG, "Flash preference buffer allocation failed; flash preferences disabled");
+    return;
+  }
   const auto addr = reinterpret_cast<uintptr_t>(s_flash_storage);
   ESP_LOGCONFIG(TAG, "IRAM word data: %u B at 0x%08X %s, %u B IRAM free",
                 static_cast<unsigned>(ESP8266_FLASH_STORAGE_SIZE * 4), static_cast<unsigned>(addr),

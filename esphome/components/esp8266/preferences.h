@@ -19,14 +19,14 @@ class ESP8266Preferences final : public PreferencesMixin<ESP8266Preferences> {
   }
   bool sync();
   bool reset();
+  /// Where the flash preference buffer landed.
+  void dump_config();
 
   uint32_t current_offset = 0;
   uint32_t current_flash_offset = 0;  // in words
 };
 
 void setup_preferences();
-/// One config line: where the flash preference buffer landed.
-void dump_flash_storage();
 void preferences_prevent_write(bool prevent);
 
 }  // namespace esphome::esp8266
