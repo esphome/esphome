@@ -163,7 +163,7 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Optional(CONF_QUEUE_DEPTH, default=4): cv.int_range(min=2, max=16),
             cv.Optional(CONF_HOST, default="SPI2_HOST"): _validate_host,
-            # Drops clock pulses shorter than about 25 ns, so it is off for fast controllers.
+            # Drops clock pulses shorter than 25 to 50 ns (by variant), so it is off for fast controllers.
             cv.Optional(CONF_CLK_GLITCH_FILTER, default=False): cv.boolean,
         }
     ).extend(cv.COMPONENT_SCHEMA),
