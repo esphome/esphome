@@ -1,4 +1,5 @@
 from collections.abc import Callable
+import logging
 from typing import Any, NamedTuple
 
 from esphome import automation
@@ -40,6 +41,7 @@ from esphome.const import (
     CONF_HEAT_MODE,
     CONF_HEAT_OVERRUN,
     CONF_HUMIDITY_SENSOR,
+    CONF_ID,
     CONF_IDLE_ACTION,
     CONF_MAX_COOLING_RUN_TIME,
     CONF_MAX_HEATING_RUN_TIME,
@@ -74,6 +76,8 @@ from esphome.const import (
 )
 from esphome.helpers import cpp_string_escape
 from esphome.types import ConfigType
+
+_LOGGER = logging.getLogger(__name__)
 
 CONF_DEFAULT_PRESET = "default_preset"
 CONF_HUMIDITY_CONTROL_DEHUMIDIFY_ACTION = "humidity_control_dehumidify_action"
@@ -517,6 +521,14 @@ def validate_thermostat(config: ConfigType) -> ConfigType:
                 f"{CONF_DEFAULT_PRESET} set to '{default_preset}' but no such preset has been defined. Available presets: {[preset[CONF_NAME] for preset in presets]}"
             )
 
+    if CONF_PRESET_CHANGE in config and CONF_PRESET not in config:
+        _LOGGER.warning(
+            "Thermostat '%s' has %s but no %s, so its actions never run",
+            config[CONF_ID],
+            CONF_PRESET_CHANGE,
+            CONF_PRESET,
+        )
+
     # If restoring default preset on boot is true then ensure we have a default preset
     if (
         config.get(CONF_ON_BOOT_RESTORE_FROM) == "DEFAULT_PRESET"
@@ -720,7 +732,6 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add_optional(var.set_on_boot_restore_from, config.get(CONF_ON_BOOT_RESTORE_FROM))
 
-    # Without presets nothing can fire preset_change, so it is accepted and dropped
     if CONF_PRESET in config:
         await _build_trigger(
             var, config, CONF_PRESET_CHANGE, "get_preset_change_trigger"
