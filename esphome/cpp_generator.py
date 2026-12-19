@@ -811,49 +811,64 @@ def word_only_heap_used(*, psram: bool = False) -> bool:
     return get_esp32_variant() == VARIANT_ESP32
 
 
-def word_only_buffer(
-    owner: ID, words: "int | str | Expression", *, psram: bool = False
-) -> "MockObj":
+def word_only_buffer(owner: ID, words: int, *, psram: bool = False) -> "MockObj":
     """A ``uint32_t`` buffer of ``words`` words that is only ever accessed a whole word at a time.
 
     On the original ESP32 it is ``esphome::word_only_alloc<uint32_t>(words)``, which takes the 32-bit-only
     IRAM heap when it has room and internal DRAM otherwise; it is nullptr if both are full, which callers
-    must check. Elsewhere, or for a PSRAM buffer, it is ``static_buffer(owner, uint32_t, words, psram=psram)``.
+    must check. It counts as ``word_only_reserve()``. Elsewhere, or for a PSRAM buffer, it is
+    ``static_buffer(owner, uint32_t, words, psram=psram)``. ``words`` is an int so the IRAM can be counted.
     """
+    if not isinstance(words, int):
+        raise TypeError(
+            f"word_only_buffer() takes the size in words as an int, got {words!r}"
+        )
     if word_only_heap_used(psram=psram):
-        if isinstance(words, int) and CORE.using_toolchain_esp_idf:
-            from esphome.espidf import word_only_gates
-
-            # Allocated whatever the gates decide, so it comes off the top
-            word_only_gates.add_reserved(word_only_gates.heap_bytes(1, words * 4))
+        word_only_reserve(words * 4, psram=psram)
         # Qualified: generated IDs share the global namespace
         return MockObj(f"esphome::word_only_alloc<uint32_t>({words})", ".")
     return static_buffer(owner, MockObj("uint32_t", "::"), words, psram=psram)
 
 
-def request_word_only_iram(
+def _word_only_features_apply(psram: bool) -> bool:
+    return CORE.using_toolchain_esp_idf and word_only_heap_used(psram=psram)
+
+
+def word_only_feature(
     define: str, size: int, *, count: int = 1, psram: bool = False
 ) -> None:
-    """Ask for ``define`` to be set only when the IRAM left after the code really holds ``count`` blocks of
-    ``size`` bytes from ``word_only_alloc()``.
+    """Set ``define`` only when the IRAM left after the code holds ``count`` more ``word_only_alloc()`` blocks
+    of ``size`` bytes.
 
-    For a feature whose only cost is the code that copies its data in and out of that memory: when the
-    memory is not there the data would land in DRAM anyway, and the copies would buy nothing.
+    For a feature whose only cost is the code that copies its data in and out of the 32-bit-only IRAM heap:
+    without that memory the data would land in DRAM anyway and the copies would buy nothing. The C++ side
+    tests ``#ifdef define`` after including ``esphome/core/word_only_features.h``.
 
-    - The C++ side includes ``esphome/core/word_only_gates.h`` and tests ``#ifdef define``.
-    - The native ESP-IDF build reads the free IRAM from the linked firmware. Buffers from
-      ``word_only_buffer()`` and a 2 KB margin come first, then the requests are taken in request order
-      while they fit; the build log shows one line with each decision and why. When a decision changes, the
-      build runs again, so the define is fixed for the firmware that is produced.
-    - Off unless the buffers would use the word-only heap (the original ESP32; not with ``psram=True`` and
-      PSRAM) and the build is native ESP-IDF; on PlatformIO it is always off.
-    - Always on in testing mode, so CI compiles the gated code.
+    - Applies only to native ESP-IDF builds on the original ESP32 (not with ``psram=True`` when PSRAM is on);
+      everywhere else, PlatformIO included, the define is never set.
+    - There, the build reads the free IRAM from the linked firmware. The ``word_only_reserve()`` memory and a
+      2 KB margin come first, then the features in request order while they fit; the log shows one line with
+      each decision and why. When a decision changes, the build runs again, so it is fixed for the firmware
+      that is produced. If the free IRAM cannot be read, every feature is off.
+    - Repeated calls for one define add up.
+    - In testing mode, still only for native ESP-IDF on the original ESP32, it is always on, so CI compiles it.
     """
-    if not CORE.using_toolchain_esp_idf or not word_only_heap_used(psram=psram):
+    if not _word_only_features_apply(psram):
         return
-    from esphome.espidf import word_only_gates
+    from esphome import word_only_features
 
-    word_only_gates.add_request(define, word_only_gates.heap_bytes(count, size))
+    word_only_features.add_feature(define, word_only_features.heap_bytes(count, size))
+
+
+def word_only_reserve(size: int, *, count: int = 1, psram: bool = False) -> None:
+    """Count ``count`` ``word_only_alloc()`` blocks of ``size`` bytes that are always allocated; they come
+    ahead of every ``word_only_feature()``. ``word_only_buffer()`` does this itself.
+    """
+    if not _word_only_features_apply(psram):
+        return
+    from esphome import word_only_features
+
+    word_only_features.add_reserved(word_only_features.heap_bytes(count, size))
 
 
 def static_buffer(

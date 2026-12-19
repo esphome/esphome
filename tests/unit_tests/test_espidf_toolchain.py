@@ -157,16 +157,16 @@ def _up_to_date_compile(ninja_side_effect=None) -> Iterator[tuple]:
 
 
 @pytest.mark.parametrize(("decision_changes", "builds"), [(False, 1), (True, 2)])
-def test_run_compile_rebuilds_for_a_word_only_gate(
+def test_run_compile_rebuilds_for_a_word_only_feature(
     setup_core: Path, decision_changes: bool, builds: int
 ) -> None:
-    """The build runs again when the link changes a word-only IRAM decision."""
+    """The build runs again when the link changes a word-only IRAM feature."""
     _setup_build(setup_core)
     with (
         _up_to_date_compile() as (mock_ninja, _),
         patch.object(toolchain, "_sync_component_mirror"),
         patch.object(
-            toolchain.word_only_gates,
+            toolchain.word_only_features,
             "check_after_link",
             return_value=decision_changes,
         ),

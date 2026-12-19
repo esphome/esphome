@@ -7,7 +7,7 @@ import re
 import subprocess
 import time
 
-from esphome import loader
+from esphome import loader, word_only_features
 from esphome.compiled_config import save_compiled_config
 from esphome.config import iter_component_configs, iter_components
 from esphome.const import (
@@ -213,6 +213,7 @@ VERSION_H_TARGET = "esphome/core/version.h"
 BUILD_INFO_DATA_H_TARGET = "esphome/core/build_info_data.h"
 BUILD_INFO_DATA_CPP_TARGET = "esphome/core/build_info_data.cpp"
 ENTITY_TYPES_H_TARGET = "esphome/core/entity_types.h"
+WORD_ONLY_FEATURES_H_TARGET = "esphome/core/word_only_features.h"
 # Headers that must not be included bare from esphome.h or the clang-tidy
 # all-headers file: X-macro files and headers main.cpp includes itself.
 ESPHOME_H_EXCLUDE = {
@@ -265,6 +266,7 @@ def copy_src_tree():
             VERSION_H_TARGET,
             BUILD_INFO_DATA_H_TARGET,
             BUILD_INFO_DATA_CPP_TARGET,
+            WORD_ONLY_FEATURES_H_TARGET,
         )
     ]
     for t in ignore_targets:
@@ -306,6 +308,14 @@ def copy_src_tree():
         CORE.relative_src_path("esphome", "core", "defines.h"), generate_defines_h()
     ):
         _LOGGER.debug("Source changed: esphome/core/defines.h")
+        sources_changed = True
+    features_h = CORE.relative_src_path(*WORD_ONLY_FEATURES_H_TARGET.split("/"))
+    try:
+        previous = features_h.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        previous = ""
+    if write_file_if_changed(features_h, word_only_features.generate_header(previous)):
+        _LOGGER.debug("Source changed: %s", WORD_ONLY_FEATURES_H_TARGET)
         sources_changed = True
     write_file_if_changed(CORE.relative_build_path("README.txt"), ESPHOME_README_TXT)
     if write_file_if_changed(

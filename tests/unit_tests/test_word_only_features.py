@@ -1,0 +1,201 @@
+"""Tests for the word-only IRAM features decided after the ESP-IDF link."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+import struct
+
+import pytest
+
+from esphome import word_only_features
+from esphome.core import CORE
+from esphome.espidf import elf32
+
+FIRST = "USE_TEST_WORD_ONLY"
+SECOND = "USE_SECOND_WORD_ONLY"
+SRAM0_END = 0x400A0000
+MARGIN = word_only_features.SPARE_MARGIN
+
+
+def _elf(symbols: dict[str, int]) -> bytes:
+    """A minimal ELF32 little-endian file with a symbol table."""
+    strtab = b"\0"
+    syms = struct.pack("<IIIBBH", 0, 0, 0, 0, 0, 0)
+    for name, value in symbols.items():
+        syms += struct.pack("<IIIBBH", len(strtab), value, 0, 0, 0, 0xFFF1)
+        strtab += name.encode() + b"\0"
+    header_size = 52
+    syms_off = header_size
+    str_off = syms_off + len(syms)
+    sh_off = str_off + len(strtab)
+    header = b"\x7fELF" + bytes([1, 1, 1]) + bytes(9)
+    header += struct.pack(
+        "<HHIIIIIHHHHHH", 2, 94, 1, 0, 0, sh_off, 0, header_size, 0, 0, 40, 3, 0
+    )
+    sections = struct.pack("<10I", *([0] * 10))
+    sections += struct.pack("<10I", 0, 2, 0, 0, syms_off, len(syms), 2, 1, 4, 16)
+    sections += struct.pack("<10I", 0, 3, 0, 0, str_off, len(strtab), 0, 0, 1, 0)
+    return header + syms + strtab + sections
+
+
+@pytest.fixture
+def build(setup_core: Path) -> Path:
+    CORE.name = "test"
+    CORE.build_path = setup_core / "build"
+    CORE.relative_src_path("esphome", "core").mkdir(parents=True)
+    return setup_core
+
+
+def _write_elf(tmp_path: Path, spare: int | None) -> Path:
+    symbols = {"_sram1_iram_start": SRAM0_END}
+    if spare is not None:
+        symbols["_iram_end"] = SRAM0_END - spare
+    elf = tmp_path / "test.elf"
+    elf.write_bytes(_elf(symbols))
+    return elf
+
+
+def _header_path() -> Path:
+    return CORE.relative_src_path(*word_only_features.HEADER_TARGET.split("/"))
+
+
+def _write_header() -> str:
+    """What the writer does before every build."""
+    path = _header_path()
+    text = word_only_features.generate_header(path.read_text() if path.exists() else "")
+    path.write_text(text)
+    return text
+
+
+def test_heap_bytes_rounds_to_words_and_adds_the_block_header() -> None:
+    assert word_only_features.heap_bytes(87, 84) == 87 * 88
+    assert (
+        word_only_features.heap_bytes(1, 5)
+        == 8 + word_only_features.HEAP_BLOCK_OVERHEAD
+    )
+
+
+@pytest.mark.parametrize(("spare", "expected"), [(23116, 23116), (0, 0)])
+def test_spare_iram_reads_the_linked_symbols(
+    tmp_path: Path, spare: int, expected: int
+) -> None:
+    assert word_only_features.spare_iram(_write_elf(tmp_path, spare)) == expected
+
+
+def test_spare_iram_is_zero_when_the_code_reaches_sram1(tmp_path: Path) -> None:
+    elf = tmp_path / "test.elf"
+    elf.write_bytes(
+        _elf({"_sram1_iram_start": SRAM0_END, "_iram_end": SRAM0_END + 0x100})
+    )
+    assert word_only_features.spare_iram(elf) == 0
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        pytest.param(lambda data: data[:40], id="short_header"),
+        pytest.param(lambda data: b"\x7fELF\x02\x01" + data[6:], id="elf64"),
+        pytest.param(lambda data: data[:-30], id="truncated_section_table"),
+        pytest.param(lambda data: data[:60], id="truncated_symbols"),
+    ],
+)
+def test_elf_reader_rejects_damaged_files(tmp_path: Path, damage) -> None:
+    elf = tmp_path / "test.elf"
+    elf.write_bytes(damage(_elf({"_iram_end": 1, "_sram1_iram_start": 2})))
+    with pytest.raises(ValueError):
+        elf32.symbol_values(elf, ["_iram_end"])
+
+
+def test_header_without_features_defines_nothing(build: Path) -> None:
+    assert "#define" not in _write_header()
+
+
+def test_new_feature_starts_on_and_keeps_the_last_decision(build: Path) -> None:
+    word_only_features.add_feature(FIRST, 1000)
+    assert f"#define {FIRST}" in _write_header()
+    _header_path().write_text(f"// {FIRST}: off\n")
+    assert f"#define {FIRST}" not in _write_header()
+
+
+def test_testing_mode_compiles_the_feature(build: Path) -> None:
+    word_only_features.add_feature(FIRST, 1000)
+    _header_path().write_text(f"// {FIRST}: off\n")
+    CORE.testing_mode = True
+    assert f"#define {FIRST}" in _write_header()
+    assert not word_only_features.check_after_link(_write_elf(build, 0))
+
+
+def test_feature_turns_off_and_back_on_from_the_link(build: Path) -> None:
+    word_only_features.add_feature(FIRST, 7656)
+    word_only_features.add_reserved(712)
+    _write_header()
+    need = 7656 + 712 + MARGIN
+    # Fits: the build stands
+    assert not word_only_features.check_after_link(_write_elf(build, need))
+    # One byte short: off, and the build runs again
+    assert word_only_features.check_after_link(_write_elf(build, need - 1))
+    assert f"// {FIRST}: off" in _header_path().read_text()
+    # Same answer next time: no second rebuild
+    _write_header()
+    assert not word_only_features.check_after_link(_write_elf(build, need - 1))
+    assert word_only_features.check_after_link(_write_elf(build, need))
+    assert f"#define {FIRST}" in _header_path().read_text()
+
+
+def test_unreadable_elf_turns_every_feature_off(
+    build: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    word_only_features.add_feature(FIRST, 100)
+    word_only_features.add_feature(SECOND, 100)
+    _write_header()
+    elf = build / "test.elf"
+    elf.write_bytes(b"not an elf")
+    with caplog.at_level(logging.INFO):
+        assert word_only_features.check_after_link(elf)
+    assert "#define" not in _header_path().read_text()
+    assert any("all off, could not read" in r.message for r in caplog.records)
+
+
+def test_calls_for_one_define_add_up() -> None:
+    word_only_features.add_feature(FIRST, 100)
+    word_only_features.add_feature(FIRST, 200)
+    assert word_only_features.decide(MARGIN + 299)[0] == {FIRST: False}
+    assert word_only_features.decide(MARGIN + 300)[0] == {FIRST: True}
+
+
+@pytest.mark.parametrize(
+    ("spare", "expected"),
+    [
+        # Both fit
+        (MARGIN + 3000, {FIRST: True, SECOND: True}),
+        # Only the first request fits: it wins even though the second is smaller
+        (MARGIN + 2000, {FIRST: True, SECOND: False}),
+        # The first does not fit; the second still does
+        (MARGIN + 1500, {FIRST: False, SECOND: True}),
+        (MARGIN + 999, {FIRST: False, SECOND: False}),
+    ],
+)
+def test_features_are_taken_in_request_order(
+    spare: int, expected: dict[str, bool]
+) -> None:
+    word_only_features.add_feature(FIRST, 2000)
+    word_only_features.add_feature(SECOND, 1000)
+    assert word_only_features.decide(spare)[0] == expected
+
+
+def test_log_line_gives_each_decision_and_why(
+    build: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    word_only_features.add_reserved(500)
+    word_only_features.add_feature(FIRST, 2000)
+    word_only_features.add_feature(SECOND, 1000)
+    _write_header()
+    with caplog.at_level(logging.INFO):
+        word_only_features.check_after_link(_write_elf(build, MARGIN + 500 + 2500))
+    lines = [r.getMessage() for r in caplog.records if "Word-only IRAM" in r.message]
+    expected = (
+        f"Word-only IRAM: {MARGIN + 3000} B free after code, 500 B reserved, {MARGIN} B margin; "
+        f"{FIRST} on (2000 B), {SECOND} off (needs 1000 B, 500 B left)"
+    )
+    assert lines == [expected]
