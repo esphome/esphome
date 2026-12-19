@@ -45,7 +45,7 @@ namespace esphome::core::testing {
 
 namespace {
 
-int g_next = 0;
+int g_next = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 template<typename... Ts> void count_run(const uint8_t &running, const Ts &...x) {}
 
@@ -60,8 +60,9 @@ struct DelayKind {
   static constexpr bool SCALAR_RUN_ALLOCATES = false;
   template<typename... Ts> struct Waits {
     Waits() {
-      this->plain.set_delay([](Ts...) -> uint32_t { return 1; });
-      this->merged.set_delay([](Ts...) -> uint32_t { return 1; });
+      // By value: the delay takes a plain function of the trigger arguments
+      this->plain.set_delay([](Ts...) -> uint32_t { return 1; });   // NOLINT(performance-unnecessary-value-param)
+      this->merged.set_delay([](Ts...) -> uint32_t { return 1; });  // NOLINT(performance-unnecessary-value-param)
     }
     template<class A> void start_wait(A & /*action*/) {}
     template<class A> void end_wait(A & /*action*/) {
