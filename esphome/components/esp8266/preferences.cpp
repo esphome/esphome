@@ -15,6 +15,7 @@ extern struct rst_info resetInfo;
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/preferences_rtc.h"
+#include "esphome/core/word_access.h"
 
 #include <cstring>
 
@@ -44,10 +45,12 @@ static constexpr uint32_t MAX_PREFERENCE_WORDS = 255;
 // Smaller without restore_from_flash, when only explicit flash preferences live here
 static constexpr uint32_t ESP8266_FLASH_STORAGE_SIZE = ESP8266_PREFERENCES_FLASH_WORDS;
 
-static uint32_t
-    s_flash_storage[ESP8266_FLASH_STORAGE_SIZE];  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static bool s_prevent_write = false;              // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static bool s_flash_dirty = false;                // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// From word_only_calloc() in setup(), so usually in the IRAM left after the code: every access is
+// word_load()/word_store(). Both SDK flash calls move the buffer in 32-bit words only, so it is passed to them
+// directly. Never freed.
+static uint32_t *s_flash_storage;     // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool s_prevent_write = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool s_flash_dirty = false;    // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static inline bool esp_rtc_user_mem_read(uint32_t index, uint32_t *dest) {
   if (index >= ESP_RTC_USER_MEM_SIZE_WORDS) {
@@ -85,25 +88,29 @@ static uint32_t get_esp8266_flash_sector() {
 static uint32_t get_esp8266_flash_address() { return get_esp8266_flash_sector() * SPI_FLASH_SEC_SIZE; }
 
 static bool save_to_flash(size_t offset, const uint32_t *data, size_t len) {
+  if (s_flash_storage == nullptr)
+    return false;
   for (uint32_t i = 0; i < len; i++) {
     uint32_t j = offset + i;
     if (j >= ESP8266_FLASH_STORAGE_SIZE)
       return false;
     uint32_t v = data[i];
     uint32_t *ptr = &s_flash_storage[j];
-    if (*ptr != v)
+    if (word_load(ptr) != v)
       s_flash_dirty = true;
-    *ptr = v;
+    word_store(ptr, v);
   }
   return true;
 }
 
 static bool load_from_flash(size_t offset, uint32_t *data, size_t len) {
+  if (s_flash_storage == nullptr)
+    return false;
   for (size_t i = 0; i < len; i++) {
     uint32_t j = offset + i;
     if (j >= ESP8266_FLASH_STORAGE_SIZE)
       return false;
-    data[i] = s_flash_storage[j];
+    data[i] = word_load(&s_flash_storage[j]);
   }
   return true;
 }
@@ -150,7 +157,8 @@ struct Store {
   static constexpr size_t MAX_RECORD = PREF_MAX_BUFFER_WORDS * 4;
   bool in_flash;
   size_t size() const { return this->in_flash ? FLASH_BYTES : RTC_BYTES; }
-  bool kept() const { return this->in_flash || rtc_kept(); }
+  // Flash without its buffer keeps nothing, so no search reads the snapshot's unfilled flash half
+  bool kept() const { return this->in_flash ? s_flash_storage != nullptr : rtc_kept(); }
   bool read(size_t at, uint8_t *dest, size_t n) const {
     // Zeroed only for clang-analyzer, which cannot see the loads fill it
     memset(dest, 0, n);
@@ -182,7 +190,19 @@ bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
 
 void ESP8266Preferences::setup() {
   ESP_LOGVV(TAG, "Loading preferences from flash");
-
+  // Before global_preferences is set, so nothing reads or writes it earlier; never freed
+  s_flash_storage = word_only_alloc<uint32_t>(ESP8266_FLASH_STORAGE_SIZE);
+  if (s_flash_storage == nullptr) {
+    // Flash preferences then load and save nothing; RTC ones are unaffected
+    ESP_LOGE(TAG, "Buffer allocation failed; flash preferences disabled");
+    return;
+  }
+  // The logger is up (its pre_setup() runs first); once, at boot
+  const auto addr = reinterpret_cast<uintptr_t>(s_flash_storage);
+  ESP_LOGCONFIG(TAG, "IRAM word data: %u B at 0x%08X %s, %u B IRAM free",
+                static_cast<unsigned>(ESP8266_FLASH_STORAGE_SIZE * 4), static_cast<unsigned>(addr),
+                addr >= 0x40100000 ? LOG_STR_LITERAL("in IRAM") : LOG_STR_LITERAL("in DRAM"),
+                static_cast<unsigned>(word_only_iram_free()));
   {
     InterruptLock lock;
     spi_flash_read(get_esp8266_flash_address(), s_flash_storage, ESP8266_FLASH_STORAGE_SIZE * 4);
