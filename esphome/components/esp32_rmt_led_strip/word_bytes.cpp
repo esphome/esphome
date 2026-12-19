@@ -2,7 +2,7 @@
 
 namespace esphome::esp32_rmt_led_strip {
 
-void word_copy_in(uint32_t *dst, const uint8_t *src, size_t bytes) {
+void word_copy_in_bytes(uint32_t *dst, const uint8_t *src, size_t bytes) {
   for (; bytes >= 4; bytes -= 4, src += 4)
     word_store(dst++, uint32_t(src[0]) | uint32_t(src[1]) << 8 | uint32_t(src[2]) << 16 | uint32_t(src[3]) << 24);
   if (bytes > 0) {

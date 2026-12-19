@@ -179,7 +179,7 @@ void ESP32RMTLEDStripLightOutput::write_state(light::LightState *state) {
 
 #ifdef USE_ESP32_RMT_LED_STRIP_WORD_BUFFER
   // May be in 32-bit-only IRAM
-  word_copy_in(this->rmt_buf_, this->internal_accessor_.color_data, this->get_buffer_size_());
+  word_copy_in_bytes(this->rmt_buf_, this->internal_accessor_.color_data, this->get_buffer_size_());
 #else
   memcpy(this->rmt_buf_, this->internal_accessor_.color_data, this->get_buffer_size_());
 #endif
