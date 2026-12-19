@@ -35,6 +35,7 @@ template<class T, uint8_t SIZE, bool HEAP_SLOTS = false, bool WORD_ONLY = false>
   // which caps SIZE at 254.
   static_assert(SIZE < 255, "EventPool SIZE must be at most 254");
   static_assert(!WORD_ONLY || std::is_trivial_v<T>, "word-only objects are never constructed or destroyed");
+  static_assert(!WORD_ONLY || sizeof(T) % sizeof(uint32_t) == 0, "word-only objects are whole words");
 
  public:
   EventPool() : total_created_(0) {}
@@ -116,8 +117,7 @@ template<class T, uint8_t SIZE, bool HEAP_SLOTS = false, bool WORD_ONLY = false>
     T *event;
     if constexpr (WORD_ONLY) {
       // Zeroed a word at a time and never constructed: only the caller's whole-word copies touch it
-      static_assert(sizeof(T) % 4 == 0, "word-only objects are whole words");
-      event = static_cast<T *>(word_only_calloc(sizeof(T) / 4));
+      event = static_cast<T *>(word_only_calloc(sizeof(T) / sizeof(uint32_t)));
       if (event == nullptr)
         return nullptr;
     } else {

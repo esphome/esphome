@@ -10,7 +10,6 @@
 
 #include <functional>
 #include <span>
-#include <type_traits>
 
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
@@ -38,6 +37,10 @@ static constexpr uint8_t MAX_BLE_QUEUE_SIZE = 100;  // 64 + 36 (ring buffer size
 #else
 static constexpr uint8_t MAX_BLE_QUEUE_SIZE = 88;  // 64 + 24 (ring buffer size without PSRAM)
 #endif
+#ifdef ESPHOME_ESP32_BLE_WORD_ONLY_QUEUE_SIZE
+// The word-only IRAM budget counts the slot arrays from BLE_QUEUE_SIZE in esp32_ble/__init__.py
+static_assert(MAX_BLE_QUEUE_SIZE == ESPHOME_ESP32_BLE_WORD_ONLY_QUEUE_SIZE, "update BLE_QUEUE_SIZE in __init__.py");
+#endif
 #ifdef USE_ESP32_VARIANT_ESP32
 // The queue and pool slot arrays go to the 32-bit-only IRAM heap when it has room
 static constexpr bool BLE_QUEUE_HEAP_SLOTS = true;
@@ -47,10 +50,11 @@ static constexpr bool BLE_QUEUE_HEAP_SLOTS = false;
 #ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
 // Pooled events live in the 32-bit-only IRAM heap and are only ever copied in and out
 using PooledBLEEvent = BLEEventWords;
+static constexpr bool BLE_EVENT_WORD_ONLY = true;
 #else
 using PooledBLEEvent = BLEEvent;
+static constexpr bool BLE_EVENT_WORD_ONLY = false;
 #endif
-static constexpr bool BLE_EVENT_WORD_ONLY = !std::is_same_v<PooledBLEEvent, BLEEvent>;
 // Handlers can be slower than the stack refills the queue (VERY_VERBOSE UART logs, heavy GATT traffic)
 static constexpr uint8_t MAX_EVENTS_PER_LOOP = 32;
 // Loop passes that empty a full queue

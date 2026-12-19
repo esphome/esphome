@@ -702,13 +702,19 @@ async def to_code(config: ConfigType) -> None:
 
     request_bluetooth()
     # Pool the events in the original ESP32's 32-bit-only IRAM heap when it holds them; with PSRAM they stay put
-    no_psram = cg.word_only_heap_used(psram=True)
     cg.word_only_feature(
         WORD_ONLY_EVENTS, BLE_EVENT_SIZE, count=BLE_QUEUE_SIZE - 1, psram=True
     )
     # The queue and pool slot arrays (BLE_QUEUE_HEAP_SLOTS) are always allocated there
-    queue_size = BLE_QUEUE_SIZE if no_psram else BLE_QUEUE_SIZE_PSRAM
-    cg.word_only_reserve(queue_size * 4, count=2)
+    if cg.word_only_heap_used():
+        queue_size = (
+            BLE_QUEUE_SIZE
+            if cg.word_only_heap_used(psram=True)
+            else BLE_QUEUE_SIZE_PSRAM
+        )
+        cg.word_only_reserve(queue_size * 4, count=2)
+        # ble.h checks it against MAX_BLE_QUEUE_SIZE
+        cg.add_define("ESPHOME_ESP32_BLE_WORD_ONLY_QUEUE_SIZE", queue_size)
 
     # Replace Bluedroid's only two sscanf callers so the C library's scanf engine is
     # not linked; see bluedroid_hex_wraps.cpp. The ROM only provides sscanf for newlib,
