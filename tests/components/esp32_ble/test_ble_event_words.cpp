@@ -375,6 +375,97 @@ TEST(BLEEventWords, GattsWithoutDataRoundTrip) {
   EXPECT_EQ(copy->event_.gatts.data.heap_data, nullptr);
 }
 
+// GATT events through the pool: header and fields, then only the inline bytes held (or the heap pointer)
+struct GattCase {
+  std::unique_ptr<BLEEvent> (*make)(uint8_t *data, uint16_t len);
+  const uint8_t *(*value)(const BLEEvent &event);
+  uint16_t (*value_len)(const BLEEvent &event);
+  size_t data_offset;  // where the event's data starts
+  uint16_t len;
+  size_t data_bytes;  // what the copy carries of the data: len when inline, the pointer otherwise
+};
+
+std::unique_ptr<BLEEvent> make_notify(uint8_t *data, uint16_t len) {
+  auto param = notify_param(data, len);
+  return std::make_unique<BLEEvent>(ESP_GATTC_NOTIFY_EVT, 5, &param);
+}
+std::unique_ptr<BLEEvent> make_read(uint8_t *data, uint16_t len) {
+  auto param = read_param(data, len);
+  return std::make_unique<BLEEvent>(ESP_GATTC_READ_CHAR_EVT, 5, &param);
+}
+std::unique_ptr<BLEEvent> make_write(uint8_t *data, uint16_t len) {
+  esp_ble_gatts_cb_param_t param{};
+  param.write.handle = 0x30;
+  param.write.len = len;
+  param.write.value = data;
+  return std::make_unique<BLEEvent>(ESP_GATTS_WRITE_EVT, 6, &param);
+}
+const uint8_t *notify_value(const BLEEvent &e) { return e.event_.gattc.gattc_param.notify.value; }
+uint16_t notify_len(const BLEEvent &e) { return e.event_.gattc.gattc_param.notify.value_len; }
+const uint8_t *read_value(const BLEEvent &e) { return e.event_.gattc.gattc_param.read.value; }
+uint16_t read_len(const BLEEvent &e) { return e.event_.gattc.gattc_param.read.value_len; }
+const uint8_t *write_value(const BLEEvent &e) { return e.event_.gatts.gatts_param.write.value; }
+uint16_t write_len(const BLEEvent &e) { return e.event_.gatts.gatts_param.write.len; }
+
+size_t gatt_words(const GattCase &c) {
+  return std::max((c.data_offset + c.data_bytes + sizeof(uint32_t) - 1) / sizeof(uint32_t), GATT_FIELD_WORDS);
+}
+
+class BLEEventWordsGatt : public ::testing::TestWithParam<GattCase> {};
+
+TEST_P(BLEEventWordsGatt, CopyInStoresOnlyTheUsedWords) {
+  const auto &c = GetParam();
+  const size_t words = gatt_words(c);
+  auto data = pattern(static_cast<uint8_t>(c.len + 1));
+  auto built = c.make(data.data(), c.len);
+  struct {
+    BLEEventWords pooled;
+    uint32_t guard;
+  } slot;
+  std::fill(std::begin(slot.pooled.words), std::end(slot.pooled.words), STALE);
+  slot.guard = STALE;
+  built->move_to(slot.pooled);
+  EXPECT_EQ(std::count(slot.pooled.words, slot.pooled.words + words, STALE), 0);
+  EXPECT_EQ(std::count(slot.pooled.words + words, slot.pooled.words + WORDS, STALE), WORDS - words);
+  EXPECT_EQ(slot.guard, STALE);
+  BLEEvent taken(slot.pooled);  // frees any heap data the pooled event holds
+}
+
+TEST_P(BLEEventWordsGatt, CopyOutRoundTripsOnlyTheUsedWords) {
+  const auto &c = GetParam();
+  const size_t words = gatt_words(c);
+  auto data = pattern(static_cast<uint8_t>(c.len + 1));
+  auto built = c.make(data.data(), c.len);
+  BLEEventWords pooled{};
+  built->move_to(pooled);
+  alignas(BLEEvent) std::array<uint32_t, BLEEventWords::WORDS> storage;
+  storage.fill(STALE);
+  auto *copy = new (storage.data()) BLEEvent(pooled);
+  EXPECT_EQ(std::count(storage.begin() + words, storage.end(), STALE), WORDS - words);
+  EXPECT_EQ(c.value_len(*copy), c.len);
+  EXPECT_TRUE(std::equal(c.value(*copy), c.value(*copy) + c.len, data.data()));
+  copy->~BLEEvent();
+}
+
+constexpr size_t PTR = sizeof(uint8_t *);
+INSTANTIATE_TEST_SUITE_P(Events, BLEEventWordsGatt,
+                         ::testing::Values(GattCase{make_notify, notify_value, notify_len, GATTC_DATA_OFFSET, 0, PTR},
+                                           GattCase{make_notify, notify_value, notify_len, GATTC_DATA_OFFSET, 1, 1},
+                                           GattCase{make_notify, notify_value, notify_len, GATTC_DATA_OFFSET, 4, 4},
+                                           GattCase{make_notify, notify_value, notify_len, GATTC_DATA_OFFSET, 5, 5},
+                                           GattCase{make_notify, notify_value, notify_len, GATTC_DATA_OFFSET, 20, 20},
+                                           GattCase{make_notify, notify_value, notify_len, GATTC_DATA_OFFSET, 44, 44},
+                                           GattCase{make_notify, notify_value, notify_len, GATTC_DATA_OFFSET, 60, PTR},
+                                           GattCase{make_read, read_value, read_len, GATTC_DATA_OFFSET, 5, 5},
+                                           GattCase{make_read, read_value, read_len, GATTC_DATA_OFFSET, 50, PTR},
+                                           GattCase{make_write, write_value, write_len, GATTS_DATA_OFFSET, 0, PTR},
+                                           GattCase{make_write, write_value, write_len, GATTS_DATA_OFFSET, 1, 1},
+                                           GattCase{make_write, write_value, write_len, GATTS_DATA_OFFSET, 4, 4},
+                                           GattCase{make_write, write_value, write_len, GATTS_DATA_OFFSET, 5, 5},
+                                           GattCase{make_write, write_value, write_len, GATTS_DATA_OFFSET, 20, 20},
+                                           GattCase{make_write, write_value, write_len, GATTS_DATA_OFFSET, 40, 40},
+                                           GattCase{make_write, write_value, write_len, GATTS_DATA_OFFSET, 41, PTR}));
+
 TEST(BLEEventWords, PoolNeverTouchesTheEvents) {
   // The word-only pool hands out zeroed words and leaves what the caller stored there alone
   EventPool<BLEEventWords, 3, EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY> pool;

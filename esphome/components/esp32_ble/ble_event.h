@@ -238,26 +238,28 @@ class BLEEvent {
     struct gattc_event {
       esp_ble_gattc_cb_param_t gattc_param;  // Stored inline (28 bytes)
       esp_gattc_cb_event_t gattc_event;      // 4 bytes
+      // Before data, so a pooled copy can stop after the data it uses
+      uint16_t data_len;       // 2 bytes
+      esp_gatt_if_t gattc_if;  // 1 byte
+      bool is_inline;          // 1 byte - true when data is stored inline
       union {
         uint8_t *heap_data;                           // 4 bytes when heap-allocated
         uint8_t inline_data[GATTC_INLINE_DATA_SIZE];  // 44 bytes when stored inline
       } data;                                         // 44 bytes total
-      uint16_t data_len;                              // 2 bytes
-      esp_gatt_if_t gattc_if;                         // 1 byte
-      bool is_inline;                                 // 1 byte - true when data is stored inline
     } gattc;                                          // Total: 80 bytes
 
     // NOLINTNEXTLINE(readability-identifier-naming)
     struct gatts_event {
       esp_ble_gatts_cb_param_t gatts_param;  // Stored inline (32 bytes)
       esp_gatts_cb_event_t gatts_event;      // 4 bytes
+      // Before data, so a pooled copy can stop after the data it uses
+      uint16_t data_len;       // 2 bytes
+      esp_gatt_if_t gatts_if;  // 1 byte
+      bool is_inline;          // 1 byte - true when data is stored inline
       union {
         uint8_t *heap_data;                           // 4 bytes when heap-allocated
         uint8_t inline_data[GATTS_INLINE_DATA_SIZE];  // 40 bytes when stored inline
       } data;                                         // 40 bytes total
-      uint16_t data_len;                              // 2 bytes
-      esp_gatt_if_t gatts_if;                         // 1 byte
-      bool is_inline;                                 // 1 byte - true when data is stored inline
     } gatts;                                          // Total: 80 bytes
   } event_;                                           // 80 bytes
 
