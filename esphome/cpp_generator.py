@@ -830,11 +830,12 @@ def word_only_buffer(owner: ID, words: int, *, psram: bool = False) -> "MockObj"
         raise TypeError(
             f"word_only_buffer() takes the size in words as an int, got {words!r}"
         )
+    uint32 = MockObj("uint32_t", "::")
     if word_only_heap_used(psram=psram):
         word_only_reserve(words * 4, psram=psram)
         # Qualified: generated IDs share the global namespace
-        return MockObj(f"esphome::word_only_alloc<uint32_t>({words})", ".")
-    return static_buffer(owner, MockObj("uint32_t", "::"), words, psram=psram)
+        return MockObj("esphome::word_only_alloc", "::").template(uint32)(words)
+    return static_buffer(owner, uint32, words, psram=psram)
 
 
 def _word_only_features_apply(nbytes: int, count: int, psram: bool) -> bool:

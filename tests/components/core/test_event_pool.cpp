@@ -200,14 +200,14 @@ TEST(EventPoolWordOnly, ObjectsAreZeroedAndNeverTouched) {
   WordItem *item = pool.allocate();
   ASSERT_NE(item, nullptr);
   WordItem read{};
-  word_copy_out(&read, item, 3);
+  word_copy(&read, item, 3);
   EXPECT_EQ(read.words[0] | read.words[1] | read.words[2], 0u);
   // release() and a later allocate() leave what the caller stored alone
   const WordItem stored{{0xA5A5A5A5, 0, 7}};
-  word_copy_in(item, &stored, 3);
+  word_copy(item, &stored, 3);
   pool.release(item);
   EXPECT_EQ(pool.allocate(), item);
-  word_copy_out(&read, item, 3);
+  word_copy(&read, item, 3);
   EXPECT_EQ(memcmp(&read, &stored, sizeof(stored)), 0);
   pool.release(item);
 }
