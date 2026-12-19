@@ -16,6 +16,7 @@ from tests.component_tests.types import SetCoreConfigCallable
         PlatformFramework.RTL87XX_ARDUINO,
         PlatformFramework.LN882X_ARDUINO,
         PlatformFramework.HOST_NATIVE,
+        PlatformFramework.NRF52_ZEPHYR,
     ],
 )
 def test_rejected_outside_esp8266(
