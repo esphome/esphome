@@ -856,7 +856,7 @@ def word_only_feature(
     answer changed. Repeated calls for one define add up. C++ includes ``esphome/core/word_only_features.h``.
 
     The code and data ``define`` gates must not change the linked IRAM use (no ``IRAM_ATTR`` code, no static IRAM
-    data): the decision is measured with the previous answer compiled in, and the rebuild is not measured again.
+    data): the decision is measured with the previous answer compiled in. A rebuild that breaks this only warns.
     """
     # The define goes through the generated header and is read back from it
     if not isinstance(define, str) or not re.fullmatch(

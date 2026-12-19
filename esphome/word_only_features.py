@@ -46,6 +46,8 @@ class WordOnlyFeaturesData:
     reserved: Blocks = field(default_factory=list)
     # Defines a request left out (psram=True with PSRAM on): off whatever the other requests for them say
     excluded: set[str] = field(default_factory=set)
+    # What the post-link check wrote: define -> on
+    decided: dict[str, bool] = field(default_factory=dict)
 
 
 _get_data = core_data_accessor("word_only_features", WordOnlyFeaturesData)
@@ -222,26 +224,56 @@ def decide(spare: int) -> tuple[dict[str, bool], str]:
     return decisions, summary
 
 
+def _decide_from(elf: Path) -> tuple[dict[str, bool], str] | str:
+    """Decisions and their summary from the linked firmware, or why it could not be read."""
+    # A file it cannot read never fails the build
+    try:
+        spare = spare_iram(elf)
+    except (OSError, ValueError) as err:
+        return f"could not read the free IRAM from {elf}: {err}"
+    try:
+        return decide(spare)
+    except (OSError, UnicodeDecodeError) as err:
+        return f"could not read the resolved sdkconfig: {err}"
+
+
 def check_after_link(elf: Path) -> bool:
     """Decide from the linked firmware; True when the header changed and the build must run again."""
     features = _get_data().features
     if not features or CORE.testing_mode:
         return False
-    # A file it cannot read turns every feature off with a warning, never fails the build
-    try:
-        spare = spare_iram(elf)
-    except (OSError, ValueError) as err:
-        return _all_off(features, f"could not read the free IRAM from {elf}: {err}")
-    try:
-        decisions, summary = decide(spare)
-    except (OSError, UnicodeDecodeError) as err:
-        return _all_off(features, f"could not read the resolved sdkconfig: {err}")
-    _LOGGER.info("%s", summary)
+    result = _decide_from(elf)
+    if isinstance(result, str):
+        _LOGGER.warning("Word-only IRAM: all off, %s", result)
+        decisions = dict.fromkeys(features, False)
+    else:
+        decisions, summary = result
+        _LOGGER.info("%s", summary)
+    _get_data().decided = decisions
     return write_file_if_changed(_header_path(), _render(decisions))
 
 
-def _all_off(features: dict[str, Blocks], reason: str) -> bool:
-    _LOGGER.warning("Word-only IRAM: all off, %s", reason)
-    return write_file_if_changed(
-        _header_path(), _render(dict.fromkeys(features, False))
-    )
+def check_after_rebuild(elf: Path) -> None:
+    """After the rebuild a changed header caused: warn when a feature it turned on no longer fits.
+
+    Gated code must not change the linked IRAM use, so this only catches a feature that breaks that rule. It warns
+    rather than fails: the firmware still runs (the allocations fall back to DRAM), and the next build turns the
+    feature off.
+    """
+    enabled = [define for define, on in _get_data().decided.items() if on]
+    if not enabled:
+        return
+    result = _decide_from(elf)
+    if isinstance(result, str):
+        _LOGGER.warning(
+            "Word-only IRAM: could not check the rebuilt firmware, %s", result
+        )
+        return
+    fits, summary = result
+    if overfull := [define for define in enabled if not fits[define]]:
+        _LOGGER.warning(
+            "Word-only IRAM: the rebuild changed the IRAM in use; no longer fitting, so the next build turns "
+            "them off: %s. %s",
+            ", ".join(overfull),
+            summary,
+        )
