@@ -34,6 +34,13 @@ def test_supported_versions_pass(version: str, expected: str) -> None:
     assert value[CONF_PLATFORM_VERSION] == "platformio/espressif8266@4.2.1"
 
 
+def test_null_platform_version_takes_default() -> None:
+    value = _arduino_check_versions(
+        {CONF_VERSION: "3.1.0", CONF_PLATFORM_VERSION: None}
+    )
+    assert value[CONF_PLATFORM_VERSION] == "platformio/espressif8266@4.2.1"
+
+
 def test_custom_platform_version_kept() -> None:
     value = _arduino_check_versions(
         {CONF_VERSION: "3.1.0", CONF_PLATFORM_VERSION: "custom/platform"}

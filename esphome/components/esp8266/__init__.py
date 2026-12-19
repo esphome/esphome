@@ -289,7 +289,8 @@ def _arduino_check_versions(value: ConfigType) -> ConfigType:
     value[CONF_VERSION] = str(version)
     value[CONF_SOURCE] = source or _format_framework_arduino_version(version)
 
-    value[CONF_PLATFORM_VERSION] = value.get(CONF_PLATFORM_VERSION, _PLATFORM_SPEC)
+    # An explicit null also takes the default
+    value[CONF_PLATFORM_VERSION] = value.get(CONF_PLATFORM_VERSION) or _PLATFORM_SPEC
 
     if version != RECOMMENDED_ARDUINO_FRAMEWORK_VERSION:
         _LOGGER.warning(
