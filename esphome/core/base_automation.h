@@ -272,11 +272,11 @@ template<typename... Ts> class DelayAction : public DelayActionBase<Ts...> {
   uint32_t wait_value_(const Ts &...x) const { return this->delay_.value(x...); }
 };
 
-/// The base of an async action that queues its waits and continues them from loop(), which runs only while a wait is
-/// queued.
 /// Marks a queued Base for ApplyAsyncAction, whatever its argument list, so a fold with other Ts fails to compile.
 struct QueuedAsyncActionTag {};
 
+/// The base of an async action that queues its waits and continues them from loop(), which runs only while a wait is
+/// queued.
 template<typename... Ts> class QueuedAsyncAction : public Action<Ts...>, public Component, public QueuedAsyncActionTag {
  public:
   void setup() override {
