@@ -4,6 +4,7 @@
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/progmem.h"
 #ifdef USE_TEXT_SENSOR
 #include "esphome/components/text_sensor/text_sensor.h"
 #endif
@@ -46,10 +47,10 @@ using SetRequest = std::array<uint8_t, MAX_SET_REQUEST_LEN>;
 // The option and value tables that codegen passes in are PROGMEM: read them with progmem_load/progmem_read_byte
 struct Option {
   uint8_t value;
-  const char *text;  // codegen string literal, valid for the life of the program
+  const char *text;  // codegen string, also in flash on ESP8266
 };
 
-// Shared entity base. update() sends the cached GET through the hub.
+// Shared entity base. update() sends its GET through the hub.
 class TopTronicBase : public PollingComponent {
  public:
   void set_function_group(uint8_t function_group) { this->function_group_ = function_group; }
@@ -57,8 +58,7 @@ class TopTronicBase : public PollingComponent {
   void set_datapoint(uint16_t datapoint) { this->datapoint_ = datapoint; }
   void set_hub(TopTronic *hub) { this->hub_ = hub; }
   uint32_t get_id() const;  // fg | fn << 8 | datapoint << 16; hub map key
-  const GetRequest &get_request_data() const { return this->request_data_; }
-  void cache_request_data();
+  GetRequest get_request() const;
   virtual SensorType type() const = 0;
   void update() override;
   /// Set by the hub for an input without a read entity: control() then publishes the written value itself
@@ -69,7 +69,6 @@ class TopTronicBase : public PollingComponent {
   uint8_t function_group_{0};
   uint8_t function_number_{0};
   uint16_t datapoint_{0};
-  GetRequest request_data_{};  // GET payload, built once at setup
   bool optimistic_{false};
   TopTronic *hub_{nullptr};
   /// Encodes value for the wire type, stores the rounded and clamped value in encoded, and sends it.
@@ -184,7 +183,7 @@ class TopTronic : public Component {
   /// Sends a request, split into a start frame and continuation frames when it does not fit in one.
   /// Returns whether every frame was accepted by the bus.
   bool send_frames_(uint32_t can_id, const uint8_t *data, size_t len);
-  /// Sends the cached GET of one sensor through this hub.
+  /// Sends the GET of one entity through this hub.
   bool send_get_(TopTronicBase *sensor);
   /// Feeds one frame from this device into reassembly. Returns true and points msg/len at the payload when
   /// a message is complete (CRC already checked and stripped); the pointer is valid until the next frame.

@@ -23,6 +23,11 @@ TopTronicNumber = toptronic.class_(
 )
 
 
+# The entity holds a 32 bit float. Up to this raw value, scaling it down by 10**decimal
+# and back up always rounds to the same integer.
+MAX_RAW_MAGNITUDE = 1 << 22
+
+
 def _validate_range(config: ConfigType) -> ConfigType:
     """Reject a range the wire type cannot carry, or one the entity cannot represent."""
     if config[CONF_MIN_VALUE] >= config[CONF_MAX_VALUE]:
@@ -33,6 +38,14 @@ def _validate_range(config: ConfigType) -> ConfigType:
         raise cv.Invalid(
             f"'min_value'..'max_value' must fit type {type_name}, whose range is "
             f"{low}..{high}"
+        )
+    if (
+        max(abs(config[CONF_MIN_VALUE]), abs(config[CONF_MAX_VALUE]))
+        > MAX_RAW_MAGNITUDE
+    ):
+        raise cv.Invalid(
+            f"'min_value' and 'max_value' must be within +/-{MAX_RAW_MAGNITUDE}, "
+            "beyond which the number entity cannot hold every value exactly"
         )
     if config[CONF_STEP] > high - low:
         raise cv.Invalid(f"'step' must not exceed the range of type {type_name}")
@@ -45,9 +58,9 @@ CONFIG_SCHEMA = cv.All(
             cv.GenerateID(CONF_TOPTRONIC_ID): cv.use_id(TopTronicComponent),
             cv.Required(CONF_TYPE): cv.enum(TT_TYPE_OPTIONS),
             # Raw device units: min_value/max_value/step are divided by 10**decimal for the entity
-            cv.Required(CONF_MAX_VALUE): cv.float_,
-            cv.Required(CONF_MIN_VALUE): cv.float_,
-            cv.Required(CONF_STEP): cv.positive_not_null_float,
+            cv.Required(CONF_MAX_VALUE): cv.int_,
+            cv.Required(CONF_MIN_VALUE): cv.int_,
+            cv.Required(CONF_STEP): cv.positive_not_null_int,
             cv.Optional(CONF_DECIMAL, default=0): cv.int_range(min=0, max=6),
         }
     )

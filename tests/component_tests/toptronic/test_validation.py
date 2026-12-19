@@ -211,6 +211,38 @@ def test_linked_select_and_text_sensor_must_share_the_mapping(
         _final_validate(HUB_CONFIG)
 
 
+def test_linked_select_may_list_the_same_mapping_in_another_order(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    set_core_config(
+        PlatformFramework.ESP32_IDF,
+        full_config={
+            "text_sensor": [_entity(options=["Off", "On"], values=[0, 1])],
+            "select": [_entity(options=["On", "Off"], values=[1, 0])],
+        },
+    )
+    _final_validate(HUB_CONFIG)
+
+
+@pytest.mark.parametrize("key", ["min_value", "max_value", "step"])
+def test_number_raw_values_must_be_integers(key: str) -> None:
+    with pytest.raises(cv.Invalid, match="no fractional part"):
+        tt_number.CONFIG_SCHEMA({"name": "Setpoint", **COORDS, **NUMBER, key: 100.5})
+
+
+def test_number_bounds_must_be_exact_as_a_float() -> None:
+    with pytest.raises(cv.Invalid, match="cannot hold every value exactly"):
+        tt_number.CONFIG_SCHEMA(
+            {
+                "name": "Setpoint",
+                **COORDS,
+                **NUMBER,
+                CONF_TYPE: "S32",
+                "max_value": (1 << 22) + 1,
+            }
+        )
+
+
 def test_number_bounds_must_fit_the_wire_type() -> None:
     with pytest.raises(cv.Invalid, match="must fit type U8"):
         tt_number.CONFIG_SCHEMA(

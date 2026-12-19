@@ -76,11 +76,12 @@ TopTronic::TopTronic(canbus::Canbus *canbus, uint16_t device_id)
 uint32_t TopTronicBase::get_id() const {
   return this->function_group_ + (this->function_number_ << 8) + (static_cast<uint32_t>(this->datapoint_) << 16);
 }
-void TopTronicBase::cache_request_data() {
-  this->request_data_ = build_get_request(this->function_group_, this->function_number_, this->datapoint_);
+GetRequest TopTronicBase::get_request() const {
+  return build_get_request(this->function_group_, this->function_number_, this->datapoint_);
 }
 void TopTronicBase::update() {
-  if (this->hub_ != nullptr)
+  // A write-only input has nothing to read back: the reply would be discarded
+  if (this->hub_ != nullptr && !this->optimistic_)
     this->hub_->send_get_(this);
 }
 
@@ -154,7 +155,13 @@ bool TopTronicBase::send_set_(float value, TypeName type, float *encoded) {
   SetRequest data{};
   const size_t len =
       build_set_request(this->function_group_, this->function_number_, this->datapoint_, bytes, width, data);
-  return this->hub_ != nullptr && this->hub_->send_frames_(this->hub_->can_id_, data.data(), len);
+  if (this->hub_ == nullptr)
+    return false;
+  if (!this->hub_->send_frames_(this->hub_->can_id_, data.data(), len)) {
+    ESP_LOGW(TAG, "[SET] %s failed, the bus did not accept it", LOG_STR_ARG(this->get_log_name()));
+    return false;
+  }
+  return true;
 }
 
 float TopTronicSensor::parse_value(const uint8_t *data, size_t len) {
@@ -251,8 +258,6 @@ void TopTronic::add_input(TopTronicBase *input) {
 void TopTronic::register_sensor_callbacks() {
   std::sort(this->sensors_.begin(), this->sensors_.end(),
             [](const TopTronicBase *a, const TopTronicBase *b) { return a->get_id() < b->get_id(); });
-  for (TopTronicBase *sensor : this->sensors_)
-    sensor->cache_request_data();
 }
 
 // A request longer than one frame goes out as a start frame plus continuation frames with a CRC appended,
@@ -291,14 +296,11 @@ bool TopTronic::send_frames_(uint32_t can_id, const uint8_t *data, size_t len) {
 void TopTronic::register_input_callbacks() {
   std::sort(this->sensors_.begin(), this->sensors_.end(),
             [](const TopTronicBase *a, const TopTronicBase *b) { return a->get_id() < b->get_id(); });
-  // Numbers and selects are polling components too: component.update sends their GET
-  for (TopTronicBase *input : this->inputs_)
-    input->cache_request_data();
   this->link_inputs_();
 }
 
 bool TopTronic::send_get_(TopTronicBase *sensor) {
-  const auto &data = sensor->get_request_data();
+  const GetRequest data = sensor->get_request();
   return this->send_frames_(this->can_id_, data.data(), data.size());
 }
 
@@ -434,6 +436,12 @@ void TopTronic::interpret_message_(const uint8_t *data, size_t len) {
   if (sensor_base == nullptr)
     return;
   const size_t value_len = len - value_off;
+  // A device may follow a 0x42 value with a 0x56 record whose value bytes are all zero. It is a
+  // placeholder, not a reading; a zero in a 0x42 record is a real one.
+  if (data[0] == RESPONSE_EXT && std::all_of(data + value_off, data + len, [](uint8_t byte) { return byte == 0; })) {
+    ESP_LOGD(TAG, "Zero-filled 0x56 record for %s, ignoring", LOG_STR_ARG(sensor_base->get_log_name()));
+    return;
+  }
   size_t required_value_len = 1;
   if (sensor_base->type() == SensorType::SENSOR_TYPE_SENSOR)
     required_value_len = static_cast<TopTronicSensor *>(sensor_base)->value_width();
@@ -447,7 +455,8 @@ void TopTronic::interpret_message_(const uint8_t *data, size_t len) {
   if (sensor_base->type() == SensorType::SENSOR_TYPE_TEXT) {
     auto *sensor = static_cast<TopTronicTextSensor *>(sensor_base);
     if (const char *text = sensor->parse_value(data + value_off, value_len); text != nullptr)
-      sensor->publish_state(text);
+      // The label is in flash on ESP8266
+      sensor->publish_state(reinterpret_cast<ProgmemStr>(text));
   }
 #endif
 }

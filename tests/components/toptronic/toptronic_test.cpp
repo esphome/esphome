@@ -310,6 +310,26 @@ TEST_F(TopTronicTest, LongSetRequestIsSplitAndReassembles) {
 #endif
 
 #ifdef USE_TEXT_SENSOR
+TEST_F(TopTronicTest, ZeroFilledExtendedRecordKeepsTheLastValue) {
+  TopTronicSensor sensor;
+  sensor.set_function_group(0);
+  sensor.set_function_number(0);
+  sensor.set_datapoint(0);
+  sensor.set_type(TypeName::TYPE_NAME_S16);
+  this->hub_.add_sensor(&sensor);
+  this->hub_.setup();
+  this->hub_.interpret({0x42, 0, 0, 0, 0, 0x00, 0xBC});
+  EXPECT_FLOAT_EQ(sensor.state, 188.0f);
+  // Captured placeholder that follows the value
+  this->hub_.interpret({0x56, 0, 0, 0, 0, 0xF0, 0x00, 0x00, 0x00, 0x00});
+  EXPECT_FLOAT_EQ(sensor.state, 188.0f);
+  // A 0x56 record with a value and a zero in a 0x42 record are both real
+  this->hub_.interpret({0x56, 0, 0, 0, 0, 0x80, 0x00, 0x00, 0x34});
+  EXPECT_FLOAT_EQ(sensor.state, 52.0f);
+  this->hub_.interpret({0x42, 0, 0, 0, 0, 0x00, 0x00});
+  EXPECT_FLOAT_EQ(sensor.state, 0.0f);
+}
+
 TEST_F(TopTronicTest, ResponsePublishesTheMatchingTextOption) {
   TopTronicTextSensor sensor;
   sensor.set_function_group(0x01);
@@ -399,11 +419,27 @@ TEST_F(TopTronicTest, SelectSendsTheValueOfTheChosenOption) {
             (std::vector<uint8_t>{0x01, 0x46, 50, 0, 40651 >> 8, 40651 & 0xFF, 0x01}));
 }
 
+TEST_F(TopTronicTest, UpdatingAWriteOnlyInputSendsNothing) {
+  TopTronicSelect select;
+  select.set_function_group(50);
+  select.set_function_number(0);
+  select.set_datapoint(40651);
+  this->hub_.add_input(&select);
+  this->hub_.setup();
+  select.update();
+  EXPECT_TRUE(this->bus_.sent.empty());
+}
+
 TEST_F(TopTronicTest, UpdatingAnInputSendsItsGetRequest) {
   TopTronicSelect select;
   select.set_function_group(50);
   select.set_function_number(0);
   select.set_datapoint(40651);
+  TopTronicSensor sensor;
+  sensor.set_function_group(50);
+  sensor.set_function_number(0);
+  sensor.set_datapoint(40651);
+  this->hub_.add_sensor(&sensor);
   this->hub_.add_input(&select);
   this->hub_.setup();
   select.update();

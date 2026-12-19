@@ -124,7 +124,9 @@ def _shared_used_ids() -> set[str]:
 def _option_array(entity_id: ID, values: list[int], labels: list[str]) -> cg.MockObj:
     """Build one flash table of value/label pairs for an entity."""
     entries = [
-        cg.StructInitializer(Option, ("value", value), ("text", label))
+        cg.StructInitializer(
+            Option, ("value", value), ("text", cg.shared_progmem_string(label))
+        )
         for value, label in zip(values, labels, strict=True)
     ]
     return cg.progmem_array(
@@ -257,11 +259,22 @@ def _register_preset_entities(config: ConfigType) -> None:
     }
     used_ids = _shared_used_ids()
     generated = []
+    # With more than one hub the preset names are qualified, or they would collide
+    from esphome import final_validate as fv
+
+    hubs = fv.full_config.get().get(DOMAIN) or []
+    prefix = (
+        f"{config[CONF_DEVICE_TYPE]} {config[CONF_DEVICE_ADDR]}: "
+        if len(hubs) > 1
+        else ""
+    )
     for platform_name, entity_conf in _load_entities(config[CONF_DEVICE_TYPE]):
         if platform_name not in platforms:
             raise cv.Invalid(
                 f"Unsupported platform '{platform_name}' in toptronic preset"
             )
+        if prefix and (name := entity_conf.get(CONF_NAME)) is not None:
+            entity_conf[CONF_NAME] = f"{prefix}{name}"
         entity_conf.pop("platform", None)
         entity_conf.pop(CONF_DEVICE_TYPE, None)
         entity_conf.pop(CONF_DEVICE_ADDR, None)
@@ -383,14 +396,18 @@ def _reject_mismatched_links(config: ConfigType) -> None:
                 f"{write_type}, but the sensor reads it as {read_type}; "
                 f"the wire types must match"
             )
-        if domain == "select" and (
-            write.get(CONF_OPTIONS) != read.get(CONF_OPTIONS)
-            or write.get(CONF_VALUES) != read.get(CONF_VALUES)
-        ):
+        if domain == "select" and _option_mapping(write) != _option_mapping(read):
             raise cv.Invalid(
                 f"{source} writes datapoint {key[2]} of function {key[0]}/{key[1]}, "
                 f"but its 'options'/'values' mapping differs from the text sensor's"
             )
+
+
+def _option_mapping(entity: ConfigType) -> dict[int, str]:
+    """Wire value to label of a select or text sensor; the order of the lists does not matter."""
+    return dict(
+        zip(entity.get(CONF_VALUES, []), entity.get(CONF_OPTIONS, []), strict=True)
+    )
 
 
 async def _generate_entities(hub: cg.MockObj, config: ConfigType) -> None:

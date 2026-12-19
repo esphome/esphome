@@ -9,4 +9,3 @@ sensor:
     icon: mdi:percent
     device_class: power_factor
     state_class: measurement
-    internal: true
