@@ -150,7 +150,7 @@ extern const BMI270ConfigVariant BMI270_LEGACY_VARIANT;
 // Tap detection, in the legacy file only; TAP_2 holds the threshold in steps of 78.125 mg
 static constexpr uint8_t BMI270_TAP_2_PAGE = 0x05;
 static constexpr uint8_t BMI270_REG_TAP_2 = 0x34;
-static constexpr uint16_t BMI270_TAP_THRESHOLD_MAX = 15;  // Bosch's recommended maximum
+static constexpr uint16_t BMI270_TAP_THRESHOLD_MAX = 205;  // 16g, the absolute maximum the accelerometer can report
 static constexpr float BMI270_TAP_STEPS_PER_G = 1000.0f / 78.125f;
 static constexpr uint8_t BMI270_INT_STATUS_TAP = 0x08;
 // ORIENT_ACT bits
