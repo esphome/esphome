@@ -69,8 +69,9 @@ def async_functions(main_cpp: str, var: str, fold: str) -> tuple[str, str]:
     code = constructed(main_cpp, var)
     match = re.match(rf"{fold}<.*?>\((\w+)[,)]", code)
     assert match is not None, code
+    # {{{before, after}, ...}} for an entry with more fields, {{before, after}} for ApplyAsyncFns alone
     entry = re.search(
-        rf"\b{match.group(1)}\[\] PROGMEM = \{{\{{\{{(\w+), (\w+)\}}", main_cpp
+        rf"\b{match.group(1)}\[\] PROGMEM = \{{\{{\{{?(\w+), (\w+)\}}", main_cpp
     )
     assert entry is not None, match.group(1)
     return entry.group(1), entry.group(2)
