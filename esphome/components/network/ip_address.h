@@ -8,7 +8,7 @@
 #include <cstring>
 #include "esphome/core/helpers.h"
 
-#if defined(USE_ESP32) || defined(USE_LIBRETINY) || defined(USE_ESP8266) || defined(USE_RP2)
+#if !defined(USE_HOST) && !defined(USE_ZEPHYR)
 #include <lwip/ip_addr.h>
 #endif
 #if USE_ARDUINO
