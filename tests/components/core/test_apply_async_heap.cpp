@@ -59,7 +59,9 @@ template<typename... Ts> class CountAction : public Action<Ts...> {
 /// Each kind of wait: a plain and a folded action for an argument list, and end_wait(), which ends the wait.
 struct DelayKind {
   // A delay keeps scalar arguments in the scheduler item, so a run allocates nothing
-  static constexpr bool SCALAR_RUN_ALLOCATES = false;
+  static constexpr size_t SCALAR_ALLOCATIONS = 0;
+  // How many fewer allocations a fold makes than the plain action with a string argument
+  static constexpr size_t STRING_FOLD_SAVES = 0;
   // By value: a delay's duration is a plain function of the trigger arguments
   // NOLINTBEGIN(performance-unnecessary-value-param)
   template<typename... Ts> static uint32_t one_ms(Ts... /*x*/) { return 1; }
@@ -98,42 +100,49 @@ template<class W, typename A, typename... Ts> size_t allocations_of_one_run(W &w
   return esphome::testing::async_heap::allocations() - start;
 }
 
-/// The folded action allocates exactly what the plain one does with the same arguments.
-template<class Kind, typename... Ts> size_t expect_same_as_plain(const Ts &...x) {
+struct RunAllocations {
+  size_t plain;
+  size_t merged;
+};
+
+/// Allocations of one run of the plain and of the folded action, with the same arguments.
+template<class Kind, typename... Ts> RunAllocations allocations_of(const Ts &...x) {
   typename Kind::template Waits<Ts...> waits;
-  const size_t plain_count = allocations_of_one_run(waits, waits.plain, x...);
-  const size_t merged_count = allocations_of_one_run(waits, waits.merged, x...);
-  EXPECT_EQ(merged_count, plain_count);
-  return merged_count;
+  const size_t plain = allocations_of_one_run(waits, waits.plain, x...);
+  return {plain, allocations_of_one_run(waits, waits.merged, x...)};
 }
 
 }  // namespace
 
-template<class Kind> class ApplyAsyncHeapTest : public ::testing::Test {};
+template<class Kind> class ApplyAsyncHeapTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    // Skipped without AddressSanitizer, so the suite's test list is the same in every build
+    if (!esphome::testing::async_heap::AVAILABLE)
+      GTEST_SKIP() << "allocation counting requires an AddressSanitizer build";
+    ASSERT_TRUE(esphome::testing::async_heap::install()) << "AddressSanitizer refused another malloc hook pair";
+  }
+};
 using AsyncHeapKinds = ::testing::Types<DelayKind>;
 TYPED_TEST_SUITE(ApplyAsyncHeapTest, AsyncHeapKinds);
 
-TYPED_TEST(ApplyAsyncHeapTest, ScalarArgsSameAsPlain) {
-  // Skipped without AddressSanitizer, so the suite's test list is the same in every build
-  if (!esphome::testing::async_heap::AVAILABLE)
-    GTEST_SKIP() << "allocation counting requires an AddressSanitizer build";
-  ASSERT_TRUE(esphome::testing::async_heap::install()) << "AddressSanitizer refused another malloc hook pair";
-  for (size_t count : {expect_same_as_plain<TypeParam>(), expect_same_as_plain<TypeParam, uint32_t>(7)}) {
-    if (TypeParam::SCALAR_RUN_ALLOCATES) {
-      EXPECT_GT(count, 0u);
-    } else {
-      EXPECT_EQ(count, 0u);
-    }
-  }
+TYPED_TEST(ApplyAsyncHeapTest, NoArgsSameAsPlain) {
+  const RunAllocations runs = allocations_of<TypeParam>();
+  EXPECT_EQ(runs.plain, TypeParam::SCALAR_ALLOCATIONS);
+  EXPECT_EQ(runs.merged, runs.plain);
 }
 
-TYPED_TEST(ApplyAsyncHeapTest, StringArgSameAsPlain) {
-  // Skipped without AddressSanitizer, so the suite's test list is the same in every build
-  if (!esphome::testing::async_heap::AVAILABLE)
-    GTEST_SKIP() << "allocation counting requires an AddressSanitizer build";
-  ASSERT_TRUE(esphome::testing::async_heap::install()) << "AddressSanitizer refused another malloc hook pair";
+TYPED_TEST(ApplyAsyncHeapTest, Uint32ArgSameAsPlain) {
+  const RunAllocations runs = allocations_of<TypeParam, uint32_t>(7);
+  EXPECT_EQ(runs.plain, TypeParam::SCALAR_ALLOCATIONS);
+  EXPECT_EQ(runs.merged, runs.plain);
+}
+
+TYPED_TEST(ApplyAsyncHeapTest, StringArgNoMoreThanPlain) {
   // Longer than the small string buffer, so the copy the wait keeps allocates in both
-  EXPECT_GT(expect_same_as_plain<TypeParam>(std::string(40, 'x')), 0u);
+  const RunAllocations runs = allocations_of<TypeParam>(std::string(40, 'x'));
+  EXPECT_GT(runs.merged, 0u);
+  EXPECT_EQ(runs.plain - runs.merged, TypeParam::STRING_FOLD_SAVES);
 }
 
 }  // namespace esphome::core::testing
