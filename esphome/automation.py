@@ -1905,11 +1905,13 @@ async def wait_until_action_to_code(
     timeout = None
     if (timeout_conf := config.get(CONF_TIMEOUT)) is not None:
         timeout = await cg.templatable(timeout_conf, args, cg.uint32)
+    # Declared when the plan is emitted, but registered where it is in the YAML, as a plain wait_until is
+    registration = cg.reserve_component_registration()
 
     def emit(id_: ID) -> MockObj:
         var = cg.new_Pvariable(id_, template_arg, condition)
         cg.add_optional(var.set_timeout_value, timeout)
-        cg.register_component_now(var, {})
+        registration.register(var)
         return var
 
     def emit_folded(id_: ID, fns: list[SafeExpType]) -> MockObj:
@@ -1919,7 +1921,7 @@ async def wait_until_action_to_code(
             entry_type, fns, cg.nullptr if timeout is None else timeout
         )
         var = cg.new_Pvariable(id_, template_arg, entry, condition)
-        cg.register_component_now(var, {})
+        registration.register(var)
         return var
 
     return collect_async_action(action_id, emit, emit_folded)

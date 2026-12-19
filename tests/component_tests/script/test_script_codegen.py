@@ -315,6 +315,27 @@ def test_wait_until_without_runs_is_plain_from_the_plan(
     assert main_cpp.index(f"new({wait})") < _registration(main_cpp, wait)
 
 
+# Scripts whose actions are all waits that register a component
+REGISTRATION_ORDER_CASES = [
+    pytest.param("wait_then_script_wait", 2, id="wait_until_then_script_wait"),
+    pytest.param("order_script_wait_then_wait", 2, id="script_wait_then_wait_until"),
+    pytest.param("order_folded_then_plain", 2, id="folded_then_plain"),
+    pytest.param("order_named_then_folded", 2, id="own_id_then_folded"),
+]
+
+
+@pytest.mark.parametrize(("script", "waits"), REGISTRATION_ORDER_CASES)
+def test_waits_register_in_yaml_order(
+    generate_main: Callable[[str | Path], str], script: str, waits: int
+) -> None:
+    """Every wait registers its component where it is in the YAML, as on dev, even one declared later as a fold."""
+    main_cpp = generate_main(CONFIG)
+    actions = _actions_of(main_cpp, _automation(main_cpp, script))
+    registrations = [_registration(main_cpp, action) for action in actions]
+    assert len(registrations) == waits
+    assert registrations == sorted(registrations)
+
+
 def test_wait_until_takes_only_the_run_after(
     generate_main: Callable[[str | Path], str],
 ) -> None:
