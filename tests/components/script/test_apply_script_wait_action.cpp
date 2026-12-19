@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <cstdint>
 #include <vector>
 
 #include "esphome/components/script/script.h"
