@@ -89,12 +89,8 @@ struct RemoteReceiverComponentStore {
   volatile bool overflow{false};
 };
 #elif defined(USE_ESP32) && SOC_RMT_SUPPORTED
-/// Words in the RMT ring: one slot per pending rmt_receive, at least two (one filling while one is decoded);
-/// without a buffer_size, four slots cover a few frames queued across a stalled loop pass.
-constexpr uint32_t rmt_buffer_words(uint32_t receive_symbols, uint32_t buffer_size) {
-  const uint32_t slot = sizeof(rmt_rx_done_event_data_t) + receive_symbols * sizeof(rmt_symbol_word_t);
-  return ((buffer_size == 0 ? slot * 4 : std::max(slot * 2, buffer_size)) + 3) / 4;
-}
+// The ring is sized in Python (rmt_buffer_words in __init__.py) from these sizes
+static_assert(sizeof(rmt_rx_done_event_data_t) == 12 && sizeof(rmt_symbol_word_t) == 4);
 
 struct RemoteReceiverComponentStore {
   /// Stores RMT symbols and rx done event data

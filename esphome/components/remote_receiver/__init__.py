@@ -303,6 +303,20 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 )
 
 
+# sizeof(rmt_rx_done_event_data_t) and sizeof(rmt_symbol_word_t); remote_receiver.h asserts both
+_RMT_EVENT_SIZE = 12
+_RMT_SYMBOL_SIZE = 4
+
+
+def rmt_buffer_words(receive_symbols: int, buffer_size: int) -> int:
+    """Words in the RMT ring: one slot per pending rmt_receive, at least two (one filling while one is decoded).
+
+    Without a buffer_size, four slots cover a few frames queued across a stalled loop pass.
+    """
+    slot = _RMT_EVENT_SIZE + receive_symbols * _RMT_SYMBOL_SIZE
+    return ((slot * 4 if buffer_size == 0 else max(slot * 2, buffer_size)) + 3) // 4
+
+
 async def to_code(config: ConfigType) -> None:
     pin = await cg.gpio_pin_expression(config[CONF_PIN])
     rmt = CORE.is_esp32 and esp32.get_esp32_variant() not in esp32_rmt.VARIANTS_NO_RMT
@@ -339,7 +353,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_filter_us(config[CONF_FILTER]))
     cg.add(var.set_idle_us(config[CONF_IDLE]))
     if rmt:
-        words = remote_receiver_ns.rmt_buffer_words(
+        words = rmt_buffer_words(
             config[CONF_RECEIVE_SYMBOLS], config.get(CONF_BUFFER_SIZE, 0)
         )
         buf = cg.word_only_buffer(config[CONF_ID], words)
