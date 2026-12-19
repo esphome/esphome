@@ -100,7 +100,8 @@ template<class T, uint8_t SIZE> struct HeapSlots {
   HeapSlots(const HeapSlots &) = delete;
   HeapSlots &operator=(const HeapSlots &) = delete;
   ~HeapSlots() { free(this->slots); }  // NOLINT(cppcoreguidelines-no-malloc)
-  T *&operator[](size_t index) { return this->slots[index]; }
+  // Volatile, so a slot is always loaded and stored as a whole pointer
+  T *volatile &operator[](size_t index) { return static_cast<T *volatile *>(this->slots)[index]; }
 };
 }  // namespace lockfree_internal
 

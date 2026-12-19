@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 // Instruction RAM on the ESP8266 and the original ESP32 allows only aligned 32-bit loads and stores; an 8 or 16-bit
 // access raises LoadStoreError. Buffers placed there (in its spare room when it has some, DRAM otherwise) are only
@@ -25,10 +26,9 @@ __attribute__((always_inline)) inline void word_store(void *ptr, uint32_t value)
 /// free().
 void *word_only_calloc(size_t words);
 
-/// `count` zeroed elements from word_only_calloc().
+/// `count` zeroed elements from word_only_calloc(); only uint32_t and pointer slots, which are always accessed whole.
 template<typename T> T *word_only_alloc(size_t count) {
-  static_assert(sizeof(T) % 4 == 0, "word-only buffers hold whole words");
-  static_assert(alignof(T) <= sizeof(void *), "word-only buffers are only pointer aligned");
+  static_assert(std::is_same_v<T, uint32_t> || std::is_pointer_v<T>, "word-only buffers hold uint32_t or pointers");
   return static_cast<T *>(word_only_calloc(count * (sizeof(T) / 4)));
 }
 

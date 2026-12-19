@@ -1155,6 +1155,15 @@ class TestWordOnlyBuffer:
             ]
 
 
+@pytest.mark.parametrize("variant", ["ESP32", "ESP32S3"])
+def test_word_only_buffer_owner_must_be_an_id(variant: str) -> None:
+    CORE.config = {}
+    CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: "esp32"}
+    CORE.data[KEY_ESP32] = {KEY_VARIANT: variant}
+    with pytest.raises(EsphomeError, match="owning component's ID"):
+        cg.word_only_buffer(ID("hub"), 8)
+
+
 class TestStaticStorage:
     def test_is_aligned_raw_storage_passed_as_a_span(self) -> None:
         hub = ID(

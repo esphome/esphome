@@ -78,8 +78,6 @@ template<class T, uint8_t SIZE, bool HEAP_SLOTS = false> class EventPool {
   // (entries that already exist are counted, not re-created); must not run
   // concurrently with allocate()/release().
   bool warm() {
-    if (HEAP_SLOTS && this->slot_storage() == nullptr)
-      return false;
     // NOLINTNEXTLINE(clang-analyzer-unix.Malloc) -- ownership transfers to the free list
     while (this->total_created_ < SIZE) {
       T *event = this->create_();
@@ -99,6 +97,10 @@ template<class T, uint8_t SIZE, bool HEAP_SLOTS = false> class EventPool {
   T *create_() {
     if (this->total_created_ >= SIZE) {
       // Pool is at capacity
+      return nullptr;
+    }
+    if (HEAP_SLOTS && this->slot_storage() == nullptr) {
+      // No free list to return the object to
       return nullptr;
     }
     // Use internal RAM for better performance
