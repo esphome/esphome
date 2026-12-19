@@ -126,6 +126,12 @@ class USBAudioComponent : public Component {
   static constexpr size_t OP_QUEUE_LENGTH = 8;
   // Extra driver ring buffer space above the speaker's buffer_size, see Op::Type::OPEN.
   static constexpr uint32_t SPEAKER_RING_SLACK = 4;
+  static constexpr size_t DEFERRED_CONNECTS = 4;
+
+  struct DeferredConnect {
+    uint8_t addr;
+    uint8_t iface;
+  };
 
   struct EndpointState {
     // Read by the platform tasks and the worker; cleared first when the device goes away.
@@ -148,10 +154,10 @@ class USBAudioComponent : public Component {
     bool close_queued{false};
     // Counts resume() and suspend() calls, so a RESUMED that a later suspend overtook is ignored.
     uint8_t request_seq{0};
-    // A connect that arrived while the old handle was still opening or closing; opened once that finishes.
-    bool connect_deferred{false};
-    uint8_t deferred_addr{0};
-    uint8_t deferred_iface{0};
+    // Connects that arrived while the old handle was still opening or closing, oldest first; opened one at a time
+    // once that finishes. When the opened device is not the configured one, the next one is tried.
+    std::array<DeferredConnect, DEFERRED_CONNECTS> deferred{};
+    uint8_t deferred_count{0};
     // The last open failed; the next resume() retries it at this address and interface.
     bool open_failed{false};
     uint8_t failed_addr{0};
@@ -204,6 +210,10 @@ class USBAudioComponent : public Component {
   void process_events_(uint32_t now);
   void process_event_(const USBAudioEvent &event, uint32_t now);
   void open_stream_(Endpoint endpoint, uint8_t addr, uint8_t iface_num);
+  /// Remember a connect for later; when the list is full the oldest one is dropped.
+  void defer_connect_(Endpoint endpoint, uint8_t addr, uint8_t iface_num);
+  /// Open the oldest deferred connect, if there is one.
+  bool open_deferred_(Endpoint endpoint);
   void on_opened_(const USBAudioEvent &event);
   void on_started_(const USBAudioEvent &event);
   void on_resumed_(const USBAudioEvent &event);
