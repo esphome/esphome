@@ -11,6 +11,22 @@ namespace esphome::tflite_audio_engine {
 
 ESPHOME_LOG_TAG(TAG, "tflite_audio_engine");
 
+namespace {
+// Scales one frontend value (about 0 to 670) to the int8 range the models were trained on: the TFLite audio
+// frontend's value * 256 / (25.6 * 26.0) - 128, in integers.
+int8_t quantize_feature(uint16_t value) {
+  const int32_t scaled = (value * 256 + 333) / 666 + INT8_MIN;
+  return static_cast<int8_t>(clamp<int32_t>(scaled, INT8_MIN, INT8_MAX));
+}
+
+#ifdef USE_TFLITE_AUDIO_ENGINE_LUT
+// Every frontend value from 0 up to the first one that saturates at INT8_MAX (663), shared by all engines.
+constexpr size_t FEATURE_LUT_SIZE = 663;
+int8_t feature_lut[FEATURE_LUT_SIZE];
+#endif
+
+}  // namespace
+
 enum EventBit : uint32_t {
   COMMAND_PAUSE = 1 << 0,  // set for the duration of an OTA update
   COMMAND_RESET_BUFFER = 1 << 1,
@@ -34,8 +50,9 @@ constexpr uint32_t NO_AUDIO_WARNING_MS = 10000;
 
 void AudioEngine::setup() {
 #ifdef USE_TFLITE_AUDIO_ENGINE_LUT
+  // The table does not depend on the engine, so every engine fills the same one with the same values.
   for (size_t i = 0; i < FEATURE_LUT_SIZE; i++) {
-    this->feature_lut_[i] = this->quantize_feature_(static_cast<uint16_t>(i));
+    feature_lut[i] = quantize_feature(static_cast<uint16_t>(i));
   }
 #endif
   // The preprocessor settings the streaming wake word models are trained with.
@@ -246,12 +263,6 @@ void AudioEngine::run_() {
 
 bool AudioEngine::is_paused_() const { return xEventGroupGetBits(this->event_group_) & COMMAND_PAUSE; }
 
-int8_t AudioEngine::quantize_feature_(uint16_t value) {
-  // Matches the int8 output of the TFLite audio frontend: value * 256 / (25.6 * 26.0) - 128, in integers.
-  const int32_t scaled = (value * 256 + 333) / 666 + INT8_MIN;
-  return static_cast<int8_t>(clamp<int32_t>(scaled, INT8_MIN, INT8_MAX));
-}
-
 bool AudioEngine::generate_features_(const int16_t *samples, size_t count, int8_t *features, size_t *consumed) {
   const struct FrontendOutput output = FrontendProcessSamples(&this->frontend_state_, samples, count, consumed);
   if (output.size == 0)
@@ -259,9 +270,9 @@ bool AudioEngine::generate_features_(const int16_t *samples, size_t count, int8_
   for (size_t i = 0; i < output.size; i++) {
 #ifdef USE_TFLITE_AUDIO_ENGINE_LUT
     // The table covers every value below the one that already saturates at INT8_MAX.
-    features[i] = output.values[i] < FEATURE_LUT_SIZE ? this->feature_lut_[output.values[i]] : INT8_MAX;
+    features[i] = output.values[i] < FEATURE_LUT_SIZE ? feature_lut[output.values[i]] : INT8_MAX;
 #else
-    features[i] = this->quantize_feature_(output.values[i]);
+    features[i] = quantize_feature(output.values[i]);
 #endif
   }
   return true;
