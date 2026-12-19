@@ -1001,6 +1001,22 @@ def get_addr2line_path() -> Path:
     return _get_cmake_tool_path("CMAKE_ADDR2LINE")
 
 
+def get_rom_elf_dir() -> Path | None:
+    """The directory of Espressif's mask-ROM ELFs (esp-rom-elfs), or None.
+
+    ESP-IDF's tool export sets ESP_ROM_ELF_DIR. Call this only after
+    get_addr2line_path() has succeeded: resolving the env runs the framework
+    install check, which must never start for a build that isn't there.
+    """
+    if not (rom_elf_dir := _get_idf_env().get("ESP_ROM_ELF_DIR")):
+        return None
+    path = Path(rom_elf_dir)
+    try:
+        return path if path.is_dir() else None
+    except OSError:  # an inaccessible parent directory, on some Python versions
+        return None
+
+
 def get_idedata() -> dict | None:
     """Derive idedata from the build's compile_commands.json.
 

@@ -1,6 +1,7 @@
 from collections.abc import Callable, Iterable
 import contextlib
 from dataclasses import dataclass, field
+import functools
 import itertools
 import logging
 import math
@@ -4792,10 +4793,98 @@ def _decode_pc(config, addr):
         return
 
     if "?? ??:0" in translation:
-        # Nothing useful
+        # Not in the firmware: code in the chip's mask ROM has no symbols there
+        if (rom_translation := _decode_rom_pc(addr2line_path, addr)) is not None:
+            _LOGGER.warning("Decoded %s", rom_translation)
         return
     translation = translation.replace(" at ??:?", "").replace(":?", "")
     _LOGGER.warning("Decoded %s", translation)
+
+
+@functools.cache
+def _elf_code_ranges(elf: Path) -> tuple[tuple[int, int], ...]:
+    """The address ranges of an ELF32 file's allocated, executable sections.
+
+    Raises ``OSError``/``ValueError`` for an unreadable or malformed file.
+    """
+    import struct
+
+    with elf.open("rb") as f:
+        header = f.read(52)  # ELF32 header
+        if len(header) < 52 or header[:6] != b"\x7fELF\x01\x01":
+            raise ValueError(f"{elf} is not a 32-bit little-endian ELF")
+        (e_shoff,) = struct.unpack_from("<I", header, 0x20)
+        e_shentsize, e_shnum = struct.unpack_from("<HH", header, 0x2E)
+        if e_shentsize < 40:  # sizeof(Elf32_Shdr)
+            raise ValueError(f"{elf} has an invalid section header size")
+        table_size = e_shnum * e_shentsize
+        # Check against the file before reading: a corrupt header can claim
+        # a table of almost 4 GiB
+        if e_shoff + table_size > os.fstat(f.fileno()).st_size:
+            raise ValueError(f"{elf} has a truncated section header table")
+        f.seek(e_shoff)
+        table = f.read(table_size)
+    if len(table) < table_size:
+        raise ValueError(f"{elf} has a truncated section header table")
+    ranges: list[tuple[int, int]] = []
+    for off in range(0, table_size, e_shentsize):
+        sh_flags, sh_addr = struct.unpack_from("<II", table, off + 8)
+        (sh_size,) = struct.unpack_from("<I", table, off + 20)
+        if sh_flags & 0x6 == 0x6 and sh_size:  # SHF_ALLOC | SHF_EXECINSTR
+            ranges.append((sh_addr, sh_addr + sh_size))
+    return tuple(ranges)
+
+
+def _rom_elfs_for(address: int) -> list[Path]:
+    """The chip's ROM ELFs, when every one of them has code at ``address``."""
+    from esphome.espidf import toolchain as idf_toolchain
+
+    if (rom_elf_dir := idf_toolchain.get_rom_elf_dir()) is None:
+        return []
+    rom_elfs = sorted(rom_elf_dir.glob(f"{get_esp32_variant().lower()}_rev*_rom.elf"))
+    # Code only: the RISC-V ROM ELFs also describe SRAM that the application
+    # reuses as heap and stacks, where a wild pointer would otherwise be named
+    # after a ROM linker symbol.
+    for rom_elf in rom_elfs:
+        if not any(start <= address < end for start, end in _elf_code_ranges(rom_elf)):
+            return []
+    return rom_elfs
+
+
+def _decode_rom_pc(addr2line_path: Path, addr: str) -> str | None:
+    """Name an address in the chip's mask ROM, or None.
+
+    The firmware ELF has no symbols for ROM code (libc, the system timer and
+    other HAL helpers), so a fault there would otherwise not be decoded at
+    all. Espressif's ROM ELFs carry those symbols, one per ROM revision; when
+    a chip has more than one, the name is used only if every revision agrees.
+    """
+    if not CORE.using_toolchain_esp_idf:
+        return None
+    try:
+        rom_elfs = _rom_elfs_for(int(addr, 16))
+    except (KeyError, OSError, ValueError) as err:
+        # Unknown variant, or an unreadable ROM ELF directory or file
+        _LOGGER.debug("Not decoding %s with the ROM ELFs: %s", addr, err)
+        return None
+    address = ""
+    names: set[str] = set()
+    for rom_elf in rom_elfs:
+        command = [str(addr2line_path), "-pfiaC", "-e", str(rom_elf), addr]
+        try:
+            output = subprocess.check_output(command, close_fds=False).decode()
+        except Exception:  # noqa: BLE001  # pylint: disable=broad-except
+            _LOGGER.debug("Caught exception for command %s", command, exc_info=1)
+            return None
+        # ROM ELFs have symbols but no line info: "0x40020878: name at ??:?"
+        address, _, location = output.strip().partition("\n")[0].partition(": ")
+        name = location.split(" at ", 1)[0].strip()
+        if not name or name.startswith("??"):
+            return None
+        names.add(name)
+    if len(names) != 1:
+        return None
+    return f"{address}: {names.pop()} at ROM ({', '.join(e.name for e in rom_elfs)})"
 
 
 def _parse_register(config, regex, line):
