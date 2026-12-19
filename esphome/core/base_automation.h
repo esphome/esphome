@@ -274,7 +274,10 @@ template<typename... Ts> class DelayAction : public DelayActionBase<Ts...> {
 
 /// The base of an async action that queues its waits and continues them from loop(). The derived class's loop() turns
 /// itself off once nothing is queued, so this base needs no setup().
-template<typename... Ts> class QueuedAsyncAction : public Action<Ts...>, public Component {
+/// Marks a queued Base for ApplyAsyncAction, whatever its argument list, so a fold with other Ts fails to compile.
+struct QueuedAsyncActionTag {};
+
+template<typename... Ts> class QueuedAsyncAction : public Action<Ts...>, public Component, public QueuedAsyncActionTag {
  public:
   void play(const Ts &...x) override { /* ignore - see play_complex */ }
 
@@ -352,12 +355,11 @@ class ApplyAsyncResume<Base, Entry, true, Ts...> : public ApplyAsyncActionData<B
 /// the wait and then continues the run (see ApplyAsyncResume). Not final: a Base that needs its constant in loop()
 /// (script.wait) adds a loop() that reads it from the entry.
 template<class Base, class Entry, typename... Ts>
-class ApplyAsyncAction
-    : public ApplyAsyncResume<Base, Entry, std::is_base_of_v<QueuedAsyncAction<Ts...>, Base>, Ts...> {
+class ApplyAsyncAction : public ApplyAsyncResume<Base, Entry, std::is_base_of_v<QueuedAsyncActionTag, Base>, Ts...> {
  public:
   template<typename... A>
   explicit ApplyAsyncAction(const Entry *entry, A... a)
-      : ApplyAsyncResume<Base, Entry, std::is_base_of_v<QueuedAsyncAction<Ts...>, Base>, Ts...>(entry, a...) {}
+      : ApplyAsyncResume<Base, Entry, std::is_base_of_v<QueuedAsyncActionTag, Base>, Ts...>(entry, a...) {}
 
   void play_complex(const Ts &...x) override {
     this->num_running_++;
