@@ -60,19 +60,20 @@ template<typename... Ts> class CountAction : public Action<Ts...> {
 struct DelayKind {
   // A delay keeps scalar arguments in the scheduler item, so a run allocates nothing
   static constexpr bool SCALAR_RUN_ALLOCATES = false;
+  // By value: a delay's duration is a plain function of the trigger arguments
+  // NOLINTBEGIN(performance-unnecessary-value-param)
+  template<typename... Ts> static uint32_t one_ms(Ts... /*x*/) { return 1; }
+  // NOLINTEND(performance-unnecessary-value-param)
   template<typename... Ts> struct Waits {
-    Waits() {
-      // By value: the delay takes a plain function of the trigger arguments
-      this->plain.set_delay([](Ts...) -> uint32_t { return 1; });   // NOLINT(performance-unnecessary-value-param)
-      this->merged.set_delay([](Ts...) -> uint32_t { return 1; });  // NOLINT(performance-unnecessary-value-param)
-    }
+    Waits() { this->plain.set_delay(one_ms<Ts...>); }
     template<class A> void start_wait(A & /*action*/) {}
     template<class A> void end_wait(A & /*action*/) {
       std::this_thread::sleep_for(std::chrono::milliseconds(2));
       App.scheduler.call(millis());
     }
+    static constexpr ApplyDelayEntry<Ts...> ENTRY{{count_run<Ts...>, count_run<Ts...>}, one_ms<Ts...>};
     DelayAction<Ts...> plain;
-    ApplyAsyncAction<DelayAction<Ts...>, count_run<Ts...>, count_run<Ts...>, Ts...> merged;
+    ApplyDelayAction<Ts...> merged{&ENTRY};
   };
 };
 

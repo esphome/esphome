@@ -128,14 +128,15 @@ def test_two_delays(generate_main) -> None:
     """A delay and the runs around it are one ApplyAsyncAction; a run between two delays goes after the first."""
     main_cpp = generate_main(CONFIG)
     first, second = _actions_of(main_cpp, _automation(main_cpp, "two_delays"))
-    before, middle = async_functions(main_cpp, first, "DelayAction")
+    before, middle = async_functions(main_cpp, first, "ApplyDelayAction")
     body = function_body(main_cpp, before)
     assert '"TWO first"' in body
     assert "counter->value() += 1;" in body
     assert "if (!esphome__running)\n    return;" in body
     assert '"TWO middle"' in function_body(main_cpp, middle)
-    assert re.search(rf"\b{first}->set_delay\(", main_cpp)
-    none, last = async_functions(main_cpp, second, "DelayAction")
+    # The duration is in the fold's flash entry, not set at boot
+    assert f"{first}->set_delay(" not in main_cpp
+    none, last = async_functions(main_cpp, second, "ApplyDelayAction")
     assert none == "nullptr"
     assert '"TWO last"' in function_body(main_cpp, last)
 
@@ -157,7 +158,7 @@ def test_delay_in_if_branch(generate_main) -> None:
     (if_action,) = _actions_of(main_cpp, _automation(main_cpp, "delay_in_if"))
     branch = re.findall(rf"\b{if_action}->add_then_action\((\w+)\);", main_cpp)
     assert len(branch) == 1
-    before, after = async_functions(main_cpp, branch[0], "DelayAction")
+    before, after = async_functions(main_cpp, branch[0], "ApplyDelayAction")
     assert '"IF before"' in function_body(main_cpp, before)
     assert '"IF after"' in function_body(main_cpp, after)
 
@@ -173,7 +174,7 @@ def test_delay_before_an_object(generate_main) -> None:
     """Actions that keep their object stay separate after the delay."""
     main_cpp = generate_main(CONFIG)
     delay, wait, done = _actions_of(main_cpp, _automation(main_cpp, "delay_then_wait"))
-    none, after = async_functions(main_cpp, delay, "DelayAction")
+    none, after = async_functions(main_cpp, delay, "ApplyDelayAction")
     assert none == "nullptr"
     assert '"WAIT after delay"' in function_body(main_cpp, after)
     assert constructed(main_cpp, wait).startswith("script::ScriptWaitAction<")
