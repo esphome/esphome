@@ -61,8 +61,14 @@ void SerialAPI::on_shutdown() {
 }
 
 void SerialAPI::loop() {
-  if (this->state_ != SessionState::SESSION_STATE_IDLE && !this->parent_->is_connected()) {
-    this->close_(CloseReason::CLOSE_REASON_ENDED, false);
+  if (!this->parent_->is_connected()) {
+    if (this->state_ != SessionState::SESSION_STATE_IDLE) {
+      this->close_(CloseReason::CLOSE_REASON_ENDED, false);
+    }
+    // The rest of a frame the host was sending will not come, and would swallow the next host's OPEN
+    this->pos_ = 0;
+    this->discard_available();
+    return;
   }
   if (this->state_ == SessionState::SESSION_STATE_CONNECTING) {
     this->link_.poll();
