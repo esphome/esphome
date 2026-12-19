@@ -8,7 +8,7 @@ from esphome.types import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
 
-CODEOWNERS = ["@zweckj"]
+CODEOWNERS = ["@zweckj", "@burmistrzak"]
 DEPENDENCIES = ["modbus"]
 DOMAIN = "hoermann_hcp"
 MULTI_CONF = True
