@@ -198,6 +198,53 @@ TEST(EventPoolWordOnly, ObjectsAreZeroedAndNeverTouched) {
   pool.release(item);
 }
 
+// Counts what the pool does to each object, for the modes that construct, release and destroy them
+struct LifecycleCounts {
+  int constructed;
+  int released;
+  int destroyed;
+};
+LifecycleCounts &lifecycle_counts() {
+  static LifecycleCounts counts{};
+  return counts;
+}
+
+struct CountedItem {
+  CountedItem() { lifecycle_counts().constructed++; }
+  ~CountedItem() { lifecycle_counts().destroyed++; }
+  void release() { lifecycle_counts().released++; }
+  uint32_t value{0};
+};
+
+template<typename Storage> class EventPoolLifecycle : public ::testing::Test {
+ protected:
+  void SetUp() override { lifecycle_counts() = {}; }
+  using Pool = esphome::EventPool<CountedItem, 2, Storage::value>;
+};
+using ConstructedLayouts =
+    ::testing::Types<std::integral_constant<EventPoolStorage, EventPoolStorage::EVENT_POOL_STORAGE_INLINE>,
+                     std::integral_constant<EventPoolStorage, EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY_SLOTS>>;
+TYPED_TEST_SUITE(EventPoolLifecycle, ConstructedLayouts);
+
+TYPED_TEST(EventPoolLifecycle, ConstructsOnceReleasesEachReturnDestroysAtTheEnd) {
+  {
+    typename TestFixture::Pool pool;
+    CountedItem *first = pool.allocate();
+    CountedItem *second = pool.allocate();
+    EXPECT_EQ(lifecycle_counts().constructed, 2);
+    pool.release(first);
+    EXPECT_EQ(lifecycle_counts().released, 1);
+    // Reused, not constructed again
+    EXPECT_EQ(pool.allocate(), first);
+    EXPECT_EQ(lifecycle_counts().constructed, 2);
+    pool.release(first);
+    pool.release(second);
+    EXPECT_EQ(lifecycle_counts().released, 3);
+    EXPECT_EQ(lifecycle_counts().destroyed, 0);
+  }
+  EXPECT_EQ(lifecycle_counts().destroyed, 2);
+}
+
 TEST(LockFreeQueueWordSlots, FifoAcrossWrapAround) {
   esphome::LockFreeQueue<PoolItem, 4, true> q;
   ASSERT_TRUE(q.slots_allocated());
