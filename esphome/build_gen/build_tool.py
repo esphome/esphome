@@ -105,7 +105,15 @@ _MAP_LAYOUT_HEADER = "Linker script and memory map"
 _IRAM_START = 0x40100000
 
 
+# The patched common script arduino8266.py writes into ld/word_iram and ld/word_dram
+_WORD_DATA_SCRIPT = "local.eagle.app.v6.common.ld"
+
+
 def _link(kind: str, cmd: list[str]) -> tuple[int, str]:
+    script = Path("ld") / f"word_{kind}" / _WORD_DATA_SCRIPT
+    if not script.is_file():
+        # ld skips a missing -L dir and would place the data as an orphan section
+        return 1, f"ESP8266 word data: {script} is missing\n"
     argv = [cmd[0], f"-Lld/word_{kind}", "-Wl,--print-memory-usage", *cmd[1:]]
     proc = subprocess.run(
         argv, capture_output=True, text=True, errors="replace", check=False
@@ -140,12 +148,18 @@ def _run_link_word_data(map_file: str, cmd: list[str]) -> int:
             in_iram += size
         else:
             in_dram += size
+    if in_dram and not overflowed:
+        # The IRAM script puts it at the end of .text1: anywhere else is a wrong placement
+        print(
+            f"ESP8266 word data: {in_dram} B linked outside IRAM without an overflow",
+            file=sys.stderr,
+        )
+        return 1
     used = f" ({usage[_IRAM_REGION]} B used)" if _IRAM_REGION in usage else ""
     if in_iram:
         print(f"ESP8266 word data: moved {in_iram} B to IRAM{used}")
     if in_dram:
-        why = "IRAM overflowed" if overflowed else "not placed in IRAM"
-        print(f"ESP8266 word data: kept {in_dram} B in DRAM: {why}{used}")
+        print(f"ESP8266 word data: kept {in_dram} B in DRAM: IRAM overflowed{used}")
     elif overflowed and not in_iram:
         print(f"ESP8266 word data: relinked after an {_IRAM_REGION} overflow{used}")
     return 0
