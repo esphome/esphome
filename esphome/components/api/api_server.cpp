@@ -219,6 +219,12 @@ void APIServer::loop() {
   if (!connected) {
     // Network is down - disconnect all clients
     for (auto &client : this->active_clients()) {
+#ifdef USE_API_LOOPBACK_CLIENTS
+      // A client on the IPv4 loopback address, such as one bridged from a serial port, does not need the network
+      if (client->flags_.loopback) {
+        continue;
+      }
+#endif
       client->on_fatal_error();
       client->log_client_(ESPHOME_LOG_LEVEL_WARN, LOG_STR("Network down; disconnect"));
     }
@@ -358,7 +364,13 @@ void __attribute__((flatten)) APIServer::accept_new_connections_() {
 
     ESP_LOGD(TAG, "Accept %s", peername);
 
+#ifdef USE_API_LOOPBACK_CLIENTS
+    uint32_t ipv4;
+    this->add_client_(std::move(sock))->flags_.loopback =
+        socket::sockaddr_to_ipv4((struct sockaddr *) &source_addr, &ipv4) && (ntohl(ipv4) >> 24) == 127;
+#else
     this->add_client_(std::move(sock));
+#endif
   }
 }
 
