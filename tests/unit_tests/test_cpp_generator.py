@@ -14,7 +14,9 @@ from esphome import (
 )
 from esphome.const import (
     KEY_CORE,
+    KEY_ESP32,
     KEY_TARGET_PLATFORM,
+    KEY_VARIANT,
     PLATFORM_ESP32,
     PLATFORM_ESP8266,
 )
@@ -1101,6 +1103,107 @@ class TestStaticBuffer:
             cg.static_buffer("hub", ct.uint8, 8)
         with pytest.raises(EsphomeError, match="owning component's ID"):
             cg.static_buffer(ID("hub"), ct.uint8, 8)
+
+
+_STATIC_HUB_BUFFER = ["static uint32_t uart__hub_buffer__pstorage[8];"]
+
+
+class TestWordOnlyBuffer:
+    @pytest.mark.parametrize(
+        ("platform", "variant", "psram", "config", "expected", "heap", "statics"),
+        [
+            pytest.param(
+                "esp32",
+                "ESP32",
+                False,
+                {},
+                "esphome::word_only_alloc<uint32_t>(8)",
+                True,
+                [],
+                id="esp32",
+            ),
+            pytest.param(
+                "esp32",
+                "ESP32",
+                True,
+                {"psram": {"disabled": True}},
+                "esphome::word_only_alloc<uint32_t>(8)",
+                True,
+                [],
+                id="esp32_psram_disabled",
+            ),
+            pytest.param(
+                "esp32",
+                "ESP32",
+                True,
+                {"psram": {"disabled": False}},
+                "psram_buffer<uint32_t>(8)",
+                False,
+                [],
+                id="esp32_psram",
+            ),
+            pytest.param(
+                "esp32",
+                "ESP32S3",
+                False,
+                {},
+                "uart__hub_buffer__pstorage",
+                False,
+                _STATIC_HUB_BUFFER,
+                id="esp32s3",
+            ),
+            pytest.param(
+                "esp8266",
+                "",
+                False,
+                {},
+                "uart__hub_buffer__pstorage",
+                False,
+                _STATIC_HUB_BUFFER,
+                id="esp8266",
+            ),
+        ],
+    )
+    def test_word_only_heap_on_the_original_esp32(
+        self,
+        platform: str,
+        variant: str,
+        psram: bool,
+        config: ConfigType,
+        expected: str,
+        heap: bool,
+        statics: list[str],
+    ) -> None:
+        hub = ID(
+            "hub",
+            is_declaration=True,
+            type=ct.esphome_ns.namespace("uart").class_("Hub"),
+        )
+        CORE.config = config
+        CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: platform}
+        CORE.data[KEY_ESP32] = {KEY_VARIANT: variant}
+        assert str(cg.word_only_buffer(hub, 8, psram=psram)) == expected
+        assert cg.word_only_heap_used(psram=psram) == heap
+        assert [str(st) for st in CORE.global_statements] == statics
+
+
+def test_word_only_buffer_needs_an_int_size() -> None:
+    hub = ID(
+        "hub",
+        is_declaration=True,
+        type=ct.esphome_ns.namespace("uart").class_("Hub"),
+    )
+    with pytest.raises(TypeError, match="size in words as an int"):
+        cg.word_only_buffer(hub, "N + 1")
+
+
+@pytest.mark.parametrize("variant", ["ESP32", "ESP32S3"])
+def test_word_only_buffer_owner_must_be_an_id(variant: str) -> None:
+    CORE.config = {}
+    CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: "esp32"}
+    CORE.data[KEY_ESP32] = {KEY_VARIANT: variant}
+    with pytest.raises(EsphomeError, match="owning component's ID"):
+        cg.word_only_buffer(ID("hub"), 8)
 
 
 class TestStaticStorage:

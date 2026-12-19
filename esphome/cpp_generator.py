@@ -788,11 +788,50 @@ def progmem_lookup_table(
     return "\n".join(lines) + "\n"
 
 
-def _owned_static_name(owner: ID, suffix: str, type_: "MockObjClass") -> tuple[ID, str]:
+def _check_buffer_owner(owner: ID) -> None:
     if not isinstance(owner, ID) or owner.type is None:
         raise EsphomeError(f"Buffer owner '{owner}' must be the owning component's ID")
+
+
+def _owned_static_name(owner: ID, suffix: str, type_: "MockObjClass") -> tuple[ID, str]:
+    _check_buffer_owner(owner)
     base = unique_global_id(f"{owner.id}_{suffix}", type_)
     return base, _pstorage_name(owner.type, base)
+
+
+def _psram_enabled() -> bool:
+    # Same condition as the USE_PSRAM define: psram is configured and not disabled
+    return not CORE.config.get("psram", {"disabled": True}).get("disabled")
+
+
+def word_only_heap_used(*, psram: bool = False) -> bool:
+    """Whether ``word_only_buffer(..., psram=psram)`` allocates from the word-only heap."""
+    if psram and _psram_enabled():
+        return False
+    if not CORE.is_esp32:
+        return False
+    from esphome.components.esp32 import VARIANT_ESP32, get_esp32_variant
+
+    return get_esp32_variant() == VARIANT_ESP32
+
+
+def word_only_buffer(owner: ID, words: int, *, psram: bool = False) -> "MockObj":
+    """A ``uint32_t`` buffer of ``words`` words that is only ever accessed a whole word at a time.
+
+    On the original ESP32 it is ``esphome::word_only_alloc<uint32_t>(words)``, which takes the 32-bit-only
+    IRAM heap when it has room and internal DRAM otherwise; it is nullptr if both are full, which callers
+    must check. Elsewhere, or for a PSRAM buffer, it is ``static_buffer(owner, uint32_t, words, psram=psram)``.
+    ``words`` is an int, worked out in Python, so the memory it takes can be counted.
+    """
+    _check_buffer_owner(owner)
+    if not isinstance(words, int):
+        raise TypeError(
+            f"word_only_buffer() takes the size in words as an int, got {words!r}"
+        )
+    if word_only_heap_used(psram=psram):
+        # Qualified: generated IDs share the global namespace
+        return MockObj(f"esphome::word_only_alloc<uint32_t>({words})", ".")
+    return static_buffer(owner, MockObj("uint32_t", "::"), words, psram=psram)
 
 
 def static_buffer(
@@ -816,8 +855,7 @@ def static_buffer(
             "A PSRAM buffer can only be aligned to 4 bytes, the heap alignment"
         )
     base, name = _owned_static_name(owner, "buffer", type_)
-    # Same condition as the USE_PSRAM define: psram is configured and not disabled
-    if psram and not CORE.config.get("psram", {"disabled": True}).get("disabled"):
+    if psram and _psram_enabled():
         return MockObj(f"psram_buffer<{type_}>({size})", ".")
     prefix = "" if align is None else f"alignas({align}) "
     CORE.add_global(RawStatement(f"{prefix}static {type_} {name}[{size}];"))
