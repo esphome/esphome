@@ -207,22 +207,27 @@ inline void __attribute__((noinline)) delay_action_schedule(const void *action, 
                                   std::move(f), skip_cancel);
 }
 
-/// A before or after run in progress; stopping the action clears `running`. num_running_ can't serve, as a restart
-/// inside the run sets it again.
-struct DelayActionRun {
+/// A before or after run of an ApplyAsyncAction in progress; stopping the action clears `running`. num_running_
+/// can't serve, as a restart inside the run sets it again.
+struct AsyncActionRun {
   uint8_t running;
   const void *owner;
-  DelayActionRun *prev;
+  AsyncActionRun *prev;
 };
-/// Runs in progress, innermost first; one pointer for all delays, as automations run only on the main loop.
-inline DelayActionRun *delay_action_runs{nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+/// Runs in progress, innermost first; one pointer for all actions, as automations run only on the main loop.
+inline AsyncActionRun *async_action_runs{nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-/// Stops an ApplyDelayAction: marks its runs in progress as stopped and cancels its pending delays; one copy for all.
-inline void __attribute__((noinline)) delay_action_stop(const void *action) {
-  for (DelayActionRun *run = delay_action_runs; run != nullptr; run = run->prev) {
+/// Marks the runs in progress of `action` as stopped; the stop() of every async base that can carry runs calls it.
+inline void ESPHOME_ALWAYS_INLINE async_action_stop_runs(const void *action) {
+  for (AsyncActionRun *run = async_action_runs; run != nullptr; run = run->prev) {
     if (run->owner == action)
       run->running = 0;
   }
+}
+
+/// Stops a delay: marks its runs in progress as stopped and cancels its pending delays; one copy for all.
+inline void __attribute__((noinline)) delay_action_stop(const void *action) {
+  async_action_stop_runs(action);
   App.scheduler.cancel_timeout(action);
 }
 
@@ -236,88 +241,105 @@ template<typename... Ts> class DelayAction : public Action<Ts...> {
 
   void play_complex(const Ts &...x) override {
     this->num_running_++;
-    // Arguments are captured by value, as the original references may be gone when the delay ends. `mutable`
-    // passes copies of non-const reference args (e.g. std::string&) to play_next_(const Ts&...) as lvalues.
-    this->schedule_([this, x...]() mutable { this->play_next_(x...); }, x...);
+    this->wait_(this, x...);
   }
 
   void play(const Ts &...x) override { /* ignore - see play_complex */ }
 
-  // Also stops an ApplyDelayAction's before or after run in progress
+  // Also stops an ApplyAsyncAction's before or after run in progress
   void stop() override { delay_action_stop(this); }
 
  protected:
-  /// Schedules `f` after the delay; parallel runs (num_running_ > 1) keep each other's timers.
+  /// The async action hook (see ApplyAsyncActionBase): waits the delay, then calls `self->resume_(x...)`.
+  /// Always inline: one call site per Self, and an outlined copy costs a call and a copy of the arguments.
+  template<class Self> void ESPHOME_ALWAYS_INLINE wait_(Self *self, const Ts &...x) {
+    // Arguments are captured by value, as the original references may be gone when the delay ends. `mutable`
+    // passes copies of non-const reference args (e.g. std::string&) to resume_(const Ts&...) as lvalues.
+    this->schedule_([self, x...]() mutable { self->resume_(x...); }, x...);
+  }
+  /// Where a plain delay resumes: the rest of the list.
+  void resume_(const Ts &...x) { this->play_next_(x...); }
+
+ private:
+  /// Schedules `f` after the delay; parallel runs (num_running_ > 1) keep each other's timers. Not templated on
+  /// the resume, so a plain and a merged delay with the same arguments share it.
   void schedule_(SchedulerCallback &&f, const Ts &...x) {
     const uint32_t delay = this->delay_.value(x...);
     delay_action_schedule(this, delay, this->num_running_ > 1, std::move(f));
   }
 };
 
-/// The functions of an ApplyDelayAction class, so the shared code needs no per-class copies.
-template<typename... Ts> struct ApplyDelayFns {
+/// The functions of an ApplyAsyncAction class, so the shared code needs no per-class copies.
+template<typename... Ts> struct ApplyAsyncFns {
   void (*before)(const uint8_t &, const Ts &...);
   void (*after)(const uint8_t &, const Ts &...);
 };
 
 /// Starts a run of `owner` in `run`; one copy for all.
-inline void __attribute__((noinline)) delay_action_run_begin(DelayActionRun *run, const void *owner) {
+inline void __attribute__((noinline)) async_action_run_begin(AsyncActionRun *run, const void *owner) {
   run->running = 1;
   run->owner = owner;
-  run->prev = delay_action_runs;
-  delay_action_runs = run;
+  run->prev = async_action_runs;
+  async_action_runs = run;
 }
 /// Ends `run`; returns false if its owner was stopped during it. One copy for all.
-inline bool __attribute__((noinline)) delay_action_run_end(DelayActionRun *run) {
-  delay_action_runs = run->prev;
+inline bool __attribute__((noinline)) async_action_run_end(AsyncActionRun *run) {
+  async_action_runs = run->prev;
   return run->running != 0;
 }
 
 /// Runs `fn` as a run of `owner`; returns false if `owner` was stopped during it.
 template<typename... Ts>
-bool delay_action_run(const void *owner, void (*fn)(const uint8_t &, const Ts &...), const Ts &...x) {
-  DelayActionRun run;
-  delay_action_run_begin(&run, owner);
+bool async_action_run(const void *owner, void (*fn)(const uint8_t &, const Ts &...), const Ts &...x) {
+  AsyncActionRun run;
+  async_action_run_begin(&run, owner);
   fn(run.running, x...);
-  return delay_action_run_end(&run);
+  return async_action_run_end(&run);
 }
 
-/// The code of every ApplyDelayAction with the same argument list.
-template<typename... Ts> class ApplyDelayActionBase : public DelayAction<Ts...> {
+/// The code of every ApplyAsyncAction with the same async base. Base is an action that resumes later through
+/// play_next_ and provides the hook `template<class Self> void wait_(Self *self, const Ts &...x)`: it starts the wait
+/// and, when the wait ends, calls `self->resume_(x...)`. Its stop() must call async_action_stop_runs(this).
+template<class Base, typename... Ts> class ApplyAsyncActionBase : public Base {
  public:
   void play_complex(const Ts &...x) override {
     this->num_running_++;
-    const ApplyDelayFns<Ts...> fns = this->get_fns();
-    if (fns.before != nullptr && !delay_action_run<Ts...>(this, fns.before, x...))
+    const ApplyAsyncFns<Ts...> fns = this->get_fns();
+    if (fns.before != nullptr && !async_action_run<Ts...>(this, fns.before, x...))
       return;
-    this->schedule_(
-        [this, x...]() mutable {
-          if (this->num_running_ == 0)
-            return;
-          const ApplyDelayFns<Ts...> fns = this->get_fns();
-          if (fns.after == nullptr || delay_action_run<Ts...>(this, fns.after, x...))
-            this->play_next_(x...);
-        },
-        x...);
+    this->wait_(this, x...);
   }
 
  protected:
+  friend Base;
+
+  /// Runs After, then the rest of the list; Base calls it when its wait ends.
+  void resume_(const Ts &...x) {
+    if (this->num_running_ == 0)
+      return;
+    const ApplyAsyncFns<Ts...> fns = this->get_fns();
+    if (fns.after == nullptr || async_action_run<Ts...>(this, fns.after, x...))
+      this->play_next_(x...);
+  }
+
   // Built in code, not a static table: GCC 10 (ESP8266) puts template data in RAM despite PROGMEM
-  virtual ApplyDelayFns<Ts...> get_fns() const = 0;
+  virtual ApplyAsyncFns<Ts...> get_fns() const = 0;
 };
 
-/// A delay with the merged runs of synchronous actions before and after it, so the three take one object.
-/// Before and After are ApplyRunAction-style functions taking `const uint8_t &running`, or nullptr when that side
-/// has none. A stop during Before skips the delay, and a stop during After skips the rest of the list.
-template<auto Before, auto After, typename... Ts> class ApplyDelayAction final : public ApplyDelayActionBase<Ts...> {
+/// An async action (Base, e.g. DelayAction<Ts...>) with the merged runs of synchronous actions before and after its
+/// wait, so the three take one object. Before and After are ApplyRunAction-style functions taking
+/// `const uint8_t &running`, or nullptr when that side has none. A stop during Before skips the wait, and a stop
+/// during After skips the rest of the list.
+template<class Base, auto Before, auto After, typename... Ts>
+class ApplyAsyncAction final : public ApplyAsyncActionBase<Base, Ts...> {
  public:
-  // User provided, not "= default": `new(p) ApplyDelayAction()` would zero-fill .bss that is already zero.
-  constexpr explicit ApplyDelayAction() noexcept {}
+  // User provided, not "= default": `new(p) ApplyAsyncAction()` would zero-fill .bss that is already zero.
+  constexpr explicit ApplyAsyncAction() noexcept {}
 
  protected:
-  ApplyDelayFns<Ts...> get_fns() const override {
+  ApplyAsyncFns<Ts...> get_fns() const override {
     // Field by field: a braced initializer becomes a .rodata template, which is RAM on ESP8266
-    ApplyDelayFns<Ts...> fns;
+    ApplyAsyncFns<Ts...> fns;
     fns.before = Before;
     fns.after = After;
     return fns;

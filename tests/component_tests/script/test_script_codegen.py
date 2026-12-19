@@ -125,7 +125,7 @@ def test_calls_itself_with_parameter(generate_main) -> None:
 
 
 def test_two_delays(generate_main) -> None:
-    """A delay and the runs around it are one ApplyDelayAction; a run between two delays goes after the first."""
+    """A delay and the runs around it are one ApplyAsyncAction; a run between two delays goes after the first."""
     main_cpp = generate_main(CONFIG)
     first, second = _actions_of(main_cpp, _automation(main_cpp, "two_delays"))
     before, middle = delay_functions(main_cpp, first)

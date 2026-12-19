@@ -13,6 +13,10 @@ namespace esphome::core::testing {
 
 namespace {
 
+// A delay with merged runs, as the code generator declares it
+template<auto Before, auto After, typename... Ts>
+using ApplyDelayAction = ApplyAsyncAction<DelayAction<Ts...>, Before, After, Ts...>;
+
 struct DelayState {
   std::vector<int> log{};
   ActionList<DelayState *> *stop_in_before{nullptr};

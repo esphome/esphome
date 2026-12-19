@@ -62,9 +62,9 @@ def function_body(main_cpp: str, name: str) -> str:
 
 
 def delay_functions(main_cpp: str, var: str) -> tuple[str, str]:
-    """The functions the ApplyDelayAction ``var`` runs before and after its delay; ``nullptr`` for a missing side."""
+    """The functions the ApplyAsyncAction ``var`` of a delay runs before and after it; ``nullptr`` for a missing side."""
     code = constructed(main_cpp, var)
-    match = re.match(r"ApplyDelayAction<(\w+), (\w+)[,>]", code)
+    match = re.match(r"ApplyAsyncAction<DelayAction<.*?>, (\w+), (\w+)[,>]", code)
     assert match is not None, code
     return match.group(1), match.group(2)
 

@@ -265,7 +265,7 @@ validate_condition_list = cv.validate_registry("condition", CONDITION_REGISTRY)
 
 ApplyAction = cg.esphome_ns.class_("ApplyAction", Action)
 ApplyRunAction = cg.esphome_ns.class_("ApplyRunAction", Action)
-ApplyDelayAction = cg.esphome_ns.class_("ApplyDelayAction", Action)
+ApplyAsyncAction = cg.esphome_ns.class_("ApplyAsyncAction", Action)
 ApplyCondition = cg.esphome_ns.class_("ApplyCondition", Condition)
 # A component whose logic calls fire(); FireCallback<fn, Base> implements it, so pass the base in template_args
 FiringComponent = cg.esphome_ns.class_("FiringComponent", cg.Component)
@@ -294,14 +294,20 @@ class _InlineCondition:
 
 
 @dataclass(frozen=True)
-class _InlineDelay:
-    """A delay not yet emitted, so it can take the inline runs next to it into its object."""
+class _InlineAsync:
+    """An async action not yet emitted, so it can take the inline runs next to it into its object.
+
+    Its C++ class must provide the ``wait_`` hook ``ApplyAsyncActionBase`` uses.
+    """
 
     id_: ID
-    delay: SafeExpType
+    # The action's own template arguments, for its class as the base of ApplyAsyncAction
+    template_arg: cg.TemplateArguments
+    # Declares the object as the given id and template arguments and sets it up
+    emit: Callable[[ID, cg.TemplateArguments], MockObj]
 
 
-_PlanItem = MockObj | list[_InlineAction] | _InlineDelay
+_PlanItem = MockObj | list[_InlineAction] | _InlineAsync
 
 
 @dataclass
@@ -311,7 +317,7 @@ class _InlineCollector:
     action_id: ID
     # For errors, from _builder_name
     name: str
-    action: _InlineAction | _InlineDelay | None = None
+    action: _InlineAction | _InlineAsync | None = None
 
 
 _INLINE_COLLECTOR: ContextVar[_InlineCollector | None] = ContextVar(
@@ -356,7 +362,7 @@ def _is_collecting(id_: ID) -> bool:
     return collector is not None and collector.action_id is id_
 
 
-def _collect_action(action: _InlineAction | _InlineDelay) -> bool:
+def _collect_action(action: _InlineAction | _InlineAsync) -> bool:
     """Record ``action`` as inline if it is the action or condition being collected.
 
     Matching the id leaves the conditions and child actions a builder creates to emit normally.
@@ -369,6 +375,19 @@ def _collect_action(action: _InlineAction | _InlineDelay) -> bool:
         raise EsphomeError(f"The builder of {collector.name} built its action twice")
     collector.action = action
     return True
+
+
+def _collect_async(
+    action_id: ID,
+    template_arg: cg.TemplateArguments,
+    emit: Callable[[ID, cg.TemplateArguments], MockObj],
+) -> MockObj:
+    """Leave the async action being collected in the plan, so it can take the inline runs next to it.
+
+    ``emit(id_, template_arg)`` declares its object, either as itself or as the ``ApplyAsyncAction`` around it.
+    """
+    _collect_action(_InlineAsync(action_id, template_arg, emit))
+    return _COLLECTED_ACTION
 
 
 def _collect_control_flow(action_id: ID, statements: list[str]) -> MockObj:
@@ -1493,18 +1512,14 @@ async def delay_action_to_code(
         var = cg.new_Pvariable(action_id, template_arg)
         cg.add(var.set_delay(await cg.templatable(config, args, cg.uint32)))
         return var
-    _collect_action(
-        _InlineDelay(action_id, await cg.templatable(config, args, cg.uint32))
-    )
-    return _COLLECTED_ACTION
+    delay = await cg.templatable(config, args, cg.uint32)
 
+    def emit(id_: ID, templ: cg.TemplateArguments) -> MockObj:
+        var = cg.new_Pvariable(id_, templ)
+        cg.add(var.set_delay(delay))
+        return var
 
-def _emit_delay(
-    id_: ID, template_arg: cg.TemplateArguments, delay: SafeExpType
-) -> MockObj:
-    var = cg.new_Pvariable(id_, template_arg)
-    cg.add(var.set_delay(delay))
-    return var
+    return _collect_async(action_id, template_arg, emit)
 
 
 def _wrap_bare_if_condition(value: Any) -> Any:
@@ -1937,7 +1952,7 @@ async def build_action(
 
 async def _build_action_or_inline(
     full_config: ConfigType, template_arg: cg.TemplateArguments, args: TemplateArgsType
-) -> MockObj | _InlineAction | _InlineDelay:
+) -> MockObj | _InlineAction | _InlineAsync:
     """Run the action's builder, and return what it collected if it emitted no object.
 
     An action with a manual ``type_id`` keeps its object: a lambda can reach it by that id.
@@ -2052,7 +2067,7 @@ async def _build_action_plan(
 
 
 def _plan_append(
-    plan: list[_PlanItem], action: MockObj | _InlineAction | _InlineDelay
+    plan: list[_PlanItem], action: MockObj | _InlineAction | _InlineAsync
 ) -> None:
     if not isinstance(action, _InlineAction):
         plan.append(action)
@@ -2067,7 +2082,8 @@ def _emit_action_plan(
     templ: cg.TemplateArguments,
     arg_type: TemplateArgsType,
 ) -> list[MockObj]:
-    """Emit the plan; a delay takes the inline run after it, and the one before it if no delay took that.
+    """Emit the plan; an async action takes the inline run after it, and the one before it if no async action
+    took that.
 
     ``_plan_append`` never leaves two runs next to each other.
     """
@@ -2084,17 +2100,17 @@ def _emit_action_plan(
         if (
             isinstance(item, list)
             and index + 1 < len(plan)
-            and isinstance(plan[index + 1], _InlineDelay)
+            and isinstance(plan[index + 1], _InlineAsync)
         ):
-            # A run, then a delay that takes it as Before
+            # A run, then an async action that takes it as Before
             after = next_run(index + 2)
             emitted.append(
-                _emit_delay_with_runs(plan[index + 1], item, after, templ, arg_type)
+                _emit_async_with_runs(plan[index + 1], item, after, templ, arg_type)
             )
             index += 2 if after is None else 3
-        elif isinstance(item, _InlineDelay):
+        elif isinstance(item, _InlineAsync):
             after = next_run(index + 1)
-            emitted.append(_emit_delay_with_runs(item, None, after, templ, arg_type))
+            emitted.append(_emit_async_with_runs(item, None, after, templ, arg_type))
             index += 1 if after is None else 2
         elif isinstance(item, list):
             emitted.append(_emit_inline_run(item, templ, arg_type))
@@ -2105,24 +2121,26 @@ def _emit_action_plan(
     return emitted
 
 
-def _emit_delay_with_runs(
-    delay: _InlineDelay,
+def _emit_async_with_runs(
+    action: _InlineAsync,
     before: list[_InlineAction] | None,
     after: list[_InlineAction] | None,
     templ: cg.TemplateArguments,
     arg_type: TemplateArgsType,
 ) -> MockObj:
-    """One ``ApplyDelayAction`` for a delay and its neighboring inline runs, or a plain delay without them."""
+    """One ``ApplyAsyncAction`` for an async action and its neighboring inline runs, or the plain action without
+    them."""
     if before is None and after is None:
-        return _emit_delay(delay.id_, templ, delay.delay)
-    # uint8_t: the run's own stop flag, set by delay_action_stop
+        return action.emit(action.id_, action.template_arg)
+    # uint8_t: the run's own stop flag, cleared by async_action_stop_runs
     functions = [
         cg.nullptr if run is None else _run_fn(run, cg.uint8, arg_type)
         for run in (before, after)
     ]
-    id_ = delay.id_.copy()
-    id_.type = ApplyDelayAction
-    return _emit_delay(id_, cg.TemplateArguments(*functions, *templ), delay.delay)
+    id_ = action.id_.copy()
+    id_.type = ApplyAsyncAction
+    base = action.id_.type.template(action.template_arg)
+    return action.emit(id_, cg.TemplateArguments(base, *functions, *templ))
 
 
 async def build_action_list(
