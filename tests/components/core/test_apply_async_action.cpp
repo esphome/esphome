@@ -76,25 +76,6 @@ struct DelayKind {
   };
 };
 
-<<<<<<< HEAD
-class ReadyCondition : public Condition<RunState *> {
- public:
-  bool check(RunState *const & /*state*/) override { return this->ready; }
-  bool ready{false};
-};
-
-struct WaitUntilKind {
-  using Plain = WaitUntilAction<RunState *>;
-  template<auto Before, auto After> struct Wait {
-    // The queued resume: loop() continues the waits whose condition now holds
-    void end_wait() {
-      this->condition.ready = true;
-      this->action.loop();
-    }
-    using Folded = ApplyAsyncAction<Plain, Before, After, RunState *>;
-    ReadyCondition condition;
-    Folded action{&this->condition};
-=======
 /// A minimal queued wait, standing in for wait_until and script.wait: loop() continues every queued run.
 class QueuedTestAction : public QueuedAsyncAction<RunState *> {
  public:
@@ -124,7 +105,26 @@ struct QueuedKind {
     void end_wait() { this->action.loop(); }
     using Folded = ApplyAsyncAction<Plain, Before, After, RunState *>;
     Folded action;
->>>>>>> automation-delay-merge
+  };
+};
+
+class ReadyCondition : public Condition<RunState *> {
+ public:
+  bool check(RunState *const & /*state*/) override { return this->ready; }
+  bool ready{false};
+};
+
+struct WaitUntilKind {
+  using Plain = WaitUntilAction<RunState *>;
+  template<auto Before, auto After> struct Wait {
+    // The queued resume: loop() continues the waits whose condition now holds
+    void end_wait() {
+      this->condition.ready = true;
+      this->action.loop();
+    }
+    using Folded = ApplyAsyncAction<Plain, Before, After, RunState *>;
+    ReadyCondition condition;
+    Folded action{&this->condition};
   };
 };
 
