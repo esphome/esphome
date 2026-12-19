@@ -155,6 +155,11 @@ static constexpr uint32_t DISMANTLE_WDT_TIMEOUT_MS = 10000;
 
 void ESP32BLE::setup() {
   global_ble = this;
+  if (!this->ble_events_.slots_allocated() || !this->ble_event_pool_.slots_allocated()) {
+    ESP_LOGE(TAG, "Event queue or pool slot allocation failed");
+    this->mark_failed();
+    return;
+  }
   // Preferences opens NVS in app_main(); a zero handle means it could not be opened, even after an erase
   if (global_preferences->nvs_handle == 0) {
     ESP_LOGE(TAG, "NVS unavailable");
