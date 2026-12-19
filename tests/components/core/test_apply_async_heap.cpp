@@ -106,8 +106,8 @@ struct WaitUntilKind {
 
 /// Allocations of one run, from play_complex() until the rest of the list has run. A first run fills anything
 /// allocated once (the scheduler's item pool), so the count is of the steady state.
-template<class W, typename A, typename... Ts> size_t allocations_of_one_run(W &waits, A &action, const Ts &...x) {
-  CountAction<Ts...> next;
+template<class W, typename A, typename... Ts>
+size_t allocations_of_one_run(W &waits, A &action, CountAction<Ts...> &next, const Ts &...x) {
   ActionList<Ts...> list;
   list.add_action(&action);
   list.add_action(&next);
@@ -132,9 +132,11 @@ struct RunAllocations {
 
 /// Allocations of one run of the plain and of the folded action, with the same arguments.
 template<class Kind, typename... Ts> RunAllocations allocations_of(const Ts &...x) {
+  // Declared before the actions that link to it, so it outlives them
+  CountAction<Ts...> next;
   typename Kind::template Waits<Ts...> waits;
-  const size_t plain = allocations_of_one_run(waits, waits.plain, x...);
-  return {plain, allocations_of_one_run(waits, waits.merged, x...)};
+  const size_t plain = allocations_of_one_run(waits, waits.plain, next, x...);
+  return {plain, allocations_of_one_run(waits, waits.merged, next, x...)};
 }
 
 }  // namespace
