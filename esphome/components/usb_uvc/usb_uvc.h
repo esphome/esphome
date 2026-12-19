@@ -28,6 +28,7 @@ class UVCImage final : public camera::CameraImage {
     this->requesters_ = requesters;
   }
   uvc_host_frame_t *get_frame() const { return this->frame_; }
+  uint8_t get_requesters() const { return this->requesters_; }
 
   uint8_t *get_data_buffer() override { return this->frame_->data; }
   size_t get_data_length() override { return this->frame_->data_len; }

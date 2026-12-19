@@ -271,6 +271,8 @@ void UVCCamera::loop() {
       this->frames_published_++;
       this->bytes_published_ += frame->data_len;
       this->status_clear_warning();
+      ESP_LOGVV(TAG, "Frame of %zu bytes for requesters 0x%02X", frame->data_len,
+                this->current_image_->get_requesters());
       for (uint8_t i = 0; i < this->listener_count_; i++)
         this->listeners_[i]->on_camera_image(this->current_image_);
       return;
