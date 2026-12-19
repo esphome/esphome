@@ -1,9 +1,12 @@
 #ifdef USE_HOST
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
+#include <iterator>
 #include <memory>
+#include <new>
 
 // Before USE_ESP32: the host defines and queue, without ESP-IDF headers or FreeRTOS
 #include "esphome/core/defines.h"
@@ -36,18 +39,35 @@ std::array<uint8_t, 64> pattern(uint8_t seed) {
 
 }  // namespace
 
-TEST(BLEEventWords, ScanResultRoundTrip) {
+struct ScanCase {
+  uint8_t adv_len;
+  uint8_t rsp_len;
+  size_t words;  // union words the pooled copy carries; the type word always goes too
+};
+
+esp_ble_gap_cb_param_t scan_param(uint8_t adv_len, uint8_t rsp_len, const std::array<uint8_t, 64> &adv) {
   esp_ble_gap_cb_param_t param{};
   const esp_bd_addr_t bda = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66};
   memcpy(param.scan_rst.bda, bda, sizeof(bda));
   param.scan_rst.ble_addr_type = BLE_ADDR_TYPE_RANDOM;
   param.scan_rst.rssi = -71;
-  param.scan_rst.adv_data_len = 31;
-  param.scan_rst.scan_rsp_len = 12;
+  param.scan_rst.adv_data_len = adv_len;
+  param.scan_rst.scan_rsp_len = rsp_len;
   param.scan_rst.search_evt = ESP_GAP_SEARCH_INQ_RES_EVT;
-  auto adv = pattern(3);
   memcpy(param.scan_rst.ble_adv, adv.data(), sizeof(param.scan_rst.ble_adv));
+  return param;
+}
 
+constexpr uint32_t STALE = 0xA5A5A5A5;
+// The word holding type_ (word 20 on the ESP32; the host doubles may differ)
+constexpr size_t TYPE_WORD = offsetof(BLEEvent, type_) / sizeof(uint32_t);
+
+class BLEEventWordsScan : public ::testing::TestWithParam<ScanCase> {};
+
+TEST_P(BLEEventWordsScan, RoundTripsTheUsedFields) {
+  const auto [adv_len, rsp_len, words] = GetParam();
+  const auto adv = pattern(3);
+  auto param = scan_param(adv_len, rsp_len, adv);
   BLEEvent built(ESP_GAP_BLE_SCAN_RESULT_EVT, &param);
   BLEEventWords pooled{};
   auto copy = round_trip(built, pooled);
@@ -55,13 +75,61 @@ TEST(BLEEventWords, ScanResultRoundTrip) {
   ASSERT_EQ(copy->type(), BLEEvent::GAP);
   EXPECT_EQ(copy->gap_event_type(), ESP_GAP_BLE_SCAN_RESULT_EVT);
   const auto &result = copy->scan_result();
-  EXPECT_EQ(memcmp(result.bda, bda, sizeof(bda)), 0);
+  EXPECT_EQ(memcmp(result.bda, param.scan_rst.bda, sizeof(esp_bd_addr_t)), 0);
   EXPECT_EQ(result.ble_addr_type, BLE_ADDR_TYPE_RANDOM);
   EXPECT_EQ(result.rssi, -71);
-  EXPECT_EQ(result.adv_data_len, 31);
-  EXPECT_EQ(result.scan_rsp_len, 12);
+  EXPECT_EQ(result.adv_data_len, adv_len);
+  EXPECT_EQ(result.scan_rsp_len, rsp_len);
   EXPECT_EQ(result.search_evt, ESP_GAP_SEARCH_INQ_RES_EVT);
-  EXPECT_EQ(memcmp(result.ble_adv, adv.data(), sizeof(result.ble_adv)), 0);
+  EXPECT_EQ(memcmp(result.ble_adv, adv.data(), adv_len + rsp_len), 0);
+}
+
+TEST_P(BLEEventWordsScan, CopyInStoresOnlyTheUsedWords) {
+  const auto [adv_len, rsp_len, words] = GetParam();
+  auto param = scan_param(adv_len, rsp_len, pattern(3));
+  BLEEvent built(ESP_GAP_BLE_SCAN_RESULT_EVT, &param);
+  BLEEventWords pooled;
+  std::fill(std::begin(pooled.words), std::end(pooled.words), STALE);
+  built.move_to(pooled);
+  EXPECT_EQ(std::count(pooled.words + words, pooled.words + TYPE_WORD, STALE), TYPE_WORD - words);
+  EXPECT_EQ(pooled.words[TYPE_WORD] & 0xFF, BLEEvent::GAP);
+}
+
+TEST_P(BLEEventWordsScan, CopyOutLoadsOnlyTheUsedWords) {
+  const auto [adv_len, rsp_len, words] = GetParam();
+  auto param = scan_param(adv_len, rsp_len, pattern(3));
+  BLEEvent built(ESP_GAP_BLE_SCAN_RESULT_EVT, &param);
+  BLEEventWords pooled{};
+  built.move_to(pooled);
+  // Copy out over stale words: those past the used data are never written
+  alignas(BLEEvent) std::array<uint32_t, BLEEventWords::WORDS> storage;
+  storage.fill(STALE);
+  auto *copy = new (storage.data()) BLEEvent(pooled);
+  EXPECT_EQ(std::count(storage.begin(), storage.begin() + words, STALE), 0);
+  EXPECT_EQ(std::count(storage.begin() + words, storage.begin() + TYPE_WORD, STALE), TYPE_WORD - words);
+  EXPECT_EQ(copy->type(), BLEEvent::GAP);
+  copy->~BLEEvent();
+}
+
+// ble_adv starts 15 bytes into the event, so 4 header words hold up to one data byte
+INSTANTIATE_TEST_SUITE_P(Lengths, BLEEventWordsScan,
+                         ::testing::Values(ScanCase{0, 0, 4}, ScanCase{1, 0, 4}, ScanCase{0, 1, 4}, ScanCase{1, 1, 5},
+                                           ScanCase{31, 0, 12}, ScanCase{0, 31, 12}, ScanCase{31, 12, 15},
+                                           ScanCase{31, 31, 20}, ScanCase{62, 0, 20}, ScanCase{0, 62, 20}));
+
+TEST(BLEEventWords, ScanLengthsPastTheDataStopAtTheUnion) {
+  auto param = scan_param(200, 200, pattern(3));
+  BLEEvent built(ESP_GAP_BLE_SCAN_RESULT_EVT, &param);
+  struct {
+    BLEEventWords pooled;
+    uint32_t guard;
+  } slot;
+  slot.guard = STALE;
+  built.move_to(slot.pooled);
+  EXPECT_EQ(slot.guard, STALE);
+  BLEEvent copy(slot.pooled);
+  EXPECT_EQ(copy.scan_result().adv_data_len, 200);
+  EXPECT_EQ(memcmp(copy.scan_result().ble_adv, param.scan_rst.ble_adv, sizeof(copy.scan_result().ble_adv)), 0);
 }
 
 class BLEEventWordsStatus : public ::testing::TestWithParam<esp_gap_ble_cb_event_t> {};
