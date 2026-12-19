@@ -35,8 +35,8 @@ class ESP32RMTLEDStripLightOutput final : public light::BufferedAddressableLight
   void set_pin(uint8_t pin) { this->pin_ = pin; }
   void set_inverted(bool inverted) { this->invert_out_ = inverted; }
   void set_use_dma(bool use_dma) { this->use_dma_ = use_dma; }
-  /// Buffers from cg.static_buffer(..., psram=...), nullptr if a PSRAM allocation failed.
-  void set_buffers(uint8_t *led_data, uint8_t *rmt_buf);
+  /// Buffers from cg.static_buffer() and cg.word_only_buffer(), nullptr if an allocation failed.
+  void set_buffers(uint8_t *led_data, uint32_t *rmt_buf);
 
   /// Set a maximum refresh rate in µs as some lights do not like being updated too often.
   void set_max_refresh_rate(uint32_t interval_us) { this->max_refresh_rate_ = interval_us; }
@@ -56,7 +56,7 @@ class ESP32RMTLEDStripLightOutput final : public light::BufferedAddressableLight
   bool channel_enabled_{false};
   rmt_channel_handle_t channel_{nullptr};
   rmt_encoder_handle_t encoder_{nullptr};
-  uint8_t *rmt_buf_{nullptr};
+  uint32_t *rmt_buf_{nullptr};
   LedParams params_;
   uint32_t rmt_symbols_{48};
   uint32_t last_refresh_{0};
