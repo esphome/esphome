@@ -28,7 +28,8 @@ __attribute__((always_inline)) inline uint32_t word_load(const void *ptr) {
 }
 __attribute__((always_inline)) inline void word_store(void *ptr, uint32_t value) {
 #ifdef __XTENSA__
-  __asm__ volatile("s32i %0, %1, 0" : : "r"(value), "r"(ptr) : "memory");
+  // The memory output covers only this word, so unrelated accesses stay free to move around it
+  __asm__ volatile("s32i %1, %2, 0" : "=m"(*static_cast<word_alias_t *>(ptr)) : "r"(value), "r"(ptr));
 #else
   *static_cast<volatile word_alias_t *>(ptr) = value;
 #endif
