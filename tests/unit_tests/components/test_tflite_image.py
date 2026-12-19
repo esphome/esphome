@@ -63,3 +63,8 @@ def test_a_classifier_output_without_scores_is_rejected(
         pytest.raises(cv.Invalid, match="non-empty score tensor"),
     ):
         tflite_image.FINAL_VALIDATE_SCHEMA({})
+
+
+def test_the_lookup_table_fill_is_on_unless_disabled() -> None:
+    assert tflite_image.FRAME_SCHEMA({})["use_lut"] is True
+    assert tflite_image.FRAME_SCHEMA({"use_lut": False})["use_lut"] is False

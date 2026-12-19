@@ -44,6 +44,7 @@ CONF_INPUT_ORDER = "input_order"
 CONF_NORMALIZE = "normalize"
 CONF_FRAME_WIDTH = "frame_width"
 CONF_FRAME_HEIGHT = "frame_height"
+CONF_USE_LUT = "use_lut"
 
 tflite_image_ns = cg.esphome_ns.namespace("tflite_image")
 ImageInputPipeline = tflite_image_ns.class_("ImageInputPipeline")
@@ -71,6 +72,9 @@ FRAME_SCHEMA = cv.Schema(
         cv.Optional(CONF_FRAME_HEIGHT): cv.int_range(min=8, max=4096),
         cv.Optional(CONF_NORMALIZE): cv.boolean,
         cv.Optional(CONF_INVERT): cv.boolean,
+        # Compiles the lookup-table fill into the firmware. The code is chosen at build time, so it
+        # applies to every image model: it is left out only when no entry enables it.
+        cv.Optional(CONF_USE_LUT, default=True): cv.boolean,
         cv.GenerateID(CONF_PIPELINE_ID): cv.declare_id(ImageInputPipeline),
     }
 )
@@ -210,6 +214,8 @@ def build_pipeline(config: ConfigType, model_path: Path) -> cg.MockObj:
                 values[CONF_FRAME_WIDTH], values[CONF_FRAME_HEIGHT]
             )
         )
+    if config.get(CONF_USE_LUT, True):
+        cg.add_define("USE_TFLITE_IMAGE_LUT")
     cg.add(pipeline.set_normalize(values[CONF_NORMALIZE]))
     cg.add(pipeline.set_invert(values[CONF_INVERT]))
     return pipeline

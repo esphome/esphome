@@ -51,9 +51,11 @@ class ImageInputPipeline final : public tflite_micro_runtime::InputPipeline {
   ChannelOrder channel_order_{ChannelOrder::CHANNEL_ORDER_RGB};
   bool normalize_{false};
   bool invert_{false};
+#ifdef USE_TFLITE_IMAGE_LUT
   // Value lookup tables, rebuilt by every fill() for the tensor type in use.
   uint8_t lut_8_[256];
   float lut_f32_[256];
+#endif
 };
 
 }  // namespace esphome::tflite_image
