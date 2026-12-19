@@ -945,12 +945,13 @@ def run_compile(config, verbose: bool) -> int:
         )
 
     rc = build()
-    # The decisions do not move the IRAM end, so one rebuild settles them
+    # The decisions do not move the IRAM end, so one rebuild settles them; one more only when the rebuilt
+    # firmware cannot be checked and every feature goes off
     if rc == 0 and word_only_features.check_after_link(get_elf_path()):
         _LOGGER.info("Rebuilding for the word-only IRAM features")
         rc = build()
-        if rc == 0:
-            word_only_features.warn_if_unsettled(get_elf_path())
+        if rc == 0 and word_only_features.check_after_rebuild(get_elf_path()):
+            rc = build()
     if rc == 0:
         size_json = CORE.relative_build_path("build", "esp_idf_size.json")
         partitions = CORE.relative_build_path("partitions.csv")

@@ -1186,7 +1186,8 @@ class TestWordOnlyBuffer:
         if not applies:
             assert data is None
             return
-        assert data.features == {"USE_X": 87 * 88 + 12}
+        # An 8 B block still takes the 12 B smallest payload
+        assert data.features == {"USE_X": 87 * 88 + 16}
         assert data.reserved == 2 * 356
 
     def test_word_only_buffer_is_reserved(self) -> None:

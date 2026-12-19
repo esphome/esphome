@@ -156,26 +156,41 @@ def _up_to_date_compile(ninja_side_effect=None) -> Iterator[tuple]:
         yield mock_ninja, mock_summary
 
 
-@pytest.mark.parametrize(("decision_changes", "builds"), [(False, 1), (True, 2)])
+@pytest.mark.parametrize(
+    ("after_link", "rebuild_rc", "after_rebuild", "builds", "rebuild_checks"),
+    [
+        pytest.param(False, 0, False, 1, 0, id="settled"),
+        pytest.param(True, 0, False, 2, 1, id="rebuild"),
+        pytest.param(True, 0, True, 3, 1, id="rebuilt_firmware_unreadable"),
+        pytest.param(True, 1, False, 2, 0, id="rebuild_fails"),
+    ],
+)
 def test_run_compile_rebuilds_for_a_word_only_feature(
-    setup_core: Path, decision_changes: bool, builds: int
+    setup_core: Path,
+    after_link: bool,
+    rebuild_rc: int,
+    after_rebuild: bool,
+    builds: int,
+    rebuild_checks: int,
 ) -> None:
-    """The build runs again when the link changes a word-only IRAM feature."""
+    """The build runs again when the link changes a word-only IRAM feature, and once more only when the
+    rebuilt firmware cannot be checked."""
     _setup_build(setup_core)
     with (
-        _up_to_date_compile() as (mock_ninja, _),
+        _up_to_date_compile(ninja_side_effect=[0, rebuild_rc, 0]) as (mock_ninja, _),
         patch.object(toolchain, "_sync_component_mirror"),
         patch.object(
-            toolchain.word_only_features,
-            "check_after_link",
-            return_value=decision_changes,
+            toolchain.word_only_features, "check_after_link", return_value=after_link
         ),
-        patch.object(toolchain.word_only_features, "warn_if_unsettled") as unsettled,
+        patch.object(
+            toolchain.word_only_features,
+            "check_after_rebuild",
+            return_value=after_rebuild,
+        ) as rebuild_check,
     ):
-        assert toolchain.run_compile({CONF_ESPHOME: {}}, verbose=False) == 0
+        assert toolchain.run_compile({CONF_ESPHOME: {}}, verbose=False) == rebuild_rc
     assert mock_ninja.call_count == builds
-    # The rebuilt firmware is checked once more
-    assert unsettled.call_count == builds - 1
+    assert rebuild_check.call_count == rebuild_checks
 
 
 def test_has_outdated_files_detects_exclusion_change(setup_core: Path) -> None:

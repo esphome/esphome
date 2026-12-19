@@ -20,8 +20,14 @@ _LOGGER = logging.getLogger(__name__)
 HEADER_TARGET = "esphome/core/word_only_features.h"
 # The IRAM heap's own TLSF control data and alignment
 SPARE_MARGIN = 2048
-# TLSF block header in front of each allocation (heap poisoning off)
+# TLSF block header in front of each allocation, its smallest payload, and the canaries heap poisoning adds
 HEAP_BLOCK_OVERHEAD = 4
+HEAP_MIN_PAYLOAD = 12
+HEAP_POISONING_OVERHEAD = 12
+_POISONING_OPTIONS = (
+    "CONFIG_HEAP_POISONING_LIGHT",
+    "CONFIG_HEAP_POISONING_COMPREHENSIVE",
+)
 # Linker symbols: end of the IRAM code and the start of SRAM1 (the end of the word-only region)
 _IRAM_END = "_iram_end"
 _SRAM0_END = "_sram1_iram_start"
@@ -39,9 +45,25 @@ class WordOnlyFeaturesData:
 _get_data = core_data_accessor("word_only_features", WordOnlyFeaturesData)
 
 
+def _heap_poisoning() -> bool:
+    from esphome.components.esp32.const import KEY_ESP32, KEY_SDKCONFIG_OPTIONS
+
+    options = CORE.data.get(KEY_ESP32, {}).get(KEY_SDKCONFIG_OPTIONS, {})
+    return any(
+        options.get(name) not in (None, False, "n") for name in _POISONING_OPTIONS
+    )
+
+
 def heap_bytes(count: int, size: int) -> int:
-    """Heap the word-only allocator uses for ``count`` blocks of ``size`` bytes."""
-    return count * ((size + 3) // 4 * 4 + HEAP_BLOCK_OVERHEAD)
+    """Heap the word-only allocator uses for ``count`` blocks of ``size`` bytes.
+
+    TLSF splits a free block down to the word-rounded size, so only its header, its smallest payload and
+    heap poisoning add to the request.
+    """
+    overhead = HEAP_BLOCK_OVERHEAD + (
+        HEAP_POISONING_OVERHEAD if _heap_poisoning() else 0
+    )
+    return count * (max((size + 3) // 4 * 4, HEAP_MIN_PAYLOAD) + overhead)
 
 
 def add_feature(define: str, nbytes: int) -> None:
@@ -141,15 +163,24 @@ def check_after_link(elf: Path) -> bool:
     return write_file_if_changed(_header_path(), _render(decisions))
 
 
-def warn_if_unsettled(elf: Path) -> None:
-    """After the rebuild, warn when the decisions no longer hold: gated code moved the IRAM end."""
+def check_after_rebuild(elf: Path) -> bool:
+    """Check the rebuilt firmware: warn when gated code moved the IRAM end. True when it cannot be read while
+    a feature is on: every feature is then turned off and the build must run once more."""
+    built = _decisions_in(_header_path().read_text(encoding="utf-8"))
     try:
         decisions, _ = decide(spare_iram(elf))
-    except (OSError, ValueError):
-        return  # Already reported, and every feature is off
-    built = _decisions_in(_header_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError) as err:
+        if not any(built.values()):
+            return False  # Nothing to verify
+        _LOGGER.warning(
+            "Word-only IRAM: all off, could not verify the rebuilt firmware: %s", err
+        )
+        return write_file_if_changed(
+            _header_path(), _render(dict.fromkeys(built, False))
+        )
     if moved := [define for define, on in decisions.items() if built.get(define) != on]:
         _LOGGER.warning(
             "Word-only IRAM: switching %s moved the IRAM end; gated code must run from flash",
             ", ".join(moved),
         )
+    return False

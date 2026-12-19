@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import logging
 from pathlib import Path
 import struct
@@ -9,6 +10,7 @@ import struct
 import pytest
 
 from esphome import word_only_features
+from esphome.components.esp32.const import KEY_ESP32, KEY_SDKCONFIG_OPTIONS
 from esphome.core import CORE
 from esphome.espidf import elf32
 
@@ -70,10 +72,22 @@ def _write_header() -> str:
 
 def test_heap_bytes_rounds_to_words_and_adds_the_block_header() -> None:
     assert word_only_features.heap_bytes(87, 84) == 87 * 88
-    assert (
-        word_only_features.heap_bytes(1, 5)
-        == 8 + word_only_features.HEAP_BLOCK_OVERHEAD
-    )
+    assert word_only_features.heap_bytes(1, 13) == 16 + 4
+    # The smallest payload TLSF hands out
+    assert word_only_features.heap_bytes(1024, 4) == 1024 * (12 + 4)
+
+
+@pytest.mark.parametrize(
+    "option", ["CONFIG_HEAP_POISONING_LIGHT", "CONFIG_HEAP_POISONING_COMPREHENSIVE"]
+)
+@pytest.mark.parametrize(
+    ("value", "poisoned"), [(True, True), ("y", True), ("n", False), (False, False)]
+)
+def test_heap_bytes_counts_heap_poisoning(
+    option: str, value: bool | str, poisoned: bool
+) -> None:
+    CORE.data[KEY_ESP32] = {KEY_SDKCONFIG_OPTIONS: {option: value}}
+    assert word_only_features.heap_bytes(1, 84) == 88 + (12 if poisoned else 0)
 
 
 @pytest.mark.parametrize(("spare", "expected"), [(23116, 23116), (0, 0)])
@@ -100,7 +114,9 @@ def test_spare_iram_is_zero_when_the_code_reaches_sram1(tmp_path: Path) -> None:
         pytest.param(lambda data: data[:60], id="truncated_symbols"),
     ],
 )
-def test_elf_reader_rejects_damaged_files(tmp_path: Path, damage) -> None:
+def test_elf_reader_rejects_damaged_files(
+    tmp_path: Path, damage: Callable[[bytes], bytes]
+) -> None:
     elf = tmp_path / "test.elf"
     elf.write_bytes(damage(_elf({"_iram_end": 1, "_sram1_iram_start": 2})))
     with pytest.raises(ValueError):
@@ -136,6 +152,17 @@ def _symtab_header(data: bytes) -> int:
             id="string_table_link",
         ),
         pytest.param(
+            # A section table far past the end of the file is refused before it is read
+            lambda d: _patch(d, 0x30, "<H", 0xFFFF),
+            "truncated section header table",
+            id="section_count",
+        ),
+        pytest.param(
+            lambda d: _patch(d, _symtab_header(d) + 20, "<I", 16 * 3 + 8),
+            "invalid symbol table",
+            id="partial_symbol_entry",
+        ),
+        pytest.param(
             lambda d: _patch(d, _symtab_header(d) + 20, "<I", 0x10000),
             "truncated symbol table",
             id="symbol_table_size",
@@ -148,7 +175,9 @@ def _symtab_header(data: bytes) -> int:
         ),
     ],
 )
-def test_elf_reader_rejects_bad_tables(tmp_path: Path, damage, message: str) -> None:
+def test_elf_reader_rejects_bad_tables(
+    tmp_path: Path, damage: Callable[[bytes], bytes], message: str
+) -> None:
     elf = tmp_path / "test.elf"
     elf.write_bytes(damage(_elf({"_iram_end": 1, "_sram1_iram_start": 2})))
     with pytest.raises(ValueError, match=message):
@@ -261,7 +290,9 @@ def test_rebuild_that_moves_the_iram_end_warns(
     _write_header()
     # The firmware built with the feature on no longer has room for it
     with caplog.at_level(logging.WARNING):
-        word_only_features.warn_if_unsettled(_write_elf(build, MARGIN + 999))
+        assert not word_only_features.check_after_rebuild(
+            _write_elf(build, MARGIN + 999)
+        )
     assert any(
         f"switching {FIRST} moved the IRAM end" in r.message for r in caplog.records
     )
@@ -272,10 +303,52 @@ def test_settled_rebuild_does_not_warn(
 ) -> None:
     word_only_features.add_feature(FIRST, 1000)
     _write_header()
-    elf = _write_elf(build, MARGIN + 1000)
+    with caplog.at_level(logging.WARNING):
+        assert not word_only_features.check_after_rebuild(
+            _write_elf(build, MARGIN + 1000)
+        )
+    assert not caplog.records
+
+
+def test_unreadable_rebuild_turns_features_off(
+    build: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    word_only_features.add_feature(FIRST, 1000)
+    _write_header()
     bad = build / "bad.elf"
     bad.write_bytes(b"")
     with caplog.at_level(logging.WARNING):
-        word_only_features.warn_if_unsettled(elf)
-        word_only_features.warn_if_unsettled(bad)
+        assert word_only_features.check_after_rebuild(bad)
+    assert "#define" not in _header_path().read_text()
+    assert any(
+        "could not verify the rebuilt firmware" in r.message for r in caplog.records
+    )
+    # Everything is off now: nothing left to verify, no further rebuild
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        assert not word_only_features.check_after_rebuild(bad)
     assert not caplog.records
+
+
+def test_missing_linker_symbols_turn_every_feature_off(
+    build: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    word_only_features.add_feature(FIRST, 100)
+    _write_header()
+    with caplog.at_level(logging.WARNING):
+        assert word_only_features.check_after_link(_write_elf(build, None))
+    assert "#define" not in _header_path().read_text()
+    assert any("_iram_end" in r.message for r in caplog.records)
+
+
+def test_symbol_defined_twice_is_refused(tmp_path: Path) -> None:
+    elf = tmp_path / "test.elf"
+    # A second _iram_end with another value: rename "_iram_enX" after building
+    data = _elf({"_iram_end": 1, "_sram1_iram_start": 2, "_iram_enX": 3})
+    elf.write_bytes(data.replace(b"_iram_enX", b"_iram_end"))
+    with pytest.raises(ValueError, match="twice"):
+        elf32.symbol_values(elf, ["_iram_end"])
+    # The same value twice is fine
+    data = _elf({"_iram_end": 1, "_iram_enX": 1})
+    elf.write_bytes(data.replace(b"_iram_enX", b"_iram_end"))
+    assert elf32.symbol_values(elf, ["_iram_end"]) == {"_iram_end": 1}
