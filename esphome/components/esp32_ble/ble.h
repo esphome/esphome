@@ -40,8 +40,10 @@ static constexpr uint8_t MAX_BLE_QUEUE_SIZE = 88;  // 64 + 24 (ring buffer size 
 #ifdef USE_ESP32_VARIANT_ESP32
 // The queue and pool slot arrays go to the 32-bit-only IRAM heap when it has room
 static constexpr bool BLE_QUEUE_HEAP_SLOTS = true;
+static constexpr EventPoolStorage BLE_EVENT_POOL_STORAGE = EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY_SLOTS;
 #else
 static constexpr bool BLE_QUEUE_HEAP_SLOTS = false;
+static constexpr EventPoolStorage BLE_EVENT_POOL_STORAGE = EventPoolStorage::EVENT_POOL_STORAGE_INLINE;
 #endif
 // Handlers can be slower than the stack refills the queue (VERY_VERBOSE UART logs, heavy GATT traffic)
 static constexpr uint8_t MAX_EVENTS_PER_LOOP = 32;
@@ -272,7 +274,7 @@ class ESP32BLE final : public Component {
   //  1. Prevents leaking a pool slot (the Nth allocate succeeds but push fails)
   //  2. Avoids needing release() on the producer path after a failed push(),
   //     preserving the SPSC contract on the pool's internal free list
-  esphome::EventPool<BLEEvent, MAX_BLE_QUEUE_SIZE - 1, BLE_QUEUE_HEAP_SLOTS> ble_event_pool_;
+  esphome::EventPool<BLEEvent, MAX_BLE_QUEUE_SIZE - 1, BLE_EVENT_POOL_STORAGE> ble_event_pool_;
 
   // 4-byte aligned members
 #ifdef USE_ESP32_BLE_ADVERTISING
