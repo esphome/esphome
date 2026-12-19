@@ -303,6 +303,8 @@ class _InlineAsync:
     id_: ID
     # Declares the object as the given id and template arguments and sets it up
     emit: Callable[[ID, cg.TemplateArguments], MockObj]
+    # Template arguments of the action's class before the trigger's own, e.g. the script type of script.wait
+    base_args: tuple[SafeExpType, ...] = ()
 
 
 _PlanItem = MockObj | list[_InlineAction] | _InlineAsync
@@ -376,14 +378,46 @@ def _collect_action(action: _InlineAction | _InlineAsync) -> bool:
 
 
 def _collect_async(
-    action_id: ID, emit: Callable[[ID, cg.TemplateArguments], MockObj]
+    action_id: ID,
+    emit: Callable[[ID, cg.TemplateArguments], MockObj],
+    base_args: tuple[SafeExpType, ...] = (),
 ) -> MockObj:
     """Leave the async action being collected in the plan, so it can take the inline runs next to it.
 
     ``emit(id_, template_arg)`` declares its object, either as itself or as the ``ApplyAsyncAction`` around it.
     """
-    _collect_action(_InlineAsync(action_id, emit))
+    _collect_action(_InlineAsync(action_id, emit, base_args))
     return _COLLECTED_ACTION
+
+
+def build_async_action(
+    action_id: ID,
+    template_arg: cg.TemplateArguments,
+    emit: Callable[[ID, cg.TemplateArguments], MockObj],
+    base_args: tuple[SafeExpType, ...] = (),
+) -> MockObj:
+    """Declare an action that waits and then continues, or leave it in the plan to take the runs next to it.
+
+    Its C++ class provides the ``wait_`` hook of ``ApplyAsyncActionBase``. ``emit(id_, template_arg)`` declares
+    the object with ``base_args`` before the trigger's template arguments; the builder returns the result unchanged.
+    """
+    if _is_collecting(action_id):
+        return _collect_async(action_id, emit, base_args)
+    return emit(action_id, cg.TemplateArguments(*base_args, *template_arg))
+
+
+def register_component_now(var: MockObj) -> None:
+    """``cg.register_component`` for an object emitted from a plan, which is not built inside a coroutine.
+
+    It never awaits, so running it to its end here registers the component where the object is declared.
+    """
+    coro = cg.register_component(var, {})
+    try:
+        coro.send(None)
+    except StopIteration:
+        return
+    coro.close()
+    raise EsphomeError("register_component awaited, so it cannot run from a plan")
 
 
 def _collect_control_flow(action_id: ID, statements: list[str]) -> MockObj:
@@ -2125,7 +2159,7 @@ def _emit_async_with_runs(
 ) -> MockObj:
     """One ``ApplyAsyncAction`` for an async action and its neighboring runs, or the plain action."""
     if before is None and after is None:
-        return action.emit(action.id_, templ)
+        return action.emit(action.id_, cg.TemplateArguments(*action.base_args, *templ))
     # uint8_t: the run's own stop flag, cleared by async_action_stop_runs
     functions = [
         cg.nullptr if run is None else _run_fn(run, cg.uint8, arg_type)
@@ -2133,7 +2167,7 @@ def _emit_async_with_runs(
     ]
     id_ = action.id_.copy()
     id_.type = ApplyAsyncAction
-    base = action.id_.type.template(templ)
+    base = action.id_.type.template(*action.base_args, *templ)
     return action.emit(id_, cg.TemplateArguments(base, *functions, *templ))
 
 
