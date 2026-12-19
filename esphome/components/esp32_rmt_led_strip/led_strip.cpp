@@ -182,8 +182,8 @@ void ESP32RMTLEDStripLightOutput::write_state(light::LightState *state) {
   ESP_LOGVV(TAG, "Writing RGB values to bus");
 
 #ifdef USE_ESP32_RMT_LED_STRIP_WORD_BUFFER
-  // May be in 32-bit-only IRAM
-  word_copy_in_bytes(this->rmt_buf_, this->internal_accessor_.color_data, this->get_buffer_size_());
+  // May be in 32-bit-only IRAM. The color buffer is whole aligned words, so the last word's padding comes along.
+  word_copy(this->rmt_buf_, this->internal_accessor_.color_data, (this->get_buffer_size_() + 3) / 4);
 #else
   memcpy(this->rmt_buf_, this->internal_accessor_.color_data, this->get_buffer_size_());
 #endif
