@@ -53,7 +53,8 @@ _get_data = core_data_accessor("word_only_features", WordOnlyFeaturesData)
 
 def _heap_poisoning() -> bool:
     """From the resolved sdkconfig of the build when there is one (menuconfig may differ from the YAML), else the
-    requested options. An unreadable sdkconfig raises OSError, which the post-link check turns into all off."""
+    requested options. An unreadable sdkconfig raises OSError or UnicodeDecodeError, which the post-link check turns
+    into all off."""
     import re
 
     from esphome.components.esp32 import is_idf_sdkconfig_option_enabled
@@ -231,7 +232,7 @@ def check_after_link(elf: Path) -> bool:
         return _all_off(features, f"could not read the free IRAM from {elf}: {err}")
     try:
         decisions, summary = decide(spare)
-    except OSError as err:
+    except (OSError, UnicodeDecodeError) as err:
         return _all_off(features, f"could not read the resolved sdkconfig: {err}")
     _LOGGER.info("%s", summary)
     return write_file_if_changed(_header_path(), _render(decisions))
