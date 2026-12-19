@@ -16,6 +16,7 @@ from esphome.core import (
     CORE,
     ID,
     CoroPriority,
+    EsphomeError,
     core_data_accessor,
     coroutine,
     coroutine_with_priority,
@@ -83,12 +84,30 @@ _AFTER_ALL_JOBS = float("-inf")
 
 
 @dataclass
+class ComponentRegistration:
+    """A place in the component registration order, for an object declared later (an action plan's fold).
+
+    ``register(var)`` fills it; registrations made after it wait behind it, so components keep their order.
+    """
+
+    source: str | None
+    var: MockObj | None = None
+
+    def register(self, var: MockObj) -> None:
+        _check_component_id(var)
+        self.var = var
+        _emit_registrations()
+
+
+@dataclass
 class _RegisteredComponents:
     """C++ type of each register_component() call, which sizes App.components_
     and App.looping_components_."""
 
     types: list[str] = field(default_factory=list)
     emitted: bool = False
+    # Registrations in call order, emitted once every one before them has its object
+    pending: list[ComponentRegistration] = field(default_factory=list)
 
 
 _get_registered_components = core_data_accessor(
@@ -101,6 +120,10 @@ async def add_component_counts() -> None:
     """Emit ESPHOME_COMPONENT_COUNT and ESPHOME_LOOPING_COMPONENT_COUNT from the
     components actually registered; declared but unregistered ids take no slot."""
     registered = _get_registered_components()
+    if registered.pending:
+        raise EsphomeError(
+            f"{len(registered.pending)} reserved component registrations never got their object. Please create a bug report with your configuration."
+        )
     registered.emitted = True
     add_define("ESPHOME_COMPONENT_COUNT", len(registered.types))
     # Exact looping count, summed per type at C++ compile time. HasLoopOverride<T>
@@ -532,25 +555,22 @@ async def register_component(var, config):
     return register_component_now(var, config)
 
 
-def register_component_now(var: MockObj, config: ConfigType) -> MockObj:
-    """``register_component`` without the coroutine, for code that is not run inside one (an action plan)."""
-    import inspect
-
+def _check_component_id(var: MockObj) -> None:
     id_ = str(var.base)
     if id_ not in CORE.component_ids:
         raise ValueError(
             f"Component ID {id_} was not declared to inherit from Component, or was registered twice. Please create a bug report with your configuration."
         )
-    registered = _get_registered_components()
-    if registered.emitted:
+    if _get_registered_components().emitted:
         raise ValueError(
             f"Component ID {id_} was registered after ESPHOME_COMPONENT_COUNT was emitted. Please create a bug report with your configuration."
         )
     CORE.component_ids.remove(id_)
-    if CONF_SETUP_PRIORITY in config:
-        set_setup_priority(var, config[CONF_SETUP_PRIORITY])
-    if CONF_UPDATE_INTERVAL in config:
-        add(var.set_update_interval(config[CONF_UPDATE_INTERVAL]))
+
+
+def _component_source() -> str | None:
+    """The module that registers a component: the first component module up the stack, else automation."""
+    import inspect
 
     # Set component source by inspecting the stack and getting the callee module
     # https://stackoverflow.com/a/1095621
@@ -574,14 +594,41 @@ def register_component_now(var: MockObj, config: ConfigType) -> MockObj:
         _LOGGER.warning(
             "Error while finding name of component, please report this", exc_info=e
         )
-    if name is not None:
-        idx = register_component_source(name)
-        add(App.register_component_(var, idx))
-    else:
-        add(App.register_component_(var))
+    return name
 
-    registered.types.append(str(var.base.type))
 
+def _emit_registrations() -> None:
+    """Emit the pending registrations, in order, up to the first that still waits for its object."""
+    registered = _get_registered_components()
+    while registered.pending and (var := registered.pending[0].var) is not None:
+        source = registered.pending.pop(0).source
+        if source is not None:
+            add(App.register_component_(var, register_component_source(source)))
+        else:
+            add(App.register_component_(var))
+        registered.types.append(str(var.base.type))
+
+
+def reserve_component_registration() -> ComponentRegistration:
+    """Keep the current place in the component registration order for an object declared later.
+
+    Call it where ``register_component`` would be called, then ``register(var)`` once the object is declared.
+    """
+    registration = ComponentRegistration(_component_source())
+    _get_registered_components().pending.append(registration)
+    return registration
+
+
+def register_component_now(var: MockObj, config: ConfigType) -> MockObj:
+    """``register_component`` without the coroutine, for code that is not run inside one (an action plan)."""
+    _check_component_id(var)
+    if CONF_SETUP_PRIORITY in config:
+        set_setup_priority(var, config[CONF_SETUP_PRIORITY])
+    if CONF_UPDATE_INTERVAL in config:
+        add(var.set_update_interval(config[CONF_UPDATE_INTERVAL]))
+    registration = ComponentRegistration(_component_source(), var)
+    _get_registered_components().pending.append(registration)
+    _emit_registrations()
     return var
 
 
