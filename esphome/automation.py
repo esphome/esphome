@@ -266,7 +266,12 @@ validate_condition_list = cv.validate_registry("condition", CONDITION_REGISTRY)
 
 ApplyAction = cg.esphome_ns.class_("ApplyAction", Action)
 ApplyRunAction = cg.esphome_ns.class_("ApplyRunAction", Action)
-ApplyAsyncAction = cg.esphome_ns.class_("ApplyAsyncAction", Action)
+ApplyDelayAction = cg.esphome_ns.class_("ApplyDelayAction", Action)
+ApplyDelayEntry = cg.esphome_ns.struct("ApplyDelayEntry")
+ApplyWaitUntilAction = cg.esphome_ns.class_(
+    "ApplyWaitUntilAction", Action, cg.Component
+)
+ApplyWaitUntilEntry = cg.esphome_ns.struct("ApplyWaitUntilEntry")
 ApplyCondition = cg.esphome_ns.class_("ApplyCondition", Condition)
 # A component whose logic calls fire(); FireCallback<fn, Base> implements it, so pass the base in template_args
 FiringComponent = cg.esphome_ns.class_("FiringComponent", cg.Component)
@@ -298,14 +303,14 @@ class _InlineCondition:
 class _InlineAsync:
     """An async action not yet emitted, so it can take the inline runs next to it into its object.
 
-    Its C++ class must provide the ``wait_`` hook ``ApplyAsyncActionBase`` uses.
+    Its C++ classes provide the ``wait_`` hook ``ApplyAsyncActionBase`` uses.
     """
 
     id_: ID
-    # Declares the object as the given id and template arguments and sets it up
-    emit: Callable[[ID, cg.TemplateArguments], MockObj]
-    # Template arguments of the action's class before the trigger's own, e.g. the script type of script.wait
-    base_args: tuple[SafeExpType, ...] = ()
+    # Declares the plain object as the given id
+    emit: Callable[[ID], MockObj]
+    # Declares the fold as the given id, given its Before and After functions (or nullptr)
+    emit_folded: Callable[[ID, list[SafeExpType]], MockObj]
 
 
 _PlanItem = MockObj | list[_InlineAction] | _InlineAsync
@@ -380,31 +385,47 @@ def _collect_action(action: _InlineAction | _InlineAsync) -> bool:
 
 def _collect_async(
     action_id: ID,
-    emit: Callable[[ID, cg.TemplateArguments], MockObj],
-    base_args: tuple[SafeExpType, ...] = (),
+    emit: Callable[[ID], MockObj],
+    emit_folded: Callable[[ID, list[SafeExpType]], MockObj],
 ) -> MockObj:
     """Leave the async action being collected in the plan, so it can take the inline runs next to it.
 
-    ``emit(id_, template_arg)`` declares its object, either as itself or as the ``ApplyAsyncAction`` around it.
+    ``emit(id_)`` declares the plain object; ``emit_folded(id_, fns)`` declares the fold with its Before and After.
     """
-    _collect_action(_InlineAsync(action_id, emit, base_args))
+    _collect_action(_InlineAsync(action_id, emit, emit_folded))
     return _COLLECTED_ACTION
 
 
 def build_async_action(
     action_id: ID,
-    template_arg: cg.TemplateArguments,
-    emit: Callable[[ID, cg.TemplateArguments], MockObj],
-    base_args: tuple[SafeExpType, ...] = (),
+    emit: Callable[[ID], MockObj],
+    emit_folded: Callable[[ID, list[SafeExpType]], MockObj],
 ) -> MockObj:
     """Declare an action that waits and then continues, or leave it in the plan to take the runs next to it.
 
-    Its C++ class provides the ``wait_`` hook of ``ApplyAsyncActionBase``. ``emit(id_, template_arg)`` declares
-    the object with ``base_args`` before the trigger's template arguments; the builder returns the result unchanged.
+    The builder returns the result unchanged.
     """
     if _is_collecting(action_id):
-        return _collect_async(action_id, emit, base_args)
-    return emit(action_id, cg.TemplateArguments(*base_args, *template_arg))
+        return _collect_async(action_id, emit, emit_folded)
+    return emit(action_id)
+
+
+def async_fold_entry(
+    entry_type: MockObjClass,
+    fns: list[SafeExpType],
+    *rest: SafeExpType,
+    constexpr: bool = True,
+) -> MockObj:
+    """A fold's PROGMEM entry: its Before and After, then the Base's own constant (``rest``).
+
+    ``constexpr=False`` is for an entry that holds an object's static address (``cg.require_static_address``).
+    """
+    return cg.shared_progmem_array(
+        "esphome__async_fold",
+        entry_type,
+        cg.ArrayInitializer(cg.ArrayInitializer(cg.ArrayInitializer(*fns), *rest)),
+        constexpr=constexpr,
+    )
 
 
 def register_component_now(var: MockObj) -> None:
@@ -1536,12 +1557,17 @@ async def delay_action_to_code(
         return var
     delay = await cg.templatable(config, args, cg.uint32)
 
-    def emit(id_: ID, templ: cg.TemplateArguments) -> MockObj:
-        var = cg.new_Pvariable(id_, templ)
+    def emit(id_: ID) -> MockObj:
+        var = cg.new_Pvariable(id_, template_arg)
         cg.add(var.set_delay(delay))
         return var
 
-    return _collect_async(action_id, emit)
+    def emit_folded(id_: ID, fns: list[SafeExpType]) -> MockObj:
+        id_.type = ApplyDelayAction
+        entry = async_fold_entry(ApplyDelayEntry.template(template_arg), fns, delay)
+        return cg.new_Pvariable(id_, template_arg, entry)
+
+    return _collect_async(action_id, emit, emit_folded)
 
 
 def _wrap_bare_if_condition(value: Any) -> Any:
@@ -1886,13 +1912,23 @@ async def wait_until_action_to_code(
     if (timeout_conf := config.get(CONF_TIMEOUT)) is not None:
         timeout = await cg.templatable(timeout_conf, args, cg.uint32)
 
-    def emit(id_: ID, templ: cg.TemplateArguments) -> MockObj:
-        var = cg.new_Pvariable(id_, templ, condition)
+    def emit(id_: ID) -> MockObj:
+        var = cg.new_Pvariable(id_, template_arg, condition)
         cg.add_optional(var.set_timeout_value, timeout)
         register_component_now(var)
         return var
 
-    return _collect_async(action_id, emit)
+    def emit_folded(id_: ID, fns: list[SafeExpType]) -> MockObj:
+        id_.type = ApplyWaitUntilAction
+        entry_type = ApplyWaitUntilEntry.template(template_arg)
+        entry = async_fold_entry(
+            entry_type, fns, cg.nullptr if timeout is None else timeout
+        )
+        var = cg.new_Pvariable(id_, template_arg, entry, condition)
+        register_component_now(var)
+        return var
+
+    return _collect_async(action_id, emit, emit_folded)
 
 
 # Lambda executes user C++ inline and returns — synchronous by execution model.
@@ -2160,18 +2196,15 @@ def _emit_async_with_runs(
     templ: cg.TemplateArguments,
     arg_type: TemplateArgsType,
 ) -> MockObj:
-    """One ``ApplyAsyncAction`` for an async action and its neighboring runs, or the plain action."""
+    """One fold of an async action and its neighboring runs, or the plain action."""
     if before is None and after is None:
-        return action.emit(action.id_, cg.TemplateArguments(*action.base_args, *templ))
+        return action.emit(action.id_)
     # uint8_t: the run's own stop flag, cleared by async_action_stop_runs
     functions = [
         cg.nullptr if run is None else _run_fn(run, cg.uint8, arg_type)
         for run in (before, after)
     ]
-    id_ = action.id_.copy()
-    id_.type = ApplyAsyncAction
-    base = action.id_.type.template(*action.base_args, *templ)
-    return action.emit(id_, cg.TemplateArguments(base, *functions, *templ))
+    return action.emit_folded(action.id_.copy(), functions)
 
 
 async def build_action_list(

@@ -128,14 +128,15 @@ def test_two_delays(generate_main) -> None:
     """A delay and the runs around it are one ApplyAsyncAction; a run between two delays goes after the first."""
     main_cpp = generate_main(CONFIG)
     first, second = _actions_of(main_cpp, _automation(main_cpp, "two_delays"))
-    before, middle = async_functions(main_cpp, first, "DelayAction")
+    before, middle = async_functions(main_cpp, first, "ApplyDelayAction")
     body = function_body(main_cpp, before)
     assert '"TWO first"' in body
     assert "counter->value() += 1;" in body
     assert "if (!esphome__running)\n    return;" in body
     assert '"TWO middle"' in function_body(main_cpp, middle)
-    assert re.search(rf"\b{first}->set_delay\(", main_cpp)
-    none, last = async_functions(main_cpp, second, "DelayAction")
+    # The duration is in the fold's flash entry, not set at boot
+    assert f"{first}->set_delay(" not in main_cpp
+    none, last = async_functions(main_cpp, second, "ApplyDelayAction")
     assert none == "nullptr"
     assert '"TWO last"' in function_body(main_cpp, last)
 
@@ -157,7 +158,7 @@ def test_delay_in_if_branch(generate_main) -> None:
     (if_action,) = _actions_of(main_cpp, _automation(main_cpp, "delay_in_if"))
     branch = re.findall(rf"\b{if_action}->add_then_action\((\w+)\);", main_cpp)
     assert len(branch) == 1
-    before, after = async_functions(main_cpp, branch[0], "DelayAction")
+    before, after = async_functions(main_cpp, branch[0], "ApplyDelayAction")
     assert '"IF before"' in function_body(main_cpp, before)
     assert '"IF after"' in function_body(main_cpp, after)
 
@@ -173,7 +174,7 @@ def test_delay_then_script_wait(generate_main) -> None:
     """A run between a delay and a script.wait goes after the delay; the wait takes the run after it."""
     main_cpp = generate_main(CONFIG)
     delay, wait = _actions_of(main_cpp, _automation(main_cpp, "delay_then_wait"))
-    none, after = async_functions(main_cpp, delay, "DelayAction")
+    none, after = async_functions(main_cpp, delay, "ApplyDelayAction")
     assert none == "nullptr"
     assert '"WAIT after delay"' in function_body(main_cpp, after)
     none, done = async_functions(main_cpp, wait, "script::ScriptWaitAction")
@@ -209,13 +210,18 @@ def test_script_wait_with_type_id_keeps_its_object(generate_main) -> None:
 
 
 def test_wait_until_takes_runs_on_both_sides(generate_main) -> None:
-    """A wait_until and the runs around it are one ApplyAsyncAction, still a registered component."""
+    """A wait_until and the runs around it are one ApplyWaitUntilAction, still a registered component."""
     main_cpp = generate_main(CONFIG)
     (wait,) = _actions_of(main_cpp, _automation(main_cpp, "wait_both"))
-    before, after = async_functions(main_cpp, wait, "WaitUntilAction")
+    before, after = async_functions(main_cpp, wait, "ApplyWaitUntilAction")
     assert '"WAIT_UNTIL before"' in function_body(main_cpp, before)
     assert '"WAIT_UNTIL after"' in function_body(main_cpp, after)
-    assert re.search(rf"\b{wait}->set_timeout_value\(", main_cpp)
+    # The 2 s timeout is in the fold's flash entry
+    entry = re.match(
+        r"ApplyWaitUntilAction<>\((\w+),", constructed(main_cpp, wait)
+    ).group(1)
+    assert re.search(rf"\b{entry}\[\] PROGMEM = .*?return 2000;", main_cpp, re.DOTALL)
+    assert f"{wait}->set_timeout_value(" not in main_cpp
     # Registered after it is built, as a plain wait_until is
     assert main_cpp.index(f"new({wait})") < main_cpp.index(
         f"App.register_component_({wait}"
@@ -226,10 +232,16 @@ def test_wait_until_takes_only_the_run_after(generate_main) -> None:
     """A wait_until first in the list takes only the run after it."""
     main_cpp = generate_main(CONFIG)
     (wait,) = _actions_of(main_cpp, _automation(main_cpp, "wait_after_only"))
-    none, after = async_functions(main_cpp, wait, "WaitUntilAction")
+    none, after = async_functions(main_cpp, wait, "ApplyWaitUntilAction")
     assert none == "nullptr"
     assert '"WAIT_UNTIL only after"' in function_body(main_cpp, after)
-    assert f"{wait}->set_timeout_value(" not in main_cpp
+    # No timeout: the entry's last field is nullptr
+    entry = re.match(
+        r"ApplyWaitUntilAction<>\((\w+),", constructed(main_cpp, wait)
+    ).group(1)
+    assert re.search(
+        rf"\b{entry}\[\] PROGMEM = \{{\{{\{{\w+, \w+\}}, nullptr\}}\}};", main_cpp
+    )
 
 
 def test_wait_until_with_type_id_keeps_its_object(generate_main) -> None:

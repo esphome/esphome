@@ -60,19 +60,21 @@ template<typename... Ts> class CountAction : public Action<Ts...> {
 struct DelayKind {
   // A delay keeps scalar arguments in the scheduler item, so a run allocates nothing
   static constexpr bool SCALAR_RUN_ALLOCATES = false;
+  static constexpr bool FOLD_MAY_ALLOCATE_LESS = false;
+  // By value: a delay's duration is a plain function of the trigger arguments
+  // NOLINTBEGIN(performance-unnecessary-value-param)
+  template<typename... Ts> static uint32_t one_ms(Ts... /*x*/) { return 1; }
+  // NOLINTEND(performance-unnecessary-value-param)
   template<typename... Ts> struct Waits {
-    Waits() {
-      // By value: the delay takes a plain function of the trigger arguments
-      this->plain.set_delay([](Ts...) -> uint32_t { return 1; });   // NOLINT(performance-unnecessary-value-param)
-      this->merged.set_delay([](Ts...) -> uint32_t { return 1; });  // NOLINT(performance-unnecessary-value-param)
-    }
+    Waits() { this->plain.set_delay(one_ms<Ts...>); }
     template<class A> void start_wait(A & /*action*/) {}
     template<class A> void end_wait(A & /*action*/) {
       std::this_thread::sleep_for(std::chrono::milliseconds(2));
       App.scheduler.call(millis());
     }
+    static constexpr ApplyDelayEntry<Ts...> ENTRY{{count_run<Ts...>, count_run<Ts...>}, one_ms<Ts...>};
     DelayAction<Ts...> plain;
-    ApplyAsyncAction<DelayAction<Ts...>, count_run<Ts...>, count_run<Ts...>, Ts...> merged;
+    ApplyDelayAction<Ts...> merged{&ENTRY};
   };
 };
 
@@ -86,15 +88,18 @@ template<typename... Ts> class ReadyCondition : public Condition<Ts...> {
 struct WaitUntilKind {
   // Each queued wait is a list node
   static constexpr bool SCALAR_RUN_ALLOCATES = true;
+  // A plain wait_until copies a string argument to ask its unset timeout; the fold reads the timeout from flash
+  static constexpr bool FOLD_MAY_ALLOCATE_LESS = true;
   template<typename... Ts> struct Waits {
     template<class A> void start_wait(A & /*action*/) { g_ready = false; }
     template<class A> void end_wait(A &action) {
       g_ready = true;
       action.loop();
     }
+    static constexpr ApplyWaitUntilEntry<Ts...> ENTRY{{count_run<Ts...>, count_run<Ts...>}, nullptr};
     ReadyCondition<Ts...> condition;
     WaitUntilAction<Ts...> plain{&this->condition};
-    ApplyAsyncAction<WaitUntilAction<Ts...>, count_run<Ts...>, count_run<Ts...>, Ts...> merged{&this->condition};
+    ApplyWaitUntilAction<Ts...> merged{&ENTRY, &this->condition};
   };
 };
 
@@ -119,12 +124,16 @@ template<class W, typename A, typename... Ts> size_t allocations_of_one_run(W &w
   return esphome::testing::async_heap::allocations() - start;
 }
 
-/// The folded action allocates exactly what the plain one does with the same arguments.
+/// The folded action allocates what the plain one does with the same arguments, or less.
 template<class Kind, typename... Ts> size_t expect_same_as_plain(const Ts &...x) {
   typename Kind::template Waits<Ts...> waits;
   const size_t plain_count = allocations_of_one_run(waits, waits.plain, x...);
   const size_t merged_count = allocations_of_one_run(waits, waits.merged, x...);
-  EXPECT_EQ(merged_count, plain_count);
+  if (Kind::FOLD_MAY_ALLOCATE_LESS) {
+    EXPECT_LE(merged_count, plain_count);
+  } else {
+    EXPECT_EQ(merged_count, plain_count);
+  }
   return merged_count;
 }
 

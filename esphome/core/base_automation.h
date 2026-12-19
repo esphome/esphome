@@ -225,7 +225,38 @@ inline void __attribute__((noinline)) async_action_stop_runs(const void *action)
   }
 }
 
-template<typename... Ts> class DelayAction : public Action<Ts...> {
+/// The code of a delay, without its duration: DelayAction and ApplyDelayAction each hold that in their own way.
+template<typename... Ts> class DelayActionBase : public Action<Ts...> {
+ public:
+  void play(const Ts &...x) override { /* ignore - see play_complex */ }
+
+  void stop() override { App.scheduler.cancel_timeout(this); }
+
+ protected:
+  /// Starts the delay, then calls `self->resume_(x...)`. Always inline: one call site per Self.
+  template<class Self> void ESPHOME_ALWAYS_INLINE wait_(Self *self, const Ts &...x) {
+    uint32_t delay;
+    if constexpr (requires { self->entry_; }) {
+      delay = self->entry_->delay(x...);  // a fold: the duration is in its flash entry
+    } else {
+      delay = self->delay_ms_(x...);
+    }
+    // Arguments are captured by value, as the original references may be gone when the delay ends. `mutable`
+    // passes copies of non-const reference args (e.g. std::string&) to resume_(const Ts&...) as lvalues.
+    this->schedule_([self, x...]() mutable { self->resume_(x...); }, delay);
+  }
+  /// Where a plain delay resumes: the rest of the list.
+  void resume_(const Ts &...x) { this->play_next_(x...); }
+
+ private:
+  /// Schedules `f` after `delay` ms; parallel runs (num_running_ > 1) keep each other's timers. Not templated on
+  /// the resume, so a plain and a merged delay with the same arguments share it.
+  void schedule_(SchedulerCallback &&f, uint32_t delay) {
+    delay_action_schedule(this, delay, this->num_running_ > 1, std::move(f));
+  }
+};
+
+template<typename... Ts> class DelayAction : public DelayActionBase<Ts...> {
  public:
   // User provided, not "= default": `new(p) DelayAction()` would zero-fill .bss that is already zero.
   // constexpr and noexcept keep the rest of the implicit constructor's contract.
@@ -238,41 +269,15 @@ template<typename... Ts> class DelayAction : public Action<Ts...> {
     this->wait_(this, x...);
   }
 
-  void play(const Ts &...x) override { /* ignore - see play_complex */ }
-
-  void stop() override { App.scheduler.cancel_timeout(this); }
-
  protected:
-  /// Starts the delay, then calls `self->resume_(x...)`. Always inline: one call site per Self.
-  template<class Self> void ESPHOME_ALWAYS_INLINE wait_(Self *self, const Ts &...x) {
-    // Arguments are captured by value, as the original references may be gone when the delay ends. `mutable`
-    // passes copies of non-const reference args (e.g. std::string&) to resume_(const Ts&...) as lvalues.
-    this->schedule_([self, x...]() mutable { self->resume_(x...); }, x...);
-  }
-  /// Where a plain delay resumes: the rest of the list.
-  void resume_(const Ts &...x) { this->play_next_(x...); }
-
- private:
-  /// Schedules `f` after the delay; parallel runs (num_running_ > 1) keep each other's timers. Not templated on
-  /// the resume, so a plain and a merged delay with the same arguments share it.
-  void schedule_(SchedulerCallback &&f, const Ts &...x) {
-    const uint32_t delay = this->delay_.value(x...);
-    delay_action_schedule(this, delay, this->num_running_ > 1, std::move(f));
-  }
+  friend DelayActionBase<Ts...>;
+  uint32_t delay_ms_(const Ts &...x) const { return this->delay_.value(x...); }
 };
 
-/// The base of an async action that queues its waits and continues them from loop(). The derived class provides
-/// `void wait_(const void *self, const Ts &...x)`, which serves every ApplyAsyncAction around it.
+/// The base of an async action that queues its waits and continues them from loop(). Its loop() disables itself once
+/// nothing is queued, so it needs no setup().
 template<typename... Ts> class QueuedAsyncAction : public Action<Ts...>, public Component {
  public:
-  void setup() override {
-    // Only disable if num_running_ is 0: play_complex() may have run before setup() (e.g. from an on_boot trigger
-    // at the same priority) and enabled the loop
-    if (this->num_running_ == 0) {
-      this->disable_loop();
-    }
-  }
-
   void play(const Ts &...x) override { /* ignore - see play_complex */ }
 
  protected:
@@ -309,16 +314,17 @@ bool async_action_run(const void *owner, void (*fn)(const uint8_t &, const Ts &.
   return async_action_run_end(&run);
 }
 
-/// The code of every ApplyAsyncAction with the same Base, whose `wait_(self, x...)` starts the wait and then calls
-/// `self->resume_(x...)`; a queued Base's virtual resume_ is overridden here instead.
-template<class Base, typename... Ts> class ApplyAsyncActionBase : public Base {
+/// A fold around a Base: the runs before and after its wait, read from `entry_`, a PROGMEM Entry
+/// that starts with ApplyAsyncFns and holds whatever else the Base needs (a delay's duration). Base's
+/// `wait_(self, x...)` starts the wait and then calls `self->resume_(x...)`; a queued Base's virtual resume_ is
+/// overridden here instead.
+template<class Base, class Entry, typename... Ts> class ApplyAsyncAction final : public Base {
  public:
-  using Base::Base;
+  template<typename... A> explicit ApplyAsyncAction(const Entry *entry, A... a) : Base(a...), entry_(entry) {}
 
   void play_complex(const Ts &...x) override {
     this->num_running_++;
-    const ApplyAsyncFns<Ts...> fns = this->get_fns();
-    if (fns.before != nullptr && !async_action_run<Ts...>(this, fns.before, x...))
+    if (this->entry_->before != nullptr && !async_action_run<Ts...>(this, this->entry_->before, x...))
       return;
     this->wait_(this, x...);
   }
@@ -340,36 +346,26 @@ template<class Base, typename... Ts> class ApplyAsyncActionBase : public Base {
   void resume_(const Ts &...x) {  // NOLINT(modernize-use-override,cppcoreguidelines-explicit-virtual-functions)
     if (this->num_running_ == 0)
       return;
-    const ApplyAsyncFns<Ts...> fns = this->get_fns();
-    if (fns.after == nullptr || async_action_run<Ts...>(this, fns.after, x...))
+    if (this->entry_->after == nullptr || async_action_run<Ts...>(this, this->entry_->after, x...))
       this->play_next_(x...);
   }
 #ifdef __clang__
 #pragma clang diagnostic pop
 #endif
 
-  // Built in code, not a static table: GCC 10 (ESP8266) puts template data in RAM despite PROGMEM
-  virtual ApplyAsyncFns<Ts...> get_fns() const = 0;
+  /// In flash; replaces the Base's own constant member, so the fold takes no more RAM than the plain action
+  const Entry *entry_;
 };
 
-/// An async action (Base, e.g. DelayAction<Ts...>) with the merged runs before and after its wait, or nullptr for a
-/// side without one. A stop during Before skips the wait; a stop during After skips the rest of the list.
-template<class Base, auto Before, auto After, typename... Ts>
-class ApplyAsyncAction final : public ApplyAsyncActionBase<Base, Ts...> {
- public:
-  // User provided, not "= default": `new(p) ApplyAsyncAction()` would zero-fill .bss that is already zero.
-  constexpr explicit ApplyAsyncAction() noexcept {}
-  using ApplyAsyncActionBase<Base, Ts...>::ApplyAsyncActionBase;
-
- protected:
-  ApplyAsyncFns<Ts...> get_fns() const override {
-    // Field by field: a braced initializer becomes a .rodata template, which is RAM on ESP8266
-    ApplyAsyncFns<Ts...> fns;
-    fns.before = Before;
-    fns.after = After;
-    return fns;
-  }
+/// A fold's runs and its delay, in flash.
+template<typename... Ts> struct ApplyDelayEntry : ApplyAsyncFns<Ts...> {
+  uint32_t (*delay)(Ts...);
 };
+
+/// A delay with the merged runs before and after it (nullptr for a side without one). A stop during Before skips the
+/// delay; a stop during After skips the rest of the list.
+template<typename... Ts>
+using ApplyDelayAction = ApplyAsyncAction<DelayActionBase<Ts...>, ApplyDelayEntry<Ts...>, Ts...>;
 
 template<typename... Ts> class LambdaAction : public Action<Ts...> {
  public:
@@ -604,20 +600,14 @@ template<typename... Ts> void RepeatLoopContinuation<Ts...>::play(const uint32_t
  * (e.g., rapid button presses, high-frequency sensor updates), so we use
  * queue-based storage for correctness.
  */
-template<typename... Ts> class WaitUntilAction : public QueuedAsyncAction<Ts...> {
+template<typename... Ts> class WaitUntilActionBase : public QueuedAsyncAction<Ts...> {
  public:
-  WaitUntilAction(Condition<Ts...> *condition) : condition_(condition) {}
-
-  TEMPLATABLE_VALUE(uint32_t, timeout_value)
-
-  void play_complex(const Ts &...x) override {
-    this->num_running_++;
-    this->wait_(this, x...);
-  }
+  explicit WaitUntilActionBase(Condition<Ts...> *condition) : condition_(condition) {}
 
   void loop() override {
-    // Safe to use cached time - only called from Application::loop()
-    if (this->num_running_ > 0 && !this->process_queue_(App.get_loop_component_start_time())) {
+    // Safe to use cached time - only called from Application::loop(). Also turns the loop off before the first
+    // wait, so no setup() is needed.
+    if (this->num_running_ == 0 || !this->process_queue_(App.get_loop_component_start_time())) {
       // If queue is now empty, disable loop until next play_complex
       this->disable_loop();
     }
@@ -632,8 +622,22 @@ template<typename... Ts> class WaitUntilAction : public QueuedAsyncAction<Ts...>
   }
 
  protected:
+  // Plain sentinel instead of optional<uint32_t> keeps each queued wait 4 bytes smaller
+  static constexpr uint32_t NO_TIMEOUT = UINT32_MAX;
+
+  /// Starts the wait with the timeout of `self`: a fold keeps it in its flash entry.
+  template<class Self> void ESPHOME_ALWAYS_INLINE wait_(Self *self, const Ts &...x) {
+    uint32_t timeout;
+    if constexpr (requires { self->entry_; }) {
+      timeout = self->entry_->timeout != nullptr ? self->entry_->timeout(x...) : NO_TIMEOUT;
+    } else {
+      timeout = self->timeout_ms_(x...);
+    }
+    this->wait_for_(timeout, x...);
+  }
+
   /// Continues at once if the condition holds, else queues the wait; the run continues through resume_().
-  void wait_(const void * /*self*/, const Ts &...x) {
+  void wait_for_(uint32_t timeout, const Ts &...x) {
     // Check if we can continue immediately.
     if (this->condition_->check(x...)) {
       if (this->num_running_ > 0) {
@@ -644,7 +648,6 @@ template<typename... Ts> class WaitUntilAction : public QueuedAsyncAction<Ts...>
 
     // Store for later processing
     auto now = millis();
-    auto timeout = this->timeout_value_.value_or(x..., NO_TIMEOUT);
     this->var_queue_.emplace_back(now, timeout, x...);
 
     // Do immediate check with fresh timestamp - don't call loop() synchronously!
@@ -654,8 +657,6 @@ template<typename... Ts> class WaitUntilAction : public QueuedAsyncAction<Ts...>
       this->enable_loop();
     }
   }
-  // Plain sentinel instead of optional<uint32_t> keeps each queued wait 4 bytes smaller
-  static constexpr uint32_t NO_TIMEOUT = UINT32_MAX;
 
   struct QueueItem {
     QueueItem(uint32_t start, uint32_t timeout, const Ts &...x) : start(start), timeout(timeout), args(x...) {}
@@ -714,5 +715,30 @@ template<typename... Ts> class WaitUntilAction : public QueuedAsyncAction<Ts...>
   // Bumped by stop() so process_queue_() can detect a stop from inside play_next_()
   uint8_t stop_generation_{0};
 };
+
+template<typename... Ts> class WaitUntilAction : public WaitUntilActionBase<Ts...> {
+ public:
+  WaitUntilAction(Condition<Ts...> *condition) : WaitUntilActionBase<Ts...>(condition) {}
+
+  TEMPLATABLE_VALUE(uint32_t, timeout_value)
+
+  void play_complex(const Ts &...x) override {
+    this->num_running_++;
+    this->wait_(this, x...);
+  }
+
+ protected:
+  friend WaitUntilActionBase<Ts...>;
+  uint32_t timeout_ms_(const Ts &...x) const { return this->timeout_value_.value_or(x..., this->NO_TIMEOUT); }
+};
+
+/// A fold's runs and its timeout (nullptr for none), in flash.
+template<typename... Ts> struct ApplyWaitUntilEntry : ApplyAsyncFns<Ts...> {
+  uint32_t (*timeout)(Ts...);
+};
+
+/// A wait_until with the merged runs before and after it.
+template<typename... Ts>
+using ApplyWaitUntilAction = ApplyAsyncAction<WaitUntilActionBase<Ts...>, ApplyWaitUntilEntry<Ts...>, Ts...>;
 
 }  // namespace esphome
