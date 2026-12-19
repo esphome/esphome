@@ -25,7 +25,9 @@ from esphome.const import (
     CONF_ID,
     CONF_INVERTED,
     CONF_MISO_PIN,
+    CONF_MODE,
     CONF_MOSI_PIN,
+    CONF_OUTPUT,
 )
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -81,10 +83,11 @@ SPI_MODE_OPTIONS = {
     "MODE1": SPIMode.SPI_MODE_1,
     "MODE2": SPIMode.SPI_MODE_2,
     "MODE3": SPIMode.SPI_MODE_3,
-    0: SPIMode.SPI_MODE_0,
-    1: SPIMode.SPI_MODE_1,
-    2: SPIMode.SPI_MODE_2,
-    3: SPIMode.SPI_MODE_3,
+    # cv.enum() matches the value as a string, so `spi_mode: 0` needs string keys.
+    "0": SPIMode.SPI_MODE_0,
+    "1": SPIMode.SPI_MODE_1,
+    "2": SPIMode.SPI_MODE_2,
+    "3": SPIMode.SPI_MODE_3,
 }
 
 
@@ -95,16 +98,41 @@ def _not_inverted(pin: ConfigType) -> ConfigType:
     return pin
 
 
+def _data_pin(pin: ConfigType) -> ConfigType:
+    # The driver sets the pin up itself; a mode without output would hide an input-only pin.
+    _not_inverted(pin)
+    if not pin[CONF_MODE][CONF_OUTPUT]:
+        raise cv.Invalid(
+            "SPI peripheral data pins must be able to drive the line; leave out 'mode'",
+            path=[CONF_MODE],
+        )
+    return pin
+
+
+def _validate_transaction_size(config: ConfigType) -> ConfigType:
+    # A transfer that fills the hardware buffer ends before CS rises on the original ESP32 and
+    # leaves an empty transaction behind, which takes the next reply.
+    if (
+        get_esp32_variant() == VARIANT_ESP32
+        and config[CONF_TRANSACTION_SIZE] >= SLOT_SIZE_MAX
+    ):
+        raise cv.Invalid(
+            f"transaction_size must be at most {SLOT_SIZE_MAX - 1} on the original ESP32",
+            path=[CONF_TRANSACTION_SIZE],
+        )
+    return config
+
+
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(SPIPeripheralComponent),
             # ESP-IDF also routes an output signal to MOSI, so an input-only pin fails there.
             cv.Required(CONF_MOSI_PIN): cv.All(
-                pins.internal_gpio_output_pin_schema, _not_inverted
+                pins.internal_gpio_output_pin_schema, _data_pin
             ),
             cv.Required(CONF_MISO_PIN): cv.All(
-                pins.internal_gpio_output_pin_schema, _not_inverted
+                pins.internal_gpio_output_pin_schema, _data_pin
             ),
             cv.Required(CONF_CLK_PIN): cv.All(
                 pins.internal_gpio_input_pin_schema, _not_inverted
@@ -124,6 +152,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(cv.COMPONENT_SCHEMA),
     cv.only_on_esp32,
+    _validate_transaction_size,
     # Arduino's SPIClass has no peripheral mode.
     cv.only_with_framework("esp-idf"),
 )

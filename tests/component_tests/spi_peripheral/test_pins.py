@@ -4,7 +4,7 @@ import pytest
 
 from esphome import config_validation as cv
 from esphome.components import spi_peripheral
-from esphome.const import CONF_INVERTED, CONF_NUMBER
+from esphome.const import CONF_INPUT, CONF_INVERTED, CONF_MODE, CONF_NUMBER, CONF_OUTPUT
 
 
 @pytest.mark.parametrize("inverted", [False, None])
@@ -20,3 +20,28 @@ def test_pin_without_inversion_is_accepted(inverted: bool | None) -> None:
 def test_inverted_pin_is_rejected() -> None:
     with pytest.raises(cv.Invalid, match="cannot be inverted"):
         spi_peripheral._not_inverted({CONF_NUMBER: 5, CONF_INVERTED: True})
+
+
+def _data_pin_config(output: bool) -> dict:
+    return {
+        CONF_NUMBER: 5,
+        CONF_MODE: {CONF_INPUT: not output, CONF_OUTPUT: output},
+    }
+
+
+def test_output_data_pin_is_accepted() -> None:
+    pin = _data_pin_config(output=True)
+    assert spi_peripheral._data_pin(pin) == pin
+
+
+def test_data_pin_without_output_is_rejected() -> None:
+    with pytest.raises(cv.Invalid, match="must be able to drive the line"):
+        spi_peripheral._data_pin(_data_pin_config(output=False))
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(0, "0"), ("2", "2"), ("mode3", "MODE3"), ("MODE1", "MODE1")],
+)
+def test_spi_mode_accepts_numbers_and_names(value: int | str, expected: str) -> None:
+    assert cv.enum(spi_peripheral.SPI_MODE_OPTIONS, upper=True)(value) == expected
