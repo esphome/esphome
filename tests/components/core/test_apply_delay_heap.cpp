@@ -71,23 +71,19 @@ template<typename A, typename... Ts> size_t allocations_of_one_run(A &action, co
 
 }  // namespace
 
-TEST(ApplyDelayHeap, NoArgs) {
-  DelayAction<> plain;
-  ApplyDelayAction<count_run<>, count_run<>> merged;
-  const size_t plain_count = allocations_of_one_run(plain);
-  const size_t merged_count = allocations_of_one_run(merged);
+/// The merged action allocates exactly what a plain delay with the same arguments does.
+template<auto Run, typename... Ts> void expect_same_as_plain(size_t expected, const Ts &...x) {
+  DelayAction<Ts...> plain;
+  ApplyDelayAction<Run, Run, Ts...> merged;
+  const size_t plain_count = allocations_of_one_run(plain, x...);
+  const size_t merged_count = allocations_of_one_run(merged, x...);
   EXPECT_EQ(merged_count, plain_count);
-  EXPECT_EQ(merged_count, 0u);
+  EXPECT_EQ(merged_count, expected);
 }
 
-TEST(ApplyDelayHeap, OneScalarArg) {
-  DelayAction<uint32_t> plain;
-  ApplyDelayAction<count_run<uint32_t>, count_run<uint32_t>, uint32_t> merged;
-  const uint32_t value = 7;
-  const size_t plain_count = allocations_of_one_run(plain, value);
-  const size_t merged_count = allocations_of_one_run(merged, value);
-  EXPECT_EQ(merged_count, plain_count);
-  EXPECT_EQ(merged_count, 0u);
+TEST(ApplyDelayHeap, ScalarArgsAllocateNothing) {
+  expect_same_as_plain<count_run<>>(0);
+  expect_same_as_plain<count_run<uint32_t>, uint32_t>(0, 7);
 }
 
 TEST(ApplyDelayHeap, StringArgSameAsPlainDelay) {
@@ -107,8 +103,9 @@ TEST(ApplyDelayHeap, StringArgSameAsPlainDelay) {
 
 // Stub every ASan-gated test name, so the suite's test list is identical in every build configuration.
 namespace esphome::core::testing {
-TEST(ApplyDelayHeap, NoArgs) { GTEST_SKIP() << "allocation counting requires an AddressSanitizer build"; }
-TEST(ApplyDelayHeap, OneScalarArg) { GTEST_SKIP() << "allocation counting requires an AddressSanitizer build"; }
+TEST(ApplyDelayHeap, ScalarArgsAllocateNothing) {
+  GTEST_SKIP() << "allocation counting requires an AddressSanitizer build";
+}
 TEST(ApplyDelayHeap, StringArgSameAsPlainDelay) {
   GTEST_SKIP() << "allocation counting requires an AddressSanitizer build";
 }

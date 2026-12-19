@@ -2071,28 +2071,37 @@ def _emit_action_plan(
 
     ``_plan_append`` never leaves two runs next to each other.
     """
+
+    def next_run(index: int) -> list[_InlineAction] | None:
+        if index < len(plan) and isinstance(plan[index], list):
+            return plan[index]
+        return None
+
     emitted: list[MockObj] = []
     index = 0
     while index < len(plan):
-        item, before = plan[index], None
-        index += 1
+        item = plan[index]
         if (
             isinstance(item, list)
-            and index < len(plan)
-            and isinstance(plan[index], _InlineDelay)
+            and index + 1 < len(plan)
+            and isinstance(plan[index + 1], _InlineDelay)
         ):
-            before, item = item, plan[index]
-            index += 1
-        if isinstance(item, _InlineDelay):
-            after = None
-            if index < len(plan) and isinstance(plan[index], list):
-                after = plan[index]
-                index += 1
-            emitted.append(_emit_delay_with_runs(item, before, after, templ, arg_type))
+            # A run, then a delay that takes it as Before
+            after = next_run(index + 2)
+            emitted.append(
+                _emit_delay_with_runs(plan[index + 1], item, after, templ, arg_type)
+            )
+            index += 2 if after is None else 3
+        elif isinstance(item, _InlineDelay):
+            after = next_run(index + 1)
+            emitted.append(_emit_delay_with_runs(item, None, after, templ, arg_type))
+            index += 1 if after is None else 2
         elif isinstance(item, list):
             emitted.append(_emit_inline_run(item, templ, arg_type))
+            index += 1
         else:
             emitted.append(item)
+            index += 1
     return emitted
 
 
@@ -2106,16 +2115,14 @@ def _emit_delay_with_runs(
     """One ``ApplyDelayAction`` for a delay and its neighboring inline runs, or a plain delay without them."""
     if before is None and after is None:
         return _emit_delay(delay.id_, templ, delay.delay)
-    # uint8_t like a stoppable trigger target: the flag is ApplyDelayAction's, not num_running_
+    # uint8_t: the run's own stop flag, set by delay_action_stop
     functions = [
         cg.nullptr if run is None else _run_fn(run, cg.uint8, arg_type)
         for run in (before, after)
     ]
     id_ = delay.id_.copy()
     id_.type = ApplyDelayAction
-    var = cg.new_Pvariable(id_, cg.TemplateArguments(*functions, *templ))
-    cg.add(var.set_delay(delay.delay))
-    return var
+    return _emit_delay(id_, cg.TemplateArguments(*functions, *templ), delay.delay)
 
 
 async def build_action_list(

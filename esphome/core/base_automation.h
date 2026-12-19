@@ -207,8 +207,8 @@ inline void __attribute__((noinline)) delay_action_schedule(const void *action, 
                                   std::move(f), skip_cancel);
 }
 
-/// A before or after run of an ApplyDelayAction in progress, on the stack. The action's num_running_ also counts its
-/// pending delay, which a restart from inside the run starts again, so the run checks its own flag instead.
+/// A before or after run in progress; stopping the action clears `running`. num_running_ can't serve, as a restart
+/// inside the run sets it again.
 struct DelayActionRun {
   uint8_t running;
   const void *owner;

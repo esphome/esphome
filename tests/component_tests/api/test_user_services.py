@@ -12,7 +12,11 @@ import pytest
 from esphome.components.api import ACTIONS_SCHEMA
 from esphome.config_validation import Invalid
 from esphome.helpers import fnv1_hash
-from tests.component_tests.helpers import constructed, delay_functions, function_body
+from tests.component_tests.helpers import (
+    delay_functions,
+    delayed_automation,
+    function_body,
+)
 
 CONFIG = "tests/component_tests/api/test_user_services.yaml"
 LEGACY_CONFIG = "tests/component_tests/api/test_user_services_legacy.yaml"
@@ -127,8 +131,7 @@ def test_delay_uses_owning_args(generate_main) -> None:
     main_cpp = generate_main(CONFIG)
     types = "std::string, std::vector<int32_t>"
     function = _service_function(main_cpp, "with_delay", NONE, types)
-    automation = _triggered_automation(main_cpp, function, "name, int_arr")
-    assert constructed(main_cpp, automation) == f"Automation<{types}>()"
+    automation = delayed_automation(main_cpp, function, "name, int_arr", types)
     (delay,) = _actions_of(main_cpp, automation)
     _, after = delay_functions(main_cpp, delay)
     assert (
