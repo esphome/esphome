@@ -1,0 +1,12 @@
+esphome:
+  name: test
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+
+remote_transmitter:
+  - id: tx
+    pin: GPIO4
+    carrier_duty_percent: 50%

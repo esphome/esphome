@@ -1000,6 +1000,7 @@
 #endif
 #if defined(USE_ESP32_VARIANT_ESP32)
 #define USE_I2C_ISR_GUARD
+#define USE_REMOTE_TRANSMITTER_WORD_BUFFER
 #endif
 #if defined(USE_ESP32_VARIANT_ESP32S3)
 // Border router with a UART RCP; a native-radio border router (C5/C6) adds only the coexistence call

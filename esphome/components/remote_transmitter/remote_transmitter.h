@@ -9,6 +9,7 @@
 #include <soc/soc_caps.h>
 #if SOC_RMT_SUPPORTED
 #include <driver/rmt_tx.h>
+#include "rmt_half_words.h"
 #endif  // SOC_RMT_SUPPORTED
 #endif  // USE_ESP32
 
@@ -171,7 +172,11 @@ class RemoteTransmitterComponent final : public remote_base::RemoteTransmitterBa
 
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 1)
   RemoteTransmitterComponentStore store_{};
+#ifdef USE_REMOTE_TRANSMITTER_WORD_BUFFER
+  RmtHalfWords<rmt_symbol_half_t> rmt_temp_;
+#else
   std::vector<rmt_symbol_half_t> rmt_temp_;
+#endif
 #else
   std::vector<rmt_symbol_word_t> rmt_temp_;
 #endif

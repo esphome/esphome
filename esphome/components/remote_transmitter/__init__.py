@@ -162,6 +162,9 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_non_blocking(config[CONF_NON_BLOCKING]))
         cg.add_optional(var.set_clock_resolution, config.get(CONF_CLOCK_RESOLUTION))
         cg.add_optional(var.set_with_dma, config.get(CONF_USE_DMA))
+        if cg.word_only_heap_used():
+            # Pack the RMT symbols into the 32-bit-only IRAM heap
+            cg.add_define("USE_REMOTE_TRANSMITTER_WORD_BUFFER")
         if CONF_EOT_LEVEL in config:
             cg.add(var.set_eot_level(config[CONF_EOT_LEVEL]))
         else:
