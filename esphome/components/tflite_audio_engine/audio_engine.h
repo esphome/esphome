@@ -62,6 +62,8 @@ class AudioEngine final : public Component
   void run_();
   /// Consume samples until the frontend emits a slice; false when it needs more samples.
   bool generate_features_(const int16_t *samples, size_t count, int8_t *features, size_t *consumed);
+  /// Scale one frontend value (about 0 to 670) to the int8 range the models were trained on.
+  static int8_t quantize_feature_(uint16_t value);
   /// Whether an OTA update asks the task to pause; asked again before each load and inference.
   bool is_paused_() const;
   /// Create the task for the models that are waiting to listen, and start the audio.
@@ -75,6 +77,11 @@ class AudioEngine final : public Component
   Mutex ring_buffer_mutex_;  // guards ring_buffer_, which a microphone callback may read as it is replaced
   struct FrontendConfig frontend_config_{};
   struct FrontendState frontend_state_{};
+#ifdef USE_TFLITE_AUDIO_ENGINE_LUT
+  /// Every frontend value from 0 up to the first one that saturates at INT8_MAX (663).
+  static constexpr size_t FEATURE_LUT_SIZE = 663;
+  int8_t feature_lut_[FEATURE_LUT_SIZE];
+#endif
   EventGroupHandle_t event_group_{nullptr};
   StaticTask task_;
   RateLimiter<10000> full_buffer_warning_;
