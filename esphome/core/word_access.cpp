@@ -16,11 +16,13 @@
 #ifndef MMU_IRAM_SIZE
 #error "MMU_IRAM_SIZE comes from the Arduino core's MMU build flags"
 #endif
-// Linker symbols from the core's eagle.app.v6.common.ld.h: the ends of the IRAM code and its literals
+// Linker symbols from the core's eagle.app.v6.common.ld.h: the ends of the IRAM code and its literals. Declared
+// as functions, the way the core's mmu_iram.h declares _text_end, so the two declarations agree.
+// Redundant after mmu_iram.h in the 48K layouts
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming,readability-redundant-declaration)
+extern "C" void _text_end();
 // NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
-extern "C" char _text_end[];
-// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
-extern "C" char _lit4_end[];
+extern "C" void _lit4_end();
 #endif
 
 namespace esphome {
@@ -42,8 +44,10 @@ static_assert(IRAM_END + ICACHE_SIZE <= IRAM_START + 0x10000, "IRAM would reach 
 static char *&iram_next() {
   static char *next = nullptr;
   if (next == nullptr) {
+    char *text_end = reinterpret_cast<char *>(&_text_end);
+    char *lit4_end = reinterpret_cast<char *>(&_lit4_end);
     char *code_end =
-        reinterpret_cast<uintptr_t>(_lit4_end) > reinterpret_cast<uintptr_t>(_text_end) ? _lit4_end : _text_end;
+        reinterpret_cast<uintptr_t>(lit4_end) > reinterpret_cast<uintptr_t>(text_end) ? lit4_end : text_end;
     next = code_end + word_only_internal::word_padding(reinterpret_cast<uintptr_t>(code_end));
   }
   return next;
