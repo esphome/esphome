@@ -1516,7 +1516,9 @@ def _delta_base_path(ota_conf: ConfigType) -> Path:
     """Where the last installed app image is kept, as the base of the next delta patch."""
     if path := ota_conf.get("delta_base"):
         return CORE.relative_config_path(path)
-    return CORE.relative_build_path("last-installed.ota.bin")
+    # Beside the device's storage JSON, not in the build folder: a clean build
+    # (framework change, removed integration) deletes that and the base with it.
+    return CORE.data_dir / "storage" / f"{CORE.config_filename}.last-installed.ota.bin"
 
 
 def _upload_delta(

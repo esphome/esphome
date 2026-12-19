@@ -9100,7 +9100,14 @@ DELTA_CONFIG = {
 
 
 def _saved_base(tmp_path: Path) -> Path:
-    return tmp_path / ".esphome" / "build" / "test" / "last-installed.ota.bin"
+    """The default delta_base: beside the storage JSON, outside the build folder."""
+    return tmp_path / ".esphome" / "storage" / "test.yaml.last-installed.ota.bin"
+
+
+def _write_saved_base(tmp_path: Path, data: bytes) -> None:
+    base = _saved_base(tmp_path)
+    base.parent.mkdir(parents=True, exist_ok=True)
+    base.write_bytes(data)
 
 
 def test_upload_program_delta_base_saved_after_a_full_upload(
@@ -9122,6 +9129,8 @@ def test_upload_program_delta_base_saved_after_a_full_upload(
     assert mock_run_ota.call_args.args[3] == firmware
     assert mock_run_ota.call_args.args[4] == OTA_TYPE_UPDATE_APP
     assert _saved_base(tmp_path).read_bytes() == b"new image"
+    # A clean build deletes the build folder; the base must not live there.
+    assert CORE.build_path not in _saved_base(tmp_path).parents
 
 
 def test_upload_program_delta_base_used_automatically(
@@ -9132,7 +9141,7 @@ def test_upload_program_delta_base_used_automatically(
     """A saved base turns the next upload into a patch, and the new image replaces the base."""
     setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
     firmware = _esp32_firmware(tmp_path)
-    _saved_base(tmp_path).write_bytes(b"old image")
+    _write_saved_base(tmp_path, b"old image")
     mock_get_port_type.return_value = "NETWORK"
     mock_run_ota.return_value = (0, "192.168.1.100")
 
@@ -9154,7 +9163,7 @@ def test_upload_program_delta_refused_falls_back_to_the_full_image(
     """A device that refuses the patch made from the saved base gets the full image in the same run."""
     setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
     firmware = _esp32_firmware(tmp_path)
-    _saved_base(tmp_path).write_bytes(b"old image")
+    _write_saved_base(tmp_path, b"old image")
     mock_get_port_type.return_value = "NETWORK"
     mock_run_ota.side_effect = [
         OTADeltaRefused("made for another firmware"),
@@ -9179,7 +9188,7 @@ def test_upload_program_delta_unusable_base_falls_back(
     """A saved base no patch can be made from (or no detools) means a full upload, not an error."""
     setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
     _esp32_firmware(tmp_path)
-    _saved_base(tmp_path).write_bytes(b"not an image")
+    _write_saved_base(tmp_path, b"not an image")
     mock_get_port_type.return_value = "NETWORK"
     mock_run_ota.return_value = (0, "192.168.1.100")
 
@@ -9219,7 +9228,7 @@ def test_upload_program_delta_base_kept_when_the_upload_fails(
 ) -> None:
     setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
     _esp32_firmware(tmp_path)
-    _saved_base(tmp_path).write_bytes(b"old image")
+    _write_saved_base(tmp_path, b"old image")
     mock_get_port_type.return_value = "NETWORK"
     mock_run_ota.return_value = (1, None)
 
@@ -9326,8 +9335,8 @@ def test_upload_program_delta_base_is_the_uploaded_file(
     """Uploading the saved base itself with --file succeeds and leaves it in place."""
     setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
     _esp32_firmware(tmp_path)
+    _write_saved_base(tmp_path, b"saved image")
     base = _saved_base(tmp_path)
-    base.write_bytes(b"saved image")
     mock_get_port_type.return_value = "NETWORK"
     mock_run_ota.return_value = (0, "192.168.1.100")
 
