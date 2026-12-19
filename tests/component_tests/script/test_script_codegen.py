@@ -221,7 +221,7 @@ def test_wait_alone_stays_its_plain_class(
     assert constructed(main_cpp, wait).startswith(constructor)
 
 
-def test_delay_then_script_wait(generate_main) -> None:
+def test_delay_then_script_wait(generate_main: Callable[[str | Path], str]) -> None:
     """A run between a delay and a script.wait goes after the delay; the wait takes the run after it."""
     main_cpp = generate_main(CONFIG)
     delay, wait = _actions_of(main_cpp, _automation(main_cpp, "delay_then_wait"))
@@ -233,7 +233,9 @@ def test_delay_then_script_wait(generate_main) -> None:
     assert '"WAIT done"' in function_body(main_cpp, done)
 
 
-def test_script_wait_fold_keeps_its_script_in_the_entry(generate_main) -> None:
+def test_script_wait_fold_keeps_its_script_in_the_entry(
+    generate_main: Callable[[str | Path], str],
+) -> None:
     """A folded script.wait reads its script from the flash entry, as the script's static address."""
     main_cpp = generate_main(CONFIG)
     (wait,) = _actions_of(main_cpp, _automation(main_cpp, "script_wait_both"))
