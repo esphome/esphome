@@ -14,6 +14,6 @@ motion:
   - platform: bmi270
     id: imu
     tap:
-      threshold: 1.25g
+      threshold: 17g
       on_tap:
         - logger.log: tap

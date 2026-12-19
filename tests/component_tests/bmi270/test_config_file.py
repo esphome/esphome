@@ -195,7 +195,7 @@ def test_pins_and_power(
             "The 'no_motion' interrupt needs a 'no_motion' binary sensor on this bmi270",
         ),
         ("tap_two_axes.yaml", "The BMI270 detects taps on one axis"),
-        ("tap_threshold_too_high.yaml", "Can be at most 1.17188g"),
+        ("tap_threshold_too_high.yaml", "Can be at most 16.0156g"),
         (
             "tap_block_unused.yaml",
             (

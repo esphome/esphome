@@ -112,7 +112,8 @@ TAP_REGS = (
 # Bosch's BMI270 legacy application note: TAP_2 steps of 78.125 mg, recommended 0 to 15;
 # TAP_3 and TAP_4 in 5 ms steps
 TAP_THRESHOLD_STEP_G = 0.078125
-TAP_THRESHOLD_MAX_STEPS = 15
+TAP_THRESHOLD_RECOMMENDED_MAX_STEPS = 15
+TAP_THRESHOLD_MAX_STEPS = 205  # 16g
 TAP_DELAY_STEP_MS = 5
 
 
@@ -134,6 +135,15 @@ def _validate_tap(config: ConfigType) -> ConfigType:
         raise cv.Invalid(
             f"Can be at most {TAP_THRESHOLD_MAX_STEPS * TAP_THRESHOLD_STEP_G:g}g",
             path=[CONF_THRESHOLD],
+        )
+    if (
+        _tap_threshold_steps(config[CONF_THRESHOLD])
+        > TAP_THRESHOLD_RECOMMENDED_MAX_STEPS
+    ):
+        _LOGGER.warning(
+            "bmi270: %s is outside Bosch's recommended range of 0g to %sg",
+            CONF_THRESHOLD,
+            TAP_THRESHOLD_RECOMMENDED_MAX_STEPS,
         )
     for key, low, high in (
         (CONF_MAX_GESTURE_DURATION, 250, 1000),
