@@ -20,6 +20,7 @@ DEPENDENCIES = ["esp32", "psram"]
 AUTO_LOAD = ["camera", "usb_host"]
 DOMAIN = "usb_uvc"
 
+# Keep in sync with esphome/idf_component.yml
 USB_HOST_UVC_VERSION = "2.6.1"
 # The configuration descriptor of a webcam is about 1 to 3 KB; a device whose descriptor does not fit is not
 # enumerated at all

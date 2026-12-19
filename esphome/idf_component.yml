@@ -136,6 +136,11 @@ dependencies:
     version: "1.5.1"
     rules:
       - if: "target in [esp32s2, esp32s3, esp32s31, esp32p4, esp32h4]"
+  # Keep in sync with esphome/components/usb_uvc/__init__.py
+  espressif/usb_host_uvc:
+    version: "2.6.1"
+    rules:
+      - if: "target in [esp32s2, esp32s3, esp32s31, esp32p4, esp32h4]"
   esp32async/asynctcp:
     version: 3.6.1
   # sendspin is ESP-IDF only (it needs noise-c as an ESP-IDF component, see below)
