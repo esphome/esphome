@@ -6,6 +6,8 @@ ids, so adding or changing one script does not break the others.
 
 import re
 
+import pytest
+
 from tests.component_tests.helpers import async_functions, constructed, function_body
 
 CONFIG = "tests/component_tests/script/test_script_codegen.yaml"
@@ -141,15 +143,33 @@ def test_two_delays(generate_main) -> None:
     assert '"TWO last"' in function_body(main_cpp, last)
 
 
-def test_delay_with_type_id_keeps_its_object(generate_main) -> None:
-    """A delay with its own type_id stays a DelayAction, declared before the lambda that uses it."""
+# A waiting action with its own type_id keeps its object between its neighbors
+TYPE_ID_CASES = [
+    pytest.param("named_delay", "my_delay", "DelayAction<>(", "NAMED", id="delay"),
+]
+
+
+@pytest.mark.parametrize(("script", "var", "constructor", "text"), TYPE_ID_CASES)
+def test_type_id_keeps_its_object(
+    generate_main, script: str, var: str, constructor: str, text: str
+) -> None:
+    """A waiting action with its own type_id stays its plain class between its neighbors."""
     main_cpp = generate_main(CONFIG)
-    before, delay, after = _actions_of(main_cpp, _automation(main_cpp, "named_delay"))
-    assert delay == "my_delay"
-    assert constructed(main_cpp, delay) == "DelayAction<>()"
-    assert '"NAMED before"' in constructed(main_cpp, before)
-    assert '"NAMED after"' in constructed(main_cpp, after)
-    assert "my_delay->num_running_total()" in main_cpp
+    before, wait, after = _actions_of(main_cpp, _automation(main_cpp, script))
+    assert wait == var
+    assert constructed(main_cpp, wait).startswith(constructor)
+    assert f'"{text} before"' in constructed(main_cpp, before)
+    assert f'"{text} after"' in constructed(main_cpp, after)
+
+
+# A lambda of a waiting action with its own type_id that refers to it by that id
+SELF_REFERENCE_CASES = [pytest.param("my_delay->num_running_total()", id="delay")]
+
+
+@pytest.mark.parametrize("expression", SELF_REFERENCE_CASES)
+def test_type_id_lambda_refers_to_its_object(generate_main, expression: str) -> None:
+    """The object is declared before its own lambda is built, so the lambda can use it."""
+    assert expression in generate_main(CONFIG)
 
 
 def test_delay_in_if_branch(generate_main) -> None:

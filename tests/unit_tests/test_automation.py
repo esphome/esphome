@@ -7,7 +7,6 @@ from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 
-from esphome import cpp_helpers
 from esphome.automation import (
     _COLLECTED_ACTION,
     _INLINE_COLLECTOR,
@@ -55,7 +54,6 @@ from esphome.automation import (
     bind_lambda,
     build_action,
     build_action_list,
-    build_async_action,
     build_automation_lists,
     build_callback_automation,
     build_callback_automations,
@@ -68,6 +66,7 @@ from esphome.automation import (
     build_value_range_automation,
     call_user_lambda,
     choose_action_to_code,
+    collect_async_action,
     has_non_synchronous_actions,
     if_action_to_code,
     literal_with_length,
@@ -82,7 +81,6 @@ from esphome.automation import (
     register_apply_condition,
     register_bare_action,
     register_bare_condition,
-    register_component_now,
     register_condition,
     register_parented_action,
     register_parented_condition,
@@ -4240,20 +4238,18 @@ def test_float_bits(value: float, bits: int) -> None:
     assert _float_bits(value) == bits
 
 
-def test_build_async_action_emits_the_plain_action() -> None:
-    """Outside a plan being collected, the plain action is declared at once."""
+def test_collect_async_action_outside_a_plan_returns_none() -> None:
+    """An action that is not collected (a user-set id) is left to its builder to declare."""
     action_id = ID("wait", type=WaitUntilAction)
-    emit = MagicMock(return_value=MockObj("wait"))
+    emit = MagicMock()
     emit_folded = MagicMock()
 
-    result = build_async_action(action_id, emit, emit_folded)
-
-    assert result is emit.return_value
-    emit.assert_called_once_with(action_id)
+    assert collect_async_action(action_id, emit, emit_folded) is None
+    emit.assert_not_called()
     emit_folded.assert_not_called()
 
 
-def test_build_async_action_leaves_a_collected_action_in_the_plan() -> None:
+def test_collect_async_action_leaves_the_action_in_the_plan() -> None:
     """While its action is collected, nothing is declared: the plan gets both builders."""
     action_id = ID("wait", type=WaitUntilAction)
     emit = MagicMock()
@@ -4261,7 +4257,7 @@ def test_build_async_action_leaves_a_collected_action_in_the_plan() -> None:
     collector = _InlineCollector(action_id, "'wait_until' (wait)")
     token = _INLINE_COLLECTOR.set(collector)
     try:
-        result = build_async_action(action_id, emit, emit_folded)
+        result = collect_async_action(action_id, emit, emit_folded)
     finally:
         _INLINE_COLLECTOR.reset(token)
 
@@ -4269,25 +4265,3 @@ def test_build_async_action_leaves_a_collected_action_in_the_plan() -> None:
     assert collector.action == _InlineAsync(action_id, emit, emit_folded)
     emit.assert_not_called()
     emit_folded.assert_not_called()
-
-
-def test_register_component_now_registers_without_a_coroutine(monkeypatch) -> None:
-    """It adds the App.register_component_ statement at once, as register_component does."""
-    base_mock = MagicMock()
-    base_mock.__str__ = lambda self: "foo.bar"
-    base_mock.type = MagicMock()
-    base_mock.type.__str__ = lambda self: "foo::Bar"
-    var = MagicMock(base=base_mock)
-    app_mock = MagicMock()
-    monkeypatch.setattr(cpp_helpers, "App", app_mock)
-    core_mock = MagicMock(component_ids=["foo.bar"])
-    monkeypatch.setattr(cpp_helpers, "CORE", core_mock)
-    add_mock = MagicMock()
-    monkeypatch.setattr(cpp_helpers, "add", add_mock)
-
-    register_component_now(var)
-
-    assert add_mock.call_count == 1
-    app_mock.register_component_.assert_called_once()
-    assert app_mock.register_component_.call_args.args[0] is var
-    assert core_mock.component_ids == []
