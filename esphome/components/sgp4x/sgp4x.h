@@ -118,7 +118,9 @@ class SGP4xComponent final : public PollingComponent,
   bool store_baseline_;
 
   optional<uint32_t> nox_conditioning_start_{};
+#ifdef USE_SGP4X_PREFERENCES
   ESPPreferenceObject pref_;
+#endif
   uint32_t seconds_since_last_store_;
   SGP4xBaselines voc_baselines_storage_;
 };
