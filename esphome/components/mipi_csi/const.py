@@ -1,11 +1,5 @@
 """Configuration keys used by the `mipi_csi` component."""
 
-from esphome.components.const import (  # noqa: F401 (kept importable from here)
-    CONF_FRAME_BUFFER_COUNT,
-    CONF_FRAMERATE,
-    CONF_IDLE_FRAMERATE,
-)
-
 CONF_EXTERNAL_CLOCK = "external_clock"
 CONF_HORIZONTAL_FLIP = "horizontal_flip"
 CONF_ON_IMAGE = "on_image"
