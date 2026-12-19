@@ -657,17 +657,17 @@ template<typename... Ts> class WaitUntilActionBase : public QueuedAsyncAction<Ts
     this->queue_wait_(timeout, x...);
   }
 
-  /// Continues the run through resume_() if the condition already holds; returns whether it did.
+  /// Continues the run through resume() if the condition already holds; returns whether it did.
   bool continue_if_ready_(const Ts &...x) {
     if (!this->condition_->check(x...))
       return false;
     if (this->num_running_ > 0) {
-      this->resume_(x...);
+      this->resume(x...);
     }
     return true;
   }
 
-  /// Queues the wait; the run continues through resume_() from loop().
+  /// Queues the wait; the run continues through resume() from loop().
   void queue_wait_(uint32_t timeout, const Ts &...x) {
     // Store for later processing
     auto now = millis();
@@ -718,7 +718,7 @@ template<typename... Ts> class WaitUntilActionBase : public QueuedAsyncAction<Ts
       std::list<QueueItem> completed;
       completed.splice(completed.begin(), queue, it);
       uint8_t generation = this->stop_generation_;
-      std::apply([this](auto &...args) { this->resume_(args...); }, completed.front().args);
+      std::apply([this](auto &...args) { this->resume(args...); }, completed.front().args);
       if (generation != this->stop_generation_) {
         // stop() ran inside the chain - the items still held locally were cancelled
         pending.clear();
