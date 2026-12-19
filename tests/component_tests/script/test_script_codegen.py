@@ -196,16 +196,6 @@ def test_script_wait_takes_runs_on_both_sides(generate_main) -> None:
     )
 
 
-def test_script_wait_alone_stays_its_object(generate_main) -> None:
-    """A script.wait with no inline neighbors is the plain ScriptWaitAction."""
-    main_cpp = generate_main(CONFIG)
-    (wait,) = _actions_of(main_cpp, _automation(main_cpp, "only_script_wait"))
-    assert constructed(main_cpp, wait).startswith(
-        "script::ScriptWaitAction<script::SingleScript<>>("
-    )
-    assert f"App.register_component_({wait}" in main_cpp
-
-
 def test_script_wait_with_type_id_keeps_its_object(generate_main) -> None:
     """A script.wait with its own type_id stays separate from its neighbors."""
     main_cpp = generate_main(CONFIG)
@@ -269,3 +259,4 @@ def test_script_wait(generate_main) -> None:
         constructed(main_cpp, action)
         == "script::ScriptWaitAction<script::SingleScript<>>(inline_single)"
     )
+    assert f"App.register_component_({action}" in main_cpp

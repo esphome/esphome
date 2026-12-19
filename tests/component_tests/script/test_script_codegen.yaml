@@ -166,10 +166,6 @@ script:
       - script.wait: inline_single
       - logger.log: "SCRIPT_WAIT after"
 
-  - id: only_script_wait
-    then:
-      - script.wait: inline_single
-
   # A script.wait with its own type_id keeps its object
   - id: named_script_wait
     then:
