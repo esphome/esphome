@@ -10,6 +10,7 @@ import struct
 import pytest
 
 from esphome import word_only_features
+from esphome.components.esp32 import RawSdkconfigValue
 from esphome.components.esp32.const import KEY_ESP32, KEY_SDKCONFIG_OPTIONS
 from esphome.core import CORE
 from esphome.espidf import elf32
@@ -80,13 +81,23 @@ def test_heap_bytes_rounds_to_words_and_adds_the_block_header() -> None:
     "option", ["CONFIG_HEAP_POISONING_LIGHT", "CONFIG_HEAP_POISONING_COMPREHENSIVE"]
 )
 @pytest.mark.parametrize(
-    ("value", "poisoned"), [(True, True), ("y", True), ("n", False), (False, False)]
+    ("value", "poisoned"),
+    [
+        (True, True),
+        (RawSdkconfigValue("y"), True),
+        (RawSdkconfigValue("n"), False),
+        (False, False),
+    ],
 )
 def test_heap_bytes_counts_heap_poisoning(
-    option: str, value: bool | str, poisoned: bool
+    option: str, value: bool | RawSdkconfigValue, poisoned: bool
 ) -> None:
     CORE.data[KEY_ESP32] = {KEY_SDKCONFIG_OPTIONS: {option: value}}
-    assert word_only_features.heap_bytes(1, 84) == 88 + (12 if poisoned else 0)
+    assert word_only_features.heap_bytes(1, 84) == 88 + 12 * poisoned
+
+
+def test_heap_bytes_without_esp32_data() -> None:
+    assert word_only_features.heap_bytes(1, 84) == 88
 
 
 @pytest.mark.parametrize(("spare", "expected"), [(23116, 23116), (0, 0)])
@@ -172,6 +183,11 @@ def _symtab_header(data: bytes) -> int:
             "truncated string table",
             id="string_table_size",
         ),
+        pytest.param(
+            lambda d: _patch(d, _symtab_header(d) + 40 + 20, "<I", 0x10000),
+            "truncated string table",
+            id="string_table_past_the_file",
+        ),
     ],
 )
 def test_elf_reader_rejects_bad_tables(
@@ -193,7 +209,7 @@ def test_header_without_features_defines_nothing(build: Path) -> None:
 
 
 def test_new_feature_starts_on_and_keeps_the_last_decision(build: Path) -> None:
-    word_only_features.add_feature(FIRST, 1000)
+    word_only_features.add_feature(FIRST, 996)
     assert f"#define {FIRST}" in _write_header()
     # An unchanged decision leaves the header alone
     assert not word_only_features.write_header(_header_path())
@@ -202,7 +218,7 @@ def test_new_feature_starts_on_and_keeps_the_last_decision(build: Path) -> None:
 
 
 def test_testing_mode_compiles_the_feature(build: Path) -> None:
-    word_only_features.add_feature(FIRST, 1000)
+    word_only_features.add_feature(FIRST, 996)
     _header_path().write_text(f"// {FIRST}: off\n")
     CORE.testing_mode = True
     assert f"#define {FIRST}" in _write_header()
@@ -210,8 +226,8 @@ def test_testing_mode_compiles_the_feature(build: Path) -> None:
 
 
 def test_feature_turns_off_and_back_on_from_the_link(build: Path) -> None:
-    word_only_features.add_feature(FIRST, 7656)
-    word_only_features.add_reserved(712)
+    word_only_features.add_feature(FIRST, 84, count=87)
+    word_only_features.add_reserved(352, count=2)
     _write_header()
     need = 7656 + 712 + MARGIN
     # Fits: the build stands
@@ -229,8 +245,8 @@ def test_feature_turns_off_and_back_on_from_the_link(build: Path) -> None:
 def test_unreadable_elf_turns_every_feature_off(
     build: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    word_only_features.add_feature(FIRST, 100)
-    word_only_features.add_feature(SECOND, 100)
+    word_only_features.add_feature(FIRST, 96)
+    word_only_features.add_feature(SECOND, 96)
     _write_header()
     elf = build / "test.elf"
     elf.write_bytes(b"not an elf")
@@ -241,8 +257,8 @@ def test_unreadable_elf_turns_every_feature_off(
 
 
 def test_calls_for_one_define_add_up() -> None:
-    word_only_features.add_feature(FIRST, 100)
-    word_only_features.add_feature(FIRST, 200)
+    word_only_features.add_feature(FIRST, 96)
+    word_only_features.add_feature(FIRST, 196)
     assert word_only_features.decide(MARGIN + 299)[0] == {FIRST: False}
     assert word_only_features.decide(MARGIN + 300)[0] == {FIRST: True}
 
@@ -262,17 +278,17 @@ def test_calls_for_one_define_add_up() -> None:
 def test_features_are_taken_in_request_order(
     spare: int, expected: dict[str, bool]
 ) -> None:
-    word_only_features.add_feature(FIRST, 2000)
-    word_only_features.add_feature(SECOND, 1000)
+    word_only_features.add_feature(FIRST, 1996)
+    word_only_features.add_feature(SECOND, 996)
     assert word_only_features.decide(spare)[0] == expected
 
 
 def test_log_line_gives_each_decision_and_why(
     build: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    word_only_features.add_reserved(500)
-    word_only_features.add_feature(FIRST, 2000)
-    word_only_features.add_feature(SECOND, 1000)
+    word_only_features.add_reserved(496)
+    word_only_features.add_feature(FIRST, 1996)
+    word_only_features.add_feature(SECOND, 996)
     _write_header()
     with caplog.at_level(logging.INFO):
         word_only_features.check_after_link(_write_elf(build, MARGIN + 500 + 2500))
@@ -287,7 +303,7 @@ def test_log_line_gives_each_decision_and_why(
 def test_missing_linker_symbols_turn_every_feature_off(
     build: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    word_only_features.add_feature(FIRST, 100)
+    word_only_features.add_feature(FIRST, 96)
     _write_header()
     with caplog.at_level(logging.WARNING):
         assert word_only_features.check_after_link(_write_elf(build, None))
@@ -310,14 +326,14 @@ def test_symbol_defined_twice_is_refused(tmp_path: Path) -> None:
 
 def test_requested_follows_the_features() -> None:
     assert not word_only_features.requested()
-    word_only_features.add_feature(FIRST, 100)
+    word_only_features.add_feature(FIRST, 96)
     assert word_only_features.requested()
 
 
 def test_unreadable_header_warns_and_starts_over(
     build: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    word_only_features.add_feature(FIRST, 100)
+    word_only_features.add_feature(FIRST, 96)
     _header_path().write_bytes(b"// USE_TEST_WORD_ONLY: off\n\xff")
     with caplog.at_level(logging.WARNING):
         assert word_only_features.write_header(_header_path())

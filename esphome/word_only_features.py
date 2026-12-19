@@ -34,24 +34,28 @@ _SRAM0_END = "_sram1_iram_start"
 _OFF_MARK = ": off"
 
 
+# Blocks requested: (count, bytes each). Their heap cost is worked out at the decision, once the sdkconfig is final.
+Blocks = list[tuple[int, int]]
+
+
 @dataclass
 class WordOnlyFeaturesData:
-    # define -> heap bytes it needs, in request order
-    features: dict[str, int] = field(default_factory=dict)
-    # Heap bytes that are always allocated (cg.word_only_reserve, cg.word_only_buffer)
-    reserved: int = 0
+    # define -> its blocks, in request order
+    features: dict[str, Blocks] = field(default_factory=dict)
+    # Blocks that are always allocated (cg.word_only_reserve, cg.word_only_buffer)
+    reserved: Blocks = field(default_factory=list)
 
 
 _get_data = core_data_accessor("word_only_features", WordOnlyFeaturesData)
 
 
 def _heap_poisoning() -> bool:
+    from esphome.components.esp32 import is_idf_sdkconfig_option_enabled
     from esphome.components.esp32.const import KEY_ESP32, KEY_SDKCONFIG_OPTIONS
 
-    options = CORE.data.get(KEY_ESP32, {}).get(KEY_SDKCONFIG_OPTIONS, {})
-    return any(
-        options.get(name) not in (None, False, "n") for name in _POISONING_OPTIONS
-    )
+    if KEY_SDKCONFIG_OPTIONS not in CORE.data.get(KEY_ESP32, {}):
+        return False
+    return any(is_idf_sdkconfig_option_enabled(name) for name in _POISONING_OPTIONS)
 
 
 def heap_bytes(count: int, size: int) -> int:
@@ -66,13 +70,24 @@ def heap_bytes(count: int, size: int) -> int:
     return count * (max((size + 3) // 4 * 4, HEAP_MIN_PAYLOAD) + overhead)
 
 
-def add_feature(define: str, nbytes: int) -> None:
+def _cost(blocks: Blocks) -> int:
+    return sum(heap_bytes(count, nbytes) for count, nbytes in blocks)
+
+
+def add_feature(define: str, nbytes: int, count: int = 1) -> None:
+    _get_data().features.setdefault(define, []).append((count, nbytes))
+
+
+def add_reserved(nbytes: int, count: int = 1) -> None:
+    _get_data().reserved.append((count, nbytes))
+
+
+def costs() -> tuple[dict[str, int], int]:
+    """Heap bytes each feature needs, in request order, and the reserved bytes."""
     data = _get_data()
-    data.features[define] = data.features.get(define, 0) + nbytes
-
-
-def add_reserved(nbytes: int) -> None:
-    _get_data().reserved += nbytes
+    return {define: _cost(blocks) for define, blocks in data.features.items()}, _cost(
+        data.reserved
+    )
 
 
 def _header_path() -> Path:
@@ -145,11 +160,11 @@ def spare_iram(elf: Path) -> int:
 
 def decide(spare: int) -> tuple[dict[str, bool], str]:
     """Features in request order while they fit, after the reserved memory and the margin."""
-    data = _get_data()
-    budget = spare - data.reserved - SPARE_MARGIN
+    features, reserved = costs()
+    budget = spare - reserved - SPARE_MARGIN
     decisions: dict[str, bool] = {}
     parts: list[str] = []
-    for define, need in data.features.items():
+    for define, need in features.items():
         decisions[define] = need <= budget
         if decisions[define]:
             budget -= need
@@ -157,7 +172,7 @@ def decide(spare: int) -> tuple[dict[str, bool], str]:
         else:
             parts.append(f"{define} off (needs {need} B, {max(budget, 0)} B left)")
     summary = (
-        f"Word-only IRAM: {spare} B free after code, {data.reserved} B reserved, "
+        f"Word-only IRAM: {spare} B free after code, {reserved} B reserved, "
         f"{SPARE_MARGIN} B margin; " + ", ".join(parts)
     )
     return decisions, summary

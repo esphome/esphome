@@ -11,6 +11,7 @@ from esphome import (
     config_validation as cv,
     cpp_generator as cg,
     cpp_types as ct,
+    word_only_features,
 )
 from esphome.const import (
     KEY_CORE,
@@ -1106,36 +1107,74 @@ class TestStaticBuffer:
             cg.static_buffer(ID("hub"), ct.uint8, 8)
 
 
+_STATIC_HUB_BUFFER = ["static uint32_t uart__hub_buffer__pstorage[8];"]
+
+
 class TestWordOnlyBuffer:
     @pytest.mark.parametrize(
-        ("platform", "variant", "psram", "config", "expected"),
+        ("platform", "variant", "psram", "config", "expected", "heap", "statics"),
         [
-            ("esp32", "ESP32", False, {}, "esphome::word_only_alloc<uint32_t>(8)"),
-            (
+            pytest.param(
+                "esp32",
+                "ESP32",
+                False,
+                {},
+                "esphome::word_only_alloc<uint32_t>(8)",
+                True,
+                [],
+                id="esp32",
+            ),
+            pytest.param(
                 "esp32",
                 "ESP32",
                 True,
                 {"psram": {"disabled": True}},
                 "esphome::word_only_alloc<uint32_t>(8)",
+                True,
+                [],
+                id="esp32_psram_disabled",
             ),
-            (
+            pytest.param(
                 "esp32",
                 "ESP32",
                 True,
                 {"psram": {"disabled": False}},
                 "psram_buffer<uint32_t>(8)",
+                False,
+                [],
+                id="esp32_psram",
             ),
-            ("esp32", "ESP32S3", False, {}, "uart__hub_buffer__pstorage"),
-            ("esp8266", None, False, {}, "uart__hub_buffer__pstorage"),
+            pytest.param(
+                "esp32",
+                "ESP32S3",
+                False,
+                {},
+                "uart__hub_buffer__pstorage",
+                False,
+                _STATIC_HUB_BUFFER,
+                id="esp32s3",
+            ),
+            pytest.param(
+                "esp8266",
+                "",
+                False,
+                {},
+                "uart__hub_buffer__pstorage",
+                False,
+                _STATIC_HUB_BUFFER,
+                id="esp8266",
+            ),
         ],
     )
     def test_word_only_heap_on_the_original_esp32(
         self,
         platform: str,
-        variant: str | None,
+        variant: str,
         psram: bool,
         config: ConfigType,
         expected: str,
+        heap: bool,
+        statics: list[str],
     ) -> None:
         hub = ID(
             "hub",
@@ -1144,26 +1183,34 @@ class TestWordOnlyBuffer:
         )
         CORE.config = config
         CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: platform}
-        if variant is not None:
-            CORE.data[KEY_ESP32] = {KEY_VARIANT: variant}
+        CORE.data[KEY_ESP32] = {KEY_VARIANT: variant}
         assert str(cg.word_only_buffer(hub, 8, psram=psram)) == expected
-        assert cg.word_only_heap_used(psram=psram) == expected.startswith(
-            "esphome::word_only"
-        )
-        if expected.endswith("pstorage"):
-            assert [str(st) for st in CORE.global_statements] == [
-                "static uint32_t uart__hub_buffer__pstorage[8];"
-            ]
+        assert cg.word_only_heap_used(psram=psram) == heap
+        assert [str(st) for st in CORE.global_statements] == statics
 
     @pytest.mark.parametrize(
-        ("toolchain", "variant", "psram", "config", "applies"),
+        ("toolchain", "variant", "psram", "config", "expected"),
         [
-            (Toolchain.ESP_IDF, "ESP32", False, {}, True),
-            (Toolchain.ESP_IDF, "ESP32", True, {"psram": {"disabled": True}}, True),
-            (Toolchain.ESP_IDF, "ESP32", True, {"psram": {"disabled": False}}, False),
-            (Toolchain.ESP_IDF, "ESP32", False, {"psram": {"disabled": False}}, True),
-            (Toolchain.ESP_IDF, "ESP32S3", False, {}, False),
-            (Toolchain.PLATFORMIO, "ESP32", False, {}, False),
+            # Calls for one define add up; each block rounds to words and adds the heap block header, and an
+            # 8 B block still takes the 12 B smallest payload
+            (Toolchain.ESP_IDF, "ESP32", False, {}, ({"USE_X": 87 * 88 + 16}, 712)),
+            (
+                Toolchain.ESP_IDF,
+                "ESP32",
+                True,
+                {"psram": {"disabled": True}},
+                ({"USE_X": 87 * 88 + 16}, 712),
+            ),
+            (Toolchain.ESP_IDF, "ESP32", True, {"psram": {"disabled": False}}, ({}, 0)),
+            (
+                Toolchain.ESP_IDF,
+                "ESP32",
+                False,
+                {"psram": {"disabled": False}},
+                ({"USE_X": 87 * 88 + 16}, 712),
+            ),
+            (Toolchain.ESP_IDF, "ESP32S3", False, {}, ({}, 0)),
+            (Toolchain.PLATFORMIO, "ESP32", False, {}, ({}, 0)),
         ],
     )
     def test_word_only_features_only_where_the_build_decides(
@@ -1172,23 +1219,16 @@ class TestWordOnlyBuffer:
         variant: str,
         psram: bool,
         config: ConfigType,
-        applies: bool,
+        expected: tuple[dict[str, int], int],
     ) -> None:
         CORE.config = config
         CORE.toolchain = toolchain
         CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: "esp32"}
         CORE.data[KEY_ESP32] = {KEY_VARIANT: variant}
-        # Calls for one define add up; each block rounds to words and adds the heap block header
         cg.word_only_feature("USE_X", 84, count=87, psram=psram)
         cg.word_only_feature("USE_X", 8, psram=psram)
         cg.word_only_reserve(352, count=2, psram=psram)
-        data = CORE.data.get("word_only_features")
-        if not applies:
-            assert data is None
-            return
-        # An 8 B block still takes the 12 B smallest payload
-        assert data.features == {"USE_X": 87 * 88 + 16}
-        assert data.reserved == 2 * 356
+        assert word_only_features.costs() == expected
 
     def test_word_only_buffer_is_reserved(self) -> None:
         CORE.config = {}
@@ -1201,7 +1241,7 @@ class TestWordOnlyBuffer:
             type=ct.esphome_ns.namespace("uart").class_("Hub"),
         )
         cg.word_only_buffer(hub, 8)
-        assert CORE.data["word_only_features"].reserved == 36
+        assert word_only_features.costs() == ({}, 36)
 
 
 def test_word_only_buffer_needs_an_int_size() -> None:
