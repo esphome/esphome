@@ -388,7 +388,9 @@ def _collect_async(
 
     ``emit(id_)`` declares the plain object; ``emit_folded(id_, fns)`` declares the fold with its Before and After.
     """
-    _collect_action(_InlineAsync(action_id, emit, emit_folded))
+    collected = _collect_action(_InlineAsync(action_id, emit, emit_folded))
+    # Callers check _is_collecting(action_id) first, so this cannot be False
+    assert collected, "_collect_async called outside its collector"
     return _COLLECTED_ACTION
 
 

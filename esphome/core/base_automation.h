@@ -321,6 +321,10 @@ bool async_action_run(const void *owner, void (*fn)(const uint8_t &, const Ts &.
 /// `wait_(self, x...)` starts the wait and then calls `self->resume_(x...)`; a queued Base's virtual resume_ is
 /// overridden here instead.
 template<class Base, class Entry, typename... Ts> class ApplyAsyncAction final : public Base {
+  // resume_ below overrides a queued Base's virtual only on an exact signature match, with the diagnostic silenced
+  static_assert(!std::is_base_of_v<Component, Base> || std::is_base_of_v<QueuedAsyncAction<Ts...>, Base>,
+                "a queued Base must derive from QueuedAsyncAction<Ts...> with the fold's own Ts");
+
  public:
   template<typename... A> explicit ApplyAsyncAction(const Entry *entry, A... a) : Base(a...), entry_(entry) {}
 
