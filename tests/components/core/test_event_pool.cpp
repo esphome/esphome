@@ -9,22 +9,24 @@
 
 namespace esphome::core::testing {
 
+// Trivial and whole words, so every storage mode can hold it
 struct PoolItem {
-  int value{0};
+  uint32_t value;
   // EventPool contract: release() cleans up per-object state; nothing here.
   void release() {}
 };
 
 using esphome::EventPoolStorage;
 
-// Every pool test runs with the slots inside the pool and in a heap buffer
+// Every pool test runs with the slots inside the pool, in a heap buffer, and with the objects word-only too
 template<typename Storage> class EventPool : public ::testing::Test {
  protected:
   template<uint8_t SIZE> using Pool = esphome::EventPool<PoolItem, SIZE, Storage::value>;
 };
 using SlotLayouts =
     ::testing::Types<std::integral_constant<EventPoolStorage, EventPoolStorage::EVENT_POOL_STORAGE_INLINE>,
-                     std::integral_constant<EventPoolStorage, EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY_SLOTS>>;
+                     std::integral_constant<EventPoolStorage, EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY_SLOTS>,
+                     std::integral_constant<EventPoolStorage, EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY>>;
 TYPED_TEST_SUITE(EventPool, SlotLayouts);
 
 TYPED_TEST(EventPool, AllocateUpToCapacityThenNull) {
@@ -157,6 +159,20 @@ TEST(EventPoolHeapSlots, SlotsLiveOutsideThePool) {
   EXPECT_LT(sizeof(WordOnlySlots) + 16 * sizeof(void *), sizeof(Inline) + sizeof(void *));
 }
 
+// A pool member of a type that is only declared yet, as event headers do
+struct ForwardDeclared;
+struct HoldsAPool {
+  esphome::EventPool<ForwardDeclared, 2> pool;
+};
+struct ForwardDeclared {
+  void release() {}
+};
+
+TEST(EventPool, MemberOfAForwardDeclaredType) {
+  HoldsAPool holder;
+  EXPECT_NE(holder.pool.allocate(), nullptr);
+}
+
 // Trivial, whole words: what a word-only pool holds
 struct WordItem {
   uint32_t words[3];
@@ -167,33 +183,17 @@ TEST(EventPoolWordOnly, ObjectsAreZeroedAndNeverTouched) {
   ASSERT_TRUE(pool.slots_allocated());
   WordItem *item = pool.allocate();
   ASSERT_NE(item, nullptr);
-  for (uint32_t word : item->words)
-    EXPECT_EQ(word, 0u);
+  WordItem read{};
+  word_copy_out(&read, item, 3);
+  EXPECT_EQ(read.words[0] | read.words[1] | read.words[2], 0u);
   // release() and a later allocate() leave what the caller stored alone
-  item->words[0] = 0xA5A5A5A5;
-  item->words[2] = 7;
-  WordItem before = *item;
+  const WordItem stored{{0xA5A5A5A5, 0, 7}};
+  word_copy_in(item, &stored, 3);
   pool.release(item);
-  EXPECT_EQ(memcmp(item, &before, sizeof(before)), 0);
   EXPECT_EQ(pool.allocate(), item);
-  EXPECT_EQ(memcmp(item, &before, sizeof(before)), 0);
+  word_copy_out(&read, item, 3);
+  EXPECT_EQ(memcmp(&read, &stored, sizeof(stored)), 0);
   pool.release(item);
-}
-
-TEST(EventPoolWordOnly, CapacityAndWarm) {
-  esphome::EventPool<WordItem, 3, EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY> pool;
-  ASSERT_TRUE(pool.warm());
-  std::set<WordItem *> seen;
-  for (int i = 0; i < 3; i++) {
-    WordItem *item = pool.allocate();
-    ASSERT_NE(item, nullptr);
-    seen.insert(item);
-  }
-  EXPECT_EQ(seen.size(), 3u);
-  EXPECT_EQ(pool.allocate(), nullptr);
-  // Returned to the free list, so the destructor frees them (ASan checks for leaks and double frees)
-  for (auto *item : seen)
-    pool.release(item);
 }
 
 TEST(LockFreeQueueWordSlots, FifoAcrossWrapAround) {
