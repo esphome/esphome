@@ -43,7 +43,7 @@ __attribute__((always_inline)) inline void word_copy_out(void *dst, const void *
 
 /// Copy whole words from ordinary RAM, which may hold any type but must be 4-byte aligned, into a word-only
 /// buffer.
-inline void word_copy_in(void *dst, const void *src, size_t words) {
+__attribute__((always_inline)) inline void word_copy_in(void *dst, const void *src, size_t words) {
   auto *out = static_cast<uint32_t *>(dst);
   const auto *in = static_cast<const word_alias_t *>(src);
   for (size_t i = 0; i < words; i++)
