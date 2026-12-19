@@ -81,30 +81,27 @@ INSTANTIATE_TEST_SUITE_P(Bounds, TailBytes,
 TEST(WordOnlyBump, TakesBlocksInOrderUntilTheEnd) {
   char tail[0x100];
   char *next = tail;
-  size_t left = sizeof(tail);
-  EXPECT_EQ(word_only_internal::bump(next, left, 0x80), tail);
-  EXPECT_EQ(word_only_internal::bump(next, left, 0x80), tail + 0x80);
-  EXPECT_EQ(left, 0u);
+  EXPECT_EQ(word_only_internal::bump(next, sizeof(tail), 0x80), tail);
+  EXPECT_EQ(word_only_internal::bump(next, sizeof(tail) - 0x80, 0x80), tail + 0x80);
   // Nothing left: the caller falls back to DRAM, and the tail stays where it was
-  EXPECT_EQ(word_only_internal::bump(next, left, 4), nullptr);
+  EXPECT_EQ(word_only_internal::bump(next, 0, 4), nullptr);
   EXPECT_EQ(next, tail + sizeof(tail));
 }
 
 TEST(WordOnlyBump, RefusesABlockLargerThanTheRest) {
   char tail[8];
   char *next = tail;
-  size_t left = sizeof(tail);
-  EXPECT_EQ(word_only_internal::bump(next, left, 12), nullptr);
+  EXPECT_EQ(word_only_internal::bump(next, sizeof(tail), 12), nullptr);
   EXPECT_EQ(next, tail);
-  EXPECT_EQ(word_only_internal::bump(next, left, 8), tail);
+  EXPECT_EQ(word_only_internal::bump(next, sizeof(tail), 8), tail);
 }
 
 TEST(WordOnlyBump, NothingWhenTheTailIsEmpty) {
   // What a tail that starts past its end leaves
   char tail[4];
   char *next = tail;
-  size_t left = word_only_internal::tail_bytes(0x40108100, 0x40108000);
-  EXPECT_EQ(word_only_internal::bump(next, left, 4), nullptr);
+  EXPECT_EQ(word_only_internal::bump(next, word_only_internal::tail_bytes(0x40108100, 0x40108000), 4), nullptr);
+  EXPECT_EQ(next, tail);
 }
 
 TEST(WordOnlyIram, NoTailOffTheEsp8266) { EXPECT_EQ(word_only_iram_free(), 0u); }
