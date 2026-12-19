@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 
 #include "esphome/core/word_access.h"
 
@@ -43,7 +44,12 @@ TEST(WordAccess, CopyInAndOutOfAnyType) {
   EXPECT_EQ(memcmp(&back, &item, sizeof(Item)), 0);
 }
 
-TEST(WordOnlyAlloc, ZeroWordsIsNoBlock) { EXPECT_EQ(word_only_calloc(0), nullptr); }
+class WordOnlyNoBytes : public ::testing::TestWithParam<size_t> {};
+
+TEST_P(WordOnlyNoBytes, IsNoBlock) { EXPECT_EQ(word_only_calloc(GetParam()), nullptr); }
+
+// Zero words, and a count whose byte size wraps to zero
+INSTANTIATE_TEST_SUITE_P(Counts, WordOnlyNoBytes, ::testing::Values(0, std::numeric_limits<size_t>::max() / 4 + 1));
 
 template<typename T> class WordOnlyAlloc : public ::testing::Test {};
 using WordOnlyTypes = ::testing::Types<uint32_t, uint32_t *>;
