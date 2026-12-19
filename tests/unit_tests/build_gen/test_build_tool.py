@@ -411,3 +411,12 @@ def test_link_word_data_relink_without_word_data_is_reported(
         "ESP8266 word data: relinked after an iram1_0_seg overflow (IRAM used 30000 B)"
         in capsys.readouterr().out
     )
+
+
+def test_link_word_data_counts_enlarged_testing_iram(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Testing mode's enlarged iram1_0_seg places word data above the real 64 KB of IRAM."""
+    rc, _ = _run_link(tmp_path, [(0, _USAGE)], _MAP.replace("0x40107e00", "0x40118000"))
+    assert rc == 0
+    assert "moved 512 B to IRAM" in capsys.readouterr().out
