@@ -1,6 +1,7 @@
 #include "remote_receiver.h"
 #include "esphome/core/log.h"
 #include "esphome/core/wake.h"
+#include "esphome/core/word_access.h"
 
 #ifdef USE_ESP32
 #include <soc/soc_caps.h>
@@ -48,6 +49,14 @@ void RemoteReceiverComponent::fail_(esp_err_t error, const LogString *reason) {
 }
 
 void RemoteReceiverComponent::setup() {
+#ifdef USE_ESP32_VARIANT_ESP32
+  if (this->store_.buffer == nullptr) {
+    // Out of heap: the allocation-free overload, so recording the reason cannot allocate
+    ESP_LOGE(TAG, "Buffer allocation failed");
+    this->mark_failed();
+    return;
+  }
+#endif
   rmt_rx_channel_config_t channel;
   memset(&channel, 0, sizeof(channel));
   channel.clk_src = RMT_CLK_SRC_DEFAULT;
@@ -171,32 +180,19 @@ void RemoteReceiverComponent::decode_rmt_(rmt_symbol_word_t *item, size_t item_c
   int32_t multiplier = this->pin_->is_inverted() ? -1 : 1;
   uint32_t filter_ticks = this->from_microseconds_(this->filter_us_);
 
-  ESP_LOGVV(TAG, "START:");
-  for (size_t i = 0; i < item_count; i++) {
-    if (item[i].level0) {
-      ESP_LOGVV(TAG, "%zu A: ON %" PRIu32 "us (%u ticks)", i, this->to_microseconds_(item[i].duration0),
-                item[i].duration0);
-    } else {
-      ESP_LOGVV(TAG, "%zu A: OFF %" PRIu32 "us (%u ticks)", i, this->to_microseconds_(item[i].duration0),
-                item[i].duration0);
-    }
-    if (item[i].level1) {
-      ESP_LOGVV(TAG, "%zu B: ON %" PRIu32 "us (%u ticks)", i, this->to_microseconds_(item[i].duration1),
-                item[i].duration1);
-    } else {
-      ESP_LOGVV(TAG, "%zu B: OFF %" PRIu32 "us (%u ticks)", i, this->to_microseconds_(item[i].duration1),
-                item[i].duration1);
-    }
-  }
-  ESP_LOGVV(TAG, "\n");
-
   this->temp_.reserve(item_count * 2);  // each RMT item has 2 pulses
   for (size_t i = 0; i < item_count; i++) {
-    if (item[i].duration0 == 0u) {
+    // One 32-bit load per symbol: the buffer may be in 32-bit-only IRAM
+    rmt_symbol_word_t sym;
+    sym.val = word_load(&item[i]);
+    ESP_LOGVV(TAG, "%zu A: %s %" PRIu32 "us, B: %s %" PRIu32 "us", i,
+              sym.level0 ? LOG_STR_LITERAL("ON") : LOG_STR_LITERAL("OFF"), this->to_microseconds_(sym.duration0),
+              sym.level1 ? LOG_STR_LITERAL("ON") : LOG_STR_LITERAL("OFF"), this->to_microseconds_(sym.duration1));
+    if (sym.duration0 == 0u) {
       // EOF, sometimes garbage follows, break early
       break;
-    } else if ((bool(item[i].level0) == prev_level) || (item[i].duration0 < filter_ticks)) {
-      prev_length += item[i].duration0;
+    } else if ((bool(sym.level0) == prev_level) || (sym.duration0 < filter_ticks)) {
+      prev_length += sym.duration0;
     } else {
       if (prev_length >= filter_ticks) {
         if (prev_level) {
@@ -205,16 +201,16 @@ void RemoteReceiverComponent::decode_rmt_(rmt_symbol_word_t *item, size_t item_c
           this->temp_.push_back(-int32_t(this->to_microseconds_(prev_length)) * multiplier);
         }
       }
-      prev_level = bool(item[i].level0);
-      prev_length = item[i].duration0;
+      prev_level = bool(sym.level0);
+      prev_length = sym.duration0;
     }
-    idle_level = !bool(item[i].level0);
+    idle_level = !bool(sym.level0);
 
-    if (item[i].duration1 == 0u) {
+    if (sym.duration1 == 0u) {
       // EOF, sometimes garbage follows, break early
       break;
-    } else if ((bool(item[i].level1) == prev_level) || (item[i].duration1 < filter_ticks)) {
-      prev_length += item[i].duration1;
+    } else if ((bool(sym.level1) == prev_level) || (sym.duration1 < filter_ticks)) {
+      prev_length += sym.duration1;
     } else {
       if (prev_length >= filter_ticks) {
         if (prev_level) {
@@ -223,10 +219,10 @@ void RemoteReceiverComponent::decode_rmt_(rmt_symbol_word_t *item, size_t item_c
           this->temp_.push_back(-int32_t(this->to_microseconds_(prev_length)) * multiplier);
         }
       }
-      prev_level = bool(item[i].level1);
-      prev_length = item[i].duration1;
+      prev_level = bool(sym.level1);
+      prev_length = sym.duration1;
     }
-    idle_level = !bool(item[i].level1);
+    idle_level = !bool(sym.level1);
   }
   if (prev_length >= filter_ticks && prev_level != idle_level) {
     if (prev_level) {
