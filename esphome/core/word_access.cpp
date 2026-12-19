@@ -9,7 +9,8 @@
 #endif
 
 // The ESP8266's IRAM after the code: unused unless the core's own IRAM heap (the 48K "SECHEAP_SHARED" layout) or
-// the SDK's (disabled by the core) claims it
+// the SDK's (disabled by the core) claims it. In the 48K layout it is also what the core's mmu_sec_heap() hands
+// to custom code; nothing in ESPHome uses that, and custom code that does must not run with this allocator.
 #if defined(USE_ESP8266) && !defined(MMU_IRAM_HEAP)
 #define ESPHOME_WORD_ONLY_IRAM_TAIL
 #ifndef MMU_IRAM_SIZE
@@ -27,9 +28,15 @@ namespace esphome {
 #ifdef ESPHOME_WORD_ONLY_IRAM_TAIL
 static constexpr uintptr_t IRAM_START = 0x40100000;  // XCHAL_INSTRAM1_VADDR
 static constexpr uintptr_t IRAM_END = IRAM_START + MMU_IRAM_SIZE;
-// The flash cache is the top MMU_ICACHE_SIZE of the 64 KB block (the 3216 layout's second heap sits between):
-// the tail must end before it
-static_assert(IRAM_END + MMU_ICACHE_SIZE <= IRAM_START + 0x10000, "IRAM would reach the flash cache");
+#ifdef MMU_ICACHE_SIZE
+static constexpr uintptr_t ICACHE_SIZE = MMU_ICACHE_SIZE;
+#else
+// Older cores' builders pass only MMU_IRAM_SIZE; the cache is then the core's default 32 KB
+static constexpr uintptr_t ICACHE_SIZE = 0x8000;
+#endif
+// The flash cache is the top ICACHE_SIZE of the 64 KB block (the 3216 layout's second heap sits between): the
+// tail must end before it
+static_assert(IRAM_END + ICACHE_SIZE <= IRAM_START + 0x10000, "IRAM would reach the flash cache");
 // Next free byte of the tail, started on the first use. Kept as a pointer from the linker symbol, so no address
 // is ever made from an integer.
 static char *&iram_next() {
