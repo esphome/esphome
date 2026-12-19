@@ -25,15 +25,17 @@ inline std::atomic<size_t> &allocations() {
 }
 inline void malloc_hook(const volatile void * /*ptr*/, size_t /*size*/) { allocations()++; }
 inline void free_hook(const volatile void * /*ptr*/) {}
-/// Installs the shared hooks once; false without AddressSanitizer, where nothing is counted.
-inline bool install() {
 #ifdef HEAP_PROBE_HAS_ASAN
+inline constexpr bool AVAILABLE = true;
+/// Installs the shared hooks once; false if AddressSanitizer refused them (more than five pairs in the binary).
+inline bool install() {
   static const bool installed = __sanitizer_install_malloc_and_free_hooks(malloc_hook, free_hook) != 0;
   return installed;
-#else
-  return false;
-#endif
 }
+#else
+inline constexpr bool AVAILABLE = false;
+inline bool install() { return false; }
+#endif
 }  // namespace esphome::testing::async_heap
 
 namespace esphome::script::testing {
@@ -91,15 +93,17 @@ template<typename... Ts> void expect_same_as_plain(const Ts &...x) {
 
 TEST(ApplyScriptWaitHeap, ScalarArgsSameAsPlainScriptWait) {
   // Skipped without AddressSanitizer, so the suite's test list is the same in every build
-  if (!esphome::testing::async_heap::install())
+  if (!esphome::testing::async_heap::AVAILABLE)
     GTEST_SKIP() << "allocation counting requires an AddressSanitizer build";
+  ASSERT_TRUE(esphome::testing::async_heap::install()) << "AddressSanitizer refused another malloc hook pair";
   expect_same_as_plain<>();
   expect_same_as_plain<uint32_t>(7);
 }
 
 TEST(ApplyScriptWaitHeap, StringArgSameAsPlainScriptWait) {
-  if (!esphome::testing::async_heap::install())
+  if (!esphome::testing::async_heap::AVAILABLE)
     GTEST_SKIP() << "allocation counting requires an AddressSanitizer build";
+  ASSERT_TRUE(esphome::testing::async_heap::install()) << "AddressSanitizer refused another malloc hook pair";
   // Longer than the small string buffer, so the copy the wait keeps allocates in both
   expect_same_as_plain<std::string>(std::string(40, 'x'));
 }
