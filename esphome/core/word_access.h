@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "esphome/core/defines.h"
+
 #ifdef USE_ESP32
 #include <esp_memory_utils.h>
 #endif
@@ -10,6 +12,13 @@
 // Instruction RAM on the ESP8266 and the original ESP32 allows only aligned 32-bit loads and stores; an 8 or 16-bit
 // access raises LoadStoreError. Buffers placed there (in its spare room when it has some, DRAM otherwise) are only
 // ever accessed through these helpers.
+
+#ifdef USE_ESP8266_IRAM_WORD_DATA
+/// Static word-only data: linked into spare IRAM when it fits, into .bss otherwise.
+#define ESPHOME_IRAM_WORD_DATA __attribute__((section(".iram.word_data"), aligned(4)))
+#else
+#define ESPHOME_IRAM_WORD_DATA __attribute__((aligned(4)))
+#endif
 
 namespace esphome {
 

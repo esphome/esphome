@@ -597,6 +597,14 @@ SECTIONS
   {
     _data_start = ABSOLUTE(.);
   } >dram0_0_seg :dram0_0_phdr
+  .bss ALIGN(8) (NOLOAD) : ALIGN(4)
+  {
+    _bss_start = ABSOLUTE(.);
+  } >dram0_0_seg :dram0_0_bss_phdr
+  .text1 : ALIGN(4)
+  {
+    _text_end = ABSOLUTE(.);
+  } >iram1_0_seg :iram1_0_phdr
 }
 """
 
@@ -642,6 +650,25 @@ def test_generate_ld_scripts(tmp_path: Path) -> None:
     ):
         _run_generate_ld_scripts(paths)
     mock_run.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("sub", "before", "after"),
+    [("word_iram", ".text1", "_text_end"), ("word_dram", "_bss_start", ".text1")],
+)
+def test_generate_ld_scripts_word_data_variants(
+    tmp_path: Path, sub: str, before: str, after: str
+) -> None:
+    """Each link variant places .iram.word_data once, in IRAM or in DRAM."""
+    paths = _make_framework(tmp_path)
+    with patch.object(arduino8266.subprocess, "run", return_value=_ok_result()):
+        ld_dir = _run_generate_ld_scripts(paths)
+    assert "iram.word_data" not in (ld_dir / "local.eagle.app.v6.common.ld").read_text()
+    content = (ld_dir / sub / "local.eagle.app.v6.common.ld").read_text()
+    assert RATETABLE_RULE in content
+    assert content.count("*(.iram.word_data)") == 1
+    assert content.index(before) < content.index("*(.iram.word_data)")
+    assert content.index("*(.iram.word_data)") < content.index(after)
 
 
 def test_generate_ld_scripts_corrupt_cache_regenerates(tmp_path: Path) -> None:
@@ -1943,3 +1970,15 @@ def test_write_project_link_writes_map(tmp_path: Path) -> None:
     )
     link_rule = lines[lines.index("rule link") + 1]
     assert "-Wl,-Map=firmware.map" in link_rule
+
+
+def test_write_project_link_places_word_data(tmp_path: Path) -> None:
+    """The link goes through link_word_data and relinks when either ld variant changes."""
+    paths = _make_framework(tmp_path)
+    _set_flags()
+    lines = _write_ninja(paths).splitlines()
+    link_rule = lines[lines.index("rule link") + 1]
+    assert "$buildtool link_word_data firmware.map -- $cxx -o $out" in link_rule
+    build = next(line for line in lines if line.startswith("build firmware.elf"))
+    assert "ld/word_iram/local.eagle.app.v6.common.ld" in build
+    assert "ld/word_dram/local.eagle.app.v6.common.ld" in build

@@ -244,3 +244,95 @@ def test_copy_failure_leaves_no_partial_output(tmp_path: Path) -> None:
     ):
         assert build_tool.main() == 1
     assert not dst.exists()
+
+
+_USAGE = """Memory region         Used Size  Region Size  %age Used
+     iram1_0_seg:       30000 B        32 KB     91.55%
+     dram0_0_seg:       40000 B        80 KB     48.83%
+"""
+_OVERFLOW = "ld: region `iram1_0_seg' overflowed by 200 bytes\n"
+_NO_FIT = "ld: firmware.elf section `.text1' will not fit in region `iram1_0_seg'\n"
+_MAP = """\
+ .iram.word_data
+                0x40107e00      0x200 src/esphome/components/esp8266/preferences.cpp.o
+"""
+_LINK_CMD = ["g++", "-o", "firmware.elf", "a.o"]
+
+
+def _run_link(
+    tmp_path: Path, results: list[tuple[int, str]], map_text: str = _MAP
+) -> tuple[int, MagicMock]:
+    map_file = tmp_path / "firmware.map"
+    map_file.write_text(map_text)
+    procs = [MagicMock(returncode=rc, stdout=out, stderr="") for rc, out in results]
+    with (
+        patch.object(
+            build_tool.sys,
+            "argv",
+            ["build_tool", "link_word_data", str(map_file), "--", *_LINK_CMD],
+        ),
+        patch.object(build_tool.subprocess, "run", side_effect=procs) as mock_run,
+    ):
+        rc = build_tool.main()
+    return rc, mock_run
+
+
+def test_link_word_data_fits_in_iram(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, mock_run = _run_link(tmp_path, [(0, _USAGE)])
+    assert rc == 0
+    assert mock_run.call_args[0][0][:3] == [
+        "g++",
+        "-Lld/word_iram",
+        "-Wl,--print-memory-usage",
+    ]
+    out = capsys.readouterr().out
+    assert "moved 512 B to IRAM (IRAM used 30000 B)" in out
+    assert "Memory region" not in out
+
+
+@pytest.mark.parametrize("error", [_OVERFLOW, _NO_FIT])
+def test_link_word_data_overflow_relinks_in_dram(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], error: str
+) -> None:
+    map_text = _MAP.replace("0x40107e00", "0x3fff0000")
+    rc, mock_run = _run_link(tmp_path, [(1, error + _USAGE), (0, _USAGE)], map_text)
+    assert rc == 0
+    assert [c[0][0][1] for c in mock_run.call_args_list] == [
+        "-Lld/word_iram",
+        "-Lld/word_dram",
+    ]
+    out = capsys.readouterr().out
+    assert "kept 512 B in DRAM (IRAM overflowed" in out
+    # The failed IRAM link's errors are not shown
+    assert "iram1_0_seg'" not in out
+
+
+def test_link_word_data_other_failure_does_not_relink(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, mock_run = _run_link(tmp_path, [(1, "undefined reference to `foo'")])
+    assert rc == 1
+    assert mock_run.call_count == 1
+    assert "undefined reference" in capsys.readouterr().out
+
+
+def test_link_word_data_no_word_data_is_quiet(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, _ = _run_link(tmp_path, [(0, "warning: something\n" + _USAGE)], "")
+    assert rc == 0
+    assert capsys.readouterr().out == "warning: something\n"
+
+
+@pytest.mark.parametrize(
+    "args",
+    [["map", "g++"], ["map", "x", "g++"], ["map", "--"]],
+)
+def test_link_word_data_bad_arguments(
+    args: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with patch.object(build_tool.sys, "argv", ["build_tool", "link_word_data", *args]):
+        assert build_tool.main() == 1
+    assert "link_word_data" in capsys.readouterr().err

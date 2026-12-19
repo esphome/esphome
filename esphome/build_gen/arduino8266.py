@@ -98,6 +98,9 @@ _COMMON_LD_HEADER = "eagle.app.v6.common.ld.h"
 _COMMON_LD_NAME = "local.eagle.app.v6.common.ld"
 # Testing mode shadows the SDK flash ld with a patched copy under this name
 _TESTING_LD_PREFIX = "testing_"
+# Placement -> ld dir searched first; build_tool link_word_data relinks with
+# "dram" when the "iram" placement overflows iram1_0_seg
+_WORD_DATA_LD_DIRS = {"iram": "word_iram", "dram": "word_dram"}
 
 # The recovery hint for a half-extracted or damaged framework cache
 _CLEAN_HINT = "run 'esphome clean-all' and retry"
@@ -846,6 +849,19 @@ def generate_ld_scripts(
     if CORE.testing_mode:
         _generate_testing_flash_ld(framework, ld_dir, flash_ld_name)
 
+    _generate_word_data_ld(ld_dir, output)
+
+
+def _generate_word_data_ld(ld_dir: Path, common_ld: Path) -> None:
+    """Common ld copies with ESPHOME_IRAM_WORD_DATA in IRAM or DRAM; the link picks one."""
+    content = common_ld.read_text(encoding="utf-8")
+    for kind, sub in _WORD_DATA_LD_DIRS.items():
+        mkdir_p(ld_dir / sub)
+        write_file_if_changed(
+            ld_dir / sub / _COMMON_LD_NAME,
+            _apply_surgery(build_surgery.place_word_data, content, kind == "iram"),
+        )
+
 
 def _generate_testing_flash_ld(
     framework: Path, ld_dir: Path, flash_ld_name: str
@@ -1062,7 +1078,7 @@ def write_project(paths: InstalledPaths, ccache: str | None) -> bool:
         *pch_rule_lines(),
         "rule link",
         # The map lets analyze-memory charge SDK buffers that have no symbols
-        "  command = $cxx -o $out -Wl,-Map=firmware.map $linkflags @$out.rsp $libdirflags -Wl,--start-group $archives $libflags -Wl,--end-group",
+        "  command = $python $buildtool link_word_data firmware.map -- $cxx -o $out -Wl,-Map=firmware.map $linkflags @$out.rsp $libdirflags -Wl,--start-group $archives $libflags -Wl,--end-group",
         "  rspfile = $out.rsp",
         "  rspfile_content = $in_newline",
         "  description = LINK $out",
@@ -1171,6 +1187,7 @@ def write_project(paths: InstalledPaths, ccache: str | None) -> bool:
     )
 
     ld_deps = [f"ld/{_COMMON_LD_NAME}"]
+    ld_deps += [f"ld/{sub}/{_COMMON_LD_NAME}" for sub in _WORD_DATA_LD_DIRS.values()]
     if CORE.testing_mode:
         ld_deps.append(f"ld/{flash_ld}")
     lines.append(

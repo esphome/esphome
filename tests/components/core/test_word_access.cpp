@@ -7,11 +7,19 @@
 
 namespace esphome::core::testing {
 
+static uint32_t s_word_data[4] ESPHOME_IRAM_WORD_DATA;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 TEST(WordAccess, LoadStoreRoundTrip) {
   uint32_t word = 0;
   word_store(&word, 0xA1B2C3D4);
   EXPECT_EQ(word, 0xA1B2C3D4u);
   EXPECT_EQ(word_load(&word), 0xA1B2C3D4u);
+}
+
+TEST(WordAccess, StaticWordDataIsAlignedAndZeroed) {
+  EXPECT_EQ(reinterpret_cast<uintptr_t>(s_word_data) % 4, 0u);
+  for (const uint32_t &word : s_word_data)
+    EXPECT_EQ(word_load(&word), 0u);
 }
 
 TEST(WordAccess, CopyOut) {
