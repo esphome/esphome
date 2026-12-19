@@ -22,7 +22,7 @@ void *word_only_calloc(size_t words) {
 #endif
   // Not calloc()/memset(): they may use byte stores
   if (buf != nullptr) {
-    for (size_t i = 0; i < bytes / sizeof(uint32_t); i++)
+    for (size_t i = 0; i < words; i++)
       word_store(buf + i, 0);
   }
   return buf;
