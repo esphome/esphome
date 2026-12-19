@@ -613,10 +613,7 @@ stm32_unique_ptr stm32_init(uart::UARTDevice *stream, const uint8_t flags, const
   }
   stm->pid = encode_uint16(buf[1], buf[2]);
   if (returned > 2) {
-    ESP_LOGD(TAG, "This bootloader returns %d extra bytes in PID:", returned);
-    for (auto i = 2; i <= returned; i++) {
-      ESP_LOGD(TAG, " %02x", buf[i]);
-    }
+    ESP_LOGD_HEX(TAG, buf + 2, returned - 1, 16, "This bootloader returns %d extra bytes in PID: %s", returned);
   }
   if (stm32_get_ack(stm) != STM32_ERR_OK) {
     return make_stm32_with_deletor(nullptr);

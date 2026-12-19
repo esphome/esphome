@@ -113,7 +113,7 @@ neo_ns = cg.global_ns
 
 
 def _bit_bang_to_code(config, chip: str, inverted: bool):
-    # https://github.com/Makuna/NeoPixelBus/blob/master/src/internal/NeoEspBitBangMethod.h
+    # https://github.com/Makuna/NeoPixelBus/blob/master/src/internal/methods/NeoEspBitBangMethod.h
     # Some chips are only aliases
     chip = {
         CHIP_WS2813: CHIP_WS2812X,
@@ -135,10 +135,11 @@ def _bit_bang_to_code(config, chip: str, inverted: bool):
     # For tm variants opposite of inverted is needed
     speed, pinset_inverted = lookup[chip]
     pinset = {
-        False: neo_ns.NeoEspPinset,
-        True: neo_ns.NeoEspPinsetInverted,
+        False: neo_ns.NeoEspNotInverted,
+        True: neo_ns.NeoEspInverted,
     }[inverted != pinset_inverted]
-    return neo_ns.NeoEspBitBangMethodBase.template(speed, pinset)
+    # False keeps interrupts disabled for the whole frame
+    return neo_ns.NeoEspBitBangMethodBase.template(speed, pinset, False)
 
 
 def _bit_bang_extra_validate(config):
@@ -151,7 +152,7 @@ def _bit_bang_extra_validate(config):
 
 
 def _esp8266_uart_to_code(config, chip: str, inverted: bool):
-    # https://github.com/Makuna/NeoPixelBus/blob/master/src/internal/NeoEsp8266UartMethod.h
+    # https://github.com/Makuna/NeoPixelBus/blob/master/src/internal/methods/NeoEsp8266UartMethod.h
     uart_context, uart_base = {
         False: (neo_ns.NeoEsp8266UartContext, neo_ns.NeoEsp8266Uart),
         True: (neo_ns.NeoEsp8266UartInterruptContext, neo_ns.NeoEsp8266AsyncUart),
@@ -201,7 +202,7 @@ def _esp8266_uart_extra_validate(config):
 
 
 def _esp8266_dma_to_code(config, chip: str, inverted: bool):
-    # https://github.com/Makuna/NeoPixelBus/blob/master/src/internal/NeoEsp8266DmaMethod.h
+    # https://github.com/Makuna/NeoPixelBus/blob/master/src/internal/methods/NeoEsp8266DmaMethod.h
     # Some chips are only aliases
     chip = {
         CHIP_WS2811: CHIP_WS2812X,
@@ -212,23 +213,25 @@ def _esp8266_dma_to_code(config, chip: str, inverted: bool):
     }.get(chip, chip)
 
     lookup = {
-        (CHIP_WS2812X, False): neo_ns.NeoEsp8266DmaSpeedWs2812x,
-        (CHIP_SK6812, False): neo_ns.NeoEsp8266DmaSpeedSk6812,
-        (CHIP_TM1814, True): neo_ns.NeoEsp8266DmaInvertedSpeedTm1814,
-        (CHIP_TM1829, True): neo_ns.NeoEsp8266DmaInvertedSpeedTm1829,
-        (CHIP_800KBPS, False): neo_ns.NeoEsp8266DmaSpeed800Kbps,
-        (CHIP_400KBPS, False): neo_ns.NeoEsp8266DmaSpeed400Kbps,
-        (CHIP_APA106, False): neo_ns.NeoEsp8266DmaSpeedApa106,
-        (CHIP_WS2812X, True): neo_ns.NeoEsp8266DmaInvertedSpeedWs2812x,
-        (CHIP_SK6812, True): neo_ns.NeoEsp8266DmaInvertedSpeedSk6812,
-        (CHIP_TM1814, False): neo_ns.NeoEsp8266DmaSpeedTm1814,
-        (CHIP_TM1829, False): neo_ns.NeoEsp8266DmaSpeedTm1829,
-        (CHIP_800KBPS, True): neo_ns.NeoEsp8266DmaInvertedSpeed800Kbps,
-        (CHIP_400KBPS, True): neo_ns.NeoEsp8266DmaInvertedSpeed400Kbps,
-        (CHIP_APA106, True): neo_ns.NeoEsp8266DmaInvertedSpeedApa106,
+        CHIP_WS2812X: (neo_ns.NeoBitsSpeedWs2812x, False),
+        CHIP_SK6812: (neo_ns.NeoBitsSpeedSk6812, False),
+        CHIP_TM1814: (neo_ns.NeoBitsSpeedTm1814, True),
+        CHIP_TM1829: (neo_ns.NeoBitsSpeedTm1829, True),
+        CHIP_800KBPS: (neo_ns.NeoBitsSpeed800Kbps, False),
+        CHIP_400KBPS: (neo_ns.NeoBitsSpeed400Kbps, False),
+        CHIP_APA106: (neo_ns.NeoBitsSpeedApa106, False),
     }
-    speed = lookup[(chip, inverted)]
-    return neo_ns.NeoEsp8266DmaMethodBase.template(speed)
+    speed, pattern_inverted = lookup[chip]
+    # For tm variants opposite of inverted is needed
+    pattern = {
+        False: neo_ns.NeoEsp8266DmaNormalPattern,
+        True: neo_ns.NeoEsp8266DmaInvertedPattern,
+    }[inverted != pattern_inverted]
+    # Not the library's default 3 step encoder: in 2.8.4 it writes past the end
+    # of the DMA buffer when the pixel data size is a multiple of 4 bytes
+    return neo_ns.NeoEsp8266DmaMethodBase.template(
+        neo_ns.NeoEsp8266Dma4StepEncode.template(pattern), speed
+    )
 
 
 def _esp8266_dma_extra_validate(config):
@@ -315,7 +318,7 @@ def _esp32_i2s_to_code(config, chip: str, inverted: bool):
 
 
 def _spi_to_code(config, chip: str, inverted: bool):
-    # https://github.com/Makuna/NeoPixelBus/blob/master/src/internal/TwoWireSpiImple.h
+    # https://github.com/Makuna/NeoPixelBus/blob/master/src/internal/methods/TwoWireSpiImple.h
     spi_imple = {
         None: neo_ns.TwoWireSpiImple,
         SPI_BUS_VSPI: neo_ns.TwoWireSpiImple,
