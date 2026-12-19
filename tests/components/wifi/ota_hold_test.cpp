@@ -55,6 +55,24 @@ TEST_F(WiFiOTAHoldTest, ScanDuringUploadConnectsOnceItEnds) {
   EXPECT_EQ(host_hooks.last_connect.get_bssid(), BSSID_A);
 }
 
+TEST_F(WiFiOTAHoldTest, RefusedScanIsNotAskedForAgainInABurstAfterTheUpload) {
+  this->start_ap_();
+  this->wifi_.add_sta(make_ap("home"));
+  host_hooks.scan_start_ok = false;
+  this->wifi_.start_scanning();
+  ASSERT_TRUE(this->upload_.try_acquire());
+
+  // Ten retry intervals pass during the upload
+  const uint32_t ended = millis() + 5000;
+  this->wifi_.check_scanning_finished(ended);
+  EXPECT_EQ(host_hooks.scans, 1);
+
+  this->upload_.release();
+  for (uint32_t ms = 0; ms < 100; ms += 10)
+    this->wifi_.check_scanning_finished(ended + ms);
+  EXPECT_EQ(host_hooks.scans, 2);
+}
+
 TEST_F(WiFiOTAHoldTest, RetryDuringUploadWaitsInCooldown) {
   this->start_ap_();
   this->wifi_.add_sta(make_ap("home"));

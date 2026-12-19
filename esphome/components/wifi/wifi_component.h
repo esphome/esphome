@@ -535,6 +535,7 @@ class WiFiComponent final : public Component {
   bool is_disabled() { return this->state_ == WIFI_COMPONENT_STATE_DISABLED; }
   void start_scanning();
   void check_scanning_finished();
+  void check_scanning_finished(uint32_t now);
   void start_connecting(const WiFiAP &ap);
   // Backward compatibility overload - ignores 'two' parameter
   void start_connecting(const WiFiAP &ap, bool /* two */) { this->start_connecting(ap); }
@@ -1094,6 +1095,7 @@ class WiFiComponent final : public Component {
   // 4-byte members
   float output_power_{NAN};
   uint32_t action_started_;
+  uint32_t scan_asked_at_{0};
   uint32_t last_connected_{0};
 #if defined(USE_WIFI_AP_EXCLUSIVE) || defined(USE_WIFI_AP_PERSISTENT)
   uint32_t ap_changed_{0};  // When the AP was last started or paused
@@ -1203,6 +1205,8 @@ class WiFiComponent final : public Component {
   bool handled_ap_state_{false};
 #endif
   bool scan_done_{false};
+  // The driver refused to start the current scan
+  bool scan_refused_{false};
   bool ap_setup_{false};
   bool ap_started_{false};
 #ifdef USE_WIFI_DPP
