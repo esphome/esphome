@@ -1453,9 +1453,6 @@ void APIConnection::send_event(event::Event *event) {
                 DeferredBatch::AUX_DATA_UNUSED);
   // An event keeps the values of its last trigger only, so its older queued events lose them
   const auto older = this->deferred_batch_.mark_events_stale(event, event->get_last_event_data().size() != 0);
-  if (older == DeferredBatch::OlderEvents::OLDER_EVENTS_FIRST_STALE) {
-    ESP_LOGW(TAG, "'%s': queued events lose their values to newer ones", LOG_STR_ARG(event->get_log_name()));
-  }
   if (older != DeferredBatch::OlderEvents::OLDER_EVENTS_NONE) {
 #else
   if (this->deferred_batch_.contains(event, EventResponse::MESSAGE_TYPE)) {
@@ -1468,6 +1465,12 @@ void APIConnection::send_event(event::Event *event) {
   // Events are rare, so a queued one sends the batch now rather than after batch_delay
   if (this->deferred_batch_.size() > size_before)
     this->make_batch_due_now_();
+#ifdef USE_EVENT_DATA
+  // Last, as a logger on_message automation may fire the same event again
+  if (older == DeferredBatch::OlderEvents::OLDER_EVENTS_FIRST_STALE) {
+    ESP_LOGW(TAG, "'%s': queued events lose their values to newer ones", LOG_STR_ARG(event->get_log_name()));
+  }
+#endif
 }
 uint16_t APIConnection::try_send_event_response(event::Event *event, uint8_t aux_data_index, APIConnection *conn,
                                                 uint32_t remaining_size) {

@@ -67,23 +67,17 @@ struct DeferredBatch {
   // The values of the queued events of this entity now belong to a newer event, so with has_variables they
   // are marked stale. OLDER_EVENTS_FIRST_STALE lets a busy connection log once per backlog, not per event.
   OlderEvents mark_events_stale(EntityBase *entity, bool has_variables) {
-    bool queued = false;
-    bool was_stale = false;
-    for (auto &item : this->items) {
-      if (item.entity != entity || item.message_type != EventResponse::MESSAGE_TYPE)
+    auto older = OlderEvents::OLDER_EVENTS_NONE;
+    // Newest first: behind a stale event all older ones are stale too
+    for (auto item = this->items.rbegin(); item != this->items.rend(); ++item) {
+      if (item->entity != entity || item->message_type != EventResponse::MESSAGE_TYPE)
         continue;
-      queued = true;
-      if (!has_variables)
-        break;
-      if ((item.aux_data_index & AUX_DATA_EVENT_STALE) != 0) {
-        was_stale = true;
-      } else {
-        item.aux_data_index |= AUX_DATA_EVENT_STALE;
-      }
+      if (!has_variables || (item->aux_data_index & AUX_DATA_EVENT_STALE) != 0)
+        return OlderEvents::OLDER_EVENTS_QUEUED;
+      item->aux_data_index |= AUX_DATA_EVENT_STALE;
+      older = OlderEvents::OLDER_EVENTS_FIRST_STALE;
     }
-    if (!queued)
-      return OlderEvents::OLDER_EVENTS_NONE;
-    return has_variables && !was_stale ? OlderEvents::OLDER_EVENTS_FIRST_STALE : OlderEvents::OLDER_EVENTS_QUEUED;
+    return older;
   }
 #endif
   // Add item to the front of the batch (for high priority messages like ping)

@@ -69,6 +69,9 @@ async def test_api_event_order_backpressure_data(
                 api_pb2.ExecuteServiceRequest(key=action_keys["fire_first_then_second"])
             )
             await waiter.wait_for("first fired", timeout=10)
+            assert not any("fill timed out" in line for line in waiter.lines), (
+                "the client's receive window never closed while the overflow buffer held data"
+            )
 
             # The client reads again while the action still runs.
             # On a timeout the asserts below show which event is missing

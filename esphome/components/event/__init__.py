@@ -156,6 +156,8 @@ def _validate_variable_names(value: ConfigType) -> ConfigType:
                 f"'{name}' cannot be a variable name, Home Assistant uses it for the event",
                 [name],
             )
+        if name.startswith("esphome__"):
+            raise cv.Invalid("Names with esphome__ are for generated code", [name])
         try:
             cv.validate_id_name(name)
         except cv.Invalid as err:
@@ -300,11 +302,10 @@ def _add_data_block(var: MockObj, config: ConfigType, variables: ConfigType) -> 
     table = cg.shared_progmem_array(
         "event_variables", EventVariable, cg.ArrayInitializer(*entries)
     )
-    block = ID(
-        f"{config[CONF_ID].id}__data",
-        is_declaration=True,
-        type=EventDataBlock.template(offset),
+    block = cg.unique_global_id(
+        f"{config[CONF_ID].id}__data", EventDataBlock.template(offset)
     )
+    CORE.register_variable(block, MockObj(block))
     cg.add_global(VariableDeclarationExpression(block.type, "", block, static=True))
     cg.add(var.set_data(cg.RawExpression(f"&{block}"), table, len(variables)))
 
