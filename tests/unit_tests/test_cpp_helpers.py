@@ -310,6 +310,18 @@ def test_reserved_registration_keeps_its_place() -> None:
 
 
 @pytest.mark.usefixtures("stub_component_codegen")
+def test_reservation_is_filled_once() -> None:
+    """A second component for a filled place would never be registered, so it fails and keeps its id."""
+    ch.CORE.component_ids.update({"first", "second"})
+    reservation = ch.reserve_component_registration()
+    reservation.register(_component_var("first"))
+    with pytest.raises(ValueError, match="already filled by first"):
+        reservation.register(_component_var("second"))
+    assert ch.CORE.component_ids == {"second"}
+    assert ch.App.register_component_.call_count == 1
+
+
+@pytest.mark.usefixtures("stub_component_codegen")
 def test_unfilled_reservation_fails_the_component_count() -> None:
     """A reservation that never gets its object would drop components, so the build fails."""
     ch.reserve_component_registration()

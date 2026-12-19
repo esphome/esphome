@@ -94,6 +94,10 @@ class ComponentRegistration:
     var: MockObj | None = None
 
     def register(self, var: MockObj) -> None:
+        if self.var is not None:
+            raise ValueError(
+                f"Component ID {var.base} was given a registration place already filled by {self.var.base}. Please create a bug report with your configuration."
+            )
         _check_component_id(var)
         self.var = var
         _emit_registrations()
