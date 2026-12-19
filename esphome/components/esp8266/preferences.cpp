@@ -297,7 +297,7 @@ void preferences_prevent_write(bool prevent) { s_prevent_write = prevent; }
 
 void ESP8266Preferences::dump_config() {
   if (s_flash_storage == nullptr) {
-    ESP_LOGE(TAG, "Flash preference buffer allocation failed; flash preferences disabled");
+    ESP_LOGE(TAG, "Buffer allocation failed; flash preferences disabled");
     return;
   }
   const auto addr = reinterpret_cast<uintptr_t>(s_flash_storage);
