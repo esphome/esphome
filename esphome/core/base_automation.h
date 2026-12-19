@@ -217,18 +217,12 @@ struct AsyncActionRun {
 /// Runs in progress, innermost first; one pointer for all actions, as automations run only on the main loop.
 inline AsyncActionRun *async_action_runs{nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-/// Marks the runs in progress of `action` as stopped; the stop() of every async base calls it. One copy for all.
+/// Marks the runs in progress of `action` as stopped; one copy for all.
 inline void __attribute__((noinline)) async_action_stop_runs(const void *action) {
   for (AsyncActionRun *run = async_action_runs; run != nullptr; run = run->prev) {
     if (run->owner == action)
       run->running = 0;
   }
-}
-
-/// Stops a delay: marks its runs in progress as stopped and cancels its pending delays; one copy for all.
-inline void __attribute__((noinline)) delay_action_stop(const void *action) {
-  async_action_stop_runs(action);
-  App.scheduler.cancel_timeout(action);
 }
 
 template<typename... Ts> class DelayAction : public Action<Ts...> {
@@ -246,8 +240,7 @@ template<typename... Ts> class DelayAction : public Action<Ts...> {
 
   void play(const Ts &...x) override { /* ignore - see play_complex */ }
 
-  // Also stops an ApplyAsyncAction's before or after run in progress
-  void stop() override { delay_action_stop(this); }
+  void stop() override { App.scheduler.cancel_timeout(this); }
 
  protected:
   /// Starts the delay, then calls `self->resume_(x...)`. Always inline: one call site per Self.
@@ -266,6 +259,26 @@ template<typename... Ts> class DelayAction : public Action<Ts...> {
     const uint32_t delay = this->delay_.value(x...);
     delay_action_schedule(this, delay, this->num_running_ > 1, std::move(f));
   }
+};
+
+/// The base of an async action that queues its waits and continues them from loop(). The derived class provides
+/// `void wait_(const void *self, const Ts &...x)`, which serves every ApplyAsyncAction around it.
+template<typename... Ts> class QueuedAsyncAction : public Action<Ts...>, public Component {
+ public:
+  void setup() override {
+    // Only disable if num_running_ is 0: play_complex() may have run before setup() (e.g. from an on_boot trigger
+    // at the same priority) and enabled the loop
+    if (this->num_running_ == 0) {
+      this->disable_loop();
+    }
+  }
+
+  void play(const Ts &...x) override { /* ignore - see play_complex */ }
+
+ protected:
+  /// Where a queued wait continues; ApplyAsyncAction runs its After first. Virtual, as the queue is processed
+  /// from loop(); named like the non-virtual hook of DelayAction, hence the NOLINT.
+  virtual void resume_(const Ts &...x) { this->play_next_(x...); }  // NOLINT(readability-identifier-naming)
 };
 
 /// The functions of an ApplyAsyncAction class, so the shared code needs no per-class copies.
@@ -296,10 +309,8 @@ bool async_action_run(const void *owner, void (*fn)(const uint8_t &, const Ts &.
   return async_action_run_end(&run);
 }
 
-/// The code of every ApplyAsyncAction with the same async base. Base is an action that resumes later through
-/// play_next_ and provides the hook `template<class Self> void wait_(Self *self, const Ts &...x)`: it starts the wait
-/// and, when the wait ends, calls `self->resume_(x...)`. Its stop() must call async_action_stop_runs(this). A base
-/// that resumes from a stored queue instead declares `resume_` virtual, which this class's `resume_` overrides.
+/// The code of every ApplyAsyncAction with the same Base, whose `wait_(self, x...)` starts the wait and then calls
+/// `self->resume_(x...)`; a queued Base's virtual resume_ is overridden here instead.
 template<class Base, typename... Ts> class ApplyAsyncActionBase : public Base {
  public:
   using Base::Base;
@@ -310,6 +321,11 @@ template<class Base, typename... Ts> class ApplyAsyncActionBase : public Base {
     if (fns.before != nullptr && !async_action_run<Ts...>(this, fns.before, x...))
       return;
     this->wait_(this, x...);
+  }
+
+  void stop() override {
+    async_action_stop_runs(this);
+    Base::stop();
   }
 
  protected:
@@ -336,10 +352,8 @@ template<class Base, typename... Ts> class ApplyAsyncActionBase : public Base {
   virtual ApplyAsyncFns<Ts...> get_fns() const = 0;
 };
 
-/// An async action (Base, e.g. DelayAction<Ts...>) with the merged runs of synchronous actions before and after its
-/// wait, so the three take one object. Before and After are ApplyRunAction-style functions taking
-/// `const uint8_t &running`, or nullptr when that side has none. A stop during Before skips the wait, and a stop
-/// during After skips the rest of the list.
+/// An async action (Base, e.g. DelayAction<Ts...>) with the merged runs before and after its wait, or nullptr for a
+/// side without one. A stop during Before skips the wait; a stop during After skips the rest of the list.
 template<class Base, auto Before, auto After, typename... Ts>
 class ApplyAsyncAction final : public ApplyAsyncActionBase<Base, Ts...> {
  public:
@@ -356,10 +370,6 @@ class ApplyAsyncAction final : public ApplyAsyncActionBase<Base, Ts...> {
     return fns;
   }
 };
-
-/// A delay with merged runs before and after it.
-template<auto Before, auto After, typename... Ts>
-using ApplyDelayAction = ApplyAsyncAction<DelayAction<Ts...>, Before, After, Ts...>;
 
 template<typename... Ts> class LambdaAction : public Action<Ts...> {
  public:

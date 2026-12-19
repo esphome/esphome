@@ -42,6 +42,7 @@ from esphome.cpp_generator import (
     UnaryOpExpression,
     call_lambda,
 )
+from esphome.cpp_helpers import _register_component
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType, SafeExpType
 from esphome.util import Registry
@@ -407,17 +408,8 @@ def build_async_action(
 
 
 def register_component_now(var: MockObj) -> None:
-    """``cg.register_component`` for an object emitted from a plan, which is not built inside a coroutine.
-
-    It never awaits, so running it to its end here registers the component where the object is declared.
-    """
-    coro = cg.register_component(var, {})
-    try:
-        coro.send(None)
-    except StopIteration:
-        return
-    coro.close()
-    raise EsphomeError("register_component awaited, so it cannot run from a plan")
+    """``cg.register_component`` for an object emitted from a plan, which is not built inside a coroutine."""
+    _register_component(var, {})
 
 
 def _collect_control_flow(action_id: ID, statements: list[str]) -> MockObj:
@@ -2112,12 +2104,13 @@ def _emit_action_plan(
     templ: cg.TemplateArguments,
     arg_type: TemplateArgsType,
 ) -> list[MockObj]:
-    """Emit the plan; an async action takes the inline run on each side (the one before only if free).
+    """Emit the plan; an async action takes the inline runs on both sides.
 
-    ``_plan_append`` never leaves two runs next to each other.
+    A run between two async actions goes to the first as After. ``_plan_append`` never leaves two runs next to
+    each other.
     """
 
-    def next_run(index: int) -> list[_InlineAction] | None:
+    def run_at(index: int) -> list[_InlineAction] | None:
         if index < len(plan) and isinstance(plan[index], list):
             return plan[index]
         return None
@@ -2125,28 +2118,24 @@ def _emit_action_plan(
     emitted: list[MockObj] = []
     index = 0
     while index < len(plan):
-        item = plan[index]
+        before = None
         if (
-            isinstance(item, list)
+            (run := run_at(index)) is not None
             and index + 1 < len(plan)
             and isinstance(plan[index + 1], _InlineAsync)
         ):
-            # A run, then an async action that takes it as Before
-            after = next_run(index + 2)
-            emitted.append(
-                _emit_async_with_runs(plan[index + 1], item, after, templ, arg_type)
-            )
-            index += 2 if after is None else 3
-        elif isinstance(item, _InlineAsync):
-            after = next_run(index + 1)
-            emitted.append(_emit_async_with_runs(item, None, after, templ, arg_type))
+            before = run
+            index += 1
+        item = plan[index]
+        if isinstance(item, _InlineAsync):
+            after = run_at(index + 1)
+            emitted.append(_emit_async_with_runs(item, before, after, templ, arg_type))
             index += 1 if after is None else 2
-        elif isinstance(item, list):
-            emitted.append(_emit_inline_run(item, templ, arg_type))
-            index += 1
-        else:
-            emitted.append(item)
-            index += 1
+            continue
+        emitted.append(
+            _emit_inline_run(item, templ, arg_type) if isinstance(item, list) else item
+        )
+        index += 1
     return emitted
 
 

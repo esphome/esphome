@@ -74,7 +74,7 @@ template<typename A, typename... Ts> size_t allocations_of_one_run(A &action, co
 /// The merged action allocates exactly what a plain delay with the same arguments does.
 template<auto Run, typename... Ts> void expect_same_as_plain(size_t expected, const Ts &...x) {
   DelayAction<Ts...> plain;
-  ApplyDelayAction<Run, Run, Ts...> merged;
+  ApplyAsyncAction<DelayAction<Ts...>, Run, Run, Ts...> merged;
   const size_t plain_count = allocations_of_one_run(plain, x...);
   const size_t merged_count = allocations_of_one_run(merged, x...);
   EXPECT_EQ(merged_count, plain_count);
@@ -88,7 +88,7 @@ TEST(ApplyDelayHeap, ScalarArgsAllocateNothing) {
 
 TEST(ApplyDelayHeap, StringArgSameAsPlainDelay) {
   DelayAction<std::string> plain;
-  ApplyDelayAction<count_run<std::string>, count_run<std::string>, std::string> merged;
+  ApplyAsyncAction<DelayAction<std::string>, count_run<std::string>, count_run<std::string>, std::string> merged;
   // Longer than the small string buffer, so the copy the delay keeps allocates in both
   const std::string value(40, 'x');
   const size_t plain_count = allocations_of_one_run(plain, value);
