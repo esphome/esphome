@@ -44,7 +44,6 @@ from esphome.const import (
     CONF_PORT,
     CONF_SUBSTITUTIONS,
     CONF_TOPIC,
-    CONF_VERSION,
     CONF_WEB_SERVER,
     CONF_WIFI,
     ENV_NOGITIGNORE,
@@ -514,13 +513,11 @@ def has_web_server_logging() -> bool:
     """Check if logs can be streamed over the web_server HTTP SSE endpoint.
 
     The ``web_server`` component exposes a ``/events`` Server-Sent Events
-    stream that carries ``event: log`` frames. This requires version 2+ (the
-    v1 UI has no ``/events`` endpoint) and the ``log`` option enabled (default).
+    stream that carries ``event: log`` frames. This requires the ``log`` option
+    enabled (default).
     """
     web_conf = CORE.config.get(CONF_WEB_SERVER)
     if web_conf is None:
-        return False
-    if web_conf.get(CONF_VERSION, 2) == 1:
         return False
     return web_conf.get(CONF_LOG, True)
 
@@ -884,13 +881,13 @@ def compile_program(args: ArgsProtocol, config: ConfigType) -> int:
         if rc != 0:
             return rc
 
-        # Create factory.bin, ota.bin, and firmware.elf copy
+        # Create factory.bin and ota.bin
         if not toolchain.create_factory_bin():
             # A build whose factory image could not be produced must not
             # exit 0; downloads would serve an image from an older build.
             return 1
         toolchain.create_ota_bin()
-        toolchain.create_elf_copy()
+        toolchain.check_elf()
         from esphome.build_helpers.idedata import warn_if_idedata_missing
 
         warn_if_idedata_missing(toolchain.get_idedata)

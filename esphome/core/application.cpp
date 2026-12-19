@@ -2,6 +2,9 @@
 #include "esphome/core/build_info_data.h"
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
+#ifdef USE_PREFERENCE_SLOT_SEARCH
+#include "esphome/core/preferences_rtc.h"
+#endif
 #include <cstring>
 
 #ifdef USE_ESP8266
@@ -10,6 +13,7 @@
 #include "esphome/core/version.h"
 #include "esphome/core/hal.h"
 #include <algorithm>
+#include <bitset>
 #include <ranges>
 
 #ifdef USE_STATUS_LED
@@ -62,6 +66,9 @@ void Application::setup() {
   insertion_sort_by_priority<decltype(this->components_.begin()), &Component::get_actual_setup_priority>(
       this->components_.begin(), this->components_.end());
 
+  // Due at once, so the first loop scans every poller armed below whatever the clock reads (host starts anywhere)
+  this->next_poll_due_ = millis();
+
   // Initialize looping_components_ early so enable_pending_loops_() works during setup
   this->calculate_looping_components_();
 
@@ -111,6 +118,9 @@ void Application::setup() {
   if (!this->any_component_has_status_flag_(STATUS_LED_WARNING))
     this->app_state_ &= ~STATUS_LED_WARNING;
   this->app_state_ |= APP_STATE_SETUP_COMPLETE;
+#ifdef USE_PREFERENCE_SLOT_SEARCH
+  rtc_pref_release_snapshot();
+#endif
 
   ESP_LOGI(TAG, "setup() finished successfully!");
 
@@ -149,6 +159,16 @@ void Application::process_dump_config_() {
 
   this->components_[this->dump_config_at_]->call_dump_config_();
   this->dump_config_at_++;
+}
+
+uint32_t Application::run_due_polls_(uint32_t now) {
+  now = PollingComponent::run_due_polls(this->components_.data(), this->components_.data() + this->components_.size(),
+                                        now);
+#ifndef ESPHOME_THREAD_SINGLE
+  // Timers set in update() wait in to_add_, where next_schedule_in() cannot see them
+  this->scheduler.process_to_add();
+#endif
+  return now;
 }
 
 #if !defined(USE_ESP32) || defined(USE_ESP32_TASK_WDT) || defined(USE_STATUS_LED)
@@ -215,7 +235,7 @@ bool Application::any_component_has_status_flag_(uint8_t flag) const {
   // actual set→clear transition, so walking O(N) here is paid once per
   // transition — not once per loop iteration.
   for (auto *component : this->components_) {
-    if ((component->get_component_state() & flag) != 0)
+    if ((component->component_state_ & flag) != 0)
       return true;
   }
   return false;
@@ -258,94 +278,51 @@ void Application::run_powerdown_hooks() {
 }
 
 void Application::teardown_components(uint32_t timeout_ms) {
-  uint32_t start_time = MillisInternal::get();
+  const uint32_t start_time = MillisInternal::get();
+  const size_t num_components = this->components_.size();
 
-  // Use a StaticVector instead of std::vector to avoid heap allocation
-  // since we know the actual size at compile time
-  StaticVector<Component *, ESPHOME_COMPONENT_COUNT> pending_components;
-
-  // Copy all components in reverse order
-  // Reverse order matches the behavior of run_safe_shutdown_hooks() above and ensures
-  // components are torn down in the opposite order of their setup_priority (which is
-  // used to sort components during Application::setup())
-  size_t num_components = this->components_.size();
-  for (size_t i = 0; i < num_components; ++i) {
-    pending_components[i] = this->components_[num_components - 1 - i];
-  }
+  // Teardown algorithm
+  // ==================
+  // Each pass calls teardown() on every pending component, in reverse setup order (the opposite of the
+  // setup_priority order Application::setup() sorted them into), matching run_safe_shutdown_hooks() above.
+  // A component that returns true is done and its bit is cleared, so later passes skip it; one that returns
+  // false is called again on the next pass, after a 1 ms delay for its I/O. Passes repeat until every
+  // component is done or timeout_ms runs out.
+  //
+  // components_ does not change after setup, so one bit per component index tracks what is pending. This
+  // keeps the stack small while the teardown() callbacks run on top of it: a copy of the pointer list
+  // would cost 4 bytes per component.
+  //
+  // Example with 4 components A, B, C, D in setup order (each pass goes D, C, B, A):
+  //   Pass 1: D needs more time, C done, B needs more time, A done   pending: B, D
+  //   Pass 2: D done, B needs more time                              pending: B
+  //   Pass 3: B done                                                 pending: none
+  std::bitset<ESPHOME_COMPONENT_COUNT> pending;
+  pending.set();
 
   uint32_t now = start_time;
   size_t pending_count = num_components;
-
-  // Teardown Algorithm
-  // ==================
-  // We iterate through pending components, calling teardown() on each.
-  // Components that return false (need more time) are copied forward
-  // in the array. Components that return true (finished) are skipped.
-  //
-  // The compaction happens in-place during iteration:
-  //   - still_pending tracks the write position (where to put next pending component)
-  //   - i tracks the read position (which component we're testing)
-  //   - When teardown() returns false, we copy component[i] to component[still_pending]
-  //   - When teardown() returns true, we just skip it (don't increment still_pending)
-  //
-  // Example with 4 components where B can teardown immediately:
-  //
-  // Start:
-  //   pending_components: [A, B, C, D]
-  //   pending_count: 4    ^----------^
-  //
-  // Iteration 1:
-  //   i=0: A needs more time → keep at pos 0 (no copy needed)
-  //   i=1: B finished → skip
-  //   i=2: C needs more time → copy to pos 1
-  //   i=3: D needs more time → copy to pos 2
-  //
-  // After iteration 1:
-  //   pending_components: [A, C, D | D]
-  //   pending_count: 3    ^--------^
-  //
-  // Iteration 2:
-  //   i=0: A finished → skip
-  //   i=1: C needs more time → copy to pos 0
-  //   i=2: D finished → skip
-  //
-  // After iteration 2:
-  //   pending_components: [C | C, D, D]  (positions 1-3 have old values)
-  //   pending_count: 1    ^--^
-
   while (pending_count > 0 && (now - start_time) < timeout_ms) {
-    // Feed watchdog during teardown to prevent triggering
     this->feed_wdt_with_time(now);
 
-    // Process components and compact the array, keeping only those still pending
-    size_t still_pending = 0;
-    for (size_t i = 0; i < pending_count; ++i) {
-      if (!pending_components[i]->teardown()) {
-        // Component still needs time, copy it forward
-        if (still_pending != i) {
-          pending_components[still_pending] = pending_components[i];
-        }
-        ++still_pending;
+    for (size_t i = num_components; i-- > 0;) {
+      if (pending[i] && this->components_[i]->teardown()) {
+        pending[i] = false;
+        --pending_count;
       }
-      // Component finished teardown, skip it (don't increment still_pending)
     }
-    pending_count = still_pending;
 
-    // Give some time for I/O operations if components are still pending
     if (pending_count > 0) {
       esphome::internal::wakeable_delay(1);
     }
-
-    // Update time for next iteration
     now = MillisInternal::get();
   }
 
-  if (pending_count > 0) {
-    // Note: At this point, connections are either disconnected or in a bad state,
-    // so this warning will only appear via serial rather than being transmitted to clients
-    for (size_t i = 0; i < pending_count; ++i) {
+  // Connections are down by now, so these warnings only reach the serial log.
+  for (size_t i = num_components; i-- > 0;) {
+    if (pending[i]) {
       ESP_LOGW(TAG, "%s did not complete teardown within %" PRIu32 " ms",
-               LOG_STR_ARG(pending_components[i]->get_component_log_str()), timeout_ms);
+               LOG_STR_ARG(this->components_[i]->get_component_log_str()), timeout_ms);
     }
   }
 }
