@@ -24,7 +24,7 @@ from esphome.const import (
     KEY_VARIANT,
 )
 from esphome.core import CORE, EsphomeError, core_data_accessor
-from esphome.espidf import variant_to_idf_target
+from esphome.espidf import variant_to_idf_target, word_only_gates
 from esphome.espidf.component_mirror import component_mirror_env, sync_component_mirror
 from esphome.espidf.framework import check_esp_idf_install, get_framework_env
 from esphome.espidf.size_summary import print_summary
@@ -931,11 +931,22 @@ def run_compile(config, verbose: bool) -> int:
 
     write_pch_checksum()
 
+    word_only_gates.prepare()
     # idf.py's ``build size`` in one ninja run; size needs the map, so it
     # runs after the link.
     rc = _run_ninja(
         "all", "size", verbose=verbose, jobs=jobs, progress=True, extra_env=_size_env()
     )
+    if rc == 0 and word_only_gates.check_after_link(get_elf_path()):
+        _LOGGER.info("Rebuilding for the word-only IRAM decisions")
+        rc = _run_ninja(
+            "all",
+            "size",
+            verbose=verbose,
+            jobs=jobs,
+            progress=True,
+            extra_env=_size_env(),
+        )
     if rc == 0:
         size_json = CORE.relative_build_path("build", "esp_idf_size.json")
         partitions = CORE.relative_build_path("partitions.csv")

@@ -821,9 +821,39 @@ def word_only_buffer(
     must check. Elsewhere, or for a PSRAM buffer, it is ``static_buffer(owner, uint32_t, words, psram=psram)``.
     """
     if word_only_heap_used(psram=psram):
+        if isinstance(words, int) and CORE.using_toolchain_esp_idf:
+            from esphome.espidf import word_only_gates
+
+            # Allocated whatever the gates decide, so it comes off the top
+            word_only_gates.add_reserved(word_only_gates.heap_bytes(1, words * 4))
         # Qualified: generated IDs share the global namespace
         return MockObj(f"esphome::word_only_alloc<uint32_t>({words})", ".")
     return static_buffer(owner, MockObj("uint32_t", "::"), words, psram=psram)
+
+
+def request_word_only_iram(
+    define: str, size: int, *, count: int = 1, psram: bool = False
+) -> None:
+    """Ask for ``define`` to be set only when the IRAM left after the code really holds ``count`` blocks of
+    ``size`` bytes from ``word_only_alloc()``.
+
+    For a feature whose only cost is the code that copies its data in and out of that memory: when the
+    memory is not there the data would land in DRAM anyway, and the copies would buy nothing.
+
+    - The C++ side includes ``esphome/core/word_only_gates.h`` and tests ``#ifdef define``.
+    - The native ESP-IDF build reads the free IRAM from the linked firmware. Buffers from
+      ``word_only_buffer()`` and a 2 KB margin come first, then the requests are taken in request order
+      while they fit; the build log shows one line with each decision and why. When a decision changes, the
+      build runs again, so the define is fixed for the firmware that is produced.
+    - Off unless the buffers would use the word-only heap (the original ESP32; not with ``psram=True`` and
+      PSRAM) and the build is native ESP-IDF; on PlatformIO it is always off.
+    - Always on in testing mode, so CI compiles the gated code.
+    """
+    if not CORE.using_toolchain_esp_idf or not word_only_heap_used(psram=psram):
+        return
+    from esphome.espidf import word_only_gates
+
+    word_only_gates.add_request(define, word_only_gates.heap_bytes(count, size))
 
 
 def static_buffer(

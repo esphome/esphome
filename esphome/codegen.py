@@ -44,6 +44,7 @@ from esphome.cpp_generator import (  # noqa: F401
     process_lambda,
     progmem_array,
     progmem_string,
+    request_word_only_iram,
     require_static_address,
     safe_exp,
     set_cpp_standard,
