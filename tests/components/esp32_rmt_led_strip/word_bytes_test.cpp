@@ -17,7 +17,7 @@ TEST(WordBytes, CopyInPadsTheLastWord) {
 }
 
 TEST(WordBytes, CopyInFromUnalignedSource) {
-  const uint8_t raw[] = {0xEE, 0x11, 0x22, 0x33, 0x44};
+  alignas(uint32_t) const uint8_t raw[] = {0xEE, 0x11, 0x22, 0x33, 0x44};
   uint32_t dst = 0;
   word_copy_in(&dst, raw + 1, 4);
   EXPECT_EQ(dst, 0x44332211u);

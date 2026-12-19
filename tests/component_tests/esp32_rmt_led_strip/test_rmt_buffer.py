@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from pathlib import Path
+import re
 
 import pytest
 
@@ -9,11 +10,12 @@ from esphome.core import CORE
 
 
 @pytest.mark.parametrize(
-    ("config", "buffer", "word_path"),
+    ("config", "buffer", "static", "word_path"),
     [
-        ("strip_esp32.yaml", "word_only_alloc<uint32_t>(4)", True),
-        ("strip_esp32_psram.yaml", "psram_buffer<uint32_t>(4)", False),
-        ("strip_esp32_s3.yaml", "_buffer_2__pstorage", False),
+        ("strip_esp32.yaml", r"esphome::word_only_alloc<uint32_t>\(4\)", False, True),
+        ("strip_esp32_psram.yaml", r"psram_buffer<uint32_t>\(4\)", False, False),
+        # A static uint32_t[4] array, whatever its generated name
+        ("strip_esp32_s3.yaml", r"\w+__pstorage", True, False),
     ],
 )
 def test_rmt_buffer_placement(
@@ -21,11 +23,14 @@ def test_rmt_buffer_placement(
     component_config_path: Callable[[str], Path],
     config: str,
     buffer: str,
+    static: bool,
     word_path: bool,
 ) -> None:
     # 5 LEDs * 3 bytes = 15 bytes, padded to 4 words
     main_cpp = generate_main(component_config_path(config))
     line = next(line for line in main_cpp.splitlines() if "set_buffers(" in line)
-    assert buffer in line
+    rmt_buf = line.rsplit(",", 1)[1].strip().removesuffix(");")
+    assert re.fullmatch(buffer, rmt_buf)
+    assert (f"static uint32_t {rmt_buf}[4];" in main_cpp) == static
     defines = {define.name for define in CORE.defines}
     assert ("USE_ESP32_RMT_LED_STRIP_WORD_BUFFER" in defines) == word_path
