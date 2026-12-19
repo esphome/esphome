@@ -26,6 +26,11 @@ class TestPin : public GPIOPin {
   std::function<void(bool)> on_write;
 };
 
+// Backdate the last frame time past the idle hold so the next empty poll stops the loop request.
+// last_rx_time_ is protected; the gtest fixture reaches it through the public drain_idle_expired()
+// seam below instead of a subclass, which final forbids.
+void expire_idle_hold(MCP2515 &chip, uint32_t delta) { chip.test_backdate_last_rx(delta); }
+
 // An MCP2515 behind the real software SPI bus: a register file with the instructions the driver uses (RESET, READ,
 // WRITE, BIT MODIFY, READ STATUS), CANSTAT following the mode requested in CANCTRL, and the transmit priority of the
 // datasheet (3.2): of the buffers waiting with TXREQ set, the one with the highest TXP is sent first and, with equal
@@ -108,10 +113,13 @@ class ChipHardware {
     this->regs[base + MCP_EID0] = 0;
     this->regs[base + MCP_DLC] = 1;
     this->regs[base + MCP_DATA] = can_id & 0xFF;  // payload echoes the low id bits
-    const uint8_t intf_bit = rxb->CANINTF_RXnIF;
-    this->intf_ |= intf_bit;
-    this->regs[MCP_CANINTF] = this->intf_;
+    this->set_intf(rxb->CANINTF_RXnIF);
   }
+  void set_intf(uint8_t bits) { this->intf_ |= bits; }
+  uint8_t intf() const { return this->intf_; }
+  // Backdate the driver's last frame time past the idle hold, so its next empty poll stops the
+  // continuous loop request.
+  void expire_idle_hold() { testing::expire_idle_hold(this->chip, RX_DRAIN_IDLE_MS + 1); }
 
   MCP2515 chip;
   spi::SPIComponent spi;
@@ -172,12 +180,8 @@ class ChipHardware {
   }
   void write_(uint8_t addr, uint8_t value) {
     addr &= 0x7F;
-    if (addr == MCP_CANINTF) {
-      // The driver clears receive flags with a bit modify of the same register: track the shadow
-      this->intf_ = (this->intf_ | value) & ~this->bitmod_mask_;
-      value = this->intf_;
-      this->bitmod_mask_ = 0;
-    }
+    if (addr == MCP_CANINTF)
+      this->intf_ = value;  // the BIT MODIFY handler already applied the mask
     this->regs[addr] = value;
     if (addr == MCP_CANCTRL)
       this->regs[MCP_CANSTAT] = (this->regs[MCP_CANSTAT] & ~CANSTAT_OPMOD) | (value & CANCTRL_REQOP);
@@ -279,6 +283,9 @@ TEST_F(MCP2515TxOrder, DrainsBothRxBuffersInOnePass) {
   // One status read per drained frame: the batch is discovered by one read and the second frame
   // comes from the staging buffer, not from another status read per read_message() call.
   EXPECT_EQ(this->hw_.read_status_count, status_reads_before + static_cast<int>(received.size()));
+  // the idle hold keeps the requester started after this pass; end the test with it stopped
+  this->hw_.expire_idle_hold();
+  this->hw_.chip.loop();
 }
 
 // After both buffers are drained, a further loop pass reports no message and the loop is back to
@@ -293,8 +300,29 @@ TEST_F(MCP2515TxOrder, EmptyAfterDrain) {
   ASSERT_EQ(received.size(), 1u);
 
   received.clear();
+  this->hw_.expire_idle_hold();
   this->hw_.chip.loop();
   EXPECT_TRUE(received.empty());
+}
+
+// A frame whose DLC is over 8 is rejected without clearing its receive flag: read_message() must
+// signal the failure and stop the continuous loop request, or a stuck flag would keep the whole
+// application polling forever. Driven through loop(): no frame is delivered and the next pass
+// still reports the empty poll (no repeat of the ERROR_FAIL path once the requester is released).
+TEST_F(MCP2515TxOrder, BadDlcFrameFailsAndReleasesTheLoop) {
+  std::vector<uint32_t> received;
+  const auto collect = [&](const canbus::CanFrame &frame) { received.push_back(frame.can_id); };
+  this->hw_.chip.add_frame_callback(collect);
+
+  const uint16_t base = MCP2515::RXB[RXB0].SIDH;
+  this->hw_.regs[base + MCP_SIDH] = 0x40;  // id 0x401
+  this->hw_.regs[base + MCP_DLC] = 9;      // over CAN_MAX_DATA_LENGTH, rejected before RXnIF clears
+  this->hw_.set_intf(CANINTF_RX0IF);
+
+  this->hw_.chip.loop();  // the first read_message() returns ERROR_FAIL
+  EXPECT_TRUE(received.empty());
+  // the receive flag was not cleared and the requester was released (no repeat ERROR_FAIL pass)
+  EXPECT_EQ(this->hw_.intf() & CANINTF_RX0IF, CANINTF_RX0IF);
 }
 
 }  // namespace esphome::mcp2515::testing
