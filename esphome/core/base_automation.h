@@ -349,9 +349,10 @@ class ApplyAsyncResume<Base, Entry, true, Ts...> : public ApplyAsyncActionData<B
 };
 
 /// A fold around a Base: the runs before and after its wait, read from a flash entry. Base's `wait_(self, x...)` starts
-/// the wait and then continues the run (see ApplyAsyncResume).
+/// the wait and then continues the run (see ApplyAsyncResume). Not final: a Base that needs its constant in loop()
+/// (script.wait) adds a loop() that reads it from the entry.
 template<class Base, class Entry, typename... Ts>
-class ApplyAsyncAction final
+class ApplyAsyncAction
     : public ApplyAsyncResume<Base, Entry, std::is_base_of_v<QueuedAsyncAction<Ts...>, Base>, Ts...> {
  public:
   template<typename... A>
