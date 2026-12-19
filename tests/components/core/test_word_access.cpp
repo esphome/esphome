@@ -43,40 +43,68 @@ TEST(WordAccess, CopyInAndOutOfAnyType) {
   EXPECT_EQ(memcmp(&back, &item, sizeof(Item)), 0);
 }
 
-struct TailCase {
-  uintptr_t text_end;
-  uintptr_t lit4_end;
-  uintptr_t start;
+struct PaddingCase {
+  uintptr_t addr;
+  size_t padding;
 };
 
-class IramTailStart : public ::testing::TestWithParam<TailCase> {};
+class WordPadding : public ::testing::TestWithParam<PaddingCase> {};
 
-TEST_P(IramTailStart, IsTheLaterEndRoundedToAWord) {
-  const auto [text_end, lit4_end, start] = GetParam();
-  EXPECT_EQ(word_only_internal::iram_tail_start(text_end, lit4_end), start);
+TEST_P(WordPadding, ReachesTheNextWord) {
+  const auto [addr, padding] = GetParam();
+  EXPECT_EQ(word_only_internal::word_padding(addr), padding);
 }
 
-INSTANTIATE_TEST_SUITE_P(Ends, IramTailStart,
-                         ::testing::Values(TailCase{0x40106b68, 0x40106b68, 0x40106b68},
-                                           TailCase{0x40106b69, 0x40106b60, 0x40106b6c},
-                                           TailCase{0x40106b60, 0x40106b6a, 0x40106b6c}));
+INSTANTIATE_TEST_SUITE_P(Addresses, WordPadding,
+                         ::testing::Values(PaddingCase{0x40106b68, 0}, PaddingCase{0x40106b69, 3},
+                                           PaddingCase{0x40106b6a, 2}, PaddingCase{0x40106b6b, 1}));
+
+struct TailBytesCase {
+  uintptr_t start;
+  uintptr_t end;
+  size_t bytes;
+};
+
+class TailBytes : public ::testing::TestWithParam<TailBytesCase> {};
+
+TEST_P(TailBytes, IsZeroOnceTheCodeReachesTheEnd) {
+  const auto [start, end, bytes] = GetParam();
+  EXPECT_EQ(word_only_internal::tail_bytes(start, end), bytes);
+}
+
+INSTANTIATE_TEST_SUITE_P(Bounds, TailBytes,
+                         ::testing::Values(TailBytesCase{0x40106b68, 0x40108000, 0x1498},
+                                           TailBytesCase{0x40108000, 0x40108000, 0},
+                                           // A testing-mode link can put the code past MMU_IRAM_SIZE
+                                           TailBytesCase{0x40108100, 0x40108000, 0}));
 
 TEST(WordOnlyBump, TakesBlocksInOrderUntilTheEnd) {
-  uintptr_t next = 0x40107f00;
-  constexpr uintptr_t end = 0x40108000;
-  EXPECT_EQ(word_only_internal::bump(next, end, 0x80), 0x40107f00u);
-  EXPECT_EQ(word_only_internal::bump(next, end, 0x80), 0x40107f80u);
-  EXPECT_EQ(next, end);
+  char tail[0x100];
+  char *next = tail;
+  size_t left = sizeof(tail);
+  EXPECT_EQ(word_only_internal::bump(next, left, 0x80), tail);
+  EXPECT_EQ(word_only_internal::bump(next, left, 0x80), tail + 0x80);
+  EXPECT_EQ(left, 0u);
   // Nothing left: the caller falls back to DRAM, and the tail stays where it was
-  EXPECT_EQ(word_only_internal::bump(next, end, 4), 0u);
-  EXPECT_EQ(next, end);
+  EXPECT_EQ(word_only_internal::bump(next, left, 4), nullptr);
+  EXPECT_EQ(next, tail + sizeof(tail));
 }
 
 TEST(WordOnlyBump, RefusesABlockLargerThanTheRest) {
-  uintptr_t next = 0x40107ff8;
-  EXPECT_EQ(word_only_internal::bump(next, 0x40108000, 12), 0u);
-  EXPECT_EQ(next, 0x40107ff8u);
-  EXPECT_EQ(word_only_internal::bump(next, 0x40108000, 8), 0x40107ff8u);
+  char tail[8];
+  char *next = tail;
+  size_t left = sizeof(tail);
+  EXPECT_EQ(word_only_internal::bump(next, left, 12), nullptr);
+  EXPECT_EQ(next, tail);
+  EXPECT_EQ(word_only_internal::bump(next, left, 8), tail);
+}
+
+TEST(WordOnlyBump, NothingWhenTheTailIsEmpty) {
+  // What a tail that starts past its end leaves
+  char tail[4];
+  char *next = tail;
+  size_t left = word_only_internal::tail_bytes(0x40108100, 0x40108000);
+  EXPECT_EQ(word_only_internal::bump(next, left, 4), nullptr);
 }
 
 TEST(WordOnlyIram, NoTailOffTheEsp8266) { EXPECT_EQ(word_only_iram_free(), 0u); }
