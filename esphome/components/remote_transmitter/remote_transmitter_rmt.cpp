@@ -17,24 +17,45 @@ static constexpr uint32_t COMPLETE_TIMEOUT_ID = 0;
 static constexpr uint32_t RMT_SYMBOL_DURATION_MAX = 0x7FFF;
 
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 1)
-static inline uint16_t IRAM_ATTR read_half(const void *data, size_t index) {
 #ifdef USE_REMOTE_TRANSMITTER_WORD_BUFFER
-  // Whole-word read: the buffer may be in 32-bit-only IRAM
-  return rmt_half_at(data, index);
+// The buffer may be in 32-bit-only IRAM: halves come out of whole-word loads, each word loaded once
+using HalfReader = RmtHalfReader;
 #else
-  return static_cast<const rmt_symbol_half_t *>(data)[index].val;
+struct HalfReader {
+  explicit HalfReader(const void *data) : halves_(static_cast<const rmt_symbol_half_t *>(data)) {}
+  uint16_t at(size_t index) { return this->halves_[index].val; }
+  const rmt_symbol_half_t *halves_;
+};
 #endif
-}
 
 static size_t IRAM_ATTR HOT encoder_callback(const void *data, size_t size, size_t written, size_t free,
                                              rmt_symbol_word_t *symbols, bool *done, void *arg) {
   auto *store = static_cast<RemoteTransmitterComponentStore *>(arg);
   size_t length = size / sizeof(rmt_symbol_half_t);
   size_t count = 0;
+  HalfReader reader(data);
 
   // copy symbols
   for (size_t i = 0; i < free; i++) {
-    uint16_t sym_0 = read_half(data, store->index++);
+#ifdef USE_REMOTE_TRANSMITTER_WORD_BUFFER
+    // Both halves of one stored word: emit it as is
+    if (store->index % 2 == 0 && store->index + 2 <= length) {
+      uint32_t pair = reader.pair(store->index);
+      store->index += 2;
+      if (store->index >= length) {
+        store->index = 0;
+        store->times--;
+        if (store->times == 0) {
+          *done = true;
+          symbols[count++].val = pair;
+          return count;
+        }
+      }
+      symbols[count++].val = pair;
+      continue;
+    }
+#endif
+    uint16_t sym_0 = reader.at(store->index++);
     if (store->index >= length) {
       store->index = 0;
       store->times--;
@@ -44,7 +65,7 @@ static size_t IRAM_ATTR HOT encoder_callback(const void *data, size_t size, size
         return count;
       }
     }
-    uint16_t sym_1 = read_half(data, store->index++);
+    uint16_t sym_1 = reader.at(store->index++);
     if (store->index >= length) {
       store->index = 0;
       store->times--;
