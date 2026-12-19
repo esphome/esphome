@@ -282,31 +282,55 @@ TEST(ApplyAsyncWaitUntilAction, ConditionAlreadyTrueContinuesAtOnce) {
 uint32_t timed_out(RunState * /*state*/) { return 0; }
 
 TEST(ApplyAsyncWaitUntilAction, ElapsedTimeoutRunsAfter) {
-  WaitUntilKind::Wait<before_run, after_run, timed_out> wait;
-  RecordAction next;
-  ActionList<RunState *> list;
-  list.add_action(&wait.action);
-  list.add_action(&next);
-  RunState state;
+  Fixture<WaitUntilKind, before_run, after_run, timed_out> f;
 
-  list.play(&state);
-  EXPECT_EQ(state.log, (std::vector<int>{1, 2, 3, 4, 5}));
-  EXPECT_FALSE(list.is_running());
+  f.list_.play(&f.state_);
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 3, 4, 5}));
+  EXPECT_FALSE(f.list_.is_running());
 }
 
 TEST(ApplyAsyncWaitUntilAction, PendingTimeoutKeepsWaiting) {
-  WaitUntilKind::Wait<before_run, after_run, no_timeout_yet> wait;
-  RecordAction next;
-  ActionList<RunState *> list;
-  list.add_action(&wait.action);
-  list.add_action(&next);
-  RunState state;
+  Fixture<WaitUntilKind, before_run, after_run, no_timeout_yet> f;
 
   // play() checks the queue at once with a fresh timestamp
+  f.list_.play(&f.state_);
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2}));
+  EXPECT_TRUE(f.list_.is_running());
+}
+
+namespace {
+int timeout_calls = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+uint32_t counted_timeout(RunState * /*state*/) {
+  timeout_calls++;
+  return 1000000;
+}
+}  // namespace
+
+// The timeout is only evaluated for a wait that is queued, not when the condition already holds
+TEST(ApplyAsyncWaitUntilAction, ConditionAlreadyTrueSkipsTheTimeout) {
+  Fixture<WaitUntilKind, before_run, after_run, counted_timeout> f;
+  f.wait_.condition.ready = true;
+  timeout_calls = 0;
+
+  f.list_.play(&f.state_);
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 3, 4, 5}));
+  EXPECT_EQ(timeout_calls, 0);
+}
+
+TEST(ApplyAsyncWaitUntilAction, PlainConditionAlreadyTrueSkipsTheTimeout) {
+  ReadyCondition condition;
+  condition.ready = true;
+  WaitUntilAction<RunState *> wait(&condition);
+  wait.set_timeout_value(counted_timeout);
+  RecordAction next;
+  ActionList<RunState *> list;
+  list.add_actions({&wait, &next});
+  RunState state;
+  timeout_calls = 0;
+
   list.play(&state);
-  EXPECT_EQ(state.log, (std::vector<int>{1, 2}));
-  EXPECT_TRUE(list.is_running());
-  list.stop();
+  EXPECT_EQ(state.log, (std::vector<int>{5}));
+  EXPECT_EQ(timeout_calls, 0);
 }
 
 namespace {

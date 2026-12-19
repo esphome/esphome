@@ -627,27 +627,32 @@ template<typename... Ts> class WaitUntilActionBase : public QueuedAsyncAction<Ts
   // Plain sentinel instead of optional<uint32_t> keeps each queued wait 4 bytes smaller
   static constexpr uint32_t NO_TIMEOUT = UINT32_MAX;
 
-  /// Starts the wait with the timeout of `self`: a fold keeps it in its flash entry.
+  /// Continues at once if the condition holds, else queues the wait with the timeout of `self` (a fold keeps it in
+  /// its flash entry); the timeout is only evaluated when the wait is queued.
   template<class Self> void ESPHOME_ALWAYS_INLINE wait_(Self *self, const Ts &...x) {
+    if (this->continue_if_ready_(x...))
+      return;
     uint32_t timeout;
     if constexpr (requires { self->entry_; }) {
       timeout = self->entry_->timeout != nullptr ? self->entry_->timeout(x...) : NO_TIMEOUT;
     } else {
       timeout = self->timeout_ms_(x...);
     }
-    this->wait_for_(timeout, x...);
+    this->queue_wait_(timeout, x...);
   }
 
-  /// Continues at once if the condition holds, else queues the wait; the run continues through resume_().
-  void wait_for_(uint32_t timeout, const Ts &...x) {
-    // Check if we can continue immediately.
-    if (this->condition_->check(x...)) {
-      if (this->num_running_ > 0) {
-        this->resume_(x...);
-      }
-      return;
+  /// Continues the run through resume_() if the condition already holds; returns whether it did.
+  bool continue_if_ready_(const Ts &...x) {
+    if (!this->condition_->check(x...))
+      return false;
+    if (this->num_running_ > 0) {
+      this->resume_(x...);
     }
+    return true;
+  }
 
+  /// Queues the wait; the run continues through resume_() from loop().
+  void queue_wait_(uint32_t timeout, const Ts &...x) {
     // Store for later processing
     auto now = millis();
     this->var_queue_.emplace_back(now, timeout, x...);
