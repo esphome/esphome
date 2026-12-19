@@ -21,12 +21,13 @@ SRAM0_END = 0x400A0000
 MARGIN = word_only_features.SPARE_MARGIN
 
 
-def _elf(symbols: dict[str, int]) -> bytes:
-    """A minimal ELF32 little-endian file with a symbol table."""
+def _elf(symbols: dict[str, int], undefined: frozenset[str] = frozenset()) -> bytes:
+    """A minimal ELF32 little-endian file with a symbol table; ``undefined`` names are references (SHN_UNDEF)."""
     strtab = b"\0"
     syms = struct.pack("<IIIBBH", 0, 0, 0, 0, 0, 0)
     for name, value in symbols.items():
-        syms += struct.pack("<IIIBBH", len(strtab), value, 0, 0, 0, 0xFFF1)
+        shndx = 0 if name in undefined else 0xFFF1
+        syms += struct.pack("<IIIBBH", len(strtab), value, 0, 0, 0, shndx)
         strtab += name.encode() + b"\0"
     header_size = 52
     syms_off = header_size
@@ -339,3 +340,19 @@ def test_unreadable_header_warns_and_starts_over(
         assert word_only_features.write_header(_header_path())
     assert f"#define {FIRST}" in _header_path().read_text()
     assert any("Could not read" in r.message for r in caplog.records)
+
+
+def test_undefined_symbol_is_not_a_definition(tmp_path: Path) -> None:
+    """An undefined _iram_end (value 0) would claim a gigabyte free; it counts as missing."""
+    elf = tmp_path / "test.elf"
+    elf.write_bytes(
+        _elf(
+            {"_sram1_iram_start": SRAM0_END, "_iram_end": 0},
+            undefined=frozenset({"_iram_end"}),
+        )
+    )
+    assert elf32.symbol_values(elf, ["_iram_end", "_sram1_iram_start"]) == {
+        "_sram1_iram_start": SRAM0_END
+    }
+    with pytest.raises(ValueError, match="_iram_end"):
+        word_only_features.spare_iram(elf)

@@ -1230,6 +1230,23 @@ class TestWordOnlyBuffer:
         cg.word_only_reserve(352, count=2, psram=psram)
         assert word_only_features.costs() == expected
 
+    _BAD_SIZES = [("84", 1), (84.0, 1), (-4, 1), (84, -1), (True, 1), (84, "2")]
+
+    @pytest.mark.parametrize(("nbytes", "count"), _BAD_SIZES)
+    def test_word_only_feature_needs_non_negative_ints(
+        self, nbytes: object, count: object
+    ) -> None:
+        """Checked on every platform, before the build would trip over it after the link."""
+        with pytest.raises(TypeError, match="must be a non-negative int"):
+            cg.word_only_feature("USE_X", nbytes, count=count)
+
+    @pytest.mark.parametrize(("nbytes", "count"), _BAD_SIZES)
+    def test_word_only_reserve_needs_non_negative_ints(
+        self, nbytes: object, count: object
+    ) -> None:
+        with pytest.raises(TypeError, match="must be a non-negative int"):
+            cg.word_only_reserve(nbytes, count=count)
+
     def test_word_only_buffer_is_reserved(self) -> None:
         CORE.config = {}
         CORE.toolchain = Toolchain.ESP_IDF
