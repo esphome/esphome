@@ -141,6 +141,11 @@ script:
           timeout: 2s
       - logger.log: "WAIT_UNTIL after"
 
+  - id: only_wait_until
+    then:
+      - wait_until:
+          lambda: return id(counter) > 3;
+
   - id: wait_after_only
     then:
       - wait_until:

@@ -190,7 +190,10 @@ def test_delay_in_if_branch(generate_main) -> None:
 
 
 # A waiting action with no inline neighbor stays its plain class
-ALONE_CASES = [pytest.param("only_delay", "DelayAction<>(", id="delay")]
+ALONE_CASES = [
+    pytest.param("only_delay", "DelayAction<>(", id="delay"),
+    pytest.param("only_wait_until", "WaitUntilAction<>(", id="wait_until"),
+]
 
 
 @pytest.mark.parametrize(("script", "constructor"), ALONE_CASES)
