@@ -18,17 +18,26 @@
 
 namespace esphome {
 
-/// Volatile, so the compiler can never narrow, split or merge the access.
-inline uint32_t word_load(const void *ptr) { return *static_cast<const volatile uint32_t *>(ptr); }
-inline void word_store(void *ptr, uint32_t value) { *static_cast<volatile uint32_t *>(ptr) = value; }
+/// May alias any 4-byte storage (pointer slots, RMT symbols).
+using word_alias_t = uint32_t __attribute__((may_alias));
 
-/// `words` zeroed words from the 32-bit-only IRAM heap on the original ESP32 when it has room, DRAM otherwise
-/// (plain malloc() elsewhere); nullptr if the heap is exhausted. Release with free().
+/// Volatile, so the compiler can never narrow, split or merge the access; always inlined for IRAM interrupt handlers.
+__attribute__((always_inline)) inline uint32_t word_load(const void *ptr) {
+  return *static_cast<const volatile word_alias_t *>(ptr);
+}
+__attribute__((always_inline)) inline void word_store(void *ptr, uint32_t value) {
+  *static_cast<volatile word_alias_t *>(ptr) = value;
+}
+
+/// `words` zeroed words from the 32-bit-only IRAM heap on the original ESP32 when it has room, internal DRAM
+/// otherwise (plain malloc() elsewhere); nullptr if the heap is exhausted, which callers must check. Release with
+/// free().
 void *word_only_calloc(size_t words);
 
 /// `count` zeroed elements from word_only_calloc().
 template<typename T> T *word_only_alloc(size_t count) {
   static_assert(sizeof(T) % 4 == 0, "word-only buffers hold whole words");
+  static_assert(alignof(T) <= sizeof(void *), "word-only buffers are only pointer aligned");
   return static_cast<T *>(word_only_calloc(count * (sizeof(T) / 4)));
 }
 
