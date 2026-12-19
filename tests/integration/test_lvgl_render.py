@@ -49,7 +49,7 @@ EXPECTED_PICKER_UPDATED_SHA256 = (
 # Bundled LVGL version (esphome/components/lvgl/__init__.py, LVGL_VERSION) the hashes above were
 # generated against. A version bump can shift anti-aliasing enough to change a hash even though
 # nothing is actually wrong -- if a test fails, check that first before regenerating the hash.
-EXPECTED_LVGL_VERSION = "9.6.0"
+EXPECTED_LVGL_VERSION = "9.6.1"
 
 REDRAW_TIMEOUT = 5.0
 
