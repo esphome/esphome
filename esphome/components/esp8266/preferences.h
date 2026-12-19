@@ -25,6 +25,8 @@ class ESP8266Preferences final : public PreferencesMixin<ESP8266Preferences> {
 };
 
 void setup_preferences();
+/// One config line: where the flash preference buffer landed.
+void dump_flash_storage();
 void preferences_prevent_write(bool prevent);
 
 }  // namespace esphome::esp8266

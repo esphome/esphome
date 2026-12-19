@@ -45,10 +45,10 @@ static constexpr uint32_t MAX_PREFERENCE_WORDS = 255;
 // Smaller without restore_from_flash, when only explicit flash preferences live here
 static constexpr uint32_t ESP8266_FLASH_STORAGE_SIZE = ESP8266_PREFERENCES_FLASH_WORDS;
 
-// Word-only: may be in IRAM, so every access is word_load()/word_store(). Both SDK flash calls move the buffer in
-// 32-bit words only, so it is passed to them directly.
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static uint32_t s_flash_storage[ESP8266_FLASH_STORAGE_SIZE] ESPHOME_IRAM_WORD_DATA;
+// From word_only_calloc() in setup(), so usually in the IRAM left after the code: every access is
+// word_load()/word_store(). Both SDK flash calls move the buffer in 32-bit words only, so it is passed to them
+// directly. Never freed.
+static uint32_t *s_flash_storage;     // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_prevent_write = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_flash_dirty = false;    // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -88,6 +88,8 @@ static uint32_t get_esp8266_flash_sector() {
 static uint32_t get_esp8266_flash_address() { return get_esp8266_flash_sector() * SPI_FLASH_SEC_SIZE; }
 
 static bool save_to_flash(size_t offset, const uint32_t *data, size_t len) {
+  if (s_flash_storage == nullptr)
+    return false;
   for (uint32_t i = 0; i < len; i++) {
     uint32_t j = offset + i;
     if (j >= ESP8266_FLASH_STORAGE_SIZE)
@@ -102,6 +104,8 @@ static bool save_to_flash(size_t offset, const uint32_t *data, size_t len) {
 }
 
 static bool load_from_flash(size_t offset, uint32_t *data, size_t len) {
+  if (s_flash_storage == nullptr)
+    return false;
   for (size_t i = 0; i < len; i++) {
     uint32_t j = offset + i;
     if (j >= ESP8266_FLASH_STORAGE_SIZE)
@@ -185,7 +189,13 @@ bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
 
 void ESP8266Preferences::setup() {
   ESP_LOGVV(TAG, "Loading preferences from flash");
-
+  // Before global_preferences is set, so nothing reads or writes it earlier; never freed
+  s_flash_storage = static_cast<uint32_t *>(word_only_calloc(ESP8266_FLASH_STORAGE_SIZE));
+  if (s_flash_storage == nullptr) {
+    // Flash preferences then load and save nothing
+    s_prevent_write = true;
+    return;
+  }
   {
     InterruptLock lock;
     spi_flash_read(get_esp8266_flash_address(), s_flash_storage, ESP8266_FLASH_STORAGE_SIZE * 4);
@@ -285,6 +295,14 @@ void setup_preferences() {
   global_preferences = &s_preferences;
 }
 void preferences_prevent_write(bool prevent) { s_prevent_write = prevent; }
+
+void dump_flash_storage() {
+  const auto addr = reinterpret_cast<uintptr_t>(s_flash_storage);
+  ESP_LOGCONFIG(TAG, "IRAM word data: %u B at 0x%08X %s, %u B IRAM free",
+                static_cast<unsigned>(ESP8266_FLASH_STORAGE_SIZE * 4), static_cast<unsigned>(addr),
+                addr >= 0x40100000 ? LOG_STR_LITERAL("in IRAM") : LOG_STR_LITERAL("in DRAM"),
+                static_cast<unsigned>(word_only_iram_free()));
+}
 
 }  // namespace esphome::esp8266
 
