@@ -60,11 +60,11 @@ class IDFOTABackend final {
 #endif
 
  private:
-  OTAResponseTypes write_app_(const uint8_t *data, size_t len);
   // Erases the partition 64 KiB ahead of the write cursor; esp_ota_resume() gives a handle that never erases.
   OTAResponseTypes erase_ahead_(size_t len);
-  OTAResponseTypes begin_app_(size_t image_size);
 #ifdef USE_OTA_DELTA
+  OTAResponseTypes write_app_(const uint8_t *data, size_t len);
+  OTAResponseTypes begin_app_(size_t image_size);
   OTAResponseTypes begin_delta_(size_t image_size);
   OTAResponseTypes delta_write_(const uint8_t *data, size_t len);
   void delta_deinit_();

@@ -70,11 +70,13 @@ OTAResponseTypes IDFOTABackend::begin(size_t image_size, ota::OTAType ota_type) 
 #ifdef USE_OTA_DELTA
   if (this->delta_)
     return this->begin_delta_(image_size);
-#endif
   return this->begin_app_(image_size);
 }
 
+// Without delta there is no begin_app_(): its body below is the rest of begin(), as on dev, so a build without
+// allow_delta is the same size as one without the delta feature.
 OTAResponseTypes IDFOTABackend::begin_app_(size_t image_size) {
+#endif
 #ifdef USE_OTA_ROLLBACK
   // If we're starting an OTA, the current boot is good enough - mark it valid
   // to prevent rollback and allow the OTA to proceed even if the safe mode
@@ -185,11 +187,12 @@ OTAResponseTypes IDFOTABackend::write(uint8_t *data, size_t len) {
 #ifdef USE_OTA_DELTA
   if (this->delta_)
     return this->delta_write_(data, len);
-#endif
   return this->write_app_(data, len);
 }
 
+// Without delta, the rest of write() (see begin_app_()).
 OTAResponseTypes IDFOTABackend::write_app_(const uint8_t *data, size_t len) {
+#endif
   // Overflow can only happen on unknown-size uploads (web_server); known
   // sizes were rejected in begin().
   if (this->written_ + len > this->partition_->size) {

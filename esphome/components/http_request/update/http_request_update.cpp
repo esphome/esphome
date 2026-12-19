@@ -1,7 +1,6 @@
 #include "http_request_update.h"
 
 #include <cstring>
-#include <strings.h>
 
 #include "esphome/core/application.h"
 #include "esphome/core/version.h"
@@ -31,23 +30,6 @@ namespace esphome::http_request {
 ESPHOME_LOG_TAG(TAG, "http_request.update");
 
 static const size_t MAX_READ_SIZE = 256;
-
-void HttpRequestUpdate::merge_url(std::string &path, const char *source) {
-  if (path.empty() || strncasecmp(path.c_str(), "http://", 7) == 0 || strncasecmp(path.c_str(), "https://", 8) == 0)
-    return;
-  const size_t source_len = strlen(source);
-  const char *host_end = source_len > 8 ? strchr(source + 8, '/') : nullptr;
-  if (path[0] == '/') {
-    // scheme and host, up to the first slash after "https://"
-    path.insert(0, source, host_end != nullptr ? host_end - source : source_len);
-  } else if (host_end == nullptr) {
-    path.insert(0, 1, '/');
-    path.insert(0, source, source_len);
-  } else {
-    // directory of the manifest, up to and including its last slash
-    path.insert(0, source, strrchr(host_end, '/') - source + 1);
-  }
-}
 
 #ifdef USE_OTA_DELTA
 static bool running_sha256(char (&out)[65]) {
@@ -211,8 +193,12 @@ void HttpRequestUpdate::update_task(void *params) {
 
     bool valid = false;
     {  // Scope to ensure JsonDocument is destroyed before deallocating buffer
+#ifdef USE_OTA_DELTA
       valid = json::parse_json(data, read_index, [result](JsonObject root) -> bool {
         auto *info = &result->info;
+#else
+      valid = json::parse_json(data, read_index, [info](JsonObject root) -> bool {
+#endif
         if (!root[ESPHOME_F("name")].is<const char *>() || !root[ESPHOME_F("version")].is<const char *>() ||
             !root[ESPHOME_F("builds")].is<JsonArray>()) {
           ESP_LOGE(TAG, "Manifest does not contain required fields");
@@ -275,9 +261,26 @@ void HttpRequestUpdate::update_task(void *params) {
     }
 
     // Merge source_url_ and firmware_url
-    merge_url(info->firmware_url, source_url);
 #ifdef USE_OTA_DELTA
+    merge_url(info->firmware_url, source_url);
     merge_url(result->delta_url, source_url);
+#else
+    // Without delta, dev's own resolution: same code, same size, same behaviour (merge_url is then unused and dropped).
+    if (!info->firmware_url.empty() && info->firmware_url.find("http") == std::string::npos) {
+      const char *source = source_url;
+      const size_t source_len = strlen(source);
+      size_t prefix_len;
+      if (info->firmware_url[0] == '/') {
+        // scheme and host, up to the first slash after "https://"
+        const char *host_end = source_len > 8 ? strchr(source + 8, '/') : nullptr;
+        prefix_len = host_end != nullptr ? host_end - source : source_len;
+      } else {
+        // directory of the manifest, up to and including its last slash
+        const char *dir_end = strrchr(source, '/');
+        prefix_len = dir_end != nullptr ? dir_end - source + 1 : 0;
+      }
+      info->firmware_url.insert(0, source, prefix_len);
+    }
 #endif
 
 #ifdef ESPHOME_PROJECT_VERSION

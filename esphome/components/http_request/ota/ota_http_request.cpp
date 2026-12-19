@@ -53,8 +53,8 @@ void OtaHttpRequestComponent::flash() {
   this->notify_state_(ota::OTA_STARTED, 0.0f, 0);
 #endif
 
-  uint8_t ota_status = ota::OTA_RESPONSE_ERROR_UNKNOWN;
 #ifdef USE_OTA_DELTA
+  uint8_t ota_status = ota::OTA_RESPONSE_ERROR_UNKNOWN;
   if (!this->request_->delta_url.empty() && this->validate_url_(this->request_->delta_url)) {
     ota_status = this->do_ota_(true);
     if (ota_status != ota::OTA_RESPONSE_OK) {
@@ -64,8 +64,10 @@ void OtaHttpRequestComponent::flash() {
   this->request_->delta_url.clear();
   this->request_->delta_md5.clear();
   if (ota_status != ota::OTA_RESPONSE_OK)
-#endif
     ota_status = this->do_ota_();
+#else
+  auto ota_status = this->do_ota_();
+#endif
 
   switch (ota_status) {
     case ota::OTA_RESPONSE_OK:
@@ -119,16 +121,19 @@ uint8_t OtaHttpRequestComponent::do_ota_() {
   if (delta && (download_md5.size() != MD5_SIZE || this->request_->md5_expected.size() != MD5_SIZE)) {
     return OTA_MD5_INVALID;
   }
-#else
-  const std::string &url = this->request_->url;
-  const std::string &download_md5 = this->request_->md5_expected;
-#endif
   auto url_with_auth = this->get_url_with_auth_(url);
+#else
+  auto url_with_auth = this->get_url_with_auth_(this->request_->url);
+#endif
   if (url_with_auth.empty()) {
     return OTA_BAD_URL;
   }
   ESP_LOGVV(TAG, "url_with_auth: %s", url_with_auth.c_str());
+#ifdef USE_OTA_DELTA
   ESP_LOGI(TAG, "Connecting to: %s", url.c_str());
+#else
+  ESP_LOGI(TAG, "Connecting to: %s", this->request_->url.c_str());
+#endif
 
   auto container = this->parent_->get(url_with_auth);
 
@@ -221,7 +226,11 @@ uint8_t OtaHttpRequestComponent::do_ota_() {
   md5_receive.calculate();
   md5_receive.get_hex(md5_receive_str);
   this->request_->md5_computed = md5_receive_str;
+#ifdef USE_OTA_DELTA
   if (strncmp(this->request_->md5_computed.c_str(), download_md5.c_str(), MD5_SIZE) != 0) {
+#else
+  if (strncmp(this->request_->md5_computed.c_str(), this->request_->md5_expected.c_str(), MD5_SIZE) != 0) {
+#endif
     ESP_LOGE(TAG, "MD5 computed: %s - Aborting due to MD5 mismatch", this->request_->md5_computed.c_str());
     this->cleanup_(std::move(backend), container, /*abort_backend=*/true);
     return ota::OTA_RESPONSE_ERROR_MD5_MISMATCH;
