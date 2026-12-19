@@ -23,7 +23,8 @@ namespace esphome {
 //    leaks a pool slot (the element is never returned to the pool)
 //  - Avoids needing release() on the producer path after a failed push(),
 //    preserving the SPSC contract on the internal free list
-// @tparam HEAP_SLOTS Keep the free list's slot array in a word_only_alloc() buffer
+// @tparam HEAP_SLOTS Keep the free list's slot array in a word_only_alloc() buffer; check slot_storage() (or warm())
+//                    before use, the pool must not be used when it is nullptr
 template<class T, uint8_t SIZE, bool HEAP_SLOTS = false> class EventPool {
   // The free list ring must hold all SIZE objects at once (a fully drained
   // pool), and LockFreeQueue reserves one slot — so it is sized SIZE + 1,
@@ -77,6 +78,8 @@ template<class T, uint8_t SIZE, bool HEAP_SLOTS = false> class EventPool {
   // (entries that already exist are counted, not re-created); must not run
   // concurrently with allocate()/release().
   bool warm() {
+    if (HEAP_SLOTS && this->slot_storage() == nullptr)
+      return false;
     // NOLINTNEXTLINE(clang-analyzer-unix.Malloc) -- ownership transfers to the free list
     while (this->total_created_ < SIZE) {
       T *event = this->create_();
