@@ -109,11 +109,17 @@ struct VoiceAssistantAnnounceFinished {
 class VoiceAssistantTestConnection {
  public:
   bool send_message(const VoiceAssistantRequest &msg) {
+    if (this->refuse_messages)
+      return false;
     this->requests.push_back({msg.start, msg.flags});
     return true;
   }
   bool send_message(const VoiceAssistantAudio &msg) {
+    if (this->refuse_messages)
+      return false;
     this->audio_bytes += msg.data_len;
+    this->audio2_bytes += msg.data2_len;
+    this->audio_ends += msg.end ? 1 : 0;
     return true;
   }
   bool send_message(const VoiceAssistantAnnounceFinished &msg) {
@@ -129,7 +135,12 @@ class VoiceAssistantTestConnection {
   };
   std::vector<Request> requests;
   size_t audio_bytes{0};
+  size_t audio2_bytes{0};
+  /// How many times the device told Home Assistant that the audio has ended.
+  int audio_ends{0};
   int announcements_finished{0};
+  /// The connection's send buffer is full: a message is refused until this is cleared.
+  bool refuse_messages{false};
 };
 
 }  // namespace esphome::api
@@ -250,8 +261,11 @@ class FakeMediaPlayer : public media_player::MediaPlayer {
 
 class VoiceAssistantStateMachine : public ::testing::Test {
  protected:
+  /// Hook for a fixture that configures more than the base setup before the component's setup() runs.
+  virtual void configure() {}
   void SetUp() override {
     this->va_.set_microphone_source(&this->mic_);
+    this->configure();
     this->va_.set_media_player(&this->player_);
     this->va_.set_use_wake_word(true);
     this->va_.set_noise_suppression_level(0);
@@ -370,6 +384,30 @@ class VoiceAssistantStateMachine : public ::testing::Test {
   static size_t pipelines(const api::VoiceAssistantTestConnection &connection) {
     return static_cast<size_t>(std::count_if(connection.requests.begin(), connection.requests.end(),
                                              [](const auto &request) { return request.start; }));
+  }
+  /// How many times the device told Home Assistant to abort its run.
+  size_t aborts() const {
+    size_t count = 0;
+    for (const auto &request : this->connection_.requests)
+      count += request.start ? 0 : 1;
+    return count;
+  }
+  /// Whether the last pipeline the device asked for uses silence detection.
+  bool last_pipeline_uses_silence_detection() const {
+    for (auto it = this->connection_.requests.rbegin(); it != this->connection_.requests.rend(); ++it) {
+      if (it->start)
+        return (it->flags & api::enums::VOICE_ASSISTANT_REQUEST_USE_VAD) != 0;
+    }
+    ADD_FAILURE() << "no pipeline was requested";
+    return false;
+  }
+  /// The microphone hears something, and the loop has not yet sent it.
+  void hear_audio(size_t bytes = 64) { this->mic_.capture(std::vector<uint8_t>(bytes, 1)); }
+  /// Home Assistant answers with a spoken response, the media player plays it, and the pipeline ends.
+  void finish_with_response() {
+    this->respond(false);
+    this->start_playback();
+    this->finish_playback();
   }
   /// Whether the last pipeline the device asked for starts at the wake word stage.
   bool last_pipeline_waits_for_wake_word() const {
@@ -693,6 +731,239 @@ TEST_F(VoiceAssistantStateMachine, DisconnectDuringResponseEndsTheConversation) 
   this->run_loop();
   ASSERT_EQ(this->pipelines(), 2);
   EXPECT_TRUE(this->last_pipeline_waits_for_wake_word());
+}
+
+TEST_F(VoiceAssistantStateMachine, StopWhileStreamingSendsTheEndOfAudioAndWaitsForTheAnswer) {
+  this->start_pipeline();
+  this->hear_audio();
+
+  this->va_.request_stop();
+  this->run_loop();
+  // What the microphone captured goes out first, then the end of audio; the run is not aborted
+  EXPECT_EQ(this->connection_.audio_bytes, 64);
+  EXPECT_EQ(this->connection_.audio_ends, 1);
+  EXPECT_EQ(this->aborts(), 0);
+  EXPECT_FALSE(this->mic_.is_running());
+  EXPECT_FALSE(this->streams_microphone());
+  // The component waits for Home Assistant
+  EXPECT_TRUE(this->va_.is_running());
+  this->wait_for_playback_start_timeout();
+  EXPECT_TRUE(this->va_.is_running());
+
+  // Home Assistant answers what it heard, and the response plays
+  this->respond(false);
+  EXPECT_EQ(this->player_.urls, std::vector<std::string>{"http://tts/response"});
+  this->start_playback();
+  this->finish_playback();
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_EQ(this->connection_.audio_ends, 1);
+  EXPECT_EQ(this->aborts(), 0);
+  EXPECT_EQ(this->pipelines(), 1);
+}
+
+TEST_F(VoiceAssistantStateMachine, StopWhileStreamingEndsContinuousMode) {
+  this->start_pipeline(true);
+  this->va_.request_stop();
+  this->run_loop();
+  ASSERT_EQ(this->connection_.audio_ends, 1);
+
+  this->finish_with_response();
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_EQ(this->pipelines(), 1);
+}
+
+TEST_F(VoiceAssistantStateMachine, StopWhileStreamingIgnoresTheFollowUpOfThePreviousTurn) {
+  this->start_pipeline();
+  this->respond(true);
+  this->start_playback();
+  this->finish_playback();
+  ASSERT_EQ(this->pipelines(), 2);
+  this->va_.start_streaming();
+  this->run_loop();
+  // The previous turn asked for a follow-up, and this stop ended the one that it started
+  this->va_.request_stop();
+  this->run_loop();
+  EXPECT_EQ(this->connection_.audio_ends, 1);
+
+  // The answer to the stopped command asks for nothing more
+  this->finish_with_response();
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_EQ(this->pipelines(), 2);
+}
+
+TEST_F(VoiceAssistantStateMachine, CancelWhileStreamingDiscardsTheCommand) {
+  this->start_pipeline();
+  this->hear_audio();
+
+  this->va_.request_cancel();
+  this->run_loop();
+  // Home Assistant is told to abort, and the audio captured but not sent is never sent
+  EXPECT_EQ(this->aborts(), 1);
+  EXPECT_EQ(this->connection_.audio_bytes, 0);
+  EXPECT_EQ(this->connection_.audio_ends, 0);
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_FALSE(this->mic_.is_running());
+  EXPECT_FALSE(this->streams_microphone());
+  EXPECT_EQ(this->connection_.audio_bytes, 0);
+  EXPECT_EQ(this->pipelines(), 1);
+}
+
+TEST_F(VoiceAssistantStateMachine, CancelWhileStreamingEndsContinuousMode) {
+  this->start_pipeline(true);
+  this->va_.request_cancel();
+  this->run_loop();
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_EQ(this->pipelines(), 1);
+}
+
+TEST_F(VoiceAssistantStateMachine, CancelAfterStopAbortsTheRun) {
+  this->start_pipeline();
+  this->va_.request_stop();
+  // Home Assistant has the end of audio, and the microphone is still shutting down
+  ASSERT_EQ(this->connection_.audio_ends, 1);
+  ASSERT_EQ(this->aborts(), 0);
+
+  this->va_.request_cancel();
+  this->run_loop();
+  EXPECT_EQ(this->aborts(), 1);
+  // Home Assistant ends its aborted run
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_TRUE(this->player_.urls.empty());
+}
+
+TEST_F(VoiceAssistantStateMachine, CancelWhileWaitingForTheAnswerAbortsTheRun) {
+  this->start_pipeline();
+  this->va_.request_stop();
+  this->run_loop();
+  ASSERT_TRUE(this->va_.is_running());
+  ASSERT_EQ(this->aborts(), 0);
+
+  this->va_.request_cancel();
+  this->run_loop();
+  EXPECT_EQ(this->aborts(), 1);
+  // Home Assistant ends its aborted run
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_TRUE(this->player_.urls.empty());
+}
+
+TEST_F(VoiceAssistantStateMachine, StopWhileTheAnswerIsPendingKeepsTheRun) {
+  this->start_pipeline(true);
+  // Home Assistant's own silence detection ended the command
+  this->hear_command();
+  EXPECT_TRUE(this->va_.is_running());
+
+  this->va_.request_stop();
+  this->run_loop();
+  EXPECT_EQ(this->aborts(), 0);
+  EXPECT_EQ(this->connection_.audio_ends, 0);
+  EXPECT_TRUE(this->va_.is_running());
+
+  // The answer still comes, and the stop has ended continuous mode
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_INTENT_END,
+              {{"conversation_id", "abc"}, {"continue_conversation", "0"}});
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_TTS_START, {{"text", "Done"}});
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_TTS_END, {{"url", "http://tts/response"}});
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+  EXPECT_EQ(this->player_.urls, std::vector<std::string>{"http://tts/response"});
+  this->start_playback();
+  this->finish_playback();
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_EQ(this->pipelines(), 1);
+}
+
+TEST_F(VoiceAssistantStateMachine, StopTwiceSendsTheEndOfAudioOnce) {
+  this->start_pipeline();
+  this->va_.request_stop();
+  // The microphone is still shutting down
+  this->va_.request_stop();
+  this->run_loop();
+  this->va_.request_stop();
+  this->run_loop();
+  EXPECT_EQ(this->connection_.audio_ends, 1);
+  EXPECT_EQ(this->aborts(), 0);
+  EXPECT_TRUE(this->va_.is_running());
+}
+
+TEST_F(VoiceAssistantStateMachine, StopBeforeTheMicrophoneStreamsAbortsTheRun) {
+  this->va_.request_start(false, true);
+  this->run_loop();
+  // Home Assistant has not accepted the pipeline, so there is no command to answer
+  this->va_.request_stop();
+  this->run_loop();
+  EXPECT_EQ(this->aborts(), 1);
+  EXPECT_EQ(this->connection_.audio_ends, 0);
+  EXPECT_FALSE(this->va_.is_running());
+}
+
+TEST_F(VoiceAssistantStateMachine, StopRetriesTheEndOfAudioUntilTheConnectionTakesIt) {
+  this->start_pipeline();
+  this->hear_audio();
+  this->connection_.refuse_messages = true;
+
+  this->va_.request_stop();
+  this->run_loop();
+  // Nothing went out: the stop is neither lost nor turned into a cancel
+  EXPECT_EQ(this->connection_.audio_ends, 0);
+  EXPECT_EQ(this->aborts(), 0);
+  EXPECT_TRUE(this->mic_.is_running());
+  EXPECT_TRUE(this->va_.is_running());
+
+  this->connection_.refuse_messages = false;
+  this->run_loop();
+  EXPECT_EQ(this->connection_.audio_bytes, 64);
+  EXPECT_EQ(this->connection_.audio_ends, 1);
+  EXPECT_EQ(this->aborts(), 0);
+  EXPECT_FALSE(this->mic_.is_running());
+
+  this->finish_with_response();
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_EQ(this->connection_.audio_ends, 1);
+}
+
+TEST_F(VoiceAssistantStateMachine, WakeWordProviderMissingDiscardsTheRun) {
+  this->start_pipeline();
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_ERROR,
+              {{"code", "wake-provider-missing"}, {"message", "No wake word provider"}});
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_EQ(this->connection_.audio_ends, 0);
+  EXPECT_EQ(this->pipelines(), 1);
+}
+
+TEST_F(VoiceAssistantStateMachine, FollowUpEndsAtSilenceEvenWhenTheFirstTurnHadNoSilenceDetection) {
+  // The first turn is ended by the user, as with a button that is held
+  this->va_.request_start(false, false);
+  this->accept_pipeline();
+  EXPECT_FALSE(this->last_pipeline_uses_silence_detection());
+  this->respond(true);
+  this->start_playback();
+  this->finish_playback();
+
+  // Nobody asked for the follow-up turn, so nothing but silence can end it
+  ASSERT_EQ(this->pipelines(), 2);
+  EXPECT_TRUE(this->last_pipeline_uses_silence_detection());
+}
+
+class TwoMicrophones : public VoiceAssistantStateMachine {
+ protected:
+  void configure() override { this->va_.set_microphone_source2(&this->mic2_); }
+  microphone::VoiceAssistantTestMicrophoneSource mic2_;
+};
+
+TEST_F(TwoMicrophones, StopSendsAudioOnlyOneChannelHas) {
+  this->start_pipeline();
+  // One channel is ahead of the other, so streaming holds it back
+  this->hear_audio(64);
+  this->run_loop();
+  ASSERT_EQ(this->connection_.audio_bytes, 0);
+
+  this->va_.request_stop();
+  this->run_loop();
+  EXPECT_EQ(this->connection_.audio_bytes, 64);
+  EXPECT_EQ(this->connection_.audio2_bytes, 0);
+  EXPECT_EQ(this->connection_.audio_ends, 1);
+  EXPECT_EQ(this->aborts(), 0);
 }
 
 TEST_F(VoiceAssistantStateMachine, NewSubscriberReplacesAStaleOne) {
