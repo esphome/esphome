@@ -1147,6 +1147,11 @@ class TestWordOnlyBuffer:
             CORE.data[KEY_ESP32] = {KEY_VARIANT: variant}
         assert str(cg.word_only_buffer(hub, 8, psram=psram)) == expected
         assert cg.word_only_heap_used(psram=psram) == expected.startswith("word_only")
+        # A heap buffer counts against the spare IRAM the word-only gates share
+        gates = CORE.data.get("word_only_gates")
+        assert (gates.other_bytes if gates else 0) == (
+            36 if expected.startswith("word_only") else 0
+        )
         if expected.endswith("pstorage"):
             assert [str(st) for st in CORE.global_statements] == [
                 "static uint32_t uart__hub_buffer__pstorage[8];"

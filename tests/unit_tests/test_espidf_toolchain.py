@@ -156,6 +156,25 @@ def _up_to_date_compile(ninja_side_effect=None) -> Iterator[tuple]:
         yield mock_ninja, mock_summary
 
 
+@pytest.mark.parametrize(("decision_changes", "builds"), [(False, 1), (True, 2)])
+def test_run_compile_rebuilds_for_a_word_only_gate(
+    setup_core: Path, decision_changes: bool, builds: int
+) -> None:
+    """The build runs again when the link changes a word-only IRAM decision."""
+    _setup_build(setup_core)
+    with (
+        _up_to_date_compile() as (mock_ninja, _),
+        patch.object(toolchain, "_sync_component_mirror"),
+        patch.object(
+            toolchain.word_only_gates,
+            "check_after_link",
+            return_value=decision_changes,
+        ),
+    ):
+        assert toolchain.run_compile({CONF_ESPHOME: {}}, verbose=False) == 0
+    assert mock_ninja.call_count == builds
+
+
 def test_has_outdated_files_detects_exclusion_change(setup_core: Path) -> None:
     """A newer exclude_components.esphomeinternal stamp forces a reconfigure
     so components that leave the exclusion set get rediscovered."""

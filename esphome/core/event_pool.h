@@ -5,6 +5,8 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdlib>
+#include <type_traits>
 #include "esphome/core/helpers.h"
 #include "esphome/core/lock_free_queue.h"
 
@@ -24,11 +26,14 @@ namespace esphome {
 //  - Avoids needing release() on the producer path after a failed push(),
 //    preserving the SPSC contract on the internal free list
 // @tparam HEAP_SLOTS Keep the free list's slot array in a word_only_alloc() buffer
-template<class T, uint8_t SIZE, bool HEAP_SLOTS = false> class EventPool {
+// @tparam WORD_ONLY Take each object from word_only_alloc(), zeroed a word at a time; the pool never constructs,
+//   destroys or calls release() on it, so only the caller's whole-word accesses ever touch it
+template<class T, uint8_t SIZE, bool HEAP_SLOTS = false, bool WORD_ONLY = false> class EventPool {
   // The free list ring must hold all SIZE objects at once (a fully drained
   // pool), and LockFreeQueue reserves one slot — so it is sized SIZE + 1,
   // which caps SIZE at 254.
   static_assert(SIZE < 255, "EventPool SIZE must be at most 254");
+  static_assert(!WORD_ONLY || std::is_trivial_v<T>, "word-only objects are never constructed or destroyed");
 
  public:
   EventPool() : total_created_(0) {}
@@ -42,10 +47,14 @@ template<class T, uint8_t SIZE, bool HEAP_SLOTS = false> class EventPool {
     T *event;
     RAMAllocator<T> allocator(RAMAllocator<T>::ALLOC_INTERNAL);
     while ((event = this->free_list_.pop()) != nullptr) {
-      // Call destructor
-      event->~T();
-      // Deallocate using RAMAllocator
-      allocator.deallocate(event, 1);
+      if constexpr (WORD_ONLY) {
+        free(event);  // NOLINT(cppcoreguidelines-no-malloc)
+      } else {
+        // Call destructor
+        event->~T();
+        // Deallocate using RAMAllocator
+        allocator.deallocate(event, 1);
+      }
     }
   }
 
@@ -64,7 +73,8 @@ template<class T, uint8_t SIZE, bool HEAP_SLOTS = false> class EventPool {
   void release(T *event) {
     if (event != nullptr) {
       // Clean up the event's allocated memory
-      event->release();
+      if constexpr (!WORD_ONLY)
+        event->release();
       this->free_list_.push(event);
     }
   }
@@ -87,6 +97,9 @@ template<class T, uint8_t SIZE, bool HEAP_SLOTS = false> class EventPool {
     return true;
   }
 
+  /// Objects created so far: the peak number in use at once, since the pool never frees one.
+  uint8_t created_count() const { return this->total_created_; }
+
   /// The free list's slot array, nullptr if a HEAP_SLOTS allocation failed.
   const void *slot_storage() const { return this->free_list_.slot_storage(); }
 
@@ -98,15 +111,22 @@ template<class T, uint8_t SIZE, bool HEAP_SLOTS = false> class EventPool {
       // Pool is at capacity
       return nullptr;
     }
-    // Use internal RAM for better performance
-    RAMAllocator<T> allocator(RAMAllocator<T>::ALLOC_INTERNAL);
-    T *event = allocator.allocate(1);
-    if (event == nullptr) {
-      // Memory allocation failed
-      return nullptr;
+    T *event;
+    if constexpr (WORD_ONLY) {
+      event = word_only_alloc<T>(1);
+      if (event == nullptr)
+        return nullptr;
+    } else {
+      // Use internal RAM for better performance
+      RAMAllocator<T> allocator(RAMAllocator<T>::ALLOC_INTERNAL);
+      event = allocator.allocate(1);
+      if (event == nullptr) {
+        // Memory allocation failed
+        return nullptr;
+      }
+      // Placement new to construct the object
+      new (event) T();
     }
-    // Placement new to construct the object
-    new (event) T();
     this->total_created_++;
     return event;
   }

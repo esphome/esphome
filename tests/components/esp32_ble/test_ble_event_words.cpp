@@ -1,0 +1,268 @@
+#ifdef USE_HOST
+#include <gtest/gtest.h>
+
+#include <array>
+#include <cstring>
+#include <memory>
+
+// Before USE_ESP32: the host queue, without FreeRTOS
+#include "esphome/core/event_pool.h"
+
+// Compile the ESP32-only event code against the host doubles in __sdk
+#define USE_ESP32
+#define USE_ESP32_BLE_WORD_ONLY_EVENTS
+// NOLINTNEXTLINE(bugprone-suspicious-include): exercise production code with the host IDF doubles.
+#include "esphome/components/esp32_ble/ble_event.cpp"
+
+namespace esphome::esp32_ble::testing {
+
+namespace {
+
+// Each event goes the way the queue takes it: built in ordinary RAM, copied into a pooled event, copied out
+std::unique_ptr<BLEEvent> round_trip(BLEEvent &built, BLEEventWords &pooled) {
+  built.move_to(pooled);
+  // The producer's event gave its heap data away
+  EXPECT_EQ(built.type(), BLEEvent::GAP);
+  return std::make_unique<BLEEvent>(pooled);
+}
+
+std::array<uint8_t, 64> pattern(uint8_t seed) {
+  std::array<uint8_t, 64> data{};
+  for (size_t i = 0; i < data.size(); i++)
+    data[i] = static_cast<uint8_t>(seed + i * 7);
+  return data;
+}
+
+}  // namespace
+
+TEST(BLEEventWords, ScanResultRoundTrip) {
+  esp_ble_gap_cb_param_t param{};
+  const esp_bd_addr_t bda = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66};
+  memcpy(param.scan_rst.bda, bda, sizeof(bda));
+  param.scan_rst.ble_addr_type = BLE_ADDR_TYPE_RANDOM;
+  param.scan_rst.rssi = -71;
+  param.scan_rst.adv_data_len = 31;
+  param.scan_rst.scan_rsp_len = 12;
+  param.scan_rst.search_evt = ESP_GAP_SEARCH_INQ_RES_EVT;
+  auto adv = pattern(3);
+  memcpy(param.scan_rst.ble_adv, adv.data(), sizeof(param.scan_rst.ble_adv));
+
+  BLEEvent built(ESP_GAP_BLE_SCAN_RESULT_EVT, &param);
+  BLEEventWords pooled{};
+  auto copy = round_trip(built, pooled);
+
+  ASSERT_EQ(copy->type(), BLEEvent::GAP);
+  EXPECT_EQ(copy->gap_event_type(), ESP_GAP_BLE_SCAN_RESULT_EVT);
+  const auto &result = copy->scan_result();
+  EXPECT_EQ(memcmp(result.bda, bda, sizeof(bda)), 0);
+  EXPECT_EQ(result.ble_addr_type, BLE_ADDR_TYPE_RANDOM);
+  EXPECT_EQ(result.rssi, -71);
+  EXPECT_EQ(result.adv_data_len, 31);
+  EXPECT_EQ(result.scan_rsp_len, 12);
+  EXPECT_EQ(result.search_evt, ESP_GAP_SEARCH_INQ_RES_EVT);
+  EXPECT_EQ(memcmp(result.ble_adv, adv.data(), sizeof(result.ble_adv)), 0);
+}
+
+class BLEEventWordsStatus : public ::testing::TestWithParam<esp_gap_ble_cb_event_t> {};
+
+TEST_P(BLEEventWordsStatus, StatusRoundTrip) {
+  esp_ble_gap_cb_param_t param{};
+  // Every status-only event has the status at offset 0
+  param.scan_param_cmpl.status = ESP_BT_STATUS_FAIL;
+  BLEEvent built(GetParam(), &param);
+  BLEEventWords pooled{};
+  auto copy = round_trip(built, pooled);
+  EXPECT_EQ(copy->gap_event_type(), GetParam());
+  EXPECT_EQ(copy->scan_complete_status(), ESP_BT_STATUS_FAIL);
+  EXPECT_EQ(copy->adv_complete_status(), ESP_BT_STATUS_FAIL);
+}
+
+INSTANTIATE_TEST_SUITE_P(GapStatusEvents, BLEEventWordsStatus,
+                         ::testing::Values(ESP_GAP_BLE_SCAN_PARAM_SET_COMPLETE_EVT, ESP_GAP_BLE_SCAN_START_COMPLETE_EVT,
+                                           ESP_GAP_BLE_SCAN_STOP_COMPLETE_EVT, ESP_GAP_BLE_ADV_DATA_SET_COMPLETE_EVT,
+                                           ESP_GAP_BLE_SCAN_RSP_DATA_SET_COMPLETE_EVT,
+                                           ESP_GAP_BLE_ADV_DATA_RAW_SET_COMPLETE_EVT,
+                                           ESP_GAP_BLE_SCAN_RSP_DATA_RAW_SET_COMPLETE_EVT,
+                                           ESP_GAP_BLE_ADV_START_COMPLETE_EVT, ESP_GAP_BLE_ADV_STOP_COMPLETE_EVT));
+
+TEST(BLEEventWords, ReadRssiRoundTrip) {
+  esp_ble_gap_cb_param_t param{};
+  const esp_bd_addr_t addr = {1, 2, 3, 4, 5, 6};
+  param.read_rssi_cmpl.status = ESP_BT_STATUS_SUCCESS;
+  param.read_rssi_cmpl.rssi = -42;
+  memcpy(param.read_rssi_cmpl.remote_addr, addr, sizeof(addr));
+  BLEEvent built(ESP_GAP_BLE_READ_RSSI_COMPLETE_EVT, &param);
+  BLEEventWords pooled{};
+  auto copy = round_trip(built, pooled);
+  EXPECT_EQ(copy->read_rssi_complete().status, ESP_BT_STATUS_SUCCESS);
+  EXPECT_EQ(copy->read_rssi_complete().rssi, -42);
+  EXPECT_EQ(memcmp(copy->read_rssi_complete().remote_addr, addr, sizeof(addr)), 0);
+}
+
+class BLEEventWordsSecurity : public ::testing::TestWithParam<esp_gap_ble_cb_event_t> {};
+
+TEST_P(BLEEventWordsSecurity, SecurityRoundTrip) {
+  esp_ble_gap_cb_param_t param{};
+  const esp_bd_addr_t addr = {9, 8, 7, 6, 5, 4};
+  memcpy(param.ble_security.auth_cmpl.bd_addr, addr, sizeof(addr));
+  param.ble_security.auth_cmpl.success = true;
+  param.ble_security.auth_cmpl.fail_reason = 0x61;
+  param.ble_security.auth_cmpl.auth_mode = 0x0d;
+  BLEEvent built(GetParam(), &param);
+  BLEEventWords pooled{};
+  auto copy = round_trip(built, pooled);
+  EXPECT_EQ(copy->gap_event_type(), GetParam());
+  EXPECT_EQ(memcmp(&copy->security(), &param.ble_security, sizeof(esp_ble_sec_t)), 0);
+}
+
+INSTANTIATE_TEST_SUITE_P(GapSecurityEvents, BLEEventWordsSecurity,
+                         ::testing::Values(ESP_GAP_BLE_AUTH_CMPL_EVT, ESP_GAP_BLE_SEC_REQ_EVT,
+                                           ESP_GAP_BLE_PASSKEY_NOTIF_EVT, ESP_GAP_BLE_PASSKEY_REQ_EVT,
+                                           ESP_GAP_BLE_NC_REQ_EVT));
+
+struct GattcCase {
+  esp_gattc_cb_event_t event;
+  uint16_t len;
+};
+
+class BLEEventWordsGattc : public ::testing::TestWithParam<GattcCase> {};
+
+TEST_P(BLEEventWordsGattc, ValueRoundTrip) {
+  const auto [event, len] = GetParam();
+  auto data = pattern(static_cast<uint8_t>(len));
+  esp_ble_gattc_cb_param_t param{};
+  const bool notify = event == ESP_GATTC_NOTIFY_EVT;
+  if (notify) {
+    param.notify.conn_id = 3;
+    param.notify.handle = 0x2a;
+    param.notify.value_len = len;
+    param.notify.value = data.data();
+    param.notify.is_notify = true;
+  } else {
+    param.read.status = ESP_GATT_OK;
+    param.read.conn_id = 3;
+    param.read.handle = 0x2a;
+    param.read.value_len = len;
+    param.read.value = data.data();
+  }
+  auto copy = std::make_unique<BLEEventWords>();
+  std::unique_ptr<BLEEvent> out;
+  {
+    BLEEvent built(event, 5, &param);
+    out = round_trip(built, *copy);
+  }  // the producer's event is gone, its heap data must not be
+  ASSERT_EQ(out->type(), BLEEvent::GATTC);
+  const auto &gattc = out->event_.gattc;
+  EXPECT_EQ(gattc.gattc_event, event);
+  EXPECT_EQ(gattc.gattc_if, 5);
+  EXPECT_EQ(gattc.data_len, len);
+  const uint8_t *value = notify ? gattc.gattc_param.notify.value : gattc.gattc_param.read.value;
+  EXPECT_EQ(notify ? gattc.gattc_param.notify.value_len : gattc.gattc_param.read.value_len, len);
+  EXPECT_EQ(notify ? gattc.gattc_param.notify.handle : gattc.gattc_param.read.handle, 0x2a);
+  if (len <= GATTC_INLINE_DATA_SIZE) {
+    // The value must point at the copy's own inline data, not the pooled or the producer's
+    EXPECT_TRUE(gattc.is_inline);
+    EXPECT_EQ(value, gattc.data.inline_data);
+  } else {
+    EXPECT_FALSE(gattc.is_inline);
+    EXPECT_EQ(value, gattc.data.heap_data);
+  }
+  EXPECT_EQ(memcmp(value, data.data(), len), 0);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    GattcEvents, BLEEventWordsGattc,
+    ::testing::Values(GattcCase{ESP_GATTC_NOTIFY_EVT, 1}, GattcCase{ESP_GATTC_NOTIFY_EVT, GATTC_INLINE_DATA_SIZE},
+                      GattcCase{ESP_GATTC_NOTIFY_EVT, GATTC_INLINE_DATA_SIZE + 1},
+                      GattcCase{ESP_GATTC_READ_CHAR_EVT, 7}, GattcCase{ESP_GATTC_READ_CHAR_EVT, 60},
+                      GattcCase{ESP_GATTC_READ_DESCR_EVT, 2}, GattcCase{ESP_GATTC_READ_DESCR_EVT, 50}));
+
+TEST(BLEEventWords, GattcWithoutDataRoundTrip) {
+  esp_ble_gattc_cb_param_t param{};
+  param.disconnect.reason = 0x13;
+  param.disconnect.conn_id = 2;
+  BLEEvent built(ESP_GATTC_DISCONNECT_EVT, 4, &param);
+  BLEEventWords pooled{};
+  auto copy = round_trip(built, pooled);
+  EXPECT_EQ(copy->event_.gattc.gattc_event, ESP_GATTC_DISCONNECT_EVT);
+  EXPECT_EQ(copy->event_.gattc.gattc_param.disconnect.reason, 0x13);
+  EXPECT_EQ(copy->event_.gattc.data_len, 0);
+  EXPECT_EQ(copy->event_.gattc.data.heap_data, nullptr);
+
+  BLEEvent null_param(ESP_GATTC_NOTIFY_EVT, 4, nullptr);
+  auto copy2 = round_trip(null_param, pooled);
+  EXPECT_EQ(copy2->event_.gattc.data.heap_data, nullptr);
+}
+
+class BLEEventWordsGatts : public ::testing::TestWithParam<uint16_t> {};
+
+TEST_P(BLEEventWordsGatts, WriteRoundTrip) {
+  const uint16_t len = GetParam();
+  auto data = pattern(static_cast<uint8_t>(len + 1));
+  esp_ble_gatts_cb_param_t param{};
+  param.write.conn_id = 1;
+  param.write.trans_id = 0xdeadbeef;
+  param.write.handle = 0x30;
+  param.write.need_rsp = true;
+  param.write.len = len;
+  param.write.value = data.data();
+  BLEEventWords pooled{};
+  std::unique_ptr<BLEEvent> out;
+  {
+    BLEEvent built(ESP_GATTS_WRITE_EVT, 6, &param);
+    out = round_trip(built, pooled);
+  }
+  ASSERT_EQ(out->type(), BLEEvent::GATTS);
+  const auto &gatts = out->event_.gatts;
+  EXPECT_EQ(gatts.gatts_if, 6);
+  EXPECT_EQ(gatts.gatts_param.write.trans_id, 0xdeadbeef);
+  EXPECT_EQ(gatts.gatts_param.write.len, len);
+  EXPECT_EQ(gatts.gatts_param.write.value,
+            len <= GATTS_INLINE_DATA_SIZE ? gatts.data.inline_data : gatts.data.heap_data);
+  EXPECT_EQ(memcmp(gatts.gatts_param.write.value, data.data(), len), 0);
+}
+
+INSTANTIATE_TEST_SUITE_P(GattsWrites, BLEEventWordsGatts,
+                         ::testing::Values(uint16_t{3}, uint16_t{GATTS_INLINE_DATA_SIZE},
+                                           uint16_t{GATTS_INLINE_DATA_SIZE + 1}));
+
+TEST(BLEEventWords, GattsWithoutDataRoundTrip) {
+  esp_ble_gatts_cb_param_t param{};
+  param.connect.conn_id = 7;
+  param.connect.link_role = 1;
+  BLEEvent built(ESP_GATTS_CONNECT_EVT, 2, &param);
+  BLEEventWords pooled{};
+  auto copy = round_trip(built, pooled);
+  EXPECT_EQ(copy->event_.gatts.gatts_event, ESP_GATTS_CONNECT_EVT);
+  EXPECT_EQ(copy->event_.gatts.gatts_param.connect.link_role, 1);
+  EXPECT_EQ(copy->event_.gatts.data.heap_data, nullptr);
+}
+
+TEST(BLEEventWords, PoolNeverTouchesTheEvents) {
+  // The word-only pool hands out zeroed words and leaves what the caller stored there alone
+  EventPool<BLEEventWords, 3, true, true> pool;
+  BLEEventWords *pooled = pool.allocate();
+  ASSERT_NE(pooled, nullptr);
+  for (uint32_t word : pooled->words)
+    EXPECT_EQ(word, 0u);
+  EXPECT_EQ(pool.created_count(), 1);
+
+  esp_ble_gattc_cb_param_t param{};
+  auto data = pattern(9);
+  param.notify.value_len = 60;
+  param.notify.value = data.data();
+  BLEEvent built(ESP_GATTC_NOTIFY_EVT, 1, &param);
+  built.move_to(*pooled);
+  BLEEventWords before = *pooled;
+  {
+    BLEEvent consumed(*pooled);  // takes and frees the heap data
+    pool.release(pooled);
+  }
+  EXPECT_EQ(memcmp(&before, pooled, sizeof(before)), 0);
+  EXPECT_EQ(pool.allocate(), pooled);
+  EXPECT_EQ(pool.created_count(), 1);
+}
+
+}  // namespace esphome::esp32_ble::testing
+
+#endif  // USE_HOST

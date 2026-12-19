@@ -668,6 +668,25 @@ def final_validation(config: ConfigType) -> None:
 FINAL_VALIDATE_SCHEMA = final_validation
 
 
+# Event queue length without PSRAM and the size of one event (MAX_BLE_QUEUE_SIZE in ble.h, BLEEvent in ble_event.h)
+BLE_QUEUE_SIZE = 88
+BLE_EVENT_SIZE = 84
+
+
+def _word_only_events() -> None:
+    """Pool the events in the original ESP32's 32-bit-only IRAM heap when the linked firmware leaves room."""
+    # Only the native ESP-IDF build checks the linked firmware; with PSRAM the events stay put
+    if not CORE.using_toolchain_esp_idf or not cg.word_only_heap_used(psram=True):
+        return
+    from esphome.espidf import word_only_gates
+
+    # The queue and pool slot arrays (BLE_QUEUE_HEAP_SLOTS) are taken first
+    word_only_gates.add_word_only_demand(2, BLE_QUEUE_SIZE * 4)
+    word_only_gates.register_gate(
+        "USE_ESP32_BLE_WORD_ONLY_EVENTS", BLE_QUEUE_SIZE - 1, BLE_EVENT_SIZE
+    )
+
+
 async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
     cg.add(var.set_enable_on_boot(config[CONF_ENABLE_ON_BOOT]))
@@ -693,6 +712,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_ESP32_BLE_MAX_CONNECTIONS", max_connections)
 
     request_bluetooth()
+    _word_only_events()
 
     # Replace Bluedroid's only two sscanf callers so the C library's scanf engine is
     # not linked; see bluedroid_hex_wraps.cpp. The ROM only provides sscanf for newlib,

@@ -10,6 +10,12 @@
 
 #include "ble_scan_result.h"
 
+// The build writes this header on the original ESP32 without PSRAM: it defines USE_ESP32_BLE_WORD_ONLY_EVENTS when
+// the IRAM left after the code holds the whole event pool (esphome/espidf/word_only_gates.py)
+#if __has_include("word_only_gates.h")
+#include "word_only_gates.h"
+#endif
+
 namespace esphome::esp32_ble {
 
 // Compile-time verification that ESP-IDF scan complete events only contain a status field
@@ -71,9 +77,15 @@ static constexpr size_t GATTS_PARAM_SIZE = 32;
 static constexpr size_t GATTC_INLINE_DATA_SIZE = 44;
 static constexpr size_t GATTS_INLINE_DATA_SIZE = 40;
 
-// Verify param struct sizes
+// Verify param struct sizes (the host unit tests use 64-bit doubles of the IDF types)
+#ifndef USE_HOST
 static_assert(sizeof(esp_ble_gattc_cb_param_t) == GATTC_PARAM_SIZE, "GATTC param size unexpected");
 static_assert(sizeof(esp_ble_gatts_cb_param_t) == GATTS_PARAM_SIZE, "GATTS param size unexpected");
+#endif
+
+#ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
+struct BLEEventWords;
+#endif
 
 // Received GAP, GATTC and GATTS events are only queued, and get processed in the main loop().
 // This class stores each event with minimal memory usage.
@@ -191,6 +203,13 @@ class BLEEvent {
     this->init_gatts_data_(e, i, p);
   }
 
+#ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
+  /// Copy a pooled event out; this copy owns its heap data from now on.
+  explicit BLEEvent(const BLEEventWords &pooled);
+  /// Copy into a pooled event, handing it the heap data.
+  void move_to(BLEEventWords &pooled);
+#endif
+
   // Disable copy to prevent double-delete
   BLEEvent(const BLEEvent &) = delete;
   BLEEvent &operator=(const BLEEvent &) = delete;
@@ -257,6 +276,11 @@ class BLEEvent {
   const esp_ble_sec_t &security() const { return event_.gap.security; }
 
  private:
+#ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
+  // Point the param's value at this copy's inline data, which the word copy moved
+  void rebind_inline_data_();
+#endif
+
   // Helper to copy data with inline storage optimization
   template<typename EventStruct, size_t InlineSize>
   void copy_data_with_inline_storage_(EventStruct &event, const uint8_t *src_data, uint16_t len,
@@ -441,6 +465,7 @@ class BLEEvent {
   }
 };
 
+#ifndef USE_HOST
 // Verify the gap_event struct hasn't grown beyond expected size
 // The gap member in the union should be 80 bytes (including the gap_event enum)
 static_assert(sizeof(decltype(((BLEEvent *) nullptr)->event_.gap)) <= 80, "gap_event struct has grown beyond 80 bytes");
@@ -453,6 +478,22 @@ static_assert(sizeof(decltype(((BLEEvent *) nullptr)->event_.gattc)) <=
 static_assert(sizeof(decltype(((BLEEvent *) nullptr)->event_.gatts)) <=
                   sizeof(decltype(((BLEEvent *) nullptr)->event_.gap)),
               "gatts_event struct exceeds gap_event size - union size would increase");
+#endif
+
+#ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
+// A pooled event in the 32-bit-only IRAM heap. Nothing reads or writes it in place: BLEEvent copies it in and out a
+// whole word at a time, padding included, and the copy owns any heap data.
+struct BLEEventWords {
+  static constexpr size_t WORDS = sizeof(BLEEvent) / sizeof(uint32_t);
+  uint32_t words[WORDS];
+  void release() {}  // EventPool hook; the heap data left with the copy
+};
+static_assert(sizeof(BLEEvent) % sizeof(uint32_t) == 0 && alignof(BLEEvent) >= alignof(uint32_t),
+              "BLEEvent must be whole, aligned words");
+#ifndef USE_HOST
+static_assert(sizeof(BLEEvent) == 84, "a BLEEvent is 21 words; update BLE_EVENT_SIZE in esp32_ble/__init__.py");
+#endif
+#endif
 
 // Verify esp_ble_sec_t fits within our union
 static_assert(sizeof(esp_ble_sec_t) <= 73, "esp_ble_sec_t is larger than BLEScanResult");

@@ -43,6 +43,14 @@ static constexpr bool BLE_QUEUE_HEAP_SLOTS = true;
 #else
 static constexpr bool BLE_QUEUE_HEAP_SLOTS = false;
 #endif
+#ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
+// Pooled events live in the 32-bit-only IRAM heap and are only ever copied in and out
+using PooledBLEEvent = BLEEventWords;
+static constexpr bool BLE_EVENT_WORD_ONLY = true;
+#else
+using PooledBLEEvent = BLEEvent;
+static constexpr bool BLE_EVENT_WORD_ONLY = false;
+#endif
 // Handlers can be slower than the stack refills the queue (VERY_VERBOSE UART logs, heavy GATT traffic)
 static constexpr uint8_t MAX_EVENTS_PER_LOOP = 32;
 // Loop passes that empty a full queue
@@ -122,6 +130,8 @@ class ESP32BLE final : public Component {
   SUB_SWITCH(enabled)
 #endif
   ESPHOME_ALWAYS_INLINE bool is_active() { return this->state_ == BLE_COMPONENT_STATE_ACTIVE; }
+  /// Most events ever queued at once (the pool never frees an event), for sizing checks from a lambda.
+  uint8_t get_event_pool_peak() const { return this->ble_event_pool_.created_count(); }
   void setup() override;
   void loop() override;
   void dump_config() override;
@@ -206,8 +216,11 @@ class ESP32BLE final : public Component {
   void request_state_(bool enable);
   // Drop what the old stack queued; the next stack reuses the same interface ids.
   void drain_ble_events_() {
-    BLEEvent *ble_event;
+    PooledBLEEvent *ble_event;
     while ((ble_event = this->ble_events_.pop()) != nullptr) {
+#ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
+      BLEEvent dropped(*ble_event);  // owns and frees the heap data
+#endif
       this->ble_event_pool_.release(ble_event);
     }
     this->ble_events_.get_and_reset_dropped_count();
@@ -265,14 +278,14 @@ class ESP32BLE final : public Component {
 #endif
 
   // Large objects (size depends on template parameters, but typically aligned to 4 bytes)
-  esphome::LockFreeQueue<BLEEvent, MAX_BLE_QUEUE_SIZE, BLE_QUEUE_HEAP_SLOTS> ble_events_;
+  esphome::LockFreeQueue<PooledBLEEvent, MAX_BLE_QUEUE_SIZE, BLE_QUEUE_HEAP_SLOTS> ble_events_;
   // Pool sized to queue capacity (SIZE-1) because LockFreeQueue<T,N> is a ring
   // buffer that holds N-1 elements (one slot distinguishes full from empty).
   // This guarantees allocate() returns nullptr before push() can fail, which:
   //  1. Prevents leaking a pool slot (the Nth allocate succeeds but push fails)
   //  2. Avoids needing release() on the producer path after a failed push(),
   //     preserving the SPSC contract on the pool's internal free list
-  esphome::EventPool<BLEEvent, MAX_BLE_QUEUE_SIZE - 1, BLE_QUEUE_HEAP_SLOTS> ble_event_pool_;
+  esphome::EventPool<PooledBLEEvent, MAX_BLE_QUEUE_SIZE - 1, BLE_QUEUE_HEAP_SLOTS, BLE_EVENT_WORD_ONLY> ble_event_pool_;
 
   // 4-byte aligned members
 #ifdef USE_ESP32_BLE_ADVERTISING

@@ -821,6 +821,10 @@ def word_only_buffer(
     buffer, it is ``static_buffer(owner, uint32_t, words, psram=psram)``.
     """
     if word_only_heap_used(psram=psram):
+        if isinstance(words, int):
+            from esphome.espidf.word_only_gates import add_word_only_demand
+
+            add_word_only_demand(1, words * 4)
         return MockObj(f"word_only_alloc<uint32_t>({words})", ".")
     return static_buffer(owner, MockObj("uint32_t", "::"), words, psram=psram)
 
