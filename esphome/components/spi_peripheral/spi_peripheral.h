@@ -14,28 +14,35 @@
 
 namespace esphome::spi_peripheral {
 
-/// CPOL/CPHA mode numbering, matching the standard SPI mode convention (not shared with the
-/// master-mode spi component's own copy, to avoid depending on an unrelated component).
-enum SPIMode : uint8_t {
-  MODE0 = 0,
-  MODE1 = 1,
-  MODE2 = 2,
-  MODE3 = 3,
+/// Standard CPOL/CPHA mode numbers.
+enum class SPIMode : uint8_t {
+  SPI_MODE_0 = 0,
+  SPI_MODE_1 = 1,
+  SPI_MODE_2 = 2,
+  SPI_MODE_3 = 3,
 };
 
-/** A device attached to a SPIPeripheralComponent bus.
- *
- * A SPI peripheral only ever has one counterpart (the bus controller), so unlike
- * spi::SPIComponent's device map, a bus has exactly one device.
- */
+/// What a transaction hook is told about the transaction it was called for.
+struct TransactionInfo {
+  /// The slot's receive buffer, transaction_size bytes long; null for the pre hook.
+  const uint8_t *rx_data;
+  /// Clock edges counted while CS was active; 0 for the pre hook. Can exceed transaction_size * 8.
+  uint32_t bits;
+  /// Index of the transaction slot, 0 to queue_depth - 1.
+  uint8_t slot;
+};
+
+/// The device on a SPIPeripheralComponent bus. A peripheral has one controller, so a bus has one device.
 class SPIPeripheralDevice {
  public:
-  /// Called once per completed transaction with newly received bytes. Runs from the bus's
-  /// transaction-pump task, not from interrupt context.
-  virtual void on_bytes_received(const uint8_t *data, size_t len) = 0;
+  /// Called from the bus's pump task (not an interrupt) for each transaction in which at least one bit
+  /// was clocked. `bits` is the clock edges counted while CS was active; `len` is the bytes of `data` that
+  /// hold them, rounded up and at most transaction_size. A `bits` that is not a multiple of 8 means the
+  /// last byte is incomplete; one above transaction_size * 8 means the rest of the transfer was lost.
+  virtual void on_bytes_received(const uint8_t *data, size_t len, uint32_t bits) = 0;
 };
 
-class SPIPeripheralComponent : public Component {
+class SPIPeripheralComponent final : public Component {
  public:
   SPIPeripheralComponent(InternalGPIOPin *mosi_pin, InternalGPIOPin *miso_pin, InternalGPIOPin *clk_pin,
                          InternalGPIOPin *cs_pin, SPIMode mode, uint8_t transaction_size, uint8_t queue_depth,
@@ -44,50 +51,39 @@ class SPIPeripheralComponent : public Component {
         miso_pin_(miso_pin),
         clk_pin_(clk_pin),
         cs_pin_(cs_pin),
+        host_(host),
         mode_(mode),
         transaction_size_(transaction_size),
-        queue_depth_(queue_depth),
-        host_(host) {}
+        queue_depth_(queue_depth) {}
 
   void setup() override;
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::BUS; }
 
-  /// Only one device is ever possible on a peripheral-mode bus.
   void set_device(SPIPeripheralDevice *device) { this->device_ = device; }
 
-  /// Stage up to transaction_size() bytes of outgoing data for the next free transaction
-  /// slot. Safe to call from any task: the pump task picks up the latest staged bytes just
-  /// before it requeues a completed slot. Only the most recently staged call before that
-  /// point is sent; this is a single pending-frame handoff, not a queue - a protocol layer
-  /// that needs its own send queue and pacing (as fireangel does) owns that above this.
+  /// Stages up to transaction_size bytes for the next slot the pump task requeues; safe from any task.
+  /// A later call replaces bytes not yet picked up. They are clocked out queue_depth transactions
+  /// later, behind the slots already queued, so this suits a continuous stream, not a reply to the
+  /// transaction in progress.
   void stage_tx_bytes(const uint8_t *data, size_t len);
 
-  /// A function invoked directly from the ESP-IDF driver's own transaction callbacks -
-  /// true interrupt context (IRAM, no logging, no heap, no blocking), same contract as
-  /// ac_dimmer's gpio_intr()/timer_intr(). `ctx` is whatever was passed to
-  /// set_transaction_hooks().
-  using TransactionHook = void (*)(void *ctx);
+  /// Runs in the SPI interrupt: IRAM only, no logging, heap or blocking.
+  using TransactionHook = InstanceCallback<void(const TransactionInfo &)>;
 
-  /// Registers hooks fired at the real hardware-transaction boundary: `pre` just after the
-  /// SPI registers are loaded with the slot about to be clocked out/in (post_setup_cb), and
-  /// `post` right after a transaction completes (post_trans_cb). Either may be nullptr. This
-  /// is the seam a protocol layer needing per-transaction pacing (e.g. toggling a handshake
-  /// GPIO) hooks into without the bus itself knowing what the pin means.
-  void set_transaction_hooks(TransactionHook pre, TransactionHook post, void *ctx) {
+  /// `pre` runs once a slot is loaded and ready to be clocked, `post` once a transaction ends; either
+  /// may be {}. A controller that waits for a handshake pin raised in `pre` never clocks into a slot
+  /// that is not loaded yet (up to 23 us after the previous transaction on an ESP32-S3).
+  void set_transaction_hooks(TransactionHook pre, TransactionHook post) {
     this->pre_hook_ = pre;
     this->post_hook_ = post;
-    this->hook_ctx_ = ctx;
   }
 
  protected:
-  // ESP-IDF's slave_transaction_cb_t only passes back the transaction pointer, not a  // NOLINT
-  // user-data pointer, so each slot's `user` field points at one of these instead of just an
-  // index - it's the only way the (necessarily non-capturing, static) ISR trampolines below
-  // can recover which SPIPeripheralComponent instance they were called for.
+  // The driver's callbacks only get the transaction, so each slot's `user` field points here.
   struct SlotContext {
     SPIPeripheralComponent *self;
-    size_t index;
+    uint8_t index;
   };
 
   static void pump_task_(void *param);
@@ -99,31 +95,25 @@ class SPIPeripheralComponent : public Component {
   InternalGPIOPin *miso_pin_;
   InternalGPIOPin *clk_pin_;
   InternalGPIOPin *cs_pin_;
-  SPIMode mode_;
-  uint8_t transaction_size_;
-  uint8_t queue_depth_;
-  spi_host_device_t host_;
   SPIPeripheralDevice *device_{nullptr};
+  TaskHandle_t pump_task_handle_{nullptr};
+  spi_host_device_t host_;
 
-  // Sized from transaction_size_/queue_depth_ (runtime config, can differ per instance under
-  // MULTI_CONF) once in setup() and never resized - no heap allocation after that.
+  // Sized once in setup() from the per-instance config.
   FixedVector<spi_slave_transaction_t> transactions_;  // NOLINT
   FixedVector<SlotContext> slot_contexts_;
   FixedVector<uint8_t> rx_pool_;
   FixedVector<uint8_t> tx_pool_;
 
-  TransactionHook pre_hook_{nullptr};
-  TransactionHook post_hook_{nullptr};
-  void *hook_ctx_{nullptr};
+  TransactionHook pre_hook_{};
+  TransactionHook post_hook_{};
 
-  // SOC_SPI_MAXIMUM_BUFFER_SIZE (not the configured transaction_size_) bounds this: it's the
-  // real per-chip hardware limit (64 bytes on most variants, 72 on ESP32-S2, confirmed against
-  // the vendor soc_caps.h), so the staging buffer is always large enough regardless of what a
-  // future schema change might allow transaction_size to grow to.
-  std::array<uint8_t, SOC_SPI_MAXIMUM_BUFFER_SIZE> next_tx_data_{};
   std::atomic<size_t> next_tx_len_{0};
+  std::array<uint8_t, SOC_SPI_MAXIMUM_BUFFER_SIZE> next_tx_data_{};
 
-  TaskHandle_t pump_task_handle_{nullptr};
+  SPIMode mode_;
+  uint8_t transaction_size_;
+  uint8_t queue_depth_;
 };
 
 }  // namespace esphome::spi_peripheral
