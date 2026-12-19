@@ -5,10 +5,8 @@ namespace esphome::esp32_rmt_led_strip {
 void word_copy_in_bytes(uint32_t *dst, const uint8_t *src, size_t bytes) {
   const size_t words = bytes / 4;
   if (reinterpret_cast<uintptr_t>(src) % 4 == 0) {
-    // Aligned source: one load and one store per word
-    const auto *in = reinterpret_cast<const word_alias_t *>(src);
-    for (size_t i = 0; i < words; i++)
-      word_store(dst + i, in[i]);
+    // Aligned source: the core copy, unrolled by four
+    word_copy_in(dst, src, words);
   } else {
     for (size_t i = 0; i < words; i++) {
       const uint8_t *b = src + i * 4;

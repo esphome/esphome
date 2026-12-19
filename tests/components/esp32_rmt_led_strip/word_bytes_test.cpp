@@ -43,10 +43,10 @@ class WordBytesCopy : public ::testing::TestWithParam<CopyCase> {};
 // Every source alignment and tail length: the words hold the bytes in order, zero padded, and nothing past them
 TEST_P(WordBytesCopy, MatchesTheBytes) {
   const auto [offset, bytes] = GetParam();
-  alignas(uint32_t) uint8_t raw[32];
+  alignas(uint32_t) uint8_t raw[100];
   for (size_t i = 0; i < sizeof(raw); i++)
     raw[i] = static_cast<uint8_t>(0x10 + i);
-  std::array<uint32_t, 6> dst;
+  std::array<uint32_t, 24> dst;
   dst.fill(0xA5A5A5A5);
   word_copy_in_bytes(dst.data(), raw + offset, bytes);
   std::array<uint8_t, sizeof(dst)> expected;
@@ -60,6 +60,11 @@ TEST_P(WordBytesCopy, MatchesTheBytes) {
 INSTANTIATE_TEST_SUITE_P(AlignmentsAndTails, WordBytesCopy,
                          ::testing::Values(CopyCase{0, 0}, CopyCase{0, 8}, CopyCase{0, 9}, CopyCase{0, 11},
                                            CopyCase{1, 8}, CopyCase{1, 10}, CopyCase{2, 7}, CopyCase{2, 12},
-                                           CopyCase{3, 5}, CopyCase{3, 16}));
+                                           CopyCase{3, 5}, CopyCase{3, 16},
+                                           // Aligned sources around the unroll by four words: 1-5 words, then 90 B
+                                           CopyCase{0, 1}, CopyCase{0, 4}, CopyCase{0, 7}, CopyCase{0, 12},
+                                           CopyCase{0, 15}, CopyCase{0, 16}, CopyCase{0, 17}, CopyCase{0, 19},
+                                           CopyCase{0, 20}, CopyCase{0, 23}, CopyCase{0, 32}, CopyCase{0, 36},
+                                           CopyCase{0, 90}, CopyCase{0, 92}, CopyCase{1, 90}, CopyCase{2, 33}));
 
 }  // namespace esphome::esp32_rmt_led_strip::testing
