@@ -3,6 +3,7 @@
 #include <string>
 
 #include "esphome/components/http_request/update/http_request_update.h"
+#include "esphome/core/application.h"
 
 #if defined(__SANITIZE_ADDRESS__)
 #define HAS_ASAN

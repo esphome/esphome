@@ -34,7 +34,8 @@ void HttpRequestUpdate::setup() {
   this->arm_boot_check_();
 }
 
-void HttpRequestUpdate::arm_boot_check_() {
+// Split out for the tests; inlined into setup(), which is its only caller in firmware
+void __attribute__((always_inline)) HttpRequestUpdate::arm_boot_check_() {
   // Check periodically until network is ready
   // Only if update interval is > total retry window to avoid redundant checks
   if (this->get_update_interval() != SCHEDULER_DONT_RUN &&
