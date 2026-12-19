@@ -18,6 +18,9 @@
 #if defined(USE_NUMBER) && defined(USE_LD2410S_PARAMETERS)
 #include "esphome/components/number/number.h"
 #endif
+#ifdef USE_LD2410S_CALIBRATION_START
+#include "esphome/core/preferences.h"
+#endif
 #if defined(USE_SELECT) && defined(USE_LD2410S_PARAMETERS)
 #include "esphome/components/select/select.h"
 #endif
@@ -30,10 +33,11 @@ static_assert(RX_BUFFER_SIZE <= 255, "frame lengths are kept in a byte");
 // Minimal output: header, state, distance low, distance high, footer
 using ShortDataFrameFormat = FrameFormat<FrameHeader<0x6E>, FrameFixedLength<5>>;
 
-/// The module's common parameters, in the order the parameter read answers them
+/// The module's common parameters, in the order they are written and the parameter read answers them. The module
+/// checks the nearest and the farthest gate against the other's current value, so the nearest gate goes first.
 enum class Parameter : uint8_t {
-  PARAMETER_MAX_DISTANCE,
   PARAMETER_MIN_DISTANCE,
+  PARAMETER_MAX_DISTANCE,
   PARAMETER_NO_DELAY,
   PARAMETER_STATUS_FREQUENCY,
   PARAMETER_DISTANCE_FREQUENCY,
@@ -58,9 +62,20 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
 #if defined(USE_SELECT) && defined(USE_LD2410S_PARAMETERS)
   SUB_SELECT(response_speed)
 #endif
+#ifdef USE_LD2410S_CALIBRATION
+#ifdef USE_SENSOR
+  SUB_SENSOR_WITH_DEDUP(calibration_progress, uint8_t)
+#endif
+#ifdef USE_BINARY_SENSOR
+  SUB_BINARY_SENSOR(calibration_running)
+#endif
+#endif
+#if defined(USE_NUMBER) && defined(USE_LD2410S_CALIBRATION_START)
+  SUB_NUMBER(scan_time)
+#endif
 
  public:
-  void setup() override { this->status_set_warning(); }  // cleared once the module acknowledged the init sequence
+  void setup() override;
   void loop() override;
   void dump_config() override;
 
@@ -79,6 +94,20 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   void control_response_speed(select::Select *select, size_t index);
 #endif
 #endif
+#ifdef USE_LD2410S_CALIBRATION_START
+  /// Starts the module's automatic threshold generation with the pressed button's factors (dB); the area must be
+  /// empty while it runs.
+  void start_calibration(uint8_t trigger_factor, uint8_t hold_factor);
+#ifdef USE_NUMBER
+  /// Stores the scan time on this device; the module gets it with the next calibration.
+  void control_scan_time(number::Number *number, float value);
+#endif
+#endif
+#ifdef USE_LD2410S_FACTORY_RESET
+  /// Writes every stored parameter and all four gate threshold tables with the values the module takes when its
+  /// settings flash is empty, then reads the parameters back.
+  void factory_reset();
+#endif
 
  protected:
   /// Returns false for bytes that are not a real frame.
@@ -89,8 +118,13 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
 #ifdef USE_LD2410S_PARAMETERS
   bool handle_parameters_(const uint8_t *values, uint16_t len);
 #endif
-#ifdef USE_LD2410S_VERSION
   bool handle_version_(const uint8_t *values, uint16_t len);
+#ifdef USE_LD2410S_CALIBRATION
+  void handle_calibration_progress_(uint16_t progress, uint32_t now);
+  /// True from the start of a calibration session until the scan is over and settled.
+  bool scanning_() const;
+  /// Runs the whole init again: the module restarted at the end of the scan.
+  void finish_calibration_(uint32_t now);
 #endif
   void count_dropped_frame_() {
     if (this->dropped_frames_ < UINT8_MAX) {
@@ -98,10 +132,21 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
     }
   }
   void start_sequence_(const uint16_t *sequence, uint8_t length, uint32_t now);
+#ifdef USE_LD2410S_PARAMETERS
+  /// Starts a configuration session after the pause, keeping presence through the detection restart it causes.
+  void start_session_(const uint16_t *sequence, uint8_t length, uint32_t now);
+#endif
+#ifdef USE_LD2410S_FACTORY_RESET
+  void start_factory_reset_(uint32_t now);
+#endif
   void restart_init_(uint32_t at);
   void run_sequence_(uint32_t now);
+  /// Moves to the next command of the sequence, after the pause; ends the sequence after its last command.
+  void next_step_(uint32_t now);
   uint16_t current_command_() const;
   void send_command_(uint16_t command);
+  /// Logs once when the bytes outside a frame start an error text the module prints when it stops.
+  void check_error_text_(uint8_t c);
   void publish_target_(bool target, uint16_t distance);
 #ifdef USE_LD2410S_PARAMETERS
   void publish_parameters_();
@@ -115,7 +160,19 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   uint32_t next_send_at_{0};
   uint32_t last_frame_at_{0};
   uint32_t last_rx_{0};
+#ifdef USE_LD2410S_CALIBRATION
+  uint32_t last_progress_at_{0};
+#endif
+#ifdef USE_LD2410S_CALIBRATION_START
+  ESPPreferenceObject scan_time_pref_;
+  uint16_t scan_time_{120};  // seconds
+  uint8_t trigger_factor_{2};
+  uint8_t hold_factor_{1};
+#endif
+  uint32_t error_text_{0};  // the last four bytes outside a frame
 #ifdef USE_LD2410S_PARAMETERS
+  uint32_t parameters_changed_at_{0};
+  uint32_t presence_held_at_{0};
   uint8_t parameters_[PARAMETER_COUNT]{};  // all fit a byte: gates, seconds, tenths of a hertz, speed
 #endif
   LengthFrameReader<RX_BUFFER_SIZE, ld24xx::CmdFrameFormat, ld24xx::DataFrameFormat, ShortDataFrameFormat> reader_;
@@ -123,11 +180,27 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   uint8_t step_{0};
   uint8_t step_timeouts_{0};
   uint8_t dropped_frames_{0};  // since the last accepted data frame, saturates at 255
+  uint8_t failed_inits_{0};    // sessions given up without an answer since the last init finished, up to 4
+#ifdef USE_LD2410S_FACTORY_RESET
+  uint8_t factory_reset_attempts_{0};  // sessions started for the pending reset
+  bool factory_reset_pending_{false};  // kept through a re-init, so an interrupted reset runs again
+#endif
+#ifdef USE_LD2410S_CALIBRATION
+  uint8_t calibration_progress_{0};  // percent, last reported by the module
+  bool calibrating_{false};
+#endif
+#ifdef USE_LD2410S_CALIBRATION_START
+  bool calibration_pending_{false};
+#endif
   bool awaiting_ack_{false};
   bool init_done_{false};
+  bool error_text_logged_{false};
+  bool firmware_supported_{false};  // the module reported firmware 1.1.1 in the current init
 #ifdef USE_LD2410S_PARAMETERS
   bool parameters_known_{false};  // the module answered the parameter read at least once
   bool parameters_dirty_{false};
+  bool target_{false};         // presence in the module's last frame
+  bool presence_held_{false};  // presence stays published through a write session until the module confirms it
 #endif
 };
 
