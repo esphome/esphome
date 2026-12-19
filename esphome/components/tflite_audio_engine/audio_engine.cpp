@@ -14,15 +14,23 @@ ESPHOME_LOG_TAG(TAG, "tflite_audio_engine");
 namespace {
 // Scales one frontend value (about 0 to 670) to the int8 range the models were trained on: the TFLite audio
 // frontend's value * 256 / (25.6 * 26.0) - 128, in integers.
-int8_t quantize_feature(uint16_t value) {
+constexpr int8_t quantize_feature(uint16_t value) {
   const int32_t scaled = (value * 256 + 333) / 666 + INT8_MIN;
-  return static_cast<int8_t>(clamp<int32_t>(scaled, INT8_MIN, INT8_MAX));
+  return static_cast<int8_t>(scaled < INT8_MIN ? INT8_MIN : (scaled > INT8_MAX ? INT8_MAX : scaled));
 }
 
 #ifdef USE_TFLITE_AUDIO_ENGINE_LUT
-// Every frontend value from 0 up to the first one that saturates at INT8_MAX (663), shared by all engines.
+// Every frontend value from 0 up to the first one that saturates at INT8_MAX (663). The table is built at compile
+// time, so it lives in flash and every engine shares it.
 constexpr size_t FEATURE_LUT_SIZE = 663;
-int8_t feature_lut[FEATURE_LUT_SIZE];
+struct FeatureLut {
+  int8_t values[FEATURE_LUT_SIZE];
+  constexpr FeatureLut() : values{} {
+    for (size_t i = 0; i < FEATURE_LUT_SIZE; i++)
+      this->values[i] = quantize_feature(static_cast<uint16_t>(i));
+  }
+};
+constexpr FeatureLut FEATURE_LUT{};
 #endif
 
 }  // namespace
@@ -49,12 +57,6 @@ constexpr uint32_t DATA_TIMEOUT_MS = 50;
 constexpr uint32_t NO_AUDIO_WARNING_MS = 10000;
 
 void AudioEngine::setup() {
-#ifdef USE_TFLITE_AUDIO_ENGINE_LUT
-  // The table does not depend on the engine, so every engine fills the same one with the same values.
-  for (size_t i = 0; i < FEATURE_LUT_SIZE; i++) {
-    feature_lut[i] = quantize_feature(static_cast<uint16_t>(i));
-  }
-#endif
   // The preprocessor settings the streaming wake word models are trained with.
   this->frontend_config_.window.size_ms = 30;
   this->frontend_config_.window.step_size_ms = this->features_step_size_;
@@ -270,7 +272,7 @@ bool AudioEngine::generate_features_(const int16_t *samples, size_t count, int8_
   for (size_t i = 0; i < output.size; i++) {
 #ifdef USE_TFLITE_AUDIO_ENGINE_LUT
     // The table covers every value below the one that already saturates at INT8_MAX.
-    features[i] = output.values[i] < FEATURE_LUT_SIZE ? feature_lut[output.values[i]] : INT8_MAX;
+    features[i] = output.values[i] < FEATURE_LUT_SIZE ? FEATURE_LUT.values[output.values[i]] : INT8_MAX;
 #else
     features[i] = quantize_feature(output.values[i]);
 #endif
