@@ -22,8 +22,9 @@ static constexpr uint32_t RMT_SYMBOL_DURATION_MAX = 0x7FFF;
 using HalfReader = RmtHalfReader;
 #else
 struct HalfReader {
-  explicit HalfReader(const void *data) : halves_(static_cast<const rmt_symbol_half_t *>(data)) {}
-  uint16_t at(size_t index) { return this->halves_[index].val; }
+  // Forced inline like RmtHalfReader, so nothing the IRAM encoder calls lands in flash
+  ESPHOME_ALWAYS_INLINE explicit HalfReader(const void *data) : halves_(static_cast<const rmt_symbol_half_t *>(data)) {}
+  ESPHOME_ALWAYS_INLINE uint16_t at(size_t index) { return this->halves_[index].val; }
   const rmt_symbol_half_t *halves_;
 };
 #endif
@@ -38,20 +39,11 @@ static size_t IRAM_ATTR HOT encoder_callback(const void *data, size_t size, size
   // copy symbols
   for (size_t i = 0; i < free; i++) {
 #ifdef USE_REMOTE_TRANSMITTER_WORD_BUFFER
-    // Both halves of one stored word: emit it as is
-    if (store->index % 2 == 0 && store->index + 2 <= length) {
-      uint32_t pair = reader.pair(store->index);
+    // Both halves of one stored word before the frame's end: emit it as is. The last pair takes the path below,
+    // which handles the frame wrap; at() still loads its word once.
+    if (store->index % 2 == 0 && store->index + 2 < length) {
+      symbols[count++].val = reader.pair(store->index);
       store->index += 2;
-      if (store->index >= length) {
-        store->index = 0;
-        store->times--;
-        if (store->times == 0) {
-          *done = true;
-          symbols[count++].val = pair;
-          return count;
-        }
-      }
-      symbols[count++].val = pair;
       continue;
     }
 #endif

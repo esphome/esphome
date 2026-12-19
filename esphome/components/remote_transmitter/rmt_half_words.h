@@ -13,7 +13,7 @@ namespace esphome::remote_transmitter {
 /// reads move forward.
 class RmtHalfReader {
  public:
-  explicit RmtHalfReader(const void *data) : words_(static_cast<const uint32_t *>(data)) {}
+  ESPHOME_ALWAYS_INLINE explicit RmtHalfReader(const void *data) : words_(static_cast<const uint32_t *>(data)) {}
   /// Half symbol `index`.
   ESPHOME_ALWAYS_INLINE uint16_t at(size_t index) {
     const size_t word = index / 2;
