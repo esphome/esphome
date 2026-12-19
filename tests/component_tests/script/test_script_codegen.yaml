@@ -161,6 +161,33 @@ script:
           timeout: 4s
       - script.wait: inline_single
 
+  # Registration order of waits, which must match their order in the YAML
+  - id: order_script_wait_then_wait
+    then:
+      - script.wait: inline_single
+      - logger.log: "ORDER between"
+      - wait_until:
+          lambda: return id(counter) > 6;
+      - logger.log: "ORDER after"
+
+  - id: order_folded_then_plain
+    then:
+      - logger.log: "ORDER first"
+      - wait_until:
+          lambda: return id(counter) > 7;
+      - logger.log: "ORDER second"
+      - wait_until:
+          lambda: return id(counter) > 8;
+
+  - id: order_named_then_folded
+    then:
+      - type_id: order_named_wait
+        wait_until:
+          lambda: return id(counter) > 9;
+      - logger.log: "ORDER before fold"
+      - wait_until:
+          lambda: return id(counter) > 10;
+
   - id: wait_after_only
     then:
       - wait_until:
