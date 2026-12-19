@@ -11,26 +11,35 @@
 #include "esphome/core/base_automation.h"
 #include "esphome/core/hal.h"
 
-// The allocation counters rely on AddressSanitizer's malloc hooks, as in modbus/heap_probe_test.cpp.
+// The allocation counter relies on AddressSanitizer's malloc hooks, as in modbus/heap_probe_test.cpp.
 #ifndef __has_feature
 #define __has_feature(x) 0
 #endif
 #if defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer)
 #define HEAP_PROBE_HAS_ASAN
-#endif
-
-static std::atomic<size_t> g_async_alloc_count{0};
-
-#ifdef HEAP_PROBE_HAS_ASAN
-static void async_malloc_hook(const volatile void *, size_t) { g_async_alloc_count++; }
-static void async_free_hook(const volatile void *) {}
-
 extern "C" int __sanitizer_install_malloc_and_free_hooks(void (*malloc_hook)(const volatile void *, size_t),
                                                          void (*free_hook)(const volatile void *));
-
-[[maybe_unused]] static const int g_async_hooks_installed =
-    __sanitizer_install_malloc_and_free_hooks(async_malloc_hook, async_free_hook);
 #endif
+
+// AddressSanitizer takes only five hook pairs per binary, and every test links into one, so each async fold heap
+// test defines this namespace word for word: the inline functions merge and install one shared pair.
+namespace esphome::testing::async_heap {
+inline std::atomic<size_t> &allocations() {
+  static std::atomic<size_t> count{0};
+  return count;
+}
+inline void malloc_hook(const volatile void * /*ptr*/, size_t /*size*/) { allocations()++; }
+inline void free_hook(const volatile void * /*ptr*/) {}
+/// Installs the shared hooks once; false without AddressSanitizer, where nothing is counted.
+inline bool install() {
+#ifdef HEAP_PROBE_HAS_ASAN
+  static const bool installed = __sanitizer_install_malloc_and_free_hooks(malloc_hook, free_hook) != 0;
+  return installed;
+#else
+  return false;
+#endif
+}
+}  // namespace esphome::testing::async_heap
 
 namespace esphome::core::testing {
 
@@ -80,9 +89,9 @@ template<class W, typename A, typename... Ts> size_t allocations_of_one_run(W &w
     EXPECT_EQ(g_next, before + 1);
   };
   run_once();
-  const size_t start = g_async_alloc_count;
+  const size_t start = esphome::testing::async_heap::allocations();
   run_once();
-  return g_async_alloc_count - start;
+  return esphome::testing::async_heap::allocations() - start;
 }
 
 /// The folded action allocates exactly what the plain one does with the same arguments.
@@ -100,15 +109,9 @@ template<class Kind> class ApplyAsyncHeapTest : public ::testing::Test {};
 using AsyncHeapKinds = ::testing::Types<DelayKind>;
 TYPED_TEST_SUITE(ApplyAsyncHeapTest, AsyncHeapKinds);
 
-// Without AddressSanitizer the tests are skipped, so the suite's test list is the same in every build
-#ifdef HEAP_PROBE_HAS_ASAN
-static constexpr bool HEAP_PROBE = true;
-#else
-static constexpr bool HEAP_PROBE = false;
-#endif
-
 TYPED_TEST(ApplyAsyncHeapTest, ScalarArgsSameAsPlain) {
-  if (!HEAP_PROBE)
+  // Skipped without AddressSanitizer, so the suite's test list is the same in every build
+  if (!esphome::testing::async_heap::install())
     GTEST_SKIP() << "allocation counting requires an AddressSanitizer build";
   for (size_t count : {expect_same_as_plain<TypeParam>(), expect_same_as_plain<TypeParam, uint32_t>(7)}) {
     if (TypeParam::SCALAR_RUN_ALLOCATES) {
@@ -120,7 +123,8 @@ TYPED_TEST(ApplyAsyncHeapTest, ScalarArgsSameAsPlain) {
 }
 
 TYPED_TEST(ApplyAsyncHeapTest, StringArgSameAsPlain) {
-  if (!HEAP_PROBE)
+  // Skipped without AddressSanitizer, so the suite's test list is the same in every build
+  if (!esphome::testing::async_heap::install())
     GTEST_SKIP() << "allocation counting requires an AddressSanitizer build";
   // Longer than the small string buffer, so the copy the wait keeps allocates in both
   EXPECT_GT(expect_same_as_plain<TypeParam>(std::string(40, 'x')), 0u);
