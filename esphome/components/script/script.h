@@ -254,23 +254,13 @@ template<typename... Ts> class ParallelScript : public Script<Ts...> {
  * (e.g., rapid button presses, high-frequency sensor updates), so we use
  * queue-based storage for correctness.
  */
-template<class C, typename... Ts> class ScriptWaitAction : public Action<Ts...>, public Component {
+template<class C, typename... Ts> class ScriptWaitAction : public QueuedAsyncAction<Ts...> {
  public:
   ScriptWaitAction(C *script) : script_(script) {}
 
-  void setup() override {
-    // Start with loop disabled - only enable when there's work to do
-    // IMPORTANT: Only disable if num_running_ is 0, otherwise play_complex() was already
-    // called before our setup() (e.g., from on_boot trigger at same priority level)
-    // and we must not undo its enable_loop() call
-    if (this->num_running_ == 0) {
-      this->disable_loop();
-    }
-  }
-
   void play_complex(const Ts &...x) override {
     this->num_running_++;
-    this->wait_script_(x...);
+    this->wait_(this, x...);
   }
 
   void loop() override {
@@ -297,21 +287,14 @@ template<class C, typename... Ts> class ScriptWaitAction : public Action<Ts...>,
     }
   }
 
-  void play(const Ts &...x) override { /* ignore - see play_complex */ }
-
   void stop() override {
-    // Also stops an ApplyAsyncAction's before or after run in progress
-    async_action_stop_runs(this);
     this->param_queue_.clear();
     this->disable_loop();
   }
 
  protected:
-  /// The async action hook (see ApplyAsyncActionBase). A queued wait continues from loop(), so the run continues
-  /// through the virtual resume_() and the code is not copied for each Self.
-  template<class Self> void ESPHOME_ALWAYS_INLINE wait_(Self * /*self*/, const Ts &...x) { this->wait_script_(x...); }
-  /// Continues at once if the script is not running, else queues the wait.
-  void wait_script_(const Ts &...x) {
+  /// Continues at once if the script is not running, else queues the wait; the run continues through resume_().
+  void wait_(const void * /*self*/, const Ts &...x) {
     // Check if we can continue immediately.
     if (!this->script_->is_running()) {
       this->resume_(x...);
@@ -324,9 +307,6 @@ template<class C, typename... Ts> class ScriptWaitAction : public Action<Ts...>,
     // Let the event loop call it to avoid reentrancy issues
     this->enable_loop();
   }
-  /// Where a wait continues; virtual, as queued waits continue from loop(). ApplyAsyncAction runs After first.
-  /// Named like the non-virtual hook of the other async bases (ApplyAsyncActionBase), hence the NOLINT.
-  virtual void resume_(const Ts &...x) { this->play_next_(x...); }  // NOLINT(readability-identifier-naming)
 
   C *script_;
   std::list<std::tuple<stored_trigger_arg_t<Ts>...>> param_queue_;
