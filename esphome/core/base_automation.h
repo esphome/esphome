@@ -235,15 +235,17 @@ template<typename... Ts> class DelayActionBase : public Action<Ts...> {
  protected:
   /// Starts the delay, then calls `self->resume_(x...)`. Always inline: one call site per Self.
   template<class Self> void ESPHOME_ALWAYS_INLINE wait_(Self *self, const Ts &...x) {
+    // Arguments are captured by value, as the original references may be gone when the delay ends. `mutable`
+    // passes copies of non-const reference args (e.g. std::string&) to resume_(const Ts&...) as lvalues. Captured
+    // before the duration is evaluated, so a duration lambda that changes a mutable argument does not reach them.
+    SchedulerCallback f([self, x...]() mutable { self->resume_(x...); });
     uint32_t delay;
     if constexpr (requires { self->entry_; }) {
       delay = self->entry_->delay(x...);  // a fold: the duration is in its flash entry
     } else {
       delay = self->delay_ms_(x...);
     }
-    // Arguments are captured by value, as the original references may be gone when the delay ends. `mutable`
-    // passes copies of non-const reference args (e.g. std::string&) to resume_(const Ts&...) as lvalues.
-    this->schedule_([self, x...]() mutable { self->resume_(x...); }, delay);
+    this->schedule_(std::move(f), delay);
   }
   /// Where a plain delay resumes: the rest of the list.
   void resume_(const Ts &...x) { this->play_next_(x...); }

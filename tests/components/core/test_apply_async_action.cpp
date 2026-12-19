@@ -136,7 +136,8 @@ struct WaitUntilKind {
   };
 };
 
-template<class Kind, auto Before, auto After> class Fixture {
+/// A wait between a run and the next action; `Options` go to the kind's Wait (a wait_until's timeout).
+template<class Kind, auto Before, auto After, auto... Options> class Fixture {
  public:
   Fixture() {
     this->list_.add_action(&this->wait_.action);
@@ -147,7 +148,7 @@ template<class Kind, auto Before, auto After> class Fixture {
     App.scheduler.call(millis());
   }
 
-  typename Kind::template Wait<Before, After> wait_;
+  typename Kind::template Wait<Before, After, Options...> wait_;
   RecordAction next_;
   ActionList<RunState *> list_;
   RunState state_;
@@ -333,6 +334,49 @@ TEST(ApplyAsyncDelayAction, MutableReferenceArgument) {
   EXPECT_EQ(after_saw, "ba");
   EXPECT_EQ(text, "b");
   EXPECT_FALSE(list.is_running());
+}
+
+namespace {
+uint32_t append_in_duration(std::string &text) {
+  text += 'd';
+  return 1;
+}
+
+class RecordTextAction : public Action<std::string &> {
+ public:
+  void play(std::string &text) override { this->seen = text; }
+  std::string seen;
+};
+}  // namespace
+
+// The arguments are captured before the duration is evaluated, so a duration that changes a mutable argument does
+// not reach the actions after the delay
+TEST(ApplyAsyncDelayAction, DurationDoesNotChangeTheCapturedArguments) {
+  static constexpr ApplyDelayEntry<std::string &> ENTRY{{nullptr, nullptr}, append_in_duration};
+  ApplyDelayAction<std::string &> delay(&ENTRY);
+  RecordTextAction next;
+  ActionList<std::string &> list;
+  list.add_actions({&delay, &next});
+  std::string text = "x";
+
+  list.play(text);
+  run_scheduler();
+  EXPECT_EQ(next.seen, "x");
+  EXPECT_EQ(text, "xd");
+}
+
+TEST(ApplyAsyncDelayAction, PlainDurationDoesNotChangeTheCapturedArguments) {
+  DelayAction<std::string &> delay;
+  delay.set_delay(append_in_duration);
+  RecordTextAction next;
+  ActionList<std::string &> list;
+  list.add_actions({&delay, &next});
+  std::string text = "x";
+
+  list.play(text);
+  run_scheduler();
+  EXPECT_EQ(next.seen, "x");
+  EXPECT_EQ(text, "xd");
 }
 
 }  // namespace esphome::core::testing
