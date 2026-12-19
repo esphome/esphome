@@ -4,7 +4,7 @@ spi_peripheral:
   miso_pin: GPIO19
   clk_pin: GPIO18
   cs_pin: GPIO5
-  spi_mode: MODE0
-  transaction_size: 1
-  queue_depth: 4
+  spi_mode: MODE3
+  transaction_size: 8
+  queue_depth: 2
   host: SPI3_HOST

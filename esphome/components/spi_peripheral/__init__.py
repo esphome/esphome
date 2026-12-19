@@ -23,6 +23,7 @@ from esphome.const import (
     CONF_CLK_PIN,
     CONF_CS_PIN,
     CONF_ID,
+    CONF_INVERTED,
     CONF_MISO_PIN,
     CONF_MOSI_PIN,
 )
@@ -70,6 +71,7 @@ SPIPeripheralComponent = spi_peripheral_ns.class_(
     "SPIPeripheralComponent", cg.Component
 )
 SPIPeripheralDevice = spi_peripheral_ns.class_("SPIPeripheralDevice")
+Slot = spi_peripheral_ns.struct("Slot")
 
 SPIMode = spi_peripheral_ns.enum("SPIMode", is_class=True)
 SPI_MODE_OPTIONS = {
@@ -83,15 +85,31 @@ SPI_MODE_OPTIONS = {
     3: SPIMode.SPI_MODE_3,
 }
 
+
+def _not_inverted(pin: ConfigType) -> ConfigType:
+    # The driver routes the SPI signals itself and would ignore the pin's inversion.
+    if pin.get(CONF_INVERTED):
+        raise cv.Invalid("SPI peripheral pins cannot be inverted")
+    return pin
+
+
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(SPIPeripheralComponent),
             # ESP-IDF also routes an output signal to MOSI, so an input-only pin fails there.
-            cv.Required(CONF_MOSI_PIN): pins.internal_gpio_output_pin_schema,
-            cv.Required(CONF_MISO_PIN): pins.internal_gpio_output_pin_schema,
-            cv.Required(CONF_CLK_PIN): pins.internal_gpio_input_pin_schema,
-            cv.Required(CONF_CS_PIN): pins.internal_gpio_input_pin_schema,
+            cv.Required(CONF_MOSI_PIN): cv.All(
+                pins.internal_gpio_output_pin_schema, _not_inverted
+            ),
+            cv.Required(CONF_MISO_PIN): cv.All(
+                pins.internal_gpio_output_pin_schema, _not_inverted
+            ),
+            cv.Required(CONF_CLK_PIN): cv.All(
+                pins.internal_gpio_input_pin_schema, _not_inverted
+            ),
+            cv.Required(CONF_CS_PIN): cv.All(
+                pins.internal_gpio_input_pin_schema, _not_inverted
+            ),
             cv.Optional(CONF_SPI_MODE, default="MODE0"): cv.enum(
                 SPI_MODE_OPTIONS, upper=True
             ),
@@ -129,6 +147,13 @@ async def to_code(config: ConfigType) -> None:
     miso = await cg.gpio_pin_expression(config[CONF_MISO_PIN])
     clk = await cg.gpio_pin_expression(config[CONF_CLK_PIN])
     cs = await cg.gpio_pin_expression(config[CONF_CS_PIN])
+    transaction_size = config[CONF_TRANSACTION_SIZE]
+    queue_depth = config[CONF_QUEUE_DEPTH]
+    slots = cg.static_storage(config[CONF_ID], Slot, queue_depth)
+    # Receive buffers, then transmit buffers, one transaction each per slot.
+    pool = cg.static_buffer(
+        config[CONF_ID], cg.uint8, 2 * transaction_size * queue_depth
+    )
     var = cg.new_Pvariable(
         config[CONF_ID],
         mosi,
@@ -136,8 +161,10 @@ async def to_code(config: ConfigType) -> None:
         clk,
         cs,
         config[CONF_SPI_MODE],
-        config[CONF_TRANSACTION_SIZE],
-        config[CONF_QUEUE_DEPTH],
+        transaction_size,
+        queue_depth,
         cg.RawExpression(config[CONF_HOST]),
+        slots,
+        pool,
     )
     await cg.register_component(var, config)

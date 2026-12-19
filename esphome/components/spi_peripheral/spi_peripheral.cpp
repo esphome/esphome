@@ -1,4 +1,5 @@
 #include "spi_peripheral.h"
+#include "esphome/core/gpio_pin.h"
 #include "esphome/core/log.h"
 
 #include <algorithm>
@@ -8,6 +9,7 @@ namespace esphome::spi_peripheral {
 
 ESPHOME_LOG_TAG(TAG, "spi_peripheral");
 
+// Holds the device's on_bytes_received() and a log line; about 800 bytes were used on an ESP32-S3.
 static constexpr size_t PUMP_TASK_STACK_SIZE = 4096;
 // Above the main loop task, so a finished slot is requeued promptly.
 static constexpr UBaseType_t PUMP_TASK_PRIORITY = 5;
@@ -41,26 +43,18 @@ void SPIPeripheralComponent::setup() {
     return;
   }
 
-  const size_t pool_bytes = static_cast<size_t>(this->transaction_size_) * this->queue_depth_;
-  this->rx_pool_.init(pool_bytes);
-  this->tx_pool_.init(pool_bytes);
-  for (size_t i = 0; i < pool_bytes; i++) {
-    this->rx_pool_.push_back(0);
-    this->tx_pool_.push_back(0);
-  }
-
   // Every slot is queued up front so the hardware always has one loaded.
-  this->transactions_.init(this->queue_depth_);
-  this->slot_contexts_.init(this->queue_depth_);
   for (uint8_t i = 0; i < this->queue_depth_; i++) {
-    SlotContext &slot_ctx = this->slot_contexts_.emplace_back(SlotContext{this, i});
-    spi_slave_transaction_t &trans = this->transactions_.emplace_back();  // NOLINT
-    trans.length = static_cast<size_t>(this->transaction_size_) * 8;
-    trans.rx_buffer = &this->rx_pool_[i * this->transaction_size_];
-    trans.tx_buffer = &this->tx_pool_[i * this->transaction_size_];
-    trans.user = &slot_ctx;
+    Slot *slot = this->slots_.emplace_back();
+    slot->self = this;
+    slot->index = i;
+    slot->trans = {};
+    slot->trans.length = static_cast<size_t>(this->transaction_size_) * 8;
+    slot->trans.rx_buffer = &this->rx_pool_[i * this->transaction_size_];
+    slot->trans.tx_buffer = &this->tx_pool_[i * this->transaction_size_];
+    slot->trans.user = slot;
 
-    err = spi_slave_queue_trans(this->host_, &trans, portMAX_DELAY);  // NOLINT
+    err = this->queue_(&slot->trans);
     if (err != ESP_OK) {
       ESP_LOGE(TAG, "Queueing transaction failed: %s", esp_err_to_name(err));
       spi_slave_free(this->host_);  // NOLINT
@@ -79,30 +73,46 @@ void SPIPeripheralComponent::setup() {
 
 void SPIPeripheralComponent::stage_tx_bytes(const uint8_t *data, size_t len) {
   len = std::min<size_t>(len, this->transaction_size_);
+  taskENTER_CRITICAL(&this->tx_lock_);
   std::memcpy(this->next_tx_data_.data(), data, len);
-  // Release: the bytes must be visible to the pump task before the length is.
-  this->next_tx_len_.store(len, std::memory_order_release);
+  this->next_tx_len_ = len;
+  taskEXIT_CRITICAL(&this->tx_lock_);
+}
+
+// Counts the slot before queueing it, so the interrupt never sees more completions than slots.
+esp_err_t SPIPeripheralComponent::queue_(spi_slave_transaction_t *trans) {  // NOLINT
+  const uint32_t queued = this->queued_total_.load(std::memory_order_relaxed);
+  this->queued_total_.store(queued + 1, std::memory_order_release);
+  esp_err_t err = spi_slave_queue_trans(this->host_, trans, portMAX_DELAY);  // NOLINT
+  if (err != ESP_OK)
+    this->queued_total_.store(queued, std::memory_order_release);
+  return err;
 }
 
 void SPIPeripheralComponent::requeue_(spi_slave_transaction_t *trans) {  // NOLINT
-  const size_t idx = static_cast<SlotContext *>(trans->user)->index;
-  auto *tx_ptr = &this->tx_pool_[idx * this->transaction_size_];
+  const size_t idx = static_cast<Slot *>(trans->user)->index;
+  uint8_t *tx_ptr = &this->tx_pool_[idx * this->transaction_size_];
 
-  const size_t staged_len = this->next_tx_len_.exchange(0, std::memory_order_acquire);
-  if (staged_len > 0) {
-    std::memcpy(tx_ptr, this->next_tx_data_.data(), staged_len);
-    std::memset(tx_ptr + staged_len, 0, this->transaction_size_ - staged_len);
-  }
+  taskENTER_CRITICAL(&this->tx_lock_);
+  const size_t staged_len = this->next_tx_len_;
+  std::memcpy(tx_ptr, this->next_tx_data_.data(), staged_len);
+  this->next_tx_len_ = 0;
+  taskEXIT_CRITICAL(&this->tx_lock_);
+  // A slot with nothing staged sends zeros, not the bytes it sent last time.
+  std::memset(tx_ptr + staged_len, 0, this->transaction_size_ - staged_len);
 
-  esp_err_t err = spi_slave_queue_trans(this->host_, trans, portMAX_DELAY);  // NOLINT
+  esp_err_t err = this->queue_(trans);
   if (err != ESP_OK) {
-    ESP_LOGW(TAG, "Requeueing transaction failed: %s", esp_err_to_name(err));
+    const uint32_t left =
+        this->queued_total_.load(std::memory_order_relaxed) - this->completed_total_.load(std::memory_order_relaxed);
+    ESP_LOGE(TAG, "Requeueing transaction failed: %s; %" PRIu32 " of %u slots left", esp_err_to_name(err), left,
+             this->queue_depth_);
   }
 }
 
 // Interrupt context, after the slot is loaded and before the controller can clock it.
 void IRAM_ATTR SPIPeripheralComponent::s_post_setup_cb_(spi_slave_transaction_t *trans) {  // NOLINT
-  const auto *slot = static_cast<SlotContext *>(trans->user);
+  const auto *slot = static_cast<Slot *>(trans->user);
   if (slot->self->pre_hook_.is_set()) {
     slot->self->pre_hook_.invoke(TransactionInfo{nullptr, 0, slot->index});
   }
@@ -110,8 +120,15 @@ void IRAM_ATTR SPIPeripheralComponent::s_post_setup_cb_(spi_slave_transaction_t 
 
 // Interrupt context, after a transaction ends and before the pump task sees it.
 void IRAM_ATTR SPIPeripheralComponent::s_post_trans_cb_(spi_slave_transaction_t *trans) {  // NOLINT
-  const auto *slot = static_cast<SlotContext *>(trans->user);
-  if (slot->self->post_hook_.is_set()) {
+  const auto *slot = static_cast<Slot *>(trans->user);
+  auto *self = slot->self;
+  const uint32_t completed = self->completed_total_.load(std::memory_order_relaxed) + 1;
+  self->completed_total_.store(completed, std::memory_order_release);
+  if (self->queued_total_.load(std::memory_order_acquire) == completed) {
+    self->queue_empty_count_.store(self->queue_empty_count_.load(std::memory_order_relaxed) + 1,
+                                   std::memory_order_relaxed);
+  }
+  if (self->post_hook_.is_set()) {
     slot->self->post_hook_.invoke(TransactionInfo{static_cast<const uint8_t *>(trans->rx_buffer),
                                                   static_cast<uint32_t>(trans->trans_len), slot->index});
   }
@@ -124,7 +141,15 @@ void SPIPeripheralComponent::pump_task_(void *param) {
     esp_err_t err = spi_slave_get_trans_result(self->host_, &trans, portMAX_DELAY);  // NOLINT
     if (err != ESP_OK) {
       ESP_LOGW(TAG, "Reading transaction result failed: %s", esp_err_to_name(err));
+      vTaskDelay(1);
       continue;
+    }
+
+    // With no slot left, the hardware ignores the controller until the next requeue.
+    const uint32_t empty = self->queue_empty_count_.load(std::memory_order_relaxed);
+    if (empty != self->queue_empty_reported_ && self->queue_empty_warning_.allow(millis())) {
+      ESP_LOGW(TAG, "Transaction queue ran empty (%" PRIu32 " times); transfers in the gap are lost", empty);
+      self->queue_empty_reported_ = empty;
     }
 
     // trans_len counts every clock edge while CS was active and can exceed the buffer; a partial

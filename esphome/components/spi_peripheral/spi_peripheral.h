@@ -6,6 +6,7 @@
 
 #include <array>
 #include <atomic>
+#include <span>
 
 #include <driver/spi_slave.h>  // NOLINT
 #include <freertos/FreeRTOS.h>
@@ -22,6 +23,15 @@ enum class SPIMode : uint8_t {
   SPI_MODE_3 = 3,
 };
 
+class SPIPeripheralComponent;
+
+/// One transaction slot. The driver's callbacks only get the transaction, so its `user` field points back here.
+struct Slot {
+  spi_slave_transaction_t trans;  // NOLINT
+  SPIPeripheralComponent *self;
+  uint8_t index;
+};
+
 /// What a transaction hook is told about the transaction it was called for.
 struct TransactionInfo {
   /// The slot's receive buffer, transaction_size bytes long; null for the pre hook.
@@ -35,26 +45,34 @@ struct TransactionInfo {
 /// The device on a SPIPeripheralComponent bus. A peripheral has one controller, so a bus has one device.
 class SPIPeripheralDevice {
  public:
-  /// Called from the bus's pump task (not an interrupt) for each transaction in which at least one bit
-  /// was clocked. `bits` is the clock edges counted while CS was active; `len` is the bytes of `data` that
-  /// hold them, rounded up and at most transaction_size. A `bits` that is not a multiple of 8 means the
-  /// last byte is incomplete; one above transaction_size * 8 means the rest of the transfer was lost.
+  /// Called for each transaction in which at least one bit was clocked. `bits` is the clock edges counted
+  /// while CS was active; `len` is the bytes of `data` that hold them, rounded up and at most
+  /// transaction_size. A `bits` that is not a multiple of 8 means the last byte is incomplete; one above
+  /// transaction_size * 8 means the rest of the transfer was lost.
+  /// Runs on the bus's pump task, not the main loop: hand work to the main loop with defer() and do
+  /// not touch entities here.
   virtual void on_bytes_received(const uint8_t *data, size_t len, uint32_t bits) = 0;
 };
 
 class SPIPeripheralComponent final : public Component {
  public:
+  /// `slot_storage` holds queue_depth slots and `pool` 2 * transaction_size * queue_depth bytes, both
+  /// static buffers from code generation.
   SPIPeripheralComponent(InternalGPIOPin *mosi_pin, InternalGPIOPin *miso_pin, InternalGPIOPin *clk_pin,
                          InternalGPIOPin *cs_pin, SPIMode mode, uint8_t transaction_size, uint8_t queue_depth,
-                         spi_host_device_t host)
+                         spi_host_device_t host, std::span<Slot> slot_storage, uint8_t *pool)
       : mosi_pin_(mosi_pin),
         miso_pin_(miso_pin),
         clk_pin_(clk_pin),
         cs_pin_(cs_pin),
+        rx_pool_(pool),
+        tx_pool_(pool + static_cast<size_t>(transaction_size) * queue_depth),
         host_(host),
         mode_(mode),
         transaction_size_(transaction_size),
-        queue_depth_(queue_depth) {}
+        queue_depth_(queue_depth) {
+    this->slots_.init(slot_storage);
+  }
 
   void setup() override;
   void dump_config() override;
@@ -63,9 +81,9 @@ class SPIPeripheralComponent final : public Component {
   void set_device(SPIPeripheralDevice *device) { this->device_ = device; }
 
   /// Stages up to transaction_size bytes for the next slot the pump task requeues; safe from any task.
-  /// A later call replaces bytes not yet picked up. They are clocked out queue_depth transactions
-  /// later, behind the slots already queued, so this suits a continuous stream, not a reply to the
-  /// transaction in progress.
+  /// A later call replaces bytes not yet picked up, and a slot requeued with nothing staged sends zeros.
+  /// Staged bytes are clocked out queue_depth transactions later, behind the slots already queued, so this
+  /// suits a continuous stream, not a reply to the transaction in progress.
   void stage_tx_bytes(const uint8_t *data, size_t len);
 
   /// Runs in the SPI interrupt: IRAM only, no logging, heap or blocking.
@@ -74,19 +92,15 @@ class SPIPeripheralComponent final : public Component {
   /// `pre` runs once a slot is loaded and ready to be clocked, `post` once a transaction ends; either
   /// may be {}. A controller that waits for a handshake pin raised in `pre` never clocks into a slot
   /// that is not loaded yet (up to 23 us after the previous transaction on an ESP32-S3).
+  /// Set them before this bus's setup(): the interrupt reads them without a lock.
   void set_transaction_hooks(TransactionHook pre, TransactionHook post) {
     this->pre_hook_ = pre;
     this->post_hook_ = post;
   }
 
  protected:
-  // The driver's callbacks only get the transaction, so each slot's `user` field points here.
-  struct SlotContext {
-    SPIPeripheralComponent *self;
-    uint8_t index;
-  };
-
   static void pump_task_(void *param);
+  esp_err_t queue_(spi_slave_transaction_t *trans);                        // NOLINT
   void requeue_(spi_slave_transaction_t *trans);                           // NOLINT
   static void IRAM_ATTR s_post_setup_cb_(spi_slave_transaction_t *trans);  // NOLINT
   static void IRAM_ATTR s_post_trans_cb_(spi_slave_transaction_t *trans);  // NOLINT
@@ -97,19 +111,27 @@ class SPIPeripheralComponent final : public Component {
   InternalGPIOPin *cs_pin_;
   SPIPeripheralDevice *device_{nullptr};
   TaskHandle_t pump_task_handle_{nullptr};
+  uint8_t *rx_pool_;
+  uint8_t *tx_pool_;
   spi_host_device_t host_;
 
-  // Sized once in setup() from the per-instance config.
-  FixedVector<spi_slave_transaction_t> transactions_;  // NOLINT
-  FixedVector<SlotContext> slot_contexts_;
-  FixedVector<uint8_t> rx_pool_;
-  FixedVector<uint8_t> tx_pool_;
+  StaticFixedVector<Slot> slots_;
 
   TransactionHook pre_hook_{};
   TransactionHook post_hook_{};
 
-  std::atomic<size_t> next_tx_len_{0};
+  // Guards next_tx_data_ and next_tx_len_ between stage_tx_bytes() and the pump task.
+  portMUX_TYPE tx_lock_ = portMUX_INITIALIZER_UNLOCKED;
+  size_t next_tx_len_{0};
   std::array<uint8_t, SOC_SPI_MAXIMUM_BUFFER_SIZE> next_tx_data_{};
+
+  // Each has one writer: queued_total_ the pump task (and setup()), the others the post_trans interrupt.
+  // When a completion brings completed_total_ up to queued_total_, no slot is left for the hardware.
+  std::atomic<uint32_t> queued_total_{0};
+  std::atomic<uint32_t> completed_total_{0};
+  std::atomic<uint32_t> queue_empty_count_{0};
+  uint32_t queue_empty_reported_{0};
+  RateLimiter<10000> queue_empty_warning_;
 
   SPIMode mode_;
   uint8_t transaction_size_;
