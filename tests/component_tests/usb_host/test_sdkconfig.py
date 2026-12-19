@@ -2,6 +2,9 @@
 
 from collections.abc import Callable
 
+import pytest
+
+from esphome.components import usb_host
 from esphome.components.esp32 import RawSdkconfigValue
 from esphome.components.esp32.const import KEY_ESP32, KEY_SDKCONFIG_OPTIONS
 from esphome.core import CORE
@@ -72,3 +75,16 @@ def test_usb_host_hubs_respect_explicit_port_reset_recovery(
     ]
     assert isinstance(value, RawSdkconfigValue)
     assert value.value == "250"
+
+
+@pytest.mark.parametrize(
+    ("requests", "expected"),
+    [([], 1024), ([512], 1024), ([4096], 4096), ([2048, 4096, 3000], 4096)],
+)
+def test_control_transfer_size_takes_the_largest_request(
+    requests: list[int], expected: int
+) -> None:
+    """A client can ask for a larger buffer, never for one below the default."""
+    for size in requests:
+        usb_host.request_control_transfer_size(size)
+    assert usb_host.control_transfer_size() == expected
