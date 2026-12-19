@@ -9,6 +9,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/scheduler.h"
 
 namespace esphome {
 
@@ -411,15 +412,18 @@ void PollingComponent::call_setup() {
   this->setup();
 }
 
+// Only pollers registered with App are polled
 void PollingComponent::start_poller() {
-  // Register interval.
-  this->set_interval(InternalSchedulerID::POLLING_UPDATE, this->get_update_interval(), [this]() { this->update(); });
+  const uint32_t interval = this->get_update_interval();
+  if (interval == SCHEDULER_DONT_RUN) {
+    this->component_state_ &= ~COMPONENT_POLLER_ARMED;
+    return;
+  }
+  // Stagger the first update() as set_interval() does
+  this->arm_poller_(millis() + Scheduler::calculate_interval_offset(interval));
 }
 
-void PollingComponent::stop_poller() {
-  // Clear the interval to suspend component
-  this->cancel_interval(InternalSchedulerID::POLLING_UPDATE);
-}
+void PollingComponent::stop_poller() { this->component_state_ &= ~COMPONENT_POLLER_ARMED; }
 
 uint32_t PollingComponent::get_update_interval() const { return this->update_interval_; }
 

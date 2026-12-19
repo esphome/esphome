@@ -99,6 +99,15 @@ number:
     min_value: 0
     max_value: 17
     step: 1
+  - platform: tuya
+    id: tuya_number_restored
+    number_datapoint: 103
+    min_value: 0
+    max_value: 17
+    step: 1
+    datapoint_hidden:
+      datapoint_type: int
+      restore_value: true
 
 select:
   - platform: tuya
