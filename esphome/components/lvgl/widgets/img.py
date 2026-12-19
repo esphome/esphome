@@ -1,3 +1,4 @@
+from esphome.components.const import CONF_SCALE
 from esphome.components.image import INSTANCE_TYPE as IMAGE_TYPE
 from esphome.components.mapping import get_mapping_metadata
 import esphome.config_validation as cv
@@ -16,7 +17,6 @@ from ..defines import (
     CONF_MAPPING,
     CONF_PIVOT_X,
     CONF_PIVOT_Y,
-    CONF_SCALE,
     CONF_SRC,
     CONF_ZOOM,
 )
