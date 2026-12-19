@@ -85,6 +85,9 @@ class SPIPeripheralComponent final : public Component {
   float get_setup_priority() const override { return setup_priority::BUS; }
 
   void set_device(SPIPeripheralDevice *device) { this->device_ = device; }
+#ifdef USE_SPI_PERIPHERAL_CLK_GLITCH_FILTER
+  void set_clk_glitch_filter(bool enabled) { this->clk_glitch_filter_ = enabled; }
+#endif
 
   /// Stages up to transaction_size bytes for the next slot the pump task requeues; safe from any task.
   /// A later call replaces bytes not yet picked up, and a slot requeued with nothing staged sends zeros.
@@ -94,12 +97,13 @@ class SPIPeripheralComponent final : public Component {
 
   /// From the post hook only: sets the bytes the slot loaded next sends, `len` at most transaction_size and zeros
   /// after them, and returns that slot's index. The bytes of a slot are read when it is loaded, so this is the
-  /// way to answer the transaction that just ended in the next one.
+  /// way to answer the transaction that just ended in the next one. Bytes staged for that slot are dropped.
   uint8_t set_next_tx_bytes(const uint8_t *data, size_t len);
 
   /// Drops the queued slots, including the loaded one, and queues them again with `len` bytes (at most
   /// transaction_size) in slot 0, which is loaded first. Call it from the main loop while CS is inactive: a
   /// transfer in progress is cut short. It runs on the pump task; finished transactions are still delivered.
+  /// Does nothing until the bus has started, after every component's setup().
   void restart_tx(const uint8_t *data, size_t len);
 
   /// Whether the controller holds CS active now.
@@ -112,7 +116,7 @@ class SPIPeripheralComponent final : public Component {
   /// `pre` runs once a slot is loaded and ready to be clocked, `post` once a transaction ends; either
   /// may be {}. A controller that waits for a handshake pin raised in `pre` never clocks into a slot
   /// that is not loaded yet (up to 23 us after the previous transaction on an ESP32-S3).
-  /// Set them before this bus's setup(): the interrupt reads them without a lock.
+  /// Set them in the device's setup() at the latest: the interrupt reads them without a lock.
   void set_transaction_hooks(TransactionHook pre, TransactionHook post) {
     this->pre_hook_ = pre;
     this->post_hook_ = post;
@@ -168,6 +172,9 @@ class SPIPeripheralComponent final : public Component {
   uint8_t transaction_size_;
   uint8_t slot_size_;
   uint8_t queue_depth_;
+#ifdef USE_SPI_PERIPHERAL_CLK_GLITCH_FILTER
+  bool clk_glitch_filter_{false};
+#endif
 };
 
 }  // namespace esphome::spi_peripheral

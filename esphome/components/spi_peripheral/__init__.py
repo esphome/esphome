@@ -43,6 +43,7 @@ MULTI_CONF = True
 
 CONF_TRANSACTION_SIZE = "transaction_size"
 CONF_QUEUE_DEPTH = "queue_depth"
+CONF_CLK_GLITCH_FILTER = "clk_glitch_filter"
 # The smallest SOC_SPI_MAXIMUM_BUFFER_SIZE (hardware buffer, bytes) of any variant.
 SLOT_SIZE_MAX = 64
 
@@ -127,6 +128,15 @@ def _validate_transaction_size(config: ConfigType) -> ConfigType:
     return config
 
 
+def _validate_clk_glitch_filter(config: ConfigType) -> ConfigType:
+    if config[CONF_CLK_GLITCH_FILTER] and get_esp32_variant() == VARIANT_ESP32:
+        raise cv.Invalid(
+            "The original ESP32 has no glitch filter",
+            path=[CONF_CLK_GLITCH_FILTER],
+        )
+    return config
+
+
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
@@ -153,10 +163,13 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Optional(CONF_QUEUE_DEPTH, default=4): cv.int_range(min=2, max=16),
             cv.Optional(CONF_HOST, default="SPI2_HOST"): _validate_host,
+            # Drops clock pulses shorter than about 25 ns, so it is off for fast controllers.
+            cv.Optional(CONF_CLK_GLITCH_FILTER, default=False): cv.boolean,
         }
     ).extend(cv.COMPONENT_SCHEMA),
     cv.only_on_esp32,
     _validate_transaction_size,
+    _validate_clk_glitch_filter,
     # Arduino's SPIClass has no peripheral mode.
     cv.only_with_framework("esp-idf"),
 )
@@ -210,5 +223,8 @@ async def to_code(config: ConfigType) -> None:
         pool,
     )
     await cg.register_component(var, config)
+    if config[CONF_CLK_GLITCH_FILTER]:
+        cg.add_define("USE_SPI_PERIPHERAL_CLK_GLITCH_FILTER")
+        cg.add(var.set_clk_glitch_filter(True))
     # The default, but the bus asks for an interrupt that keeps running while flash is busy.
     add_idf_sdkconfig_option("CONFIG_SPI_SLAVE_ISR_IN_IRAM", True)  # NOLINT

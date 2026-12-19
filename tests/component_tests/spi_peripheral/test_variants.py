@@ -53,3 +53,23 @@ def test_transaction_size_limit_per_variant(
     else:
         with pytest.raises(cv.Invalid, match="at most 63 on the original ESP32"):
             spi_peripheral._validate_transaction_size(config)
+
+
+@pytest.mark.parametrize(
+    ("variant", "enabled", "accepted"),
+    [
+        (VARIANT_ESP32, True, False),
+        (VARIANT_ESP32, False, True),
+        (VARIANT_ESP32S3, True, True),
+    ],
+)
+def test_clk_glitch_filter_per_variant(
+    set_core_config: SetCoreConfigCallable, variant: str, enabled: bool, accepted: bool
+) -> None:
+    _set_variant(set_core_config, variant)
+    config = {spi_peripheral.CONF_CLK_GLITCH_FILTER: enabled}
+    if accepted:
+        assert spi_peripheral._validate_clk_glitch_filter(config) == config
+    else:
+        with pytest.raises(cv.Invalid, match="no glitch filter"):
+            spi_peripheral._validate_clk_glitch_filter(config)

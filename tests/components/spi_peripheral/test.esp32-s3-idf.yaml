@@ -1,0 +1,9 @@
+spi_peripheral:
+  id: peripheral_bus
+  mosi_pin: GPIO11
+  miso_pin:
+    number: GPIO13
+    drive_strength: 5mA
+  clk_pin: GPIO12
+  cs_pin: GPIO10
+  clk_glitch_filter: true

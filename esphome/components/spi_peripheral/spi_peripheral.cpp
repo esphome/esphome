@@ -5,6 +5,10 @@
 #include "esphome/core/gpio_pin.h"
 #include "esphome/core/log.h"
 
+#include <driver/gpio.h>
+#ifdef USE_SPI_PERIPHERAL_CLK_GLITCH_FILTER
+#include <driver/gpio_filter.h>
+#endif
 #include <esp_private/spi_slave_internal.h>  // NOLINT: declares spi_slave_queue_reset()
 
 #include <algorithm>
@@ -51,6 +55,25 @@ void SPIPeripheralComponent::setup() {
     this->mark_failed(LOG_STR("Bus init failed"));
     return;
   }
+
+  gpio_set_drive_capability(this->miso_pin_->get_pin_num(), this->miso_pin_->get_drive_strength());
+
+#ifdef USE_SPI_PERIPHERAL_CLK_GLITCH_FILTER
+  if (this->clk_glitch_filter_) {
+    gpio_pin_glitch_filter_config_t filter_config = {};
+    filter_config.clk_src = GLITCH_FILTER_CLK_SRC_DEFAULT;
+    filter_config.gpio_num = this->clk_pin_->get_pin_num();
+    gpio_glitch_filter_handle_t filter = nullptr;
+    err = gpio_new_pin_glitch_filter(&filter_config, &filter);
+    if (err == ESP_OK)
+      err = gpio_glitch_filter_enable(filter);
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "Clock glitch filter failed: %s", esp_err_to_name(err));
+      spi_slave_free(this->host_);  // NOLINT
+      this->mark_failed(LOG_STR("Clock glitch filter failed"));
+    }
+  }
+#endif
 }
 
 // Slots are queued only once every component is set up, so the device's hooks never run before
@@ -283,6 +306,9 @@ void SPIPeripheralComponent::dump_config() {
                 "  Device attached: %s",
                 static_cast<unsigned>(this->mode_), this->transaction_size_, this->queue_depth_,
                 static_cast<unsigned>(this->host_) + 1, YESNO(this->device_ != nullptr));
+#ifdef USE_SPI_PERIPHERAL_CLK_GLITCH_FILTER
+  ESP_LOGCONFIG(TAG, "  Clock glitch filter: %s", YESNO(this->clk_glitch_filter_));
+#endif
   if (this->device_ == nullptr && !this->post_hook_.is_set()) {
     ESP_LOGW(TAG, "No device attached; received bytes are dropped");
   }
