@@ -57,7 +57,7 @@ APIServer::APIServer() { global_api_server = this; }
 
 void APIServer::socket_failed_(const LogString *msg) {
   ESP_LOGW(TAG, "Socket %s: errno %d", LOG_STR_ARG(msg), errno);
-  this->destroy_socket_();
+  this->socket_.close();
 #ifdef USE_API_OUTGOING_CONNECTION
   // Dial-out needs no listener; degrade instead of stopping the component
   this->status_set_error(LOG_STR("listen socket failed"));
@@ -119,6 +119,8 @@ void APIServer::setup() {
         if (!c->send_message(req)) {
           API_LOG_MSG_DROPPED(TAG, "Disconnect request");
         }
+        // Close it even if the client ignores the request
+        c->flags_.next_close = true;
       }
     });
   }
@@ -134,18 +136,18 @@ void APIServer::setup() {
 
   // Listener last: on failure socket_failed_() returns early, and an
   // outgoing_connection build keeps dialing out without one
-  this->socket_ = socket::socket_ip_loop_monitored(SOCK_STREAM, 0).release();  // monitored for incoming connections
-  if (this->socket_ == nullptr) {
+  // monitored for incoming connections
+  if (!this->socket_.open(socket::IP_DOMAIN, SOCK_STREAM, 0, true)) {
     this->socket_failed_(LOG_STR("creation"));
     return;
   }
   int enable = 1;
-  int err = this->socket_->setsockopt(SOL_SOCKET, SO_REUSEADDR, &enable, sizeof(int));
+  int err = this->socket_.setsockopt(SOL_SOCKET, SO_REUSEADDR, &enable, sizeof(int));
   if (err != 0) {
     ESP_LOGW(TAG, "Socket reuseaddr: errno %d", errno);
     // we can still continue
   }
-  err = this->socket_->setblocking(false);
+  err = this->socket_.setblocking(false);
   if (err != 0) {
     this->socket_failed_(LOG_STR("nonblocking"));
     return;
@@ -159,13 +161,13 @@ void APIServer::setup() {
     return;
   }
 
-  err = this->socket_->bind((struct sockaddr *) &server, sl);
+  err = this->socket_.bind((struct sockaddr *) &server, sl);
   if (err != 0) {
     this->socket_failed_(LOG_STR("bind"));
     return;
   }
 
-  err = this->socket_->listen(this->listen_backlog_);
+  err = this->socket_.listen(this->listen_backlog_);
   if (err != 0) {
     this->socket_failed_(LOG_STR("listen"));
   }
@@ -173,7 +175,7 @@ void APIServer::setup() {
 
 void APIServer::loop() {
   // Accept new clients only if the socket exists and has incoming connections
-  if (this->socket_ && this->socket_->ready()) {
+  if (this->socket_.is_open() && this->socket_.ready()) {
     this->accept_new_connections_();
   }
 
@@ -217,6 +219,12 @@ void APIServer::loop() {
   if (!connected) {
     // Network is down - disconnect all clients
     for (auto &client : this->active_clients()) {
+#ifdef USE_API_LOOPBACK_CLIENTS
+      // A client on the IPv4 loopback address, such as one bridged from a serial port, does not need the network
+      if (client->flags_.loopback) {
+        continue;
+      }
+#endif
       client->on_fatal_error();
       client->log_client_(ESPHOME_LOG_LEVEL_WARN, LOG_STR("Network down; disconnect"));
     }
@@ -332,7 +340,7 @@ void __attribute__((flatten)) APIServer::accept_new_connections_() {
     struct sockaddr_storage source_addr;
     socklen_t addr_len = sizeof(source_addr);
 
-    auto sock = this->socket_->accept_loop_monitored((struct sockaddr *) &source_addr, &addr_len);
+    auto sock = this->socket_.accept_loop_monitored((struct sockaddr *) &source_addr, &addr_len);
     if (!sock)
       break;
 
@@ -349,7 +357,13 @@ void __attribute__((flatten)) APIServer::accept_new_connections_() {
 
     ESP_LOGD(TAG, "Accept %s", peername);
 
+#ifdef USE_API_LOOPBACK_CLIENTS
+    uint32_t ipv4;
+    this->add_client_(std::move(sock))->flags_.loopback =
+        socket::sockaddr_to_ipv4((struct sockaddr *) &source_addr, &ipv4) && (ntohl(ipv4) >> 24) == 127;
+#else
     this->add_client_(std::move(sock));
+#endif
   }
 }
 
@@ -414,8 +428,6 @@ void APIServer::dump_config() {
     this->homeassistant_dump_publisher_();
 #endif
 }
-
-void APIServer::handle_disconnect(APIConnection *conn) {}
 
 // The checks stay apart from the loop so a publish with no client builds no stack frame
 void APIServer::on_entity_state_(EntityBase &obj, uint16_t message_type, uint8_t estimated_size) {
@@ -555,8 +567,9 @@ void APIServer::handle_action_response(uint32_t call_id, bool success, StringRef
 #ifdef USE_API_HOMEASSISTANT_STATES
 void APIServer::add_state_subscription_(const char *entity_id, const char *attribute,
                                         Callback<void(StringRef)> callback, bool once) {
-  const HomeAssistantStateSubscription sub{entity_id, attribute, callback, once,
-                                           static_cast<uint16_t>(strlen(entity_id))};
+  const HomeAssistantStateSubscription sub{
+      entity_id, attribute, callback, once,
+      HomeAssistantStateSubscription::unsent_entity_id_len(strlen(entity_id), once)};
 #ifdef HOMEASSISTANT_STATE_SUBSCRIPTION_COUNT
   static constexpr size_t COUNTED_SLOTS = HOMEASSISTANT_STATE_SUBSCRIPTION_COUNT;
   if (this->state_subs_.size() < COUNTED_SLOTS) {
@@ -575,23 +588,22 @@ void APIServer::add_extra_state_subscription_(const HomeAssistantStateSubscripti
 }
 
 // Strings and callback of a std::string subscription; never freed, so the record's pointers stay valid
-template<typename F> struct OwnedStateSubscription {
+struct OwnedStateSubscription {
   std::string entity_id;
   std::string attribute;
-  F callback;
+  std::function<void(StringRef)> callback;
 };
 
-template<typename F>
 static APIServer::HomeAssistantStateSubscription make_owned_state_subscription(std::string entity_id,
-                                                                               optional<std::string> attribute, F &&f,
+                                                                               optional<std::string> attribute,
+                                                                               std::function<void(StringRef)> &&f,
                                                                                bool once) {
   // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
-  auto *owned = new OwnedStateSubscription<std::decay_t<F>>{
-      std::move(entity_id), attribute.has_value() ? std::move(*attribute) : std::string(), std::forward<F>(f)};
+  auto *owned = new OwnedStateSubscription{std::move(entity_id),
+                                           attribute.has_value() ? std::move(*attribute) : std::string(), std::move(f)};
   return {owned->entity_id.c_str(), attribute.has_value() ? owned->attribute.c_str() : nullptr,
-          // A legacy std::string callback gets a copy through StringRef's conversion
           Callback<void(StringRef)>::create([owned](StringRef state) { owned->callback(state); }), once,
-          static_cast<uint16_t>(owned->entity_id.size())};
+          APIServer::HomeAssistantStateSubscription::unsent_entity_id_len(owned->entity_id.size(), once)};
 }
 
 // Not in state_subs_: its slots are counted for the homeassistant entities
@@ -607,35 +619,30 @@ void APIServer::get_home_assistant_state(std::string entity_id, optional<std::st
       make_owned_state_subscription(std::move(entity_id), std::move(attribute), std::move(f), true));
 }
 
-// Legacy std::string callback (for custom_api_device.h)
-void APIServer::subscribe_home_assistant_state(std::string entity_id, optional<std::string> attribute,
-                                               std::function<void(const std::string &)> &&f) {
-  this->add_extra_state_subscription_(
-      make_owned_state_subscription(std::move(entity_id), std::move(attribute), std::move(f), false));
-}
-
-void APIServer::get_home_assistant_state(std::string entity_id, optional<std::string> attribute,
-                                         std::function<void(const std::string &)> &&f) {
-  this->add_extra_state_subscription_(
-      make_owned_state_subscription(std::move(entity_id), std::move(attribute), std::move(f), true));
-}
-
-const APIServer::HomeAssistantStateSubscription *APIServer::get_state_sub(size_t index) const {
-  std::span<const HomeAssistantStateSubscription> counted = this->state_sub_list_(false);
+APIServer::HomeAssistantStateSubscription *APIServer::get_state_sub(size_t index) {
+  std::span<HomeAssistantStateSubscription> counted = this->state_sub_list_(false);
   if (index < counted.size())
     return &counted[index];
   index -= counted.size();
-  std::span<const HomeAssistantStateSubscription> extra = this->state_sub_list_(true);
+  std::span<HomeAssistantStateSubscription> extra = this->state_sub_list_(true);
   return index < extra.size() ? &extra[index] : nullptr;
+}
+
+void APIServer::disarm_state_gets() {
+  for (bool extra : {false, true}) {
+    for (auto &sub : this->state_sub_list_(extra))
+      sub.mark_done();
+  }
 }
 
 #ifdef USE_API_WIZARD_LINKED_INPUTS
 void APIServer::update_state_subscription_entity_id(const char *entity_id) {
-  const auto len = static_cast<uint16_t>(strlen(entity_id));
+  const size_t len = strlen(entity_id);
   auto update = [entity_id, len](HomeAssistantStateSubscription *it, HomeAssistantStateSubscription *end) {
     for (; it != end; ++it) {
+      // A get waits for the resend of the new id, like a new subscription
       if (it->entity_id == entity_id)
-        it->entity_id_len = len;
+        it->entity_id_len = HomeAssistantStateSubscription::unsent_entity_id_len(len, it->once);
     }
   };
 #ifdef HOMEASSISTANT_STATE_SUBSCRIPTION_COUNT
@@ -748,7 +755,7 @@ bool APIServer::is_connected_with_state_subscription() const {
 }
 
 #ifdef USE_LOGGER
-void APIServer::on_log(uint8_t level, const char *tag, const char *message, size_t message_len) {
+void APIServer::on_log(uint8_t level, const char * /*tag*/, const char *message, size_t message_len) {
   if (this->shutting_down_) {
     // Don't try to send logs during shutdown
     // as it could result in a recursion and
@@ -757,7 +764,7 @@ void APIServer::on_log(uint8_t level, const char *tag, const char *message, size
   }
   for (auto &c : this->active_clients()) {
     if (!c->flags_.remove && c->get_log_subscription_level() >= level)
-      c->try_send_log_message(level, tag, message, message_len);
+      c->try_send_log_message(level, message, message_len);
   }
 }
 #endif
@@ -777,7 +784,7 @@ void APIConnection::send_shutdown_disconnect_() {
   // Queued states first: Home Assistant mishandles states after DisconnectRequest (#22610).
   // Not with deep sleep: its entities stay available, and the disconnect must not wait on a slow link
   this->flags_.state_subscription = false;
-  this->destroy_active_iterator_();
+  this->active_iterator_ = ActiveIterator::NONE;
   // process_batch_ first flushes any overflow without blocking; stop once the queue stops shrinking
   for (size_t left = this->deferred_batch_.size(); left != 0;) {
     this->process_batch_();
@@ -800,7 +807,7 @@ void APIServer::on_shutdown() {
   this->shutting_down_ = true;
 
   // Close the listening socket to prevent new connections
-  this->destroy_socket_();
+  this->socket_.close();
 #ifdef USE_API_OUTGOING_CONNECTION
   this->outgoing_conn_.on_shutdown();
 #endif

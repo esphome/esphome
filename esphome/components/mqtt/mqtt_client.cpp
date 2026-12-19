@@ -61,8 +61,8 @@ static void load_session_fingerprint([[maybe_unused]] uint32_t *fingerprint) {
   s_session_fingerprint_pref = global_preferences->make_preference<uint32_t>(SESSION_FINGERPRINT_HASH, false);
   s_session_fingerprint_pref.load(fingerprint);
 #elif defined(USE_MQTT_SESSION_FINGERPRINT_RTC_NOINIT)
-  rtc_pref_decode(s_session_fingerprint, SESSION_FINGERPRINT_HASH, 1, reinterpret_cast<uint8_t *>(fingerprint),
-                  sizeof(*fingerprint));
+  rtc_pref_decode_record(reinterpret_cast<const uint8_t *>(s_session_fingerprint), SESSION_FINGERPRINT_HASH,
+                         sizeof(*fingerprint), reinterpret_cast<uint8_t *>(fingerprint), sizeof(*fingerprint));
 #endif
 }
 
@@ -70,8 +70,8 @@ static void store_session_fingerprint([[maybe_unused]] const uint32_t *fingerpri
 #ifdef USE_ESP8266
   s_session_fingerprint_pref.save(fingerprint);
 #elif defined(USE_MQTT_SESSION_FINGERPRINT_RTC_NOINIT)
-  rtc_pref_encode(s_session_fingerprint, SESSION_FINGERPRINT_HASH, 1, reinterpret_cast<const uint8_t *>(fingerprint),
-                  sizeof(*fingerprint));
+  rtc_pref_encode_record(reinterpret_cast<uint8_t *>(s_session_fingerprint), SESSION_FINGERPRINT_HASH,
+                         sizeof(*fingerprint), reinterpret_cast<const uint8_t *>(fingerprint), sizeof(*fingerprint));
 #endif
 }
 #endif
@@ -748,7 +748,9 @@ static StringRef copied_topic_builder(const void *context, std::span<char, MQTT_
 
 MQTTTopicSource static_topic(const char *topic) { return {static_topic_builder, topic}; }
 
-static_assert(MQTT_DEFAULT_TOPIC_MAX_LEN == 248, "update MQTT_DEFAULT_TOPIC_MAX_LEN in mqtt/__init__.py");
+// The sub-device segment only grows the buffer, so the Python size stays a safe lower bound
+static_assert(MQTT_DEFAULT_TOPIC_MAX_LEN - MQTT_SUB_DEVICE_SEGMENT_MAX_LEN == 248,
+              "update MQTT_DEFAULT_TOPIC_MAX_LEN in mqtt/__init__.py");
 
 #ifdef USE_ESP8266
 // mqtt/__init__.py picks this source only for topics that fit
