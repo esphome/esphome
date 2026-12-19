@@ -9,7 +9,6 @@ import pytest
 
 from esphome.automation import (
     _COLLECTED_ACTION,
-    _INLINE_COLLECTOR,
     ACTION_REGISTRY,
     CONDITION_REGISTRY,
     CONF_CHOICE_ID,
@@ -44,8 +43,6 @@ from esphome.automation import (
     WhileAction,
     XorCondition,
     _float_bits,
-    _InlineAsync,
-    _InlineCollector,
     _shadow_iteration,
     apply_action_builder,
     apply_parent,
@@ -54,7 +51,6 @@ from esphome.automation import (
     bind_lambda,
     build_action,
     build_action_list,
-    build_async_action,
     build_automation_lists,
     build_callback_automation,
     build_callback_automations,
@@ -81,7 +77,6 @@ from esphome.automation import (
     register_apply_condition,
     register_bare_action,
     register_bare_condition,
-    register_component_now,
     register_condition,
     register_parented_action,
     register_parented_condition,
@@ -4237,43 +4232,3 @@ async def test_new_automation(mock_cg: MockCodegen) -> None:
 def test_float_bits(value: float, bits: int) -> None:
     """A priority is a float's bit pattern; out of range is signed infinity."""
     assert _float_bits(value) == bits
-
-
-def test_build_async_action_emits_the_plain_action() -> None:
-    """Outside a plan being collected, the plain action is declared at once."""
-    action_id = ID("wait", type=WaitUntilAction)
-    emit = MagicMock(return_value=MockObj("wait"))
-    emit_folded = MagicMock()
-
-    result = build_async_action(action_id, emit, emit_folded)
-
-    assert result is emit.return_value
-    emit.assert_called_once_with(action_id)
-    emit_folded.assert_not_called()
-
-
-def test_build_async_action_leaves_a_collected_action_in_the_plan() -> None:
-    """While its action is collected, nothing is declared: the plan gets both builders."""
-    action_id = ID("wait", type=WaitUntilAction)
-    emit = MagicMock()
-    emit_folded = MagicMock()
-    collector = _InlineCollector(action_id, "'wait_until' (wait)")
-    token = _INLINE_COLLECTOR.set(collector)
-    try:
-        result = build_async_action(action_id, emit, emit_folded)
-    finally:
-        _INLINE_COLLECTOR.reset(token)
-
-    assert result is _COLLECTED_ACTION
-    assert collector.action == _InlineAsync(action_id, emit, emit_folded)
-    emit.assert_not_called()
-    emit_folded.assert_not_called()
-
-
-def test_register_component_now_registers_without_a_coroutine() -> None:
-    """It registers the component with an empty config, through the sync half of register_component."""
-    var = MockObj("wait")
-    with patch("esphome.automation._register_component") as register:
-        register_component_now(var)
-
-    register.assert_called_once_with(var, {})
