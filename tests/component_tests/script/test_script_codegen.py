@@ -321,6 +321,7 @@ REGISTRATION_ORDER_CASES = [
     pytest.param("order_script_wait_then_wait", 2, id="script_wait_then_wait_until"),
     pytest.param("order_folded_then_plain", 2, id="folded_then_plain"),
     pytest.param("order_named_then_folded", 2, id="own_id_then_folded"),
+    pytest.param("order_folded_script_waits", 2, id="folded_script_waits"),
 ]
 
 

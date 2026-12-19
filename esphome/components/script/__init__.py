@@ -301,10 +301,12 @@ automation.register_apply_action(
 async def script_wait_action_to_code(config, action_id, template_arg, args):
     full_id, paren = await cg.get_variable_with_full_id(config[CONF_ID])
     wait_args = cg.TemplateArguments(full_id.type, *template_arg)
+    # Declared when the plan is emitted, but registered where it is in the YAML
+    registration = cg.reserve_component_registration()
 
     def emit(id_: ID) -> MockObj:
         var = cg.new_Pvariable(id_, wait_args, paren)
-        cg.register_component_now(var, {})
+        registration.register(var)
         return var
 
     def emit_folded(id_: ID, fns: list[Any]) -> MockObj:
@@ -317,7 +319,7 @@ async def script_wait_action_to_code(config, action_id, template_arg, args):
             constexpr=False,
         )
         var = cg.new_Pvariable(id_, wait_args, entry)
-        cg.register_component_now(var, {})
+        registration.register(var)
         return var
 
     if (

@@ -188,6 +188,14 @@ script:
       - wait_until:
           lambda: return id(counter) > 10;
 
+  - id: order_folded_script_waits
+    then:
+      - logger.log: "ORDER script first"
+      - script.wait: inline_single
+      - logger.log: "ORDER script second"
+      - type_id: order_named_script_wait
+        script.wait: inline_single
+
   - id: wait_after_only
     then:
       - wait_until:
