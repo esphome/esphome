@@ -35,10 +35,32 @@ __attribute__((always_inline)) inline void word_store(void *ptr, uint32_t value)
 #endif
 }
 
-/// `words` zeroed words from the 32-bit-only IRAM heap on the original ESP32 when it has room, internal DRAM
-/// otherwise (plain malloc() elsewhere); nullptr if the heap is exhausted, `words` is 0 or its byte size does not
-/// fit a size_t, which callers must check. Release with free().
+/// `words` zeroed words: from the 32-bit-only IRAM heap on the original ESP32 or the IRAM left after the code on
+/// the ESP8266 when they have room, DRAM otherwise (plain malloc() elsewhere); nullptr if the heap is exhausted,
+/// `words` is 0 or its byte size does not fit a size_t, which callers must check. Firmware never frees a block, on
+/// any platform: on the ESP8266 it may be IRAM that free() cannot take back, and a caller cannot tell. Word-only
+/// buffers live for the whole run.
 void *word_only_calloc(size_t words);
+
+/// Bytes of IRAM after the code still free for word_only_calloc() on the ESP8266; 0 elsewhere. Also 0 with the
+/// core's IRAM heap (MMU_IRAM_HEAP), which owns that IRAM: 0 then does not mean IRAM is exhausted.
+size_t word_only_iram_free();
+
+namespace word_only_internal {
+/// Bytes from `addr` up to the next word boundary.
+constexpr size_t word_padding(uintptr_t addr) { return (4 - (addr & 3)) & 3; }
+/// Bytes from `start` to `end`; 0 when the code already reaches past `end`.
+constexpr size_t tail_bytes(uintptr_t start, uintptr_t end) { return start < end ? end - start : 0; }
+/// Take `bytes` at `next` when the `left` bytes there hold them, advancing `next`; nullptr otherwise. Never given
+/// back.
+inline void *bump(char *&next, size_t left, size_t bytes) {
+  if (bytes > left)
+    return nullptr;
+  char *block = next;
+  next += bytes;
+  return block;
+}
+}  // namespace word_only_internal
 
 /// `count` zeroed elements from word_only_calloc(); only uint32_t and pointer slots, which are always accessed whole.
 template<typename T> T *word_only_alloc(size_t count) {
