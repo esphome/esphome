@@ -146,6 +146,21 @@ script:
       - wait_until:
           lambda: return id(counter) > 3;
 
+  - id: lone_wait_with_timeout
+    then:
+      - wait_until:
+          condition:
+            lambda: return id(counter) > 4;
+          timeout: 3s
+
+  - id: wait_then_script_wait
+    then:
+      - wait_until:
+          condition:
+            lambda: return id(counter) > 5;
+          timeout: 4s
+      - script.wait: inline_single
+
   - id: wait_after_only
     then:
       - wait_until:

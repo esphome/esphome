@@ -289,6 +289,29 @@ def test_wait_until_timeout_is_in_the_fold_entry(
     assert f"{wait}->set_timeout_value(" not in main_cpp
 
 
+# A wait_until in a plan that took no inline run: the plan declares the plain object, with its timeout
+PLAIN_FROM_PLAN_CASES = [
+    pytest.param("lone_wait_with_timeout", "3000", id="alone"),
+    pytest.param("wait_then_script_wait", "4000", id="next_to_script_wait"),
+]
+
+
+@pytest.mark.parametrize(("script", "timeout"), PLAIN_FROM_PLAN_CASES)
+def test_wait_until_without_runs_is_plain_from_the_plan(
+    generate_main: Callable[[str | Path], str], script: str, timeout: str
+) -> None:
+    """A collected wait_until with no inline neighbor is its plain class, timeout set and registered."""
+    main_cpp = generate_main(CONFIG)
+    wait = _actions_of(main_cpp, _automation(main_cpp, script))[0]
+    assert re.fullmatch(r"WaitUntilAction<>\(\w+\)", constructed(main_cpp, wait))
+    assert re.search(
+        rf"\b{wait}->set_timeout_value\(.*?return {timeout};", main_cpp, re.DOTALL
+    )
+    assert main_cpp.index(f"new({wait})") < main_cpp.index(
+        f"App.register_component_({wait}"
+    )
+
+
 def test_wait_until_takes_only_the_run_after(
     generate_main: Callable[[str | Path], str],
 ) -> None:
