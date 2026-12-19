@@ -20,9 +20,10 @@ enum class EventPoolStorage : uint8_t {
   EVENT_POOL_STORAGE_INLINE,
   /// Objects from internal RAM, free list slot array from word_only_alloc().
   EVENT_POOL_STORAGE_WORD_ONLY_SLOTS,
-  /// Slot array and objects from the word-only heap. Objects are zeroed a word at a time and never constructed,
-  /// destroyed or given release(); T must be trivial, whole words and word aligned, and the caller may touch an
-  /// object only through word_load()/word_store() or word_copy_in()/word_copy_out().
+  /// Slot array and objects from the word-only heap. Objects are zeroed a word at a time when first created and
+  /// never constructed, destroyed or given release(): a reused object keeps what its last user stored, so set every
+  /// field read. T must be trivial, whole words and word aligned, and the caller may touch an object only through
+  /// word_load()/word_store() or word_copy_in()/word_copy_out().
   EVENT_POOL_STORAGE_WORD_ONLY,
 };
 

@@ -14,6 +14,7 @@ from typing import BinaryIO
 SHN_UNDEF = 0
 SHT_PROGBITS = 1
 SHT_SYMTAB = 2
+SHT_STRTAB = 3
 SHF_ALLOC = 0x2
 _HEADER_SIZE = 52  # sizeof(Elf32_Ehdr)
 _SHDR_SIZE = 40  # sizeof(Elf32_Shdr)
@@ -76,8 +77,11 @@ def section_headers(elf: Path) -> list[Section]:
 def symbol_values(elf: Path, names: Iterable[str]) -> dict[str, int]:
     """Values of the named symbols, reading only the symbol and string tables.
 
-    A name defined twice with different values is ambiguous and raises ``ValueError``.
+    A name defined twice with different values is ambiguous: a link that went wrong, not a damaged file, so it
+    raises ``EsphomeError``.
     """
+    from esphome.core import EsphomeError
+
     # Compared as bytes, so the other symbols are never decoded
     wanted = {name.encode(): name for name in names}
     found: dict[str, int] = {}
@@ -91,6 +95,7 @@ def symbol_values(elf: Path, names: Iterable[str]) -> dict[str, int]:
                 section.entsize < _SYM_SIZE
                 or section.size % section.entsize
                 or section.link >= len(sections)
+                or sections[section.link].type != SHT_STRTAB
             ):
                 raise ValueError(f"{elf} has an invalid symbol table")
             symbols = _read_range(f, elf, size, section, "symbol table")
@@ -107,5 +112,5 @@ def symbol_values(elf: Path, names: Iterable[str]) -> dict[str, int]:
                 if (name := wanted.get(strings[st_name:end])) is None:
                     continue
                 if found.setdefault(name, st_value) != st_value:
-                    raise ValueError(f"{elf} defines {name} twice")
+                    raise EsphomeError(f"{elf} defines {name} twice")
     return found
