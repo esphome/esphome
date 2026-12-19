@@ -1,6 +1,5 @@
 #pragma once
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 
@@ -17,7 +16,9 @@ template<typename Symbol>
 __attribute__((always_inline)) inline size_t encode_bytes(const void *data, size_t size, size_t index,
                                                           size_t symbols_free, Symbol *symbols, const Symbol &bit0,
                                                           const Symbol &bit1) {
-  const size_t count = std::min(symbols_free / RMT_SYMBOLS_PER_BYTE, size - index);
+  // No std::min: unoptimized builds may call it out of line from flash, which the RMT interrupt must not do
+  const size_t room = symbols_free / RMT_SYMBOLS_PER_BYTE;
+  const size_t count = room < size - index ? room : size - index;
   const auto *next = static_cast<const uint32_t *>(data) + index / 4;
   // A call can start mid-word
   uint32_t word = word_load(next++) >> (index % 4 * 8);

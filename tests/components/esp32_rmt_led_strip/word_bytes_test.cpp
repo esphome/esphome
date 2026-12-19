@@ -25,6 +25,7 @@ std::array<uint8_t, 92> colors() {
 // What the one-byte-per-call encoder sent: 8 symbols per byte, most significant bit first
 std::vector<uint32_t> one_byte_per_call(const uint8_t *bytes, size_t size) {
   std::vector<uint32_t> stream;
+  stream.reserve(size * RMT_SYMBOLS_PER_BYTE);
   for (size_t i = 0; i < size * RMT_SYMBOLS_PER_BYTE; i++)
     stream.push_back((bytes[i / 8] & (0x80 >> (i % 8))) ? BIT1 : BIT0);
   return stream;
