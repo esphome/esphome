@@ -40,8 +40,9 @@ CaptivePortal = captive_portal_ns.class_("CaptivePortal", cg.Component)
 
 
 def _require_plain_http(config: ConfigType) -> ConfigType:
-    # Phones check for a captive portal over plain HTTP.
-    web_server_idf.require_plain_http(DOMAIN)
+    # Phones check for a captive portal over plain HTTP. Over HTTPS the portal still
+    # works, without the phone's prompt, so the HTTPS component may allow it.
+    web_server_idf.require_plain_http(DOMAIN, overridable=True)
     return config
 
 

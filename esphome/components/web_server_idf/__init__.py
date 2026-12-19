@@ -37,6 +37,10 @@ class WebServerIdfData:
     ssl: bool = False  # a component serves HTTPS (consume_ssl_sockets() was called)
     # Consumers that need plain HTTP (require_plain_http() was called)
     plain_http: list[str] = field(default_factory=list)
+    # Those of them that still work over HTTPS, with less, if the HTTPS component allows it
+    overridable: set[str] = field(default_factory=set)
+    # Consumers the HTTPS component accepts alongside HTTPS (allow_with_https() was called)
+    allowed: set[str] = field(default_factory=set)
 
 
 _get_data = core_data_accessor(DOMAIN, WebServerIdfData)
@@ -57,12 +61,31 @@ def consume_ssl_sockets(config: ConfigType) -> ConfigType:
     return config
 
 
-def require_plain_http(consumer: str) -> None:
+def require_plain_http(consumer: str, *, overridable: bool = False) -> None:
     """Record that consumer needs the shared web server to speak plain HTTP.
 
     Call during config validation; HTTPS is then rejected in final validation.
+    With overridable, consumer still works over HTTPS but loses something, and
+    the component serving HTTPS may accept that with allow_with_https().
     """
-    _get_data().plain_http.append(consumer)
+    data = _get_data()
+    data.plain_http.append(consumer)
+    if overridable:
+        data.overridable.add(consumer)
+
+
+def allow_with_https(consumer: str) -> None:
+    """Accept consumer alongside the HTTPS this component serves.
+
+    For a component that calls consume_ssl_sockets() and knows what consumer
+    loses over HTTPS. For captive_portal: phones look for a portal over plain
+    HTTP, so while HTTPS is served they don't open the setup page by themselves;
+    it's still served at https://<access point address>/. A component that
+    serves plain HTTP until it has a certificate keeps the prompt for setup.
+    Call during config validation; consumer must call require_plain_http()
+    with overridable.
+    """
+    _get_data().allowed.add(consumer)
 
 
 CONFIG_SCHEMA = cv.All(
@@ -108,8 +131,11 @@ def _final_validate(config: ConfigType) -> None:
     # tls_handshake_timeout_ms, which keeps a stalled client from holding the server task, is new in 5.5.
     if idf_version() < cv.Version(5, 5, 0):
         raise cv.Invalid("HTTPS needs ESP-IDF 5.5 or later")
-    if data.plain_http:
-        names = ", ".join(data.plain_http)
+    if fixed := sorted(data.allowed - data.overridable):
+        names = ", ".join(fixed)
+        raise cv.Invalid(f"HTTPS can't be allowed with {names}")
+    if blocking := [n for n in data.plain_http if n not in data.allowed]:
+        names = ", ".join(blocking)
         raise cv.Invalid(f"HTTPS can't be used together with {names} yet")
 
 

@@ -122,3 +122,23 @@ def test_ssl_on_arduino_checks_its_idf_version(
 
     assert read_config({}) is not None
     assert idf_version() >= cv.Version(5, 5, 0)
+
+
+def test_ssl_allows_captive_portal(
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """The component serving HTTPS may accept the captive portal, which then works without the phone's prompt."""
+    CORE.config_path = component_config_path("https_allows_captive_portal.yaml")
+
+    assert read_config({}) is not None
+
+
+def test_ssl_cant_allow_components_that_need_plain_http(
+    component_config_path: Callable[[str], Path],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Components that can't work over HTTPS can't be allowed alongside it."""
+    CORE.config_path = component_config_path("https_allows_web_server.yaml")
+
+    assert read_config({}) is None
+    assert "HTTPS can't be allowed with web_server" in capsys.readouterr().out
