@@ -17,16 +17,24 @@ static constexpr uint32_t COMPLETE_TIMEOUT_ID = 0;
 static constexpr uint32_t RMT_SYMBOL_DURATION_MAX = 0x7FFF;
 
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 1)
+static inline uint16_t IRAM_ATTR read_half(const void *data, size_t index) {
+#ifdef USE_REMOTE_TRANSMITTER_WORD_BUFFER
+  // Whole-word read: the buffer may be in 32-bit-only IRAM
+  return rmt_half_at(data, index);
+#else
+  return static_cast<const rmt_symbol_half_t *>(data)[index].val;
+#endif
+}
+
 static size_t IRAM_ATTR HOT encoder_callback(const void *data, size_t size, size_t written, size_t free,
                                              rmt_symbol_word_t *symbols, bool *done, void *arg) {
   auto *store = static_cast<RemoteTransmitterComponentStore *>(arg);
-  const auto *encoded = static_cast<const rmt_symbol_half_t *>(data);
   size_t length = size / sizeof(rmt_symbol_half_t);
   size_t count = 0;
 
   // copy symbols
   for (size_t i = 0; i < free; i++) {
-    uint16_t sym_0 = encoded[store->index++].val;
+    uint16_t sym_0 = read_half(data, store->index++);
     if (store->index >= length) {
       store->index = 0;
       store->times--;
@@ -36,7 +44,7 @@ static size_t IRAM_ATTR HOT encoder_callback(const void *data, size_t size, size
         return count;
       }
     }
-    uint16_t sym_1 = encoded[store->index++].val;
+    uint16_t sym_1 = read_half(data, store->index++);
     if (store->index >= length) {
       store->index = 0;
       store->times--;
