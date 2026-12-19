@@ -80,6 +80,7 @@ class SPIPeripheralComponent final : public Component {
   }
 
   void setup() override;
+  void loop() override;
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::BUS; }
 
@@ -91,7 +92,8 @@ class SPIPeripheralComponent final : public Component {
   /// suits a continuous stream, not a reply to the transaction in progress.
   void stage_tx_bytes(const uint8_t *data, size_t len);
 
-  /// Runs in the SPI interrupt: IRAM only, no logging, heap or blocking.
+  /// Runs in the SPI interrupt, also while flash is busy: code in IRAM and data in RAM only, no logging,
+  /// heap or blocking.
   using TransactionHook = InstanceCallback<void(const TransactionInfo &)>;
 
   /// `pre` runs once a slot is loaded and ready to be clocked, `post` once a transaction ends; either
@@ -105,6 +107,7 @@ class SPIPeripheralComponent final : public Component {
 
  protected:
   static void pump_task(void *param);
+  void start_();
   esp_err_t queue_(spi_slave_transaction_t *trans);                        // NOLINT
   void requeue_(spi_slave_transaction_t *trans);                           // NOLINT
   static void IRAM_ATTR s_post_setup_cb_(spi_slave_transaction_t *trans);  // NOLINT

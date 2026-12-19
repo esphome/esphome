@@ -1,6 +1,7 @@
 #ifdef USE_ESP32
 
 #include "spi_peripheral.h"
+#include "esphome/core/application.h"
 #include "esphome/core/gpio_pin.h"
 #include "esphome/core/log.h"
 
@@ -15,10 +16,12 @@ ESPHOME_LOG_TAG(TAG, "spi_peripheral");
 static constexpr size_t PUMP_TASK_STACK_SIZE = 4096;
 // Above the main loop task, so a finished slot is requeued promptly.
 static constexpr UBaseType_t PUMP_TASK_PRIORITY = 5;
+// Results handled back to back before the pump task gives the main loop a tick, so a controller
+// that never pauses cannot starve it.
+static constexpr uint32_t PUMP_BURST_MAX = 64;
 
 void SPIPeripheralComponent::setup() {
-  this->mosi_pin_->setup();
-  this->miso_pin_->setup();
+  // MOSI and MISO are left to the driver: set up as outputs here, they would drive the lines.
   this->clk_pin_->setup();
   this->cs_pin_->setup();
 
@@ -28,6 +31,8 @@ void SPIPeripheralComponent::setup() {
   bus_config.sclk_io_num = this->clk_pin_->get_pin_num();
   bus_config.quadwp_io_num = -1;
   bus_config.quadhd_io_num = -1;
+  // Flash writes (preferences, OTA) would otherwise hold the interrupt off and stall the queue.
+  bus_config.intr_flags = ESP_INTR_FLAG_IRAM;
 
   spi_slave_interface_config_t peripheral_config = {};  // NOLINT
   peripheral_config.mode = static_cast<uint8_t>(this->mode_);
@@ -44,7 +49,18 @@ void SPIPeripheralComponent::setup() {
     this->mark_failed(LOG_STR("Bus init failed"));
     return;
   }
+}
 
+// Slots are queued only once every component is set up, so the device's hooks never run before
+// its own setup().
+void SPIPeripheralComponent::loop() {
+  if (!App.is_setup_complete())
+    return;
+  this->disable_loop();
+  this->start_();
+}
+
+void SPIPeripheralComponent::start_() {
   // Every slot is queued up front so the hardware always has one loaded.
   for (uint8_t i = 0; i < this->queue_depth_; i++) {
     Slot *slot = this->slots_.emplace_back();
@@ -56,7 +72,7 @@ void SPIPeripheralComponent::setup() {
     slot->trans.tx_buffer = &this->tx_pool_[i * this->slot_size_];
     slot->trans.user = slot;
 
-    err = this->queue_(&slot->trans);
+    esp_err_t err = this->queue_(&slot->trans);
     if (err != ESP_OK) {
       ESP_LOGE(TAG, "Queueing transaction failed: %s", esp_err_to_name(err));
       spi_slave_free(this->host_);  // NOLINT
@@ -138,9 +154,14 @@ void IRAM_ATTR SPIPeripheralComponent::s_post_trans_cb_(spi_slave_transaction_t 
 
 void SPIPeripheralComponent::pump_task(void *param) {
   auto *self = static_cast<SPIPeripheralComponent *>(param);
+  uint32_t burst = 0;
   while (true) {
-    spi_slave_transaction_t *trans;                                                  // NOLINT
-    esp_err_t err = spi_slave_get_trans_result(self->host_, &trans, portMAX_DELAY);  // NOLINT
+    spi_slave_transaction_t *trans;                                      // NOLINT
+    esp_err_t err = spi_slave_get_trans_result(self->host_, &trans, 0);  // NOLINT
+    if (err == ESP_ERR_TIMEOUT) {
+      burst = 0;
+      err = spi_slave_get_trans_result(self->host_, &trans, portMAX_DELAY);  // NOLINT
+    }
     if (err != ESP_OK) {
       ESP_LOGW(TAG, "Reading transaction result failed: %s", esp_err_to_name(err));
       vTaskDelay(1);
@@ -163,6 +184,10 @@ void SPIPeripheralComponent::pump_task(void *param) {
     }
 
     self->requeue_(trans);
+    if (++burst >= PUMP_BURST_MAX) {
+      burst = 0;
+      vTaskDelay(1);
+    }
   }
 }
 

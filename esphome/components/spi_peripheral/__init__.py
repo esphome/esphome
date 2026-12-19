@@ -1,7 +1,11 @@
 from esphome import pins
 import esphome.codegen as cg
 from esphome.components.const import CONF_HOST
-from esphome.components.esp32 import get_esp32_variant, variant_filtered_enum
+from esphome.components.esp32 import (
+    add_idf_sdkconfig_option,
+    get_esp32_variant,
+    variant_filtered_enum,
+)
 from esphome.components.esp32.const import (
     VARIANT_ESP32,
     VARIANT_ESP32C2,
@@ -206,3 +210,5 @@ async def to_code(config: ConfigType) -> None:
         pool,
     )
     await cg.register_component(var, config)
+    # The default, but the bus asks for an interrupt that keeps running while flash is busy.
+    add_idf_sdkconfig_option("CONFIG_SPI_SLAVE_ISR_IN_IRAM", True)  # NOLINT
