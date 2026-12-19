@@ -133,4 +133,43 @@ TEST(EventPool, WarmTopsUpWithEntriesOutstanding) {
   EXPECT_EQ(pool.allocate(), nullptr);
 }
 
+TEST(EventPool, WordSlotsLiveOutsideThePool) {
+  esphome::EventPool<PoolItem, 4, true> pool;
+  const auto *slots = static_cast<const char *>(pool.slot_storage());
+  ASSERT_NE(slots, nullptr);
+  const auto *self = reinterpret_cast<const char *>(&pool);
+  EXPECT_TRUE(slots < self || slots >= self + sizeof(pool));
+
+  PoolItem *items[4];
+  for (auto *&item : items) {
+    item = pool.allocate();
+    ASSERT_NE(item, nullptr);
+  }
+  EXPECT_EQ(pool.allocate(), nullptr);
+  std::set<PoolItem *> created(std::begin(items), std::end(items));
+  for (auto *item : items)
+    pool.release(item);
+  // A full drain fits in the heap slots, and every object comes back
+  for (size_t i = 0; i < 4; i++)
+    EXPECT_EQ(created.count(pool.allocate()), 1u);
+}
+
+TEST(LockFreeQueueWordSlots, FifoAcrossWrapAround) {
+  esphome::LockFreeQueue<PoolItem, 4, true> q;
+  ASSERT_NE(q.slot_storage(), nullptr);
+  PoolItem v[6];
+  for (int round = 0; round < 2; round++) {
+    EXPECT_TRUE(q.push(&v[round * 3]));
+    EXPECT_TRUE(q.push(&v[round * 3 + 1]));
+    EXPECT_TRUE(q.push(&v[round * 3 + 2]));
+    EXPECT_TRUE(q.full());
+    EXPECT_FALSE(q.push(&v[0]));
+    EXPECT_EQ(q.pop(), &v[round * 3]);
+    EXPECT_EQ(q.pop(), &v[round * 3 + 1]);
+    EXPECT_EQ(q.pop(), &v[round * 3 + 2]);
+    EXPECT_EQ(q.pop(), nullptr);
+  }
+  EXPECT_EQ(q.get_and_reset_dropped_count(), 2u);
+}
+
 }  // namespace esphome::core::testing

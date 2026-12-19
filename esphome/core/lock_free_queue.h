@@ -4,6 +4,10 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdlib>
+#include <type_traits>
+
+#include "esphome/core/word_access.h"
 
 #ifdef USE_ESP32
 #include <freertos/FreeRTOS.h>
@@ -88,12 +92,32 @@ template<typename T> using AtomicIndex = PlainAtomic<T>;
 #else
 template<typename T> using AtomicIndex = std::atomic<T>;
 #endif
+
+// Slot array in a word_only_alloc() buffer, freed with the queue
+template<class T, uint8_t SIZE> struct HeapSlots {
+  T **slots{word_only_alloc<T *>(SIZE)};
+  HeapSlots() = default;
+  HeapSlots(const HeapSlots &) = delete;
+  HeapSlots &operator=(const HeapSlots &) = delete;
+  ~HeapSlots() { free(this->slots); }  // NOLINT(cppcoreguidelines-no-malloc)
+  T *&operator[](size_t index) { return this->slots[index]; }
+};
 }  // namespace lockfree_internal
 
 // Base lock-free queue without task notification
-template<class T, uint8_t SIZE> class LockFreeQueue {
+// @tparam HEAP_SLOTS Keep the slot array in a word_only_alloc() heap buffer instead of inside the queue
+template<class T, uint8_t SIZE, bool HEAP_SLOTS = false> class LockFreeQueue {
  public:
   LockFreeQueue() : dropped_count_(0), head_(0), tail_(0) {}
+
+  /// The slot array, nullptr if a HEAP_SLOTS allocation failed.
+  const void *slot_storage() const {
+    if constexpr (HEAP_SLOTS) {
+      return this->buffer_.slots;
+    } else {
+      return this->buffer_;
+    }
+  }
 
   bool push(T *element) {
     bool was_empty;
@@ -188,7 +212,8 @@ template<class T, uint8_t SIZE> class LockFreeQueue {
   }
 
  protected:
-  T *buffer_[SIZE]{};
+  // With HEAP_SLOTS the slots are only ever accessed as whole pointers
+  std::conditional_t<HEAP_SLOTS, lockfree_internal::HeapSlots<T, SIZE>, T *[SIZE]> buffer_ {};
   // Atomic: written by producer (push/increment), read+reset by consumer (get_and_reset)
   lockfree_internal::AtomicIndex<uint16_t> dropped_count_;  // 65535 max - more than enough for drop tracking
   // Atomic: written by consumer (pop), read by producer (push) to check if full
