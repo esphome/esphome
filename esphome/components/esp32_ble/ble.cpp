@@ -56,23 +56,6 @@ namespace esphome::esp32_ble {
 
 ESPHOME_LOG_TAG(TAG, "esp32_ble");
 
-// ESP32 ABI sizes of the event layout; here rather than in ble_event.h, which the host tests compile against
-// 64-bit doubles of the IDF types
-static_assert(sizeof(esp_ble_gattc_cb_param_t) == GATTC_PARAM_SIZE, "GATTC param size unexpected");
-static_assert(sizeof(esp_ble_gatts_cb_param_t) == GATTS_PARAM_SIZE, "GATTS param size unexpected");
-// The gap member in the union should be 80 bytes (including the gap_event enum)
-static_assert(sizeof(decltype(((BLEEvent *) nullptr)->event_.gap)) <= 80, "gap_event struct has grown beyond 80 bytes");
-// GATTC and GATTS fit in GAP, so the union size is set by GAP (the most common event type)
-static_assert(sizeof(decltype(((BLEEvent *) nullptr)->event_.gattc)) <=
-                  sizeof(decltype(((BLEEvent *) nullptr)->event_.gap)),
-              "gattc_event struct exceeds gap_event size - union size would increase");
-static_assert(sizeof(decltype(((BLEEvent *) nullptr)->event_.gatts)) <=
-                  sizeof(decltype(((BLEEvent *) nullptr)->event_.gap)),
-              "gatts_event struct exceeds gap_event size - union size would increase");
-#ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
-static_assert(sizeof(BLEEvent) == 84, "a BLEEvent is 21 words; update BLE_EVENT_SIZE in esp32_ble/__init__.py");
-#endif
-
 // Scan results stop here, about to overflow, so scan complete, connection and GATT events still fit
 static constexpr uint8_t SCAN_RESULT_QUEUE_LIMIT = MAX_BLE_QUEUE_SIZE - 1 - 4;
 
@@ -1008,6 +991,23 @@ void ESP32BLE::dump_config() {
 }
 
 ESP32BLE *global_ble = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+// ESP32 ABI sizes of the event layout; here rather than in ble_event.h, which the host tests compile against
+// 64-bit doubles of the IDF types
+static_assert(sizeof(esp_ble_gattc_cb_param_t) == GATTC_PARAM_SIZE, "GATTC param size unexpected");
+static_assert(sizeof(esp_ble_gatts_cb_param_t) == GATTS_PARAM_SIZE, "GATTS param size unexpected");
+// The gap member in the union should be 80 bytes (including the gap_event enum)
+static_assert(sizeof(decltype(((BLEEvent *) nullptr)->event_.gap)) <= 80, "gap_event struct has grown beyond 80 bytes");
+// GATTC and GATTS fit in GAP, so the union size is set by GAP (the most common event type)
+static_assert(sizeof(decltype(((BLEEvent *) nullptr)->event_.gattc)) <=
+                  sizeof(decltype(((BLEEvent *) nullptr)->event_.gap)),
+              "gattc_event struct exceeds gap_event size - union size would increase");
+static_assert(sizeof(decltype(((BLEEvent *) nullptr)->event_.gatts)) <=
+                  sizeof(decltype(((BLEEvent *) nullptr)->event_.gap)),
+              "gatts_event struct exceeds gap_event size - union size would increase");
+#ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
+static_assert(sizeof(BLEEvent) == 84, "a BLEEvent is 21 words; update BLE_EVENT_SIZE in esp32_ble/__init__.py");
+#endif
 
 }  // namespace esphome::esp32_ble
 
