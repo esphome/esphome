@@ -5,7 +5,8 @@
 #include <cstring>
 #include <memory>
 
-// Before USE_ESP32: the host queue, without FreeRTOS
+// Before USE_ESP32: the host defines and queue, without ESP-IDF headers or FreeRTOS
+#include "esphome/core/defines.h"
 #include "esphome/core/event_pool.h"
 
 // Compile the ESP32-only event code against the host doubles in __sdk
