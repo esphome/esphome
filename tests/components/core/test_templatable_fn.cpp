@@ -1,5 +1,5 @@
 #include <gtest/gtest.h>
-#include <utility>
+#include <string>
 
 #include "esphome/core/automation.h"
 
@@ -15,37 +15,63 @@ struct CopyCounter {
   CopyCounter &operator=(const CopyCounter &other) = default;
   CopyCounter &operator=(CopyCounter &&other) noexcept = default;
   ~CopyCounter() = default;
+  /// The copies made to get here; non-const, as a by-value parameter the callee owns
+  int copies_so_far() { return *this->copies; }
   int *copies;
 };
 
-// By value, like a codegen lambda for a trigger argument; moving it on costs no copy
-int take(CopyCounter counter) {
-  const CopyCounter kept = std::move(counter);
-  return *kept.copies;
-}
+// By value, like a codegen lambda for a trigger argument; returns the copies made to get here
+int take(CopyCounter counter) { return counter.copies_so_far(); }
+// As a string of that many 'x's
+std::string take_text(CopyCounter counter) { return std::string(counter.copies_so_far(), 'x'); }
 
 }  // namespace
 
-// The argument is copied once into value(), then moved on to the function, not copied a second time
-TEST(TemplatableFn, ValueCopiesTheArgumentOnce) {
-  TemplatableFn<int, CopyCounter> fn(take);
-  int copies = 0;
-  const CopyCounter counter(&copies);
-  EXPECT_EQ(fn.value(counter), 1);
+// The argument is copied once into the call, then moved on to the function, not copied again
+TEST(TemplatableFn, CopiesTheArgumentOnce) {
+  const TemplatableFn<int, CopyCounter> fn(take);
+  int value_copies = 0;
+  int value_or_copies = 0;
+  int optional_copies = 0;
+  const CopyCounter value_arg(&value_copies);
+  const CopyCounter value_or_arg(&value_or_copies);
+  const CopyCounter optional_arg(&optional_copies);
+  EXPECT_EQ(fn.value(value_arg), 1);
+  EXPECT_EQ(fn.value_or(value_or_arg, -1), 1);
+  EXPECT_EQ(fn.optional_value(optional_arg).value_or(-1), 1);
 }
 
-TEST(TemplatableFn, ValueOrCopiesTheArgumentOnce) {
-  TemplatableFn<int, CopyCounter> fn(take);
-  int copies = 0;
-  const CopyCounter counter(&copies);
-  EXPECT_EQ(fn.value_or(counter, -1), 1);
+TEST(TemplatableValue, CopiesTheArgumentOnce) {
+  const TemplatableValue<int, CopyCounter> fn(take);
+  int value_copies = 0;
+  int value_or_copies = 0;
+  int optional_copies = 0;
+  const CopyCounter value_arg(&value_copies);
+  const CopyCounter value_or_arg(&value_or_copies);
+  const CopyCounter optional_arg(&optional_copies);
+  EXPECT_EQ(fn.value(value_arg), 1);
+  EXPECT_EQ(fn.value_or(value_or_arg, -1), 1);
+  EXPECT_EQ(fn.optional_value(optional_arg).value_or(-1), 1);
 }
 
-TEST(TemplatableFn, OptionalValueCopiesTheArgumentOnce) {
-  TemplatableFn<int, CopyCounter> fn(take);
-  int copies = 0;
-  const CopyCounter counter(&copies);
-  EXPECT_EQ(fn.optional_value(counter).value_or(-1), 1);
+TEST(TemplatableValue, StringCopiesTheArgumentOnce) {
+  const TemplatableValue<std::string, CopyCounter> stateless(take_text);
+  const std::string suffix = "!";
+  // A captured value keeps it from converting to a function pointer, so it is held in a std::function
+  const TemplatableValue<std::string, CopyCounter> stateful(
+      [suffix](CopyCounter counter) { return std::string(counter.copies_so_far(), 'x') + suffix; });
+  int stateless_copies = 0;
+  int stateful_copies = 0;
+  int value_or_copies = 0;
+  int optional_copies = 0;
+  const CopyCounter stateless_arg(&stateless_copies);
+  const CopyCounter stateful_arg(&stateful_copies);
+  const CopyCounter value_or_arg(&value_or_copies);
+  const CopyCounter optional_arg(&optional_copies);
+  EXPECT_EQ(stateless.value(stateless_arg), "x");
+  EXPECT_EQ(stateful.value(stateful_arg), "x!");
+  EXPECT_EQ(stateless.value_or(value_or_arg, "none"), "x");
+  EXPECT_EQ(stateless.optional_value(optional_arg).value_or("none"), "x");
 }
 
 }  // namespace esphome::core::testing
