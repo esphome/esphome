@@ -45,22 +45,20 @@ struct DelayKind {
   };
 };
 
-bool g_ready = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-
 template<typename... Ts> class ReadyCondition : public Condition<Ts...> {
  public:
-  bool check(const Ts &...x) override { return g_ready; }
+  bool check(const Ts &...x) override { return this->ready; }
+  bool ready{false};
 };
 
 struct WaitUntilKind {
   // Each queued wait is a list node
   static constexpr size_t SCALAR_ALLOCATIONS = 1;
-  // A plain wait_until copies a string argument to ask its unset timeout; the fold reads the timeout from flash
-  static constexpr size_t STRING_FOLD_SAVES = 1;
+  static constexpr size_t STRING_FOLD_SAVES = 0;
   template<typename... Ts> struct Waits {
-    template<class A> void start_wait(A & /*action*/) { g_ready = false; }
+    template<class A> void start_wait(A & /*action*/) { this->condition.ready = false; }
     template<class A> void end_wait(A &action) {
-      g_ready = true;
+      this->condition.ready = true;
       action.loop();
     }
     static constexpr ApplyWaitUntilEntry<Ts...> ENTRY{{count_run<Ts...>, count_run<Ts...>}, nullptr};

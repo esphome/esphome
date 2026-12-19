@@ -1909,7 +1909,7 @@ async def wait_until_action_to_code(
     def emit(id_: ID) -> MockObj:
         var = cg.new_Pvariable(id_, template_arg, condition)
         cg.add_optional(var.set_timeout_value, timeout)
-        register_component_now(var)
+        cg.register_component_now(var, {})
         return var
 
     def emit_folded(id_: ID, fns: list[SafeExpType]) -> MockObj:
@@ -1919,10 +1919,10 @@ async def wait_until_action_to_code(
             entry_type, fns, cg.nullptr if timeout is None else timeout
         )
         var = cg.new_Pvariable(id_, template_arg, entry, condition)
-        register_component_now(var)
+        cg.register_component_now(var, {})
         return var
 
-    return _collect_async(action_id, emit, emit_folded)
+    return collect_async_action(action_id, emit, emit_folded)
 
 
 # Lambda executes user C++ inline and returns — synchronous by execution model.

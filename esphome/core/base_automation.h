@@ -643,17 +643,12 @@ template<typename... Ts> class WaitUntilActionBase : public QueuedAsyncAction<Ts
   // Plain sentinel instead of optional<uint32_t> keeps each queued wait 4 bytes smaller
   static constexpr uint32_t NO_TIMEOUT = UINT32_MAX;
 
-  /// Continues at once if the condition holds, else queues the wait with the timeout of `self` (a fold keeps it in
-  /// its flash entry); the timeout is only evaluated when the wait is queued.
+  /// Continues at once if the condition holds, else queues the wait with the timeout `self->wait_value_(x...)`, which
+  /// is only evaluated when the wait is queued.
   template<class Self> void ESPHOME_ALWAYS_INLINE wait_(Self *self, const Ts &...x) {
     if (this->continue_if_ready_(x...))
       return;
-    uint32_t timeout;
-    if constexpr (requires { self->entry_; }) {
-      timeout = self->entry_->timeout != nullptr ? self->entry_->timeout(x...) : NO_TIMEOUT;
-    } else {
-      timeout = self->timeout_ms_(x...);
-    }
+    const uint32_t timeout = self->wait_value_(x...);
     this->queue_wait_(timeout, x...);
   }
 
@@ -752,12 +747,14 @@ template<typename... Ts> class WaitUntilAction : public WaitUntilActionBase<Ts..
 
  protected:
   friend WaitUntilActionBase<Ts...>;
-  uint32_t timeout_ms_(const Ts &...x) const { return this->timeout_value_.value_or(x..., this->NO_TIMEOUT); }
+  uint32_t wait_value_(const Ts &...x) const { return this->timeout_value_.value_or(x..., this->NO_TIMEOUT); }
 };
 
 /// A fold's runs and its timeout (nullptr for none), in flash.
 template<typename... Ts> struct ApplyWaitUntilEntry : ApplyAsyncFns<Ts...> {
   uint32_t (*timeout)(Ts...);
+  /// UINT32_MAX (WaitUntilActionBase's NO_TIMEOUT) without a timeout
+  uint32_t value(const Ts &...x) const { return this->timeout != nullptr ? this->timeout(x...) : UINT32_MAX; }
 };
 
 /// A wait_until with the merged runs before and after it.

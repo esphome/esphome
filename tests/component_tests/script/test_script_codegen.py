@@ -146,6 +146,9 @@ def test_two_delays(generate_main) -> None:
 # A waiting action with its own type_id keeps its object between its neighbors
 TYPE_ID_CASES = [
     pytest.param("named_delay", "my_delay", "DelayAction<>(", "NAMED", id="delay"),
+    pytest.param(
+        "named_wait", "my_wait", "WaitUntilAction<>(", "NAMED_WAIT", id="wait_until"
+    ),
 ]
 
 
@@ -163,7 +166,10 @@ def test_type_id_keeps_its_object(
 
 
 # A lambda of a waiting action with its own type_id that refers to it by that id
-SELF_REFERENCE_CASES = [pytest.param("my_delay->num_running_total()", id="delay")]
+SELF_REFERENCE_CASES = [
+    pytest.param("my_delay->num_running_total()", id="delay"),
+    pytest.param("my_wait->num_running_total()", id="wait_until"),
+]
 
 
 @pytest.mark.parametrize("expression", SELF_REFERENCE_CASES)
@@ -201,23 +207,36 @@ def test_delay_before_an_object(generate_main) -> None:
     assert '"WAIT done"' in constructed(main_cpp, done)
 
 
-def test_wait_until_takes_runs_on_both_sides(generate_main) -> None:
-    """A wait_until and the runs around it are one ApplyWaitUntilAction, still a registered component."""
+# A queued wait and the runs around it are one fold, still a registered component
+BOTH_SIDES_CASES = [
+    pytest.param("wait_both", "ApplyWaitUntilAction", "WAIT_UNTIL", id="wait_until"),
+]
+
+
+@pytest.mark.parametrize(("script", "fold", "text"), BOTH_SIDES_CASES)
+def test_wait_takes_runs_on_both_sides(
+    generate_main, script: str, fold: str, text: str
+) -> None:
+    """A queued wait and the runs around it are one fold, registered after it is declared."""
+    main_cpp = generate_main(CONFIG)
+    (wait,) = _actions_of(main_cpp, _automation(main_cpp, script))
+    before, after = async_functions(main_cpp, wait, fold)
+    assert f'"{text} before"' in function_body(main_cpp, before)
+    assert f'"{text} after"' in function_body(main_cpp, after)
+    assert main_cpp.index(f"new({wait})") < main_cpp.index(
+        f"App.register_component_({wait}"
+    )
+
+
+def test_wait_until_timeout_is_in_the_fold_entry(generate_main) -> None:
+    """A folded wait_until's 2 s timeout is in its flash entry, not set at boot."""
     main_cpp = generate_main(CONFIG)
     (wait,) = _actions_of(main_cpp, _automation(main_cpp, "wait_both"))
-    before, after = async_functions(main_cpp, wait, "ApplyWaitUntilAction")
-    assert '"WAIT_UNTIL before"' in function_body(main_cpp, before)
-    assert '"WAIT_UNTIL after"' in function_body(main_cpp, after)
-    # The 2 s timeout is in the fold's flash entry
     entry = re.match(
         r"ApplyWaitUntilAction<>\((\w+),", constructed(main_cpp, wait)
     ).group(1)
     assert re.search(rf"\b{entry}\[\] PROGMEM = .*?return 2000;", main_cpp, re.DOTALL)
     assert f"{wait}->set_timeout_value(" not in main_cpp
-    # Registered after it is built, as a plain wait_until is
-    assert main_cpp.index(f"new({wait})") < main_cpp.index(
-        f"App.register_component_({wait}"
-    )
 
 
 def test_wait_until_takes_only_the_run_after(generate_main) -> None:
@@ -234,17 +253,6 @@ def test_wait_until_takes_only_the_run_after(generate_main) -> None:
     assert re.search(
         rf"\b{entry}\[\] PROGMEM = \{{\{{\{{\w+, \w+\}}, nullptr\}}\}};", main_cpp
     )
-
-
-def test_wait_until_with_type_id_keeps_its_object(generate_main) -> None:
-    """A wait_until with its own type_id stays a WaitUntilAction, declared before the timeout lambda that uses it."""
-    main_cpp = generate_main(CONFIG)
-    before, wait, after = _actions_of(main_cpp, _automation(main_cpp, "named_wait"))
-    assert wait == "my_wait"
-    assert constructed(main_cpp, wait).startswith("WaitUntilAction<>(")
-    assert '"NAMED_WAIT before"' in constructed(main_cpp, before)
-    assert '"NAMED_WAIT after"' in constructed(main_cpp, after)
-    assert "my_wait->num_running_total()" in main_cpp
 
 
 def test_manual_automation_id(generate_main) -> None:
