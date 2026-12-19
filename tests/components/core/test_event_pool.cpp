@@ -180,6 +180,20 @@ struct WordItem {
   uint32_t words[3];
 };
 
+// Pointer alignment is 8 bytes on a 64-bit host; word-only pools there take it (malloc() gives it)
+struct PointerItem {
+  void *data;
+  uint32_t length;
+};
+
+TEST(EventPoolWordOnly, HostTakesPointerAlignment) {
+  esphome::EventPool<PointerItem, 1, EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY> pool;
+  PointerItem *item = pool.allocate();
+  ASSERT_NE(item, nullptr);
+  EXPECT_EQ(reinterpret_cast<uintptr_t>(item) % alignof(PointerItem), 0u);
+  pool.release(item);
+}
+
 TEST(EventPoolWordOnly, ObjectsAreZeroedAndNeverTouched) {
   esphome::EventPool<WordItem, 2, EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY> pool;
   ASSERT_TRUE(pool.slots_allocated());
