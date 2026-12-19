@@ -1,7 +1,8 @@
-"""Compile word-only IRAM features in only when the linked firmware leaves room for their data.
+"""Decide after the link which requested word-only IRAM features fit (``cg.request_word_only_iram``).
 
-The spare IRAM is read from the ELF after the link (the gated code runs from flash, so it does not move it).
-The decision lives in ``src/word_only_gates.h``; when it changes, the build runs again.
+The spare IRAM is read from the ELF (gated code runs from flash, so turning it on does not move it). The
+decisions live in ``src/word_only_features.h``, which ``esphome/core/word_only_gates.h`` includes; when they
+change, the build runs again.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from esphome.core import CORE, core_data_accessor
 
 _LOGGER = logging.getLogger(__name__)
 
-HEADER_NAME = "word_only_gates.h"
+HEADER_NAME = "word_only_features.h"
 # The IRAM heap's own TLSF control data and alignment
 SPARE_MARGIN = 2048
 # TLSF block header in front of each allocation (heap poisoning off)
@@ -28,10 +29,10 @@ _OFF_MARK = ": off"
 
 @dataclass
 class WordOnlyGatesData:
-    # define -> bytes it needs from the word-only heap, in registration order
-    gates: dict[str, int] = field(default_factory=dict)
-    # Bytes other word-only buffers take from the same heap
-    other_bytes: int = 0
+    # define -> heap bytes it needs, in request order
+    requests: dict[str, int] = field(default_factory=dict)
+    # Heap bytes of word-only buffers that are always allocated (cg.word_only_buffer)
+    reserved: int = 0
 
 
 _get_data = core_data_accessor("word_only_gates", WordOnlyGatesData)
@@ -42,14 +43,13 @@ def heap_bytes(count: int, size: int) -> int:
     return count * ((size + 3) // 4 * 4 + HEAP_BLOCK_OVERHEAD)
 
 
-def register_gate(define: str, count: int, size: int) -> None:
-    """Define ``define`` in ``word_only_gates.h`` only when ``count`` allocations of ``size`` bytes fit."""
-    _get_data().gates[define] = heap_bytes(count, size)
+def add_request(define: str, nbytes: int) -> None:
+    data = _get_data()
+    data.requests[define] = data.requests.get(define, 0) + nbytes
 
 
-def add_word_only_demand(count: int, size: int) -> None:
-    """Account for word-only allocations that are always made, ahead of every gate."""
-    _get_data().other_bytes += heap_bytes(count, size)
+def add_reserved(nbytes: int) -> None:
+    _get_data().reserved += nbytes
 
 
 def _header_path() -> Path:
@@ -57,7 +57,7 @@ def _header_path() -> Path:
 
 
 def _read_header() -> dict[str, bool]:
-    """Gate decisions from the last build: define -> enabled."""
+    """Decisions from the last build: define -> on."""
     try:
         text = _header_path().read_text(encoding="utf-8")
     except OSError:
@@ -89,15 +89,15 @@ def _write_header(decisions: dict[str, bool]) -> None:
 
 
 def prepare() -> None:
-    """Write the header before the build from the last decisions; gates seen for the first time start on."""
-    gates = _get_data().gates
-    if not gates:
+    """Write the header before the build from the last decisions; a new request starts on."""
+    requests = _get_data().requests
+    if not requests:
         _header_path().unlink(missing_ok=True)
         return
     last = _read_header()
     # Testing mode links with an oversized IRAM, so the gated code is always compiled
     _write_header(
-        {define: CORE.testing_mode or last.get(define, True) for define in gates}
+        {define: CORE.testing_mode or last.get(define, True) for define in requests}
     )
 
 
@@ -110,18 +110,14 @@ def _elf_symbols(elf: Path, names: set[str]) -> dict[str, int]:
         struct.unpack_from("<10I", data, shoff + i * shentsize) for i in range(shnum)
     ]
     found: dict[str, int] = {}
-    for (
-        _name,
-        sh_type,
-        _flags,
-        _addr,
-        offset,
-        size,
-        link,
-        _info,
-        _align,
-        entsize,
-    ) in sections:
+    for section in sections:
+        sh_type, offset, size, link, entsize = (
+            section[1],
+            section[4],
+            section[5],
+            section[6],
+            section[9],
+        )
         if sh_type != 2 or entsize == 0:  # SHT_SYMTAB
             continue
         str_off = sections[link][4]
@@ -142,26 +138,32 @@ def spare_iram(elf: Path) -> int:
     return max(0, symbols[_SRAM0_END] - (symbols[_IRAM_END] + 3) // 4 * 4)
 
 
-def check_after_link(elf: Path) -> bool:
-    """Decide each gate from the linked firmware; True when the header changed and the build must run again."""
+def decide(spare: int) -> tuple[dict[str, bool], str]:
+    """Each request in request order while the rest fits; the reserved buffers and the margin come first."""
     data = _get_data()
-    if not data.gates or CORE.testing_mode:
-        return False
-    spare = spare_iram(elf)
-    budget = spare - data.other_bytes - SPARE_MARGIN
+    budget = spare - data.reserved - SPARE_MARGIN
     decisions: dict[str, bool] = {}
-    for define, need in data.gates.items():
+    parts: list[str] = []
+    for define, need in data.requests.items():
         decisions[define] = need <= budget
         if decisions[define]:
             budget -= need
-        _LOGGER.info(
-            "Word-only IRAM: %d B left after the code, %d B already taken; %s needs %d B: %s",
-            spare,
-            data.other_bytes,
-            define,
-            need,
-            "on" if decisions[define] else "off",
-        )
+            parts.append(f"{define} on ({need} B)")
+        else:
+            parts.append(f"{define} off (needs {need} B, {max(budget, 0)} B left)")
+    summary = (
+        f"Word-only IRAM: {spare} B free after code, {data.reserved} B in buffers, "
+        f"{SPARE_MARGIN} B margin; " + ", ".join(parts)
+    )
+    return decisions, summary
+
+
+def check_after_link(elf: Path) -> bool:
+    """Decide from the linked firmware; True when a decision changed and the build must run again."""
+    if not _get_data().requests or CORE.testing_mode:
+        return False
+    decisions, summary = decide(spare_iram(elf))
+    _LOGGER.info("%s", summary)
     if decisions == _read_header():
         return False
     _write_header(decisions)

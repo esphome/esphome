@@ -938,7 +938,7 @@ def run_compile(config, verbose: bool) -> int:
         "all", "size", verbose=verbose, jobs=jobs, progress=True, extra_env=_size_env()
     )
     if rc == 0 and word_only_gates.check_after_link(get_elf_path()):
-        _LOGGER.info("Rebuilding for the word-only IRAM decision")
+        _LOGGER.info("Rebuilding for the word-only IRAM decisions")
         rc = _run_ninja(
             "all",
             "size",

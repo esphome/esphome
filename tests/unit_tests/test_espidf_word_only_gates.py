@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 import struct
 
@@ -11,7 +12,9 @@ from esphome.core import CORE
 from esphome.espidf import word_only_gates
 
 GATE = "USE_TEST_WORD_ONLY"
+SECOND = "USE_SECOND_WORD_ONLY"
 SRAM0_END = 0x400A0000
+MARGIN = word_only_gates.SPARE_MARGIN
 
 
 def _elf(symbols: dict[str, int]) -> bytes:
@@ -76,15 +79,15 @@ def test_spare_iram_is_zero_when_the_code_reaches_sram1(tmp_path: Path) -> None:
     assert word_only_gates.spare_iram(elf) == 0
 
 
-def test_prepare_without_gates_removes_the_header(build: Path) -> None:
+def test_prepare_without_requests_removes_the_header(build: Path) -> None:
     path = CORE.relative_src_path(word_only_gates.HEADER_NAME)
     path.write_text(f"#define {GATE}\n")
     word_only_gates.prepare()
     assert not path.exists()
 
 
-def test_new_gate_starts_on_and_keeps_the_last_decision(build: Path) -> None:
-    word_only_gates.register_gate(GATE, 10, 84)
+def test_new_request_starts_on_and_keeps_the_last_decision(build: Path) -> None:
+    word_only_gates.add_request(GATE, 1000)
     word_only_gates.prepare()
     assert f"#define {GATE}" in _header()
     CORE.relative_src_path(word_only_gates.HEADER_NAME).write_text(f"// {GATE}: off\n")
@@ -93,7 +96,7 @@ def test_new_gate_starts_on_and_keeps_the_last_decision(build: Path) -> None:
 
 
 def test_testing_mode_compiles_the_gated_code(build: Path) -> None:
-    word_only_gates.register_gate(GATE, 10, 84)
+    word_only_gates.add_request(GATE, 1000)
     CORE.relative_src_path(word_only_gates.HEADER_NAME).write_text(f"// {GATE}: off\n")
     CORE.testing_mode = True
     word_only_gates.prepare()
@@ -102,14 +105,10 @@ def test_testing_mode_compiles_the_gated_code(build: Path) -> None:
 
 
 def test_gate_turns_off_and_back_on_from_the_link(build: Path) -> None:
-    word_only_gates.register_gate(GATE, 87, 84)
-    word_only_gates.add_word_only_demand(2, 352)
+    word_only_gates.add_request(GATE, 7656)
+    word_only_gates.add_reserved(712)
     word_only_gates.prepare()
-    need = (
-        word_only_gates.heap_bytes(87, 84)
-        + word_only_gates.heap_bytes(2, 352)
-        + word_only_gates.SPARE_MARGIN
-    )
+    need = 7656 + 712 + MARGIN
     # Fits: the build stands
     assert not word_only_gates.check_after_link(_write_elf(build, need))
     # One byte short: off, and the build runs again
@@ -122,11 +121,48 @@ def test_gate_turns_off_and_back_on_from_the_link(build: Path) -> None:
     assert f"#define {GATE}" in _header()
 
 
-def test_gates_share_the_spare_iram_in_order(build: Path) -> None:
-    word_only_gates.register_gate(GATE, 1, 1000)
-    word_only_gates.register_gate("USE_SECOND", 1, 1000)
+def test_requests_add_up_for_one_define() -> None:
+    word_only_gates.add_request(GATE, 100)
+    word_only_gates.add_request(GATE, 200)
+    decisions, _ = word_only_gates.decide(MARGIN + 299)
+    assert decisions == {GATE: False}
+    decisions, _ = word_only_gates.decide(MARGIN + 300)
+    assert decisions == {GATE: True}
+
+
+@pytest.mark.parametrize(
+    ("spare", "expected"),
+    [
+        # Both fit
+        (MARGIN + 3000, {GATE: True, SECOND: True}),
+        # Only the first request fits: it wins even though the second is smaller
+        (MARGIN + 2000, {GATE: True, SECOND: False}),
+        # The first does not fit; the second still does
+        (MARGIN + 1500, {GATE: False, SECOND: True}),
+        (MARGIN + 999, {GATE: False, SECOND: False}),
+    ],
+)
+def test_requests_are_taken_in_request_order(
+    spare: int, expected: dict[str, bool]
+) -> None:
+    word_only_gates.add_request(GATE, 2000)
+    word_only_gates.add_request(SECOND, 1000)
+    decisions, _ = word_only_gates.decide(spare)
+    assert decisions == expected
+
+
+def test_log_line_gives_each_decision_and_why(
+    build: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    word_only_gates.add_reserved(500)
+    word_only_gates.add_request(GATE, 2000)
+    word_only_gates.add_request(SECOND, 1000)
     word_only_gates.prepare()
-    spare = word_only_gates.SPARE_MARGIN + word_only_gates.heap_bytes(1, 1000) + 100
-    assert word_only_gates.check_after_link(_write_elf(build, spare))
-    assert f"#define {GATE}" in _header()
-    assert "// USE_SECOND: off" in _header()
+    with caplog.at_level(logging.INFO):
+        word_only_gates.check_after_link(_write_elf(build, MARGIN + 500 + 2500))
+    lines = [r.getMessage() for r in caplog.records if "Word-only IRAM" in r.message]
+    expected = (
+        f"Word-only IRAM: {MARGIN + 3000} B free after code, 500 B in buffers, {MARGIN} B margin; "
+        f"{GATE} on (2000 B), {SECOND} off (needs 1000 B, 500 B left)"
+    )
+    assert lines == [expected]

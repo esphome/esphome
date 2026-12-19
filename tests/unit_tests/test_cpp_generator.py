@@ -19,6 +19,7 @@ from esphome.const import (
     KEY_VARIANT,
     PLATFORM_ESP32,
     PLATFORM_ESP8266,
+    Toolchain,
 )
 from esphome.core import CORE, ID, LINE_DIRECTIVE_RESET, DocumentLocation, EsphomeError
 from esphome.types import ConfigType
@@ -1153,6 +1154,45 @@ class TestWordOnlyBuffer:
             assert [str(st) for st in CORE.global_statements] == [
                 "static uint32_t uart__hub_buffer__pstorage[8];"
             ]
+
+    @pytest.mark.parametrize(
+        ("toolchain", "variant", "psram", "config", "requested"),
+        [
+            (Toolchain.ESP_IDF, "ESP32", False, {}, True),
+            (Toolchain.ESP_IDF, "ESP32", True, {"psram": {"disabled": True}}, True),
+            (Toolchain.ESP_IDF, "ESP32", True, {"psram": {"disabled": False}}, False),
+            (Toolchain.ESP_IDF, "ESP32", False, {"psram": {"disabled": False}}, True),
+            (Toolchain.ESP_IDF, "ESP32S3", False, {}, False),
+            (Toolchain.PLATFORMIO, "ESP32", False, {}, False),
+        ],
+    )
+    def test_request_word_only_iram_only_where_the_gate_decides(
+        self,
+        toolchain: Toolchain,
+        variant: str,
+        psram: bool,
+        config: ConfigType,
+        requested: bool,
+    ) -> None:
+        CORE.config = config
+        CORE.toolchain = toolchain
+        CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: "esp32"}
+        CORE.data[KEY_ESP32] = {KEY_VARIANT: variant}
+        cg.request_word_only_iram("USE_X", 84, count=87, psram=psram)
+        cg.request_word_only_iram("USE_X", 8, psram=psram)
+        hub = ID(
+            "hub",
+            is_declaration=True,
+            type=ct.esphome_ns.namespace("uart").class_("Hub"),
+        )
+        cg.word_only_buffer(hub, 8)
+        gates = CORE.data.get("word_only_gates")
+        if not requested:
+            assert gates is None or "USE_X" not in gates.requests
+            return
+        # Each block rounds to words and adds the heap block header; the buffer is reserved, not gated
+        assert gates.requests == {"USE_X": 87 * 88 + 12}
+        assert gates.reserved == 36
 
 
 class TestStaticStorage:
