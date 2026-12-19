@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from esphome import word_only_features
 from esphome.core import CORE
 
 FRAMEWORK = "{type: esp-idf, version: 6.1.1}"
@@ -21,8 +22,8 @@ GATE = "USE_ESP32_BLE_WORD_ONLY_EVENTS"
         # With PSRAM the events stay put, but the longer queue's slot arrays are still word-only
         pytest.param("esp32", "psram:\n", 100, {}, 2 * (400 + 4), id="esp32_psram"),
         # Other variants have no word-only heap
-        pytest.param("esp32s3", "", 88, None, None, id="esp32s3"),
-        pytest.param("esp32c3", "", 88, None, None, id="esp32c3"),
+        pytest.param("esp32s3", "", 88, {}, 0, id="esp32s3"),
+        pytest.param("esp32c3", "", 88, {}, 0, id="esp32c3"),
     ],
 )
 def test_word_only_event_pool(
@@ -31,8 +32,8 @@ def test_word_only_event_pool(
     variant: str,
     extra: str,
     queue_size: int,
-    features: dict[str, int] | None,
-    reserved: int | None,
+    features: dict[str, int],
+    reserved: int,
 ) -> None:
     """The queue length goes to ble.h, and only the original ESP32 without PSRAM asks for the word-only pool."""
     config = tmp_path / "test.yaml"
@@ -43,6 +44,4 @@ def test_word_only_event_pool(
     generate_main(config)
     defines = {define.name: str(define.value) for define in CORE.defines}
     assert defines["ESPHOME_ESP32_BLE_QUEUE_SIZE"] == str(queue_size)
-    data = CORE.data.get("word_only_features")
-    assert getattr(data, "features", None) == features
-    assert getattr(data, "reserved", None) == reserved
+    assert word_only_features.costs() == (features, reserved)
