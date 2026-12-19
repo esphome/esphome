@@ -41,7 +41,8 @@ __attribute__((always_inline)) inline void word_store(void *ptr, uint32_t value)
 /// IRAM that free() cannot take back, and a caller cannot tell. Word-only buffers live for the whole run.
 void *word_only_calloc(size_t words);
 
-/// Bytes of IRAM after the code still free for word_only_calloc() on the ESP8266; 0 elsewhere.
+/// Bytes of IRAM after the code still free for word_only_calloc() on the ESP8266; 0 elsewhere. Also 0 with the
+/// core's IRAM heap (MMU_IRAM_HEAP), which owns that IRAM: 0 then does not mean IRAM is exhausted.
 size_t word_only_iram_free();
 
 namespace word_only_internal {
