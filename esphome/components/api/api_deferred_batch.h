@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <ranges>
 #include <vector>
 
 namespace esphome::api {
@@ -68,13 +69,12 @@ struct DeferredBatch {
   // are marked stale. OLDER_EVENTS_FIRST_STALE lets a busy connection log once per backlog, not per event.
   OlderEvents mark_events_stale(EntityBase *entity, bool has_variables) {
     auto older = OlderEvents::OLDER_EVENTS_NONE;
-    // Newest first: behind a stale event all older ones are stale too
-    for (auto item = this->items.rbegin(); item != this->items.rend(); ++item) {
-      if (item->entity != entity || item->message_type != EventResponse::MESSAGE_TYPE)
+    for (auto &item : std::ranges::reverse_view(this->items)) {  // newest first: behind a stale one all are stale
+      if (item.entity != entity || item.message_type != EventResponse::MESSAGE_TYPE)
         continue;
-      if (!has_variables || (item->aux_data_index & AUX_DATA_EVENT_STALE) != 0)
+      if (!has_variables || (item.aux_data_index & AUX_DATA_EVENT_STALE) != 0)
         return OlderEvents::OLDER_EVENTS_QUEUED;
-      item->aux_data_index |= AUX_DATA_EVENT_STALE;
+      item.aux_data_index |= AUX_DATA_EVENT_STALE;
       older = OlderEvents::OLDER_EVENTS_FIRST_STALE;
     }
     return older;
