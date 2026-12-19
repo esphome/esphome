@@ -36,9 +36,10 @@ __attribute__((always_inline)) inline void word_store(void *ptr, uint32_t value)
 }
 
 /// `words` zeroed words: from the 32-bit-only IRAM heap on the original ESP32 or the IRAM left after the code on
-/// the ESP8266 when they have room, DRAM otherwise (plain malloc() elsewhere); nullptr if the heap is exhausted or
-/// `words` is 0, which callers must check. Firmware never frees a block, on any platform: on the ESP8266 it may be
-/// IRAM that free() cannot take back, and a caller cannot tell. Word-only buffers live for the whole run.
+/// the ESP8266 when they have room, DRAM otherwise (plain malloc() elsewhere); nullptr if the heap is exhausted,
+/// `words` is 0 or its byte size does not fit a size_t, which callers must check. Firmware never frees a block, on
+/// any platform: on the ESP8266 it may be IRAM that free() cannot take back, and a caller cannot tell. Word-only
+/// buffers live for the whole run.
 void *word_only_calloc(size_t words);
 
 /// Bytes of IRAM after the code still free for word_only_calloc() on the ESP8266; 0 elsewhere. Also 0 with the
