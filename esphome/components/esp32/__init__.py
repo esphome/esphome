@@ -4817,12 +4817,17 @@ def _elf_code_ranges(elf: Path) -> tuple[tuple[int, int], ...]:
         e_shentsize, e_shnum = struct.unpack_from("<HH", header, 0x2E)
         if e_shentsize < 40:  # sizeof(Elf32_Shdr)
             raise ValueError(f"{elf} has an invalid section header size")
+        table_size = e_shnum * e_shentsize
+        # Check against the file before reading: a corrupt header can claim
+        # a table of almost 4 GiB
+        if e_shoff + table_size > os.fstat(f.fileno()).st_size:
+            raise ValueError(f"{elf} has a truncated section header table")
         f.seek(e_shoff)
-        table = f.read(e_shnum * e_shentsize)
-    if len(table) < e_shnum * e_shentsize:
+        table = f.read(table_size)
+    if len(table) < table_size:
         raise ValueError(f"{elf} has a truncated section header table")
     ranges: list[tuple[int, int]] = []
-    for off in range(0, e_shnum * e_shentsize, e_shentsize):
+    for off in range(0, table_size, e_shentsize):
         sh_flags, sh_addr = struct.unpack_from("<II", table, off + 8)
         (sh_size,) = struct.unpack_from("<I", table, off + 20)
         if sh_flags & 0x6 == 0x6 and sh_size:  # SHF_ALLOC | SHF_EXECINSTR

@@ -1012,11 +1012,9 @@ def get_rom_elf_dir() -> Path | None:
         return None
     path = Path(rom_elf_dir)
     try:
-        if path.is_dir():
-            return path
-    except OSError:  # an inaccessible parent directory
-        pass
-    return None
+        return path if path.is_dir() else None
+    except OSError:  # an inaccessible parent directory, on some Python versions
+        return None
 
 
 def get_idedata() -> dict | None:

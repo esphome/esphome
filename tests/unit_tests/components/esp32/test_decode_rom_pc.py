@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Generator
 import logging
-import os
 from pathlib import Path
 import struct
+from typing import Self
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -26,17 +26,47 @@ ROM_CODE = (0x40000000, 0x42196, SHF_ALLOC_EXECINSTR)
 ROM_SHARED_BUFS = (0x4086AD08, 0x13908, SHF_WRITE_ALLOC)
 
 
+def _elf_header(e_shoff: int, e_shentsize: int, e_shnum: int) -> bytes:
+    """An ELF32 LE header pointing at a section header table."""
+    header = b"\x7fELF\x01\x01\x01" + bytes(9)
+    # e_type .. e_shentsize, then e_shnum and e_shstrndx
+    header += struct.pack(
+        "<HHIIIIIHHHH", 2, 0xF3, 1, 0, 0, e_shoff, 0, 52, 0, 0, e_shentsize
+    )
+    return header + struct.pack("<HH", e_shnum, 0)
+
+
 def _write_elf(path: Path, sections: list[tuple[int, int, int]]) -> None:
     """Write an ELF32 LE file with a section header table and no contents."""
     shdrs = bytes(40)  # SHN_UNDEF
     for addr, size, flags in sections:
         sh_type = 8 if flags & 0x1 else 1  # SHT_NOBITS data, SHT_PROGBITS code
         shdrs += struct.pack("<10I", 0, sh_type, flags, addr, 0, size, 0, 0, 4, 0)
-    header = b"\x7fELF\x01\x01\x01" + bytes(9)
-    # e_type .. e_shentsize, then e_shnum and e_shstrndx
-    header += struct.pack("<HHIIIIIHHHH", 2, 0xF3, 1, 0, 0, 52, 0, 52, 0, 0, 40)
-    header += struct.pack("<HH", len(sections) + 1, 0)
-    path.write_bytes(header + shdrs)
+    path.write_bytes(_elf_header(52, 40, len(sections) + 1) + shdrs)
+
+
+class _ReadSpy:
+    """A file stand-in recording the size of every read."""
+
+    def __init__(self, f, reads: list[int]) -> None:
+        self._f = f
+        self._reads = reads
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self._f.close()
+
+    def read(self, size: int = -1) -> bytes:
+        self._reads.append(size)
+        return self._f.read(size)
+
+    def seek(self, *args) -> int:
+        return self._f.seek(*args)
+
+    def fileno(self) -> int:
+        return self._f.fileno()
 
 
 def _rom_elf(rom_elf_dir: Path, name: str) -> None:
@@ -344,6 +374,35 @@ def test_elf_code_ranges_reads_executable_sections(tmp_path: Path) -> None:
     assert esp32._elf_code_ranges(elf) == ((0x40000000, 0x40042196),)
 
 
+@pytest.mark.parametrize(
+    ("e_shoff", "e_shentsize", "e_shnum"),
+    [(52, 0xFFFF, 0xFFFF), (0xFFFFFFF0, 40, 2), (52, 40, 2), (52, 39, 1)],
+    ids=["4gib-table", "offset-past-end", "truncated-table", "short-entries"],
+)
+def test_elf_code_ranges_rejects_bad_section_table(
+    tmp_path: Path, e_shoff: int, e_shentsize: int, e_shnum: int
+) -> None:
+    """A corrupt header is rejected before any read larger than the file."""
+    elf = tmp_path / "rom.elf"
+    elf.write_bytes(_elf_header(e_shoff, e_shentsize, e_shnum) + bytes(40))
+    reads: list[int] = []
+    real_open = Path.open
+    with (
+        patch.object(
+            Path,
+            "open",
+            lambda self, *args, **kwargs: _ReadSpy(
+                real_open(self, *args, **kwargs), reads
+            ),
+        ),
+        pytest.raises(ValueError),
+    ):
+        esp32._elf_code_ranges(elf)
+
+    assert reads
+    assert max(reads) <= elf.stat().st_size
+
+
 def test_get_rom_elf_dir(tmp_path: Path) -> None:
     """ESP_ROM_ELF_DIR from the IDF env is used only when it is a directory."""
     with patch.object(idf_toolchain, "_get_idf_env", return_value={}):
@@ -360,20 +419,19 @@ def test_get_rom_elf_dir(tmp_path: Path) -> None:
         assert idf_toolchain.get_rom_elf_dir() == tmp_path
 
 
-@pytest.mark.skipif(
-    os.name == "nt" or os.geteuid() == 0, reason="needs POSIX permissions, not root"
-)
 def test_get_rom_elf_dir_inaccessible(tmp_path: Path) -> None:
-    """A directory below an inaccessible parent reads as missing, not an error."""
-    parent = tmp_path / "locked"
-    (parent / "esp-rom-elfs").mkdir(parents=True)
-    parent.chmod(0)
-    try:
-        with patch.object(
+    """A directory that can't be checked reads as missing, not an error.
+
+    Path.is_dir() raises PermissionError for an inaccessible parent directory
+    on some Python versions, so this simulates it rather than relying on
+    filesystem permissions.
+    """
+    with (
+        patch.object(
             idf_toolchain,
             "_get_idf_env",
-            return_value={"ESP_ROM_ELF_DIR": str(parent / "esp-rom-elfs")},
-        ):
-            assert idf_toolchain.get_rom_elf_dir() is None
-    finally:
-        parent.chmod(0o755)
+            return_value={"ESP_ROM_ELF_DIR": str(tmp_path / "locked" / "roms")},
+        ),
+        patch.object(Path, "is_dir", side_effect=PermissionError("denied")),
+    ):
+        assert idf_toolchain.get_rom_elf_dir() is None
