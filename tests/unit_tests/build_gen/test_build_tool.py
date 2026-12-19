@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 import subprocess
 import sys
@@ -271,10 +272,17 @@ _LINK_CMD = ["g++", "-o", "firmware.elf", "a.o"]
 
 
 def _run_link(
-    tmp_path: Path, results: list[tuple[int, str]], map_text: str = _MAP
+    tmp_path: Path,
+    results: list[tuple[int, str]],
+    map_text: str = _MAP,
+    scripts: tuple[str, ...] = ("iram", "dram"),
 ) -> tuple[int, MagicMock]:
     map_file = tmp_path / "firmware.map"
     map_file.write_text(map_text)
+    # The link runs in the build dir, next to the patched scripts
+    for kind in scripts:
+        (tmp_path / "ld" / f"word_{kind}").mkdir(parents=True)
+        (tmp_path / "ld" / f"word_{kind}" / build_tool._WORD_DATA_SCRIPT).write_text("")
     procs = [MagicMock(returncode=rc, stdout=out, stderr="") for rc, out in results]
     with (
         patch.object(
@@ -283,6 +291,7 @@ def _run_link(
             ["build_tool", "link_word_data", str(map_file), "--", *_LINK_CMD],
         ),
         patch.object(build_tool.subprocess, "run", side_effect=procs) as mock_run,
+        contextlib.chdir(tmp_path),
     ):
         rc = build_tool.main()
     return rc, mock_run
@@ -299,7 +308,7 @@ def test_link_word_data_fits_in_iram(
         "-Wl,--print-memory-usage",
     ]
     out = capsys.readouterr().out
-    assert "moved 512 B to IRAM (IRAM used 30000 B)" in out
+    assert "moved 512 B to IRAM (30000 B used)" in out
     assert "Memory region" not in out
 
 
@@ -315,7 +324,7 @@ def test_link_word_data_overflow_relinks_in_dram(
         "-Lld/word_dram",
     ]
     out = capsys.readouterr().out
-    assert "kept 512 B in DRAM (IRAM overflowed" in out
+    assert "kept 512 B in DRAM: IRAM overflowed (30000 B used)\n" in out
     # The failed IRAM link's errors are not shown
     assert "iram1_0_seg'" not in out
 
@@ -370,7 +379,10 @@ def test_link_word_data_unreadable_map_warns(
             "run",
             return_value=MagicMock(returncode=0, stdout=_USAGE, stderr=""),
         ),
+        contextlib.chdir(tmp_path),
     ):
+        (tmp_path / "ld" / "word_iram").mkdir(parents=True)
+        (tmp_path / "ld" / "word_iram" / build_tool._WORD_DATA_SCRIPT).write_text("")
         assert build_tool.main() == 0
     out, err = capsys.readouterr()
     assert "word data" not in out
@@ -385,19 +397,32 @@ def test_link_word_data_ignores_discarded_sections(
     assert "word data" not in capsys.readouterr().out
 
 
-def test_link_word_data_reports_where_the_section_landed(
+def test_link_word_data_fails_when_the_data_lands_outside_iram(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Placement comes from the map address, not from whether a relink ran."""
+    """Placement comes from the map address: DRAM without an overflow is a wrong placement."""
     rc, mock_run = _run_link(
         tmp_path, [(0, "")], _MAP.replace("0x40107e00", "0x3fff0000")
     )
-    assert rc == 0
+    assert rc == 1
     assert mock_run.call_count == 1
-    out = capsys.readouterr().out
-    assert "kept 512 B in DRAM (not placed in IRAM)\n" in out
-    # No usage table parsed: no IRAM figure instead of a wrong 0
-    assert "IRAM used" not in out
+    captured = capsys.readouterr()
+    assert "512 B linked outside IRAM without an overflow" in captured.err
+    assert "kept" not in captured.out
+
+
+@pytest.mark.parametrize("missing", ["iram", "dram"])
+def test_link_word_data_needs_the_patched_script(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], missing: str
+) -> None:
+    """A missing script dir is an error, not an orphan placement."""
+    present = tuple(kind for kind in ("iram", "dram") if kind != missing)
+    error = _OVERFLOW + _USAGE
+    rc, mock_run = _run_link(tmp_path, [(1, error), (0, _USAGE)], scripts=present)
+    assert rc == 1
+    assert f"ld/word_{missing}/local.eagle.app.v6.common.ld is missing" in (
+        capsys.readouterr().out
+    )
 
 
 def test_link_word_data_relink_without_word_data_is_reported(
@@ -408,7 +433,7 @@ def test_link_word_data_relink_without_word_data_is_reported(
     assert rc == 0
     assert mock_run.call_count == 2
     assert (
-        "ESP8266 word data: relinked after an iram1_0_seg overflow (IRAM used 30000 B)"
+        "ESP8266 word data: relinked after an iram1_0_seg overflow (30000 B used)"
         in capsys.readouterr().out
     )
 
