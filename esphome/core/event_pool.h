@@ -9,6 +9,7 @@
 #include <type_traits>
 #include "esphome/core/helpers.h"
 #include "esphome/core/lock_free_queue.h"
+#include "esphome/core/word_access.h"
 
 namespace esphome {
 

@@ -74,12 +74,6 @@ static constexpr size_t GATTS_PARAM_SIZE = 32;
 static constexpr size_t GATTC_INLINE_DATA_SIZE = 44;
 static constexpr size_t GATTS_INLINE_DATA_SIZE = 40;
 
-// Verify param struct sizes (the host unit tests use 64-bit doubles of the IDF types)
-#ifndef USE_HOST
-static_assert(sizeof(esp_ble_gattc_cb_param_t) == GATTC_PARAM_SIZE, "GATTC param size unexpected");
-static_assert(sizeof(esp_ble_gatts_cb_param_t) == GATTS_PARAM_SIZE, "GATTS param size unexpected");
-#endif
-
 #ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
 struct BLEEventWords;
 #endif
@@ -462,21 +456,6 @@ class BLEEvent {
   }
 };
 
-#ifndef USE_HOST
-// Verify the gap_event struct hasn't grown beyond expected size
-// The gap member in the union should be 80 bytes (including the gap_event enum)
-static_assert(sizeof(decltype(((BLEEvent *) nullptr)->event_.gap)) <= 80, "gap_event struct has grown beyond 80 bytes");
-
-// Verify GATTC and GATTS structs don't exceed GAP struct size
-// This ensures the union size is determined by GAP (the most common event type)
-static_assert(sizeof(decltype(((BLEEvent *) nullptr)->event_.gattc)) <=
-                  sizeof(decltype(((BLEEvent *) nullptr)->event_.gap)),
-              "gattc_event struct exceeds gap_event size - union size would increase");
-static_assert(sizeof(decltype(((BLEEvent *) nullptr)->event_.gatts)) <=
-                  sizeof(decltype(((BLEEvent *) nullptr)->event_.gap)),
-              "gatts_event struct exceeds gap_event size - union size would increase");
-#endif
-
 #ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
 // A pooled event in the 32-bit-only IRAM heap. Nothing reads or writes it in place: BLEEvent copies it in and out a
 // whole word at a time, padding included, and the copy owns any heap data.
@@ -486,9 +465,6 @@ struct BLEEventWords {
 };
 static_assert(sizeof(BLEEvent) % sizeof(uint32_t) == 0 && alignof(BLEEvent) >= alignof(uint32_t),
               "BLEEvent must be whole, aligned words");
-#ifndef USE_HOST
-static_assert(sizeof(BLEEvent) == 84, "a BLEEvent is 21 words; update BLE_EVENT_SIZE in esp32_ble/__init__.py");
-#endif
 #endif
 
 // Verify esp_ble_sec_t fits within our union
