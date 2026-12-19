@@ -19,10 +19,9 @@
 #define HEAP_PROBE_HAS_ASAN
 #endif
 
-#ifdef HEAP_PROBE_HAS_ASAN
-
 static std::atomic<size_t> g_async_alloc_count{0};
 
+#ifdef HEAP_PROBE_HAS_ASAN
 static void async_malloc_hook(const volatile void *, size_t) { g_async_alloc_count++; }
 static void async_free_hook(const volatile void *) {}
 
@@ -31,6 +30,7 @@ extern "C" int __sanitizer_install_malloc_and_free_hooks(void (*malloc_hook)(con
 
 [[maybe_unused]] static const int g_async_hooks_installed =
     __sanitizer_install_malloc_and_free_hooks(async_malloc_hook, async_free_hook);
+#endif
 
 namespace esphome::core::testing {
 
@@ -122,7 +122,16 @@ template<class Kind> class ApplyAsyncHeapTest : public ::testing::Test {};
 using AsyncHeapKinds = ::testing::Types<DelayKind, WaitUntilKind>;
 TYPED_TEST_SUITE(ApplyAsyncHeapTest, AsyncHeapKinds);
 
+// Without AddressSanitizer the tests are skipped, so the suite's test list is the same in every build
+#ifdef HEAP_PROBE_HAS_ASAN
+static constexpr bool HEAP_PROBE = true;
+#else
+static constexpr bool HEAP_PROBE = false;
+#endif
+
 TYPED_TEST(ApplyAsyncHeapTest, ScalarArgsSameAsPlain) {
+  if (!HEAP_PROBE)
+    GTEST_SKIP() << "allocation counting requires an AddressSanitizer build";
   for (size_t count : {expect_same_as_plain<TypeParam>(), expect_same_as_plain<TypeParam, uint32_t>(7)}) {
     if (TypeParam::SCALAR_RUN_ALLOCATES) {
       EXPECT_GT(count, 0u);
@@ -133,22 +142,10 @@ TYPED_TEST(ApplyAsyncHeapTest, ScalarArgsSameAsPlain) {
 }
 
 TYPED_TEST(ApplyAsyncHeapTest, StringArgSameAsPlain) {
+  if (!HEAP_PROBE)
+    GTEST_SKIP() << "allocation counting requires an AddressSanitizer build";
   // Longer than the small string buffer, so the copy the wait keeps allocates in both
   EXPECT_GT(expect_same_as_plain<TypeParam>(std::string(40, 'x')), 0u);
 }
 
 }  // namespace esphome::core::testing
-
-#else  // !HEAP_PROBE_HAS_ASAN
-
-// Stub every ASan-gated test name, so the suite's test list is identical in every build configuration.
-namespace esphome::core::testing {
-TEST(ApplyAsyncHeapTest, ScalarArgsSameAsPlain) {
-  GTEST_SKIP() << "allocation counting requires an AddressSanitizer build";
-}
-TEST(ApplyAsyncHeapTest, StringArgSameAsPlain) {
-  GTEST_SKIP() << "allocation counting requires an AddressSanitizer build";
-}
-}  // namespace esphome::core::testing
-
-#endif  // HEAP_PROBE_HAS_ASAN
