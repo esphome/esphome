@@ -181,13 +181,10 @@ async def to_code(config: ConfigType) -> None:
     led_data = light.static_led_buffer(
         config[CONF_OUTPUT_ID], num_leds, bytes_per_led, psram=psram
     )
-    color_bytes = num_leds * bytes_per_led
-    rmt_buf = cg.static_buffer(
-        config[CONF_OUTPUT_ID],
-        cg.uint8,
-        color_bytes,
-        psram=psram,
-    )
+    color_words = (num_leds * bytes_per_led + 3) // 4
+    rmt_buf = cg.word_only_buffer(config[CONF_OUTPUT_ID], color_words, psram=psram)
+    if cg.word_only_heap_used(psram=psram):
+        cg.add_define("USE_ESP32_RMT_LED_STRIP_WORD_BUFFER")
     cg.add(var.set_buffers(led_data, rmt_buf))
     cg.add(var.set_rmt_symbols(config[CONF_RMT_SYMBOLS]))
     cg.add_optional(var.set_use_dma, config.get(CONF_USE_DMA))

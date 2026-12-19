@@ -34,7 +34,6 @@ static uint32_t rmt_resolution_hz() {
 static size_t IRAM_ATTR HOT encoder_callback(const void *data, size_t size, size_t symbols_written, size_t symbols_free,
                                              rmt_symbol_word_t *symbols, bool *done, void *arg) {
   auto *params = static_cast<LedParams *>(arg);
-  const auto *bytes = static_cast<const uint8_t *>(data);
   size_t index = symbols_written / RMT_SYMBOLS_PER_BYTE;
 
   // convert byte to symbols
@@ -42,8 +41,13 @@ static size_t IRAM_ATTR HOT encoder_callback(const void *data, size_t size, size
     if (symbols_free < RMT_SYMBOLS_PER_BYTE) {
       return 0;
     }
+#ifdef USE_ESP32_RMT_LED_STRIP_WORD_BUFFER
+    const uint8_t byte = word_byte_at(data, index);
+#else
+    const uint8_t byte = static_cast<const uint8_t *>(data)[index];
+#endif
     for (size_t i = 0; i < RMT_SYMBOLS_PER_BYTE; i++) {
-      if (bytes[index] & (1 << (7 - i))) {
+      if (byte & (1 << (7 - i))) {
         symbols[i] = params->bit1;
       } else {
         symbols[i] = params->bit0;
@@ -66,7 +70,7 @@ static size_t IRAM_ATTR HOT encoder_callback(const void *data, size_t size, size
   return 1;
 }
 
-void ESP32RMTLEDStripLightOutput::set_buffers(uint8_t *led_data, uint8_t *rmt_buf) {
+void ESP32RMTLEDStripLightOutput::set_buffers(uint8_t *led_data, uint32_t *rmt_buf) {
   this->rmt_buf_ = rmt_buf;
   if (led_data != nullptr)
     this->internal_accessor_.set_buffer(led_data, this->num_leds_);
@@ -173,7 +177,12 @@ void ESP32RMTLEDStripLightOutput::write_state(light::LightState *state) {
 
   ESP_LOGVV(TAG, "Writing RGB values to bus");
 
+#ifdef USE_ESP32_RMT_LED_STRIP_WORD_BUFFER
+  // May be in 32-bit-only IRAM
+  word_copy_in(this->rmt_buf_, this->internal_accessor_.color_data, this->get_buffer_size_());
+#else
   memcpy(this->rmt_buf_, this->internal_accessor_.color_data, this->get_buffer_size_());
+#endif
 
   rmt_transmit_config_t config;
   memset(&config, 0, sizeof(config));
