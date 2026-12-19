@@ -38,7 +38,8 @@ class EncodeFrame : public ::testing::TestWithParam<std::tuple<size_t, size_t>> 
 
 TEST_P(EncodeFrame, MatchesOneBytePerCall) {
   const auto [size, symbols_free] = GetParam();
-  const auto src = colors();
+  // Word aligned, as the production color buffer is (align=4)
+  alignas(uint32_t) const auto src = colors();
   std::array<uint32_t, 24> rmt_buf;
   rmt_buf.fill(0xA5A5A5A5);
   const size_t words = (size + 3) / 4;
