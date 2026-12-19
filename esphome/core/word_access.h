@@ -13,12 +13,25 @@ namespace esphome {
 /// May alias any 4-byte storage (pointer slots, RMT symbols).
 using word_alias_t = uint32_t __attribute__((may_alias));
 
-/// Volatile, so the compiler can never narrow, split or merge the access; always inlined for IRAM interrupt handlers.
+/// Exactly one aligned 32-bit access that the compiler can never narrow, split, merge or turn into a memcpy;
+/// always inlined for IRAM interrupt handlers. On Xtensa that is the l32i/s32i itself: a volatile access would do
+/// too, but GCC puts a memw (a write-buffer drain) before every volatile access there.
 __attribute__((always_inline)) inline uint32_t word_load(const void *ptr) {
+#ifdef __XTENSA__
+  uint32_t value;
+  // The memory operand orders it after earlier stores to the same word
+  __asm__ volatile("l32i %0, %1, 0" : "=r"(value) : "r"(ptr), "m"(*static_cast<const word_alias_t *>(ptr)));
+  return value;
+#else
   return *static_cast<const volatile word_alias_t *>(ptr);
+#endif
 }
 __attribute__((always_inline)) inline void word_store(void *ptr, uint32_t value) {
+#ifdef __XTENSA__
+  __asm__ volatile("s32i %0, %1, 0" : : "r"(value), "r"(ptr) : "memory");
+#else
   *static_cast<volatile word_alias_t *>(ptr) = value;
+#endif
 }
 
 /// `words` zeroed words from the 32-bit-only IRAM heap on the original ESP32 when it has room, internal DRAM
