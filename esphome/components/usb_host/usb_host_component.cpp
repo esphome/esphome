@@ -17,7 +17,7 @@ static constexpr int HCD_PORT_CMD_POWER_ON = 0;
 esp_err_t __real_hcd_port_command(void *port_hdl, int command);
 
 esp_err_t __wrap_hcd_port_command(void *port_hdl, int command) {
-  // usb_host_install() leaves peripheral_map at 0, so the only root port is 0: the high-speed USB-DWC
+  // Root port 0 is the high-speed USB-DWC, also with dual_port; its power on also runs for port 1
   if (command == HCD_PORT_CMD_POWER_ON)
     usb_dwc_ll_hcfg_set_fsls_supp_only(USB_DWC_LL_GET_HW(0));
   return __real_hcd_port_command(port_hdl, command);
@@ -42,6 +42,22 @@ void USBHost::setup() {
 #ifdef USE_USB_HOST_JTAG_PORT
   // Swap the two full-speed PHYs: the full-speed controller takes GPIO24/25, and the USB JTAG unit moves to GPIO26/27
   usb_wrap_ll_phy_select(&USB_WRAP, 0);
+#endif
+#if defined(USE_USB_HOST_DUAL_PORT)
+  // Both controllers: root port 0 is the high-speed one, root port 1 the full-speed one
+  config.peripheral_map = BIT0 | BIT1;
+  // Each port gets its own FIFO split, sized in Python for its FIFO; fifo_settings_custom is ignored with two ports
+#ifdef USE_USB_HOST_FIFO_PORT0_CONFIG
+  config.fifo_settings_custom_port[0].rx_fifo_lines = USB_HOST_FIFO_PORT0_RX_LINES;
+  config.fifo_settings_custom_port[0].nptx_fifo_lines = USB_HOST_FIFO_PORT0_NPTX_LINES;
+  config.fifo_settings_custom_port[0].ptx_fifo_lines = USB_HOST_FIFO_PORT0_PTX_LINES;
+#endif
+#ifdef USE_USB_HOST_FIFO_PORT1_CONFIG
+  config.fifo_settings_custom_port[1].rx_fifo_lines = USB_HOST_FIFO_PORT1_RX_LINES;
+  config.fifo_settings_custom_port[1].nptx_fifo_lines = USB_HOST_FIFO_PORT1_NPTX_LINES;
+  config.fifo_settings_custom_port[1].ptx_fifo_lines = USB_HOST_FIFO_PORT1_PTX_LINES;
+#endif
+#elif defined(USE_USB_HOST_JTAG_PORT)
   config.peripheral_map = BIT1;
 #endif
 
@@ -56,8 +72,17 @@ void USBHost::setup() {
   }
 }
 
+#if defined(USE_USB_HOST_FULL_SPEED_ONLY) || defined(USE_USB_HOST_DUAL_PORT)
+void USBHost::dump_config() {
+  ESP_LOGCONFIG(TAG, "USB Host:"
 #ifdef USE_USB_HOST_FULL_SPEED_ONLY
-void USBHost::dump_config() { ESP_LOGCONFIG(TAG, "USB Host:\n  Full speed only: YES"); }
+                     "\n  Full speed only: YES"
+#endif
+#ifdef USE_USB_HOST_DUAL_PORT
+                     "\n  Ports: high-speed and full-speed controller"
+#endif
+  );
+}
 #endif
 
 void USBHost::loop() {
