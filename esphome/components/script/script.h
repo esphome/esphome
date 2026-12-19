@@ -280,7 +280,7 @@ template<class C, typename... Ts> class ScriptWaitAction : public QueuedAsyncAct
       // Take the item out first: the chain may call stop(), which clears the queue
       auto params = std::move(this->param_queue_.front());
       this->param_queue_.pop_front();
-      std::apply([this](auto &...args) { this->resume_(args...); }, params);
+      std::apply([this](auto &...args) { this->resume(args...); }, params);
     } else {
       // Queue is now empty - disable loop until next play_complex
       this->disable_loop();
@@ -293,11 +293,11 @@ template<class C, typename... Ts> class ScriptWaitAction : public QueuedAsyncAct
   }
 
  protected:
-  /// Continues at once if the script is not running, else queues the wait; the run continues through resume_().
+  /// Continues at once if the script is not running, else queues the wait; the run continues through resume().
   void wait_(const void * /*self*/, const Ts &...x) {
     // Check if we can continue immediately.
     if (!this->script_->is_running()) {
-      this->resume_(x...);
+      this->resume(x...);
       return;
     }
 
