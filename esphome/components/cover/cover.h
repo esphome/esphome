@@ -153,11 +153,15 @@ class Cover : public EntityBase {
 
   virtual void control(const CoverCall &call) = 0;
 
+#ifdef USE_COVER_PREFERENCES
   optional<CoverRestoreState> restore_state_();
+#endif
 
   EntityCallbackManager<void()> state_callback_{};
 
+#ifdef USE_COVER_PREFERENCES
   ESPPreferenceObject rtc_;
+#endif
 };
 
 }  // namespace esphome::cover
