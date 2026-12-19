@@ -92,19 +92,21 @@ template<typename... Ts> void expect_same_as_plain(const Ts &...x) {
 
 }  // namespace
 
-TEST(ApplyScriptWaitHeap, ScalarArgsSameAsPlainScriptWait) {
-  // Skipped without AddressSanitizer, so the suite's test list is the same in every build
-  if (!esphome::testing::async_heap::AVAILABLE)
-    GTEST_SKIP() << "allocation counting requires an AddressSanitizer build";
-  ASSERT_TRUE(esphome::testing::async_heap::install()) << "AddressSanitizer refused another malloc hook pair";
-  expect_same_as_plain<>();
-  expect_same_as_plain<uint32_t>(7);
-}
+class ApplyScriptWaitHeap : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    // Skipped without AddressSanitizer, so the suite's test list is the same in every build
+    if (!esphome::testing::async_heap::AVAILABLE)
+      GTEST_SKIP() << "allocation counting requires an AddressSanitizer build";
+    ASSERT_TRUE(esphome::testing::async_heap::install()) << "AddressSanitizer refused another malloc hook pair";
+  }
+};
 
-TEST(ApplyScriptWaitHeap, StringArgSameAsPlainScriptWait) {
-  if (!esphome::testing::async_heap::AVAILABLE)
-    GTEST_SKIP() << "allocation counting requires an AddressSanitizer build";
-  ASSERT_TRUE(esphome::testing::async_heap::install()) << "AddressSanitizer refused another malloc hook pair";
+TEST_F(ApplyScriptWaitHeap, NoArgsSameAsPlainScriptWait) { expect_same_as_plain<>(); }
+
+TEST_F(ApplyScriptWaitHeap, Uint32ArgSameAsPlainScriptWait) { expect_same_as_plain<uint32_t>(7); }
+
+TEST_F(ApplyScriptWaitHeap, StringArgSameAsPlainScriptWait) {
   // Longer than the small string buffer, so the copy the wait keeps allocates in both
   expect_same_as_plain<std::string>(std::string(40, 'x'));
 }
