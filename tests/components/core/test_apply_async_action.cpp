@@ -66,13 +66,13 @@ void run_scheduler() {
 /// wait end and stay open for later runs.
 struct DelayKind {
   using Plain = DelayAction<RunState *>;
+  // The entry pointer replaces the duration
+  static constexpr size_t EXTRA_SIZE = 0;
   template<auto Before, auto After> struct Wait {
-    Wait() {
-      this->action.set_delay([](RunState *) -> uint32_t { return 1; });
-    }
     void end_wait() { run_scheduler(); }
-    using Folded = ApplyAsyncAction<Plain, Before, After, RunState *>;
-    Folded action;
+    using Folded = ApplyDelayAction<RunState *>;
+    static constexpr ApplyDelayEntry<RunState *> ENTRY{{Before, After}, [](RunState *) -> uint32_t { return 1; }};
+    Folded action{&ENTRY};
   };
 };
 
@@ -100,11 +100,14 @@ class QueuedTestAction : public QueuedAsyncAction<RunState *> {
 
 struct QueuedKind {
   using Plain = QueuedTestAction;
+  // The test action has no constant member for the entry pointer to replace
+  static constexpr size_t EXTRA_SIZE = sizeof(void *);
   template<auto Before, auto After> struct Wait {
-    // The queued resume: the virtual resume_ that ApplyAsyncActionBase overrides
+    // The queued resume: the virtual resume_ that ApplyAsyncAction overrides
     void end_wait() { this->action.loop(); }
-    using Folded = ApplyAsyncAction<Plain, Before, After, RunState *>;
-    Folded action;
+    using Folded = ApplyAsyncAction<Plain, ApplyAsyncFns<RunState *>, RunState *>;
+    static constexpr ApplyAsyncFns<RunState *> ENTRY{Before, After};
+    Folded action{&ENTRY};
   };
 };
 
@@ -238,7 +241,7 @@ TYPED_TEST(ApplyAsyncActionTest, OnlyAfter) {
 
 TYPED_TEST(ApplyAsyncActionTest, SameSizeAsThePlainAction) {
   EXPECT_EQ(sizeof(typename TypeParam::template Wait<before_run, after_run>::Folded),
-            sizeof(typename TypeParam::Plain));
+            sizeof(typename TypeParam::Plain) + TypeParam::EXTRA_SIZE);
 }
 
 namespace {
@@ -252,8 +255,9 @@ void append_after(const uint8_t &running, std::string &text) {
 
 TEST(ApplyAsyncDelayAction, MutableReferenceArgument) {
   // Like a trigger that passes its data by mutable reference (opentherm before_send)
-  ApplyAsyncAction<DelayAction<std::string &>, append_before, append_after, std::string &> delay;
-  delay.set_delay([](std::string &) -> uint32_t { return 1; });
+  static constexpr ApplyDelayEntry<std::string &> ENTRY{{append_before, append_after},
+                                                        [](std::string &) -> uint32_t { return 1; }};
+  ApplyDelayAction<std::string &> delay(&ENTRY);
   ActionList<std::string &> list;
   list.add_action(&delay);
   std::string text;

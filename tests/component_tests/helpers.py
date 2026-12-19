@@ -61,15 +61,19 @@ def function_body(main_cpp: str, name: str) -> str:
     return match.group(1)
 
 
-def async_functions(main_cpp: str, var: str, base: str) -> tuple[str, str]:
-    """The functions the ApplyAsyncAction ``var`` around a ``base`` runs before and after its wait.
+def async_functions(main_cpp: str, var: str, fold: str) -> tuple[str, str]:
+    """The functions the fold ``var`` (class ``fold``) runs before and after its wait.
 
-    ``nullptr`` for a missing side.
+    They are the first two fields of its flash entry; ``nullptr`` for a missing side.
     """
     code = constructed(main_cpp, var)
-    match = re.match(rf"ApplyAsyncAction<{base}<.*?>, (\w+), (\w+)[,>]", code)
+    match = re.match(rf"{fold}<.*?>\((\w+)[,)]", code)
     assert match is not None, code
-    return match.group(1), match.group(2)
+    entry = re.search(
+        rf"\b{match.group(1)}\[\] PROGMEM = \{{\{{\{{(\w+), (\w+)\}}", main_cpp
+    )
+    assert entry is not None, match.group(1)
+    return entry.group(1), entry.group(2)
 
 
 def callback_function(main_cpp: str, var: str) -> str:
