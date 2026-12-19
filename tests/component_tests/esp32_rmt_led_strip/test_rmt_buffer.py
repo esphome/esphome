@@ -34,9 +34,5 @@ def test_rmt_buffer_placement(
     assert (f"static uint32_t {rmt_buf}[4];" in main_cpp) == static
     defines = {define.name for define in CORE.defines}
     assert ("USE_ESP32_RMT_LED_STRIP_WORD_BUFFER" in defines) == word_path
-    # The word path copies the color buffer a whole word at a time, so it is aligned and rounded up to words
-    assert (
-        "alignas(4) static uint8_t" in main_cpp
-        and "(((light::BufferColorAccessor::buffer_bytes(5, 3) + 3) / 4) * 4)"
-        in main_cpp
-    ) == word_path
+    # The color buffer is whole aligned words on every platform; PSRAM blocks are already aligned
+    assert "((light::BufferColorAccessor::buffer_bytes(5, 3) + 3) / 4) * 4" in main_cpp
