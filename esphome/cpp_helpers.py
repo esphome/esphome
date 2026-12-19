@@ -532,7 +532,7 @@ async def register_component(var, config):
     return register_component_now(var, config)
 
 
-def register_component_now(var, config):
+def register_component_now(var: MockObj, config: ConfigType) -> MockObj:
     """``register_component`` without the coroutine, for code that is not run inside one (an action plan)."""
     import inspect
 
