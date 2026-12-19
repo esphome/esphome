@@ -1203,14 +1203,15 @@ class TestWordOnlyBuffer:
         cg.word_only_buffer(hub, 8)
         assert CORE.data["word_only_features"].reserved == 36
 
-    def test_word_only_buffer_needs_an_int_size(self) -> None:
-        hub = ID(
-            "hub",
-            is_declaration=True,
-            type=ct.esphome_ns.namespace("uart").class_("Hub"),
-        )
-        with pytest.raises(TypeError, match="size in words as an int"):
-            cg.word_only_buffer(hub, "N + 1")
+
+def test_word_only_buffer_needs_an_int_size() -> None:
+    hub = ID(
+        "hub",
+        is_declaration=True,
+        type=ct.esphome_ns.namespace("uart").class_("Hub"),
+    )
+    with pytest.raises(TypeError, match="size in words as an int"):
+        cg.word_only_buffer(hub, "N + 1")
 
 
 @pytest.mark.parametrize("variant", ["ESP32", "ESP32S3"])
