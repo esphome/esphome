@@ -336,3 +336,29 @@ def test_link_word_data_bad_arguments(
     with patch.object(build_tool.sys, "argv", ["build_tool", "link_word_data", *args]):
         assert build_tool.main() == 1
     assert "link_word_data" in capsys.readouterr().err
+
+
+def test_link_word_data_unreadable_map_is_quiet(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A link that succeeds without a readable map still succeeds, with no log line."""
+    with (
+        patch.object(
+            build_tool.sys,
+            "argv",
+            [
+                "build_tool",
+                "link_word_data",
+                str(tmp_path / "missing.map"),
+                "--",
+                *_LINK_CMD,
+            ],
+        ),
+        patch.object(
+            build_tool.subprocess,
+            "run",
+            return_value=MagicMock(returncode=0, stdout=_USAGE, stderr=""),
+        ),
+    ):
+        assert build_tool.main() == 0
+    assert "word data" not in capsys.readouterr().out
