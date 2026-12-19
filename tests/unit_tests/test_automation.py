@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 
+from esphome import cpp_helpers
 from esphome.automation import (
     _COLLECTED_ACTION,
     _INLINE_COLLECTOR,
@@ -4270,10 +4271,23 @@ def test_build_async_action_leaves_a_collected_action_in_the_plan() -> None:
     emit_folded.assert_not_called()
 
 
-def test_register_component_now_registers_without_a_coroutine() -> None:
-    """It registers the component with an empty config, through the sync half of register_component."""
-    var = MockObj("wait")
-    with patch("esphome.automation._register_component") as register:
-        register_component_now(var)
+def test_register_component_now_registers_without_a_coroutine(monkeypatch) -> None:
+    """It adds the App.register_component_ statement at once, as register_component does."""
+    base_mock = MagicMock()
+    base_mock.__str__ = lambda self: "foo.bar"
+    base_mock.type = MagicMock()
+    base_mock.type.__str__ = lambda self: "foo::Bar"
+    var = MagicMock(base=base_mock)
+    app_mock = MagicMock()
+    monkeypatch.setattr(cpp_helpers, "App", app_mock)
+    core_mock = MagicMock(component_ids=["foo.bar"])
+    monkeypatch.setattr(cpp_helpers, "CORE", core_mock)
+    add_mock = MagicMock()
+    monkeypatch.setattr(cpp_helpers, "add", add_mock)
 
-    register.assert_called_once_with(var, {})
+    register_component_now(var)
+
+    assert add_mock.call_count == 1
+    app_mock.register_component_.assert_called_once()
+    assert app_mock.register_component_.call_args.args[0] is var
+    assert core_mock.component_ids == []
