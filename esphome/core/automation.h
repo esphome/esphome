@@ -41,7 +41,7 @@ template<typename T, typename... X> class TemplatableFn {
                "codegen")]] TemplatableFn(F)
     requires(!std::convertible_to<F, T (*)(X...)>) && std::invocable<F, X...> &&
             std::convertible_to<std::invoke_result_t<F, X...>, T> && std::is_empty_v<F> && std::default_initializable<F>
-      : f_([](X... x) -> T { return static_cast<T>(F{}(x...)); }) {}
+      : f_([](X... x) -> T { return static_cast<T>(F{}(std::forward<X>(x)...)); }) {}
 
   // Reject any callable that didn't match the above (stateful lambdas or inconvertible return types)
   template<typename F>
@@ -211,7 +211,7 @@ template<typename T, typename... X> class TemplatableValue {
     requires(!std::convertible_to<F, T (*)(X...)>) && std::invocable<F, X...> &&
             std::convertible_to<std::invoke_result_t<F, X...>, T> && std::is_empty_v<F> && std::default_initializable<F>
       : tag_(FN) {
-    this->storage_.f_ = [](X... x) -> T { return static_cast<T>(F{}(x...)); };
+    this->storage_.f_ = [](X... x) -> T { return static_cast<T>(F{}(std::forward<X>(x)...)); };
   }
 
   // Reject any callable that didn't match the above
@@ -274,7 +274,7 @@ template<typename T, typename... X> class TemplatableValue {
 
   T value(X... x) const {
     if (this->tag_ == FN)
-      return this->storage_.f_(x...);
+      return this->storage_.f_(std::forward<X>(x)...);
     if (this->tag_ == VALUE)
       return this->storage_.value_;
     return T{};
@@ -283,13 +283,13 @@ template<typename T, typename... X> class TemplatableValue {
   optional<T> optional_value(X... x) const {
     if (this->tag_ == NONE)
       return {};
-    return this->value(x...);
+    return this->value(std::forward<X>(x)...);
   }
 
   T value_or(X... x, T default_value) const {
     if (this->tag_ == NONE)
       return default_value;
-    return this->value(x...);
+    return this->value(std::forward<X>(x)...);
   }
 
  protected:
@@ -416,9 +416,9 @@ template<typename... X> class TemplatableValue<std::string, X...> {
   std::string value(X... x) const {
     switch (this->type_) {
       case STATELESS_LAMBDA:
-        return this->stateless_f_(x...);  // Direct function pointer call
+        return this->stateless_f_(std::forward<X>(x)...);  // Direct function pointer call
       case LAMBDA:
-        return (*this->f_)(x...);  // std::function call
+        return (*this->f_)(std::forward<X>(x)...);  // std::function call
       case VALUE:
         return *this->value_;
       case STATIC_STRING:
@@ -436,13 +436,13 @@ template<typename... X> class TemplatableValue<std::string, X...> {
   optional<std::string> optional_value(X... x) const {
     if (!this->has_value())
       return {};
-    return this->value(x...);
+    return this->value(std::forward<X>(x)...);
   }
 
   std::string value_or(X... x, std::string default_value) const {
     if (!this->has_value())
       return default_value;
-    return this->value(x...);
+    return this->value(std::forward<X>(x)...);
   }
 
   /// Check if this holds a static string (const char* stored without allocation)
