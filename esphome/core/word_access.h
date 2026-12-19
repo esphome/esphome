@@ -35,13 +35,13 @@ namespace word_only_internal {
 constexpr size_t word_padding(uintptr_t addr) { return (4 - (addr & 3)) & 3; }
 /// Bytes from `start` to `end`; 0 when the code already reaches past `end`.
 constexpr size_t tail_bytes(uintptr_t start, uintptr_t end) { return start < end ? end - start : 0; }
-/// Take `bytes` of the `left` bytes at `next`, advancing both; nullptr when they do not fit. Never given back.
-inline void *bump(char *&next, size_t &left, size_t bytes) {
+/// Take `bytes` at `next` when the `left` bytes there hold them, advancing `next`; nullptr otherwise. Never given
+/// back.
+inline void *bump(char *&next, size_t left, size_t bytes) {
   if (bytes > left)
     return nullptr;
   char *block = next;
   next += bytes;
-  left -= bytes;
   return block;
 }
 }  // namespace word_only_internal
