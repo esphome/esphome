@@ -299,7 +299,7 @@ def _validate_dual_port(value: bool) -> bool:
     if not value:
         return value
     only_on_variant(supported=VARIANT_ESP32P4, msg_prefix=CONF_DUAL_PORT)(value)
-    # Dual root ports require the external USB stack installed for IDF 6.0 and newer.
+    # The USB Host Library in ESP-IDF 5.5 installs one controller only; espressif/usb (IDF 6.0) runs both
     return require_idf_version(cv.Version(6, 0, 0), CONF_DUAL_PORT)(value)
 
 

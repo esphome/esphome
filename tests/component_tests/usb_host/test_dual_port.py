@@ -15,7 +15,10 @@ from esphome.components.esp32 import (
 )
 from esphome.core import CORE
 from tests.component_tests.types import SetCoreConfigCallable
-from tests.component_tests.usb_host import set_variant
+from tests.component_tests.usb_host import IDF_5_5, set_variant
+
+# The USB Host Library in ESP-IDF 5.5 installs one controller only
+IDF_6_0 = cv.Version(6, 0, 0)
 
 
 @pytest.mark.parametrize(
@@ -40,18 +43,18 @@ def test_dual_port_is_refused_on_other_variants(
         usb_host.CONFIG_SCHEMA({usb_host.CONF_DUAL_PORT: True})
 
 
-def test_dual_port_needs_esp_idf_5_5_1(
+def test_dual_port_needs_esp_idf_6_0(
     set_core_config: SetCoreConfigCallable,
 ) -> None:
-    set_variant(set_core_config, VARIANT_ESP32P4, cv.Version(5, 5, 0))
-    with pytest.raises(cv.Invalid, match="5.5.1"):
+    set_variant(set_core_config, VARIANT_ESP32P4, IDF_5_5)
+    with pytest.raises(cv.Invalid, match="6.0.0"):
         usb_host.CONFIG_SCHEMA({usb_host.CONF_DUAL_PORT: True})
 
 
 def test_dual_port_allows_full_speed_only_with_jtag_port(
     set_core_config: SetCoreConfigCallable,
 ) -> None:
-    set_variant(set_core_config, VARIANT_ESP32P4)
+    set_variant(set_core_config, VARIANT_ESP32P4, IDF_6_0)
     config = usb_host.CONFIG_SCHEMA(
         {
             usb_host.CONF_DUAL_PORT: True,
@@ -66,7 +69,7 @@ def test_dual_port_leaves_the_fifo_to_the_library(
     set_core_config: SetCoreConfigCallable,
 ) -> None:
     # espressif/usb ignores fifo_settings_custom with two root ports
-    set_variant(set_core_config, VARIANT_ESP32P4)
+    set_variant(set_core_config, VARIANT_ESP32P4, IDF_6_0)
     usb_host.CONFIG_SCHEMA({usb_host.CONF_DUAL_PORT: True})
     usb_host.request_periodic_fifo(in_bytes=1024)
     assert usb_host.fifo_split() is None
@@ -75,7 +78,7 @@ def test_dual_port_leaves_the_fifo_to_the_library(
 def test_dual_port_warns_about_a_dropped_fifo_request(
     set_core_config: SetCoreConfigCallable, caplog: pytest.LogCaptureFixture
 ) -> None:
-    set_variant(set_core_config, VARIANT_ESP32P4)
+    set_variant(set_core_config, VARIANT_ESP32P4, IDF_6_0)
     usb_host.CONFIG_SCHEMA({usb_host.CONF_DUAL_PORT: True})
     usb_host.request_periodic_fifo(in_bytes=1024)
     usb_host._reconcile_fifo()
