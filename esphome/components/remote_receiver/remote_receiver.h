@@ -11,7 +11,6 @@
 #include <soc/soc_caps.h>
 #if SOC_RMT_SUPPORTED
 #include <driver/rmt_rx.h>
-#include "esphome/core/word_access.h"
 #endif  // SOC_RMT_SUPPORTED
 #endif  // USE_ESP32
 
@@ -146,9 +145,9 @@ class RemoteReceiverComponent final : public remote_base::RemoteReceiverBase,
 #else
 #if defined(USE_ESP32) && SOC_RMT_SUPPORTED
   /// From cg.word_only_buffer(): only ever accessed a word at a time; nullptr if the allocation failed
-  void set_buffer(std::span<uint32_t> buffer) {
-    this->store_.buffer = reinterpret_cast<uint8_t *>(buffer.data());
-    this->store_.buffer_size = buffer.size_bytes();
+  void set_buffer(uint32_t *buffer, uint32_t words) {
+    this->store_.buffer = reinterpret_cast<uint8_t *>(buffer);
+    this->store_.buffer_size = words * 4;
   }
 #elif defined(USE_ESP8266) || defined(USE_LIBRETINY) || defined(USE_RP2) || defined(USE_ESP32)
   void set_buffer(std::span<int32_t> buffer) {

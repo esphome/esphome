@@ -343,7 +343,7 @@ async def to_code(config: ConfigType) -> None:
             config[CONF_RECEIVE_SYMBOLS], config.get(CONF_BUFFER_SIZE, 0)
         )
         buf = cg.word_only_buffer(config[CONF_ID], words)
-        cg.add(var.set_buffer(cg.std_ns.class_("span").template(cg.uint32)(buf, words)))
+        cg.add(var.set_buffer(buf, words))
     elif config.get(CONF_SAMPLING) != SAMPLING_TIMER:
         entries = (config[CONF_BUFFER_SIZE] + 3) // 4
         cg.add(var.set_buffer(cg.static_buffer(config[CONF_ID], cg.int32, entries)))

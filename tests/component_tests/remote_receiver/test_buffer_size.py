@@ -18,7 +18,7 @@ from tests.component_tests.types import SetCoreConfigCallable
         # The original ESP32 puts the RMT ring in the word-only heap
         (
             "receiver_buffer_size.yaml",
-            "word_only_alloc<uint32_t>(remote_receiver::rmt_buffer_words(192, 2000))",
+            "esphome::word_only_alloc<uint32_t>(remote_receiver::rmt_buffer_words(192, 2000))",
         ),
         ("receiver_esp32_s3.yaml", "remote_receiver__rcvr_buffer__pstorage"),
     ],
@@ -31,8 +31,10 @@ def test_explicit_buffer_size_is_passed_through(
 ) -> None:
     main_cpp = generate_main(component_config_path(config))
     words = "remote_receiver::rmt_buffer_words(192, 2000)"
-    assert f"rcvr->set_buffer(std::span<uint32_t>({buffer}, {words}));" in main_cpp
-    assert ("word_only_alloc" in main_cpp) == buffer.startswith("word_only_alloc")
+    assert f"rcvr->set_buffer({buffer}, {words});" in main_cpp
+    assert ("word_only_alloc" in main_cpp) == buffer.startswith(
+        "esphome::word_only_alloc"
+    )
 
 
 @pytest.mark.parametrize(
