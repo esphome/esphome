@@ -1,8 +1,10 @@
 #include "esphome/core/event_pool.h"
 #include "esphome/core/lock_free_queue.h"
+#include "esphome/core/word_access.h"
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <cstring>
 #include <set>
 #include <type_traits>
