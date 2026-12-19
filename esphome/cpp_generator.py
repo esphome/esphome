@@ -816,12 +816,13 @@ def word_only_buffer(
 ) -> "MockObj":
     """A ``uint32_t`` buffer of ``words`` words that is only ever accessed a whole word at a time.
 
-    On the original ESP32 it is ``word_only_alloc<uint32_t>(words)``, which takes the 32-bit-only IRAM
-    heap when it has room and DRAM otherwise (nullptr if both are full); elsewhere, or for a PSRAM
-    buffer, it is ``static_buffer(owner, uint32_t, words, psram=psram)``.
+    On the original ESP32 it is ``esphome::word_only_alloc<uint32_t>(words)``, which takes the 32-bit-only
+    IRAM heap when it has room and internal DRAM otherwise; it is nullptr if both are full, which callers
+    must check. Elsewhere, or for a PSRAM buffer, it is ``static_buffer(owner, uint32_t, words, psram=psram)``.
     """
     if word_only_heap_used(psram=psram):
-        return MockObj(f"word_only_alloc<uint32_t>({words})", ".")
+        # Qualified: generated IDs share the global namespace
+        return MockObj(f"esphome::word_only_alloc<uint32_t>({words})", ".")
     return static_buffer(owner, MockObj("uint32_t", "::"), words, psram=psram)
 
 
