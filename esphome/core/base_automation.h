@@ -387,8 +387,9 @@ class ApplyAsyncAction : public ApplyAsyncResume<Base, Entry, std::is_base_of_v<
 
 /// A fold's runs and its delay, in flash.
 template<typename... Ts> struct ApplyDelayEntry : ApplyAsyncFns<Ts...> {
-  uint32_t (*delay)(Ts...);
-  uint32_t value(const Ts &...x) const { return this->delay(x...); }
+  // Not `delay`: LibreTiny defines a delay() macro
+  uint32_t (*duration)(Ts...);
+  uint32_t value(const Ts &...x) const { return this->duration(x...); }
 };
 
 /// A delay with the merged runs before and after it (nullptr for a side without one). A stop during Before skips the
