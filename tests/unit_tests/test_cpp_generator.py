@@ -1240,6 +1240,14 @@ class TestWordOnlyBuffer:
         with pytest.raises(TypeError, match="must be a non-negative int"):
             cg.word_only_feature("USE_X", nbytes, count=count)
 
+    @pytest.mark.parametrize(
+        "define", ["", "USE X", "USE_X: off", "1USE", "USE-X", None]
+    )
+    def test_word_only_feature_define_is_a_c_identifier(self, define: object) -> None:
+        """It goes through the generated header and must read back unchanged."""
+        with pytest.raises(TypeError, match="C identifier"):
+            cg.word_only_feature(define, 4)
+
     @pytest.mark.parametrize(("nbytes", "count"), _BAD_SIZES)
     def test_word_only_reserve_needs_non_negative_ints(
         self, nbytes: object, count: object

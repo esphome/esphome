@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 import logging
 from pathlib import Path
 
-from esphome.core import CORE, core_data_accessor
+from esphome.core import CORE, EsphomeError, core_data_accessor
 from esphome.helpers import write_file_if_changed
 
 _LOGGER = logging.getLogger(__name__)
@@ -148,13 +148,17 @@ def requested() -> bool:
 def spare_iram(elf: Path) -> int:
     """Bytes of SRAM0 IRAM after the code: the 32-bit-only heap. 0 when the code reaches SRAM1.
 
-    Raises ``ValueError`` or ``OSError`` when the ELF cannot be read.
+    Raises ``ValueError`` or ``OSError`` when the ELF cannot be read, and ``EsphomeError`` when a readable ELF lacks
+    the linker symbols: the linker script changed, which must not silently turn every feature off.
     """
     from esphome.espidf.elf32 import symbol_values
 
     symbols = symbol_values(elf, (_IRAM_END, _SRAM0_END))
     if _IRAM_END not in symbols or _SRAM0_END not in symbols:
-        raise ValueError(f"{elf} has no {_IRAM_END} / {_SRAM0_END} symbols")
+        raise EsphomeError(
+            f"{elf} has no {_IRAM_END} / {_SRAM0_END} symbols; the ESP-IDF linker script no longer exports "
+            "what the word-only IRAM features measure"
+        )
     return max(0, symbols[_SRAM0_END] - (symbols[_IRAM_END] + 3) // 4 * 4)
 
 

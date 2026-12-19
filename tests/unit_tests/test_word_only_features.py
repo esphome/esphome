@@ -12,7 +12,7 @@ import pytest
 from esphome import word_only_features
 from esphome.components.esp32 import RawSdkconfigValue
 from esphome.components.esp32.const import KEY_ESP32, KEY_SDKCONFIG_OPTIONS
-from esphome.core import CORE
+from esphome.core import CORE, EsphomeError
 from esphome.espidf import elf32
 
 FIRST = "USE_TEST_WORD_ONLY"
@@ -201,7 +201,7 @@ def test_elf_reader_rejects_bad_tables(
 
 
 def test_spare_iram_needs_both_symbols(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="_iram_end"):
+    with pytest.raises(EsphomeError, match="_iram_end"):
         word_only_features.spare_iram(_write_elf(tmp_path, None))
 
 
@@ -301,15 +301,12 @@ def test_log_line_gives_each_decision_and_why(
     assert lines == [expected]
 
 
-def test_missing_linker_symbols_turn_every_feature_off(
-    build: Path, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_missing_linker_symbols_fail_the_build(build: Path) -> None:
+    """A readable ELF without the symbols means the linker script changed: an error, not every feature off."""
     word_only_features.add_feature(FIRST, 96)
     _write_header()
-    with caplog.at_level(logging.WARNING):
-        assert word_only_features.check_after_link(_write_elf(build, None))
-    assert "#define" not in _header_path().read_text()
-    assert any("_iram_end" in r.message for r in caplog.records)
+    with pytest.raises(EsphomeError, match="linker script"):
+        word_only_features.check_after_link(_write_elf(build, None))
 
 
 def test_symbol_defined_twice_is_refused(tmp_path: Path) -> None:
@@ -354,5 +351,5 @@ def test_undefined_symbol_is_not_a_definition(tmp_path: Path) -> None:
     assert elf32.symbol_values(elf, ["_iram_end", "_sram1_iram_start"]) == {
         "_sram1_iram_start": SRAM0_END
     }
-    with pytest.raises(ValueError, match="_iram_end"):
+    with pytest.raises(EsphomeError, match="_iram_end"):
         word_only_features.spare_iram(elf)
