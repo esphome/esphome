@@ -385,13 +385,31 @@ def test_heap_bytes_follows_the_resolved_sdkconfig(
     assert word_only_features.heap_bytes(1, 84) == 88 + 12 * poisoned
 
 
+def _sdkconfig_directory(path: Path) -> None:
+    # A directory where the file should be: reading it fails with an OSError other than "not found"
+    path.mkdir(parents=True)
+
+
+def _sdkconfig_bad_utf8(path: Path) -> None:
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"#define CONFIG_X 1\n\xff\n")
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        pytest.param(_sdkconfig_directory, id="directory"),
+        pytest.param(_sdkconfig_bad_utf8, id="invalid_utf8"),
+    ],
+)
 def test_unreadable_sdkconfig_turns_every_feature_off(
-    build: Path, caplog: pytest.LogCaptureFixture
+    build: Path,
+    caplog: pytest.LogCaptureFixture,
+    damage: Callable[[Path], None],
 ) -> None:
     word_only_features.add_feature(FIRST, 96)
     _write_header()
-    # A directory where the file should be: reading it fails with an OSError other than "not found"
-    CORE.relative_build_path("build", "config", "sdkconfig.h").mkdir(parents=True)
+    damage(CORE.relative_build_path("build", "config", "sdkconfig.h"))
     with caplog.at_level(logging.WARNING):
         assert word_only_features.check_after_link(_write_elf(build, MARGIN + 1000))
     assert "#define" not in _header_path().read_text()
