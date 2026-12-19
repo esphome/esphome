@@ -1,0 +1,23 @@
+output:
+  - platform: slow_pwm
+    pin: 4
+    id: pid_slow_pwm
+    period: 15s
+
+sensor:
+  - platform: template
+    id: pid_template_sensor1
+    lambda: return 21.0;
+    update_interval: 60s
+
+# A pid controller without presets builds without USE_PID_PRESETS
+climate:
+  - platform: pid
+    id: pid_climate
+    name: PID Climate Controller
+    sensor: pid_template_sensor1
+    default_target_temperature: 21°C
+    heat_output: pid_slow_pwm
+    control_parameters:
+      kp: 0.4
+      ki: 0.0001
