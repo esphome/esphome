@@ -19,6 +19,8 @@ from esphome.host.toolchain import find_compilers
 
 # Path to /tests/components
 COMPONENTS_TESTS_DIR: Path = Path(root_path) / "tests" / "components"
+# Headers shared by tests in several component directories, such as async_heap_probe.h
+TEST_HELPERS_DIR: Path = Path(root_path) / "tests" / "cpp_test_helpers"
 
 BUILD_FLAGS = [
     "-Og",  # optimize for debug
@@ -26,6 +28,7 @@ BUILD_FLAGS = [
     "-ggdb3",
     "-DESPHOME_DEBUG",  # enable debug assertions
     "-fno-omit-frame-pointer",
+    f"-I{TEST_HELPERS_DIR}",
 ]
 SANITIZER_FLAGS = ["-fsanitize=address", "-fsanitize=undefined"]
 
