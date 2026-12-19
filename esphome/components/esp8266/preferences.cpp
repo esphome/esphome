@@ -157,7 +157,8 @@ struct Store {
   static constexpr size_t MAX_RECORD = PREF_MAX_BUFFER_WORDS * 4;
   bool in_flash;
   size_t size() const { return this->in_flash ? FLASH_BYTES : RTC_BYTES; }
-  bool kept() const { return this->in_flash || rtc_kept(); }
+  // Flash without its buffer keeps nothing, so no search reads the snapshot's unfilled flash half
+  bool kept() const { return this->in_flash ? s_flash_storage != nullptr : rtc_kept(); }
   bool read(size_t at, uint8_t *dest, size_t n) const {
     // Zeroed only for clang-analyzer, which cannot see the loads fill it
     memset(dest, 0, n);
