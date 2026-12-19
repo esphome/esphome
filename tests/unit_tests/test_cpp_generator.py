@@ -1156,7 +1156,7 @@ class TestWordOnlyBuffer:
             ]
 
     @pytest.mark.parametrize(
-        ("toolchain", "variant", "psram", "config", "requested"),
+        ("toolchain", "variant", "psram", "config", "applies"),
         [
             (Toolchain.ESP_IDF, "ESP32", False, {}, True),
             (Toolchain.ESP_IDF, "ESP32", True, {"psram": {"disabled": True}}, True),
@@ -1166,33 +1166,50 @@ class TestWordOnlyBuffer:
             (Toolchain.PLATFORMIO, "ESP32", False, {}, False),
         ],
     )
-    def test_request_word_only_iram_only_where_the_gate_decides(
+    def test_word_only_features_only_where_the_build_decides(
         self,
         toolchain: Toolchain,
         variant: str,
         psram: bool,
         config: ConfigType,
-        requested: bool,
+        applies: bool,
     ) -> None:
         CORE.config = config
         CORE.toolchain = toolchain
         CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: "esp32"}
         CORE.data[KEY_ESP32] = {KEY_VARIANT: variant}
-        cg.request_word_only_iram("USE_X", 84, count=87, psram=psram)
-        cg.request_word_only_iram("USE_X", 8, psram=psram)
+        # Calls for one define add up; each block rounds to words and adds the heap block header
+        cg.word_only_feature("USE_X", 84, count=87, psram=psram)
+        cg.word_only_feature("USE_X", 8, psram=psram)
+        cg.word_only_reserve(352, count=2, psram=psram)
+        data = CORE.data.get("word_only_features")
+        if not applies:
+            assert data is None
+            return
+        assert data.features == {"USE_X": 87 * 88 + 12}
+        assert data.reserved == 2 * 356
+
+    def test_word_only_buffer_is_reserved(self) -> None:
+        CORE.config = {}
+        CORE.toolchain = Toolchain.ESP_IDF
+        CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: "esp32"}
+        CORE.data[KEY_ESP32] = {KEY_VARIANT: "ESP32"}
         hub = ID(
             "hub",
             is_declaration=True,
             type=ct.esphome_ns.namespace("uart").class_("Hub"),
         )
         cg.word_only_buffer(hub, 8)
-        gates = CORE.data.get("word_only_gates")
-        if not requested:
-            assert gates is None or "USE_X" not in gates.requests
-            return
-        # Each block rounds to words and adds the heap block header; the buffer is reserved, not gated
-        assert gates.requests == {"USE_X": 87 * 88 + 12}
-        assert gates.reserved == 36
+        assert CORE.data["word_only_features"].reserved == 36
+
+    def test_word_only_buffer_needs_an_int_size(self) -> None:
+        hub = ID(
+            "hub",
+            is_declaration=True,
+            type=ct.esphome_ns.namespace("uart").class_("Hub"),
+        )
+        with pytest.raises(TypeError, match="size in words as an int"):
+            cg.word_only_buffer(hub, "N + 1")
 
 
 class TestStaticStorage:

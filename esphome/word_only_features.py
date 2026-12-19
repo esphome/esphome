@@ -1,0 +1,139 @@
+"""Word-only IRAM features (``cg.word_only_feature``): on only when the linked firmware leaves room for them.
+
+The writer generates ``esphome/core/word_only_features.h`` from the last decisions (a new feature starts on).
+After the link the native ESP-IDF build reads the IRAM left after the code from the ELF; the gated code runs
+from flash, so turning it on does not move that number. When a decision changes, the header is rewritten and
+the build runs again.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import logging
+from pathlib import Path
+
+from esphome.core import CORE, core_data_accessor
+from esphome.helpers import write_file_if_changed
+
+_LOGGER = logging.getLogger(__name__)
+
+HEADER_TARGET = "esphome/core/word_only_features.h"
+# The IRAM heap's own TLSF control data and alignment
+SPARE_MARGIN = 2048
+# TLSF block header in front of each allocation (heap poisoning off)
+HEAP_BLOCK_OVERHEAD = 4
+# Linker symbols: end of the IRAM code and the start of SRAM1 (the end of the word-only region)
+_IRAM_END = "_iram_end"
+_SRAM0_END = "_sram1_iram_start"
+_OFF_MARK = ": off"
+
+
+@dataclass
+class WordOnlyFeaturesData:
+    # define -> heap bytes it needs, in request order
+    features: dict[str, int] = field(default_factory=dict)
+    # Heap bytes that are always allocated (cg.word_only_reserve, cg.word_only_buffer)
+    reserved: int = 0
+
+
+_get_data = core_data_accessor("word_only_features", WordOnlyFeaturesData)
+
+
+def heap_bytes(count: int, size: int) -> int:
+    """Heap the word-only allocator uses for ``count`` blocks of ``size`` bytes."""
+    return count * ((size + 3) // 4 * 4 + HEAP_BLOCK_OVERHEAD)
+
+
+def add_feature(define: str, nbytes: int) -> None:
+    data = _get_data()
+    data.features[define] = data.features.get(define, 0) + nbytes
+
+
+def add_reserved(nbytes: int) -> None:
+    _get_data().reserved += nbytes
+
+
+def _header_path() -> Path:
+    return CORE.relative_src_path(*HEADER_TARGET.split("/"))
+
+
+def _decisions_in(text: str) -> dict[str, bool]:
+    """Decisions in a header the last build left: define -> on."""
+    decisions: dict[str, bool] = {}
+    for line in text.splitlines():
+        if line.startswith("#define "):
+            decisions[line.split()[1]] = True
+        elif line.startswith("// ") and line.endswith(_OFF_MARK):
+            decisions[line[3 : -len(_OFF_MARK)]] = False
+    return decisions
+
+
+def _render(decisions: dict[str, bool]) -> str:
+    lines = [
+        "#pragma once",
+        "// Generated: word-only IRAM features that fit the IRAM left after the code",
+    ]
+    lines += [
+        f"#define {define}" if on else f"// {define}{_OFF_MARK}"
+        for define, on in decisions.items()
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def generate_header(previous: str) -> str:
+    """The header before the build from the ``previous`` one: the last decisions, a new feature on; all on in
+    testing mode."""
+    last = _decisions_in(previous)
+    return _render(
+        {
+            define: CORE.testing_mode or last.get(define, True)
+            for define in _get_data().features
+        }
+    )
+
+
+def spare_iram(elf: Path) -> int:
+    """Bytes of SRAM0 IRAM after the code: the 32-bit-only heap. 0 when the code reaches SRAM1.
+
+    Raises ``ValueError`` or ``OSError`` when the ELF cannot be read.
+    """
+    from esphome.espidf.elf32 import symbol_values
+
+    symbols = symbol_values(elf, (_IRAM_END, _SRAM0_END))
+    if _IRAM_END not in symbols or _SRAM0_END not in symbols:
+        raise ValueError(f"{elf} has no {_IRAM_END} / {_SRAM0_END} symbols")
+    return max(0, symbols[_SRAM0_END] - (symbols[_IRAM_END] + 3) // 4 * 4)
+
+
+def decide(spare: int) -> tuple[dict[str, bool], str]:
+    """Features in request order while they fit, after the reserved memory and the margin."""
+    data = _get_data()
+    budget = spare - data.reserved - SPARE_MARGIN
+    decisions: dict[str, bool] = {}
+    parts: list[str] = []
+    for define, need in data.features.items():
+        decisions[define] = need <= budget
+        if decisions[define]:
+            budget -= need
+            parts.append(f"{define} on ({need} B)")
+        else:
+            parts.append(f"{define} off (needs {need} B, {max(budget, 0)} B left)")
+    summary = (
+        f"Word-only IRAM: {spare} B free after code, {data.reserved} B reserved, "
+        f"{SPARE_MARGIN} B margin; " + ", ".join(parts)
+    )
+    return decisions, summary
+
+
+def check_after_link(elf: Path) -> bool:
+    """Decide from the linked firmware; True when the header changed and the build must run again."""
+    features = _get_data().features
+    if not features or CORE.testing_mode:
+        return False
+    try:
+        decisions, summary = decide(spare_iram(elf))
+    except (OSError, ValueError) as err:
+        decisions = dict.fromkeys(features, False)
+        summary = f"Word-only IRAM: all off, could not read the free IRAM: {err}"
+    _LOGGER.info("%s", summary)
+    return write_file_if_changed(_header_path(), _render(decisions))

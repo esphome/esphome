@@ -44,7 +44,6 @@ from esphome.cpp_generator import (  # noqa: F401
     process_lambda,
     progmem_array,
     progmem_string,
-    request_word_only_iram,
     require_static_address,
     safe_exp,
     set_cpp_standard,
@@ -61,7 +60,9 @@ from esphome.cpp_generator import (  # noqa: F401
     variable,
     with_local_variable,
     word_only_buffer,
+    word_only_feature,
     word_only_heap_used,
+    word_only_reserve,
 )
 from esphome.cpp_helpers import (  # noqa: F401
     HubFunction,
