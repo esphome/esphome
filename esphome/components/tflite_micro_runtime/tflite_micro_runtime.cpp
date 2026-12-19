@@ -155,7 +155,10 @@ bool TFLiteMicroHelper::can_proceed() {
 void TFLiteMicroHelper::loop() {
   if (this->pending_epoch_.load(std::memory_order_acquire) != this->dispatched_epoch_.load(std::memory_order_acquire))
     this->dispatch_result_();
-  // Nothing left to deliver: finish_run_() re-enables the loop for the next result.
+  // Nothing left to deliver: finish_run_() re-enables the loop for the next result. A worker raises pending_epoch_
+  // before it calls enable_loop_soon_any_context(), so a request whose flag the main loop consumed while this
+  // component was active is already visible here, and one that comes after this check sets the flag again for the
+  // next iteration, when this component is inactive and scanned.
   if (this->pending_epoch_.load(std::memory_order_acquire) == this->dispatched_epoch_.load(std::memory_order_acquire))
     this->disable_loop();
 }
