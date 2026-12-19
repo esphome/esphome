@@ -103,8 +103,13 @@ void RemoteTransmitterComponent::digital_write(bool value) {
       .duration = 1,
       .level = value,
   };
-  // A whole aligned word: the encoder may read the payload a word at a time
+#ifdef USE_REMOTE_TRANSMITTER_WORD_BUFFER
+  // A whole aligned word: the word reader loads the payload a word at a time
   const uint32_t payload = symbol.val;
+#else
+  // The half symbol itself, which the vector reader reads through its own type
+  const rmt_symbol_half_t payload = symbol;
+#endif
   rmt_transmit_config_t config;
   memset(&config, 0, sizeof(config));
   config.flags.eot_level = value;
