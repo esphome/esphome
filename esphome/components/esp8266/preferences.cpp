@@ -45,8 +45,8 @@ static constexpr uint32_t MAX_PREFERENCE_WORDS = 255;
 // Smaller without restore_from_flash, when only explicit flash preferences live here
 static constexpr uint32_t ESP8266_FLASH_STORAGE_SIZE = ESP8266_PREFERENCES_FLASH_WORDS;
 
-// Word-only: may be in IRAM, so every access is word_load()/word_store(); the one exception is spi_flash_read() in
-// setup(), which fills it with aligned 32-bit stores.
+// Word-only: may be in IRAM, so every access is word_load()/word_store(). Both SDK flash calls move the buffer in
+// 32-bit words only, so it is passed to them directly.
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static uint32_t s_flash_storage[ESP8266_FLASH_STORAGE_SIZE] ESPHOME_IRAM_WORD_DATA;
 static bool s_prevent_write = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -232,20 +232,6 @@ ESPPreferenceObject ESP8266Preferences::make_preference(size_t length, uint32_t 
   return ESPPreferenceObject(pref);
 }
 
-// spi_flash_write is not known to read its source with 32-bit loads only, so it gets a stack copy
-static SpiFlashOpResult write_flash_storage(uint32_t address) {
-  static constexpr size_t BOUNCE_WORDS = 16;
-  static_assert(ESP8266_FLASH_STORAGE_SIZE % BOUNCE_WORDS == 0);
-  uint32_t bounce[BOUNCE_WORDS];
-  for (size_t i = 0; i < ESP8266_FLASH_STORAGE_SIZE; i += BOUNCE_WORDS) {
-    word_copy_out(bounce, &s_flash_storage[i], BOUNCE_WORDS);
-    SpiFlashOpResult res = spi_flash_write(address + i * 4, bounce, sizeof(bounce));
-    if (res != SPI_FLASH_RESULT_OK)
-      return res;
-  }
-  return SPI_FLASH_RESULT_OK;
-}
-
 bool ESP8266Preferences::sync() {
   if (!s_flash_dirty)
     return true;
@@ -258,7 +244,7 @@ bool ESP8266Preferences::sync() {
   SpiFlashOpResult erase_res = spi_flash_erase_sector(get_esp8266_flash_sector());
   SpiFlashOpResult write_res = SPI_FLASH_RESULT_OK;
   if (erase_res == SPI_FLASH_RESULT_OK) {
-    write_res = write_flash_storage(get_esp8266_flash_address());
+    write_res = spi_flash_write(get_esp8266_flash_address(), s_flash_storage, ESP8266_FLASH_STORAGE_SIZE * 4);
   }
   if (erase_res != SPI_FLASH_RESULT_OK) {
     ESP_LOGE(TAG, "Erasing failed");
