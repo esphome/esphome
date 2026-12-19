@@ -728,6 +728,27 @@ void load_ble_event(BLEEvent *event, esp_gatts_cb_event_t e, esp_gatt_if_t i, es
 }
 #endif
 
+#ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
+// A pooled event in 32-bit-only IRAM: built in ordinary RAM and copied in whole words
+void load_ble_event(BLEEventWords *event, esp_gap_ble_cb_event_t e, esp_ble_gap_cb_param_t *p) {
+  BLEEvent::pool_gap_event(*event, e, p);
+}
+
+#ifdef USE_ESP32_BLE_CLIENT
+void load_ble_event(BLEEventWords *event, esp_gattc_cb_event_t e, esp_gatt_if_t i, esp_ble_gattc_cb_param_t *p) {
+  BLEEvent built(e, i, p);
+  built.move_to(*event);
+}
+#endif
+
+#ifdef USE_ESP32_BLE_SERVER
+void load_ble_event(BLEEventWords *event, esp_gatts_cb_event_t e, esp_gatt_if_t i, esp_ble_gatts_cb_param_t *p) {
+  BLEEvent built(e, i, p);
+  built.move_to(*event);
+}
+#endif
+#endif  // USE_ESP32_BLE_WORD_ONLY_EVENTS
+
 void ESP32BLE::count_dropped_event() { global_ble->ble_events_.increment_dropped_count(); }
 
 template<typename... Args> void enqueue_ble_event(Args... args) {
@@ -739,14 +760,8 @@ template<typename... Args> void enqueue_ble_event(Args... args) {
     return;
   }
 
-#ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
-  // Build the event in ordinary RAM, then copy it whole words at a time into the pooled one
-  BLEEvent built(args...);
-  built.move_to(*event);
-#else
   // Load new event data (replaces previous event)
   load_ble_event(event, args...);
-#endif
 
   // Push the event to the queue
   // Push always succeeds: pool is sized to queue capacity (N-1), so if
@@ -999,9 +1014,7 @@ static_assert(sizeof(decltype(((BLEEvent *) nullptr)->event_.gattc)) <=
 static_assert(sizeof(decltype(((BLEEvent *) nullptr)->event_.gatts)) <=
                   sizeof(decltype(((BLEEvent *) nullptr)->event_.gap)),
               "gatts_event struct exceeds gap_event size - union size would increase");
-#ifdef USE_ESP32_VARIANT_ESP32
 static_assert(sizeof(BLEEvent) == 84, "a BLEEvent is 21 words; update BLE_EVENT_SIZE in esp32_ble/__init__.py");
-#endif
 
 }  // namespace esphome::esp32_ble
 

@@ -11,36 +11,27 @@
 namespace esphome::esp32_ble {
 
 namespace {
-// A scan result's header words hold type_, gap_event and every field before ble_adv, the lengths included
+using GattcEvent = decltype(BLEEvent::event_.gattc);
+using GattsEvent = decltype(BLEEvent::event_.gatts);
+
+// The variable payload is always the last member, so the words a pooled copy needs are one leading range
+static_assert(offsetof(GattcEvent, data) + sizeof(GattcEvent::data) == sizeof(GattcEvent),
+              "GATTC data must be the last member");
+static_assert(offsetof(GattsEvent, data) + sizeof(GattsEvent::data) == sizeof(GattsEvent),
+              "GATTS data must be the last member");
+static_assert(offsetof(BLEScanResult, ble_adv) + sizeof(BLEScanResult::ble_adv) == sizeof(BLEScanResult),
+              "ble_adv must be the last member");
+// type_ and the stored count are in word 0, which the copy out reads first
+static_assert(offsetof(BLEEvent, type_) < sizeof(uint32_t) && offsetof(BLEEvent, pooled_words_) < sizeof(uint32_t),
+              "type_ and pooled_words_ must be in the first word");
+
 constexpr size_t SCAN_DATA_OFFSET = offsetof(BLEEvent, event_.gap.scan_result.ble_adv);
-constexpr size_t HEADER_WORDS = SCAN_DATA_OFFSET / sizeof(uint32_t);
-
-static_assert(offsetof(BLEEvent, type_) == 0 && offsetof(BLEEvent, event_.gap.gap_event) < SCAN_DATA_OFFSET,
-              "type_ and gap_event must come before the scan result data");
-static_assert(offsetof(BLEEvent, event_.gap.scan_result.adv_data_len) < SCAN_DATA_OFFSET &&
-                  offsetof(BLEEvent, event_.gap.scan_result.scan_rsp_len) < SCAN_DATA_OFFSET &&
-                  offsetof(BLEEvent, event_.gap.scan_result.search_evt) < SCAN_DATA_OFFSET,
-              "the scan result lengths must come before ble_adv");
-static_assert(SCAN_DATA_OFFSET % sizeof(uint32_t) == 0, "ble_adv must start on a word boundary");
-static_assert(SCAN_DATA_OFFSET + sizeof(BLEScanResult::ble_adv) <= sizeof(BLEEvent),
-              "a full scan result must fit the event");
-
-// GATT events: every field before the data, so the count of data words can be read once these are copied
 constexpr size_t GATTC_DATA_OFFSET = offsetof(BLEEvent, event_.gattc.data);
 constexpr size_t GATTS_DATA_OFFSET = offsetof(BLEEvent, event_.gatts.data);
-constexpr size_t GATT_FIELD_WORDS = (std::max(GATTC_DATA_OFFSET, GATTS_DATA_OFFSET) + 3) / sizeof(uint32_t);
-
-static_assert(offsetof(BLEEvent, event_.gattc.data_len) < GATTC_DATA_OFFSET &&
-                  offsetof(BLEEvent, event_.gattc.gattc_if) < GATTC_DATA_OFFSET &&
-                  offsetof(BLEEvent, event_.gattc.is_inline) < GATTC_DATA_OFFSET &&
-                  GATTC_DATA_OFFSET + sizeof(BLEEvent::event_.gattc.data) <= sizeof(BLEEvent),
-              "the GATTC fields must come before its data");
-static_assert(offsetof(BLEEvent, event_.gatts.data_len) < GATTS_DATA_OFFSET &&
-                  offsetof(BLEEvent, event_.gatts.gatts_if) < GATTS_DATA_OFFSET &&
-                  offsetof(BLEEvent, event_.gatts.is_inline) < GATTS_DATA_OFFSET &&
-                  GATTS_DATA_OFFSET + sizeof(BLEEvent::event_.gatts.data) <= sizeof(BLEEvent),
-              "the GATTS fields must come before its data");
-static_assert(HEADER_WORDS <= GATT_FIELD_WORDS, "the GATT fields start after the header words");
+// The advertisement goes word by word from the stack's buffer into the pool
+static_assert(SCAN_DATA_OFFSET % sizeof(uint32_t) == 0, "ble_adv must start on a word boundary");
+static_assert(offsetof(esp_ble_gap_cb_param_t, scan_rst.ble_adv) % sizeof(uint32_t) == 0,
+              "the stack's ble_adv must start on a word boundary");
 
 uint32_t *words_of(BLEEvent *event) { return reinterpret_cast<uint32_t *>(event); }
 
@@ -61,43 +52,55 @@ __attribute__((always_inline)) inline size_t used_words(const BLEEvent &event) {
   } else {
     bytes = event.type_ == BLEEvent::GATTC ? gatt_bytes(event.event_.gattc, GATTC_DATA_OFFSET)
                                            : gatt_bytes(event.event_.gatts, GATTS_DATA_OFFSET);
-    // The copy out reads the fields of either GATT type before counting
-    bytes = std::max(bytes, GATT_FIELD_WORDS * sizeof(uint32_t));
   }
   // Never past the event, even if the stack reported more than the data holds
   return std::min((bytes + sizeof(uint32_t) - 1) / sizeof(uint32_t), BLEEventWords::WORDS);
+}
+
+// Point an inline GATT event's value at this copy's inline data
+template<typename Gatt, typename Slot> void point_value_at_inline(Gatt &gatt, const Slot &slot) {
+  if (gatt.is_inline && slot.value != nullptr)
+    *slot.value = gatt.data.inline_data;
 }
 }  // namespace
 
 // Out of line so the unrolled copies are not repeated at every queue site; they run for every queued event
 BLEEvent::BLEEvent(const BLEEventWords &pooled) {
-  // The header first: type_ and the scan result lengths say how many more words to copy
-  word_copy(this, pooled.words, HEADER_WORDS);
-  if (this->type_ != GAP) {
-    // A GATT event's lengths sit after the header, with the rest of its fields
-    word_copy(words_of(this) + HEADER_WORDS, pooled.words + HEADER_WORDS, GATT_FIELD_WORDS - HEADER_WORDS);
-    word_copy(words_of(this) + GATT_FIELD_WORDS, pooled.words + GATT_FIELD_WORDS, used_words(*this) - GATT_FIELD_WORDS);
+  // Word 0 holds type_ and the count of words the copy in stored
+  word_store(this, word_load(pooled.words));
+  word_copy(words_of(this) + 1, pooled.words + 1, this->pooled_words_ - 1);
+  if (this->type_ != GAP)
     this->rebind_inline_data_();
-    return;
-  }
-  word_copy(words_of(this) + HEADER_WORDS, pooled.words + HEADER_WORDS, used_words(*this) - HEADER_WORDS);
 }
 
 void BLEEvent::move_to(BLEEventWords &pooled) {
-  word_copy(pooled.words, this, used_words(*this));
+  this->pooled_words_ = used_words(*this);
+  word_copy(pooled.words, this, this->pooled_words_);
   // The pooled event owns the heap data now; GAP events release nothing
   this->type_ = GAP;
 }
 
+void BLEEvent::pool_gap_event(BLEEventWords &pooled, esp_gap_ble_cb_event_t e, esp_ble_gap_cb_param_t *p) {
+  BLEEvent built(e, p);
+  if (e != ESP_GAP_BLE_SCAN_RESULT_EVT || p == nullptr) {
+    built.move_to(pooled);
+    return;
+  }
+  // The header from the built event, the advertisement straight from the stack's buffer; the round up to a word
+  // reads the fields after it there
+  built.pooled_words_ = used_words(built);
+  constexpr size_t header_words = SCAN_DATA_OFFSET / sizeof(uint32_t);
+  word_copy(pooled.words, &built, header_words);
+  word_copy(pooled.words + header_words, p->scan_rst.ble_adv, built.pooled_words_ - header_words);
+}
+
 void BLEEvent::rebind_inline_data_() {
-  if (this->type_ == GATTC && this->event_.gattc.is_inline) {
-    auto &gattc = this->event_.gattc;
-    if (uint8_t **value = gattc_value_slot(gattc.gattc_event, gattc.gattc_param).value; value != nullptr)
-      *value = gattc.data.inline_data;
-  } else if (this->type_ == GATTS && this->event_.gatts.is_inline) {
-    auto &gatts = this->event_.gatts;
-    if (uint8_t **value = gatts_value_slot(gatts.gatts_event, gatts.gatts_param).value; value != nullptr)
-      *value = gatts.data.inline_data;
+  if (this->type_ == GATTC) {
+    point_value_at_inline(this->event_.gattc,
+                          gattc_value_slot(this->event_.gattc.gattc_event, this->event_.gattc.gattc_param));
+  } else if (this->type_ == GATTS) {
+    point_value_at_inline(this->event_.gatts,
+                          gatts_value_slot(this->event_.gatts.gatts_event, this->event_.gatts.gatts_param));
   }
 }
 

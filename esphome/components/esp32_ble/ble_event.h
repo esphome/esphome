@@ -153,7 +153,7 @@ class BLEEvent {
   ~BLEEvent() { this->release(); }
 
   // Default constructor for pre-allocation in pool
-  BLEEvent() : type_(GAP), event_{} {}
+  BLEEvent() : type_(GAP), pooled_words_(0), event_{} {}
 
   // Invoked on return to EventPool - clean up any heap-allocated data
   void release() {
@@ -200,6 +200,9 @@ class BLEEvent {
   explicit BLEEvent(const BLEEventWords &pooled);
   /// Copy into a pooled event, handing it the heap data.
   void move_to(BLEEventWords &pooled);
+  /// Queue a GAP event into a pooled one; a scan result's advertisement goes from the stack's buffer straight to
+  /// the pool, without a copy in ordinary RAM.
+  static void pool_gap_event(BLEEventWords &pooled, esp_gap_ble_cb_event_t e, esp_ble_gap_cb_param_t *p);
 #endif
 
   // Disable copy to prevent double-delete
@@ -208,6 +211,8 @@ class BLEEvent {
 
   // First, so the words a pooled copy needs are one range: type_, gap_event, the scan result header, then its data
   ble_event_t type_;
+  // Words a pooled copy holds, set by the copy in; a padding byte otherwise
+  uint8_t pooled_words_;
 
   union {
     // Holds no pointers: the word copies move an event as plain words, and rebind_inline_data_() only fixes the
@@ -342,10 +347,12 @@ class BLEEvent {
         this->event_.gap.scan_result.adv_data_len = p->scan_rst.adv_data_len;
         this->event_.gap.scan_result.scan_rsp_len = p->scan_rst.scan_rsp_len;
         this->event_.gap.scan_result.search_evt = p->scan_rst.search_evt;
-        // Only the bytes consumers read, the lengths reported
+#ifndef USE_ESP32_BLE_WORD_ONLY_EVENTS
+        // Only the bytes consumers read, the lengths reported. A word-only build copies them into the pool itself.
         memcpy(this->event_.gap.scan_result.ble_adv, p->scan_rst.ble_adv,
                std::min<size_t>(p->scan_rst.adv_data_len + p->scan_rst.scan_rsp_len,
                                 sizeof(this->event_.gap.scan_result.ble_adv)));
+#endif
         break;
 
       case ESP_GAP_BLE_SCAN_PARAM_SET_COMPLETE_EVT:
@@ -492,8 +499,6 @@ static_assert(sizeof(BLEEvent) % sizeof(uint32_t) == 0 && alignof(BLEEvent) >= a
 
 // Verify esp_ble_sec_t fits within our union
 static_assert(sizeof(esp_ble_sec_t) <= sizeof(BLEScanResult), "esp_ble_sec_t is larger than BLEScanResult");
-
-// BLEEvent total size: 84 bytes (1 byte type + 3 bytes padding + 80 byte union)
 
 }  // namespace esphome::esp32_ble
 
