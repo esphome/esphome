@@ -157,40 +157,37 @@ def _up_to_date_compile(ninja_side_effect=None) -> Iterator[tuple]:
 
 
 @pytest.mark.parametrize(
-    ("after_link", "rebuild_rc", "after_rebuild", "builds", "rebuild_checks"),
+    ("requested", "after_link", "ninja_rcs", "calls", "rc"),
     [
-        pytest.param(False, 0, False, 1, 0, id="settled"),
-        pytest.param(True, 0, False, 2, 1, id="rebuild"),
-        pytest.param(True, 0, True, 3, 1, id="rebuilt_firmware_unreadable"),
-        pytest.param(True, 1, False, 2, 0, id="rebuild_fails"),
+        pytest.param(False, False, [0], [("all", "size")], 0, id="no_features"),
+        pytest.param(True, False, [0, 0], [("all",), ("size",)], 0, id="settled"),
+        pytest.param(
+            True, True, [0, 0, 0], [("all",), ("all",), ("size",)], 0, id="rebuild"
+        ),
+        pytest.param(True, True, [0, 1], [("all",), ("all",)], 1, id="rebuild_fails"),
+        pytest.param(True, False, [1], [("all",)], 1, id="link_fails"),
     ],
 )
-def test_run_compile_rebuilds_for_a_word_only_feature(
+def test_run_compile_settles_word_only_features_before_the_size_report(
     setup_core: Path,
+    requested: bool,
     after_link: bool,
-    rebuild_rc: int,
-    after_rebuild: bool,
-    builds: int,
-    rebuild_checks: int,
+    ninja_rcs: list[int],
+    calls: list[tuple[str, ...]],
+    rc: int,
 ) -> None:
-    """The build runs again when the link changes a word-only IRAM feature, and once more only when the
-    rebuilt firmware cannot be checked."""
+    """With word-only features the firmware is linked, rebuilt once if a decision changed, and sized once."""
     _setup_build(setup_core)
     with (
-        _up_to_date_compile(ninja_side_effect=[0, rebuild_rc, 0]) as (mock_ninja, _),
+        _up_to_date_compile(ninja_side_effect=ninja_rcs) as (mock_ninja, _),
         patch.object(toolchain, "_sync_component_mirror"),
+        patch.object(toolchain.word_only_features, "requested", return_value=requested),
         patch.object(
             toolchain.word_only_features, "check_after_link", return_value=after_link
         ),
-        patch.object(
-            toolchain.word_only_features,
-            "check_after_rebuild",
-            return_value=after_rebuild,
-        ) as rebuild_check,
     ):
-        assert toolchain.run_compile({CONF_ESPHOME: {}}, verbose=False) == rebuild_rc
-    assert mock_ninja.call_count == builds
-    assert rebuild_check.call_count == rebuild_checks
+        assert toolchain.run_compile({CONF_ESPHOME: {}}, verbose=False) == rc
+    assert [c.args for c in mock_ninja.call_args_list] == calls
 
 
 def test_has_outdated_files_detects_exclusion_change(setup_core: Path) -> None:

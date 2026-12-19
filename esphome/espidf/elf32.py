@@ -75,7 +75,8 @@ def symbol_values(elf: Path, names: Iterable[str]) -> dict[str, int]:
 
     A name defined twice with different values is ambiguous and raises ``ValueError``.
     """
-    wanted = set(names)
+    # Compared as bytes, so the other symbols are never decoded
+    wanted = {name.encode(): name for name in names}
     found: dict[str, int] = {}
     with elf.open("rb") as f:
         size = _file_size(f)
@@ -96,8 +97,7 @@ def symbol_values(elf: Path, names: Iterable[str]) -> dict[str, int]:
                 end = strings.find(b"\0", st_name)
                 if end < 0:
                     raise ValueError(f"{elf} has a truncated string table")
-                name = strings[st_name:end].decode("ascii", "replace")
-                if name not in wanted:
+                if (name := wanted.get(strings[st_name:end])) is None:
                     continue
                 if found.setdefault(name, st_value) != st_value:
                     raise ValueError(f"{elf} defines {name} twice")

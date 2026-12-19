@@ -932,26 +932,24 @@ def run_compile(config, verbose: bool) -> int:
 
     write_pch_checksum()
 
-    def build() -> int:
-        # idf.py's ``build size`` in one ninja run; size needs the map, so it
-        # runs after the link.
+    def ninja(*targets: str) -> int:
         return _run_ninja(
-            "all",
-            "size",
-            verbose=verbose,
-            jobs=jobs,
-            progress=True,
-            extra_env=_size_env(),
+            *targets, verbose=verbose, jobs=jobs, progress=True, extra_env=_size_env()
         )
 
-    rc = build()
-    # The decisions do not move the IRAM end, so one rebuild settles them; one more only when the rebuilt
-    # firmware cannot be checked and every feature goes off
-    if rc == 0 and word_only_features.check_after_link(get_elf_path()):
-        _LOGGER.info("Rebuilding for the word-only IRAM features")
-        rc = build()
-        if rc == 0 and word_only_features.check_after_rebuild(get_elf_path()):
-            rc = build()
+    if word_only_features.requested():
+        # Link, settle the word-only IRAM features (they do not move the IRAM end, so one rebuild at most),
+        # then report the size of the firmware that stays
+        rc = ninja("all")
+        if rc == 0 and word_only_features.check_after_link(get_elf_path()):
+            _LOGGER.info("Rebuilding for the word-only IRAM features")
+            rc = ninja("all")
+        if rc == 0:
+            rc = ninja("size")
+    else:
+        # idf.py's ``build size`` in one ninja run; size needs the map, so it
+        # runs after the link.
+        rc = ninja("all", "size")
     if rc == 0:
         size_json = CORE.relative_build_path("build", "esp_idf_size.json")
         partitions = CORE.relative_build_path("partitions.csv")

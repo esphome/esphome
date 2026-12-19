@@ -102,16 +102,32 @@ def _render(decisions: dict[str, bool]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def generate_header(previous: str) -> str:
-    """The header before the build from the ``previous`` one: the last decisions, a new feature on; all on in
-    testing mode."""
+def write_header(path: Path) -> bool:
+    """Write the header before the build from the one ``path`` holds: the last decisions, a new feature on;
+    all on in testing mode. True when it changed."""
+    try:
+        previous = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        previous = ""
+    except (OSError, UnicodeDecodeError) as err:
+        # Every feature starts on again; the link decides anew
+        _LOGGER.warning("Could not read %s: %s", path, err)
+        previous = ""
     last = _decisions_in(previous)
-    return _render(
-        {
-            define: CORE.testing_mode or last.get(define, True)
-            for define in _get_data().features
-        }
+    return write_file_if_changed(
+        path,
+        _render(
+            {
+                define: CORE.testing_mode or last.get(define, True)
+                for define in _get_data().features
+            }
+        ),
     )
+
+
+def requested() -> bool:
+    """Whether any component asked for a word-only feature."""
+    return bool(_get_data().features)
 
 
 def spare_iram(elf: Path) -> int:
@@ -161,26 +177,3 @@ def check_after_link(elf: Path) -> bool:
             "Word-only IRAM: all off, could not read the free IRAM: %s", err
         )
     return write_file_if_changed(_header_path(), _render(decisions))
-
-
-def check_after_rebuild(elf: Path) -> bool:
-    """Check the rebuilt firmware: warn when gated code moved the IRAM end. True when it cannot be read while
-    a feature is on: every feature is then turned off and the build must run once more."""
-    built = _decisions_in(_header_path().read_text(encoding="utf-8"))
-    try:
-        decisions, _ = decide(spare_iram(elf))
-    except (OSError, ValueError) as err:
-        if not any(built.values()):
-            return False  # Nothing to verify
-        _LOGGER.warning(
-            "Word-only IRAM: all off, could not verify the rebuilt firmware: %s", err
-        )
-        return write_file_if_changed(
-            _header_path(), _render(dict.fromkeys(built, False))
-        )
-    if moved := [define for define, on in decisions.items() if built.get(define) != on]:
-        _LOGGER.warning(
-            "Word-only IRAM: switching %s moved the IRAM end; gated code must run from flash",
-            ", ".join(moved),
-        )
-    return False
