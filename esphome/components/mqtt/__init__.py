@@ -1,17 +1,23 @@
 from collections.abc import Iterator
+import logging
 import re
+from typing import Any
 
 from esphome import automation, preferences
 import esphome.codegen as cg
 from esphome.components import logger, network, socket
 from esphome.components.const import CONF_VERIFY_SSL
 from esphome.components.esp32 import (
+    TASK_WDT_MAX_MS,
     add_idf_component,
     allow_insecure_tls,
+    effective_task_wdt_timeout_ms,
     idf_version,
     include_builtin_idf_component,
+    raise_task_wdt_timeout_ms,
     request_tls,
     require_certificate_bundle,
+    task_wdt_loop_limits_ms,
 )
 from esphome.config import iter_ids
 from esphome.config_helpers import (
@@ -85,7 +91,7 @@ from esphome.const import (
     PlatformFramework,
 )
 from esphome.core import CORE, ID, CoroPriority, HexInt, Lambda, coroutine_with_priority
-from esphome.core.entity_helpers import ObjectIdEntity, validate_no_object_id_conflicts
+from esphome.core.config import get_loop_interval
 from esphome.cpp_generator import MockObj, MockObjClass
 import esphome.final_validate as fv
 from esphome.helpers import sanitize, snake_case
@@ -113,16 +119,26 @@ def AUTO_LOAD():
 CONF_TLS = "tls"
 CONF_SSL_FINGERPRINTS = "ssl_fingerprints"
 CONF_IDF_SEND_ASYNC = "idf_send_async"
+CONF_SUB_DEVICE_TOPICS = "sub_device_topics"
 CONF_WAIT_FOR_CONNECTION = "wait_for_connection"
 CONF_PERSIST_SUBSCRIPTIONS = "persist_subscriptions"
 CONF_TRANSPORT = "transport"
 CONF_WS_PATH = "ws_path"
 CONF_MAX_PAYLOAD_SIZE = "max_payload_size"
 
+# esp-mqtt's default network timeout (MQTT_NETWORK_TIMEOUT_MS)
+SYNC_NETWORK_TIMEOUT_MS = 10000
+# A main loop call can wait for the MQTT task's own timed-out write (it holds the
+# client lock), then make two writes (WebSocket sends header and payload apart),
+# plus a margin
+SYNC_CALL_BLOCK_MS = 3 * SYNC_NETWORK_TIMEOUT_MS + 2000
+
 MQTT_TRANSPORT_TCP = "tcp"
 MQTT_TRANSPORT_WS = "ws"
 MQTT_TRANSPORT_WSS = "wss"
 DEFAULT_WS_PATH = "/mqtt"
+
+_LOGGER = logging.getLogger(__name__)
 
 # Max lengths for stack-based topic building.
 # These values are used in cv.Length() validators below to ensure the C++ code
@@ -179,9 +195,9 @@ MQTTComponent = mqtt_ns.class_("MQTTComponent", cg.Component)
 _Topic = tuple[str, str]
 # The firmware subscribes to exactly one of these alternatives, chosen by entity traits
 _Subscription = tuple[tuple[_Topic, ...], ...]
-# The subscriptions each entity MQTT class always makes, keyed by class: component type,
-# then the subscriptions
-_COMMAND_TOPICS: dict[str, tuple[str, tuple[_Subscription, ...]]] = {}
+# Each entity MQTT class: MQTTComponent::component_type(), then the subscriptions it
+# always makes
+_ENTITY_CLASSES: dict[str, tuple[str, tuple[_Subscription, ...]]] = {}
 
 
 def _single_topic(suffix: str, custom_key: str) -> _Subscription:
@@ -193,20 +209,21 @@ _COMMAND = _single_topic("command", CONF_COMMAND_TOPIC)
 
 def _entity_class(
     name: str,
-    component_type: str | None = None,
+    component_type: str,
     subscriptions: tuple[_Subscription, ...] = (_COMMAND,),
 ) -> MockObjClass:
-    """Declare an entity MQTT class; a component_type means it subscribes to command topics."""
+    """Declare an entity MQTT class and the command topics it subscribes to."""
     cls = mqtt_ns.class_(name, MQTTComponent)
-    if component_type is not None:
-        _COMMAND_TOPICS[str(cls)] = (component_type, subscriptions)
+    _ENTITY_CLASSES[str(cls)] = (component_type, subscriptions)
     return cls
 
 
 MQTTAlarmControlPanelComponent = _entity_class(
     "MQTTAlarmControlPanelComponent", "alarm_control_panel"
 )
-MQTTBinarySensorComponent = _entity_class("MQTTBinarySensorComponent")
+MQTTBinarySensorComponent = _entity_class(
+    "MQTTBinarySensorComponent", "binary_sensor", ()
+)
 MQTTClimateComponent = _entity_class(
     "MQTTClimateComponent",
     "climate",
@@ -231,9 +248,9 @@ MQTTClimateComponent = _entity_class(
 MQTTCoverComponent = _entity_class("MQTTCoverComponent", "cover")
 MQTTFanComponent = _entity_class("MQTTFanComponent", "fan")
 MQTTJSONLightComponent = _entity_class("MQTTJSONLightComponent", "light")
-MQTTSensorComponent = _entity_class("MQTTSensorComponent")
+MQTTSensorComponent = _entity_class("MQTTSensorComponent", "sensor", ())
 MQTTSwitchComponent = _entity_class("MQTTSwitchComponent", "switch")
-MQTTTextSensor = _entity_class("MQTTTextSensor")
+MQTTTextSensor = _entity_class("MQTTTextSensor", "sensor", ())
 MQTTNumberComponent = _entity_class("MQTTNumberComponent", "number")
 MQTTDateComponent = _entity_class("MQTTDateComponent", "date")
 MQTTTimeComponent = _entity_class("MQTTTimeComponent", "time")
@@ -242,7 +259,7 @@ MQTTTextComponent = _entity_class("MQTTTextComponent", "text")
 MQTTSelectComponent = _entity_class("MQTTSelectComponent", "select")
 MQTTButtonComponent = _entity_class("MQTTButtonComponent", "button")
 MQTTLockComponent = _entity_class("MQTTLockComponent", "lock")
-MQTTEventComponent = _entity_class("MQTTEventComponent")
+MQTTEventComponent = _entity_class("MQTTEventComponent", "event", ())
 MQTTUpdateComponent = _entity_class("MQTTUpdateComponent", "update")
 MQTTValveComponent = _entity_class("MQTTValveComponent", "valve")
 
@@ -465,6 +482,7 @@ CONFIG_SCHEMA = cv.All(
                 MQTT_DISCOVERY_OBJECT_ID_GENERATOR_OPTIONS
             ),
             cv.Optional(CONF_USE_ABBREVIATIONS, default=True): cv.boolean,
+            cv.Optional(CONF_SUB_DEVICE_TOPICS, default=False): cv.boolean,
             cv.Optional(CONF_BIRTH_MESSAGE): MQTT_MESSAGE_SCHEMA,
             cv.Optional(CONF_WILL_MESSAGE): MQTT_MESSAGE_SCHEMA,
             cv.Optional(CONF_SHUTDOWN_MESSAGE): MQTT_MESSAGE_SCHEMA,
@@ -545,44 +563,88 @@ def _entity_object_id(
             name = f"{CORE.friendly_name}{MAC_SUFFIX}" if CORE.friendly_name else ""
         else:
             name = CORE.friendly_name or CORE.name
-    # The firmware sanitizes each UTF-8 byte to one character and caps the result
-    raw = name.encode()[: OBJECT_ID_MAX_LEN - 1]
+    # The firmware caps the object id
+    return _sanitize_bytes(name.encode()[: OBJECT_ID_MAX_LEN - 1])
+
+
+def _sanitize_bytes(raw: bytes) -> str:
+    """Sanitize each UTF-8 byte to one character, as the firmware does."""
     return sanitize(snake_case(raw.decode("ascii", "replace")))
+
+
+def _devices(full_config: ConfigType) -> dict[str, str]:
+    """Map each sub-device id to its name."""
+    return {
+        device[CONF_ID].id: device[CONF_NAME]
+        for device in full_config.get(CONF_ESPHOME, {}).get(CONF_DEVICES, [])
+    }
+
+
+def _sub_device_segment(
+    entity: ConfigType, devices: dict[str, str], enabled: bool
+) -> str:
+    """Mirror MQTTComponent::write_sub_device_segment_to_(); empty on the main device."""
+    if not enabled or (device := entity.get(CONF_DEVICE_ID)) is None:
+        return ""
+    return _sanitize_bytes(devices[device.id].encode())
+
+
+def _is_internal(entity: ConfigType, topic_prefix: str) -> bool:
+    """Mirror MQTTComponent::compute_is_internal_(): internal entities are not on MQTT."""
+    for key in (CONF_STATE_TOPIC, CONF_COMMAND_TOPIC):
+        if key in entity:
+            return entity[key] == ""
+    return not topic_prefix or entity.get(CONF_INTERNAL, False)
+
+
+def _mqtt_entities(full_config: ConfigType) -> Iterator[ConfigType]:
+    """Yield every entity with an MQTT component, found by mqtt_id at any depth."""
+    for _, path in iter_ids(full_config):
+        if path[-1] != CONF_MQTT_ID:
+            continue
+        entity = full_config
+        for key in path[:-1]:
+            entity = entity[key]
+        yield entity
+
+
+def _custom_topic(config: ConfigType, custom_key: str) -> Any:
+    """Return the topic that replaces the default one, or None when the default is used."""
+    custom = config.get(custom_key)
+    # An empty specialized topic falls back to the default (MQTT_COMPONENT_CUSTOM_TOPIC_)
+    # while an empty command_topic stays empty
+    if custom == "" and custom_key != CONF_COMMAND_TOPIC:
+        return None
+    return custom
 
 
 def _entity_topic(
     config: ConfigType, default_topic: str, suffix: str, custom_key: str
 ) -> str | None:
     """Return the topic an entity subscribes to, or None when only known at runtime."""
-    custom = config.get(custom_key)
-    # An empty specialized topic falls back to the default (MQTT_COMPONENT_CUSTOM_TOPIC_)
-    # while an empty command_topic stays empty
-    if custom == "" and custom_key != CONF_COMMAND_TOPIC:
-        custom = None
-    if custom is not None:
+    if (custom := _custom_topic(config, custom_key)) is not None:
         # A lambda topic is only known at runtime
         return custom if isinstance(custom, str) else None
     return f"{default_topic}/{suffix}" if default_topic else None
 
 
 def _entity_subscriptions(
-    config: ConfigType, topic_prefix: str, mac_suffix: bool, devices: dict[str, str]
+    config: ConfigType,
+    topic_prefix: str,
+    mac_suffix: bool,
+    devices: dict[str, str],
+    sub_device_topics: bool,
 ) -> Iterator[tuple[tuple[str, ...], ...]]:
     """Yield the subscriptions an entity's MQTT component always makes, as known topics."""
-    component_type, subscriptions = _COMMAND_TOPICS[str(config[CONF_MQTT_ID].type)]
-    # Mirrors MQTTComponent::compute_is_internal_(): internal components never subscribe
-    if CONF_STATE_TOPIC in config:
-        internal = config[CONF_STATE_TOPIC] == ""
-    elif CONF_COMMAND_TOPIC in config:
-        internal = config[CONF_COMMAND_TOPIC] == ""
-    else:
-        internal = not topic_prefix or config.get(CONF_INTERNAL, False)
-    if internal:
+    component_type, subscriptions = _ENTITY_CLASSES[str(config[CONF_MQTT_ID].type)]
+    if not subscriptions or _is_internal(config, topic_prefix):
         return
     default_topic = ""
     if topic_prefix:
         object_id = _entity_object_id(config, mac_suffix, devices)
-        default_topic = f"{topic_prefix}/{component_type}/{object_id}"
+        if segment := _sub_device_segment(config, devices, sub_device_topics):
+            segment += "/"
+        default_topic = f"{topic_prefix}/{segment}{component_type}/{object_id}"
     for subscription in subscriptions:
         yield tuple(
             tuple(
@@ -595,26 +657,47 @@ def _entity_subscriptions(
         )
 
 
+# Platforms whose MQTT components derive extra sub-topics (position/command,
+# mode/command, speed/command, ...) from the object_id, each with its own config
+# key; custom state and command topics cannot exempt them from conflicting.
+# The sub-topics are built in the C++ MQTT components of these platforms (mqtt_climate.cpp, ...).
+_SUB_TOPIC_PLATFORMS = frozenset({"climate", "cover", "fan", "valve"})
+
+
+def _default_topics(entity: ConfigType, component_type: str) -> Iterator[str]:
+    """Name the kinds of topic an entity builds from its default topic."""
+    if component_type in _SUB_TOPIC_PLATFORMS:
+        yield "default topics"
+        return
+    # A button publishes no state (MQTTButtonComponent::send_discovery)
+    if component_type != "button" and CONF_STATE_TOPIC not in entity:
+        yield "state topic"
+    _, subscriptions = _ENTITY_CLASSES[str(entity[CONF_MQTT_ID].type)]
+    # Only a subscription that needs a default topic whichever alternative the
+    # firmware picks is counted
+    if any(
+        all(
+            any(_custom_topic(entity, key) is None for _, key in alternative)
+            for alternative in subscription
+        )
+        for subscription in subscriptions
+    ):
+        yield "command topic"
+
+
 def _subscriptions(config: ConfigType) -> Iterator[tuple[tuple[str, ...], ...]]:
     """Yield every subscription known at build time, as alternatives of topics."""
     full_config = fv.full_config.get()
-    esphome_config = full_config[CONF_ESPHOME]
-    mac_suffix = esphome_config.get(CONF_NAME_ADD_MAC_SUFFIX, False)
-    devices = {
-        device[CONF_ID].id: device[CONF_NAME]
-        for device in esphome_config.get(CONF_DEVICES, [])
-    }
+    mac_suffix = full_config[CONF_ESPHOME].get(CONF_NAME_ADD_MAC_SUFFIX, False)
+    devices = _devices(full_config)
     topic_prefix = config[CONF_TOPIC_PREFIX]
     if prefix_gets_mac_suffix(topic_prefix, CORE.name, mac_suffix):
         topic_prefix += MAC_SUFFIX
-    # Entities can sit at any depth (a platform can declare its own switches), so find them by mqtt_id
-    for id_, path in iter_ids(full_config):
-        if path[-1] != CONF_MQTT_ID or str(id_.type) not in _COMMAND_TOPICS:
-            continue
-        entity = full_config
-        for key in path[:-1]:
-            entity = entity[key]
-        yield from _entity_subscriptions(entity, topic_prefix, mac_suffix, devices)
+    sub_device_topics = config[CONF_SUB_DEVICE_TOPICS]
+    for entity in _mqtt_entities(full_config):
+        yield from _entity_subscriptions(
+            entity, topic_prefix, mac_suffix, devices, sub_device_topics
+        )
     for key in (CONF_ON_MESSAGE, CONF_ON_JSON_MESSAGE):
         for trigger in config.get(key, []):
             yield ((trigger[CONF_TOPIC],),)
@@ -651,58 +734,6 @@ def _validate_topic_lengths(config: ConfigType) -> ConfigType:
     return config
 
 
-# Platforms whose MQTT components subscribe to an object_id-derived command topic;
-# date and time entities belong to the datetime platform
-_COMMAND_TOPIC_PLATFORMS = frozenset(
-    "datetime" if component_type in ("date", "time") else component_type
-    for component_type, _ in _COMMAND_TOPICS.values()
-)
-
-
-# Platforms whose MQTT components derive extra sub-topics (position/command,
-# mode/command, speed/command, ...) from the object_id, each with its own config
-# key; custom state and command topics cannot exempt them from conflicting.
-# The sub-topics are built in the C++ MQTT components of these platforms (mqtt_climate.cpp, ...).
-_SUB_TOPIC_PLATFORMS = frozenset({"climate", "cover", "fan", "valve"})
-
-
-def _topics_conflict(
-    platform: str, entities: list[ObjectIdEntity], config: ConfigType
-) -> bool:
-    """Check whether more than one entity actually uses an object_id-derived topic.
-
-    An empty topic_prefix disables default topics entirely, custom state and
-    command topics avoid the default topics, and disabling discovery (globally
-    or per entity) avoids the discovery config topic.
-    """
-    if config[CONF_TOPIC_PREFIX]:
-        if platform in _SUB_TOPIC_PLATFORMS:
-            return True
-        if sum(CONF_STATE_TOPIC not in entity.config for entity in entities) > 1:
-            return True
-        if (
-            platform in _COMMAND_TOPIC_PLATFORMS
-            and sum(CONF_COMMAND_TOPIC not in entity.config for entity in entities) > 1
-        ):
-            return True
-    if not config[CONF_DISCOVERY]:
-        return False
-    discovery_entities = sum(
-        entity.config.get(CONF_DISCOVERY, True) for entity in entities
-    )
-    return discovery_entities > 1
-
-
-FINAL_VALIDATE_SCHEMA = cv.All(
-    _validate_topic_lengths,
-    validate_no_object_id_conflicts(
-        "mqtt builds default topics and discovery topics from the entity object_id, "
-        "which is the name converted to ASCII",
-        conflict_filter=_topics_conflict,
-    ),
-)
-
-
 def exp_mqtt_message(
     config: ConfigType | None, topic: cg.MockObj | None = None
 ) -> cg.Expression:
@@ -715,6 +746,143 @@ def exp_mqtt_message(
         ("qos", config[CONF_QOS]),
         ("retain", config[CONF_RETAIN]),
     )
+
+
+# The collision check mirrors MQTTComponent::get_default_topic_for_to_() and
+# get_discovery_object_id_to_(); keep them in sync.
+def _shared_mqtt_ids(config: ConfigType) -> list[tuple[str, list[str], bool]]:
+    """Entities whose default topics or discovery ids would be the same.
+
+    Names that differ only in characters lost when sanitizing meet on one device.
+    Equally named entities on different sub-devices, which the native API keeps
+    apart, meet too unless sub_device_topics puts the sub-device name in front;
+    even then "Bedroom" + "Temperature" meets a "Bedroom Temperature" on the main
+    device. Returns what is shared, the entities sharing it and whether two of
+    them are on one device.
+    """
+    full_config = fv.full_config.get()
+    devices = _devices(full_config)
+    mac_suffix = full_config[CONF_ESPHOME].get(CONF_NAME_ADD_MAC_SUFFIX, False)
+    topic_prefix = config[CONF_TOPIC_PREFIX]
+    enabled = config[CONF_SUB_DEVICE_TOPICS]
+    shared: dict[tuple[str, str, str], list[tuple[str, str]]] = {}
+    for entity in _mqtt_entities(full_config):
+        if _is_internal(entity, topic_prefix):
+            continue
+        component_type, _ = _ENTITY_CLASSES[str(entity[CONF_MQTT_ID].type)]
+        object_id = _entity_object_id(entity, mac_suffix, devices)
+        segment = _sub_device_segment(entity, devices, enabled)
+        device = entity.get(CONF_DEVICE_ID)
+        entry = (device.id if device is not None else "", entity.get(CONF_NAME) or "")
+        if topic_prefix:
+            for what in _default_topics(entity, component_type):
+                key = (what, component_type, f"{segment}/{object_id}")
+                shared.setdefault(key, []).append(entry)
+        if config[CONF_DISCOVERY] and entity.get(CONF_DISCOVERY, True):
+            discovery_id = f"{segment}_{object_id}" if segment else object_id
+            key = ("discovery id", component_type, discovery_id)
+            shared.setdefault(key, []).append(entry)
+    groups: dict[tuple[tuple[str, ...], bool], list[str]] = {}
+    for (what, component_type, _), entries in shared.items():
+        if len(entries) < 2:
+            continue
+        device_ids = [device_id for device_id, _ in entries]
+        names = tuple(
+            f"{component_type} '{name}' on "
+            + (f"device {device_id!r}" if device_id else "the main device")
+            for device_id, name in sorted(entries)
+        )
+        same_device = len(set(device_ids)) < len(device_ids)
+        groups.setdefault((names, same_device), []).append(what)
+    return [
+        (" and ".join(whats), list(names), same_device)
+        for (names, same_device), whats in groups.items()
+    ]
+
+
+def _final_validate(config: ConfigType) -> ConfigType:
+    # Skip in testing_mode, which merges many configs for grouped component tests
+    if CORE.testing_mode:
+        return config
+    errors: list[str] = []
+    for what, group, same_device in _shared_mqtt_ids(config):
+        if same_device or config[CONF_SUB_DEVICE_TOPICS]:
+            errors.append(f"  - {', '.join(group)} share their {what}")
+            continue
+        _LOGGER.warning(
+            "MQTT: %s share their %s, so one hides the other. Set "
+            "'sub_device_topics: true' under 'mqtt:' to give entities on a "
+            "sub-device their own topics and discovery ids.",
+            ", ".join(group),
+            what,
+        )
+    if errors:
+        header = (
+            "mqtt builds default topics and discovery topics from the entity object_id, "
+            "which is the name converted to ASCII, so these entities would conflict:"
+        )
+        fix = (
+            "To fix: rename one of them; names are compared after lower-casing and "
+            "replacing spaces and symbols with '_'."
+        )
+        raise cv.Invalid("\n".join([header, *errors, fix]))
+    return config
+
+
+def _sync_call_budget_ms(wdt_ms: int, loop_ms: int) -> int:
+    """Return how long a main loop call can block under a task watchdog of ``wdt_ms``."""
+    feed_ms, max_sleep_ms = task_wdt_loop_limits_ms(wdt_ms)
+    return wdt_ms - feed_ms - min(loop_ms, max_sleep_ms)
+
+
+def _sync_call_task_wdt_ms() -> int | None:
+    """Return the shortest task watchdog in ms, a whole number of seconds, that outlasts one stalled call.
+
+    Returns None when even the 60 s maximum is too short.
+
+    The loop feeds at most every feed interval, then sleeps up to its loop interval (capped at
+    the maximum sleep) and runs scheduler callbacks before the next feed, so a call can start
+    that long after the last feed.
+    """
+    loop_ms = get_loop_interval().total_milliseconds
+    for wdt_ms in range(1000, TASK_WDT_MAX_MS + 1, 1000):
+        if _sync_call_budget_ms(wdt_ms, loop_ms) >= SYNC_CALL_BLOCK_MS:
+            return wdt_ms
+    return None
+
+
+def _raise_task_wdt_for_sync_publish(config: ConfigType) -> ConfigType:
+    """Let the task watchdog outlast a synchronous ESP32 publish on a stalled link."""
+    if not CORE.is_esp32 or config.get(CONF_IDF_SEND_ASYNC):
+        return config
+    needed_ms = _sync_call_task_wdt_ms()
+    raise_task_wdt_timeout_ms(needed_ms or TASK_WDT_MAX_MS)
+    wdt_ms = effective_task_wdt_timeout_ms()
+    if wdt_ms and (needed_ms is None or wdt_ms < needed_ms):
+        # The loop sleep that still leaves a stalled call its budget at the maximum
+        max_loop_s = (
+            _sync_call_budget_ms(TASK_WDT_MAX_MS, 0) - SYNC_CALL_BLOCK_MS
+        ) // 1000
+        fix = (
+            f"set loop_interval to {max_loop_s}s or less"
+            if needed_ms is None
+            else f"raise it to {needed_ms // 1000}s"
+        )
+        _LOGGER.warning(
+            "MQTT publishes on the main loop can block for %ss on a stalled link, but "
+            "CONFIG_ESP_TASK_WDT_TIMEOUT_S is %ss, so the task watchdog can reset the "
+            "device; %s or set '%s: true'",
+            SYNC_CALL_BLOCK_MS // 1000,
+            wdt_ms // 1000,
+            fix,
+            CONF_IDF_SEND_ASYNC,
+        )
+    return config
+
+
+FINAL_VALIDATE_SCHEMA = cv.All(
+    _validate_topic_lengths, _final_validate, _raise_task_wdt_for_sync_publish
+)
 
 
 _CALLBACK_AUTOMATIONS = (
@@ -737,7 +905,10 @@ async def to_code(config):
     # Add required libraries for ESP8266 and LibreTiny
     if CORE.is_libretiny:
         # https://github.com/heman/async-mqtt-client/blob/master/library.json
-        cg.add_library("heman/AsyncMqttClient-esphome", "2.0.0")
+        cg.add_library("heman/AsyncMqttClient-esphome", "2.1.0")
+        # 2.1.0 also depends on the old AsyncTCP-esphome fork on LibreTiny, whose AsyncTCP.h would
+        # shadow the one from ESP32Async/AsyncTCP that async_tcp adds
+        CORE.add_platformio_option("lib_ignore", ["AsyncTCP-esphome"])
     elif CORE.is_esp8266:
         # https://github.com/esphome-libs/async-mqtt-client, with BearSSL support
         cg.add_library("esphome/AsyncMqttClient-esphome", "2.3.0")
@@ -746,7 +917,7 @@ async def to_code(config):
         # Re-enable ESP-IDF's mqtt component (excluded by default to save compile time)
         # IDF 6.0 moved esp-mqtt to an external component
         if idf_version() >= cv.Version(6, 0, 0):
-            add_idf_component(name="espressif/mqtt", ref="1.0.0")
+            add_idf_component(name="espressif/mqtt", ref="1.2.0")
         else:
             include_builtin_idf_component("mqtt")
         # esp-mqtt links transport_ssl.c (esp_tls) even for plain MQTT
@@ -811,6 +982,12 @@ async def to_code(config):
 
     if config[CONF_USE_ABBREVIATIONS]:
         cg.add_define("USE_MQTT_ABBREVIATIONS")
+
+    if config[CONF_SUB_DEVICE_TOPICS] and (names := _devices(CORE.config).values()):
+        cg.add_define("USE_MQTT_SUB_DEVICE_TOPICS")
+        # Sizes the topic buffers; the firmware writes one character per name byte
+        name_max_len = max(len(name.encode()) for name in names)
+        cg.add_define("MQTT_SUB_DEVICE_NAME_MAX_LEN", name_max_len)
 
     for key, _, methods in _MESSAGES:
         set_message, disable_message = methods(var)

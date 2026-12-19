@@ -139,11 +139,30 @@ async def test_api_homeassistant(
         client.send_home_assistant_state("sensor.edge_case_empty_state", "", "")
 
         # The real homeassistant numbers reject values outside min/max, which
-        # default to 0 until Home Assistant provides them
-        for entity in (
+        # default to 0 until Home Assistant provides them. They read these with a
+        # get, which takes a state only once the device has asked for it.
+        real_numbers = (
             "number.test_real_number",
             "input_number.test_real_input_number",
-        ):
+        )
+        wanted_gets = {
+            (entity, attribute)
+            for entity in real_numbers
+            for attribute in ("min", "max", "step")
+        }
+        sent_gets: set[tuple[str, str]] = set()
+        gets_sent = loop.create_future()
+
+        def on_state_sub(entity_id: str, attribute: str | None) -> None:
+            sent_gets.add((entity_id, attribute or ""))
+            if not gets_sent.done() and sent_gets >= wanted_gets:
+                gets_sent.set_result(None)
+
+        client.subscribe_home_assistant_states(on_state_sub)
+        await wait_or_fail(
+            gets_sent, 5.0, "number gets not sent", expected=wanted_gets, sent=sent_gets
+        )
+        for entity in real_numbers:
             client.send_home_assistant_state(entity, "min", "0")
             client.send_home_assistant_state(entity, "max", "100")
             client.send_home_assistant_state(entity, "step", "0.5")

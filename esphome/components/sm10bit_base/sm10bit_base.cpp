@@ -84,11 +84,10 @@ void Sm10BitBase::write_byte_(uint8_t data) {
     this->write_bit_(data & mask);
   }
 
-  // ack bit
-  this->data_pin_->pin_mode(gpio::FLAG_INPUT);
+  // Keep data low for the ninth clock pulse.
+  this->data_pin_->digital_write(false);
   pulse_pin(this->clock_pin_, true, SM10BIT_DELAY);
   delayMicroseconds(SM10BIT_DELAY);
-  this->data_pin_->pin_mode(gpio::FLAG_OUTPUT);
 }
 
 void Sm10BitBase::write_buffer_(const uint8_t *buffer, uint8_t size) {

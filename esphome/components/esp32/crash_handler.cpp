@@ -25,10 +25,11 @@
 static constexpr uint32_t CRASH_MAGIC = 0xDEADBEEF;
 static constexpr size_t MAX_BACKTRACE = 16;
 
-// Check if an address looks like code (flash-mapped or IRAM).
-// Must be safe to call from panic context (no flash access needed).
+// Check if an address looks like code (flash-mapped, IRAM or mask ROM, where
+// the Bluetooth controller runs). Must be safe to call from panic context.
 static inline bool IRAM_ATTR is_code_addr(uint32_t addr) {
-  return (addr >= SOC_IROM_LOW && addr < SOC_IROM_HIGH) || (addr >= SOC_IRAM_LOW && addr < SOC_IRAM_HIGH);
+  return (addr >= SOC_IROM_LOW && addr < SOC_IROM_HIGH) || (addr >= SOC_IRAM_LOW && addr < SOC_IRAM_HIGH) ||
+         (addr >= SOC_IROM_MASK_LOW && addr < SOC_IROM_MASK_HIGH);
 }
 
 #if CONFIG_IDF_TARGET_ARCH_RISCV
@@ -36,13 +37,14 @@ static inline bool IRAM_ATTR is_code_addr(uint32_t addr) {
 extern "C" char _instruction_reserved_start;
 extern "C" char _instruction_reserved_end;
 
-// Check that [start, end) lies in this image's flash-mapped code or in IRAM.
-// The IROM range is larger than what the MMU maps, and reading an unmapped
-// address faults.
+// Check that [start, end) lies in this image's flash-mapped code, in IRAM or in
+// ROM. IRAM and ROM are always mapped; the IROM range is larger than what the
+// MMU maps, and reading an unmapped address faults.
 static inline bool is_readable_code(uint32_t start, uint32_t end) {
   auto irom_start = reinterpret_cast<uint32_t>(&_instruction_reserved_start);
   auto irom_end = reinterpret_cast<uint32_t>(&_instruction_reserved_end);
-  return (start >= irom_start && end <= irom_end) || (start >= SOC_IRAM_LOW && end <= SOC_IRAM_HIGH);
+  return (start >= irom_start && end <= irom_end) || (start >= SOC_IRAM_LOW && end <= SOC_IRAM_HIGH) ||
+         (start >= SOC_IROM_MASK_LOW && end <= SOC_IROM_MASK_HIGH);
 }
 
 // Check if a code address is a real return address by verifying the preceding
@@ -483,7 +485,8 @@ void crash_handler_log() {
   // Build addr2line hints for easy copy-paste. One line per core: the two
   // backtraces are separate stacks, and a combined list decodes as one
   // impossible call chain (and can overflow the buffer, dropping addresses).
-  static const char *const ADDR2LINE_CMD = "addr2line -pfiaC -e firmware.elf";
+  // The ELF is firmware.elf or <name>.elf depending on the toolchain; esphome logs decodes without it
+  static const char *const ADDR2LINE_CMD = "addr2line -pfiaC -e <elf>";
   char hint[256];
   int pos = snprintf(hint, sizeof(hint), "Use: %s 0x%08" PRIX32, ADDR2LINE_CMD, s_raw_crash_data.pc);
   append_addrs_to_hint(hint, sizeof(hint), pos, s_raw_crash_data.backtrace, s_raw_crash_data.backtrace_count,
