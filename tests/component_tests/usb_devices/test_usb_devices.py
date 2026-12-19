@@ -33,6 +33,15 @@ def test_hub_without_entities(generate_main: Callable[[str], str]) -> None:
     assert _slot_counts() == ["0"]
 
 
+def test_host_channels_without_devices(generate_main: Callable[[str], str]) -> None:
+    main_cpp = generate_main(
+        "tests/component_tests/usb_devices/usb_devices_host_channels_only.yaml"
+    )
+    assert "usb_devices_1->set_host_channels_text_sensor(" in main_cpp
+    assert "register_device_text_sensor" not in main_cpp
+    assert _slot_counts() == ["0"]
+
+
 @pytest.mark.parametrize(
     ("slots", "valid"),
     [(0, False), (1, True), (16, True), (17, False)],
