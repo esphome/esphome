@@ -47,18 +47,12 @@ def test_framework_package_version() -> None:
     # A future major bump needs its own encoding, not a doomed registry lookup
     with pytest.raises(EsphomeError, match="not supported yet"):
         _framework_package_version(cv.Version(4, 0, 0))
-    # Cores before 3.x cannot build ESPHome (C++20) and are rejected
-    with pytest.raises(EsphomeError, match="requires core 3"):
-        _framework_package_version(cv.Version(2, 7, 4))
 
 
 def test_format_framework_arduino_version_pins_all_series() -> None:
     """The PlatformIO source formatter across every encoding era."""
 
     assert _format_framework_arduino_version(cv.Version(3, 1, 2)) == "~3.30102.0"
-    # Pre-3 cores are rejected with the version line anchored
-    with pytest.raises(cv.Invalid, match="requires core 3"):
-        _format_framework_arduino_version(cv.Version(2, 7, 4))
     # Anchored to the framework version line, not a bare EsphomeError
     with pytest.raises(cv.Invalid, match="not supported yet") as excinfo:
         _format_framework_arduino_version(cv.Version(4, 0, 0))

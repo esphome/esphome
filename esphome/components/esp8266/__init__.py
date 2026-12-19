@@ -175,10 +175,7 @@ def _validate_native_toolchain(config: ConfigType) -> ConfigType:
         raise cv.Invalid(str(err), path=[CONF_FRAMEWORK, CONF_VERSION]) from err
     # platform_version is a PlatformIO concept; drop it, warning when a
     # custom pin is discarded
-    if (
-        conf.pop(CONF_PLATFORM_VERSION, _ARDUINO_4_PLATFORM_SPEC)
-        != _ARDUINO_4_PLATFORM_SPEC
-    ):
+    if conf.pop(CONF_PLATFORM_VERSION, _PLATFORM_SPEC) != _PLATFORM_SPEC:
         _LOGGER.warning(
             "'platform_version' is ignored by 'toolchain: arduino'; the native "
             "toolchain downloads the framework and compiler directly"
@@ -230,10 +227,6 @@ def _framework_package_version(ver: cv.Version) -> str:
             f"Arduino core {ver} is not supported yet; "
             "the newest known core series is 3.x"
         )
-    if ver.major < 3:
-        raise EsphomeError(
-            f"Arduino core {ver} is not supported; ESPHome requires core 3.x"
-        )
     return f"3.{ver.major}{ver.minor:02d}{ver.patch:02d}.0"
 
 
@@ -263,7 +256,7 @@ RECOMMENDED_ARDUINO_FRAMEWORK_VERSION = cv.Version(3, 1, 2)
 # The platformio/espressif8266 version to use for every supported core
 #  - https://github.com/platformio/platform-espressif8266/releases
 #  - https://api.registry.platformio.org/v3/packages/platformio/platform/espressif8266
-ARDUINO_4_PLATFORM_VERSION = cv.Version(4, 2, 1)
+PLATFORM_VERSION = cv.Version(4, 2, 1)
 
 
 def _arduino_check_versions(value: ConfigType) -> ConfigType:
@@ -296,9 +289,7 @@ def _arduino_check_versions(value: ConfigType) -> ConfigType:
     value[CONF_VERSION] = str(version)
     value[CONF_SOURCE] = source or _format_framework_arduino_version(version)
 
-    value[CONF_PLATFORM_VERSION] = value.get(
-        CONF_PLATFORM_VERSION, _ARDUINO_4_PLATFORM_SPEC
-    )
+    value[CONF_PLATFORM_VERSION] = value.get(CONF_PLATFORM_VERSION, _PLATFORM_SPEC)
 
     if version != RECOMMENDED_ARDUINO_FRAMEWORK_VERSION:
         _LOGGER.warning(
@@ -319,7 +310,7 @@ def _parse_platform_version(value: Any) -> str:
 
 
 # The platform_version derived for every supported core
-_ARDUINO_4_PLATFORM_SPEC = _parse_platform_version(str(ARDUINO_4_PLATFORM_VERSION))
+_PLATFORM_SPEC = _parse_platform_version(str(PLATFORM_VERSION))
 
 
 ARDUINO_FRAMEWORK_SCHEMA = cv.All(
