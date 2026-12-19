@@ -68,51 +68,28 @@ template<typename T> T *word_only_alloc(size_t count) {
   return static_cast<T *>(word_only_calloc(count * (sizeof(T) / 4)));
 }
 
-/// Copy whole words out of a word-only buffer into ordinary RAM, which may hold any type but must be 4-byte
-/// aligned: the words are stored with s32i, which faults on Xtensa at an unaligned address. Unrolled by hand:
+/// Copy whole words between buffers that may hold any type but must be 4-byte aligned, either of them word-only:
+/// every access is a whole-word l32i or s32i, which is also what a plain DRAM access emits. Unrolled by hand:
 /// GCC emits no hardware loop here, so each pass costs a pointer and counter update and a branch.
-__attribute__((always_inline)) inline void word_copy_out(void *dst, const void *src, size_t words) {
-  auto *out = static_cast<word_alias_t *>(dst);
+__attribute__((always_inline)) inline void word_copy(void *dst, const void *src, size_t words) {
+  auto *out = static_cast<uint32_t *>(dst);
   const auto *in = static_cast<const uint32_t *>(src);
   for (size_t n = words / 4; n != 0; n--, in += 4, out += 4) {
     const uint32_t a = word_load(in), b = word_load(in + 1), c = word_load(in + 2), d = word_load(in + 3);
-    out[0] = a;
-    out[1] = b;
-    out[2] = c;
-    out[3] = d;
-  }
-  if (words & 2) {
-    const uint32_t a = word_load(in), b = word_load(in + 1);
-    out[0] = a;
-    out[1] = b;
-    in += 2;
-    out += 2;
-  }
-  if (words & 1)
-    *out = word_load(in);
-}
-
-/// Copy whole words from ordinary RAM, which may hold any type but must be 4-byte aligned, into a word-only
-/// buffer.
-__attribute__((always_inline)) inline void word_copy_in(void *dst, const void *src, size_t words) {
-  auto *out = static_cast<uint32_t *>(dst);
-  const auto *in = static_cast<const word_alias_t *>(src);
-  for (size_t n = words / 4; n != 0; n--, in += 4, out += 4) {
-    const uint32_t a = in[0], b = in[1], c = in[2], d = in[3];
     word_store(out, a);
     word_store(out + 1, b);
     word_store(out + 2, c);
     word_store(out + 3, d);
   }
   if (words & 2) {
-    const uint32_t a = in[0], b = in[1];
+    const uint32_t a = word_load(in), b = word_load(in + 1);
     word_store(out, a);
     word_store(out + 1, b);
     in += 2;
     out += 2;
   }
   if (words & 1)
-    word_store(out, *in);
+    word_store(out, word_load(in));
 }
 
 }  // namespace esphome
