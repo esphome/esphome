@@ -28,7 +28,8 @@ __attribute__((always_inline)) inline uint32_t word_load(const void *ptr) {
 }
 __attribute__((always_inline)) inline void word_store(void *ptr, uint32_t value) {
 #ifdef __XTENSA__
-  __asm__ volatile("s32i %0, %1, 0" : : "r"(value), "r"(ptr) : "memory");
+  // The memory output covers only this word, so unrelated accesses stay free to move around it
+  __asm__ volatile("s32i %1, %2, 0" : "=m"(*static_cast<word_alias_t *>(ptr)) : "r"(value), "r"(ptr));
 #else
   *static_cast<volatile word_alias_t *>(ptr) = value;
 #endif
@@ -40,7 +41,8 @@ __attribute__((always_inline)) inline void word_store(void *ptr, uint32_t value)
 /// IRAM that free() cannot take back, and a caller cannot tell. Word-only buffers live for the whole run.
 void *word_only_calloc(size_t words);
 
-/// Bytes of IRAM after the code still free for word_only_calloc() on the ESP8266; 0 elsewhere.
+/// Bytes of IRAM after the code still free for word_only_calloc() on the ESP8266; 0 elsewhere. Also 0 with the
+/// core's IRAM heap (MMU_IRAM_HEAP), which owns that IRAM: 0 then does not mean IRAM is exhausted.
 size_t word_only_iram_free();
 
 namespace word_only_internal {
