@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstring>
 #include <set>
 #include <type_traits>
 
@@ -14,12 +15,16 @@ struct PoolItem {
   void release() {}
 };
 
+using esphome::EventPoolStorage;
+
 // Every pool test runs with the slots inside the pool and in a heap buffer
-template<typename HeapSlots> class EventPool : public ::testing::Test {
+template<typename Storage> class EventPool : public ::testing::Test {
  protected:
-  template<uint8_t SIZE> using Pool = esphome::EventPool<PoolItem, SIZE, HeapSlots::value>;
+  template<uint8_t SIZE> using Pool = esphome::EventPool<PoolItem, SIZE, Storage::value>;
 };
-using SlotLayouts = ::testing::Types<std::false_type, std::true_type>;
+using SlotLayouts =
+    ::testing::Types<std::integral_constant<EventPoolStorage, EventPoolStorage::EVENT_POOL_STORAGE_INLINE>,
+                     std::integral_constant<EventPoolStorage, EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY_SLOTS>>;
 TYPED_TEST_SUITE(EventPool, SlotLayouts);
 
 TYPED_TEST(EventPool, AllocateUpToCapacityThenNull) {
@@ -144,16 +149,56 @@ TYPED_TEST(EventPool, WarmTopsUpWithEntriesOutstanding) {
 }
 
 TEST(EventPoolHeapSlots, SlotsLiveOutsideThePool) {
-  esphome::EventPool<PoolItem, 4, true> pool;
-  const auto *slots = static_cast<const char *>(pool.slot_storage());
-  ASSERT_NE(slots, nullptr);
-  const auto *self = reinterpret_cast<const char *>(&pool);
-  EXPECT_TRUE(slots < self || slots >= self + sizeof(pool));
+  using Inline = esphome::EventPool<PoolItem, 16, EventPoolStorage::EVENT_POOL_STORAGE_INLINE>;
+  using WordOnlySlots = esphome::EventPool<PoolItem, 16, EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY_SLOTS>;
+  WordOnlySlots pool;
+  EXPECT_TRUE(pool.slots_allocated());
+  // The 17 slot pointers are not part of the pool object
+  EXPECT_LT(sizeof(WordOnlySlots) + 16 * sizeof(void *), sizeof(Inline) + sizeof(void *));
+}
+
+// Trivial, whole words: what a word-only pool holds
+struct WordItem {
+  uint32_t words[3];
+};
+
+TEST(EventPoolWordOnly, ObjectsAreZeroedAndNeverTouched) {
+  esphome::EventPool<WordItem, 2, EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY> pool;
+  ASSERT_TRUE(pool.slots_allocated());
+  WordItem *item = pool.allocate();
+  ASSERT_NE(item, nullptr);
+  for (uint32_t word : item->words)
+    EXPECT_EQ(word, 0u);
+  // release() and a later allocate() leave what the caller stored alone
+  item->words[0] = 0xA5A5A5A5;
+  item->words[2] = 7;
+  WordItem before = *item;
+  pool.release(item);
+  EXPECT_EQ(memcmp(item, &before, sizeof(before)), 0);
+  EXPECT_EQ(pool.allocate(), item);
+  EXPECT_EQ(memcmp(item, &before, sizeof(before)), 0);
+  pool.release(item);
+}
+
+TEST(EventPoolWordOnly, CapacityAndWarm) {
+  esphome::EventPool<WordItem, 3, EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY> pool;
+  ASSERT_TRUE(pool.warm());
+  std::set<WordItem *> seen;
+  for (int i = 0; i < 3; i++) {
+    WordItem *item = pool.allocate();
+    ASSERT_NE(item, nullptr);
+    seen.insert(item);
+  }
+  EXPECT_EQ(seen.size(), 3u);
+  EXPECT_EQ(pool.allocate(), nullptr);
+  // Returned to the free list, so the destructor frees them (ASan checks for leaks and double frees)
+  for (auto *item : seen)
+    pool.release(item);
 }
 
 TEST(LockFreeQueueWordSlots, FifoAcrossWrapAround) {
   esphome::LockFreeQueue<PoolItem, 4, true> q;
-  ASSERT_NE(q.slot_storage(), nullptr);
+  ASSERT_TRUE(q.slots_allocated());
   PoolItem v[6];
   for (int round = 0; round < 2; round++) {
     EXPECT_TRUE(q.push(&v[round * 3]));
