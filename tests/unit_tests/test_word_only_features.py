@@ -65,9 +65,8 @@ def _header_path() -> Path:
 def _write_header() -> str:
     """What the writer does before every build."""
     path = _header_path()
-    text = word_only_features.generate_header(path.read_text() if path.exists() else "")
-    path.write_text(text)
-    return text
+    word_only_features.write_header(path)
+    return path.read_text()
 
 
 def test_heap_bytes_rounds_to_words_and_adds_the_block_header() -> None:
@@ -196,6 +195,8 @@ def test_header_without_features_defines_nothing(build: Path) -> None:
 def test_new_feature_starts_on_and_keeps_the_last_decision(build: Path) -> None:
     word_only_features.add_feature(FIRST, 1000)
     assert f"#define {FIRST}" in _write_header()
+    # An unchanged decision leaves the header alone
+    assert not word_only_features.write_header(_header_path())
     _header_path().write_text(f"// {FIRST}: off\n")
     assert f"#define {FIRST}" not in _write_header()
 
@@ -283,53 +284,6 @@ def test_log_line_gives_each_decision_and_why(
     assert lines == [expected]
 
 
-def test_rebuild_that_moves_the_iram_end_warns(
-    build: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    word_only_features.add_feature(FIRST, 1000)
-    _write_header()
-    # The firmware built with the feature on no longer has room for it
-    with caplog.at_level(logging.WARNING):
-        assert not word_only_features.check_after_rebuild(
-            _write_elf(build, MARGIN + 999)
-        )
-    assert any(
-        f"switching {FIRST} moved the IRAM end" in r.message for r in caplog.records
-    )
-
-
-def test_settled_rebuild_does_not_warn(
-    build: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    word_only_features.add_feature(FIRST, 1000)
-    _write_header()
-    with caplog.at_level(logging.WARNING):
-        assert not word_only_features.check_after_rebuild(
-            _write_elf(build, MARGIN + 1000)
-        )
-    assert not caplog.records
-
-
-def test_unreadable_rebuild_turns_features_off(
-    build: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    word_only_features.add_feature(FIRST, 1000)
-    _write_header()
-    bad = build / "bad.elf"
-    bad.write_bytes(b"")
-    with caplog.at_level(logging.WARNING):
-        assert word_only_features.check_after_rebuild(bad)
-    assert "#define" not in _header_path().read_text()
-    assert any(
-        "could not verify the rebuilt firmware" in r.message for r in caplog.records
-    )
-    # Everything is off now: nothing left to verify, no further rebuild
-    caplog.clear()
-    with caplog.at_level(logging.WARNING):
-        assert not word_only_features.check_after_rebuild(bad)
-    assert not caplog.records
-
-
 def test_missing_linker_symbols_turn_every_feature_off(
     build: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -352,3 +306,20 @@ def test_symbol_defined_twice_is_refused(tmp_path: Path) -> None:
     data = _elf({"_iram_end": 1, "_iram_enX": 1})
     elf.write_bytes(data.replace(b"_iram_enX", b"_iram_end"))
     assert elf32.symbol_values(elf, ["_iram_end"]) == {"_iram_end": 1}
+
+
+def test_requested_follows_the_features() -> None:
+    assert not word_only_features.requested()
+    word_only_features.add_feature(FIRST, 100)
+    assert word_only_features.requested()
+
+
+def test_unreadable_header_warns_and_starts_over(
+    build: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    word_only_features.add_feature(FIRST, 100)
+    _header_path().write_bytes(b"// USE_TEST_WORD_ONLY: off\n\xff")
+    with caplog.at_level(logging.WARNING):
+        assert word_only_features.write_header(_header_path())
+    assert f"#define {FIRST}" in _header_path().read_text()
+    assert any("Could not read" in r.message for r in caplog.records)

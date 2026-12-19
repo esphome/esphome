@@ -13,6 +13,17 @@
 
 namespace esphome {
 
+/// Where an EventPool keeps its free list slots and its objects.
+enum class EventPoolStorage : uint8_t {
+  /// Objects from internal RAM, free list slots inside the pool.
+  EVENT_POOL_STORAGE_INLINE,
+  /// Objects from internal RAM, free list slot array from word_only_alloc().
+  EVENT_POOL_STORAGE_WORD_ONLY_SLOTS,
+  /// Slot array and objects from the word-only heap. Objects are zeroed a word at a time and never constructed,
+  /// destroyed or given release(), so only the caller's whole-word accesses touch them; T must be trivial.
+  EVENT_POOL_STORAGE_WORD_ONLY,
+};
+
 // Event Pool - On-demand pool of objects to avoid heap fragmentation
 // Events are allocated on first use and reused thereafter, growing to peak
 // usage; warm() pre-creates every entry up front for malloc-free producers
@@ -26,11 +37,11 @@ namespace esphome {
 //    leaks a pool slot (the element is never returned to the pool)
 //  - Avoids needing release() on the producer path after a failed push(),
 //    preserving the SPSC contract on the internal free list
-// @tparam HEAP_SLOTS Keep the free list's slot array in a word_only_alloc() buffer; check slot_storage() (or warm())
-//                    before use, the pool must not be used when it is nullptr
-// @tparam WORD_ONLY Take each object from word_only_calloc(), zeroed a word at a time; the pool never constructs,
-//   destroys or calls release() on it, so only the caller's whole-word accesses ever touch it
-template<class T, uint8_t SIZE, bool HEAP_SLOTS = false, bool WORD_ONLY = false> class EventPool {
+// @tparam STORAGE See EventPoolStorage. With word-only slots, check slots_allocated() (or warm()) before use.
+template<class T, uint8_t SIZE, EventPoolStorage STORAGE = EventPoolStorage::EVENT_POOL_STORAGE_INLINE>
+class EventPool {
+  static constexpr bool HEAP_SLOTS = STORAGE != EventPoolStorage::EVENT_POOL_STORAGE_INLINE;
+  static constexpr bool WORD_ONLY = STORAGE == EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY;
   // The free list ring must hold all SIZE objects at once (a fully drained
   // pool), and LockFreeQueue reserves one slot — so it is sized SIZE + 1,
   // which caps SIZE at 254.
@@ -100,8 +111,8 @@ template<class T, uint8_t SIZE, bool HEAP_SLOTS = false, bool WORD_ONLY = false>
     return true;
   }
 
-  /// The free list's slot array, nullptr if a HEAP_SLOTS allocation failed.
-  const void *slot_storage() const { return this->free_list_.slot_storage(); }
+  /// False if the free list's word-only slot array could not be allocated; the pool must not be used then.
+  bool slots_allocated() const { return this->free_list_.slots_allocated(); }
 
  private:
   // Create and count one new object (shared by allocate() and warm()).
@@ -111,13 +122,13 @@ template<class T, uint8_t SIZE, bool HEAP_SLOTS = false, bool WORD_ONLY = false>
       // Pool is at capacity
       return nullptr;
     }
-    if (HEAP_SLOTS && this->slot_storage() == nullptr) {
-      // No free list to return the object to
-      return nullptr;
+    if constexpr (HEAP_SLOTS) {
+      // warm() would push into a missing free list
+      if (!this->slots_allocated())
+        return nullptr;
     }
     T *event;
     if constexpr (WORD_ONLY) {
-      // Zeroed a word at a time and never constructed: only the caller's whole-word copies touch it
       event = static_cast<T *>(word_only_calloc(sizeof(T) / sizeof(uint32_t)));
       if (event == nullptr)
         return nullptr;

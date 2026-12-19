@@ -821,7 +821,8 @@ def word_only_buffer(owner: ID, words: int, *, psram: bool = False) -> "MockObj"
     On the original ESP32 it is ``esphome::word_only_alloc<uint32_t>(words)``, which takes the 32-bit-only
     IRAM heap when it has room and internal DRAM otherwise; it is nullptr if both are full, which callers
     must check. It counts as ``word_only_reserve()``. Elsewhere, or for a PSRAM buffer, it is
-    ``static_buffer(owner, uint32_t, words, psram=psram)``. ``words`` is an int so the IRAM can be counted.
+    ``static_buffer(owner, uint32_t, words, psram=psram)``. ``words`` is an int, worked out in Python, so the
+    memory it takes can be counted.
     """
     _check_buffer_owner(owner)
     if not isinstance(words, int):
@@ -840,40 +841,31 @@ def _word_only_features_apply(psram: bool) -> bool:
 
 
 def word_only_feature(
-    define: str, size: int, *, count: int = 1, psram: bool = False
+    define: str, nbytes: int, *, count: int = 1, psram: bool = False
 ) -> None:
-    """Set ``define`` only when the IRAM left after the code holds ``count`` more ``word_only_alloc()`` blocks
-    of ``size`` bytes.
+    """Set ``define`` only when the IRAM left after the code holds ``count`` more ``word_only_alloc()`` blocks of
+    ``nbytes`` bytes each, after every ``word_only_reserve()`` and the features requested before it.
 
-    For a feature whose only cost is the code that copies its data in and out of the 32-bit-only IRAM heap:
-    without that memory the data would land in DRAM anyway and the copies would buy nothing. The C++ side
-    tests ``#ifdef define`` after including ``esphome/core/word_only_features.h``.
-
-    - Applies only to native ESP-IDF builds on the original ESP32 (not with ``psram=True`` when PSRAM is on);
-      everywhere else, PlatformIO included, the define is never set.
-    - There, the build reads the free IRAM from the linked firmware. The ``word_only_reserve()`` memory and a
-      2 KB margin come first, then the features in request order while they fit; the log shows one line with
-      each decision and why. When a decision changes, the build runs again, so it is fixed for the firmware
-      that is produced. If the free IRAM cannot be read, every feature is off.
-    - Repeated calls for one define add up.
-    - In testing mode, still only for native ESP-IDF on the original ESP32, it is always on, so CI compiles it.
+    Native ESP-IDF builds on the original ESP32 only (not with ``psram=True`` when PSRAM is on), and always on in
+    testing mode there; never set elsewhere. The build decides from the linked firmware and rebuilds once if the
+    answer changed. Repeated calls for one define add up. C++ includes ``esphome/core/word_only_features.h``.
     """
     if not _word_only_features_apply(psram):
         return
     from esphome import word_only_features
 
-    word_only_features.add_feature(define, word_only_features.heap_bytes(count, size))
+    word_only_features.add_feature(define, word_only_features.heap_bytes(count, nbytes))
 
 
-def word_only_reserve(size: int, *, count: int = 1, psram: bool = False) -> None:
-    """Count ``count`` ``word_only_alloc()`` blocks of ``size`` bytes that are always allocated; they come
+def word_only_reserve(nbytes: int, *, count: int = 1, psram: bool = False) -> None:
+    """Count ``count`` ``word_only_alloc()`` blocks of ``nbytes`` bytes each that are always allocated; they come
     ahead of every ``word_only_feature()``. ``word_only_buffer()`` does this itself.
     """
     if not _word_only_features_apply(psram):
         return
     from esphome import word_only_features
 
-    word_only_features.add_reserved(word_only_features.heap_bytes(count, size))
+    word_only_features.add_reserved(word_only_features.heap_bytes(count, nbytes))
 
 
 def static_buffer(
