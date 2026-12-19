@@ -1,6 +1,7 @@
 <<: !include common.yaml
 
 syslog:
+  udp_id: syslog_udp
   port: 514
   strip: true
   level: info
