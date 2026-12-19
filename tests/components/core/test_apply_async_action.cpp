@@ -335,32 +335,7 @@ TEST(ApplyAsyncWaitUntilAction, PlainConditionAlreadyTrueSkipsTheTimeout) {
 
 namespace {
 void append_before(const uint8_t &running, std::string &text) { text += 'b'; }
-std::string after_saw;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-void append_after(const uint8_t &running, std::string &text) {
-  text += 'a';
-  after_saw = text;
-}
-}  // namespace
-
-TEST(ApplyAsyncDelayAction, MutableReferenceArgument) {
-  // Like a trigger that passes its data by mutable reference (opentherm before_send)
-  static constexpr ApplyDelayEntry<std::string &> ENTRY{{append_before, append_after},
-                                                        [](std::string &) -> uint32_t { return 1; }};
-  ApplyDelayAction<std::string &> delay(&ENTRY);
-  ActionList<std::string &> list;
-  list.add_action(&delay);
-  std::string text;
-
-  list.play(text);
-  EXPECT_EQ(text, "b");
-  run_scheduler();
-  // After changes the copy the delay keeps, like the actions after a plain delay
-  EXPECT_EQ(after_saw, "ba");
-  EXPECT_EQ(text, "b");
-  EXPECT_FALSE(list.is_running());
-}
-
-namespace {
+void append_after(const uint8_t &running, std::string &text) { text += 'a'; }
 uint32_t append_in_duration(std::string &text) {
   text += 'd';
   return 1;
@@ -372,6 +347,25 @@ class RecordTextAction : public Action<std::string &> {
   std::string seen;
 };
 }  // namespace
+
+TEST(ApplyAsyncDelayAction, MutableReferenceArgument) {
+  // Like a trigger that passes its data by mutable reference (opentherm before_send)
+  static constexpr ApplyDelayEntry<std::string &> ENTRY{{append_before, append_after},
+                                                        [](std::string &) -> uint32_t { return 1; }};
+  ApplyDelayAction<std::string &> delay(&ENTRY);
+  RecordTextAction next;
+  ActionList<std::string &> list;
+  list.add_actions({&delay, &next});
+  std::string text;
+
+  list.play(text);
+  EXPECT_EQ(text, "b");
+  run_scheduler();
+  // After changes the copy the delay keeps, like the actions after a plain delay
+  EXPECT_EQ(next.seen, "ba");
+  EXPECT_EQ(text, "b");
+  EXPECT_FALSE(list.is_running());
+}
 
 // The arguments are captured before the duration is evaluated, so a duration that changes a mutable argument does
 // not reach the actions after the delay
