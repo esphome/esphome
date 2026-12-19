@@ -1,0 +1,6 @@
+packages:
+  base: !include update_api_encrypted.yaml
+
+http_request:
+  verify_ssl: true
+  ca_certificate_path: ../../../components/http_request/test_ca.pem

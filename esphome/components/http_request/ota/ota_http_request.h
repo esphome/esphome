@@ -28,6 +28,7 @@ class OtaHttpRequestComponent final : public ota::OTAComponent, public Parented<
 
   void set_md5_url(const std::string &md5_url);
   void set_md5(const std::string &md5) { this->get_request_().md5_expected = md5; }
+  void set_md5(std::string &&md5) { this->get_request_().md5_expected = std::move(md5); }
   void set_password(const std::string &password);
   void set_url(const std::string &url);
   void set_username(const std::string &username);
@@ -36,6 +37,25 @@ class OtaHttpRequestComponent final : public ota::OTAComponent, public Parented<
   std::string md5_expected() { return this->request_ != nullptr ? this->request_->md5_expected : std::string(); }
 
   void flash();
+  /// Tells the OTA listeners an update starts, so they free memory before the caller fetches what the flash needs;
+  /// flash() then does not tell them again. False, telling no one, while another update begun this way has not ended.
+  bool begin_flash() {
+#ifdef USE_OTA_STATE_LISTENER
+    if (this->started_)
+      return false;         // another update began and has not ended
+    this->started_ = true;  // first, so a listener that begins another update is refused
+    this->notify_state_(ota::OTA_STARTED, 0.0f, 0);
+#endif
+    return true;
+  }
+  /// Ends an update begun with begin_flash() that will not flash, with OTA_ERROR, the only end every listener resumes
+  /// on
+  void abort_flash(uint8_t error = ota::OTA_RESPONSE_ERROR_UNKNOWN) {
+#ifdef USE_OTA_STATE_LISTENER
+    this->started_ = false;
+    this->notify_state_(ota::OTA_ERROR, 0.0f, error);
+#endif
+  }
 
  protected:
   /// Allocated by the first setter, which only runs before a flash, and never freed, so a flash never loses it.
@@ -58,6 +78,9 @@ class OtaHttpRequestComponent final : public ota::OTAComponent, public Parented<
 
   std::unique_ptr<Request> request_;
   int status_ = -1;
+#ifdef USE_OTA_STATE_LISTENER
+  bool started_{false};  // begin_flash() told the listeners
+#endif
   static const uint16_t HTTP_RECV_BUFFER = 256;  // the firmware GET chunk size
 };
 

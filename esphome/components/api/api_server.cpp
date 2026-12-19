@@ -283,6 +283,13 @@ void APIServer::remove_client_(uint8_t client_index) {
 
   // Read before the swap-and-reset below destroys the connection
   const bool was_authenticated = client->is_authenticated();
+#ifdef USE_UPDATE_CLIENT_CHECK
+  // A checker leaving, or the swap below moving one, changes the order of checkers: a pending check asks from the
+  // first again
+  const uint8_t last = this->api_connection_count_ - 1;
+  if (client->flags_.update_checks || (client_index < last && this->clients_[last]->flags_.update_checks))
+    this->update_checkers_moved_++;
+#endif
 #ifdef USE_API_OUTGOING_CONNECTION
   if (client->flags_.outgoing_connection_target) {
     this->outgoing_target_count_--;
@@ -917,6 +924,71 @@ void APIServer::send_action_response_json_(uint32_t action_call_id, bool success
 }
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES
+
+#ifdef USE_UPDATE_CLIENT_CHECK
+uint8_t APIServer::request_update_check(update::UpdateEntity *update, const char *manifest_url, uint8_t asked,
+                                        bool want_summary, uint32_t request_id) {
+  uint8_t order = 0;
+  for (const auto &client : this->active_clients()) {
+    if (client->is_update_checker() && order++ >= asked) {
+      UpdateCheckRequest msg;
+      msg.key = update->get_entity_key();
+      msg.manifest_url = StringRef(manifest_url);
+      msg.chip_family = ProgmemStringRef(ESPHOME_PSTR(ESPHOME_VARIANT), sizeof(ESPHOME_VARIANT) - 1);
+      msg.want_summary = want_summary;
+      msg.request_id = request_id;
+#ifdef USE_DEVICES
+      msg.device_id = update->get_device_id();
+#endif
+      return client->send_message(msg) ? order : order | UPDATE_CHECK_UNSENT;
+    }
+  }
+  return 0;
+}
+
+void APIServer::set_update_checker(APIConnection *conn, bool checker) {
+  if (conn->flags_.update_checks == checker)
+    return;
+  conn->flags_.update_checks = checker;
+  // The checkers behind it change place: a pending check asks from the first again
+  bool behind = false;
+  for (const auto &client : this->active_clients()) {
+    if (behind && client->flags_.update_checks) {
+      this->update_checkers_moved_++;
+      return;
+    }
+    behind = behind || client.get() == conn;
+  }
+}
+
+uint8_t APIServer::update_checker_order(const APIConnection *conn) const {
+  uint8_t order = 0;
+  for (const auto &client : this->active_clients()) {
+    if (client.get() == conn)
+      break;
+    order += client->is_update_checker();
+  }
+  return order;
+}
+
+bool APIServer::update_summary_needed() const {
+#ifdef USE_UPDATE_SUMMARY
+  return true;
+#else
+  // Dropped only while every connected client is a checker, which gets them from its own check; with none
+  // connected, the next client may be one that reads them from the device
+  bool checker = false;
+  for (const auto &client : this->active_clients()) {
+    if (!client->flags_.authenticated)
+      continue;
+    if (!client->flags_.update_checks)
+      return true;
+    checker = true;
+  }
+  return !checker;
+#endif
+}
+#endif
 
 }  // namespace esphome::api
 #endif

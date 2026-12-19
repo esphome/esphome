@@ -2,6 +2,7 @@
 
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/version.h"
 
 #include "esphome/components/http_request/http_request.h"
 #include "esphome/components/http_request/ota/ota_http_request.h"
@@ -26,6 +27,9 @@ struct TaskResult {
   update::UpdateInfo info;
   const LogString *error_str{nullptr};  // set on failure, nullptr on success
   bool owns_source_url{false};          // the check holds the buffer until it ends, see begin_check_()
+#ifndef USE_UPDATE_CLIENT_CHECK
+  bool keep_summary{false};  // decided on the main loop by summary_needed()
+#endif
 };
 
 class HttpRequestUpdate final : public update::UpdateEntity,
@@ -36,7 +40,11 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   void update() override;
 
   void perform(bool force) override;
-  void check() override { this->update(); }
+  void check() override { this->check_(true); }
+#ifdef USE_UPDATE_CLIENT_CHECK
+  void on_client_check(const update::ClientCheckResult &result) override;
+  void begin_client_check(uint8_t asked) override;
+#endif
 
   ~HttpRequestUpdate() { this->release_source_url_(); }
 
@@ -67,17 +75,86 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   TaskResult *task_result_{nullptr};  // set while a check runs on the update task
 #endif
   uint8_t initial_check_remaining_{0};
+  // perform() waits for its manifest fetch, then flashes when it offers a newer version, or whatever it offers
+  enum class Install : uint8_t { INSTALL_NONE, INSTALL_NEWER, INSTALL_FORCED };
+  Install install_{Install::INSTALL_NONE};
+  update::UpdateState install_from_{update::UPDATE_STATE_UNKNOWN};  // the state an install started from
 
  private:
   friend class testing::HttpRequestUpdateTest;
+  static constexpr uint32_t INITIAL_CHECK_INTERVAL_ID = 0;
+#ifdef USE_UPDATE_CLIENT_CHECK
+  static constexpr uint32_t CLIENT_CHECK_ID = 1;  // no answer: ask the next checker, then download the manifest
+  enum class ClientCheck : uint8_t {
+    CLIENT_CHECK_IDLE,        // no check waits for a client
+    CLIENT_CHECK_FULL,        // without an answer the next checker is asked, then the device downloads
+    CLIENT_CHECK_NOTES_ONLY,  // only the notes are asked for again; without an answer the check just ends
+    CLIENT_CHECK_FAILED,      // a checker could not check; the device downloads next, out of the API handler
+  };
+#endif
   void release_source_url_();
+  void stop_initial_check_();
+  void check_(bool requested);
+  /// One attempt of the initial check, every INITIAL_CHECK_INTERVAL_MS until the network is up; with client checks,
+  /// attempts count only once it is up
+  void initial_check_();
   // A check reads the URL it started with until it ends, on the update task or inline through an
   // automation it triggers. Ownership of that buffer moves to the check, so a set_source_url in the
   // meantime cannot free it; end_check_() hands it back or frees it on the main loop.
   void begin_check_(TaskResult *result);
   void end_check_(TaskResult *result);
+  /// Main loop: takes the result of a check, then frees it
+  void apply_check_(TaskResult *result);
+  /// Main loop: publishes the manifest now in update_info_, read by this device or by a client
+  void apply_();
+  /// update_info_ offers a version other than the one running
+  bool update_offered_() const;
+  /// Starts the device's own download of the manifest
+  void fetch_();
+  bool check_running_() const {
+    bool running = false;
+#ifdef USE_ESP32
+    running = this->task_result_ != nullptr;
+#endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+    running = running || this->client_check_ != ClientCheck::CLIENT_CHECK_IDLE;
+#endif
+    return running;
+  }
+#ifdef USE_UPDATE_CLIENT_CHECK
+  /// Asks the first update checker after the first `asked` ones to check the manifest, as the given kind of check;
+  /// false, with the state unchanged, when none took it
+  bool ask_checker_(ClientCheck check, uint8_t asked);
+  /// Whether a client's answer keeps the release notes: something on the device reads them, or without automatic
+  /// checks a client that reconnects could not get them back
+  bool keep_client_summary_() const;
+  /// Whether the device downloads the manifest itself when no checker answers
+  bool own_check_wanted_() const;
+  /// Waits for a client's answer; after the delay asks the next checker, or downloads the manifest
+  void wait_for_answer_(uint32_t delay_ms);
+  void client_check_timed_out_();
+  /// Ends the pending check; its timer is left to run out, which then does nothing
+  void end_client_check_() {
+    this->client_check_ = ClientCheck::CLIENT_CHECK_IDLE;
+    this->client_check_restarted_ = false;
+    this->client_check_requested_ = false;
+    this->client_check_retries_ = 0;
+  }
+#endif
 
   bool source_url_owned_{false};  // source_url_ was copied by a run-time setter; sits in the padding above
+#ifdef USE_UPDATE_CLIENT_CHECK
+  // The pending check and how far it got; the flags are meaningful only while it is not idle
+  ClientCheck client_check_ : 2 {ClientCheck::CLIENT_CHECK_IDLE};
+  uint8_t client_check_asked_ : 5 {0};       // checkers asked, at most MAX_API_CONNECTIONS
+  bool client_check_restarted_ : 1 {false};  // the order of checkers was restarted, which happens once per check
+  uint8_t client_check_retries_ : 5 {0};     // sends retried to a checker whose send buffer was full
+  bool client_check_unsent_ : 1 {false};     // that checker's send buffer was full; it is sent again shortly
+  bool client_check_requested_ : 1 {false};  // update.check, which downloads when no checker answers
+  bool result_stale_ : 1 {false};            // not a flag of the check: the source URL changed since the last result
+  uint8_t client_check_moved_{0};            // APIServer::update_checkers_moved() when the check asked
+  uint8_t client_check_request_{0};          // request_id of the latest request; an answer to another is ignored
+#endif
   const char *source_url_{nullptr};
 };
 

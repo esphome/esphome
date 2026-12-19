@@ -136,6 +136,9 @@ void on_date_time_command_request(const DateTimeCommandRequest &msg);
 #ifdef USE_UPDATE
 void on_update_command_request(const UpdateCommandRequest &msg);
 #endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+void on_update_check_result_request(const UpdateCheckResultRequest &msg);
+#endif
 #ifdef USE_ZWAVE_PROXY
 void on_z_wave_proxy_frame(const ZWaveProxyFrame &msg);
 #endif
