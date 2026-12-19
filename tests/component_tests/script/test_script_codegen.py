@@ -177,7 +177,7 @@ def test_delay_then_script_wait(generate_main) -> None:
     none, after = async_functions(main_cpp, delay, "ApplyDelayAction")
     assert none == "nullptr"
     assert '"WAIT after delay"' in function_body(main_cpp, after)
-    none, done = async_functions(main_cpp, wait, "script::ScriptWaitAction")
+    none, done = async_functions(main_cpp, wait, "ApplyAsyncAction")
     assert none == "nullptr"
     assert '"WAIT done"' in function_body(main_cpp, done)
 
@@ -187,9 +187,9 @@ def test_script_wait_takes_runs_on_both_sides(generate_main) -> None:
     main_cpp = generate_main(CONFIG)
     (wait,) = _actions_of(main_cpp, _automation(main_cpp, "script_wait_both"))
     assert constructed(main_cpp, wait).startswith(
-        "ApplyAsyncAction<script::ScriptWaitAction<script::SingleScript<>>, "
+        "ApplyAsyncAction<script::ScriptWaitAction<script::SingleScript<>>, ApplyAsyncFns<>>("
     )
-    before, after = async_functions(main_cpp, wait, "script::ScriptWaitAction")
+    before, after = async_functions(main_cpp, wait, "ApplyAsyncAction")
     assert '"SCRIPT_WAIT before"' in function_body(main_cpp, before)
     assert '"SCRIPT_WAIT after"' in function_body(main_cpp, after)
     assert main_cpp.index(f"new({wait})") < main_cpp.index(

@@ -65,7 +65,9 @@ template<auto Before, auto After> class ApplyScriptWaitFixture {
   }
 
   FakeScript script_;
-  ApplyAsyncAction<ScriptWaitAction<FakeScript, WaitState *>, Before, After, WaitState *> wait_{&this->script_};
+  static constexpr ApplyAsyncFns<WaitState *> ENTRY{Before, After};
+  ApplyAsyncAction<ScriptWaitAction<FakeScript, WaitState *>, ApplyAsyncFns<WaitState *>, WaitState *> wait_{
+      &ENTRY, &this->script_};
   RecordAction next_;
   ActionList<WaitState *> list_;
   WaitState state_;
@@ -171,9 +173,11 @@ TEST(ApplyScriptWaitAction, OnlyAfter) {
   EXPECT_EQ(f.state_.log, (std::vector<int>{3, 4, 5}));
 }
 
-TEST(ApplyScriptWaitAction, SameSizeAsScriptWaitAction) {
-  EXPECT_EQ((sizeof(ApplyAsyncAction<ScriptWaitAction<FakeScript, WaitState *>, before_run, after_run, WaitState *>)),
-            (sizeof(ScriptWaitAction<FakeScript, WaitState *>)));
+TEST(ApplyScriptWaitAction, SizeIsTheScriptWaitActionAndAnEntryPointer) {
+  // The fold keeps the script pointer, so it adds the pointer to its flash entry
+  EXPECT_EQ(
+      (sizeof(ApplyAsyncAction<ScriptWaitAction<FakeScript, WaitState *>, ApplyAsyncFns<WaitState *>, WaitState *>)),
+      (sizeof(ScriptWaitAction<FakeScript, WaitState *>) + sizeof(void *)));
 }
 
 }  // namespace esphome::script::testing

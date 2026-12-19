@@ -15,6 +15,11 @@ DOMAIN = "script"
 script_ns = cg.esphome_ns.namespace("script")
 Script = script_ns.class_("Script", automation.Trigger.template())
 ScriptWaitAction = script_ns.class_("ScriptWaitAction", automation.Action, cg.Component)
+# The fold of a script.wait with the merged runs around it
+ApplyAsyncAction = cg.esphome_ns.class_(
+    "ApplyAsyncAction", automation.Action, cg.Component
+)
+ApplyAsyncFns = cg.esphome_ns.struct("ApplyAsyncFns")
 SingleScript = script_ns.class_("SingleScript", Script)
 RestartScript = script_ns.class_("RestartScript", Script)
 QueueingScript = script_ns.class_("QueueingScript", Script, cg.Component)
@@ -296,14 +301,31 @@ automation.register_apply_action(
 async def script_wait_action_to_code(config, action_id, template_arg, args):
     full_id, paren = await cg.get_variable_with_full_id(config[CONF_ID])
 
-    def emit(id_: ID, templ: cg.TemplateArguments) -> MockObj:
-        var = cg.new_Pvariable(id_, templ, paren)
+    wait_type = ScriptWaitAction.template(full_id.type, *template_arg)
+
+    def emit(id_: ID) -> MockObj:
+        var = cg.new_Pvariable(
+            id_, cg.TemplateArguments(full_id.type, *template_arg), paren
+        )
         automation.register_component_now(var)
         return var
 
-    return automation.build_async_action(
-        action_id, template_arg, emit, base_args=(full_id.type,)
-    )
+    def emit_folded(id_: ID, fns: list[Any]) -> MockObj:
+        # The fold keeps the script pointer of the plain action, so its entry holds only Before and After
+        id_.type = ApplyAsyncAction
+        fns_type = ApplyAsyncFns.template(*template_arg)
+        entry = cg.shared_progmem_array(
+            "esphome__async_fold",
+            fns_type,
+            cg.ArrayInitializer(cg.ArrayInitializer(*fns)),
+        )
+        var = cg.new_Pvariable(
+            id_, cg.TemplateArguments(wait_type, fns_type, *template_arg), entry, paren
+        )
+        automation.register_component_now(var)
+        return var
+
+    return automation.build_async_action(action_id, emit, emit_folded)
 
 
 automation.register_apply_condition(

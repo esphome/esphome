@@ -81,7 +81,8 @@ template<typename A, typename... Ts> size_t allocations_of_one_run(A &action, Fa
 template<typename... Ts> void expect_same_as_plain(const Ts &...x) {
   FakeScript script;
   ScriptWaitAction<FakeScript, Ts...> plain(&script);
-  ApplyAsyncAction<ScriptWaitAction<FakeScript, Ts...>, count_run<Ts...>, count_run<Ts...>, Ts...> merged(&script);
+  static constexpr ApplyAsyncFns<Ts...> ENTRY{count_run<Ts...>, count_run<Ts...>};
+  ApplyAsyncAction<ScriptWaitAction<FakeScript, Ts...>, ApplyAsyncFns<Ts...>, Ts...> merged(&ENTRY, &script);
   const size_t plain_count = allocations_of_one_run(plain, script, x...);
   const size_t merged_count = allocations_of_one_run(merged, script, x...);
   EXPECT_EQ(merged_count, plain_count);
