@@ -301,8 +301,6 @@ class _InlineAsync:
     """
 
     id_: ID
-    # The action's own template arguments, for its class as the base of ApplyAsyncAction
-    template_arg: cg.TemplateArguments
     # Declares the object as the given id and template arguments and sets it up
     emit: Callable[[ID, cg.TemplateArguments], MockObj]
 
@@ -378,15 +376,13 @@ def _collect_action(action: _InlineAction | _InlineAsync) -> bool:
 
 
 def _collect_async(
-    action_id: ID,
-    template_arg: cg.TemplateArguments,
-    emit: Callable[[ID, cg.TemplateArguments], MockObj],
+    action_id: ID, emit: Callable[[ID, cg.TemplateArguments], MockObj]
 ) -> MockObj:
     """Leave the async action being collected in the plan, so it can take the inline runs next to it.
 
     ``emit(id_, template_arg)`` declares its object, either as itself or as the ``ApplyAsyncAction`` around it.
     """
-    _collect_action(_InlineAsync(action_id, template_arg, emit))
+    _collect_action(_InlineAsync(action_id, emit))
     return _COLLECTED_ACTION
 
 
@@ -1519,7 +1515,7 @@ async def delay_action_to_code(
         cg.add(var.set_delay(delay))
         return var
 
-    return _collect_async(action_id, template_arg, emit)
+    return _collect_async(action_id, emit)
 
 
 def _wrap_bare_if_condition(value: Any) -> Any:
@@ -2082,8 +2078,7 @@ def _emit_action_plan(
     templ: cg.TemplateArguments,
     arg_type: TemplateArgsType,
 ) -> list[MockObj]:
-    """Emit the plan; an async action takes the inline run after it, and the one before it if no async action
-    took that.
+    """Emit the plan; an async action takes the inline run on each side (the one before only if free).
 
     ``_plan_append`` never leaves two runs next to each other.
     """
@@ -2128,10 +2123,9 @@ def _emit_async_with_runs(
     templ: cg.TemplateArguments,
     arg_type: TemplateArgsType,
 ) -> MockObj:
-    """One ``ApplyAsyncAction`` for an async action and its neighboring inline runs, or the plain action without
-    them."""
+    """One ``ApplyAsyncAction`` for an async action and its neighboring runs, or the plain action."""
     if before is None and after is None:
-        return action.emit(action.id_, action.template_arg)
+        return action.emit(action.id_, templ)
     # uint8_t: the run's own stop flag, cleared by async_action_stop_runs
     functions = [
         cg.nullptr if run is None else _run_fn(run, cg.uint8, arg_type)
@@ -2139,7 +2133,7 @@ def _emit_async_with_runs(
     ]
     id_ = action.id_.copy()
     id_.type = ApplyAsyncAction
-    base = action.id_.type.template(action.template_arg)
+    base = action.id_.type.template(templ)
     return action.emit(id_, cg.TemplateArguments(base, *functions, *templ))
 
 

@@ -36,10 +36,6 @@ namespace esphome::core::testing {
 
 namespace {
 
-// A delay with merged runs, as the code generator declares it
-template<auto Before, auto After, typename... Ts>
-using ApplyDelayAction = ApplyAsyncAction<DelayAction<Ts...>, Before, After, Ts...>;
-
 int g_runs = 0;
 int g_next = 0;
 

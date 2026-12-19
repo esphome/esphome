@@ -250,8 +250,7 @@ template<typename... Ts> class DelayAction : public Action<Ts...> {
   void stop() override { delay_action_stop(this); }
 
  protected:
-  /// The async action hook (see ApplyAsyncActionBase): waits the delay, then calls `self->resume_(x...)`.
-  /// Always inline: one call site per Self, and an outlined copy costs a call and a copy of the arguments.
+  /// Starts the delay, then calls `self->resume_(x...)`. Always inline: one call site per Self.
   template<class Self> void ESPHOME_ALWAYS_INLINE wait_(Self *self, const Ts &...x) {
     // Arguments are captured by value, as the original references may be gone when the delay ends. `mutable`
     // passes copies of non-const reference args (e.g. std::string&) to resume_(const Ts&...) as lvalues.
@@ -345,6 +344,10 @@ class ApplyAsyncAction final : public ApplyAsyncActionBase<Base, Ts...> {
     return fns;
   }
 };
+
+/// A delay with merged runs before and after it.
+template<auto Before, auto After, typename... Ts>
+using ApplyDelayAction = ApplyAsyncAction<DelayAction<Ts...>, Before, After, Ts...>;
 
 template<typename... Ts> class LambdaAction : public Action<Ts...> {
  public:
