@@ -40,16 +40,9 @@ void HMC5883LComponent::setup() {
     return;
   }
 
-  uint8_t config_a = 0;
-  config_a |= this->oversampling_ << 5;
-  config_a |= this->datarate_ << 2;
-  config_a |= 0b0 << 0;  // Measurement Mode: Normal(high impedance on load)
-  if (!this->setup_check(this->write_byte(HMC5883L_REGISTER_CONFIG_A, config_a)))
+  if (!this->setup_check(this->write_byte(HMC5883L_REGISTER_CONFIG_A, this->config_a_)))
     return;
-
-  uint8_t config_b = 0;
-  config_b |= this->range_ << 5;
-  if (!this->setup_check(this->write_byte(HMC5883L_REGISTER_CONFIG_B, config_b)))
+  if (!this->setup_check(this->write_byte(HMC5883L_REGISTER_CONFIG_B, this->config_b_)))
     return;
 
   uint8_t mode = 0;
@@ -75,40 +68,9 @@ void HMC5883LComponent::update() {
                                 this->read_byte_16(HMC5883L_REGISTER_DATA_Z_MSB, &raw_z)))
     return;
 
-  float mg_per_bit;
-  switch (this->range_) {
-    case HMC5883L_RANGE_88_UT:
-      mg_per_bit = 0.73f;
-      break;
-    case HMC5883L_RANGE_130_UT:
-      mg_per_bit = 0.92f;
-      break;
-    case HMC5883L_RANGE_190_UT:
-      mg_per_bit = 1.22f;
-      break;
-    case HMC5883L_RANGE_250_UT:
-      mg_per_bit = 1.52f;
-      break;
-    case HMC5883L_RANGE_400_UT:
-      mg_per_bit = 2.27f;
-      break;
-    case HMC5883L_RANGE_470_UT:
-      mg_per_bit = 2.56f;
-      break;
-    case HMC5883L_RANGE_560_UT:
-      mg_per_bit = 3.03f;
-      break;
-    case HMC5883L_RANGE_810_UT:
-      mg_per_bit = 4.35f;
-      break;
-    default:
-      mg_per_bit = NAN;
-  }
-
-  // in µT
-  const float x = int16_t(raw_x) * mg_per_bit * 0.1f;
-  const float y = int16_t(raw_y) * mg_per_bit * 0.1f;
-  const float z = int16_t(raw_z) * mg_per_bit * 0.1f;
+  const float x = int16_t(raw_x) * this->ut_per_lsb_;
+  const float y = int16_t(raw_y) * this->ut_per_lsb_;
+  const float z = int16_t(raw_z) * this->ut_per_lsb_;
 
   float heading = atan2f(0.0f - x, y) * 180.0f / std::numbers::pi_v<float>;
   ESP_LOGD(TAG, "Got x=%0.02fµT y=%0.02fµT z=%0.02fµT heading=%0.01f°", x, y, z, heading);

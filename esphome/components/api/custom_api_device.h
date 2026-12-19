@@ -141,22 +141,6 @@ class CustomAPIDevice {
                                                       [obj, callback](StringRef state) { (obj->*callback)(state); });
   }
 
-  /** Subscribe to the state (or attribute state) of an entity from Home Assistant (legacy std::string version).
-   *
-   * @deprecated Use the StringRef overload for zero-allocation callbacks. Will be removed in 2027.1.0.
-   */
-  template<typename T>
-  ESPDEPRECATED("Use void callback(StringRef) instead. Will be removed in 2027.1.0.", "2026.1.0")
-  void subscribe_homeassistant_state(void (T::*callback)(std::string), const std::string &entity_id,
-                                     const std::string &attribute = "") {
-    auto *obj = static_cast<T *>(this);
-    // Explicit type to disambiguate overload resolution
-    global_api_server->subscribe_home_assistant_state(
-        entity_id, optional<std::string>(attribute),
-        std::function<void(const std::string &)>(
-            [obj, callback](const std::string &state) { (obj->*callback)(state); }));
-  }
-
   /** Subscribe to the state (or attribute state) of an entity from Home Assistant.
    *
    * Usage:
@@ -184,22 +168,6 @@ class CustomAPIDevice {
         entity_id, optional<std::string>(attribute),
         [obj, callback, entity_id](StringRef state) { (obj->*callback)(entity_id, state); });
   }
-
-  /** Subscribe to the state (or attribute state) of an entity from Home Assistant (legacy std::string version).
-   *
-   * @deprecated Use the StringRef overload for zero-allocation callbacks. Will be removed in 2027.1.0.
-   */
-  template<typename T>
-  ESPDEPRECATED("Use void callback(const std::string &, StringRef) instead. Will be removed in 2027.1.0.", "2026.1.0")
-  void subscribe_homeassistant_state(void (T::*callback)(std::string, std::string), const std::string &entity_id,
-                                     const std::string &attribute = "") {
-    auto *obj = static_cast<T *>(this);
-    // Explicit type to disambiguate overload resolution
-    global_api_server->subscribe_home_assistant_state(
-        entity_id, optional<std::string>(attribute),
-        std::function<void(const std::string &)>(
-            [obj, callback, entity_id](const std::string &state) { (obj->*callback)(entity_id, state); }));
-  }
 #else
   template<typename T>
   void subscribe_homeassistant_state(void (T::*callback)(StringRef), const std::string &entity_id,
@@ -210,23 +178,7 @@ class CustomAPIDevice {
   }
 
   template<typename T>
-  void subscribe_homeassistant_state(void (T::*callback)(std::string), const std::string &entity_id,
-                                     const std::string &attribute = "") {
-    static_assert(sizeof(T) == 0,
-                  "subscribe_homeassistant_state() requires 'homeassistant_states: true' in the 'api:' section "
-                  "of your YAML configuration");
-  }
-
-  template<typename T>
   void subscribe_homeassistant_state(void (T::*callback)(const std::string &, StringRef), const std::string &entity_id,
-                                     const std::string &attribute = "") {
-    static_assert(sizeof(T) == 0,
-                  "subscribe_homeassistant_state() requires 'homeassistant_states: true' in the 'api:' section "
-                  "of your YAML configuration");
-  }
-
-  template<typename T>
-  void subscribe_homeassistant_state(void (T::*callback)(std::string, std::string), const std::string &entity_id,
                                      const std::string &attribute = "") {
     static_assert(sizeof(T) == 0,
                   "subscribe_homeassistant_state() requires 'homeassistant_states: true' in the 'api:' section "

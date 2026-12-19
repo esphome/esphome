@@ -29,9 +29,7 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Required(CONF_WIDTH): cv.positive_not_null_int,
             cv.Required(CONF_HEIGHT): cv.positive_not_null_int,
-            cv.Optional(
-                CONF_UPDATE_INTERVAL, default="16ms"
-            ): cv.positive_time_period_milliseconds,
+            cv.Optional(CONF_UPDATE_INTERVAL, default="16ms"): cv.poll_interval,
             cv.Optional(CONF_PIXEL_MAPPER): cv.returning_lambda,
         }
     ),
