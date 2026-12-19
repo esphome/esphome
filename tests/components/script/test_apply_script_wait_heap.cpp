@@ -40,7 +40,7 @@ namespace esphome::script::testing {
 
 namespace {
 
-int g_next = 0;
+int g_next = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 class FakeScript {
  public:
