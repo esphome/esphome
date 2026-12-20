@@ -8,7 +8,6 @@ import esphome.config_validation as cv
 from esphome.const import (
     CONF_AP,
     CONF_COMPRESSION,
-    CONF_ID,
     PLATFORM_BK72XX,
     PLATFORM_ESP32,
     PLATFORM_ESP8266,
@@ -96,8 +95,7 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 async def to_code(config: ConfigType) -> None:
     paren = await cg.get_variable(config[CONF_WEB_SERVER_BASE_ID])
 
-    var = cg.new_Pvariable(config[CONF_ID], paren)
-    await cg.register_component(var, config)
+    await cg.new_component(config, paren)
     cg.add_define("USE_CAPTIVE_PORTAL")
     # The portal reads wifi scan results from the web server task; this makes the
     # wifi component guard them with a lock on multi-threaded platforms.

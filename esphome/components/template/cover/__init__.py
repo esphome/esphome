@@ -72,7 +72,9 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config):
-    var = await cover.new_cover(config)
+    var = await cover.new_cover(
+        config, preferences=config[CONF_RESTORE_MODE] != "NO_RESTORE"
+    )
     await cg.register_component(var, config)
     # Stoppable: stopped by name before the next runs; the others are recorded after they run
     for key, args, stoppable in (

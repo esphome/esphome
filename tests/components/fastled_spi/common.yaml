@@ -2,8 +2,8 @@ light:
   - platform: fastled_spi
     id: fastled_spi_addr1
     chipset: WS2801
-    clock_pin: 22
-    data_pin: 23
+    clock_pin: 14
+    data_pin: 13
     data_rate: 2MHz
     num_leds: 60
     rgb_order: BRG
