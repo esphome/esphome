@@ -13,7 +13,11 @@ esphome:
     id: testing_area
     name: Testing Area
   on_boot:
-    logger.log: on_boot
+    - logger.log: on_boot
+    # unqualified abs() on a float must not resolve to int abs(int) (picolibc)
+    - lambda: |-
+        static_assert(std::is_same<decltype(abs(0.07f)), float>::value, "abs(float) must stay float");
+        ESP_LOGD("test", "%.2f", abs(-0.07f));
   on_shutdown:
     logger.log: on_shutdown
   on_loop:
