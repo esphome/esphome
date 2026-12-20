@@ -180,6 +180,35 @@ binary_sensor:
       then:
         - logger.log: "Double clicked"
 
+  # Test on_long_press stages (fire while held) with on_short_click
+  # (compiles USE_BINARY_SENSOR_LONG_PRESS_TRIGGER)
+  - platform: template
+    id: long_press_triggers
+    name: "Long Press Triggers"
+    on_short_click:
+      - then:
+          - logger.log: "Short clicked"
+      - min_length: 100ms
+        then:
+          - logger.log: "Short clicked, at least 100ms"
+    on_long_press:
+      - then:
+          - logger.log: "Long pressed, default 1s"
+      - min_length: 5s
+        then:
+          # delay is not an inline action
+          - delay: 10ms
+          - logger.log: "Long pressed, 5s"
+
+  # Test on_long_press on its own
+  - platform: template
+    id: long_press_only
+    name: "Long Press Only"
+    on_long_press:
+      - min_length: 500ms
+        then:
+          - logger.log: "Long pressed, 500ms"
+
   - platform: template
     id: raw_value_sensor
     name: "Raw Value"

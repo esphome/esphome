@@ -82,4 +82,65 @@ class MultiClickBase : public FiringComponent<> {
   bool is_valid_{false};
 };
 
+/// Whether a long-press stage has fired during the current press. One per binary sensor,
+/// shared by its on_long_press stages and on_short_click automations.
+struct LongPressState {
+  bool long_fired{false};
+};
+
+/// Press and release edges for on_long_press and on_short_click. A press only counts if it
+/// began after setup, so a button already held at boot does nothing until it is pressed again.
+class PressBase : public FiringComponent<> {
+ public:
+  PressBase(BinarySensor *parent, LongPressState *state) : parent_(parent), state_(state) {}
+
+  void setup() override {
+    this->pressed_ = this->parent_->get_state_default(false);
+    this->parent_->add_on_state_callback([this](bool state) { this->on_state_(state); });
+  }
+
+  float get_setup_priority() const override { return setup_priority::HARDWARE; }
+
+  PressBase(const PressBase &) = delete;
+  PressBase &operator=(const PressBase &) = delete;
+
+ protected:
+  void on_state_(bool state);
+  virtual void on_press_() = 0;
+  virtual void on_release_() = 0;
+
+  BinarySensor *parent_;
+  LongPressState *state_;
+  bool pressed_{false};   ///< The last state seen.
+  bool tracking_{false};  ///< A press that began after setup is under way.
+};
+
+/// One on_long_press stage: fires once the press has lasted min_length, while it is still held.
+class LongPressStage : public PressBase {
+ public:
+  LongPressStage(BinarySensor *parent, LongPressState *state, uint32_t min_length)
+      : PressBase(parent, state), min_length_(min_length) {}
+
+ protected:
+  void on_press_() override;
+  void on_release_() override;
+
+  uint32_t min_length_;
+};
+
+/// on_short_click: fires on release of a press of at least min_length, but only if no
+/// long-press stage fired during that press.
+class ShortClick : public PressBase {
+ public:
+  ShortClick(BinarySensor *parent, LongPressState *state, uint32_t min_length)
+      : PressBase(parent, state), min_length_(min_length) {}
+
+ protected:
+  void on_press_() override { this->start_time_ = millis(); }
+  void on_release_() override;
+
+  uint32_t min_length_;
+  uint32_t start_time_{0};  ///< The millis() time when the press started.
+};
+
 }  // namespace esphome::binary_sensor

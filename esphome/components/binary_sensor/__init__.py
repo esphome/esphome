@@ -120,6 +120,10 @@ IS_PLATFORM_COMPONENT = True
 CONF_TIME_OFF = "time_off"
 CONF_TIME_ON = "time_on"
 CONF_TRIGGER_ON_INITIAL_STATE = "trigger_on_initial_state"
+CONF_ON_LONG_PRESS = "on_long_press"
+CONF_ON_SHORT_CLICK = "on_short_click"
+DEFAULT_LONG_PRESS = "1s"
+DEFAULT_SHORT_CLICK_MIN = "50ms"  # Same as on_click
 
 DEFAULT_DELAY = "1s"
 DEFAULT_TIME_OFF = "100ms"
@@ -138,6 +142,9 @@ ClickDetector = binary_sensor_ns.class_("ClickDetector")
 DoubleClickDetector = binary_sensor_ns.class_("DoubleClickDetector")
 MultiClickBase = binary_sensor_ns.class_("MultiClickBase", automation.FiringComponent)
 MultiClickTriggerEvent = binary_sensor_ns.struct("MultiClickTriggerEvent")
+LongPressState = binary_sensor_ns.struct("LongPressState")
+LongPressStage = binary_sensor_ns.class_("LongPressStage", automation.FiringComponent)
+ShortClick = binary_sensor_ns.class_("ShortClick", automation.FiringComponent)
 
 
 # Filters
@@ -498,6 +505,25 @@ _BINARY_SENSOR_SCHEMA = (
                     ): cv.positive_time_period_milliseconds,
                 }
             ),
+            # Each stage fires once the press has lasted min_length, while still held
+            cv.Optional(CONF_ON_LONG_PRESS): automation.validate_automation(
+                {
+                    cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(LongPressStage),
+                    cv.Optional(
+                        CONF_MIN_LENGTH, default=DEFAULT_LONG_PRESS
+                    ): cv.positive_not_null_time_period,
+                }
+            ),
+            # On release, only if no on_long_press stage fired during that press.
+            # Names match LVGL's on_long_press / on_short_click
+            cv.Optional(CONF_ON_SHORT_CLICK): automation.validate_automation(
+                {
+                    cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(ShortClick),
+                    cv.Optional(
+                        CONF_MIN_LENGTH, default=DEFAULT_SHORT_CLICK_MIN
+                    ): cv.positive_time_period_milliseconds,
+                }
+            ),
             cv.Optional(CONF_ON_STATE): automation.validate_automation({}),
             cv.Optional(CONF_ON_RAW_VALUE): automation.validate_automation({}),
             cv.Optional(CONF_ON_STATE_CHANGE): automation.validate_automation({}),
@@ -506,7 +532,18 @@ _BINARY_SENSOR_SCHEMA = (
 )
 
 
+def _validate_short_click(config: ConfigType) -> ConfigType:
+    if CONF_ON_SHORT_CLICK in config and CONF_ON_LONG_PRESS not in config:
+        raise cv.Invalid(
+            "on_short_click needs on_long_press, as it fires only when no long press did. "
+            "For a press on its own, use on_click",
+            path=[CONF_ON_SHORT_CLICK],
+        )
+    return config
+
+
 _BINARY_SENSOR_SCHEMA.add_extra(entity_duplicate_validator("binary_sensor"))
+_BINARY_SENSOR_SCHEMA.add_extra(_validate_short_click)
 _BINARY_SENSOR_SCHEMA.add_extra(lazy_load_validator("zigbee", "validate_binary_sensor"))
 
 
@@ -621,6 +658,27 @@ async def _build_binary_sensor_automations(var, config):
         ).total_milliseconds != DEFAULT_INVALID_COOLDOWN_MS:
             cg.add(callback.set_invalid_cooldown(cooldown))
 
+    if long_presses := config.get(CONF_ON_LONG_PRESS):
+        cg.add_define("USE_BINARY_SENSOR_LONG_PRESS_TRIGGER")
+        # Shared by this sensor's stages and short clicks: did a stage fire this press
+        state = cg.new_Pvariable(
+            cg.unique_global_id(f"{config[CONF_ID].id}_long_press", LongPressState)
+        )
+        for conf in long_presses:
+            await automation.build_component_automation(
+                conf,
+                automation.FireCallback,
+                template_args=[LongPressStage],
+                ctor_args=(var, state, conf[CONF_MIN_LENGTH].total_milliseconds),
+            )
+        for conf in config.get(CONF_ON_SHORT_CLICK, []):
+            await automation.build_component_automation(
+                conf,
+                automation.FireCallback,
+                template_args=[ShortClick],
+                ctor_args=(var, state, conf[CONF_MIN_LENGTH].total_milliseconds),
+            )
+
 
 @setup_entity("binary_sensor")
 async def setup_binary_sensor_core_(var, config):
@@ -708,6 +766,7 @@ FILTER_SOURCE_FILES = filter_source_files_from_defines(
         "automation.cpp": (
             "USE_BINARY_SENSOR_CLICK_TRIGGER",
             "USE_BINARY_SENSOR_MULTI_CLICK_TRIGGER",
+            "USE_BINARY_SENSOR_LONG_PRESS_TRIGGER",
         ),
         "filter.cpp": "USE_BINARY_SENSOR_FILTER",
     }
