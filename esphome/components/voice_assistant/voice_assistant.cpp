@@ -588,7 +588,8 @@ void VoiceAssistant::loop() {
     }
     case State::STOP_MICROPHONE: {
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
-      if (this->wake_word_audio_buffering_) {
+      // Once microWakeWord has stopped nothing uses the buffered audio, and a speaker on the same I2S bus needs it
+      if (this->wake_word_audio_buffering_ && this->micro_wake_word_->is_running()) {
         this->set_state_(this->desired_state_);
         break;
       }
