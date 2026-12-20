@@ -622,6 +622,14 @@ bool ESP32Camera::trigger_focus() {
   App.feed_wdt();
   const esp_err_t err = esp_camera_af_trigger(esp_camera_sensor_get());
   App.feed_wdt();
+  // The OV5640 firmware takes a single focus command in place of the continuous one, so an auto mode that
+  // was configured has to be started again
+  if (this->af_mode_ == ESP32_AF_MODE_AUTO) {
+    const esp_err_t resume = esp_camera_af_set_mode(esp_camera_sensor_get(), ESP_CAMERA_AF_MODE_AUTO);
+    App.feed_wdt();
+    if (resume != ESP_OK)
+      ESP_LOGW(TAG, "Continuous autofocus could not be resumed: %s", esp_err_to_name(resume));
+  }
   if (err != ESP_OK) {
     ESP_LOGW(TAG, "Autofocus trigger failed: %s", esp_err_to_name(err));
   } else {
