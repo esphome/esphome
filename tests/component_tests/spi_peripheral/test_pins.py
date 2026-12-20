@@ -34,6 +34,16 @@ def test_output_data_pin_is_accepted() -> None:
     assert spi_peripheral._data_pin(pin) == pin
 
 
+def test_input_pin_is_accepted() -> None:
+    pin = _data_pin_config(output=False)
+    assert spi_peripheral._input_pin(pin) == pin
+
+
+def test_input_pin_with_output_is_rejected() -> None:
+    with pytest.raises(cv.Invalid, match="cannot be an output"):
+        spi_peripheral._input_pin(_data_pin_config(output=True))
+
+
 def test_data_pin_without_output_is_rejected() -> None:
     with pytest.raises(cv.Invalid, match="must be able to drive the line"):
         spi_peripheral._data_pin(_data_pin_config(output=False))

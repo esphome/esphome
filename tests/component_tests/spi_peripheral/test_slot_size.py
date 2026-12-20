@@ -5,13 +5,16 @@ from pathlib import Path
 
 import pytest
 
+from esphome.components import spi_peripheral
+from esphome.components.esp32.const import VARIANT_ESP32, VARIANT_ESP32S3
+
 
 @pytest.mark.parametrize(
     ("board", "pins", "slot_size"),
     [
         # The original ESP32 ends a transaction when the slot is full, so it gets full-size slots.
         ("esp32dev", (23, 19, 18, 5), 64),
-        ("esp32-s3-devkitc-1", (11, 13, 12, 10), 8),
+        ("esp32-s3-devkitc-1", (11, 13, 12, 10), 12),
     ],
 )
 def test_slot_size(
@@ -44,3 +47,20 @@ spi_peripheral:
     main_cpp = generate_main(path)
     assert f"SPI_MODE_0, 8, {slot_size}, 2, SPI2_HOST" in main_cpp
     assert f"peripheral_bus_buffer__pstorage[{2 * slot_size * 2}]" in main_cpp
+
+
+@pytest.mark.parametrize(
+    ("variant", "transaction_size", "slot_size"),
+    [
+        (VARIANT_ESP32, 1, 64),
+        (VARIANT_ESP32S3, 1, 4),
+        (VARIANT_ESP32S3, 3, 4),
+        (VARIANT_ESP32S3, 4, 8),
+        (VARIANT_ESP32S3, 63, 64),
+        (VARIANT_ESP32S3, 64, 64),
+    ],
+)
+def test_slot_is_larger_than_the_transaction(
+    variant: str, transaction_size: int, slot_size: int
+) -> None:
+    assert spi_peripheral._slot_size(variant, transaction_size) == slot_size

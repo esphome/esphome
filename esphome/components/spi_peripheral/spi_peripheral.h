@@ -50,7 +50,8 @@ class SPIPeripheralDevice {
   /// Called for each transaction in which at least one bit was clocked. `bits` is the clock edges counted
   /// while CS was active; `len` is the bytes of `data` that hold them, rounded up and at most
   /// transaction_size. A `bits` that is not a multiple of 8 means the last byte is incomplete; one above
-  /// transaction_size * 8 means the rest of the transfer was lost. A transfer longer than the hardware
+  /// transaction_size * 8 means the rest of the transfer was lost. With a transaction_size of 64, ESP-IDF
+  /// reports a transfer that is one bit short as complete. A transfer longer than the hardware
   /// buffer (SOC_SPI_MAXIMUM_BUFFER_SIZE bytes) continues in the next transaction on the original ESP32.
   /// Runs on the bus's pump task, not the main loop: hand work to the main loop with defer() and do
   /// not touch entities here.
@@ -59,8 +60,7 @@ class SPIPeripheralDevice {
 
 class SPIPeripheralComponent final : public Component {
  public:
-  /// `slot_size` is the bytes of each slot buffer: transaction_size, or the hardware maximum on the original
-  /// ESP32, which ends a transaction when the slot is full instead of when CS goes high. `slot_storage` holds
+  /// `slot_size` is the bytes of each slot buffer, see _slot_size() in __init__.py. `slot_storage` holds
   /// queue_depth slots and `pool` 2 * slot_size * queue_depth bytes, both static buffers from code generation.
   SPIPeripheralComponent(InternalGPIOPin *mosi_pin, InternalGPIOPin *miso_pin, InternalGPIOPin *clk_pin,
                          InternalGPIOPin *cs_pin, SPIMode mode, uint8_t transaction_size, uint8_t slot_size,
@@ -102,7 +102,9 @@ class SPIPeripheralComponent final : public Component {
 
   /// Drops the queued slots, including the loaded one, and queues them again with `len` bytes (at most
   /// transaction_size) in slot 0, which is loaded first. Call it from the main loop while CS is inactive: a
-  /// transfer in progress is cut short. It runs on the pump task; finished transactions are still delivered.
+  /// transfer that starts during the restart is cut short, so the controller must be waiting, for example for a
+  /// handshake. It runs on the pump task, after the transfer if one has started since the call; finished
+  /// transactions are still delivered.
   /// Does nothing until the bus has started, after every component's setup().
   void restart_tx(const uint8_t *data, size_t len);
 

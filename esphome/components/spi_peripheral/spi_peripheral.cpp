@@ -71,9 +71,18 @@ void SPIPeripheralComponent::setup() {
       ESP_LOGE(TAG, "Clock glitch filter failed: %s", esp_err_to_name(err));
       spi_slave_free(this->host_);  // NOLINT
       this->mark_failed(LOG_STR("Clock glitch filter failed"));
+      return;
     }
   }
 #endif
+
+  // On the core that runs the SPI interrupt, so restart_() never races it. It waits for start_().
+  if (xTaskCreatePinnedToCore(&SPIPeripheralComponent::pump_task, "spi_peripheral", PUMP_TASK_STACK_SIZE, this,
+                              PUMP_TASK_PRIORITY, &this->pump_task_handle_, xPortGetCoreID()) != pdPASS) {
+    // Without the pump task nothing drains the queue, so release the host and pins.
+    spi_slave_free(this->host_);  // NOLINT
+    this->mark_failed(LOG_STR("Pump task creation failed"));
+  }
 }
 
 // Slots are queued only once every component is set up, so the device's hooks never run before
@@ -106,13 +115,7 @@ void SPIPeripheralComponent::start_() {
     }
   }
 
-  // On the core that runs the SPI interrupt, so restart_() never races it.
-  if (xTaskCreatePinnedToCore(&SPIPeripheralComponent::pump_task, "spi_peripheral", PUMP_TASK_STACK_SIZE, this,
-                              PUMP_TASK_PRIORITY, &this->pump_task_handle_, xPortGetCoreID()) != pdPASS) {
-    // Without the pump task nothing drains the queue, so release the host and pins.
-    spi_slave_free(this->host_);  // NOLINT
-    this->mark_failed(LOG_STR("Pump task creation failed"));
-  }
+  xTaskNotifyGive(this->pump_task_handle_);
 }
 
 void SPIPeripheralComponent::stage_tx_bytes(const uint8_t *data, size_t len) {
@@ -137,7 +140,7 @@ uint8_t IRAM_ATTR SPIPeripheralComponent::set_next_tx_bytes(const uint8_t *data,
 }
 
 void SPIPeripheralComponent::restart_tx(const uint8_t *data, size_t len) {
-  if (this->pump_task_handle_ == nullptr)
+  if (this->slots_.empty() || this->is_failed())
     return;  // not started yet, or failed
   len = std::min<size_t>(len, this->transaction_size_);
   taskENTER_CRITICAL(&this->tx_lock_);
@@ -258,9 +261,11 @@ void SPIPeripheralComponent::deliver_(spi_slave_transaction_t *trans) {  // NOLI
 
 void SPIPeripheralComponent::pump_task(void *param) {
   auto *self = static_cast<SPIPeripheralComponent *>(param);
+  ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
   uint32_t burst = 0;
   while (true) {
-    if (self->restart_pending_.load(std::memory_order_acquire) != 0)
+    // A transfer may have started since restart_tx(); its result wakes this task to try again.
+    if (self->restart_pending_.load(std::memory_order_acquire) != 0 && !self->is_selected())
       self->restart_();
     spi_slave_transaction_t *trans;                                      // NOLINT
     esp_err_t err = spi_slave_get_trans_result(self->host_, &trans, 0);  // NOLINT

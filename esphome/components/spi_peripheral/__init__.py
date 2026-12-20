@@ -103,6 +103,17 @@ def _not_inverted(pin: ConfigType) -> ConfigType:
     return pin
 
 
+def _input_pin(pin: ConfigType) -> ConfigType:
+    # The controller drives these lines; an output here would fight it.
+    _not_inverted(pin)
+    if pin[CONF_MODE][CONF_OUTPUT]:
+        raise cv.Invalid(
+            "The controller drives this pin, so it cannot be an output; leave out 'mode'",
+            path=[CONF_MODE],
+        )
+    return pin
+
+
 def _data_pin(pin: ConfigType) -> ConfigType:
     # The driver sets the pin up itself; a mode without output would hide an input-only pin.
     _not_inverted(pin)
@@ -149,10 +160,10 @@ CONFIG_SCHEMA = cv.All(
                 pins.internal_gpio_output_pin_schema, _data_pin
             ),
             cv.Required(CONF_CLK_PIN): cv.All(
-                pins.internal_gpio_input_pin_schema, _not_inverted
+                pins.internal_gpio_input_pin_schema, _input_pin
             ),
             cv.Required(CONF_CS_PIN): cv.All(
-                pins.internal_gpio_input_pin_schema, _not_inverted
+                pins.internal_gpio_input_pin_schema, _input_pin
             ),
             cv.Optional(CONF_SPI_MODE, default="MODE0"): cv.enum(
                 SPI_MODE_OPTIONS, upper=True
@@ -175,21 +186,35 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _final_validate(_: ConfigType) -> None:
+def _final_validate(config: ConfigType) -> None:
     # A second instance on the same host would only fail at boot.
-    full_config = fv.full_config.get()
-    seen_by_host: dict[str, ConfigType] = {}
-    for config in full_config[DOMAIN]:
-        host = config[CONF_HOST]
-        if (other := seen_by_host.get(host)) is not None:
+    host = config[CONF_HOST]
+    for other in fv.full_config.get()[DOMAIN]:
+        if other[CONF_ID] == config[CONF_ID]:
+            return
+        if other[CONF_HOST] == host:
             raise cv.Invalid(
                 f"SPI host '{host}' is already used by '{other[CONF_ID]}' - each "
-                "spi_peripheral instance needs its own host"
+                "spi_peripheral instance needs its own host",
+                path=[CONF_HOST],
             )
-        seen_by_host[host] = config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
+
+
+def _slot_size(variant: str, transaction_size: int) -> int:
+    """Return the buffer bytes of one slot, larger than the transaction where possible.
+
+    ESP-IDF reports a transfer that is one bit short of a full slot as complete, and reads
+    transmit buffers 4 bytes at a time.
+    """
+    # The original ESP32 ends a transaction when the slot is full, not when CS goes
+    # high: a full slot leaves an empty transaction behind and a longer transfer
+    # spills into the next one. Slots the size of the hardware buffer avoid that.
+    if variant == VARIANT_ESP32:
+        return SLOT_SIZE_MAX
+    return min((transaction_size // 4 + 1) * 4, SLOT_SIZE_MAX)
 
 
 async def to_code(config: ConfigType) -> None:
@@ -199,12 +224,7 @@ async def to_code(config: ConfigType) -> None:
     cs = await cg.gpio_pin_expression(config[CONF_CS_PIN])
     transaction_size = config[CONF_TRANSACTION_SIZE]
     queue_depth = config[CONF_QUEUE_DEPTH]
-    # The original ESP32 ends a transaction when the slot is full, not when CS goes
-    # high: a full slot leaves an empty transaction behind and a longer transfer
-    # spills into the next one. Slots the size of the hardware buffer avoid that.
-    slot_size = (
-        SLOT_SIZE_MAX if get_esp32_variant() == VARIANT_ESP32 else transaction_size
-    )
+    slot_size = _slot_size(get_esp32_variant(), transaction_size)
     slots = cg.static_storage(config[CONF_ID], Slot, queue_depth)
     # Receive buffers, then transmit buffers, one slot each.
     pool = cg.static_buffer(config[CONF_ID], cg.uint8, 2 * slot_size * queue_depth)
