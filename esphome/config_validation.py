@@ -2306,14 +2306,19 @@ def returning_lambda(value):
     return value
 
 
+def _is_dimension(value) -> bool:
+    if isinstance(value, str):
+        return value.isascii() and value.isdigit()
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def dimensions(value):
     if isinstance(value, list):
         if len(value) != 2:
             raise Invalid(f"Dimensions must have a length of two, not {len(value)}")
-        try:
-            width, height = int(value[0]), int(value[1])
-        except ValueError:
-            raise Invalid("Width and height dimensions must be integers") from None
+        if not all(_is_dimension(v) for v in value):
+            raise Invalid("Width and height dimensions must be integers")
+        width, height = int(value[0]), int(value[1])
         if width <= 0 or height <= 0:
             raise Invalid("Width and height must at least be 1")
         return [width, height]

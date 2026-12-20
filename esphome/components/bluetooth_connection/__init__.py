@@ -170,12 +170,11 @@ async def new_gatt_backend(config: ConfigType) -> cg.MockObj:
     from esphome.components import ble_device_base
 
     ble_device_base.request_gatt_client()
-    backend = cg.new_Pvariable(config[CONF_BACKEND_ID])
     # The backend is the slot's real Component: component keys from the
     # connection entry (setup_priority, ...) apply to it. Consumers whose own
     # schema carries keys that register_component would misapply to the
     # backend (e.g. a polling interval) must not put them in this config.
-    await cg.register_component(backend, config)
+    backend = await cg.new_component(config, id_key=CONF_BACKEND_ID)
     await _backend_entry().register(backend, config)
     return backend
 
