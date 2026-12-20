@@ -152,8 +152,11 @@ void SPIPeripheralComponent::restart_tx(const uint8_t *data, size_t len) {
   xTaskAbortDelay(this->pump_task_handle_);
 }
 
+// This and the other pump task functions run from IRAM: waiting for flash there delays the interrupt on the
+// same core and the requeue, and back-to-back transfers are lost.
+//
 // Counts the slot before queueing it, so the interrupt never sees more completions than slots.
-esp_err_t SPIPeripheralComponent::queue_(spi_slave_transaction_t *trans) {  // NOLINT
+esp_err_t IRAM_ATTR SPIPeripheralComponent::queue_(spi_slave_transaction_t *trans) {  // NOLINT
   const uint32_t queued = this->queued_total_.load(std::memory_order_relaxed);
   this->queued_total_.store(queued + 1, std::memory_order_release);
   esp_err_t err = spi_slave_queue_trans(this->host_, trans, portMAX_DELAY);  // NOLINT
@@ -163,7 +166,7 @@ esp_err_t SPIPeripheralComponent::queue_(spi_slave_transaction_t *trans) {  // N
 }
 
 // Writes the staged bytes, or zeros, into a slot about to be queued, unless set_next_tx_bytes() set them.
-void SPIPeripheralComponent::fill_tx_(size_t idx) {
+void IRAM_ATTR SPIPeripheralComponent::fill_tx_(size_t idx) {
   uint8_t *tx_ptr = &this->tx_pool_[idx * this->slot_size_];
   taskENTER_CRITICAL(&this->tx_lock_);
   if ((this->preset_slots_ & (1UL << idx)) != 0) {
@@ -179,7 +182,7 @@ void SPIPeripheralComponent::fill_tx_(size_t idx) {
   taskEXIT_CRITICAL(&this->tx_lock_);
 }
 
-void SPIPeripheralComponent::requeue_(spi_slave_transaction_t *trans) {  // NOLINT
+void IRAM_ATTR SPIPeripheralComponent::requeue_(spi_slave_transaction_t *trans) {  // NOLINT
   this->fill_tx_(static_cast<Slot *>(trans->user)->index);
   esp_err_t err = this->queue_(trans);
   if (err != ESP_OK) {
@@ -224,9 +227,12 @@ void SPIPeripheralComponent::restart_() {
 // Interrupt context, after the slot is loaded and before the controller can clock it.
 void IRAM_ATTR SPIPeripheralComponent::s_post_setup_cb_(spi_slave_transaction_t *trans) {  // NOLINT
   const auto *slot = static_cast<Slot *>(trans->user);
-  portENTER_CRITICAL_ISR(&slot->self->tx_lock_);
-  slot->self->preset_slots_ &= ~(1UL << slot->index);
-  portEXIT_CRITICAL_ISR(&slot->self->tx_lock_);
+  // Only this interrupt sets the bit, or restart_() with it disabled, so most transactions need no lock.
+  if ((slot->self->preset_slots_ & (1UL << slot->index)) != 0) {
+    portENTER_CRITICAL_ISR(&slot->self->tx_lock_);
+    slot->self->preset_slots_ &= ~(1UL << slot->index);
+    portEXIT_CRITICAL_ISR(&slot->self->tx_lock_);
+  }
   if (slot->self->pre_hook_.is_set()) {
     slot->self->pre_hook_.invoke(TransactionInfo{nullptr, 0, slot->index});
   }
@@ -249,7 +255,7 @@ void IRAM_ATTR SPIPeripheralComponent::s_post_trans_cb_(spi_slave_transaction_t 
   }
 }
 
-void SPIPeripheralComponent::deliver_(spi_slave_transaction_t *trans) {  // NOLINT
+void IRAM_ATTR SPIPeripheralComponent::deliver_(spi_slave_transaction_t *trans) {  // NOLINT
   // trans_len counts every clock edge while CS was active and can exceed the buffer; a partial
   // last byte is passed on so the device can reject it.
   const uint32_t bits = trans->trans_len;
@@ -259,7 +265,7 @@ void SPIPeripheralComponent::deliver_(spi_slave_transaction_t *trans) {  // NOLI
   }
 }
 
-void SPIPeripheralComponent::pump_task(void *param) {
+void IRAM_ATTR SPIPeripheralComponent::pump_task(void *param) {
   auto *self = static_cast<SPIPeripheralComponent *>(param);
   ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
   uint32_t burst = 0;
