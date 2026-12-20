@@ -150,8 +150,10 @@ bool BME680Component::setup_registers_() {
 }
 
 void BME680Component::dump_config() {
-  ESP_LOGCONFIG(TAG, "BME680:");
-  ESP_LOGCONFIG(TAG, "  Variant: %s", this->bme688_ ? LOG_STR_LITERAL("BME688") : LOG_STR_LITERAL("BME680"));
+  ESP_LOGCONFIG(TAG,
+                "BME680:\n"
+                "  Variant: %s",
+                this->bme688_ ? LOG_STR_LITERAL("BME688") : LOG_STR_LITERAL("BME680"));
   LOG_I2C_DEVICE(this);
   ESP_LOGCONFIG(TAG, "  IIR Filter: %s", LOG_STR_ARG(IIRFilterStrings::get_log_str(this->iir_filter_)));
   LOG_UPDATE_INTERVAL(this);
@@ -254,8 +256,8 @@ void BME680Component::read_data_() {
   float temperature = this->calc_temperature_(raw_temperature);
   float pressure = this->calc_pressure_(raw_pressure);
   float humidity = this->calc_humidity_(raw_humidity);
-  float gas_resistance =
-      this->bme688_ ? calc_gas_resistance_high_(raw_gas, gas_range) : this->calc_gas_resistance_(raw_gas, gas_range);
+  float gas_resistance = this->bme688_ ? this->calc_gas_resistance_high_(raw_gas, gas_range)
+                                       : this->calc_gas_resistance_(raw_gas, gas_range);
 
   bool gas_valid = (gas_lsb >> 5) & 1;
   bool heat_stable = (gas_lsb >> 4) & 1;
