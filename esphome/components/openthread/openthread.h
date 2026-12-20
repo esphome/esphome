@@ -13,6 +13,7 @@
 #endif
 #include "esphome/core/component.h"
 #include "esphome/core/gpio.h"
+#include "esphome/core/helpers.h"
 
 #include <openthread/srp_client.h>
 #include <openthread/srp_client_buffers.h>
@@ -60,9 +61,11 @@ class OpenThreadComponent final : public Component {
   ~OpenThreadComponent();
   void dump_config() override;
   void setup() override;
-#ifdef USE_OPENTHREAD_BORDER_ROUTER
+#if defined(USE_OPENTHREAD_BORDER_ROUTER) || defined(USE_OPENTHREAD_CONNECT_STATE_LISTENERS)
+  /// Delivers connect state changes and follows the border router backbone; sleeps in between
   void loop() override;
-  /// Border routing follows the backbone; loop() does the work and sleeps in between
+#endif
+#ifdef USE_OPENTHREAD_BORDER_ROUTER
 #ifdef USE_OPENTHREAD_BACKBONE_ETHERNET
   void on_ethernet_connect_state(bool connected) override { this->enable_loop(); }
 #else
@@ -80,6 +83,13 @@ class OpenThreadComponent final : public Component {
   }
 
   bool is_connected() const { return this->connected_; }
+#ifdef USE_OPENTHREAD_CONNECT_STATE_LISTENERS
+  /// Called on the main loop when is_connected() changes. Reserve a slot with
+  /// openthread.request_connect_state_listener() in to_code, then register in setup().
+  template<typename F> void add_connect_state_callback(F &&callback) {
+    this->connect_state_callbacks_.add(std::forward<F>(callback));
+  }
+#endif
   /// Returns true once the OpenThread stack is initialized and the OT lock is usable.
   bool is_lock_initialized() const { return this->lock_initialized_; }
 #ifdef USE_ESP32
@@ -88,7 +98,7 @@ class OpenThreadComponent final : public Component {
 #endif
   network::IPAddresses get_ip_addresses();
   std::optional<otIp6Address> get_omr_address();
-  void on_factory_reset(const std::function<void()> &callback);
+  void on_factory_reset(void (*callback)());
 #ifdef USE_OPENTHREAD_SRP
   void defer_factory_reset_external_callback();
 #endif
@@ -140,7 +150,11 @@ class OpenThreadComponent final : public Component {
   otInstance *get_openthread_instance_();
   int openthread_stop_();
 #ifdef USE_OPENTHREAD_SRP
-  std::function<void()> factory_reset_external_callback_;
+  void (*factory_reset_external_callback_)(){nullptr};
+#endif
+#ifdef USE_OPENTHREAD_CONNECT_STATE_LISTENERS
+  StaticCallbackManager<ESPHOME_OPENTHREAD_CONNECT_STATE_MAX_LISTENERS, void(bool)> connect_state_callbacks_;
+  void deliver_connect_state_();
 #endif
 #if CONFIG_OPENTHREAD_MTD
   uint32_t poll_period_{0};
@@ -149,6 +163,9 @@ class OpenThreadComponent final : public Component {
   std::atomic<bool> lock_initialized_{false};
   std::atomic<TeardownStage> teardown_stage_{TeardownStage::TEARDOWN_STAGE_NOT_STARTED};
   std::atomic<bool> connected_{false};
+#ifdef USE_OPENTHREAD_CONNECT_STATE_LISTENERS
+  bool delivered_connected_{false};
+#endif
 #ifdef USE_ESP32
   std::atomic<bool> task_exited_{false};
 #endif

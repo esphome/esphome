@@ -48,6 +48,14 @@ FanCall &FanCall::set_preset_mode(const char *preset_mode, size_t len) {
   return *this;
 }
 
+bool FanCall::parse_oscillating(const char *str, const char *on, const char *off) {
+  auto val = parse_on_off(str, on, off);
+  if (val == PARSE_NONE)
+    return false;
+  this->oscillating_ = val == PARSE_TOGGLE ? !this->parent_.oscillating : val == PARSE_ON;
+  return true;
+}
+
 void FanCall::perform() {
   ESP_LOGV(TAG, "'%s' - Setting:", LOG_STR_ARG(this->parent_.get_log_name()));
   this->validate_();
@@ -224,9 +232,12 @@ void Fan::publish_state() {
 #if defined(USE_FAN) && defined(USE_CONTROLLER_REGISTRY)
   ControllerRegistry::notify_fan_update(this);
 #endif
+#ifdef USE_FAN_PREFERENCES
   this->save_state_();
+#endif
 }
 
+#ifdef USE_FAN_PREFERENCES
 // Random 32-bit value, change this every time the layout of the FanRestoreState struct changes.
 constexpr uint32_t RESTORE_STATE_VERSION = 0x71700ABB;
 optional<FanRestoreState> Fan::restore_state_() {
@@ -287,6 +298,7 @@ void Fan::save_state_() {
 
   this->rtc_.save(&state);
 }
+#endif
 
 void Fan::dump_traits_(const char *tag, const char *prefix) {
   auto traits = this->get_traits();

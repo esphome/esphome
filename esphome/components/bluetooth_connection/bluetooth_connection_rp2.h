@@ -108,6 +108,7 @@ class RP2GattClient final : public Component,
   // Cached connections initiate at MEDIUM parameters (esp32 parity); FAST is
   // reserved for the discovery phase of uncached connects.
   void set_connection_type(ble_device_base::ConnectionType ct) { this->connection_type_ = ct; }
+  void set_relaxed_open(bool relaxed) { this->relaxed_open_ = relaxed; }
   void release_services();
 
 #ifdef USE_OTA_STATE_LISTENER
@@ -216,7 +217,9 @@ class RP2GattClient final : public Component,
   uint8_t notify_subscription_count_{0};
   uint8_t engine_index_{0};  // position in instances[]; tags log lines per slot
   bd_addr_t peer_addr_{};    // MSB-first, as gap_connect expects
-  ble_device_base::ConnectionType connection_type_{ble_device_base::ConnectionType::V3_WITHOUT_CACHE};
+  ble_device_base::ConnectionType connection_type_ : 2 {ble_device_base::ConnectionType::V3_WITHOUT_CACHE};
+  // The hub asked for MEDIUM instead of FAST on the next uncached connect.
+  bool relaxed_open_ : 1 {false};
   EngineState state_{EngineState::IDLE};
   DiscoveryPhase discovery_phase_{DiscoveryPhase::NONE};
   OpType op_type_{OpType::NONE};

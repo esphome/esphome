@@ -1,6 +1,7 @@
 esp32_ble:
   io_capability: keyboard_only
   advertising: true
+  max_discovered_characteristics: 60
 
 button:
   - platform: template

@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from tests.component_tests.helpers import static_function_body
+from tests.component_tests.helpers import callback_function, static_function_body
 
 CONFIG = "tests/component_tests/api/test_homeassistant_send.yaml"
 
@@ -80,7 +80,7 @@ def test_script_actions(main_cpp: str) -> None:
 
 
 def test_action_with_response_is_an_object(main_cpp: str) -> None:
-    """on_error waits for the response, so the action keeps its object and trigger."""
+    """on_error waits for the response, so the action keeps its object; on_error is a function."""
     match = re.search(
         r"new\((\w+)\) api::HomeAssistantServiceCallAction<>"
         r"\(api_apiserver_id, ha_action_fields_4, 0, 0, 0\);",
@@ -88,21 +88,24 @@ def test_action_with_response_is_an_object(main_cpp: str) -> None:
     )
     assert match is not None
     action = match.group(1)
-    assert f"Automation<std::string>({action}->get_error_trigger());" in main_cpp
+    on_error = re.search(rf"\b{action}->set_on_error\((\w+)\);", main_cpp)
+    assert on_error is not None
+    assert '"failed"' in static_function_body(main_cpp, on_error.group(1))
 
 
 def test_action_then_log(main_cpp: str) -> None:
-    """The send is an if-free statement, so the action merged after it still runs."""
-    assert re.findall(r"\bautomation_id->add_action\((\w+)\);", main_cpp) == [
-        "applyaction_id"
-    ]
-    assert "ApplyRunAction<esphome__applyaction_id__fn>();" in main_cpp
-    body = static_function_body(main_cpp, "esphome__applyaction_id__fn")
+    """The send is an if-free statement, so the action merged after it still runs.
+
+    on_boot is built on the merged function, with no Automation and nothing that can stop it.
+    """
+    assert "automation_id->add_action" not in main_cpp
+    body = static_function_body(
+        main_cpp, callback_function(main_cpp, "startupcallback_id")
+    )
     assert body.index(f"{SEND}false, ::ha_action_fields,") < body.index(
         '"after action"'
     )
-    # The only return is the stop check between the two actions
-    assert body.count("return;") == 1
+    assert "return;" not in body
 
 
 def test_button_on_press(main_cpp: str) -> None:

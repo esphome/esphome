@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <limits>
 #include <string>
@@ -103,54 +104,51 @@ static ParsedTimezone make_australia_sydney() {
   return tz;
 }
 
+// Europe/Dublin as tzdata writes it (IST-1GMT0,M10.5.0,M3.5.0/1): summer is standard time, winter is a negative DST
+static ParsedTimezone make_dublin() {
+  ParsedTimezone tz{};
+  tz.std_offset_seconds = -1 * 3600;
+  tz.dst_offset_seconds = 0;
+  tz.dst_start.type = DSTRuleType::MONTH_WEEK_DAY;
+  tz.dst_start.month = 10;
+  tz.dst_start.week = 5;
+  tz.dst_start.day_of_week = 0;
+  tz.dst_start.time_seconds = 2 * 3600;
+  tz.dst_end.type = DSTRuleType::MONTH_WEEK_DAY;
+  tz.dst_end.month = 3;
+  tz.dst_end.week = 5;
+  tz.dst_end.day_of_week = 0;
+  tz.dst_end.time_seconds = 1 * 3600;
+  return tz;
+}
+
 // ============================================================================
 // Helper function tests
 // ============================================================================
 
-TEST(PosixTz, JulianDay60IsMarch1) {
-  // J60 is always March 1 (J format ignores leap years by design)
-  int month, day;
-  internal::julian_to_month_day(60, month, day);
-  EXPECT_EQ(month, 3);
-  EXPECT_EQ(day, 1);
-}
-
-TEST(PosixTz, DayOfYear59DiffersByLeap) {
-  int month, day;
-  // Day 59 in leap year is Feb 29
-  internal::day_of_year_to_month_day(59, 2024, month, day);
-  EXPECT_EQ(month, 2);
-  EXPECT_EQ(day, 29);
-  // Day 59 in non-leap year is March 1
-  internal::day_of_year_to_month_day(59, 2025, month, day);
-  EXPECT_EQ(month, 3);
-  EXPECT_EQ(day, 1);
-}
-
-TEST(PosixTz, DayOfWeekKnownDates) {
-  // January 1, 1970 was Thursday (4)
-  EXPECT_EQ(internal::day_of_week(1970, 1, 1), 4);
-  // January 1, 2000 was Saturday (6)
-  EXPECT_EQ(internal::day_of_week(2000, 1, 1), 6);
-  // March 8, 2026 is Sunday (0) - US DST start
-  EXPECT_EQ(internal::day_of_week(2026, 3, 8), 0);
-}
-
-TEST(PosixTz, DayOfWeekMatchesGmtime) {
-  // Every month start and a mid-month day, in years spread over 0 to 65535
+TEST(PosixTz, MonthWeekDayRuleMatchesGmtime) {
+  // Every week (1-4 = nth, 5 = last) of every weekday in every month, in years spread over 0 to 65535
   for (int year = 0; year <= 65535; year += (year < 2200 ? 13 : 997)) {
     for (int month = 1; month <= 12; month++) {
-      for (int day : {1, 17}) {
-        time_t epoch = static_cast<time_t>(internal::days_to_year_start(year)) * 86400;
-        for (int m = 1; m < month; m++)
-          epoch += static_cast<time_t>(internal::days_in_month(year, m)) * 86400;
-        epoch += static_cast<time_t>(day - 1) * 86400;
-        struct tm want{};
-        ASSERT_NE(::gmtime_r(&epoch, &want), nullptr);
-        ASSERT_EQ(want.tm_year + 1900, year);
-        ASSERT_EQ(want.tm_mon + 1, month);
-        ASSERT_EQ(want.tm_mday, day);
-        EXPECT_EQ(internal::day_of_week(year, month, day), want.tm_wday) << year << "-" << month << "-" << day;
+      for (int week = 1; week <= 5; week++) {
+        for (int dow = 0; dow < 7; dow++) {
+          DSTRule rule{};
+          rule.type = DSTRuleType::MONTH_WEEK_DAY;
+          rule.month = month;
+          rule.week = week;
+          rule.day_of_week = dow;
+          time_t epoch = internal::calculate_dst_transition(year, rule, 0);
+          struct tm got{};
+          ASSERT_NE(::gmtime_r(&epoch, &got), nullptr);
+          ASSERT_EQ(got.tm_year + 1900, year);
+          ASSERT_EQ(got.tm_mon + 1, month);
+          EXPECT_EQ(got.tm_wday, dow) << year << "-" << month;
+          if (week < 5) {
+            EXPECT_EQ((got.tm_mday - 1) / 7 + 1, week) << year << "-" << month;
+          } else {
+            EXPECT_GT(got.tm_mday + 7, internal::days_in_month(year, month)) << year << "-" << month;
+          }
+        }
       }
     }
   }
@@ -212,61 +210,39 @@ TEST(PosixTz, LeapYearDetection) {
   EXPECT_FALSE(internal::is_leap_year(2025));  // Not divisible by 4
 }
 
-TEST(PosixTz, JulianDay1IsJan1) {
-  int month, day;
-  internal::julian_to_month_day(1, month, day);
-  EXPECT_EQ(month, 1);
-  EXPECT_EQ(day, 1);
+// {rule type, rule day, year, expected month, expected day}
+using DayRuleCase = std::tuple<DSTRuleType, int, int, int, int>;
+
+class DayRuleTransition : public ::testing::TestWithParam<DayRuleCase> {};
+
+TEST_P(DayRuleTransition, LandsOnDate) {
+  auto [type, rule_day, year, month, day] = GetParam();
+  DSTRule rule{};
+  rule.type = type;
+  rule.day = rule_day;
+  rule.time_seconds = 2 * 3600;
+  EXPECT_EQ(internal::calculate_dst_transition(year, rule, 3600), make_utc(year, month, day, 3));
 }
 
-TEST(PosixTz, JulianDay31IsJan31) {
-  int month, day;
-  internal::julian_to_month_day(31, month, day);
-  EXPECT_EQ(month, 1);
-  EXPECT_EQ(day, 31);
-}
-
-TEST(PosixTz, JulianDay32IsFeb1) {
-  int month, day;
-  internal::julian_to_month_day(32, month, day);
-  EXPECT_EQ(month, 2);
-  EXPECT_EQ(day, 1);
-}
-
-TEST(PosixTz, JulianDay59IsFeb28) {
-  int month, day;
-  internal::julian_to_month_day(59, month, day);
-  EXPECT_EQ(month, 2);
-  EXPECT_EQ(day, 28);
-}
-
-TEST(PosixTz, JulianDay365IsDec31) {
-  int month, day;
-  internal::julian_to_month_day(365, month, day);
-  EXPECT_EQ(month, 12);
-  EXPECT_EQ(day, 31);
-}
-
-TEST(PosixTz, DayOfYear0IsJan1) {
-  int month, day;
-  internal::day_of_year_to_month_day(0, 2025, month, day);
-  EXPECT_EQ(month, 1);
-  EXPECT_EQ(day, 1);
-}
-
-TEST(PosixTz, PlainDay365LeapYear) {
-  int month, day;
-  internal::day_of_year_to_month_day(365, 2024, month, day);
-  EXPECT_EQ(month, 12);
-  EXPECT_EQ(day, 31);
-}
-
-TEST(PosixTz, PlainDay364NonLeapYear) {
-  int month, day;
-  internal::day_of_year_to_month_day(364, 2025, month, day);
-  EXPECT_EQ(month, 12);
-  EXPECT_EQ(day, 31);
-}
+INSTANTIATE_TEST_SUITE_P(PosixTz, DayRuleTransition,
+                         ::testing::Values(
+                             // J format never counts Feb 29, so J60 is March 1 in every year
+                             DayRuleCase{DSTRuleType::JULIAN_NO_LEAP, 1, 2025, 1, 1},
+                             DayRuleCase{DSTRuleType::JULIAN_NO_LEAP, 31, 2025, 1, 31},
+                             DayRuleCase{DSTRuleType::JULIAN_NO_LEAP, 32, 2025, 2, 1},
+                             DayRuleCase{DSTRuleType::JULIAN_NO_LEAP, 59, 2024, 2, 28},
+                             DayRuleCase{DSTRuleType::JULIAN_NO_LEAP, 60, 2024, 3, 1},
+                             DayRuleCase{DSTRuleType::JULIAN_NO_LEAP, 60, 2025, 3, 1},
+                             DayRuleCase{DSTRuleType::JULIAN_NO_LEAP, 365, 2024, 12, 31},
+                             DayRuleCase{DSTRuleType::JULIAN_NO_LEAP, 365, 2025, 12, 31},
+                             // Plain format counts Feb 29 and starts at 0
+                             DayRuleCase{DSTRuleType::DAY_OF_YEAR, 0, 2025, 1, 1},
+                             DayRuleCase{DSTRuleType::DAY_OF_YEAR, 59, 2024, 2, 29},
+                             DayRuleCase{DSTRuleType::DAY_OF_YEAR, 59, 2025, 3, 1},
+                             DayRuleCase{DSTRuleType::DAY_OF_YEAR, 365, 2024, 12, 31},
+                             DayRuleCase{DSTRuleType::DAY_OF_YEAR, 364, 2025, 12, 31},
+                             // Day 365 in a non-leap year stays on Dec 31
+                             DayRuleCase{DSTRuleType::DAY_OF_YEAR, 365, 2025, 12, 31}));
 
 // ============================================================================
 // DST transition calculation tests
@@ -604,6 +580,30 @@ TEST(ESPTimeStrptime, WrongSeparatorFails) {
   EXPECT_FALSE(ESPTime::strptime("2026/03/15", 10, t));
 }
 
+// Malformed time parts, after a date and on their own
+TEST(ESPTimeStrptime, MalformedTimePartsFail) {
+  static constexpr const char *INPUTS[] = {
+      "14:30:45x",
+      "14:30x",
+      "14:30:",
+      "14:30:4",
+      "14:3",
+      "14-30",
+      "1430:",
+      "2026-03-15x",
+      "2026-03-15 14:30:",
+      "2026-03-15 14:30:4",
+      "2026-03-15 14-30",
+      "2026-03-15T14:30",
+      "2026-03-15 14:30x",
+      "2026-03-15 1:30",
+  };
+  for (const char *input : INPUTS) {
+    ESPTime t{};
+    EXPECT_FALSE(ESPTime::strptime(input, strlen(input), t)) << input;
+  }
+}
+
 TEST(ESPTimeStrptime, LeadingZeroTime) {
   ESPTime t{};
   ASSERT_TRUE(ESPTime::strptime("01:05:09", 8, t));
@@ -693,6 +693,14 @@ TEST(RecalcTimestampLocal, SpringForwardSkippedHour) {
   libc_result = libc_mktime(2026, 3, 8, 2, 30, 0);
   esp_result = esptime_recalc_local(2026, 3, 8, 2, 30, 0);
   EXPECT_EQ(esp_result, libc_result);
+}
+
+// The skipped hour moves forward in a negative-DST zone too: 01:30 on 2026-03-29 is 02:30 IST, 01:30 UTC.
+// libc varies here (macOS moves it back to 00:30 GMT).
+TEST(RecalcTimestampLocal, NegativeDstSkippedHourMovesForward) {
+  set_global_tz(make_dublin());
+  EXPECT_EQ(esptime_recalc_local(2026, 3, 29, 1, 30, 0), make_utc(2026, 3, 29, 1, 30));
+  set_global_tz(ParsedTimezone{});
 }
 
 TEST(RecalcTimestampLocal, FallBackRepeatedHour) {
@@ -1083,7 +1091,8 @@ static ParsedTimezone make_europe_berlin() {
 // epoch_to_local_tm() and the equivalent POSIX TZ string drives libc localtime().
 using LibcVerificationParam = std::tuple<ParsedTimezone (*)(), const char *, time_t>;
 
-class LibcVerificationTest : public ::testing::TestWithParam<LibcVerificationParam> {
+// Restores TZ after a test that sets it for libc
+template<typename P> class TzRestoringTest : public ::testing::TestWithParam<P> {
  protected:
   // NOLINTNEXTLINE(readability-identifier-naming) - Google Test requires this name
   void SetUp() override {
@@ -1108,6 +1117,8 @@ class LibcVerificationTest : public ::testing::TestWithParam<LibcVerificationPar
   std::string saved_tz_;
   bool had_tz_{false};
 };
+
+using LibcVerificationTest = TzRestoringTest<LibcVerificationParam>;
 
 TEST_P(LibcVerificationTest, MatchesLibc) {
   auto [make_tz, tz_str, epoch] = GetParam();
@@ -1169,5 +1180,123 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values(std::make_tuple(&make_australia_sydney, "AEST-10AEDT,M10.1.0,M4.1.0/3", 1704067200),
                       std::make_tuple(&make_australia_sydney, "AEST-10AEDT,M10.1.0,M4.1.0/3", 1720000000),
                       std::make_tuple(&make_australia_sydney, "AEST-10AEDT,M10.1.0,M4.1.0/3", 1735689600)));
+
+// local_tm_to_epoch() (our ::mktime() on embedded) against libc mktime() with the same zone and fields
+struct TestZone {
+  ParsedTimezone (*make)();
+  const char *posix;
+};
+
+static constexpr TestZone US_CENTRAL{&make_us_central, "CST6CDT,M3.2.0,M11.1.0"};
+static constexpr TestZone INDIA{&make_india, "IST-5:30"};
+static constexpr TestZone BERLIN{&make_europe_berlin, "CET-1CEST,M3.5.0,M10.5.0/3"};
+static constexpr TestZone SYDNEY{&make_australia_sydney, "AEST-10AEDT,M10.1.0,M4.1.0/3"};
+static constexpr TestZone DUBLIN{&make_dublin, "IST-1GMT0,M10.5.0,M3.5.0/1"};
+
+struct MktimeCase {
+  TestZone zone;
+  int year, mon, mday, hour, min, sec, isdst;  // raw tm fields, out of range on purpose in some cases
+};
+
+using MktimeLibcTest = TzRestoringTest<MktimeCase>;
+
+TEST_P(MktimeLibcTest, MatchesLibc) {
+  const MktimeCase &c = GetParam();
+  struct tm ours{};
+  ours.tm_year = c.year - 1900;
+  ours.tm_mon = c.mon;
+  ours.tm_mday = c.mday;
+  ours.tm_hour = c.hour;
+  ours.tm_min = c.min;
+  ours.tm_sec = c.sec;
+  ours.tm_isdst = c.isdst;
+  struct tm theirs = ours;
+
+  const time_t our_epoch = local_tm_to_epoch(&ours, c.zone.make());
+  setenv("TZ", c.zone.posix, 1);
+  tzset();
+  const time_t libc_epoch = mktime(&theirs);
+
+  EXPECT_EQ(our_epoch, libc_epoch);
+  EXPECT_EQ(ours.tm_year, theirs.tm_year);
+  EXPECT_EQ(ours.tm_mon, theirs.tm_mon);
+  EXPECT_EQ(ours.tm_mday, theirs.tm_mday);
+  EXPECT_EQ(ours.tm_hour, theirs.tm_hour);
+  EXPECT_EQ(ours.tm_min, theirs.tm_min);
+  EXPECT_EQ(ours.tm_sec, theirs.tm_sec);
+  EXPECT_EQ(ours.tm_wday, theirs.tm_wday);
+  EXPECT_EQ(ours.tm_yday, theirs.tm_yday);
+  EXPECT_EQ(ours.tm_isdst, theirs.tm_isdst);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Mktime, MktimeLibcTest,
+    ::testing::Values(
+        // Winter, summer, and no DST at all
+        MktimeCase{US_CENTRAL, 2026, 0, 15, 10, 30, 0, -1}, MktimeCase{US_CENTRAL, 2026, 6, 15, 10, 30, 0, -1},
+        MktimeCase{INDIA, 2026, 6, 15, 10, 30, 0, -1},
+        // Skipped hour moves forward; tm_isdst picks the repeated hour (with -1 libc varies, see FallBackRepeatedHour)
+        MktimeCase{US_CENTRAL, 2026, 2, 8, 2, 30, 0, -1}, MktimeCase{US_CENTRAL, 2026, 10, 1, 1, 30, 0, 0},
+        MktimeCase{US_CENTRAL, 2026, 10, 1, 1, 30, 0, 1},
+        // tm_isdst that disagrees with the date shifts by the DST difference, like libc
+        MktimeCase{US_CENTRAL, 2026, 6, 15, 10, 30, 0, 0}, MktimeCase{US_CENTRAL, 2026, 0, 15, 10, 30, 0, 1},
+        // Local midnight from a localtime() result on the day DST starts (tm_isdst still 1 from noon)
+        MktimeCase{BERLIN, 2026, 2, 29, 0, 0, 0, 1}, MktimeCase{BERLIN, 2026, 2, 29, 0, 0, 0, -1},
+        MktimeCase{SYDNEY, 2026, 0, 15, 12, 0, 0, -1}, MktimeCase{SYDNEY, 2026, 6, 15, 12, 0, 0, -1},
+        // Negative DST: summer, winter, and the repeated hour picked by tm_isdst (libc varies on the skipped hour,
+        // see NegativeDstSkippedHourMovesForward)
+        MktimeCase{DUBLIN, 2026, 6, 15, 12, 0, 0, -1}, MktimeCase{DUBLIN, 2026, 0, 15, 12, 0, 0, -1},
+        MktimeCase{DUBLIN, 2026, 9, 25, 1, 30, 0, 0}, MktimeCase{DUBLIN, 2026, 9, 25, 1, 30, 0, 1},
+        // Fields out of range carry over
+        MktimeCase{US_CENTRAL, 2026, 0, 32, 0, 0, 0, -1}, MktimeCase{US_CENTRAL, 2026, 12, 1, 0, 0, 0, -1},
+        MktimeCase{US_CENTRAL, 2026, -1, 1, 0, 0, 0, -1}, MktimeCase{US_CENTRAL, 2026, -25, 1, 0, 0, 0, -1},
+        MktimeCase{US_CENTRAL, 2026, 0, 0, 0, 0, 0, -1}, MktimeCase{US_CENTRAL, 2026, 0, 1, -1, 0, 0, -1},
+        MktimeCase{US_CENTRAL, 2026, 0, 1, 0, -90, 100000, -1}, MktimeCase{US_CENTRAL, 2024, 1, 30, 12, 0, 0, -1},
+        MktimeCase{US_CENTRAL, 2026, 2, 7, 26, 30, 0, -1},
+        // Before the epoch
+        MktimeCase{US_CENTRAL, 1969, 11, 31, 20, 0, 0, -1}));
+
+// Like newlib, tm_isdst is ignored in a zone without DST (glibc shifts by an hour instead)
+TEST(Mktime, DstHintIgnoredWithoutDst) {
+  struct tm tm{};
+  tm.tm_year = 2026 - 1900;
+  tm.tm_mon = 6;
+  tm.tm_mday = 15;
+  tm.tm_hour = 10;
+  tm.tm_isdst = 1;
+  EXPECT_EQ(local_tm_to_epoch(&tm, make_india()), make_utc(2026, 7, 15, 4, 30));
+  EXPECT_EQ(tm.tm_hour, 10);
+  EXPECT_EQ(tm.tm_isdst, 0);
+}
+
+static time_t mktime_fields(const ParsedTimezone &tz, int year, int mon, int mday, int hour, int min, int sec) {
+  struct tm tm{};
+  tm.tm_year = year - 1900;
+  tm.tm_mon = mon;
+  tm.tm_mday = mday;
+  tm.tm_hour = hour;
+  tm.tm_min = min;
+  tm.tm_sec = sec;
+  tm.tm_isdst = -1;
+  return local_tm_to_epoch(&tm, tz);
+}
+
+// Only a result outside years 0 to 65535 is refused, with no margin
+TEST(Mktime, WholeEpochRange) {
+  if (sizeof(time_t) <= sizeof(int32_t)) {
+    GTEST_SKIP() << "years 0 and 65535 need a 64-bit time_t";
+  }
+  const ParsedTimezone utc{};
+  EXPECT_EQ(mktime_fields(utc, 0, 0, 1, 0, 0, 0), -62167219200LL);
+  EXPECT_EQ(mktime_fields(utc, 65535, 11, 31, 23, 59, 59), 2005949145599LL);
+  // India is UTC+5:30: 05:30 local on Jan 1 of year 0 is the first valid epoch
+  EXPECT_EQ(mktime_fields(make_india(), 0, 0, 1, 5, 30, 0), -62167219200LL);
+  EXPECT_EQ(mktime_fields(make_india(), 0, 0, 1, 5, 29, 59), static_cast<time_t>(-1));
+}
+
+TEST(Mktime, YearOutOfRangeReturnsError) {
+  EXPECT_EQ(mktime_fields(US_CENTRAL.make(), 70000, 0, 1, 0, 0, 0), static_cast<time_t>(-1));
+  EXPECT_EQ(mktime_fields(US_CENTRAL.make(), -1, 0, 1, 0, 0, 0), static_cast<time_t>(-1));
+}
 
 }  // namespace esphome::time::testing

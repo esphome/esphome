@@ -6,6 +6,7 @@ what files have changed. It outputs JSON with the following structure:
 
 {
   "core_ci": true/false,
+  "board_lists": true/false,
   "integration_tests": true/false,
   "integration_test_buckets": [{"name": "1/3", "tests": ["tests/integration/test_foo.py", ...]}, ...],
   "clang_tidy": true/false,
@@ -31,7 +32,7 @@ The CI workflow uses this information to:
 - Skip or run integration tests
 - Skip or run clang-tidy (and whether to do a full scan)
 - Skip or run clang-format
-- Skip or run pylint
+- Skip or run pylint and ty
 - Skip or run downstream esphome/device-builder tests against the PR's Python code
 - Determine which components to test individually
 - Decide how to split component tests (if there are many)
@@ -73,6 +74,7 @@ from helpers import (
     CPP_FILE_EXTENSIONS,
     ESPHOME_COMPONENTS_PATH,
     ESPHOME_TESTS_COMPONENTS_PATH,
+    INTEGRATION_TEST_DURATIONS_FILE,
     INTEGRATION_TESTS_PATH,
     PYTHON_FILE_EXTENSIONS,
     all_integration_test_files,
@@ -107,7 +109,7 @@ CLANG_TIDY_SPLIT_THRESHOLD = 65
 # bucket, not wall time (calibrated with the conftest compile cap); it
 # sizes the bucket count for small subsets.
 INTEGRATION_TESTS_SPLIT_THRESHOLD = 10
-# ci.yml restores one integration ccache slice per bucket; add a step there too
+# Full-run buckets, each saving one integration ccache slice
 INTEGRATION_TESTS_SPLIT_BUCKETS = 5
 INTEGRATION_TESTS_TARGET_BUCKET_WEIGHT = 360.0
 
@@ -130,8 +132,34 @@ INTEGRATION_TESTS_TRIGGER_FILES = frozenset(
         "esphome/framework_helpers.py",
         "esphome/host/toolchain.py",
         "esphome/platformio/library.py",
+        # Moves tests between ccache slices; the full run saves the new layout
+        INTEGRATION_TEST_DURATIONS_FILE,
     }
 )
+
+
+def _full_run_layout(
+    files: list[str], weights: dict[str, float], recorded: set[str]
+) -> list[list[str]]:
+    """The full run's buckets; bucket i saves ccache slice i.
+
+    Recorded files go first, so a test file a pull request adds cannot move
+    them to another slice; recorded files a pull request deletes stay in as
+    placeholders for the same reason.
+    """
+    total = sum(weights[f] for f in files)
+    count = max(
+        1,
+        min(
+            INTEGRATION_TESTS_SPLIT_BUCKETS,
+            math.ceil(total / INTEGRATION_TESTS_TARGET_BUCKET_WEIGHT),
+        ),
+    )
+    parts = lpt_partition([f for f in files if f in recorded], weights, count)
+    parts = lpt_partition(
+        [f for f in files if f not in recorded], weights, count, groups=parts
+    )
+    return [sorted(part) for part in parts]
 
 
 def _compute_integration_test_buckets(
@@ -140,17 +168,16 @@ def _compute_integration_test_buckets(
 ) -> tuple[bool, list[dict[str, Any]]]:
     """Compute (run_integration, buckets) from the determine_integration_tests result.
 
-    Pure function for unit testing — no I/O beyond `all_integration_test_files`
-    when `integration_run_all` is set.
+    Pure function for unit testing — no I/O beyond reading the integration test
+    files and their recorded durations.
 
-    `buckets` is a list of `{name, tests}` dicts where `tests` is a JSON-friendly
+    `buckets` is a list of `{name, tests, slice}` dicts. `tests` is a JSON-friendly
     list of file paths so the workflow can build a bash array via jq, avoiding
-    shell word-splitting / glob hazards.
+    shell word-splitting / glob hazards. `slice` is the full-run bucket whose
+    ccache slice the job restores.
     """
-    if integration_run_all:
-        files = all_integration_test_files()
-    else:
-        files = sorted(integration_test_files)
+    all_files = all_integration_test_files()
+    files = all_files if integration_run_all else sorted(integration_test_files)
 
     # Empty list (e.g. run_all expansion with no files on disk) would otherwise
     # cause the workflow to invoke pytest with no path argument and collect
@@ -158,28 +185,34 @@ def _compute_integration_test_buckets(
     if not files:
         return False, []
 
-    if len(files) > INTEGRATION_TESTS_SPLIT_THRESHOLD:
-        durations = load_integration_durations()
-        # Unrecorded files weigh the recording's median; with no recording a
-        # file weighs a whole bucket, which keeps the full fan-out
-        default = (
-            statistics.median(durations.values())
-            if durations
-            else INTEGRATION_TESTS_TARGET_BUCKET_WEIGHT
+    durations = load_integration_durations()
+    # Unrecorded files weigh the recording's median; with no recording a file
+    # weighs a whole bucket, which keeps the full fan-out
+    default = (
+        statistics.median(durations.values())
+        if durations
+        else INTEGRATION_TESTS_TARGET_BUCKET_WEIGHT
+    )
+    weights = {f: durations.get(f, default) for f in {*all_files, *durations}}
+    layout = _full_run_layout(sorted(weights), weights, set(durations))
+    slice_of = {f: i for i, part in enumerate(layout) for f in part}
+    by_slice: dict[int, list[str]] = {}
+    for f in files:
+        by_slice.setdefault(slice_of[f], []).append(f)
+
+    if not integration_run_all and len(files) <= INTEGRATION_TESTS_SPLIT_THRESHOLD:
+        # One job, restoring the slice that holds most of its test time
+        heaviest = max(
+            sorted(by_slice), key=lambda i: sum(weights[f] for f in by_slice[i])
         )
-        weights = {f: durations.get(f, default) for f in files}
-        count = min(
-            INTEGRATION_TESTS_SPLIT_BUCKETS,
-            math.ceil(sum(weights.values()) / INTEGRATION_TESTS_TARGET_BUCKET_WEIGHT),
-        )
-        # count <= SPLIT_BUCKETS < threshold < len(files): no group is empty
-        parts = [sorted(part) for part in lpt_partition(files, weights, count)]
-        buckets = [
-            {"name": f"{i + 1}/{count}", "tests": part} for i, part in enumerate(parts)
-        ]
+        groups = [(heaviest, files)]
     else:
-        buckets = [{"name": "1/1", "tests": files}]
-    return True, buckets
+        # A subset of a full-run bucket is never heavier than the bucket
+        groups = sorted(by_slice.items())
+    return True, [
+        {"name": f"{n + 1}/{len(groups)}", "tests": tests, "slice": slice_index}
+        for n, (slice_index, tests) in enumerate(groups)
+    ]
 
 
 class Platform(StrEnum):
@@ -421,9 +454,9 @@ PYTHON_LINTERS_TRIGGER_FILES = frozenset(
 
 
 def should_run_python_linters(branch: str | None = None) -> bool:
-    """Determine if the pylint job should run based on changed files.
+    """Determine if the pylint and ty jobs should run based on changed files.
 
-    The CI workflow skips pylint unless a Python file or a file in
+    The CI workflow skips pylint and ty unless a Python file or a file in
     PYTHON_LINTERS_TRIGGER_FILES has changed. ruff and pyupgrade run in
     lint-format, which this flag does not gate.
 
@@ -431,7 +464,7 @@ def should_run_python_linters(branch: str | None = None) -> bool:
         branch: Branch to compare against. If None, uses default.
 
     Returns:
-        True if pylint should run, False otherwise.
+        True if pylint and ty should run, False otherwise.
     """
     return any(
         file.endswith(PYTHON_FILE_EXTENSIONS) or file in PYTHON_LINTERS_TRIGGER_FILES
@@ -473,6 +506,33 @@ def should_run_import_time(branch: str | None = None) -> bool:
         if file in IMPORT_TIME_TRIGGER_FILES:
             return True
     return False
+
+
+# Inputs of the generated ESP32 and RP2 board lists
+BOARD_LIST_TRIGGER_FILES = frozenset(
+    {
+        "script/generate-esp32-boards.py",
+        "script/generate-rp2-boards.py",
+    }
+)
+BOARD_LIST_TRIGGER_PREFIXES = (
+    "esphome/components/esp32/",
+    "esphome/components/rp2/",
+)
+
+
+def should_run_board_lists(branch: str | None = None) -> bool:
+    """Determine if the generated ESP32 and RP2 board lists should be checked.
+
+    Args:
+        branch: Branch to compare against. If None, uses default.
+
+    Returns:
+        True if the board list checks should run, False otherwise.
+    """
+    return _path_or_file_trigger(
+        changed_files(branch), BOARD_LIST_TRIGGER_FILES, BOARD_LIST_TRIGGER_PREFIXES
+    )
 
 
 # Files outside esphome/**/*.py whose changes can affect the downstream
@@ -1592,14 +1652,12 @@ def main() -> None:
     # Determine what should run
     # core_ci gates the unconditional jobs in ci.yml (ci-custom, pytest,
     # lint-format). Non-pull_request events (push to dev/beta/release
-    # and merge_group) always run them so behavior like venv-cache saves on
-    # push to dev is preserved.
+    # and merge_group) always run them and the board list checks so behavior
+    # like venv-cache saves on push to dev is preserved.
     event_name = os.environ.get("GITHUB_EVENT_NAME", "")
-    run_core_ci = (
-        True
-        if args.force_all or event_name != "pull_request"
-        else should_run_core_ci(args.branch)
-    )
+    run_all_ci = args.force_all or event_name != "pull_request"
+    run_core_ci = run_all_ci or should_run_core_ci(args.branch)
+    run_board_lists = run_all_ci or should_run_board_lists(args.branch)
     if args.force_all:
         integration_run_all, integration_test_files = True, []
         run_clang_tidy = True
@@ -1830,6 +1888,7 @@ def main() -> None:
 
     output: dict[str, Any] = {
         "core_ci": run_core_ci,
+        "board_lists": run_board_lists,
         "integration_tests": run_integration,
         "integration_run_all": integration_run_all,
         "integration_test_buckets": integration_test_buckets,

@@ -11,17 +11,57 @@ namespace esphome::core::testing {
 struct MinimalBackend {
   bool save(const uint8_t *, size_t) { return true; }
   bool load(uint8_t *, size_t) { return true; }
+  bool sync() { return true; }
+  bool is_valid() const { return true; }
 };
 static_assert(PreferenceBackendContract<MinimalBackend>);
 
+struct BackendMissingIsValid {
+  bool save(const uint8_t *, size_t) { return true; }
+  bool load(uint8_t *, size_t) { return true; }
+  bool sync() { return true; }
+};
+static_assert(!PreferenceBackendContract<BackendMissingIsValid>);
+
+// ESPPreferenceObject holds the backend by value, so it must be copyable and default constructible
+struct BackendNotCopyable {
+  BackendNotCopyable() = default;
+  BackendNotCopyable(const BackendNotCopyable &) = delete;
+  bool save(const uint8_t *, size_t) { return true; }
+  bool load(uint8_t *, size_t) { return true; }
+  bool sync() { return true; }
+  bool is_valid() const { return true; }
+};
+static_assert(!PreferenceBackendContract<BackendNotCopyable>);
+
+struct BackendNoDefault {
+  explicit BackendNoDefault(int) {}
+  bool save(const uint8_t *, size_t) { return true; }
+  bool load(uint8_t *, size_t) { return true; }
+  bool sync() { return true; }
+  bool is_valid() const { return true; }
+};
+static_assert(!PreferenceBackendContract<BackendNoDefault>);
+
 struct BackendMissingLoad {
   bool save(const uint8_t *, size_t) { return true; }
+  bool sync() { return true; }
+  bool is_valid() const { return true; }
 };
 static_assert(!PreferenceBackendContract<BackendMissingLoad>);
+
+struct BackendMissingSync {
+  bool save(const uint8_t *, size_t) { return true; }
+  bool load(uint8_t *, size_t) { return true; }
+  bool is_valid() const { return true; }
+};
+static_assert(!PreferenceBackendContract<BackendMissingSync>);
 
 struct BackendWrongReturn {
   void save(const uint8_t *, size_t) {}
   bool load(uint8_t *, size_t) { return true; }
+  bool sync() { return true; }
+  bool is_valid() const { return true; }
 };
 static_assert(!PreferenceBackendContract<BackendWrongReturn>);
 
@@ -78,14 +118,18 @@ static_assert(PreferencesKeyLookupContract<MinimalKeyLookup>);
 struct KeyLookupMissingMethod {};
 static_assert(!PreferencesKeyLookupContract<KeyLookupMissingMethod>);
 
-TEST(PreferenceContract, NullBackendRefusesBothOperations) {
-  // ESPPreferenceObject forwards to whichever backend the platform binds; a
-  // default-constructed object has no backend and must refuse both operations
-  // instead of crashing.
+TEST(PreferenceContract, DefaultObjectRefusesEveryOperation) {
+  // A default-constructed object holds an invalid backend and must refuse every operation.
   ESPPreferenceObject without_backend;
   uint32_t value = 42;
   EXPECT_FALSE(without_backend.save(&value));
   EXPECT_FALSE(without_backend.load(&value));
+  EXPECT_FALSE(without_backend.sync());
+}
+
+TEST(PreferenceContract, DefaultBackendIsInvalid) {
+  // The object's default state relies on the platform backend's default being invalid
+  EXPECT_FALSE(PreferenceBackend{}.is_valid());
 }
 
 }  // namespace esphome::core::testing

@@ -108,8 +108,16 @@ void Rtttl::loop() {
         return;
       }
     } else if (this->state_ == State::INIT) {
-      if (this->speaker_->is_stopped()) {
-        audio::AudioStreamInfo audio_stream_info = audio::AudioStreamInfo(16, 1, SAMPLE_RATE);
+      const audio::AudioStreamInfo audio_stream_info(16, 1, SAMPLE_RATE);
+      if (this->speaker_->is_played_out()) {
+        // A running speaker cannot change its format, so stop it first when the format differs
+        if (this->speaker_->get_audio_stream_info() == audio_stream_info) {
+          this->speaker_->set_volume(this->gain_);
+          this->set_state_(State::RUNNING);
+        } else {
+          this->speaker_->finish();
+        }
+      } else if (this->speaker_->is_stopped()) {
         this->speaker_->set_audio_stream_info(audio_stream_info);
         this->speaker_->set_volume(this->gain_);
         this->speaker_->start();
@@ -119,8 +127,11 @@ void Rtttl::loop() {
       if (this->speaker_->is_running()) {
         this->set_state_(State::RUNNING);
       }
+    } else if (this->state_ == State::RUNNING && this->speaker_->is_stopped()) {
+      // Something else stopped the speaker; start it again and go on with the current note
+      this->set_state_(State::INIT);
     }
-    if (!this->speaker_->is_running()) {
+    if (this->state_ != State::RUNNING || !this->speaker_->is_running()) {
       return;
     }
     if (this->samples_sent_ != this->samples_count_) {

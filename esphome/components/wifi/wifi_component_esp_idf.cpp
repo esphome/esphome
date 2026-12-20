@@ -19,11 +19,7 @@
 #include <memory>
 #include <utility>
 #ifdef USE_WIFI_WPA2_EAP
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 1, 0)
 #include <esp_eap_client.h>
-#else
-#include <esp_wpa2.h>
-#endif
 #endif
 
 #ifdef USE_WIFI_DPP
@@ -58,6 +54,10 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/util.h"
+
+#ifdef USE_WIFI_LONG_RANGE
+#include "esphome/components/esp32_wifi/esp32_wifi.h"
+#endif
 
 namespace esphome::wifi {
 
@@ -305,6 +305,16 @@ void WiFiComponent::wifi_lazy_init_() {
 
 #ifdef USE_WIFI_DPP
 void WiFiComponent::wifi_dpp_init_() {
+  // The supplicant needs a station interface; esp_wifi_init() leaves none when SoftAP is built in
+  wifi_mode_t mode = WIFI_MODE_NULL;
+  esp_wifi_get_mode(&mode);
+  if (mode == WIFI_MODE_NULL || mode == WIFI_MODE_AP) {
+    esp_err_t err = esp_wifi_set_mode(mode == WIFI_MODE_AP ? WIFI_MODE_APSTA : WIFI_MODE_STA);
+    if (err != ESP_OK) {
+      ESP_LOGW(TAG, "%s failed: %s", LOG_STR_LITERAL("esp_wifi_set_mode"), esp_err_to_name(err));
+      return;
+    }
+  }
   // With no callback the supplicant posts WIFI_EVENT_DPP_* events, handled with the other events
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
   esp_err_t err = esp_supp_dpp_init();
@@ -379,6 +389,16 @@ bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
     return false;
   }
 
+#ifdef USE_WIFI_LONG_RANGE
+  // Before the first esp_wifi_start() where possible; a later change misses the first connect attempt
+  if (set_sta && !current_sta) {
+    err = esp32_wifi::enable_long_range();
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "Enabling Long Range failed: %s", esp_err_to_name(err));
+    }
+  }
+#endif
+
   if (set_mode != WIFI_MODE_NULL && !s_wifi_started) {
     err = esp_wifi_start();
     if (err != ESP_OK) {
@@ -425,6 +445,17 @@ bool WiFiComponent::wifi_apply_power_save_() {
 
 #ifdef SOC_WIFI_SUPPORT_5G
 bool WiFiComponent::wifi_apply_band_mode_() { return esp_wifi_set_band_mode(this->band_mode_) == ESP_OK; }
+
+void WiFiComponent::set_band_mode(wifi_band_mode_t band_mode) {
+  if (band_mode == this->band_mode_)
+    return;
+  this->band_mode_ = band_mode;
+  // STA_START applies the band, so restart a running radio
+  if (s_wifi_started) {
+    this->disable();
+    this->enable();
+  }
+}
 #endif
 
 bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
@@ -558,11 +589,7 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
   if (eap_opt.has_value()) {
     // note: all certificates and keys have to be null terminated. Lengths are appended by +1 to include \0.
     const EAPAuth &eap = *eap_opt;
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 1, 0)
     err = esp_eap_client_set_identity((uint8_t *) eap.identity.c_str(), eap.identity.length());
-#else
-    err = esp_wifi_sta_wpa2_ent_set_identity((uint8_t *) eap.identity.c_str(), eap.identity.length());
-#endif
     if (err != ESP_OK) {
       ESP_LOGV(TAG, "set_identity failed %d", err);
     }
@@ -570,11 +597,7 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
     int client_cert_len = strlen(eap.client_cert);
     int client_key_len = strlen(eap.client_key);
     if (ca_cert_len) {
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 1, 0)
       err = esp_eap_client_set_ca_cert((uint8_t *) eap.ca_cert, ca_cert_len + 1);
-#else
-      err = esp_wifi_sta_wpa2_ent_set_ca_cert((uint8_t *) eap.ca_cert, ca_cert_len + 1);
-#endif
       if (err != ESP_OK) {
         ESP_LOGV(TAG, "set_ca_cert failed %d", err);
       }
@@ -583,51 +606,29 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
     // validation is not required as the config tool has already validated it
     if (client_cert_len && client_key_len) {
       // if we have certs, this must be EAP-TLS
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 1, 0)
       err = esp_eap_client_set_certificate_and_key((uint8_t *) eap.client_cert, client_cert_len + 1,
                                                    (uint8_t *) eap.client_key, client_key_len + 1,
                                                    (uint8_t *) eap.password.c_str(), eap.password.length());
-#else
-      err = esp_wifi_sta_wpa2_ent_set_cert_key((uint8_t *) eap.client_cert, client_cert_len + 1,
-                                               (uint8_t *) eap.client_key, client_key_len + 1,
-                                               (uint8_t *) eap.password.c_str(), eap.password.length());
-#endif
       if (err != ESP_OK) {
         ESP_LOGV(TAG, "set_cert_key failed %d", err);
       }
     } else {
       // in the absence of certs, assume this is username/password based
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 1, 0)
       err = esp_eap_client_set_username((uint8_t *) eap.username.c_str(), eap.username.length());
-#else
-      err = esp_wifi_sta_wpa2_ent_set_username((uint8_t *) eap.username.c_str(), eap.username.length());
-#endif
       if (err != ESP_OK) {
         ESP_LOGV(TAG, "set_username failed %d", err);
       }
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 1, 0)
       err = esp_eap_client_set_password((uint8_t *) eap.password.c_str(), eap.password.length());
-#else
-      err = esp_wifi_sta_wpa2_ent_set_password((uint8_t *) eap.password.c_str(), eap.password.length());
-#endif
       if (err != ESP_OK) {
         ESP_LOGV(TAG, "set_password failed %d", err);
       }
       // set TTLS Phase 2, defaults to MSCHAPV2
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 1, 0)
       err = esp_eap_client_set_ttls_phase2_method(eap.ttls_phase_2);
-#else
-      err = esp_wifi_sta_wpa2_ent_set_ttls_phase2_method(eap.ttls_phase_2);
-#endif
       if (err != ESP_OK) {
         ESP_LOGV(TAG, "set_ttls_phase2_method failed %d", err);
       }
     }
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 1, 0)
     err = esp_wifi_sta_enterprise_enable();
-#else
-    err = esp_wifi_sta_wpa2_ent_enable();
-#endif
     if (err != ESP_OK) {
       ESP_LOGV(TAG, "enterprise_enable failed %d", err);
     }
@@ -1022,14 +1023,12 @@ const char *get_disconnect_reason_str(uint8_t reason) {
       return "Association comeback time too long";
     case WIFI_REASON_SA_QUERY_TIMEOUT:
       return "SA query timeout";
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 2, 0)
     case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
       return "No AP found with compatible security";
     case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
       return "No AP found in auth mode threshold";
     case WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD:
       return "No AP found in RSSI threshold";
-#endif
     case WIFI_REASON_UNSPECIFIED:
     default:
       return "Unspecified";
@@ -1200,7 +1199,8 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
       return;
     }
     const ExpectedLeave expected = s_expected_disconnect.consume_disconnect(
-        it.bssid, it.reason == WIFI_REASON_ASSOC_LEAVE || it.reason == WIFI_REASON_STA_LEAVING);
+        it.bssid, it.reason == WIFI_REASON_ASSOC_LEAVE || it.reason == WIFI_REASON_STA_LEAVING ||
+                      it.reason == WIFI_REASON_AUTH_LEAVE);
     const bool expected_disconnect = expected != ExpectedLeave::EXPECTED_LEAVE_NONE;
     if (expected_disconnect) {
       ESP_LOGD(TAG, "Expected leave of the previous %s",
@@ -1581,7 +1581,7 @@ bool WiFiComponent::wifi_ap_ip_config_(const optional<ManualIP> &manual_ip) {
     return false;
   }
 
-#if (defined(USE_CAPTIVE_PORTAL) || defined(USE_WEBSERVER_CAPTIVE)) && ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 0)
+#if defined(USE_CAPTIVE_PORTAL) || defined(USE_WEBSERVER_CAPTIVE)
   // DHCP option 114 (captive portal URI) lets clients find the portal; either define means one exists
   // Buffer must be static - dhcps_set_option_info stores pointer, doesn't copy
   static char captive_portal_uri[24];        // "http://" (7) + IPv4 max (15) + null
@@ -1643,6 +1643,16 @@ bool WiFiComponent::wifi_start_ap_(const WiFiAP &ap) {
   }
   memcpy(reinterpret_cast<char *>(conf.ap.ssid), ap.ssid_.c_str(), ap.ssid_.size());
   conf.ap.channel = ap.has_channel() ? ap.get_channel() : 1;
+#ifdef SOC_WIFI_SUPPORT_5G
+  // Configured channels are 2.4 GHz (1-14); 5 GHz only mode needs a 5 GHz channel
+  static constexpr uint8_t AP_CHANNEL_5G = 36;
+  if (this->band_mode_ == WIFI_BAND_MODE_5G_ONLY) {
+    if (ap.has_channel()) {
+      ESP_LOGW(TAG, "AP channel %u is not available in 5 GHz only mode, using %u", ap.get_channel(), AP_CHANNEL_5G);
+    }
+    conf.ap.channel = AP_CHANNEL_5G;
+  }
+#endif
   conf.ap.ssid_hidden = ap.get_hidden();
   conf.ap.max_connection = 5;
   conf.ap.beacon_interval = 100;

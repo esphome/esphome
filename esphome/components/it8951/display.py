@@ -5,7 +5,7 @@ ESPHome configuration for the IT8951 e-paper controller.
 from collections.abc import Callable
 from typing import Any
 
-from esphome import automation, core, pins
+from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import display, spi
 from esphome.components.display import CONF_SHOW_TEST_CARD, validate_rotation
@@ -222,7 +222,9 @@ def _model_schema(config: ConfigType) -> cv.Schema:
             cv.GenerateID(): cv.declare_id(IT8951Display),
             cv.Required(CONF_MODEL): cv.one_of(model.name, upper=True, space="-"),
             cv.Optional(CONF_ROTATION, default=0): validate_rotation,
-            cv.Optional(CONF_UPDATE_INTERVAL, default=cv.UNDEFINED): update_interval,
+            cv.Optional(
+                CONF_UPDATE_INTERVAL, default=cv.UNDEFINED
+            ): cv.poll_update_interval,
             cv.Optional(CONF_FULL_UPDATE_EVERY, default=30): cv.int_range(1, 255),
             cv.Optional(CONF_TRANSFORM): cv.Schema(
                 {
@@ -275,9 +277,8 @@ def _model_schema(config: ConfigType) -> cv.Schema:
             # One or more GPIOs driven high during setup to power on the panel
             # (e.g. board power-enable rails), before reset and init.
             **display.enable_pin_schema(model, config),
-            cv.Optional(CONF_RESET_DURATION): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(max=core.TimePeriod(milliseconds=500)),
+            cv.Optional(CONF_RESET_DURATION): cv.time_period_range(
+                cv.positive_time_period_milliseconds, max="500ms"
             ),
             dimensions_key: DIMENSION_SCHEMA,
         }

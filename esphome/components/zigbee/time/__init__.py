@@ -6,9 +6,8 @@ from esphome.core import CORE
 from esphome.types import ConfigType
 
 from .. import consume_endpoint
-from ..const import ZigbeeComponent, zigbee_ns
+from ..const import CONF_ZIGBEE_ID, ZigbeeComponent, zigbee_ns
 from ..const_esp32 import ROLE
-from ..const_zephyr import CONF_ZIGBEE_ID
 from ..endpoints_zephyr import endpoint_ids
 from ..zigbee_ep_esp32 import add_clusters_to_first_ep, get_first_ep_num
 from ..zigbee_zephyr import (
@@ -54,7 +53,7 @@ CONFIG_SCHEMA = cv.All(
                 CONF_UPDATE_INTERVAL,
                 nrf52="1s",
                 esp32="15min",
-            ): cv.update_interval,  # override default from TIME_SCHEMA. Remove once nrf52 implementation is aligned.
+            ): cv.poll_update_interval,  # override default from TIME_SCHEMA. Remove once nrf52 implementation is aligned.
         }
     ).extend(cv.COMPONENT_SCHEMA),
     _validate_zigbee_time,
