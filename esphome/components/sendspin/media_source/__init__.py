@@ -5,7 +5,6 @@ import esphome.config_validation as cv
 from esphome.const import (
     CONF_BITS_PER_SAMPLE,
     CONF_BUFFER_SIZE,
-    CONF_ID,
     CONF_SAMPLE_RATE,
     CONF_TASK_STACK_IN_PSRAM,
 )
@@ -118,8 +117,7 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await media_source.register_media_source(var, config)
 
     sendspin_hub = await cg.get_variable(config[CONF_SENDSPIN_ID])
