@@ -1,7 +1,6 @@
 import esphome.codegen as cg
 from esphome.components import remote_base
 import esphome.config_validation as cv
-from esphome.const import CONF_ID
 from esphome.types import ConfigType
 
 AUTO_LOAD = ["remote_base"]
@@ -35,8 +34,7 @@ CONFIG_SCHEMA = (
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await remote_base.register_listener(var, config)
     cg.add(var.set_bit_time_us(config[CONF_BIT_TIME]))
     cg.add_optional(var.set_station_id, config.get(CONF_STATION_ID))
