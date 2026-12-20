@@ -509,9 +509,11 @@ _BINARY_SENSOR_SCHEMA = (
             cv.Optional(CONF_ON_LONG_PRESS): automation.validate_automation(
                 {
                     cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(LongPressStage),
-                    cv.Optional(
-                        CONF_MIN_LENGTH, default=DEFAULT_LONG_PRESS
-                    ): cv.positive_not_null_time_period,
+                    # The stage's timer counts whole milliseconds
+                    cv.Optional(CONF_MIN_LENGTH, default=DEFAULT_LONG_PRESS): cv.All(
+                        cv.positive_time_period_milliseconds,
+                        cv.Range(min=core.TimePeriodMilliseconds(milliseconds=1)),
+                    ),
                 }
             ),
             # On release, only if no on_long_press stage fired during that press.

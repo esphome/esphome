@@ -97,6 +97,11 @@ class PressBase : public FiringComponent<> {
   void setup() override {
     this->pressed_ = this->parent_->get_state_default(false);
     this->parent_->add_on_state_callback([this](bool state) { this->on_state_(state); });
+    // Invalidation only reaches the full-state callbacks
+    this->parent_->add_full_state_callback([this](optional<bool> /*previous*/, optional<bool> current) {
+      if (!current.has_value())
+        this->on_invalidate_();
+    });
   }
 
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
@@ -106,8 +111,11 @@ class PressBase : public FiringComponent<> {
 
  protected:
   void on_state_(bool state);
+  void on_invalidate_();
   virtual void on_press_() = 0;
   virtual void on_release_() = 0;
+  /// The press ended without a release, as the state became unknown: nothing fires.
+  virtual void on_cancel_() {}
 
   BinarySensor *parent_;
   LongPressState *state_;
@@ -124,6 +132,7 @@ class LongPressStage : public PressBase {
  protected:
   void on_press_() override;
   void on_release_() override;
+  void on_cancel_() override;
 
   uint32_t min_length_;
 };

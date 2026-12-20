@@ -132,6 +132,30 @@ TEST_F(LongPressTriggerTest, ButtonHeldAtSetupDoesNothingUntilPressedAgain) {
   EXPECT_EQ(short_clicks, 1);
 }
 
+TEST_F(LongPressTriggerTest, InvalidateCancelsAPendingStage) {
+  this->set_up_triggers_();
+  this->sensor_.publish_state(true);
+  run_scheduler_after(STAGE1_MS / 2);
+  this->sensor_.invalidate_state();
+  run_scheduler_after(STAGE2_MS + 50);
+  EXPECT_EQ(stage1_fired, 0);
+  EXPECT_EQ(stage2_fired, 0);
+  EXPECT_EQ(short_clicks, 0);
+}
+
+TEST_F(LongPressTriggerTest, PressAfterInvalidateWorks) {
+  this->set_up_triggers_();
+  this->sensor_.publish_state(true);
+  this->sensor_.invalidate_state();
+  // The first value after unknown is an initial state, so its callbacks are not called
+  this->sensor_.publish_state(false);
+  EXPECT_EQ(short_clicks, 0);
+  this->hold_for_(50);
+  EXPECT_EQ(short_clicks, 1);
+  this->hold_for_(STAGE1_MS + 50);
+  EXPECT_EQ(stage1_fired, 1);
+}
+
 TEST_F(LongPressTriggerTest, ShortClickIsOptional) {
   // A stage without any on_short_click, as on_long_press is allowed alone
   LongPressState state;
