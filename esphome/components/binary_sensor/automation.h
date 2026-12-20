@@ -92,15 +92,15 @@ struct LongPressState {
 /// began after setup, so a button already held at boot does nothing until it is pressed again.
 class PressBase : public FiringComponent<> {
  public:
-  PressBase(BinarySensor *parent, LongPressState *state) : parent_(parent), state_(state) {}
+  PressBase(BinarySensor *parent, LongPressState *state, uint32_t min_length)
+      : min_length_(min_length), parent_(parent), state_(state) {}
 
   void setup() override {
-    this->pressed_ = this->parent_->get_state_default(false);
     this->parent_->add_on_state_callback([this](bool state) { this->on_state_(state); });
     // Invalidation only reaches the full-state callbacks
     this->parent_->add_full_state_callback([this](optional<bool> /*previous*/, optional<bool> current) {
       if (!current.has_value())
-        this->on_invalidate_();
+        this->end_press_(false);
     });
   }
 
@@ -111,44 +111,37 @@ class PressBase : public FiringComponent<> {
 
  protected:
   void on_state_(bool state);
-  void on_invalidate_();
+  void end_press_(bool released);
   virtual void on_press() = 0;
-  virtual void on_release() = 0;
-  /// The press ended without a release, as the state became unknown: nothing fires.
-  virtual void on_cancel() {}
+  /// The press ended: released, or not when the state became unknown, which fires nothing.
+  virtual void on_end(bool released) = 0;
 
+  uint32_t min_length_;
   BinarySensor *parent_;
   LongPressState *state_;
-  bool pressed_{false};   ///< The last state seen.
   bool tracking_{false};  ///< A press that began after setup is under way.
 };
 
 /// One on_long_press stage: fires once the press has lasted min_length, while it is still held.
 class LongPressStage : public PressBase {
  public:
-  LongPressStage(BinarySensor *parent, LongPressState *state, uint32_t min_length)
-      : PressBase(parent, state), min_length_(min_length) {}
+  using PressBase::PressBase;
 
  protected:
   void on_press() override;
-  void on_release() override;
-  void on_cancel() override;
-
-  uint32_t min_length_;
+  void on_end(bool released) override;
 };
 
 /// on_short_click: fires on release of a press of at least min_length, but only if no
 /// long-press stage fired during that press.
 class ShortClick : public PressBase {
  public:
-  ShortClick(BinarySensor *parent, LongPressState *state, uint32_t min_length)
-      : PressBase(parent, state), min_length_(min_length) {}
+  using PressBase::PressBase;
 
  protected:
   void on_press() override { this->start_time_ = millis(); }
-  void on_release() override;
+  void on_end(bool released) override;
 
-  uint32_t min_length_;
   uint32_t start_time_{0};  ///< The millis() time when the press started.
 };
 

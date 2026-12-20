@@ -123,7 +123,7 @@ CONF_TRIGGER_ON_INITIAL_STATE = "trigger_on_initial_state"
 CONF_ON_LONG_PRESS = "on_long_press"
 CONF_ON_SHORT_CLICK = "on_short_click"
 DEFAULT_LONG_PRESS = "1s"
-DEFAULT_SHORT_CLICK_MIN = "50ms"  # Same as on_click
+DEFAULT_CLICK_MIN_LENGTH = "50ms"
 
 DEFAULT_DELAY = "1s"
 DEFAULT_TIME_OFF = "100ms"
@@ -444,7 +444,7 @@ def _click_automation_schema(detector: MockObjClass) -> cv.All:
             {
                 cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(detector),
                 cv.Optional(
-                    CONF_MIN_LENGTH, default="50ms"
+                    CONF_MIN_LENGTH, default=DEFAULT_CLICK_MIN_LENGTH
                 ): cv.positive_time_period_milliseconds,
                 cv.Optional(
                     CONF_MAX_LENGTH, default="350ms"
@@ -512,7 +512,7 @@ _BINARY_SENSOR_SCHEMA = (
                     # The stage's timer counts whole milliseconds
                     cv.Optional(CONF_MIN_LENGTH, default=DEFAULT_LONG_PRESS): cv.All(
                         cv.positive_time_period_milliseconds,
-                        cv.Range(min=core.TimePeriodMilliseconds(milliseconds=1)),
+                        cv.Range(min=cv.TimePeriod(milliseconds=1)),
                     ),
                 }
             ),
@@ -522,7 +522,7 @@ _BINARY_SENSOR_SCHEMA = (
                 {
                     cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(ShortClick),
                     cv.Optional(
-                        CONF_MIN_LENGTH, default=DEFAULT_SHORT_CLICK_MIN
+                        CONF_MIN_LENGTH, default=DEFAULT_CLICK_MIN_LENGTH
                     ): cv.positive_time_period_milliseconds,
                 }
             ),
@@ -622,6 +622,12 @@ _CALLBACK_AUTOMATIONS = (
 )
 
 
+_PRESS_AUTOMATIONS = (
+    (CONF_ON_LONG_PRESS, LongPressStage),
+    (CONF_ON_SHORT_CLICK, ShortClick),
+)
+
+
 @coroutine_with_priority(CoroPriority.AUTOMATION)
 async def _build_binary_sensor_automations(var, config):
     # The detectors must exist before the automations that name them are built
@@ -660,26 +666,20 @@ async def _build_binary_sensor_automations(var, config):
         ).total_milliseconds != DEFAULT_INVALID_COOLDOWN_MS:
             cg.add(callback.set_invalid_cooldown(cooldown))
 
-    if long_presses := config.get(CONF_ON_LONG_PRESS):
+    if CONF_ON_LONG_PRESS in config:
         cg.add_define("USE_BINARY_SENSOR_LONG_PRESS_TRIGGER")
         # Shared by this sensor's stages and short clicks: did a stage fire this press
         state = cg.new_Pvariable(
             cg.unique_global_id(f"{config[CONF_ID].id}_long_press", LongPressState)
         )
-        for conf in long_presses:
-            await automation.build_component_automation(
-                conf,
-                automation.FireCallback,
-                template_args=[LongPressStage],
-                ctor_args=(var, state, conf[CONF_MIN_LENGTH].total_milliseconds),
-            )
-        for conf in config.get(CONF_ON_SHORT_CLICK, []):
-            await automation.build_component_automation(
-                conf,
-                automation.FireCallback,
-                template_args=[ShortClick],
-                ctor_args=(var, state, conf[CONF_MIN_LENGTH].total_milliseconds),
-            )
+        for key, press_class in _PRESS_AUTOMATIONS:
+            for conf in config.get(key, ()):
+                await automation.build_component_automation(
+                    conf,
+                    automation.FireCallback,
+                    template_args=[press_class],
+                    ctor_args=(var, state, conf[CONF_MIN_LENGTH].total_milliseconds),
+                )
 
 
 @setup_entity("binary_sensor")
