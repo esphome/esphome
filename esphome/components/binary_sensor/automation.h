@@ -80,7 +80,6 @@ class PressTracker final : public Component {
   void schedule_is_not_valid_(uint8_t index, uint32_t max_length);
   void schedule_trigger_(uint8_t index, uint32_t delay);
   void trigger_(uint8_t index);
-  void cancel_timers_(uint8_t index);
 
   BinarySensor *parent_;
   const MultiClickAutomation *automations_;

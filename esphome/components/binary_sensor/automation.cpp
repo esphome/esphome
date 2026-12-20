@@ -10,12 +10,12 @@ namespace esphome::binary_sensor {
 
 ESPHOME_LOG_TAG(TAG, "binary_sensor.automation");
 
-// Each automation has four timers: its index times TIMERS_PER_AUTOMATION plus one of these.
-constexpr uint32_t MULTICLICK_TRIGGER_ID = 0;
-constexpr uint32_t MULTICLICK_COOLDOWN_ID = 1;
-constexpr uint32_t MULTICLICK_IS_VALID_ID = 2;
-constexpr uint32_t MULTICLICK_IS_NOT_VALID_ID = 3;
-constexpr uint32_t TIMERS_PER_AUTOMATION = 4;
+// Each automation has two timers: its index times TIMERS_PER_AUTOMATION plus one of these.
+// The minimum length, the trigger and the cooldown are never pending together, so they share one;
+// only the maximum length runs alongside the minimum.
+constexpr uint32_t MULTICLICK_STEP_ID = 0;
+constexpr uint32_t MULTICLICK_IS_NOT_VALID_ID = 1;
+constexpr uint32_t TIMERS_PER_AUTOMATION = 2;
 // A timing event with no maximum length; matches NO_MAX_LENGTH in __init__.py
 constexpr uint32_t NO_MAX_LENGTH = 4294967294UL;
 
@@ -94,12 +94,13 @@ void PressTracker::schedule_cooldown_(uint8_t index) {
   const uint32_t cooldown = progmem_load(&this->automations_[index]).invalid_cooldown;
   ESP_LOGV(TAG, "Multi Click: Invalid length of press, starting cooldown of %" PRIu32 " ms", cooldown);
   this->states_[index].in_cooldown = true;
-  this->set_timeout(timer_id(index, MULTICLICK_COOLDOWN_ID), cooldown, [this, index]() {
+  this->states_[index].at_index = 0;
+  this->cancel_timeout(timer_id(index, MULTICLICK_IS_NOT_VALID_ID));
+  // Replaces a pending minimum length or trigger
+  this->set_timeout(timer_id(index, MULTICLICK_STEP_ID), cooldown, [this, index]() {
     ESP_LOGV(TAG, "Multi Click: Cooldown ended, matching is now enabled again.");
     this->states_[index].in_cooldown = false;
   });
-  this->states_[index].at_index = 0;
-  this->cancel_timers_(index);
 }
 void PressTracker::schedule_is_valid_(uint8_t index, uint32_t min_length) {
   if (min_length == 0) {
@@ -107,7 +108,7 @@ void PressTracker::schedule_is_valid_(uint8_t index, uint32_t min_length) {
     return;
   }
   this->states_[index].valid = false;
-  this->set_timeout(timer_id(index, MULTICLICK_IS_VALID_ID), min_length, [this, index]() {
+  this->set_timeout(timer_id(index, MULTICLICK_STEP_ID), min_length, [this, index]() {
     ESP_LOGV(TAG, "Multi Click: You can now %s the button.",
              this->parent_->state ? LOG_STR_LITERAL("RELEASE") : LOG_STR_LITERAL("PRESS"));
     this->states_[index].valid = true;
@@ -122,17 +123,13 @@ void PressTracker::schedule_is_not_valid_(uint8_t index, uint32_t max_length) {
   });
 }
 void PressTracker::schedule_trigger_(uint8_t index, uint32_t delay) {
-  this->set_timeout(timer_id(index, MULTICLICK_TRIGGER_ID), delay, [this, index]() { this->trigger_(index); });
-}
-void PressTracker::cancel_timers_(uint8_t index) {
-  this->cancel_timeout(timer_id(index, MULTICLICK_TRIGGER_ID));
-  this->cancel_timeout(timer_id(index, MULTICLICK_IS_VALID_ID));
-  this->cancel_timeout(timer_id(index, MULTICLICK_IS_NOT_VALID_ID));
+  this->set_timeout(timer_id(index, MULTICLICK_STEP_ID), delay, [this, index]() { this->trigger_(index); });
 }
 void PressTracker::trigger_(uint8_t index) {
   ESP_LOGV(TAG, "Multi Click: Hooray, multi click is valid. Triggering!");
   this->states_[index].at_index = 0;
-  this->cancel_timers_(index);
+  this->cancel_timeout(timer_id(index, MULTICLICK_STEP_ID));
+  this->cancel_timeout(timer_id(index, MULTICLICK_IS_NOT_VALID_ID));
   progmem_load(&this->automations_[index]).fire();
 }
 
