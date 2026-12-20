@@ -55,7 +55,7 @@
 #ifdef USE_ZWAVE_PROXY
 #include "esphome/components/zwave_proxy/zwave_proxy.h"
 #endif
-#if defined(USE_SENDSPIN) && defined(USE_ESP_IDF)
+#ifdef USE_SENDSPIN
 #include "esphome/components/sendspin/sendspin_hub.h"
 #endif
 #ifdef USE_WATER_HEATER
@@ -169,7 +169,6 @@ void APIConnection::start() {
 }
 
 APIConnection::~APIConnection() {
-  this->destroy_active_iterator_();
 #ifdef USE_BLUETOOTH_PROXY
   if (bluetooth_proxy::global_bluetooth_proxy->get_api_connection() == this) {
     bluetooth_proxy::global_bluetooth_proxy->unsubscribe_api_connection(this);
@@ -227,35 +226,6 @@ void APIConnection::upgrade_helper_to_noise_() {
   }
 }
 #endif  // USE_API_NOISE && USE_API_PLAINTEXT
-
-void APIConnection::destroy_active_iterator_() {
-  switch (this->active_iterator_) {
-    case ActiveIterator::LIST_ENTITIES:
-      this->iterator_storage_.list_entities.~ListEntitiesIterator();
-      break;
-    case ActiveIterator::INITIAL_STATE:
-      this->iterator_storage_.initial_state.~InitialStateIterator();
-      break;
-    case ActiveIterator::NONE:
-#ifdef USE_API_CLIENT_SYNCED_TRIGGER
-    case ActiveIterator::CLIENT_SYNCED_PENDING:
-#endif
-      break;
-  }
-  this->active_iterator_ = ActiveIterator::NONE;
-}
-
-void APIConnection::begin_iterator_(ActiveIterator type) {
-  this->destroy_active_iterator_();
-  this->active_iterator_ = type;
-  if (type == ActiveIterator::LIST_ENTITIES) {
-    new (&this->iterator_storage_.list_entities) ListEntitiesIterator(this);
-    this->iterator_storage_.list_entities.begin();
-  } else {
-    new (&this->iterator_storage_.initial_state) InitialStateIterator(this);
-    this->iterator_storage_.initial_state.begin();
-  }
-}
 
 void APIConnection::loop() {
   if (this->flags_.next_close) {
@@ -320,8 +290,8 @@ void APIConnection::loop() {
     }
   }
 
-  // Process deferred batch if scheduled and timer has expired
-  if (this->flags_.batch_scheduled && now - this->deferred_batch_.batch_start_time >= this->get_batch_delay_ms_()) {
+  // Process deferred batch if it has items and the timer has expired
+  if (!this->deferred_batch_.empty() && now - this->deferred_batch_.batch_start_time >= this->get_batch_delay_ms_()) {
     this->process_batch_();
   }
 
@@ -393,15 +363,15 @@ void APIConnection::check_keepalive_(uint32_t now) {
 void APIConnection::process_active_iterator_() {
   // Caller ensures active_iterator_ != NONE
   if (this->active_iterator_ == ActiveIterator::LIST_ENTITIES) {
-    if (this->iterator_storage_.list_entities.completed()) {
-      this->destroy_active_iterator_();
+    if (this->iterator_.completed()) {
       if (this->flags_.state_subscription) {
         this->begin_iterator_(ActiveIterator::INITIAL_STATE);
       } else {
+        this->active_iterator_ = ActiveIterator::NONE;
         this->finalize_iterator_sync_();
       }
     } else {
-      this->process_iterator_batch_(this->iterator_storage_.list_entities);
+      this->process_iterator_batch_();
     }
 #ifdef USE_API_CLIENT_SYNCED_TRIGGER
   } else if (this->active_iterator_ == ActiveIterator::CLIENT_SYNCED_PENDING) {
@@ -416,14 +386,14 @@ void APIConnection::process_active_iterator_() {
     }
 #endif
   } else {  // INITIAL_STATE
-    if (this->iterator_storage_.initial_state.completed()) {
-      this->destroy_active_iterator_();
+    if (this->iterator_.completed()) {
+      this->active_iterator_ = ActiveIterator::NONE;
       this->finalize_iterator_sync_();
 #ifdef USE_API_CLIENT_SYNCED_TRIGGER
       this->active_iterator_ = ActiveIterator::CLIENT_SYNCED_PENDING;
 #endif
     } else {
-      this->process_iterator_batch_(this->iterator_storage_.initial_state);
+      this->process_iterator_batch_();
     }
   }
 }
@@ -442,12 +412,12 @@ void APIConnection::finalize_iterator_sync_() {
   this->helper_->release_buffers();
 }
 
-void APIConnection::process_iterator_batch_(ComponentIterator &iterator) {
+void APIConnection::process_iterator_batch_() {
   // Budget by remaining batch capacity so a pass cannot overfill the batch;
   // stops early on a refused send and resumes next loop pass
   size_t batch_size = this->deferred_batch_.size();
   if (batch_size < MAX_INITIAL_BATCH_SIZE)
-    iterator.try_advance(MAX_INITIAL_BATCH_SIZE - batch_size);
+    this->iterator_.try_advance(MAX_INITIAL_BATCH_SIZE - batch_size);
 
   // Flush immediately once enough is queued (not guaranteed every pass);
   // partial batches go out via the batch timer or finalize_iterator_sync_()
@@ -456,12 +426,10 @@ void APIConnection::process_iterator_batch_(ComponentIterator &iterator) {
   }
 }
 
-void APIConnection::on_disconnect_request(const DisconnectRequest & /*msg*/) {
+void APIConnection::on_disconnect_request(const DisconnectRequest & /*msg*/, DisconnectResponse & /*resp*/) {
   // The reason is informational; close on the next loop, after the response goes out
   this->log_client_(ESPHOME_LOG_LEVEL_DEBUG, LOG_STR("disconnected"));
   this->flags_.next_close = true;
-  DisconnectResponse resp;
-  this->send_or_fatal_(resp);
 }
 void APIConnection::on_subscribe_logs_request(const SubscribeLogsRequest &msg) {
   this->flags_.log_subscription = msg.level;
@@ -1199,16 +1167,16 @@ void APIConnection::try_send_store_yaml_() {
 #endif
 
 #ifdef USE_HOMEASSISTANT_TIME
-void APIConnection::on_get_time_response(const GetTimeResponse &value) {
+void APIConnection::on_get_time_response(const GetTimeResponse &msg) {
   if (homeassistant::global_homeassistant_time != nullptr) {
-    homeassistant::global_homeassistant_time->set_epoch_time(value.epoch_seconds);
+    homeassistant::global_homeassistant_time->set_epoch_time(msg.epoch_seconds);
 #if defined(USE_HOMEASSISTANT_TIMEZONE) && defined(USE_TIME_TIMEZONE)
     // Apply only if the sender provided pre-parsed timezone data (Home Assistant 2026.3.0
     // and newer); field presence distinguishes a genuine all-zero UTC timezone from an
     // absent field. Older clients send only the deprecated timezone string, which is no
     // longer decoded; for them the device keeps its codegen-configured timezone.
-    if (value.has_parsed_timezone) {
-      const auto &pt = value.parsed_timezone;
+    if (msg.has_parsed_timezone) {
+      const auto &pt = msg.parsed_timezone;
       time::ParsedTimezone tz{};
       tz.std_offset_seconds = pt.std_offset_seconds;
       tz.dst_offset_seconds = pt.dst_offset_seconds;
@@ -1240,35 +1208,8 @@ void APIConnection::on_unsubscribe_bluetooth_le_advertisements_request() {
   bluetooth_proxy::global_bluetooth_proxy->unsubscribe_api_connection(this);
 }
 #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
-void APIConnection::on_bluetooth_device_request(const BluetoothDeviceRequest &msg) {
-  bluetooth_proxy::global_bluetooth_proxy->bluetooth_device_request(msg);
-}
-void APIConnection::on_bluetooth_gatt_read_request(const BluetoothGATTReadRequest &msg) {
-  bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_read(msg);
-}
-void APIConnection::on_bluetooth_gatt_write_request(const BluetoothGATTWriteRequest &msg) {
-  bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_write(msg);
-}
-void APIConnection::on_bluetooth_gatt_read_descriptor_request(const BluetoothGATTReadDescriptorRequest &msg) {
-  bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_read_descriptor(msg);
-}
-void APIConnection::on_bluetooth_gatt_write_descriptor_request(const BluetoothGATTWriteDescriptorRequest &msg) {
-  bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_write_descriptor(msg);
-}
-void APIConnection::on_bluetooth_gatt_get_services_request(const BluetoothGATTGetServicesRequest &msg) {
-  bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_send_services(msg);
-}
-
-void APIConnection::on_bluetooth_gatt_notify_request(const BluetoothGATTNotifyRequest &msg) {
-  bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_notify(msg);
-}
-
 void APIConnection::on_subscribe_bluetooth_connections_free_request() {
   bluetooth_proxy::global_bluetooth_proxy->send_connections_free(this);
-}
-
-void APIConnection::on_bluetooth_set_connection_params_request(const BluetoothSetConnectionParamsRequest &msg) {
-  bluetooth_proxy::global_bluetooth_proxy->bluetooth_set_connection_params(msg);
 }
 #endif
 
@@ -1375,7 +1316,7 @@ void APIConnection::on_z_wave_proxy_request(const ZWaveProxyRequest &msg) {
 }
 #endif
 
-#if defined(USE_SENDSPIN) && defined(USE_ESP_IDF)
+#ifdef USE_SENDSPIN
 void APIConnection::on_sendspin_pairing_token_request() {
   SendspinPairingTokenResponse resp;
 #ifdef USE_API_NOISE
@@ -1908,6 +1849,7 @@ void APIConnection::on_hello_request(const HelloRequest &msg) {
     DisconnectRequest req;
     req.reason = enums::DISCONNECT_REASON_PROVISIONING_CLOSED;
     this->send_or_fatal_(req);
+    this->flags_.next_close = true;
     return;
   }
 #endif
@@ -1931,11 +1873,6 @@ void APIConnection::on_hello_request(const HelloRequest &msg) {
   this->send_or_fatal_(resp);
 }
 
-void APIConnection::on_ping_request() {
-  PingResponse resp;
-  this->send_or_fatal_(resp);
-}
-
 void APIConnection::on_device_info_request() {
   DeviceInfoResponse resp;
   resp.name = StringRef(App.get_name());
@@ -1956,25 +1893,8 @@ void APIConnection::on_device_info_request() {
   App.get_build_time_string(build_time_str);
   resp.compilation_time = StringRef(build_time_str);
 
-#if defined(USE_ESP8266) || defined(USE_ESP32)
-#define ESPHOME_MANUFACTURER "Espressif"
-#elif defined(USE_RP2)
-#define ESPHOME_MANUFACTURER "Raspberry Pi"
-#elif defined(USE_BK72XX)
-#define ESPHOME_MANUFACTURER "Beken"
-#elif defined(USE_LN882X)
-#define ESPHOME_MANUFACTURER "Lightning"
-#elif defined(USE_NRF52)
-#define ESPHOME_MANUFACTURER "Nordic Semiconductor"
-#elif defined(USE_RTL87XX)
-#define ESPHOME_MANUFACTURER "Realtek"
-#elif defined(USE_HOST)
-#define ESPHOME_MANUFACTURER "Host"
-#endif
-
   resp.manufacturer = PROGMEM_STRING_REF(ESPHOME_MANUFACTURER);
   static_assert(sizeof(ESPHOME_MANUFACTURER) - 1 <= 20, "Update max_data_length for manufacturer in api.proto");
-#undef ESPHOME_MANUFACTURER
 
   resp.model = PROGMEM_STRING_REF(ESPHOME_BOARD);
 #ifdef USE_DEEP_SLEEP
@@ -2060,7 +1980,7 @@ void APIConnection::on_device_capabilities_request() {
 #ifdef USE_API_WIZARD
   resp.wizard.configured = true;
 #endif
-#if defined(USE_SENDSPIN) && defined(USE_ESP_IDF)
+#ifdef USE_SENDSPIN
   resp.sendspin.feature_flags = sendspin_::global_sendspin_hub->get_feature_flags();
   resp.sendspin.client_id = sendspin_::global_sendspin_hub->get_client_id();
 #endif
@@ -2208,9 +2128,8 @@ void APIConnection::on_homeassistant_action_response(const HomeassistantActionRe
 }
 #endif
 #ifdef USE_API_NOISE
-void APIConnection::on_noise_encryption_set_key_request([[maybe_unused]] const NoiseEncryptionSetKeyRequest &msg) {
-  NoiseEncryptionSetKeyResponse resp;
-  resp.success = false;
+void APIConnection::on_noise_encryption_set_key_request([[maybe_unused]] const NoiseEncryptionSetKeyRequest &msg,
+                                                        [[maybe_unused]] NoiseEncryptionSetKeyResponse &resp) {
 #ifdef USE_API_NOISE_PSK_FROM_YAML
   // A yaml key cannot be changed at runtime, so no decode or save path is built
   ESP_LOGW(TAG, "Key set in YAML");
@@ -2220,7 +2139,6 @@ void APIConnection::on_noise_encryption_set_key_request([[maybe_unused]] const N
   // such connections are already rejected at hello).
   if (provisioning::global_provisioning_manager != nullptr && provisioning::global_provisioning_manager->closed()) {
     ESP_LOGW(TAG, "Provisioning closed; rejecting key set");
-    this->send_or_fatal_(resp);
     return;
   }
 #endif
@@ -2251,8 +2169,6 @@ void APIConnection::on_noise_encryption_set_key_request([[maybe_unused]] const N
 #endif
   }
 #endif  // USE_API_NOISE_PSK_FROM_YAML
-
-  this->send_or_fatal_(resp);
 }
 #endif
 #ifdef USE_API_HOMEASSISTANT_STATES
@@ -2365,9 +2281,9 @@ void APIConnection::on_fatal_error() {
   this->flags_.remove = true;
 }
 
-bool APIConnection::schedule_message_front_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size) {
+void APIConnection::schedule_message_front_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size) {
+  this->start_batch_timer_if_empty_();
   this->deferred_batch_.add_item_front(entity, message_type, estimated_size);
-  return this->schedule_batch_();
 }
 
 bool APIConnection::send_message_smart_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
@@ -2393,23 +2309,11 @@ bool APIConnection::send_message_smart_(EntityBase *entity, uint16_t message_typ
     if (this->flags_.remove) [[unlikely]]
       return false;
   }
-  return this->schedule_message_(entity, message_type, estimated_size, aux_data_index);
-}
-
-bool APIConnection::schedule_batch_() {
-  if (!this->flags_.batch_scheduled) {
-    this->flags_.batch_scheduled = true;
-    this->deferred_batch_.batch_start_time = App.get_loop_component_start_time();
-  }
+  this->schedule_message_(entity, message_type, estimated_size, aux_data_index);
   return true;
 }
 
 void APIConnection::process_batch_() {
-  if (this->deferred_batch_.empty()) {
-    this->flags_.batch_scheduled = false;
-    return;
-  }
-
   // Ensure TCP_NODELAY is on before draining overflow and writing batch data.
   // Log messages enable Nagle (NODELAY off) to coalesce small packets.
   // If Nagle is still on when we try to drain, LWIP holds data in the
@@ -2443,7 +2347,7 @@ void APIConnection::process_batch_() {
 
   if (!this->prepare_first_message_buffer(header_padding, total_estimated_size)) [[unlikely]] {
     this->fatal_out_of_memory_();
-    this->clear_batch_();
+    this->deferred_batch_.clear();
     return;
   }
 
@@ -2458,14 +2362,14 @@ void APIConnection::process_batch_() {
       // Log message after send attempt for VV debugging
       this->log_batch_item_(item);
 #endif
-      this->clear_batch_();
+      this->deferred_batch_.clear();
     } else if (payload_size == 0) {
       // payload_size == 0 with remove set means encoding hit OOM and the
       // connection is being dropped; warn only for a genuinely oversized message
       if (!this->flags_.remove) {
         ESP_LOGW(TAG, "Message too large to send: type=%u", item.message_type);
       }
-      this->clear_batch_();
+      this->deferred_batch_.clear();
     }
     return;
   }
@@ -2529,7 +2433,7 @@ void APIConnection::process_batch_multi_(APIBuffer &shared_buf, size_t num_items
     // Add footer space for the last message (for Noise protocol MAC)
     if (footer_size > 0 && !shared_buf.resize(shared_buf.size() + footer_size)) [[unlikely]] {
       this->fatal_out_of_memory_();
-      this->clear_batch_();
+      this->deferred_batch_.clear();
       return;
     }
 
@@ -2549,16 +2453,15 @@ void APIConnection::process_batch_multi_(APIBuffer &shared_buf, size_t num_items
     }
 #endif
 
-    // Partial batch — remove processed items and reschedule
+    // Partial batch: remove processed items; the rest go out on the next loop
     if (items_processed < this->deferred_batch_.size()) {
       this->deferred_batch_.remove_front(items_processed);
-      this->schedule_batch_();
       return;
     }
   }
 
   // All items processed (or none could be processed)
-  this->clear_batch_();
+  this->deferred_batch_.clear();
 }
 
 // Dispatch message encoding based on message_type

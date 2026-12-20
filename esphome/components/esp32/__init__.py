@@ -3,6 +3,7 @@ import contextlib
 from dataclasses import dataclass, field
 import itertools
 import logging
+import math
 import os
 from pathlib import Path
 import re
@@ -83,6 +84,7 @@ from .const import (
     KEY_FULL_CERT_BUNDLE,
     KEY_IDF_EXTRA_TARGETS,
     KEY_IDF_VERSION,
+    KEY_LWIP_TCPIP_CORE_LOCKING,
     KEY_MBEDTLS_SDKCONFIG,
     KEY_NETWORK_SDKCONFIG,
     KEY_PATH,
@@ -90,6 +92,7 @@ from .const import (
     KEY_REPO,
     KEY_SDKCONFIG_OPTIONS,
     KEY_SRC_CMAKE,
+    KEY_TASK_WDT_FROM_SDKCONFIG,
     KEY_TASK_WDT_TIMEOUT_MS,
     KEY_VARIANT,
     VARIANT_ESP32,
@@ -598,6 +601,7 @@ _SDKCONFIG_TASK_WDT_TIMEOUT = "CONFIG_ESP_TASK_WDT_TIMEOUT_S"
 # ESP-IDF accepts 1 to 60 s; under 5 s the main loop feeds the watchdog too often
 _TASK_WDT_MIN_S = 5
 _TASK_WDT_MAX_S = 60
+TASK_WDT_MAX_MS = _TASK_WDT_MAX_S * 1000
 _SDKCONFIG_CPU_FREQUENCY_PREFIX = f"{_SDKCONFIG_CPU_FREQUENCY_OPTION}_"
 # Older IDF versions named the CPU frequency options after the chip
 _LEGACY_SDKCONFIG_CPU_FREQUENCY_VARIANTS = frozenset(
@@ -705,7 +709,7 @@ def set_core_data(config):
             "Consider using 360MHz instead. See https://github.com/esphome/esphome/issues/13425"
         )
 
-    CORE.data[KEY_ESP32] = {}
+    core_key_esp32 = CORE.data[KEY_ESP32] = {}
     CORE.data[KEY_CORE][KEY_TARGET_PLATFORM] = PLATFORM_ESP32
     conf = config[CONF_FRAMEWORK]
     if conf[CONF_TYPE] == FRAMEWORK_ESP_IDF:
@@ -717,17 +721,17 @@ def set_core_data(config):
                 f"ESPHome does not support using the Arduino framework for the {variant}. Please use the ESP-IDF framework instead.",
                 path=[CONF_FRAMEWORK, CONF_TYPE],
             )
-    CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS] = {}
-    CORE.data[KEY_ESP32][KEY_COMPONENTS] = {}
+    core_key_esp32[KEY_SDKCONFIG_OPTIONS] = {}
+    core_key_esp32[KEY_COMPONENTS] = {}
     # Initialize with default exclusions - components can call include_builtin_idf_component()
     # to re-enable any they need
     excluded = set(DEFAULT_EXCLUDED_IDF_COMPONENTS)
     # Add Arduino-specific managed component exclusions when using Arduino framework
     if conf[CONF_TYPE] == FRAMEWORK_ARDUINO:
         excluded.update(ARDUINO_EXCLUDED_IDF_COMPONENTS)
-    CORE.data[KEY_ESP32][KEY_EXCLUDE_COMPONENTS] = excluded
+    core_key_esp32[KEY_EXCLUDE_COMPONENTS] = excluded
     # Initialize Arduino library tracking - cg.add_library() auto-enables libraries
-    CORE.data[KEY_ESP32][KEY_ARDUINO_LIBRARIES] = set()
+    core_key_esp32[KEY_ARDUINO_LIBRARIES] = set()
     framework_ver = cv.Version.parse(config[CONF_FRAMEWORK][CONF_VERSION])
     CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] = framework_ver
 
@@ -749,23 +753,32 @@ def set_core_data(config):
             path=[CONF_FRAMEWORK, CONF_VERSION],
         )
 
-    CORE.data[KEY_ESP32][KEY_IDF_VERSION] = idf_ver
+    core_key_esp32[KEY_IDF_VERSION] = idf_ver
     # Kept here so components can read it before to_code applies sdkconfig_options
-    CORE.data[KEY_ESP32][KEY_LIBC_NEWLIB] = (
-        conf[CONF_SDKCONFIG_OPTIONS].get("CONFIG_LIBC_NEWLIB", "").lower() == "y"
+    core_key_esp32[KEY_LIBC_NEWLIB] = (
+        _sdkconfig_bool(conf[CONF_SDKCONFIG_OPTIONS], "CONFIG_LIBC_NEWLIB") is True
     )
-    CORE.data[KEY_ESP32][KEY_BOARD] = config[CONF_BOARD]
-    CORE.data[KEY_ESP32][KEY_FLASH_SIZE] = config[CONF_FLASH_SIZE]
-    CORE.data[KEY_ESP32][KEY_VARIANT] = variant
-    CORE.data[KEY_ESP32][KEY_EXTRA_BUILD_FILES] = {}
-    CORE.data[KEY_ESP32][KEY_SRC_CMAKE] = []
-    CORE.data[KEY_ESP32][KEY_IDF_EXTRA_TARGETS] = set()
-    CORE.data[KEY_ESP32][KEY_TASK_WDT_TIMEOUT_MS] = _effective_task_wdt_timeout_ms(
-        config
+    core_key_esp32[KEY_BOARD] = config[CONF_BOARD]
+    core_key_esp32[KEY_FLASH_SIZE] = config[CONF_FLASH_SIZE]
+    core_key_esp32[KEY_VARIANT] = variant
+    core_key_esp32[KEY_EXTRA_BUILD_FILES] = {}
+    core_key_esp32[KEY_SRC_CMAKE] = []
+    core_key_esp32[KEY_IDF_EXTRA_TARGETS] = set()
+    core_key_esp32[KEY_TASK_WDT_TIMEOUT_MS] = _effective_task_wdt_timeout_ms(config)
+    core_key_esp32[KEY_TASK_WDT_FROM_SDKCONFIG] = (
+        _SDKCONFIG_TASK_WDT_TIMEOUT in conf[CONF_SDKCONFIG_OPTIONS]
     )
-    CORE.data[KEY_ESP32][KEY_EXECUTE_FROM_PSRAM] = conf[CONF_ADVANCED][
-        CONF_EXECUTE_FROM_PSRAM
-    ]
+    advanced = conf[CONF_ADVANCED]
+    core_key_esp32[KEY_EXECUTE_FROM_PSRAM] = advanced[CONF_EXECUTE_FROM_PSRAM]
+    # A user sdkconfig_options value wins over the advanced option, as in to_code
+    core_locking = _sdkconfig_bool(
+        conf[CONF_SDKCONFIG_OPTIONS], "CONFIG_LWIP_TCPIP_CORE_LOCKING"
+    )
+    core_key_esp32[KEY_LWIP_TCPIP_CORE_LOCKING] = (
+        advanced[CONF_ENABLE_LWIP_TCPIP_CORE_LOCKING]
+        if core_locking is None
+        else core_locking
+    )
 
     return config
 
@@ -953,6 +966,16 @@ def effective_task_wdt_timeout_ms() -> int:
     return CORE.data[KEY_ESP32][KEY_TASK_WDT_TIMEOUT_MS]
 
 
+def task_wdt_loop_limits_ms(wdt_ms: int) -> tuple[int, int]:
+    """Return the main loop's feed interval and maximum sleep in ms for a task watchdog of ``wdt_ms``.
+
+    A fifth of the watchdog: esp_task_wdt_reset() takes a spinlock and walks the task list, so a longer
+    interval saves loop time. The loop wakes at least every two feed intervals.
+    """
+    feed_ms = wdt_ms // 5
+    return feed_ms, 2 * feed_ms
+
+
 def execute_from_psram() -> bool:
     """Return whether execute_from_psram is set; a raw override that turns XIP off is rejected.
 
@@ -961,14 +984,47 @@ def execute_from_psram() -> bool:
     return CORE.data[KEY_ESP32][KEY_EXECUTE_FROM_PSRAM]
 
 
+def lwip_tcpip_core_locking_enabled() -> bool:
+    """Return whether the firmware is built with CONFIG_LWIP_TCPIP_CORE_LOCKING.
+
+    That is enable_lwip_tcpip_core_locking, unless sdkconfig_options sets the option itself.
+
+    Recorded while the esp32 config is validated, so final validation and code generation can use it.
+    """
+    return CORE.data[KEY_ESP32][KEY_LWIP_TCPIP_CORE_LOCKING]
+
+
 def user_sdkconfig_bool(name: str) -> bool | None:
     """Return a bool option from the user's sdkconfig_options: True for ``y``, False for ``n``, in any case.
 
     None when it is unset or not ``y``/``n``, so callers keep the Kconfig default.
     For final validation only, as it reads the full config.
     """
-    options = fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS]
+    return _sdkconfig_bool(
+        fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS], name
+    )
+
+
+def _sdkconfig_bool(options: dict[str, str], name: str) -> bool | None:
+    """Return True for ``y``, False for ``n`` in any case, None otherwise."""
     return {"y": True, "n": False}.get(options.get(name, "").lower())
+
+
+def raise_task_wdt_timeout_ms(min_ms: int) -> None:
+    """Raise the task watchdog the firmware is built with to at least ``min_ms``, in whole seconds.
+
+    For a component that can block the main loop for a known worst case. Call it during final
+    validation, so code generation sees the raised value. A watchdog that is off, already long enough
+    or set through sdkconfig_options is left as it is; check effective_task_wdt_timeout_ms() after.
+    A final validator that ran earlier may have read the old value, so only to_code sees the result.
+    """
+    data = CORE.data[KEY_ESP32]
+    current_ms = data[KEY_TASK_WDT_TIMEOUT_MS]
+    if current_ms == 0 or current_ms >= min_ms or data[KEY_TASK_WDT_FROM_SDKCONFIG]:
+        return
+    data[KEY_TASK_WDT_TIMEOUT_MS] = (
+        min(math.ceil(min_ms / 1000), _TASK_WDT_MAX_S) * 1000
+    )
 
 
 def validate_task_wdt_enabled(config: ConfigType, key: str) -> None:
@@ -3655,6 +3711,7 @@ async def to_code(config):
     # Deferred so KEY_COMPONENTS is fully populated -- see the coroutine.
     CORE.add_job(_finalize_arduino_aware_flags)
     cg.add_define("ESPHOME_BOARD", config[CONF_BOARD])
+    cg.add_define("ESPHOME_MANUFACTURER", "Espressif")
     variant = config[CONF_VARIANT]
     cg.add_build_flag(f"-DUSE_ESP32_VARIANT_{variant}")
     cg.add_define("ESPHOME_VARIANT", VARIANT_FRIENDLY[variant])
@@ -3703,6 +3760,9 @@ async def to_code(config):
             "_ZSt25__throw_bad_function_callv",
         ]:
             cg.add_build_flag(f"-Wl,--wrap={mangled}")
+        # Replace operator new so nothrow new returns nullptr. See operator_new.cpp.
+        # --undefined pulls it from libsrc.a before libstdc++ (_Znwj: 32 bit size_t on every ESP32).
+        cg.add_build_flag("-Wl,--undefined=_Znwj")
 
         # Wrap FILE*-based printf functions to eliminate newlib's _vfprintf_r
         # (~11 KB). See printf_stubs.cpp for implementation.
@@ -3871,8 +3931,8 @@ async def to_code(config):
     if not conf[CONF_ADVANCED][CONF_HEAP_IN_IRAM]:
         add_idf_sdkconfig_option("CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH", True)
 
-    # Setup watchdog
-    wdt = config[CONF_WATCHDOG_TIMEOUT].total_seconds
+    # Setup watchdog; a component may have raised it during final validation
+    wdt = effective_task_wdt_timeout_ms() // 1000
     add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_INIT", wdt != 0)
     if wdt:
         cg.add_define("USE_ESP32_TASK_WDT")
