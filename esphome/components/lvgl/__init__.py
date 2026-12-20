@@ -173,7 +173,7 @@ def as_macro(macro, value):
     return f"#define {macro} {value}"
 
 
-LVGL_VERSION = "9.6.0"
+LVGL_VERSION = "9.6.1"
 LV_CONF_FILENAME = "lv_conf.h"
 LV_CONF_H_FORMAT = """\
 #pragma once
@@ -484,8 +484,8 @@ async def to_code(configs):
                     df.LOGGER.info("LVGL will use software rotation (PPA accelerated)")
                 else:
                     df.LOGGER.info("LVGL will use software rotation")
-        lv_component = cg.new_Pvariable(
-            config[CONF_ID],
+        lv_component = await cg.new_component(
+            config,
             displays,
             frac,
             config[df.CONF_FULL_REFRESH],
@@ -494,7 +494,6 @@ async def to_code(configs):
             config[df.CONF_UPDATE_WHEN_DISPLAY_IDLE],
             rotation_type,
         )
-        await cg.register_component(lv_component, config)
         if LVGL_ORTHO_DOMAIN in CORE.config:
             cg.add(lv_component.set_ortho_pending())
         if rotation := config.get(CONF_ROTATION):

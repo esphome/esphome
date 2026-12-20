@@ -290,8 +290,8 @@ void APIConnection::loop() {
     }
   }
 
-  // Process deferred batch if scheduled and timer has expired
-  if (this->flags_.batch_scheduled && now - this->deferred_batch_.batch_start_time >= this->get_batch_delay_ms_()) {
+  // Process deferred batch if it has items and the timer has expired
+  if (!this->deferred_batch_.empty() && now - this->deferred_batch_.batch_start_time >= this->get_batch_delay_ms_()) {
     this->process_batch_();
   }
 
@@ -1849,6 +1849,7 @@ void APIConnection::on_hello_request(const HelloRequest &msg) {
     DisconnectRequest req;
     req.reason = enums::DISCONNECT_REASON_PROVISIONING_CLOSED;
     this->send_or_fatal_(req);
+    this->flags_.next_close = true;
     return;
   }
 #endif
@@ -2280,9 +2281,9 @@ void APIConnection::on_fatal_error() {
   this->flags_.remove = true;
 }
 
-bool APIConnection::schedule_message_front_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size) {
+void APIConnection::schedule_message_front_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size) {
+  this->start_batch_timer_if_empty_();
   this->deferred_batch_.add_item_front(entity, message_type, estimated_size);
-  return this->schedule_batch_();
 }
 
 bool APIConnection::send_message_smart_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
@@ -2308,23 +2309,11 @@ bool APIConnection::send_message_smart_(EntityBase *entity, uint16_t message_typ
     if (this->flags_.remove) [[unlikely]]
       return false;
   }
-  return this->schedule_message_(entity, message_type, estimated_size, aux_data_index);
-}
-
-bool APIConnection::schedule_batch_() {
-  if (!this->flags_.batch_scheduled) {
-    this->flags_.batch_scheduled = true;
-    this->deferred_batch_.batch_start_time = App.get_loop_component_start_time();
-  }
+  this->schedule_message_(entity, message_type, estimated_size, aux_data_index);
   return true;
 }
 
 void APIConnection::process_batch_() {
-  if (this->deferred_batch_.empty()) {
-    this->flags_.batch_scheduled = false;
-    return;
-  }
-
   // Ensure TCP_NODELAY is on before draining overflow and writing batch data.
   // Log messages enable Nagle (NODELAY off) to coalesce small packets.
   // If Nagle is still on when we try to drain, LWIP holds data in the
@@ -2358,7 +2347,7 @@ void APIConnection::process_batch_() {
 
   if (!this->prepare_first_message_buffer(header_padding, total_estimated_size)) [[unlikely]] {
     this->fatal_out_of_memory_();
-    this->clear_batch_();
+    this->deferred_batch_.clear();
     return;
   }
 
@@ -2373,14 +2362,14 @@ void APIConnection::process_batch_() {
       // Log message after send attempt for VV debugging
       this->log_batch_item_(item);
 #endif
-      this->clear_batch_();
+      this->deferred_batch_.clear();
     } else if (payload_size == 0) {
       // payload_size == 0 with remove set means encoding hit OOM and the
       // connection is being dropped; warn only for a genuinely oversized message
       if (!this->flags_.remove) {
         ESP_LOGW(TAG, "Message too large to send: type=%u", item.message_type);
       }
-      this->clear_batch_();
+      this->deferred_batch_.clear();
     }
     return;
   }
@@ -2444,7 +2433,7 @@ void APIConnection::process_batch_multi_(APIBuffer &shared_buf, size_t num_items
     // Add footer space for the last message (for Noise protocol MAC)
     if (footer_size > 0 && !shared_buf.resize(shared_buf.size() + footer_size)) [[unlikely]] {
       this->fatal_out_of_memory_();
-      this->clear_batch_();
+      this->deferred_batch_.clear();
       return;
     }
 
@@ -2464,16 +2453,15 @@ void APIConnection::process_batch_multi_(APIBuffer &shared_buf, size_t num_items
     }
 #endif
 
-    // Partial batch — remove processed items and reschedule
+    // Partial batch: remove processed items; the rest go out on the next loop
     if (items_processed < this->deferred_batch_.size()) {
       this->deferred_batch_.remove_front(items_processed);
-      this->schedule_batch_();
       return;
     }
   }
 
   // All items processed (or none could be processed)
-  this->clear_batch_();
+  this->deferred_batch_.clear();
 }
 
 // Dispatch message encoding based on message_type

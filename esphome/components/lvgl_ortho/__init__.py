@@ -152,8 +152,7 @@ async def to_code(config):
     block = CORE.config["lvgl"][0]
     parent = await cg.get_variable(block[CONF_ID])
     panel = await cg.get_variable(block["displays"][0])
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     cg.add(var.set_parent(parent))
     cg.add(var.set_display(panel))
     cg.add(var.set_rotation(config[CONF_ROTATION]))

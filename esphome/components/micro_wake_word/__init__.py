@@ -63,6 +63,7 @@ MicroWakeWord = micro_wake_word_ns.class_("MicroWakeWord", cg.Component)
 
 
 WakeWordModel = micro_wake_word_ns.class_("WakeWordModel")
+DetectionEvent = micro_wake_word_ns.struct("DetectionEvent")
 
 
 def _validate_json_filename(value):
@@ -541,8 +542,7 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 
 
 async def to_code(config):
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     mic_source = await microphone.microphone_source_to_code(config[CONF_MICROPHONE])
     cg.add(var.set_microphone_source(mic_source))
@@ -562,9 +562,9 @@ async def to_code(config):
         cg.add(var.set_task_stack_in_psram(True))
         psram.request_external_task_stack()
 
-    esp32.add_idf_component(name="espressif/esp-tflite-micro", ref="1.4.1")
+    esp32.add_idf_component(name="espressif/esp-tflite-micro", ref="1.4.4")
     # Pin esp-nn for stable future builds (esp-tflite-micro depends on esp-nn)
-    esp32.add_idf_component(name="espressif/esp-nn", ref="1.5.0")
+    esp32.add_idf_component(name="espressif/esp-nn", ref="1.6.0")
 
     esp32.add_idf_component(name="esphome/esp-micro-speech-features", ref="1.2.3")
 
@@ -638,11 +638,18 @@ async def to_code(config):
         cg.add(var.set_ring_buffer_duration_ms(ring_buffer_duration.total_milliseconds))
     cg.add(var.set_stop_after_detection(config[CONF_STOP_AFTER_DETECTION]))
 
-    if on_wake_word_detection_config := config.get(CONF_ON_WAKE_WORD_DETECTED):
-        await automation.build_automation(
-            var.get_wake_word_detected_trigger(),
-            [(cg.std_string, "wake_word")],
-            on_wake_word_detection_config,
+    if (on_detected := config.get(CONF_ON_WAKE_WORD_DETECTED)) is not None:
+        cg.add_define("USE_MICRO_WAKE_WORD_DETECTED_TRIGGER")
+        # Not on the shared callbacks: voice_assistant must record the detection first
+        cg.add(
+            var.set_on_wake_word_detected(
+                await automation.build_trigger_callback(
+                    [(cg.std_string, "wake_word")],
+                    on_detected,
+                    params=[(DetectionEvent.const_ref(), "event")],
+                    forward=["*event.wake_word"],
+                )
+            )
         )
 
 

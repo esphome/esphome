@@ -626,10 +626,14 @@ def _add_action_strings(index: int, strings: list[str | None]) -> MockObj:
     )
 
 
+def keep_loopback_clients() -> None:
+    """Keep clients on the IPv4 loopback address (127.0.0.0/8) while the network is down; call from to_code."""
+    cg.add_define("USE_API_LOOPBACK_CLIENTS")
+
+
 @coroutine_with_priority(CoroPriority.WEB)
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     CORE.register_controller(var)
 
@@ -975,7 +979,7 @@ async def homeassistant_service_to_code(
             _service_call_fields(config),
         )
 
-    # Waiting for the response needs an object that holds the triggers
+    # Waiting for the response needs an object that holds the callbacks
     cg.add_define("USE_API_HOMEASSISTANT_ACTION_RESPONSES")
     action_id.type = HomeAssistantServiceCallAction
     var = cg.new_Pvariable(
@@ -989,32 +993,31 @@ async def homeassistant_service_to_code(
 
     if on_error:
         cg.add_define("USE_API_HOMEASSISTANT_ACTION_RESPONSES_ERRORS")
-        await automation.build_automation(
-            var.get_error_trigger(),
-            [(cg.std_string, "error"), *args],
-            on_error,
+        error_args = [(cg.std_string, "error"), *args]
+        callback = await automation.build_trigger_callback(
+            error_args, on_error, params=error_args
         )
+        cg.add(var.set_on_error(callback))
 
     if on_success:
         if config[CONF_CAPTURE_RESPONSE]:
-            cg.add(var.set_wants_response())
             cg.add_define("USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON")
-            await automation.build_automation(
-                var.get_success_trigger_with_response(),
-                [(cg.JsonObjectConst, "response"), *args],
-                on_success,
+            success_args = [(cg.JsonObjectConst, "response"), *args]
+            callback = await automation.build_trigger_callback(
+                success_args, on_success, params=success_args
             )
+            cg.add(var.set_on_success_with_response(callback))
 
             if response_template := config.get(CONF_RESPONSE_TEMPLATE):
                 templ = await cg.templatable(response_template, args, cg.std_string)
                 cg.add(var.set_response_template(templ))
 
         else:
-            await automation.build_automation(
-                var.get_success_trigger(),
-                args,
-                on_success,
+            cg.add_define("USE_API_HOMEASSISTANT_ACTION_RESPONSES_SUCCESS")
+            callback = await automation.build_trigger_callback(
+                args, on_success, params=args
             )
+            cg.add(var.set_on_success(callback))
 
     return var
 
