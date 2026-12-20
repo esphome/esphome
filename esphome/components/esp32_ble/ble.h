@@ -37,6 +37,10 @@ static constexpr uint8_t MAX_BLE_QUEUE_SIZE = 100;  // 64 + 36 (ring buffer size
 #else
 static constexpr uint8_t MAX_BLE_QUEUE_SIZE = 88;  // 64 + 24 (ring buffer size without PSRAM)
 #endif
+// Handlers can be slower than the stack refills the queue (VERY_VERBOSE UART logs, heavy GATT traffic)
+static constexpr uint8_t MAX_EVENTS_PER_LOOP = 32;
+// Loop passes that empty a full queue
+static constexpr uint8_t FULL_QUEUE_DRAIN_PASSES = (MAX_BLE_QUEUE_SIZE + MAX_EVENTS_PER_LOOP - 1) / MAX_EVENTS_PER_LOOP;
 
 inline uint64_t ble_addr_to_uint64(const esp_bd_addr_t address) {
   uint64_t u = 0;
@@ -204,6 +208,7 @@ class ESP32BLE final : public Component {
   }
   ESPHOME_ALWAYS_INLINE void advertising_loop_() {
 #ifdef USE_ESP32_BLE_ADVERTISING
+    this->advertising_deferred_passes_ = 0;
     if (this->advertising_ != nullptr)
       this->advertising_->loop();
 #endif
@@ -211,8 +216,12 @@ class ESP32BLE final : public Component {
 #ifdef USE_ESP32_BLE_ADVERTISING
   void advertising_init_();
   void advertising_cancel_start_() {
+    this->advertising_deferred_passes_ = 0;
     if (this->advertising_ != nullptr)
       this->advertising_->cancel_start();
+  }
+  bool advertising_start_pending_() const {
+    return this->advertising_ != nullptr && this->advertising_->is_start_pending();
   }
 #endif
 
@@ -223,6 +232,8 @@ class ESP32BLE final : public Component {
 
  private:
   template<typename... Args> friend void enqueue_ble_event(Args... args);
+  // Out of line: the atomic add is a compare-and-swap loop on Xtensa, shared by every enqueue path
+  static void count_dropped_event() __attribute__((noinline));
 
 #ifdef ESPHOME_ESP32_BLE_GAP_EVENT_HANDLER_COUNT
   StaticCallbackManager<ESPHOME_ESP32_BLE_GAP_EVENT_HANDLER_COUNT,
@@ -274,7 +285,8 @@ class ESP32BLE final : public Component {
   // Peers already warned about a failed conn param update, one per connection; all-zero is free
   esp_bd_addr_t conn_param_failed_bdas_[USE_ESP32_BLE_MAX_CONNECTIONS]{};
 #ifdef USE_ESP32_BLE_ADVERTISING
-  uint8_t advertising_ref_count_{0};  // 1 byte, number of components requesting advertising
+  uint8_t advertising_ref_count_{0};        // 1 byte, number of components requesting advertising
+  uint8_t advertising_deferred_passes_{0};  // 1 byte, budget-cut passes the pending start has waited
 #endif
 
 #ifdef ESPHOME_ESP32_BLE_EXTENDED_AUTH_PARAMS

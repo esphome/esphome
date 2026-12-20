@@ -22,7 +22,7 @@ CONFIG_SCHEMA = (
 _NUMERIC_COMPARISON_CAPABILITIES = ("display_yes_no", "keyboard_display")
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     # Pairing uses numeric comparison (NC_REQ). The esp32_ble default ("none")
     # cannot satisfy the MITM encryption request and fails silently at runtime.
     io_capability = fv.full_config.get()[esp32_ble.DOMAIN][esp32_ble.CONF_IO_CAPABILITY]
@@ -32,7 +32,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
             "set 'esp32_ble' 'io_capability' to 'display_yes_no' or 'keyboard_display' "
             f"(found '{io_capability}')"
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
@@ -40,4 +39,4 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 async def to_code(config: ConfigType) -> None:
     var = await ble_client.new_ble_node_component(config)
-    await climate.register_climate(var, config)
+    await climate.register_climate(var, config, preferences=False)
