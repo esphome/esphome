@@ -159,6 +159,8 @@ class SPIPeripheralComponent final : public Component {
   // Slots whose bytes set_next_tx_bytes() set; the pump task leaves them alone until the slot is loaded.
   uint32_t preset_slots_{0};
   std::atomic<uint8_t> restart_pending_{0};
+  // Set while the pump task waits for a transaction to end.
+  std::atomic<uint8_t> pump_waiting_{0};
   // The slot whose post hook is running.
   uint8_t completing_slot_{0};
 

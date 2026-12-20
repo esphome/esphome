@@ -37,8 +37,11 @@ void SPIPeripheralComponent::setup() {
   bus_config.sclk_io_num = this->clk_pin_->get_pin_num();
   bus_config.quadwp_io_num = -1;
   bus_config.quadhd_io_num = -1;
-  // Flash writes (preferences, OTA) would otherwise hold the interrupt off and stall the queue.
+#ifdef __OPTIMIZE__
+  // Flash writes (preferences, OTA) would otherwise hold the interrupt off and stall the queue. Without
+  // optimization the interrupt calls inline functions that end up in flash, so there it has to wait.
   bus_config.intr_flags = ESP_INTR_FLAG_IRAM;
+#endif
 
   spi_slave_interface_config_t peripheral_config = {};  // NOLINT
   peripheral_config.mode = static_cast<uint8_t>(this->mode_);
@@ -148,8 +151,10 @@ void SPIPeripheralComponent::restart_tx(const uint8_t *data, size_t len) {
   this->restart_len_ = len;
   taskEXIT_CRITICAL(&this->tx_lock_);
   this->restart_pending_.store(1, std::memory_order_release);
-  // The pump task runs on this core above the main loop, so it is waiting for a result here; this wakes it.
-  xTaskAbortDelay(this->pump_task_handle_);
+  // The pump task runs on this core above the main loop, so it is blocked here. Wake it only from its own wait,
+  // not from one in the device's on_bytes_received(); after that it sees the request on its next pass.
+  if (this->pump_waiting_.load(std::memory_order_acquire) != 0)
+    xTaskAbortDelay(this->pump_task_handle_);
 }
 
 // This and the other pump task functions run from IRAM: waiting for flash there delays the interrupt on the
@@ -277,7 +282,9 @@ void IRAM_ATTR SPIPeripheralComponent::pump_task(void *param) {
     esp_err_t err = spi_slave_get_trans_result(self->host_, &trans, 0);  // NOLINT
     if (err == ESP_ERR_TIMEOUT) {
       burst = 0;
+      self->pump_waiting_.store(1, std::memory_order_release);
       err = spi_slave_get_trans_result(self->host_, &trans, portMAX_DELAY);  // NOLINT
+      self->pump_waiting_.store(0, std::memory_order_release);
       if (err == ESP_ERR_TIMEOUT)
         continue;  // woken by restart_tx()
     }
