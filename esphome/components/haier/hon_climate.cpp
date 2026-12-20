@@ -1599,6 +1599,8 @@ bool HonClimate::prepare_pending_action() {
     this->clear_control_messages_queue_();
     if (this->current_hvac_settings_.valid)
       this->current_hvac_settings_.reset();
+    if (this->next_hvac_settings_.valid)
+      this->next_hvac_settings_.reset();
   }
   switch (action_request.action) {
     case ActionRequest::START_SELF_CLEAN:
