@@ -374,6 +374,9 @@ class VoiceAssistantStateMachine : public ::testing::Test {
   /// Home Assistant starts to stream the response while it still generates it; the media player plays it.
   void stream_response() {
     this->hear_command();
+    this->play_streamed_response();
+  }
+  void play_streamed_response() {
     this->event(VoiceAssistantEvent::VOICE_ASSISTANT_INTENT_PROGRESS, {{"tts_start_streaming", "1"}});
     this->start_playback();
   }
@@ -463,27 +466,47 @@ TEST_F(VoiceAssistantStateMachine, MicrophoneStreamsOnlyWhileHomeAssistantListen
   EXPECT_FALSE(this->mic_.is_running());
 }
 
-/// Home Assistant asked for wake word audio, so the microphone buffers audio while microWakeWord runs.
-class WakeWordAudioMicrophone : public VoiceAssistantStateMachine, public ::testing::WithParamInterface<bool> {
- protected:
-  uint32_t subscription_flags() const override { return api::enums::VOICE_ASSISTANT_SUBSCRIBE_WAKE_WORD_AUDIO; }
+/// When microWakeWord stops during a pipeline. By default it stops itself at the detection, so while listening.
+enum class MicroWakeWordStops : uint8_t {
+  WHILE_LISTENING,
+  BEFORE_THE_RESPONSE,
+  WHILE_THE_RESPONSE_PLAYS,
+  NEVER,
 };
 
-TEST_P(WakeWordAudioMicrophone, StaysOnAfterListeningOnlyWhileMicroWakeWordRuns) {
-  const bool micro_wake_word_keeps_running = GetParam();
+/// Home Assistant asked for wake word audio, so the microphone buffers audio while microWakeWord runs.
+class WakeWordAudioMicrophone : public VoiceAssistantStateMachine,
+                                public ::testing::WithParamInterface<MicroWakeWordStops> {
+ protected:
+  uint32_t subscription_flags() const override { return api::enums::VOICE_ASSISTANT_SUBSCRIBE_WAKE_WORD_AUDIO; }
+  void stop_micro_wake_word_if(MicroWakeWordStops now) {
+    if (GetParam() == now) {
+      this->mww_.running = false;
+      this->run_loop();
+    }
+  }
+};
+
+TEST_P(WakeWordAudioMicrophone, FollowsMicroWakeWordOnceListeningEnds) {
   ASSERT_TRUE(this->mic_.is_running());
 
   this->start_pipeline();
-  // By default microWakeWord stops itself after a detection
-  this->mww_.running = micro_wake_word_keeps_running;
+  this->stop_micro_wake_word_if(MicroWakeWordStops::WHILE_LISTENING);
+  // The pipeline needs the microphone whatever microWakeWord does
+  EXPECT_TRUE(this->streams_microphone());
   this->hear_command();
-
-  // A speaker on the microphone's I2S bus cannot start the response while the microphone holds the bus
   EXPECT_FALSE(this->streams_microphone());
-  EXPECT_EQ(this->mic_.is_running(), micro_wake_word_keeps_running);
+  this->stop_micro_wake_word_if(MicroWakeWordStops::BEFORE_THE_RESPONSE);
+  this->play_streamed_response();
+  this->stop_micro_wake_word_if(MicroWakeWordStops::WHILE_THE_RESPONSE_PLAYS);
+
+  // A speaker on the microphone's I2S bus cannot play while the microphone holds the bus
+  EXPECT_EQ(this->mic_.is_running(), GetParam() == MicroWakeWordStops::NEVER);
 }
 
-INSTANTIATE_TEST_SUITE_P(VoiceAssistantStateMachine, WakeWordAudioMicrophone, ::testing::Bool());
+INSTANTIATE_TEST_SUITE_P(VoiceAssistantStateMachine, WakeWordAudioMicrophone,
+                         ::testing::Values(MicroWakeWordStops::WHILE_LISTENING, MicroWakeWordStops::BEFORE_THE_RESPONSE,
+                                           MicroWakeWordStops::WHILE_THE_RESPONSE_PLAYS, MicroWakeWordStops::NEVER));
 
 TEST_F(VoiceAssistantStateMachine, ResponseEndsThePipeline) {
   this->start_pipeline();

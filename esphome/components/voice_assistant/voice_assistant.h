@@ -296,6 +296,8 @@ class VoiceAssistant final : public Component {
   size_t ring_buffer_size_() const;
 
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
+  /// Runs the microphone only while microWakeWord runs; for the states that do not stream the microphone.
+  void follow_micro_wake_word_();
   void update_wake_word_audio_();
   void clear_wake_word_verdict_();
   void end_wake_word_audio_stream_();

@@ -413,6 +413,14 @@ void VoiceAssistant::loop() {
     this->client_connected_pending_ = false;
     this->fire_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_CLIENT_CONNECTED);
   }
+#ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
+  // STOP_MICROPHONE leaves the microphone on while microWakeWord runs; it can stop at any point of the response
+  if (this->wake_word_audio_buffering_ &&
+      (this->state_ == State::AWAITING_RESPONSE || this->state_ == State::STREAMING_RESPONSE ||
+       this->state_ == State::RESPONSE_FINISHED)) {
+    this->follow_micro_wake_word_();
+  }
+#endif
   switch (this->state_) {
     case State::IDLE: {
       if (this->continuous_ && this->desired_state_ == State::IDLE) {
@@ -420,27 +428,7 @@ void VoiceAssistant::loop() {
         this->set_state_(State::START_MICROPHONE, State::START_PIPELINE);
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
       } else if (this->wake_word_audio_buffering_) {
-        // Only microWakeWord detections use the buffered audio, so the microphone idles while it is stopped
-        // (a software mute, say); the buffers stay allocated for when it runs again.
-        if (this->micro_wake_word_->is_running()) {
-          // Until the microphone runs again, drop what it buffered before it stopped, so a clip never joins audio
-          // from before a mute to audio after it
-          if (!this->mic_source_->is_running() && (this->audio_source_ != nullptr)) {
-            this->audio_source_->clear_buffered_data();
-            if (this->audio_source2_ != nullptr) {
-              this->audio_source2_->clear_buffered_data();
-            }
-          }
-          this->mic_source_->start();
-          if (this->mic_source2_) {
-            this->mic_source2_->start();
-          }
-        } else {
-          this->mic_source_->stop();
-          if (this->mic_source2_) {
-            this->mic_source2_->stop();
-          }
-        }
+        this->follow_micro_wake_word_();
 #endif
       } else {
         this->deallocate_buffers_();
@@ -1513,6 +1501,30 @@ const Configuration &VoiceAssistant::get_configuration() {
 };
 
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
+void VoiceAssistant::follow_micro_wake_word_() {
+  // Only microWakeWord detections use the buffered audio, so the microphone idles while it is stopped
+  // (a software mute, say); the buffers stay allocated for when it runs again.
+  if (this->micro_wake_word_->is_running()) {
+    // Until the microphone runs again, drop what it buffered before it stopped, so a clip never joins audio
+    // from before a mute to audio after it
+    if (!this->mic_source_->is_running() && (this->audio_source_ != nullptr)) {
+      this->audio_source_->clear_buffered_data();
+      if (this->audio_source2_ != nullptr) {
+        this->audio_source2_->clear_buffered_data();
+      }
+    }
+    this->mic_source_->start();
+    if (this->mic_source2_) {
+      this->mic_source2_->start();
+    }
+  } else {
+    this->mic_source_->stop();
+    if (this->mic_source2_) {
+      this->mic_source2_->stop();
+    }
+  }
+}
+
 void VoiceAssistant::update_wake_word_audio_() {
   const bool active = this->is_wake_word_audio_active();
   if (active == this->wake_word_audio_buffering_) {
