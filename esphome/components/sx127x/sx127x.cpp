@@ -600,7 +600,10 @@ void SX127x::call_listeners_(std::span<const uint8_t> packet, float rssi, float 
   for (auto &listener : this->listeners_) {
     listener->on_packet(packet, rssi, snr);
   }
-  this->packet_trigger_.trigger(ByteView(packet.data(), packet.size()), rssi, snr);
+#ifdef USE_SX127X_PACKET_TRIGGER
+  if (this->on_packet_ != nullptr)
+    this->on_packet_(ByteView(packet.data(), packet.size()), rssi, snr);
+#endif
 }
 
 #ifdef USE_SX127X_LONG_PACKET
