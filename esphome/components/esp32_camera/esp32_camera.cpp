@@ -368,9 +368,60 @@ void ESP32Camera::set_i2c_id(i2c::InternalI2CBus *i2c_bus) {
 }
 #endif  // USE_I2C
 
+// The resolution the driver reports, as the option it was asked for; a size without an option keeps the fallback
+static ESP32CameraFrameSize frame_size_from_driver(framesize_t size, ESP32CameraFrameSize fallback) {
+  switch (size) {
+    case FRAMESIZE_QQVGA:
+      return ESP32_CAMERA_SIZE_160X120;
+    case FRAMESIZE_QCIF:
+      return ESP32_CAMERA_SIZE_176X144;
+    case FRAMESIZE_HQVGA:
+      return ESP32_CAMERA_SIZE_240X176;
+    case FRAMESIZE_QVGA:
+      return ESP32_CAMERA_SIZE_320X240;
+    case FRAMESIZE_CIF:
+      return ESP32_CAMERA_SIZE_400X296;
+    case FRAMESIZE_VGA:
+      return ESP32_CAMERA_SIZE_640X480;
+    case FRAMESIZE_SVGA:
+      return ESP32_CAMERA_SIZE_800X600;
+    case FRAMESIZE_XGA:
+      return ESP32_CAMERA_SIZE_1024X768;
+    case FRAMESIZE_SXGA:
+      return ESP32_CAMERA_SIZE_1280X1024;
+    case FRAMESIZE_UXGA:
+      return ESP32_CAMERA_SIZE_1600X1200;
+    case FRAMESIZE_FHD:
+      return ESP32_CAMERA_SIZE_1920X1080;
+    case FRAMESIZE_P_HD:
+      return ESP32_CAMERA_SIZE_720X1280;
+    case FRAMESIZE_P_3MP:
+      return ESP32_CAMERA_SIZE_864X1536;
+    case FRAMESIZE_QXGA:
+      return ESP32_CAMERA_SIZE_2048X1536;
+    case FRAMESIZE_QHD:
+      return ESP32_CAMERA_SIZE_2560X1440;
+    case FRAMESIZE_WQXGA:
+      return ESP32_CAMERA_SIZE_2560X1600;
+    case FRAMESIZE_P_FHD:
+      return ESP32_CAMERA_SIZE_1080X1920;
+    case FRAMESIZE_QSXGA:
+      return ESP32_CAMERA_SIZE_2560X1920;
+    case FRAMESIZE_HD:
+      return ESP32_CAMERA_SIZE_1280X720;
+    case FRAMESIZE_5MP:
+      return ESP32_CAMERA_SIZE_2592X1944;
+    default:
+      return fallback;
+  }
+}
+
 /* set image parameters */
 void ESP32Camera::set_frame_size(ESP32CameraFrameSize size) {
   this->requested_frame_size_ = size;
+  // Until the driver has started, the size in use is the one asked for
+  if (!this->driver_started_)
+    this->active_frame_size_ = size;
   switch (size) {
     case ESP32_CAMERA_SIZE_160X120:
       this->config_.frame_size = FRAMESIZE_QQVGA;
@@ -561,8 +612,11 @@ bool ESP32Camera::start_driver_(bool restart) {
     return false;
   }
   this->init_error_ = ESP_OK;
-  if (sensor_t *s = esp_camera_sensor_get(); s != nullptr)
+  if (sensor_t *s = esp_camera_sensor_get(); s != nullptr) {
     this->config_.frame_size = s->status.framesize;
+    this->active_frame_size_ = frame_size_from_driver(s->status.framesize, this->requested_frame_size_);
+  }
+  this->driver_started_ = true;
   return true;
 }
 bool ESP32Camera::start_framebuffer_task_() {

@@ -27,10 +27,21 @@ void ESP32CameraSelect::setup() {
       index = this->parent_->get_agc_gain_ceiling();
       break;
     case ESP32CameraSelectType::RESOLUTION:
-      index = this->parent_->get_frame_size();
+      index = this->parent_->get_active_frame_size();
       break;
   }
   this->publish_state(index);
+  // Only the resolution can differ from what was set, so only its select keeps watching the camera
+  if (this->type_ != ESP32CameraSelectType::RESOLUTION)
+    this->disable_loop();
+}
+
+void ESP32CameraSelect::loop() {
+  // A restart for a new resolution ends some time after the request, and the sensor may run at a smaller size
+  const size_t active = this->parent_->get_active_frame_size();
+  const auto shown = this->active_index();
+  if (!shown.has_value() || *shown != active)
+    this->publish_state(active);
 }
 
 void ESP32CameraSelect::dump_config() { LOG_SELECT("", "ESP32 Camera Select", this); }
@@ -57,7 +68,9 @@ void ESP32CameraSelect::control(size_t index) {
       break;
   }
   this->parent_->update_camera_parameters();
-  this->publish_state(index);
+  // The resolution is published by loop() once the driver runs at it, which may be a smaller size
+  if (this->type_ != ESP32CameraSelectType::RESOLUTION)
+    this->publish_state(index);
 }
 
 }  // namespace esphome::esp32_camera

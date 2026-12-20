@@ -202,6 +202,8 @@ class ESP32Camera final : public camera::Camera {
   ESP32AgcGainCeiling get_agc_gain_ceiling() const { return this->agc_gain_ceiling_; }
   /// The resolution last asked for; a sensor that cannot do it runs at a smaller one
   ESP32CameraFrameSize get_frame_size() const { return this->requested_frame_size_; }
+  /// The resolution the driver runs at, as reported after its last successful start
+  ESP32CameraFrameSize get_active_frame_size() const { return this->active_frame_size_; }
   void set_max_update_interval(uint32_t max_update_interval) { this->max_update_interval_ = max_update_interval; }
   void set_idle_update_interval(uint32_t idle_update_interval) { this->idle_update_interval_ = idle_update_interval; }
   /* -- frame buffer */
@@ -292,6 +294,9 @@ class ESP32Camera final : public camera::Camera {
   /* camera configuration */
   camera_config_t config_{};
   ESP32CameraFrameSize requested_frame_size_{ESP32_CAMERA_SIZE_640X480};
+  // What the driver reported after its last successful start; the requested size until there is one
+  ESP32CameraFrameSize active_frame_size_{ESP32_CAMERA_SIZE_640X480};
+  bool driver_started_{false};
   /* -- image */
   bool vertical_flip_{true};
   bool horizontal_mirror_{true};
