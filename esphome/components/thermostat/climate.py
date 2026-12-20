@@ -707,6 +707,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_humidity_hysteresis(config[CONF_HUMIDITY_HYSTERESIS]))
 
     if CONF_PRESET in config:
+        cg.add_define("USE_THERMOSTAT_PRESETS")
         # Presets live in shared PROGMEM tables; the thermostat keeps a pointer and a count.
         standard_presets: list[cg.StructInitializer] = []
         custom_presets: list[cg.StructInitializer] = []
