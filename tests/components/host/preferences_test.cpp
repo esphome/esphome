@@ -179,8 +179,7 @@ TEST_F(HostPreferencesTest, ObjectSyncWritesToFile) {
   {
     HostPreferences prefs;
     host_preferences = &prefs;
-    HostPreferenceBackend backend(0x5A5A);
-    ESPPreferenceObject pref(&backend);
+    ESPPreferenceObject pref(HostPreferenceBackend(0x5A5A));
     uint32_t value = 0xCAFEF00D;
     EXPECT_TRUE(pref.save(&value));
     EXPECT_TRUE(pref.sync());
@@ -191,6 +190,33 @@ TEST_F(HostPreferencesTest, ObjectSyncWritesToFile) {
   uint32_t loaded = 0;
   EXPECT_TRUE(prefs.load(0x5A5A, reinterpret_cast<uint8_t *>(&loaded), sizeof(loaded)));
   EXPECT_EQ(loaded, 0xCAFEF00Du);
+}
+
+TEST_F(HostPreferencesTest, CopiesShareStoredData) {
+  ScopedEnvVar prefdir_guard("ESPHOME_PREFDIR");
+  auto prefdir = this->temp_dir_ / "copies";
+  setenv("ESPHOME_PREFDIR", prefdir.c_str(), 1);
+
+  HostPreferences *saved = host_preferences;
+  HostPreferences prefs;
+  host_preferences = &prefs;
+  ESPPreferenceObject pref = prefs.make_preference(sizeof(uint32_t), 0x1234, true);
+  ESPPreferenceObject copy = pref;
+  ESPPreferenceObject assigned;
+  assigned = pref;
+
+  uint32_t value = 0x11223344;
+  EXPECT_TRUE(copy.save(&value));
+  uint32_t loaded = 0;
+  EXPECT_TRUE(pref.load(&loaded));
+  EXPECT_EQ(loaded, 0x11223344u);
+
+  value = 0x55667788;
+  EXPECT_TRUE(pref.save(&value));
+  loaded = 0;
+  EXPECT_TRUE(assigned.load(&loaded));
+  EXPECT_EQ(loaded, 0x55667788u);
+  host_preferences = saved;
 }
 
 TEST_F(HostPreferencesTest, ObjectSyncWithoutBackendFails) {

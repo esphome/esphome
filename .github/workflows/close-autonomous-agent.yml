@@ -29,7 +29,7 @@ jobs:
       || github.event_name == 'workflow_dispatch'
       || github.event.label.name == 'autonomous-agent'
     # yamllint disable-line rule:line-length
-    uses: esphome/workflows/.github/workflows/close-autonomous-agent.yml@8e761975e4c5a686a0f79b4850fd6dc2c0d8ec38  # close-autonomous-agent branch, until released
+    uses: esphome/workflows/.github/workflows/close-autonomous-agent.yml@80f8e6e947d2f053e14ee243ce8301a347f1fb10  # main, until released
     permissions:
       contents: read  # the shared workflow checks out its own script
       issues: write  # list labeled items; GITHUB_TOKEN fallback comment, close and lock
