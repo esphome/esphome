@@ -84,6 +84,7 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   void set_status_pin(InternalGPIOPin *status_pin) { this->status_pin_ = status_pin; }
   void set_heartbeat(bool heartbeat) { this->heartbeat_ = heartbeat; }
   void set_datapoint_ack(bool datapoint_ack) { this->datapoint_ack_ = datapoint_ack; }
+  void set_send_only(bool send_only) { this->send_only_ = send_only; }
 #ifdef USE_TUYA_MCU_WATCHDOG
   void set_mcu_watchdog(uint8_t missed_heartbeats) { this->watchdog_missed_heartbeats_ = missed_heartbeats; }
 #endif
@@ -199,6 +200,7 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   bool resent_{false};
   bool heartbeat_{true};
   bool datapoint_ack_{false};
+  bool send_only_{false};  // MCU never replies: no heartbeat, no init, writes sent once
   LengthFrameReader<MAX_FRAME_SIZE, TuyaFrame> reader_;
 };
 
