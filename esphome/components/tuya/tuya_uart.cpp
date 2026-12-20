@@ -110,11 +110,11 @@ static bool network_is_connected() {
 }
 
 void TuyaUART::setup() {
-   if (this->send_only_) {
-+   // The MCU never replies: nothing to initialize, nothing to wait for
-+   this->init_state_ = TuyaInitState::INIT_DONE;
-+   this->defer([this] { this->mark_initialized_(); });
-+ } else if (this->heartbeat_) {
+  if (this->send_only_) {
+   // The MCU never replies: nothing to initialize, nothing to wait for
+    this->init_state_ = TuyaInitState::INIT_DONE;
+    this->defer([this] { this->mark_initialized_(); });
+  } else if (this->heartbeat_) {
     this->schedule_heartbeat_(0);
   } else {
     this->init_state_ = TuyaInitState::INIT_PRODUCT;
@@ -137,12 +137,12 @@ void TuyaUART::setup() {
 }
 
 void TuyaUART::loop() {
-+ if (this->send_only_) {
-+   // RX is not connected: whatever arrives is noise
-+   this->discard_available();
-+   this->process_command_queue_();
-+   return;
-+ }
+ if (this->send_only_) {
+   // RX is not connected: whatever arrives is noise
+   this->discard_available();
+   this->process_command_queue_();
+   return;
+ }
 #ifdef USE_TUYA_MCU_WATCHDOG_RESET
   if (this->tx_break_active_) {
     // signed: the break starts at millis(), which can be later than the time of this loop pass
