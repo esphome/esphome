@@ -5,6 +5,8 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
+#include <algorithm>
+
 namespace esphome::audio {
 
 ESPHOME_LOG_TAG(TAG, "audio.decoder");
@@ -42,6 +44,11 @@ bool AudioDecoder::has_pending_output_() const {
 #ifdef USE_AUDIO_MP3_SUPPORT
   if (this->audio_file_type_ == AudioFileType::MP3) {
     return this->mp3_decoder_->get_pending_samples() > 0;
+  }
+#endif
+#ifdef USE_AUDIO_OPUS_SUPPORT
+  if (this->audio_file_type_ == AudioFileType::OPUS) {
+    return this->opus_decoder_->get_pending_samples() > 0;
   }
 #endif
   return false;
@@ -160,7 +167,8 @@ AudioDecoderState AudioDecoder::decode(bool stop_gracefully) {
         return AudioDecoderState::FINISHED;
       }
 
-      if (!this->input_buffer_->has_buffered_data() && !drains_at_end(this->audio_file_type_)) {
+      if (!this->input_buffer_->has_buffered_data() && !drains_at_end(this->audio_file_type_) &&
+          !this->has_pending_output_()) {
         // If all the internal buffers are empty, the decoding is done
         return AudioDecoderState::FINISHED;
       }
@@ -464,6 +472,9 @@ FileDecoderState AudioDecoder::decode_opus_() {
       this->input_buffer_->data(), this->input_buffer_->available(), this->output_transfer_buffer_->get_buffer_end(),
       this->output_transfer_buffer_->free(), bytes_consumed, samples_decoded);
 
+  // Every result reports what to skip; after an error that is the packet it dropped
+  this->input_buffer_->consume(bytes_consumed);
+
   if (result == micro_opus::OGG_OPUS_OK) {
     if (!processed_header && this->opus_decoder_->is_initialized()) {
       // Header processed and stream info is available
@@ -476,14 +487,21 @@ FileDecoderState AudioDecoder::decode_opus_() {
       this->output_transfer_buffer_->increase_buffer_length(
           this->audio_stream_info_.value().frames_to_bytes(samples_decoded));
     }
-    this->input_buffer_->consume(bytes_consumed);
   } else if (result == micro_opus::OGG_OPUS_OUTPUT_BUFFER_TOO_SMALL) {
-    // Reallocate to decode the packet on the next call
-    this->free_buffer_required_ = this->opus_decoder_->get_required_output_buffer_size();
-    if (!this->output_transfer_buffer_->reallocate(this->free_buffer_required_)) {
-      // Couldn't reallocate output buffer
+    // Mono and stereo need 20 ms; multistream needs the whole packet it just dropped. Never shrink: the required size
+    // follows the last packet, which can be shorter than 20 ms.
+    static constexpr uint32_t MIN_OUTPUT_UNITS_PER_SECOND = 50;  // 20 ms
+    const size_t min_output_bytes = this->opus_decoder_->get_sample_rate() / MIN_OUTPUT_UNITS_PER_SECOND *
+                                    this->opus_decoder_->get_channels() * sizeof(int16_t);
+    this->free_buffer_required_ = std::max(this->opus_decoder_->get_required_output_buffer_size(), min_output_bytes);
+    if (this->output_transfer_buffer_->capacity() < this->free_buffer_required_ &&
+        !this->output_transfer_buffer_->reallocate(this->free_buffer_required_)) {
       return FileDecoderState::FAILED;
     }
+  } else if (result == micro_opus::OGG_OPUS_ALLOCATION_FAILED) {
+    // Retrying the same call can't free memory, so fail instead of spinning through the failsafe count
+    ESP_LOGE(TAG, "Opus decoder allocation failed");
+    return FileDecoderState::FAILED;
   } else {
     ESP_LOGE(TAG, "Opus decoder failed: %" PRId8, result);
     return FileDecoderState::POTENTIALLY_FAILED;
