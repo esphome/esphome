@@ -18,12 +18,7 @@ static constexpr uint16_t MAX_MESSAGE_SIZE = 255;
 // Each notification is a chunk id byte followed by up to 19 message bytes
 static constexpr uint8_t MAX_CHUNK_PAYLOAD = MAX_CHUNK_SIZE - 1;
 static constexpr uint8_t MAX_CHUNKS = (MAX_MESSAGE_SIZE + MAX_CHUNK_PAYLOAD - 1) / MAX_CHUNK_PAYLOAD;
-#ifdef USE_DAIKIN_MADOKA_EXTENDED
-// Diagnostic reads can address three counters in a single packet.
-static constexpr uint8_t MAX_QUERY_ARGS = 12;
-#else
 static constexpr uint8_t MAX_QUERY_ARGS = 8;
-#endif
 // Length byte, reserved byte and two command bytes precede the args
 static constexpr uint8_t MESSAGE_HEADER_SIZE = 4;
 // A record length of 0xFF marks an argument with no value

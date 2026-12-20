@@ -22,19 +22,6 @@ struct SetpointConfig {
 
   bool operator==(const SetpointConfig &) const = default;
 
-  const char *description() const {
-    switch (this->profile) {
-      case TargetProfile::TARGET_PROFILE_LINKED:
-        return "Linked (1 °C gap)";
-      case TargetProfile::TARGET_PROFILE_EQUAL:
-        return "Linked (equal)";
-      case TargetProfile::TARGET_PROFILE_INDEPENDENT:
-        return "Independent";
-      default:
-        return nullptr;
-    }
-  }
-
   static SetpointConfig from_reply(std::span<const uint8_t> msg, float &heat_out, float &cool_out) {
     heat_out = cool_out = NAN;
     if (!is_valid_message(msg) || message_function_id(msg) != 0x0040) {

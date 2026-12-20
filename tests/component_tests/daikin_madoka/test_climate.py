@@ -17,23 +17,15 @@ from tests.component_tests.types import SetCoreConfigCallable
 BASE = {"name": "Madoka", "ble_client_id": "controller"}
 
 
-def _entities(*keys: str) -> ConfigType:
-    return {key: {"name": key.replace("_", " ")} for key in keys}
-
-
 @pytest.mark.parametrize(
-    ("options", "adaptive", "extended"),
+    ("options", "adaptive"),
     [
-        ({"update_interval": "never"}, False, False),
-        ({"adaptive_setpoints": True, "update_interval": "44999ms"}, True, False),
-        ({"readings": _entities("power")}, False, True),
-        ({"readings": _entities("temperature_profile")}, True, True),
-        ({"controls": _entities("heat_target")}, True, True),
-        ({"controls": _entities("cool_target")}, True, True),
+        ({"update_interval": "never"}, False),
+        ({"adaptive_setpoints": True, "update_interval": "44999ms"}, True),
     ],
 )
-def test_optional_features(options: ConfigType, adaptive: bool, extended: bool) -> None:
-    """Sharing the parser with extra readings must not change legacy climate behavior."""
+def test_optional_features(options: ConfigType, adaptive: bool) -> None:
+    """A legacy configuration must not enable the adaptive parser."""
     cfg = validate_config(
         {
             "esphome": {"name": "test-madoka"},
@@ -49,62 +41,14 @@ def test_optional_features(options: ConfigType, adaptive: bool, extended: bool) 
     CORE.config = cfg
     generate_cpp_contents(cfg)
     defines = {define.name for define in CORE.defines}
-    assert ("USE_DAIKIN_MADOKA_EXTENDED" in defines) == extended
-    assert ("USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS" in defines) == (adaptive or extended)
+    assert ("USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS" in defines) == adaptive
     assert ("->enable_adaptive_setpoints();" in CORE.cpp_main_section) == adaptive
-    assert ("->enable_readings();" in CORE.cpp_main_section) == ("readings" in options)
 
 
-@pytest.mark.parametrize(
-    ("control", "reading"),
-    [
-        ("screen_contrast", "display_contrast"),
-        ("screen_brightness", "display_brightness"),
-        ("led_ring", "ring_brightness"),
-        ("cooling_speed", "cooling_fan"),
-        ("heating_speed", "heating_fan"),
-        ("reset_filter", "filter_cleaning"),
-    ],
-)
-@pytest.mark.parametrize("with_readback", [False, True])
-def test_control_requires_readback(
-    control: str, reading: str, with_readback: bool
-) -> None:
-    options = {**BASE, "controls": _entities(control)}
-    if with_readback:
-        readback = {reading: {"name": "Readback", "internal": True}}
-        CONFIG_SCHEMA({**options, "readings": readback})
-    else:
-        with pytest.raises(cv.Invalid, match=reading):
-            CONFIG_SCHEMA(options)
-
-
-@pytest.mark.parametrize("layout", ["linked", "independent"])
-def test_layout_enables_adaptive_setpoints(layout: str) -> None:
-    controls = _entities("auto_target", "heat_target", "cool_target")
-    config = CONFIG_SCHEMA({**BASE, "initial_layout": layout, "controls": controls})
-    assert config["adaptive_setpoints"]
-
-
-@pytest.mark.parametrize("missing", ["auto_target", "heat_target", "cool_target"])
-def test_layout_requires_all_targets(missing: str) -> None:
-    controls = _entities("auto_target", "heat_target", "cool_target")
-    del controls[missing]
-    with pytest.raises(cv.Invalid, match=missing):
-        CONFIG_SCHEMA({**BASE, "initial_layout": "linked", "controls": controls})
-
-
-@pytest.mark.parametrize(
-    "options",
-    [
-        {"adaptive_setpoints": True, "update_interval": "45s"},
-        {"readings": _entities("temperature_profile"), "update_interval": "60s"},
-        {"controls": _entities("heat_target"), "update_interval": "never"},
-    ],
-)
-def test_profile_must_be_refreshed_before_expiry(options: ConfigType) -> None:
+@pytest.mark.parametrize("interval", ["45s", "60s", "never"])
+def test_profile_must_be_refreshed_before_expiry(interval: str) -> None:
     with pytest.raises(cv.Invalid, match="update_interval"):
-        CONFIG_SCHEMA({**BASE, **options})
+        CONFIG_SCHEMA({**BASE, "adaptive_setpoints": True, "update_interval": interval})
 
 
 def test_pairing_requires_numeric_comparison(

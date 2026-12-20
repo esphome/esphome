@@ -256,7 +256,7 @@ TEST(DaikinMadokaMergeArgs, LeavesArgsAloneWhenARecordDoesNotFit) {
   QueryArgs args;
   append_setpoint(args, 0x20, 24.0f);
   append_setpoint(args, 0x21, 20.0f);
-  const std::array<uint8_t, 5> extra{0x22, 0x03, 0x00, 0x00, 0x00};
+  const std::array<uint8_t, 3> extra{0x22, 0x01, 0x00};
   EXPECT_FALSE(merge_args(args, extra));
   EXPECT_EQ(args.size(), 8u);
   // A record of another length for the same id is not merged either
