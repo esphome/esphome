@@ -60,6 +60,7 @@ class PingResponseTest : public ::testing::Test {
   bool removed_() const { return this->conn_->is_marked_for_removal(); }
   bool can_write_() const { return this->conn_->helper_->can_write_without_blocking(); }
   bool batch_empty_() const { return this->conn_->deferred_batch_.empty(); }
+  void schedule_front_(uint16_t message_type) { this->conn_->schedule_message_front_(nullptr, message_type, 0); }
   size_t queued_pongs_() const {
     size_t n = 0;
     for (const auto &item : this->conn_->deferred_batch_.items) {
@@ -153,17 +154,33 @@ TEST_F(PingResponseTest, QueuedWhileTheBufferIsFullAndSentWhenItDrains) {
     EXPECT_EQ(frames[i].first, HelloResponse::MESSAGE_TYPE);
 }
 
-TEST_F(PingResponseTest, EachPingWhileTheBufferIsFullGetsItsOwnAnswer) {
+TEST_F(PingResponseTest, PingsWhileTheBufferIsFullShareOneAnswer) {
   ASSERT_NO_FATAL_FAILURE(this->fill_());
-  this->receive_ping_();
-  this->receive_ping_();
+  // As many pings as a client that never reads could send; they must neither grow the batch nor close the connection
+  for (int i = 0; i < 100; i++)
+    this->receive_ping_();
   EXPECT_FALSE(this->removed_());
+  EXPECT_EQ(this->queued_pongs_(), 1u);
   size_t pongs = 0;
   for (const auto &frame : this->drain_()) {
     if (frame.first == PingResponse::MESSAGE_TYPE)
       pongs++;
   }
-  EXPECT_EQ(pongs, 2u);
+  EXPECT_FALSE(this->removed_());
+  EXPECT_EQ(pongs, 1u);
+  // Once it is sent, the next ping is answered again
+  this->receive_ping_();
+  auto frames = this->drain_();
+  EXPECT_EQ(frames, (std::vector<std::pair<uint16_t, size_t>>{{PingResponse::MESSAGE_TYPE, 0}}));
+}
+
+TEST_F(PingResponseTest, OneAnswerBehindTheKeepalivePing) {
+  // The device's own keepalive ping, queued at the front after the answer, does not hide the answer already queued
+  ASSERT_NO_FATAL_FAILURE(this->fill_());
+  this->receive_ping_();
+  this->schedule_front_(PingRequest::MESSAGE_TYPE);
+  this->receive_ping_();
+  EXPECT_EQ(this->queued_pongs_(), 1u);
 }
 
 TEST_F(PingResponseTest, QueuedAnswerWaitsOnlyForTheBufferNotForBatchDelay) {
@@ -173,18 +190,6 @@ TEST_F(PingResponseTest, QueuedAnswerWaitsOnlyForTheBufferNotForBatchDelay) {
   this->receive_ping_();
   EXPECT_TRUE(this->batch_starts_with_(PingResponse::MESSAGE_TYPE));
   EXPECT_TRUE(this->batch_due_());
-}
-
-TEST_F(PingResponseTest, AClientThatPingsWithoutReadingIsDisconnected) {
-  ASSERT_NO_FATAL_FAILURE(this->fill_());
-  for (int i = 0; i < 8; i++)
-    this->receive_ping_();
-  // Eight answers owed is as far behind as a reading client gets; the batch holds them all
-  EXPECT_FALSE(this->removed_());
-  EXPECT_EQ(this->queued_pongs_(), 8u);
-  this->receive_ping_();
-  EXPECT_TRUE(this->removed_());
-  EXPECT_EQ(this->queued_pongs_(), 8u);
 }
 
 TEST_F(PingResponseTest, APingOnAFailedSocketQueuesNothing) {

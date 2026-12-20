@@ -360,10 +360,6 @@ void APIConnection::check_keepalive_(uint32_t now) {
   }
 }
 
-// aioesphomeapi pings every 20 s while it hears nothing and gives up after 90 s, five pings, plus one per mDNS
-// sighting; a client further behind than this is not reading, and its pings alone would grow the batch
-static constexpr size_t MAX_QUEUED_PING_RESPONSES = 8;
-
 void APIConnection::on_ping_request() {
   PingResponse resp;
   if (this->send_message(resp))
@@ -371,15 +367,14 @@ void APIConnection::on_ping_request() {
   // An allocation or socket error, not a full buffer, has marked the connection for removal: queue nothing more
   if (this->flags_.remove)
     return;
-  size_t queued = 0;
+  // One queued answer serves every ping: a PingResponse carries nothing, and any frame the client reads tells it the
+  // connection is alive. Front items sit ahead of all others and are only a PingRequest, a DisconnectRequest and this
+  // answer, so the search stops at the first item of another type
   for (const auto &item : this->deferred_batch_.items) {
     if (item.message_type == PingResponse::MESSAGE_TYPE)
-      queued++;
-  }
-  if (queued >= MAX_QUEUED_PING_RESPONSES) {
-    this->on_fatal_error();
-    this->log_client_(ESPHOME_LOG_LEVEL_WARN, LOG_STR("pings without reading; disconnecting"));
-    return;
+      return;
+    if (item.message_type != PingRequest::MESSAGE_TYPE && item.message_type != DisconnectRequest::MESSAGE_TYPE)
+      break;
   }
   // The send buffer is full, as it often is while audio streams; the client only needs the answer before its
   // ping times out, so queue it at the front of the batch, as check_keepalive_ queues its own ping, and make the
