@@ -431,6 +431,10 @@ void ESPectreComponent::on_calibration_finished(const ::espectre::RuntimeSnapsho
     ESP_LOGI(TAG, "Calibration complete");
     return;
   }
+  // Losing Wi-Fi can cancel calibration without changing the previous warning state.
+  if (snapshot.calibration_result == ::espectre::CalibrationResult::CANCELLED)
+    return;
+
   // After a successful calibration, a failed one keeps that calibrated threshold.
   if (!this->calibrated_)
     this->status_set_warning(LOG_STR("Calibration failed"));

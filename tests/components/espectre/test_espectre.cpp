@@ -146,6 +146,26 @@ TEST_F(ESPectreTest, EntityCallbackQueuesRecalibration) {
   EXPECT_EQ(sdk_->recalibration_calls, 1u);
 }
 
+TEST_F(ESPectreTest, CancelledCalibrationPreservesWarningState) {
+  component_.setup();
+  auto &snapshot = sdk_->snapshot_;
+  snapshot.calibration_result = ::espectre::CalibrationResult::CANCELLED;
+  sdk_->listener->on_calibration_finished(snapshot, false);
+  EXPECT_FALSE(component_.status_has_warning());
+
+  snapshot.calibration_result = ::espectre::CalibrationResult::FAILURE;
+  sdk_->listener->on_calibration_finished(snapshot, false);
+  ASSERT_TRUE(component_.status_has_warning());
+
+  snapshot.calibration_result = ::espectre::CalibrationResult::CANCELLED;
+  sdk_->listener->on_calibration_finished(snapshot, false);
+  EXPECT_TRUE(component_.status_has_warning());
+
+  // High Accuracy reports success without replacing the last Lightweight result.
+  sdk_->listener->on_calibration_finished(snapshot, true);
+  EXPECT_FALSE(component_.status_has_warning());
+}
+
 TEST_F(ESPectreTest, CalibrationFailureWarnsOnlyBeforeFirstSuccess) {
   component_.setup();
   sdk_->listener->on_calibration_finished(sdk_->snapshot_, false);

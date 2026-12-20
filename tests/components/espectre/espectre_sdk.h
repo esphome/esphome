@@ -19,6 +19,7 @@ enum class TrafficGeneratorMode { PING, DNS, DNS_TCP, WIFI_RAW, EXTERNAL_HOST };
 enum class TemporalCsiSpacing : uint8_t { HALF_SLOT, DISTINCT };
 enum class WifiBandPolicy { BAND_2G, BAND_5G, AUTO };
 enum class MotionState { IDLE, MOTION };
+enum class CalibrationResult : uint8_t { NONE, RUNNING, SUCCESS, FAILURE, CANCELLED };
 enum class LogLevel { ERROR, WARNING, INFO, DEBUG, VERBOSE };
 
 constexpr uint8_t RUNTIME_MOTION_HITS_MIN = 1;
@@ -116,6 +117,7 @@ struct RuntimeDiagnosticsSample {
 struct RuntimeSnapshot {
   bool ready_to_publish{false};
   bool calibrating{false};
+  CalibrationResult calibration_result{CalibrationResult::NONE};
   MotionState motion_state{MotionState::IDLE};
   float movement_metric{0.0f};
   float threshold{runtime_default_threshold(DetectionAlgorithm::LIGHTWEIGHT)};
