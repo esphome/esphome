@@ -1,0 +1,314 @@
+# Fake DRV2605 (drvfake.hpp) on one ESP32-S3: jumper master SCL/SDA (scl/sda below) to the fake's DRVFAKE_SCL/SDA
+# (default 4/5) and the enable_pin to DRVFAKE_EN (default 7). Per-run files set name, soak and the drv2605 block.
+esphome:
+  name: ${name}
+  includes: [drvfake.hpp]
+  on_boot:
+    - priority: 1100
+      then:
+        - lambda: |-
+            drvfake::install();
+    - priority: -100
+      then:
+        - lambda: |-
+            ESP_LOGI("test", "BOOT failed=%d calibrating=%d playing=%d", id(hap)->is_failed(), id(hap)->is_calibrating(),
+                     id(hap)->is_playing());
+        - script.execute: run_phase
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+logger:
+  level: VERBOSE
+  logs:
+    i2c: VERBOSE
+    drv2605: VERBOSE
+    component: DEBUG
+    scheduler: DEBUG
+    esp32.preferences: DEBUG
+  hardware_uart: USB_SERIAL_JTAG
+  tx_buffer_size: 2048
+i2c:
+  id: bus
+  scl: GPIO12
+  sda: GPIO11
+  frequency: 100kHz
+  scan: false
+globals:
+  - id: t0
+    type: uint32_t
+    initial_value: "0"
+  - id: soak_end
+    type: uint32_t
+    initial_value: "0"
+  - id: soak_n
+    type: uint32_t
+    initial_value: "0"
+  - id: last_tick
+    type: uint32_t
+    initial_value: "0"
+  - id: max_gap
+    type: uint32_t
+    initial_value: "0"
+  - id: gr
+    type: uint32_t
+    initial_value: "0"
+interval:
+  - interval: 20ms
+    then:
+      - lambda: |-
+          drvfake::flush();
+          uint32_t now = millis();
+          if (id(last_tick) != 0 && now - id(last_tick) > id(max_gap)) id(max_gap) = now - id(last_tick);
+          id(last_tick) = now;
+  - interval: 3s
+    then:
+      - if:
+          condition:
+            lambda: return id(soak_end) != 0 && millis() < id(soak_end);
+          then:
+            - lambda: |-
+                id(soak_n)++;
+                if (id(soak_n) % 10 == 0) {
+                  ESP_LOGI("test", "SOAK n=%u playing=%d idle=%d max_gap=%u", (unsigned) id(soak_n),
+                           id(hap)->is_playing(), id(hap)->is_idle(), (unsigned) id(max_gap));
+                  drvfake::stats("soak");
+                }
+            - if:
+                condition:
+                  lambda: return id(soak_n) % 2 == 0;
+                then:
+                  - drv2605.play:
+                      id: hap
+                      effect: !lambda return 1 + (id(soak_n) * 37) % 123;
+                else:
+                  - drv2605.play:
+                      id: hap
+                      sequence: !lambda |-
+                        uint8_t e = 1 + (id(soak_n) * 11) % 123;
+                        return std::vector<uint8_t>{e, 0x80 | 20, 47};
+script:
+  - id: wait_done
+    then:
+      - wait_until:
+          condition:
+            not:
+              drv2605.is_playing: hap
+          timeout: 6s
+      - lambda: |-
+          ESP_LOGI("test", "  done after %u ms playing=%d", (unsigned) (millis() - id(t0)), id(hap)->is_playing());
+  - id: run_phase
+    then:
+      - if:
+          condition:
+            lambda: return drvfake::PHASE == drvfake::PH_NORMAL;
+          then:
+            - script.execute: p_normal
+      - if:
+          condition:
+            lambda: return drvfake::PHASE == drvfake::PH_ID3_CALFAIL;
+          then:
+            - script.execute: p_calfail
+      - if:
+          condition:
+            lambda: return drvfake::PHASE == drvfake::PH_ID4 || drvfake::PHASE == drvfake::PH_NOACK;
+          then:
+            - script.execute: p_setupfail
+      - if:
+          condition:
+            lambda: return drvfake::PHASE == drvfake::PH_CALSTUCK;
+          then:
+            - script.execute: p_calstuck
+      - if:
+          condition:
+            lambda: return drvfake::PHASE == drvfake::PH_FINAL;
+          then:
+            - script.execute: p_final
+  - id: p_normal
+    then:
+      - lambda: |-
+          ESP_LOGI("test", "T1 play 47 during calibration calibrating=%d", id(hap)->is_calibrating());
+          id(max_gap) = 0;
+      - drv2605.play:
+          id: hap
+          effect: 47
+      - lambda: |-
+          ESP_LOGI("test", "  after play: calibrating=%d playing=%d", id(hap)->is_calibrating(), id(hap)->is_playing());
+      - delay: 3s
+      - lambda: |-
+          ESP_LOGI("test", "T1 end: calibrating=%d playing=%d idle=%d max_gap_during_cal=%u", id(hap)->is_calibrating(),
+                   id(hap)->is_playing(), id(hap)->is_idle(), (unsigned) id(max_gap));
+          drvfake::stats("after-cal");
+          ESP_LOGI("test", "T1b dump_config after calibration:");
+          id(hap)->dump_config();
+      - delay: 500ms
+      - lambda: |-
+          ESP_LOGI("test", "T2 effect 1");
+          id(t0) = millis();
+      - drv2605.play:
+          id: hap
+          effect: 1
+      - lambda: |-
+          ESP_LOGI("test", "  playing=%d idle=%d", id(hap)->is_playing(), id(hap)->is_idle());
+      - if:
+          condition:
+            drv2605.is_playing: hap
+          then:
+            - lambda: |-
+                ESP_LOGI("test", "  COND is_playing true while playing");
+      - script.execute: wait_done
+      - script.wait: wait_done
+      - if:
+          condition:
+            drv2605.is_playing: hap
+          else:
+            - lambda: |-
+                ESP_LOGI("test", "  COND is_playing false after end");
+      - delay: 200ms
+      - lambda: |-
+          id(gr) = drvfake::go_reads_now();
+          ESP_LOGI("test", "T2b idle=%d go_reads=%u", id(hap)->is_idle(), (unsigned) id(gr));
+      - delay: 2s
+      - lambda: |-
+          ESP_LOGI("test", "T2c 2 s later idle=%d go_reads=%u (delta %u)", id(hap)->is_idle(),
+                   (unsigned) drvfake::go_reads_now(), (unsigned) (drvfake::go_reads_now() - id(gr)));
+      - lambda: |-
+          ESP_LOGI("test", "T3 sequence 1, wait 100ms, 47, wait 1270ms, 123, 14, wait 10ms, 52");
+          id(t0) = millis();
+      - drv2605.play:
+          id: hap
+          sequence:
+            - 1
+            - wait: 100ms
+            - 47
+            - wait: 1270ms
+            - 123
+            - 14
+            - wait: 10ms
+            - 52
+      - script.execute: wait_done
+      - script.wait: wait_done
+      - lambda: |-
+          ESP_LOGI("test", "T4 sequence 1, wait 50ms");
+          id(t0) = millis();
+      - drv2605.play:
+          id: hap
+          sequence:
+            - 1
+            - wait: 50ms
+      - script.execute: wait_done
+      - script.wait: wait_done
+      - lambda: |-
+          ESP_LOGI("test", "T5 lambda sequence 10, 20, 0x85");
+          id(t0) = millis();
+      - drv2605.play:
+          id: hap
+          sequence: !lambda return std::vector<uint8_t>{10, 20, 0x85};
+      - script.execute: wait_done
+      - script.wait: wait_done
+      - lambda: |-
+          ESP_LOGI("test", "T6 play 47 then stop after 40 ms");
+          id(t0) = millis();
+      - drv2605.play: {id: hap, effect: 47}
+      - delay: 40ms
+      - drv2605.stop: hap
+      - lambda: |-
+          ESP_LOGI("test", "  after stop playing=%d idle=%d", id(hap)->is_playing(), id(hap)->is_idle());
+      - delay: 300ms
+      - lambda: |-
+          ESP_LOGI("test", "T7 play 47 then play 1 after 20 ms");
+          id(t0) = millis();
+      - drv2605.play: {id: hap, effect: 47}
+      - delay: 20ms
+      - drv2605.play: {id: hap, effect: 1}
+      - script.execute: wait_done
+      - script.wait: wait_done
+      - lambda: |-
+          ESP_LOGI("test", "T8 invalid: effect 124, effect 0, sequence {1, 124}");
+      - drv2605.play:
+          id: hap
+          effect: !lambda return 124;
+      - drv2605.play:
+          id: hap
+          effect: !lambda return 0;
+      - drv2605.play:
+          id: hap
+          sequence: !lambda return std::vector<uint8_t>{1, 124};
+      - lambda: |-
+          ESP_LOGI("test", "  after invalid playing=%d", id(hap)->is_playing());
+      - delay: 300ms
+      - lambda: |-
+          ESP_LOGI("test", "T9 9-entry lambda sequence (cut to 8)");
+          id(t0) = millis();
+      - drv2605.play:
+          id: hap
+          sequence: !lambda return std::vector<uint8_t>{1, 2, 3, 4, 5, 6, 7, 8, 9};
+      - script.execute: wait_done
+      - script.wait: wait_done
+      - lambda: |-
+          ESP_LOGI("test", "T10 stop while idle (expect no I2C)");
+      - drv2605.stop: hap
+      - delay: 300ms
+      - lambda: |-
+          drvfake::stats("before-soak");
+          ESP_LOGI("test", "T11 soak ${soak_ms} ms, a play every 3 s");
+          id(max_gap) = 0;
+          id(soak_end) = millis() + ${soak_ms};
+      - delay: ${soak_wait}
+      - lambda: |-
+          ESP_LOGI("test", "SOAK END n=%u max_gap=%u", (unsigned) id(soak_n), (unsigned) id(max_gap));
+          drvfake::stats("after-soak");
+      - delay: 1s
+      - lambda: |-
+          drvfake::next_phase();
+  - id: p_calfail
+    then:
+      - lambda: |-
+          ESP_LOGI("test", "P1 id 3, calibration fails; calibrating=%d", id(hap)->is_calibrating());
+      - delay: 3s
+      - lambda: |-
+          ESP_LOGI("test", "P1 after: failed=%d warning=%d calibrating=%d idle=%d", id(hap)->is_failed(),
+                   id(hap)->status_has_warning(), id(hap)->is_calibrating(), id(hap)->is_idle());
+          id(hap)->dump_config();
+      - lambda: |-
+          id(t0) = millis();
+      - drv2605.play: {id: hap, effect: 14}
+      - script.execute: wait_done
+      - script.wait: wait_done
+      - delay: 1s
+      - lambda: |-
+          drvfake::next_phase();
+  - id: p_setupfail
+    then:
+      - lambda: |-
+          ESP_LOGI("test", "P%u setup failure: failed=%d", (unsigned) drvfake::PHASE, id(hap)->is_failed());
+          id(hap)->dump_config();
+      - drv2605.play: {id: hap, effect: 14}
+      - lambda: |-
+          ESP_LOGI("test", "  after play on failed: playing=%d", id(hap)->is_playing());
+      - delay: 3s
+      - lambda: |-
+          drvfake::next_phase();
+  - id: p_calstuck
+    then:
+      - lambda: |-
+          ESP_LOGI("test", "P4 calibration GO stuck; play 47 queued during calibration");
+      - drv2605.play: {id: hap, effect: 47}
+      - delay: 4s
+      - lambda: |-
+          ESP_LOGI("test", "P4 after: warning=%d calibrating=%d playing=%d idle=%d", id(hap)->status_has_warning(),
+                   id(hap)->is_calibrating(), id(hap)->is_playing(), id(hap)->is_idle());
+          id(hap)->dump_config();
+      - delay: 1s
+      - lambda: |-
+          drvfake::next_phase();
+  - id: p_final
+    then:
+      - delay: 3s
+      - lambda: |-
+          ESP_LOGI("test", "P5 final: failed=%d idle=%d", id(hap)->is_failed(), id(hap)->is_idle());
+          drvfake::stats("final");
+          if (drvfake::CRASHES)
+            ESP_LOGE("test", "FAIL %u unexpected resets during the run (see the FAIL unexpected reset lines)",
+                     (unsigned) drvfake::CRASHES);
+          ESP_LOGI("test", "ALL PHASES DONE crashes=%u", (unsigned) drvfake::CRASHES);

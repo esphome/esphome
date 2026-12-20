@@ -12,7 +12,11 @@ from esphome.types import ConfigType
 CODEOWNERS = ["@kbx81"]
 DEPENDENCIES = ["tinyusb", "uart", "usb_cdc_acm"]
 
+CONF_LINE_STATE_MODE = "line_state_mode"
 CONF_USB_CDC_ACM_ID = "usb_cdc_acm_id"
+
+LINE_STATE_MODE_DIRECT = "direct"
+LINE_STATE_MODE_EXCLUSIVE = "exclusive"
 
 cdc_acm_uart_ns = cg.esphome_ns.namespace("cdc_acm_uart")
 CDCACMUARTBridge = cdc_acm_uart_ns.class_("CDCACMUARTBridge", cg.Component)
@@ -25,6 +29,9 @@ CONFIG_SCHEMA = cv.All(
             cv.Required(CONF_USB_CDC_ACM_ID): cv.use_id(usb_cdc_acm.USBCDCACMInstance),
             cv.Optional(CONF_DTR_PIN): pins.gpio_output_pin_schema,
             cv.Optional(CONF_RTS_PIN): pins.gpio_output_pin_schema,
+            cv.Optional(
+                CONF_LINE_STATE_MODE, default=LINE_STATE_MODE_DIRECT
+            ): cv.one_of(LINE_STATE_MODE_DIRECT, LINE_STATE_MODE_EXCLUSIVE, lower=True),
         }
     ).extend(cv.COMPONENT_SCHEMA),
     # Narrower than usb_cdc_acm's variant list on purpose: S31/H4 untested on
@@ -47,7 +54,7 @@ def _reject_debug(uart_conf: ConfigType) -> ConfigType:
     return uart_conf
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     # Before the claim, which rejects only a dummy_receiver, not the whole debug block.
     fv.id_declaration_match_schema(_reject_debug)(config[CONF_UART_ID])
     # Bridges of any platform must own their interfaces exclusively; shared ring
@@ -58,7 +65,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
     # Bare `id:` references (a uart.write action) cannot be distinguished; not caught.
     uart.claim_exclusive(config, BRIDGE_DOMAIN)
     uart.claim_exclusive(config, BRIDGE_DOMAIN, CONF_USB_CDC_ACM_ID)
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
@@ -72,3 +78,5 @@ async def to_code(config: ConfigType) -> None:
 
     await cg.add_pin(var.set_dtr_pin, config.get(CONF_DTR_PIN))
     await cg.add_pin(var.set_rts_pin, config.get(CONF_RTS_PIN))
+    if config[CONF_LINE_STATE_MODE] == LINE_STATE_MODE_EXCLUSIVE:
+        cg.add(var.set_exclusive_line_state(True))

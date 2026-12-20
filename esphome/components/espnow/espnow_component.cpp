@@ -5,6 +5,10 @@
 #include "espnow_err.h"
 #include "espnow_platform.h"
 
+#ifdef USE_ESPNOW_LONG_RANGE
+#include "esphome/components/esp32_wifi/esp32_wifi.h"
+#endif
+
 #include <algorithm>
 #include <cinttypes>
 #include <cstring>
@@ -13,6 +17,7 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 
 #ifdef USE_WIFI
 #include "esphome/components/wifi/wifi_component.h"
@@ -23,6 +28,11 @@ namespace esphome::espnow {
 ESPHOME_LOG_TAG(TAG, "espnow");
 
 ESPNowComponent *global_esp_now = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+#ifdef USE_ESPNOW_DATA_RATE
+// Indexed by ESPNowDataRate
+PROGMEM_STRING_TABLE(DataRateStrings, "1 Mbit/s", "LR 500 kbit/s", "LR 250 kbit/s");
+#endif
 
 const LogString *espnow_error_to_str(esp_err_t error) {
   switch (error) {
@@ -138,6 +148,12 @@ void ESPNowComponent::dump_config() {
   }
 #ifdef USE_WIFI
   ESP_LOGCONFIG(TAG, "  Wi-Fi enabled: %s", YESNO(this->is_wifi_enabled()));
+#endif
+#ifdef USE_ESPNOW_LONG_RANGE
+  ESP_LOGCONFIG(TAG, "  Long Range: %s", YESNO(esp32_wifi::long_range_enabled()));
+#endif
+#ifdef USE_ESPNOW_DATA_RATE
+  ESP_LOGCONFIG(TAG, "  Data rate: %s", LOG_STR_ARG(DataRateStrings::get_log_str(this->data_rate_)));
 #endif
 }
 
@@ -432,6 +448,17 @@ esp_err_t ESPNowComponent::add_peer(const uint8_t *peer) {
       this->status_momentary_warning();
       return err;
     }
+#ifdef USE_ESPNOW_DATA_RATE
+    // The rate belongs to the peer entry, so a new entry needs it again
+    err = platform::set_peer_rate(peer, this->data_rate_);
+    if (err != ESP_OK) {
+      char peer_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
+      format_mac_addr_upper(peer, peer_buf);
+      // The peer stays usable at the default rate, so this is not an error for the caller
+      ESP_LOGW(TAG, "Failed to set data rate for peer %s - %s", peer_buf, LOG_STR_ARG(espnow_error_to_str(err)));
+      this->status_momentary_warning();
+    }
+#endif
   }
   bool found = false;
   for (auto &it : this->peers_) {
