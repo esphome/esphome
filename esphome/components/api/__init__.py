@@ -633,8 +633,7 @@ def keep_loopback_clients() -> None:
 
 @coroutine_with_priority(CoroPriority.WEB)
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     CORE.register_controller(var)
 
