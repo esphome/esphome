@@ -13,7 +13,7 @@ from esphome.components.esp32 import (
 )
 from esphome.components.tinyusb import TinyUSB
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_KEY
+from esphome.const import CONF_KEY
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@frederikbolding"]
@@ -70,8 +70,7 @@ def key_code(value: object) -> int:
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    await cg.new_component(config)
     tinyusb = await cg.get_variable(config[CONF_TINYUSB_ID])
     cg.add(tinyusb.set_full_speed_config(tinyusb_keyboard_ns.CONFIGURATION_DESCRIPTOR))
     add_idf_sdkconfig_option("CONFIG_TINYUSB_HID_COUNT", 1)
