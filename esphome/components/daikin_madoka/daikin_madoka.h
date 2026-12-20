@@ -14,6 +14,9 @@
 #include "esphome/core/helpers.h"
 
 #include "daikin_madoka_protocol.h"
+#ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
+#include "daikin_madoka_setpoint.h"
+#endif
 
 namespace esphome::daikin_madoka {
 
@@ -33,10 +36,14 @@ static const espbt::ESPBTUUID WWR_CHARACTERISTIC_UUID =
 struct Query {
   uint16_t cmd;
   QueryArgs args;
+  bool requires_profile{false};
 };
 
 class DaikinMadoka final : public climate::Climate, public esphome::ble_client::BLEClientNode, public PollingComponent {
  public:
+#ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
+  void enable_adaptive_setpoints() { this->adaptive_setpoints_ = true; }
+#endif
   void update() override;
   void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
                            esp_ble_gattc_cb_param_t *param) override;
@@ -61,23 +68,34 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
     traits.set_visual_min_temperature(MIN_TEMP);
     traits.set_visual_max_temperature(MAX_TEMP);
     traits.set_visual_temperature_step(1);
-    // control() only takes the low/high pair, so a single setpoint must not be offered in HEAT or COOL
     traits.add_feature_flags(climate::CLIMATE_SUPPORTS_TWO_POINT_TARGET_TEMPERATURE |
-                             climate::CLIMATE_REQUIRES_TWO_POINT_TARGET_TEMPERATURE |
                              climate::CLIMATE_SUPPORTS_CURRENT_TEMPERATURE);
+    // Home Assistant sends one bound in Heat or Cool only if both are optional.
+    if (!this->adaptive_setpoints_)
+      traits.add_feature_flags(climate::CLIMATE_REQUIRES_TWO_POINT_TARGET_TEMPERATURE);
     return traits;
   }
 
  protected:
   void control(const climate::ClimateCall &call) override;
 
-  void enqueue_query_(uint16_t cmd, std::span<const uint8_t> args);
+  void enqueue_query_(uint16_t cmd, std::span<const uint8_t> args, bool requires_profile = false);
   void send_next_query_();
   bool write_query_(const Query &query);
   void process_incoming_chunk_(std::span<const uint8_t> chunk);
   void parse_cb_(std::span<const uint8_t> msg);
   void update_mode_from_status_();
   void fail_connection_(const LogString *reason);
+
+#ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
+  void set_profile_(const SetpointConfig &profile);
+  void clear_setpoints_();
+  SetpointConfig setpoints_{};
+  bool adaptive_setpoints_{false};
+  static constexpr uint32_t SETPOINT_TIMEOUT_ID = 2;
+#else
+  static constexpr bool adaptive_setpoints_ = false;
+#endif
 
   StaticRingBuffer<Query, QUERY_QUEUE_SIZE> query_queue_;
   MessageAssembler assembler_;

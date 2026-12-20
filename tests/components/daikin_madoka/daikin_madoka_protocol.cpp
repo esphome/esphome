@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "esphome/components/daikin_madoka/daikin_madoka_protocol.h"
+#include "esphome/components/daikin_madoka/daikin_madoka_setpoint.h"
 
 namespace esphome::daikin_madoka::testing {
 
@@ -262,6 +263,118 @@ TEST(DaikinMadokaMergeArgs, LeavesArgsAloneWhenARecordDoesNotFit) {
   const std::array<uint8_t, 3> short_high{0x20, 0x01, 0x00};
   EXPECT_FALSE(merge_args(args, short_high));
   EXPECT_EQ(args[1], 2u);
+}
+
+// A complete read with 16-31 °C heating and 17-32 °C cooling limits.
+static std::vector<uint8_t> setpoint_reply(uint8_t mode, uint8_t gap, uint8_t heat, uint8_t cool) {
+  const uint8_t heat_hi = heat / 2, cool_hi = cool / 2;
+  const uint8_t heat_lo = heat % 2 * 128, cool_lo = cool % 2 * 128;
+  return make_message(0x0040, {
+                                  0x20, 2, cool_hi, cool_lo,                              // Cooling target
+                                  0x21, 2, heat_hi, heat_lo,                              // Heating target
+                                  0x30, 1, 0,       0x31,    1,    mode, 0x32, 1,   gap,  // Profile
+                                  0xA2, 2, 8,       128,     0xA3, 2,    8,    0,         // Minimums
+                                  0xB2, 2, 16,      0,       0xB3, 2,    15,   128,       // Maximums
+                              });
+}
+
+static SetpointConfig read_profile(std::span<const uint8_t> msg) {
+  float heat, cool;
+  return SetpointConfig::from_reply(msg, heat, cool);
+}
+
+TEST(DaikinMadokaSetpoint, ReplacesBothReadingsTogether) {
+  float heat = 19, cool = 20;
+  auto msg = setpoint_reply(3, 0, 21, 22);
+  EXPECT_EQ(SetpointConfig::from_reply(msg, heat, cool).profile, TargetProfile::TARGET_PROFILE_UNKNOWN);
+  EXPECT_FLOAT_EQ(heat, 21);
+  EXPECT_FLOAT_EQ(cool, 22);
+  msg.insert(msg.end(), {0x21, 2, 12, 0});
+  msg[0] = msg.size();
+  EXPECT_EQ(SetpointConfig::from_reply(msg, heat, cool).profile, TargetProfile::TARGET_PROFILE_UNKNOWN);
+  EXPECT_TRUE(std::isnan(heat));
+  EXPECT_TRUE(std::isnan(cool));
+}
+
+TEST(DaikinMadokaSetpoint, LinkedProfilesFollowEditedBound) {
+  for (uint8_t mode : {0, 1}) {
+    const uint8_t gap = 1 - mode;
+    const auto config = read_profile(setpoint_reply(mode, gap, 21, 21 + gap));
+    for (bool heat : {false, true}) {
+      auto args =
+          heat ? config.encode(23, std::nullopt, 21, 21 + gap) : config.encode(std::nullopt, 23 + gap, 21, 21 + gap);
+      ASSERT_EQ(args.size(), 8u);
+      EXPECT_EQ(args[0], 0x20);
+      EXPECT_EQ(args[4], 0x21);
+      EXPECT_FLOAT_EQ(decode_setpoint(as_span(args).subspan(2)), 23 + gap);
+      EXPECT_FLOAT_EQ(decode_setpoint(as_span(args).subspan(6)), 23);
+    }
+    // A range editor can send the untouched end along with the changed one.
+    auto low = config.encode(20, 21 + gap, 21, 21 + gap);
+    auto high = config.encode(21, 25, 21, 21 + gap);
+    ASSERT_EQ(low.size(), 8u);
+    ASSERT_EQ(high.size(), 8u);
+    EXPECT_FLOAT_EQ(decode_setpoint(as_span(low).subspan(2)), 20 + gap);
+    EXPECT_FLOAT_EQ(decode_setpoint(as_span(high).subspan(6)), 25 - gap);
+    EXPECT_TRUE(config.encode(18, 26, 21, 21 + gap).empty());
+    EXPECT_TRUE(config.encode(32, std::nullopt, 21, 21 + gap).empty());
+    EXPECT_TRUE(config.encode(std::nullopt, 16, 21, 21 + gap).empty());
+    EXPECT_TRUE(config.encode(20.5f, std::nullopt, 21, 21 + gap).empty());
+    EXPECT_TRUE(config.encode(std::nullopt, NAN, 21, 21 + gap).empty());
+  }
+}
+
+TEST(DaikinMadokaSetpoint, SameValuesCanHaveDifferentProfiles) {
+  auto linked = read_profile(setpoint_reply(1, 0, 22, 22));
+  auto independent = read_profile(setpoint_reply(2, 0, 22, 22));
+  EXPECT_NE(linked, independent);
+  EXPECT_EQ(linked.encode(20, std::nullopt, 22, 22).size(), 8u);
+  EXPECT_EQ(independent.encode(20, std::nullopt, 22, 22).size(), 4u);
+  EXPECT_EQ(independent.encode(17, 24, 22, 22).size(), 8u);
+  auto crossed = read_profile(setpoint_reply(2, 0, 22, 20));
+  EXPECT_EQ(independent, crossed);
+  auto heat = crossed.encode(23, std::nullopt, 22, 20);
+  auto cool = crossed.encode(std::nullopt, 21, 22, 20);
+  ASSERT_EQ(heat.size(), 4u);
+  ASSERT_EQ(cool.size(), 4u);
+  EXPECT_EQ(heat[0], 0x21);
+  EXPECT_EQ(cool[0], 0x20);
+  EXPECT_FLOAT_EQ(decode_setpoint(as_span(heat).subspan(2)), 23);
+  EXPECT_FLOAT_EQ(decode_setpoint(as_span(cool).subspan(2)), 21);
+}
+
+TEST(DaikinMadokaSetpoint, RepeatedBlocksMustAgree) {
+  const auto reply = setpoint_reply(0, 1, 21, 22);
+  const auto config = read_profile(reply);
+  auto repeated = reply;
+  repeated.insert(repeated.end(), reply.begin() + MESSAGE_HEADER_SIZE, reply.end());
+  repeated[0] = repeated.size();
+  EXPECT_EQ(read_profile(repeated), config);
+  for (size_t pos = reply.size(); pos < repeated.size(); pos += 2 + repeated[pos + 1]) {
+    auto conflict = repeated;
+    conflict[pos + 2] ^= 1;
+    EXPECT_EQ(read_profile(conflict).profile, TargetProfile::TARGET_PROFILE_UNKNOWN);
+    auto malformed = repeated;
+    malformed[pos + 1] = 0;
+    EXPECT_EQ(read_profile(malformed).profile, TargetProfile::TARGET_PROFILE_UNKNOWN);
+  }
+}
+
+TEST(DaikinMadokaSetpoint, RejectsIncompleteOrUnsupportedProfiles) {
+  auto truncated = setpoint_reply(2, 0, 22, 20);
+  truncated.pop_back();
+  truncated[0]--;
+  auto duplicate = setpoint_reply(1, 0, 22, 22);
+  duplicate.insert(duplicate.end(), {0x31, 1, 2});
+  duplicate[0] += 3;
+  auto restricted = setpoint_reply(2, 0, 22, 20);
+  restricted[14] = 1;
+  for (const auto &msg : {truncated, duplicate, restricted, setpoint_reply(0, 1, 22, 22), setpoint_reply(1, 1, 21, 22),
+                          setpoint_reply(2, 0, 32, 20), setpoint_reply(3, 0, 22, 20)}) {
+    const auto config = read_profile(msg);
+    EXPECT_EQ(config.profile, TargetProfile::TARGET_PROFILE_UNKNOWN);
+    EXPECT_TRUE(config.encode(20, 23, 22, 20).empty());
+  }
 }
 
 TEST(DaikinMadokaSetpoint, RoundTrip) {

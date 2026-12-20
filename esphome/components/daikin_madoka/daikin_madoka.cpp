@@ -30,6 +30,9 @@ static constexpr std::array<ClimateMode, 5> DEVICE_MODES{CLIMATE_MODE_FAN_ONLY, 
 static constexpr uint8_t DEVICE_MODE_HEAT = 4;
 // Publishes the parsed state when the poll's last reply, SENSOR_INFORMATION, does not arrive
 static constexpr uint32_t PUBLISH_DELAY_MS = 800;
+#ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
+static constexpr uint32_t SETPOINT_EXPIRY_MS = 45000;
+#endif
 
 void DaikinMadoka::dump_config() { LOG_CLIMATE(TAG, "Daikin Madoka Climate Controller", this); }
 
@@ -65,6 +68,28 @@ void DaikinMadoka::control(const ClimateCall &call) {
     return;
   }
 
+  const auto &low = call.get_target_temperature_low();
+  const auto &high = call.get_target_temperature_high();
+  QueryArgs setpoint_args;
+#ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
+  if (this->adaptive_setpoints_) {
+    setpoint_args = this->setpoints_.encode(low, high, this->target_temperature_low, this->target_temperature_high);
+    if ((low || high) && setpoint_args.empty()) {
+      // Reject combined mode and temperature calls before queuing power changes.
+      ESP_LOGW(TAG, "Waiting for a recognized setpoint profile or a target within its limits");
+      this->update();
+      return;
+    }
+  } else
+#endif
+  {
+    if (high)
+      append_setpoint(setpoint_args, 0x20, *high);
+    if (low)
+      append_setpoint(setpoint_args, 0x21, *low);
+  }
+
+  const bool requires_profile = this->adaptive_setpoints_ && !setpoint_args.empty();
   auto mode_opt = call.get_mode();
   if (mode_opt.has_value()) {
     const ClimateMode mode = mode_opt.value();
@@ -76,20 +101,13 @@ void DaikinMadoka::control(const ClimateCall &call) {
         ESP_LOGW(TAG, "Unsupported mode: %d", mode);
       } else {
         const auto device_mode = static_cast<uint8_t>(it - DEVICE_MODES.begin());
-        this->enqueue_query_(CMD_SET_OPERATION_MODE, std::array<uint8_t, 3>{0x20, 0x01, device_mode});
-        this->enqueue_query_(CMD_SET_SETTING_STATUS, std::array<uint8_t, 3>{0x20, 0x01, 1});
+        this->enqueue_query_(CMD_SET_OPERATION_MODE, std::array<uint8_t, 3>{0x20, 0x01, device_mode}, requires_profile);
+        this->enqueue_query_(CMD_SET_SETTING_STATUS, std::array<uint8_t, 3>{0x20, 0x01, 1}, requires_profile);
       }
     }
   }
-  QueryArgs setpoint_args;
-  if (auto high = call.get_target_temperature_high(); high.has_value()) {
-    append_setpoint(setpoint_args, 0x20, *high);
-  }
-  if (auto low = call.get_target_temperature_low(); low.has_value()) {
-    append_setpoint(setpoint_args, 0x21, *low);
-  }
   if (!setpoint_args.empty()) {
-    this->enqueue_query_(CMD_SET_SETPOINT, setpoint_args);
+    this->enqueue_query_(CMD_SET_SETPOINT, setpoint_args, requires_profile);
   }
   auto fan_mode_opt = call.get_fan_mode();
   if (fan_mode_opt.has_value()) {
@@ -115,11 +133,33 @@ void DaikinMadoka::control(const ClimateCall &call) {
     if (fan_mode_out != 255) {
       // Sets the cooling (0x20) and heating (0x21) fan speeds together
       this->enqueue_query_(CMD_SET_FAN_SPEED,
-                           std::array<uint8_t, 6>{0x20, 0x01, fan_mode_out, 0x21, 0x01, fan_mode_out});
+                           std::array<uint8_t, 6>{0x20, 0x01, fan_mode_out, 0x21, 0x01, fan_mode_out},
+                           requires_profile);
     }
   }
   this->update();
 }
+
+#ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
+void DaikinMadoka::set_profile_(const SetpointConfig &profile) {
+  if (this->setpoints_ == profile)
+    return;
+  this->setpoints_ = profile;
+  // Cancel all unsent parts of a combined call, including power-on.
+  // Leave the slot reusable by a newer request for the same command.
+  for (auto &query : this->query_queue_) {
+    if (query.requires_profile)
+      query.args = {};
+  }
+}
+
+void DaikinMadoka::clear_setpoints_() {
+  this->set_profile_({});
+  this->target_temperature_low = NAN;
+  this->target_temperature_high = NAN;
+  this->publish_state();
+}
+#endif
 
 void DaikinMadoka::fail_connection_(const LogString *reason) {
   ESP_LOGW(TAG, "[%s] %s, disconnecting", this->parent_->address_str(), LOG_STR_ARG(reason));
@@ -165,6 +205,10 @@ void DaikinMadoka::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t
                                        esp_ble_gattc_cb_param_t *param) {
   switch (event) {
     case ESP_GATTC_DISCONNECT_EVT: {
+#ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
+      this->cancel_timeout(SETPOINT_TIMEOUT_ID);
+      this->set_profile_({});
+#endif
       this->notify_handle_ = 0;
       this->wwr_handle_ = 0;
 
@@ -205,6 +249,13 @@ void DaikinMadoka::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t
         this->fail_connection_(LOG_STR("Notify registration failed"));
         break;
       }
+#ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
+      // The stack can be disabled and re-enabled without a disconnect event.
+      if (this->adaptive_setpoints_) {
+        this->cancel_timeout(SETPOINT_TIMEOUT_ID);
+        this->clear_setpoints_();
+      }
+#endif
       this->node_state = espbt::ClientState::ESTABLISHED;
       this->status_clear_warning();
       this->update();
@@ -253,7 +304,7 @@ void DaikinMadoka::process_incoming_chunk_(std::span<const uint8_t> chunk) {
   }
 }
 
-void DaikinMadoka::enqueue_query_(uint16_t cmd, std::span<const uint8_t> args) {
+void DaikinMadoka::enqueue_query_(uint16_t cmd, std::span<const uint8_t> args, bool requires_profile) {
   Query *same = nullptr;
   Query *mode_behind = nullptr;
   for (Query &queued : this->query_queue_) {
@@ -271,10 +322,12 @@ void DaikinMadoka::enqueue_query_(uint16_t cmd, std::span<const uint8_t> args) {
       std::swap(*same, *mode_behind);
       same = mode_behind;
     }
-    if (merge_args(same->args, args))
+    if (merge_args(same->args, args)) {
+      same->requires_profile = requires_profile;
       return;
+    }
   }
-  Query query{.cmd = cmd, .args = {}};
+  Query query{.cmd = cmd, .args = {}, .requires_profile = requires_profile};
   query.args.resize(args.size());
   std::copy(args.begin(), args.end(), query.args.begin());
   if (!this->query_queue_.push(query)) {
@@ -291,6 +344,9 @@ void DaikinMadoka::send_next_query_() {
     this->get_in_flight_ = false;
     return;
   }
+  // Every valid command carries arguments, including the two-byte GET selector.
+  while (!this->query_queue_.empty() && this->query_queue_.front().args.empty())
+    this->query_queue_.pop();
   if (this->query_queue_.empty()) {
     if (!this->poll_pending_) {
       this->query_cooldown_ = false;
@@ -370,6 +426,15 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
       break;
     }
     case CMD_GET_SETPOINT: {
+#ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
+      if (this->adaptive_setpoints_) {
+        this->set_profile_(
+            SetpointConfig::from_reply(msg, this->target_temperature_low, this->target_temperature_high));
+        // Never reuse limits across a lost poll stream.
+        this->set_timeout(SETPOINT_TIMEOUT_ID, SETPOINT_EXPIRY_MS, [this]() { this->clear_setpoints_(); });
+        break;
+      }
+#endif
       if (auto high = find_arg(msg, 0x20); high.size() == 2) {
         this->target_temperature_high = decode_setpoint(high);
       }

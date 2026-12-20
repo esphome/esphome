@@ -6,9 +6,15 @@ esp32_ble:
 ble_client:
   - mac_address: 01:23:45:AB:CD:EF
     id: madoka_climate
+  - mac_address: "00:00:00:00:00:02"
+    id: madoka_adaptive
 
 climate:
   - platform: daikin_madoka
     name: "Madoka Climate"
     ble_client_id: madoka_climate
     update_interval: 15s
+  - platform: daikin_madoka
+    name: "Adaptive Madoka Climate"
+    ble_client_id: madoka_adaptive
+    adaptive_setpoints: true
