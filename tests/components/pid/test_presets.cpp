@@ -152,6 +152,18 @@ TEST(PIDClimatePresetBoot, DefaultCustomPresetAppliedOnFirstBoot) {
   EXPECT_EQ(room.preset_changes, 1);
 }
 
+TEST(PIDClimatePresetBoot, DefaultPresetPublishedBeforePresetChange) {
+  Room room;
+  room.climate.set_default_preset(climate::CLIMATE_PRESET_SLEEP);
+  int publishes = 0;
+  int publishes_seen_by_preset_change = -1;
+  room.climate.add_on_state_callback([&](climate::Climate &) { publishes++; });
+  room.climate.add_on_preset_change_callback([&]() { publishes_seen_by_preset_change = publishes; });
+  room.climate.setup();
+
+  EXPECT_EQ(publishes_seen_by_preset_change, 1);
+}
+
 TEST(PIDClimatePresetBoot, NoDefaultPresetUsesDefaultTarget) {
   Room room;
   room.climate.setup();

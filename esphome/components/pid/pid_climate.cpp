@@ -70,6 +70,8 @@ void PIDClimate::setup() {
   } else if (this->default_preset_ != climate::CLIMATE_PRESET_NONE) {
     selected = this->select_preset_(this->default_preset_);
   }
+  // The sensor callback publishes only when the temperature changes, which can take a long time.
+  this->publish_state();
   if (selected)
     this->preset_change_callback_.call();
 #endif
