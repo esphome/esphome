@@ -360,14 +360,33 @@ void APIConnection::check_keepalive_(uint32_t now) {
   }
 }
 
+// aioesphomeapi pings every 20 s while it hears nothing and gives up after 90 s, five pings, plus one per mDNS
+// sighting; a client further behind than this is not reading, and its pings alone would grow the batch
+static constexpr size_t MAX_QUEUED_PING_RESPONSES = 8;
+
 void APIConnection::on_ping_request() {
   PingResponse resp;
   if (this->send_message(resp))
     return;
+  // An allocation or socket error, not a full buffer, has marked the connection for removal: queue nothing more
+  if (this->flags_.remove)
+    return;
+  size_t queued = 0;
+  for (const auto &item : this->deferred_batch_.items) {
+    if (item.message_type == PingResponse::MESSAGE_TYPE)
+      queued++;
+  }
+  if (queued >= MAX_QUEUED_PING_RESPONSES) {
+    this->on_fatal_error();
+    this->log_client_(ESPHOME_LOG_LEVEL_WARN, LOG_STR("pings without reading; disconnecting"));
+    return;
+  }
   // The send buffer is full, as it often is while audio streams; the client only needs the answer before its
-  // ping times out, so queue it at the front of the batch, as check_keepalive_ queues its own ping
+  // ping times out, so queue it at the front of the batch, as check_keepalive_ queues its own ping, and make the
+  // batch due so that only the full buffer delays it, not batch_delay
   ESP_LOGV(TAG, "Buffer full, ping response queued");
   this->schedule_message_front_(nullptr, PingResponse::MESSAGE_TYPE, PingResponse::ESTIMATED_SIZE);
+  this->make_batch_due_now_();
 }
 
 void APIConnection::process_active_iterator_() {

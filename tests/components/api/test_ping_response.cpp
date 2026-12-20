@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <poll.h>
+#include <csignal>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -17,6 +18,7 @@
 #include "esphome/components/api/api_pb2.h"
 #include "esphome/components/api/api_server.h"
 #include "esphome/components/socket/socket.h"
+#include "esphome/core/application.h"
 
 #include "common.h"
 
@@ -58,6 +60,19 @@ class PingResponseTest : public ::testing::Test {
   bool removed_() const { return this->conn_->is_marked_for_removal(); }
   bool can_write_() const { return this->conn_->helper_->can_write_without_blocking(); }
   bool batch_empty_() const { return this->conn_->deferred_batch_.empty(); }
+  size_t queued_pongs_() const {
+    size_t n = 0;
+    for (const auto &item : this->conn_->deferred_batch_.items) {
+      if (item.message_type == PingResponse::MESSAGE_TYPE)
+        n++;
+    }
+    return n;
+  }
+  // Whether the connection's next loop sends the batch, rather than waiting out batch_delay
+  bool batch_due_() const {
+    return App.get_loop_component_start_time() - this->conn_->deferred_batch_.batch_start_time >=
+           this->server_.get_batch_delay();
+  }
   bool batch_starts_with_(uint16_t message_type) const {
     return !this->conn_->deferred_batch_.empty() && this->conn_->deferred_batch_[0].message_type == message_type;
   }
@@ -149,6 +164,37 @@ TEST_F(PingResponseTest, EachPingWhileTheBufferIsFullGetsItsOwnAnswer) {
       pongs++;
   }
   EXPECT_EQ(pongs, 2u);
+}
+
+TEST_F(PingResponseTest, QueuedAnswerWaitsOnlyForTheBufferNotForBatchDelay) {
+  // A long batch_delay must not hold the answer past the client's ping timeout
+  this->server_.set_batch_delay(60000);
+  ASSERT_NO_FATAL_FAILURE(this->fill_());
+  this->receive_ping_();
+  EXPECT_TRUE(this->batch_starts_with_(PingResponse::MESSAGE_TYPE));
+  EXPECT_TRUE(this->batch_due_());
+}
+
+TEST_F(PingResponseTest, AClientThatPingsWithoutReadingIsDisconnected) {
+  ASSERT_NO_FATAL_FAILURE(this->fill_());
+  for (int i = 0; i < 8; i++)
+    this->receive_ping_();
+  // Eight answers owed is as far behind as a reading client gets; the batch holds them all
+  EXPECT_FALSE(this->removed_());
+  EXPECT_EQ(this->queued_pongs_(), 8u);
+  this->receive_ping_();
+  EXPECT_TRUE(this->removed_());
+  EXPECT_EQ(this->queued_pongs_(), 8u);
+}
+
+TEST_F(PingResponseTest, APingOnAFailedSocketQueuesNothing) {
+  // The write fails with EPIPE, a socket error and not a full buffer, so the connection closes and the answer is not
+  // queued behind it
+  std::signal(SIGPIPE, SIG_IGN);
+  ASSERT_EQ(::shutdown(this->device_fd_, SHUT_WR), 0);
+  this->receive_ping_();
+  EXPECT_TRUE(this->removed_());
+  EXPECT_TRUE(this->batch_empty_());
 }
 
 }  // namespace esphome::api::testing
