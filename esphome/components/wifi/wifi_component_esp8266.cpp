@@ -21,13 +21,6 @@ extern "C" {
 #include "lwip/netif.h"  // struct netif
 #include <AddrList.h>
 #include "LwipDhcpServer.h"
-#if USE_ARDUINO_VERSION_CODE < VERSION_CODE(3, 1, 0)
-#include <ESP8266WiFi.h>
-#include "ESP8266WiFiAP.h"
-#define wifi_softap_set_dhcps_lease(lease) dhcpSoftAP.set_dhcps_lease(lease)
-#define wifi_softap_set_dhcps_lease_time(time) dhcpSoftAP.set_dhcps_lease_time(time)
-#define wifi_softap_set_dhcps_offer_option(offer, mode) dhcpSoftAP.set_dhcps_offer_option(offer, mode)
-#endif
 }
 
 #include "esphome/core/application.h"
@@ -817,10 +810,6 @@ bool WiFiComponent::wifi_ap_ip_config_(const optional<ManualIP> &manual_ip) {
     return false;
   }
 
-#if USE_ARDUINO_VERSION_CODE < VERSION_CODE(3, 1, 0)
-  dhcpSoftAP.begin(&info);
-#endif
-
   struct dhcps_lease lease{};
   lease.enable = true;
   network::IPAddress start_address = network::IPAddress(&info.ip);
@@ -844,16 +833,7 @@ bool WiFiComponent::wifi_ap_ip_config_(const optional<ManualIP> &manual_ip) {
     return false;
   }
 
-#if USE_ARDUINO_VERSION_CODE >= VERSION_CODE(3, 1, 0)
   ESP8266WiFiClass::softAPDhcpServer().setRouter(true);  // send ROUTER option with netif's gateway IP
-#else
-  uint8_t mode = 1;
-  // bit0, 1 enables router information from ESP8266 SoftAP DHCP server.
-  if (!wifi_softap_set_dhcps_offer_option(OFFER_ROUTER, &mode)) {
-    ESP_LOGE(TAG, "wifi_softap_set_dhcps_offer_option failed");
-    return false;
-  }
-#endif
 
   if (!wifi_softap_dhcps_start()) {
     ESP_LOGE(TAG, "Starting SoftAP DHCPS failed");
