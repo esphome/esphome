@@ -103,7 +103,7 @@ class Switch : public EntityBase {
   }
 
   /** Returns the initial state of the switch, as persisted previously,
-    or empty if never persisted.
+    or empty if never persisted (always empty when no switch in the build restores).
    */
   optional<bool> get_initial_state();
 
@@ -144,8 +144,9 @@ class Switch : public EntityBase {
    */
   virtual void write_state(bool state) = 0;
 
-  // Pointer first (4 bytes)
+#ifdef USE_SWITCH_PREFERENCES
   ESPPreferenceObject rtc_;
+#endif
 
   // 4 bytes on 32-bit (8 bytes with MQTT)
   EntityCallbackManager<void(bool)> state_callback_{};
