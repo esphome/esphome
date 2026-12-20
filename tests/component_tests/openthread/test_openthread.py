@@ -472,6 +472,26 @@ def test_border_router_backbone_codegen(
     assert (sdkconfig.get("CONFIG_ESP_COEX_SW_COEXIST_ENABLE") is True) is coexistence
 
 
+@pytest.mark.parametrize(
+    ("config_file", "ppp_support"),
+    [
+        ("border_router_rcp_ethernet.yaml", False),
+        ("border_router_rcp_ethernet_p4.yaml", True),
+    ],
+    ids=["esp32", "esp32p4"],
+)
+def test_border_router_matches_the_prebuilt_library_netif_layout(
+    generate_main: Callable[[str | Path], str],
+    config_file: str,
+    ppp_support: bool,
+) -> None:
+    """Only the ESP32-P4 build of ESP-IDF's border router library expects lwIP built with PPP support."""
+    generate_main(CONFIG_DIR / config_file)
+
+    sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
+    assert (sdkconfig.get("CONFIG_LWIP_PPP_SUPPORT") is True) is ppp_support
+
+
 SHORT_TLV = "0e080000000000010000000300001435060004001fffe0"
 OTHER_CORE_OPTION = {"OPENTHREAD_CONFIG_MLE_MAX_CHILDREN": "5"}
 
