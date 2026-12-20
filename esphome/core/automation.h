@@ -834,6 +834,7 @@ static_assert(std::is_trivially_copyable_v<TriggerOnFalseForwarder>);
 enum class TriggerTargetOp {
   TRIGGER_TARGET_OP_TRIGGER,
   TRIGGER_TARGET_OP_STOP,
+  TRIGGER_TARGET_OP_TRIGGER_IF_IDLE,  // a kept Automation skips it while running; an inline run treats it as TRIGGER
 };
 
 /// Runs or stops a kept Automation; one copy per argument list, which trigger_target_automation() calls.
@@ -845,6 +846,8 @@ void trigger_target_run_automation(Automation<Ts...> *automation, TriggerTargetO
     automation->stop();
     return;
   }
+  if (op == TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER_IF_IDLE && automation->is_running())
+    return;
   automation->trigger(*x...);
 }
 
@@ -891,6 +894,11 @@ template<typename R, typename... Ts> class BasicTriggerTarget {
   void trigger(const Ts &...x) const {
     if (this->fn_ != nullptr)
       this->fn_(TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER, &x...);
+  }
+  /// Runs the automation unless a kept Automation is still running from an earlier trigger.
+  void trigger_if_idle(const Ts &...x) const {
+    if (this->fn_ != nullptr)
+      this->fn_(TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER_IF_IDLE, &x...);
   }
   void stop_action() const {
     if (this->fn_ != nullptr)
