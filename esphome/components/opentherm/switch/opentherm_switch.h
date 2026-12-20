@@ -1,18 +1,13 @@
 #pragma once
 
-#include "esphome/core/component.h"
 #include "esphome/components/switch/switch.h"
-#include "esphome/core/log.h"
 
 namespace esphome::opentherm {
 
-class OpenthermSwitch final : public switch_::Switch, public Component {
+// Holds a flag the hub reads when it builds a request
+class OpenthermSwitch final : public switch_::Switch {
  protected:
-  void write_state(bool state) override;
-
- public:
-  void setup() override;
-  void dump_config() override;
+  void write_state(bool state) override { this->publish_state(state); }
 };
 
 }  // namespace esphome::opentherm

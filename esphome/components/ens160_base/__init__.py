@@ -6,7 +6,6 @@ from esphome.const import (
     CONF_COMPENSATION,
     CONF_ECO2,
     CONF_HUMIDITY,
-    CONF_ID,
     CONF_TEMPERATURE,
     CONF_TVOC,
     DEVICE_CLASS_AQI,
@@ -46,13 +45,9 @@ CONFIG_SCHEMA_BASE = cv.Schema(
 
 
 async def to_code_base(config: ConfigType) -> MockObj:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_ECO2, var.set_co2_sensor)
-    await sensors(CONF_TVOC, var.set_tvoc_sensor)
-    await sensors(CONF_AQI, var.set_aqi_sensor)
+    await sensor.sub_sensors(config, hub=var).each(CONF_ECO2, CONF_TVOC, CONF_AQI)
 
     if compensation_config := config.get(CONF_COMPENSATION):
         await cg.add_variable(

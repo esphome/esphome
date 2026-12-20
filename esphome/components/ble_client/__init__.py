@@ -527,8 +527,7 @@ async def _to_code_esp32(config: ConfigType) -> cg.MockObj:
     cg.add_define("USE_ESP32_BLE_UUID")
     cg.add_define("USE_BLE_CLIENT_LEGACY_ENGINE")
 
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await esp32_ble_tracker.register_client(var, config)
     return var
 
@@ -543,8 +542,7 @@ async def _to_code_gatt(config: ConfigType) -> cg.MockObj:
     # baseline slot).
     _request_gatt_node_build()
     backend = await bluetooth_connection.new_gatt_backend(config)
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     cg.add(var.set_backend(backend))
     # Sighting-gated connects: the client listens for the peer's parsed
     # advertisements through the hub.
