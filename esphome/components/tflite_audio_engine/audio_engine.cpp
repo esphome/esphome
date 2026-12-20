@@ -76,7 +76,9 @@ void AudioEngine::setup() {
 
   this->event_group_ = xEventGroupCreate();
   if (this->event_group_ == nullptr) {
-    this->mark_failed(LOG_STR("Failed to create the event group"));
+    // Not mark_failed(message): that allocates, and there is no heap left to do it with.
+    ESP_LOGE(TAG, "Failed to create the event group");
+    this->mark_failed();
     return;
   }
 
@@ -117,10 +119,16 @@ void AudioEngine::on_ota_global_state(ota::OTAState state, float progress, uint8
   if (this->event_group_ == nullptr)
     return;
   // The task pauses itself between inferences. Suspending it could stop it while it holds the shared invoke lock.
+  // Only the update that paused the task may resume it: a second update that is refused while one runs
+  // reports an error of its own, which must not end the pause of the first.
   if (state == ota::OTA_STARTED) {
-    xEventGroupSetBits(this->event_group_, COMMAND_PAUSE);
+    ota::OTAComponent *none = nullptr;
+    if (this->ota_owner_.compare_exchange_strong(none, comp))
+      xEventGroupSetBits(this->event_group_, COMMAND_PAUSE);
   } else if (state == ota::OTA_ERROR || state == ota::OTA_ABORT) {
-    xEventGroupClearBits(this->event_group_, COMMAND_PAUSE);
+    ota::OTAComponent *owner = comp;
+    if (this->ota_owner_.compare_exchange_strong(owner, nullptr))
+      xEventGroupClearBits(this->event_group_, COMMAND_PAUSE);
   }
 }
 #endif

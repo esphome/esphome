@@ -16,6 +16,7 @@
 #include "esphome/components/ota/ota_backend.h"
 #endif
 
+#include <atomic>
 #include <memory>
 
 #include <freertos/FreeRTOS.h>
@@ -76,6 +77,9 @@ class AudioEngine final : public Component
   struct FrontendConfig frontend_config_{};
   struct FrontendState frontend_state_{};
   EventGroupHandle_t event_group_{nullptr};
+#ifdef USE_OTA_STATE_LISTENER
+  std::atomic<ota::OTAComponent *> ota_owner_{nullptr};  // the update that paused the task
+#endif
   StaticTask task_;
   RateLimiter<10000> full_buffer_warning_;
 
