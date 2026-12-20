@@ -38,7 +38,7 @@ void ThermostatClimate::setup() {
     this->current_humidity = this->humidity_sensor_->state;
   }
 
-  auto use_default_preset = true;
+  [[maybe_unused]] bool use_default_preset = true;
 
 #ifdef USE_CLIMATE_PREFERENCES
   if (this->on_boot_restore_from_ == thermostat::OnBootRestoreFrom::MEMORY) {
@@ -51,6 +51,7 @@ void ThermostatClimate::setup() {
   }
 #endif
 
+#ifdef USE_THERMOSTAT_PRESETS
   // Either we failed to restore state or the user has requested we always apply the default preset
   if (use_default_preset) {
     if (this->default_preset_ != climate::ClimatePreset::CLIMATE_PRESET_NONE) {
@@ -59,6 +60,7 @@ void ThermostatClimate::setup() {
       this->change_custom_preset_(this->default_custom_preset_);
     }
   }
+#endif
 
   // refresh the climate action based on the restored settings, we'll publish_state() later
   this->switch_to_action_(this->compute_action_(), false);
@@ -218,6 +220,7 @@ void ThermostatClimate::validate_target_humidity() {
 void ThermostatClimate::control(const climate::ClimateCall &call) {
   bool target_temperature_high_changed = false;
 
+#ifdef USE_THERMOSTAT_PRESETS
   auto preset = call.get_preset();
   if (preset.has_value()) {
     // setup_complete_ blocks modifying/resetting the temps immediately after boot
@@ -236,6 +239,7 @@ void ThermostatClimate::control(const climate::ClimateCall &call) {
       this->set_custom_preset_(call.get_custom_preset());
     }
   }
+#endif
 
   auto mode = call.get_mode();
   if (mode.has_value()) {
@@ -335,9 +339,11 @@ climate::ClimateTraits ThermostatClimate::traits() {
   if (this->supports_swing_mode_vertical_)
     traits.add_supported_swing_mode(climate::CLIMATE_SWING_VERTICAL);
 
+#ifdef USE_THERMOSTAT_PRESETS
   for (uint8_t i = 0; i < this->preset_count_; i++) {
     traits.add_supported_preset(this->preset_entry_(i).preset);
   }
+#endif
 
   // Custom presets are stored on Climate base class and wired via get_traits()
 
@@ -1162,6 +1168,9 @@ bool ThermostatClimate::humidification_required_() {
   return this->humidification_action == THERMOSTAT_HUMIDITY_CONTROL_ACTION_HUMIDIFY;
 }
 
+ThermostatClimate::ThermostatClimate() = default;
+
+#ifdef USE_THERMOSTAT_PRESETS
 void ThermostatClimate::dump_preset_config_(const char *preset_name, const ThermostatClimateTargetTempConfig &config) {
   if (this->supports_heat_) {
     ESP_LOGCONFIG(TAG, "      Default Target Temperature Low: %.1f°C",
@@ -1295,8 +1304,6 @@ bool ThermostatClimate::change_preset_internal_(const ThermostatClimateTargetTem
   return something_changed;
 }
 
-ThermostatClimate::ThermostatClimate() = default;
-
 void ThermostatClimate::set_default_preset(const char *custom_preset) {
   // Find the preset in custom_preset_config_ and store pointer from there
   for (uint8_t i = 0; i < this->custom_preset_count_; i++) {
@@ -1309,6 +1316,7 @@ void ThermostatClimate::set_default_preset(const char *custom_preset) {
   // If not found, it will be caught during validation
   this->default_custom_preset_ = nullptr;
 }
+#endif
 
 void ThermostatClimate::set_timer_duration_in_sec_(ThermostatClimateTimerIndex timer_index, uint32_t time) {
   uint32_t new_duration_ms = 1000 * (time < this->min_timer_duration_ ? this->min_timer_duration_ : time);
@@ -1506,6 +1514,7 @@ void ThermostatClimate::dump_config() {
                 YESNO(this->supports_dehumidification_ || this->supports_humidification_),
                 YESNO(this->supports_dehumidification_), YESNO(this->supports_humidification_));
 
+#ifdef USE_THERMOSTAT_PRESETS
   if (this->preset_count_ > 0) {
     ESP_LOGCONFIG(TAG, "  Supported PRESETS:");
     for (uint8_t i = 0; i < this->preset_count_; i++) {
@@ -1529,6 +1538,7 @@ void ThermostatClimate::dump_config() {
       this->dump_preset_config_(preset_name, entry.config);
     }
   }
+#endif
 }
 
 }  // namespace esphome::thermostat
