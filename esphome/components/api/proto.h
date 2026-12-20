@@ -69,16 +69,6 @@ template<typename Word = size_t> inline uint16_t count_packed_varints(const uint
   return static_cast<uint16_t>(len - continuations);
 }
 
-/// Encode a varint directly into a pre-allocated buffer.
-/// Caller must ensure buffer has space (use ProtoSize::varint() to calculate).
-inline void encode_varint_to_buffer(uint32_t val, uint8_t *buffer) {
-  while (val > 0x7F) {
-    *buffer++ = static_cast<uint8_t>(val | 0x80);
-    val >>= 7;
-  }
-  *buffer = static_cast<uint8_t>(val);
-}
-
 /*
  * StringRef Ownership Model for API Protocol Messages
  * ===================================================
@@ -719,6 +709,8 @@ class DumpBuffer {
 
   const char *c_str() const { return buf_; }
   size_t size() const { return pos_; }
+  /// True once no more text fits; the dump helpers skip formatting then
+  bool full() const { return pos_ >= CAPACITY - 1; }
 
   /// Get writable buffer pointer for use with buf_append_printf
   char *data() { return buf_; }

@@ -49,6 +49,15 @@ void format_designation(int32_t posix_offset, char *buf, size_t buf_size);
 /// @return true on success
 bool epoch_to_local_tm(time_t utc_epoch, const ParsedTimezone &tz, struct tm *out_tm);
 
+/// Convert local wall-clock seconds (the local fields counted as if they were UTC) to a UTC epoch.
+/// is_dst > 0 or 0 picks the daylight or standard offset, like tm_isdst for mktime(). Below 0 picks the valid
+/// one: standard time in the repeated hour, and the skipped hour moves forward.
+time_t local_to_utc(int64_t local, const ParsedTimezone &tz, int is_dst = -1);
+
+/// libc mktime() for the parsed timezone: fields out of range carry over, tm is rewritten as the local time.
+/// @return the UTC epoch, or -1 when the year is outside 0 to 65535
+time_t local_tm_to_epoch(struct tm *tm, const ParsedTimezone &tz);
+
 /// Set the global timezone used by epoch_to_local_tm() when called without a timezone.
 /// This enables ESPTime::from_epoch_local() to work without libc's localtime().
 void set_global_tz(const ParsedTimezone &tz);
@@ -67,6 +76,7 @@ bool is_in_dst(time_t utc_epoch, const ParsedTimezone &tz);
 namespace internal {
 
 // The UTC calendar math lives in core (esphome/core/time_utc.h)
+using esphome::internal::date_to_seconds;
 using esphome::internal::days_before_month;
 using esphome::internal::days_in_month;
 using esphome::internal::days_to_weekday;
