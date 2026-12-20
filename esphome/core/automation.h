@@ -41,7 +41,7 @@ template<typename T, typename... X> class TemplatableFn {
                "codegen")]] TemplatableFn(F)
     requires(!std::convertible_to<F, T (*)(X...)>) && std::invocable<F, X...> &&
             std::convertible_to<std::invoke_result_t<F, X...>, T> && std::is_empty_v<F> && std::default_initializable<F>
-      : f_([](X... x) -> T { return static_cast<T>(F{}(x...)); }) {}
+      : f_([](X... x) -> T { return static_cast<T>(F{}(std::forward<X>(x)...)); }) {}
 
   // Reject any callable that didn't match the above (stateful lambdas or inconvertible return types)
   template<typename F>
@@ -68,15 +68,15 @@ template<typename T, typename... X> class TemplatableFn {
 
   bool has_value() const { return this->f_ != nullptr; }
 
-  T value(X... x) const { return this->f_ ? this->f_(x...) : T{}; }
+  T value(X... x) const { return this->f_ ? this->f_(std::forward<X>(x)...) : T{}; }
 
   optional<T> optional_value(X... x) const {
     if (!this->f_)
       return {};
-    return this->f_(x...);
+    return this->f_(std::forward<X>(x)...);
   }
 
-  T value_or(X... x, T default_value) const { return this->f_ ? this->f_(x...) : default_value; }
+  T value_or(X... x, T default_value) const { return this->f_ ? this->f_(std::forward<X>(x)...) : default_value; }
 
  protected:
   T (*f_)(X...){nullptr};
@@ -211,7 +211,7 @@ template<typename T, typename... X> class TemplatableValue {
     requires(!std::convertible_to<F, T (*)(X...)>) && std::invocable<F, X...> &&
             std::convertible_to<std::invoke_result_t<F, X...>, T> && std::is_empty_v<F> && std::default_initializable<F>
       : tag_(FN) {
-    this->storage_.f_ = [](X... x) -> T { return static_cast<T>(F{}(x...)); };
+    this->storage_.f_ = [](X... x) -> T { return static_cast<T>(F{}(std::forward<X>(x)...)); };
   }
 
   // Reject any callable that didn't match the above
@@ -274,7 +274,7 @@ template<typename T, typename... X> class TemplatableValue {
 
   T value(X... x) const {
     if (this->tag_ == FN)
-      return this->storage_.f_(x...);
+      return this->storage_.f_(std::forward<X>(x)...);
     if (this->tag_ == VALUE)
       return this->storage_.value_;
     return T{};
@@ -283,13 +283,13 @@ template<typename T, typename... X> class TemplatableValue {
   optional<T> optional_value(X... x) const {
     if (this->tag_ == NONE)
       return {};
-    return this->value(x...);
+    return this->value(std::forward<X>(x)...);
   }
 
   T value_or(X... x, T default_value) const {
     if (this->tag_ == NONE)
       return default_value;
-    return this->value(x...);
+    return this->value(std::forward<X>(x)...);
   }
 
  protected:
@@ -416,9 +416,9 @@ template<typename... X> class TemplatableValue<std::string, X...> {
   std::string value(X... x) const {
     switch (this->type_) {
       case STATELESS_LAMBDA:
-        return this->stateless_f_(x...);  // Direct function pointer call
+        return this->stateless_f_(std::forward<X>(x)...);  // Direct function pointer call
       case LAMBDA:
-        return (*this->f_)(x...);  // std::function call
+        return (*this->f_)(std::forward<X>(x)...);  // std::function call
       case VALUE:
         return *this->value_;
       case STATIC_STRING:
@@ -436,13 +436,13 @@ template<typename... X> class TemplatableValue<std::string, X...> {
   optional<std::string> optional_value(X... x) const {
     if (!this->has_value())
       return {};
-    return this->value(x...);
+    return this->value(std::forward<X>(x)...);
   }
 
   std::string value_or(X... x, std::string default_value) const {
     if (!this->has_value())
       return default_value;
-    return this->value(x...);
+    return this->value(std::forward<X>(x)...);
   }
 
   /// Check if this holds a static string (const char* stored without allocation)
@@ -834,6 +834,7 @@ static_assert(std::is_trivially_copyable_v<TriggerOnFalseForwarder>);
 enum class TriggerTargetOp {
   TRIGGER_TARGET_OP_TRIGGER,
   TRIGGER_TARGET_OP_STOP,
+  TRIGGER_TARGET_OP_TRIGGER_IF_IDLE,  // a kept Automation skips it while running; an inline run treats it as TRIGGER
 };
 
 /// Runs or stops a kept Automation; one copy per argument list, which trigger_target_automation() calls.
@@ -845,6 +846,8 @@ void trigger_target_run_automation(Automation<Ts...> *automation, TriggerTargetO
     automation->stop();
     return;
   }
+  if (op == TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER_IF_IDLE && automation->is_running())
+    return;
   automation->trigger(*x...);
 }
 
@@ -891,6 +894,11 @@ template<typename R, typename... Ts> class BasicTriggerTarget {
   void trigger(const Ts &...x) const {
     if (this->fn_ != nullptr)
       this->fn_(TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER, &x...);
+  }
+  /// Runs the automation unless a kept Automation is still running from an earlier trigger.
+  void trigger_if_idle(const Ts &...x) const {
+    if (this->fn_ != nullptr)
+      this->fn_(TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER_IF_IDLE, &x...);
   }
   void stop_action() const {
     if (this->fn_ != nullptr)
