@@ -89,8 +89,10 @@ class PeriodDeltaSensor : public sensor::Sensor, public Component {
 #ifdef USE_TIME
   time::RealTimeClock *clock_{nullptr};
 #endif
+#ifdef USE_PERIOD_DELTA_PREFERENCES
   ESPPreferenceObject running_pref_;
   ESPPreferenceObject period_pref_;
+#endif
   PeriodDeltaRunning running_{};
   PeriodDeltaPeriodState period_state_{};
   uint32_t interval_ms_{0};
