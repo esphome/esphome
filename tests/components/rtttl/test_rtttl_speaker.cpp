@@ -2,10 +2,12 @@
 #include <gtest/gtest.h>
 
 #include "rtttl_with_speaker.h"
-// Same Speaker layout as the speaker tests, which share the test binary
+// Same Rtttl layout in every test file, which share the test binary
 #define USE_ESP32
 #define USE_SPEAKER
-// The tests' only build of rtttl.cpp, from the component folder, with speaker support
+#define USE_OUTPUT
+#define USE_RTTTL_FINISHED_PLAYBACK_CALLBACK
+// The tests' only build of rtttl.cpp, from the component folder, with speaker and output support
 // NOLINTNEXTLINE(bugprone-suspicious-include)
 #include "rtttl.cpp"
 
@@ -122,6 +124,57 @@ TEST(RtttlSpeaker, RestartsASpeakerThatStopsBeforeTheFirstWrite) {
   player.loop();
   EXPECT_GT(speaker.written, 0u);
   EXPECT_TRUE(player.is_playing());
+}
+
+class RtttlFakeOutput : public output::FloatOutput {
+ public:
+  void write_state(float state) override { this->level = state; }
+  float level{0.0f};
+};
+
+// No notes, so the first loop() after the 1 ms start delay finishes the song
+static const char EMPTY_SONG[] = "empty:d=4,o=5,b=100:";
+
+TEST(RtttlOutput, ReplaysASongStartedWhenTheLastOneFinished) {
+  RtttlFakeOutput output;
+  Rtttl player;
+  player.set_output(&output);
+  int finished = 0;
+  player.add_on_finished_playback_callback([&player, &finished]() {
+    if (++finished == 1)
+      player.play(StaticSong{SONG});
+  });
+  player.play(StaticSong{EMPTY_SONG});
+  delay(2);
+  player.loop();
+  EXPECT_EQ(finished, 1);
+  EXPECT_TRUE(player.is_playing());
+  // The replayed song is on its first note, not finished again
+  delay(2);
+  player.loop();
+  EXPECT_EQ(finished, 1);
+  EXPECT_TRUE(player.is_playing());
+  EXPECT_GT(output.level, 0.0f);
+}
+
+TEST(RtttlOutput, ReplaysASongStartedWhenStopped) {
+  RtttlFakeOutput output;
+  Rtttl player;
+  player.set_output(&output);
+  int finished = 0;
+  player.add_on_finished_playback_callback([&player, &finished]() {
+    if (++finished == 1)
+      player.play(StaticSong{SONG});
+  });
+  player.play(StaticSong{SONG});
+  player.stop();
+  EXPECT_EQ(finished, 1);
+  EXPECT_TRUE(player.is_playing());
+  delay(2);
+  player.loop();
+  EXPECT_EQ(finished, 1);
+  EXPECT_TRUE(player.is_playing());
+  EXPECT_GT(output.level, 0.0f);
 }
 
 }  // namespace esphome::rtttl::testing

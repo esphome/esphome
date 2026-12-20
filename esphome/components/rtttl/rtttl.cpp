@@ -465,6 +465,10 @@ void Rtttl::start_() {
 }
 
 void Rtttl::stop() {
+  // Before the state change: a song started from on_finished_playback must keep its position.
+  this->position_ = this->song_len_;
+  this->note_duration_ = 0;
+
 #ifdef USE_OUTPUT
   if (this->output_ != nullptr) {
     this->output_->set_level(0.0);
@@ -480,13 +484,14 @@ void Rtttl::stop() {
     this->set_state_(State::STOPPING);
   }
 #endif  // USE_SPEAKER
-
-  this->position_ = this->song_len_;
-  this->note_duration_ = 0;
 }
 
 void Rtttl::finish_() {
   ESP_LOGV(TAG, "Rtttl::finish_()");
+  // Ensure no more notes are played in case finish_() is called for an error. Before the state change, so a song
+  // started from on_finished_playback keeps its position.
+  this->position_ = this->song_len_;
+  this->note_duration_ = 0;
 
 #ifdef USE_OUTPUT
   if (this->output_ != nullptr) {
@@ -503,10 +508,6 @@ void Rtttl::finish_() {
     this->set_state_(State::STOPPING);
   }
 #endif  // USE_SPEAKER
-
-  // Ensure no more notes are played in case finish_() is called for an error.
-  this->position_ = this->song_len_;
-  this->note_duration_ = 0;
 }
 
 void Rtttl::set_state_(State state) {
@@ -518,10 +519,10 @@ void Rtttl::set_state_(State state) {
   // Clear loop_done when transitioning from `State::STOPPED` to any other state
   if (state == State::STOPPED) {
     this->disable_loop();
+    ESP_LOGD(TAG, "Playback finished");
 #ifdef USE_RTTTL_FINISHED_PLAYBACK_CALLBACK
     this->on_finished_playback_callback_.call();
 #endif
-    ESP_LOGD(TAG, "Playback finished");
   } else if (old_state == State::STOPPED) {
     this->enable_loop();
   }
