@@ -13,7 +13,6 @@ from esphome.const import (
     CONF_PIN,
     CONF_TYPE,
     CONF_VARIANT,
-    Framework,
 )
 from esphome.core import CORE
 from esphome.types import ConfigType
@@ -154,10 +153,7 @@ def _validate_method(value):
 
 CONFIG_SCHEMA = cv.All(
     _reject_esp32,
-    cv.only_with_framework(frameworks=Framework.ARDUINO),
-    cv.require_framework_version(
-        esp8266_arduino=cv.Version(2, 4, 0),
-    ),
+    cv.only_on_esp8266,
     light.light_schema(NeoPixelBusLightOutputBase, light.LightType.ADDRESSABLE)
     .extend(
         {

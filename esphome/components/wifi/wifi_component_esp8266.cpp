@@ -17,7 +17,6 @@ extern "C" {
 #include "lwip/err.h"
 #include "lwip/dns.h"
 #include "lwip/dhcp.h"
-#include "lwip/init.h"  // LWIP_VERSION_
 #include "lwip/apps/sntp.h"
 #include "lwip/netif.h"  // struct netif
 #include <AddrList.h>
@@ -128,7 +127,6 @@ bool WiFiComponent::wifi_apply_power_save_() {
   return success;
 }
 
-#if LWIP_VERSION_MAJOR != 1
 /*
   lwip v2 needs to be notified of IP changes, see also
   https://github.com/d-a-v/Arduino/blob/0e7d21e17144cfc5f53c016191daca8723e89ee8/libraries/ESP8266WiFi/src/ESP8266WiFiSTA.cpp#L251
@@ -149,7 +147,6 @@ static void sta_netif_down() {
   if (iface != nullptr)
     netif_set_down(iface);
 }
-#endif
 
 bool WiFiComponent::wifi_sta_ip_config_(const optional<ManualIP> &manual_ip) {
   // enable STA
@@ -176,12 +173,10 @@ bool WiFiComponent::wifi_sta_ip_config_(const optional<ManualIP> &manual_ip) {
 
   bool ret = true;
 
-#if LWIP_VERSION_MAJOR != 1
   // get current->previous IP address
   // (check below)
   ip_info previp{};
   wifi_get_ip_info(STATION_IF, &previp);
-#endif
 
   struct ip_info info{};
   info.ip = manual_ip->static_ip;
@@ -211,14 +206,12 @@ bool WiFiComponent::wifi_sta_ip_config_(const optional<ManualIP> &manual_ip) {
     dns_setserver(1, &dns);
   }
 
-#if LWIP_VERSION_MAJOR != 1
   // trigger address change by calling lwIP-v1.4 api
   // only when ip is already set by other mean (generally dhcp)
   if (previp.ip.addr != 0 && previp.ip.addr != info.ip.addr) {
     netif_set_addr(eagle_lwip_getif(STATION_IF), reinterpret_cast<const ip4_addr_t *>(&info.ip),
                    reinterpret_cast<const ip4_addr_t *>(&info.netmask), reinterpret_cast<const ip4_addr_t *>(&info.gw));
   }
-#endif
   return ret;
 }
 
@@ -254,11 +247,7 @@ bool WiFiComponent::wifi_apply_hostname_() {
   // via LWIP_NETIF_HOSTNAME — no dhcp_renew() needed. The hostname is
   // fixed at compile time and never changes at runtime.
   for (netif *intf = netif_list; intf; intf = intf->next) {
-#if LWIP_VERSION_MAJOR == 1
-    intf->hostname = (char *) wifi_station_get_hostname();
-#else
     intf->hostname = wifi_station_get_hostname();
-#endif
   }
 
   return ret;
@@ -531,9 +520,7 @@ void WiFiComponent::wifi_event_callback(System_Event_t *event) {
         global_wifi_component->sta_state_ = static_cast<uint8_t>(ESP8266WiFiSTAState::ERROR_FAILED);
       }
       global_wifi_component->error_from_callback_ = true;
-#if LWIP_VERSION_MAJOR != 1
       sta_netif_down();
-#endif
 #ifdef USE_WIFI_CONNECT_STATE_LISTENERS
       global_wifi_component->pending_.disconnect = true;
 #endif
@@ -547,9 +534,7 @@ void WiFiComponent::wifi_event_callback(System_Event_t *event) {
       // https://lbsfilm.at/blog/wpa2-authenticationmode-downgrade-in-espressif-microprocessors
       if (it.old_mode != AUTH_OPEN && it.new_mode == AUTH_OPEN) {
         ESP_LOGW(TAG, "Potential Authmode downgrade detected, disconnecting");
-#if LWIP_VERSION_MAJOR != 1
         sta_netif_down();
-#endif
         wifi_station_disconnect();
         global_wifi_component->error_from_callback_ = true;
       }
@@ -737,9 +722,7 @@ bool WiFiComponent::wifi_disconnect_() {
   bool ret = true;
   // Only call disconnect if interface is up
   if (wifi_get_opmode() & WIFI_STA) {
-#if LWIP_VERSION_MAJOR != 1
     sta_netif_down();
-#endif
     ret = wifi_station_disconnect();
   }
   station_config conf{};
