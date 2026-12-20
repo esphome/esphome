@@ -111,7 +111,7 @@ static bool network_is_connected() {
 
 void TuyaUART::setup() {
   if (this->send_only_) {
-   // The MCU never replies: nothing to initialize, nothing to wait for
+    // The MCU never replies: nothing to initialize, nothing to wait for
     this->init_state_ = TuyaInitState::INIT_DONE;
     this->defer([this] { this->mark_initialized_(); });
   } else if (this->heartbeat_) {
@@ -133,16 +133,16 @@ void TuyaUART::setup() {
     this->status_pin_->digital_write(false);
   }
   if (this->send_only_ && this->status_pin_ != nullptr)
-   this->set_interval(WIFI_STATUS_INTERVAL_ID, 1000, [this] { this->set_status_pin_(); });
+    this->set_interval(WIFI_STATUS_INTERVAL_ID, 1000, [this] { this->set_status_pin_(); });
 }
 
 void TuyaUART::loop() {
- if (this->send_only_) {
-   // RX is not connected: whatever arrives is noise
-   this->discard_available();
-   this->process_command_queue_();
-   return;
- }
+  if (this->send_only_) {
+    // RX is not connected: whatever arrives is noise
+    this->discard_available();
+    this->process_command_queue_();
+    return;
+  }
 #ifdef USE_TUYA_MCU_WATCHDOG_RESET
   if (this->tx_break_active_) {
     // signed: the break starts at millis(), which can be later than the time of this loop pass
@@ -276,8 +276,8 @@ void TuyaUART::dump_config() {
 void TuyaUART::dump_mcu_config_() {
   ESP_LOGCONFIG(TAG, "Tuya:");
   if (this->send_only_) {
-   ESP_LOGCONFIG(TAG, "  Send only: no heartbeat, no initialization, datapoint writes are sent once");
-   return;
+    ESP_LOGCONFIG(TAG, "  Send only: no heartbeat, no initialization, datapoint writes are sent once");
+    return;
   }
   if (!this->heartbeat_ || this->datapoint_ack_) {
     ESP_LOGCONFIG(TAG, "  Heartbeat: %s, Datapoint Ack: %s", YESNO(this->heartbeat_), YESNO(this->datapoint_ack_));

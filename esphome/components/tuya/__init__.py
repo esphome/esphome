@@ -107,13 +107,15 @@ def _validate_heartbeat(config: ConfigType) -> ConfigType:
         )
     return config
 
+
 def _validate_send_only(config: ConfigType) -> ConfigType:
-   if config[CONF_SEND_ONLY] and CONF_MCU_WATCHDOG in config:
+    if config[CONF_SEND_ONLY] and CONF_MCU_WATCHDOG in config:
         raise cv.Invalid(
-           f"{CONF_MCU_WATCHDOG} cannot be used with {CONF_SEND_ONLY}: the MCU never replies",
+            f"{CONF_MCU_WATCHDOG} cannot be used with {CONF_SEND_ONLY}: the MCU never replies",
             path=[CONF_MCU_WATCHDOG],
         )
-   return config
+    return config
+
 
 _MISSED_HEARTBEATS_SCHEMA = cv.Schema(
     {
