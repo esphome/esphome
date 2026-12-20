@@ -401,9 +401,10 @@ def test_icon__valid(value):
     assert actual == value
 
 
-def test_icon__invalid():
+@pytest.mark.parametrize("value", ["foo", "mdi:home\n"])
+def test_icon__invalid(value: str) -> None:
     with pytest.raises(Invalid, match="Icons must match the format "):
-        cv.icon("foo")
+        cv.icon(value)
 
 
 def test_icon__max_length():
@@ -1706,6 +1707,12 @@ def test_int_float_fractional() -> None:
         cv.int_(5.5)
 
 
+@pytest.mark.parametrize("value", (float("nan"), float("inf"), float("-inf")))
+def test_int_non_finite(value: float) -> None:
+    with pytest.raises(Invalid, match="not a finite number"):
+        cv.int_(value)
+
+
 def test_int_hex_string() -> None:
     assert cv.int_("0xFF") == 255
 
@@ -2039,6 +2046,17 @@ def test_time_period_str_colon_hh_mm_ss() -> None:
 def test_time_period_str_colon_too_many_parts() -> None:
     with pytest.raises(Invalid):
         cv.time_period_str_colon("1:2:3:4")
+
+
+@pytest.mark.parametrize(
+    "value", ("25:99", "0:99", "1:30:99", "0:-5", "1:-30", "1:-30:00", "1:30:-1")
+)
+def test_time_period_str_colon_out_of_range_minute_second(value: str) -> None:
+    # a minute/second value of 99 silently carried into the next unit
+    # ("0:99" was 1h39) and a negative one was borrowed from it ("1:-30" was
+    # 30min), while the sibling date_time range-checks every field
+    with pytest.raises(Invalid, match="between 0 and 59"):
+        cv.time_period_str_colon(value)
 
 
 def test_time_period_str_unit_int() -> None:
@@ -2533,13 +2551,26 @@ def test_validate_bytes_negative_exponent() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_hostname_valid() -> None:
-    assert cv.hostname("my-host01") == "my-host01"
+@pytest.mark.parametrize("value", ["my-host01", "My-Device-01"])
+def test_hostname_valid(value: str) -> None:
+    assert cv.hostname(value) == value
 
 
-def test_hostname_invalid() -> None:
+@pytest.mark.parametrize(
+    "value",
+    [
+        "invalid_host!",
+        "",
+        "a" * 64,
+        "my_device",
+        "my.device",
+        "my device",
+        "my-device\n",
+    ],
+)
+def test_hostname_invalid(value: str) -> None:
     with pytest.raises(Invalid, match="Invalid hostname"):
-        cv.hostname("invalid_host!")
+        cv.hostname(value)
 
 
 def test_domain_valid_name() -> None:
@@ -2739,6 +2770,16 @@ def test_mqtt_qos_not_int() -> None:
 def test_mqtt_qos_out_of_range() -> None:
     with pytest.raises(Invalid):
         cv.mqtt_qos(5)
+
+
+@pytest.mark.parametrize(
+    "value", (2.9, 1.2, True, False, float("nan"), float("inf"), float("-inf"))
+)
+def test_mqtt_qos_rejects_fractions_and_booleans(value: float | bool) -> None:
+    # a float silently truncated to the QoS below it, and bool is an int
+    # subclass so `qos: yes` silently selected 1
+    with pytest.raises(Invalid, match="must be integer"):
+        cv.mqtt_qos(value)
 
 
 # ---------------------------------------------------------------------------
@@ -3107,6 +3148,7 @@ def test_looks_like_returning_lambda(value: str, expected: bool) -> None:
 
 def test_dimensions_list_valid() -> None:
     assert cv.dimensions([320, 240]) == [320, 240]
+    assert cv.dimensions(["320", "240"]) == [320, 240]
 
 
 def test_dimensions_list_wrong_length() -> None:
@@ -3122,6 +3164,32 @@ def test_dimensions_list_non_int() -> None:
 def test_dimensions_list_non_positive() -> None:
     with pytest.raises(Invalid, match="at least be 1"):
         cv.dimensions([0, 240])
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        # int() raises TypeError on None and OverflowError on +/-inf, escaping
+        # validation as a traceback; floats were silently truncated instead of
+        # rejected ([1.9, 2.5] became [1, 2]), and booleans coerced to 0/1
+        [None, 240],
+        [float("inf"), 240],
+        [-float("inf"), 240],
+        [float("nan"), 240],
+        [1.9, 2.5],
+        [320.0, 240],
+        [True, 240],
+        [False, 240],
+        # spellings int() accepts but that are not plain integers
+        ["3_20", 240],
+        [" 320 ", 240],
+        ["+320", 240],
+        ["٣٢٠", 240],
+    ],
+)
+def test_dimensions_list_non_integer_elements(value: list) -> None:
+    with pytest.raises(Invalid, match="must be integers"):
+        cv.dimensions(value)
 
 
 def test_dimensions_string_valid() -> None:
@@ -3980,3 +4048,45 @@ def test_git_schema_password_is_sensitive() -> None:
     )
     assert isinstance(config["password"], Sensitive)
     assert config["password"] == "hunter2"
+
+
+@pytest.mark.parametrize("validator", [cv.poll_update_interval, cv.poll_interval])
+def test_poll_interval__rejects_over_int32_max(
+    validator: Callable[[str], cv.TimePeriodMilliseconds],
+) -> None:
+    """Pollers keep 32-bit wrapping deadlines, so intervals over INT32_MAX ms are rejected."""
+    assert validator("2147483647ms").total_milliseconds == 2**31 - 1
+    with pytest.raises(cv.Invalid, match="about 24.8 days"):
+        validator("2147483648ms")
+    with pytest.raises(cv.Invalid, match="about 24.8 days"):
+        validator("30d")
+
+
+def test_update_interval__not_capped() -> None:
+    """Non-polling options share cv.update_interval, so it keeps accepting long intervals."""
+    assert cv.update_interval("30d").total_milliseconds == 30 * 24 * 3600 * 1000
+
+
+def test_polling_component_schema__caps_update_interval() -> None:
+    """The polling update_interval is capped, and 'never' still disables polling."""
+    schema = cv.polling_component_schema("60s")
+    assert schema({"update_interval": "never"})["update_interval"] == (
+        cv.TimePeriodMilliseconds(milliseconds=SCHEDULER_DONT_RUN)
+    )
+    with pytest.raises(cv.Invalid, match="about 24.8 days"):
+        schema({"update_interval": "30d"})
+
+
+def test_poll_update_interval__numeric_never() -> None:
+    """The numeric form of never (4294967295ms) still disables polling."""
+    never = cv.TimePeriodMilliseconds(milliseconds=SCHEDULER_DONT_RUN)
+    assert cv.poll_update_interval("4294967295ms") == never
+    # interval:, component.resume and addressable_light accepted it before the cap too
+    assert cv.poll_interval("4294967295ms") == never
+    with pytest.raises(cv.Invalid, match="about 24.8 days"):
+        cv.poll_interval("4294967294ms")
+    schema = cv.polling_component_schema("60s")
+    assert schema({"update_interval": "4294967295ms"})["update_interval"] == never
+    # One below the sentinel is just a too-long interval
+    with pytest.raises(cv.Invalid, match="about 24.8 days"):
+        cv.poll_update_interval("4294967294ms")

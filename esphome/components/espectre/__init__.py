@@ -13,7 +13,7 @@ from esphome.components.esp32.const import (
 )
 from esphome.components.wifi import DOMAIN as WIFI_DOMAIN
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_THRESHOLD, CONF_WINDOW_SIZE
+from esphome.const import CONF_THRESHOLD, CONF_WINDOW_SIZE
 from esphome.core import CORE
 from esphome.types import ConfigType
 
@@ -203,8 +203,7 @@ FINAL_VALIDATE_SCHEMA = final_validate
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     cg.add_define("USE_ESPECTRE")
     cg.add(var.set_detection_algorithm(config[CONF_DETECTION_ALGORITHM]))
     cg.add(var.set_csi_capture_profile(config[CONF_CSI_CAPTURE_PROFILE]))

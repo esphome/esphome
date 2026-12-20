@@ -85,6 +85,8 @@ _DECLARATIONS = frozenset({"variables", "parameters"})
 _BIND_KEY_RE = re.compile(r"[0-9A-F]{32}")
 # A quoted string or a number: a lambda without one cannot spell a credential.
 _LITERAL_RE = re.compile(r"""["']|(?<![\w.])\d""")
+# The font shorthand `gfonts://Family@weight` has the shape of URL userinfo but holds none.
+_URL_USERINFO_RE = re.compile(r"(?<!(?<![\w+.$}-])gfonts)" + URL_USERINFO_RE.pattern)
 
 CONFIG_SCHEMA = cv.Schema(
     {
@@ -94,11 +96,11 @@ CONFIG_SCHEMA = cv.Schema(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     """Require an API encryption key unless ``allow_unencrypted`` is set."""
     full = fv.full_config.get()
     if noise.static_encryption_key(full.get(CONF_API, {})) is not None:
-        return config
+        return
     if config.get(CONF_ALLOW_UNENCRYPTED):
         _LOGGER.warning(
             "store_yaml is enabled without API encryption; any client that can "
@@ -107,7 +109,7 @@ def _final_validate(config: ConfigType) -> ConfigType:
             if config.get(CONF_INCLUDE_SECRETS)
             else "",
         )
-        return config
+        return
     raise cv.Invalid(
         "store_yaml requires API encryption (`api.encryption.key`), or any client "
         "that reaches the device can read the embedded YAML. Set "
@@ -384,7 +386,7 @@ def _check_sensitive_usage(
             if not is_key and any(
                 SUBSTITUTION_VARIABLE_PROG.sub("", userinfo) not in ("", ":")
                 or not references_verified(userinfo, scope)
-                for userinfo in URL_USERINFO_RE.findall(text)
+                for userinfo in _URL_USERINFO_RE.findall(text)
             ):
                 unverified.append(f"{where} in {rel} (a URL with credentials)")
             elif (

@@ -135,8 +135,7 @@ async def to_code(config: dict[str, Any]) -> None:
         if rmt:
             include_builtin_idf_component("esp_driver_rmt")
 
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     esp32_rmt.register_rmt_channel(config)
 
     # Set pins
