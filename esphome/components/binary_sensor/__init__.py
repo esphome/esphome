@@ -78,9 +78,7 @@ from esphome.util import Registry
 
 CODEOWNERS = ["@esphome/core"]
 
-DEFAULT_INVALID_COOLDOWN_MS = (
-    1000  # Keep in sync with invalid_cooldown_ in automation.h
-)
+DEFAULT_INVALID_COOLDOWN_MS = 1000
 DEVICE_CLASSES = [
     DEVICE_CLASS_BATTERY,
     DEVICE_CLASS_BATTERY_CHARGING,
@@ -120,6 +118,7 @@ IS_PLATFORM_COMPONENT = True
 CONF_TIME_OFF = "time_off"
 CONF_TIME_ON = "time_on"
 CONF_TRIGGER_ON_INITIAL_STATE = "trigger_on_initial_state"
+CONF_MULTI_CLICK_ID = "multi_click_id"
 
 DEFAULT_DELAY = "1s"
 DEFAULT_TIME_OFF = "100ms"
@@ -136,7 +135,9 @@ BinarySensorPtr = BinarySensor.operator("ptr")
 # Triggers
 ClickDetector = binary_sensor_ns.class_("ClickDetector")
 DoubleClickDetector = binary_sensor_ns.class_("DoubleClickDetector")
-MultiClickBase = binary_sensor_ns.class_("MultiClickBase", automation.FiringComponent)
+MultiClickTracker = binary_sensor_ns.class_("MultiClickTracker", cg.Component)
+MultiClickAutomation = binary_sensor_ns.struct("MultiClickAutomation")
+MultiClickState = binary_sensor_ns.struct("MultiClickState")
 MultiClickTriggerEvent = binary_sensor_ns.struct("MultiClickTriggerEvent")
 
 
@@ -486,7 +487,6 @@ _BINARY_SENSOR_SCHEMA = (
             ),
             cv.Optional(CONF_ON_MULTI_CLICK): automation.validate_automation(
                 {
-                    cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(MultiClickBase),
                     cv.Required(CONF_TIMING): cv.All(
                         [parse_multi_click_timing_str],
                         validate_multi_click_timing,
@@ -506,7 +506,15 @@ _BINARY_SENSOR_SCHEMA = (
 )
 
 
+def _declare_multi_click_tracker(config: ConfigType) -> ConfigType:
+    """Give a sensor with on_multi_click the id of its tracker component."""
+    if CONF_ON_MULTI_CLICK in config:
+        config[CONF_MULTI_CLICK_ID] = cv.declare_id(MultiClickTracker)(None)
+    return config
+
+
 _BINARY_SENSOR_SCHEMA.add_extra(entity_duplicate_validator("binary_sensor"))
+_BINARY_SENSOR_SCHEMA.add_extra(_declare_multi_click_tracker)
 _BINARY_SENSOR_SCHEMA.add_extra(lazy_load_validator("zigbee", "validate_binary_sensor"))
 
 
@@ -592,12 +600,22 @@ async def _build_binary_sensor_automations(var, config):
         cg.new_Pvariable(conf[CONF_TRIGGER_ID])
     await automation.build_callback_automations(var, config, _CALLBACK_AUTOMATIONS)
 
-    if config.get(CONF_ON_MULTI_CLICK):
-        cg.add_define("USE_BINARY_SENSOR_MULTI_CLICK_TRIGGER")
     if config.get(CONF_ON_RAW_VALUE):
         cg.add_define("USE_BINARY_SENSOR_RAW_CALLBACK")
+    if multi_clicks := config.get(CONF_ON_MULTI_CLICK):
+        cg.add_define("USE_BINARY_SENSOR_MULTI_CLICK_TRIGGER")
+        await _build_multi_click_tracker(
+            var, config[CONF_ID], config[CONF_MULTI_CLICK_ID], multi_clicks
+        )
 
-    for conf in config.get(CONF_ON_MULTI_CLICK, []):
+
+async def _build_multi_click_tracker(
+    var: MockObj, sensor_id: ID, tracker_id: ID, multi_clicks: list[ConfigType]
+) -> None:
+    """One MultiClickTracker per sensor, with a PROGMEM entry and a state slot per automation."""
+    entries = []
+    builds = []
+    for conf in multi_clicks:
         timings = [
             cg.StructInitializer(
                 MultiClickTriggerEvent,
@@ -607,19 +625,39 @@ async def _build_binary_sensor_automations(var, config):
             )
             for tim in conf[CONF_TIMING]
         ]
-        table = cg.shared_progmem_array(
+        timing = cg.shared_progmem_array(
             "multi_click_timing", MultiClickTriggerEvent, cg.ArrayInitializer(*timings)
         )
-        callback = await automation.build_component_automation(
-            conf,
-            automation.FireCallback,
-            template_args=[MultiClickBase],
-            ctor_args=(var, table, len(timings)),
+        fire, build = automation.declare_automation_function([], conf)
+        builds.append(build)
+        entries.append(
+            cg.StructInitializer(
+                MultiClickAutomation,
+                ("timing", timing),
+                ("fire", fire),
+                ("invalid_cooldown", conf[CONF_INVALID_COOLDOWN].total_milliseconds),
+                ("timing_count", len(timings)),
+            )
         )
-        if (
-            cooldown := conf[CONF_INVALID_COOLDOWN]
-        ).total_milliseconds != DEFAULT_INVALID_COOLDOWN_MS:
-            cg.add(callback.set_invalid_cooldown(cooldown))
+    count = len(entries)
+    table = cg.shared_progmem_array(
+        f"{sensor_id.id}_multi_clicks",
+        MultiClickAutomation,
+        cg.ArrayInitializer(*entries),
+        share=False,
+    )
+    states_id = cg.unique_global_id(f"{sensor_id.id}_multi_click_states", None)
+    cg.add_global(cg.RawStatement(f"static {MultiClickState} {states_id.id}[{count}];"))
+    tracker = cg.new_Pvariable(
+        tracker_id,
+        var,
+        table,
+        cg.RawExpression(states_id.id),
+        count,
+    )
+    await cg.register_component(tracker, {})
+    for build in builds:
+        await build()
 
 
 @setup_entity("binary_sensor")
