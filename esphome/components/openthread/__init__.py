@@ -273,6 +273,10 @@ def set_sdkconfig_options(config: ConfigType) -> None:
             wifi.request_wifi_connect_state_listener()
         for name, value in BORDER_ROUTER_SDKCONFIG_OPTIONS.items():
             add_idf_sdkconfig_option(name, value)
+        if get_esp32_variant() == VARIANT_ESP32P4:
+            # ESP-IDF's prebuilt border router library for the ESP32-P4 is built with PPP
+            # support, which adds a slot to lwIP's netif and moves the fields behind it
+            add_idf_sdkconfig_option("CONFIG_LWIP_PPP_SUPPORT", True)
         if not rcp and CONF_WIFI in CORE.config:
             # The native 802.15.4 radio shares the RF frontend with Wi-Fi
             request_software_coexistence()
