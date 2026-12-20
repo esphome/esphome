@@ -96,6 +96,12 @@ class AudioPipeline final {
 
   void set_pause_state(bool pause_state);
 
+#ifdef USE_SPEAKER_MEDIA_PLAYER_CA_CERTIFICATE
+  /// @brief Sets the PEM-encoded CA certificate used as the sole trust anchor for HTTPS playback.
+  /// @param ca_certificate PEM-encoded certificate(s), or nullptr to use the built-in bundle
+  void set_ca_certificate(const char *ca_certificate) { this->ca_certificate_ = ca_certificate; }
+#endif
+
  protected:
   /// @brief Allocates the event group and info error queue.
   /// @return ESP_OK if successful or ESP_ERR_NO_MEM if it is unable to allocate all parts
@@ -126,6 +132,11 @@ class AudioPipeline final {
 
   std::string current_uri_{};
   const audio::AudioFile *current_audio_file_{nullptr};
+
+#ifdef USE_SPEAKER_MEDIA_PLAYER_CA_CERTIFICATE
+  // PEM-encoded CA certificate(s) for HTTPS playback, or nullptr for the built-in bundle
+  const char *ca_certificate_{nullptr};
+#endif
 
   audio::AudioFileType current_audio_file_type_;
   audio::AudioStreamInfo current_audio_stream_info_;

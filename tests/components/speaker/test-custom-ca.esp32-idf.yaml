@@ -1,0 +1,15 @@
+substitutions:
+  i2s_dout_pin: GPIO13
+
+packages:
+  i2s_audio: !include ../../test_build_components/common/i2s_audio/esp32-idf.yaml
+
+media_player:
+  - platform: speaker
+    id: speaker_media_player_id
+    ca_certificate_path: $component_dir/test_ca.pem
+    announcement_pipeline:
+      speaker: speaker_id
+      format: NONE
+
+<<: !include common-ca.yaml
