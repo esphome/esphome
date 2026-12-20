@@ -28,8 +28,10 @@ uint8_t luminance(const uint8_t *rgb) {
 int quantized_value(const TfLiteTensor *input, float unit, bool normalize, int min_value, int max_value) {
   const float scaled = normalize ? unit / 255.0f : unit;
   const float scale = input->params.scale != 0.0f ? input->params.scale : 1.0f;
-  const int value = static_cast<int>(std::lround(scaled / scale)) + input->params.zero_point;
-  return std::clamp(value, min_value, max_value);
+  // Saturate before rounding: a very small scale gives a value that does not fit an integer.
+  const float quantized = scaled / scale + static_cast<float>(input->params.zero_point);
+  return static_cast<int>(
+      std::lround(std::clamp(quantized, static_cast<float>(min_value), static_cast<float>(max_value))));
 }
 }  // namespace
 
@@ -80,16 +82,18 @@ bool ImageInputPipeline::fill(TfLiteTensor *input, const uint8_t *src, size_t si
 
   // One pass over the model's pixels, writing each element through the lookup table.
   // The source frame is sampled with nearest-neighbour scaling: the source column steps with an
-  // accumulator instead of a division per pixel, and gives the same column as x * frame_width / width.
+  // integer step and a carry instead of a division per pixel, and gives the same column as x * frame_width / width.
+  const size_t column_step = static_cast<size_t>(frame_width / this->width_);
+  const int column_carry = frame_width % this->width_;
   auto fill_with = [&](auto *dst, const auto *lut) {
     size_t pixel = 0;
     for (int y = 0; y < this->height_; y++) {
       const size_t source_row = scaled ? static_cast<size_t>(y) * frame_height / this->height_ : y;
       const uint8_t *row = src + source_row * frame_width * 3;
-      int source_x = 0;
+      size_t source_x = 0;
       int remainder = 0;
       for (int x = 0; x < this->width_; x++, pixel++) {
-        const uint8_t *rgb = row + static_cast<size_t>(scaled ? source_x : x) * 3;
+        const uint8_t *rgb = row + (scaled ? source_x : static_cast<size_t>(x)) * 3;
         if (gray) {
           dst[pixel] = lut[luminance(rgb)];
         } else {
@@ -98,8 +102,9 @@ bool ImageInputPipeline::fill(TfLiteTensor *input, const uint8_t *src, size_t si
           dst[pixel * 3 + 2] = lut[rgb[swap ? 0 : 2]];
         }
         if (scaled) {
-          remainder += frame_width;
-          while (remainder >= this->width_) {
+          source_x += column_step;
+          remainder += column_carry;
+          if (remainder >= this->width_) {
             remainder -= this->width_;
             source_x++;
           }
