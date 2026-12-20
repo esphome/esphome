@@ -3,7 +3,8 @@
 #include "esphome/core/defines.h"
 #if !defined(USE_ESP32) && defined(USE_ARDUINO)
 
-#include <ESPAsyncWebServer.h>
+// For ESPAsyncWebServer.h, which is included there with its deprecation warning silenced
+#include "web_server_base.h"
 
 #include <atomic>
 #include <cstddef>
@@ -109,7 +110,7 @@ class AsyncStreamResponse {
   // Only moves forward (pending, attached, disconnected), with plain stores (RP2040 has no read-modify-write) from
   // the network callbacks and the request's teardown; one byte keeps the three main loop flags below in the same word
   std::atomic<StreamState> state_{StreamState::STREAM_STATE_PENDING};
-  std::atomic<bool> ack_timed_out_{false};
+  std::atomic<uint8_t> ack_timed_out_{0};
   // Main loop only, apart from attach_() setting close_requested_ when the head was lost
   bool close_requested_{false};
   bool close_sent_{false};
