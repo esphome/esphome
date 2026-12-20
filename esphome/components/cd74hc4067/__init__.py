@@ -1,7 +1,7 @@
 from esphome import pins
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.const import CONF_DELAY, CONF_ID
+from esphome.const import CONF_DELAY
 from esphome.types import ConfigType
 
 AUTO_LOAD = ["sensor", "voltage_sampler"]
@@ -36,8 +36,7 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     await cg.add_pin(var.set_pin_s0, config[CONF_PIN_S0])
     await cg.add_pin(var.set_pin_s1, config[CONF_PIN_S1])
