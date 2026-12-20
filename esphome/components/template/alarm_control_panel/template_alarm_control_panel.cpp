@@ -75,6 +75,7 @@ void TemplateAlarmControlPanel::dump_config() {
 
 void TemplateAlarmControlPanel::setup() {
   this->current_state_ = ACP_STATE_DISARMED;
+#ifdef USE_ALARM_CONTROL_PANEL_PREFERENCES
   if (this->restore_mode_ == ALARM_CONTROL_PANEL_RESTORE_DEFAULT_DISARMED) {
     uint8_t value;
     this->pref_ = this->make_entity_preference<uint8_t>();
@@ -82,6 +83,7 @@ void TemplateAlarmControlPanel::setup() {
       this->current_state_ = static_cast<alarm_control_panel::AlarmControlPanelState>(value);
     }
   }
+#endif
   this->desired_state_ = this->current_state_;
 }
 

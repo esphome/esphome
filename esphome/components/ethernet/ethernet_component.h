@@ -239,13 +239,13 @@ class EthernetComponent final : public Component {
             ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS)
 
 #ifdef USE_ETHERNET_CONNECT_TRIGGER
-  Trigger<> *get_connect_trigger() { return &this->connect_trigger_; }
+  void set_on_connect(void (*callback)()) { this->on_connect_ = callback; }
 #endif
 #ifdef USE_ETHERNET_DISCONNECT_TRIGGER
-  Trigger<> *get_disconnect_trigger() { return &this->disconnect_trigger_; }
+  void set_on_disconnect(void (*callback)()) { this->on_disconnect_ = callback; }
 #endif
 #ifdef USE_ETHERNET_LINK_DETECT_TRIGGER
-  Trigger<> *get_link_detect_trigger() { return &this->link_detect_trigger_; }
+  void set_on_link_detected(void (*callback)()) { this->on_link_detected_ = callback; }
 #endif
 
  protected:
@@ -351,20 +351,21 @@ class EthernetComponent final : public Component {
   static constexpr uint32_t RESET_DELAY_MS = 10;
 #endif
 #if defined(USE_ETHERNET_W5500)
-  Wiznet5500lwIP *eth_{nullptr};
+  using Device = Wiznet5500lwIP;
 #elif defined(USE_ETHERNET_W5100)
-  Wiznet5100lwIP *eth_{nullptr};
+  using Device = Wiznet5100lwIP;
 #elif defined(USE_ETHERNET_W6100)
-  Wiznet6100lwIP *eth_{nullptr};
+  using Device = Wiznet6100lwIP;
 #elif defined(USE_ETHERNET_W6300)
-  Wiznet6300lwIPFixed *eth_{nullptr};
+  using Device = Wiznet6300lwIPFixed;
 #elif defined(USE_ETHERNET_ENC28J60)
-  ENC28J60lwIP *eth_{nullptr};
+  using Device = ENC28J60lwIP;
 #elif defined(USE_ETHERNET_USB)
-  NCMEthernetlwIP *eth_{nullptr};
+  using Device = NCMEthernetlwIP;
 #else
 #error "Unsupported RP2040 Ethernet type"
 #endif
+  Device *eth_{nullptr};
   uint32_t last_link_check_{0};
   uint8_t clk_pin_;
   uint8_t miso_pin_;
@@ -419,13 +420,13 @@ class EthernetComponent final : public Component {
 #endif
 
 #ifdef USE_ETHERNET_CONNECT_TRIGGER
-  Trigger<> connect_trigger_;
+  void (*on_connect_)(){nullptr};
 #endif
 #ifdef USE_ETHERNET_DISCONNECT_TRIGGER
-  Trigger<> disconnect_trigger_;
+  void (*on_disconnect_)(){nullptr};
 #endif
 #ifdef USE_ETHERNET_LINK_DETECT_TRIGGER
-  Trigger<> link_detect_trigger_;
+  void (*on_link_detected_)(){nullptr};
 #endif
  private:
   // Stores a pointer to a string literal (static storage duration).

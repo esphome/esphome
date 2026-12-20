@@ -152,8 +152,7 @@ async def to_code(config: ConfigType) -> None:
     args = []
     if config[CONF_USE_RMT]:
         args.append(_timing_initializer(config.get(CONF_RMT_TIMING)))
-    var = cg.new_Pvariable(config[CONF_ID], *args)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, *args)
     if config[CONF_USE_RMT]:
         esp32_rmt.register_rmt_channel(config)
 

@@ -1,5 +1,6 @@
 import esphome.codegen as cg
 from esphome.components import switch
+from esphome.components.const import CONF_RESTORE_ID
 import esphome.config_validation as cv
 from esphome.const import DEVICE_CLASS_SWITCH, ENTITY_CATEGORY_CONFIG
 from esphome.types import ConfigType
@@ -17,7 +18,6 @@ HaierTundraSwitchRestore = haier_tundra_ns.class_(
 )
 
 CONF_HAIER_TUNDRA_ID = "haier_tundra_id"
-CONF_RESTORE_ID = "restore_id"
 CONF_HEALTH_MODE = "health_mode"
 CONF_QUIET_MODE = "quiet_mode"
 CONF_TURBO_MODE = "turbo_mode"
