@@ -72,8 +72,10 @@ async def to_code(config: ConfigType) -> None:
     var = await cover.new_cover(config)
     await cg.register_component(var, config)
 
-    await automation.build_automation(
-        var.get_stop_trigger(), [], config[CONF_STOP_ACTION]
+    cg.add(
+        var.set_stop_action(
+            await automation.build_trigger_target([], config[CONF_STOP_ACTION])
+        )
     )
 
     # OPEN
@@ -91,8 +93,10 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_open_obstacle_current_threshold(open_obsticle_current_threshold))
 
     cg.add(var.set_open_duration(config[CONF_OPEN_DURATION]))
-    await automation.build_automation(
-        var.get_open_trigger(), [], config[CONF_OPEN_ACTION]
+    cg.add(
+        var.set_open_action(
+            await automation.build_trigger_target([], config[CONF_OPEN_ACTION])
+        )
     )
 
     # CLOSE
@@ -112,15 +116,19 @@ async def to_code(config: ConfigType) -> None:
         )
 
     cg.add(var.set_close_duration(config[CONF_CLOSE_DURATION]))
-    await automation.build_automation(
-        var.get_close_trigger(), [], config[CONF_CLOSE_ACTION]
+    cg.add(
+        var.set_close_action(
+            await automation.build_trigger_target([], config[CONF_CLOSE_ACTION])
+        )
     )
 
     cg.add(var.set_obstacle_rollback(config[CONF_OBSTACLE_ROLLBACK]))
     cg.add_optional(var.set_max_duration, config.get(CONF_MAX_DURATION))
     cg.add(var.set_malfunction_detection(config[CONF_MALFUNCTION_DETECTION]))
-    if malfunction_action := config.get(CONF_MALFUNCTION_ACTION):
-        await automation.build_automation(
-            var.get_malfunction_trigger(), [], malfunction_action
+    if (malfunction_action := config.get(CONF_MALFUNCTION_ACTION)) is not None:
+        cg.add_define("USE_CURRENT_BASED_MALFUNCTION_TRIGGER")
+        callback = await automation.build_trigger_callback(
+            [], malfunction_action, params=[]
         )
+        cg.add(var.set_on_malfunction(callback))
     cg.add(var.set_start_sensing_delay(config[CONF_START_SENSING_DELAY]))

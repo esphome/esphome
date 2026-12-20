@@ -109,8 +109,7 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 
 async def to_code(config: ConfigType) -> None:
     source = await cg.get_variable(config[CONF_SENSOR_ID])
-    var = cg.new_Pvariable(config[CONF_ID], source)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, source)
     await sensor.register_sensor(var, config)
 
     if (period := config.get(CONF_PERIOD)) is not None:
@@ -120,6 +119,8 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_fixed_interval(config[CONF_INTERVAL]))
     cg.add(var.set_report(config[CONF_REPORT]))
     cg.add(var.set_restore(config[CONF_RESTORE]))
+    if config[CONF_RESTORE]:
+        cg.add_define("USE_PERIOD_DELTA_PREFERENCES")
 
 
 automation.register_apply_action(

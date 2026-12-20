@@ -15,4 +15,5 @@ ethernet:
   on_connect:
     - logger.log: "Ethernet connected!"
   on_disconnect:
+    - delay: 1s
     - logger.log: "Ethernet disconnected!"
