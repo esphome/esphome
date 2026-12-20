@@ -248,3 +248,5 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_clk_glitch_filter(True))
     # The default, but the bus asks for an interrupt that keeps running while flash is busy.
     add_idf_sdkconfig_option("CONFIG_SPI_SLAVE_ISR_IN_IRAM", True)  # NOLINT
+    # The pump task's driver calls: waiting for flash there loses back-to-back transfers.
+    add_idf_sdkconfig_option("CONFIG_SPI_SLAVE_IN_IRAM", True)  # NOLINT
