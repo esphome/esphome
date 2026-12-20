@@ -59,6 +59,7 @@ from ..tflite_audio_engine import (
     FEATURES_STEP_RANGE,
     RING_BUFFER_DURATION_SCHEMA,
     AudioEngine,
+    init_models,
     setup_engine,
     validate_task_core,
 )
@@ -647,7 +648,7 @@ async def to_code(config):
     await setup_engine(engine, config, config.get(CONF_TASK_STACK_IN_PSRAM, False))
 
     entries = _model_entries(config)
-    cg.add(engine.init_models(len(entries)))
+    init_models(engine, config[CONF_ENGINE_ID], len(entries))
     # Every entry but the voice activity model is a wake word.
     cg.add(var.init_wake_word_models(len(entries) - (CONF_VAD in config)))
 
