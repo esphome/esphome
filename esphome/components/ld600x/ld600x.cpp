@@ -1202,7 +1202,7 @@ void LD600XComponent::try_apply_pending_area_(uint8_t reported_kind) {
 }
 
 void LD600XComponent::init_area_id_pref_() {
-#ifdef USE_SELECT
+#ifdef USE_LD600X_AREA_ID_PREFERENCES
   if (this->area_id_select_ == nullptr) {
     return;
   }
@@ -1224,7 +1224,7 @@ void LD600XComponent::init_area_id_pref_() {
 }
 
 void LD600XComponent::save_area_id_pref_(uint8_t value) {
-#ifdef USE_SELECT
+#ifdef USE_LD600X_AREA_ID_PREFERENCES
   if (!this->area_id_pref_initialized_) {
     return;
   }
@@ -1233,7 +1233,7 @@ void LD600XComponent::save_area_id_pref_(uint8_t value) {
 }
 
 void LD600XComponent::init_version_pref_() {
-#ifdef USE_TEXT_SENSOR
+#ifdef USE_LD600X_VERSION_PREFERENCES
   if (this->ota_version_text_sensor_ == nullptr) {
     return;
   }
@@ -1249,7 +1249,7 @@ void LD600XComponent::init_version_pref_() {
 }
 
 void LD600XComponent::save_version_pref_(const char *value) {
-#ifdef USE_TEXT_SENSOR
+#ifdef USE_LD600X_VERSION_PREFERENCES
   if (!this->version_pref_initialized_) {
     return;
   }
