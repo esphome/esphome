@@ -360,6 +360,16 @@ void APIConnection::check_keepalive_(uint32_t now) {
   }
 }
 
+void APIConnection::on_ping_request() {
+  PingResponse resp;
+  if (this->send_message(resp))
+    return;
+  // The send buffer is full, as it often is while audio streams; the client only needs the answer before its
+  // ping times out, so queue it at the front of the batch, as check_keepalive_ queues its own ping
+  ESP_LOGV(TAG, "Buffer full, ping response queued");
+  this->schedule_message_front_(nullptr, PingResponse::MESSAGE_TYPE, PingResponse::ESTIMATED_SIZE);
+}
+
 void APIConnection::process_active_iterator_() {
   // Caller ensures active_iterator_ != NONE
   if (this->active_iterator_ == ActiveIterator::LIST_ENTITIES) {
@@ -2505,6 +2515,7 @@ uint16_t APIConnection::dispatch_message_(const DeferredBatch::BatchItem &item, 
     case ListEntitiesDoneResponse::MESSAGE_TYPE:
     case DisconnectRequest::MESSAGE_TYPE:
     case PingRequest::MESSAGE_TYPE:
+    case PingResponse::MESSAGE_TYPE:
       func = &try_send_empty_message;
       break;
     default:
@@ -2520,11 +2531,14 @@ uint16_t APIConnection::try_send_empty_message(EntityBase *entity, APIConnection
   ListEntitiesDoneResponse done;
   DisconnectRequest disconnect;
   PingRequest ping;
+  PingResponse pong;
   const ProtoMessage *msg = &done;
   if (conn->batch_message_type_ == DisconnectRequest::MESSAGE_TYPE) {
     msg = &disconnect;
   } else if (conn->batch_message_type_ == PingRequest::MESSAGE_TYPE) {
     msg = &ping;
+  } else if (conn->batch_message_type_ == PingResponse::MESSAGE_TYPE) {
+    msg = &pong;
   }
 #else
   const void *msg = nullptr;
