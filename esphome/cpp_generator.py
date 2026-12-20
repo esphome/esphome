@@ -828,6 +828,9 @@ def word_only_buffer(owner: ID, words: int, *, psram: bool = False) -> "MockObj"
         raise TypeError(
             f"word_only_buffer() takes the size in words as an int, got {words!r}"
         )
+    # Checked before the path is chosen, so every target rejects it the same way
+    if words < 1:
+        raise ValueError(f"word_only_buffer() needs at least one word, got {words}")
     uint32 = MockObj("uint32_t", "::")
     if word_only_heap_used(psram=psram):
         # Qualified: generated IDs share the global namespace
