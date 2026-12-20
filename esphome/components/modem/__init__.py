@@ -4,7 +4,11 @@ from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components.const import CONF_RTS_PIN
 from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
-from esphome.components.network import add_use_address, require_ipv4
+from esphome.components.network import (
+    add_use_address,
+    get_network_priority,
+    require_ipv4,
+)
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BAUD_RATE,
@@ -208,6 +212,8 @@ async def to_code(config: ConfigType) -> None:
     tx = await cg.gpio_pin_expression(config[CONF_TX_PIN])
     rx = await cg.gpio_pin_expression(config[CONF_RX_PIN])
     var = cg.new_Pvariable(config[CONF_ID], tx, rx, model, factory, config[CONF_APN])
+    if (prio := get_network_priority(DOMAIN)) is not None:
+        cg.set_setup_priority(var, prio)
 
     cg.add(var.set_reboot_timeout(config[CONF_REBOOT_TIMEOUT]))
     add_use_address(var, config[CONF_USE_ADDRESS])
