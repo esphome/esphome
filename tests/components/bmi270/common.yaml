@@ -1,3 +1,22 @@
+binary_sensor:
+  - platform: bmi270
+    bmi270_id: bmi270_motion
+    type: any_motion
+    name: "BMI270 Any motion"
+    duration: 200ms
+    threshold: 0.1g
+  - platform: bmi270
+    bmi270_id: bmi270_motion
+    type: no_motion
+    name: "BMI270 No motion"
+    duration: 100ms
+    threshold: 70mg
+  - platform: bmi270
+    bmi270_id: bmi270_motion
+    type: significant_motion
+    name: "BMI270 Significant motion"
+    duration: 5s
+
 sensor:
   - platform: bmi270
     bmi270_id: bmi270_motion
@@ -84,6 +103,19 @@ motion:
       x: y
       y: x
       z: -z
+    power_save_enabled: true
+    fifo_self_wakeup: false
+    interrupts:
+      any_motion: pin1
+      no_motion: pin2
+      significant_motion: [pin1, pin2]
+    pin1:
+      active_high: true
+      open_drain: true
+      output_enabled: true
+    pin2:
+      output_enabled: true
+      input_enabled: true
 
 button:
   - platform: template

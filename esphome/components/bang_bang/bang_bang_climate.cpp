@@ -154,32 +154,25 @@ void BangBangClimate::switch_to_action_(climate::ClimateAction action) {
     return;
   }
 
-  if (this->prev_trigger_ != nullptr) {
-    this->prev_trigger_->stop_action();
-    this->prev_trigger_ = nullptr;
-  }
-  Trigger<> *trig;
+  this->prev_action_.stop_action();
+  TriggerTarget<> next;
   switch (action) {
     case climate::CLIMATE_ACTION_OFF:
     case climate::CLIMATE_ACTION_IDLE:
-      trig = &this->idle_trigger_;
+      next = this->idle_action_;
       break;
     case climate::CLIMATE_ACTION_COOLING:
-      trig = &this->cool_trigger_;
+      next = this->cool_action_;
       break;
     case climate::CLIMATE_ACTION_HEATING:
-      trig = &this->heat_trigger_;
+      next = this->heat_action_;
       break;
     default:
-      trig = nullptr;
+      ESP_LOGW(TAG, "trig not set - unsupported action");
   }
-  if (trig != nullptr) {
-    trig->trigger();
-  } else {
-    ESP_LOGW(TAG, "trig not set - unsupported action");
-  }
+  next.trigger();
   this->action = action;
-  this->prev_trigger_ = trig;
+  this->prev_action_ = next;
   this->publish_state();
 }
 
@@ -198,10 +191,6 @@ void BangBangClimate::set_away_config(const BangBangClimateTargetTempConfig &awa
   this->supports_away_ = true;
   this->away_config_ = away_config;
 }
-
-Trigger<> *BangBangClimate::get_idle_trigger() { return &this->idle_trigger_; }
-Trigger<> *BangBangClimate::get_cool_trigger() { return &this->cool_trigger_; }
-Trigger<> *BangBangClimate::get_heat_trigger() { return &this->heat_trigger_; }
 
 void BangBangClimate::dump_config() {
   LOG_CLIMATE("", "Bang Bang Climate", this);

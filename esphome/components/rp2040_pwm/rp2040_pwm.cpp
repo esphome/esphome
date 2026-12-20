@@ -15,6 +15,9 @@ namespace esphome::rp2040_pwm {
 
 ESPHOME_LOG_TAG(TAG, "rp2040_pwm");
 
+// 8.4 fixed point clock divider
+static constexpr float MAX_DIVIDER = 255.9375f;
+
 void RP2040PWM::setup() { this->setup_pwm_(); }
 
 void RP2040PWM::setup_pwm_() {
@@ -25,7 +28,16 @@ void RP2040PWM::setup_pwm_() {
   if (divider < 1.0f) {
     divider = 1.0f;
   }
-  uint16_t wrap = clock / divider / this->frequency_ - 1;
+  uint16_t wrap;
+  if (divider > MAX_DIVIDER) {
+    // The divider has 8 integer bits; a larger one would wrap to a much higher frequency.
+    divider = MAX_DIVIDER;
+    wrap = UINT16_MAX;
+    ESP_LOGW(TAG, "%.3f Hz is below the lowest frequency of %.3f Hz at this clock, using that", this->frequency_,
+             clock / MAX_DIVIDER / 65536.0f);
+  } else {
+    wrap = clock / divider / this->frequency_ - 1;
+  }
   this->wrap_ = wrap;
   ESP_LOGD(TAG, "divider=%.5f, wrap=%d, clock=%d", divider, wrap, clock);
 
