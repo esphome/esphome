@@ -66,8 +66,8 @@ ESPHOME_ALWAYS_INLINE inline bool is_connected() {
 }
 
 /// The network interface currently providing connectivity, in priority order when more than one
-/// is connected. Modem has no value yet (no matching API wire value); a device reachable only
-/// over modem reports NETWORK_TYPE_NONE, same as no interface being connected at all.
+/// is connected. Modem has no value yet (no matching API wire value); while a modem is the primary
+/// connected interface the result is NETWORK_TYPE_NONE, same as no interface being connected at all.
 /// Numbered to match api::enums::NetworkType so api_connection.cpp can cast instead of switching;
 /// keep the two in sync.
 enum class NetworkType : uint8_t {
@@ -77,9 +77,9 @@ enum class NetworkType : uint8_t {
   NETWORK_TYPE_THREAD = 3,
 };
 
-/// Return which interface the device is currently reachable through. Uses the same
-/// wifi-vs-ethernet priority pivot as get_use_address_to() (USE_NETWORK_PRIMARY_INTERFACE_WIFI),
-/// so the reported interface always matches the address a client would actually use.
+/// Return which interface the device is currently reachable through. Uses the same order as
+/// get_use_address_to() and get_ip_addresses(): ethernet, modem, wifi, thread, with wifi lifted
+/// to the front by USE_NETWORK_PRIMARY_INTERFACE_WIFI.
 ESPHOME_ALWAYS_INLINE inline NetworkType get_network_type() {
 #if defined(USE_NETWORK_PRIMARY_INTERFACE_WIFI) && defined(USE_WIFI)
   if (wifi::global_wifi_component != nullptr && wifi::global_wifi_component->is_connected())
@@ -89,6 +89,12 @@ ESPHOME_ALWAYS_INLINE inline NetworkType get_network_type() {
 #ifdef USE_ETHERNET
   if (ethernet::global_eth_component != nullptr && ethernet::global_eth_component->is_connected())
     return NetworkType::NETWORK_TYPE_ETHERNET;
+#endif
+
+#ifdef USE_MODEM
+  // No wire value for modem yet; never report a lower-priority wifi link while the modem is up
+  if (modem::global_modem_component != nullptr && modem::global_modem_component->is_connected())
+    return NetworkType::NETWORK_TYPE_NONE;
 #endif
 
 #if !defined(USE_NETWORK_PRIMARY_INTERFACE_WIFI) && defined(USE_WIFI)
