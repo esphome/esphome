@@ -118,6 +118,7 @@ class BluetoothConnection final : public ble_device_base::GattClientListener {
   void on_notify_state(uint16_t handle, bool enabled, int error) override;
   void on_notify_data(uint16_t handle, const uint8_t *data, uint16_t len) override;
   void on_pairing_result(int status) override;
+  void on_rssi(int8_t rssi, uint8_t addr_type) override;
 
  protected:
   friend class bluetooth_proxy::BluetoothProxy;
@@ -193,6 +194,13 @@ class BluetoothConnection final : public ble_device_base::GattClientListener {
       backend->stream_service_batch(*this);
     } else {
       this->send_service_for_discovery_();
+    }
+  }
+  /// Ask for the RSSI of the open connection; backends without read_rssi() skip it.
+  template<typename Backend> void read_rssi_(Backend *backend) {
+    if constexpr (requires { backend->read_rssi(); }) {
+      if (this->connected())
+        backend->read_rssi();
     }
   }
   /// Park the stream without services-done and free any held table: an

@@ -22,6 +22,11 @@ ESPHOME_LOG_TAG(TAG, "bluetooth_proxy");
 static_assert(sizeof(((api::BluetoothLERawAdvertisement *) nullptr)->data) == 62,
               "BLE advertisement data array size mismatch");
 
+#ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
+static constexpr uint32_t RSSI_INTERVAL_ID = 0;
+static constexpr uint32_t RSSI_INTERVAL_MS = 30000;
+#endif
+
 BluetoothProxy::BluetoothProxy() { global_bluetooth_proxy = this; }
 
 // The neutral enum's values are the wire values.
@@ -72,6 +77,12 @@ void BluetoothProxy::setup() {
 #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
   this->connections_free_response_.limit = BLUETOOTH_PROXY_MAX_CONNECTIONS;
   this->connections_free_response_.free = BLUETOOTH_PROXY_MAX_CONNECTIONS;
+  this->set_interval(RSSI_INTERVAL_ID, RSSI_INTERVAL_MS, [this]() {
+    for (uint8_t i = 0; i < this->connection_count_; i++) {
+      auto *connection = this->connections_[i];
+      connection->read_rssi_(connection->backend_);
+    }
+  });
 #endif
 
   // Capture the configured scan mode from YAML before any API changes

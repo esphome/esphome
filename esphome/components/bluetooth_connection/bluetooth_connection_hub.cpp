@@ -96,6 +96,16 @@ void BluetoothConnection::on_pairing_result(int status) {
   this->proxy_->send_device_pairing(this->address_, status);
 }
 
+void BluetoothConnection::on_rssi(int8_t rssi, uint8_t addr_type) {
+  if (!this->connected())
+    return;
+  // Some devices stop advertising while connected. An advertisement without data
+  // updates only the RSSI; the client keeps the data it already has.
+  const uint8_t no_data = 0;
+  this->proxy_->on_raw_advertisement_(
+      {.address = this->address_, .data = &no_data, .data_len = 0, .rssi = rssi, .addr_type = addr_type});
+}
+
 void BluetoothConnection::reset_connection_(conn_err_t reason) {
   if (this->pending_error_ != 0) {
     reason = this->pending_error_;

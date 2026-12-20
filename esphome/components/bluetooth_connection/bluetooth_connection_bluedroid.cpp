@@ -357,6 +357,10 @@ int BluedroidGattClient::update_connection_params(uint16_t min_interval, uint16_
   return this->update_conn_params_(min_interval, max_interval, latency, timeout, "custom");
 }
 
+int BluedroidGattClient::read_rssi() {
+  return this->check_and_log_error_("esp_ble_gap_read_rssi", esp_ble_gap_read_rssi(this->remote_bda_));
+}
+
 void BluedroidGattClient::release_services() {
   this->service_total_ = 0;
   // Always set: terminates any in-flight stream on every cache config.
@@ -883,6 +887,13 @@ void BluedroidGattClient::gap_event_handler(esp_gap_ble_cb_event_t event, esp_bl
         break;
       this->listener_->on_pairing_result(
           param->ble_security.auth_cmpl.success ? 0 : param->ble_security.auth_cmpl.fail_reason);
+      break;
+    }
+    case ESP_GAP_BLE_READ_RSSI_COMPLETE_EVT: {
+      const auto &result = param->read_rssi_cmpl;
+      // 127 means the controller has no reading
+      if (this->check_addr_(result.remote_addr) && result.status == ESP_BT_STATUS_SUCCESS && result.rssi != 127)
+        this->listener_->on_rssi(result.rssi, this->remote_addr_type_);
       break;
     }
     default:

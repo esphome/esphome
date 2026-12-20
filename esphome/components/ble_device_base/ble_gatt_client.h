@@ -96,6 +96,7 @@ class GattClientListener {
   virtual void on_notify_state(uint16_t handle, bool enabled, int error) {}
   virtual void on_notify_data(uint16_t handle, const uint8_t *data, uint16_t len) {}
   virtual void on_pairing_result(int status) {}
+  virtual void on_rssi(int8_t rssi, uint8_t addr_type) {}
 };
 
 // The BLEGattConnection op surface, asserted where the alias binds
