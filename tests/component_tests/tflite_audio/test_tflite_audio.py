@@ -8,6 +8,8 @@ import pytest
 from esphome.components import tflite_audio
 from esphome.components.tflite_model_io.model_reader import ModelIo, TensorSpec
 import esphome.config_validation as cv
+from esphome.const import PlatformFramework
+from tests.component_tests.types import SetCoreConfigCallable
 
 FIXTURE = Path(__file__).parents[2] / "components" / "tflite_audio" / "model.tflite"
 STREAMING_INPUT = TensorSpec(shape=(1, 3, 40), type="int8")
@@ -187,6 +189,12 @@ def test_manifest_of_another_kind_supplies_nothing() -> None:
     assert not tflite_audio.manifest_values({"model": "digit.tflite"})
 
 
+def test_manifest_naming_a_wake_word_needs_its_micro_section() -> None:
+    manifest = {"version": 2, "wake_word": "hey", "mirco": {}}
+    with pytest.raises(cv.Invalid, match="Invalid model manifest.*micro"):
+        tflite_audio.manifest_values(manifest)
+
+
 def test_wake_word_manifest_without_its_micro_section_is_rejected() -> None:
     manifest = {"type": "micro", "version": 2, "mirco": {}}
     with pytest.raises(cv.Invalid, match="Invalid model manifest.*micro"):
@@ -286,3 +294,40 @@ def test_the_output_class_reaches_the_component(
     main_cpp = generate_main(component_config_path("output_index.yaml"))
 
     assert "set_output_index(1);" in main_cpp
+
+
+def _stack_entries(*placements: bool | None) -> list[dict]:
+    return [
+        _entry(**({} if p is None else {"task_stack_in_psram": p})) for p in placements
+    ]
+
+
+@pytest.mark.parametrize(
+    "placements", [(True, True), (False, False), (True, None), (None, None)]
+)
+def test_models_sharing_an_engine_may_agree_on_the_stack(
+    set_core_config: SetCoreConfigCallable, placements: tuple
+) -> None:
+    entries = _stack_entries(*placements)
+    set_core_config(PlatformFramework.ESP32_IDF, full_config={"tflite_audio": entries})
+    assert tflite_audio._validate_shared_stack(entries[0]) is entries[0]
+
+
+def test_models_sharing_an_engine_cannot_disagree_on_the_stack(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    entries = _stack_entries(True, False)
+    set_core_config(PlatformFramework.ESP32_IDF, full_config={"tflite_audio": entries})
+    with pytest.raises(cv.Invalid, match="task_stack_in_psram"):
+        tflite_audio._validate_shared_stack(entries[1])
+
+
+def test_models_on_different_engines_may_differ_on_the_stack(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    entries = [
+        _entry(task_stack_in_psram=True, features_step_size=20),
+        _entry(task_stack_in_psram=False),
+    ]
+    set_core_config(PlatformFramework.ESP32_IDF, full_config={"tflite_audio": entries})
+    assert tflite_audio._validate_shared_stack(entries[1]) is entries[1]
