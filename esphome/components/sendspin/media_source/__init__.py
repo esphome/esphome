@@ -65,8 +65,8 @@ def _migrate_formats(config: ConfigType) -> ConfigType:
         )
         config[CONF_FORMATS] = [
             {
-                CONF_SAMPLE_RATE: config.get(CONF_SAMPLE_RATE, 48000),
-                CONF_BITS_PER_SAMPLE: config.get(CONF_BITS_PER_SAMPLE, 16),
+                CONF_SAMPLE_RATE: config.pop(CONF_SAMPLE_RATE, 48000),
+                CONF_BITS_PER_SAMPLE: config.pop(CONF_BITS_PER_SAMPLE, 16),
             }
         ]
     elif not has_formats:
