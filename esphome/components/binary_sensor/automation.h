@@ -2,12 +2,9 @@
 
 #include <cinttypes>
 #include <type_traits>
-#include <utility>
 
 #include "esphome/core/component.h"
-#include "esphome/core/automation.h"
 #include "esphome/core/hal.h"
-#include "esphome/core/helpers.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
 
 namespace esphome::binary_sensor {
@@ -60,13 +57,12 @@ struct MultiClickState {
   bool valid;
 };
 
-/// The on_multi_click state machines of one binary sensor: one Component and one state callback
-/// for all of the sensor's on_multi_click automations.
-class MultiClickTracker final : public Component {
+/// Tracks the presses of one binary sensor for its timed triggers: one Component and one state
+/// callback for all of the sensor's on_multi_click automations.
+class PressTracker final : public Component {
  public:
   /// `automations` is a codegen PROGMEM table and `states` a codegen static array, both `count` long.
-  MultiClickTracker(BinarySensor *parent, const MultiClickAutomation *automations, MultiClickState *states,
-                    uint8_t count)
+  PressTracker(BinarySensor *parent, const MultiClickAutomation *automations, MultiClickState *states, uint8_t count)
       : parent_(parent), automations_(automations), states_(states), count_(count) {}
 
   void setup() override {
@@ -75,9 +71,6 @@ class MultiClickTracker final : public Component {
   }
 
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
-
-  MultiClickTracker(const MultiClickTracker &) = delete;
-  MultiClickTracker &operator=(const MultiClickTracker &) = delete;
 
  protected:
   void on_state_(bool state);

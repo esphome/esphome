@@ -16,12 +16,12 @@ constexpr uint32_t MULTICLICK_COOLDOWN_ID = 1;
 constexpr uint32_t MULTICLICK_IS_VALID_ID = 2;
 constexpr uint32_t MULTICLICK_IS_NOT_VALID_ID = 3;
 constexpr uint32_t TIMERS_PER_AUTOMATION = 4;
-// A timing event with no maximum length
+// A timing event with no maximum length; matches NO_MAX_LENGTH in __init__.py
 constexpr uint32_t NO_MAX_LENGTH = 4294967294UL;
 
 static uint32_t timer_id(uint8_t index, uint32_t timer) { return index * TIMERS_PER_AUTOMATION + timer; }
 
-void MultiClickTracker::on_state_(bool state) {
+void PressTracker::on_state_(bool state) {
   // Handle duplicate events
   if (state == this->last_state_) {
     return;
@@ -32,7 +32,7 @@ void MultiClickTracker::on_state_(bool state) {
   }
 }
 
-void MultiClickTracker::step_(uint8_t index, bool state) {
+void PressTracker::step_(uint8_t index, bool state) {
   MultiClickState &st = this->states_[index];
   // Cooldown: Do not immediately try matching after having invalid timing
   if (st.in_cooldown) {
@@ -90,7 +90,7 @@ void MultiClickTracker::step_(uint8_t index, bool state) {
 
   st.at_index = at_index + 1;
 }
-void MultiClickTracker::schedule_cooldown_(uint8_t index) {
+void PressTracker::schedule_cooldown_(uint8_t index) {
   const uint32_t cooldown = progmem_load(&this->automations_[index]).invalid_cooldown;
   ESP_LOGV(TAG, "Multi Click: Invalid length of press, starting cooldown of %" PRIu32 " ms", cooldown);
   this->states_[index].in_cooldown = true;
@@ -101,7 +101,7 @@ void MultiClickTracker::schedule_cooldown_(uint8_t index) {
   this->states_[index].at_index = 0;
   this->cancel_timers_(index);
 }
-void MultiClickTracker::schedule_is_valid_(uint8_t index, uint32_t min_length) {
+void PressTracker::schedule_is_valid_(uint8_t index, uint32_t min_length) {
   if (min_length == 0) {
     this->states_[index].valid = true;
     return;
@@ -113,7 +113,7 @@ void MultiClickTracker::schedule_is_valid_(uint8_t index, uint32_t min_length) {
     this->states_[index].valid = true;
   });
 }
-void MultiClickTracker::schedule_is_not_valid_(uint8_t index, uint32_t max_length) {
+void PressTracker::schedule_is_not_valid_(uint8_t index, uint32_t max_length) {
   this->set_timeout(timer_id(index, MULTICLICK_IS_NOT_VALID_ID), max_length, [this, index]() {
     ESP_LOGV(TAG, "Multi Click: You waited too long to %s.",
              this->parent_->state ? LOG_STR_LITERAL("RELEASE") : LOG_STR_LITERAL("PRESS"));
@@ -121,15 +121,15 @@ void MultiClickTracker::schedule_is_not_valid_(uint8_t index, uint32_t max_lengt
     this->schedule_cooldown_(index);
   });
 }
-void MultiClickTracker::schedule_trigger_(uint8_t index, uint32_t delay) {
+void PressTracker::schedule_trigger_(uint8_t index, uint32_t delay) {
   this->set_timeout(timer_id(index, MULTICLICK_TRIGGER_ID), delay, [this, index]() { this->trigger_(index); });
 }
-void MultiClickTracker::cancel_timers_(uint8_t index) {
+void PressTracker::cancel_timers_(uint8_t index) {
   this->cancel_timeout(timer_id(index, MULTICLICK_TRIGGER_ID));
   this->cancel_timeout(timer_id(index, MULTICLICK_IS_VALID_ID));
   this->cancel_timeout(timer_id(index, MULTICLICK_IS_NOT_VALID_ID));
 }
-void MultiClickTracker::trigger_(uint8_t index) {
+void PressTracker::trigger_(uint8_t index) {
   ESP_LOGV(TAG, "Multi Click: Hooray, multi click is valid. Triggering!");
   this->states_[index].at_index = 0;
   this->cancel_timers_(index);

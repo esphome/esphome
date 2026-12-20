@@ -20,7 +20,7 @@ def test_multi_click_tracker(generate_main: Callable[[str | Path], str]) -> None
     assert len(timings) == 2
     single, long_press = timings
     trackers = re.findall(
-        r"binary_sensor::MultiClickTracker\((\w+), (\w+), (\w+), (\d+)\);", main_cpp
+        r"binary_sensor::PressTracker\((\w+), (\w+), (\w+), (\d+)\);", main_cpp
     )
     assert [(sensor, count) for sensor, _, _, count in trackers] == [
         ("button_a", "2"),
