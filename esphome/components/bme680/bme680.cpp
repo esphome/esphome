@@ -47,6 +47,12 @@ bool BME680Component::setup_registers_() {
   if (!this->read_byte(BME680_REGISTER_CHIPID, &chip_id) || chip_id != 0x61) {
     return false;
   }
+  // BME688 shares chip id 0x61 with the BME680; register 0xF0 (variant_id) tells them apart.
+  uint8_t variant_id = 0;
+  if (!this->read_byte(0xF0, &variant_id)) {
+    return false;
+  }
+  this->bme688_ = variant_id == 0x01;
 
   // Read calibration
   uint8_t coeff1[25];
@@ -115,7 +121,7 @@ bool BME680Component::setup_registers_() {
   }
 
   // Gas 1 control register: run gas, heater profile 0
-  if (!this->update_register(BME680_REGISTER_CONTROL_GAS1, 0b00011111, 1 << 4)) {
+  if (!this->update_register(BME680_REGISTER_CONTROL_GAS1, 0b00111111, (this->bme688_ ? 2 : 1) << 4)) {
     return false;
   }
 
@@ -145,6 +151,7 @@ bool BME680Component::setup_registers_() {
 
 void BME680Component::dump_config() {
   ESP_LOGCONFIG(TAG, "BME680:");
+  ESP_LOGCONFIG(TAG, "  Variant: %s", this->bme688_ ? LOG_STR_LITERAL("BME688") : LOG_STR_LITERAL("BME680"));
   LOG_I2C_DEVICE(this);
   ESP_LOGCONFIG(TAG, "  IIR Filter: %s", LOG_STR_ARG(IIRFilterStrings::get_log_str(this->iir_filter_)));
   LOG_UPDATE_INTERVAL(this);
@@ -225,8 +232,8 @@ uint8_t BME680Component::calc_heater_duration_(uint16_t duration) {
   return duration_value;
 }
 void BME680Component::read_data_() {
-  uint8_t data[15];
-  if (!this->status_comm_result(this->read_bytes(BME680_REGISTER_FIELD0, data, 15))) {
+  uint8_t data[17];
+  if (!this->status_comm_result(this->read_bytes(BME680_REGISTER_FIELD0, data, 17))) {
     PUBLISH_STATE(this->temperature_sensor_, NAN);
     PUBLISH_STATE(this->pressure_sensor_, NAN);
     PUBLISH_STATE(this->humidity_sensor_, NAN);
@@ -238,16 +245,20 @@ void BME680Component::read_data_() {
   uint32_t raw_temperature = encode_uint24(data[5], data[6], data[7]) >> 4;
   uint32_t raw_pressure = encode_uint24(data[2], data[3], data[4]) >> 4;
   uint32_t raw_humidity = encode_uint16(data[8], data[9]);
-  uint16_t raw_gas = encode_uint16(data[13], data[14]) >> 6;
-  uint8_t gas_range = low_nibble(data[14]);
+  // BME680: gas in 0x2A/0x2B; BME688: 0x2C/0x2D.
+  const uint8_t gas_msb = this->bme688_ ? data[15] : data[13];
+  const uint8_t gas_lsb = this->bme688_ ? data[16] : data[14];
+  uint16_t raw_gas = encode_uint16(gas_msb, gas_lsb) >> 6;
+  uint8_t gas_range = low_nibble(gas_lsb);
 
   float temperature = this->calc_temperature_(raw_temperature);
   float pressure = this->calc_pressure_(raw_pressure);
   float humidity = this->calc_humidity_(raw_humidity);
-  float gas_resistance = this->calc_gas_resistance_(raw_gas, gas_range);
+  float gas_resistance =
+      this->bme688_ ? calc_gas_resistance_high_(raw_gas, gas_range) : this->calc_gas_resistance_(raw_gas, gas_range);
 
-  bool gas_valid = (data[14] >> 5) & 1;
-  bool heat_stable = (data[14] >> 4) & 1;
+  bool gas_valid = (gas_lsb >> 5) & 1;
+  bool heat_stable = (gas_lsb >> 4) & 1;
   if (this->heater_temperature_ == 0 || this->heater_duration_ == 0)
     heat_stable = true;  // Allow reporting gas resistance when heater is disabled
 
@@ -420,6 +431,12 @@ uint32_t BME680Component::calc_meas_duration_() {
 void BME680Component::set_heater(uint16_t heater_temperature, uint16_t heater_duration) {
   this->heater_temperature_ = heater_temperature;
   this->heater_duration_ = heater_duration;
+}
+
+float BME680Component::calc_gas_resistance_high_(uint16_t raw_gas, uint8_t range) {
+  const uint32_t var1 = UINT32_C(262144) >> range;
+  const int32_t var2 = 4096 + ((int32_t) raw_gas - 512) * 3;
+  return 1000000.0f * (float) var1 / (float) var2;
 }
 
 }  // namespace esphome::bme680

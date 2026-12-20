@@ -122,6 +122,8 @@ class BME680Component final : public PollingComponent, public i2c::I2CDevice {
   float calc_humidity_(uint16_t raw_humidity);
   /// Calculate the gas resistance in Ω using the provided raw ADC value.
   float calc_gas_resistance_(uint16_t raw_gas, uint8_t range);
+  /// BME688 (variant_id 1): the "gas high" formula from Bosch's BME68x API.
+  static float calc_gas_resistance_high_(uint16_t raw_gas, uint8_t range);
   /// Calculate how long the sensor will take until we can retrieve data.
   uint32_t calc_meas_duration_();
 
@@ -132,6 +134,7 @@ class BME680Component final : public PollingComponent, public i2c::I2CDevice {
   BME680IIRFilter iir_filter_{BME680_IIR_FILTER_OFF};
   uint16_t heater_temperature_{320};
   uint16_t heater_duration_{150};
+  bool bme688_{false};  // variant_id 0x01: gas result in 0x2C/0x2D, run_gas = 2
 };
 
 }  // namespace esphome::bme680
