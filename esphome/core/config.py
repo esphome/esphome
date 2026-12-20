@@ -886,6 +886,9 @@ async def to_code(config: ConfigType) -> None:
     cg.add_global(cg.RawStatement("#ifndef __PICOLIBC__"))
     cg.add_global(cg.RawExpression("using std::isnan"))
     cg.add_global(cg.RawStatement("#endif"))
+    # picolibc's stdlib.h only declares int abs(int), so an unqualified abs() on a
+    # float in a lambda would silently truncate. Pull in the std:: overloads.
+    cg.add_global(cg.RawExpression("using std::abs"))
     cg.add_global(cg.RawExpression("using std::min"))
     cg.add_global(cg.RawExpression("using std::max"))
 
