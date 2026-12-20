@@ -775,8 +775,7 @@ async def to_code(config):
     cg.add_global(uart_ns.using)
     # A hardware UART is configured; uart can also be loaded only for virtual UARTs
     cg.add_define("USE_UART_HARDWARE")
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     cg.add(var.set_baud_rate(config[CONF_BAUD_RATE]))
 
@@ -867,6 +866,8 @@ class UARTData:
     settings_sources: list[tuple[ID, ID]] = field(default_factory=list)
     # UARTs whose received bytes do not keep the timing of a serial line.
     unclocked: list[ID] = field(default_factory=list)
+    # UARTs that serve several clients at once, e.g. a tcp_uart server with max_connections above 1.
+    multi_client: list[ID] = field(default_factory=list)
 
 
 _get_data = core_data_accessor(DOMAIN, UARTData)
@@ -891,6 +892,22 @@ def _settings_source(uart_id: ID) -> ID | None:
     return found
 
 
+def apply_inherited_settings(var: cg.MockObj, uart_id: ID) -> None:
+    """Give var the baud rate, data bits, parity and stop bits of the UART that inherit_settings() named for uart_id.
+
+    inherit_settings() must have been called for uart_id first.
+    """
+    if (source_id := _settings_source(uart_id)) is None:
+        raise ValueError(f"inherit_settings() was not called for UART '{uart_id}'")
+    source = CORE.config.get_config_for_path(
+        CORE.config.get_path_for_id(source_id)[:-1]
+    )
+    cg.add(var.set_baud_rate(source[CONF_BAUD_RATE]))
+    cg.add(var.set_data_bits(source[CONF_DATA_BITS]))
+    cg.add(var.set_stop_bits(source[CONF_STOP_BITS]))
+    cg.add(var.set_parity(source[CONF_PARITY]))
+
+
 def mark_unclocked(uart_id: ID) -> ID:
     """Record that the bytes of uart_id do not arrive with the timing of a serial line, e.g. over TCP or USB.
 
@@ -905,6 +922,20 @@ def is_unclocked(uart_id: ID) -> bool:
     """Return True if uart_id was passed to mark_unclocked()."""
     # By name: a generated id is named only after the schemas ran.
     return any(str(uart) == str(uart_id) for uart in _get_data().unclocked)
+
+
+def mark_multi_client(uart_id: ID) -> None:
+    """Record that uart_id serves several clients at once, so a reply cannot be tied to the client that asked."""
+    _get_data().multi_client.append(uart_id)
+
+
+def is_multi_client(uart_id: ID) -> bool:
+    """Return True if uart_id was passed to mark_multi_client().
+
+    Marks are recorded while the marking component's CONFIG_SCHEMA is validated, so call this from
+    FINAL_VALIDATE_SCHEMA, where every mark is in place.
+    """
+    return any(str(uart) == str(uart_id) for uart in _get_data().multi_client)
 
 
 class Framing(Enum):
@@ -1052,13 +1083,17 @@ def subtree_references_uart(node: object, uart_id: str, *conf_keys: str) -> bool
 
 
 def claim_exclusive(
-    config: ConfigType, owner: str, conf_key: str = CONF_UART_ID
+    config: ConfigType,
+    owner: str,
+    conf_key: str = CONF_UART_ID,
+    scan_keys: tuple[str, ...] | None = None,
 ) -> None:
     """Claim the UART in config[conf_key] for owner alone; call it from final validation.
 
     Fails on a second owner entry for that UART, on another domain that names it by
-    uart_id or conf_key (skipped in testing mode) and on a dummy_receiver in its debug.
-    owner must be the caller's top-level config key: the scan skips that domain.
+    one of scan_keys (uart_id and conf_key by default; skipped in testing mode) and on a
+    dummy_receiver in its debug. owner must be the caller's top-level config key: the
+    scan skips that domain.
     """
     full_config = fv.full_config.get()
     uart_id = str(config[conf_key])
@@ -1071,11 +1106,14 @@ def claim_exclusive(
             [conf_key],
         )
     used.add(uart_id)
+    if scan_keys is None:
+        scan_keys = (CONF_UART_ID, conf_key)
     # Grouped CI builds share buses, like final_validate_device_schema()'s pin check.
-    if not CORE.testing_mode:
+    # An empty scan_keys skips the scan: subtree_references_uart() would fall back to uart_id.
+    if scan_keys and not CORE.testing_mode:
         for domain, domain_conf in full_config.items():
             if domain != owner and subtree_references_uart(
-                domain_conf, uart_id, CONF_UART_ID, conf_key
+                domain_conf, uart_id, *scan_keys
             ):
                 raise cv.Invalid(
                     f"The UART '{uart_id}' is also used by '{domain}'. "

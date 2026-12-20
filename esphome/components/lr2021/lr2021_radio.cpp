@@ -108,6 +108,7 @@ void LR2021Radio::listen_() {
   // A packet cut off by standby leaves its bytes in the FIFO, ahead of the next one, and its sync word or header flag
   // would keep is_receiving() true. A packet already received stays flagged for loop().
   this->commands_.clear_irqs(IRQ_PREAMBLE_DETECTED | IRQ_SYNC_HEADER_VALID);
+  this->preamble_seen_ = false;
   if (this->packet_waiting_()) {
     // A second packet would follow it in the FIFO, so RX starts again once it is read
     this->commands_.await_read();
@@ -344,15 +345,31 @@ bool LR2021Radio::is_receiving() {
   return !this->bus().ok() || (status & IRQ_SYNC_HEADER_VALID) != 0;
 }
 
-float LR2021Radio::read_rssi_instant() {
-  // A radio that is not in RX has no channel power to report, and reading it in sleep would wake it
+float LR2021Radio::read_rssi_instant(uint32_t now) {
+  // A radio that is not in RX has no channel power to report, and reading it in sleep would wake it. The interrupt pin
+  // signals a received packet that loop() has not read yet.
   if (this->busy_ || this->state_ != RadioState::RADIO_STATE_IDLE || !this->commands_.receiving() ||
-      this->is_receiving()) {
+      this->pending_irq_ != 0 || this->irq_pin_->digital_read()) {
     return NAN;
   }
   this->busy_ = true;
   this->bus().begin();
-  const float rssi = this->commands_.read_rssi_instant();
+  const uint32_t status = this->commands_.read_irq();
+  float rssi = NAN;
+  if ((status & IRQ_PREAMBLE_DETECTED) == 0) {
+    this->preamble_seen_ = false;
+  } else if (!this->preamble_seen_) {
+    this->preamble_seen_ = true;
+    this->preamble_seen_ms_ = now;
+  } else if ((status & IRQ_SYNC_HEADER_VALID) == 0 &&
+             now - this->preamble_seen_ms_ >= this->applied_.preamble_hold_ms) {
+    // The flag stays set when no packet follows: a lone preamble, or noise taken as one
+    this->commands_.clear_irqs(IRQ_PREAMBLE_DETECTED);
+    this->preamble_seen_ = false;
+  }
+  if ((status & (IRQ_PREAMBLE_DETECTED | IRQ_SYNC_HEADER_VALID)) == 0) {
+    rssi = this->commands_.read_rssi_instant();
+  }
   this->busy_ = false;
   return this->bus().ok() ? rssi : NAN;
 }
@@ -390,6 +407,7 @@ RadioEffects LR2021Radio::receive_(bool holding, uint32_t now, std::span<uint8_t
   if (!holding) {
     // A held packet keeps its IRQ until restoration.
     this->commands_.clear_irqs(status);
+    this->preamble_seen_ = false;
   }
   float rssi = 0, snr = 0;
   uint8_t length = 0;

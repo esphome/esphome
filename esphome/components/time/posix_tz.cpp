@@ -120,11 +120,51 @@ bool epoch_to_local_tm(time_t utc_epoch, const ParsedTimezone &tz, struct tm *ou
   return true;
 }
 
+time_t local_to_utc(int64_t local, const ParsedTimezone &tz, int is_dst) {
+  const time_t utc_if_std = static_cast<time_t>(local + tz.std_offset_seconds);
+  if (!tz.has_dst() || is_dst == 0) {
+    return utc_if_std;
+  }
+  const time_t utc_if_dst = static_cast<time_t>(local + tz.dst_offset_seconds);
+  if (is_dst > 0) {
+    return utc_if_dst;
+  }
+  if (!is_in_dst(utc_if_std, tz)) {
+    return utc_if_std;  // standard time, or the repeated hour
+  }
+  // Neither reading is valid in the skipped hour; the later one moves it forward like libc, also when DST is negative
+  return is_in_dst(utc_if_dst, tz) ? utc_if_dst : std::max(utc_if_std, utc_if_dst);
+}
+
+time_t local_tm_to_epoch(struct tm *tm, const ParsedTimezone &tz) {
+  // A month outside 0 to 11 carries into the year, like libc
+  int64_t year = tm->tm_year + int64_t{1900} + tm->tm_mon / 12;
+  int month = tm->tm_mon % 12;
+  if (month < 0) {
+    month += 12;
+    year--;
+  }
+  if (year < 0 || year > 65535) {
+    return -1;
+  }
+  const int y = static_cast<int>(year);
+  const int64_t local = internal::date_to_seconds(
+      y, internal::days_before_month(y, month + 1) + int64_t{tm->tm_mday} - 1, tm->tm_hour, tm->tm_min, tm->tm_sec);
+  // Both UTC readings must be valid epochs, for is_in_dst() and for the result
+  if (!internal::epoch_in_range(local + tz.std_offset_seconds) ||
+      (tz.has_dst() && !internal::epoch_in_range(local + tz.dst_offset_seconds))) {
+    return -1;
+  }
+  const time_t utc = local_to_utc(local, tz, tm->tm_isdst);
+  epoch_to_local_tm(utc, tz, tm);
+  return utc;
+}
+
 }  // namespace esphome::time
 
 #ifndef USE_HOST
-// Override libc's localtime functions to use our timezone on embedded platforms.
-// This allows user lambdas calling ::localtime() to get correct local time
+// Override libc's localtime and mktime functions to use our timezone on embedded platforms.
+// This allows user lambdas calling ::localtime() and ::mktime() to get correct local time
 // without needing the TZ environment variable (which pulls in scanf bloat).
 // On host, we use the normal TZ mechanism since there's no memory constraint.
 
@@ -142,6 +182,9 @@ extern "C" struct tm *localtime(const time_t *timer) {
   static struct tm localtime_buf;
   return localtime_r(timer, &localtime_buf);
 }
+
+// NOLINTNEXTLINE(readability-inconsistent-declaration-parameter-name) - libc names it _timeptr
+extern "C" time_t mktime(struct tm *tm) { return esphome::time::local_tm_to_epoch(tm, esphome::time::get_global_tz()); }
 #endif  // !USE_HOST
 
 #endif  // USE_TIME_TIMEZONE

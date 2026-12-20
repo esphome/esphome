@@ -1,0 +1,8 @@
+esphome:
+  name: provisioning-window-close
+host:
+api:
+  encryption:
+provisioning:
+  timeout: 5s
+logger:
