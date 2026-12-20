@@ -681,7 +681,6 @@ def FILTER_SOURCE_FILES() -> list[str]:
         files_to_filter.extend(
             (
                 "event_source.cpp",
-                "list_entities.cpp",
                 "web_server.cpp",
                 "web_server_v1.cpp",
             )
