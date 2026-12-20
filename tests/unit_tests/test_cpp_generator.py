@@ -1301,6 +1301,21 @@ def test_word_only_buffer_needs_an_int_size() -> None:
 
 
 @pytest.mark.parametrize("variant", ["ESP32", "ESP32S3"])
+@pytest.mark.parametrize("words", [0, -1])
+def test_word_only_buffer_needs_at_least_one_word(variant: str, words: int) -> None:
+    hub = ID(
+        "hub",
+        is_declaration=True,
+        type=ct.esphome_ns.namespace("uart").class_("Hub"),
+    )
+    CORE.config = {}
+    CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: "esp32"}
+    CORE.data[KEY_ESP32] = {KEY_VARIANT: variant}
+    with pytest.raises(ValueError, match="at least one word"):
+        cg.word_only_buffer(hub, words)
+
+
+@pytest.mark.parametrize("variant", ["ESP32", "ESP32S3"])
 def test_word_only_buffer_owner_must_be_an_id(variant: str) -> None:
     CORE.config = {}
     CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: "esp32"}
