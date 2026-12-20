@@ -268,6 +268,9 @@ static bool set_ov3640_window(sensor_t *sensor, const Window &window, int frame_
     crop.offset_x = full_width - crop.offset_x - crop.width;
   if (sensor->status.vflip)
     crop.offset_y = full_height - crop.offset_y - crop.height;
+  // The mirrored start can be odd when the full readout is, which would move the colour filter pattern
+  crop.offset_x -= crop.offset_x % 2;
+  crop.offset_y -= crop.offset_y % 2;
 
   // The zoom only scales down, so a crop smaller than the frame cannot fill it.
   if (crop.width <= frame_width || crop.height <= frame_height) {
@@ -441,6 +444,13 @@ bool ESP32Camera::restore_ov3640_crop_(sensor_t *sensor) {
       sensor->set_reg(sensor, OV3640_REG_WIN_WIDTH, OV_REG_MASK, this->ov3640_crop_.width) != 0 ||
       sensor->set_reg(sensor, OV3640_REG_WIN_HEIGHT, OV_REG_MASK, this->ov3640_crop_.height) != 0) {
     ESP_LOGE(TAG, "Restoring the crop of the OV3640 failed");
+    return false;
+  }
+  // The driver keeps the Bayer alignment of a mirrored or flipped image in the low byte of the crop start Y
+  // (0x3023, which set_hmirror()/set_vflip() write), and the saved crop carries the byte of the time it was read.
+  // Setting the current flip again puts that byte right for the present mirror and flip.
+  if (sensor->set_vflip(sensor, sensor->status.vflip) != 0) {
+    ESP_LOGE(TAG, "Setting the flip of the OV3640 after the crop restore failed");
     return false;
   }
   return true;
