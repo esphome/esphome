@@ -77,9 +77,10 @@ enum class NetworkType : uint8_t {
   NETWORK_TYPE_THREAD = 3,
 };
 
-/// Return which interface the device is currently reachable through. Uses the same order as
-/// get_use_address_to() and get_ip_addresses(): ethernet, modem, wifi, thread, with wifi lifted
-/// to the front by USE_NETWORK_PRIMARY_INTERFACE_WIFI.
+/// Return which interface the device is currently reachable through: ethernet, wifi, modem, thread,
+/// with wifi lifted to the front by USE_NETWORK_PRIMARY_INTERFACE_WIFI. Wifi comes before the modem
+/// because the modem is not part of the default-route arbitration, and ESP-IDF's route priorities
+/// (wifi station 100, PPP 20) give wifi the default route when both are connected.
 ESPHOME_ALWAYS_INLINE inline NetworkType get_network_type() {
 #if defined(USE_NETWORK_PRIMARY_INTERFACE_WIFI) && defined(USE_WIFI)
   if (wifi::global_wifi_component != nullptr && wifi::global_wifi_component->is_connected())
@@ -91,15 +92,15 @@ ESPHOME_ALWAYS_INLINE inline NetworkType get_network_type() {
     return NetworkType::NETWORK_TYPE_ETHERNET;
 #endif
 
-#ifdef USE_MODEM
-  // No wire value for modem yet; never report a lower-priority wifi link while the modem is up
-  if (modem::global_modem_component != nullptr && modem::global_modem_component->is_connected())
-    return NetworkType::NETWORK_TYPE_NONE;
-#endif
-
 #if !defined(USE_NETWORK_PRIMARY_INTERFACE_WIFI) && defined(USE_WIFI)
   if (wifi::global_wifi_component != nullptr && wifi::global_wifi_component->is_connected())
     return NetworkType::NETWORK_TYPE_WIFI;
+#endif
+
+#ifdef USE_MODEM
+  // No wire value for modem yet; do not fall through to thread while the modem is up
+  if (modem::global_modem_component != nullptr && modem::global_modem_component->is_connected())
+    return NetworkType::NETWORK_TYPE_NONE;
 #endif
 
 #if defined(USE_OPENTHREAD) && !defined(USE_OPENTHREAD_BORDER_ROUTER)
