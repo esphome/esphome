@@ -674,7 +674,7 @@ async def to_code(config: ConfigType) -> None:
                     key = (
                         codec,
                         fmt[CONF_SAMPLE_RATE],
-                        fmt[CONF_BITS_PER_SAMPLE],
+                        16 if codec == CODEC_OPUS else fmt[CONF_BITS_PER_SAMPLE],
                         channels,
                     )
                     if key not in seen:
