@@ -133,7 +133,7 @@ void TuyaUART::setup() {
     this->status_pin_->digital_write(false);
   }
   if (this->send_only_ && this->status_pin_ != nullptr)
-+   this->set_interval(WIFI_STATUS_INTERVAL_ID, 1000, [this] { this->set_status_pin_(); });
+   this->set_interval(WIFI_STATUS_INTERVAL_ID, 1000, [this] { this->set_status_pin_(); });
 }
 
 void TuyaUART::loop() {
@@ -797,7 +797,7 @@ void TuyaUART::handle_datapoints_(const uint8_t *buffer, size_t len, bool ack) {
 
 void TuyaUART::send_raw_command_(const TuyaCommand &command) {
   // send-only: no reply is expected, so the command leaves the queue as soon as it is written
-+ if (!this->send_only_) {
+  if (!this->send_only_) {
     switch (command.cmd) {
       case TuyaCommandType::HEARTBEAT:
         this->expected_response_ = TuyaCommandType::HEARTBEAT;
