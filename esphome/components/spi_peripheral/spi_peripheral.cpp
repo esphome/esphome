@@ -47,7 +47,8 @@ void SPIPeripheralComponent::setup() {
   peripheral_config.mode = static_cast<uint8_t>(this->mode_);
   peripheral_config.spics_io_num = this->cs_pin_->get_pin_num();
   peripheral_config.queue_size = this->queue_depth_;
-  peripheral_config.flags = 0;
+  // The pump task is woken through wake_ instead, which restart_tx() can also give.
+  peripheral_config.flags = SPI_SLAVE_NO_RETURN_RESULT;  // NOLINT
   peripheral_config.post_setup_cb = &SPIPeripheralComponent::s_post_setup_cb_;
   peripheral_config.post_trans_cb = &SPIPeripheralComponent::s_post_trans_cb_;
 
@@ -79,9 +80,10 @@ void SPIPeripheralComponent::setup() {
   }
 #endif
 
-  // On the core that runs the SPI interrupt, so restart_() never races it. It waits for start_().
+  this->wake_ = xSemaphoreCreateBinaryStatic(&this->wake_storage_);
+  // On the core that runs the SPI interrupt, so restart_() never races it. It waits for the first result.
   if (xTaskCreatePinnedToCore(&SPIPeripheralComponent::pump_task, "spi_peripheral", PUMP_TASK_STACK_SIZE, this,
-                              PUMP_TASK_PRIORITY, &this->pump_task_handle_, xPortGetCoreID()) != pdPASS) {
+                              PUMP_TASK_PRIORITY, nullptr, xPortGetCoreID()) != pdPASS) {
     // Without the pump task nothing drains the queue, so release the host and pins.
     spi_slave_free(this->host_);  // NOLINT
     this->mark_failed(LOG_STR("Pump task creation failed"));
@@ -117,8 +119,6 @@ void SPIPeripheralComponent::start_() {
       return;
     }
   }
-
-  xTaskNotifyGive(this->pump_task_handle_);
 }
 
 void SPIPeripheralComponent::stage_tx_bytes(const uint8_t *data, size_t len) {
@@ -151,10 +151,7 @@ void SPIPeripheralComponent::restart_tx(const uint8_t *data, size_t len) {
   this->restart_len_ = len;
   taskEXIT_CRITICAL(&this->tx_lock_);
   this->restart_pending_.store(1, std::memory_order_release);
-  // The pump task runs on this core above the main loop, so it is blocked here. Wake it only from its own wait,
-  // not from one in the device's on_bytes_received(); after that it sees the request on its next pass.
-  if (this->pump_waiting_.load(std::memory_order_acquire) != 0)
-    xTaskAbortDelay(this->pump_task_handle_);
+  xSemaphoreGive(this->wake_);
 }
 
 // This and the other pump task functions run from IRAM: waiting for flash there delays the interrupt on the
@@ -201,10 +198,10 @@ void IRAM_ATTR SPIPeripheralComponent::requeue_(spi_slave_transaction_t *trans) 
 // Pump task. With the interrupt disabled by the reset, every slot is either finished or dropped.
 void SPIPeripheralComponent::restart_() {
   this->restart_pending_.store(0, std::memory_order_relaxed);
-  spi_slave_queue_reset(this->host_);                                   // NOLINT
-  spi_slave_transaction_t *trans;                                       // NOLINT
-  while (spi_slave_get_trans_result(this->host_, &trans, 0) == ESP_OK)  // NOLINT
-    this->deliver_(trans);
+  spi_slave_queue_reset(this->host_);  // NOLINT
+  while (this->has_result_())
+    this->deliver_(this->take_result_());
+  this->next_result_slot_ = 0;
 
   uint8_t *tx_ptr = this->tx_pool_;
   taskENTER_CRITICAL(&this->tx_lock_);
@@ -218,6 +215,7 @@ void SPIPeripheralComponent::restart_() {
   // others are queued, which would otherwise count as the queue running empty.
   const uint32_t completed = this->queued_total_.load(std::memory_order_relaxed);
   this->completed_total_.store(completed, std::memory_order_release);
+  this->handled_total_ = completed;
   this->queued_total_.store(completed + this->queue_depth_, std::memory_order_release);
   for (Slot &slot : this->slots_) {
     this->fill_tx_(slot.index);
@@ -258,6 +256,18 @@ void IRAM_ATTR SPIPeripheralComponent::s_post_trans_cb_(spi_slave_transaction_t 
     slot->self->post_hook_.invoke(TransactionInfo{static_cast<const uint8_t *>(trans->rx_buffer),
                                                   static_cast<uint32_t>(trans->trans_len), slot->index});
   }
+  BaseType_t woken = pdFALSE;
+  xSemaphoreGiveFromISR(self->wake_, &woken);
+  if (woken == pdTRUE)
+    portYIELD_FROM_ISR();
+}
+
+// Slots finish in index order, so the count of finished slots says which ones they are.
+spi_slave_transaction_t *IRAM_ATTR SPIPeripheralComponent::take_result_() {  // NOLINT
+  Slot &slot = this->slots_[this->next_result_slot_];
+  this->next_result_slot_ = (this->next_result_slot_ + 1) % this->queue_depth_;
+  this->handled_total_++;
+  return &slot.trans;
 }
 
 void IRAM_ATTR SPIPeripheralComponent::deliver_(spi_slave_transaction_t *trans) {  // NOLINT
@@ -272,25 +282,14 @@ void IRAM_ATTR SPIPeripheralComponent::deliver_(spi_slave_transaction_t *trans) 
 
 void IRAM_ATTR SPIPeripheralComponent::pump_task(void *param) {
   auto *self = static_cast<SPIPeripheralComponent *>(param);
-  ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
   uint32_t burst = 0;
   while (true) {
     // A transfer may have started since restart_tx(); its result wakes this task to try again.
     if (self->restart_pending_.load(std::memory_order_acquire) != 0 && !self->is_selected())
       self->restart_();
-    spi_slave_transaction_t *trans;                                      // NOLINT
-    esp_err_t err = spi_slave_get_trans_result(self->host_, &trans, 0);  // NOLINT
-    if (err == ESP_ERR_TIMEOUT) {
+    if (!self->has_result_()) {
       burst = 0;
-      self->pump_waiting_.store(1, std::memory_order_release);
-      err = spi_slave_get_trans_result(self->host_, &trans, portMAX_DELAY);  // NOLINT
-      self->pump_waiting_.store(0, std::memory_order_release);
-      if (err == ESP_ERR_TIMEOUT)
-        continue;  // woken by restart_tx()
-    }
-    if (err != ESP_OK) {
-      ESP_LOGW(TAG, "Reading transaction result failed: %s", esp_err_to_name(err));
-      vTaskDelay(1);
+      xSemaphoreTake(self->wake_, portMAX_DELAY);
       continue;
     }
 
@@ -301,6 +300,7 @@ void IRAM_ATTR SPIPeripheralComponent::pump_task(void *param) {
       self->queue_empty_reported_ = empty;
     }
 
+    spi_slave_transaction_t *trans = self->take_result_();  // NOLINT
     self->deliver_(trans);
     self->requeue_(trans);
     if (++burst >= PUMP_BURST_MAX) {

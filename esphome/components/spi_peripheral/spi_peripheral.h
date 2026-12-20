@@ -12,6 +12,7 @@
 
 #include <driver/spi_slave.h>  // NOLINT
 #include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <freertos/task.h>
 #include <soc/soc_caps.h>
 
@@ -131,6 +132,8 @@ class SPIPeripheralComponent final : public Component {
   void requeue_(spi_slave_transaction_t *trans);     // NOLINT
   void deliver_(spi_slave_transaction_t *trans);     // NOLINT
   void fill_tx_(size_t idx);
+  bool has_result_() const { return this->completed_total_.load(std::memory_order_acquire) != this->handled_total_; }
+  spi_slave_transaction_t *take_result_();  // NOLINT
   void restart_();
   static void IRAM_ATTR s_post_setup_cb_(spi_slave_transaction_t *trans);  // NOLINT
   static void IRAM_ATTR s_post_trans_cb_(spi_slave_transaction_t *trans);  // NOLINT
@@ -140,7 +143,6 @@ class SPIPeripheralComponent final : public Component {
   InternalGPIOPin *clk_pin_;
   InternalGPIOPin *cs_pin_;
   SPIPeripheralDevice *device_{nullptr};
-  TaskHandle_t pump_task_handle_{nullptr};
   uint8_t *rx_pool_;
   uint8_t *tx_pool_;
   spi_host_device_t host_;
@@ -159,15 +161,22 @@ class SPIPeripheralComponent final : public Component {
   // Slots whose bytes set_next_tx_bytes() set; the pump task leaves them alone until the slot is loaded.
   uint32_t preset_slots_{0};
   std::atomic<uint8_t> restart_pending_{0};
-  // Set while the pump task waits for a transaction to end.
-  std::atomic<uint8_t> pump_waiting_{0};
   // The slot whose post hook is running.
   uint8_t completing_slot_{0};
+  // The slot the pump task handles next.
+  uint8_t next_result_slot_{0};
+
+  // Wakes the pump task: a transaction ended, or restart_tx() was called. Its own semaphore, so a wake can never
+  // end a wait in the device's on_bytes_received().
+  SemaphoreHandle_t wake_{nullptr};
+  StaticSemaphore_t wake_storage_;
 
   // Each has one writer: queued_total_ the pump task (and setup()), the others the post_trans interrupt.
   // When a completion brings completed_total_ up to queued_total_, no slot is left for the hardware.
   std::atomic<uint32_t> queued_total_{0};
   std::atomic<uint32_t> completed_total_{0};
+  // Finished transactions the pump task has taken; only that task uses it.
+  uint32_t handled_total_{0};
   std::atomic<uint32_t> queue_empty_count_{0};
   uint32_t queue_empty_reported_{0};
   RateLimiter<10000> queue_empty_warning_;
