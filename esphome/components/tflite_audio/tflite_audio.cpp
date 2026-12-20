@@ -93,7 +93,11 @@ void TFLiteAudio::loop() {
   }
 
   if (this->blocked_.exchange(false)) {
-    ESP_LOGD(TAG, "Model predicts '%s', but the voice activity model doesn't", this->wake_word_);
+    if (this->gate_ != nullptr && this->gate_->has_failed()) {
+      ESP_LOGD(TAG, "Model predicts '%s', but the voice activity model failed, so nothing passes", this->wake_word_);
+    } else {
+      ESP_LOGD(TAG, "Model predicts '%s', but the voice activity model doesn't", this->wake_word_);
+    }
   }
   if (this->detected_.exchange(false) && this->should_listen_()) {
     const uint8_t average = this->detected_probability_;
