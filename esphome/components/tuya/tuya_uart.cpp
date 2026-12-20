@@ -276,9 +276,9 @@ void TuyaUART::dump_config() {
 void TuyaUART::dump_mcu_config_() {
   ESP_LOGCONFIG(TAG, "Tuya:");
   if (this->send_only_) {
-+   ESP_LOGCONFIG(TAG, "  Send only: no heartbeat, no initialization, datapoint writes are sent once");
-+   return;
-+ }
+   ESP_LOGCONFIG(TAG, "  Send only: no heartbeat, no initialization, datapoint writes are sent once");
+   return;
+  }
   if (!this->heartbeat_ || this->datapoint_ack_) {
     ESP_LOGCONFIG(TAG, "  Heartbeat: %s, Datapoint Ack: %s", YESNO(this->heartbeat_), YESNO(this->datapoint_ack_));
     if (!this->heartbeat_) {
