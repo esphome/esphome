@@ -12,6 +12,7 @@ from esphome.config import validate_config
 from esphome.const import PlatformFramework
 from esphome.core import CORE
 from esphome.types import ConfigType
+from tests.component_tests.helpers import get_define_value
 from tests.component_tests.types import SetCoreConfigCallable
 
 BASE = {"name": "Madoka", "ble_client_id": "controller"}
@@ -21,7 +22,7 @@ BASE = {"name": "Madoka", "ble_client_id": "controller"}
     ("options", "adaptive"),
     [
         ({"update_interval": "never"}, False),
-        ({"adaptive_setpoints": True, "update_interval": "44999ms"}, True),
+        ({"adaptive_setpoints": True, "update_interval": "30s"}, True),
     ],
 )
 def test_optional_features(options: ConfigType, adaptive: bool) -> None:
@@ -42,12 +43,14 @@ def test_optional_features(options: ConfigType, adaptive: bool) -> None:
     generate_cpp_contents(cfg)
     defines = {define.name for define in CORE.defines}
     assert ("USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS" in defines) == adaptive
+    expected_expiry = "45000" if adaptive else None
+    assert get_define_value("DAIKIN_MADOKA_SETPOINT_EXPIRY_MS") == expected_expiry
     assert ("->enable_adaptive_setpoints();" in CORE.cpp_main_section) == adaptive
 
 
-@pytest.mark.parametrize("interval", ["45s", "60s", "never"])
+@pytest.mark.parametrize("interval", ["30001ms", "44999ms", "45s", "60s", "never"])
 def test_profile_must_be_refreshed_before_expiry(interval: str) -> None:
-    with pytest.raises(cv.Invalid, match="update_interval"):
+    with pytest.raises(cv.Invalid, match="update_interval of 30s or less"):
         CONFIG_SCHEMA({**BASE, "adaptive_setpoints": True, "update_interval": interval})
 
 

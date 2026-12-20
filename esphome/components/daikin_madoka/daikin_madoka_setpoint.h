@@ -3,6 +3,7 @@
 #include <cmath>
 #include <optional>
 
+#include "esphome/components/climate/climate.h"
 #include "daikin_madoka_protocol.h"
 
 namespace esphome::daikin_madoka {
@@ -21,6 +22,24 @@ struct SetpointConfig {
   float heat_min{}, heat_max{}, cool_min{}, cool_max{};
 
   bool operator==(const SetpointConfig &) const = default;
+
+  // ClimateCall discards both targets if the edited end crosses the other one.
+  // Remove only the echoed end before validation. encode() applies the controller's gap.
+  static void normalize_range(climate::ClimateCall &call, float heat, float cool) {
+    const auto low = call.get_target_temperature_low();
+    const auto high = call.get_target_temperature_high();
+    if (!low || !high || *low <= *high) {
+      return;
+    }
+    if (*high == cool && *low != heat) {
+      call.set_target_temperature_high(std::nullopt);
+    } else if (*low == heat && *high != cool) {
+      call.set_target_temperature_low(std::nullopt);
+    } else if (call.get_mode() != climate::CLIMATE_MODE_OFF) {
+      // Validation will drop the invalid pair. Do not start with the old target.
+      call.set_mode(std::nullopt);
+    }
+  }
 
   static SetpointConfig from_reply(std::span<const uint8_t> msg, float &heat_out, float &cool_out) {
     heat_out = cool_out = NAN;
@@ -92,8 +111,8 @@ struct SetpointConfig {
   }
 
   bool accepts(float heat, float cool) const {
-    if (heat < this->heat_min || heat > this->heat_max || cool < this->cool_min || cool > this->cool_max ||
-        std::floor(heat) != heat || std::floor(cool) != cool) {
+    if (!std::isfinite(heat) || !std::isfinite(cool) || heat < this->heat_min || heat > this->heat_max ||
+        cool < this->cool_min || cool > this->cool_max) {
       return false;
     }
     switch (this->profile) {
@@ -111,7 +130,8 @@ struct SetpointConfig {
 
   // Home Assistant sends either bound for Heat or Cool, both in Heat/Cool.
   // When a range editor sends an unchanged bound too, honor the edited end.
-  QueryArgs encode(std::optional<float> low, std::optional<float> high, float heat, float cool) const {
+  QueryArgs encode(std::optional<float> low, std::optional<float> high, float heat, float cool,
+                   bool require_ordered = false) const {
     if ((!low && !high) || !this->accepts(heat, cool)) {
       return {};
     }
@@ -126,14 +146,19 @@ struct SetpointConfig {
         new_heat = new_cool - gap;
       }
     }
-    if (!this->accepts(new_heat, new_cool)) {
+    // The controller can report fractional targets. Leave an echoed fraction untouched,
+    // but reject the entire edit if it would change either end to a fractional value.
+    const bool whole_heat = std::floor(new_heat) == new_heat;
+    const bool whole_cool = std::floor(new_cool) == new_cool;
+    if (!this->accepts(new_heat, new_cool) || (require_ordered && new_heat > new_cool) ||
+        (!whole_heat && new_heat != heat) || (!whole_cool && new_cool != cool)) {
       return {};
     }
     QueryArgs args;
-    if (paired || high) {
+    if (whole_cool && (paired || high)) {
       append_setpoint(args, 0x20, new_cool);
     }
-    if (paired || low) {
+    if (whole_heat && (paired || low)) {
       append_setpoint(args, 0x21, new_heat);
     }
     return args;
