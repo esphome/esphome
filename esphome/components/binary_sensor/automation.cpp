@@ -173,10 +173,10 @@ void PressBase::on_state_(bool state) {
   if (state) {
     this->tracking_ = true;
     this->state_->long_fired = false;
-    this->on_press_();
+    this->on_press();
   } else if (this->tracking_) {
     this->tracking_ = false;
-    this->on_release_();
+    this->on_release();
   }
 }
 
@@ -184,22 +184,22 @@ void PressBase::on_invalidate_() {
   this->pressed_ = false;
   if (this->tracking_) {
     this->tracking_ = false;
-    this->on_cancel_();
+    this->on_cancel();
   }
 }
 
-void LongPressStage::on_press_() {
+void LongPressStage::on_press() {
   this->set_timeout(LONG_PRESS_ID, this->min_length_, [this]() {
     this->state_->long_fired = true;
     this->fire();
   });
 }
 
-void LongPressStage::on_release_() { this->cancel_timeout(LONG_PRESS_ID); }
+void LongPressStage::on_release() { this->cancel_timeout(LONG_PRESS_ID); }
 
-void LongPressStage::on_cancel_() { this->cancel_timeout(LONG_PRESS_ID); }
+void LongPressStage::on_cancel() { this->cancel_timeout(LONG_PRESS_ID); }
 
-void ShortClick::on_release_() {
+void ShortClick::on_release() {
   // Timers run from the scheduler, never inside this callback, so a stage cannot fire
   // between the release and this check: short and long never both fire for one press.
   if (!this->state_->long_fired && millis() - this->start_time_ >= this->min_length_) {

@@ -112,10 +112,10 @@ class PressBase : public FiringComponent<> {
  protected:
   void on_state_(bool state);
   void on_invalidate_();
-  virtual void on_press_() = 0;
-  virtual void on_release_() = 0;
+  virtual void on_press() = 0;
+  virtual void on_release() = 0;
   /// The press ended without a release, as the state became unknown: nothing fires.
-  virtual void on_cancel_() {}
+  virtual void on_cancel() {}
 
   BinarySensor *parent_;
   LongPressState *state_;
@@ -130,9 +130,9 @@ class LongPressStage : public PressBase {
       : PressBase(parent, state), min_length_(min_length) {}
 
  protected:
-  void on_press_() override;
-  void on_release_() override;
-  void on_cancel_() override;
+  void on_press() override;
+  void on_release() override;
+  void on_cancel() override;
 
   uint32_t min_length_;
 };
@@ -145,8 +145,8 @@ class ShortClick : public PressBase {
       : PressBase(parent, state), min_length_(min_length) {}
 
  protected:
-  void on_press_() override { this->start_time_ = millis(); }
-  void on_release_() override;
+  void on_press() override { this->start_time_ = millis(); }
+  void on_release() override;
 
   uint32_t min_length_;
   uint32_t start_time_{0};  ///< The millis() time when the press started.
