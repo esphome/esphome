@@ -99,10 +99,6 @@ class ThermostatClimate final : public climate::Climate, public Component {
   void dump_config() override;
   void loop() override;
 
-#ifdef USE_THERMOSTAT_PRESETS
-  void set_default_preset(const char *custom_preset);
-  void set_default_preset(climate::ClimatePreset preset) { this->default_preset_ = preset; }
-#endif
   void set_on_boot_restore_from(thermostat::OnBootRestoreFrom on_boot_restore_from) {
     this->on_boot_restore_from_ = on_boot_restore_from;
   }
@@ -186,6 +182,8 @@ class ThermostatClimate final : public climate::Climate, public Component {
   void set_supports_two_points(bool supports_two_points) { this->supports_two_points_ = supports_two_points; }
 
 #ifdef USE_THERMOSTAT_PRESETS
+  void set_default_preset(const char *custom_preset);
+  void set_default_preset(climate::ClimatePreset preset) { this->default_preset_ = preset; }
   /// `presets` is a PROGMEM table that outlives the thermostat.
   void set_preset_config(const PresetEntry *presets, uint8_t count) {
     this->preset_config_ = presets;
@@ -294,6 +292,12 @@ class ThermostatClimate final : public climate::Climate, public Component {
   /// This is agnostic of custom vs built in preset
   /// Returns true if something was changed
   bool change_preset_internal_(const ThermostatClimateTargetTempConfig &config);
+  void notify_preset_change_() {
+#ifdef USE_THERMOSTAT_PRESET_CHANGE_TRIGGER
+    if (this->on_preset_change_ != nullptr)
+      this->on_preset_change_();
+#endif
+  }
 #endif
 
   /// Return the traits of this controller.
@@ -327,13 +331,6 @@ class ThermostatClimate final : public climate::Climate, public Component {
   /// Check if the temperature change trigger should be called.
   void check_temperature_change_trigger_();
 #endif
-
-  void notify_preset_change_() {
-#ifdef USE_THERMOSTAT_PRESET_CHANGE_TRIGGER
-    if (this->on_preset_change_ != nullptr)
-      this->on_preset_change_();
-#endif
-  }
 
   /// Is the action ready to be called? Returns true if so
   bool idle_action_ready_();
@@ -394,16 +391,13 @@ class ThermostatClimate final : public climate::Climate, public Component {
   /// The current supplemental action
   climate::ClimateAction supplemental_action_{climate::CLIMATE_ACTION_OFF};
 
-#ifdef USE_THERMOSTAT_PRESETS
-  /// Default standard preset to use on start up
-  climate::ClimatePreset default_preset_{};
-#endif
-
   /// If set to DEFAULT_PRESET then the default preset is always used. When MEMORY prior
   /// state will attempt to be restored if possible
   OnBootRestoreFrom on_boot_restore_from_{OnBootRestoreFrom::MEMORY};
 
 #ifdef USE_THERMOSTAT_PRESETS
+  /// Default standard preset to use on start up
+  climate::ClimatePreset default_preset_{};
   uint8_t preset_count_{0};
   uint8_t custom_preset_count_{0};
 #endif

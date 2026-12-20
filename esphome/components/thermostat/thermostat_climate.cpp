@@ -38,18 +38,14 @@ void ThermostatClimate::setup() {
     this->current_humidity = this->humidity_sensor_->state;
   }
 
-#ifdef USE_THERMOSTAT_PRESETS
-  auto use_default_preset = true;
-#endif
+  [[maybe_unused]] bool use_default_preset = true;
 
 #ifdef USE_CLIMATE_PREFERENCES
   if (this->on_boot_restore_from_ == thermostat::OnBootRestoreFrom::MEMORY) {
     // restore all climate data, if possible
     auto restore = this->restore_state_();
     if (restore.has_value()) {
-#ifdef USE_THERMOSTAT_PRESETS
       use_default_preset = false;
-#endif
       restore->to_call(this).perform();
     }
   }
@@ -1172,6 +1168,8 @@ bool ThermostatClimate::humidification_required_() {
   return this->humidification_action == THERMOSTAT_HUMIDITY_CONTROL_ACTION_HUMIDIFY;
 }
 
+ThermostatClimate::ThermostatClimate() = default;
+
 #ifdef USE_THERMOSTAT_PRESETS
 void ThermostatClimate::dump_preset_config_(const char *preset_name, const ThermostatClimateTargetTempConfig &config) {
   if (this->supports_heat_) {
@@ -1305,11 +1303,7 @@ bool ThermostatClimate::change_preset_internal_(const ThermostatClimateTargetTem
 
   return something_changed;
 }
-#endif
 
-ThermostatClimate::ThermostatClimate() = default;
-
-#ifdef USE_THERMOSTAT_PRESETS
 void ThermostatClimate::set_default_preset(const char *custom_preset) {
   // Find the preset in custom_preset_config_ and store pointer from there
   for (uint8_t i = 0; i < this->custom_preset_count_; i++) {

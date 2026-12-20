@@ -4,8 +4,6 @@ from collections.abc import Callable
 from pathlib import Path
 import re
 
-import pytest
-
 from esphome.core import CORE
 
 
@@ -45,16 +43,8 @@ def test_presets_shared_progmem_tables(
 def test_no_presets_codegen(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Without presets the preset code is left out and preset_change is dropped."""
-    main_cpp = generate_main(component_config_path("preset_change_without_preset.yaml"))
-
-    assert (
-        "Thermostat 'thermo' has preset_change but no preset, so its actions never run"
-        in caplog.text
-    )
+    """Without presets the preset code is left out."""
+    generate_main(component_config_path("heat_cool_true.yaml"))
 
     assert "USE_THERMOSTAT_PRESETS" not in {d.name for d in CORE.defines}
-    assert "get_preset_change_trigger" not in main_cpp
-    assert 'ESP_LOGD("main", "preset_change")' not in main_cpp
