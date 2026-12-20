@@ -1587,8 +1587,11 @@ void HonClimate::clear_control_messages_queue_() {
 
 bool HonClimate::prepare_pending_action() {
   auto &action_request = this->action_request_.value();  // NOLINT(bugprone-unchecked-optional-access)
-  if ((action_request.action == ActionRequest::START_SELF_CLEAN) ||
-      (action_request.action == ActionRequest::START_STERI_CLEAN)) {
+  if (((action_request.action == ActionRequest::START_SELF_CLEAN) &&
+       ((this->control_method_ == HonControlMethod::SET_GROUP_PARAMETERS) ||
+        (this->control_method_ == HonControlMethod::SET_SINGLE_PARAMETER))) ||
+      ((action_request.action == ActionRequest::START_STERI_CLEAN) &&
+       (this->control_method_ == HonControlMethod::SET_GROUP_PARAMETERS))) {
     // Drop anything control-shaped that is still pending: a control packet arriving right after the
     // cleaning command overwrites the cleaning bits and the AC drops out of the cycle. Nothing is
     // lost by dropping it - a cleaning cycle overrides mode, setpoint and louver positions anyway.
