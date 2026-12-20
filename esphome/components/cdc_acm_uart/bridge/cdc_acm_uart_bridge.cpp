@@ -129,6 +129,9 @@ void CDCACMUARTBridge::dump_config() {
                 this->uart_parent_->get_hw_serial_number(), this->usb_cdc_parent_->get_itf());
   LOG_PIN("  DTR Pin: ", this->dtr_pin_);
   LOG_PIN("  RTS Pin: ", this->rts_pin_);
+  if (this->exclusive_line_state_) {
+    ESP_LOGCONFIG(TAG, "  Line State Mode: exclusive");
+  }
 }
 
 void CDCACMUARTBridge::on_shutdown() {
@@ -313,11 +316,16 @@ void CDCACMUARTBridge::set_line_state(bool dtr, bool rts) {
 }
 
 void CDCACMUARTBridge::drive_line_state_() {
+  bool dtr = this->host_dtr_;
+  bool rts = this->host_rts_;
+  if (this->exclusive_line_state_ && dtr && rts) {
+    dtr = rts = false;
+  }
   if (this->dtr_pin_ != nullptr) {
-    this->dtr_pin_->digital_write(this->host_dtr_);
+    this->dtr_pin_->digital_write(dtr);
   }
   if (this->rts_pin_ != nullptr) {
-    this->rts_pin_->digital_write(this->host_rts_);
+    this->rts_pin_->digital_write(rts);
   }
 }
 
@@ -426,6 +434,7 @@ void CDCACMUARTBridge::uart_tx_task_() {
     // Another component owns the UART; host bytes must not interleave with its traffic.
     // tx_busy_ goes up before the check so is_paused() cannot miss a write in flight.
     this->tx_busy_ = 1;
+    this->usb_cdc_parent_->refill_rx();
     if (this->paused_ != 0) {
       this->tx_busy_ = 0;
       if (drop_log.allow(millis())) {

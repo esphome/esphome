@@ -1,7 +1,7 @@
 import esphome.codegen as cg
 from esphome.components import time as time_
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_LAMBDA
+from esphome.const import CONF_LAMBDA
 from esphome.types import ConfigType
 
 from .. import template_ns
@@ -21,8 +21,7 @@ CONFIG_SCHEMA = time_.TIME_SCHEMA.extend(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await time_.register_time(var, config)
 
     template_ = await cg.process_lambda(

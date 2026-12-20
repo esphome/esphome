@@ -1,0 +1,9 @@
+# The DMA method only drives GPIO3, so its inverted pattern needs a config of its own
+light:
+  - platform: neopixelbus
+    name: Neopixelbus TM1814 DMA Light
+    type: RGBW
+    variant: TM1814
+    method: esp8266_dma
+    num_leds: 5
+    pin: 3
