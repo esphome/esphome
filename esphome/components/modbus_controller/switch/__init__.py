@@ -2,7 +2,7 @@ import esphome.codegen as cg
 from esphome.components import modbus, switch
 from esphome.components.modbus.helpers import MODBUS_REGISTER_TYPE, PduBuffer
 import esphome.config_validation as cv
-from esphome.const import CONF_ADDRESS, CONF_ASSUMED_STATE, CONF_ID
+from esphome.const import CONF_ADDRESS, CONF_ASSUMED_STATE
 from esphome.types import ConfigType
 
 from .. import (
@@ -65,15 +65,14 @@ FINAL_VALIDATE_SCHEMA = validate_writer_item
 
 async def to_code(config: ConfigType) -> None:
     byte_offset = modbus_calc_properties(config)
-    var = cg.new_Pvariable(
-        config[CONF_ID],
+    var = await cg.new_component(
+        config,
         config[CONF_REGISTER_TYPE],
         config[CONF_ADDRESS],
         byte_offset,
         config[CONF_BITMASK],
         RANGE_REUSE[config[CONF_REUSE_PREVIOUS_RANGE]],
     )
-    await cg.register_component(var, config)
     await switch.register_switch(var, config)
 
     paren = await cg.get_variable(config[CONF_MODBUS_CONTROLLER_ID])
