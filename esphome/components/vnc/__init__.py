@@ -191,8 +191,7 @@ async def to_code(config: ConfigType) -> None:
     disp = await cg.get_variable(config[CONF_DISPLAY_ID])
     # Ask the server for the display's own byte order, so block-copying drivers skip the per-pixel path
     meta = display.get_display_metadata(config[CONF_DISPLAY_ID])
-    var = cg.new_Pvariable(config[CONF_ID], disp, meta.byte_order != BYTE_ORDER_LITTLE)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, disp, meta.byte_order != BYTE_ORDER_LITTLE)
     socket.require_tcp_client_link()
     cg.add(var.set_host(config[CONF_HOST]))
     cg.add(var.set_port(config[CONF_PORT]))

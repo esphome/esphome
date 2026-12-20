@@ -24,6 +24,6 @@ CONFIG_SCHEMA = climate.climate_schema(UponorSmatrixClimate).extend(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await climate.new_climate(config)
+    var = await climate.new_climate(config, preferences=False)
     await cg.register_component(var, config)
     await register_uponor_smatrix_device(var, config)
