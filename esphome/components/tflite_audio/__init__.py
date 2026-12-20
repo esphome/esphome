@@ -31,6 +31,7 @@ from ..tflite_audio_engine import (
     FEATURES_STEP_RANGE,
     RING_BUFFER_DURATION_SCHEMA,
     AudioEngine,
+    init_models,
     setup_engine,
     validate_task_core,
 )
@@ -288,7 +289,7 @@ async def _engine_for(config: ConfigType) -> cg.MockObj:
     # Stored and sized before the first await, so no other entry can slip in between.
     engine = engines[key] = cg.new_Pvariable(config[CONF_ENGINE_ID])
     entries = [e for e in CORE.config[DOMAIN] if engine_key(e) == key]
-    cg.add(engine.init_models(len(entries)))
+    init_models(engine, config[CONF_ENGINE_ID], len(entries))
     cg.add(engine.set_features_step_size(config[CONF_FEATURES_STEP_SIZE]))
     stack_in_psram = any(e.get(CONF_TASK_STACK_IN_PSRAM) for e in entries)
     await setup_engine(engine, config, stack_in_psram)
