@@ -465,9 +465,7 @@ void Rtttl::start_() {
 }
 
 void Rtttl::stop() {
-  // Before set_state_(): on_finished_playback may start a new song
-  this->position_ = this->song_len_;
-  this->note_duration_ = 0;
+  this->end_song_();
 
 #ifdef USE_OUTPUT
   if (this->output_ != nullptr) {
@@ -488,9 +486,7 @@ void Rtttl::stop() {
 
 void Rtttl::finish_() {
   ESP_LOGV(TAG, "Rtttl::finish_()");
-  // Before set_state_(): on_finished_playback may start a new song
-  this->position_ = this->song_len_;
-  this->note_duration_ = 0;
+  this->end_song_();
 
 #ifdef USE_OUTPUT
   if (this->output_ != nullptr) {
