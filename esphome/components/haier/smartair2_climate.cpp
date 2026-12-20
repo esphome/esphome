@@ -32,9 +32,6 @@ haier_protocol::HandlerError Smartair2Climate::status_handler_(haier_protocol::F
     result = this->process_status_message_(data, data_size);
     if (result != haier_protocol::HandlerError::HANDLER_OK) {
       ESP_LOGW(TAG, "Error %d while parsing Status packet", (int) result);
-      this->reset_phase_();
-      this->action_request_.reset();
-      this->force_send_control_ = false;
     } else {
       if (data_size >= sizeof(smartair2_protocol::HaierPacketControl) + 2) {
         memcpy(this->last_status_message_.get(), data + 2, sizeof(smartair2_protocol::HaierPacketControl));
@@ -66,10 +63,13 @@ haier_protocol::HandlerError Smartair2Climate::status_handler_(haier_protocol::F
     }
     return result;
   } else {
+    if (result != haier_protocol::HandlerError::INVALID_ANSWER)
+      return result;
+    // A completed negative response consumes the pending request, so component state must advance too.
     this->action_request_.reset();
     this->force_send_control_ = false;
     this->reset_phase_();
-    return result == haier_protocol::HandlerError::INVALID_ANSWER ? haier_protocol::HandlerError::HANDLER_OK : result;
+    return haier_protocol::HandlerError::HANDLER_OK;
   }
 }
 

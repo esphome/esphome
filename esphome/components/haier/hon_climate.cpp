@@ -318,10 +318,6 @@ haier_protocol::HandlerError HonClimate::status_handler_(haier_protocol::FrameTy
     result = this->process_status_message_(data, data_size);
     if (result != haier_protocol::HandlerError::HANDLER_OK) {
       ESP_LOGW(TAG, "Error %d while parsing Status packet", (int) result);
-      this->reset_phase_();
-      this->action_request_.reset();
-      this->force_send_control_ = false;
-      this->clear_quiet_mode_pending_();
     } else {
       if (!this->last_status_message_) {
         this->real_control_packet_size_ = sizeof(hon_protocol::HaierPacketControl) + this->extra_control_packet_bytes_;
@@ -366,10 +362,13 @@ haier_protocol::HandlerError HonClimate::status_handler_(haier_protocol::FrameTy
     }
     return result;
   } else {
+    if (result != haier_protocol::HandlerError::INVALID_ANSWER)
+      return result;
+    // A completed negative response consumes the pending request, so component state must advance too.
     this->action_request_.reset();
     this->force_send_control_ = false;
     this->reset_phase_();
-    return result == haier_protocol::HandlerError::INVALID_ANSWER ? haier_protocol::HandlerError::HANDLER_OK : result;
+    return haier_protocol::HandlerError::HANDLER_OK;
   }
 }
 
