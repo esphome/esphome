@@ -48,6 +48,9 @@ def _read_sections(f: BinaryIO, elf: Path, size: int) -> list[Section]:
     # 0 means none, or a count in section 0 (extended numbering): a firmware always has a few sections
     if e_shnum == 0:
         raise ValueError(f"{elf} has no section header count")
+    # A table overlapping the ELF header would be read as section headers
+    if e_shoff < _HEADER_SIZE:
+        raise ValueError(f"{elf} has an invalid section header offset")
     # Checked against the file before reading: the header alone could ask for 4 GiB
     if e_shoff + e_shnum * e_shentsize > size:
         raise ValueError(f"{elf} has a truncated section header table")

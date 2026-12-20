@@ -946,6 +946,8 @@ def run_compile(config, verbose: bool) -> int:
             return rc
         if rebuilt := word_only_features.check_after_link(elf):
             _LOGGER.info("Rebuilding for the word-only IRAM features")
+            # The header may be in the precompiled header's tree: ccache must not reuse objects built with the old one
+            write_pch_checksum()
     # idf.py's ``build size`` in one ninja run; size needs the map, so it
     # runs after the link.
     rc = ninja("all", "size")

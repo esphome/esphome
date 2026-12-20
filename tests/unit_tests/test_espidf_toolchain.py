@@ -235,9 +235,12 @@ def test_run_compile_settles_word_only_features_before_the_size_report(
         patch.object(
             toolchain.word_only_features, "check_after_rebuild"
         ) as mock_recheck,
+        patch("esphome.build_gen.espidf.write_pch_checksum") as mock_pch,
         caplog.at_level(logging.INFO),
     ):
         assert toolchain.run_compile({CONF_ESPHOME: {}}, verbose=False) == rc
+    # A changed header refreshes the precompiled header checksum before the rebuild
+    assert mock_pch.call_count == 1 + int(rebuilds)
     assert [c.args for c in mock_ninja.call_args_list] == calls
     # The decision reads the ELF the link just wrote
     assert [c.args[0].name for c in mock_check.call_args_list] == checked

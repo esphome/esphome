@@ -71,11 +71,22 @@ def _write_header() -> str:
     return path.read_text()
 
 
-def test_heap_bytes_rounds_to_words_and_adds_the_block_header() -> None:
-    assert word_only_features.heap_bytes(87, 84, False) == 87 * 88
-    assert word_only_features.heap_bytes(1, 13, False) == 16 + 4
-    # The smallest payload TLSF hands out
-    assert word_only_features.heap_bytes(1024, 4, False) == 1024 * (12 + 4)
+@pytest.mark.parametrize(
+    ("count", "size", "poisoning", "expected"),
+    [
+        (87, 84, False, 87 * 88),
+        (1, 13, False, 16 + 4),
+        # The smallest payload TLSF hands out
+        (1024, 4, False, 1024 * (12 + 4)),
+        # The canaries are part of the request TLSF raises to its 12 B minimum
+        (1, 4, True, 20),
+        (1, 84, False, 88),
+        (1, 84, True, 100),
+    ],
+)
+def test_heap_bytes(count: int, size: int, poisoning: bool, expected: int) -> None:
+    """Rounded to words, plus the block header and, with poisoning, the canaries."""
+    assert word_only_features.heap_bytes(count, size, poisoning) == expected
 
 
 @pytest.mark.parametrize(
@@ -159,6 +170,12 @@ def _symtab_header(data: bytes) -> int:
             lambda d: _patch(d, 0x30, "<H", 0),
             "no section header count",
             id="extended_section_count",
+        ),
+        pytest.param(
+            # A table at offset 0 would read the ELF header as section headers
+            lambda d: _patch(d, 0x20, "<I", 0),
+            "invalid section header offset",
+            id="section_table_over_the_header",
         ),
         pytest.param(
             lambda d: _patch(d, _symtab_header(d) + 36, "<I", 8),
@@ -459,15 +476,6 @@ def test_missing_sdkconfig_warns_once_and_uses_the_yaml(
         if "sdkconfig.h not found, heap poisoning taken from the YAML" in r.getMessage()
     ]
     assert len(warnings) == 1
-
-
-@pytest.mark.parametrize(("size", "plain", "poisoned"), [(4, 16, 20), (84, 88, 100)])
-def test_poisoning_is_added_before_the_smallest_payload(
-    size: int, plain: int, poisoned: int
-) -> None:
-    """The canaries are part of the request TLSF raises to its 12 B minimum."""
-    assert word_only_features.heap_bytes(1, size, False) == plain
-    assert word_only_features.heap_bytes(1, size, True) == poisoned
 
 
 def test_truncated_define_line_is_skipped(build: Path) -> None:
