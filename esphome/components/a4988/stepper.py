@@ -19,8 +19,7 @@ CONFIG_SCHEMA = stepper.STEPPER_SCHEMA.extend(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await stepper.register_stepper(var, config)
 
     await cg.add_pin(var.set_step_pin, config[CONF_STEP_PIN])
