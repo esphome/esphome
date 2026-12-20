@@ -465,7 +465,7 @@ void Rtttl::start_() {
 }
 
 void Rtttl::stop() {
-  // Before the state change: a song started from on_finished_playback must keep its position.
+  // Before set_state_(): on_finished_playback may start a new song
   this->position_ = this->song_len_;
   this->note_duration_ = 0;
 
@@ -488,8 +488,7 @@ void Rtttl::stop() {
 
 void Rtttl::finish_() {
   ESP_LOGV(TAG, "Rtttl::finish_()");
-  // Ensure no more notes are played in case finish_() is called for an error. Before the state change, so a song
-  // started from on_finished_playback keeps its position.
+  // Before set_state_(): on_finished_playback may start a new song
   this->position_ = this->song_len_;
   this->note_duration_ = 0;
 

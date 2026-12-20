@@ -135,46 +135,42 @@ class RtttlFakeOutput : public output::FloatOutput {
 // No notes, so the first loop() after the 1 ms start delay finishes the song
 static const char EMPTY_SONG[] = "empty:d=4,o=5,b=100:";
 
-TEST(RtttlOutput, ReplaysASongStartedWhenTheLastOneFinished) {
+// Every finished playback starts SONG again, as an on_finished_playback automation that calls play() does
+class RtttlOutputReplay : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    this->player.set_output(&this->output);
+    this->player.add_on_finished_playback_callback([this]() {
+      this->finished++;
+      this->player.play(StaticSong{SONG});
+    });
+  }
+  // The replayed song reaches its first note instead of finishing again
+  void expect_replay_plays() {
+    EXPECT_EQ(this->finished, 1);
+    EXPECT_TRUE(this->player.is_playing());
+    delay(2);
+    this->player.loop();
+    EXPECT_EQ(this->finished, 1);
+    EXPECT_GT(this->output.level, 0.0f);
+  }
+
   RtttlFakeOutput output;
   Rtttl player;
-  player.set_output(&output);
-  int finished = 0;
-  player.add_on_finished_playback_callback([&player, &finished]() {
-    if (++finished == 1)
-      player.play(StaticSong{SONG});
-  });
-  player.play(StaticSong{EMPTY_SONG});
+  int finished{0};
+};
+
+TEST_F(RtttlOutputReplay, AfterTheSongFinishes) {
+  this->player.play(StaticSong{EMPTY_SONG});
   delay(2);
-  player.loop();
-  EXPECT_EQ(finished, 1);
-  EXPECT_TRUE(player.is_playing());
-  // The replayed song is on its first note, not finished again
-  delay(2);
-  player.loop();
-  EXPECT_EQ(finished, 1);
-  EXPECT_TRUE(player.is_playing());
-  EXPECT_GT(output.level, 0.0f);
+  this->player.loop();
+  this->expect_replay_plays();
 }
 
-TEST(RtttlOutput, ReplaysASongStartedWhenStopped) {
-  RtttlFakeOutput output;
-  Rtttl player;
-  player.set_output(&output);
-  int finished = 0;
-  player.add_on_finished_playback_callback([&player, &finished]() {
-    if (++finished == 1)
-      player.play(StaticSong{SONG});
-  });
-  player.play(StaticSong{SONG});
-  player.stop();
-  EXPECT_EQ(finished, 1);
-  EXPECT_TRUE(player.is_playing());
-  delay(2);
-  player.loop();
-  EXPECT_EQ(finished, 1);
-  EXPECT_TRUE(player.is_playing());
-  EXPECT_GT(output.level, 0.0f);
+TEST_F(RtttlOutputReplay, AfterStop) {
+  this->player.play(StaticSong{SONG});
+  this->player.stop();
+  this->expect_replay_plays();
 }
 
 }  // namespace esphome::rtttl::testing
