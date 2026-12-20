@@ -135,7 +135,7 @@ _LOGGER = logging.getLogger(__name__)
 # Default framework versions per toolchain. The sdk-nrf one also keys the CI
 # sdk-nrf install cache and pins the clang-tidy project's SDK.
 RECOMMENDED_PLATFORMIO_VERSION = "2.6.1-b"
-RECOMMENDED_SDK_NRF_VERSION = "2.9.2"
+RECOMMENDED_SDK_NRF_VERSION = "2.9.3"
 # The oldest sdk-nrf version that supports an SoC; the nRF52832 boards need the board/SoC names of 2.9.2
 MIN_SDK_NRF_VERSIONS = {VARIANT_NRF52832: "2.9.2", VARIANT_NRF54LM20: "3.4.1"}
 

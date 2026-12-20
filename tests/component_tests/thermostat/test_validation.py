@@ -309,7 +309,10 @@ def _assert_thermo_calls(main_cpp: str, expected: list[str]) -> None:
     calls = [line.strip() for line in main_cpp.splitlines() if "thermo->" in line]
     assert len(calls) == len(expected), calls
     for call, line in zip(calls, expected, strict=True):
-        assert call.endswith(line), f"{call!r} is not {line!r}"
+        # A callback setter's argument is a generated function name
+        assert call.endswith(line) or (line.endswith("(") and call.startswith(line)), (
+            f"{call!r} is not {line!r}"
+        )
 
 
 def test_all_triggers_codegen(
@@ -345,30 +348,30 @@ def test_all_triggers_codegen(
         "thermo->set_supports_fan_with_cooling(true);",
         "thermo->set_supports_fan_with_heating(false);",
         "thermo->set_use_startup_delay(true);",
-        "(thermo->get_idle_action_trigger());",
-        "(thermo->get_cool_action_trigger());",
+        "thermo->set_idle_action_trigger(",
+        "thermo->set_cool_action_trigger(",
         "thermo->set_supports_cool(true);",
-        "(thermo->get_supplemental_cool_action_trigger());",
-        "(thermo->get_dry_action_trigger());",
+        "thermo->set_supplemental_cool_action_trigger(",
+        "thermo->set_dry_action_trigger(",
         "thermo->set_supports_dry(true);",
-        "(thermo->get_fan_only_action_trigger());",
+        "thermo->set_fan_only_action_trigger(",
         "thermo->set_supports_fan_only(true);",
-        "(thermo->get_heat_action_trigger());",
+        "thermo->set_heat_action_trigger(",
         "thermo->set_supports_heat(true);",
-        "(thermo->get_supplemental_heat_action_trigger());",
-        "(thermo->get_auto_mode_trigger());",
+        "thermo->set_supplemental_heat_action_trigger(",
+        "thermo->set_auto_mode_trigger(",
         "thermo->set_supports_auto(true);",
-        "(thermo->get_cool_mode_trigger());",
+        "thermo->set_cool_mode_trigger(",
         "thermo->set_supports_cool(true);",
-        "(thermo->get_dry_mode_trigger());",
+        "thermo->set_dry_mode_trigger(",
         "thermo->set_supports_dry(true);",
-        "(thermo->get_fan_only_mode_trigger());",
+        "thermo->set_fan_only_mode_trigger(",
         "thermo->set_supports_fan_only(true);",
-        "(thermo->get_heat_mode_trigger());",
+        "thermo->set_heat_mode_trigger(",
         "thermo->set_supports_heat(true);",
-        "(thermo->get_heat_cool_mode_trigger());",
+        "thermo->set_heat_cool_mode_trigger(",
         "thermo->set_supports_heat_cool(true);",
-        "(thermo->get_off_mode_trigger());",
+        "thermo->set_off_mode_trigger(",
     ]
     for mode in (
         "on",
@@ -383,24 +386,39 @@ def test_all_triggers_codegen(
         "quiet",
     ):
         expected += [
-            f"(thermo->get_fan_mode_{mode}_trigger());",
+            f"thermo->set_fan_mode_{mode}_trigger(",
             f"thermo->set_supports_fan_mode_{mode}(true);",
         ]
     for mode in ("both", "horizontal", "off", "vertical"):
         expected += [
-            f"(thermo->get_swing_mode_{mode}_trigger());",
+            f"thermo->set_swing_mode_{mode}_trigger(",
             f"thermo->set_supports_swing_mode_{mode}(true);",
         ]
     expected += [
-        "(thermo->get_humidity_change_trigger());",
-        "(thermo->get_temperature_change_trigger());",
+        "thermo->set_on_humidity_change(",
+        "thermo->set_on_temperature_change(",
         "thermo->set_supports_humidification(true);",
-        "(thermo->get_humidity_control_humidify_action_trigger());",
-        "(thermo->get_humidity_control_off_action_trigger());",
+        "thermo->set_humidity_control_humidify_action_trigger(",
+        "thermo->set_humidity_control_off_action_trigger(",
         "thermo->set_humidity_hysteresis(0.5f);",
-        "(thermo->get_preset_change_trigger());",
+        "thermo->set_on_preset_change(",
     ]
     _assert_thermo_calls(main_cpp, expected)
+    assert {
+        "USE_THERMOSTAT_HUMIDITY_CHANGE_TRIGGER",
+        "USE_THERMOSTAT_PRESET_CHANGE_TRIGGER",
+        "USE_THERMOSTAT_TEMPERATURE_CHANGE_TRIGGER",
+    } <= {define.name for define in CORE.defines}
+
+
+def test_change_callback_defines_only_when_used(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """The change automation slots are compiled only when their key is set."""
+    generate_main(component_config_path("heat_cool_true.yaml"))
+
+    assert not any(define.name.startswith("USE_THERMOSTAT_") for define in CORE.defines)
 
 
 def test_heat_cool_mode_true_sets_support_only(
@@ -411,7 +429,7 @@ def test_heat_cool_mode_true_sets_support_only(
     main_cpp = generate_main(component_config_path("heat_cool_true.yaml"))
 
     assert "thermo->set_supports_heat_cool(true);" in main_cpp
-    assert "get_heat_cool_mode_trigger" not in main_cpp
+    assert "set_heat_cool_mode_trigger" not in main_cpp
 
 
 def test_dehumidify_codegen(
@@ -439,12 +457,55 @@ def test_dehumidify_codegen(
             "thermo->set_supports_fan_with_cooling(false);",
             "thermo->set_supports_fan_with_heating(false);",
             "thermo->set_use_startup_delay(false);",
-            "(thermo->get_idle_action_trigger());",
-            "(thermo->get_cool_action_trigger());",
+            "thermo->set_idle_action_trigger(",
+            "thermo->set_cool_action_trigger(",
             "thermo->set_supports_cool(true);",
             "thermo->set_supports_dehumidification(true);",
-            "(thermo->get_humidity_control_dehumidify_action_trigger());",
-            "(thermo->get_humidity_control_off_action_trigger());",
+            "thermo->set_humidity_control_dehumidify_action_trigger(",
+            "thermo->set_humidity_control_off_action_trigger(",
             "thermo->set_humidity_hysteresis(1.0f);",
         ],
+    )
+
+
+def _target(main_cpp: str, setter: str) -> tuple[str, str]:
+    """What ``heater->setter`` is given, and the body of the function it runs."""
+    match = re.search(rf"heater->{setter}\(TriggerTarget<>\((.+?)\)\);", main_cpp)
+    assert match is not None, main_cpp
+    target = match[1]
+    if (name := re.fullmatch(r"trigger_target_\w+<(\w+)>", target)) is None:
+        return target, ""
+    body = re.split(rf"static \w+ {name[1]}\([^)]*\) {{", main_cpp, maxsplit=1)[1]
+    return target, body.split("\n}", 1)[0]
+
+
+def test_stoppable_action_keeps_its_automation(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """An action with a delay keeps an Automation the thermostat can stop; an inline one is a plain function."""
+    main_cpp = generate_main(component_config_path("stoppable_action.yaml"))
+
+    assert _target(main_cpp, "set_heat_action_trigger")[0].startswith(
+        "trigger_target_automation<(&"
+    )
+    assert _target(main_cpp, "set_idle_action_trigger")[0].startswith(
+        "trigger_target_call<"
+    )
+
+
+def test_inline_action_ends_when_stopped(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """A multi step inline action checks for a stop between steps; a mode automation does not."""
+    main_cpp = generate_main(component_config_path("stoppable_action.yaml"))
+
+    target, action = _target(main_cpp, "set_cool_action_trigger")
+    assert target.startswith("trigger_target_stoppable<")
+    stop_check = "if (!esphome__running)\n    return;"
+    assert action.index('"cooling"') < action.index(stop_check)
+    assert action.index(stop_check) < action.index('"still cooling"')
+    assert _target(main_cpp, "set_heat_mode_trigger")[0].startswith(
+        "trigger_target_call<"
     )
