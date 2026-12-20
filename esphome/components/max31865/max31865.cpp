@@ -40,6 +40,10 @@ void MAX31865Sensor::update() {
     }
   }
 
+  // Enable VBIAS and clear any latched fault status before the measurement.
+  // Fault flags are latched, so they must be cleared every cycle even when fault detection is skipped.
+  this->write_config_(0b11101110, 0b10000010);
+
   if (this->fault_detection_) {
     // Run fault detection
     this->write_config_(0b11101110, 0b10000110);
@@ -61,8 +65,7 @@ void MAX31865Sensor::update() {
     } while (config & 0b00001100);
     ESP_LOGV(TAG, "Fault detection completed in %" PRIu32 "μs.", fault_detect_time);
   } else {
-    // Enable VBIAS and let the input filter settle before starting the 1-shot conversion
-    this->write_config_(0b10000000, 0b10000000);
+    // Let the input filter settle before starting the 1-shot conversion
     delay(10);
   }
 
