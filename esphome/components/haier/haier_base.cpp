@@ -188,19 +188,21 @@ haier_protocol::HandlerError HaierClimateBase::answer_preprocess_(
     haier_protocol::FrameType request_message_type, haier_protocol::FrameType expected_request_message_type,
     haier_protocol::FrameType answer_message_type, haier_protocol::FrameType expected_answer_message_type,
     ProtocolPhases expected_phase) {
-  haier_protocol::HandlerError result = haier_protocol::HandlerError::HANDLER_OK;
   if ((expected_request_message_type != haier_protocol::FrameType::UNKNOWN_FRAME_TYPE) &&
       (request_message_type != expected_request_message_type))
-    result = haier_protocol::HandlerError::UNSUPPORTED_MESSAGE;
+    return haier_protocol::HandlerError::UNSUPPORTED_MESSAGE;
+  if (answer_message_type == haier_protocol::FrameType::INVALID)
+    return haier_protocol::HandlerError::INVALID_ANSWER;
+  // HaierProtocol 0.9.33 can receive an appliance-initiated message while a request is pending.
+  // Tell the library to dispatch that frame through the normal incoming-message handler without
+  // consuming the pending request. No component state must be changed before returning this value.
   if ((expected_answer_message_type != haier_protocol::FrameType::UNKNOWN_FRAME_TYPE) &&
       (answer_message_type != expected_answer_message_type))
-    result = haier_protocol::HandlerError::UNSUPPORTED_MESSAGE;
+    return haier_protocol::HandlerError::NOT_AN_ANSWER;
   if (!this->haier_protocol_.is_waiting_for_answer() ||
       ((expected_phase != ProtocolPhases::UNKNOWN) && (expected_phase != this->protocol_phase_)))
-    result = haier_protocol::HandlerError::UNEXPECTED_MESSAGE;
-  if (answer_message_type == haier_protocol::FrameType::INVALID)
-    result = haier_protocol::HandlerError::INVALID_ANSWER;
-  return result;
+    return haier_protocol::HandlerError::UNEXPECTED_MESSAGE;
+  return haier_protocol::HandlerError::HANDLER_OK;
 }
 
 haier_protocol::HandlerError HaierClimateBase::report_network_status_answer_handler_(
@@ -209,8 +211,11 @@ haier_protocol::HandlerError HaierClimateBase::report_network_status_answer_hand
   haier_protocol::HandlerError result =
       this->answer_preprocess_(request_type, haier_protocol::FrameType::REPORT_NETWORK_STATUS, message_type,
                                haier_protocol::FrameType::CONFIRM, ProtocolPhases::SENDING_SIGNAL_LEVEL);
+  if (result == haier_protocol::HandlerError::NOT_AN_ANSWER)
+    return result;
   this->set_phase(ProtocolPhases::IDLE);
-  return result;
+  // INVALID is a negative answer, but it still completes the pending request.
+  return result == haier_protocol::HandlerError::INVALID_ANSWER ? haier_protocol::HandlerError::HANDLER_OK : result;
 }
 
 haier_protocol::HandlerError HaierClimateBase::timeout_default_handler_(haier_protocol::FrameType request_type) {
@@ -303,6 +308,8 @@ void HaierClimateBase::process_protocol_reset() {
   this->fan_mode.reset();
   this->preset.reset();
   this->publish_state();
+  // CRC support is negotiated during initialization, start it again the same way as after boot
+  this->use_crc_ = false;
   this->set_phase(ProtocolPhases::SENDING_INIT_1);
 }
 

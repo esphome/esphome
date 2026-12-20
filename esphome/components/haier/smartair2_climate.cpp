@@ -26,6 +26,8 @@ haier_protocol::HandlerError Smartair2Climate::status_handler_(haier_protocol::F
   haier_protocol::HandlerError result =
       this->answer_preprocess_(request_type, haier_protocol::FrameType::CONTROL, message_type,
                                haier_protocol::FrameType::STATUS, ProtocolPhases::UNKNOWN);
+  if (result == haier_protocol::HandlerError::NOT_AN_ANSWER)
+    return result;
   if (result == haier_protocol::HandlerError::HANDLER_OK) {
     result = this->process_status_message_(data, data_size);
     if (result != haier_protocol::HandlerError::HANDLER_OK) {
@@ -67,7 +69,7 @@ haier_protocol::HandlerError Smartair2Climate::status_handler_(haier_protocol::F
     this->action_request_.reset();
     this->force_send_control_ = false;
     this->reset_phase_();
-    return result;
+    return result == haier_protocol::HandlerError::INVALID_ANSWER ? haier_protocol::HandlerError::HANDLER_OK : result;
   }
 }
 
@@ -76,6 +78,9 @@ haier_protocol::HandlerError Smartair2Climate::get_device_version_answer_handler
     size_t data_size) {
   if (request_type != haier_protocol::FrameType::GET_DEVICE_VERSION)
     return haier_protocol::HandlerError::UNSUPPORTED_MESSAGE;
+  if ((message_type != haier_protocol::FrameType::INVALID) &&
+      (message_type != haier_protocol::FrameType::GET_DEVICE_VERSION_RESPONSE))
+    return haier_protocol::HandlerError::NOT_AN_ANSWER;
   if (ProtocolPhases::SENDING_INIT_1 != this->protocol_phase_)
     return haier_protocol::HandlerError::UNEXPECTED_MESSAGE;
   // Invalid packet is expected answer
