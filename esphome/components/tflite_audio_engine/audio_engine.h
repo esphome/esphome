@@ -18,6 +18,7 @@
 
 #include <atomic>
 #include <memory>
+#include <span>
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/event_groups.h>
@@ -46,8 +47,8 @@ class AudioEngine final : public Component
   void on_ota_global_state(ota::OTAState state, float progress, uint8_t error, ota::OTAComponent *comp) override;
 #endif
 
-  /// Code generation calls this once, before adding the models.
-  void init_models(size_t count) { this->models_.init(count); }
+  /// Code generation calls this once, with static storage for every model, before adding the models.
+  void set_model_storage(std::span<AudioConsumer *> storage) { this->models_.init(storage); }
   void add_model(AudioConsumer *model) { this->models_.push_back(model); }
   void set_microphone_source(microphone::MicrophoneSource *source) { this->microphone_source_ = source; }
   void set_features_step_size(uint8_t ms) { this->features_step_size_ = ms; }
@@ -71,7 +72,7 @@ class AudioEngine final : public Component
   void abort_models_();
 
   microphone::MicrophoneSource *microphone_source_{nullptr};
-  FixedVector<AudioConsumer *> models_;
+  StaticFixedVector<AudioConsumer *> models_;
   std::weak_ptr<ring_buffer::RingBuffer> ring_buffer_;
   Mutex ring_buffer_mutex_;  // guards ring_buffer_, which a microphone callback may read as it is replaced
   struct FrontendConfig frontend_config_{};

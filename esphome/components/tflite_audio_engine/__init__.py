@@ -3,6 +3,7 @@
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.const import CONF_MICROPHONE
+from esphome.core import ID
 from esphome.types import ConfigType
 
 from .. import esp32, microphone, ota, psram
@@ -49,6 +50,12 @@ def validate_task_core(config: ConfigType, domain: str) -> ConfigType:
     if esp32.user_sdkconfig_bool("CONFIG_FREERTOS_UNICORE"):
         raise cv.Invalid("task_core: 1 requires FreeRTOS dual-core mode")
     return config
+
+
+def init_models(engine: cg.MockObj, engine_id: ID, count: int) -> None:
+    """Give the engine static storage for the models of its entries, whose number is known here."""
+    storage = cg.static_storage(engine_id, AudioConsumer.operator("ptr"), count)
+    cg.add(engine.set_model_storage(storage))
 
 
 async def setup_engine(
