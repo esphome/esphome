@@ -71,6 +71,11 @@ struct VoiceAssistantRequest {
   uint32_t flags{0};
   VoiceAssistantAudioSettings audio_settings{};
   StringRef wake_word_phrase{};
+  StringRef wake_word_id{};
+  uint32_t wake_word_audio_bytes{0};
+  uint32_t wake_word_audio_bytes2{0};
+  float wake_word_probability{0.0f};
+  float wake_word_probability_cutoff{0.0f};
 };
 struct VoiceAssistantEventData {
   StringRef name{};
@@ -165,6 +170,7 @@ class VoiceAssistantTestRingBuffer {
     this->bytes.insert(this->bytes.end(), bytes, bytes + len);
     return len;
   }
+  size_t available() const { return this->bytes.size(); }
 
   std::vector<uint8_t> bytes;
 };
@@ -203,7 +209,41 @@ class VoiceAssistantTestAudioSource {
 
 }  // namespace esphome::audio
 
+namespace esphome::micro_wake_word {
+
+struct VoiceAssistantTestDetectionEvent {
+  const std::string *id{nullptr};
+  uint8_t average_probability{0};
+  uint8_t probability_cutoff{0};
+};
+
+struct VoiceAssistantTestWakeWordModel {
+  void enable() {}
+  void disable() {}
+  bool is_enabled() const { return true; }
+  const std::string &get_id() const { return this->id; }
+  const std::string &get_wake_word() const { return this->id; }
+  const std::vector<std::string> &get_trained_languages() const { return this->trained_languages; }
+
+  std::string id;
+  std::vector<std::string> trained_languages;
+};
+
+/// The wake word detector; the test decides whether it runs.
+class VoiceAssistantTestMicroWakeWord {
+ public:
+  bool is_running() const { return this->running; }
+  template<typename F> void add_on_wake_word_detected_callback(F &&callback) {}
+  std::vector<VoiceAssistantTestWakeWordModel *> get_wake_words() { return {}; }
+
+  bool running{true};
+};
+
+}  // namespace esphome::micro_wake_word
+
 #define USE_VOICE_ASSISTANT
+#define USE_MICRO_WAKE_WORD
+#define USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
 #define USE_VOICE_ASSISTANT_EVENT_CALLBACK
 #define USE_VOICE_ASSISTANT_TEXT_EVENT_CALLBACK
 #ifndef USE_MEDIA_PLAYER
@@ -213,12 +253,16 @@ class VoiceAssistantTestAudioSource {
 #define MicrophoneSource VoiceAssistantTestMicrophoneSource
 #define RingBuffer VoiceAssistantTestRingBuffer
 #define RingBufferAudioSource VoiceAssistantTestAudioSource
+#define MicroWakeWord VoiceAssistantTestMicroWakeWord
+#define DetectionEvent VoiceAssistantTestDetectionEvent
 // NOLINTNEXTLINE(bugprone-suspicious-include): exercise the production state machine with the stand-ins above.
 #include "esphome/components/voice_assistant/voice_assistant.cpp"
 #undef APIConnection
 #undef MicrophoneSource
 #undef RingBuffer
 #undef RingBufferAudioSource
+#undef MicroWakeWord
+#undef DetectionEvent
 
 namespace esphome::voice_assistant::testing {
 
@@ -252,6 +296,8 @@ class VoiceAssistantStateMachine : public ::testing::Test {
  protected:
   void SetUp() override {
     this->va_.set_microphone_source(&this->mic_);
+    this->va_.set_micro_wake_word(&this->mww_);
+    this->va_.set_wake_word_audio(1500, 2000);
     this->va_.set_media_player(&this->player_);
     this->va_.set_use_wake_word(true);
     this->va_.set_noise_suppression_level(0);
@@ -263,9 +309,11 @@ class VoiceAssistantStateMachine : public ::testing::Test {
     this->va_.add_on_text_event_callback(
         [this](TriggerEvent event, const std::string &) { this->text_events_.push_back(event); });
     this->va_.call();  // setup()
-    this->va_.client_subscription(&this->connection_, true);
+    this->va_.client_subscription(&this->connection_, true, this->subscription_flags());
     this->run_loop();
   }
+  /// What Home Assistant asks for when it subscribes.
+  virtual uint32_t subscription_flags() const { return 0; }
   // The scheduler outlives the voice assistant: drop its timers and run what it deferred while it is still alive
   void TearDown() override {
     for (uint32_t id : {RESET_CONVERSATION_TIMEOUT_ID, PLAYBACK_TIMEOUT_ID, SPEAKER_IDLE_TIMEOUT_ID,
@@ -391,6 +439,7 @@ class VoiceAssistantStateMachine : public ::testing::Test {
 
   api::VoiceAssistantTestConnection connection_;
   microphone::VoiceAssistantTestMicrophoneSource mic_;
+  micro_wake_word::VoiceAssistantTestMicroWakeWord mww_;
   FakeMediaPlayer player_;
   VoiceAssistant va_;
   std::vector<TriggerEvent> events_;
@@ -413,6 +462,28 @@ TEST_F(VoiceAssistantStateMachine, MicrophoneStreamsOnlyWhileHomeAssistantListen
   EXPECT_FALSE(this->streams_microphone());
   EXPECT_FALSE(this->mic_.is_running());
 }
+
+/// Home Assistant asked for wake word audio, so the microphone buffers audio while microWakeWord runs.
+class WakeWordAudioMicrophone : public VoiceAssistantStateMachine, public ::testing::WithParamInterface<bool> {
+ protected:
+  uint32_t subscription_flags() const override { return api::enums::VOICE_ASSISTANT_SUBSCRIBE_WAKE_WORD_AUDIO; }
+};
+
+TEST_P(WakeWordAudioMicrophone, StaysOnAfterListeningOnlyWhileMicroWakeWordRuns) {
+  const bool micro_wake_word_keeps_running = GetParam();
+  ASSERT_TRUE(this->mic_.is_running());
+
+  this->start_pipeline();
+  // By default microWakeWord stops itself after a detection
+  this->mww_.running = micro_wake_word_keeps_running;
+  this->hear_command();
+
+  // A speaker on the microphone's I2S bus cannot start the response while the microphone holds the bus
+  EXPECT_FALSE(this->streams_microphone());
+  EXPECT_EQ(this->mic_.is_running(), micro_wake_word_keeps_running);
+}
+
+INSTANTIATE_TEST_SUITE_P(VoiceAssistantStateMachine, WakeWordAudioMicrophone, ::testing::Bool());
 
 TEST_F(VoiceAssistantStateMachine, ResponseEndsThePipeline) {
   this->start_pipeline();
