@@ -494,6 +494,9 @@ FileDecoderState AudioDecoder::decode_opus_() {
     const size_t min_output_bytes = this->opus_decoder_->get_sample_rate() / MIN_OUTPUT_UNITS_PER_SECOND *
                                     this->opus_decoder_->get_channels() * sizeof(int16_t);
     this->free_buffer_required_ = std::max(this->opus_decoder_->get_required_output_buffer_size(), min_output_bytes);
+    if (bytes_consumed > 0) {
+      ESP_LOGV(TAG, "Opus packet dropped, output buffer needs %zu bytes", this->free_buffer_required_);
+    }
     if (this->output_transfer_buffer_->capacity() < this->free_buffer_required_ &&
         !this->output_transfer_buffer_->reallocate(this->free_buffer_required_)) {
       return FileDecoderState::FAILED;
