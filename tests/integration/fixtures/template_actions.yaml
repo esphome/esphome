@@ -1,0 +1,219 @@
+esphome:
+  name: template-actions
+host:
+api:
+logger:
+  level: DEBUG
+
+# Set actions log the value they were given; the delays check the value survives the wait.
+number:
+  - platform: template
+    id: test_number
+    name: Test Number
+    optimistic: true
+    min_value: 0
+    max_value: 100
+    step: 0.5
+    initial_value: 0
+    set_action:
+      - delay: 50ms
+      - logger.log:
+          format: "number set_action %.1f"
+          args: ["x"]
+
+text:
+  - platform: template
+    id: test_text
+    name: Test Text
+    optimistic: true
+    mode: text
+    max_length: 255
+    set_action:
+      - delay: 50ms
+      - logger.log:
+          format: "text set_action len=%u [%s]"
+          args: ["(unsigned) x.size()", "x.c_str()"]
+
+datetime:
+  - platform: template
+    id: test_date
+    type: date
+    name: Test Date
+    optimistic: true
+    set_action:
+      - delay: 50ms
+      - logger.log:
+          format: "date set_action %04d-%02d-%02d"
+          args: ["x.year", "x.month", "x.day_of_month"]
+  - platform: template
+    id: test_time
+    type: time
+    name: Test Time
+    optimistic: true
+    set_action:
+      - logger.log:
+          format: "time set_action %02d:%02d:%02d"
+          args: ["x.hour", "x.minute", "x.second"]
+  - platform: template
+    id: test_datetime
+    type: datetime
+    name: Test DateTime
+    optimistic: true
+    set_action:
+      - logger.log:
+          format: "datetime set_action %04d-%02d-%02d %02d:%02d:%02d"
+          args: ["x.year", "x.month", "x.day_of_month", "x.hour", "x.minute", "x.second"]
+
+# The slow entities' delayed actions are stopped by the next command.
+# The test entities' actions stop their own entity when the obstacle is on, so their last step must not run.
+switch:
+  - platform: template
+    name: "Slow Switch"
+    id: slow_switch
+    turn_on_action:
+      - delay: 200ms
+      - logger.log: "slow switch on done"
+    turn_off_action:
+      - logger.log: "slow switch off ran"
+  - platform: template
+    name: "Obstacle"
+    id: obstacle
+    optimistic: true
+    # Handled after any step a stopped action would still run
+    on_turn_off:
+      - logger.log: "OBSTACLE OFF"
+  - platform: template
+    name: "Test Switch"
+    id: test_switch
+    turn_on_action:
+      - if:
+          condition:
+            switch.is_on: obstacle
+          then:
+            - switch.turn_off: test_switch
+      - logger.log: "SWITCH ON REST"
+    turn_off_action:
+      - logger.log: "SWITCH OFF RAN"
+
+lock:
+  - platform: template
+    name: "Slow Lock"
+    id: slow_lock
+    lock_action:
+      - delay: 200ms
+      - logger.log: "slow lock done"
+    unlock_action:
+      - logger.log: "slow unlock ran"
+    open_action:
+      - logger.log: "slow open ran"
+  - platform: template
+    name: "Test Lock"
+    id: test_lock
+    lock_action:
+      - if:
+          condition:
+            switch.is_on: obstacle
+          then:
+            - lock.unlock: test_lock
+      - logger.log: "LOCK ACTION REST"
+    unlock_action:
+      - logger.log: "UNLOCK RAN"
+    open_action:
+      - if:
+          condition:
+            switch.is_on: obstacle
+          then:
+            - lock.unlock: test_lock
+      - logger.log: "OPEN ACTION REST"
+
+valve:
+  - platform: template
+    name: "Slow Valve"
+    id: slow_valve
+    open_action:
+      - delay: 200ms
+      - logger.log: "slow valve open done"
+    close_action:
+      - logger.log: "slow valve close ran"
+    stop_action:
+      - logger.log: "slow valve stop ran"
+  # Open is not stopped by its own command, so its last step runs
+  - platform: template
+    name: "Test Valve"
+    id: test_valve
+    open_action:
+      - valve.close: test_valve
+      - logger.log: "VALVE OPEN REST"
+    close_action:
+      - logger.log: "VALVE CLOSE RAN"
+
+cover:
+  - platform: template
+    name: "Slow Cover"
+    id: slow_cover
+    open_action:
+      - delay: 200ms
+      - logger.log: "slow cover open done"
+    close_action:
+      - logger.log: "slow cover close ran"
+    stop_action:
+      - logger.log: "slow cover stop ran"
+  - platform: template
+    name: "Test Cover"
+    id: test_cover
+    # Not stopped by its own command, so its last step runs
+    open_action:
+      - cover.stop: test_cover
+      - logger.log: "COVER OPEN REST"
+    position_action:
+      - if:
+          condition:
+            switch.is_on: obstacle
+          then:
+            - cover.stop: test_cover
+      - logger.log:
+          format: "COVER POSITION REST %.1f"
+          args: [pos]
+    stop_action:
+      - logger.log: "COVER STOP RAN"
+    # A tilt above 0.6 stops itself; stop tilt tilts to 0.3, so they cannot loop
+    tilt_action:
+      - if:
+          condition:
+            lambda: "return tilt > 0.6f;"
+          then:
+            - cover.stop_tilt: test_cover
+      - logger.log:
+          format: "COVER TILT REST %.1f"
+          args: [tilt]
+    stop_tilt_action:
+      - if:
+          condition:
+            switch.is_on: obstacle
+          then:
+            - cover.control:
+                id: test_cover
+                tilt: 0.3
+      - logger.log: "COVER STOP TILT REST"
+
+button:
+  # A fixed date and time, so the check does not depend on the time zone an epoch would need
+  - platform: template
+    id: set_datetime
+    name: Set DateTime
+    on_press:
+      - datetime.datetime.set:
+          id: test_datetime
+          datetime: "2024-02-29 23:59:58"
+  - platform: template
+    name: "Stop Tilt"
+    id: stop_tilt
+    on_press:
+      - cover.stop_tilt: test_cover
+  # Logs once a slow action started before the press would have ended
+  - platform: template
+    name: "Barrier"
+    id: barrier
+    on_press:
+      - delay: 250ms
+      - logger.log: "BARRIER PASSED"

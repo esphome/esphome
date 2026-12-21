@@ -2,7 +2,6 @@ import esphome.codegen as cg
 from esphome.components import media_player
 from esphome.components.const import CONF_VOLUME_INCREMENT
 import esphome.config_validation as cv
-from esphome.const import CONF_ID
 from esphome.types import ConfigType
 
 from .. import CONF_SENDSPIN_ID, SendspinHub, request_controller_support, sendspin_ns
@@ -37,8 +36,7 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await cg.register_parented(var, config[CONF_SENDSPIN_ID])
     await media_player.register_media_player(var, config)
 

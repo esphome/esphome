@@ -59,8 +59,7 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add_define("USE_PROMETHEUS")
 
-    var = cg.new_Pvariable(config[CONF_ID], paren)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, paren)
 
     cg.add(var.set_include_internal(config[CONF_INCLUDE_INTERNAL]))
 
