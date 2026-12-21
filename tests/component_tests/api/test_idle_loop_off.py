@@ -7,6 +7,8 @@ import pytest
 
 from esphome.core import CORE
 
+from ..helpers import get_define_value
+
 IDLE_FLAG = "-DUSE_API_IDLE_LOOP_OFF"
 
 
@@ -32,3 +34,7 @@ def test_idle_loop_off_flag(
     """The flag is set only with suspend_loop and lwIP fast select, and without anything that has no wake."""
     generate_main(component_config_path(config_file))
     assert (IDLE_FLAG in CORE.build_flags) is enabled
+    # The api takes the only Wi-Fi connect state slot, which wakes it when the network is lost
+    assert get_define_value("ESPHOME_WIFI_CONNECT_STATE_LISTENERS") == (
+        "1" if enabled else None
+    )
