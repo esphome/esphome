@@ -859,6 +859,10 @@ void MQGasSensor::finish_calibration_() {
                        this->calibration_rejected_high_, this->calibration_rejected_nonfinite_,
                        this->calibration_rejected_rs_, this->calibration_rejected_correction_,
                        this->calibration_partial_);
+    // A callback of that message (`log_sensor:`) can have asked for a new run,
+    // which now owns the state: a retry on top of it would recalibrate again.
+    if (this->calibrating_ || this->calibration_pending_)
+      return;
     if (!this->has_r0()) {
       this->schedule_calibration_retry_();
     } else {
@@ -884,6 +888,8 @@ void MQGasSensor::finish_calibration_() {
                        LOG_STR("clean-air samples spread %.4f kOhm around %.4f kOhm - the sensor was not settled in "
                                "clean air"),
                        this->calibration_max_ - this->calibration_min_, r0);
+    if (this->calibrating_ || this->calibration_pending_)
+      return;
     if (!this->has_r0()) {
       this->schedule_calibration_retry_();
     } else {
@@ -917,12 +923,12 @@ void MQGasSensor::finish_calibration_() {
 
 void MQGasSensor::schedule_calibration_retry_() {
   this->r0_warning_ = LOG_STR("clean-air calibration failed - retrying");
-  this->update_status_();
   this->calibration_pending_ = true;
   // A delay of zero restarts the run straight away and logs the same failure again
   // about five times per second, so anything below the floor is raised to it.
   const uint32_t delay = std::max(this->calibration_delay_, CALIBRATION_RETRY_MIN_MS);
   this->set_timeout(CALIBRATION_START_ID, delay, [this]() { this->begin_calibration_(); });
+  this->update_status_();
   this->log_message_(LogSeverity::LOG_SEVERITY_WARN, LOG_STR("retrying the calibration in %" PRIu32 " s"),
                      delay / 1000);
 }

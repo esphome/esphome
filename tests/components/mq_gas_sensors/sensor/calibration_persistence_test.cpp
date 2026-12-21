@@ -154,6 +154,31 @@ TEST_F(CalibrationPersistenceTest, ARequestBeforeSetupStillWaitsForTheWarmUp) {
   EXPECT_FALSE(sensor.has_r0());
 }
 
+TEST_F(CalibrationPersistenceTest, ARunStartedByTheFailureMessageIsNotFollowedByARetry) {
+  CalibrationSampler sampler;
+  sampler.value = 0.0f;  // an open input: the first run fails
+  MQGasSensor sensor{&sampler};
+  CalibrationTimerGuard guard(sensor);
+  configure(sensor);
+  text_sensor::TextSensor log;
+  bool restarted = false;
+  log.add_on_state_callback([&](const std::string &message) {
+    if (restarted || message.find("calibration failed") == std::string::npos)
+      return;
+    restarted = true;
+    sampler.value = 1.0f;
+    sensor.start_calibration();
+  });
+  sensor.set_log_sensor(&log);
+
+  run_calibration(sensor);
+
+  ASSERT_TRUE(restarted);
+  EXPECT_TRUE(sensor.has_r0());
+  // No retry of the failed run is left to recalibrate later.
+  EXPECT_FALSE(App.scheduler.cancel_timeout(&sensor, uint32_t{0}));
+}
+
 TEST_F(CalibrationPersistenceTest, WithoutARequestSetupSchedulesTheAutomaticRun) {
   CalibrationSampler sampler;
   sampler.value = 1.0f;
