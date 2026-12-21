@@ -99,6 +99,8 @@ def _validate_size(value: object, *, allow_zero: bool = False) -> int:
             bytes_ = int(scaled)
     if bytes_ < 0 or (bytes_ == 0 and not allow_zero):
         raise cv.Invalid(f"'{value}' must be a positive size")
+    if bytes_ > 0xFFFFFFFF:  # the C++ setters take uint32_t
+        raise cv.Invalid(f"'{value}' is larger than 4GB")
     return bytes_
 
 
@@ -163,9 +165,10 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_BUFFER_POOL_SIZE, default="4KB"): cv.All(
                 _validate_size, cv.Range(min=1024, max=256 * 1024)
             ),
-            cv.Optional(
-                CONF_SYNC_INTERVAL, default="15min"
-            ): cv.positive_time_period_milliseconds,
+            cv.Optional(CONF_SYNC_INTERVAL, default="15min"): cv.All(
+                cv.positive_time_period_milliseconds,
+                cv.Range(max=cv.TimePeriod(milliseconds=0xFFFFFFFF)),
+            ),
             cv.Optional(CONF_REQUIRE_TIME, default=True): cv.boolean,
             cv.Optional(CONF_TIME_ID): cv.use_id(RealTimeClock),
             cv.Optional(CONF_ON_MISSING, default="skip"): cv.one_of(
