@@ -45,7 +45,7 @@ from esphome.const import (
     UNIT_PARTS_PER_MILLION,
     UNIT_VOLT,
 )
-from esphome.core import CORE, ID, TimePeriod
+from esphome.core import CORE, ID, Lambda, TimePeriod
 from esphome.cpp_generator import MockObj
 import esphome.final_validate as fv
 from esphome.helpers import fnv1_hash
@@ -58,6 +58,7 @@ from . import (
     CONF_ADC_INPUT_MAX,
     CONF_ADC_PIN_MAX,
     CONF_ADC_SAMPLES,
+    CONF_CLEAN_AIR_DELTA,
     CONF_COEFFICIENT_A,
     CONF_COEFFICIENT_B,
     CONF_CORRECTION_CLAMP,
@@ -708,6 +709,11 @@ def _validate_config(config: ConfigType) -> ConfigType:
     if calibration is not None and CONF_RATIO_IN_CLEAN_AIR in calibration:
         ratio_in_clean_air = calibration[CONF_RATIO_IN_CLEAN_AIR]
     clean_air_ratio = ratio_in_clean_air
+    if config.get(CONF_CLEAN_AIR_DELTA) == "auto" and clean_air_ratio <= 0.0:
+        raise cv.Invalid(
+            f"'{CONF_CLEAN_AIR_DELTA}: auto' needs the RS/R0 ratio in clean air, "
+            f"set '{CONF_RATIO_IN_CLEAN_AIR}:' or give the delta in ppm"
+        )
     if clean_air_ratio > 0.0 and config[CONF_RATIO_MODE] == "r0_rs":
         clean_air_ratio = 1.0 / clean_air_ratio
     correction_factor = float(config[CONF_CORRECTION_FACTOR])
@@ -974,6 +980,16 @@ def _validate_esp32_attenuation(value: str) -> str:
 
 
 @schema_extractor("schema")
+def _clean_air_delta(value: Any) -> str | float:
+    """``auto``, or a number of ppm that is not negative."""
+    if isinstance(value, str) and value.lower() == "auto":
+        return "auto"
+    delta = cv.float_(value)
+    if not math.isfinite(delta) or delta < 0:
+        raise cv.Invalid("must be 'auto' or a number of ppm that is 0 or more")
+    return delta
+
+
 def _deferred_adc_pin(value: Any) -> Any:
     """Keep the ADC pin schema visible while validating the pin later.
 
@@ -1036,6 +1052,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_MIN_PPM): finite_float,
             cv.Optional(CONF_MAX_PPM): positive_finite_float,
             cv.Optional(CONF_CORRECTION_FACTOR, default=0.0): finite_float,
+            cv.Optional(CONF_CLEAN_AIR_DELTA): cv.templatable(_clean_air_delta),
             cv.Optional(CONF_CORRECTION_MODE): cv.one_of(*CORRECTION_MODES, lower=True),
             cv.Optional(CONF_CORRECTION_CLAMP, default="absolute"): cv.one_of(
                 *CORRECTION_CLAMPS, lower=True
@@ -1232,6 +1249,17 @@ async def to_code(config: ConfigType) -> None:
     ):
         CORE.add_job(_create_diagnostic, sensors, key, setter)
     CORE.add_job(_create_diagnostic, logs, CONF_LOG_SENSOR, var.set_log_sensor)
+    # After the diagnostics are scheduled: a lambda may read one of them.
+    if (delta := config.get(CONF_CLEAN_AIR_DELTA)) is not None:
+        if isinstance(delta, Lambda):
+            source = await cg.process_lambda(
+                delta, [], capture="", return_type=cg.float_
+            )
+            cg.add(var.set_clean_air_delta_source(source))
+        elif delta == "auto":
+            cg.add(var.set_clean_air_delta_auto())
+        else:
+            cg.add(var.set_clean_air_delta(delta))
     await sensor.register_sensor(var, config)
 
     _LOGGER.debug(

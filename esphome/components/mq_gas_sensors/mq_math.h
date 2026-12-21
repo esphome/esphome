@@ -368,6 +368,15 @@ inline float clamp_ppm(float ppm, float min_ppm, float max_ppm) {
   return ppm;
 }
 
+/// Subtract what the curve reads in clean air. A reading at the ceiling is kept,
+/// so that a threshold at the top of the range is still reached. NaN stays NaN,
+/// and a delta that is not a positive number changes nothing.
+inline float subtract_clean_air_delta(float ppm, float delta, float min_ppm, float ceiling) {
+  if (!std::isfinite(ppm) || !std::isfinite(delta) || delta <= 0.0f || ppm >= ceiling)
+    return ppm;
+  return clamp_ppm(ppm - delta, min_ppm, ceiling);
+}
+
 // ---------------------------------------------------------------------------
 // Temperature / humidity correction (MQDataScience, "Correction.cpp")
 // ---------------------------------------------------------------------------

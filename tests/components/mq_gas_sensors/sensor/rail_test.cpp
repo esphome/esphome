@@ -131,4 +131,36 @@ TEST_F(RailTest, ACurveWithoutAValueAtTheRailIsReportedOncePerEpisode) {
   EXPECT_EQ(2u, this->count_("curve has no value there"));
 }
 
+TEST_F(RailTest, TheAutomaticDeltaMakesCleanAirReadZero) {
+  this->sensor_.set_r0(1.0f);
+  this->sensor_.set_ratio_in_clean_air(70.0f);
+  // RS = 70 kOhm with RL = 10 kOhm: V = VCC * RL / (RS + RL).
+  const float clean_air = VCC / 8.0f;
+  this->read_(clean_air);
+  EXPECT_NEAR(52.54f, this->sensor_.state, 0.05f);
+  this->sensor_.set_clean_air_delta_auto();
+  this->read_(clean_air);
+  EXPECT_NEAR(0.0f, this->sensor_.state, 0.01f);
+}
+
+TEST_F(RailTest, TheDeltaIsReadAtEveryUpdateAndKeepsTheCeiling) {
+  static float delta;
+  delta = 0.0f;
+  this->sensor_.set_r0(1.0f);
+  this->sensor_.set_clean_air_delta_source(+[]() { return delta; });
+  this->read_(VCC / 8.0f);
+  const float raw = this->sensor_.state;
+  delta = 10.0f;
+  this->read_(VCC / 8.0f);
+  EXPECT_FLOAT_EQ(raw - 10.0f, this->sensor_.state);
+  delta = 1000.0f;
+  this->read_(VCC / 8.0f);
+  EXPECT_FLOAT_EQ(0.0f, this->sensor_.state);
+  this->read_(VCC);
+  EXPECT_FLOAT_EQ(10000.0f, this->sensor_.state);
+  delta = NAN;
+  this->read_(VCC / 8.0f);
+  EXPECT_FLOAT_EQ(raw, this->sensor_.state);
+}
+
 }  // namespace esphome::mq_gas_sensors::testing

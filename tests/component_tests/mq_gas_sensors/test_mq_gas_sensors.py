@@ -4,6 +4,7 @@ from collections.abc import Callable
 import math
 from pathlib import Path
 import re
+from typing import Any
 
 import pytest
 
@@ -1467,3 +1468,61 @@ def test_calibration_duration_leaves_room_for_two_samples(
         return
     with pytest.raises(cv.Invalid, match="too short to take two samples"):
         CONFIG_SCHEMA(config)
+
+
+@pytest.mark.parametrize(
+    ("delta", "expected"),
+    [
+        ("auto", "set_clean_air_delta_auto()"),
+        ("52.6", "set_clean_air_delta(52.6f)"),
+        (
+            "!lambda return id(mq_ratio).state;",
+            "set_clean_air_delta_source([]() -> float",
+        ),
+    ],
+)
+def test_clean_air_delta(
+    delta: str,
+    expected: str,
+    generate_main: Callable[[str | Path], str],
+    tmp_path: Path,
+) -> None:
+    """A delta may be computed, fixed or read from another value at run time."""
+    config = tmp_path / "delta.yaml"
+    config.write_text(
+        f"""
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+
+sensor:
+  - platform: mq_gas_sensors
+    name: MQ-8 H2
+    sensor_type: MQ-8
+    gas: H2
+    pin: GPIO34
+    voltage_divider:
+      r1: 20.0
+      r2: 10.0
+    r0: 10.0
+    clean_air_delta: {delta}
+    ratio_sensor:
+      id: mq_ratio
+      name: MQ ratio
+""".lstrip(),
+        encoding="utf-8",
+    )
+
+    main_cpp = generate_main(config)
+
+    assert expected in main_cpp
+
+
+@pytest.mark.parametrize("delta", [-1, "nan", "none"])
+def test_clean_air_delta_rejects_what_is_not_a_delta(delta: Any) -> None:
+    from esphome.components.mq_gas_sensors.sensor import _clean_air_delta
+
+    with pytest.raises(cv.Invalid):
+        _clean_air_delta(delta)

@@ -59,6 +59,12 @@ class MQGasSensor final : public sensor::Sensor, public PollingComponent {
   void set_min_ppm(float ppm) { this->min_ppm_ = ppm; }
   void set_max_ppm(float ppm) { this->max_ppm_ = ppm; }
   void set_correction_factor(float factor) { this->correction_factor_ = factor; }
+  /// Subtracted from every reading, so that clean air reads 0.
+  void set_clean_air_delta(float delta) { this->clean_air_delta_ = delta; }
+  /// Same, read before every use so that it can change at run time.
+  void set_clean_air_delta_source(float (*source)()) { this->clean_air_delta_source_ = source; }
+  /// Same, taken from what the curve reads at `ratio_in_clean_air`.
+  void set_clean_air_delta_auto() { this->clean_air_delta_auto_ = true; }
   void set_correction_mode(CorrectionMode mode) { this->correction_mode_ = mode; }
   void set_correction_clamp(CorrectionClamp mode) { this->correction_clamp_ = mode; }
 #ifdef USE_MQ_GAS_SENSORS_CORRECTION
@@ -155,6 +161,10 @@ class MQGasSensor final : public sensor::Sensor, public PollingComponent {
   float compute_correction_();
   /// Full MQUnifiedsensor pipeline; returns NAN when no valid reading exists.
   float read_ppm_();
+  float clean_air_delta_value_() const;
+  float subtract_clean_air_delta_(float ppm) const;
+  /// Highest value a reading is clamped to.
+  float ceiling_ppm_() const;
 
 #ifdef USE_MQ_GAS_SENSORS_CALIBRATION
   void begin_calibration_();
@@ -232,6 +242,9 @@ class MQGasSensor final : public sensor::Sensor, public PollingComponent {
   float min_ppm_{0.0f};
   float max_ppm_{10000.0f};
   float correction_factor_{0.0f};
+  float clean_air_delta_{0.0f};
+  float (*clean_air_delta_source_)(){nullptr};
+  bool clean_air_delta_auto_{false};
 #ifdef USE_MQ_GAS_SENSORS_CALIBRATION
   float calibration_sum_{0.0f};
   /// Smallest and largest clean-air sample of the run; a wide spread means the

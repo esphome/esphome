@@ -354,7 +354,23 @@ float MQGasSensor::read_ppm_() {
   const float ppm = mqmath::ppm_from_ratio(this->a_, this->b_, ratio, this->regression_method_);
   if (!std::isfinite(ppm))
     return NAN;
-  return mqmath::clamp_ppm_corrected(ppm, this->min_ppm_, this->max_ppm_, this->correction_, this->correction_clamp_);
+  return this->subtract_clean_air_delta_(
+      mqmath::clamp_ppm_corrected(ppm, this->min_ppm_, this->max_ppm_, this->correction_, this->correction_clamp_));
+}
+
+float MQGasSensor::clean_air_delta_value_() const {
+  if (this->clean_air_delta_source_ != nullptr)
+    return this->clean_air_delta_source_();
+  if (!this->clean_air_delta_auto_)
+    return this->clean_air_delta_;
+  // R0 cancels out: in clean air RS is `ratio_in_clean_air` times R0.
+  const float ratio =
+      mqmath::ratio_from_rs(this->ratio_in_clean_air_, 1.0f, this->correction_factor_, this->ratio_mode_);
+  return mqmath::ppm_from_ratio(this->a_, this->b_, ratio, this->regression_method_);
+}
+
+float MQGasSensor::subtract_clean_air_delta_(float ppm) const {
+  return mqmath::subtract_clean_air_delta(ppm, this->clean_air_delta_value_(), this->min_ppm_, this->ceiling_ppm_());
 }
 
 void MQGasSensor::publish_diagnostics_() {
@@ -559,12 +575,13 @@ void MQGasSensor::update() {
     }
     // A ratio fault from an earlier update is over: this is a valid reading.
     this->clear_reading_warnings_();
-    this->log_reading_(ppm);
-    this->warn_ceiling_(ppm);
+    const float shown_ppm = this->subtract_clean_air_delta_(ppm);
+    this->log_reading_(shown_ppm);
+    this->warn_ceiling_(shown_ppm);
     this->log_message_(LogSeverity::LOG_SEVERITY_VERBOSE,
                        LOG_STR("V=%.4f V is at the supply - the sensor is saturated, reporting the top of the range"),
                        this->sensor_voltage_);
-    this->publish_reading_(ppm);
+    this->publish_reading_(shown_ppm);
     return;
   }
 
@@ -651,16 +668,20 @@ void MQGasSensor::clear_reading_warnings_() {
     this->update_status_();
 }
 
+float MQGasSensor::ceiling_ppm_() const {
+  const float scaled = this->max_ppm_ * this->correction_;
+  return this->correction_clamp_ == CorrectionClamp::CORRECTION_CLAMP_SCALED && std::isfinite(scaled) &&
+                 scaled >= this->min_ppm_
+             ? scaled
+             : this->max_ppm_;
+}
+
 void MQGasSensor::warn_ceiling_(float ppm) {
   // The value is clamped to the range and a saturated sensor reports its ceiling, so
   // say so once: neither may pass for a measurement at that value. With
   // `correction_clamp: scaled` the ceiling is the corrected one, the same value
   // `clamp_ppm_corrected()` clips to.
-  const float scaled = this->max_ppm_ * this->correction_;
-  const float ceiling = this->correction_clamp_ == CorrectionClamp::CORRECTION_CLAMP_SCALED && std::isfinite(scaled) &&
-                                scaled >= this->min_ppm_
-                            ? scaled
-                            : this->max_ppm_;
+  const float ceiling = this->ceiling_ppm_();
   const bool at_ceiling = ppm >= ceiling;
   if (at_ceiling == this->warned_over_range_)
     return;

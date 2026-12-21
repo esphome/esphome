@@ -23,6 +23,7 @@ sensor:
     min_ppm: 0.0
     max_ppm: 10000.0
     log_ppm: true
+    clean_air_delta: auto
     calibration:
       delay: 10s
       sample_count: 5
