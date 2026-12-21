@@ -3,13 +3,15 @@ wifi:
   password: password1
 
 udp:
-  addresses: ["239.0.60.53"]
+  - id: syslog_udp
+    addresses: ["239.0.60.53"]
 
 time:
   - platform: host
     id: host_time
 
 syslog:
+  udp_id: syslog_udp
   port: 514
   strip: true
   level: info

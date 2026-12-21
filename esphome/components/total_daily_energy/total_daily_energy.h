@@ -29,7 +29,9 @@ class TotalDailyEnergy final : public sensor::Sensor, public Component {
   void process_new_state_(float state);
   void schedule_midnight_reset_();
 
+#ifdef USE_TOTAL_DAILY_ENERGY_PREFERENCES
   ESPPreferenceObject pref_;
+#endif
   time::RealTimeClock *time_;
   Sensor *parent_;
   TotalDailyEnergyMethod method_;
