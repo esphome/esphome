@@ -29,6 +29,14 @@ struct HostHooks {
   std::vector<float> output_powers;
   /// Times wifi_apply_power_save_() ran.
   int power_save_applies{0};
+  /// Driver events the next wifi_loop_() delivers, as the ESP-IDF event queue does.
+  bool sta_connected_event{false};
+  bool sta_disconnected_event{false};
+  bool got_ip_event{false};
+  /// What the driver reports for the station.
+  bssid_t bssid{};
+  network::IPAddresses ip_addresses{};
+  network::IPAddress dns[2]{};
 };
 
 extern HostHooks host_hooks;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
