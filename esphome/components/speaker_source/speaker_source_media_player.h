@@ -10,8 +10,8 @@
 #include "esphome/components/speaker/announcement_volume.h"
 #include "esphome/components/speaker/speaker.h"
 
-#include "esphome/core/automation.h"
 #include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/preferences.h"
 
 #include <array>
@@ -184,9 +184,16 @@ class SpeakerSourceMediaPlayer final : public Component, public media_player::Me
     this->pipelines_[pipeline].format = format;
   }
 
-  Trigger<> *get_mute_trigger() { return &this->mute_trigger_; }
-  Trigger<> *get_unmute_trigger() { return &this->unmute_trigger_; }
-  Trigger<float> *get_volume_trigger() { return &this->volume_trigger_; }
+#ifdef USE_SPEAKER_SOURCE_MUTE_CALLBACK
+  /// Called on the main loop with the new mute state
+  template<typename F> void add_on_mute_callback(F &&callback) { this->mute_callback_.add(std::forward<F>(callback)); }
+#endif
+#ifdef USE_SPEAKER_SOURCE_VOLUME_CALLBACK
+  /// Called on the main loop with the new volume
+  template<typename F> void add_on_volume_callback(F &&callback) {
+    this->volume_callback_.add(std::forward<F>(callback));
+  }
+#endif
 
   void set_playlist_delay_ms(uint8_t pipeline, uint32_t delay_ms);
 
@@ -261,9 +268,12 @@ class SpeakerSourceMediaPlayer final : public Component, public media_player::Me
   // Used to save volume/mute state for restoration on reboot
   ESPPreferenceObject pref_;
 
-  Trigger<> mute_trigger_;
-  Trigger<> unmute_trigger_;
-  Trigger<float> volume_trigger_;
+#ifdef USE_SPEAKER_SOURCE_MUTE_CALLBACK
+  LazyCallbackManager<void(bool)> mute_callback_;
+#endif
+#ifdef USE_SPEAKER_SOURCE_VOLUME_CALLBACK
+  LazyCallbackManager<void(float)> volume_callback_;
+#endif
 
   // The amount to change the volume on volume up/down commands
   float volume_increment_;

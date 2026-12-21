@@ -24,13 +24,7 @@ from esphome.components import bk72xx_ble, ble_device_base, ota
 from esphome.components.ble_device_base import automation as ble_automation
 from esphome.components.const import CONF_ON_SCAN_END, CONF_SCAN_PARAMETERS, CONF_WINDOW
 import esphome.config_validation as cv
-from esphome.const import (
-    CONF_ACTIVE,
-    CONF_CONTINUOUS,
-    CONF_DURATION,
-    CONF_ID,
-    CONF_INTERVAL,
-)
+from esphome.const import CONF_ACTIVE, CONF_CONTINUOUS, CONF_DURATION, CONF_INTERVAL
 from esphome.types import ConfigType
 
 CONF_BK72XX_BLE_ID = "bk72xx_ble_id"
@@ -92,15 +86,14 @@ async def to_code(config: ConfigType) -> None:
     # as separate reports).
     cg.add_define("USE_BLE_SCAN_RESPONSE_MERGER")
 
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     parent = await cg.get_variable(config[CONF_BK72XX_BLE_ID])
     await cg.register_parented(var, parent)
     cg.add(bk72xx_ble.register_scan_listener(parent, var))
 
     # Get notified when an OTA update starts, to pause scanning (esp32_ble_tracker parity)
-    ota.request_ota_state_listeners()
+    ota.request_ota_global_state_listener()
 
     scan = config[CONF_SCAN_PARAMETERS]
     cg.add(var.set_scan_interval(ble_device_base.to_ble_units(scan[CONF_INTERVAL])))

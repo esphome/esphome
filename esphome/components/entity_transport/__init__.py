@@ -161,8 +161,7 @@ async def to_code(config: ConfigType) -> None:
     interface = await cg.get_variable(config[CONF_PACKET_INTERFACE])
     size = interface_packet_size(config[CONF_PACKET_INTERFACE])
     buffer = cg.static_buffer(config[CONF_ID], cg.uint8, size, psram=True)
-    var = cg.new_Pvariable(config[CONF_ID], interface, buffer, size)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, interface, buffer, size)
     if (interval := config.get(CONF_UPDATE_INTERVAL)) is not None:
         cg.add(var.set_update_interval(interval))
     if (timeout := config.get(CONF_TIMEOUT)) is not None:

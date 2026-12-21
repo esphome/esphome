@@ -91,7 +91,7 @@ def validate_roi(config: ConfigType) -> ConfigType:
     return config
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     # Every sensor boots at 0x29. With several on one bus each needs its own enable_pin so it
     # can be held in reset while the others are re-addressed, and none may stay at 0x29, or a
     # later sibling boots at the same address and the re-address write reaches both chips.
@@ -99,7 +99,7 @@ def _final_validate(config: ConfigType) -> ConfigType:
         domain=sensor.DOMAIN, platform=DOMAIN, match={CONF_I2C_ID: config[CONF_I2C_ID]}
     )
     if len(siblings) < 2:
-        return config
+        return
     if CONF_ENABLE_PIN not in config:
         raise cv.Invalid(
             "Every VL53L1X sensor on a shared I2C bus needs an enable_pin",
@@ -117,7 +117,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
             f"Address 0x{address:02X} is used by more than one VL53L1X sensor on this bus",
             path=[CONF_ADDRESS],
         )
-    return config
 
 
 CONFIG_SCHEMA = cv.All(
