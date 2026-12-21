@@ -8,6 +8,7 @@
 #include "esphome/components/network/ip_address.h"
 
 #include <atomic>
+#include <utility>
 
 #ifdef USE_ETHERNET
 
@@ -61,14 +62,7 @@ using Wiznet6300lwIPFixed = LwipIntfDev<Wiznet6300NoSPI>;
 namespace esphome::ethernet {
 
 #ifdef USE_ETHERNET_IP_STATE_LISTENERS
-/** Listener interface for Ethernet IP state changes.
- *
- * Components can implement this interface to receive IP address updates
- * without the overhead of std::function callbacks or polling.
- *
- * @note Components must call ethernet.request_ethernet_ip_state_listener() in their
- *       Python to_code() to register for this listener type.
- */
+/// Deprecated: pass bind_method<&MyClass::handler>(this) to EthernetComponent::add_ip_state_callback() instead.
 class EthernetIPStateListener {
  public:
   virtual void on_ip_state(const network::IPAddresses &ips, const network::IPAddress &dns1,
@@ -76,7 +70,7 @@ class EthernetIPStateListener {
 };
 #endif  // USE_ETHERNET_IP_STATE_LISTENERS
 
-/// Called on the main loop with the on_connect and on_disconnect triggers.
+/// Deprecated: pass bind_method<&MyClass::handler>(this) to EthernetComponent::add_connect_state_callback() instead.
 class EthernetConnectStateListener {
  public:
   virtual void on_ethernet_connect_state(bool connected) = 0;
@@ -233,10 +227,29 @@ class EthernetComponent final : public Component {
 #endif  // USE_RP2
 
 #ifdef USE_ETHERNET_IP_STATE_LISTENERS
-  void add_ip_state_listener(EthernetIPStateListener *listener) { this->ip_state_listeners_.push_back(listener); }
-#endif
-  SLOT_LIST(EthernetConnectStateListener, connect_state_listeners_, add_connect_state_listener,
-            ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS)
+  /** Add a callback for IP state changes; needs ethernet.request_ip_state_listener() in to_code.
+   * Receives: IP addresses, DNS address 1, DNS address 2
+   */
+  template<typename F> void add_ip_state_callback(F &&cb) { this->ip_state_callbacks_.add(std::forward<F>(cb)); }
+  ESPDEPRECATED("Pass bind_method<&MyClass::handler>(this) to add_ip_state_callback() instead. Removed in 2027.7.0.",
+                "2027.1.0")
+  void add_ip_state_listener(EthernetIPStateListener *listener) {
+    this->add_ip_state_callback(bind_method<&EthernetIPStateListener::on_ip_state>(listener));
+  }
+#endif  // USE_ETHERNET_IP_STATE_LISTENERS
+#ifdef USE_ETHERNET_CONNECT_STATE_LISTENERS
+  /// Add a callback called on the main loop with the on_connect and on_disconnect triggers;
+  /// needs ethernet.request_connect_state_listener() in to_code.
+  template<typename F> void add_connect_state_callback(F &&cb) {
+    this->connect_state_callbacks_.add(std::forward<F>(cb));
+  }
+  ESPDEPRECATED(
+      "Pass bind_method<&MyClass::handler>(this) to add_connect_state_callback() instead. Removed in 2027.7.0.",
+      "2027.1.0")
+  void add_connect_state_listener(EthernetConnectStateListener *listener) {
+    this->add_connect_state_callback(bind_method<&EthernetConnectStateListener::on_ethernet_connect_state>(listener));
+  }
+#endif  // USE_ETHERNET_CONNECT_STATE_LISTENERS
 
 #ifdef USE_ETHERNET_CONNECT_TRIGGER
   void set_on_connect(void (*callback)()) { this->on_connect_ = callback; }
@@ -276,9 +289,9 @@ class EthernetComponent final : public Component {
   void notify_ip_state_listeners_();
 #endif
   void notify_connect_state_listeners_(bool connected) {
-    for (auto *listener : this->connect_state_listeners_) {
-      listener->on_ethernet_connect_state(connected);
-    }
+#ifdef USE_ETHERNET_CONNECT_STATE_LISTENERS
+    this->connect_state_callbacks_.call(connected);
+#endif
   }
 
 #ifdef USE_ESP32
@@ -413,10 +426,15 @@ class EthernetComponent final : public Component {
   optional<std::array<uint8_t, MAC_ADDRESS_SIZE>> fixed_mac_;
 
 #ifdef USE_ETHERNET_IP_STATE_LISTENERS
-  StaticVector<EthernetIPStateListener *, ESPHOME_ETHERNET_IP_STATE_LISTENERS> ip_state_listeners_;
-#ifdef USE_ESP32
-  std::atomic<uint8_t> ip_state_pending_{0};
+  StaticCallbackManager<ESPHOME_ETHERNET_IP_STATE_LISTENERS,
+                        void(const network::IPAddresses &, const network::IPAddress &, const network::IPAddress &)>
+      ip_state_callbacks_;
 #endif
+#ifdef USE_ETHERNET_CONNECT_STATE_LISTENERS
+  StaticCallbackManager<ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS, void(bool)> connect_state_callbacks_;
+#endif
+#if defined(USE_ETHERNET_IP_STATE_LISTENERS) && defined(USE_ESP32)
+  std::atomic<uint8_t> ip_state_pending_{0};
 #endif
 
 #ifdef USE_ETHERNET_CONNECT_TRIGGER

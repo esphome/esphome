@@ -3148,6 +3148,7 @@ def test_looks_like_returning_lambda(value: str, expected: bool) -> None:
 
 def test_dimensions_list_valid() -> None:
     assert cv.dimensions([320, 240]) == [320, 240]
+    assert cv.dimensions(["320", "240"]) == [320, 240]
 
 
 def test_dimensions_list_wrong_length() -> None:
@@ -3163,6 +3164,32 @@ def test_dimensions_list_non_int() -> None:
 def test_dimensions_list_non_positive() -> None:
     with pytest.raises(Invalid, match="at least be 1"):
         cv.dimensions([0, 240])
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        # int() raises TypeError on None and OverflowError on +/-inf, escaping
+        # validation as a traceback; floats were silently truncated instead of
+        # rejected ([1.9, 2.5] became [1, 2]), and booleans coerced to 0/1
+        [None, 240],
+        [float("inf"), 240],
+        [-float("inf"), 240],
+        [float("nan"), 240],
+        [1.9, 2.5],
+        [320.0, 240],
+        [True, 240],
+        [False, 240],
+        # spellings int() accepts but that are not plain integers
+        ["3_20", 240],
+        [" 320 ", 240],
+        ["+320", 240],
+        ["٣٢٠", 240],
+    ],
+)
+def test_dimensions_list_non_integer_elements(value: list) -> None:
+    with pytest.raises(Invalid, match="must be integers"):
+        cv.dimensions(value)
 
 
 def test_dimensions_string_valid() -> None:
