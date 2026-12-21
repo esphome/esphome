@@ -88,9 +88,17 @@ def process_calibration(value: Any) -> ConfigType:
     if isinstance(value, dict):
         value = cv.Schema(
             {
-                cv.Required(CONF_B_CONSTANT): cv.float_,
-                cv.Required(CONF_REFERENCE_TEMPERATURE): cv.temperature,
-                cv.Required(CONF_REFERENCE_RESISTANCE): cv.resistance,
+                # calc_b divides by the beta constant and by the reference
+                # temperature in kelvin, and takes the log of the reference
+                # resistance; all three must stay positive.
+                cv.Required(CONF_B_CONSTANT): cv.positive_not_null_float,
+                cv.Required(CONF_REFERENCE_TEMPERATURE): cv.All(
+                    cv.temperature,
+                    cv.float_range(min=-ZERO_POINT, min_included=False),
+                ),
+                cv.Required(CONF_REFERENCE_RESISTANCE): cv.All(
+                    cv.resistance, cv.positive_not_null_float
+                ),
             }
         )(value)
         a, b, c = calc_b(value)
@@ -100,7 +108,14 @@ def process_calibration(value: Any) -> ConfigType:
                 "Steinhart-Hart Calibration must consist of exactly three values"
             )
         value = cv.Schema([validate_calibration_parameter])(value)
-        a, b, c = calc_steinhart_hart(value)
+        try:
+            a, b, c = calc_steinhart_hart(value)
+        except (ZeroDivisionError, ValueError) as err:
+            # Duplicate or non-positive resistances divide by zero or leave
+            # log's domain; report them as config errors, not tracebacks.
+            raise cv.Invalid(
+                "Calibration points must have positive, distinct resistances"
+            ) from err
     else:
         raise cv.Invalid(
             f"Calibration parameter accepts either a list for steinhart-hart calibration, or mapping for b-constant calibration, not {type(value)}"
