@@ -323,7 +323,7 @@ class APIConnection final : public APIServerConnectionBase {
   uint32_t idle_ms_(uint32_t now);
   // Deferred form: a direct enable_loop() logs, and that log can come back here through a log subscription
   void wake_server_loop_();
-  // For batch starts: the server runs later in this pass, or on the next one, instead of forcing an extra pass
+  // Main loop only; forces no extra pass
   void enable_server_loop_();
 #endif
 

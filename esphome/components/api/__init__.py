@@ -806,7 +806,7 @@ async def to_code(config: ConfigType) -> None:
         and "modem" not in CORE.loaded_integrations
     ):
         cg.add_build_flag("-DUSE_API_IDLE_LOOP_OFF")
-        # One slot for each component setup() subscribes to under USE_WIFI, USE_ETHERNET and USE_OPENTHREAD
+        # Matches the USE_WIFI, USE_ETHERNET and USE_OPENTHREAD subscriptions in setup()
         for name in ("wifi", "ethernet", "openthread"):
             if name in CORE.loaded_integrations:
                 importlib.import_module(

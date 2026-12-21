@@ -308,7 +308,6 @@ void APIServer::idle_loop_off_(uint32_t now) {
     wait_ms = std::min(wait_ms, client_ms);
   }
   // Self-keyed: every numeric id may be taken by an action call or the camera stream timer
-  // The timer runs on the main loop, so enable_loop() waits for the next pass instead of forcing one
   if (wait_ms != UINT32_MAX)
     App.scheduler.set_timeout(this, wait_ms, [this]() { this->enable_loop(); });
   this->disable_loop();
