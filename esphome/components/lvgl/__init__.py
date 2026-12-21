@@ -18,11 +18,14 @@ from esphome.components.const import (
 )
 from esphome.components.display import Display, get_display_metadata, validate_rotation
 from esphome.components.esp32 import (
+    LOOP_TASK_STACK_SIZE_MAX,
     VARIANT_ESP32P4,
     add_idf_component,
     add_idf_sdkconfig_option,
+    configured_idf_component,
     get_esp32_variant,
     idf_version,
+    loop_task_stack_size,
 )
 from esphome.components.image import (
     CONF_OPAQUE,
@@ -96,6 +99,7 @@ from .schemas import (
     container_schema_value,
     theme_schema,
 )
+from .stack import LVGL_IDF_COMPONENT, check_stack_size
 from .styles import styles_to_code, theme_to_code
 from .touchscreens import touchscreen_schema, touchscreens_to_code
 from .trigger import generate_align_tos, generate_triggers
@@ -172,7 +176,7 @@ def as_macro(macro, value):
     return f"#define {macro} {value}"
 
 
-LVGL_VERSION = "9.6.0"
+LVGL_VERSION = "9.6.1"
 LV_CONF_FILENAME = "lv_conf.h"
 LV_CONF_H_FORMAT = """\
 #pragma once
@@ -306,6 +310,15 @@ def final_validation(config_list):
     if len(config_list) != 1:
         multi_conf_validate(config_list)
 
+    if CORE.is_esp32:
+        check_stack_size(
+            config_list,
+            LVGL_VERSION,
+            configured_idf_component(LVGL_IDF_COMPONENT),
+            loop_task_stack_size(),
+            LOOP_TASK_STACK_SIZE_MAX,
+        )
+
     for img in get_lv_images_used():
         path = global_config.get_path_for_id(img.id)[:-1]
         # An image nested in another platform (sendspin's current_image) takes its type from the parent
@@ -367,7 +380,7 @@ async def to_code(configs):
             df.add_define("LV_DRAW_BUF_ALIGN", "64")
         else:
             df.add_define("LV_DRAW_BUF_ALIGN", "32")
-        add_idf_component(name="lvgl/lvgl", ref=LVGL_VERSION)
+        add_idf_component(name=LVGL_IDF_COMPONENT, ref=LVGL_VERSION)
     else:
         df.add_define("LV_DRAW_BUF_ALIGN", "1")
         cg.add_library("lvgl/lvgl", LVGL_VERSION)
@@ -479,8 +492,8 @@ async def to_code(configs):
                     df.LOGGER.info("LVGL will use software rotation (PPA accelerated)")
                 else:
                     df.LOGGER.info("LVGL will use software rotation")
-        lv_component = cg.new_Pvariable(
-            config[CONF_ID],
+        lv_component = await cg.new_component(
+            config,
             displays,
             frac,
             config[df.CONF_FULL_REFRESH],
@@ -489,7 +502,6 @@ async def to_code(configs):
             config[df.CONF_UPDATE_WHEN_DISPLAY_IDLE],
             rotation_type,
         )
-        await cg.register_component(lv_component, config)
         if rotation := config.get(CONF_ROTATION):
             cg.add(lv_component.set_rotation(rotation))
         if paused := config[df.CONF_PAUSED]:
