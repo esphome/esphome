@@ -63,6 +63,10 @@ class TFLiteForecast final : public Component {
   void predict_();
   /// Log why there is no forecast, and mark the published ones as unknown.
   void withdraw_(const LogString *reason);
+  /// Withdraw for a missing signal or clock, and warn once it has lasted more than a step.
+  void unavailable_(const LogString *reason);
+  /// The signal that has no value now.
+  const LogString *missing_signal_() const;
 
   tflite_micro_runtime::TFLiteMicroHelper *runtime_{nullptr};
   ForecastDecoder *decoder_{nullptr};
@@ -77,6 +81,7 @@ class TFLiteForecast final : public Component {
   ForecastHistory history_;
   float features_[FEATURE_COUNT]{};
   uint8_t samples_{0};
+  uint8_t unavailable_steps_{0};  // forecasts in a row without a signal or the time, counted up to 2
   bool published_{false};
   bool api_missing_{false};  // the last sample was replaced by NaN because no API client was connected
 #ifdef USE_API

@@ -78,7 +78,7 @@ void TFLiteForecast::sample_() {
 void TFLiteForecast::predict_() {
   const ESPTime now = this->time_->now();
   if (!now.is_valid()) {
-    this->withdraw_(LOG_STR("the time is not set"));
+    this->unavailable_(LOG_STR("the time is not set"));
     return;
   }
   // Checked before the history, which takes two days to fill, so a model that did not load shows at once.
@@ -88,14 +88,20 @@ void TFLiteForecast::predict_() {
     this->withdraw_(LOG_STR("the model is not loaded"));
     return;
   }
-  switch (this->history_.features(now.hour + now.minute / 60.0f, now.day_of_year, this->features_)) {
+  const FeatureStatus status = this->history_.features(now.hour + now.minute / 60.0f, now.day_of_year, this->features_);
+  if (status != FeatureStatus::FEATURE_STATUS_MISSING_READING) {
+    if (this->unavailable_steps_ > 1)
+      this->status_clear_warning();
+    this->unavailable_steps_ = 0;
+  }
+  switch (status) {
     case FeatureStatus::FEATURE_STATUS_OK:
       break;
     case FeatureStatus::FEATURE_STATUS_SHORT_HISTORY:
       this->withdraw_(LOG_STR("less than 48 hours are recorded"));
       return;
     case FeatureStatus::FEATURE_STATUS_MISSING_READING:
-      this->withdraw_(this->api_missing_ ? LOG_STR("no API client is connected") : LOG_STR("a signal is missing"));
+      this->unavailable_(this->api_missing_ ? LOG_STR("no API client is connected") : this->missing_signal_());
       return;
     case FeatureStatus::FEATURE_STATUS_HISTORY_GAP:
       this->withdraw_(LOG_STR("the history has a gap"));
@@ -116,6 +122,25 @@ void TFLiteForecast::predict_() {
     output.sensor->publish_state(output.change ? change : room + change);
   }
   this->published_ = true;
+}
+
+const LogString *TFLiteForecast::missing_signal_() const {
+  if (!std::isfinite(this->room_->state))
+    return LOG_STR("the room temperature is missing");
+  if (!std::isfinite(this->target_->state))
+    return LOG_STR("the target temperature is missing");
+  if (!std::isfinite(this->outdoor_->state))
+    return LOG_STR("the outdoor temperature is missing");
+  return LOG_STR("the solar radiation is missing");
+}
+
+void TFLiteForecast::unavailable_(const LogString *reason) {
+  // One missed step can be a restart of the source. A longer outage must not leave the device looking healthy.
+  if (this->unavailable_steps_ < 2)
+    this->unavailable_steps_++;
+  if (this->unavailable_steps_ > 1)
+    this->status_set_warning(reason);
+  this->withdraw_(reason);
 }
 
 void TFLiteForecast::withdraw_(const LogString *reason) {
