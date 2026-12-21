@@ -68,8 +68,7 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 
 async def to_code(config: ConfigType) -> None:
     source = await cg.get_variable(config[CONF_SENSOR])
-    var = cg.new_Pvariable(config[CONF_ID], source)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, source)
     await sensor.register_sensor(var, config)
 
     if (time_constant := config.get(CONF_TIME_CONSTANT)) is not None:
@@ -78,6 +77,8 @@ async def to_code(config: ConfigType) -> None:
     else:
         cg.add(var.set_alpha(config.get(CONF_ALPHA, DEFAULT_ALPHA)))
     cg.add(var.set_restore(config[CONF_RESTORE]))
+    if config[CONF_RESTORE]:
+        cg.add_define("USE_EXPONENTIAL_MOVING_AVERAGE_PREFERENCES")
 
 
 automation.register_apply_action(

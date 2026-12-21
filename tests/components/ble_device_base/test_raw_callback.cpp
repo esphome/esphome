@@ -8,7 +8,7 @@ namespace esphome::ble_device_base::testing {
 
 // Exercises the hub contract around RawAdvertisementCallback, not just the
 // struct: a hub stores one slot via set_raw_advertisement_callback(), fires it
-// only when set ("no subscriber" is the default-constructed slot), and a new
+// only when set ("no subscriber" is the slot initialised with {}), and a new
 // registration replaces the old ("one consumer at a time").
 //
 // The in-tree emit site (BK72xxBLETracker::on_scan_report) compiles against
@@ -27,7 +27,7 @@ class FakeHub {
   }
 
  protected:
-  RawAdvertisementCallback callback_;  // default-constructed: no subscriber
+  RawAdvertisementCallback callback_{};  // no subscriber
 };
 
 struct CapturingSubscriber {

@@ -3,7 +3,8 @@ with --trend the heap per boot: lowest heap and largest block, and the heap abou
 
 usage: crashes.py CAPTURE FIRMWARE_ELF
        crashes.py --trend CAPTURE
-Exception PCs are decoded with the xtensa-lx106-elf-addr2line found in ~/.platformio, or the one ADDR2LINE names.
+Exception PCs are decoded with the xtensa-lx106-elf-addr2line found in ESPHome's ESP8266 toolchain cache or
+~/.platformio, or the one ADDR2LINE names.
 """
 
 import os

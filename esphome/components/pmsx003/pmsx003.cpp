@@ -27,12 +27,12 @@ void PMSX003Component::dump_config() {
   LOG_SENSOR("  ", "PM2.5", this->pm_2_5_sensor_);
   LOG_SENSOR("  ", "PM10.0", this->pm_10_0_sensor_);
 
-  LOG_SENSOR("  ", "PM0.3um", this->pm_particles_03um_sensor_);
-  LOG_SENSOR("  ", "PM0.5um", this->pm_particles_05um_sensor_);
-  LOG_SENSOR("  ", "PM1.0um", this->pm_particles_10um_sensor_);
-  LOG_SENSOR("  ", "PM2.5um", this->pm_particles_25um_sensor_);
-  LOG_SENSOR("  ", "PM5.0um", this->pm_particles_50um_sensor_);
-  LOG_SENSOR("  ", "PM10.0um", this->pm_particles_100um_sensor_);
+  LOG_SENSOR("  ", "PM0.3um", this->pm_0_3um_sensor_);
+  LOG_SENSOR("  ", "PM0.5um", this->pm_0_5um_sensor_);
+  LOG_SENSOR("  ", "PM1.0um", this->pm_1_0um_sensor_);
+  LOG_SENSOR("  ", "PM2.5um", this->pm_2_5um_sensor_);
+  LOG_SENSOR("  ", "PM5.0um", this->pm_5_0um_sensor_);
+  LOG_SENSOR("  ", "PM10.0um", this->pm_10_0um_sensor_);
 
   LOG_SENSOR("  ", "Formaldehyde", this->formaldehyde_sensor_);
 
@@ -208,10 +208,10 @@ void PMSX003Component::parse_data_(const uint8_t *frame) {
   const uint16_t pm_particles_10um = encode_value<uint16_t>(frame + pc_offset + 4);
   const uint16_t pm_particles_25um = encode_value<uint16_t>(frame + pc_offset + 6);
 
-  PUBLISH_STATE(this->pm_particles_03um_sensor_, pm_particles_03um);
-  PUBLISH_STATE(this->pm_particles_05um_sensor_, pm_particles_05um);
-  PUBLISH_STATE(this->pm_particles_10um_sensor_, pm_particles_10um);
-  PUBLISH_STATE(this->pm_particles_25um_sensor_, pm_particles_25um);
+  PUBLISH_STATE(this->pm_0_3um_sensor_, pm_particles_03um);
+  PUBLISH_STATE(this->pm_0_5um_sensor_, pm_particles_05um);
+  PUBLISH_STATE(this->pm_1_0um_sensor_, pm_particles_10um);
+  PUBLISH_STATE(this->pm_2_5um_sensor_, pm_particles_25um);
   ESP_LOGD(TAG,
            "Got PM0.3 Particles: %u Count/0.1L, PM0.5 Particles: %u Count/0.1L, PM1.0 Particles: %u Count/0.1L, "
            "PM2.5 Particles: %u Count/0.1L",
@@ -225,8 +225,8 @@ void PMSX003Component::parse_data_(const uint8_t *frame) {
     ESP_LOGD(TAG, "Got PM5.0 Particles: %u Count/0.1L, PM10.0 Particles: %u Count/0.1L", pm_particles_50um,
              pm_particles_100um);
 
-    PUBLISH_STATE(this->pm_particles_50um_sensor_, pm_particles_50um);
-    PUBLISH_STATE(this->pm_particles_100um_sensor_, pm_particles_100um);
+    PUBLISH_STATE(this->pm_5_0um_sensor_, pm_particles_50um);
+    PUBLISH_STATE(this->pm_10_0um_sensor_, pm_particles_100um);
   }
 
   // Formaldehyde

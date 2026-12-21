@@ -14,9 +14,8 @@ from esphome.types import ConfigType
 rgbw_ns = cg.esphome_ns.namespace("rgbw")
 RGBWLightOutput = rgbw_ns.class_("RGBWLightOutput", light.LightOutput)
 
-CONFIG_SCHEMA = light.RGB_LIGHT_SCHEMA.extend(
+CONFIG_SCHEMA = light.light_schema(RGBWLightOutput, light.LightType.RGB).extend(
     {
-        cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(RGBWLightOutput),
         cv.Required(CONF_RED): cv.use_id(output.FloatOutput),
         cv.Required(CONF_GREEN): cv.use_id(output.FloatOutput),
         cv.Required(CONF_BLUE): cv.use_id(output.FloatOutput),

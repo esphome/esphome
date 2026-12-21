@@ -30,13 +30,19 @@ static constexpr uint32_t INITIAL_CHECK_INTERVAL_MS = 10000;
 static constexpr uint8_t INITIAL_CHECK_MAX_ATTEMPTS = 6;
 
 void HttpRequestUpdate::setup() {
-  this->ota_parent_->add_state_listener(this);
+  ota::get_global_ota_callback()->add_global_state_listener(this);
+  this->arm_boot_check_();
+}
 
+void HttpRequestUpdate::arm_boot_check_() {
   // Check periodically until network is ready
   // Only if update interval is > total retry window to avoid redundant checks
   if (this->get_update_interval() != SCHEDULER_DONT_RUN &&
       this->get_update_interval() > INITIAL_CHECK_INTERVAL_MS * INITIAL_CHECK_MAX_ATTEMPTS) {
     this->initial_check_remaining_ = INITIAL_CHECK_MAX_ATTEMPTS;
+    // The retry makes the boot check; the first poll, staggered by its own random offset, could otherwise land
+    // right after it and fetch the same manifest again
+    this->arm_poller_(App.get_loop_component_start_time() + poll_deadline_interval(this->get_update_interval()));
     this->set_interval(INITIAL_CHECK_INTERVAL_ID, INITIAL_CHECK_INTERVAL_MS, [this]() {
       bool connected = network::is_connected();
       if (--this->initial_check_remaining_ == 0 || connected) {
@@ -49,7 +55,10 @@ void HttpRequestUpdate::setup() {
   }
 }
 
-void HttpRequestUpdate::on_ota_state(ota::OTAState state, float progress, uint8_t error) {
+void HttpRequestUpdate::on_ota_global_state(ota::OTAState state, float progress, uint8_t error,
+                                            ota::OTAComponent *component) {
+  if (component != this->ota_parent_)
+    return;
   if (state == ota::OTAState::OTA_IN_PROGRESS) {
     this->state_ = update::UPDATE_STATE_INSTALLING;
     this->update_info_.has_progress = true;
@@ -101,7 +110,7 @@ void HttpRequestUpdate::update() {
   this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
 #ifdef USE_ESP32
   if (this->task_result_ != nullptr) {
-    ESP_LOGW(TAG, "Update check already in progress");
+    ESP_LOGE(TAG, "Update check already in progress");
     return;
   }
 #endif
