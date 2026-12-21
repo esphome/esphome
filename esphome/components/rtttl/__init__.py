@@ -40,7 +40,7 @@ CONFIG_SCHEMA = cv.All(
 
 def validate_parent_output_config(value: ConfigType) -> None:
     platform = value.get(CONF_PLATFORM)
-    PWM_GOOD = ["esp8266_pwm", "ledc"]
+    PWM_GOOD = ["esp8266_pwm", "ledc", "zephyr_pwm"]
     PWM_BAD = [
         "ac_dimmer",
         "esp32_dac",
@@ -80,8 +80,7 @@ _CALLBACK_AUTOMATIONS = (
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     if CONF_OUTPUT in config:
         await cg.add_variable(var.set_output, config[CONF_OUTPUT])

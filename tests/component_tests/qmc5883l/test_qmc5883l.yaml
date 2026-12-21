@@ -1,0 +1,39 @@
+esphome:
+  name: test
+
+esp8266:
+  board: d1_mini
+
+i2c:
+  sda: GPIO4
+  scl: GPIO5
+
+sensor:
+  - platform: qmc5883l
+    id: qmc_default
+    heading:
+      name: Default Heading
+  - platform: qmc5883l
+    id: qmc_wide
+    address: 0x0E
+    range: 800uT
+    data_rate: 10Hz
+    oversampling: 64x
+    heading:
+      name: Wide Heading
+  - platform: qmc5883l
+    id: qmc_mixed
+    address: 0x0F
+    range: 200µT
+    data_rate: 100Hz
+    oversampling: 256x
+    heading:
+      name: Mixed Heading
+  - platform: qmc5883l
+    id: qmc_other
+    address: 0x10
+    range: 800uT
+    data_rate: 50Hz
+    oversampling: 128x
+    heading:
+      name: Other Heading

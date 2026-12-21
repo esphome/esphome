@@ -384,11 +384,12 @@ def test_root_back_button_click_guarded_by_helper(main_cpp: str) -> None:
     assert (
         "lv_obj_add_event_cb(test_menu, [](lv_event_t * event) -> void {"
     ) in main_cpp
-    assert (
-        "if (lvgl::lv_menu_back_button_is_root_click(test_menu, event)) {\n"
-        "        trigger_id->trigger();\n"
-        "    }"
-    ) in main_cpp
+    assert re.search(
+        r"if \(lvgl::lv_menu_back_button_is_root_click\(test_menu, event\)\) \{\n"
+        r"\s+esphome__\w+__fn\(\);\n"
+        r"\s+\}",
+        main_cpp,
+    )
     assert "}, LV_EVENT_CLICKED, nullptr);" in main_cpp
 
 
@@ -407,4 +408,4 @@ def test_on_value_passes_current_main_page(main_cpp: str) -> None:
         re.DOTALL,
     )
     assert callback is not None
-    assert "->trigger(lv_menu_get_cur_main_page(test_menu), event);" in callback[1]
+    assert "__fn(lv_menu_get_cur_main_page(test_menu), event);" in callback[1]

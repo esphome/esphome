@@ -1,0 +1,48 @@
+esphome:
+  name: light-effect-stops-itself
+host:
+api:
+logger:
+  level: DEBUG
+
+switch:
+  - platform: template
+    name: "Obstacle"
+    id: obstacle
+    optimistic: true
+    # Handled after any step a stopped effect would still run
+    on_turn_off:
+      - logger.log: "OBSTACLE OFF"
+
+output:
+  - platform: template
+    id: test_output
+    type: binary
+    write_action:
+      - lambda: ""
+
+light:
+  - platform: binary
+    name: "Test Light"
+    id: test_light
+    output: test_output
+    on_turn_off:
+      - logger.log: "LIGHT OFF"
+    effects:
+      # Turns its own light off when the obstacle is on, so its last step must not run
+      - automation:
+          name: "Check"
+          sequence:
+            - if:
+                condition:
+                  switch.is_on: obstacle
+                then:
+                  - light.turn_off: test_light
+            - logger.log: "EFFECT REST"
+      # Not restarted while it waits, and stopped by turning the light off
+      - automation:
+          name: "Slow"
+          sequence:
+            - logger.log: "SLOW START"
+            - delay: 1s
+            - logger.log: "SLOW END"

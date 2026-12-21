@@ -722,6 +722,8 @@ def test_load_or_build_idedata_cache_hit_restamps_prog_path(tmp_path: Path) -> N
         compile_commands, tmp_path / "firmware.elf", cache
     )
     assert data["prog_path"] == str(tmp_path / "firmware.elf")
+    # On disk too, for the standalone analyzer that reads the cache itself
+    assert json.loads(cache.read_text())["prog_path"] == str(tmp_path / "firmware.elf")
 
 
 def test_idedata_from_build_non_list_compile_db_raises(tmp_path: Path) -> None:
