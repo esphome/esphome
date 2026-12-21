@@ -171,4 +171,50 @@ TEST(VirtualLights, TransactionsSwitchPriorityAndRecovery) {
     EXPECT_FALSE(state.remote_values.is_on());
 }
 
+TEST(VirtualLights, EnforcesOffDuringFade) {
+  InputBus bus;
+  M5Stack8AngleComponent device;
+  device.set_i2c_bus(&bus);
+  device.set_i2c_address(0x43);
+  VirtualLights controller(&device);
+  AngleLight output(&controller);
+  VirtualLightState state(&output);
+  output.setup_state(&state);
+  state.set_default_transition_length(0);
+  controller.set_channel(0, &output);
+  controller.set_update_interval(16);
+  controller.setup();
+
+  uint32_t now = millis();
+  auto tick = [&]() {
+    now += 16;
+    LoopBlockingGuard guard{nullptr, nullptr, now};
+    controller.loop();
+  };
+  auto run = [&]() {
+    for (int i = 0; i < 400; i++)
+      tick();
+  };
+
+  bus.data[0x20] = 1;
+  run();
+  ASSERT_TRUE(state.remote_values.is_on());
+  ASSERT_TRUE(state.current_values.is_on());
+
+  auto call = state.turn_off();
+  call.set_transition_length(1000);
+  call.set_save(false);
+  call.perform();
+  ASSERT_FALSE(state.remote_values.is_on());
+  ASSERT_TRUE(state.current_values.is_on());
+  ASSERT_TRUE(state.is_transitioning());
+
+  // Disabling the controller must stop an in-progress turn-off fade immediately.
+  bus.data[0x20] = 0;
+  run();
+  EXPECT_FALSE(controller.enabled());
+  EXPECT_FALSE(state.current_values.is_on());
+  EXPECT_FALSE(state.is_transitioning());
+}
+
 }  // namespace esphome::m5stack_8angle::testing

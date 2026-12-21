@@ -58,6 +58,7 @@ class VirtualLights final : public Component {
   void fail_(uint8_t reg, const char *stage, int error);
   void finish_cycle_();
   uint32_t last_step_{0};
+  uint32_t cycle_start_ms_{0};
   uint32_t wait_ms_{5000};
   std::array<uint8_t, 8> pending_levels_{};
   std::array<AngleLight *, 8> channels_{};

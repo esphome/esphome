@@ -22,7 +22,11 @@ void AngleLight::write_state(light::LightState *state) {
 }
 
 void AngleLight::enforce_off() {
-  if (this->state_ == nullptr || !this->state_->remote_values.is_on())
+  if (this->state_ == nullptr)
+    return;
+  // A turn-off transition has remote values off while current values are still on.
+  if (!this->state_->remote_values.is_on() && !this->state_->current_values.is_on() &&
+      !this->state_->is_transitioning())
     return;
   auto call = this->state_->turn_off();
   call.set_transition_length(0);
@@ -55,7 +59,8 @@ void VirtualLights::disable_() {
 void VirtualLights::setup() { this->last_step_ = millis(); }
 
 void VirtualLights::fail_(uint8_t reg, const char *stage, int error) {
-  ESP_LOGW(TAG, "Register 0x%02X %s failed (%d); retry in 1s", reg, stage, error);
+  if (!this->status_has_warning())
+    ESP_LOGW(TAG, "Register 0x%02X %s failed (%d); retry in 1s", reg, stage, error);
   this->status_set_warning(LOG_STR("Invalid or unavailable I2C sample"));
   this->disable_();
   this->sample_ = 0;
@@ -63,9 +68,13 @@ void VirtualLights::fail_(uint8_t reg, const char *stage, int error) {
 }
 
 void VirtualLights::finish_cycle_() {
+  const uint32_t elapsed = App.get_loop_component_start_time() - this->cycle_start_ms_;
   this->sample_ = 0;
-  this->wait_ms_ = this->update_interval_;
-  this->status_clear_warning();
+  this->wait_ms_ = this->update_interval_ > elapsed ? this->update_interval_ - elapsed : 0;
+  if (this->status_has_warning()) {
+    ESP_LOGI(TAG, "Unit 8Angle input recovered");
+    this->status_clear_warning();
+  }
 }
 
 void VirtualLights::loop() {
@@ -73,6 +82,8 @@ void VirtualLights::loop() {
   if (now - this->last_step_ < this->wait_ms_)
     return;
   this->last_step_ = now;
+  if (this->sample_ == 0)
+    this->cycle_start_ms_ = now;
 
   // Check SW before and after the eight-channel sample so an off switch wins
   // over readings collected earlier in this cycle.

@@ -5,7 +5,6 @@ from esphome.const import CONF_ID, CONF_UPDATE_INTERVAL
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
-AUTO_LOAD = ["light"]
 DEPENDENCIES = ["i2c"]
 CODEOWNERS = ["@rnauber", "@allen1279960730"]
 DOMAIN = "m5stack_8angle"
@@ -32,6 +31,7 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_VIRTUAL_LIGHTS): cv.Schema(
             {
                 cv.GenerateID(): cv.declare_id(VirtualLights),
+                # Start-to-start target; sampling a cycle can take longer than this.
                 cv.Optional(
                     CONF_UPDATE_INTERVAL, default="50ms"
                 ): cv.positive_time_period_milliseconds,
