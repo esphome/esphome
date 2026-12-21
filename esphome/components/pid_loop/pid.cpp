@@ -141,16 +141,19 @@ bool PID::terms_(float y, float r, float h, bool fresh, float &p, float &d, bool
   float hd = this->d_h_ + h;  // time since the previous sample of the derivative
   new_prev = true;
   bool has_prev = !std::isnan(this->y_prev_);
-  if (this->kd_ == 0.0f || !has_prev || hd > this->max_dt_) {
-    d = 0.0f;  // first sample, or restart after a gap
+  // No gap check here: over a long time the filtered derivative tends to the mean slope, which is what happened.
+  if (this->kd_ == 0.0f || !has_prev) {
+    d = 0.0f;
     // A repeated sample is not a new reference: the next fresh one is compared with the last fresh one, so its
-    // time span (and the gap check) covers the whole time between them.
+    // time span covers the whole time between them.
     new_prev = fresh || !has_prev;
   } else if (!fresh) {
-    d = this->d_;  // repeated sample: hold until the next fresh one
+    d = this->faded_d_(hd);
     new_prev = false;
   } else {
-    d = (this->tf_ * this->d_ - this->kd_ * (y - this->y_prev_)) / (this->tf_ + hd);
+    // The filter continues from the derivative given out last (faded up to the previous step), so a fresh sample
+    // after a quiet time does not bring back the derivative from before it.
+    d = (this->tf_ * this->faded_d_(this->d_h_) - this->kd_ * (y - this->y_prev_)) / (this->tf_ + hd);
   }
   if (std::isfinite(p + d))
     return true;
@@ -162,16 +165,18 @@ void PID::reject_(float h) {
   this->pending_dt_ = h;
   this->y_prev_ = NAN;
   this->d_ = 0.0f;
+  this->d_span_ = 0.0f;
   this->d_h_ = 0.0f;
 }
 
 void PID::commit_(float y, float h, float d, bool new_prev) {
-  this->d_ = d;
   if (new_prev) {
+    this->d_ = d;
+    this->d_span_ = this->d_h_ + h;
     this->y_prev_ = y;
     this->d_h_ = 0.0f;
   } else {
-    this->d_h_ += h;
+    this->d_h_ += h;  // d_ stays the fresh value; the faded one is worked out from the time
   }
   this->initialized_ = true;
 }

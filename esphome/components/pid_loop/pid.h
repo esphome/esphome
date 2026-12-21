@@ -23,14 +23,15 @@ class PID : public control_loop::ControlMethod {
 
   bool set_output_limits(float u_min, float u_max) override;
 
-  /// Longest step that is still integrated; a longer one (sensor gap) leaves I unchanged and restarts the derivative.
-  /// 0 = default: 0.5 * Ti with P and I, otherwise no limit. The caller checks the update interval against it.
+  /// Longest step that is still integrated; a longer one (sensor gap) leaves I unchanged. The derivative does not use
+  /// it. 0 = default: 0.5 * Ti with P and I, otherwise no limit. The caller checks the update interval against it.
   /// False if max_dt < 0 or not finite.
   bool set_max_dt(float max_dt);
 
-  /// One step in automatic mode. With fresh = false the derivative is held until the next fresh sample. dt <= 0 or
-  /// not finite: ignored. y or r not finite, or P + D overflows: output held, dt added to the next valid sample.
-  /// Returns the clamped output.
+  /// One step in automatic mode. With fresh = false (a repeated sample) the derivative is held for as long as the last
+  /// two fresh samples were apart, then fades in proportion to the time since the last one: a sensor that publishes
+  /// only on change leaves no offset when it goes quiet. dt <= 0 or not finite: ignored. y or r not finite, or P + D
+  /// overflows: output held, dt added to the next valid sample. Returns the clamped output.
   float update(float y, float r, float dt, bool fresh) override;
 
   /// Keeps the derivative running and stores u_applied unclamped (a non-finite one is ignored). With an integral, the
@@ -54,6 +55,8 @@ class PID : public control_loop::ControlMethod {
   bool terms_(float y, float r, float h, bool fresh, float &p, float &d, bool &new_prev);
   /// Holds the output, keeps the time for the next sample, restarts the derivative.
   void reject_(float h);
+  /// The derivative of the last fresh sample, faded after hd seconds without one (see update()).
+  float faded_d_(float hd) const { return hd > this->d_span_ ? this->d_ * (this->d_span_ / hd) : this->d_; }
   void commit_(float y, float h, float d, bool new_prev);
   /// Effective tf, tt and max_dt; false if one of them cannot be computed.
   static bool derive_timing(float kp, float ki, float kd, float tf_user, float max_dt_user, float &tf, float &tt,
@@ -77,9 +80,10 @@ class PID : public control_loop::ControlMethod {
 
   // State
   float i_{0.0f};
-  float d_{0.0f};
-  float y_prev_{NAN};  // the derivative's previous sample; NaN: none (start, gap)
-  float d_h_{0.0f};    // time since y_prev_ was taken, up to the previous step
+  float d_{0.0f};       // derivative at the last fresh sample (filter state, not faded)
+  float d_span_{0.0f};  // time between the two fresh samples d_ comes from
+  float y_prev_{NAN};   // the derivative's previous sample; NaN: none (start, gap)
+  float d_h_{0.0f};     // time since y_prev_ was taken, up to the previous step
   float u_{0.0f};
   float pending_dt_{0.0f};   // time of skipped samples
   bool initialized_{false};  // a valid sample was used since the start

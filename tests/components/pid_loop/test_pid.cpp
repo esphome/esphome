@@ -306,7 +306,6 @@ TEST(PIDTest, DerivativeFilterLimitsShortSteps) {
   EXPECT_NEAR(c.d(), 2.0f * 0.1f / 0.401f, 1e-4);  // bounded by kd * dy / tf
   // Very long step: the derivative fades instead of growing.
   TestPID c2(-0.5f, -0.005f, -2.0f);
-  c2.set_max_dt(10000.0f);
   c2.update(60.0f, 60.0f, 1.0f, true);
   c2.update(70.0f, 60.0f, 600.0f, true);
   EXPECT_TRUE(std::fabs(c2.d()) < 0.04f);
@@ -333,25 +332,88 @@ TEST(PIDTest, DerivativeOnlyOnFreshSamples) {
   }
   EXPECT_TRUE(peak_fast < 0.25f);   // kd * dy / dt = 20 * 0.1 / 10 = 0.2 in steady ramp
   EXPECT_TRUE(peak_naive > 0.35f);  // spike: the whole step of 0.1 K seen within 1 s (tf = 4 s)
-  // No fresh sample for longer than max_dt (0.5 * Ti = 50 s): the derivative restarts instead of holding forever.
-  for (int s = 0; s < 60; s++)
-    fast.update(62.0f, 60.0f, 1.0f, false);
-  EXPECT_NEAR(fast.d(), 0.0f, 0.0);
 }
 
 TEST(PIDTest, DerivativeWithSensorSlowerThanMaxDt) {
-  // Ti = 100 s (max_dt = 50 s), Td = 40 s, loop every 1 s, sensor every 60 s: the time between fresh samples is always
-  // a gap, so the derivative stays 0 (it must not divide a sample-to-sample change by the time since the gap check).
-  TestPID c(-0.5f, -0.005f, -20.0f, 0.0f, -2.0f, 2.0f);
-  float peak = 0.0f;
+  // Ti = 100 s (max_dt = 50 s), Td = 40 s, loop every 1 s, sensor every 60 s: the integral's gap limit does not apply
+  // to the derivative, which equals that of a loop running at the sensor rate.
+  TestPID fast(-0.5f, -0.005f, -20.0f, 0.0f, -2.0f, 2.0f);
+  TestPID slow(-0.5f, -0.005f, -20.0f, 0.0f, -2.0f, 2.0f);
   for (int k = 0; k < 10; k++) {
     float y = 60.0f + 0.1f * static_cast<float>(k);
-    for (int s = 0; s < 60; s++) {
-      c.update(y, 60.0f, 1.0f, s == 0);
-      peak = std::fmax(peak, std::fabs(c.d()));
-    }
+    slow.update(y, 60.0f, 60.0f, true);
+    for (int s = 0; s < 60; s++)
+      fast.update(y, 60.0f, 1.0f, s == 0);
+    EXPECT_NEAR(fast.d(), slow.d(), 1e-6);
   }
-  EXPECT_NEAR(peak, 0.0f, 0.0);
+  EXPECT_NEAR(fast.d(), 20.0f * 0.1f / 60.0f, 2e-3);  // -kd * dy / dt, with the sign of the gains
+}
+
+TEST(PIDTest, DerivativeWithSlowSensorWithoutKp) {
+  // I + D without kp: the gap limit is two update intervals (2 s), the sensor publishes every 5 s on a ramp of
+  // 0.02 per second. The derivative still sees the ramp.
+  TestPID c(0.0f, 0.01f, 2.0f, 2.0f, -1.0f, 1.0f);
+  c.set_max_dt(2.0f);
+  for (int k = 0; k < 20; k++) {
+    float y = 20.0f + 0.1f * static_cast<float>(k);
+    for (int s = 0; s < 5; s++)
+      c.update(y, 25.0f, 1.0f, s == 0);
+  }
+  EXPECT_NEAR(c.d(), -2.0f * 0.1f / 5.0f, 1e-3);
+}
+
+/// Output of a PD controller (I is the fixed offset 0 with these limits) while an on-change sensor goes quiet.
+struct QuietRun {
+  float before;     // output at the last fresh sample
+  float max_jump;   // largest change of the output from one quiet step to the next
+  float late_jump;  // the same from the third quiet step on
+  float after;      // output after an hour without a new value
+};
+
+QuietRun run_quiet(TestPID &c) {
+  // The value rises 0.1 per second for 20 s, then stays at 52 (no new value, as a sensor with a delta filter does).
+  QuietRun out{};
+  for (int k = 0; k <= 20; k++)
+    out.before = c.update(50.0f + 0.1f * static_cast<float>(k), 55.0f, 1.0f, true);
+  float u_prev = out.before;
+  for (int s = 1; s <= 3600; s++) {
+    float u = c.update(52.0f, 55.0f, 1.0f, false);
+    float jump = std::fabs(u - u_prev);
+    out.max_jump = std::fmax(out.max_jump, jump);
+    if (s >= 3)
+      out.late_jump = std::fmax(out.late_jump, jump);
+    u_prev = u;
+  }
+  out.after = u_prev;
+  return out;
+}
+
+TEST(PIDTest, RepeatedSampleFadesTheDerivative) {
+  // PD: kp 0.1, kd 2 (tf 2 s). The ramp gives D = -0.2; held forever, the output would stay 0.2 below P = 0.3.
+  TestPID pd(0.1f, 0.0f, 2.0f, 0.0f, -1.0f, 1.0f);
+  QuietRun r = run_quiet(pd);
+  EXPECT_NEAR(r.before, 0.3f - 0.2f, 0.02f);
+  EXPECT_NEAR(r.after, 0.3f, 1e-3);  // D fades like 1 / time, no lasting offset
+  EXPECT_TRUE(r.max_jump < 0.11f);   // at most half of D in the first quiet step, then smooth
+  EXPECT_TRUE(r.late_jump < 0.04f);
+  // PID, Ti = 200 s (max_dt = 100 s): no jump when the old gap limit would have been reached.
+  TestPID pid(0.1f, 0.1f / 200.0f, 2.0f, 0.0f, -1.0f, 1.0f);
+  r = run_quiet(pid);
+  EXPECT_TRUE(r.max_jump < 0.11f);
+  EXPECT_TRUE(r.late_jump < 0.04f);
+}
+
+TEST(PIDTest, FreshSampleAfterQuietStartsFromTheFadedDerivative) {
+  // kd 10, tf 10 s, sensor every 1 s on a ramp, then quiet for 20 s, then one more value in the same direction. The
+  // filter must continue from the faded derivative: the new value may add at most its own slope kd * dy / hd.
+  TestPID c(0.0f, 0.0f, 10.0f, 10.0f, -100.0f, 100.0f);  // output = D
+  for (int k = 0; k <= 10; k++)
+    c.update(50.0f + 0.1f * static_cast<float>(k), 50.0f, 1.0f, true);
+  float before = 0.0f;
+  for (int s = 0; s < 20; s++)
+    before = c.update(51.0f, 50.0f, 1.0f, false);
+  float after = c.update(51.1f, 50.0f, 1.0f, true);
+  EXPECT_TRUE(std::fabs(after) <= std::fabs(before) + 10.0f * 0.1f / 21.0f + 1e-6f);
 }
 
 TEST(PIDTest, TrackWithRepeatedSamplesKeepsDerivativeTiming) {
@@ -423,19 +485,23 @@ TEST(PIDTest, NanMeasurementHoldsOutputAndKeepsTime) {
   EXPECT_NEAR(a.i(), b.i(), 1e-6);
 }
 
-TEST(PIDTest, GapSkipsIntegralAndRestartsDerivative) {
+TEST(PIDTest, GapSkipsIntegral) {
   TestPID c(STOVE_KP, STOVE_KI, STOVE_KP * 10.0f);
   EXPECT_NEAR(c.max_dt(), 100.0f, 1e-3);  // 0.5 * Ti
   c.update(60.0f, 65.0f, 1.0f, true);
   c.update(60.5f, 65.0f, 1.0f, true);
   float i = c.i();
-  EXPECT_TRUE(c.d() != 0.0f);
+  float d = c.d();
+  EXPECT_TRUE(d != 0.0f);
   for (int k = 0; k < 600; k++)
     c.update(NAN, 65.0f, 1.0f, true);  // 10 min sensor failure
   c.update(55.0f, 65.0f, 1.0f, true);
   EXPECT_NEAR(c.i(), i, 0.0);  // no integration over the gap
-  EXPECT_NEAR(c.d(), 0.0f, 0.0);
-  EXPECT_NEAR(c.output(), std::fmin(1.0f, std::fmax(0.0f, STOVE_KP * (65.0f - 55.0f) + i)), 1e-6);
+  // The derivative is the filtered mean slope over the whole gap: small, no restart needed.
+  float hd = 601.0f;
+  float d_gap = (c.tf() * d - STOVE_KP * 10.0f * (55.0f - 60.5f)) / (c.tf() + hd);
+  EXPECT_NEAR(c.d(), d_gap, 1e-6);
+  EXPECT_NEAR(c.output(), std::fmin(1.0f, std::fmax(0.0f, STOVE_KP * (65.0f - 55.0f) + d_gap + i)), 1e-6);
   c.update(55.0f, 65.0f, 1.0f, true);  // normal again
   EXPECT_TRUE(c.i() != i);
 }
