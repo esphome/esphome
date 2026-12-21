@@ -59,8 +59,9 @@ void VirtualLights::disable_() {
 void VirtualLights::setup() { this->last_step_ = millis(); }
 
 void VirtualLights::fail_(uint8_t reg, const char *stage, int error) {
-  if (!this->status_has_warning())
+  if (!this->status_has_warning()) {
     ESP_LOGW(TAG, "Register 0x%02X %s failed (%d); retry in 1s", reg, stage, error);
+  }
   this->status_set_warning(LOG_STR("Invalid or unavailable I2C sample"));
   this->disable_();
   this->sample_ = 0;
