@@ -4,7 +4,6 @@ import esphome.codegen as cg
 from esphome.components import sensor
 import esphome.config_validation as cv
 from esphome.const import (
-    CONF_ID,
     CONF_OVERSAMPLING,
     CONF_PRESSURE,
     CONF_SAMPLE_RATE,
@@ -176,8 +175,7 @@ CONFIG_SCHEMA_BASE.add_extra(measurement_timing_check)
 
 
 async def to_code_base(config: ConfigType) -> MockObj:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     sensors = sensor.sub_sensors(config, hub=var)
     if await sensors(CONF_TEMPERATURE):
         temperature_config = config[CONF_TEMPERATURE]
