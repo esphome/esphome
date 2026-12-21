@@ -76,9 +76,9 @@ void ADCSensor::setup() {
         .unit_id = this->adc_unit_,
         .atten = this->attenuation_,
         .bitwidth = ADC_BITWIDTH_DEFAULT,
-#if !defined(USE_ESP32_VARIANT_ESP32S2) && !defined(USE_ESP32_VARIANT_ESP32C2)
+#ifdef USE_ESP32_VARIANT_ESP32
         .default_vref = 1100,  // Default reference voltage in mV
-#endif  // !defined(USE_ESP32_VARIANT_ESP32S2) && !defined(USE_ESP32_VARIANT_ESP32C2)
+#endif
     };
     err = adc_cali_create_scheme_line_fitting(&cali_config, &handle);
     if (err == ESP_OK) {
@@ -89,7 +89,7 @@ void ADCSensor::setup() {
       ESP_LOGW(TAG, "Line fitting calibration failed with error %d, will use uncalibrated readings", err);
       this->setup_flags_.calibration_complete = false;
     }
-#else   // No calibration scheme available
+#else  // No calibration scheme available
     (void) handle;
     ESP_LOGD(TAG, "No calibration scheme for this variant, readings are uncalibrated");
     this->setup_flags_.calibration_complete = false;
@@ -228,7 +228,7 @@ float ADCSensor::sample_autorange_() {
         .unit_id = this->adc_unit_,
         .atten = atten,
         .bitwidth = ADC_BITWIDTH_DEFAULT,
-#if !defined(USE_ESP32_VARIANT_ESP32S2) && !defined(USE_ESP32_VARIANT_ESP32C2)
+#ifdef USE_ESP32_VARIANT_ESP32
         .default_vref = 1100,
 #endif
     };

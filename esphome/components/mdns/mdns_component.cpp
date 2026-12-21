@@ -1,9 +1,12 @@
 #include "esphome/core/defines.h"
 #ifdef USE_MDNS
 #include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "esphome/core/version.h"
 #include "mdns_component.h"
+
+#include <cstdint>
 
 #ifdef USE_ESP8266
 #include <pgmspace.h>
@@ -79,7 +82,7 @@ void MDNSComponent::update_network_txt_(const char *network) {
 }
 
 #ifdef USE_MDNS_ACTIVE_INTERFACE_LISTENER
-void MDNSComponent::on_active_interface(network::NetworkInterface interface) {
+void MDNSComponent::on_active_interface_(network::NetworkInterface interface) {
   switch (interface) {
     case network::NetworkInterface::NETWORK_INTERFACE_ETHERNET:
       this->update_network_txt_(NETWORK_ETHERNET);
@@ -92,6 +95,23 @@ void MDNSComponent::on_active_interface(network::NetworkInterface interface) {
   }
 }
 #endif
+#endif
+
+#ifdef USE_MDNS_EVENT_DRIVEN_POLLING
+void MDNSComponent::start_polling_window_() {
+  static_assert(MDNS_POLL_WINDOW_MS < INT16_MAX, "poll_window_end_ holds 16 bits of millis()");
+  this->poll_window_end_ = static_cast<uint16_t>(millis() + MDNS_POLL_WINDOW_MS);
+  this->enable_loop();
+}
+
+void MDNSComponent::loop() {
+  const auto now = static_cast<uint16_t>(App.get_loop_component_start_time());
+  if (static_cast<int16_t>(now - this->poll_window_end_) >= 0) {
+    this->disable_loop();
+    return;
+  }
+  this->poll_();
+}
 #endif
 
 void MDNSComponent::setup_buffers_and_register_(PlatformRegisterFn platform_register) {
