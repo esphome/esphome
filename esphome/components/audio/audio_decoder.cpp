@@ -503,7 +503,12 @@ FileDecoderState AudioDecoder::decode_opus_() {
     ESP_LOGE(TAG, "Opus decoder allocation failed");
     return FileDecoderState::FAILED;
   } else {
-    ESP_LOGE(TAG, "Opus decoder failed: %" PRId8, result);
+    if (bytes_consumed > 0) {
+      // Verbose level: a corrupt stretch drops a packet per call, and decode() warns about it at a limited rate
+      ESP_LOGV(TAG, "Opus packet error, skipped: %" PRId8, result);
+    } else {
+      ESP_LOGE(TAG, "Opus decoder failed: %" PRId8, result);
+    }
     return FileDecoderState::POTENTIALLY_FAILED;
   }
   return FileDecoderState::MORE_TO_PROCESS;

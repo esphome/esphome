@@ -11,6 +11,7 @@ from esphome.components.esp32 import (
     request_http_client,
     require_certificate_bundle,
     require_idf_version,
+    user_sdkconfig_bool,
 )
 import esphome.config_validation as cv
 from esphome.const import (
@@ -189,23 +190,24 @@ CODECS_SCHEMA = cv.Schema(
 )
 
 
-def _validate_opus_pseudostack_size(config: ConfigType) -> ConfigType:
+def _final_validate_opus_pseudostack_size(config: ConfigType) -> None:
     """Check the Opus pseudostack size against the larger minimum of floating-point builds."""
     if (opus_config := config.get(CONF_CODECS, {}).get(CONF_OPUS)) is None:
-        return config
+        return
     if (size := opus_config.get(CONF_PSEUDOSTACK, {}).get(CONF_SIZE)) is None:
-        return config
-    # microOpus builds in floating point by default only on the ESP32-S3
-    floating_point = opus_config.get(
-        CONF_FLOATING_POINT, get_esp32_variant() == VARIANT_ESP32S3
-    )
+        return
+    # floating_point overrides sdkconfig_options; without either, microOpus builds in floating point only on the
+    # ESP32-S3
+    if (floating_point := opus_config.get(CONF_FLOATING_POINT)) is None:
+        floating_point = user_sdkconfig_bool("CONFIG_OPUS_FLOATING_POINT")
+    if floating_point is None:
+        floating_point = get_esp32_variant() == VARIANT_ESP32S3
     if floating_point and size < OPUS_FLOAT_PSEUDOSTACK_MIN_SIZE:
         raise cv.Invalid(
             f"The Opus pseudostack must be at least {OPUS_FLOAT_PSEUDOSTACK_MIN_SIZE} bytes in floating point; "
             f"raise {CONF_SIZE} or set {CONF_FLOATING_POINT}: false",
             path=[CONF_CODECS, CONF_OPUS, CONF_PSEUDOSTACK, CONF_SIZE],
         )
-    return config
 
 
 CONFIG_SCHEMA = cv.All(
@@ -215,8 +217,9 @@ CONFIG_SCHEMA = cv.All(
         }
     ),
     cv.only_on_esp32,
-    _validate_opus_pseudostack_size,
 )
+
+FINAL_VALIDATE_SCHEMA = _final_validate_opus_pseudostack_size
 
 AUDIO_COMPONENT_SCHEMA = cv.Schema(
     {
