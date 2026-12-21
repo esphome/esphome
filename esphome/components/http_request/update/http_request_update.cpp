@@ -210,7 +210,7 @@ void HttpRequestUpdate::check_(bool requested) {
       this->client_check_requested_ |= requested;
 #endif
 #ifdef USE_ESP32
-    ESP_LOGE(TAG, "Update check already in progress");
+    ESP_LOGW(TAG, "Update check already in progress");
 #endif
     return;
   }
