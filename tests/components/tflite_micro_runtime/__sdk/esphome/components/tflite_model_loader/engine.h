@@ -1,7 +1,7 @@
 #pragma once
 
 #include <functional>
-#include "tensorflow/lite/c/common.h"
+#include "tensorflow/lite/micro/c/common.h"
 
 namespace esphome::tflite_runtime_testing {
 /// What the engine double does next, and how often it ran.

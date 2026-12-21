@@ -146,8 +146,8 @@ async def declare_model(config: ConfigType) -> tuple[cg.MockObj, Path]:
             estimate.tensor_count,
         )
         cg.add(var.set_tensor_arena_size(estimate.bytes))
-    esp32.add_idf_component(name="espressif/esp-tflite-micro", ref="1.4.1")
-    esp32.add_idf_component(name="espressif/esp-nn", ref="1.5.0")
+    esp32.add_idf_component(name="espressif/esp-tflite-micro", ref="1.4.4")
+    esp32.add_idf_component(name="espressif/esp-nn", ref="1.6.0")
     return var, model_path
 
 

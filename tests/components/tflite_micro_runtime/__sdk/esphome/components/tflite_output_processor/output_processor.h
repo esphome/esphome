@@ -7,7 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include "tensorflow/lite/c/common.h"
+#include "tensorflow/lite/micro/c/common.h"
 
 namespace esphome::tflite_output_processor {
 

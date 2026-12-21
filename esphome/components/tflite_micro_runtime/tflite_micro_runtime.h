@@ -22,7 +22,7 @@
 #include <atomic>
 #include <utility>
 #include <vector>
-#include "tensorflow/lite/c/common.h"
+#include "tensorflow/lite/micro/c/common.h"
 
 namespace esphome::tflite_micro_runtime {
 

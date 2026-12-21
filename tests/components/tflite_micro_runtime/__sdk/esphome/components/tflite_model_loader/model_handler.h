@@ -10,10 +10,13 @@
 #include <vector>
 #include "esphome/components/tflite_model_loader/engine.h"
 #include "esphome/components/tflite_output_processor/output_processor.h"
-#include "tensorflow/lite/c/common.h"
+#include "tensorflow/lite/micro/c/common.h"
 
 namespace tflite {
+namespace micro {
 class MicroResourceVariables;
+}  // namespace micro
+using micro::MicroResourceVariables;
 }  // namespace tflite
 
 namespace esphome::tflite_model_loader {
