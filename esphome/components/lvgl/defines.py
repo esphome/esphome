@@ -20,6 +20,7 @@ DOMAIN = "lvgl"
 KEY_COLOR_FORMATS = "color_formats"
 KEY_ESPHOME_FONTS_USED = "esphome_fonts_used"
 KEY_FOCUSED_WIDGETS = "focused_widgets"
+KEY_LIST_ROWS = "list_rows"
 KEY_LIST_TRIGGERS = "list_triggers"
 KEY_LV_DEFINES = "lv_defines"
 KEY_LV_FONTS_USED = "lv_fonts_used"
@@ -163,6 +164,11 @@ def get_styles_used() -> set[str]:
 
 def get_widget_map() -> dict[str, Any]:
     return _get_data(KEY_WIDGET_MAP, {})
+
+
+def get_list_rows() -> dict[str, list[dict]]:
+    """Get the widget entries that list actions add to each list at run time, by list id."""
+    return _get_data(KEY_LIST_ROWS, {})
 
 
 def get_focused_widgets() -> set:
