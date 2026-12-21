@@ -153,10 +153,8 @@ dependencies:
   # noise (api, ota)
   esphome/noise-c:
     version: 0.1.31
-  # wireguard
   esphome/wireguard:
     version: 0.4.9
-  # Shared by noise-c and wireguard
   esphome/libsodium:
     version: 1.10021.12
 # arduino-esp32 declares espressif/libsodium, which cannot share a build with
