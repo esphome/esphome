@@ -143,7 +143,12 @@ def validate_source_shorthand(value: Any) -> dict:
     if not isinstance(value, str):
         raise cv.Invalid("Git URL shorthand only for strings")
 
-    git_file = git.GitFile.from_shorthand(value)
+    try:
+        git_file = git.GitFile.from_shorthand(value)
+    except ValueError as err:
+        # from_shorthand's message names what is wrong with the shorthand;
+        # a bare ValueError would be reduced to a generic "not a valid value"
+        raise cv.Invalid(str(err)) from err
 
     conf = {
         CONF_URL: git_file.git_url,
