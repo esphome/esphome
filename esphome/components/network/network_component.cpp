@@ -15,17 +15,18 @@
 #include "lwip/dns.h"
 #include "lwip/netif.h"
 #include "ip_address.h"
-#ifdef USE_ETHERNET
-#include "esphome/components/ethernet/ethernet_component.h"
-#endif
-#ifdef USE_WIFI
-#include "esphome/components/wifi/wifi_component.h"
-#endif
+#include "util.h"
 #endif
 
 namespace esphome::network {
 
 ESPHOME_LOG_TAG(TAG, "network");
+
+#ifdef USE_NETWORK_DEFAULT_ROUTE
+NetworkComponent *global_network_component = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+NetworkComponent::NetworkComponent() { global_network_component = this; }
+#endif
 
 void NetworkComponent::setup() {
   // Initialize ESP-IDF network interfaces and ensure the default event loop exists
@@ -56,22 +57,20 @@ void NetworkComponent::dump_config() {
 }
 
 #ifdef USE_NETWORK_DEFAULT_ROUTE
-static esp_netif_t *connected_wifi_netif() {
-#ifdef USE_WIFI
-  auto *wifi = wifi::global_wifi_component;
-  if (wifi != nullptr && wifi->is_connected())
-    return wifi->get_esp_netif_sta();
-#endif
-  return nullptr;
-}
-
-static esp_netif_t *connected_ethernet_netif() {
 #ifdef USE_ETHERNET
-  auto *eth = ethernet::global_eth_component;
-  if (eth != nullptr && eth->is_connected())
-    return eth->get_esp_netif();
+static esp_netif_t *netif_of(ethernet::EthernetComponent &ethernet) { return ethernet.get_esp_netif(); }
 #endif
-  return nullptr;
+#ifdef USE_MODEM
+static esp_netif_t *netif_of(modem::ModemComponent &modem) { return modem.get_esp_netif(); }
+#endif
+#ifdef USE_WIFI
+static esp_netif_t *netif_of(wifi::WiFiComponent &wifi) { return wifi.get_esp_netif_sta(); }
+#endif
+
+/// The netif of `interface` while it is connected, nullptr otherwise.
+static esp_netif_t *connected_netif(NetworkInterface interface) {
+  return with_interface_component<esp_netif_t *>(
+      interface, nullptr, [](auto &component) { return component.is_connected() ? netif_of(component) : nullptr; });
 }
 
 // True when lwIP's global DNS table holds the netif's own servers. Call with the lwIP core lock held.
@@ -88,21 +87,14 @@ static bool dns_is_netifs(esp_netif_t *netif) {
 
 void NetworkComponent::loop() {
   // Pin the default route to the first connected interface in the user's priority
-  // order; ESP-IDF's own route_prio selection would always favor WiFi.
-  // USE_NETWORK_PRIMARY_INTERFACE_WIFI is emitted for a wifi-first priority list;
-  // it selects the reported address in util.cpp and doubles as the route-order
-  // pivot here — the two uses must stay in sync.
-  esp_netif_t *wifi = connected_wifi_netif();
-  esp_netif_t *ethernet = connected_ethernet_netif();
-#ifdef USE_NETWORK_PRIMARY_INTERFACE_WIFI
-  esp_netif_t *best = wifi != nullptr ? wifi : ethernet;
-#else
-  esp_netif_t *best = ethernet != nullptr ? ethernet : wifi;
-#endif
-  NetworkInterface active = NetworkInterface::NETWORK_INTERFACE_NONE;
-  if (best != nullptr) {
-    active = best == ethernet ? NetworkInterface::NETWORK_INTERFACE_ETHERNET : NetworkInterface::NETWORK_INTERFACE_WIFI;
-  }
+  // order; ESP-IDF's own route_prio selection would always favor WiFi over the others.
+  // The netif is taken from the same check that picked the interface, so an interface
+  // dropping in between cannot pair one interface with another's netif.
+  esp_netif_t *best = nullptr;
+  const NetworkInterface active = first_connected(PRIORITY_ORDER, [&best](NetworkInterface interface) {
+    best = connected_netif(interface);
+    return best != nullptr;
+  });
   if (active != this->active_interface_) {
     this->active_interface_ = active;
 #ifdef NETWORK_ACTIVE_INTERFACE_LISTENER_COUNT

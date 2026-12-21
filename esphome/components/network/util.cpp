@@ -6,6 +6,9 @@
 
 #include <utility>
 #ifdef USE_NETWORK
+#ifdef USE_NETWORK_DEFAULT_ROUTE
+#include "network_component.h"
+#endif
 
 namespace esphome::network {
 
@@ -80,23 +83,46 @@ bool is_disabled() {
   return disabled;
 }
 
+static bool interface_connected(NetworkInterface interface) {
+  return with_interface_component(interface, false, [](auto &component) { return component.is_connected(); });
+}
+
+/// With network: priority:, the interface get_ip_addresses() reports.
+static NetworkInterface reported_interface() {
+  NetworkInterface interface = NetworkInterface::NETWORK_INTERFACE_NONE;
+#ifdef USE_NETWORK_DEFAULT_ROUTE
+  // The arbitration may pass over a connected interface, so ask it rather than repeat its choice
+  if (global_network_component != nullptr)
+    interface = global_network_component->get_active_interface();
+#endif
+  // The arbitration decides once per loop pass. When its choice has dropped since, or nothing was connected
+  // then, report the first connected interface rather than the addresses of one that is down
+  if (!interface_connected(interface))
+    interface = first_connected(PRIORITY_ORDER, interface_connected);
+  if (interface == NetworkInterface::NETWORK_INTERFACE_NONE && !PRIORITY_ORDER.empty())
+    interface = PRIORITY_ORDER[0];
+  return interface;
+}
+
 const char *get_use_address_to(std::span<char, USE_ADDRESS_BUFFER_SIZE> buf) {
   // Global component pointers are guaranteed to be set by component constructors when USE_* is defined.
-  // A wifi-first network: priority: list sets USE_NETWORK_PRIMARY_INTERFACE_WIFI to lift
-  // wifi ahead of the fixed ethernet-first order below; an ethernet-first list already
-  // matches that order, so no define exists for it.
   const char *addr = nullptr;
-#if defined(USE_NETWORK_PRIMARY_INTERFACE_WIFI) && defined(USE_WIFI)
-  addr = wifi::global_wifi_component->get_use_address();
-#elif defined(USE_ETHERNET)
-  addr = ethernet::global_eth_component->get_use_address();
+  if constexpr (!PRIORITY_ORDER.empty()) {
+    // The first listed interface, connected or not: use_address is configuration, and the host
+    // tools that resolve the device through it cannot know which interface is up.
+    addr = with_interface_component<const char *>(PRIORITY_ORDER[0], nullptr,
+                                                  [](auto &component) { return component.get_use_address(); });
+  } else {
+#if defined(USE_ETHERNET)
+    addr = ethernet::global_eth_component->get_use_address();
 #elif defined(USE_MODEM)
-  addr = modem::global_modem_component->get_use_address();
+    addr = modem::global_modem_component->get_use_address();
 #elif defined(USE_WIFI)
-  addr = wifi::global_wifi_component->get_use_address();
+    addr = wifi::global_wifi_component->get_use_address();
 #elif defined(USE_OPENTHREAD)
-  addr = openthread::global_openthread_component->get_use_address();
+    addr = openthread::global_openthread_component->get_use_address();
 #endif
+  }
   if (addr != nullptr && addr[0] != '\0')
     return addr;
   // No explicit use_address configured: the address is the runtime device name
@@ -107,19 +133,10 @@ const char *get_use_address_to(std::span<char, USE_ADDRESS_BUFFER_SIZE> buf) {
 }
 
 network::IPAddresses get_ip_addresses() {
-  // With a wifi-first network: priority: list, prefer wifi while it has a valid IP;
-  // otherwise fall through to the fixed ethernet-first order below. Selection based
-  // on the runtime-active interface is a planned follow-up.
-#if defined(USE_NETWORK_PRIMARY_INTERFACE_WIFI) && defined(USE_WIFI)
-  if (wifi::global_wifi_component != nullptr) {
-    auto ips = wifi::global_wifi_component->get_ip_addresses();
-    for (const auto &ip : ips) {
-      if (ip.is_set())
-        return ips;
-    }
+  if constexpr (!PRIORITY_ORDER.empty()) {
+    return with_interface_component(reported_interface(), IPAddresses{},
+                                    [](auto &component) { return component.get_ip_addresses(); });
   }
-#endif
-
 #ifdef USE_ETHERNET
   if (ethernet::global_eth_component != nullptr)
     return ethernet::global_eth_component->get_ip_addresses();
