@@ -133,10 +133,10 @@ esp_err_t AudioReader::start(const std::string &uri, AudioFileType &file_type) {
 #ifdef USE_SPEAKER_MEDIA_PLAYER_CA_CERTIFICATE
   if (this->ca_certificate_ != nullptr) {
     client_config.cert_pem = this->ca_certificate_;
-  } else
+  }
 #endif
 #if CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
-      if (uri.find("https:") != std::string::npos) {
+  if (uri.find("https:") != std::string::npos) {
     client_config.crt_bundle_attach = esp_crt_bundle_attach;
   }
 #endif
