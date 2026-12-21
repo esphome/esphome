@@ -980,16 +980,6 @@ def _validate_esp32_attenuation(value: str) -> str:
 
 
 @schema_extractor("schema")
-def _clean_air_delta(value: Any) -> str | float:
-    """``auto``, or a number of ppm that is not negative."""
-    if isinstance(value, str) and value.lower() == "auto":
-        return "auto"
-    delta = cv.float_(value)
-    if not math.isfinite(delta) or delta < 0:
-        raise cv.Invalid("must be 'auto' or a number of ppm that is 0 or more")
-    return delta
-
-
 def _deferred_adc_pin(value: Any) -> Any:
     """Keep the ADC pin schema visible while validating the pin later.
 
@@ -1002,6 +992,13 @@ def _deferred_adc_pin(value: Any) -> Any:
     if value == SCHEMA_EXTRACT:
         return validate_adc_pin
     return value
+
+
+#: ``auto``, or a number of ppm that is not negative. Built from validators that
+#: ``script/build_language_schema.py`` can look into.
+_clean_air_delta = cv.Any(
+    cv.one_of("auto", lower=True), cv.All(finite_float, cv.Range(min=0))
+)
 
 
 CONFIG_SCHEMA = cv.All(
