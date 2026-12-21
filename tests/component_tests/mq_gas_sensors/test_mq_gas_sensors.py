@@ -1240,6 +1240,15 @@ def test_stored_r0_is_not_restored_after_the_ads1115_hub_changes_address(
     assert key(text, "ads_48_again.yaml") == before
     assert key(text.replace("address: 0x48", "address: 0x49"), "ads_49.yaml") != before
     assert key(text.replace("sda: GPIO21", "sda: GPIO25"), "ads_sda.yaml") != before
+    # How the bus is scanned or clocked is not different hardware either: a new
+    # key would recalibrate, possibly with gas present.
+    for setting in ("scan: false", "frequency: 100kHz"):
+        tuned = text.replace("scl: GPIO22", f"scl: GPIO22\n  {setting}")
+        assert tuned != text
+        assert key(tuned, "ads_tuned.yaml") == before
+    slower = text.replace("sample_rate: 8", "sample_rate: 16")
+    assert slower != text
+    assert key(slower, "ads_rate.yaml") == before
     # A different name of the sampler is not different hardware.
     assert key(text.replace("MQ AO voltage", "Renamed"), "ads_name.yaml") == before
 

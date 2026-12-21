@@ -364,6 +364,15 @@ _SAMPLER_PRESENTATION_KEYS = frozenset(
         "samples",
         "mqtt_id",
         "web_server",
+        "force_update",
+        # Bus tuning and conversion timing: how the input is read, not which it is.
+        "scan",
+        "frequency",
+        "timeout",
+        "sda_pullup_enabled",
+        "scl_pullup_enabled",
+        "sample_rate",
+        "continuous_mode",
     }
 )
 
