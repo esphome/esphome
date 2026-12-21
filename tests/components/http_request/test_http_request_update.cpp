@@ -107,6 +107,14 @@ class HttpRequestUpdateTest : public ::testing::Test {
   // As setup() does when the initial check waits for the network or a client
   static void start_initial_check(HttpRequestUpdate &update) { update.initial_check_remaining_ = 6; }
 #endif
+  // How long after `from` the first poll is armed for
+  static uint32_t first_poll_in(HttpRequestUpdate &update, uint32_t from) {
+    EXPECT_TRUE(update.is_poller_armed_());
+    return update.next_update_ - from;
+  }
+  static void arm_boot_check(HttpRequestUpdate &update) { update.arm_boot_check_(); }
+  // The boot retry would outlive the test in the shared scheduler
+  static void cancel_boot_retry(HttpRequestUpdate &update) { EXPECT_TRUE(update.cancel_interval(uint32_t{0})); }
 };
 
 // setup() registers on the global OTA list, which keeps the pointer, so these live for the whole run
@@ -1257,6 +1265,46 @@ TEST_F(HttpRequestUpdateClientCheckTest, BusyCheckerMovedIsAskedFromTheStart) {
   EXPECT_EQ(this->received_(2).first, UPDATE_CHECK_REQUEST_TYPE);
   EXPECT_EQ(this->received_(1).first, 0);
   EXPECT_EQ(this->http_.fetches, 0);
+}
+#endif
+
+// The boot check is armed the way call_setup() does, without setup()'s OTA registration, which would take
+// slots of the fixed-size global listener list from the OTA test above
+static void arm_like_call_setup(HttpRequestUpdate &update, uint32_t interval) {
+  update.set_update_interval(interval);
+  update.start_poller();
+}
+
+// With the boot retry armed, the first poll waits a full interval, so the two never check back to back
+TEST_F(HttpRequestUpdateTest, BootRetryPushesTheFirstPollAFullIntervalOut) {
+  constexpr uint32_t interval = 6 * 60 * 60 * 1000;
+  HttpRequestUpdate update;
+  arm_like_call_setup(update, interval);
+  arm_boot_check(update);
+  EXPECT_EQ(first_poll_in(update, App.get_loop_component_start_time()), interval);
+  cancel_boot_retry(update);
+}
+
+#ifdef USE_UPDATE_CLIENT_CHECK
+// With client checks the retry waits for a client whatever the interval, so the first poll moves behind it too
+TEST_F(HttpRequestUpdateTest, ShortIntervalFirstPollWaitsBehindTheBootRetry) {
+  constexpr uint32_t interval = 30 * 1000;
+  HttpRequestUpdate update;
+  arm_like_call_setup(update, interval);
+  arm_boot_check(update);
+  EXPECT_EQ(first_poll_in(update, App.get_loop_component_start_time()), interval);
+  cancel_boot_retry(update);
+}
+#else
+// An interval inside the retry window arms no retry, so the first poll keeps its usual staggered start
+TEST_F(HttpRequestUpdateTest, NoBootRetryKeepsTheStaggeredFirstPoll) {
+  constexpr uint32_t interval = 30 * 1000;
+  HttpRequestUpdate update;
+  // Read before arming: the staggered offset may be 0, so a later read could pass the deadline
+  const uint32_t before = millis();
+  arm_like_call_setup(update, interval);
+  arm_boot_check(update);
+  EXPECT_LT(first_poll_in(update, before), interval / 2);
 }
 #endif
 

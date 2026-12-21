@@ -80,7 +80,10 @@ static void finish_info(update::UpdateInfo &info, const char *source_url) {
 
 void HttpRequestUpdate::setup() {
   ota::get_global_ota_callback()->add_global_state_listener(this);
+  this->arm_boot_check_();
+}
 
+void HttpRequestUpdate::arm_boot_check_() {
   // Check periodically until network is ready
   if (this->get_update_interval() == SCHEDULER_DONT_RUN)
     return;
@@ -91,6 +94,9 @@ void HttpRequestUpdate::setup() {
     return;
 #endif
   this->initial_check_remaining_ = INITIAL_CHECK_MAX_ATTEMPTS;
+  // The retry makes the boot check; the first poll, staggered by its own random offset, could otherwise land
+  // right after it and fetch the same manifest again
+  this->arm_poller_(App.get_loop_component_start_time() + poll_deadline_interval(this->get_update_interval()));
   this->set_interval(INITIAL_CHECK_INTERVAL_ID, INITIAL_CHECK_INTERVAL_MS, [this]() { this->initial_check_(); });
 }
 
@@ -204,7 +210,7 @@ void HttpRequestUpdate::check_(bool requested) {
       this->client_check_requested_ |= requested;
 #endif
 #ifdef USE_ESP32
-    ESP_LOGW(TAG, "Update check already in progress");
+    ESP_LOGE(TAG, "Update check already in progress");
 #endif
     return;
   }

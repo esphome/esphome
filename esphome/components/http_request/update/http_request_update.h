@@ -92,6 +92,8 @@ class HttpRequestUpdate final : public update::UpdateEntity,
     CLIENT_CHECK_FAILED,      // a checker could not check; the device downloads next, out of the API handler
   };
 #endif
+  /// Arms the retry that makes the boot check once the network is up, and defers the first poll behind it
+  void arm_boot_check_();
   void release_source_url_();
   void stop_initial_check_();
   void check_(bool requested);

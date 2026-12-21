@@ -67,6 +67,7 @@ namespace testing {
 class EmptyMessageBatchTest;
 class APITestPeer;
 class EntityIteratorTest;
+class PingResponseTest;
 }  // namespace testing
 
 #ifdef USE_BENCHMARK
@@ -84,6 +85,7 @@ class APIConnection final : public APIServerConnectionBase {
   friend class testing::EmptyMessageBatchTest;
   friend class testing::APITestPeer;
   friend class testing::EntityIteratorTest;
+  friend class testing::PingResponseTest;
 #ifdef USE_BENCHMARK
   friend void bench_enable_immediate_send(APIConnection *conn);
   friend void bench_clear_batch(APIConnection *conn);
@@ -354,7 +356,7 @@ class APIConnection final : public APIServerConnectionBase {
                                           uint32_t remaining_size);
 #endif
 
-  // Batch encoder for ListEntitiesDoneResponse, DisconnectRequest and PingRequest (all defaults, empty payload)
+  // Batch encoder for ListEntitiesDoneResponse, DisconnectRequest, PingRequest and PingResponse (empty payload)
   static uint16_t try_send_empty_message(EntityBase *entity, APIConnection *conn, uint32_t remaining_size);
 
   // === Optimal member ordering for 32-bit systems ===
