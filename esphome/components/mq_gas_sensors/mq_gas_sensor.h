@@ -162,6 +162,8 @@ class MQGasSensor final : public sensor::Sensor, public PollingComponent {
   /// Full MQUnifiedsensor pipeline; returns NAN when no valid reading exists.
   float read_ppm_();
   float clean_air_delta_value_() const;
+  /// The measured ratio with the ambient correction applied.
+  float corrected_ratio_(float ratio) const;
   float subtract_clean_air_delta_(float ppm) const;
   /// Highest value a reading is clamped to.
   float ceiling_ppm_() const;

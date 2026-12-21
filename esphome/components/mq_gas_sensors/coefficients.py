@@ -128,6 +128,21 @@ def _type_sort_key(type_key: str) -> tuple[int, str]:
     return (int(digits) if digits else 0, type_key)
 
 
+def correction_range(tc: TcCoefficients) -> tuple[float, float]:
+    """Smallest and largest correction the firmware can compute for ``tc``.
+
+    Over the clamps of the model in ``mq_math.h``: -10..50 degC and 33..85 % RH.
+    """
+    values = []
+    for step in range(53):
+        weight = step / 52
+        a = tc.a33 + weight * (tc.a85 - tc.a33)
+        b = tc.b33 + weight * (tc.b85 - tc.b33)
+        c = tc.c33 + weight * (tc.c85 - tc.c33)
+        values.extend(a + c * math.exp(b * t) for t in range(-10, 51))
+    return min(values), max(values)
+
+
 def corrected_types() -> list[str]:
     """Datasheet names of the types that support the correction model, in order."""
     return [

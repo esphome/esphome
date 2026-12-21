@@ -1526,3 +1526,22 @@ def test_clean_air_delta_rejects_what_is_not_a_delta(delta: Any) -> None:
 
     with pytest.raises(cv.Invalid):
         _clean_air_delta(delta)
+
+
+def test_correction_factor_is_checked_against_the_ambient_compensation(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """-3 leaves MQ-135 clean air (3.6) on the curve until it is compensated."""
+    set_core_config(PlatformFramework.ESP32_IDF, platform_data=ESP32_PLATFORM_DATA)
+    base = {
+        "name": "MQ-135",
+        "sensor_type": "MQ-135",
+        "pin": "GPIO34",
+        "voltage_divider": {"r1": 20.0, "r2": 10.0},
+        "correction_factor": -3.0,
+    }
+    ambient = {"temperature": "room_temperature", "humidity": "room_humidity"}
+    assert CONFIG_SCHEMA({**base})["correction_factor"] == -3.0
+    with pytest.raises(cv.Invalid, match="under ambient compensation"):
+        CONFIG_SCHEMA({**base, "name": "compensated", **ambient})
+    CONFIG_SCHEMA({**base, "name": "opted out", "correction_mode": "none", **ambient})

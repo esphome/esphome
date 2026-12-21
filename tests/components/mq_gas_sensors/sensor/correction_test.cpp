@@ -134,4 +134,28 @@ TEST_F(CorrectionTest, ACalibrationStartedByADiagnosticKeepsThePpmUnknown) {
   EXPECT_TRUE(std::isnan(this->sensor_.state));
 }
 
+TEST_F(CorrectionTest, TheAutomaticDeltaFollowsTheAmbientCorrection) {
+  this->sensor_.set_rl(10.0f);
+  this->sensor_.set_vcc(5.0f);
+  this->sensor_.set_voltage_multiplier(1.0f);
+  this->sensor_.set_min_ppm(0.0f);
+  this->sensor_.set_r0(1.0f);
+  this->sensor_.set_ratio_in_clean_air(70.0f);
+  this->sensor_.set_correction_factor(-3.0f);
+  this->sensor_.set_clean_air_delta_auto();
+  this->enable_compensation_();
+  this->sensor_.setup();
+  this->temperature_.publish_state(40.0f);
+  this->humidity_.publish_state(80.0f);
+  this->sensor_.update();
+  const float correction = this->correction_.state;
+  ASSERT_NE(1.0f, correction);
+
+  // Clean air at these conditions: RS = 70 * correction kOhm.
+  this->sampler_.value = 5.0f * 10.0f / (70.0f * correction + 10.0f);
+  this->sensor_.update();
+
+  EXPECT_NEAR(0.0f, this->sensor_.state, 0.01f);
+}
+
 }  // namespace esphome::mq_gas_sensors::testing

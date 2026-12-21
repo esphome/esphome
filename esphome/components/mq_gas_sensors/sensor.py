@@ -105,6 +105,7 @@ from .coefficients import (
     SENSOR_TYPES,
     ResolvedSensor,
     corrected_types,
+    correction_range,
     label_for,
     normalize_gas,
     normalize_type,
@@ -793,6 +794,21 @@ def _validate_config(config: ConfigType) -> ConfigType:
             "%s: temperature/humidity compensation disabled on request",
             label,
         )
+
+    # R0 is stored normalized for the ambient conditions, so away from them clean
+    # air measures the ratio times the correction (divided by it for `r0_rs`),
+    # and the correction factor is added to that.
+    if correction_mode != "none" and clean_air_ratio > 0.0:
+        inverted = config[CONF_RATIO_MODE] == "r0_rs"
+        lowest, highest = correction_range(resolved.tc)
+        smallest = clean_air_ratio / highest if inverted else clean_air_ratio * lowest
+        if smallest + correction_factor <= 0.0:
+            raise cv.Invalid(
+                f"'correction_factor: {correction_factor:g}' can move the clean air "
+                f"ratio of {label} to {smallest + correction_factor:.3g} under ambient "
+                f"compensation (it measures down to {smallest:.3g}) - clean air would "
+                "then read as the top of the range"
+            )
 
     if resolved.curve != CURVE_STANDARD:
         _LOGGER.info(

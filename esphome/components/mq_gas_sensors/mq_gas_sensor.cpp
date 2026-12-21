@@ -348,14 +348,17 @@ float MQGasSensor::compute_correction_() {
 }
 
 float MQGasSensor::read_ppm_() {
-  const float ratio = this->ratio_mode_ == RatioMode::RATIO_MODE_R0_RS
-                          ? mqmath::apply_correction_inverse(this->ratio_, this->correction_)
-                          : mqmath::apply_correction(this->ratio_, this->correction_);
-  const float ppm = mqmath::ppm_from_ratio(this->a_, this->b_, ratio, this->regression_method_);
+  const float ppm =
+      mqmath::ppm_from_ratio(this->a_, this->b_, this->corrected_ratio_(this->ratio_), this->regression_method_);
   if (!std::isfinite(ppm))
     return NAN;
   return this->subtract_clean_air_delta_(
       mqmath::clamp_ppm_corrected(ppm, this->min_ppm_, this->max_ppm_, this->correction_, this->correction_clamp_));
+}
+
+float MQGasSensor::corrected_ratio_(float ratio) const {
+  return this->ratio_mode_ == RatioMode::RATIO_MODE_R0_RS ? mqmath::apply_correction_inverse(ratio, this->correction_)
+                                                          : mqmath::apply_correction(ratio, this->correction_);
 }
 
 float MQGasSensor::clean_air_delta_value_() const {
@@ -363,10 +366,12 @@ float MQGasSensor::clean_air_delta_value_() const {
     return this->clean_air_delta_source_();
   if (!this->clean_air_delta_auto_)
     return this->clean_air_delta_;
-  // R0 cancels out: in clean air RS is `ratio_in_clean_air` times R0.
+  // R0 cancels out: it is stored normalized for the ambient conditions, so in
+  // clean air RS is `ratio_in_clean_air` times R0 times the current correction.
+  const float correction = std::isfinite(this->correction_) && this->correction_ > 0.0f ? this->correction_ : 1.0f;
   const float ratio =
-      mqmath::ratio_from_rs(this->ratio_in_clean_air_, 1.0f, this->correction_factor_, this->ratio_mode_);
-  return mqmath::ppm_from_ratio(this->a_, this->b_, ratio, this->regression_method_);
+      mqmath::ratio_from_rs(this->ratio_in_clean_air_ * correction, 1.0f, this->correction_factor_, this->ratio_mode_);
+  return mqmath::ppm_from_ratio(this->a_, this->b_, this->corrected_ratio_(ratio), this->regression_method_);
 }
 
 float MQGasSensor::subtract_clean_air_delta_(float ppm) const {
