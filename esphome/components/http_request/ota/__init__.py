@@ -31,7 +31,7 @@ CONFIG_SCHEMA = cv.All(
     .extend(BASE_OTA_SCHEMA)
     .extend(cv.COMPONENT_SCHEMA),
     cv.require_framework_version(
-        esp8266_arduino=cv.Version(2, 5, 1),
+        esp8266_arduino=cv.Version(0, 0, 0),
         esp32_arduino=cv.Version(0, 0, 0),
         esp_idf=cv.Version(0, 0, 0),
         rp2_arduino=cv.Version(0, 0, 0),
