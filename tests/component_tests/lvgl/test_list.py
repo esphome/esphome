@@ -225,7 +225,7 @@ class TestListCreateVsModifySchema:
         assert len(config["on_add"][0]["then"]) == 2
 
     def test_on_add_accepts_multiple_independent_automations(self) -> None:
-        """Each explicit `then:` entry gets its own Trigger, so on_add can fire
+        """Each explicit `then:` entry is its own automation, so on_add can fire
         more than one independent automation.
         """
         config = LIST_CREATE_SCHEMA(
@@ -281,7 +281,7 @@ def test_add_text_with_index_moves_before_firing_on_add(main_cpp: str) -> None:
     assert (
         'lv_obj_t *list_entry_VAR_ = lv_list_add_text(test_list, "Pinned");\n'
         "        lv_obj_move_to_index(list_entry_VAR_, 0);\n"
-        "        triggerint_id->trigger(lvgl::lv_list_get_row_index(test_list, list_entry_VAR_));"
+        "        esphome__automation_id__fn(lvgl::lv_list_get_row_index(test_list, list_entry_VAR_));"
     ) in main_cpp
 
 
@@ -348,15 +348,17 @@ def test_add_nested_same_type_child_does_not_shadow_parent(main_cpp: str) -> Non
 def test_add_moves_row_to_given_index_before_firing_on_add(main_cpp: str) -> None:
     assert (
         "lv_obj_move_to_index(dyn_obj_VAR_, 1);\n"
-        "        triggerint_id->trigger(lvgl::lv_list_get_row_index(test_list, dyn_obj_VAR_));"
+        "        esphome__automation_id__fn(lvgl::lv_list_get_row_index(test_list, dyn_obj_VAR_));"
     ) in main_cpp
 
 
 def test_on_add_fires_once_per_entry_via_shared_trigger(main_cpp: str) -> None:
-    """A single on_add: automation means a single Trigger instance, reused by
-    every lvgl.list.add_text/add call site.
+    """A single on_add: automation means a single function, called by every
+    lvgl.list.add_text/add call site.
     """
-    assert main_cpp.count("triggerint_id->trigger(lvgl::lv_list_get_row_index(") == 5
+    assert (
+        main_cpp.count("esphome__automation_id__fn(lvgl::lv_list_get_row_index(") == 5
+    )
 
 
 def test_remove_guards_against_missing_child_and_fires_before_delete(
@@ -371,7 +373,7 @@ def test_remove_guards_against_missing_child_and_fires_before_delete(
         "        {\n"
         "            lv_obj_t *list_child_VAR_ = lvgl::lv_list_get_row_for_remove(test_list, list_index_VAR_);\n"
         "            if (list_child_VAR_) {\n"
-        "                triggerint_id_2->trigger(list_index_VAR_);\n"
+        "                esphome__automation_id_2__fn(list_index_VAR_);\n"
         "                lv_obj_del(list_child_VAR_);"
     ) in main_cpp
 
@@ -394,7 +396,7 @@ def test_clear_fires_on_remove_for_every_entry_then_cleans(main_cpp: str) -> Non
     assert (
         "for (int list_index = (int) (lv_obj_get_child_count(test_list)) - 1; "
         "list_index >= 0; list_index--) {\n"
-        "        triggerint_id_2->trigger(list_index);\n"
+        "        esphome__automation_id_2__fn(list_index);\n"
         "    }\n"
         "    lv_obj_clean(test_list);"
     ) in main_cpp

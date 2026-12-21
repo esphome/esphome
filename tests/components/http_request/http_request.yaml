@@ -132,6 +132,12 @@ esphome:
                     X-Body-Length: !lambda 'return body.empty() ? "0" : "1";'
                   json:
                     status: "ok"
+                  # on_error gets the outer response and body (std::string &) as arguments
+                  on_error:
+                    - logger.log:
+                        format: "Nested post failed after %zu bytes"
+                        args:
+                          - body.size()
               # Same with json: lambda variant, exercises json_func_ path
               - http_request.post:
                   url: https://esphome.io
@@ -177,6 +183,17 @@ script:
           request_headers:
             Accept: application/json
             X-Device: esphome
+          on_response:
+            - logger.log:
+                format: "Token %s got status %d"
+                args:
+                  - token.c_str()
+                  - response->status_code
+          on_error:
+            - logger.log:
+                format: "Token %s request failed"
+                args:
+                  - token.c_str()
       - http_request.get:
           url: https://esphome.io
           request_headers:
