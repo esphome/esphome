@@ -281,9 +281,9 @@ def set_sdkconfig_options(config: ConfigType) -> None:
     if border_router:
         # Border routing follows the backbone link
         if _ethernet_backbone(config):
-            ethernet.request_ethernet_connect_state_listener()
+            ethernet.request_connect_state_listener()
         else:
-            wifi.request_wifi_connect_state_listener()
+            wifi.request_connect_state_listener()
         for name, value in BORDER_ROUTER_SDKCONFIG_OPTIONS.items():
             add_idf_sdkconfig_option(name, value)
         if get_esp32_variant() == VARIANT_ESP32P4:

@@ -1338,28 +1338,64 @@ def enable_runtime_roaming_suppression() -> None:
     CORE.data[RUNTIME_ROAMING_SUPPRESSION_KEY] = True
 
 
-def request_wifi_ip_state_listener() -> None:
+def request_ip_state_listener() -> None:
     """Reserve an IP state callback slot; call once per callback from to_code."""
     cg.add_define("USE_WIFI_IP_STATE_LISTENERS")
     _request_ip_state_slot()
 
 
-def request_wifi_scan_results_listener() -> None:
+def request_scan_results_listener() -> None:
     """Reserve a scan results callback slot; call once per callback from to_code."""
     cg.add_define("USE_WIFI_SCAN_RESULTS_LISTENERS")
     _request_scan_results_slot()
 
 
-def request_wifi_connect_state_listener() -> None:
+def request_connect_state_listener() -> None:
     """Reserve a connect state callback slot; call once per callback from to_code."""
     cg.add_define("USE_WIFI_CONNECT_STATE_LISTENERS")
     _request_connect_state_slot()
 
 
-def request_wifi_power_save_listener() -> None:
+def request_power_save_listener() -> None:
     """Reserve a power save callback slot; call once per callback from to_code."""
     cg.add_define("USE_WIFI_POWER_SAVE_LISTENERS")
     _request_power_save_slot()
+
+
+def request_wifi_ip_state_listener() -> None:
+    """Deprecated alias of request_ip_state_listener(), removed in 2027.7.0."""
+    _LOGGER.warning(
+        "wifi.request_wifi_ip_state_listener() is deprecated and will be removed in 2027.7.0; "
+        "use wifi.request_ip_state_listener()"
+    )
+    request_ip_state_listener()
+
+
+def request_wifi_scan_results_listener() -> None:
+    """Deprecated alias of request_scan_results_listener(), removed in 2027.7.0."""
+    _LOGGER.warning(
+        "wifi.request_wifi_scan_results_listener() is deprecated and will be removed in 2027.7.0; "
+        "use wifi.request_scan_results_listener()"
+    )
+    request_scan_results_listener()
+
+
+def request_wifi_connect_state_listener() -> None:
+    """Deprecated alias of request_connect_state_listener(), removed in 2027.7.0."""
+    _LOGGER.warning(
+        "wifi.request_wifi_connect_state_listener() is deprecated and will be removed in 2027.7.0; "
+        "use wifi.request_connect_state_listener()"
+    )
+    request_connect_state_listener()
+
+
+def request_wifi_power_save_listener() -> None:
+    """Deprecated alias of request_power_save_listener(), removed in 2027.7.0."""
+    _LOGGER.warning(
+        "wifi.request_wifi_power_save_listener() is deprecated and will be removed in 2027.7.0; "
+        "use wifi.request_power_save_listener()"
+    )
+    request_power_save_listener()
 
 
 def request_wifi_network_slots(count: int) -> None:

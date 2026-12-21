@@ -645,7 +645,7 @@ class WiFiComponent final : public Component {
   int32_t get_wifi_channel();
 
 #ifdef USE_WIFI_IP_STATE_LISTENERS
-  /** Add a callback for IP state changes; needs wifi.request_wifi_ip_state_listener() in to_code.
+  /** Add a callback for IP state changes; needs wifi.request_ip_state_listener() in to_code.
    * Receives: IP addresses, DNS address 1, DNS address 2
    */
   template<typename F> void add_ip_state_callback(F &&cb) { this->ip_state_callbacks_.add(std::forward<F>(cb)); }
@@ -656,7 +656,7 @@ class WiFiComponent final : public Component {
   }
 #endif  // USE_WIFI_IP_STATE_LISTENERS
 #ifdef USE_WIFI_SCAN_RESULTS_LISTENERS
-  /// Add a callback for scan results; needs wifi.request_wifi_scan_results_listener() in to_code.
+  /// Add a callback for scan results; needs wifi.request_scan_results_listener() in to_code.
   template<typename F> void add_scan_results_callback(F &&cb) {
     this->scan_results_callbacks_.add(std::forward<F>(cb));
   }
@@ -668,7 +668,7 @@ class WiFiComponent final : public Component {
   }
 #endif  // USE_WIFI_SCAN_RESULTS_LISTENERS
 #ifdef USE_WIFI_CONNECT_STATE_LISTENERS
-  /** Add a callback for connection state changes; needs wifi.request_wifi_connect_state_listener() in to_code.
+  /** Add a callback for connection state changes; needs wifi.request_connect_state_listener() in to_code.
    * Receives: SSID, BSSID (empty SSID on disconnect)
    */
   template<typename F> void add_connect_state_callback(F &&cb) {
@@ -682,7 +682,7 @@ class WiFiComponent final : public Component {
   }
 #endif  // USE_WIFI_CONNECT_STATE_LISTENERS
 #ifdef USE_WIFI_POWER_SAVE_LISTENERS
-  /// Add a callback for power save mode changes; needs wifi.request_wifi_power_save_listener() in to_code.
+  /// Add a callback for power save mode changes; needs wifi.request_power_save_listener() in to_code.
   template<typename F> void add_power_save_callback(F &&cb) { this->power_save_callbacks_.add(std::forward<F>(cb)); }
   ESPDEPRECATED("Pass bind_method<&MyClass::handler>(this) to add_power_save_callback() instead. Removed in 2027.7.0.",
                 "2027.1.0")
