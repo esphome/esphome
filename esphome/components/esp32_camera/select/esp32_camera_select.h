@@ -24,7 +24,6 @@ class ESP32CameraSelect final : public select::Select, public Component, public 
  public:
   void set_type(ESP32CameraSelectType type) { this->type_ = type; }
   void setup() override;
-  void loop() override;
   void dump_config() override;
   // After the camera, which is at DATA
   float get_setup_priority() const override { return setup_priority::PROCESSOR; }

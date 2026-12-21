@@ -617,6 +617,9 @@ bool ESP32Camera::start_driver_(bool restart) {
     this->active_frame_size_ = frame_size_from_driver(s->status.framesize, this->requested_frame_size_);
   }
   this->driver_started_ = true;
+#ifdef USE_SELECT
+  this->driver_start_callback_.call();
+#endif
   return true;
 }
 bool ESP32Camera::start_framebuffer_task_() {

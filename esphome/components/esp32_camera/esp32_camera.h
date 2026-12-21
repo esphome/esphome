@@ -200,9 +200,8 @@ class ESP32Camera final : public camera::Camera {
   ESP32GainControlMode get_aec_mode() const { return this->aec_mode_; }
   ESP32GainControlMode get_agc_mode() const { return this->agc_mode_; }
   ESP32AgcGainCeiling get_agc_gain_ceiling() const { return this->agc_gain_ceiling_; }
-  /// The resolution last asked for; a sensor that cannot do it runs at a smaller one
-  ESP32CameraFrameSize get_frame_size() const { return this->requested_frame_size_; }
-  /// The resolution the driver runs at, as reported after its last successful start
+  /// The resolution the driver runs at, as reported after its last successful start. A sensor that cannot do
+  /// the one asked for runs at a smaller one.
   ESP32CameraFrameSize get_active_frame_size() const { return this->active_frame_size_; }
   void set_max_update_interval(uint32_t max_update_interval) { this->max_update_interval_ = max_update_interval; }
   void set_idle_update_interval(uint32_t idle_update_interval) { this->idle_update_interval_ = idle_update_interval; }
@@ -218,6 +217,12 @@ class ESP32Camera final : public camera::Camera {
     this->capture_callback_.add(std::forward<F>(callback));
   }
 #endif  // USE_ESP32_CAMERA_CAPTURE
+#ifdef USE_SELECT
+  /// Called after every successful driver start, when get_active_frame_size() is up to date
+  template<typename F> void add_on_driver_start_callback(F &&callback) {
+    this->driver_start_callback_.add(std::forward<F>(callback));
+  }
+#endif  // USE_SELECT
 
   /* public API (derivated) */
   void setup() override;
@@ -347,6 +352,9 @@ class ESP32Camera final : public camera::Camera {
   uint16_t capture_delay_{0};
   CaptureState capture_state_{CaptureState::CAPTURE_STATE_IDLE};
 #endif  // USE_ESP32_CAMERA_CAPTURE
+#ifdef USE_SELECT
+  LazyCallbackManager<void()> driver_start_callback_{};
+#endif  // USE_SELECT
   RAMAllocator<camera_fb_t> fb_allocator_{RAMAllocator<camera_fb_t>::ALLOC_INTERNAL};
 };
 
