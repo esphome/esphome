@@ -4,12 +4,11 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from voluptuous import Invalid
 
 import esphome.codegen as cg
 from esphome.components import ethernet
 from esphome.components.ethernet import register_ip_config_provider
-from esphome.core import CORE, ID
+from esphome.core import CORE, ID, EsphomeError
 
 
 @pytest.mark.parametrize(
@@ -49,7 +48,7 @@ def test_safe_mode_can_skip_provider_registration(
 @pytest.mark.asyncio
 async def test_reject_provider_without_ethernet() -> None:
     CORE.config = {}
-    with pytest.raises(Invalid, match="requires ethernet"):
+    with pytest.raises(EsphomeError, match="requires ethernet"):
         await register_ip_config_provider(cg.MockObj("provider"))
 
 
@@ -78,7 +77,7 @@ def test_ordinary_build_has_no_provider(
 async def test_reject_incompatible_configuration(extra: dict, message: str) -> None:
     """Reject addressing conflicts even when a consumer omits its own validation."""
     CORE.config = {"ethernet": {}, **extra}
-    with pytest.raises(Invalid, match=message):
+    with pytest.raises(EsphomeError, match=message):
         await register_ip_config_provider(cg.MockObj("provider"), ID("eth"))
 
 
@@ -89,5 +88,5 @@ async def test_reject_multiple_providers() -> None:
     eth_id = ID("eth", is_declaration=True, type=ethernet.EthernetComponent)
     cg.new_Pvariable(eth_id)
     await register_ip_config_provider(cg.MockObj("first"), eth_id)
-    with pytest.raises(Invalid, match="Only one"):
+    with pytest.raises(EsphomeError, match="Only one"):
         await register_ip_config_provider(cg.MockObj("second"), eth_id)

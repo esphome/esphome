@@ -53,6 +53,7 @@ from esphome.const import (
 from esphome.core import (
     CORE,
     CoroPriority,
+    EsphomeError,
     TimePeriodMilliseconds,
     coroutine_with_priority,
 )
@@ -294,18 +295,18 @@ async def register_ip_config_provider(
     provider registration.
     """
     if (config := CORE.config.get(DOMAIN)) is None:
-        raise cv.Invalid("An Ethernet IP configuration provider requires ethernet")
+        raise EsphomeError("An Ethernet IP configuration provider requires ethernet")
     if CONF_MANUAL_IP in config:
-        raise cv.Invalid(
+        raise EsphomeError(
             "An Ethernet IP configuration provider cannot be combined with ethernet.manual_ip"
         )
     if not ipv4_enabled():
-        raise cv.Invalid("An Ethernet IP configuration provider requires IPv4")
+        raise EsphomeError("An Ethernet IP configuration provider requires IPv4")
     data = CORE.data.setdefault(DOMAIN, {}).setdefault(
         "ip_config_provider", IPConfigProviderData()
     )
     if data.registered:
-        raise cv.Invalid(
+        raise EsphomeError(
             "Only one Ethernet IP configuration provider can be registered"
         )
     data.registered = True

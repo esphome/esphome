@@ -278,8 +278,9 @@ class EthernetComponent final : public Component {
   ManualIP get_manual_ip_(bool &use_manual_ip) const {
 #ifdef USE_ETHERNET_IP_CONFIG_PROVIDER
     ManualIP manual_ip{};
-    // Safe mode skips lower-priority setters. Use DHCP if the provider was skipped.
-    use_manual_ip = this->ip_config_provider_.is_set() && this->ip_config_provider_.invoke(manual_ip);
+    // Safe mode skips lower-priority setters. Use DHCP if the provider was skipped or gave no address.
+    use_manual_ip = this->ip_config_provider_.is_set() && this->ip_config_provider_.invoke(manual_ip) &&
+                    manual_ip.static_ip.is_set();
     return manual_ip;
 #else
     use_manual_ip = true;
