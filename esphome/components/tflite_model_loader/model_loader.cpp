@@ -4,7 +4,7 @@
 #include <cinttypes>
 #include "esphome/core/log.h"
 #include "flatbuffers/verifier.h"
-#include "tensorflow/lite/schema/schema_utils.h"
+#include "tensorflow/lite/micro/flatbuffer_utils.h"
 
 namespace esphome::tflite_model_loader {
 
@@ -149,7 +149,7 @@ bool ModelLoader::load_with_arena_(const uint8_t *model_data, size_t model_size,
     const auto *op_code = operator_codes->Get(i);
     if (op_code == nullptr)
       continue;
-    const tflite::BuiltinOperator builtin_code = tflite::GetBuiltinCode(op_code);
+    const tflite::BuiltinOperator builtin_code = tflite::micro::GetBuiltinCode(op_code);
     tflite_op_processor::add_required_op(required_ops, builtin_code);
     has_delegate = has_delegate || builtin_code == tflite::BuiltinOperator_DELEGATE;
     if (this->debug_) {

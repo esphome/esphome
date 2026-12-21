@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include "tensorflow/lite/micro/micro_interpreter.h"
-#include "tensorflow/lite/schema/schema_generated.h"
+#include "tensorflow/lite/micro/schema/schema_generated.h"
 #include "esphome/components/tflite_memory_handler/memory_manager.h"
 #include "esphome/components/tflite_op_processor/op_resolver.h"
 #include "esphome/components/tflite_output_processor/output_processor.h"
