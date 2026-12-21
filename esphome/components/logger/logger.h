@@ -4,6 +4,7 @@
 #include <map>
 #include <span>
 #include <type_traits>
+#include <utility>
 #if defined(USE_ESP32) || defined(USE_HOST)
 #include <pthread.h>
 #endif
@@ -61,23 +62,7 @@ PROGMEM_STRING_TABLE(LogLevelStrings, "NONE", "ERROR", "WARN", "INFO", "CONFIG",
 using LogCallback = InstanceCallback<void(uint8_t, const char *, const char *, size_t)>;
 
 #ifdef USE_LOGGER_LEVEL_LISTENERS
-/** Interface for receiving log level changes without std::function overhead.
- *
- * Components can implement this interface instead of using lambdas with std::function
- * to reduce flash usage from std::function type erasure machinery.
- *
- * Usage:
- *   class MyComponent : public Component, public LoggerLevelListener {
- *    public:
- *     void setup() override {
- *       if (logger::global_logger != nullptr)
- *         logger::global_logger->add_level_listener(this);
- *     }
- *     void on_log_level_change(uint8_t level) override {
- *       // Handle log level change
- *     }
- *   };
- */
+/// Deprecated with Logger::add_level_listener(); use Logger::add_level_callback()
 class LoggerLevelListener {
  public:
   virtual void on_log_level_change(uint8_t level) = 0;
@@ -250,8 +235,13 @@ class Logger final : public Component {
   }
 
 #ifdef USE_LOGGER_LEVEL_LISTENERS
-  /// Register a listener for log level changes
-  void add_level_listener(LoggerLevelListener *listener) { this->level_listeners_.push_back(listener); }
+  /// Register a log level callback; requires logger.request_logger_level_listeners() in to_code
+  template<typename F> void add_level_callback(F &&callback) { this->level_callbacks_.add(std::forward<F>(callback)); }
+  ESPDEPRECATED("Pass bind_method<&MyClass::on_level_>(this) to add_level_callback() instead. Removed in 2027.7.0.",
+                "2027.1.0")
+  void add_level_listener(LoggerLevelListener *listener) {
+    this->add_level_callback(bind_method<&LoggerLevelListener::on_log_level_change>(listener));
+  }
 #endif
 
   float get_setup_priority() const override { return setup_priority::BUS + 500.0f; }
@@ -446,7 +436,7 @@ class Logger final : public Component {
       log_callbacks_;  // Log message callbacks (API, MQTT, syslog, etc.)
 #endif
 #ifdef USE_LOGGER_LEVEL_LISTENERS
-  std::vector<LoggerLevelListener *> level_listeners_;  // Log level change listeners
+  LazyCallbackManager<void(uint8_t)> level_callbacks_;  // Log level change callbacks
 #endif
   // Group smaller types together at the end
 #ifdef USE_LOGGER_BOOT_LOG_BUFFER

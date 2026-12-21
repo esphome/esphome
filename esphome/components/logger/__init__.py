@@ -921,8 +921,7 @@ def request_logger_level_listeners() -> None:
     """Request that logger level listeners be compiled in.
 
     Components that need to be notified about log level changes should call this
-    function during their code generation. This enables the add_level_listener()
-    method and compiles in the listener vector.
+    function during their code generation. This enables Logger::add_level_callback().
     """
     cg.add_define("USE_LOGGER_LEVEL_LISTENERS")
 
