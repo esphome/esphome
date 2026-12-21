@@ -98,24 +98,38 @@ void SPIPeripheralComponent::setup() {
   }
 }
 
-// Slots are queued only once every component is set up, so the device's hooks never run before
-// its own setup().
 void SPIPeripheralComponent::loop() {
-  if (!App.is_setup_complete())
+  if (this->slots_.empty()) {
+    // Slots are queued only once every component is set up, so the device's hooks never run before
+    // its own setup().
+    if (!App.is_setup_complete())
+      return;
+    for (uint8_t i = 0; i < this->queue_depth_; i++) {
+      Slot *slot = this->slots_.emplace_back();
+      slot->self = this;
+      slot->index = i;
+      slot->trans = {};
+      slot->trans.length = static_cast<size_t>(this->slot_size_) * 8;
+      slot->trans.rx_buffer = &this->rx_pool_[i * this->slot_size_];
+      slot->trans.tx_buffer = &this->tx_pool_[i * this->slot_size_];
+      slot->trans.user = slot;
+    }
+    // Before the pump task runs: from then on the interrupt can wake this loop again.
+    this->disable_loop();
+    // The pump task queues them: from here, a slot that finishes early could be requeued ahead of the others.
+    xSemaphoreGive(this->wake_);
     return;
-  this->disable_loop();
-  for (uint8_t i = 0; i < this->queue_depth_; i++) {
-    Slot *slot = this->slots_.emplace_back();
-    slot->self = this;
-    slot->index = i;
-    slot->trans = {};
-    slot->trans.length = static_cast<size_t>(this->slot_size_) * 8;
-    slot->trans.rx_buffer = &this->rx_pool_[i * this->slot_size_];
-    slot->trans.tx_buffer = &this->tx_pool_[i * this->slot_size_];
-    slot->trans.user = slot;
   }
-  // The pump task queues them: from here, a slot that finishes early could be requeued ahead of the others.
-  xSemaphoreGive(this->wake_);
+  // The interrupt wakes this loop when the queue runs empty. Logged here, not on the pump task, so the warning
+  // also reaches log listeners when the logger keeps no buffer for other tasks.
+  const uint32_t empty = this->queue_empty_count_.load(std::memory_order_relaxed);
+  if (empty != this->queue_empty_reported_) {
+    if (!this->queue_empty_warning_.allow(App.get_loop_component_start_time()))
+      return;  // tried again on the next loop
+    ESP_LOGW(TAG, "Transaction queue ran empty (%" PRIu32 " times); transfers in the gap are lost", empty);
+    this->queue_empty_reported_ = empty;
+  }
+  this->disable_loop();
 }
 
 void SPIPeripheralComponent::stage_tx_bytes(const uint8_t *data, size_t len) {
@@ -204,7 +218,11 @@ void SPIPeripheralComponent::restart_() {
   std::memset(tx_ptr + len, 0, this->slot_size_ - len);
   this->preset_slots_ = 1;
   taskEXIT_CRITICAL(&this->tx_lock_);
+  this->queue_slots_();
+}
 
+// Pump task, with nothing queued: queues every slot in index order.
+void SPIPeripheralComponent::queue_slots_() {
   // All slots are counted first: the interrupt loads slot 0 at once and may finish it before the
   // others are queued, which would otherwise count as the queue running empty.
   const uint32_t completed = this->queued_total_.load(std::memory_order_relaxed);
@@ -243,6 +261,7 @@ void IRAM_ATTR SPIPeripheralComponent::s_post_trans_cb_(spi_slave_transaction_t 
   if (self->queued_total_.load(std::memory_order_acquire) == completed) {
     self->queue_empty_count_.store(self->queue_empty_count_.load(std::memory_order_relaxed) + 1,
                                    std::memory_order_relaxed);
+    self->enable_loop_soon_any_context();
   }
   if (self->post_hook_.is_set()) {
     self->completing_slot_ = slot->index;
@@ -275,25 +294,23 @@ void IRAM_ATTR SPIPeripheralComponent::deliver_(spi_slave_transaction_t *trans) 
 
 void IRAM_ATTR SPIPeripheralComponent::pump_task(void *param) {
   auto *self = static_cast<SPIPeripheralComponent *>(param);
-  // The first wake comes from loop(), with the slots set up; with nothing queued yet, this only queues them.
+  // The first wake comes from loop(), with the slots set up. No slot is preset, so bytes staged during setup()
+  // go out in the first transaction.
   xSemaphoreTake(self->wake_, portMAX_DELAY);
-  self->restart_();
+  self->queue_slots_();
   uint32_t burst = 0;
   while (true) {
     // A transfer may have started since restart_tx(); its result wakes this task to try again.
     if (self->restart_pending_.load(std::memory_order_acquire) != 0 && !self->is_selected())
       self->restart_();
     if (!self->has_result_()) {
-      burst = 0;
-      xSemaphoreTake(self->wake_, portMAX_DELAY);
+      // A wake left from a result already handled returns at once and lets nothing else run, so only a
+      // wait that blocks starts a new burst.
+      if (xSemaphoreTake(self->wake_, 0) != pdTRUE) {
+        burst = 0;
+        xSemaphoreTake(self->wake_, portMAX_DELAY);
+      }
       continue;
-    }
-
-    // With no slot left, the hardware ignores the controller until the next requeue.
-    const uint32_t empty = self->queue_empty_count_.load(std::memory_order_relaxed);
-    if (empty != self->queue_empty_reported_ && self->queue_empty_warning_.allow(millis())) {
-      ESP_LOGW(TAG, "Transaction queue ran empty (%" PRIu32 " times); transfers in the gap are lost", empty);
-      self->queue_empty_reported_ = empty;
     }
 
     spi_slave_transaction_t *trans = self->take_result_();  // NOLINT

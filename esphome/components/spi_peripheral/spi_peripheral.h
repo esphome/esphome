@@ -53,7 +53,8 @@ class SPIPeripheralDevice {
   /// reports a transfer that is one bit short as complete. A transfer longer than the hardware
   /// buffer (SOC_SPI_MAXIMUM_BUFFER_SIZE bytes) continues in the next transaction on the original ESP32.
   /// Runs on the bus's pump task, not the main loop: hand work to the main loop with defer() and do
-  /// not touch entities here.
+  /// not touch entities here. `data` is valid only during the call, since the slot is requeued as soon as it
+  /// returns: copy the bytes for any work done later.
   virtual void on_bytes_received(const uint8_t *data, size_t len, uint32_t bits) = 0;
 };
 
@@ -99,7 +100,8 @@ class SPIPeripheralComponent final : public Component {
 
   /// From the post hook only: sets the bytes the slot loaded next sends, `len` at most transaction_size and zeros
   /// after them, and returns that slot's index. The bytes of a slot are read when it is loaded, so this is the
-  /// way to answer the transaction that just ended in the next one. Bytes staged for that slot are dropped.
+  /// way to answer the transaction that just ended in the next one. Bytes staged with stage_tx_bytes() are kept for
+  /// the next slot requeued without bytes from this method.
   uint8_t set_next_tx_bytes(const uint8_t *data, size_t len);
 
   /// Drops the queued slots, including the loaded one, and queues them again with `len` bytes (at most
@@ -135,6 +137,7 @@ class SPIPeripheralComponent final : public Component {
   bool has_result_() const { return this->completed_total_.load(std::memory_order_acquire) != this->handled_total_; }
   spi_slave_transaction_t *take_result_();  // NOLINT
   void restart_();
+  void queue_slots_();
   static void IRAM_ATTR s_post_setup_cb_(spi_slave_transaction_t *trans);  // NOLINT
   static void IRAM_ATTR s_post_trans_cb_(spi_slave_transaction_t *trans);  // NOLINT
 
@@ -172,6 +175,7 @@ class SPIPeripheralComponent final : public Component {
   // Finished transactions the pump task has taken; only that task uses it.
   uint32_t handled_total_{0};
   std::atomic<uint32_t> queue_empty_count_{0};
+  // Main loop only.
   uint32_t queue_empty_reported_{0};
   RateLimiter<10000> queue_empty_warning_;
 
