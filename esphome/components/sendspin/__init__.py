@@ -404,7 +404,7 @@ def _has_pairing_method(config: ConfigType) -> bool:
     return CONF_STATIC_PAIRING_CODE in config or _offers_dynamic_pairing_code(config)
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     dynamic_code = _offers_dynamic_pairing_code(config)
     # The protocol allows only one pairing code method.
     if dynamic_code and CONF_STATIC_PAIRING_CODE in config:
@@ -422,7 +422,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
             CONF_STATIC_PAIRING_CODE,
         )
     _final_validate_source(config)
-    return config
 
 
 def _final_validate_source(config: ConfigType) -> None:
@@ -526,8 +525,7 @@ automation.register_apply_action(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     if config.get(CONF_TASK_STACK_IN_PSRAM):
         cg.add(var.set_task_stack_in_psram(True))

@@ -14,9 +14,8 @@ StatusLEDLightOutput = status_led_ns.class_(
 )
 
 CONFIG_SCHEMA = cv.All(
-    light.BINARY_LIGHT_SCHEMA.extend(
+    light.light_schema(StatusLEDLightOutput, light.LightType.BINARY).extend(
         {
-            cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(StatusLEDLightOutput),
             cv.Optional(CONF_PIN): pins.gpio_output_pin_schema,
             cv.Optional(CONF_OUTPUT): cv.use_id(output.BinaryOutput),
         }

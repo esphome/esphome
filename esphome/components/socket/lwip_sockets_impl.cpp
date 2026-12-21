@@ -12,7 +12,7 @@
 
 namespace esphome::socket {
 
-LwIPSocketImpl::LwIPSocketImpl(int fd, bool monitor_loop) {
+void LwIPSocketImpl::attach_(int fd, bool monitor_loop) {
   this->fd_ = fd;
   if (!monitor_loop || this->fd_ < 0)
     return;
@@ -40,6 +40,7 @@ int LwIPSocketImpl::close() {
 #else
   if (this->loop_monitored_) {
     wake_unregister_fd(this->fd_);
+    this->loop_monitored_ = false;  // a reopen without monitoring must not inherit it
   }
 #endif
   int ret = lwip_close(this->fd_);
@@ -76,12 +77,21 @@ size_t LwIPSocketImpl::getsockname_to(std::span<char, SOCKADDR_STR_LEN> buf) {
   return format_sockaddr_to(reinterpret_cast<struct sockaddr *>(&storage), len, buf);
 }
 
+bool LwIPSocketImpl::open(int domain, int type, int protocol, bool monitor_loop) {
+  this->close();
+  int fd = lwip_socket(domain, type, protocol);
+  if (fd == -1)
+    return false;
+  this->attach_(fd, monitor_loop);
+  return true;
+}
+
 // Helper to create a socket with optional monitoring
 static std::unique_ptr<LwIPSocketImpl> create_socket(int domain, int type, int protocol, bool loop_monitored = false) {
-  int ret = lwip_socket(domain, type, protocol);
-  if (ret == -1)
+  auto sock = make_unique<LwIPSocketImpl>();
+  if (!sock->open(domain, type, protocol, loop_monitored))
     return nullptr;
-  return make_unique<LwIPSocketImpl>(ret, loop_monitored);
+  return sock;
 }
 
 std::unique_ptr<Socket> socket(int domain, int type, int protocol) {

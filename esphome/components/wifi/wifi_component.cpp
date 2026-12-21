@@ -733,6 +733,12 @@ void WiFiComponent::setup() {
   } else {
     this->state_ = WIFI_COMPONENT_STATE_DISABLED;
   }
+#ifdef USE_WIFI_BAND_MODE_SELECT
+  // An earlier select.set (on_boot) already published its option. Publishing Auto can run on_value actions such as
+  // wifi.enable immediately.
+  if (!this->band_mode_select_->has_state())
+    this->band_mode_select_->publish_state(size_t{0});
+#endif
 }
 
 void WiFiComponent::apply_radio_settings_() {
@@ -858,11 +864,11 @@ void WiFiComponent::loop() {
   if (const bool ap_up = this->ap_setup_; ap_up != this->handled_ap_state_) {
     this->handled_ap_state_ = ap_up;
 #ifdef USE_WIFI_AP_START_TRIGGER
-    if (ap_up)
+    if (ap_up && this->on_ap_start_ != nullptr)
       this->on_ap_start_();
 #endif
 #ifdef USE_WIFI_AP_STOP_TRIGGER
-    if (!ap_up)
+    if (!ap_up && this->on_ap_stop_ != nullptr)
       this->on_ap_stop_();
 #endif
   }
@@ -872,13 +878,14 @@ void WiFiComponent::loop() {
 #if defined(USE_WIFI_CONNECT_TRIGGER) || defined(USE_WIFI_DISCONNECT_TRIGGER)
     if (this->is_connected() != this->handled_connected_state_) {
 #ifdef USE_WIFI_DISCONNECT_TRIGGER
-      if (this->handled_connected_state_) {
-        this->disconnect_trigger_.trigger();
+      // Safe mode skips the setters, so the slots can be null
+      if (this->handled_connected_state_ && this->on_disconnect_ != nullptr) {
+        this->on_disconnect_();
       }
 #endif
 #ifdef USE_WIFI_CONNECT_TRIGGER
-      if (!this->handled_connected_state_) {
-        this->connect_trigger_.trigger();
+      if (!this->handled_connected_state_ && this->on_connect_ != nullptr) {
+        this->on_connect_();
       }
 #endif
       this->handled_connected_state_ = this->is_connected();
@@ -1283,9 +1290,7 @@ WiFiAP WiFiComponent::build_params_for_current_phase_() {
 
     case WiFiRetryPhase::EXPLICIT_HIDDEN:
     case WiFiRetryPhase::RETRY_HIDDEN:
-      // Hidden network mode: clear BSSID/channel to trigger probe request
-      // (both explicit hidden and retry hidden use same behavior)
-      params.clear_bssid();
+      // Probe every channel in case the AP moved, but keep a pinned BSSID
       params.clear_channel();
       break;
 
@@ -2806,33 +2811,23 @@ void WiFiComponent::notify_connect_state_listeners_() {
   char ssid_buf[SSID_BUFFER_SIZE];
   const char *ssid = this->wifi_ssid_to(ssid_buf);
   bssid_t bssid = this->wifi_bssid();
-  for (auto *listener : this->connect_state_listeners_) {
-    listener->on_wifi_connect_state(StringRef(ssid, strlen(ssid)), bssid);
-  }
+  this->connect_state_callbacks_.call(StringRef(ssid, strlen(ssid)), bssid);
 }
 
 void WiFiComponent::notify_disconnect_state_listeners_() {
   constexpr uint8_t empty_bssid[6] = {};
-  for (auto *listener : this->connect_state_listeners_) {
-    listener->on_wifi_connect_state(StringRef(), empty_bssid);
-  }
+  this->connect_state_callbacks_.call(StringRef(), empty_bssid);
 }
 #endif  // USE_WIFI_CONNECT_STATE_LISTENERS
 
 #ifdef USE_WIFI_IP_STATE_LISTENERS
 void WiFiComponent::notify_ip_state_listeners_() {
-  for (auto *listener : this->ip_state_listeners_) {
-    listener->on_ip_state(this->wifi_sta_ip_addresses(), this->get_dns_address(0), this->get_dns_address(1));
-  }
+  this->ip_state_callbacks_.call(this->wifi_sta_ip_addresses(), this->get_dns_address(0), this->get_dns_address(1));
 }
 #endif  // USE_WIFI_IP_STATE_LISTENERS
 
 #ifdef USE_WIFI_SCAN_RESULTS_LISTENERS
-void WiFiComponent::notify_scan_results_listeners_() {
-  for (auto *listener : this->scan_results_listeners_) {
-    listener->on_wifi_scan_results(this->scan_result_);
-  }
-}
+void WiFiComponent::notify_scan_results_listeners_() { this->scan_results_callbacks_.call(this->scan_result_); }
 #endif  // USE_WIFI_SCAN_RESULTS_LISTENERS
 
 void WiFiComponent::force_roam_check() {
@@ -2847,9 +2842,9 @@ void WiFiComponent::force_roam_check() {
 }
 
 void WiFiComponent::check_roaming_(uint32_t now) {
-  // Guard: not for hidden networks (may not appear in scan)
+  // Guard: not for hidden networks (may not appear in scan) or a network pinned to one BSSID
   const WiFiAP *selected = this->get_selected_sta_();
-  if (selected == nullptr || selected->get_hidden()) {
+  if (selected == nullptr || selected->get_hidden() || selected->has_bssid()) {
     this->roaming_attempts_ = ROAMING_MAX_ATTEMPTS;  // Stop checking forever
     return;
   }
