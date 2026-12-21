@@ -7,11 +7,13 @@ namespace esphome::wifi_info {
 
 ESPHOME_LOG_TAG(TAG, "wifi_info");
 
-void ChannelWiFiInfo::setup() { wifi::global_wifi_component->add_connect_state_listener(this); }
+void ChannelWiFiInfo::setup() {
+  wifi::global_wifi_component->add_connect_state_callback(bind_method<&ChannelWiFiInfo::on_wifi_connect_state_>(this));
+}
 
 void ChannelWiFiInfo::dump_config() { LOG_SENSOR("", "Channel", this); }
 
-void ChannelWiFiInfo::on_wifi_connect_state(StringRef ssid, std::span<const uint8_t, 6> bssid) {
+void ChannelWiFiInfo::on_wifi_connect_state_(StringRef ssid, std::span<const uint8_t, 6> bssid) {
   float channel = NAN;
   if (mac_address_is_valid(bssid.data())) {
     const int32_t value = wifi::global_wifi_component->get_wifi_channel();
