@@ -57,7 +57,7 @@ async def to_code(config: ConfigType) -> None:
     # a model asks for the diagnostics, so their code is not linked otherwise.
     if _model_debug_requested():
         cg.add_define("USE_TFLITE_MODEL_DEBUG")
-    esp32.add_idf_component(name="espressif/esp-tflite-micro", ref="1.4.1")
+    esp32.add_idf_component(name="espressif/esp-tflite-micro", ref="1.4.4")
     # esp-nn is pinned with it because it decides how much memory each kernel
     # needs, so an unpinned esp-nn makes the arena sizes vary per build.
-    esp32.add_idf_component(name="espressif/esp-nn", ref="1.5.0")
+    esp32.add_idf_component(name="espressif/esp-nn", ref="1.6.0")
