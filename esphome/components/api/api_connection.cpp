@@ -364,7 +364,7 @@ void APIConnection::check_keepalive_(uint32_t now) {
 uint32_t APIConnection::idle_ms_(uint32_t now) {
   // A handshake, a pending close and unsent data get no socket wake
   if (this->flags_.remove || this->flags_.next_close || this->flags_.may_have_remaining_data ||
-      this->active_iterator_ != ActiveIterator::NONE || !this->is_authenticated() ||
+      this->helper_->is_socket_ready() || this->active_iterator_ != ActiveIterator::NONE || !this->is_authenticated() ||
       !this->helper_->can_write_without_blocking())
     return 0;
 #ifdef USE_API_HOMEASSISTANT_STATES

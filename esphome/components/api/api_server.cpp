@@ -131,6 +131,9 @@ void APIServer::setup() {
         // Close it even if the client ignores the request
         c->flags_.next_close = true;
       }
+#ifdef USE_API_IDLE_LOOP_OFF
+      this->enable_loop_soon_any_context();
+#endif
     });
   }
 #endif
@@ -278,10 +281,14 @@ void APIServer::idle_loop_off_(uint32_t now) {
     return;
 #endif
   uint32_t wait_ms = 0;  // 0: no timed check
-  if (this->api_connection_count_ == 0) {
-    // loop() has rebooted once the elapsed time is past the timeout
-    if (this->reboot_timeout_ != 0 && !this->provisioning_pending_())
-      wait_ms = this->reboot_timeout_ - (now - this->last_connected_) + 1;
+  if (this->api_connection_count_ == 0 && this->reboot_timeout_ != 0) {
+    // Provisioning can end without a wake, and an overdue deadline reboots on the next pass
+    if (this->provisioning_pending_())
+      return;
+    const uint32_t elapsed = now - this->last_connected_;
+    if (elapsed > this->reboot_timeout_)
+      return;
+    wait_ms = this->reboot_timeout_ - elapsed + 1;
   }
   for (auto &client : this->active_clients()) {
     const uint32_t client_ms = client->idle_ms_(now);
