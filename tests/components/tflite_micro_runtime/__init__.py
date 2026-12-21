@@ -20,5 +20,9 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
     async def to_code_testing(config: ConfigType) -> None:
         sdk = CORE.relative_src_path("tflite_micro_runtime", "__sdk")
         cg.add_build_flag(f"-I{shlex.quote(str(sdk))}")
+        # micro_wake_word doubles the same TensorFlow header path for its own tests. Every suite shares the
+        # include path, so this one's is only searched for quoted includes, which the runtime uses and
+        # micro_wake_word, with angle brackets, does not.
+        cg.add_build_flag(f"-iquote{shlex.quote(str(sdk / 'quoted'))}")
 
     manifest.to_code = to_code_testing
