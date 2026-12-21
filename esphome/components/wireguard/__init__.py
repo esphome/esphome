@@ -20,7 +20,7 @@ from esphome.const import (
 )
 
 # Keep in sync with platformio.ini and esphome/idf_component.yml.
-WIREGUARD_VERSION = "0.4.8"
+WIREGUARD_VERSION = "0.4.9"
 
 CONF_NETMASK = "netmask"
 CONF_PRIVATE_KEY = "private_key"

@@ -155,7 +155,7 @@ dependencies:
     version: 0.1.31
   # wireguard
   esphome/wireguard:
-    version: 0.4.8
+    version: 0.4.9
   # Shared by noise-c and wireguard
   esphome/libsodium:
     version: 1.10021.12
