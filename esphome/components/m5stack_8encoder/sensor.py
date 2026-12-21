@@ -29,7 +29,11 @@ def validate_range(config: ConfigType) -> ConfigType:
         config[CONF_INITIAL_VALUE] = min(
             max(0, config[CONF_MIN_VALUE]), config[CONF_MAX_VALUE]
         )
-    elif not config[CONF_MIN_VALUE] <= config[CONF_INITIAL_VALUE] <= config[CONF_MAX_VALUE]:
+    elif (
+        not config[CONF_MIN_VALUE]
+        <= config[CONF_INITIAL_VALUE]
+        <= config[CONF_MAX_VALUE]
+    ):
         raise cv.Invalid("initial_value must be between min_value and max_value")
     return config
 
