@@ -102,6 +102,9 @@ MULTI_CONF = True
 
 
 def validate_device(value: str) -> str:
+    # cv.string gives every non-string value a config error instead of a
+    # re.match TypeError.
+    value = cv.string(value)
     if not re.match(r"^/(?:[^/]+/)*[^/]+$", value):
         raise cv.Invalid("Device must be an absolute device path (e.g., /dev/i2c-0)")
     return value
