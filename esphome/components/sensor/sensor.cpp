@@ -70,26 +70,23 @@ void Sensor::publish_state(float state) {
 
   ESP_LOGV(TAG, "'%s': Received new state %f", LOG_STR_ARG(this->get_log_name()), state);
 
-#ifdef USE_SENSOR_FILTER
-  Filter *head = this->filter_list_;
-  if (head != nullptr) {
-#ifdef USE_SENSOR_CONST_FILTER_CHAIN
-    if (head->link_.empty()) {
-      // A constant chain has no link, so the sensor sends what it returns
-      optional<float> out = head->new_value(state);
-      if (!out.has_value())
-        return;
-      state = *out;
-    } else
-#endif
-    {
-      // The last filter of a linked chain sends the value
-      head->input(state);
-      return;
-    }
+#ifdef USE_SENSOR_FILTER_FUNCTION
+  if (this->sensor_flags_.has_filter_function) {
+    optional<float> out = this->filter_function_(state);
+    if (out.has_value())
+      this->internal_send_state_to_frontend(*out);
+    return;
   }
 #endif
-  this->internal_send_state_to_frontend(state);
+#ifdef USE_SENSOR_FILTER
+  if (this->filter_list_ == nullptr) {
+#endif
+    this->internal_send_state_to_frontend(state);
+#ifdef USE_SENSOR_FILTER
+  } else {
+    this->filter_list_->input(state);
+  }
+#endif
 }
 
 #ifdef USE_SENSOR_FILTER
@@ -97,15 +94,18 @@ void Sensor::add_filter(Filter *filter) {
   ESP_LOGVV(TAG, "Sensor(%p)::add_filter(%p)", this, filter);
   // Link the new filter before the chain can reach it
   filter->initialize(this, nullptr);
+#ifdef USE_SENSOR_FILTER_FUNCTION
+  if (this->sensor_flags_.has_filter_function) {
+    // Continue from a filter that runs the function
+    auto *head = new FunctionFilter(this->filter_function_);
+    head->initialize(this, filter);
+    this->filter_list_ = head;
+    this->sensor_flags_.has_filter_function = false;
+    return;
+  }
+#endif
   if (this->filter_list_ == nullptr) {
     this->filter_list_ = filter;
-#ifdef USE_SENSOR_CONST_FILTER_CHAIN
-  } else if (this->filter_list_->link_.empty()) {
-    // A constant chain is shared and read-only: continue from a copy of it
-    auto *copy = new ConstFilterChain(static_cast<ConstFilterChain *>(this->filter_list_)->fn_);
-    copy->link_.set_next(filter);
-    this->filter_list_ = copy;
-#endif
   } else {
     this->filter_list_->chain_last_()->initialize(this, filter);
   }
@@ -124,6 +124,9 @@ void Sensor::clear_filters() {
     ESP_LOGVV(TAG, "Sensor(%p)::clear_filters()", this);
   }
   this->filter_list_ = nullptr;
+#ifdef USE_SENSOR_FILTER_FUNCTION
+  this->sensor_flags_.has_filter_function = false;
+#endif
 }
 #endif  // USE_SENSOR_FILTER
 

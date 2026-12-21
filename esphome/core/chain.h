@@ -12,8 +12,6 @@ namespace esphome {
 template<typename Next, typename Owner> class ChainLink {
  public:
   bool is_owner() const { return reinterpret_cast<uintptr_t>(this->ptr_) & OWNER_TAG; }
-  /// Not linked yet, or a constant node that is never linked.
-  bool empty() const { return this->ptr_ == nullptr; }
   /// The next node, or nullptr on the last one.
   Next *next() const { return this->is_owner() ? nullptr : this->ptr_; }
   /// Only valid when is_owner().

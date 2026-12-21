@@ -33,51 +33,49 @@ TEST(SensorApplyFilter, PublishesWhatTheFunctionReturns) {
 
 static optional<float> add_one(float x) { return x + 1.0f; }
 
-// A constant chain is built at compile time and holds no per-sensor state
-static constexpr ConstFilterChain DOUBLE_OR_DROP_CHAIN{double_or_drop};
-
 static void record(Sensor &sensor, std::vector<float> &seen) {
   sensor.add_on_state_callback([&seen](float state) { seen.push_back(state); });
 }
 
-TEST(SensorConstFilterChain, SharedBySensors) {
-  Sensor a;
-  Sensor b;
-  a.set_const_filter_chain(&DOUBLE_OR_DROP_CHAIN);
-  b.set_const_filter_chain(&DOUBLE_OR_DROP_CHAIN);
-  std::vector<float> seen_a;
-  std::vector<float> seen_b;
-  record(a, seen_a);
-  record(b, seen_b);
+TEST(SensorFilterFunction, SendsOrDrops) {
+  Sensor sensor;
+  sensor.set_filter_function(double_or_drop);
+  std::vector<float> seen;
+  record(sensor, seen);
 
-  a.publish_state(1.5f);
-  b.publish_state(-1.0f);
-  b.publish_state(2.0f);
-  a.publish_state(-3.0f);
+  sensor.publish_state(1.5f);
+  sensor.publish_state(-1.0f);
+  sensor.publish_state(2.0f);
 
-  EXPECT_EQ(seen_a, (std::vector<float>{3.0f}));
-  EXPECT_EQ(seen_b, (std::vector<float>{4.0f}));
-  EXPECT_EQ(a.get_raw_state(), -3.0f);
+  EXPECT_EQ(seen, (std::vector<float>{3.0f, 4.0f}));
+  EXPECT_EQ(sensor.get_raw_state(), 2.0f);
 }
 
-TEST(SensorConstFilterChain, AddFilterAppendsWithoutChangingOtherSensors) {
-  Sensor a;
-  Sensor b;
-  a.set_const_filter_chain(&DOUBLE_OR_DROP_CHAIN);
-  b.set_const_filter_chain(&DOUBLE_OR_DROP_CHAIN);
+TEST(SensorFilterFunction, AddFilterRunsAfterFunction) {
+  Sensor sensor;
+  sensor.set_filter_function(double_or_drop);
   ApplyFilter<add_one> plus_one;
-  a.add_filter(&plus_one);
-  std::vector<float> seen_a;
-  std::vector<float> seen_b;
-  record(a, seen_a);
-  record(b, seen_b);
+  sensor.add_filter(&plus_one);
+  std::vector<float> seen;
+  record(sensor, seen);
 
-  a.publish_state(1.5f);
-  a.publish_state(-1.0f);
-  b.publish_state(1.5f);
+  sensor.publish_state(1.5f);
+  sensor.publish_state(-1.0f);
 
-  EXPECT_EQ(seen_a, (std::vector<float>{4.0f}));
-  EXPECT_EQ(seen_b, (std::vector<float>{3.0f}));
+  EXPECT_EQ(seen, (std::vector<float>{4.0f}));
+}
+
+TEST(SensorFilterFunction, SetFiltersReplacesFunction) {
+  Sensor sensor;
+  sensor.set_filter_function(double_or_drop);
+  ApplyFilter<add_one> plus_one;
+  sensor.set_filters({&plus_one});
+  std::vector<float> seen;
+  record(sensor, seen);
+
+  sensor.publish_state(-1.0f);
+
+  EXPECT_EQ(seen, (std::vector<float>{0.0f}));
 }
 
 }  // namespace esphome::sensor::testing

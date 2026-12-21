@@ -31,7 +31,7 @@ from esphome.const import (
     CONF_TYPE_ID,
     CONF_UPDATE_INTERVAL,
 )
-from esphome.core import CORE, ID, EsphomeError, HexInt, Lambda
+from esphome.core import CORE, ID, EsphomeError, HexInt, Lambda, core_data_accessor
 from esphome.cpp_generator import (
     CallExpression,
     Expression,
@@ -1107,7 +1107,8 @@ async def _apply_value_function(
     return cg.RawExpression(f"{fn}()")
 
 
-_APPLY_CAPTURE = "apply_filter_capture"
+# Ids of filters whose builder returns only the function
+_captured_apply_ids = core_data_accessor("apply_filter_capture", set)
 
 
 class ApplyFunction(NamedTuple):
@@ -1142,25 +1143,23 @@ class ApplyFilterDomain:
         fn = apply_static_function(
             id_, self.return_type, list(self.params), statements, share=share
         )
-        if filter_id.id in CORE.data.setdefault(_APPLY_CAPTURE, set()):
+        if filter_id.id in _captured_apply_ids():
             return ApplyFunction(fn, id_)
         return self.new_filter(id_, fn)
 
     def new_filter(self, filter_id: ID, fn: Any) -> MockObj:
-        """Declare ``filter_id`` as the domain's ``ApplyFilter`` on the function ``fn``."""
-        id_ = filter_id.copy()
-        id_.type = self.filter_class
-        return cg.new_Pvariable(id_, cg.TemplateArguments(fn))
+        """Declare ``filter_id``, already typed as the domain's ``ApplyFilter``, on the function ``fn``."""
+        return cg.new_Pvariable(filter_id, cg.TemplateArguments(fn))
 
     def capture_function(self, filter_id: ID) -> None:
         """Have the builder of ``filter_id`` return its function instead of declaring a filter."""
-        CORE.data.setdefault(_APPLY_CAPTURE, set()).add(filter_id.id)
+        _captured_apply_ids().add(filter_id.id)
 
     def fuse(self, functions: list[ApplyFunction]) -> Any:
         """One function that runs ``functions`` in order and stops at the first that returns no value."""
         if len(functions) == 1:
             return functions[0].fn
-        (_, arg), *_ = self.params
+        arg = self.params[0][1]
         body = [f"auto r = {functions[0].fn}({arg});"]
         for f in functions[1:]:
             body += ["if (!r.has_value())", "  return r;", f"r = {f.fn}(*r);"]

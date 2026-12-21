@@ -15,6 +15,9 @@ namespace esphome::sensor {
 
 class Sensor;
 
+/// A chain of filters without state, generated as one function: the value, or none to drop it.
+using FilterFunction = optional<float> (*)(float);
+
 /** Apply a filter to sensor values such as moving average.
  *
  * This class is purposefully kept quite simple, since more complicated
@@ -276,17 +279,14 @@ template<auto Fn> class ApplyFilter final : public Filter {
   optional<float> new_value(float value) override { return Fn(value); }
 };
 
-/// Codegen use only: a whole chain of filters without state, folded into one function. It is a constant,
-/// shared by every sensor with the same chain, so its link stays empty and the sensor sends its output.
-class ConstFilterChain final : public Filter {
+/// A sensor's filter function (see Sensor::set_filter_function) as a filter, for a filter added after it.
+class FunctionFilter final : public Filter {
  public:
-  using Fn = optional<float> (*)(float);
-  constexpr explicit ConstFilterChain(Fn fn) : fn_(fn) {}
+  explicit FunctionFilter(FilterFunction fn) : fn_(fn) {}
   optional<float> new_value(float value) override { return this->fn_(value); }
 
  protected:
-  friend Sensor;
-  Fn fn_;
+  FilterFunction fn_;
 };
 
 // Value tables are read in place from flash, which ESP8266 only allows for whole words.

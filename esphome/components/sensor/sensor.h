@@ -80,10 +80,11 @@ class Sensor : public EntityBase {
 #ifdef USE_SENSOR_FILTER
   /// Add a filter to the filter chain. Will be appended to the back.
   void add_filter(Filter *filter);
-#ifdef USE_SENSOR_CONST_FILTER_CHAIN
-  /// Codegen use only: the sensor's whole filter chain is `chain`, a shared constant that is never written.
-  void set_const_filter_chain(const ConstFilterChain *chain) {
-    this->filter_list_ = const_cast<ConstFilterChain *>(chain);  // NOLINT(cppcoreguidelines-pro-type-const-cast)
+#ifdef USE_SENSOR_FILTER_FUNCTION
+  /// Codegen use only: the sensor's whole filter chain is `fn`, so no filter object is needed.
+  void set_filter_function(FilterFunction fn) {
+    this->filter_function_ = fn;
+    this->sensor_flags_.has_filter_function = true;
   }
 #endif
 
@@ -160,7 +161,12 @@ class Sensor : public EntityBase {
   EntityCallbackManager<void(float)> callback_;  ///< Storage for filtered state callbacks.
 
 #ifdef USE_SENSOR_FILTER
-  Filter *filter_list_{nullptr};  ///< Store all active filters.
+  union {
+    Filter *filter_list_{nullptr};  ///< Store all active filters.
+#ifdef USE_SENSOR_FILTER_FUNCTION
+    FilterFunction filter_function_;  ///< The whole chain, when has_filter_function is set.
+#endif
+  };
 #endif
 
   // Group small members together to avoid padding
@@ -172,7 +178,8 @@ class Sensor : public EntityBase {
     uint8_t has_accuracy_override : 1;
     uint8_t has_state_class_override : 1;
     uint8_t force_update : 1;
-    uint8_t reserved : 5;  // Reserved for future use
+    uint8_t has_filter_function : 1;
+    uint8_t reserved : 4;  // Reserved for future use
   } sensor_flags_{};
 };
 
