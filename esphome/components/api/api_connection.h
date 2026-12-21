@@ -61,6 +61,7 @@ static_assert(MAX_MESSAGES_PER_BATCH >= MAX_INITIAL_BATCH_SIZE,
 namespace testing {
 class EmptyMessageBatchTest;
 class EntityIteratorTest;
+class PingResponseTest;
 }  // namespace testing
 
 #ifdef USE_BENCHMARK
@@ -77,6 +78,7 @@ class APIConnection final : public APIServerConnectionBase {
   friend class EntityIterator;
   friend class testing::EmptyMessageBatchTest;
   friend class testing::EntityIteratorTest;
+  friend class testing::PingResponseTest;
 #ifdef USE_BENCHMARK
   friend void bench_enable_immediate_send(APIConnection *conn);
   friend void bench_clear_batch(APIConnection *conn);
@@ -343,7 +345,7 @@ class APIConnection final : public APIServerConnectionBase {
                                           uint32_t remaining_size);
 #endif
 
-  // Batch encoder for ListEntitiesDoneResponse, DisconnectRequest and PingRequest (all defaults, empty payload)
+  // Batch encoder for ListEntitiesDoneResponse, DisconnectRequest, PingRequest and PingResponse (empty payload)
   static uint16_t try_send_empty_message(EntityBase *entity, APIConnection *conn, uint32_t remaining_size);
 
   // === Optimal member ordering for 32-bit systems ===
@@ -426,7 +428,10 @@ class APIConnection final : public APIServerConnectionBase {
 #ifdef USE_SERIAL_PROXY_USB_IDENTITY
     uint8_t serial_proxy_identity_subscription : 1;
 #endif
-  } flags_{};  // 2 bytes, even with all four optional flags above
+#ifdef USE_API_LOOPBACK_CLIENTS
+    uint8_t loopback : 1;  // Peer is on the IPv4 loopback address; kept while the network is down
+#endif
+  } flags_{};  // 2 bytes, unless all five optional flags above are compiled in
 
   // 2-byte type immediately after flags_
   uint16_t batch_message_type_{0};  // Current message type during batch encoding

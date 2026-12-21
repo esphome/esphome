@@ -1782,9 +1782,10 @@ static constexpr size_t JSON_ESCAPE_MAX_EXPANSION = 6;
 
 /// Copy value into buf, escaping the characters that cannot appear raw inside a JSON string literal.
 ///
-/// Escapes " and \ along with the control characters below 0x20. Bytes >= 0x20 are copied verbatim, so text
-/// containing valid UTF-8 survives intact. The result is always null terminated; anything that would not fit is
-/// dropped rather than written partially. Returns buf so the call can be used directly as an argument.
+/// Escapes " and \ along with the control characters below 0x20. Other ASCII and valid UTF-8 sequences are copied
+/// verbatim. Each byte that is not part of a valid UTF-8 sequence is replaced with U+FFFD, so the
+/// result is always valid UTF-8. The result is always null terminated; anything that would not fit is dropped
+/// rather than written partially. Returns buf so the call can be used directly as an argument.
 ///
 /// With short_control_escapes the five control characters JSON gives a short form get it (\n \r \t \b \f) and the
 /// rest become \u00XX. Pass false to write every control character as \u00XX, which some consumers expect.
@@ -2191,10 +2192,12 @@ template<typename R, typename... Ts> struct Callback<R(Ts...)> {
     if constexpr (fits_inline<F>()) {
       // Small trivial callable (e.g. [this]() { this->method(); }) - store inline in ctx.
       Callback cb;  // fn and ctx are zero-initialized by default
-      // Decay callable to a local variable first. When F is a function reference
-      // (e.g. void(&)(int)), &callable would point at machine code, not a pointer variable.
-      DecayF decayed = std::forward<F>(callable);
-      __builtin_memcpy(&cb.ctx_, &decayed, sizeof(DecayF));
+      if constexpr (!std::is_empty_v<DecayF>) {
+        // Decay callable to a local variable first. When F is a function reference
+        // (e.g. void(&)(int)), &callable would point at machine code, not a pointer variable.
+        DecayF decayed = std::forward<F>(callable);
+        __builtin_memcpy(&cb.ctx_, &decayed, sizeof(DecayF));
+      }  // an empty callable leaves ctx null, which stores as a constant
       cb.fn_ = [](void *c, Ts... args) -> R {
         // Union read (defined by GCC and Clang) instead of a byte buffer: a local array costs a stack
         // slot and, with -fstack-protector-strong, a canary. std::bit_cast rejects smaller captures.
@@ -2257,6 +2260,32 @@ template<typename R, typename... Ts> struct InstanceCallback<R(Ts...)> {
   bool is_set() const { return this->fn != nullptr; }
   R invoke(Ts... args) const { return this->fn(this->instance, std::forward<Ts>(args)...); }
 };
+
+/// Built by bind_method(); one pointer, so Callback stores it inline.
+template<auto Method, typename T> struct BoundMethod {
+  T *self;
+  template<typename... Args>
+    requires std::is_invocable_v<decltype(Method), T *, Args...>
+  decltype(auto) operator()(Args &&...args) const {
+    return (this->self->*Method)(std::forward<Args>(args)...);
+  }
+  /// Also fills a single subscriber slot.
+  template<typename R, typename... Ts>
+    requires std::is_invocable_r_v<R, decltype(Method), T *, Ts...>
+  operator InstanceCallback<R(Ts...)>() const {
+    return {const_cast<std::remove_cv_t<T> *>(this->self), [](void *self, Ts... args) -> R {
+              if constexpr (std::is_void_v<R>) {
+                (static_cast<T *>(self)->*Method)(std::forward<Ts>(args)...);
+              } else {
+                return (static_cast<T *>(self)->*Method)(std::forward<Ts>(args)...);
+              }
+            }};
+  }
+};
+
+/// Register a member function as a callback without restating its arguments:
+///   parent->add_on_state_callback(bind_method<&MyComponent::on_state_>(this));
+template<auto Method, typename T> constexpr BoundMethod<Method, T> bind_method(T *self) { return {self}; }
 
 /// Grow a CallbackManager's backing array to exactly size+1. Defined in helpers.cpp.
 void *callback_manager_grow(void *data, uint16_t size, uint16_t &capacity, size_t elem_size);
@@ -2337,6 +2366,17 @@ template<typename... Ts> class CallbackManager<void(Ts...)> {
   uint16_t capacity_{0};
 };
 
+/// How a callback list passes an argument to its loop: small trivially copyable arguments by value (a reference
+/// makes every caller of an outlined loop spill them); others are borrowed. D defers the check to the first call,
+/// when the argument type may be complete; the lists themselves accept incomplete types.
+template<typename T> struct CallbackArgFitsInRegisters : std::bool_constant<(sizeof(T) <= 2 * sizeof(void *))> {};
+template<typename T, typename D> struct CallbackArg {
+  // The size check is its own template so conjunction skips it for a reference to an incomplete type
+  using type = std::conditional_t<std::conjunction_v<std::negation<std::is_reference<T>>, std::is_trivially_copyable<T>,
+                                                     CallbackArgFitsInRegisters<T>>,
+                                  T, const T &>;
+};
+
 /** CallbackManager backed by StaticVector for compile-time-known callback counts.
  *
  * Drop-in replacement for CallbackManager that avoids std::vector template bloat
@@ -2351,22 +2391,27 @@ template<size_t N, typename... Ts> class StaticCallbackManager<N, void(Ts...)> {
  public:
   /// Add any callable. Small trivially-copyable callables (like [this] lambdas)
   /// are stored inline without heap allocation.
-  template<typename F> void add(F &&callback) { this->add_(Callback<void(Ts...)>::create(std::forward<F>(callback))); }
+  template<typename F> void add(F &&callback) {
+    auto cb = Callback<void(Ts...)>::create(std::forward<F>(callback));
+    this->add_({cb.ctx_, cb.fn_});
+  }
+  /// Add a slot that is already an instance plus function pointer, e.g. add({this, &MyClass::thunk}).
+  void add(InstanceCallback<void(Ts...)> cb) { this->add_(cb); }
 
   /// Call all callbacks in this manager.
-  void call(Ts... args) {
+  template<typename D = void> void call(typename CallbackArg<Ts, D>::type... args) {
     for (auto &cb : this->callbacks_)
-      cb.call(args...);
+      cb.invoke(args...);
   }
   size_t size() const { return this->callbacks_.size(); }
 
   /// Call all callbacks in this manager.
-  void operator()(Ts... args) { call(args...); }
+  template<typename D = void> void operator()(typename CallbackArg<Ts, D>::type... args) { this->call(args...); }
 
  protected:
   /// Non-template core to avoid code duplication per lambda type.
-  void add_(Callback<void(Ts...)> cb) { this->callbacks_.push_back(cb); }
-  StaticVector<Callback<void(Ts...)>, N> callbacks_;
+  void add_(InstanceCallback<void(Ts...)> cb) { this->callbacks_.push_back(cb); }
+  StaticVector<InstanceCallback<void(Ts...)>, N> callbacks_;
 };
 
 template<typename... X> class LazyCallbackManager;
@@ -2430,17 +2475,9 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
  private:
   static CbType *entries(CallbackBlockHeader *block) { return reinterpret_cast<CbType *>(block + 1); }
 
-  template<typename T> struct FitsInRegisters : std::bool_constant<(sizeof(T) <= 2 * sizeof(void *))> {};
-  /// Small trivially copyable arguments by value (a reference makes every caller spill them); others are borrowed.
-  /// D defers the check to the first call, when Ts may be complete; the class itself accepts incomplete Ts.
-  template<typename T, typename D> struct Arg {
-    using type = std::conditional_t<
-        std::conjunction_v<std::negation<std::is_reference<T>>, std::is_trivially_copyable<T>, FitsInRegisters<T>>, T,
-        const T &>;
-  };
-
   /// Left to GCC to inline: one call site inlines it, several share it out of line.
-  template<typename D = void> static void call_all(CallbackBlockHeader *block, typename Arg<Ts, D>::type... args) {
+  template<typename D = void>
+  static void call_all(CallbackBlockHeader *block, typename CallbackArg<Ts, D>::type... args) {
     auto *it = entries(block);
     auto *end = it + block->size;
     do {
