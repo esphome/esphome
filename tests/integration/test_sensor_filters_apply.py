@@ -81,7 +81,11 @@ EXPECTED: dict[str, list[float]] = {
     "calibrate_exact": [v * 10.0 if v < 10.0 else v * 5.0 + 50.0 for v in INPUTS[:-2]]
     + [NAN, INF],
     "lambda_filter": [v * 2.0 for v in INPUTS if not v > 100.0],
+    # skip_initial drops the first value that passes the lambda
+    "fused_mixed": [(v * 2.0 + 1.0) * 3.0 for v in INPUTS if not v > 100.0][1:],
+    "fused_drop": [v for v in INPUTS if not v > 100.0],
 }
+AFTER_DROP_PATTERN = re.compile(r"AFTER_DROP=(\d+)")
 
 
 TEXT_EXPECTED: dict[str, list[str]] = {
@@ -115,5 +119,11 @@ async def test_sensor_filters_apply(
         elif (match := TEXT_PATTERN.search(line)) is not None:
             texts[match.group(1)].append(match.group(2))
     assert texts == TEXT_EXPECTED
+    after_drop = [
+        int(m.group(1))
+        for line in waiter.lines
+        if (m := AFTER_DROP_PATTERN.search(line))
+    ]
+    assert after_drop == [len(EXPECTED["fused_drop"])]
     for name, expected in EXPECTED.items():
         assert outputs[name] == pytest.approx(expected, rel=1e-5, nan_ok=True), name

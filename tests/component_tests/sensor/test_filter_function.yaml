@@ -1,0 +1,41 @@
+esphome:
+  name: test
+
+esp8266:
+  board: d1_mini_lite
+
+sensor:
+  # Two identical stateless chains share one fused function
+  - platform: template
+    id: stateless_a
+    lambda: return 1.0;
+    filters:
+      - offset: 2.0
+      - multiply: 1.5
+  - platform: template
+    id: stateless_b
+    lambda: return 1.0;
+    filters:
+      - offset: 2.0
+      - multiply: 1.5
+  - platform: template
+    id: mixed
+    lambda: return 1.0;
+    filters:
+      - offset: 3.0
+      - multiply: 2.5
+      - delta: 0.5
+      - clamp:
+          max_value: 10
+  - platform: template
+    id: stateful_only
+    lambda: return 1.0;
+    filters:
+      - delta: 0.5
+  - platform: template
+    id: named
+    lambda: return 1.0;
+    filters:
+      - offset: 4.0
+        type_id: named_offset
+      - multiply: 3.5

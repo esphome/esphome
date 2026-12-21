@@ -6,6 +6,11 @@ api:
 logger:
   level: DEBUG
 
+globals:
+  - id: after_drop
+    type: int
+    initial_value: "0"
+
 sensor:
   - platform: template
     name: "Source"
@@ -230,6 +235,42 @@ sensor:
           format: "OUT lambda_filter=%.9g"
           args: [x]
 
+  # Stateless runs around a stateful filter are fused into one filter each
+  - platform: copy
+    source_id: source
+    id: fused_mixed
+    internal: true
+    filters:
+      - lambda: |-
+            if (x > 100.0f)
+              return {};
+            return x * 2.0f;
+      - offset: 1.0
+      - skip_initial: 1
+      - multiply: 3.0
+    on_value:
+      - logger.log:
+          format: "OUT fused_mixed=%.9g"
+          args: [x]
+
+  # A whole stateless chain is one function: a dropped value never reaches the second lambda
+  - platform: copy
+    source_id: source
+    id: fused_drop
+    internal: true
+    filters:
+      - lambda: |-
+            if (x > 100.0f)
+              return {};
+            return x;
+      - lambda: |-
+            id(after_drop) += 1;
+            return x;
+    on_value:
+      - logger.log:
+          format: "OUT fused_drop=%.9g"
+          args: [x]
+
 text_sensor:
   - platform: template
     id: text_source
@@ -271,4 +312,5 @@ button:
             id(source).publish_state(value);
           for (const char *value : {"a", "skip", "b"})
             id(text_source).publish_state(value);
+          ESP_LOGI("test", "AFTER_DROP=%d", id(after_drop));
           ESP_LOGI("test", "FILTERS DONE");

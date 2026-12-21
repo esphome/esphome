@@ -120,9 +120,7 @@ void Sensor::set_filters(std::initializer_list<Filter *> filters) {
   this->add_filters(filters);
 }
 void Sensor::clear_filters() {
-  if (this->filter_list_ != nullptr) {
-    ESP_LOGVV(TAG, "Sensor(%p)::clear_filters()", this);
-  }
+  ESP_LOGVV(TAG, "Sensor(%p)::clear_filters()", this);
   this->filter_list_ = nullptr;
 #ifdef USE_SENSOR_FILTER_FUNCTION
   this->sensor_flags_.has_filter_function = false;

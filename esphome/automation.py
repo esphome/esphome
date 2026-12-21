@@ -1180,7 +1180,7 @@ class ApplyFilterDomain:
         filter_id: ID,
         *statements: str | ApplyCall,
         schema: Any,
-    ) -> MockObj:
+    ) -> MockObj | ApplyFunction:
         """Declare filter ``name`` as the function of ``statements`` over ``config``.
 
         Value lambdas become their own functions; a statement whose keys are all absent is skipped,
@@ -1222,7 +1222,7 @@ class ApplyFilterDomain:
         """Register filter ``name`` as the function of ``statements``; see ``build``."""
         calls = _apply_calls(name, statements)
 
-        async def builder(config: Any, filter_id: ID) -> MockObj:
+        async def builder(config: Any, filter_id: ID) -> MockObj | ApplyFunction:
             return await self.build(name, config, filter_id, *calls, schema=schema)
 
         self.registry.register(name, self.filter_class, schema)(builder)

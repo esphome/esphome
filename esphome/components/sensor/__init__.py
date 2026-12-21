@@ -1020,7 +1020,9 @@ _LINEAR = automation.ApplyCall(
 _LINEAR_SCHEMA = cv.Schema({cv.Required("k"): cv.float_, cv.Required("b"): cv.float_})
 
 
-async def _linear_filter(filter_id: ID, k: float, b: float) -> MockObj:
+async def _linear_filter(
+    filter_id: ID, k: float, b: float
+) -> MockObj | automation.ApplyFunction:
     return await APPLY_FILTER.build(
         "calibrate_linear", {"k": k, "b": b}, filter_id, _LINEAR, schema=_LINEAR_SCHEMA
     )
@@ -1228,7 +1230,9 @@ async def _add_chain_filters(var: MockObj, config: list[ConfigType]) -> None:
     ``throttle_with_priority`` pair one filter. A chain that is only one function needs no filter object.
     """
     for conf in config:
-        APPLY_FILTER.capture_function(conf[CONF_TYPE_ID])
+        # A filter given an id by hand stays an object, so a lambda can still reach it
+        if not conf[CONF_TYPE_ID].is_manual:
+            APPLY_FILTER.capture_function(conf[CONF_TYPE_ID])
     built = await cg.build_registry_list_merged(
         FILTER_REGISTRY, config, _timeout_throttle_merge
     )
