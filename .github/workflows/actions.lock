@@ -37,7 +37,7 @@ workflows:
         - 'astral-sh/setup-uv@v10.4.2'
         - 'awalsh128/cache-apt-pkgs-action@v1.6.3'
         - 'codecov/codecov-action@v7.1.1'
-        - 'codspeedhq/action@v5.8.1'
+        - 'codspeedhq/action@v5.8.3'
         - 'j178/prek-action@v3.1.2'
         - 'pre-commit-ci/lite-action@v1.2.0'
     '.github/workflows/close-autonomous-agent.yml': []
@@ -189,9 +189,9 @@ dependencies:
         repo_id: 200299178
         uses:
             - 'actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd'
-    'codspeedhq/action@v5.8.1':
-        ref: 'v5.8.1'
-        commit: 'sha1-ca909ca8b60401c041f627a1d9117aa90dce9524'
+    'codspeedhq/action@v5.8.3':
+        ref: 'v5.8.3'
+        commit: 'sha1-01e9a8a1ba73bc29137fe35fcee980e6c565fe16'
         owner_id: 116658140
         repo_id: 561699778
         uses:
