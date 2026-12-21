@@ -66,6 +66,8 @@ class M5Stack8Encoder final : public Component, public i2c::I2CDevice {
   uint32_t last_update_{0};
   uint8_t firmware_version_{0};
   bool firmware_known_{false};
+  uint8_t invalid_button_values_[8]{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+  uint8_t invalid_switch_value_{0xFF};
 };
 
 }  // namespace esphome::m5stack_8encoder

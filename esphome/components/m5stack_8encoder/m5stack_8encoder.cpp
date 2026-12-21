@@ -58,15 +58,22 @@ void M5Stack8Encoder::update() {
 #ifdef USE_BINARY_SENSOR
   if (this->switch_binary_sensor_ != nullptr) {
     uint8_t data;
-    if (this->read_register_(REG_SWITCH, &data, 1) && data <= 1) {
+    if (!this->read_register_(REG_SWITCH, &data, 1)) {
+      success = false;
+    } else if (data > 1) {
+      if (this->invalid_switch_value_ != data) {
+        ESP_LOGW(TAG, "Invalid slide switch value: %u", data);
+        this->invalid_switch_value_ = data;
+      }
+      success = false;
+    } else {
+      this->invalid_switch_value_ = 0xFF;
       if (this->switch_initialized_) {
         this->switch_binary_sensor_->publish_state(data != 0);
       } else {
         this->switch_binary_sensor_->publish_initial_state(data != 0);
       }
       this->switch_initialized_ = true;
-    } else {
-      success = false;
     }
   }
 #endif
@@ -91,11 +98,21 @@ void M5Stack8Encoder::update() {
     if (button == nullptr)
       continue;
     uint8_t data;
-    if (!this->read_register_(REG_BUTTON + channel, &data, 1) || data > 1) {
+    if (!this->read_register_(REG_BUTTON + channel, &data, 1)) {
       this->button_initialized_[channel] = false;
       success = false;
       continue;
     }
+    if (data > 1) {
+      this->button_initialized_[channel] = false;
+      if (this->invalid_button_values_[channel] != data) {
+        ESP_LOGW(TAG, "Invalid button %u value: %u", channel + 1, data);
+        this->invalid_button_values_[channel] = data;
+      }
+      success = false;
+      continue;
+    }
+    this->invalid_button_values_[channel] = 0xFF;
     if (this->button_initialized_[channel]) {
       button->publish_state(data == 0);
     } else {
@@ -113,6 +130,8 @@ void M5Stack8Encoder::dump_config() {
   LOG_I2C_DEVICE(this);
   if (this->firmware_known_) {
     ESP_LOGCONFIG(TAG, "  Firmware version: %u", this->firmware_version_);
+  } else {
+    ESP_LOGCONFIG(TAG, "  Firmware version: unknown");
   }
 #ifdef USE_SENSOR
   for (auto *encoder : this->encoders_)

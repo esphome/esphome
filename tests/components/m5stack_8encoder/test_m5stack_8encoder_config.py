@@ -48,6 +48,19 @@ def test_valid_encoder(channel: int) -> None:
 
 
 @pytest.mark.parametrize(
+    ("min_value", "max_value", "expected_initial_value"),
+    [(1, 100, 1), (-100, -1, -1), (-100, 100, 0)],
+)
+def test_default_initial_value_is_clamped_to_range(
+    min_value: int, max_value: int, expected_initial_value: int
+) -> None:
+    result = SENSOR_SCHEMA(
+        {"name": "Encoder", "channel": 1, "min_value": min_value, "max_value": max_value}
+    )
+    assert result["initial_value"] == expected_initial_value
+
+
+@pytest.mark.parametrize(
     "config",
     [
         {"type": "button"},

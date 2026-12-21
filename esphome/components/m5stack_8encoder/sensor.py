@@ -25,11 +25,11 @@ M5Stack8EncoderSensor = m5stack_8encoder_ns.class_(
 def validate_range(config: ConfigType) -> ConfigType:
     if config[CONF_MIN_VALUE] >= config[CONF_MAX_VALUE]:
         raise cv.Invalid("max_value must be greater than min_value")
-    if (
-        not config[CONF_MIN_VALUE]
-        <= config[CONF_INITIAL_VALUE]
-        <= config[CONF_MAX_VALUE]
-    ):
+    if CONF_INITIAL_VALUE not in config:
+        config[CONF_INITIAL_VALUE] = min(
+            max(0, config[CONF_MIN_VALUE]), config[CONF_MAX_VALUE]
+        )
+    elif not config[CONF_MIN_VALUE] <= config[CONF_INITIAL_VALUE] <= config[CONF_MAX_VALUE]:
         raise cv.Invalid("initial_value must be between min_value and max_value")
     return config
 
@@ -51,7 +51,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_MAX_VALUE, default=2147483647): cv.int_range(
                 min=-2147483648, max=2147483647
             ),
-            cv.Optional(CONF_INITIAL_VALUE, default=0): cv.int_range(
+            cv.Optional(CONF_INITIAL_VALUE): cv.int_range(
                 min=-2147483648, max=2147483647
             ),
             cv.Optional(CONF_PUBLISH_INITIAL_VALUE, default=False): cv.boolean,
