@@ -1,0 +1,69 @@
+#pragma once
+
+#include "esphome/components/sensor/sensor.h"
+#include "esphome/components/valve/valve.h"
+#include "esphome/core/automation.h"
+#include "esphome/core/component.h"
+#include "current_based_actuator.h"
+
+namespace esphome::current_based {
+
+class CurrentBasedValve final : public valve::Valve, public Component {
+  SUB_SENSOR(open)
+  SUB_SENSOR(close)
+
+ public:
+  void setup() override;
+  void loop() override;
+  void dump_config() override;
+
+  valve::ValveTraits get_traits() override;
+
+  void set_open_action(TriggerTarget<> target) { this->open_action_ = target; }
+  void set_close_action(TriggerTarget<> target) { this->close_action_ = target; }
+  void set_stop_action(TriggerTarget<> target) { this->stop_action_ = target; }
+#ifdef USE_CURRENT_BASED_MALFUNCTION_TRIGGER
+  void set_on_malfunction(void (*callback)()) { this->on_malfunction_ = callback; }
+#endif
+
+  void set_open_duration(uint32_t ms) { this->actuator_.set_open_duration(ms); }
+  void set_close_duration(uint32_t ms) { this->actuator_.set_close_duration(ms); }
+  void set_open_moving_current_threshold(float a) { this->actuator_.set_open_moving_current_threshold(a); }
+  void set_open_obstacle_current_threshold(float a) { this->actuator_.set_open_obstacle_current_threshold(a); }
+  void set_close_moving_current_threshold(float a) { this->actuator_.set_close_moving_current_threshold(a); }
+  void set_close_obstacle_current_threshold(float a) { this->actuator_.set_close_obstacle_current_threshold(a); }
+  void set_max_duration(uint32_t ms) { this->actuator_.set_max_duration(ms); }
+  void set_start_sensing_delay(uint32_t ms) { this->actuator_.set_start_sensing_delay(ms); }
+  void set_obstacle_rollback(float fraction) { this->actuator_.set_obstacle_rollback(fraction); }
+  void set_malfunction_detection(bool on) { this->actuator_.set_malfunction_detection(on); }
+  void set_sensor_timeout(uint32_t ms) { this->actuator_.set_sensor_timeout(ms); }
+
+ protected:
+  void control(const valve::ValveCall &call) override;
+  /// Judge the latest readings and the run time.
+  void update_();
+  /// Called for each new reading of either sensor.
+  void on_reading_();
+  /// Fire triggers, log, publish and switch the loop on or off as the step requires.
+  void apply_(const Step &step);
+  void fire_motion_(Motion motion);
+  void fire_(TriggerTarget<> action);
+  void sync_state_();
+  void log_event_(const Step &step);
+
+  CurrentBasedActuator actuator_;
+  TriggerTarget<> open_action_;
+  TriggerTarget<> close_action_;
+  TriggerTarget<> stop_action_;
+  TriggerTarget<> prev_command_action_;
+#ifdef USE_CURRENT_BASED_MALFUNCTION_TRIGGER
+  void (*on_malfunction_)(){nullptr};
+#endif
+  uint32_t open_reading_time_{0};
+  uint32_t close_reading_time_{0};
+  uint8_t command_count_{0};  ///< Counts commands, to notice one issued from a trigger or callback.
+  uint8_t fire_count_{0};     ///< Counts fired actions, to notice one fired from within another.
+  uint8_t apply_depth_{0};    ///< Calls of apply_() running; a reading published from within one waits for the loop.
+};
+
+}  // namespace esphome::current_based
