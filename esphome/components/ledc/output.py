@@ -90,8 +90,7 @@ async def to_code(config: ConfigType) -> None:
     include_builtin_idf_component("esp_driver_ledc")
 
     gpio = await cg.gpio_pin_expression(config[CONF_PIN])
-    var = cg.new_Pvariable(config[CONF_ID], gpio)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, gpio)
     await output.register_output(var, config)
     cg.add_optional(var.set_channel, config.get(CONF_CHANNEL))
     cg.add(var.set_frequency(config[CONF_FREQUENCY]))
