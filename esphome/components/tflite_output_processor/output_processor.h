@@ -6,7 +6,7 @@
 #include <cstdint>
 
 #ifdef USE_TFLITE_MICRO_HELPER
-#include "tensorflow/lite/c/common.h"
+#include "tensorflow/lite/micro/c/common.h"
 #endif
 
 namespace esphome::tflite_output_processor {
