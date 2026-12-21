@@ -14,7 +14,6 @@ import esphome.config_validation as cv
 from esphome.const import (
     CONF_DELAY,
     CONF_FORMAT,
-    CONF_ID,
     CONF_NUM_CHANNELS,
     CONF_SAMPLE_RATE,
     CONF_SPEAKER,
@@ -183,8 +182,7 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await media_player.register_media_player(var, config)
 
     cg.add(var.set_volume_increment(config[CONF_VOLUME_INCREMENT]))
