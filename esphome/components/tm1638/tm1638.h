@@ -25,7 +25,7 @@ using tm1638_writer_t = display::DisplayWriter<TM1638Component>;
 
 class TM1638Component final : public PollingComponent {
  public:
-  void set_writer(tm1638_writer_t &&writer) { this->writer_ = std::move(writer); }
+  void set_writer(tm1638_writer_t &&writer) { this->writer_ = writer; }
   void setup() override;
   void dump_config() override;
   void update() override;

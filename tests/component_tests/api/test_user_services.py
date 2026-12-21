@@ -155,6 +155,12 @@ SEND_JSON = (
 )
 
 
+def _data_send_end(text: str, call: str) -> str:
+    """Text from ``call`` through the end of the send statement."""
+    start = text.index(call)
+    return text[start : text.index(");\n", start + len(call)) + 2]
+
+
 def test_respond_optional(generate_main) -> None:
     """An optional response passes return_response, so the data goes only to a client that asked."""
     main_cpp = generate_main(CONFIG)
@@ -162,7 +168,9 @@ def test_respond_optional(generate_main) -> None:
     body = function_body(main_cpp, function)
     assert "->trigger(" not in body
     assert body.index(SEND_JSON) < body.index('root["value"] = value;')
-    assert "}(call_id, return_response, value, root); }, return_response);" in body
+    assert _data_send_end(body, "}(call_id, return_response, value, root);").endswith(
+        "}, return_response);"
+    )
     assert body.endswith(f"\n  {{\n  {UNREGISTER}\n  }}")
 
 
@@ -173,7 +181,7 @@ def test_respond_only(generate_main) -> None:
     body = function_body(main_cpp, function)
     assert "->trigger(" not in body
     assert body.index("RESPOND_ONLY %s") < body.index(SEND_JSON)
-    assert "}(call_id, name, root); });" in body
+    assert _data_send_end(body, "}(call_id, name, root);").endswith("\n  });")
     assert body.index('root["name"] = name;') < body.index(UNREGISTER)
 
 
@@ -183,12 +191,12 @@ def test_respond_only(generate_main) -> None:
         (
             "respond_only_named_return_response",
             "int32_t",
-            "}(call_id, return_response, root); });",
+            "}(call_id, return_response, root);",
         ),
         (
             "respond_only_bool_named_return_response",
             "int32_t, bool",
-            "}(call_id, value, return_response, root); });",
+            "}(call_id, value, return_response, root);",
         ),
     ],
 )
@@ -198,15 +206,15 @@ def test_respond_only_variable_named_return_response(
     """A response-only variable named return_response does not make the data optional."""
     main_cpp = generate_main(CONFIG)
     body = function_body(main_cpp, _service_function(main_cpp, name, ONLY, types))
-    assert call in body
+    assert _data_send_end(body, call).endswith("\n  });")
 
 
 def test_respond_optional_inside_repeat(generate_main) -> None:
     """Inside repeat:, return_response is not the second argument and still makes the data optional."""
     main_cpp = generate_main(CONFIG)
-    assert (
-        "}(iteration, call_id, return_response, root); }, return_response);" in main_cpp
-    )
+    assert _data_send_end(
+        main_cpp, "}(iteration, call_id, return_response, root);"
+    ).endswith("}, return_response);")
 
 
 def test_respond_data_copies_named_args(generate_main) -> None:
