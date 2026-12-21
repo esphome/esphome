@@ -74,6 +74,10 @@ class TabviewType(WidgetType):
             modify_schema={},
         )
 
+    def child_containers(self, config: dict) -> list[tuple[int, dict]]:
+        # Each tab is a child of the tabview's content object
+        return [(0, config)] + [(2, tab) for tab in config[CONF_TABS]]
+
     def get_uses(self):
         return CONF_BUTTONMATRIX, TYPE_FLEX, CONF_BUTTON, CONF_LABEL
 

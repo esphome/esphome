@@ -261,6 +261,15 @@ class WidgetType:
         """
         return [(w, part)]
 
+    def child_containers(self, config: dict) -> list[tuple[int, dict]]:
+        """
+        Get the configs whose ``widgets:`` become children of this widget, each paired with
+        the number of LVGL objects the widget creates between itself and those children.
+        :param config: Its configuration
+        :return:
+        """
+        return [(0, config)]
+
     def get_uses(self) -> tuple:
         """
         Get a list of other widgets used by this one
