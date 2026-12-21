@@ -323,6 +323,8 @@ class APIConnection final : public APIServerConnectionBase {
   uint32_t idle_ms_(uint32_t now);
   // Deferred form: a direct enable_loop() logs, and that log can come back here through a log subscription
   void wake_server_loop_();
+  // For batch starts: the server runs later in this pass, or on the next one, instead of forcing an extra pass
+  void enable_server_loop_();
 #endif
 
   // Process active iterator (list_entities/initial_state) during connection setup.
@@ -468,7 +470,7 @@ class APIConnection final : public APIServerConnectionBase {
     if (this->deferred_batch_.empty()) {
       this->deferred_batch_.batch_start_time = App.get_loop_component_start_time();
 #ifdef USE_API_IDLE_LOOP_OFF
-      this->wake_server_loop_();
+      this->enable_server_loop_();
 #endif
     }
   }
@@ -476,7 +478,7 @@ class APIConnection final : public APIServerConnectionBase {
   void make_batch_due_now_() {
     this->deferred_batch_.batch_start_time = App.get_loop_component_start_time() - this->get_batch_delay_ms_();
 #ifdef USE_API_IDLE_LOOP_OFF
-    this->wake_server_loop_();
+    this->enable_server_loop_();
 #endif
   }
   // Only called with a non-empty batch

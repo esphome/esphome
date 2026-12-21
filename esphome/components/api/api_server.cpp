@@ -24,6 +24,18 @@
 #include <algorithm>
 #include <utility>
 
+#ifdef USE_API_IDLE_LOOP_OFF
+#ifdef USE_WIFI
+#include "esphome/components/wifi/wifi_component.h"
+#endif
+#ifdef USE_ETHERNET
+#include "esphome/components/ethernet/ethernet_component.h"
+#endif
+#ifdef USE_OPENTHREAD
+#include "esphome/components/openthread/openthread.h"
+#endif
+#endif
+
 namespace esphome::api {
 
 ESPHOME_LOG_TAG(TAG, "api");
@@ -70,16 +82,15 @@ void APIServer::socket_failed_(const LogString *msg) {
 void APIServer::setup() {
 #ifdef USE_API_IDLE_LOOP_OFF
   // loop() drops the clients when the network is lost and refills the spare key when it is back
+  [[maybe_unused]] auto wake = [this](auto &&...) { this->enable_loop_soon_any_context(); };
 #ifdef USE_WIFI
-  wifi::global_wifi_component->add_connect_state_callback([this](auto &&...) { this->enable_loop_soon_any_context(); });
+  wifi::global_wifi_component->add_connect_state_callback(wake);
 #endif
 #ifdef USE_ETHERNET
-  ethernet::global_eth_component->add_connect_state_callback(
-      [this](auto &&...) { this->enable_loop_soon_any_context(); });
+  ethernet::global_eth_component->add_connect_state_callback(wake);
 #endif
 #ifdef USE_OPENTHREAD
-  openthread::global_openthread_component->add_connect_state_callback(
-      [this](auto &&...) { this->enable_loop_soon_any_context(); });
+  openthread::global_openthread_component->add_connect_state_callback(wake);
 #endif
 #endif
 #ifdef USE_API_HOMEASSISTANT_IMPORTS
@@ -280,10 +291,7 @@ void APIServer::loop() {
 
 #ifdef USE_API_IDLE_LOOP_OFF
 void APIServer::idle_loop_off_(uint32_t now) {
-  // A connection that arrived during this pass found the loop on, so its socket wake was skipped
-  if (this->socket_.is_open() && this->socket_.ready())
-    return;
-  uint32_t wait_ms = 0;  // 0: no timed check
+  uint32_t wait_ms = UINT32_MAX;  // no timed check
   if (this->api_connection_count_ == 0 && this->reboot_timeout_ != 0) {
     // Provisioning can end without a wake, and an overdue deadline reboots on the next pass
     if (this->provisioning_pending_())
@@ -297,11 +305,12 @@ void APIServer::idle_loop_off_(uint32_t now) {
     const uint32_t client_ms = client->idle_ms_(now);
     if (client_ms == 0)
       return;
-    wait_ms = (wait_ms == 0) ? client_ms : std::min(wait_ms, client_ms);
+    wait_ms = std::min(wait_ms, client_ms);
   }
   // Self-keyed: every numeric id may be taken by an action call or the camera stream timer
-  if (wait_ms != 0)
-    App.scheduler.set_timeout(this, wait_ms, [this]() { this->enable_loop_soon_any_context(); });
+  // The timer runs on the main loop, so enable_loop() waits for the next pass instead of forcing one
+  if (wait_ms != UINT32_MAX)
+    App.scheduler.set_timeout(this, wait_ms, [this]() { this->enable_loop(); });
   this->disable_loop();
 }
 

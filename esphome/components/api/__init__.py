@@ -1,5 +1,6 @@
 from collections.abc import Callable
 import dataclasses
+import importlib
 from ipaddress import IPv4Address, IPv6Address
 import logging
 import math
@@ -10,13 +11,7 @@ from esphome import automation
 import esphome.codegen as cg
 from esphome.components.const import CONF_DESCRIPTION, CONF_HOST
 from esphome.components.logger import request_log_listener
-from esphome.components.network import (
-    INTERFACE_ETHERNET,
-    INTERFACE_WIFI_STA,
-    configured_interfaces,
-    require_ipv4,
-    require_ipv6,
-)
+from esphome.components.network import require_ipv4, require_ipv6
 
 # ENCRYPTION_SCHEMA and validate_encryption_key are re-exported for external
 # components and downstream consumers that import them from api
@@ -803,7 +798,6 @@ async def to_code(config: ConfigType) -> None:
 
     # Socket data wakes it only through lwIP fast select
     socket_wake = CORE.is_esp32 and socket.fast_select_enabled()
-    interfaces = configured_interfaces()
     if (
         suspend_loop_enabled()
         and socket_wake
@@ -812,18 +806,12 @@ async def to_code(config: ConfigType) -> None:
         and "modem" not in CORE.loaded_integrations
     ):
         cg.add_build_flag("-DUSE_API_IDLE_LOOP_OFF")
-        if INTERFACE_ETHERNET in interfaces:
-            from esphome.components import ethernet
-
-            ethernet.request_connect_state_listener()
-        if "openthread" in CORE.loaded_integrations:
-            from esphome.components import openthread
-
-            openthread.request_connect_state_listener()
-        if INTERFACE_WIFI_STA in interfaces:
-            from esphome.components import wifi
-
-            wifi.request_connect_state_listener()
+        # One slot for each component setup() subscribes to under USE_WIFI, USE_ETHERNET and USE_OPENTHREAD
+        for name in ("wifi", "ethernet", "openthread"):
+            if name in CORE.loaded_integrations:
+                importlib.import_module(
+                    f"esphome.components.{name}"
+                ).request_connect_state_listener()
 
     if (outgoing := config.get(CONF_OUTGOING_CONNECTION)) is not None:
         cg.add_define("USE_API_OUTGOING_CONNECTION")

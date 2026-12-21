@@ -378,8 +378,8 @@ void APIConnection::check_keepalive_(uint32_t now) {
 
 #ifdef USE_API_IDLE_LOOP_OFF
 uint32_t APIConnection::idle_ms_(uint32_t now) {
-  // Data that arrived during the pass skipped its socket wake; a handshake and unsent data have none
-  if (this->helper_->is_socket_ready() || !this->is_authenticated() || !this->helper_->can_write_without_blocking())
+  // A handshake and unsent data have no wake
+  if (!this->is_authenticated() || !this->helper_->can_write_without_blocking())
     return 0;
   // loop() acts once the elapsed time is past the limit
   const uint32_t limit = this->flags_.sent_ping ? KEEPALIVE_DISCONNECT_TIMEOUT : KEEPALIVE_TIMEOUT_MS;
@@ -402,6 +402,7 @@ void APIConnection::wake_server_loop_() {
   if (this->parent_->is_idle())
     this->parent_->enable_loop_soon_any_context();
 }
+void APIConnection::enable_server_loop_() { this->parent_->enable_loop(); }
 #endif
 
 void APIConnection::on_ping_request() {

@@ -31,17 +31,6 @@
 #ifdef USE_CAMERA
 #include "esphome/components/camera/camera.h"
 #endif
-#ifdef USE_API_IDLE_LOOP_OFF
-#ifdef USE_WIFI
-#include "esphome/components/wifi/wifi_component.h"
-#endif
-#ifdef USE_ETHERNET
-#include "esphome/components/ethernet/ethernet_component.h"
-#endif
-#ifdef USE_OPENTHREAD
-#include "esphome/components/openthread/openthread.h"
-#endif
-#endif
 
 #include <array>
 #include <cstring>
