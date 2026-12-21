@@ -73,8 +73,8 @@ async def to_code(config: ConfigType) -> None:
     decryption_key = config.get(CONF_DECRYPTION_KEY)
     if decryption_key is None:
         decryption_key = cg.nullptr
-    var = cg.new_Pvariable(
-        config[CONF_ID],
+    await cg.new_component(
+        config,
         uart_component,
         config[CONF_CRC_CHECK],
         config[CONF_MAX_TELEGRAM_LENGTH],
@@ -83,13 +83,12 @@ async def to_code(config: ConfigType) -> None:
         request_pin,
         decryption_key,
     )
-    await cg.register_component(var, config)
 
     cg.add_build_flag("-DDSMR_GAS_MBUS_ID=" + str(config[CONF_GAS_MBUS_ID]))
     cg.add_build_flag("-DDSMR_WATER_MBUS_ID=" + str(config[CONF_WATER_MBUS_ID]))
     cg.add_build_flag("-DDSMR_THERMAL_MBUS_ID=" + str(config[CONF_THERMAL_MBUS_ID]))
 
-    cg.add_library("esphome/dsmr_parser", "1.12.0")
+    cg.add_library("esphome/dsmr_parser", "1.13.0")
 
     # On the host the AES-GCM backend comes from the system mbedtls
     if CORE.is_host:
