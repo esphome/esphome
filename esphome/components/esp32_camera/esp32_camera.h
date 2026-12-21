@@ -217,12 +217,12 @@ class ESP32Camera final : public camera::Camera {
     this->capture_callback_.add(std::forward<F>(callback));
   }
 #endif  // USE_ESP32_CAMERA_CAPTURE
-#ifdef USE_SELECT
+#ifdef USE_ESP32_CAMERA_SELECT
   /// Called after every successful driver start, when get_active_frame_size() is up to date
   template<typename F> void add_on_driver_start_callback(F &&callback) {
     this->driver_start_callback_.add(std::forward<F>(callback));
   }
-#endif  // USE_SELECT
+#endif  // USE_ESP32_CAMERA_SELECT
 
   /* public API (derivated) */
   void setup() override;
@@ -352,9 +352,9 @@ class ESP32Camera final : public camera::Camera {
   uint16_t capture_delay_{0};
   CaptureState capture_state_{CaptureState::CAPTURE_STATE_IDLE};
 #endif  // USE_ESP32_CAMERA_CAPTURE
-#ifdef USE_SELECT
+#ifdef USE_ESP32_CAMERA_SELECT
   LazyCallbackManager<void()> driver_start_callback_{};
-#endif  // USE_SELECT
+#endif  // USE_ESP32_CAMERA_SELECT
   RAMAllocator<camera_fb_t> fb_allocator_{RAMAllocator<camera_fb_t>::ALLOC_INTERNAL};
 };
 

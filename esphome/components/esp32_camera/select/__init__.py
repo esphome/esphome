@@ -92,6 +92,7 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 async def to_code(config):
+    cg.add_define("USE_ESP32_CAMERA_SELECT")
     for key, (kind, _, options) in ENTITIES.items():
         if (conf := config.get(key)) is None:
             continue
