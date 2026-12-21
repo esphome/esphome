@@ -12,12 +12,12 @@ from .widgets.page import page_spec
 
 LVGL_IDF_COMPONENT = "lvgl/lvgl"
 
-# Stack used outside the widget tree while drawing, measured on ESP32-S3 with LVGL 9.6
-STACK_BASE_BYTES = 4608
-# Stack used per level of widget nesting while drawing
-STACK_PER_LEVEL_OLD = 650
+# Loop task stack used while drawing, measured on ESP32-S3 with LVGL 9.6.1 and with the backport:
+# at most STACK_BASE_BYTES plus the size per level times the depth
+STACK_BASE_BYTES = 3584
+STACK_PER_LEVEL_OLD = 608
 # LVGL with lvgl/lvgl#11283, assumed to be in 10.0 and later
-STACK_PER_LEVEL_NEW = 160
+STACK_PER_LEVEL_NEW = 168
 STACK_FIX_MAJOR_VERSION = 10
 
 # Branches that backport lvgl/lvgl#11283 to an older LVGL release

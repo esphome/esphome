@@ -272,7 +272,7 @@ def test_lvgl_depth(load_config: Callable[..., dict], lvgl: str, expected: int) 
     ("levels", "esp32_extra", "expected"),
     [
         pytest.param(4, "", None, id="shallow"),
-        pytest.param(20, "", "Set 'loop_task_stack_size: 18432'", id="deep"),
+        pytest.param(20, "", "Set 'loop_task_stack_size: 16384'", id="deep"),
         pytest.param(
             20,
             "  framework:\n    advanced:\n      loop_task_stack_size: 20480\n",
@@ -307,10 +307,10 @@ def test_lvgl_depth(load_config: Callable[..., dict], lvgl: str, expected: int) 
             "        source: https://github.com/clydebarrow/lvgl.git\n"
             "        ref: refr-stack-per-level-v9.6\n"
             "      - lvgl/lvgl^9.6.1\n",
-            "Set 'loop_task_stack_size: 18432'",
+            "Set 'loop_task_stack_size: 16384'",
             id="deep_last_entry_wins",
         ),
-        pytest.param(45, "", "more than the largest loop task stack", id="too_deep"),
+        pytest.param(50, "", "more than the largest loop task stack", id="too_deep"),
     ],
 )
 def test_stack_warning(
