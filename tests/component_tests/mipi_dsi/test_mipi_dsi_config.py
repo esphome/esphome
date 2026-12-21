@@ -14,6 +14,14 @@ from esphome.components.esp32 import (
     VARIANT_ESP32P4,
     VARIANT_ESP32S3,
 )
+from esphome.components.mipi import (
+    CONF_HSYNC_BACK_PORCH,
+    CONF_HSYNC_FRONT_PORCH,
+    CONF_HSYNC_PULSE_WIDTH,
+    CONF_VSYNC_BACK_PORCH,
+    CONF_VSYNC_FRONT_PORCH,
+    CONF_VSYNC_PULSE_WIDTH,
+)
 
 # Importing the I/O expanders registers their pin schemas with
 # pins.PIN_SCHEMA_REGISTRY so that models whose defaults reference expander-backed
@@ -32,6 +40,15 @@ from esphome.const import (
 )
 from esphome.core import CORE
 from tests.component_tests.types import SetCoreConfigCallable
+
+TIMING_KEYS = (
+    CONF_HSYNC_PULSE_WIDTH,
+    CONF_HSYNC_BACK_PORCH,
+    CONF_HSYNC_FRONT_PORCH,
+    CONF_VSYNC_PULSE_WIDTH,
+    CONF_VSYNC_BACK_PORCH,
+    CONF_VSYNC_FRONT_PORCH,
+)
 
 
 def test_configuration_errors(set_core_config: SetCoreConfigCallable) -> None:
@@ -137,6 +154,42 @@ def test_configuration_success(set_core_config: SetCoreConfigCallable) -> None:
         if not model.get_default("lane_bit_rate"):
             config["lane_bit_rate"] = "1.5Gbps"
         CONFIG_SCHEMA(config)
+
+
+def test_timing_without_model_default_is_zero(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """Timing values the model has no default for resolve to the integer 0.
+
+    These options have no fallback, so their default is False - which only
+    became 0 because the int validator used to accept booleans.
+    """
+    set_core_config(
+        PlatformFramework.ESP32_IDF,
+        platform_data={KEY_BOARD: "esp32-p4-evboard", KEY_VARIANT: VARIANT_ESP32P4},
+    )
+
+    from esphome.components.mipi_dsi.display import CONFIG_SCHEMA, MODELS
+
+    without_default = [
+        name
+        for name, model in MODELS.items()
+        if model.get_default(CONF_HSYNC_PULSE_WIDTH, None) is None
+    ]
+    assert without_default, "expected at least one model without timing defaults"
+    for name in without_default:
+        model = MODELS[name]
+        config = {"model": name}
+        if model.initsequence is None:
+            config[CONF_INIT_SEQUENCE] = [[0xA0, 0x01]]
+        if not model.get_default(CONF_DIMENSIONS):
+            config[CONF_DIMENSIONS] = {CONF_WIDTH: 400, CONF_HEIGHT: 300}
+        if not model.get_default("lane_bit_rate"):
+            config["lane_bit_rate"] = "1.5Gbps"
+        config = CONFIG_SCHEMA(config)
+        for key in TIMING_KEYS:
+            assert config[key] == 0
+            assert not isinstance(config[key], bool)
 
 
 def test_deprecated_model_warning(

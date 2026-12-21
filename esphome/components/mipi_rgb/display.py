@@ -172,12 +172,13 @@ def model_schema(config: ConfigType) -> cv.Schema:
             model.option(CONF_BYTE_ORDER, BYTE_ORDER_BIG): cv.one_of(
                 BYTE_ORDER_LITTLE, BYTE_ORDER_BIG, lower=True
             ),
-            model.option(CONF_HSYNC_PULSE_WIDTH): cv.int_,
-            model.option(CONF_HSYNC_BACK_PORCH): cv.int_,
-            model.option(CONF_HSYNC_FRONT_PORCH): cv.int_,
-            model.option(CONF_VSYNC_PULSE_WIDTH): cv.int_,
-            model.option(CONF_VSYNC_BACK_PORCH): cv.int_,
-            model.option(CONF_VSYNC_FRONT_PORCH): cv.int_,
+            # 0 when the model has no default: what the generated code set before
+            model.option(CONF_HSYNC_PULSE_WIDTH, 0): cv.int_,
+            model.option(CONF_HSYNC_BACK_PORCH, 0): cv.int_,
+            model.option(CONF_HSYNC_FRONT_PORCH, 0): cv.int_,
+            model.option(CONF_VSYNC_PULSE_WIDTH, 0): cv.int_,
+            model.option(CONF_VSYNC_BACK_PORCH, 0): cv.int_,
+            model.option(CONF_VSYNC_FRONT_PORCH, 0): cv.int_,
             model.option(CONF_DATA_PINS): cv.Any(
                 data_pin_set(16),
                 cv.Schema(

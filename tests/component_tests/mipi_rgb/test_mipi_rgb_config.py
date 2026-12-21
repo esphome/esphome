@@ -19,7 +19,15 @@ from esphome.components.esp32 import (
     VARIANT_ESP32S3,
     VARIANT_ESP32S31,
 )
-from esphome.components.mipi import DriverChip
+from esphome.components.mipi import (
+    CONF_HSYNC_BACK_PORCH,
+    CONF_HSYNC_FRONT_PORCH,
+    CONF_HSYNC_PULSE_WIDTH,
+    CONF_VSYNC_BACK_PORCH,
+    CONF_VSYNC_FRONT_PORCH,
+    CONF_VSYNC_PULSE_WIDTH,
+    DriverChip,
+)
 import esphome.components.pca9554  # noqa: F401
 import esphome.components.xl9535  # noqa: F401
 from esphome.const import (
@@ -37,6 +45,15 @@ from esphome.const import (
     PlatformFramework,
 )
 from tests.component_tests.types import SetCoreConfigCallable
+
+TIMING_KEYS = (
+    CONF_HSYNC_PULSE_WIDTH,
+    CONF_HSYNC_BACK_PORCH,
+    CONF_HSYNC_FRONT_PORCH,
+    CONF_VSYNC_PULSE_WIDTH,
+    CONF_VSYNC_BACK_PORCH,
+    CONF_VSYNC_FRONT_PORCH,
+)
 
 # A generic set of data pins so that models without a default pin assignment
 # (e.g. CUSTOM and RPI) still validate.
@@ -83,6 +100,37 @@ def test_configuration_success(set_core_config: SetCoreConfigCallable) -> None:
         if not model.get_default(CONF_WIDTH):
             config[CONF_DIMENSIONS] = {CONF_WIDTH: 480, CONF_HEIGHT: 480}
         CONFIG_SCHEMA(config)
+
+
+def test_timing_without_model_default_is_zero(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """Timing values the model has no default for resolve to the integer 0.
+
+    These options have no fallback, so their default is False - which only
+    became 0 because the int validator used to accept booleans.
+    """
+    _set_s3(set_core_config)
+
+    from esphome.components.mipi_rgb.display import CONFIG_SCHEMA, MODELS
+
+    without_default = [
+        name
+        for name, model in MODELS.items()
+        if model.get_default(CONF_HSYNC_PULSE_WIDTH, None) is None
+    ]
+    assert without_default, "expected at least one model without timing defaults"
+    for name in without_default:
+        model = MODELS[name]
+        config = {"model": name, "data_pins": DATA_PINS, "pclk_pin": 21}
+        if model.initsequence is None:
+            config[CONF_INIT_SEQUENCE] = [[0xA0, 0x01]]
+        if not model.get_default(CONF_WIDTH):
+            config[CONF_DIMENSIONS] = {CONF_WIDTH: 480, CONF_HEIGHT: 480}
+        config = CONFIG_SCHEMA(config)
+        for key in TIMING_KEYS:
+            assert config[key] == 0
+            assert not isinstance(config[key], bool)
 
 
 def test_transform_matches_model_support(
