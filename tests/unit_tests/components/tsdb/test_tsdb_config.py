@@ -68,6 +68,12 @@ def test_validate_size_rejects_fractional_bytes() -> None:
         _validate_size("1.0001KB")
 
 
+def test_validate_size_rejects_more_than_uint32() -> None:
+    assert _validate_size(0xFFFFFFFF) == 0xFFFFFFFF
+    with pytest.raises(cv.Invalid, match="larger than 4GB"):
+        _validate_size("4096MB")
+
+
 def test_validate_size_rejects_bool_and_nonpositive() -> None:
     with pytest.raises(cv.Invalid):
         _validate_size(True)

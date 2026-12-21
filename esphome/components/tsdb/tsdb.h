@@ -119,7 +119,9 @@ class TsdbComponent final : public PollingComponent {
   }
   static void storage_task_fn(void *arg);
   bool saved_names_match_() const;
+  bool saved_encoding_usable_(uint32_t columns) const;
   bool encoding_matches_(bool *unreadable) const;
+  bool remove_encoding_();
   bool schema_matches_(bool *unreadable) const;
   PathBuffer format_path_() const;
   bool remove_sidecars_();
