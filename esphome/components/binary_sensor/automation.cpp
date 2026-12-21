@@ -1,10 +1,56 @@
 #include "esphome/core/defines.h"
-#if defined(USE_BINARY_SENSOR_CLICK_TRIGGER) || defined(USE_BINARY_SENSOR_MULTI_CLICK_TRIGGER)
+#if defined(USE_BINARY_SENSOR_CLICK_TRIGGER) || defined(USE_BINARY_SENSOR_MULTI_CLICK_TRIGGER) || \
+    defined(USE_BINARY_SENSOR_LONG_PRESS_TRIGGER)
 
 #include "automation.h"
 #include "esphome/core/log.h"
 
 namespace esphome::binary_sensor {
+
+#if defined(USE_BINARY_SENSOR_MULTI_CLICK_TRIGGER) || defined(USE_BINARY_SENSOR_LONG_PRESS_TRIGGER)
+void PressTracker::setup() {
+#ifdef USE_BINARY_SENSOR_MULTI_CLICK_TRIGGER
+  if (this->count_ > 0) {
+    this->last_state_ = this->parent_->get_state_default(false);
+    this->parent_->add_on_state_callback([this](bool state) { this->on_state_(state); });
+  }
+#endif
+#ifdef USE_BINARY_SENSOR_LONG_PRESS_TRIGGER
+  if (this->long_press_ != nullptr) {
+    // One full-state callback: it also sees invalidation, and `previous` tells a real edge from the first state
+    this->parent_->add_full_state_callback(
+        [this](optional<bool> previous, optional<bool> current) { this->on_long_press_state_(previous, current); });
+  }
+#endif
+}
+#endif
+
+#ifdef USE_BINARY_SENSOR_LONG_PRESS_TRIGGER
+// Past every multi-click timer id: at most 255 automations with two timers each
+static constexpr uint32_t LONG_PRESS_TIMER_ID = 512;
+
+void PressTracker::on_long_press_state_(optional<bool> previous, optional<bool> current) {
+  // The timer is pending only during a press that began on a real edge and has not fired on_long_press,
+  // which is exactly when a release can be a short click.
+  const bool pending = this->cancel_timeout(LONG_PRESS_TIMER_ID);
+  // Unknown ends a press without a short click. The first state, and the first after unknown, is
+  // not an edge, so a button held at boot does nothing until it is pressed again.
+  if (!current.has_value() || !previous.has_value()) {
+    return;
+  }
+  const auto &automation = progmem_load(this->long_press_);
+  if (*current) {
+    this->press_start_ = millis();
+    this->set_timeout(LONG_PRESS_TIMER_ID, automation.long_press_length,
+                      [this]() { progmem_load(this->long_press_).long_press(); });
+  } else if (pending && automation.short_click != nullptr &&
+             millis() - this->press_start_ >= automation.short_click_length) {
+    // Timers run from the scheduler, never inside this callback, so on_long_press cannot fire
+    // between the release and the check above: short and long never both fire for one press.
+    automation.short_click();
+  }
+}
+#endif  // USE_BINARY_SENSOR_LONG_PRESS_TRIGGER
 
 #ifdef USE_BINARY_SENSOR_MULTI_CLICK_TRIGGER
 
@@ -169,4 +215,5 @@ bool DoubleClickDetector::check(bool state, uint32_t min_length, uint32_t max_le
 
 }  // namespace esphome::binary_sensor
 
-#endif  // USE_BINARY_SENSOR_CLICK_TRIGGER || USE_BINARY_SENSOR_MULTI_CLICK_TRIGGER
+#endif  // USE_BINARY_SENSOR_CLICK_TRIGGER || USE_BINARY_SENSOR_MULTI_CLICK_TRIGGER ||
+        // USE_BINARY_SENSOR_LONG_PRESS_TRIGGER

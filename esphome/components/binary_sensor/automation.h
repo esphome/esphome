@@ -57,22 +57,37 @@ struct MultiClickState {
   bool valid;
 };
 
-/// Tracks the presses of one binary sensor for its timed triggers: one Component and one state
-/// callback for all of the sensor's on_multi_click automations.
+/// The sensor's on_long_press and on_short_click, a codegen PROGMEM entry. All words, for aligned
+/// loads on ESP8266.
+struct LongPressAutomation {
+  void (*long_press)();         ///< Runs on_long_press's actions.
+  void (*short_click)();        ///< Runs on_short_click's actions; nullptr without one.
+  uint32_t long_press_length;   ///< on_long_press fires once the press has lasted this long, while held.
+  uint32_t short_click_length;  ///< The shortest press that counts as a short click.
+};
+
+/// Tracks the presses of one binary sensor for its timed triggers: one Component for all of the
+/// sensor's on_multi_click automations, and for its on_long_press and on_short_click.
 class PressTracker final : public Component {
  public:
-  /// `automations` is a codegen PROGMEM table and `states` a codegen static array, both `count` long.
+  /// `automations` is a codegen PROGMEM table and `states` a codegen static array, both `count` long;
+  /// nullptr and 0 for a sensor without on_multi_click.
   PressTracker(BinarySensor *parent, const MultiClickAutomation *automations, MultiClickState *states, uint8_t count)
       : parent_(parent), automations_(automations), states_(states), count_(count) {}
 
-  void setup() override {
-    this->last_state_ = this->parent_->get_state_default(false);
-    this->parent_->add_on_state_callback([this](bool state) { this->on_state_(state); });
-  }
+#ifdef USE_BINARY_SENSOR_LONG_PRESS_TRIGGER
+  /// `long_press` is a codegen PROGMEM entry.
+  void set_long_press(const LongPressAutomation *long_press) { this->long_press_ = long_press; }
+#endif
+
+  void setup() override;
 
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
 
  protected:
+#ifdef USE_BINARY_SENSOR_LONG_PRESS_TRIGGER
+  void on_long_press_state_(optional<bool> previous, optional<bool> current);
+#endif
   void on_state_(bool state);
   void step_(uint8_t index, bool state);
   void schedule_cooldown_(uint8_t index);
@@ -84,6 +99,10 @@ class PressTracker final : public Component {
   BinarySensor *parent_;
   const MultiClickAutomation *automations_;
   MultiClickState *states_;
+#ifdef USE_BINARY_SENSOR_LONG_PRESS_TRIGGER
+  const LongPressAutomation *long_press_{nullptr};
+  uint32_t press_start_{0};  ///< The millis() time when the press started.
+#endif
   uint8_t count_;
   bool last_state_{false};
 };
