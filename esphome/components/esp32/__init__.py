@@ -1018,7 +1018,8 @@ def configured_idf_component(name: str) -> ConfigType | None:
     For final validation only, as it reads the full config.
     """
     components = fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_COMPONENTS]
-    return next((c for c in components if c[CONF_NAME] == name), None)
+    # A later entry replaces an earlier one with the same name
+    return next((c for c in reversed(components) if c[CONF_NAME] == name), None)
 
 
 def _sdkconfig_bool(options: dict[str, str], name: str) -> bool | None:

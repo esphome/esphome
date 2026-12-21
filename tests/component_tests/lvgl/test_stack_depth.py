@@ -94,6 +94,12 @@ def test_backport_refs_removed_for_fixed_lvgl() -> None:
         ),
         ("9.6.1", {"name": "lvgl/lvgl", "ref": "^10.1.0"}, (STACK_PER_LEVEL_NEW, True)),
         ("9.6.1", {"name": "lvgl/lvgl", "ref": "v9.6.2"}, (STACK_PER_LEVEL_OLD, True)),
+        ("9.6.1", {"name": "lvgl/lvgl", "ref": ">=10.0"}, (STACK_PER_LEVEL_NEW, True)),
+        (
+            "9.6.1",
+            {"name": "lvgl/lvgl", "ref": "<10.0.0"},
+            (STACK_PER_LEVEL_OLD, False),
+        ),
         ("9.6.1", {"name": "lvgl/lvgl", "ref": "master"}, (STACK_PER_LEVEL_OLD, False)),
         (
             "9.6.1",
@@ -125,6 +131,35 @@ def test_stack_per_level(
 """,
             5,
             id="tabview",
+        ),
+        pytest.param(
+            """
+  widgets:
+    - obj:
+        widgets:
+          - tabview:
+              tabs:
+                - name: Empty
+""",
+            6,
+            id="tabview_tab_bar",
+        ),
+        pytest.param(
+            "  widgets:\n    - button:\n        text: Hi", 3, id="button_text"
+        ),
+        pytest.param("  widgets:\n    - textarea:", 3, id="textarea"),
+        pytest.param(
+            "  widgets:\n    - roller:\n        options: [A, B]", 3, id="roller"
+        ),
+        pytest.param(
+            "  msgboxes:\n    - title: Title",
+            6,
+            id="msgbox_close_button",
+        ),
+        pytest.param(
+            "  msgboxes:\n    - title: Title\n      close_button: false",
+            5,
+            id="msgbox_no_close_button",
         ),
         pytest.param(
             """
@@ -215,6 +250,15 @@ def test_lvgl_depth(load_config: Callable[..., dict], lvgl: str, expected: int) 
             "        ref: some-branch\n",
             "is not known",
             id="deep_unknown_ref",
+        ),
+        pytest.param(
+            20,
+            "  framework:\n    components:\n      - name: lvgl/lvgl\n"
+            "        source: https://github.com/clydebarrow/lvgl.git\n"
+            "        ref: refr-stack-per-level-v9.6\n"
+            "      - lvgl/lvgl^9.6.1\n",
+            "Set 'loop_task_stack_size: 18432'",
+            id="deep_last_entry_wins",
         ),
         pytest.param(45, "", "more than the largest loop task stack", id="too_deep"),
     ],

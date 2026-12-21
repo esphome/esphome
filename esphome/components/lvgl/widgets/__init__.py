@@ -270,6 +270,15 @@ class WidgetType:
         """
         return [(0, config)]
 
+    def internal_depth(self, config: dict) -> int:
+        """
+        Get the number of levels of LVGL objects the widget creates below itself, apart from
+        its configured children, such as the label inside a textarea.
+        :param config: Its configuration
+        :return:
+        """
+        return 0
+
     def get_uses(self) -> tuple:
         """
         Get a list of other widgets used by this one

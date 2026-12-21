@@ -25,10 +25,12 @@ STACK_FIX_MAJOR_VERSION = 10
 # Branches that backport lvgl/lvgl#11283 to an older LVGL release
 LVGL_STACK_FIX_REFS = frozenset({"refr-stack-per-level-v9.6"})
 
-_VERSION_RE = re.compile(r"^\s*(?:[\^~<>=!]=?|~=)?\s*v?(\d+)\.")
+# A version, or a constraint that sets its lowest version, such as "^9.6.1" or ">=10.0"
+_VERSION_RE = re.compile(r"^\s*(?:==|\^|~=|~|>=|>)?\s*v?(\d+)\.")
 
 
 def _major_version(ref: str) -> int | None:
+    """Return the lowest major version a ref allows, or None if it does not set one."""
     if match := _VERSION_RE.match(ref):
         return int(match.group(1))
     return None
@@ -69,14 +71,20 @@ def _widgets_depth(container: dict) -> int:
 def widget_depth(spec: WidgetType, config: dict) -> int:
     """Return the number of LVGL objects on the longest path down from this widget, itself included."""
     return 1 + max(
-        extra + _widgets_depth(container)
-        for extra, container in spec.child_containers(config)
+        spec.internal_depth(config),
+        *(
+            extra + _widgets_depth(container)
+            for extra, container in spec.child_containers(config)
+        ),
     )
 
 
 def _msgbox_depth(config: dict) -> int:
-    # The top layer holds a full screen object, which holds the message box
-    depth = widget_depth(obj_spec, config)
+    # The message box holds a header with the title label and a content object with the body label
+    depth = max(widget_depth(obj_spec, config), 3)
+    if config[df.CONF_CLOSE_BUTTON]:
+        # The close button in the header holds an image
+        depth = max(depth, 4)
     for key, spec in (
         (CONF_BUTTONS, footer_button_spec),
         (df.CONF_HEADER_BUTTONS, header_button_spec),

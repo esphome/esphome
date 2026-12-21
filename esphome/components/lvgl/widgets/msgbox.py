@@ -56,6 +56,10 @@ class FooterButtonType(WidgetType):
             CONF_BUTTON, lv_button_t, (CONF_MAIN,), TEXT_SCHEMA, is_mock=True
         )
 
+    def internal_depth(self, config: dict) -> int:
+        # LVGL adds a label for the text
+        return 1
+
     async def obj_creator(self, parent: MockObjClass, config: dict):
         return lv_expr.msgbox_add_footer_button(parent, config[CONF_TEXT])
 
@@ -76,6 +80,10 @@ class HeaderButtonType(WidgetType):
             ),
             is_mock=True,
         )
+
+    def internal_depth(self, config: dict) -> int:
+        # LVGL adds an image for the source
+        return 1
 
     async def obj_creator(self, parent: MockObjClass, config: dict):
         return lv_expr.msgbox_add_header_button(
