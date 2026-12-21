@@ -260,4 +260,20 @@ TEST(TsdbMath, DumpNeedsWideningOnlyAboveTheOldestRecord) {
   EXPECT_FALSE(tsdbmath::dump_needs_widening(60, 60, 5000, 100));
 }
 
+TEST(TsdbMath, CsvFieldDecodesAndLeavesUnknownEmpty) {
+  char out[tsdbmath::CSV_FIELD_SIZE + 1];
+  EXPECT_EQ(tsdbmath::format_csv_field(out, sizeof(out), tsdbmath::encode(21.4, 10.0), 10.0), 5u);
+  EXPECT_STREQ(out, ",21.4");
+  EXPECT_EQ(tsdbmath::format_csv_field(out, sizeof(out), tsdbmath::RAW_UNKNOWN, 10.0), 1u);
+  EXPECT_STREQ(out, ",");
+  // A field that does not fit is not counted.
+  EXPECT_EQ(tsdbmath::format_csv_field(out, 3, tsdbmath::encode(21.4, 10.0), 10.0), 0u);
+}
+
+TEST(TsdbMath, CsvFieldFitsTheExtremes) {
+  char out[tsdbmath::CSV_FIELD_SIZE + 1];
+  EXPECT_GT(tsdbmath::format_csv_field(out, sizeof(out), 1, -1e-300), 0u);
+  EXPECT_GT(tsdbmath::format_csv_field(out, sizeof(out), -1, 1e300, 1e300), 0u);
+}
+
 }  // namespace esphome::tsdb::testing

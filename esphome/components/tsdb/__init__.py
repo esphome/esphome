@@ -5,7 +5,7 @@ import re
 
 from esphome import automation
 import esphome.codegen as cg
-from esphome.components import filesystem, sensor
+from esphome.components import filesystem, sensor, web_server_base, web_server_idf
 from esphome.components.const import CONF_COLUMNS
 from esphome.components.esp32 import (
     VARIANT_ESP32,
@@ -24,6 +24,7 @@ from esphome.components.filesystem import (
     require_vfs_path,
 )
 from esphome.components.time import RealTimeClock
+from esphome.components.web_server_base import CONF_WEB_SERVER_BASE_ID
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_FILE,
@@ -90,6 +91,7 @@ CONF_SCALE_FACTOR = "scale_factor"
 CONF_AGGREGATE_WINDOW = "aggregate_window"
 CONF_AGGREGATE_INTERVAL = "aggregate_interval"
 CONF_DUMP_ROWS = "dump_rows"
+CONF_WEB_EXPORT = "web_export"
 CONF_TSDB_ID = "tsdb_id"
 
 MEMORY_MODES = MemoryMode.options("internal", "psram", "auto", prefix="MEMORY_")
@@ -225,6 +227,17 @@ def _validate_config(config: ConfigType) -> ConfigType:
     return config
 
 
+WEB_EXPORT_SCHEMA = cv.All(
+    cv.Schema(
+        {
+            cv.GenerateID(CONF_WEB_SERVER_BASE_ID): cv.use_id(
+                web_server_base.WebServerBase
+            ),
+        }
+    ),
+    cv.requires_component("web_server"),
+)
+
 COLUMN_SCHEMA = cv.Schema(
     {
         cv.Required(CONF_SENSOR): cv.use_id(sensor.Sensor),
@@ -298,6 +311,8 @@ CONFIG_SCHEMA = cv.All(
             ): cv.positive_time_period_milliseconds,
             # No default: setting it also compiles the dump in for lambda users.
             cv.Optional(CONF_DUMP_ROWS): cv.int_range(min=1, max=1000),
+            # Opt-in: serves the whole history at /history.csv.
+            cv.Optional(CONF_WEB_EXPORT): WEB_EXPORT_SCHEMA,
             cv.Required(CONF_COLUMNS): cv.All(
                 cv.ensure_list(COLUMN_SCHEMA),
                 cv.Length(min=1, max=TSDB_MAX_BASE_PARAMS),
@@ -326,6 +341,10 @@ automation.register_apply_action(
 def _final_validate(config: ConfigType) -> None:
     # The engine reads and writes through the C library.
     require_vfs_path(config[CONF_FILESYSTEM_ID])
+    if CONF_WEB_EXPORT in config:
+        # AsyncStreamResponse answers 501 on an HTTPS server.
+        web_server_idf.require_plain_http(DOMAIN)
+        web_server_base.add_httpd_clients(1, DOMAIN)
     if (
         not config[CONF_REQUIRE_TIME]
         or CONF_TIME_ID in config
@@ -391,6 +410,11 @@ async def to_code(config: ConfigType) -> None:
             cg.add(var.set_dump_rows(dump_rows))
     if CONF_TIME_ID in config:
         cg.add(var.set_time_source(await cg.get_variable(config[CONF_TIME_ID])))
+
+    if (web_export := config.get(CONF_WEB_EXPORT)) is not None:
+        cg.add_define("USE_TSDB_WEB_EXPORT")
+        base = await cg.get_variable(web_export[CONF_WEB_SERVER_BASE_ID])
+        cg.add(var.set_web_server_base(base))
 
     cg.add_define("TSDB_COLUMN_COUNT", len(config[CONF_COLUMNS]))
     for index, column in enumerate(config[CONF_COLUMNS]):

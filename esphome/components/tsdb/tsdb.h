@@ -14,6 +14,9 @@
 #include "esphome/core/string_ref.h"
 #include "esphome/components/filesystem/filesystem.h"
 #include "esphome/components/sensor/sensor.h"
+#ifdef USE_TSDB_WEB_EXPORT
+#include "esphome/components/web_server_base/web_server_base.h"
+#endif
 #ifdef USE_TEXT_SENSOR
 #include "esphome/components/text_sensor/text_sensor.h"
 #endif
@@ -47,6 +50,7 @@ enum class StorageJob : uint8_t {
   STORAGE_JOB_SYNC = 1,
   STORAGE_JOB_CLEAR = 2,
   STORAGE_JOB_CLOSE = 3,
+  STORAGE_JOB_EXPORT = 4,
 };
 
 // The one flag shared with the storage task: the main loop sets RUNNING, the task sets DONE,
@@ -75,6 +79,29 @@ struct TsdbAggregateSensors {
   sensor::Sensor *average{nullptr};
   sensor::Sensor *min{nullptr};
   sensor::Sensor *max{nullptr};
+};
+#endif
+
+#ifdef USE_TSDB_WEB_EXPORT
+// One running download. The storage task fills `data`, the main loop sends it.
+struct CsvExport {
+  // "0800\r\n", the chunk size line in front of the rows.
+  static constexpr size_t HEAD_SIZE = 6;
+  static constexpr size_t PAYLOAD_SIZE = 2048;
+  // The longest row: a timestamp and 16 columns of a value and its comma.
+  static constexpr size_t ROW_SIZE = 12 + tsdbmath::MAX_BASE_PARAMS * tsdbmath::CSV_FIELD_SIZE;
+
+  AsyncStreamResponse *stream{nullptr};
+  uint32_t next{0};  // timestamp the next chunk starts at
+  uint32_t to{UINT32_MAX};
+  uint32_t sent_at_next{0};  // rows of that timestamp already sent
+  size_t length{0};
+  size_t sent{0};
+  bool header_written{false};
+  bool done{false};
+  bool failed{false};
+  // Room for the size line, the rows, their CRLF and the last chunk.
+  char data[HEAD_SIZE + PAYLOAD_SIZE + 2 + 5];
 };
 #endif
 
@@ -118,6 +145,11 @@ class TsdbComponent final : public PollingComponent {
 #endif
 #ifdef USE_TIME
   void set_time_source(time::RealTimeClock *clock) { this->time_ = clock; }
+#endif
+
+#ifdef USE_TSDB_WEB_EXPORT
+  void set_web_server_base(web_server_base::WebServerBase *base) { this->web_base_ = base; }
+  void handle_export_request(AsyncWebServerRequest *request);  // httpd task
 #endif
 
   void add_column(const char *name, double scale, double offset);
@@ -187,6 +219,12 @@ class TsdbComponent final : public PollingComponent {
 #ifdef USE_TSDB_DUMP
   void dump_csv_(uint32_t rows);
 #endif
+#ifdef USE_TSDB_WEB_EXPORT
+  void register_export_();
+  bool service_export_();
+  void send_export_(CsvExport *job);
+  void fill_export_chunk_();
+#endif
   void publish_log_(const char *message);
   uint32_t wall_clock_() const;
   static uint64_t free_space_probe();
@@ -206,6 +244,11 @@ class TsdbComponent final : public PollingComponent {
   text_sensor::TextSensor *log_sensor_{nullptr};
 #endif
   void *db_{nullptr};
+#ifdef USE_TSDB_WEB_EXPORT
+  web_server_base::WebServerBase *web_base_{nullptr};
+  // Published by the httpd task, released by the main loop.
+  std::atomic<CsvExport *> export_{nullptr};
+#endif
   uint32_t max_file_size_{224 * 1024};
   uint32_t index_stride_{tsdbmath::INDEX_DEFAULT_STRIDE};
   uint32_t buffer_pool_size_{4096};
@@ -264,6 +307,8 @@ class TsdbComponent final : public PollingComponent {
   // Whether the job's result reached the flash: the engine does not report every failed write.
   bool job_durable_{false};
   bool shutting_down_{false};
+  // An interval that fell on a chunk read: taken as soon as the read is done.
+  bool sample_due_{false};
   // Raised by a failed sync and cleared by the next one, never by a successful write.
   bool sync_failed_{false};
 };

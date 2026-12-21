@@ -271,6 +271,9 @@ void TsdbComponent::setup() {
                                   STORAGE_TASK_PRIORITY, false)) {
     ESP_LOGW(TAG, "%s: no storage task - writing the history on the main loop", this->file_.c_str());
   }
+#ifdef USE_TSDB_WEB_EXPORT
+  this->register_export_();
+#endif
 }
 
 // Count the failed initialisation so the diagnostics sensor reports it instead
@@ -706,6 +709,10 @@ void TsdbComponent::note_dropped_() {
 
 void TsdbComponent::loop() {
   this->consume_job_result_();
+#ifdef USE_TSDB_WEB_EXPORT
+  if (this->service_export_())
+    return;
+#endif
   if (!this->busy_())
     this->disable_loop();
 }
@@ -715,7 +722,12 @@ void TsdbComponent::update() {
   // The storage task holds the engine lock for the whole job; touching the database here
   // would park the main loop behind it, so this interval's sample is dropped and counted.
   if (this->busy_()) {
-    this->note_dropped_();
+    // A download read takes milliseconds: sample right after it instead of losing the interval.
+    if (this->job_ == StorageJob::STORAGE_JOB_EXPORT) {
+      this->sample_due_ = true;
+    } else {
+      this->note_dropped_();
+    }
     return;
   }
   if (this->db_ == nullptr) {
@@ -1071,6 +1083,11 @@ void TsdbComponent::run_job_() {
     case StorageJob::STORAGE_JOB_CLOSE:
       this->job_error_ = tsdb_close_h(db);
       break;
+    case StorageJob::STORAGE_JOB_EXPORT:
+#ifdef USE_TSDB_WEB_EXPORT
+      this->fill_export_chunk_();
+#endif
+      break;
   }
   this->storage_state_.store(static_cast<uint8_t>(StorageState::STORAGE_STATE_DONE), std::memory_order_release);
 }
@@ -1104,6 +1121,12 @@ void TsdbComponent::consume_job_result_() {
         ESP_LOGE(TAG, "%s: closing the database failed: %s", this->file_.c_str(), esp_err_to_name(this->job_error_));
       }
       this->db_ = nullptr;
+      break;
+    case StorageJob::STORAGE_JOB_EXPORT:
+      if (this->sample_due_ && !this->shutting_down_) {
+        this->sample_due_ = false;
+        this->update();
+      }
       break;
   }
 }
@@ -1174,6 +1197,9 @@ void TsdbComponent::dump_config() {
 #endif
 #ifdef USE_TSDB_DUMP
   ESP_LOGCONFIG(TAG, "  dump rows: %" PRIu32, this->dump_rows_);
+#endif
+#ifdef USE_TSDB_WEB_EXPORT
+  ESP_LOGCONFIG(TAG, "  web export: /history.csv");
 #endif
   ESP_LOGCONFIG(TAG,
                 "  writes: %" PRIu32 ", errors: %" PRIu32 ", dropped: %" PRIu32 ", clamped: %" PRIu32 ", held: %" PRIu32

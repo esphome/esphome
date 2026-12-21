@@ -22,6 +22,7 @@ from esphome.components.tsdb import (
     CONF_SENSOR,
     DOMAIN,
     IDF_COMPONENTS,
+    WEB_EXPORT_SCHEMA,
     _final_validate,
     _validate_buffer_pool_size,
     _validate_column_name,
@@ -49,6 +50,7 @@ from esphome.const import (
     CONF_TIME_ID,
     CONF_UNIT_OF_MEASUREMENT,
 )
+from esphome.core import CORE
 import esphome.final_validate as fv
 
 
@@ -321,6 +323,12 @@ def test_text_sensor_platform_rejects_a_second_log() -> None:
             _text_sensor_final_validate(platform)
     finally:
         fv.full_config.reset(token)
+
+
+def test_web_export_needs_the_web_server() -> None:
+    CORE.loaded_integrations.discard("web_server")
+    with pytest.raises(cv.Invalid, match="requires component web_server"):
+        WEB_EXPORT_SCHEMA({})
 
 
 @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <limits>
 
 #include "esphome/core/helpers.h"
@@ -199,6 +200,16 @@ class Aggregate {
   double max_{0.0};
   uint32_t count_{0};
 };
+
+// The longest field: a comma and "%.9g" of a double.
+static constexpr size_t CSV_FIELD_SIZE = 17;
+
+// Writes ",value", or just "," for the unknown sentinel. Returns the bytes written.
+inline size_t format_csv_field(char *out, size_t size, int16_t raw, double scale, double offset = 0.0) {
+  const int length =
+      raw == RAW_UNKNOWN ? snprintf(out, size, ",") : snprintf(out, size, ",%.9g", decode(raw, scale, offset));
+  return length > 0 && static_cast<size_t>(length) < size ? static_cast<size_t>(length) : 0;
+}
 
 // Start of a "newest rows" CSV window: rows intervals back from newest with margin.
 constexpr uint32_t dump_window_start(uint32_t newest, uint32_t oldest, uint32_t rows, uint32_t interval_seconds,
