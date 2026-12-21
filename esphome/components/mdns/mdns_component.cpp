@@ -82,7 +82,7 @@ void MDNSComponent::update_network_txt_(const char *network) {
 }
 
 #ifdef USE_MDNS_ACTIVE_INTERFACE_LISTENER
-void MDNSComponent::on_active_interface(network::NetworkInterface interface) {
+void MDNSComponent::on_active_interface_(network::NetworkInterface interface) {
   switch (interface) {
     case network::NetworkInterface::NETWORK_INTERFACE_ETHERNET:
       this->update_network_txt_(NETWORK_ETHERNET);
