@@ -792,6 +792,28 @@ async def add_widgets(parent: Widget, config: dict):
         await widget_to_code(w_cnfig, w_type, parent.obj)
 
 
+def _widgets_depth(container: dict) -> int:
+    from ..schemas import WIDGET_TYPES
+
+    deepest = 0
+    for entry in container.get(CONF_WIDGETS, ()):
+        w_type, w_config = next(iter(entry.items()))
+        spec = w_type if isinstance(w_type, WidgetType) else WIDGET_TYPES[w_type]
+        deepest = max(deepest, widget_depth(spec, w_config))
+    return deepest
+
+
+def widget_depth(spec: WidgetType, config: dict) -> int:
+    """Return the number of LVGL objects on the longest path down from a widget, itself included."""
+    return 1 + max(
+        spec.internal_depth(config),
+        *(
+            extra + _widgets_depth(container)
+            for extra, container in spec.child_containers(config)
+        ),
+    )
+
+
 async def widget_to_code(w_cnfig, w_type: WidgetType | str, parent) -> Widget:
     """
     Converts a Widget definition to C code.

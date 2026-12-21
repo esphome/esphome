@@ -2,13 +2,11 @@
 
 import re
 
-from esphome.components.const import CONF_BUTTONS
 from esphome.const import CONF_PAGES, CONF_PATH, CONF_REF
 
 from . import defines as df
-from .schemas import WIDGET_TYPES
-from .widgets import WidgetType
-from .widgets.msgbox import footer_button_spec, header_button_spec
+from .widgets import widget_depth
+from .widgets.msgbox import msgbox_depth
 from .widgets.obj import obj_spec
 from .widgets.page import page_spec
 
@@ -56,45 +54,6 @@ def stack_per_level(default_version: str, component: dict | None) -> tuple[int, 
     return STACK_PER_LEVEL_OLD, True
 
 
-def _widget_type(w_type: WidgetType | str) -> WidgetType:
-    return w_type if isinstance(w_type, WidgetType) else WIDGET_TYPES[w_type]
-
-
-def _widgets_depth(container: dict) -> int:
-    deepest = 0
-    for entry in container.get(df.CONF_WIDGETS, ()):
-        w_type, w_config = next(iter(entry.items()))
-        deepest = max(deepest, widget_depth(_widget_type(w_type), w_config))
-    return deepest
-
-
-def widget_depth(spec: WidgetType, config: dict) -> int:
-    """Return the number of LVGL objects on the longest path down from this widget, itself included."""
-    return 1 + max(
-        spec.internal_depth(config),
-        *(
-            extra + _widgets_depth(container)
-            for extra, container in spec.child_containers(config)
-        ),
-    )
-
-
-def _msgbox_depth(config: dict) -> int:
-    # The message box holds a header with the title label and a content object with the body label
-    depth = max(widget_depth(obj_spec, config), 3)
-    if config[df.CONF_CLOSE_BUTTON]:
-        # The close button in the header holds an image
-        depth = max(depth, 4)
-    for key, spec in (
-        (CONF_BUTTONS, footer_button_spec),
-        (df.CONF_HEADER_BUTTONS, header_button_spec),
-    ):
-        for button in config.get(key, ()):
-            # Buttons are in the message box's footer or header object
-            depth = max(depth, 2 + widget_depth(spec, button))
-    return 2 + depth
-
-
 def lvgl_depth(config: dict) -> int:
     """Return the deepest widget nesting of one LVGL instance, counting the screen or layer as 1."""
     depths = [widget_depth(obj_spec, config)]
@@ -104,7 +63,7 @@ def lvgl_depth(config: dict) -> int:
         for key in (df.CONF_TOP_LAYER, df.CONF_BOTTOM_LAYER)
         if (layer := config.get(key)) is not None
     )
-    depths.extend(_msgbox_depth(msgbox) for msgbox in config.get(df.CONF_MSGBOXES, ()))
+    depths.extend(msgbox_depth(msgbox) for msgbox in config.get(df.CONF_MSGBOXES, ()))
     return max(depths)
 
 
