@@ -141,6 +141,12 @@ async def to_code(config):
     if config[CONF_REQUIRE_CONNECTION_TO_PROCEED]:
         cg.add(var.disable_auto_proceed())
 
+    # Where the network component arbitrates the default route (ESP32 with more
+    # than one interface in network: priority:), send a keepalive when it moves
+    # so the peer learns the new source address without waiting for the interval.
+    if await network.register_active_interface_listener(var):
+        cg.add_define("USE_WIREGUARD_ACTIVE_INTERFACE_LISTENER")
+
     # Workaround for crash on IDF 5+
     # See https://github.com/trombik/esp_wireguard/issues/33#issuecomment-1568503651
     if CORE.is_esp32:
@@ -151,7 +157,7 @@ async def to_code(config):
     # the '+1' modifier is relative to the device's own address that will
     # be automatically added to the provided list.
     cg.add_build_flag(f"-DCONFIG_WIREGUARD_MAX_SRC_IPS={len(allowed_ips) + 1}")
-    cg.add_library("esphome/wireguard", "0.4.8")
+    cg.add_library("esphome/wireguard", "0.5.0")
     # Same rule as noise: the wireguard library then uses the registry libsodium
     # instead of its own copy
     if use_registry_libsodium():
