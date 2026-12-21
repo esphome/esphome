@@ -503,6 +503,33 @@ void SerialProxy::fill_identity_([[maybe_unused]] IdentityScratch &scratch, api:
     return;
   }
 #endif
+#ifdef USE_SERIAL_PROXY_HOST_UART
+  // The define is global, so a port on another kind of UART also gets here
+  if (this->host_uart_ != nullptr) {
+    // Whether a missing port is a USB port is unknown, but only USB has a way to say that
+    // nothing is connected, which lets clients leave the port out
+    if (!this->host_uart_->is_connected()) {
+      msg.source = api::enums::SERIAL_PROXY_IDENTITY_SOURCE_USB;
+      return;
+    }
+    if (!this->host_uart_->get_usb_info(scratch)) {
+      return;
+    }
+    msg.source = api::enums::SERIAL_PROXY_IDENTITY_SOURCE_USB;
+    msg.flags = api::enums::SERIAL_PROXY_IDENTITY_FLAG_CONNECTED;
+    msg.usb.vendor_id = scratch.vendor_id;
+    msg.usb.product_id = scratch.product_id;
+    msg.usb.bcd_device = scratch.bcd_device;
+    msg.usb.interface_number = scratch.interface_number;
+    msg.usb.interface_class = scratch.interface_class;
+    msg.usb.port_number = scratch.port_number;
+    msg.usb.interface_description = StringRef(scratch.interface_description);
+    msg.manufacturer = StringRef(scratch.manufacturer);
+    msg.product = StringRef(scratch.product);
+    msg.serial_number = StringRef(scratch.serial_number);
+    return;
+  }
+#endif
   // Zero-initialized message: source NONE, no flags
 }
 #endif

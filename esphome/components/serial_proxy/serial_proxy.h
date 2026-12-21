@@ -32,6 +32,7 @@ struct UsbDeviceInfo;
 #ifdef USE_SERIAL_PROXY_HOST_UART
 namespace esphome::uart {
 class HostUartComponent;
+struct HostUsbInfo;
 }  // namespace esphome::uart
 #endif
 
@@ -297,6 +298,8 @@ class SerialProxy final : public uart::UARTDevice, public Component {
 #ifdef USE_API
 #ifdef USE_SERIAL_PROXY_USB_IDENTITY
   using IdentityScratch = usb_host::UsbDeviceInfo;
+#elif defined(USE_SERIAL_PROXY_HOST_UART)
+  using IdentityScratch = uart::HostUsbInfo;
 #else
   struct IdentityScratch {};
 #endif
