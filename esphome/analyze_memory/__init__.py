@@ -839,6 +839,10 @@ class MemoryAnalyzer:
         if dunder_pos == -1:
             return None
         component_name = prefix[:dunder_pos]
+        # "esphome" is the prefix of top-level esphome:: types (Automation, DelayAction),
+        # not the esphome OTA platform; its ESPHomeOTAComponent storage lands here too
+        if component_name == "esphome":
+            return _COMPONENT_CORE
         if component_name in get_esphome_components():
             return f"{_COMPONENT_PREFIX_ESPHOME}{component_name}"
         if component_name in self.external_components:
@@ -1490,6 +1494,10 @@ class MemoryAnalyzer:
             idx = parts.index("components")
             if idx + 1 < len(parts):
                 component_name = parts[idx + 1]
+                # components/esphome holds only the ESPHome OTA platform, whose classes
+                # are filed under ota
+                if component_name == "esphome":
+                    return f"{_COMPONENT_PREFIX_ESPHOME}ota"
                 if component_name in get_esphome_components():
                     return f"{_COMPONENT_PREFIX_ESPHOME}{component_name}"
                 if component_name in self.external_components:
