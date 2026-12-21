@@ -19,6 +19,7 @@ enum class TrafficGeneratorMode { PING, DNS, DNS_TCP, WIFI_RAW, EXTERNAL_HOST };
 enum class TemporalCsiSpacing : uint8_t { HALF_SLOT, DISTINCT };
 enum class WifiBandPolicy { BAND_2G, BAND_5G, AUTO };
 enum class MotionState { IDLE, MOTION };
+enum class CalibrationResult : uint8_t { NONE, RUNNING, SUCCESS, FAILURE, CANCELLED };
 enum class LogLevel { ERROR, WARNING, INFO, DEBUG, VERBOSE };
 
 constexpr uint8_t RUNTIME_MOTION_HITS_MIN = 1;
@@ -90,6 +91,7 @@ struct RuntimeConfig {
   std::string csi_traffic_multicast_group{"239.255.0.1"};
   uint8_t motion_on_hits{4};
   uint8_t motion_off_hits{3};
+  uint8_t motion_hits_max{RUNTIME_MOTION_HITS_MAX};
   uint32_t window_size_ms{1000};
   uint32_t csi_target_pps{100};
   uint32_t evaluation_interval_ms{250};
@@ -115,6 +117,7 @@ struct RuntimeDiagnosticsSample {
 struct RuntimeSnapshot {
   bool ready_to_publish{false};
   bool calibrating{false};
+  CalibrationResult calibration_result{CalibrationResult::NONE};
   MotionState motion_state{MotionState::IDLE};
   float movement_metric{0.0f};
   float threshold{runtime_default_threshold(DetectionAlgorithm::LIGHTWEIGHT)};
@@ -184,8 +187,8 @@ class RuntimeFrontendController {
     return true;
   }
   bool set_motion_hits(uint8_t motion_on_hits, uint8_t motion_off_hits) {
-    if (motion_on_hits < RUNTIME_MOTION_HITS_MIN || motion_on_hits > RUNTIME_MOTION_HITS_MAX ||
-        motion_off_hits < RUNTIME_MOTION_HITS_MIN || motion_off_hits > RUNTIME_MOTION_HITS_MAX)
+    if (motion_on_hits < RUNTIME_MOTION_HITS_MIN || motion_on_hits > this->config_at_setup_.motion_hits_max ||
+        motion_off_hits < RUNTIME_MOTION_HITS_MIN || motion_off_hits > this->config_at_setup_.motion_hits_max)
       return false;
     config_.motion_on_hits = motion_on_hits;
     config_.motion_off_hits = motion_off_hits;
