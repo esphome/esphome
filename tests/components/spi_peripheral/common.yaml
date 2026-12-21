@@ -7,4 +7,5 @@ spi_peripheral:
   spi_mode: MODE3
   transaction_size: 8
   queue_depth: 2
+  rx_queue_size: 8
   host: SPI3_HOST

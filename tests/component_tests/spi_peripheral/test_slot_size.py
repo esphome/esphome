@@ -45,9 +45,12 @@ spi_peripheral:
 """
     )
     main_cpp = generate_main(path)
-    assert f"SPI_MODE_0, 8, {slot_size}, 2, SPI2_HOST" in main_cpp
-    # Receive and transmit slots, then the staged and the restart bytes.
-    assert f"peripheral_bus_buffer__pstorage[{2 * slot_size * 2 + 2 * 8}]" in main_cpp
+    assert f"SPI_MODE_0, 8, {slot_size}, 2, 33, SPI2_HOST" in main_cpp
+    # Receive and transmit slots, the staged and the restart bytes, then 33 receive records of 12 bytes.
+    assert (
+        f"peripheral_bus_buffer__pstorage[{2 * slot_size * 2 + 2 * 8 + 33 * 12}]"
+        in main_cpp
+    )
 
 
 @pytest.mark.parametrize(

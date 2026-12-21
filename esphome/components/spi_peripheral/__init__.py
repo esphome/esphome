@@ -46,6 +46,7 @@ MULTI_CONF = True
 
 CONF_TRANSACTION_SIZE = "transaction_size"
 CONF_QUEUE_DEPTH = "queue_depth"
+CONF_RX_QUEUE_SIZE = "rx_queue_size"
 CONF_CLK_GLITCH_FILTER = "clk_glitch_filter"
 # The smallest SOC_SPI_MAXIMUM_BUFFER_SIZE (hardware buffer, bytes) of any variant.
 SLOT_SIZE_MAX = 64
@@ -183,7 +184,10 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_TRANSACTION_SIZE, default=1): cv.int_range(
                 min=1, max=SLOT_SIZE_MAX
             ),
+            # The interrupt requeues a slot once the next one is loaded, so at least 2.
             cv.Optional(CONF_QUEUE_DEPTH, default=4): cv.int_range(min=2, max=16),
+            # Received transactions held until the main loop passes them to the device.
+            cv.Optional(CONF_RX_QUEUE_SIZE, default=32): cv.int_range(min=2, max=1024),
             cv.Optional(CONF_HOST, default="SPI2_HOST"): _validate_host,
             # Drops clock pulses shorter than 25 to 50 ns (by variant), so it is off for fast controllers.
             cv.Optional(CONF_CLK_GLITCH_FILTER, default=False): cv.boolean,
@@ -237,11 +241,15 @@ async def to_code(config: ConfigType) -> None:
     queue_depth = config[CONF_QUEUE_DEPTH]
     slot_size = _slot_size(get_esp32_variant(), transaction_size)
     slots = cg.static_storage(config[CONF_ID], Slot, queue_depth)
-    # Receive buffers and transmit buffers, one slot each, then the staged and the restart bytes.
+    # One record more than the queue holds: a full ring keeps one record free.
+    rx_records = config[CONF_RX_QUEUE_SIZE] + 1
+    # The bit count, then the bytes, rounded up to 4 like SPIPeripheralComponent::record_size().
+    record_size = (4 + transaction_size + 3) & ~3
+    # Receive and transmit slots, the staged and the restart bytes, then the receive records.
     pool = cg.static_buffer(
         config[CONF_ID],
         cg.uint8,
-        2 * slot_size * queue_depth + 2 * transaction_size,
+        2 * slot_size * queue_depth + 2 * transaction_size + rx_records * record_size,
     )
     var = cg.new_Pvariable(
         config[CONF_ID],
@@ -253,6 +261,7 @@ async def to_code(config: ConfigType) -> None:
         transaction_size,
         slot_size,
         queue_depth,
+        rx_records,
         cg.RawExpression(config[CONF_HOST]),
         slots,
         pool,
@@ -263,5 +272,3 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_clk_glitch_filter(True))
     # The default, but the bus asks for an interrupt that keeps running while flash is busy.
     add_idf_sdkconfig_option("CONFIG_SPI_SLAVE_ISR_IN_IRAM", True)  # NOLINT
-    # The pump task's driver calls: waiting for flash there loses back-to-back transfers.
-    add_idf_sdkconfig_option("CONFIG_SPI_SLAVE_IN_IRAM", True)  # NOLINT
