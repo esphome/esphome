@@ -174,7 +174,7 @@ class EthernetComponent final : public Component {
 #endif
 
 #ifdef USE_ETHERNET_MANUAL_IP_SETTER
-  /// Static IPv4 settings, used from the next connect; a ManualIP without static_ip means DHCP.
+  /// Call before Ethernet setup; ESP32 reads it again on each connect. No static_ip means DHCP.
   void set_manual_ip(const ManualIP &manual_ip) { this->manual_ip_ = manual_ip; }
 #endif
 
