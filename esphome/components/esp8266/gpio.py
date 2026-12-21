@@ -165,9 +165,9 @@ class PinInitialState:
 
 
 def request_pin_initial_level(config: ConfigType, level: bool) -> None:
-    """Start this pin at a logical level at boot instead of off, whatever else shares it.
+    """Start this pin at a logical level at boot instead of off, even if another output shares it.
 
-    For an output that does not rest at off, such as a UART TX line. GPIO16 has no early level,
+    The config must be an internal pin, not one on an I/O expander. GPIO16 has no early level,
     so a request for it does nothing.
     """
     if (num := config[CONF_NUMBER]) < 16:

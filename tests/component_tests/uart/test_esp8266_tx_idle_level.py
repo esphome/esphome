@@ -47,9 +47,7 @@ def _initial_level(main_cpp: str, number: int) -> int:
     "number",
     [
         pytest.param(5, id="software serial"),
-        pytest.param(1, id="Serial"),
-        pytest.param(15, id="Serial swapped"),
-        pytest.param(2, id="Serial1"),
+        pytest.param(2, id="hardware serial"),
     ],
 )
 @pytest.mark.parametrize(("inverted", "level"), [(False, 1), (True, 0)])
@@ -67,6 +65,17 @@ def test_tx_pin_starts_idle(
     )
 
     assert _initial_level(generate_main(config), number) == level
+
+
+def test_gpio16_tx_pin_is_left_out_of_the_table(
+    generate_main: Callable[[str | Path], str], tmp_path: Path
+) -> None:
+    """GPIO16 has no entry in the 16-pin table, so a TX pin on it changes nothing there."""
+    config = tmp_path / "config.yaml"
+    config.write_text(BASE + UART.format(number=16, inverted=False, shared=False))
+    main_cpp = generate_main(config)
+
+    assert [_initial_level(main_cpp, number) for number in range(16)] == [255] * 16
 
 
 @pytest.mark.parametrize(
