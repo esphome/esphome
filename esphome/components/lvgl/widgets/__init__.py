@@ -261,6 +261,24 @@ class WidgetType:
         """
         return [(w, part)]
 
+    def child_containers(self, config: dict) -> list[tuple[int, dict]]:
+        """
+        Get the configs whose ``widgets:`` become children of this widget, each paired with
+        the number of LVGL objects the widget creates between itself and those children.
+        :param config: Its configuration
+        :return:
+        """
+        return [(0, config)]
+
+    def internal_depth(self, config: dict) -> int:
+        """
+        Get the number of levels of LVGL objects the widget creates below itself, apart from
+        its configured children, such as the label inside a textarea.
+        :param config: Its configuration
+        :return:
+        """
+        return 0
+
     def get_uses(self) -> tuple:
         """
         Get a list of other widgets used by this one
@@ -772,6 +790,28 @@ async def add_widgets(parent: Widget, config: dict):
     for w in config.get(CONF_WIDGETS, ()):
         w_type, w_cnfig = next(iter(w.items()))
         await widget_to_code(w_cnfig, w_type, parent.obj)
+
+
+def _widgets_depth(container: dict) -> int:
+    from ..schemas import WIDGET_TYPES
+
+    deepest = 0
+    for entry in container.get(CONF_WIDGETS, ()):
+        w_type, w_config = next(iter(entry.items()))
+        spec = w_type if isinstance(w_type, WidgetType) else WIDGET_TYPES[w_type]
+        deepest = max(deepest, widget_depth(spec, w_config))
+    return deepest
+
+
+def widget_depth(spec: WidgetType, config: dict) -> int:
+    """Return the number of LVGL objects on the longest path down from a widget, itself included."""
+    return 1 + max(
+        spec.internal_depth(config),
+        *(
+            extra + _widgets_depth(container)
+            for extra, container in spec.child_containers(config)
+        ),
+    )
 
 
 async def widget_to_code(w_cnfig, w_type: WidgetType | str, parent) -> Widget:

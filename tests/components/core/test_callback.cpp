@@ -144,6 +144,66 @@ TEST(CallbackCreateBoxed, FreeDestroysCaptureExactlyOnce) {
   EXPECT_EQ(calls, 2);
 }
 
+TEST(CallbackCreateBoxed, IsBoxedOnlyForCreateBoxed) {
+  int value = 0;
+  auto inline_cb = IntCallback::create([&value](int x) { value = x; });
+  IntCallback unset{};
+  EXPECT_FALSE(inline_cb.is_boxed());
+  EXPECT_FALSE(unset.is_boxed());
+  inline_cb.free_if_boxed();
+  unset.free_if_boxed();
+  ASSERT_NE(inline_cb.fn_, nullptr);
+  inline_cb.call(3);
+  EXPECT_EQ(value, 3);
+  auto boxed = IntCallback::create_boxed([&value](int x) { value = x; });
+  EXPECT_TRUE(boxed.is_boxed());
+  boxed.free_if_boxed();
+}
+
+TEST(CallbackCreateBoxed, FreeIfBoxedFreesOnceAndUnsets) {
+  int destroyed = 0;
+  auto cb = IntCallback::create_boxed([counter = DestroyCounter(&destroyed)](int) {});
+  cb.free_if_boxed();
+  EXPECT_EQ(destroyed, 1);
+  EXPECT_EQ(cb.fn_, nullptr);
+  cb.free_if_boxed();
+  EXPECT_EQ(destroyed, 1);
+}
+
+// A capture whose destructor frees the same Callback again, as an owner's cleanup might
+struct ReentrantFree {
+  IntCallback *cb;
+  int *destroyed;
+  bool *unset_on_destroy;
+  ReentrantFree(IntCallback *c, int *d, bool *u) : cb(c), destroyed(d), unset_on_destroy(u) {}
+  ReentrantFree(ReentrantFree &&other) noexcept
+      : cb(other.cb), destroyed(other.destroyed), unset_on_destroy(other.unset_on_destroy) {
+    other.destroyed = nullptr;
+  }
+  ReentrantFree(const ReentrantFree &other) = delete;
+  ReentrantFree &operator=(const ReentrantFree &other) = delete;
+  ReentrantFree &operator=(ReentrantFree &&other) = delete;
+  ~ReentrantFree() {
+    if (this->destroyed == nullptr)
+      return;
+    (*this->destroyed)++;
+    *this->unset_on_destroy = this->cb->fn_ == nullptr;
+    this->cb->free_if_boxed();
+  }
+  void operator()(int) const {}
+};
+
+TEST(CallbackCreateBoxed, FreeIfBoxedIsSafeToReenterFromTheDestructor) {
+  int destroyed = 0;
+  bool unset_on_destroy = false;
+  IntCallback cb{};
+  cb = IntCallback::create_boxed(ReentrantFree(&cb, &destroyed, &unset_on_destroy));
+  cb.free_if_boxed();
+  EXPECT_EQ(destroyed, 1);
+  EXPECT_TRUE(unset_on_destroy);
+  EXPECT_EQ(cb.fn_, nullptr);
+}
+
 using BoolCallback = Callback<bool(int)>;
 using IntResultCallback = Callback<int(int)>;
 
