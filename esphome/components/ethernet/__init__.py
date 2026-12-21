@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import logging
 
 from esphome import automation, pins
 import esphome.codegen as cg
@@ -58,34 +59,50 @@ import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 AUTO_LOAD = ["network"]
+_LOGGER = logging.getLogger(__name__)
 DOMAIN = "ethernet"
 
-# Key for tracking IP state listener count in CORE.data
-ETHERNET_IP_STATE_LISTENERS_KEY = "ethernet_ip_state_listeners"
 # Key for tracking configured ethernet type
 ETHERNET_TYPE_KEY = "ethernet_type"
 
-
-def request_ethernet_ip_state_listener() -> None:
-    """Request an IP state listener slot.
-
-    Components that implement EthernetIPStateListener should call this
-    in their to_code() to register for IP state notifications.
-    """
-    CORE.data[ETHERNET_IP_STATE_LISTENERS_KEY] = (
-        CORE.data.get(ETHERNET_IP_STATE_LISTENERS_KEY, 0) + 1
-    )
-
-
-_register_connect_state_listener = cg.slot_list(
-    "ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS", "add_connect_state_listener", DOMAIN
+_request_ip_state_slot = cg.slot_counter("ESPHOME_ETHERNET_IP_STATE_LISTENERS")
+_request_connect_state_slot = cg.slot_counter(
+    "ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS"
 )
 
 
+def request_ip_state_listener() -> None:
+    """Reserve an IP state callback slot; call once per callback from to_code."""
+    cg.add_define("USE_ETHERNET_IP_STATE_LISTENERS")
+    _request_ip_state_slot()
+
+
+def request_ethernet_ip_state_listener() -> None:
+    """Deprecated alias of request_ip_state_listener(), removed in 2027.7.0."""
+    _LOGGER.warning(
+        "ethernet.request_ethernet_ip_state_listener() is deprecated and will be removed in 2027.7.0; "
+        "use ethernet.request_ip_state_listener()"
+    )
+    request_ip_state_listener()
+
+
+def request_connect_state_listener() -> None:
+    """Reserve a connect state callback slot; call once per callback from to_code."""
+    cg.add_define("USE_ETHERNET_CONNECT_STATE_LISTENERS")
+    _request_connect_state_slot()
+
+
 async def register_connect_state_listener(listener: cg.MockObj) -> None:
-    """Register an EthernetConnectStateListener; call from to_code()."""
+    """Deprecated, removed in 2027.7.0: call request_connect_state_listener() in
+    to_code and add_connect_state_callback() in setup() instead."""
+    _LOGGER.warning(
+        "ethernet.register_connect_state_listener() is deprecated and will be removed in "
+        "2027.7.0; call ethernet.request_connect_state_listener() in to_code and "
+        "add_connect_state_callback() in setup() instead"
+    )
+    request_connect_state_listener()
     ethernet = await cg.get_variable(CORE.config[DOMAIN][CONF_ID])
-    cg.add(_register_connect_state_listener(ethernet, listener))
+    cg.add(ethernet.add_connect_state_listener(listener))
 
 
 # RMII pins that are hardcoded on ESP32 classic and cannot be changed
@@ -715,8 +732,6 @@ async def to_code(config: ConfigType) -> None:
             cg.add_define(define)
             cg.add(setter(await automation.build_trigger_callback([], conf, params=[])))
 
-    CORE.add_job(final_step)
-
 
 def _add_mdio_setters(var: cg.MockObj, config: ConfigType) -> None:
     if (phy_addr := config[CONF_PHY_ADDR]) != DEFAULT_PHY_ADDR:
@@ -907,14 +922,6 @@ def _final_validate(config: ConfigType) -> None:
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
-
-
-@coroutine_with_priority(CoroPriority.FINAL)
-async def final_step() -> None:
-    """Final code generation step to configure optional Ethernet features."""
-    if ip_state_count := CORE.data.get(ETHERNET_IP_STATE_LISTENERS_KEY, 0):
-        cg.add_define("USE_ETHERNET_IP_STATE_LISTENERS")
-        cg.add_define("ESPHOME_ETHERNET_IP_STATE_LISTENERS", ip_state_count)
 
 
 _platform_filter = filter_source_files_from_platform(
