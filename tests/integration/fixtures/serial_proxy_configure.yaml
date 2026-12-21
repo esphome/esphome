@@ -1,0 +1,20 @@
+esphome:
+  name: serial-proxy-configure
+
+host:
+
+api:
+
+logger:
+  level: DEBUG
+
+uart:
+  - id: uart_bus
+    port: PTY_PATH
+    baud_rate: 9600
+
+serial_proxy:
+  - id: proxy
+    uart_id: uart_bus
+    name: Test Port
+    port_type: TTL

@@ -13,7 +13,7 @@
 #endif
 
 // Platforms whose UARTs apply changed settings with load_settings()
-#if defined(USE_ESP8266) || defined(USE_ESP32) || defined(USE_ZEPHYR)
+#if defined(USE_ESP8266) || defined(USE_ESP32) || defined(USE_ZEPHYR) || defined(USE_HOST)
 #define USE_UART_LOAD_SETTINGS
 #endif
 
@@ -238,7 +238,12 @@ class UARTComponent {
    *
    * This will load the current UART interface with the latest settings (baud_rate, parity, etc).
    */
+#ifdef USE_HOST
+  // Virtual and mock UARTs on host have no port to apply settings to, so overriding this is optional.
+  virtual void load_settings(bool dump_config) {}
+#else
   virtual void load_settings(bool dump_config) = 0;
+#endif
 
   /**
    * Load the UART settings.

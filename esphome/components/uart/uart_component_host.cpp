@@ -109,8 +109,7 @@ HostUartComponent::~HostUartComponent() {
 
 void HostUartComponent::setup() {
   ESP_LOGCONFIG(TAG, "Opening UART port");
-  speed_t baud = get_baud(this->baud_rate_);
-  if (baud == B0) {
+  if (get_baud(this->baud_rate_) == B0) {
     ESP_LOGE(TAG, "Unsupported baud rate: %d", this->baud_rate_);
     this->mark_failed();
     return;
@@ -122,10 +121,32 @@ void HostUartComponent::setup() {
     return;
   }
   fcntl(this->file_descriptor_, F_SETFL, 0);
+  this->apply_settings_();
+}
+
+void HostUartComponent::load_settings(bool dump_config) {
+  if (this->file_descriptor_ == -1) {
+    ESP_LOGW(TAG, "Port not open, settings not applied");
+    return;
+  }
+  if (this->apply_settings_() && dump_config) {
+    this->dump_config();
+  }
+}
+
+bool HostUartComponent::apply_settings_() {
+  speed_t baud = get_baud(this->baud_rate_);
+  if (baud == B0) {
+    ESP_LOGE(TAG, "Unsupported baud rate: %d", this->baud_rate_);
+    return false;
+  }
   struct termios options;
-  tcgetattr(this->file_descriptor_, &options);
+  if (tcgetattr(this->file_descriptor_, &options) == -1) {
+    this->update_error_(strerror(errno));
+    return false;
+  }
   cfmakeraw(&options);
-  options.c_cflag &= ~CRTSCTS;
+  assign_bits(options.c_cflag, CRTSCTS, this->flow_control_ == UART_FLOW_CONTROL_RTS_CTS);
   options.c_cflag |= CREAD | CLOCAL;
   options.c_iflag &= ~(IXOFF | IXANY);
   // Set data bits
@@ -165,7 +186,11 @@ void HostUartComponent::setup() {
   assign_bits(options.c_cflag, CSTOPB, this->stop_bits_ == 2);
   cfsetispeed(&options, baud);
   cfsetospeed(&options, baud);
-  tcsetattr(this->file_descriptor_, TCSANOW, &options);
+  if (tcsetattr(this->file_descriptor_, TCSANOW, &options) == -1) {
+    this->update_error_(strerror(errno));
+    return false;
+  }
+  return true;
 }
 
 void HostUartComponent::dump_config() {
