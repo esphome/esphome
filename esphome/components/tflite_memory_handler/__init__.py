@@ -44,7 +44,7 @@ CONFIG_SCHEMA = cv.Schema(
 )
 
 
-def validate_psram_arena(config: ConfigType) -> ConfigType:
+def validate_psram_arena(config: ConfigType) -> None:
     """Reject a PSRAM-only arena when no ``psram:`` component provides the memory.
 
     ``arena_location: psram`` allocates with ``ALLOC_EXTERNAL`` only, so without
@@ -57,7 +57,6 @@ def validate_psram_arena(config: ConfigType) -> ConfigType:
             "one the arena allocation fails at boot. Add psram: or use "
             "arena_location: auto"
         )
-    return config
 
 
 def warn_unguaranteed_psram(config: ConfigType) -> None:
