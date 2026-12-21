@@ -19,6 +19,10 @@ CONF_ENERGY_1 = "energy_1"
 CONF_ENERGY_2 = "energy_2"
 CONF_ENERGY_TOTAL = "energy_total"
 CONF_ANTI_CREEP_THRESHOLD = "anti_creep_threshold"
+CONF_PHASE_ANGLE_1 = "phase_angle_1"
+CONF_PHASE_ANGLE_2 = "phase_angle_2"
+CONF_POWER_FACTOR_1 = "power_factor_1"
+CONF_POWER_FACTOR_2 = "power_factor_2"
 
 bl0939_ns = cg.esphome_ns.namespace("bl0939")
 BL0939 = bl0939_ns.class_("BL0939", cg.PollingComponent, uart.UARTDevice)
@@ -60,6 +64,18 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_INTERNAL_TEMPERATURE): sensor.sensor_schema(
                 kind=sensor.TEMPERATURE, entity_category=ENTITY_CATEGORY_DIAGNOSTIC
             ),
+            cv.Optional(CONF_PHASE_ANGLE_1): sensor.sensor_schema(
+                kind=sensor.ANGLE, accuracy_decimals=1
+            ),
+            cv.Optional(CONF_PHASE_ANGLE_2): sensor.sensor_schema(
+                kind=sensor.ANGLE, accuracy_decimals=1
+            ),
+            cv.Optional(CONF_POWER_FACTOR_1): sensor.sensor_schema(
+                kind=sensor.POWER_FACTOR, accuracy_decimals=2
+            ),
+            cv.Optional(CONF_POWER_FACTOR_2): sensor.sensor_schema(
+                kind=sensor.POWER_FACTOR, accuracy_decimals=2
+            ),
             cv.Optional(CONF_ANTI_CREEP_THRESHOLD): cv.uint8_t,
         }
     )
@@ -86,4 +102,8 @@ async def to_code(config: ConfigType) -> None:
         CONF_ENERGY_2,
         CONF_ENERGY_TOTAL,
         CONF_INTERNAL_TEMPERATURE,
+        CONF_PHASE_ANGLE_1,
+        CONF_PHASE_ANGLE_2,
+        CONF_POWER_FACTOR_1,
+        CONF_POWER_FACTOR_2,
     )

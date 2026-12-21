@@ -18,6 +18,14 @@ sensor:
       name: BL0939 Total energy
     internal_temperature:
       name: BL0939 Internal Temperature
+    phase_angle_1:
+      name: BL0939 Phase Angle 1
+    phase_angle_2:
+      name: BL0939 Phase Angle 2
+    power_factor_1:
+      name: BL0939 Power Factor 1
+    power_factor_2:
+      name: BL0939 Power Factor 2
   - platform: bl0939
     anti_creep_threshold: 0
     current_1:
@@ -27,3 +35,5 @@ sensor:
     anti_creep_threshold: 255
     current_2:
       name: BL0939 Current With Maximum Anti-Creep
+    power_factor_2:
+      name: BL0939 Power Factor Channel 2 Only

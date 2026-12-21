@@ -34,6 +34,17 @@ static constexpr float BL0939_UREF_CT = 79931 * 24.9 * 1000 / (1.218 * 5 * 22000
 static constexpr float BL0939_PREF_CT = 4046 * 0.3 * 24.9 * 1000 / (1.218 * 1.218 * 5 * 22000);
 static constexpr float BL0939_EREF_CT = 3.6e6 * 4046 * 0.3 * 24.9 * 1000 / (1638.4 * 256 * 1.218 * 1.218 * 5 * 22000);
 
+// Phase angle registers count in steps of the 1 MHz sample clock: angle = 2 * pi * CORNER * f_ac / 1 MHz.
+// The MODE register is set to 50 Hz mains, so one step is 360 * 50 / 1e6 = 0.018 degrees.
+static constexpr float BL0939_CORNER_TO_DEGREES = 360.0f * 50.0f / 1000000.0f;
+
+enum class BL0939ReadState : uint8_t {
+  BL0939_READ_STATE_IDLE = 0,
+  BL0939_READ_STATE_PACKET,
+  BL0939_READ_STATE_A_CORNER,
+  BL0939_READ_STATE_B_CORNER,
+};
+
 enum class BL0939Mode : uint8_t {
   BL0939_MODE_DIRECT = 0,
   BL0939_MODE_CURRENT_TRANSFORMER = 1,
@@ -92,6 +103,10 @@ class BL0939 final : public PollingComponent, public uart::UARTDevice {
   SUB_SENSOR(energy_2)
   SUB_SENSOR(energy_total)
   SUB_SENSOR(internal_temperature)
+  SUB_SENSOR(phase_angle_1)
+  SUB_SENSOR(phase_angle_2)
+  SUB_SENSOR(power_factor_1)
+  SUB_SENSOR(power_factor_2)
   // Inline so a constant mode from codegen folds down to plain stores.
   void set_mode(BL0939Mode mode) {
     this->mode_ = mode;
@@ -119,6 +134,7 @@ class BL0939 final : public PollingComponent, public uart::UARTDevice {
   // Divide by this to turn into kWh
   float energy_reference_ = BL0939_EREF;
   BL0939Mode mode_{BL0939Mode::BL0939_MODE_DIRECT};
+  BL0939ReadState read_state_{BL0939ReadState::BL0939_READ_STATE_IDLE};
   uint8_t anti_creep_threshold_{BL0939_DEFAULT_ANTI_CREEP_THRESHOLD};
 
   static uint32_t to_uint32_t(ube24_t input);
@@ -128,5 +144,8 @@ class BL0939 final : public PollingComponent, public uart::UARTDevice {
   static bool validate_checksum(const DataPacket *data);
 
   void received_package_(const DataPacket *data) const;
+  void read_packet_();
+  bool read_corner_(uint8_t reg, sensor::Sensor *phase_angle_sensor, sensor::Sensor *power_factor_sensor);
+  void request_register_(uint8_t reg, BL0939ReadState next_state);
 };
 }  // namespace esphome::bl0939
