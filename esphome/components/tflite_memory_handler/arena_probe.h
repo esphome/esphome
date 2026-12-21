@@ -8,7 +8,10 @@
 #include <cstdint>
 
 namespace tflite {
+namespace micro {
 class MicroResourceVariables;
+}  // namespace micro
+using micro::MicroResourceVariables;
 }  // namespace tflite
 
 namespace esphome::tflite_memory_handler {
