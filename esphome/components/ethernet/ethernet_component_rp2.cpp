@@ -57,8 +57,9 @@ void EthernetComponent::setup() {
 
   // Configure static IP (must be done before begin())
 #if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_IP_CONFIG_PROVIDER)
-  ManualIP manual_ip{};
-  if (this->get_manual_ip_(manual_ip)) {
+  bool use_manual_ip;
+  const ManualIP manual_ip = this->get_manual_ip_(use_manual_ip);
+  if (use_manual_ip) {
     this->eth_->config(IPAddress(manual_ip.static_ip), IPAddress(manual_ip.gateway), IPAddress(manual_ip.subnet),
                        IPAddress(manual_ip.dns1), IPAddress(manual_ip.dns2));
   }
@@ -305,8 +306,9 @@ void EthernetComponent::start_connect_() {
 
 #if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_IP_CONFIG_PROVIDER)
   // Static IP was already configured before begin() in setup().
-  ManualIP manual_ip{};
-  if (this->get_manual_ip_(manual_ip)) {
+  bool use_manual_ip;
+  const ManualIP manual_ip = this->get_manual_ip_(use_manual_ip);
+  if (use_manual_ip) {
     LwIPLock lock;
     if (manual_ip.dns1.is_set()) {
       ip_addr_t d = manual_ip.dns1;

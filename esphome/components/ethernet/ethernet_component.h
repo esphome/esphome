@@ -275,15 +275,16 @@ class EthernetComponent final : public Component {
 
  protected:
 #if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_IP_CONFIG_PROVIDER)
-  /// Fill the static IPv4 settings and return true, or return false for DHCP.
-  bool get_manual_ip_(ManualIP &manual_ip) const {
+  ManualIP get_manual_ip_(bool &use_manual_ip) const {
 #ifdef USE_ETHERNET_IP_CONFIG_PROVIDER
+    ManualIP manual_ip{};
     // Safe mode skips lower-priority setters. Use DHCP if the provider was skipped or gave no address.
-    return this->ip_config_provider_.is_set() && this->ip_config_provider_.invoke(manual_ip) &&
-           manual_ip.static_ip.is_set();
+    use_manual_ip = this->ip_config_provider_.is_set() && this->ip_config_provider_.invoke(manual_ip) &&
+                    manual_ip.static_ip.is_set();
+    return manual_ip;
 #else
-    manual_ip = load_manual_ip();
-    return true;
+    use_manual_ip = true;
+    return load_manual_ip();
 #endif
   }
 #endif
