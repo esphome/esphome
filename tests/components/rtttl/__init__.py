@@ -8,7 +8,7 @@ from tests.testing_helpers import ComponentManifestOverride
 
 
 def override_manifest(manifest: ComponentManifestOverride) -> None:
-    # test_rtttl_speaker.cpp builds rtttl.cpp itself, with speaker and output support; the speaker override adds the
+    # test_rtttl_playback.cpp builds rtttl.cpp itself, with speaker and output support; the speaker override adds the
     # FreeRTOS double
     manifest.dependencies = manifest.dependencies + ["speaker", "output"]
     manifest.resources = [
