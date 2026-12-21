@@ -56,7 +56,7 @@ void EthernetComponent::setup() {
   this->eth_->hostname(App.get_name().c_str());
 
   // Configure static IP (must be done before begin())
-#if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_IP_CONFIG_PROVIDER)
+#if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_MANUAL_IP_SETTER)
   bool use_manual_ip;
   const ManualIP manual_ip = this->get_manual_ip_(use_manual_ip);
   if (use_manual_ip) {
@@ -304,7 +304,7 @@ void EthernetComponent::start_connect_() {
 
   // Hostname is already set in setup() via LwipIntf::setHostname()
 
-#if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_IP_CONFIG_PROVIDER)
+#if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_MANUAL_IP_SETTER)
   // Static IP was already configured before begin() in setup().
   bool use_manual_ip;
   const ManualIP manual_ip = this->get_manual_ip_(use_manual_ip);

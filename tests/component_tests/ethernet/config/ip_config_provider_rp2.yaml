@@ -1,9 +1,0 @@
-esphome:
-  name: test
-
-rp2:
-  board: rpipico
-
-packages:
-  ethernet: !include ../../../components/ethernet/common-ip-config-provider-rp2.yaml
-  provider: !include ../../../components/ethernet/common-ip-config-provider.yaml

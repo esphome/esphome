@@ -1,5 +1,5 @@
 packages:
-  provider: !include common-ip-config-provider.yaml
+  setter: !include common-manual-ip-setter.yaml
 
 ethernet:
   id: test_ethernet

@@ -1,4 +1,4 @@
-"""Test consumer of the Ethernet boot-time IP configuration API."""
+"""Test caller of EthernetComponent::set_manual_ip()."""
 
 import esphome.codegen as cg
 from esphome.components import ethernet
@@ -8,17 +8,17 @@ from esphome.const import CONF_ID
 from esphome.types import ConfigType
 
 DEPENDENCIES = ["ethernet"]
-DOMAIN = "test_ip_config_provider"
+DOMAIN = "test_manual_ip_setter"
 
 CONF_USE_STATIC_IP = "use_static_ip"
 
 ns = cg.esphome_ns.namespace(DOMAIN)
-TestIPConfigProvider = ns.class_("TestIPConfigProvider", cg.Component)
+TestManualIPSetter = ns.class_("TestManualIPSetter", cg.Component)
 
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
-            cv.GenerateID(): cv.declare_id(TestIPConfigProvider),
+            cv.GenerateID(): cv.declare_id(TestManualIPSetter),
             cv.Optional(CONF_USE_STATIC_IP, default=True): cv.boolean,
         }
     ).extend(cv.COMPONENT_SCHEMA),
@@ -29,4 +29,4 @@ CONFIG_SCHEMA = cv.All(
 async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID], config[CONF_USE_STATIC_IP])
     await cg.register_component(var, config)
-    await ethernet.register_ip_config_provider(var.get_ip_config_callback())
+    ethernet.request_manual_ip_setter()

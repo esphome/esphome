@@ -276,31 +276,18 @@ MANUAL_IP_SCHEMA = cv.Schema(
 EthernetComponent = ethernet_ns.class_("EthernetComponent", cg.Component)
 
 
-async def register_ip_config_provider(provider: cg.Expression) -> None:
-    """Enable boot-time IPv4 configuration supplied by another component.
+def request_manual_ip_setter() -> None:
+    """Compile in EthernetComponent::set_manual_ip() for addresses chosen at runtime.
 
-    Pass a C++ IPConfigProvider callback expression from the component's to_code().
-    Its bound instance must initialize before Ethernet setup and keep its effective
-    configuration fixed until reboot. Providers should declare require_ipv4()
-    in their CONFIG_SCHEMA. Safe mode uses DHCP if it skips the generated
-    provider registration.
+    Call from to_code(); the caller sets the address before Ethernet setup.
     """
     if (config := CORE.config.get(DOMAIN)) is None:
-        raise EsphomeError("An Ethernet IP configuration provider requires ethernet")
+        raise EsphomeError("set_manual_ip() requires ethernet")
     if CONF_MANUAL_IP in config:
-        raise EsphomeError(
-            "An Ethernet IP configuration provider cannot be combined with ethernet.manual_ip"
-        )
+        raise EsphomeError("set_manual_ip() cannot be combined with ethernet.manual_ip")
     if not ipv4_enabled():
-        raise EsphomeError("An Ethernet IP configuration provider requires IPv4")
-    var = await cg.get_variable(config[CONF_ID])
-    # No await between the check and the define
-    if any(define.name == "USE_ETHERNET_IP_CONFIG_PROVIDER" for define in CORE.defines):
-        raise EsphomeError(
-            "Only one Ethernet IP configuration provider can be registered"
-        )
-    cg.add_define("USE_ETHERNET_IP_CONFIG_PROVIDER")
-    cg.add(var.set_ip_config_provider(provider))
+        raise EsphomeError("set_manual_ip() requires IPv4")
+    cg.add_define("USE_ETHERNET_MANUAL_IP_SETTER")
 
 
 # Options that come from the referenced spi bus when spi_id is set

@@ -1,8 +1,0 @@
-external_components:
-  - source:
-      type: local
-      path: components
-    components: [test_ip_config_provider]
-
-test_ip_config_provider:
-  id: test_provider

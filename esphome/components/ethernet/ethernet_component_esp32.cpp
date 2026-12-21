@@ -878,11 +878,10 @@ void EthernetComponent::eth_event_handler(void *arg, esp_event_base_t event_base
     case ETHERNET_EVENT_CONNECTED:
       event_name = "ETH connected";
       global_eth_component->link_up_.store(true, std::memory_order_relaxed);
-      // Static configurations may never receive GOT_IP. Queue a notification on link-up
-      // for provider builds as well, keeping the provider call off the event task.
-      // In DHCP mode, the lease can arrive after this first notification.
+      // Static configurations may never receive GOT_IP, so notify on link-up.
+      // With the setter in DHCP mode, the lease can arrive after this first notification.
 #if defined(USE_ETHERNET_IP_STATE_LISTENERS) && \
-    (defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_IP_CONFIG_PROVIDER))
+    (defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_MANUAL_IP_SETTER))
       global_eth_component->ip_state_pending_.store(1, std::memory_order_release);
       global_eth_component->enable_loop_soon_any_context();
 #endif
@@ -1024,7 +1023,7 @@ void EthernetComponent::start_connect_() {
 
 #if USE_NETWORK_IPV4
   esp_netif_ip_info_t info{};
-#if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_IP_CONFIG_PROVIDER)
+#if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_MANUAL_IP_SETTER)
   bool use_manual_ip;
   const ManualIP manual_ip = this->get_manual_ip_(use_manual_ip);
   if (use_manual_ip) {
@@ -1049,7 +1048,7 @@ void EthernetComponent::start_connect_() {
   err = esp_netif_set_ip_info(this->eth_netif_, &info);
   ESPHL_ERROR_CHECK(err, "DHCPC set IP info error");
 
-#if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_IP_CONFIG_PROVIDER)
+#if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_MANUAL_IP_SETTER)
   if (use_manual_ip) {
     // Store DNS in the netif so default-route arbitration preserves the servers.
     // DNS failures do not invalidate an otherwise working IPv4 configuration.

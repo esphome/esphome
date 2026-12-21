@@ -116,12 +116,6 @@ extern const uint8_t ETHERNET_MANUAL_IP[ETHERNET_MANUAL_IP_SIZE] PROGMEM;
 ManualIP load_manual_ip();
 #endif
 
-#ifdef USE_ETHERNET_IP_CONFIG_PROVIDER
-/// Fill the effective static IPv4 settings and return true, or return false for DHCP.
-/// Called during connection setup and again on reconnect. The callback must not block or allocate.
-using IPConfigProvider = InstanceCallback<bool(ManualIP &)>;
-#endif
-
 struct PHYRegister {
   uint32_t address;
   uint32_t value;
@@ -179,10 +173,10 @@ class EthernetComponent final : public Component {
   esp_netif_t *get_esp_netif() { return this->eth_netif_; }
 #endif
 
-#ifdef USE_ETHERNET_IP_CONFIG_PROVIDER
-  /// Register during generated setup. The bound instance must outlive Ethernet and be
-  /// ready before Ethernet setup. Its effective configuration is fixed until reboot.
-  void set_ip_config_provider(IPConfigProvider provider) { this->ip_config_provider_ = provider; }
+#ifdef USE_ETHERNET_MANUAL_IP_SETTER
+  /// Call before Ethernet setup. ESP32 rereads it on each connect, RP2040 only the DNS servers.
+  /// No static_ip means DHCP.
+  void set_manual_ip(const ManualIP &manual_ip) { this->manual_ip_ = manual_ip; }
 #endif
 
   void set_type(EthernetType type) { this->type_ = type; }
@@ -274,14 +268,12 @@ class EthernetComponent final : public Component {
 #endif
 
  protected:
-#if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_IP_CONFIG_PROVIDER)
+#if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_MANUAL_IP_SETTER)
   ManualIP get_manual_ip_(bool &use_manual_ip) const {
-#ifdef USE_ETHERNET_IP_CONFIG_PROVIDER
-    ManualIP manual_ip{};
-    // Safe mode skips lower-priority setters. Use DHCP if the provider was skipped or gave no address.
-    use_manual_ip = this->ip_config_provider_.is_set() && this->ip_config_provider_.invoke(manual_ip) &&
-                    manual_ip.static_ip.is_set();
-    return manual_ip;
+#ifdef USE_ETHERNET_MANUAL_IP_SETTER
+    // DHCP until set_manual_ip() is called; safe mode can skip the caller
+    use_manual_ip = this->manual_ip_.static_ip.is_set();
+    return this->manual_ip_;
 #else
     use_manual_ip = true;
     return load_manual_ip();
@@ -415,8 +407,8 @@ class EthernetComponent final : public Component {
 #endif  // USE_RP2
 
   // Common members
-#ifdef USE_ETHERNET_IP_CONFIG_PROVIDER
-  IPConfigProvider ip_config_provider_{};
+#ifdef USE_ETHERNET_MANUAL_IP_SETTER
+  ManualIP manual_ip_{};
 #endif
   uint32_t connect_begin_;
 
