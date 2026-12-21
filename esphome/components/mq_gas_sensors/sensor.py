@@ -28,6 +28,7 @@ from esphome.const import (
     CONF_ID,
     CONF_INTERNAL,
     CONF_NAME,
+    CONF_NUMBER,
     CONF_PIN,
     CONF_PLATFORM,
     CONF_RAW,
@@ -440,7 +441,11 @@ def _sampler_identity(config: ConfigType) -> str:
     component does not know, only the ID is sure to tell two inputs apart.
     """
     if CONF_PIN in config:
-        return f"pin:{config[CONF_PIN]}"
+        # The pin as the hidden ADC validated it: ``GPIO34``, ``34`` and
+        # ``{number: 34}`` are the same input.
+        pin = config[_KEY_GENERATED_ADC][CONF_PIN]
+        number = pin[CONF_NUMBER] if isinstance(pin, dict) else pin
+        return f"pin:{number}"
     sampler_id = config[CONF_VOLTAGE]
     blocks = _declaring_blocks(sampler_id)
     settings = "".join(

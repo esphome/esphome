@@ -1186,11 +1186,44 @@ def test_preference_key_identifies_the_hardware() -> None:
     assert key != _preference_key(**{**base, "vcc": 3.3})
 
 
-def test_sampler_identity_of_an_own_pin() -> None:
-    from esphome.components.mq_gas_sensors.sensor import _sampler_identity
+def test_key_of_an_own_pin_does_not_depend_on_its_spelling(
+    generate_main: Callable[[str | Path], str],
+    tmp_path: Path,
+) -> None:
+    """``GPIO34``, ``34`` and ``{number: 34}`` are one input, GPIO35 is another."""
 
-    assert _sampler_identity({"pin": 34}) == "pin:34"
-    assert _sampler_identity({"pin": 34}) != _sampler_identity({"pin": 35})
+    def key(pin: str, name: str) -> list[str]:
+        path = tmp_path / f"{name}.yaml"
+        path.write_text(
+            f"""
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+
+sensor:
+  - platform: mq_gas_sensors
+    name: MQ-8 H2
+    sensor_type: MQ-8
+    gas: H2
+    pin: {pin}
+    voltage_divider:
+      r1: 20.0
+      r2: 10.0
+    calibration:
+      persist: true
+""".lstrip(),
+            encoding="utf-8",
+        )
+        CORE.reset()
+        return re.findall(r"set_preference_key\((\d+)", generate_main(path))
+
+    before = key("GPIO34", "name")
+    assert before
+    assert key("34", "number") == before
+    assert key("{number: 34}", "mapping") == before
+    assert key("GPIO35", "other") != before
 
 
 def test_stored_r0_is_not_restored_after_the_adc_moves_to_another_pin(
