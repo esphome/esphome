@@ -1,7 +1,7 @@
 import esphome.codegen as cg
 from esphome.components import speaker
 import esphome.config_validation as cv
-from esphome.const import CONF_BUFFER_SIZE, CONF_ID, CONF_SAMPLE_RATE
+from esphome.const import CONF_BUFFER_SIZE, CONF_SAMPLE_RATE
 from esphome.types import ConfigType
 
 from .. import (
@@ -49,13 +49,12 @@ FINAL_VALIDATE_SCHEMA = final_validate_one_per_hub("speaker")
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(
-        config[CONF_ID],
+    var = await cg.new_component(
+        config,
         stream_info(config),
         config[CONF_BUFFER_SIZE],
         config[CONF_WRITE_TIMEOUT].total_milliseconds,
     )
-    await cg.register_component(var, config)
     await speaker.register_speaker(var, config)
     hub = await cg.get_variable(config[CONF_USB_AUDIO_ID])
     await cg.register_parented(var, hub)
