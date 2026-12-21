@@ -215,6 +215,15 @@ void IRAM_ATTR SPIPeripheralComponent::record_rx_(const Slot &slot) {
   this->enable_loop_soon_any_context();
 }
 
+void SPIPeripheralComponent::set_transaction_hooks(TransactionHook pre, TransactionHook post) {
+  if (!this->slots_.empty()) {
+    ESP_LOGW(TAG, "Transaction hooks set after the bus started; ignored");
+    return;
+  }
+  this->pre_hook_ = pre;
+  this->post_hook_ = post;
+}
+
 void SPIPeripheralComponent::drain_records_() {
   uint16_t tail = this->rec_tail_.load(std::memory_order_relaxed);
   const uint16_t head = this->rec_head_.load(std::memory_order_acquire);
@@ -222,7 +231,9 @@ void SPIPeripheralComponent::drain_records_() {
     const uint8_t *rec = &this->records_[tail * record_size(this->transaction_size_)];
     uint32_t bits;
     std::memcpy(&bits, rec, sizeof(bits));
-    this->receive_cb_.invoke(rec + sizeof(bits), std::min<size_t>((bits + 7) / 8, this->transaction_size_), bits);
+    // The interrupt checked the callback when it recorded this; it can have been cleared since.
+    if (this->receive_cb_.is_set())
+      this->receive_cb_.invoke(rec + sizeof(bits), std::min<size_t>((bits + 7) / 8, this->transaction_size_), bits);
     tail = tail + 1 == this->rx_records_ ? 0 : tail + 1;
     this->rec_tail_.store(tail, std::memory_order_release);
   }

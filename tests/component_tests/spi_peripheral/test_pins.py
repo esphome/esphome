@@ -1,5 +1,7 @@
 """Tests for spi_peripheral's pin validation."""
 
+from collections.abc import Callable
+
 import pytest
 
 from esphome import config_validation as cv
@@ -75,8 +77,14 @@ def test_data_pin_with_a_flag_the_driver_ignores_is_rejected(flag: str) -> None:
         spi_peripheral._data_pin(pin)
 
 
-def test_data_pin_with_hold_state_is_rejected() -> None:
-    pin = _data_pin_config(output=True)
+@pytest.mark.parametrize(
+    ("validator", "output"),
+    [(spi_peripheral._data_pin, True), (spi_peripheral._input_pin, False)],
+)
+def test_pin_with_hold_state_is_rejected(
+    validator: Callable[[dict], dict], output: bool
+) -> None:
+    pin = _data_pin_config(output=output)
     pin[CONF_HOLD_STATE] = True
     with pytest.raises(cv.Invalid, match=f"would ignore '{CONF_HOLD_STATE}'"):
-        spi_peripheral._data_pin(pin)
+        validator(pin)

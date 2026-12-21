@@ -106,9 +106,19 @@ def _not_inverted(pin: ConfigType) -> ConfigType:
     return pin
 
 
+def _no_hold(pin: ConfigType) -> None:
+    # The pin's own setup() would latch the pad before the SPI driver sets it up.
+    if pin.get(CONF_HOLD_STATE):
+        raise cv.Invalid(
+            f"The SPI driver sets this pin up itself and would ignore '{CONF_HOLD_STATE}'",
+            path=[CONF_HOLD_STATE],
+        )
+
+
 def _input_pin(pin: ConfigType) -> ConfigType:
     # The controller drives these lines; an output here would fight it.
     _not_inverted(pin)
+    _no_hold(pin)
     if pin[CONF_MODE][CONF_OUTPUT]:
         raise cv.Invalid(
             "The controller drives this pin, so it cannot be an output; leave out 'mode'",
@@ -118,7 +128,7 @@ def _input_pin(pin: ConfigType) -> ConfigType:
 
 
 def _data_pin(pin: ConfigType) -> ConfigType:
-    # The driver sets the pin up itself and ignores pulls, open drain and hold; a mode without
+    # The driver sets the pin up itself and ignores pulls and open drain; a mode without
     # output would hide an input-only pin.
     _not_inverted(pin)
     mode = pin[CONF_MODE]
@@ -133,11 +143,7 @@ def _data_pin(pin: ConfigType) -> ConfigType:
                 f"The SPI driver sets this pin up itself and would ignore '{flag}'; leave out 'mode'",
                 path=[CONF_MODE, flag],
             )
-    if pin.get(CONF_HOLD_STATE):
-        raise cv.Invalid(
-            f"The SPI driver sets this pin up itself and would ignore '{CONF_HOLD_STATE}'",
-            path=[CONF_HOLD_STATE],
-        )
+    _no_hold(pin)
     return pin
 
 

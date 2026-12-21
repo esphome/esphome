@@ -90,7 +90,8 @@ class SPIPeripheralComponent final : public Component {
   float get_setup_priority() const override { return setup_priority::BUS; }
 
   /// The one receiver of the bus: a peripheral has one controller. For example
-  /// `bus->set_receive_callback(bind_method<&MyDevice::on_bytes_received>(this))`.
+  /// `bus->set_receive_callback(bind_method<&MyDevice::on_bytes_received>(this))`. Set it in setup() at the latest;
+  /// transactions received while none is set are dropped.
   void set_receive_callback(ReceiveCallback callback) { this->receive_cb_ = callback; }
 #ifdef USE_SPI_PERIPHERAL_CLK_GLITCH_FILTER
   void set_clk_glitch_filter(bool enabled) { this->clk_glitch_filter_ = enabled; }
@@ -124,12 +125,9 @@ class SPIPeripheralComponent final : public Component {
 
   /// `pre` runs once a slot is loaded and ready to be clocked, `post` once a transaction ends; either
   /// may be {}. A controller that waits for a handshake pin raised in `pre` never clocks into a slot
-  /// that is not loaded yet. Set them in the device's setup() at the latest: the interrupt reads them
-  /// without a lock.
-  void set_transaction_hooks(TransactionHook pre, TransactionHook post) {
-    this->pre_hook_ = pre;
-    this->post_hook_ = post;
-  }
+  /// that is not loaded yet. Set them in setup() at the latest: the interrupt reads them without a lock,
+  /// so a call once the bus has started is ignored.
+  void set_transaction_hooks(TransactionHook pre, TransactionHook post);
 
  protected:
   void fill_tx_(uint8_t idx);
