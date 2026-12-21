@@ -84,3 +84,18 @@ async def test_reject_multiple_providers() -> None:
     await register_ip_config_provider(cg.MockObj("first"))
     with pytest.raises(EsphomeError, match="Only one"):
         await register_ip_config_provider(cg.MockObj("second"))
+
+
+def test_reject_providers_waiting_for_ethernet() -> None:
+    """Providers waiting for Ethernet cannot both register."""
+    eth_id = ID("eth", is_declaration=True, type=ethernet.EthernetComponent)
+    CORE.config = {"ethernet": {CONF_ID: eth_id}, "network": {"enable_ipv4": True}}
+    first = register_ip_config_provider(cg.MockObj("first"))
+    second = register_ip_config_provider(cg.MockObj("second"))
+    first.send(None)
+    second.send(None)
+    cg.new_Pvariable(eth_id)
+    with pytest.raises(StopIteration):
+        first.send(None)
+    with pytest.raises(EsphomeError, match="Only one"):
+        second.send(None)

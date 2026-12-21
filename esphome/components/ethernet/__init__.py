@@ -293,11 +293,12 @@ async def register_ip_config_provider(provider: cg.Expression) -> None:
         )
     if not ipv4_enabled():
         raise EsphomeError("An Ethernet IP configuration provider requires IPv4")
+    var = await cg.get_variable(config[CONF_ID])
+    # No await between the check and the define
     if any(define.name == "USE_ETHERNET_IP_CONFIG_PROVIDER" for define in CORE.defines):
         raise EsphomeError(
             "Only one Ethernet IP configuration provider can be registered"
         )
-    var = await cg.get_variable(config[CONF_ID])
     cg.add_define("USE_ETHERNET_IP_CONFIG_PROVIDER")
     cg.add(var.set_ip_config_provider(provider))
 
