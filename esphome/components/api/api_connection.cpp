@@ -248,7 +248,7 @@ bool APIConnection::loop() {
   }
 
   // Every branch below that does work sets it
-  bool busy = false;
+  bool did_work = false;
   const uint32_t now = App.get_loop_component_start_time();
   // Check if socket has data ready before attempting to read.
   // Also try reading if we hit the message limit last time — LWIP's rcvevent
@@ -296,18 +296,18 @@ bool APIConnection::loop() {
     if (message_count == MAX_MESSAGES_PER_LOOP) {
       this->flags_.may_have_remaining_data = true;
     }
-    busy = true;
+    did_work = true;
   }
 
   // Process deferred batch if it has items and the timer has expired
   if (!this->deferred_batch_.empty() && now - this->deferred_batch_.batch_start_time >= this->get_batch_delay_ms_()) {
     this->process_batch_();
-    busy = true;
+    did_work = true;
   }
 
   if (this->active_iterator_ != ActiveIterator::NONE) {
     this->process_active_iterator_();
-    busy = true;
+    did_work = true;
   }
 
   // Disconnect clients that haven't completed the handshake in time.
@@ -330,7 +330,7 @@ bool APIConnection::loop() {
 #ifdef USE_API_HOMEASSISTANT_STATES
   if (state_subs_at_ >= 0) {
     this->process_state_subscriptions_();
-    busy = true;
+    did_work = true;
   }
 #endif
 
@@ -344,10 +344,10 @@ bool APIConnection::loop() {
   // Guard inline so the idle hot path pays a compare, not a function call.
   if (this->store_yaml_pos_ != STORE_YAML_IDLE) {
     this->try_send_store_yaml_();
-    busy = true;
+    did_work = true;
   }
 #endif
-  return LOOP_REPORTS_WORK && busy;
+  return LOOP_REPORTS_WORK && did_work;
 }
 
 void APIConnection::check_keepalive_(uint32_t now) {
