@@ -7,5 +7,6 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
     async def to_code_testing(config: ConfigType) -> None:
         # filter.cpp only compiles with the define the real to_code emits for configured filters
         cg.add_define("USE_SENSOR_FILTER")
+        cg.add_define("USE_SENSOR_CONST_FILTER_CHAIN")
 
     manifest.to_code = to_code_testing

@@ -276,6 +276,19 @@ template<auto Fn> class ApplyFilter final : public Filter {
   optional<float> new_value(float value) override { return Fn(value); }
 };
 
+/// Codegen use only: a whole chain of filters without state, folded into one function. It is a constant,
+/// shared by every sensor with the same chain, so its link stays empty and the sensor sends its output.
+class ConstFilterChain final : public Filter {
+ public:
+  using Fn = optional<float> (*)(float);
+  constexpr explicit ConstFilterChain(Fn fn) : fn_(fn) {}
+  optional<float> new_value(float value) override { return this->fn_(value); }
+
+ protected:
+  friend Sensor;
+  Fn fn_;
+};
+
 // Value tables are read in place from flash, which ESP8266 only allows for whole words.
 static_assert(sizeof(TemplatableFn<float>) == sizeof(void *), "TemplatableFn<float> must stay a single pointer");
 

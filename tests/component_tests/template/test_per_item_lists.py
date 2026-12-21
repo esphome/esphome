@@ -19,7 +19,8 @@ def test_filters_and_actions_are_added_per_item(
         "add_else(",
     ):
         assert list_call not in main_cpp
-    assert len(re.findall(r"temp->add_filter\(", main_cpp)) == 3
+    # multiply and offset are one function, so one filter
+    assert len(re.findall(r"temp->add_filter\(", main_cpp)) == 2
     assert len(re.findall(r"button->add_filter\(", main_cpp)) == 2
     assert len(re.findall(r"label->add_filter\(", main_cpp)) == 2
     # Adjacent actions in a branch merge into one object, so each branch has two

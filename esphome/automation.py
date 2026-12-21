@@ -7,7 +7,7 @@ import math
 import re
 import string
 import struct
-from typing import Any
+from typing import Any, NamedTuple
 
 import voluptuous as vol
 
@@ -1107,6 +1107,16 @@ async def _apply_value_function(
     return cg.RawExpression(f"{fn}()")
 
 
+_APPLY_CAPTURE = "apply_filter_capture"
+
+
+class ApplyFunction(NamedTuple):
+    """A filter built as only its function, for a caller that fuses neighbouring ones."""
+
+    fn: Any
+    filter_id: ID
+
+
 @dataclass(frozen=True)
 class ApplyFilterDomain:
     """How one entity domain declares filters that are one generated function.
@@ -1120,14 +1130,49 @@ class ApplyFilterDomain:
     return_type: SafeExpType
     params: tuple[tuple[Any, str], ...]
 
-    def new(self, filter_id: ID, statements: list[str], share: bool = False) -> MockObj:
-        """Declare ``filter_id`` as the domain's ``ApplyFilter`` on a function of ``statements`` taking ``params``."""
+    def new(
+        self, filter_id: ID, statements: list[str], share: bool = False
+    ) -> MockObj | ApplyFunction:
+        """Declare ``filter_id`` as the domain's ``ApplyFilter`` on a function of ``statements`` taking ``params``.
+
+        For an id passed to ``capture_function`` only the function is emitted, returned as an ``ApplyFunction``.
+        """
         id_ = filter_id.copy()
         id_.type = self.filter_class
         fn = apply_static_function(
             id_, self.return_type, list(self.params), statements, share=share
         )
+        if filter_id.id in CORE.data.setdefault(_APPLY_CAPTURE, set()):
+            return ApplyFunction(fn, id_)
+        return self.new_filter(id_, fn)
+
+    def new_filter(self, filter_id: ID, fn: Any) -> MockObj:
+        """Declare ``filter_id`` as the domain's ``ApplyFilter`` on the function ``fn``."""
+        id_ = filter_id.copy()
+        id_.type = self.filter_class
         return cg.new_Pvariable(id_, cg.TemplateArguments(fn))
+
+    def capture_function(self, filter_id: ID) -> None:
+        """Have the builder of ``filter_id`` return its function instead of declaring a filter."""
+        CORE.data.setdefault(_APPLY_CAPTURE, set()).add(filter_id.id)
+
+    def fuse(self, functions: list[ApplyFunction]) -> Any:
+        """One function that runs ``functions`` in order and stops at the first that returns no value."""
+        if len(functions) == 1:
+            return functions[0].fn
+        (_, arg), *_ = self.params
+        body = [f"auto r = {functions[0].fn}({arg});"]
+        for f in functions[1:]:
+            body += ["if (!r.has_value())", "  return r;", f"r = {f.fn}(*r);"]
+        body.append("return r;")
+        return apply_static_function(
+            functions[0].filter_id,
+            self.return_type,
+            list(self.params),
+            body,
+            share=True,
+            suffix="chain",
+        )
 
     async def build(
         self,

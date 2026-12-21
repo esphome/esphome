@@ -71,14 +71,25 @@ void Sensor::publish_state(float state) {
   ESP_LOGV(TAG, "'%s': Received new state %f", LOG_STR_ARG(this->get_log_name()), state);
 
 #ifdef USE_SENSOR_FILTER
-  if (this->filter_list_ == nullptr) {
+  Filter *head = this->filter_list_;
+  if (head != nullptr) {
+#ifdef USE_SENSOR_CONST_FILTER_CHAIN
+    if (head->link_.empty()) {
+      // A constant chain has no link, so the sensor sends what it returns
+      optional<float> out = head->new_value(state);
+      if (!out.has_value())
+        return;
+      state = *out;
+    } else
 #endif
-    this->internal_send_state_to_frontend(state);
-#ifdef USE_SENSOR_FILTER
-  } else {
-    this->filter_list_->input(state);
+    {
+      // The last filter of a linked chain sends the value
+      head->input(state);
+      return;
+    }
   }
 #endif
+  this->internal_send_state_to_frontend(state);
 }
 
 #ifdef USE_SENSOR_FILTER
@@ -88,6 +99,13 @@ void Sensor::add_filter(Filter *filter) {
   filter->initialize(this, nullptr);
   if (this->filter_list_ == nullptr) {
     this->filter_list_ = filter;
+#ifdef USE_SENSOR_CONST_FILTER_CHAIN
+  } else if (this->filter_list_->link_.empty()) {
+    // A constant chain is shared and read-only: continue from a copy of it
+    auto *copy = new ConstFilterChain(static_cast<ConstFilterChain *>(this->filter_list_)->fn_);
+    copy->link_.set_next(filter);
+    this->filter_list_ = copy;
+#endif
   } else {
     this->filter_list_->chain_last_()->initialize(this, filter);
   }

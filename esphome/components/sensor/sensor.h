@@ -80,6 +80,12 @@ class Sensor : public EntityBase {
 #ifdef USE_SENSOR_FILTER
   /// Add a filter to the filter chain. Will be appended to the back.
   void add_filter(Filter *filter);
+#ifdef USE_SENSOR_CONST_FILTER_CHAIN
+  /// Codegen use only: the sensor's whole filter chain is `chain`, a shared constant that is never written.
+  void set_const_filter_chain(const ConstFilterChain *chain) {
+    this->filter_list_ = const_cast<ConstFilterChain *>(chain);  // NOLINT(cppcoreguidelines-pro-type-const-cast)
+  }
+#endif
 
   /** Add a list of vectors to the back of the filter chain.
    *

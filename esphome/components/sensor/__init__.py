@@ -1,7 +1,7 @@
 import logging
 import math
 import struct
-from typing import Any
+from typing import Any, NamedTuple
 
 from esphome import automation
 import esphome.codegen as cg
@@ -46,6 +46,7 @@ from esphome.const import (
     CONF_TIMEOUT,
     CONF_TO,
     CONF_TRIGGER_ID,
+    CONF_TYPE_ID,
     CONF_UNIT_OF_MEASUREMENT,
     CONF_USE_FAHRENHEIT,
     CONF_VALUE,
@@ -331,6 +332,7 @@ ExponentialMovingAverageFilter = sensor_ns.class_(
 )
 ThrottleAverageFilter = sensor_ns.class_("ThrottleAverageFilter", Filter)
 ApplyFilter = sensor_ns.class_("ApplyFilter", Filter)
+ConstFilterChain = sensor_ns.class_("ConstFilterChain", Filter)
 APPLY_FILTER = automation.ApplyFilterDomain(
     FILTER_REGISTRY, ApplyFilter, cg.optional.template(cg.float_), ((cg.float_, "x"),)
 )
@@ -1219,11 +1221,64 @@ def _timeout_throttle_merge(first: ConfigType, second: ConfigType) -> tuple | No
     return TimeoutThrottleFilter, [period]
 
 
-async def _build_chain_filters(config: list[ConfigType]) -> list:
-    """Like build_filters, but merges the radar `timeout` + `throttle_with_priority` pair into one filter."""
-    return await cg.build_registry_list_merged(
-        FILTER_REGISTRY, config, _timeout_throttle_merge
-    )
+class ConstChainRef(NamedTuple):
+    """The address of a constant ``ConstFilterChain`` that is a sensor's whole chain."""
+
+    ref: MockObj
+
+
+async def _build_chain_filters(config: list[ConfigType]) -> list | ConstChainRef:
+    """Build a sensor's filters, merging neighbours where one object does the work of several.
+
+    Neighbouring filters without state become one function, and the radar ``timeout`` +
+    ``throttle_with_priority`` pair one filter. A chain that is only one function becomes a constant.
+    """
+    built: list = []
+    i = 0
+    while i < len(config):
+        if i + 1 < len(config) and (
+            merged := _timeout_throttle_merge(config[i], config[i + 1])
+        ):
+            type_id = config[i][CONF_TYPE_ID].copy()
+            type_id.type, args = merged
+            var = cg.new_Pvariable(type_id, *args)
+            await cg.register_component(var, {})
+            built.append(var)
+            i += 2
+            continue
+        APPLY_FILTER.capture_function(config[i][CONF_TYPE_ID])
+        item = await cg.build_registry_entry(FILTER_REGISTRY, config[i])
+        if (
+            isinstance(item, automation.ApplyFunction)
+            and built
+            and isinstance(built[-1], list)
+        ):
+            built[-1].append(item)
+        else:
+            built.append([item] if isinstance(item, automation.ApplyFunction) else item)
+        i += 1
+    if len(built) == 1 and isinstance(built[0], list):
+        return ConstChainRef(_const_filter_chain(APPLY_FILTER.fuse(built[0])))
+    return [
+        APPLY_FILTER.new_filter(item[0].filter_id, APPLY_FILTER.fuse(item))
+        if isinstance(item, list)
+        else item
+        for item in built
+    ]
+
+
+def _const_filter_chain(fn: Any) -> MockObj:
+    """The constant ``ConstFilterChain`` on ``fn``, one per function."""
+    chains: dict[str, MockObj] = CORE.data.setdefault("sensor_const_filter_chains", {})
+    if (chain := chains.get(str(fn))) is None:
+        name = f"{fn}__const_chain"
+        cg.add_global(
+            cg.RawStatement(
+                f"static constexpr {ConstFilterChain} {name} PROGMEM{{{fn}}};"
+            )
+        )
+        chain = chains[str(fn)] = MockObj(f"&{name}")
+    return chain
 
 
 _CALLBACK_AUTOMATIONS = (
@@ -1255,8 +1310,12 @@ async def setup_sensor_core_(var, config):
     if config.get(CONF_FILTERS):  # must exist and not be empty
         cg.add_define("USE_SENSOR_FILTER")
         filters = await _build_chain_filters(config[CONF_FILTERS])
-        for filter_ in filters:
-            cg.add(var.add_filter(filter_))
+        if isinstance(filters, ConstChainRef):
+            cg.add_define("USE_SENSOR_CONST_FILTER_CHAIN")
+            cg.add(var.set_const_filter_chain(filters.ref))
+        else:
+            for filter_ in filters:
+                cg.add(var.add_filter(filter_))
 
     CORE.add_job(_build_sensor_automations, var, config)
 
