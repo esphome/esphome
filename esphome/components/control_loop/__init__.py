@@ -33,7 +33,8 @@ MAX_GAIN = 1e6
 
 
 def seconds(value: cv.TimePeriod) -> float:
-    return value.total_microseconds / 1e6
+    # total_microseconds would drop a value given in ns (10000000000ns is 10 s).
+    return value.total_nanoseconds / 1e9
 
 
 def ms_at_most(value: float) -> int:
@@ -61,10 +62,21 @@ def finite_float(value: object) -> float:
     return number
 
 
+def _whole_ms(value: cv.TimePeriod) -> TimePeriodMilliseconds:
+    """The period in whole milliseconds. cv.time_period_in_milliseconds_ checks only the microseconds field, so
+    5000000000ns would pass as 0 ms."""
+    ms, rest = divmod(value.total_nanoseconds, 1_000_000)
+    if rest:
+        raise cv.Invalid("Maximum precision is milliseconds")
+    return TimePeriodMilliseconds(milliseconds=ms)
+
+
 def _period_ms(what: str) -> cv.All:
     """1 ms up to the longest PollingComponent interval. Unlike cv.poll_interval, without the never value: the loop
     must step, and the sensor timeout is compared with wrapping millisecond differences."""
     return cv.All(
+        cv.time_period,
+        _whole_ms,
         cv.time_period_range(cv.positive_time_period_milliseconds, min="1ms"),
         cv.Range(
             max=TimePeriodMilliseconds(milliseconds=cv.MAX_POLL_INTERVAL_MS),

@@ -116,11 +116,29 @@ CASES: dict[str, tuple[list[list[str]], str]] = {
         [[*PID, "update_interval: 1ms", "ti: 3ms"]],
         "The integral time ti = kp / ki (0.003s) must be at least 4ms",
     ),
+    # Times in ns are not cut to whole microseconds (kp 1: ki = 1 / ti stays below the gain limit).
+    "ti in ns too short": (
+        [[*PID, "ti: 1500ns"]],
+        "The integral time ti = kp / ki (1.5e-06s) must be at least 4ms",
+    ),
+    "sensor_timeout not whole milliseconds": (
+        [[*PID, "sensor_timeout: 1500000ns"]],
+        "Maximum precision is milliseconds",
+    ),
+    "update_interval not whole milliseconds": (
+        [[*PID, "update_interval: 1500us"]],
+        "Maximum precision is milliseconds",
+    ),
 }
 
 
 def _read(tmp_path: Path, loops: list[list[str]]) -> bool:
     """Writes the configuration with these loops and reads it; True if it is valid."""
+    return _config(tmp_path, loops) is not None
+
+
+def _config(tmp_path: Path, loops: list[list[str]]) -> dict | None:
+    """Writes the configuration with these loops and reads it; the validated configuration, or None."""
     text = HEADER + "control_loop:\n"
     for loop in loops:
         text += "".join(
@@ -130,7 +148,7 @@ def _read(tmp_path: Path, loops: list[list[str]]) -> bool:
     path.write_text(text, encoding="utf-8")
     CORE.reset()  # a test may read more than once
     CORE.config_path = path
-    return read_config({}) is not None
+    return read_config({})
 
 
 def test_valid_base(tmp_path: Path) -> None:
@@ -204,3 +222,28 @@ def test_update_interval_limit_on_a_grid() -> None:
                     if not valid:
                         failed.append((kp, ti, interval_ms, "accepted"))
     assert not failed, failed[:10]
+
+
+def _loop(tmp_path: Path, *lines: str) -> dict:
+    """The validated configuration of one PID loop with these lines added."""
+    config = _config(tmp_path, [[*PID, *lines]])
+    assert config is not None
+    return config["control_loop"][0]
+
+
+def test_times_in_nanoseconds(tmp_path: Path) -> None:
+    """A time given in ns means the same as in s: none of it is dropped below a microsecond."""
+    in_s = _loop(tmp_path, "ti: 10s", "td: 30s", "derivative_filter: 2s")
+    in_ns = _loop(
+        tmp_path,
+        "ti: 10000000000ns",
+        "td: 30000000000ns",
+        "derivative_filter: 2000000000ns",
+        "sensor_timeout: 5000000000ns",
+        "update_interval: 2000000000ns",
+    )
+    assert pid_loop.gains(in_ns) == pytest.approx(pid_loop.gains(in_s))
+    assert pid_loop.gains(in_ns)[2] == pytest.approx(30.0)
+    assert pid_loop.seconds(in_ns["derivative_filter"]) == pytest.approx(2.0)
+    assert in_ns["sensor_timeout"].total_milliseconds == 5000
+    assert in_ns[CONF_UPDATE_INTERVAL].total_milliseconds == 2000
