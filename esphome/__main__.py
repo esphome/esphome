@@ -2259,6 +2259,7 @@ def command_analyze_memory(args: ArgsProtocol, config: ConfigType) -> int:
     Compilation is fast if sources haven't changed (just relinking).
     """
     from esphome.analyze_memory.cli import MemoryAnalyzerCLI
+    from esphome.analyze_memory.helpers import describe_auto_ids
     from esphome.analyze_memory.ram_strings import RamStringsAnalyzer
 
     # Refuse an unsupported toolchain before paying for a full compile
@@ -2334,6 +2335,7 @@ def command_analyze_memory(args: ArgsProtocol, config: ConfigType) -> int:
         readelf_path,
         external_components,
         idedata=idedata,
+        id_labels=describe_auto_ids(config),
     )
     analyzer.analyze()
 
