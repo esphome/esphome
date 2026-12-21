@@ -3,6 +3,7 @@
 #include "esphome/components/logger/logger.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/time.h"
 
 namespace esphome::syslog {
@@ -65,12 +66,7 @@ size_t append_redacted_message(char *buf, size_t size, size_t pos, const char *m
   return pos;
 }
 
-void Syslog::setup() {
-  logger::global_logger->add_log_callback(
-      this, [](void *self, uint8_t level, const char *tag, const char *message, size_t message_len) {
-        static_cast<Syslog *>(self)->on_log(level, tag, message, message_len);
-      });
-}
+void Syslog::setup() { logger::global_logger->add_log_callback(bind_method<&Syslog::on_log>(this)); }
 
 void Syslog::on_log(uint8_t level, const char *tag, const char *message, size_t message_len) {
   this->log_(level, tag, message, message_len);
