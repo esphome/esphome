@@ -13,6 +13,7 @@
 #include <list>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace esphome {
@@ -92,13 +93,17 @@ template<size_t N, typename... Ts> class XorCondition : public Condition<Ts...> 
   std::array<Condition<Ts...> *, N> conditions_{};
 };
 
+// A callable larger than one pointer, or mutable, is moved to the heap and never freed;
+// create these once at setup.
 template<typename... Ts> class LambdaCondition : public Condition<Ts...> {
  public:
-  explicit LambdaCondition(std::function<bool(Ts...)> &&f) : f_(std::move(f)) {}
-  bool check(const Ts &...x) override { return this->f_(x...); }
+  template<typename F>
+    requires std::is_invocable_r_v<bool, std::decay_t<F> &, Ts &...>
+  explicit LambdaCondition(F &&f) : f_(Callback<bool(Ts...)>::create(std::forward<F>(f))) {}
+  bool check(const Ts &...x) override { return this->f_.call(x...); }
 
  protected:
-  std::function<bool(Ts...)> f_;
+  Callback<bool(Ts...)> f_;
 };
 
 /// Optimized lambda condition for stateless lambdas (no capture).
@@ -123,8 +128,6 @@ template<typename... Ts> class ForCondition : public Condition<Ts...>, public Co
     // Safe to use cached time - only called from Application::loop()
     this->check_internal_(App.get_loop_component_start_time());
   }
-
-  float get_setup_priority() const override { return setup_priority::DATA; }
 
   bool check(const Ts &...x) override {
     auto now = millis();
@@ -218,7 +221,10 @@ template<typename... Ts> class DelayAction : public Action<Ts...> {
 
     // Arguments are captured by value, as the original references may be gone when the delay ends. `mutable`
     // passes copies of non-const reference args (e.g. std::string&) to play_next_(const Ts&...) as lvalues.
-    auto f = [this, x...]() mutable { this->play_next_(x...); };
+    // The timer's key is this action, so the scheduler passes it back and the capture is only the arguments.
+    auto f = [x...](SchedulerCallback::Key key) mutable {
+      reinterpret_cast<DelayAction *>(key.value)->play_next_(x...);  // NOLINT(performance-no-int-to-ptr)
+    };
     // The owner is the running script (if any), so the blocking warning can name it; it propagates across
     // chained delays. Read after the delay is evaluated, so it is not held across that call.
     const uint32_t delay = this->delay_.value(x...);
@@ -232,14 +238,18 @@ template<typename... Ts> class DelayAction : public Action<Ts...> {
   void stop() override { App.scheduler.cancel_timeout(this); }
 };
 
+// A callable larger than one pointer, or mutable, is moved to the heap and never freed;
+// create these once at setup.
 template<typename... Ts> class LambdaAction : public Action<Ts...> {
  public:
-  explicit LambdaAction(std::function<void(Ts...)> &&f) : f_(std::move(f)) {}
+  template<typename F>
+    requires std::is_invocable_v<std::decay_t<F> &, Ts &...>
+  explicit LambdaAction(F &&f) : f_(Callback<void(Ts...)>::create(std::forward<F>(f))) {}
 
-  void play(const Ts &...x) override { this->f_(x...); }
+  void play(const Ts &...x) override { this->f_.call(x...); }
 
  protected:
-  std::function<void(Ts...)> f_;
+  Callback<void(Ts...)> f_;
 };
 
 /// Optimized lambda action for stateless lambdas (no capture).
@@ -493,7 +503,7 @@ template<typename... Ts> class WaitUntilAction : public Action<Ts...>, public Co
 
     // Store for later processing
     auto now = millis();
-    auto timeout = this->timeout_value_.optional_value(x...);
+    auto timeout = this->timeout_value_.value_or(x..., NO_TIMEOUT);
     this->var_queue_.emplace_back(now, timeout, x...);
 
     // Do immediate check with fresh timestamp - don't call loop() synchronously!
@@ -520,16 +530,16 @@ template<typename... Ts> class WaitUntilAction : public Action<Ts...>, public Co
     this->disable_loop();
   }
 
-  float get_setup_priority() const override { return setup_priority::DATA; }
-
   void play(const Ts &...x) override { /* ignore - see play_complex */ }
 
  protected:
+  // Plain sentinel instead of optional<uint32_t> keeps each queued wait 4 bytes smaller
+  static constexpr uint32_t NO_TIMEOUT = UINT32_MAX;
+
   struct QueueItem {
-    QueueItem(uint32_t start, optional<uint32_t> timeout, const Ts &...x)
-        : start(start), timeout(timeout), args(x...) {}
+    QueueItem(uint32_t start, uint32_t timeout, const Ts &...x) : start(start), timeout(timeout), args(x...) {}
     uint32_t start;
-    optional<uint32_t> timeout;
+    uint32_t timeout;
     std::tuple<stored_trigger_arg_t<Ts>...> args;
   };
 
@@ -549,7 +559,7 @@ template<typename... Ts> class WaitUntilAction : public Action<Ts...>, public Co
       auto timeout = it->timeout;
 
       // Check if timeout has expired
-      auto expired = timeout && (now - start) >= *timeout;
+      auto expired = timeout != NO_TIMEOUT && (now - start) >= timeout;
 
       // Keep waiting if not expired and condition not met
       if (!expired && !std::apply([this](auto &...args) { return this->condition_->check(args...); }, it->args)) {

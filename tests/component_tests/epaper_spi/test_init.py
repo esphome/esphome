@@ -165,7 +165,9 @@ def test_all_predefined_models(
 
         # Select an ESP32 variant on which all of this model's pins are valid
         # (some models default to high-numbered pins only present on the S3).
-        choose_variant_with_pins(_pins_for(model, config))
+        choose_variant_with_pins(
+            _pins_for(model, config), model.get_default("variants", None)
+        )
 
         run_schema_validation(config)
 
@@ -219,7 +221,9 @@ def test_individual_models(
 
     # Select an ESP32 variant on which all of this model's pins are valid
     # (some models default to high-numbered pins only present on the S3).
-    choose_variant_with_pins(_pins_for(model, config))
+    choose_variant_with_pins(
+        _pins_for(model, config), model.get_default("variants", None)
+    )
 
     # This should not raise any exceptions
     run_schema_validation(config)
@@ -1053,9 +1057,8 @@ def test_enable_pin_code_generation(
     pin_25 = pin_var_for(25)
     pin_26 = pin_var_for(26)
 
-    # Both pin objects must be passed to the display via set_enable_pins() as a
-    # std::vector initializer list, in the configured order.
-    assert f"set_enable_pins({{{pin_25}, {pin_26}}});" in main_cpp
+    # Both pin objects must be registered with the display, in the configured order.
+    assert re.findall(r"->register_enable_pin\((\w+)\);", main_cpp) == [pin_25, pin_26]
 
 
 def test_full_update_next_action_code_generation(

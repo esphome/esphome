@@ -341,10 +341,21 @@ def check_model_requirements(name: str, defaults: dict[str, Any]) -> None:
     These are the components in its ``requires`` default plus any pin expander used by its
     default pins, which is needed even if the user config overrides those pins.
 
+    A model built into a board also names the ESP32 variants it can be on in its ``variants``
+    default; on any other variant or platform it is refused.
+
     This runs during schema validation (before ID references are resolved) so that a
     model whose default pins live on a pin expander reports the missing expander clearly
     instead of a cryptic "Couldn't find ID" from the unresolved pin reference.
     """
+    if variants := defaults.get("variants"):
+        from esphome.components.esp32 import VARIANT_FRIENDLY, get_esp32_variant
+
+        if not CORE.is_esp32 or get_esp32_variant() not in variants:
+            names = " or ".join(
+                sorted(VARIANT_FRIENDLY[variant] for variant in variants)
+            )
+            raise cv.Invalid(f"{name} is only on the {names}")
     # ``raw_config`` is populated before any component schema runs during a real
     # validation, so presence of a required component is simply a top-level key.
     # When it is absent (e.g. a unit test that invokes the schema directly) there

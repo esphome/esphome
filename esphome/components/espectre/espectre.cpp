@@ -68,9 +68,9 @@ void ESPectreComponent::request_traffic_generator_target_mac(const std::string &
 }
 
 void ESPectreComponent::restore_target_mac_() {
-  if (this->target_mac_text_ == nullptr)
+  if (this->traffic_generator_target_mac_text_ == nullptr)
     return;
-  this->target_mac_pref_ = this->target_mac_text_->make_entity_preference<TargetMac>(
+  this->target_mac_pref_ = this->traffic_generator_target_mac_text_->make_entity_preference<TargetMac>(
       fnv1a_hash(this->runtime_.config().traffic_generator_target_mac));
   TargetMac saved;
   char buffer[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
@@ -102,6 +102,14 @@ void ESPectreComponent::setup() {
 }
 
 void ESPectreComponent::start_runtime_() {
+#if defined(USE_ESP32) && defined(USE_WIFI_BAND_MODE_SELECT)
+  // The SDK reapplies its band policy on startup, including after a runtime fault.
+  const auto mode = wifi::global_wifi_component->get_band_mode();
+  using Band = ::espectre::WifiBandPolicy;
+  this->set_wifi_band_policy(mode == WIFI_BAND_MODE_2G_ONLY   ? Band::BAND_2G
+                             : mode == WIFI_BAND_MODE_5G_ONLY ? Band::BAND_5G
+                                                              : Band::AUTO);
+#endif
 #if defined(USE_ESP32) && defined(USE_WIFI_RUNTIME_ROAMING_SUPPRESSION)
   // A sensor stays in one place, and each roaming scan takes the radio off-channel for
   // seconds, emptying the CSI window. Losing the access point still reconnects normally.
@@ -190,20 +198,20 @@ void ESPectreComponent::apply_pending_traffic_mode_() {
 }
 
 void ESPectreComponent::publish_traffic_mode_() {
-  if (this->traffic_mode_select_ == nullptr)
+  if (this->traffic_generator_mode_select_ == nullptr)
     return;
-  this->traffic_mode_select_->publish_state(
+  this->traffic_generator_mode_select_->publish_state(
       ::espectre::traffic_generator_mode_name(this->runtime_.config().traffic_generator_mode));
 }
 #endif
 
 #ifdef USE_NUMBER
-static void restore_motion_hits(number::Number *number, ESPPreferenceObject &pref, uint8_t &hits) {
+static void restore_motion_hits(number::Number *number, ESPPreferenceObject &pref, uint8_t &hits, uint8_t maximum) {
   if (number == nullptr)
     return;
   pref = number->make_entity_preference<uint8_t>(hits);
   uint8_t saved;
-  if (pref.load(&saved) && saved >= ::espectre::RUNTIME_MOTION_HITS_MIN && saved <= ::espectre::RUNTIME_MOTION_HITS_MAX)
+  if (pref.load(&saved) && saved >= ::espectre::RUNTIME_MOTION_HITS_MIN && saved <= maximum)
     hits = saved;
 }
 #endif
@@ -212,15 +220,18 @@ void ESPectreComponent::restore_controls_() {
   // Saved values are keyed by the YAML value, so a YAML change discards what the entities saved.
   auto &config = this->runtime_.config();
 #ifdef USE_NUMBER
-  restore_motion_hits(this->motion_on_hits_number_, this->motion_on_hits_pref_, config.motion_on_hits);
-  restore_motion_hits(this->motion_off_hits_number_, this->motion_off_hits_pref_, config.motion_off_hits);
+  restore_motion_hits(this->motion_on_hits_number_, this->motion_on_hits_pref_, config.motion_on_hits,
+                      config.motion_hits_max);
+  restore_motion_hits(this->motion_off_hits_number_, this->motion_off_hits_pref_, config.motion_off_hits,
+                      config.motion_hits_max);
 #endif
 #ifdef USE_SELECT
-  restore_select_choice(this->traffic_mode_select_, this->traffic_mode_pref_, config.traffic_generator_mode,
-                        [this](::espectre::TrafficGeneratorMode mode) {
-                          return ::espectre::runtime_traffic_generator_mode_valid(mode) &&
-                                 this->traffic_mode_select_->has_option(::espectre::traffic_generator_mode_name(mode));
-                        });
+  restore_select_choice(
+      this->traffic_generator_mode_select_, this->traffic_mode_pref_, config.traffic_generator_mode,
+      [this](::espectre::TrafficGeneratorMode mode) {
+        return ::espectre::runtime_traffic_generator_mode_valid(mode) &&
+               this->traffic_generator_mode_select_->has_option(::espectre::traffic_generator_mode_name(mode));
+      });
   // Without this the SDK rejects every detector change once the runtime runs.
   if (this->detection_algorithm_select_ != nullptr)
     config.runtime_detector_selection_enabled = true;
@@ -292,12 +303,12 @@ void ESPectreComponent::apply_pending_controls_() {
     const char *value = (target[0] & 1) == 0 ? format_target_mac(target, buffer) : nullptr;
     if (value != nullptr && this->runtime_.set_traffic_generator_target_mac(value)) {
       this->target_mac_pref_.save(&target);
-      this->target_mac_text_->publish_state(value);
+      this->traffic_generator_target_mac_text_->publish_state(value);
     } else {
       if (value != nullptr) {
         ESP_LOGW(TAG, "Target MAC '%s' was rejected", value);
       }
-      this->target_mac_text_->publish_state(this->target_mac_text_->state);
+      this->traffic_generator_target_mac_text_->publish_state(this->traffic_generator_target_mac_text_->state);
     }
   }
 #endif
@@ -327,7 +338,7 @@ void ESPectreComponent::publish_controls_() {
   const auto &value = this->runtime_.config().traffic_generator_target_mac;
   TargetMac target;
   char buffer[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
-  PUBLISH_STATE(this->target_mac_text_,
+  PUBLISH_STATE(this->traffic_generator_target_mac_text_,
                 parse_target_mac(value, target) ? format_target_mac(target, buffer) : value.c_str());
 #endif
 #ifdef USE_SWITCH
@@ -420,6 +431,10 @@ void ESPectreComponent::on_calibration_finished(const ::espectre::RuntimeSnapsho
     ESP_LOGI(TAG, "Calibration complete");
     return;
   }
+  // Losing Wi-Fi can cancel calibration without changing the previous warning state.
+  if (snapshot.calibration_result == ::espectre::CalibrationResult::CANCELLED)
+    return;
+
   // After a successful calibration, a failed one keeps that calibrated threshold.
   if (!this->calibrated_)
     this->status_set_warning(LOG_STR("Calibration failed"));
@@ -492,12 +507,12 @@ void ESPectreComponent::dump_config() {
   LOG_NUMBER("  ", "Motion off hits", this->motion_off_hits_number_);
 #endif
 #ifdef USE_SELECT
-  LOG_SELECT("  ", "Traffic generator mode", this->traffic_mode_select_);
+  LOG_SELECT("  ", "Traffic generator mode", this->traffic_generator_mode_select_);
   LOG_SELECT("  ", "Detection algorithm", this->detection_algorithm_select_);
   LOG_SELECT("  ", "CSI sample spacing", this->csi_sample_spacing_select_);
 #endif
 #ifdef USE_ESPECTRE_TARGET_MAC_TEXT
-  LOG_TEXT("  ", "Traffic generator target MAC", this->target_mac_text_);
+  LOG_TEXT("  ", "Traffic generator target MAC", this->traffic_generator_target_mac_text_);
 #endif
 #ifdef USE_SWITCH
   LOG_SWITCH("  ", "Sensing", this->sensing_switch_);

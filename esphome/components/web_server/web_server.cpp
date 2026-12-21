@@ -14,6 +14,7 @@
 #include "esphome/core/util.h"
 
 #include <cstdlib>
+#include <type_traits>
 
 #ifdef USE_LIGHT
 #include "esphome/components/light/light_json_schema.h"
@@ -72,9 +73,7 @@ template<typename Call, size_t N>
 static bool run_action(const UrlMatch &match, Call &call, const ActionEntry<Call> (&table)[N]) {
   for (const auto &entry : table) {
     if (match.method_equals(reinterpret_cast<ProgmemStr>(entry.name))) {
-      Call &(Call::*action)();
-      progmem_memcpy(&action, &entry.action, sizeof(action));
-      (call.*action)();
+      (call.*progmem_load(&entry.action))();
       return true;
     }
   }
@@ -235,7 +234,7 @@ json::SerializationBuffer<> WebServer::get_config_json() {
   root[ESPHOME_F("ota")] = true;
 #endif
   root[ESPHOME_F("log")] = this->expose_log_;
-  root[ESPHOME_F("lang")] = "en";
+  root[ESPHOME_F("lang")] = ESPHOME_F("en");
   root[ESPHOME_F("uptime")] = uptime_seconds();
 
   return builder.serialize();
@@ -246,10 +245,7 @@ void WebServer::setup() {
 
 #ifdef USE_LOGGER
   if (logger::global_logger != nullptr && this->expose_log_) {
-    logger::global_logger->add_log_callback(
-        this, [](void *self, uint8_t level, const char *tag, const char *message, size_t message_len) {
-          static_cast<WebServer *>(self)->on_log(level, tag, message, message_len);
-        });
+    logger::global_logger->add_log_callback(bind_method<&WebServer::on_log>(this));
   }
 #endif
 
@@ -259,31 +255,28 @@ void WebServer::setup() {
   // arbitrary URLs and must get the redirect without credentials.
   this->base_->get_server()->onNotFound([this](AsyncWebServerRequest *request) { this->handle_not_found_(request); });
 #endif
+}
 
-  // OTA is now handled by the web_server OTA platform
-
-  // doesn't need defer functionality - if the queue is full, the client JS knows it's alive because it's clearly
-  // getting a lot of events
-  this->set_interval(10000, [this]() {
-    if (this->events_.empty())
-      return;
-    char buf[32];
-    auto uptime = uptime_seconds();
-    size_t len = buf_append_printf(buf, sizeof(buf), 0, "{\"uptime\":%" PRIu32 "}", uptime);
-    this->events_.try_send_nodefer(buf, len, "ping", millis(), 30000);
-  });
+// No defer: if the queue is full, the client already knows the device is alive from the other events
+void WebServer::send_ping_(uint32_t now) {
+  char buf[32];
+  size_t len = buf_append_printf(buf, sizeof(buf), 0, "{\"uptime\":%" PRIu32 "}", uptime_seconds());
+  this->events_.try_send_nodefer(buf, len, ESPHOME_PSTR("ping"), now, 30000);
 }
 void WebServer::loop() {
   bool keep_looping = this->events_.loop();
+  const uint32_t now = App.get_loop_component_start_time();
+  if (!this->events_.empty() && this->ping_.allow(now))
+    this->send_ping_(now);
 #ifdef USE_WEBSERVER_CAPTIVE
   this->dns_.loop();
   keep_looping |= this->dns_.is_running();
 #endif
   // No SSE clients connected (and no captive DNS to serve); stop looping until a new client connects via
   // enable_loop_soon_any_context(). This is safe because:
-  // - set_interval/set_timeout/defer run via the Scheduler, independent of loop()
+  // - set_timeout/defer run via the Scheduler, independent of loop()
   // - deferrable_send_state early-outs when no clients are connected
-  // - try_send_nodefer (log, ping) iterates sessions which are empty
+  // - try_send_nodefer (log) iterates sessions which are empty
   // - REST API handlers use defer() which runs via the Scheduler
   if (!keep_looping)
     this->disable_loop();
@@ -331,7 +324,7 @@ void WebServer::on_log(uint8_t level, const char *tag, const char *message, size
   // (ESP8266's SYS context and RP2's network IRQ log here directly)
   if (!is_main_loop_thread())
     return;
-  this->events_.try_send_nodefer(message, std::min(message_len, LOG_EVENT_MAX_LEN), "log", millis());
+  this->events_.try_send_nodefer(message, std::min(message_len, LOG_EVENT_MAX_LEN), ESPHOME_PSTR("log"), millis());
 }
 #endif
 
@@ -354,7 +347,7 @@ void WebServer::handle_index_request(AsyncWebServerRequest *request) {
 #endif
   request->send(response);
 }
-#elif USE_WEBSERVER_VERSION >= 2
+#else
 void WebServer::handle_index_request(AsyncWebServerRequest *request) {
   AsyncWebServerResponse *response = request->beginResponse(200, ESPHOME_F("text/html"), ESPHOME_WEBSERVER_INDEX_HTML,
                                                             ESPHOME_WEBSERVER_INDEX_HTML_SIZE);
@@ -485,6 +478,16 @@ static void set_json_icon_state_value(JsonObject root, EntityBase *obj, ProgmemS
   root[ESPHOME_F("state")] = state;
 }
 
+// The value with its unit, or "NA" when it is unknown
+[[maybe_unused]] static void value_or_na_to_buf(std::span<char, VALUE_ACCURACY_MAX_LEN> buf, float value,
+                                                int8_t accuracy, StringRef uom = StringRef()) {
+  if (std::isnan(value)) {
+    buf_append_str(buf.data(), buf.size(), 0, "NA");
+  } else {
+    value_accuracy_with_uom_to_buf(buf, value, accuracy, uom);
+  }
+}
+
 // Helper to get request detail parameter
 [[maybe_unused]] static JsonDetail get_request_detail(AsyncWebServerRequest *request) {
   return request->arg(ESPHOME_F("detail")) == "all" ? DETAIL_ALL : DETAIL_STATE;
@@ -524,10 +527,8 @@ void WebServer::sensor_json_(sensor::Sensor *obj, float value, JsonDetail start_
 
   const auto uom_ref = obj->get_unit_of_measurement_ref();
   char buf[VALUE_ACCURACY_MAX_LEN];
-  const char *state = std::isnan(value)
-                          ? "NA"
-                          : (value_accuracy_with_uom_to_buf(buf, value, obj->get_accuracy_decimals(), uom_ref), buf);
-  set_json_icon_state_value(root, obj, ESPHOME_F("sensor"), state, value, start_config);
+  value_or_na_to_buf(buf, value, obj->get_accuracy_decimals(), uom_ref);
+  set_json_icon_state_value(root, obj, ESPHOME_F("sensor"), static_cast<const char *>(buf), value, start_config);
   if (start_config == DETAIL_ALL) {
     this->add_sorting_info_(root, obj);
     if (!uom_ref.empty())
@@ -852,7 +853,7 @@ void WebServer::light_json_(light::LightState *obj, JsonDetail start_config, jso
   light::LightJSONSchema::dump_json(*obj, root);
   if (start_config == DETAIL_ALL) {
     JsonArray opt = root[ESPHOME_F("effects")].to<JsonArray>();
-    opt.add(linked("None"));
+    opt.add(linked(ESPHOME_F("None")));
     for (auto const &option : obj->get_effects()) {
       opt.add(linked(option->get_name()));
     }
@@ -915,8 +916,9 @@ void WebServer::cover_all_json_generator(WebServer *web_server, void *source, js
 void WebServer::cover_json_(cover::Cover *obj, JsonDetail start_config, json::JsonBuilder &builder) {
   JsonObject root = builder.root();
 
-  set_json_icon_state_value(root, obj, ESPHOME_F("cover"), linked(obj->is_fully_closed() ? "CLOSED" : "OPEN"),
-                            obj->position, start_config);
+  set_json_icon_state_value(root, obj, ESPHOME_F("cover"),
+                            linked(obj->is_fully_closed() ? ESPHOME_F("CLOSED") : ESPHOME_F("OPEN")), obj->position,
+                            start_config);
   root[ESPHOME_F("current_operation")] = linked(cover::cover_operation_to_str(obj->current_operation));
 
   if (obj->get_traits().get_supports_position())
@@ -978,15 +980,13 @@ void WebServer::number_json_(number::Number *obj, JsonDetail start_config, json:
   // Need two buffers: one for value, one for state with UOM
   char val_buf[VALUE_ACCURACY_MAX_LEN];
   char state_buf[VALUE_ACCURACY_MAX_LEN];
-  JsonString val_str = linked("NaN");
-  JsonString state_str = linked("NA");
-  if (!std::isnan(value)) {
+  if (std::isnan(value)) {
+    buf_append_str(val_buf, sizeof(val_buf), 0, "NaN");
+  } else {
     value_accuracy_to_buf(val_buf, value, accuracy);
-    value_accuracy_with_uom_to_buf(state_buf, value, accuracy, uom_ref);
-    val_str = JsonString(val_buf);
-    state_str = JsonString(state_buf);
   }
-  set_json_icon_state_value(root, obj, ESPHOME_F("number"), state_str, val_str, start_config);
+  value_or_na_to_buf(state_buf, value, accuracy, uom_ref);
+  set_json_icon_state_value(root, obj, ESPHOME_F("number"), JsonString(state_buf), JsonString(val_buf), start_config);
   if (start_config == DETAIL_ALL) {
     // ArduinoJson copies the string immediately, so we can reuse val_buf
     root[ESPHOME_F("min_value")] = (value_accuracy_to_buf(val_buf, obj->traits.get_min_value(), accuracy), val_buf);
@@ -1130,17 +1130,20 @@ void WebServer::handle_datetime_request(AsyncWebServerRequest *request, const Ur
       return;
     }
 
-    auto call = obj->make_call();
-
     const auto &value = request->arg(ESPHOME_F("value"));
     // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
     if (value.length() == 0) {  // NOLINT(readability-container-size-empty)
       request->send(409);
       return;
     }
-    call.set_datetime(value.c_str(), value.length());
-
-    DEFER_ACTION(call, call.perform());
+    ESPTime t{};
+    if (ESPTime::strptime(value.c_str(), value.length(), t)) {
+      // A DateTimeCall is too big for the scheduler's inline slot; defer the packed fields and build it there
+      datetime::DateTimeEntityRestoreState v{t.year, t.month, t.day_of_month, t.hour, t.minute, t.second};
+      this->defer([obj, v]() mutable { v.to_call(obj).perform(); });
+    } else {
+      ESP_LOGE(TAG, "Could not convert the time string to an ESPTime object");
+    }
     request->send(200);
     return;
   }
@@ -1413,15 +1416,12 @@ void WebServer::climate_json_(climate::Climate *obj, JsonDetail start_config, js
     root[ESPHOME_F("swing_mode")] = linked(climate_swing_mode_to_string(obj->swing_mode));
   }
   if (traits.has_feature_flags(climate::CLIMATE_SUPPORTS_CURRENT_TEMPERATURE)) {
-    root[ESPHOME_F("current_temperature")] =
-        std::isnan(obj->current_temperature)
-            ? "NA"
-            : (value_accuracy_to_buf(temp_buf, obj->current_temperature, current_accuracy), temp_buf);
+    value_or_na_to_buf(temp_buf, obj->current_temperature, current_accuracy);
+    root[ESPHOME_F("current_temperature")] = temp_buf;
   }
   if (traits.has_feature_flags(climate::CLIMATE_SUPPORTS_CURRENT_HUMIDITY)) {
-    root[ESPHOME_F("current_humidity")] = std::isnan(obj->current_humidity)
-                                              ? "NA"
-                                              : (value_accuracy_to_buf(temp_buf, obj->current_humidity, 0), temp_buf);
+    value_or_na_to_buf(temp_buf, obj->current_humidity, 0);
+    root[ESPHOME_F("current_humidity")] = temp_buf;
   }
   if (traits.has_feature_flags(climate::CLIMATE_SUPPORTS_TWO_POINT_TARGET_TEMPERATURE |
                                climate::CLIMATE_REQUIRES_TWO_POINT_TARGET_TEMPERATURE)) {
@@ -1571,8 +1571,9 @@ void WebServer::valve_all_json_generator(WebServer *web_server, void *source, js
 void WebServer::valve_json_(valve::Valve *obj, JsonDetail start_config, json::JsonBuilder &builder) {
   JsonObject root = builder.root();
 
-  set_json_icon_state_value(root, obj, ESPHOME_F("valve"), linked(obj->is_fully_closed() ? "CLOSED" : "OPEN"),
-                            obj->position, start_config);
+  set_json_icon_state_value(root, obj, ESPHOME_F("valve"),
+                            linked(obj->is_fully_closed() ? ESPHOME_F("CLOSED") : ESPHOME_F("OPEN")), obj->position,
+                            start_config);
   root[ESPHOME_F("current_operation")] = linked(valve::valve_operation_to_str(obj->current_operation));
 
   if (obj->get_traits().get_supports_position())
@@ -1760,187 +1761,136 @@ void WebServer::water_heater_json_(water_heater::WaterHeater *obj, JsonDetail st
 }
 #endif
 
-#ifdef USE_INFRARED
-void WebServer::handle_infrared_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (infrared::Infrared *obj : App.get_infrareds()) {
+#if defined(USE_INFRARED) || defined(USE_RADIO_FREQUENCY)
+// The shared helpers only save flash when both domains call them; with one, inline them into their only caller
+#if defined(USE_INFRARED) && defined(USE_RADIO_FREQUENCY)
+#define IR_RF_SHARED_HELPER
+#else
+#define IR_RF_SHARED_HELPER ESPHOME_ALWAYS_INLINE inline
+#endif
+
+template<auto SET_FREQUENCY, typename Entities>
+void WebServer::handle_ir_rf_request_(AsyncWebServerRequest *request, const UrlMatch &match, const Entities &entities,
+                                      ParamNameType frequency_param) {
+  using Entity = std::remove_pointer_t<typename Entities::value_type>;
+  for (Entity *obj : entities) {
     auto entity_match = match.match_entity(obj);
     if (!entity_match.matched)
       continue;
 
-    if (request->method() == HTTP_GET && entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->infrared_json_(obj, detail, builder);
-      send_json(request, builder);
+    IrRfTransmitArgs args;
+    if (!this->ir_rf_request_(
+            request, match, entity_match.action_is_empty, obj, frequency_param, args,
+            [](WebServer *web_server, ir_rf_base::IrRfEntity *entity, JsonDetail detail, json::JsonBuilder &builder) {
+              web_server->ir_rf_json_(static_cast<Entity *>(entity), detail, builder);
+            }))
       return;
-    }
-    if (!match.method_equals(ESPHOME_F("transmit"))) {
-      request->send(404);
-      return;
-    }
 
-    // Only allow transmit if the device supports it
-    if (!obj->has_transmitter()) {
-      request->send(400, ESPHOME_F("text/plain"), ESPHOME_F("Device does not support transmission"));
-      return;
-    }
-
-    // Parse parameters
     auto call = obj->make_call();
-
-    // Parse carrier frequency (optional)
-    {
-      auto value = parse_number<uint32_t>(request->arg(ESPHOME_F("carrier_frequency")).c_str());
-      if (value.has_value()) {
-        call.set_carrier_frequency(*value);
-      }
-    }
-
-    // Parse repeat count (optional, defaults to 1)
-    {
-      auto value = parse_number<uint32_t>(request->arg(ESPHOME_F("repeat_count")).c_str());
-      if (value.has_value()) {
-        call.set_repeat_count(*value);
-      }
-    }
-
-    // Parse base64url-encoded raw timings (required)
-    // Base64url is URL-safe: uses A-Za-z0-9-_ (no special characters needing escaping)
-    const auto &data_arg = request->arg(ESPHOME_F("data"));
-
-    // Validate base64url is not empty (also catches missing parameter since arg() returns empty string)
-    // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
-    if (data_arg.length() == 0) {  // NOLINT(readability-container-size-empty)
-      request->send(400, ESPHOME_F("text/plain"), ESPHOME_F("Missing or empty 'data' parameter"));
-      return;
-    }
-
-    // Defer to main loop for thread safety. Move encoded string into lambda to ensure
-    // it outlives the call - set_raw_timings_base64url stores a pointer, so the string
-    // must remain valid until perform() completes.
-    // ESP8266 also needs this because ESPAsyncWebServer callbacks run in "sys" context.
-    this->defer([call, encoded = std::string(data_arg.c_str(), data_arg.length())]() mutable {
-      call.set_raw_timings_base64url(encoded);
+    if (args.frequency.has_value())
+      (call.*SET_FREQUENCY)(*args.frequency);
+    call.set_repeat_count(args.repeat_count);
+    // Defer to the main loop for thread safety; ESP8266 needs it too, since ESPAsyncWebServer callbacks run in "sys"
+    // context. set_raw_timings_base64url stores a pointer, so the lambda owns the string until perform() is done.
+    this->defer([call, data = args.take_data()]() mutable {
+      call.set_raw_timings_base64url(data);
       call.perform();
     });
-
-    request->send(200);
     return;
   }
   request->send(404);
 }
 
-void WebServer::infrared_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
-  // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
-  web_server->infrared_json_(static_cast<infrared::Infrared *>(source), DETAIL_ALL, builder);
+IR_RF_SHARED_HELPER bool WebServer::ir_rf_request_(AsyncWebServerRequest *request, const UrlMatch &match,
+                                                   bool action_is_empty, ir_rf_base::IrRfEntity *obj,
+                                                   ParamNameType frequency_param, IrRfTransmitArgs &args,
+                                                   IrRfJsonFn json_fn) {
+  if (request->method() == HTTP_GET && action_is_empty) {
+    auto detail = get_request_detail(request);
+    json::JsonBuilder builder;
+    json_fn(this, obj, detail, builder);
+    send_json(request, builder);
+    return false;
+  }
+  if (!match.method_equals(ESPHOME_F("transmit"))) {
+    request->send(404);
+    return false;
+  }
+  ProgmemStr error = nullptr;
+  if (!obj->get_supports_transmitter()) {
+    error = ESPHOME_F("Device does not support transmission");
+  } else {
+    // Base64url-encoded raw timings (required); base64url uses only URL-safe characters
+#ifdef USE_ESP32
+    args.data = request->arg(ESPHOME_F("data"));
+#else
+    const auto &data_arg = request->arg(ESPHOME_F("data"));
+    args.data = data_arg.c_str();
+    args.data_len = data_arg.length();
+#endif
+    // Also catches a missing parameter, since arg() returns an empty string
+    if (!args.has_data())
+      error = ESPHOME_F("Missing or empty 'data' parameter");
+  }
+  if (error != nullptr) {
+    request->send(400, ESPHOME_F("text/plain"), error);
+    return false;
+  }
+  args.frequency = parse_number<uint32_t>(request->arg(frequency_param).c_str());
+  // A call starts at one transmission, so a missing or invalid repeat_count keeps that
+  args.repeat_count = parse_number<uint32_t>(request->arg(ESPHOME_F("repeat_count")).c_str()).value_or(1);
+  // The caller queues the transmit; nothing after this point can fail
+  request->send(200);
+  return true;
 }
 
-void WebServer::infrared_json_(infrared::Infrared *obj, JsonDetail start_config, json::JsonBuilder &builder) {
+IR_RF_SHARED_HELPER JsonObject WebServer::ir_rf_common_json_(ir_rf_base::IrRfEntity *obj, ProgmemStr domain,
+                                                             JsonDetail start_config, json::JsonBuilder &builder) {
   JsonObject root = builder.root();
-
-  set_json_icon_state_value(root, obj, ESPHOME_F("infrared"), "", 0, start_config);
-
+  set_json_icon_state_value(root, obj, domain, "", 0, start_config);
   root[ESPHOME_F("supports_transmitter")] = obj->get_supports_transmitter();
   root[ESPHOME_F("supports_receiver")] = obj->get_supports_receiver();
-
   if (start_config == DETAIL_ALL) {
     this->add_sorting_info_(root, obj);
   }
+  return root;
+}
+#undef IR_RF_SHARED_HELPER
+#endif
+
+#ifdef USE_INFRARED
+void WebServer::handle_infrared_request(AsyncWebServerRequest *request, const UrlMatch &match) {
+  this->handle_ir_rf_request_<&infrared::InfraredCall::set_carrier_frequency>(request, match, App.get_infrareds(),
+                                                                              ESPHOME_F("carrier_frequency"));
+}
+
+void WebServer::infrared_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
+  // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
+  web_server->ir_rf_json_(static_cast<infrared::Infrared *>(source), DETAIL_ALL, builder);
+}
+
+void WebServer::ir_rf_json_(infrared::Infrared *obj, JsonDetail start_config, json::JsonBuilder &builder) {
+  this->ir_rf_common_json_(obj, ESPHOME_F("infrared"), start_config, builder);
 }
 #endif
 
 #ifdef USE_RADIO_FREQUENCY
 void WebServer::handle_radio_frequency_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (radio_frequency::RadioFrequency *obj : App.get_radio_frequencies()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
-      continue;
-
-    if (request->method() == HTTP_GET && entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->radio_frequency_json_(obj, detail, builder);
-      send_json(request, builder);
-      return;
-    }
-    if (!match.method_equals(ESPHOME_F("transmit"))) {
-      request->send(404);
-      return;
-    }
-
-    // Only allow transmit if the device supports it
-    if (!(obj->get_capability_flags() & radio_frequency::CAPABILITY_TRANSMITTER)) {
-      request->send(400, ESPHOME_F("text/plain"), ESPHOME_F("Device does not support transmission"));
-      return;
-    }
-
-    auto call = obj->make_call();
-
-    // Parse carrier frequency (optional — overrides IC default)
-    {
-      auto value = parse_number<uint32_t>(request->arg(ESPHOME_F("frequency")).c_str());
-      if (value.has_value()) {
-        call.set_frequency(*value);
-      }
-    }
-
-    // Parse repeat count (optional, defaults to 1)
-    {
-      auto value = parse_number<uint32_t>(request->arg(ESPHOME_F("repeat_count")).c_str());
-      if (value.has_value()) {
-        call.set_repeat_count(*value);
-      }
-    }
-
-    // Parse base64url-encoded raw timings (required)
-    // Base64url is URL-safe: uses A-Za-z0-9-_ (no special characters needing escaping)
-    const auto &data_arg = request->arg(ESPHOME_F("data"));
-
-    // Validate base64url is not empty (also catches missing parameter since arg() returns empty string)
-    // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
-    if (data_arg.length() == 0) {  // NOLINT(readability-container-size-empty)
-      request->send(400, ESPHOME_F("text/plain"), ESPHOME_F("Missing or empty 'data' parameter"));
-      return;
-    }
-
-    // Defer to main loop for thread safety. Move encoded string into lambda to ensure
-    // it outlives the call - set_raw_timings_base64url stores a pointer, so the string
-    // must remain valid until perform() completes.
-    // ESP8266 also needs this because ESPAsyncWebServer callbacks run in "sys" context.
-    this->defer([call, encoded = std::string(data_arg.c_str(), data_arg.length())]() mutable {
-      call.set_raw_timings_base64url(encoded);
-      call.perform();
-    });
-
-    request->send(200);
-    return;
-  }
-  request->send(404);
+  this->handle_ir_rf_request_<&radio_frequency::RadioFrequencyCall::set_frequency>(
+      request, match, App.get_radio_frequencies(), ESPHOME_F("frequency"));
 }
 
 void WebServer::radio_frequency_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
   // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
-  web_server->radio_frequency_json_(static_cast<radio_frequency::RadioFrequency *>(source), DETAIL_ALL, builder);
+  web_server->ir_rf_json_(static_cast<radio_frequency::RadioFrequency *>(source), DETAIL_ALL, builder);
 }
 
-void WebServer::radio_frequency_json_(radio_frequency::RadioFrequency *obj, JsonDetail start_config,
-                                      json::JsonBuilder &builder) {
-  JsonObject root = builder.root();
-
-  set_json_icon_state_value(root, obj, ESPHOME_F("radio_frequency"), "", 0, start_config);
-
+void WebServer::ir_rf_json_(radio_frequency::RadioFrequency *obj, JsonDetail start_config, json::JsonBuilder &builder) {
+  JsonObject root = this->ir_rf_common_json_(obj, ESPHOME_F("radio_frequency"), start_config, builder);
   const auto &traits = obj->get_traits();
-  auto caps = obj->get_capability_flags();
-
-  root[ESPHOME_F("supports_transmitter")] = bool(caps & radio_frequency::CAPABILITY_TRANSMITTER);
-  root[ESPHOME_F("supports_receiver")] = bool(caps & radio_frequency::CAPABILITY_RECEIVER);
   if (traits.get_frequency_min_hz() != 0) {
     root[ESPHOME_F("frequency_min")] = traits.get_frequency_min_hz();
     root[ESPHOME_F("frequency_max")] = traits.get_frequency_max_hz();
-  }
-
-  if (start_config == DETAIL_ALL) {
-    this->add_sorting_info_(root, obj);
   }
 }
 #endif

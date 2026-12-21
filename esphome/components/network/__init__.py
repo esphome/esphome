@@ -130,18 +130,30 @@ def has_active_interface() -> bool:
     return CORE.is_esp32 and len(CORE.config.get(DOMAIN, {}).get(CONF_PRIORITY, [])) > 1
 
 
-async def register_active_interface_listener(listener: cg.MockObj) -> bool:
-    """Register an ActiveInterfaceListener with the NetworkComponent.
+async def request_active_interface_listener() -> cg.MockObj | None:
+    """Reserve an active interface callback slot; call once per callback from to_code.
 
-    The listener is notified from the main loop when the interface holding the
-    default route changes. Returns False, and registers nothing, when
-    has_active_interface() is False; the caller then needs another way to
-    follow interface changes.
+    Returns the NetworkComponent to pass the callback to with add_active_interface_callback(),
+    called from the main loop when the interface holding the default route changes. Returns
+    None, and reserves nothing, when has_active_interface() is False; the caller then needs
+    another way to follow interface changes.
     """
     if not has_active_interface():
-        return False
+        return None
     _request_active_interface_listener_slot()
-    network = await cg.get_variable(CORE.config[DOMAIN][CONF_ID])
+    return await cg.get_variable(CORE.config[DOMAIN][CONF_ID])
+
+
+async def register_active_interface_listener(listener: cg.MockObj) -> bool:
+    """Deprecated, removed in 2027.7.0: use request_active_interface_listener() and
+    add_active_interface_callback() instead."""
+    _LOGGER.warning(
+        "network.register_active_interface_listener() is deprecated and will be removed in "
+        "2027.7.0; use network.request_active_interface_listener() and "
+        "add_active_interface_callback() instead"
+    )
+    if (network := await request_active_interface_listener()) is None:
+        return False
     cg.add(network.add_active_interface_listener(listener))
     return True
 
@@ -723,5 +735,4 @@ async def to_code(config: ConfigType) -> None:
 
 @coroutine_with_priority(CoroPriority.NETWORK_SERVICES)
 async def network_component_to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    await cg.new_component(config)

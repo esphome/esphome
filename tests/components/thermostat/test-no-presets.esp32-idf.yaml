@@ -1,0 +1,2 @@
+packages:
+  thermostat: !include common-no-presets.yaml

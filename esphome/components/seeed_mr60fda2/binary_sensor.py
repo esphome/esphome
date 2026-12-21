@@ -25,6 +25,6 @@ CONFIG_SCHEMA = {
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_MR60FDA2_ID])
 
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
-    await binary_sensors(CONF_PEOPLE_EXIST, hub.set_people_exist_binary_sensor)
-    await binary_sensors(CONF_FALL_DETECTED, hub.set_fall_detected_binary_sensor)
+    await binary_sensor.sub_binary_sensors(config, hub=hub).each(
+        CONF_PEOPLE_EXIST, CONF_FALL_DETECTED
+    )

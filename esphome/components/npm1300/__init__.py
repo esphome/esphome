@@ -365,13 +365,11 @@ automation.register_apply_action(
         {
             cv.Required(CONF_ID): cv.use_id(NPM1300Component),
             cv.Required(CONF_DURATION): cv.templatable(
-                cv.All(
+                cv.time_period_range(
                     cv.positive_time_period_milliseconds,
-                    cv.Range(
-                        min=cv.TimePeriod(milliseconds=HIBERNATE_TICK_MS),
-                        max=cv.TimePeriod(
-                            milliseconds=HIBERNATE_TICK_MS * HIBERNATE_MAX_TICKS
-                        ),
+                    min=cv.TimePeriod(milliseconds=HIBERNATE_TICK_MS),
+                    max=cv.TimePeriod(
+                        milliseconds=HIBERNATE_TICK_MS * HIBERNATE_MAX_TICKS
                     ),
                 )
             ),

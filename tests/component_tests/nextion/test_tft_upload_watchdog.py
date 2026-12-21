@@ -2,11 +2,12 @@
 
 import pytest
 
+from esphome.components.esp32.const import KEY_ESP32, KEY_TASK_WDT_TIMEOUT_MS
 from esphome.components.nextion.base_component import CONF_TFT_UPLOAD_WATCHDOG_TIMEOUT
 from esphome.components.nextion.display import FINAL_VALIDATE_SCHEMA
 import esphome.config_validation as cv
 from esphome.const import CONF_WATCHDOG_TIMEOUT, PLATFORM_ESP32, PlatformFramework
-from esphome.core import TimePeriod, TimePeriodMilliseconds
+from esphome.core import CORE, TimePeriod, TimePeriodMilliseconds
 from tests.component_tests.types import SetCoreConfigCallable
 
 NEXTION_CONFIG = {CONF_TFT_UPLOAD_WATCHDOG_TIMEOUT: TimePeriodMilliseconds(seconds=30)}
@@ -20,6 +21,10 @@ def _esp32(set_core_config: SetCoreConfigCallable, watchdog_seconds: int) -> Non
                 CONF_WATCHDOG_TIMEOUT: TimePeriod(seconds=watchdog_seconds)
             }
         },
+    )
+    # Recorded while the esp32 config is validated, which these tests skip
+    CORE.data.setdefault(KEY_ESP32, {})[KEY_TASK_WDT_TIMEOUT_MS] = (
+        watchdog_seconds * 1000
     )
 
 

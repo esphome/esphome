@@ -259,6 +259,11 @@ class RadioHardware {
     if (addr == REG_FIFO_ADDR_PTR) {
       this->rx_pos_ = 0;
     }
+    // Its flags clear when 1 is written to them
+    if (addr == REG_IRQ_FLAGS_1) {
+      this->regs[addr] &= ~value;
+      return;
+    }
     // Writing FifoOverrun clears the flag and the FIFO
     if (addr == REG_IRQ_FLAGS2 && (value & FIFO_OVERRUN) != 0 && !this->lora()) {
       this->overrun = false;
@@ -360,13 +365,11 @@ class LogCallback {
   LogCallback() : previous_(logger::global_logger) {
     this->logger_.pre_setup();
     this->logger_.set_log_level(ESPHOME_LOG_LEVEL_WARN);
-    this->logger_.add_log_callback(this,
-                                   [](void *instance, uint8_t level, const char *tag, const char *message, size_t len) {
-                                     auto *self = static_cast<LogCallback *>(instance);
-                                     if (self->callback_) {
-                                       self->callback_(std::string(message, len));
-                                     }
-                                   });
+    this->logger_.add_log_callback([this](uint8_t /*level*/, const char * /*tag*/, const char *message, size_t len) {
+      if (this->callback_) {
+        this->callback_(std::string(message, len));
+      }
+    });
   }
   ~LogCallback() { logger::global_logger = this->previous_; }
   void set_callback(std::function<void(const std::string &)> callback) { this->callback_ = std::move(callback); }

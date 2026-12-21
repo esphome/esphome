@@ -1,6 +1,6 @@
 #!/bin/bash
 # scen.sh IP TAG: runs scenarios S1..S5 against the device, sender log in TAG-send.txt
-IP=$1; TAG=$2; S="timeout 60 python3 sacn_send.py $IP"; L="--log $TAG-send.txt"
+IP=$1; TAG=$2; S="timeout --foreground 60 python3 sacn_send.py $IP"; L="--log $TAG-send.txt"
 echo "[$(date +%T)] S1" >> $TAG-send.txt
 $S 32 $L --src name=A,cid=02,prio=100,color=255:0:0 --src name=B,cid=05,prio=150,color=0:255:0,start=5,stop=12 \
   --src name=B2,cid=05,prio=150,color=0:255:0,start=20,stop=27,term=1 > /dev/null || F=1
