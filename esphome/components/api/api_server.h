@@ -71,14 +71,6 @@ class APIServer final : public Component
     ,
                         public camera::CameraListener
 #endif
-#if defined(USE_API_IDLE_LOOP_OFF) && defined(USE_WIFI)
-    ,
-                        public wifi::WiFiConnectStateListener
-#endif
-#if defined(USE_API_IDLE_LOOP_OFF) && defined(USE_ETHERNET)
-    ,
-                        public ethernet::EthernetConnectStateListener
-#endif
 {
  public:
   APIServer();
@@ -89,17 +81,6 @@ class APIServer final : public Component
   void dump_config() override;
   void on_shutdown() override;
   bool teardown() override;
-#ifdef USE_API_IDLE_LOOP_OFF
-  // loop() drops the clients when the network is lost and refills the spare key when it is back
-#ifdef USE_WIFI
-  void on_wifi_connect_state(StringRef /*ssid*/, std::span<const uint8_t, 6> /*bssid*/) override {
-    this->enable_loop_soon_any_context();
-  }
-#endif
-#ifdef USE_ETHERNET
-  void on_ethernet_connect_state(bool /*connected*/) override { this->enable_loop_soon_any_context(); }
-#endif
-#endif
 #ifdef USE_LOGGER
   void on_log(uint8_t level, const char *tag, const char *message, size_t message_len);
 #endif
@@ -374,6 +355,15 @@ class APIServer final : public Component
 #ifdef USE_API_IDLE_LOOP_OFF
   // Turns the loop off when nothing is pending, with a timeout for the next timed check
   void idle_loop_off_(uint32_t now);
+  // loop() drops the clients when the network is lost and refills the spare key when it is back
+#ifdef USE_WIFI
+  void on_wifi_connect_state_(StringRef /*ssid*/, std::span<const uint8_t, 6> /*bssid*/) {
+    this->enable_loop_soon_any_context();
+  }
+#endif
+#if defined(USE_ETHERNET) || defined(USE_OPENTHREAD)
+  void on_connect_state_(bool /*connected*/) { this->enable_loop_soon_any_context(); }
+#endif
 #endif
 
 #ifdef USE_PROVISIONING

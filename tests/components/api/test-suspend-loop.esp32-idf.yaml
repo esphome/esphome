@@ -2,7 +2,7 @@ packages:
   common: !include common.yaml
   ethernet: !include ../ethernet/common-lan8720.yaml
 
-# Builds the API loop that turns off while idle, woken by the Wi-Fi and Ethernet connect state listeners
+# Builds the API loop that turns off while idle, woken by the Wi-Fi and Ethernet connect state callbacks
 esphome:
   suspend_loop: true
 

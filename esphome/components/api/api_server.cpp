@@ -68,12 +68,16 @@ void APIServer::socket_failed_(const LogString *msg) {
 }
 
 void APIServer::setup() {
-#if defined(USE_API_IDLE_LOOP_OFF) && defined(USE_WIFI)
-  wifi::global_wifi_component->add_connect_state_listener(this);
+#ifdef USE_API_IDLE_LOOP_OFF
+#ifdef USE_WIFI
+  wifi::global_wifi_component->add_connect_state_callback(bind_method<&APIServer::on_wifi_connect_state_>(this));
 #endif
-#if defined(USE_API_IDLE_LOOP_OFF) && defined(USE_OPENTHREAD)
-  openthread::global_openthread_component->add_connect_state_callback(
-      [this](bool /*connected*/) { this->enable_loop(); });
+#ifdef USE_ETHERNET
+  ethernet::global_eth_component->add_connect_state_callback(bind_method<&APIServer::on_connect_state_>(this));
+#endif
+#ifdef USE_OPENTHREAD
+  openthread::global_openthread_component->add_connect_state_callback(bind_method<&APIServer::on_connect_state_>(this));
+#endif
 #endif
 #ifdef USE_API_HOMEASSISTANT_IMPORTS
   if (this->homeassistant_subscribe_publisher_ != nullptr)

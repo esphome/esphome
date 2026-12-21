@@ -816,7 +816,7 @@ async def to_code(config: ConfigType) -> None:
         if INTERFACE_ETHERNET in interfaces:
             from esphome.components import ethernet
 
-            await ethernet.register_connect_state_listener(var)
+            ethernet.request_connect_state_listener()
         if CONF_OPENTHREAD in CORE.config:
             from esphome.components import openthread
 
@@ -824,7 +824,7 @@ async def to_code(config: ConfigType) -> None:
         if INTERFACE_WIFI_STA in interfaces:
             from esphome.components import wifi
 
-            wifi.request_wifi_connect_state_listener()
+            wifi.request_connect_state_listener()
 
     if (outgoing := config.get(CONF_OUTGOING_CONNECTION)) is not None:
         cg.add_define("USE_API_OUTGOING_CONNECTION")
