@@ -110,10 +110,8 @@ class TopTronicInput : public TopTronicBase {
   bool written_{false};
   uint32_t last_write_ms_{0};
   TopTronic *hub_{nullptr};
-  /// Builds the SET request for value (scaled, rounded and clamped to type) and hands it to the hub.
+  /// Builds the SET request for value, clamped to type, and hands it to the hub.
   /// Returns whether the hub sent it: paused, rate limited, rejected or failed on the bus return false.
-  bool send_set_(float value, TypeName type);
-  /// Same for an integer value, which keeps the full range of the 32 and 64 bit types
   bool send_set_raw_(int64_t value, TypeName type);
 };
 
@@ -361,6 +359,7 @@ class TopTronic : public Component
   void interpret_message_(const uint8_t *data, size_t len);
   void link_inputs_();
   void drain_refresh_();
+  bool bus_busy_() const;
   void finish_refresh_(bool stalled);
   void remove_refresh_entry_(TopTronicPolled *sensor);
   TopTronicPolled *get_sensor_(uint32_t sensor_id);
@@ -384,7 +383,8 @@ class TopTronic : public Component
   uint16_t refresh_queued_{0};
   uint16_t refresh_answered_{0};
   uint16_t refresh_dropped_{0};
-  uint8_t msg_counter_{0};  // frame tag of the last multi-frame message sent by this hub
+  bool refresh_sending_{false};  // this hub's burst holds its CAN bus
+  uint8_t msg_counter_{0};       // frame tag of the last multi-frame message sent by this hub
   uint16_t device_id_;
   uint8_t max_pending_messages_{NUM_SLOTS};
   uint8_t max_frames_per_message_{MAX_FRAMES_PER_MESSAGE};

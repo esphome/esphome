@@ -603,13 +603,50 @@ TEST_F(TopTronicRefreshTest, PausedRefreshWaitsAndStalledRefreshIsAbandoned) {
   this->hub_.resume();
   this->drain_at_(20000);
   EXPECT_EQ(this->bus_.sent.size(), 1u);
-  // Nothing sent or answered for 5 s plus the retry interval abandons the refresh
-  this->hub_.set_refresh_interval_ms(1000000);
-  this->drain_at_(25199);
+  // Nothing sent or answered for 5 s plus the retry and send intervals abandons the refresh
+  this->bus_.fail = true;
+  this->drain_at_(25249);
   EXPECT_TRUE(this->hub_.refreshing());
-  this->drain_at_(25200);
+  this->drain_at_(25250);
   EXPECT_FALSE(this->hub_.refreshing());
   EXPECT_EQ(this->bus_.sent.size(), 1u);
+}
+
+TEST_F(TopTronicRefreshTest, SlowSendIntervalDoesNotCountAsAStall) {
+  this->hub_.set_refresh_interval_ms(8000);
+  this->hub_.update_all();
+  this->drain_at_(8000);
+  this->drain_at_(15999);
+  EXPECT_TRUE(this->hub_.refreshing());
+  this->drain_at_(16000);
+  EXPECT_EQ(this->bus_.sent.size(), 2u);
+}
+
+TEST_F(TopTronicRefreshTest, HubsOnOneBusRefreshOneAtATime) {
+  TestableTopTronic hub2(&this->bus_, 0x209);
+  TopTronicSensor sensor2;
+  sensor2.set_function_group(0x01);
+  sensor2.set_function_number(0x02);
+  sensor2.set_datapoint(0x0030);
+  sensor2.set_type(TypeName::TYPE_NAME_U8);
+  hub2.add_sensor(&sensor2);
+  hub2.set_boot_refresh_delay_ms(0);
+  hub2.setup();
+  this->hub_.update_all();
+  hub2.update_all();
+  this->drain_at_(1000);
+  hub2.drain();
+  // Far longer than the stall timeout: waiting for the bus is not a stall
+  this->set_now_(100000);
+  hub2.drain();
+  EXPECT_EQ(this->bus_.sent.size(), 1u);
+  EXPECT_TRUE(hub2.refreshing());
+  this->answer_(0x0010);
+  this->answer_(0x0011);
+  this->drain_at_(100000);
+  EXPECT_FALSE(this->hub_.refreshing());
+  hub2.drain();
+  EXPECT_EQ(this->bus_.sent.size(), 2u);
 }
 
 TEST_F(TopTronicRefreshTest, RefreshAllStartsTheFirstHubAndDelaysTheRest) {
@@ -942,6 +979,21 @@ TEST_F(TopTronicTest, WriteOnlyNumberPublishesTheWrittenValue) {
   number.control(42.0f);
   EXPECT_TRUE(number.has_state());
   EXPECT_FLOAT_EQ(number.state, 42.0f);
+}
+
+TEST_F(TopTronicTest, WriteOnlyNumberPublishesTheValueThatWasSent) {
+  TopTronicNumber number;
+  number.set_function_group(50);
+  number.set_function_number(0);
+  number.set_datapoint(40651);
+  number.set_type(TypeName::TYPE_NAME_U16);
+  number.set_multiplier(10.0f);
+  this->hub_.add_input(&number);
+  this->hub_.setup();
+  number.control(21.54f);
+  ASSERT_EQ(this->bus_.sent.size(), 1u);
+  EXPECT_EQ(this->bus_.sent[0].data[7], 215);
+  EXPECT_FLOAT_EQ(number.state, 21.5f);
 }
 
 TEST_F(TopTronicTest, RateLimitedWriteDoesNotPublish) {

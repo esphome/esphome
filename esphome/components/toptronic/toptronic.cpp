@@ -35,7 +35,7 @@ static constexpr uint16_t GATEWAY_DEVICE_TYPE = 1152;  // GW
 static constexpr uint16_t DEVICE_ADDR_MASK = 0x3F;
 // refresh_all() starts one hub's refresh this long after the previous one
 static constexpr uint32_t REFRESH_STAGGER_MS = 15000;
-// A refresh with no GET sent or answered for this long plus the retry interval is abandoned
+// A refresh with no GET sent or answered for this long plus the retry and send intervals is abandoned
 static constexpr uint32_t REFRESH_STALL_TIMEOUT_MS = 5000;
 // Debug logs are temporary and turn themselves off after this long
 static constexpr uint32_t DEBUG_AUTO_OFF_MS = 120000;
@@ -142,47 +142,46 @@ static size_t type_width(TypeName type) {
   return 1;
 }
 
-// Writes v big endian into out and returns its width. Clamps to the wire type so an out-of-range
-// write cannot wrap to an unrelated value.
-static size_t int_to_bytes(int64_t v, TypeName type, uint8_t *out) {
+// Limits v to the wire type, so an out-of-range write cannot wrap to an unrelated value
+static int64_t clamp_to_type(int64_t v, TypeName type) {
   switch (type) {
     case TypeName::TYPE_NAME_U8:
-      v = std::clamp<int64_t>(v, 0, UINT8_MAX);
-      break;
+      return std::clamp<int64_t>(v, 0, UINT8_MAX);
     case TypeName::TYPE_NAME_U16:
-      v = std::clamp<int64_t>(v, 0, UINT16_MAX);
-      break;
+      return std::clamp<int64_t>(v, 0, UINT16_MAX);
     case TypeName::TYPE_NAME_U32:
-      v = std::clamp<int64_t>(v, 0, UINT32_MAX);
-      break;
+      return std::clamp<int64_t>(v, 0, UINT32_MAX);
     case TypeName::TYPE_NAME_S8:
-      v = std::clamp<int64_t>(v, INT8_MIN, INT8_MAX);
-      break;
+      return std::clamp<int64_t>(v, INT8_MIN, INT8_MAX);
     case TypeName::TYPE_NAME_S16:
-      v = std::clamp<int64_t>(v, INT16_MIN, INT16_MAX);
-      break;
+      return std::clamp<int64_t>(v, INT16_MIN, INT16_MAX);
     case TypeName::TYPE_NAME_S32:
-      v = std::clamp<int64_t>(v, INT32_MIN, INT32_MAX);
-      break;
+      return std::clamp<int64_t>(v, INT32_MIN, INT32_MAX);
     case TypeName::TYPE_NAME_S64:
-      break;
+      return v;
   }
+  return v;
+}
+
+// Writes v big endian into out and returns its width
+static size_t int_to_bytes(int64_t v, TypeName type, uint8_t *out) {
+  v = clamp_to_type(v, type);
   const size_t width = type_width(type);
   for (size_t i = 0; i < width; i++)
     out[i] = static_cast<uint8_t>(v >> (8 * (width - 1 - i)));
   return width;
 }
 
-// Rounds before narrowing, so a scaled 21.5 does not become 21.4
-bool TopTronicInput::send_set_(float value, TypeName type) {
+// The integer a float write puts on the wire. Rounds, so a scaled 21.5 does not become 21.4.
+static int64_t encode_value(float value, TypeName type) {
   // llroundf() is unspecified outside int64_t, and the largest S64 value rounds up to 2^63 as a float, so
   // saturate first. -2^63 is exact as a float.
   constexpr float limit = static_cast<float>(INT64_MAX);
   if (value >= limit)
-    return this->send_set_raw_(INT64_MAX, type);
+    return clamp_to_type(INT64_MAX, type);
   if (value <= -limit)
-    return this->send_set_raw_(INT64_MIN, type);
-  return this->send_set_raw_(static_cast<int64_t>(llroundf(value)), type);
+    return clamp_to_type(INT64_MIN, type);
+  return clamp_to_type(static_cast<int64_t>(llroundf(value)), type);
 }
 
 bool TopTronicInput::send_set_raw_(int64_t value, TypeName type) {
@@ -220,9 +219,11 @@ size_t TopTronicSensor::value_width() const { return type_width(this->type_); }
 
 #ifdef USE_NUMBER
 void TopTronicNumber::control(float value) {
-  // Publish only a write the hub actually sent, or the UI shows a value the device never got
-  if (this->send_set_(this->multiplier_ * value, this->type_) && this->optimistic_)
-    this->publish_state(value);
+  // Publish only a write the hub actually sent, and the rounded value it carried, or the UI shows a
+  // value the device never got
+  const int64_t raw = encode_value(this->multiplier_ * value, this->type_);
+  if (this->send_set_raw_(raw, this->type_) && this->optimistic_)
+    this->publish_state(static_cast<float>(raw) / this->multiplier_);
 }
 #endif
 #ifdef USE_TEXT_SENSOR
@@ -251,7 +252,7 @@ ProgmemStr TopTronicTextSensor::parse_value(const uint8_t *data, size_t len) con
 void TopTronicSelect::control(size_t index) {
   if (index >= this->values_.size())
     return;
-  if (this->send_set_(static_cast<float>(this->values_[index]), this->type_) && this->optimistic_)
+  if (this->send_set_raw_(this->values_[index], this->type_) && this->optimistic_)
     this->publish_state(index);
 }
 #endif
@@ -405,10 +406,25 @@ void TopTronic::refresh_all(bool boot) {
 
 // Sends the GET at the head of the queue once the spacing has passed and, for a retry, once the retry interval
 // has passed. A sent entry moves to the back, so the head is always the one sent longest ago.
+// Whether another hub's refresh burst is running on the same CAN bus
+bool TopTronic::bus_busy_() const {
+  return std::any_of(hubs.begin(), hubs.end(), [this](const TopTronic *other) {
+    return other != this && other->canbus_ == this->canbus_ && other->refresh_sending_;
+  });
+}
+
 void TopTronic::drain_refresh_() {
   if (!this->refresh_in_progress_ || this->paused_)
     return;
   const uint32_t now = App.get_loop_component_start_time();
+  if (!this->refresh_sending_) {
+    // Wait for the bus, so two bursts never overlap however long one takes
+    if (this->bus_busy_()) {
+      this->last_refresh_progress_ms_ = now;
+      return;
+    }
+    this->refresh_sending_ = true;
+  }
   if (!this->refresh_queue_.empty() && now - this->last_refresh_send_ms_ >= this->refresh_interval_ms_) {
     RefreshEntry entry = this->refresh_queue_.front();
     if (entry.attempts == 0 || now - entry.last_send_ms >= this->refresh_retry_interval_ms_) {
@@ -437,7 +453,8 @@ void TopTronic::drain_refresh_() {
   }
   if (this->refresh_queue_.empty()) {
     this->finish_refresh_(false);
-  } else if (now - this->last_refresh_progress_ms_ >= REFRESH_STALL_TIMEOUT_MS + this->refresh_retry_interval_ms_) {
+  } else if (now - this->last_refresh_progress_ms_ >=
+             REFRESH_STALL_TIMEOUT_MS + this->refresh_retry_interval_ms_ + this->refresh_interval_ms_) {
     ESP_LOGW(TAG, "Hub 0x%04X refresh stalled with %zu sensors pending, abandoning it", (unsigned) this->device_id_,
              this->refresh_queue_.size());
     this->refresh_dropped_ += this->refresh_queue_.size();
@@ -448,6 +465,7 @@ void TopTronic::drain_refresh_() {
 
 void TopTronic::finish_refresh_(bool stalled) {
   this->refresh_in_progress_ = false;
+  this->refresh_sending_ = false;
   ESP_LOGI(TAG, "Hub 0x%04X refresh finished%s: %u queued, %u answered, %u dropped", (unsigned) this->device_id_,
            stalled ? LOG_STR_LITERAL(" (stalled)") : LOG_STR_LITERAL(""), (unsigned) this->refresh_queued_,
            (unsigned) this->refresh_answered_, (unsigned) this->refresh_dropped_);
@@ -514,6 +532,8 @@ void TopTronic::link_inputs_() {
 
 void TopTronic::pause() {
   this->paused_ = true;
+  // Give up the bus; on resume the hub waits for it again
+  this->refresh_sending_ = false;
   ESP_LOGI(TAG, "Hub 0x%04X paused", (unsigned) this->device_id_);
 }
 
