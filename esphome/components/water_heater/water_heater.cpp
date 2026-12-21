@@ -176,6 +176,7 @@ void WaterHeater::publish_state() {
   ControllerRegistry::notify_water_heater_update(this);
 #endif
 
+#ifdef USE_WATER_HEATER_PREFERENCES
   SavedWaterHeaterState saved{};
   saved.mode = this->mode_;
   if (traits.get_supports_two_point_target_temperature()) {
@@ -186,8 +187,10 @@ void WaterHeater::publish_state() {
   }
   saved.state = this->state_;
   this->pref_.save(&saved);
+#endif
 }
 
+#ifdef USE_WATER_HEATER_PREFERENCES
 optional<WaterHeaterCall> WaterHeater::restore_state_() {
   this->pref_ = this->make_entity_preference<SavedWaterHeaterState>();
   SavedWaterHeaterState recovered{};
@@ -207,6 +210,7 @@ optional<WaterHeaterCall> WaterHeater::restore_state_() {
   call.set_on((recovered.state & WATER_HEATER_STATE_ON) != 0);
   return call;
 }
+#endif
 
 WaterHeaterTraits WaterHeater::get_traits() {
   auto traits = this->traits();

@@ -485,11 +485,32 @@ def test_border_router_backbone_codegen(
     assert ("USE_OPENTHREAD_RCP_UART" in defines) is rcp
     assert sdkconfig[radio] is True
     assert ("USE_OPENTHREAD_BACKBONE_ETHERNET" in defines) is ethernet_backbone
+    assert ("USE_ETHERNET_CONNECT_STATE_LISTENERS" in defines) is ethernet_backbone
     assert get_define_value("ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS") == (
-        "1" if ethernet_backbone else "0"
+        "1" if ethernet_backbone else None
     )
     assert ("USE_WIFI_CONNECT_STATE_LISTENERS" in defines) is not ethernet_backbone
     assert (sdkconfig.get("CONFIG_ESP_COEX_SW_COEXIST_ENABLE") is True) is coexistence
+
+
+@pytest.mark.parametrize(
+    ("config_file", "ppp_support"),
+    [
+        ("border_router_rcp_ethernet.yaml", False),
+        ("border_router_rcp_ethernet_p4.yaml", True),
+    ],
+    ids=["esp32", "esp32p4"],
+)
+def test_border_router_matches_the_prebuilt_library_netif_layout(
+    generate_main: Callable[[str | Path], str],
+    config_file: str,
+    ppp_support: bool,
+) -> None:
+    """Only the ESP32-P4 build of ESP-IDF's border router library expects lwIP built with PPP support."""
+    generate_main(CONFIG_DIR / config_file)
+
+    sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
+    assert (sdkconfig.get("CONFIG_LWIP_PPP_SUPPORT") is True) is ppp_support
 
 
 SHORT_TLV = "0e080000000000010000000300001435060004001fffe0"

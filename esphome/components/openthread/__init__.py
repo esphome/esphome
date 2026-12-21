@@ -296,11 +296,17 @@ def set_sdkconfig_options(config: ConfigType) -> None:
         add_idf_sdkconfig_option("CONFIG_OPENTHREAD_SRP_CLIENT_MAX_SERVICES", 5)
 
     if border_router:
-        if not _ethernet_backbone(config):
-            # Border routing follows the Wi-Fi link
-            wifi.request_wifi_connect_state_listener()
+        # Border routing follows the backbone link
+        if _ethernet_backbone(config):
+            ethernet.request_connect_state_listener()
+        else:
+            wifi.request_connect_state_listener()
         for name, value in BORDER_ROUTER_SDKCONFIG_OPTIONS.items():
             add_idf_sdkconfig_option(name, value)
+        if get_esp32_variant() == VARIANT_ESP32P4:
+            # ESP-IDF's prebuilt border router library for the ESP32-P4 is built with PPP
+            # support, which adds a slot to lwIP's netif and moves the fields behind it
+            add_idf_sdkconfig_option("CONFIG_LWIP_PPP_SUPPORT", True)
         if not rcp and CONF_WIFI in CORE.config:
             # The native 802.15.4 radio shares the RF frontend with Wi-Fi
             request_software_coexistence()
@@ -687,8 +693,6 @@ async def to_code(config: ConfigType) -> None:
         )
     add_use_address(ot, config[CONF_USE_ADDRESS])
     await cg.register_component(ot, config)
-    if ethernet_backbone:
-        await ethernet.register_connect_state_listener(ot)
     cg.add_optional(ot.set_poll_period, config.get(CONF_POLL_PERIOD))
 
     if not border_router:

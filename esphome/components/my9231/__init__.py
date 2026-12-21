@@ -30,12 +30,11 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(
-        config[CONF_ID],
+    await cg.new_component(
+        config,
         await cg.gpio_pin_expression(config[CONF_DATA_PIN]),
         await cg.gpio_pin_expression(config[CONF_CLOCK_PIN]),
         cg.static_buffer(config[CONF_ID], cg.uint16, config[CONF_NUM_CHANNELS]),
         config[CONF_NUM_CHIPS],
         config[CONF_BIT_DEPTH],
     )
-    await cg.register_component(var, config)
