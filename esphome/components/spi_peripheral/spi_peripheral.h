@@ -127,7 +127,6 @@ class SPIPeripheralComponent final : public Component {
 
  protected:
   static void pump_task(void *param);
-  void start_();
   esp_err_t queue_(spi_slave_transaction_t *trans);  // NOLINT
   void requeue_(spi_slave_transaction_t *trans);     // NOLINT
   void deliver_(spi_slave_transaction_t *trans);     // NOLINT

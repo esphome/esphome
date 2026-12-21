@@ -81,7 +81,7 @@ void SPIPeripheralComponent::setup() {
 #endif
 
   this->wake_ = xSemaphoreCreateBinaryStatic(&this->wake_storage_);
-  // On the core that runs the SPI interrupt, so restart_() never races it. It waits for the first result.
+  // On the core that runs the SPI interrupt, so restart_() never races it. It waits for loop() to start it.
   if (xTaskCreatePinnedToCore(&SPIPeripheralComponent::pump_task, "spi_peripheral", PUMP_TASK_STACK_SIZE, this,
                               PUMP_TASK_PRIORITY, nullptr, xPortGetCoreID()) != pdPASS) {
     // Without the pump task nothing drains the queue, so release the host and pins.
@@ -96,11 +96,6 @@ void SPIPeripheralComponent::loop() {
   if (!App.is_setup_complete())
     return;
   this->disable_loop();
-  this->start_();
-}
-
-void SPIPeripheralComponent::start_() {
-  // Every slot is queued up front so the hardware always has one loaded.
   for (uint8_t i = 0; i < this->queue_depth_; i++) {
     Slot *slot = this->slots_.emplace_back();
     slot->self = this;
@@ -110,15 +105,9 @@ void SPIPeripheralComponent::start_() {
     slot->trans.rx_buffer = &this->rx_pool_[i * this->slot_size_];
     slot->trans.tx_buffer = &this->tx_pool_[i * this->slot_size_];
     slot->trans.user = slot;
-
-    esp_err_t err = this->queue_(&slot->trans);
-    if (err != ESP_OK) {
-      ESP_LOGE(TAG, "Queueing transaction failed: %s", esp_err_to_name(err));
-      spi_slave_free(this->host_);  // NOLINT
-      this->mark_failed(LOG_STR("Queueing transaction failed"));
-      return;
-    }
   }
+  // The pump task queues them: from here, a slot that finishes early could be requeued ahead of the others.
+  xSemaphoreGive(this->wake_);
 }
 
 void SPIPeripheralComponent::stage_tx_bytes(const uint8_t *data, size_t len) {
@@ -149,8 +138,8 @@ void SPIPeripheralComponent::restart_tx(const uint8_t *data, size_t len) {
   taskENTER_CRITICAL(&this->tx_lock_);
   std::memcpy(this->restart_data_.data(), data, len);
   this->restart_len_ = len;
+  this->restart_pending_.store(1, std::memory_order_relaxed);
   taskEXIT_CRITICAL(&this->tx_lock_);
-  this->restart_pending_.store(1, std::memory_order_release);
   xSemaphoreGive(this->wake_);
 }
 
@@ -197,7 +186,6 @@ void IRAM_ATTR SPIPeripheralComponent::requeue_(spi_slave_transaction_t *trans) 
 
 // Pump task. With the interrupt disabled by the reset, every slot is either finished or dropped.
 void SPIPeripheralComponent::restart_() {
-  this->restart_pending_.store(0, std::memory_order_relaxed);
   spi_slave_queue_reset(this->host_);  // NOLINT
   while (this->has_result_())
     this->deliver_(this->take_result_());
@@ -205,6 +193,8 @@ void SPIPeripheralComponent::restart_() {
 
   uint8_t *tx_ptr = this->tx_pool_;
   taskENTER_CRITICAL(&this->tx_lock_);
+  // Cleared with the bytes taken, so a restart_tx() during the drain above is not run a second time.
+  this->restart_pending_.store(0, std::memory_order_relaxed);
   const size_t len = this->restart_len_;
   std::memcpy(tx_ptr, this->restart_data_.data(), len);
   std::memset(tx_ptr + len, 0, this->slot_size_ - len);
@@ -282,6 +272,9 @@ void IRAM_ATTR SPIPeripheralComponent::deliver_(spi_slave_transaction_t *trans) 
 
 void IRAM_ATTR SPIPeripheralComponent::pump_task(void *param) {
   auto *self = static_cast<SPIPeripheralComponent *>(param);
+  // The first wake comes from loop(), with the slots set up; with nothing queued yet, this only queues them.
+  xSemaphoreTake(self->wake_, portMAX_DELAY);
+  self->restart_();
   uint32_t burst = 0;
   while (true) {
     // A transfer may have started since restart_tx(); its result wakes this task to try again.
