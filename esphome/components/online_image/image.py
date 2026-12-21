@@ -60,8 +60,6 @@ ONLINE_IMAGE_SCHEMA = (
 ONLINE_IMAGE_CONFIG_SCHEMA = cv.All(
     ONLINE_IMAGE_SCHEMA,
     cv.require_framework_version(
-        # esp8266 not supported yet; if enabled in the future, minimum version of 2.7.0 is needed
-        # esp8266_arduino=cv.Version(2, 7, 0),
         esp32_arduino=cv.Version(0, 0, 0),
         esp_idf=cv.Version(4, 0, 0),
         rp2_arduino=cv.Version(0, 0, 0),
@@ -128,8 +126,8 @@ async def setup_online_image(config: ConfigType) -> None:
     )
 
     url = config[CONF_URL]
-    var = cg.new_Pvariable(
-        config[CONF_ID],
+    var = await cg.new_component(
+        config,
         url,
         settings.width,
         settings.height,
@@ -140,7 +138,6 @@ async def setup_online_image(config: ConfigType) -> None:
         config[CONF_BUFFER_SIZE],
         settings.byte_order_big_endian,
     )
-    await cg.register_component(var, config)
     await cg.register_parented(var, config[CONF_HTTP_REQUEST_ID])
     if settings.double_buffer:
         cg.add(var.set_double_buffer(True))

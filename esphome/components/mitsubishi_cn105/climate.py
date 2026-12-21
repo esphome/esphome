@@ -159,7 +159,7 @@ FINAL_VALIDATE_SCHEMA = _legacy_final_validate
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await climate.new_climate(config)
+    var = await climate.new_climate(config, preferences=False)
     climate_config = config.copy()
     # update_interval configures the protocol hub, not the climate entity.
     climate_config.pop(CONF_UPDATE_INTERVAL, None)
@@ -168,8 +168,7 @@ async def to_code(config: ConfigType) -> None:
         await register_mitsubishi_cn105_device(var, config)
     else:
         # Legacy climate-owned hub compatibility. Remove in 2027.2.0.
-        parent = cg.new_Pvariable(config[CONF_LEGACY_MITSUBISHI_CN105_ID])
-        await cg.register_component(parent, config)
+        parent = await cg.new_component(config, id_key=CONF_LEGACY_MITSUBISHI_CN105_ID)
         await uart.register_uart_device(parent, config)
         cg.add_optional(
             parent.set_telemetry_request_min_interval,
