@@ -78,13 +78,13 @@ CONFIG_SCHEMA = cv.All(
     )
     .extend(cv.COMPONENT_SCHEMA),
     cv.only_on_esp32,
+    audio.validate_micro_decoder_framework,
     _request_micro_decoder,
 )
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await media_source.register_media_source(var, config)
     # Home Assistant can serve media over TLS 1.3 only
     esp32.require_mbedtls_tls13()
