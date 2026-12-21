@@ -1115,6 +1115,38 @@ TEST_F(HttpRequestUpdateClientCheckTest, FailedForcedInstallKeepsTheStateItStart
   EXPECT_TRUE(this->update_.status_has_error());
 }
 
+// Once the install's own manifest fetch succeeded, a failed flash shows what that manifest offers
+TEST_F(HttpRequestUpdateClientCheckTest, FailedFlashShowsTheFetchedManifestsState) {
+#ifdef ESPHOME_PROJECT_VERSION
+  const char *current = ESPHOME_PROJECT_VERSION;
+#else
+  const char *current = ESPHOME_VERSION;
+#endif
+  const struct {
+    const char *checked;
+    const char *fetched;
+    update::UpdateState state;
+  } cases[] = {
+      {current, "2099.1.0", update::UPDATE_STATE_AVAILABLE},
+      {"2099.1.0", current, update::UPDATE_STATE_NO_UPDATE},
+  };
+  this->update_.set_ota_parent(&ota_parent);
+  ota_parent.set_parent(&this->http_);
+  this->connect_();
+  for (const auto &c : cases) {
+    this->update_.update();
+    this->answer_(c.checked);
+    this->http_.body = manifest(host_build("fw.bin", "ff"), c.fetched);
+    this->update_.perform(true);
+    this->http_.body.clear();  // the firmware download fails
+    run_scheduler();
+    this->update_.on_ota_global_state(ota::OTA_ERROR, 0.0f, ota::OTA_RESPONSE_ERROR_UPDATE_END, &ota_parent);
+    EXPECT_EQ(this->update_.update_info.latest_version, c.fetched);
+    EXPECT_EQ(this->update_.state, c.state) << c.fetched;
+  }
+  ota_parent.set_parent(nullptr);
+}
+
 // A forced install from no update whose flash fails shows no update again, not an update that is not there
 TEST_F(HttpRequestUpdateClientCheckTest, FailedFlashKeepsTheStateItStartedFrom) {
   this->update_.set_ota_parent(&ota_parent);

@@ -391,7 +391,8 @@ void HttpRequestUpdate::apply_check_(TaskResult *result) {
     return;
   if (error == nullptr &&
       (install == Install::INSTALL_FORCED || (install == Install::INSTALL_NEWER && this->update_offered_()))) {
-    // Flash from the manifest the device just fetched
+    // Flash from the manifest the device just fetched; if that fails, the entity shows what this manifest offers
+    this->install_from_ = this->update_offered_() ? update::UPDATE_STATE_AVAILABLE : update::UPDATE_STATE_NO_UPDATE;
     this->ota_parent_->set_md5(std::move(this->update_info_.md5));
     this->ota_parent_->set_url(this->update_info_.firmware_url);
     this->ota_parent_->flash();
