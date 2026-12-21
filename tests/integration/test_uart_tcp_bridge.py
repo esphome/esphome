@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import pathlib
 
 import pytest
 
@@ -30,16 +29,10 @@ async def test_uart_tcp_bridge(
     controller_fd, device_fd = os.openpty()
     denied_controller_fd, denied_device_fd = os.openpty()
     os.set_blocking(controller_fd, False)
-    # uart's validate_port wants a two segment device path; Linux ptys live at
-    # /dev/pts/N, so hand the config a /tmp symlink instead.
-    pty_link = f"/tmp/uart-tcp-pty-{os.getpid()}"
-    pathlib.Path(pty_link).symlink_to(os.ttyname(device_fd))
-    denied_pty_link = f"/tmp/uart-tcp-denied-pty-{os.getpid()}"
-    pathlib.Path(denied_pty_link).symlink_to(os.ttyname(denied_device_fd))
     yaml_config = yaml_config.replace("port: 18126", f"port: {server_port}")
     yaml_config = yaml_config.replace("port: 18127", f"port: {denied_port}")
-    yaml_config = yaml_config.replace("DENIED_PTY_PATH", denied_pty_link)
-    yaml_config = yaml_config.replace("PTY_PATH", pty_link)
+    yaml_config = yaml_config.replace("DENIED_PTY_PATH", os.ttyname(denied_device_fd))
+    yaml_config = yaml_config.replace("PTY_PATH", os.ttyname(device_fd))
 
     lines = LineWaiter()
     loop = asyncio.get_running_loop()
@@ -125,5 +118,3 @@ async def test_uart_tcp_bridge(
         os.close(device_fd)
         os.close(denied_controller_fd)
         os.close(denied_device_fd)
-        pathlib.Path(pty_link).unlink()
-        pathlib.Path(denied_pty_link).unlink()

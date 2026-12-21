@@ -439,7 +439,8 @@ def maybe_empty_debug(value: ConfigType | None) -> ConfigType:
 
 
 def validate_port(value):
-    if not re.match(r"^/(?:[^/]+/)[^/]+$", value):
+    # Any depth: Linux also has /dev/pts/0 and /dev/serial/by-id/...
+    if not re.match(r"^/(?:[^/]+/)+[^/]+$", value):
         raise cv.Invalid("Port must be a valid device path")
     return value
 
