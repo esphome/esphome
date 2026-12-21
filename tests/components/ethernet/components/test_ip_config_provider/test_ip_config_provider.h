@@ -10,9 +10,7 @@ class TestIPConfigProvider final : public Component {
   explicit TestIPConfigProvider(bool use_static_ip) : use_static_ip_(use_static_ip) {}
 
   ethernet::IPConfigProvider get_ip_config_callback() {
-    return {this, [](void *instance, ethernet::ManualIP &manual_ip) {
-              return static_cast<TestIPConfigProvider *>(instance)->get_manual_ip_(manual_ip);
-            }};
+    return bind_method<&TestIPConfigProvider::get_manual_ip_>(this);
   }
 
  protected:
