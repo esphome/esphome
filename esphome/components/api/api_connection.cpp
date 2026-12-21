@@ -347,7 +347,8 @@ bool APIConnection::loop() {
     did_work = true;
   }
 #endif
-  return LOOP_REPORTS_WORK && did_work;
+  // did_work comes first so the analyzer sees it read; the constant still folds the result
+  return did_work && LOOP_REPORTS_WORK;
 }
 
 void APIConnection::check_keepalive_(uint32_t now) {
