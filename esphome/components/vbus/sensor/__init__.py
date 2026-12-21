@@ -133,37 +133,38 @@ _T1_T4 = {
 }
 _CS4 = {
     **_T1_T4,
-    CONF_PUMP_SPEED_1: _u8(8),
-    CONF_OPERATING_HOURS_1: _u16(10),
-    CONF_PUMP_SPEED_2: _u8(12),
-    CONF_OPERATING_HOURS_2: _u16(14),
-    CONF_TIME: _u16(22),
-    CONF_HEAT_QUANTITY: _u32(28),
-    CONF_VERSION: _hundredths(32),
     CONF_TEMPERATURE_5: _tenths(36),
+    CONF_PUMP_SPEED_1: _u8(8),
+    CONF_PUMP_SPEED_2: _u8(12),
+    CONF_OPERATING_HOURS_1: _u16(10),
+    CONF_OPERATING_HOURS_2: _u16(14),
+    CONF_HEAT_QUANTITY: _u32(28),
+    CONF_TIME: _u16(22),
+    CONF_VERSION: _hundredths(32),
     CONF_FLOW_RATE: _u16(38),
 }
 
-# Model -> the payload field of each sensor it offers.
+# Model -> the payload field of each sensor it offers. Fields are published in this order, which
+# must not change: an on_value automation may read another sensor of the same telegram.
 MODELS = {
     CONF_DELTASOL_BS_PLUS: {
         **_T1_T4,
         CONF_PUMP_SPEED_1: _u8(8),
         CONF_PUMP_SPEED_2: _u8(9),
-        CONF_TIME: _u16(12),
         CONF_OPERATING_HOURS_1: _u16(16),
         CONF_OPERATING_HOURS_2: _u16(18),
         CONF_HEAT_QUANTITY: _wh_kwh_mwh(20),
+        CONF_TIME: _u16(12),
         CONF_VERSION: _hundredths(26),
     },
     CONF_DELTASOL_BS_2009: {
         **_T1_T4,
         CONF_PUMP_SPEED_1: _u8(8),
-        CONF_OPERATING_HOURS_1: _u16(10),
         CONF_PUMP_SPEED_2: _u8(12),
+        CONF_OPERATING_HOURS_1: _u16(10),
         CONF_OPERATING_HOURS_2: _u16(18),
-        CONF_TIME: _u16(22),
         CONF_HEAT_QUANTITY: _wh_kwh(28),
+        CONF_TIME: _u16(22),
         CONF_VERSION: _hundredths(32),
     },
     CONF_DELTASOL_BS2: {

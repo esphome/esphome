@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <vector>
 
 #include "esphome/components/vbus/sensor/vbus_sensor.h"
@@ -26,6 +27,21 @@ TEST(VBusSensorTest, RejectsShortPayloadAndPublishesNextCompletePayload) {
   listener.on_message(0x0100, 0x1121, 0x0010, payload);
   ASSERT_TRUE(pump_speed.has_state());
   EXPECT_FLOAT_EQ(pump_speed.state, 42.0f);
+}
+
+// Fields are published in the order code generation adds them, which is the model table's order.
+TEST(VBusSensorTest, PublishesFieldsInTheOrderAdded) {
+  DeltaSolSensor listener(LOG_STR("test"), 4, 2);
+  sensor::Sensor first;
+  sensor::Sensor second;
+  listener.add_field(&first, 2, SensorFormat::SENSOR_FORMAT_U8);
+  listener.add_field(&second, 0, SensorFormat::SENSOR_FORMAT_U8);
+  float seen = NAN;
+  second.add_on_state_callback([&](float) { seen = first.state; });
+
+  std::vector<uint8_t> payload{7, 0, 42, 0};
+  listener.on_message(0x0100, 0x1121, 0x0010, payload);
+  EXPECT_FLOAT_EQ(seen, 42.0f);
 }
 
 struct FormatCase {

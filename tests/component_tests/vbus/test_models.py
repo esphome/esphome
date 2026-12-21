@@ -45,3 +45,49 @@ def test_binary_sensor_fields_do_not_overlap(model: str) -> None:
     for field in fields:
         assert field.format.bit_count() == 1
     assert len({(field.offset, field.format) for field in fields}) == len(fields)
+
+
+# Sensors are published in table order, and an on_value automation may read another sensor of the
+# same telegram, so the order of each model must not change.
+@pytest.mark.parametrize(
+    ("model", "order"),
+    [
+        (
+            "deltasol_bs_plus",
+            ["pump_speed_1", "pump_speed_2", "operating_hours_1", "operating_hours_2"]
+            + ["heat_quantity", "time", "version"],
+        ),
+        (
+            "deltasol_bs_2009",
+            ["pump_speed_1", "pump_speed_2", "operating_hours_1", "operating_hours_2"]
+            + ["heat_quantity", "time", "version"],
+        ),
+        (
+            "deltasol_bs2",
+            ["pump_speed_1", "pump_speed_2", "operating_hours_1", "operating_hours_2"]
+            + ["heat_quantity", "version"],
+        ),
+        (
+            "deltasol_c",
+            ["pump_speed_1", "pump_speed_2", "operating_hours_1", "operating_hours_2"]
+            + ["heat_quantity", "time"],
+        ),
+        (
+            "deltasol_cs2",
+            ["pump_speed", "operating_hours", "heat_quantity", "version"],
+        ),
+        (
+            "deltasol_cs4",
+            ["temperature_5", "pump_speed_1", "pump_speed_2", "operating_hours_1"]
+            + ["operating_hours_2", "heat_quantity", "time", "version", "flow_rate"],
+        ),
+        (
+            "deltasol_cs_plus",
+            ["temperature_5", "pump_speed_1", "pump_speed_2", "operating_hours_1"]
+            + ["operating_hours_2", "heat_quantity", "time", "version", "flow_rate"],
+        ),
+    ],
+)
+def test_sensor_publish_order(model: str, order: list[str]) -> None:
+    temperatures = ["temperature_1", "temperature_2", "temperature_3", "temperature_4"]
+    assert list(SENSOR_MODELS[model]) == temperatures + order
