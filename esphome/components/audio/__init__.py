@@ -30,11 +30,11 @@ AudioFile = audio_ns.struct("AudioFile")
 AudioFileType = audio_ns.enum("AudioFileType", is_class=True)
 AUDIO_FILE_TYPE_ENUM = AudioFileType.options("NONE", "WAV", "MP3", "FLAC", "OPUS")
 
-MICRO_DECODER_VERSION = "0.5.1"
+MICRO_DECODER_VERSION = "0.6.0"
 validate_micro_decoder_framework = require_idf_version(
     cv.Version(5, 5, 4), "microDecoder"
 )
-MICRO_FLAC_VERSION = "0.5.0"
+MICRO_FLAC_VERSION = "0.5.2"
 
 MEMORY_PSRAM = "psram"
 MEMORY_INTERNAL = "internal"
