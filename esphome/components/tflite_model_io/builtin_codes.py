@@ -2,7 +2,7 @@
 
 A ``.tflite`` model names its operators by number, so the reader needs this number-to-name table. The enum is
 append-only, so a code keeps its number across schema versions; tflite_op_processor's tests compare the names with
-``tflm_operators.h``. Values verified against esp-tflite-micro 1.4.1 ``schema_generated.h``; do not edit by hand.
+``tflm_operators.h``. Values verified against esp-tflite-micro 1.4.4 ``schema_generated.h``; do not edit by hand.
 """
 
 # fmt: off
