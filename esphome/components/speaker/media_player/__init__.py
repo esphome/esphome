@@ -210,9 +210,11 @@ def _final_validate_with_ca(config: ConfigType) -> None:
     # Single function on purpose: final validation ignores the return value of
     # FINAL_VALIDATE_SCHEMA, so anything it changes must land on the live entry
     # it is handed, and a Schema in the chain would return a copy instead.
-    _validate_pipeline(config[CONF_ANNOUNCEMENT_PIPELINE])
+    with cv.prepend_path(CONF_ANNOUNCEMENT_PIPELINE):
+        _validate_pipeline(config[CONF_ANNOUNCEMENT_PIPELINE])
     if media_pipeline := config.get(CONF_MEDIA_PIPELINE):
-        _validate_pipeline(media_pipeline)
+        with cv.prepend_path(CONF_MEDIA_PIPELINE):
+            _validate_pipeline(media_pipeline)
     _inherit_ca_certificate_path(config)
     _final_validate(config)
 
