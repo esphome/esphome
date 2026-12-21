@@ -8,6 +8,7 @@
 #include "esphome/components/network/ip_address.h"
 
 #include <atomic>
+#include <memory>
 #include <utility>
 
 #ifdef USE_ETHERNET
@@ -173,6 +174,16 @@ class EthernetComponent final : public Component {
   esp_netif_t *get_esp_netif() { return this->eth_netif_; }
 #endif
 
+#ifdef USE_ETHERNET_MANUAL_IP_SETTER
+  /// Static IPv4 settings, used from the next connect; a ManualIP without static_ip means DHCP.
+  /// The first call allocates the copy and later calls reuse it.
+  void set_manual_ip(const ManualIP &manual_ip) {
+    if (!this->manual_ip_)
+      this->manual_ip_ = std::make_unique<ManualIP>();
+    *this->manual_ip_ = manual_ip;
+  }
+#endif
+
   void set_type(EthernetType type) { this->type_ = type; }
   void set_fixed_mac(const std::array<uint8_t, MAC_ADDRESS_SIZE> &mac) { this->fixed_mac_ = mac; }
 
@@ -262,6 +273,18 @@ class EthernetComponent final : public Component {
 #endif
 
  protected:
+#if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_MANUAL_IP_SETTER)
+  ManualIP get_manual_ip_(bool &use_manual_ip) const {
+#ifdef USE_ETHERNET_MANUAL_IP_SETTER
+    // DHCP until set_manual_ip() is called; safe mode can skip the caller
+    use_manual_ip = this->manual_ip_ != nullptr && this->manual_ip_->static_ip.is_set();
+    return use_manual_ip ? *this->manual_ip_ : ManualIP{};
+#else
+    use_manual_ip = true;
+    return load_manual_ip();
+#endif
+  }
+#endif
   void start_connect_();
   void finish_connect_();
 #if LWIP_IPV6
@@ -389,6 +412,9 @@ class EthernetComponent final : public Component {
 #endif  // USE_RP2
 
   // Common members
+#ifdef USE_ETHERNET_MANUAL_IP_SETTER
+  std::unique_ptr<ManualIP> manual_ip_;
+#endif
   uint32_t connect_begin_;
 
   // Group all uint8_t types together (enums and bools)
