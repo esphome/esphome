@@ -46,7 +46,7 @@ def test_map_symbol_archives() -> None:
         # Names that patterns file elsewhere, from archives with one kind of code
         ("wDevCtrl", "pp", "wifi_phy_pp"),
         ("phy_reg_dump", "esp_eth", "ethernet_phy"),
-        ("chip_name", "spi_flash", "spi_flash"),
+        ("default_registered_chips", "spi_flash", "spi_flash"),
         ("process_segments", "bootloader_support", "bootloader"),
         ("sha256_prf_bits", "wpa_supplicant", "wifi_stack"),
     ],
