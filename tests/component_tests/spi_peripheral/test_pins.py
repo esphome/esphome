@@ -4,7 +4,16 @@ import pytest
 
 from esphome import config_validation as cv
 from esphome.components import spi_peripheral
-from esphome.const import CONF_INPUT, CONF_INVERTED, CONF_MODE, CONF_NUMBER, CONF_OUTPUT
+from esphome.const import (
+    CONF_INPUT,
+    CONF_INVERTED,
+    CONF_MODE,
+    CONF_NUMBER,
+    CONF_OPEN_DRAIN,
+    CONF_OUTPUT,
+    CONF_PULLDOWN,
+    CONF_PULLUP,
+)
 
 
 @pytest.mark.parametrize("inverted", [False, None])
@@ -55,3 +64,11 @@ def test_data_pin_without_output_is_rejected() -> None:
 )
 def test_spi_mode_accepts_numbers_and_names(value: int | str, expected: str) -> None:
     assert cv.enum(spi_peripheral.SPI_MODE_OPTIONS, upper=True)(value) == expected
+
+
+@pytest.mark.parametrize("flag", [CONF_PULLUP, CONF_PULLDOWN, CONF_OPEN_DRAIN])
+def test_data_pin_with_a_flag_the_driver_ignores_is_rejected(flag: str) -> None:
+    pin = _data_pin_config(output=True)
+    pin[CONF_MODE][flag] = True
+    with pytest.raises(cv.Invalid, match=f"would ignore '{flag}'"):
+        spi_peripheral._data_pin(pin)

@@ -31,7 +31,10 @@ from esphome.const import (
     CONF_MISO_PIN,
     CONF_MODE,
     CONF_MOSI_PIN,
+    CONF_OPEN_DRAIN,
     CONF_OUTPUT,
+    CONF_PULLDOWN,
+    CONF_PULLUP,
 )
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -115,13 +118,21 @@ def _input_pin(pin: ConfigType) -> ConfigType:
 
 
 def _data_pin(pin: ConfigType) -> ConfigType:
-    # The driver sets the pin up itself; a mode without output would hide an input-only pin.
+    # The driver sets the pin up itself and ignores pulls and open drain; a mode without
+    # output would hide an input-only pin.
     _not_inverted(pin)
-    if not pin[CONF_MODE][CONF_OUTPUT]:
+    mode = pin[CONF_MODE]
+    if not mode[CONF_OUTPUT]:
         raise cv.Invalid(
             "SPI peripheral data pins must be able to drive the line; leave out 'mode'",
             path=[CONF_MODE],
         )
+    for flag in (CONF_PULLUP, CONF_PULLDOWN, CONF_OPEN_DRAIN):
+        if mode.get(flag):
+            raise cv.Invalid(
+                f"The SPI driver sets this pin up itself and would ignore '{flag}'; leave out 'mode'",
+                path=[CONF_MODE, flag],
+            )
     return pin
 
 
@@ -226,8 +237,12 @@ async def to_code(config: ConfigType) -> None:
     queue_depth = config[CONF_QUEUE_DEPTH]
     slot_size = _slot_size(get_esp32_variant(), transaction_size)
     slots = cg.static_storage(config[CONF_ID], Slot, queue_depth)
-    # Receive buffers, then transmit buffers, one slot each.
-    pool = cg.static_buffer(config[CONF_ID], cg.uint8, 2 * slot_size * queue_depth)
+    # Receive buffers and transmit buffers, one slot each, then the staged and the restart bytes.
+    pool = cg.static_buffer(
+        config[CONF_ID],
+        cg.uint8,
+        2 * slot_size * queue_depth + 2 * transaction_size,
+    )
     var = cg.new_Pvariable(
         config[CONF_ID],
         mosi,

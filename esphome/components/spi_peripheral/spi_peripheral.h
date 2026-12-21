@@ -6,7 +6,6 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 
-#include <array>
 #include <atomic>
 #include <span>
 
@@ -14,7 +13,6 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
-#include <soc/soc_caps.h>
 
 namespace esphome::spi_peripheral {
 
@@ -62,7 +60,8 @@ class SPIPeripheralDevice {
 class SPIPeripheralComponent final : public Component {
  public:
   /// `slot_size` is the bytes of each slot buffer, see _slot_size() in __init__.py. `slot_storage` holds
-  /// queue_depth slots and `pool` 2 * slot_size * queue_depth bytes, both static buffers from code generation.
+  /// queue_depth slots and `pool` 2 * slot_size * queue_depth + 2 * transaction_size bytes: the receive and
+  /// transmit slots, then the staged and the restart bytes. Both are static buffers from code generation.
   SPIPeripheralComponent(InternalGPIOPin *mosi_pin, InternalGPIOPin *miso_pin, InternalGPIOPin *clk_pin,
                          InternalGPIOPin *cs_pin, SPIMode mode, uint8_t transaction_size, uint8_t slot_size,
                          uint8_t queue_depth, spi_host_device_t host, std::span<Slot> slot_storage, uint8_t *pool)
@@ -72,6 +71,8 @@ class SPIPeripheralComponent final : public Component {
         cs_pin_(cs_pin),
         rx_pool_(pool),
         tx_pool_(pool + static_cast<size_t>(slot_size) * queue_depth),
+        next_tx_data_(pool + 2 * static_cast<size_t>(slot_size) * queue_depth),
+        restart_data_(this->next_tx_data_ + transaction_size),
         host_(host),
         mode_(mode),
         transaction_size_(transaction_size),
@@ -144,6 +145,9 @@ class SPIPeripheralComponent final : public Component {
   SPIPeripheralDevice *device_{nullptr};
   uint8_t *rx_pool_;
   uint8_t *tx_pool_;
+  // transaction_size bytes each, guarded by tx_lock_.
+  uint8_t *next_tx_data_;
+  uint8_t *restart_data_;
   spi_host_device_t host_;
 
   StaticFixedVector<Slot> slots_;
@@ -153,17 +157,8 @@ class SPIPeripheralComponent final : public Component {
 
   // Guards the staged and restart bytes and preset_slots_ between the callers, the pump task and the interrupt.
   portMUX_TYPE tx_lock_ = portMUX_INITIALIZER_UNLOCKED;
-  size_t next_tx_len_{0};
-  std::array<uint8_t, SOC_SPI_MAXIMUM_BUFFER_SIZE> next_tx_data_{};
-  size_t restart_len_{0};
-  std::array<uint8_t, SOC_SPI_MAXIMUM_BUFFER_SIZE> restart_data_{};
   // Slots whose bytes set_next_tx_bytes() set; the pump task leaves them alone until the slot is loaded.
   uint32_t preset_slots_{0};
-  std::atomic<uint8_t> restart_pending_{0};
-  // The slot whose post hook is running.
-  uint8_t completing_slot_{0};
-  // The slot the pump task handles next.
-  uint8_t next_result_slot_{0};
 
   // Wakes the pump task: a transaction ended, or restart_tx() was called. Its own semaphore, so a wake can never
   // end a wait in the device's on_bytes_received().
@@ -184,6 +179,14 @@ class SPIPeripheralComponent final : public Component {
   uint8_t transaction_size_;
   uint8_t slot_size_;
   uint8_t queue_depth_;
+  // Guarded by tx_lock_, like the bytes they count.
+  uint8_t next_tx_len_{0};
+  uint8_t restart_len_{0};
+  std::atomic<uint8_t> restart_pending_{0};
+  // The slot whose post hook is running.
+  uint8_t completing_slot_{0};
+  // The slot the pump task handles next.
+  uint8_t next_result_slot_{0};
 #ifdef USE_SPI_PERIPHERAL_CLK_GLITCH_FILTER
   bool clk_glitch_filter_{false};
 #endif

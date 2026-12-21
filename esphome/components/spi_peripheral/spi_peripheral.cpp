@@ -63,16 +63,18 @@ void SPIPeripheralComponent::setup() {
   gpio_set_drive_capability(this->miso_pin_->get_pin_num(), this->miso_pin_->get_drive_strength());
 
 #ifdef USE_SPI_PERIPHERAL_CLK_GLITCH_FILTER
+  gpio_glitch_filter_handle_t filter = nullptr;
   if (this->clk_glitch_filter_) {
     gpio_pin_glitch_filter_config_t filter_config = {};
     filter_config.clk_src = GLITCH_FILTER_CLK_SRC_DEFAULT;
     filter_config.gpio_num = this->clk_pin_->get_pin_num();
-    gpio_glitch_filter_handle_t filter = nullptr;
     err = gpio_new_pin_glitch_filter(&filter_config, &filter);
     if (err == ESP_OK)
       err = gpio_glitch_filter_enable(filter);
     if (err != ESP_OK) {
       ESP_LOGE(TAG, "Clock glitch filter failed: %s", esp_err_to_name(err));
+      if (filter != nullptr)
+        gpio_del_glitch_filter(filter);
       spi_slave_free(this->host_);  // NOLINT
       this->mark_failed(LOG_STR("Clock glitch filter failed"));
       return;
@@ -85,6 +87,12 @@ void SPIPeripheralComponent::setup() {
   if (xTaskCreatePinnedToCore(&SPIPeripheralComponent::pump_task, "spi_peripheral", PUMP_TASK_STACK_SIZE, this,
                               PUMP_TASK_PRIORITY, nullptr, xPortGetCoreID()) != pdPASS) {
     // Without the pump task nothing drains the queue, so release the host and pins.
+#ifdef USE_SPI_PERIPHERAL_CLK_GLITCH_FILTER
+    if (filter != nullptr) {
+      gpio_glitch_filter_disable(filter);
+      gpio_del_glitch_filter(filter);
+    }
+#endif
     spi_slave_free(this->host_);  // NOLINT
     this->mark_failed(LOG_STR("Pump task creation failed"));
   }
@@ -113,8 +121,8 @@ void SPIPeripheralComponent::loop() {
 void SPIPeripheralComponent::stage_tx_bytes(const uint8_t *data, size_t len) {
   len = std::min<size_t>(len, this->transaction_size_);
   taskENTER_CRITICAL(&this->tx_lock_);
-  std::memcpy(this->next_tx_data_.data(), data, len);
-  this->next_tx_len_ = len;
+  std::memcpy(this->next_tx_data_, data, len);
+  this->next_tx_len_ = static_cast<uint8_t>(len);
   taskEXIT_CRITICAL(&this->tx_lock_);
 }
 
@@ -136,8 +144,8 @@ void SPIPeripheralComponent::restart_tx(const uint8_t *data, size_t len) {
     return;  // not started yet, or failed
   len = std::min<size_t>(len, this->transaction_size_);
   taskENTER_CRITICAL(&this->tx_lock_);
-  std::memcpy(this->restart_data_.data(), data, len);
-  this->restart_len_ = len;
+  std::memcpy(this->restart_data_, data, len);
+  this->restart_len_ = static_cast<uint8_t>(len);
   this->restart_pending_.store(1, std::memory_order_relaxed);
   taskEXIT_CRITICAL(&this->tx_lock_);
   xSemaphoreGive(this->wake_);
@@ -147,13 +155,12 @@ void SPIPeripheralComponent::restart_tx(const uint8_t *data, size_t len) {
 // same core and the requeue, and back-to-back transfers are lost.
 //
 // Counts the slot before queueing it, so the interrupt never sees more completions than slots.
+//
+// Queueing cannot fail here: the transaction never changes and the queue always has room for it. A failure
+// would leave the slot out of the index order take_result_() relies on, so it is only logged, not recovered.
 esp_err_t IRAM_ATTR SPIPeripheralComponent::queue_(spi_slave_transaction_t *trans) {  // NOLINT
-  const uint32_t queued = this->queued_total_.load(std::memory_order_relaxed);
-  this->queued_total_.store(queued + 1, std::memory_order_release);
-  esp_err_t err = spi_slave_queue_trans(this->host_, trans, portMAX_DELAY);  // NOLINT
-  if (err != ESP_OK)
-    this->queued_total_.store(queued, std::memory_order_release);
-  return err;
+  this->queued_total_.store(this->queued_total_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+  return spi_slave_queue_trans(this->host_, trans, portMAX_DELAY);  // NOLINT
 }
 
 // Writes the staged bytes, or zeros, into a slot about to be queued, unless set_next_tx_bytes() set them.
@@ -165,7 +172,7 @@ void IRAM_ATTR SPIPeripheralComponent::fill_tx_(size_t idx) {
     return;
   }
   const size_t staged_len = this->next_tx_len_;
-  std::memcpy(tx_ptr, this->next_tx_data_.data(), staged_len);
+  std::memcpy(tx_ptr, this->next_tx_data_, staged_len);
   this->next_tx_len_ = 0;
   // A slot with nothing staged sends zeros, not the bytes it sent last time. Inside the lock, or a
   // post hook presetting this slot meanwhile would have its bytes zeroed.
@@ -177,10 +184,7 @@ void IRAM_ATTR SPIPeripheralComponent::requeue_(spi_slave_transaction_t *trans) 
   this->fill_tx_(static_cast<Slot *>(trans->user)->index);
   esp_err_t err = this->queue_(trans);
   if (err != ESP_OK) {
-    const uint32_t left =
-        this->queued_total_.load(std::memory_order_relaxed) - this->completed_total_.load(std::memory_order_relaxed);
-    ESP_LOGE(TAG, "Requeueing transaction failed: %s; %" PRIu32 " of %u slots left", esp_err_to_name(err), left,
-             this->queue_depth_);
+    ESP_LOGE(TAG, "Requeueing transaction failed: %s", esp_err_to_name(err));
   }
 }
 
@@ -196,7 +200,7 @@ void SPIPeripheralComponent::restart_() {
   // Cleared with the bytes taken, so a restart_tx() during the drain above is not run a second time.
   this->restart_pending_.store(0, std::memory_order_relaxed);
   const size_t len = this->restart_len_;
-  std::memcpy(tx_ptr, this->restart_data_.data(), len);
+  std::memcpy(tx_ptr, this->restart_data_, len);
   std::memset(tx_ptr + len, 0, this->slot_size_ - len);
   this->preset_slots_ = 1;
   taskEXIT_CRITICAL(&this->tx_lock_);
@@ -211,13 +215,12 @@ void SPIPeripheralComponent::restart_() {
     this->fill_tx_(slot.index);
     esp_err_t err = spi_slave_queue_trans(this->host_, &slot.trans, portMAX_DELAY);  // NOLINT
     if (err != ESP_OK) {
-      this->queued_total_.fetch_sub(1, std::memory_order_release);
-      ESP_LOGE(TAG, "Requeueing transaction failed: %s", esp_err_to_name(err));
+      ESP_LOGE(TAG, "Queueing transaction failed: %s", esp_err_to_name(err));
     }
   }
 }
 
-// Interrupt context, after the slot is loaded and before the controller can clock it.
+// Interrupt context, once the slot is loaded and started: the controller can clock it from here.
 void IRAM_ATTR SPIPeripheralComponent::s_post_setup_cb_(spi_slave_transaction_t *trans) {  // NOLINT
   const auto *slot = static_cast<Slot *>(trans->user);
   // Only this interrupt sets the bit, or restart_() with it disabled, so most transactions need no lock.
