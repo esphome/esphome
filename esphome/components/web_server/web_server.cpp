@@ -244,10 +244,7 @@ void WebServer::setup() {
 
 #ifdef USE_LOGGER
   if (logger::global_logger != nullptr && this->expose_log_) {
-    logger::global_logger->add_log_callback(
-        this, [](void *self, uint8_t level, const char *tag, const char *message, size_t message_len) {
-          static_cast<WebServer *>(self)->on_log(level, tag, message, message_len);
-        });
+    logger::global_logger->add_log_callback(bind_method<&WebServer::on_log>(this));
   }
 #endif
 
@@ -349,7 +346,7 @@ void WebServer::handle_index_request(AsyncWebServerRequest *request) {
 #endif
   request->send(response);
 }
-#elif USE_WEBSERVER_VERSION >= 2
+#else
 void WebServer::handle_index_request(AsyncWebServerRequest *request) {
   AsyncWebServerResponse *response = request->beginResponse(200, ESPHOME_F("text/html"), ESPHOME_WEBSERVER_INDEX_HTML,
                                                             ESPHOME_WEBSERVER_INDEX_HTML_SIZE);
