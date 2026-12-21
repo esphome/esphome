@@ -4,7 +4,7 @@
 // No #pragma once: it is expanded once per mode (ACTIVE for the switch, TRAITS for has_<method>, FLAGS for the
 // compiled-in flags, UNAVAILABLE for the codes the library lacks), and each mode defines the three macros first; the
 // guard below makes a stray include a no-op.
-// Verified against esp-tflite-micro 1.4.1; do not edit without cross-referencing it. Format: AVAILABLE(suffix,
+// Verified against esp-tflite-micro 1.4.4; do not edit without cross-referencing it. Format: AVAILABLE(suffix,
 // AddMethod) exists in the library, UNAVAILABLE(suffix) does not, CONDITIONAL is registered only if AddMethod exists.
 
 #if defined(TFLM_OPERATORS_ACTIVE) || defined(TFLM_OPERATORS_TRAITS) || defined(TFLM_OPERATORS_FLAGS) || \

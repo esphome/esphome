@@ -62,11 +62,11 @@ CONFIG_SCHEMA = cv.Schema(
 async def to_code(config: ConfigType) -> None:
     # Emit the flag this component's sources need, so it also works standalone.
     cg.add_define("USE_TFLITE_MICRO_HELPER")
-    # Verified against 1.4.1, which provides the TFLM_OP_CONDITIONAL Add*() methods. Keep in sync with
+    # Verified against 1.4.4, which provides the TFLM_OP_CONDITIONAL Add*() methods. Keep in sync with
     # micro_wake_word and the other tflite_* components: the last ref wins, and an unpinned esp-nn makes arena
     # sizes vary per build.
-    esp32.add_idf_component(name="espressif/esp-tflite-micro", ref="1.4.1")
-    esp32.add_idf_component(name="espressif/esp-nn", ref="1.5.0")
+    esp32.add_idf_component(name="espressif/esp-tflite-micro", ref="1.4.4")
+    esp32.add_idf_component(name="espressif/esp-nn", ref="1.6.0")
     if (operators := config.get(CONF_OPERATORS)) is not None:
         # A pinned list can exceed what the YAML models need, and a replacement
         # model loads against this same resolver, so size it for the list too.
@@ -202,7 +202,7 @@ def validate_model_operators(model_path: Path) -> None:
     if unsupported_ops := sorted(model_ops - supported_ops):
         raise cv.Invalid(
             f"Model '{_model_filename(model_path)}' requires operator(s) "
-            f"{', '.join(unsupported_ops)} which esp-tflite-micro 1.4.1 "
+            f"{', '.join(unsupported_ops)} which esp-tflite-micro 1.4.4 "
             f"does not support.\n"
             f"  Supported operators: {', '.join(sorted(supported_ops))}\n"
             f"  Re-export the model without the unsupported operator(s) "
