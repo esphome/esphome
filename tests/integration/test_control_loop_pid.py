@@ -14,7 +14,6 @@ from .wait_utils import wait_or_fail
 PLANT = re.compile(r"tick (\d+) y=([-\d.]+) u=([-\d.]+)")
 TO_FAULT = "[Water raises] State auto -> fault"
 TO_AUTO = "[Water raises] State fault -> auto"
-STEP = "loop step u="
 
 
 @pytest.mark.asyncio
@@ -31,19 +30,14 @@ async def test_control_loop_pid(
             if (m := PLANT.search(line)) and first_tick <= int(m[1]) <= last_tick
         ]
 
-    def valid_values_at_steps(fault: int) -> list[int]:
-        """Valid sensor values counted since the fault-th entry into FAULT, at each control step up to the one that
-        returned to AUTO (the last entry)."""
+    def valid_values_before_return(fault: int) -> int:
+        """Valid sensor values between the fault-th entry into FAULT and the following return to AUTO."""
         lines = waiter.lines
         start = [i for i, line in enumerate(lines) if TO_FAULT in line][fault]
         end = next(i for i in range(start, len(lines)) if TO_AUTO in lines[i])
-        counts, valid = [], 0
-        for line in lines[start:end]:
-            if "sensor value" in line and "nan" not in line:
-                valid += 1
-            elif STEP in line:
-                counts.append(valid)
-        return [*counts, valid]
+        return sum(
+            "sensor value" in line and "nan" not in line for line in lines[start:end]
+        )
 
     async with run_compiled(yaml_config, line_callback=waiter.callback):
         await wait_or_fail(
@@ -67,14 +61,11 @@ async def test_control_loop_pid(
     y, _ = plant(110, 110)[0]
     assert y == pytest.approx(40.0, abs=1.0)
     # While the sensor reports NaN (6 s to 8 s), the output is the failure output once the loop has seen it; two
-    # valid values are needed to return.
+    # valid values are needed to return (the step in which it returns is checked by the unit tests).
     failed = plant(130, 160)
     assert len(failed) == 4
     assert all(u == pytest.approx(0.8) for _, u in failed)
-    # How many values arrive between two steps depends on timing; the return comes at the first step after two.
-    steps = valid_values_at_steps(0)
-    assert steps[-1] >= 2
-    assert all(count < 2 for count in steps[:-1])
+    assert valid_values_before_return(0) >= 2
     # From the failure output back towards the setpoint, without a jump to a limit.
     back = plant(170, 190)
     assert len(back) == 3
@@ -83,8 +74,6 @@ async def test_control_loop_pid(
     silent = plant(210, 220)
     assert len(silent) == 2
     assert all(u == pytest.approx(0.8) for _, u in silent)
-    steps = valid_values_at_steps(1)
-    assert steps[-1] >= 1
-    assert all(count == 0 for count in steps[:-1])
+    assert valid_values_before_return(1) >= 1
     # Settled again at 20 s.
     assert plant(400, 400)[0][0] == pytest.approx(40.0, abs=1.0)

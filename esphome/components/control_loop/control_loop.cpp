@@ -52,11 +52,13 @@ void ControlLoop::setup() {
 void ControlLoop::on_measurement_(float value) {
   this->measurement_ = value;
   this->fresh_ = true;
-  this->received_ = true;
   if (std::isfinite(value)) {
     this->last_valid_ms_ = App.get_loop_component_start_time();
     if (this->valid_count_ < VALID_TO_RECOVER)
       this->valid_count_++;
+  } else if (this->state_ != LoopState::LOOP_STATE_FAULT) {
+    // Here, not in the step: a valid value before the step would hide the NaN.
+    this->enter_fault_(false);
   } else {
     this->valid_count_ = 0;
   }
@@ -75,7 +77,7 @@ void ControlLoop::update() {
   bool fresh = this->fresh_;
   this->fresh_ = false;
   bool timed_out = this->sensor_timeout_ms_ != 0 && now_ms - this->last_valid_ms_ > this->sensor_timeout_ms_;
-  this->update_state_(std::isfinite(y) && !timed_out, timed_out);
+  this->update_state_(timed_out);
   if (timed_out)
     y = NAN;  // too old: the controller must not learn from it (it would read the failure output as having no effect)
 
@@ -94,37 +96,35 @@ void ControlLoop::update() {
   this->write_output_(u);
 }
 
-void ControlLoop::update_state_(bool valid, bool timed_out) {
+void ControlLoop::update_state_(bool timed_out) {
+  // A NaN has already entered FAULT, so in START and AUTO the measurement is valid or has not come yet.
   switch (this->state_) {
     case LoopState::LOOP_STATE_START:
-      if (valid) {
+      if (timed_out) {
+        this->enter_fault_(true);
+      } else if (std::isfinite(this->measurement_)) {
         this->set_state_(LoopState::LOOP_STATE_AUTO);
-      } else if (timed_out || this->received_) {
-        // NaN, or no valid value for sensor_timeout.
-        ESP_LOGW(TAG, "[%s %s] Measurement %s before the controller took over", LOG_STR_ARG(this->log_name_()),
-                 LOG_STR_ARG(this->direction_()),
-                 timed_out ? LOG_STR_LITERAL("timed out") : LOG_STR_LITERAL("invalid"));
-        this->enter_fault_(timed_out);
       }
       break;
     case LoopState::LOOP_STATE_AUTO:
-      if (!valid) {
-        ESP_LOGW(TAG, "[%s %s] Measurement %s", LOG_STR_ARG(this->log_name_()), LOG_STR_ARG(this->direction_()),
-                 timed_out ? LOG_STR_LITERAL("timed out") : LOG_STR_LITERAL("invalid"));
-        this->enter_fault_(timed_out);
-      }
+      if (timed_out)
+        this->enter_fault_(true);
       break;
     case LoopState::LOOP_STATE_FAULT:
-      if (valid && this->valid_count_ >= VALID_TO_RECOVER)
+      // Not before the failure output was written once: a NaN between two steps still reaches the actuator.
+      if (!timed_out && this->valid_count_ >= VALID_TO_RECOVER && this->written_state_ == LoopState::LOOP_STATE_FAULT)
         this->set_state_(LoopState::LOOP_STATE_AUTO);
       break;
   }
 }
 
 void ControlLoop::enter_fault_(bool timed_out) {
-  // Timeout with the last value valid (or none yet): one new value is enough to recover; after a NaN two.
-  bool only_late = timed_out && (std::isfinite(this->measurement_) || !this->received_);
-  this->valid_count_ = only_late ? VALID_TO_RECOVER - 1 : 0;
+  ESP_LOGW(TAG, "[%s %s] Measurement %s%s", LOG_STR_ARG(this->log_name_()), LOG_STR_ARG(this->direction_()),
+           timed_out ? LOG_STR_LITERAL("timed out") : LOG_STR_LITERAL("invalid"),
+           this->state_ == LoopState::LOOP_STATE_START ? LOG_STR_LITERAL(" before the controller took over")
+                                                       : LOG_STR_LITERAL(""));
+  // Only late (the last value was valid, or none came): one new value is enough to recover; after a NaN two.
+  this->valid_count_ = timed_out ? VALID_TO_RECOVER - 1 : 0;
   this->set_state_(LoopState::LOOP_STATE_FAULT);
 }
 
@@ -140,8 +140,14 @@ void ControlLoop::set_state_(LoopState state) {
 }
 
 void ControlLoop::write_output_(float value) {
-  this->output_->set_level(value);
+  // An unchanged value is not sent again: on a bus output it would only queue behind (or replace) the pending write.
+  // A state change is always written, so that FAULT sends its output once even if it equals the last one.
+  if (value == this->output_value_ && this->state_ == this->written_state_)
+    return;
+  // Stored first: set_level() may run actions that publish a measurement and change the state.
   this->output_value_ = value;
+  this->written_state_ = this->state_;
+  this->output_->set_level(value);
 }
 
 void ControlLoop::dump_config() {

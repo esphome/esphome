@@ -58,7 +58,7 @@ output:
   - platform: template
     id: heater
     type: float
-    # The loop writes its output in every step, so this line marks each step in the log.
+    # The loop writes only when its output or state changes, so this line marks those steps.
     write_action:
       - lambda: |-
           id(plant_input) = state;

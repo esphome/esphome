@@ -17,9 +17,9 @@ enum class LoopState : uint8_t {
   LOOP_STATE_FAULT,      // measurement NaN or too old: failure output (or held)
 };
 
-/// Keeps a measured value at a setpoint by driving an output, one control step per update interval. The output is
-/// written in every step, so that a value set elsewhere does not stay. Each method is a platform deriving from this
-/// class that owns its ControlMethod.
+/// Keeps a measured value at a setpoint by driving an output, one control step per update interval. A step writes the
+/// output only when its value or the loop state changed since the last write. Each method is a platform deriving from
+/// this class that owns its ControlMethod.
 class ControlLoop : public PollingComponent {
  public:
   void setup() override;
@@ -46,15 +46,17 @@ class ControlLoop : public PollingComponent {
 
   virtual void dump_method_config() {}
 
+  /// An invalid value enters FAULT at once; the step writes the output.
   void on_measurement_(float value);
-  /// START/AUTO/FAULT transitions; valid: a finite measurement that is not too old.
-  void update_state_(bool valid, bool timed_out);
+  /// The transitions a step checks: timeout and the return to AUTO.
+  void update_state_(bool timed_out);
+  /// Logs the reason and enters FAULT.
   void enter_fault_(bool timed_out);
   void set_state_(LoopState state);
   /// Sensor name and direction, to tell loops apart in the log.
   const LogString *log_name_() const { return this->sensor_->get_log_name(); }
   const LogString *direction_() const { return this->lowers_ ? LOG_STR("lowers") : LOG_STR("raises"); }
-  /// Writes the output and stores it as given out.
+  /// Writes the output if the value or the state changed since the last write.
   void write_output_(float value);
 
   sensor::Sensor *sensor_;
@@ -74,9 +76,9 @@ class ControlLoop : public PollingComponent {
   uint32_t last_step_us_{0};
   uint8_t valid_count_{0};  // valid measurements since entering FAULT, saturates
   LoopState state_{LoopState::LOOP_STATE_START};
+  LoopState written_state_{LoopState::LOOP_STATE_START};  // the state of the last write
   bool lowers_ : 1 {false};
   bool fresh_ : 1 {false};     // a measurement arrived since the previous step
-  bool received_ : 1 {false};  // the sensor has published at least once (NaN included)
   bool config_ok_ : 1 {true};  // false if the method rejected a parameter from code generation; read in setup()
 };
 

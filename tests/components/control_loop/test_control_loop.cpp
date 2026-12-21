@@ -58,9 +58,20 @@ class TestLoop : public ControlLoop {
 class TestOutput : public output::FloatOutput {
  public:
   float level{NAN};
+  int writes{0};
+  /// If set, the next write publishes NaN on this sensor from within the write (an output action that does so).
+  sensor::Sensor *nan_on_write{nullptr};
 
  protected:
-  void write_state(float state) override { this->level = state; }
+  void write_state(float state) override {
+    this->level = state;
+    this->writes++;
+    if (this->nan_on_write != nullptr) {
+      sensor::Sensor *sensor = this->nan_on_write;
+      this->nan_on_write = nullptr;
+      sensor->publish_state(NAN);
+    }
+  }
 };
 
 class NamedSensor : public sensor::Sensor {
@@ -154,6 +165,191 @@ TEST_F(ControlLoopTest, NanAfterOneValidValueStartsCountingAgain) {
   this->publish_(41.0f);
   this->loop_.update();
   EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+}
+
+TEST_F(ControlLoopTest, NanThenValueBetweenStepsInAutoIsAFault) {
+  // The sensor is faster than the loop: the NaN is followed by a valid value before the next step.
+  this->start_auto_();
+  this->publish_(NAN);
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);  // at once, not in the next step
+  EXPECT_TRUE(this->loop_.status_has_warning());
+  this->publish_(41.0f);
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+  EXPECT_FLOAT_EQ(this->output_.level, FAILURE);
+  EXPECT_FLOAT_EQ(this->loop_.stub.applied, FAILURE);
+  EXPECT_EQ(this->loop_.stub.updates, 1);  // only the step of start_auto_()
+  this->publish_(41.5f);                   // the second valid value
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_AUTO);
+}
+
+TEST_F(ControlLoopTest, NanThenValueBetweenStepsWithHoldKeepsTheLastOutput) {
+  this->loop_.set_failure_output(NAN);
+  this->start_auto_();
+  this->publish_(NAN);
+  this->publish_(41.0f);
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+  EXPECT_FLOAT_EQ(this->output_.level, METHOD_OUTPUT);
+  EXPECT_FLOAT_EQ(this->loop_.stub.applied, METHOD_OUTPUT);
+}
+
+TEST_F(ControlLoopTest, NanThenValueBeforeTakeoverIsAFault) {
+  this->loop_.setup();
+  this->publish_(NAN);
+  this->publish_(41.0f);
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+  EXPECT_FLOAT_EQ(this->output_.level, FAILURE);
+  EXPECT_EQ(this->loop_.stub.updates, 0);
+}
+
+TEST_F(ControlLoopTest, NanThenTwoValuesBetweenStepsStillWritesTheFailureOutput) {
+  // Two valid values would be enough to return, but FAULT lasts at least one step: the failure output reaches the
+  // actuator once, and the return comes in the following step.
+  this->start_auto_();
+  this->publish_(NAN);
+  this->publish_(41.0f);
+  this->publish_(41.5f);
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+  EXPECT_FLOAT_EQ(this->output_.level, FAILURE);
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_AUTO);
+  EXPECT_FLOAT_EQ(this->output_.level, METHOD_OUTPUT);
+}
+
+TEST_F(ControlLoopTest, FlappingSensorAlternatesOncePerStep) {
+  // NaN, value, value before every step: each step changes the state once, and AUTO never follows FAULT without the
+  // failure output written in between.
+  this->start_auto_();
+  for (int k = 0; k < 6; k++) {
+    this->publish_(NAN);
+    this->publish_(41.0f);
+    this->publish_(41.5f);
+    int writes = this->output_.writes;
+    this->loop_.update();
+    EXPECT_EQ(this->output_.writes, writes + 1);
+    if (k % 2 == 0) {
+      EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+      EXPECT_FLOAT_EQ(this->output_.level, FAILURE);
+    } else {
+      EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_AUTO);
+      EXPECT_FLOAT_EQ(this->output_.level, METHOD_OUTPUT);
+    }
+  }
+}
+
+TEST_F(ControlLoopTest, SeveralNansBetweenStepsEnterFaultOnce) {
+  this->start_auto_();
+  int writes = this->output_.writes;
+  this->publish_(NAN);
+  this->publish_(NAN);
+  this->publish_(NAN);
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+  EXPECT_EQ(this->output_.writes, writes);  // the step writes, not the callback
+  this->loop_.update();
+  EXPECT_EQ(this->output_.writes, writes + 1);
+  EXPECT_FLOAT_EQ(this->output_.level, FAILURE);
+}
+
+TEST_F(ControlLoopTest, NanInFaultAfterTimeoutResetsTheCount) {
+  // After a timeout one value would be enough; a NaN since then asks for two again.
+  this->loop_.set_sensor_timeout(200);
+  this->start_auto_();
+  this->loop_.age_last_value(300);
+  this->loop_.update();
+  ASSERT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+  this->publish_(NAN);
+  this->publish_(41.0f);
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+  this->publish_(41.5f);
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_AUTO);
+}
+
+TEST_F(ControlLoopTest, TimeoutAndNanInOneStepNeedTwoValues) {
+  this->loop_.set_sensor_timeout(200);
+  this->start_auto_();
+  this->loop_.age_last_value(300);
+  this->publish_(NAN);  // FAULT here; the timeout of the next step changes nothing
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+  EXPECT_FLOAT_EQ(this->output_.level, FAILURE);
+  this->publish_(41.0f);
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+  this->publish_(41.5f);
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_AUTO);
+}
+
+TEST_F(ControlLoopTest, NanBeforeSetupWritesTheFailureOutputInTheFirstStep) {
+  this->publish_(NAN);  // the sensor already has a state when the loop starts
+  this->loop_.setup();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+  EXPECT_FLOAT_EQ(this->output_.level, INITIAL);  // setup() writes the start output, the step the failure output
+  this->loop_.update();
+  EXPECT_FLOAT_EQ(this->output_.level, FAILURE);
+}
+
+TEST_F(ControlLoopTest, NanPublishedFromTheOutputWriteIsWrittenNextStep) {
+  // An output action publishes NaN while the loop writes its first automatic output. The loop must not count that
+  // write as the FAULT output: the next step writes the failure output, even with two valid values in between.
+  this->loop_.setup();
+  this->publish_(40.0f);
+  this->output_.nan_on_write = &this->sensor_;
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+  EXPECT_FLOAT_EQ(this->output_.level, METHOD_OUTPUT);
+  this->publish_(41.0f);
+  this->publish_(41.5f);
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+  EXPECT_FLOAT_EQ(this->output_.level, FAILURE);
+}
+
+TEST_F(ControlLoopTest, UnchangedOutputIsNotRewritten) {
+  this->loop_.setup();
+  EXPECT_EQ(this->output_.writes, 1);  // the start output
+  this->loop_.update();
+  this->loop_.update();
+  EXPECT_EQ(this->output_.writes, 1);  // START, same value
+  this->publish_(40.0f);
+  this->loop_.update();
+  EXPECT_EQ(this->output_.writes, 2);  // AUTO
+  this->loop_.update();
+  this->loop_.update();
+  EXPECT_EQ(this->output_.writes, 2);  // the method returns the same value
+  this->publish_(NAN);
+  this->loop_.update();
+  EXPECT_EQ(this->output_.writes, 3);  // FAULT
+  this->loop_.update();
+  this->loop_.update();
+  EXPECT_EQ(this->output_.writes, 3);
+  EXPECT_FLOAT_EQ(this->output_.level, FAILURE);
+}
+
+TEST_F(ControlLoopTest, StateChangeWritesTheSameValueOnce) {
+  // The failure output equals the last automatic output: entering FAULT still writes it once, and so does the return.
+  this->loop_.set_failure_output(METHOD_OUTPUT);
+  this->start_auto_();
+  int writes = this->output_.writes;
+  this->publish_(NAN);
+  this->loop_.update();
+  EXPECT_EQ(this->output_.writes, writes + 1);
+  this->publish_(41.0f);
+  this->loop_.update();
+  EXPECT_EQ(this->output_.writes, writes + 1);
+  this->publish_(41.5f);
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_AUTO);
+  EXPECT_EQ(this->output_.writes, writes + 2);
+  this->loop_.update();
+  EXPECT_EQ(this->output_.writes, writes + 2);
 }
 
 TEST_F(ControlLoopTest, FailureHoldKeepsTheLastOutput) {
