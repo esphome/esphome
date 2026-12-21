@@ -45,3 +45,7 @@ async def test_multi_click_trigger(
             assert match is not None and match.group(1) == "1", (
                 f"Expected {label} count=1, got: {line}"
             )
+
+        # No automation fired early, twice, or for another one's pattern
+        line = await waiter.wait_for("FINAL ", timeout=5.0)
+        assert "FINAL single=1 double=1 long=1" in line, line
