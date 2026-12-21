@@ -2,12 +2,9 @@
 
 #include <cinttypes>
 #include <type_traits>
-#include <utility>
 
 #include "esphome/core/component.h"
-#include "esphome/core/automation.h"
 #include "esphome/core/hal.h"
-#include "esphome/core/helpers.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
 
 namespace esphome::binary_sensor {
@@ -45,12 +42,28 @@ class DoubleClickDetector {
   uint32_t end_time_{0};    ///< The millis() time of the last edge.
 };
 
-/// The on_multi_click state machine; FireCallback supplies the call to the automation.
-class MultiClickBase : public FiringComponent<> {
+/// One on_multi_click automation, a codegen PROGMEM entry. All words, for aligned loads on ESP8266.
+struct MultiClickAutomation {
+  const MultiClickTriggerEvent *timing;  ///< Codegen PROGMEM table, shared by automations with the same timing.
+  void (*fire)();                        ///< Runs the automation's actions.
+  uint32_t invalid_cooldown;
+  uint32_t timing_count;
+};
+
+/// Where one on_multi_click automation is in its timing.
+struct MultiClickState {
+  uint8_t at_index;  ///< 0: not matching, otherwise the index of the next timing event.
+  bool in_cooldown;
+  bool valid;
+};
+
+/// Tracks the presses of one binary sensor for its timed triggers: one Component and one state
+/// callback for all of the sensor's on_multi_click automations.
+class PressTracker final : public Component {
  public:
-  /// `timing` is a codegen PROGMEM table shared by automations with the same timing.
-  MultiClickBase(BinarySensor *parent, const MultiClickTriggerEvent *timing, uint8_t timing_count)
-      : parent_(parent), timing_(timing), timing_count_(timing_count) {}
+  /// `automations` is a codegen PROGMEM table and `states` a codegen static array, both `count` long.
+  PressTracker(BinarySensor *parent, const MultiClickAutomation *automations, MultiClickState *states, uint8_t count)
+      : parent_(parent), automations_(automations), states_(states), count_(count) {}
 
   void setup() override {
     this->last_state_ = this->parent_->get_state_default(false);
@@ -59,27 +72,20 @@ class MultiClickBase : public FiringComponent<> {
 
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
 
-  void set_invalid_cooldown(uint32_t invalid_cooldown) { this->invalid_cooldown_ = invalid_cooldown; }
-
-  void cancel();
-  MultiClickBase(const MultiClickBase &) = delete;
-  MultiClickBase &operator=(const MultiClickBase &) = delete;
-
  protected:
   void on_state_(bool state);
-  void schedule_cooldown_();
-  void schedule_is_valid_(uint32_t min_length);
-  void schedule_is_not_valid_(uint32_t max_length);
-  void trigger_();
+  void step_(uint8_t index, bool state);
+  void schedule_cooldown_(uint8_t index);
+  void schedule_is_valid_(uint8_t index, uint32_t min_length);
+  void schedule_is_not_valid_(uint8_t index, uint32_t max_length);
+  void schedule_trigger_(uint8_t index, uint32_t delay);
+  void trigger_(uint8_t index);
 
   BinarySensor *parent_;
-  const MultiClickTriggerEvent *timing_;
-  uint32_t invalid_cooldown_{1000};  // Must match DEFAULT_INVALID_COOLDOWN_MS in __init__.py
-  uint8_t timing_count_;
-  uint8_t at_index_{0};  // 0: not matching, otherwise the index of the next timing event
+  const MultiClickAutomation *automations_;
+  MultiClickState *states_;
+  uint8_t count_;
   bool last_state_{false};
-  bool is_in_cooldown_{false};
-  bool is_valid_{false};
 };
 
 }  // namespace esphome::binary_sensor
