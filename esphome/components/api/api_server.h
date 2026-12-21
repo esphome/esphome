@@ -31,14 +31,16 @@
 #ifdef USE_CAMERA
 #include "esphome/components/camera/camera.h"
 #endif
-#if defined(USE_API_IDLE_LOOP_OFF) && defined(USE_WIFI)
+#ifdef USE_API_IDLE_LOOP_OFF
+#ifdef USE_WIFI
 #include "esphome/components/wifi/wifi_component.h"
 #endif
-#if defined(USE_API_IDLE_LOOP_OFF) && defined(USE_ETHERNET)
+#ifdef USE_ETHERNET
 #include "esphome/components/ethernet/ethernet_component.h"
 #endif
-#if defined(USE_API_IDLE_LOOP_OFF) && defined(USE_OPENTHREAD)
+#ifdef USE_OPENTHREAD
 #include "esphome/components/openthread/openthread.h"
+#endif
 #endif
 
 #include <array>
@@ -354,16 +356,7 @@ class APIServer final : public Component
   void __attribute__((noinline)) remove_client_(uint8_t client_index);
 #ifdef USE_API_IDLE_LOOP_OFF
   // Turns the loop off when nothing is pending, with a timeout for the next timed check
-  void idle_loop_off_(uint32_t now);
-  // loop() drops the clients when the network is lost and refills the spare key when it is back
-#ifdef USE_WIFI
-  void on_wifi_connect_state_(StringRef /*ssid*/, std::span<const uint8_t, 6> /*bssid*/) {
-    this->enable_loop_soon_any_context();
-  }
-#endif
-#if defined(USE_ETHERNET) || defined(USE_OPENTHREAD)
-  void on_connect_state_(bool /*connected*/) { this->enable_loop_soon_any_context(); }
-#endif
+  void idle_loop_off_(uint32_t now, bool connected);
 #endif
 
 #ifdef USE_PROVISIONING

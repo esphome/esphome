@@ -48,7 +48,6 @@ from esphome.const import (
     CONF_ON_CLIENT_DISCONNECTED,
     CONF_ON_ERROR,
     CONF_ON_SUCCESS,
-    CONF_OPENTHREAD,
     CONF_PASSWORD,
     CONF_PORT,
     CONF_REBOOT_TIMEOUT,
@@ -810,14 +809,14 @@ async def to_code(config: ConfigType) -> None:
         and socket_wake
         and CONF_OUTGOING_CONNECTION not in config
         and "camera" not in CORE.loaded_integrations
-        and "modem" not in CORE.config
+        and "modem" not in CORE.loaded_integrations
     ):
         cg.add_build_flag("-DUSE_API_IDLE_LOOP_OFF")
         if INTERFACE_ETHERNET in interfaces:
             from esphome.components import ethernet
 
             ethernet.request_connect_state_listener()
-        if CONF_OPENTHREAD in CORE.config:
+        if "openthread" in CORE.loaded_integrations:
             from esphome.components import openthread
 
             openthread.request_connect_state_listener()

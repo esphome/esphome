@@ -69,14 +69,17 @@ void APIServer::socket_failed_(const LogString *msg) {
 
 void APIServer::setup() {
 #ifdef USE_API_IDLE_LOOP_OFF
+  // loop() drops the clients when the network is lost and refills the spare key when it is back
 #ifdef USE_WIFI
-  wifi::global_wifi_component->add_connect_state_callback(bind_method<&APIServer::on_wifi_connect_state_>(this));
+  wifi::global_wifi_component->add_connect_state_callback([this](auto &&...) { this->enable_loop_soon_any_context(); });
 #endif
 #ifdef USE_ETHERNET
-  ethernet::global_eth_component->add_connect_state_callback(bind_method<&APIServer::on_connect_state_>(this));
+  ethernet::global_eth_component->add_connect_state_callback(
+      [this](auto &&...) { this->enable_loop_soon_any_context(); });
 #endif
 #ifdef USE_OPENTHREAD
-  openthread::global_openthread_component->add_connect_state_callback(bind_method<&APIServer::on_connect_state_>(this));
+  openthread::global_openthread_component->add_connect_state_callback(
+      [this](auto &&...) { this->enable_loop_soon_any_context(); });
 #endif
 #endif
 #ifdef USE_API_HOMEASSISTANT_IMPORTS
@@ -224,10 +227,9 @@ void APIServer::loop() {
         App.reboot();
       }
     }
-#ifdef USE_API_IDLE_LOOP_OFF
-    this->idle_loop_off_(App.get_loop_component_start_time());
+#ifndef USE_API_IDLE_LOOP_OFF
+    return;  // nothing below runs without clients
 #endif
-    return;
   }
 
   // Process clients and remove disconnected ones in a single pass
@@ -264,12 +266,12 @@ void APIServer::loop() {
     }
   }
 #ifdef USE_API_IDLE_LOOP_OFF
-  this->idle_loop_off_(App.get_loop_component_start_time());
+  this->idle_loop_off_(App.get_loop_component_start_time(), connected);
 #endif
 }
 
 #ifdef USE_API_IDLE_LOOP_OFF
-void APIServer::idle_loop_off_(uint32_t now) {
+void APIServer::idle_loop_off_(uint32_t now, [[maybe_unused]] bool connected) {
   if (this->socket_.is_open() && this->socket_.ready())
     return;
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
@@ -277,7 +279,7 @@ void APIServer::idle_loop_off_(uint32_t now) {
     return;
 #endif
 #ifdef USE_NOISE_SPARE_EPHEMERAL
-  if (network::is_connected() && !noise::has_spare_ephemeral())
+  if (connected && !noise::has_spare_ephemeral())
     return;
 #endif
   uint32_t wait_ms = 0;  // 0: no timed check
