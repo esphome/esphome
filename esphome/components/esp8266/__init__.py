@@ -175,10 +175,7 @@ def _validate_native_toolchain(config: ConfigType) -> ConfigType:
         raise cv.Invalid(str(err), path=[CONF_FRAMEWORK, CONF_VERSION]) from err
     # platform_version is a PlatformIO concept; drop it, warning when a
     # custom pin is discarded
-    if (
-        conf.pop(CONF_PLATFORM_VERSION, _ARDUINO_4_PLATFORM_SPEC)
-        != _ARDUINO_4_PLATFORM_SPEC
-    ):
+    if conf.pop(CONF_PLATFORM_VERSION, _PLATFORM_SPEC) != _PLATFORM_SPEC:
         _LOGGER.warning(
             "'platform_version' is ignored by 'toolchain: arduino'; the native "
             "toolchain downloads the framework and compiler directly"
@@ -230,10 +227,6 @@ def _framework_package_version(ver: cv.Version) -> str:
             f"Arduino core {ver} is not supported yet; "
             "the newest known core series is 3.x"
         )
-    if ver.major < 3:
-        raise EsphomeError(
-            f"Arduino core {ver} is not supported; ESPHome requires core 3.x"
-        )
     return f"3.{ver.major}{ver.minor:02d}{ver.patch:02d}.0"
 
 
@@ -260,12 +253,10 @@ def _format_framework_arduino_version(ver: cv.Version) -> str:
 #  - https://github.com/esp8266/Arduino/releases
 #  - https://api.registry.platformio.org/v3/packages/platformio/tool/framework-arduinoespressif8266
 RECOMMENDED_ARDUINO_FRAMEWORK_VERSION = cv.Version(3, 1, 2)
-# The platformio/espressif8266 version to use for arduino 3 framework versions
+# The platformio/espressif8266 version to use for every supported core
 #  - https://github.com/platformio/platform-espressif8266/releases
 #  - https://api.registry.platformio.org/v3/packages/platformio/platform/espressif8266
-ARDUINO_3_PLATFORM_VERSION = cv.Version(3, 2, 0)
-# for arduino 4 framework versions
-ARDUINO_4_PLATFORM_VERSION = cv.Version(4, 2, 1)
+PLATFORM_VERSION = cv.Version(4, 2, 1)
 
 
 def _arduino_check_versions(value: ConfigType) -> ConfigType:
@@ -287,24 +278,19 @@ def _arduino_check_versions(value: ConfigType) -> ConfigType:
         version = cv.Version.parse(cv.version_number(value[CONF_VERSION]))
         source = value.get(CONF_SOURCE, None)
 
-    if version < cv.Version(3, 0, 0):
+    if version < cv.Version(3, 1, 0):
         raise cv.Invalid(
             f"Arduino framework {version} is no longer supported; ESPHome requires "
-            f"C++20, which needs Arduino core 3.x. Use the recommended version "
-            f"({RECOMMENDED_ARDUINO_FRAMEWORK_VERSION}).",
+            f"Arduino core 3.1.0 or newer. Remove the version to use the recommended "
+            f"version ({RECOMMENDED_ARDUINO_FRAMEWORK_VERSION}).",
             path=[CONF_VERSION],
         )
 
     value[CONF_VERSION] = str(version)
     value[CONF_SOURCE] = source or _format_framework_arduino_version(version)
 
-    platform_version = value.get(CONF_PLATFORM_VERSION)
-    if platform_version is None:
-        if version >= cv.Version(3, 1, 0):
-            platform_version = _ARDUINO_4_PLATFORM_SPEC
-        else:
-            platform_version = _parse_platform_version(str(ARDUINO_3_PLATFORM_VERSION))
-    value[CONF_PLATFORM_VERSION] = platform_version
+    # An explicit null also takes the default
+    value[CONF_PLATFORM_VERSION] = value.get(CONF_PLATFORM_VERSION) or _PLATFORM_SPEC
 
     if version != RECOMMENDED_ARDUINO_FRAMEWORK_VERSION:
         _LOGGER.warning(
@@ -324,8 +310,8 @@ def _parse_platform_version(value: Any) -> str:
         return value
 
 
-# The platform_version derived for every core >= 3.1.0 config
-_ARDUINO_4_PLATFORM_SPEC = _parse_platform_version(str(ARDUINO_4_PLATFORM_VERSION))
+# The platform_version derived for every supported core
+_PLATFORM_SPEC = _parse_platform_version(str(PLATFORM_VERSION))
 
 
 ARDUINO_FRAMEWORK_SCHEMA = cv.All(
