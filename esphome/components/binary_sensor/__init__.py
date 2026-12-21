@@ -538,17 +538,6 @@ def _validate_short_click(config: ConfigType) -> ConfigType:
             "For a press on its own, use on_click",
             path=[CONF_ON_SHORT_CLICK],
         )
-    if (short_click := config.get(CONF_ON_SHORT_CLICK)) is not None:
-        long_length = config[CONF_ON_LONG_PRESS][CONF_MIN_LENGTH]
-        if (
-            short_click[CONF_MIN_LENGTH].total_milliseconds
-            >= long_length.total_milliseconds
-        ):
-            raise cv.Invalid(
-                f"on_short_click min_length must be shorter than on_long_press min_length ({long_length}), "
-                "or a short click could never fire",
-                path=[CONF_ON_SHORT_CLICK, CONF_MIN_LENGTH],
-            )
     return config
 
 

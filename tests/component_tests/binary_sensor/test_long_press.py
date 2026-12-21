@@ -81,13 +81,6 @@ def _press_config(**triggers: Any) -> dict[str, Any]:
             _press_config(on_short_click=[{"then": [{"logger.log": "short"}]}]),
             "on_short_click needs on_long_press",
         ),
-        (
-            _press_config(
-                on_long_press={"then": [{"logger.log": "long"}]},
-                on_short_click={"min_length": "1s", "then": [{"logger.log": "short"}]},
-            ),
-            "on_short_click min_length must be shorter than on_long_press min_length",
-        ),
     ],
 )
 def test_press_trigger_errors(config: dict[str, Any], message: str) -> None:
