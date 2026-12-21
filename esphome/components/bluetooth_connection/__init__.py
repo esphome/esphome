@@ -92,7 +92,7 @@ async def _rp2_register(backend: cg.MockObj, config: ConfigType) -> None:
     from esphome.components import ota
 
     # The backend drops its link when an OTA starts (esp32 tracker parity).
-    ota.request_ota_state_listeners()
+    ota.request_ota_global_state_listener()
     # More than one backend outgrows the prebuilt BTstack pools: swap them for
     # the ESPHOME_BLE_GATT_CLIENT_COUNT-sized ones in rp2040_ble's
     # btstack_memory.cpp. Keyed to backend registrations (the same event that
@@ -170,12 +170,11 @@ async def new_gatt_backend(config: ConfigType) -> cg.MockObj:
     from esphome.components import ble_device_base
 
     ble_device_base.request_gatt_client()
-    backend = cg.new_Pvariable(config[CONF_BACKEND_ID])
     # The backend is the slot's real Component: component keys from the
     # connection entry (setup_priority, ...) apply to it. Consumers whose own
     # schema carries keys that register_component would misapply to the
     # backend (e.g. a polling interval) must not put them in this config.
-    await cg.register_component(backend, config)
+    backend = await cg.new_component(config, id_key=CONF_BACKEND_ID)
     await _backend_entry().register(backend, config)
     return backend
 

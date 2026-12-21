@@ -104,7 +104,7 @@ binary_sensor:
         then:
           - logger.log: "Single click detected"
 
-  # Test on_multi_click with double click
+  # Test single click, double click and long press on one sensor
   - platform: template
     id: multi_click_double
     name: "Multi Click Double"
@@ -121,6 +121,15 @@ binary_sensor:
             max_length: 350ms
         then:
           - logger.log: "Double click detected"
+      - timing:
+          - ON for at most 350ms
+          - OFF for at least 400ms
+        then:
+          - logger.log: "Single click on the double click sensor"
+      - timing:
+          - ON for at least 1s
+        then:
+          - logger.log: "Long press detected"
 
   # Test on_multi_click with complex pattern (5 events)
   - platform: template
