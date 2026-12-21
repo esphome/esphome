@@ -305,6 +305,8 @@ class MQGasSensor final : public sensor::Sensor, public PollingComponent {
   bool persist_{false};
   bool calibrating_{false};
   bool calibration_pending_{false};
+  bool set_up_{false};                    ///< setup() has started the warm-up window
+  bool calibration_before_setup_{false};  ///< a request setup() has to take over
 #endif
   /// The warm-up window ended; latched, so `in_warmup_()` never reports it again.
   bool warmup_ended_{false};

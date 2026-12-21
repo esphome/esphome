@@ -112,6 +112,7 @@ void MQGasSensor::setup() {
   // this timestamp.
   this->warmup_start_ = App.get_loop_component_start_time();
 #ifdef USE_MQ_GAS_SENSORS_CALIBRATION
+  this->set_up_ = true;
   // The wiring hash is folded into the key so that the stored R0 of a different
   // supply, scaling or load resistor is never read back. Without persistence there
   // is nothing to store, and a preference slot is a limited resource on ESP8266.
@@ -145,10 +146,9 @@ void MQGasSensor::setup() {
                          LOG_STR("R0 already known (%.4f kOhm) - automatic calibration skipped (clear the stored R0 to "
                                  "recalibrate)"),
                          this->r0_);
-    } else if (this->calibrating_ || this->calibration_pending_) {
-      // An action that ran before this setup (a high-priority `on_boot`) already
-      // asked for a run: scheduling another would recalibrate once it is done, when
-      // the sensor may no longer be in clean air.
+    } else if (this->calibrating_ || this->calibration_pending_ || this->calibration_before_setup_) {
+      // An action that ran before or during this setup already asked for a run: scheduling another would recalibrate
+      // once it is done, when the sensor may no longer be in clean air.
       this->log_message_(LogSeverity::LOG_SEVERITY_INFO,
                          LOG_STR("a calibration was already requested - automatic calibration not scheduled"));
     } else {
@@ -197,6 +197,12 @@ void MQGasSensor::setup() {
 #ifdef USE_MQ_GAS_SENSORS_CALIBRATION
   if (!this->calibrating_) {
     this->disable_loop();
+  }
+  // Requested before this setup: only now the warm-up window and the preference
+  // of the result exist.
+  if (this->calibration_before_setup_) {
+    this->calibration_before_setup_ = false;
+    this->start_calibration();
   }
 #else
   this->disable_loop();
@@ -691,6 +697,14 @@ void MQGasSensor::start_calibration() {
   if (this->ratio_in_clean_air_ <= 0.0f) {
     this->log_message_(LogSeverity::LOG_SEVERITY_ERROR,
                        LOG_STR("cannot calibrate without an RS/R0 in clean air - set 'ratio_in_clean_air:'"));
+    return;
+  }
+
+  // Before setup() (a high-priority `on_boot`) the warm-up window has not started
+  // and there is nowhere to store the result yet: setup() takes the request over.
+  if (!this->set_up_) {
+    this->calibration_before_setup_ = true;
+    this->log_message_(LogSeverity::LOG_SEVERITY_INFO, LOG_STR("calibration requested, waiting for the setup"));
     return;
   }
 

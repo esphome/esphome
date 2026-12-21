@@ -133,6 +133,27 @@ TEST_F(CalibrationPersistenceTest, ARunRequestedBeforeSetupIsNotFollowedByAnAuto
   EXPECT_TRUE(sensor.has_r0());
 }
 
+TEST_F(CalibrationPersistenceTest, ARequestBeforeSetupStillWaitsForTheWarmUp) {
+  CalibrationSampler sampler;
+  sampler.value = 1.0f;
+  MQGasSensor sensor{&sampler};
+  CalibrationTimerGuard guard(sensor);
+  configure(sensor);
+  sensor.set_warmup_time(30000);
+
+  sensor.start_calibration();
+  // Nothing is sampled before setup() starts the warm-up window.
+  sensor.loop();
+  EXPECT_FALSE(sensor.has_r0());
+  EXPECT_FALSE(App.scheduler.cancel_timeout(&sensor, uint32_t{0}));
+  sensor.start_calibration();
+  sensor.setup();
+
+  // The start is armed by setup(), for the end of the window.
+  EXPECT_TRUE(App.scheduler.cancel_timeout(&sensor, uint32_t{0}));
+  EXPECT_FALSE(sensor.has_r0());
+}
+
 TEST_F(CalibrationPersistenceTest, WithoutARequestSetupSchedulesTheAutomaticRun) {
   CalibrationSampler sampler;
   sampler.value = 1.0f;
