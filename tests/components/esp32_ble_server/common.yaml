@@ -8,7 +8,8 @@ esp32_ble_server:
   pairing_enabled: false
   on_connect:
     - lambda: |-
-        ESP_LOGD("BLE", "Connection from %d", id);
+        ESP_LOGD("BLE", "Connection from %d, MTU %u", id,
+                 esphome::esp32_ble_server::global_ble_server->get_client_mtu(id));
     - ble_server.disable_pairing:
         id: ble_server
   on_disconnect:
