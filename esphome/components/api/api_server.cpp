@@ -82,7 +82,7 @@ void APIServer::socket_failed_(const LogString *msg) {
 void APIServer::setup() {
 #ifdef USE_API_IDLE_LOOP_OFF
   // loop() drops the clients when the network is lost and refills the spare key when it is back
-  [[maybe_unused]] auto wake = [this](auto &&...) { this->enable_loop_soon_any_context(); };
+  [[maybe_unused]] auto wake = [this](auto &&...) { this->enable_loop(); };
 #ifdef USE_WIFI
   wifi::global_wifi_component->add_connect_state_callback(wake);
 #endif
@@ -146,7 +146,7 @@ void APIServer::setup() {
         c->flags_.next_close = true;
       }
 #ifdef USE_API_IDLE_LOOP_OFF
-      this->enable_loop_soon_any_context();
+      this->enable_loop();
 #endif
     });
   }
@@ -589,7 +589,7 @@ void APIServer::register_action_response_callback(uint32_t call_id, bool sent, A
   if (!sent) {
     this->action_response_unsent_ = true;
 #ifdef USE_API_IDLE_LOOP_OFF
-    this->enable_loop_soon_any_context();
+    this->enable_loop();
 #endif
   }
 }
@@ -758,7 +758,7 @@ bool APIServer::update_noise_psk_(const SavedNoisePsk &new_psk, const LogString 
         c->flags_.next_close = true;
       }
 #ifdef USE_API_IDLE_LOOP_OFF
-      this->enable_loop_soon_any_context();
+      this->enable_loop();
 #endif
     });
   }
