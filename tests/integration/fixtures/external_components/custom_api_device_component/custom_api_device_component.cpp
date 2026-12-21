@@ -17,8 +17,7 @@ void CustomAPIDeviceComponent::setup() {
   register_service(&CustomAPIDeviceComponent::on_service_with_arrays, "custom_service_with_arrays",
                    {"bool_array", "int_array", "float_array", "string_array"});
 
-  // Test Home Assistant state subscription using std::string API (custom_api_device.h)
-  // This tests the backward compatibility of the std::string overloads
+  // Home Assistant state subscription through custom_api_device.h (entity id and StringRef state)
   subscribe_homeassistant_state(&CustomAPIDeviceComponent::on_ha_state_changed, std::string("sensor.custom_test"));
 }
 
@@ -51,10 +50,8 @@ void CustomAPIDeviceComponent::on_service_with_arrays(std::vector<bool> bool_arr
   }
 }
 
-// NOLINTNEXTLINE(performance-unnecessary-value-param)
-void CustomAPIDeviceComponent::on_ha_state_changed(std::string entity_id, std::string state) {
+void CustomAPIDeviceComponent::on_ha_state_changed(const std::string &entity_id, StringRef state) {
   ESP_LOGI(TAG, "Home Assistant state changed for %s: %s", entity_id.c_str(), state.c_str());
-  ESP_LOGI(TAG, "This subscription uses std::string API for backward compatibility");
 }
 
 }  // namespace esphome::custom_api_device_component

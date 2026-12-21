@@ -1,0 +1,57 @@
+esphome:
+  name: feedback-action-stops-itself
+host:
+api:
+logger:
+  level: DEBUG
+
+# One obstacle per action, so an action that starts another cannot loop.
+# Each logs when turned off, which is handled after any step a stopped action would still run.
+switch:
+  - platform: template
+    name: "Open Obstacle"
+    id: open_obstacle
+    optimistic: true
+    on_turn_off:
+      - logger.log: "OBSTACLE OFF"
+  - platform: template
+    name: "Close Obstacle"
+    id: close_obstacle
+    optimistic: true
+    on_turn_off:
+      - logger.log: "OBSTACLE OFF"
+  - platform: template
+    name: "Stop Obstacle"
+    id: stop_obstacle
+    optimistic: true
+    on_turn_off:
+      - logger.log: "OBSTACLE OFF"
+
+# Each action stops itself when its obstacle is on, so its last step must not run
+cover:
+  - platform: feedback
+    name: "Test Cover"
+    id: test_cover
+    open_duration: 10s
+    close_duration: 10s
+    open_action:
+      - if:
+          condition:
+            switch.is_on: open_obstacle
+          then:
+            - cover.stop: test_cover
+      - logger.log: "OPEN REST"
+    close_action:
+      - if:
+          condition:
+            switch.is_on: close_obstacle
+          then:
+            - cover.stop: test_cover
+      - logger.log: "CLOSE REST"
+    stop_action:
+      - if:
+          condition:
+            switch.is_on: stop_obstacle
+          then:
+            - cover.open: test_cover
+      - logger.log: "STOP REST"

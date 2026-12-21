@@ -19,6 +19,11 @@ namespace esphome::logger {
 
 ESPHOME_LOG_TAG(TAG, "logger");
 
+#if (defined(USE_ESP32) || defined(USE_LIBRETINY)) && defined(USE_ESPHOME_TASK_LOG_BUFFER)
+// write_header() reads the stored name with this bound; a larger one makes GCC warn about reading past it
+static_assert(sizeof(TaskLogMessage::thread_name) == MAX_THREAD_NAME_LENGTH);
+#endif
+
 #ifdef USE_LOGGER_DEFER_UNDER_LWIP_LOCK
 // lwIP code run under the core lock (tcpip_api_call, netif callbacks) can log. A listener that writes to a socket would
 // take that lock again and deadlock, so such a line is queued for loop() instead. It can print after later inline
@@ -461,8 +466,7 @@ void Logger::set_log_level(uint8_t level) {
   }
   this->current_level_ = level;
 #ifdef USE_LOGGER_LEVEL_LISTENERS
-  for (auto *listener : this->level_listeners_)
-    listener->on_log_level_change(level);
+  this->level_callbacks_.call(level);
 #endif
 }
 

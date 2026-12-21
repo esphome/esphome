@@ -1,7 +1,6 @@
 import esphome.codegen as cg
 from esphome.components import serial_proxy
 import esphome.config_validation as cv
-from esphome.const import CONF_ID
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@kbx81", "@puddly"]
@@ -26,8 +25,7 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     sp = await cg.get_variable(config[CONF_SERIAL_PROXY_ID])
-    var = cg.new_Pvariable(config[CONF_ID], sp)
-    await cg.register_component(var, config)
+    await cg.new_component(config, sp)
 
     cg.add_define("USE_EZSP_PROXY_TAP")
     # Compiles the tap interface into serial_proxy; without it the port is a plain byte pipe

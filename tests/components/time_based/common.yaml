@@ -9,4 +9,6 @@ cover:
     open_duration: 5min
     close_action:
       - logger.log: close_action
+      - delay: 15s
+      - logger.log: close_action done
     close_duration: 4.5min
