@@ -57,7 +57,7 @@ class LongPressTriggerTest : public ::testing::Test {
   }
 
   BinarySensor sensor_;
-  PressTracker tracker_{&this->sensor_, nullptr, nullptr, 0};
+  PressTracker tracker_{&this->sensor_};
 };
 
 TEST_F(LongPressTriggerTest, TapFiresShortClickOnRelease) {
@@ -67,6 +67,8 @@ TEST_F(LongPressTriggerTest, TapFiresShortClickOnRelease) {
   EXPECT_EQ(short_clicks, 0);
   this->sensor_.publish_state(false);
   EXPECT_EQ(short_clicks, 1);
+  // Released before min_length: the long press never fires
+  run_scheduler_after(LONG_PRESS_MS);
   EXPECT_EQ(long_presses, 0);
 }
 
@@ -86,14 +88,6 @@ TEST_F(LongPressTriggerTest, LongHoldFiresOnce) {
   this->hold_for_(LONG_PRESS_MS * 4);
   EXPECT_EQ(long_presses, 1);
   EXPECT_EQ(short_clicks, 0);
-}
-
-TEST_F(LongPressTriggerTest, ReleaseBeforeMinLengthCancelsLongPress) {
-  this->set_up_tracker_();
-  this->hold_for_(LONG_PRESS_MS / 2);
-  run_scheduler_after(LONG_PRESS_MS);
-  EXPECT_EQ(long_presses, 0);
-  EXPECT_EQ(short_clicks, 1);
 }
 
 TEST_F(LongPressTriggerTest, TapAfterLongPressIsAShortClick) {
@@ -129,7 +123,7 @@ TEST_F(LongPressTriggerTest, FirstStateIsNotAPress) {
   // trigger_on_initial_state with a sensor that starts ON (e.g. after a delayed_on filter)
   BinarySensor sensor;
   sensor.set_trigger_on_initial_state(true);
-  PressTracker tracker{&sensor, nullptr, nullptr, 0};
+  PressTracker tracker{&sensor};
   tracker.set_long_press(&WITH_SHORT_CLICK);
   tracker.setup();
   sensor.publish_state(true);

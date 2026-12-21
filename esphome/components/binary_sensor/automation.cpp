@@ -8,9 +8,21 @@
 namespace esphome::binary_sensor {
 
 #if defined(USE_BINARY_SENSOR_MULTI_CLICK_TRIGGER) || defined(USE_BINARY_SENSOR_LONG_PRESS_TRIGGER)
+// Each multi-click automation has two timers: its index times TIMERS_PER_AUTOMATION plus one of these.
+// The minimum length, the trigger and the cooldown are never pending together, so they share one;
+// only the maximum length runs alongside the minimum.
+constexpr uint32_t MULTICLICK_STEP_ID = 0;
+constexpr uint32_t MULTICLICK_IS_NOT_VALID_ID = 1;
+constexpr uint32_t TIMERS_PER_AUTOMATION = 2;
+// Past every multi-click timer: count_ is a uint8_t
+constexpr uint32_t LONG_PRESS_TIMER_ID = 256 * TIMERS_PER_AUTOMATION;
+
 void PressTracker::setup() {
 #ifdef USE_BINARY_SENSOR_MULTI_CLICK_TRIGGER
-  if (this->count_ > 0) {
+#ifdef USE_BINARY_SENSOR_LONG_PRESS_TRIGGER
+  if (this->count_ > 0)
+#endif
+  {
     this->last_state_ = this->parent_->get_state_default(false);
     this->parent_->add_on_state_callback([this](bool state) { this->on_state_(state); });
   }
@@ -26,29 +38,24 @@ void PressTracker::setup() {
 #endif
 
 #ifdef USE_BINARY_SENSOR_LONG_PRESS_TRIGGER
-// Past every multi-click timer id: at most 255 automations with two timers each
-static constexpr uint32_t LONG_PRESS_TIMER_ID = 512;
-
 void PressTracker::on_long_press_state_(optional<bool> previous, optional<bool> current) {
-  // The timer is pending only during a press that began on a real edge and has not fired on_long_press,
-  // which is exactly when a release can be a short click.
-  const bool pending = this->cancel_timeout(LONG_PRESS_TIMER_ID);
-  // Unknown ends a press without a short click. The first state, and the first after unknown, is
-  // not an edge, so a button held at boot does nothing until it is pressed again.
-  if (!current.has_value() || !previous.has_value()) {
+  // The first state, and the first after unknown, is not an edge, so a button held at boot does
+  // nothing until it is pressed again. No timer can be pending here; set_timeout replaces one anyway.
+  if (current.value_or(false) && previous.has_value()) {
+    this->press_start_ = millis();
+    this->set_timeout(LONG_PRESS_TIMER_ID, progmem_load(this->long_press_).long_press_length,
+                      [this]() { progmem_load(this->long_press_).long_press(); });
     return;
   }
+  // The timer is pending only during a press that began on a real edge and has not fired on_long_press,
+  // which is exactly when a release can be a short click. Unknown ends a press without one.
+  if (!this->cancel_timeout(LONG_PRESS_TIMER_ID) || !current.has_value())
+    return;
   const auto &automation = progmem_load(this->long_press_);
-  if (*current) {
-    this->press_start_ = millis();
-    this->set_timeout(LONG_PRESS_TIMER_ID, automation.long_press_length,
-                      [this]() { progmem_load(this->long_press_).long_press(); });
-  } else if (pending && automation.short_click != nullptr &&
-             millis() - this->press_start_ >= automation.short_click_length) {
-    // Timers run from the scheduler, never inside this callback, so on_long_press cannot fire
-    // between the release and the check above: short and long never both fire for one press.
+  // Timers run from the scheduler, never inside this callback, so on_long_press cannot fire
+  // between the release and the check above: short and long never both fire for one press.
+  if (automation.short_click != nullptr && millis() - this->press_start_ >= automation.short_click_length)
     automation.short_click();
-  }
 }
 #endif  // USE_BINARY_SENSOR_LONG_PRESS_TRIGGER
 
@@ -56,12 +63,6 @@ void PressTracker::on_long_press_state_(optional<bool> previous, optional<bool> 
 
 ESPHOME_LOG_TAG(TAG, "binary_sensor.automation");
 
-// Each automation has two timers: its index times TIMERS_PER_AUTOMATION plus one of these.
-// The minimum length, the trigger and the cooldown are never pending together, so they share one;
-// only the maximum length runs alongside the minimum.
-constexpr uint32_t MULTICLICK_STEP_ID = 0;
-constexpr uint32_t MULTICLICK_IS_NOT_VALID_ID = 1;
-constexpr uint32_t TIMERS_PER_AUTOMATION = 2;
 // A timing event with no maximum length; matches NO_MAX_LENGTH in __init__.py
 constexpr uint32_t NO_MAX_LENGTH = 4294967294UL;
 

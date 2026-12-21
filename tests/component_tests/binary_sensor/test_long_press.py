@@ -18,12 +18,12 @@ def test_long_press_tracker(generate_main: Callable[[str | Path], str]) -> None:
 
     trackers = dict(
         re.findall(
-            r"new\((\w+)\) binary_sensor::PressTracker\((\w+), \w+, \w+, \d+\);",
+            r"new\((\w+)\) binary_sensor::PressTracker\((\w+)(?:, \w+, \w+, \d+)?\);",
             main_cpp,
         )
     )
     assert sorted(trackers.values()) == ["button_a", "button_b"]
-    assert "binary_sensor::PressTracker(button_a, nullptr, nullptr, 0);" in main_cpp
+    assert "binary_sensor::PressTracker(button_a);" in main_cpp
     assert re.search(
         r"binary_sensor::PressTracker\(button_b, button_b_multi_clicks, \w+, 1\);",
         main_cpp,
@@ -65,7 +65,7 @@ def _press_config(**triggers: Any) -> dict[str, Any]:
                     {"min_length": "5s", "then": [{"logger.log": "5s"}]},
                 ]
             ),
-            "Only one on_long_press is allowed per sensor",
+            "This trigger allows only a single automation",
         ),
         (
             _press_config(
@@ -75,7 +75,7 @@ def _press_config(**triggers: Any) -> dict[str, Any]:
                     {"then": [{"logger.log": "short again"}]},
                 ],
             ),
-            "Only one on_short_click is allowed per sensor",
+            "This trigger allows only a single automation",
         ),
         (
             _press_config(on_short_click=[{"then": [{"logger.log": "short"}]}]),

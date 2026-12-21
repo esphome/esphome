@@ -503,29 +503,24 @@ _BINARY_SENSOR_SCHEMA = (
             ),
             # Fires once the press has lasted min_length, while still held. One per sensor: a
             # second, longer one would always fire after the first, so they could not be exclusive
-            cv.Optional(CONF_ON_LONG_PRESS): cv.All(
-                automation.validate_automation(
-                    {
-                        # The timer counts whole milliseconds
-                        cv.Optional(CONF_MIN_LENGTH, default="1s"): cv.All(
-                            cv.positive_time_period_milliseconds,
-                            cv.Range(min=cv.TimePeriod(milliseconds=1)),
-                        ),
-                    }
-                ),
-                cv.Length(max=1, msg="Only one on_long_press is allowed per sensor"),
+            cv.Optional(CONF_ON_LONG_PRESS): automation.validate_automation(
+                {
+                    cv.Optional(CONF_MIN_LENGTH, default="1s"): cv.All(
+                        cv.positive_not_null_time_period,
+                        cv.positive_time_period_milliseconds,
+                    ),
+                },
+                single=True,
             ),
             # On release, only if on_long_press did not fire during that press.
             # Names match LVGL's on_long_press / on_short_click
-            cv.Optional(CONF_ON_SHORT_CLICK): cv.All(
-                automation.validate_automation(
-                    {
-                        cv.Optional(
-                            CONF_MIN_LENGTH, default="50ms"
-                        ): cv.positive_time_period_milliseconds,
-                    }
-                ),
-                cv.Length(max=1, msg="Only one on_short_click is allowed per sensor"),
+            cv.Optional(CONF_ON_SHORT_CLICK): automation.validate_automation(
+                {
+                    cv.Optional(
+                        CONF_MIN_LENGTH, default="50ms"
+                    ): cv.positive_time_period_milliseconds,
+                },
+                single=True,
             ),
             cv.Optional(CONF_ON_STATE): automation.validate_automation({}),
             cv.Optional(CONF_ON_RAW_VALUE): automation.validate_automation({}),
@@ -535,20 +530,26 @@ _BINARY_SENSOR_SCHEMA = (
 )
 
 
-def _declare_press_tracker(config: ConfigType) -> ConfigType:
-    """Give a sensor with timed press triggers the id of its PressTracker, which register_component needs."""
+def _validate_short_click(config: ConfigType) -> ConfigType:
+    """on_short_click fires only when no long press did, so it needs on_long_press."""
     if CONF_ON_SHORT_CLICK in config and CONF_ON_LONG_PRESS not in config:
         raise cv.Invalid(
             "on_short_click needs on_long_press, as it fires only when no long press did. "
             "For a press on its own, use on_click",
             path=[CONF_ON_SHORT_CLICK],
         )
+    return config
+
+
+def _declare_press_tracker(config: ConfigType) -> ConfigType:
+    """Give a sensor with timed press triggers the id of its PressTracker, which register_component needs."""
     if CONF_ON_MULTI_CLICK in config or CONF_ON_LONG_PRESS in config:
         config[CONF_PRESS_TRACKER_ID] = cv.declare_id(PressTracker)(None)
     return config
 
 
 _BINARY_SENSOR_SCHEMA.add_extra(entity_duplicate_validator("binary_sensor"))
+_BINARY_SENSOR_SCHEMA.add_extra(_validate_short_click)
 _BINARY_SENSOR_SCHEMA.add_extra(_declare_press_tracker)
 _BINARY_SENSOR_SCHEMA.add_extra(lazy_load_validator("zigbee", "validate_binary_sensor"))
 
@@ -653,15 +654,13 @@ async def _build_press_tracker(var: MockObj, config: ConfigType) -> None:
         )
         tracker = cg.new_Pvariable(tracker_id, var, table, states, count)
     else:
-        tracker = cg.new_Pvariable(tracker_id, var, cg.nullptr, cg.nullptr, 0)
-    if long_presses := config.get(CONF_ON_LONG_PRESS):
+        tracker = cg.new_Pvariable(tracker_id, var)
+    if (long_conf := config.get(CONF_ON_LONG_PRESS)) is not None:
         cg.add_define("USE_BINARY_SENSOR_LONG_PRESS_TRIGGER")
-        (long_conf,) = long_presses
         long_fire, build = automation.declare_automation_function([], long_conf)
         builds.append(build)
         short_fire, short_length = cg.nullptr, 0
-        if short_clicks := config.get(CONF_ON_SHORT_CLICK):
-            (short_conf,) = short_clicks
+        if (short_conf := config.get(CONF_ON_SHORT_CLICK)) is not None:
             short_fire, build = automation.declare_automation_function([], short_conf)
             builds.append(build)
             short_length = short_conf[CONF_MIN_LENGTH].total_milliseconds

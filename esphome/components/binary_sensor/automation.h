@@ -70,10 +70,15 @@ struct LongPressAutomation {
 /// sensor's on_multi_click automations, and for its on_long_press and on_short_click.
 class PressTracker final : public Component {
  public:
+#ifdef USE_BINARY_SENSOR_MULTI_CLICK_TRIGGER
   /// `automations` is a codegen PROGMEM table and `states` a codegen static array, both `count` long;
-  /// nullptr and 0 for a sensor without on_multi_click.
-  PressTracker(BinarySensor *parent, const MultiClickAutomation *automations, MultiClickState *states, uint8_t count)
+  /// left out for a sensor without on_multi_click.
+  explicit PressTracker(BinarySensor *parent, const MultiClickAutomation *automations = nullptr,
+                        MultiClickState *states = nullptr, uint8_t count = 0)
       : parent_(parent), automations_(automations), states_(states), count_(count) {}
+#else
+  explicit PressTracker(BinarySensor *parent) : parent_(parent) {}
+#endif
 
 #ifdef USE_BINARY_SENSOR_LONG_PRESS_TRIGGER
   /// `long_press` is a codegen PROGMEM entry.
@@ -97,14 +102,18 @@ class PressTracker final : public Component {
   void trigger_(uint8_t index);
 
   BinarySensor *parent_;
+#ifdef USE_BINARY_SENSOR_MULTI_CLICK_TRIGGER
   const MultiClickAutomation *automations_;
   MultiClickState *states_;
+#endif
 #ifdef USE_BINARY_SENSOR_LONG_PRESS_TRIGGER
   const LongPressAutomation *long_press_{nullptr};
   uint32_t press_start_{0};  ///< The millis() time when the press started.
 #endif
+#ifdef USE_BINARY_SENSOR_MULTI_CLICK_TRIGGER
   uint8_t count_;
   bool last_state_{false};
+#endif
 };
 
 }  // namespace esphome::binary_sensor
