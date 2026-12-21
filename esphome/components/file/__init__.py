@@ -44,6 +44,11 @@ FileLog = file_ns.class_("FileLog", cg.Component)
 FsError = cg.esphome_ns.namespace("filesystem").enum("FsError", is_class=True)
 
 
+def get_filesystem_id(file_id: ID) -> ID:
+    """The id of the filesystem that a `file:` entry is on. Call it from to_code."""
+    return fv.get_declaring_config(file_id, CORE.config)[filesystem.CONF_FILESYSTEM_ID]
+
+
 def _validate_paths(config: ConfigType) -> ConfigType:
     limit = config[CONF_MAX_PATH_LENGTH]
     if len(config.get(CONF_PATH, "").encode()) > limit:
@@ -313,14 +318,13 @@ async def to_code(config: ConfigType) -> None:
     )
     if (log := config.get(CONF_LOGGER)) is not None:
         cg.add_define("USE_FILE_LOG")
-        log_var = cg.new_Pvariable(
-            log[CONF_ID],
+        log_var = await cg.new_component(
+            log,
             var,
             logger.LOG_LEVELS[log[CONF_LEVEL]],
             log.get(CONF_MAX_SIZE, 0),
             log[CONF_SYNC_INTERVAL].total_milliseconds,
         )
-        await cg.register_component(log_var, log)
         logger.request_log_listener()
         # The log file stays open
         filesystem.request_open_handles(config[filesystem.CONF_FILESYSTEM_ID])
