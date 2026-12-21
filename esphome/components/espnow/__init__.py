@@ -269,7 +269,7 @@ async def to_code(config: ConfigType) -> None:
 
     if WIFI_DOMAIN in CORE.config:
         # Track the Wi-Fi channel via connect events instead of polling every loop
-        wifi.request_wifi_connect_state_listener()
+        wifi.request_connect_state_listener()
     if wifi_channel := config.get(CONF_CHANNEL):
         cg.add(var.set_wifi_channel(wifi_channel))
 
