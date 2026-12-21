@@ -88,3 +88,10 @@ def test_press_trigger_errors(config: dict[str, Any], message: str) -> None:
     schema = binary_sensor.binary_sensor_schema(binary_sensor.BinarySensor)
     with pytest.raises(cv.Invalid, match=message):
         schema(config)
+
+
+def test_empty_multi_click_list_builds_no_tracker() -> None:
+    """`on_multi_click: []` is valid and must not declare a tracker that nothing compiles in."""
+    schema = binary_sensor.binary_sensor_schema(binary_sensor.BinarySensor)
+    config = schema(_press_config(on_multi_click=[]))
+    assert binary_sensor.CONF_PRESS_TRACKER_ID not in config

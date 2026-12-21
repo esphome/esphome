@@ -543,7 +543,8 @@ def _validate_short_click(config: ConfigType) -> ConfigType:
 
 def _declare_press_tracker(config: ConfigType) -> ConfigType:
     """Give a sensor with timed press triggers the id of its PressTracker, which register_component needs."""
-    if CONF_ON_MULTI_CLICK in config or CONF_ON_LONG_PRESS in config:
+    # `on_multi_click: []` is valid, and a tracker with nothing to run would be compiled out
+    if config.get(CONF_ON_MULTI_CLICK) or CONF_ON_LONG_PRESS in config:
         config[CONF_PRESS_TRACKER_ID] = cv.declare_id(PressTracker)(None)
     return config
 
