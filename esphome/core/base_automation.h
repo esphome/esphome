@@ -13,6 +13,7 @@
 #include <list>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace esphome {
@@ -92,13 +93,17 @@ template<size_t N, typename... Ts> class XorCondition : public Condition<Ts...> 
   std::array<Condition<Ts...> *, N> conditions_{};
 };
 
+// A callable larger than one pointer, or mutable, is moved to the heap and never freed;
+// create these once at setup.
 template<typename... Ts> class LambdaCondition : public Condition<Ts...> {
  public:
-  explicit LambdaCondition(std::function<bool(Ts...)> &&f) : f_(std::move(f)) {}
-  bool check(const Ts &...x) override { return this->f_(x...); }
+  template<typename F>
+    requires std::is_invocable_r_v<bool, std::decay_t<F> &, Ts &...>
+  explicit LambdaCondition(F &&f) : f_(Callback<bool(Ts...)>::create(std::forward<F>(f))) {}
+  bool check(const Ts &...x) override { return this->f_.call(x...); }
 
  protected:
-  std::function<bool(Ts...)> f_;
+  Callback<bool(Ts...)> f_;
 };
 
 /// Optimized lambda condition for stateless lambdas (no capture).
@@ -239,7 +244,11 @@ template<typename... Ts> class DelayActionBase : public Action<Ts...> {
     // Arguments are captured by value, as the original references may be gone when the delay ends. `mutable`
     // passes copies of non-const reference args (e.g. std::string&) to resume_(const Ts&...) as lvalues. Captured
     // before the duration is evaluated, so a duration lambda that changes a mutable argument does not reach them.
-    SchedulerCallback f([self, x...]() mutable { self->resume_(x...); });
+    // The timer's key is this action, so the scheduler passes it back and the capture is only the arguments.
+    SchedulerCallback f([x...](SchedulerCallback::Key key) mutable {
+      auto *base = reinterpret_cast<DelayActionBase *>(key.value);  // NOLINT(performance-no-int-to-ptr)
+      static_cast<Self *>(base)->resume_(x...);
+    });
     const uint32_t delay = self->wait_value_(x...);
     this->schedule_(std::move(f), delay);
   }
@@ -389,14 +398,18 @@ template<typename... Ts> struct ApplyDelayEntry : ApplyAsyncFns<Ts...> {
 template<typename... Ts>
 using ApplyDelayAction = ApplyAsyncAction<DelayActionBase<Ts...>, ApplyDelayEntry<Ts...>, Ts...>;
 
+// A callable larger than one pointer, or mutable, is moved to the heap and never freed;
+// create these once at setup.
 template<typename... Ts> class LambdaAction : public Action<Ts...> {
  public:
-  explicit LambdaAction(std::function<void(Ts...)> &&f) : f_(std::move(f)) {}
+  template<typename F>
+    requires std::is_invocable_v<std::decay_t<F> &, Ts &...>
+  explicit LambdaAction(F &&f) : f_(Callback<void(Ts...)>::create(std::forward<F>(f))) {}
 
-  void play(const Ts &...x) override { this->f_(x...); }
+  void play(const Ts &...x) override { this->f_.call(x...); }
 
  protected:
-  std::function<void(Ts...)> f_;
+  Callback<void(Ts...)> f_;
 };
 
 /// Optimized lambda action for stateless lambdas (no capture).
