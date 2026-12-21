@@ -374,6 +374,14 @@ _SAMPLER_HARDWARE_KEYS = frozenset(
 )
 
 
+#: Settings that say which input of its component a sampler reads.
+_SAMPLER_INPUT_KEYS = frozenset({"pin", "number", "channel", "multiplexer"})
+
+
+#: Voltage samplers with a single input, which therefore have no such setting.
+_SINGLE_INPUT_SAMPLERS = frozenset({"mcp3221", "waveshare_io_ch32v003"})
+
+
 def _is_reference(value: Any) -> bool:
     """True for the ID of another component, as opposed to the ID a block declares."""
     return isinstance(value, ID) and not value.is_declaration
@@ -427,15 +435,22 @@ def _sampler_identity(config: ConfigType) -> str:
     hardware settings and by those of the components it refers to, not only by its
     ID: moving a named ``adc`` to another pin or an ``ads1115`` hub to another
     address keeps the ID, but the reference measured on the old input does not
-    describe the new one.
+    describe the new one. Where those settings identify the input, the ID is left
+    out, so that renaming it does not discard the reference. For a sampler this
+    component does not know, only the ID is sure to tell two inputs apart.
     """
     if CONF_PIN in config:
         return f"pin:{config[CONF_PIN]}"
     sampler_id = config[CONF_VOLTAGE]
+    blocks = _declaring_blocks(sampler_id)
     settings = "".join(
-        _canonical(block, frozenset({sampler_id.id}))
-        for block in _declaring_blocks(sampler_id)
+        _canonical(block, frozenset({sampler_id.id})) for block in blocks
     )
+    if blocks and (
+        not _SAMPLER_INPUT_KEYS.isdisjoint(blocks[-1])
+        or blocks[-1].get(CONF_PLATFORM) in _SINGLE_INPUT_SAMPLERS
+    ):
+        return f"voltage:{settings}"
     return f"voltage:{sampler_id.id}:{settings}"
 
 

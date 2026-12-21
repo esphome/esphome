@@ -31,7 +31,7 @@ from esphome.components.mq_gas_sensors.sensor import (
 )
 from esphome.config import read_config
 from esphome.const import ENTITY_CATEGORY_DIAGNOSTIC, PlatformFramework
-from esphome.core import CORE
+from esphome.core import CORE, ID
 from tests.component_tests.types import SetCoreConfigCallable
 
 ESP32_PLATFORM_DATA = {KEY_BOARD: "esp32dev", KEY_VARIANT: VARIANT_ESP32}
@@ -1258,6 +1258,71 @@ def test_stored_r0_is_not_restored_after_the_ads1115_hub_changes_address(
     )
     # A different name of the sampler is not different hardware.
     assert key(text.replace("MQ AO voltage", "Renamed"), "ads_name.yaml") == before
+    assert key(text.replace("mq_ads_adc", "renamed_adc"), "ads_id.yaml") == before
+
+
+def test_renaming_a_single_input_sampler_keeps_the_key(
+    generate_main: Callable[[str | Path], str],
+    tmp_path: Path,
+) -> None:
+    """An MCP3221 has one input, so its address identifies it without the ID."""
+
+    def key(sampler_id: str, address: str) -> list[str]:
+        path = tmp_path / f"{sampler_id}_{address}.yaml"
+        path.write_text(
+            f"""
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+
+i2c:
+  sda: GPIO21
+  scl: GPIO22
+
+sensor:
+  - platform: mcp3221
+    id: {sampler_id}
+    name: Source
+    address: {address}
+
+  - platform: mq_gas_sensors
+    name: MQ-8 H2
+    sensor_type: MQ-8
+    gas: H2
+    voltage: {sampler_id}
+    voltage_divider:
+      r1: 20.0
+      r2: 10.0
+    calibration:
+      persist: true
+""".lstrip(),
+            encoding="utf-8",
+        )
+        CORE.reset()
+        return re.findall(r"set_preference_key\((\d+)", generate_main(path))
+
+    before = key("first_source", "0x48")
+    assert before
+    assert key("second_source", "0x48") == before
+    assert key("first_source", "0x49") != before
+
+
+def test_id_identifies_a_source_this_component_does_not_know(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sources with no setting that names an input differ only in their ID."""
+    from esphome.components.mq_gas_sensors import sensor
+
+    monkeypatch.setattr(
+        sensor, "_declaring_blocks", lambda _: [{"platform": "external_adc"}]
+    )
+
+    def identity(sampler_id: str) -> str:
+        return sensor._sampler_identity({"voltage": ID(sampler_id)})
+
+    assert identity("first_source") != identity("second_source")
 
 
 def test_filters_may_refer_to_the_diagnostics_of_the_sensor(
