@@ -164,6 +164,56 @@ def test_stack_per_level(
         pytest.param(
             """
   widgets:
+    - list:
+        id: my_list
+    - button:
+        on_click:
+          - lvgl.list.add:
+              id: my_list
+              obj:
+                widgets:
+                  - label:
+""",
+            4,
+            id="list_add",
+        ),
+        pytest.param(
+            """
+  widgets:
+    - list:
+        id: my_list
+    - button:
+        on_click:
+          - lvgl.list.add_text:
+              id: my_list
+              text: Row
+""",
+            3,
+            id="list_add_text",
+        ),
+        pytest.param("  widgets:\n    - color_picker:", 8, id="color_picker_rgb"),
+        pytest.param(
+            "  widgets:\n    - color_picker:\n        sliders: hsv",
+            6,
+            id="color_picker_hsv",
+        ),
+        pytest.param(
+            """
+  widgets:
+    - meter:
+        scales:
+          - range_from: 0
+            range_to: 60
+            indicators:
+              - line:
+                  id: hand
+""",
+            4,
+            id="meter_line",
+        ),
+        pytest.param(
+            """
+  widgets:
     - tileview:
         tiles:
           - row: 0
