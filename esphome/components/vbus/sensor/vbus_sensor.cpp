@@ -44,6 +44,8 @@ void DeltaSolSensorBase::dump_sensors_(const LogString *model, bool single_relay
   LOG_SENSOR("  ", "FW Version", this->version_sensor_);
 }
 
+// Keep each model's publish order stable: an on_value automation may read the state of another
+// sensor of the same telegram, so a field published later would still hold its old value.
 void DeltaSolSensorBase::publish_temperatures_(const std::vector<uint8_t> &message) {
   PUBLISH_STATE(this->temperature_1_sensor_, get_i16(message, 0) * 0.1f);
   PUBLISH_STATE(this->temperature_2_sensor_, get_i16(message, 2) * 0.1f);
@@ -63,10 +65,10 @@ void DeltaSolBSPlusSensor::handle_message(const std::vector<uint8_t> &message) {
   this->publish_temperatures_(message);
   PUBLISH_STATE(this->pump_speed_1_sensor_, message[8]);
   PUBLISH_STATE(this->pump_speed_2_sensor_, message[9]);
-  PUBLISH_STATE(this->time_sensor_, get_u16(message, 12));
   PUBLISH_STATE(this->operating_hours_1_sensor_, get_u16(message, 16));
   PUBLISH_STATE(this->operating_hours_2_sensor_, get_u16(message, 18));
   PUBLISH_STATE(this->heat_quantity_sensor_, get_heat_quantity(message, 20));
+  PUBLISH_STATE(this->time_sensor_, get_u16(message, 12));
   PUBLISH_STATE(this->version_sensor_, get_u16(message, 26) * 0.01f);
 }
 
@@ -75,11 +77,11 @@ void DeltaSolBS2009Sensor::handle_message(const std::vector<uint8_t> &message) {
     return;
   this->publish_temperatures_(message);
   PUBLISH_STATE(this->pump_speed_1_sensor_, message[8]);
-  PUBLISH_STATE(this->operating_hours_1_sensor_, get_u16(message, 10));
   PUBLISH_STATE(this->pump_speed_2_sensor_, message[12]);
+  PUBLISH_STATE(this->operating_hours_1_sensor_, get_u16(message, 10));
   PUBLISH_STATE(this->operating_hours_2_sensor_, get_u16(message, 18));
-  PUBLISH_STATE(this->time_sensor_, get_u16(message, 22));
   PUBLISH_STATE(this->heat_quantity_sensor_, get_u16(message, 28) + get_u16(message, 30) * 1000.0f);
+  PUBLISH_STATE(this->time_sensor_, get_u16(message, 22));
   PUBLISH_STATE(this->version_sensor_, get_u16(message, 32) * 0.01f);
 }
 
@@ -109,14 +111,14 @@ void DeltaSolCS4Sensor::handle_message(const std::vector<uint8_t> &message) {
   if (!this->check_payload_size_(message.size(), 40))
     return;
   this->publish_temperatures_(message);
-  PUBLISH_STATE(this->pump_speed_1_sensor_, message[8]);
-  PUBLISH_STATE(this->operating_hours_1_sensor_, get_u16(message, 10));
-  PUBLISH_STATE(this->pump_speed_2_sensor_, message[12]);
-  PUBLISH_STATE(this->operating_hours_2_sensor_, get_u16(message, 14));
-  PUBLISH_STATE(this->time_sensor_, get_u16(message, 22));
-  PUBLISH_STATE(this->heat_quantity_sensor_, get_heat_quantity32(message, 28));
-  PUBLISH_STATE(this->version_sensor_, get_u16(message, 32) * 0.01f);
   PUBLISH_STATE(this->temperature_5_sensor_, get_i16(message, 36) * 0.1f);
+  PUBLISH_STATE(this->pump_speed_1_sensor_, message[8]);
+  PUBLISH_STATE(this->pump_speed_2_sensor_, message[12]);
+  PUBLISH_STATE(this->operating_hours_1_sensor_, get_u16(message, 10));
+  PUBLISH_STATE(this->operating_hours_2_sensor_, get_u16(message, 14));
+  PUBLISH_STATE(this->heat_quantity_sensor_, get_heat_quantity32(message, 28));
+  PUBLISH_STATE(this->time_sensor_, get_u16(message, 22));
+  PUBLISH_STATE(this->version_sensor_, get_u16(message, 32) * 0.01f);
   PUBLISH_STATE(this->flow_rate_sensor_, get_u16(message, 38));
 }
 

@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <vector>
 
 #include "esphome/components/vbus/sensor/vbus_sensor.h"
@@ -21,6 +22,38 @@ TEST(VBusSensorTest, RejectsShortPayloadAndPublishesNextCompletePayload) {
   listener.on_message(0x0100, 0x1121, 0x0010, payload);
   ASSERT_TRUE(pump_speed.has_state());
   EXPECT_FLOAT_EQ(pump_speed.state, 42.0f);
+}
+
+// An on_value automation that reads another sensor sees that sensor's value from the same telegram
+// when it is published first, so the publish order of each model must not change.
+TEST(VBusSensorTest, CS4PublishesTemperature5BeforePumpSpeed) {
+  DeltaSolCS4Sensor listener;
+  sensor::Sensor temperature_5;
+  sensor::Sensor pump_speed;
+  listener.set_temperature_5_sensor(&temperature_5);
+  listener.set_pump_speed_1_sensor(&pump_speed);
+  float seen = NAN;
+  pump_speed.add_on_state_callback([&](float) { seen = temperature_5.state; });
+
+  std::vector<uint8_t> payload(40);
+  payload[36] = 123;  // 12.3 °C
+  listener.on_message(0x0100, 0x1122, 0x0010, payload);
+  EXPECT_FLOAT_EQ(seen, 12.3f);
+}
+
+TEST(VBusSensorTest, BSPlusPublishesHeatQuantityBeforeTime) {
+  DeltaSolBSPlusSensor listener;
+  sensor::Sensor heat_quantity;
+  sensor::Sensor time;
+  listener.set_heat_quantity_sensor(&heat_quantity);
+  listener.set_time_sensor(&time);
+  float seen = NAN;
+  time.add_on_state_callback([&](float) { seen = heat_quantity.state; });
+
+  std::vector<uint8_t> payload(28);
+  payload[20] = 42;  // 42 Wh
+  listener.on_message(0x0100, 0x4221, 0x0010, payload);
+  EXPECT_FLOAT_EQ(seen, 42.0f);
 }
 
 // The ways the models encode heat quantity, all little endian 16 bit words.

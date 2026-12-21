@@ -123,7 +123,10 @@ MODELS = {
     CONF_DELTASOL_CS_PLUS: Model("Deltasol CS Plus", 0x2211),
 }
 
-_register_listener = cg.slot_list("VBUS_LISTENER_COUNT", "register_listener", DOMAIN)
+# The hub keeps its listeners in a list sized at build time. Another component's code generation
+# registers a VBusListener with `cg.add(vbus.register_listener(hub, listener))`, which reserves its
+# slot; calling VBus::register_listener() only from C++ reserves none, and the listener is dropped.
+register_listener = cg.slot_list("VBUS_LISTENER_COUNT", "register_listener", DOMAIN)
 
 CONFIG_SCHEMA = uart.UART_DEVICE_SCHEMA.extend(
     {
@@ -340,7 +343,7 @@ async def new_listener(config: ConfigType, *args: cg.Expression) -> cg.MockObj:
         cg.add_optional(var.set_source, config.get(CONF_SOURCE))
         cg.add_optional(var.set_dest, config.get(CONF_DEST))
     hub = await cg.get_variable(config[CONF_VBUS_ID])
-    cg.add(_register_listener(hub, var))
+    cg.add(register_listener(hub, var))
     return var
 
 
