@@ -2366,6 +2366,17 @@ template<typename... Ts> class CallbackManager<void(Ts...)> {
   uint16_t capacity_{0};
 };
 
+/// How a callback list passes an argument to its loop: small trivially copyable arguments by value (a reference
+/// makes every caller of an outlined loop spill them); others are borrowed. D defers the check to the first call,
+/// when the argument type may be complete; the lists themselves accept incomplete types.
+template<typename T> struct CallbackArgFitsInRegisters : std::bool_constant<(sizeof(T) <= 2 * sizeof(void *))> {};
+template<typename T, typename D> struct CallbackArg {
+  // The size check is its own template so conjunction skips it for a reference to an incomplete type
+  using type = std::conditional_t<std::conjunction_v<std::negation<std::is_reference<T>>, std::is_trivially_copyable<T>,
+                                                     CallbackArgFitsInRegisters<T>>,
+                                  T, const T &>;
+};
+
 /** CallbackManager backed by StaticVector for compile-time-known callback counts.
  *
  * Drop-in replacement for CallbackManager that avoids std::vector template bloat
@@ -2388,14 +2399,14 @@ template<size_t N, typename... Ts> class StaticCallbackManager<N, void(Ts...)> {
   void add(InstanceCallback<void(Ts...)> cb) { this->add_(cb); }
 
   /// Call all callbacks in this manager.
-  void call(Ts... args) {
+  template<typename D = void> void call(typename CallbackArg<Ts, D>::type... args) {
     for (auto &cb : this->callbacks_)
       cb.invoke(args...);
   }
   size_t size() const { return this->callbacks_.size(); }
 
   /// Call all callbacks in this manager.
-  void operator()(Ts... args) { call(args...); }
+  template<typename D = void> void operator()(typename CallbackArg<Ts, D>::type... args) { this->call(args...); }
 
  protected:
   /// Non-template core to avoid code duplication per lambda type.
@@ -2464,17 +2475,9 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
  private:
   static CbType *entries(CallbackBlockHeader *block) { return reinterpret_cast<CbType *>(block + 1); }
 
-  template<typename T> struct FitsInRegisters : std::bool_constant<(sizeof(T) <= 2 * sizeof(void *))> {};
-  /// Small trivially copyable arguments by value (a reference makes every caller spill them); others are borrowed.
-  /// D defers the check to the first call, when Ts may be complete; the class itself accepts incomplete Ts.
-  template<typename T, typename D> struct Arg {
-    using type = std::conditional_t<
-        std::conjunction_v<std::negation<std::is_reference<T>>, std::is_trivially_copyable<T>, FitsInRegisters<T>>, T,
-        const T &>;
-  };
-
   /// Left to GCC to inline: one call site inlines it, several share it out of line.
-  template<typename D = void> static void call_all(CallbackBlockHeader *block, typename Arg<Ts, D>::type... args) {
+  template<typename D = void>
+  static void call_all(CallbackBlockHeader *block, typename CallbackArg<Ts, D>::type... args) {
     auto *it = entries(block);
     auto *end = it + block->size;
     do {
