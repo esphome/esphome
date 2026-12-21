@@ -8,5 +8,4 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         "USE_BINARY_SENSOR_FILTER",
         "USE_BINARY_SENSOR_RAW_CALLBACK",
         "USE_BINARY_SENSOR_CLICK_TRIGGER",
-        "USE_BINARY_SENSOR_LONG_PRESS_TRIGGER",
     )

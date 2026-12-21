@@ -2,12 +2,9 @@
 
 #include <cinttypes>
 #include <type_traits>
-#include <utility>
 
 #include "esphome/core/component.h"
-#include "esphome/core/automation.h"
 #include "esphome/core/hal.h"
-#include "esphome/core/helpers.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
 
 namespace esphome::binary_sensor {
@@ -45,12 +42,28 @@ class DoubleClickDetector {
   uint32_t end_time_{0};    ///< The millis() time of the last edge.
 };
 
-/// The on_multi_click state machine; FireCallback supplies the call to the automation.
-class MultiClickBase : public FiringComponent<> {
+/// One on_multi_click automation, a codegen PROGMEM entry. All words, for aligned loads on ESP8266.
+struct MultiClickAutomation {
+  const MultiClickTriggerEvent *timing;  ///< Codegen PROGMEM table, shared by automations with the same timing.
+  void (*fire)();                        ///< Runs the automation's actions.
+  uint32_t invalid_cooldown;
+  uint32_t timing_count;
+};
+
+/// Where one on_multi_click automation is in its timing.
+struct MultiClickState {
+  uint8_t at_index;  ///< 0: not matching, otherwise the index of the next timing event.
+  bool in_cooldown;
+  bool valid;
+};
+
+/// Tracks the presses of one binary sensor for its timed triggers: one Component and one state
+/// callback for all of the sensor's on_multi_click automations.
+class PressTracker final : public Component {
  public:
-  /// `timing` is a codegen PROGMEM table shared by automations with the same timing.
-  MultiClickBase(BinarySensor *parent, const MultiClickTriggerEvent *timing, uint8_t timing_count)
-      : parent_(parent), timing_(timing), timing_count_(timing_count) {}
+  /// `automations` is a codegen PROGMEM table and `states` a codegen static array, both `count` long.
+  PressTracker(BinarySensor *parent, const MultiClickAutomation *automations, MultiClickState *states, uint8_t count)
+      : parent_(parent), automations_(automations), states_(states), count_(count) {}
 
   void setup() override {
     this->last_state_ = this->parent_->get_state_default(false);
@@ -59,90 +72,20 @@ class MultiClickBase : public FiringComponent<> {
 
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
 
-  void set_invalid_cooldown(uint32_t invalid_cooldown) { this->invalid_cooldown_ = invalid_cooldown; }
-
-  void cancel();
-  MultiClickBase(const MultiClickBase &) = delete;
-  MultiClickBase &operator=(const MultiClickBase &) = delete;
-
  protected:
   void on_state_(bool state);
-  void schedule_cooldown_();
-  void schedule_is_valid_(uint32_t min_length);
-  void schedule_is_not_valid_(uint32_t max_length);
-  void trigger_();
+  void step_(uint8_t index, bool state);
+  void schedule_cooldown_(uint8_t index);
+  void schedule_is_valid_(uint8_t index, uint32_t min_length);
+  void schedule_is_not_valid_(uint8_t index, uint32_t max_length);
+  void schedule_trigger_(uint8_t index, uint32_t delay);
+  void trigger_(uint8_t index);
 
   BinarySensor *parent_;
-  const MultiClickTriggerEvent *timing_;
-  uint32_t invalid_cooldown_{1000};  // Must match DEFAULT_INVALID_COOLDOWN_MS in __init__.py
-  uint8_t timing_count_;
-  uint8_t at_index_{0};  // 0: not matching, otherwise the index of the next timing event
+  const MultiClickAutomation *automations_;
+  MultiClickState *states_;
+  uint8_t count_;
   bool last_state_{false};
-  bool is_in_cooldown_{false};
-  bool is_valid_{false};
-};
-
-/// Whether a long-press stage has fired during the current press. One per binary sensor,
-/// shared by its on_long_press stages and on_short_click automations.
-struct LongPressState {
-  bool long_fired{false};
-};
-
-/// Press and release edges for on_long_press and on_short_click. A press only counts if it
-/// began after setup, so a button already held at boot does nothing until it is pressed again.
-class PressBase : public FiringComponent<> {
- public:
-  PressBase(BinarySensor *parent, LongPressState *state, uint32_t min_length)
-      : min_length_(min_length), parent_(parent), state_(state) {}
-
-  void setup() override {
-    this->parent_->add_on_state_callback([this](bool state) { this->on_state_(state); });
-    // Invalidation only reaches the full-state callbacks
-    this->parent_->add_full_state_callback([this](optional<bool> /*previous*/, optional<bool> current) {
-      if (!current.has_value())
-        this->end_press_(false);
-    });
-  }
-
-  float get_setup_priority() const override { return setup_priority::HARDWARE; }
-
-  PressBase(const PressBase &) = delete;
-  PressBase &operator=(const PressBase &) = delete;
-
- protected:
-  void on_state_(bool state);
-  void end_press_(bool released);
-  virtual void on_press() = 0;
-  /// The press ended: released, or not when the state became unknown, which fires nothing.
-  virtual void on_end(bool released) = 0;
-
-  uint32_t min_length_;
-  BinarySensor *parent_;
-  LongPressState *state_;
-  bool tracking_{false};  ///< A press that began after setup is under way.
-};
-
-/// One on_long_press stage: fires once the press has lasted min_length, while it is still held.
-class LongPressStage : public PressBase {
- public:
-  using PressBase::PressBase;
-
- protected:
-  void on_press() override;
-  void on_end(bool released) override;
-};
-
-/// on_short_click: fires on release of a press of at least min_length, but only if no
-/// long-press stage fired during that press.
-class ShortClick : public PressBase {
- public:
-  using PressBase::PressBase;
-
- protected:
-  void on_press() override { this->start_time_ = millis(); }
-  void on_end(bool released) override;
-
-  uint32_t start_time_{0};  ///< The millis() time when the press started.
 };
 
 }  // namespace esphome::binary_sensor
