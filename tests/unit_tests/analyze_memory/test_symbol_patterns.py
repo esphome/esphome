@@ -100,3 +100,38 @@ def test_can_driver_symbols(symbol: str) -> None:
 def test_can_inside_a_name_is_not_can_driver(symbol: str) -> None:
     """Wi-Fi scan functions are not the CAN driver."""
     assert make_analyzer()._identify_component(symbol) != "can_driver"
+
+
+@pytest.mark.parametrize(
+    ("symbol", "expected"),
+    [
+        # W5500 Ethernet PHY, not the Wi-Fi radio
+        ("phy_wiznet_get_link", "ethernet_phy"),
+        ("w5500_phy_reset", "ethernet_phy"),
+        ("emac_wiznet_read_phy_reg", "ethernet_phy"),
+        ("phy_lan87xx_init", "ethernet_phy"),
+        ("eth_phy_reg_read", "ethernet_phy"),
+        ("eth_on_state_changed", "ethernet_phy"),
+        # Flash chip drivers and chip info
+        ("esp_flash_chip_generic", "flash_ops"),
+        ("chip_name", "spi_flash"),
+        ("esp_chip_info", "chip_specific"),
+        # App image and startup code ("app_" holds "pp_")
+        ("app_main", "app_framework"),
+        ("esp_flash_app_init", "flash_ops"),
+        ("process_segments", "elf_loader"),
+        # GDMA channels and sleep_modes.c s_config
+        ("gdma_del_rx_channel", "other"),
+        ("s_config", "other"),
+        # Radio and Wi-Fi symbols the narrower patterns still catch
+        ("ram_chip_v6_rx_init", "phy_radio"),
+        ("rom1_chip_i2c_readReg", "phy_radio"),
+        ("rx_chan_dc_sort", "phy_radio"),
+        ("pp_post", "wifi_phy_pp"),
+        ("g_pp_tx_pkt_num", "wifi_phy_pp"),
+        ("scan_reset_default_app_params", "wifi_stack"),
+        ("cipher_type_map_supp_to_public", "wifi_stack"),
+    ],
+)
+def test_radio_category_boundaries(symbol: str, expected: str) -> None:
+    assert make_analyzer()._identify_component(symbol) == expected

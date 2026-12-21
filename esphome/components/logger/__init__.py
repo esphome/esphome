@@ -757,11 +757,7 @@ async def _late_logger_init(config: ConfigType) -> None:
         request_log_listener()  # Each on_message automation needs a listener slot
         fn = await automation.build_trigger_callback(args, conf, args)
         level = LOG_LEVEL_SEVERITY.index(conf[CONF_LEVEL])
-        cg.add(
-            log.add_log_callback(
-                cg.nullptr, logger_ns.on_message_callback.template(level, fn)
-            )
-        )
+        cg.add(log.add_log_callback(logger_ns.OnMessageForwarder.template(level, fn)()))
 
 
 def validate_printf(value: ConfigType) -> ConfigType:
@@ -925,8 +921,7 @@ def request_logger_level_listeners() -> None:
     """Request that logger level listeners be compiled in.
 
     Components that need to be notified about log level changes should call this
-    function during their code generation. This enables the add_level_listener()
-    method and compiles in the listener vector.
+    function during their code generation. This enables Logger::add_level_callback().
     """
     cg.add_define("USE_LOGGER_LEVEL_LISTENERS")
 
