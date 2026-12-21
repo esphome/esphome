@@ -61,6 +61,8 @@ class BLEServer final : public Component, public Parented<ESP32BLE> {
   uint32_t get_connected_client_count() { return this->client_count_; }
   const uint16_t *get_clients() const { return this->clients_; }
   uint8_t get_client_count() const { return this->client_count_; }
+  /// ATT MTU negotiated with the client on `conn_id`, or the default 23 if the client is unknown or has not negotiated.
+  uint16_t get_client_mtu(uint16_t conn_id) const;
 
   void gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_ble_gatts_cb_param_t *param);
 
@@ -150,6 +152,8 @@ class BLEServer final : public Component, public Parented<ESP32BLE> {
   bool advertising_requested_{false};
 
   uint16_t clients_[USE_ESP32_BLE_MAX_CONNECTIONS]{};
+  // ATT MTU of each entry in clients_, kept in the same order
+  uint16_t client_mtus_[USE_ESP32_BLE_MAX_CONNECTIONS]{};
 #ifdef USE_ESP32_BLE_SERVER_SECURITY
   // Peer address of each entry in clients_, kept in the same order
   esp_bd_addr_t client_addresses_[USE_ESP32_BLE_MAX_CONNECTIONS]{};
