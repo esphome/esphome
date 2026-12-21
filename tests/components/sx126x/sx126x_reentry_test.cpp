@@ -11,13 +11,11 @@ class RadioLogCallback {
   RadioLogCallback() : previous_(logger::global_logger) {
     this->logger_.pre_setup();
     this->logger_.set_log_level(ESPHOME_LOG_LEVEL_WARN);
-    this->logger_.add_log_callback(this,
-                                   [](void *instance, uint8_t level, const char *tag, const char *message, size_t len) {
-                                     auto *self = static_cast<RadioLogCallback *>(instance);
-                                     if (self->callback_) {
-                                       self->callback_(std::string(message, len));
-                                     }
-                                   });
+    this->logger_.add_log_callback([this](uint8_t /*level*/, const char * /*tag*/, const char *message, size_t len) {
+      if (this->callback_) {
+        this->callback_(std::string(message, len));
+      }
+    });
   }
   ~RadioLogCallback() { logger::global_logger = this->previous_; }
   void set_callback(std::function<void(const std::string &)> callback) { this->callback_ = std::move(callback); }
