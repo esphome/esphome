@@ -4,6 +4,7 @@ import pytest
 
 from esphome import config_validation as cv
 from esphome.components import spi_peripheral
+from esphome.components.const import CONF_HOLD_STATE
 from esphome.const import (
     CONF_INPUT,
     CONF_INVERTED,
@@ -71,4 +72,11 @@ def test_data_pin_with_a_flag_the_driver_ignores_is_rejected(flag: str) -> None:
     pin = _data_pin_config(output=True)
     pin[CONF_MODE][flag] = True
     with pytest.raises(cv.Invalid, match=f"would ignore '{flag}'"):
+        spi_peripheral._data_pin(pin)
+
+
+def test_data_pin_with_hold_state_is_rejected() -> None:
+    pin = _data_pin_config(output=True)
+    pin[CONF_HOLD_STATE] = True
+    with pytest.raises(cv.Invalid, match=f"would ignore '{CONF_HOLD_STATE}'"):
         spi_peripheral._data_pin(pin)

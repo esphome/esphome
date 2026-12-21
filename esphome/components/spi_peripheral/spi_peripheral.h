@@ -41,18 +41,15 @@ struct TransactionInfo {
   uint8_t slot;
 };
 
-/// The device on a SPIPeripheralComponent bus. A peripheral has one controller, so a bus has one device.
-class SPIPeripheralDevice {
- public:
-  /// Called on the main loop for each transaction in which at least one bit was clocked, in order, so it can
-  /// update entities. `bits` is the clock edges counted while CS was active; `len` is the bytes of `data` that hold
-  /// them, rounded up and at most transaction_size. A `bits` that is not a multiple of 8 means the last byte is
-  /// incomplete; one above transaction_size * 8 means the rest of the transfer was lost. With a transaction_size
-  /// of 64, ESP-IDF reports a transfer that is one bit short as complete. A transfer longer than the hardware buffer
-  /// (SOC_SPI_MAXIMUM_BUFFER_SIZE bytes) continues in the next transaction on the original ESP32. `data` is valid
-  /// only during the call. Transactions that arrive while rx_queue_size are waiting are dropped and counted.
-  virtual void on_bytes_received(const uint8_t *data, size_t len, uint32_t bits) = 0;
-};
+/// Called on the main loop as `(data, len, bits)` for each transaction in which at least one bit was clocked, in
+/// order, so it can update entities. `bits` is the clock edges counted while CS was active; `len` is the bytes of
+/// `data` that hold them, rounded up and at most transaction_size. A `bits` that is not a multiple of 8 means the
+/// last byte is incomplete; one above transaction_size * 8 means the rest of the transfer was lost. With a
+/// transaction_size of 64, ESP-IDF reports a transfer that is one bit short as complete. A transfer longer than the
+/// hardware buffer (SOC_SPI_MAXIMUM_BUFFER_SIZE bytes) continues in the next transaction on the original ESP32.
+/// `data` is valid only during the call. Transactions that arrive while rx_queue_size are waiting are dropped and
+/// counted.
+using ReceiveCallback = InstanceCallback<void(const uint8_t *data, size_t len, uint32_t bits)>;
 
 class SPIPeripheralComponent final : public Component {
   static constexpr uint8_t NO_SLOT = 0xFF;
@@ -92,7 +89,9 @@ class SPIPeripheralComponent final : public Component {
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::BUS; }
 
-  void set_device(SPIPeripheralDevice *device) { this->device_ = device; }
+  /// The one receiver of the bus: a peripheral has one controller. For example
+  /// `bus->set_receive_callback(bind_method<&MyDevice::on_bytes_received>(this))`.
+  void set_receive_callback(ReceiveCallback callback) { this->receive_cb_ = callback; }
 #ifdef USE_SPI_PERIPHERAL_CLK_GLITCH_FILTER
   void set_clk_glitch_filter(bool enabled) { this->clk_glitch_filter_ = enabled; }
 #endif
@@ -138,6 +137,7 @@ class SPIPeripheralComponent final : public Component {
   void start_queue_();
   void drain_records_();
   void restart_now_();
+  void count_queue_error_();
   static void IRAM_ATTR s_post_setup_cb_(spi_slave_transaction_t *trans);  // NOLINT
   static void IRAM_ATTR s_post_trans_cb_(spi_slave_transaction_t *trans);  // NOLINT
 
@@ -145,7 +145,6 @@ class SPIPeripheralComponent final : public Component {
   InternalGPIOPin *miso_pin_;
   InternalGPIOPin *clk_pin_;
   InternalGPIOPin *cs_pin_;
-  SPIPeripheralDevice *device_{nullptr};
   uint8_t *rx_pool_;
   uint8_t *tx_pool_;
   // transaction_size bytes each, guarded by tx_lock_.
@@ -159,6 +158,7 @@ class SPIPeripheralComponent final : public Component {
 
   TransactionHook pre_hook_{};
   TransactionHook post_hook_{};
+  ReceiveCallback receive_cb_{};
 
   // Guards the staged and restart bytes between the callers, the main loop and the interrupt.
   portMUX_TYPE tx_lock_ = portMUX_INITIALIZER_UNLOCKED;

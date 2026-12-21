@@ -200,7 +200,7 @@ void IRAM_ATTR SPIPeripheralComponent::record_rx_(const Slot &slot) {
   // trans_len counts every clock edge while CS was active and can exceed the buffer; a partial
   // last byte is passed on so the device can reject it.
   const uint32_t bits = slot.trans.trans_len;
-  if (bits == 0 || this->device_ == nullptr)
+  if (bits == 0 || !this->receive_cb_.is_set())
     return;
   const uint16_t head = this->rec_head_.load(std::memory_order_relaxed);
   const uint16_t next = head + 1 == this->rx_records_ ? 0 : head + 1;
@@ -222,11 +222,16 @@ void SPIPeripheralComponent::drain_records_() {
     const uint8_t *rec = &this->records_[tail * record_size(this->transaction_size_)];
     uint32_t bits;
     std::memcpy(&bits, rec, sizeof(bits));
-    this->device_->on_bytes_received(rec + sizeof(bits), std::min<size_t>((bits + 7) / 8, this->transaction_size_),
-                                     bits);
+    this->receive_cb_.invoke(rec + sizeof(bits), std::min<size_t>((bits + 7) / 8, this->transaction_size_), bits);
     tail = tail + 1 == this->rx_records_ ? 0 : tail + 1;
     this->rec_tail_.store(tail, std::memory_order_release);
   }
+}
+
+// Interrupt context. Wakes the loop, which logs the error even on a bus with no receive callback.
+void IRAM_ATTR SPIPeripheralComponent::count_queue_error_() {
+  this->queue_errors_.store(this->queue_errors_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+  this->enable_loop_soon_any_context();
 }
 
 // Interrupt context, once the slot is loaded and started: the controller can clock it from here. The work for
@@ -240,7 +245,7 @@ void IRAM_ATTR SPIPeripheralComponent::s_post_setup_cb_(spi_slave_transaction_t 
   }
   while (self->next_unqueued_ < self->queue_depth_) {
     if (spi_slave_queue_trans_isr(self->host_, &self->slots_[self->next_unqueued_].trans) != ESP_OK)  // NOLINT
-      self->queue_errors_.store(self->queue_errors_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+      self->count_queue_error_();
     self->next_unqueued_++;
   }
   if (self->finished_slot_ != NO_SLOT) {
@@ -249,7 +254,7 @@ void IRAM_ATTR SPIPeripheralComponent::s_post_setup_cb_(spi_slave_transaction_t 
     self->record_rx_(done);
     // Behind every other slot, so the slots stay in index order.
     if (spi_slave_queue_trans_isr(self->host_, &done.trans) != ESP_OK)  // NOLINT
-      self->queue_errors_.store(self->queue_errors_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+      self->count_queue_error_();
   }
 }
 
@@ -281,16 +286,17 @@ void SPIPeripheralComponent::dump_config() {
                 "  Mode: %u\n"
                 "  Transaction size: %u\n"
                 "  Queue depth: %u\n"
-                "  Receive records: %u\n"
+                "  Receive queue size: %u\n"
                 "  Host: SPI%u_HOST\n"
-                "  Device attached: %s",
-                static_cast<unsigned>(this->mode_), this->transaction_size_, this->queue_depth_, this->rx_records_,
-                static_cast<unsigned>(this->host_) + 1, YESNO(this->device_ != nullptr));
+                "  Receiver set: %s",
+                static_cast<unsigned>(this->mode_), this->transaction_size_, this->queue_depth_,
+                static_cast<unsigned>(this->rx_records_ - 1), static_cast<unsigned>(this->host_) + 1,
+                YESNO(this->receive_cb_.is_set()));
 #ifdef USE_SPI_PERIPHERAL_CLK_GLITCH_FILTER
   ESP_LOGCONFIG(TAG, "  Clock glitch filter: %s", YESNO(this->clk_glitch_filter_));
 #endif
-  if (this->device_ == nullptr && !this->post_hook_.is_set()) {
-    ESP_LOGW(TAG, "No device attached; received bytes are dropped");
+  if (!this->receive_cb_.is_set() && !this->post_hook_.is_set()) {
+    ESP_LOGW(TAG, "No receive callback or post hook set; received bytes are dropped");
   }
 }
 

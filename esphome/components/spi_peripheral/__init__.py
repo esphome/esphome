@@ -1,6 +1,6 @@
 from esphome import pins
 import esphome.codegen as cg
-from esphome.components.const import CONF_HOST
+from esphome.components.const import CONF_HOLD_STATE, CONF_HOST
 from esphome.components.esp32 import (
     add_idf_sdkconfig_option,
     get_esp32_variant,
@@ -83,7 +83,6 @@ spi_peripheral_ns = cg.esphome_ns.namespace("spi_peripheral")
 SPIPeripheralComponent = spi_peripheral_ns.class_(
     "SPIPeripheralComponent", cg.Component
 )
-SPIPeripheralDevice = spi_peripheral_ns.class_("SPIPeripheralDevice")
 Slot = spi_peripheral_ns.struct("Slot")
 
 SPIMode = spi_peripheral_ns.enum("SPIMode", is_class=True)
@@ -119,7 +118,7 @@ def _input_pin(pin: ConfigType) -> ConfigType:
 
 
 def _data_pin(pin: ConfigType) -> ConfigType:
-    # The driver sets the pin up itself and ignores pulls and open drain; a mode without
+    # The driver sets the pin up itself and ignores pulls, open drain and hold; a mode without
     # output would hide an input-only pin.
     _not_inverted(pin)
     mode = pin[CONF_MODE]
@@ -134,6 +133,11 @@ def _data_pin(pin: ConfigType) -> ConfigType:
                 f"The SPI driver sets this pin up itself and would ignore '{flag}'; leave out 'mode'",
                 path=[CONF_MODE, flag],
             )
+    if pin.get(CONF_HOLD_STATE):
+        raise cv.Invalid(
+            f"The SPI driver sets this pin up itself and would ignore '{CONF_HOLD_STATE}'",
+            path=[CONF_HOLD_STATE],
+        )
     return pin
 
 
