@@ -588,6 +588,11 @@ def test_rs_sensor_is_rejected_by_the_vendor_model() -> None:
         CONFIG_SCHEMA(_hub(rs_sensor={"name": "MiCS-5524 RS"}))
 
 
+def test_rl_is_accepted_by_the_vendor_model() -> None:
+    """With `rl:` the vendor model converts the reading to the DFRobot board's load."""
+    assert CONFIG_SCHEMA(_hub(rl=6.7))["rl"] == 6.7
+
+
 def test_reference_keys_belong_to_one_model() -> None:
     with pytest.raises(cv.Invalid, match="'r0:' belongs to 'conversion: datasheet'"):
         CONFIG_SCHEMA(_hub(air_reference=None, r0=10.0))

@@ -53,7 +53,10 @@ class MiCS5524Component : public PollingComponent {
 
   void set_conversion(micsmath::ConversionModel conversion) { this->conversion_ = conversion; }
   void set_vcc(float vcc) { this->vcc_ = vcc; }
-  void set_rl(float rl) { this->rl_ = rl; }
+  void set_rl(float rl) {
+    this->rl_ = rl;
+    this->rl_configured_ = true;
+  }
   void set_voltage_multiplier(float multiplier) { this->voltage_multiplier_ = multiplier; }
   void set_samples(uint8_t samples) { this->samples_ = samples; }
   void set_warmup_time(uint32_t warmup) { this->warmup_time_ = warmup; }
@@ -97,6 +100,7 @@ class MiCS5524Component : public PollingComponent {
   voltage_sampler::VoltageSampler *source_{nullptr};
   float vcc_{5.0f};
   float rl_{10.0f};
+  bool rl_configured_{false};  // the vendor model converts for the load only then
   float voltage_multiplier_{1.0f};
   uint32_t warmup_time_{0};
   GPIOPin *enable_pin_{nullptr};

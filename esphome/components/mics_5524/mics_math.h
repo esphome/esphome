@@ -87,6 +87,19 @@ inline float rs_from_voltage(float voltage, float vcc, float rl) {
   return vcc * rl / voltage - rl;
 }
 
+/// Load resistor of the DFRobot board the vendor curves were fitted on (SEN0440, R4).
+inline constexpr float VENDOR_LOAD_KOHM = 91.0f;
+
+/// x of the vendor model for a module with another load resistor `rl` (kOhm): VCC minus the
+/// output the DFRobot board would give for the same sensor resistance, i.e. VCC * RS /
+/// (RS + VENDOR_LOAD_KOHM). NaN for the inputs rs_from_voltage() rejects.
+inline float air_value_for_load(float voltage, float vcc, float rl) {
+  const float rs = rs_from_voltage(voltage, vcc, rl);
+  if (!std::isfinite(rs))
+    return NAN;
+  return vcc * rs / (rs + VENDOR_LOAD_KOHM);
+}
+
 /// ratio = RS / R0 (NaN when either value is unusable); 0 is the saturated end.
 inline float ratio_from_rs(float rs, float r0) {
   if (!std::isfinite(rs) || rs < 0.0f || !std::isfinite(r0) || r0 <= 0.0f)
