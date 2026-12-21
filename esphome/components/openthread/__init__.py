@@ -279,8 +279,10 @@ def set_sdkconfig_options(config: ConfigType) -> None:
         add_idf_sdkconfig_option("CONFIG_OPENTHREAD_SRP_CLIENT_MAX_SERVICES", 5)
 
     if border_router:
-        if not _ethernet_backbone(config):
-            # Border routing follows the Wi-Fi link
+        # Border routing follows the backbone link
+        if _ethernet_backbone(config):
+            ethernet.request_ethernet_connect_state_listener()
+        else:
             wifi.request_wifi_connect_state_listener()
         for name, value in BORDER_ROUTER_SDKCONFIG_OPTIONS.items():
             add_idf_sdkconfig_option(name, value)
@@ -674,8 +676,6 @@ async def to_code(config: ConfigType) -> None:
         )
     add_use_address(ot, config[CONF_USE_ADDRESS])
     await cg.register_component(ot, config)
-    if ethernet_backbone:
-        await ethernet.register_connect_state_listener(ot)
     cg.add_optional(ot.set_poll_period, config.get(CONF_POLL_PERIOD))
 
     if not border_router:

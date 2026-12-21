@@ -72,10 +72,6 @@ struct MDNSService {
 };
 
 class MDNSComponent final : public Component
-#ifdef USE_MDNS_ETHERNET_LISTENER
-    ,
-                            public ethernet::EthernetIPStateListener
-#endif
 #ifdef USE_MDNS_ACTIVE_INTERFACE_LISTENER
     ,
                             public network::ActiveInterfaceListener
@@ -143,13 +139,6 @@ class MDNSComponent final : public Component
 
 #ifdef USE_MDNS_ACTIVE_INTERFACE_LISTENER
   void on_active_interface(network::NetworkInterface interface) override;
-#endif
-
-#ifdef USE_MDNS_ETHERNET_LISTENER
-  void on_ip_state(const network::IPAddresses &ips, const network::IPAddress &dns1,
-                   const network::IPAddress &dns2) override {
-    this->on_ip_state_(ips, dns1, dns2);
-  }
 #endif
 
  protected:
