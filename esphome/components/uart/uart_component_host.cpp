@@ -19,6 +19,10 @@
 #include <fcntl.h>
 #include <termios.h>
 #include <sys/ioctl.h>
+#ifdef __linux__
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
+#endif
 
 #ifdef USE_LOGGER
 #include "esphome/components/logger/logger.h"
@@ -337,16 +341,21 @@ bool HostUartComponent::is_connected() {
 }
 
 bool HostUartComponent::get_usb_info(HostUsbInfo &info) const {
-  namespace fs = std::filesystem;
-  std::error_code ec;
-  // The configured port may be a symlink, such as /dev/serial/by-id/..., but sysfs lists
-  // ports by their kernel name
-  const fs::path port = fs::canonical(this->port_name_, ec);
-  if (ec) {
+#ifdef __linux__
+  // Look the port up by device number: its path may be a symlink, or a device node that a
+  // container runtime gave another name than the kernel's
+  struct stat status;
+  if (fstat(this->file_descriptor_, &status) != 0) {
     return false;
   }
-  const fs::path directory = fs::canonical(fs::path("/sys/class/tty") / port.filename() / "device", ec);
+  char link[48];
+  snprintf(link, sizeof(link), "/sys/dev/char/%u:%u/device", major(status.st_rdev), minor(status.st_rdev));
+  std::error_code ec;
+  const std::filesystem::path directory = std::filesystem::canonical(link, ec);
   return !ec && read_usb_info(directory.string(), info);
+#else
+  return false;
+#endif
 }
 
 bool read_usb_info(const std::string &port_directory, HostUsbInfo &info) {
