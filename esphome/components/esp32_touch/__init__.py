@@ -16,7 +16,6 @@ from esphome.components.esp32 import (
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_HIGH_VOLTAGE_REFERENCE,
-    CONF_ID,
     CONF_IIR_FILTER,
     CONF_LOW_VOLTAGE_REFERENCE,
     CONF_MEASUREMENT_DURATION,
@@ -310,8 +309,7 @@ async def to_code(config: ConfigType) -> None:
     # New unified touch sensor driver
     include_builtin_idf_component("esp_driver_touch_sens")
 
-    touch = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(touch, config)
+    touch = await cg.new_component(config)
 
     cg.add(touch.set_setup_mode(config[CONF_SETUP_MODE]))
 
