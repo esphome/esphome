@@ -326,7 +326,7 @@ int HostUartComponent::get_modem_bits_() const {
   return bits;
 }
 
-bool HostUartComponent::is_connected() const {
+bool HostUartComponent::is_connected() {
   if (this->file_descriptor_ == -1) {
     return false;
   }

@@ -45,7 +45,7 @@ class HostUartComponent final : public UARTComponent, public Component {
   bool get_dtr() const;
   bool get_rts() const;
   /// False when the port could not be opened or its device has been removed since
-  bool is_connected() const;
+  bool is_connected() override;
   /// Identify the USB device behind the port. Returns false for a port that is not on
   /// USB, and on hosts without sysfs.
   bool get_usb_info(HostUsbInfo &info) const;

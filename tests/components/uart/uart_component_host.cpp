@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <stdlib.h>
 #include <unistd.h>
 
 #include <filesystem>
@@ -18,7 +19,9 @@ namespace fs = std::filesystem;
 class HostUsbInfoTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    this->root_ = fs::temp_directory_path() / ("esphome-host-usb-info-" + std::to_string(getpid()));
+    std::string root = (fs::temp_directory_path() / "esphome-host-usb-info-XXXXXX").string();
+    ASSERT_NE(mkdtemp(root.data()), nullptr);
+    this->root_ = root;
     this->device_ = this->root_ / "usb1/1-1";
     this->interface_ = this->device_ / "1-1:1.2";
     fs::create_directories(this->interface_);
