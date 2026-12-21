@@ -14,7 +14,7 @@
 
 #include <atomic>
 #include <vector>
-#include "tensorflow/lite/c/common.h"
+#include "tensorflow/lite/micro/c/common.h"
 #include "tensorflow/lite/micro/micro_interpreter.h"
 
 namespace esphome::tflite_micro_runtime {
