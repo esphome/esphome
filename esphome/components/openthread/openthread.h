@@ -50,13 +50,7 @@ inline bool backbone_connected() { return wifi::global_wifi_component->is_connec
 #endif
 #endif
 
-#if defined(USE_OPENTHREAD_BORDER_ROUTER) && defined(USE_OPENTHREAD_BACKBONE_ETHERNET)
-class OpenThreadComponent final : public Component, public ethernet::EthernetConnectStateListener {
-#elif defined(USE_OPENTHREAD_BORDER_ROUTER)
-class OpenThreadComponent final : public Component, public wifi::WiFiConnectStateListener {
-#else
 class OpenThreadComponent final : public Component {
-#endif
  public:
   OpenThreadComponent();
 #ifdef USE_OPENTHREAD_RCP_UART
@@ -68,13 +62,6 @@ class OpenThreadComponent final : public Component {
 #if defined(USE_OPENTHREAD_BORDER_ROUTER) || defined(USE_OPENTHREAD_CONNECT_STATE_LISTENERS)
   /// Delivers connect state changes and follows the border router backbone; sleeps in between
   void loop() override;
-#endif
-#ifdef USE_OPENTHREAD_BORDER_ROUTER
-#ifdef USE_OPENTHREAD_BACKBONE_ETHERNET
-  void on_ethernet_connect_state(bool connected) override { this->enable_loop(); }
-#else
-  void on_wifi_connect_state(StringRef ssid, std::span<const uint8_t, 6> bssid) override { this->enable_loop(); }
-#endif
 #endif
   bool teardown() override;
   float get_setup_priority() const override {

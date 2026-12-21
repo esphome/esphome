@@ -17,11 +17,6 @@ struct Captured {
   std::string message;
 };
 
-// Collects what a listener such as the API connection would receive.
-static void capture(void *instance, uint8_t level, const char *tag, const char *message, size_t len) {
-  static_cast<std::vector<Captured> *>(instance)->push_back({level, tag, std::string(message, len)});
-}
-
 class BootLogBufferTest : public ::testing::Test {
  protected:
   void SetUp() override {
@@ -33,7 +28,9 @@ class BootLogBufferTest : public ::testing::Test {
 
   // Attach a listener after the early lines, replay, and return the replayed lines (they carry the boot tag)
   std::vector<Captured> replay_() {
-    this->logger_.add_log_callback(&this->lines_, capture);
+    this->logger_.add_log_callback([this](uint8_t level, const char *tag, const char *message, size_t len) {
+      this->lines_.push_back({level, tag, std::string(message, len)});
+    });
     this->logger_.replay_boot_logs();
     std::vector<Captured> out;
     for (const auto &line : this->lines_) {

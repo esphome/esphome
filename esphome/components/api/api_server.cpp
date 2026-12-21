@@ -9,6 +9,7 @@
 #include "esphome/core/application.h"
 #include "esphome/core/defines.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/util.h"
 #include "esphome/core/version.h"
@@ -93,10 +94,7 @@ void APIServer::setup() {
 
 #ifdef USE_LOGGER
   if (logger::global_logger != nullptr) {
-    logger::global_logger->add_log_callback(
-        this, [](void *self, uint8_t level, const char *tag, const char *message, size_t message_len) {
-          static_cast<APIServer *>(self)->on_log(level, tag, message, message_len);
-        });
+    logger::global_logger->add_log_callback(bind_method<&APIServer::on_log>(this));
   }
 #endif
 
@@ -227,6 +225,12 @@ void APIServer::loop() {
   if (!connected) {
     // Network is down - disconnect all clients
     for (auto &client : this->active_clients()) {
+#ifdef USE_API_LOOPBACK_CLIENTS
+      // A client on the IPv4 loopback address, such as one bridged from a serial port, does not need the network
+      if (client->flags_.loopback) {
+        continue;
+      }
+#endif
       client->on_fatal_error();
       client->log_client_(ESPHOME_LOG_LEVEL_WARN, LOG_STR("Network down; disconnect"));
     }
@@ -359,7 +363,13 @@ void __attribute__((flatten)) APIServer::accept_new_connections_() {
 
     ESP_LOGD(TAG, "Accept %s", peername);
 
+#ifdef USE_API_LOOPBACK_CLIENTS
+    uint32_t ipv4;
+    this->add_client_(std::move(sock))->flags_.loopback =
+        socket::sockaddr_to_ipv4((struct sockaddr *) &source_addr, &ipv4) && (ntohl(ipv4) >> 24) == 127;
+#else
     this->add_client_(std::move(sock));
+#endif
   }
 }
 
