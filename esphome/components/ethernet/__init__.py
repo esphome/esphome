@@ -58,7 +58,7 @@ from esphome.core import (
     coroutine_with_priority,
 )
 import esphome.final_validate as fv
-from esphome.types import ID, ConfigType
+from esphome.types import ConfigType
 
 AUTO_LOAD = ["network"]
 _LOGGER = logging.getLogger(__name__)
@@ -276,16 +276,7 @@ MANUAL_IP_SCHEMA = cv.Schema(
 EthernetComponent = ethernet_ns.class_("EthernetComponent", cg.Component)
 
 
-@dataclass
-class IPConfigProviderData:
-    """Track the single provider registered during code generation."""
-
-    registered: bool = False
-
-
-async def register_ip_config_provider(
-    provider: cg.Expression, ethernet_id: ID | None = None
-) -> None:
+async def register_ip_config_provider(provider: cg.Expression) -> None:
     """Enable boot-time IPv4 configuration supplied by another component.
 
     Pass a C++ IPConfigProvider callback expression from the component's to_code().
@@ -302,15 +293,11 @@ async def register_ip_config_provider(
         )
     if not ipv4_enabled():
         raise EsphomeError("An Ethernet IP configuration provider requires IPv4")
-    data = CORE.data.setdefault(DOMAIN, {}).setdefault(
-        "ip_config_provider", IPConfigProviderData()
-    )
-    if data.registered:
+    if any(define.name == "USE_ETHERNET_IP_CONFIG_PROVIDER" for define in CORE.defines):
         raise EsphomeError(
             "Only one Ethernet IP configuration provider can be registered"
         )
-    data.registered = True
-    var = await cg.get_variable(ethernet_id or config[CONF_ID])
+    var = await cg.get_variable(config[CONF_ID])
     cg.add_define("USE_ETHERNET_IP_CONFIG_PROVIDER")
     cg.add(var.set_ip_config_provider(provider))
 

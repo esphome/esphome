@@ -1025,8 +1025,8 @@ void EthernetComponent::start_connect_() {
 #if USE_NETWORK_IPV4
   esp_netif_ip_info_t info{};
 #if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_IP_CONFIG_PROVIDER)
-  bool use_manual_ip;
-  const ManualIP manual_ip = this->get_manual_ip_(use_manual_ip);
+  ManualIP manual_ip{};
+  const bool use_manual_ip = this->get_manual_ip_(manual_ip);
   if (use_manual_ip) {
     info.ip = manual_ip.static_ip;
     info.gw = manual_ip.gateway;

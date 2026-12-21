@@ -1,3 +1,11 @@
 packages:
-  ethernet: !include common-ip-config-provider-esp32.yaml
   provider: !include common-ip-config-provider.yaml
+
+ethernet:
+  id: test_ethernet
+  type: LAN8720
+  mdc_pin: 23
+  mdio_pin: 18
+  clk:
+    pin: 0
+    mode: CLK_EXT_IN

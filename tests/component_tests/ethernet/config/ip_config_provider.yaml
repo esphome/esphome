@@ -7,6 +7,3 @@ ethernet:
 
 safe_mode:
   id: test_safe_mode
-
-test_ip_config_provider:
-  ethernet_id: test_ethernet
