@@ -27,6 +27,7 @@ class CDCACMUARTBridge final : public Component {
 
   void set_dtr_pin(GPIOPin *dtr_pin) { this->dtr_pin_ = dtr_pin; }
   void set_rts_pin(GPIOPin *rts_pin) { this->rts_pin_ = rts_pin; }
+  void set_exclusive_line_state(bool exclusive) { this->exclusive_line_state_ = exclusive; }
 
   void set_line_coding();
   void set_line_state(bool dtr, bool rts);
@@ -110,6 +111,9 @@ class CDCACMUARTBridge final : public Component {
   // Host line state, recorded even while paused so resume() can re-drive the pins.
   bool host_dtr_{false};
   bool host_rts_{false};
+  // Drive a pin only while its line is the sole one asserted, like the two-transistor
+  // auto-reset circuit: a host asserting both on port open then leaves the peer alone.
+  bool exclusive_line_state_{false};
   // True once the host has sent any line coding; resume() then re-syncs to it.
   bool host_coding_seen_{false};
 };

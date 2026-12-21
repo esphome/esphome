@@ -17,19 +17,19 @@ namespace esphome {
 
 namespace frame_reader_detail {
 // A fold, not an array, so no header table lands in RAM on ESP8266
-template<uint8_t... HEADER> constexpr uint8_t header_byte(size_t i) {
+template<uint8_t... Header> constexpr uint8_t header_byte(size_t i) {
   size_t j = 0;
   uint8_t r = 0;
-  ((r = (j++ == i) ? HEADER : r), ...);
+  ((r = (j++ == i) ? Header : r), ...);
   return r;
 }
 }  // namespace frame_reader_detail
 
-/// Collects fixed length binary frames of N bytes that start with the header bytes HEADER...; the binary twin of
+/// Collects fixed length binary frames of N bytes that start with the header bytes Header...; the binary twin of
 /// LineReader. Bytes before a header are skipped; checksums are left to the caller.
-template<size_t N, uint8_t... HEADER> class FrameReader {
+template<size_t N, uint8_t... Header> class FrameReader {
   using pos_t = std::conditional_t<(N <= 0xFF), uint8_t, uint16_t>;
-  static constexpr size_t HEADER_LEN = sizeof...(HEADER);
+  static constexpr size_t HEADER_LEN = sizeof...(Header);
   static_assert(HEADER_LEN >= 1 && HEADER_LEN <= 8, "FrameReader takes 1 to 8 header bytes");  // bounds replay_() depth
   static_assert(HEADER_LEN < N && N <= 0xFFFF, "FrameReader size out of range");
 
@@ -37,7 +37,7 @@ template<size_t N, uint8_t... HEADER> class FrameReader {
   /// Feed one byte; returns the completed frame, header included, valid until the next call, or nullptr.
   const uint8_t *feed(uint8_t c) {
     pos_t pos = this->pos_;
-    if (pos < HEADER_LEN && c != frame_reader_detail::header_byte<HEADER...>(pos)) {
+    if (pos < HEADER_LEN && c != frame_reader_detail::header_byte<Header...>(pos)) {
       // A later byte of the broken header, or c, may start the real one
       if (pos == 0)
         return nullptr;
@@ -106,14 +106,14 @@ template<LengthField F> struct FrameLengthU16LE {
   static constexpr size_t get(const uint8_t *buf) { return buf[F.offset] | (size_t(buf[F.offset + 1]) << 8); }
 };
 namespace frame_reader_detail {
-// A payload length read by the whole-frame rule FIELD; the payload starts at PAYLOAD_AT
-template<LengthField F, class FIELD> struct PayloadLength {
-  static_assert(F.payload_at == 0 || F.payload_at >= FIELD::KNOWN_AT, "payload_at must follow the length field");
-  static constexpr size_t KNOWN_AT = FIELD::KNOWN_AT;
+// A payload length read by the whole-frame rule Field; the payload starts at PAYLOAD_AT
+template<LengthField F, class Field> struct PayloadLength {
+  static_assert(F.payload_at == 0 || F.payload_at >= Field::KNOWN_AT, "payload_at must follow the length field");
+  static constexpr size_t KNOWN_AT = Field::KNOWN_AT;
   static constexpr size_t PAYLOAD_AT = F.payload_at != 0 ? F.payload_at : KNOWN_AT;
   // The shortest frame: an empty payload
   static constexpr size_t MIN = PAYLOAD_AT + F.trailer;
-  static constexpr size_t get(const uint8_t *buf) { return PAYLOAD_AT + FIELD::get(buf) + F.trailer; }
+  static constexpr size_t get(const uint8_t *buf) { return PAYLOAD_AT + Field::get(buf) + F.trailer; }
 };
 }  // namespace frame_reader_detail
 
@@ -124,11 +124,11 @@ template<LengthField F>
 using PayloadLengthU16BE = frame_reader_detail::PayloadLength<F, FrameLengthU16BE<LengthField{.offset = F.offset}>>;
 template<LengthField F>
 using PayloadLengthU16LE = frame_reader_detail::PayloadLength<F, FrameLengthU16LE<LengthField{.offset = F.offset}>>;
-/// A frame type that always has LEN bytes.
-template<size_t LEN> struct FrameFixedLength {
-  static_assert(LEN >= 2, "A fixed length frame has at least 2 bytes");
+/// A frame type that always has Len bytes.
+template<size_t Len> struct FrameFixedLength {
+  static_assert(Len >= 2, "A fixed length frame has at least 2 bytes");
   static constexpr size_t KNOWN_AT = 1;
-  static constexpr size_t get(const uint8_t * /*buf*/) { return LEN; }
+  static constexpr size_t get(const uint8_t * /*buf*/) { return Len; }
 };
 
 /// Base of the FrameFormat options; each option overrides only its own members.
@@ -140,73 +140,74 @@ struct FrameOption {
   static constexpr bool fits(size_t /*len*/) { return true; }
 };
 /// FrameFormat option: the shortest frame, when that is more than its header and length field.
-template<size_t LEN> struct FrameMinLength : FrameOption {
-  static constexpr size_t MIN = LEN;
+template<size_t Len> struct FrameMinLength : FrameOption {
+  static constexpr size_t MIN = Len;
 };
-/// FrameFormat option: CHECK(frame) runs once the first BYTES bytes are in; a frame it fails is not a frame.
-template<size_t BYTES, bool (*CHECK)(const uint8_t *)> struct CheckFirstBytes : FrameOption {
-  static constexpr size_t CHECK_AT = BYTES;
-  static bool check(const uint8_t *buf) { return CHECK(buf); }
+/// FrameFormat option: Check(frame) runs once the first Bytes bytes are in; a frame it fails is not a frame.
+template<size_t Bytes, bool (*Check)(const uint8_t *)> struct CheckFirstBytes : FrameOption {
+  static constexpr size_t CHECK_AT = Bytes;
+  static bool check(const uint8_t *buf) { return Check(buf); }
 };
-/// FrameFormat option: a frame longer than MAX calls WARN(length) and is skipped; a replay can warn again.
-template<size_t MAX, void (*WARN)(size_t)> struct WarnIfLongerThan : FrameOption {
-  static constexpr size_t WARN_MAX = MAX;
+/// FrameFormat option: a frame longer than Max calls Warn(length) and is skipped; a replay can warn again.
+template<size_t Max, void (*Warn)(size_t)> struct WarnIfLongerThan : FrameOption {
+  static constexpr size_t WARN_MAX = Max;
   static bool fits(size_t len) {
-    if (len <= MAX)
+    if (len <= Max)
       return true;
-    WARN(len);
+    Warn(len);
     return false;
   }
 };
 
 /// The bytes every frame of a FrameFormat starts with.
-template<uint8_t... BYTES> struct FrameHeader {
-  static constexpr size_t LEN = sizeof...(BYTES);
+template<uint8_t... Bytes> struct FrameHeader {
+  static constexpr size_t LEN = sizeof...(Bytes);
   static_assert(LEN >= 1 && LEN <= 8, "A FrameHeader has 1 to 8 bytes");
-  static constexpr uint8_t byte(size_t i) { return frame_reader_detail::header_byte<BYTES...>(i); }
+  static constexpr uint8_t byte(size_t i) { return frame_reader_detail::header_byte<Bytes...>(i); }
 };
 
 namespace frame_reader_detail {
 // The length rule with its options applied: every check runs before any warning, so a failed check never warns
-template<class LENGTH, class... OPTIONS> struct OptionLength {
-  static constexpr size_t KNOWN_AT = std::max<size_t>({LENGTH::KNOWN_AT, OPTIONS::CHECK_AT...});
+template<class LengthRule, class... Options> struct OptionLength {
+  static constexpr size_t KNOWN_AT = std::max<size_t>({LengthRule::KNOWN_AT, Options::CHECK_AT...});
   static size_t get(const uint8_t *buf) {
-    if (!(OPTIONS::check(buf) && ...))
+    if (!(Options::check(buf) && ...))
       return 0;
-    const size_t len = LENGTH::get(buf);
-    return (OPTIONS::fits(len) && ...) ? len : 0;
+    const size_t len = LengthRule::get(buf);
+    return (Options::fits(len) && ...) ? len : 0;
   }
 };
 // The shortest frame a length rule allows, 0 when it sets none
-template<class LENGTH> constexpr size_t RULE_MIN = 0;
-template<LengthField F, class FIELD> constexpr size_t RULE_MIN<PayloadLength<F, FIELD>> = PayloadLength<F, FIELD>::MIN;
+template<class LengthRule> constexpr size_t RULE_MIN = 0;
+template<LengthField F, class Field> constexpr size_t RULE_MIN<PayloadLength<F, Field>> = PayloadLength<F, Field>::MIN;
 // The length of a FrameFixedLength rule, 0 for every other rule
-template<class LENGTH> constexpr size_t FIXED_LENGTH = 0;
-template<size_t LEN> constexpr size_t FIXED_LENGTH<FrameFixedLength<LEN>> = LEN;
+template<class LengthRule> constexpr size_t FIXED_LENGTH = 0;
+template<size_t Len> constexpr size_t FIXED_LENGTH<FrameFixedLength<Len>> = Len;
 }  // namespace frame_reader_detail
 
 /// One frame type for LengthFrameReader: a FrameHeader, a length rule from above, then any of the options
 /// FrameMinLength, CheckFirstBytes and WarnIfLongerThan.
-template<class HEADER, class LENGTH, class... OPTIONS> struct FrameFormat {
-  static_assert((std::is_base_of_v<FrameOption, OPTIONS> && ...),
+template<class Header, class LengthRule, class... Options> struct FrameFormat {
+  static_assert((std::is_base_of_v<FrameOption, Options> && ...),
                 "FrameFormat options are FrameMinLength, CheckFirstBytes and WarnIfLongerThan");
-  static_assert(((OPTIONS::CHECK_AT == 0 || OPTIONS::CHECK_AT >= LENGTH::KNOWN_AT) && ...),
+  static_assert(((Options::CHECK_AT == 0 || Options::CHECK_AT >= LengthRule::KNOWN_AT) && ...),
                 "CheckFirstBytes must cover the length field");
   // Checks run only once the largest CHECK_AT is in, so a shorter one would reject late
-  static_assert((0 + ... + (OPTIONS::CHECK_AT != 0)) <= 1, "A FrameFormat takes at most one CheckFirstBytes");
+  static_assert((0 + ... + (Options::CHECK_AT != 0)) <= 1, "A FrameFormat takes at most one CheckFirstBytes");
   // Only the shortest limit would ever warn
-  static_assert((0 + ... + (OPTIONS::WARN_MAX != 0)) <= 1, "A FrameFormat takes at most one WarnIfLongerThan");
-  using Length = frame_reader_detail::OptionLength<LENGTH, OPTIONS...>;
-  static constexpr size_t HEADER_LEN = HEADER::LEN;
-  static constexpr uint8_t FIRST = HEADER::byte(0);
-  static constexpr size_t FIXED_LENGTH = frame_reader_detail::FIXED_LENGTH<LENGTH>;
-  static constexpr size_t WARN_MAX = std::max<size_t>({0, OPTIONS::WARN_MAX...});
+  static_assert((0 + ... + (Options::WARN_MAX != 0)) <= 1, "A FrameFormat takes at most one WarnIfLongerThan");
+  using Length = frame_reader_detail::OptionLength<LengthRule, Options...>;
+  static constexpr size_t HEADER_LEN = Header::LEN;
+  static constexpr uint8_t FIRST = Header::byte(0);
+  static constexpr size_t FIXED_LENGTH = frame_reader_detail::FIXED_LENGTH<LengthRule>;
+  static constexpr size_t WARN_MAX = std::max<size_t>({0, Options::WARN_MAX...});
   static constexpr size_t MIN_LEN = std::max<size_t>({Length::KNOWN_AT, HEADER_LEN, 2});
   // A shorter length is not a frame
   static constexpr size_t SHORTEST =
-      std::max<size_t>({MIN_LEN, frame_reader_detail::RULE_MIN<LENGTH>, OPTIONS::MIN...});
-  static_assert(LENGTH::KNOWN_AT == 1 || LENGTH::KNOWN_AT > HEADER_LEN, "The length field must follow the header");
-  static constexpr uint8_t header_byte(size_t i) { return HEADER::byte(i); }
+      std::max<size_t>({MIN_LEN, frame_reader_detail::RULE_MIN<LengthRule>, Options::MIN...});
+  static_assert(LengthRule::KNOWN_AT == 1 || LengthRule::KNOWN_AT > HEADER_LEN,
+                "The length field must follow the header");
+  static constexpr uint8_t header_byte(size_t i) { return Header::byte(i); }
 };
 
 /// Collects binary frames that give their own length, of up to N bytes, in one or more FrameFormats; the first byte
@@ -218,15 +219,15 @@ template<class HEADER, class LENGTH, class... OPTIONS> struct FrameFormat {
 ///   this->reader_.feed(c, [this](const uint8_t *frame, size_t len) { return this->handle_frame_(frame, len); });
 ///
 /// For frames of one fixed size, FrameReader is smaller.
-template<size_t N, class... FORMATS> class LengthFrameReader {
+template<size_t N, class... Formats> class LengthFrameReader {
   using pos_t = std::conditional_t<(N <= 0xFF), uint8_t, uint16_t>;
-  static_assert(sizeof...(FORMATS) >= 1, "LengthFrameReader takes at least one FrameFormat");
+  static_assert(sizeof...(Formats) >= 1, "LengthFrameReader takes at least one FrameFormat");
   // flush_() copies a partial frame on the stack
   static_assert(N >= 2 && N <= 1024, "LengthFrameReader size out of range");
   static constexpr bool distinct_first() {
-    const uint8_t first[] = {FORMATS::FIRST...};
-    for (size_t i = 0; i < sizeof...(FORMATS); i++) {
-      for (size_t j = i + 1; j < sizeof...(FORMATS); j++) {
+    const uint8_t first[] = {Formats::FIRST...};
+    for (size_t i = 0; i < sizeof...(Formats); i++) {
+      for (size_t j = i + 1; j < sizeof...(Formats); j++) {
         if (first[i] == first[j])
           return false;
       }
@@ -234,13 +235,13 @@ template<size_t N, class... FORMATS> class LengthFrameReader {
     return true;
   }
   static_assert(distinct_first(), "Each FrameFormat needs a different first header byte");
-  static_assert(((FORMATS::SHORTEST <= N) && ...), "N must hold the shortest frame of every FrameFormat");
-  static_assert(((FORMATS::FIXED_LENGTH == 0 ||
-                  (FORMATS::FIXED_LENGTH >= FORMATS::SHORTEST && FORMATS::FIXED_LENGTH <= N)) &&
+  static_assert(((Formats::SHORTEST <= N) && ...), "N must hold the shortest frame of every FrameFormat");
+  static_assert(((Formats::FIXED_LENGTH == 0 ||
+                  (Formats::FIXED_LENGTH >= Formats::SHORTEST && Formats::FIXED_LENGTH <= N)) &&
                  ...),
                 "A fixed length must hold the header and fit in N");
-  static_assert(((FORMATS::WARN_MAX <= N) && ...),
-                "A WarnIfLongerThan MAX above N lets longer frames be skipped without a warning");
+  static_assert(((Formats::WARN_MAX <= N) && ...),
+                "A WarnIfLongerThan Max above N lets longer frames be skipped without a warning");
 
  public:
   /// Feed one byte; calls handle(frame, length) for each frame it completes, header included. A rejected frame
@@ -321,19 +322,19 @@ template<size_t N, class... FORMATS> class LengthFrameReader {
     this->held_end_ = 0;
     const pos_t pos = this->pos_;
     if (pos == 0) {
-      const bool header = ((c == FORMATS::FIRST) || ...);
+      const bool header = ((c == Formats::FIRST) || ...);
       if (header) {
         this->buf_[0] = c;
         this->pos_ = 1;
       }
       return 0;
     }
-    if constexpr (sizeof...(FORMATS) == 1) {
-      return this->feed_as_<FORMATS...>(pos, c);
+    if constexpr (sizeof...(Formats) == 1) {
+      return this->feed_as_<Formats...>(pos, c);
     } else {
       const uint8_t first = this->buf_[0];
       size_t len = 0;
-      (void) ((first == FORMATS::FIRST && ((len = this->feed_as_<FORMATS>(pos, c)), true)) || ...);
+      (void) ((first == Formats::FIRST && ((len = this->feed_as_<Formats>(pos, c)), true)) || ...);
       return len;
     }
   }
