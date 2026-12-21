@@ -47,6 +47,9 @@ class TextareaType(WidgetType):
             TEXTAREA_SCHEMA,
         )
 
+    def internal_depth(self, config: dict) -> int:
+        return 1
+
     def get_uses(self):
         return (CONF_LABEL,)
 
