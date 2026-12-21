@@ -1,6 +1,6 @@
 cryptography==51.0.1
 voluptuous==0.16.0
-PyYAML==6.0.4
+PyYAML==6.0.5
 paho-mqtt==2.2.0
 colorama==0.4.6
 tzlocal==5.4.5    # from time
@@ -16,7 +16,7 @@ puremagic==2.3.0
 ruamel.yaml==0.19.1 # dashboard_import
 ruamel.yaml.clib==0.2.15 # dashboard_import
 esphome-glyphsets==0.2.1
-backports.zstd==1.8.1; python_version < "3.14"  # esphome.helpers.zstd_module; compression.zstd is in the standard library from 3.14
+backports.zstd==1.9.0; python_version < "3.14"  # esphome.helpers.zstd_module; compression.zstd is in the standard library from 3.14
 pillow==13.0.0
 resvg-py==0.5.0
 freetype-py==2.5.1
@@ -26,9 +26,9 @@ smpclient==7.5.0
 smp==4.3.0
 requests==2.34.2
 py7zr==1.1.4
-platformdirs==4.14.10  # native esp-idf toolchain global cache dir
+platformdirs==4.15.1  # native esp-idf toolchain global cache dir
 ninja==1.13.2  # native host and esp8266 arduino toolchain build driver
-filelock==4.5.3  # inter-process locks (PlatformIO cache heal, git clone cache); >=3.32 for FileLock(fallback_to_soft=...), older versions silently drop the kwarg
+filelock==4.6.1  # inter-process locks (PlatformIO cache heal, git clone cache); >=3.32 for FileLock(fallback_to_soft=...), older versions silently drop the kwarg
 
 # esp-idf >= 5.0 requires this
 pyparsing >= 3.3.3
