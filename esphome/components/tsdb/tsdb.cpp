@@ -123,9 +123,7 @@ static bool header_is_sane(const tsdb_header_t &header) {
   if (header.extra_param_count > 0 && (header.extra_param_count > 48 || header.overflow_record_size == 0 ||
                                        header.overflow_record_size > TSDB_BLOCK_SIZE))
     return false;
-  if (header.max_records > 100000000UL)
-    return false;
-  return header.max_records == 0 || header.total_records <= header.max_records * 2;
+  return header.max_records <= 100000000UL;
 }
 
 void TsdbComponent::add_column(const char *name, double scale, double offset) {
@@ -363,6 +361,12 @@ HistoryState TsdbComponent::inspect_history_(const char *path, const LogString *
   }
   if (!header_is_sane(header)) {
     *reason = LOG_STR("implausible header fields");
+    return HistoryState::HISTORY_STATE_UNREADABLE;
+  }
+  // total_records counts every write, yet esp_tsdb 2.4.4 takes more than two rings of them
+  // for corruption and rebuilds the header, losing statistics and record order.
+  if (header.max_records > 0 && header.total_records > header.max_records * 2) {
+    *reason = LOG_STR("wrapped more than twice, which esp_tsdb 2.4.4 cannot reopen: zakery292/esp_tsdb#11");
     return HistoryState::HISTORY_STATE_UNREADABLE;
   }
   return HistoryState::HISTORY_STATE_READABLE;
