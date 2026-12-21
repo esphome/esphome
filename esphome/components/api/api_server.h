@@ -356,7 +356,7 @@ class APIServer final : public Component
   void __attribute__((noinline)) remove_client_(uint8_t client_index);
 #ifdef USE_API_IDLE_LOOP_OFF
   // Turns the loop off when nothing is pending, with a timeout for the next timed check
-  void idle_loop_off_(uint32_t now, bool connected);
+  void idle_loop_off_(uint32_t now);
 #endif
 
 #ifdef USE_PROVISIONING

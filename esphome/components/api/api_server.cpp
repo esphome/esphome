@@ -189,9 +189,12 @@ void APIServer::setup() {
 }
 
 void APIServer::loop() {
+  // Every branch that does work sets it; the loop turns off after a pass that did none
+  [[maybe_unused]] bool busy = false;
   // Accept new clients only if the socket exists and has incoming connections
   if (this->socket_.is_open() && this->socket_.ready()) {
     this->accept_new_connections_();
+    busy = true;
   }
 
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
@@ -199,6 +202,7 @@ void APIServer::loop() {
     // A retry from on_error that is dropped again sets it for the next pass
     this->action_response_unsent_ = false;
     this->fail_pending_action_responses_(false, StringRef("Not sent"));
+    busy = true;
   }
 #endif
 
@@ -206,6 +210,7 @@ void APIServer::loop() {
 #ifdef USE_NOISE_SPARE_EPHEMERAL
   if (connected && !noise::has_spare_ephemeral()) {
     this->refill_spare_ephemeral_();
+    busy = true;
   }
 #endif
 
@@ -254,34 +259,29 @@ void APIServer::loop() {
 
     // Common case: process active client
     if (!client->flags_.remove) {
-      client->loop();
+      busy |= client->loop();
     }
     // Handle disconnection promptly - close socket to free LWIP PCB
     // resources and prevent retransmit crashes on ESP8266.
     if (client->flags_.remove) {
       // Rare case: handle disconnection (don't increment - swapped element needs processing)
       this->remove_client_(client_index);
+      busy = true;
     } else {
       client_index++;
     }
   }
 #ifdef USE_API_IDLE_LOOP_OFF
-  this->idle_loop_off_(App.get_loop_component_start_time(), connected);
+  if (!busy)
+    this->idle_loop_off_(App.get_loop_component_start_time());
 #endif
 }
 
 #ifdef USE_API_IDLE_LOOP_OFF
-void APIServer::idle_loop_off_(uint32_t now, [[maybe_unused]] bool connected) {
+void APIServer::idle_loop_off_(uint32_t now) {
+  // A connection that arrived during this pass found the loop on, so its socket wake was skipped
   if (this->socket_.is_open() && this->socket_.ready())
     return;
-#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
-  if (this->action_response_unsent_)
-    return;
-#endif
-#ifdef USE_NOISE_SPARE_EPHEMERAL
-  if (connected && !noise::has_spare_ephemeral())
-    return;
-#endif
   uint32_t wait_ms = 0;  // 0: no timed check
   if (this->api_connection_count_ == 0 && this->reboot_timeout_ != 0) {
     // Provisioning can end without a wake, and an overdue deadline reboots on the next pass

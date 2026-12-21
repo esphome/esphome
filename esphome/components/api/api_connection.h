@@ -89,7 +89,8 @@ class APIConnection final : public APIServerConnectionBase {
   ~APIConnection();
 
   void start();
-  void loop();
+  // Returns true when the pass did work; the server turns its loop off only after a pass where no client did
+  bool loop();
 
  protected:
   // read_message_ is defined here (instead of in APIServerConnectionBase) so the
