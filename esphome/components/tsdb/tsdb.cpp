@@ -1346,6 +1346,8 @@ void TsdbComponent::dump_csv_(uint32_t rows) {
   uint32_t seen = 0;
   uint32_t count = 0;
   while (count < rows && tsdb_query_next(&query, &timestamp, this->values_.data()) == ESP_OK) {
+    // A widened window reads the whole history to find the newest rows: keep the watchdog fed.
+    App.feed_wdt();
     if (seen++ < skip)
       continue;
     char line[CSV_LINE_SIZE];

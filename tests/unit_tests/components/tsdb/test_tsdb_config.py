@@ -37,6 +37,9 @@ from esphome.components.tsdb.sensor import (
     CONF_MIN,
     _final_validate as _sensor_final_validate,
 )
+from esphome.components.tsdb.text_sensor import (
+    _final_validate as _text_sensor_final_validate,
+)
 from esphome.config import Config
 import esphome.config_validation as cv
 from esphome.const import (
@@ -306,6 +309,16 @@ def test_sensor_platform_rejects_a_second_sensor_for_one_value(entry: dict) -> N
     try:
         with pytest.raises(cv.Invalid, match="configured more than once"):
             _sensor_final_validate(platform)
+    finally:
+        fv.full_config.reset(token)
+
+
+def test_text_sensor_platform_rejects_a_second_log() -> None:
+    platform = {"platform": DOMAIN, "log": {}}
+    token = fv.full_config.set({"text_sensor": [platform, dict(platform)]})
+    try:
+        with pytest.raises(cv.Invalid, match="configured more than once"):
+            _text_sensor_final_validate(platform)
     finally:
         fv.full_config.reset(token)
 
