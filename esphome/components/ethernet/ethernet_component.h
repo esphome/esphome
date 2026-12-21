@@ -175,7 +175,7 @@ class EthernetComponent final : public Component {
 
 #ifdef USE_ETHERNET_MANUAL_IP_SETTER
   /// Call before Ethernet setup. ESP32 rereads it on each connect, RP2040 only the DNS servers.
-  /// No static_ip means DHCP.
+  /// No static_ip means DHCP; with one, the caller also sets the gateway and subnet.
   void set_manual_ip(const ManualIP &manual_ip) { this->manual_ip_ = manual_ip; }
 #endif
 
