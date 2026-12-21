@@ -44,7 +44,7 @@ from esphome.const import (
     UNIT_PARTS_PER_MILLION,
     UNIT_VOLT,
 )
-from esphome.core import CORE
+from esphome.core import CORE, ID, TimePeriod
 from esphome.cpp_generator import MockObj
 import esphome.final_validate as fv
 from esphome.helpers import fnv1_hash
@@ -344,74 +344,79 @@ def _preference_key(
     )
 
 
-#: Keys of a sampler that say nothing about the hardware it reads. They are left out
-#: of its identity so that renaming or filtering it does not discard a stored R0.
-#: Keys the framework derives itself (``_entity_*``) and automations are left out too.
-_SAMPLER_PRESENTATION_KEYS = frozenset(
+#: Settings that select which analog input is read and how it is scaled. Only these
+#: (and references to other components) go into the identity of a sampler. It is an
+#: include list on purpose: an option a later release adds to ``adc``, ``i2c`` or a
+#: hub, filled in with its default, must not change the key and discard a stored R0.
+_SAMPLER_HARDWARE_KEYS = frozenset(
     {
-        CONF_ID,
-        CONF_NAME,
-        CONF_INTERNAL,
-        CONF_ACCURACY_DECIMALS,
-        "filters",
-        "update_interval",
-        "unit_of_measurement",
-        "icon",
-        "device_class",
-        "state_class",
-        "entity_category",
-        "disabled_by_default",
-        "samples",
-        "mqtt_id",
-        "web_server",
-        "force_update",
-        # Bus tuning and conversion timing: how the input is read, not which it is.
-        "scan",
-        "frequency",
-        "timeout",
-        "sda_pullup_enabled",
-        "scl_pullup_enabled",
-        "sample_rate",
-        "continuous_mode",
+        "platform",
+        "pin",
+        "number",
+        "channel",
+        "multiplexer",
+        "gain",
+        "attenuation",
+        "reference_voltage",
+        "diff_mode",
+        "address",
+        "sda",
+        "scl",
+        "cs_pin",
+        "clk_pin",
+        "miso_pin",
+        "mosi_pin",
+        "pin_s0",
+        "pin_s1",
+        "pin_s2",
+        "pin_s3",
     }
 )
 
 
-def _declaring_config(id_: Any) -> ConfigType | None:
-    """The configuration block that declares ``id_``, or ``None`` if there is none."""
+def _is_reference(value: Any) -> bool:
+    """True for the ID of another component, as opposed to the ID a block declares."""
+    return isinstance(value, ID) and not value.is_declaration
+
+
+def _declaring_blocks(id_: Any) -> list[ConfigType]:
+    """The configuration blocks around the declaration of ``id_``, outermost first.
+
+    More than one for a nested declaration: a channel of an I2C multiplexer sits in
+    the block that has the address of the multiplexer.
+    """
     config = CORE.config
     try:
-        declaring = config.get_config_for_path(config.get_path_for_id(id_)[:-1])
+        path = config.get_path_for_id(id_)
+        nodes = [config.get_config_for_path(path[:end]) for end in range(1, len(path))]
     except (AttributeError, IndexError, KeyError, TypeError):
-        return None
-    return declaring if isinstance(declaring, dict) else None
+        return []
+    return [node for node in nodes if isinstance(node, dict)]
 
 
 def _canonical(value: Any, seen: frozenset[str] = frozenset()) -> str:
-    """Stable text of a configuration value.
+    """Stable text of the hardware settings in a configuration value.
 
     A reference to another component (an ``ads1115_id:``, an ``i2c_id:``) stands for
-    the configuration that component was declared with, so the address of a hub or the
-    pins of a bus are part of what a sampler is, and the name of the ID is not.
+    the hardware settings that component was declared with, so the address of a hub or
+    the pins of a bus are part of what a sampler is, and the name of the ID is not.
+    Empty for what has no such setting.
     """
     if isinstance(value, dict):
-        return (
-            "{"
-            + ",".join(
-                f"{key}={_canonical(item, seen)}"
-                for key, item in sorted(value.items(), key=lambda kv: str(kv[0]))
-                if key not in _SAMPLER_PRESENTATION_KEYS
-                and not str(key).startswith(("on_", "_"))
-            )
-            + "}"
-        )
+        parts = []
+        for key, item in sorted(value.items(), key=lambda kv: str(kv[0])):
+            if (key in _SAMPLER_HARDWARE_KEYS or _is_reference(item)) and (
+                text := _canonical(item, seen)
+            ):
+                parts.append(f"{key}={text}")
+        return "{" + ",".join(parts) + "}" if parts else ""
     if isinstance(value, (list, tuple)):
         return "[" + ",".join(_canonical(item, seen) for item in value) + "]"
-    if hasattr(value, "id") and not isinstance(value, str):
-        referenced = None if value.id in seen else _declaring_config(value)
-        if referenced is None:
+    if _is_reference(value):
+        blocks = [] if value.id in seen else _declaring_blocks(value)
+        if not blocks:
             return str(value.id)
-        return _canonical(referenced, seen | {value.id})
+        return "".join(_canonical(block, seen | {value.id}) for block in blocks)
     return str(value)
 
 
@@ -419,21 +424,23 @@ def _sampler_identity(config: ConfigType) -> str:
     """Name the hardware input the sensor reads, for the persistence key.
 
     An own ``pin:`` is the input. A ``voltage:`` source is identified by its
-    configuration and by that of the components it refers to (platform, pin,
-    attenuation, channel, hub address, bus, ...) and not only by its ID: moving a
-    named ``adc`` to another pin or an ``ads1115`` hub to another address keeps the
-    ID, but the reference measured on the old input does not describe the new one.
+    hardware settings and by those of the components it refers to, not only by its
+    ID: moving a named ``adc`` to another pin or an ``ads1115`` hub to another
+    address keeps the ID, but the reference measured on the old input does not
+    describe the new one.
     """
     if CONF_PIN in config:
         return f"pin:{config[CONF_PIN]}"
     sampler_id = config[CONF_VOLTAGE]
-    declared = _declaring_config(sampler_id)
-    if declared is None:
-        # Not found (a sampler declared outside the configuration): the ID is all
-        # there is to tell it apart by.
-        return f"voltage:{sampler_id.id}"
-    return f"voltage:{sampler_id.id}:{_canonical(declared, frozenset({sampler_id.id}))}"
+    settings = "".join(
+        _canonical(block, frozenset({sampler_id.id}))
+        for block in _declaring_blocks(sampler_id)
+    )
+    return f"voltage:{sampler_id.id}:{settings}"
 
+
+#: Shortest ``duration:`` of a calibration window, apart from "no limit".
+MIN_CALIBRATION_DURATION_MS = 1000
 
 CALIBRATION_SCHEMA = cv.Schema(
     {
@@ -566,6 +573,27 @@ def _effective_input_max(
     return float(declared)
 
 
+def _check_calibration_duration(
+    calibration: ConfigType, sample_interval: TimePeriod
+) -> None:
+    """Refuse a ``duration:`` too short to take the samples a run needs.
+
+    A run needs two valid samples and takes the first one ``sample_interval`` after
+    it started, so a shorter window fails every time and, without a stored R0, is
+    retried for ever. The floor covers the pace of the main loop and of a slow
+    sampler.
+    """
+    duration = calibration[CONF_DURATION].total_milliseconds
+    minimum = max(MIN_CALIBRATION_DURATION_MS, 3 * sample_interval.total_milliseconds)
+    if 0 < duration < minimum:
+        raise cv.Invalid(
+            f"'{CONF_DURATION}:' of {duration} ms is too short to take two samples "
+            f"'{CONF_SAMPLE_INTERVAL}:' apart - use at least {minimum} ms, or leave "
+            f"'{CONF_DURATION}:' out to take '{CONF_SAMPLE_COUNT}:' samples",
+            path=[CONF_CALIBRATION, CONF_DURATION],
+        )
+
+
 def _validate_config(config: ConfigType) -> ConfigType:
     """Cross-check the coefficients and resolve the compensation mode.
 
@@ -574,6 +602,9 @@ def _validate_config(config: ConfigType) -> ConfigType:
     selected as soon as both ambient measurements are linked, ``none`` is the
     explicit opt-out and a *partial* link fails here.
     """
+    if calibration := config.get(CONF_CALIBRATION):
+        _check_calibration_duration(calibration, config[CONF_SAMPLE_INTERVAL])
+
     if CONF_VOLTAGE in config:
         for key in (CONF_ADC_ATTENUATION, CONF_ADC_SAMPLES):
             if key in config:

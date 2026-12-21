@@ -1249,6 +1249,13 @@ def test_stored_r0_is_not_restored_after_the_ads1115_hub_changes_address(
     slower = text.replace("sample_rate: 8", "sample_rate: 16")
     assert slower != text
     assert key(slower, "ads_rate.yaml") == before
+    # A setting a later release might add, filled in with a default, is not
+    # hardware: only the include list counts.
+    assert key(text.replace("gain: 6.144", "gain: 4.096"), "ads_gain.yaml") != before
+    assert (
+        key(text.replace("multiplexer: A0_GND", "multiplexer: A1_GND"), "ads_mux.yaml")
+        != before
+    )
     # A different name of the sampler is not different hardware.
     assert key(text.replace("MQ AO voltage", "Renamed"), "ads_name.yaml") == before
 
@@ -1334,3 +1341,31 @@ sensor:
 
     assert "set_ratio_sensor" in main_cpp
     assert "set_r0_sensor" in main_cpp
+
+
+@pytest.mark.parametrize(
+    ("duration", "sample_interval", "valid"),
+    [
+        ("0s", "20ms", True),
+        ("1s", "20ms", True),
+        ("40ms", "20ms", False),
+        ("999ms", "20ms", False),
+        ("1s", "500ms", False),
+        ("1500ms", "500ms", True),
+    ],
+)
+def test_calibration_duration_leaves_room_for_two_samples(
+    duration: str, sample_interval: str, valid: bool
+) -> None:
+    """A window too short for two samples would fail and be retried for ever."""
+    config = {
+        **_base_entry(),
+        "sample_interval": sample_interval,
+        "calibration": {"duration": duration},
+    }
+    config.pop("r0", None)
+    if valid:
+        CONFIG_SCHEMA(config)
+        return
+    with pytest.raises(cv.Invalid, match="too short to take two samples"):
+        CONFIG_SCHEMA(config)
