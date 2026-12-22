@@ -84,18 +84,22 @@ struct TsdbAggregateSensors {
 // A running log dump. The storage task collects rows, the main loop logs them.
 struct DumpState {
   static constexpr uint32_t ROWS = 16;
+  // Most rows one read visits, so a long count or skip does not hold the storage task
+  // while samples wait.
+  static constexpr uint32_t ROWS_PER_READ = 512;
 
   uint32_t next;  // timestamp the next read starts at
   uint32_t end;
   uint32_t oldest;
-  uint32_t records;
+  uint32_t start;         // timestamp the counted window starts at
+  uint32_t window;        // rows counted in it
   uint32_t sent_at_next;  // rows of that timestamp already read
   uint32_t skip;
   uint32_t remaining;
   uint32_t printed;
   uint32_t count;  // rows collected by the last read
   bool active;
-  bool counted;
+  bool counting;
   bool done;
   bool failed;
   uint32_t timestamps[ROWS];
@@ -286,6 +290,7 @@ class TsdbComponent final : public PollingComponent {
   esp_err_t job_error_{ESP_OK};
   uint32_t writes_{0};
   uint32_t write_errors_{0};
+  uint32_t read_errors_{0};
   uint32_t reopen_errors_{0};
   uint32_t dropped_{0};
   uint32_t dropped_missing_{0};
