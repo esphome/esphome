@@ -41,8 +41,8 @@ class ControlLoop : public PollingComponent {
   void set_sensor_timeout(uint32_t timeout_ms) { this->sensor_timeout_ms_ = timeout_ms; }
 
  protected:
-  /// The platform sets method_ in its constructor's body, where its method member exists.
-  explicit ControlLoop(sensor::Sensor *sensor) : sensor_(sensor) {}
+  /// method is a member of the platform's class: not constructed yet, so only its address may be used here.
+  ControlLoop(sensor::Sensor *sensor, ControlMethod *method) : sensor_(sensor), method_(method) {}
 
   virtual void dump_method_config() {}
 
@@ -61,7 +61,7 @@ class ControlLoop : public PollingComponent {
 
   sensor::Sensor *sensor_;
   output::FloatOutput *output_{nullptr};
-  ControlMethod *method_{nullptr};  // set by the platform's constructor, never changed
+  ControlMethod *const method_;
 
   float setpoint_{NAN};
   float failure_output_{NAN};

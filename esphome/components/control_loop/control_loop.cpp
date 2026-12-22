@@ -31,12 +31,13 @@ void ControlLoop::set_output_limits(float min_output, float max_output) {
 }
 
 void ControlLoop::setup() {
-  // The start output first, also if the configuration is broken.
-  this->write_output_(this->initial_output_);
   if (!this->config_ok_) {
+    // The loop never runs, so the actuator keeps this value: the failure output, or the start output with "hold".
+    this->write_output_(std::isnan(this->failure_output_) ? this->initial_output_ : this->failure_output_);
     this->mark_failed(LOG_STR("Invalid controller parameters"));
     return;
   }
+  this->write_output_(this->initial_output_);
   // sensor_timeout counts from here until the first valid value. Millisecond times all come from the loop clock, so a
   // measurement is never stamped later than the step that reads it.
   this->last_valid_ms_ = App.get_loop_component_start_time();

@@ -26,7 +26,7 @@ globals:
     initial_value: "false"
 
 # Plant: settles at 20 + 40 * u with a time constant of 2 s, simulated in steps of 50 ms. The sensor reports NaN
-# from 6 s to 8 s and publishes nothing from 10 s to 11 s.
+# from 6 s to 8 s and publishes nothing from 10 s to 12 s.
 interval:
   - interval: 50ms
     then:
@@ -34,7 +34,7 @@ interval:
           id(plant_temperature) += 0.05f * (20.0f + 40.0f * id(plant_input) - id(plant_temperature)) / 2.0f;
           int t = ++id(plant_ticks);
           id(sensor_failed) = t >= 120 && t < 160;
-          id(sensor_silent) = t >= 200 && t < 220;
+          id(sensor_silent) = t >= 200 && t < 240;
           if (t % 10 == 0)
             ESP_LOGI("plant", "tick %d y=%.3f u=%.3f", t, id(plant_temperature), id(plant_input));
 
