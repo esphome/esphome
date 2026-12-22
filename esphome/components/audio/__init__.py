@@ -4,10 +4,14 @@ from typing import Any
 
 import esphome.codegen as cg
 from esphome.components.esp32 import (
+    VARIANT_ESP32S3,
     add_idf_component,
     add_idf_sdkconfig_option,
+    get_esp32_variant,
     request_http_client,
     require_certificate_bundle,
+    require_idf_version,
+    user_sdkconfig_bool,
 )
 import esphome.config_validation as cv
 from esphome.const import (
@@ -29,8 +33,12 @@ AudioFile = audio_ns.struct("AudioFile")
 AudioFileType = audio_ns.enum("AudioFileType", is_class=True)
 AUDIO_FILE_TYPE_ENUM = AudioFileType.options("NONE", "WAV", "MP3", "FLAC", "OPUS")
 
-MICRO_DECODER_VERSION = "0.4.0"
-MICRO_FLAC_VERSION = "0.3.2"
+MICRO_DECODER_VERSION = "0.6.0"
+validate_micro_decoder_framework = require_idf_version(
+    cv.Version(5, 5, 4), "microDecoder"
+)
+MICRO_FLAC_VERSION = "0.5.2"
+MICRO_OPUS_VERSION = "0.6.2"
 
 MEMORY_PSRAM = "psram"
 MEMORY_INTERNAL = "internal"
@@ -146,11 +154,19 @@ CODEC_MP3_SCHEMA = cv.Schema(
     }
 )
 
+# microOpus's Kconfig range, except in floating point, which keeps the earlier floor: sendspin-cpp still decodes
+# whole Opus packets, which needs more there
+OPUS_PSEUDOSTACK_MIN_SIZE = 16384
+OPUS_FLOAT_PSEUDOSTACK_MIN_SIZE = 60000
+OPUS_PSEUDOSTACK_MAX_SIZE = 240000
+
 OPUS_PSEUDOSTACK_SCHEMA = cv.Schema(
     {
         cv.Optional(CONF_THREADSAFE): cv.boolean,
         cv.Optional(CONF_BUFFER_MEMORY): _MEMORY_LOCATION_VALIDATOR,
-        cv.Optional(CONF_SIZE): cv.int_range(60000, 240000),
+        cv.Optional(CONF_SIZE): cv.int_range(
+            OPUS_PSEUDOSTACK_MIN_SIZE, OPUS_PSEUDOSTACK_MAX_SIZE
+        ),
     }
 )
 
@@ -173,6 +189,27 @@ CODECS_SCHEMA = cv.Schema(
     }
 )
 
+
+def _final_validate_opus_pseudostack_size(config: ConfigType) -> None:
+    """Check the Opus pseudostack size against the larger minimum of floating-point builds."""
+    if (opus_config := config.get(CONF_CODECS, {}).get(CONF_OPUS)) is None:
+        return
+    if (size := opus_config.get(CONF_PSEUDOSTACK, {}).get(CONF_SIZE)) is None:
+        return
+    # floating_point overrides sdkconfig_options; without either, microOpus builds in floating point only on the
+    # ESP32-S3
+    if (floating_point := opus_config.get(CONF_FLOATING_POINT)) is None:
+        floating_point = user_sdkconfig_bool("CONFIG_OPUS_FLOATING_POINT")
+    if floating_point is None:
+        floating_point = get_esp32_variant() == VARIANT_ESP32S3
+    if floating_point and size < OPUS_FLOAT_PSEUDOSTACK_MIN_SIZE:
+        raise cv.Invalid(
+            f"The Opus pseudostack must be at least {OPUS_FLOAT_PSEUDOSTACK_MIN_SIZE} bytes in floating point; "
+            f"raise {CONF_SIZE} or set {CONF_FLOATING_POINT}: false",
+            path=[CONF_CODECS, CONF_OPUS, CONF_PSEUDOSTACK, CONF_SIZE],
+        )
+
+
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
@@ -181,6 +218,8 @@ CONFIG_SCHEMA = cv.All(
     ),
     cv.only_on_esp32,
 )
+
+FINAL_VALIDATE_SCHEMA = _final_validate_opus_pseudostack_size
 
 AUDIO_COMPONENT_SCHEMA = cv.Schema(
     {
@@ -393,7 +432,7 @@ async def to_code(config: ConfigType) -> None:
         )
     if data.mp3_support:
         cg.add_define("USE_AUDIO_MP3_SUPPORT")
-        add_idf_component(name="esphome/micro-mp3", ref="0.4.0")
+        add_idf_component(name="esphome/micro-mp3", ref="0.6.0")
         _emit_memory_pair(
             data.mp3.buffer_memory,
             "CONFIG_MICRO_MP3_PREFER_PSRAM",
@@ -401,7 +440,7 @@ async def to_code(config: ConfigType) -> None:
         )
     if data.opus_support:
         cg.add_define("USE_AUDIO_OPUS_SUPPORT")
-        add_idf_component(name="esphome/micro-opus", ref="0.4.1")
+        add_idf_component(name="esphome/micro-opus", ref=MICRO_OPUS_VERSION)
         if data.opus.floating_point is not None:
             add_idf_sdkconfig_option(
                 "CONFIG_OPUS_FLOATING_POINT", data.opus.floating_point
@@ -428,4 +467,4 @@ async def to_code(config: ConfigType) -> None:
             )
     if data.wav_support:
         cg.add_define("USE_AUDIO_WAV_SUPPORT")
-        add_idf_component(name="esphome/micro-wav", ref="0.2.0")
+        add_idf_component(name="esphome/micro-wav", ref="0.2.2")
