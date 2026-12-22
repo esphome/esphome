@@ -53,14 +53,16 @@ uint32_t IRAM_ATTR HOT AcDimmerDataStore::timer_intr(uint32_t now) {
 
   if (this->enable_time_us != 0 && time_since_zc >= this->enable_time_us) {
     if (this->method == DIM_METHOD_LEADING_PULSE_DOUBLE) {
+      const uint32_t half_cycle_us = this->cycle_time_us >> 1;
+      const uint32_t min_window_end = (this->first_cycle_done ? half_cycle_us : 0) + half_cycle_us / 10;
       if (!this->first_cycle_done) {
         this->first_cycle_done = true;
         // Schedule the second pulse half a full AC cycle later (avoid float math in ISR).
-        this->enable_time_us += this->cycle_time_us >> 1;
+        this->enable_time_us += half_cycle_us;
       } else {
         this->enable_time_us = 0;
       }
-      this->disable_time_us = 1;
+      this->disable_time_us = min_window_end;
     } else {
       this->enable_time_us = 0;
     }
@@ -73,11 +75,14 @@ uint32_t IRAM_ATTR HOT AcDimmerDataStore::timer_intr(uint32_t now) {
     this->gate_pin.digital_write(false);
   }
 
-  if (time_since_zc < this->enable_time_us) {
-    // Next event is enable, return time until that event
+  const bool has_enable = time_since_zc < this->enable_time_us;
+  const bool has_disable = time_since_zc < this->disable_time_us;
+  if (has_enable && has_disable) {
+    // Return whichever pending deadline comes first (e.g. gate-off before second double pulse).
+    return std::min(this->enable_time_us - time_since_zc, this->disable_time_us - time_since_zc);
+  } else if (has_enable) {
     return this->enable_time_us - time_since_zc;
-  } else if (time_since_zc < disable_time_us) {
-    // Next event is disable, return time until that event
+  } else if (has_disable) {
     return this->disable_time_us - time_since_zc;
   }
 
@@ -140,6 +145,10 @@ void IRAM_ATTR HOT AcDimmerDataStore::gpio_intr() {
       this->enable_time_us = 1;  // cannot be 0
       // calculate time until disable in µs with integer arithmetic and take into account min_power
       this->disable_time_us = std::max((uint32_t) 10, this->value * (this->cycle_time_us - min_us) / 65535 + min_us);
+      if (this->max_dimmer > 0) {
+        const uint32_t max_disable_us = (this->cycle_time_us * this->max_dimmer) / 1000;
+        this->disable_time_us = std::min(this->disable_time_us, std::max((uint32_t) 10, max_disable_us));
+      }
     } else {
       // calculate time until enable in µs: (1.0-value)*cycle_time, but with integer arithmetic
       // also take into account min_power
@@ -157,9 +166,11 @@ void IRAM_ATTR HOT AcDimmerDataStore::gpio_intr() {
         // this is for brightness near 99%
         this->disable_time_us = std::max(this->enable_time_us + GATE_ENABLE_TIME, (uint32_t) cycle_time_us / 10);
       } else if (this->method == DIM_METHOD_LEADING_PULSE_DOUBLE) {
+        this->gate_pin.digital_write(false);
         // Halve enable time because cycle_time_us spans a full AC cycle (integer shift in ISR)
         this->enable_time_us = std::max((uint32_t) 1, this->enable_time_us >> 1);
-        this->disable_time_us = this->enable_time_us + GATE_ENABLE_TIME;
+        const uint32_t half_cycle_us = this->cycle_time_us >> 1;
+        this->disable_time_us = std::max(this->enable_time_us + GATE_ENABLE_TIME, half_cycle_us / 10);
         this->first_cycle_done = false;
       } else {
         this->gate_pin.digital_write(false);
