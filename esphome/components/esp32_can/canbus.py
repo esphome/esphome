@@ -97,10 +97,7 @@ def validate_bit_rate(value: Any) -> str:
     variant = get_esp32_variant()
     if variant not in CAN_SPEEDS:
         raise cv.Invalid(f"{variant} is not supported by component {esp32_can_ns}")
-    # cv.string gives a non-string value a config error instead of an
-    # AttributeError from upper().
-    value = cv.string(value)
-    value = value.upper()
+    value = cv.string(value).upper()
     if value not in CAN_SPEEDS[variant]:
         raise cv.Invalid(f"Bit rate {value} is not supported on {variant}")
     return cv.enum(CAN_SPEEDS[variant])(value)
