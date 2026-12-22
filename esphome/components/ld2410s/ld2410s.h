@@ -109,8 +109,10 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
 #ifdef USE_LD2410S_PARAMETERS
   void publish_parameters_();
 #endif
-
 #if defined(USE_NUMBER) && defined(USE_LD2410S_PARAMETERS)
+  /// Shows every number as unknown, for values the module did not confirm.
+  void unpublish_numbers_();
+
   number::Number *numbers_[PARAMETER_COUNT]{};  // null for parameters without a number
 #endif
 
@@ -129,7 +131,7 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   uint8_t step_{0};
   uint8_t step_timeouts_{0};
   uint8_t dropped_frames_{0};  // since the last accepted data frame, saturates at 255
-  uint8_t failed_inits_{0};    // sessions given up without an answer since the last init finished, up to 4
+  uint8_t failed_inits_{0};    // sessions given up unfinished since the last init finished, up to 4
   bool awaiting_ack_{false};
   bool init_done_{false};
   bool error_text_logged_{false};
