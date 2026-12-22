@@ -1353,14 +1353,16 @@ def perform_ota(
         prepare_duration = time.perf_counter() - prepare_start
         _LOGGER.info("Preparing for upload took %.2f seconds", prepare_duration)
 
-        # The device hashes what it writes: the inflated image, else the received bytes
-        upload_md5 = hashlib.md5(
-            file_contents if deflate else upload_contents
-        ).hexdigest()
+        # The device hashes what it writes: the rebuilt image of a patch, the
+        # inflated image, else the received bytes
         if ota_type == OTA_TYPE_UPDATE_APP_DELTA:
             from esphome.delta_patch import new_image_md5
 
             upload_md5 = new_image_md5(file_contents)
+        else:
+            upload_md5 = hashlib.md5(
+                file_contents if deflate else upload_contents
+            ).hexdigest()
         _LOGGER.debug("MD5 of upload is %s", upload_md5)
 
         send_check(sock, upload_md5, "file checksum")

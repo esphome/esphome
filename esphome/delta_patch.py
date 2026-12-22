@@ -19,11 +19,13 @@ import io
 from pathlib import Path
 
 from esphome.core import EsphomeError
+from esphome.ota_image import ESP_IMAGE_HEADER_MAGIC
 
 DELTA_MAGIC = 0xFCCDDE10
 HEADER_SIZE = 64
 BASE_SHA_OFFSET = 4
 NEW_MD5_OFFSET = 36
+NOT_AN_APP_IMAGE = "The base is not an ESP32 app image with an appended SHA-256"
 
 
 def _image_sha256(image: bytes) -> bytes:
@@ -32,10 +34,8 @@ def _image_sha256(image: bytes) -> bytes:
     Found by walking the segments rather than taken from the end of the file: a signed image has padding and a
     signature block after the digest.
     """
-    if len(image) < 24 or image[0] != 0xE9 or image[23] != 1:
-        raise EsphomeError(
-            "The base is not an ESP32 app image with an appended SHA-256"
-        )
+    if len(image) < 24 or image[0] != ESP_IMAGE_HEADER_MAGIC or image[23] != 1:
+        raise EsphomeError(NOT_AN_APP_IMAGE)
     offset = 24
     for _ in range(image[1]):
         if offset + 8 > len(image):
@@ -44,9 +44,7 @@ def _image_sha256(image: bytes) -> bytes:
     offset += 16 - offset % 16
     digest = image[offset : offset + 32]
     if len(digest) != 32 or hashlib.sha256(image[:offset]).digest() != digest:
-        raise EsphomeError(
-            "The base is not an ESP32 app image with an appended SHA-256"
-        )
+        raise EsphomeError(NOT_AN_APP_IMAGE)
     return digest
 
 
@@ -105,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {err}", file=sys.stderr)
         return 1
     print(
-        _image_sha256(base.read_bytes()).hex(),
+        patch[BASE_SHA_OFFSET : BASE_SHA_OFFSET + 32].hex(),
         hashlib.md5(patch).hexdigest(),
         len(patch),
     )

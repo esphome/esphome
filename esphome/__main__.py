@@ -1505,14 +1505,11 @@ def _upload_via_native_api(
 
 def _keep_delta_base(binary: Path, base_store: Path) -> None:
     """Keep the image the device now runs; a failure here never fails the finished upload."""
-    import shutil
+    from esphome.helpers import copy_file_if_changed
 
     try:
-        if base_store.exists() and base_store.samefile(binary):
-            return
-        base_store.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(binary, base_store)
-    except OSError as err:
+        copy_file_if_changed(binary, base_store)
+    except (OSError, EsphomeError) as err:
         _LOGGER.warning(
             "Could not keep %s as the base of the next delta patch: %s", base_store, err
         )
