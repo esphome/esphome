@@ -3,7 +3,7 @@
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/thermostat/thermostat_climate.h"
 #include "esphome/core/application.h"
-#include "esphome/core/base_automation.h"
+#include "esphome/core/automation.h"
 #include "esphome/core/hal.h"
 
 namespace esphome::thermostat::testing {
@@ -104,14 +104,16 @@ static const ThermostatCustomPresetEntry STARTUP_CUSTOM_PRESETS[] = {
                                                climate::CLIMATE_SWING_VERTICAL)},
 };
 
-struct Watch {
-  Automation<> automation;
-  LambdaAction<> action;
-  int count{0};
-  explicit Watch(Trigger<> *trigger) : automation(trigger), action([this]() { this->count++; }) {
-    this->automation.add_action(&this->action);
-  }
-};
+// How often each startup automation ran; reset by ThermostatStartupTest::SetUp().
+static int heat_mode_count;
+static int fan_mode_low_count;
+static int swing_mode_vertical_count;
+static int temperature_change_count;
+
+static void count_heat_mode() { heat_mode_count++; }
+static void count_fan_mode_low() { fan_mode_low_count++; }
+static void count_swing_mode_vertical() { swing_mode_vertical_count++; }
+static void count_temperature_change() { temperature_change_count++; }
 
 class ThermostatStartupTest : public ::testing::Test {
  protected:
@@ -128,24 +130,28 @@ class ThermostatStartupTest : public ::testing::Test {
     this->thermostat_.set_custom_preset_config(STARTUP_CUSTOM_PRESETS,
                                                sizeof(STARTUP_CUSTOM_PRESETS) / sizeof(STARTUP_CUSTOM_PRESETS[0]));
     this->thermostat_.set_supported_custom_presets({"Warm"});
+    heat_mode_count = 0;
+    fan_mode_low_count = 0;
+    swing_mode_vertical_count = 0;
+    temperature_change_count = 0;
+    this->thermostat_.set_heat_mode_trigger(TriggerTarget<>(trigger_target_call<count_heat_mode>));
+    this->thermostat_.set_fan_mode_low_trigger(TriggerTarget<>(trigger_target_call<count_fan_mode_low>));
+    this->thermostat_.set_swing_mode_vertical_trigger(TriggerTarget<>(trigger_target_call<count_swing_mode_vertical>));
+    this->thermostat_.set_on_temperature_change(count_temperature_change);
     this->sensor_.state = 15.4f;
   }
 
   void expect_default_preset_acted_on_(float target) {
     EXPECT_FLOAT_EQ(this->thermostat_.target_temperature, target);
     EXPECT_EQ(this->thermostat_.mode, climate::CLIMATE_MODE_HEAT);
-    EXPECT_EQ(this->heat_mode_.count, 1);
-    EXPECT_EQ(this->fan_mode_low_.count, 1);
-    EXPECT_EQ(this->swing_mode_vertical_.count, 1);
-    EXPECT_EQ(this->temperature_change_.count, 1);
+    EXPECT_EQ(heat_mode_count, 1);
+    EXPECT_EQ(fan_mode_low_count, 1);
+    EXPECT_EQ(swing_mode_vertical_count, 1);
+    EXPECT_EQ(temperature_change_count, 1);
   }
 
   sensor::Sensor sensor_;
   ThermostatClimate thermostat_;
-  Watch heat_mode_{this->thermostat_.get_heat_mode_trigger()};
-  Watch fan_mode_low_{this->thermostat_.get_fan_mode_low_trigger()};
-  Watch swing_mode_vertical_{this->thermostat_.get_swing_mode_vertical_trigger()};
-  Watch temperature_change_{this->thermostat_.get_temperature_change_trigger()};
 };
 
 TEST_F(ThermostatStartupTest, DefaultPresetIsActedOnAtSetup) {

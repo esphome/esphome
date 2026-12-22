@@ -55,11 +55,9 @@ void ThermostatClimate::setup() {
   // Either we failed to restore state or the user has requested we always apply the default preset
   if (use_default_preset) {
     if (this->default_preset_ != climate::ClimatePreset::CLIMATE_PRESET_NONE) {
-      if (this->change_preset_(this->default_preset_))
-        this->refresh();
+      this->change_preset_(this->default_preset_);
     } else if (this->default_custom_preset_ != nullptr) {
-      if (this->change_custom_preset_(this->default_custom_preset_))
-        this->refresh();
+      this->change_custom_preset_(this->default_custom_preset_);
     }
   }
 #endif
@@ -1204,7 +1202,7 @@ progmem_ref_t<ThermostatCustomPresetEntry> ThermostatClimate::custom_preset_entr
   return progmem_load(&this->custom_preset_config_[index]);
 }
 
-bool ThermostatClimate::change_preset_(climate::ClimatePreset preset) {
+void ThermostatClimate::change_preset_(climate::ClimatePreset preset) {
   // Linear search through preset configurations
   optional<ThermostatClimateTargetTempConfig> config;
   for (uint8_t i = 0; i < this->preset_count_; i++) {
@@ -1221,17 +1219,17 @@ bool ThermostatClimate::change_preset_(climate::ClimatePreset preset) {
       this->set_preset_(preset);
       this->notify_preset_change_();
 
+      this->refresh();
       ESP_LOGI(TAG, "Preset %s applied", LOG_STR_ARG(climate::climate_preset_to_string(preset)));
-      return true;
+    } else {
+      ESP_LOGI(TAG, "No changes required to apply preset %s", LOG_STR_ARG(climate::climate_preset_to_string(preset)));
     }
-    ESP_LOGI(TAG, "No changes required to apply preset %s", LOG_STR_ARG(climate::climate_preset_to_string(preset)));
   } else {
     ESP_LOGW(TAG, "Preset %s not configured; ignoring", LOG_STR_ARG(climate::climate_preset_to_string(preset)));
   }
-  return false;
 }
 
-bool ThermostatClimate::change_custom_preset_(const char *custom_preset, size_t len) {
+void ThermostatClimate::change_custom_preset_(const char *custom_preset, size_t len) {
   // Linear search through custom preset configurations
   optional<ThermostatClimateTargetTempConfig> config;
   for (uint8_t i = 0; i < this->custom_preset_count_; i++) {
@@ -1251,8 +1249,8 @@ bool ThermostatClimate::change_custom_preset_(const char *custom_preset, size_t 
       this->set_custom_preset_(custom_preset);
       this->notify_preset_change_();
 
+      this->refresh();
       ESP_LOGI(TAG, "Custom preset %s applied", custom_preset);
-      return true;
     } else {
       ESP_LOGI(TAG, "No changes required to apply custom preset %s", custom_preset);
       // Note: set_custom_preset_() above handles preset.reset() and custom_preset_ assignment internally.
@@ -1262,7 +1260,6 @@ bool ThermostatClimate::change_custom_preset_(const char *custom_preset, size_t 
   } else {
     ESP_LOGW(TAG, "Custom preset %s not configured; ignoring", custom_preset);
   }
-  return false;
 }
 
 bool ThermostatClimate::change_preset_internal_(const ThermostatClimateTargetTempConfig &config) {
