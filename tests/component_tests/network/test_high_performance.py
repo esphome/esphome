@@ -54,8 +54,8 @@ def test_lwip_tier(
     window_scale: bool | None,
     wifi_rx_buffers: int | None,
 ) -> None:
-    # The wifi component only reacts to a component request, so request it the
-    # way sendspin does; the config key alone decides the lwip tier.
+    # Request it the way sendspin does: the request sizes the wifi driver and also
+    # lets lwip allocate from PSRAM, which the PSRAM tier needs.
     require_high_performance_networking()
     generate_main(component_config_path(fixture))
     assert sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT") == window
@@ -73,6 +73,10 @@ def test_lwip_tier(
         ("high_perf_wifi_ethernet_psram.yaml", 14400, 64, None, 12),
         # wifi: use_psram sets it anyway, so the PSRAM tier applies
         ("high_perf_wifi_ethernet_psram_use_psram.yaml", 14360, 512, True, None),
+        # so does setting the option by hand under sdkconfig_options
+        ("high_perf_wifi_ethernet_psram_sdkconfig.yaml", 14360, 512, True, None),
+        # Wi-Fi only: the optimized tier, where ESP-IDF fell back to 5760 before
+        ("high_perf_wifi_psram.yaml", 65534, 64, None, 12),
     ],
 )
 def test_config_key_alone_with_psram(

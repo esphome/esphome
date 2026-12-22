@@ -5,7 +5,11 @@ import logging
 from typing import Any
 
 import esphome.codegen as cg
-from esphome.components.esp32 import add_idf_sdkconfig_option
+from esphome.components.esp32 import (
+    DOMAIN as ESP32_DOMAIN,
+    add_idf_sdkconfig_option,
+    user_sdkconfig_bool,
+)
 from esphome.components.psram import is_guaranteed as psram_is_guaranteed
 from esphome.components.socket import needs_tcp
 from esphome.components.zephyr import zephyr_add_prj_conf
@@ -544,6 +548,12 @@ def _final_validate(config: ConfigType) -> None:
         or CONF_WIFI in full_config
         or CONF_ETHERNET in full_config,
     )
+
+    # esp32 writes the user's sdkconfig_options after this component's to_code
+    if ESP32_DOMAIN in full_config and user_sdkconfig_bool(
+        "CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP"
+    ):
+        report_lwip_psram()
 
     if not config[CONF_ENABLE_IPV4] and not config[CONF_ENABLE_IPV6]:
         raise cv.Invalid(
