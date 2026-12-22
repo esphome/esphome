@@ -87,31 +87,29 @@ struct TsdbAggregateSensors {
 #ifdef USE_TSDB_WEB_EXPORT
 // One running download. The storage task fills `data`, the main loop sends it.
 struct CsvExport {
-  // "0800\r\n", the chunk size line in front of the rows.
-  static constexpr size_t HEAD_SIZE = 6;
+  static constexpr size_t HEAD_SIZE = tsdbmath::CHUNK_HEAD_SIZE;
   static constexpr size_t PAYLOAD_SIZE = 2048;
   // The longest row: a timestamp, 16 columns of a value and its comma, CRLF and snprintf's NUL.
   static constexpr size_t ROW_SIZE = 13 + tsdbmath::MAX_BASE_PARAMS * tsdbmath::CSV_FIELD_SIZE;
 
   AsyncStreamResponse *stream{nullptr};
-  uint32_t next{0};  // timestamp the next chunk starts at
+  tsdbmath::ResumeCursor cursor;
   uint32_t to{UINT32_MAX};
-  uint32_t sent_at_next{0};  // rows of that timestamp already sent
   size_t length{0};
   size_t sent{0};
-  bool header_written{false};
   bool done{false};
   bool failed{false};
   uint32_t evictions{0};  // the history's count at the last read
   // Room for the size line, the rows, their CRLF and the last chunk.
-  char data[HEAD_SIZE + PAYLOAD_SIZE + 2 + 5];
+  char data[HEAD_SIZE + PAYLOAD_SIZE + tsdbmath::CHUNK_TAIL_SIZE];
 
   // For the next download: the buffer is reused, not cleared.
   void reset() {
-    this->next = this->sent_at_next = this->evictions = 0;
+    this->cursor = {};
     this->to = UINT32_MAX;
+    this->evictions = 0;
     this->length = this->sent = 0;
-    this->header_written = this->done = this->failed = false;
+    this->done = this->failed = false;
   }
 };
 #endif

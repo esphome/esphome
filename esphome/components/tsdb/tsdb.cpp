@@ -875,6 +875,13 @@ void TsdbComponent::handle_requests_() {
 #ifdef USE_TSDB_DUMP
     this->dump_.active = false;  // its rows are about to go
 #endif
+#ifdef USE_TSDB_WEB_EXPORT
+    // A download under way would miss them, so it is cut off. One that has read nothing
+    // yet is complete without them.
+    CsvExport *job = this->export_.load(std::memory_order_acquire);
+    if (job != nullptr && job->cursor.started)
+      job->failed = true;
+#endif
     this->start_job_(StorageJob::STORAGE_JOB_CLEAR);
     // The other requests stay queued while the database is busy or was dropped.
     if (this->db_ == nullptr || this->busy_())

@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 
 #include "esphome/core/helpers.h"
@@ -236,6 +237,71 @@ constexpr uint32_t dump_skip(uint32_t window_records, uint32_t rows) {
 // True when a short window must widen to the whole history (gap case).
 constexpr bool dump_needs_widening(uint32_t window_records, uint32_t rows, uint32_t start, uint32_t oldest) {
   return window_records < rows && start > (oldest != 0 ? oldest : 1);
+}
+
+// A from/to bound of a download. Digits only: the libc parser would wrap a negative number.
+inline optional<uint32_t> parse_bound(const char *text) {
+  if (text == nullptr || *text < '0' || *text > '9')
+    return {};
+  return parse_number<uint32_t>(text);
+}
+
+// Where the next chunk of a download resumes. Several rows can share a second, so it counts
+// those of the resume point already sent.
+struct ResumeCursor {
+  uint32_t next{0};  // timestamp the next query starts at
+  uint32_t sent_at_next{0};
+  uint32_t passed{0};  // rows of `next` met in the running query
+  bool started{false};
+
+  void new_query() {
+    this->started = true;
+    this->passed = 0;
+  }
+  // Whether the query's next row still has to be sent.
+  bool take(uint32_t timestamp) {
+    if (timestamp != this->next) {
+      this->next = timestamp;
+      this->sent_at_next = 0;
+      this->passed = 0;
+    }
+    if (this->passed++ < this->sent_at_next)
+      return false;
+    this->sent_at_next++;
+    return true;
+  }
+  // Whether a full ring dropped rows that were still to be sent.
+  bool overtaken(uint32_t oldest, uint32_t evictions, uint32_t evictions_before) const {
+    return this->started && evictions != evictions_before && oldest >= this->next;
+  }
+};
+
+// Chunked transfer framing: a fixed width size line (leading zeros are valid), so the rows
+// never move, then the rows, their CRLF and, after the last rows, the last chunk.
+static constexpr size_t CHUNK_HEAD_SIZE = 6;  // "0800\r\n"
+static constexpr size_t CHUNK_TAIL_SIZE = 7;  // "\r\n" and "0\r\n\r\n"
+
+struct ChunkSpan {
+  size_t begin;
+  size_t end;
+};
+
+// Frames the `used` bytes at buffer + CHUNK_HEAD_SIZE and returns the part to send.
+inline ChunkSpan frame_chunk(char *buffer, size_t used, bool last) {
+  ChunkSpan span{CHUNK_HEAD_SIZE, CHUNK_HEAD_SIZE};
+  if (used > 0) {
+    char head[CHUNK_HEAD_SIZE + 1];
+    snprintf(head, sizeof(head), "%04x\r\n", static_cast<unsigned>(used & 0xFFFF));
+    memcpy(buffer, head, CHUNK_HEAD_SIZE);
+    span = {0, CHUNK_HEAD_SIZE + used};
+    buffer[span.end++] = '\r';
+    buffer[span.end++] = '\n';
+  }
+  if (last) {
+    for (const char *c = "0\r\n\r\n"; *c != '\0'; c++)
+      buffer[span.end++] = *c;
+  }
+  return span;
 }
 
 }  // namespace esphome::tsdb::tsdbmath

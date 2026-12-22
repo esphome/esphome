@@ -2,6 +2,8 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <string>
 
 #include "esphome/components/tsdb/tsdb_math.h"
 
@@ -283,6 +285,51 @@ TEST(TsdbMath, SidecarSlotWrapped) {
   EXPECT_TRUE(tsdbmath::sidecar_slot_wrapped(slot, 0, 4));
   slot[16] = 20;
   EXPECT_FALSE(tsdbmath::sidecar_slot_wrapped(slot, 0, 4));
+}
+
+TEST(TsdbMath, ParseBoundTakesDigitsOnly) {
+  EXPECT_EQ(*tsdbmath::parse_bound("0"), 0u);
+  EXPECT_EQ(*tsdbmath::parse_bound("1700000000"), 1700000000u);
+  for (const char *text : {"", "-1", "+1", " 1", "1x", "abc"})
+    EXPECT_FALSE(tsdbmath::parse_bound(text).has_value()) << text;
+}
+
+TEST(TsdbMath, ResumeCursorSkipsTheRowsAlreadySent) {
+  tsdbmath::ResumeCursor cursor;
+  cursor.next = 100;
+  cursor.new_query();
+  EXPECT_TRUE(cursor.take(100));
+  EXPECT_TRUE(cursor.take(101));
+  EXPECT_TRUE(cursor.take(101));  // the chunk ends inside second 101
+  cursor.new_query();
+  EXPECT_FALSE(cursor.take(101));
+  EXPECT_FALSE(cursor.take(101));
+  EXPECT_TRUE(cursor.take(101));
+  EXPECT_TRUE(cursor.take(102));
+}
+
+TEST(TsdbMath, ResumeCursorSpotsEvictionPastTheResumePoint) {
+  tsdbmath::ResumeCursor cursor;
+  cursor.next = 100;
+  EXPECT_FALSE(cursor.overtaken(200, 5, 0));  // nothing sent yet
+  cursor.new_query();
+  EXPECT_FALSE(cursor.overtaken(200, 5, 5));  // nothing evicted since
+  EXPECT_FALSE(cursor.overtaken(99, 6, 5));   // only rows already sent
+  EXPECT_TRUE(cursor.overtaken(100, 6, 5));
+}
+
+TEST(TsdbMath, FrameChunk) {
+  char buffer[32];
+  const auto frame = [&buffer](const char *rows, bool last) {
+    const size_t used = strlen(rows);
+    memcpy(buffer + tsdbmath::CHUNK_HEAD_SIZE, rows, used);
+    const tsdbmath::ChunkSpan span = tsdbmath::frame_chunk(buffer, used, last);
+    return std::string(buffer + span.begin, span.end - span.begin);
+  };
+  EXPECT_EQ(frame("1,2\r\n", false), "0005\r\n1,2\r\n\r\n");
+  EXPECT_EQ(frame("1,2\r\n", true), "0005\r\n1,2\r\n\r\n0\r\n\r\n");
+  EXPECT_EQ(frame("", true), "0\r\n\r\n");
+  EXPECT_EQ(frame("", false), "");
 }
 
 }  // namespace esphome::tsdb::testing

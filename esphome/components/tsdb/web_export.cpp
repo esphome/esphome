@@ -21,7 +21,6 @@ namespace esphome::tsdb {
 ESPHOME_LOG_TAG(TAG, "tsdb");
 
 static constexpr const char *const EXPORT_PATH = "/history.csv";
-static constexpr char LAST_CHUNK[] = "0\r\n\r\n";
 
 class TsdbExportHandler final : public AsyncWebHandler {
  public:
@@ -39,6 +38,9 @@ class TsdbExportHandler final : public AsyncWebHandler {
 
 void TsdbComponent::register_export_() {
   this->export_workspace_ = new (std::nothrow) CsvExport();  // NOLINT(cppcoreguidelines-owning-memory)
+  if (this->export_workspace_ == nullptr) {
+    ESP_LOGE(TAG, "%s: no memory for downloads, %s answers 503", this->file_.c_str(), EXPORT_PATH);
+  }
   // Lives as long as the server, like the component it serves.
   this->web_base_->add_handler(new TsdbExportHandler(this));  // NOLINT(cppcoreguidelines-owning-memory)
 }
@@ -51,7 +53,7 @@ void TsdbComponent::handle_export_request(AsyncWebServerRequest *request) {
   for (auto [name, bound] : {std::pair<const char *, uint32_t *>{"from", &from}, {"to", &to}}) {
     if (!request->hasArg(name))
       continue;
-    const auto value = parse_number<uint32_t>(request->arg(name).c_str());
+    const auto value = tsdbmath::parse_bound(request->arg(name).c_str());
     if (!value.has_value()) {
       request->send(400, TEXT, "from and to are Unix timestamps in seconds");
       return;
@@ -74,7 +76,7 @@ void TsdbComponent::handle_export_request(AsyncWebServerRequest *request) {
     return;
   }
   job->reset();
-  job->next = from;
+  job->cursor.next = from;
   job->to = to;
 
   const HttpHeader headers[] = {
@@ -134,9 +136,7 @@ void TsdbComponent::fill_export_chunk_() {
   CsvExport &job = *this->export_.load(std::memory_order_acquire);
   char *const payload = job.data + CsvExport::HEAD_SIZE;
   size_t used = 0;
-  const bool first = !job.header_written;
-  if (first) {
-    job.header_written = true;
+  if (!job.cursor.started) {
     used = snprintf(payload, CsvExport::PAYLOAD_SIZE, "timestamp");
     for (const TsdbColumn &column : this->columns_)
       used += snprintf(payload + used, CsvExport::PAYLOAD_SIZE - used, ",%s", column.name.c_str());
@@ -146,36 +146,31 @@ void TsdbComponent::fill_export_chunk_() {
   // A full ring drops its oldest rows as it goes: rows not sent yet must not be among them.
   auto *db = static_cast<tsdb_t *>(this->db_);
   tsdb_stats_t stats = {};
-  if (tsdb_get_stats_h(db, &stats) != ESP_OK) {
+  const esp_err_t err = tsdb_get_stats_h(db, &stats);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "%s: reading the history for a download failed: %s", this->file_.c_str(), esp_err_to_name(err));
     job.failed = true;
-  } else if (!first && stats.total_evictions != job.evictions && stats.oldest_timestamp >= job.next) {
+  } else if (job.cursor.overtaken(stats.oldest_timestamp, stats.total_evictions, job.evictions)) {
     ESP_LOGW(TAG, "%s: the history overtook a download", this->file_.c_str());
     job.failed = true;
   }
   job.evictions = stats.total_evictions;
 
+  job.cursor.new_query();
   bool full = false;
-  if (!job.failed && job.next <= job.to) {
+  if (!job.failed && job.cursor.next <= job.to) {
     // Static, like the other queries: the handle is large and the engine lock serializes them.
     static tsdb_query_t query = {};
-    if (tsdb_query_init_h(db, &query, job.next, job.to, nullptr, 0) != ESP_OK) {
+    if (tsdb_query_init_h(db, &query, job.cursor.next, job.to, nullptr, 0) != ESP_OK) {
       ESP_LOGW(TAG, "%s: reading the history for a download failed", this->file_.c_str());
       job.failed = true;
     } else {
       int16_t values[TSDB_COLUMN_COUNT];
       uint32_t timestamp = 0;
-      uint32_t passed = 0;  // rows of job.next met in this query
       while (!(full = used + CsvExport::ROW_SIZE > CsvExport::PAYLOAD_SIZE) &&
              tsdb_query_next(&query, &timestamp, values) == ESP_OK) {
-        // Several rows can share a second: skip those of the resume point already sent.
-        if (timestamp != job.next) {
-          job.next = timestamp;
-          job.sent_at_next = 0;
-          passed = 0;
-        }
-        if (passed++ < job.sent_at_next)
+        if (!job.cursor.take(timestamp))
           continue;
-        job.sent_at_next++;
         used += snprintf(payload + used, CsvExport::PAYLOAD_SIZE - used, "%" PRIu32, timestamp);
         for (size_t index = 0; index < this->columns_.size(); index++) {
           const TsdbColumn &column = this->columns_[index];
@@ -193,24 +188,9 @@ void TsdbComponent::fill_export_chunk_() {
   }
   job.done = !full && !job.failed;
 
-  // The size line has a fixed width (leading zeros are valid), so the rows never move.
-  job.sent = 0;
-  job.length = 0;
-  if (used > 0) {
-    char head[CsvExport::HEAD_SIZE + 1];
-    snprintf(head, sizeof(head), "%04x\r\n", static_cast<unsigned>(used & 0xFFFF));
-    memcpy(job.data, head, CsvExport::HEAD_SIZE);
-    payload[used] = '\r';
-    payload[used + 1] = '\n';
-    job.length = CsvExport::HEAD_SIZE + used + 2;
-  } else {
-    job.sent = CsvExport::HEAD_SIZE;  // nothing before the last chunk
-    job.length = CsvExport::HEAD_SIZE;
-  }
-  if (job.done) {
-    memcpy(job.data + job.length, LAST_CHUNK, sizeof(LAST_CHUNK) - 1);
-    job.length += sizeof(LAST_CHUNK) - 1;
-  }
+  const tsdbmath::ChunkSpan span = tsdbmath::frame_chunk(job.data, used, job.done);
+  job.sent = span.begin;
+  job.length = span.end;
 }
 
 }  // namespace esphome::tsdb
