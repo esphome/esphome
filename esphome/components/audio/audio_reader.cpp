@@ -136,7 +136,7 @@ esp_err_t AudioReader::start(const std::string &uri, AudioFileType &file_type) {
   }
 #endif
 #if CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
-  if (uri.find("https:") != std::string::npos) {
+  if (client_config.cert_pem == nullptr && uri.find("https:") != std::string::npos) {
     client_config.crt_bundle_attach = esp_crt_bundle_attach;
   }
 #endif
