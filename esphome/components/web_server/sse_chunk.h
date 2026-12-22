@@ -5,6 +5,7 @@
 
 #include "esphome/components/web_server_base/chunk.h"
 #include "esphome/components/web_server_base/stream_head.h"
+#include "esphome/core/progmem.h"
 
 namespace esphome::web_server {
 
@@ -45,8 +46,9 @@ using ChunkPieceSink = void (*)(void *ctx, const char *piece, size_t len);
 void for_each_chunk_piece(const char *message, size_t message_len, ChunkPieceSink sink, void *ctx);
 
 // Writes the chunk header placeholder, the retry/id/event lines and, with_data, the first
-// "data: " into buf. Returns the prefix length; size - 1 or more means the event name did not fit.
-size_t build_chunk_prefix(char *buf, size_t size, const char *event, uint32_t id, uint32_t reconnect, bool with_data);
+// "data: " into buf. event is nullptr or a non-empty flash string (ESPHOME_PSTR); an empty name
+// would send a bare "event:" line. Returns the prefix length; size - 1 or more means it did not fit.
+size_t build_chunk_prefix(char *buf, size_t size, ESPHOME_PGM_P event, uint32_t id, uint32_t reconnect, bool with_data);
 
 // Copies the prefix and the message's pieces to dst; returns the bytes written
 size_t copy_chunk(uint8_t *dst, const char *prefix, size_t prefix_len, const char *message, size_t message_len);

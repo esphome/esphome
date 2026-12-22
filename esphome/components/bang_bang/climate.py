@@ -55,20 +55,15 @@ async def to_code(config: ConfigType) -> None:
     )
     cg.add(var.set_normal_config(normal_config))
 
-    await automation.build_automation(
-        var.get_idle_trigger(), [], config[CONF_IDLE_ACTION]
-    )
-
-    if cool_action_config := config.get(CONF_COOL_ACTION):
-        await automation.build_automation(
-            var.get_cool_trigger(), [], cool_action_config
-        )
-        cg.add(var.set_supports_cool(True))
-    if heat_action_config := config.get(CONF_HEAT_ACTION):
-        await automation.build_automation(
-            var.get_heat_trigger(), [], heat_action_config
-        )
-        cg.add(var.set_supports_heat(True))
+    for key, setter, supports in (
+        (CONF_IDLE_ACTION, var.set_idle_action, None),
+        (CONF_COOL_ACTION, var.set_cool_action, var.set_supports_cool),
+        (CONF_HEAT_ACTION, var.set_heat_action, var.set_supports_heat),
+    ):
+        if conf := config.get(key):
+            cg.add(setter(await automation.build_trigger_target([], conf)))
+            if supports is not None:
+                cg.add(supports(True))
 
     if away := config.get(CONF_AWAY_CONFIG):
         away_config = BangBangClimateTargetTempConfig(

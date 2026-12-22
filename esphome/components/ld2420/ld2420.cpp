@@ -164,7 +164,7 @@ void LD2420Component::dump_config() {
                 this->firmware_ver_);
 #ifdef USE_NUMBER
   ESP_LOGCONFIG(TAG, "Number:");
-  LOG_NUMBER("  ", "Gate Timeout:", this->gate_timeout_number_);
+  LOG_NUMBER("  ", "Gate Timeout:", this->presence_timeout_number_);
   LOG_NUMBER("  ", "Gate Max Distance:", this->max_gate_distance_number_);
   LOG_NUMBER("  ", "Gate Min Distance:", this->min_gate_distance_number_);
   LOG_NUMBER("  ", "Gate Select:", this->gate_select_number_);
@@ -185,11 +185,11 @@ void LD2420Component::dump_config() {
 #endif
 #ifdef USE_BINARY_SENSOR
   ESP_LOGCONFIG(TAG, "Binary Sensor:");
-  LOG_BINARY_SENSOR("  ", "Presence", this->presence_binary_sensor_);
+  LOG_BINARY_SENSOR("  ", "Presence", this->has_target_binary_sensor_);
 #endif
 #ifdef USE_SENSOR
   ESP_LOGCONFIG(TAG, "Sensor:");
-  LOG_SENSOR_WITH_DEDUP("  ", "Distance", this->distance_sensor_);
+  LOG_SENSOR_WITH_DEDUP("  ", "Distance", this->moving_distance_sensor_);
 #endif
 #ifdef USE_TEXT_SENSOR
   ESP_LOGCONFIG(TAG, "Text Sensor:");
@@ -271,12 +271,10 @@ void LD2420Component::factory_reset_action() {
     this->mark_failed();
     return;
   }
-  this->set_min_max_distances_timeout(FACTORY_MAX_GATE, FACTORY_MIN_GATE, FACTORY_TIMEOUT);
-#ifdef USE_NUMBER
-  this->gate_timeout_number_->state = FACTORY_TIMEOUT;
-  this->min_gate_distance_number_->state = FACTORY_MIN_GATE;
-  this->max_gate_distance_number_->state = FACTORY_MAX_GATE;
-#endif
+  this->new_config.min_gate = FACTORY_MIN_GATE;
+  this->new_config.max_gate = FACTORY_MAX_GATE;
+  this->new_config.timeout = FACTORY_TIMEOUT;
+  this->set_min_max_distances_timeout(this->new_config.max_gate, this->new_config.min_gate, this->new_config.timeout);
   for (uint8_t gate = 0; gate < TOTAL_GATES; gate++) {
     this->new_config.move_thresh[gate] = FACTORY_MOVE_THRESH[gate];
     this->new_config.still_thresh[gate] = FACTORY_STILL_THRESH[gate];
@@ -288,7 +286,6 @@ void LD2420Component::factory_reset_action() {
   this->set_config_mode(false);
 #ifdef USE_NUMBER
   this->init_gate_config_numbers();
-  this->refresh_gate_config_numbers();
 #endif
 }
 
@@ -498,11 +495,11 @@ void LD2420Component::handle_energy_mode_(uint8_t *buffer, int len) {
 // The distance goes out before the presence, so a presence automation reads the new distance
 void LD2420Component::publish_states_() {
 #ifdef USE_SENSOR
-  this->distance_sensor_.publish_state_if_not_dup(this->get_distance_());
+  this->moving_distance_sensor_.publish_state_if_not_dup(this->get_distance_());
 #endif
 #ifdef USE_BINARY_SENSOR
-  if (this->presence_binary_sensor_ != nullptr && this->presence_binary_sensor_->state != this->get_presence_()) {
-    this->presence_binary_sensor_->publish_state(this->get_presence_());
+  if (this->has_target_binary_sensor_ != nullptr && this->has_target_binary_sensor_->state != this->get_presence_()) {
+    this->has_target_binary_sensor_->publish_state(this->get_presence_());
   }
 #endif
 }
@@ -881,12 +878,12 @@ void LD2420Component::set_gate_threshold(uint8_t gate) {
 
 #ifdef USE_NUMBER
 void LD2420Component::init_gate_config_numbers() {
-  PUBLISH_STATE(this->gate_timeout_number_, static_cast<uint16_t>(this->current_config.timeout));
+  PUBLISH_STATE(this->presence_timeout_number_, static_cast<uint16_t>(this->current_config.timeout));
   PUBLISH_STATE(this->gate_select_number_, 0);
   PUBLISH_STATE(this->min_gate_distance_number_, static_cast<uint16_t>(this->current_config.min_gate));
   PUBLISH_STATE(this->max_gate_distance_number_, static_cast<uint16_t>(this->current_config.max_gate));
-  PUBLISH_STATE(this->gate_move_sensitivity_factor_number_, this->gate_move_sensitivity_factor);
-  PUBLISH_STATE(this->gate_still_sensitivity_factor_number_, this->gate_still_sensitivity_factor);
+  PUBLISH_STATE(this->gate_move_sensitivity_number_, this->gate_move_sensitivity_factor);
+  PUBLISH_STATE(this->gate_still_sensitivity_number_, this->gate_still_sensitivity_factor);
   for (uint8_t gate = 0; gate < TOTAL_GATES; gate++) {
     PUBLISH_STATE(this->gate_still_threshold_numbers_[gate],
                   static_cast<uint16_t>(this->current_config.still_thresh[gate]));
@@ -906,10 +903,28 @@ void LD2420Component::set_gate_threshold_value(number::Number *n, float value) {
   }
 }
 
-void LD2420Component::refresh_gate_config_numbers() {
-  this->gate_timeout_number_->publish_state(this->new_config.timeout);
-  this->min_gate_distance_number_->publish_state(this->new_config.min_gate);
-  this->max_gate_distance_number_->publish_state(this->new_config.max_gate);
+void LD2420Component::set_min_gate_distance(float min_gate) {
+  if ((uint16_t) min_gate > this->new_config.max_gate) {
+    min_gate = this->get_min_gate_distance_value();
+  } else {
+    this->new_config.min_gate = (uint16_t) min_gate;
+  }
+  this->min_gate_distance_number_->publish_state(min_gate);
+}
+
+void LD2420Component::set_max_gate_distance(float max_gate) {
+  if ((uint16_t) max_gate < this->new_config.min_gate) {
+    max_gate = this->get_max_gate_distance_value();
+  } else {
+    this->new_config.max_gate = (uint16_t) max_gate;
+  }
+  this->max_gate_distance_number_->publish_state(max_gate);
+}
+
+void LD2420Component::select_gate(float gate_select) {
+  const uint8_t gate = (uint8_t) gate_select;
+  this->publish_gate_move_threshold(gate);
+  this->publish_gate_still_threshold(gate);
 }
 
 #endif

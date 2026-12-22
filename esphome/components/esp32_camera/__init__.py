@@ -42,7 +42,7 @@ DEPENDENCIES = ["esp32"]
 DOMAIN = "esp32_camera"
 
 esp32_camera_ns = cg.esphome_ns.namespace("esp32_camera")
-ESP32Camera = esp32_camera_ns.class_("ESP32Camera", cg.PollingComponent, cg.EntityBase)
+ESP32Camera = esp32_camera_ns.class_("ESP32Camera", cg.Component, cg.EntityBase)
 ESP32CameraImageData = esp32_camera_ns.struct("CameraImageData")
 # Triggers
 ESP32CameraImageTrigger = esp32_camera_ns.class_(
@@ -454,7 +454,7 @@ async def to_code(config: ConfigType) -> None:
             )
         )
 
-    add_idf_component(name="espressif/esp32-camera", ref="2.1.7")
+    add_idf_component(name="espressif/esp32-camera", ref="2.2.0")
     add_idf_sdkconfig_option("CONFIG_SCCB_HARDWARE_I2C_DRIVER_NEW", True)
     add_idf_sdkconfig_option("CONFIG_SCCB_HARDWARE_I2C_DRIVER_LEGACY", False)
 

@@ -220,7 +220,7 @@ async def binary_sensor_to_code(config: ConfigType, hub_id_key: str) -> None:
     hub = await cg.get_variable(config[hub_id_key])
 
     sensors = binary_sensor.sub_binary_sensors(config, hub=hub)
-    await sensors(CONF_TARGET, hub.set_presence_binary_sensor)
+    await sensors(CONF_TARGET)
     await sensors.indexed(_TARGET_KEYS, prefix="target_presence")
     await sensors.indexed(_DETECTION_AREA_KEYS, prefix="area_presence")
 
@@ -241,6 +241,8 @@ def text_sensor_schema(hub_class: MockObjClass, hub_id_key: str) -> cv.Schema:
 
 async def text_sensor_to_code(config: ConfigType, hub_id_key: str) -> None:
     hub = await cg.get_variable(config[hub_id_key])
+    if CONF_OTA_VERSION in config:
+        cg.add_define("USE_LD600X_VERSION_PREFERENCES")
     await text_sensor.sub_text_sensors(config, hub=hub).each(
         CONF_WORK_MODE, CONF_OTA_VERSION
     )
@@ -330,7 +332,6 @@ async def number_to_code(config: ConfigType, hub_id_key: str) -> SubEntities:
     # 0x0205 is a uint32 of ms with no documented maximum; cap it at a minute
     await numbers(
         CONF_LOW_POWER_SLEEP_TIME,
-        hub.set_low_power_sleep_number,
         min_value=0,
         max_value=60000,
         step=100,
@@ -395,7 +396,6 @@ async def select_to_code(
     )
     await selects(
         CONF_INSTALLATION_MODE,
-        hub.set_installation_select,
         options=["top", "side"],
         **SELECT_CONTROL,
     )
@@ -405,6 +405,7 @@ async def select_to_code(
         **SELECT_CONTROL,
     )
     if CONF_AREA_ID in config:
+        cg.add_define("USE_LD600X_AREA_ID_PREFERENCES")
         # The area_id select can pick an area of any kind, so the hub sizes them all.
         request_model_sizes(hub, area_kinds=len(area_kinds))
     return selects
