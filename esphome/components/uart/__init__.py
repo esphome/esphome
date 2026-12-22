@@ -439,11 +439,8 @@ def maybe_empty_debug(value: ConfigType | None) -> ConfigType:
 
 
 def validate_port(value):
-    # cv.string turns a bare number into a rejected string and gives every
-    # other wrong type a proper error instead of a re.match TypeError.
     value = cv.string(value)
-    # Any number of directory levels: /dev/ttyUSB0 but also the stable
-    # /dev/serial/by-id/... and /dev/serial/by-path/... device names.
+    # Any depth, e.g. /dev/serial/by-id/...
     if not re.match(r"^/(?:[^/]+/)+[^/]+$", value):
         raise cv.Invalid("Port must be a valid device path")
     return value
