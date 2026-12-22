@@ -85,12 +85,37 @@ TEST(JsonEscape, LongModeStillUsesTwoCharQuoteAndBackslash) {
   EXPECT_EQ(escape_long("MyDevice"), "MyDevice");
 }
 
-// Bytes >= 0x20, including multi-byte UTF-8 sequences, are passed through verbatim.
+// Valid multi-byte UTF-8 sequences are passed through verbatim.
 TEST(JsonEscape, PassesThroughUtf8) {
   // "café" in UTF-8 (é == 0xC3 0xA9).
   EXPECT_EQ(escape("caf\xc3\xa9"), "caf\xc3\xa9");
   // Emoji (📶, 4-byte UTF-8) survives unchanged.
   EXPECT_EQ(escape("\xf0\x9f\x93\xb6"), "\xf0\x9f\x93\xb6");
+  // First and last code point of each sequence length, and the code points around the surrogates.
+  for (const char *valid : {"\xc2\x80", "\xdf\xbf", "\xe0\xa0\x80", "\xed\x9f\xbf", "\xee\x80\x80", "\xef\xbf\xbf",
+                            "\xf0\x90\x80\x80", "\xf4\x8f\xbf\xbf"}) {
+    EXPECT_EQ(escape(valid), valid);
+  }
+}
+
+// Bytes that are not valid UTF-8 become U+FFFD, one per byte, and the text around them is kept.
+TEST(JsonEscape, ReplacesInvalidUtf8) {
+  const std::string r = "\xef\xbf\xbd";
+  EXPECT_EQ(escape("\xff"), r);
+  EXPECT_EQ(escape("a\xff\"b"), "a" + r + "\\\"b");
+  // Stray continuation byte.
+  EXPECT_EQ(escape("\x80"), r);
+  // Sequence cut off by the end of the string or by another character.
+  EXPECT_EQ(escape("caf\xc3"), "caf" + r);
+  EXPECT_EQ(escape("\xe2\x82"), r + r);
+  EXPECT_EQ(escape("\xc3z"), r + "z");
+  // Overlong forms, a surrogate, a code point above U+10FFFF and an invalid lead byte.
+  EXPECT_EQ(escape("\xc0\xaf"), r + r);
+  EXPECT_EQ(escape("\xe0\x9f\xbf"), r + r + r);
+  EXPECT_EQ(escape("\xf0\x8f\xbf\xbf"), r + r + r + r);
+  EXPECT_EQ(escape("\xed\xa0\x80"), r + r + r);
+  EXPECT_EQ(escape("\xf4\x90\x80\x80"), r + r + r + r);
+  EXPECT_EQ(escape("\xf5\x80\x80\x80"), r + r + r + r);
 }
 
 // A mix of special and normal characters is escaped in place without disturbing the rest.
@@ -123,6 +148,15 @@ TEST(JsonEscape, TruncatesPlainInput) {
   char buf[5];
   const std::string input(20, 'a');
   EXPECT_STREQ(json_escape_into_buffer(buf, StringRef(input.c_str(), input.size())), "aaaa");
+}
+
+// A multi-byte sequence or a replacement that would not fit is dropped whole.
+TEST(JsonEscape, DropsUtf8ThatWouldNotFit) {
+  char buf[5];
+  const std::string sequence("abc\xc3\xa9");
+  EXPECT_STREQ(json_escape_into_buffer(buf, StringRef(sequence.c_str(), sequence.size())), "abc");
+  const std::string invalid("ab\xff");
+  EXPECT_STREQ(json_escape_into_buffer(buf, StringRef(invalid.c_str(), invalid.size())), "ab");
 }
 
 // A zero length buffer cannot even hold a null terminator, so an empty string is returned instead of writing.
