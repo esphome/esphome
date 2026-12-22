@@ -42,6 +42,7 @@ class OpenThermPolling : public OpenTherm {
 #endif
 
  protected:
+  void stop_transport() override;
   void write_frame() override;
   void abort() override;
 

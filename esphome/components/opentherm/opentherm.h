@@ -348,6 +348,7 @@ class OpenTherm {
 
   bool check_parity_(uint32_t val);
 
+  virtual void stop_transport() = 0;
   virtual void write_frame() = 0;
   virtual void abort() = 0;
 };

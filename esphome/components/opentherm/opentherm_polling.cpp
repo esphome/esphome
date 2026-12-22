@@ -48,13 +48,12 @@ void OpenThermPolling::listen() {
   this->start_read_timer_();
 }
 
-void OpenThermPolling::write_frame() {
-  this->stop_timer_();
-  this->start_write_timer_();
-}
+void OpenThermPolling::stop_transport() { this->stop_timer_(); }
+
+void OpenThermPolling::write_frame() { this->start_write_timer_(); }
 
 void OpenThermPolling::abort() {
-  this->stop_timer_();
+  this->stop_transport();
   this->out_pin_->digital_write(true);
 }
 

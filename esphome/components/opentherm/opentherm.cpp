@@ -40,6 +40,7 @@ bool OpenTherm::initialize() {
 }
 
 void OpenTherm::send(OpenthermData &data) {
+  this->stop_transport();
   this->data_ = data.type;
   this->data_ = (this->data_ << 12) | data.id;
   this->data_ = (this->data_ << 8) | data.valueHB;
