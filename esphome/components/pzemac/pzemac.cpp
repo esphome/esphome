@@ -35,31 +35,29 @@ static const uint16_t PZEM_MIN_FREQUENCY = 450;        // 45.0 Hz
 static const uint16_t PZEM_MAX_FREQUENCY = 650;        // 65.0 Hz
 static const uint16_t PZEM_MAX_POWER_FACTOR = 100;     // 1.00
 
+void PZEMAC::setup() { this->last_update_time_ = millis(); }
+
 void PZEMAC::on_read_input_registers(uint16_t start_address, std::span<const uint16_t> registers,
                                      modbus::ResponseStatus status) {
-  if (!modbus::succeeded(status))
-    return;  // the hub already logs exception responses
-
-  // A complete frame is required because plausibility is checked across all readings before any are published.
-  if (start_address != 0 || registers.size() < PZEM_REGISTER_COUNT) {
-    ESP_LOGW(TAG, "PZEM AC Addr 0x%02X: Ignoring incomplete response", int(this->address_));
+  if (!modbus::succeeded(status)) {
+    this->handle_read_failure_(LOG_STR("Measurement request failed"));
     return;
   }
 
-  // The full-frame check above guarantees that all requested values are present.
-  const auto current_value =
-      helpers::value_at<helpers::SensorValueType::U_DWORD_R>(registers, start_address, PZEM_REGISTER_CURRENT);
-  const auto power_value =
-      helpers::value_at<helpers::SensorValueType::U_DWORD_R>(registers, start_address, PZEM_REGISTER_ACTIVE_POWER);
-  const auto energy_value =
-      helpers::value_at<helpers::SensorValueType::U_DWORD_R>(registers, start_address, PZEM_REGISTER_ACTIVE_ENERGY);
-  if (!current_value || !power_value || !energy_value)
+  // A complete frame is required because plausibility is checked across all readings before any are published.
+  if (start_address != 0 || registers.size() < PZEM_REGISTER_COUNT) {
+    this->handle_read_failure_(LOG_STR("Ignoring incomplete measurement response"));
     return;
+  }
 
+  // The complete frame starts at register 0. The 32-bit readings have the low word first.
   uint16_t raw_voltage = registers[PZEM_REGISTER_VOLTAGE];
-  uint32_t raw_current = *current_value;
-  uint32_t raw_active_power = *power_value;
-  uint32_t raw_active_energy = *energy_value;
+  uint32_t raw_current =
+      helpers::registers_to_uint32(registers[PZEM_REGISTER_CURRENT + 1], registers[PZEM_REGISTER_CURRENT]);
+  uint32_t raw_active_power =
+      helpers::registers_to_uint32(registers[PZEM_REGISTER_ACTIVE_POWER + 1], registers[PZEM_REGISTER_ACTIVE_POWER]);
+  uint32_t raw_active_energy =
+      helpers::registers_to_uint32(registers[PZEM_REGISTER_ACTIVE_ENERGY + 1], registers[PZEM_REGISTER_ACTIVE_ENERGY]);
   uint16_t raw_frequency = registers[PZEM_REGISTER_FREQUENCY];
   uint16_t raw_power_factor = registers[PZEM_REGISTER_POWER_FACTOR];
   uint16_t raw_alarm = registers[PZEM_REGISTER_ALARM];
@@ -71,11 +69,13 @@ void PZEMAC::on_read_input_registers(uint16_t start_address, std::span<const uin
   if (raw_voltage > PZEM_MAX_VOLTAGE || raw_current > PZEM_MAX_CURRENT || raw_active_power > PZEM_MAX_ACTIVE_POWER ||
       raw_frequency < PZEM_MIN_FREQUENCY || raw_frequency > PZEM_MAX_FREQUENCY ||
       raw_power_factor > PZEM_MAX_POWER_FACTOR || (raw_alarm != 0 && raw_alarm != 0xFFFF)) {
-    ESP_LOGW(TAG, "PZEM AC Addr 0x%02X: Ignoring implausible response", int(this->address_));
+    this->handle_read_failure_(LOG_STR("Ignoring implausible measurement response"));
     return;
   }
 
   this->last_update_time_ = millis();
+  this->timeout_published_ = false;
+  this->status_clear_warning();
 
   float voltage = raw_voltage / 10.0f;            // max 6553.5 V
   float current = raw_current / 1000.0f;          // max 4294967.295 A
@@ -100,6 +100,12 @@ void PZEMAC::on_read_input_registers(uint16_t start_address, std::span<const uin
     this->power_factor_sensor_->publish_state(power_factor);
 }
 
+bool PZEMAC::on_no_response(std::span<const uint8_t> request_pdu) {
+  if (!request_pdu.empty() && request_pdu[0] == static_cast<uint8_t>(modbus::FunctionCode::READ_INPUT_REGISTERS))
+    this->handle_read_failure_(LOG_STR("Measurement response timeout"));
+  return false;
+}
+
 void PZEMAC::on_custom_response(std::span<const uint8_t> request_pdu, std::span<const uint8_t> response_pdu,
                                 modbus::ResponseStatus status) {
   // The only custom request this component sends is the energy reset; acknowledge its echo here so
@@ -115,33 +121,41 @@ void PZEMAC::on_custom_response(std::span<const uint8_t> request_pdu, std::span<
   modbus::ModbusClientDevice::on_custom_response(request_pdu, response_pdu, status);
 }
 
-void PZEMAC::update() {
-  this->read_input_registers(0, PZEM_REGISTER_COUNT);
+void PZEMAC::update() { this->read_input_registers(0, PZEM_REGISTER_COUNT); }
+
+void PZEMAC::handle_read_failure_(const LogString *message) {
+  this->status_set_warning(message);
+  if (!this->zero_on_timeout_ || this->timeout_published_)
+    return;
 
   // Manual section 5.1 requires external 5 V for the passive TTL interface:
   // https://innovatorsguru.com/wp-content/uploads/2019/06/PZEM-004T-V3.0-Datasheet-User-Manual.pdf#page=7
   // This does not mean the metering chip runs from 5 V; ESPHome documents AC-side power:
   // https://esphome.io/components/sensor/pzemac/
   // In this UPS-backed installation, removing AC stops replies instead of delivering a zero frame.
-  // The timer tracks the last accepted frame, including startup with no valid frames yet.
+  // The timer tracks the last accepted frame (or setup before the first valid frame).
+  // Check it only after an actual failed measurement, so Modbus queue delays alone cannot trigger zeros.
   // With 0.5 s polling, the >1 s threshold detects missing valid replies sooner than a 4 s YAML timeout.
   // It also supplies zeros before the first valid reply; a YAML timeout needs an initial input to start.
-  // The zeros below are an installation policy, not readings specified by the manual;
+  // The opt-in zeros below are an installation policy, not readings specified by the manual;
   // a timeout alone cannot distinguish loss of mains from a communication fault.
-  if (this->get_update_interval() != SCHEDULER_DONT_RUN &&
-      (millis() - this->last_update_time_) > this->get_update_interval() * 2) {
-    ESP_LOGE(TAG, "PZEM AC Addr 0x%02X: Timeout!", int(this->address_));
-    if (this->voltage_sensor_ != nullptr)
-      this->voltage_sensor_->publish_state(0.0f);
-    if (this->current_sensor_ != nullptr)
-      this->current_sensor_->publish_state(0.0f);
-    if (this->power_sensor_ != nullptr)
-      this->power_sensor_->publish_state(0.0f);
-    if (this->frequency_sensor_ != nullptr)
-      this->frequency_sensor_->publish_state(0.0f);
-    if (this->power_factor_sensor_ != nullptr)
-      this->power_factor_sensor_->publish_state(0.0f);
-  }
+  const uint32_t interval = this->get_update_interval();
+  const uint32_t elapsed = millis() - this->last_update_time_;
+  if (interval == SCHEDULER_DONT_RUN || elapsed <= 2ULL * interval)
+    return;
+
+  this->timeout_published_ = true;
+  ESP_LOGW(TAG, "PZEM AC Addr 0x%02X: No valid measurement, publishing zeros", this->address_);
+  if (this->voltage_sensor_ != nullptr)
+    this->voltage_sensor_->publish_state(0.0f);
+  if (this->current_sensor_ != nullptr)
+    this->current_sensor_->publish_state(0.0f);
+  if (this->power_sensor_ != nullptr)
+    this->power_sensor_->publish_state(0.0f);
+  if (this->frequency_sensor_ != nullptr)
+    this->frequency_sensor_->publish_state(0.0f);
+  if (this->power_factor_sensor_ != nullptr)
+    this->power_factor_sensor_->publish_state(0.0f);
 }
 
 void PZEMAC::dump_config() {
@@ -149,6 +163,7 @@ void PZEMAC::dump_config() {
                 "PZEMAC:\n"
                 "  Address: 0x%02X",
                 this->address_);
+  ESP_LOGCONFIG(TAG, "  Zero on timeout: %s", YESNO(this->zero_on_timeout_));
   LOG_SENSOR("", "Voltage", this->voltage_sensor_);
   LOG_SENSOR("", "Current", this->current_sensor_);
   LOG_SENSOR("", "Power", this->power_sensor_);
