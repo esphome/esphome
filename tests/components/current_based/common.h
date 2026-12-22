@@ -25,22 +25,28 @@ struct Relays {
   bool close{false};
   bool both_on{false};  // both relays were on at the same time
   int stops{0};
+  int close_stopped{0};  // stop_action() reached the close action
   int malfunctions{0};
 };
 
 inline Relays relays;                             // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 inline CurrentBasedCover *stop_closes = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+inline CurrentBasedCover *open_stops = nullptr;   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 inline void relay_open(TriggerTargetOp op) {
   if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP)
     return;
   relays.open = true;
   relays.both_on |= relays.close;
+  if (open_stops != nullptr)
+    open_stops->make_call().set_command_stop().perform();
 }
 
 inline void relay_close(TriggerTargetOp op) {
-  if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP)
+  if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP) {
+    relays.close_stopped++;
     return;
+  }
   relays.close = true;
   relays.both_on |= relays.open;
 }
@@ -73,6 +79,7 @@ class CurrentBasedCoverRunTest : public ::testing::Test {
     this->cover_.set_obstacle_rollback(0.1f);
     relays = {};
     stop_closes = nullptr;
+    open_stops = nullptr;
     this->cover_.set_open_action(TriggerTarget<>(relay_open));
     this->cover_.set_close_action(TriggerTarget<>(relay_close));
     this->cover_.set_stop_action(TriggerTarget<>(relay_stop));
@@ -114,6 +121,7 @@ class CurrentBasedCoverRunTest : public ::testing::Test {
       App.scheduler.call(millis());
       delay(5);
     }
+    App.scheduler.call(millis());  // a sleep past the end must not skip a timeout that is due
     this->now_ = millis();
   }
 

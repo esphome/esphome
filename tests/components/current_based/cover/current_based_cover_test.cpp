@@ -110,6 +110,46 @@ TEST_F(CurrentBasedCoverRunTest, StopActionMayCommandDuringChangeOfDirection) {
   EXPECT_FALSE(this->relays_.both_on);
 }
 
+// The close command from the stop action owns the movement, so a later stop reaches the close action
+TEST_F(CurrentBasedCoverRunTest, CommandFromTheStopActionOwnsTheMovement) {
+  this->start_(COVER_OPERATION_OPENING);
+  stop_closes = &this->cover_;
+  this->start_(COVER_OPERATION_CLOSING);
+  stop_closes = nullptr;
+  EXPECT_EQ(this->relays_.close_stopped, 0);
+
+  this->cover_.make_call().set_command_stop().perform();
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+  EXPECT_EQ(this->relays_.close_stopped, 1);
+}
+
+// A stop from the open action measures the run from its start, not from the end of the previous run
+TEST_F(CurrentBasedCoverRunTest, CommandFromTheOpenActionKeepsThePosition) {
+  this->start_(COVER_OPERATION_OPENING);
+  this->set_currents_(0.6f, 0.0f);
+  this->tick_(1000);
+  this->cover_.make_call().set_command_stop().perform();
+  const float position = this->cover_.position;
+  this->tick_(5000);
+
+  open_stops = &this->cover_;
+  this->start_(COVER_OPERATION_OPENING);
+  open_stops = nullptr;
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+  EXPECT_NEAR(this->cover_.position, position, 0.001f);
+}
+
+// A command from the stop action after an obstacle replaces the rollback
+TEST_F(CurrentBasedCoverRunTest, CommandFromTheStopActionCancelsTheRollback) {
+  this->start_(COVER_OPERATION_OPENING);
+  stop_closes = &this->cover_;
+  this->set_currents_(1.0f, 0.0f);
+  this->tick_(1000);
+  stop_closes = nullptr;
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_CLOSING);
+  EXPECT_FALSE(this->cancel_rollback_());
+}
+
 TEST_F(CurrentBasedCoverRunTest, CommandCancelsPendingRollback) {
   this->start_(COVER_OPERATION_OPENING);
   this->set_currents_(1.0f, 0.0f);

@@ -86,8 +86,9 @@ void CurrentBasedCover::loop() {
       this->direction_idle_();
     } else if (opening ? this->is_opening_blocked_() : this->is_closing_blocked_()) {  // Blocked
       ESP_LOGD(TAG, "'%s' - Obstacle detected during %s.", LOG_STR_ARG(this->get_log_name()), LOG_STR_ARG(direction));
-      this->direction_idle_();
+      // Before the stop: a command from the stop action or a state callback cancels the rollback
       this->schedule_rollback_();
+      this->direction_idle_();
     } else if (!(opening ? this->is_opening_() : this->is_closing_())) {  // End reached
       auto dur = (now - this->start_dir_time_) / 1e3f;
       ESP_LOGD(TAG, "'%s' - %s position reached. Took %.1fs.", LOG_STR_ARG(this->get_log_name()),
@@ -245,12 +246,12 @@ void CurrentBasedCover::start_direction_(CoverOperation dir) {
   this->current_operation = dir;
 
   this->stop_prev_action_();
-  action.trigger();
+  // Before the trigger: a command from the action starts a newer movement, which must own the action and timing
   this->prev_command_action_ = action;
-
   const uint32_t now = App.get_loop_component_start_time();
   this->start_dir_time_ = now;
   this->last_recompute_time_ = now;
+  action.trigger();
 }
 void CurrentBasedCover::recompute_position_() {
   if (this->current_operation == COVER_OPERATION_IDLE)
