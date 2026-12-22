@@ -130,7 +130,7 @@ class TsdbComponent final : public PollingComponent {
   bool remove_sidecars_();
   bool sidecar_advanced_();
   // wrapped, when given, reports a slot esp_tsdb would reject for its record count.
-  uint32_t newest_sidecar_seq_on_disk_(bool *wrapped = nullptr) const;
+  uint32_t newest_sidecar_seq_on_disk_(bool *wrapped = nullptr, bool *unreadable = nullptr) const;
   bool read_disk_header_(tsdb_header_t *header) const;
   bool folded_header_matches_();
   static uint64_t free_space_probe();
@@ -147,7 +147,7 @@ class TsdbComponent final : public PollingComponent {
   uint32_t max_file_size_{224 * 1024};
   uint32_t index_stride_{tsdbmath::INDEX_DEFAULT_STRIDE};
   uint32_t buffer_pool_size_{4096};
-  uint32_t page_size_{2048};
+  uint32_t page_size_{4096};
   uint32_t sync_interval_{60000};
   uint32_t min_free_bytes_{32768};
   uint32_t last_reopen_{0};
@@ -169,6 +169,7 @@ class TsdbComponent final : public PollingComponent {
   uint32_t dropped_{0};
   uint32_t dropped_missing_{0};
   uint32_t dropped_backwards_{0};
+  uint32_t dropped_busy_{0};
   uint32_t uptime_timestamps_{0};
   uint32_t saturated_{0};
   uint32_t held_{0};
