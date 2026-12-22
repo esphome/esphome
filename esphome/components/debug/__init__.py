@@ -8,7 +8,6 @@ from esphome.const import (
     CONF_DEVICE,
     CONF_FRAGMENTATION,
     CONF_FREE,
-    CONF_ID,
     CONF_LOOP_TIME,
     PlatformFramework,
 )
@@ -72,8 +71,7 @@ async def to_code(config: ConfigType) -> None:
         ):
             zephyr_add_prj_conf("THREAD_RUNTIME_STATS", True)
             zephyr_add_prj_conf("SCHED_THREAD_USAGE_ANALYSIS", True)
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    await cg.new_component(config)
     cg.add_define("USE_DEBUG")
 
 

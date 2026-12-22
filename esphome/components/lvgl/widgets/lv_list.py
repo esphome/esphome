@@ -14,6 +14,7 @@ from esphome.const import (
     CONF_ON_VALUE,
     CONF_TEXT,
 )
+from esphome.core import ID
 from esphome.cpp_generator import MockObj
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 
@@ -29,6 +30,7 @@ from ..defines import (
     SWIPE_TRIGGERS,
     TYPE_FLEX,
     add_lv_use,
+    get_list_rows,
     get_list_triggers,
     literal,
 )
@@ -164,6 +166,10 @@ class ListType(WidgetType):
     def get_uses(self):
         return TYPE_FLEX, CONF_LABEL, CONF_BUTTON
 
+    def child_containers(self, config: dict) -> list[tuple[int, dict]]:
+        rows = get_list_rows().get(config[CONF_ID].id, [])
+        return [(0, config), (0, {CONF_WIDGETS: rows})]
+
     async def on_create(self, var: MockObj, config: dict) -> None:
         # Runs before Widget.create() registers this list
         on_add = config.get(CONF_ON_ADD, ())
@@ -180,14 +186,27 @@ list_spec = ListType()
 LIST_ID_SCHEMA = cv.Schema({cv.Required(CONF_ID): cv.use_id(lv_list_t)})
 
 
+def _record_list_row(list_id: ID, row: dict) -> None:
+    get_list_rows().setdefault(list_id.id, []).append(row)
+
+
+def _record_text_row(config: dict) -> dict:
+    # The row is a label
+    _record_list_row(config[CONF_ID], {CONF_LABEL: {}})
+    return config
+
+
 @automation.register_action(
     "lvgl.list.add_text",
     automation.ApplyAction,
-    LIST_ID_SCHEMA.extend(
-        {
-            cv.Required(CONF_TEXT): lv_text,
-            cv.Optional(CONF_INDEX): cv.templatable(cv.int_),
-        }
+    cv.All(
+        LIST_ID_SCHEMA.extend(
+            {
+                cv.Required(CONF_TEXT): lv_text,
+                cv.Optional(CONF_INDEX): cv.templatable(cv.int_),
+            }
+        ),
+        _record_text_row,
     ),
     synchronous=True,
 )
@@ -300,6 +319,7 @@ def list_add_schema(value: Any) -> Any:
     [(w_type_name, w_conf)] = result[CONF_WIDGET][0].items()
     _check_dynamic_widget_supported(w_type_name, w_conf)
     _check_no_unsupported_triggers(w_type_name, w_conf)
+    _record_list_row(list_id, result[CONF_WIDGET][0])
     return result
 
 
