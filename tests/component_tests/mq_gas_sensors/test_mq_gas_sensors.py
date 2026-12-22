@@ -32,7 +32,7 @@ from esphome.components.mq_gas_sensors.sensor import (
 )
 from esphome.config import read_config
 from esphome.const import ENTITY_CATEGORY_DIAGNOSTIC, PlatformFramework
-from esphome.core import CORE, ID
+from esphome.core import CORE
 from esphome.types import ConfigType
 from tests.component_tests.types import SetCoreConfigCallable
 
@@ -1228,36 +1228,12 @@ sensor:
     assert key("GPIO35", "other") != before
 
 
-def test_stored_r0_is_not_restored_after_the_adc_moves_to_another_pin(
+def test_stored_r0_key_follows_the_id_of_the_voltage_source(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
     tmp_path: Path,
 ) -> None:
-    """A named ADC keeps its ID when its pin changes, but not the persistence key."""
-
-    def keys(config_path: Path) -> list[str]:
-        CORE.reset()
-        main_cpp = generate_main(config_path)
-        return re.findall(r"set_preference_key\((\d+)", main_cpp)
-
-    original = component_config_path("mq_gas_sensors.yaml")
-    text = original.read_text(encoding="utf-8")
-    assert "pin: GPIO34" in text
-    moved = tmp_path / "moved.yaml"
-    moved.write_text(text.replace("pin: GPIO34", "pin: GPIO35"), encoding="utf-8")
-
-    before = keys(original)
-    assert before
-    assert keys(original) == before
-    assert keys(moved) != before
-
-
-def test_stored_r0_is_not_restored_after_the_ads1115_hub_changes_address(
-    generate_main: Callable[[str | Path], str],
-    component_config_path: Callable[[str], Path],
-    tmp_path: Path,
-) -> None:
-    """The ADS1115 sensor keeps its ID when its hub moves to another I2C address."""
+    """Another source is another input; how the source is set up is its own business."""
 
     def key(text: str, name: str) -> list[str]:
         path = tmp_path / name
@@ -1270,94 +1246,11 @@ def test_stored_r0_is_not_restored_after_the_ads1115_hub_changes_address(
     text = text.replace("sample_count: 16", "sample_count: 1").replace(
         "    r0: 10.0", "    calibration:\n      persist: true"
     )
-    before = key(text, "ads_48.yaml")
+    before = key(text, "ads.yaml")
     assert before
-    assert key(text, "ads_48_again.yaml") == before
-    assert key(text.replace("address: 0x48", "address: 0x49"), "ads_49.yaml") != before
-    assert key(text.replace("sda: GPIO21", "sda: GPIO25"), "ads_sda.yaml") != before
-    # How the bus is scanned or clocked is not different hardware either: a new
-    # key would recalibrate, possibly with gas present.
-    for setting in ("scan: false", "frequency: 100kHz"):
-        tuned = text.replace("scl: GPIO22", f"scl: GPIO22\n  {setting}")
-        assert tuned != text
-        assert key(tuned, "ads_tuned.yaml") == before
-    slower = text.replace("sample_rate: 8", "sample_rate: 16")
-    assert slower != text
-    assert key(slower, "ads_rate.yaml") == before
-    # A setting a later release might add, filled in with a default, is not
-    # hardware: only the include list counts.
-    assert key(text.replace("gain: 6.144", "gain: 4.096"), "ads_gain.yaml") != before
-    assert (
-        key(text.replace("multiplexer: A0_GND", "multiplexer: A1_GND"), "ads_mux.yaml")
-        != before
-    )
-    # A different name of the sampler is not different hardware.
-    assert key(text.replace("MQ AO voltage", "Renamed"), "ads_name.yaml") == before
-    assert key(text.replace("mq_ads_adc", "renamed_adc"), "ads_id.yaml") == before
-
-
-def test_renaming_a_single_input_sampler_keeps_the_key(
-    generate_main: Callable[[str | Path], str],
-    tmp_path: Path,
-) -> None:
-    """An MCP3221 has one input, so its address identifies it without the ID."""
-
-    def key(sampler_id: str, address: str) -> list[str]:
-        path = tmp_path / f"{sampler_id}_{address}.yaml"
-        path.write_text(
-            f"""
-esphome:
-  name: test
-
-esp32:
-  board: esp32dev
-
-i2c:
-  sda: GPIO21
-  scl: GPIO22
-
-sensor:
-  - platform: mcp3221
-    id: {sampler_id}
-    name: Source
-    address: {address}
-
-  - platform: mq_gas_sensors
-    name: MQ-8 H2
-    sensor_type: MQ-8
-    gas: H2
-    voltage: {sampler_id}
-    voltage_divider:
-      r1: 20.0
-      r2: 10.0
-    calibration:
-      persist: true
-""".lstrip(),
-            encoding="utf-8",
-        )
-        CORE.reset()
-        return re.findall(r"set_preference_key\((\d+)", generate_main(path))
-
-    before = key("first_source", "0x48")
-    assert before
-    assert key("second_source", "0x48") == before
-    assert key("first_source", "0x49") != before
-
-
-def test_id_identifies_a_source_this_component_does_not_know(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Sources with no setting that names an input differ only in their ID."""
-    from esphome.components.mq_gas_sensors import sensor
-
-    monkeypatch.setattr(
-        sensor, "_declaring_blocks", lambda _: [{"platform": "external_adc"}]
-    )
-
-    def identity(sampler_id: str) -> str:
-        return sensor._sampler_identity({"voltage": ID(sampler_id)})
-
-    assert identity("first_source") != identity("second_source")
+    assert key(text, "ads_again.yaml") == before
+    assert key(text.replace("gain: 6.144", "gain: 4.096"), "ads_gain.yaml") == before
+    assert key(text.replace("mq_ads_adc", "renamed_adc"), "ads_id.yaml") != before
 
 
 def test_filters_may_refer_to_the_diagnostics_of_the_sensor(

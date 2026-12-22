@@ -45,7 +45,7 @@ from esphome.const import (
     UNIT_PARTS_PER_MILLION,
     UNIT_VOLT,
 )
-from esphome.core import CORE, ID, Lambda, TimePeriod
+from esphome.core import CORE, Lambda, TimePeriod
 from esphome.cpp_generator import MockObj
 import esphome.final_validate as fv
 from esphome.helpers import fnv1_hash
@@ -347,100 +347,12 @@ def _preference_key(
     )
 
 
-#: Settings that select which analog input is read and how it is scaled. Only these
-#: (and references to other components) go into the identity of a sampler. It is an
-#: include list on purpose: an option a later release adds to ``adc``, ``i2c`` or a
-#: hub, filled in with its default, must not change the key and discard a stored R0.
-_SAMPLER_HARDWARE_KEYS = frozenset(
-    {
-        "platform",
-        "pin",
-        "number",
-        "channel",
-        "multiplexer",
-        "gain",
-        "attenuation",
-        "reference_voltage",
-        "diff_mode",
-        "address",
-        "sda",
-        "scl",
-        "cs_pin",
-        "clk_pin",
-        "miso_pin",
-        "mosi_pin",
-        "pin_s0",
-        "pin_s1",
-        "pin_s2",
-        "pin_s3",
-    }
-)
-
-
-#: Settings that say which input of its component a sampler reads.
-_SAMPLER_INPUT_KEYS = frozenset({"pin", "number", "channel", "multiplexer"})
-
-
-#: Voltage samplers with a single input, which therefore have no such setting.
-_SINGLE_INPUT_SAMPLERS = frozenset({"mcp3221", "waveshare_io_ch32v003"})
-
-
-def _is_reference(value: Any) -> bool:
-    """True for the ID of another component, as opposed to the ID a block declares."""
-    return isinstance(value, ID) and not value.is_declaration
-
-
-def _declaring_blocks(id_: Any) -> list[ConfigType]:
-    """The configuration blocks around the declaration of ``id_``, outermost first.
-
-    More than one for a nested declaration: a channel of an I2C multiplexer sits in
-    the block that has the address of the multiplexer.
-    """
-    config = CORE.config
-    try:
-        path = config.get_path_for_id(id_)
-        nodes = [config.get_config_for_path(path[:end]) for end in range(1, len(path))]
-    except (AttributeError, IndexError, KeyError, TypeError):
-        return []
-    return [node for node in nodes if isinstance(node, dict)]
-
-
-def _canonical(value: Any, seen: frozenset[str] = frozenset()) -> str:
-    """Stable text of the hardware settings in a configuration value.
-
-    A reference to another component (an ``ads1115_id:``, an ``i2c_id:``) stands for
-    the hardware settings that component was declared with, so the address of a hub or
-    the pins of a bus are part of what a sampler is, and the name of the ID is not.
-    Empty for what has no such setting.
-    """
-    if isinstance(value, dict):
-        parts = []
-        for key, item in sorted(value.items(), key=lambda kv: str(kv[0])):
-            if (key in _SAMPLER_HARDWARE_KEYS or _is_reference(item)) and (
-                text := _canonical(item, seen)
-            ):
-                parts.append(f"{key}={text}")
-        return "{" + ",".join(parts) + "}" if parts else ""
-    if isinstance(value, (list, tuple)):
-        return "[" + ",".join(_canonical(item, seen) for item in value) + "]"
-    if _is_reference(value):
-        blocks = [] if value.id in seen else _declaring_blocks(value)
-        if not blocks:
-            return str(value.id)
-        return "".join(_canonical(block, seen | {value.id}) for block in blocks)
-    return str(value)
-
-
 def _sampler_identity(config: ConfigType) -> str:
     """Name the hardware input the sensor reads, for the persistence key.
 
-    An own ``pin:`` is the input. A ``voltage:`` source is identified by its
-    hardware settings and by those of the components it refers to, not only by its
-    ID: moving a named ``adc`` to another pin or an ``ads1115`` hub to another
-    address keeps the ID, but the reference measured on the old input does not
-    describe the new one. Where those settings identify the input, the ID is left
-    out, so that renaming it does not discard the reference. For a sampler this
-    component does not know, only the ID is sure to tell two inputs apart.
+    An own ``pin:`` is the input. A ``voltage:`` source is named by its ID: what it
+    reads from is the configuration of the component that owns it. After rewiring
+    it under the same ID, ``mq_gas_sensors.calibrate_r0`` measures a new R0.
     """
     if CONF_PIN in config:
         # The pin as the hidden ADC validated it: ``GPIO34``, ``34`` and
@@ -448,17 +360,7 @@ def _sampler_identity(config: ConfigType) -> str:
         pin = config[_KEY_GENERATED_ADC][CONF_PIN]
         number = pin[CONF_NUMBER] if isinstance(pin, dict) else pin
         return f"pin:{number}"
-    sampler_id = config[CONF_VOLTAGE]
-    blocks = _declaring_blocks(sampler_id)
-    settings = "".join(
-        _canonical(block, frozenset({sampler_id.id})) for block in blocks
-    )
-    if blocks and (
-        not _SAMPLER_INPUT_KEYS.isdisjoint(blocks[-1])
-        or blocks[-1].get(CONF_PLATFORM) in _SINGLE_INPUT_SAMPLERS
-    ):
-        return f"voltage:{settings}"
-    return f"voltage:{sampler_id.id}:{settings}"
+    return f"voltage:{config[CONF_VOLTAGE].id}"
 
 
 #: Shortest ``duration:`` of a calibration window, apart from "no limit".
