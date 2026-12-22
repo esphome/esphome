@@ -37,7 +37,7 @@ def test_state_listeners_followers_after_the_others(
         record.index(entry)
         for entry in (
             "&mqtt::MQTTBinarySensorComponent::on_binary_sensor_state), bool>",
-            "(&binary_sensor::MultiClickBase::on_state), bool>",
+            "(&binary_sensor::PressTracker::on_state), bool>",
             "copy__bs_copy__pstorage)",
             "copy__bs_copy_2__pstorage)",
         )
