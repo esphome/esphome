@@ -1,0 +1,117 @@
+#include <gmock/gmock.h>
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <utility>
+#include <vector>
+
+#include "esphome/components/serial_proxy/serial_proxy.h"
+#include "esphome/components/uart/uart_component.h"
+#include "esphome/core/application.h"
+
+namespace esphome::serial_proxy::testing {
+
+namespace {
+
+class MockUARTComponent : public uart::UARTComponent {
+ public:
+  std::vector<uint8_t> tx;
+  std::vector<uint8_t> rx;
+
+  void push_rx(size_t count, uint8_t byte) { this->rx.insert(this->rx.end(), count, byte); }
+
+  void write_array(const uint8_t *data, size_t len) override { this->tx.insert(this->tx.end(), data, data + len); }
+  bool read_array(uint8_t *data, size_t len) override {
+    if (this->rx.size() < len)
+      return false;
+    std::copy(this->rx.begin(), this->rx.begin() + len, data);
+    this->rx.erase(this->rx.begin(), this->rx.begin() + len);
+    return true;
+  }
+  size_t available() override { return this->rx.size(); }
+  MOCK_METHOD(bool, peek_byte, (uint8_t *data), (override));
+  MOCK_METHOD(uart::UARTFlushResult, flush, (), (override));
+  MOCK_METHOD(void, check_logger_conflict, (), (override));
+#if defined(USE_ESP8266) || defined(USE_ESP32)
+  void load_settings(bool dump_config) override {}
+#endif
+};
+
+// Only compared, never dereferenced on the paths tested here
+api::APIConnection *const FAKE_CLIENT = reinterpret_cast<api::APIConnection *>(0x1);  // NOLINT
+
+class SerialProxyHoldTest : public ::testing::Test {
+ protected:
+  void SetUp() override { this->proxy_.set_uart_parent(&this->uart_); }
+  void TearDown() override { App.scheduler.call(millis()); }
+
+  MockUARTComponent uart_;
+  SerialProxy proxy_;
+};
+
+}  // namespace
+
+TEST_F(SerialProxyHoldTest, HoldIsTakenAndReleasedOnDestruction) {
+  {
+    auto hold = this->proxy_.try_hold("test");
+    EXPECT_TRUE(hold);
+    EXPECT_TRUE(this->proxy_.is_held());
+    EXPECT_STREQ(this->proxy_.holder(), "test");
+  }
+  EXPECT_FALSE(this->proxy_.is_held());
+  EXPECT_EQ(this->proxy_.holder(), nullptr);
+}
+
+TEST_F(SerialProxyHoldTest, SecondHoldIsRefused) {
+  auto hold = this->proxy_.try_hold("test");
+  ASSERT_TRUE(hold);
+  EXPECT_FALSE(this->proxy_.try_hold("test"));
+  EXPECT_FALSE(this->proxy_.try_hold("other"));
+  EXPECT_STREQ(this->proxy_.holder(), "test");  // the refused requests left the hold alone
+}
+
+TEST_F(SerialProxyHoldTest, MovedFromHoldReleasesNothing) {
+  auto first = this->proxy_.try_hold("test");
+  {
+    SerialProxyHold second = std::move(first);
+    EXPECT_FALSE(first);  // NOLINT(bugprone-use-after-move) - checking the moved-from state
+    first.release();      // NOLINT(bugprone-use-after-move)
+    EXPECT_TRUE(this->proxy_.is_held());
+  }
+  EXPECT_FALSE(this->proxy_.is_held());
+}
+
+TEST_F(SerialProxyHoldTest, MoveAssignReleasesTheOverwrittenHold) {
+  SerialProxy other;
+  other.set_uart_parent(&this->uart_);
+  auto hold = this->proxy_.try_hold("x");
+  hold = other.try_hold("y");
+  EXPECT_FALSE(this->proxy_.is_held());
+  EXPECT_TRUE(other.is_held());
+}
+
+TEST_F(SerialProxyHoldTest, SubscribeIsRefusedWhileHeld) {
+  auto hold = this->proxy_.try_hold("test");
+  EXPECT_EQ(this->proxy_.serial_proxy_request(FAKE_CLIENT, api::enums::SERIAL_PROXY_REQUEST_TYPE_SUBSCRIBE),
+            SerialProxyResult::SERIAL_PROXY_RESULT_PORT_IN_USE);
+  EXPECT_EQ(this->proxy_.get_api_connection(), nullptr);
+}
+
+TEST_F(SerialProxyHoldTest, SubscribeAfterReleaseSucceeds) {
+  auto hold = this->proxy_.try_hold("test");
+  this->proxy_.serial_proxy_request(FAKE_CLIENT, api::enums::SERIAL_PROXY_REQUEST_TYPE_SUBSCRIBE);
+  hold.release();
+  EXPECT_EQ(this->proxy_.serial_proxy_request(FAKE_CLIENT, api::enums::SERIAL_PROXY_REQUEST_TYPE_SUBSCRIBE),
+            SerialProxyResult::SERIAL_PROXY_RESULT_OK);
+  EXPECT_EQ(this->proxy_.get_api_connection(), FAKE_CLIENT);
+}
+
+TEST_F(SerialProxyHoldTest, ReleaseDrainsEveryWaitingByte) {
+  auto hold = this->proxy_.try_hold("test");
+  this->uart_.push_rx(300, 0x55);  // more than one SERIAL_PROXY_MAX_READ_SIZE chunk
+  hold.release();
+  EXPECT_EQ(this->uart_.available(), 0u);
+}
+
+}  // namespace esphome::serial_proxy::testing

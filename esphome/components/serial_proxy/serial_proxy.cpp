@@ -81,7 +81,77 @@ void SerialProxy::end_session_() {
 #endif
 }
 
+bool SerialProxy::drop_dead_subscriber_() {
+#ifdef USE_API
+  if (this->api_connection_ == nullptr) {
+    return true;
+  }
+  // A living subscriber keeps exclusive access. Its connection may be dead without
+  // loop() having noticed yet (e.g. the client crashed and reconnected quickly);
+  // in that case let the newcomer take over instead of locking it out.
+  if (this->api_connection_->is_authenticated()) {
+    return false;
+  }
+  ESP_LOGW(TAG, "Previous subscriber disconnected; taking over subscription");
+  // End the dead client's session first, so its mode cannot leak into what comes next
+  this->end_session_();
+#endif
+  return true;
+}
+
+#ifdef USE_SERIAL_PROXY_HOLD
+static constexpr uint32_t HOLD_WARNING_INTERVAL_MS = 5 * 60 * 1000;
+static constexpr uint32_t HOLD_WARNING_INTERVAL_ID = 0;
+
+void SerialProxyHold::release() {
+  if (this->proxy_ != nullptr) {
+    std::exchange(this->proxy_, nullptr)->release_hold_();
+  }
+}
+
+SerialProxyHold SerialProxy::try_hold(const char *holder) {
+  if (this->is_held() || !this->drop_dead_subscriber_()) {
+    return SerialProxyHold();
+  }
+  this->holder_ = holder;
+  ESP_LOGD(TAG, "Serial proxy [%" PRIu32 "] held by %s", this->instance_index_, holder);
+  // A hold that outlives its purpose locks every client out until reboot; say so
+  const uint32_t since = millis();
+  this->set_interval(HOLD_WARNING_INTERVAL_ID, HOLD_WARNING_INTERVAL_MS, [this, since]() {
+    ESP_LOGW(TAG, "Serial proxy [%" PRIu32 "] held by %s for %" PRIu32 " min", this->instance_index_, this->holder_,
+             (millis() - since) / 60000);
+  });
+  // The holder reads the UART now; the proxy must not
+  this->disable_loop();
+  return SerialProxyHold(this);
+}
+
+void SerialProxy::release_hold_() {
+  ESP_LOGD(TAG, "Serial proxy [%" PRIu32 "] released by %s", this->instance_index_, this->holder_);
+  this->holder_ = nullptr;
+  this->cancel_interval(HOLD_WARNING_INTERVAL_ID);
+  // Whatever the holder's exchange left behind must not reach the next client
+  uint8_t discard[SERIAL_PROXY_MAX_READ_SIZE];
+  for (size_t available = this->available(); available > 0; available = this->available()) {
+    if (!this->read_array(discard, std::min(available, sizeof(discard)))) {
+      break;
+    }
+  }
+#ifdef USE_SERIAL_PROXY_TAP
+  if (this->tap_ != nullptr && this->tap_->tap_needs_port()) {
+    this->enable_loop();
+  }
+#endif
+}
+#endif
+
 void SerialProxy::loop() {
+#ifdef USE_SERIAL_PROXY_HOLD
+  if (this->is_held()) {
+    this->disable_loop();
+    return;
+  }
+#endif
 #ifdef USE_API
   // Detect subscriber disconnect
   if (this->api_connection_ != nullptr && (this->api_connection_->is_marked_for_removal() ||
@@ -194,6 +264,11 @@ void SerialProxy::dump_config() {
                                                                                     : LOG_STR_LITERAL("TTL"),
                 this->rts_pin_ != nullptr ? LOG_STR_LITERAL("configured") : LOG_STR_LITERAL("not configured"),
                 this->dtr_pin_ != nullptr ? LOG_STR_LITERAL("configured") : LOG_STR_LITERAL("not configured"));
+#ifdef USE_SERIAL_PROXY_HOLD
+  if (this->is_held()) {
+    ESP_LOGCONFIG(TAG, "  Held by: %s", this->holder_);
+  }
+#endif
 }
 
 void SerialProxy::configure(api::APIConnection *api_connection, uint32_t baudrate, bool flow_control, uint8_t parity,
@@ -575,18 +650,16 @@ SerialProxyResult SerialProxy::serial_proxy_request(api::APIConnection *api_conn
         ESP_LOGV(TAG, "API connection is already subscribed to serial proxy [%" PRIu32 "]", this->instance_index_);
         return SerialProxyResult::SERIAL_PROXY_RESULT_OK;
       }
-      if (this->api_connection_ != nullptr) {
-        // A living subscriber keeps exclusive access. Its connection may be dead without
-        // loop() having noticed yet (e.g. the client crashed and reconnected quickly);
-        // in that case let the new client take over instead of locking it out.
-        if (this->api_connection_->is_authenticated()) {
-          ESP_LOGE(TAG, "Only one API subscription is allowed at a time");
-          return SerialProxyResult::SERIAL_PROXY_RESULT_PORT_IN_USE;
-        }
-        ESP_LOGW(TAG, "Previous subscriber disconnected; taking over subscription");
-        // End the dead client's session before starting the new one, so its mode
-        // cannot leak into a session that never asked for it
-        this->end_session_();
+#ifdef USE_SERIAL_PROXY_HOLD
+      if (this->is_held()) {
+        ESP_LOGW(TAG, "Serial proxy [%" PRIu32 "] is held by %s; refusing subscription", this->instance_index_,
+                 this->holder_);
+        return SerialProxyResult::SERIAL_PROXY_RESULT_PORT_IN_USE;
+      }
+#endif
+      if (!this->drop_dead_subscriber_()) {
+        ESP_LOGE(TAG, "Only one API subscription is allowed at a time");
+        return SerialProxyResult::SERIAL_PROXY_RESULT_PORT_IN_USE;
       }
       this->api_connection_ = api_connection;
       this->enable_loop();
