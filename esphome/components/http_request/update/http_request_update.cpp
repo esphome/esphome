@@ -253,6 +253,10 @@ void HttpRequestUpdate::update_task(void *params) {
       goto defer;  // NOLINT(cppcoreguidelines-avoid-goto)
     }
 
+#ifdef USE_OTA_DELTA
+    merge_url(info->firmware_url, source_url);
+    merge_url(result->delta_url, source_url);
+#else
     // Merge source_url_ and firmware_url
     if (!info->firmware_url.empty() && info->firmware_url.find("http") == std::string::npos) {
       const char *source = source_url;
@@ -269,8 +273,6 @@ void HttpRequestUpdate::update_task(void *params) {
       }
       info->firmware_url.insert(0, source, prefix_len);
     }
-#ifdef USE_OTA_DELTA
-    merge_url(result->delta_url, source_url);
 #endif
 
 #ifdef ESPHOME_PROJECT_VERSION

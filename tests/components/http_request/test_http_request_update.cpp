@@ -202,6 +202,7 @@ TEST_F(HttpRequestUpdateTest, MergeUrl) {
       {"patches/http-update.delta.bin", "http://example.com/dir/manifest.json",
        "http://example.com/dir/patches/http-update.delta.bin"},
       {"updates/patch.bin", "https://example.com", "https://example.com/updates/patch.bin"},
+      {"http-fw.bin", "https://example.com/dir/manifest.json", "https://example.com/dir/http-fw.bin"},
       // An empty path stays empty
       {"", "https://example.com/m.json", ""},
   };
