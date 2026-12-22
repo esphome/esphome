@@ -142,8 +142,52 @@ static constexpr uint32_t GET_ONLY_MASK = [] {
 }();
 #undef ENTITY_TYPE_
 #undef ENTITY_CONTROLLER_TYPE_
+
+// What each domain sends to an /events client when it connects, in the order of DomainNames
+struct ListEntry {
+  // The entity as the void * its generator expects, or nullptr when it is internal and hidden
+  void *(*get)(uint16_t index, bool include_internal);
+  message_generator_t *generator;
+  uint16_t count;
+};
+template<typename T, T *const *LIST> void *entity_at(uint16_t index, bool include_internal) {
+  T *entity = LIST[index];
+  return include_internal || !entity->is_internal() ? entity : nullptr;
+}
+#define ENTITY_TYPE_(type, singular, plural, count, upper) \
+  {&entity_at<type, app_lists::APP_##upper##_LIST>, WebServer::singular##_all_json_generator, count},
+#define ENTITY_CONTROLLER_TYPE_(type, singular, plural, count, upper, callback) \
+  ENTITY_TYPE_(type, singular, plural, count, upper)
+static constexpr std::array<ListEntry, DOMAIN_COUNT> LIST_ENTRIES PROGMEM = {{
+#include "esphome/core/entity_types.h"
+}};
+#undef ENTITY_TYPE_
+#undef ENTITY_CONTROLLER_TYPE_
 #pragma pop_macro("USE_MEDIA_PLAYER")
 // NOLINTEND(bugprone-macro-parentheses)
+
+void ListEntitiesIterator::begin() {
+  this->domain_ = 0;
+  this->at_ = 0;
+}
+
+void ListEntitiesIterator::advance(bool include_internal) {
+  if constexpr (DOMAIN_COUNT > 0) {
+    if (this->domain_ < DOMAIN_COUNT) {
+      const auto &entry = progmem_load(&LIST_ENTRIES[this->domain_]);
+      if (this->at_ >= entry.count) {
+        this->domain_++;
+        this->at_ = 0;
+        return;
+      }
+      void *source = entry.get(this->at_++, include_internal);
+      if (source != nullptr)
+        this->session_->deferrable_send_state(source, true, entry.generator);
+      return;
+    }
+  }
+  this->domain_ = DOMAIN_NONE;
+}
 
 // Index of the URL's domain in DomainNames; the cast makes "not found" (-1) huge, and the bound also rejects
 // the "" end entry, which an empty domain would match

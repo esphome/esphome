@@ -654,5 +654,5 @@ def FILTER_SOURCE_FILES() -> list[str]:
     """Filter out the server on host."""
     # The host has no web server; it builds only sse_chunk.cpp, for its unit tests
     if CORE.is_host:
-        return ["event_source.cpp", "list_entities.cpp", "web_server.cpp"]
+        return ["event_source.cpp", "web_server.cpp"]
     return []
