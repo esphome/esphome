@@ -248,12 +248,6 @@ class APIServer final : public Component
   void get_home_assistant_state(std::string entity_id, optional<std::string> attribute,
                                 std::function<void(StringRef)> &&f);
 
-  // Legacy std::string overload (for custom_api_device.h - converts StringRef to std::string for callback)
-  void subscribe_home_assistant_state(std::string entity_id, optional<std::string> attribute,
-                                      std::function<void(const std::string &)> &&f);
-  void get_home_assistant_state(std::string entity_id, optional<std::string> attribute,
-                                std::function<void(const std::string &)> &&f);
-
   /// Call every subscription that matches a state from Home Assistant; state must be null-terminated
   ESPHOME_ALWAYS_INLINE void dispatch_home_assistant_state(const HomeAssistantStateResponse &msg) {
     // Counted subscriptions first, then the extra ones
@@ -386,17 +380,12 @@ class APIServer final : public Component
 #endif
   }
 #endif  // USE_API_HOMEASSISTANT_STATES
-  // No explicit close() needed — listen sockets have no active connections on
-  // failure/shutdown. Destructor handles fd cleanup (close or abort per platform).
-  inline void destroy_socket_() {
-    delete this->socket_;
-    this->socket_ = nullptr;
-  }
   /// Log the failure, drop the listen socket, and mark the component failed
   /// unless this build can still dial out
   void socket_failed_(const LogString *msg);
-  // Pointers and pointer-like types first (4 bytes each)
-  socket::ListenSocket *socket_{nullptr};
+  // Pointer and int sized fields first; closed until setup() opens it
+  socket::ListenSocket socket_;
+  // Callbacks (two pointers each)
 #ifdef USE_API_CLIENT_CONNECTED_TRIGGER
   ClientCallback client_connected_callback_;
 #endif

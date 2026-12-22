@@ -478,8 +478,8 @@ async def attributes_to_code(
                 )
             )
             continue
-        attr_var = cg.new_Pvariable(
-            attr[CONF_ID],
+        attr_var = await cg.new_component(
+            attr,
             var,
             ep_num,
             CLUSTER_ID.get(cl[CONF_ID], cl[CONF_ID]),
@@ -489,7 +489,6 @@ async def attributes_to_code(
             attr.get(SCALE, 1),
             attr.get(CONF_MAX_LENGTH, 0),
         )
-        await cg.register_component(attr_var, attr)
 
         template_arg = cg.TemplateArguments(get_c_type(attr[CONF_TYPE]))
         cg.add(attr_var.add_attr(template_arg, attr.get(ACCESS, 0), attr[CONF_VALUE]))
@@ -525,8 +524,7 @@ async def esp32_to_code(config: ConfigType) -> "MockObj":
     ep_dict: dict[int, dict] = zb_data.get(KEY_ZIGBEE_EP, {})
 
     # setup zigbee components
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     if config.get(CONF_SLEEPY):
         cg.add(var.set_sleepy(True))
     if (keep_alive := config.get(CONF_POLLING_INTERVAL, 3000)) != 3000:

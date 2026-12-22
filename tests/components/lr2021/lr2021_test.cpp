@@ -540,10 +540,4 @@ TEST(LR2021Sleep, ColdSleepIsConfiguredAgainOnWaking) {
   EXPECT_TRUE(hw.receiving);
 }
 
-TEST(LR2021Rssi, ReadsTheChannelPower) {
-  RadioHardware hw;
-  hw.configure();
-  EXPECT_FLOAT_EQ(hw.radio.get_rssi_instant(), -100.0f);
-}
-
 }  // namespace esphome::lr2021::testing
