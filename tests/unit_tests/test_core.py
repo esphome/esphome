@@ -1270,11 +1270,12 @@ M = ComponentMarker
             [
                 M("a:"),
                 RawStatement('x("}");  // name {'),
+                RawStatement("y(/* { */ 1);"),
                 RawStatement("a();"),
                 M("b:"),
                 RawStatement("b();"),
             ],
-            ["[&]() {", "// a:", 'x("}");  // name {', "a();", "}();"]
+            ["[&]() {", "// a:", 'x("}");  // name {', "y(/* { */ 1);", "a();", "}();"]
             + ["[&]() {", "// b:", "b();", "}();"],
             id="braces_in_strings_and_comments_are_not_blocks",
         ),

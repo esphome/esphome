@@ -619,8 +619,10 @@ class Library:
         return self
 
 
-# String and character literals and // comments, whose braces do not open or close a block
-_NOT_CODE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*')
+# String and character literals and comments, whose braces do not open or close a block
+_NOT_CODE = re.compile(
+    r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*.*?\*/', re.DOTALL
+)
 
 
 # Statements per setup() lambda: small enough that a huge setup() still links on Xtensa (l32r literal range),
