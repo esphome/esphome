@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <string>
+#include <strings.h>
 #include <utility>
 
 #include "../http_request.h"
@@ -20,6 +21,20 @@ enum OtaHttpRequestError : uint8_t {
   OTA_BAD_URL = 0x11,
   OTA_CONNECTION_ERROR = 0x12,
 };
+
+/// True when both URLs have the same scheme, host and port (compared without case), so a patch from another
+/// origin is fetched without the full image's credentials. Inline: compiled only into delta builds and tests.
+inline bool same_origin(const std::string &a, const std::string &b) {
+  auto origin_len = [](const std::string &url) {
+    const size_t scheme_end = url.find("://");
+    if (scheme_end == std::string::npos)
+      return url.size();
+    const size_t end = url.find_first_of("/?#", scheme_end + 3);
+    return end == std::string::npos ? url.size() : end;
+  };
+  const size_t len = origin_len(a);
+  return len == origin_len(b) && strncasecmp(a.c_str(), b.c_str(), len) == 0;
+}
 
 class OtaHttpRequestComponent final : public ota::OTAComponent, public Parented<HttpRequestComponent> {
  public:

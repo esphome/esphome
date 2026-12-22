@@ -9242,6 +9242,36 @@ def test_upload_program_delta_base_kept_when_the_upload_fails(
     assert _saved_base(tmp_path).read_bytes() == b"old image"
 
 
+@pytest.mark.parametrize(
+    ("result", "saved"),
+    [((0, "192.168.1.100"), b"new image"), ((1, None), b"old image")],
+)
+def test_upload_program_web_server_upload_keeps_the_delta_base(
+    mock_run_web_server_ota: Mock,
+    mock_get_port_type: Mock,
+    tmp_path: Path,
+    result: tuple[int, str | None],
+    saved: bytes,
+) -> None:
+    """A web_server upload that succeeds becomes the base of the next native patch."""
+    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
+    _esp32_firmware(tmp_path)
+    _write_saved_base(tmp_path, b"old image")
+    mock_get_port_type.return_value = "NETWORK"
+    mock_run_web_server_ota.return_value = result
+    config = {
+        CONF_OTA: [*DELTA_CONFIG[CONF_OTA], {CONF_PLATFORM: CONF_WEB_SERVER}],
+        CONF_WEB_SERVER: {CONF_PORT: 80},
+    }
+
+    exit_code, _ = upload_program(
+        config, MockArgs(ota_platform=CONF_WEB_SERVER), ["192.168.1.100"]
+    )
+
+    assert exit_code == result[0]
+    assert _saved_base(tmp_path).read_bytes() == saved
+
+
 def test_upload_program_delta_base_option_sets_the_path(
     mock_run_ota: Mock,
     mock_get_port_type: Mock,

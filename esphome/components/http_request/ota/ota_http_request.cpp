@@ -121,7 +121,8 @@ uint8_t OtaHttpRequestComponent::do_ota_() {
   if (delta && (download_md5.size() != MD5_SIZE || this->request_->md5_expected.size() != MD5_SIZE)) {
     return OTA_MD5_INVALID;
   }
-  auto url_with_auth = this->get_url_with_auth_(url);
+  // The stored credentials go only to the full image's own origin
+  auto url_with_auth = !delta || same_origin(url, this->request_->url) ? this->get_url_with_auth_(url) : url;
 #else
   auto url_with_auth = this->get_url_with_auth_(this->request_->url);
 #endif

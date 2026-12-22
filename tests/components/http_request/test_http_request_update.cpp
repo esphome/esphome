@@ -180,8 +180,30 @@ TEST_F(HttpRequestUpdateTest, ConfigLiteralDuringACheckIsNeverFreed) {
 TEST_F(HttpRequestUpdateTest, MergeUrlKeepsAbsoluteUrls) {
   EXPECT_EQ(merge_url("https://cdn.example.com/fw.bin", "https://example.com/dir/manifest.json"),
             "https://cdn.example.com/fw.bin");
+  // validate_url_() accepts only a lower-case scheme
   EXPECT_EQ(merge_url("HTTP://cdn.example.com/fw.bin", "https://example.com/dir/manifest.json"),
-            "HTTP://cdn.example.com/fw.bin");
+            "http://cdn.example.com/fw.bin");
+  EXPECT_EQ(merge_url("HTTPS://cdn.example.com/Fw.bin", "https://example.com/dir/manifest.json"),
+            "https://cdn.example.com/Fw.bin");
+  EXPECT_EQ(merge_url("fw.bin", "HTTPS://Example.com/dir/manifest.json"), "https://Example.com/dir/fw.bin");
+}
+
+// A patch fetched with the full image's credentials must come from the same scheme, host and port
+TEST(HttpRequestOtaSameOrigin, ComparesSchemeHostAndPort) {
+  EXPECT_TRUE(same_origin("https://example.com/p.bin", "https://example.com/dir/fw.bin"));
+  EXPECT_TRUE(same_origin("HTTPS://Example.com:8443/p.bin", "https://example.com:8443/fw.bin"));
+  EXPECT_TRUE(same_origin("https://example.com?x=1", "https://example.com/fw.bin"));
+  EXPECT_FALSE(same_origin("http://example.com/p.bin", "https://example.com/fw.bin"));
+  EXPECT_FALSE(same_origin("https://cdn.example.com/p.bin", "https://example.com/fw.bin"));
+  EXPECT_FALSE(same_origin("https://example.com:8443/p.bin", "https://example.com/fw.bin"));
+  EXPECT_FALSE(same_origin("https://example.com.evil.net/p.bin", "https://example.com/fw.bin"));
+}
+
+TEST_F(HttpRequestUpdateTest, MergeUrlIgnoresTheManifestQueryAndFragment) {
+  EXPECT_EQ(merge_url("fw.bin", "https://example.com/dir/manifest.json?token=a/b"), "https://example.com/dir/fw.bin");
+  EXPECT_EQ(merge_url("fw.bin", "https://example.com/dir/manifest.json#x/y"), "https://example.com/dir/fw.bin");
+  EXPECT_EQ(merge_url("/fw.bin", "https://example.com?token=a/b"), "https://example.com/fw.bin");
+  EXPECT_EQ(merge_url("fw.bin", "https://example.com?token=a/b"), "https://example.com/fw.bin");
 }
 
 TEST_F(HttpRequestUpdateTest, MergeUrlHostRelativePath) {

@@ -1325,7 +1325,13 @@ def upload_program(
                 f"{option_string} is only supported with the esphome OTA platform; "
                 "the web_server OTA path can only update the firmware image."
             )
-        return _upload_via_web_server(config, network_devices, _app_ota_image(args))
+        binary = _app_ota_image(args)
+        result = _upload_via_web_server(config, network_devices, binary)
+        # The device now runs this image, so the next native upload patches from it
+        ota_conf = _esphome_ota_conf(config) or {}
+        if result[0] == 0 and ota_conf.get("allow_delta"):
+            _keep_delta_base(binary, _delta_base_path(ota_conf))
+        return result
 
     return _upload_via_native_api(config, network_devices, args)
 

@@ -354,6 +354,11 @@ OTAResponseTypes IDFOTABackend::end() {
     this->md5_.calculate();
     if (!this->md5_.equals_hex(this->expected_bin_md5_)) {
       this->abort();
+#ifdef USE_OTA_DELTA
+      // The patch applied but rebuilt other bytes: a patch error, so the uploader sends the full image
+      if (this->delta_)
+        return OTA_RESPONSE_ERROR_DELTA_PATCH;
+#endif
       return OTA_RESPONSE_ERROR_MD5_MISMATCH;
     }
   }
