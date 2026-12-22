@@ -103,6 +103,7 @@ class FingerprintGrowComponent final : public PollingComponent, public uart::UAR
 
  public:
   void update() override;
+  void loop() override;
   void setup() override;
   void dump_config() override;
 
@@ -112,6 +113,7 @@ class FingerprintGrowComponent final : public PollingComponent, public uart::UAR
   void set_password(uint32_t password) { this->password_ = password; }
   void set_new_password(uint32_t new_password) { this->new_password_ = new_password; }
   void set_idle_period_to_sleep_ms(uint32_t period_ms) { this->idle_period_to_sleep_ms_ = period_ms; }
+  void set_touch_debounce_ms(uint32_t debounce_ms) { this->touch_debounce_ms_ = debounce_ms; }
   template<typename F> void add_on_finger_scan_start_callback(F &&callback) {
     this->finger_scan_start_callback_.add(std::forward<F>(callback));
   }
@@ -173,6 +175,10 @@ class FingerprintGrowComponent final : public PollingComponent, public uart::UAR
   bool has_sensing_pin_ = false;
   bool has_power_pin_ = false;
   bool is_sensor_awake_ = false;
+  bool touch_low_ = false;
+  bool touch_confirmed_ = false;
+  uint32_t touch_low_since_ms_ = 0;
+  uint32_t touch_debounce_ms_ = 0;
   uint32_t last_transfer_ms_ = 0;
   uint32_t last_aura_led_control_ = 0;
   uint32_t last_aura_led_duration_ = 0;

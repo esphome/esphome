@@ -31,6 +31,7 @@ MULTI_CONF = True
 CONF_FINGERPRINT_GROW_ID = "fingerprint_grow_id"
 CONF_SENSOR_POWER_PIN = "sensor_power_pin"
 CONF_IDLE_PERIOD_TO_SLEEP = "idle_period_to_sleep"
+CONF_TOUCH_DEBOUNCE = "touch_debounce"
 
 fingerprint_grow_ns = cg.esphome_ns.namespace("fingerprint_grow")
 FingerprintGrowComponent = fingerprint_grow_ns.class_(
@@ -57,6 +58,8 @@ def validate(config):
         raise cv.Invalid(
             "You cannot have an Idle Period to Sleep without a Sensor Power Pin"
         )
+    if CONF_TOUCH_DEBOUNCE in config and CONF_SENSING_PIN not in config:
+        raise cv.Invalid("You cannot use Touch Debounce without a Sensing Pin")
     return config
 
 
@@ -69,6 +72,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(
                 CONF_IDLE_PERIOD_TO_SLEEP
             ): cv.positive_time_period_milliseconds,
+            cv.Optional(CONF_TOUCH_DEBOUNCE): cv.positive_time_period_milliseconds,
             cv.Optional(CONF_PASSWORD): cv.sensitive(cv.uint32_t),
             cv.Optional(CONF_NEW_PASSWORD): cv.sensitive(cv.uint32_t),
             cv.Optional(CONF_ON_FINGER_SCAN_START): automation.validate_automation({}),
@@ -149,6 +153,9 @@ async def to_code(config):
     if CONF_IDLE_PERIOD_TO_SLEEP in config:
         idle_period_to_sleep_ms = config[CONF_IDLE_PERIOD_TO_SLEEP]
         cg.add(var.set_idle_period_to_sleep_ms(idle_period_to_sleep_ms))
+
+    if CONF_TOUCH_DEBOUNCE in config:
+        cg.add(var.set_touch_debounce_ms(config[CONF_TOUCH_DEBOUNCE]))
 
     await automation.build_callback_automations(var, config, _CALLBACK_AUTOMATIONS)
 

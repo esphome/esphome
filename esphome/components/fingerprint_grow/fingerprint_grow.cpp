@@ -10,6 +10,23 @@ ESPHOME_LOG_TAG(TAG, "fingerprint_grow");
 
 // Based on Adafruit's library: https://github.com/adafruit/Adafruit-Fingerprint-Sensor-Library
 
+void FingerprintGrowComponent::loop() {
+  // A touch is only confirmed once the sensing pin stayed low for touch_debounce_ms_.
+  if (this->sensing_pin_->digital_read()) {
+    this->touch_low_ = false;
+    this->touch_confirmed_ = false;
+    return;
+  }
+  const uint32_t now = millis();
+  if (!this->touch_low_) {
+    this->touch_low_ = true;
+    this->touch_low_since_ms_ = now;
+  }
+  if (now - this->touch_low_since_ms_ >= this->touch_debounce_ms_) {
+    this->touch_confirmed_ = true;
+  }
+}
+
 void FingerprintGrowComponent::update() {
   if (this->enrollment_image_ > this->enrollment_buffers_) {
     this->finish_enrollment(this->save_fingerprint_());
@@ -17,13 +34,15 @@ void FingerprintGrowComponent::update() {
   }
 
   if (this->has_sensing_pin_) {
-    // A finger touch results in a low level (digital_read() == false)
-    if (this->sensing_pin_->digital_read()) {
+    // A finger touch results in a low level, confirmed in loop() after the debounce time
+    if (!this->touch_confirmed_) {
       ESP_LOGV(TAG, "No touch sensing");
-      this->waiting_removal_ = false;
-      if ((this->enrollment_image_ == 0) &&  // Not in enrolment process
-          (millis() - this->last_transfer_ms_ > this->idle_period_to_sleep_ms_) && (this->is_sensor_awake_)) {
-        this->sensor_sleep_();
+      if (!this->touch_low_) {
+        this->waiting_removal_ = false;
+        if ((this->enrollment_image_ == 0) &&  // Not in enrolment process
+            (millis() - this->last_transfer_ms_ > this->idle_period_to_sleep_ms_) && (this->is_sensor_awake_)) {
+          this->sensor_sleep_();
+        }
       }
       return;
     } else if (!this->waiting_removal_) {
@@ -64,6 +83,9 @@ void FingerprintGrowComponent::setup() {
   // Call pins setup, so we effectively apply the config generated from the yaml file.
   if (this->has_sensing_pin_) {
     this->sensing_pin_->setup();
+  } else {
+    // Touch debouncing needs the sensing pin; without it the component only polls via update()
+    this->disable_loop();
   }
   if (this->has_power_pin_) {
     // Starts with output low (disabling power) to avoid glitches in the sensor
@@ -539,6 +561,9 @@ void FingerprintGrowComponent::dump_config() {
     ESP_LOGCONFIG(TAG, "  Idle Period to Sleep: %" PRIu32 " ms", this->idle_period_to_sleep_ms_);
   } else {
     ESP_LOGCONFIG(TAG, "  Idle Period to Sleep: Never");
+  }
+  if (this->has_sensing_pin_) {
+    ESP_LOGCONFIG(TAG, "  Touch Debounce: %" PRIu32 " ms", this->touch_debounce_ms_);
   }
   LOG_UPDATE_INTERVAL(this);
   if (this->fingerprint_count_sensor_) {
