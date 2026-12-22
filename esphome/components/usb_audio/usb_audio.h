@@ -214,6 +214,8 @@ class USBAudioComponent : public Component {
   void defer_connect_(Endpoint endpoint, uint8_t addr, uint8_t iface_num);
   /// Open the oldest deferred connect, if there is one.
   bool open_deferred_(Endpoint endpoint);
+  /// Retry a failed speaker open once per connect.
+  void schedule_speaker_retry_(Endpoint endpoint);
   void on_opened_(const USBAudioEvent &event);
   void on_started_(const USBAudioEvent &event);
   void on_resumed_(const USBAudioEvent &event);

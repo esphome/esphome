@@ -325,7 +325,7 @@ void USBAudioComponent::open_stream_(Endpoint endpoint, uint8_t addr, uint8_t if
     return;
   }
   if (ep.handle.load() != nullptr) {
-    ESP_LOGW(TAG, "%s interface already open, ignoring duplicate event", LOG_STR_ARG(name));
+    ESP_LOGD(TAG, "%s interface already open, ignoring the one at address %u", LOG_STR_ARG(name), addr);
     return;
   }
   Op op;
@@ -372,12 +372,23 @@ bool USBAudioComponent::open_deferred_(Endpoint endpoint) {
   return true;
 }
 
+void USBAudioComponent::schedule_speaker_retry_(Endpoint endpoint) {
+  if (endpoint != Endpoint::SPEAKER || !this->speaker_open_retry_allowed_)
+    return;
+  this->speaker_open_retry_allowed_ = false;
+  // An output router can wait for availability before it requests playback.
+  this->set_timeout(SPEAKER_OPEN_RETRY_TIMEOUT_ID, SPEAKER_OPEN_RETRY_MS, [this] {
+    auto &speaker = this->endpoint_(Endpoint::SPEAKER);
+    this->open_stream_(Endpoint::SPEAKER, speaker.failed_addr, speaker.failed_iface);
+  });
+}
+
 void USBAudioComponent::on_opened_(const USBAudioEvent &event) {
   auto &ep = this->endpoint_(event.endpoint);
   ep.open_pending = false;
   bool lost_meanwhile = false;
   for (auto &lost : this->lost_while_opening_) {
-    if (event.ok && lost == event.handle) {
+    if ((event.ok || event.ignored) && lost == event.handle) {
       lost = nullptr;
       lost_meanwhile = true;
     }
@@ -390,7 +401,9 @@ void USBAudioComponent::on_opened_(const USBAudioEvent &event) {
   }
   if (event.ignored) {
     // Another device than the configured one; try the ones that arrived meanwhile, or wait for the next connect.
-    this->open_deferred_(event.endpoint);
+    // Its connect stopped a pending retry for the configured speaker, so start that again.
+    if (!this->open_deferred_(event.endpoint) && ep.open_failed)
+      this->schedule_speaker_retry_(event.endpoint);
     return;
   }
   if (!event.ok) {
@@ -398,14 +411,7 @@ void USBAudioComponent::on_opened_(const USBAudioEvent &event) {
       // A connect arrived during the failed open; try that one.
       return;
     }
-    if (event.endpoint == Endpoint::SPEAKER && this->speaker_open_retry_allowed_) {
-      this->speaker_open_retry_allowed_ = false;
-      // An output router can wait for availability before it requests playback.
-      this->set_timeout(SPEAKER_OPEN_RETRY_TIMEOUT_ID, SPEAKER_OPEN_RETRY_MS, [this] {
-        auto &speaker = this->endpoint_(Endpoint::SPEAKER);
-        this->open_stream_(Endpoint::SPEAKER, speaker.failed_addr, speaker.failed_iface);
-      });
-    }
+    this->schedule_speaker_retry_(event.endpoint);
     ep.open_failed = true;
     ep.failed_addr = event.addr;
     ep.failed_iface = event.iface_num;
@@ -678,13 +684,20 @@ void USBAudioComponent::run_op_(const Op &op) {
         ESP_LOGE(TAG, "Failed to open %s interface: %s", LOG_STR_ARG(name), esp_err_to_name(err));
       } else if (op.vid != 0 || op.pid != 0) {
         uac_host_dev_info_t info{};
-        if (uac_host_get_device_info(handle, &info) == ESP_OK &&
-            ((op.vid != 0 && info.VID != op.vid) || (op.pid != 0 && info.PID != op.pid))) {
-          ESP_LOGD(TAG, "Ignoring %s interface of %04X:%04X", LOG_STR_ARG(name), info.VID, info.PID);
+        const esp_err_t info_err = uac_host_get_device_info(handle, &info);
+        if (info_err != ESP_OK || (op.vid != 0 && info.VID != op.vid) || (op.pid != 0 && info.PID != op.pid)) {
+          if (info_err != ESP_OK) {
+            ESP_LOGW(TAG, "Ignoring %s interface, reading its vid and pid failed: %s", LOG_STR_ARG(name),
+                     esp_err_to_name(info_err));
+          } else {
+            ESP_LOGD(TAG, "Ignoring %s interface of %04X:%04X", LOG_STR_ARG(name), info.VID, info.PID);
+          }
           uac_host_device_close(handle);
           result.type = USBAudioEvent::Type::OPENED;
           result.ok = false;
           result.ignored = true;
+          // Closed already; on_opened_() uses it to drop a disconnect of this device
+          result.handle = handle;
           result.addr = op.addr;
           result.iface_num = op.iface_num;
           this->post_event_(result);
