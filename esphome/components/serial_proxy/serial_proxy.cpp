@@ -224,6 +224,12 @@ bool SerialProxy::tap_observing_() const {
   if (this->tap_ == nullptr) {
     return false;
   }
+#ifdef USE_SERIAL_PROXY_HOLD
+  // A component on the device has the wire; the tap would eat its replies or inject into its exchange
+  if (this->is_held()) {
+    return false;
+  }
+#endif
   // With no subscriber, a tap doing its own protocol work (the boot-time handshake with
   // the device, say) is served regardless of mode -- nobody has chosen one yet. Once a
   // subscriber holds the port, the mode alone decides, so RAW stays inert.
@@ -237,6 +243,11 @@ bool SerialProxy::tap_observing_() const {
 }
 
 void SerialProxy::tap_pump() {
+#ifdef USE_SERIAL_PROXY_HOLD
+  if (this->is_held()) {
+    return;
+  }
+#endif
 #ifdef USE_API
   // Nothing would consume the bytes; leave them in the FIFO
   if (!this->tap_observing_() && this->api_connection_ == nullptr) {

@@ -38,6 +38,19 @@ class MockUARTComponent : public uart::UARTComponent {
 #endif
 };
 
+class TestTap : public SerialProxyTap {
+ public:
+  bool needs_port{true};
+  size_t rx_calls{0};
+
+  void on_device_rx(const uint8_t *data, size_t len) override { this->rx_calls++; }
+  void on_client_tx(const uint8_t *data, size_t len) override {}
+  bool tap_needs_port() const override { return this->needs_port; }
+  void on_protocol_enabled() override {}
+  void on_protocol_disabled() override {}
+  void on_device_disconnected() override {}
+};
+
 // Only compared, never dereferenced on the paths tested here
 api::APIConnection *const FAKE_CLIENT = reinterpret_cast<api::APIConnection *>(0x1);  // NOLINT
 
@@ -112,6 +125,38 @@ TEST_F(SerialProxyHoldTest, ReleaseDrainsEveryWaitingByte) {
   this->uart_.push_rx(300, 0x55);  // more than one SERIAL_PROXY_MAX_READ_SIZE chunk
   hold.release();
   EXPECT_EQ(this->uart_.available(), 0u);
+}
+
+TEST_F(SerialProxyHoldTest, TapIsNotObservedWhileHeld) {
+  TestTap tap;
+  this->proxy_.set_tap(&tap);
+  ASSERT_TRUE(this->proxy_.tap_is_observed());
+  auto hold = this->proxy_.try_hold("test");
+  EXPECT_FALSE(this->proxy_.tap_is_observed());
+  const uint8_t byte = 0x7E;
+  EXPECT_FALSE(this->proxy_.write_from_tap(&byte, 1));
+  EXPECT_TRUE(this->uart_.tx.empty());
+}
+
+TEST_F(SerialProxyHoldTest, TapPumpReadsNothingWhileHeld) {
+  TestTap tap;
+  this->proxy_.set_tap(&tap);
+  auto hold = this->proxy_.try_hold("test");
+  this->uart_.push_rx(10, 0x55);
+  this->proxy_.tap_pump();
+  EXPECT_EQ(tap.rx_calls, 0u);
+  EXPECT_EQ(this->uart_.available(), 10u);
+}
+
+TEST_F(SerialProxyHoldTest, ReleaseResumesATapThatNeedsThePort) {
+  TestTap tap;
+  this->proxy_.set_tap(&tap);
+  auto hold = this->proxy_.try_hold("test");
+  hold.release();
+  EXPECT_TRUE(this->proxy_.tap_is_observed());
+  this->uart_.push_rx(10, 0x55);
+  this->proxy_.loop();
+  EXPECT_EQ(tap.rx_calls, 1u);
 }
 
 }  // namespace esphome::serial_proxy::testing

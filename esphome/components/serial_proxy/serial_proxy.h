@@ -260,8 +260,8 @@ class SerialProxy final : public uart::UARTDevice, public Component {
   }
 
   /// Whether the tap is currently being served bytes. Can flip false with no callback
-  /// (a subscriber attaching in RAW mode, say), so a tap should check before starting
-  /// protocol work and when a reply seems overdue.
+  /// (a subscriber attaching in RAW mode, or a component on the device holding the port,
+  /// say), so a tap should check before starting protocol work and when a reply seems overdue.
   bool tap_is_observed() const { return this->tap_observing_(); }
 
   /// Resume reading after a tap's needs change. loop() disables itself when there is
