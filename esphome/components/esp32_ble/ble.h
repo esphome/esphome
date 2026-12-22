@@ -248,6 +248,8 @@ class ESP32BLE final : public Component {
   template<typename... Args> friend void enqueue_ble_event(Args... args);
   // Out of line: the atomic add is a compare-and-swap loop on Xtensa, shared by every enqueue path
   static void count_dropped_event() __attribute__((noinline));
+  // An advertisement or notification that finds the queue at its bulk limit is dropped and counted
+  static bool bulk_event_dropped_(size_t queued);
 
 #ifdef ESPHOME_ESP32_BLE_GAP_EVENT_HANDLER_COUNT
   StaticCallbackManager<ESPHOME_ESP32_BLE_GAP_EVENT_HANDLER_COUNT,

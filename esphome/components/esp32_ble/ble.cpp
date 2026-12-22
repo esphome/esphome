@@ -752,8 +752,7 @@ void load_ble_event(BLEEventWords *event, esp_gatts_cb_event_t e, esp_gatt_if_t 
 
 void ESP32BLE::count_dropped_event() { global_ble->ble_events_.increment_dropped_count(); }
 
-// An advertisement or notification that finds the queue at BULK_EVENT_QUEUE_LIMIT is dropped and counted
-static bool bulk_event_dropped(size_t queued) {
+bool ESP32BLE::bulk_event_dropped_(size_t queued) {
   if (queued < BULK_EVENT_QUEUE_LIMIT)
     return false;
   ESP32BLE::count_dropped_event();
@@ -798,7 +797,7 @@ void ESP32BLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
         return;
       }
       const size_t queued = global_ble->ble_events_.size();
-      if (bulk_event_dropped(queued))
+      if (bulk_event_dropped_(queued))
         return;
       enqueue_ble_event(event, param);
 #ifdef ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD
@@ -887,7 +886,7 @@ void ESP32BLE::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gat
                                    esp_ble_gattc_cb_param_t *param) {
   if (event == ESP_GATTC_DISCONNECT_EVT) {
     global_ble->forget_conn_param_failure_(param->disconnect.remote_bda);
-  } else if (event == ESP_GATTC_NOTIFY_EVT && bulk_event_dropped(global_ble->ble_events_.size())) {
+  } else if (event == ESP_GATTC_NOTIFY_EVT && bulk_event_dropped_(global_ble->ble_events_.size())) {
     return;
   }
   enqueue_ble_event(event, gattc_if, param);
