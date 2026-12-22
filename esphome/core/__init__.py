@@ -623,9 +623,9 @@ class Library:
 _NOT_CODE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*')
 
 
-# Statements per setup() lambda. A smaller setup() is optimized much better, and a huge one fails to link on
-# Xtensa (l32r literal out of range); much smaller lambdas cost flash once GCC stops inlining them.
-SETUP_CHUNK_STATEMENTS = 600
+# Statements per setup() lambda: small enough that a huge setup() still links on Xtensa (l32r literal range),
+# large enough that the few lambdas GCC keeps out of line cost less flash than the one big function saves
+SETUP_CHUNK_STATEMENTS = 3000
 
 
 # pylint: disable=too-many-public-methods
