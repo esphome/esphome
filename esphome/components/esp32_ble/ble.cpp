@@ -56,8 +56,10 @@ namespace esphome::esp32_ble {
 
 ESPHOME_LOG_TAG(TAG, "esp32_ble");
 
-// Scan results stop here, about to overflow, so scan complete, connection and GATT events still fit
-static constexpr uint8_t SCAN_RESULT_QUEUE_LIMIT = MAX_BLE_QUEUE_SIZE - 1 - 4;
+// Advertisements and notifications keep arriving unasked and stop here. The last slots stay free for the state
+// changes (scan stopped, link opened or closed) and replies the components wait on; losing one of those leaves the
+// scanner or a client stuck until reboot. 16 fits a service discovery burst plus a scan restart and a connect.
+static constexpr uint8_t BULK_EVENT_QUEUE_LIMIT = MAX_BLE_QUEUE_SIZE - 1 - 16;
 
 #ifdef USE_ESP32_BLE_TERMINATE_PATCH
 // The controller ends its terminate procedure after 6 connection events without an acknowledgement and reports
@@ -789,7 +791,7 @@ void ESP32BLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
         return;
       }
       const size_t queued = global_ble->ble_events_.size();
-      if (queued >= SCAN_RESULT_QUEUE_LIMIT) {
+      if (queued >= BULK_EVENT_QUEUE_LIMIT) {
         ESP32BLE::count_dropped_event();
         return;
       }
@@ -878,8 +880,12 @@ void ESP32BLE::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gat
 #ifdef USE_ESP32_BLE_CLIENT
 void ESP32BLE::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
                                    esp_ble_gattc_cb_param_t *param) {
-  if (event == ESP_GATTC_DISCONNECT_EVT)
+  if (event == ESP_GATTC_DISCONNECT_EVT) {
     global_ble->forget_conn_param_failure_(param->disconnect.remote_bda);
+  } else if (event == ESP_GATTC_NOTIFY_EVT && global_ble->ble_events_.size() >= BULK_EVENT_QUEUE_LIMIT) {
+    ESP32BLE::count_dropped_event();
+    return;
+  }
   enqueue_ble_event(event, gattc_if, param);
   // Wake up main loop to process GATT event immediately
   App.wake_loop_threadsafe();
