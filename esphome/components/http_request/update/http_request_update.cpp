@@ -237,12 +237,13 @@ void HttpRequestUpdate::update_task(void *params) {
             if (ota[ESPHOME_F("release_url")].is<const char *>())
               info->release_url = ota[ESPHOME_F("release_url")].as<std::string>();
 #ifdef USE_OTA_DELTA
-            if (ota[ESPHOME_F("delta")].is<JsonArray>()) {
-              char running[65];
-              const bool have_running = running_sha256(running);
-              for (JsonObject d : ota[ESPHOME_F("delta")].as<JsonArray>()) {
-                if (have_running && d[ESPHOME_F("from_sha256")].is<const char *>() &&
-                    d[ESPHOME_F("path")].is<const char *>() && d[ESPHOME_F("md5")].is<const char *>() &&
+            // Null when missing or not an array; a named local, so the loop does not iterate a temporary
+            JsonArray deltas = ota[ESPHOME_F("delta")].as<JsonArray>();
+            char running[65];
+            if (!deltas.isNull() && running_sha256(running)) {
+              for (JsonObject d : deltas) {
+                if (d[ESPHOME_F("from_sha256")].is<const char *>() && d[ESPHOME_F("path")].is<const char *>() &&
+                    d[ESPHOME_F("md5")].is<const char *>() &&
                     strcasecmp(d[ESPHOME_F("from_sha256")].as<const char *>(), running) == 0) {
                   result->delta_url = d[ESPHOME_F("path")].as<std::string>();
                   result->delta_md5 = d[ESPHOME_F("md5")].as<std::string>();

@@ -150,8 +150,8 @@ OTAResponseTypes IDFOTABackend::begin_delta_(size_t image_size) {
   this->delta_wlen_ = 0;
   esp_delta_ota_cfg_t cfg{};
   cfg.user_data = this;
-  cfg.read_cb_with_user_data = &IDFOTABackend::delta_read_cb_;
-  cfg.write_cb_with_user_data = &IDFOTABackend::delta_write_cb_;
+  cfg.read_cb_with_user_data = &IDFOTABackend::delta_read_cb;
+  cfg.write_cb_with_user_data = &IDFOTABackend::delta_write_cb;
   this->delta_handle_ = esp_delta_ota_init(&cfg);
   if (this->delta_handle_ == nullptr) {
     ESP_LOGE(TAG, "esp_delta_ota_init failed");
@@ -221,7 +221,7 @@ OTAResponseTypes IDFOTABackend::write_app_(const uint8_t *data, size_t len) {
 }
 
 #ifdef USE_OTA_DELTA
-esp_err_t IDFOTABackend::delta_read_cb_(uint8_t *buf, size_t size, int src_offset, void *user_data) {
+esp_err_t IDFOTABackend::delta_read_cb(uint8_t *buf, size_t size, int src_offset, void *user_data) {
   auto *self = static_cast<IDFOTABackend *>(user_data);
   if (src_offset < 0 || static_cast<size_t>(src_offset) > self->delta_base_->size ||
       size > self->delta_base_->size - static_cast<size_t>(src_offset))
@@ -246,7 +246,7 @@ esp_err_t IDFOTABackend::delta_read_cb_(uint8_t *buf, size_t size, int src_offse
   return ESP_OK;
 }
 
-esp_err_t IDFOTABackend::delta_write_cb_(const uint8_t *buf, size_t size, void *user_data) {
+esp_err_t IDFOTABackend::delta_write_cb(const uint8_t *buf, size_t size, void *user_data) {
   auto *self = static_cast<IDFOTABackend *>(user_data);
   while (size > 0) {
     const size_t n = std::min<size_t>(size, DELTA_IO_SIZE - self->delta_wlen_);

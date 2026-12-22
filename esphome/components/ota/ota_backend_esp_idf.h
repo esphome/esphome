@@ -68,8 +68,8 @@ class IDFOTABackend final {
   OTAResponseTypes begin_delta_(size_t image_size);
   OTAResponseTypes delta_write_(const uint8_t *data, size_t len);
   void delta_deinit_();
-  static esp_err_t delta_read_cb_(uint8_t *buf, size_t size, int src_offset, void *user_data);
-  static esp_err_t delta_write_cb_(const uint8_t *buf, size_t size, void *user_data);
+  static esp_err_t delta_read_cb(uint8_t *buf, size_t size, int src_offset, void *user_data);
+  static esp_err_t delta_write_cb(const uint8_t *buf, size_t size, void *user_data);
 #endif
 #ifdef USE_OTA_SIGNED_VERIFICATION_MULTI_KEY
   // Accept an image signed by any key the running app trusts (up to 3 blocks),
