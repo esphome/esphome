@@ -78,25 +78,25 @@ class CurrentBasedCoverRunTest : public ::testing::Test {
     this->cover_.set_stop_action(TriggerTarget<>(relay_stop));
     this->cover_.set_on_malfunction(malfunction);
     this->cover_.position = 0.5f;
-    this->set_currents(0.0f, 0.0f);
-    this->tick(0);
+    this->set_currents_(0.0f, 0.0f);
+    this->tick_(0);
   }
 
-  void TearDown() override { this->cancel_rollback(); }
+  void TearDown() override { this->cancel_rollback_(); }
 
-  void set_currents(float open, float close) {
+  void set_currents_(float open, float close) {
     this->open_sensor_.publish_state(open);
     this->close_sensor_.publish_state(close);
   }
 
   // Moves the loop clock on and runs one loop of the cover
-  void tick(uint32_t ms) {
+  void tick_(uint32_t ms) {
     this->now_ += ms;
     LoopBlockingGuard clock{nullptr, nullptr, this->now_};
     this->cover_.loop();
   }
 
-  void start(CoverOperation operation) {
+  void start_(CoverOperation operation) {
     auto call = this->cover_.make_call();
     if (operation == COVER_OPERATION_OPENING) {
       call.set_command_open();
@@ -108,7 +108,7 @@ class CurrentBasedCoverRunTest : public ::testing::Test {
 
   // The rollback timeout runs on the scheduler, which on the host build reads the real time (USE_NATIVE_64BIT_TIME),
   // so the test waits for it. The scheduler also sets the loop clock to millis().
-  void run_scheduler(uint32_t ms) {
+  void run_scheduler_(uint32_t ms) {
     const uint32_t start = millis();
     while (millis() - start < ms) {
       App.scheduler.call(millis());
@@ -118,7 +118,7 @@ class CurrentBasedCoverRunTest : public ::testing::Test {
   }
 
   // Cancels a pending rollback; returns whether one was pending
-  bool cancel_rollback() { return App.scheduler.cancel_timeout(&this->cover_, ROLLBACK_TIMEOUT_ID); }
+  bool cancel_rollback_() { return App.scheduler.cancel_timeout(&this->cover_, ROLLBACK_TIMEOUT_ID); }
 
   CurrentBasedCover cover_;
   sensor::Sensor open_sensor_;
