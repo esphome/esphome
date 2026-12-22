@@ -327,6 +327,7 @@ void UBXGNSS::dump_config() {
     ESP_LOGCONFIG(TAG, "  Dynamic model: %u", this->dynamic_model_);
   }
   LOG_UPDATE_INTERVAL(this);
+  this->dump_children_(TAG);
 }
 
 }  // namespace esphome::ubx
