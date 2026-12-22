@@ -1,0 +1,3 @@
+packages:
+  ethernet: !include rmii_defaults.yaml
+  setter: !include ../../../components/ethernet/common-manual-ip-setter.yaml
