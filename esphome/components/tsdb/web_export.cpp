@@ -198,9 +198,10 @@ void TsdbComponent::fill_export_chunk_() {
   job.length = 0;
   if (used > 0) {
     char head[CsvExport::HEAD_SIZE + 1];
-    snprintf(head, sizeof(head), "%04x\r\n", static_cast<unsigned>(used));
+    snprintf(head, sizeof(head), "%04x\r\n", static_cast<unsigned>(used & 0xFFFF));
     memcpy(job.data, head, CsvExport::HEAD_SIZE);
-    memcpy(payload + used, "\r\n", 2);
+    payload[used] = '\r';
+    payload[used + 1] = '\n';
     job.length = CsvExport::HEAD_SIZE + used + 2;
   } else {
     job.sent = CsvExport::HEAD_SIZE;  // nothing before the last chunk
