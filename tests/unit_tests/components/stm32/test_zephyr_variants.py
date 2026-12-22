@@ -23,7 +23,7 @@ from esphome.components.zephyr import (
 from esphome.components.zephyr.const import KEY_BOOTLOADER, KEY_OVERLAY, KEY_PRJ_CONF
 import esphome.config_validation as cv
 from esphome.const import CONF_BOARD, CONF_FRAMEWORK, KEY_CORE, KEY_FRAMEWORK_VERSION
-from esphome.core import CORE
+from esphome.core import CORE, EsphomeError
 
 
 @pytest.fixture(autouse=True)
@@ -93,52 +93,34 @@ def test_to_code(rng_label: Callable[[str | None], None]) -> None:
     assert _prj_conf()["SETTINGS"] is True
 
 
-_NO_RNG_WARNING = (
-    "Board 'nucleo_c5a3zg' has no hardware random number source ESPHome can use, "
-    "so an insecure software one is used (CONFIG_TEST_RANDOM_GENERATOR). WPA2 and "
-    "TLS keys are not secure."
-)
-
-
-@pytest.mark.parametrize(
-    ("label", "prj_conf", "overlay", "warnings"),
-    [
-        (
-            "rng",
-            "ENTROPY_GENERATOR",
-            '&rng { status = "okay"; };\n/ { chosen { zephyr,entropy = &rng; }; };',
-            [],
-        ),
-        (
-            None,
-            "TEST_RANDOM_GENERATOR",
-            "",
-            [_NO_RNG_WARNING],
-        ),
-    ],
-)
-def test_to_code_picks_the_entropy_source(
-    rng_label: Callable[[str | None], None],
-    caplog: pytest.LogCaptureFixture,
-    label: str | None,
-    prj_conf: str,
-    overlay: str,
-    warnings: list[str],
+def test_to_code_enables_and_chooses_the_rng(
+    rng_label: Callable[[str | None], None], caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The SoC's RNG when the devicetree has one, else the test generator with a warning."""
-    rng_label(label)
+    rng_label("rng")
     stm32c5.config_schema({CONF_FRAMEWORK: {}})
 
     with caplog.at_level(logging.WARNING, logger=zephyr.__name__):
         stm32c5.to_code({CONF_BOARD: "nucleo_c5a3zg"})
 
-    other = ({"ENTROPY_GENERATOR", "TEST_RANDOM_GENERATOR"} - {prj_conf}).pop()
-    assert _prj_conf()[prj_conf] is True
-    assert other not in _prj_conf()
-    assert zephyr_data()[KEY_OVERLAY].get("", "").strip() == overlay
-    assert [r.getMessage() for r in caplog.records if r.name == zephyr.__name__] == (
-        warnings
+    assert _prj_conf()["ENTROPY_GENERATOR"] is True
+    assert "TEST_RANDOM_GENERATOR" not in _prj_conf()
+    assert zephyr_data()[KEY_OVERLAY].get("", "").strip() == (
+        '&rng { status = "okay"; };\n/ { chosen { zephyr,entropy = &rng; }; };'
     )
+    assert not [r for r in caplog.records if r.name == zephyr.__name__]
+
+
+def test_to_code_needs_the_hardware_rng(
+    rng_label: Callable[[str | None], None],
+) -> None:
+    """Every STM32C5 has one, so the insecure test generator is never a fallback."""
+    rng_label(None)
+    stm32c5.config_schema({CONF_FRAMEWORK: {}})
+
+    with pytest.raises(EsphomeError, match="STM32C5 does not allow an insecure"):
+        stm32c5.to_code({CONF_BOARD: "nucleo_c5a3zg"})
+
+    assert "TEST_RANDOM_GENERATOR" not in _prj_conf()
 
 
 def test_family_to_code() -> None:
