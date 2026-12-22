@@ -1744,10 +1744,7 @@ def validate_bytes(value):
 
     mantissa = int(match.group(1))
     if match.group(2) not in METRIC_SUFFIXES:
-        # The kilo prefix is lowercase: "kB" is the spelling that works. An
-        # uppercase K ("64K", "64KB") is deliberately not accepted here -
-        # storage sizes conventionally use uppercase K for 1024 bytes (see
-        # the storage component), so one string must not have two meanings.
+        # Not accepted as kilo: storage uses uppercase K for 1024
         if match.group(2) == "K":
             raise Invalid(
                 "Invalid metric suffix K; the kilo prefix is lowercase, use kB"
