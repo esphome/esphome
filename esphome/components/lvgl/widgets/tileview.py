@@ -62,6 +62,9 @@ class TileviewType(WidgetType):
             modify_schema={},
         )
 
+    def child_containers(self, config: dict) -> list[tuple[int, dict]]:
+        return [(0, config)] + [(1, tile) for tile in config[CONF_TILES]]
+
     async def to_code(self, w: Widget, config: dict):
         tiles = config[CONF_TILES]
         for tile_conf in tiles:

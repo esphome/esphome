@@ -1005,6 +1005,23 @@ def user_sdkconfig_bool(name: str) -> bool | None:
     )
 
 
+def loop_task_stack_size() -> int:
+    """Return the loop task stack size in bytes. For final validation only, as it reads the full config."""
+    return fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_ADVANCED][
+        CONF_LOOP_TASK_STACK_SIZE
+    ]
+
+
+def configured_idf_component(name: str) -> ConfigType | None:
+    """Return the user's ``components:`` entry for an IDF component, or None when it is not listed.
+
+    For final validation only, as it reads the full config.
+    """
+    components = fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_COMPONENTS]
+    # A later entry replaces an earlier one with the same name
+    return next((c for c in reversed(components) if c[CONF_NAME] == name), None)
+
+
 def _sdkconfig_bool(options: dict[str, str], name: str) -> bool | None:
     """Return True for ``y``, False for ``n`` in any case, None otherwise."""
     return {"y": True, "n": False}.get(options.get(name, "").lower())
@@ -2331,6 +2348,7 @@ CONF_FREERTOS_IN_IRAM = "freertos_in_iram"
 CONF_RINGBUF_IN_IRAM = "ringbuf_in_iram"
 CONF_HEAP_IN_IRAM = "heap_in_iram"
 CONF_LOOP_TASK_STACK_SIZE = "loop_task_stack_size"
+LOOP_TASK_STACK_SIZE_MAX = 32768
 CONF_USE_FULL_CERTIFICATE_BUNDLE = "use_full_certificate_bundle"
 CONF_DISABLE_DEBUG_STUBS = "disable_debug_stubs"
 CONF_DISABLE_OCD_AWARE = "disable_ocd_aware"
@@ -2661,7 +2679,7 @@ FRAMEWORK_SCHEMA = cv.Schema(
                 cv.Optional(CONF_EXECUTE_FROM_PSRAM, default=False): cv.boolean,
                 cv.Optional(CONF_NVS_CACHE_IN_PSRAM): cv.boolean,
                 cv.Optional(CONF_LOOP_TASK_STACK_SIZE, default=8192): cv.int_range(
-                    min=8192, max=32768
+                    min=8192, max=LOOP_TASK_STACK_SIZE_MAX
                 ),
                 cv.Optional(CONF_ENABLE_OTA_ROLLBACK, default=True): cv.boolean,
                 cv.Optional(
