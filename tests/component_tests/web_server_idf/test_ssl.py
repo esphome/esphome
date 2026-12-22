@@ -133,6 +133,15 @@ def test_ssl_allows_captive_portal(
     assert read_config({}) is not None
 
 
+def test_ssl_allows_component_not_in_config(
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """The component serving HTTPS may allow the captive portal without knowing whether the config has one."""
+    CORE.config_path = component_config_path("https_allows_absent_captive_portal.yaml")
+
+    assert read_config({}) is not None
+
+
 def test_ssl_cant_allow_components_that_need_plain_http(
     component_config_path: Callable[[str], Path],
     capsys: pytest.CaptureFixture[str],

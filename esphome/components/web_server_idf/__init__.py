@@ -82,8 +82,8 @@ def allow_with_https(consumer: str) -> None:
     HTTP, so while HTTPS is served they don't open the setup page by themselves;
     it's still served at https://<access point address>/. A component that
     serves plain HTTP until it has a certificate keeps the prompt for setup.
-    Call during config validation; consumer must call require_plain_http()
-    with overridable.
+    Call during config validation, whether or not consumer is in the config; if
+    it is, it must call require_plain_http() with overridable.
     """
     _get_data().allowed.add(consumer)
 
@@ -131,7 +131,8 @@ def _final_validate(config: ConfigType) -> None:
     # tls_handshake_timeout_ms, which keeps a stalled client from holding the server task, is new in 5.5.
     if idf_version() < cv.Version(5, 5, 0):
         raise cv.Invalid("HTTPS needs ESP-IDF 5.5 or later")
-    if fixed := sorted(data.allowed - data.overridable):
+    # A component may allow a consumer that isn't in the config; that changes nothing.
+    if fixed := sorted((data.allowed & set(data.plain_http)) - data.overridable):
         names = ", ".join(fixed)
         raise cv.Invalid(f"HTTPS can't be allowed with {names}")
     if blocking := [n for n in data.plain_http if n not in data.allowed]:
