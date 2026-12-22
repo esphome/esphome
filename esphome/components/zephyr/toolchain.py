@@ -10,7 +10,8 @@ from esphome.core import CORE
 
 
 def get_build_dir() -> Path:
-    return CORE.relative_build_path(".west_build")
+    # Absolute: west runs in the workspace, and ESPHOME_DATA_DIR may be relative
+    return CORE.relative_build_path(".west_build").absolute()
 
 
 def _app_build_dir() -> Path:

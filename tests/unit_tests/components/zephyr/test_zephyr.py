@@ -98,6 +98,29 @@ def test_run_compile_builds_with_sysbuild(build: MagicMock, tmp_path: Path) -> N
     assert (tmp_path / "build" / "zephyr" / "CMakeLists.txt").is_file()
 
 
+def test_run_compile_with_a_relative_build_path(
+    build: MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """West runs in the workspace, where a relative path names another folder."""
+    monkeypatch.chdir(tmp_path)
+    CORE.build_path = Path("data") / "build"
+    library = Path("data") / "pio_components" / "lib"
+
+    with patch(
+        "esphome.components.zephyr.library.generate_zephyr_modules",
+        return_value=[library],
+    ):
+        assert run_compile(None, {}) is True
+
+    cmd = build.call_args.args[0]
+    build_path = Path.cwd() / "data" / "build"
+    assert cmd[cmd.index("-d") + 1] == str(build_path / ".west_build")
+    assert cmd[cmd.index("--") - 1] == str(build_path / "zephyr")
+    cmake_lists = (build_path / "zephyr" / "CMakeLists.txt").read_text()
+    modules = (Path.cwd() / library).as_posix()
+    assert f'set(EXTRA_ZEPHYR_MODULES "{modules}")' in cmake_lists
+
+
 def test_run_compile_fails_with_west(build: MagicMock) -> None:
     build.return_value = False
     with pytest.raises(EsphomeError, match="Zephyr native build failed"):

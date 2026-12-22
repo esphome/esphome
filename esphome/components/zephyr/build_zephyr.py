@@ -76,7 +76,7 @@ def generate_cmake_lists(platform_name: str, pch_on: bool) -> bool:
     ]
 
     if module_dirs:
-        modules = ";".join(str(d).replace("\\", "/") for d in module_dirs)
+        modules = ";".join(str(d.absolute()).replace("\\", "/") for d in module_dirs)
         lines += [f'set(EXTRA_ZEPHYR_MODULES "{modules}")', ""]
         if defines:
             escaped = ";".join(cmake_escape(flag) for flag in defines)

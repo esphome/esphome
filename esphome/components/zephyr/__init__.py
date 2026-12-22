@@ -687,7 +687,7 @@ def run_compile(args: Namespace, config: ConfigType) -> bool:
         python_executable,
         zephyr_data()[KEY_BOARD],
         build_dir,
-        CORE.relative_build_path("zephyr"),
+        build_dir.parent / "zephyr",
         # Off by default on mainline; the image paths assume its layout
         sysbuild=True,
     )
