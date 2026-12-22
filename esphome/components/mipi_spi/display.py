@@ -220,9 +220,7 @@ def model_schema(config: ConfigType) -> cv.All | cv.Schema:
                 ),
             }
         )
-        # False is a valid generic default for these booleans (the shared
-        # init-sequence builder reads them unconditionally), unlike the panel
-        # timings which must come from the model or the user.
+        # False is a valid generic default for these booleans
         .extend({model.option(x, False): cv.boolean for x in other_options})
     )
     if model.get_default(CONF_BRIGHTNESS, None) is not None or model.name == "CUSTOM":
