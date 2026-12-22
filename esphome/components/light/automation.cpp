@@ -1,4 +1,9 @@
 #include "automation.h"
+#include "esphome/core/helpers.h"
+#include "esphome/core/log.h"
+
+#include <algorithm>
+#include <cmath>
 
 namespace esphome::light {
 
@@ -34,5 +39,80 @@ void cycle_effect(LightState *state, bool forward, bool include_none) {
   call.set_effect(next);
   call.perform();
 }
+
+#ifdef USE_LIGHT_MOVE
+ESPHOME_LOG_TAG(TAG, "light");
+
+// `start` is what is shown now; remote_values already holds a running transition's target
+static void move_to(LightState *state, LightCall &call, const LightColorValues &start, float from, float target,
+                    int32_t full_range_ms) {
+  if (full_range_ms <= 0) {
+    ESP_LOGD(TAG, "'%s': light.move with a duration of %d ms changes at once", LOG_STR_ARG(state->get_log_name()),
+             static_cast<int>(full_range_ms));
+    call.set_transition_length(0).perform();
+    return;
+  }
+  // At least 1 ms, so the call makes a transition that stop_move() can freeze
+  const auto length = static_cast<uint32_t>(std::fabs(target - from) * static_cast<float>(full_range_ms));
+  call.set_transition_length(std::max<uint32_t>(length, 1));
+  state->perform_move(call, start);
+}
+
+void move_brightness(LightState *state, bool up, int32_t full_range_ms, float min_brightness, float max_brightness) {
+  if (!state->get_traits().supports_color_capability(ColorCapability::BRIGHTNESS)) {
+    ESP_LOGW(TAG, "'%s': light.move needs brightness control", LOG_STR_ARG(state->get_log_name()));
+    return;
+  }
+  const bool wants_on = state->remote_values.is_on();
+  if (!wants_on && !up)
+    return;  // off, or fading out
+  LightColorValues start = state->get_shown_values();
+  const bool shown_on = start.is_on();
+  if (shown_on) {
+    // A fading-in state (interlocked RGB to white) is a fraction: fold it into the brightness
+    start.set_brightness(start.get_brightness() * start.get_state());
+  } else {
+    start = state->remote_values;
+    start.set_brightness(min_brightness);
+  }
+  start.set_state(true);
+  const float from = start.get_brightness();
+  float target = up ? max_brightness : min_brightness;
+  if (up ? from >= target : from <= target) {
+    // Already at this limit: a move the other way must not go on
+    if (state->is_moving()) {
+      state->stop_move();
+      return;
+    }
+    if (!state->is_transitioning())
+      return;
+    // Hold a fade the other way where it is, as a move light.stop can end
+    target = from;
+  }
+  auto call = state->make_call();
+  // A timed move to 0% stays on until it gets there; an instant one turns off explicitly, which stops an effect
+  call.set_state(full_range_ms > 0 || target > 0.0f);
+  call.set_brightness(target);
+  // Hold what a running transition shows, or a stop jumps to its target; RGB is not held, the call renormalises it
+  const ColorMode mode = start.get_color_mode();
+  if (shown_on && state->is_transitioning()) {
+    // The shown mode, or a hint of 0 or a compatible mode lets the call keep the transition's target mode
+    call.set_color_mode(mode);
+    if ((mode & ColorCapability::COLOR_TEMPERATURE) || (mode & ColorCapability::COLD_WARM_WHITE)) {
+      call.set_color_temperature(start.get_color_temperature());
+      if (!(mode & ColorCapability::COLOR_TEMPERATURE))
+        call.set_cold_white(start.get_cold_white()).set_warm_white(start.get_warm_white());
+    }
+    if (mode & ColorCapability::WHITE)
+      call.set_white(start.get_white());
+    if (mode & ColorCapability::RGB)
+      call.set_color_brightness(start.get_color_brightness());
+  }
+  // Saved when it ends or stops, so a reset on the way does not restore on at 0%
+  if (target == 0.0f && full_range_ms > 0)
+    call.set_save(false);
+  move_to(state, call, start, from, target, full_range_ms);
+}
+#endif
 
 }  // namespace esphome::light
