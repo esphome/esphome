@@ -89,20 +89,19 @@ class IDFOTABackend final {
 #ifdef USE_OTA_DELTA
   static constexpr size_t DELTA_HEADER_SIZE = 64;
   static constexpr size_t DELTA_IO_SIZE = 4096;
-  bool delta_{false};
-  bool delta_header_ok_{false};
-  uint8_t delta_header_len_{0};
-  uint8_t delta_header_[DELTA_HEADER_SIZE];
+  // Bytes first, packed after md5_set_
+  uint8_t delta_header_len_{0};  // Counts the whole header; only the magic and base SHA-256 are kept
+  uint8_t delta_error_{OTA_RESPONSE_ERROR_DELTA_PATCH};
+  uint8_t delta_header_[4 + 32];
   void *delta_handle_{nullptr};
-  const esp_partition_t *delta_base_{nullptr};
+  const esp_partition_t *delta_base_{nullptr};  // The running app; set only for a delta update
   // Read cache of the running app, then the write buffer (at DELTA_IO_SIZE)
   RAMUniquePtr<uint8_t[]> delta_buf_;
   size_t delta_rbuf_start_{SIZE_MAX};
   size_t delta_wlen_{0};
-  OTAResponseTypes delta_error_{OTA_RESPONSE_ERROR_DELTA_PATCH};
 #endif
 #ifdef USE_OTA_PARTITIONS
-  // Buffer first so it packs tightly after the preceding `bool md5_set_` with no alignment
+  // Buffer first so it packs tightly after the preceding byte fields with no alignment
   // padding. Only resident during an active OTA: the backend is constructed per connection and
   // destroyed on cleanup_connection_().
   uint8_t buf_[PARTITION_TABLE_BUFFER_SIZE];

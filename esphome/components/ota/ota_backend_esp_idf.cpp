@@ -24,9 +24,11 @@ OTAResponseTypes IDFOTABackend::begin(size_t image_size, ota::OTAType ota_type) 
   if (!this->lock_.try_acquire())
     return OTA_RESPONSE_ERROR_UPDATE_BUSY;
 #ifdef USE_OTA_DELTA
-  this->delta_ = ota_type == ota::OTA_TYPE_UPDATE_APP_DELTA;
-  if (this->delta_)
+  // delta_base_ is set only for a delta update; the backend is made new for each update
+  if (ota_type == ota::OTA_TYPE_UPDATE_APP_DELTA) {
+    this->delta_base_ = esp_ota_get_running_partition();
     ota_type = ota::OTA_TYPE_UPDATE_APP;
+  }
 #endif
 #ifdef USE_OTA_PARTITIONS
   this->ota_type_ = ota_type;
@@ -57,7 +59,7 @@ OTAResponseTypes IDFOTABackend::begin(size_t image_size, ota::OTAType ota_type) 
   }
 #endif
 #ifdef USE_OTA_DELTA
-  if (this->delta_)
+  if (this->delta_base_ != nullptr)
     return this->begin_delta_(image_size);
   return this->begin_app_(image_size);
 }
@@ -146,7 +148,7 @@ OTAResponseTypes IDFOTABackend::write(uint8_t *data, size_t len) {
   }
 #endif
 #ifdef USE_OTA_DELTA
-  if (this->delta_)
+  if (this->delta_base_ != nullptr)
     return this->delta_write_(data, len);
   return this->write_app_(data, len);
 }
@@ -203,7 +205,7 @@ OTAResponseTypes IDFOTABackend::erase_ahead_(size_t len) {
 
 OTAResponseTypes IDFOTABackend::end() {
 #ifdef USE_OTA_DELTA
-  if (this->delta_) {
+  if (this->delta_base_ != nullptr) {
     OTAResponseTypes result = this->delta_end_();
     if (result != OTA_RESPONSE_OK)
       return result;
@@ -215,7 +217,7 @@ OTAResponseTypes IDFOTABackend::end() {
       this->abort();
 #ifdef USE_OTA_DELTA
       // The patch applied but rebuilt other bytes: a patch error, so the uploader sends the full image
-      if (this->delta_)
+      if (this->delta_base_ != nullptr)
         return OTA_RESPONSE_ERROR_DELTA_PATCH;
 #endif
       return OTA_RESPONSE_ERROR_MD5_MISMATCH;

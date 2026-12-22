@@ -14,7 +14,6 @@ namespace esphome::ota {
 ESPHOME_LOG_TAG(TAG, "ota");
 
 OTAResponseTypes IDFOTABackend::begin_delta_(size_t image_size) {
-  this->delta_base_ = esp_ota_get_running_partition();
   this->delta_buf_ = RAMAllocator<uint8_t>().make_unique_array_for_overwrite(2 * DELTA_IO_SIZE);
   if (!this->delta_buf_) {
     ESP_LOGE(TAG, "Delta update: no memory for the I/O buffers");
@@ -80,15 +79,20 @@ OTAResponseTypes IDFOTABackend::delta_flush_() {
   this->delta_wlen_ = 0;
   App.feed_wdt();
   if (result != OTA_RESPONSE_OK)
-    this->delta_error_ = result;
+    this->delta_error_ = static_cast<uint8_t>(result);
   return result;
 }
 
 OTAResponseTypes IDFOTABackend::delta_write_(const uint8_t *data, size_t len) {
   size_t i = 0;
-  if (!this->delta_header_ok_) {
-    while (this->delta_header_len_ < DELTA_HEADER_SIZE && i < len)
-      this->delta_header_[this->delta_header_len_++] = data[i++];
+  // The OTA handle is opened once the header has checked out
+  if (this->update_handle_ == 0) {
+    i = std::min<size_t>(DELTA_HEADER_SIZE - this->delta_header_len_, len);
+    if (this->delta_header_len_ < sizeof(this->delta_header_)) {
+      memcpy(this->delta_header_ + this->delta_header_len_, data,
+             std::min<size_t>(i, sizeof(this->delta_header_) - this->delta_header_len_));
+    }
+    this->delta_header_len_ += i;
     if (this->delta_header_len_ < DELTA_HEADER_SIZE)
       return OTA_RESPONSE_OK;
     uint32_t magic;
@@ -106,11 +110,10 @@ OTAResponseTypes IDFOTABackend::delta_write_(const uint8_t *data, size_t len) {
     OTAResponseTypes result = this->begin_app_(0);
     if (result != OTA_RESPONSE_OK)
       return result;
-    this->delta_header_ok_ = true;
   }
   if (i < len && esp_delta_ota_feed_patch(this->delta_handle_, data + i, len - i) != ESP_OK) {
     ESP_LOGE(TAG, "Delta update: applying the patch failed");
-    return this->delta_error_;
+    return static_cast<OTAResponseTypes>(this->delta_error_);
   }
   return OTA_RESPONSE_OK;
 }
@@ -124,12 +127,12 @@ void IDFOTABackend::delta_deinit_() {
 }
 
 OTAResponseTypes IDFOTABackend::delta_end_() {
-  const bool ok = this->delta_header_ok_ && esp_delta_ota_finalize(this->delta_handle_) == ESP_OK &&
+  const bool ok = this->update_handle_ != 0 && esp_delta_ota_finalize(this->delta_handle_) == ESP_OK &&
                   this->delta_flush_() == OTA_RESPONSE_OK;
   this->delta_deinit_();
   if (!ok) {
     ESP_LOGE(TAG, "Delta update: the patch did not complete");
-    return this->delta_error_;
+    return static_cast<OTAResponseTypes>(this->delta_error_);
   }
   ESP_LOGI(TAG, "Delta update: rebuilt %zu bytes", this->written_);
   return OTA_RESPONSE_OK;
