@@ -186,12 +186,13 @@ _filter_backend_source_files = filter_source_files_from_platform(
 
 # USE_OTA_SIGNED_VERIFICATION_MULTI_KEY is set only on ESP32/IDF;
 # USE_OTA_PARTITIONS is set by the esphome OTA platform when
-# allow_partition_access is enabled.
+# allow_partition_access is enabled; USE_OTA_DELTA by its allow_delta.
 _filter_define_source_files = filter_source_files_from_defines(
     {
         "ota_signature_esp_idf.cpp": "USE_OTA_SIGNED_VERIFICATION_MULTI_KEY",
         "ota_bootloader_esp_idf.cpp": "USE_OTA_PARTITIONS",
         "ota_partitions_esp_idf.cpp": "USE_OTA_PARTITIONS",
+        "ota_delta_esp_idf.cpp": "USE_OTA_DELTA",
     }
 )
 

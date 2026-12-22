@@ -67,6 +67,7 @@ class IDFOTABackend final {
   OTAResponseTypes begin_app_(size_t image_size);
   OTAResponseTypes begin_delta_(size_t image_size);
   OTAResponseTypes delta_write_(const uint8_t *data, size_t len);
+  OTAResponseTypes delta_end_();
   void delta_deinit_();
   static esp_err_t delta_read_cb(uint8_t *buf, size_t size, int src_offset, void *user_data);
   static esp_err_t delta_write_cb(const uint8_t *buf, size_t size, void *user_data);
