@@ -1,7 +1,7 @@
 binary_sensor:
   - platform: template
     trigger_on_initial_state: true
-    id: some_binary_sensor
+    id: binary_sensor_some_binary_sensor
     name: "Random binary"
     lambda: return (random_uint32() & 1) == 0;
     filters:
@@ -21,7 +21,7 @@ binary_sensor:
             time_off: 100ms
             time_on: 400ms
       - lambda: |-
-          if (id(some_binary_sensor).state) {
+          if (id(binary_sensor_some_binary_sensor).state) {
             return x;
           }
           return {};
@@ -36,7 +36,28 @@ binary_sensor:
         - logger.log:
             format: "New state is %s"
             args: ['x.has_value() ? ONOFF(x) : "Unknown"']
-        - binary_sensor.invalidate_state: some_binary_sensor
+        - binary_sensor.invalidate_state: binary_sensor_some_binary_sensor
+        - binary_sensor.template.publish:
+            id: binary_sensor_publish_target
+            state: true
+        - binary_sensor.template.publish:
+            id: binary_sensor_publish_target
+            state: !lambda "return x.value_or(false);"
+        - if:
+            condition:
+              binary_sensor.is_on: binary_sensor_publish_target
+            then:
+              - logger.log: "publish_target is on"
+        - if:
+            condition:
+              binary_sensor.is_off:
+                id: binary_sensor_publish_target
+            then:
+              - logger.log: "publish_target is off"
+
+  - platform: template
+    id: binary_sensor_publish_target
+    name: "Publish Target"
 
   # Test autorepeat with default configuration (no timings)
   - platform: template
@@ -83,7 +104,7 @@ binary_sensor:
         then:
           - logger.log: "Single click detected"
 
-  # Test on_multi_click with double click
+  # Test single click, double click and long press on one sensor
   - platform: template
     id: multi_click_double
     name: "Multi Click Double"
@@ -100,6 +121,15 @@ binary_sensor:
             max_length: 350ms
         then:
           - logger.log: "Double click detected"
+      - timing:
+          - ON for at most 350ms
+          - OFF for at least 400ms
+        then:
+          - logger.log: "Single click on the double click sensor"
+      - timing:
+          - ON for at least 1s
+        then:
+          - logger.log: "Long press detected"
 
   # Test on_multi_click with complex pattern (5 events)
   - platform: template
@@ -136,3 +166,66 @@ binary_sensor:
         invalid_cooldown: 2s
         then:
           - logger.log: "Click with custom cooldown"
+
+  # Test on_click and on_double_click (compiles match_interval via
+  # USE_BINARY_SENSOR_CLICK_TRIGGER)
+  - platform: template
+    id: click_triggers
+    name: "Click Triggers"
+    on_click:
+      - min_length: 50ms
+        max_length: 350ms
+        then:
+          - logger.log: "Clicked"
+      # delay is not an inline action
+      - min_length: 1s
+        max_length: 3s
+        then:
+          - delay: 10ms
+          - logger.log: "Long clicked"
+    on_double_click:
+      min_length: 50ms
+      max_length: 350ms
+      then:
+        - logger.log: "Double clicked"
+
+  # Test on_long_press (fires while held) with on_short_click
+  # (compiles USE_BINARY_SENSOR_LONG_PRESS_TRIGGER)
+  - platform: template
+    id: long_press_triggers
+    name: "Long Press Triggers"
+    on_short_click:
+      - min_length: 100ms
+        then:
+          - logger.log: "Short clicked"
+    on_long_press:
+      - then:
+          # delay is not an inline action
+          - delay: 10ms
+          - logger.log: "Long pressed, default 1s"
+
+  # Test on_long_press on its own, and sharing a sensor's tracker with on_multi_click
+  - platform: template
+    id: long_press_with_multi_click
+    name: "Long Press With Multi Click"
+    on_long_press:
+      - min_length: 500ms
+        then:
+          - logger.log: "Long pressed, 500ms"
+    on_multi_click:
+      - timing:
+          - ON for at most 350ms
+          - OFF for at least 400ms
+        then:
+          - logger.log: "Single click beside a long press"
+
+  - platform: template
+    id: raw_value_sensor
+    name: "Raw Value"
+    filters:
+      - invert:
+    on_raw_value:
+      then:
+        - logger.log:
+            format: "Raw value %s"
+            args: ["ONOFF(x)"]

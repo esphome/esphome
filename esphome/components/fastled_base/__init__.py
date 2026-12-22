@@ -8,8 +8,11 @@ from esphome.const import (
     CONF_RGB_ORDER,
 )
 from esphome.core import CORE
+from esphome.cpp_generator import MockObj
+from esphome.types import ConfigType
 
 CODEOWNERS = ["@OttoWinter"]
+DOMAIN = "fastled_base"
 fastled_base_ns = cg.esphome_ns.namespace("fastled_base")
 FastLEDLightOutput = fastled_base_ns.class_(
     "FastLEDLightOutput", light.AddressableLight
@@ -24,27 +27,41 @@ RGB_ORDERS = [
     "BGR",
 ]
 
-BASE_SCHEMA = light.ADDRESSABLE_LIGHT_SCHEMA.extend(
-    {
-        cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(FastLEDLightOutput),
-        cv.Required(CONF_NUM_LEDS): cv.positive_not_null_int,
-        cv.Optional(CONF_RGB_ORDER): cv.one_of(*RGB_ORDERS, upper=True),
-        cv.Optional(CONF_MAX_REFRESH_RATE): cv.positive_time_period_microseconds,
-    }
-).extend(cv.COMPONENT_SCHEMA)
+BASE_SCHEMA = (
+    light.light_schema(FastLEDLightOutput, light.LightType.ADDRESSABLE)
+    .extend(
+        {
+            cv.Required(CONF_NUM_LEDS): cv.int_range(min=1, max=65535),
+            cv.Optional(CONF_RGB_ORDER): cv.one_of(*RGB_ORDERS, upper=True),
+            cv.Optional(CONF_MAX_REFRESH_RATE): cv.positive_time_period_microseconds,
+        }
+    )
+    .extend(cv.COMPONENT_SCHEMA)
+)
 
 
-async def new_fastled_light(config):
-    var = cg.new_Pvariable(config[CONF_OUTPUT_ID])
-    await cg.register_component(var, config)
+async def new_fastled_light(config: ConfigType) -> MockObj:
+    var = await cg.new_component(config, id_key=CONF_OUTPUT_ID)
 
-    if CONF_MAX_REFRESH_RATE in config:
-        cg.add(var.set_max_refresh_rate(config[CONF_MAX_REFRESH_RATE]))
+    cg.add_optional(var.set_max_refresh_rate, config.get(CONF_MAX_REFRESH_RATE))
+    buffer = light.static_led_buffer(config[CONF_OUTPUT_ID], config[CONF_NUM_LEDS], 3)
+    cg.add(var.set_buffer(buffer, config[CONF_NUM_LEDS]))
 
-    cg.add_library("fastled/FastLED", "3.9.16")
     if CORE.is_esp32:
-        from esphome.components.esp32 import include_builtin_idf_component
+        from esphome.components.esp32 import add_idf_component
 
-        include_builtin_idf_component("esp_lcd")
+        add_idf_component(
+            name="fastled/FastLED",
+            repo="https://github.com/FastLED/FastLED.git",
+            ref="5e831b8203bc9237394f7f5b01b1a2ca40740e81",
+        )
+        cg.add_library("SPI", None)
+        # FastLED's RMT5 driver hard-codes intr_priority=3, which conflicts with
+        # esphome's RMT channels (remote_transmitter etc., priority 0): the IDF
+        # driver rejects FastLED's channel and show() then hangs ~3s with no
+        # output. Override to 0 so it shares the interrupt. See #17063.
+        cg.add_build_flag("-DFL_RMT5_INTERRUPT_LEVEL=0")
+    else:
+        cg.add_library("fastled/FastLED", "3.10.10")
     await light.register_light(var, config)
     return var

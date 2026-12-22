@@ -1,10 +1,11 @@
 import os
 from pathlib import Path
+import subprocess
+import sys
 from unittest.mock import patch
 
 from hypothesis import given
 import pytest
-from strategies import mac_addr_strings
 
 from esphome import const, core
 from esphome.cpp_generator import (
@@ -17,6 +18,7 @@ from esphome.cpp_generator import (
     RawExpression,
     RawStatement,
 )
+from tests.unit_tests.strategies import mac_addr_strings
 
 
 class TestHexInt:
@@ -222,6 +224,31 @@ class TestLambda:
         target = core.Lambda(value)
 
         assert str(target) is value.value
+
+    def test_init__expression_initializer(self):
+        from esphome.cpp_generator import RawExpression
+
+        target = core.Lambda(RawExpression("foo()"))
+
+        assert target.value == "foo();"
+
+    def test_init__other_initializer(self):
+        target = core.Lambda(123)
+
+        assert target.value == 123
+
+    def test_init_from_str_does_not_import_codegen(self):
+        """The validated-config cache revives Lambdas on the upload fast path."""
+        # sys.exit rather than assert so ambient PYTHONOPTIMIZE can't strip it.
+        check = (
+            "import sys; from esphome.core import Lambda; "
+            "Lambda('return 1;'); "
+            "sys.exit('codegen leaked' if 'esphome.cpp_generator' in sys.modules else 0)"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", check], capture_output=True, text=True, check=False
+        )
+        assert result.returncode == 0, result.stderr
 
     def test_parts(self):
         target = core.Lambda(SAMPLE_LAMBDA.strip())
@@ -563,6 +590,66 @@ class TestEsphomeCore:
 
         assert t == other
 
+    def test_reset_clears_build_state_keeps_session_flags(self) -> None:
+        """reset() restores every build field and keeps the session flags."""
+        session = {"vscode", "testing_mode", "verbose", "quiet", "id_classes"}
+        fresh = core.EsphomeCore().__dict__
+        target = core.EsphomeCore()
+        sentinels = {name: object() for name in target.__dict__}
+        for name, value in sentinels.items():
+            setattr(target, name, value)
+
+        target.reset()
+
+        after = target.__dict__
+        assert after.keys() == fresh.keys()
+        for name in session:
+            assert after[name] is sentinels[name], name
+        # No __eq__ on the loop; a sentinel left in place would fail this
+        assert isinstance(after["event_loop"], core._FakeEventLoop)
+        for name in fresh.keys() - session - {"event_loop"}:
+            assert after[name] == fresh[name], name
+
+    def test_get_variable_with_full_id__registered(
+        self, target: core.EsphomeCore
+    ) -> None:
+        """The registered ID (with its type) comes back for a bare searching ID."""
+        full_id = core.ID("foo", is_declaration=True, type="FooType")
+        target.register_variable(full_id, "obj")
+
+        lookup = target._get_variable_with_full_id_generator(core.ID("foo"))
+        with pytest.raises(StopIteration) as result:
+            next(lookup)
+        found_id, obj = result.value.value
+        assert found_id is full_id
+        assert found_id.type == "FooType"
+        assert obj == "obj"
+
+    def test_get_variable_with_full_id__registered_later(
+        self, target: core.EsphomeCore
+    ) -> None:
+        """A lookup started before registration waits, then returns the registered ID."""
+        lookup = target._get_variable_with_full_id_generator(core.ID("bar"))
+        assert next(lookup) is None
+
+        full_id = core.ID("bar", is_declaration=True, type="BarType")
+        target.register_variable(full_id, "late")
+        with pytest.raises(StopIteration) as result:
+            next(lookup)
+        assert result.value.value == (full_id, "late")
+        assert result.value.value[0] is full_id
+
+    def test_reset_clears_variable_ids(self, target: core.EsphomeCore) -> None:
+        target.register_variable(core.ID("baz", is_declaration=True), "obj")
+        target.reset()
+        lookup = target._get_variable_with_full_id_generator(core.ID("baz"))
+        assert next(lookup) is None
+
+    def test_framework_version(self, target: core.EsphomeCore) -> None:
+        version = core.Version(1, 12, 0)
+        target.data[const.KEY_CORE] = {const.KEY_FRAMEWORK_VERSION: version}
+        assert target.framework_version is version
+
     def test_address__none(self, target):
         target.config = {}
         assert target.address is None
@@ -573,6 +660,26 @@ class TestEsphomeCore:
         target.config[const.CONF_ETHERNET] = {const.CONF_USE_ADDRESS: "4.3.2.1"}
 
         assert target.address == "1.2.3.4"
+
+    @pytest.mark.parametrize(
+        ("priority", "expected"),
+        [
+            (None, "10.0.0.1"),
+            ("ethernet", "10.0.0.1"),
+            ("wifi", "1.2.3.4"),
+        ],
+    )
+    def test_address__modem(
+        self, target: core.EsphomeCore, priority: str | None, expected: str
+    ) -> None:
+        target.config = {
+            const.CONF_WIFI: {const.CONF_USE_ADDRESS: "1.2.3.4"},
+            "modem": {const.CONF_USE_ADDRESS: "10.0.0.1"},
+        }
+        if priority is not None:
+            target.config["network"] = {const.CONF_PRIORITY: [{"interface": priority}]}
+
+        assert target.address == expected
 
     def test_address__ethernet(self, target):
         target.config = {}
@@ -589,6 +696,19 @@ class TestEsphomeCore:
 
         assert target.address == "test-device.local"
 
+    def test_address__host(self, target):
+        target.config = {}
+        target.config[const.PLATFORM_HOST] = {const.CONF_USE_ADDRESS: "10.0.0.100"}
+
+        assert target.address == "10.0.0.100"
+
+    def test_address__host_default(self, target):
+        target.config = {}
+        target.config[const.PLATFORM_HOST] = {}
+        target.name = "test-device"
+
+        assert target.address == "test-device.local"
+
     def test_is_esp32(self, target):
         target.data[const.KEY_CORE] = {const.KEY_TARGET_PLATFORM: "esp32"}
 
@@ -600,6 +720,66 @@ class TestEsphomeCore:
 
         assert target.is_esp32 is False
         assert target.is_esp8266 is True
+
+    def test_is_rp2(self, target):
+        """The canonical RP2 family gate flips on for the rp2 platform."""
+        target.data[const.KEY_CORE] = {const.KEY_TARGET_PLATFORM: "rp2"}
+
+        assert target.is_rp2 is True
+        assert target.is_esp32 is False
+        assert target.is_esp8266 is False
+
+    def test_is_stm32(self, target: core.EsphomeCore) -> None:
+        target.data[const.KEY_CORE] = {const.KEY_TARGET_PLATFORM: "stm32"}
+
+        assert target.is_stm32 is True
+        assert target.is_nrf52 is False
+
+    def test_is_rp2040_deprecated_alias_matches_is_rp2(self, target, caplog):
+        """``is_rp2040`` is kept as a deprecation shim that returns whatever
+        ``is_rp2`` returns; both must agree across platform values. A
+        one-shot deprecation warning is emitted on first access and
+        deduped via ``CORE.data`` for the rest of the run."""
+        import logging
+
+        target.data[const.KEY_CORE] = {const.KEY_TARGET_PLATFORM: "rp2"}
+        with caplog.at_level(logging.WARNING, logger="esphome.core"):
+            assert target.is_rp2040 is True
+            assert target.is_rp2040 == target.is_rp2
+
+            warnings = [r for r in caplog.records if "is_rp2040" in r.message]
+            assert len(warnings) == 1
+            assert "2027.7.0" in warnings[0].message
+
+        # Reset the dedupe so the False-platform branch also runs the shim.
+        target.data.pop("_core_is_rp2040_deprecated_warned", None)
+        target.data[const.KEY_CORE] = {const.KEY_TARGET_PLATFORM: "esp32"}
+        assert target.is_rp2040 is False
+        assert target.is_rp2040 == target.is_rp2
+
+    def test_firmware_bin__default(self, target):
+        """Default platforms produce <pioenvs>/<name>/firmware.bin."""
+        target.name = "test-device"
+        target.data[const.KEY_CORE] = {const.KEY_TARGET_PLATFORM: "esp32"}
+        assert target.firmware_bin == Path(
+            "foo/build/.pioenvs/test-device/firmware.bin"
+        )
+
+    def test_firmware_bin__libretiny(self, target):
+        """The libretiny platform produces firmware.uf2."""
+        target.name = "test-device"
+        target.data[const.KEY_CORE] = {const.KEY_TARGET_PLATFORM: "bk72xx"}
+        assert target.firmware_bin == Path(
+            "foo/build/.pioenvs/test-device/firmware.uf2"
+        )
+
+    def test_firmware_bin__host(self, target):
+        """Host platform produces a native ELF/Mach-O named `program`,
+        not firmware.bin -- needed for `esphome upload` to find the
+        right artifact for the host OTA backend."""
+        target.name = "test-device"
+        target.data[const.KEY_CORE] = {const.KEY_TARGET_PLATFORM: "host"}
+        assert target.firmware_bin == Path("foo/build/.pioenvs/test-device/program")
 
     @pytest.mark.skipif(os.name == "nt", reason="Unix-specific test")
     def test_data_dir_default_unix(self, target):
@@ -791,55 +971,10 @@ class TestEsphomeCore:
 
         assert target.has_networking is False
 
-    def test_add_library__esp32_arduino_enables_disabled_library(self, target):
-        """Test add_library auto-enables Arduino libraries on ESP32 Arduino builds."""
+    def test_add_library__does_not_enable_arduino_library(self, target):
+        """add_library only records the library; esp32 enables Arduino libraries itself."""
         target.data[const.KEY_CORE] = {
             const.KEY_TARGET_PLATFORM: "esp32",
-            const.KEY_TARGET_FRAMEWORK: "arduino",
-        }
-
-        library = core.Library("WiFi", None)
-
-        with patch("esphome.components.esp32._enable_arduino_library") as mock_enable:
-            target.add_library(library)
-            mock_enable.assert_called_once_with("WiFi")
-
-        assert "WiFi" in target.platformio_libraries
-
-    def test_add_library__esp32_arduino_ignores_non_arduino_library(self, target):
-        """Test add_library doesn't enable libraries not in ARDUINO_DISABLED_LIBRARIES."""
-        target.data[const.KEY_CORE] = {
-            const.KEY_TARGET_PLATFORM: "esp32",
-            const.KEY_TARGET_FRAMEWORK: "arduino",
-        }
-
-        library = core.Library("SomeOtherLib", "1.0.0")
-
-        with patch("esphome.components.esp32._enable_arduino_library") as mock_enable:
-            target.add_library(library)
-            mock_enable.assert_not_called()
-
-        assert "SomeOtherLib" in target.platformio_libraries
-
-    def test_add_library__esp32_idf_does_not_enable_arduino_library(self, target):
-        """Test add_library doesn't auto-enable Arduino libraries on ESP32 IDF builds."""
-        target.data[const.KEY_CORE] = {
-            const.KEY_TARGET_PLATFORM: "esp32",
-            const.KEY_TARGET_FRAMEWORK: "esp-idf",
-        }
-
-        library = core.Library("WiFi", None)
-
-        with patch("esphome.components.esp32._enable_arduino_library") as mock_enable:
-            target.add_library(library)
-            mock_enable.assert_not_called()
-
-        assert "WiFi" in target.platformio_libraries
-
-    def test_add_library__esp8266_does_not_enable_arduino_library(self, target):
-        """Test add_library doesn't auto-enable Arduino libraries on ESP8266."""
-        target.data[const.KEY_CORE] = {
-            const.KEY_TARGET_PLATFORM: "esp8266",
             const.KEY_TARGET_FRAMEWORK: "arduino",
         }
 
@@ -863,20 +998,140 @@ class TestEsphomeCore:
         target.testing_ensure_platform_registered("sensor")
         assert target.platform_counts["sensor"] == 3
 
-    def test_add_library__extracts_short_name_from_path(self, target):
-        """Test add_library extracts short name from library paths like owner/lib."""
-        target.data[const.KEY_CORE] = {
-            const.KEY_TARGET_PLATFORM: "esp32",
-            const.KEY_TARGET_FRAMEWORK: "arduino",
-        }
+    def test_bootloader_bin__native_idf(self, target):
+        """Native ESP-IDF builds emit the bootloader under build/bootloader/bootloader.bin."""
+        target.toolchain = const.Toolchain.ESP_IDF
 
+        assert target.bootloader_bin == Path(
+            "foo/build/build/bootloader/bootloader.bin"
+        )
+
+    def test_bootloader_bin__platformio(self, target):
+        """For PlatformIO builds bootloader.bin lives in the env-specific .pioenvs directory."""
+        target.name = "test-device"
+        target.toolchain = const.Toolchain.PLATFORMIO
+
+        assert target.bootloader_bin == Path(
+            "foo/build/.pioenvs/test-device/bootloader.bin"
+        )
+
+    def test_using_toolchain_sdk_nrf(self, target):
+        """using_toolchain_sdk_nrf is True only for the SDK_NRF toolchain."""
+        target.toolchain = const.Toolchain.SDK_NRF
+        assert target.using_toolchain_sdk_nrf is True
+        target.toolchain = const.Toolchain.ESP_IDF
+        assert target.using_toolchain_sdk_nrf is False
+
+    def test_using_toolchain_zephyr(self, target: core.EsphomeCore) -> None:
+        """using_toolchain_zephyr is True only for the ZEPHYR toolchain."""
+        target.toolchain = const.Toolchain.ZEPHYR
+        assert target.using_toolchain_zephyr is True
+        target.toolchain = const.Toolchain.SDK_NRF
+        assert target.using_toolchain_zephyr is False
+
+    def test_using_toolchain_arduino(self, target):
+        """A toolchain choice, distinct from the arduino target framework."""
+        target.toolchain = const.Toolchain.ARDUINO
+        assert target.using_toolchain_arduino is True
+        target.toolchain = const.Toolchain.PLATFORMIO
+        assert target.using_toolchain_arduino is False
+
+    def test_using_native_toolchain(self, target):
+        """True exactly for the toolchains that never read platformio.ini."""
+        target.toolchain = const.Toolchain.ESP_IDF
+        assert target.using_native_toolchain is True
+        target.toolchain = const.Toolchain.ARDUINO
+        assert target.using_native_toolchain is True
+        target.toolchain = const.Toolchain.PLATFORMIO
+        assert target.using_native_toolchain is False
+        target.toolchain = const.Toolchain.SDK_NRF
+        assert target.using_native_toolchain is True
+
+    def test_using_toolchain_host(self, target):
+        """The host's only toolchain: the system compiler driven by ninja."""
+        target.toolchain = const.Toolchain.HOST
+        assert target.using_toolchain_host is True
+        assert target.using_native_toolchain is True
+        target.toolchain = const.Toolchain.PLATFORMIO
+        assert target.using_toolchain_host is False
+
+    def test_add_library__extracts_short_name_from_path(self, target):
+        """Test add_library keys libraries like owner/lib by their short name."""
         library = core.Library("arduino/Wire", None)
 
-        with patch("esphome.components.esp32._enable_arduino_library") as mock_enable:
-            target.add_library(library)
-            mock_enable.assert_called_once_with("Wire")
+        target.add_library(library)
 
-        assert "Wire" in target.platformio_libraries
+        assert target.platformio_libraries["Wire"] is library
+
+    @pytest.mark.parametrize(
+        "toolchain", [const.Toolchain.ESP_IDF, const.Toolchain.SDK_NRF]
+    )
+    def test_add_build_unflag__warns_on_native_cmake_toolchains(
+        self, target, caplog: pytest.LogCaptureFixture, toolchain: const.Toolchain
+    ) -> None:
+        """Build unflags are not consumed by the native IDF and nRF52 build
+        generators, so adding one on those toolchains warns; PlatformIO stays
+        silent."""
+        target.toolchain = const.Toolchain.PLATFORMIO
+        target.add_build_unflag("-fno-rtti")
+        assert "ignored" not in caplog.text
+
+        target.toolchain = toolchain
+        target.add_build_unflag("-fno-exceptions")
+        assert (
+            "Build unflag -fno-exceptions is ignored when building with the "
+            f"native '{toolchain.value}' toolchain" in caplog.text
+        )
+        # The unflag is still recorded either way.
+        assert target.build_unflags == {"-fno-rtti", "-fno-exceptions"}
+
+    def test_add_cmake_arg(self, target) -> None:
+        target.add_cmake_arg("EXCLUDE_COMPONENTS", "unity;esp_lcd")
+        assert target.cmake_args == {"EXCLUDE_COMPONENTS": "unity;esp_lcd"}
+
+    @pytest.mark.parametrize("name", ["", "BAD NAME", 'A"B', "A(B)", "1ABC"])
+    def test_add_cmake_arg__rejects_invalid_name(self, target, name: str) -> None:
+        with pytest.raises(ValueError, match="Invalid CMake arg name"):
+            target.add_cmake_arg(name, "value")
+
+    @pytest.mark.parametrize("value", ["a b", "a\tb", 'a"b', "a'b", "a${FOO}b"])
+    def test_add_cmake_arg__rejects_invalid_value(self, target, value: str) -> None:
+        """Whitespace and quotes are rejected (the PlatformIO backend passes
+        args as one space-joined string, which would split such a value), and
+        so is '$' (expanded differently by CMake and PlatformIO)."""
+        with pytest.raises(ValueError, match="must not contain"):
+            target.add_cmake_arg("MY_ARG", value)
+
+    def test_add_cmake_arg__warns_on_overwrite(
+        self, target, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Re-registering with a different value is last-writer-wins; warn so
+        the silently dropped value is diagnosable."""
+        target.add_cmake_arg("MY_ARG", "one")
+        target.add_cmake_arg("MY_ARG", "one")
+        assert "overwriting" not in caplog.text
+
+        target.add_cmake_arg("MY_ARG", "two")
+        assert (
+            "CMake arg MY_ARG already set to one; overwriting with two" in caplog.text
+        )
+        assert target.cmake_args == {"MY_ARG": "two"}
+
+
+def test_core_data_accessor_creates_entry_once() -> None:
+    get = core.core_data_accessor("test_domain", list[int])
+
+    assert "test_domain" not in core.CORE.data
+    first = get()
+
+    assert get() is first
+    assert core.CORE.data["test_domain"] is first
+
+
+def test_core_data_accessor_keeps_existing_entry() -> None:
+    core.CORE.data["test_domain"] = {"a": 1}
+
+    assert core.core_data_accessor("test_domain", dict)() == {"a": 1}
 
 
 def test_wrap_in_iifes_empty_input() -> None:

@@ -3,65 +3,41 @@
 #include "api_server.h"
 #ifdef USE_API
 #ifdef USE_API_HOMEASSISTANT_SERVICES
-#include <functional>
+#include <string>
+#include <type_traits>
 #include <utility>
-#include <vector>
 #include "api_pb2.h"
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
 #include "esphome/components/json/json_util.h"
 #endif
 #include "esphome/core/automation.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/progmem.h"
 #include "esphome/core/string_ref.h"
 
 namespace esphome::api {
 
-template<typename... X> class TemplatableStringValue : public TemplatableValue<std::string, X...> {
-  // Verify that const char* uses the base class STATIC_STRING optimization (no heap allocation)
-  // rather than being wrapped in a lambda. The base class constructor for const char* is more
-  // specialized than the templated constructor here, so it should be selected.
-  static_assert(std::is_constructible_v<TemplatableValue<std::string, X...>, const char *>,
-                "Base class must have const char* constructor for STATIC_STRING optimization");
+// Converts a lambda result to the string sent to Home Assistant
+template<typename T>
+  requires(!std::is_pointer_v<std::remove_cvref_t<T>>)
+std::string field_to_string(T &&val) {
+  return to_string(std::forward<T>(val));  // NOLINT
+}
+inline std::string field_to_string(const char *val) { return val ? std::string(val) : std::string(); }
+inline std::string field_to_string(std::string val) { return val; }
+inline std::string field_to_string(StringRef val) { return val.str(); }
 
- private:
-  // Helper to convert value to string - handles the case where value is already a string
-  template<typename T> static std::string value_to_string(T &&val) {
-    return to_string(std::forward<T>(val));  // NOLINT
+/// A key and value from codegen; on ESP8266 the table and its strings are in flash.
+/// The value is the constant `value`, or the result of `fn` when it is set.
+template<typename... Ts> struct HomeAssistantField {
+  const char *key;
+  const char *value;
+  std::string (*fn)(const Ts &...);
+
+  template<typename F> static constexpr HomeAssistantField from_lambda(const char *key, F /*lambda*/) {
+    return {key, nullptr, &call_lambda<F>};
   }
-
-  // Overloads for string types - needed because std::to_string doesn't support them
-  static std::string value_to_string(char *val) {
-    return val ? std::string(val) : std::string();
-  }  // For lambdas returning char* (e.g., itoa)
-  static std::string value_to_string(const char *val) { return std::string(val); }  // For lambdas returning .c_str()
-  static std::string value_to_string(const std::string &val) { return val; }
-  static std::string value_to_string(std::string &&val) { return std::move(val); }
-  static std::string value_to_string(const StringRef &val) { return val.str(); }
-  static std::string value_to_string(StringRef &&val) { return val.str(); }
-
- public:
-  TemplatableStringValue() : TemplatableValue<std::string, X...>() {}
-
-  template<typename F, enable_if_t<!is_invocable<F, X...>::value, int> = 0>
-  TemplatableStringValue(F value) : TemplatableValue<std::string, X...>(value) {}
-
-  template<typename F, enable_if_t<is_invocable<F, X...>::value, int> = 0>
-  TemplatableStringValue(F f)
-      : TemplatableValue<std::string, X...>([f](X... x) -> std::string { return value_to_string(f(x...)); }) {}
-};
-
-template<typename... Ts> class TemplatableKeyValuePair {
- public:
-  // Default constructor needed for FixedVector::emplace_back()
-  TemplatableKeyValuePair() = default;
-
-  // Keys are always string literals from YAML dictionary keys (e.g., "code", "event")
-  // and never templatable values or lambdas. Only the value parameter can be a lambda/template.
-  // Using const char* avoids std::string heap allocation - keys remain in flash.
-  template<typename T> TemplatableKeyValuePair(const char *key, T value) : key(key), value(value) {}
-
-  const char *key{nullptr};
-  TemplatableStringValue<Ts...> value;
+  template<typename F> static std::string call_lambda(const Ts &...x) { return field_to_string(F{}(x...)); }
 };
 
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
@@ -71,15 +47,16 @@ template<typename... Ts> class TemplatableKeyValuePair {
 // the callback is invoked synchronously while the message is on the stack).
 class ActionResponse {
  public:
-  ActionResponse(bool success, StringRef error_message) : success_(success), error_message_(error_message) {}
-
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
-  ActionResponse(bool success, StringRef error_message, const uint8_t *data, size_t data_len)
+  ActionResponse(bool success, StringRef error_message, const uint8_t *data = nullptr, size_t data_len = 0)
       : success_(success), error_message_(error_message) {
     if (data == nullptr || data_len == 0)
       return;
-    this->json_document_ = json::parse_json(data, data_len);
+    JsonDocument tmp = json::parse_json(data, data_len);
+    swap(this->json_document_, tmp);
   }
+#else
+  ActionResponse(bool success, StringRef error_message) : success_(success), error_message_(error_message) {}
 #endif
 
   bool is_success() const { return this->success_; }
@@ -99,214 +76,164 @@ class ActionResponse {
 #endif
 };
 
-// Callback type for action responses
-template<typename... Ts> using ActionResponseCallback = std::function<void(const ActionResponse &, Ts...)>;
 #endif
 
-template<typename... Ts> class HomeAssistantServiceCallAction : public Action<Ts...> {
- public:
-  explicit HomeAssistantServiceCallAction(APIServer *parent, bool is_event) : parent_(parent) {
-    this->flags_.is_event = is_event;
-  }
+/// Called with the request just before it is sent, and the context passed with it.
+using HomeAssistantPrepareFn = void (*)(HomeassistantActionRequest &, void *);
 
-  template<typename T> void set_service(T service) { this->service_ = service; }
+/// Builds the request from `fields` and the trigger args, calls `prepare` (when set), then sends it.
+/// `fields` is a codegen table: the action or event name (no key), then the data, data_template
+/// and variables entries. Returns false when the request was dropped.
+template<typename... Ts>
+bool send_homeassistant_fields_with(HomeAssistantPrepareFn prepare, void *context, APIServer *server, bool is_event,
+                                    const HomeAssistantField<Ts...> *fields, uint8_t data_count,
+                                    uint8_t data_template_count, uint8_t variables_count,
+                                    const std::type_identity_t<Ts> &...x) {
+  using Field = HomeAssistantField<Ts...>;
+  const size_t total = 1 + data_count + data_template_count + variables_count;
 
-  // Initialize FixedVector members - called from Python codegen with compile-time known sizes.
-  // Must be called before any add_* methods; capacity must match the number of subsequent add_* calls.
-  void init_data(size_t count) { this->data_.init(count); }
-  void init_data_template(size_t count) { this->data_template_.init(count); }
-  void init_variables(size_t count) { this->variables_.init(count); }
+  // Lambda results must live until the send; the constant strings are encoded from flash where they are
+  size_t lambda_count = 0;
+  for (size_t i = 0; i < total; i++)
+    lambda_count += fields[i].fn != nullptr;
+  FixedVector<std::string> results;
+  results.init(lambda_count);
+  auto string_ref = [](const char *str) { return ProgmemStringRef(str, ESPHOME_strlen_P(str)); };
+  auto value_ref = [&](const Field &field) {
+    if (field.fn == nullptr)
+      return string_ref(field.value);
+    results.push_back(field.fn(x...));
+    return ProgmemStringRef(StringRef(results.back()));
+  };
+  auto fill = [&](FixedVector<HomeassistantServiceMap> &dest, uint8_t count) {
+    dest.init(count);
+    for (uint8_t i = 0; i < count; i++, fields++) {
+      auto &kv = dest.emplace_back();
+      kv.key = string_ref(fields->key);
+      kv.value = value_ref(*fields);
+    }
+  };
 
-  // Keys are always string literals from the Python code generation (e.g., cg.add(var.add_data("tag_id", templ))).
-  // The value parameter can be a lambda/template, but keys are never templatable.
-  // Using const char* for keys avoids std::string heap allocation - keys remain in flash.
-  template<typename V> void add_data(const char *key, V &&value) {
-    this->add_kv_(this->data_, key, std::forward<V>(value));
-  }
-  template<typename V> void add_data_template(const char *key, V &&value) {
-    this->add_kv_(this->data_template_, key, std::forward<V>(value));
-  }
-  template<typename V> void add_variable(const char *key, V &&value) {
-    this->add_kv_(this->variables_, key, std::forward<V>(value));
-  }
+  HomeassistantActionRequest resp;
+  resp.service = value_ref(*fields++);
+  resp.is_event = is_event;
+  fill(resp.data, data_count);
+  fill(resp.data_template, data_template_count);
+  fill(resp.variables, variables_count);
+  if (prepare != nullptr)
+    prepare(resp, context);
+  return server->send_homeassistant_action(resp);
+}
 
-#ifdef USE_ESP8266
-  // On ESP8266, ESPHOME_F() returns __FlashStringHelper* (PROGMEM pointer).
-  // Store as const char* — populate_service_map copies from PROGMEM at play() time.
-  template<typename V> void add_data(const __FlashStringHelper *key, V &&value) {
-    this->add_kv_(this->data_, reinterpret_cast<const char *>(key), std::forward<V>(value));
-  }
-  template<typename V> void add_data_template(const __FlashStringHelper *key, V &&value) {
-    this->add_kv_(this->data_template_, reinterpret_cast<const char *>(key), std::forward<V>(value));
-  }
-  template<typename V> void add_variable(const __FlashStringHelper *key, V &&value) {
-    this->add_kv_(this->variables_, reinterpret_cast<const char *>(key), std::forward<V>(value));
-  }
-#endif
+/// Sends an action or event that does not wait for a response; generated actions call it.
+template<typename... Ts>
+void send_homeassistant_fields(APIServer *server, bool is_event, const HomeAssistantField<Ts...> *fields,
+                               uint8_t data_count, uint8_t data_template_count, uint8_t variables_count,
+                               const std::type_identity_t<Ts> &...x) {
+  send_homeassistant_fields_with(nullptr, nullptr, server, is_event, fields, data_count, data_template_count,
+                                 variables_count, x...);
+}
 
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
-  template<typename T> void set_response_template(T response_template) {
-    this->response_template_ = response_template;
-    this->flags_.has_response_template = true;
-  }
+/// An action whose on_success or on_error automation runs when Home Assistant responds.
+template<typename... Ts> class HomeAssistantServiceCallAction final : public Action<Ts...> {
+ public:
+  using Field = HomeAssistantField<Ts...>;
 
-  void set_wants_status() { this->flags_.wants_status = true; }
-  void set_wants_response() { this->flags_.wants_response = true; }
+  /// `fields` is a table as for `send_homeassistant_fields_with`.
+  HomeAssistantServiceCallAction(APIServer *parent, const Field *fields, uint8_t data_count,
+                                 uint8_t data_template_count, uint8_t variables_count)
+      : parent_(parent),
+        fields_(fields),
+        data_count_(data_count),
+        data_template_count_(data_template_count),
+        variables_count_(variables_count) {}
 
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
-  Trigger<JsonObjectConst, Ts...> *get_success_trigger_with_response() { return &this->success_trigger_with_response_; }
+  template<typename T> void set_response_template(T response_template) { this->response_template_ = response_template; }
+
+  /// Also asks Home Assistant for the response data
+  void set_on_success_with_response(void (*callback)(const JsonObjectConst &, const Ts &...)) {
+    this->on_success_with_response_ = callback;
+  }
 #endif
-  Trigger<Ts...> *get_success_trigger() { return &this->success_trigger_; }
-  Trigger<std::string, Ts...> *get_error_trigger() { return &this->error_trigger_; }
-#endif  // USE_API_HOMEASSISTANT_ACTION_RESPONSES
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_SUCCESS
+  void set_on_success(void (*callback)(const Ts &...)) { this->on_success_ = callback; }
+#endif
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_ERRORS
+  void set_on_error(void (*callback)(const std::string &, const Ts &...)) { this->on_error_ = callback; }
+#endif
 
   void play(const Ts &...x) override {
-    HomeassistantActionRequest resp;
-    std::string service_value = this->service_.value(x...);
-    resp.service = StringRef(service_value);
-    resp.is_event = this->flags_.is_event;
-
-    // Local storage for lambda-evaluated strings - lives until after send
-    FixedVector<std::string> data_storage;
-    FixedVector<std::string> data_template_storage;
-    FixedVector<std::string> variables_storage;
-
-    this->populate_service_map(resp.data, this->data_, data_storage, x...);
-    this->populate_service_map(resp.data_template, this->data_template_, data_template_storage, x...);
-    this->populate_service_map(resp.variables, this->variables_, variables_storage, x...);
-
-#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
     // IMPORTANT: Declare at outer scope so it lives until send_homeassistant_action returns.
     std::string response_template_value;
 #endif
-    if (this->flags_.wants_status) {
-      // Generate a unique call ID for this service call
-      static uint32_t call_id_counter = 1;
-      uint32_t call_id = call_id_counter++;
+    const uint32_t call_id = this->parent_->next_action_response_call_id();
+    auto prepare = [&](HomeassistantActionRequest &resp) {
       resp.call_id = call_id;
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
-      if (this->flags_.wants_response) {
+      if (this->on_success_with_response_ != nullptr) {
         resp.wants_response = true;
         // Set response template if provided
-        if (this->flags_.has_response_template) {
+        if (this->response_template_.has_value()) {
           response_template_value = this->response_template_.value(x...);
           resp.response_template = StringRef(response_template_value);
         }
       }
 #endif
+    };
+    // One body per Ts, shared with the sends that do not wait for a response
+    const bool sent = send_homeassistant_fields_with(
+        [](HomeassistantActionRequest &resp, void *context) { (*static_cast<decltype(prepare) *>(context))(resp); },
+        &prepare, this->parent_, false, this->fields_, this->data_count_, this->data_template_count_,
+        this->variables_count_, x...);
 
-      auto captured_args = std::make_tuple(x...);
-      this->parent_->register_action_response_callback(call_id, [this, captured_args](const ActionResponse &response) {
-        std::apply(
-            [this, &response](auto &&...args) {
-              if (response.is_success()) {
+    auto captured_args = std::make_tuple(x...);
+    this->parent_->register_action_response_callback(
+        call_id, sent, [this, captured_args](const ActionResponse &response) {
+          std::apply(
+              [this, &response](auto &&...args) {
+                if (response.is_success()) {
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
-                if (this->flags_.wants_response) {
-                  this->success_trigger_with_response_.trigger(response.get_json(), args...);
-                } else
+                  if (this->on_success_with_response_ != nullptr) {
+                    this->on_success_with_response_(response.get_json(), args...);
+                    return;
+                  }
 #endif
-                {
-                  this->success_trigger_.trigger(args...);
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_SUCCESS
+                  if (this->on_success_ != nullptr)
+                    this->on_success_(args...);
+#endif
+                  return;
                 }
-              } else {
-                this->error_trigger_.trigger(response.get_error_message(), args...);
-              }
-            },
-            captured_args);
-      });
-    }
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_ERRORS
+                if (this->on_error_ != nullptr)
+                  this->on_error_(response.get_error_message(), args...);
 #endif
-
-    this->parent_->send_homeassistant_action(resp);
+              },
+              captured_args);
+        });
   }
 
  protected:
-  // Helper to add key-value pairs to FixedVectors
-  // Keys are always string literals (const char*), values can be lambdas/templates
-  template<typename V> void add_kv_(FixedVector<TemplatableKeyValuePair<Ts...>> &vec, const char *key, V &&value) {
-    auto &kv = vec.emplace_back();
-    kv.key = key;
-    kv.value = std::forward<V>(value);
-  }
-
-  template<typename VectorType, typename SourceType>
-  static void populate_service_map(VectorType &dest, SourceType &source, FixedVector<std::string> &value_storage,
-                                   Ts... x) {
-    dest.init(source.size());
-
-#ifdef USE_ESP8266
-    // On ESP8266, all static strings from codegen are FLASH_STRING (PROGMEM),
-    // so is_static_string() is always false — the zero-copy STATIC_STRING fast
-    // path from the non-ESP8266 branch cannot trigger. We copy all keys and
-    // values unconditionally: keys via _P functions (may be in PROGMEM), values
-    // via value() which handles FLASH_STRING internally.
-    value_storage.init(source.size() * 2);
-
-    for (auto &it : source) {
-      auto &kv = dest.emplace_back();
-
-      // Key: copy from possible PROGMEM
-      {
-        size_t key_len = strlen_P(it.key);
-        value_storage.push_back(std::string(key_len, '\0'));
-        memcpy_P(value_storage.back().data(), it.key, key_len);
-        kv.key = StringRef(value_storage.back());
-      }
-
-      // Value: value() handles FLASH_STRING via _P functions internally
-      value_storage.push_back(it.value.value(x...));
-      kv.value = StringRef(value_storage.back());
-    }
-#else
-    // On non-ESP8266, strings are directly readable from flash-mapped memory.
-    // Count non-static strings to allocate exact storage needed.
-    size_t lambda_count = 0;
-    for (const auto &it : source) {
-      if (!it.value.is_static_string()) {
-        lambda_count++;
-      }
-    }
-    value_storage.init(lambda_count);
-
-    for (auto &it : source) {
-      auto &kv = dest.emplace_back();
-      kv.key = StringRef(it.key);
-
-      if (it.value.is_static_string()) {
-        // Static string — pointer directly readable, zero allocation
-        kv.value = StringRef(it.value.get_static_string());
-      } else {
-        // Lambda — evaluate and store result
-        value_storage.push_back(it.value.value(x...));
-        kv.value = StringRef(value_storage.back());
-      }
-    }
-#endif
-  }
-
   APIServer *parent_;
-  TemplatableStringValue<Ts...> service_{};
-  FixedVector<TemplatableKeyValuePair<Ts...>> data_;
-  FixedVector<TemplatableKeyValuePair<Ts...>> data_template_;
-  FixedVector<TemplatableKeyValuePair<Ts...>> variables_;
-#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
+  const Field *fields_;
+  uint8_t data_count_;
+  uint8_t data_template_count_;
+  uint8_t variables_count_;
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
-  TemplatableStringValue<Ts...> response_template_{""};
-  Trigger<JsonObjectConst, Ts...> success_trigger_with_response_;
+  TemplatableValue<std::string, Ts...> response_template_{};
+  void (*on_success_with_response_)(const JsonObjectConst &, const Ts &...){nullptr};
 #endif  // USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
-  Trigger<Ts...> success_trigger_;
-  Trigger<std::string, Ts...> error_trigger_;
-#endif  // USE_API_HOMEASSISTANT_ACTION_RESPONSES
-
-  struct Flags {
-    uint8_t is_event : 1;
-    uint8_t wants_status : 1;
-    uint8_t wants_response : 1;
-    uint8_t has_response_template : 1;
-    uint8_t reserved : 5;
-  } flags_{0};
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_SUCCESS
+  void (*on_success_)(const Ts &...){nullptr};
+#endif
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_ERRORS
+  void (*on_error_)(const std::string &, const Ts &...){nullptr};
+#endif
 };
+#endif  // USE_API_HOMEASSISTANT_ACTION_RESPONSES
 
 }  // namespace esphome::api
 

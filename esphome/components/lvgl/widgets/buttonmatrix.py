@@ -1,15 +1,15 @@
 from esphome import automation
 import esphome.codegen as cg
-from esphome.components.const import CONF_ROWS
+from esphome.components.const import CONF_BUTTONS, CONF_ROWS
 from esphome.components.key_provider import KeyProvider
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_ITEMS, CONF_TEXT, CONF_WIDTH
 from esphome.cpp_generator import MockObj
+from esphome.types import Expression
 
 from ..automation import action_to_code
 from ..defines import (
     BUTTONMATRIX_CTRLS,
-    CONF_BUTTONS,
     CONF_CONTROL,
     CONF_KEY_CODE,
     CONF_MAIN,
@@ -17,10 +17,10 @@ from ..defines import (
     CONF_PAD_COLUMN,
     CONF_PAD_ROW,
     CONF_SELECTED,
+    get_widget_map,
 )
-from ..helpers import lvgl_components_required
 from ..lv_validation import key_code, lv_bool, padding
-from ..lvcode import lv, lv_add, lv_expr
+from ..lvcode import lv, lv_add, lv_expr, lvgl_static
 from ..schemas import automation_schema
 from ..types import (
     LV_BTNMATRIX_CTRL,
@@ -28,11 +28,10 @@ from ..types import (
     LvBoolean,
     LvCompound,
     LvType,
-    ObjUpdateAction,
     char_ptr,
     lv_pseudo_button_t,
 )
-from . import Widget, WidgetType, get_widgets, widget_map
+from . import Widget, WidgetType, get_widgets
 from .button import lv_button_t
 
 CONF_BUTTONMATRIX = "buttonmatrix"
@@ -42,6 +41,7 @@ LvButtonMatrixButton = LvBoolean(
     str(cg.uint16),
     parents=(lv_pseudo_button_t,),
 )
+_CTRL_KEYS = tuple(k.lower() for k in BUTTONMATRIX_CTRLS.choices)
 BUTTONMATRIX_BUTTON_SCHEMA = cv.Schema(
     {
         cv.Optional(CONF_TEXT): cv.string,
@@ -49,9 +49,7 @@ BUTTONMATRIX_BUTTON_SCHEMA = cv.Schema(
         cv.GenerateID(): cv.declare_id(LvButtonMatrixButton),
         cv.Optional(CONF_WIDTH, default=1): cv.positive_int,
         cv.Optional(CONF_CONTROL): cv.ensure_list(
-            cv.Schema(
-                {cv.Optional(k.lower()): cv.boolean for k in BUTTONMATRIX_CTRLS.choices}
-            )
+            cv.Schema(cv.indexed_keys(_CTRL_KEYS, cv.boolean))
         ),
     }
 ).extend(automation_schema(lv_button_t))
@@ -98,7 +96,7 @@ class MatrixButton(Widget):
     @staticmethod
     def create_button(id, parent, config: dict, index):
         w = MatrixButton(id, parent, config, index)
-        widget_map[id] = w
+        get_widget_map()[id] = w
         return w
 
     def __init__(self, id, parent: Widget, config, index):
@@ -120,13 +118,13 @@ class MatrixButton(Widget):
         state = self.map_ctrls(state)
         return lv_expr.buttonmatrix_has_button_ctrl(self.obj, self.index, state)
 
-    def add_state(self, state):
-        state = self.map_ctrls(state)
-        return lv.buttonmatrix_set_button_ctrl(self.obj, self.index, state)
-
-    def clear_state(self, state):
-        state = self.map_ctrls(state)
-        return lv.buttonmatrix_clear_button_ctrl(self.obj, self.index, state)
+    def set_state(self, state: MockObj, value: bool | Expression):
+        ctrl = self.map_ctrls(state)
+        lv_add(
+            lvgl_static.lv_buttonmatrix_set_button_ctrl_value(
+                self.obj, self.index, ctrl, value
+            )
+        )
 
     def is_pressed(self):
         return self.is_selected() & self.parent.has_state(LV_STATE.PRESSED)
@@ -187,11 +185,9 @@ class ButtonMatrixType(WidgetType):
             (CONF_MAIN, CONF_ITEMS),
             BUTTONMATRIX_SCHEMA,
             {},
-            lv_name="buttonmatrix",
         )
 
     async def to_code(self, w: Widget, config):
-        lvgl_components_required.add("BUTTONMATRIX")
         if CONF_ROWS not in config:
             return
         text_list, ctrl_list, width_list, key_list = await get_button_data(
@@ -222,17 +218,12 @@ buttonmatrix_spec = ButtonMatrixType()
 
 @automation.register_action(
     "lvgl.matrix.button.update",
-    ObjUpdateAction,
+    automation.ApplyAction,
     cv.Schema(
         {
             cv.Optional(CONF_WIDTH): cv.positive_int,
             cv.Optional(CONF_CONTROL): cv.ensure_list(
-                cv.Schema(
-                    {
-                        cv.Optional(k.lower()): cv.boolean
-                        for k in BUTTONMATRIX_CTRLS.choices
-                    }
-                ),
+                cv.Schema(cv.indexed_keys(_CTRL_KEYS, cv.boolean)),
             ),
             cv.Required(CONF_ID): cv.ensure_list(
                 cv.maybe_simple_value(
@@ -272,5 +263,5 @@ async def button_update_to_code(config, action_id, template_arg, args):
                 )
 
     return await action_to_code(
-        widgets, do_button_update, action_id, template_arg, args, config
+        widgets, do_button_update, action_id, template_arg, args
     )

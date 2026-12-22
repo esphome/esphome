@@ -1,0 +1,34 @@
+name: Close PR from fork default branch
+
+# Closes a pull request opened from a fork's default branch, with a comment
+# asking for a feature branch. Details: esphome/workflows
+# close-pr-from-fork-default-branch.yml.
+
+on:
+  workflow_run:
+    workflows: [PR event]
+    types: [completed]
+  schedule:
+    - cron: "17 * * * *"  # catches doorbell runs that were held for approval
+  workflow_dispatch:
+    inputs:
+      pr-number:
+        description: Pull request number
+        required: true
+
+permissions: {}
+
+jobs:
+  close:
+    name: Close PR from fork default branch
+    # yamllint disable-line rule:line-length
+    uses: esphome/workflows/.github/workflows/close-pr-from-fork-default-branch.yml@d15f17137d75eb3dd525f0d06ba531f93687bffc  # 2026.12.3
+    permissions:
+      contents: read  # the shared workflow checks out its own script
+      issues: write  # GITHUB_TOKEN fallback comment; the shared workflow declares it, so the caller must grant it
+      pull-requests: write  # read and check the PR; GITHUB_TOKEN fallback close
+    with:
+      pr-number: ${{ inputs.pr-number }}
+      app-client-id: ${{ vars.ESPHOME_GITHUB_APP_CLIENT_ID }}
+    secrets:
+      ESPHOME_GITHUB_APP_PRIVATE_KEY: ${{ secrets.ESPHOME_GITHUB_APP_PRIVATE_KEY }}

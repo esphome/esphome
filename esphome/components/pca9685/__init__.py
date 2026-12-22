@@ -1,27 +1,21 @@
 import esphome.codegen as cg
 from esphome.components import i2c
 import esphome.config_validation as cv
-from esphome.const import (
-    CONF_EXTERNAL_CLOCK_INPUT,
-    CONF_FREQUENCY,
-    CONF_ID,
-    CONF_PHASE_BALANCER,
-)
+from esphome.const import CONF_EXTERNAL_CLOCK_INPUT, CONF_FREQUENCY, CONF_PHASE_BALANCER
+from esphome.types import ConfigType
 
 DEPENDENCIES = ["i2c"]
+DOMAIN = "pca9685"
 MULTI_CONF = True
 
 pca9685_ns = cg.esphome_ns.namespace("pca9685")
 PCA9685Output = pca9685_ns.class_("PCA9685Output", cg.Component, i2c.I2CDevice)
 
 phase_balancer = pca9685_ns.enum("PhaseBalancer", is_class=True)
-PHASE_BALANCERS = {
-    "none": phase_balancer.NONE,
-    "linear": phase_balancer.LINEAR,
-}
+PHASE_BALANCERS = phase_balancer.options("none", "linear")
 
 
-def validate_frequency(config):
+def validate_frequency(config: ConfigType) -> ConfigType:
     if config[CONF_EXTERNAL_CLOCK_INPUT]:
         if CONF_FREQUENCY in config:
             raise cv.Invalid(
@@ -52,11 +46,8 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-async def to_code(config):
-    var = cg.new_Pvariable(config[CONF_ID])
-    if CONF_FREQUENCY in config:
-        cg.add(var.set_frequency(config[CONF_FREQUENCY]))
+async def to_code(config: ConfigType) -> None:
+    var = await i2c.new_i2c_component(config)
+    cg.add_optional(var.set_frequency, config.get(CONF_FREQUENCY))
     cg.add(var.set_extclk(config[CONF_EXTERNAL_CLOCK_INPUT]))
     cg.add(var.set_phase_balancer(config[CONF_PHASE_BALANCER]))
-    await cg.register_component(var, config)
-    await i2c.register_i2c_device(var, config)

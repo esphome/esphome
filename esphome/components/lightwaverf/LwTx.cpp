@@ -11,8 +11,7 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
-namespace esphome {
-namespace lightwaverf {
+namespace esphome::lightwaverf {
 
 static const uint8_t TX_NIBBLE[] = {0xF6, 0xEE, 0xED, 0xEB, 0xDE, 0xDD, 0xDB, 0xBE,
                                     0xBD, 0xBB, 0xB7, 0x7E, 0x7D, 0x7B, 0x77, 0x6F};
@@ -115,8 +114,8 @@ void LwTx::lwtx_send(const std::vector<uint8_t> &msg) {
   if (this->tx_translate) {
     for (uint8_t i = 0; i < TX_MSGLEN; i++) {
       this->tx_buf[i] = TX_NIBBLE[msg[i] & 0xF];
-      ESP_LOGD("lightwaverf.sensor", "%x ", msg[i]);
     }
+    ESP_LOGD_HEX("lightwaverf.sensor", msg.data(), TX_MSGLEN, TX_MSGLEN, "Sending %s");
   } else {
     // memcpy(tx_buf, msg, tx_msglen);
   }
@@ -208,6 +207,5 @@ void LwTx::lw_timer_stop() {
   }
 }
 
-}  // namespace lightwaverf
-}  // namespace esphome
+}  // namespace esphome::lightwaverf
 #endif

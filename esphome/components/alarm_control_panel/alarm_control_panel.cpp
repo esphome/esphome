@@ -10,7 +10,7 @@
 
 namespace esphome::alarm_control_panel {
 
-static const char *const TAG = "alarm_control_panel";
+ESPHOME_LOG_TAG(TAG, "alarm_control_panel");
 
 AlarmControlPanelCall AlarmControlPanel::make_call() { return AlarmControlPanelCall(this); }
 
@@ -31,7 +31,7 @@ void AlarmControlPanel::publish_state(AlarmControlPanelState state) {
   this->last_update_ = millis();
   if (state != this->current_state_) {
     auto prev_state = this->current_state_;
-    ESP_LOGV(TAG, "'%s' >> %s (was %s)", this->get_name().c_str(),
+    ESP_LOGV(TAG, "'%s' >> %s (was %s)", LOG_STR_ARG(this->get_log_name()),
              LOG_STR_ARG(alarm_control_panel_state_to_string(state)),
              LOG_STR_ARG(alarm_control_panel_state_to_string(prev_state)));
     this->current_state_ = state;
@@ -44,10 +44,12 @@ void AlarmControlPanel::publish_state(AlarmControlPanelState state) {
     if (prev_state == ACP_STATE_TRIGGERED) {
       this->cleared_callback_.call();
     }
+#ifdef USE_ALARM_CONTROL_PANEL_PREFERENCES
     if (state == this->desired_state_) {
       // only store when in the desired state
       this->pref_.save(&state);
     }
+#endif
   }
 }
 

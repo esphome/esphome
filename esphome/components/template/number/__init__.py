@@ -3,7 +3,7 @@ import esphome.codegen as cg
 from esphome.components import number
 import esphome.config_validation as cv
 from esphome.const import (
-    CONF_ID,
+    CONF_DEVICE_CLASS,
     CONF_INITIAL_VALUE,
     CONF_LAMBDA,
     CONF_MAX_VALUE,
@@ -12,10 +12,13 @@ from esphome.const import (
     CONF_RESTORE_VALUE,
     CONF_SET_ACTION,
     CONF_STEP,
+    CONF_UNIT_OF_MEASUREMENT,
 )
 
 from .. import template_ns
 
+# The root package holds the shared set_action.h header.
+AUTO_LOAD = ["template"]
 TemplateNumber = template_ns.class_(
     "TemplateNumber", number.Number, cg.PollingComponent
 )
@@ -46,7 +49,12 @@ def validate(config):
 
 
 CONFIG_SCHEMA = cv.All(
-    number.number_schema(TemplateNumber)
+    cv.with_visibility(
+        number.number_schema(TemplateNumber),
+        cv.Visibility.UI,
+        CONF_DEVICE_CLASS,
+        CONF_UNIT_OF_MEASUREMENT,
+    )
     .extend(
         {
             cv.Required(CONF_MAX_VALUE): cv.float_,
@@ -66,8 +74,7 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config):
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await number.register_number(
         var,
         config,
@@ -85,10 +92,15 @@ async def to_code(config):
     else:
         cg.add(var.set_optimistic(config[CONF_OPTIMISTIC]))
         cg.add(var.set_initial_value(config[CONF_INITIAL_VALUE]))
-        if CONF_RESTORE_VALUE in config:
-            cg.add(var.set_restore_value(config[CONF_RESTORE_VALUE]))
+        if restore := config.get(CONF_RESTORE_VALUE):
+            cg.add_define("USE_TEMPLATE_NUMBER_PREFERENCES")
+        cg.add_optional(var.set_restore_value, restore)
 
-    if CONF_SET_ACTION in config:
-        await automation.build_automation(
-            var.get_set_trigger(), [(float, "x")], config[CONF_SET_ACTION]
+    if (set_action := config.get(CONF_SET_ACTION)) is not None:
+        cg.add_define("USE_TEMPLATE_NUMBER_SET_ACTION")
+        args = [(float, "x")]
+        cg.add(
+            var.set_set_action(
+                await automation.build_trigger_callback(args, set_action, args)
+            )
         )

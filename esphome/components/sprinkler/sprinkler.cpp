@@ -1,4 +1,3 @@
-#include "automation.h"
 #include "sprinkler.h"
 
 #include "esphome/core/application.h"
@@ -10,22 +9,18 @@
 
 namespace esphome::sprinkler {
 
-static const char *const TAG = "sprinkler";
+ESPHOME_LOG_TAG(TAG, "sprinkler");
 
 void SprinklerControllerNumber::setup() {
-  float value;
-  if (!this->restore_value_) {
-    value = this->initial_value_;
-  } else {
+  float value = this->initial_value_;
+#ifdef USE_SPRINKLER_NUMBER_PREFERENCES
+  if (this->restore_value_) {
     this->pref_ = this->make_entity_preference<float>();
     if (!this->pref_.load(&value)) {
-      if (!std::isnan(this->initial_value_)) {
-        value = this->initial_value_;
-      } else {
-        value = this->traits.get_min_value();
-      }
+      value = !std::isnan(this->initial_value_) ? this->initial_value_ : this->traits.get_min_value();
     }
   }
+#endif
   this->publish_state(value);
 }
 
@@ -34,8 +29,10 @@ void SprinklerControllerNumber::control(float value) {
 
   this->publish_state(value);
 
+#ifdef USE_SPRINKLER_NUMBER_PREFERENCES
   if (this->restore_value_)
     this->pref_.save(&value);
+#endif
 }
 
 void SprinklerControllerNumber::dump_config() { LOG_NUMBER("", "Sprinkler Controller Number", this); }
@@ -43,36 +40,23 @@ void SprinklerControllerNumber::dump_config() { LOG_NUMBER("", "Sprinkler Contro
 SprinklerControllerSwitch::SprinklerControllerSwitch() = default;
 
 void SprinklerControllerSwitch::loop() {
-  // Loop is only enabled when f_ has a value (see setup())
-  auto s = (*this->f_)();  // NOLINT(bugprone-unchecked-optional-access)
-  if (s.has_value()) {
-    this->publish_state(*s);
-  }
+  // Loop is only enabled for a valve or main role (see setup())
+  this->publish_state(this->controller_->controller_switch_state(this->role_));
 }
 
 void SprinklerControllerSwitch::write_state(bool state) {
-  if (this->prev_trigger_ != nullptr) {
-    this->prev_trigger_->stop_action();
+  if (this->controller_ != nullptr) {
+    this->controller_->controller_switch_written(this->role_, state);
   }
-
-  if (state) {
-    this->prev_trigger_ = &this->turn_on_trigger_;
-    this->turn_on_trigger_.trigger();
-  } else {
-    this->prev_trigger_ = &this->turn_off_trigger_;
-    this->turn_off_trigger_.trigger();
-  }
-
   this->publish_state(state);
 }
 
-void SprinklerControllerSwitch::set_state_lambda(std::function<optional<bool>()> &&f) { this->f_ = f; }
 float SprinklerControllerSwitch::get_setup_priority() const { return setup_priority::HARDWARE; }
 
 void SprinklerControllerSwitch::setup() {
   this->state = this->get_initial_state_with_restore_mode().value_or(false);
-  // Disable loop if no state lambda is set - nothing to poll
-  if (!this->f_.has_value()) {
+  // Only valve and main switches mirror a state
+  if (this->controller_ == nullptr || this->role_ == STANDBY_SWITCH) {
     this->disable_loop();
   }
 }
@@ -211,8 +195,6 @@ uint32_t SprinklerValveOperator::time_remaining() {
   return 0;  // run completed
 }
 
-SprinklerState SprinklerValveOperator::state() { return this->state_; }
-
 switch_::Switch *SprinklerValveOperator::pump_switch() {
   if ((this->controller_ == nullptr) || (this->valve_ == nullptr)) {
     return nullptr;
@@ -288,12 +270,7 @@ SprinklerValveRunRequest::SprinklerValveRunRequest(size_t valve_number, uint32_t
                                                    SprinklerValveOperator *valve_op)
     : valve_number_(valve_number), run_duration_(run_duration), valve_op_(valve_op) {}
 
-bool SprinklerValveRunRequest::has_request() { return this->has_valve_; }
 bool SprinklerValveRunRequest::has_valve_operator() { return !(this->valve_op_ == nullptr); }
-
-void SprinklerValveRunRequest::set_request_from(SprinklerValveRunRequestOrigin origin) { this->origin_ = origin; }
-
-void SprinklerValveRunRequest::set_run_duration(uint32_t run_duration) { this->run_duration_ = run_duration; }
 
 void SprinklerValveRunRequest::set_valve(size_t valve_number) {
   this->valve_number_ = valve_number;
@@ -317,8 +294,6 @@ void SprinklerValveRunRequest::reset() {
 
 uint32_t SprinklerValveRunRequest::run_duration() { return this->run_duration_; }
 
-size_t SprinklerValveRunRequest::valve() { return this->valve_number_; }
-
 optional<size_t> SprinklerValveRunRequest::valve_as_opt() {
   if (this->has_valve_) {
     return this->valve_number_;
@@ -328,15 +303,10 @@ optional<size_t> SprinklerValveRunRequest::valve_as_opt() {
 
 SprinklerValveOperator *SprinklerValveRunRequest::valve_operator() { return this->valve_op_; }
 
-SprinklerValveRunRequestOrigin SprinklerValveRunRequest::request_is_from() { return this->origin_; }
-
-Sprinkler::Sprinkler() : Sprinkler("") {}
-Sprinkler::Sprinkler(const char *name) : name_(name) {
-  // The `name` is stored for dump_config logging
-  this->timer_.init(2);
-  // Timer names only need to be unique within this component instance
-  this->timer_.push_back({"sm", false, 0, 0, [this]() { this->sm_timer_callback_(); }});
-  this->timer_.push_back({"vs", false, 0, 0, [this]() { this->valve_selection_callback_(); }});
+// The `name` is stored for dump_config logging; the scheduler keys each timer by its SprinklerTimerIndex
+Sprinkler::Sprinkler(const char *name, std::span<SprinklerValve> valves)
+    : name_(name), timer_{{{false, 0, 0}, {false, 0, 0}}} {
+  this->valve_.init(valves);
 }
 
 void Sprinkler::setup() {
@@ -361,85 +331,26 @@ void Sprinkler::loop() {
 
 void Sprinkler::add_valve(SprinklerControllerSwitch *valve_sw, SprinklerControllerSwitch *enable_sw) {
   auto new_valve_number = this->number_of_valves();
-  this->valve_.resize(new_valve_number + 1);
-  SprinklerValve *new_valve = &this->valve_[new_valve_number];
+  SprinklerValve *new_valve = this->valve_.emplace_back();
+  if (new_valve == nullptr)
+    return;
 
   new_valve->controller_switch = valve_sw;
-  new_valve->controller_switch->set_state_lambda([this, new_valve_number]() -> optional<bool> {
-    auto *valve = this->valve_switch(new_valve_number);
-    auto *pump = this->valve_pump_switch(new_valve_number);
-    if (valve == nullptr) {
-      return false;
-    }
-    if (pump != nullptr) {
-      return valve->state && pump->state;
-    }
-    return valve->state;
-  });
-
-  new_valve->valve_turn_off_automation =
-      make_unique<Automation<>>(new_valve->controller_switch->get_turn_off_trigger());
-  new_valve->valve_shutdown_action = make_unique<sprinkler::ShutdownAction<>>(this);
-  new_valve->valve_turn_off_automation->add_actions({new_valve->valve_shutdown_action.get()});
-
-  new_valve->valve_turn_on_automation = make_unique<Automation<>>(new_valve->controller_switch->get_turn_on_trigger());
-  new_valve->valve_resumeorstart_action = make_unique<sprinkler::StartSingleValveAction<>>(this);
-  new_valve->valve_resumeorstart_action->set_valve_to_start(new_valve_number);
-  new_valve->valve_turn_on_automation->add_actions({new_valve->valve_resumeorstart_action.get()});
+  new_valve->controller_switch->set_controller(this, new_valve_number);
 
   if (enable_sw != nullptr) {
     new_valve->enable_switch = enable_sw;
   }
 }
 
-void Sprinkler::add_controller(Sprinkler *other_controller) { this->other_controllers_.push_back(other_controller); }
-
 void Sprinkler::set_controller_main_switch(SprinklerControllerSwitch *controller_switch) {
   this->controller_sw_ = controller_switch;
-  controller_switch->set_state_lambda([this]() -> optional<bool> {
-    for (size_t valve_number = 0; valve_number < this->number_of_valves(); valve_number++) {
-      if (this->valve_[valve_number].controller_switch->state) {
-        return true;
-      }
-    }
-    return this->active_req_.has_request();
-  });
-
-  this->sprinkler_turn_off_automation_ = make_unique<Automation<>>(controller_switch->get_turn_off_trigger());
-  this->sprinkler_shutdown_action_ = make_unique<sprinkler::ShutdownAction<>>(this);
-  this->sprinkler_turn_off_automation_->add_actions({sprinkler_shutdown_action_.get()});
-
-  this->sprinkler_turn_on_automation_ = make_unique<Automation<>>(controller_switch->get_turn_on_trigger());
-  this->sprinkler_resumeorstart_action_ = make_unique<sprinkler::ResumeOrStartAction<>>(this);
-  this->sprinkler_turn_on_automation_->add_actions({sprinkler_resumeorstart_action_.get()});
-}
-
-void Sprinkler::set_controller_auto_adv_switch(SprinklerControllerSwitch *auto_adv_switch) {
-  this->auto_adv_sw_ = auto_adv_switch;
-}
-
-void Sprinkler::set_controller_queue_enable_switch(SprinklerControllerSwitch *queue_enable_switch) {
-  this->queue_enable_sw_ = queue_enable_switch;
-}
-
-void Sprinkler::set_controller_reverse_switch(SprinklerControllerSwitch *reverse_switch) {
-  this->reverse_sw_ = reverse_switch;
+  controller_switch->set_controller(this, SprinklerControllerSwitch::MAIN_SWITCH);
 }
 
 void Sprinkler::set_controller_standby_switch(SprinklerControllerSwitch *standby_switch) {
   this->standby_sw_ = standby_switch;
-
-  this->sprinkler_standby_turn_on_automation_ = make_unique<Automation<>>(standby_switch->get_turn_on_trigger());
-  this->sprinkler_standby_shutdown_action_ = make_unique<sprinkler::ShutdownAction<>>(this);
-  this->sprinkler_standby_turn_on_automation_->add_actions({sprinkler_standby_shutdown_action_.get()});
-}
-
-void Sprinkler::set_controller_multiplier_number(SprinklerControllerNumber *multiplier_number) {
-  this->multiplier_number_ = multiplier_number;
-}
-
-void Sprinkler::set_controller_repeat_number(SprinklerControllerNumber *repeat_number) {
-  this->repeat_number_ = repeat_number;
+  standby_switch->set_controller(this, SprinklerControllerSwitch::STANDBY_SWITCH);
 }
 
 void Sprinkler::configure_valve_switch(size_t valve_number, switch_::Switch *valve_switch, uint32_t run_duration) {
@@ -498,10 +409,6 @@ void Sprinkler::set_multiplier(const optional<float> multiplier) {
   call.perform();
 }
 
-void Sprinkler::set_next_prev_ignore_disabled_valves(bool ignore_disabled) {
-  this->next_prev_ignore_disabled_ = ignore_disabled;
-}
-
 void Sprinkler::set_pump_start_delay(uint32_t start_delay) {
   this->start_delay_is_valve_delay_ = false;
   this->start_delay_ = start_delay;
@@ -520,10 +427,6 @@ void Sprinkler::set_valve_start_delay(uint32_t start_delay) {
 void Sprinkler::set_valve_stop_delay(uint32_t stop_delay) {
   this->stop_delay_is_valve_delay_ = true;
   this->stop_delay_ = stop_delay;
-}
-
-void Sprinkler::set_pump_switch_off_during_valve_open_delay(bool pump_switch_off_during_valve_open_delay) {
-  this->pump_switch_off_during_valve_open_delay_ = pump_switch_off_during_valve_open_delay;
 }
 
 void Sprinkler::set_valve_open_delay(const uint32_t valve_open_delay) {
@@ -583,11 +486,7 @@ void Sprinkler::set_auto_advance(const bool auto_advance) {
   if (this->auto_adv_sw_->state == auto_advance) {
     return;
   }
-  if (auto_advance) {
-    this->auto_adv_sw_->turn_on();
-  } else {
-    this->auto_adv_sw_->turn_off();
-  }
+  this->auto_adv_sw_->control(auto_advance);
 }
 
 void Sprinkler::set_repeat(optional<uint32_t> repeat) {
@@ -610,11 +509,7 @@ void Sprinkler::set_queue_enable(bool queue_enable) {
   if (this->queue_enable_sw_->state == queue_enable) {
     return;
   }
-  if (queue_enable) {
-    this->queue_enable_sw_->turn_on();
-  } else {
-    this->queue_enable_sw_->turn_off();
-  }
+  this->queue_enable_sw_->control(queue_enable);
 }
 
 void Sprinkler::set_reverse(const bool reverse) {
@@ -624,11 +519,7 @@ void Sprinkler::set_reverse(const bool reverse) {
   if (this->reverse_sw_->state == reverse) {
     return;
   }
-  if (reverse) {
-    this->reverse_sw_->turn_on();
-  } else {
-    this->reverse_sw_->turn_off();
-  }
+  this->reverse_sw_->control(reverse);
 }
 
 void Sprinkler::set_standby(const bool standby) {
@@ -638,11 +529,7 @@ void Sprinkler::set_standby(const bool standby) {
   if (this->standby_sw_->state == standby) {
     return;
   }
-  if (standby) {
-    this->standby_sw_->turn_on();
-  } else {
-    this->standby_sw_->turn_off();
-  }
+  this->standby_sw_->control(standby);
 }
 
 uint32_t Sprinkler::valve_run_duration(const size_t valve_number) {
@@ -669,7 +556,7 @@ uint32_t Sprinkler::valve_run_duration_adjusted(const size_t valve_number) {
   // run_duration must not be less than any of these
   if ((run_duration < this->start_delay_) || (run_duration < this->stop_delay_) ||
       (run_duration < this->switching_delay_.value_or(0) * 2)) {
-    return std::max(this->switching_delay_.value_or(0) * 2, std::max(this->start_delay_, this->stop_delay_));
+    return std::max({this->switching_delay_.value_or(0) * 2, this->start_delay_, this->stop_delay_});
   }
   return run_duration;
 }
@@ -897,11 +784,12 @@ void Sprinkler::resume() {
   }
 
   if (this->paused_valve_.has_value() && (this->resume_duration_.has_value())) {
+    const size_t paused_valve = *this->paused_valve_;
+    const uint32_t resume_duration = *this->resume_duration_;
     // Resume only if valve has not been completed yet
-    if (!this->valve_cycle_complete_(this->paused_valve_.value())) {
-      ESP_LOGD(TAG, "Resuming valve %zu with %" PRIu32 " seconds remaining", this->paused_valve_.value_or(0),
-               this->resume_duration_.value_or(0));
-      this->fsm_request_(this->paused_valve_.value(), this->resume_duration_.value());
+    if (!this->valve_cycle_complete_(paused_valve)) {
+      ESP_LOGD(TAG, "Resuming valve %zu with %" PRIu32 " seconds remaining", paused_valve, resume_duration);
+      this->fsm_request_(paused_valve, resume_duration);
     }
     this->reset_resume();
   } else {
@@ -922,9 +810,19 @@ void Sprinkler::reset_resume() {
   this->resume_duration_.reset();
 }
 
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 const char *Sprinkler::valve_name(const size_t valve_number) {
   if (this->is_a_valid_valve(valve_number)) {
     return this->valve_[valve_number].controller_switch->get_name().c_str();
+  }
+  return nullptr;
+}
+#pragma GCC diagnostic pop
+
+const LogString *Sprinkler::valve_log_name(const size_t valve_number) {
+  if (this->is_a_valid_valve(valve_number)) {
+    return this->valve_[valve_number].controller_switch->get_log_name();
   }
   return nullptr;
 }
@@ -944,18 +842,12 @@ optional<size_t> Sprinkler::active_valve() {
   return this->active_req_.valve_as_opt();
 }
 
-optional<size_t> Sprinkler::paused_valve() { return this->paused_valve_; }
-
 optional<size_t> Sprinkler::queued_valve() {
   if (!this->queued_valves_.empty()) {
     return this->queued_valves_.back().valve_number;
   }
   return nullopt;
 }
-
-optional<size_t> Sprinkler::manual_valve() { return this->manual_valve_; }
-
-size_t Sprinkler::number_of_valves() { return this->valve_.size(); }
 
 bool Sprinkler::is_a_valid_valve(const size_t valve_number) { return (valve_number < this->number_of_valves()); }
 
@@ -1208,6 +1100,40 @@ switch_::Switch *Sprinkler::valve_pump_switch_by_pump_index(size_t pump_index) {
   return nullptr;
 }
 
+void Sprinkler::controller_switch_written(size_t role, bool state) {
+  if (role == SprinklerControllerSwitch::STANDBY_SWITCH) {
+    if (state) {
+      this->shutdown();
+    }
+  } else if (!state) {
+    this->shutdown();
+  } else if (role == SprinklerControllerSwitch::MAIN_SWITCH) {
+    this->resume_or_start_full_cycle();
+  } else {
+    this->start_single_valve(role);
+  }
+}
+
+bool Sprinkler::controller_switch_state(const size_t valve_number) {
+  if (valve_number == SprinklerControllerSwitch::MAIN_SWITCH) {
+    for (size_t valve = 0; valve < this->number_of_valves(); valve++) {
+      if (this->valve_[valve].controller_switch->state) {
+        return true;
+      }
+    }
+    return this->active_req_.has_request();
+  }
+  auto *valve = this->valve_switch(valve_number);
+  auto *pump = this->valve_pump_switch(valve_number);
+  if (valve == nullptr) {
+    return false;
+  }
+  if (pump != nullptr) {
+    return valve->state && pump->state;
+  }
+  return valve->state;
+}
+
 bool Sprinkler::valve_is_enabled_(const size_t valve_number) {
   if (this->is_a_valid_valve(valve_number)) {
     if (this->valve_[valve_number].enable_switch != nullptr) {
@@ -1377,7 +1303,7 @@ void Sprinkler::all_valves_off_(const bool include_pump) {
       this->set_pump_state(this->valve_pump_switch(valve_index), false);
     }
   }
-  ESP_LOGD(TAG, "All valves stopped%s", include_pump ? ", including pumps" : "");
+  ESP_LOGD(TAG, "All valves stopped%s", include_pump ? LOG_STR_LITERAL(", including pumps") : "");
 }
 
 void Sprinkler::prep_full_cycle_() {
@@ -1555,21 +1481,23 @@ void Sprinkler::log_multiplier_zero_warning_(const LogString *method_name) {
 PROGMEM_STRING_TABLE(SprinklerRequestOriginStrings, "USER", "CYCLE", "QUEUE", "UNKNOWN");
 
 const LogString *Sprinkler::req_as_str_(SprinklerValveRunRequestOrigin origin) {
-  return SprinklerRequestOriginStrings::get_log_str(static_cast<uint8_t>(origin),
-                                                    SprinklerRequestOriginStrings::LAST_INDEX);
+  return SprinklerRequestOriginStrings::get_log_str(origin);
 }
 
 // Sprinkler state strings indexed by SprinklerState enum (0-4): IDLE, STARTING, ACTIVE, STOPPING, BYPASS
 PROGMEM_STRING_TABLE(SprinklerStateStrings, "IDLE", "STARTING", "ACTIVE", "STOPPING", "BYPASS", "UNKNOWN");
 
-const LogString *Sprinkler::state_as_str_(SprinklerState state) {
-  return SprinklerStateStrings::get_log_str(static_cast<uint8_t>(state), SprinklerStateStrings::LAST_INDEX);
-}
+const LogString *Sprinkler::state_as_str_(SprinklerState state) { return SprinklerStateStrings::get_log_str(state); }
 
 void Sprinkler::start_timer_(const SprinklerTimerIndex timer_index) {
   if (this->timer_duration_(timer_index) > 0) {
-    this->set_timeout(this->timer_[timer_index].name, this->timer_duration_(timer_index),
-                      this->timer_cbf_(timer_index));
+    this->set_timeout(static_cast<uint32_t>(timer_index), this->timer_duration_(timer_index), [this, timer_index]() {
+      if (timer_index == TIMER_SM) {
+        this->sm_timer_callback_();
+      } else {
+        this->valve_selection_callback_();
+      }
+    });
     this->timer_[timer_index].start_time = millis();
     this->timer_[timer_index].active = true;
   }
@@ -1579,7 +1507,7 @@ void Sprinkler::start_timer_(const SprinklerTimerIndex timer_index) {
 
 bool Sprinkler::cancel_timer_(const SprinklerTimerIndex timer_index) {
   this->timer_[timer_index].active = false;
-  return this->cancel_timeout(this->timer_[timer_index].name);
+  return this->cancel_timeout(static_cast<uint32_t>(timer_index));
 }
 
 bool Sprinkler::timer_active_(const SprinklerTimerIndex timer_index) { return this->timer_[timer_index].active; }
@@ -1589,10 +1517,6 @@ void Sprinkler::set_timer_duration_(const SprinklerTimerIndex timer_index, const
 }
 
 uint32_t Sprinkler::timer_duration_(const SprinklerTimerIndex timer_index) { return this->timer_[timer_index].time; }
-
-std::function<void()> Sprinkler::timer_cbf_(const SprinklerTimerIndex timer_index) {
-  return this->timer_[timer_index].func;
-}
 
 void Sprinkler::valve_selection_callback_() {
   this->timer_[sprinkler::TIMER_VALVE_SELECTION].active = false;
@@ -1646,7 +1570,8 @@ void Sprinkler::dump_config() {
                   "  Valve %zu:\n"
                   "    Name: %s\n"
                   "    Run Duration: %" PRIu32 " seconds",
-                  valve_number, this->valve_name(valve_number), this->valve_run_duration(valve_number));
+                  valve_number, LOG_STR_ARG(this->valve_log_name(valve_number)),
+                  this->valve_run_duration(valve_number));
   }
   if (!this->pump_.empty()) {
     ESP_LOGCONFIG(TAG, "  Total number of pumps: %zu", this->pump_.size());

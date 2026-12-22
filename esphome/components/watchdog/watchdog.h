@@ -4,21 +4,20 @@
 
 #include <cstdint>
 
-namespace esphome {
-namespace watchdog {
+namespace esphome::watchdog {
 
 class WatchdogManager {
  public:
   WatchdogManager(uint32_t timeout_ms);
   ~WatchdogManager();
+  // Scopes restore in strict LIFO order, so one must never be duplicated
+  WatchdogManager(const WatchdogManager &) = delete;
+  WatchdogManager &operator=(const WatchdogManager &) = delete;
 
  private:
-  uint32_t get_timeout_();
-  void set_timeout_(uint32_t timeout_ms);
-
+#if defined(USE_ESP32_TASK_WDT) || defined(USE_RP2)
   uint32_t saved_timeout_ms_{0};
-  uint32_t timeout_ms_{0};
+#endif
 };
 
-}  // namespace watchdog
-}  // namespace esphome
+}  // namespace esphome::watchdog

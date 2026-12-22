@@ -46,8 +46,7 @@
  * for this purpose.
  */
 
-namespace esphome {
-namespace tormatic {
+namespace esphome::tormatic {
 
 using namespace esphome::cover;
 
@@ -185,7 +184,7 @@ struct StatusReply {
     return buf;
   }
 
-  void byteswap(){};
+  void byteswap() {};
 } __attribute__((packed));
 
 // Serialize the given object to a new byte vector.
@@ -225,5 +224,4 @@ struct CommandRequestReply {
   void byteswap() { this->type = convert_big_endian(this->type); }
 } __attribute__((packed));
 
-}  // namespace tormatic
-}  // namespace esphome
+}  // namespace esphome::tormatic

@@ -6,10 +6,12 @@ from esphome.components.display_menu_base import (
     display_menu_to_code,
 )
 import esphome.config_validation as cv
-from esphome.const import CONF_DIMENSIONS, CONF_DISPLAY_ID, CONF_ID
+from esphome.const import CONF_DIMENSIONS, CONF_DISPLAY_ID
 from esphome.core.entity_helpers import inherit_property_from
+from esphome.types import ConfigType
 
 CODEOWNERS = ["@numo68"]
+DOMAIN = "lcd_menu"
 
 AUTO_LOAD = ["display_menu_base"]
 
@@ -29,7 +31,7 @@ LCDCharacterMenuComponent = lcd_menu_ns.class_(
 MULTI_CONF = True
 
 
-def validate_lcd_dimensions(config):
+def validate_lcd_dimensions(config: ConfigType) -> ConfigType:
     if config[CONF_DIMENSIONS][0] < MINIMUM_COLUMNS:
         raise cv.Invalid(
             f"LCD display must have at least {MINIMUM_COLUMNS} columns to be usable with the menu"
@@ -56,11 +58,9 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 )
 
 
-async def to_code(config):
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
-    disp = await cg.get_variable(config[CONF_DISPLAY_ID])
-    cg.add(var.set_display(disp))
+async def to_code(config: ConfigType) -> None:
+    var = await cg.new_component(config)
+    await cg.add_variable(var.set_display, config[CONF_DISPLAY_ID])
     cg.add(var.set_dimensions(config[CONF_DIMENSIONS][0], config[CONF_DIMENSIONS][1]))
     await display_menu_to_code(var, config)
     cg.add(var.set_mark_selected(config[CONF_MARK_SELECTED]))

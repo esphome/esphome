@@ -1,5 +1,8 @@
 #pragma once
 
+#include <type_traits>
+#include <vector>
+
 #include "esphome/core/entity_base.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
@@ -8,12 +11,10 @@
 #include "esphome/core/string_ref.h"
 #include "fan_traits.h"
 
-namespace esphome {
-namespace fan {
+namespace esphome::fan {
 
 #define LOG_FAN(prefix, type, obj) \
-  if ((obj) != nullptr) { \
-    ESP_LOGCONFIG(TAG, "%s%s '%s'", prefix, LOG_STR_LITERAL(type), (obj)->get_name().c_str()); \
+  if (log_entity_header(TAG, prefix, LOG_STR_LITERAL(type), (obj))) { \
     (obj)->dump_traits_(TAG, prefix); \
   }
 
@@ -44,51 +45,74 @@ class FanCall {
     return *this;
   }
   FanCall &set_state(optional<bool> binary_state) {
-    this->binary_state_ = binary_state;
+    this->binary_state_ = to_byte(binary_state);
     return *this;
   }
-  optional<bool> get_state() const { return this->binary_state_; }
+  optional<bool> get_state() const { return from_byte<bool>(this->binary_state_); }
   FanCall &set_oscillating(bool oscillating) {
     this->oscillating_ = oscillating;
     return *this;
   }
   FanCall &set_oscillating(optional<bool> oscillating) {
-    this->oscillating_ = oscillating;
+    this->oscillating_ = to_byte(oscillating);
     return *this;
   }
-  optional<bool> get_oscillating() const { return this->oscillating_; }
+  /// Set oscillation from text: on, off or toggle (or the given on/off words). False if the text is none of them.
+  bool parse_oscillating(const char *str, const char *on = nullptr, const char *off = nullptr);
+  optional<bool> get_oscillating() const { return from_byte<bool>(this->oscillating_); }
   FanCall &set_speed(int speed) {
     this->speed_ = speed;
     return *this;
   }
-  optional<int> get_speed() const { return this->speed_; }
+  optional<int> get_speed() const { return this->speed_ == NO_SPEED ? optional<int>{} : optional<int>{this->speed_}; }
   FanCall &set_direction(FanDirection direction) {
-    this->direction_ = direction;
+    this->direction_ = static_cast<uint8_t>(direction);
     return *this;
   }
   FanCall &set_direction(optional<FanDirection> direction) {
-    this->direction_ = direction;
+    this->direction_ = to_byte(direction);
     return *this;
   }
-  optional<FanDirection> get_direction() const { return this->direction_; }
+  optional<FanDirection> get_direction() const { return from_byte<FanDirection>(this->direction_); }
   FanCall &set_preset_mode(const std::string &preset_mode);
   FanCall &set_preset_mode(const char *preset_mode);
   FanCall &set_preset_mode(const char *preset_mode, size_t len);
-  const char *get_preset_mode() const { return this->preset_mode_; }
-  bool has_preset_mode() const { return this->preset_mode_ != nullptr; }
+  const char *get_preset_mode() const;
+  bool has_preset_mode() const { return this->preset_mode_ != UNSET; }
 
   void perform();
 
  protected:
+  friend Fan;
+
+  // Plain bytes with UNSET for "not set", and the preset as an index into the fan's preset list, instead of
+  // optional<> and a pointer, so the call fits the scheduler's 12-byte inline slot
+  // 0x80 rather than 0xFF: Xtensa compares it in one instruction; it also caps the preset index at 127
+  static constexpr int NO_SPEED = INT32_MIN;
+  static constexpr uint8_t UNSET = 0x80;
+  template<typename T> static uint8_t to_byte(optional<T> value) {
+    return value.has_value() ? static_cast<uint8_t>(*value) : UNSET;
+  }
+  template<typename T> static optional<T> from_byte(uint8_t value) {
+    if (value == UNSET)
+      return {};
+    if constexpr (std::is_same_v<T, bool>) {
+      return (value & 1) != 0;  // the setters store 0 or 1, so no normalising
+    } else {
+      return static_cast<T>(value);
+    }
+  }
+
   void validate_();
 
   Fan &parent_;
-  optional<bool> binary_state_;
-  optional<bool> oscillating_;
-  optional<int> speed_;
-  optional<FanDirection> direction_{};
-  const char *preset_mode_{nullptr};  // Pointer to string in traits (after validation)
+  int speed_{NO_SPEED};
+  uint8_t binary_state_{UNSET};
+  uint8_t oscillating_{UNSET};
+  uint8_t direction_{UNSET};
+  uint8_t preset_mode_{UNSET};  // Index into the fan's supported preset modes (after validation)
 };
+static_assert(sizeof(void *) != 4 || sizeof(FanCall) <= 12, "FanCall must stay within 12 bytes on 32-bit");
 
 struct FanRestoreState {
   static constexpr uint8_t NO_PRESET = UINT8_MAX;
@@ -116,10 +140,10 @@ class Fan : public EntityBase {
   /// The current direction of the fan
   FanDirection direction{FanDirection::FORWARD};
 
-  FanCall turn_on();
-  FanCall turn_off();
-  FanCall toggle();
-  FanCall make_call();
+  FanCall turn_on() { return this->make_call().set_state(true); }
+  FanCall turn_off() { return this->make_call().set_state(false); }
+  FanCall toggle() { return this->make_call().set_state(!this->state); }
+  FanCall make_call() { return FanCall(*this); }
 
   /// Register a callback that will be called each time the state changes.
   template<typename F> void add_on_state_callback(F &&callback) {
@@ -130,12 +154,19 @@ class Fan : public EntityBase {
 
   virtual FanTraits get_traits() = 0;
 
-  /// Set the supported preset modes (stored on Fan, referenced by FanTraits via pointer).
+  /// Set the supported preset modes; the list is copied (stored on Fan, referenced by FanTraits).
   void set_supported_preset_modes(std::initializer_list<const char *> preset_modes) {
-    this->ensure_preset_modes_().assign(preset_modes.begin(), preset_modes.end());
+    this->supported_preset_modes_.assign_copy(preset_modes.begin(), preset_modes.size());
   }
   void set_supported_preset_modes(const std::vector<const char *> &preset_modes) {
-    this->ensure_preset_modes_() = preset_modes;
+    this->supported_preset_modes_.assign_copy(preset_modes.data(), preset_modes.size());
+  }
+  void set_supported_preset_modes(const FanPresetModes &preset_modes) {
+    this->supported_preset_modes_.assign_copy(preset_modes.data(), preset_modes.size());
+  }
+  /// Points at a static table that outlives the fan (codegen); call before any runtime copy.
+  void set_supported_preset_modes_static(const char *const *preset_modes, size_t count) {
+    this->supported_preset_modes_.assign_static(preset_modes, count);
   }
 
   /// Set the restore mode of this fan.
@@ -156,8 +187,10 @@ class Fan : public EntityBase {
 
   virtual void control(const FanCall &call) = 0;
 
+#ifdef USE_FAN_PREFERENCES
   optional<FanRestoreState> restore_state_();
   void save_state_();
+#endif
 
   void dump_traits_(const char *tag, const char *prefix);
 
@@ -176,28 +209,17 @@ class Fan : public EntityBase {
   const char *find_preset_mode_(const char *preset_mode, size_t len);
 
   /// Wire the Fan-owned preset modes pointer into the given traits object.
-  void wire_preset_modes_(FanTraits &traits) {
-    if (this->supported_preset_modes_) {
-      traits.set_supported_preset_modes_(this->supported_preset_modes_);
-    }
-  }
+  void wire_preset_modes_(FanTraits &traits) { traits.set_supported_preset_modes_(&this->supported_preset_modes_); }
 
-  LazyCallbackManager<void()> state_callback_{};
+  EntityCallbackManager<void()> state_callback_{};
+#ifdef USE_FAN_PREFERENCES
   ESPPreferenceObject rtc_;
-  FanRestoreMode restore_mode_;
+#endif
+  FanRestoreMode restore_mode_{FanRestoreMode::NO_RESTORE};
 
  private:
-  /// Lazy-allocate preset modes vector (never freed — entity lives forever).
-  std::vector<const char *> &ensure_preset_modes_() {
-    if (!this->supported_preset_modes_) {
-      this->supported_preset_modes_ = new std::vector<const char *>();  // NOLINT
-    }
-    return *this->supported_preset_modes_;
-  }
-
-  std::vector<const char *> *supported_preset_modes_{nullptr};
+  FanPresetModes supported_preset_modes_;
   const char *preset_mode_{nullptr};
 };
 
-}  // namespace fan
-}  // namespace esphome
+}  // namespace esphome::fan

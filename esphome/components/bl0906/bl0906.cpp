@@ -1,14 +1,26 @@
 #include "bl0906.h"
 #include "constants.h"
 
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
-namespace esphome {
-namespace bl0906 {
+namespace esphome::bl0906 {
 
-static const char *const TAG = "bl0906";
+// Channels 5 and 6 sit two registers past channel 4 in every block
+static constexpr uint8_t channel_offset(uint8_t idx) { return idx < 4 ? idx : idx + 2; }
+static constexpr bool channel_registers_match(uint8_t idx, uint8_t current, uint8_t power, uint8_t energy) {
+  return BL0906_I_1_RMS + channel_offset(idx) == current && BL0906_WATT_1 + channel_offset(idx) == power &&
+         BL0906_CF_1_CNT + channel_offset(idx) == energy;
+}
+static_assert(channel_registers_match(1, BL0906_I_2_RMS, BL0906_WATT_2, BL0906_CF_2_CNT));
+static_assert(channel_registers_match(2, BL0906_I_3_RMS, BL0906_WATT_3, BL0906_CF_3_CNT));
+static_assert(channel_registers_match(3, BL0906_I_4_RMS, BL0906_WATT_4, BL0906_CF_4_CNT));
+static_assert(channel_registers_match(4, BL0906_I_5_RMS, BL0906_WATT_5, BL0906_CF_5_CNT));
+static_assert(channel_registers_match(5, BL0906_I_6_RMS, BL0906_WATT_6, BL0906_CF_6_CNT));
 
-constexpr uint32_t to_uint32_t(ube24_t input) { return input.h << 16 | input.m << 8 | input.l; }
+ESPHOME_LOG_TAG(TAG, "bl0906");
+
+constexpr uint32_t to_uint32_t(ube24_t input) { return encode_uint24(input.h, input.m, input.l); }
 
 constexpr int32_t to_int32_t(sbe24_t input) {
   return static_cast<int32_t>(encode_uint32((uint8_t) input.h, input.m, input.l, 0)) >> 8;
@@ -20,62 +32,62 @@ constexpr uint8_t bl0906_checksum(const uint8_t address, const DataPacket *data)
 }
 
 void BL0906::loop() {
-  if (this->current_channel_ == UINT8_MAX) {
+  this->discard_available();
+
+  if (this->current_stage_ == STAGE_IDLE) {
+    // Woken up between cycles to drain the action queue. Go back to sleep.
+    this->handle_actions_();
+    this->disable_loop();
     return;
   }
 
-  while (this->available())
-    this->flush();
-
-  if (this->current_channel_ == 0) {
+  if (this->current_stage_ == STAGE_TEMP) {
     // Temperature
     this->read_data_(BL0906_TEMPERATURE, BL0906_TREF, this->temperature_sensor_);
-  } else if (this->current_channel_ == 1) {
-    this->read_data_(BL0906_I_1_RMS, BL0906_IREF, this->current_1_sensor_);
-    this->read_data_(BL0906_WATT_1, BL0906_PREF, this->power_1_sensor_);
-    this->read_data_(BL0906_CF_1_CNT, BL0906_EREF, this->energy_1_sensor_);
-  } else if (this->current_channel_ == 2) {
-    this->read_data_(BL0906_I_2_RMS, BL0906_IREF, this->current_2_sensor_);
-    this->read_data_(BL0906_WATT_2, BL0906_PREF, this->power_2_sensor_);
-    this->read_data_(BL0906_CF_2_CNT, BL0906_EREF, this->energy_2_sensor_);
-  } else if (this->current_channel_ == 3) {
-    this->read_data_(BL0906_I_3_RMS, BL0906_IREF, this->current_3_sensor_);
-    this->read_data_(BL0906_WATT_3, BL0906_PREF, this->power_3_sensor_);
-    this->read_data_(BL0906_CF_3_CNT, BL0906_EREF, this->energy_3_sensor_);
-  } else if (this->current_channel_ == 4) {
-    this->read_data_(BL0906_I_4_RMS, BL0906_IREF, this->current_4_sensor_);
-    this->read_data_(BL0906_WATT_4, BL0906_PREF, this->power_4_sensor_);
-    this->read_data_(BL0906_CF_4_CNT, BL0906_EREF, this->energy_4_sensor_);
-  } else if (this->current_channel_ == 5) {
-    this->read_data_(BL0906_I_5_RMS, BL0906_IREF, this->current_5_sensor_);
-    this->read_data_(BL0906_WATT_5, BL0906_PREF, this->power_5_sensor_);
-    this->read_data_(BL0906_CF_5_CNT, BL0906_EREF, this->energy_5_sensor_);
-  } else if (this->current_channel_ == 6) {
-    this->read_data_(BL0906_I_6_RMS, BL0906_IREF, this->current_6_sensor_);
-    this->read_data_(BL0906_WATT_6, BL0906_PREF, this->power_6_sensor_);
-    this->read_data_(BL0906_CF_6_CNT, BL0906_EREF, this->energy_6_sensor_);
-  } else if (this->current_channel_ == UINT8_MAX - 2) {
+  } else if (this->current_stage_ <= STAGE_CHANNEL_6) {
+    const uint8_t idx = this->current_stage_ - STAGE_CHANNEL_1;
+    const uint8_t offset = channel_offset(idx);
+    Channel &channel = this->channels_[idx];
+    this->read_data_(BL0906_I_1_RMS + offset, BL0906_IREF, channel.current);
+    this->read_data_(BL0906_WATT_1 + offset, BL0906_PREF, channel.power);
+    this->read_data_(BL0906_CF_1_CNT + offset, BL0906_EREF, channel.energy);
+  } else if (this->current_stage_ == STAGE_FREQ) {
     // Frequency
-    this->read_data_(BL0906_FREQUENCY, BL0906_FREF, frequency_sensor_);
+    this->read_data_(BL0906_FREQUENCY, BL0906_FREF, this->frequency_sensor_);
     // Voltage
-    this->read_data_(BL0906_V_RMS, BL0906_UREF, voltage_sensor_);
-  } else if (this->current_channel_ == UINT8_MAX - 1) {
+    this->read_data_(BL0906_V_RMS, BL0906_UREF, this->voltage_sensor_);
+  } else if (this->current_stage_ == STAGE_POWER) {
     // Total power
     this->read_data_(BL0906_WATT_SUM, BL0906_WATT, this->total_power_sensor_);
     // Total Energy
     this->read_data_(BL0906_CF_SUM_CNT, BL0906_CF, this->total_energy_sensor_);
-  } else {
-    this->current_channel_ = UINT8_MAX - 2;  // Go to frequency and voltage
-    return;
   }
-  this->current_channel_++;
+  this->advance_stage_();
   this->handle_actions_();
 }
 
+void BL0906::advance_stage_() {
+  switch (this->current_stage_) {
+    case STAGE_CHANNEL_6:
+      this->current_stage_ = STAGE_FREQ;
+      break;
+    case STAGE_FREQ:
+      this->current_stage_ = STAGE_POWER;
+      break;
+    case STAGE_POWER:
+      // Cycle complete; sleep until the next update().
+      this->current_stage_ = STAGE_IDLE;
+      this->disable_loop();
+      break;
+    default:
+      this->current_stage_ = static_cast<BL0906Stage>(this->current_stage_ + 1);
+      break;
+  }
+}
+
 void BL0906::setup() {
-  while (this->available())
-    this->flush();
-  this->write_array(USR_WRPROT_WITABLE, sizeof(USR_WRPROT_WITABLE));
+  this->discard_available();
+  this->write_array(USR_WRPROT_WRITABLE, sizeof(USR_WRPROT_WRITABLE));
   // Calibration (1: register address; 2: value before calibration; 3: value after calibration)
   this->bias_correction_(BL0906_RMSOS_1, 0.01600, 0);  // Calibration current_1
   this->bias_correction_(BL0906_RMSOS_2, 0.01500, 0);
@@ -85,12 +97,20 @@ void BL0906::setup() {
   this->bias_correction_(BL0906_RMSOS_6, 0.01200, 0);  // Calibration current_6
 
   this->write_array(USR_WRPROT_ONLYREAD, sizeof(USR_WRPROT_ONLYREAD));
+
+  // Loop stays idle until the first update() or enqueued action.
+  this->disable_loop();
 }
 
-void BL0906::update() { this->current_channel_ = 0; }
+void BL0906::update() {
+  this->current_stage_ = STAGE_TEMP;
+  this->enable_loop();
+}
 
 size_t BL0906::enqueue_action_(ActionCallbackFuncPtr function) {
   this->action_queue_.push_back(function);
+  // Ensure the queue is serviced even if the read cycle has already completed.
+  this->enable_loop();
   return this->action_queue_.size();
 }
 
@@ -107,9 +127,7 @@ void BL0906::handle_actions_() {
     }
   }
 
-  while (this->available()) {
-    this->read();
-  }
+  this->discard_available();
 
   this->action_queue_.clear();
 }
@@ -179,7 +197,7 @@ void BL0906::read_data_(const uint8_t address, const float reference, sensor::Se
   // Chip temperature
   if (reference == BL0906_TREF) {
     value = (float) to_int32_t(data_s24);
-    value = (value - 64) * 12.5 / 59 - 40;
+    value = (value - 64) * 12.5f / 59 - 40;
   }
   sensor->publish_state(value);
 }
@@ -208,26 +226,11 @@ void BL0906::dump_config() {
   ESP_LOGCONFIG(TAG, "BL0906:");
   LOG_SENSOR("  ", "Voltage", this->voltage_sensor_);
 
-  LOG_SENSOR("  ", "Current1", this->current_1_sensor_);
-  LOG_SENSOR("  ", "Current2", this->current_2_sensor_);
-  LOG_SENSOR("  ", "Current3", this->current_3_sensor_);
-  LOG_SENSOR("  ", "Current4", this->current_4_sensor_);
-  LOG_SENSOR("  ", "Current5", this->current_5_sensor_);
-  LOG_SENSOR("  ", "Current6", this->current_6_sensor_);
-
-  LOG_SENSOR("  ", "Power1", this->power_1_sensor_);
-  LOG_SENSOR("  ", "Power2", this->power_2_sensor_);
-  LOG_SENSOR("  ", "Power3", this->power_3_sensor_);
-  LOG_SENSOR("  ", "Power4", this->power_4_sensor_);
-  LOG_SENSOR("  ", "Power5", this->power_5_sensor_);
-  LOG_SENSOR("  ", "Power6", this->power_6_sensor_);
-
-  LOG_SENSOR("  ", "Energy1", this->energy_1_sensor_);
-  LOG_SENSOR("  ", "Energy2", this->energy_2_sensor_);
-  LOG_SENSOR("  ", "Energy3", this->energy_3_sensor_);
-  LOG_SENSOR("  ", "Energy4", this->energy_4_sensor_);
-  LOG_SENSOR("  ", "Energy5", this->energy_5_sensor_);
-  LOG_SENSOR("  ", "Energy6", this->energy_6_sensor_);
+  for (const Channel &channel : this->channels_) {
+    LOG_SENSOR("  ", "Current", channel.current);
+    LOG_SENSOR("  ", "Power", channel.power);
+    LOG_SENSOR("  ", "Energy", channel.energy);
+  }
 
   LOG_SENSOR("  ", "Total Power", this->total_power_sensor_);
   LOG_SENSOR("  ", "Total Energy", this->total_energy_sensor_);
@@ -235,5 +238,4 @@ void BL0906::dump_config() {
   LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
 }
 
-}  // namespace bl0906
-}  // namespace esphome
+}  // namespace esphome::bl0906

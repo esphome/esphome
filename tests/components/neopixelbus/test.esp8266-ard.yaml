@@ -10,8 +10,47 @@ light:
           name: Flicker Effect With Custom Values
           update_interval: 16ms
           intensity: 5%
+      - addressable_color_wipe:
+          name: Color Wipe With Random
+          colors:
+            - red: 100%
+              green: 0%
+              blue: 0%
+              num_leds: 2
+              gradient: true
+            - random: true
+              num_leds: 1
     type: GRBW
     variant: SK6812
     method: esp8266_uart
     num_leds: 5
     pin: 2
+  - platform: neopixelbus
+    name: Neopixelbus DMA Light
+    type: GRB
+    variant: WS2812X
+    method: esp8266_dma
+    num_leds: 5
+    pin: 3
+  - platform: neopixelbus
+    name: Neopixelbus Bit Bang Light
+    type: GRB
+    variant: WS2812X
+    method: bit_bang
+    num_leds: 5
+    pin: 4
+  - platform: neopixelbus
+    name: Neopixelbus TM1814 Bit Bang Light
+    type: RGBW
+    variant: TM1814
+    method: bit_bang
+    num_leds: 5
+    pin: 5
+  - platform: neopixelbus
+    name: Neopixelbus Inverted Bit Bang Light
+    type: GRB
+    variant: WS2812X
+    method: bit_bang
+    invert: true
+    num_leds: 5
+    pin: 12

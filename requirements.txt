@@ -1,33 +1,37 @@
-cryptography==46.0.7
+cryptography==51.0.1
 voluptuous==0.16.0
-PyYAML==6.0.3
-paho-mqtt==1.6.1
+PyYAML==6.0.5
+paho-mqtt==2.2.0
 colorama==0.4.6
-icmplib==3.0.4
-tornado==6.5.5
-tzlocal==5.3.1    # from time
-tzdata>=2021.1  # from time
+tzlocal==5.4.5    # from time
+tzdata>=2026.6  # from time
 pyserial==3.5
-platformio==6.1.19
-esptool==5.2.0
-click==8.3.2
-esphome-dashboard==20260408.1
-aioesphomeapi==44.16.0
-zeroconf==0.148.0
-puremagic==1.30
+platformio==6.2.0
+esptool==5.7.0
+click==8.5.1
+aioesphomeapi==46.35.1
+aiohappyeyeballs==2.7.1  # Happy Eyeballs for requests downloads; already pulled in by aioesphomeapi
+zeroconf==0.154.1
+puremagic==2.3.0
 ruamel.yaml==0.19.1 # dashboard_import
 ruamel.yaml.clib==0.2.15 # dashboard_import
-esphome-glyphsets==0.2.0
-pillow==12.2.0
-resvg-py==0.3.1
+esphome-glyphsets==0.2.1
+backports.zstd==1.9.0; python_version < "3.14"  # esphome.helpers.zstd_module; compression.zstd is in the standard library from 3.14
+pillow==13.0.0
+resvg-py==0.5.0
 freetype-py==2.5.1
 jinja2==3.1.6
-bleak==2.1.1
-smpclient==6.0.0
-requests==2.33.1
+bleak==3.1.0
+smpclient==7.5.0
+smp==4.3.0
+requests==2.34.2
+py7zr==1.1.4
+platformdirs==4.16.0  # native esp-idf toolchain global cache dir
+ninja==1.13.2  # native host and esp8266 arduino toolchain build driver
+filelock==4.6.2  # inter-process locks (PlatformIO cache heal, git clone cache); >=3.32 for FileLock(fallback_to_soft=...), older versions silently drop the kwarg
 
 # esp-idf >= 5.0 requires this
-pyparsing >= 3.0
+pyparsing >= 3.3.4
 
 # For autocompletion
-argcomplete>=2.0.0
+argcomplete>=3.9.1

@@ -7,18 +7,19 @@
 #include "esphome/components/uart/uart.h"
 #include "sml_parser.h"
 
-namespace esphome {
-namespace sml {
+namespace esphome::sml {
 
 class SmlListener {
  public:
   std::string server_id;
   std::string obis_code;
   SmlListener(std::string server_id, std::string obis_code);
-  virtual void publish_val(const ObisInfo &obis_info){};
+  virtual void publish_val(const ObisInfo &obis_info) {};
+  // Called from the hub's dump_config()
+  virtual void dump_child_config() {}
 };
 
-class Sml : public Component, public uart::UARTDevice {
+class Sml final : public Component, public uart::UARTDevice {
  public:
   void register_sml_listener(SmlListener *listener);
   void loop() override;
@@ -44,5 +45,4 @@ class Sml : public Component, public uart::UARTDevice {
 bool check_sml_data(const bytes &buffer);
 
 uint8_t get_code(uint8_t byte);
-}  // namespace sml
-}  // namespace esphome
+}  // namespace esphome::sml

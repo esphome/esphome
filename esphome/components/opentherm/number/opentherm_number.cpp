@@ -1,31 +1,28 @@
 #include "opentherm_number.h"
 
-namespace esphome {
-namespace opentherm {
+namespace esphome::opentherm {
 
-static const char *const TAG = "opentherm.number";
+ESPHOME_LOG_TAG(TAG, "opentherm.number");
 
 void OpenthermNumber::control(float value) {
   this->publish_state(value);
 
+#ifdef USE_OPENTHERM_NUMBER_PREFERENCES
   if (this->restore_value_)
     this->pref_.save(&value);
+#endif
 }
 
 void OpenthermNumber::setup() {
-  float value;
-  if (!this->restore_value_) {
-    value = this->initial_value_;
-  } else {
+  float value = this->initial_value_;
+#ifdef USE_OPENTHERM_NUMBER_PREFERENCES
+  if (this->restore_value_) {
     this->pref_ = this->make_entity_preference<float>();
     if (!this->pref_.load(&value)) {
-      if (!std::isnan(this->initial_value_)) {
-        value = this->initial_value_;
-      } else {
-        value = this->traits.get_min_value();
-      }
+      value = !std::isnan(this->initial_value_) ? this->initial_value_ : this->traits.get_min_value();
     }
   }
+#endif
   this->publish_state(value);
 }
 
@@ -38,5 +35,4 @@ void OpenthermNumber::dump_config() {
                 this->restore_value_, this->initial_value_, this->state);
 }
 
-}  // namespace opentherm
-}  // namespace esphome
+}  // namespace esphome::opentherm

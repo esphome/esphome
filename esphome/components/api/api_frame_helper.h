@@ -18,7 +18,7 @@
 namespace esphome::api {
 
 // uncomment to log raw packets
-//#define HELPER_LOG_PACKETS
+// #define HELPER_LOG_PACKETS
 
 // Maximum message size limits to prevent OOM on constrained devices
 // Handshake messages are limited to a small size for security
@@ -36,7 +36,7 @@ static constexpr uint16_t MAX_MESSAGE_SIZE = 32768;  // 32 KiB for ESP32 and oth
 static constexpr uint16_t RX_BUF_NULL_TERMINATOR = 1;
 
 // Maximum number of messages to batch in a single write operation
-// Must be >= MAX_INITIAL_PER_BATCH in api_connection.h (enforced by static_assert there)
+// Must be >= MAX_INITIAL_BATCH_SIZE in api_connection.h (enforced by static_assert there)
 static constexpr size_t MAX_MESSAGES_PER_BATCH = 34;
 
 // Max client name length (e.g., "Home Assistant 2026.1.0.dev0" = 28 chars)
@@ -49,44 +49,47 @@ struct ReadPacketBuffer {
 };
 
 // Packed message info structure to minimize memory usage
-// Note: message_type is uint8_t — all current protobuf message types fit in 8 bits.
-// The noise wire format encodes types as 16-bit, but the high byte is always 0.
-// If message types ever exceed 255, this and encrypt_noise_message_ must be updated.
+// message_type matches the wire formats: noise carries a fixed 16-bit type
+// field, plaintext a type varint. The proto codegen caps message IDs at 16383
+// so the plaintext type varint fits the 2 bytes budgeted in HEADER_PADDING.
 struct MessageInfo {
   uint16_t offset;        // Offset in buffer where message starts
   uint16_t payload_size;  // Size of the message payload
-  uint8_t message_type;   // Message type (0-255)
+  uint16_t message_type;  // Message type (0-16383)
   uint8_t header_size;    // Actual header size used (avoids recomputation in write path)
 
-  MessageInfo(uint8_t type, uint16_t off, uint16_t size, uint8_t hdr)
+  MessageInfo(uint16_t type, uint16_t off, uint16_t size, uint8_t hdr)
       : offset(off), payload_size(size), message_type(type), header_size(hdr) {}
 };
 
+// Values index the name table in api_frame_helper.cpp; keep both in the same order.
 enum class APIError : uint16_t {
   OK = 0,
-  WOULD_BLOCK = 1001,
-  BAD_INDICATOR = 1003,
-  BAD_DATA_PACKET = 1004,
-  TCP_NODELAY_FAILED = 1005,
-  TCP_NONBLOCKING_FAILED = 1006,
-  CLOSE_FAILED = 1007,
-  SHUTDOWN_FAILED = 1008,
-  BAD_STATE = 1009,
-  BAD_ARG = 1010,
-  SOCKET_READ_FAILED = 1011,
-  SOCKET_WRITE_FAILED = 1012,
-  OUT_OF_MEMORY = 1018,
-  CONNECTION_CLOSED = 1022,
+  WOULD_BLOCK,
+  BAD_INDICATOR,
+  BAD_DATA_PACKET,
+  TCP_NODELAY_FAILED,
+  TCP_NONBLOCKING_FAILED,
+  BAD_STATE,
+  SOCKET_READ_FAILED,
+  SOCKET_WRITE_FAILED,
+  OUT_OF_MEMORY,
+  CONNECTION_CLOSED,
 #ifdef USE_API_NOISE
-  BAD_HANDSHAKE_PACKET_LEN = 1002,
-  HANDSHAKESTATE_READ_FAILED = 1013,
-  HANDSHAKESTATE_WRITE_FAILED = 1014,
-  HANDSHAKESTATE_BAD_STATE = 1015,
-  CIPHERSTATE_DECRYPT_FAILED = 1016,
-  CIPHERSTATE_ENCRYPT_FAILED = 1017,
-  HANDSHAKESTATE_SETUP_FAILED = 1019,
-  HANDSHAKESTATE_SPLIT_FAILED = 1020,
-  BAD_HANDSHAKE_ERROR_BYTE = 1021,
+  BAD_HANDSHAKE_PACKET_LEN,
+  HANDSHAKESTATE_READ_FAILED,
+  HANDSHAKESTATE_WRITE_FAILED,
+  HANDSHAKESTATE_BAD_STATE,
+  CIPHERSTATE_DECRYPT_FAILED,
+  CIPHERSTATE_ENCRYPT_FAILED,
+  HANDSHAKESTATE_SETUP_FAILED,
+  HANDSHAKESTATE_SPLIT_FAILED,
+  BAD_HANDSHAKE_ERROR_BYTE,
+#endif
+#if defined(USE_API_NOISE) && defined(USE_API_PLAINTEXT)
+  // Not an error: an unprovisioned device received a Noise client hello on a
+  // plaintext connection; the caller must hand the socket off to a Noise helper.
+  PROTOCOL_SWITCH_TO_NOISE,
 #endif
 };
 
@@ -114,23 +117,11 @@ class APIFrameHelper {
   virtual APIError read_packet(ReadPacketBuffer *buffer) = 0;
   bool can_write_without_blocking() { return this->state_ == State::DATA && this->overflow_buf_.empty(); }
   int getpeername(struct sockaddr *addr, socklen_t *addrlen) { return socket_->getpeername(addr, addrlen); }
-  APIError close() {
-    if (state_ == State::CLOSED)
-      return APIError::OK;  // Already closed
-    state_ = State::CLOSED;
-    int err = this->socket_->close();
-    if (err == -1)
-      return APIError::CLOSE_FAILED;
-    return APIError::OK;
-  }
-  APIError shutdown(int how) {
-    int err = this->socket_->shutdown(how);
-    if (err == -1)
-      return APIError::SHUTDOWN_FAILED;
-    if (how == SHUT_RDWR) {
-      state_ = State::CLOSED;
-    }
-    return APIError::OK;
+  void close() {
+    if (this->state_ == State::CLOSED)
+      return;
+    this->state_ = State::CLOSED;
+    this->socket_->close();
   }
   // Manage TCP_NODELAY (Nagle's algorithm) based on message type.
   //
@@ -144,7 +135,7 @@ class APIFrameHelper {
   // holding data too long waiting for Nagle's timer causes buffer exhaustion
   // and dropped messages.
   //
-  // ESP32 (TCP_SND_BUF=4×MSS+) / RP2040 (8×MSS) / LibreTiny (4×MSS): 4 logs per cycle
+  // ESP32 (TCP_SND_BUF=4×MSS+) / RP2040 (4×MSS) / LibreTiny (4×MSS): 4 logs per cycle
   // ESP8266 (2×MSS): 3 logs per cycle (tightest buffers)
   //
   // Flow (ESP32/RP2040/LT): Log 1 (Nagle on) -> Log 2 -> Log 3 -> Log 4 (NODELAY, flush)
@@ -168,7 +159,7 @@ class APIFrameHelper {
   }
   // Write a single protobuf message - the hot path (87-100% of all writes).
   // Caller must ensure state is DATA before calling.
-  virtual APIError write_protobuf_packet(uint8_t type, ProtoWriteBuffer buffer) = 0;
+  virtual APIError write_protobuf_packet(uint16_t type, ProtoWriteBuffer buffer) = 0;
   // Write multiple protobuf messages in a single batched operation.
   // Caller must ensure state is DATA and messages is not empty.
   // messages contains (message_type, offset, length) for each message in the buffer.
@@ -182,15 +173,15 @@ class APIFrameHelper {
   // Distinguishes protocols via frame_footer_size_ (noise always has a non-zero MAC
   // footer, plaintext has footer=0). If a protocol with a plaintext footer is ever
   // added, this should become a virtual method.
-  uint8_t frame_header_size(uint16_t payload_size, uint8_t message_type) const {
+  uint8_t frame_header_size(uint16_t payload_size, uint16_t message_type) const {
 #if defined(USE_API_NOISE) && defined(USE_API_PLAINTEXT)
     return this->frame_footer_size_
                ? this->frame_header_padding_
-               : static_cast<uint8_t>(1 + ProtoSize::varint16(payload_size) + ProtoSize::varint8(message_type));
+               : static_cast<uint8_t>(1 + ProtoSize::varint16(payload_size) + ProtoSize::varint16(message_type));
 #elif defined(USE_API_NOISE)
     return this->frame_header_padding_;
 #else  // USE_API_PLAINTEXT only
-    return static_cast<uint8_t>(1 + ProtoSize::varint16(payload_size) + ProtoSize::varint8(message_type));
+    return static_cast<uint8_t>(1 + ProtoSize::varint16(payload_size) + ProtoSize::varint16(message_type));
 #endif
   }
   // Get the frame footer size required by this protocol
@@ -200,6 +191,12 @@ class APIFrameHelper {
   // or track that they stopped early and retry without this check.
   // See Socket::ready() for details.
   bool is_socket_ready() const { return socket_ != nullptr && socket_->ready(); }
+#if defined(USE_API_NOISE) && defined(USE_API_PLAINTEXT)
+  // Move the socket out of this helper so a replacement helper can take it
+  // over (plaintext to Noise handoff on unprovisioned devices). The drained
+  // helper must be destroyed right after.
+  std::unique_ptr<socket::Socket> release_socket_for_switch() { return std::move(this->socket_); }
+#endif
   // Release excess memory from internal buffers after initial sync
   void release_buffers() {
     // rx_buf_: Safe to clear only if no partial read in progress.
@@ -208,7 +205,10 @@ class APIFrameHelper {
     if (this->rx_buf_len_ == 0) {
       this->rx_buf_.release();
     }
+    this->release_overflow_buffer();
   }
+  // Free the send backlog storage once it has drained
+  void release_overflow_buffer() { this->overflow_buf_.release(); }
 
  protected:
   // Drain backlogged overflow data to the socket and handle errors.
@@ -250,6 +250,7 @@ class APIFrameHelper {
                           ssize_t sent = WRITE_NOT_ATTEMPTED);
 #ifdef HELPER_LOG_PACKETS
   void log_packet_sending_(const void *data, uint16_t len);
+  void log_packet_received_();
 #endif
 
   // Socket ownership (4 bytes on 32-bit, 8 bytes on 64-bit)
@@ -271,7 +272,8 @@ class APIFrameHelper {
     DATA = 5,
     CLOSED = 6,
     FAILED = 7,
-    EXPLICIT_REJECT = 8,  // Noise only
+    EXPLICIT_REJECT = 8,        // Noise only
+    CLIENT_HELLO_OUTGOING = 9,  // Noise only: like CLIENT_HELLO but the server hello already went out (outgoing conn)
   };
 
   // Fast inline state check for read_packet/write_protobuf_messages hot path.
@@ -301,7 +303,7 @@ class APIFrameHelper {
   // Values 1..LOG_NAGLE_COUNT count log messages in the current Nagle batch.
   // After LOG_NAGLE_COUNT logs, we flush by re-enabling NODELAY and resetting to 0.
   // ESP8266 has the tightest TCP send buffer (2×MSS) and needs conservative batching.
-  // ESP32 (4×MSS+), RP2040 (8×MSS), and LibreTiny (4×MSS) can coalesce more.
+  // ESP32 (4×MSS+), RP2040 (4×MSS), and LibreTiny (4×MSS) can coalesce more.
 #ifdef USE_ESP8266
   static constexpr uint8_t LOG_NAGLE_COUNT = 2;
 #else
@@ -320,6 +322,10 @@ class APIFrameHelper {
 
   // Helper method to handle socket read results
   APIError handle_socket_read_result_(ssize_t received);
+  // Read the msg_size byte frame body into rx_buf_, resuming at rx_buf_len_, with one
+  // spare byte when null_terminate is set. Returns OK once it is all in and resets rx_buf_len_.
+  // Defined in api_frame_helper_impl.h.
+  APIError read_frame_body_(uint16_t msg_size, bool null_terminate);
 };
 
 }  // namespace esphome::api

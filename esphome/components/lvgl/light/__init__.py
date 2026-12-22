@@ -7,15 +7,14 @@ from esphome.const import CONF_GAMMA_CORRECT, CONF_OUTPUT_ID
 from ..defines import CONF_WIDGET
 from ..lvcode import LvContext
 from ..types import LvType, lvgl_ns
-from ..widgets import get_widgets, wait_for_widgets
+from ..widgets import get_widgets
 
 lv_led_t = LvType("lv_led_t")
 LVLight = lvgl_ns.class_("LVLight", LightOutput)
-CONFIG_SCHEMA = light.RGB_LIGHT_SCHEMA.extend(
+CONFIG_SCHEMA = light.light_schema(LVLight, light.LightType.RGB).extend(
     {
         cv.Optional(CONF_GAMMA_CORRECT, default=0.0): cv.positive_float,
         cv.Required(CONF_WIDGET): cv.use_id(lv_led_t),
-        cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(LVLight),
     }
 )
 
@@ -26,6 +25,5 @@ async def to_code(config):
 
     widget = await get_widgets(config, CONF_WIDGET)
     widget = widget[0]
-    await wait_for_widgets()
     async with LvContext() as ctx:
         ctx.add(var.set_obj(widget.obj))

@@ -2,8 +2,7 @@ from esphome import config_validation as cv
 from esphome.const import CONF_BUTTON, CONF_TEXT
 from esphome.cpp_generator import MockObj
 
-from ..defines import CONF_MAIN, CONF_WIDGETS
-from ..helpers import add_lv_use
+from ..defines import CONF_MAIN, CONF_WIDGETS, add_lv_use
 from ..lv_validation import lv_text
 from ..lvcode import lv, lv_expr
 from ..schemas import TEXT_SCHEMA
@@ -16,9 +15,7 @@ lv_button_t = LvBoolean("lv_button_t")
 
 class ButtonType(WidgetType):
     def __init__(self):
-        super().__init__(
-            CONF_BUTTON, lv_button_t, (CONF_MAIN,), schema=TEXT_SCHEMA, lv_name="btn"
-        )
+        super().__init__(CONF_BUTTON, lv_button_t, (CONF_MAIN,), schema=TEXT_SCHEMA)
 
     def validate(self, value):
         if CONF_TEXT in value:
@@ -27,8 +24,8 @@ class ButtonType(WidgetType):
             add_lv_use("label")
         return value
 
-    def get_uses(self):
-        return ("btn",)
+    def internal_depth(self, config: dict) -> int:
+        return int(CONF_TEXT in config)
 
     async def on_create(self, var: MockObj, config: dict):
         if CONF_TEXT in config:

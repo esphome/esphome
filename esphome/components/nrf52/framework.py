@@ -1,0 +1,532 @@
+from dataclasses import dataclass, field
+import hashlib
+import logging
+import os
+from pathlib import Path
+import re
+import sys
+
+from esphome.build_helpers.tools_cache import SDK_NRF_TOOLS_CACHE, tools_cache_path
+from esphome.components.zephyr.build_zephyr import add_ccache_env
+from esphome.components.zephyr.const import KEY_SYSBUILD, KEY_ZEPHYR
+from esphome.components.zephyr.framework_helpers import (
+    ensure_venv,
+    ensure_zephyr_requirements,
+    fetch_missing_west_projects,
+    install_framework,
+    needs_venv_rebuild,
+    patch_framework_file,
+    patch_gen_defines_dts_path,
+    patch_west_build_source_dir_relpath,
+    workspace_installed,
+)
+from esphome.components.zephyr.sdk_install import (
+    ARM_TOOLCHAIN,
+    ensure_sdk,
+    get_sdk_host_info,
+    sdk_toolchain_path,
+)
+from esphome.components.zephyr.variants import NRF_CONNECT_SDK
+import esphome.config_validation as cv
+from esphome.core import CORE, EsphomeError, core_data_accessor
+from esphome.framework_helpers import (
+    create_venv,
+    download_with_resume,
+    get_python_env_executable_path,
+    install_lock,
+    rmdir,
+    run_command_ok,
+)
+
+from .const import VARIANT_NRF52840
+
+_LOGGER = logging.getLogger(__name__)
+
+_REQUIREMENTS = Path(__file__).parent / "requirements.txt"
+TOOLCHAIN_VERSION = "0.17.4"
+# Zephyr SDK used by nRF Connect SDK 3.4.0 and newer.
+_TOOLCHAIN_VERSION_NCS_3_4_0 = "1.0.1"
+_TOOLCHAIN_VERSIONS = (TOOLCHAIN_VERSION, _TOOLCHAIN_VERSION_NCS_3_4_0)
+
+
+def _uses_sdk_ng_1_toolchain() -> bool:
+    """True when the framework needs Zephyr SDK 1.0+."""
+    return CORE.framework_version >= cv.Version(3, 4, 0)
+
+
+def _get_toolchain_version() -> str:
+    """Return the Zephyr SDK toolchain version for the current framework."""
+    if _uses_sdk_ng_1_toolchain():
+        return _TOOLCHAIN_VERSION_NCS_3_4_0
+    return TOOLCHAIN_VERSION
+
+
+# Packages the PlatformIO toolchain's Zephyr build script needs beyond west
+# (which comes from requirements.txt). Keep the pin in sync with
+# framework-sdk-nrf scripts/platformio/platformio-build.py.
+_PLATFORMIO_PENV_REQUIREMENTS: tuple[str, ...] = ("cbor2==5.6.5",)
+
+
+def get_sdk_nrf_tools_path() -> Path:
+    # Machine-global (OS user cache dir) so all projects share one install;
+    # see espidf.framework.get_idf_tools_path for the location rationale.
+    return tools_cache_path(*SDK_NRF_TOOLS_CACHE)
+
+
+def _get_python_env_path(version: str) -> Path:
+    return get_sdk_nrf_tools_path() / "penvs" / version
+
+
+def _get_framework_path(version: str) -> Path:
+    return get_sdk_nrf_tools_path() / "frameworks" / version
+
+
+def _get_toolchain_path(version: str) -> Path:
+    return get_sdk_nrf_tools_path() / "toolchains" / version
+
+
+def _get_arm_toolchain_path() -> Path:
+    """The arm-zephyr-eabi directory inside the pinned Zephyr SDK."""
+    toolchain_version = _get_toolchain_version()
+    return sdk_toolchain_path(
+        _get_toolchain_path(toolchain_version), toolchain_version, ARM_TOOLCHAIN
+    )
+
+
+def toolchain_tool(name: str) -> Path:
+    """Path to one of the pinned Zephyr SDK's tools (objdump, readelf, ...)."""
+    suffix = ".exe" if os.name == "nt" else ""
+    return _get_arm_toolchain_path() / "bin" / f"arm-zephyr-eabi-{name}{suffix}"
+
+
+def _get_version_str() -> str:
+    framework_ver = CORE.framework_version
+    return f"v{framework_ver.major}.{framework_ver.minor}.{framework_ver.patch}"
+
+
+def get_build_paths() -> dict:
+    version = _get_version_str()
+    env_path = _get_python_env_path(version)
+    return {
+        "python_executable": get_python_env_executable_path(env_path, "python"),
+        "framework_path": _get_framework_path(version),
+    }
+
+
+def get_build_env(ccache: str | None) -> dict:
+    """Build the west/sdk-nrf process environment.
+
+    ``ccache`` is the resolved binary (resolve_ccache_path), or None when
+    ccache is disabled or the caller never compiles; it brings the shared
+    managed-ccache settings and the pch sloppiness, so every caller that
+    may compile gets the same cache.
+    """
+    version = _get_version_str()
+    venv_bin_dir = get_python_env_executable_path(
+        _get_python_env_path(version), "python"
+    ).parent
+    env = os.environ.copy()
+    env["PATH"] = str(venv_bin_dir) + os.pathsep + env.get("PATH", "")
+    env["ZEPHYR_BASE"] = str(_get_framework_path(version) / "zephyr")
+    # ZEPHYR_SDK_INSTALL_DIR is the variable Zephyr documents for pointing at
+    # the SDK: FindZephyr-sdk.cmake reads it (from the environment, via
+    # zephyr_get) and passes it straight to find_package as a HINT. This
+    # matters because the SDK lives in the esphome cache dir, which is not on
+    # the module's static search path (/usr, /opt, $HOME, ...). A generic
+    # "Zephyr-sdk_DIR" environment hint proved unreliable here: containerized
+    # non-root builds failed to locate the SDK with it, while
+    # ZEPHYR_SDK_INSTALL_DIR fixed the same invocation.
+    env["ZEPHYR_SDK_INSTALL_DIR"] = str(_get_toolchain_path(_get_toolchain_version()))
+    add_ccache_env(env, ccache, SDK_NRF_TOOLS_CACHE)
+    return env
+
+
+def _get_platformio_penv_path() -> Path:
+    return get_sdk_nrf_tools_path() / "penvs" / "platformio"
+
+
+def _get_penv_site_packages(penv_path: Path) -> Path:
+    if os.name == "nt":
+        return penv_path / "Lib" / "site-packages"
+    python_dir = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    return penv_path / "lib" / python_dir / "site-packages"
+
+
+def _prepend_env_path(name: str, entry: str) -> None:
+    """Prepend ``entry`` to the ``os.pathsep``-separated env var ``name``."""
+    current = os.environ.get(name, "")
+    entries = current.split(os.pathsep) if current else []
+    if entry not in entries:
+        os.environ[name] = os.pathsep.join([entry, *entries])
+
+
+def setup_platformio_python_env() -> None:
+    """Make the Zephyr build's Python packages available to PlatformIO.
+
+    The PlatformIO toolchain's Zephyr framework build script pip-installs
+    west and cbor2 (and pyocd on x86_64) into the Python environment running
+    PlatformIO whenever they are not importable. That environment is not
+    always writable — for example the docker image run as a non-root user,
+    where ESPHome lives in the system Python — so the install fails with
+    "Permission denied". Instead, pre-install those packages into a dedicated
+    venv under the sdk-nrf tools dir and expose it to the PlatformIO
+    subprocesses through the environment:
+
+    * PYTHONPATH makes the venv's packages importable from the interpreter
+      that runs PlatformIO/SCons, so the build script skips its installs.
+    * VIRTUAL_ENV redirects any install the build script still performs via
+      uv (pyocd is fetched on demand) into the writable venv.
+    * PATH exposes console scripts installed into the venv (e.g. pyocd).
+    """
+    penv_path = _get_platformio_penv_path()
+    env_python_path = get_python_env_executable_path(penv_path, "python")
+    sentinel = penv_path / ".ready"
+    # Include the Python version: the venv breaks when the interpreter it
+    # was created from is upgraded, so it must be rebuilt.
+    requirements_hash = hashlib.sha256(
+        _REQUIREMENTS.read_bytes()
+        + "\n".join(_PLATFORMIO_PENV_REQUIREMENTS).encode()
+        + f"python{sys.version_info.major}.{sys.version_info.minor}".encode()
+    ).hexdigest()
+    if needs_venv_rebuild(env_python_path, sentinel, requirements_hash):
+        rmdir(penv_path, msg="Clean up PlatformIO toolchain Python environment")
+
+        create_venv(penv_path, msg="PlatformIO toolchain")
+
+        _LOGGER.info("Installing PlatformIO toolchain requirements ...")
+        cmd = [
+            str(env_python_path),
+            "-m",
+            "pip",
+            "install",
+            "-r",
+            str(_REQUIREMENTS),
+            *_PLATFORMIO_PENV_REQUIREMENTS,
+        ]
+        if not run_command_ok(cmd):
+            raise EsphomeError(
+                "Install requirements for PlatformIO toolchain Python environment failure"
+            )
+        sentinel.write_text(requirements_hash, encoding="utf-8")
+
+    os.environ["VIRTUAL_ENV"] = str(penv_path)
+    _prepend_env_path("PYTHONPATH", str(_get_penv_site_packages(penv_path)))
+    _prepend_env_path("PATH", str(env_python_path.parent))
+
+
+# pyOCD 0.44 to 0.46 write the nRF54LM20A RRAM without its write buffer, which faults on the first
+# store (pyocd/pyOCD#2016), and the Seeed XIAO nRF54LM20A boards flash through pyOCD. This is the
+# flash algorithm of pyocd/pyOCD#2033, which fixes it, put in place until a release carries it.
+_PYOCD_NRF54LM20A_FLASH_ALGO = """\
+FLASH_ALGO = {
+    'load_address' : 0x20000000,
+
+    # Flash algorithm as a hex string
+    'instructions': [
+        0xe7fdbe00,
+        0xf8d24a02, 0x07db3400, 0x4770d5fb, 0x5004e000, 0xf7ffb508, 0x2000fff5, 0x2000bd08, 0x00004770,
+        0x49072001, 0xf8c1b508, 0xf7ff0500, 0xf8c1ffe9, 0x20000540, 0xffe4f7ff, 0x0500f8c1, 0xbf00bd08,
+        0x5004e000, 0xf242b508, 0x49080301, 0x3500f8c1, 0xffd6f7ff, 0x33fff04f, 0x23016003, 0x608b2000,
+        0xffcef7ff, 0x0500f8c1, 0xbf00bd08, 0x5004e000, 0xf242b538, 0x46140301, 0xf0214d0c, 0xf8c50103,
+        0xf7ff3500, 0x4622ffbd, 0x1b004421, 0xeb02428a, 0xd1070300, 0x20002301, 0xf7ff60ab, 0xf8c5ffb1,
+        0xbd380500, 0x4b04f852, 0xe7ef601c, 0x5004e000,
+    ],
+
+    # Relative function addresses
+    'pc_init': 0x20000015,
+    'pc_unInit': 0x2000001f,
+    'pc_program_page': 0x20000075,
+    'pc_erase_sector': 0x20000049,
+    'pc_eraseAll': 0x20000025,
+
+    'static_base' : 0x200000B8,
+    'begin_stack' : 0x20003000,
+    'page_size' : 0x1000,
+    'analyzer_supported' : False,
+    'analyzer_address' : 0x00000000,
+    'page_buffers' : [0x20000100,0x20001100],   # 4 KiB double buffers, 128-bit line aligned
+    'min_program_length' : 0x4,
+
+    # Relative region addresses and sizes
+    'ro_start': 0xb4,
+    'ro_size': 0x0,
+    'rw_start': 0xb4,
+    'rw_size': 0x0,
+    'zi_start': 0xb4,
+    'zi_size': 0x0,
+
+    # Flash information
+    'flash_start': 0x0,
+    'flash_size': 0x1fd000,
+    'sector_sizes': (
+        (0x0, 0x1fd000),
+        (0xffd000, 0x1000),
+    )
+}
+"""
+_PYOCD_FLASH_ALGO_RE = re.compile(r"^FLASH_ALGO = \{.*?^\}\n", re.MULTILINE | re.DOTALL)
+# An instruction word of the faulting algorithm only; an algorithm without it is left alone
+_PYOCD_NRF54LM20A_FAULTY_WORD = "0x68134a02"
+
+
+def _pyocd_builtin_target(python_env_path: Path, target_file: str) -> Path:
+    site_packages = _get_penv_site_packages(python_env_path)
+    if not site_packages.is_dir():
+        # An env kept across an ESPHome Python upgrade still has its own Python version
+        site_packages = next(
+            python_env_path.glob("lib/python3.*/site-packages"), site_packages
+        )
+    return site_packages / "pyocd" / "target" / "builtin" / target_file
+
+
+def _pyocd_nrf54lm20a_target(python_env_path: Path) -> Path:
+    return _pyocd_builtin_target(python_env_path, "target_nRF54LM20A.py")
+
+
+def pyocd_has_builtin_target(target_file: str) -> bool:
+    """True when the SDK's pyOCD has this target file, e.g. target_nRF54L15.py."""
+    env_path = _get_python_env_path(_get_version_str())
+    return _pyocd_builtin_target(env_path, target_file).is_file()
+
+
+def unpatched_pyocd_nrf54lm20a_target() -> Path | None:
+    """PyOCD's nRF54LM20A target file when it has the faulting flash algorithm, else None."""
+    target = _pyocd_nrf54lm20a_target(_get_python_env_path(_get_version_str()))
+    if target.is_file() and _PYOCD_NRF54LM20A_FAULTY_WORD in target.read_text(
+        encoding="utf-8"
+    ):
+        return target
+    return None
+
+
+def _patch_pyocd_nrf54lm20a_flash_algo(python_env_path: Path) -> None:
+    target = _pyocd_nrf54lm20a_target(python_env_path)
+    if not target.is_file():
+        _LOGGER.debug(
+            "pyOCD has no nRF54LM20A target at %s; not patching its flash algorithm",
+            target,
+        )
+        return
+    content = target.read_text(encoding="utf-8")
+    if _PYOCD_NRF54LM20A_FAULTY_WORD not in content:
+        return
+    if (match := _PYOCD_FLASH_ALGO_RE.search(content)) is None:
+        _LOGGER.warning(
+            "Could not patch pyOCD's nRF54LM20A flash algorithm in %s", target
+        )
+        return
+    patch_framework_file(target, match.group(0), _PYOCD_NRF54LM20A_FLASH_ALGO)
+    _LOGGER.info("Patched pyOCD's nRF54LM20A flash algorithm in %s", target)
+
+
+def _patch_uf2conv_escape_sequences(framework_path: Path) -> None:
+    # SDK v2.6.1 ships uf2conv.py with '\s+' — an unrecognised escape that
+    # Python 3.12+ flags with SyntaxWarning (a future version will reject it).
+    uf2conv = framework_path / "zephyr" / "scripts" / "build" / "uf2conv.py"
+    if uf2conv.exists():
+        patch_framework_file(
+            uf2conv, "re.split('\\s+', line)", "re.split('\\\\s+', line)"
+        )
+
+
+_KEY_NRF52 = "nrf52"
+
+
+@dataclass
+class _Nrf52Data:
+    west_projects: set[str] = field(
+        default_factory=lambda: set(NRF_CONNECT_SDK.required)
+    )
+    variant: str = VARIANT_NRF52840
+    board: str = ""
+
+
+_get_data = core_data_accessor(_KEY_NRF52, _Nrf52Data)
+
+
+def set_nrf52_variant(variant: str) -> None:
+    _get_data().variant = variant
+
+
+def get_nrf52_variant() -> str:
+    """The SoC variant, taken from the board name; NRF52840 until nrf52 is validated."""
+    return _get_data().variant
+
+
+def set_nrf52_board(board: str) -> None:
+    _get_data().board = board
+
+
+def get_nrf52_board() -> str:
+    """The board name from the config; empty until nrf52 is validated."""
+    return _get_data().board
+
+
+def include_west_project(name: str) -> None:
+    """Fetch a west project left out by default; call from to_code()."""
+    _get_data().west_projects.add(name)
+
+
+def bluetooth_west_projects() -> tuple[str, ...]:
+    """Bluetooth's crypto: TinyCrypt up to SDK 3.1, PSA (mbedtls, Oberon) from 3.2."""
+    if CORE.framework_version >= cv.Version(3, 2, 0):
+        return ("mbedtls", "oberon-psa-crypto")
+    return ("tinycrypt",)
+
+
+def wanted_west_projects() -> set[str]:
+    projects = set(_get_data().west_projects)
+    # Zephyr 4.1 moved the Cortex-M core headers to cmsis_6
+    if CORE.framework_version >= cv.Version(3, 1, 0):
+        projects.add("cmsis_6")
+    # Sysbuild builds the MCUboot image with any bootloader
+    if CORE.data.get(KEY_ZEPHYR, {}).get(KEY_SYSBUILD):
+        projects.add("mcuboot")
+    return projects
+
+
+def check_and_install() -> None:
+    version = _get_version_str()
+    with install_lock(get_sdk_nrf_tools_path(), f"sdk-{version}"):
+        _check_and_install(version)
+
+
+def _check_and_install(version: str) -> None:
+    python_env_path = _get_python_env_path(version)
+    env_python_path = get_python_env_executable_path(python_env_path, "python")
+    install_venv = ensure_venv(python_env_path, _REQUIREMENTS, version)
+
+    framework_path = _get_framework_path(version)
+    projects = wanted_west_projects()
+    if not workspace_installed(framework_path):
+        install_framework(
+            env_python_path, framework_path, NRF_CONNECT_SDK, version, projects
+        )
+        if CORE.framework_version < cv.Version(2, 9, 2):
+            _patch_uf2conv_escape_sequences(framework_path)
+        (framework_path / ".ready").touch()
+    else:
+        fetch_missing_west_projects(
+            env_python_path, framework_path, NRF_CONNECT_SDK, version, projects
+        )
+    # Every run: existing installs need these too, and they are no-ops once applied
+    patch_gen_defines_dts_path(framework_path)
+    patch_west_build_source_dir_relpath(framework_path)
+
+    ensure_zephyr_requirements(python_env_path, framework_path, install_venv, version)
+    _patch_pyocd_nrf54lm20a_flash_algo(python_env_path)
+
+    _install_toolchain()
+
+
+# Nordic's nrfutil launcher, one static binary per host; its commands are installed from Nordic's
+# package index by the launcher itself. The plain "nrfutil" file next to it is replaced with each
+# release, so the versioned copy is downloaded and checked against the size and digest pinned here
+NRFUTIL_LAUNCHER_VERSION = "1.4.1-f15ff58"
+NORDIC_NRFUTIL_URL = (
+    "https://files.nordicsemi.com/artifactory/swtools/external/nrfutil/executables/"
+    "{triple}/nrfutil-{triple}-{version}{suffix}"
+)
+_NRFUTIL_LAUNCHERS: dict[str, tuple[int, str]] = {
+    "x86_64-unknown-linux-gnu": (
+        6725408,
+        "1cf4bd1d3d64f43a6b9602d8d8e8d647bec0d26d517ba72fd154f95546b50260",
+    ),
+    "aarch64-unknown-linux-gnu": (
+        5506040,
+        "e7310f072132766e69b43c833c6a87a53367ea68d5b8a5f7c6fa1a45993ecde4",
+    ),
+    "aarch64-apple-darwin": (
+        5263376,
+        "1b993eece5a6e3e079ce25fa31a134ce4c12fb51735d10114a2ea4a1df048591",
+    ),
+    "x86_64-apple-darwin": (
+        6389488,
+        "a5ffea65325e5d38eae00f612472e18ffe2c036f800240873d9f702c1b53d945",
+    ),
+    "x86_64-pc-windows-msvc": (
+        5939032,
+        "22cb1bd03fc29016670c1fc8408a78bd213286ecc1156c70712485d77b097c75",
+    ),
+}
+_NRFUTIL_OS_SUFFIX = {
+    "linux": "unknown-linux-gnu",
+    "macos": "apple-darwin",
+    "windows": "pc-windows-msvc",
+}
+# The nrf5sdk-tools command gives the launcher the pkg and dfu subcommands; a new version reinstalls
+NRF5SDK_TOOLS_VERSION = "1.1.0"
+
+
+def _nrfutil_target_triple() -> str:
+    sysname, machine, _ = get_sdk_host_info()
+    triple = f"{machine}-{_NRFUTIL_OS_SUFFIX.get(sysname, sysname)}"
+    if triple not in _NRFUTIL_LAUNCHERS:
+        raise EsphomeError(f"Nordic's nrfutil is not available for {sysname} {machine}")
+    return triple
+
+
+def ensure_nordic_nrfutil(env: dict[str, str]) -> str:
+    """Nordic's nrfutil with its nrf5sdk-tools command, downloaded into the tools cache on first use.
+
+    The launcher keeps its installed commands under NRFUTIL_HOME, which is set in ``env`` so that
+    the copy here never touches a user's own ~/.nrfutil. Raises EsphomeError when the download or
+    the command install fails, for instance without network.
+    """
+    # The downloaded file is a bootstrap launcher: on its first run it installs the real core into
+    # NRFUTIL_HOME/bin and runs that, so it must not sit there itself or it runs itself forever
+    root = get_sdk_nrf_tools_path() / "nrfutil"
+    home = root / "home"
+    suffix = ".exe" if os.name == "nt" else ""
+    exe = root / "launcher" / f"nrfutil{suffix}"
+    command = home / "bin" / f"nrfutil-nrf5sdk-tools{suffix}"
+    env["NRFUTIL_HOME"] = str(home)
+    sentinel = root / f".ready-{NRF5SDK_TOOLS_VERSION}"
+
+    # A cache that lost its launcher or command (a partial clean-up) is installed again
+    def installed() -> bool:
+        return sentinel.exists() and exe.is_file() and command.is_file()
+
+    if installed():
+        return str(exe)
+    with install_lock(get_sdk_nrf_tools_path(), "nrfutil"):
+        if not installed():
+            exe.parent.mkdir(parents=True, exist_ok=True)
+            _LOGGER.info("Downloading Nordic's nrfutil ...")
+            triple = _nrfutil_target_triple()
+            size, sha256 = _NRFUTIL_LAUNCHERS[triple]
+            download_with_resume(
+                NORDIC_NRFUTIL_URL.format(
+                    triple=triple, version=NRFUTIL_LAUNCHER_VERSION, suffix=suffix
+                ),
+                exe,
+                sha256=sha256,
+                size=size,
+            )
+            exe.chmod(0o755)
+            _LOGGER.info("Installing nrfutil's nrf5sdk-tools command ...")
+            if (
+                not run_command_ok(
+                    [str(exe), "install", f"nrf5sdk-tools={NRF5SDK_TOOLS_VERSION}"],
+                    env=env,
+                )
+                or not command.is_file()
+            ):
+                raise EsphomeError("Failed to install nrfutil's nrf5sdk-tools command")
+            sentinel.touch()
+    return str(exe)
+
+
+def _install_toolchain() -> None:
+    toolchain_version = _get_toolchain_version()
+    # The other toolchain in use may be downloading under its own lock
+    other_versions = tuple(
+        f"{v}." for v in _TOOLCHAIN_VERSIONS if v != toolchain_version
+    )
+    ensure_sdk(
+        _get_toolchain_path(toolchain_version),
+        toolchain_version,
+        ARM_TOOLCHAIN,
+        keep_leftover=lambda leftover: leftover.name.startswith(other_versions),
+        lock_root=get_sdk_nrf_tools_path(),
+    )

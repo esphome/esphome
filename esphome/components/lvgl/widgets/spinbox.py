@@ -17,7 +17,7 @@ from ..defines import (
 )
 from ..lv_validation import lv_bool, lv_float
 from ..lvcode import lv
-from ..types import LvNumber, ObjUpdateAction
+from ..types import LvNumber
 from . import Widget, WidgetType, get_widgets
 from .label import CONF_LABEL
 from .textarea import CONF_TEXTAREA
@@ -98,6 +98,9 @@ class SpinboxType(WidgetType):
             SPINBOX_MODIFY_SCHEMA,
         )
 
+    def internal_depth(self, config: dict) -> int:
+        return 1
+
     async def to_code(self, w: Widget, config):
         if CONF_DIGITS in config:
             digits = config[CONF_DIGITS]
@@ -125,10 +128,10 @@ class SpinboxType(WidgetType):
     def get_uses(self):
         return CONF_TEXTAREA, CONF_LABEL
 
-    def get_max(self, config: dict):
+    async def get_max(self, config: dict):
         return config[CONF_RANGE_TO]
 
-    def get_min(self, config: dict):
+    async def get_min(self, config: dict):
         return config[CONF_RANGE_FROM]
 
     def get_step(self, config: dict):
@@ -140,7 +143,7 @@ spinbox_spec = SpinboxType()
 
 @automation.register_action(
     "lvgl.spinbox.increment",
-    ObjUpdateAction,
+    automation.ApplyAction,
     cv.maybe_simple_value(
         {
             cv.Required(CONF_ID): cv.use_id(lv_spinbox_t),
@@ -160,7 +163,7 @@ async def spinbox_increment(config, action_id, template_arg, args):
 
 @automation.register_action(
     "lvgl.spinbox.decrement",
-    ObjUpdateAction,
+    automation.ApplyAction,
     cv.maybe_simple_value(
         {
             cv.Required(CONF_ID): cv.use_id(lv_spinbox_t),

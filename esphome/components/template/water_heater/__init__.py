@@ -14,11 +14,14 @@ from esphome.const import (
     CONF_TARGET_TEMPERATURE,
 )
 from esphome.core import ID
+from esphome.core.entity_helpers import entity_temperature_unit_of_id
 from esphome.cpp_generator import MockObj, TemplateArgsType
 from esphome.types import ConfigType
 
 from .. import template_ns
 
+# The root package holds the shared set_action.h header.
+AUTO_LOAD = ["template"]
 CONF_IS_ON = "is_on"
 
 TemplateWaterHeater = template_ns.class_(
@@ -32,14 +35,12 @@ TemplateWaterHeaterPublishAction = template_ns.class_(
 )
 
 TemplateWaterHeaterRestoreMode = template_ns.enum("TemplateWaterHeaterRestoreMode")
-RESTORE_MODES = {
-    "NO_RESTORE": TemplateWaterHeaterRestoreMode.WATER_HEATER_NO_RESTORE,
-    "RESTORE": TemplateWaterHeaterRestoreMode.WATER_HEATER_RESTORE,
-    "RESTORE_AND_CALL": TemplateWaterHeaterRestoreMode.WATER_HEATER_RESTORE_AND_CALL,
-}
+RESTORE_MODES = TemplateWaterHeaterRestoreMode.options(
+    "NO_RESTORE", "RESTORE", "RESTORE_AND_CALL", prefix="WATER_HEATER_"
+)
 
 CONFIG_SCHEMA = (
-    water_heater.water_heater_schema(TemplateWaterHeater)
+    water_heater.water_heater_schema(TemplateWaterHeater, temperature_unit=True)
     .extend(
         {
             cv.Optional(CONF_OPTIMISTIC, default=True): cv.boolean,
@@ -62,15 +63,19 @@ CONFIG_SCHEMA = (
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
-    await water_heater.register_water_heater(var, config)
+    var = await cg.new_component(config)
+    await water_heater.register_water_heater(
+        var, config, preferences=config[CONF_RESTORE_MODE] != "NO_RESTORE"
+    )
 
     cg.add(var.set_optimistic(config[CONF_OPTIMISTIC]))
 
-    if CONF_SET_ACTION in config:
-        await automation.build_automation(
-            var.get_set_trigger(), [], config[CONF_SET_ACTION]
+    if (set_action := config.get(CONF_SET_ACTION)) is not None:
+        cg.add_define("USE_TEMPLATE_WATER_HEATER_SET_ACTION")
+        cg.add(
+            var.set_set_action(
+                await automation.build_trigger_callback([], set_action, [])
+            )
         )
 
     cg.add(var.set_restore_mode(config[CONF_RESTORE_MODE]))
@@ -99,8 +104,7 @@ async def to_code(config: ConfigType) -> None:
         )
         cg.add(var.set_mode_lambda(template_))
 
-    if CONF_SUPPORTED_MODES in config:
-        cg.add(var.set_supported_modes(config[CONF_SUPPORTED_MODES]))
+    cg.add_optional(var.set_supported_modes, config.get(CONF_SUPPORTED_MODES))
 
     if CONF_AWAY in config:
         template_ = await cg.process_lambda(
@@ -125,8 +129,8 @@ async def to_code(config: ConfigType) -> None:
     cv.Schema(
         {
             cv.GenerateID(): cv.use_id(TemplateWaterHeater),
-            cv.Optional(CONF_CURRENT_TEMPERATURE): cv.templatable(cv.temperature),
-            cv.Optional(CONF_TARGET_TEMPERATURE): cv.templatable(cv.temperature),
+            cv.Optional(CONF_CURRENT_TEMPERATURE): cv.templatable_temperature,
+            cv.Optional(CONF_TARGET_TEMPERATURE): cv.templatable_temperature,
             cv.Optional(CONF_MODE): cv.templatable(
                 water_heater.validate_water_heater_mode
             ),
@@ -145,13 +149,16 @@ async def water_heater_template_publish_to_code(
     var = cg.new_Pvariable(action_id, template_arg)
     await cg.register_parented(var, config[CONF_ID])
 
-    if current_temp := config.get(CONF_CURRENT_TEMPERATURE):
-        template_ = await cg.templatable(current_temp, args, cg.float_)
-        cg.add(var.set_current_temperature(template_))
-
-    if target_temp := config.get(CONF_TARGET_TEMPERATURE):
-        template_ = await cg.templatable(target_temp, args, cg.float_)
-        cg.add(var.set_target_temperature(template_))
+    unit = entity_temperature_unit_of_id(config[CONF_ID])
+    for key, setter in (
+        (CONF_CURRENT_TEMPERATURE, var.set_current_temperature),
+        (CONF_TARGET_TEMPERATURE, var.set_target_temperature),
+    ):
+        if (value := config.get(key)) is None:
+            continue
+        if isinstance(value, tuple):
+            value = cv.convert_temperature(*value, unit)
+        cg.add(setter(await cg.templatable(value, args, cg.float_)))
 
     if mode := config.get(CONF_MODE):
         template_ = await cg.templatable(mode, args, water_heater.WaterHeaterMode)

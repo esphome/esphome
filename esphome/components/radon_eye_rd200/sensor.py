@@ -2,13 +2,13 @@ import esphome.codegen as cg
 from esphome.components import ble_client, sensor
 import esphome.config_validation as cv
 from esphome.const import (
-    CONF_ID,
     CONF_RADON,
     CONF_RADON_LONG_TERM,
     ICON_RADIOACTIVE,
     STATE_CLASS_MEASUREMENT,
     UNIT_BECQUEREL_PER_CUBIC_METER,
 )
+from esphome.types import ConfigType
 
 DEPENDENCIES = ["ble_client"]
 
@@ -40,15 +40,7 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-async def to_code(config):
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+async def to_code(config: ConfigType) -> None:
+    var = await ble_client.new_ble_node_component(config)
 
-    await ble_client.register_ble_node(var, config)
-
-    if CONF_RADON in config:
-        sens = await sensor.new_sensor(config[CONF_RADON])
-        cg.add(var.set_radon(sens))
-    if CONF_RADON_LONG_TERM in config:
-        sens = await sensor.new_sensor(config[CONF_RADON_LONG_TERM])
-        cg.add(var.set_radon_long_term(sens))
+    await sensor.sub_sensors(config, hub=var).each(CONF_RADON, CONF_RADON_LONG_TERM)

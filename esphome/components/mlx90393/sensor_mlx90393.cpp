@@ -1,33 +1,20 @@
+#ifndef USE_BK72XX
+
 #include "sensor_mlx90393.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 
-namespace esphome {
-namespace mlx90393 {
+namespace esphome::mlx90393 {
 
-static const char *const TAG = "mlx90393";
+ESPHOME_LOG_TAG(TAG, "mlx90393");
 
-const LogString *settings_to_string(MLX90393Setting setting) {
-  switch (setting) {
-    case MLX90393_GAIN_SEL:
-      return LOG_STR("gain");
-    case MLX90393_RESOLUTION:
-      return LOG_STR("resolution");
-    case MLX90393_OVER_SAMPLING:
-      return LOG_STR("oversampling");
-    case MLX90393_DIGITAL_FILTERING:
-      return LOG_STR("digital filtering");
-    case MLX90393_TEMPERATURE_OVER_SAMPLING:
-      return LOG_STR("temperature oversampling");
-    case MLX90393_TEMPERATURE_COMPENSATION:
-      return LOG_STR("temperature compensation");
-    case MLX90393_HALLCONF:
-      return LOG_STR("hallconf");
-    case MLX90393_LAST:
-      return LOG_STR("error");
-    default:
-      return LOG_STR("unknown");
-  }
-};
+static constexpr uint32_t VERIFY_SETTINGS_TIMEOUT_ID = 0;
+
+// Indexed by MLX90393Setting
+PROGMEM_STRING_TABLE(SettingStrings, "gain", "resolution", "oversampling", "digital filtering",
+                     "temperature oversampling", "temperature compensation", "hallconf", "error", "unknown");
+
+const LogString *settings_to_string(MLX90393Setting setting) { return SettingStrings::get_log_str(setting); };
 
 bool MLX90393Cls::transceive(const uint8_t *request, size_t request_size, uint8_t *response, size_t response_size) {
   i2c::ErrorCode e = this->write(request, request_size);
@@ -109,27 +96,25 @@ void MLX90393Cls::setup() {
   this->mlx_.begin_with_hal(this, 0, 0);
 
   if (!this->apply_all_settings_()) {
-    this->mark_failed();
+    this->mark_failed(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
   }
 
   // start verify settings process
-  this->set_timeout("verify settings", 3000, [this]() { this->verify_settings_timeout_(MLX90393_GAIN_SEL); });
+  this->set_timeout(VERIFY_SETTINGS_TIMEOUT_ID, 3000, [this]() { this->verify_settings_timeout_(MLX90393_GAIN_SEL); });
 }
 
 void MLX90393Cls::dump_config() {
   ESP_LOGCONFIG(TAG, "MLX90393:");
   LOG_I2C_DEVICE(this);
 
-  if (this->is_failed()) {
-    ESP_LOGE(TAG, ESP_LOG_MSG_COMM_FAIL);
+  if (this->is_failed())
     return;
-  }
   LOG_UPDATE_INTERVAL(this);
 
-  LOG_SENSOR("  ", "X Axis", this->x_sensor_);
-  LOG_SENSOR("  ", "Y Axis", this->y_sensor_);
-  LOG_SENSOR("  ", "Z Axis", this->z_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->t_sensor_);
+  LOG_SENSOR("  ", "X Axis", this->x_axis_sensor_);
+  LOG_SENSOR("  ", "Y Axis", this->y_axis_sensor_);
+  LOG_SENSOR("  ", "Z Axis", this->z_axis_sensor_);
+  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
 }
 
 void MLX90393Cls::update() {
@@ -137,18 +122,10 @@ void MLX90393Cls::update() {
 
   if (this->mlx_.readData(data) == MLX90393::STATUS_OK) {
     ESP_LOGD(TAG, "received %f %f %f", data.x, data.y, data.z);
-    if (this->x_sensor_ != nullptr) {
-      this->x_sensor_->publish_state(data.x);
-    }
-    if (this->y_sensor_ != nullptr) {
-      this->y_sensor_->publish_state(data.y);
-    }
-    if (this->z_sensor_ != nullptr) {
-      this->z_sensor_->publish_state(data.z);
-    }
-    if (this->t_sensor_ != nullptr) {
-      this->t_sensor_->publish_state(data.t);
-    }
+    PUBLISH_STATE(this->x_axis_sensor_, data.x);
+    PUBLISH_STATE(this->y_axis_sensor_, data.y);
+    PUBLISH_STATE(this->z_axis_sensor_, data.z);
+    PUBLISH_STATE(this->temperature_sensor_, data.t);
     this->status_clear_warning();
   } else {
     ESP_LOGE(TAG, "failed to read data");
@@ -247,16 +224,12 @@ void MLX90393Cls::verify_settings_timeout_(MLX90393Setting stage) {
 
   if (!is_setting_ok) {
     if (this->mlx_.checkStatus(this->mlx_.reset()) != MLX90393::STATUS_OK) {
-      ESP_LOGE(TAG, "failed to reset device");
-      this->status_set_error();
-      this->mark_failed();
+      this->mark_failed(LOG_STR("Failed to reset device"));
       return;
     }
 
     if (!this->apply_all_settings_()) {
-      ESP_LOGE(TAG, "failed to re-apply settings");
-      this->status_set_error();
-      this->mark_failed();
+      this->mark_failed(LOG_STR("Failed to re-apply settings"));
     } else {
       ESP_LOGI(TAG, "reset and re-apply settings completed");
     }
@@ -267,8 +240,10 @@ void MLX90393Cls::verify_settings_timeout_(MLX90393Setting stage) {
     next_stage = static_cast<MLX90393Setting>(0);
   }
 
-  this->set_timeout("verify settings", 3000, [this, next_stage]() { this->verify_settings_timeout_(next_stage); });
+  this->set_timeout(VERIFY_SETTINGS_TIMEOUT_ID, 3000,
+                    [this, next_stage]() { this->verify_settings_timeout_(next_stage); });
 }
 
-}  // namespace mlx90393
-}  // namespace esphome
+}  // namespace esphome::mlx90393
+
+#endif  // USE_BK72XX

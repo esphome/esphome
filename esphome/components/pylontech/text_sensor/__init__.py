@@ -2,8 +2,9 @@ import esphome.codegen as cg
 from esphome.components import text_sensor
 import esphome.config_validation as cv
 from esphome.const import CONF_ID
+from esphome.types import ConfigType
 
-from .. import CONF_BATTERY, CONF_PYLONTECH_ID, PYLONTECH_COMPONENT_SCHEMA, pylontech_ns
+from .. import CONF_BATTERY, PYLONTECH_COMPONENT_SCHEMA, pylontech_ns, register_listener
 
 PylontechTextSensor = pylontech_ns.class_("PylontechTextSensor")
 
@@ -21,16 +22,12 @@ MARKERS: list[str] = [
 
 CONFIG_SCHEMA = PYLONTECH_COMPONENT_SCHEMA.extend(
     {cv.GenerateID(): cv.declare_id(PylontechTextSensor)}
-).extend({cv.Optional(marker): text_sensor.text_sensor_schema() for marker in MARKERS})
+).extend(cv.indexed_keys(MARKERS, text_sensor.text_sensor_schema()))
 
 
-async def to_code(config):
-    paren = await cg.get_variable(config[CONF_PYLONTECH_ID])
+async def to_code(config: ConfigType) -> None:
     bat = cg.new_Pvariable(config[CONF_ID], config[CONF_BATTERY])
 
-    for marker in MARKERS:
-        if marker_config := config.get(marker):
-            var = await text_sensor.new_text_sensor(marker_config)
-            cg.add(getattr(bat, f"set_{marker}_text_sensor")(var))
+    await text_sensor.sub_text_sensors(config, hub=bat).each(*MARKERS)
 
-    cg.add(paren.register_listener(bat))
+    await register_listener(config, bat)

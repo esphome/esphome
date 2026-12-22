@@ -7,6 +7,9 @@
 #include "esphome/components/number/number.h"
 #include "esphome/components/switch/switch.h"
 
+#include <array>
+#include <cstdint>
+#include <span>
 #include <vector>
 
 namespace esphome::sprinkler {
@@ -39,9 +42,6 @@ class SprinklerControllerSwitch;  // switches that appear in the front end; base
 class SprinklerValveOperator;     // manages all switching on/off of valves and associated pumps
 class SprinklerValveRunRequest;   // tells the sprinkler controller what valve to run and for how long as well as what
                                   //  SprinklerValveOperator is handling it
-template<typename... Ts> class StartSingleValveAction;
-template<typename... Ts> class ShutdownAction;
-template<typename... Ts> class ResumeOrStartAction;
 
 struct SprinklerQueueItem {
   size_t valve_number;
@@ -49,11 +49,9 @@ struct SprinklerQueueItem {
 };
 
 struct SprinklerTimer {
-  const char *name;
   bool active;
   uint32_t time;
   uint32_t start_time;
-  std::function<void()> func;
 };
 
 struct SprinklerValve {
@@ -64,13 +62,9 @@ struct SprinklerValve {
   uint32_t run_duration;
   optional<size_t> pump_switch_index;
   bool valve_cycle_complete;
-  std::unique_ptr<ShutdownAction<>> valve_shutdown_action;
-  std::unique_ptr<StartSingleValveAction<>> valve_resumeorstart_action;
-  std::unique_ptr<Automation<>> valve_turn_off_automation;
-  std::unique_ptr<Automation<>> valve_turn_on_automation;
 };
 
-class SprinklerControllerNumber : public number::Number, public Component {
+class SprinklerControllerNumber final : public number::Number, public Component {
  public:
   void setup() override;
   void dump_config() override;
@@ -86,19 +80,27 @@ class SprinklerControllerNumber : public number::Number, public Component {
   bool restore_value_{true};
   Trigger<float> set_trigger_;
 
+#ifdef USE_SPRINKLER_NUMBER_PREFERENCES
   ESPPreferenceObject pref_;
+#endif
 };
 
-class SprinklerControllerSwitch : public switch_::Switch, public Component {
+class SprinklerControllerSwitch final : public switch_::Switch, public Component {
  public:
+  static constexpr size_t MAIN_SWITCH = SIZE_MAX;
+  static constexpr size_t STANDBY_SWITCH = SIZE_MAX - 1;
+
   SprinklerControllerSwitch();
 
   void setup() override;
   void dump_config() override;
 
-  void set_state_lambda(std::function<optional<bool>()> &&f);
-  Trigger<> *get_turn_on_trigger() { return &this->turn_on_trigger_; }
-  Trigger<> *get_turn_off_trigger() { return &this->turn_off_trigger_; }
+  /// Hand writes to the controller; a valve number or MAIN_SWITCH also mirrors that state every loop, STANDBY_SWITCH
+  /// does not
+  void set_controller(Sprinkler *controller, size_t role) {
+    this->controller_ = controller;
+    this->role_ = role;
+  }
   void loop() override;
 
   float get_setup_priority() const override;
@@ -106,10 +108,8 @@ class SprinklerControllerSwitch : public switch_::Switch, public Component {
  protected:
   void write_state(bool state) override;
 
-  optional<std::function<optional<bool>()>> f_;
-  Trigger<> turn_on_trigger_;
-  Trigger<> turn_off_trigger_;
-  Trigger<> *prev_trigger_{nullptr};
+  Sprinkler *controller_{nullptr};
+  size_t role_{0};
 };
 
 class SprinklerValveOperator {
@@ -124,9 +124,9 @@ class SprinklerValveOperator {
   void set_stop_delay(uint32_t stop_delay, bool stop_delay_is_valve_delay);
   void start();
   void stop();
-  uint32_t run_duration();         // returns the desired run duration in seconds
-  uint32_t time_remaining();       // returns seconds remaining (does not include stop_delay_)
-  SprinklerState state();          // returns the valve's state/status
+  uint32_t run_duration();    // returns the desired run duration in seconds
+  uint32_t time_remaining();  // returns seconds remaining (does not include stop_delay_)
+  SprinklerState state() { return this->state_; }
   switch_::Switch *pump_switch();  // returns this SprinklerValveOperator's pump switch
 
  protected:
@@ -152,18 +152,18 @@ class SprinklerValveRunRequest {
  public:
   SprinklerValveRunRequest();
   SprinklerValveRunRequest(size_t valve_number, uint32_t run_duration, SprinklerValveOperator *valve_op);
-  bool has_request();
+  bool has_request() { return this->has_valve_; }
   bool has_valve_operator();
-  void set_request_from(SprinklerValveRunRequestOrigin origin);
-  void set_run_duration(uint32_t run_duration);
+  void set_request_from(SprinklerValveRunRequestOrigin origin) { this->origin_ = origin; }
+  void set_run_duration(uint32_t run_duration) { this->run_duration_ = run_duration; }
   void set_valve(size_t valve_number);
   void set_valve_operator(SprinklerValveOperator *valve_op);
   void reset();
   uint32_t run_duration();
-  size_t valve();
+  size_t valve() { return this->valve_number_; }
   optional<size_t> valve_as_opt();
   SprinklerValveOperator *valve_operator();
-  SprinklerValveRunRequestOrigin request_is_from();
+  SprinklerValveRunRequestOrigin request_is_from() { return this->origin_; }
 
  protected:
   bool has_valve_{false};
@@ -173,10 +173,9 @@ class SprinklerValveRunRequest {
   SprinklerValveRunRequestOrigin origin_{USER};
 };
 
-class Sprinkler : public Component {
+class Sprinkler final : public Component {
  public:
-  Sprinkler();
-  Sprinkler(const char *name);
+  Sprinkler(const char *name, std::span<SprinklerValve> valves);
   void setup() override;
   void loop() override;
   void dump_config() override;
@@ -184,19 +183,25 @@ class Sprinkler : public Component {
   /// add a valve to the controller
   void add_valve(SprinklerControllerSwitch *valve_sw, SprinklerControllerSwitch *enable_sw = nullptr);
 
-  /// add another controller to the controller so it can check if pumps/main valves are in use
-  void add_controller(Sprinkler *other_controller);
+  // Other controllers, to check if pumps/main valves are in use
+  SLOT_LIST(Sprinkler, other_controllers_, add_controller, SPRINKLER_OTHER_CONTROLLER_COUNT)
 
   /// configure important controller switches
   void set_controller_main_switch(SprinklerControllerSwitch *controller_switch);
-  void set_controller_auto_adv_switch(SprinklerControllerSwitch *auto_adv_switch);
-  void set_controller_queue_enable_switch(SprinklerControllerSwitch *queue_enable_switch);
-  void set_controller_reverse_switch(SprinklerControllerSwitch *reverse_switch);
+  void set_controller_auto_adv_switch(SprinklerControllerSwitch *auto_adv_switch) {
+    this->auto_adv_sw_ = auto_adv_switch;
+  }
+  void set_controller_queue_enable_switch(SprinklerControllerSwitch *queue_enable_switch) {
+    this->queue_enable_sw_ = queue_enable_switch;
+  }
+  void set_controller_reverse_switch(SprinklerControllerSwitch *reverse_switch) { this->reverse_sw_ = reverse_switch; }
   void set_controller_standby_switch(SprinklerControllerSwitch *standby_switch);
 
   /// configure important controller number components
-  void set_controller_multiplier_number(SprinklerControllerNumber *multiplier_number);
-  void set_controller_repeat_number(SprinklerControllerNumber *repeat_number);
+  void set_controller_multiplier_number(SprinklerControllerNumber *multiplier_number) {
+    this->multiplier_number_ = multiplier_number;
+  }
+  void set_controller_repeat_number(SprinklerControllerNumber *repeat_number) { this->repeat_number_ = repeat_number; }
 
   /// configure a valve's switch object and run duration. run_duration is time in seconds.
   void configure_valve_switch(size_t valve_number, switch_::Switch *valve_switch, uint32_t run_duration);
@@ -214,7 +219,9 @@ class Sprinkler : public Component {
   void set_multiplier(optional<float> multiplier);
 
   /// enable/disable skipping of disabled valves by the next and previous actions
-  void set_next_prev_ignore_disabled_valves(bool ignore_disabled);
+  void set_next_prev_ignore_disabled_valves(bool ignore_disabled) {
+    this->next_prev_ignore_disabled_ = ignore_disabled;
+  }
 
   /// set how long the pump should start after the valve (when the pump is starting)
   void set_pump_start_delay(uint32_t start_delay);
@@ -230,7 +237,9 @@ class Sprinkler : public Component {
 
   /// if pump_switch_off_during_valve_open_delay is true, the controller will switch off the pump during the
   ///  valve_open_delay interval
-  void set_pump_switch_off_during_valve_open_delay(bool pump_switch_off_during_valve_open_delay);
+  void set_pump_switch_off_during_valve_open_delay(bool pump_switch_off_during_valve_open_delay) {
+    this->pump_switch_off_during_valve_open_delay_ = pump_switch_off_during_valve_open_delay;
+  }
 
   /// set how long the controller should wait to open/switch on the valve after it becomes active
   void set_valve_open_delay(uint32_t valve_open_delay);
@@ -326,7 +335,11 @@ class Sprinkler : public Component {
   void reset_resume();
 
   /// returns a pointer to a valve's name string object; returns nullptr if valve_number is invalid
+  ESPDEPRECATED("Use valve_log_name() or control_switch()->get_name_to() instead. Will be removed in ESPHome 2027.5.0",
+                "2026.11.0")
   const char *valve_name(size_t valve_number);
+  /// returns a valve's name for a "%s" log argument; returns nullptr if valve_number is invalid
+  const LogString *valve_log_name(size_t valve_number);
 
   /// returns what invoked the valve that is currently active, if any. check with 'has_value()'
   optional<SprinklerValveRunRequestOrigin> active_valve_request_is_from();
@@ -335,17 +348,17 @@ class Sprinkler : public Component {
   optional<size_t> active_valve();
 
   /// returns the number of the valve that is paused, if any. check with 'has_value()'
-  optional<size_t> paused_valve();
+  optional<size_t> paused_valve() { return this->paused_valve_; }
 
   /// returns the number of the next valve in the queue, if any. check with 'has_value()'
   optional<size_t> queued_valve();
 
   /// returns the number of the valve that is manually selected, if any. check with 'has_value()'
   ///  this is set by next_valve() and previous_valve() when manual_selection_delay_ > 0
-  optional<size_t> manual_valve();
+  optional<size_t> manual_valve() { return this->manual_valve_; }
 
   /// returns the number of valves the controller is configured with
-  size_t number_of_valves();
+  size_t number_of_valves() { return this->valve_.size(); }
 
   /// returns true if valve number is valid
   bool is_a_valid_valve(size_t valve_number);
@@ -394,6 +407,12 @@ class Sprinkler : public Component {
 
   /// returns a pointer to a valve's pump switch object
   switch_::Switch *valve_pump_switch_by_pump_index(size_t pump_index);
+
+  /// state shown by a valve's controller switch, or by the main switch for MAIN_SWITCH
+  bool controller_switch_state(size_t valve_number);
+
+  /// runs what a write to a controller switch asks for (see SprinklerControllerSwitch::set_controller)
+  void controller_switch_written(size_t role, bool state);
 
  protected:
   /// returns true if valve number is enabled
@@ -478,7 +497,6 @@ class Sprinkler : public Component {
   void set_timer_duration_(SprinklerTimerIndex timer_index, uint32_t time);
   /// returns time in milliseconds (ms)
   uint32_t timer_duration_(SprinklerTimerIndex timer_index);
-  std::function<void()> timer_cbf_(SprinklerTimerIndex timer_index);
 
   /// callback functions for timers
   void valve_selection_callback_();
@@ -549,16 +567,10 @@ class Sprinkler : public Component {
   std::vector<switch_::Switch *> pump_;
 
   /// Sprinkler valve objects
-  std::vector<SprinklerValve> valve_;
+  StaticFixedVector<SprinklerValve> valve_;
 
-  /// Sprinkler valve operator objects
-  std::vector<SprinklerValveOperator> valve_op_{2};
-
-  /// Valve control timers - FixedVector enforces that this can never grow beyond init() size
-  FixedVector<SprinklerTimer> timer_;
-
-  /// Other Sprinkler instances we should be aware of (used to check if pumps are in use)
-  std::vector<Sprinkler *> other_controllers_;
+  /// Valve control timers, indexed by SprinklerTimerIndex (also used as the scheduler id)
+  std::array<SprinklerTimer, 2> timer_;
 
   /// Switches we'll present to the front end
   SprinklerControllerSwitch *auto_adv_sw_{nullptr};
@@ -570,14 +582,9 @@ class Sprinkler : public Component {
   /// Number components we'll present to the front end
   SprinklerControllerNumber *multiplier_number_{nullptr};
   SprinklerControllerNumber *repeat_number_{nullptr};
-
-  std::unique_ptr<ShutdownAction<>> sprinkler_shutdown_action_;
-  std::unique_ptr<ShutdownAction<>> sprinkler_standby_shutdown_action_;
-  std::unique_ptr<ResumeOrStartAction<>> sprinkler_resumeorstart_action_;
-
-  std::unique_ptr<Automation<>> sprinkler_turn_off_automation_;
-  std::unique_ptr<Automation<>> sprinkler_turn_on_automation_;
-  std::unique_ptr<Automation<>> sprinkler_standby_turn_on_automation_;
+  /// Sprinkler valve operator objects, last so the inline storage does not push the other members past short
+  /// load offsets
+  std::array<SprinklerValveOperator, 2> valve_op_{};
 };
 
 }  // namespace esphome::sprinkler

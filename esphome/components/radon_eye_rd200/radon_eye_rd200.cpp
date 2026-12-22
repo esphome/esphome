@@ -1,14 +1,14 @@
 #include "radon_eye_rd200.h"
 #include "esphome/components/esp32_ble/ble_uuid.h"
+#include "esphome/core/helpers.h"
 
 #include <cstring>
 
 #ifdef USE_ESP32
 
-namespace esphome {
-namespace radon_eye_rd200 {
+namespace esphome::radon_eye_rd200 {
 
-static const char *const TAG = "radon_eye_rd200";
+ESPHOME_LOG_TAG(TAG, "radon_eye_rd200");
 
 static const esp32_ble_tracker::ESPBTUUID SERVICE_UUID_V1 =
     esp32_ble_tracker::ESPBTUUID::from_raw("00001523-1212-efde-1523-785feabcd123");
@@ -58,32 +58,11 @@ void RadonEyeRD200::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_
         break;
       }
 
-      this->read_handle_ = 0;
-      auto *chr = this->parent()->get_characteristic(service_uuid_, sensors_read_characteristic_uuid_);
-      if (chr == nullptr) {
-        char service_buf[esp32_ble::UUID_STR_LEN];
-        char char_buf[esp32_ble::UUID_STR_LEN];
-        ESP_LOGW(TAG, "No sensor read characteristic found at service %s char %s", service_uuid_.to_str(service_buf),
-                 sensors_read_characteristic_uuid_.to_str(char_buf));
+      this->write_handle_ =
+          this->parent()->find_char_handle(this->service_uuid_, this->sensors_write_characteristic_uuid_);
+      if (this->write_handle_ == 0)
         break;
-      }
-      this->read_handle_ = chr->handle;
-
-      auto *write_chr = this->parent()->get_characteristic(service_uuid_, sensors_write_characteristic_uuid_);
-      if (write_chr == nullptr) {
-        char service_buf[esp32_ble::UUID_STR_LEN];
-        char char_buf[esp32_ble::UUID_STR_LEN];
-        ESP_LOGW(TAG, "No sensor write characteristic found at service %s char %s", service_uuid_.to_str(service_buf),
-                 sensors_write_characteristic_uuid_.to_str(char_buf));
-        break;
-      }
-      this->write_handle_ = write_chr->handle;
-
-      esp_err_t status =
-          esp_ble_gattc_register_for_notify(gattc_if, this->parent()->get_remote_bda(), this->read_handle_);
-      if (status) {
-        ESP_LOGW(TAG, "Error registering for sensor notify, status=%d", status);
-      }
+      this->parent()->find_char_handle(this->service_uuid_, this->sensors_read_characteristic_uuid_, true);
       break;
     }
 
@@ -94,12 +73,7 @@ void RadonEyeRD200::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_
       }
       ESP_LOGV(TAG, "Write descr success, writing 0x%02X at write_handle=%d", this->write_command_,
                this->write_handle_);
-      esp_err_t status =
-          esp_ble_gattc_write_char(gattc_if, this->parent()->get_conn_id(), this->write_handle_, sizeof(write_command_),
-                                   (uint8_t *) &write_command_, ESP_GATT_WRITE_TYPE_NO_RSP, ESP_GATT_AUTH_REQ_NONE);
-      if (status) {
-        ESP_LOGW(TAG, "Error writing 0x%02x command, status=%d", write_command_, status);
-      }
+      this->parent()->write_char(this->write_handle_, &this->write_command_, sizeof(this->write_command_));
       break;
     }
 
@@ -154,22 +128,15 @@ void RadonEyeRD200::read_sensors_(uint8_t *value, uint16_t value_len) {
     memcpy(&temp, value + 10, sizeof(float));
     radon_month = temp * convert_to_bwpm3;
   } else if (command == WRITE_COMMAND_V2) {
-    // Use memcpy to avoid unaligned memory access
-    uint16_t temp;
-    memcpy(&temp, value + 33, sizeof(uint16_t));
-    radon_now = temp;
-    memcpy(&temp, value + 35, sizeof(uint16_t));
-    radon_day = temp;
-    memcpy(&temp, value + 37, sizeof(uint16_t));
-    radon_month = temp;
+    radon_now = encode_value_le<uint16_t>(value + 33);
+    radon_day = encode_value_le<uint16_t>(value + 35);
+    radon_month = encode_value_le<uint16_t>(value + 37);
   } else {
     ESP_LOGW(TAG, "Unexpected command value: 0x%02X", command);
     return;
   }
 
-  if (this->radon_sensor_ != nullptr) {
-    this->radon_sensor_->publish_state(radon_now);
-  }
+  PUBLISH_STATE(this->radon_sensor_, radon_now);
 
   if (this->radon_long_term_sensor_ != nullptr) {
     if (radon_month > 0) {
@@ -211,7 +178,6 @@ void RadonEyeRD200::dump_config() {
 
 RadonEyeRD200::RadonEyeRD200() : PollingComponent(10000) {}
 
-}  // namespace radon_eye_rd200
-}  // namespace esphome
+}  // namespace esphome::radon_eye_rd200
 
 #endif  // USE_ESP32

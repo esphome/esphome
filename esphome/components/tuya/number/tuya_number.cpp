@@ -1,29 +1,30 @@
+#include <cmath>
+
 #include "esphome/core/log.h"
 #include "tuya_number.h"
 
-namespace esphome {
-namespace tuya {
+namespace esphome::tuya {
 
-static const char *const TAG = "tuya.number";
+ESPHOME_LOG_TAG(TAG, "tuya.number");
 
 void TuyaNumber::setup() {
+#ifdef USE_TUYA_NUMBER_PREFERENCES
   if (this->restore_value_) {
     this->pref_ = this->make_entity_preference<float>();
   }
+#endif
 
   this->parent_->register_listener(this->number_id_, [this](const TuyaDatapoint &datapoint) {
     if (datapoint.type == TuyaDatapointType::INTEGER) {
       ESP_LOGV(TAG, "MCU reported number %u is: %d", datapoint.id, datapoint.value_int);
       float value = datapoint.value_int / multiply_by_;
       this->publish_state(value);
-      if (this->restore_value_)
-        this->pref_.save(&value);
+      this->save_value_(value);
     } else if (datapoint.type == TuyaDatapointType::ENUM) {
       ESP_LOGV(TAG, "MCU reported number %u is: %u", datapoint.id, datapoint.value_enum);
       float value = datapoint.value_enum;
       this->publish_state(value);
-      if (this->restore_value_)
-        this->pref_.save(&value);
+      this->save_value_(value);
     } else {
       ESP_LOGW(TAG, "Reported type (%d) is not a number!", static_cast<int>(datapoint.type));
       return;
@@ -39,20 +40,19 @@ void TuyaNumber::setup() {
   this->parent_->add_on_initialized_callback([this] {
     if (this->type_) {
       float value;
-      if (!this->restore_value_) {
+#ifdef USE_TUYA_NUMBER_PREFERENCES
+      const bool restored = this->restore_value_ && this->pref_.load(&value);
+#else
+      const bool restored = false;
+#endif
+      if (!restored) {
         if (this->initial_value_) {
           value = *this->initial_value_;
-        } else {
+        } else if (!this->restore_value_) {
           return;
-        }
-      } else {
-        if (!this->pref_.load(&value)) {
-          if (this->initial_value_) {
-            value = *this->initial_value_;
-          } else {
-            value = this->traits.get_min_value();
-            ESP_LOGW(TAG, "Failed to restore and there is no initial value defined. Setting min_value (%f)", value);
-          }
+        } else {
+          value = this->traits.get_min_value();
+          ESP_LOGW(TAG, "Failed to restore and there is no initial value defined. Setting min_value (%f)", value);
         }
       }
 
@@ -64,15 +64,20 @@ void TuyaNumber::setup() {
 void TuyaNumber::control(float value) {
   ESP_LOGV(TAG, "Setting number %u: %f", this->number_id_, value);
   if (this->type_ == TuyaDatapointType::INTEGER) {
-    int integer_value = lround(value * multiply_by_);
+    int integer_value = std::lround(value * multiply_by_);
     this->parent_->set_integer_datapoint_value(this->number_id_, integer_value);
   } else if (this->type_ == TuyaDatapointType::ENUM) {
     this->parent_->set_enum_datapoint_value(this->number_id_, value);
   }
   this->publish_state(value);
+  this->save_value_(value);
+}
 
+void TuyaNumber::save_value_([[maybe_unused]] float value) {
+#ifdef USE_TUYA_NUMBER_PREFERENCES
   if (this->restore_value_)
     this->pref_.save(&value);
+#endif
 }
 
 void TuyaNumber::dump_config() {
@@ -91,5 +96,4 @@ void TuyaNumber::dump_config() {
   ESP_LOGCONFIG(TAG, "  Restore Value: %s", YESNO(this->restore_value_));
 }
 
-}  // namespace tuya
-}  // namespace esphome
+}  // namespace esphome::tuya

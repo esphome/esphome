@@ -1,0 +1,51 @@
+import esphome.codegen as cg
+from esphome.components import i2c, sensor
+import esphome.config_validation as cv
+from esphome.const import (
+    CONF_PRESSURE,
+    CONF_TEMPERATURE,
+    DEVICE_CLASS_PRESSURE,
+    STATE_CLASS_MEASUREMENT,
+    UNIT_PASCAL,
+)
+from esphome.types import ConfigType
+
+DEPENDENCIES = ["i2c"]
+
+CONF_PRESSURE_RANGE_BAR = "pressure_range_bar"
+
+xdb401_ns = cg.esphome_ns.namespace("xdb401")
+
+XDB401Component = xdb401_ns.class_(
+    "XDB401Component", cg.PollingComponent, i2c.I2CDevice
+)
+
+CONFIG_SCHEMA = (
+    cv.Schema(
+        {
+            cv.GenerateID(): cv.declare_id(XDB401Component),
+            cv.Optional(CONF_TEMPERATURE): sensor.sensor_schema(
+                kind=sensor.TEMPERATURE, accuracy_decimals=2
+            ),
+            cv.Optional(CONF_PRESSURE): sensor.sensor_schema(
+                unit_of_measurement=UNIT_PASCAL,
+                accuracy_decimals=0,
+                device_class=DEVICE_CLASS_PRESSURE,
+                state_class=STATE_CLASS_MEASUREMENT,
+            ),
+            cv.Optional(CONF_PRESSURE_RANGE_BAR, default=10): cv.one_of(
+                1, 2, 5, 10, 20, 50, 100, int=True
+            ),
+        }
+    )
+    .extend(cv.polling_component_schema("60s"))
+    .extend(i2c.i2c_device_schema(0x7F))
+)
+
+
+async def to_code(config: ConfigType) -> None:
+    var = await i2c.new_i2c_component(config)
+
+    cg.add(var.set_pressure_range_bar(config[CONF_PRESSURE_RANGE_BAR]))
+
+    await sensor.sub_sensors(config, hub=var).each(CONF_TEMPERATURE, CONF_PRESSURE)

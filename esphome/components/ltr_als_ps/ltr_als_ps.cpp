@@ -2,14 +2,17 @@
 #include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 #include <limits>
 
 using esphome::i2c::ErrorCode;
 
-namespace esphome {
-namespace ltr_als_ps {
+namespace esphome::ltr_als_ps {
 
-static const char *const TAG = "ltr_als_ps";
+ESPHOME_LOG_TAG(TAG, "ltr_als_ps");
+
+// Indexed by LtrType
+PROGMEM_STRING_TABLE(DeviceTypeStrings, "Unknown", "ALS only", "PS only", "ALS + PS");
 
 static const uint8_t MAX_TRIES = 5;
 
@@ -69,21 +72,9 @@ void LTRAlsPsComponent::setup() {
 }
 
 void LTRAlsPsComponent::dump_config() {
-  auto get_device_type = [](LtrType typ) {
-    switch (typ) {
-      case LtrType::LTR_TYPE_ALS_ONLY:
-        return "ALS only";
-      case LtrType::LTR_TYPE_PS_ONLY:
-        return "PS only";
-      case LtrType::LTR_TYPE_ALS_AND_PS:
-        return "ALS + PS";
-      default:
-        return "Unknown";
-    }
-  };
-
   LOG_I2C_DEVICE(this);
-  ESP_LOGCONFIG(TAG, "  Device type: %s", get_device_type(this->ltr_type_));
+  ESP_LOGCONFIG(TAG, "  Device type: %s",
+                LOG_STR_ARG(DeviceTypeStrings::get_log_str(this->ltr_type_, LtrType::LTR_TYPE_UNKNOWN)));
   if (this->is_als_()) {
     ESP_LOGCONFIG(TAG,
                   "  Automatic mode: %s\n"
@@ -107,13 +98,9 @@ void LTRAlsPsComponent::dump_config() {
                   "  Proximity low threshold: %d",
                   get_ps_gain_coeff(this->ps_gain_), this->ps_cooldown_time_s_, this->ps_threshold_high_,
                   this->ps_threshold_low_);
-    LOG_SENSOR("  ", "Proximity counts", this->proximity_counts_sensor_);
+    LOG_SENSOR("  ", "Proximity counts", this->ps_counts_sensor_);
   }
   LOG_UPDATE_INTERVAL(this);
-
-  if (this->is_failed()) {
-    ESP_LOGE(TAG, ESP_LOG_MSG_COMM_FAIL);
-  }
 }
 
 void LTRAlsPsComponent::update() {
@@ -143,7 +130,7 @@ void LTRAlsPsComponent::loop() {
       err = this->write(nullptr, 0);
       if (err != i2c::ERROR_OK) {
         ESP_LOGV(TAG, "i2c connection failed");
-        this->mark_failed();
+        this->mark_failed(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
       }
       this->configure_reset_();
       if (this->is_als_()) {
@@ -481,12 +468,12 @@ void LTRAlsPsComponent::apply_lux_calculation_(AlsReadings &data) {
   float inv_pfactor = this->glass_attenuation_factor_;
   float lux = 0.0f;
 
-  if (ratio < 0.45) {
-    lux = (1.7743 * ch0 + 1.1059 * ch1);
-  } else if (ratio < 0.64 && ratio >= 0.45) {
-    lux = (4.2785 * ch0 - 1.9548 * ch1);
-  } else if (ratio < 0.85 && ratio >= 0.64) {
-    lux = (0.5926 * ch0 + 0.1185 * ch1);
+  if (ratio < 0.45f) {
+    lux = (1.7743f * ch0 + 1.1059f * ch1);
+  } else if (ratio < 0.64f && ratio >= 0.45f) {
+    lux = (4.2785f * ch0 - 1.9548f * ch1);
+  } else if (ratio < 0.85f && ratio >= 0.64f) {
+    lux = (0.5926f * ch0 + 0.1185f * ch1);
   } else {
     ESP_LOGW(TAG, "Impossible ch1/(ch0 + ch1) ratio");
     lux = 0.0f;
@@ -499,27 +486,14 @@ void LTRAlsPsComponent::apply_lux_calculation_(AlsReadings &data) {
 }
 
 void LTRAlsPsComponent::publish_data_part_1_(AlsReadings &data) {
-  if (this->proximity_counts_sensor_ != nullptr) {
-    this->proximity_counts_sensor_->publish_state(this->ps_readings_);
-  }
-  if (this->ambient_light_sensor_ != nullptr) {
-    this->ambient_light_sensor_->publish_state(data.lux);
-  }
-  if (this->infrared_counts_sensor_ != nullptr) {
-    this->infrared_counts_sensor_->publish_state(data.ch1);
-  }
-  if (this->full_spectrum_counts_sensor_ != nullptr) {
-    this->full_spectrum_counts_sensor_->publish_state(data.ch0);
-  }
+  PUBLISH_STATE(this->ps_counts_sensor_, this->ps_readings_);
+  PUBLISH_STATE(this->ambient_light_sensor_, data.lux);
+  PUBLISH_STATE(this->infrared_counts_sensor_, data.ch1);
+  PUBLISH_STATE(this->full_spectrum_counts_sensor_, data.ch0);
 }
 
 void LTRAlsPsComponent::publish_data_part_2_(AlsReadings &data) {
-  if (this->actual_gain_sensor_ != nullptr) {
-    this->actual_gain_sensor_->publish_state(get_gain_coeff(data.gain));
-  }
-  if (this->actual_integration_time_sensor_ != nullptr) {
-    this->actual_integration_time_sensor_->publish_state(get_itime_ms(data.integration_time));
-  }
+  PUBLISH_STATE(this->actual_gain_sensor_, get_gain_coeff(data.gain));
+  PUBLISH_STATE(this->actual_integration_time_sensor_, get_itime_ms(data.integration_time));
 }
-}  // namespace ltr_als_ps
-}  // namespace esphome
+}  // namespace esphome::ltr_als_ps

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 import argparse
+from collections.abc import Container
+import copy
 import inspect
 import json
 import os
@@ -39,7 +41,11 @@ parser.add_argument(
 )
 parser.add_argument("--check", action="store_true", help="Check only for CI")
 
-args = parser.parse_args()
+# Module-level ``Namespace`` so helper functions can reference ``args``
+# without threading it through every call. ``main()`` fills it via
+# ``parser.parse_args(namespace=args)``; tests import this module without
+# invoking ``main()`` and rely on the defaults below.
+args = argparse.Namespace(output_path=".", check=False)
 
 DUMP_RAW = False
 DUMP_UNKNOWN = False
@@ -119,7 +125,15 @@ from esphome.util import Registry  # noqa: E402
 
 def sort_obj(obj):
     if isinstance(obj, dict):
-        return {k: sort_obj(v) for k, v in sorted(obj.items(), key=lambda x: str(x[0]))}
+        is_enum = obj.get(S_TYPE) == "enum"
+        result = {}
+        for k, v in sorted(obj.items(), key=lambda x: str(x[0])):
+            if is_enum and k == "values" and isinstance(v, dict):
+                # Preserve source order of enum options
+                result[k] = {vk: sort_obj(vv) for vk, vv in v.items()}
+            else:
+                result[k] = sort_obj(v)
+        return result
     if isinstance(obj, list):
         return [sort_obj(item) for item in obj]
     return obj
@@ -238,6 +252,37 @@ def add_pin_validators():
         "modes": ["input"],
     }
 
+    from esphome.components import gpio_expander
+
+    # Wraps pins.internal_gpio_input_pin_schema, so the editor schema must keep
+    # treating the config var as a pin
+    pin_validators[repr(gpio_expander.validate_interrupt_pin)] = {
+        "schema": True,
+        "internal": True,
+        "modes": ["input"],
+    }
+
+
+def split_registry_name(
+    name: str, platforms: Container[str], components: Container[str]
+) -> tuple[str, str] | None:
+    """Split a dotted registry name into the domain it is filed under and its name
+    there.
+
+    A two-part name is always split at the dot. `sensor.template.publish` belongs to
+    the `template.sensor` platform, and `lvgl.chart.series.append` to the `lvgl`
+    component as `chart.series.append`. A longer name whose first part is not a known
+    platform or component gives None.
+    """
+    parts = name.split(".")
+    if len(parts) == 2:
+        return parts[0], parts[1]
+    if len(parts) == 3 and parts[0] in platforms:
+        return f"{parts[1]}.{parts[0]}", parts[2]
+    if parts[0] in components:
+        return parts[0], ".".join(parts[1:])
+    return None
+
 
 def add_module_registries(domain, module):
     for attr_name in dir(module):
@@ -260,20 +305,13 @@ def add_module_registries(domain, module):
                 if "." not in name:
                     reg_entry_name = name
                 else:
-                    parts = name.split(".")
-                    if len(parts) == 2:
-                        reg_domain = parts[0]
-                        reg_entry_name = parts[1]
-                    elif len(parts) == 3:
-                        # is a platform or a component?
-                        if parts[0] in schema_core[S_PLATFORMS]:
-                            reg_domain = ".".join([parts[1], parts[0]])
-                            reg_entry_name = parts[2]
-                        elif parts[0] in schema_core[S_COMPONENTS]:
-                            reg_domain = parts[0]
-                            reg_entry_name = ".".join([parts[1], parts[2]])
-                        else:
-                            print(f"registry {name} is unknown")
+                    split = split_registry_name(
+                        name, schema_core[S_PLATFORMS], schema_core[S_COMPONENTS]
+                    )
+                    if split is None:
+                        print(f"registry {name} is unknown")
+                        continue
+                    reg_domain, reg_entry_name = split
 
                 if reg_domain not in output:
                     output[reg_domain] = {}
@@ -378,16 +416,6 @@ def fix_mapping():
     output["mapping"][S_SCHEMAS][S_CONFIG_SCHEMA] = config
 
 
-def fix_image():
-    if "image" not in output:
-        return
-    from esphome.components.image import IMAGE_SCHEMA
-
-    config = convert_config(IMAGE_SCHEMA, "image/CONFIG_SCHEMA")
-    config["is_list"] = True
-    output["image"][S_SCHEMAS][S_CONFIG_SCHEMA] = config
-
-
 def fix_menu():
     if "display_menu_base" not in output:
         return
@@ -416,8 +444,38 @@ def fix_menu():
     menu[S_EXTENDS].append("display_menu_base.MENU_TYPES")
 
 
+def fix_lvgl_widgets():
+    # lvgl's `widgets:` is a recursive tree (a widget can contain widgets). The
+    # dumper has no cycle detection, so — like fix_menu — hoist the inlined
+    # widget-type enumeration into a named schema and reference it for both the
+    # top-level list and each widget's own children, instead of expanding it.
+    if "lvgl" not in output:
+        return
+    schemas = output["lvgl"][S_SCHEMAS]
+    config_vars = schemas["CONFIG_SCHEMA"][S_SCHEMA][S_CONFIG_VARS]
+    widgets = config_vars.get("widgets")
+    if not widgets or S_SCHEMA not in widgets or S_CONFIG_VARS not in widgets[S_SCHEMA]:
+        return
+    # 1. Hoist the (one-level) widget enumeration into a named schema.
+    schemas["WIDGET_TYPES"] = {S_TYPE: S_SCHEMA, S_SCHEMA: widgets[S_SCHEMA]}
+    # 2. Reference it from the top-level widgets: list instead of inlining.
+    widgets[S_SCHEMA] = {S_EXTENDS: ["lvgl.WIDGET_TYPES"]}
+    # 3. Let every widget contain child widgets, via the same named ref.
+    for widget in schemas["WIDGET_TYPES"][S_SCHEMA][S_CONFIG_VARS].values():
+        if widget.get(S_TYPE) == S_SCHEMA and S_SCHEMA in widget:
+            widget[S_SCHEMA].setdefault(S_CONFIG_VARS, {})["widgets"] = {
+                S_TYPE: S_SCHEMA,
+                "is_list": True,
+                "key": "Optional",
+                S_SCHEMA: {S_EXTENDS: ["lvgl.WIDGET_TYPES"]},
+            }
+
+
 def get_logger_tags():
-    pattern = re.compile(r'^static const char \*const TAG = "(\w.*)";', re.MULTILINE)
+    pattern = re.compile(
+        r'^(?:static const char \*const TAG = "|ESPHOME_LOG_TAG\(TAG, ")(\w[^"]*)"',
+        re.MULTILINE,
+    )
     # tags not in components dir
     tags = [
         "app",
@@ -519,24 +577,77 @@ def get_arr_path_schema(path):
     return s
 
 
-def merge(source, destination):
-    """
-    run me with nosetests --with-doctest file.py
+def inline_schema(node: dict, base: dict) -> None:
+    """Copy *base* into *node*, keeping the key constraints and config vars of both."""
+    local = node.get("constraints", [])
+    local_vars = node.get(S_CONFIG_VARS)
+    node |= base
+    if local:
+        node["constraints"] = base.get("constraints", []) + local
+    if local_vars:
+        node[S_CONFIG_VARS] = copy.deepcopy(
+            overlay_config_vars(local_vars, base.get(S_CONFIG_VARS, {}))
+        )
 
-    >>> a = { 'first' : { 'all_rows' : { 'pass' : 'dog', 'number' : '1' } } }
-    >>> b = { 'first' : { 'all_rows' : { 'fail' : 'cat', 'number' : '5' } } }
-    >>> merge(b, a) == { 'first' : { 'all_rows' : { 'pass' : 'dog', 'fail' : 'cat', 'number' : '5' } } }
-    True
-    """
-    for key, value in source.items():
-        if isinstance(value, dict):
-            # get node or create one
-            node = destination.setdefault(key, {})
-            merge(value, node)
-        else:
-            destination[key] = value
 
-    return destination
+def overlay_field(local: dict, base: dict) -> dict:
+    """Overlay the field descriptor *local* on *base*, the one it inherits.
+
+    Only the schema structure recurses (a nested ``schema`` and its ``config_vars``,
+    whose key constraints are kept from both); any other value *local* sets, such
+    as a narrowed ``values`` map or its own ``id_type``, replaces the base's.
+    """
+    merged = base | local
+    local_schema, base_schema = local.get(S_SCHEMA), base.get(S_SCHEMA)
+    if isinstance(local_schema, dict) and isinstance(base_schema, dict):
+        schema = base_schema | local_schema
+        if S_CONFIG_VARS in local_schema and S_CONFIG_VARS in base_schema:
+            schema[S_CONFIG_VARS] = overlay_config_vars(
+                local_schema[S_CONFIG_VARS], base_schema[S_CONFIG_VARS]
+            )
+        if "constraints" in local_schema and "constraints" in base_schema:
+            schema["constraints"] = (
+                base_schema["constraints"] + local_schema["constraints"]
+            )
+        merged[S_SCHEMA] = schema
+    return merged
+
+
+def overlay_config_vars(local: dict, base: dict) -> dict:
+    """Overlay *local* field descriptors on *base*'s, one field at a time."""
+    return base | {
+        name: overlay_field(field, base[name])
+        if isinstance(base.get(name), dict)
+        else field
+        for name, field in local.items()
+    }
+
+
+def splice_extends(node: dict, extends: list, name: str) -> None:
+    """Set *node*'s extends to *extends*, with *name* replaced by the extends *node* inherited from it.
+
+    >>> node = {"extends": ["d", "a"]}
+    >>> splice_extends(node, ["a", "b", "c"], "b")
+    >>> node
+    {'extends': ['a', 'd', 'c']}
+    """
+    inherited = node.pop(S_EXTENDS, [])
+    idx = extends.index(name)
+    added = [e for e in inherited if e not in extends]
+    if spliced := extends[:idx] + added + extends[idx + 1 :]:
+        node[S_EXTENDS] = spliced
+
+
+SIMPLE_TYPES = ("enum", "registry", "integer", "string")
+
+
+def drop_extend(node: dict, name: str) -> None:
+    """Remove *name* from *node*'s extends, dropping the key when it empties."""
+    # Rebuilt, not mutated: inlined nodes can share one extends list
+    if extends := [e for e in node[S_EXTENDS] if e != name]:
+        node[S_EXTENDS] = extends
+    else:
+        node.pop(S_EXTENDS)
 
 
 def is_platform_schema(schema_name):
@@ -579,16 +690,30 @@ def shrink():
                 # key_s.pop(S_EXTENDS)
                 pass_again = True
                 if S_SCHEMA in arr_s:
-                    if S_EXTENDS in arr_s[S_SCHEMA]:
-                        arr_s[S_SCHEMA].pop(S_EXTENDS)
-                    else:
+                    extends = arr_s[S_SCHEMA].pop(S_EXTENDS, None)
+                    if extends is None:
                         print("expected extends here!" + x)
-                    arr_s = merge(key_s, arr_s)
+                    merged = overlay_field(arr_s, key_s)
+                    # The inlined schema decides the type (an enum or typed collapse)
+                    merged[S_TYPE] = key_s.get(S_TYPE, merged.get(S_TYPE))
+                    arr_s.clear()
+                    arr_s.update(copy.deepcopy(merged))
+                    if extends:
+                        splice_extends(arr_s[S_SCHEMA], extends, x)
+                    # Only key constraints survive the collapse
                     if arr_s[S_TYPE] in ["enum", "typed"]:
-                        arr_s.pop(S_SCHEMA)
+                        collapsed = arr_s.pop(S_SCHEMA)
+                        if siblings := collapsed.get(S_EXTENDS):
+                            print(
+                                f"dropped {siblings} beside sibling extends at "
+                                + ".".join(paths[0])
+                            )
+                        if constraints := collapsed.get("constraints"):
+                            arr_s[S_SCHEMA] = {"constraints": constraints}
                 else:
-                    arr_s.pop(S_EXTENDS)
-                    arr_s |= key_s[S_SCHEMA]
+                    extends = arr_s.pop(S_EXTENDS)
+                    inline_schema(arr_s, key_s[S_SCHEMA])
+                    splice_extends(arr_s, extends, x)
 
     # simple types should be spread on each component,
     # for enums so far these are logger.is_log_level, cover.validate_cover_state and pulse_counter.sensor.COUNT_MODE_SCHEMA
@@ -596,7 +721,7 @@ def shrink():
     # then are all simple types, integer and strings
     for x, paths in referenced_schemas.items():
         key_s = get_str_path_schema(x)
-        if key_s and key_s.get(S_TYPE) in ["enum", "registry", "integer", "string"]:
+        if key_s and key_s.get(S_TYPE) in SIMPLE_TYPES:
             if key_s[S_TYPE] == "registry":
                 print("Spreading registry: " + x)
             for target in paths:
@@ -604,7 +729,23 @@ def shrink():
                 if S_SCHEMA not in target_s:
                     print("skipping simple spread for " + ".".join(target))
                     continue
-                assert target_s[S_SCHEMA][S_EXTENDS] == [x]
+                extends = target_s[S_SCHEMA][S_EXTENDS]
+                assert x in extends
+                if len(extends) > 1:
+                    # Spliced beside sibling extends (cv.Any(A, B)): keep the siblings
+                    drop_extend(target_s[S_SCHEMA], x)
+                    if any(
+                        get_str_path_schema(e).get(S_TYPE) in SIMPLE_TYPES
+                        for e in target_s[S_SCHEMA].get(S_EXTENDS, [])
+                    ):
+                        continue
+                    if key_s[S_TYPE] == "enum" and "values" not in target_s:
+                        target_s["values"] = key_s["values"]
+                    else:
+                        print(
+                            f"dropped {x} beside sibling extends at " + ".".join(target)
+                        )
+                    continue
                 target_s.pop(S_SCHEMA)
                 target_s |= key_s
                 if key_s[S_TYPE] in ["integer", "string"]:
@@ -616,9 +757,15 @@ def shrink():
                 target_s = get_arr_path_schema(target)
                 if S_SCHEMA not in target_s:
                     # an empty schema like speaker.SPEAKER_SCHEMA
-                    target_s[S_EXTENDS].remove(x)
+                    drop_extend(target_s, x)
                     continue
-                assert x in target_s[S_SCHEMA][S_EXTENDS]
+                target_schema = target_s[S_SCHEMA]
+                extends = target_schema[S_EXTENDS]
+                assert x in extends
+                if target_schema.get(S_CONFIG_VARS) or len(extends) > 1:
+                    # A bare validator beside real keys (cv.All(SCHEMA, check)) adds nothing
+                    drop_extend(target_schema, x)
+                    continue
                 target_s.pop(S_SCHEMA)
                 target_s.pop(S_TYPE)  # undefined
                 target_s["data_type"] = x.split(".")[1]
@@ -724,10 +871,10 @@ def build_schema():
     fix_font()
     fix_globals()
     fix_mapping()
-    fix_image()
     add_logger_tags()
     shrink()
     fix_menu()
+    fix_lvgl_widgets()
 
     # aggregate components, so all component info is in same file, otherwise we have dallas.json, dallas.sensor.json, etc.
     data = {}
@@ -744,6 +891,29 @@ def build_schema():
 
     # bundle core inside esphome
     data["esphome"]["core"] = data.pop("core")["core"]
+
+    # Surface deprecated component aliases (declared via ``ALIASES = [...]``
+    # on the canonical component) so language servers / dashboard
+    # autocomplete still accept legacy top-level keys instead of flagging
+    # them as unknown. Each alias gets its own bundle that mirrors the
+    # canonical schema; ``alias_of`` and the optional ``removal_version``
+    # metadata let consumers render a deprecation hint and point users at
+    # the canonical name. Without this, configs migrated only at runtime
+    # (via the ``_resolve_component_aliases`` pre-pass) would still light
+    # up as errors in the editor.
+    for domain, manifest in components.items():
+        aliases = manifest.aliases
+        if not aliases or domain not in data:
+            continue
+        canonical_bundle = data[domain].get(domain)
+        if canonical_bundle is None:
+            continue
+        for alias in aliases:
+            alias_entry = dict(canonical_bundle)
+            alias_entry["alias_of"] = domain
+            if manifest.alias_removal_version is not None:
+                alias_entry["removal_version"] = manifest.alias_removal_version
+            data[alias] = {alias: alias_entry}
 
     if GENERATED_ID_TYPES:
         print(
@@ -763,7 +933,7 @@ def build_schema():
 def is_convertible_schema(schema):
     if schema is None:
         return False
-    if isinstance(schema, (cv.Schema, cv.All, cv.Any)):
+    if isinstance(schema, (cv.Schema, vol.All, vol.Any)):
         return True
     if repr(schema) in ejs.hidden_schemas:
         return True
@@ -842,7 +1012,13 @@ def convert(schema, config_var, path):
             convert(ext, config_var, f"{path}/ext{idx}")
         return
 
-    if isinstance(schema, cv.All):
+    if isinstance(schema, cv.SensitiveValidator):
+        config_var["sensitive"] = True
+        config_var["sensitive_source"] = "explicit"
+        convert(schema.inner, config_var, f"{path}/sensitive")
+        return
+
+    if isinstance(schema, vol.All):
         i = 0
         for inner in schema.validators:
             i = i + 1
@@ -905,19 +1081,29 @@ def convert(schema, config_var, path):
         elif schema_type == "enum":
             config_var[S_TYPE] = "enum"
             config_var["values"] = dict.fromkeys(list(data.keys()))
+        elif schema_type == "variant_enum":
+            # Per-variant enum (e.g. psram mode/speed): each value carries the
+            # list of variants that accept it so clients can filter to the
+            # user's selected variant. Additive to the plain enum format —
+            # consumers that ignore the metadata still see every option.
+            config_var[S_TYPE] = "enum"
+            config_var["values"] = {
+                value: {"variants": variants} for value, variants in data.items()
+            }
         elif schema_type == "maybe":
-            config_var[S_TYPE] = S_SCHEMA
+            # maybe_simple_value: either a scalar shorthand (mapped to the key in
+            # data[1]) or the full wrapped schema. The wrapped schema is usually a
+            # plain Schema (converts to a "schema" config var), but may be something
+            # else, e.g. a typed_schema (converts to a "typed" config var with
+            # "types" and no top-level "schema" key). Merge whatever it produced
+            # rather than assuming a "schema" key is present.
             config_var["maybe"] = data[1]
-            config_var["schema"] = convert_config(data[0], path + "/maybe")["schema"]
+            config_var.update(convert_config(data[0], path + "/maybe"))
         # esphome/on_boot
         elif schema_type == "automation":
-            extra_schema = None
             config_var[S_TYPE] = "trigger"
-            if ejs.extended_schemas[repr(data)][0] == automation.AUTOMATION_SCHEMA:
-                extra_schema = ejs.extended_schemas[repr(data)][1]
-            if (
-                extra_schema is not None and len(extra_schema) > 1
-            ):  # usually only trigger_id here
+            entry = ejs.extended_schemas[repr(data)]
+            if entry[0] == automation.AUTOMATION_SCHEMA and (extra_schema := entry[1]):
                 config = convert_config(extra_schema, path + "/extra")
                 if "schema" in config:
                     automation_schema = config["schema"]
@@ -964,7 +1150,7 @@ def convert(schema, config_var, path):
             }
         elif schema_type == "use_id":
             if inspect.ismodule(data):
-                m_attr_obj = getattr(data, "CONFIG_SCHEMA")
+                m_attr_obj = data.CONFIG_SCHEMA
                 use_schema = known_schemas.get(repr(m_attr_obj))
                 if use_schema:
                     [output_module, output_name] = use_schema[0][1].split(".")
@@ -979,6 +1165,14 @@ def convert(schema, config_var, path):
             else:
                 config_var["use_id_type"] = str(data.base)
                 config_var[S_TYPE] = "use_id"
+        elif schema_type == "schema":
+            # A callable CONFIG_SCHEMA that returned a representative schema
+            # for extraction (model-driven components); walk it as usual.
+            convert(data, config_var, path)
+        elif schema_type == "key_constraint":
+            config_var.setdefault(S_SCHEMA, {}).setdefault("constraints", []).append(
+                data
+            )
         else:
             raise TypeError("Unknown extracted schema type")
     elif config_var.get("key") == "GeneratedID":
@@ -1003,7 +1197,8 @@ def convert(schema, config_var, path):
             config_var["typed_key"] = typed_schema[1].get("key", CONF_TYPE)
         for schema_key, schema_type in typed_schema[0][0].items():
             config = convert_config(schema_type, path + "/type_" + schema_key)
-            types[schema_key] = config["schema"]
+            # A type with no keys of its own converts to nothing.
+            types[schema_key] = config.get("schema", {S_CONFIG_VARS: {}})
 
     elif DUMP_UNKNOWN and S_TYPE not in config_var:
         config_var["unknown"] = repr_schema
@@ -1058,20 +1253,100 @@ def convert_keys(converted, schema, path):
         else:
             converted["key"] = "String"
             key_string_match = re.search(
-                r"<function (\w*) at \w*>", str(k), re.IGNORECASE
+                r"<function ([^ ]+) at \w+>", str(k), re.IGNORECASE
             )
             if key_string_match:
                 converted["key_type"] = key_string_match.group(1)
             else:
                 converted["key_type"] = str(k)
 
-        if hasattr(k, "default") and str(k.default) != "...":
+        # A marker-wrapped callable key (e.g. script.execute's
+        # ``cv.Optional(validate_parameter_name)``) is a wildcard matcher;
+        # ``str(marker)`` is the function repr, whose heap address would
+        # churn the dump every build. Normalize like the bare-callable
+        # branch above: record the validator name in ``key_type`` and file
+        # the config var under ``string``.
+        key_name = str(k)
+        if isinstance(k, vol.Marker) and callable(k.schema):
+            key_string_match = re.search(
+                r"<function ([^ ]+) at \w+>", key_name, re.IGNORECASE
+            )
+            result["key_type"] = (
+                key_string_match.group(1) if key_string_match else key_name
+            )
+            key_name = "string"
+
+        # ``cv.OnlyWith`` / ``cv.OnlyWithout`` expose ``default`` as
+        # a property that returns ``vol.UNDEFINED`` when the gating
+        # component isn't loaded — and at schema-generation time
+        # ``CORE.loaded_integrations`` is always empty, so the
+        # property never resolves. The unconditional default lives
+        # on ``_default``; expose it under a *new* per-class field
+        # (``default_with`` for ``OnlyWith``, ``default_without`` for
+        # ``OnlyWithout``) that bundles the value with the gating
+        # component(s). Pure addition to the bundle — old consumers
+        # that read only ``default`` see these fields as
+        # default-less (same as today, no regression where they used
+        # to fall back to a hard-coded UI default); new consumers
+        # opt-in to the gated fields and apply the default
+        # *conditionally* on which integrations the user has
+        # loaded. Without the gate info, an ethernet-only config on
+        # ``cv.OnlyWith(K, "wifi", default=True)`` would otherwise
+        # render ``True`` even though ESPHome itself wouldn't apply
+        # the default for that config.
+        if isinstance(k, (cv.OnlyWith, cv.OnlyWithout)):
+            default_value = k._default()
+            if default_value is not None:
+                components = (
+                    list(k._component)
+                    if isinstance(k._component, list)
+                    else [k._component]
+                )
+                gate_field = (
+                    "default_with" if isinstance(k, cv.OnlyWith) else "default_without"
+                )
+                result[gate_field] = {
+                    "value": str(default_value),
+                    "components": components,
+                }
+        elif hasattr(k, "default") and str(k.default) != "...":
             default_value = k.default()
             if default_value is not None:
                 result["default"] = str(default_value)
 
+        # UI hint from ``cv.Optional`` / ``cv.Required`` — surfaced
+        # for schema consumers (visual editors) that want to render
+        # advanced / yaml-only fields differently. ESPHome itself
+        # ignores it at runtime; emitting only when set keeps the
+        # dump compact and backwards-compatible with markers that
+        # don't carry the attribute. The value is the str form of
+        # ``cv.Visibility`` (e.g. ``"advanced"`` / ``"yaml_only"``)
+        # so consumers don't need an enum import to read it.
+        visibility = getattr(k, "visibility", None)
+        if visibility is not None:
+            result["visibility"] = str(visibility)
+
         # Do value
         convert(v, result, path + f"/{str(k)}")
+
+        # Heuristic fallback when the field's validator wasn't explicitly
+        # wrapped in ``cv.sensitive``. Only applies to string-typed leaves so
+        # we don't mark unrelated nested schemas. ``sensitive_source`` lets
+        # consumers distinguish explicit markers from heuristic matches. Pull
+        # the field name from ``k.schema`` (voluptuous's stored key) rather
+        # than ``str(k)`` so we don't depend on the marker's ``__str__``
+        # representation.
+        if (
+            "sensitive" not in result
+            and result.get(S_TYPE) == "string"
+            and isinstance(k, (cv.Required, cv.Optional, cv.Inclusive, cv.Exclusive))
+            and isinstance(k.schema, str)
+        ):
+            key_lower = k.schema.lower()
+            if any(frag in key_lower for frag in cv.SENSITIVE_KEY_FRAGMENTS):
+                result["sensitive"] = True
+                result["sensitive_source"] = "heuristic"
+
         if "schema" not in converted:
             converted[S_TYPE] = "schema"
             converted["schema"] = {S_CONFIG_VARS: {}}
@@ -1080,7 +1355,7 @@ def convert_keys(converted, schema, path):
         for base_k, base_v in get_overridden_config(k, converted).items():
             if base_k in result and base_v == result[base_k]:
                 result.pop(base_k)
-        converted["schema"][S_CONFIG_VARS][str(k)] = result
+        converted["schema"][S_CONFIG_VARS][key_name] = result
         if "key" in converted and converted["key"] == "String":
             config_vars = converted["schema"]["config_vars"]
             assert len(config_vars) == 1
@@ -1089,4 +1364,10 @@ def convert_keys(converted, schema, path):
             config_vars["string"] = config_vars.pop(key)
 
 
-build_schema()
+def main() -> None:
+    parser.parse_args(namespace=args)
+    build_schema()
+
+
+if __name__ == "__main__":
+    main()

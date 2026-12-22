@@ -2,35 +2,21 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 #include <cinttypes>
 #include <cmath>
 
-namespace esphome {
-namespace ina2xx_base {
+namespace esphome::ina2xx_base {
 
-static const char *const TAG = "ina2xx";
+ESPHOME_LOG_TAG(TAG, "ina2xx");
 
 #define OKFAILED(b) ((b) ? "OK" : "FAILED")
 
 static const uint16_t ADC_TIMES[8] = {50, 84, 150, 280, 540, 1052, 2074, 4120};
 static const uint16_t ADC_SAMPLES[8] = {1, 4, 16, 64, 128, 256, 512, 1024};
 
-static const char *get_device_name(INAModel model) {
-  switch (model) {
-    case INAModel::INA_228:
-      return "INA228";
-    case INAModel::INA_229:
-      return "INA229";
-    case INAModel::INA_238:
-      return "INA238";
-    case INAModel::INA_239:
-      return "INA239";
-    case INAModel::INA_237:
-      return "INA237";
-    default:
-      return "UNKNOWN";
-  }
-};
+// Indexed by INAModel
+PROGMEM_STRING_TABLE(ModelStrings, "UNKNOWN", "INA228", "INA229", "INA238", "INA239", "INA237");
 
 static bool check_model_and_device_match(INAModel model, uint16_t dev_id) {
   switch (model) {
@@ -50,18 +36,13 @@ static bool check_model_and_device_match(INAModel model, uint16_t dev_id) {
 }
 
 void INA2XX::setup() {
-  if (!this->reset_config_()) {
-    ESP_LOGE(TAG, "Reset failed, check connection");
-    this->mark_failed();
+  if (!this->setup_check(this->reset_config_(), LOG_STR("Reset failed, check connection")))
     return;
-  }
   delay(2);
 
-  if (!this->check_device_model_()) {
-    ESP_LOGE(TAG, "Device not supported or model selected improperly in yaml file");
-    this->mark_failed();
+  if (!this->setup_check(this->check_device_model_(),
+                         LOG_STR("Device not supported or model selected improperly in yaml file")))
     return;
-  }
   delay(1);
 
   this->configure_adc_range_();
@@ -116,10 +97,10 @@ void INA2XX::loop() {
         break;
 
       case State::DATA_COLLECTION_3:
-        if (this->die_temperature_sensor_ != nullptr) {
+        if (this->temperature_sensor_ != nullptr) {
           float die_temperature{0};
           this->full_loop_is_okay_ &= this->read_die_temp_c_(die_temperature);
-          this->die_temperature_sensor_->publish_state(die_temperature);
+          this->temperature_sensor_->publish_state(die_temperature);
         }
         this->state_ = State::DATA_COLLECTION_4;
         break;
@@ -144,17 +125,15 @@ void INA2XX::loop() {
 
       case State::DATA_COLLECTION_6:
         if (this->ina_model_ == INAModel::INA_228 || this->ina_model_ == INAModel::INA_229) {
-          if (this->energy_sensor_j_ != nullptr || this->energy_sensor_wh_ != nullptr ||
-              this->charge_sensor_c_ != nullptr || this->charge_sensor_ah_ != nullptr) {
+          if (this->energy_joules_sensor_ != nullptr || this->energy_sensor_ != nullptr ||
+              this->charge_coulombs_sensor_ != nullptr || this->charge_sensor_ != nullptr) {
             this->read_diagnostics_and_act_();
           }
-          if (this->energy_sensor_j_ != nullptr || this->energy_sensor_wh_ != nullptr) {
+          if (this->energy_joules_sensor_ != nullptr || this->energy_sensor_ != nullptr) {
             double energy_j{0}, energy_wh{0};
             this->full_loop_is_okay_ &= this->read_energy_(energy_j, energy_wh);
-            if (this->energy_sensor_j_ != nullptr)
-              this->energy_sensor_j_->publish_state(energy_j);
-            if (this->energy_sensor_wh_ != nullptr)
-              this->energy_sensor_wh_->publish_state(energy_wh);
+            PUBLISH_STATE(this->energy_joules_sensor_, energy_j);
+            PUBLISH_STATE(this->energy_sensor_, energy_wh);
           }
         }
         this->state_ = State::DATA_COLLECTION_7;
@@ -162,24 +141,18 @@ void INA2XX::loop() {
 
       case State::DATA_COLLECTION_7:
         if (this->ina_model_ == INAModel::INA_228 || this->ina_model_ == INAModel::INA_229) {
-          if (this->charge_sensor_c_ != nullptr || this->charge_sensor_ah_ != nullptr) {
+          if (this->charge_coulombs_sensor_ != nullptr || this->charge_sensor_ != nullptr) {
             double charge_c{0}, charge_ah{0};
             this->full_loop_is_okay_ &= this->read_charge_(charge_c, charge_ah);
-            if (this->charge_sensor_c_ != nullptr)
-              this->charge_sensor_c_->publish_state(charge_c);
-            if (this->charge_sensor_ah_ != nullptr)
-              this->charge_sensor_ah_->publish_state(charge_ah);
+            PUBLISH_STATE(this->charge_coulombs_sensor_, charge_c);
+            PUBLISH_STATE(this->charge_sensor_, charge_ah);
           }
         }
         this->state_ = State::DATA_COLLECTION_8;
         break;
 
       case State::DATA_COLLECTION_8:
-        if (this->full_loop_is_okay_) {
-          this->status_clear_warning();
-        } else {
-          this->status_set_warning();
-        }
+        this->status_comm_result(this->full_loop_is_okay_);
         this->state_ = State::IDLE;
         break;
 
@@ -192,14 +165,11 @@ void INA2XX::loop() {
 
 void INA2XX::dump_config() {
   ESP_LOGCONFIG(TAG, "INA2xx:");
-  ESP_LOGCONFIG(TAG, "  Device model = %s", get_device_name(this->ina_model_));
+  ESP_LOGCONFIG(TAG, "  Device model = %s", LOG_STR_ARG(ModelStrings::get_log_str(this->ina_model_, INA_UNKNOWN)));
 
   if (this->device_mismatch_) {
     ESP_LOGE(TAG, "  Device model mismatch. Found device with ID = %x. Please check your configuration.",
              this->dev_id_);
-  }
-  if (this->is_failed()) {
-    ESP_LOGE(TAG, ESP_LOG_MSG_COMM_FAIL);
   }
   LOG_UPDATE_INTERVAL(this);
   ESP_LOGCONFIG(TAG,
@@ -210,7 +180,8 @@ void INA2XX::dump_config() {
                 "  CURRENT_LSB = %f\n"
                 "  SHUNT_CAL = %d",
                 this->shunt_resistance_ohm_, this->max_current_a_, this->shunt_tempco_ppm_c_,
-                (uint8_t) this->adc_range_, this->adc_range_ ? "±40.96 mV" : "±163.84 mV", this->current_lsb_,
+                (uint8_t) this->adc_range_,
+                this->adc_range_ ? LOG_STR_LITERAL("±40.96 mV") : LOG_STR_LITERAL("±163.84 mV"), this->current_lsb_,
                 this->shunt_cal_);
 
   ESP_LOGCONFIG(TAG, "  ADC Samples = %d; ADC times: Bus = %d μs, Shunt = %d μs, Temp = %d μs",
@@ -219,19 +190,19 @@ void INA2XX::dump_config() {
                 ADC_TIMES[0b111 & (uint8_t) this->adc_time_shunt_voltage_],
                 ADC_TIMES[0b111 & (uint8_t) this->adc_time_die_temperature_]);
 
-  ESP_LOGCONFIG(TAG, "  Device is %s", get_device_name(this->ina_model_));
+  ESP_LOGCONFIG(TAG, "  Device is %s", LOG_STR_ARG(ModelStrings::get_log_str(this->ina_model_, INA_UNKNOWN)));
 
   LOG_SENSOR("  ", "Shunt Voltage", this->shunt_voltage_sensor_);
   LOG_SENSOR("  ", "Bus Voltage", this->bus_voltage_sensor_);
-  LOG_SENSOR("  ", "Die Temperature", this->die_temperature_sensor_);
+  LOG_SENSOR("  ", "Die Temperature", this->temperature_sensor_);
   LOG_SENSOR("  ", "Current", this->current_sensor_);
   LOG_SENSOR("  ", "Power", this->power_sensor_);
 
   if (this->ina_model_ == INAModel::INA_228 || this->ina_model_ == INAModel::INA_229) {
-    LOG_SENSOR("  ", "Energy J", this->energy_sensor_j_);
-    LOG_SENSOR("  ", "Energy Wh", this->energy_sensor_wh_);
-    LOG_SENSOR("  ", "Charge C", this->charge_sensor_c_);
-    LOG_SENSOR("  ", "Charge Ah", this->charge_sensor_ah_);
+    LOG_SENSOR("  ", "Energy J", this->energy_joules_sensor_);
+    LOG_SENSOR("  ", "Energy Wh", this->energy_sensor_);
+    LOG_SENSOR("  ", "Charge C", this->charge_coulombs_sensor_);
+    LOG_SENSOR("  ", "Charge Ah", this->charge_sensor_);
   }
 }
 
@@ -297,10 +268,10 @@ bool INA2XX::check_device_model_() {
     return false;
   }
 
-  // Check user-selected model agains what we have found. Mark as failed if selected model != found model
+  // Check user-selected model against what we have found. Mark as failed if selected model != found model
   if (!check_model_and_device_match(this->ina_model_, this->dev_id_)) {
-    ESP_LOGE(TAG, "Selected model %s doesn't match found device INA%x", get_device_name(this->ina_model_),
-             this->dev_id_);
+    ESP_LOGE(TAG, "Selected model %s doesn't match found device INA%x",
+             LOG_STR_ARG(ModelStrings::get_log_str(this->ina_model_, INA_UNKNOWN)), this->dev_id_);
     this->device_mismatch_ = true;
     return false;
   }
@@ -358,7 +329,7 @@ bool INA2XX::configure_shunt_() {
     this->shunt_cal_ *= 4;
 
   if (this->shunt_cal_ & 0x8000) {
-    // cant be more than 15 bits
+    // can't be more than 15 bits
     ESP_LOGW(TAG, "Shunt value too high");
   }
   this->shunt_cal_ &= 0x7FFF;
@@ -390,10 +361,10 @@ bool INA2XX::read_shunt_voltage_mv_(float &volt_out) {
   if (this->ina_model_ == INAModel::INA_228 || this->ina_model_ == INAModel::INA_229) {
     ret = this->read_unsigned_(RegisterMap::REG_VSHUNT, 3, raw);
     raw >>= 4;
-    volt_reading = this->two_complement_(raw, 20);
+    volt_reading = sign_extend<20>(raw);
   } else {
     ret = this->read_unsigned_(RegisterMap::REG_VSHUNT, 2, raw);
-    volt_reading = this->two_complement_(raw, 16);
+    volt_reading = sign_extend<16>(raw);
   }
 
   if (ret) {
@@ -417,10 +388,10 @@ bool INA2XX::read_bus_voltage_(float &volt_out) {
   if (this->ina_model_ == INAModel::INA_228 || this->ina_model_ == INAModel::INA_229) {
     ret = this->read_unsigned_(RegisterMap::REG_VBUS, 3, raw);
     raw >>= 4;
-    volt_reading = this->two_complement_(raw, 20);
+    volt_reading = sign_extend<20>(raw);
   } else {
     ret = this->read_unsigned_(RegisterMap::REG_VBUS, 2, raw);
-    volt_reading = this->two_complement_(raw, 16);
+    volt_reading = sign_extend<16>(raw);
   }
   if (ret) {
     volt_out = this->cfg_.vbus_lsb * (float) volt_reading;
@@ -441,11 +412,11 @@ bool INA2XX::read_die_temp_c_(float &temp_out) {
 
   if (this->ina_model_ == INAModel::INA_228 || this->ina_model_ == INAModel::INA_229) {
     ret = this->read_unsigned_(RegisterMap::REG_DIETEMP, 2, raw);
-    temp_reading = this->two_complement_(raw, 16);
+    temp_reading = sign_extend<16>(raw);
   } else {
     ret = this->read_unsigned_(RegisterMap::REG_DIETEMP, 2, raw);
     raw >>= 4;
-    temp_reading = this->two_complement_(raw, 12);
+    temp_reading = sign_extend<12>(raw);
   }
   if (ret) {
     temp_out = this->cfg_.die_temp_lsb * (float) temp_reading;
@@ -466,10 +437,10 @@ bool INA2XX::read_current_a_(float &amps_out) {
   if (this->ina_model_ == INAModel::INA_228 || this->ina_model_ == INAModel::INA_229) {
     ret = this->read_unsigned_(RegisterMap::REG_CURRENT, 3, raw);
     raw >>= 4;
-    amps_reading = this->two_complement_(raw, 20);
+    amps_reading = sign_extend<20>(raw);
   } else {
     ret = this->read_unsigned_(RegisterMap::REG_CURRENT, 2, raw);
-    amps_reading = this->two_complement_(raw, 16);
+    amps_reading = sign_extend<16>(raw);
   }
 
   ESP_LOGV(TAG, "read_current_a_ ret=%s. current_lsb=%f. reading_lsb=%f", OKFAILED(ret), this->current_lsb_,
@@ -526,7 +497,7 @@ bool INA2XX::read_charge_(double &coulombs_out, double &amp_hours_out) {
     return false;
   }
 
-  // and what to do with this? datasheet doesnt tell us what if charge is negative
+  // and what to do with this? datasheet doesn't tell us what if charge is negative
   uint64_t previous_charge = this->charge_overflows_count_ * (((uint64_t) 1) << 39);
   double coulombs_reading = 0;
   uint64_t raw{0};
@@ -600,5 +571,4 @@ bool INA2XX::read_unsigned_16_(uint8_t reg, uint16_t &out) {
 int64_t INA2XX::two_complement_(uint64_t value, uint8_t bits) {
   return (int64_t) (value << (64 - bits)) >> (64 - bits);
 }
-}  // namespace ina2xx_base
-}  // namespace esphome
+}  // namespace esphome::ina2xx_base

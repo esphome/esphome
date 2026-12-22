@@ -1,22 +1,21 @@
 #include "bang_bang_climate.h"
 #include "esphome/core/log.h"
 
-namespace esphome {
-namespace bang_bang {
+namespace esphome::bang_bang {
 
-static const char *const TAG = "bang_bang.climate";
+ESPHOME_LOG_TAG(TAG, "bang_bang.climate");
 
 BangBangClimate::BangBangClimate() = default;
 
 void BangBangClimate::setup() {
-  this->sensor_->add_on_state_callback([this](float state) {
+  this->temperature_sensor_->add_on_state_callback([this](float state) {
     this->current_temperature = state;
     // control may have changed, recompute
     this->compute_state_();
     // current temperature changed, publish state
     this->publish_state();
   });
-  this->current_temperature = this->sensor_->state;
+  this->current_temperature = this->temperature_sensor_->state;
 
   // register for humidity values and get initial state
   if (this->humidity_sensor_ != nullptr) {
@@ -155,32 +154,25 @@ void BangBangClimate::switch_to_action_(climate::ClimateAction action) {
     return;
   }
 
-  if (this->prev_trigger_ != nullptr) {
-    this->prev_trigger_->stop_action();
-    this->prev_trigger_ = nullptr;
-  }
-  Trigger<> *trig;
+  this->prev_action_.stop_action();
+  TriggerTarget<> next;
   switch (action) {
     case climate::CLIMATE_ACTION_OFF:
     case climate::CLIMATE_ACTION_IDLE:
-      trig = &this->idle_trigger_;
+      next = this->idle_action_;
       break;
     case climate::CLIMATE_ACTION_COOLING:
-      trig = &this->cool_trigger_;
+      next = this->cool_action_;
       break;
     case climate::CLIMATE_ACTION_HEATING:
-      trig = &this->heat_trigger_;
+      next = this->heat_action_;
       break;
     default:
-      trig = nullptr;
+      ESP_LOGW(TAG, "trig not set - unsupported action");
   }
-  if (trig != nullptr) {
-    trig->trigger();
-  } else {
-    ESP_LOGW(TAG, "trig not set - unsupported action");
-  }
+  next.trigger();
   this->action = action;
-  this->prev_trigger_ = trig;
+  this->prev_action_ = next;
   this->publish_state();
 }
 
@@ -195,24 +187,10 @@ void BangBangClimate::change_away_(bool away) {
   this->preset = away ? climate::CLIMATE_PRESET_AWAY : climate::CLIMATE_PRESET_HOME;
 }
 
-void BangBangClimate::set_normal_config(const BangBangClimateTargetTempConfig &normal_config) {
-  this->normal_config_ = normal_config;
-}
-
 void BangBangClimate::set_away_config(const BangBangClimateTargetTempConfig &away_config) {
   this->supports_away_ = true;
   this->away_config_ = away_config;
 }
-
-void BangBangClimate::set_sensor(sensor::Sensor *sensor) { this->sensor_ = sensor; }
-void BangBangClimate::set_humidity_sensor(sensor::Sensor *humidity_sensor) { this->humidity_sensor_ = humidity_sensor; }
-
-Trigger<> *BangBangClimate::get_idle_trigger() { return &this->idle_trigger_; }
-Trigger<> *BangBangClimate::get_cool_trigger() { return &this->cool_trigger_; }
-Trigger<> *BangBangClimate::get_heat_trigger() { return &this->heat_trigger_; }
-
-void BangBangClimate::set_supports_cool(bool supports_cool) { this->supports_cool_ = supports_cool; }
-void BangBangClimate::set_supports_heat(bool supports_heat) { this->supports_heat_ = supports_heat; }
 
 void BangBangClimate::dump_config() {
   LOG_CLIMATE("", "Bang Bang Climate", this);
@@ -231,5 +209,4 @@ BangBangClimateTargetTempConfig::BangBangClimateTargetTempConfig(float default_t
                                                                  float default_temperature_high)
     : default_temperature_low(default_temperature_low), default_temperature_high(default_temperature_high) {}
 
-}  // namespace bang_bang
-}  // namespace esphome
+}  // namespace esphome::bang_bang

@@ -7,10 +7,11 @@
 #include "esphome/components/audio/audio.h"
 #include "esphome/components/media_source/media_source.h"
 #include "esphome/components/media_player/media_player.h"
+#include "esphome/components/speaker/announcement_volume.h"
 #include "esphome/components/speaker/speaker.h"
 
-#include "esphome/core/automation.h"
 #include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/preferences.h"
 
 #include <array>
@@ -28,7 +29,8 @@ namespace esphome::speaker_source {
 //
 // - Main loop task: setup(), loop(), dump_config(), handle_media_state_changed_(),
 //   handle_volume_request_(), handle_mute_request_(), handle_play_uri_request_(),
-//   set_volume_(), set_mute_state_(), control(), get_source_state_(),
+//   set_volume_(), apply_speaker_volume_(), set_announcement_volume(), is_media_playing_(), set_mute_state_(),
+//   control(), get_source_state_(),
 //   find_source_for_uri_(), try_execute_play_uri_(), save_volume_restore_state_(),
 //   process_control_queue_(), handle_player_command_(), queue_command_(), queue_play_current_()
 //
@@ -122,6 +124,9 @@ struct PipelineContext {
 
   /// @brief Check if this pipeline is configured (has a speaker assigned)
   bool is_configured() const { return this->speaker != nullptr; }
+
+  /// @brief Whether the speaker has played everything written to it
+  bool speaker_played_out() const { return this->speaker->is_stopped() || this->speaker->is_played_out(); }
 };
 
 struct MediaPlayerControlCommand {
@@ -146,7 +151,7 @@ struct VolumeRestoreState {
   bool is_muted;
 };
 
-class SpeakerSourceMediaPlayer : public Component, public media_player::MediaPlayer {
+class SpeakerSourceMediaPlayer final : public Component, public media_player::MediaPlayer {
   friend struct SourceBinding;
 
  public:
@@ -168,6 +173,9 @@ class SpeakerSourceMediaPlayer : public Component, public media_player::MediaPla
   void set_volume_max(float volume_max) { this->volume_max_ = volume_max; }
   void set_volume_min(float volume_min) { this->volume_min_ = volume_min; }
 
+  /// @brief Sets the volume for announcements that start while nothing else is playing.
+  void set_announcement_volume(float announcement_volume);
+
   /// @brief Adds a media source to a pipeline and registers this player as its listener
   void add_media_source(uint8_t pipeline, media_source::MediaSource *media_source);
 
@@ -176,9 +184,16 @@ class SpeakerSourceMediaPlayer : public Component, public media_player::MediaPla
     this->pipelines_[pipeline].format = format;
   }
 
-  Trigger<> *get_mute_trigger() { return &this->mute_trigger_; }
-  Trigger<> *get_unmute_trigger() { return &this->unmute_trigger_; }
-  Trigger<float> *get_volume_trigger() { return &this->volume_trigger_; }
+#ifdef USE_SPEAKER_SOURCE_MUTE_CALLBACK
+  /// Called on the main loop with the new mute state
+  template<typename F> void add_on_mute_callback(F &&callback) { this->mute_callback_.add(std::forward<F>(callback)); }
+#endif
+#ifdef USE_SPEAKER_SOURCE_VOLUME_CALLBACK
+  /// Called on the main loop with the new volume
+  template<typename F> void add_on_volume_callback(F &&callback) {
+    this->volume_callback_.add(std::forward<F>(callback));
+  }
+#endif
 
   void set_playlist_delay_ms(uint8_t pipeline, uint32_t delay_ms);
 
@@ -200,6 +215,17 @@ class SpeakerSourceMediaPlayer : public Component, public media_player::MediaPla
 
   /// @brief Updates this->volume and saves volume/mute state to flash for restoration if publish is true.
   void set_volume_(float volume, bool publish = true);
+
+  /// @brief Remaps a volume to the configured limits and sends it to the speakers.
+  void apply_speaker_volume_(float volume);
+
+  /// @brief Returns a callable that sends a volume to the speakers, for announcement_volume_ to apply its changes.
+  auto speaker_volume_applier_() {
+    return [this](float volume) { this->apply_speaker_volume_(volume); };
+  }
+
+  /// @brief Whether media is audible: the active source plays, or the speaker plays what an idle source left.
+  bool is_media_playing_() const;
 
   /// @brief Sets the mute state.
   /// @param mute_state If true, audio will be muted. If false, audio will be unmuted
@@ -242,9 +268,12 @@ class SpeakerSourceMediaPlayer : public Component, public media_player::MediaPla
   // Used to save volume/mute state for restoration on reboot
   ESPPreferenceObject pref_;
 
-  Trigger<> mute_trigger_;
-  Trigger<> unmute_trigger_;
-  Trigger<float> volume_trigger_;
+#ifdef USE_SPEAKER_SOURCE_MUTE_CALLBACK
+  LazyCallbackManager<void(bool)> mute_callback_;
+#endif
+#ifdef USE_SPEAKER_SOURCE_VOLUME_CALLBACK
+  LazyCallbackManager<void(float)> volume_callback_;
+#endif
 
   // The amount to change the volume on volume up/down commands
   float volume_increment_;
@@ -254,6 +283,8 @@ class SpeakerSourceMediaPlayer : public Component, public media_player::MediaPla
 
   float volume_max_;
   float volume_min_;
+
+  speaker::AnnouncementVolume announcement_volume_;
 
   bool is_muted_{false};
 };

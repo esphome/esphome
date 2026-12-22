@@ -6,7 +6,7 @@
 
 namespace esphome::thermostat {
 
-static const char *const TAG = "thermostat.climate";
+ESPHOME_LOG_TAG(TAG, "thermostat.climate");
 
 void ThermostatClimate::setup() {
   if (this->use_startup_delay_) {
@@ -38,8 +38,9 @@ void ThermostatClimate::setup() {
     this->current_humidity = this->humidity_sensor_->state;
   }
 
-  auto use_default_preset = true;
+  [[maybe_unused]] bool use_default_preset = true;
 
+#ifdef USE_CLIMATE_PREFERENCES
   if (this->on_boot_restore_from_ == thermostat::OnBootRestoreFrom::MEMORY) {
     // restore all climate data, if possible
     auto restore = this->restore_state_();
@@ -48,7 +49,9 @@ void ThermostatClimate::setup() {
       restore->to_call(this).perform();
     }
   }
+#endif
 
+#ifdef USE_THERMOSTAT_PRESETS
   // Either we failed to restore state or the user has requested we always apply the default preset
   if (use_default_preset) {
     if (this->default_preset_ != climate::ClimatePreset::CLIMATE_PRESET_NONE) {
@@ -57,6 +60,7 @@ void ThermostatClimate::setup() {
       this->change_custom_preset_(this->default_custom_preset_);
     }
   }
+#endif
 
   // refresh the climate action based on the restored settings, we'll publish_state() later
   this->switch_to_action_(this->compute_action_(), false);
@@ -65,21 +69,23 @@ void ThermostatClimate::setup() {
   this->publish_state();
 }
 
+// A timer started after the loop time was read (by another timer's callback in the same pass) has started > now;
+// it has run for 0 ms, not the wrapped difference
+static uint32_t timer_elapsed(const ThermostatClimateTimer &timer, uint32_t now) {
+  const uint32_t elapsed = now - timer.started;
+  return static_cast<int32_t>(elapsed) < 0 ? 0 : elapsed;
+}
+
 void ThermostatClimate::loop() {
   uint32_t now = App.get_loop_component_start_time();
   for (uint8_t i = 0; i < THERMOSTAT_TIMER_COUNT; i++) {
     auto &timer = this->timer_[i];
-    if (timer.active && (now - timer.started >= timer.time)) {
+    if (timer.active && timer_elapsed(timer, now) >= timer.time) {
       timer.active = false;
       this->call_timer_callback_(static_cast<ThermostatClimateTimerIndex>(i));
     }
   }
 }
-
-float ThermostatClimate::cool_deadband() { return this->cooling_deadband_; }
-float ThermostatClimate::cool_overrun() { return this->cooling_overrun_; }
-float ThermostatClimate::heat_deadband() { return this->heating_deadband_; }
-float ThermostatClimate::heat_overrun() { return this->heating_overrun_; }
 
 void ThermostatClimate::refresh() {
   this->switch_to_mode_(this->mode, false);
@@ -88,8 +94,12 @@ void ThermostatClimate::refresh() {
   this->switch_to_fan_mode_(this->fan_mode.value_or(climate::CLIMATE_FAN_ON), false);
   this->switch_to_swing_mode_(this->swing_mode, false);
   this->switch_to_humidity_control_action_(this->compute_humidity_control_action_());
+#ifdef USE_THERMOSTAT_HUMIDITY_CHANGE_TRIGGER
   this->check_humidity_change_trigger_();
+#endif
+#ifdef USE_THERMOSTAT_TEMPERATURE_CHANGE_TRIGGER
   this->check_temperature_change_trigger_();
+#endif
   this->publish_state();
 }
 
@@ -120,8 +130,6 @@ bool ThermostatClimate::fan_mode_change_delayed() {
 }
 
 climate::ClimateAction ThermostatClimate::delayed_climate_action() { return this->compute_action_(true); }
-
-climate::ClimateFanMode ThermostatClimate::locked_fan_mode() { return this->prev_fan_mode_; }
 
 bool ThermostatClimate::hysteresis_valid() {
   if ((this->supports_cool_ || (this->supports_fan_only_ && this->supports_fan_only_cooling_)) &&
@@ -212,6 +220,7 @@ void ThermostatClimate::validate_target_humidity() {
 void ThermostatClimate::control(const climate::ClimateCall &call) {
   bool target_temperature_high_changed = false;
 
+#ifdef USE_THERMOSTAT_PRESETS
   auto preset = call.get_preset();
   if (preset.has_value()) {
     // setup_complete_ blocks modifying/resetting the temps immediately after boot
@@ -230,6 +239,7 @@ void ThermostatClimate::control(const climate::ClimateCall &call) {
       this->set_custom_preset_(call.get_custom_preset());
     }
   }
+#endif
 
   auto mode = call.get_mode();
   if (mode.has_value()) {
@@ -329,9 +339,11 @@ climate::ClimateTraits ThermostatClimate::traits() {
   if (this->supports_swing_mode_vertical_)
     traits.add_supported_swing_mode(climate::CLIMATE_SWING_VERTICAL);
 
-  for (const auto &entry : this->preset_config_) {
-    traits.add_supported_preset(entry.preset);
+#ifdef USE_THERMOSTAT_PRESETS
+  for (uint8_t i = 0; i < this->preset_count_; i++) {
+    traits.add_supported_preset(this->preset_entry_(i).preset);
   }
+#endif
 
   // Custom presets are stored on Climate base class and wired via get_traits()
 
@@ -500,14 +512,17 @@ void ThermostatClimate::switch_to_action_(climate::ClimateAction action, bool pu
   }
 
   bool action_ready = false;
-  Trigger<> *trig = &this->idle_action_trigger_, *trig_fan = nullptr;
+  TriggerTarget<> *trig = &this->idle_action_trigger_, *trig_fan = nullptr;
   switch (action) {
     case climate::CLIMATE_ACTION_OFF:
     case climate::CLIMATE_ACTION_IDLE:
       if (this->idle_action_ready_()) {
         this->start_timer_(thermostat::THERMOSTAT_TIMER_IDLE_ON);
-        if (this->action == climate::CLIMATE_ACTION_COOLING)
+        // Drying runs the compressor too, so it also starts the cooling off time
+        if (this->action == climate::CLIMATE_ACTION_COOLING || this->action == climate::CLIMATE_ACTION_DRYING) {
           this->start_timer_(thermostat::THERMOSTAT_TIMER_COOLING_OFF);
+          this->cancel_timer_(thermostat::THERMOSTAT_TIMER_COOLING_MAX_RUN_TIME);
+        }
         if (this->action == climate::CLIMATE_ACTION_FAN) {
           if (this->supports_fan_only_action_uses_fan_mode_timer_) {
             this->start_timer_(thermostat::THERMOSTAT_TIMER_FAN_MODE);
@@ -515,8 +530,10 @@ void ThermostatClimate::switch_to_action_(climate::ClimateAction action, bool pu
             this->start_timer_(thermostat::THERMOSTAT_TIMER_FANNING_OFF);
           }
         }
-        if (this->action == climate::CLIMATE_ACTION_HEATING)
+        if (this->action == climate::CLIMATE_ACTION_HEATING) {
           this->start_timer_(thermostat::THERMOSTAT_TIMER_HEATING_OFF);
+          this->cancel_timer_(thermostat::THERMOSTAT_TIMER_HEATING_MAX_RUN_TIME);
+        }
         // trig = this->idle_action_trigger_;
         ESP_LOGVV(TAG, "Switching to IDLE/OFF action");
         this->cooling_max_runtime_exceeded_ = false;
@@ -599,16 +616,6 @@ void ThermostatClimate::switch_to_action_(climate::ClimateAction action, bool pu
 }
 
 void ThermostatClimate::switch_to_supplemental_action_(climate::ClimateAction action) {
-  // Always cancel max-runtime timers and clear exceeded flags when transitioning to idle/off,
-  // even if supplemental_action_ is already idle (early-return path). This prevents a stale
-  // heating_max_runtime_exceeded_ flag from triggering supplemental on the next heating cycle
-  // when HEATING_MAX_RUN_TIME fires while the main action is already IDLE.
-  if (action == climate::CLIMATE_ACTION_OFF || action == climate::CLIMATE_ACTION_IDLE) {
-    this->cancel_timer_(thermostat::THERMOSTAT_TIMER_COOLING_MAX_RUN_TIME);
-    this->cancel_timer_(thermostat::THERMOSTAT_TIMER_HEATING_MAX_RUN_TIME);
-    this->cooling_max_runtime_exceeded_ = false;
-    this->heating_max_runtime_exceeded_ = false;
-  }
   // setup_complete_ helps us ensure an action is called immediately after boot
   if ((action == this->supplemental_action_) && this->setup_complete_) {
     // already in target mode
@@ -636,29 +643,23 @@ void ThermostatClimate::switch_to_supplemental_action_(climate::ClimateAction ac
 }
 
 void ThermostatClimate::trigger_supplemental_action_() {
-  Trigger<> *trig = nullptr;
-
   switch (this->supplemental_action_) {
     case climate::CLIMATE_ACTION_COOLING:
       if (!this->timer_active_(thermostat::THERMOSTAT_TIMER_COOLING_MAX_RUN_TIME)) {
         this->start_timer_(thermostat::THERMOSTAT_TIMER_COOLING_MAX_RUN_TIME);
       }
-      trig = &this->supplemental_cool_action_trigger_;
       ESP_LOGVV(TAG, "Calling supplemental COOLING action");
+      this->supplemental_cool_action_trigger_.trigger();
       break;
     case climate::CLIMATE_ACTION_HEATING:
       if (!this->timer_active_(thermostat::THERMOSTAT_TIMER_HEATING_MAX_RUN_TIME)) {
         this->start_timer_(thermostat::THERMOSTAT_TIMER_HEATING_MAX_RUN_TIME);
       }
-      trig = &this->supplemental_heat_action_trigger_;
       ESP_LOGVV(TAG, "Calling supplemental HEATING action");
+      this->supplemental_heat_action_trigger_.trigger();
       break;
     default:
       break;
-  }
-
-  if (trig != nullptr) {
-    trig->trigger();
   }
 }
 
@@ -669,7 +670,7 @@ void ThermostatClimate::switch_to_humidity_control_action_(HumidificationAction 
     return;
   }
 
-  Trigger<> *trig = &this->humidity_control_off_action_trigger_;
+  TriggerTarget<> *trig = &this->humidity_control_off_action_trigger_;
   switch (action) {
     case THERMOSTAT_HUMIDITY_CONTROL_ACTION_OFF:
       // trig = &this->humidity_control_off_action_trigger_;
@@ -710,7 +711,7 @@ void ThermostatClimate::switch_to_fan_mode_(climate::ClimateFanMode fan_mode, bo
     this->publish_state();
 
   if (this->fan_mode_ready_()) {
-    Trigger<> *trig = &this->fan_mode_auto_trigger_;
+    TriggerTarget<> *trig = &this->fan_mode_auto_trigger_;
     switch (fan_mode) {
       case climate::CLIMATE_FAN_ON:
         trig = &this->fan_mode_on_trigger_;
@@ -780,7 +781,7 @@ void ThermostatClimate::switch_to_mode_(climate::ClimateMode mode, bool publish_
     this->prev_mode_trigger_->stop_action();
     this->prev_mode_trigger_ = nullptr;
   }
-  Trigger<> *trig = &this->off_mode_trigger_;
+  TriggerTarget<> *trig = &this->off_mode_trigger_;
   switch (mode) {
     case climate::CLIMATE_MODE_AUTO:
       trig = &this->auto_mode_trigger_;
@@ -827,7 +828,7 @@ void ThermostatClimate::switch_to_swing_mode_(climate::ClimateSwingMode swing_mo
     this->prev_swing_mode_trigger_->stop_action();
     this->prev_swing_mode_trigger_ = nullptr;
   }
-  Trigger<> *trig = &this->swing_mode_off_trigger_;
+  TriggerTarget<> *trig = &this->swing_mode_off_trigger_;
   switch (swing_mode) {
     case climate::CLIMATE_SWING_BOTH:
       trig = &this->swing_mode_both_trigger_;
@@ -1019,6 +1020,7 @@ void ThermostatClimate::idle_on_timer_callback_() {
   this->switch_to_supplemental_action_(this->compute_supplemental_action_());
 }
 
+#ifdef USE_THERMOSTAT_HUMIDITY_CHANGE_TRIGGER
 void ThermostatClimate::check_humidity_change_trigger_() {
   if ((this->prev_target_humidity_ == this->target_humidity) && this->setup_complete_) {
     return;  // nothing changed, no reason to trigger
@@ -1026,11 +1028,12 @@ void ThermostatClimate::check_humidity_change_trigger_() {
     // save the new temperature so we can check it again later; the trigger will fire below
     this->prev_target_humidity_ = this->target_humidity;
   }
-  // trigger the action
-  Trigger<> *trig = &this->humidity_change_trigger_;
-  trig->trigger();
+  if (this->on_humidity_change_ != nullptr)
+    this->on_humidity_change_();
 }
+#endif
 
+#ifdef USE_THERMOSTAT_TEMPERATURE_CHANGE_TRIGGER
 void ThermostatClimate::check_temperature_change_trigger_() {
   if (this->supports_two_points_) {
     // setup_complete_ helps us ensure an action is called immediately after boot
@@ -1050,10 +1053,10 @@ void ThermostatClimate::check_temperature_change_trigger_() {
       this->prev_target_temperature_ = this->target_temperature;
     }
   }
-  // trigger the action
-  Trigger<> *trig = &this->temperature_change_trigger_;
-  trig->trigger();
+  if (this->on_temperature_change_ != nullptr)
+    this->on_temperature_change_();
 }
+#endif
 
 bool ThermostatClimate::cooling_required_() {
   auto temperature = this->supports_two_points_ ? this->target_temperature_high : this->target_temperature;
@@ -1165,6 +1168,9 @@ bool ThermostatClimate::humidification_required_() {
   return this->humidification_action == THERMOSTAT_HUMIDITY_CONTROL_ACTION_HUMIDIFY;
 }
 
+ThermostatClimate::ThermostatClimate() = default;
+
+#ifdef USE_THERMOSTAT_PRESETS
 void ThermostatClimate::dump_preset_config_(const char *preset_name, const ThermostatClimateTargetTempConfig &config) {
   if (this->supports_heat_) {
     ESP_LOGCONFIG(TAG, "      Default Target Temperature Low: %.1f°C",
@@ -1188,23 +1194,30 @@ void ThermostatClimate::dump_preset_config_(const char *preset_name, const Therm
   }
 }
 
+progmem_ref_t<ThermostatPresetEntry> ThermostatClimate::preset_entry_(uint8_t index) const {
+  return progmem_load(&this->preset_config_[index]);
+}
+
+progmem_ref_t<ThermostatCustomPresetEntry> ThermostatClimate::custom_preset_entry_(uint8_t index) const {
+  return progmem_load(&this->custom_preset_config_[index]);
+}
+
 void ThermostatClimate::change_preset_(climate::ClimatePreset preset) {
   // Linear search through preset configurations
-  const ThermostatClimateTargetTempConfig *config = nullptr;
-  for (const auto &entry : this->preset_config_) {
+  optional<ThermostatClimateTargetTempConfig> config;
+  for (uint8_t i = 0; i < this->preset_count_; i++) {
+    const auto &entry = this->preset_entry_(i);
     if (entry.preset == preset) {
-      config = &entry.config;
+      config = entry.config;
       break;
     }
   }
 
-  if (config != nullptr) {
+  if (config.has_value()) {
     ESP_LOGV(TAG, "Preset %s requested", LOG_STR_ARG(climate::climate_preset_to_string(preset)));
     if (this->change_preset_internal_(*config) || (!this->preset.has_value()) || this->preset.value() != preset) {
-      // Fire preset changed trigger
-      Trigger<> *trig = &this->preset_change_trigger_;
       this->set_preset_(preset);
-      trig->trigger();
+      this->notify_preset_change_();
 
       this->refresh();
       ESP_LOGI(TAG, "Preset %s applied", LOG_STR_ARG(climate::climate_preset_to_string(preset)));
@@ -1218,24 +1231,23 @@ void ThermostatClimate::change_preset_(climate::ClimatePreset preset) {
 
 void ThermostatClimate::change_custom_preset_(const char *custom_preset, size_t len) {
   // Linear search through custom preset configurations
-  const ThermostatClimateTargetTempConfig *config = nullptr;
-  for (const auto &entry : this->custom_preset_config_) {
+  optional<ThermostatClimateTargetTempConfig> config;
+  for (uint8_t i = 0; i < this->custom_preset_count_; i++) {
+    const auto &entry = this->custom_preset_entry_(i);
     // Compare first len chars, then verify entry.name ends there (same length)
     if (strncmp(entry.name, custom_preset, len) == 0 && entry.name[len] == '\0') {
-      config = &entry.config;
+      config = entry.config;
       break;
     }
   }
 
-  if (config != nullptr) {
+  if (config.has_value()) {
     ESP_LOGV(TAG, "Custom preset %s requested", custom_preset);
     if (this->change_preset_internal_(*config) || !this->has_custom_preset() ||
         this->get_custom_preset() != custom_preset) {
-      // Fire preset changed trigger
-      Trigger<> *trig = &this->preset_change_trigger_;
       // Use the base class method which handles pointer lookup and preset reset internally
       this->set_custom_preset_(custom_preset);
-      trig->trigger();
+      this->notify_preset_change_();
 
       this->refresh();
       ESP_LOGI(TAG, "Custom preset %s applied", custom_preset);
@@ -1292,26 +1304,10 @@ bool ThermostatClimate::change_preset_internal_(const ThermostatClimateTargetTem
   return something_changed;
 }
 
-void ThermostatClimate::set_preset_config(std::initializer_list<PresetEntry> presets) {
-  this->preset_config_ = presets;
-}
-
-void ThermostatClimate::set_custom_preset_config(std::initializer_list<CustomPresetEntry> presets) {
-  this->custom_preset_config_ = presets;
-  // Populate Climate base class custom presets vector
-  std::vector<const char *> names;
-  names.reserve(presets.size());
-  for (const auto &entry : this->custom_preset_config_) {
-    names.push_back(entry.name);
-  }
-  this->set_supported_custom_presets(names);
-}
-
-ThermostatClimate::ThermostatClimate() = default;
-
 void ThermostatClimate::set_default_preset(const char *custom_preset) {
   // Find the preset in custom_preset_config_ and store pointer from there
-  for (const auto &entry : this->custom_preset_config_) {
+  for (uint8_t i = 0; i < this->custom_preset_count_; i++) {
+    const auto &entry = this->custom_preset_entry_(i);
     if (strcmp(entry.name, custom_preset) == 0) {
       this->default_custom_preset_ = entry.name;
       return;
@@ -1320,21 +1316,7 @@ void ThermostatClimate::set_default_preset(const char *custom_preset) {
   // If not found, it will be caught during validation
   this->default_custom_preset_ = nullptr;
 }
-
-void ThermostatClimate::set_default_preset(climate::ClimatePreset preset) { this->default_preset_ = preset; }
-
-void ThermostatClimate::set_on_boot_restore_from(thermostat::OnBootRestoreFrom on_boot_restore_from) {
-  this->on_boot_restore_from_ = on_boot_restore_from;
-}
-void ThermostatClimate::set_set_point_minimum_differential(float differential) {
-  this->set_point_minimum_differential_ = differential;
-}
-void ThermostatClimate::set_cool_deadband(float deadband) { this->cooling_deadband_ = deadband; }
-void ThermostatClimate::set_cool_overrun(float overrun) { this->cooling_overrun_ = overrun; }
-void ThermostatClimate::set_heat_deadband(float deadband) { this->heating_deadband_ = deadband; }
-void ThermostatClimate::set_heat_overrun(float overrun) { this->heating_overrun_ = overrun; }
-void ThermostatClimate::set_supplemental_cool_delta(float delta) { this->supplemental_cool_delta_ = delta; }
-void ThermostatClimate::set_supplemental_heat_delta(float delta) { this->supplemental_heat_delta_ = delta; }
+#endif
 
 void ThermostatClimate::set_timer_duration_in_sec_(ThermostatClimateTimerIndex timer_index, uint32_t time) {
   uint32_t new_duration_ms = 1000 * (time < this->min_timer_duration_ ? this->min_timer_duration_ : time);
@@ -1342,7 +1324,7 @@ void ThermostatClimate::set_timer_duration_in_sec_(ThermostatClimateTimerIndex t
   if (this->timer_[timer_index].active) {
     // Timer is running, calculate elapsed time and adjust if needed
     uint32_t current_time = App.get_loop_component_start_time();
-    uint32_t elapsed = current_time - this->timer_[timer_index].started;
+    uint32_t elapsed = timer_elapsed(this->timer_[timer_index], current_time);
 
     if (elapsed >= new_duration_ms) {
       // Timer should complete immediately (including when new_duration_ms is 0)
@@ -1395,79 +1377,8 @@ void ThermostatClimate::set_heating_minimum_run_time_in_sec(uint32_t time) {
 void ThermostatClimate::set_idle_minimum_time_in_sec(uint32_t time) {
   this->set_timer_duration_in_sec_(thermostat::THERMOSTAT_TIMER_IDLE_ON, time);
 }
-void ThermostatClimate::set_sensor(sensor::Sensor *sensor) { this->sensor_ = sensor; }
-void ThermostatClimate::set_humidity_sensor(sensor::Sensor *humidity_sensor) {
-  this->humidity_sensor_ = humidity_sensor;
-}
 void ThermostatClimate::set_humidity_hysteresis(float humidity_hysteresis) {
   this->humidity_hysteresis_ = std::clamp<float>(humidity_hysteresis, 0.0f, 100.0f);
-}
-void ThermostatClimate::set_use_startup_delay(bool use_startup_delay) { this->use_startup_delay_ = use_startup_delay; }
-void ThermostatClimate::set_supports_heat_cool(bool supports_heat_cool) {
-  this->supports_heat_cool_ = supports_heat_cool;
-}
-void ThermostatClimate::set_supports_auto(bool supports_auto) { this->supports_auto_ = supports_auto; }
-void ThermostatClimate::set_supports_cool(bool supports_cool) { this->supports_cool_ = supports_cool; }
-void ThermostatClimate::set_supports_dry(bool supports_dry) { this->supports_dry_ = supports_dry; }
-void ThermostatClimate::set_supports_fan_only(bool supports_fan_only) { this->supports_fan_only_ = supports_fan_only; }
-void ThermostatClimate::set_supports_fan_only_action_uses_fan_mode_timer(
-    bool supports_fan_only_action_uses_fan_mode_timer) {
-  this->supports_fan_only_action_uses_fan_mode_timer_ = supports_fan_only_action_uses_fan_mode_timer;
-}
-void ThermostatClimate::set_supports_fan_only_cooling(bool supports_fan_only_cooling) {
-  this->supports_fan_only_cooling_ = supports_fan_only_cooling;
-}
-void ThermostatClimate::set_supports_fan_with_cooling(bool supports_fan_with_cooling) {
-  this->supports_fan_with_cooling_ = supports_fan_with_cooling;
-}
-void ThermostatClimate::set_supports_fan_with_heating(bool supports_fan_with_heating) {
-  this->supports_fan_with_heating_ = supports_fan_with_heating;
-}
-void ThermostatClimate::set_supports_heat(bool supports_heat) { this->supports_heat_ = supports_heat; }
-void ThermostatClimate::set_supports_fan_mode_on(bool supports_fan_mode_on) {
-  this->supports_fan_mode_on_ = supports_fan_mode_on;
-}
-void ThermostatClimate::set_supports_fan_mode_off(bool supports_fan_mode_off) {
-  this->supports_fan_mode_off_ = supports_fan_mode_off;
-}
-void ThermostatClimate::set_supports_fan_mode_auto(bool supports_fan_mode_auto) {
-  this->supports_fan_mode_auto_ = supports_fan_mode_auto;
-}
-void ThermostatClimate::set_supports_fan_mode_low(bool supports_fan_mode_low) {
-  this->supports_fan_mode_low_ = supports_fan_mode_low;
-}
-void ThermostatClimate::set_supports_fan_mode_medium(bool supports_fan_mode_medium) {
-  this->supports_fan_mode_medium_ = supports_fan_mode_medium;
-}
-void ThermostatClimate::set_supports_fan_mode_high(bool supports_fan_mode_high) {
-  this->supports_fan_mode_high_ = supports_fan_mode_high;
-}
-void ThermostatClimate::set_supports_fan_mode_middle(bool supports_fan_mode_middle) {
-  this->supports_fan_mode_middle_ = supports_fan_mode_middle;
-}
-void ThermostatClimate::set_supports_fan_mode_focus(bool supports_fan_mode_focus) {
-  this->supports_fan_mode_focus_ = supports_fan_mode_focus;
-}
-void ThermostatClimate::set_supports_fan_mode_diffuse(bool supports_fan_mode_diffuse) {
-  this->supports_fan_mode_diffuse_ = supports_fan_mode_diffuse;
-}
-void ThermostatClimate::set_supports_fan_mode_quiet(bool supports_fan_mode_quiet) {
-  this->supports_fan_mode_quiet_ = supports_fan_mode_quiet;
-}
-void ThermostatClimate::set_supports_swing_mode_both(bool supports_swing_mode_both) {
-  this->supports_swing_mode_both_ = supports_swing_mode_both;
-}
-void ThermostatClimate::set_supports_swing_mode_off(bool supports_swing_mode_off) {
-  this->supports_swing_mode_off_ = supports_swing_mode_off;
-}
-void ThermostatClimate::set_supports_swing_mode_horizontal(bool supports_swing_mode_horizontal) {
-  this->supports_swing_mode_horizontal_ = supports_swing_mode_horizontal;
-}
-void ThermostatClimate::set_supports_swing_mode_vertical(bool supports_swing_mode_vertical) {
-  this->supports_swing_mode_vertical_ = supports_swing_mode_vertical;
-}
-void ThermostatClimate::set_supports_two_points(bool supports_two_points) {
-  this->supports_two_points_ = supports_two_points;
 }
 void ThermostatClimate::set_supports_dehumidification(bool supports_dehumidification) {
   this->supports_dehumidification_ = supports_dehumidification;
@@ -1482,58 +1393,14 @@ void ThermostatClimate::set_supports_humidification(bool supports_humidification
   }
 }
 
-Trigger<> *ThermostatClimate::get_cool_action_trigger() { return &this->cool_action_trigger_; }
-Trigger<> *ThermostatClimate::get_supplemental_cool_action_trigger() {
-  return &this->supplemental_cool_action_trigger_;
-}
-Trigger<> *ThermostatClimate::get_dry_action_trigger() { return &this->dry_action_trigger_; }
-Trigger<> *ThermostatClimate::get_fan_only_action_trigger() { return &this->fan_only_action_trigger_; }
-Trigger<> *ThermostatClimate::get_heat_action_trigger() { return &this->heat_action_trigger_; }
-Trigger<> *ThermostatClimate::get_supplemental_heat_action_trigger() {
-  return &this->supplemental_heat_action_trigger_;
-}
-Trigger<> *ThermostatClimate::get_idle_action_trigger() { return &this->idle_action_trigger_; }
-Trigger<> *ThermostatClimate::get_auto_mode_trigger() { return &this->auto_mode_trigger_; }
-Trigger<> *ThermostatClimate::get_cool_mode_trigger() { return &this->cool_mode_trigger_; }
-Trigger<> *ThermostatClimate::get_dry_mode_trigger() { return &this->dry_mode_trigger_; }
-Trigger<> *ThermostatClimate::get_fan_only_mode_trigger() { return &this->fan_only_mode_trigger_; }
-Trigger<> *ThermostatClimate::get_heat_mode_trigger() { return &this->heat_mode_trigger_; }
-Trigger<> *ThermostatClimate::get_heat_cool_mode_trigger() { return &this->heat_cool_mode_trigger_; }
-Trigger<> *ThermostatClimate::get_off_mode_trigger() { return &this->off_mode_trigger_; }
-Trigger<> *ThermostatClimate::get_fan_mode_on_trigger() { return &this->fan_mode_on_trigger_; }
-Trigger<> *ThermostatClimate::get_fan_mode_off_trigger() { return &this->fan_mode_off_trigger_; }
-Trigger<> *ThermostatClimate::get_fan_mode_auto_trigger() { return &this->fan_mode_auto_trigger_; }
-Trigger<> *ThermostatClimate::get_fan_mode_low_trigger() { return &this->fan_mode_low_trigger_; }
-Trigger<> *ThermostatClimate::get_fan_mode_medium_trigger() { return &this->fan_mode_medium_trigger_; }
-Trigger<> *ThermostatClimate::get_fan_mode_high_trigger() { return &this->fan_mode_high_trigger_; }
-Trigger<> *ThermostatClimate::get_fan_mode_middle_trigger() { return &this->fan_mode_middle_trigger_; }
-Trigger<> *ThermostatClimate::get_fan_mode_focus_trigger() { return &this->fan_mode_focus_trigger_; }
-Trigger<> *ThermostatClimate::get_fan_mode_diffuse_trigger() { return &this->fan_mode_diffuse_trigger_; }
-Trigger<> *ThermostatClimate::get_fan_mode_quiet_trigger() { return &this->fan_mode_quiet_trigger_; }
-Trigger<> *ThermostatClimate::get_swing_mode_both_trigger() { return &this->swing_mode_both_trigger_; }
-Trigger<> *ThermostatClimate::get_swing_mode_off_trigger() { return &this->swing_mode_off_trigger_; }
-Trigger<> *ThermostatClimate::get_swing_mode_horizontal_trigger() { return &this->swing_mode_horizontal_trigger_; }
-Trigger<> *ThermostatClimate::get_swing_mode_vertical_trigger() { return &this->swing_mode_vertical_trigger_; }
-Trigger<> *ThermostatClimate::get_humidity_change_trigger() { return &this->humidity_change_trigger_; }
-Trigger<> *ThermostatClimate::get_temperature_change_trigger() { return &this->temperature_change_trigger_; }
-Trigger<> *ThermostatClimate::get_preset_change_trigger() { return &this->preset_change_trigger_; }
-Trigger<> *ThermostatClimate::get_humidity_control_dehumidify_action_trigger() {
-  return &this->humidity_control_dehumidify_action_trigger_;
-}
-Trigger<> *ThermostatClimate::get_humidity_control_humidify_action_trigger() {
-  return &this->humidity_control_humidify_action_trigger_;
-}
-Trigger<> *ThermostatClimate::get_humidity_control_off_action_trigger() {
-  return &this->humidity_control_off_action_trigger_;
-}
-
 void ThermostatClimate::dump_config() {
   LOG_CLIMATE("", "Thermostat", this);
 
   ESP_LOGCONFIG(TAG,
                 "  On boot, restore from: %s\n"
                 "  Use Start-up Delay: %s",
-                this->on_boot_restore_from_ == thermostat::DEFAULT_PRESET ? "DEFAULT_PRESET" : "MEMORY",
+                this->on_boot_restore_from_ == thermostat::DEFAULT_PRESET ? LOG_STR_LITERAL("DEFAULT_PRESET")
+                                                                          : LOG_STR_LITERAL("MEMORY"),
                 YESNO(this->use_startup_delay_));
   if (this->supports_two_points_) {
     ESP_LOGCONFIG(TAG, "  Minimum Set Point Differential: %.1f°C", this->set_point_minimum_differential_);
@@ -1647,35 +1514,31 @@ void ThermostatClimate::dump_config() {
                 YESNO(this->supports_dehumidification_ || this->supports_humidification_),
                 YESNO(this->supports_dehumidification_), YESNO(this->supports_humidification_));
 
-  if (!this->preset_config_.empty()) {
+#ifdef USE_THERMOSTAT_PRESETS
+  if (this->preset_count_ > 0) {
     ESP_LOGCONFIG(TAG, "  Supported PRESETS:");
-    for (const auto &entry : this->preset_config_) {
+    for (uint8_t i = 0; i < this->preset_count_; i++) {
+      const auto &entry = this->preset_entry_(i);
       const auto *preset_name = LOG_STR_ARG(climate::climate_preset_to_string(entry.preset));
-      ESP_LOGCONFIG(TAG, "    %s:%s", preset_name, entry.preset == this->default_preset_ ? " (default)" : "");
+      ESP_LOGCONFIG(TAG, "    %s:%s", preset_name,
+                    entry.preset == this->default_preset_ ? LOG_STR_LITERAL(" (default)") : "");
       this->dump_preset_config_(preset_name, entry.config);
     }
   }
 
-  if (!this->custom_preset_config_.empty()) {
+  if (this->custom_preset_count_ > 0) {
     ESP_LOGCONFIG(TAG, "  Supported CUSTOM PRESETS:");
-    for (const auto &entry : this->custom_preset_config_) {
+    for (uint8_t i = 0; i < this->custom_preset_count_; i++) {
+      const auto &entry = this->custom_preset_entry_(i);
       const auto *preset_name = entry.name;
       ESP_LOGCONFIG(TAG, "    %s:%s", preset_name,
                     (this->default_custom_preset_ != nullptr && strcmp(entry.name, this->default_custom_preset_) == 0)
-                        ? " (default)"
+                        ? LOG_STR_LITERAL(" (default)")
                         : "");
       this->dump_preset_config_(preset_name, entry.config);
     }
   }
+#endif
 }
-
-ThermostatClimateTargetTempConfig::ThermostatClimateTargetTempConfig() = default;
-
-ThermostatClimateTargetTempConfig::ThermostatClimateTargetTempConfig(float default_temperature)
-    : default_temperature(default_temperature) {}
-
-ThermostatClimateTargetTempConfig::ThermostatClimateTargetTempConfig(float default_temperature_low,
-                                                                     float default_temperature_high)
-    : default_temperature_low(default_temperature_low), default_temperature_high(default_temperature_high) {}
 
 }  // namespace esphome::thermostat

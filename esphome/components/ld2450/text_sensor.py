@@ -12,12 +12,13 @@ from esphome.const import (
     ICON_CHIP,
     ICON_SIGN_DIRECTION,
 )
+from esphome.types import ConfigType
 
-from . import CONF_LD2450_ID, LD2450Component
+from . import CONF_LD2450_ID, CONF_XY, TARGET_KEYS, LD2450Component, uses_target_xy
 
 DEPENDENCIES = ["ld2450"]
 
-MAX_TARGETS = 3
+ICON_CROSSHAIRS_GPS = "mdi:crosshairs-gps"
 
 CONFIG_SCHEMA = cv.Schema(
     {
@@ -35,31 +36,29 @@ CONFIG_SCHEMA = cv.Schema(
 )
 
 CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
-    {
-        cv.Optional(f"target_{n + 1}"): cv.Schema(
+    cv.indexed_keys(
+        TARGET_KEYS,
+        cv.Schema(
             {
                 cv.Optional(CONF_DIRECTION): text_sensor.text_sensor_schema(
                     entity_category=ENTITY_CATEGORY_NONE,
                     icon=ICON_SIGN_DIRECTION,
                 ),
+                cv.Optional(CONF_XY): text_sensor.text_sensor_schema(
+                    entity_category=ENTITY_CATEGORY_NONE,
+                    icon=ICON_CROSSHAIRS_GPS,
+                    filters=text_sensor.timeout_throttle_filters("NA"),
+                ),
             }
-        )
-        for n in range(MAX_TARGETS)
-    }
+        ),
+    )
 )
 
 
-async def to_code(config):
-    ld2450_component = await cg.get_variable(config[CONF_LD2450_ID])
-    if version_config := config.get(CONF_VERSION):
-        sens = await text_sensor.new_text_sensor(version_config)
-        cg.add(ld2450_component.set_version_text_sensor(sens))
-    if mac_address_config := config.get(CONF_MAC_ADDRESS):
-        sens = await text_sensor.new_text_sensor(mac_address_config)
-        cg.add(ld2450_component.set_mac_text_sensor(sens))
-    for n in range(MAX_TARGETS):
-        if (direction_conf := config.get(f"target_{n + 1}")) and (
-            direction_config := direction_conf.get(CONF_DIRECTION)
-        ):
-            sens = await text_sensor.new_text_sensor(direction_config)
-            cg.add(ld2450_component.set_direction_text_sensor(n, sens))
+async def to_code(config: ConfigType) -> None:
+    hub = await cg.get_variable(config[CONF_LD2450_ID])
+    text_sensors = text_sensor.sub_text_sensors(config, hub=hub)
+    await text_sensors.each(CONF_VERSION, CONF_MAC_ADDRESS)
+    if uses_target_xy(config):
+        cg.add_define("USE_LD2450_TARGET_XY")
+    await text_sensors.indexed(TARGET_KEYS, CONF_DIRECTION, CONF_XY, prefix="target")

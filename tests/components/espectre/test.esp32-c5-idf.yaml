@@ -1,0 +1,10 @@
+packages:
+  espectre: !include common.yaml
+
+espectre:
+  csi_capture_profile: lltf
+
+select:
+  - platform: wifi
+    band_mode:
+      name: WiFi Band Mode

@@ -3,10 +3,9 @@
 #include "esphome/core/hal.h"
 #include <cinttypes>
 
-namespace esphome {
-namespace servo {
+namespace esphome::servo {
 
-static const char *const TAG = "servo";
+ESPHOME_LOG_TAG(TAG, "servo");
 
 uint32_t global_servo_id = 1911044085ULL;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -23,10 +22,11 @@ void Servo::dump_config() {
 }
 
 void Servo::setup() {
-  float v;
+#ifdef USE_SERVO_PREFERENCES
   if (this->restore_) {
     this->rtc_ = global_preferences->make_preference<float>(global_servo_id);
     global_servo_id++;
+    float v;
     if (this->rtc_.load(&v)) {
       this->target_value_ = v;
       this->internal_write(v);
@@ -35,6 +35,7 @@ void Servo::setup() {
       return;
     }
   }
+#endif
   this->detach();
 }
 
@@ -87,7 +88,7 @@ void Servo::write(float value) {
 void Servo::internal_write(float value) {
   value = clamp(value, -1.0f, 1.0f);
   float level;
-  if (value < 0.0) {
+  if (value < 0.0f) {
     level = std::lerp(this->idle_level_, this->min_level_, -value);
   } else {
     level = std::lerp(this->idle_level_, this->max_level_, value);
@@ -101,10 +102,11 @@ void Servo::detach() {
   this->output_->set_level(0.0f);
 }
 
-void Servo::save_level_(float v) {
+void Servo::save_level_([[maybe_unused]] float v) {
+#ifdef USE_SERVO_PREFERENCES
   if (this->restore_)
     this->rtc_.save(&v);
+#endif
 }
 
-}  // namespace servo
-}  // namespace esphome
+}  // namespace esphome::servo

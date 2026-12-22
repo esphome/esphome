@@ -4,10 +4,9 @@
 #include "ens160_spi.h"
 #include <esphome/components/ens160_base/ens160_base.h>
 
-namespace esphome {
-namespace ens160_spi {
+namespace esphome::ens160_spi {
 
-static const char *const TAG = "ens160_spi.sensor";
+ESPHOME_LOG_TAG(TAG, "ens160_spi.sensor");
 
 inline uint8_t reg_read(uint8_t reg) { return (reg << 1) | 0x01; }
 
@@ -24,36 +23,23 @@ void ENS160SPIComponent::dump_config() {
 }
 
 bool ENS160SPIComponent::read_byte(uint8_t a_register, uint8_t *data) {
-  this->enable();
-  this->transfer_byte(reg_read(a_register));
-  *data = this->transfer_byte(0);
-  this->disable();
+  *data = this->read_register(reg_read(a_register));
   return true;
 }
 
 bool ENS160SPIComponent::write_byte(uint8_t a_register, uint8_t data) {
-  this->enable();
-  this->transfer_byte(reg_write(a_register));
-  this->transfer_byte(data);
-  this->disable();
+  this->write_register(reg_write(a_register), data);
   return true;
 }
 
 bool ENS160SPIComponent::read_bytes(uint8_t a_register, uint8_t *data, size_t len) {
-  this->enable();
-  this->transfer_byte(reg_read(a_register));
-  this->read_array(data, len);
-  this->disable();
+  this->read_registers(reg_read(a_register), data, len);
   return true;
 }
 
 bool ENS160SPIComponent::write_bytes(uint8_t a_register, uint8_t *data, size_t len) {
-  this->enable();
-  this->transfer_byte(reg_write(a_register));
-  this->transfer_array(data, len);
-  this->disable();
+  this->write_registers(reg_write(a_register), data, len);
   return true;
 }
 
-}  // namespace ens160_spi
-}  // namespace esphome
+}  // namespace esphome::ens160_spi

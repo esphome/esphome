@@ -2,12 +2,11 @@
 #include "esphome/core/entity_base.h"
 #include "esphome/core/log.h"
 
-namespace esphome {
-namespace tuya {
+namespace esphome::tuya {
 
-static const char *const TAG = "tuya.text_sensor";
+ESPHOME_LOG_TAG(TAG, "tuya.text_sensor");
 
-void TuyaTextSensor::setup() {
+void TuyaTextSensor::register_listeners() {
   this->parent_->register_listener(this->sensor_id_, [this](const TuyaDatapoint &datapoint) {
     switch (datapoint.type) {
       case TuyaDatapointType::STRING:
@@ -36,12 +35,11 @@ void TuyaTextSensor::setup() {
   });
 }
 
-void TuyaTextSensor::dump_config() {
+void TuyaTextSensor::dump_child_config() {
   ESP_LOGCONFIG(TAG,
                 "Tuya Text Sensor:\n"
                 "  Text Sensor has datapoint ID %u",
                 this->sensor_id_);
 }
 
-}  // namespace tuya
-}  // namespace esphome
+}  // namespace esphome::tuya

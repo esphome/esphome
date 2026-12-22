@@ -4,24 +4,22 @@
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
 
-namespace esphome {
-namespace update {
+namespace esphome::update {
 
-static const char *const TAG = "update";
+ESPHOME_LOG_TAG(TAG, "update");
 
 // Update state strings indexed by UpdateState enum (0-3): UNKNOWN, NO UPDATE, UPDATE AVAILABLE, INSTALLING
 PROGMEM_STRING_TABLE(UpdateStateStrings, "UNKNOWN", "NO UPDATE", "UPDATE AVAILABLE", "INSTALLING");
 
 const LogString *update_state_to_string(UpdateState state) {
-  return UpdateStateStrings::get_log_str(static_cast<uint8_t>(state),
-                                         static_cast<uint8_t>(UpdateState::UPDATE_STATE_UNKNOWN));
+  return UpdateStateStrings::get_log_str(state, UpdateState::UPDATE_STATE_UNKNOWN);
 }
 
 void UpdateEntity::publish_state() {
   ESP_LOGV(TAG,
            "'%s' >>\n"
            "  Current Version: %s",
-           this->name_.c_str(), this->update_info_.current_version.c_str());
+           LOG_STR_ARG(this->get_log_name()), this->update_info_.current_version.c_str());
 
   if (!this->update_info_.md5.empty()) {
     ESP_LOGV(TAG, "  Latest Version: %s", this->update_info_.latest_version.c_str());
@@ -49,5 +47,4 @@ void UpdateEntity::publish_state() {
 #endif
 }
 
-}  // namespace update
-}  // namespace esphome
+}  // namespace esphome::update

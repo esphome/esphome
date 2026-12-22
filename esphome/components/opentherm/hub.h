@@ -35,14 +35,13 @@
 
 #include "opentherm_macros.h"
 
-namespace esphome {
-namespace opentherm {
+namespace esphome::opentherm {
 
 static const uint8_t REPEATING_MESSAGE_ORDER = 255;
 static const uint8_t INITIAL_UNORDERED_MESSAGE_ORDER = 254;
 
 // OpenTherm component for ESPHome
-class OpenthermHub : public Component {
+class OpenthermHub final : public Component {
  protected:
   // Communication pins for the OpenTherm interface
   InternalGPIOPin *in_pin_, *out_pin_;
@@ -173,7 +172,23 @@ class OpenthermHub : public Component {
   void on_shutdown() override;
   void loop() override;
   void dump_config() override;
+
+#ifdef OPENTHERM_USE_SWITCH
+  void restore_switches();
+#endif
 };
 
-}  // namespace opentherm
-}  // namespace esphome
+#ifdef OPENTHERM_USE_SWITCH
+// Restores the switches at the priority and position they had as one Component each, so ESP8266 and RP2040
+// preference slots keep their order
+class OpenthermSwitchRestore final : public Component {
+ public:
+  explicit OpenthermSwitchRestore(OpenthermHub *hub) : hub_(hub) {}
+  void setup() override { this->hub_->restore_switches(); }
+
+ protected:
+  OpenthermHub *hub_;
+};
+#endif
+
+}  // namespace esphome::opentherm

@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import abc
-from contextlib import contextmanager
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 import contextvars
-import functools
+import copy
 import heapq
 import logging
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
+import yaml
 
 from esphome import core, loader, pins, yaml_util
 from esphome.components.substitutions import do_substitution_pass
@@ -19,21 +21,29 @@ from esphome.const import (
     CONF_ESPHOME,
     CONF_EXTERNAL_COMPONENTS,
     CONF_ID,
+    CONF_MERGE_WARNINGS,
     CONF_MIN_VERSION,
     CONF_PACKAGES,
     CONF_PLATFORM,
     CONF_SUBSTITUTIONS,
+    ErrorFormat,
 )
-from esphome.core import CORE, DocumentRange, EsphomeError
-import esphome.core.config as core_config
+from esphome.core import CORE, DocumentLocation, DocumentRange, EsphomeError
+
+# `esphome.core.config` is imported lazily at its two use sites below.
+# It pulls in `esphome.automation` and `esphome.config_validation`, which
+# dominate `esphome.__main__` startup cost when loaded eagerly here.
 import esphome.final_validate as fv
 from esphome.helpers import indent
 from esphome.loader import ComponentManifest, get_component, get_platform
 from esphome.log import AnsiFore, color
 from esphome.types import ConfigFragmentType, ConfigType
 from esphome.util import OrderedDict, safe_print
-from esphome.voluptuous_schema import ExtraKeysInvalid
+from esphome.voluptuous_schema import ExtraKeysInvalid, KeyInvalid
 from esphome.yaml_util import ESPHomeDataBase, ESPLiteralValue, is_secret
+
+if TYPE_CHECKING:
+    from esphome.external_files import RemoteFile
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -133,25 +143,94 @@ def _path_begins_with(path: ConfigPath, other: ConfigPath) -> bool:
     return path[: len(other)] == other
 
 
-@functools.total_ordering
-class _ValidationStepTask:
-    def __init__(self, priority: float, id_number: int, step: ConfigValidationStep):
-        self.priority = priority
-        self.id_number = id_number
-        self.step = step
+# CORE.data key for the per-alias "already warned this run" dedupe set.
+# Cleared between runs because CORE.data is reset; one warning per alias
+# per `esphome config|compile|run` invocation is the desired UX.
+_ALIAS_WARNED_KEY = "_component_aliases_warned"
 
-    @property
-    def _cmp_tuple(self) -> tuple[float, int]:
-        return (-self.priority, self.id_number)
 
-    def __eq__(self, other):
-        return self._cmp_tuple == other._cmp_tuple
+def _resolve_component_aliases(config: dict[str, Any]) -> None:
+    """Rewrite legacy top-level keys to their canonical names, in place.
 
-    def __ne__(self, other):
-        return not (self == other)
+    Looks up each top-level key against the component-alias map built by
+    :mod:`esphome.loader` (see ``ComponentManifest.aliases``); when a
+    matching alias is found, the key is moved to its canonical name and a
+    one-shot deprecation warning is logged (per alias, per run — deduped
+    via ``CORE.data``).
 
-    def __lt__(self, other):
-        return self._cmp_tuple < other._cmp_tuple
+    Ambiguous configurations raise ``cv.Invalid`` rather than silently
+    keeping one entry — that would hide a real misconfiguration. Two cases
+    are rejected: the canonical key together with one of its deprecated
+    aliases, and two or more different aliases of the same canonical
+    component.
+
+    The rest of the validator chain (dependency resolution, schema
+    validation, codegen) sees only canonical names, so component
+    `DEPENDENCIES = ["<canonical>"]` works regardless of which spelling
+    the user typed.
+    """
+    alias_meta_map = loader.get_alias_metadata()
+    if not alias_meta_map:
+        return
+
+    # Group every legacy alias key present in the config by the canonical
+    # component it resolves to, preserving config order within each group.
+    legacy_by_canonical: dict[str, list[str]] = {}
+    for key in config:
+        meta = alias_meta_map.get(key)
+        if meta is not None:
+            legacy_by_canonical.setdefault(meta.canonical, []).append(key)
+
+    if not legacy_by_canonical:
+        return
+
+    # Reject ambiguous configurations up front — checking before rewriting
+    # means a conflict is caught regardless of key order.
+    for canonical, legacies in legacy_by_canonical.items():
+        if canonical in config:
+            # The canonical key and (at least) one deprecated alias are both
+            # present.
+            raise vol.Invalid(
+                f"Both '{legacies[0]}:' (deprecated alias of '{canonical}:') "
+                f"and '{canonical}:' are present in the configuration. Remove "
+                f"the deprecated '{legacies[0]}:' key.",
+                path=[legacies[0]],
+            )
+        if len(legacies) > 1:
+            # Several different deprecated aliases of the same component.
+            listed = ", ".join(f"'{alias}:'" for alias in legacies)
+            raise vol.Invalid(
+                f"Multiple deprecated aliases of '{canonical}:' are present "
+                f"({listed}). Use only '{canonical}:'.",
+                path=[legacies[0]],
+            )
+
+    warned: set[str] = CORE.data.setdefault(_ALIAS_WARNED_KEY, set())
+
+    # Rebuild in place so each canonical key keeps the legacy key's original
+    # position — top-level key order matters for some downstream passes
+    # (e.g. auto-load ordering). A plain `config[canonical] = config.pop(...)`
+    # would instead move the renamed key to the end.
+    rewritten: dict[str, Any] = {}
+    for key, value in config.items():
+        meta = alias_meta_map.get(key)
+        if meta is None:
+            rewritten[key] = value
+            continue
+        rewritten[meta.canonical] = value
+        if key not in warned:
+            warned.add(key)
+            removal = (
+                f" Removed in {meta.removal_version}." if meta.removal_version else ""
+            )
+            _LOGGER.warning(
+                "The '%s:' top-level key is deprecated; rename it to '%s:'.%s",
+                key,
+                meta.canonical,
+                removal,
+            )
+    config.clear()
+    config.update(rewritten)
 
 
 class Config(OrderedDict, fv.FinalValidateConfig):
@@ -165,9 +244,15 @@ class Config(OrderedDict, fv.FinalValidateConfig):
         self.output_paths: list[tuple[ConfigPath, str]] = []
         # A list of components ids with the config path
         self.declare_ids: list[tuple[core.ID, ConfigPath]] = []
+        # Snapshot of the user's configuration after substitutions/packages/
+        # extend-remove resolution but before any schema validation defaults
+        # are applied. Populated by validate_config; used by `esphome config
+        # --no-defaults` to emit only the user-supplied keys.
+        self.user_config: ConfigType | None = None
         self._data = {}
-        # Store pending validation tasks (in heap order)
-        self._validation_tasks: list[_ValidationStepTask] = []
+        # Pending validation steps in heap order, as (-priority, id, step); the
+        # unique id breaks ties, so steps themselves are never compared.
+        self._validation_tasks: list[tuple[float, int, ConfigValidationStep]] = []
         # ID to ensure stable order for keys with equal priority
         self._validation_tasks_id = 0
 
@@ -181,25 +266,19 @@ class Config(OrderedDict, fv.FinalValidateConfig):
             last_root = max(
                 i for i, v in enumerate(error.path) if v is cv.ROOT_CONFIG_PATH
             )
-            # can't change the path so re-create the error
-            error = vol.Invalid(
-                message=error.error_message,
-                path=error.path[last_root + 1 :],
-                error_type=error.error_type,
-            )
+            # Trim in place, as Invalid.prepend() does, to keep the subclass
+            error._path = error.path[last_root + 1 :]  # pylint: disable=protected-access
         self.errors.append(error)
 
     def add_validation_step(self, step: ConfigValidationStep):
         id_num = self._validation_tasks_id
         self._validation_tasks_id += 1
-        heapq.heappush(
-            self._validation_tasks, _ValidationStepTask(step.priority, id_num, step)
-        )
+        heapq.heappush(self._validation_tasks, (-step.priority, id_num, step))
 
     def run_validation_steps(self):
         while self._validation_tasks and not self.errors:
-            task = heapq.heappop(self._validation_tasks)
-            task.step.run(self)
+            _, _, step = heapq.heappop(self._validation_tasks)
+            step.run(self)
 
     @contextmanager
     def catch_error(self, path=None):
@@ -309,23 +388,33 @@ class Config(OrderedDict, fv.FinalValidateConfig):
 
 
 def iter_ids(config, path=None):
-    path = path or []
+    # Walk with one shared path and copy it only for the IDs found; copying it at
+    # every level made the walk cost grow with the depth of each value.
+    yield from _iter_ids(config, list(path or []))
+
+
+def _iter_ids(config: Any, path: list) -> Iterator[tuple[core.ID, ConfigPath]]:
     if isinstance(config, core.ID):
-        yield config, path
+        yield config, path.copy()
     elif isinstance(config, core.Lambda):
         for id in config.requires_ids:
-            yield id, path
+            yield id, path.copy()
     elif isinstance(config, list):
         for i, item in enumerate(config):
-            yield from iter_ids(item, path + [i])
+            path.append(i)
+            yield from _iter_ids(item, path)
+            path.pop()
     elif isinstance(config, dict):
+        top_level = not path
         for key, value in config.items():
-            if len(path) == 0 and key == CONF_SUBSTITUTIONS:
+            if top_level and key == CONF_SUBSTITUTIONS:
                 # Ignore IDs in substitution definitions.
                 continue
             if isinstance(key, core.ID):
-                yield key, path
-            yield from iter_ids(value, path + [key])
+                yield key, path.copy()
+            path.append(key)
+            yield from _iter_ids(value, path)
+            path.pop()
 
 
 def check_replaceme(value):
@@ -499,10 +588,39 @@ class LoadValidationStep(ConfigValidationStep):
         CORE.loaded_integrations.add(self.domain)
         # For platform components, normalize conf before creating MetadataValidationStep
         if component.is_platform_component:
+            # Legacy config migration: allow a platform component to rewrite a
+            # pre-platform-format top-level config (e.g. a bare list or legacy
+            # dict form) into the normalized list of `platform:` tagged entries.
+            # Removable deprecation shim hook; no-op for components that do not
+            # define LEGACY_CONFIG_MIGRATE.
+            if (
+                (migrate := component.legacy_config_migrate) is not None
+                and self.conf
+                and not isinstance(self.conf, core.AutoLoad)
+                and (migrated := migrate(self.conf)) is not None
+            ):
+                result[self.domain] = self.conf = migrated
             if not self.conf:
                 result[self.domain] = self.conf = []
             elif not isinstance(self.conf, list):
                 result[self.domain] = self.conf = [self.conf]
+
+            # Permanent expansion hook: a platform-tagged entry may expand into
+            # several (e.g. `image`'s `defaults:`/`files:`), for `platform:`-tagged dicts only.
+            if (expand := component.expand_platform_config) is not None and all(
+                isinstance(entry, dict) and CONF_PLATFORM in entry
+                for entry in self.conf
+            ):
+                with result.catch_error(path):
+                    expanded = expand(self.conf)
+                    if not isinstance(expanded, list):
+                        # A non-list return is a component bug (not a user error):
+                        # raise explicitly (survives -O/-OO) so it escapes catch_error.
+                        raise TypeError(
+                            f"{self.domain}: EXPAND_PLATFORM_CONFIG must "
+                            f"return a list, got {type(expanded).__name__}"
+                        )
+                    result[self.domain] = self.conf = expanded
 
         # Process AUTO_LOAD
         _process_auto_load(result, component, path)
@@ -605,10 +723,129 @@ class AutoLoadValidationStep(ConfigValidationStep):
         )
 
 
+# Backstop against a runaway PREFETCH_FILES generator; no real component
+# needs anywhere near this many stages (font, the deepest, uses two).
+_MAX_PREFETCH_STAGES = 10
+
+
+class PrefetchRemoteFilesValidationStep(ConfigValidationStep):
+    """Batch-download remote files referenced by the raw config.
+
+    Each round, the batches yielded by every ``PREFETCH_FILES`` hook (see
+    ``ComponentManifest.prefetch_files``) download in one parallel pass, so
+    per-entry schema validators find a warm cache. Must run between
+    AutoLoadValidationStep (-1.0) and MetadataValidationStep (-2.0):
+    metadata steps push priority-0 schema steps that pop immediately, so
+    this is the last point where every raw entry list is intact. Best
+    effort: failures are logged and memoized per run; the per-entry
+    validators stay authoritative.
+    """
+
+    priority = -1.5
+
+    def run(self, result: Config) -> None:
+        active: list[tuple[str, Iterator[list[RemoteFile]]]] = []
+
+        def warn_hook_failed(name: str, err: Exception) -> None:
+            # A broken hook must not fail validation; it only loses the
+            # batching speedup.
+            _LOGGER.warning("Remote file prefetch for %s failed: %s", name, err)
+            _LOGGER.debug("Prefetch hook traceback", exc_info=err)
+
+        def start_hook(
+            name: str, manifest: ComponentManifest, entries: list[ConfigType]
+        ) -> None:
+            if (hook := manifest.prefetch_files) is None:
+                return
+            try:
+                active.append((name, iter(hook(entries))))
+            except Exception as err:  # noqa: BLE001  # pylint: disable=broad-except
+                warn_hook_failed(name, err)
+
+        for domain, conf in result.items():
+            if not isinstance(domain, str) or domain.startswith("."):
+                continue
+            if (component := get_component(domain)) is None:
+                continue
+            if component.prefetch_files is None and not component.is_platform_component:
+                continue
+            if conf is None or isinstance(conf, core.AutoLoad):
+                continue
+            entries = [
+                entry
+                for entry in (conf if isinstance(conf, list) else [conf])
+                if isinstance(entry, dict)
+            ]
+            if not entries:
+                continue
+            # A domain-level hook on a platform component receives every
+            # entry; overlap with per-platform hooks dedupes by path.
+            start_hook(domain, component, entries)
+            if not component.is_platform_component:
+                continue
+            by_platform: dict[str, list[ConfigType]] = {}
+            for entry in entries:
+                if isinstance(p_name := entry.get(CONF_PLATFORM), str):
+                    by_platform.setdefault(p_name, []).append(entry)
+            for p_name, p_entries in by_platform.items():
+                if (platform := get_platform(domain, p_name)) is not None:
+                    start_hook(f"{domain}.{p_name}", platform, p_entries)
+
+        # One stage per round; later stages can read what earlier ones
+        # fetched.
+        for _ in range(_MAX_PREFETCH_STAGES):
+            if not active:
+                break
+            items: list[RemoteFile] = []
+            still_active: list[tuple[str, Iterator[list[RemoteFile]]]] = []
+            for name, generator in active:
+                try:
+                    batch = list(next(generator))
+                except StopIteration:
+                    continue
+                except Exception as err:  # noqa: BLE001  # pylint: disable=broad-except
+                    warn_hook_failed(name, err)
+                    continue
+                items.extend(batch)
+                still_active.append((name, generator))
+            active = still_active
+            self._download(items)
+        for name, generator in active:
+            # A tripped backstop means a broken hook.
+            _LOGGER.warning(
+                "Remote file prefetch for %s stopped after %d stages",
+                name,
+                _MAX_PREFETCH_STAGES,
+            )
+            if (close := getattr(generator, "close", None)) is not None:
+                # close() runs hook code too; it must not fail validation.
+                with suppress(Exception):
+                    close()
+
+    @staticmethod
+    def _download(items: list[RemoteFile]) -> None:
+        if not items:
+            return
+        # Imported lazily: requests is a heavy import (~85ms) and is only
+        # needed when a config actually references remote files.
+        from esphome import external_files
+
+        try:
+            external_files.download_content_many(items, description="remote file(s)")
+        except cv.Invalid as err:
+            # INFO: the trace if an extractor's cache path ever drifts from
+            # its validator's, hiding the memoized failure replay.
+            _LOGGER.info("Remote file prefetch download failed: %s", err)
+        except Exception as err:  # noqa: BLE001  # pylint: disable=broad-except
+            # The batch downloader itself broke; make it visible.
+            _LOGGER.warning("Remote file prefetch failed: %s", err)
+            _LOGGER.debug("Prefetch download traceback", exc_info=err)
+
+
 class MetadataValidationStep(ConfigValidationStep):
     """Validate component metadata
 
-    Responsibilties:
+    Responsibilities:
      - Config transformation (nullable, multi conf)
      - Check dependencies
      - Check conflicts
@@ -705,17 +942,21 @@ class MetadataValidationStep(ConfigValidationStep):
                 return
             for i, part_conf in enumerate(self.conf):
                 path = self.path + [i]
-                result.add_validation_step(
-                    SchemaValidationStep(self.domain, path, part_conf, self.comp)
+                schema_step = SchemaValidationStep(
+                    self.domain, path, part_conf, self.comp
                 )
-                result.add_validation_step(FinalValidateValidationStep(path, self.comp))
+                result.add_validation_step(schema_step)
+                result.add_validation_step(
+                    FinalValidateValidationStep(path, self.comp, schema_step)
+                )
 
             return
 
+        schema_step = SchemaValidationStep(self.domain, self.path, self.conf, self.comp)
+        result.add_validation_step(schema_step)
         result.add_validation_step(
-            SchemaValidationStep(self.domain, self.path, self.conf, self.comp)
+            FinalValidateValidationStep(self.path, self.comp, schema_step)
         )
-        result.add_validation_step(FinalValidateValidationStep(self.path, self.comp))
 
 
 class AddDynamicAutoLoadsValidationStep(ConfigValidationStep):
@@ -759,6 +1000,7 @@ class SchemaValidationStep(ConfigValidationStep):
         self.path = path
         self.conf = conf
         self.comp = comp
+        self.validated: ConfigType | None = None
 
     def run(self, result: Config) -> None:
         token = path_context.set(self.path)
@@ -776,10 +1018,12 @@ class SchemaValidationStep(ConfigValidationStep):
                 validated["platform"] = platform_val
                 validated.move_to_end("platform", last=False)
                 result.set_by_path(self.path, validated)
+                self.validated = validated
             elif self.comp.config_schema is not None:
                 schema = cv.Schema(self.comp.config_schema)
                 validated = schema(self.conf)
                 result.set_by_path(self.path, validated)
+                self.validated = validated
 
         path_context.reset(token)
 
@@ -810,36 +1054,44 @@ class IDPassValidationStep(ConfigValidationStep):
             return
 
         searching_ids: list[tuple[core.ID, ConfigPath]] = []
+        # First declaration of each manual ID name, so lookups don't scan the list
+        manual_decls: dict[str, tuple[core.ID, ConfigPath]] = {
+            v[0].id: v for v in reversed(result.declare_ids) if v[0].id is not None
+        }
         for id, path in iter_ids(result):
             if id.is_declaration:
                 if id.id is not None:
                     # Look for duplicate definitions
-                    match = next(
-                        (v for v in result.declare_ids if v[0].id == id.id), None
-                    )
+                    match = manual_decls.get(id.id)
                     if match is not None:
                         opath = "->".join(str(v) for v in match[1])
                         result.add_str_error(
                             f"ID {id.id} redefined! Check {opath}", path
                         )
                         continue
+                    manual_decls[id.id] = (id, path)
                 result.declare_ids.append((id, path))
             else:
                 searching_ids.append((id, path))
 
         # Resolve default ids after manual IDs
+        used_ids = {v[0].id for v in result.declare_ids}
         for id, _ in result.declare_ids:
-            id.resolve([v[0].id for v in result.declare_ids])
+            if id.id is None:
+                used_ids.add(id.resolve(used_ids))
             if isinstance(id.type, MockObjClass) and id.type.inherits_from(Component):
                 CORE.component_ids.add(id.id)
+
+        # Every declared ID by name, first declaration first, as the scan found it
+        declared_by_name: dict[str, core.ID] = {}
+        for v in result.declare_ids:
+            declared_by_name.setdefault(v[0].id, v[0])
 
         # Check searched IDs
         for id, path in searching_ids:
             if id.id is not None:
                 # manually declared
-                match = next(
-                    (v[0] for v in result.declare_ids if v[0].id == id.id), None
-                )
+                match = declared_by_name.get(id.id)
                 if match is None or not match.is_manual:
                     # No declared ID with this name
                     import difflib
@@ -876,6 +1128,40 @@ class IDPassValidationStep(ConfigValidationStep):
                     inherits = v[0].type.inherits_from(id.type)
                     if inherits:
                         matches.append(v[0])
+
+                if id.match_config:
+                    # Disambiguate among same-type candidates by comparing their own
+                    # declared config against the requested key/value pairs, e.g. an
+                    # I2C address, instead of requiring a single unambiguous candidate.
+                    criteria = ", ".join(f"{k}={v}" for k, v in id.match_config.items())
+                    filtered = [
+                        m
+                        for m in matches
+                        if isinstance(
+                            candidate_conf := fv.get_declaring_config(m, result),
+                            dict,
+                        )
+                        and all(
+                            candidate_conf.get(k) == v
+                            for k, v in id.match_config.items()
+                        )
+                    ]
+                    if len(filtered) == 1:
+                        id.id = filtered[0].id
+                    elif len(filtered) == 0:
+                        result.add_str_error(
+                            f"Couldn't find a '{id.type}' matching {criteria}. "
+                            "Are you missing a hub declaration, or is the address wrong?",
+                            path,
+                        )
+                    else:
+                        ids = ", ".join(f"'{m.id}'" for m in filtered)
+                        result.add_str_error(
+                            f"Multiple '{id.type}' instances match {criteria}: {ids}. "
+                            "You must assign an explicit ID to the one you want to use.",
+                            path,
+                        )
+                    continue
 
                 if len(matches) == 0:
                     result.add_str_error(
@@ -939,19 +1225,57 @@ class FinalValidateValidationStep(ConfigValidationStep):
     # Has to happen after ID pass validated
     priority = -20.0
 
-    def __init__(self, path: ConfigPath, comp: ComponentManifest) -> None:
+    def __init__(
+        self,
+        path: ConfigPath,
+        comp: ComponentManifest,
+        schema_step: SchemaValidationStep,
+    ) -> None:
         self.path = path
         self.comp = comp
+        self.schema_step = schema_step
+
+    def _current_path(self, result: Config) -> ConfigPath | None:
+        """Find this step's config where it is now.
+
+        Another component's final validation may merge, reorder or drop entries
+        of a list, so an entry that declares an ID is found again by that ID, not
+        by the index it had. Returns None when no entry has the ID any more: it
+        was merged into another entry, whose own step validates the result. An
+        entry without a declared ID keeps its old index.
+        """
+        if not isinstance(self.path[-1], int):
+            return self.path
+        validated = self.schema_step.validated
+        entry_id = validated.get(CONF_ID) if isinstance(validated, dict) else None
+        parent_path = self.path[:-1]
+        entries = result.get_nested_item(parent_path, raise_error=True)
+        # A use_id reference under CONF_ID is shared by entries, so it can't find one
+        if isinstance(entry_id, core.ID) and entry_id.is_declaration:
+            for index, entry in enumerate(entries):
+                if isinstance(entry, dict) and entry.get(CONF_ID) == entry_id:
+                    return [*parent_path, index]
+            return None
+        if self.path[-1] >= len(entries):
+            # A component bug, not a user error: raise so it escapes catch_error
+            raise IndexError(
+                f"{'.'.join(map(str, self.path))} has no ID and was removed "
+                "during final validation"
+            )
+        return self.path
 
     def run(self, result: Config) -> None:
         if result.errors:
             # If result already has errors, skip this step
             return
 
+        if (path := self._current_path(result)) is None:
+            return
+
         token = fv.full_config.set(result)
 
-        conf = result.get_nested_item(self.path)
-        with result.catch_error(self.path):
+        conf = result.get_nested_item(path)
+        with result.catch_error(path):
             if self.comp.final_validate_schema is not None:
                 self.comp.final_validate_schema(conf)
 
@@ -968,11 +1292,26 @@ class CoreFinalValidateStep(ConfigValidationStep):
         if result.errors:
             return
 
+        import esphome.core.config as core_config
+
         token = fv.full_config.set(result)
         with result.catch_error([CONF_ESPHOME]):
             if CONF_ESPHOME in result:
                 core_config.validate_ids_and_references(result[CONF_ESPHOME])
+                core_config.validate_loop_interval(result[CONF_ESPHOME])
         fv.full_config.reset(token)
+
+
+class OptionalPinValidationStep(ConfigValidationStep):
+    """Remove optional pins that are also used elsewhere"""
+
+    # After the ID pass, and before component final validations which may inspect pin use
+    priority = -15.0
+
+    def run(self, result: Config) -> None:
+        if result.errors:
+            return
+        pins.PIN_SCHEMA_REGISTRY.remove_optional_conflicts(result)
 
 
 class PinUseValidationCheck(ConfigValidationStep):
@@ -994,11 +1333,13 @@ def validate_config(
     config: dict[str, Any],
     command_line_substitutions: dict[str, Any] | None,
     skip_external_update: bool = False,
+    snapshot_user_config: bool = False,
 ) -> Config:
     result = Config()
 
+    CORE.skip_external_update = skip_external_update
+
     loader.clear_component_meta_finders()
-    loader.install_custom_components_meta_finder()
 
     # 0. Load packages
     if CONF_PACKAGES in config:
@@ -1009,7 +1350,6 @@ def validate_config(
             config = do_packages_pass(
                 config,
                 command_line_substitutions=command_line_substitutions,
-                skip_update=skip_external_update,
             )
         except vol.Invalid as err:
             result.update(config)
@@ -1037,6 +1377,18 @@ def validate_config(
     substitutions = config.pop(CONF_SUBSTITUTIONS, None)
     CORE.raw_config = config
 
+    # 1.15. Resolve component aliases so legacy top-level keys
+    # (`rp2040:`, …) route to their canonical component before any
+    # downstream pass touches the config. Logs a deprecation warning
+    # per alias; mutates `config` in place. Errors here surface as
+    # plain config errors and abort further validation.
+    try:
+        _resolve_component_aliases(config)
+    except vol.Invalid as err:
+        result.update(config)
+        result.add_error(err)
+        return result
+
     # 1.2. Resolve !extend and !remove and check for REPLACEME
     # After this step, there will not be any Extend or Remove values in the config anymore
     try:
@@ -1050,7 +1402,7 @@ def validate_config(
 
         result.add_output_path([CONF_EXTERNAL_COMPONENTS], CONF_EXTERNAL_COMPONENTS)
         try:
-            do_external_components_pass(config, skip_update=skip_external_update)
+            do_external_components_pass(config)
         except vol.Invalid as err:
             result.update(config)
             result.add_error(err)
@@ -1071,7 +1423,38 @@ def validate_config(
         )
         return result
 
+    # Warn about any keys silently dropped by `<<` merge includes (shallow,
+    # first-wins). The esphome: section is now known, so we can honor its
+    # `merge_warnings:` opt-out. Always drain the queue to keep it from leaking
+    # into a later run.
+    if (dropped := yaml_util.take_dropped_merge_keys()) and (
+        not isinstance(esphome_conf := config[CONF_ESPHOME], dict)
+        or esphome_conf.get(CONF_MERGE_WARNINGS, True)
+    ):
+        for key, location in dict.fromkeys(dropped):
+            _LOGGER.warning(
+                "Key '%s' (%s) was dropped while processing a '<<' merge because it "
+                "is already defined. Merge keys don't combine sections - the first "
+                "definition wins. Use 'packages:' to merge sections, or set "
+                "'esphome: { merge_warnings: false }' to silence this.",
+                key,
+                location,
+            )
+
+    # Snapshot the user's config before any schema validation defaults are
+    # applied. preload_core_config and later validation steps rewrite entries
+    # in-place with defaulted values; deep-copying here preserves the
+    # user-supplied keys for `esphome config --no-defaults`. The deep copy is
+    # expensive, so it is only taken when that command actually asked for it.
+    if snapshot_user_config:
+        result.user_config = copy.deepcopy(config)
+        if substitutions is not None:
+            result.user_config[CONF_SUBSTITUTIONS] = copy.deepcopy(substitutions)
+            result.user_config.move_to_end(CONF_SUBSTITUTIONS, last=False)
+
     # 2. Load partial core config
+    import esphome.core.config as core_config
+
     result[CONF_ESPHOME] = config[CONF_ESPHOME]
     result.add_output_path([CONF_ESPHOME], CONF_ESPHOME)
     try:
@@ -1101,8 +1484,10 @@ def validate_config(
 
     for domain, conf in config.items():
         result.add_validation_step(LoadValidationStep(domain, conf))
+    result.add_validation_step(PrefetchRemoteFilesValidationStep())
     result.add_validation_step(IDPassValidationStep())
     result.add_validation_step(CoreFinalValidateStep())
+    result.add_validation_step(OptionalPinValidationStep())
     result.add_validation_step(PinUseValidationCheck())
 
     result.add_validation_step(RemoveReferenceValidationStep())
@@ -1177,10 +1562,13 @@ class InvalidYAMLError(EsphomeError):
         message = f"Invalid YAML syntax:\n\n{base}"
         super().__init__(message)
         self.base_exc = base_exc
+        self.base_message = base
 
 
 def _load_config(
-    command_line_substitutions: dict[str, Any], skip_external_update: bool = False
+    command_line_substitutions: dict[str, Any],
+    skip_external_update: bool = False,
+    snapshot_user_config: bool = False,
 ) -> Config:
     """Load the configuration file."""
     try:
@@ -1189,7 +1577,12 @@ def _load_config(
         raise InvalidYAMLError(e) from e
 
     try:
-        return validate_config(config, command_line_substitutions, skip_external_update)
+        return validate_config(
+            config,
+            command_line_substitutions,
+            skip_external_update=skip_external_update,
+            snapshot_user_config=snapshot_user_config,
+        )
     except EsphomeError:
         raise
     except Exception:
@@ -1198,12 +1591,98 @@ def _load_config(
 
 
 def load_config(
-    command_line_substitutions: dict[str, Any], skip_external_update: bool = False
+    command_line_substitutions: dict[str, Any],
+    skip_external_update: bool = False,
+    snapshot_user_config: bool = False,
 ) -> Config:
     try:
-        return _load_config(command_line_substitutions, skip_external_update)
+        return _load_config(
+            command_line_substitutions,
+            skip_external_update=skip_external_update,
+            snapshot_user_config=snapshot_user_config,
+        )
     except vol.Invalid as err:
         raise EsphomeError(f"Error while parsing config: {err}") from err
+
+
+def get_invalid_range(res: Config, invalid: vol.Invalid) -> DocumentRange | None:
+    """Return the source range of the YAML that caused *invalid*."""
+    return res.get_deepest_document_range_for_path(
+        invalid.path, isinstance(invalid, KeyInvalid)
+    )
+
+
+def _format_location(location: DocumentLocation | None) -> str:
+    """Return a 1-based `file:line:column`, or the main config file if unknown."""
+    if location is None:
+        return str(CORE.config_path)
+    return f"{location.document}:{location.line + 1}:{location.column + 1}"
+
+
+def _print_line_message(location: str, kind: str, message: object) -> None:
+    """Print *message* as `location: kind: text`, one line per message line.
+
+    Lines after the first become `note:` lines, so tools that read one
+    message per line still see every line with its location.
+    """
+    lines = [line.strip() for line in str(message).splitlines() if line.strip()]
+    first, *rest = lines or [""]
+    safe_print(f"{location}: {kind}: {first}")
+    for line in rest:
+        safe_print(f"{location}: note: {line}")
+
+
+def _find_marked_yaml_error(err: BaseException) -> yaml.MarkedYAMLError | None:
+    cause: BaseException | None = err
+    while cause is not None and not isinstance(cause, yaml.MarkedYAMLError):
+        cause = cause.__cause__
+    return cause
+
+
+def _print_marked_yaml_error(err: yaml.MarkedYAMLError) -> None:
+    # Errors raised as MarkedYAMLError(message, mark) put the message in context
+    mark = err.problem_mark or err.context_mark
+    location = DocumentLocation.from_mark(mark) if mark is not None else None
+    if not (message := err.problem or err.context):
+        # str() includes the note, so it is not printed separately
+        _print_line_message(_format_location(location), "error", str(err))
+        return
+    _print_line_message(_format_location(location), "error", message)
+    if err.problem and err.context and err.context_mark is not None:
+        context_location = DocumentLocation.from_mark(err.context_mark)
+        _print_line_message(_format_location(context_location), "note", err.context)
+    if err.note:
+        _print_line_message(_format_location(location), "note", err.note)
+
+
+def _print_line_errors(res: Config) -> None:
+    for err in res.errors:
+        doc_range = get_invalid_range(res, err)
+        location = _format_location(
+            doc_range.start_mark if doc_range is not None else None
+        )
+        # A YAML error in an included file is wrapped in a validation error
+        if (yaml_err := _find_marked_yaml_error(err)) is not None:
+            _print_marked_yaml_error(yaml_err)
+            _print_line_message(location, "note", "included from here")
+        elif isinstance(err, cv.SourceTraceInvalid):
+            # The trace only repeats the location this line already starts with
+            _print_line_message(location, "error", humanize_error(res, err.detail))
+        else:
+            _print_line_message(location, "error", _format_vol_invalid(err, res))
+        if doc_range is None and err.path:
+            # No source position, so give the config path to help find it
+            path = "->".join(str(item) for item in err.path)
+            _print_line_message(location, "note", f"In: {path}")
+
+
+def _print_line_load_error(err: EsphomeError) -> None:
+    if (yaml_err := _find_marked_yaml_error(err)) is not None:
+        _print_marked_yaml_error(yaml_err)
+    else:
+        # Drop the "Invalid YAML syntax" heading; it is wrong for unreadable files
+        message = err.base_message if isinstance(err, InvalidYAMLError) else err
+        _print_line_message(_format_location(None), "error", message)
 
 
 def line_info(config, path, highlight=True):
@@ -1341,12 +1820,113 @@ def strip_default_ids(config):
     return config
 
 
-def read_config(command_line_substitutions, skip_external_update=False):
+def _sensitive_form(value: Any) -> str:
+    # Validators may normalize case (wifi's dpp private_key is lowercased).
+    return str(int(value)) if isinstance(value, int) else str(value).casefold()
+
+
+def _user_forms(value: Any) -> set[str]:
+    """Return the forms a snapshot value can match, including the integer form
+    of a string (quoted hex ``"0x00ff"`` or zero-padded ``"0005"``)."""
+    forms = {_sensitive_form(value)}
+    if isinstance(value, str):
+        with suppress(cv.Invalid):
+            forms.add(str(cv.int_(value)))
+    return forms
+
+
+def _key_form(key: Any) -> Any:
+    return key.casefold() if isinstance(key, str) else key
+
+
+def _collect_sensitive_values(
+    conf: Any,
+    key: Any,
+    pairs: set[tuple[Any, str]],
+    values: set[str],
+    parent: Any = None,
+) -> None:
+    if isinstance(conf, dict):
+        for k, v in conf.items():
+            _collect_sensitive_values(v, k, pairs, values, key)
+    elif isinstance(conf, list):
+        for v in conf:
+            _collect_sensitive_values(v, key, pairs, values, parent)
+    elif isinstance(conf, (yaml_util.SensitiveStr, yaml_util.SensitiveInt)) and (
+        form := _sensitive_form(conf)
+    ):
+        pairs.add((_key_form(key), form))
+        # A shorthand (cv.maybe_simple_value) such as `encryption: <key>` is
+        # written under the parent key of the validated `encryption: {key: ...}`
+        pairs.add((_key_form(parent), form))
+        values.add(form)
+
+
+def _mark_sensitive(
+    conf: Any, key: Any, pairs: set[tuple[Any, str]], values: set[str]
+) -> Any:
+    if isinstance(conf, dict):
+        for k, v in conf.items():
+            conf[k] = _mark_sensitive(v, k, pairs, values)
+    elif isinstance(conf, list):
+        conf[:] = [_mark_sensitive(v, key, pairs, values) for v in conf]
+    elif (
+        isinstance(conf, (str, int, float))
+        and not isinstance(conf, (yaml_util.Sensitive, bool))
+        and any(
+            (_key_form(key), f) in pairs
+            # Length of the value as written: "0x00123456" is 1193046 once validated
+            or (len(str(conf)) >= 8 and f in values)
+            for f in _user_forms(conf)
+        )
+    ):
+        if isinstance(conf, str):
+            return yaml_util.SensitiveStr(conf)
+        if isinstance(conf, float):
+            return yaml_util.SensitiveFloat(conf)
+        return yaml_util.SensitiveInt(conf)
+    return conf
+
+
+def mark_sensitive_user_values(user_config: ConfigType, validated: ConfigType) -> None:
+    """Mark values in the pre-validation snapshot that the schema marked sensitive.
+
+    Matched by key name and value, since validators move fields (wifi's top-level
+    ``password`` ends up under ``networks``). Substitution definitions have
+    arbitrary names, so there sensitive values of 8 or more characters also match
+    by value alone; shorter ones (a 4-digit PIN) only by name.
+    """
+    pairs: set[tuple[Any, str]] = set()
+    values: set[str] = set()
+    _collect_sensitive_values(validated, None, pairs, values)
+    if not pairs:
+        return
+    for k, v in user_config.items():
+        user_config[k] = _mark_sensitive(
+            v, k, pairs, values if k == CONF_SUBSTITUTIONS else set()
+        )
+
+
+def read_config(
+    command_line_substitutions: dict[str, Any],
+    skip_external_update: bool = False,
+    snapshot_user_config: bool = False,
+) -> Config | None:
     _LOGGER.info("Reading configuration %s...", CORE.config_path)
     try:
-        res = load_config(command_line_substitutions, skip_external_update)
+        res = load_config(
+            command_line_substitutions,
+            skip_external_update=skip_external_update,
+            snapshot_user_config=snapshot_user_config,
+        )
     except EsphomeError as err:
-        _LOGGER.error("Error while reading config: %s", err)
+        if CORE.error_format == ErrorFormat.LINE:
+            _print_line_load_error(err)
+        else:
+            _LOGGER.error("Error while reading config: %s", err)
+        return None
+    if res.errors and CORE.error_format == ErrorFormat.LINE:
+        _print_line_errors(res)
         return None
     if res.errors:
         if not CORE.verbose:

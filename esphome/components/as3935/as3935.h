@@ -10,8 +10,7 @@
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #endif
 
-namespace esphome {
-namespace as3935 {
+namespace esphome::as3935 {
 
 static const uint8_t DIRECT_COMMAND = 0x96;
 static const uint8_t ANTFREQ = 3;
@@ -64,7 +63,7 @@ enum AS3935Values {
 class AS3935Component : public Component {
 #ifdef USE_SENSOR
   SUB_SENSOR(distance)
-  SUB_SENSOR(energy)
+  SUB_SENSOR(lightning_energy)
 #endif
 
 #ifdef USE_BINARY_SENSOR
@@ -127,5 +126,4 @@ class AS3935Component : public Component {
   bool calibration_;
 };
 
-}  // namespace as3935
-}  // namespace esphome
+}  // namespace esphome::as3935

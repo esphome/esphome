@@ -8,9 +8,9 @@ from esphome.const import (
     CONF_LAMBDA,
     CONF_PAGES,
     CONF_PIXEL_MAPPER,
-    CONF_UPDATE_INTERVAL,
     CONF_WIDTH,
 )
+from esphome.types import ConfigType
 
 CODEOWNERS = ["@justfalter"]
 
@@ -26,23 +26,24 @@ CONFIG_SCHEMA = cv.All(
             cv.Required(CONF_ADDRESSABLE_LIGHT_ID): cv.use_id(
                 light.AddressableLightState
             ),
-            cv.Required(CONF_WIDTH): cv.positive_int,
-            cv.Required(CONF_HEIGHT): cv.positive_int,
-            cv.Optional(
-                CONF_UPDATE_INTERVAL, default="16ms"
-            ): cv.positive_time_period_milliseconds,
+            cv.Required(CONF_WIDTH): cv.positive_not_null_int,
+            cv.Required(CONF_HEIGHT): cv.positive_not_null_int,
             cv.Optional(CONF_PIXEL_MAPPER): cv.returning_lambda,
         }
-    ),
+    ).extend(cv.polling_component_schema("16ms")),
     cv.has_at_most_one_key(CONF_PAGES, CONF_LAMBDA),
 )
 
 
-async def to_code(config):
+async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
     wrapped_light = await cg.get_variable(config[CONF_ADDRESSABLE_LIGHT_ID])
     cg.add(var.set_width(config[CONF_WIDTH]))
     cg.add(var.set_height(config[CONF_HEIGHT]))
+    buffer = cg.static_buffer(
+        config[CONF_ID], cg.esphome_ns.Color, config[CONF_WIDTH] * config[CONF_HEIGHT]
+    )
+    cg.add(var.set_buffer(buffer))
     cg.add(var.set_light(wrapped_light))
 
     await display.register_display(var, config)
@@ -55,8 +56,4 @@ async def to_code(config):
         )
         cg.add(var.set_pixel_mapper(pixel_mapper_template_))
 
-    if lambda_config := config.get(CONF_LAMBDA):
-        lambda_ = await cg.process_lambda(
-            lambda_config, [(display.DisplayRef, "it")], return_type=cg.void
-        )
-        cg.add(var.set_writer(lambda_))
+    await display.add_writer(var, config)

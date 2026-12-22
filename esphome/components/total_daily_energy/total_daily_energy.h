@@ -14,7 +14,7 @@ enum TotalDailyEnergyMethod {
   TOTAL_DAILY_ENERGY_METHOD_RIGHT,
 };
 
-class TotalDailyEnergy : public sensor::Sensor, public Component {
+class TotalDailyEnergy final : public sensor::Sensor, public Component {
  public:
   void set_restore(bool restore) { restore_ = restore; }
   void set_time(time::RealTimeClock *time) { time_ = time; }
@@ -29,7 +29,9 @@ class TotalDailyEnergy : public sensor::Sensor, public Component {
   void process_new_state_(float state);
   void schedule_midnight_reset_();
 
+#ifdef USE_TOTAL_DAILY_ENERGY_PREFERENCES
   ESPPreferenceObject pref_;
+#endif
   time::RealTimeClock *time_;
   Sensor *parent_;
   TotalDailyEnergyMethod method_;

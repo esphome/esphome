@@ -1,8 +1,7 @@
 #include "esphome/core/log.h"
 #include "tuya_cover.h"
 
-namespace esphome {
-namespace tuya {
+namespace esphome::tuya {
 
 const uint8_t COMMAND_OPEN = 0x00;
 const uint8_t COMMAND_CLOSE = 0x02;
@@ -10,7 +9,7 @@ const uint8_t COMMAND_STOP = 0x01;
 
 using namespace esphome::cover;
 
-static const char *const TAG = "tuya.cover";
+ESPHOME_LOG_TAG(TAG, "tuya.cover");
 
 void TuyaCover::setup() {
   this->value_range_ = this->max_value_ - this->min_value_;
@@ -20,6 +19,7 @@ void TuyaCover::setup() {
     this->set_direction_(this->invert_position_);
 
     // Handle configured restore mode.
+#ifdef USE_COVER_PREFERENCES
     switch (this->restore_mode_) {
       case COVER_NO_RESTORE:
         break;
@@ -37,6 +37,7 @@ void TuyaCover::setup() {
         break;
       }
     }
+#endif
   });
 
   if (!this->position_id_.has_value()) {
@@ -140,5 +141,4 @@ cover::CoverTraits TuyaCover::get_traits() {
   return traits;
 }
 
-}  // namespace tuya
-}  // namespace esphome
+}  // namespace esphome::tuya

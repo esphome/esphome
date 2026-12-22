@@ -4,6 +4,7 @@ from esphome.components import switch
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ASSUMED_STATE,
+    CONF_DEVICE_CLASS,
     CONF_ID,
     CONF_LAMBDA,
     CONF_OPTIMISTIC,
@@ -12,7 +13,7 @@ from esphome.const import (
     CONF_TURN_ON_ACTION,
 )
 
-from .. import template_ns
+from .. import WIZARD_ROLE_SCHEMA, register_wizard_role, template_ns
 
 TemplateSwitch = template_ns.class_("TemplateSwitch", switch.Switch, cg.Component)
 
@@ -31,7 +32,11 @@ def validate(config):
 
 
 CONFIG_SCHEMA = cv.All(
-    switch.switch_schema(TemplateSwitch)
+    cv.with_visibility(
+        switch.switch_schema(TemplateSwitch),
+        cv.Visibility.UI,
+        CONF_DEVICE_CLASS,
+    )
     .extend(
         {
             cv.Optional(CONF_LAMBDA): cv.returning_lambda,
@@ -45,8 +50,10 @@ CONFIG_SCHEMA = cv.All(
             ),
         }
     )
+    .extend(WIZARD_ROLE_SCHEMA)
     .extend(cv.COMPONENT_SCHEMA),
     validate,
+    register_wizard_role,
 )
 
 
@@ -59,32 +66,25 @@ async def to_code(config):
             config[CONF_LAMBDA], [], return_type=cg.optional.template(bool)
         )
         cg.add(var.set_state_lambda(template_))
-    if CONF_TURN_OFF_ACTION in config:
-        await automation.build_automation(
-            var.get_turn_off_trigger(), [], config[CONF_TURN_OFF_ACTION]
-        )
-    if CONF_TURN_ON_ACTION in config:
-        await automation.build_automation(
-            var.get_turn_on_trigger(), [], config[CONF_TURN_ON_ACTION]
-        )
-    cg.add(var.set_optimistic(config[CONF_OPTIMISTIC]))
-    cg.add(var.set_assumed_state(config[CONF_ASSUMED_STATE]))
+    # Stopped by the next command
+    for key in (CONF_TURN_OFF_ACTION, CONF_TURN_ON_ACTION):
+        if (conf := config.get(key)) is not None:
+            target = await automation.build_trigger_target([], conf, stoppable=True)
+            cg.add(getattr(var, f"set_{key}")(target))
+    # optimistic_ and assumed_state_ are false in C++; only emit setters to turn them on.
+    if config[CONF_OPTIMISTIC]:
+        cg.add(var.set_optimistic(True))
+    if config[CONF_ASSUMED_STATE]:
+        cg.add(var.set_assumed_state(True))
 
 
-@automation.register_action(
+automation.register_apply_action(
     "switch.template.publish",
-    switch.SwitchPublishAction,
     cv.Schema(
         {
             cv.Required(CONF_ID): cv.use_id(switch.Switch),
             cv.Required(CONF_STATE): cv.templatable(cv.boolean),
         }
     ),
-    synchronous=True,
+    automation.ApplyField(CONF_STATE, "publish_state", cg.bool_),
 )
-async def switch_template_publish_to_code(config, action_id, template_arg, args):
-    paren = await cg.get_variable(config[CONF_ID])
-    var = cg.new_Pvariable(action_id, template_arg, paren)
-    template_ = await cg.templatable(config[CONF_STATE], args, cg.bool_)
-    cg.add(var.set_state(template_))
-    return var

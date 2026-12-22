@@ -4,19 +4,20 @@
 
 #include "esphome/components/audio/audio.h"
 #include "esphome/components/audio/audio_transfer_buffer.h"
+#include "esphome/components/ring_buffer/ring_buffer.h"
 #include "esphome/components/speaker/speaker.h"
 
 #include "esphome/core/component.h"
 #include "esphome/core/static_task.h"
 
+#include <atomic>
+
 #include <freertos/event_groups.h>
 
-namespace esphome {
-namespace resampler {
+namespace esphome::resampler {
 
-class ResamplerSpeaker : public Component, public speaker::Speaker {
+class ResamplerSpeaker final : public Component, public speaker::Speaker {
  public:
-  float get_setup_priority() const override { return esphome::setup_priority::DATA; }
   void dump_config() override;
   void setup() override;
   void loop() override;
@@ -27,6 +28,8 @@ class ResamplerSpeaker : public Component, public speaker::Speaker {
   void start() override;
   void stop() override;
   void finish() override;
+  /// @brief Passes the drain on to the output speaker once this speaker's own buffers are empty.
+  void drain() override;
 
   void set_pause_state(bool pause_state) override { this->output_speaker_->set_pause_state(pause_state); }
   bool get_pause_state() const override { return this->output_speaker_->get_pause_state(); }
@@ -49,12 +52,22 @@ class ResamplerSpeaker : public Component, public speaker::Speaker {
   }
   void set_target_sample_rate(uint32_t target_sample_rate) { this->target_sample_rate_ = target_sample_rate; }
 
+  /// @brief When enabled, the input bits per sample are passed through to the output speaker unchanged instead of being
+  /// converted to a fixed target. Only the sample rate is resampled if it differs from the target.
+  void set_passthrough_bits_per_sample(bool passthrough_bits_per_sample) {
+    this->passthrough_bits_per_sample_ = passthrough_bits_per_sample;
+  }
+
   void set_filters(uint16_t filters) { this->filters_ = filters; }
   void set_taps(uint16_t taps) { this->taps_ = taps; }
 
   void set_buffer_duration(uint32_t buffer_duration_ms) { this->buffer_duration_ms_ = buffer_duration_ms; }
 
  protected:
+  bool has_unplayed_audio() const override;
+  /// @brief True while the ring buffer or the resampler task's own buffers may hold audio.
+  bool has_unhandled_writes_() const;
+
   /// @brief Starts the output speaker after setting the resampled stream info. If resampling is required, it starts the
   /// task.
   /// @return ESP_OK if successful,
@@ -76,30 +89,34 @@ class ResamplerSpeaker : public Component, public speaker::Speaker {
 
   EventGroupHandle_t event_group_{nullptr};
 
-  std::weak_ptr<RingBuffer> ring_buffer_;
+  std::weak_ptr<ring_buffer::RingBuffer> ring_buffer_;
 
   speaker::Speaker *output_speaker_{nullptr};
-
-  bool task_stack_in_psram_{false};
-  bool waiting_for_output_{false};
 
   StaticTask task_;
 
   audio::AudioStreamInfo target_stream_info_;
 
-  uint16_t taps_;
-  uint16_t filters_;
+  uint64_t callback_remainder_{0};
 
-  uint8_t target_bits_per_sample_;
-  uint32_t target_sample_rate_;
+  // Ring buffer writes, and the count the task last saw with all its buffers empty
+  std::atomic<uint32_t> ring_writes_{0};
+  std::atomic<uint32_t> drained_ring_writes_{0};
 
   uint32_t buffer_duration_ms_;
   uint32_t state_start_ms_{0};
+  uint32_t target_sample_rate_;
 
-  uint64_t callback_remainder_{0};
+  uint16_t taps_;
+  uint16_t filters_;
+
+  uint8_t target_bits_per_sample_{0};
+
+  bool passthrough_bits_per_sample_{false};
+  bool task_stack_in_psram_{false};
+  bool waiting_for_output_{false};
 };
 
-}  // namespace resampler
-}  // namespace esphome
+}  // namespace esphome::resampler
 
 #endif

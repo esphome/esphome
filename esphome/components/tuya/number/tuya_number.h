@@ -6,10 +6,9 @@
 #include "esphome/core/optional.h"
 #include "esphome/core/preferences.h"
 
-namespace esphome {
-namespace tuya {
+namespace esphome::tuya {
 
-class TuyaNumber : public number::Number, public Component {
+class TuyaNumber final : public number::Number, public Component {
  public:
   void setup() override;
   void dump_config() override;
@@ -23,6 +22,7 @@ class TuyaNumber : public number::Number, public Component {
 
  protected:
   void control(float value) override;
+  void save_value_(float value);
 
   Tuya *parent_;
   uint8_t number_id_{0};
@@ -31,8 +31,9 @@ class TuyaNumber : public number::Number, public Component {
   optional<float> initial_value_{};
   bool restore_value_{false};
 
+#ifdef USE_TUYA_NUMBER_PREFERENCES
   ESPPreferenceObject pref_;
+#endif
 };
 
-}  // namespace tuya
-}  // namespace esphome
+}  // namespace esphome::tuya

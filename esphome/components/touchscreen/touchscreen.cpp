@@ -2,10 +2,10 @@
 
 #include "esphome/core/log.h"
 
-namespace esphome {
-namespace touchscreen {
+namespace esphome::touchscreen {
 
-static const char *const TAG = "touchscreen";
+ESPHOME_LOG_TAG(TAG, "touchscreen");
+static constexpr uint32_t TOUCH_TIMEOUT_ID = 0;
 
 void TouchscreenInterrupt::gpio_intr(TouchscreenInterrupt *store) { store->touched = true; }
 
@@ -13,7 +13,7 @@ void Touchscreen::attach_interrupt_(InternalGPIOPin *irq_pin, esphome::gpio::Int
   irq_pin->attach_interrupt(TouchscreenInterrupt::gpio_intr, &this->store_, type);
   this->store_.init = true;
   this->store_.touched = false;
-  ESP_LOGD(TAG, "Attach Touch Interupt");
+  ESP_LOGD(TAG, "Attach Touch Interrupt");
 }
 
 void Touchscreen::call_setup() {
@@ -64,9 +64,9 @@ void Touchscreen::loop() {
         // Simulate a touch after <this->touch_timeout_> ms. This will reset any existing timeout operation.
         // This is to detect touch release.
         if (this->is_touched_) {
-          this->set_timeout(TAG, this->touch_timeout_, [this]() { this->store_.touched = true; });
+          this->set_timeout(TOUCH_TIMEOUT_ID, this->touch_timeout_, [this]() { this->store_.touched = true; });
         } else {
-          this->cancel_timeout(TAG);
+          this->cancel_timeout(TOUCH_TIMEOUT_ID);
         }
       }
     }
@@ -79,7 +79,7 @@ void Touchscreen::add_raw_touch_position_(uint8_t id, int16_t x_raw, int16_t y_r
   if (this->swap_x_y_) {
     std::swap(x_raw, y_raw);
   }
-  if (this->touches_.count(id) == 0) {
+  if (!this->touches_.contains(id)) {
     tp.state = STATE_PRESSED;
     tp.id = id;
   } else {
@@ -122,14 +122,20 @@ void Touchscreen::send_touches_() {
     touches.push_back(tp.second);
   }
   if (this->need_update_ || (!this->is_touched_ && this->was_touched_)) {
-    this->update_trigger_.trigger(touches);
+#ifdef USE_TOUCHSCREEN_UPDATE_TRIGGER
+    if (this->on_update_ != nullptr)
+      this->on_update_(touches);
+#endif
     for (auto *listener : this->touch_listeners_) {
       listener->update(touches);
     }
   }
   if (!this->is_touched_) {
     if (this->was_touched_) {
-      this->release_trigger_.trigger();
+#ifdef USE_TOUCHSCREEN_RELEASE_TRIGGER
+      if (this->on_release_ != nullptr)
+        this->on_release_();
+#endif
       for (auto *listener : this->touch_listeners_)
         listener->release();
       this->touches_.clear();
@@ -137,7 +143,10 @@ void Touchscreen::send_touches_() {
   } else {
     if (this->first_touch_) {
       TouchPoint tp = this->touches_.begin()->second;
-      this->touch_trigger_.trigger(tp, touches);
+#ifdef USE_TOUCHSCREEN_TOUCH_TRIGGER
+      if (this->on_touch_ != nullptr)
+        this->on_touch_(tp, touches);
+#endif
       for (auto *listener : this->touch_listeners_) {
         listener->touch(tp);
       }
@@ -162,5 +171,4 @@ int16_t Touchscreen::normalize_(int16_t val, int16_t min_val, int16_t max_val, b
   return ret;
 }
 
-}  // namespace touchscreen
-}  // namespace esphome
+}  // namespace esphome::touchscreen
