@@ -462,15 +462,8 @@ class LineComment(Statement):
         return "\n".join(parts)
 
 
-class IIFEUnsafeStatement(Statement):
-    """Statement that must not be placed inside an IIFE lambda when
-    ``cpp_main_section`` chunks ``setup()``. Causes the containing
-    component's block to be emitted flat (no IIFE), so constructs that
-    rely on exiting ``setup()`` directly — e.g. safe_mode's
-    ``if (should_enter_safe_mode(...)) return;`` — still work.
-
-    Accepts either a ``Statement`` or a bare ``Expression``; bare
-    expressions are wrapped so they terminate with a semicolon."""
+class SetupScopeStatement(Statement):
+    """A statement that must stay at setup() scope: a local other components use, or a return out of setup()."""
 
     __slots__ = ("inner",)
 
@@ -481,27 +474,10 @@ class IIFEUnsafeStatement(Statement):
         return str(statement(self.inner))
 
 
-class ComponentMarker(Statement):
-    """Chunking-boundary sentinel. ``cpp_main_section`` wraps the
-    statements between two markers in an IIFE to shorten temporary
-    lifetimes and bound peak setup-time stack. Emits no C++ output.
+class ComponentMarker(LineComment):
+    """The comment that starts each config entry's code; setup() is split into lambdas at these."""
 
-    Grouping is best-effort: ``flush_tasks`` can interleave coroutines
-    on ``await``, so a component's later statements may land in another
-    component's chunk. This is safe for the dominant codegen patterns
-    (placement-new into static storage, assignment to a file-scope
-    global); patterns that depend on function-local state within the
-    IIFE scope (cg.variable, with_local_variable, raw bare locals)
-    are kept together by the bare-local detection in cpp_main_section
-    so they aren't split across sibling lambdas."""
-
-    __slots__ = ("name",)
-
-    def __init__(self, name: str) -> None:
-        self.name = name
-
-    def __str__(self) -> str:
-        return f"// component-marker: {self.name}"
+    __slots__ = ()
 
 
 class ProgmemAssignmentExpression(AssignmentExpression):
@@ -541,12 +517,7 @@ def progmem_array(id_, rhs, *, align: int | None = None) -> "MockObj":
     rhs = safe_exp(rhs)
     obj = MockObj(id_, ".")
     assignment = ProgmemAssignmentExpression(id_.type, id_, rhs, align=align)
-    # Emit at file scope, not inside setup(). setup() is split into
-    # per-component IIFE lambdas; a function-local static declared in one
-    # lambda is not visible to statements in sibling lambdas that
-    # reference the same shared table (e.g. two lights sharing a gamma
-    # lookup). File-scope static constexpr is semantically identical for
-    # read-only lookup tables.
+    # File scope, so code in the other setup() lambdas can use it
     CORE.add_global(assignment)
     CORE.register_variable(id_, obj)
     return obj
@@ -927,11 +898,6 @@ def variable(
 ) -> "MockObj":
     """Declare a new variable, not pointer type, in the code generation.
 
-    Emits a function-local declaration ``Type id = rhs;`` inside setup().
-    ``cpp_main_section`` detects typed ``AssignmentExpression`` and
-    disables sub-chunking for the component's group, so later references
-    to the local within the same ``to_code`` stay visible.
-
     :param id_: The ID used to declare the variable.
     :param rhs: The expression to place on the right hand side of the assignment.
     :param type_: Manually define a type for the variable, only use this when it's not possible
@@ -945,8 +911,8 @@ def variable(
     obj = MockObj(id_, ".")
     if type_ is not None:
         id_.type = type_
-    assignment = AssignmentExpression(id_.type, "", id_, rhs)
-    CORE.add(assignment)
+    # At setup() scope, so code from other components can use it
+    CORE.add(SetupScopeStatement(AssignmentExpression(id_.type, "", id_, rhs)))
     if register:
         CORE.register_variable(id_, obj)
     return obj

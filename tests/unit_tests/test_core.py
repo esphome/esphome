@@ -9,14 +9,11 @@ import pytest
 
 from esphome import const, core
 from esphome.cpp_generator import (
-    AssignmentExpression,
-    CallExpression,
     ComponentMarker,
-    ExpressionStatement,
-    IIFEUnsafeStatement,
-    MockObj,
+    LineComment,
     RawExpression,
     RawStatement,
+    SetupScopeStatement,
 )
 from tests.unit_tests.strategies import mac_addr_strings
 
@@ -1134,312 +1131,85 @@ def test_core_data_accessor_keeps_existing_entry() -> None:
     assert core.core_data_accessor("test_domain", dict)() == {"a": 1}
 
 
-def test_wrap_in_iifes_empty_input() -> None:
-    assert core._wrap_in_iifes([], max_statements=10) == []
+M = ComponentMarker
 
 
-def test_wrap_in_iifes_fewer_lines_than_limit() -> None:
-    lines = ["a();", "b();", "c();"]
-    assert core._wrap_in_iifes(lines, max_statements=10) == [
-        "[]() {",
-        "a();",
-        "b();",
-        "c();",
-        "}();",
-    ]
-
-
-def test_wrap_in_iifes_splits_at_max_statements() -> None:
-    lines = [f"s{i}();" for i in range(5)]
-    result = core._wrap_in_iifes(lines, max_statements=2)
-    # With max=2 and 5 lines: chunks of 2, 2, 1 → 3 IIFEs.
-    assert sum(1 for line in result if line.startswith("[]()")) == 3
-
-
-def test_wrap_in_iifes_never_splits_inside_braces() -> None:
-    # max=2 would naively split after "{" but brace guard keeps block whole.
-    lines = ["a();", "{", "inner();", "}", "b();"]
-    assert core._wrap_in_iifes(lines, max_statements=2) == [
-        "[]() {",
-        "a();",
-        "{",
-        "inner();",
-        "}",
-        "}();",
-        "[]() {",
-        "b();",
-        "}();",
-    ]
-
-
-def test_wrap_in_iifes_nested_braces() -> None:
-    lines = ["{", "{", "deep();", "}", "}", "after();"]
-    assert core._wrap_in_iifes(lines, max_statements=1) == [
-        "[]() {",
-        "{",
-        "{",
-        "deep();",
-        "}",
-        "}",
-        "}();",
-        "[]() {",
-        "after();",
-        "}();",
-    ]
-
-
-def test_wrap_in_iifes_unbalanced_braces_fall_through() -> None:
-    # Pathological input where "}" appears before "{": don't crash; emit
-    # a single IIFE with all lines rather than splitting mid-flight.
-    lines = ["a();", "}", "b();"]
-    result = core._wrap_in_iifes(lines, max_statements=1)
-    assert result[0] == "[]() {"
-    assert result[-1] == "}();"
-    assert [line for line in result if line in lines] == lines
-
-
-def test_wrap_in_iifes_negative_depth_stays_poisoned() -> None:
-    # Once depth goes negative the brace tracker is unreliable; a later
-    # arithmetic return to depth 0 must not re-enable splitting. Here
-    # "}" drives depth to -1 immediately, then "{" later brings depth
-    # back to 0 arithmetically. With max=1 every statement would flush
-    # if splitting were still enabled — assert everything emits as one
-    # IIFE because the poisoned flag stayed set.
-    lines = ["}", "a();", "{", "b();", "}", "c();"]
-    result = core._wrap_in_iifes(lines, max_statements=1)
-    assert sum(1 for line in result if line == "[]() {") == 1
-    assert result[0] == "[]() {"
-    assert result[-1] == "}();"
-
-
-def test_wrap_in_iifes_never_splits_inline_brace_lines() -> None:
-    # Defensive: if codegen ever emits control flow with braces on the
-    # same line (if/else/for), the depth tracker should keep the whole
-    # scoped block together even with aggressive max_statements.
-    lines = [
-        "before();",
-        "if (cond) {",
-        "then_branch();",
-        "} else {",
-        "for (;;) {",
-        "loop_body();",
-        "}",
-        "}",
-        "after();",
-    ]
-    assert core._wrap_in_iifes(lines, max_statements=1) == [
-        "[]() {",
-        "before();",
-        "}();",
-        "[]() {",
-        "if (cond) {",
-        "then_branch();",
-        "} else {",
-        "for (;;) {",
-        "loop_body();",
-        "}",
-        "}",
-        "}();",
-        "[]() {",
-        "after();",
-        "}();",
-    ]
-
-
-def test_wrap_in_iifes_skips_comment_only_chunks() -> None:
-    # A chunk with no C++ statements (only comments, e.g. a component's
-    # config dump) should be emitted verbatim without a no-op IIFE.
-    lines = ["// sha256:", "//   {}"]
-    assert core._wrap_in_iifes(lines, max_statements=50) == lines
-
-
-def test_wrap_in_iifes_ignores_iife_pattern_in_comment() -> None:
-    # A comment whose text mentions "[]()" (e.g. a YAML dump of a
-    # lambda) must not fool the comment-only detector into wrapping.
-    lines = [
-        "// on_value:",
-        "//   - !lambda |-",
-        "//       return []() { return 5; };",
-    ]
-    assert core._wrap_in_iifes(lines, max_statements=50) == lines
-
-
-def test_cpp_main_section_no_components_emits_flat() -> None:
+@pytest.mark.parametrize(
+    ("statements", "expected"),
+    [
+        pytest.param(
+            [RawStatement("a();"), RawStatement("b();")],
+            ["a();", "b();"],
+            id="no_entries_stay_flat",
+        ),
+        pytest.param(
+            [
+                RawStatement("pre();"),
+                M("a:"),
+                RawStatement("a();"),
+                M("b:"),
+                RawStatement("b();"),
+            ],
+            ["pre();", "[&]() {", "// a:", "a();", "// b:", "b();", "}();"],
+            id="entries_share_a_lambda",
+        ),
+        pytest.param(
+            [M("a:"), LineComment("only a comment")],
+            ["// a:", "// only a comment"],
+            id="comment_only_has_no_lambda",
+        ),
+        pytest.param(
+            [
+                M("a:"),
+                RawStatement("a();"),
+                M("safe:"),
+                SetupScopeStatement(RawExpression("if (x) return")),
+                RawStatement("s();"),
+                M("b:"),
+                RawStatement("b();"),
+            ],
+            [
+                "[&]() {",
+                "// a:",
+                "a();",
+                "}();",
+                "// safe:",
+                "if (x) return;",
+                "s();",
+                "[&]() {",
+                "// b:",
+                "b();",
+                "}();",
+            ],
+            id="setup_scope_entry_stays_flat",
+        ),
+        pytest.param(
+            [
+                M("a:"),
+                RawStatement("a1();"),
+                RawStatement("a2();"),
+                M("b:"),
+                RawStatement("b();"),
+            ],
+            [
+                "[&]() {",
+                "// a:",
+                "a1();",
+                "a2();",
+                "}();",
+                "[&]() {",
+                "// b:",
+                "b();",
+                "}();",
+            ],
+            id="full_lambda_ends_after_whole_entry",
+        ),
+    ],
+)
+def test_cpp_main_section_chunks(
+    monkeypatch: pytest.MonkeyPatch, statements: list, expected: list[str]
+) -> None:
+    monkeypatch.setattr(core, "SETUP_CHUNK_STATEMENTS", 3)
     target = core.EsphomeCore()
-    target.main_statements = [RawStatement("a();"), RawStatement("b();")]
-    out = target.cpp_main_section
-    assert "[]() {" not in out
-    assert "a();" in out
-    assert "b();" in out
-
-
-def test_cpp_main_section_component_marker_wraps_in_iife() -> None:
-    target = core.EsphomeCore()
-    target.main_statements = [
-        ComponentMarker("logger"),
-        RawStatement("new_logger();"),
-        ComponentMarker("wifi"),
-        RawStatement("new_wifi();"),
-    ]
-    out = target.cpp_main_section
-    # One IIFE per component that emits C++ statements.
-    assert out.count("[]() {") == 2
-    assert out.count("}();") == 2
-    # ComponentMarker produces no output of its own.
-    assert "component-marker" not in out
-
-
-_CHUNK_COUNT = 3  # number of sub-chunks to force when testing splitting
-# Statement count that produces exactly _CHUNK_COUNT IIFEs when sub-split
-# at IIFE_MAX_STATEMENTS (full chunks at the cap, no partial).
-_STATEMENTS_OVER_CAP = core.IIFE_MAX_STATEMENTS * _CHUNK_COUNT
-
-
-def test_cpp_main_section_scope_brace_raw_disables_sub_split() -> None:
-    # A group containing scope-brace RawStatements (e.g. `{` / `}` from
-    # with_local_variable) must stay in one IIFE regardless of size so
-    # the scope bounds and any locals between them stay together.
-    target = core.EsphomeCore()
-    stmts: list = [ComponentMarker("wifi"), RawStatement("{")]
-    stmts.extend(RawStatement(f"s{i}();") for i in range(_STATEMENTS_OVER_CAP))
-    stmts.append(RawStatement("}"))
-    target.main_statements = stmts
-    out = target.cpp_main_section
-    assert out.count("[]() {") == 1
-    assert out.count("}();") == 1
-
-
-def test_cpp_main_section_inline_comment_raw_still_sub_splits() -> None:
-    # entity_helpers emits `call();  // flags` as RawStatement for inline
-    # comments. Those shouldn't flag the group as scope-using — the
-    # content-aware check only triggers on bare `{` / `}`.
-    target = core.EsphomeCore()
-    stmts: list = [ComponentMarker("sensor")]
-    stmts.extend(
-        RawStatement(f"s{i}();  // flags") for i in range(_STATEMENTS_OVER_CAP)
-    )
-    target.main_statements = stmts
-    out = target.cpp_main_section
-    assert out.count("[]() {") == _CHUNK_COUNT
-
-
-def test_cpp_main_section_raw_expression_disables_sub_split() -> None:
-    # cg.add(RawExpression(...)) — e.g. `time::ParsedTimezone tz` followed
-    # by `tz.field = ...` — is raw bare text that may reference a local
-    # declared elsewhere in the same group. Keep the group in one IIFE.
-    target = core.EsphomeCore()
-    stmts: list = [
-        ComponentMarker("time"),
-        ExpressionStatement(RawExpression("time::ParsedTimezone tz{}")),
-    ]
-    stmts.extend(
-        ExpressionStatement(RawExpression(f"tz.field_{i} = {i}"))
-        for i in range(_STATEMENTS_OVER_CAP)
-    )
-    target.main_statements = stmts
-    out = target.cpp_main_section
-    assert out.count("[]() {") == 1
-
-
-def test_cpp_main_section_raw_expression_as_call_arg_still_sub_splits() -> None:
-    # RawExpression passed as an argument to a method call (e.g.
-    # `var.set_program(RawExpression("&foo"))`) produces
-    # `ExpressionStatement(CallExpression(..., RawExpression))` — the
-    # outer expression is a CallExpression, not a RawExpression, so
-    # the group is still sub-splittable.
-    target = core.EsphomeCore()
-    stmts: list = [ComponentMarker("rp2040_pio_led_strip")]
-    stmts.extend(
-        ExpressionStatement(
-            CallExpression(MockObj(f"var_{i}.set_program"), RawExpression("&foo"))
-        )
-        for i in range(_STATEMENTS_OVER_CAP)
-    )
-    target.main_statements = stmts
-    out = target.cpp_main_section
-    assert out.count("[]() {") == _CHUNK_COUNT
-
-
-def test_cpp_main_section_typed_assignment_disables_sub_split() -> None:
-    # cg.variable(id, rhs) emits `Type id = rhs;` via
-    # ExpressionStatement(AssignmentExpression(type=..., ...)). That's a
-    # function-local whose name must stay visible across all uses in
-    # the component — no sub-split.
-    target = core.EsphomeCore()
-    typed_assign = ExpressionStatement(
-        AssignmentExpression(MockObj("int"), "", MockObj("x"), MockObj("42"))
-    )
-    stmts: list = [ComponentMarker("custom"), typed_assign]
-    stmts.extend(RawStatement(f"use_x_{i}();") for i in range(_STATEMENTS_OVER_CAP))
-    target.main_statements = stmts
-    out = target.cpp_main_section
-    assert out.count("[]() {") == 1
-
-
-def test_cpp_main_section_iife_unsafe_wins_over_no_split() -> None:
-    # A group that triggers BOTH flags (IIFEUnsafeStatement present AND
-    # a bare-local emission) must still be emitted flat — the unsafe
-    # flag wins because a `return` inside any IIFE, even a single big
-    # one, only exits the lambda.
-    target = core.EsphomeCore()
-    target.main_statements = [
-        ComponentMarker("safe_mode_with_local"),
-        RawStatement("{"),  # would trigger no_split
-        RawStatement("new_foo();"),
-        RawStatement("}"),
-        IIFEUnsafeStatement(RawExpression("if (cond) return")),
-    ]
-    out = target.cpp_main_section
-    assert "[]() {" not in out
-    assert "if (cond) return;" in out
-
-
-def test_cpp_main_section_iife_unsafe_statement_emits_component_flat() -> None:
-    # A component that emits IIFEUnsafeStatement (e.g. safe_mode with
-    # `if (...) return;`) must be emitted flat — a `return` inside an
-    # IIFE would only exit the lambda, not setup().
-    target = core.EsphomeCore()
-    target.main_statements = [
-        ComponentMarker("logger"),
-        RawStatement("new_logger();"),
-        ComponentMarker("safe_mode"),
-        RawStatement("new_safe_mode();"),
-        IIFEUnsafeStatement(RawExpression("if (entering) return")),
-        ComponentMarker("sensor"),
-        RawStatement("new_sensor();"),
-    ]
-    out = target.cpp_main_section
-    # logger and sensor wrapped; safe_mode flat.
-    assert out.count("[]() {") == 2
-    # safe_mode's statements appear at top level, not indented in a lambda.
-    assert "new_safe_mode();" in out
-    assert "if (entering) return;" in out
-    # The IIFEUnsafeStatement wrapper picks up the trailing semicolon
-    # via statement() when inner is a bare Expression.
-    assert "if (entering) return\n" not in out
-
-
-def test_cpp_main_section_comment_only_component_omits_iife() -> None:
-    # A component that emits only a ComponentMarker (no statements) adds
-    # nothing to the generated output. A neighboring component with
-    # actual code still gets its own IIFE.
-    target = core.EsphomeCore()
-    target.main_statements = [
-        ComponentMarker("sha256"),
-        ComponentMarker("wifi"),
-        RawStatement("new_wifi();"),
-    ]
-    out = target.cpp_main_section
-    assert out.count("[]() {") == 1
-    assert "new_wifi();" in out
-
-
-def test_cpp_main_section_prefix_statements_stay_outside_iife() -> None:
-    target = core.EsphomeCore()
-    target.main_statements = [
-        RawStatement("prefix();"),
-        ComponentMarker("c"),
-        RawStatement("body();"),
-    ]
-    out = target.cpp_main_section
-    assert out.index("prefix();") < out.index("[]() {")
+    target.main_statements = statements
+    assert target.cpp_main_section == "\n".join(expected) + "\n\n"

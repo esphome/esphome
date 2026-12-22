@@ -1,7 +1,7 @@
 from collections import defaultdict
 from collections.abc import Callable
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import logging
 import math
 import os
@@ -619,124 +619,9 @@ class Library:
         return self
 
 
-# Cap on the number of statements in a single IIFE chunk when a
-# component's to_code body is sub-split. Picks a frame-size sweet spot
-# on esp32-s3 — large enough that most components fit in one chunk and
-# small enough that heavy sensor platforms (many filter registrations)
-# don't produce a chunk with a very large spill frame.
-IIFE_MAX_STATEMENTS = 50
-
-
-@dataclass
-class _ComponentGroup:
-    """A contiguous run of statements emitted by one component's to_code."""
-
-    lines: list[str] = field(default_factory=list)
-    # True when the group contains a statement that must affect setup()'s
-    # own control flow (e.g. safe_mode's `return`). Emit the group flat,
-    # bypassing IIFE wrapping entirely.
-    unsafe: bool = False
-    # True when the group contains a statement that may declare a
-    # function-local whose lifetime extends past the current statement
-    # (scope-brace RawStatement, direct RawExpression, typed
-    # AssignmentExpression). Wrap the group in a single IIFE without
-    # sub-splitting so the declaration and any later references stay
-    # in the same lambda.
-    no_split: bool = False
-
-
-def _emits_bare_local(exp: "Statement") -> bool:
-    """True if ``exp`` emits a scope brace or bare-raw construct that may
-    declare a function-local whose lifetime extends past the current
-    statement. Components that emit any such statement must not be
-    sub-split — later references within the same ``to_code`` would land
-    in a different IIFE and fail to compile.
-
-    The detection is intentionally safety-biased: false negatives cause
-    silent broken C++, false positives just keep a component in one
-    slightly larger IIFE. Any ``cg.add(RawExpression(...))`` disables
-    sub-splitting for its group regardless of whether the raw text
-    actually references a local, because the chunker can't introspect
-    arbitrary raw text."""
-    from esphome.cpp_generator import (
-        AssignmentExpression,
-        ExpressionStatement,
-        RawExpression,
-        RawStatement,
-    )
-
-    # Scope braces from cg.with_local_variable() or inline scope blocks
-    # (e.g. time's tz pattern). Content-aware so RawStatements emitted
-    # for "call();  // comment" (entity_helpers) don't false-positive.
-    if isinstance(exp, RawStatement) and str(exp).strip() in ("{", "}"):
-        return True
-    # cg.add(RawExpression(...)) — bare raw text, e.g.
-    # `time::ParsedTimezone tz{}` or `tz.field = ...`. CORE.add wraps
-    # a passed Expression in an ExpressionStatement; when the inner is
-    # a RawExpression the author is emitting uninterpreted text that
-    # may reference a local declared elsewhere in the same block. A
-    # RawExpression passed as a CallExpression argument does NOT land
-    # here (its ExpressionStatement's .expression is the CallExpression),
-    # so value-pass patterns like `var.set_program(RawExpression("&foo"))`
-    # continue to sub-split normally.
-    if isinstance(exp, ExpressionStatement) and isinstance(
-        exp.expression, RawExpression
-    ):
-        return True
-    # cg.variable(id, rhs) — emits ``Type id = rhs;`` as a function-local.
-    return (
-        isinstance(exp, ExpressionStatement)
-        and isinstance(exp.expression, AssignmentExpression)
-        and exp.expression.type is not None
-    )
-
-
-def _wrap_in_iifes(lines: list[str], max_statements: int | None) -> list[str]:
-    """Wrap ``lines`` in ``[]() {...}();`` IIFEs of up to ``max_statements``
-    each, or in a single IIFE when ``max_statements`` is ``None``. Never
-    splits inside a brace-balanced block (e.g. the ``{`` / ``}`` pair from
-    ``cg.with_local_variable()``), so an IIFE may exceed the cap when a
-    block straddles it. Comment-only chunks pass through verbatim.
-
-    No ``noinline`` attribute — GCC's inliner re-folds small chunks freely,
-    keeping flash small without regressing peak stack."""
-    out: list[str] = []
-    chunk: list[str] = []
-    depth: int = 0
-    # Once depth goes negative we stop trusting the brace count and
-    # keep everything remaining in one final IIFE. A later ``{`` could
-    # arithmetically bring depth back to 0, but by that point the brace
-    # tracking is already unreliable — re-enabling mid-stream splits
-    # could land between a declaration and its use.
-    poisoned: bool = False
-
-    def flush() -> None:
-        if not chunk:
-            return
-        if all(line.lstrip().startswith("//") for line in chunk):
-            out.extend(chunk)
-        else:
-            out.append("[]() {")
-            out.extend(chunk)
-            out.append("}();")
-        chunk.clear()
-
-    for line in lines:
-        chunk.append(line)
-        # Count { and } per line so inline control flow (e.g. `if (cond) {`)
-        # and balanced inline lambdas are tracked correctly.
-        depth += line.count("{") - line.count("}")
-        if depth < 0:
-            poisoned = True
-        if (
-            not poisoned
-            and max_statements is not None
-            and depth == 0
-            and len(chunk) >= max_statements
-        ):
-            flush()
-    flush()
-    return out
+# Statements per setup() lambda. A smaller setup() is optimized much better, and a huge one fails to link on
+# Xtensa (l32r literal out of range); much smaller lambdas cost flash once GCC stops inlining them.
+SETUP_CHUNK_STATEMENTS = 600
 
 
 # pylint: disable=too-many-public-methods
@@ -1383,61 +1268,50 @@ class EsphomeCore:
     def cpp_main_section(self) -> str:
         from esphome.cpp_generator import (
             ComponentMarker,
-            IIFEUnsafeStatement,
+            LineComment,
+            SetupScopeStatement,
             statement,
         )
 
-        # Split main_statements at ComponentMarker sentinels and wrap each
-        # component's group in an IIFE, sub-splitting at 50 statements so
-        # a single heavy component (e.g. a sensor platform with many
-        # filter registrations) can't blow the peak chunk frame.
-        #
-        # Two escape hatches control whether a component's group is safe
-        # to sub-split:
-        #
-        # - IIFEUnsafeStatement (e.g. safe_mode's setup-scope `return`):
-        #   the whole group must stay at setup() scope so the statement
-        #   affects setup()'s control flow, not the lambda's. Emit flat.
-        #
-        # - Any statement that may declare a function-local: a bare
-        #   ``{`` / ``}`` RawStatement (from ``cg.with_local_variable``,
-        #   time's inline tz block, etc.), a direct ``RawExpression``
-        #   passed to ``cg.add`` (raw bare-local or field-assignment
-        #   emission like ``time::ParsedTimezone tz`` followed by
-        #   ``tz.field = ...``), or a typed ``AssignmentExpression``
-        #   (``cg.variable`` emitting ``Type id = rhs;``). Each signals
-        #   "this group's body may contain bare names whose scope is the
-        #   enclosing IIFE"; wrap the whole group in one IIFE with no
-        #   sub-split so the declaration and any later references stay
-        #   together.
-        prefix: list[str] = []
-        components: list[_ComponentGroup] = []
-        current: list[str] = prefix
-        group: _ComponentGroup | None = None
+        # setup() is cut into [&]() {...}(); lambdas of whole config entries. An entry with a
+        # SetupScopeStatement stays at setup() scope, as does the code before the first entry.
+        out: list[str] = []
+        chunk: list[str] = []
+        group: list[str] = []
+        chunk_has_code = group_has_code = False
+        flat = True
+
+        def flush_chunk() -> None:
+            nonlocal chunk_has_code
+            out.extend(("[&]() {", *chunk, "}();") if chunk_has_code else chunk)
+            chunk.clear()
+            chunk_has_code = False
+
+        def end_group() -> None:
+            nonlocal chunk_has_code, group_has_code
+            if flat:
+                flush_chunk()
+                out.extend(group)
+            else:
+                chunk.extend(group)
+                chunk_has_code |= group_has_code
+                if len(chunk) >= SETUP_CHUNK_STATEMENTS:
+                    flush_chunk()
+            group.clear()
+            group_has_code = False
+
         for exp in self.main_statements:
             if isinstance(exp, ComponentMarker):
-                group = _ComponentGroup()
-                components.append(group)
-                current = group.lines
-                continue
-            if group is not None:
-                if isinstance(exp, IIFEUnsafeStatement):
-                    group.unsafe = True
-                if _emits_bare_local(exp):
-                    group.no_split = True
-            current.append(str(statement(exp)).rstrip())
-
-        if not components:
-            return "\n".join(prefix) + "\n\n"
-
-        pieces: list[str] = list(prefix)
-        for g in components:
-            if g.unsafe:
-                pieces.extend(g.lines)
-            else:
-                cap = None if g.no_split else IIFE_MAX_STATEMENTS
-                pieces.extend(_wrap_in_iifes(g.lines, max_statements=cap))
-        return "\n".join(pieces) + "\n\n"
+                end_group()
+                flat = False
+            elif isinstance(exp, SetupScopeStatement):
+                flat = True
+            if not isinstance(exp, LineComment):
+                group_has_code = True
+            group.append(str(statement(exp)).rstrip())
+        end_group()
+        flush_chunk()
+        return "\n".join(out) + "\n\n"
 
     @property
     def cpp_global_section(self):

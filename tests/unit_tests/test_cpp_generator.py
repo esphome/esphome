@@ -512,6 +512,17 @@ class TestStatements:
         assert actual == expected
 
 
+def test_variable_stays_at_setup_scope() -> None:
+    """Other components can use a cg.variable local, so it is never put in a setup() lambda."""
+    CORE.main_statements = []
+    cg.variable(
+        ID("chains_ptr", is_declaration=True, type=ct.uint16.operator("ptr")), 0
+    )
+
+    assert isinstance(CORE.main_statements[-1], cg.SetupScopeStatement)
+    assert str(CORE.main_statements[-1]) == "uint16_t * chains_ptr = 0;"
+
+
 class TestProgmemArray:
     def test_align_is_emitted(self) -> None:
         """``align`` prefixes the declaration with ``alignas``."""

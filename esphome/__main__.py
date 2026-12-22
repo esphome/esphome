@@ -774,8 +774,7 @@ def _wrap_to_code(name, comp, yaml_util):
 
     @functools.wraps(comp.to_code)
     async def wrapped(conf):
-        cg.add(cg.ComponentMarker(name))
-        cg.add(cg.LineComment(f"{name}:"))
+        cg.add(cg.ComponentMarker(f"{name}:"))
         if comp.config_schema is not None:
             # sort_keys: voluptuous fills defaults in set order, so an
             # unsorted dump would churn main.cpp and relink every run
