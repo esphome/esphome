@@ -50,7 +50,9 @@ enum class StorageJob : uint8_t {
   STORAGE_JOB_SYNC = 1,
   STORAGE_JOB_CLEAR = 2,
   STORAGE_JOB_CLOSE = 3,
-  STORAGE_JOB_EXPORT = 4,
+  STORAGE_JOB_AGGREGATE = 4,
+  STORAGE_JOB_DUMP = 5,
+  STORAGE_JOB_EXPORT = 6,
 };
 
 // The one flag shared with the storage task: the main loop sets RUNNING, the task sets DONE,
@@ -88,8 +90,8 @@ struct CsvExport {
   // "0800\r\n", the chunk size line in front of the rows.
   static constexpr size_t HEAD_SIZE = 6;
   static constexpr size_t PAYLOAD_SIZE = 2048;
-  // The longest row: a timestamp and 16 columns of a value and its comma.
-  static constexpr size_t ROW_SIZE = 12 + tsdbmath::MAX_BASE_PARAMS * tsdbmath::CSV_FIELD_SIZE;
+  // The longest row: a timestamp, 16 columns of a value and its comma, CRLF and snprintf's NUL.
+  static constexpr size_t ROW_SIZE = 13 + tsdbmath::MAX_BASE_PARAMS * tsdbmath::CSV_FIELD_SIZE;
 
   AsyncStreamResponse *stream{nullptr};
   uint32_t next{0};  // timestamp the next chunk starts at
@@ -100,10 +102,45 @@ struct CsvExport {
   bool header_written{false};
   bool done{false};
   bool failed{false};
+  uint32_t evictions{0};  // the history's count at the last read
   // Room for the size line, the rows, their CRLF and the last chunk.
   char data[HEAD_SIZE + PAYLOAD_SIZE + 2 + 5];
+
+  // For the next download: the buffer is reused, not cleared.
+  void reset() {
+    this->next = this->sent_at_next = this->evictions = 0;
+    this->to = UINT32_MAX;
+    this->length = this->sent = 0;
+    this->header_written = this->done = this->failed = false;
+  }
 };
 #endif
+
+#ifdef USE_TSDB_DUMP
+// A running log dump. The storage task collects rows, the main loop logs them.
+struct DumpState {
+  static constexpr uint32_t ROWS = 16;
+
+  uint32_t next;  // timestamp the next read starts at
+  uint32_t end;
+  uint32_t oldest;
+  uint32_t records;
+  uint32_t sent_at_next;  // rows of that timestamp already read
+  uint32_t skip;
+  uint32_t remaining;
+  uint32_t printed;
+  uint32_t count;  // rows collected by the last read
+  bool active;
+  bool counted;
+  bool done;
+  bool failed;
+  uint32_t timestamps[ROWS];
+  std::array<std::array<int16_t, TSDB_COLUMN_COUNT>, ROWS> values;
+};
+#endif
+
+// Whether a finished query stopped at a block it could not read.
+bool query_truncated(tsdb_query_t &query);
 
 class TsdbComponent final : public PollingComponent {
 #ifdef USE_SENSOR
@@ -163,22 +200,36 @@ class TsdbComponent final : public PollingComponent {
   void set_log_sensor(text_sensor::TextSensor *sensor) { this->log_sensor_ = sensor; }
 #endif
 
-  void request_flush() { this->flush_requested_ = true; }
+  void request_flush() {
+    this->flush_requested_ = true;
+    this->enable_loop();
+  }
 #ifdef USE_TSDB_DUMP
-  void request_dump(uint32_t rows = 0) { this->dump_requested_ = rows == 0 ? this->dump_rows_ : rows; }
+  void request_dump(uint32_t rows = 0) {
+    this->dump_requested_ = rows == 0 ? this->dump_rows_ : rows;
+    this->enable_loop();
+  }
 #endif
-  void request_clear() { this->clear_requested_ = true; }
+  void request_clear() {
+    this->clear_requested_ = true;
+    this->enable_loop();
+  }
   uint32_t get_records() const { return this->records_; }
   bool is_ready() const { return this->db_ != nullptr; }
 
  protected:
+  bool waiting_for_media_();
+  // Checks the filesystem and opens the history, once the media is there.
+  void start_();
   bool check_filesystem_();
   bool open_database_();
   HistoryState inspect_history_(const char *path, const LogString **reason) const;
   void log_init_failure_();
   void fail_setup_(const LogString *reason);
   void close_database_();
+  void service_();
   void handle_requests_();
+  void take_due_sample_();
   void note_dropped_();
   void invalidate_database_(const LogString *reason);
   void reopen_if_lost_();
@@ -209,15 +260,20 @@ class TsdbComponent final : public PollingComponent {
   PathBuffer format_path_() const;
   bool remove_sidecars_();
   bool sidecar_advanced_();
-  uint32_t newest_sidecar_seq_on_disk_() const;
+  // wrapped, when given, reports a slot esp_tsdb would reject for its record count.
+  uint32_t newest_sidecar_seq_on_disk_(bool *wrapped = nullptr) const;
   bool read_disk_header_(tsdb_header_t *header) const;
   bool folded_header_matches_();
 #ifdef USE_TSDB_AGGREGATES
+  void start_aggregates_();
+  void read_aggregates_();
   void publish_aggregates_();
 #endif
   void publish_stats_();
 #ifdef USE_TSDB_DUMP
-  void dump_csv_(uint32_t rows);
+  void start_dump_(uint32_t rows);
+  void read_dump_();
+  void finish_dump_chunk_();
 #endif
 #ifdef USE_TSDB_WEB_EXPORT
   void register_export_();
@@ -248,6 +304,10 @@ class TsdbComponent final : public PollingComponent {
   web_server_base::WebServerBase *web_base_{nullptr};
   // Published by the httpd task, released by the main loop.
   std::atomic<CsvExport *> export_{nullptr};
+  // Allocated at setup, so a download never asks for a large block later.
+  CsvExport *export_workspace_{nullptr};
+  // Whether there is a database, for the httpd task.
+  std::atomic<bool> available_{false};
 #endif
   uint32_t max_file_size_{224 * 1024};
   uint32_t index_stride_{tsdbmath::INDEX_DEFAULT_STRIDE};
@@ -258,11 +318,15 @@ class TsdbComponent final : public PollingComponent {
 #ifdef USE_TSDB_AGGREGATES
   uint32_t aggregate_window_{3600};
   uint32_t aggregate_interval_{300000};
-  uint32_t last_aggregate_{0};
+  uint32_t window_start_{0};
+  uint32_t window_end_{0};
+  std::array<tsdbmath::Aggregate, TSDB_COLUMN_COUNT> windows_{};
+  bool aggregate_due_{true};
 #endif
 #ifdef USE_TSDB_DUMP
   uint32_t dump_rows_{60};
   uint32_t dump_requested_{0};
+  DumpState dump_{};
 #endif
   uint32_t last_reopen_{0};
   uint32_t last_sync_{0};
@@ -307,7 +371,7 @@ class TsdbComponent final : public PollingComponent {
   // Whether the job's result reached the flash: the engine does not report every failed write.
   bool job_durable_{false};
   bool shutting_down_{false};
-  // An interval that fell on a chunk read: taken as soon as the read is done.
+  // An interval that fell on a read: taken as soon as the read is done.
   bool sample_due_{false};
   // Raised by a failed sync and cleared by the next one, never by a successful write.
   bool sync_failed_{false};

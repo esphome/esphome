@@ -82,6 +82,7 @@ static const LogString *memory_mode_to_string(tsdbmath::MemoryMode mode) {
 // failed probes (to rate limit the warning) live in one function-local instance.
 struct FreeSpaceProbe {
   filesystem::Filesystem *fs{nullptr};
+  uint64_t free_bytes{0};
   uint32_t failures{0};
 };
 
@@ -89,6 +90,13 @@ static FreeSpaceProbe &free_space_state() {
   static FreeSpaceProbe state;
   return state;
 }
+
+// The wait for removable media.
+static constexpr uint32_t MEDIA_TIMER_ID = 0;
+static constexpr uint32_t MEDIA_RETRY_MS = 500;
+#ifdef USE_TSDB_AGGREGATES
+static constexpr uint32_t AGGREGATE_TIMER_ID = 1;
+#endif
 
 static_assert(tsdbmath::BLOCK_SIZE == TSDB_BLOCK_SIZE, "esp_tsdb changed TSDB_BLOCK_SIZE");
 static_assert(tsdbmath::BLOCK_HEADER_SIZE == TSDB_BLOCK_HEADER_SIZE, "esp_tsdb changed the block header");
@@ -148,6 +156,17 @@ static bool header_is_sane(const tsdb_header_t &header) {
   return header.max_records <= 100000000UL;
 }
 
+// The engine reports a block it cannot read like the end of the history. Asked again, a
+// finished query moves on or has nothing left.
+bool query_truncated(tsdb_query_t &query) {
+  const uint32_t scanned = query.records_scanned;
+  uint32_t timestamp = 0;
+  int16_t values[TSDB_COLUMN_COUNT];
+  if (tsdb_query_next(&query, &timestamp, values) == ESP_OK)
+    return true;
+  return query.records_scanned == scanned && scanned < query.end_record_idx;
+}
+
 void TsdbComponent::add_column(const char *name, double scale, double offset) {
   TsdbColumn column;
   column.name = StringRef(name);
@@ -194,7 +213,7 @@ bool TsdbComponent::sidecar_advanced_() {
   return true;
 }
 
-uint32_t TsdbComponent::newest_sidecar_seq_on_disk_() const {
+uint32_t TsdbComponent::newest_sidecar_seq_on_disk_(bool *wrapped) const {
   const PathBuffer path_buffer = this->format_path_();
   const char *path = path_buffer.data();
   uint32_t newest = 0;
@@ -210,6 +229,10 @@ uint32_t TsdbComponent::newest_sidecar_seq_on_disk_() const {
     const uint32_t seq = tsdbmath::sidecar_slot_seq(buffer, read);
     if (seq > newest)
       newest = seq;
+    if (wrapped != nullptr && seq != 0 &&
+        tsdbmath::sidecar_slot_wrapped(buffer, offsetof(tsdb_header_t, total_records),
+                                       offsetof(tsdb_header_t, max_records)))
+      *wrapped = true;
   }
   return newest;
 }
@@ -248,6 +271,47 @@ bool TsdbComponent::folded_header_matches_() {
 
 void TsdbComponent::setup() {
   this->disable_loop();  // only needed while a storage job runs
+  // Writes and syncs can rewrite most of the file (seconds on a large history), so
+  // they run on their own task instead of stalling the main loop.
+  if (!this->storage_task_.create(TsdbComponent::storage_task_fn, "tsdb_storage", STORAGE_TASK_STACK_SIZE, this,
+                                  STORAGE_TASK_PRIORITY, false)) {
+    this->mark_failed(LOG_STR("no memory for the storage task"));
+    return;
+  }
+#ifdef USE_TSDB_WEB_EXPORT
+  this->register_export_();
+#endif
+#ifdef USE_TSDB_AGGREGATES
+  if (this->aggregate_interval_ > 0) {
+    // Its own timer: the window moves on whether or not anything is sampled.
+    this->set_interval(AGGREGATE_TIMER_ID, this->aggregate_interval_, [this]() {
+      this->aggregate_due_ = true;
+      this->enable_loop();
+    });
+  }
+#endif
+  if (!this->waiting_for_media_()) {
+    this->start_();
+    return;
+  }
+  // A card reports its media from loop(), after every setup(): open once it is there.
+  this->status_set_warning(LOG_STR("waiting for the storage media"));
+  this->set_interval(MEDIA_TIMER_ID, MEDIA_RETRY_MS, [this]() {
+    if (this->waiting_for_media_())
+      return;
+    this->cancel_interval(MEDIA_TIMER_ID);
+    this->status_clear_warning();
+    this->start_();
+  });
+}
+
+bool TsdbComponent::waiting_for_media_() {
+  uint64_t total = 0;
+  uint64_t free_bytes = 0;
+  return this->filesystem_->space(total, free_bytes) == filesystem::FsError::FS_ERROR_NO_MEDIA;
+}
+
+void TsdbComponent::start_() {
   if (!this->check_filesystem_()) {
     this->log_init_failure_();
     this->fail_setup_(LOG_STR("filesystem not usable"));
@@ -265,15 +329,6 @@ void TsdbComponent::setup() {
     this->last_stats_ = millis();
     this->publish_stats_();
   }
-  // Writes, syncs and clears can rewrite most of the file (seconds on a large history), so
-  // they run on their own task instead of stalling the main loop.
-  if (!this->storage_task_.create(TsdbComponent::storage_task_fn, "tsdb_storage", STORAGE_TASK_STACK_SIZE, this,
-                                  STORAGE_TASK_PRIORITY, false)) {
-    ESP_LOGW(TAG, "%s: no storage task - writing the history on the main loop", this->file_.c_str());
-  }
-#ifdef USE_TSDB_WEB_EXPORT
-  this->register_export_();
-#endif
 }
 
 // Count the failed initialisation so the diagnostics sensor reports it instead
@@ -402,7 +457,11 @@ HistoryState TsdbComponent::inspect_history_(const char *path, const LogString *
   }
   // total_records counts every write, yet esp_tsdb 2.4.4 takes more than two rings of them
   // for corruption and rebuilds the header, losing statistics and record order.
-  if (header.max_records > 0 && header.total_records > header.max_records * 2) {
+  // The recovery copies are ahead of the file after a power loss, and the engine would
+  // silently fall back to the older file header.
+  bool wrapped = header.max_records > 0 && header.total_records > header.max_records * 2;
+  this->newest_sidecar_seq_on_disk_(&wrapped);
+  if (wrapped) {
     *reason = LOG_STR("wrapped more than twice, which esp_tsdb 2.4.4 cannot reopen: zakery292/esp_tsdb#11");
     return HistoryState::HISTORY_STATE_UNREADABLE;
   }
@@ -534,6 +593,9 @@ bool TsdbComponent::open_database_() {
   // Seed the durable-slot baseline from what is on disk now (an unclean shutdown leaves
   // slots the engine will keep using), so the next write must really advance it.
   this->newest_sidecar_seq_ = this->newest_sidecar_seq_on_disk_();
+#ifdef USE_TSDB_WEB_EXPORT
+  this->available_ = true;
+#endif
   return true;
 }
 
@@ -654,6 +716,9 @@ void TsdbComponent::close_database_() {
     ESP_LOGE(TAG, "%s: closing the database failed: %s", this->file_.c_str(), esp_err_to_name(err));
   }
   this->db_ = nullptr;
+#ifdef USE_TSDB_WEB_EXPORT
+  this->available_ = false;
+#endif
 }
 
 // A failed sync closes the handle and every later write returns ESP_ERR_INVALID_STATE.
@@ -683,21 +748,21 @@ void TsdbComponent::reopen_if_lost_() {
   this->status_clear_warning();
 }
 
-uint64_t TsdbComponent::free_space_probe() {
-  uint64_t total = 0;
-  uint64_t free_bytes = 0;
+uint64_t TsdbComponent::free_space_probe() { return free_space_state().free_bytes; }
+
+// The engine takes a failed probe for a full filesystem and caps the history for good, so
+// free space is read before the write, which is skipped when that fails.
+static bool refresh_free_space() {
   FreeSpaceProbe &state = free_space_state();
-  if (state.fs == nullptr || state.fs->space(total, free_bytes) != filesystem::FsError::FS_ERROR_NONE) {
-    // Fail closed: an unreadable free-space value must not disable min_free_bytes.
-    if (state.failures++ % PROBE_LOG_EVERY == 0) {
-      ESP_LOGW(TAG, "free space could not be read - refusing to grow the database");
-    }
-    return 0;
+  uint64_t total = 0;
+  if (state.fs->space(total, state.free_bytes) == filesystem::FsError::FS_ERROR_NONE) {
+    state.failures = 0;
+    return true;
   }
-  // A working probe clears the failure count, so a new outage warns at once
-  // instead of after PROBE_LOG_EVERY more failures.
-  state.failures = 0;
-  return free_bytes;
+  if (state.failures++ % PROBE_LOG_EVERY == 0) {
+    ESP_LOGW(TAG, "free space could not be read - not writing");
+  }
+  return false;
 }
 
 // One scheduled sample was skipped, so the counters and the errors sensor report it like
@@ -710,11 +775,32 @@ void TsdbComponent::note_dropped_() {
 void TsdbComponent::loop() {
   this->consume_job_result_();
 #ifdef USE_TSDB_WEB_EXPORT
-  if (this->service_export_())
-    return;
+  const bool exporting = this->service_export_();
+#else
+  const bool exporting = false;
 #endif
-  if (!this->busy_())
+  if (!this->busy_() && this->db_ != nullptr && !this->shutting_down_)
+    this->service_();
+  if (!this->busy_() && !exporting)
     this->disable_loop();
+}
+
+// Work that does not wait for a sample: the actions, then one bounded read.
+void TsdbComponent::service_() {
+  this->handle_requests_();
+  if (this->db_ == nullptr || this->busy_())
+    return;
+#ifdef USE_TSDB_AGGREGATES
+  if (this->aggregate_due_) {
+    this->start_aggregates_();
+    if (this->busy_())
+      return;
+  }
+#endif
+#ifdef USE_TSDB_DUMP
+  if (this->dump_.active)
+    this->start_job_(StorageJob::STORAGE_JOB_DUMP);
+#endif
 }
 
 void TsdbComponent::update() {
@@ -722,8 +808,10 @@ void TsdbComponent::update() {
   // The storage task holds the engine lock for the whole job; touching the database here
   // would park the main loop behind it, so this interval's sample is dropped and counted.
   if (this->busy_()) {
-    // A download read takes milliseconds: sample right after it instead of losing the interval.
-    if (this->job_ == StorageJob::STORAGE_JOB_EXPORT) {
+    // A read is short: sample right after it instead of losing the interval.
+    const bool reading = this->job_ == StorageJob::STORAGE_JOB_AGGREGATE ||
+                         this->job_ == StorageJob::STORAGE_JOB_DUMP || this->job_ == StorageJob::STORAGE_JOB_EXPORT;
+    if (reading && !this->sample_due_) {
       this->sample_due_ = true;
     } else {
       this->note_dropped_();
@@ -735,13 +823,9 @@ void TsdbComponent::update() {
       this->note_dropped_();
     }
     this->reopen_if_lost_();
-    return;
-  }
-  this->handle_requests_();
-  // A request can fail and drop the handle, or have just started a job; leave the rest of
-  // this pass to the next interval.
-  if (this->db_ == nullptr || this->busy_()) {
-    this->note_dropped_();
+    // Actions requested while there was no database.
+    if (this->db_ != nullptr)
+      this->enable_loop();
     return;
   }
   // A started write runs this once it is done.
@@ -758,11 +842,9 @@ void TsdbComponent::after_write_() {
 
   const uint32_t now = App.get_loop_component_start_time();
 #ifdef USE_TSDB_AGGREGATES
-  if (this->aggregate_interval_ > 0 &&
-      (this->last_aggregate_ == 0 || now - this->last_aggregate_ >= this->aggregate_interval_)) {
-    this->last_aggregate_ = now;
-    this->publish_aggregates_();
-  }
+  // Still due when there was no valid time yet.
+  if (this->aggregate_due_)
+    this->enable_loop();
 #endif
   if (this->last_stats_ == 0 || now - this->last_stats_ >= STATS_INTERVAL_MS) {
     this->last_stats_ = now;
@@ -776,6 +858,9 @@ void TsdbComponent::after_write_() {
 void TsdbComponent::handle_requests_() {
   if (this->clear_requested_) {
     this->clear_requested_ = false;
+#ifdef USE_TSDB_DUMP
+    this->dump_.active = false;  // its rows are about to go
+#endif
     this->start_job_(StorageJob::STORAGE_JOB_CLEAR);
     // The other requests stay queued while the database is busy or was dropped.
     if (this->db_ == nullptr || this->busy_())
@@ -801,10 +886,10 @@ void TsdbComponent::handle_requests_() {
     return;
 
 #ifdef USE_TSDB_DUMP
-  if (this->dump_requested_ > 0) {
+  if (this->dump_requested_ > 0 && !this->dump_.active) {
     const uint32_t rows = this->dump_requested_;
     this->dump_requested_ = 0;
-    this->dump_csv_(rows);
+    this->start_dump_(rows);
   }
 #endif
 }
@@ -1041,15 +1126,10 @@ void TsdbComponent::flush_(bool force) {
   this->start_job_(StorageJob::STORAGE_JOB_SYNC);
 }
 
-// Hands the database to the storage task, or does the job here when there is no task.
+// Hands the database to the storage task.
 void TsdbComponent::start_job_(StorageJob job) {
   this->job_ = job;
   this->storage_state_.store(static_cast<uint8_t>(StorageState::STORAGE_STATE_RUNNING), std::memory_order_release);
-  if (!this->storage_task_.is_created()) {
-    this->run_job_();
-    this->consume_job_result_();
-    return;
-  }
   this->enable_loop();
   xTaskNotify(this->storage_task_.get_handle(), 1, eSetValueWithOverwrite);
 }
@@ -1061,6 +1141,10 @@ void TsdbComponent::run_job_() {
   this->job_durable_ = false;
   switch (this->job_) {
     case StorageJob::STORAGE_JOB_WRITE:
+      if (this->min_free_bytes_ > 0 && !refresh_free_space()) {
+        this->job_error_ = ESP_ERR_NOT_FINISHED;
+        break;
+      }
       this->job_error_ = tsdb_write_h(db, this->pending_timestamp_, this->values_.data());
       // The record block is in the file, but its durable header slot write can fail without
       // the engine reporting it; a reboot would then drop the record from the history.
@@ -1086,6 +1170,16 @@ void TsdbComponent::run_job_() {
     case StorageJob::STORAGE_JOB_EXPORT:
 #ifdef USE_TSDB_WEB_EXPORT
       this->fill_export_chunk_();
+#endif
+      break;
+    case StorageJob::STORAGE_JOB_AGGREGATE:
+#ifdef USE_TSDB_AGGREGATES
+      this->read_aggregates_();
+#endif
+      break;
+    case StorageJob::STORAGE_JOB_DUMP:
+#ifdef USE_TSDB_DUMP
+      this->read_dump_();
 #endif
       break;
   }
@@ -1123,16 +1217,34 @@ void TsdbComponent::consume_job_result_() {
       this->db_ = nullptr;
       break;
     case StorageJob::STORAGE_JOB_EXPORT:
-      if (this->sample_due_ && !this->shutting_down_) {
-        this->sample_due_ = false;
-        this->update();
-      }
+      this->take_due_sample_();
       break;
+    case StorageJob::STORAGE_JOB_AGGREGATE:
+#ifdef USE_TSDB_AGGREGATES
+      this->publish_aggregates_();
+#endif
+      this->take_due_sample_();
+      break;
+    case StorageJob::STORAGE_JOB_DUMP:
+#ifdef USE_TSDB_DUMP
+      this->finish_dump_chunk_();
+#endif
+      this->take_due_sample_();
+      break;
+  }
+}
+
+void TsdbComponent::take_due_sample_() {
+  if (this->sample_due_ && !this->shutting_down_) {
+    this->sample_due_ = false;
+    this->update();
   }
 }
 
 void TsdbComponent::finish_sync_() {
   if (this->job_error_ == ESP_OK && this->job_durable_) {
+    if (this->sync_failed_)
+      this->status_clear_warning();
     this->sync_failed_ = false;
     this->dirty_ = false;
     ESP_LOGD(TAG, "%s: synced after %" PRIu32 " writes", this->file_.c_str(), this->writes_);
@@ -1212,50 +1324,59 @@ void TsdbComponent::dump_config() {
 }
 
 #ifdef USE_TSDB_AGGREGATES
-void TsdbComponent::publish_aggregates_() {
-  if (this->time_ == nullptr || this->aggregate_window_ == 0)
-    return;
+void TsdbComponent::start_aggregates_() {
   // Nothing to publish: skip scanning the window when no aggregate sensor is configured.
   const bool has_aggregates =
       std::any_of(this->aggregates_.begin(), this->aggregates_.end(), [](const TsdbAggregateSensors &sensors) {
         return sensors.average != nullptr || sensors.min != nullptr || sensors.max != nullptr;
       });
-  if (!has_aggregates)
+  if (!has_aggregates || this->time_ == nullptr || this->aggregate_window_ == 0) {
+    this->aggregate_due_ = false;
     return;
+  }
   const ESPTime now = this->time_->now();
   if (!now.is_valid())
-    return;
-  const uint32_t end = static_cast<uint32_t>(now.timestamp);
-  const uint32_t start = end > this->aggregate_window_ ? end - this->aggregate_window_ : 1;
+    return;  // still due, the next sample asks again
+  this->aggregate_due_ = false;
+  this->window_end_ = static_cast<uint32_t>(now.timestamp);
+  this->window_start_ = this->window_end_ > this->aggregate_window_ ? this->window_end_ - this->aggregate_window_ : 1;
+  this->start_job_(StorageJob::STORAGE_JOB_AGGREGATE);
+}
 
-  // The engine aggregates the raw codes: it counts the unknown sentinel, and a
-  // negative scale reverses the order of MIN/MAX. Read the window once and
-  // aggregate the decoded values instead.
-  std::array<tsdbmath::Aggregate, TSDB_COLUMN_COUNT> windows{};
-
-  auto *db = static_cast<tsdb_t *>(this->db_);
-  // Static, like the dump query: the query handle is large and the database lock
-  // keeps the two from running at once.
+// Storage task. The engine aggregates the raw codes: it counts the unknown sentinel, and a
+// negative scale reverses the order of MIN/MAX. Read the window once and aggregate the
+// decoded values instead.
+void TsdbComponent::read_aggregates_() {
+  this->windows_ = {};
+  // Static, like the other queries: the handle is large and only the task queries.
   static tsdb_query_t query = {};
-  if (tsdb_query_init_h(db, &query, start, end, nullptr, 0) != ESP_OK) {
+  this->job_error_ =
+      tsdb_query_init_h(static_cast<tsdb_t *>(this->db_), &query, this->window_start_, this->window_end_, nullptr, 0);
+  if (this->job_error_ != ESP_OK)
+    return;
+  int16_t values[TSDB_COLUMN_COUNT];
+  uint32_t timestamp = 0;
+  while (tsdb_query_next(&query, &timestamp, values) == ESP_OK) {
+    for (size_t index = 0; index < this->columns_.size(); index++) {
+      this->windows_[index].add_raw(values[index], this->columns_[index].scale, this->columns_[index].offset);
+    }
+  }
+  if (query_truncated(query))
+    this->job_error_ = ESP_FAIL;
+  tsdb_query_close(&query);
+}
+
+void TsdbComponent::publish_aggregates_() {
+  if (this->job_error_ != ESP_OK) {
     ESP_LOGW(TAG, "%s: reading the aggregate window failed", this->file_.c_str());
     return;
   }
-  this->values_.resize(this->columns_.size());
-  uint32_t timestamp = 0;
-  while (tsdb_query_next(&query, &timestamp, this->values_.data()) == ESP_OK) {
-    for (size_t index = 0; index < this->columns_.size(); index++) {
-      windows[index].add_raw(this->values_[index], this->columns_[index].scale, this->columns_[index].offset);
-    }
-  }
-  tsdb_query_close(&query);
-
   for (size_t index = 0; index < this->columns_.size(); index++) {
     const TsdbAggregateSensors &sensors = this->aggregates_[index];
     // A window with no valid sample leaves the aggregate unknown.
-    PUBLISH_STATE(sensors.average, static_cast<float>(windows[index].average()));
-    PUBLISH_STATE(sensors.min, static_cast<float>(windows[index].min()));
-    PUBLISH_STATE(sensors.max, static_cast<float>(windows[index].max()));
+    PUBLISH_STATE(sensors.average, static_cast<float>(this->windows_[index].average()));
+    PUBLISH_STATE(sensors.min, static_cast<float>(this->windows_[index].min()));
+    PUBLISH_STATE(sensors.max, static_cast<float>(this->windows_[index].max()));
   }
 }
 #endif  // USE_TSDB_AGGREGATES
@@ -1313,10 +1434,9 @@ void TsdbComponent::publish_stats_() {
 }
 
 #ifdef USE_TSDB_DUMP
-void TsdbComponent::dump_csv_(uint32_t rows) {
-  auto *db = static_cast<tsdb_t *>(this->db_);
+void TsdbComponent::start_dump_(uint32_t rows) {
   tsdb_stats_t stats = {};
-  if (tsdb_get_stats_h(db, &stats) != ESP_OK || stats.total_records == 0) {
+  if (tsdb_get_stats_h(static_cast<tsdb_t *>(this->db_), &stats) != ESP_OK || stats.total_records == 0) {
     ESP_LOGW(TAG, "%s: nothing to dump - the database is empty", this->file_.c_str());
     return;
   }
@@ -1325,21 +1445,6 @@ void TsdbComponent::dump_csv_(uint32_t rows) {
   const uint32_t oldest = stats.oldest_timestamp != 0 ? stats.oldest_timestamp : 1;
   const uint32_t interval_ms = this->get_update_interval();
   const uint32_t interval_s = interval_ms >= 1000 ? interval_ms / 1000 : 1;
-  const uint32_t start = tsdbmath::dump_window_start(end, oldest, rows, interval_s, DUMP_WINDOW_MARGIN);
-
-  uint32_t window_records = 0;
-  if (tsdb_query_count_h(db, start, end, &window_records) != ESP_OK) {
-    ESP_LOGE(TAG, "%s: csv-dump count failed - not dumping", this->file_.c_str());
-    return;
-  }
-  uint32_t window_start = start;
-  uint32_t skip = tsdbmath::dump_skip(window_records, rows);
-  if (tsdbmath::dump_needs_widening(window_records, rows, window_start, oldest)) {
-    ESP_LOGW(TAG, "%s: csv-dump window holds %" PRIu32 " of %" PRIu32 " rows - widening to the whole history",
-             this->file_.c_str(), window_records, rows);
-    window_start = oldest;
-    skip = tsdbmath::dump_skip(stats.total_records, rows);
-  }
 
   // A header that a log line truncates would name fewer columns than the rows carry.
   size_t header_bytes = sizeof("timestamp") - 1;
@@ -1364,28 +1469,88 @@ void TsdbComponent::dump_csv_(uint32_t rows) {
   ESP_LOGI(TAG, "%s: csv-dump begin (newest %" PRIu32 " records)", this->file_.c_str(), rows);
   ESP_LOGI(TAG, "%s", header);
 
+  this->dump_ = {};
+  this->dump_.active = true;
+  this->dump_.next = tsdbmath::dump_window_start(end, oldest, rows, interval_s, DUMP_WINDOW_MARGIN);
+  this->dump_.end = end;
+  this->dump_.oldest = oldest;
+  this->dump_.records = stats.total_records;
+  this->dump_.remaining = rows;
+}
+
+// Storage task: sizes the window once, then collects the next rows. Logging stays on the
+// main loop, which drops nothing.
+void TsdbComponent::read_dump_() {
+  DumpState &dump = this->dump_;
+  dump.count = 0;
+  // Static, like the other queries: the handle is large and only the task queries.
   static tsdb_query_t query = {};
-  if (tsdb_query_init_h(db, &query, window_start, end, nullptr, 0) != ESP_OK) {
-    ESP_LOGE(TAG, "%s: csv-dump query failed", this->file_.c_str());
+  auto *db = static_cast<tsdb_t *>(this->db_);
+  int16_t values[TSDB_COLUMN_COUNT];
+  uint32_t timestamp = 0;
+  if (!dump.counted) {
+    dump.counted = true;
+    if (tsdb_query_init_h(db, &query, dump.next, dump.end, nullptr, 0) != ESP_OK) {
+      dump.failed = true;
+      return;
+    }
+    uint32_t window_records = 0;
+    while (tsdb_query_next(&query, &timestamp, values) == ESP_OK)
+      window_records++;
+    dump.failed = query_truncated(query);
+    tsdb_query_close(&query);
+    if (dump.failed)
+      return;
+    dump.skip = tsdbmath::dump_skip(window_records, dump.remaining);
+    // Too few rows in the window: the history has gaps, so read all of it.
+    if (tsdbmath::dump_needs_widening(window_records, dump.remaining, dump.next, dump.oldest)) {
+      dump.next = dump.oldest;
+      dump.skip = tsdbmath::dump_skip(dump.records, dump.remaining);
+    }
+  }
+  if (tsdb_query_init_h(db, &query, dump.next, dump.end, nullptr, 0) != ESP_OK) {
+    dump.failed = true;
     return;
   }
-
-  uint32_t timestamp = 0;
-  // Reuse the write buffer so a dump does not allocate.
-  this->values_.resize(this->columns_.size());
-  uint32_t seen = 0;
-  uint32_t count = 0;
-  while (count < rows && tsdb_query_next(&query, &timestamp, this->values_.data()) == ESP_OK) {
-    // A widened window reads the whole history to find the newest rows: keep the watchdog fed.
-    App.feed_wdt();
-    if (seen++ < skip)
+  uint32_t passed = 0;  // rows of dump.next met in this query
+  bool full = false;
+  while (!(full = dump.count == DumpState::ROWS || dump.count == dump.remaining) &&
+         tsdb_query_next(&query, &timestamp, values) == ESP_OK) {
+    // Several rows can share a second: skip those of the resume point already read.
+    if (timestamp != dump.next) {
+      dump.next = timestamp;
+      dump.sent_at_next = 0;
+      passed = 0;
+    }
+    if (passed++ < dump.sent_at_next)
       continue;
+    dump.sent_at_next++;
+    if (dump.skip > 0) {
+      dump.skip--;
+      continue;
+    }
+    dump.timestamps[dump.count] = timestamp;
+    std::copy_n(values, this->columns_.size(), dump.values[dump.count].begin());
+    dump.count++;
+  }
+  if (!full) {
+    dump.done = true;
+    dump.failed = query_truncated(query);
+  }
+  tsdb_query_close(&query);
+}
+
+void TsdbComponent::finish_dump_chunk_() {
+  DumpState &dump = this->dump_;
+  if (!dump.active)
+    return;
+  for (uint32_t row = 0; row < dump.count; row++) {
     char line[CSV_LINE_SIZE];
-    int length = snprintf(line, sizeof(line), "%" PRIu32, timestamp);
-    for (size_t index = 0; index < this->values_.size() && length > 0 && length < static_cast<int>(sizeof(line));
+    int length = snprintf(line, sizeof(line), "%" PRIu32, dump.timestamps[row]);
+    for (size_t index = 0; index < this->columns_.size() && length > 0 && length < static_cast<int>(sizeof(line));
          index++) {
       const double value =
-          tsdbmath::decode(this->values_[index], this->columns_[index].scale, this->columns_[index].offset);
+          tsdbmath::decode(dump.values[row][index], this->columns_[index].scale, this->columns_[index].offset);
       length += snprintf(line + length, sizeof(line) - static_cast<size_t>(length), ",%.4f", value);
     }
     // snprintf() reports the length it would have written, so a row the buffer or a log
@@ -1395,13 +1560,21 @@ void TsdbComponent::dump_csv_(uint32_t rows) {
           TAG,
           "%s: csv-dump row does not fit a log line - stopping, shorten the column names or lower the column count",
           this->file_.c_str());
-      break;
+      dump.active = false;
+      return;
     }
     ESP_LOGI(TAG, "%s", line);
-    count++;
+    dump.remaining--;
+    dump.printed++;
   }
-  tsdb_query_close(&query);
-  ESP_LOGI(TAG, "%s: csv-dump end (%" PRIu32 " rows)", this->file_.c_str(), count);
+  if (dump.failed) {
+    ESP_LOGE(TAG, "%s: csv-dump stopped - the history could not be read", this->file_.c_str());
+  } else if (dump.done || dump.remaining == 0) {
+    ESP_LOGI(TAG, "%s: csv-dump end (%" PRIu32 " rows)", this->file_.c_str(), dump.printed);
+  } else {
+    return;
+  }
+  dump.active = false;
 }
 #endif  // USE_TSDB_DUMP
 

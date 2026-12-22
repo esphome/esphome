@@ -10,6 +10,8 @@
 #include <cinttypes>
 #include <cstdio>
 #include <cstring>
+#include <new>
+#include <utility>
 
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
@@ -36,21 +38,44 @@ class TsdbExportHandler final : public AsyncWebHandler {
 };
 
 void TsdbComponent::register_export_() {
+  this->export_workspace_ = new (std::nothrow) CsvExport();  // NOLINT(cppcoreguidelines-owning-memory)
   // Lives as long as the server, like the component it serves.
   this->web_base_->add_handler(new TsdbExportHandler(this));  // NOLINT(cppcoreguidelines-owning-memory)
 }
 
 // Runs on the httpd task, which handles one request at a time.
 void TsdbComponent::handle_export_request(AsyncWebServerRequest *request) {
-  if (this->export_.load(std::memory_order_acquire) != nullptr) {
-    request->send(503, "text/plain; charset=utf-8", "A history download is already running");
+  static constexpr const char *const TEXT = "text/plain; charset=utf-8";
+  uint32_t from = 0;
+  uint32_t to = UINT32_MAX;
+  for (auto [name, bound] : {std::pair<const char *, uint32_t *>{"from", &from}, {"to", &to}}) {
+    if (!request->hasArg(name))
+      continue;
+    const auto value = parse_number<uint32_t>(request->arg(name).c_str());
+    if (!value.has_value()) {
+      request->send(400, TEXT, "from and to are Unix timestamps in seconds");
+      return;
+    }
+    *bound = *value;
+  }
+  if (!this->available_) {
+    request->send(503, TEXT, "The history is not available");
     return;
   }
-  auto *job = new CsvExport();  // NOLINT(cppcoreguidelines-owning-memory)
-  if (request->hasArg("from"))
-    job->next = parse_number<uint32_t>(request->arg("from").c_str()).value_or(0);
-  if (request->hasArg("to"))
-    job->to = parse_number<uint32_t>(request->arg("to").c_str()).value_or(UINT32_MAX);
+  if (this->export_.load(std::memory_order_acquire) != nullptr) {
+    request->send(503, TEXT, "A history download is already running");
+    return;
+  }
+  CsvExport *job = this->export_workspace_;
+  auto *stream = new (std::nothrow) AsyncStreamResponse();  // NOLINT(cppcoreguidelines-owning-memory)
+  if (job == nullptr || stream == nullptr) {
+    delete stream;  // NOLINT(cppcoreguidelines-owning-memory)
+    request->send(503, TEXT, "Out of memory");
+    return;
+  }
+  job->reset();
+  job->next = from;
+  job->to = to;
 
   const HttpHeader headers[] = {
       {"Transfer-Encoding", "chunked"},
@@ -58,7 +83,7 @@ void TsdbComponent::handle_export_request(AsyncWebServerRequest *request) {
       {"Cache-Control", "no-store"},
       {"Connection", "close"},
   };
-  job->stream = new AsyncStreamResponse();  // NOLINT(cppcoreguidelines-owning-memory)
+  job->stream = stream;
   job->stream->begin(request, HTTPD_200, "text/csv; charset=utf-8", headers);
   this->export_.store(job, std::memory_order_release);
   this->enable_loop_soon_any_context();
@@ -82,7 +107,6 @@ bool TsdbComponent::service_export_() {
   stream->loop();
   if (!reading && stream->is_closing() && stream->safe_to_delete()) {
     delete stream;  // NOLINT(cppcoreguidelines-owning-memory)
-    delete job;     // NOLINT(cppcoreguidelines-owning-memory)
     this->export_.store(nullptr, std::memory_order_release);
     return false;
   }
@@ -110,7 +134,8 @@ void TsdbComponent::fill_export_chunk_() {
   CsvExport &job = *this->export_.load(std::memory_order_acquire);
   char *const payload = job.data + CsvExport::HEAD_SIZE;
   size_t used = 0;
-  if (!job.header_written) {
+  const bool first = !job.header_written;
+  if (first) {
     job.header_written = true;
     used = snprintf(payload, CsvExport::PAYLOAD_SIZE, "timestamp");
     for (const TsdbColumn &column : this->columns_)
@@ -118,11 +143,22 @@ void TsdbComponent::fill_export_chunk_() {
     used += snprintf(payload + used, CsvExport::PAYLOAD_SIZE - used, "\r\n");
   }
 
+  // A full ring drops its oldest rows as it goes: rows not sent yet must not be among them.
+  auto *db = static_cast<tsdb_t *>(this->db_);
+  tsdb_stats_t stats = {};
+  if (tsdb_get_stats_h(db, &stats) != ESP_OK) {
+    job.failed = true;
+  } else if (!first && stats.total_evictions != job.evictions && stats.oldest_timestamp >= job.next) {
+    ESP_LOGW(TAG, "%s: the history overtook a download", this->file_.c_str());
+    job.failed = true;
+  }
+  job.evictions = stats.total_evictions;
+
   bool full = false;
-  if (job.next <= job.to) {
+  if (!job.failed && job.next <= job.to) {
     // Static, like the other queries: the handle is large and the engine lock serializes them.
     static tsdb_query_t query = {};
-    if (tsdb_query_init_h(static_cast<tsdb_t *>(this->db_), &query, job.next, job.to, nullptr, 0) != ESP_OK) {
+    if (tsdb_query_init_h(db, &query, job.next, job.to, nullptr, 0) != ESP_OK) {
       ESP_LOGW(TAG, "%s: reading the history for a download failed", this->file_.c_str());
       job.failed = true;
     } else {
@@ -147,6 +183,10 @@ void TsdbComponent::fill_export_chunk_() {
                                              column.scale, column.offset);
         }
         used += snprintf(payload + used, CsvExport::PAYLOAD_SIZE - used, "\r\n");
+      }
+      if (!full && query_truncated(query)) {
+        ESP_LOGW(TAG, "%s: reading the history for a download failed", this->file_.c_str());
+        job.failed = true;
       }
       tsdb_query_close(&query);
     }

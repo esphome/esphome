@@ -276,4 +276,13 @@ TEST(TsdbMath, CsvFieldFitsTheExtremes) {
   EXPECT_GT(tsdbmath::format_csv_field(out, sizeof(out), -1, 1e300, 1e300), 0u);
 }
 
+TEST(TsdbMath, SidecarSlotWrapped) {
+  uint8_t slot[64] = {0x31};  // not a TSH1 magic: the header starts at byte 16
+  slot[16] = 21;              // total_records
+  slot[20] = 10;              // max_records
+  EXPECT_TRUE(tsdbmath::sidecar_slot_wrapped(slot, 0, 4));
+  slot[16] = 20;
+  EXPECT_FALSE(tsdbmath::sidecar_slot_wrapped(slot, 0, 4));
+}
+
 }  // namespace esphome::tsdb::testing
