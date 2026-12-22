@@ -523,6 +523,15 @@ def test_variable_stays_at_setup_scope() -> None:
     assert str(CORE.main_statements[-1]) == "uint16_t * chains_ptr = 0;"
 
 
+def test_static_const_array_is_set_in_setup() -> None:
+    """Its values can be lambdas, which must not run before setup()."""
+    CORE.main_statements = []
+    cg.static_const_array(ID("stops", is_declaration=True, type=ct.uint8), [1, 2])
+
+    assert isinstance(CORE.main_statements[-1], cg.SetupScopeStatement)
+    assert str(CORE.main_statements[-1]) == "static const uint8_t stops[] = {1, 2};"
+
+
 class TestProgmemArray:
     def test_align_is_emitted(self) -> None:
         """``align`` prefixes the declaration with ``alignas``."""

@@ -1269,33 +1269,39 @@ class EsphomeCore:
         from esphome.cpp_generator import (
             ComponentMarker,
             LineComment,
+            RawStatement,
             SetupScopeStatement,
             statement,
         )
 
         # setup() is cut into [&]() {...}(); lambdas of whole config entries. An entry with a
         # SetupScopeStatement stays at setup() scope, as does the code before the first entry.
+        # An entry can await while a raw { block is open and others' code lands inside it, so
+        # nothing is cut while one is open, and a lambda holding a setup() scope entry is not made.
         out: list[str] = []
         chunk: list[str] = []
         group: list[str] = []
-        chunk_has_code = group_has_code = False
+        chunk_has_code = group_has_code = chunk_flat = False
         flat = True
+        depth = 0
 
         def flush_chunk() -> None:
-            nonlocal chunk_has_code
-            out.extend(("[&]() {", *chunk, "}();") if chunk_has_code else chunk)
+            nonlocal chunk_has_code, chunk_flat
+            wrap = chunk_has_code and not chunk_flat
+            out.extend(("[&]() {", *chunk, "}();") if wrap else chunk)
             chunk.clear()
-            chunk_has_code = False
+            chunk_has_code = chunk_flat = False
 
         def end_group() -> None:
-            nonlocal chunk_has_code, group_has_code
-            if flat:
+            nonlocal chunk_has_code, chunk_flat, group_has_code
+            if flat and not depth:
                 flush_chunk()
                 out.extend(group)
             else:
                 chunk.extend(group)
                 chunk_has_code |= group_has_code
-                if len(chunk) >= SETUP_CHUNK_STATEMENTS:
+                chunk_flat |= flat
+                if len(chunk) >= SETUP_CHUNK_STATEMENTS and not depth:
                     flush_chunk()
             group.clear()
             group_has_code = False
@@ -1308,7 +1314,10 @@ class EsphomeCore:
                 flat = True
             if not isinstance(exp, LineComment):
                 group_has_code = True
-            group.append(str(statement(exp)).rstrip())
+            text = str(statement(exp)).rstrip()
+            if isinstance(exp, RawStatement):
+                depth += text.count("{") - text.count("}")
+            group.append(text)
         end_group()
         flush_chunk()
         return "\n".join(out) + "\n\n"

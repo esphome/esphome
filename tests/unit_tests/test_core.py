@@ -1204,6 +1204,37 @@ M = ComponentMarker
             ],
             id="full_lambda_ends_after_whole_entry",
         ),
+        pytest.param(
+            [
+                M("a:"),
+                RawStatement("{"),
+                RawStatement("a1();"),
+                M("b:"),
+                RawStatement("b();"),
+                RawStatement("a2();"),
+                RawStatement("}"),
+                M("c:"),
+                RawStatement("c();"),
+            ],
+            ["[&]() {", "// a:", "{", "a1();", "// b:", "b();", "a2();", "}", "}();"]
+            + ["[&]() {", "// c:", "c();", "}();"],
+            id="open_block_is_never_cut",
+        ),
+        pytest.param(
+            [
+                M("a:"),
+                RawStatement("{"),
+                M("v:"),
+                SetupScopeStatement(RawStatement("int v = 1;")),
+                M("a2:"),
+                RawStatement("}"),
+                M("b:"),
+                RawStatement("b(v);"),
+            ],
+            ["// a:", "{", "// v:", "int v = 1;", "// a2:", "}"]
+            + ["[&]() {", "// b:", "b(v);", "}();"],
+            id="setup_scope_entry_in_open_block_stays_flat",
+        ),
     ],
 )
 def test_cpp_main_section_chunks(

@@ -517,7 +517,7 @@ def progmem_array(id_, rhs, *, align: int | None = None) -> "MockObj":
     rhs = safe_exp(rhs)
     obj = MockObj(id_, ".")
     assignment = ProgmemAssignmentExpression(id_.type, id_, rhs, align=align)
-    # File scope, so code in the other setup() lambdas can use it
+    # File scope, so every setup() lambda can use it; constexpr, so nothing runs early
     CORE.add_global_after_includes(assignment)
     CORE.register_variable(id_, obj)
     return obj
@@ -870,8 +870,8 @@ def static_storage(
 def static_const_array(id_, rhs) -> "MockObj":
     rhs = safe_exp(rhs)
     obj = MockObj(id_, ".")
-    assignment = StaticConstAssignmentExpression(id_.type, id_, rhs)
-    CORE.add_global_after_includes(assignment)
+    # Its values can be lambdas (LVGL gradients), so it is set in setup(), at a scope every lambda sees
+    CORE.add(SetupScopeStatement(StaticConstAssignmentExpression(id_.type, id_, rhs)))
     CORE.register_variable(id_, obj)
     return obj
 
