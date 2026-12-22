@@ -445,15 +445,16 @@ bool LD2410SComponent::set_parameter(Parameter parameter, uint8_t value) {
   }
   // In presence the module measures once every status / distance wake-ups (integer division): a distance frequency
   // above the status frequency holds presence for hours, and a remainder makes the hold shorter than no_delay
-  const bool status_changed = parameter == Parameter::PARAMETER_STATUS_FREQUENCY;
-  if (status_changed || parameter == Parameter::PARAMETER_DISTANCE_FREQUENCY) {
+  if (parameter == Parameter::PARAMETER_STATUS_FREQUENCY || parameter == Parameter::PARAMETER_DISTANCE_FREQUENCY) {
     const uint8_t status = after(Parameter::PARAMETER_STATUS_FREQUENCY);
     const uint8_t distance = after(Parameter::PARAMETER_DISTANCE_FREQUENCY);
     if (distance == 0 || status % distance != 0) {
+      // Changing one value at a time can need a step in between (8/8 Hz to 3/1.5 Hz), so name the value that always
+      // fits instead of the one to change first
       ESP_LOGW(TAG,
-               "Status reporting frequency %u dHz must be a whole multiple of the distance reporting frequency %u dHz, "
-               "change the %s first",
-               status, distance, status_changed ? LOG_STR_LITERAL("distance") : LOG_STR_LITERAL("status"));
+               "Status reporting frequency %.1f Hz must be a whole multiple of the distance reporting frequency "
+               "%.1f Hz; a distance reporting frequency of 0.5 Hz fits every status reporting frequency",
+               status * 0.1f, distance * 0.1f);
       return false;
     }
   }
@@ -729,11 +730,12 @@ void LD2410SComponent::run_sequence_(uint32_t now) {
       // Leave configuration mode whatever state the module is in, then begin again
       this->send_command_(CONFIG_MODE_END_CMD);
       // The module has no watchdog: once it locked up, only switching its power off and on brings it back. A lost
-      // link or a rejected write is not counted, only a module that stopped answering.
+      // link or a rejected write is not counted; a command it keeps rejecting is, as setup then never finishes either
       if (this->failed_inits_ < MAX_FAILED_INITS) {
         this->failed_inits_++;
         if (this->failed_inits_ == MAX_FAILED_INITS) {
-          ESP_LOGE(TAG, "The module does not answer, switch its power off and on");
+          ESP_LOGE(TAG, "The module did not finish setup %u times in a row, switch its power off and on",
+                   MAX_FAILED_INITS);
           this->status_set_error();
         }
       }
@@ -1087,10 +1089,7 @@ bool LD2410SComponent::handle_parameters_(const uint8_t *values, uint16_t len) {
                encode_uint32(v[3], v[2], v[1], v[0]));
       this->parameters_known_ = false;
 #ifdef USE_NUMBER
-      // A value a number showed before the module answered is not confirmed
-      for (auto *number : this->numbers_) {
-        PUBLISH_STATE(number, NAN);
-      }
+      this->unpublish_numbers_();  // a value a number showed before the module answered is not confirmed
 #endif
       return true;
     }
@@ -1139,6 +1138,10 @@ bool LD2410SComponent::handle_version_(const uint8_t *values, uint16_t len) {
   this->firmware_supported_ = memcmp(firmware, supported, sizeof(firmware)) == 0;
   if (!this->firmware_supported_) {
     ESP_LOGW(TAG, "Firmware %s is not 1.1.1, no command other than leaving configuration mode is sent", version);
+#if defined(USE_NUMBER) && defined(USE_LD2410S_PARAMETERS)
+    // The parameters are not read on this firmware, so values shown for an earlier module would stay forever
+    this->unpublish_numbers_();
+#endif
   }
 #ifdef USE_LD2410S_VERSION
   PUBLISH_STATE(this->version_text_sensor_, version);
@@ -1330,6 +1333,14 @@ void LD2410SComponent::publish_target_(bool target, uint16_t distance) {
   SAFE_PUBLISH_SENSOR(this->distance_sensor_, target ? distance : 0);
 #endif
 }
+
+#if defined(USE_NUMBER) && defined(USE_LD2410S_PARAMETERS)
+void LD2410SComponent::unpublish_numbers_() {
+  for (auto *number : this->numbers_) {
+    PUBLISH_STATE(number, NAN);
+  }
+}
+#endif
 
 #ifdef USE_LD2410S_PARAMETERS
 void LD2410SComponent::publish_parameters_() {
