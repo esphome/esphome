@@ -87,11 +87,8 @@ bool WiFiComponent::wifi_apply_power_save_() {
   int ret = cyw43_wifi_pm(&cyw43_state, pm);
   bool success = ret == 0;
 #ifdef USE_WIFI_POWER_SAVE_LISTENERS
-  if (success) {
-    for (auto *listener : this->power_save_listeners_) {
-      listener->on_wifi_power_save(this->power_save_);
-    }
-  }
+  if (success)
+    this->power_save_callbacks_.call(this->power_save_);
 #endif
   return success;
 }
