@@ -16,7 +16,6 @@ from esphome.components.esp32 import (
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_HIGH_VOLTAGE_REFERENCE,
-    CONF_ID,
     CONF_IIR_FILTER,
     CONF_LOW_VOLTAGE_REFERENCE,
     CONF_MEASUREMENT_DURATION,
@@ -24,7 +23,6 @@ from esphome.const import (
     CONF_SLEEP_DURATION,
     CONF_VOLTAGE_ATTENUATION,
 )
-from esphome.core import TimePeriod
 from esphome.types import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
@@ -244,12 +242,12 @@ CONFIG_SCHEMA = cv.All(
             cv.GenerateID(): cv.declare_id(ESP32TouchComponent),
             cv.Optional(CONF_SETUP_MODE, default=False): cv.boolean,
             # common options
-            cv.Optional(CONF_SLEEP_DURATION, default="27306us"): cv.All(
-                cv.positive_time_period, cv.Range(max=TimePeriod(microseconds=436906))
+            cv.Optional(CONF_SLEEP_DURATION, default="27306us"): cv.time_period_range(
+                cv.positive_time_period, max="436906us"
             ),
-            cv.Optional(CONF_MEASUREMENT_DURATION, default="8192us"): cv.All(
-                cv.positive_time_period, cv.Range(max=TimePeriod(microseconds=8192))
-            ),
+            cv.Optional(
+                CONF_MEASUREMENT_DURATION, default="8192us"
+            ): cv.time_period_range(cv.positive_time_period, max="8192us"),
             cv.Optional(CONF_LOW_VOLTAGE_REFERENCE, default="0.5V"): validate_voltage(
                 LOW_VOLTAGE_REFERENCE
             ),
@@ -311,8 +309,7 @@ async def to_code(config: ConfigType) -> None:
     # New unified touch sensor driver
     include_builtin_idf_component("esp_driver_touch_sens")
 
-    touch = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(touch, config)
+    touch = await cg.new_component(config)
 
     cg.add(touch.set_setup_mode(config[CONF_SETUP_MODE]))
 

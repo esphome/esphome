@@ -75,3 +75,4 @@ async def logger_connect(host: str) -> int | None:
     except BleakCharacteristicNotFoundError:
         _LOGGER.error("Device %s has no NUS characteristic", host)
         return 1
+    return None

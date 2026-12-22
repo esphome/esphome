@@ -22,15 +22,12 @@ MARKERS: list[str] = [
 
 CONFIG_SCHEMA = PYLONTECH_COMPONENT_SCHEMA.extend(
     {cv.GenerateID(): cv.declare_id(PylontechTextSensor)}
-).extend({cv.Optional(marker): text_sensor.text_sensor_schema() for marker in MARKERS})
+).extend(cv.indexed_keys(MARKERS, text_sensor.text_sensor_schema()))
 
 
 async def to_code(config: ConfigType) -> None:
     bat = cg.new_Pvariable(config[CONF_ID], config[CONF_BATTERY])
 
-    for marker in MARKERS:
-        if marker_config := config.get(marker):
-            var = await text_sensor.new_text_sensor(marker_config)
-            cg.add(getattr(bat, f"set_{marker}_text_sensor")(var))
+    await text_sensor.sub_text_sensors(config, hub=bat).each(*MARKERS)
 
     await register_listener(config, bat)

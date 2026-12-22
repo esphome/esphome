@@ -1,0 +1,41 @@
+# Package: a typical device config, for sizes only.
+esphome:
+  name: ${name}
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+api:
+ota:
+  - platform: esphome
+logger:
+sensor:
+  - platform: uptime
+    name: Uptime
+  - platform: wifi_signal
+    name: Signal
+  - platform: template
+    name: Temp
+    lambda: 'return 21.5;'
+    update_interval: 10s
+    filters:
+      - sliding_window_moving_average:
+          window_size: 6
+          send_every: 3
+    on_value:
+      - if:
+          condition:
+            lambda: 'return x > 30;'
+          then:
+            - logger.log: hot
+binary_sensor:
+  - platform: status
+    name: Status
+  - platform: template
+    name: Door
+    lambda: 'return false;'
+    on_press:
+      - logger.log: opened
+switch:
+  - platform: template
+    name: Relay
+    optimistic: true

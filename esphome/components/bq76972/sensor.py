@@ -23,7 +23,7 @@ TEMPERATURE_KEYS = [
     "ddsg_temperature",
 ]
 
-CELL_VOLTAGE_KEYS = [f"cell_{i}_voltage" for i in range(1, 17)]
+CELL_VOLTAGE_KEYS = cv.numbered_keys("cell_{}_voltage", 16)
 
 voltage_sensor_schema = sensor.sensor_schema(kind=sensor.VOLTAGE, accuracy_decimals=3)
 
@@ -33,8 +33,8 @@ CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_BQ76972_ID): cv.use_id(BQ76972Component),
         cv.Optional(CONF_STACK_VOLTAGE): voltage_sensor_schema,
-        **{cv.Optional(key): voltage_sensor_schema for key in CELL_VOLTAGE_KEYS},
-        **{cv.Optional(key): temp_sensor_schema for key in TEMPERATURE_KEYS},
+        **cv.indexed_keys(CELL_VOLTAGE_KEYS, voltage_sensor_schema),
+        **cv.indexed_keys(TEMPERATURE_KEYS, temp_sensor_schema),
     }
 )
 
@@ -42,15 +42,7 @@ CONFIG_SCHEMA = cv.Schema(
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_BQ76972_ID])
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_STACK_VOLTAGE, hub.set_stack_voltage_sensor)
-
-    for idx, key in enumerate(TEMPERATURE_KEYS):
-        if (conf := config.get(key)) is not None:
-            sens = await sensor.new_sensor(conf)
-            cg.add(hub.set_temperature_sensor(sens, idx))
-
-    for idx, key in enumerate(CELL_VOLTAGE_KEYS):
-        if (conf := config.get(key)) is not None:
-            sens = await sensor.new_sensor(conf)
-            cg.add(hub.set_cell_sensor(sens, idx))
+    sensors = sensor.sub_sensors(config, hub=hub)
+    await sensors(CONF_STACK_VOLTAGE)
+    await sensors.indexed(TEMPERATURE_KEYS, prefix="temperature")
+    await sensors.indexed(CELL_VOLTAGE_KEYS, prefix="cell_voltage")

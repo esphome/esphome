@@ -17,7 +17,6 @@ from esphome.components.zephyr.const import (
     KEY_PM_STATIC,
 )
 import esphome.config_validation as cv
-from esphome.const import CONF_ID
 from esphome.core import CORE, CoroPriority, coroutine_with_priority
 from esphome.types import ConfigType
 
@@ -72,9 +71,8 @@ def _partition_address() -> int:
     return flash_size - PARTITION_SIZE
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     _partition_address()
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
@@ -120,5 +118,4 @@ async def to_code(config: ConfigType) -> None:
         }};
         """
     )
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    await cg.new_component(config)

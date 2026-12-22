@@ -1,0 +1,77 @@
+# genibus_ble + grundfos_alpha master against the simulator, built from the PR checkout. Every 120 s it queues a
+# 36-byte class 2 GET (28 IDs) to check that a long request is split over two writes.
+esphome:
+  name: genimaster
+
+esp32:
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
+
+logger:
+  level: VERBOSE
+  hardware_uart: USB_SERIAL_JTAG
+  logs:
+    esp32_ble_tracker: INFO
+    ble_device_base: INFO
+    esp32_ble: DEBUG
+    esp32_ble_client: DEBUG
+    ble_client: DEBUG
+    scheduler: DEBUG
+    component: DEBUG
+    app: DEBUG
+    esp32: DEBUG
+    preferences: DEBUG
+    logger: DEBUG
+    esp-idf: DEBUG
+
+esp32_ble_tracker:
+
+ble_client:
+  - mac_address: !secret geni_sim_mac
+    id: blec
+
+genibus_ble:
+  id: bus
+  ble_client_id: blec
+
+grundfos_alpha:
+  id: pump
+  genibus_id: bus
+  update_interval: 5s
+
+sensor:
+  - platform: grundfos_alpha
+    grundfos_alpha_id: pump
+    flow:
+      name: Pump flow
+    head:
+      name: Pump head
+    medium_temperature:
+      name: Pump medium temperature
+    voltage:
+      name: Pump voltage
+    current:
+      name: Pump current
+    power:
+      name: Pump power
+    speed:
+      name: Pump speed
+
+interval:
+  - interval: 30s
+    then:
+      - lambda: |-
+          ESP_LOGI("heap", "HEAP free=%u min=%u largest=%u", (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                   (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+                   (unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+  - interval: 120s
+    then:
+      - lambda: |-
+          uint8_t apdu[30] = {0x02, 0x1C};
+          for (int i = 0; i < 28; i++)
+            apdu[2 + i] = 100 + i;
+          if (id(bus).is_connected() && !id(bus).is_busy(id(pump))) {
+            bool ok = id(bus).send(id(pump), apdu);
+            ESP_LOGI("chk", "LONG request queued: %d", ok);
+          }

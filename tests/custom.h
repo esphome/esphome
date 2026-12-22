@@ -69,6 +69,6 @@ class CustomNativeAPI : public Component, public CustomAPIDevice {
     // no args
     call_homeassistant_service("homeassistant.restart");
   }
-  void on_light_state(std::string state) { ESP_LOGD("custom_api", "Got state %s", state.c_str()); }
-  void on_brightness_state(std::string state) { ESP_LOGD("custom_api", "Got attribute state %s", state.c_str()); }
+  void on_light_state(StringRef state) { ESP_LOGD("custom_api", "Got state %s", state.c_str()); }
+  void on_brightness_state(StringRef state) { ESP_LOGD("custom_api", "Got attribute state %s", state.c_str()); }
 };

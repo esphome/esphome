@@ -91,6 +91,7 @@ sprinkler:
     main_switch: Garden Sprinklers
     auto_advance_switch: Garden Sprinklers Auto Advance
     reverse_switch: Garden Sprinklers Reverse
+    multiplier_number: Garden Multiplier
     valve_overlap: 5s
     valves:
       - valve_switch: Garden Valve 0

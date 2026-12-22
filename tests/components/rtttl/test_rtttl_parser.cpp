@@ -1,9 +1,17 @@
+#ifdef USE_HOST
 #include <gtest/gtest.h>
 
 #include <cmath>
 #include <cstdint>
 #include <numbers>
 #include <string>
+
+#include "rtttl_with_speaker.h"
+// Same Rtttl layout in every test file, which share the test binary
+#define USE_ESP32
+#define USE_SPEAKER
+#define USE_OUTPUT
+#define USE_RTTTL_FINISHED_PLAYBACK_CALLBACK
 
 #include "esphome/components/rtttl/rtttl.h"
 
@@ -151,3 +159,4 @@ TEST(RtttlParser, RejectsASongWithoutAName) {
 }
 
 }  // namespace esphome::rtttl::testing
+#endif  // USE_HOST

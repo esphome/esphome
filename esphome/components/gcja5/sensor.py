@@ -82,23 +82,19 @@ CONFIG_SCHEMA = (
 FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
     "gcja5", baud_rate=9600, require_rx=True, parity="EVEN"
 )
-TYPES = {
-    CONF_PM_1_0: "set_pm_1_0_sensor",
-    CONF_PM_2_5: "set_pm_2_5_sensor",
-    CONF_PM_10_0: "set_pm_10_0_sensor",
-    CONF_PMC_0_3: "set_pmc_0_3_sensor",
-    CONF_PMC_0_5: "set_pmc_0_5_sensor",
-    CONF_PMC_1_0: "set_pmc_1_0_sensor",
-    CONF_PMC_2_5: "set_pmc_2_5_sensor",
-    CONF_PMC_5_0: "set_pmc_5_0_sensor",
-    CONF_PMC_10_0: "set_pmc_10_0_sensor",
-}
 
 
 async def to_code(config: ConfigType) -> None:
     var = await uart.new_uart_component(config)
 
-    for key, funcName in TYPES.items():
-        if key in config:
-            sens = await sensor.new_sensor(config[key])
-            cg.add(getattr(var, funcName)(sens))
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_PM_1_0,
+        CONF_PM_2_5,
+        CONF_PM_10_0,
+        CONF_PMC_0_3,
+        CONF_PMC_0_5,
+        CONF_PMC_1_0,
+        CONF_PMC_2_5,
+        CONF_PMC_5_0,
+        CONF_PMC_10_0,
+    )
