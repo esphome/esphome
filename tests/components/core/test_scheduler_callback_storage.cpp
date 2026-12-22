@@ -51,6 +51,45 @@ TEST(SchedulerCallbackStorage, InlineAndBoxedCallbacksSeeTheirCaptures) {
   EXPECT_EQ(run_words<SchedulerCallback::INLINE_WORDS>(), 321u);
 }
 
+// A callable taking a Key gets its timer's key, inline or boxed; a self-keyed timer's key is the pointer. A callable
+// taking an integer is not handed the key, as nothing converts to Key.
+TEST(SchedulerCallbackStorage, KeyedCallbackReceivesItsKey) {
+  Scheduler scheduler;
+  int inline_self = 0;
+  int boxed_self = 0;
+  uintptr_t inline_key = 0;
+  uintptr_t boxed_key = 0;
+  auto inline_f = [out = &inline_key](SchedulerCallback::Key key) { *out = key.value; };
+  auto boxed_f = [s = std::string(), out = &boxed_key](SchedulerCallback::Key key) {
+    (void) s;
+    *out = key.value;
+  };
+  static_assert(!std::is_constructible_v<SchedulerCallback, decltype([](uint32_t) {})>);
+  static_assert(SchedulerCallback::FITS_INLINE<decltype(inline_f)>);
+  static_assert(!SchedulerCallback::FITS_INLINE<decltype(boxed_f)>);
+  scheduler.set_timeout(&inline_self, 1, std::move(inline_f));
+  scheduler.set_timeout(&boxed_self, 1, std::move(boxed_f));
+  run_due(scheduler);
+  EXPECT_EQ(inline_key, reinterpret_cast<uintptr_t>(&inline_self));
+  EXPECT_EQ(boxed_key, reinterpret_cast<uintptr_t>(&boxed_self));
+  scheduler.trim_freelist();
+}
+
+// A callable that can be called with no arguments is, even if it could also take the key
+TEST(SchedulerCallbackStorage, NullaryCallIsPreferred) {
+  Scheduler scheduler;
+  int defaulted_self = 0;
+  int variadic_self = 0;
+  uintptr_t defaulted_value = 1;
+  size_t variadic_args = 1;
+  scheduler.set_timeout(&defaulted_self, 1, [out = &defaulted_value](uintptr_t value = 0) { *out = value; });
+  scheduler.set_timeout(&variadic_self, 1, [out = &variadic_args](auto... key) { *out = sizeof...(key); });
+  run_due(scheduler);
+  EXPECT_EQ(defaulted_value, 0u);
+  EXPECT_EQ(variadic_args, 0u);
+  scheduler.trim_freelist();
+}
+
 // An inline interval keeps its own copy of the captures, so a mutable lambda's state carries over between runs
 TEST(SchedulerCallbackStorage, InlineIntervalKeepsMutableState) {
   Scheduler scheduler;
