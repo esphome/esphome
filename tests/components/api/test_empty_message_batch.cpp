@@ -70,7 +70,8 @@ TEST_P(EmptyMessageBatchTest, EachFrameKeepsItsTypeWithAnEmptyPayload) {
 // One item takes the single message path, several the multi message path
 INSTANTIATE_TEST_SUITE_P(Batches, EmptyMessageBatchTest,
                          ::testing::Values(std::vector<uint16_t>{PingRequest::MESSAGE_TYPE},
-                                           std::vector<uint16_t>{PingRequest::MESSAGE_TYPE,
+                                           std::vector<uint16_t>{PingResponse::MESSAGE_TYPE},
+                                           std::vector<uint16_t>{PingRequest::MESSAGE_TYPE, PingResponse::MESSAGE_TYPE,
                                                                  DisconnectRequest::MESSAGE_TYPE,
                                                                  ListEntitiesDoneResponse::MESSAGE_TYPE}));
 
