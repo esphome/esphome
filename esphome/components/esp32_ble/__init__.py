@@ -674,8 +674,10 @@ def final_validation(config: ConfigType) -> None:
     max_connections = config.get(CONF_MAX_CONNECTIONS, DEFAULT_MAX_CONNECTIONS)
     validate_connection_slots(max_connections)
     # Each connection slot is one registered GATT client
+    server = full_config.get("esp32_ble_server")
     _get_queue().reserve = queue_reserve(
-        len(CORE.data.get(DOMAIN, {}).get(KEY_USED_CONNECTION_SLOTS, []))
+        len(CORE.data.get(DOMAIN, {}).get(KEY_USED_CONNECTION_SLOTS, [])),
+        server["max_clients"] if server else 0,
     )
 
     # Check if hosted bluetooth is being used
@@ -756,16 +758,18 @@ FINAL_VALIDATE_SCHEMA = final_validation
 BLE_QUEUE_SIZE = 88
 BLE_QUEUE_SIZE_PSRAM = 100
 # Slots above the advertisement and notification limit, kept for scan and link state changes (ble.cpp). Bluedroid
-# sends each link's disconnect to every GATT client, so a link going down costs clients + 1 events (with the CLOSE)
-# and all links can drop at once; 4 more cover a scan stop and restart. Up to 3 clients fit in the minimum, and
-# more clients grow the queue instead of shrinking the advertisement share.
+# sends each link's disconnect to every GATT client and to the GATT server, so a link going down costs one event per
+# registration plus the CLOSE, and all links can drop at once; 4 more cover a scan stop and restart. Up to 3 clients
+# alone fit in the minimum, and more grow the queue instead of shrinking the advertisement share.
 BLE_QUEUE_MIN_RESERVE = 16
 
 
-def queue_reserve(clients: int) -> int:
-    """Events kept free for state changes with `clients` GATT clients, each holding at most one link."""
-    clients = min(clients, IDF_MAX_CONNECTIONS)
-    return max(BLE_QUEUE_MIN_RESERVE, 4 + clients * (clients + 1))
+def queue_reserve(clients: int, server_links: int = 0) -> int:
+    """Events kept free for state changes with `clients` GATT clients (one link each) and a GATT server taking up to
+    `server_links` incoming links."""
+    registrations = min(clients + bool(server_links), IDF_MAX_CONNECTIONS)
+    links = min(clients + server_links, IDF_MAX_CONNECTIONS)
+    return max(BLE_QUEUE_MIN_RESERVE, 4 + links * (registrations + 1))
 
 
 # Size of one BLEEvent; ble.cpp checks it on the word-only build
