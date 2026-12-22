@@ -13,6 +13,7 @@ class RangeClimate : public climate::Climate {
   climate::ClimateTraits traits() override {
     climate::ClimateTraits result;
     result.set_supported_modes({climate::CLIMATE_MODE_OFF, climate::CLIMATE_MODE_HEAT_COOL});
+    result.set_supported_fan_modes({climate::CLIMATE_FAN_LOW});
     result.add_feature_flags(climate::CLIMATE_SUPPORTS_TWO_POINT_TARGET_TEMPERATURE);
     return result;
   }
@@ -20,10 +21,12 @@ class RangeClimate : public climate::Climate {
   SetpointConfig profile{TargetProfile::TARGET_PROFILE_LINKED, 16, 31, 17, 32};
   QueryArgs args;
   std::optional<climate::ClimateMode> requested_mode;
+  std::optional<climate::ClimateFanMode> requested_fan;
 
  protected:
   void control(const climate::ClimateCall &call) override {
     this->requested_mode = call.get_mode();
+    this->requested_fan = call.get_fan_mode();
     this->args =
         this->profile.encode(call.get_target_temperature_low(), call.get_target_temperature_high(), 21, 22, true);
   }
@@ -59,6 +62,27 @@ TEST(DaikinMadokaClimate, InvalidPairCannotTurnOnOrPreventOff) {
       .set_target_temperature_high(24)
       .perform();
   EXPECT_TRUE(device.args.empty());
+  EXPECT_EQ(device.requested_mode, climate::CLIMATE_MODE_OFF);
+}
+
+TEST(DaikinMadokaClimate, InvalidTargetsCannotStartTheUnitOrBlockAnIndependentFanChange) {
+  RangeClimate device;
+  device.make_call()
+      .set_mode(climate::CLIMATE_MODE_HEAT_COOL)
+      .set_target_temperature(23)
+      .set_fan_mode(climate::CLIMATE_FAN_LOW)
+      .perform();
+  EXPECT_FALSE(device.requested_mode.has_value());
+  EXPECT_EQ(device.requested_fan, climate::CLIMATE_FAN_LOW);
+  EXPECT_TRUE(device.args.empty());
+  device.make_call()
+      .set_mode(climate::CLIMATE_MODE_HEAT_COOL)
+      .set_target_temperature_low(NAN)
+      .set_target_temperature_high(24)
+      .perform();
+  EXPECT_FALSE(device.requested_mode.has_value());
+  EXPECT_TRUE(device.args.empty());
+  device.make_call().set_mode(climate::CLIMATE_MODE_OFF).set_target_temperature(23).perform();
   EXPECT_EQ(device.requested_mode, climate::CLIMATE_MODE_OFF);
 }
 

@@ -28,6 +28,16 @@ struct SetpointConfig {
   static void normalize_range(climate::ClimateCall &call, float heat, float cool) {
     const auto low = call.get_target_temperature_low();
     const auto high = call.get_target_temperature_high();
+    // ClimateCall removes invalid targets before control(). Suppress a paired start
+    // as well, so it cannot silently run on a previous temperature.
+    if (call.get_target_temperature() || (low && !std::isfinite(*low)) || (high && !std::isfinite(*high))) {
+      call.set_target_temperature_low(std::nullopt);
+      call.set_target_temperature_high(std::nullopt);
+      if (call.get_mode() != climate::CLIMATE_MODE_OFF) {
+        call.set_mode(std::nullopt);
+      }
+      return;
+    }
     if (!low || !high || *low <= *high) {
       return;
     }

@@ -17,12 +17,14 @@ ESPHOME_LOG_TAG(TAG, "wifi_info");
  * IPAddressWiFiInfo
  *******************/
 
-void IPAddressWiFiInfo::setup() { wifi::global_wifi_component->add_ip_state_listener(this); }
+void IPAddressWiFiInfo::setup() {
+  wifi::global_wifi_component->add_ip_state_callback(bind_method<&IPAddressWiFiInfo::on_ip_state_>(this));
+}
 
 void IPAddressWiFiInfo::dump_config() { LOG_TEXT_SENSOR("", "IP Address", this); }
 
-void IPAddressWiFiInfo::on_ip_state(const network::IPAddresses &ips, const network::IPAddress &dns1,
-                                    const network::IPAddress &dns2) {
+void IPAddressWiFiInfo::on_ip_state_(const network::IPAddresses &ips, const network::IPAddress &dns1,
+                                     const network::IPAddress &dns2) {
   char buf[network::IP_ADDRESS_BUFFER_SIZE];
   ips[0].str_to(buf);
   this->publish_state(buf);
@@ -46,12 +48,14 @@ void IPAddressWiFiInfo::on_ip_state(const network::IPAddresses &ips, const netwo
  * DNSAddressWifiInfo
  ********************/
 
-void DNSAddressWifiInfo::setup() { wifi::global_wifi_component->add_ip_state_listener(this); }
+void DNSAddressWifiInfo::setup() {
+  wifi::global_wifi_component->add_ip_state_callback(bind_method<&DNSAddressWifiInfo::on_ip_state_>(this));
+}
 
 void DNSAddressWifiInfo::dump_config() { LOG_TEXT_SENSOR("", "DNS Address", this); }
 
-void DNSAddressWifiInfo::on_ip_state(const network::IPAddresses &ips, const network::IPAddress &dns1,
-                                     const network::IPAddress &dns2) {
+void DNSAddressWifiInfo::on_ip_state_(const network::IPAddresses &ips, const network::IPAddress &dns1,
+                                      const network::IPAddress &dns2) {
   // IP_ADDRESS_BUFFER_SIZE (40) = max IP (39) + null; space reuses first null's slot
   char buf[network::IP_ADDRESS_BUFFER_SIZE * 2];
   dns1.str_to(buf);
@@ -69,7 +73,10 @@ void DNSAddressWifiInfo::on_ip_state(const network::IPAddresses &ips, const netw
  * ScanResultsWiFiInfo
  *********************/
 
-void ScanResultsWiFiInfo::setup() { wifi::global_wifi_component->add_scan_results_listener(this); }
+void ScanResultsWiFiInfo::setup() {
+  wifi::global_wifi_component->add_scan_results_callback(
+      bind_method<&ScanResultsWiFiInfo::on_wifi_scan_results_>(this));
+}
 
 void ScanResultsWiFiInfo::dump_config() { LOG_TEXT_SENSOR("", "Scan Results", this); }
 
@@ -86,7 +93,7 @@ static char *format_scan_entry(char *buf, const char *ssid, size_t ssid_len, int
   return buf;
 }
 
-void ScanResultsWiFiInfo::on_wifi_scan_results(const wifi::wifi_scan_vector_t<wifi::WiFiScanResult> &results) {
+void ScanResultsWiFiInfo::on_wifi_scan_results_(const wifi::wifi_scan_vector_t<wifi::WiFiScanResult> &results) {
   char buf[MAX_STATE_LEN + 1];
   char *ptr = buf;
   const char *end = buf + MAX_STATE_LEN;
@@ -113,11 +120,13 @@ void ScanResultsWiFiInfo::on_wifi_scan_results(const wifi::wifi_scan_vector_t<wi
  * SSIDWiFiInfo
  **************/
 
-void SSIDWiFiInfo::setup() { wifi::global_wifi_component->add_connect_state_listener(this); }
+void SSIDWiFiInfo::setup() {
+  wifi::global_wifi_component->add_connect_state_callback(bind_method<&SSIDWiFiInfo::on_wifi_connect_state_>(this));
+}
 
 void SSIDWiFiInfo::dump_config() { LOG_TEXT_SENSOR("", "SSID", this); }
 
-void SSIDWiFiInfo::on_wifi_connect_state(StringRef ssid, std::span<const uint8_t, 6> bssid) {
+void SSIDWiFiInfo::on_wifi_connect_state_(StringRef ssid, std::span<const uint8_t, 6> bssid) {
   this->publish_state(ssid.c_str(), ssid.size());
 }
 
@@ -125,11 +134,13 @@ void SSIDWiFiInfo::on_wifi_connect_state(StringRef ssid, std::span<const uint8_t
  * BSSIDWiFiInfo
  ***************/
 
-void BSSIDWiFiInfo::setup() { wifi::global_wifi_component->add_connect_state_listener(this); }
+void BSSIDWiFiInfo::setup() {
+  wifi::global_wifi_component->add_connect_state_callback(bind_method<&BSSIDWiFiInfo::on_wifi_connect_state_>(this));
+}
 
 void BSSIDWiFiInfo::dump_config() { LOG_TEXT_SENSOR("", "BSSID", this); }
 
-void BSSIDWiFiInfo::on_wifi_connect_state(StringRef ssid, std::span<const uint8_t, 6> bssid) {
+void BSSIDWiFiInfo::on_wifi_connect_state_(StringRef ssid, std::span<const uint8_t, 6> bssid) {
   // Not initialized from "unknown": that copies a padded constant, which is RAM on ESP8266
   char buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
   this->publish_state(mac_address_is_valid(bssid.data()) ? format_mac_addr_upper(bssid.data(), buf) : "unknown");
@@ -143,11 +154,13 @@ void BSSIDWiFiInfo::on_wifi_connect_state(StringRef ssid, std::span<const uint8_
  * PowerSaveModeWiFiInfo
  ***********************/
 
-void PowerSaveModeWiFiInfo::setup() { wifi::global_wifi_component->add_power_save_listener(this); }
+void PowerSaveModeWiFiInfo::setup() {
+  wifi::global_wifi_component->add_power_save_callback(bind_method<&PowerSaveModeWiFiInfo::on_wifi_power_save_>(this));
+}
 
 void PowerSaveModeWiFiInfo::dump_config() { LOG_TEXT_SENSOR("", "WiFi Power Save Mode", this); }
 
-void PowerSaveModeWiFiInfo::on_wifi_power_save(wifi::WiFiPowerSaveMode mode) {
+void PowerSaveModeWiFiInfo::on_wifi_power_save_(wifi::WiFiPowerSaveMode mode) {
 #ifdef USE_ESP8266
 #define MODE_STR(s) static const char MODE_##s[] PROGMEM = #s
   MODE_STR(NONE);

@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -18,6 +17,7 @@ static constexpr uint16_t MAX_MESSAGE_SIZE = 255;
 // Each notification is a chunk id byte followed by up to 19 message bytes
 static constexpr uint8_t MAX_CHUNK_PAYLOAD = MAX_CHUNK_SIZE - 1;
 static constexpr uint8_t MAX_CHUNKS = (MAX_MESSAGE_SIZE + MAX_CHUNK_PAYLOAD - 1) / MAX_CHUNK_PAYLOAD;
+// Longest args payload is a two-point setpoint: {0x20,0x02,hi,lo,0x21,0x02,hi,lo}
 static constexpr uint8_t MAX_QUERY_ARGS = 8;
 // Length byte, reserved byte and two command bytes precede the args
 static constexpr uint8_t MESSAGE_HEADER_SIZE = 4;
@@ -44,40 +44,34 @@ enum class ChunkResult : uint8_t {
 class MessageAssembler {
  public:
   ChunkResult feed(std::span<const uint8_t> chunk) {
-    if (chunk.size() < 2) {
+    if (chunk.size() < 2)
       return ChunkResult::CHUNK_RESULT_INVALID_LENGTH;
-    }
-    if (this->message_size_ != 0) {
+    if (this->message_size_ != 0)
       this->reset();
-    }
     const uint8_t chunk_id = chunk[0];
     const auto payload = chunk.subspan(1);
-    if (chunk_id >= MAX_CHUNKS) {
+    if (chunk_id >= MAX_CHUNKS)
       return ChunkResult::CHUNK_RESULT_INVALID_ID;
-    }
     if (payload.size() > MAX_CHUNK_PAYLOAD) {
       this->reset();
       return ChunkResult::CHUNK_RESULT_TOO_LONG;
     }
     std::copy(payload.begin(), payload.end(), this->data_.begin() + chunk_id * MAX_CHUNK_PAYLOAD);
     this->chunk_sizes_[chunk_id] = payload.size();
-    if (this->chunk_sizes_[0] == 0) {
+    if (this->chunk_sizes_[0] == 0)
       return ChunkResult::CHUNK_RESULT_PARTIAL;
-    }
 
     const uint8_t length = this->data_[0];
     size_t total = this->chunk_sizes_[0];
     uint8_t count = 1;
-    while (total < length && count < MAX_CHUNKS && this->chunk_sizes_[count] != 0) {
+    while (total < length && count < MAX_CHUNKS && this->chunk_sizes_[count] != 0)
       total += this->chunk_sizes_[count++];
-    }
     if (total > length) {
       this->reset();
       return ChunkResult::CHUNK_RESULT_TOO_LONG;
     }
-    if (total < length) {
+    if (total < length)
       return ChunkResult::CHUNK_RESULT_PARTIAL;
-    }
     // Close the gaps left by short chunks; each one only moves towards the start
     size_t pos = this->chunk_sizes_[0];
     for (uint8_t i = 1; i < count; i++) {
@@ -116,22 +110,13 @@ inline std::span<const uint8_t> find_arg(std::span<const uint8_t> msg, uint8_t i
     const uint8_t arg_id = msg[i];
     const uint8_t len = msg[i + 1] == EMPTY_ARG_LENGTH ? 0 : msg[i + 1];
     i += 2;
-    if (len > msg.size() - i) {
+    if (len > msg.size() - i)
       return {};
-    }
-    if (arg_id == id) {
+    if (arg_id == id)
       return msg.subspan(i, len);
-    }
     i += len;
   }
   return {};
-}
-
-inline float decode_room_temperature(std::span<const uint8_t> v) {
-  if (v.size() != 1 || v[0] == 0xFF || v[0] == 0x7F) {
-    return NAN;
-  }
-  return v[0] > 127 ? 128 - v[0] : v[0];
 }
 
 using QueryArgs = StaticVector<uint8_t, MAX_QUERY_ARGS>;
@@ -146,30 +131,25 @@ inline bool merge_args(QueryArgs &args, std::span<const uint8_t> incoming) {
     const uint8_t id = incoming[i];
     const uint8_t len = incoming[i + 1];
     i += 2;
-    if (len > incoming.size() - i) {
+    if (len > incoming.size() - i)
       return false;
-    }
     const auto value = incoming.subspan(i, len);
     i += len;
     size_t j = 0;
-    while (j + 2 <= merged.size() && merged[j] != id) {
+    while (j + 2 <= merged.size() && merged[j] != id)
       j += 2 + merged[j + 1];
-    }
     if (j + 2 <= merged.size()) {
-      if (merged[j + 1] != len) {
+      if (merged[j + 1] != len)
         return false;
-      }
       std::copy(value.begin(), value.end(), merged.begin() + j + 2);
       continue;
     }
-    if (merged.size() + 2 + len > QueryArgs::capacity()) {
+    if (merged.size() + 2 + len > QueryArgs::capacity())
       return false;
-    }
     merged.push_back(id);
     merged.push_back(len);
-    for (uint8_t byte : value) {
+    for (uint8_t byte : value)
       merged.push_back(byte);
-    }
   }
   args = merged;
   return true;

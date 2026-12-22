@@ -1,8 +1,7 @@
 import esphome.codegen as cg
 from esphome.components import ble_client, climate, esp32_ble
 import esphome.config_validation as cv
-from esphome.const import CONF_UPDATE_INTERVAL, __version__ as ESPHOME_VERSION
-from esphome.core import Version
+from esphome.const import CONF_UPDATE_INTERVAL
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -11,6 +10,7 @@ DEPENDENCIES = ["ble_client"]
 
 CONF_ADAPTIVE_SETPOINTS = "adaptive_setpoints"
 
+# Keep in sync with DaikinMadoka::SETPOINT_EXPIRY_MS.
 SETPOINT_EXPIRY_MS = 45_000
 # Leave time for queued commands, BLE retries and the setpoint reply.
 MAX_ADAPTIVE_INTERVAL_MS = SETPOINT_EXPIRY_MS - 15_000
@@ -63,13 +63,8 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 async def to_code(config: ConfigType) -> None:
     var = await ble_client.new_ble_node_component(config)
-    # Older builders do not accept the preferences keyword.
-    if Version.parse(ESPHOME_VERSION) < Version(2027, 1, 0):
-        await climate.register_climate(var, config)
-    else:
-        await climate.register_climate(var, config, preferences=False)
+    await climate.register_climate(var, config, preferences=False)
 
     if config[CONF_ADAPTIVE_SETPOINTS]:
         cg.add_define("USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS")
-        cg.add_define("DAIKIN_MADOKA_SETPOINT_EXPIRY_MS", SETPOINT_EXPIRY_MS)
         cg.add(var.enable_adaptive_setpoints())

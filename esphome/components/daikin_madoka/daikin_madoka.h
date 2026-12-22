@@ -26,21 +26,6 @@ namespace espbt = esphome::esp32_ble_tracker;
 // its queued entry, and the readback poll is only queued once the queue has drained
 static constexpr uint8_t QUERY_QUEUE_SIZE = 9;
 
-static constexpr uint16_t CMD_GET_SETTING_STATUS = 0x0020;
-static constexpr uint16_t CMD_SET_SETTING_STATUS = 0x4020;
-static constexpr uint16_t CMD_GET_OPERATION_MODE = 0x0030;
-static constexpr uint16_t CMD_SET_OPERATION_MODE = 0x4030;
-static constexpr uint16_t CMD_GET_SETPOINT = 0x0040;
-static constexpr uint16_t CMD_SET_SETPOINT = 0x4040;
-static constexpr uint16_t CMD_GET_FAN_SPEED = 0x0050;
-static constexpr uint16_t CMD_SET_FAN_SPEED = 0x4050;
-static constexpr uint16_t CMD_GET_SENSOR_INFORMATION = 0x0110;
-static constexpr uint16_t CMD_SET_FLAG = 0x4000;
-
-static constexpr std::array<uint16_t, 5> POLL_CMDS{CMD_GET_SETTING_STATUS, CMD_GET_OPERATION_MODE, CMD_GET_SETPOINT,
-                                                   CMD_GET_FAN_SPEED, CMD_GET_SENSOR_INFORMATION};
-static constexpr std::array<uint8_t, 2> NO_ARGS{0x00, 0x00};
-
 // BLE service and characteristic UUIDs
 static const espbt::ESPBTUUID MADOKA_SERVICE_UUID = espbt::ESPBTUUID::from_raw("2141e110-213a-11e6-b67b-9e71128cae77");
 static const espbt::ESPBTUUID NOTIFY_CHARACTERISTIC_UUID =
@@ -60,8 +45,9 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
 #ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
   void enable_adaptive_setpoints() {
     this->adaptive_setpoints_ = true;
-    this->add_on_control_callback(
-        [this](climate::ClimateCall &call) { SetpointConfig::normalize_range(call, this->heat_, this->cool_); });
+    this->add_on_control_callback([this](climate::ClimateCall &call) {
+      SetpointConfig::normalize_range(call, this->target_temperature_low, this->target_temperature_high);
+    });
   }
 #endif
   void update() override;
@@ -114,28 +100,23 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   QueryArgs encode_setpoints_(std::optional<float> low, std::optional<float> high,
                               std::optional<climate::ClimateMode> requested_mode);
   void clear_setpoints_();
-  float heat_{NAN}, cool_{NAN};
-  void refresh_climate_targets_();
-  void reject_temperature_();
+  // Keep in sync with SETPOINT_EXPIRY_MS in climate.py.
+  static constexpr uint32_t SETPOINT_EXPIRY_MS = 45000;
   SetpointConfig setpoints_{};
+  QueryArgs submitted_setpoints_{};
+  std::optional<climate::ClimateMode> submitted_mode_;
   bool adaptive_setpoints_{false};
-  static constexpr uint32_t SETPOINT_TIMEOUT_ID = 9;
 #else
   static constexpr bool adaptive_setpoints_ = false;
 #endif
 
-  void check_link_();
-  void clear_link_state_();
   void fail_command_(uint16_t cmd);
-  bool link_active_{false};
-  bool power_known_{false};
-  static constexpr uint32_t POST_MODE_READ_TIMEOUT_ID = 2;
 
   StaticRingBuffer<Query, QUERY_QUEUE_SIZE> query_queue_;
   MessageAssembler assembler_;
   uint16_t notify_handle_{0};
   uint16_t wwr_handle_{0};
-  uint8_t device_mode_{0xFF};
+  uint8_t device_mode_{0};
   bool power_on_{false};
   // True while the query timeout is armed to pace the next send
   bool query_cooldown_{false};
@@ -146,6 +127,7 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
 
   static constexpr uint32_t QUERY_TIMEOUT_ID = 0;
   static constexpr uint32_t PUBLISH_TIMEOUT_ID = 1;
+  static constexpr uint32_t SETPOINT_TIMEOUT_ID = 2;
 };
 
 }  // namespace esphome::daikin_madoka

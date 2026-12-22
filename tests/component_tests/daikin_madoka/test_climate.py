@@ -12,7 +12,6 @@ from esphome.config import validate_config
 from esphome.const import PlatformFramework
 from esphome.core import CORE
 from esphome.types import ConfigType
-from tests.component_tests.helpers import get_define_value
 from tests.component_tests.types import SetCoreConfigCallable
 
 BASE = {"name": "Madoka", "ble_client_id": "controller"}
@@ -43,8 +42,6 @@ def test_optional_features(options: ConfigType, adaptive: bool) -> None:
     generate_cpp_contents(cfg)
     defines = {define.name for define in CORE.defines}
     assert ("USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS" in defines) == adaptive
-    expected_expiry = "45000" if adaptive else None
-    assert get_define_value("DAIKIN_MADOKA_SETPOINT_EXPIRY_MS") == expected_expiry
     assert ("->enable_adaptive_setpoints();" in CORE.cpp_main_section) == adaptive
 
 
