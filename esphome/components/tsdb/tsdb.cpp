@@ -213,7 +213,7 @@ bool TsdbComponent::sidecar_advanced_() {
   return true;
 }
 
-uint32_t TsdbComponent::newest_sidecar_seq_on_disk_(bool *wrapped) const {
+uint32_t TsdbComponent::newest_sidecar_seq_on_disk_(bool *wrapped, bool *unreadable) const {
   const PathBuffer path_buffer = this->format_path_();
   const char *path = path_buffer.data();
   uint32_t newest = 0;
@@ -221,10 +221,15 @@ uint32_t TsdbComponent::newest_sidecar_seq_on_disk_(bool *wrapped) const {
     char slot[PATH_BUFFER_SIZE + 8];
     snprintf(slot, sizeof(slot), "%s%s", path, suffix);
     FILE *file = fopen(slot, "rb");
-    if (file == nullptr)
+    if (file == nullptr) {
+      if (errno != ENOENT && unreadable != nullptr)
+        *unreadable = true;
       continue;
+    }
     uint8_t buffer[tsdbmath::SIDECAR1_BYTES];  // the larger of the two slot formats
     const size_t read = fread(buffer, 1, sizeof(buffer), file);
+    if (ferror(file) != 0 && unreadable != nullptr)
+      *unreadable = true;
     fclose(file);
     const uint32_t seq = tsdbmath::sidecar_slot_seq(buffer, read);
     if (seq > newest)
@@ -457,7 +462,12 @@ HistoryState TsdbComponent::inspect_history_(const char *path, const LogString *
   // The recovery copies are ahead of the file after a power loss, and the engine would
   // silently fall back to the older file header.
   bool wrapped = header.max_records > 0 && header.total_records > header.max_records * 2;
-  this->newest_sidecar_seq_on_disk_(&wrapped);
+  bool slot_unreadable = false;
+  this->newest_sidecar_seq_on_disk_(&wrapped, &slot_unreadable);
+  if (slot_unreadable) {
+    *reason = LOG_STR("a recovery copy cannot be read");
+    return HistoryState::HISTORY_STATE_UNREADABLE;
+  }
   if (wrapped) {
     *reason = LOG_STR("wrapped more than twice, which esp_tsdb 2.4.4 cannot reopen: zakery292/esp_tsdb#11");
     return HistoryState::HISTORY_STATE_UNREADABLE;
@@ -730,7 +740,8 @@ void TsdbComponent::reopen_if_lost_() {
   if (this->last_reopen_ != 0 && now - this->last_reopen_ < REOPEN_RETRY_MS)
     return;
   this->last_reopen_ = now == 0 ? 1 : now;
-  if (!this->open_database_() || this->db_ == nullptr) {
+  // The checks of the first open: the media may be gone or full by now.
+  if (!this->check_filesystem_() || !this->open_database_() || this->db_ == nullptr) {
     this->reopen_errors_++;
     return;
   }
@@ -798,9 +809,13 @@ void TsdbComponent::update() {
     const bool reading = this->job_ == StorageJob::STORAGE_JOB_AGGREGATE || this->job_ == StorageJob::STORAGE_JOB_DUMP;
     if (reading && !this->sample_due_) {
       this->sample_due_ = true;
-    } else {
-      this->note_dropped_();
+      return;
     }
+    this->note_dropped_();
+    if (this->dropped_busy_++ % DROP_LOG_EVERY == 0) {
+      ESP_LOGW(TAG, "%s: the storage task is busy - record dropped", this->file_.c_str());
+    }
+    this->status_set_warning(LOG_STR("storage busy - records dropped"));
     return;
   }
   if (this->db_ == nullptr) {
@@ -1054,6 +1069,12 @@ bool TsdbComponent::write_record_() {
 }
 
 void TsdbComponent::finish_write_() {
+  if (this->job_error_ == ESP_ERR_NOT_FINISHED) {
+    // Skipped without calling the engine, and the probe logs why at its own rate.
+    this->note_dropped_();
+    this->status_set_warning(LOG_STR("free space could not be read"));
+    return;
+  }
   if (this->job_error_ != ESP_OK) {
     this->write_errors_++;
     ESP_LOGE(TAG, "%s: writing a record failed: %s", this->file_.c_str(), esp_err_to_name(this->job_error_));
