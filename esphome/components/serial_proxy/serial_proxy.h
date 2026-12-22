@@ -286,10 +286,11 @@ class SerialProxy final : public uart::UARTDevice, public Component {
   /// is subscribed; a client whose connection is already dead is dropped first.
   ///
   /// Main loop only. A holder that works on the port from a task takes the hold here before
-  /// starting the task and drops it from the main loop after the task ends. It restores any
-  /// UART setting it changed (baud rate, framing, modem lines) before releasing, since the
+  /// starting the task and drops it from the main loop after the task ends. Before releasing,
+  /// the holder restores any UART setting it changed (baud rate, framing, modem lines): the
   /// next client would inherit it.
-  /// @param holder Names the holder in the log and in dump_config(); a string literal
+  /// @param holder Names the holder in the log and in dump_config(). Not null; the pointer is
+  ///        kept for the whole hold, so pass a string literal
   SerialProxyHold try_hold(const char *holder);
 
   /// Whether a component on the device holds the port
