@@ -18,6 +18,8 @@ class MockUARTComponent : public uart::UARTComponent {
  public:
   std::vector<uint8_t> tx;
   std::vector<uint8_t> rx;
+  // Bytes still to arrive, one after each successful read, as from a device that keeps sending
+  size_t replenish_left{0};
 
   void push_rx(size_t count, uint8_t byte) { this->rx.insert(this->rx.end(), count, byte); }
 
@@ -27,6 +29,10 @@ class MockUARTComponent : public uart::UARTComponent {
       return false;
     std::copy(this->rx.begin(), this->rx.begin() + len, data);
     this->rx.erase(this->rx.begin(), this->rx.begin() + len);
+    if (this->replenish_left > 0) {
+      this->replenish_left--;
+      this->rx.push_back(0xAA);
+    }
     return true;
   }
   size_t available() override { return this->rx.size(); }
@@ -125,6 +131,18 @@ TEST_F(SerialProxyHoldTest, ReleaseDrainsEveryWaitingByte) {
   this->uart_.push_rx(300, 0x55);  // more than one SERIAL_PROXY_MAX_READ_SIZE chunk
   hold.release();
   EXPECT_EQ(this->uart_.available(), 0u);
+}
+
+TEST_F(SerialProxyHoldTest, ReleaseDrainsOnlyWhatWasWaiting) {
+  auto hold = this->proxy_.try_hold("test");
+  this->uart_.push_rx(300, 0x55);
+  constexpr size_t REPLENISH = 1000;  // finite, so a drain that chases new bytes still ends
+  this->uart_.replenish_left = REPLENISH;
+  hold.release();
+  // The 300 waiting bytes are gone; every byte that arrived during the drain is still queued
+  EXPECT_EQ(std::count(this->uart_.rx.begin(), this->uart_.rx.end(), 0x55), 0);
+  EXPECT_EQ(this->uart_.rx.size(), REPLENISH - this->uart_.replenish_left);
+  EXPECT_GT(this->uart_.rx.size(), 0u);
 }
 
 TEST_F(SerialProxyHoldTest, TapIsNotObservedWhileHeld) {

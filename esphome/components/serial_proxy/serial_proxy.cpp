@@ -81,6 +81,13 @@ void SerialProxy::end_session_() {
 #endif
 }
 
+#ifdef USE_API
+bool SerialProxy::subscriber_alive_() const {
+  return !this->api_connection_->is_marked_for_removal() && this->api_connection_->is_authenticated() &&
+         api_is_connected();
+}
+#endif
+
 bool SerialProxy::drop_dead_subscriber_() {
 #ifdef USE_API
   if (this->api_connection_ == nullptr) {
@@ -89,7 +96,7 @@ bool SerialProxy::drop_dead_subscriber_() {
   // A living subscriber keeps exclusive access. Its connection may be dead without
   // loop() having noticed yet (e.g. the client crashed and reconnected quickly);
   // in that case let the newcomer take over instead of locking it out.
-  if (this->api_connection_->is_authenticated()) {
+  if (this->subscriber_alive_()) {
     return false;
   }
   ESP_LOGW(TAG, "Previous subscriber disconnected; taking over subscription");
@@ -134,12 +141,11 @@ void SerialProxy::release_hold_() {
   ESP_LOGD(TAG, "Serial proxy [%" PRIu32 "] released by %s", this->instance_index_, this->holder_);
   this->holder_ = nullptr;
   this->cancel_interval(HOLD_WARNING_INTERVAL_ID);
-  // Whatever the holder's exchange left behind must not reach the next client
-  uint8_t discard[SERIAL_PROXY_MAX_READ_SIZE];
-  for (size_t available = this->available(); available > 0; available = this->available()) {
-    if (!this->read_array(discard, std::min(available, sizeof(discard)))) {
-      break;
-    }
+  // Whatever the holder's exchange left behind must not reach the next client. Only what is
+  // waiting now: chasing bytes that keep arriving could hold the main loop forever.
+  if (!this->read_available_chunks<SERIAL_PROXY_MAX_READ_SIZE>([](const uint8_t *, size_t) {})) {
+    ESP_LOGW(TAG, "Serial proxy [%" PRIu32 "] could not drain the port; the next client may see stale bytes",
+             this->instance_index_);
   }
 #ifdef USE_SERIAL_PROXY_TAP
   if (this->tap_ != nullptr && this->tap_->tap_needs_port()) {
@@ -158,8 +164,7 @@ void SerialProxy::loop() {
 #endif
 #ifdef USE_API
   // Detect subscriber disconnect
-  if (this->api_connection_ != nullptr && (this->api_connection_->is_marked_for_removal() ||
-                                           !this->api_connection_->is_authenticated() || !api_is_connected())) {
+  if (this->api_connection_ != nullptr && !this->subscriber_alive_()) {
     ESP_LOGW(TAG, "Subscriber disconnected");
     this->end_session_();
   }
