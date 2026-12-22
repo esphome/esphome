@@ -518,7 +518,7 @@ def progmem_array(id_, rhs, *, align: int | None = None) -> "MockObj":
     obj = MockObj(id_, ".")
     assignment = ProgmemAssignmentExpression(id_.type, id_, rhs, align=align)
     # File scope, so code in the other setup() lambdas can use it
-    CORE.add_global(assignment)
+    CORE.add_global_after_includes(assignment)
     CORE.register_variable(id_, obj)
     return obj
 
@@ -871,7 +871,7 @@ def static_const_array(id_, rhs) -> "MockObj":
     rhs = safe_exp(rhs)
     obj = MockObj(id_, ".")
     assignment = StaticConstAssignmentExpression(id_.type, id_, rhs)
-    CORE.add_global(assignment)
+    CORE.add_global_after_includes(assignment)
     CORE.register_variable(id_, obj)
     return obj
 

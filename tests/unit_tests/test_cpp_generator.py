@@ -526,22 +526,22 @@ def test_variable_stays_at_setup_scope() -> None:
 class TestProgmemArray:
     def test_align_is_emitted(self) -> None:
         """``align`` prefixes the declaration with ``alignas``."""
-        CORE.global_statements = []
+        CORE.global_statements_after_includes = []
         cg.progmem_array(
             ID("model_data", is_declaration=True, type=ct.uint8), [1, 2], align=16
         )
 
         assert (
-            str(CORE.global_statements[-1])
+            str(CORE.global_statements_after_includes[-1])
             == "alignas(16) static constexpr uint8_t model_data[] PROGMEM = {1, 2};"
         )
 
     def test_no_align_by_default(self) -> None:
-        CORE.global_statements = []
+        CORE.global_statements_after_includes = []
         cg.progmem_array(ID("table", is_declaration=True, type=ct.uint8), [1, 2])
 
         assert (
-            str(CORE.global_statements[-1])
+            str(CORE.global_statements_after_includes[-1])
             == "static constexpr uint8_t table[] PROGMEM = {1, 2};"
         )
 
