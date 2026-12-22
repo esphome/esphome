@@ -674,10 +674,10 @@ def final_validation(config: ConfigType) -> None:
     max_connections = config.get(CONF_MAX_CONNECTIONS, DEFAULT_MAX_CONNECTIONS)
     validate_connection_slots(max_connections)
     # Each connection slot is one registered GATT client
-    server = full_config.get("esp32_ble_server")
     _get_queue().reserve = queue_reserve(
         len(CORE.data.get(DOMAIN, {}).get(KEY_USED_CONNECTION_SLOTS, [])),
-        server["max_clients"] if server else 0,
+        "esp32_ble_server" in full_config,
+        max_connections,
     )
 
     # Check if hosted bluetooth is being used
@@ -764,12 +764,14 @@ BLE_QUEUE_SIZE_PSRAM = 100
 BLE_QUEUE_MIN_RESERVE = 16
 
 
-def queue_reserve(clients: int, server_links: int = 0) -> int:
-    """Events kept free for state changes with `clients` GATT clients (one link each) and a GATT server taking up to
-    `server_links` incoming links."""
-    registrations = min(clients + bool(server_links), IDF_MAX_CONNECTIONS)
-    links = min(clients + server_links, IDF_MAX_CONNECTIONS)
-    return max(BLE_QUEUE_MIN_RESERVE, 4 + links * (registrations + 1))
+def queue_reserve(clients: int, server: bool = False, max_connections: int = 0) -> int:
+    """Events kept free for state changes with `clients` GATT clients (one link each); a GATT server can take
+    incoming links up to `max_connections`."""
+    clients = min(clients, IDF_MAX_CONNECTIONS)
+    links = (
+        min(max(clients, max_connections), IDF_MAX_CONNECTIONS) if server else clients
+    )
+    return max(BLE_QUEUE_MIN_RESERVE, 4 + links * (clients + server + 1))
 
 
 # Size of one BLEEvent; ble.cpp checks it on the word-only build
