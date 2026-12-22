@@ -21,6 +21,12 @@ display:
       width: 480
       height: 800
     lane_bit_rate: 1Gbps
+    hsync_pulse_width: 10
+    hsync_back_porch: 20
+    hsync_front_porch: 20
+    vsync_pulse_width: 10
+    vsync_back_porch: 10
+    vsync_front_porch: 20
     init_sequence:
       - [0xA0, 0x01]
     brightness: 0
@@ -31,6 +37,12 @@ display:
       width: 480
       height: 800
     lane_bit_rate: 1Gbps
+    hsync_pulse_width: 10
+    hsync_back_porch: 20
+    hsync_front_porch: 20
+    vsync_pulse_width: 10
+    vsync_back_porch: 10
+    vsync_front_porch: 20
     init_sequence:
       - [0xA0, 0x01]
     brightness: 128
@@ -41,5 +53,11 @@ display:
       width: 480
       height: 800
     lane_bit_rate: 1Gbps
+    hsync_pulse_width: 10
+    hsync_back_porch: 20
+    hsync_front_porch: 20
+    vsync_pulse_width: 10
+    vsync_back_porch: 10
+    vsync_front_porch: 20
     init_sequence:
       - [0xA0, 0x01]

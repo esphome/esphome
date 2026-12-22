@@ -55,6 +55,17 @@ TIMING_KEYS = (
     CONF_VSYNC_FRONT_PORCH,
 )
 
+# A plausible set of timing values for models that define no defaults
+# (CUSTOM, RPI), where all six options are required.
+TIMINGS = {
+    CONF_HSYNC_PULSE_WIDTH: 10,
+    CONF_HSYNC_BACK_PORCH: 20,
+    CONF_HSYNC_FRONT_PORCH: 20,
+    CONF_VSYNC_PULSE_WIDTH: 10,
+    CONF_VSYNC_BACK_PORCH: 10,
+    CONF_VSYNC_FRONT_PORCH: 20,
+}
+
 # A generic set of data pins so that models without a default pin assignment
 # (e.g. CUSTOM and RPI) still validate.
 DATA_PINS = {
@@ -99,16 +110,19 @@ def test_configuration_success(set_core_config: SetCoreConfigCallable) -> None:
             config[CONF_INIT_SEQUENCE] = [[0xA0, 0x01]]
         if not model.get_default(CONF_WIDTH):
             config[CONF_DIMENSIONS] = {CONF_WIDTH: 480, CONF_HEIGHT: 480}
+        if model.get_default(CONF_HSYNC_PULSE_WIDTH, None) is None:
+            config.update(TIMINGS)
         CONFIG_SCHEMA(config)
 
 
-def test_timing_without_model_default_is_zero(
+def test_timing_options_required_without_model_default(
     set_core_config: SetCoreConfigCallable,
 ) -> None:
-    """Timing values the model has no default for resolve to the integer 0.
+    """CUSTOM and RPI define no timing defaults, so the six timings are required.
 
-    These options have no fallback, so their default is False - which only
-    became 0 because the int validator used to accept booleans.
+    A silent default would misconfigure the panel - there is no generic value
+    that is correct for an unspecified display, so the config must provide
+    them.
     """
     _set_s3(set_core_config)
 
@@ -119,18 +133,44 @@ def test_timing_without_model_default_is_zero(
         for name, model in MODELS.items()
         if model.get_default(CONF_HSYNC_PULSE_WIDTH, None) is None
     ]
-    assert without_default, "expected at least one model without timing defaults"
+    assert "CUSTOM" in without_default
+    assert "RPI" in without_default
     for name in without_default:
         model = MODELS[name]
-        config = {"model": name, "data_pins": DATA_PINS, "pclk_pin": 21}
+        base = {"model": name, "data_pins": DATA_PINS, "pclk_pin": 21}
         if model.initsequence is None:
-            config[CONF_INIT_SEQUENCE] = [[0xA0, 0x01]]
+            base[CONF_INIT_SEQUENCE] = [[0xA0, 0x01]]
         if not model.get_default(CONF_WIDTH):
-            config[CONF_DIMENSIONS] = {CONF_WIDTH: 480, CONF_HEIGHT: 480}
-        config = CONFIG_SCHEMA(config)
+            base[CONF_DIMENSIONS] = {CONF_WIDTH: 480, CONF_HEIGHT: 480}
+        with pytest.raises(cv.Invalid, match="required key not provided"):
+            CONFIG_SCHEMA(base)
+        config = CONFIG_SCHEMA({**base, **TIMINGS})
         for key in TIMING_KEYS:
-            assert config[key] == 0
-            assert not isinstance(config[key], bool)
+            assert config[key] == TIMINGS[key]
+
+
+def test_model_timing_defaults_are_kept(set_core_config: SetCoreConfigCallable) -> None:
+    """A model that defines all six timings still applies them without a config."""
+    _set_s3(set_core_config)
+
+    from esphome.components.mipi_rgb.display import CONFIG_SCHEMA, MODELS
+
+    with_default = [
+        name
+        for name, model in MODELS.items()
+        if all(model.get_default(key, None) is not None for key in TIMING_KEYS)
+    ]
+    assert with_default, "expected at least one model with timing defaults"
+    name = with_default[0]
+    model = MODELS[name]
+    config = {"model": name, "data_pins": DATA_PINS, "pclk_pin": 21}
+    if model.initsequence is None:
+        config[CONF_INIT_SEQUENCE] = [[0xA0, 0x01]]
+    if not model.get_default(CONF_WIDTH):
+        config[CONF_DIMENSIONS] = {CONF_WIDTH: 480, CONF_HEIGHT: 480}
+    config = CONFIG_SCHEMA(config)
+    for key in TIMING_KEYS:
+        assert config[key] == model.get_default(key)
 
 
 def test_transform_matches_model_support(
@@ -266,6 +306,7 @@ def test_configuration_succeeds_on_supported_variants(
     if model == "CUSTOM":
         config[CONF_INIT_SEQUENCE] = [[0xA0, 0x01]]
         config[CONF_DIMENSIONS] = {CONF_WIDTH: 480, CONF_HEIGHT: 480}
+        config.update(TIMINGS)
     CONFIG_SCHEMA(config)
 
 

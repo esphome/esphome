@@ -50,6 +50,17 @@ TIMING_KEYS = (
     CONF_VSYNC_FRONT_PORCH,
 )
 
+# A plausible set of timing values for CUSTOM, which defines no defaults and
+# therefore requires all six options (plus lane_bit_rate).
+TIMINGS = {
+    CONF_HSYNC_PULSE_WIDTH: 10,
+    CONF_HSYNC_BACK_PORCH: 20,
+    CONF_HSYNC_FRONT_PORCH: 20,
+    CONF_VSYNC_PULSE_WIDTH: 10,
+    CONF_VSYNC_BACK_PORCH: 10,
+    CONF_VSYNC_FRONT_PORCH: 20,
+}
+
 
 def test_configuration_errors(set_core_config: SetCoreConfigCallable) -> None:
     """Test detection of invalid configuration"""
@@ -70,10 +81,16 @@ def test_configuration_errors(set_core_config: SetCoreConfigCallable) -> None:
 
     with pytest.raises(
         cv.Invalid,
-        match=r"string value is None for dictionary value @ data\['lane_bit_rate'\]",
+        match=r"required key not provided @ data\['lane_bit_rate'\]",
     ):
         CONFIG_SCHEMA(
-            {"id": "display_id", "model": "custom", "init_sequence": [[0x36, 0x01]]}
+            {
+                "id": "display_id",
+                "model": "custom",
+                "init_sequence": [[0x36, 0x01]],
+                "dimensions": {"width": 320, "height": 240},
+                **TIMINGS,
+            }
         )
 
     with pytest.raises(
@@ -85,6 +102,7 @@ def test_configuration_errors(set_core_config: SetCoreConfigCallable) -> None:
                 "model": "custom",
                 "init_sequence": [[0x36, 0x01]],
                 "lane_bit_rate": "1.5Gbps",
+                **TIMINGS,
             }
         )
 
@@ -96,6 +114,7 @@ def test_configuration_errors(set_core_config: SetCoreConfigCallable) -> None:
                 "model": "custom",
                 "lane_bit_rate": "1.5Gbps",
                 "dimensions": {"width": 320, "height": 240},
+                **TIMINGS,
             }
         )
 
@@ -108,6 +127,7 @@ def test_configuration_errors(set_core_config: SetCoreConfigCallable) -> None:
                 "lane_bit_rate": "1.5Gbps",
                 "dimensions": {"width": 320, "height": 240},
                 "transform": {"mirror_x": True, "mirror_y": True, "swap_xy": True},
+                **TIMINGS,
             }
         )
 
@@ -141,6 +161,7 @@ def test_configuration_success(set_core_config: SetCoreConfigCallable) -> None:
             "lane_bit_rate": "1.5Gbps",
             "lanes": 2,
             "use_axis_flips": True,
+            **TIMINGS,
         }
     )
 
@@ -153,17 +174,42 @@ def test_configuration_success(set_core_config: SetCoreConfigCallable) -> None:
             config[CONF_DIMENSIONS] = {CONF_WIDTH: 400, CONF_HEIGHT: 300}
         if not model.get_default("lane_bit_rate"):
             config["lane_bit_rate"] = "1.5Gbps"
+        if model.get_default(CONF_HSYNC_PULSE_WIDTH, None) is None:
+            config.update(TIMINGS)
         CONFIG_SCHEMA(config)
 
 
-def test_timing_without_model_default_is_zero(
+def test_timing_options_required_without_model_default(
     set_core_config: SetCoreConfigCallable,
 ) -> None:
-    """Timing values the model has no default for resolve to the integer 0.
+    """CUSTOM defines no timing defaults, so the six timing options are required.
 
-    These options have no fallback, so their default is False - which only
-    became 0 because the int validator used to accept booleans.
+    A silent default would misconfigure the panel - there is no generic value
+    that is correct for an unspecified display, so the config must provide
+    them (along with lane_bit_rate, which is required for CUSTOM too).
     """
+    set_core_config(
+        PlatformFramework.ESP32_IDF,
+        platform_data={KEY_BOARD: "esp32-p4-evboard", KEY_VARIANT: VARIANT_ESP32P4},
+    )
+
+    from esphome.components.mipi_dsi.display import CONFIG_SCHEMA
+
+    base = {
+        "model": "CUSTOM",
+        "init_sequence": [[0xA0, 0x01]],
+        "dimensions": {CONF_WIDTH: 400, CONF_HEIGHT: 300},
+        "lane_bit_rate": "1.5Gbps",
+    }
+    with pytest.raises(cv.Invalid, match="required key not provided"):
+        CONFIG_SCHEMA(base)
+    config = CONFIG_SCHEMA({**base, **TIMINGS})
+    for key in TIMING_KEYS:
+        assert config[key] == TIMINGS[key]
+
+
+def test_model_timing_defaults_are_kept(set_core_config: SetCoreConfigCallable) -> None:
+    """A model that defines all six timings still applies them without a config."""
     set_core_config(
         PlatformFramework.ESP32_IDF,
         platform_data={KEY_BOARD: "esp32-p4-evboard", KEY_VARIANT: VARIANT_ESP32P4},
@@ -171,25 +217,22 @@ def test_timing_without_model_default_is_zero(
 
     from esphome.components.mipi_dsi.display import CONFIG_SCHEMA, MODELS
 
-    without_default = [
+    with_default = [
         name
         for name, model in MODELS.items()
-        if model.get_default(CONF_HSYNC_PULSE_WIDTH, None) is None
+        if all(model.get_default(key, None) is not None for key in TIMING_KEYS)
     ]
-    assert without_default, "expected at least one model without timing defaults"
-    for name in without_default:
-        model = MODELS[name]
-        config = {"model": name}
-        if model.initsequence is None:
-            config[CONF_INIT_SEQUENCE] = [[0xA0, 0x01]]
-        if not model.get_default(CONF_DIMENSIONS):
-            config[CONF_DIMENSIONS] = {CONF_WIDTH: 400, CONF_HEIGHT: 300}
-        if not model.get_default("lane_bit_rate"):
-            config["lane_bit_rate"] = "1.5Gbps"
-        config = CONFIG_SCHEMA(config)
-        for key in TIMING_KEYS:
-            assert config[key] == 0
-            assert not isinstance(config[key], bool)
+    assert with_default, "expected at least one model with timing defaults"
+    name = with_default[0]
+    model = MODELS[name]
+    config = {"model": name}
+    if model.initsequence is None:
+        config[CONF_INIT_SEQUENCE] = [[0xA0, 0x01]]
+    if not model.get_default(CONF_DIMENSIONS):
+        config[CONF_DIMENSIONS] = {CONF_WIDTH: 400, CONF_HEIGHT: 300}
+    config = CONFIG_SCHEMA(config)
+    for key in TIMING_KEYS:
+        assert config[key] == model.get_default(key)
 
 
 def test_deprecated_model_warning(
@@ -237,6 +280,7 @@ def test_metadata_records_rotation(set_core_config: SetCoreConfigCallable) -> No
         "init_sequence": [[0xA0, 0x01]],
         "lane_bit_rate": "1.5Gbps",
         "dimensions": {"width": 320, "height": 240},
+        **TIMINGS,
     }
     config = CONFIG_SCHEMA({**base, "id": "rotated", "rotation": 90})
     assert get_display_metadata(config["id"]).rotation == 90

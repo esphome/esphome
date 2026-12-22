@@ -36,6 +36,13 @@ _CUSTOM: ConfigType = {
     "dimensions": {"width": 480, "height": 800},
     "init_sequence": [[0xA0, 0x01]],
     "lane_bit_rate": "1Gbps",
+    # CUSTOM defines no timing defaults, so the six timings are required.
+    "hsync_pulse_width": 10,
+    "hsync_back_porch": 20,
+    "hsync_front_porch": 20,
+    "vsync_pulse_width": 10,
+    "vsync_back_porch": 10,
+    "vsync_front_porch": 20,
 }
 
 

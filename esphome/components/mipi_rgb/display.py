@@ -172,14 +172,19 @@ def model_schema(config: ConfigType) -> cv.Schema:
             model.option(CONF_BYTE_ORDER, BYTE_ORDER_BIG): cv.one_of(
                 BYTE_ORDER_LITTLE, BYTE_ORDER_BIG, lower=True
             ),
-            # 0 when the model has no default: what the generated code set before
-            model.option(CONF_HSYNC_PULSE_WIDTH, 0): cv.int_,
-            model.option(CONF_HSYNC_BACK_PORCH, 0): cv.int_,
-            model.option(CONF_HSYNC_FRONT_PORCH, 0): cv.int_,
-            model.option(CONF_VSYNC_PULSE_WIDTH, 0): cv.int_,
-            model.option(CONF_VSYNC_BACK_PORCH, 0): cv.int_,
-            model.option(CONF_VSYNC_FRONT_PORCH, 0): cv.int_,
-            model.option(CONF_DATA_PINS): cv.Any(
+            # None when the model has no default: the six timings are then
+            # required - 0 is not a valid panel timing for an unspecified
+            # display.
+            model.option(CONF_HSYNC_PULSE_WIDTH, None): cv.int_,
+            model.option(CONF_HSYNC_BACK_PORCH, None): cv.int_,
+            model.option(CONF_HSYNC_FRONT_PORCH, None): cv.int_,
+            model.option(CONF_VSYNC_PULSE_WIDTH, None): cv.int_,
+            model.option(CONF_VSYNC_BACK_PORCH, None): cv.int_,
+            model.option(CONF_VSYNC_FRONT_PORCH, None): cv.int_,
+            # data_pins and pclk_pin are read unconditionally when generating
+            # code, so models without a default (CUSTOM, RPI) must provide
+            # them.
+            model.option(CONF_DATA_PINS, None): cv.Any(
                 data_pin_set(16),
                 cv.Schema(
                     {
@@ -192,7 +197,7 @@ def model_schema(config: ConfigType) -> cv.Schema:
             model.option(
                 CONF_DE_PIN, cv.UNDEFINED
             ): pins.internal_gpio_output_pin_schema,
-            model.option(CONF_PCLK_PIN): pins.internal_gpio_output_pin_schema,
+            model.option(CONF_PCLK_PIN, None): pins.internal_gpio_output_pin_schema,
             model.option(
                 CONF_HSYNC_PIN, cv.UNDEFINED
             ): pins.internal_gpio_output_pin_schema,
