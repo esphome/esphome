@@ -48,8 +48,8 @@ typedef unsigned int uint32_t;
 #define SCB_VTOR (*(volatile uint32_t *) 0xE000ED08U)
 #define SCB_AIRCR (*(volatile uint32_t *) 0xE000ED0CU)
 #define SYST_CSR (*(volatile uint32_t *) 0xE000E010U)
-#define NVIC_ICER ((volatile uint32_t *) 0xE000E280U)
-#define NVIC_ICPR ((volatile uint32_t *) 0xE000E380U)
+#define NVIC_ICER ((volatile uint32_t *) 0xE000E180U)
+#define NVIC_ICPR ((volatile uint32_t *) 0xE000E280U)
 #define AIRCR_SYSRESETREQ 0x05FA0004U
 
 extern uint32_t _estack;
