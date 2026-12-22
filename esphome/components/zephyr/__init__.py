@@ -308,12 +308,14 @@ def zephyr_add_overlay(content: str, image: str = "") -> None:
     data[KEY_OVERLAY][image] += textwrap.dedent(content)
 
 
-def zephyr_entropy_to_code(rng_compat: str | None, advice: str = "") -> None:
+def zephyr_entropy_to_code(
+    rng_compat: str | None, advice: str = "", *, allow_insecure: bool = False
+) -> None:
     """Give random_bytes() an entropy source: the board's zephyr,entropy choice, else
-    the SoC's first `rng_compat` node, enabled and chosen; else Zephyr's insecure test
-    generator.
-    `rng_compat` None: the chip has no hardware source to use. `advice` ends the
-    warning the test generator gets."""
+    the SoC's first `rng_compat` node, enabled and chosen; else, with `allow_insecure`,
+    Zephyr's insecure test generator. Raises EsphomeError without it.
+    `rng_compat` None: the chip has no hardware source to use. `allow_insecure` is for
+    variants with such chips. `advice` ends the warning the test generator gets."""
     # deferred: dts_lookup imports this module
     from .dts_lookup import get_rng_node_label
 
@@ -326,6 +328,11 @@ def zephyr_entropy_to_code(rng_compat: str | None, advice: str = "") -> None:
             f"/ {{ chosen {{ zephyr,entropy = &{label}; }}; }};"
         )
         return
+    if not allow_insecure:
+        raise EsphomeError(
+            f"Board '{board}' has no hardware random number source ESPHome can use, and "
+            f"{zephyr_variant_name()} does not allow an insecure software one"
+        )
     zephyr_add_prj_conf("TEST_RANDOM_GENERATOR", True)
     _LOGGER.warning(
         "Board '%s' has no hardware random number source ESPHome can use, so an "
