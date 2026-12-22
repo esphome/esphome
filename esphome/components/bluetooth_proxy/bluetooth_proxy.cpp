@@ -135,8 +135,8 @@ void BluetoothProxy::on_raw_advertisement_(const ble_device_base::RawAdvertiseme
 }
 
 #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
-// Some devices stop advertising while connected. An advertisement without data
-// updates only the RSSI. It skips the filter, as the client uses this device.
+// An advertisement without data tells the client that only the RSSI changed.
+// It skips the filter, as the client uses this device.
 void BluetoothProxy::send_connection_rssi_(uint64_t address, int8_t rssi, uint8_t addr_type) {
   if (this->api_connection_ == nullptr)
     return;
