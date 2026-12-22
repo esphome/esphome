@@ -306,10 +306,11 @@ void USBDevices::publish_host_channels_() {
   size_t pos = 0;
   for (uint8_t index : HOST_CONTROLLERS) {
     usb_dwc_dev_t *hw = controller_hw(index);
-    pos += snprintf(text + pos, sizeof(text) - pos, "%s%s%s%u/%u", pos > 0 ? ", " : "",
-                    std::size(HOST_CONTROLLERS) > 1 ? CONTROLLER_NAMES[index] : "",
-                    std::size(HOST_CONTROLLERS) > 1 ? " " : "", host_channels_in_use(hw),
-                    usb_dwc_ll_ghwcfg_get_channel_num(hw));
+    const int n = snprintf(text + pos, sizeof(text) - pos, "%s%s%s%u/%u", pos > 0 ? ", " : "",
+                           std::size(HOST_CONTROLLERS) > 1 ? CONTROLLER_NAMES[index] : "",
+                           std::size(HOST_CONTROLLERS) > 1 ? " " : "", host_channels_in_use(hw),
+                           usb_dwc_ll_ghwcfg_get_channel_num(hw));
+    pos = std::min(pos + static_cast<size_t>(std::max(n, 0)), sizeof(text) - 1);
   }
   if (!sensor->has_state() || sensor->get_raw_state() != text)
     sensor->publish_state(text);
