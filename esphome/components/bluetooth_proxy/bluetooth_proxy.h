@@ -95,7 +95,8 @@ static_assert(PendingReply{}.empty());
 ///     return static_cast<MyFilter *>(self)->should_forward(adv);
 ///   }});
 ///
-/// Returning false drops the advertisement. Not called at all while the API is
+/// Returning false drops the advertisement. RSSI updates of open connections
+/// (advertisements without data) skip the filter. Not called at all while the API is
 /// disconnected, which matters to a stateful filter. Compiled in only when an
 /// external component calls bluetooth_proxy.enable_advertisement_filter().
 /// A slot initialised with {} is "no filter"; the proxy guards on is_set().
@@ -222,6 +223,11 @@ class BluetoothProxy final : public Component {
   void send_polled_scanner_state_();
 #endif
   void on_raw_advertisement_(const ble_device_base::RawAdvertisement &raw);
+  /// Caller must ensure api_connection_ is non-null.
+  void queue_advertisement_(const ble_device_base::RawAdvertisement &raw);
+#ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
+  void send_connection_rssi_(uint64_t address, int8_t rssi, uint8_t addr_type);
+#endif
 
   /// Caller must ensure api_connection_ is non-null and API server is connected.
   void flush_pending_advertisements_() {
@@ -359,6 +365,7 @@ class BluetoothProxy final : public Component {
   // retrying it from loop() is an idempotent resync.
   bool connections_free_pending_{false};
   uint8_t connection_count_{0};
+  uint8_t rssi_next_{0};  // Connection whose RSSI is read next
 #endif
   bool configured_scan_active_{false};  // Configured scan mode from YAML
 #ifdef USE_WIFI

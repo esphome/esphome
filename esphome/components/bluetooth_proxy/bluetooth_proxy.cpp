@@ -24,6 +24,7 @@ static_assert(sizeof(((api::BluetoothLERawAdvertisement *) nullptr)->data) == 62
 
 #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
 static constexpr uint32_t RSSI_INTERVAL_ID = 0;
+// Each connection is read about this often.
 static constexpr uint32_t RSSI_INTERVAL_MS = 30000;
 #endif
 
@@ -77,11 +78,15 @@ void BluetoothProxy::setup() {
 #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
   this->connections_free_response_.limit = BLUETOOTH_PROXY_MAX_CONNECTIONS;
   this->connections_free_response_.free = BLUETOOTH_PROXY_MAX_CONNECTIONS;
-  this->set_interval(RSSI_INTERVAL_ID, RSSI_INTERVAL_MS, [this]() {
-    for (uint8_t i = 0; i < this->connection_count_; i++) {
-      auto *connection = this->connections_[i];
-      connection->read_rssi_(connection->backend_);
-    }
+  // Bluedroid answers only one RSSI read at a time and drops the others without
+  // an error, so read one connection per tick, in turn.
+  this->set_interval(RSSI_INTERVAL_ID, RSSI_INTERVAL_MS / BLUETOOTH_PROXY_MAX_CONNECTIONS, [this]() {
+    if (this->connection_count_ == 0)
+      return;
+    if (this->rssi_next_ >= this->connection_count_)
+      this->rssi_next_ = 0;
+    auto *connection = this->connections_[this->rssi_next_++];
+    connection->read_rssi_(connection->backend_);
   });
 #endif
 
@@ -127,6 +132,24 @@ void BluetoothProxy::on_raw_advertisement_(const ble_device_base::RawAdvertiseme
   }
 #endif
 
+  this->queue_advertisement_(raw);
+}
+
+#ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
+// An advertisement without data carries only the RSSI of an open connection, for
+// devices that stop advertising while connected. The client keeps the data it
+// already has. It skips the advertisement filter: the client is connected to the
+// device, so it wants the update.
+void BluetoothProxy::send_connection_rssi_(uint64_t address, int8_t rssi, uint8_t addr_type) {
+  if (this->api_connection_ == nullptr)
+    return;
+  const uint8_t no_data = 0;
+  this->queue_advertisement_(
+      {.address = address, .data = &no_data, .data_len = 0, .rssi = rssi, .addr_type = addr_type});
+}
+#endif
+
+void BluetoothProxy::queue_advertisement_(const ble_device_base::RawAdvertisement &raw) {
   auto &adv = this->response_.advertisements[this->response_.advertisements_len];
   adv.address = raw.address;
   adv.rssi = raw.rssi;
