@@ -69,7 +69,17 @@ def test_defaults_env(tmp_path: Path) -> None:
         env = ccache.ccache_defaults_env(tmp_path / "cache")
     assert env["CCACHE_DIR"] == str(tmp_path / "cache")
     assert env["CCACHE_DEPEND"] == "1"
+    assert env["CCACHE_COMPILERCHECK"] == "content"
     assert "CCACHE_NOHASHDIR" not in env  # user value respected
+
+
+def test_defaults_env_respects_user_compilercheck(tmp_path: Path) -> None:
+    with (
+        patch("esphome.core.CORE", SimpleNamespace(build_path=tmp_path / "b")),
+        patch.dict(os.environ, {"CCACHE_COMPILERCHECK": "mtime"}, clear=True),
+    ):
+        env = ccache.ccache_defaults_env(tmp_path / "cache")
+    assert "CCACHE_COMPILERCHECK" not in env
 
 
 def test_defaults_env_requires_build_path() -> None:
@@ -158,7 +168,12 @@ def test_ccache_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     spec = ("ESPHOME_TEST_PREFIX", "test")
     monkeypatch.setenv("ESPHOME_TEST_PREFIX", str(tmp_path / "cache"))
     monkeypatch.setenv("CCACHE_NOHASHDIR", "false")
-    for key in ("CCACHE_DIR", "CCACHE_BASEDIR", "CCACHE_DEPEND"):
+    for key in (
+        "CCACHE_DIR",
+        "CCACHE_BASEDIR",
+        "CCACHE_DEPEND",
+        "CCACHE_COMPILERCHECK",
+    ):
         monkeypatch.delenv(key, raising=False)
     # None means resolved and disabled
     assert ccache.ccache_env(None, spec) == {}
@@ -166,6 +181,7 @@ def test_ccache_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # User-set values are respected; the rest get defaults
     assert "CCACHE_NOHASHDIR" not in env
     assert env["CCACHE_DEPEND"] == "1"
+    assert env["CCACHE_COMPILERCHECK"] == "content"
     assert env["CCACHE_DIR"] == str((tmp_path / "cache").resolve() / "ccache")
     assert env["CCACHE_BASEDIR"] == str((tmp_path / "build").resolve())
 
