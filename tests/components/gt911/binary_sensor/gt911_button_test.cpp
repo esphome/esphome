@@ -15,7 +15,7 @@ namespace esphome::gt911::testing {
 class GT911ButtonTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    this->bus_.registers[0x8048] = {0x40, 0x01, 0xF0, 0x00};
+    this->bus_.registers[0x8047] = {0x4F, 0x40, 0x01, 0xF0, 0x00};
     this->hub_.set_i2c_bus(&this->bus_);
     this->hub_.set_i2c_address(0x5D);
   }
@@ -43,15 +43,6 @@ class GT911ButtonTest : public ::testing::Test {
     this->hub_.loop();
   }
 
-  // Runs the scheduler until done() holds, so setup timeouts that chain fire in turn; gives up after 2 s
-  template<typename F> void run_timers_until_(F done) {
-    const uint32_t start = millis();
-    while (!done() && millis() - start < 2000) {
-      delay(5);
-      App.scheduler.call(millis());
-    }
-  }
-
   RegisterBus bus_;
   GT911Touchscreen hub_;
   std::vector<std::pair<binary_sensor::BinarySensor *, uint8_t>> buttons_;
@@ -77,9 +68,10 @@ TEST_F(GT911ButtonTest, ResetPinSetupPublishesOffBeforeItFinishes) {
   this->setup_();
   ASSERT_TRUE(button.has_state());
   EXPECT_FALSE(button.state);
-  EXPECT_FALSE(this->hub_.can_proceed());
-  this->run_timers_until_([this] { return this->hub_.can_proceed(); });
-  EXPECT_TRUE(this->hub_.can_proceed());
+  EXPECT_EQ(this->bus_.reads[0x804D], 0u);
+  run_until_idle(2000);
+  EXPECT_EQ(this->bus_.reads[0x804D], 1u);
+  EXPECT_FALSE(this->hub_.is_failed());
   this->keys_(0b0001);
   EXPECT_TRUE(button.state);
 }
@@ -89,6 +81,7 @@ TEST_F(GT911ButtonTest, SetupPublishesOffWhenTheHubFails) {
   binary_sensor::BinarySensor button;
   this->add_button_(button, 0);
   this->setup_();
+  run_until_idle(2500);
   EXPECT_TRUE(this->hub_.is_failed());
   ASSERT_TRUE(button.has_state());
   EXPECT_FALSE(button.state);

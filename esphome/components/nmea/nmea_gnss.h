@@ -8,9 +8,8 @@
 namespace esphome::nmea {
 
 /// A receiver that sends NMEA 0183 sentences.
-class NMEAGNSS : public geolocation::GeolocationComponent, public uart::UARTDevice {
+class NMEAGNSS final : public geolocation::GeolocationComponent, public uart::UARTDevice {
  public:
-  float get_setup_priority() const override { return setup_priority::HARDWARE; }
   void dump_config() override;
   void loop() override;
 

@@ -1,4 +1,5 @@
 from collections.abc import Callable, MutableMapping
+from dataclasses import dataclass
 from enum import Enum
 import logging
 from typing import Any
@@ -17,6 +18,7 @@ from esphome.components.ble_device_base import (  # noqa: F401  # pylint: disabl
 from esphome.components.const import CONF_USE_PSRAM
 from esphome.components.esp32 import (
     ROM_SSCANF_VARIANTS,
+    XTENSA_VARIANTS,
     add_idf_sdkconfig_option,
     add_src_cmake,
     ble_feature_sets,
@@ -25,9 +27,23 @@ from esphome.components.esp32 import (
     idf_private_headers_cmake,
     idf_private_headers_supported,
     idf_version,
+    picolibc_task_stack_trim,
     request_bluetooth,
+    set_idf_sdkconfig_default,
+    set_idf_task_stack_default,
+    uses_picolibc,
 )
-from esphome.components.esp32.const import VARIANT_ESP32C2
+from esphome.components.esp32.const import (
+    VARIANT_ESP32,
+    VARIANT_ESP32C2,
+    VARIANT_ESP32C3,
+    VARIANT_ESP32C5,
+    VARIANT_ESP32C6,
+    VARIANT_ESP32C61,
+    VARIANT_ESP32H2,
+    VARIANT_ESP32H21,
+    VARIANT_ESP32S3,
+)
 from esphome.components.esp32_hosted import DOMAIN as ESP32_HOSTED_DOMAIN
 from esphome.components.psram import DOMAIN as PSRAM_DOMAIN
 from esphome.config_helpers import filter_source_files_from_defines
@@ -40,7 +56,7 @@ from esphome.const import (
     CONF_NAME,
     CONF_NAME_ADD_MAC_SUFFIX,
 )
-from esphome.core import CORE, TimePeriod, core_data_accessor
+from esphome.core import CORE, CoroPriority, core_data_accessor, coroutine_with_priority
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -141,6 +157,61 @@ ESP32_BLE_REQUIRED_LOGGERS_KEY = "esp32_ble_required_loggers"
 _get_required_loggers = core_data_accessor(
     ESP32_BLE_REQUIRED_LOGGERS_KEY, set[BTLoggers]
 )
+
+
+# The controller's scan duplicate filter: ESPHome never turns filtering on, so its cache (IDF
+# default 100 entries) only takes RAM. 10 is the smallest the Kconfig allows; turning the option
+# off instead falls back to a 20-entry cache.
+SCAN_DUPLICATE_CACHE_SIZE_OPTION = {
+    VARIANT_ESP32: "CONFIG_BTDM_SCAN_DUPL_CACHE_SIZE",
+    VARIANT_ESP32C3: "CONFIG_BT_CTRL_SCAN_DUPL_CACHE_SIZE",
+    VARIANT_ESP32S3: "CONFIG_BT_CTRL_SCAN_DUPL_CACHE_SIZE",
+}
+MIN_SCAN_DUPLICATE_CACHE_SIZE = 10
+MAX_SCAN_DUPLICATE_CACHE_SIZE = 1000  # Kconfig range 10-1000
+
+
+@dataclass
+class ScanDuplicateCache:
+    size: int = MIN_SCAN_DUPLICATE_CACHE_SIZE
+    written: bool = False
+
+
+def _get_scan_duplicate_cache() -> ScanDuplicateCache:
+    # CORE.data[DOMAIN] is already a dict, shared with the connection slot list
+    return CORE.data.setdefault(DOMAIN, {}).setdefault(
+        "scan_duplicate_cache", ScanDuplicateCache()
+    )
+
+
+def request_scan_duplicate_cache_size(size: int) -> None:
+    """Keep room for ``size`` devices in the controller's scan duplicate filter.
+
+    For components that scan with duplicate filtering on. Call it from to_code; the largest
+    request wins, and a CONFIG_*_SCAN_DUPL_CACHE_SIZE in sdkconfig_options overrides it.
+    """
+    if size > MAX_SCAN_DUPLICATE_CACHE_SIZE:
+        raise ValueError(
+            f"request_scan_duplicate_cache_size() got {size}; the controller allows at most "
+            f"{MAX_SCAN_DUPLICATE_CACHE_SIZE}"
+        )
+    cache = _get_scan_duplicate_cache()
+    if cache.written:
+        raise ValueError(
+            "request_scan_duplicate_cache_size() called after the cache size was "
+            "written; call it from to_code"
+        )
+    cache.size = max(cache.size, size)
+
+
+@coroutine_with_priority(CoroPriority.FINAL)
+async def _set_scan_duplicate_cache_size() -> None:
+    cache = _get_scan_duplicate_cache()
+    cache.written = True
+    if (
+        option := SCAN_DUPLICATE_CACHE_SIZE_OPTION.get(get_esp32_variant())
+    ) is not None:
+        set_idf_sdkconfig_default(option, cache.size)
 
 
 # Handler slot counters sizing the StaticCallbackManager storage in ble.h;
@@ -285,6 +356,40 @@ CONF_MAX_DISCOVERED_CHARACTERISTICS = "max_discovered_characteristics"
 # - ADV + SCAN: up to 8 connections
 DEFAULT_MAX_CONNECTIONS = 3
 IDF_MAX_CONNECTIONS = 9
+CTRL_BLE_MAX_ACT_LIMIT = 10  # CONFIG_BT_CTRL_BLE_MAX_ACT range on the C3/S3 controller
+# Controllers whose link limit is CONFIG_BT_LE_MAX_CONNECTIONS (the C2's maximum is already 2)
+LE_MAX_CONNECTIONS_VARIANTS = frozenset(
+    {
+        VARIANT_ESP32C5,
+        VARIANT_ESP32C6,
+        VARIANT_ESP32C61,
+        VARIANT_ESP32H2,
+        VARIANT_ESP32H21,
+    }
+)
+
+# Bluedroid task stacks. RISC-V: measured picolibc peak + at least 50 %, rounded up to 256 B;
+# the Xtensa sizes leave KB unused there
+BTC_TASK_STACK_SIZE = 3072  # Bluedroid's Kconfig default
+RISCV_BTC_TASK_STACK_SIZE = 2816  # peak 1,824 B
+TRACKER_BTU_TASK_STACK_SIZE = 8192  # Matches arduino CONFIG_BTU_TASK_STACK_SIZE
+RISCV_TRACKER_BTU_TASK_STACK_SIZE = 4864  # peak 3,148 B
+
+
+def _riscv_picolibc() -> bool:
+    """RISC-V picolibc builds, where the RISC-V sizes were measured."""
+    return uses_picolibc() and get_esp32_variant() not in XTENSA_VARIANTS
+
+
+def tracker_btu_task_stack_kconfig() -> int:
+    """CONFIG_BT_BTU_TASK_STACK_SIZE for scanning builds, less IDF's picolibc allowance."""
+    size = (
+        RISCV_TRACKER_BTU_TASK_STACK_SIZE
+        if _riscv_picolibc()
+        else TRACKER_BTU_TASK_STACK_SIZE
+    )
+    return size - picolibc_task_stack_trim()
+
 
 # Connection slot tracking keys
 KEY_ESP32_BLE = DOMAIN
@@ -378,9 +483,8 @@ CONFIG_SCHEMA = cv.Schema(
             CONF_ADVERTISING_CYCLE_TIME, default="10s"
         ): cv.positive_time_period_milliseconds,
         cv.Optional(CONF_DISABLE_BT_LOGS, default=True): cv.boolean,
-        cv.Optional(CONF_CONNECTION_TIMEOUT, default="20s"): cv.All(
-            cv.positive_time_period_seconds,
-            cv.Range(min=TimePeriod(seconds=10), max=TimePeriod(seconds=180)),
+        cv.Optional(CONF_CONNECTION_TIMEOUT, default="20s"): cv.time_period_range(
+            cv.positive_time_period_seconds, min="10s", max="180s"
         ),
         cv.Optional(CONF_MAX_NOTIFICATIONS, default=12): cv.All(
             cv.positive_int,
@@ -586,6 +690,15 @@ def final_validation(config: ConfigType) -> None:
     # See: https://github.com/espressif/esp-idf/issues/17724
     add_idf_sdkconfig_option("CONFIG_BT_GATTS_ENABLE", has_ble_server or has_ble_client)
     add_idf_sdkconfig_option("CONFIG_BT_GATTC_ENABLE", has_ble_client)
+    # Bluedroid's Kconfig defaults, RISC-V BTC set outright; esp32_ble_tracker raises BTU
+    if _riscv_picolibc():
+        set_idf_sdkconfig_default(
+            "CONFIG_BT_BTC_TASK_STACK_SIZE",
+            RISCV_BTC_TASK_STACK_SIZE - picolibc_task_stack_trim(),
+        )
+    else:
+        set_idf_task_stack_default("CONFIG_BT_BTC_TASK_STACK_SIZE", BTC_TASK_STACK_SIZE)
+    set_idf_task_stack_default("CONFIG_BT_BTU_TASK_STACK_SIZE", 4352)
 
     # Handle max_connections: check for deprecated location in esp32_ble_tracker
     max_connections = config.get(CONF_MAX_CONNECTIONS, DEFAULT_MAX_CONNECTIONS)
@@ -606,6 +719,26 @@ def final_validation(config: ConfigType) -> None:
     # CONFIG_BTDM_CTRL_BLE_MAX_CONN is ESP32-specific controller limit (just connections, not ADV/SCAN)
     # For newer chips (C3/S3/etc), different configs are used automatically
     add_idf_sdkconfig_option("CONFIG_BTDM_CTRL_BLE_MAX_CONN", max_connections)
+
+    # C3/S3 controller: 828 B of DMA-capable RAM per activity slot, IDF default 6. Size it for the
+    # connections and one scan, plus two while advertising: the controller refuses the last link
+    # (Memory Full) with only one. BLE 5.0 keeps the default, as extended advertising and periodic
+    # sync take slots of their own.
+    _, ble_50 = ble_feature_sets()
+    if get_esp32_variant() in (VARIANT_ESP32C3, VARIANT_ESP32S3) and not ble_50:
+        scanning = "esp32_ble_tracker" in full_config
+        advertising = (
+            config[CONF_ADVERTISING]
+            or has_ble_server
+            or "esp32_ble_beacon" in full_config
+        )
+        set_idf_sdkconfig_default(
+            "CONFIG_BT_CTRL_BLE_MAX_ACT",
+            min(max_connections + scanning + 2 * advertising, CTRL_BLE_MAX_ACT_LIMIT),
+        )
+    # These controllers refuse links past CONFIG_BT_LE_MAX_CONNECTIONS (IDF default 3) with Conn Limit Exceeded
+    if get_esp32_variant() in LE_MAX_CONNECTIONS_VARIANTS:
+        add_idf_sdkconfig_option("CONFIG_BT_LE_MAX_CONNECTIONS", max_connections)
 
 
 FINAL_VALIDATE_SCHEMA = final_validation
@@ -636,6 +769,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_ESP32_BLE_MAX_CONNECTIONS", max_connections)
 
     request_bluetooth()
+    CORE.add_job(_set_scan_duplicate_cache_size)
 
     # Replace Bluedroid's only two sscanf callers so the C library's scanf engine is
     # not linked; see bluedroid_hex_wraps.cpp. The ROM only provides sscanf for newlib,
@@ -672,6 +806,12 @@ async def to_code(config: ConfigType) -> None:
     if _has_gatt_client(CORE.config) and _has_strict_handle_order(idf_version()):
         cg.add_define("USE_ESP32_BLE_GATTC_HANDLE_ORDER")
         _wrap_bluedroid_symbols("gatt_client_handle_server_rsp")
+
+    # Bluedroid ends the link whose handle a failed LE connection reports, which can be a live link
+    # (see bluedroid_conn_fail_handle.cpp); every ESP-IDF release so far. It needs no Bluedroid headers.
+    if _has_gatt_client(CORE.config):
+        cg.add_define("USE_ESP32_BLE_BLUEDROID_CONN_FAIL_HANDLE")
+        _wrap_bluedroid_symbols("btm_ble_conn_complete")
 
     # When PSRAM and BT are used together, Bluedroid should prefer SPIRAM for
     # heap allocations and use dynamic (heap-based) environment memory tables
@@ -778,5 +918,6 @@ FILTER_SOURCE_FILES = filter_source_files_from_defines(
         "bluedroid_bond_keys.c": "USE_ESP32_BLE_BLUEDROID_BOND_KEYS",
         "bluedroid_gattc_queue.c": "USE_ESP32_BLE_BLUEDROID_GATTC_QUEUE",
         "bluedroid_gattc_order.cpp": "USE_ESP32_BLE_GATTC_HANDLE_ORDER",
+        "bluedroid_conn_fail_handle.cpp": "USE_ESP32_BLE_BLUEDROID_CONN_FAIL_HANDLE",
     }
 )

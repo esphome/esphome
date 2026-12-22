@@ -69,6 +69,14 @@ RESTORE_MODES = {
     "RESTORE_INVERTED_DEFAULT_ON": SwitchRestoreMode.SWITCH_RESTORE_INVERTED_DEFAULT_ON,
     "DISABLED": SwitchRestoreMode.SWITCH_RESTORE_DISABLED,
 }
+# The modes with RESTORE_MODE_PERSISTENT_MASK set (the RESTORE_* ones), by name and as the C++ enum
+# some platforms pass
+_PERSISTENT_RESTORE_MODES = frozenset(
+    text
+    for name, mode in RESTORE_MODES.items()
+    if name.startswith("RESTORE_")
+    for text in (name, str(mode))
+)
 
 
 validate_device_class = cv.one_of(*DEVICE_CLASSES, lower=True)
@@ -163,15 +171,22 @@ def _apply_default_restore_mode(
     return validator
 
 
+def _add_preferences_define(restore_mode: str | MockObj) -> None:
+    """Compile the switch preference in when this restore mode loads and saves the state."""
+    if str(restore_mode) in _PERSISTENT_RESTORE_MODES:
+        cg.add_define("USE_SWITCH_PREFERENCES")
+
+
 def _resolve_restore_mode(config: ConfigType) -> MockObj | str:
     """Translate `initial_state` / `restore_state` into one of the RESTORE_MODES, with the storage bit."""
     if (restore_mode := config.get(CONF_RESTORE_MODE)) is not None:
+        _add_preferences_define(restore_mode)
         return restore_mode
     restore_state = config.get(CONF_RESTORE_STATE, {})
     state = restore_state.get(CONF_STATE, RESTORE_STATE_INITIAL)
-    mode = RESTORE_MODES[
-        _RESTORE_MODE_FOR_STATE[state, config.get(CONF_INITIAL_STATE, False)]
-    ]
+    name = _RESTORE_MODE_FOR_STATE[state, config.get(CONF_INITIAL_STATE, False)]
+    _add_preferences_define(name)
+    mode = RESTORE_MODES[name]
     if (storage := restore_state.get(CONF_STORAGE)) is None:
         return mode
     cg.add_define("USE_SWITCH_STORAGE")
@@ -306,10 +321,15 @@ APPLY_ENTITY = ApplyEntity(
 
 
 def sub_switches(
-    config: ConfigType, *, parent: MockObj | ID | None = None
+    config: ConfigType,
+    *,
+    parent: MockObj | ID | None = None,
+    hub: MockObj | ID | None = None,
 ) -> SubEntities:
     """Return a SubEntities bound to new_switch; ``apply`` statements can use ``entity`` and ``state``."""
-    return SubEntities(new_switch, config, parent, APPLY_ENTITY)
+    return SubEntities(
+        new_switch, config, parent, APPLY_ENTITY, hub=hub, domain="switch"
+    )
 
 
 SWITCH_ACTION_SCHEMA = maybe_simple_id(

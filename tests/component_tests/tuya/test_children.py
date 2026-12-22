@@ -16,7 +16,8 @@ def test_children_register_before_setup_and_dump_from_hub(
         return main_cpp.index(text)
 
     hub_listener = max(
-        at("tuya_hub->register_listener(1,"), at("tuya_hub->register_listener(2,")
+        at("tuya_hub->register_update_trigger(1,"),
+        at("tuya_hub->register_update_trigger(2,"),
     )
     for var, setter in (
         ("tuya_sensor", "set_sensor_id(1)"),

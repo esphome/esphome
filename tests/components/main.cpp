@@ -54,6 +54,8 @@ void setup() {
   static esphome::logger::Logger test_logger(0);
   test_logger.set_log_level(ESPHOME_LOG_LEVEL);
   test_logger.pre_setup();
+  // As generated code does after the logger: arch init and the MAC suffix in the app name
+  esphome::App.pre_setup();
 
   ::testing::InitGoogleTest();
   ::testing::UnitTest::GetInstance()->listeners().Append(new ResetAppListener);

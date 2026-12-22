@@ -4,7 +4,6 @@ from esphome.components import number
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_DEVICE_CLASS,
-    CONF_ID,
     CONF_INITIAL_VALUE,
     CONF_LAMBDA,
     CONF_MAX_VALUE,
@@ -18,6 +17,8 @@ from esphome.const import (
 
 from .. import template_ns
 
+# The root package holds the shared set_action.h header.
+AUTO_LOAD = ["template"]
 TemplateNumber = template_ns.class_(
     "TemplateNumber", number.Number, cg.PollingComponent
 )
@@ -73,8 +74,7 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config):
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await number.register_number(
         var,
         config,
@@ -92,9 +92,15 @@ async def to_code(config):
     else:
         cg.add(var.set_optimistic(config[CONF_OPTIMISTIC]))
         cg.add(var.set_initial_value(config[CONF_INITIAL_VALUE]))
-        cg.add_optional(var.set_restore_value, config.get(CONF_RESTORE_VALUE))
+        if restore := config.get(CONF_RESTORE_VALUE):
+            cg.add_define("USE_TEMPLATE_NUMBER_PREFERENCES")
+        cg.add_optional(var.set_restore_value, restore)
 
-    if CONF_SET_ACTION in config:
-        await automation.build_automation(
-            var.get_set_trigger(), [(float, "x")], config[CONF_SET_ACTION]
+    if (set_action := config.get(CONF_SET_ACTION)) is not None:
+        cg.add_define("USE_TEMPLATE_NUMBER_SET_ACTION")
+        args = [(float, "x")]
+        cg.add(
+            var.set_set_action(
+                await automation.build_trigger_callback(args, set_action, args)
+            )
         )

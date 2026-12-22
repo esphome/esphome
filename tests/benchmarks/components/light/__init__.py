@@ -16,6 +16,8 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_LIGHT_FLASH_TRANSITION_LENGTH")
         # The loop benchmark attaches an effect with add_effects()
         cg.add_define("USE_LIGHT_EFFECTS")
+        # The benchmarks drive color modes and transitions
+        cg.add_define("USE_LIGHT_BRIGHTNESS")
         # Use the light component's own gamma_table_initializer() so the
         # benchmark stays in sync with any formula changes.
         # Extern-visible (non-static) so the benchmark .cpp can reference it.
