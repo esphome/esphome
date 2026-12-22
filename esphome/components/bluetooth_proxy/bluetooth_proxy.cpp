@@ -23,7 +23,6 @@ static_assert(sizeof(((api::BluetoothLERawAdvertisement *) nullptr)->data) == 62
               "BLE advertisement data array size mismatch");
 
 #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
-static constexpr uint32_t RSSI_INTERVAL_ID = 0;
 // Each connection is read about this often.
 static constexpr uint32_t RSSI_INTERVAL_MS = 30000;
 #endif
@@ -80,7 +79,7 @@ void BluetoothProxy::setup() {
   this->connections_free_response_.free = BLUETOOTH_PROXY_MAX_CONNECTIONS;
   // Bluedroid answers only one RSSI read at a time and drops the others without
   // an error, so read one connection per tick, in turn.
-  this->set_interval(RSSI_INTERVAL_ID, RSSI_INTERVAL_MS / BLUETOOTH_PROXY_MAX_CONNECTIONS, [this]() {
+  this->set_interval(RSSI_INTERVAL_MS / BLUETOOTH_PROXY_MAX_CONNECTIONS, [this]() {
     if (this->connection_count_ == 0)
       return;
     if (this->rssi_next_ >= this->connection_count_)
@@ -136,10 +135,8 @@ void BluetoothProxy::on_raw_advertisement_(const ble_device_base::RawAdvertiseme
 }
 
 #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
-// An advertisement without data carries only the RSSI of an open connection, for
-// devices that stop advertising while connected. The client keeps the data it
-// already has. It skips the advertisement filter: the client is connected to the
-// device, so it wants the update.
+// Some devices stop advertising while connected. An advertisement without data
+// updates only the RSSI. It skips the filter, as the client uses this device.
 void BluetoothProxy::send_connection_rssi_(uint64_t address, int8_t rssi, uint8_t addr_type) {
   if (this->api_connection_ == nullptr)
     return;
