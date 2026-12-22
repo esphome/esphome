@@ -517,9 +517,7 @@ def test_deep_sleep_esp32_gpio_wakeup_global_mode_with_multiple_pins_rejected(
     assert exc.value.path == [deep_sleep.CONF_WAKEUP_PIN_MODE]
 
 
-@pytest.mark.parametrize(
-    "variant", [VARIANT_ESP32, VARIANT_ESP32S2, VARIANT_ESP32S3]
-)
+@pytest.mark.parametrize("variant", [VARIANT_ESP32, VARIANT_ESP32S2, VARIANT_ESP32S3])
 def test_deep_sleep_ext0_multiple_wakeup_pins_rejected(
     set_core_config: SetCoreConfigCallable, variant: str
 ) -> None:
@@ -534,9 +532,7 @@ def test_deep_sleep_ext0_multiple_wakeup_pins_rejected(
     assert exc.value.path == [CONF_WAKEUP_PIN]
 
 
-@pytest.mark.parametrize(
-    "variant", [VARIANT_ESP32, VARIANT_ESP32S2, VARIANT_ESP32S3]
-)
+@pytest.mark.parametrize("variant", [VARIANT_ESP32, VARIANT_ESP32S2, VARIANT_ESP32S3])
 def test_deep_sleep_wakeup_pin_on_wake_rejected_on_ext0_variants(
     set_core_config: SetCoreConfigCallable, variant: str
 ) -> None:
