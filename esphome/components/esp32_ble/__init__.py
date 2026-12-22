@@ -764,7 +764,7 @@ BLE_QUEUE_SIZE_PSRAM = 100
 BLE_QUEUE_MIN_RESERVE = 16
 
 
-def queue_reserve(clients: int, server: bool = False, max_connections: int = 0) -> int:
+def queue_reserve(clients: int, server: bool, max_connections: int) -> int:
     """Events kept free for state changes with `clients` GATT clients (one link each); a GATT server can take
     incoming links up to `max_connections`."""
     clients = min(clients, IDF_MAX_CONNECTIONS)
