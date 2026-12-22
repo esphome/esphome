@@ -60,6 +60,9 @@ class ZephyrVariant:
     alt_manifests: tuple[ZephyrManifest, ...] = ()
     # Zephyr SDK toolchain, e.g. "arm-zephyr-eabi"
     toolchain: str
+    # Compatibles of the chip's main watchdog; the watchdog0 alias and the fallback
+    # only pick these. () = no watchdog
+    compatible_watchdogs: tuple[str, ...] = ()
 
     @property
     def manifests(self) -> tuple[ZephyrManifest, ...]:
