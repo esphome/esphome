@@ -33,7 +33,7 @@ struct Recorder {
 template<uint8_t LEVEL> struct OnMessage {
   OnMessage(Logger *logger, Recorder *rec) {
     recorder = rec;
-    logger->add_log_callback(nullptr, on_message_callback<LEVEL, record>);
+    logger->add_log_callback(OnMessageForwarder<LEVEL, record>());
   }
   static void record(const uint8_t &level, const char *const &tag, const char *const &message) {
     recorder->record(level, tag, message);
