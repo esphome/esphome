@@ -53,6 +53,9 @@ class ESPectreComponent final : public Component, public ::espectre::IRuntimeLis
 #endif
 
  public:
+  ESPectreComponent() = default;
+  explicit ESPectreComponent(uint8_t motion_hits_max) { this->runtime_.config().motion_hits_max = motion_hits_max; }
+
   void setup() override;
   void loop() override;
   void dump_config() override;
@@ -155,7 +158,7 @@ class ESPectreComponent final : public Component, public ::espectre::IRuntimeLis
   ESPPreferenceObject motion_on_hits_pref_;
   ESPPreferenceObject motion_off_hits_pref_;
   float pending_threshold_{NAN};
-  // Zero means no request; the runtime accepts 1 to 20.
+  // Zero means no request.
   uint8_t pending_motion_on_hits_{0};
   uint8_t pending_motion_off_hits_{0};
 #endif
