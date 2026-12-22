@@ -122,17 +122,27 @@ WAKEUP_PINS = {
 }
 
 
-# Variants where the C++ code enables ext0 or GPIO wakeup for 'wakeup_pin'
-WAKEUP_PIN_VARIANTS = [
+# Variants whose soc_caps.h defines SOC_PM_SUPPORT_EXT0_WAKEUP (single pin only)
+EXT0_WAKEUP_VARIANTS = [
     VARIANT_ESP32,
+    VARIANT_ESP32S2,
+    VARIANT_ESP32S3,
+]
+
+# Variants whose soc_caps.h defines SOC_GPIO_SUPPORT_DEEPSLEEP_WAKEUP (multi-pin bitmask)
+GPIO_WAKEUP_VARIANTS = [
     VARIANT_ESP32C2,
     VARIANT_ESP32C3,
     VARIANT_ESP32C5,
     VARIANT_ESP32C6,
     VARIANT_ESP32C61,
     VARIANT_ESP32P4,
-    VARIANT_ESP32S2,
-    VARIANT_ESP32S3,
+]
+
+# Variants where the C++ code enables ext0 or GPIO wakeup for 'wakeup_pin'
+WAKEUP_PIN_VARIANTS = [
+    *EXT0_WAKEUP_VARIANTS,
+    *GPIO_WAKEUP_VARIANTS,
 ]
 
 # Variants whose soc_caps.h defines SOC_PM_SUPPORT_EXT1_WAKEUP
@@ -166,6 +176,22 @@ def validate_pin_number(value: ConfigType) -> ConfigType:
     return validate_pin_number_esp32(value)
 
 
+def _esp32_variant() -> str | None:
+    if not CORE.is_esp32:
+        return None
+    return CORE.data.get(esp32.const.KEY_ESP32, {}).get(
+        esp32.const.KEY_VARIANT, VARIANT_ESP32
+    )
+
+
+def _esp32_uses_gpio_wakeup() -> bool:
+    return _esp32_variant() in GPIO_WAKEUP_VARIANTS
+
+
+def _supports_multi_wakeup_pin() -> bool:
+    return CORE.is_bk72xx or _esp32_uses_gpio_wakeup()
+
+
 def validate_wakeup_pin(
     value: ConfigType | list[ConfigType],
 ) -> list[ConfigType]:
@@ -183,7 +209,7 @@ def validate_wakeup_pin(
 
     for i, pin_config in enumerate(processed_pins):
         # now validate each item
-        validated_pin = WAKEUP_PIN_SCHEMA(pin_config)
+        validated_pin = validate_wakeup_pin_entry(pin_config)
         validate_pin_number(validated_pin[CONF_PIN])
         processed_pins[i] = validated_pin
 
@@ -200,11 +226,12 @@ def validate_config(config: ConfigType) -> ConfigType:
     wakeup_pins = config.get(CONF_WAKEUP_PIN)
     has_pin_mode = CONF_WAKEUP_PIN_MODE in config
     multiple_pins = wakeup_pins is not None and len(wakeup_pins) > 1
-    # wakeup_pin is limited to ESP32 and BK72XX, and only BK72XX accepts a list
-    if not CORE.is_bk72xx:
+    # Multi-pin wakeup_pin is supported on BK72XX and ESP32 GPIO deep-sleep wakeup variants
+    if not _supports_multi_wakeup_pin():
         if multiple_pins:
+            variant = _esp32_variant() or "ESP32"
             raise cv.Invalid(
-                "ESP32 does not support multiple entries for 'wakeup_pin'",
+                f"{variant} does not support multiple entries for 'wakeup_pin'",
                 path=[CONF_WAKEUP_PIN],
             )
         if wakeup_pins and CONF_WAKEUP_PIN_MODE in (pin := wakeup_pins[0]):
@@ -213,7 +240,7 @@ def validate_config(config: ConfigType) -> ConfigType:
                     _WAKEUP_PIN_MODE_BOTH_LEVELS,
                     path=[CONF_WAKEUP_PIN, 0, CONF_WAKEUP_PIN_MODE],
                 )
-            # ESP32 has one global mode, which to_code() reads from the top level
+            # Single-pin ESP32 (ext0) has one global mode, which to_code() reads from the top level
             config[CONF_WAKEUP_PIN_MODE] = pin.pop(CONF_WAKEUP_PIN_MODE)
     elif has_pin_mode:
         if multiple_pins:
@@ -280,6 +307,7 @@ WakeupCauseToRunDuration = deep_sleep_ns.struct("WakeupCauseToRunDuration")
 WakeupCause = deep_sleep_ns.enum("WakeupCause")
 WakeCallback = deep_sleep_ns.class_("WakeCallback", cg.Component)
 Ext1WakeCallback = deep_sleep_ns.class_("Ext1WakeCallback", cg.Component)
+GpioWakeCallback = deep_sleep_ns.class_("GpioWakeCallback", cg.Component)
 
 # Between restoring globals (HARDWARE, 800) and on_boot at its default (600), so on_wake
 # can update state that on_boot then uses
@@ -305,8 +333,22 @@ WAKEUP_PIN_SCHEMA = cv.Schema(
     {
         cv.Required(CONF_PIN): pins.internal_gpio_input_pin_schema,
         cv.Optional(CONF_WAKEUP_PIN_MODE): cv.enum(WAKEUP_PIN_MODES, upper=True),
+        cv.Optional(CONF_ON_WAKE): cv.All(
+            cv.only_on_esp32,
+            esp32.only_on_variant(
+                supported=GPIO_WAKEUP_VARIANTS,
+                msg_prefix="Per-pin 'on_wake' under 'wakeup_pin'",
+            ),
+            automation.validate_automation(
+                {cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(GpioWakeCallback)}
+            ),
+        ),
     }
 )
+
+# Entries that are not in the {pin: ..., ...} form are treated as a bare pin
+# config (e.g. a plain "GPIO5" or {number: 5, inverted: true}).
+validate_wakeup_pin_entry = cv.maybe_simple_value(WAKEUP_PIN_SCHEMA, key=CONF_PIN)
 
 EXT1_WAKEUP_PIN_SCHEMA = cv.Schema(
     {
@@ -393,7 +435,7 @@ async def to_code(config: ConfigType) -> None:
     var = await cg.new_component(config)
 
     cg.add_optional(var.set_sleep_duration, config.get(CONF_SLEEP_DURATION))
-    if CORE.is_bk72xx:
+    if _supports_multi_wakeup_pin():
         wakeup_pins = config.get(CONF_WAKEUP_PIN, [])
         cg.add_define("DEEP_SLEEP_WAKEUP_PIN_COUNT", len(wakeup_pins))
         for item in wakeup_pins:
@@ -405,6 +447,14 @@ async def to_code(config: ConfigType) -> None:
                     ),
                 )
             )
+            for wake_conf in item.get(CONF_ON_WAKE, []):
+                await automation.build_component_automation(
+                    wake_conf,
+                    GpioWakeCallback,
+                    ON_WAKE_SETUP_PRIORITY,
+                    template_args=[item[CONF_PIN][CONF_NUMBER]],
+                )
+                cg.add_define("USE_DEEP_SLEEP_ON_WAKE")
     elif (wakeup_pins := config.get(CONF_WAKEUP_PIN)) is not None:
         await cg.add_pin(var.set_wakeup_pin, wakeup_pins[0][CONF_PIN])
     cg.add_optional(var.set_wakeup_pin_mode, config.get(CONF_WAKEUP_PIN_MODE))

@@ -6,11 +6,12 @@ import re
 
 import pytest
 
-from esphome import config_validation as cv
+from esphome import config as esphome_config, config_validation as cv
 from esphome.components import deep_sleep
 from esphome.components.esp32 import (
     KEY_BOARD,
     KEY_VARIANT,
+    VARIANT_ESP32,
     VARIANT_ESP32C2,
     VARIANT_ESP32C3,
     VARIANT_ESP32C6,
@@ -18,6 +19,8 @@ from esphome.components.esp32 import (
     VARIANT_ESP32H4,
     VARIANT_ESP32H21,
     VARIANT_ESP32P4,
+    VARIANT_ESP32S2,
+    VARIANT_ESP32S3,
     VARIANT_ESP32S31,
 )
 from esphome.const import CONF_WAKEUP_PIN, PlatformFramework
@@ -435,3 +438,134 @@ def test_bk72xx_wakeup_pin_count(
     defines = {define.name: define.value for define in CORE.defines}
     assert str(defines["DEEP_SLEEP_WAKEUP_PIN_COUNT"]) == str(count)
     assert main_cpp.count("deepsleep->add_wakeup_pin(") == count
+
+
+def test_deep_sleep_esp32_gpio_wakeup_pins(
+    generate_main: Callable[[str | Path], str],
+) -> None:
+    """ESP32 GPIO deep-sleep wakeup variants support multiple wakeup pins and per-pin on_wake."""
+    main_cpp = generate_main(
+        "tests/component_tests/deep_sleep/test_deep_sleep_esp32c3_pins.yaml"
+    )
+    defines = {define.name: define.value for define in CORE.defines}
+    assert str(defines["DEEP_SLEEP_WAKEUP_PIN_COUNT"]) == "3"
+    assert main_cpp.count("deepsleep->add_wakeup_pin(") == 3
+    assert "WAKEUP_PIN_MODE_KEEP_AWAKE" in main_cpp
+    assert "WAKEUP_PIN_MODE_IGNORE" in main_cpp
+
+    for var, pin, text in (
+        ("deep_sleep_gpiowakecallback_id", 2, "btn2"),
+        ("deep_sleep_gpiowakecallback_id_2", 3, "btn3"),
+    ):
+        function = callback_function(main_cpp, var)
+        assert (
+            constructed(main_cpp, var)
+            == f"deep_sleep::GpioWakeCallback<{function}, {PRIORITY_700_BITS}, {pin}>()"
+        )
+        assert text in function_body(main_cpp, function)
+    # GPIO4 has no on_wake, so no callback is created for it
+    assert len(re.findall(r"new\(\w+\) deep_sleep::GpioWakeCallback<", main_cpp)) == 2
+
+
+def test_deep_sleep_esp32_gpio_wakeup_timer_only(
+    generate_main: Callable[[str | Path], str],
+) -> None:
+    """Without wakeup pins on ESP32-C3, SlotList size is 0 and no add_wakeup_pin is generated."""
+    main_cpp = generate_main(
+        "tests/component_tests/deep_sleep/test_deep_sleep_esp32c3_timer.yaml"
+    )
+    defines = {define.name: define.value for define in CORE.defines}
+    assert str(defines["DEEP_SLEEP_WAKEUP_PIN_COUNT"]) == "0"
+    assert "add_wakeup_pin(" not in main_cpp
+    assert "WakeCallback" not in main_cpp
+
+
+def test_deep_sleep_esp32_gpio_wakeup_top_level_mode_moved_onto_single_pin(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """On ESP32-C3, a top-level wakeup_pin_mode is moved onto the single pin entry."""
+    set_core_config(
+        PlatformFramework.ESP32_IDF,
+        platform_data={KEY_BOARD: "esp32-c3-devkitm-1", KEY_VARIANT: VARIANT_ESP32C3},
+    )
+    config = {
+        CONF_WAKEUP_PIN: [{"pin": "GPIO2"}],
+        deep_sleep.CONF_WAKEUP_PIN_MODE: "INVERT_WAKEUP",
+    }
+    result = deep_sleep.validate_config(config)
+
+    assert deep_sleep.CONF_WAKEUP_PIN_MODE not in result
+    assert (
+        result[CONF_WAKEUP_PIN][0][deep_sleep.CONF_WAKEUP_PIN_MODE] == "INVERT_WAKEUP"
+    )
+
+
+def test_deep_sleep_esp32_gpio_wakeup_global_mode_with_multiple_pins_rejected(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """On ESP32-C3, a top-level wakeup_pin_mode cannot be applied to multiple pins."""
+    set_core_config(
+        PlatformFramework.ESP32_IDF,
+        platform_data={KEY_BOARD: "esp32-c3-devkitm-1", KEY_VARIANT: VARIANT_ESP32C3},
+    )
+    config = {
+        CONF_WAKEUP_PIN: [{"pin": "GPIO2"}, {"pin": "GPIO3"}],
+        deep_sleep.CONF_WAKEUP_PIN_MODE: "KEEP_AWAKE",
+    }
+    with pytest.raises(cv.Invalid, match="define it per pin") as exc:
+        deep_sleep.validate_config(config)
+    assert exc.value.path == [deep_sleep.CONF_WAKEUP_PIN_MODE]
+
+
+@pytest.mark.parametrize(
+    "variant", [VARIANT_ESP32, VARIANT_ESP32S2, VARIANT_ESP32S3]
+)
+def test_deep_sleep_ext0_multiple_wakeup_pins_rejected(
+    set_core_config: SetCoreConfigCallable, variant: str
+) -> None:
+    """EXT0-only ESP32 variants reject multiple wakeup_pin entries."""
+    set_core_config(
+        PlatformFramework.ESP32_IDF,
+        platform_data={KEY_BOARD: "esp32dev", KEY_VARIANT: variant},
+    )
+    config = {CONF_WAKEUP_PIN: [{"pin": "GPIO4"}, {"pin": "GPIO5"}]}
+    with pytest.raises(cv.Invalid, match="does not support multiple") as exc:
+        deep_sleep.validate_config(config)
+    assert exc.value.path == [CONF_WAKEUP_PIN]
+
+
+@pytest.mark.parametrize(
+    "variant", [VARIANT_ESP32, VARIANT_ESP32S2, VARIANT_ESP32S3]
+)
+def test_deep_sleep_wakeup_pin_on_wake_rejected_on_ext0_variants(
+    set_core_config: SetCoreConfigCallable, variant: str
+) -> None:
+    """Per-pin on_wake under wakeup_pin is rejected on ext0-only variants."""
+    set_core_config(
+        PlatformFramework.ESP32_IDF,
+        platform_data={KEY_BOARD: "esp32dev", KEY_VARIANT: variant},
+    )
+    config = {
+        CONF_WAKEUP_PIN: [
+            {"pin": "GPIO4", deep_sleep.CONF_ON_WAKE: [{"logger.log": "hi"}]}
+        ]
+    }
+    with pytest.raises(cv.Invalid, match="Per-pin 'on_wake' under 'wakeup_pin'"):
+        deep_sleep.CONFIG_SCHEMA(config)
+
+
+def test_deep_sleep_wakeup_pin_on_wake_rejected_on_bk72xx() -> None:
+    """Per-pin on_wake under wakeup_pin is rejected on BK72xx."""
+    result = esphome_config.validate_config(
+        {
+            "esphome": {"name": "test"},
+            "bk72xx": {"board": "cb2s"},
+            "deep_sleep": {
+                CONF_WAKEUP_PIN: [
+                    {"pin": "P6", deep_sleep.CONF_ON_WAKE: [{"logger.log": "hi"}]}
+                ]
+            },
+        },
+        {},
+    )
+    assert any("only available on" in str(err) for err in result.errors)
