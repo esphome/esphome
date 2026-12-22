@@ -9244,6 +9244,29 @@ def test_upload_program_delta_unusable_base_falls_back(
 
 
 @pytest.mark.usefixtures("esp32_firmware")
+def test_upload_program_delta_no_temp_folder_falls_back(
+    mock_run_ota: Mock,
+    tmp_path: Path,
+) -> None:
+    """No temporary folder for the patch means a full upload, not an error."""
+    _write_saved_base(tmp_path, b"base")
+    mock_run_ota.return_value = (0, "192.168.1.100")
+
+    with (
+        patch("esphome.delta_patch.make_patch", return_value=b"PATCH"),
+        patch(
+            "esphome.delta_upload.tempfile.TemporaryDirectory",
+            side_effect=OSError("no space left"),
+        ),
+    ):
+        exit_code, _ = upload_program(DELTA_CONFIG, MockArgs(), ["192.168.1.100"])
+
+    assert exit_code == 0
+    assert mock_run_ota.call_count == 1
+    assert mock_run_ota.call_args.args[4] == OTA_TYPE_UPDATE_APP
+
+
+@pytest.mark.usefixtures("esp32_firmware")
 def test_upload_program_delta_from_refused_does_not_fall_back(
     mock_run_ota: Mock,
     tmp_path: Path,

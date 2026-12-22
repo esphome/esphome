@@ -106,8 +106,8 @@ def test_size_round_trip(value: int) -> None:
     [
         pytest.param(b"\xff\x01\x80\x7f", b"\x01\xff\x80\x81", id="wrap"),
         pytest.param(
-            bytes(random.Random(5).getrandbits(8) for _ in range(4096)),
-            bytes(random.Random(6).getrandbits(8) for _ in range(4096)),
+            random.Random(5).randbytes(4096),
+            random.Random(6).randbytes(4096),
             id="random",
         ),
         pytest.param(b"", b"", id="empty"),

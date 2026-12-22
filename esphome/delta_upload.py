@@ -6,6 +6,7 @@ Imported only when a delta upload is possible, so plain uploads load none of it.
 from __future__ import annotations
 
 from collections.abc import Callable
+import contextlib
 import logging
 from pathlib import Path
 import tempfile
@@ -82,10 +83,11 @@ def _upload_delta(
     """
     from esphome.delta_patch import make_patch
 
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        patch_path = Path(tmp_dir) / "firmware.delta.bin"
+    with contextlib.ExitStack() as stack:
         try:
             patch = make_patch(base, binary)
+            tmp_dir = stack.enter_context(tempfile.TemporaryDirectory())
+            patch_path = Path(tmp_dir) / "firmware.delta.bin"
             patch_path.write_bytes(patch)
         except (EsphomeError, ImportError, MemoryError, OSError) as err:
             if explicit:
