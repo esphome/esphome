@@ -66,20 +66,28 @@ def test_lwip_tier(
     assert sdkconfig_option("CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM") == wifi_rx_buffers
 
 
-def test_psram_tier_from_config_key_alone(
+@pytest.mark.parametrize(
+    ("fixture", "window", "tcp_mailbox", "window_scale"),
+    [
+        # Setting the lwip PSRAM option here would cost about 30KB of internal heap
+        ("high_perf_wifi_ethernet_psram.yaml", 14400, 64, None),
+        # wifi: use_psram sets it anyway, so the PSRAM tier applies
+        ("high_perf_wifi_ethernet_psram_use_psram.yaml", 14360, 512, True),
+    ],
+)
+def test_config_key_alone_with_psram(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
+    fixture: str,
+    window: int,
+    tcp_mailbox: int,
+    window_scale: bool | None,
 ) -> None:
-    """Without a component request, the PSRAM tier still gets the lwip PSRAM option it needs.
-
-    ESP-IDF drops CONFIG_LWIP_WND_SCALE and the large mailboxes without it, which
-    leaves the capped window behind small stock mailboxes.
-    """
-    generate_main(component_config_path("high_perf_wifi_ethernet_psram.yaml"))
-    assert sdkconfig_option("CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP") is True
-    assert sdkconfig_option("CONFIG_LWIP_WND_SCALE") is True
-    assert sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT") == 14360
-    assert sdkconfig_option("CONFIG_LWIP_TCP_RECVMBOX_SIZE") == 512
+    """Without a component request, the PSRAM tier needs lwip to allocate from PSRAM."""
+    generate_main(component_config_path(fixture))
+    assert sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT") == window
+    assert sdkconfig_option("CONFIG_LWIP_TCP_RECVMBOX_SIZE") == tcp_mailbox
+    assert sdkconfig_option("CONFIG_LWIP_WND_SCALE") is window_scale
 
 
 def test_wifi_only_request_leaves_lwip_alone(

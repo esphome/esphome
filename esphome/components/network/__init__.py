@@ -70,6 +70,7 @@ class NetworkData:
     require_ipv6: set[str] = field(default_factory=set)
     request_ipv4_off: set[str] = field(default_factory=set)
     receive_buffer_limit: int | None = None
+    lwip_psram: bool = False
 
 
 # Network priority tracking infrastructure
@@ -242,7 +243,8 @@ def require_high_performance_networking() -> None:
     - WiFi: Increased RX/TX buffers, AMPDU aggregation, PSRAM allocation (set by wifi component)
 
     Configuration is PSRAM-aware:
-    - With PSRAM guaranteed: Aggressive settings (512 RX buffers, 512KB TCP windows)
+    - With PSRAM guaranteed: Aggressive settings (512 RX buffers, 512KB TCP windows),
+      when lwip may also allocate from PSRAM (this request, or ``wifi: use_psram``)
     - Without PSRAM: Conservative optimized settings (64 buffers, 65KB TCP windows)
     - Ethernet only: 16KB TCP windows regardless of PSRAM, because ESP-IDF
       ethernet drivers keep received frames in internal RAM
@@ -313,6 +315,23 @@ def limit_tcp_window_to_receive_buffer(size: int) -> None:
     data = _get_data()
     if data.receive_buffer_limit is None or size < data.receive_buffer_limit:
         data.receive_buffer_limit = size
+
+
+def report_lwip_psram() -> None:
+    """Report that lwip may allocate from PSRAM (CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP).
+
+    Call this during validation from the component that sets the option for a
+    reason of its own, such as ``wifi: use_psram``. The PSRAM tier needs it: ESP-IDF
+    drops window scaling and the large mailboxes without it. A component request
+    for high performance sets it through wifi too.
+    """
+    _get_data().lwip_psram = True
+
+
+def _lwip_uses_psram() -> bool:
+    return _get_data().lwip_psram or (
+        has_high_performance_wifi() and INTERFACE_WIFI_STA in configured_interfaces()
+    )
 
 
 def _cap_tcp_window(window: int, mss: int) -> int:
@@ -624,7 +643,10 @@ async def to_code(config: ConfigType) -> None:
         # lwip is never sized for PSRAM on an ethernet-only build.
         ethernet_only = configured_interfaces() == {INTERFACE_ETHERNET}
 
-        if psram_guaranteed and not ethernet_only:
+        # Setting CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP here would also change the wifi
+        # driver's buffer defaults and cost about 30KB of internal heap, so without it
+        # a PSRAM build gets the optimized tier.
+        if psram_guaranteed and not ethernet_only and _lwip_uses_psram():
             tcp_window = _cap_tcp_window(TCP_WND_PSRAM, TCP_MSS_PSRAM)
             _LOGGER.info(
                 "Applying high-performance lwip settings (PSRAM guaranteed): %dKB TCP windows, 512 mailbox sizes",
@@ -635,9 +657,6 @@ async def to_code(config: ConfigType) -> None:
             # CONFIG_LWIP_WND_SCALE can only be enabled if CONFIG_SPIRAM_IGNORE_NOTFOUND isn't set
             # Based on https://github.com/espressif/esp-adf/issues/297#issuecomment-783811702
 
-            # Window scaling and the mailbox sizes below depend on lwip allocating from
-            # PSRAM; wifi sets this only for a component request, not for the YAML option.
-            add_idf_sdkconfig_option("CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP", True)
             # Enable window scaling for much larger TCP windows
             add_idf_sdkconfig_option("CONFIG_LWIP_WND_SCALE", True)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_RCV_SCALE", 3)
