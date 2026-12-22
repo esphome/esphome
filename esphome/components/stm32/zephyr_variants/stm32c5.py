@@ -12,6 +12,7 @@ from esphome.components.zephyr.variants import (
     resolve_variant,
     set_variant_core_data,
 )
+import esphome.config_validation as cv
 from esphome.const import CONF_BOARD, ThreadModel
 from esphome.types import ConfigType
 
@@ -25,6 +26,9 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     name=VARIANT_STM32C5,
     family_module=stm32_family,
     manifest=ZEPHYR_MAINLINE,
+    # xiao_stm32c5 leaves clk48, the RNG's clock, off in 4.5.0
+    default_versions={"zephyr": cv.Version(4, 5, 1)},
+    min_versions={"zephyr": cv.Version(4, 5, 1)},
     toolchain="arm-zephyr-eabi",
     # Not st,stm32-window-watchdog: it can't hold the timeouts hal.cpp asks for
     compatible_watchdogs=("st,stm32-watchdog",),
@@ -33,7 +37,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
 
 def config_schema(config: ConfigType) -> ConfigType:
     config = {CONF_BOARD: _DEFAULT_BOARD, **config}
-    resolved = resolve_variant(VARIANT, config, "mainline STM32 support")
+    resolved = resolve_variant(VARIANT, config)
     set_variant_core_data(resolved, config, bootloader="")
     return config
 
