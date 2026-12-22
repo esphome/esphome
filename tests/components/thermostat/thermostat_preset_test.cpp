@@ -105,10 +105,10 @@ static const ThermostatCustomPresetEntry STARTUP_CUSTOM_PRESETS[] = {
 };
 
 // How often each startup automation ran; reset by ThermostatStartupTest::SetUp().
-static int heat_mode_count;
-static int fan_mode_low_count;
-static int swing_mode_vertical_count;
-static int temperature_change_count;
+static int heat_mode_count;            // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static int fan_mode_low_count;         // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static int swing_mode_vertical_count;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static int temperature_change_count;   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static void count_heat_mode() { heat_mode_count++; }
 static void count_fan_mode_low() { fan_mode_low_count++; }
