@@ -1285,5 +1285,16 @@ def test_cpp_main_section_chunks(
 ) -> None:
     monkeypatch.setattr(core, "SETUP_CHUNK_STATEMENTS", 3)
     target = core.EsphomeCore()
-    target.main_statements = statements
+    # Comments ahead of the entries take setup() past the limit, so it is cut at all
+    target.main_statements = [*(LineComment("pad") for _ in range(3)), *statements]
+    expected = [*(["// pad"] * 3), *expected]
     assert target.cpp_main_section == "\n".join(expected) + "\n\n"
+
+
+def test_cpp_main_section_under_the_limit_is_not_cut(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(core, "SETUP_CHUNK_STATEMENTS", 3)
+    target = core.EsphomeCore()
+    target.main_statements = [M("a:"), RawStatement("a();"), RawStatement("b();")]
+    assert target.cpp_main_section == "// a:\na();\nb();\n\n"

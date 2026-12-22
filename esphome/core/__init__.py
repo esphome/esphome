@@ -1278,6 +1278,13 @@ class EsphomeCore:
             statement,
         )
 
+        if len(self.main_statements) <= SETUP_CHUNK_STATEMENTS:
+            # Fits in one lambda, which would only cost its wrapper
+            return (
+                "\n".join(str(statement(exp)).rstrip() for exp in self.main_statements)
+                + "\n\n"
+            )
+
         # setup() is cut into [&]() {...}(); lambdas of whole config entries. An entry with a
         # SetupScopeStatement stays at setup() scope, as does the code before the first entry.
         # An entry can await while a raw { block is open and others' code lands inside it, so
