@@ -48,7 +48,7 @@ def test_config_schema_sets_up_the_variant(variant: str) -> None:
     assert config[CONF_BOARD] == "nucleo_c5a3zg"
     assert CORE.toolchain == Toolchain.ZEPHYR
     assert CORE.data[KEY_CORE][KEY_TARGET_PLATFORM] == PLATFORM_STM32
-    assert CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] == cv.Version(4, 5, 0)
+    assert CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] == cv.Version(4, 5, 1)
     assert zephyr_variant_name() == "STM32C5"
     assert zephyr_framework_type() == "zephyr"
     assert zephyr_data()[CONF_BOARD] == "nucleo_c5a3zg"
@@ -65,7 +65,7 @@ def test_config_schema_keeps_the_board_and_framework() -> None:
 
     assert config[CONF_BOARD] == "xiao_stm32c5"
     assert zephyr_data()[CONF_BOARD] == "xiao_stm32c5"
-    assert CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] == cv.Version(4, 5, 0)
+    assert CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] == cv.Version(4, 5, 1)
 
 
 @pytest.mark.parametrize(
@@ -96,7 +96,7 @@ def test_config_schema_keeps_the_board_and_framework() -> None:
         ),
         (
             {CONF_VARIANT: "STM32C5", CONF_FRAMEWORK: {CONF_VERSION: "4.4.0"}},
-            "requires zephyr >= 4.5.0",
+            "requires zephyr >= 4.5.1",
             [CONF_FRAMEWORK, CONF_VERSION],
         ),
     ],
