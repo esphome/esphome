@@ -80,8 +80,21 @@ def _offtin(raw: bytes) -> int:
     return -value if raw[7] & 0x80 else value
 
 
-def _add_bytes(diff: bytes, base: bytes) -> bytes:
-    return bytes((a + b) & 0xFF for a, b in zip(diff, base, strict=True))
+def _add_bytes(diff: bytes | memoryview, base: bytes | memoryview) -> bytes:
+    """Add two equal-length byte strings byte by byte, modulo 256, as whole integers.
+
+    The low 7 bits of each byte are added without a carry into the next byte; the top bit is the XOR of both top
+    bits and that carry.
+    """
+    size = len(diff)
+    if len(base) != size:
+        raise EsphomeError("The delta patch is corrupt")
+    low = int.from_bytes(b"\x7f" * size, "little")
+    high = int.from_bytes(b"\x80" * size, "little")
+    a = int.from_bytes(diff, "little")
+    b = int.from_bytes(base, "little")
+    total = ((a & low) + (b & low)) ^ ((a ^ b) & high)
+    return total.to_bytes(size, "little")
 
 
 def create_patch(base: bytes, new: bytes) -> bytes:
@@ -92,16 +105,20 @@ def create_patch(base: bytes, new: bytes) -> bytes:
     control, diff, extra = bsdiff4.core.diff(base, new)
     records = bytearray(_pack_size(0))
     diff_pos = extra_pos = 0
+    diff_view = memoryview(diff)
+    extra_view = memoryview(extra)
     for i in range(0, len(control), 24):
         diff_len = _offtin(control[i : i + 8])
         extra_len = _offtin(control[i + 8 : i + 16])
-        records += _pack_size(diff_len) + diff[diff_pos : diff_pos + diff_len]
-        records += _pack_size(extra_len) + extra[extra_pos : extra_pos + extra_len]
+        records += _pack_size(diff_len)
+        records += diff_view[diff_pos : diff_pos + diff_len]
+        records += _pack_size(extra_len)
+        records += extra_view[extra_pos : extra_pos + extra_len]
         records += _pack_size(_offtin(control[i + 16 : i + 24]))
         diff_pos += diff_len
         extra_pos += extra_len
     compressed = heatshrink2.compress(
-        bytes(records),
+        records,
         window_sz2=HEATSHRINK_WINDOW_SZ2,
         lookahead_sz2=HEATSHRINK_LOOKAHEAD_SZ2,
     )
@@ -113,7 +130,7 @@ def create_patch(base: bytes, new: bytes) -> bytes:
     )
 
 
-def apply_patch(base: bytes, patch: bytes) -> bytes:
+def apply_patch(base: bytes, patch: bytes) -> bytearray:
     """Rebuild the new image from base and a detools sequential heatshrink patch, as the device does."""
     import heatshrink2
 
@@ -131,6 +148,8 @@ def apply_patch(base: bytes, patch: bytes) -> bytes:
     if data_format != 0:
         raise EsphomeError("Delta patches with a data format are not supported")
     out = bytearray()
+    records_view = memoryview(records)
+    base_view = memoryview(base)
     from_pos = 0
     while len(out) < to_size:
         diff_len, pos = _unpack_size(records, pos)
@@ -139,20 +158,21 @@ def apply_patch(base: bytes, patch: bytes) -> bytes:
         if pos + diff_len > len(records):
             raise EsphomeError("The delta patch is truncated")
         out += _add_bytes(
-            records[pos : pos + diff_len], base[from_pos : from_pos + diff_len]
+            records_view[pos : pos + diff_len],
+            base_view[from_pos : from_pos + diff_len],
         )
         pos += diff_len
         from_pos += diff_len
         extra_len, pos = _unpack_size(records, pos)
         if extra_len < 0:
             raise EsphomeError("The delta patch is corrupt")
-        out += records[pos : pos + extra_len]
+        out += records_view[pos : pos + extra_len]
         pos += extra_len
         adjust, pos = _unpack_size(records, pos)
         from_pos += adjust
     if len(out) != to_size or pos != len(records):
         raise EsphomeError("The delta patch is corrupt")
-    return bytes(out)
+    return out
 
 
 def _image_sha256(image: bytes) -> bytes:
@@ -185,11 +205,16 @@ def make_patch(base: Path, new: Path) -> bytes:
     body = create_patch(base_img, new_img)
     if apply_patch(base_img, body) != new_img:
         raise EsphomeError("The delta patch does not rebuild the new image")
+    return make_header(base_sha, hashlib.md5(new_img).digest()) + body
+
+
+def make_header(base_sha: bytes, new_md5: bytes) -> bytes:
+    """The 64-byte esp_delta_ota header with ESPHome's MD5 of the new image."""
     header = bytearray(HEADER_SIZE)
     header[0:4] = DELTA_MAGIC.to_bytes(4, "little")
     header[BASE_SHA_OFFSET : BASE_SHA_OFFSET + 32] = base_sha
-    header[NEW_MD5_OFFSET : NEW_MD5_OFFSET + 16] = hashlib.md5(new_img).digest()
-    return bytes(header) + body
+    header[NEW_MD5_OFFSET : NEW_MD5_OFFSET + 16] = new_md5
+    return bytes(header)
 
 
 def new_image_md5(patch: bytes) -> str:

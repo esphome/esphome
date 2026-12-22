@@ -101,6 +101,29 @@ def test_size_round_trip(value: int) -> None:
     assert delta_patch._unpack_size(packed, 0) == (value, len(packed))
 
 
+@pytest.mark.parametrize(
+    ("diff", "base"),
+    [
+        pytest.param(b"\xff\x01\x80\x7f", b"\x01\xff\x80\x81", id="wrap"),
+        pytest.param(
+            bytes(random.Random(5).getrandbits(8) for _ in range(4096)),
+            bytes(random.Random(6).getrandbits(8) for _ in range(4096)),
+            id="random",
+        ),
+        pytest.param(b"", b"", id="empty"),
+    ],
+)
+def test_add_bytes_matches_bytewise_addition(diff: bytes, base: bytes) -> None:
+    expected = bytes((a + b) & 0xFF for a, b in zip(diff, base, strict=True))
+    assert delta_patch._add_bytes(diff, base) == expected
+    assert delta_patch._add_bytes(memoryview(diff), memoryview(base)) == expected
+
+
+def test_add_bytes_refuses_different_lengths() -> None:
+    with pytest.raises(EsphomeError, match="corrupt"):
+        delta_patch._add_bytes(b"\x01\x02", b"\x01")
+
+
 def _patch(
     to_size: int, sizes: list[int], data: bytes = b"", tail: list[int] = ()
 ) -> bytes:
