@@ -19,6 +19,7 @@ from esphome.components.zephyr import (
 from esphome.components.zephyr.const import KEY_PRJ_CONF
 from esphome.const import (
     CONF_BOARD,
+    CONF_COMPILE_PROCESS_LIMIT,
     CONF_ENVIRONMENT_VARIABLES,
     CONF_ESPHOME,
     CONF_FRAMEWORK,
@@ -99,7 +100,7 @@ def build(tmp_path: Path) -> Iterator[MagicMock]:
 
 
 def test_run_compile_builds_with_sysbuild(build: MagicMock, tmp_path: Path) -> None:
-    assert run_compile(None, {}) is True
+    assert run_compile(None, CORE.config) is True
 
     cmd = build.call_args.args[0]
     assert cmd[cmd.index("-b") + 1] == "xiao_stm32c5"
@@ -109,6 +110,19 @@ def test_run_compile_builds_with_sysbuild(build: MagicMock, tmp_path: Path) -> N
     assert build.call_args.kwargs["env"]["ZEPHYR_SDK_INSTALL_DIR"] == str(Path("/sdk"))
     assert build.call_args.kwargs["clean_env"] is True
     assert (tmp_path / "build" / "zephyr" / "CMakeLists.txt").is_file()
+
+
+@pytest.mark.parametrize(("limit", "expected"), [(None, None), (2, "2")])
+def test_run_compile_passes_compile_process_limit(
+    build: MagicMock, limit: int | None, expected: str | None
+) -> None:
+    if limit is not None:
+        CORE.config[CONF_ESPHOME][CONF_COMPILE_PROCESS_LIMIT] = limit
+
+    assert run_compile(None, CORE.config) is True
+
+    env = build.call_args.kwargs["env"]
+    assert env.get("CMAKE_BUILD_PARALLEL_LEVEL") == expected
 
 
 def test_run_compile_with_a_relative_build_path(
@@ -123,7 +137,7 @@ def test_run_compile_with_a_relative_build_path(
         "esphome.components.zephyr.library.generate_zephyr_modules",
         return_value=[library],
     ):
-        assert run_compile(None, {}) is True
+        assert run_compile(None, CORE.config) is True
 
     cmd = build.call_args.args[0]
     build_path = Path.cwd() / "data" / "build"
@@ -137,7 +151,7 @@ def test_run_compile_with_a_relative_build_path(
 def test_run_compile_fails_with_west(build: MagicMock) -> None:
     build.return_value = False
     with pytest.raises(EsphomeError, match="Zephyr native build failed"):
-        run_compile(None, {})
+        run_compile(None, CORE.config)
 
 
 def test_to_code_without_a_family(install: MagicMock) -> None:

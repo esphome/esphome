@@ -11,6 +11,8 @@ import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BOARD,
+    CONF_COMPILE_PROCESS_LIMIT,
+    CONF_ESPHOME,
     CONF_FRAMEWORK,
     CONF_TOOLCHAIN,
     CONF_TYPE,
@@ -695,6 +697,9 @@ def run_compile(args: Namespace, config: ConfigType) -> bool:
     env = get_build_env(
         python_executable, framework_path, sdk_path, resolve_ccache_path()
     )
+    if (limit := config[CONF_ESPHOME].get(CONF_COMPILE_PROCESS_LIMIT)) is not None:
+        # west's -j would not reach the app's build, which sysbuild starts on its own
+        env["CMAKE_BUILD_PARALLEL_LEVEL"] = str(limit)
 
     build_dir = get_build_dir()
     clean_changed_build(build_dir, generate_cmake_lists("Zephyr", False))
