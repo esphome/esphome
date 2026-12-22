@@ -56,9 +56,8 @@ namespace esphome::esp32_ble {
 
 ESPHOME_LOG_TAG(TAG, "esp32_ble");
 
-// Advertisements and notifications keep arriving unasked and stop here. The last slots stay free for the state
-// changes (scan stopped, link opened or closed) and replies the components wait on; losing one of those leaves the
-// scanner or a client stuck until reboot. 16 fits a service discovery burst plus a scan restart and a connect.
+// Advertisements and notifications arrive unasked and stop here, so the last slots keep room for state changes and
+// replies; losing one of those (a scan stop, a link open or close) leaves the scanner or a client stuck until reboot.
 static constexpr uint8_t BULK_EVENT_QUEUE_LIMIT = MAX_BLE_QUEUE_SIZE - 1 - 16;
 
 #ifdef USE_ESP32_BLE_TERMINATE_PATCH
@@ -753,6 +752,14 @@ void load_ble_event(BLEEventWords *event, esp_gatts_cb_event_t e, esp_gatt_if_t 
 
 void ESP32BLE::count_dropped_event() { global_ble->ble_events_.increment_dropped_count(); }
 
+// An advertisement or notification that finds the queue at BULK_EVENT_QUEUE_LIMIT is dropped and counted
+static bool bulk_event_dropped(size_t queued) {
+  if (queued < BULK_EVENT_QUEUE_LIMIT)
+    return false;
+  ESP32BLE::count_dropped_event();
+  return true;
+}
+
 template<typename... Args> void enqueue_ble_event(Args... args) {
   // Allocate an event from the pool
   PooledBLEEvent *event = global_ble->ble_event_pool_.allocate();
@@ -791,10 +798,8 @@ void ESP32BLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
         return;
       }
       const size_t queued = global_ble->ble_events_.size();
-      if (queued >= BULK_EVENT_QUEUE_LIMIT) {
-        ESP32BLE::count_dropped_event();
+      if (bulk_event_dropped(queued))
         return;
-      }
       enqueue_ble_event(event, param);
 #ifdef ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD
       // A consumer's batch is full: wake the loop instead of waiting out its sleep
@@ -882,8 +887,7 @@ void ESP32BLE::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gat
                                    esp_ble_gattc_cb_param_t *param) {
   if (event == ESP_GATTC_DISCONNECT_EVT) {
     global_ble->forget_conn_param_failure_(param->disconnect.remote_bda);
-  } else if (event == ESP_GATTC_NOTIFY_EVT && global_ble->ble_events_.size() >= BULK_EVENT_QUEUE_LIMIT) {
-    ESP32BLE::count_dropped_event();
+  } else if (event == ESP_GATTC_NOTIFY_EVT && bulk_event_dropped(global_ble->ble_events_.size())) {
     return;
   }
   enqueue_ble_event(event, gattc_if, param);
