@@ -1232,8 +1232,8 @@ def perform_ota(
     if ota_type == OTA_TYPE_UPDATE_APP_DELTA:
         if not (extended_proto and features & SERVER_FEATURE_SUPPORTS_DELTA):
             raise OTADeltaRefused(
-                "The running firmware was built without 'allow_delta: true', so --delta-from "
-                "cannot be used. Upload the full image once with the option enabled."
+                "The running firmware was built without 'allow_delta: true', so it "
+                "cannot take a delta patch."
             )
     elif ota_type != OTA_TYPE_UPDATE_APP:
         # Any non-app OTA type requires the extended protocol and the

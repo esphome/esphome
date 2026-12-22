@@ -143,6 +143,8 @@ def ota_esphome_final_validate(config: ConfigType) -> None:
         # Merging same-port blocks can combine a password from one block with
         # encryption from another; re-check the exclusion on the merged result.
         _validate_no_password_with_encryption(ota_conf)
+        if CONF_DELTA_BASE in ota_conf and not ota_conf.get(CONF_ALLOW_DELTA):
+            raise cv.Invalid(f"{CONF_DELTA_BASE} needs '{CONF_ALLOW_DELTA}: true'")
         if (encryption_conf := ota_conf.get(CONF_ENCRYPTION)) is not None:
             _resolve_encryption_key(encryption_conf, api_conf)
         elif CONF_PASSWORD in ota_conf and static_encryption_key(api_conf) is not None:

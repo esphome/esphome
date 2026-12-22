@@ -9045,7 +9045,13 @@ def test_upload_program_without_allow_delta_skips_all_delta_work(
     mock_get_port_type.return_value = "NETWORK"
     mock_run_ota.return_value = (0, "192.168.1.100")
     config = {CONF_OTA: [{CONF_PLATFORM: CONF_ESPHOME, CONF_PORT: 3232}]}
-    delta_modules = ("esphome.delta_patch", "bsdiff4", "bsdiff4.core", "heatshrink2")
+    delta_modules = (
+        "esphome.delta_upload",
+        "esphome.delta_patch",
+        "bsdiff4",
+        "bsdiff4.core",
+        "heatshrink2",
+    )
 
     with patch.dict(sys.modules):
         for name in delta_modules:
@@ -9190,10 +9196,16 @@ def test_upload_program_delta_refused_falls_back_to_the_full_image(
     assert _saved_base(tmp_path).read_bytes() == b"new image"
 
 
+@pytest.mark.parametrize(
+    "error",
+    [EsphomeError("bad base"), ImportError("no bsdiff4"), MemoryError(), OSError()],
+    ids=["bad_base", "import", "memory", "os"],
+)
 def test_upload_program_delta_unusable_base_falls_back(
     mock_run_ota: Mock,
     mock_get_port_type: Mock,
     tmp_path: Path,
+    error: Exception,
 ) -> None:
     """A saved base no patch can be made from means a full upload, not an error."""
     setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
@@ -9202,7 +9214,7 @@ def test_upload_program_delta_unusable_base_falls_back(
     mock_get_port_type.return_value = "NETWORK"
     mock_run_ota.return_value = (0, "192.168.1.100")
 
-    with patch("esphome.delta_patch.make_patch", side_effect=EsphomeError("bad base")):
+    with patch("esphome.delta_patch.make_patch", side_effect=error):
         exit_code, _ = upload_program(DELTA_CONFIG, MockArgs(), ["192.168.1.100"])
 
     assert exit_code == 0
@@ -9305,6 +9317,35 @@ def test_upload_program_delta_from_bad_base_fails(
     ):
         upload_program(DELTA_CONFIG, MockArgs(delta_from="base.bin"), ["192.168.1.100"])
     mock_run_ota.assert_not_called()
+
+
+def test_upload_program_allow_delta_partition_table_is_sent_as_is(
+    mock_run_ota: Mock,
+    mock_get_port_type: Mock,
+    tmp_path: Path,
+) -> None:
+    """With allow_delta on, a partition table upload is unchanged and does not become the delta base."""
+    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
+    mock_get_port_type.return_value = "NETWORK"
+    mock_run_ota.return_value = (0, "192.168.1.100")
+    partition_file = tmp_path / "partitions.bin"
+    partition_file.write_bytes(_make_partition_table_bytes())
+    config = {
+        CONF_OTA: [
+            {
+                CONF_PLATFORM: CONF_ESPHOME,
+                CONF_PORT: 3232,
+                "allow_delta": True,
+                "allow_partition_access": True,
+            }
+        ]
+    }
+    args = MockArgs(file=str(partition_file), partition_table=True)
+
+    assert upload_program(config, args, ["192.168.1.100"])[0] == 0
+    assert mock_run_ota.call_args.args[3] == partition_file
+    assert mock_run_ota.call_args.args[4] == OTA_TYPE_UPDATE_PARTITION_TABLE
+    assert not _saved_base(tmp_path).exists()
 
 
 def test_upload_program_delta_from_is_for_app_updates(

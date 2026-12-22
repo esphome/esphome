@@ -136,6 +136,8 @@ def apply_patch(base: bytes, patch: bytes) -> bytes:
         diff_len, pos = _unpack_size(records, pos)
         if diff_len < 0 or from_pos < 0 or from_pos + diff_len > len(base):
             raise EsphomeError("The delta patch reads outside the base")
+        if pos + diff_len > len(records):
+            raise EsphomeError("The delta patch is truncated")
         out += _add_bytes(
             records[pos : pos + diff_len], base[from_pos : from_pos + diff_len]
         )

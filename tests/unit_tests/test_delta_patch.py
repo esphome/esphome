@@ -101,6 +101,22 @@ def test_size_round_trip(value: int) -> None:
     assert delta_patch._unpack_size(packed, 0) == (value, len(packed))
 
 
+def _patch(
+    to_size: int, sizes: list[int], data: bytes = b"", tail: list[int] = ()
+) -> bytes:
+    """A sequential heatshrink patch whose records are the given sizes, then data, then tail sizes."""
+    import heatshrink2
+
+    records = b"".join(delta_patch._pack_size(v) for v in sizes) + data
+    records += b"".join(delta_patch._pack_size(v) for v in tail)
+    return (
+        b"\x04"
+        + delta_patch._pack_size(to_size)
+        + b"\x44"
+        + heatshrink2.compress(records, window_sz2=8, lookahead_sz2=7)
+    )
+
+
 @pytest.mark.parametrize(
     ("patch", "match"),
     [
@@ -110,6 +126,13 @@ def test_size_round_trip(value: int) -> None:
         pytest.param(
             DETOOLS_PATCH[:-10], "corrupt|truncated|outside", id="truncated_stream"
         ),
+        pytest.param(b"\x04\x80\x01", "truncated", id="no_compression_byte"),
+        pytest.param(_patch(1, [1]), "data format", id="data_format"),
+        pytest.param(_patch(1, [0, 1000]), "outside the base", id="reads_past_base"),
+        pytest.param(_patch(1, [0, -1]), "outside the base", id="negative_diff"),
+        pytest.param(_patch(20, [0, 10], b"abc"), "truncated", id="short_diff"),
+        pytest.param(_patch(1, [0, 0, -1]), "corrupt", id="negative_extra"),
+        pytest.param(_patch(1, [0, 0, 2], b"ab", [0]), "corrupt", id="too_long"),
     ],
 )
 def test_apply_patch_refuses_bad_patches(patch: bytes, match: str) -> None:

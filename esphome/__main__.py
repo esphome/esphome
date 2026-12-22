@@ -1330,7 +1330,9 @@ def upload_program(
         # The device now runs this image, so the next native upload patches from it
         ota_conf = _esphome_ota_conf(config) or {}
         if result[0] == 0 and ota_conf.get("allow_delta"):
-            _keep_delta_base(binary, _delta_base_path(ota_conf))
+            from esphome.delta_upload import keep_base
+
+            keep_base(binary, ota_conf)
         return result
 
     return _upload_via_native_api(config, network_devices, args)
@@ -1481,88 +1483,11 @@ def _upload_via_native_api(
         )
 
     delta_from = getattr(args, "delta_from", None)
-    if delta_from:
-        if ota_type != espota2.OTA_TYPE_UPDATE_APP:
-            raise EsphomeError("--delta-from is for app updates only")
-        if not ota_conf.get("allow_delta"):
-            raise EsphomeError(
-                "--delta-from needs 'allow_delta: true' on the esphome OTA platform"
-            )
-    if ota_type != espota2.OTA_TYPE_UPDATE_APP or not ota_conf.get("allow_delta"):
-        return upload(binary, ota_type)
+    if delta_from or ota_conf.get("allow_delta"):
+        from esphome.delta_upload import upload_app
 
-    base_store = _delta_base_path(ota_conf)
-    base = Path(delta_from) if delta_from else base_store
-    result = None
-    if delta_from or base.is_file():
-        result = _upload_delta(upload, base, binary, explicit=bool(delta_from))
-    if result is None:
-        result = upload(binary, espota2.OTA_TYPE_UPDATE_APP)
-    if result[0] == 0:
-        _keep_delta_base(binary, base_store)
-    return result
-
-
-def _keep_delta_base(binary: Path, base_store: Path) -> None:
-    """Keep the image the device now runs; a failure here never fails the finished upload."""
-    from esphome.helpers import copy_file_if_changed
-
-    try:
-        copy_file_if_changed(binary, base_store)
-    except (OSError, EsphomeError) as err:
-        _LOGGER.warning(
-            "Could not keep %s as the base of the next delta patch: %s", base_store, err
-        )
-
-
-def _delta_base_path(ota_conf: ConfigType) -> Path:
-    """Where the last installed app image is kept, as the base of the next delta patch."""
-    if path := ota_conf.get("delta_base"):
-        return CORE.relative_config_path(path)
-    # Beside the device's storage JSON, not in the build folder: a clean build
-    # (framework change, removed integration) deletes that and the base with it.
-    return CORE.data_dir / "storage" / f"{CORE.config_filename}.last-installed.ota.bin"
-
-
-def _upload_delta(
-    upload: Callable[[Path, int], tuple[int, str | None]],
-    base: Path,
-    binary: Path,
-    explicit: bool,
-) -> tuple[int, str | None] | None:
-    """Send a patch from base to binary. None means: send the full image instead.
-
-    A patch the user asked for (--delta-from) fails loudly; one made from the saved base falls back to the full image
-    when it cannot be made or the device refuses it.
-    """
-    import tempfile
-
-    from esphome import espota2
-    from esphome.delta_patch import make_patch
-
-    try:
-        patch = make_patch(base, binary)
-    except EsphomeError as err:
-        if explicit:
-            raise
-        _LOGGER.warning("No delta patch (%s); uploading the full image", err)
-        return None
-    _LOGGER.info(
-        "Delta patch: %s bytes for a %s-byte image",
-        len(patch),
-        binary.stat().st_size,
-    )
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        patch_path = Path(tmp_dir) / "firmware.delta.bin"
-        patch_path.write_bytes(patch)
-        try:
-            return upload(patch_path, espota2.OTA_TYPE_UPDATE_APP_DELTA)
-        except espota2.OTADeltaRefused as err:
-            if explicit:
-                _LOGGER.error(err)
-                return 1, None
-            _LOGGER.warning("%s Uploading the full image.", err)
-            return None
+        return upload_app(upload, binary, ota_type, ota_conf, delta_from)
+    return upload(binary, ota_type)
 
 
 def _old_key_notice(config: ConfigType) -> None:
