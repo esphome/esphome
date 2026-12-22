@@ -2093,6 +2093,57 @@ def test_time_period_in_milliseconds_too_precise() -> None:
         cv.time_period_in_milliseconds_(TimePeriod(microseconds=5))
 
 
+@pytest.mark.parametrize(
+    "value", ["1500000ns", "500000ns", "1500us", "1ns", "0.5ms", "1000001ns"]
+)
+def test_time_period_in_milliseconds__rejects_values_finer_than_ms(
+    value: str,
+) -> None:
+    """A value that is not a whole number of milliseconds is rejected in any
+    unit, not truncated to the milliseconds field."""
+    with pytest.raises(Invalid, match="Maximum precision is milliseconds"):
+        cv.positive_time_period_milliseconds(value)
+
+
+@pytest.mark.parametrize(
+    ("value", "milliseconds"),
+    [
+        ("2000000000ns", 2000),
+        ("100000000ns", 100),
+        ("1000000ns", 1),
+        ("2000us", 2),
+        ("0ns", 0),
+        ("1.5s", 1500),
+        ("250ms", 250),
+    ],
+)
+def test_time_period_in_milliseconds__converts_whole_ms_in_any_unit(
+    value: str, milliseconds: int
+) -> None:
+    result = cv.positive_time_period_milliseconds(value)
+    assert type(result) is cv.TimePeriodMilliseconds
+    assert result.total_milliseconds == milliseconds
+    assert str(cpp_generator.safe_exp(result)) == str(milliseconds)
+
+
+def test_time_period_in_milliseconds__keeps_the_given_unit() -> None:
+    """A value without a part below 1ms keeps its unit (shown as written)."""
+    assert str(cv.positive_time_period_milliseconds("2s")) == "2s"
+    assert str(cv.positive_time_period_milliseconds("1min")) == "1min"
+
+
+def test_update_interval__converts_nanoseconds(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """update_interval in ns is the same interval, not 0ms coerced to 1ms."""
+    with caplog.at_level("WARNING"):
+        assert cv.update_interval("2000000000ns").total_milliseconds == 2000
+        assert cv.poll_update_interval("100000000ns").total_milliseconds == 100
+    assert "update_interval of 0ms" not in caplog.text
+    with pytest.raises(Invalid, match="Maximum precision is milliseconds"):
+        cv.update_interval("1500000ns")
+
+
 def test_time_period_in_microseconds_too_precise() -> None:
     with pytest.raises(Invalid, match="Maximum precision is microseconds"):
         cv.time_period_in_microseconds_(TimePeriod(nanoseconds=5))
@@ -3148,6 +3199,7 @@ def test_looks_like_returning_lambda(value: str, expected: bool) -> None:
 
 def test_dimensions_list_valid() -> None:
     assert cv.dimensions([320, 240]) == [320, 240]
+    assert cv.dimensions(["320", "240"]) == [320, 240]
 
 
 def test_dimensions_list_wrong_length() -> None:
@@ -3163,6 +3215,32 @@ def test_dimensions_list_non_int() -> None:
 def test_dimensions_list_non_positive() -> None:
     with pytest.raises(Invalid, match="at least be 1"):
         cv.dimensions([0, 240])
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        # int() raises TypeError on None and OverflowError on +/-inf, escaping
+        # validation as a traceback; floats were silently truncated instead of
+        # rejected ([1.9, 2.5] became [1, 2]), and booleans coerced to 0/1
+        [None, 240],
+        [float("inf"), 240],
+        [-float("inf"), 240],
+        [float("nan"), 240],
+        [1.9, 2.5],
+        [320.0, 240],
+        [True, 240],
+        [False, 240],
+        # spellings int() accepts but that are not plain integers
+        ["3_20", 240],
+        [" 320 ", 240],
+        ["+320", 240],
+        ["٣٢٠", 240],
+    ],
+)
+def test_dimensions_list_non_integer_elements(value: list) -> None:
+    with pytest.raises(Invalid, match="must be integers"):
+        cv.dimensions(value)
 
 
 def test_dimensions_string_valid() -> None:
@@ -4021,3 +4099,45 @@ def test_git_schema_password_is_sensitive() -> None:
     )
     assert isinstance(config["password"], Sensitive)
     assert config["password"] == "hunter2"
+
+
+@pytest.mark.parametrize("validator", [cv.poll_update_interval, cv.poll_interval])
+def test_poll_interval__rejects_over_int32_max(
+    validator: Callable[[str], cv.TimePeriodMilliseconds],
+) -> None:
+    """Pollers keep 32-bit wrapping deadlines, so intervals over INT32_MAX ms are rejected."""
+    assert validator("2147483647ms").total_milliseconds == 2**31 - 1
+    with pytest.raises(cv.Invalid, match="about 24.8 days"):
+        validator("2147483648ms")
+    with pytest.raises(cv.Invalid, match="about 24.8 days"):
+        validator("30d")
+
+
+def test_update_interval__not_capped() -> None:
+    """Non-polling options share cv.update_interval, so it keeps accepting long intervals."""
+    assert cv.update_interval("30d").total_milliseconds == 30 * 24 * 3600 * 1000
+
+
+def test_polling_component_schema__caps_update_interval() -> None:
+    """The polling update_interval is capped, and 'never' still disables polling."""
+    schema = cv.polling_component_schema("60s")
+    assert schema({"update_interval": "never"})["update_interval"] == (
+        cv.TimePeriodMilliseconds(milliseconds=SCHEDULER_DONT_RUN)
+    )
+    with pytest.raises(cv.Invalid, match="about 24.8 days"):
+        schema({"update_interval": "30d"})
+
+
+def test_poll_update_interval__numeric_never() -> None:
+    """The numeric form of never (4294967295ms) still disables polling."""
+    never = cv.TimePeriodMilliseconds(milliseconds=SCHEDULER_DONT_RUN)
+    assert cv.poll_update_interval("4294967295ms") == never
+    # interval:, component.resume and addressable_light accepted it before the cap too
+    assert cv.poll_interval("4294967295ms") == never
+    with pytest.raises(cv.Invalid, match="about 24.8 days"):
+        cv.poll_interval("4294967294ms")
+    schema = cv.polling_component_schema("60s")
+    assert schema({"update_interval": "4294967295ms"})["update_interval"] == never
+    # One below the sentinel is just a too-long interval
+    with pytest.raises(cv.Invalid, match="about 24.8 days"):
+        cv.poll_update_interval("4294967294ms")
