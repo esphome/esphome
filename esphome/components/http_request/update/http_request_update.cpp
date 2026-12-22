@@ -223,17 +223,27 @@ void HttpRequestUpdate::update_task(void *params) {
 #ifdef USE_OTA_DELTA
             // Null when missing or not an array; a named local, so the loop does not iterate a temporary
             JsonArray deltas = ota[ESPHOME_F("delta")].as<JsonArray>();
-            uint8_t running[32];
-            if (!deltas.isNull() && esp_partition_get_sha256(esp_ota_get_running_partition(), running) == ESP_OK) {
-              for (JsonObject d : deltas) {
-                const char *from_hex = d[ESPHOME_F("from_sha256")].as<const char *>();
-                uint8_t from[sizeof(running)];
-                if (from_hex != nullptr && d[ESPHOME_F("path")].is<const char *>() &&
-                    d[ESPHOME_F("md5")].is<const char *>() && strlen(from_hex) == 2 * sizeof(from) &&
-                    parse_hex(from_hex, from, sizeof(from)) && memcmp(from, running, sizeof(running)) == 0) {
-                  result->delta_url = d[ESPHOME_F("path")].as<std::string>();
-                  result->delta_md5 = d[ESPHOME_F("md5")].as<std::string>();
-                  break;
+            if (!deltas.isNull()) {
+              uint8_t running[32];
+              esp_err_t err = esp_partition_get_sha256(esp_ota_get_running_partition(), running);
+              if (err != ESP_OK) {
+                ESP_LOGW(TAG, "Delta patches skipped: cannot read the running firmware's hash (%s)",
+                         esp_err_to_name(err));
+              } else {
+                for (JsonObject d : deltas) {
+                  const char *from_hex = d[ESPHOME_F("from_sha256")].as<const char *>();
+                  uint8_t from[sizeof(running)];
+                  if (from_hex == nullptr || !d[ESPHOME_F("path")].is<const char *>() ||
+                      !d[ESPHOME_F("md5")].is<const char *>() || strlen(from_hex) != 2 * sizeof(from) ||
+                      !parse_hex(from_hex, from, sizeof(from))) {
+                    ESP_LOGW(TAG, "Skipping a malformed delta entry");
+                    continue;
+                  }
+                  if (memcmp(from, running, sizeof(running)) == 0) {
+                    result->delta_url = d[ESPHOME_F("path")].as<std::string>();
+                    result->delta_md5 = d[ESPHOME_F("md5")].as<std::string>();
+                    break;
+                  }
                 }
               }
             }

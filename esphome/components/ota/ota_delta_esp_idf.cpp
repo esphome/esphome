@@ -102,8 +102,12 @@ OTAResponseTypes IDFOTABackend::delta_write_(const uint8_t *data, size_t len) {
       return OTA_RESPONSE_ERROR_DELTA_PATCH;
     }
     uint8_t running[32];
-    if (esp_partition_get_sha256(this->delta_base_, running) != ESP_OK ||
-        memcmp(running, this->delta_header_ + 4, sizeof(running)) != 0) {
+    esp_err_t err = esp_partition_get_sha256(this->delta_base_, running);
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "Delta update: cannot read the running firmware's hash (%s)", esp_err_to_name(err));
+      return OTA_RESPONSE_ERROR_DELTA_PATCH;
+    }
+    if (memcmp(running, this->delta_header_ + 4, sizeof(running)) != 0) {
       ESP_LOGE(TAG, "Delta update: the patch was made for another firmware than the one running");
       return OTA_RESPONSE_ERROR_DELTA_BASE_MISMATCH;
     }
