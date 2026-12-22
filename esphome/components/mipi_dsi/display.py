@@ -136,9 +136,6 @@ def model_schema(config: ConfigType) -> cv.Schema:
             model.option(CONF_BYTE_ORDER, BYTE_ORDER_LITTLE): cv.one_of(
                 BYTE_ORDER_LITTLE, BYTE_ORDER_BIG, lower=True
             ),
-            # None when the model has no default: the six timings are then
-            # required - 0 is not a valid panel timing for an unspecified
-            # display.
             model.option(CONF_HSYNC_PULSE_WIDTH, None): cv.int_,
             model.option(CONF_HSYNC_BACK_PORCH, None): cv.int_,
             model.option(CONF_HSYNC_FRONT_PORCH, None): cv.int_,

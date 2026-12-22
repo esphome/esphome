@@ -482,9 +482,6 @@ class DriverChip:
         }
 
     def option(self, name, fallback=cv.UNDEFINED) -> cv.Optional | cv.Required:
-        # Same convention as epaper_spi: passing None as the fallback makes
-        # the option required for models that provide no default, instead of
-        # silently falling back to a value that no panel may actually use.
         if fallback is None and self.get_default(name, None) is None:
             return cv.Required(name)
         return cv.Optional(name, default=self.get_default(name, fallback))
