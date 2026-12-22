@@ -619,6 +619,10 @@ class Library:
         return self
 
 
+# String and character literals and // comments, whose braces do not open or close a block
+_NOT_CODE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*')
+
+
 # Statements per setup() lambda. A smaller setup() is optimized much better, and a huge one fails to link on
 # Xtensa (l32r literal out of range); much smaller lambdas cost flash once GCC stops inlining them.
 SETUP_CHUNK_STATEMENTS = 600
@@ -1301,7 +1305,7 @@ class EsphomeCore:
                 chunk.extend(group)
                 chunk_has_code |= group_has_code
                 chunk_flat |= flat
-                if len(chunk) >= SETUP_CHUNK_STATEMENTS and not depth:
+                if not depth and (chunk_flat or len(chunk) >= SETUP_CHUNK_STATEMENTS):
                     flush_chunk()
             group.clear()
             group_has_code = False
@@ -1317,7 +1321,8 @@ class EsphomeCore:
                 group_has_code = True
             text = str(statement(exp)).rstrip()
             if isinstance(exp, RawStatement):
-                depth += text.count("{") - text.count("}")
+                code = _NOT_CODE.sub("", text)
+                depth += code.count("{") - code.count("}")
             group.append(text)
         end_group()
         flush_chunk()
