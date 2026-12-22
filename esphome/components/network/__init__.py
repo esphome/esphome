@@ -303,6 +303,11 @@ def _ip_request(
     return validator
 
 
+def ipv4_enabled() -> bool:
+    """Return whether IPv4 is enabled after final validation. Call during code generation."""
+    return CORE.config[DOMAIN][CONF_ENABLE_IPV4]
+
+
 def require_ipv4(*path: str) -> Callable[[ConfigType], ConfigType]:
     """Return a validator declaring that the component or option at `path` needs IPv4."""
     return _ip_request(lambda data: data.require_ipv4.add(": ".join(path)))
