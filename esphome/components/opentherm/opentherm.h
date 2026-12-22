@@ -12,10 +12,6 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
-#ifdef USE_ESP32
-#include "driver/gptimer.h"
-#endif
-
 namespace esphome::opentherm {
 
 template<class T> constexpr T read_bit(T value, uint8_t bit) { return (value >> bit) & 0x01; }
@@ -225,11 +221,12 @@ struct OpenThermError {
 class OpenTherm {
  public:
   OpenTherm(InternalGPIOPin *in_pin, InternalGPIOPin *out_pin, int32_t device_timeout = 800);
+  virtual ~OpenTherm() = default;
 
   /**
    * Setup pins.
    */
-  bool initialize();
+  virtual bool initialize();
 
   /**
    * Start listening for Opentherm data packet coming from line connected to given pin.
@@ -238,7 +235,7 @@ class OpenTherm {
    * if no data packet is recevived, error state is indicated by is_error() function. If either data packet is received
    * or timeout is reached listening is stopped.
    */
-  void listen();
+  virtual void listen() = 0;
 
   /**
    * Use this function to check whether listen() function already captured a valid data packet.
@@ -327,7 +324,7 @@ class OpenTherm {
 
   void debug_data(OpenthermData &data);
   void debug_error(OpenThermError &error) const;
-  void report_and_reset_timer_error();
+  virtual void report_and_reset_timer_error() {}
 
   const char *protocol_error_to_str(ProtocolErrorType error_type);
   const char *timer_error_to_str(TimerErrorType error_type);
@@ -335,30 +332,11 @@ class OpenTherm {
   const char *operation_mode_to_str(OperationMode mode);
   const char *message_id_to_str(MessageId id);
 
-#ifdef USE_ESP32
-  static bool timer_isr(gptimer_handle_t timer, const gptimer_alarm_event_data_t *edata, void *user_ctx);
-#else
-  static bool timer_isr(OpenTherm *arg);
-#endif
-
-#ifdef ESP8266
-  static void esp8266_timer_isr();
-#endif
-
- private:
+ protected:
   InternalGPIOPin *in_pin_;
   InternalGPIOPin *out_pin_;
   ISRInternalGPIOPin isr_in_pin_;
   ISRInternalGPIOPin isr_out_pin_;
-
-#ifdef USE_ESP32
-  gptimer_handle_t timer_handle_{nullptr};
-  gptimer_alarm_config_t alarm_config_{
-      .alarm_count = 0,
-      .reload_count = 0,
-      .flags = {.auto_reload_on_alarm = true},
-  };
-#endif
 
   OperationMode mode_;
   ProtocolErrorType error_type_;
@@ -366,32 +344,12 @@ class OpenTherm {
   uint8_t clock_;
   uint32_t data_;
   uint8_t bit_pos_;
-  int32_t timeout_counter_;  // <0 no timeout
   int32_t device_timeout_;
 
-#ifdef USE_ESP32
-  esp_err_t timer_error_ = ESP_OK;
-  TimerErrorType timer_error_type_ = TimerErrorType::NO_TIMER_ERROR;
-
-  bool init_esp32_timer_();
-  void start_esp32_timer_(uint64_t alarm_value);
-#endif
-
-  void stop_timer_();
-
-  void read_();               // data detected start reading
-  void start_read_timer_();   // reading timer_ to sample at 1/5 of manchester code bit length (at 5kHz)
-  void start_write_timer_();  // writing timer_ to send manchester code (at 2kHz)
   bool check_parity_(uint32_t val);
 
-  void bit_read_(uint8_t value);
-  ProtocolErrorType verify_stop_bit_(uint8_t value);
-  void write_bit_(uint8_t high, uint8_t clock);
-
-#ifdef ESP8266
-  // ESP8266 timer can accept callback with no parameters, so we have this hack to save a static instance of OpenTherm
-  static OpenTherm *instance;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-#endif
+  virtual void write_frame() = 0;
+  virtual void abort() = 0;
 };
 
 }  // namespace esphome::opentherm
