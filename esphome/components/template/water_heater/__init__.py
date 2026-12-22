@@ -63,9 +63,10 @@ CONFIG_SCHEMA = (
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
-    await water_heater.register_water_heater(var, config)
+    var = await cg.new_component(config)
+    await water_heater.register_water_heater(
+        var, config, preferences=config[CONF_RESTORE_MODE] != "NO_RESTORE"
+    )
 
     cg.add(var.set_optimistic(config[CONF_OPTIMISTIC]))
 

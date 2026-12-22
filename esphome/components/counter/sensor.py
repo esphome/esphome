@@ -50,10 +50,11 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config):
-    var = cg.new_Pvariable(
-        config[CONF_ID], config[CONF_RESTORE], config[CONF_INITIAL_VALUE]
+    var = await cg.new_component(
+        config, config[CONF_RESTORE], config[CONF_INITIAL_VALUE]
     )
-    await cg.register_component(var, config)
+    if config[CONF_RESTORE]:
+        cg.add_define("USE_COUNTER_PREFERENCES")
     await sensor.register_sensor(var, config)
     if (source_id := config.get(CONF_SENSOR)) is not None:
         sensor.register_value_listener(

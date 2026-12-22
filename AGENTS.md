@@ -275,12 +275,29 @@ file does, and it is the authority when they disagree. The most useful starting 
         `size()`, `get_traits()`, `clear_effect_data()`, `num_leds_` and `internal_accessor_`; code generation passes
         the LED count and channel colors to the constructor, and `setup()` points `accessor_` at `internal_accessor_`
         once the buffer is ready.
-    *   **Subscriber slots:** a component that calls back other objects (listeners, a filter) stores one
-        `InstanceCallback<R(Args...)>` (`esphome/core/helpers.h`) per subscriber, or a `SLOT_LIST` of them; each is
-        two words, the instance and a plain function pointer. The subscriber registers `{this, [](void *self, ...) { static_cast<Me *>(self)->on_x_(...); }}`.
-        Prefer it over making the subscriber inherit a listener interface, which adds a vtable and wraps the base
-        class in `#ifdef` (`#ifdef USE_OTA_STATE_LISTENER public ota::OTAGlobalStateListener`). A slot written `{}` is
-        unset; check `is_set()` before `invoke()`.
+    *   **Callbacks to other components:** keep the subscribers in a `StaticCallbackManager` sized by
+        `cg.slot_counter()`, and register them with a templated method. Each subscriber's `to_code` requests one
+        slot (an `add()` past the last slot is dropped silently), and its `setup()` registers one of its methods
+        with `bind_method` (`esphome/core/helpers.h`), stored in two words without the heap. Name them
+        `add_<kind>_callback()` in C++ and `<component>.request_<kind>_listener()` in Python, with no component
+        prefix in either.
+        ```cpp
+        #ifdef ESPHOME_LEVEL_CALLBACK_COUNT  // emitted only once a subscriber requests a slot
+        template<typename F> void add_level_callback(F &&cb) { this->level_callbacks_.add(std::forward<F>(cb)); }
+        StaticCallbackManager<ESPHOME_LEVEL_CALLBACK_COUNT, void(uint8_t)> level_callbacks_;
+        #endif
+        // subscriber: names the handler instead of repeating the callback's argument types
+        parent->add_level_callback(bind_method<&MyComponent::on_level_>(this));
+        // when the arguments are not needed
+        parent->add_level_callback([this](auto &&...) { this->update(); });
+        ```
+        *   If the count is not known at build time (rare), use `LazyCallbackManager` instead.
+        *   A slot for exactly one subscriber (a filter, a raw data stream) is an `InstanceCallback<R(Args...)>`
+            member declared with `{}`. It never allocates and can be passed through layers; the subscriber fills
+            it with `bind_method<&MyComponent::accept_>(this)` too.
+        *   Do not add listener interfaces (a base class with a virtual `on_*` method), and do not add subscribers
+            to the old ones. They add a vtable, and a subscriber that listens only in some builds needs its base
+            classes inside `#if` blocks.
     *   **Fast loop on a condition:** `this->high_freq_.set(condition)` on a `HighFrequencyLoopRequester`, not an
         `if` that picks `start()` or `stop()`.
     *   **At most once per interval** (a warning that could repeat every loop): a `RateLimiter<INTERVAL_MS>` member
@@ -298,6 +315,11 @@ file does, and it is the authority when they disagree. The most useful starting 
         `set_<name>_sensor(idx, s)` stores into `this->array[idx].field`.
         Publish to an optional child with `PUBLISH_STATE(this->x_sensor_, value);`, not a hand-written null check.
     *   **An unset float is `NAN`**, not `optional<float>`; the optional costs 4 to 8 bytes of padding per member.
+    *   **A preference only some configs use** (`restore: true`, `restore_value`, a restore mode) is compiled only
+        for them: the `ESPPreferenceObject` member and every `make_entity_preference()`, `load()` and `save()` sit
+        inside `#ifdef USE_<NAME>_PREFERENCES`, which `to_code` adds on the same condition and `esphome/core/defines.h`
+        lists. Entity platforms pass `preferences=` to `register_<x>()` / `new_<x>()` instead. A C++ unit test that
+        restores adds the define in its `override_manifest`. A preference every instance creates needs no define.
     *   **`PollingComponent` first runs `update()`** after a random share of the interval; call `this->update()` at the
         end of `setup()` when the entities need a state at boot.
     *   **A multi-step command sequence** leaves the step pending when the answer is malformed, so the existing

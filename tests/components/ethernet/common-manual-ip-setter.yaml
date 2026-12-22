@@ -1,0 +1,8 @@
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [test_manual_ip_setter]
+
+test_manual_ip_setter:
+  id: test_setter

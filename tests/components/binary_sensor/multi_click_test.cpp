@@ -7,34 +7,24 @@
 namespace esphome::binary_sensor::testing {
 
 static constexpr MultiClickTriggerEvent PRESS_TIMING[] = {{1, 50, 350}};
-
-class TestMultiClick final : public MultiClickBase {
- public:
-  using MultiClickBase::MultiClickBase;
-  ~TestMultiClick() {
-    for (uint32_t id = 0; id < 4; id++)
-      App.scheduler.cancel_timeout(this, id);
-  }
-  uint8_t at_index() const { return this->at_index_; }
-  bool last_state() const { return this->last_state_; }
-
- protected:
-  void fire() override {}
-};
+static constexpr MultiClickAutomation PRESS_AUTOMATION[] = {{PRESS_TIMING, []() {}, 1000, 1}};
 
 TEST(MultiClickTest, StateBeforeSetupIsIgnored) {
   BinarySensor sensor;
-  TestMultiClick multi_click(&sensor, PRESS_TIMING, 1);
+  MultiClickState states[1]{};
+  PressTracker tracker(&sensor, PRESS_AUTOMATION, states, 1);
   // The listener block is live before setup(); the state machine must not start
-  multi_click.on_state(true);
-  EXPECT_EQ(multi_click.at_index(), 0);
-  EXPECT_FALSE(multi_click.last_state());
+  tracker.on_state(true);
+  EXPECT_EQ(states[0].at_index, 0);
 
-  multi_click.call();  // Runs setup()
-  ASSERT_TRUE(multi_click.is_ready());
-  multi_click.on_state(true);
-  EXPECT_EQ(multi_click.at_index(), 1);
-  EXPECT_TRUE(multi_click.last_state());
+  tracker.call();  // Runs setup()
+  ASSERT_TRUE(tracker.is_ready());
+  // Not a duplicate: the state before setup() was not recorded
+  tracker.on_state(true);
+  EXPECT_EQ(states[0].at_index, 1);
+
+  for (uint32_t id = 0; id < 2; id++)
+    App.scheduler.cancel_timeout(&tracker, id);
 }
 
 }  // namespace esphome::binary_sensor::testing
