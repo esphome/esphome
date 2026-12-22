@@ -262,10 +262,10 @@ void AcDimmer::dump_config() {
                 this->zero_cross_interrupt_type_ == gpio::INTERRUPT_RISING_EDGE    ? LOG_STR_LITERAL("rising")
                 : this->zero_cross_interrupt_type_ == gpio::INTERRUPT_FALLING_EDGE ? LOG_STR_LITERAL("falling")
                                                                                    : LOG_STR_LITERAL("any"),
-                this->store_.method == DIM_METHOD_LEADING_PULSE        ? LOG_STR_LITERAL("leading pulse")
+                this->store_.method == DIM_METHOD_LEADING_PULSE          ? LOG_STR_LITERAL("leading pulse")
                 : this->store_.method == DIM_METHOD_LEADING_PULSE_DOUBLE ? LOG_STR_LITERAL("leading pulse double")
-                : this->store_.method == DIM_METHOD_LEADING            ? LOG_STR_LITERAL("leading")
-                                                                       : LOG_STR_LITERAL("trailing"));
+                : this->store_.method == DIM_METHOD_LEADING              ? LOG_STR_LITERAL("leading")
+                                                                         : LOG_STR_LITERAL("trailing"));
   LOG_PIN("  Output Pin: ", this->gate_pin_);
   LOG_PIN("  Zero-Cross Pin: ", this->zero_cross_pin_);
   LOG_FLOAT_OUTPUT(this);
