@@ -60,8 +60,8 @@ class ZephyrVariant:
     # Other manifests `framework: type:` may select
     alt_manifests: tuple[ZephyrManifest, ...] = ()
     # By `framework: type:`; ignored once the manifest's own is later
-    default_versions: Mapping[str, cv.Version] = field(default_factory=dict)
-    min_versions: Mapping[str, cv.Version] = field(default_factory=dict)
+    default_versions: Mapping[str, cv.Version] = field(default_factory=dict, hash=False)
+    min_versions: Mapping[str, cv.Version] = field(default_factory=dict, hash=False)
     # Zephyr SDK toolchain, e.g. "arm-zephyr-eabi"
     toolchain: str
     # Compatibles of the chip's main watchdog; the watchdog0 alias and the fallback
@@ -170,13 +170,9 @@ def _default_and_min_version(
 
 
 def resolve_variant(
-    variant: ZephyrVariant, config: ConfigType, min_version_reason: str
+    variant: ZephyrVariant, config: ConfigType
 ) -> ZephyrVariantResolved:
-    """Resolve `framework: type:` and `version:` of a variant's config.
-
-    ``min_version_reason`` says why the minimum exists, wherever it is set, e.g.
-    "xiao_stm32c5 RNG clock".
-    """
+    """Resolve `framework: type:` and `version:` of a variant's config."""
     framework = config[CONF_FRAMEWORK]
     framework_types = [m.framework_type for m in variant.manifests]
     framework_type = framework.get(CONF_TYPE)
@@ -200,8 +196,8 @@ def resolve_variant(
         ) from err
     if version_order < _release_order(min_version):
         raise cv.Invalid(
-            f"{variant.name} requires {manifest.framework_type} >= {min_version} "
-            f"({min_version_reason}). Got {version_str}.",
+            f"{variant.name} requires {manifest.framework_type} >= {min_version}. "
+            f"Got {version_str}.",
             [CONF_FRAMEWORK, CONF_VERSION],
         )
     if version != default_version:

@@ -33,7 +33,7 @@ VARIANT: ZephyrVariant = ZephyrVariant(
 
 def config_schema(config: ConfigType) -> ConfigType:
     config = {CONF_BOARD: _DEFAULT_BOARD, **config}
-    resolved = resolve_variant(VARIANT, config, "xiao_stm32c5 RNG clock")
+    resolved = resolve_variant(VARIANT, config)
     set_variant_core_data(resolved, config, bootloader="")
     return config
 
