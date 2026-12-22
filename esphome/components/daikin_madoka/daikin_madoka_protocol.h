@@ -23,6 +23,8 @@ static constexpr uint8_t MAX_QUERY_ARGS = 8;
 static constexpr uint8_t MESSAGE_HEADER_SIZE = 4;
 // A record length of 0xFF marks an argument with no value
 static constexpr uint8_t EMPTY_ARG_LENGTH = 0xFF;
+// No valid power or operation mode reply yet for this connection.
+static constexpr uint8_t UNKNOWN_STATUS = 0xFF;
 
 static constexpr float MIN_TEMP = 16.0f;
 static constexpr float MAX_TEMP = 32.0f;
@@ -117,6 +119,23 @@ inline std::span<const uint8_t> find_arg(std::span<const uint8_t> msg, uint8_t i
     i += len;
   }
   return {};
+}
+
+/// Heat uses the heating speed (0x21), all other modes use cooling (0x20).
+/// Before the mode is known, only a shared speed is unambiguous.
+inline std::span<const uint8_t> find_fan_speed(std::span<const uint8_t> msg, uint8_t device_mode) {
+  static constexpr uint8_t DEVICE_MODE_HEAT = 4;
+  if (device_mode == DEVICE_MODE_HEAT) {
+    return find_arg(msg, 0x21);
+  }
+  const auto cool = find_arg(msg, 0x20);
+  if (device_mode == UNKNOWN_STATUS) {
+    const auto heat = find_arg(msg, 0x21);
+    if (cool.size() != 1 || heat.size() != 1 || cool[0] != heat[0]) {
+      return {};
+    }
+  }
+  return cool;
 }
 
 using QueryArgs = StaticVector<uint8_t, MAX_QUERY_ARGS>;

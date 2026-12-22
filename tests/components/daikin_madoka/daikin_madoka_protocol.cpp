@@ -233,6 +233,18 @@ TEST(DaikinMadokaFindArg, MessageValidation) {
   EXPECT_FALSE(is_valid_message(msg));
 }
 
+TEST(DaikinMadokaFanSpeed, WaitsForModeWhenSpeedsDiffer) {
+  const auto different = make_message(0x0050, {0x20, 1, 1, 0x21, 1, 5});
+  EXPECT_TRUE(find_fan_speed(different, UNKNOWN_STATUS).empty());
+  EXPECT_EQ(to_vector(find_fan_speed(different, 3)), std::vector<uint8_t>{1});
+  EXPECT_EQ(to_vector(find_fan_speed(different, 4)), std::vector<uint8_t>{5});
+
+  const auto shared = make_message(0x0050, {0x20, 1, 3, 0x21, 1, 3});
+  EXPECT_EQ(to_vector(find_fan_speed(shared, UNKNOWN_STATUS)), std::vector<uint8_t>{3});
+  const auto incomplete = make_message(0x0050, {0x20, 1, 3});
+  EXPECT_TRUE(find_fan_speed(incomplete, UNKNOWN_STATUS).empty());
+}
+
 static std::span<const uint8_t> as_span(const QueryArgs &args) { return {args.begin(), args.size()}; }
 
 TEST(DaikinMadokaMergeArgs, ReplacesAndAppendsRecords) {
