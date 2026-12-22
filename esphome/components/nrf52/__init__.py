@@ -554,6 +554,10 @@ def _final_validate(config):
                 f"'{BOOTLOADER_ADAFRUIT_NRF52_NO_SD}' requires "
                 f"'toolchain: {Toolchain.SDK_NRF}'"
             )
+        if CORE.framework_version < cv.Version(2, 9, 2):
+            raise cv.Invalid(
+                f"'{BOOTLOADER_ADAFRUIT_NRF52_NO_SD}' requires sdk-nrf 2.9.2 or newer"
+            )
     full_config = fv.full_config.get()
     conf = config[CONF_FRAMEWORK]
     advanced = conf[CONF_ADVANCED]

@@ -222,6 +222,22 @@ def test_no_sd_bootloader_rejects_unverified_boards(
         nrf52_final_validate(_no_sd_final_config("nrf52833dk/nrf52833"))
 
 
+@pytest.mark.parametrize(
+    ("version", "allowed"),
+    [(cv.Version(2, 9, 1), False), (cv.Version(2, 9, 2), True)],
+)
+def test_no_sd_bootloader_sdk_version(
+    _final_validate_ready: None, version: cv.Version, allowed: bool
+) -> None:
+    """Older SDKs lack sysbuild support, so the partition manager would override the slot layout."""
+    CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] = version
+    if allowed:
+        nrf52_final_validate(_no_sd_final_config())
+    else:
+        with pytest.raises(cv.Invalid, match="2.9.2 or newer"):
+            nrf52_final_validate(_no_sd_final_config())
+
+
 def test_feather_nrf52832_rejects_an_nrf52840_bootloader() -> None:
     with pytest.raises(cv.Invalid, match="adafruit_feather_nrf52832 does not support"):
         _detect_bootloader(
