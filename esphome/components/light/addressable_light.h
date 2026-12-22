@@ -201,6 +201,9 @@ class AddressableLightTransformer : public LightTransformer {
 
   void start() override;
   optional<LightColorValues> apply() override;
+#ifdef USE_LIGHT_MOVE
+  LightColorValues get_reached_values(const LightColorValues &current) override;
+#endif
 
  protected:
   AddressableLight &light_;
@@ -209,6 +212,9 @@ class AddressableLightTransformer : public LightTransformer {
   Color uniform_start_color_{};
   bool uniform_start_scanned_{false};
   bool uniform_start_is_uniform_{false};
+#ifdef USE_LIGHT_MOVE
+  bool applied_values_{false};  // the last apply() returned values instead of drawing
+#endif
 };
 
 }  // namespace esphome::light
