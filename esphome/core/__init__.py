@@ -1283,7 +1283,7 @@ class EsphomeCore:
         group: list[str] = []
         chunk_has_code = group_has_code = chunk_flat = False
         flat = True
-        depth = 0
+        depth = start_depth = 0
 
         def flush_chunk() -> None:
             nonlocal chunk_has_code, chunk_flat
@@ -1293,8 +1293,8 @@ class EsphomeCore:
             chunk_has_code = chunk_flat = False
 
         def end_group() -> None:
-            nonlocal chunk_has_code, chunk_flat, group_has_code
-            if flat and not depth:
+            nonlocal chunk_has_code, chunk_flat, group_has_code, start_depth
+            if flat and not depth and not start_depth:
                 flush_chunk()
                 out.extend(group)
             else:
@@ -1305,6 +1305,7 @@ class EsphomeCore:
                     flush_chunk()
             group.clear()
             group_has_code = False
+            start_depth = depth
 
         for exp in self.main_statements:
             if isinstance(exp, ComponentMarker):

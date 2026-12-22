@@ -1235,6 +1235,21 @@ M = ComponentMarker
             + ["[&]() {", "// b:", "b(v);", "}();"],
             id="setup_scope_entry_in_open_block_stays_flat",
         ),
+        pytest.param(
+            [
+                M("a:"),
+                RawStatement("{"),
+                RawStatement("a();"),
+                M("b:"),
+                SetupScopeStatement(RawExpression("int x = 1")),
+                RawStatement("}"),
+                M("d:"),
+                RawStatement("d();"),
+            ],
+            ["// a:", "{", "a();", "// b:", "int x = 1;", "}"]
+            + ["[&]() {", "// d:", "d();", "}();"],
+            id="setup_scope_entry_closing_a_block_stays_flat",
+        ),
     ],
 )
 def test_cpp_main_section_chunks(
