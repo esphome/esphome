@@ -126,6 +126,8 @@ class UVCCamera final : public camera::Camera {
   std::atomic<uint32_t> transfer_errors_{0};
   std::atomic<uint32_t> overflows_{0};
   std::atomic<uint32_t> underflows_{0};
+  /// Why the last attempt to open the stream failed, for the main loop to log
+  std::atomic<esp_err_t> open_error_{ESP_OK};
   /// Number of frame formats of the camera that arrived, for the log
   std::atomic<uint16_t> connected_formats_{0};
   uint16_t vid_;
@@ -144,7 +146,6 @@ class UVCCamera final : public camera::Camera {
   /// Set by the main loop to ask for one frame, cleared by the frame callback when it keeps one
   std::atomic<bool> frame_wanted_{false};
   std::atomic<bool> disconnected_{false};
-  std::atomic<bool> open_failed_{false};
 };
 
 }  // namespace esphome::usb_uvc

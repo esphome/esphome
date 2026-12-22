@@ -208,9 +208,7 @@ bool UVCCamera::open_stream_(uint8_t address) {
   uvc_host_stream_hdl_t stream = nullptr;
   esp_err_t err = uvc_host_stream_open(&config, STREAM_OPEN_TIMEOUT_MS, &stream);
   if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Opening MJPEG %ux%u at %u fps failed: %s", this->width_, this->height_, this->framerate_,
-             esp_err_to_name(err));
-    this->open_failed_.store(true);
+    this->open_error_.store(err);
     this->state_.store(StreamState::STREAM_STATE_IDLE);
     this->enable_loop_soon_any_context();
     // The camera is gone, is not the configured one, or does not have the format
@@ -218,9 +216,8 @@ bool UVCCamera::open_stream_(uint8_t address) {
   }
   err = uvc_host_stream_start(stream);
   if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Starting the stream failed: %s", esp_err_to_name(err));
     uvc_host_stream_close(stream);
-    this->open_failed_.store(true);
+    this->open_error_.store(err);
     this->state_.store(StreamState::STREAM_STATE_IDLE);
     this->enable_loop_soon_any_context();
     return true;
@@ -252,8 +249,13 @@ void UVCCamera::loop() {
   const uint32_t now = App.get_loop_component_start_time();
   const StreamState state = this->state_.load();
   if (state != StreamState::STREAM_STATE_STREAMING) {
-    if (this->open_failed_.exchange(false))
+    // Logged here: the list of formats can fill the buffer for logs of other tasks, and the error would be dropped
+    const esp_err_t err = this->open_error_.exchange(ESP_OK);
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "Opening MJPEG %ux%u at %u fps failed: %s", this->width_, this->height_, this->framerate_,
+               esp_err_to_name(err));
       this->status_set_warning();
+    }
     // The worker enables the loop again after opening a stream
     this->disable_loop();
     return;
