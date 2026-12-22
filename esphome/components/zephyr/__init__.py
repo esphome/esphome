@@ -1,6 +1,7 @@
 from argparse import Namespace
 from collections.abc import Callable, Hashable
 import logging
+import os
 from pathlib import Path
 import textwrap
 from types import ModuleType
@@ -21,7 +22,11 @@ from esphome.const import (
     Toolchain,
 )
 from esphome.core import CORE, CoroPriority, EsphomeError, coroutine_with_priority
-from esphome.core.config import BOARD_MAX_LENGTH, debug_scheduler_enabled
+from esphome.core.config import (
+    BOARD_MAX_LENGTH,
+    debug_scheduler_enabled,
+    environment_variables,
+)
 from esphome.helpers import copy_file_if_changed, write_file_if_changed
 from esphome.types import ConfigType
 from esphome.writer import clean_cmake_cache
@@ -648,6 +653,9 @@ async def zephyr_toolchain_to_code(
     # deferred: the variants module imports this one
     from .framework import install_workspace_and_toolchain
 
+    # Core sets these at the end of code generation, too late for a proxy the install
+    # needs
+    os.environ.update(environment_variables())
     # Code generation reads the board's devicetree from the workspace; the compile
     # installs again for projects components ask for later
     install_workspace_and_toolchain()

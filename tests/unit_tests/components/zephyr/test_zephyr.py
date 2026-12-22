@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Iterator
+import os
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -35,8 +36,10 @@ def stm32c5_config(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def install() -> Iterator[MagicMock]:
+    CORE.config = {CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: {}}}
     # The jobs code generation schedules are not run here, so none are scheduled
     with (
+        patch.dict(os.environ),
         patch.object(framework, "install_workspace_and_toolchain") as mock,
         patch.object(CORE, "add_job"),
     ):
@@ -62,6 +65,16 @@ def test_to_code_installs_then_runs_base_family_and_variant(
     assert prj_conf["FPU"] is True  # family
     assert prj_conf["REBOOT"] is True  # variant
     assert "-DUSE_ZEPHYR" in CORE.build_flags
+
+
+def test_to_code_installs_with_the_configured_environment(install: MagicMock) -> None:
+    CORE.config[CONF_ESPHOME][CONF_ENVIRONMENT_VARIABLES] = {"HTTPS_PROXY": "proxy"}
+    seen: list[str | None] = []
+    install.side_effect = lambda: seen.append(os.environ.get("HTTPS_PROXY"))
+
+    asyncio.run(zephyr_toolchain_to_code({CONF_BOARD: "nucleo_c5a3zg"}, stm32c5))
+
+    assert seen == ["proxy"]
 
 
 @pytest.fixture
