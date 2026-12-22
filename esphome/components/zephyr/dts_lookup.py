@@ -404,6 +404,56 @@ def get_rng_node_label(board: str, compat: str) -> str | None:
     return _cached_for_board(board, ("rng", compat), build)
 
 
+def get_watchdog_node_label(board: str) -> tuple[str | None, bool]:
+    """``(label, already_working)`` for the board's watchdog, read once per board.
+
+    The watchdog0 alias wins, even disabled, unless the variant's compatible_watchdogs
+    leaves it out: some boards alias a window watchdog too short for hal.cpp. Otherwise
+    the first listed one, enabled first. With already_working True the label may be
+    None, as nothing needs it; with it False, None means no usable watchdog, which a
+    caller enabling one must report."""
+    return _cached_for_board(board, "watchdog", lambda: _find_watchdog(board))
+
+
+def _find_watchdog(board: str) -> tuple[str | None, bool]:
+    edt = _get_edt(board)
+    compatible = zephyr_variant().compatible_watchdogs
+    aliased = None
+    unlisted = None
+    for node in edt.nodes:
+        if "watchdog0" not in node.aliases:
+            continue
+        # An alias to a watchdog the variant doesn't list counts as no alias
+        if node.matching_compat not in compatible:
+            unlisted = node
+        elif node.status == "okay":
+            return (node.labels[0] if node.labels else None), True
+        else:
+            aliased = node
+    # The board's own choice, though disabled, before any guess
+    if aliased is not None and aliased.labels:
+        return aliased.labels[0], False
+    watchdogs = [
+        node for node in edt.nodes if node.labels and node.matching_compat in compatible
+    ]
+    # Enabled ones first; sort() keeps devicetree order otherwise
+    watchdogs.sort(key=lambda node: node.status != "okay")
+    label = watchdogs[0].labels[0] if watchdogs else None
+    replaced = aliased if aliased is not None else unlisted
+    if replaced is not None:
+        _LOGGER.warning(
+            "Board '%s': its watchdog0 alias names %s, which %s; using %s instead",
+            board,
+            replaced.path,
+            "is disabled and has no label to enable it by"
+            if aliased is not None
+            else f"is {replaced.matching_compat}, not in the variant's "
+            "compatible_watchdogs",
+            label or "no watchdog",
+        )
+    return label, False
+
+
 def get_console_uart_label(board: str) -> str | None:
     """The label of the board's ``zephyr,console`` UART, or None."""
     node = _get_edt(board).chosen_node("zephyr,console")
