@@ -756,6 +756,8 @@ bool ESP32BLE::bulk_event_dropped(size_t queued) {
   if (queued < BULK_EVENT_QUEUE_LIMIT)
     return false;
   ESP32BLE::count_dropped_event();
+  // The queue is near full: make sure a sleeping loop drains it
+  App.wake_loop_threadsafe();
   return true;
 }
 
@@ -886,7 +888,9 @@ void ESP32BLE::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gat
                                    esp_ble_gattc_cb_param_t *param) {
   if (event == ESP_GATTC_DISCONNECT_EVT) {
     global_ble->forget_conn_param_failure_(param->disconnect.remote_bda);
-  } else if (event == ESP_GATTC_NOTIFY_EVT && bulk_event_dropped(global_ble->ble_events_.size())) {
+  } else if (event == ESP_GATTC_NOTIFY_EVT && param->notify.is_notify &&
+             bulk_event_dropped(global_ble->ble_events_.size())) {
+    // Indications wait for a confirmation, so they cannot flood the queue
     return;
   }
   enqueue_ble_event(event, gattc_if, param);
