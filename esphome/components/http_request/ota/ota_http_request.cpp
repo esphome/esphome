@@ -61,8 +61,9 @@ void OtaHttpRequestComponent::flash() {
       ESP_LOGW(TAG, "Delta update failed (%u): downloading the full image", ota_status);
     }
   }
-  this->request_->delta_url.clear();
-  this->request_->delta_md5.clear();
+  // Swapped with empty strings so their buffers are freed, not kept until the next update
+  std::string().swap(this->request_->delta_url);
+  std::string().swap(this->request_->delta_md5);
   if (ota_status != ota::OTA_RESPONSE_OK)
     ota_status = this->do_ota_();
 #else

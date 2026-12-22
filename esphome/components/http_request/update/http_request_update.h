@@ -102,14 +102,14 @@ class HttpRequestUpdate final : public update::UpdateEntity,
         path[i] = static_cast<char>(tolower(static_cast<unsigned char>(path[i])));
     }
   }
-#ifdef USE_ESP32
-  TaskResult *task_result_{nullptr};  // set while a check runs on the update task
-#endif
-  uint8_t initial_check_remaining_{0};
 #ifdef USE_OTA_DELTA
   std::string delta_url_;
   std::string delta_md5_;
 #endif
+#ifdef USE_ESP32
+  TaskResult *task_result_{nullptr};  // set while a check runs on the update task
+#endif
+  uint8_t initial_check_remaining_{0};
 
  private:
   friend class testing::HttpRequestUpdateTest;

@@ -31,22 +31,6 @@ ESPHOME_LOG_TAG(TAG, "http_request.update");
 
 static const size_t MAX_READ_SIZE = 256;
 
-#ifdef USE_OTA_DELTA
-static bool running_sha256(char (&out)[65]) {
-  static Mutex lock;
-  static char hex[65] = {0};
-  LockGuard guard(lock);
-  if (hex[0] == 0) {
-    uint8_t sha[32];
-    if (esp_partition_get_sha256(esp_ota_get_running_partition(), sha) != ESP_OK)
-      return false;
-    for (int i = 0; i < 32; i++)
-      snprintf(hex + 2 * i, 3, "%02x", sha[i]);
-  }
-  memcpy(out, hex, sizeof(hex));
-  return true;
-}
-#endif
 static constexpr uint32_t INITIAL_CHECK_INTERVAL_ID = 0;
 static constexpr uint32_t INITIAL_CHECK_INTERVAL_MS = 10000;
 static constexpr uint8_t INITIAL_CHECK_MAX_ATTEMPTS = 6;
@@ -239,12 +223,14 @@ void HttpRequestUpdate::update_task(void *params) {
 #ifdef USE_OTA_DELTA
             // Null when missing or not an array; a named local, so the loop does not iterate a temporary
             JsonArray deltas = ota[ESPHOME_F("delta")].as<JsonArray>();
-            char running[65];
-            if (!deltas.isNull() && running_sha256(running)) {
+            uint8_t running[32];
+            if (!deltas.isNull() && esp_partition_get_sha256(esp_ota_get_running_partition(), running) == ESP_OK) {
               for (JsonObject d : deltas) {
-                if (d[ESPHOME_F("from_sha256")].is<const char *>() && d[ESPHOME_F("path")].is<const char *>() &&
-                    d[ESPHOME_F("md5")].is<const char *>() &&
-                    strcasecmp(d[ESPHOME_F("from_sha256")].as<const char *>(), running) == 0) {
+                const char *from_hex = d[ESPHOME_F("from_sha256")].as<const char *>();
+                uint8_t from[sizeof(running)];
+                if (from_hex != nullptr && d[ESPHOME_F("path")].is<const char *>() &&
+                    d[ESPHOME_F("md5")].is<const char *>() && strlen(from_hex) == 2 * sizeof(from) &&
+                    parse_hex(from_hex, from, sizeof(from)) && memcmp(from, running, sizeof(running)) == 0) {
                   result->delta_url = d[ESPHOME_F("path")].as<std::string>();
                   result->delta_md5 = d[ESPHOME_F("md5")].as<std::string>();
                   break;
@@ -268,11 +254,6 @@ void HttpRequestUpdate::update_task(void *params) {
     }
 
     // Merge source_url_ and firmware_url
-#ifdef USE_OTA_DELTA
-    merge_url(info->firmware_url, source_url);
-    merge_url(result->delta_url, source_url);
-#else
-    // Without delta, dev's own resolution: same code, same size, same behaviour (merge_url is then unused and dropped).
     if (!info->firmware_url.empty() && info->firmware_url.find("http") == std::string::npos) {
       const char *source = source_url;
       const size_t source_len = strlen(source);
@@ -288,6 +269,8 @@ void HttpRequestUpdate::update_task(void *params) {
       }
       info->firmware_url.insert(0, source, prefix_len);
     }
+#ifdef USE_OTA_DELTA
+    merge_url(result->delta_url, source_url);
 #endif
 
 #ifdef ESPHOME_PROJECT_VERSION
@@ -330,8 +313,9 @@ defer:
 
     this_update->update_info_ = std::move(result->info);
 #ifdef USE_OTA_DELTA
-    this_update->delta_url_ = std::move(result->delta_url);
-    this_update->delta_md5_ = std::move(result->delta_md5);
+    // Swapped, not moved: the old strings, and their capacity, are freed with result
+    this_update->delta_url_.swap(result->delta_url);
+    this_update->delta_md5_.swap(result->delta_md5);
 #endif
     this_update->state_ = new_state;
     delete result;  // Safe: moved-from state is valid for destruction
