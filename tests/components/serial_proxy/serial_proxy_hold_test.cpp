@@ -97,8 +97,8 @@ TEST_F(SerialProxyHoldTest, MovedFromHoldReleasesNothing) {
   auto first = this->proxy_.try_hold("test");
   {
     SerialProxyHold second = std::move(first);
-    EXPECT_FALSE(first);  // NOLINT(bugprone-use-after-move) - checking the moved-from state
-    first.release();      // NOLINT(bugprone-use-after-move)
+    EXPECT_FALSE(first);  // NOLINT(bugprone-use-after-move,clang-analyzer-cplusplus.Move) - moved-from state
+    first.release();      // NOLINT(bugprone-use-after-move,clang-analyzer-cplusplus.Move)
     EXPECT_TRUE(this->proxy_.is_held());
   }
   EXPECT_FALSE(this->proxy_.is_held());
@@ -140,12 +140,12 @@ TEST_F(SerialProxyHoldTest, ReleaseDrainsEveryWaitingByte) {
 TEST_F(SerialProxyHoldTest, ReleaseDrainsOnlyWhatWasWaiting) {
   auto hold = this->proxy_.try_hold("test");
   this->uart_.push_rx(300, 0x55);
-  constexpr size_t REPLENISH = 1000;  // finite, so a drain that chases new bytes still ends
-  this->uart_.replenish_left = REPLENISH;
+  constexpr size_t replenish = 1000;  // finite, so a drain that chases new bytes still ends
+  this->uart_.replenish_left = replenish;
   hold.release();
   // The 300 waiting bytes are gone; every byte that arrived during the drain is still queued
   EXPECT_EQ(std::count(this->uart_.rx.begin(), this->uart_.rx.end(), 0x55), 0);
-  EXPECT_EQ(this->uart_.rx.size(), REPLENISH - this->uart_.replenish_left);
+  EXPECT_EQ(this->uart_.rx.size(), replenish - this->uart_.replenish_left);
   EXPECT_GT(this->uart_.rx.size(), 0u);
 }
 
