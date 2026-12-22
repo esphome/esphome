@@ -149,6 +149,7 @@ class FingerprintGrowComponent final : public PollingComponent, public uart::UAR
   void aura_led_control(uint8_t state, uint8_t speed, uint8_t color, uint8_t count);
 
  protected:
+  void update_touch_state_();
   void scan_and_match_();
   uint8_t scan_image_(uint8_t buffer);
   uint8_t save_fingerprint_();

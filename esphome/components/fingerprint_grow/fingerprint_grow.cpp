@@ -10,7 +10,12 @@ ESPHOME_LOG_TAG(TAG, "fingerprint_grow");
 
 // Based on Adafruit's library: https://github.com/adafruit/Adafruit-Fingerprint-Sensor-Library
 
-void FingerprintGrowComponent::loop() {
+void FingerprintGrowComponent::loop() { this->update_touch_state_(); }
+
+void FingerprintGrowComponent::update_touch_state_() {
+  if (!this->has_sensing_pin_) {
+    return;
+  }
   // A touch is only confirmed once the sensing pin stayed low for touch_debounce_ms_.
   if (this->sensing_pin_->digital_read()) {
     this->touch_low_ = false;
@@ -34,6 +39,7 @@ void FingerprintGrowComponent::update() {
   }
 
   if (this->has_sensing_pin_) {
+    this->update_touch_state_();
     // A finger touch results in a low level, confirmed in loop() after the debounce time
     if (!this->touch_confirmed_) {
       ESP_LOGV(TAG, "No touch sensing");
