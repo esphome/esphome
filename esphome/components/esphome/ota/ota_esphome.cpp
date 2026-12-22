@@ -214,15 +214,15 @@ static constexpr uint8_t CLIENT_NOISE_FEATURES =
 static constexpr uint8_t SERVER_FEATURE_SUPPORTS_COMPRESSION = 0x01;
 static constexpr uint8_t SERVER_FEATURE_SUPPORTS_PARTITION_ACCESS = 0x02;
 static constexpr uint8_t SERVER_FEATURE_SUPPORTS_NOISE = 0x04;
-#ifdef USE_OTA_DELTA
-static constexpr uint8_t SERVER_FEATURE_SUPPORTS_DELTA = 0x20;
-#endif
 // Raw deflate, window <= OTA_INFLATE_WINDOW_SIZE. Binding once offered: the
 // client must then send the image size frame and a deflate stream.
 static constexpr uint8_t SERVER_FEATURE_SUPPORTS_DEFLATE = 0x08;
 #ifdef ESPHOME_OTA_UDP
 static constexpr uint8_t SERVER_FEATURE_SUPPORTS_UDP = 0x10;
 static constexpr uint8_t UDP_REQUEST_V1 = 0x01;  // espota2.UDP_REQUEST
+#endif
+#ifdef USE_OTA_DELTA
+static constexpr uint8_t SERVER_FEATURE_SUPPORTS_DELTA = 0x20;
 #endif
 
 #ifdef USE_OTA_ENCRYPTION
