@@ -701,6 +701,10 @@ async def to_code(config: ConfigType) -> None:
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT", tcp_window)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_RECVMBOX_SIZE", 64)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCPIP_RECVMBOX_SIZE", tcpip_mailbox)
+            if psram_guaranteed and not ethernet_only:
+                # Without lwip in PSRAM, ESP-IDF keeps only 4 out-of-order segments per
+                # connection, which stalls Wi-Fi streams; 12 measured like the PSRAM tier.
+                add_idf_sdkconfig_option("CONFIG_LWIP_TCP_OOSEQ_MAX_PBUFS", 12)
     elif (
         CORE.is_esp32 and enable_high_perf is not False and has_high_performance_wifi()
     ):

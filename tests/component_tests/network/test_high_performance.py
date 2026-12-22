@@ -67,12 +67,12 @@ def test_lwip_tier(
 
 
 @pytest.mark.parametrize(
-    ("fixture", "window", "tcp_mailbox", "window_scale"),
+    ("fixture", "window", "tcp_mailbox", "window_scale", "ooseq_max"),
     [
         # Setting the lwip PSRAM option here would cost about 30KB of internal heap
-        ("high_perf_wifi_ethernet_psram.yaml", 14400, 64, None),
+        ("high_perf_wifi_ethernet_psram.yaml", 14400, 64, None, 12),
         # wifi: use_psram sets it anyway, so the PSRAM tier applies
-        ("high_perf_wifi_ethernet_psram_use_psram.yaml", 14360, 512, True),
+        ("high_perf_wifi_ethernet_psram_use_psram.yaml", 14360, 512, True, None),
     ],
 )
 def test_config_key_alone_with_psram(
@@ -82,12 +82,14 @@ def test_config_key_alone_with_psram(
     window: int,
     tcp_mailbox: int,
     window_scale: bool | None,
+    ooseq_max: int | None,
 ) -> None:
     """Without a component request, the PSRAM tier needs lwip to allocate from PSRAM."""
     generate_main(component_config_path(fixture))
     assert sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT") == window
     assert sdkconfig_option("CONFIG_LWIP_TCP_RECVMBOX_SIZE") == tcp_mailbox
     assert sdkconfig_option("CONFIG_LWIP_WND_SCALE") is window_scale
+    assert sdkconfig_option("CONFIG_LWIP_TCP_OOSEQ_MAX_PBUFS") == ooseq_max
 
 
 def test_wifi_only_request_leaves_lwip_alone(
