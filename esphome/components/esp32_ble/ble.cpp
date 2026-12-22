@@ -58,7 +58,12 @@ ESPHOME_LOG_TAG(TAG, "esp32_ble");
 
 // Advertisements and notifications arrive unasked and stop here, so the last slots keep room for state changes and
 // replies; losing one of those (a scan stop, a link open or close) leaves the scanner or a client stuck until reboot.
+// 16 holds a scan stop and restart plus the open, connect, MTU, discovery complete and close events of two links.
 static constexpr uint8_t BULK_EVENT_QUEUE_LIMIT = MAX_BLE_QUEUE_SIZE - 1 - 16;
+#ifdef ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD
+static_assert(BULK_EVENT_QUEUE_LIMIT > ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD,
+              "scan wake must fire below the bulk limit");
+#endif
 
 #ifdef USE_ESP32_BLE_TERMINATE_PATCH
 // The controller ends its terminate procedure after 6 connection events without an acknowledgement and reports
@@ -888,9 +893,8 @@ void ESP32BLE::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gat
                                    esp_ble_gattc_cb_param_t *param) {
   if (event == ESP_GATTC_DISCONNECT_EVT) {
     global_ble->forget_conn_param_failure_(param->disconnect.remote_bda);
-  } else if (event == ESP_GATTC_NOTIFY_EVT && param->notify.is_notify &&
-             bulk_event_dropped(global_ble->ble_events_.size())) {
-    // Indications wait for a confirmation, so they cannot flood the queue
+  } else if (event == ESP_GATTC_NOTIFY_EVT && bulk_event_dropped(global_ble->ble_events_.size())) {
+    // Indications too: Bluedroid confirms them before this callback, so a slow loop never holds the peer back
     return;
   }
   enqueue_ble_event(event, gattc_if, param);
