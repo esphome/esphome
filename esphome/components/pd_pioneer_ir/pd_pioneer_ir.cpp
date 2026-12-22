@@ -23,16 +23,6 @@ void PDPioneerIR::setup() {
   this->publish_state();
 }
 
-void PDPioneerIR::control(const climate::ClimateCall &call) {
-  // The base class only knows about the standard fan modes
-  if (call.has_custom_fan_mode()) {
-    this->set_custom_fan_mode_(call.get_custom_fan_mode());
-  } else if (call.get_fan_mode().has_value()) {
-    this->clear_custom_fan_mode_();
-  }
-  climate_ir::ClimateIR::control(call);
-}
-
 FanStep PDPioneerIR::current_fan_step_() const {
   if (this->has_custom_fan_mode()) {
     if (auto step = ControlData::fan_step_from_name(this->get_custom_fan_mode().c_str()))
