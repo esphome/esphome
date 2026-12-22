@@ -31,7 +31,7 @@ from esphome.core import CORE, EsphomeError
 def stm32c5_config(monkeypatch: pytest.MonkeyPatch) -> None:
     CORE.data[KEY_CORE] = {}
     stm32c5.config_schema({CONF_FRAMEWORK: {}})
-    monkeypatch.setattr(dts_lookup, "get_rng_node_label", lambda board, compat: "rng")
+    monkeypatch.setattr(dts_lookup, "get_rng_node_ref", lambda board, compat: "rng")
 
 
 @pytest.fixture
