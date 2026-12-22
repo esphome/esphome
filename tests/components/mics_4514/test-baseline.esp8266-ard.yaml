@@ -1,0 +1,10 @@
+packages:
+  i2c: !include ../../test_build_components/common/i2c/esp8266-ard.yaml
+
+# Learning without store_baseline: builds USE_MICS_4514_BASELINE without USE_MICS_4514_PREFERENCES
+sensor:
+  - platform: mics_4514
+    i2c_id: i2c_bus
+    learning_time: 24h
+    carbon_monoxide:
+      name: MICS-4514 CO
