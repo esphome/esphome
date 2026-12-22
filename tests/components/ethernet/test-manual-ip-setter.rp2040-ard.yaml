@@ -1,0 +1,3 @@
+packages:
+  ethernet: !include common-manual-ip-setter-rp2.yaml
+  setter: !include common-manual-ip-setter.yaml

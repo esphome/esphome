@@ -483,8 +483,9 @@ def test_border_router_backbone_codegen(
     assert ("USE_OPENTHREAD_RCP_UART" in defines) is rcp
     assert sdkconfig[radio] is True
     assert ("USE_OPENTHREAD_BACKBONE_ETHERNET" in defines) is ethernet_backbone
+    assert ("USE_ETHERNET_CONNECT_STATE_LISTENERS" in defines) is ethernet_backbone
     assert get_define_value("ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS") == (
-        "1" if ethernet_backbone else "0"
+        "1" if ethernet_backbone else None
     )
     assert ("USE_WIFI_CONNECT_STATE_LISTENERS" in defines) is not ethernet_backbone
     assert (sdkconfig.get("CONFIG_ESP_COEX_SW_COEXIST_ENABLE") is True) is coexistence
