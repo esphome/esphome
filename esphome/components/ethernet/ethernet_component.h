@@ -8,6 +8,7 @@
 #include "esphome/components/network/ip_address.h"
 
 #include <atomic>
+#include <utility>
 
 #ifdef USE_ETHERNET
 
@@ -61,14 +62,7 @@ using Wiznet6300lwIPFixed = LwipIntfDev<Wiznet6300NoSPI>;
 namespace esphome::ethernet {
 
 #ifdef USE_ETHERNET_IP_STATE_LISTENERS
-/** Listener interface for Ethernet IP state changes.
- *
- * Components can implement this interface to receive IP address updates
- * without the overhead of std::function callbacks or polling.
- *
- * @note Components must call ethernet.request_ethernet_ip_state_listener() in their
- *       Python to_code() to register for this listener type.
- */
+/// Deprecated: pass bind_method<&MyClass::handler>(this) to EthernetComponent::add_ip_state_callback() instead.
 class EthernetIPStateListener {
  public:
   virtual void on_ip_state(const network::IPAddresses &ips, const network::IPAddress &dns1,
@@ -76,7 +70,7 @@ class EthernetIPStateListener {
 };
 #endif  // USE_ETHERNET_IP_STATE_LISTENERS
 
-/// Called on the main loop with the on_connect and on_disconnect triggers.
+/// Deprecated: pass bind_method<&MyClass::handler>(this) to EthernetComponent::add_connect_state_callback() instead.
 class EthernetConnectStateListener {
  public:
   virtual void on_ethernet_connect_state(bool connected) = 0;
@@ -179,6 +173,12 @@ class EthernetComponent final : public Component {
   esp_netif_t *get_esp_netif() { return this->eth_netif_; }
 #endif
 
+#ifdef USE_ETHERNET_MANUAL_IP_SETTER
+  /// Call before Ethernet setup. ESP32 rereads it on each connect, RP2040 only the DNS servers.
+  /// No static_ip means DHCP; with one, the caller also sets the gateway and subnet.
+  void set_manual_ip(const ManualIP &manual_ip) { this->manual_ip_ = manual_ip; }
+#endif
+
   void set_type(EthernetType type) { this->type_ = type; }
   void set_fixed_mac(const std::array<uint8_t, MAC_ADDRESS_SIZE> &mac) { this->fixed_mac_ = mac; }
 
@@ -233,10 +233,29 @@ class EthernetComponent final : public Component {
 #endif  // USE_RP2
 
 #ifdef USE_ETHERNET_IP_STATE_LISTENERS
-  void add_ip_state_listener(EthernetIPStateListener *listener) { this->ip_state_listeners_.push_back(listener); }
-#endif
-  SLOT_LIST(EthernetConnectStateListener, connect_state_listeners_, add_connect_state_listener,
-            ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS)
+  /** Add a callback for IP state changes; needs ethernet.request_ip_state_listener() in to_code.
+   * Receives: IP addresses, DNS address 1, DNS address 2
+   */
+  template<typename F> void add_ip_state_callback(F &&cb) { this->ip_state_callbacks_.add(std::forward<F>(cb)); }
+  ESPDEPRECATED("Pass bind_method<&MyClass::handler>(this) to add_ip_state_callback() instead. Removed in 2027.7.0.",
+                "2027.1.0")
+  void add_ip_state_listener(EthernetIPStateListener *listener) {
+    this->add_ip_state_callback(bind_method<&EthernetIPStateListener::on_ip_state>(listener));
+  }
+#endif  // USE_ETHERNET_IP_STATE_LISTENERS
+#ifdef USE_ETHERNET_CONNECT_STATE_LISTENERS
+  /// Add a callback called on the main loop with the on_connect and on_disconnect triggers;
+  /// needs ethernet.request_connect_state_listener() in to_code.
+  template<typename F> void add_connect_state_callback(F &&cb) {
+    this->connect_state_callbacks_.add(std::forward<F>(cb));
+  }
+  ESPDEPRECATED(
+      "Pass bind_method<&MyClass::handler>(this) to add_connect_state_callback() instead. Removed in 2027.7.0.",
+      "2027.1.0")
+  void add_connect_state_listener(EthernetConnectStateListener *listener) {
+    this->add_connect_state_callback(bind_method<&EthernetConnectStateListener::on_ethernet_connect_state>(listener));
+  }
+#endif  // USE_ETHERNET_CONNECT_STATE_LISTENERS
 
 #ifdef USE_ETHERNET_CONNECT_TRIGGER
   void set_on_connect(void (*callback)()) { this->on_connect_ = callback; }
@@ -249,6 +268,18 @@ class EthernetComponent final : public Component {
 #endif
 
  protected:
+#if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_MANUAL_IP_SETTER)
+  ManualIP get_manual_ip_(bool &use_manual_ip) const {
+#ifdef USE_ETHERNET_MANUAL_IP_SETTER
+    // DHCP until set_manual_ip() is called; safe mode can skip the caller
+    use_manual_ip = this->manual_ip_.static_ip.is_set();
+    return this->manual_ip_;
+#else
+    use_manual_ip = true;
+    return load_manual_ip();
+#endif
+  }
+#endif
   void start_connect_();
   void finish_connect_();
 #if LWIP_IPV6
@@ -276,9 +307,9 @@ class EthernetComponent final : public Component {
   void notify_ip_state_listeners_();
 #endif
   void notify_connect_state_listeners_(bool connected) {
-    for (auto *listener : this->connect_state_listeners_) {
-      listener->on_ethernet_connect_state(connected);
-    }
+#ifdef USE_ETHERNET_CONNECT_STATE_LISTENERS
+    this->connect_state_callbacks_.call(connected);
+#endif
   }
 
 #ifdef USE_ESP32
@@ -351,20 +382,21 @@ class EthernetComponent final : public Component {
   static constexpr uint32_t RESET_DELAY_MS = 10;
 #endif
 #if defined(USE_ETHERNET_W5500)
-  Wiznet5500lwIP *eth_{nullptr};
+  using Device = Wiznet5500lwIP;
 #elif defined(USE_ETHERNET_W5100)
-  Wiznet5100lwIP *eth_{nullptr};
+  using Device = Wiznet5100lwIP;
 #elif defined(USE_ETHERNET_W6100)
-  Wiznet6100lwIP *eth_{nullptr};
+  using Device = Wiznet6100lwIP;
 #elif defined(USE_ETHERNET_W6300)
-  Wiznet6300lwIPFixed *eth_{nullptr};
+  using Device = Wiznet6300lwIPFixed;
 #elif defined(USE_ETHERNET_ENC28J60)
-  ENC28J60lwIP *eth_{nullptr};
+  using Device = ENC28J60lwIP;
 #elif defined(USE_ETHERNET_USB)
-  NCMEthernetlwIP *eth_{nullptr};
+  using Device = NCMEthernetlwIP;
 #else
 #error "Unsupported RP2040 Ethernet type"
 #endif
+  Device *eth_{nullptr};
   uint32_t last_link_check_{0};
   uint8_t clk_pin_;
   uint8_t miso_pin_;
@@ -375,6 +407,9 @@ class EthernetComponent final : public Component {
 #endif  // USE_RP2
 
   // Common members
+#ifdef USE_ETHERNET_MANUAL_IP_SETTER
+  ManualIP manual_ip_{};
+#endif
   uint32_t connect_begin_;
 
   // Group all uint8_t types together (enums and bools)
@@ -412,10 +447,15 @@ class EthernetComponent final : public Component {
   optional<std::array<uint8_t, MAC_ADDRESS_SIZE>> fixed_mac_;
 
 #ifdef USE_ETHERNET_IP_STATE_LISTENERS
-  StaticVector<EthernetIPStateListener *, ESPHOME_ETHERNET_IP_STATE_LISTENERS> ip_state_listeners_;
-#ifdef USE_ESP32
-  std::atomic<uint8_t> ip_state_pending_{0};
+  StaticCallbackManager<ESPHOME_ETHERNET_IP_STATE_LISTENERS,
+                        void(const network::IPAddresses &, const network::IPAddress &, const network::IPAddress &)>
+      ip_state_callbacks_;
 #endif
+#ifdef USE_ETHERNET_CONNECT_STATE_LISTENERS
+  StaticCallbackManager<ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS, void(bool)> connect_state_callbacks_;
+#endif
+#if defined(USE_ETHERNET_IP_STATE_LISTENERS) && defined(USE_ESP32)
+  std::atomic<uint8_t> ip_state_pending_{0};
 #endif
 
 #ifdef USE_ETHERNET_CONNECT_TRIGGER

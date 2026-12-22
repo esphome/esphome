@@ -23,7 +23,6 @@ ESPHOME_LOG_TAG(TAG, "esp32_camera_web_server");
 #define CONTENT_LENGTH "Content-Length"
 
 static const char *const STREAM_HEADER = "HTTP/1.0 200 OK\r\n"
-                                         "Access-Control-Allow-Origin: *\r\n"
                                          "Connection: close\r\n"
                                          "Content-Type: multipart/x-mixed-replace;boundary=" PART_BOUNDARY "\r\n"
                                          "\r\n"

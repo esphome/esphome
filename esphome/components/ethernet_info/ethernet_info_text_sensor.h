@@ -9,9 +9,7 @@
 namespace esphome::ethernet_info {
 
 #ifdef USE_ETHERNET_IP_STATE_LISTENERS
-class IPAddressEthernetInfo final : public Component,
-                                    public text_sensor::TextSensor,
-                                    public ethernet::EthernetIPStateListener {
+class IPAddressEthernetInfo final : public Component, public text_sensor::TextSensor {
  public:
   // User provided, not "= default": `new(p) IPAddressEthernetInfo()` would zero-fill .bss that is already zero.
   IPAddressEthernetInfo() {}
@@ -22,27 +20,21 @@ class IPAddressEthernetInfo final : public Component,
   void add_ip_sensors(uint8_t index, text_sensor::TextSensor *s) { this->ip_sensors_[index] = s; }
 #endif
 
-  // EthernetIPStateListener interface
-  void on_ip_state(const network::IPAddresses &ips, const network::IPAddress &dns1,
-                   const network::IPAddress &dns2) override;
-
  protected:
+  void on_ip_state_(const network::IPAddresses &ips, const network::IPAddress &dns1, const network::IPAddress &dns2);
 #ifdef ETHERNET_INFO_IP_SENSOR_COUNT
   // Sized to the highest configured address_N
   std::array<text_sensor::TextSensor *, ETHERNET_INFO_IP_SENSOR_COUNT> ip_sensors_{};
 #endif
 };
 
-class DNSAddressEthernetInfo final : public Component,
-                                     public text_sensor::TextSensor,
-                                     public ethernet::EthernetIPStateListener {
+class DNSAddressEthernetInfo final : public Component, public text_sensor::TextSensor {
  public:
   void setup() override;
   void dump_config() override;
 
-  // EthernetIPStateListener interface
-  void on_ip_state(const network::IPAddresses &ips, const network::IPAddress &dns1,
-                   const network::IPAddress &dns2) override;
+ protected:
+  void on_ip_state_(const network::IPAddresses &ips, const network::IPAddress &dns1, const network::IPAddress &dns2);
 };
 #endif  // USE_ETHERNET_IP_STATE_LISTENERS
 
