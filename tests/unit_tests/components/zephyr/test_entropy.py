@@ -23,7 +23,7 @@ def rng(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     CORE.data[KEY_CORE] = {}
     stm32c5.config_schema({CONF_FRAMEWORK: {}})
     lookup = MagicMock(return_value=None)
-    monkeypatch.setattr(dts_lookup, "get_rng_node_label", lookup)
+    monkeypatch.setattr(dts_lookup, "get_rng_node_ref", lookup)
     return lookup
 
 

@@ -71,7 +71,7 @@ def rng_label(monkeypatch: pytest.MonkeyPatch) -> Callable[[str | None], None]:
     def _set(label: str | None) -> None:
         monkeypatch.setattr(
             dts_lookup,
-            "get_rng_node_label",
+            "get_rng_node_ref",
             lambda board, compat: label if compat == "st,stm32-rng" else None,
         )
 

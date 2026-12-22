@@ -28,7 +28,7 @@ from esphome.components.zephyr.dts_lookup import (
     _get_edt,
     _load_edtlib,
     get_console_uart_label,
-    get_rng_node_label,
+    get_rng_node_ref,
     get_watchdog_node_label,
     resolve_uart_node_label,
 )
@@ -904,7 +904,7 @@ def _rng(label: str, status: str = "okay") -> _FakeNode:
         ),
     ],
 )
-def test_rng_node_label(
+def test_rng_node_ref(
     board_edt: Callable[..., _FakeEdt],
     nodes: list[_FakeNode],
     compat: str,
@@ -913,7 +913,7 @@ def test_rng_node_label(
     edt = board_edt(nodes)
     # Read once per board and compatible
     for _ in range(2):
-        assert get_rng_node_label("nucleo_c5a3zg", compat) == expected
+        assert get_rng_node_ref("nucleo_c5a3zg", compat) == expected
     assert edt.scans == 1
 
 
@@ -929,14 +929,14 @@ def test_rng_node_label(
         ),
     ],
 )
-def test_rng_node_label_from_zephyr_entropy(
+def test_rng_node_ref_from_zephyr_entropy(
     board_edt: Callable[..., _FakeEdt], entropy: _FakeNode, expected: str
 ) -> None:
     edt = board_edt([entropy, _rng("rng")], {"zephyr,entropy": entropy})
-    assert get_rng_node_label("nucleo_c5a3zg", "st,stm32-rng") == expected
+    assert get_rng_node_ref("nucleo_c5a3zg", "st,stm32-rng") == expected
     # The chosen node is read once too
     edt.chosen_nodes = {}
-    assert get_rng_node_label("nucleo_c5a3zg", "st,stm32-rng") == expected
+    assert get_rng_node_ref("nucleo_c5a3zg", "st,stm32-rng") == expected
 
 
 @pytest.mark.parametrize(
