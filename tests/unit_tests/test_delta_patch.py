@@ -115,32 +115,32 @@ def test_signed_base_uses_the_digest_before_the_signature(tmp_path: Path) -> Non
     assert patch[4:36] != base[-32:]
 
 
-def test_base_without_appended_sha_is_refused(tmp_path: Path) -> None:
-    base = tmp_path / "base.bin"
-    new = tmp_path / "new.bin"
-    base.write_bytes(b"\x00" * 1024)
-    new.write_bytes(_app_image(b"x" * 1024)[0])
-    with pytest.raises(EsphomeError, match="appended SHA-256"):
-        delta_patch.make_patch(base, new)
-
-
-def test_base_with_a_wrong_digest_is_refused(tmp_path: Path) -> None:
+def _wrong_digest_base() -> bytes:
     base = bytearray(_app_image(b"x" * 1024)[0])
     base[-1] ^= 0xFF
-    (tmp_path / "base.bin").write_bytes(bytes(base))
-    (tmp_path / "new.bin").write_bytes(_app_image(b"y" * 1024)[0])
-    with pytest.raises(EsphomeError, match="appended SHA-256"):
-        delta_patch.make_patch(tmp_path / "base.bin", tmp_path / "new.bin")
+    return bytes(base)
 
 
-def test_truncated_base_is_refused(tmp_path: Path) -> None:
+def _truncated_base() -> bytes:
     header = bytearray(24)
     header[0] = 0xE9
     header[1] = 3
     header[23] = 1
-    (tmp_path / "base.bin").write_bytes(bytes(header))
+    return bytes(header)
+
+
+@pytest.mark.parametrize(
+    ("base", "match"),
+    [
+        pytest.param(b"\x00" * 1024, "appended SHA-256", id="no_appended_sha"),
+        pytest.param(_wrong_digest_base(), "appended SHA-256", id="wrong_digest"),
+        pytest.param(_truncated_base(), "truncated", id="truncated"),
+    ],
+)
+def test_bad_base_is_refused(tmp_path: Path, base: bytes, match: str) -> None:
+    (tmp_path / "base.bin").write_bytes(base)
     (tmp_path / "new.bin").write_bytes(_app_image(b"y" * 1024)[0])
-    with pytest.raises(EsphomeError, match="truncated"):
+    with pytest.raises(EsphomeError, match=match):
         delta_patch.make_patch(tmp_path / "base.bin", tmp_path / "new.bin")
 
 
