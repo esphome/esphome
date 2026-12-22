@@ -300,9 +300,6 @@ void IRAM_ATTR OpenThermPolling::stop_timer_() {
   timer1_detachInterrupt();
 }
 
-// There is nothing to report on ESP8266
-void OpenThermPolling::report_and_reset_timer_error() {}
-
 #endif  // END ESP8266
 
 }  // namespace esphome::opentherm

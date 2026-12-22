@@ -22,16 +22,17 @@ namespace esphome::opentherm {
 /**
  * Timer-driven transport for the OpenTherm protocol.
  */
-class OpenThermPolling : public OpenTherm {
+class OpenThermPolling final : public OpenTherm {
  public:
   OpenThermPolling(InternalGPIOPin *in_pin, InternalGPIOPin *out_pin, int32_t device_timeout = 800)
       : OpenTherm(in_pin, out_pin, device_timeout), timeout_counter_(-1) {}
 
   bool initialize() override;
   void listen() override;
-  void report_and_reset_timer_error() override;
 
 #ifdef USE_ESP32
+  void report_and_reset_timer_error() override;
+
   static bool timer_isr(gptimer_handle_t timer, const gptimer_alarm_event_data_t *edata, void *user_ctx);
 #else
   static bool timer_isr(OpenThermPolling *arg);
