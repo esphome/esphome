@@ -192,6 +192,26 @@ TEST_F(CalibrationPersistenceTest, WithoutARequestSetupSchedulesTheAutomaticRun)
   EXPECT_TRUE(App.scheduler.cancel_timeout(&sensor, uint32_t{0}));
 }
 
+TEST_F(CalibrationPersistenceTest, VoltageAndRsAreReadWhileTheFirstCalibrationIsPending) {
+  CalibrationSampler sampler;
+  sampler.value = 1.0f;
+  MQGasSensor sensor{&sampler};
+  CalibrationTimerGuard guard(sensor);
+  configure(sensor);
+  sensor.set_calibration(true, 70.0f, 60000, 0, 2, true);
+  sensor::Sensor voltage;
+  sensor::Sensor rs;
+  sensor.set_voltage_sensor(&voltage);
+  sensor.set_rs_sensor(&rs);
+  sensor.setup();
+
+  sensor.update();
+
+  EXPECT_FLOAT_EQ(1.0f, voltage.state);
+  EXPECT_FLOAT_EQ(40.0f, rs.state);
+  EXPECT_TRUE(std::isnan(sensor.state));
+}
+
 TEST_F(CalibrationPersistenceTest, OneSampleIsNotEnough) {
   CalibrationSampler sampler;
   sampler.value = 1.0f;

@@ -504,7 +504,12 @@ void MQGasSensor::update() {
 
   if (this->calibration_pending_) {
     if (!this->has_r0()) {
-      // There is no reference to publish with: wait for the calibration.
+      // There is no reference to publish with: wait for the calibration. The
+      // voltage and RS are still readings of this update, so they are published.
+      this->rs_ = saturated ? 0.0f : this->current_rs_();
+      this->ratio_ = NAN;
+      this->correction_ = NAN;
+      this->publish_diagnostics_();
       this->publish_state(NAN);
       return;
     }

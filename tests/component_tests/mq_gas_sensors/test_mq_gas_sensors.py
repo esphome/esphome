@@ -33,6 +33,7 @@ from esphome.components.mq_gas_sensors.sensor import (
 from esphome.config import read_config
 from esphome.const import ENTITY_CATEGORY_DIAGNOSTIC, PlatformFramework
 from esphome.core import CORE, ID
+from esphome.types import ConfigType
 from tests.component_tests.types import SetCoreConfigCallable
 
 ESP32_PLATFORM_DATA = {KEY_BOARD: "esp32dev", KEY_VARIANT: VARIANT_ESP32}
@@ -1545,3 +1546,54 @@ def test_correction_factor_is_checked_against_the_ambient_compensation(
     with pytest.raises(cv.Invalid, match="under ambient compensation"):
         CONFIG_SCHEMA({**base, "name": "compensated", **ambient})
     CONFIG_SCHEMA({**base, "name": "opted out", "correction_mode": "none", **ambient})
+
+
+def test_ads1118_temperature_sensor_is_not_a_voltage_source(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Its ``sample()`` returns degC, which would be read as volts."""
+
+    def validate(sampler: str) -> ConfigType | None:
+        path = tmp_path / "ads1118.yaml"
+        path.write_text(
+            f"""
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+
+spi:
+  clk_pin: GPIO18
+  mosi_pin: GPIO23
+  miso_pin: GPIO19
+
+ads1118:
+  cs_pin: GPIO5
+
+sensor:
+  - platform: ads1118
+    id: source
+    name: Source
+{sampler}
+  - platform: mq_gas_sensors
+    name: MQ-8 H2
+    sensor_type: MQ-8
+    gas: H2
+    voltage: source
+    voltage_divider:
+      r1: 20.0
+      r2: 10.0
+    adc_input_max: 4.0
+    r0: 10.0
+""".lstrip(),
+            encoding="utf-8",
+        )
+        CORE.reset()
+        CORE.config_path = path
+        return read_config({})
+
+    assert validate("    multiplexer: A0_GND\n    gain: 4.096\n") is not None
+    assert validate("    type: temperature\n") is None
+    assert "does not read a voltage" in capsys.readouterr().out

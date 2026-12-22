@@ -927,6 +927,14 @@ def _final_validate_voltage_source(config: ConfigType) -> None:
     from esphome.components.adc import sensor as adc_sensor
 
     sampler = fv.get_declaring_config(config[CONF_VOLTAGE])
+    if sampler.get(CONF_PLATFORM) == "ads1118":
+        from esphome.components.ads1118 import sensor as ads1118_sensor
+
+        if not ads1118_sensor.measures_voltage(config[CONF_VOLTAGE]):
+            raise cv.Invalid(
+                f"'voltage: {config[CONF_VOLTAGE]}' is the temperature sensor of an "
+                "ADS1118, which does not read a voltage"
+            )
     if sampler.get(CONF_PLATFORM) != ADC_DOMAIN:
         # A declared range is what `_validate_config` checked the divider against;
         # without one, nothing here says what an external sampler measures.
