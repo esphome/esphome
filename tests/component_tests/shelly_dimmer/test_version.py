@@ -10,15 +10,12 @@ def test_accepts_a_firmware_version() -> None:
     assert validate_version("51.7") == "51.7"
 
 
-def test_accepts_an_unquoted_version_as_a_string() -> None:
-    # cv.string coerces the YAML float 51.7 before parsing, so an unquoted
-    # version works instead of crashing with a re.fullmatch TypeError.
-    assert validate_version(51.7) == "51.7"
-
-
 @pytest.mark.parametrize(
     "value",
     [
+        # An unquoted YAML float must not be silently coerced into the
+        # version text, so 51.7 is rejected like any other non-string.
+        51.7,
         True,
         None,
         ["51.7"],

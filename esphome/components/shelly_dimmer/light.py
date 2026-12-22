@@ -168,9 +168,10 @@ def validate_sha256(value: Any) -> str:
 
 
 def validate_version(value: str) -> str:
-    # cv.string gives a non-string version a config error instead of a
-    # re.fullmatch TypeError.
-    value = cv.string(value)
+    # string_strict gives a non-string version a config error instead of a
+    # re.fullmatch TypeError, without silently coercing an unquoted number
+    # into the firmware version text.
+    value = cv.string_strict(value)
     parse_firmware_version(value)
     return value
 
