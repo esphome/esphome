@@ -692,7 +692,11 @@ def run_compile(args: Namespace, config: ConfigType) -> bool:
         sysbuild=True,
     )
     if not run_command_ok(
-        west_cmd, env=env, stream_output=True, cwd=str(framework_path)
+        west_cmd,
+        env=env,
+        stream_output=True,
+        cwd=str(framework_path),
+        clean_env=True,
     ):
         raise EsphomeError("Zephyr native build failed")
 

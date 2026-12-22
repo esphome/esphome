@@ -94,6 +94,7 @@ def test_run_compile_builds_with_sysbuild(build: MagicMock, tmp_path: Path) -> N
     assert cmd[cmd.index("-d") + 1] == str(tmp_path / "build" / ".west_build")
     assert build.call_args.kwargs["cwd"] == str(tmp_path / "ws")
     assert build.call_args.kwargs["env"]["ZEPHYR_SDK_INSTALL_DIR"] == str(Path("/sdk"))
+    assert build.call_args.kwargs["clean_env"] is True
     assert (tmp_path / "build" / "zephyr" / "CMakeLists.txt").is_file()
 
 
