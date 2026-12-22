@@ -28,6 +28,9 @@ ESPHOME_LOG_TAG(TAG, "tsdb");
 static constexpr uint64_t FILESYSTEM_RESERVED_BYTES = 16 * 1024;
 static constexpr uint32_t DROP_LOG_EVERY = 10;
 static constexpr uint32_t REOPEN_RETRY_MS = 300000;
+// The wait for removable media.
+static constexpr uint32_t MEDIA_TIMER_ID = 0;
+static constexpr uint32_t MEDIA_RETRY_MS = 500;
 static constexpr size_t PATH_BUFFER_SIZE = 128;
 
 static_assert(tsdbmath::BLOCK_SIZE == TSDB_BLOCK_SIZE, "esp_tsdb changed TSDB_BLOCK_SIZE");
@@ -57,6 +60,28 @@ void TsdbComponent::format_path_(char *buffer, size_t size) const {
 }
 
 void TsdbComponent::setup() {
+  if (!this->waiting_for_media_()) {
+    this->start_();
+    return;
+  }
+  // A card reports its media from loop(), after every setup(): open once it is there.
+  this->status_set_warning(LOG_STR("waiting for the storage media"));
+  this->set_interval(MEDIA_TIMER_ID, MEDIA_RETRY_MS, [this]() {
+    if (this->waiting_for_media_())
+      return;
+    this->cancel_interval(MEDIA_TIMER_ID);
+    this->status_clear_warning();
+    this->start_();
+  });
+}
+
+bool TsdbComponent::waiting_for_media_() {
+  uint64_t total = 0;
+  uint64_t free_bytes = 0;
+  return this->filesystem_->space(total, free_bytes) == filesystem::FsError::FS_ERROR_NO_MEDIA;
+}
+
+void TsdbComponent::start_() {
   if (!this->check_filesystem_()) {
     this->mark_failed(LOG_STR("filesystem not usable"));
     return;
@@ -414,6 +439,8 @@ void TsdbComponent::flush_(bool force) {
       this->invalidate_database_(LOG_STR("a sync failed and closed the database"));
     return;
   }
+  if (this->sync_failed_)
+    this->status_clear_warning();
   this->sync_failed_ = false;
   this->dirty_ = false;
   ESP_LOGD(TAG, "%s: synced after %" PRIu32 " writes", this->file_.c_str(), this->writes_);

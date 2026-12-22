@@ -55,6 +55,9 @@ class TsdbComponent : public PollingComponent {
   void set_column_source(size_t index, sensor::Sensor *source);
 
  protected:
+  bool waiting_for_media_();
+  // Checks the filesystem and opens the history, once the media is there.
+  void start_();
   bool check_filesystem_();
   bool open_database_();
   void close_database_();
