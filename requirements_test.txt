@@ -14,6 +14,7 @@ pytest-asyncio==1.5.0
 pytest-xdist==3.9.0
 asyncmock==0.4.2
 hypothesis==6.177.1
+
 # CodSpeed benchmarks under tests/benchmarks/python/
 # (skipped via pytest.importorskip when missing -- only required for the
 # benchmarks job in .github/workflows/ci.yml)
