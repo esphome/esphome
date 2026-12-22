@@ -385,6 +385,9 @@ def esphome_ota_items(config: ConfigType) -> list[ConfigType]:
 # the names so the upload path never loads the component module
 CONF_ALLOW_PLAINTEXT_UPLOAD = "allow_plaintext_upload"
 CONF_OLD_KEY = "old_key"
+# Uploader side options of the esphome OTA platform, read by the delta upload
+CONF_ALLOW_DELTA = "allow_delta"
+CONF_DELTA_BASE = "delta_base"
 ENCRYPTION_NOT_OFFERED_ADVICE = (
     "Refusing to send the image in plaintext. The running firmware predates "
     "ESPHome 2026.9.0 or has no 'api: encryption: key'. With an api key, install "

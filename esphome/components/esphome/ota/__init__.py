@@ -43,15 +43,19 @@ from esphome.const import (
 )
 from esphome.core import CORE, coroutine_with_priority
 from esphome.coroutine import CoroPriority
-from esphome.espota2 import CONF_ALLOW_PLAINTEXT_UPLOAD, CONF_OLD_KEY, DEFAULT_OTA_PORTS
+from esphome.espota2 import (
+    CONF_ALLOW_DELTA,
+    CONF_ALLOW_PLAINTEXT_UPLOAD,
+    CONF_DELTA_BASE,
+    CONF_OLD_KEY,
+    DEFAULT_OTA_PORTS,
+)
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 from .. import DOMAIN
 
 CONF_ALLOW_PARTITION_ACCESS = "allow_partition_access"
-CONF_ALLOW_DELTA = "allow_delta"
-CONF_DELTA_BASE = "delta_base"
 
 _LOGGER = logging.getLogger(__name__)
 

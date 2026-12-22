@@ -1254,11 +1254,8 @@ def upload_program(
             host,
         )
 
-    delta_from = getattr(args, "delta_from", None)
-    if delta_from and (
-        not CORE.is_esp32 or port_type in (PortType.SERIAL, PortType.BOOTSEL)
-    ):
-        raise EsphomeError(DELTA_FROM_ROUTE_ERROR)
+    if delta_from := getattr(args, "delta_from", None):
+        _check_delta_from(config, args, port_type)
 
     platform_upload = platform_hooks.get_platform_hook(
         CORE.target_platform, "upload_program"
@@ -1327,9 +1324,11 @@ def upload_program(
             )
         binary = _app_ota_image(args)
         result = _upload_via_web_server(config, network_devices, binary)
+        from esphome.espota2 import CONF_ALLOW_DELTA
+
         # The device now runs this image, so the next native upload patches from it
         ota_conf = _esphome_ota_conf(config) or {}
-        if result[0] == 0 and ota_conf.get("allow_delta"):
+        if result[0] == 0 and ota_conf.get(CONF_ALLOW_DELTA):
             from esphome.delta_upload import keep_base
 
             keep_base(binary, ota_conf)
@@ -1387,6 +1386,23 @@ def _esphome_ota_conf(config: ConfigType) -> ConfigType | None:
     from esphome.espota2 import esphome_ota_items
 
     return next(iter(esphome_ota_items(config)), None)
+
+
+def _check_delta_from(
+    config: ConfigType, args: ArgsProtocol, port_type: PortType
+) -> None:
+    """Refuse --delta-from where no patch can be sent, before anything is uploaded."""
+    from esphome.espota2 import CONF_ALLOW_DELTA
+
+    if port_type in (PortType.SERIAL, PortType.BOOTSEL):
+        raise EsphomeError(DELTA_FROM_ROUTE_ERROR)
+    # Final validation allows allow_delta only on the esp32
+    if not (_esphome_ota_conf(config) or {}).get(CONF_ALLOW_DELTA):
+        raise EsphomeError(
+            f"--delta-from needs '{CONF_ALLOW_DELTA}: true' on the esphome OTA platform"
+        )
+    if getattr(args, "partition_table", False) or getattr(args, "bootloader", False):
+        raise EsphomeError("--delta-from is for app updates only")
 
 
 def _app_ota_image(args: ArgsProtocol) -> Path:
@@ -1482,11 +1498,12 @@ def _upload_via_native_api(
             old_noise_psk=old_noise_psk,
         )
 
-    delta_from = getattr(args, "delta_from", None)
-    if delta_from or ota_conf.get("allow_delta"):
+    if ota_conf.get(espota2.CONF_ALLOW_DELTA):
         from esphome.delta_upload import upload_app
 
-        return upload_app(upload, binary, ota_type, ota_conf, delta_from)
+        return upload_app(
+            upload, binary, ota_type, ota_conf, getattr(args, "delta_from", None)
+        )
     return upload(binary, ota_type)
 
 

@@ -13,6 +13,7 @@ import tempfile
 from esphome import espota2
 from esphome.core import CORE, EsphomeError
 from esphome.helpers import copy_file_if_changed
+from esphome.storage_json import storage_path
 from esphome.types import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
@@ -31,35 +32,26 @@ def upload_app(
 
     A successful upload keeps the image as the base of the next patch.
     """
-    if delta_from:
-        if ota_type != espota2.OTA_TYPE_UPDATE_APP:
-            raise EsphomeError("--delta-from is for app updates only")
-        if not ota_conf.get("allow_delta"):
-            raise EsphomeError(
-                "--delta-from needs 'allow_delta: true' on the esphome OTA platform"
-            )
     if ota_type != espota2.OTA_TYPE_UPDATE_APP:
         return upload(binary, ota_type)
 
-    base_store = _base_path(ota_conf)
-    base = Path(delta_from) if delta_from else base_store
+    base = Path(delta_from) if delta_from else _base_path(ota_conf)
     result = None
     if delta_from or base.is_file():
         result = _upload_delta(upload, base, binary, explicit=bool(delta_from))
     if result is None:
         result = upload(binary, espota2.OTA_TYPE_UPDATE_APP)
     if result[0] == 0:
-        _keep_base(binary, base_store)
+        keep_base(binary, ota_conf)
     return result
 
 
 def keep_base(binary: Path, ota_conf: ConfigType) -> None:
-    """Keep an image installed another way (web_server) as the base of the next patch."""
-    _keep_base(binary, _base_path(ota_conf))
+    """Keep the image the device now runs as the base of the next patch.
 
-
-def _keep_base(binary: Path, base_store: Path) -> None:
-    """Keep the image the device now runs; a failure here never fails the finished upload."""
+    A failure here never fails the finished upload.
+    """
+    base_store = _base_path(ota_conf)
     try:
         copy_file_if_changed(binary, base_store)
     except (OSError, EsphomeError) as err:
@@ -70,11 +62,11 @@ def _keep_base(binary: Path, base_store: Path) -> None:
 
 def _base_path(ota_conf: ConfigType) -> Path:
     """Where the last installed app image is kept, as the base of the next delta patch."""
-    if path := ota_conf.get("delta_base"):
+    if path := ota_conf.get(espota2.CONF_DELTA_BASE):
         return CORE.relative_config_path(path)
     # Beside the device's storage JSON, not in the build folder: a clean build
     # (framework change, removed integration) deletes that and the base with it.
-    return CORE.data_dir / "storage" / f"{CORE.config_filename}.last-installed.ota.bin"
+    return storage_path().with_suffix(".last-installed.ota.bin")
 
 
 def _upload_delta(

@@ -8974,12 +8974,34 @@ def test_run_esphome_warns_for_an_api_key_another_command_ignores(
 DELTA_CONFIG = {
     CONF_OTA: [{CONF_PLATFORM: CONF_ESPHOME, CONF_PORT: 3232, "allow_delta": True}]
 }
+DELTA_PARTITION_CONFIG = {
+    CONF_OTA: [
+        {
+            CONF_PLATFORM: CONF_ESPHOME,
+            CONF_PORT: 3232,
+            "allow_delta": True,
+            "allow_partition_access": True,
+        }
+    ]
+}
+DELTA_WEB_SERVER_CONFIG = {
+    CONF_OTA: [*DELTA_CONFIG[CONF_OTA], {CONF_PLATFORM: CONF_WEB_SERVER}],
+    CONF_WEB_SERVER: {CONF_PORT: 80},
+}
+# An upload's result and the delta base it leaves: only a finished upload replaces it
+UPLOAD_RESULT_AND_BASE = pytest.mark.parametrize(
+    ("result", "saved"),
+    [((0, "192.168.1.100"), b"new image"), ((1, None), b"old image")],
+    ids=["success", "failure"],
+)
 
 
-def _esp32_firmware(tmp_path: Path) -> Path:
-    firmware = (
-        tmp_path / ".esphome" / "build" / "test" / ".pioenvs" / "test" / "firmware.bin"
-    )
+@pytest.fixture
+def esp32_firmware(tmp_path: Path, mock_get_port_type: Mock) -> Path:
+    """An esp32 device on the network, and the firmware image a build left."""
+    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
+    mock_get_port_type.return_value = "NETWORK"
+    firmware = CORE.firmware_bin
     firmware.parent.mkdir(parents=True, exist_ok=True)
     firmware.write_bytes(b"new image")
     return firmware
@@ -8988,14 +9010,11 @@ def _esp32_firmware(tmp_path: Path) -> Path:
 @pytest.mark.parametrize("fails", [False, True], ids=["success", "failure"])
 def test_upload_program_delta_sends_a_patch_and_removes_it(
     mock_run_ota: Mock,
-    mock_get_port_type: Mock,
+    esp32_firmware: Path,
     tmp_path: Path,
     fails: bool,
 ) -> None:
     """--delta-from sends the patch as type 0x03 and deletes the temporary patch, also when the upload fails."""
-    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
-    firmware = _esp32_firmware(tmp_path)
-    mock_get_port_type.return_value = "NETWORK"
     sent: dict[str, Any] = {}
 
     def _run_ota(*args: Any, **kwargs: Any) -> tuple[int, str]:
@@ -9013,36 +9032,18 @@ def test_upload_program_delta_sends_a_patch_and_removes_it(
     ):
         upload_program(DELTA_CONFIG, MockArgs(delta_from=str(base)), ["192.168.1.100"])
 
-    make.assert_called_once_with(base, firmware)
+    make.assert_called_once_with(base, esp32_firmware)
     assert mock_run_ota.call_args.args[4] == OTA_TYPE_UPDATE_APP_DELTA
     assert sent["bytes"] == b"PATCH"
     assert not sent["path"].exists()
 
 
-def test_upload_program_delta_needs_allow_delta(
-    mock_run_ota: Mock,
-    mock_get_port_type: Mock,
-    tmp_path: Path,
-) -> None:
-    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
-    _esp32_firmware(tmp_path)
-    mock_get_port_type.return_value = "NETWORK"
-    config = {CONF_OTA: [{CONF_PLATFORM: CONF_ESPHOME, CONF_PORT: 3232}]}
-
-    with pytest.raises(EsphomeError, match="allow_delta: true"):
-        upload_program(config, MockArgs(delta_from="base.bin"), ["192.168.1.100"])
-    mock_run_ota.assert_not_called()
-
-
 def test_upload_program_without_allow_delta_skips_all_delta_work(
     mock_run_ota: Mock,
-    mock_get_port_type: Mock,
+    esp32_firmware: Path,
     tmp_path: Path,
 ) -> None:
     """Without allow_delta the upload is the plain one: no patch modules imported and no base kept."""
-    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
-    firmware = _esp32_firmware(tmp_path)
-    mock_get_port_type.return_value = "NETWORK"
     mock_run_ota.return_value = (0, "192.168.1.100")
     config = {CONF_OTA: [{CONF_PLATFORM: CONF_ESPHOME, CONF_PORT: 3232}]}
     delta_modules = (
@@ -9061,33 +9062,65 @@ def test_upload_program_without_allow_delta_skips_all_delta_work(
 
     assert exit_code == 0
     assert imported == []
-    assert mock_run_ota.call_args.args[3] == firmware
+    assert mock_run_ota.call_args.args[3] == esp32_firmware
     assert mock_run_ota.call_args.args[4] == OTA_TYPE_UPDATE_APP
     assert not _saved_base(tmp_path).exists()
 
 
 @pytest.mark.parametrize(
-    ("platform", "port_type", "config"),
+    ("platform", "port_type", "config", "options", "match"),
     [
-        pytest.param(PLATFORM_ESP32, "SERIAL", {}, id="serial"),
+        pytest.param(
+            PLATFORM_ESP32,
+            "SERIAL",
+            DELTA_CONFIG,
+            {},
+            "--delta-from works only",
+            id="serial",
+        ),
         pytest.param(
             PLATFORM_ESP32,
             "NETWORK",
-            {
-                CONF_OTA: [{CONF_PLATFORM: CONF_WEB_SERVER}],
-                CONF_WEB_SERVER: {CONF_PORT: 80},
-            },
+            DELTA_WEB_SERVER_CONFIG,
+            {"ota_platform": CONF_WEB_SERVER},
+            "--delta-from works only",
             id="web_server",
+        ),
+        pytest.param(
+            PLATFORM_ESP32,
+            "NETWORK",
+            {CONF_OTA: [{CONF_PLATFORM: CONF_ESPHOME, CONF_PORT: 3232}]},
+            {},
+            "allow_delta: true",
+            id="no_allow_delta",
         ),
         pytest.param(
             PLATFORM_BK72XX,
             "NETWORK",
             {CONF_OTA: [{CONF_PLATFORM: CONF_ESPHOME, CONF_PORT: 8892}]},
+            {},
+            "allow_delta: true",
             id="not_esp32",
+        ),
+        pytest.param(
+            PLATFORM_ESP32,
+            "NETWORK",
+            DELTA_PARTITION_CONFIG,
+            {"partition_table": True},
+            "for app updates only",
+            id="partition_table",
+        ),
+        pytest.param(
+            PLATFORM_ESP32,
+            "NETWORK",
+            DELTA_PARTITION_CONFIG,
+            {"bootloader": True},
+            "for app updates only",
+            id="bootloader",
         ),
     ],
 )
-def test_upload_program_delta_refused_on_routes_without_it(
+def test_upload_program_delta_from_refused(
     mock_run_ota: Mock,
     mock_run_web_server_ota: Mock,
     mock_upload_using_esptool: Mock,
@@ -9096,13 +9129,17 @@ def test_upload_program_delta_refused_on_routes_without_it(
     platform: str,
     port_type: str,
     config: ConfigType,
+    options: dict[str, Any],
+    match: str,
 ) -> None:
-    """Routes that cannot send a patch refuse --delta-from instead of sending the full image."""
+    """--delta-from where no patch can be sent is refused instead of sending the full image."""
     setup_core(platform=platform, tmp_path=tmp_path)
     mock_get_port_type.return_value = port_type
 
-    with pytest.raises(EsphomeError, match="--delta-from works only"):
-        upload_program(config, MockArgs(delta_from="base.bin"), ["192.168.1.100"])
+    with pytest.raises(EsphomeError, match=match):
+        upload_program(
+            config, MockArgs(delta_from="base.bin", **options), ["192.168.1.100"]
+        )
     mock_run_ota.assert_not_called()
     mock_run_web_server_ota.assert_not_called()
     mock_upload_using_esptool.assert_not_called()
@@ -9121,13 +9158,10 @@ def _write_saved_base(tmp_path: Path, data: bytes) -> None:
 
 def test_upload_program_delta_base_saved_after_a_full_upload(
     mock_run_ota: Mock,
-    mock_get_port_type: Mock,
+    esp32_firmware: Path,
     tmp_path: Path,
 ) -> None:
     """With allow_delta and no saved base, the full image goes and becomes the next base."""
-    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
-    firmware = _esp32_firmware(tmp_path)
-    mock_get_port_type.return_value = "NETWORK"
     mock_run_ota.return_value = (0, "192.168.1.100")
 
     with patch("esphome.delta_patch.make_patch") as make:
@@ -9135,37 +9169,30 @@ def test_upload_program_delta_base_saved_after_a_full_upload(
 
     assert exit_code == 0
     make.assert_not_called()
-    assert mock_run_ota.call_args.args[3] == firmware
+    assert mock_run_ota.call_args.args[3] == esp32_firmware
     assert mock_run_ota.call_args.args[4] == OTA_TYPE_UPDATE_APP
     assert _saved_base(tmp_path).read_bytes() == b"new image"
     # A clean build deletes the build folder; the base must not live there.
     assert CORE.build_path not in _saved_base(tmp_path).parents
 
 
-@pytest.mark.parametrize(
-    ("result", "saved"),
-    [((0, "192.168.1.100"), b"new image"), ((1, None), b"old image")],
-    ids=["success", "failure"],
-)
+@UPLOAD_RESULT_AND_BASE
 def test_upload_program_delta_base_used_automatically(
     mock_run_ota: Mock,
-    mock_get_port_type: Mock,
+    esp32_firmware: Path,
     tmp_path: Path,
     result: tuple[int, str | None],
     saved: bytes,
 ) -> None:
-    """A saved base turns the next upload into a patch; only a finished upload replaces the base."""
-    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
-    firmware = _esp32_firmware(tmp_path)
+    """A saved base turns the next upload into a patch."""
     _write_saved_base(tmp_path, b"old image")
-    mock_get_port_type.return_value = "NETWORK"
     mock_run_ota.return_value = result
 
     with patch("esphome.delta_patch.make_patch", return_value=b"PATCH") as make:
         exit_code, _ = upload_program(DELTA_CONFIG, MockArgs(), ["192.168.1.100"])
 
     assert exit_code == result[0]
-    make.assert_called_once_with(_saved_base(tmp_path), firmware)
+    make.assert_called_once_with(_saved_base(tmp_path), esp32_firmware)
     assert mock_run_ota.call_count == 1
     assert mock_run_ota.call_args.args[4] == OTA_TYPE_UPDATE_APP_DELTA
     assert _saved_base(tmp_path).read_bytes() == saved
@@ -9173,14 +9200,11 @@ def test_upload_program_delta_base_used_automatically(
 
 def test_upload_program_delta_refused_falls_back_to_the_full_image(
     mock_run_ota: Mock,
-    mock_get_port_type: Mock,
+    esp32_firmware: Path,
     tmp_path: Path,
 ) -> None:
     """A device that refuses the patch made from the saved base gets the full image in the same run."""
-    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
-    firmware = _esp32_firmware(tmp_path)
     _write_saved_base(tmp_path, b"old image")
-    mock_get_port_type.return_value = "NETWORK"
     mock_run_ota.side_effect = [
         OTADeltaRefused("made for another firmware"),
         (0, "192.168.1.100"),
@@ -9192,10 +9216,11 @@ def test_upload_program_delta_refused_falls_back_to_the_full_image(
     assert exit_code == 0
     types = [c.args[4] for c in mock_run_ota.call_args_list]
     assert types == [OTA_TYPE_UPDATE_APP_DELTA, OTA_TYPE_UPDATE_APP]
-    assert mock_run_ota.call_args.args[3] == firmware
+    assert mock_run_ota.call_args.args[3] == esp32_firmware
     assert _saved_base(tmp_path).read_bytes() == b"new image"
 
 
+@pytest.mark.usefixtures("esp32_firmware")
 @pytest.mark.parametrize(
     "error",
     [EsphomeError("bad base"), ImportError("no bsdiff4"), MemoryError(), OSError()],
@@ -9203,15 +9228,11 @@ def test_upload_program_delta_refused_falls_back_to_the_full_image(
 )
 def test_upload_program_delta_unusable_base_falls_back(
     mock_run_ota: Mock,
-    mock_get_port_type: Mock,
     tmp_path: Path,
     error: Exception,
 ) -> None:
     """A saved base no patch can be made from means a full upload, not an error."""
-    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
-    _esp32_firmware(tmp_path)
     _write_saved_base(tmp_path, b"not an image")
-    mock_get_port_type.return_value = "NETWORK"
     mock_run_ota.return_value = (0, "192.168.1.100")
 
     with patch("esphome.delta_patch.make_patch", side_effect=error):
@@ -9222,15 +9243,12 @@ def test_upload_program_delta_unusable_base_falls_back(
     assert mock_run_ota.call_args.args[4] == OTA_TYPE_UPDATE_APP
 
 
+@pytest.mark.usefixtures("esp32_firmware")
 def test_upload_program_delta_from_refused_does_not_fall_back(
     mock_run_ota: Mock,
-    mock_get_port_type: Mock,
     tmp_path: Path,
 ) -> None:
     """A patch asked for with --delta-from fails instead of quietly sending the full image."""
-    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
-    _esp32_firmware(tmp_path)
-    mock_get_port_type.return_value = "NETWORK"
     mock_run_ota.side_effect = OTADeltaRefused("made for another firmware")
 
     with patch("esphome.delta_patch.make_patch", return_value=b"PATCH"):
@@ -9243,45 +9261,34 @@ def test_upload_program_delta_from_refused_does_not_fall_back(
     assert not _saved_base(tmp_path).exists()
 
 
-@pytest.mark.parametrize(
-    ("result", "saved"),
-    [((0, "192.168.1.100"), b"new image"), ((1, None), b"old image")],
-)
+@pytest.mark.usefixtures("esp32_firmware")
+@UPLOAD_RESULT_AND_BASE
 def test_upload_program_web_server_upload_keeps_the_delta_base(
     mock_run_web_server_ota: Mock,
-    mock_get_port_type: Mock,
     tmp_path: Path,
     result: tuple[int, str | None],
     saved: bytes,
 ) -> None:
     """A web_server upload that succeeds becomes the base of the next native patch."""
-    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
-    _esp32_firmware(tmp_path)
     _write_saved_base(tmp_path, b"old image")
-    mock_get_port_type.return_value = "NETWORK"
     mock_run_web_server_ota.return_value = result
-    config = {
-        CONF_OTA: [*DELTA_CONFIG[CONF_OTA], {CONF_PLATFORM: CONF_WEB_SERVER}],
-        CONF_WEB_SERVER: {CONF_PORT: 80},
-    }
 
     exit_code, _ = upload_program(
-        config, MockArgs(ota_platform=CONF_WEB_SERVER), ["192.168.1.100"]
+        DELTA_WEB_SERVER_CONFIG,
+        MockArgs(ota_platform=CONF_WEB_SERVER),
+        ["192.168.1.100"],
     )
 
     assert exit_code == result[0]
     assert _saved_base(tmp_path).read_bytes() == saved
 
 
+@pytest.mark.usefixtures("esp32_firmware")
 def test_upload_program_delta_base_option_sets_the_path(
     mock_run_ota: Mock,
-    mock_get_port_type: Mock,
     tmp_path: Path,
 ) -> None:
     """delta_base is relative to the configuration folder."""
-    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
-    _esp32_firmware(tmp_path)
-    mock_get_port_type.return_value = "NETWORK"
     mock_run_ota.return_value = (0, "192.168.1.100")
     config = {
         CONF_OTA: [
@@ -9301,16 +9308,9 @@ def test_upload_program_delta_base_option_sets_the_path(
     assert not _saved_base(tmp_path).exists()
 
 
-def test_upload_program_delta_from_bad_base_fails(
-    mock_run_ota: Mock,
-    mock_get_port_type: Mock,
-    tmp_path: Path,
-) -> None:
+@pytest.mark.usefixtures("esp32_firmware")
+def test_upload_program_delta_from_bad_base_fails(mock_run_ota: Mock) -> None:
     """A --delta-from base no patch can be made from is an error, not a quiet full upload."""
-    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
-    _esp32_firmware(tmp_path)
-    mock_get_port_type.return_value = "NETWORK"
-
     with (
         patch("esphome.delta_patch.make_patch", side_effect=EsphomeError("bad base")),
         pytest.raises(EsphomeError, match="bad base"),
@@ -9319,59 +9319,21 @@ def test_upload_program_delta_from_bad_base_fails(
     mock_run_ota.assert_not_called()
 
 
+@pytest.mark.usefixtures("esp32_firmware")
 def test_upload_program_allow_delta_partition_table_is_sent_as_is(
     mock_run_ota: Mock,
-    mock_get_port_type: Mock,
     tmp_path: Path,
 ) -> None:
     """With allow_delta on, a partition table upload is unchanged and does not become the delta base."""
-    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
-    mock_get_port_type.return_value = "NETWORK"
     mock_run_ota.return_value = (0, "192.168.1.100")
     partition_file = tmp_path / "partitions.bin"
     partition_file.write_bytes(_make_partition_table_bytes())
-    config = {
-        CONF_OTA: [
-            {
-                CONF_PLATFORM: CONF_ESPHOME,
-                CONF_PORT: 3232,
-                "allow_delta": True,
-                "allow_partition_access": True,
-            }
-        ]
-    }
     args = MockArgs(file=str(partition_file), partition_table=True)
 
-    assert upload_program(config, args, ["192.168.1.100"])[0] == 0
+    assert upload_program(DELTA_PARTITION_CONFIG, args, ["192.168.1.100"])[0] == 0
     assert mock_run_ota.call_args.args[3] == partition_file
     assert mock_run_ota.call_args.args[4] == OTA_TYPE_UPDATE_PARTITION_TABLE
     assert not _saved_base(tmp_path).exists()
-
-
-def test_upload_program_delta_from_is_for_app_updates(
-    mock_run_ota: Mock,
-    mock_get_port_type: Mock,
-    tmp_path: Path,
-) -> None:
-    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
-    mock_get_port_type.return_value = "NETWORK"
-    partition_file = tmp_path / "partitions.bin"
-    partition_file.write_bytes(_make_partition_table_bytes())
-    config = {
-        CONF_OTA: [
-            {
-                CONF_PLATFORM: CONF_ESPHOME,
-                CONF_PORT: 3232,
-                "allow_delta": True,
-                "allow_partition_access": True,
-            }
-        ]
-    }
-    args = MockArgs(file=str(partition_file), partition_table=True, delta_from="b")
-
-    with pytest.raises(EsphomeError, match="for app updates only"):
-        upload_program(config, args, ["192.168.1.100"])
-    mock_run_ota.assert_not_called()
 
 
 def test_upload_without_config_refuses_delta_from(
@@ -9390,17 +9352,14 @@ def test_upload_without_config_refuses_delta_from(
     assert "--delta-from needs the device's YAML configuration" in caplog.text
 
 
+@pytest.mark.usefixtures("esp32_firmware")
 def test_upload_program_delta_base_is_the_uploaded_file(
     mock_run_ota: Mock,
-    mock_get_port_type: Mock,
     tmp_path: Path,
 ) -> None:
     """Uploading the saved base itself with --file succeeds and leaves it in place."""
-    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
-    _esp32_firmware(tmp_path)
     _write_saved_base(tmp_path, b"saved image")
     base = _saved_base(tmp_path)
-    mock_get_port_type.return_value = "NETWORK"
     mock_run_ota.return_value = (0, "192.168.1.100")
 
     with patch("esphome.delta_patch.make_patch", return_value=b"PATCH"):
@@ -9412,16 +9371,12 @@ def test_upload_program_delta_base_is_the_uploaded_file(
     assert base.read_bytes() == b"saved image"
 
 
+@pytest.mark.usefixtures("esp32_firmware")
 def test_upload_program_delta_base_write_failure_is_a_warning(
     mock_run_ota: Mock,
-    mock_get_port_type: Mock,
-    tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The device already runs the new image, so a failed save only warns."""
-    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
-    _esp32_firmware(tmp_path)
-    mock_get_port_type.return_value = "NETWORK"
     mock_run_ota.return_value = (0, "192.168.1.100")
 
     with (
