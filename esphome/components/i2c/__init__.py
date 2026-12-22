@@ -101,9 +101,7 @@ CONF_SCL_PULLUP_ENABLED = "scl_pullup_enabled"
 MULTI_CONF = True
 
 
-def validate_device(value: str) -> str:
-    # cv.string gives every non-string value a config error instead of a
-    # re.match TypeError.
+def validate_device(value: Any) -> str:
     value = cv.string(value)
     if not re.match(r"^/(?:[^/]+/)*[^/]+$", value):
         raise cv.Invalid("Device must be an absolute device path (e.g., /dev/i2c-0)")
