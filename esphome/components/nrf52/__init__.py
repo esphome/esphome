@@ -20,6 +20,7 @@ from esphome.components.zephyr import (
     zephyr_add_overlay,
     zephyr_add_pm_static,
     zephyr_add_prj_conf,
+    zephyr_add_sysbuild_conf,
     zephyr_data,
     zephyr_enable_cdc_acm_rate_callback,
     zephyr_require_cdc_acm,
@@ -87,6 +88,7 @@ from .cmsis_dap import (
 )
 from .const import (
     BOOTLOADER_ADAFRUIT,
+    BOOTLOADER_ADAFRUIT_NRF52_NO_SD,
     BOOTLOADER_ADAFRUIT_NRF52_SD132,
     BOOTLOADER_ADAFRUIT_NRF52_SD132_V2,
     BOOTLOADER_ADAFRUIT_NRF52_SD132_V6,
@@ -125,6 +127,7 @@ from .framework import (
 # force import gpio to register pin schema
 from .gpio import nrf52_pin_to_code  # noqa: F401
 from .jlink import can_upload_using_jlink, jlink_serial_number, upload_using_jlink
+from .ota_stage2 import partition_overlay, prepare_no_sd_ota_artifacts
 
 CODEOWNERS = ["@tomaszduda23"]
 AUTO_LOAD = ["zephyr", "preferences"]
@@ -280,20 +283,33 @@ def set_framework(config: ConfigType) -> ConfigType:
     )(config)
 
 
-ADAFRUIT_BOOTLOADERS = (
-    BOOTLOADER_ADAFRUIT,
+SOFTDEVICE_BOOTLOADERS = (
     BOOTLOADER_ADAFRUIT_NRF52_SD132,
     BOOTLOADER_ADAFRUIT_NRF52_SD132_V2,
     BOOTLOADER_ADAFRUIT_NRF52_SD132_V6,
     BOOTLOADER_ADAFRUIT_NRF52_SD140_V6,
     BOOTLOADER_ADAFRUIT_NRF52_SD140_V7,
 )
+ADAFRUIT_BOOTLOADERS = (
+    BOOTLOADER_ADAFRUIT,
+    *SOFTDEVICE_BOOTLOADERS,
+    BOOTLOADER_ADAFRUIT_NRF52_NO_SD,
+)
 # Adafruit bootloaders that receive an image into a second bank before copying it over the app
 DUAL_BANK_BOOTLOADERS = (BOOTLOADER_ADAFRUIT_NRF52_SD132_V2,)
 # Bootloaders flashed over USB serial DFU: the Adafruit ones with adafruit-nrfutil, the factory Open
-# DFU bootloader with Nordic's nrfutil; mcuboot uses mcumgr instead
-SERIAL_DFU_BOOTLOADERS = (*ADAFRUIT_BOOTLOADERS, BOOTLOADER_NRF)
-BOOTLOADERS = [*SERIAL_DFU_BOOTLOADERS, BOOTLOADER_MCUBOOT]
+# DFU bootloader with Nordic's nrfutil; mcuboot uses mcumgr instead. The no-SD Adafruit
+# bootloader is initially flashed as a UF2; later updates use the ESPHome OTA platform.
+SERIAL_DFU_BOOTLOADERS = (
+    BOOTLOADER_ADAFRUIT,
+    *SOFTDEVICE_BOOTLOADERS,
+    BOOTLOADER_NRF,
+)
+BOOTLOADERS = [
+    *SERIAL_DFU_BOOTLOADERS,
+    BOOTLOADER_MCUBOOT,
+    BOOTLOADER_ADAFRUIT_NRF52_NO_SD,
+]
 
 
 _validate_toolchain = cv.toolchain_enum(_TOOLCHAINS)
@@ -509,6 +525,17 @@ def _final_validate(config):
         _LOGGER.warning(
             "Selected generic Adafruit bootloader. The board might crash. Consider settings `bootloader:`"
         )
+    if config[KEY_BOOTLOADER] == BOOTLOADER_ADAFRUIT_NRF52_NO_SD:
+        if get_nrf52_variant() != VARIANT_NRF52840:
+            raise cv.Invalid(
+                f"'{BOOTLOADER_ADAFRUIT_NRF52_NO_SD}' is only supported on "
+                f"{VARIANT_NRF52840}"
+            )
+        if CORE.using_toolchain_platformio:
+            raise cv.Invalid(
+                f"'{BOOTLOADER_ADAFRUIT_NRF52_NO_SD}' requires "
+                f"'toolchain: {Toolchain.SDK_NRF}'"
+            )
     full_config = fv.full_config.get()
     conf = config[CONF_FRAMEWORK]
     advanced = conf[CONF_ADVANCED]
@@ -630,7 +657,7 @@ async def to_code(config: ConfigType) -> None:
 
     if config[KEY_BOOTLOADER] == BOOTLOADER_MCUBOOT:
         cg.add_define("USE_BOOTLOADER_MCUBOOT")
-    elif "_sd" in config[KEY_BOOTLOADER]:
+    elif config[KEY_BOOTLOADER] in SOFTDEVICE_BOOTLOADERS:
         bootloader = config[KEY_BOOTLOADER].split("_")
         sd_id = bootloader[2][2:]
         cg.add_define("USE_SOFTDEVICE_ID", int(sd_id))
@@ -639,6 +666,13 @@ async def to_code(config: ConfigType) -> None:
             cg.add_define("USE_SOFTDEVICE_VERSION", int(sd_version))
     if config[KEY_BOOTLOADER] in ADAFRUIT_BOOTLOADERS:
         cg.add_define("USE_BOOTLOADER_ADAFRUIT")
+    if config[KEY_BOOTLOADER] == BOOTLOADER_ADAFRUIT_NRF52_NO_SD:
+        # No SoftDevice: the app is linked into slot0 after the stage2 loader
+        # and the fixed partitions are used instead of the NCS partition manager.
+        cg.add_define("USE_NRF52_OTA_BACKEND")
+        zephyr_add_overlay(partition_overlay())
+        zephyr_add_prj_conf("USE_DT_CODE_PARTITION", True)
+        zephyr_add_sysbuild_conf("PARTITION_MANAGER", False)
 
     zephyr_setup_preferences(_preferences_storage(variant))
     zephyr_to_code(config)
@@ -822,7 +856,7 @@ def get_download_types(storage_json: StorageJSON) -> list[dict[str, str]]:
         types += [
             {
                 "title": "App update package",
-                "description": "For flashing via mcumgr-web using BLE or smpclient using USB CDC.",
+                "description": "For OTA updates through ESPHome or mcumgr.",
                 "file": APP_IMAGE_PATH,
                 "download": f"app-{storage_json.name}.img",
             },
@@ -1475,6 +1509,9 @@ def run_compile(args, config: ConfigType) -> bool:
         _copy_if_exists(west_out / "zephyr.signed.bin", zephyr_dir / "app_update.bin")
         _copy_if_exists(west_out / "zephyr.hex", zephyr_dir / "zephyr.hex")
         _copy_if_exists(build_dir / "merged.hex", zephyr_dir / "merged.hex")
+
+    if bootloader == BOOTLOADER_ADAFRUIT_NRF52_NO_SD:
+        prepare_no_sd_ota_artifacts(build_dir, zephyr_dir, west_out, paths, env)
 
     # For Adafruit bootloader builds, regenerate the UF2 from a hex file.
     # merged.hex carries the correct flash addresses; SDK 3.4.0+ no longer

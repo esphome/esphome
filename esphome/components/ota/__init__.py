@@ -180,6 +180,7 @@ _filter_backend_source_files = filter_source_files_from_platform(
             PlatformFramework.LN882X_ARDUINO,
         },
         "ota_backend_host.cpp": {PlatformFramework.HOST_NATIVE},
+        "ota_backend_zephyr.cpp": {PlatformFramework.NRF52_ZEPHYR},
     }
 )
 

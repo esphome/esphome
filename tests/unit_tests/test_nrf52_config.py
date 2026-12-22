@@ -17,6 +17,7 @@ from esphome.components.nrf52 import (
 )
 from esphome.components.nrf52.boards import BOARDS_ZEPHYR, BOOTLOADER_CONFIG
 from esphome.components.nrf52.const import (
+    BOOTLOADER_ADAFRUIT_NRF52_NO_SD,
     BOOTLOADER_ADAFRUIT_NRF52_SD132_V2,
     BOOTLOADER_ADAFRUIT_NRF52_SD132_V6,
     BOOTLOADER_NRF,
@@ -149,6 +150,30 @@ def test_feather_nrf52832_bootloaders(given: dict[str, str], selected: str) -> N
     """The current bootloader is the default; the original one can be selected."""
     config = _detect_bootloader({"board": FEATHER_NRF52832, **given})
     assert config["bootloader"] == selected
+
+
+def test_nrf52840_boards_accept_the_no_sd_bootloader() -> None:
+    """The no-SD Adafruit bootloader is selectable on the supported nRF52840 boards."""
+    for board in (
+        "adafruit_itsybitsy_nrf52840",
+        "adafruit_itsybitsy",
+        "xiao_ble",
+    ):
+        assert (
+            _detect_bootloader(
+                {"board": board, "bootloader": BOOTLOADER_ADAFRUIT_NRF52_NO_SD}
+            )["bootloader"]
+            == BOOTLOADER_ADAFRUIT_NRF52_NO_SD
+        )
+
+
+def test_no_sd_bootloader_has_no_partition_manager_sections() -> None:
+    """The stage2 layout comes from the DTS overlay, not the partition manager."""
+    assert BOOTLOADER_ADAFRUIT_NRF52_NO_SD not in BOOTLOADER_CONFIG
+    registered = _core_data(
+        "adafruit_itsybitsy_nrf52840", BOOTLOADER_ADAFRUIT_NRF52_NO_SD
+    )
+    assert registered == {}
 
 
 def test_feather_nrf52832_rejects_an_nrf52840_bootloader() -> None:

@@ -19,6 +19,8 @@ from esphome.components.esphome.ota import (
     ota_esphome_final_validate,
 )
 from esphome.components.noise import encryption_schema, static_encryption_key
+from esphome.components.nrf52.const import BOOTLOADER_ADAFRUIT_NRF52_NO_SD
+from esphome.components.zephyr.const import KEY_BOOTLOADER, KEY_ZEPHYR
 from esphome.const import (
     CONF_API,
     CONF_ENCRYPTION,
@@ -30,6 +32,8 @@ from esphome.const import (
     CONF_PLATFORM,
     CONF_PORT,
     CONF_VERSION,
+    KEY_CORE,
+    KEY_TARGET_PLATFORM,
     PlatformFramework,
 )
 from esphome.core import CORE, ID
@@ -735,10 +739,8 @@ def test_merged_password_and_encryption_rejected() -> None:
 def test_unsupported_platform_rejected(set_core_config: SetCoreConfigCallable) -> None:
     """Platforms without an OTA backend fail validation instead of code generation."""
     set_core_config(PlatformFramework.NRF52_ZEPHYR)
-    with pytest.raises(
-        cv.Invalid,
-        match=r"not supported on nrf52; use 'platform: zephyr_mcumgr'",
-    ):
+    CORE.data[KEY_CORE][KEY_TARGET_PLATFORM] = "unsupported"
+    with pytest.raises(cv.Invalid, match="not supported on unsupported"):
         CONFIG_SCHEMA({})
 
 
@@ -748,3 +750,69 @@ def test_supported_platform_gets_port_default(
     """A supported platform keeps its per-platform port default."""
     set_core_config(PlatformFramework.ESP8266_ARDUINO)
     assert CONFIG_SCHEMA({})[CONF_PORT] == 8266
+
+
+def test_nrf52_platform_gets_port_default(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """Native ESPHome OTA listens on the usual ESPHome port on nRF52."""
+    set_core_config(PlatformFramework.NRF52_ZEPHYR)
+    assert CONFIG_SCHEMA({})[CONF_PORT] == 3232
+
+
+def test_nrf52_native_ota_requires_no_sd_bootloader(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """Native OTA is only wired for the NO-SD bootloader with the stage2 layout."""
+    set_core_config(PlatformFramework.NRF52_ZEPHYR)
+    CORE.data[KEY_ZEPHYR] = {KEY_BOOTLOADER: "adafruit_nrf52_sd140_v6"}
+    full_conf = {CONF_OTA: [_make_ota_config(port=3232)]}
+    token = fv.full_config.set(full_conf)
+    try:
+        with pytest.raises(
+            cv.Invalid,
+            match=r"requires bootloader 'adafruit_nrf52_no_sd'",
+        ):
+            ota_esphome_final_validate({})
+    finally:
+        fv.full_config.reset(token)
+
+
+def test_nrf52_native_ota_accepts_no_sd_bootloader(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """Native OTA is accepted with the NO-SD Adafruit bootloader."""
+    set_core_config(PlatformFramework.NRF52_ZEPHYR)
+    CORE.data[KEY_ZEPHYR] = {KEY_BOOTLOADER: BOOTLOADER_ADAFRUIT_NRF52_NO_SD}
+    full_conf = {CONF_OTA: [_make_ota_config(port=3232)]}
+    token = fv.full_config.set(full_conf)
+    try:
+        ota_esphome_final_validate({})
+        updated = fv.full_config.get()
+        assert len(updated[CONF_OTA]) == 1
+    finally:
+        fv.full_config.reset(token)
+
+
+@pytest.mark.parametrize(
+    ("extra", "match"),
+    [
+        ({CONF_PASSWORD: "pw"}, "authentication is not supported"),
+        ({CONF_ENCRYPTION: {CONF_KEY: API_KEY}}, "is not supported"),
+    ],
+)
+def test_nrf52_native_ota_rejects_password_and_encryption(
+    set_core_config: SetCoreConfigCallable,
+    extra: dict[str, Any],
+    match: str,
+) -> None:
+    """The nRF52 POC is plaintext only until SHA-256 and noise are ported."""
+    set_core_config(PlatformFramework.NRF52_ZEPHYR)
+    CORE.data[KEY_ZEPHYR] = {KEY_BOOTLOADER: BOOTLOADER_ADAFRUIT_NRF52_NO_SD}
+    full_conf = {CONF_OTA: [_make_ota_config(port=3232, **extra)]}
+    token = fv.full_config.set(full_conf)
+    try:
+        with pytest.raises(cv.Invalid, match=match):
+            ota_esphome_final_validate({})
+    finally:
+        fv.full_config.reset(token)

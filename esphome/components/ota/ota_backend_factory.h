@@ -14,6 +14,8 @@
 #include "ota_backend_arduino_libretiny.h"
 #elif defined(USE_HOST)
 #include "ota_backend_host.h"
+#elif defined(USE_NRF52_OTA_BACKEND)
+#include "ota_backend_zephyr.h"
 #else
 // Stub for static analysis when no platform is defined
 namespace esphome::ota {

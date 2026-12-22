@@ -33,11 +33,14 @@ from esphome.const import (
     CONF_SAFE_MODE,
     CONF_VERSION,
     CONF_WEB_SERVER,
+    KEY_CORE,
+    KEY_TARGET_PLATFORM,
     PLATFORM_BK72XX,
     PLATFORM_ESP32,
     PLATFORM_ESP8266,
     PLATFORM_HOST,
     PLATFORM_LN882X,
+    PLATFORM_NRF52,
     PLATFORM_RP2,
     PLATFORM_RTL87XX,
 )
@@ -197,6 +200,27 @@ def ota_esphome_final_validate(config: ConfigType) -> None:
             CONF_WEB_SERVER,
         )
 
+    core_data = CORE.data.get(KEY_CORE, {})
+    if core_data.get(KEY_TARGET_PLATFORM) == PLATFORM_NRF52:
+        from esphome.components.nrf52.const import BOOTLOADER_ADAFRUIT_NRF52_NO_SD
+        from esphome.components.zephyr.const import KEY_BOOTLOADER, KEY_ZEPHYR
+
+        bootloader = CORE.data.get(KEY_ZEPHYR, {}).get(KEY_BOOTLOADER)
+        if bootloader != BOOTLOADER_ADAFRUIT_NRF52_NO_SD:
+            raise cv.Invalid(
+                f"'{CONF_OTA}': '{CONF_PLATFORM}: {CONF_ESPHOME}' on nRF52 requires "
+                f"bootloader '{BOOTLOADER_ADAFRUIT_NRF52_NO_SD}' (got '{bootloader}')"
+            )
+        for ota_conf in merged_ota_esphome_configs_by_port.values():
+            if CONF_PASSWORD in ota_conf:
+                raise cv.Invalid(
+                    f"'{CONF_PASSWORD}' authentication is not supported for OTA on nRF52 yet"
+                )
+            if CONF_ENCRYPTION in ota_conf:
+                raise cv.Invalid(
+                    f"'{CONF_ENCRYPTION}' is not supported for OTA on nRF52 yet"
+                )
+
     full_conf[OTA_DOMAIN] = result.entries
     fv.full_config.set(full_conf)
 
@@ -290,19 +314,15 @@ _SUPPORTED_PLATFORMS = [
     PLATFORM_LN882X,
     PLATFORM_RTL87XX,
     PLATFORM_HOST,
+    PLATFORM_NRF52,
 ]
 
 
 def _validate_platform(config: ConfigType) -> ConfigType:
     if CORE.target_platform in _SUPPORTED_PLATFORMS:
         return config
-    hint = (
-        f"; use '{CONF_PLATFORM}: zephyr_mcumgr' for OTA updates on nRF52"
-        if CORE.is_nrf52
-        else ""
-    )
     raise cv.Invalid(
-        f"'{CONF_PLATFORM}: {DOMAIN}' is not supported on {CORE.target_platform}{hint}"
+        f"'{CONF_PLATFORM}: {DOMAIN}' is not supported on {CORE.target_platform}"
     )
 
 
@@ -386,19 +406,27 @@ async def to_code(config: ConfigType) -> None:
         enable_deflate()
 
     # One key per device: an api encryption block supplies it (static or
-    # runtime) and offers; the ota block only adds the requirement
-    api_conf = CORE.config.get(CONF_API) or {}
-    if key := static_encryption_key(config) or static_encryption_key(api_conf):
-        # Build time key: the ota keeps its own pointer so safe mode, which
-        # has no api server, still has it
-        cg.add_define("USE_OTA_ENCRYPTION")
-        cg.add(var.set_noise_psk(new_psk_progmem(key)))
-    elif CONF_ENCRYPTION in api_conf:
-        # Runtime key: found in the api server, or in preferences in safe mode
-        cg.add_define("USE_OTA_ENCRYPTION")
-        cg.add_define("USE_OTA_ENCRYPTION_PROVISIONED")
-    if CONF_ENCRYPTION in config:
-        cg.add_define("USE_OTA_ENCRYPTION_REQUIRED")
+    # runtime) and offers; the ota block only adds the requirement. The nRF52
+    # POC is plaintext only and does not inherit the API key for OTA.
+    if not CORE.is_nrf52:
+        api_conf = CORE.config.get(CONF_API) or {}
+        if key := static_encryption_key(config) or static_encryption_key(api_conf):
+            # Build time key: the ota keeps its own pointer so safe mode, which
+            # has no api server, still has it
+            cg.add_define("USE_OTA_ENCRYPTION")
+            cg.add(var.set_noise_psk(new_psk_progmem(key)))
+        elif CONF_ENCRYPTION in api_conf:
+            # Runtime key: found in the api server, or in preferences in safe mode
+            cg.add_define("USE_OTA_ENCRYPTION")
+            cg.add_define("USE_OTA_ENCRYPTION_PROVISIONED")
+        if CONF_ENCRYPTION in config:
+            cg.add_define("USE_OTA_ENCRYPTION_REQUIRED")
+
+    if CORE.is_nrf52:
+        from esphome.components.zephyr import zephyr_add_prj_conf
+
+        zephyr_add_prj_conf("NET_CONTEXT_RCVTIMEO", True)
+        zephyr_add_prj_conf("NET_CONTEXT_SNDTIMEO", True)
 
     # Build flag so lwip_fast_select.c (a .c file that can't include defines.h) sees it.
     cg.add_build_flag("-DUSE_OTA_PLATFORM_ESPHOME")
