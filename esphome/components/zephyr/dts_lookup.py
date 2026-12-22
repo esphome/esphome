@@ -392,7 +392,8 @@ def get_uart_controller_labels(board: str) -> list[str]:
 
 def _discover_uart_node_labels(board: str) -> dict[str, str]:
     """The board's UART labels by ESPHome name, the label in upper case. USB_CDC is
-    also the first CDC ACM UART, enabled ones first."""
+    also the first CDC ACM UART, enabled ones first, so it is the one name that can
+    move when an overlay enables another CDC ACM UART."""
 
     def build() -> dict[str, str]:
         labels = get_uart_controller_labels(board)
