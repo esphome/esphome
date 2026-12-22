@@ -1005,6 +1005,9 @@ def has_network_ota(config: ConfigType) -> bool:
     )
 
 
+_NO_SD_FLASH_HINT = "Flash the combined UF2 (zephyr/zephyr.uf2) through the Adafruit UF2 bootloader instead."
+
+
 def upload_program(config: ConfigType, args, host: str) -> bool:
     from esphome.__main__ import check_permissions
     from esphome.upload_targets import PortType, get_port_type
@@ -1071,6 +1074,11 @@ def upload_program(config: ConfigType, args, host: str) -> bool:
             if result != 0:
                 raise EsphomeError(f"Upload failed with result: {result}")
             return True
+        elif bootloader == BOOTLOADER_ADAFRUIT_NRF52_NO_SD:
+            raise EsphomeError(
+                f"Serial upload is not supported with the '{bootloader}' bootloader. "
+                f"{_NO_SD_FLASH_HINT}"
+            )
         elif bootloader not in SERIAL_DFU_BOOTLOADERS:
             raise EsphomeError(
                 f"Serial upload is not implemented for the {bootloader} bootloader"
@@ -1120,10 +1128,24 @@ def upload_program(config: ConfigType, args, host: str) -> bool:
             return True
 
     if host == "JLINK":
+        if zephyr_data().get(KEY_BOOTLOADER) == BOOTLOADER_ADAFRUIT_NRF52_NO_SD:
+            raise EsphomeError(
+                "Flashing over SWD is not supported with the "
+                f"'{BOOTLOADER_ADAFRUIT_NRF52_NO_SD}' bootloader: the probe would write "
+                "the application without the stage2 loader. "
+                f"{_NO_SD_FLASH_HINT}"
+            )
         upload_using_jlink()
         return True
 
     if host == "PYOCD":
+        if zephyr_data().get(KEY_BOOTLOADER) == BOOTLOADER_ADAFRUIT_NRF52_NO_SD:
+            raise EsphomeError(
+                "Flashing over SWD is not supported with the "
+                f"'{BOOTLOADER_ADAFRUIT_NRF52_NO_SD}' bootloader: the probe would write "
+                "the application without the stage2 loader. "
+                f"{_NO_SD_FLASH_HINT}"
+            )
         if not CORE.using_toolchain_platformio:
             check_and_install()
             paths = get_build_paths()

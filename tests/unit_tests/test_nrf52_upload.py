@@ -12,6 +12,7 @@ import pytest
 
 from esphome.address_cache import AddressCache
 from esphome.components.nrf52.const import (
+    BOOTLOADER_ADAFRUIT_NRF52_NO_SD,
     BOOTLOADER_ADAFRUIT_NRF52_SD132_V2,
     BOOTLOADER_ADAFRUIT_NRF52_SD132_V6,
     BOOTLOADER_ADAFRUIT_NRF52_SD140_V7,
@@ -523,6 +524,35 @@ class TestUploadProgramSerialDfu:
             with pytest.raises(EsphomeError, match="not implemented for the future"):
                 upload_program(config={}, args=None, host=host)
         mock_run.assert_not_called()
+
+    def test_serial_upload_points_no_sd_bootloader_to_uf2(
+        self, setup_core: Path, tmp_path: Path
+    ) -> None:
+        """The no-SD bootloader has no serial DFU path; the combined UF2 installs it."""
+        from esphome.components.nrf52 import upload_program
+
+        paths, _ = _prepare_serial_dfu(tmp_path, BOOTLOADER_ADAFRUIT_NRF52_NO_SD)
+        host = "/dev/ttyACM0"
+        with ExitStack() as stack:
+            mock_run = _enter_serial_dfu_patches(stack, host, tmp_path, paths)
+            with pytest.raises(EsphomeError, match="combined UF2"):
+                upload_program(config={}, args=None, host=host)
+        mock_run.assert_not_called()
+
+
+@pytest.mark.parametrize("host", ["JLINK", "PYOCD"])
+def test_no_sd_bootloader_rejects_probe_uploads(
+    setup_core: Path, tmp_path: Path, host: str
+) -> None:
+    """A probe would write only the application at slot0, leaving the board unbootable without stage2."""
+    from esphome.components.nrf52 import upload_program
+
+    _setup_nrf52_core(
+        bootloader=BOOTLOADER_ADAFRUIT_NRF52_NO_SD, build_path=tmp_path / "build"
+    )
+    CORE.config_path = tmp_path / "test.yaml"
+    with pytest.raises(EsphomeError, match="combined UF2"):
+        upload_program(config={}, args=None, host=host)
 
     def test_open_dfu_bootloader_skips_the_touch(
         self, setup_core: Path, tmp_path: Path
