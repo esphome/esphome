@@ -822,6 +822,11 @@ async def to_code(config):
     # ESP8266: Enable the Arduino Serial objects that setup() may pick for these pins
     if CORE.is_esp8266:
         from esphome.components.esp8266.const import enable_serial, enable_serial1
+        from esphome.components.esp8266.gpio import request_pin_initial_level
+
+        if (tx_pin := config.get(CONF_TX_PIN)) is not None:
+            # TX idles high; the default start level, off, is a break that lasts until setup()
+            request_pin_initial_level(tx_pin, True)
 
         tx_num = config[CONF_TX_PIN][CONF_NUMBER] if CONF_TX_PIN in config else None
         rx_num = config[CONF_RX_PIN][CONF_NUMBER] if CONF_RX_PIN in config else None
