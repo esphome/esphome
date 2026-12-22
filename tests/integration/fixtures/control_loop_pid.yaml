@@ -74,4 +74,4 @@ control_loop:
     sensor_timeout: 300ms
     update_interval: 100ms
     kp: 0.1
-    ti: 2s
+    ti: 1s
