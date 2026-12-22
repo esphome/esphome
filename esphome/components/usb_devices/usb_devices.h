@@ -65,6 +65,7 @@ class USBDevices final : public PollingComponent {
   void rescan_();
   void add_device_(uint8_t address);
   void remove_at_(uint8_t index);
+  void close_(usb_device_handle_t handle, uint8_t address);
   void insert_sorted_(const USBDeviceEntry &entry);
   int find_address_(uint8_t address) const;
   int find_handle_(usb_device_handle_t handle) const;

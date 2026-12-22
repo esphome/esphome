@@ -278,11 +278,11 @@ void USBDevices::loop() {
   }
   this->pending_new_.clear();
 
-  // Hubs come and go together with the devices behind them, without events of their own. The library may still
-  // list a hub when the devices behind it are reported gone, so look again a moment later.
-  this->rescan_();
+  this->rescan_pending_ = false;
   if (this->changed_)
     this->publish_();
+  // Hubs come and go together with the devices behind them, without events of their own, so rescan too. Not at once:
+  // the library still lists a device that has just gone, and opening it would only log errors.
   this->set_timeout(RESCAN_TIMEOUT_ID, RESCAN_DELAY_MS, [this]() { this->update(); });
 }
 
@@ -317,11 +317,13 @@ void USBDevices::publish_host_channels_() {
 #endif
 
 void USBDevices::rescan_() {
-  this->rescan_pending_ = false;
   uint8_t addresses[USB_MAX_ADDRESSES];
   int count = 0;
-  if (usb_host_device_addr_list_fill(sizeof(addresses), addresses, &count) != ESP_OK)
+  esp_err_t err = usb_host_device_addr_list_fill(sizeof(addresses), addresses, &count);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Reading the device list failed (%s)", esp_err_to_name(err));
     return;
+  }
 
   // Forget the devices the library no longer reports
   for (uint8_t i = this->device_count_; i-- > 0;) {
@@ -375,12 +377,15 @@ void USBDevices::add_device_(uint8_t address) {
     err = usb_host_device_info(handle, &info);
   if (err != ESP_OK) {
     ESP_LOGW(TAG, "Device at address %u skipped: reading its descriptors failed (%s)", address, esp_err_to_name(err));
-    usb_host_device_close(this->client_, handle);
+    this->close_(handle, address);
     return;
   }
   const usb_config_desc_t *cfg = nullptr;
-  if (usb_host_get_active_config_descriptor(handle, &cfg) != ESP_OK)
+  err = usb_host_get_active_config_descriptor(handle, &cfg);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Device at address %u: reading its interfaces failed (%s)", address, esp_err_to_name(err));
     cfg = nullptr;
+  }
 
   USBDeviceEntry entry{};
   entry.handle = handle;
@@ -391,12 +396,19 @@ void USBDevices::add_device_(uint8_t address) {
   read_classes(entry, dev, cfg);
   read_name(entry, info);
   if (entry.is_hub()) {
-    usb_host_device_close(this->client_, handle);
+    this->close_(handle, address);
     entry.handle = nullptr;
   }
 
   ESP_LOGD(TAG, "Device at address %u connected: %04X:%04X", address, entry.vid, entry.pid);
   this->insert_sorted_(entry);
+}
+
+void USBDevices::close_(usb_device_handle_t handle, uint8_t address) {
+  esp_err_t err = usb_host_device_close(this->client_, handle);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Closing the device at address %u failed (%s)", address, esp_err_to_name(err));
+  }
 }
 
 void USBDevices::insert_sorted_(const USBDeviceEntry &entry) {
@@ -419,7 +431,7 @@ void USBDevices::remove_at_(uint8_t index) {
   ESP_LOGD(TAG, "Device at address %u disconnected", this->devices_[index].address);
   // The library frees a device that has gone only once every client has closed it
   if (this->devices_[index].handle != nullptr)
-    usb_host_device_close(this->client_, this->devices_[index].handle);
+    this->close_(this->devices_[index].handle, this->devices_[index].address);
   for (uint8_t j = index + 1; j < this->device_count_; j++)
     this->devices_[j - 1] = this->devices_[j];
   this->device_count_--;
