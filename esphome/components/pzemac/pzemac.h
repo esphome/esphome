@@ -17,10 +17,14 @@ class PZEMAC final : public PollingComponent, public modbus::ModbusClientDevice 
   SUB_SENSOR(frequency)
   SUB_SENSOR(power_factor)
 
+  void set_zero_on_timeout(bool zero_on_timeout) { this->zero_on_timeout_ = zero_on_timeout; }
+
+  void setup() override;
   void update() override;
 
   void on_read_input_registers(uint16_t start_address, std::span<const uint16_t> registers,
                                modbus::ResponseStatus status) override;
+  bool on_no_response(std::span<const uint8_t> request_pdu) override;
   void on_custom_response(std::span<const uint8_t> request_pdu, std::span<const uint8_t> response_pdu,
                           modbus::ResponseStatus status) override;
 
@@ -28,7 +32,11 @@ class PZEMAC final : public PollingComponent, public modbus::ModbusClientDevice 
   void reset_energy();
 
  protected:
+  void handle_read_failure_(const LogString *message);
+
   uint32_t last_update_time_{0};
+  bool zero_on_timeout_{false};
+  bool timeout_published_{false};
 };
 
 }  // namespace esphome::pzemac
