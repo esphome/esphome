@@ -10,6 +10,7 @@ from esphome.components.nrf52 import (
     _default_dcdc,
     _default_self_reset_pin,
     _detect_bootloader,
+    _final_validate as nrf52_final_validate,
     _validate_mcumgr,
     _validate_open_dfu_toolchain,
     _warn_without_antenna,
@@ -29,15 +30,26 @@ from esphome.components.zephyr import Section
 from esphome.components.zephyr.const import (
     BOOTLOADER_MCUBOOT,
     KEY_BOARD,
+    KEY_BOOTLOADER,
     KEY_OVERLAY,
     KEY_PM_STATIC,
     KEY_ZEPHYR,
 )
 from esphome.components.zephyr_mcumgr.ota import _validate_bootloader
-from esphome.config import path_context
+from esphome.config import Config, path_context
 import esphome.config_validation as cv
-from esphome.const import CONF_INVERTED, CONF_NUMBER, KEY_CORE, Toolchain
+from esphome.const import (
+    CONF_ADVANCED,
+    CONF_BOARD,
+    CONF_FRAMEWORK,
+    CONF_INVERTED,
+    CONF_NUMBER,
+    KEY_CORE,
+    KEY_FRAMEWORK_VERSION,
+    Toolchain,
+)
 from esphome.core import CORE
+import esphome.final_validate as fv
 
 
 def test_detect_bootloader_reports_a_missing_board() -> None:
@@ -174,6 +186,40 @@ def test_no_sd_bootloader_has_no_partition_manager_sections() -> None:
         "adafruit_itsybitsy_nrf52840", BOOTLOADER_ADAFRUIT_NRF52_NO_SD
     )
     assert registered == {}
+
+
+@pytest.fixture
+def _final_validate_ready() -> Generator[None]:
+    """Minimal state the nrf52 final validator reads before its bootloader checks."""
+    CORE.toolchain = Toolchain.SDK_NRF
+    CORE.loaded_integrations = set()
+    CORE.data[KEY_CORE] = {KEY_FRAMEWORK_VERSION: cv.Version(2, 9, 3)}
+    token = fv.full_config.set(Config())
+    yield
+    fv.full_config.reset(token)
+
+
+def _no_sd_final_config(board: str = "adafruit_itsybitsy_nrf52840") -> dict:
+    return {
+        CONF_BOARD: board,
+        KEY_BOOTLOADER: BOOTLOADER_ADAFRUIT_NRF52_NO_SD,
+        CONF_FRAMEWORK: {CONF_ADVANCED: {}},
+    }
+
+
+def test_no_sd_bootloader_accepts_verified_boards(
+    _final_validate_ready: None,
+) -> None:
+    for board in ("adafruit_itsybitsy_nrf52840", "adafruit_itsybitsy", "xiao_ble"):
+        nrf52_final_validate(_no_sd_final_config(board))
+
+
+def test_no_sd_bootloader_rejects_unverified_boards(
+    _final_validate_ready: None,
+) -> None:
+    """A board outside the allowlist could be a non-1 MB part; do not trust the NRF52840 fallback."""
+    with pytest.raises(cv.Invalid, match="only supported on boards"):
+        nrf52_final_validate(_no_sd_final_config("nrf52833dk/nrf52833"))
 
 
 def test_feather_nrf52832_rejects_an_nrf52840_bootloader() -> None:

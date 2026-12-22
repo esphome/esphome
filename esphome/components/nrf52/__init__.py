@@ -363,6 +363,13 @@ def _detect_bootloader(config: ConfigType) -> ConfigType:
     return config
 
 
+def _board_supports_no_sd_bootloader(board: str) -> bool:
+    """True when the board is verified for the no-SD Adafruit UF2 bootloader layout."""
+    return BOOTLOADER_ADAFRUIT_NRF52_NO_SD in BOARDS_ZEPHYR.get(board, {}).get(
+        KEY_BOOTLOADER, ()
+    )
+
+
 nrf52_ns = cg.esphome_ns.namespace("nrf52")
 DeviceFirmwareUpdate = nrf52_ns.class_("DeviceFirmwareUpdate", cg.Component)
 
@@ -526,6 +533,17 @@ def _final_validate(config):
             "Selected generic Adafruit bootloader. The board might crash. Consider settings `bootloader:`"
         )
     if config[KEY_BOOTLOADER] == BOOTLOADER_ADAFRUIT_NRF52_NO_SD:
+        if not _board_supports_no_sd_bootloader(config[CONF_BOARD]):
+            supported = ", ".join(
+                board
+                for board, board_config in BOARDS_ZEPHYR.items()
+                if BOOTLOADER_ADAFRUIT_NRF52_NO_SD
+                in board_config.get(KEY_BOOTLOADER, ())
+            )
+            raise cv.Invalid(
+                f"'{BOOTLOADER_ADAFRUIT_NRF52_NO_SD}' is only supported on boards "
+                f"verified for this layout: {supported}"
+            )
         if get_nrf52_variant() != VARIANT_NRF52840:
             raise cv.Invalid(
                 f"'{BOOTLOADER_ADAFRUIT_NRF52_NO_SD}' is only supported on "
