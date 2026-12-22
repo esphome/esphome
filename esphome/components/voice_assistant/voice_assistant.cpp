@@ -551,7 +551,7 @@ void VoiceAssistant::loop() {
         this->set_state_(State::STREAMING_MICROPHONE, State::STREAMING_MICROPHONE);
         this->set_timeout(WAKE_WORD_VERDICT_TIMEOUT_ID, this->wake_word_audio_timeout_, [this]() {
           ESP_LOGW(TAG, "Wake word was not accepted or rejected in time");
-          this->request_cancel();
+          this->request_stop();
           this->fire_error_("wake-word-verification-timeout", "Wake word was not accepted or rejected in time");
         });
         break;
@@ -565,7 +565,7 @@ void VoiceAssistant::loop() {
     }
     case State::STREAMING_MICROPHONE: {
       if (this->desired_state_ == State::AWAITING_RESPONSE) {
-        // A stop whose end of audio could not be sent yet
+        // A submit whose end of audio could not be sent yet
         this->signal_audio_end_();
         break;
       }
@@ -734,7 +734,7 @@ void VoiceAssistant::loop() {
       }
 #endif
       if (this->continue_conversation_) {
-        // Nobody asked for this turn, so only silence can end it
+        // The device starts this turn by itself, so nobody is holding a button that could end it
         this->silence_detection_ = true;
         this->set_state_(State::START_MICROPHONE, State::START_PIPELINE);
       } else {
@@ -978,44 +978,6 @@ void VoiceAssistant::request_start(bool continuous, bool silence_detection) {
 }
 
 void VoiceAssistant::request_stop() {
-  switch (this->state_) {
-    case State::STREAMING_MICROPHONE:
-#ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
-      // Until Home Assistant accepts the wake word there is no command to answer
-      if (this->cancel_timeout(WAKE_WORD_VERDICT_TIMEOUT_ID)) {
-        break;
-      }
-#endif
-      if (this->api_client_ == nullptr) {
-        break;
-      }
-      // Home Assistant ends the audio stream and answers what it heard, as it does on STT_VAD_END
-      this->continuous_ = false;
-      // Set by the previous turn; the response to this command sets it again
-      this->continue_conversation_ = false;
-      ESP_LOGD(TAG, "Signaling end of audio");
-      // loop() retries until the end of audio has been sent
-      this->desired_state_ = State::AWAITING_RESPONSE;
-      this->signal_audio_end_();
-      return;
-    case State::STOP_MICROPHONE:
-    case State::STOPPING_MICROPHONE:
-      if (this->desired_state_ != State::AWAITING_RESPONSE) {
-        break;
-      }
-      // The audio stream has already ended
-      [[fallthrough]];
-    case State::AWAITING_RESPONSE:
-      this->continuous_ = false;
-      return;
-    default:
-      // Before the audio stream starts there is nothing to answer, and a playing response is stopped
-      break;
-  }
-  this->request_cancel();
-}
-
-void VoiceAssistant::request_cancel() {
   this->continuous_ = false;
   this->continue_conversation_ = false;
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
@@ -1046,9 +1008,6 @@ void VoiceAssistant::request_cancel() {
       // has stopped instead of leaving those behind for the next request
       if (this->desired_state_ == State::STREAMING_RESPONSE) {
         this->cancel_response_();
-      } else if (this->desired_state_ == State::AWAITING_RESPONSE) {
-        // Home Assistant already has the end of audio, so abort its run as in AWAITING_RESPONSE
-        this->signal_stop_();
       } else {
         this->set_state_after_mic_stop_(State::IDLE);
       }
@@ -1070,6 +1029,40 @@ void VoiceAssistant::request_cancel() {
 #endif
       break;  // Let the incoming audio stream finish then it will go to idle.
   }
+}
+
+void VoiceAssistant::request_submit() {
+  switch (this->state_) {
+    case State::STREAMING_MICROPHONE:
+#ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
+      // Until Home Assistant accepts the wake word there is no command to answer
+      if (this->cancel_timeout(WAKE_WORD_VERDICT_TIMEOUT_ID)) {
+        break;
+      }
+#endif
+      // Only Home Assistant versions from before audio over the API stream over UDP, and those end the audio
+      // stream on a stop request
+      if ((this->api_client_ == nullptr) || (this->audio_mode_ == AUDIO_MODE_UDP)) {
+        break;
+      }
+      ESP_LOGD(TAG, "Signaling end of audio");
+      // loop() retries until the end of audio has been sent
+      this->desired_state_ = State::AWAITING_RESPONSE;
+      this->signal_audio_end_();
+      return;
+    case State::STOP_MICROPHONE:
+    case State::STOPPING_MICROPHONE:
+    case State::AWAITING_RESPONSE:
+    case State::STREAMING_RESPONSE:
+    case State::RESPONSE_FINISHED:
+      // The command has already ended. Silence detection can end it, and the response can even start, while the
+      // user still holds the button, so letting go must not discard the response.
+      return;
+    default:
+      // Before the audio stream starts there is nothing to answer
+      break;
+  }
+  this->request_stop();
 }
 
 void VoiceAssistant::cancel_response_() {
@@ -1095,25 +1088,14 @@ void VoiceAssistant::cancel_response_() {
 }
 
 void VoiceAssistant::signal_audio_end_() {
-  // A refused send leaves the state as it is, so loop() tries again
-  if (this->audio_mode_ == AUDIO_MODE_API) {
-    // Send the audio already captured first
-    if (!this->stream_api_audio_(true) || (this->state_ != State::STREAMING_MICROPHONE)) {
-      return;
-    }
-    api::VoiceAssistantAudio msg;
-    msg.end = true;
-    if (!this->api_client_->send_message(msg)) {
-      return;
-    }
-  } else {
-    // Only Home Assistant versions from before audio over the API stream over UDP, and those end the audio
-    // stream on a stop request
-    api::VoiceAssistantRequest msg;
-    msg.start = false;
-    if (!this->api_client_->send_message(msg)) {
-      return;
-    }
+  // Send the audio already captured first. A refused send leaves the state as it is, so loop() tries again.
+  if (!this->stream_api_audio_(true)) {
+    return;
+  }
+  api::VoiceAssistantAudio msg;
+  msg.end = true;
+  if (!this->api_client_->send_message(msg)) {
+    return;
   }
   this->set_state_(State::STOP_MICROPHONE, State::AWAITING_RESPONSE);
 }
@@ -1365,7 +1347,7 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         // Wake word is not set up or not ready on Home Assistant so stop and do not retry until user starts again.
         this->defer([this, generation = this->client_generation_]() {
           if (this->is_current_client_(generation))
-            this->request_cancel();
+            this->request_stop();
         });
         this->defer_error_(std::move(code), std::move(message));
         return;

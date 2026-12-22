@@ -210,11 +210,10 @@ class VoiceAssistant final : public Component {
   }
 
   void request_start(bool continuous, bool silence_detection);
-  /// Stop listening. Home Assistant answers what it has heard so far, as if its own silence detection had ended
-  /// the command. Once the response is playing, stops the response.
   void request_stop();
-  /// Stop the run and discard the voice command.
-  void request_cancel();
+  /// End the voice command. Home Assistant answers what it has heard so far, as if its silence detection had ended
+  /// the command. Never discards a response, and does the same as request_stop() before the audio stream starts.
+  void request_submit();
 
   void on_event(const api::VoiceAssistantEventResponse &msg);
   void on_audio(const api::VoiceAssistantAudio &msg);

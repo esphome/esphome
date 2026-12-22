@@ -1,10 +1,10 @@
-"""Test the C++ generated for voice_assistant.stop and voice_assistant.cancel."""
+"""Test the C++ generated for voice_assistant.stop and voice_assistant.submit."""
 
 from collections.abc import Callable
 from pathlib import Path
 
 
-def test_stop_and_cancel_codegen(
+def test_stop_and_submit_codegen(
     tmp_path: Path,
     generate_main: Callable[[Path], str],
 ) -> None:
@@ -38,12 +38,12 @@ binary_sensor:
       - voice_assistant.start:
           silence_detection: false
     on_release:
-      - voice_assistant.stop:
+      - voice_assistant.submit:
     on_double_click:
-      - voice_assistant.cancel:
+      - voice_assistant.stop:
 """
     )
     main = generate_main(config)
     assert "request_start(false, false)" in main
+    assert "request_submit()" in main
     assert "request_stop()" in main
-    assert "request_cancel()" in main
