@@ -13,9 +13,9 @@
  * The Adafruit UF2 bootloader ignores the app CRC when the image was written
  * through UF2 (crc = 0), so changing slot0 behind it does not make it reject
  * this loader. A pending update is copied only after slot1 passes its CRC32
- * check; the metadata is cleared afterwards. If power fails during the copy,
- * slot1 and the pending metadata remain intact, so the next boot starts the
- * copy again.
+ * check, and the metadata is cleared only after the copy verifies. If the
+ * device loses power or the copy fails, slot1 and the pending metadata remain
+ * intact, so the next boot starts the copy again.
  */
 
 typedef unsigned char uint8_t;
@@ -259,8 +259,8 @@ void main(void) {
     if (size != 0U && size <= OTA_SLOT_SIZE && (size & 3U) == 0U &&
         image_valid(OTA_SLOT1_START, size, OTA_SLOT0_START) && crc32_flash(OTA_SLOT1_START, size) == crc) {
       int copied = copy_image(size, crc);
-      clear_metadata();
       if (copied && image_valid(OTA_SLOT0_START, size, OTA_SLOT0_START)) {
+        clear_metadata();
         boot_image(OTA_SLOT0_START);
       }
       enter_recovery();
