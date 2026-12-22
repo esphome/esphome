@@ -66,7 +66,12 @@ bool KnxHub::send_value_(uint16_t group_address, Service service, Dpt dpt, float
   Telegram t;
   t.destination = group_address;
   t.service = service;
-  return dpt_encode(dpt, value, t) && this->send_(t);
+  if (!dpt_encode(dpt, value, t)) {
+    char buf[ADDRESS_STR_SIZE];
+    ESP_LOGW(TAG, "Value is not a number, sent nothing to %s", format_group_address(group_address, buf, sizeof(buf)));
+    return false;
+  }
+  return this->send_(t);
 }
 
 bool KnxHub::group_read(uint16_t group_address) {

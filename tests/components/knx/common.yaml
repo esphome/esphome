@@ -32,5 +32,6 @@ button:
           value: 1
       - knx.read:
           group_address: 3/1/5
+      - knx.read: 3/1/7
       - lambda: |-
           id(knx_hub).group_write(knx::ga(3, 1, 6), knx::Dpt::DPT_9, 21.5f);

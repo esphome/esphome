@@ -20,6 +20,8 @@ import esphome.config_validation as cv
         ("20.102", "DPT_20"),
         ("12.1200", "DPT_12"),
         ("20.1000", "DPT_20"),
+        ("8.001", "DPT_8"),
+        ("13.010", "DPT_13"),
     ],
 )
 def test_dpt(value: Any, expected: str) -> None:
@@ -37,6 +39,13 @@ def test_dpt(value: Any, expected: str) -> None:
         12.12,  # an unquoted 12.1200
         "12.12000",
         "temperature",
+        # Scaled sub numbers without a codec; the raw count would be sent as the value
+        "7.003",
+        "7.004",
+        "8.003",
+        "8.004",
+        "8.010",
+        "13.002",
     ],
 )
 def test_dpt_invalid(value: Any) -> None:

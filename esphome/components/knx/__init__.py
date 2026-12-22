@@ -32,6 +32,8 @@ Dpt = knx_ns.enum("Dpt", is_class=True)
 # Main numbers with a codec, and the sub numbers that change the scaling
 _DPT_MAIN = (1, 2, 3, 5, 6, 7, 8, 9, 12, 13, 14, 20)
 _DPT_SCALED = ((5, 1), (5, 3))
+# Sub numbers whose value is a multiple of the raw count; they have no codec yet
+_DPT_SCALED_UNSUPPORTED = ((7, 3), (7, 4), (8, 3), (8, 4), (8, 10), (13, 2))
 
 
 def _address(value: Any, separator: str, limits: tuple[int, int, int]) -> list[int]:
@@ -56,12 +58,16 @@ def group_address(value: Any) -> int:
     return address
 
 
-def group_addresses(value: Any) -> list[int]:
-    """Validate one group address or a list of them, without duplicates."""
-    addresses = cv.All(cv.ensure_list(group_address), cv.Length(min=1))(value)
+def _no_duplicates(addresses: list[int]) -> list[int]:
     if len(set(addresses)) != len(addresses):
         raise cv.Invalid("The same group address is listed twice")
     return addresses
+
+
+# One group address or a list of them, without duplicates
+group_addresses = cv.All(
+    cv.ensure_list(group_address), cv.Length(min=1), _no_duplicates
+)
 
 
 def individual_address(value: Any) -> int:
@@ -84,6 +90,10 @@ def dpt(value: Any) -> str:
     if main not in _DPT_MAIN:
         supported = ", ".join(map(str, _DPT_MAIN))
         raise cv.Invalid(f"DPT {main} is not supported, use one of {supported} ")
+    if (main, sub) in _DPT_SCALED_UNSUPPORTED:
+        raise cv.Invalid(
+            f"The scaling of DPT {text} is not supported yet, use {main} and send the raw count"
+        )
     if (main, sub) in _DPT_SCALED:
         return f"DPT_{main}_{sub:03d}"
     return f"DPT_{main}"
@@ -209,11 +219,12 @@ _register_send_action("knx.respond", "group_response")
 
 automation.register_apply_action(
     "knx.read",
-    automation.maybe_simple_id(
+    automation.maybe_conf(
+        CONF_GROUP_ADDRESS,
         {
             cv.GenerateID(): cv.use_id(KnxHub),
             cv.Required(CONF_GROUP_ADDRESS): group_address,
-        }
+        },
     ),
     automation.ApplyField(CONF_GROUP_ADDRESS, "group_read", cg.uint16),
 )
