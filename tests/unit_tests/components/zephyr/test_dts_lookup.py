@@ -883,11 +883,17 @@ def _rng(label: str, status: str = "okay") -> _FakeNode:
         # The SoC file ships it disabled; the variant enables it
         ([_FakeNode(["usart1"], []), _rng("rng", "disabled")], "st,stm32-rng", "rng"),
         ([_rng("rng")], "st,stm32-rng", "rng"),
-        # A matching node without a label can't be referenced
+        # A labelled node wins over an earlier one without a label
         (
             [_FakeNode([], [], compats=["st,stm32-rng"]), _rng("rng2")],
             "st,stm32-rng",
             "rng2",
+        ),
+        # The only one has no label, so it comes by its path
+        (
+            [_FakeNode([], [], path="/soc/rng@420c0800", compats=["st,stm32-rng"])],
+            "st,stm32-rng",
+            "{/soc/rng@420c0800}",
         ),
         ([_FakeNode(["usart1"], [])], "st,stm32-rng", None),
         # Another vendor's compatible

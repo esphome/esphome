@@ -378,22 +378,27 @@ def _scan_bus_node_labels(board: str, bus: str) -> list[str]:
 
 
 def _find_node_label_by_compat(board: str, compat: str) -> str | None:
-    """The label of the first node whose ``compatible`` has ``compat``, enabled or
-    not, or None if the board has no labelled one. Read once per board."""
+    """The label of the first labelled node whose ``compatible`` has ``compat``,
+    enabled or not, else the first one's ``{path}``, or None if the board has no such
+    node. Read once per board."""
 
     def build() -> str | None:
+        path = None
         for node in _get_edt(board).nodes:
-            if compat in node.compats and node.labels:
+            if compat not in node.compats:
+                continue
+            if node.labels:
                 return node.labels[0]
-        return None
+            path = path or f"{{{node.path}}}"
+        return path
 
     return _cached_for_board(board, ("compat", compat), build)
 
 
 def get_rng_node_label(board: str, compat: str) -> str | None:
     """The board's RNG as ``&`` takes it: the ``zephyr,entropy`` node, else the first
-    labelled ``compat`` node, which SoC files may ship disabled. An unlabelled chosen
-    node comes as ``{path}``."""
+    ``compat`` node, labelled ones first, which SoC files may ship disabled. An
+    unlabelled node comes as ``{path}``."""
 
     def build() -> str | None:
         node = _get_edt(board).chosen_node("zephyr,entropy")
