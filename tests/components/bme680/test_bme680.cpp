@@ -50,7 +50,7 @@ class RegisterBus final : public i2c::I2CBus {
 
 class BME680GasTest : public ::testing::Test {
  protected:
-  void start(uint8_t variant) {
+  void start_(uint8_t variant) {
     this->bus_.registers[CHIP_ID_REG] = 0x61;
     this->bus_.registers[VARIANT_ID_REG] = variant;
     this->sensor_.set_i2c_bus(&this->bus_);
@@ -61,7 +61,7 @@ class BME680GasTest : public ::testing::Test {
     ASSERT_FALSE(this->sensor_.is_failed());
   }
 
-  void read() { this->sensor_.read_data_(); }
+  void read_() { this->sensor_.read_data_(); }
 
   RegisterBus bus_;
   BME680Component sensor_;
@@ -69,30 +69,33 @@ class BME680GasTest : public ::testing::Test {
 };
 
 TEST_F(BME680GasTest, BME688ReadsTheGasHighRegisters) {
-  this->start(VARIANT_BME688);
+  this->start_(VARIANT_BME688);
   EXPECT_EQ((this->bus_.registers[CTRL_GAS_1_REG] >> 4) & 0b11, 2);  // run_gas for the BME688
   // The BME680 registers hold an invalid reading, so reading them would publish NAN.
   this->bus_.registers[GAS_HI_MSB_REG] = GAS_MSB;
   this->bus_.registers[GAS_HI_LSB_REG] = GAS_LSB;
-  this->read();
+  this->read_();
   EXPECT_NEAR(this->gas_.state, BME688_OHMS, 1.0f);
 }
 
 TEST_F(BME680GasTest, BME680ReadsTheGasRegisters) {
-  this->start(VARIANT_BME680);
+  this->start_(VARIANT_BME680);
   EXPECT_EQ((this->bus_.registers[CTRL_GAS_1_REG] >> 4) & 0b11, 1);  // run_gas for the BME680
   this->bus_.registers[GAS_R_MSB_REG] = GAS_MSB;
   this->bus_.registers[GAS_R_LSB_REG] = GAS_LSB;
-  this->read();
+  // A different valid reading (raw 256, range 2) in the BME688 registers must be ignored.
+  this->bus_.registers[GAS_HI_MSB_REG] = 256 >> 2;
+  this->bus_.registers[GAS_HI_LSB_REG] = 0x20 | 0x10 | 2;
+  this->read_();
   EXPECT_NEAR(this->gas_.state, BME680_OHMS, 1.0f);
 }
 
 TEST_F(BME680GasTest, BME688InvalidReadingPublishesNan) {
-  this->start(VARIANT_BME688);
+  this->start_(VARIANT_BME688);
   this->bus_.registers[GAS_HI_MSB_REG] = GAS_MSB;
   this->bus_.registers[GAS_HI_LSB_REG] = 0x10 | 4;  // heater stable, gas not valid
   this->bus_.registers[GAS_R_LSB_REG] = GAS_LSB;    // a valid-looking BME680 reading must be ignored
-  this->read();
+  this->read_();
   EXPECT_TRUE(std::isnan(this->gas_.state));
 }
 

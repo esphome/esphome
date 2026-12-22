@@ -22,6 +22,8 @@ static const uint8_t BME680_REGISTER_HEATER_HEAT0 = 0x5A;
 static const uint8_t BME680_REGISTER_HEATER_WAIT0 = 0x64;
 
 static const uint8_t BME680_REGISTER_CHIPID = 0xD0;
+static const uint8_t BME680_REGISTER_VARIANT_ID = 0xF0;
+static const uint8_t BME688_VARIANT_ID = 0x01;
 
 static const uint8_t BME680_REGISTER_FIELD0 = 0x1D;
 
@@ -47,12 +49,12 @@ bool BME680Component::setup_registers_() {
   if (!this->read_byte(BME680_REGISTER_CHIPID, &chip_id) || chip_id != 0x61) {
     return false;
   }
-  // BME688 shares chip id 0x61 with the BME680; register 0xF0 (variant_id) tells them apart.
+  // BME688 shares chip id 0x61 with the BME680; the variant_id register tells them apart.
   uint8_t variant_id = 0;
-  if (!this->read_byte(0xF0, &variant_id)) {
+  if (!this->read_byte(BME680_REGISTER_VARIANT_ID, &variant_id)) {
     return false;
   }
-  this->bme688_ = variant_id == 0x01;
+  this->bme688_ = variant_id == BME688_VARIANT_ID;
 
   // Read calibration
   uint8_t coeff1[25];
