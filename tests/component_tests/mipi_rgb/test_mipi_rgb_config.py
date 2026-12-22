@@ -144,6 +144,15 @@ def test_timing_options_required_without_model_default(
             base[CONF_DIMENSIONS] = {CONF_WIDTH: 480, CONF_HEIGHT: 480}
         with pytest.raises(cv.Invalid, match="required key not provided"):
             CONFIG_SCHEMA(base)
+        # Every one of the six timings is individually required, not just the
+        # set as a whole.
+        for key in TIMING_KEYS:
+            missing = {k: v for k, v in TIMINGS.items() if k != key}
+            with pytest.raises(
+                cv.Invalid,
+                match=rf"required key not provided @ data\['{key}'\]",
+            ):
+                CONFIG_SCHEMA({**base, **missing})
         config = CONFIG_SCHEMA({**base, **TIMINGS})
         for key in TIMING_KEYS:
             assert config[key] == TIMINGS[key]
