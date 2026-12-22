@@ -516,9 +516,9 @@ def _received(
         (
             "PingRequest",
             False,
-            "PingResponse",
-            "",
-            ["PingResponse resp;", "this->send_or_fatal_(resp);"],
+            None,
+            "void on_ping_request();\n",
+            ["this->on_ping_request();"],
         ),
         (
             "BluetoothGATTReadRequest",
@@ -533,7 +533,7 @@ def test_received_message_handler_and_dispatch(
     name: str, fields: bool, reply: str | None, declaration: str, calls: list[str]
 ) -> None:
     """Each received message gets one APIConnection handler declaration, unless the dispatcher
-    answers it or forwards it on its own; reply handlers fill the reply the dispatcher sends."""
+    forwards it on its own; reply handlers fill the reply the dispatcher sends."""
     id_ = 9000
     hout = build_service_message_type(
         _received(name, id_, fields=fields),

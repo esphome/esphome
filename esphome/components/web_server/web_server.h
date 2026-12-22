@@ -24,10 +24,8 @@
 #include <utility>
 #include <vector>
 
-#if USE_WEBSERVER_VERSION >= 2
 extern const uint8_t ESPHOME_WEBSERVER_INDEX_HTML[] PROGMEM;
 extern const size_t ESPHOME_WEBSERVER_INDEX_HTML_SIZE;
-#endif
 
 #ifdef USE_WEBSERVER_CSS_INCLUDE
 extern const uint8_t ESPHOME_WEBSERVER_CSS_INCLUDE[] PROGMEM;
@@ -120,22 +118,6 @@ enum JsonDetail { DETAIL_ALL, DETAIL_STATE };
 class WebServer final : public Component, public AsyncWebHandler {
  public:
   WebServer(web_server_base::WebServerBase *base);
-
-#if USE_WEBSERVER_VERSION == 1
-  /** Set the URL to the CSS <link> that's sent to each client. Defaults to
-   * https://oi.esphome.io/v1/webserver-v1.min.css
-   *
-   * @param css_url The url to the web server stylesheet.
-   */
-  void set_css_url(const char *css_url) { this->css_url_ = css_url; }
-
-  /** Set the URL to the script that's embedded in the index page. Defaults to
-   * https://oi.esphome.io/v1/webserver-v1.min.js
-   *
-   * @param js_url The url to the web server script.
-   */
-  void set_js_url(const char *js_url) { this->js_url_ = js_url; }
-#endif
 
 #ifdef USE_WEBSERVER_CSS_INCLUDE
   /** Set local path to the script that's embedded in the index page. Defaults to
@@ -523,10 +505,6 @@ class WebServer final : public Component, public AsyncWebHandler {
   web_server_base::CaptiveDNS dns_;
 #endif
 
-#if USE_WEBSERVER_VERSION == 1
-  const char *css_url_{nullptr};
-  const char *js_url_{nullptr};
-#endif
 #ifdef USE_WEBSERVER_CSS_INCLUDE
   const char *css_include_{nullptr};
 #endif
@@ -599,11 +577,42 @@ class WebServer final : public Component, public AsyncWebHandler {
 #ifdef USE_WATER_HEATER
   void water_heater_json_(water_heater::WaterHeater *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
+#if defined(USE_INFRARED) || defined(USE_RADIO_FREQUENCY)
+  /// GET and POST '/<domain>/<id>/transmit' of infrared and radio_frequency entities, which differ only in the
+  /// name and setter of the frequency parameter
+  template<auto SET_FREQUENCY, typename Entities>
+  void handle_ir_rf_request_(AsyncWebServerRequest *request, const UrlMatch &match, const Entities &entities,
+                             ParamNameType frequency_param);
+  struct IrRfTransmitArgs {
+#ifdef USE_ESP32
+    // arg() returns its own copy on ESP-IDF, so the payload is taken over instead of copied again
+    std::string data;
+    std::string take_data() { return std::move(this->data); }
+    bool has_data() const { return !this->data.empty(); }
+#else
+    // Points into the request's argument, valid until the handler returns
+    const char *data{};
+    size_t data_len{};
+    std::string take_data() const { return {this->data, this->data_len}; }
+    bool has_data() const { return this->data_len != 0; }
+#endif
+    optional<uint32_t> frequency;
+    uint32_t repeat_count{};
+  };
+  using IrRfJsonFn = void (*)(WebServer *, ir_rf_base::IrRfEntity *, JsonDetail, json::JsonBuilder &);
+  /// Answers a request for a matched entity; returns true, after answering 200, when the caller must queue the
+  /// transmit described by args
+  bool ir_rf_request_(AsyncWebServerRequest *request, const UrlMatch &match, bool action_is_empty,
+                      ir_rf_base::IrRfEntity *obj, ParamNameType frequency_param, IrRfTransmitArgs &args,
+                      IrRfJsonFn json_fn);
+  JsonObject ir_rf_common_json_(ir_rf_base::IrRfEntity *obj, ProgmemStr domain, JsonDetail start_config,
+                                json::JsonBuilder &builder);
+#endif
 #ifdef USE_INFRARED
-  void infrared_json_(infrared::Infrared *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void ir_rf_json_(infrared::Infrared *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_RADIO_FREQUENCY
-  void radio_frequency_json_(radio_frequency::RadioFrequency *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void ir_rf_json_(radio_frequency::RadioFrequency *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_UPDATE
   void update_json_(update::UpdateEntity *obj, JsonDetail start_config, json::JsonBuilder &builder);
