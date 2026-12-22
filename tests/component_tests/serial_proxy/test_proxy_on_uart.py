@@ -1,11 +1,11 @@
 """Tests for finding the serial proxy configured on a UART."""
 
-import pytest
+from pathlib import Path
 
+from esphome import config, yaml_util
 from esphome.components import serial_proxy
-import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_UART_ID
-from esphome.core import ID
+from esphome.core import CORE, ID
 
 
 def _proxy(proxy_id: str, uart_id: str) -> dict:
@@ -13,8 +13,8 @@ def _proxy(proxy_id: str, uart_id: str) -> dict:
 
 
 def test_returns_the_proxy_on_that_uart() -> None:
-    config = {"serial_proxy": [_proxy("p0", "u0"), _proxy("p1", "u1")]}
-    assert serial_proxy.proxy_on_uart(ID("u1"), config) == ID("p1")
+    full_config = {"serial_proxy": [_proxy("p0", "u0"), _proxy("p1", "u1")]}
+    assert serial_proxy.proxy_on_uart(ID("u1"), full_config) == ID("p1")
 
 
 def test_returns_none_without_a_proxy_on_that_uart() -> None:
@@ -25,7 +25,37 @@ def test_returns_none_without_a_proxy_on_that_uart() -> None:
     assert serial_proxy.proxy_on_uart(ID("u1"), {}) is None
 
 
-def test_two_proxies_on_one_uart_are_refused() -> None:
-    config = {"serial_proxy": [_proxy("p1", "u1"), _proxy("p2", "u1")]}
-    with pytest.raises(cv.Invalid):
-        serial_proxy.proxy_on_uart(ID("u1"), config)
+TWO_PROXIES_ON_ONE_UART = """
+esphome:
+  name: two-proxies
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+wifi:
+  ssid: x
+  password: password1
+api:
+uart:
+  - id: uart_bus
+    rx_pin: GPIO16
+    tx_pin: GPIO17
+    baud_rate: 115200
+serial_proxy:
+  - id: p1
+    name: First
+    port_type: TTL
+    uart_id: uart_bus
+  - id: p2
+    name: Second
+    port_type: TTL
+    uart_id: uart_bus
+"""
+
+
+def test_config_with_two_proxies_on_one_uart_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "two_proxies.yaml"
+    path.write_text(TWO_PROXIES_ON_ONE_UART, encoding="utf-8")
+    CORE.config_path = path
+    result = config.validate_config(yaml_util.load_yaml(path), {})
+    assert any("uart_bus" in str(err) for err in result.errors), result.errors

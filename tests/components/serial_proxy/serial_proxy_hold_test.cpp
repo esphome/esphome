@@ -150,13 +150,20 @@ TEST_F(SerialProxyHoldTest, TapPumpReadsNothingWhileHeld) {
 
 TEST_F(SerialProxyHoldTest, ReleaseResumesATapThatNeedsThePort) {
   TestTap tap;
+  tap.needs_port = false;
   this->proxy_.set_tap(&tap);
+  this->proxy_.call();  // setup(): no subscriber and no tap wanting the port, so the loop stops
+  ASSERT_FALSE(this->proxy_.is_in_loop_state());
+  tap.needs_port = true;
   auto hold = this->proxy_.try_hold("test");
   hold.release();
+  EXPECT_TRUE(this->proxy_.is_in_loop_state());
   EXPECT_TRUE(this->proxy_.tap_is_observed());
-  this->uart_.push_rx(10, 0x55);
-  this->proxy_.loop();
-  EXPECT_EQ(tap.rx_calls, 1u);
+}
+
+TEST_F(SerialProxyHoldTest, HoldBeforeSetupLeavesSetupToRun) {
+  auto hold = this->proxy_.try_hold("test");
+  EXPECT_EQ(this->proxy_.get_component_state() & COMPONENT_STATE_MASK, COMPONENT_STATE_CONSTRUCTION);
 }
 
 }  // namespace esphome::serial_proxy::testing

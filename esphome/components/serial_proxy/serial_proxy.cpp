@@ -118,11 +118,15 @@ SerialProxyHold SerialProxy::try_hold(const char *holder) {
   // A hold that outlives its purpose locks every client out until reboot; say so
   const uint32_t since = millis();
   this->set_interval(HOLD_WARNING_INTERVAL_ID, HOLD_WARNING_INTERVAL_MS, [this, since]() {
+    // The first run comes within a few seconds (the scheduler spreads intervals), not after one period
+    if (millis() - since < HOLD_WARNING_INTERVAL_MS) {
+      return;
+    }
     ESP_LOGW(TAG, "Serial proxy [%" PRIu32 "] held by %s for %" PRIu32 " min", this->instance_index_, this->holder_,
              (millis() - since) / 60000);
   });
-  // The holder reads the UART now; the proxy must not
-  this->disable_loop();
+  // The holder reads the UART now; loop() stops itself while the port is held. Not
+  // disable_loop() here: before the proxy's own setup() that would skip the setup for good.
   return SerialProxyHold(this);
 }
 
