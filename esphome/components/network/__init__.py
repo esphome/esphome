@@ -635,6 +635,9 @@ async def to_code(config: ConfigType) -> None:
             # CONFIG_LWIP_WND_SCALE can only be enabled if CONFIG_SPIRAM_IGNORE_NOTFOUND isn't set
             # Based on https://github.com/espressif/esp-adf/issues/297#issuecomment-783811702
 
+            # Window scaling and the mailbox sizes below depend on lwip allocating from
+            # PSRAM; wifi sets this only for a component request, not for the YAML option.
+            add_idf_sdkconfig_option("CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP", True)
             # Enable window scaling for much larger TCP windows
             add_idf_sdkconfig_option("CONFIG_LWIP_WND_SCALE", True)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_RCV_SCALE", 3)

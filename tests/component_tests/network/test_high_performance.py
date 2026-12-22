@@ -66,6 +66,22 @@ def test_lwip_tier(
     assert sdkconfig_option("CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM") == wifi_rx_buffers
 
 
+def test_psram_tier_from_config_key_alone(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """Without a component request, the PSRAM tier still gets the lwip PSRAM option it needs.
+
+    ESP-IDF drops CONFIG_LWIP_WND_SCALE and the large mailboxes without it, which
+    leaves the capped window behind small stock mailboxes.
+    """
+    generate_main(component_config_path("high_perf_wifi_ethernet_psram.yaml"))
+    assert sdkconfig_option("CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP") is True
+    assert sdkconfig_option("CONFIG_LWIP_WND_SCALE") is True
+    assert sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT") == 14360
+    assert sdkconfig_option("CONFIG_LWIP_TCP_RECVMBOX_SIZE") == 512
+
+
 def test_wifi_only_request_leaves_lwip_alone(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
