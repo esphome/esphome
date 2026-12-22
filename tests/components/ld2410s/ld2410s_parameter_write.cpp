@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 #include <gtest/gtest.h>
@@ -244,6 +245,14 @@ TEST_F(LD2410SWriteTest, ReportingFrequenciesMustDivide) {
   EXPECT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_DISTANCE_FREQUENCY, 30));
 }
 
+// 0.5 Hz, which the warning names when a pair does not divide, fits every status frequency the number offers
+TEST_F(LD2410SWriteTest, HalfHertzDistanceFitsEveryStatusFrequency) {
+  this->run_init_(START_FAR_FROM_WRAP);
+  ASSERT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_DISTANCE_FREQUENCY, 5));
+  for (uint8_t status = 5; status <= 80; status += 5)
+    EXPECT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_STATUS_FREQUENCY, status));
+}
+
 // After power-on the module ignores commands for 3 s, so the first init waits 3.5 s from boot
 TEST_F(LD2410SWriteTest, FirstInitWaitsForTheModule) {
   this->loop_at_(500);
@@ -313,6 +322,16 @@ TEST_F(LD2410SWriteTest, LostLinkIsNotAFailedInit) {
   EXPECT_EQ(std::count(sent.begin(), sent.end(), 0x00FE), 4);
 }
 
+// A command the module rejects in every init also ends in the error, as setup never finishes
+TEST_F(LD2410SWriteTest, CommandRejectedInEveryInitIsAnError) {
+  this->uart_.reject = 0x0071;
+  uint32_t now = START_FAR_FROM_WRAP;
+  for (int pass = 0; pass < 400 && !this->radar_.status_has_error(); pass++, now += STEP_MS)
+    this->loop_at_(now);
+  EXPECT_TRUE(this->radar_.status_has_error());
+  EXPECT_EQ(std::count(this->uart_.commands.begin(), this->uart_.commands.end(), 0x00FE), 4);
+}
+
 // A module that answers a command only with wake-up acknowledgements uses up its retries, so the init starts over
 TEST_F(LD2410SWriteTest, WakeUpResendsAreLimited) {
   this->uart_.wake_on = 0x0000;
@@ -372,6 +391,18 @@ TEST_F(LD2410SWriteTest, RefusedChangeShowsTheStoredValue) {
   this->radar_.control_number(&min_distance, 11.2f);
   EXPECT_EQ(published, 1);  // so Home Assistant drops the value it showed
   EXPECT_FLOAT_EQ(min_distance.state, 0.7f);
+}
+
+// Firmware other than 1.1.1 found by a later init reads no parameters, so the earlier module's values are cleared
+TEST_F(LD2410SWriteTest, OtherFirmwareLaterClearsTheShownValues) {
+  TestNumber no_delay;
+  this->radar_.set_number(Parameter::PARAMETER_NO_DELAY, &no_delay);
+  uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  ASSERT_FLOAT_EQ(no_delay.state, 10.0f);
+  this->uart_.firmware[1] = 2;  // a module on firmware 1.2.1 took its place
+  this->loop_at_(now += 5100);  // no frame for longer than the link timeout, so init starts over
+  this->run_init_(now + STEP_MS);
+  EXPECT_TRUE(std::isnan(no_delay.state));
 }
 #endif
 
