@@ -90,6 +90,11 @@ CONF_ON_MISSING = "on_missing"
 CONF_SCALE_FACTOR = "scale_factor"
 CONF_AGGREGATE_WINDOW = "aggregate_window"
 CONF_AGGREGATE_INTERVAL = "aggregate_interval"
+# The aggregates a sensor column can ask for.
+CONF_AVERAGE = "average"
+CONF_MIN = "min"
+CONF_MAX = "max"
+AGGREGATE_KEYS = (CONF_AVERAGE, CONF_MIN, CONF_MAX)
 CONF_DUMP_ROWS = "dump_rows"
 CONF_WEB_EXPORT = "web_export"
 CONF_TSDB_ID = "tsdb_id"
@@ -375,7 +380,7 @@ def _uses_aggregates() -> bool:
         for entry in CORE.config.get(CONF_SENSOR, [])
         if entry.get(CONF_PLATFORM) == DOMAIN
         for column in entry.get(CONF_COLUMNS, [])
-        for key in ("average", "min", "max")
+        for key in AGGREGATE_KEYS
     )
 
 

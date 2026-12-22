@@ -21,22 +21,26 @@ from esphome.core.entity_helpers import UNRESOLVED_PROPERTY, resolve_inherited_p
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
-from . import CONF_TSDB_ID, DOMAIN, TsdbComponent
+from . import (
+    AGGREGATE_KEYS,
+    CONF_AVERAGE,
+    CONF_MAX,
+    CONF_MIN,
+    CONF_TSDB_ID,
+    DOMAIN,
+    TsdbComponent,
+)
 
 DEPENDENCIES = ["tsdb"]
 
-CONF_AVERAGE = "average"
 CONF_COLUMN = "column"
 CONF_ERRORS = "errors"
 CONF_EVICTIONS = "evictions"
-CONF_MAX = "max"
-CONF_MIN = "min"
 CONF_NEWEST_AGE = "newest_age"
 CONF_OLDEST_AGE = "oldest_age"
 CONF_RECORDS = "records"
 CONF_USED = "used"
 
-_AGGREGATES = (CONF_AVERAGE, CONF_MIN, CONF_MAX)
 _STATISTICS = (
     CONF_RECORDS,
     CONF_USED,
@@ -111,7 +115,7 @@ def _inherit_source_metadata(
         path = full.get_path_for_id(by_name[column[CONF_COLUMN]][CONF_SENSOR])
         source = full.get_config_for_path(path[:-1])
         source_id = by_name[column[CONF_COLUMN]][CONF_SENSOR]
-        for key in _AGGREGATES:
+        for key in AGGREGATE_KEYS:
             aggregate = column.get(key)
             if aggregate is None:
                 continue
@@ -136,7 +140,7 @@ def _reject_duplicates(full: Config) -> None:
         slots += [
             f"{column[CONF_COLUMN]} {key}"
             for column in entry.get(CONF_COLUMNS, [])
-            for key in _AGGREGATES
+            for key in AGGREGATE_KEYS
             if key in column
         ]
         for slot in slots:
@@ -161,7 +165,7 @@ def _final_validate(config: ConfigType) -> None:
             )
     # Aggregates are queried over a time window, so without a clock they stay unknown.
     if CONF_TIME_ID not in hub and any(
-        key in column for column in columns for key in _AGGREGATES
+        key in column for column in columns for key in AGGREGATE_KEYS
     ):
         raise cv.Invalid(
             "average, min and max need a time source; set time_id on tsdb",
