@@ -4,6 +4,7 @@
 #include <openthread/thread.h>
 #include <openthread/logging.h>
 #include "openthread.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include <zephyr/net/openthread.h>
 
@@ -12,12 +13,16 @@ ESPHOME_LOG_TAG(TAG, "openthread");
 namespace esphome::openthread {
 
 static void on_thread_state_changed(otChangedFlags flags, struct openthread_context *ot_context, void *user_data) {
+  (void) ot_context;
+  (void) user_data;
   // Delegate connection status tracking to common callback
   if (global_openthread_component != nullptr) {
     OpenThreadComponent::on_state_changed(flags, global_openthread_component);
   }
+  // The context's instance field is deprecated and no longer filled by recent Zephyr versions
+  otInstance *instance = openthread_get_default_instance();
   if (flags & OT_CHANGED_THREAD_ROLE) {
-    otDeviceRole role = otThreadGetDeviceRole(ot_context->instance);
+    otDeviceRole role = otThreadGetDeviceRole(instance);
     ESP_LOGI(TAG, "Thread role changed to %s", otThreadDeviceRoleToString(role));
   }
   if (flags & OT_CHANGED_THREAD_NETDATA) {
@@ -25,8 +30,7 @@ static void on_thread_state_changed(otChangedFlags flags, struct openthread_cont
   }
   if (flags & (OT_CHANGED_THREAD_ROLE | OT_CHANGED_THREAD_NETDATA)) {
     char buf[NET_IPV6_ADDR_LEN];
-    for (const otNetifAddress *addr = otIp6GetUnicastAddresses(ot_context->instance); addr != nullptr;
-         addr = addr->mNext) {
+    for (const otNetifAddress *addr = otIp6GetUnicastAddresses(instance); addr != nullptr; addr = addr->mNext) {
       ESP_LOGI(TAG, "  Address: %s", net_addr_ntop(AF_INET6, &addr->mAddress, buf, sizeof(buf)));
     }
   }
@@ -36,11 +40,12 @@ static struct openthread_state_changed_cb ot_state_changed_cb = {.state_changed_
 
 void OpenThreadComponent::setup() {
   struct openthread_context *context = openthread_get_default_context();
+  otInstance *instance = openthread_get_default_instance();
   this->lock_initialized_ = true;
   otOperationalDatasetTlvs dataset = {};
 
 #ifndef USE_OPENTHREAD_FORCE_DATASET
-  otError error = otDatasetGetActiveTlvs(context->instance, &dataset);
+  otError error = otDatasetGetActiveTlvs(instance, &dataset);
   if (error != OT_ERROR_NONE) {
     dataset.mLength = 0;
   } else {
@@ -74,7 +79,7 @@ void OpenThreadComponent::setup() {
   }
 #endif
   if (dataset.mLength > 0) {
-    otError error = otDatasetSetActiveTlvs(context->instance, &dataset);
+    otError error = otDatasetSetActiveTlvs(instance, &dataset);
     if (error != OT_ERROR_NONE) {
       ESP_LOGE(TAG, "Failed to set active dataset: %s", otThreadErrorToString(error));
       this->mark_failed();
@@ -115,15 +120,25 @@ InstanceLock InstanceLock::try_acquire(int delay) {
     return InstanceLock(false);
   }
   struct openthread_context *ot_context = openthread_get_default_context();
-  if (k_mutex_lock(&ot_context->api_lock, K_MSEC(delay)) == 0) {
-    return InstanceLock(true);
+  if (ot_context == nullptr) {
+    return InstanceLock(false);
   }
-  return InstanceLock(false);
+  // The API only offers a non-blocking try lock, so poll until the delay runs out
+  const uint32_t start = millis();
+  do {
+    if (openthread_api_mutex_try_lock(ot_context) == 0) {
+      return InstanceLock(true);
+    }
+    if (delay <= 0 || millis() - start >= static_cast<uint32_t>(delay)) {
+      return InstanceLock(false);
+    }
+    esphome::delay(1);
+  } while (true);
 }
 
 InstanceLock InstanceLock::acquire() {
   struct openthread_context *ot_context = openthread_get_default_context();
-  k_mutex_lock(&ot_context->api_lock, K_FOREVER);
+  openthread_api_mutex_lock(ot_context);
   return InstanceLock(true);
 }
 
@@ -132,7 +147,7 @@ otInstance *InstanceLock::get_instance() { return openthread_get_default_instanc
 InstanceLock::~InstanceLock() {
   if (this->owns_) {
     struct openthread_context *ot_context = openthread_get_default_context();
-    k_mutex_unlock(&ot_context->api_lock);
+    openthread_api_mutex_unlock(ot_context);
   }
 }
 
