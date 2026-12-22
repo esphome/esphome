@@ -62,7 +62,10 @@ api::APIConnection *const FAKE_CLIENT = reinterpret_cast<api::APIConnection *>(0
 
 class SerialProxyHoldTest : public ::testing::Test {
  protected:
-  void SetUp() override { this->proxy_.set_uart_parent(&this->uart_); }
+  void SetUp() override {
+    this->proxy_.set_uart_parent(&this->uart_);
+    this->proxy_.call();  // setup(): holds are refused before it
+  }
   void TearDown() override { App.scheduler.call(millis()); }
 
   MockUARTComponent uart_;
@@ -104,6 +107,7 @@ TEST_F(SerialProxyHoldTest, MovedFromHoldReleasesNothing) {
 TEST_F(SerialProxyHoldTest, MoveAssignReleasesTheOverwrittenHold) {
   SerialProxy other;
   other.set_uart_parent(&this->uart_);
+  other.call();
   auto hold = this->proxy_.try_hold("x");
   hold = other.try_hold("y");
   EXPECT_FALSE(this->proxy_.is_held());
@@ -170,7 +174,7 @@ TEST_F(SerialProxyHoldTest, ReleaseResumesATapThatNeedsThePort) {
   TestTap tap;
   tap.needs_port = false;
   this->proxy_.set_tap(&tap);
-  this->proxy_.call();  // setup(): no subscriber and no tap wanting the port, so the loop stops
+  // The fixture's setup() found no subscriber and no tap wanting the port, so the loop stopped
   ASSERT_FALSE(this->proxy_.is_in_loop_state());
   tap.needs_port = true;
   auto hold = this->proxy_.try_hold("test");
@@ -179,9 +183,14 @@ TEST_F(SerialProxyHoldTest, ReleaseResumesATapThatNeedsThePort) {
   EXPECT_TRUE(this->proxy_.tap_is_observed());
 }
 
-TEST_F(SerialProxyHoldTest, HoldBeforeSetupLeavesSetupToRun) {
-  auto hold = this->proxy_.try_hold("test");
-  EXPECT_EQ(this->proxy_.get_component_state() & COMPONENT_STATE_MASK, COMPONENT_STATE_CONSTRUCTION);
+TEST_F(SerialProxyHoldTest, HoldBeforeSetupIsRefused) {
+  // setup() drives the modem lines; a holder must not be on the wire before it ran
+  SerialProxy fresh;
+  fresh.set_uart_parent(&this->uart_);
+  auto hold = fresh.try_hold("test");
+  EXPECT_FALSE(hold);
+  EXPECT_FALSE(fresh.is_held());
+  EXPECT_EQ(fresh.get_component_state() & COMPONENT_STATE_MASK, COMPONENT_STATE_CONSTRUCTION);
 }
 
 }  // namespace esphome::serial_proxy::testing

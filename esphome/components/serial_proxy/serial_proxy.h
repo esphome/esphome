@@ -140,7 +140,7 @@ class SerialProxyHold {
 
   explicit operator bool() const { return this->proxy_ != nullptr; }
 
-  /// End the hold now. Idempotent. Restore any UART settings changed while holding first.
+  /// End the hold now. Idempotent. Flush and restore any UART settings changed while holding first.
   void release();
 
  protected:
@@ -282,13 +282,15 @@ class SerialProxy final : public uart::UARTDevice, public Component {
 
 #ifdef USE_SERIAL_PROXY_HOLD
   /// Take the port for a component on the device, so no API client and no tap use it until
-  /// the returned hold ends. Refused (empty hold) while another hold lasts or a live client
-  /// is subscribed; a client whose connection is already dead is dropped first.
+  /// the returned hold ends. Refused (empty hold) before this proxy's setup(), while another
+  /// hold lasts or while a live client is subscribed; a client whose connection is already
+  /// dead is dropped first.
   ///
   /// Main loop only. A holder that works on the port from a task takes the hold here before
-  /// starting the task and drops it from the main loop after the task ends. Before releasing,
-  /// the holder restores any UART setting it changed (baud rate, framing, modem lines): the
-  /// next client would inherit it.
+  /// starting the task and drops it from the main loop after the task ends. The previous user's
+  /// bytes may still be in the TX buffer: flush() before changing a UART setting. Before
+  /// releasing, the holder flushes and restores any UART setting it changed (baud rate,
+  /// framing, modem lines): the next client would inherit it.
   /// @param holder Names the holder in the log and in dump_config(). Not null; the pointer is
   ///        kept for the whole hold, so pass a string literal
   SerialProxyHold try_hold(const char *holder);

@@ -117,7 +117,9 @@ void SerialProxyHold::release() {
 }
 
 SerialProxyHold SerialProxy::try_hold(const char *holder) {
-  if (this->is_held() || !this->drop_dead_subscriber_()) {
+  // Before setup() the modem lines are not set up yet, and setup() would change them under the holder.
+  // The dead subscriber goes first: its warning can run callbacks, which could take a hold meanwhile.
+  if (!this->is_ready() || !this->drop_dead_subscriber_() || this->is_held()) {
     return SerialProxyHold();
   }
   this->holder_ = holder;
@@ -670,17 +672,18 @@ SerialProxyResult SerialProxy::serial_proxy_request(api::APIConnection *api_conn
         ESP_LOGV(TAG, "API connection is already subscribed to serial proxy [%" PRIu32 "]", this->instance_index_);
         return SerialProxyResult::SERIAL_PROXY_RESULT_OK;
       }
+      if (!this->drop_dead_subscriber_()) {
+        ESP_LOGE(TAG, "Only one API subscription is allowed at a time");
+        return SerialProxyResult::SERIAL_PROXY_RESULT_PORT_IN_USE;
+      }
 #ifdef USE_SERIAL_PROXY_HOLD
+      // After dropping a dead subscriber: its warning can run callbacks, which could take a hold meanwhile
       if (this->is_held()) {
         ESP_LOGW(TAG, "Serial proxy [%" PRIu32 "] is held by %s; refusing subscription", this->instance_index_,
                  this->holder_);
         return SerialProxyResult::SERIAL_PROXY_RESULT_PORT_IN_USE;
       }
 #endif
-      if (!this->drop_dead_subscriber_()) {
-        ESP_LOGE(TAG, "Only one API subscription is allowed at a time");
-        return SerialProxyResult::SERIAL_PROXY_RESULT_PORT_IN_USE;
-      }
       this->api_connection_ = api_connection;
       this->enable_loop();
       ESP_LOGV(TAG, "API connection subscribed to serial proxy [%" PRIu32 "]", this->instance_index_);
