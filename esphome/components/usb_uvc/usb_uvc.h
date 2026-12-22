@@ -100,7 +100,8 @@ class UVCCamera final : public camera::Camera {
   static bool frame_cb(const uvc_host_frame_t *frame, void *ctx);
   static void worker_task(void *param);
 
-  void open_stream_(uint8_t address);
+  /// Returns true when opening failed and is worth another attempt.
+  bool open_stream_(uint8_t address);
   void close_stream_();
   void log_formats_(uint8_t address, size_t count);
   void release_image_();

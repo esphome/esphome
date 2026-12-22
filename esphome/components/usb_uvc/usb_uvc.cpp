@@ -20,6 +20,8 @@ static constexpr unsigned DRIVER_TASK_PRIORITY = 5;
 static constexpr uint32_t WORKER_TASK_STACK_SIZE = 4096;
 static constexpr UBaseType_t WORKER_TASK_PRIORITY = 4;
 static constexpr int STREAM_OPEN_TIMEOUT_MS = 2000;
+static constexpr uint32_t OPEN_RETRY_MS = 2000;
+static constexpr uint8_t MAX_OPEN_ATTEMPTS = 3;
 static constexpr int NUMBER_OF_URBS = 3;
 static constexpr size_t MAX_LOGGED_FORMATS = 24;
 static constexpr uint32_t STATS_INTERVAL_MS = 10000;
@@ -141,16 +143,24 @@ bool UVCCamera::frame_cb(const uvc_host_frame_t *frame, void *ctx) {
 
 void UVCCamera::worker_task(void *param) {
   auto *self = static_cast<UVCCamera *>(param);
+  uint8_t retry_address = 0;
+  uint8_t attempts = 0;
   while (true) {
-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    ulTaskNotifyTake(pdTRUE, retry_address != 0 ? pdMS_TO_TICKS(OPEN_RETRY_MS) : portMAX_DELAY);
     if (self->state_.load() == StreamState::STREAM_STATE_CLOSING) {
       self->close_stream_();
       self->state_.store(StreamState::STREAM_STATE_IDLE);
     }
     if (self->state_.load() == StreamState::STREAM_STATE_IDLE) {
-      const uint8_t address = self->connected_address_.exchange(0);
-      if (address != 0)
-        self->open_stream_(address);
+      uint8_t address = self->connected_address_.exchange(0);
+      if (address != 0) {
+        attempts = 0;
+      } else {
+        address = retry_address;
+      }
+      retry_address = 0;
+      if (address != 0 && self->open_stream_(address) && ++attempts < MAX_OPEN_ATTEMPTS)
+        retry_address = address;
     }
   }
 }
@@ -170,7 +180,7 @@ void UVCCamera::log_formats_(uint8_t address, size_t count) {
 }
 
 // Worker task
-void UVCCamera::open_stream_(uint8_t address) {
+bool UVCCamera::open_stream_(uint8_t address) {
   this->state_.store(StreamState::STREAM_STATE_OPENING);
   this->disconnected_.store(false);
   ESP_LOGD(TAG, "Camera at address %u, formats:", address);
@@ -202,8 +212,9 @@ void UVCCamera::open_stream_(uint8_t address) {
              esp_err_to_name(err));
     this->open_failed_.store(true);
     this->state_.store(StreamState::STREAM_STATE_IDLE);
-    App.wake_loop_threadsafe();
-    return;
+    this->enable_loop_soon_any_context();
+    // The camera is gone, is not the configured one, or does not have the format
+    return err != ESP_ERR_NOT_FOUND;
   }
   err = uvc_host_stream_start(stream);
   if (err != ESP_OK) {
@@ -211,20 +222,23 @@ void UVCCamera::open_stream_(uint8_t address) {
     uvc_host_stream_close(stream);
     this->open_failed_.store(true);
     this->state_.store(StreamState::STREAM_STATE_IDLE);
-    App.wake_loop_threadsafe();
-    return;
+    this->enable_loop_soon_any_context();
+    return true;
   }
   this->stream_ = stream;
   this->state_.store(StreamState::STREAM_STATE_STREAMING);
   ESP_LOGI(TAG, "Streaming MJPEG %ux%u at %u fps from address %u", this->width_, this->height_, this->framerate_,
            address);
-  App.wake_loop_threadsafe();
+  this->enable_loop_soon_any_context();
+  return false;
 }
 
-// Worker task; the main loop holds no frame and has emptied the queue
+// Worker task; the main loop holds no frame
 void UVCCamera::close_stream_() {
   uvc_host_stream_close(this->stream_);
   this->stream_ = nullptr;
+  // The driver has freed its frames, so one that arrived after the main loop emptied the queue must not be used
+  xQueueReset(this->frame_queue_);
   ESP_LOGI(TAG, "Camera disconnected; %" PRIu32 " frames sent, %" PRIu32 " transfer errors", this->frames_published_,
            this->transfer_errors_.load());
 }
@@ -240,6 +254,8 @@ void UVCCamera::loop() {
   if (state != StreamState::STREAM_STATE_STREAMING) {
     if (this->open_failed_.exchange(false))
       this->status_set_warning();
+    // The worker enables the loop again after opening a stream
+    this->disable_loop();
     return;
   }
 
@@ -251,10 +267,8 @@ void UVCCamera::loop() {
     if (this->current_image_)
       return;
     // A frame still in the queue is freed by the driver together with the stream
-    uvc_host_frame_t *frame;
-    while (xQueueReceive(this->frame_queue_, &frame, 0) == pdTRUE) {
-    }
     this->frame_wanted_.store(false);
+    xQueueReset(this->frame_queue_);
     this->state_.store(StreamState::STREAM_STATE_CLOSING);
     xTaskNotifyGive(this->worker_.get_handle());
     return;
