@@ -8,6 +8,8 @@ tzdata>=2026.6  # from time
 pyserial==3.5
 platformio==6.2.0
 esptool==5.7.0
+bsdiff4==1.4.4  # delta OTA patches
+heatshrink2==0.15.0  # delta OTA patches
 click==8.5.1
 aioesphomeapi==46.35.1
 aiohappyeyeballs==2.7.1  # Happy Eyeballs for requests downloads; already pulled in by aioesphomeapi

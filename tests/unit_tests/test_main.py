@@ -9034,6 +9034,32 @@ def test_upload_program_delta_needs_allow_delta(
     mock_run_ota.assert_not_called()
 
 
+def test_upload_program_without_allow_delta_skips_all_delta_work(
+    mock_run_ota: Mock,
+    mock_get_port_type: Mock,
+    tmp_path: Path,
+) -> None:
+    """Without allow_delta the upload is the plain one: no patch modules imported and no base kept."""
+    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
+    firmware = _esp32_firmware(tmp_path)
+    mock_get_port_type.return_value = "NETWORK"
+    mock_run_ota.return_value = (0, "192.168.1.100")
+    config = {CONF_OTA: [{CONF_PLATFORM: CONF_ESPHOME, CONF_PORT: 3232}]}
+    delta_modules = ("esphome.delta_patch", "bsdiff4", "bsdiff4.core", "heatshrink2")
+
+    with patch.dict(sys.modules):
+        for name in delta_modules:
+            sys.modules.pop(name, None)
+        exit_code, _ = upload_program(config, MockArgs(), ["192.168.1.100"])
+        imported = [name for name in delta_modules if name in sys.modules]
+
+    assert exit_code == 0
+    assert imported == []
+    assert mock_run_ota.call_args.args[3] == firmware
+    assert mock_run_ota.call_args.args[4] == OTA_TYPE_UPDATE_APP
+    assert not _saved_base(tmp_path).exists()
+
+
 @pytest.mark.parametrize(
     ("platform", "port_type", "config"),
     [
@@ -9169,7 +9195,7 @@ def test_upload_program_delta_unusable_base_falls_back(
     mock_get_port_type: Mock,
     tmp_path: Path,
 ) -> None:
-    """A saved base no patch can be made from (or no detools) means a full upload, not an error."""
+    """A saved base no patch can be made from means a full upload, not an error."""
     setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
     _esp32_firmware(tmp_path)
     _write_saved_base(tmp_path, b"not an image")

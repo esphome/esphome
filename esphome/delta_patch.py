@@ -1,7 +1,7 @@
 """Build an esp_delta_ota patch for `esphome upload --delta-from`.
 
-The format is Espressif's esp_delta_ota one (esp_delta_ota_patch_gen.py): a 64-byte header, then a detools patch
-with heatshrink compression::
+The format is Espressif's esp_delta_ota one (esp_delta_ota_patch_gen.py): a 64-byte header, then a detools
+sequential patch with heatshrink compression::
 
     0   4   magic 0xfccdde10, little endian
     4   32  SHA-256 of the base app image (the device compares it with its running app)
@@ -10,12 +10,22 @@ with heatshrink compression::
 
 The device rebuilds the new image from its running app and the patch, writes it to the update slot, and checks the
 MD5 of what it wrote before it switches to it.
+
+The detools patch is written here from bsdiff4's matches rather than by detools, which is published only as source::
+
+    1 byte   patch type 0 (sequential) << 4 | compression 4 (heatshrink)
+    size     length of the new image
+    rest     heatshrink stream (one byte window_sz2 - 4 << 4 | lookahead_sz2 - 3, then the data) of:
+               size 0 (no data format), then records until the new image is complete:
+               size n, n diff bytes added to the base; size m, m extra bytes; size s, base offset adjustment
+
+A size is a little-endian base-128 number: the first byte has a continuation bit, a sign bit and 6 value bits,
+the following bytes a continuation bit and 7 value bits.
 """
 
 from __future__ import annotations
 
 import hashlib
-import io
 from pathlib import Path
 
 from esphome.core import EsphomeError
@@ -26,6 +36,121 @@ HEADER_SIZE = 64
 BASE_SHA_OFFSET = 4
 NEW_MD5_OFFSET = 36
 NOT_AN_APP_IMAGE = "The base is not an ESP32 app image with an appended SHA-256"
+PATCH_TYPE_SEQUENTIAL_HEATSHRINK = 0x04
+# detools' heatshrink defaults, which esp_delta_ota decodes
+HEATSHRINK_WINDOW_SZ2 = 8
+HEATSHRINK_LOOKAHEAD_SZ2 = 7
+
+
+def _pack_size(value: int) -> bytes:
+    sign = value < 0
+    value = abs(value)
+    byte = (value & 0x3F) | (0x40 if sign else 0)
+    value >>= 6
+    out = bytearray()
+    while value:
+        out.append(byte | 0x80)
+        byte = value & 0x7F
+        value >>= 7
+    out.append(byte)
+    return bytes(out)
+
+
+def _unpack_size(data: bytes, pos: int) -> tuple[int, int]:
+    if pos >= len(data):
+        raise EsphomeError("The delta patch is truncated")
+    byte = data[pos]
+    sign = byte & 0x40
+    value = byte & 0x3F
+    shift = 6
+    pos += 1
+    while byte & 0x80:
+        if pos >= len(data):
+            raise EsphomeError("The delta patch is truncated")
+        byte = data[pos]
+        value |= (byte & 0x7F) << shift
+        shift += 7
+        pos += 1
+    return (-value if sign else value), pos
+
+
+def _offtin(raw: bytes) -> int:
+    """Bsdiff's sign-magnitude 64-bit integer."""
+    value = int.from_bytes(raw, "little") & ~(1 << 63)
+    return -value if raw[7] & 0x80 else value
+
+
+def _add_bytes(diff: bytes, base: bytes) -> bytes:
+    return bytes((a + b) & 0xFF for a, b in zip(diff, base, strict=True))
+
+
+def create_patch(base: bytes, new: bytes) -> bytes:
+    """The detools sequential heatshrink patch from base to new (without the esp_delta_ota header)."""
+    import bsdiff4.core
+    import heatshrink2
+
+    control, diff, extra = bsdiff4.core.diff(base, new)
+    records = bytearray(_pack_size(0))
+    diff_pos = extra_pos = 0
+    for i in range(0, len(control), 24):
+        diff_len = _offtin(control[i : i + 8])
+        extra_len = _offtin(control[i + 8 : i + 16])
+        records += _pack_size(diff_len) + diff[diff_pos : diff_pos + diff_len]
+        records += _pack_size(extra_len) + extra[extra_pos : extra_pos + extra_len]
+        records += _pack_size(_offtin(control[i + 16 : i + 24]))
+        diff_pos += diff_len
+        extra_pos += extra_len
+    compressed = heatshrink2.compress(
+        bytes(records),
+        window_sz2=HEATSHRINK_WINDOW_SZ2,
+        lookahead_sz2=HEATSHRINK_LOOKAHEAD_SZ2,
+    )
+    return (
+        bytes([PATCH_TYPE_SEQUENTIAL_HEATSHRINK])
+        + _pack_size(len(new))
+        + bytes([(HEATSHRINK_WINDOW_SZ2 - 4) << 4 | (HEATSHRINK_LOOKAHEAD_SZ2 - 3)])
+        + compressed
+    )
+
+
+def apply_patch(base: bytes, patch: bytes) -> bytes:
+    """Rebuild the new image from base and a detools sequential heatshrink patch, as the device does."""
+    import heatshrink2
+
+    if len(patch) < 3 or patch[0] != PATCH_TYPE_SEQUENTIAL_HEATSHRINK:
+        raise EsphomeError("Not a detools sequential heatshrink patch")
+    to_size, pos = _unpack_size(patch, 1)
+    if pos >= len(patch):
+        raise EsphomeError("The delta patch is truncated")
+    window = (patch[pos] >> 4) + 4
+    lookahead = (patch[pos] & 0x0F) + 3
+    records = heatshrink2.decompress(
+        patch[pos + 1 :], window_sz2=window, lookahead_sz2=lookahead
+    )
+    data_format, pos = _unpack_size(records, 0)
+    if data_format != 0:
+        raise EsphomeError("Delta patches with a data format are not supported")
+    out = bytearray()
+    from_pos = 0
+    while len(out) < to_size:
+        diff_len, pos = _unpack_size(records, pos)
+        if diff_len < 0 or from_pos < 0 or from_pos + diff_len > len(base):
+            raise EsphomeError("The delta patch reads outside the base")
+        out += _add_bytes(
+            records[pos : pos + diff_len], base[from_pos : from_pos + diff_len]
+        )
+        pos += diff_len
+        from_pos += diff_len
+        extra_len, pos = _unpack_size(records, pos)
+        if extra_len < 0:
+            raise EsphomeError("The delta patch is corrupt")
+        out += records[pos : pos + extra_len]
+        pos += extra_len
+        adjust, pos = _unpack_size(records, pos)
+        from_pos += adjust
+    if len(out) != to_size or pos != len(records):
+        raise EsphomeError("The delta patch is corrupt")
+    return bytes(out)
 
 
 def _image_sha256(image: bytes) -> bytes:
@@ -50,25 +175,13 @@ def _image_sha256(image: bytes) -> bytes:
 
 def make_patch(base: Path, new: Path) -> bytes:
     try:
-        import detools
-    except ImportError as err:
-        raise EsphomeError(
-            "Delta patches need the optional 'detools' package: pip install detools"
-        ) from err
-    try:
         base_img = base.read_bytes()
         new_img = new.read_bytes()
     except OSError as err:
         raise EsphomeError(f"Cannot read {err.filename}: {err.strerror}") from err
     base_sha = _image_sha256(base_img)
-    out = io.BytesIO()
-    detools.create_patch(
-        io.BytesIO(base_img), io.BytesIO(new_img), out, compression="heatshrink"
-    )
-    body = out.getvalue()
-    rebuilt = io.BytesIO()
-    detools.apply_patch(io.BytesIO(base_img), io.BytesIO(body), rebuilt)
-    if rebuilt.getvalue() != new_img:
+    body = create_patch(base_img, new_img)
+    if apply_patch(base_img, body) != new_img:
         raise EsphomeError("The delta patch does not rebuild the new image")
     header = bytearray(HEADER_SIZE)
     header[0:4] = DELTA_MAGIC.to_bytes(4, "little")

@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import hashlib
-import io
 from pathlib import Path
 import random
 import runpy
 import sys
 
-import detools
 import pytest
 
 from esphome import delta_patch
@@ -64,11 +62,59 @@ def test_make_patch_header_and_round_trip(
     assert len(patch) < len(new) // 4
     assert delta_patch.new_image_md5(patch) == hashlib.md5(new).hexdigest()
 
-    rebuilt = io.BytesIO()
-    detools.apply_patch(
-        io.BytesIO(base), io.BytesIO(patch[delta_patch.HEADER_SIZE :]), rebuilt
-    )
-    assert rebuilt.getvalue() == new
+    assert delta_patch.apply_patch(base, patch[delta_patch.HEADER_SIZE :]) == new
+
+
+# Made by detools 0.53.1 (create_patch, compression="heatshrink") from _reference_images()
+DETOOLS_PATCH = bytes.fromhex(
+    "04800a44806d20e81fe008f38a6cd78134b57a699ce9bca65960467f007f001e94402030281c120b"
+    "0683c22130a85c321b0e87c42231289c522b168bc62331a8dc723b1e8fc82432291c924b2693c034"
+    "9014864f2404"
+)
+
+
+def _reference_images() -> tuple[bytes, bytes]:
+    rng = random.Random(7)
+    base = bytes(rng.getrandbits(8) for _ in range(600))
+    return base, base[:200] + b"esphome delta" + base[213:500] + bytes(
+        range(40)
+    ) + base[500:]
+
+
+def test_apply_patch_reads_a_detools_patch() -> None:
+    """The applier understands the format detools writes, which esp_delta_ota decodes."""
+    base, new = _reference_images()
+    assert delta_patch.apply_patch(base, DETOOLS_PATCH) == new
+
+
+def test_create_patch_header_matches_detools() -> None:
+    """Patch type, compression, image size and heatshrink parameters are written as detools writes them."""
+    base, new = _reference_images()
+    assert delta_patch.create_patch(base, new)[:4] == DETOOLS_PATCH[:4]
+
+
+@pytest.mark.parametrize(
+    "value", [0, 1, 63, 64, 8191, 8192, 7_246_960, -1, -64, -100_000]
+)
+def test_size_round_trip(value: int) -> None:
+    packed = delta_patch._pack_size(value)
+    assert delta_patch._unpack_size(packed, 0) == (value, len(packed))
+
+
+@pytest.mark.parametrize(
+    ("patch", "match"),
+    [
+        pytest.param(b"\x05\x01\x44", "Not a detools", id="other_compression"),
+        pytest.param(DETOOLS_PATCH[:1], "Not a detools", id="too_short"),
+        pytest.param(b"\x04\x80\x80", "truncated", id="truncated_size"),
+        pytest.param(
+            DETOOLS_PATCH[:-10], "corrupt|truncated|outside", id="truncated_stream"
+        ),
+    ],
+)
+def test_apply_patch_refuses_bad_patches(patch: bytes, match: str) -> None:
+    with pytest.raises(EsphomeError, match=match):
+        delta_patch.apply_patch(_reference_images()[0], patch)
 
 
 def test_main_writes_patch_and_prints_hashes(
@@ -144,25 +190,13 @@ def test_bad_base_is_refused(tmp_path: Path, base: bytes, match: str) -> None:
         delta_patch.make_patch(tmp_path / "base.bin", tmp_path / "new.bin")
 
 
-def test_missing_detools_names_the_package(
-    images: tuple[Path, Path, bytes, bytes, bytes],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    base_path, new_path, *_ = images
-    monkeypatch.setitem(sys.modules, "detools", None)
-    with pytest.raises(EsphomeError, match="pip install detools"):
-        delta_patch.make_patch(base_path, new_path)
-
-
 def test_patch_that_does_not_rebuild_is_refused(
     images: tuple[Path, Path, bytes, bytes, bytes],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The local check catches a patch that would rebuild the wrong image on the device."""
     base_path, new_path, *_ = images
-    monkeypatch.setattr(
-        detools, "apply_patch", lambda base, patch, out: out.write(b"wrong")
-    )
+    monkeypatch.setattr(delta_patch, "apply_patch", lambda base, patch: b"wrong")
     with pytest.raises(EsphomeError, match="does not rebuild"):
         delta_patch.make_patch(base_path, new_path)
 
