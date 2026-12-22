@@ -177,15 +177,36 @@ TEST_F(HttpRequestUpdateTest, ConfigLiteralDuringACheckIsNeverFreed) {
   EXPECT_STREQ(update.get_source_url(), "http://example.invalid/runtime-manifest.json");
 }
 
-TEST_F(HttpRequestUpdateTest, MergeUrlKeepsAbsoluteUrls) {
-  EXPECT_EQ(merge_url("https://cdn.example.com/fw.bin", "https://example.com/dir/manifest.json"),
-            "https://cdn.example.com/fw.bin");
-  // validate_url_() accepts only a lower-case scheme
-  EXPECT_EQ(merge_url("HTTP://cdn.example.com/fw.bin", "https://example.com/dir/manifest.json"),
-            "http://cdn.example.com/fw.bin");
-  EXPECT_EQ(merge_url("HTTPS://cdn.example.com/Fw.bin", "https://example.com/dir/manifest.json"),
-            "https://cdn.example.com/Fw.bin");
-  EXPECT_EQ(merge_url("fw.bin", "HTTPS://Example.com/dir/manifest.json"), "https://Example.com/dir/fw.bin");
+TEST_F(HttpRequestUpdateTest, MergeUrl) {
+  struct Case {
+    const char *path;
+    const char *source;
+    const char *expected;
+  };
+  static constexpr Case CASES[] = {
+      // Absolute URLs are kept; validate_url_() accepts only a lower-case scheme
+      {"https://cdn.example.com/fw.bin", "https://example.com/dir/manifest.json", "https://cdn.example.com/fw.bin"},
+      {"HTTP://cdn.example.com/fw.bin", "https://example.com/dir/manifest.json", "http://cdn.example.com/fw.bin"},
+      {"HTTPS://cdn.example.com/Fw.bin", "https://example.com/dir/manifest.json", "https://cdn.example.com/Fw.bin"},
+      {"fw.bin", "HTTPS://Example.com/dir/manifest.json", "https://Example.com/dir/fw.bin"},
+      // The manifest's query and fragment are ignored
+      {"fw.bin", "https://example.com/dir/manifest.json?token=a/b", "https://example.com/dir/fw.bin"},
+      {"fw.bin", "https://example.com/dir/manifest.json#x/y", "https://example.com/dir/fw.bin"},
+      {"/fw.bin", "https://example.com?token=a/b", "https://example.com/fw.bin"},
+      {"fw.bin", "https://example.com?token=a/b", "https://example.com/fw.bin"},
+      // Host-relative paths
+      {"/fw.bin", "https://example.com/dir/manifest.json", "https://example.com/fw.bin"},
+      {"/fw.bin", "https://example.com", "https://example.com/fw.bin"},
+      // Manifest-relative paths
+      {"fw.bin", "https://example.com/dir/manifest.json", "https://example.com/dir/fw.bin"},
+      {"patches/http-update.delta.bin", "http://example.com/dir/manifest.json",
+       "http://example.com/dir/patches/http-update.delta.bin"},
+      {"updates/patch.bin", "https://example.com", "https://example.com/updates/patch.bin"},
+      // An empty path stays empty
+      {"", "https://example.com/m.json", ""},
+  };
+  for (const auto &c : CASES)
+    EXPECT_EQ(merge_url(c.path, c.source), c.expected) << c.path << " from " << c.source;
 }
 
 // A patch fetched with the full image's credentials must come from the same scheme, host and port
@@ -198,27 +219,6 @@ TEST(HttpRequestOtaSameOrigin, ComparesSchemeHostAndPort) {
   EXPECT_FALSE(same_origin("https://example.com:8443/p.bin", "https://example.com/fw.bin"));
   EXPECT_FALSE(same_origin("https://example.com.evil.net/p.bin", "https://example.com/fw.bin"));
 }
-
-TEST_F(HttpRequestUpdateTest, MergeUrlIgnoresTheManifestQueryAndFragment) {
-  EXPECT_EQ(merge_url("fw.bin", "https://example.com/dir/manifest.json?token=a/b"), "https://example.com/dir/fw.bin");
-  EXPECT_EQ(merge_url("fw.bin", "https://example.com/dir/manifest.json#x/y"), "https://example.com/dir/fw.bin");
-  EXPECT_EQ(merge_url("/fw.bin", "https://example.com?token=a/b"), "https://example.com/fw.bin");
-  EXPECT_EQ(merge_url("fw.bin", "https://example.com?token=a/b"), "https://example.com/fw.bin");
-}
-
-TEST_F(HttpRequestUpdateTest, MergeUrlHostRelativePath) {
-  EXPECT_EQ(merge_url("/fw.bin", "https://example.com/dir/manifest.json"), "https://example.com/fw.bin");
-  EXPECT_EQ(merge_url("/fw.bin", "https://example.com"), "https://example.com/fw.bin");
-}
-
-TEST_F(HttpRequestUpdateTest, MergeUrlManifestRelativePath) {
-  EXPECT_EQ(merge_url("fw.bin", "https://example.com/dir/manifest.json"), "https://example.com/dir/fw.bin");
-  EXPECT_EQ(merge_url("patches/http-update.delta.bin", "http://example.com/dir/manifest.json"),
-            "http://example.com/dir/patches/http-update.delta.bin");
-  EXPECT_EQ(merge_url("updates/patch.bin", "https://example.com"), "https://example.com/updates/patch.bin");
-}
-
-TEST_F(HttpRequestUpdateTest, MergeUrlLeavesEmptyPath) { EXPECT_EQ(merge_url("", "https://example.com/m.json"), ""); }
 
 // The boot check is armed the way call_setup() does, without setup()'s OTA registration, which would take
 // slots of the fixed-size global listener list from the OTA test above

@@ -114,10 +114,10 @@ def ota_esphome_final_validate(config: ConfigType) -> None:
     full_conf = fv.full_config.get()
     full_ota_conf = full_conf[OTA_DOMAIN]
     for ota_conf in full_ota_conf:
-        if ota_conf.get(CONF_PLATFORM) != DOMAIN or CORE.is_esp32:
+        if ota_conf.get(CONF_PLATFORM) != DOMAIN:
             continue
         for option in (CONF_ALLOW_DELTA, CONF_ALLOW_PARTITION_ACCESS):
-            if ota_conf.get(option):
+            if ota_conf.get(option) and not CORE.is_esp32:
                 raise cv.Invalid(f"{option} is only supported on the esp32")
     result = merge_platform_entries(
         full_ota_conf,
