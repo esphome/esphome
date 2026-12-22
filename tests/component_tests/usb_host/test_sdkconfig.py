@@ -88,3 +88,18 @@ def test_control_transfer_size_takes_the_largest_request(
     for size in requests:
         usb_host.request_control_transfer_size(size)
     assert usb_host.control_transfer_size() == expected
+
+
+def test_control_transfer_size_request_reaches_sdkconfig(
+    generate_main: Callable[[str], str],
+) -> None:
+    """The size a client asked for is the one written to the sdkconfig."""
+    usb_host.request_control_transfer_size(4096)
+    generate_main("tests/component_tests/usb_host/usb_host.yaml")
+
+    assert (
+        CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS][
+            "CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE"
+        ]
+        == 4096
+    )
