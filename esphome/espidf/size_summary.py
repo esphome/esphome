@@ -10,7 +10,8 @@ byte-identical to PlatformIO's output:
 
 The format matches ``script/ci_memory_impact_extract.py`` so CI memory
 analysis works unchanged on native ESP-IDF builds. RAM usage comes from
-the DRAM (or unified DIRAM) region of the linker map. Flash used is the
+the DRAM region of the linker map (named DIRAM on unified chips and HP
+SRAM on the ESP32-C5). Flash used is the
 exact image size matching the ``Total image size`` line: json2
 ``total_size`` when present, otherwise derived from the ELF (see
 ``_image_size_from_elf``). Flash total is taken from
@@ -129,11 +130,13 @@ def print_summary(size_json: Path, partitions_csv: Path, firmware_elf: Path) -> 
         for entry in (layout if isinstance(layout, list) else [])
         if isinstance(entry, dict)
     }
-    # Every chip has a DRAM or DIRAM region, so a warning here usually
+    # Every chip has one of these regions, so a warning here usually
     # means the esp_idf_size json schema changed
-    ram_region = regions.get("DRAM") or regions.get("DIRAM")
+    ram_region = regions.get("DRAM") or regions.get("DIRAM") or regions.get("HP SRAM")
     if ram_region is None:
-        _LOGGER.warning("Skipping RAM summary: no DRAM/DIRAM region in %s", size_json)
+        _LOGGER.warning(
+            "Skipping RAM summary: no DRAM/DIRAM/HP SRAM region in %s", size_json
+        )
     elif (
         isinstance(ram_total := ram_region.get("total"), int)
         and ram_total > 0

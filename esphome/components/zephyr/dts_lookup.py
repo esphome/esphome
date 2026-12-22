@@ -402,3 +402,49 @@ def get_rng_node_label(board: str, compat: str) -> str | None:
         return _find_node_label_by_compat(board, compat)
 
     return _cached_for_board(board, ("rng", compat), build)
+
+
+def get_console_uart_label(board: str) -> str | None:
+    """The label of the board's ``zephyr,console`` UART, or None."""
+    node = _get_edt(board).chosen_node("zephyr,console")
+    if node is None or not node.labels:
+        return None
+    return node.labels[0]
+
+
+def get_uart_controller_labels(board: str) -> list[str]:
+    """The board's UART labels, enabled ones first."""
+    return _bus_node_labels(board, "uart")
+
+
+def _discover_uart_node_labels(board: str) -> dict[str, str]:
+    """The board's UART labels by ESPHome name, the label in upper case. USB_CDC is
+    also the first CDC ACM UART, enabled ones first, so it is the one name that can
+    move when an overlay enables another CDC ACM UART."""
+
+    def build() -> dict[str, str]:
+        labels = get_uart_controller_labels(board)
+        cdc_acm = {
+            node.labels[0]
+            for node in _get_edt(board).compat2nodes.get("zephyr,cdc-acm-uart", [])
+            if node.labels
+        }
+        mapping = {label.upper(): label for label in labels}
+        if (usb_cdc := next((x for x in labels if x in cdc_acm), None)) is not None:
+            mapping = {"USB_CDC": usb_cdc, **mapping}
+        return mapping
+
+    return _cached_for_board(board, "uart_map", build)
+
+
+def resolve_uart_node_label(board: str, hw_uart: str) -> str:
+    """The devicetree label of ``hw_uart`` ("USART2", "LPUART1", ...) on ``board``.
+    Runs during code generation, so it raises EsphomeError."""
+    mapping = _discover_uart_node_labels(board)
+    if (label := mapping.get(hw_uart.upper())) is None:
+        raise EsphomeError(
+            f"Board '{board}' has no '{hw_uart}': its devicetree has "
+            f"{len(set(mapping.values()))} UART(s): {', '.join(mapping) or 'none'}"
+        )
+    _LOGGER.debug("%s on board '%s' is %s", hw_uart, board, label)
+    return label
