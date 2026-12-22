@@ -7,3 +7,6 @@ packages:
   uart: !include ../../test_build_components/common/uart/esp8266-ard.yaml
   fingerprint_grow: !include common.yaml
   actions: !include common-actions.yaml
+
+fingerprint_grow:
+  touch_debounce: 300ms

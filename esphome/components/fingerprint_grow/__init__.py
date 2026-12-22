@@ -150,12 +150,10 @@ async def to_code(config):
     await cg.add_pin(var.set_sensing_pin, config.get(CONF_SENSING_PIN))
     await cg.add_pin(var.set_sensor_power_pin, config.get(CONF_SENSOR_POWER_PIN))
 
-    if CONF_IDLE_PERIOD_TO_SLEEP in config:
-        idle_period_to_sleep_ms = config[CONF_IDLE_PERIOD_TO_SLEEP]
-        cg.add(var.set_idle_period_to_sleep_ms(idle_period_to_sleep_ms))
-
-    if CONF_TOUCH_DEBOUNCE in config:
-        cg.add(var.set_touch_debounce_ms(config[CONF_TOUCH_DEBOUNCE]))
+    cg.add_optional(
+        var.set_idle_period_to_sleep_ms, config.get(CONF_IDLE_PERIOD_TO_SLEEP)
+    )
+    cg.add_optional(var.set_touch_debounce_ms, config.get(CONF_TOUCH_DEBOUNCE))
 
     await automation.build_callback_automations(var, config, _CALLBACK_AUTOMATIONS)
 

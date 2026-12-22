@@ -1,4 +1,5 @@
 #include "fingerprint_grow.h"
+#include "esphome/core/application.h"
 #include "esphome/core/gpio.h"
 #include "esphome/core/log.h"
 #include "esphome/core/helpers.h"
@@ -22,7 +23,7 @@ void FingerprintGrowComponent::update_touch_state_() {
     this->touch_confirmed_ = false;
     return;
   }
-  const uint32_t now = millis();
+  const uint32_t now = App.get_loop_component_start_time();
   if (!this->touch_low_) {
     this->touch_low_ = true;
     this->touch_low_since_ms_ = now;
@@ -89,8 +90,8 @@ void FingerprintGrowComponent::setup() {
   // Call pins setup, so we effectively apply the config generated from the yaml file.
   if (this->has_sensing_pin_) {
     this->sensing_pin_->setup();
-  } else {
-    // Touch debouncing needs the sensing pin; without it the component only polls via update()
+  }
+  if (!this->has_sensing_pin_ || this->touch_debounce_ms_ == 0) {
     this->disable_loop();
   }
   if (this->has_power_pin_) {
