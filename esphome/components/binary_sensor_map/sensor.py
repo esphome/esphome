@@ -39,8 +39,15 @@ entry_one_parameter = {
 
 entry_bayesian_parameters = {
     cv.Required(CONF_BINARY_SENSOR): cv.use_id(binary_sensor.BinarySensor),
-    cv.Required(CONF_PROB_GIVEN_TRUE): cv.float_range(min=0, max=1),
-    cv.Required(CONF_PROB_GIVEN_FALSE): cv.float_range(min=0, max=1),
+    # The update divides by prior * p(state|true) + (1 - prior) * p(state|false),
+    # which is zero for some sensor state when any probability sits exactly on
+    # 0 or 1 - the sensor would publish NaN. Keep them strictly inside (0, 1).
+    cv.Required(CONF_PROB_GIVEN_TRUE): cv.float_range(
+        min=0, max=1, min_included=False, max_included=False
+    ),
+    cv.Required(CONF_PROB_GIVEN_FALSE): cv.float_range(
+        min=0, max=1, min_included=False, max_included=False
+    ),
 }
 
 CONFIG_SCHEMA = cv.typed_schema(
@@ -72,7 +79,9 @@ CONFIG_SCHEMA = cv.typed_schema(
             accuracy_decimals=2,
         ).extend(
             {
-                cv.Required(CONF_PRIOR): cv.float_range(min=0, max=1),
+                cv.Required(CONF_PRIOR): cv.float_range(
+                    min=0, max=1, min_included=False, max_included=False
+                ),
                 cv.Required(CONF_OBSERVATIONS): cv.All(
                     cv.ensure_list(entry_bayesian_parameters), cv.Length(min=1, max=64)
                 ),
