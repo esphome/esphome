@@ -25,9 +25,6 @@ OTAResponseTypes IDFOTABackend::begin(size_t image_size, ota::OTAType ota_type) 
     return OTA_RESPONSE_ERROR_UPDATE_BUSY;
 #ifdef USE_OTA_DELTA
   this->delta_ = ota_type == ota::OTA_TYPE_UPDATE_APP_DELTA;
-  this->delta_header_ok_ = false;
-  this->delta_header_len_ = 0;
-  this->delta_error_ = OTA_RESPONSE_OK;
   if (this->delta_)
     ota_type = ota::OTA_TYPE_UPDATE_APP;
 #endif
@@ -184,7 +181,6 @@ OTAResponseTypes IDFOTABackend::write_app_(const uint8_t *data, size_t len) {
   return OTA_RESPONSE_OK;
 }
 
-// Erases the partition 64 KiB ahead of the write cursor; esp_ota_resume() gives a handle that never erases.
 OTAResponseTypes IDFOTABackend::erase_ahead_(size_t len) {
   const size_t end = this->written_ + len;
   if (this->erased_end_ >= end) {

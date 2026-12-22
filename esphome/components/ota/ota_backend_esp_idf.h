@@ -68,6 +68,7 @@ class IDFOTABackend final {
   OTAResponseTypes begin_delta_(size_t image_size);
   OTAResponseTypes delta_write_(const uint8_t *data, size_t len);
   OTAResponseTypes delta_end_();
+  OTAResponseTypes delta_flush_();
   void delta_deinit_();
   static esp_err_t delta_read_cb(uint8_t *buf, size_t size, int src_offset, void *user_data);
   static esp_err_t delta_write_cb(const uint8_t *buf, size_t size, void *user_data);
@@ -87,19 +88,18 @@ class IDFOTABackend final {
   bool md5_set_{false};
 #ifdef USE_OTA_DELTA
   static constexpr size_t DELTA_HEADER_SIZE = 64;
+  static constexpr size_t DELTA_IO_SIZE = 4096;
   bool delta_{false};
   bool delta_header_ok_{false};
+  uint8_t delta_header_len_{0};
   uint8_t delta_header_[DELTA_HEADER_SIZE];
-  size_t delta_header_len_{0};
   void *delta_handle_{nullptr};
   const esp_partition_t *delta_base_{nullptr};
-  OTAResponseTypes delta_error_{OTA_RESPONSE_OK};
-  static constexpr size_t DELTA_IO_SIZE = 4096;
-  uint8_t *delta_rbuf_{nullptr};
+  // Read cache of the running app, then the write buffer (at DELTA_IO_SIZE)
+  RAMUniquePtr<uint8_t[]> delta_buf_;
   size_t delta_rbuf_start_{SIZE_MAX};
-  uint8_t *delta_wbuf_{nullptr};
   size_t delta_wlen_{0};
-  OTAResponseTypes delta_flush_();
+  OTAResponseTypes delta_error_{OTA_RESPONSE_ERROR_DELTA_PATCH};
 #endif
 #ifdef USE_OTA_PARTITIONS
   // Buffer first so it packs tightly after the preceding `bool md5_set_` with no alignment

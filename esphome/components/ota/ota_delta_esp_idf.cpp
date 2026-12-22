@@ -6,9 +6,7 @@
 #include "esphome/core/log.h"
 
 #include <esp_delta_ota.h>
-#include <esp_heap_caps.h>
 #include <algorithm>
-#include <cstdlib>
 #include <cstring>
 
 namespace esphome::ota {
@@ -17,16 +15,11 @@ ESPHOME_LOG_TAG(TAG, "ota");
 
 OTAResponseTypes IDFOTABackend::begin_delta_(size_t image_size) {
   this->delta_base_ = esp_ota_get_running_partition();
-  this->delta_rbuf_ = static_cast<uint8_t *>(heap_caps_malloc(2 * DELTA_IO_SIZE, MALLOC_CAP_SPIRAM));
-  if (this->delta_rbuf_ == nullptr)
-    this->delta_rbuf_ = static_cast<uint8_t *>(malloc(2 * DELTA_IO_SIZE));  // NOLINT
-  if (this->delta_rbuf_ == nullptr) {
+  this->delta_buf_ = RAMAllocator<uint8_t>().make_unique_array_for_overwrite(2 * DELTA_IO_SIZE);
+  if (!this->delta_buf_) {
     ESP_LOGE(TAG, "Delta update: no memory for the I/O buffers");
     return OTA_RESPONSE_ERROR_DELTA_PATCH;
   }
-  this->delta_wbuf_ = this->delta_rbuf_ + DELTA_IO_SIZE;
-  this->delta_rbuf_start_ = SIZE_MAX;
-  this->delta_wlen_ = 0;
   esp_delta_ota_cfg_t cfg{};
   cfg.user_data = this;
   cfg.read_cb_with_user_data = &IDFOTABackend::delta_read_cb;
@@ -51,14 +44,14 @@ esp_err_t IDFOTABackend::delta_read_cb(uint8_t *buf, size_t size, int src_offset
     const size_t block = off - off % DELTA_IO_SIZE;
     if (block != self->delta_rbuf_start_) {
       const size_t n = std::min<size_t>(DELTA_IO_SIZE, self->delta_base_->size - block);
-      esp_err_t err = esp_partition_read(self->delta_base_, block, self->delta_rbuf_, n);
+      esp_err_t err = esp_partition_read(self->delta_base_, block, self->delta_buf_.get(), n);
       if (err != ESP_OK)
         return err;
       self->delta_rbuf_start_ = block;
     }
     const size_t in = off - block;
     const size_t n = std::min<size_t>(size, DELTA_IO_SIZE - in);
-    memcpy(buf, self->delta_rbuf_ + in, n);
+    memcpy(buf, self->delta_buf_.get() + in, n);
     buf += n;
     off += n;
     size -= n;
@@ -70,7 +63,7 @@ esp_err_t IDFOTABackend::delta_write_cb(const uint8_t *buf, size_t size, void *u
   auto *self = static_cast<IDFOTABackend *>(user_data);
   while (size > 0) {
     const size_t n = std::min<size_t>(size, DELTA_IO_SIZE - self->delta_wlen_);
-    memcpy(self->delta_wbuf_ + self->delta_wlen_, buf, n);
+    memcpy(self->delta_buf_.get() + DELTA_IO_SIZE + self->delta_wlen_, buf, n);
     self->delta_wlen_ += n;
     buf += n;
     size -= n;
@@ -83,7 +76,7 @@ esp_err_t IDFOTABackend::delta_write_cb(const uint8_t *buf, size_t size, void *u
 OTAResponseTypes IDFOTABackend::delta_flush_() {
   if (this->delta_wlen_ == 0)
     return OTA_RESPONSE_OK;
-  OTAResponseTypes result = this->write_app_(this->delta_wbuf_, this->delta_wlen_);
+  OTAResponseTypes result = this->write_app_(this->delta_buf_.get() + DELTA_IO_SIZE, this->delta_wlen_);
   this->delta_wlen_ = 0;
   App.feed_wdt();
   if (result != OTA_RESPONSE_OK)
@@ -117,7 +110,7 @@ OTAResponseTypes IDFOTABackend::delta_write_(const uint8_t *data, size_t len) {
   }
   if (i < len && esp_delta_ota_feed_patch(this->delta_handle_, data + i, len - i) != ESP_OK) {
     ESP_LOGE(TAG, "Delta update: applying the patch failed");
-    return this->delta_error_ != OTA_RESPONSE_OK ? this->delta_error_ : OTA_RESPONSE_ERROR_DELTA_PATCH;
+    return this->delta_error_;
   }
   return OTA_RESPONSE_OK;
 }
@@ -127,21 +120,16 @@ void IDFOTABackend::delta_deinit_() {
     esp_delta_ota_deinit(this->delta_handle_);
     this->delta_handle_ = nullptr;
   }
-  free(this->delta_rbuf_);  // NOLINT
-  this->delta_rbuf_ = nullptr;
-  this->delta_wbuf_ = nullptr;
-  this->delta_wlen_ = 0;
-  this->delta_rbuf_start_ = SIZE_MAX;
+  this->delta_buf_.reset();
 }
 
 OTAResponseTypes IDFOTABackend::delta_end_() {
-  esp_err_t derr = this->delta_header_ok_ ? esp_delta_ota_finalize(this->delta_handle_) : ESP_FAIL;
-  if (derr == ESP_OK && this->delta_flush_() != OTA_RESPONSE_OK)
-    derr = ESP_FAIL;
+  const bool ok = this->delta_header_ok_ && esp_delta_ota_finalize(this->delta_handle_) == ESP_OK &&
+                  this->delta_flush_() == OTA_RESPONSE_OK;
   this->delta_deinit_();
-  if (derr != ESP_OK) {
+  if (!ok) {
     ESP_LOGE(TAG, "Delta update: the patch did not complete");
-    return this->delta_error_ != OTA_RESPONSE_OK ? this->delta_error_ : OTA_RESPONSE_ERROR_DELTA_PATCH;
+    return this->delta_error_;
   }
   ESP_LOGI(TAG, "Delta update: rebuilt %zu bytes", this->written_);
   return OTA_RESPONSE_OK;
