@@ -60,6 +60,7 @@ static const LogString *memory_mode_to_string(tsdbmath::MemoryMode mode) {
 // failed probes (to rate limit the warning) live in one function-local instance.
 struct FreeSpaceProbe {
   filesystem::Filesystem *fs{nullptr};
+  uint64_t free_bytes{0};
   uint32_t failures{0};
 };
 
@@ -67,6 +68,10 @@ static FreeSpaceProbe &free_space_state() {
   static FreeSpaceProbe state;
   return state;
 }
+
+// The wait for removable media.
+static constexpr uint32_t MEDIA_TIMER_ID = 0;
+static constexpr uint32_t MEDIA_RETRY_MS = 500;
 
 static_assert(tsdbmath::BLOCK_SIZE == TSDB_BLOCK_SIZE, "esp_tsdb changed TSDB_BLOCK_SIZE");
 static_assert(tsdbmath::BLOCK_HEADER_SIZE == TSDB_BLOCK_HEADER_SIZE, "esp_tsdb changed the block header");
@@ -172,7 +177,7 @@ bool TsdbComponent::sidecar_advanced_() {
   return true;
 }
 
-uint32_t TsdbComponent::newest_sidecar_seq_on_disk_() const {
+uint32_t TsdbComponent::newest_sidecar_seq_on_disk_(bool *wrapped) const {
   const PathBuffer path_buffer = this->format_path_();
   const char *path = path_buffer.data();
   uint32_t newest = 0;
@@ -188,6 +193,10 @@ uint32_t TsdbComponent::newest_sidecar_seq_on_disk_() const {
     const uint32_t seq = tsdbmath::sidecar_slot_seq(buffer, read);
     if (seq > newest)
       newest = seq;
+    if (wrapped != nullptr && seq != 0 &&
+        tsdbmath::sidecar_slot_wrapped(buffer, offsetof(tsdb_header_t, total_records),
+                                       offsetof(tsdb_header_t, max_records)))
+      *wrapped = true;
   }
   return newest;
 }
@@ -226,6 +235,35 @@ bool TsdbComponent::folded_header_matches_() {
 
 void TsdbComponent::setup() {
   this->disable_loop();  // only needed while a storage job runs
+  // Writes and syncs can rewrite most of the file (seconds on a large history), so
+  // they run on their own task instead of stalling the main loop.
+  if (!this->storage_task_.create(TsdbComponent::storage_task_fn, "tsdb_storage", STORAGE_TASK_STACK_SIZE, this,
+                                  STORAGE_TASK_PRIORITY, false)) {
+    this->mark_failed(LOG_STR("no memory for the storage task"));
+    return;
+  }
+  if (!this->waiting_for_media_()) {
+    this->start_();
+    return;
+  }
+  // A card reports its media from loop(), after every setup(): open once it is there.
+  this->status_set_warning(LOG_STR("waiting for the storage media"));
+  this->set_interval(MEDIA_TIMER_ID, MEDIA_RETRY_MS, [this]() {
+    if (this->waiting_for_media_())
+      return;
+    this->cancel_interval(MEDIA_TIMER_ID);
+    this->status_clear_warning();
+    this->start_();
+  });
+}
+
+bool TsdbComponent::waiting_for_media_() {
+  uint64_t total = 0;
+  uint64_t free_bytes = 0;
+  return this->filesystem_->space(total, free_bytes) == filesystem::FsError::FS_ERROR_NO_MEDIA;
+}
+
+void TsdbComponent::start_() {
   if (!this->check_filesystem_()) {
     this->log_init_failure_();
     this->mark_failed(LOG_STR("filesystem not usable"));
@@ -238,12 +276,6 @@ void TsdbComponent::setup() {
   }
   if (this->db_ != nullptr) {
     ESP_LOGI(TAG, "%s: history opened", this->file_.c_str());
-  }
-  // Writes and syncs can rewrite most of the file (seconds on a large history), so
-  // they run on their own task instead of stalling the main loop.
-  if (!this->storage_task_.create(TsdbComponent::storage_task_fn, "tsdb_storage", STORAGE_TASK_STACK_SIZE, this,
-                                  STORAGE_TASK_PRIORITY, false)) {
-    ESP_LOGW(TAG, "%s: no storage task - writing the history on the main loop", this->file_.c_str());
   }
 }
 
@@ -365,7 +397,11 @@ HistoryState TsdbComponent::inspect_history_(const char *path, const LogString *
   }
   // total_records counts every write, yet esp_tsdb 2.4.4 takes more than two rings of them
   // for corruption and rebuilds the header, losing statistics and record order.
-  if (header.max_records > 0 && header.total_records > header.max_records * 2) {
+  // The recovery copies are ahead of the file after a power loss, and the engine would
+  // silently fall back to the older file header.
+  bool wrapped = header.max_records > 0 && header.total_records > header.max_records * 2;
+  this->newest_sidecar_seq_on_disk_(&wrapped);
+  if (wrapped) {
     *reason = LOG_STR("wrapped more than twice, which esp_tsdb 2.4.4 cannot reopen: zakery292/esp_tsdb#11");
     return HistoryState::HISTORY_STATE_UNREADABLE;
   }
@@ -644,21 +680,21 @@ void TsdbComponent::reopen_if_lost_() {
   this->status_clear_warning();
 }
 
-uint64_t TsdbComponent::free_space_probe() {
-  uint64_t total = 0;
-  uint64_t free_bytes = 0;
+uint64_t TsdbComponent::free_space_probe() { return free_space_state().free_bytes; }
+
+// The engine takes a failed probe for a full filesystem and caps the history for good, so
+// free space is read before the write, which is skipped when that fails.
+static bool refresh_free_space() {
   FreeSpaceProbe &state = free_space_state();
-  if (state.fs == nullptr || state.fs->space(total, free_bytes) != filesystem::FsError::FS_ERROR_NONE) {
-    // Fail closed: an unreadable free-space value must not disable min_free_bytes.
-    if (state.failures++ % PROBE_LOG_EVERY == 0) {
-      ESP_LOGW(TAG, "free space could not be read - refusing to grow the database");
-    }
-    return 0;
+  uint64_t total = 0;
+  if (state.fs->space(total, state.free_bytes) == filesystem::FsError::FS_ERROR_NONE) {
+    state.failures = 0;
+    return true;
   }
-  // A working probe clears the failure count, so a new outage warns at once
-  // instead of after PROBE_LOG_EVERY more failures.
-  state.failures = 0;
-  return free_bytes;
+  if (state.failures++ % PROBE_LOG_EVERY == 0) {
+    ESP_LOGW(TAG, "free space could not be read - not writing");
+  }
+  return false;
 }
 
 void TsdbComponent::loop() {
@@ -869,15 +905,10 @@ void TsdbComponent::flush_(bool force) {
   this->start_job_(StorageJob::STORAGE_JOB_SYNC);
 }
 
-// Hands the database to the storage task, or does the job here when there is no task.
+// Hands the database to the storage task.
 void TsdbComponent::start_job_(StorageJob job) {
   this->job_ = job;
   this->storage_state_.store(static_cast<uint8_t>(StorageState::STORAGE_STATE_RUNNING), std::memory_order_release);
-  if (!this->storage_task_.is_created()) {
-    this->run_job_();
-    this->consume_job_result_();
-    return;
-  }
   this->enable_loop();
   xTaskNotify(this->storage_task_.get_handle(), 1, eSetValueWithOverwrite);
 }
@@ -889,6 +920,10 @@ void TsdbComponent::run_job_() {
   this->job_durable_ = false;
   switch (this->job_) {
     case StorageJob::STORAGE_JOB_WRITE:
+      if (this->min_free_bytes_ > 0 && !refresh_free_space()) {
+        this->job_error_ = ESP_ERR_NOT_FINISHED;
+        break;
+      }
       this->job_error_ = tsdb_write_h(db, this->pending_timestamp_, this->values_.data());
       // The record block is in the file, but its durable header slot write can fail without
       // the engine reporting it; a reboot would then drop the record from the history.
@@ -939,6 +974,8 @@ void TsdbComponent::consume_job_result_() {
 
 void TsdbComponent::finish_sync_() {
   if (this->job_error_ == ESP_OK && this->job_durable_) {
+    if (this->sync_failed_)
+      this->status_clear_warning();
     this->sync_failed_ = false;
     this->dirty_ = false;
     ESP_LOGD(TAG, "%s: synced after %" PRIu32 " writes", this->file_.c_str(), this->writes_);

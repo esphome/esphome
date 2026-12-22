@@ -94,6 +94,9 @@ class TsdbComponent final : public PollingComponent {
   void set_column_source(size_t index, sensor::Sensor *source);
 
  protected:
+  bool waiting_for_media_();
+  // Checks the filesystem and opens the history, once the media is there.
+  void start_();
   bool check_filesystem_();
   bool open_database_();
   HistoryState inspect_history_(const char *path, const LogString **reason) const;
@@ -126,7 +129,8 @@ class TsdbComponent final : public PollingComponent {
   PathBuffer format_path_() const;
   bool remove_sidecars_();
   bool sidecar_advanced_();
-  uint32_t newest_sidecar_seq_on_disk_() const;
+  // wrapped, when given, reports a slot esp_tsdb would reject for its record count.
+  uint32_t newest_sidecar_seq_on_disk_(bool *wrapped = nullptr) const;
   bool read_disk_header_(tsdb_header_t *header) const;
   bool folded_header_matches_();
   static uint64_t free_space_probe();

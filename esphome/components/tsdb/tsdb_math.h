@@ -92,6 +92,14 @@ inline uint32_t sidecar_slot_seq(const uint8_t *buffer, size_t length) {
   return seq;
 }
 
+// Whether an accepted slot counts more than two rings of records, which the engine rejects.
+// total_at and max_at are the places of those fields in the header the slot carries.
+inline bool sidecar_slot_wrapped(const uint8_t *buffer, size_t total_at, size_t max_at) {
+  const uint8_t *header = buffer + (read_u32_le(buffer) == SIDECAR1_MAGIC ? 12 : 16);
+  const uint32_t max_records = read_u32_le(header + max_at);
+  return max_records > 0 && read_u32_le(header + total_at) > max_records * 2ULL;
+}
+
 inline bool is_missing(float value) { return !std::isfinite(value); }
 constexpr bool is_valid_timestamp(uint32_t timestamp) { return timestamp >= MIN_VALID_TIMESTAMP; }
 constexpr uint32_t record_bytes(uint32_t columns) { return TIMESTAMP_BYTES + COLUMN_BYTES * columns; }
