@@ -121,15 +121,17 @@ void HostUartComponent::setup() {
     return;
   }
   fcntl(this->file_descriptor_, F_SETFL, 0);
-  this->apply_settings_();
+  this->settings_applied_ = this->apply_settings_();
 }
 
 void HostUartComponent::load_settings(bool dump_config) {
+  this->settings_applied_ = false;
   if (this->file_descriptor_ == -1) {
     ESP_LOGW(TAG, "Port not open, settings not applied");
     return;
   }
-  if (this->apply_settings_() && dump_config) {
+  this->settings_applied_ = this->apply_settings_();
+  if (this->settings_applied_ && dump_config) {
     this->dump_config();
   }
 }

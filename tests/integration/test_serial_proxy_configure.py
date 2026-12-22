@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import sys
 import termios
 
 from aioesphomeapi import SerialProxyStatus
@@ -54,10 +55,25 @@ async def test_serial_proxy_configure(
             assert attrs[CFLAG] & termios.CRTSCTS
 
             # And back again
-            await client.serial_proxy_configure_await_response(0, 9600)
+            result = await client.serial_proxy_configure_await_response(0, 9600)
+            assert result is not None
+            assert result.status == SerialProxyStatus.OK
             attrs = termios.tcgetattr(device_fd)
             assert attrs[ISPEED] == attrs[OSPEED] == termios.B9600
             assert not attrs[CFLAG] & (termios.CSTOPB | termios.CRTSCTS)
+
+            # Linux has no 250000 baud, macOS takes any number. Asking twice checks
+            # that the refused settings aren't taken for the current ones.
+            if sys.platform == "linux":
+                for _ in range(2):
+                    result = await client.serial_proxy_configure_await_response(
+                        0, 250000, stop_bits=2
+                    )
+                    assert result is not None
+                    assert result.status == SerialProxyStatus.ERROR
+                attrs = termios.tcgetattr(device_fd)
+                assert attrs[ISPEED] == attrs[OSPEED] == termios.B9600
+                assert not attrs[CFLAG] & termios.CSTOPB
     finally:
         pty_link.unlink()
         os.close(controller_fd)

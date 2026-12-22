@@ -241,6 +241,9 @@ class UARTComponent {
 #ifdef USE_HOST
   // Virtual and mock UARTs on host have no port to apply settings to, so overriding this is optional.
   virtual void load_settings(bool dump_config) {}
+  // Whether the last load_settings() reached the port. A host port can refuse settings, such as a baud rate
+  // the system doesn't have.
+  virtual bool settings_applied() const { return true; }
 #else
   virtual void load_settings(bool dump_config) = 0;
 #endif

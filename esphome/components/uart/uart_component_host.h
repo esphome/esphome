@@ -24,6 +24,7 @@ class HostUartComponent final : public UARTComponent, public Component {
   /// Apply the current baud rate, data bits, parity, stop bits and flow control to the open port.
   void load_settings(bool dump_config) override;
   using UARTComponent::load_settings;  // also bring in the no-arg overload for convenience
+  bool settings_applied() const override { return this->settings_applied_; }
   /// Drive DTR/RTS. Returns false when the port is closed or the ioctl fails.
   bool set_modem_control(bool dtr, bool rts);
   bool get_dtr() const;
@@ -39,6 +40,7 @@ class HostUartComponent final : public UARTComponent, public Component {
   std::string first_error_;
   int file_descriptor_ = -1;
   bool has_peek_{false};
+  bool settings_applied_{false};
   uint8_t peek_byte_;
 };
 
