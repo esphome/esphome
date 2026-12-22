@@ -34,4 +34,4 @@ filelock==4.6.2  # inter-process locks (PlatformIO cache heal, git clone cache);
 pyparsing >= 3.3.4
 
 # For autocompletion
-argcomplete>=3.9.1
+argcomplete>=3.9.3
