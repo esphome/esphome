@@ -108,6 +108,12 @@ bool PZEMAC::on_no_response(std::span<const uint8_t> request_pdu) {
 
 void PZEMAC::on_custom_response(std::span<const uint8_t> request_pdu, std::span<const uint8_t> response_pdu,
                                 modbus::ResponseStatus status) {
+  // Modbus routes non-standard replies, including a mismatched register count, here.
+  if (!request_pdu.empty() && request_pdu[0] == static_cast<uint8_t>(modbus::FunctionCode::READ_INPUT_REGISTERS)) {
+    this->handle_read_failure_(LOG_STR("Ignoring malformed measurement response"));
+    return;
+  }
+
   // The only custom request this component sends is the energy reset; acknowledge its echo here so
   // the default unhandled-response warning stays meaningful.
   if (!request_pdu.empty() && request_pdu[0] == PZEM_CMD_RESET_ENERGY) {
@@ -125,7 +131,7 @@ void PZEMAC::update() { this->read_input_registers(0, PZEM_REGISTER_COUNT); }
 
 void PZEMAC::handle_read_failure_(const LogString *message) {
   this->status_set_warning(message);
-  if (!this->zero_on_timeout_ || this->timeout_published_)
+  if (!this->zero_on_timeout_)
     return;
 
   // Manual section 5.1 requires external 5 V for the passive TTL interface:
@@ -144,8 +150,11 @@ void PZEMAC::handle_read_failure_(const LogString *message) {
   if (interval == SCHEDULER_DONT_RUN || elapsed <= 2ULL * interval)
     return;
 
-  this->timeout_published_ = true;
-  ESP_LOGW(TAG, "PZEM AC Addr 0x%02X: No valid measurement, publishing zeros", this->address_);
+  if (!this->timeout_published_) {
+    this->timeout_published_ = true;
+    ESP_LOGW(TAG, "PZEM AC Addr 0x%02X: No valid measurement, publishing zeros", this->address_);
+  }
+  // Keep feeding zeros to the sensor filters, which may discard the first zero (e.g. throttle).
   if (this->voltage_sensor_ != nullptr)
     this->voltage_sensor_->publish_state(0.0f);
   if (this->current_sensor_ != nullptr)
