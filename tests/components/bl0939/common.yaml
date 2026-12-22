@@ -35,5 +35,6 @@ sensor:
     anti_creep_threshold: 255
     current_2:
       name: BL0939 Current With Maximum Anti-Creep
-    power_factor_2:
-      name: BL0939 Power Factor Channel 2 Only
+    line_frequency: 60Hz
+    phase_angle_2:
+      name: BL0939 Phase Angle Channel 2 Only

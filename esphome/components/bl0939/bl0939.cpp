@@ -26,6 +26,13 @@ static constexpr uint8_t BL0939_REG_SOFT_RESET = 0x19;
 static constexpr uint8_t BL0939_REG_USR_WRPROT = 0x1A;
 static constexpr uint8_t BL0939_REG_TPS_CTRL = 0x1B;
 
+// MODE as written by the init sequence (CF pin as alarm output) with AC_FREQ_SEL (bit 9) set for 60 Hz mains.
+static constexpr uint8_t BL0939_MODE_60HZ_MIDDLE = 0x12;
+
+// A full read (packet plus both phase angle registers) takes about 150 ms at 4800 baud.
+static constexpr uint32_t READ_TIMEOUT_ID = 0;
+static constexpr uint32_t READ_TIMEOUT_MS = 500;
+
 static constexpr uint8_t BL0939_INIT[6][6] PROGMEM = {
     // Reset to default
     {BL0939_WRITE_COMMAND, BL0939_REG_SOFT_RESET, 0x5A, 0x5A, 0x5A, 0x33},
@@ -40,8 +47,16 @@ static constexpr uint8_t BL0939_INIT[6][6] PROGMEM = {
     // 0x181C = Half cycle, Fast RMS threshold 6172
     {BL0939_WRITE_COMMAND, BL0939_REG_IB_FAST_RMS_CTRL, 0x1C, 0x18, 0x00, 0x08}};
 
+// Power factor is active power over apparent power. With no load at all (the chip's anti-creep zeroes both),
+// it is reported as 1, as the cse7766 does.
+static float power_factor(float active_power, float apparent_power) {
+  if (apparent_power > 0.0f)
+    return clamp(active_power / apparent_power, -1.0f, 1.0f);
+  return active_power == 0.0f ? 1.0f : NAN;
+}
+
 void BL0939::loop() {
-  const bool channel_b_angle = this->phase_angle_2_sensor_ != nullptr || this->power_factor_2_sensor_ != nullptr;
+  const bool channel_2_angle = this->phase_angle_2_sensor_ != nullptr;
   switch (this->read_state_) {
     case BL0939ReadState::BL0939_READ_STATE_IDLE:
       break;
@@ -50,43 +65,47 @@ void BL0939::loop() {
       if (this->available() < sizeof(DataPacket))
         return;
       this->read_packet_();
-      if (this->phase_angle_1_sensor_ != nullptr || this->power_factor_1_sensor_ != nullptr) {
+      if (this->phase_angle_1_sensor_ != nullptr) {
         this->request_register_(BL0939_REG_A_CORNER, BL0939ReadState::BL0939_READ_STATE_A_CORNER);
-      } else if (channel_b_angle) {
+      } else if (channel_2_angle) {
         this->request_register_(BL0939_REG_B_CORNER, BL0939ReadState::BL0939_READ_STATE_B_CORNER);
       } else {
-        this->read_state_ = BL0939ReadState::BL0939_READ_STATE_IDLE;
+        this->finish_read_();
       }
       break;
     case BL0939ReadState::BL0939_READ_STATE_A_CORNER:
-      if (!this->read_corner_(BL0939_REG_A_CORNER, this->phase_angle_1_sensor_, this->power_factor_1_sensor_))
+      if (!this->read_corner_(BL0939_REG_A_CORNER, 1, this->phase_angle_1_sensor_))
         return;
-      if (channel_b_angle) {
+      if (channel_2_angle) {
         this->request_register_(BL0939_REG_B_CORNER, BL0939ReadState::BL0939_READ_STATE_B_CORNER);
       } else {
-        this->read_state_ = BL0939ReadState::BL0939_READ_STATE_IDLE;
+        this->finish_read_();
       }
       break;
     case BL0939ReadState::BL0939_READ_STATE_B_CORNER:
-      if (!this->read_corner_(BL0939_REG_B_CORNER, this->phase_angle_2_sensor_, this->power_factor_2_sensor_))
+      if (!this->read_corner_(BL0939_REG_B_CORNER, 2, this->phase_angle_2_sensor_))
         return;
-      this->read_state_ = BL0939ReadState::BL0939_READ_STATE_IDLE;
+      this->finish_read_();
       break;
   }
-  if (this->read_state_ == BL0939ReadState::BL0939_READ_STATE_IDLE)
-    this->disable_loop();
+}
+
+void BL0939::finish_read_() {
+  this->cancel_timeout(READ_TIMEOUT_ID);
+  this->read_state_ = BL0939ReadState::BL0939_READ_STATE_IDLE;
+  this->disable_loop();
 }
 
 void BL0939::read_packet_() {
   DataPacket buffer;
   this->read_array(buffer.raw, sizeof(buffer.raw));
-  if (validate_checksum(&buffer)) {
+  if (this->status_comm_result(validate_checksum(&buffer))) {
     this->received_package_(&buffer);
   }
 }
 
 // Returns false while the 4-byte register answer (data low, middle, high, checksum) is still incomplete.
-bool BL0939::read_corner_(uint8_t reg, sensor::Sensor *phase_angle_sensor, sensor::Sensor *power_factor_sensor) {
+bool BL0939::read_corner_(uint8_t reg, uint8_t channel_bit, sensor::Sensor *phase_angle_sensor) {
   uint8_t answer[4];
   if (this->available() < sizeof(answer))
     return false;
@@ -94,15 +113,18 @@ bool BL0939::read_corner_(uint8_t reg, sensor::Sensor *phase_angle_sensor, senso
   const uint8_t checksum = sum_bytes(answer, 3, BL0939_READ_COMMAND + reg) ^ 0xFF;
   if (checksum != answer[3]) {
     ESP_LOGW(TAG, "Register 0x%02X invalid checksum! 0x%02X != 0x%02X", reg, checksum, answer[3]);
+    this->status_set_warning();
     return true;
   }
-  float angle = encode_uint16(answer[1], answer[0]) * BL0939_CORNER_TO_DEGREES;
-  // The register counts over a whole mains period, so 0 to 360 degrees; report -180 to 180.
-  if (angle > 180.0f)
-    angle -= 360.0f;
+  float angle = NAN;
+  if (this->channels_with_current_ & channel_bit) {
+    angle = encode_uint16(answer[1], answer[0]) * (360.0f * this->line_frequency_ / BL0939_CORNER_CLOCK_HZ);
+    // The register counts over a whole mains period, so 0 to 360 degrees; report -180 to 180.
+    if (angle > 180.0f)
+      angle -= 360.0f;
+  }
   ESP_LOGV(TAG, "Register 0x%02X: phase angle %f°", reg, angle);
-  PUBLISH_STATE(phase_angle_sensor, angle);
-  PUBLISH_STATE(power_factor_sensor, cosf(angle * static_cast<float>(M_PI) / 180.0f));
+  phase_angle_sensor->publish_state(angle);
   return true;
 }
 
@@ -122,10 +144,27 @@ bool BL0939::validate_checksum(const DataPacket *data) {
 }
 
 void BL0939::update() {
-  // Start a new read sequence; whatever is left of an unfinished one is dropped.
+  if (this->read_state_ != BL0939ReadState::BL0939_READ_STATE_IDLE) {
+    ESP_LOGV(TAG, "Previous read still running, skipping this update");
+    return;
+  }
   this->discard_available();
   this->request_register_(BL0939_FULL_PACKET, BL0939ReadState::BL0939_READ_STATE_PACKET);
+  this->set_timeout(READ_TIMEOUT_ID, READ_TIMEOUT_MS, [this]() {
+    ESP_LOGW(TAG, "No complete answer from BL0939");
+    this->status_set_warning();
+    this->discard_available();
+    this->read_state_ = BL0939ReadState::BL0939_READ_STATE_IDLE;
+    this->disable_loop();
+  });
   this->enable_loop();
+}
+
+void BL0939::write_register_(uint8_t reg, uint8_t low, uint8_t middle, uint8_t high) {
+  uint8_t cmd[6] = {BL0939_WRITE_COMMAND, reg, low, middle, high, 0x00};
+  cmd[5] = sum_bytes(cmd, sizeof(cmd) - 1) ^ 0xFF;
+  this->write_array(cmd, sizeof(cmd));
+  delay(1);
 }
 
 void BL0939::setup() {
@@ -135,16 +174,14 @@ void BL0939::setup() {
     this->write_array(cmd, sizeof(cmd));
     delay(1);
   }
-  if (this->anti_creep_threshold_ != BL0939_DEFAULT_ANTI_CREEP_THRESHOLD) {
-    uint8_t creep_cmd[6] = {BL0939_WRITE_COMMAND, BL0939_REG_WA_CREEP, this->anti_creep_threshold_, 0x00, 0x00, 0x00};
-    creep_cmd[5] = sum_bytes(creep_cmd, sizeof(creep_cmd) - 1) ^ 0xFF;
-    this->write_array(creep_cmd, sizeof(creep_cmd));
-    delay(1);
-  }
+  if (this->anti_creep_threshold_ != BL0939_DEFAULT_ANTI_CREEP_THRESHOLD)
+    this->write_register_(BL0939_REG_WA_CREEP, this->anti_creep_threshold_, 0x00, 0x00);
+  if (this->line_frequency_ == 60)
+    this->write_register_(BL0939_REG_MODE, 0x00, BL0939_MODE_60HZ_MIDDLE, 0x00);
   this->flush();
 }
 
-void BL0939::received_package_(const DataPacket *data) const {
+void BL0939::received_package_(const DataPacket *data) {
   // Bad header
   if (data->frame_header != BL0939_PACKET_HEADER) {
     ESP_LOGI(TAG, "Invalid data. Header mismatch: %d", data->frame_header);
@@ -170,6 +207,11 @@ void BL0939::received_package_(const DataPacket *data) const {
   PUBLISH_STATE(this->energy_1_sensor_, a_energy_consumption);
   PUBLISH_STATE(this->energy_2_sensor_, b_energy_consumption);
   PUBLISH_STATE(this->energy_total_sensor_, total_energy_consumption);
+  if (this->power_factor_1_sensor_ != nullptr)
+    this->power_factor_1_sensor_->publish_state(power_factor(a_watt, v_rms * ia_rms));
+  if (this->power_factor_2_sensor_ != nullptr)
+    this->power_factor_2_sensor_->publish_state(power_factor(b_watt, v_rms * ib_rms));
+  this->channels_with_current_ = (ia_rms > 0.0f ? 1 : 0) | (ib_rms > 0.0f ? 2 : 0);
 
   if (this->internal_temperature_sensor_ != nullptr) {
     const uint16_t raw_temperature = encode_uint16(data->tps1.h, data->tps1.l) & 0x3FF;
@@ -187,10 +229,11 @@ void BL0939::dump_config() {  // NOLINT(readability-function-cognitive-complexit
   ESP_LOGCONFIG(TAG,
                 "BL0939:\n"
                 "  Mode: %s\n"
+                "  Line frequency: %u Hz\n"
                 "  Anti-creep threshold: %u",
                 this->mode_ == BL0939Mode::BL0939_MODE_CURRENT_TRANSFORMER ? LOG_STR_LITERAL("current_transformer")
                                                                            : LOG_STR_LITERAL("direct"),
-                this->anti_creep_threshold_);
+                this->line_frequency_, this->anti_creep_threshold_);
   LOG_SENSOR("", "Voltage", this->voltage_sensor_);
   LOG_SENSOR("", "Current 1", this->current_1_sensor_);
   LOG_SENSOR("", "Current 2", this->current_2_sensor_);
