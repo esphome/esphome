@@ -673,6 +673,10 @@ def final_validation(config: ConfigType) -> None:
     # Validate connection slots usage
     max_connections = config.get(CONF_MAX_CONNECTIONS, DEFAULT_MAX_CONNECTIONS)
     validate_connection_slots(max_connections)
+    # Each connection slot is one registered GATT client
+    _get_queue().reserve = queue_reserve(
+        len(CORE.data.get(DOMAIN, {}).get(KEY_USED_CONNECTION_SLOTS, []))
+    )
 
     # Check if hosted bluetooth is being used
     if ESP32_HOSTED_DOMAIN in full_config:
@@ -751,6 +755,19 @@ FINAL_VALIDATE_SCHEMA = final_validation
 # was larger with PSRAM
 BLE_QUEUE_SIZE = 88
 BLE_QUEUE_SIZE_PSRAM = 100
+# Slots above the advertisement and notification limit, kept for scan and link state changes (ble.cpp). Bluedroid
+# sends each link's disconnect to every GATT client, so a link going down costs clients + 1 events (with the CLOSE)
+# and all links can drop at once; 4 more cover a scan stop and restart. Up to 3 clients fit in the minimum, and
+# more clients grow the queue instead of shrinking the advertisement share.
+BLE_QUEUE_MIN_RESERVE = 16
+
+
+def queue_reserve(clients: int) -> int:
+    """Events kept free for state changes with `clients` GATT clients, each holding at most one link."""
+    clients = min(clients, IDF_MAX_CONNECTIONS)
+    return max(BLE_QUEUE_MIN_RESERVE, 4 + clients * (clients + 1))
+
+
 # Size of one BLEEvent; ble.cpp checks it on the word-only build
 BLE_EVENT_SIZE = 84
 WORD_ONLY_EVENTS = "USE_ESP32_BLE_WORD_ONLY_EVENTS"
@@ -759,6 +776,7 @@ WORD_ONLY_EVENTS = "USE_ESP32_BLE_WORD_ONLY_EVENTS"
 @dataclass
 class _QueueData:
     size: int = BLE_QUEUE_SIZE
+    reserve: int = BLE_QUEUE_MIN_RESERVE
 
 
 _get_queue = core_data_accessor(f"{DOMAIN}_queue", _QueueData)
@@ -789,8 +807,10 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_ESP32_BLE_MAX_CONNECTIONS", max_connections)
 
     request_bluetooth()
-    queue_size = _get_queue().size
+    queue = _get_queue()
+    queue_size = queue.size + queue.reserve - BLE_QUEUE_MIN_RESERVE
     cg.add_define("ESPHOME_ESP32_BLE_QUEUE_SIZE", queue_size)
+    cg.add_define("ESPHOME_ESP32_BLE_QUEUE_RESERVE", queue.reserve)
     # Pool the events in the original ESP32's 32-bit-only IRAM heap when it holds them; with PSRAM they stay put
     cg.word_only_feature(
         WORD_ONLY_EVENTS, BLE_EVENT_SIZE, count=queue_size - 1, psram=True

@@ -58,8 +58,8 @@ ESPHOME_LOG_TAG(TAG, "esp32_ble");
 
 // Advertisements and notifications arrive unasked and stop here, so the last slots keep room for state changes and
 // replies; losing one of those (a scan stop, a link open or close) leaves the scanner or a client stuck until reboot.
-// 16 holds a scan stop and restart plus the open, connect, MTU, discovery complete and close events of two links.
-static constexpr uint8_t BULK_EVENT_QUEUE_LIMIT = MAX_BLE_QUEUE_SIZE - 1 - 16;
+// The reserve grows with the number of GATT clients (queue_reserve() in __init__.py).
+static constexpr uint8_t BULK_EVENT_QUEUE_LIMIT = MAX_BLE_QUEUE_SIZE - 1 - ESPHOME_ESP32_BLE_QUEUE_RESERVE;
 #ifdef ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD
 static_assert(BULK_EVENT_QUEUE_LIMIT > ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD,
               "scan wake must fire below the bulk limit");
