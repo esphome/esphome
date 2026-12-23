@@ -9,7 +9,7 @@ def test_startup_events_after_listeners_installed(
     component_config_path: Callable[[str], Path],
 ) -> None:
     main_cpp = generate_main(component_config_path("startup_events.yaml"))
-    install = main_cpp.index("esphome::callback_blocks_install(")
+    install = main_cpp.index("esphome::install_flash_callbacks(")
     before, after = main_cpp[:install], main_cpp[install:]
     # The text's initial publish reaches text_button through on_value
     assert "lv_text->publish_state(" in after
