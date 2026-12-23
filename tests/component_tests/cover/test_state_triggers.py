@@ -23,14 +23,13 @@ def test_state_triggers_share_one_callback(
         "::door->current_operation == cover::COVER_OPERATION_OPENING",
         "::door->current_operation == cover::COVER_OPERATION_IDLE",
     ]
-    for check in checks:
-        # Each state has its own previous value, stored before any automation runs
-        match = re.search(rf"bool (door_now\w*) = \({re.escape(check)}\);", body)
-        assert match is not None, check
-        now = match.group(1)
-        was = now.replace("now", "was")
-        last = now.replace("now", "last")
-        assert f"if ({last} == {now} && {now} && !{was})" in body
+    # Each state watches its own value: one previous value and one edge test each
+    assert len(re.findall(r"static bool door_last\w*;", body)) == len(checks)
+    edges = re.findall(
+        r"if \(\(\((door_last\w*) == (door_now\w*)\) && \((door_now\w*) && \(!(door_was\w*)\)\)\)\)",
+        body,
+    )
+    assert len(edges) == len(checks)
     positions = [body.index(f"({check})") for check in checks]
     assert positions == sorted(positions)
     assert "Trigger" not in main_cpp

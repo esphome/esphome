@@ -34,6 +34,7 @@ from esphome.const import (
 from esphome.core import CORE, ID, EsphomeError, HexInt, Lambda
 from esphome.cpp_generator import (
     AssignmentExpression,
+    BinOpExpression,
     CallExpression,
     Expression,
     LambdaExpression,
@@ -2615,19 +2616,31 @@ async def build_automation_lists(
             cg.add(getattr(parent, f"add_{entry.conf_key}_automation")(obj))
 
 
-# Filters for GroupedAutomation: CHANGE_TRIGGER.entered, .left or .changed.
-# Fully qualified, under esphome::internal, so no YAML id can clash with them.
+# The changed filter for GroupedAutomation: CHANGE_TRIGGER.changed.
+# Fully qualified, under esphome::internal, so no YAML id can clash with it.
 CHANGE_TRIGGER = (
     cg.global_ns.namespace("esphome").namespace("internal").namespace("change_trigger")
 )
-_BOOL_FILTERS = (str(CHANGE_TRIGGER.entered), str(CHANGE_TRIGGER.left))
 
 
 @dataclass(frozen=True, slots=True)
-class enters:  # noqa: N801  # pylint: disable=invalid-name
-    """A GroupedAutomation filter: runs when the watched value becomes ``target``."""
+class Edge:
+    """A GroupedAutomation filter: runs when the watched value becomes ``target``.
+
+    The previous value starts at zero, so a target of zero does not run on the first publish.
+    """
 
     target: SafeExpType
+
+
+def enters(target: SafeExpType) -> Edge:
+    """The filter running an automation when the watched value becomes ``target``."""
+    return Edge(target)
+
+
+# A bool watched value turning true, and false
+ENTERED = Edge(True)
+LEFT = Edge(False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2637,8 +2650,8 @@ class GroupedAutomation:
     conf_key: str
     # Reads the value from the parent; read again for args, so a plain read with no side effects
     watched: Callable[[MockObj], Expression] | None = None
-    # (last, value) -> condition that updates last, or enters(target)
-    filter: Callable[[MockObj, Expression], Expression] | enters | None = None
+    # (last, value) -> condition that updates last, or an Edge
+    filter: Callable[[MockObj, Expression], Expression] | Edge | None = None
     # Type of last; defaults to the first arg's type, else bool
     last_type: SafeExpType | None = None
     args: TemplateArgsType = field(default_factory=list)
@@ -2662,13 +2675,14 @@ class GroupedAutomation:
         # A view type such as StringRef passes, with the lifetime rule on changed() in automation.h
         if self.args and any(c in str(cg.safe_exp(self.args[0][0])) for c in "&*"):
             raise ValueError(f"{self.conf_key}: the arg type must be a value type")
-        # Without args or last_type the copy is a bool, which only suits entered and left
+        # Without args or last_type the copy is a bool, which only suits ENTERED and LEFT
         if (
             self.filter is not None
             and not self.args
             and self.last_type is None
-            and not isinstance(self.filter, enters)
-            and str(self.filter) not in _BOOL_FILTERS
+            and not (
+                isinstance(self.filter, Edge) and isinstance(self.filter.target, bool)
+            )
         ):
             raise ValueError(f"{self.conf_key}: this filter needs args or last_type")
 
@@ -2680,7 +2694,7 @@ class _CallbackGroup:
     statics: list[Statement] = field(default_factory=list)
     # (filter or None, automation function), in run order
     calls: list[tuple[str | None, MockObj]] = field(default_factory=list)
-    # (watched value, type) of an edge filter -> (newest value, value before this call, value in this call)
+    # (watched value, type) -> (last, was, now) of its edges
     edges: dict[tuple[str, str], tuple[MockObj, MockObj, MockObj]] = field(
         default_factory=dict
     )
@@ -2698,21 +2712,15 @@ def _condition(
     group: _CallbackGroup,
     parent: MockObj,
     entry: GroupedAutomation,
-    index: int,
     value: Expression,
 ) -> str:
-    """The test an automation runs behind.
-
-    Edge filters (entered, left, enters) share one previous value per watched value, stored before any automation
-    runs. An action that publishes again runs the callback inside this one, which then sees every edge, and this call
-    skips every edge once the value has moved since.
-    """
+    """The test an automation runs behind; edges share one previous value per watched value, stored first."""
     if entry.last_type is not None:
         last_type = cg.safe_exp(entry.last_type)
     else:
         last_type = cg.safe_exp(entry.args[0][0] if entry.args else cg.bool_)
-    if not isinstance(entry.filter, enters) and str(entry.filter) not in _BOOL_FILTERS:
-        last = _variable(f"{parent}_{entry.conf_key}_{index}_last", last_type)
+    if not isinstance(entry.filter, Edge):
+        last = _variable(f"{parent}_{entry.conf_key}_last", last_type)
         group.statics.append(
             cg.statement(
                 VariableDeclarationExpression(last_type, "", last, static=True)
@@ -2734,14 +2742,15 @@ def _condition(
             cg.statement(AssignmentExpression(None, None, last, now)),
         ]
     last, was, now = edge
-    if isinstance(entry.filter, enters):
-        target = cg.safe_exp(entry.filter.target)
-        edge_test = f"{now} == {target} && {was} != {target}"
-    elif str(entry.filter) == str(CHANGE_TRIGGER.entered):
-        edge_test = f"{now} && !{was}"
+    target = entry.filter.target
+    if target is True:
+        edge_test = BinOpExpression(now, "&&", UnaryOpExpression("!", was))
+    elif target is False:
+        edge_test = BinOpExpression(UnaryOpExpression("!", now), "&&", was)
     else:
-        edge_test = f"!{now} && {was}"
-    return f"{last} == {now} && {edge_test}"
+        edge_test = BinOpExpression(now == target, "&&", was != target)
+    # A publish from inside an earlier automation already ran this edge in its own call
+    return str(BinOpExpression(last == now, "&&", edge_test))
 
 
 def _group_callback(
@@ -2787,13 +2796,13 @@ async def build_grouped_callback_automations(
             if entry.args
             else None
         )
-        for index, conf in enumerate(config.get(entry.conf_key, [])):
+        for conf in config.get(entry.conf_key, []):
             target = await build_trigger_callback(
                 entry.args, conf, [], forward=forward, when=entry.when, parent=parent
             )
             condition = None
             if entry.filter is not None:
-                condition = _condition(group, parent, entry, index, value)
+                condition = _condition(group, parent, entry, value)
             group.calls.append((condition, target))
     for method, group in groups.items():
         if group.calls:
