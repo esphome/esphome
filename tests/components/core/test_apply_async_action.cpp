@@ -253,6 +253,7 @@ TEST(ApplyAsyncWaitUntilAction, PendingTimeoutKeepsWaiting) {
   f.list_.play(&f.state_);
   EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2}));
   EXPECT_TRUE(f.list_.is_running());
+  EXPECT_EQ(f.state_.timeout_calls, 1);
 }
 
 // A condition that already holds continues at once; the timeout is only evaluated for a wait that is queued
