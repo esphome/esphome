@@ -2895,9 +2895,13 @@ void WiFiComponent::process_roaming_scan_() {
   char bssid_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
 
   for (const auto &result : this->scan_result_) {
-    // Must be same SSID, different BSSID
-    if (result.ssid_ != current_ssid || result.get_bssid() == current_bssid)
+    if (result.ssid_ != current_ssid)
       continue;
+    // Compare like with like: on ESP8266 the station's own reading is far too low right after a scan
+    if (result.get_bssid() == current_bssid) {
+      current_rssi = result.get_rssi();
+      continue;
+    }
 
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
     format_mac_addr_upper(result.get_bssid().data(), bssid_buf);

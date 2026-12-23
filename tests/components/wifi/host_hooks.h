@@ -35,6 +35,7 @@ struct HostHooks {
   bool got_ip_event{false};
   /// What the driver reports for the station.
   bssid_t bssid{};
+  int8_t rssi{WIFI_RSSI_DISCONNECTED};
   network::IPAddresses ip_addresses{};
   network::IPAddress dns[2]{};
 };
@@ -48,8 +49,8 @@ inline WiFiAP make_ap(const char *ssid) {
   return ap;
 }
 
-inline WiFiScanResult make_result(const char *ssid, const bssid_t &bssid) {
-  return WiFiScanResult(bssid, ssid, strlen(ssid), 6, -50, true, false);
+inline WiFiScanResult make_result(const char *ssid, const bssid_t &bssid, int8_t rssi = -50) {
+  return WiFiScanResult(bssid, ssid, strlen(ssid), 6, rssi, true, false);
 }
 
 }  // namespace esphome::wifi::testing
