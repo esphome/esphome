@@ -11,12 +11,12 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from esphome import codegen as cg, const, cpp_helpers as ch, cpp_types as ct
-from esphome.core import ID, CoroPriority, coroutine_with_priority
+from esphome.core import ID, CoroPriority, EsphomeError, coroutine_with_priority
 from esphome.coroutine import FakeAwaitable
 from esphome.cpp_generator import MockObj
 from esphome.cpp_helpers import ComponentSourcePool, register_component_source
 from esphome.types import ConfigType
-from tests.component_tests.helpers import KEY_ENTITY, key_listeners
+from tests.component_tests.helpers import KEY_ENTITY, key_listeners, static_key
 from tests.testing_helpers import get_define_value
 
 
@@ -914,10 +914,6 @@ async def test_new_component_matches_two_line_form(args: tuple[Any, ...]) -> Non
     assert any("App.register_component_(comp" in s for s in statements)
 
 
-def _static_key(name: str) -> cg.MockObj:
-    return cg.new_Pvariable(ID(name, is_declaration=True, type=KEY_ENTITY))
-
-
 def _blocks() -> str:
     return "\n".join(s for s in _main() if "esphome__listener_" in s)
 
@@ -925,7 +921,7 @@ def _blocks() -> str:
 def test_entity_listeners_blocks_avoid_config_ids() -> None:
     """A config id that takes the block's name, such as a raw_data_id, pushes the block to another name."""
     ch.CORE.config = {"raw": [{"id": ID("esphome__listener_blocks")}]}
-    key_listeners().add_callback(_static_key("key_a"), cg.RawExpression("on_a"))
+    key_listeners().add_callback(static_key("key_a"), cg.RawExpression("on_a"))
     ch.CORE.flush_tasks()
     text = "\n".join(_main())
     assert "} esphome__listener_blocks PROGMEM" not in text
@@ -935,7 +931,7 @@ def test_entity_listeners_blocks_avoid_config_ids() -> None:
 def test_entity_listeners_one_flash_block_per_entity() -> None:
     """Static entities get one record each in one PROGMEM struct, installed with one call."""
     ch.CORE.config = {}
-    key_a, key_b = _static_key("key_a"), _static_key("key_b")
+    key_a, key_b = static_key("key_a"), static_key("key_b")
     listeners = key_listeners()
     listeners.add_callback(key_a, cg.RawExpression("on_a"))
     listeners.add_callback(key_b, cg.RawExpression("on_b"))
@@ -965,7 +961,7 @@ def _observers(*names: str) -> list[cg.MockObj]:
 def test_entity_listeners_method_thunk_and_parameters() -> None:
     """A static object's method needs no generated function; parameters reach both thunk kinds."""
     ch.CORE.config = {}
-    key = _static_key("key_a")
+    key = static_key("key_a")
     mqtt = cg.new_Pvariable(
         ID("mqtt_a", is_declaration=True, type=cg.esphome_ns.class_("Mqtt"))
     )
@@ -993,7 +989,7 @@ def test_entity_listeners_equal_calls_keep_their_own_function() -> None:
     ch.CORE.config = {}
     listeners = key_listeners()
     call = "[]() { static int count = 0; count++; }()"
-    for key in (_static_key("key_a"), _static_key("key_b")):
+    for key in (static_key("key_a"), static_key("key_b")):
         listeners.register(key, cg.RawExpression(call))
     ch.CORE.flush_tasks()
     assert "\n".join(_after_includes()).count(call) == 2
@@ -1002,7 +998,7 @@ def test_entity_listeners_equal_calls_keep_their_own_function() -> None:
 def test_entity_listeners_alias_shares_the_entity_block() -> None:
     """An alias made with cg.Pvariable names the same entity: one block holds both entries."""
     ch.CORE.config = {}
-    key = _static_key("key_a")
+    key = static_key("key_a")
     alias = cg.Pvariable(ID("key_alias", is_declaration=True, type=KEY_ENTITY), key)
     listeners = key_listeners()
     listeners.add_callback(key, cg.RawExpression("on_a"))
@@ -1033,14 +1029,14 @@ def test_entity_listeners_member_without_define(
     listeners = ch.EntityListeners(
         KEY_ENTITY, "raw_callback_", [], member_without=("USE_KEY_RAW", "callback_")
     )
-    listeners.add_callback(cg.MockObj("key_a", "->"), cg.RawExpression("on_a"))
+    listeners.add_callback(static_key("key_a"), cg.RawExpression("on_a"))
     ch.CORE.flush_tasks()
-    assert f"(::key_a)->{member})" in _blocks()
+    assert f"->{member})" in _blocks()
 
 
 def test_entity_listeners_add_after_emit_raises() -> None:
     listeners = key_listeners()
-    key = cg.MockObj("key_a", "->")
+    key = static_key("key_a")
     listeners.add_callback(key, cg.RawExpression("on_a"))
     ch.CORE.flush_tasks()
     with pytest.raises(ValueError, match="after the blocks were emitted"):
@@ -1051,7 +1047,7 @@ def test_entity_listeners_method_converts_to_the_declaring_class() -> None:
     """The object is converted to the method's class before its type is erased, so a base that is not
     the first one gets its own address."""
     ch.CORE.config = {}
-    key = _static_key("key_a")
+    key = static_key("key_a")
     (obs,) = _observers("obs")
     key_listeners().register(key, method=(obs, cg.esphome_ns.class_("Base"), "on"))
     ch.CORE.flush_tasks()
@@ -1062,7 +1058,7 @@ def test_entity_listeners_followers_after_the_others() -> None:
     """Listeners from generated code run in the order added; followers after them, in the order
     registered, even when registered first."""
     ch.CORE.config = {}
-    key = _static_key("key_a")
+    key = static_key("key_a")
     follower_1, follower_2, main_1, main_2 = _observers(
         "follower_1", "follower_2", "main_1", "main_2"
     )
@@ -1087,7 +1083,7 @@ def test_entity_listeners_method_of_non_static_object_falls_back_to_a_function()
     """Without a static address the method is called, with the parameters, from a generated function."""
     listeners = key_listeners([(ct.bool_, "state")])
     listeners.register(
-        cg.MockObj("key_a", "->"),
+        static_key("key_a"),
         method=(cg.MockObj("mqtt_a", "->"), cg.esphome_ns.class_("Mqtt"), "on_state"),
     )
     ch.CORE.flush_tasks()
@@ -1099,35 +1095,21 @@ def test_entity_listeners_method_of_non_static_object_falls_back_to_a_function()
     )
 
 
-def test_entity_listeners_non_static_entity_block_in_flash() -> None:
-    """Entities without a constant address are last in the flash struct, with a null manager and an
-    install call each."""
-    ch.CORE.config = {}
-    listeners = key_listeners()
-    listeners.add_callback(cg.MockObj("key_rt", "->"), cg.RawExpression("on_rt"))
-    listeners.add_callback(_static_key("key_a"), cg.RawExpression("on_a"))
-    listeners.add_callback(cg.MockObj("key_rt2", "->"), cg.RawExpression("on_rt2"))
-    ch.CORE.flush_tasks()
-    main = _main()
-    text = "\n".join(main)
-    assert text.count("ESPHOME_FLASH_CONSTINIT static const struct {") == 1
-    assert text.count("{nullptr, ") == 2
-    runtime = [
-        f"esphome::install_flash_callbacks((&static_cast<keys::Key *>(::{key})->press_callback_), "
-        f"(&esphome__listener_blocks.{record}));"
-        for key, record in (("key_rt", "r1"), ("key_rt2", "r2"))
-    ]
-    assert main[-3:] == [
-        "esphome::install_flash_callbacks((&esphome__listener_blocks), 1);",
-        *runtime,
-    ]
+def test_entity_listeners_need_a_constant_address() -> None:
+    """The block's record names the entity's address, so the entity must be made with cg.new_Pvariable."""
+    with pytest.raises(
+        EsphomeError, match=r"key_rt must be created .* to have listeners"
+    ):
+        key_listeners().add_callback(
+            cg.MockObj("key_rt", "->"), cg.RawExpression("on_rt")
+        )
 
 
 def test_after_listener_install_runs_after_the_install() -> None:
     """Statements added for after the install follow it, and are emitted without any block too."""
     ch.CORE.config = {}
     cg.add_after_listener_install(cg.RawExpression("publish_a()"))
-    key_listeners().add_callback(_static_key("key_a"), cg.RawExpression("on_a"))
+    key_listeners().add_callback(static_key("key_a"), cg.RawExpression("on_a"))
     ch.CORE.flush_tasks()
     main = _main()
     install = next(i for i, s in enumerate(main) if "install_flash_callbacks" in s)

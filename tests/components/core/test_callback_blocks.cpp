@@ -74,18 +74,6 @@ TEST_F(CallbackBlocksTest, InstallsConsecutiveRecords) {
   EXPECT_EQ(calls, (std::vector<int>{105, 205, 206}));
 }
 
-// An entity without a constant address keeps a null manager in flash and is installed on its own
-TEST_F(CallbackBlocksTest, InstallsOneRecordOnAGivenManager) {
-  const Block block = make_block();
-  TestManager manager;
-  manager.add([](int x) { calls.push_back(1000 + x); });
-  LazyCallbackManager<void(int)> *base = &manager;
-  install_flash_callbacks(base, &block);
-  manager.call(1);
-  EXPECT_EQ(calls, (std::vector<int>{101, 201, 1001}));
-  EXPECT_EQ(block.manager, nullptr);
-}
-
 TEST_F(CallbackBlocksTest, DestructorLeavesTheFlashBlockAlone) {
   Block block = make_block();
   {

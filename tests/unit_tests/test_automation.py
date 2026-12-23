@@ -124,7 +124,7 @@ from esphome.cpp_generator import LambdaExpression, MockObj, RawExpression
 from esphome.schema_extractors import SCHEMA_EXTRACT
 from esphome.types import ConfigType, TemplateArgsType
 from esphome.util import Registry, RegistryEntry
-from tests.component_tests.helpers import get_define_value, key_listeners
+from tests.component_tests.helpers import get_define_value, key_listeners, static_key
 
 
 def _make_registry(non_synchronous_actions: set[str]) -> dict[str, RegistryEntry]:
@@ -4507,22 +4507,20 @@ async def test_callback_automations_listener_is_flash_block_entry() -> None:
     entries = (CallbackAutomation("on_press", key_listeners()),)
     conf = _automation_conf(_action("my.a", "act_a"))
 
-    await build_callback_automations(CALLBACK_PARENT, {"on_press": [conf]}, entries)
+    await build_callback_automations(
+        static_key("parent"), {"on_press": [conf]}, entries
+    )
 
     text = _blocks_text()
     assert "add_on_press_callback" not in text
     assert (
-        "{nullptr, "
+        "->press_callback_), "
         "{(esphome::CallbackBlockHeader::FLASH | 1)}, "
         "{{(&esphome::callback_function_thunk<>), "
         "reinterpret_cast<void *>(static_cast<esphome::callback_function_t<>>((&esphome__act_a__fn)))}}}"
         in text
     )
-    assert (
-        "esphome::install_flash_callbacks("
-        "(&static_cast<keys::Key *>(::parent)->press_callback_), (&esphome__listener_blocks.r0));"
-        in text
-    )
+    assert "esphome::install_flash_callbacks((&esphome__listener_blocks), 1);" in text
     assert "::comp->do_a();" in text
 
 
@@ -4542,7 +4540,7 @@ async def test_callback_automation_listener_keeps_filter(
 ) -> None:
     """The listener parameters are passed to the callback, which applies the entry's filter."""
     await build_callback_automation(
-        CALLBACK_PARENT,
+        static_key("parent"),
         key_listeners([(cg.bool_, "state")]),
         [],
         _automation_conf(_action("my.a", "act_a")),
@@ -4559,7 +4557,7 @@ async def test_callback_automation_listener_keeps_filter(
 async def test_callback_automation_listener_triggers_automation_objects() -> None:
     """An automation that needs objects is triggered from the block entry, not through a forwarder."""
     await build_callback_automation(
-        CALLBACK_PARENT,
+        static_key("parent"),
         key_listeners(),
         [],
         _automation_conf(_delay("delay_1")),
@@ -4585,7 +4583,7 @@ async def test_callback_automation_listener_rejects_forwarder(
     """A forwarder's filter lives in C++, so a listener would drop it."""
     with pytest.raises(ValueError, match="cannot be a listener"):
         await build_callback_automation(
-            CALLBACK_PARENT,
+            static_key("parent"),
             key_listeners(),
             [],
             _automation_conf(),
@@ -4608,7 +4606,7 @@ async def test_callback_automation_listener_rejects_other_parameters(
         match="EntityListeners 'keys::Key::press_callback_' passes .*the callback takes",
     ):
         await build_callback_automation(
-            CALLBACK_PARENT,
+            static_key("parent"),
             key_listeners(listener_params),
             args,
             _automation_conf(),
@@ -4630,7 +4628,7 @@ async def test_grouped_automations_listener_is_one_flash_block_entry() -> None:
     }
 
     await build_grouped_callback_automations(
-        CALLBACK_PARENT, config, key_listeners(), entries
+        static_key("parent"), config, key_listeners(), entries
     )
 
     text = _blocks_text()
