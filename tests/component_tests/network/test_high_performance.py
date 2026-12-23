@@ -114,7 +114,7 @@ def test_every_spi_chip_has_a_receive_buffer_size() -> None:
 
 @pytest.mark.parametrize(
     ("chip", "segments"),
-    [("W5500", 5), ("DM9051", 4), ("CH390", 4), ("KSZ8851SNL", 4), ("ENC28J60", 2)],
+    [("W5500", 5), ("DM9051", 4), ("CH390", 4), ("KSZ8851SNL", 4), ("ENC28J60", 4)],
 )
 def test_window_fits_spi_chip_receive_buffer(chip: str, segments: int) -> None:
     limit_tcp_window_to_receive_buffer(SPI_RX_BUFFER_SIZES[chip])
@@ -132,4 +132,4 @@ def test_smallest_receive_buffer_wins() -> None:
     assert _cap_tcp_window(TCP_WND_PSRAM, TCP_MSS_PSRAM) == TCP_WND_PSRAM
     limit_tcp_window_to_receive_buffer(SPI_RX_BUFFER_SIZES["ENC28J60"])
     limit_tcp_window_to_receive_buffer(SPI_RX_BUFFER_SIZES["W5500"])
-    assert _cap_tcp_window(TCP_WND_PSRAM, TCP_MSS_PSRAM) == 2 * TCP_MSS_PSRAM
+    assert _cap_tcp_window(TCP_WND_PSRAM, TCP_MSS_PSRAM) == 4 * TCP_MSS_PSRAM

@@ -47,6 +47,8 @@ TCP_MSS_PSRAM = 1436
 TCP_MSS_DEFAULT = 1440
 # A full Ethernet frame plus the header a MAC chip stores with it (8 bytes at most)
 BUFFERED_FRAME_SIZE = 1526
+# ESP-IDF's stock window is 4 segments; a chip cap never goes below it
+STOCK_WINDOW_SEGMENTS = 4
 # Ethernet drivers keep every queued frame in internal RAM, so ethernet-only builds
 # get a window sized for a LAN round trip and the stock lwip input mailbox. Dual
 # wifi + ethernet builds keep wifi's sizes; the ethernet component moves their
@@ -343,7 +345,8 @@ def _lwip_uses_psram() -> bool:
 def _cap_tcp_window(window: int, mss: int) -> int:
     if (limit := _get_data().receive_buffer_limit) is None:
         return window
-    return min(window, limit // 2 // BUFFERED_FRAME_SIZE * mss)
+    segments = max(limit // 2 // BUFFERED_FRAME_SIZE, STOCK_WINDOW_SEGMENTS)
+    return min(window, segments * mss)
 
 
 def _ip_request(
