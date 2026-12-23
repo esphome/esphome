@@ -23,16 +23,11 @@ def test_state_triggers_run_on_entering_their_state(
         in main_cpp
     )
     body = static_function_body(main_cpp, "esphome__player__on_state_callback")
-    for key, state in (
-        ("on_idle", "IDLE"),
-        ("on_play", "PLAYING"),
-        ("on_pause", "PAUSED"),
-        ("on_announcement", "ANNOUNCING"),
-        ("on_turn_on", "ON"),
-        ("on_turn_off", "OFF"),
-    ):
-        assert f"static bool player_{key}_0_last;" in body
-        assert (
-            f"if (esphome::internal::change_trigger::entered(player_{key}_0_last, "
-            f"(::player->state == media_player::MEDIA_PLAYER_STATE_{state})))"
-        ) in body
+    # One static for all six, stored before any automation runs
+    assert body.count("static media_player::MediaPlayerState ") == 1
+    assert "media_player::MediaPlayerState player_was = player_last;" in body
+    assert "player_last = ::player->state;" in body
+    assert body.index("player_last = ::player->state;") < body.index("__fn(state);")
+    for state in ("IDLE", "PLAYING", "PAUSED", "ANNOUNCING", "ON", "OFF"):
+        value = f"media_player::MEDIA_PLAYER_STATE_{state}"
+        assert f"if (::player->state == {value} && player_was != {value})" in body

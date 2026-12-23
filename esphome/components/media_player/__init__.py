@@ -246,15 +246,17 @@ def _state_automation(
 ) -> automation.GroupedAutomation:
     if state is None:
         return automation.GroupedAutomation(conf_key)
+    # Read from the player, not the callback's argument, which is stale after an action publishes again
     return automation.GroupedAutomation(
         conf_key,
-        # Read from the player, not the callback's argument, which is stale after an action publishes again
-        lambda player: player.state == state,
-        automation.CHANGE_TRIGGER.entered,
+        lambda player: player.state,
+        last_type=MediaPlayerState,
+        enters=state,
     )
 
 
 # Each state automation runs once, on the publish that enters its state, not again on a volume or mute change.
+# They share one static holding the previous state.
 _STATE_AUTOMATIONS = tuple(
     _state_automation(conf_key, state) for conf_key, state in _STATE_TRIGGERS
 )
