@@ -73,28 +73,36 @@ def _write_header() -> str:
 
 
 @pytest.mark.parametrize(
-    ("count", "size", "poisoning", "expected"),
+    ("count", "size", "option_bytes", "expected"),
     [
-        (87, 84, False, 87 * 88),
-        (1, 13, False, 16 + 4),
+        (87, 84, 0, 87 * 88),
+        (1, 13, 0, 16 + 4),
         # The smallest payload TLSF hands out
-        (1024, 4, False, 1024 * (12 + 4)),
+        (1024, 4, 0, 1024 * (12 + 4)),
         # The canaries are part of the request TLSF raises to its 12 B minimum
-        (1, 4, True, 20),
-        (1, 84, False, 88),
-        (1, 84, True, 100),
+        (1, 4, 12, 20),
+        (1, 84, 0, 88),
+        (1, 84, 12, 100),
+        # Task tracking alone, and with poisoning
+        (87, 84, 4, 87 * 92),
+        (1, 84, 16, 104),
     ],
 )
-def test_heap_bytes(count: int, size: int, poisoning: bool, expected: int) -> None:
-    """Rounded to words, plus the block header and, with poisoning, the canaries."""
-    assert word_only_features.heap_bytes(count, size, poisoning) == expected
+def test_heap_bytes(count: int, size: int, option_bytes: int, expected: int) -> None:
+    """Rounded to words, plus the block header and what the heap debug options add."""
+    assert word_only_features.heap_bytes(count, size, option_bytes) == expected
 
 
 @pytest.mark.parametrize(
-    "option", ["CONFIG_HEAP_POISONING_LIGHT", "CONFIG_HEAP_POISONING_COMPREHENSIVE"]
+    ("option", "nbytes"),
+    [
+        ("CONFIG_HEAP_POISONING_LIGHT", 12),
+        ("CONFIG_HEAP_POISONING_COMPREHENSIVE", 12),
+        ("CONFIG_HEAP_TASK_TRACKING", 4),
+    ],
 )
 @pytest.mark.parametrize(
-    ("value", "poisoned"),
+    ("value", "enabled"),
     [
         (True, True),
         (RawSdkconfigValue("y"), True),
@@ -102,15 +110,15 @@ def test_heap_bytes(count: int, size: int, poisoning: bool, expected: int) -> No
         (False, False),
     ],
 )
-def test_heap_poisoning_follows_the_yaml(
-    option: str, value: bool | RawSdkconfigValue, poisoned: bool
+def test_heap_options_follow_the_yaml(
+    option: str, nbytes: int, value: bool | RawSdkconfigValue, enabled: bool
 ) -> None:
     CORE.data[KEY_ESP32] = {KEY_SDKCONFIG_OPTIONS: {option: value}}
-    assert word_only_features.heap_poisoning() == poisoned
+    assert word_only_features.heap_option_bytes() == nbytes * enabled
 
 
-def test_no_heap_poisoning_without_esp32_data() -> None:
-    assert not word_only_features.heap_poisoning()
+def test_no_heap_options_without_esp32_data() -> None:
+    assert word_only_features.heap_option_bytes() == 0
 
 
 def test_empty_blocks_cost_nothing() -> None:
@@ -402,28 +410,33 @@ def test_undefined_symbol_is_not_a_definition(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("resolved", "poisoned"),
+    ("resolved", "nbytes"),
     [
-        ("#define CONFIG_HEAP_POISONING_LIGHT 1\n", True),
-        ("#define CONFIG_HEAP_POISONING_COMPREHENSIVE 1\n", True),
-        ("#define CONFIG_HEAP_POISONING_DISABLED 1\n", False),
+        ("#define CONFIG_HEAP_POISONING_LIGHT 1\n", 12),
+        ("#define CONFIG_HEAP_POISONING_COMPREHENSIVE 1\n", 12),
+        ("#define CONFIG_HEAP_POISONING_DISABLED 1\n", 0),
         # Spacing the generator could change
-        ("#define  CONFIG_HEAP_POISONING_LIGHT\t1\n", True),
+        ("#define  CONFIG_HEAP_POISONING_LIGHT\t1\n", 12),
         # Another option whose name starts with the same text
-        ("#define CONFIG_HEAP_POISONING_LIGHT_X 1\n", False),
+        ("#define CONFIG_HEAP_POISONING_LIGHT_X 1\n", 0),
+        ("#define CONFIG_HEAP_TASK_TRACKING 1\n", 4),
+        (
+            "#define CONFIG_HEAP_POISONING_LIGHT 1\n#define CONFIG_HEAP_TASK_TRACKING 1\n",
+            16,
+        ),
     ],
 )
-def test_heap_poisoning_follows_the_resolved_sdkconfig(
-    build: Path, resolved: str, poisoned: bool
+def test_heap_options_follow_the_resolved_sdkconfig(
+    build: Path, resolved: str, nbytes: int
 ) -> None:
-    """Menuconfig can turn poisoning on or off whatever the YAML asked for."""
+    """Menuconfig can turn the options on or off whatever the YAML asked for."""
     CORE.data[KEY_ESP32] = {
-        KEY_SDKCONFIG_OPTIONS: {"CONFIG_HEAP_POISONING_LIGHT": not poisoned}
+        KEY_SDKCONFIG_OPTIONS: {"CONFIG_HEAP_POISONING_LIGHT": not nbytes}
     }
     sdkconfig_h = CORE.relative_build_path("build", "config", "sdkconfig.h")
     sdkconfig_h.parent.mkdir(parents=True)
     sdkconfig_h.write_text(resolved)
-    assert word_only_features.heap_poisoning() == poisoned
+    assert word_only_features.heap_option_bytes() == nbytes
 
 
 def _sdkconfig_directory(path: Path) -> None:
@@ -474,7 +487,7 @@ def test_missing_sdkconfig_warns_once_and_uses_the_yaml(
     warnings = [
         r
         for r in caplog.records
-        if "sdkconfig.h not found, heap poisoning taken from the YAML" in r.getMessage()
+        if "sdkconfig.h not found, heap options taken from the YAML" in r.getMessage()
     ]
     assert len(warnings) == 1
 
