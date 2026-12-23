@@ -310,6 +310,20 @@ def test_reserved_registration_keeps_its_place() -> None:
 
 
 @pytest.mark.usefixtures("stub_component_codegen")
+def test_reservation_records_its_source_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The source table may be emitted before the place is filled, so the name cannot wait for that."""
+    monkeypatch.setattr(ch, "register_component_source", source := Mock(return_value=7))
+    ch.CORE.component_ids.add("first")
+    reservation = ch.reserve_component_registration()
+    source.assert_called_once()
+    reservation.register(_component_var("first"))
+    source.assert_called_once()
+    assert ch.App.register_component_.call_args.args[1] == 7
+
+
+@pytest.mark.usefixtures("stub_component_codegen")
 def test_reservation_is_filled_once() -> None:
     """A second component for a filled place would never be registered, so it fails and keeps its id."""
     ch.CORE.component_ids.update({"first", "second"})

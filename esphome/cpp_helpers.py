@@ -84,7 +84,7 @@ _REGISTERED_COMPONENTS_DOMAIN = "registered_components"
 class ComponentRegistration:
     """A place in the registration order; later registrations wait until ``register(var)`` fills it."""
 
-    source: str | None
+    source: int | None
     var: MockObj | None = None
 
     def register(self, var: MockObj) -> None:
@@ -603,7 +603,7 @@ def _emit_registrations() -> None:
     while registered.pending and (var := registered.pending[0].var) is not None:
         source = registered.pending.pop(0).source
         if source is not None:
-            add(App.register_component_(var, register_component_source(source)))
+            add(App.register_component_(var, source))
         else:
             add(App.register_component_(var))
         registered.ids.append(var.base)
@@ -611,7 +611,10 @@ def _emit_registrations() -> None:
 
 def reserve_component_registration() -> ComponentRegistration:
     """Keep the current registration place for a component declared later."""
-    registration = ComponentRegistration(_component_source())
+    name = _component_source()
+    # Now, not when the place is filled: the source table may be out by then
+    source = None if name is None else register_component_source(name)
+    registration = ComponentRegistration(source)
     _get_registered_components().pending.append(registration)
     return registration
 
