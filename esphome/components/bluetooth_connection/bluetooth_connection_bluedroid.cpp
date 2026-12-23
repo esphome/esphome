@@ -27,11 +27,7 @@
 
 // Bluedroid reports a cancelled open as OK even when L2CAP refused the cancel, and then its own
 // connect retry runs on (until this connect timeout) and can bring up a link nobody owns.
-#ifdef CONFIG_BT_BLE_ESTAB_LINK_CONN_TOUT
 static constexpr uint32_t CANCEL_SETTLE_TIMEOUT_MS = CONFIG_BT_BLE_ESTAB_LINK_CONN_TOUT * 1000 + 2000;
-#else
-static constexpr uint32_t CANCEL_SETTLE_TIMEOUT_MS = 32000;
-#endif
 
 namespace esphome::bluetooth_connection {
 
@@ -86,16 +82,15 @@ void BluedroidGattClient::loop() {
     if (millis() - this->disconnecting_started_ >
         (settling ? CANCEL_SETTLE_TIMEOUT_MS : ble_device_base::GATT_DISCONNECT_TIMEOUT_MS)) {
       if (settling) {
-        // A refused cancel's retry may have connected without telling anyone; drop that link first
-        this->cancel_open_sent_ = false;
+        // A refused cancel's retry may have connected without telling anyone: close that link and
+        // wait for its DISCONNECT_EVT, otherwise the attempt is over
         esp_gap_conn_params_t params;
         if (esp_ble_get_current_conn_params(this->remote_bda_, &params) == ESP_OK) {
-          ESP_LOGW(TAG, "[%d] Closing link left by a cancelled open", this->connection_index_);
-          this->check_and_log_error_("esp_ble_gap_disconnect", esp_ble_gap_disconnect(this->remote_bda_));
+          this->close_stray_link_();
           this->disconnecting_started_ = millis();
-          return;
+        } else {
+          this->finish_cancelled_open_();
         }
-        this->finish_cancelled_open_();
         return;
       }
       if (this->conn_id_ == UNSET_CONN_ID) {
@@ -418,7 +413,13 @@ void BluedroidGattClient::release_coex_priority_() {
 }
 
 bool BluedroidGattClient::cancel_settling_() const {
-  return this->state() == ClientState::DISCONNECTING && this->conn_id_ == UNSET_CONN_ID && this->cancel_open_sent_;
+  // Only a cancelled open reaches DISCONNECTING without a conn_id, so no CLOSE_EVT will come
+  return this->state() == ClientState::DISCONNECTING && this->conn_id_ == UNSET_CONN_ID;
+}
+
+void BluedroidGattClient::close_stray_link_() {
+  ESP_LOGW(TAG, "[%d] Closing link left by a cancelled open", this->connection_index_);
+  this->check_and_log_error_("esp_ble_gap_disconnect", esp_ble_gap_disconnect(this->remote_bda_));
 }
 
 void BluedroidGattClient::finish_cancelled_open_() {
@@ -725,7 +726,7 @@ void BluedroidGattClient::handle_disconnect_evt_(esp_ble_gattc_cb_param_t *param
     // Active close delivers CLOSE_EVT first; never walk back to DISCONNECTING.
     return;
   }
-  if (this->state() == ClientState::DISCONNECTING && this->conn_id_ == UNSET_CONN_ID) {
+  if (this->cancel_settling_()) {
     // The cancelled open (or its retry, or the link it left) is gone
     this->finish_cancelled_open_();
     return;
@@ -768,8 +769,7 @@ bool BluedroidGattClient::gattc_event_handler(esp_gattc_cb_event_t event, esp_ga
       // attempt in flight owns it. An idle slot must not adopt another slot's link.
       if (this->cancel_settling_()) {
         // The retry of an open we cancelled connected anyway; its DISCONNECT_EVT ends the attempt
-        ESP_LOGW(TAG, "[%d] Closing link left by a cancelled open", this->connection_index_);
-        this->check_and_log_error_("esp_ble_gap_disconnect", esp_ble_gap_disconnect(this->remote_bda_));
+        this->close_stray_link_();
         break;
       }
       if (this->state() != ClientState::CONNECTING)
