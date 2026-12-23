@@ -1,6 +1,7 @@
 #include "ade7953_base.h"
 #include "esphome/core/log.h"
 
+#include <algorithm>
 #include <cinttypes>
 
 namespace esphome::ade7953_base {
@@ -9,6 +10,25 @@ ESPHOME_LOG_TAG(TAG, "ade7953");
 
 constexpr uint16_t CONFIG_DEFAULT = 0x8004u;
 constexpr uint16_t CONFIG_LOCK_BIT = 0x8000u;
+constexpr uint16_t PHCAL_SIGN_BIT = 0x0200u;  // Set: time advance, clear: time delay
+constexpr int16_t PHCAL_MAX = 383;            // Datasheet limit of the magnitude, PHCALx[8:0]
+
+// PHCALx registers are in sign magnitude format, not twos complement
+static uint16_t phcal_to_reg(int16_t value) {
+  return value < 0 ? static_cast<uint16_t>(-value) | PHCAL_SIGN_BIT : static_cast<uint16_t>(value);
+}
+static int16_t phcal_from_reg(uint16_t reg) {
+  int16_t magnitude = reg & (PHCAL_SIGN_BIT - 1);
+  return (reg & PHCAL_SIGN_BIT) ? -magnitude : magnitude;
+}
+
+int16_t ADE7953::write_phase_calibration_(uint16_t reg, int16_t value) {
+  value = std::clamp<int16_t>(value, -PHCAL_MAX, PHCAL_MAX);
+  if (this->is_setup_ && this->ade_write_16(reg, phcal_to_reg(value))) {
+    ESP_LOGW(TAG, "Writing phase calibration failed");
+  }
+  return value;
+}
 
 static const float ADE_POWER_FACTOR = 154.0f;
 static const float ADE_WATTSEC_POWER_FACTOR = ADE_POWER_FACTOR * ADE_POWER_FACTOR / 3600;
@@ -38,6 +58,9 @@ void ADE7953::setup() {
     this->ade_write_32(BIGAIN_32, bigain_);
     this->ade_write_32(AWGAIN_32, awgain_);
     this->ade_write_32(BWGAIN_32, bwgain_);
+    // Always write phase calibration: the chip keeps it across ESP reboots
+    this->ade_write_16(PHCALA_16, phcal_to_reg(this->phcala_));
+    this->ade_write_16(PHCALB_16, phcal_to_reg(this->phcalb_));
     // Read back gains for debugging
     this->ade_read_8(PGA_V_8, &pga_v_);
     this->ade_read_8(PGA_IA_8, &pga_ia_);
@@ -48,6 +71,12 @@ void ADE7953::setup() {
     this->ade_read_32(BIGAIN_32, &bigain_);
     this->ade_read_32(AWGAIN_32, &awgain_);
     this->ade_read_32(BWGAIN_32, &bwgain_);
+    uint16_t phcal_v = phcal_to_reg(this->phcala_);
+    this->ade_read_16(PHCALA_16, &phcal_v);
+    this->phcala_ = phcal_from_reg(phcal_v);
+    phcal_v = phcal_to_reg(this->phcalb_);
+    this->ade_read_16(PHCALB_16, &phcal_v);
+    this->phcalb_ = phcal_from_reg(phcal_v);
     this->last_update_ = millis();
     this->is_setup_ = true;
   });
@@ -77,9 +106,12 @@ void ADE7953::dump_config() {
                 "  AIGAIN_32: 0x%08jX\n"
                 "  BIGAIN_32: 0x%08jX\n"
                 "  AWGAIN_32: 0x%08jX\n"
-                "  BWGAIN_32: 0x%08jX",
+                "  BWGAIN_32: 0x%08jX\n"
+                "  PHCALA_16: %d\n"
+                "  PHCALB_16: %d",
                 this->use_acc_energy_regs_, pga_v_, pga_ia_, pga_ib_, (uintmax_t) avgain_, (uintmax_t) bvgain_,
-                (uintmax_t) aigain_, (uintmax_t) bigain_, (uintmax_t) awgain_, (uintmax_t) bwgain_);
+                (uintmax_t) aigain_, (uintmax_t) bigain_, (uintmax_t) awgain_, (uintmax_t) bwgain_, this->phcala_,
+                this->phcalb_);
 }
 
 #define ADE_PUBLISH_(name, val, factor) \
