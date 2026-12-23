@@ -265,6 +265,11 @@ void SerialProxy::configure(api::APIConnection *api_connection, uint32_t baudrat
   if (this->usb_channel_ != nullptr && !this->usb_channel_->settings_applied())
     unchanged = false;
 #endif
+#ifdef USE_HOST
+  // The stored settings may never have reached the port, for example because it couldn't be opened
+  if (!uart_comp->settings_applied())
+    unchanged = false;
+#endif
   if (unchanged) {
     ESP_LOGV(TAG, "Settings unchanged, skipping reconfigure [%" PRIu32 "]", this->instance_index_);
     this->send_configure_result_(api_connection, SerialProxyResult::SERIAL_PROXY_RESULT_OK);

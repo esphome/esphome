@@ -27,13 +27,14 @@ async def test_serial_proxy_configure(
     run_compiled: RunCompiledFunction,
     api_client_connected: APIClientConnectedFactory,
 ) -> None:
-    """Baud rate, stop bits and flow control change on the open port."""
+    """Settings change on an open port, and get an error on one that isn't open."""
     controller_fd, device_fd = os.openpty()
     # uart's validate_port wants a two segment device path; Linux ptys live at
     # /dev/pts/N, so hand the config a /tmp symlink instead.
     pty_link = pathlib.Path(f"/tmp/serial-proxy-pty-{os.getpid()}")
-    pty_link.symlink_to(os.ttyname(device_fd))
     try:
+        pty_link.unlink(missing_ok=True)
+        pty_link.symlink_to(os.ttyname(device_fd))
         async with (
             run_compiled(yaml_config.replace("PTY_PATH", str(pty_link))),
             api_client_connected() as client,
@@ -74,7 +75,13 @@ async def test_serial_proxy_configure(
                 attrs = termios.tcgetattr(device_fd)
                 assert attrs[ISPEED] == attrs[OSPEED] == termios.B9600
                 assert not attrs[CFLAG] & termios.CSTOPB
+
+            # The second port doesn't exist, so even its YAML settings aren't applied
+            await client.serial_proxy_subscribe_await_response(1)
+            result = await client.serial_proxy_configure_await_response(1, 9600)
+            assert result is not None
+            assert result.status == SerialProxyStatus.ERROR
     finally:
-        pty_link.unlink()
+        pty_link.unlink(missing_ok=True)
         os.close(controller_fd)
         os.close(device_fd)
