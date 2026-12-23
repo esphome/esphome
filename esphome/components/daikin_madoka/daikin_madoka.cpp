@@ -67,7 +67,9 @@ void DaikinMadoka::control(const ClimateCall &call) {
   const auto high = call.get_target_temperature_high();
 #ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
   if (this->adaptive_setpoints_) {
-    if (low || high) {
+    // Heat and Cool can remember crossed targets. Even a mode-only switch to
+    // Heat/Cool must check the pair that will be in effect when it starts.
+    if (low || high || mode_opt == CLIMATE_MODE_HEAT_COOL) {
       if (auto encoded = this->encode_setpoints_(low, high, mode_opt)) {
         setpoint_args = *encoded;
       } else {
@@ -92,7 +94,8 @@ void DaikinMadoka::control(const ClimateCall &call) {
     }
   }
 
-  const bool requires_profile = this->adaptive_setpoints_ && !setpoint_args.empty();
+  const bool requires_profile =
+      this->adaptive_setpoints_ && (!setpoint_args.empty() || mode_opt == CLIMATE_MODE_HEAT_COOL);
   bool start_after_target = false;
   if (mode_opt.has_value()) {
     const ClimateMode mode = mode_opt.value();
@@ -106,10 +109,10 @@ void DaikinMadoka::control(const ClimateCall &call) {
         const auto device_mode = static_cast<uint8_t>(it - DEVICE_MODES.begin());
         if (this->enqueue_query_(CMD_SET_OPERATION_MODE, std::array<uint8_t, 3>{0x20, 0x01, device_mode},
                                  requires_profile)) {
-          if (requires_profile) {
+          if (requires_profile && !setpoint_args.empty()) {
             start_after_target = true;
           } else {
-            this->enqueue_query_(CMD_SET_SETTING_STATUS, std::array<uint8_t, 3>{0x20, 0x01, 1});
+            this->enqueue_query_(CMD_SET_SETTING_STATUS, std::array<uint8_t, 3>{0x20, 0x01, 1}, requires_profile);
           }
         }
       }
@@ -155,8 +158,12 @@ void DaikinMadoka::control(const ClimateCall &call) {
 void DaikinMadoka::enable_adaptive_setpoints() {
   this->adaptive_setpoints_ = true;
   this->add_on_control_callback([this](ClimateCall &call) {
-    if (SetpointConfig::normalize_range(call, this->target_temperature_low, this->target_temperature_high)) {
+    const auto result =
+        SetpointConfig::normalize_range(call, this->target_temperature_low, this->target_temperature_high);
+    if (result == RangeResult::RANGE_RESULT_SUPPRESSED_START) {
       ESP_LOGW(TAG, "Invalid target, skipping requested mode and power-on");
+    } else if (result == RangeResult::RANGE_RESULT_INVALID_TARGET) {
+      ESP_LOGW(TAG, "Ignoring non-finite target temperature");
     }
   });
 }

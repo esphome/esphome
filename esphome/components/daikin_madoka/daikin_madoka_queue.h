@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <utility>
 #include "daikin_madoka_protocol.h"
 
@@ -22,29 +23,28 @@ class QueryQueue {
  public:
   bool enqueue(uint16_t cmd, std::span<const uint8_t> args, bool requires_profile = false) {
     Query *same = nullptr;
-    const auto rank = command_rank(cmd, requires_profile);
     for (auto &queued : this->entries_) {
       if (queued.cmd == cmd) {
         same = &queued;
-      } else if (same != nullptr && rank != UNORDERED && command_rank(queued.cmd, requires_profile) < rank) {
-        // An older slot may precede a prerequisite added by the new request.
-        std::swap(*same, queued);
-        same = &queued;
+        break;
       }
     }
-    if (same != nullptr && merge_args(same->args, args)) {
+    Query query{.cmd = cmd, .args = {}, .requires_profile = requires_profile};
+    if (!merge_args(same != nullptr ? same->args : query.args, args) ||
+        (same == nullptr && !this->entries_.push(query))) {
+      if (requires_profile) {
+        this->cancel_dependents_(cmd);
+      }
+      return false;
+    }
+    if (same != nullptr) {
       same->requires_profile = requires_profile;
       same->failures = 0;
-      return true;
     }
-    Query query{.cmd = cmd, .args = {}, .requires_profile = requires_profile};
-    if (same == nullptr && merge_args(query.args, args) && this->entries_.push(query)) {
-      return true;
+    if (command_rank(cmd, requires_profile) != UNORDERED) {
+      this->order_start_();
     }
-    if (requires_profile) {
-      this->cancel_dependents_(cmd);
-    }
-    return false;
+    return true;
   }
 
   /// Drop only profile-dependent writes after three failed submissions. OFF always retries.
@@ -97,6 +97,31 @@ class QueryQueue {
         return 2;
       default:
         return UNORDERED;
+    }
+  }
+
+  // A new edit can arrive after the previous target was sent but before power-on.
+  // Rebuild dependencies on inserts and replacements, leaving unrelated slots in place.
+  void order_start_() {
+    std::array<Query *, UNORDERED> steps{};
+    size_t count = 0;
+    bool has_target = false;
+    for (auto &queued : this->entries_) {
+      const auto rank = command_rank(queued.cmd, queued.requires_profile);
+      if (rank == UNORDERED || queued.args.empty() ||
+          (queued.cmd == CMD_SET_SETTING_STATUS && (queued.args.size() != 3 || queued.args[2] == 0))) {
+        continue;
+      }
+      has_target |= queued.cmd == CMD_SET_SETPOINT;
+      steps[count++] = &queued;
+      for (size_t i = count - 1; i > 0 && command_rank(steps[i - 1]->cmd, true) > rank; --i) {
+        std::swap(*steps[i - 1], *steps[i]);
+      }
+    }
+    if (has_target) {
+      for (size_t i = 0; i < count; ++i) {
+        steps[i]->requires_profile = true;
+      }
     }
   }
 

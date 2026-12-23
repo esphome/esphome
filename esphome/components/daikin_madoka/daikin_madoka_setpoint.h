@@ -17,6 +17,8 @@ enum class TargetProfile : uint8_t {
   TARGET_PROFILE_INDEPENDENT
 };
 
+enum class RangeResult : uint8_t { RANGE_RESULT_ACCEPTED, RANGE_RESULT_INVALID_TARGET, RANGE_RESULT_SUPPRESSED_START };
+
 struct SetpointConfig {
   TargetProfile profile{TargetProfile::TARGET_PROFILE_UNKNOWN};
   float heat_min{}, heat_max{}, cool_min{}, cool_max{};
@@ -25,29 +27,36 @@ struct SetpointConfig {
 
   // ClimateCall discards both targets if the edited end crosses the other one.
   // Remove only the echoed end before validation. encode() applies the controller's gap.
-  // Return true only if an invalid target also suppressed a requested start.
-  static bool normalize_range(climate::ClimateCall &call, float heat, float cool) {
+  static RangeResult normalize_range(climate::ClimateCall &call, float heat, float cool) {
     const auto low = call.get_target_temperature_low();
     const auto high = call.get_target_temperature_high();
+    const auto mode = call.get_mode();
+    const bool non_finite = (low && !std::isfinite(*low)) || (high && !std::isfinite(*high));
     // ClimateCall removes invalid targets before control(). Suppress a paired start
     // as well, so it cannot silently run on a previous temperature.
-    if (call.get_target_temperature() || (low && !std::isfinite(*low)) || (high && !std::isfinite(*high))) {
+    if (call.get_target_temperature() || non_finite) {
       call.set_target_temperature_low(std::nullopt);
       call.set_target_temperature_high(std::nullopt);
     } else if (!low || !high || *low <= *high) {
-      return false;
+      return RangeResult::RANGE_RESULT_ACCEPTED;
+    } else if (*low == heat && *high == cool && mode != climate::CLIMATE_MODE_HEAT_COOL) {
+      // Independent Heat and Cool can echo a crossed pair without changing either target.
+      call.set_target_temperature_low(std::nullopt);
+      call.set_target_temperature_high(std::nullopt);
+      return RangeResult::RANGE_RESULT_ACCEPTED;
     } else if (*high == cool && *low != heat) {
       call.set_target_temperature_high(std::nullopt);
-      return false;
+      return RangeResult::RANGE_RESULT_ACCEPTED;
     } else if (*low == heat && *high != cool) {
       call.set_target_temperature_low(std::nullopt);
-      return false;
+      return RangeResult::RANGE_RESULT_ACCEPTED;
     }
-    if (!call.get_mode() || call.get_mode() == climate::CLIMATE_MODE_OFF) {
-      return false;
+    if (!mode || mode == climate::CLIMATE_MODE_OFF) {
+      // ClimateCall logs invalid scalars and crossed ranges, but cannot see the bounds cleared above.
+      return non_finite ? RangeResult::RANGE_RESULT_INVALID_TARGET : RangeResult::RANGE_RESULT_ACCEPTED;
     }
     call.set_mode(std::nullopt);
-    return true;
+    return RangeResult::RANGE_RESULT_SUPPRESSED_START;
   }
 
   static SetpointConfig from_reply(std::span<const uint8_t> msg, float &heat_out, float &cool_out) {
@@ -139,11 +148,17 @@ struct SetpointConfig {
 
   // Home Assistant sends either bound for Heat or Cool, both in Heat/Cool.
   // When a range editor sends an unchanged bound too, honor the edited end.
-  // nullopt rejects the edit. An empty payload accepts an unchanged fractional target.
+  // nullopt rejects the request. An empty payload accepts it without a target write.
   std::optional<QueryArgs> encode(std::optional<float> low, std::optional<float> high, float heat, float cool,
                                   bool require_ordered = false) const {
-    if ((!low && !high) || !this->accepts(heat, cool)) {
+    if (!this->accepts(heat, cool)) {
       return std::nullopt;
+    }
+    if (!low && !high) {
+      if (!require_ordered || heat > cool) {
+        return std::nullopt;
+      }
+      return QueryArgs{};
     }
     float new_heat = low.value_or(heat);
     float new_cool = high.value_or(cool);

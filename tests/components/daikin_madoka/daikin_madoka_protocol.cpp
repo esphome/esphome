@@ -365,6 +365,17 @@ TEST(DaikinMadokaSetpoint, HeatCoolChecksBothEndsEvenForSingleBoundEdits) {
   expect_encoded_size(config.encode(std::nullopt, 18, 19, 20, false), 4);
 }
 
+TEST(DaikinMadokaSetpoint, ModeOnlyHeatCoolChecksTheEffectivePairWithoutWritingIt) {
+  const auto independent = read_profile(setpoint_reply(2, 0, 25, 20));
+  EXPECT_FALSE(independent.encode(std::nullopt, std::nullopt, 25, 20, true).has_value());
+  EXPECT_FALSE(independent.encode(std::nullopt, std::nullopt, NAN, 20, true).has_value());
+  expect_encoded_size(independent.encode(std::nullopt, std::nullopt, 19, 20, true), 0);
+  expect_encoded_size(independent.encode(std::nullopt, std::nullopt, 25, 25, true), 0);
+  const auto linked = read_profile(setpoint_reply(0, 1, 21, 22));
+  expect_encoded_size(linked.encode(std::nullopt, std::nullopt, 21, 22, true), 0);
+  EXPECT_FALSE(SetpointConfig{}.encode(std::nullopt, std::nullopt, 21, 22, true).has_value());
+}
+
 TEST(DaikinMadokaSetpoint, FractionalReadingsDoNotBlockWholeDegreeEdits) {
   float heat, cool;
   const auto config = SetpointConfig::from_reply(setpoint_reply(2, 0, 21.5f, 24.5f), heat, cool);

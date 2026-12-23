@@ -69,6 +69,64 @@ TEST(DaikinMadokaQueue, FailedModeOrTargetCancelsDependentWritesButKeepsFan) {
   }
 }
 
+TEST(DaikinMadokaQueue, RepeatingStartWithoutTargetsKeepsPendingDependencies) {
+  for (const bool mode_sent : {false, true}) {
+    QueryQueue queue;
+    enqueue_start(queue);
+    if (mode_sent) {
+      queue.pop();
+    }
+    ASSERT_TRUE(queue.enqueue(CMD_SET_OPERATION_MODE, HEAT_MODE_ARGS));
+    ASSERT_TRUE(queue.enqueue(CMD_SET_SETTING_STATUS, POWER_ON_ARGS));
+    ASSERT_EQ(queue.front().cmd, CMD_SET_OPERATION_MODE);
+    EXPECT_TRUE(queue.front().requires_profile);
+    queue.pop();
+    ASSERT_EQ(queue.front().cmd, CMD_SET_SETPOINT);
+    EXPECT_FALSE(queue.write_failed());
+    EXPECT_FALSE(queue.write_failed());
+    EXPECT_TRUE(queue.write_failed());
+    EXPECT_FALSE(queue.has_pending());
+  }
+}
+
+TEST(DaikinMadokaQueue, NewEditAfterTargetWasSentPrecedesPendingPowerOn) {
+  for (const bool target_fails : {false, true}) {
+    QueryQueue queue;
+    enqueue_start(queue);
+    queue.pop();  // Mode sent.
+    queue.pop();  // First target sent, power-on still waiting.
+    ASSERT_TRUE(queue.enqueue(CMD_SET_SETPOINT, COOL_TARGET_ARGS, true));
+    ASSERT_EQ(queue.front().cmd, CMD_SET_SETPOINT);
+    EXPECT_EQ(queue.front().args[0], 0x20);
+    if (target_fails) {
+      EXPECT_FALSE(queue.write_failed());
+      EXPECT_FALSE(queue.write_failed());
+      EXPECT_TRUE(queue.write_failed());
+    } else {
+      queue.pop();
+      ASSERT_TRUE(queue.has_pending());
+      ASSERT_EQ(queue.front().cmd, CMD_SET_SETTING_STATUS);
+      EXPECT_EQ(queue.front().args[2], 1);
+      queue.pop();
+    }
+    EXPECT_FALSE(queue.has_pending());
+  }
+}
+
+TEST(DaikinMadokaQueue, NewTargetLinksModeOnlyStartButNeverDelaysOff) {
+  QueryQueue queue;
+  ASSERT_TRUE(queue.enqueue(CMD_SET_OPERATION_MODE, HEAT_MODE_ARGS));
+  ASSERT_TRUE(queue.enqueue(CMD_SET_SETTING_STATUS, POWER_ON_ARGS));
+  ASSERT_TRUE(queue.enqueue(CMD_SET_SETPOINT, HEAT_TARGET_ARGS, true));
+  EXPECT_TRUE(queue.cancel_profile());
+  EXPECT_FALSE(queue.has_pending());
+  ASSERT_TRUE(queue.enqueue(CMD_SET_SETTING_STATUS, POWER_OFF_ARGS));
+  ASSERT_TRUE(queue.enqueue(CMD_SET_SETPOINT, COOL_TARGET_ARGS, true));
+  ASSERT_EQ(queue.front().cmd, CMD_SET_SETTING_STATUS);
+  EXPECT_EQ(queue.front().args[2], 0);
+  EXPECT_FALSE(queue.front().requires_profile);
+}
+
 TEST(DaikinMadokaQueue, ReplacingPowerOnWithOffSurvivesFailedTargetAndRetries) {
   QueryQueue queue;
   enqueue_start(queue);
