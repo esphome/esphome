@@ -988,6 +988,17 @@ def test_entity_listeners_method_thunk_and_parameters() -> None:
     assert "other(esphome__arg_state);" in "\n".join(_after_includes())
 
 
+def test_entity_listeners_equal_calls_keep_their_own_function() -> None:
+    """Two calls with the same text are not merged: a lambda in them may keep static state."""
+    ch.CORE.config = {}
+    listeners = key_listeners()
+    call = "[]() { static int count = 0; count++; }()"
+    for key in (_static_key("key_a"), _static_key("key_b")):
+        listeners.register(key, cg.RawExpression(call))
+    ch.CORE.flush_tasks()
+    assert "\n".join(_after_includes()).count(call) == 2
+
+
 def test_entity_listeners_alias_shares_the_entity_block() -> None:
     """An alias made with cg.Pvariable names the same entity: one block holds both entries."""
     ch.CORE.config = {}
