@@ -684,7 +684,7 @@ _TRIGGER_AUTOMATIONS = (
     auto.GroupedAutomation(
         CONF_ON_TURN_ON,
         lambda light: light.remote_values.is_on(),
-        auto.CHANGE_TRIGGER.entered,
+        auto.ENTERED,
     ),
     auto.GroupedAutomation(
         CONF_ON_TURN_OFF,

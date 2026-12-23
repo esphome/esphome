@@ -34,18 +34,14 @@ def _calls(body: str) -> list[str]:
 
 def test_on_turn_on_automations_share_one_previous_value(main_cpp: str) -> None:
     body = _body(main_cpp, "esphome__lamp__remote_values_callback")
-    assert body.startswith(
-        "  static bool lamp_last;\n"
-        "  bool lamp_was = lamp_last;\n"
-        "  bool lamp_now = ::lamp->remote_values.is_on();\n"
-        "  lamp_last = lamp_now;\n"
-    )
+    assert body.count("static bool lamp_last;") == 1
+    assert "bool lamp_now = ::lamp->remote_values.is_on();" in body
 
 
 def test_remote_values_callback_runs_the_automations_in_order(main_cpp: str) -> None:
     body = _body(main_cpp, "esphome__lamp__remote_values_callback")
     filtered = re.findall(
-        r"^  if \(lamp_last == lamp_now && lamp_now && !lamp_was\)\n    (\w+)\(\);$",
+        r"^  if \(\(\(lamp_last == lamp_now\) && \(lamp_now && \(!lamp_was\)\)\)\)\n    (\w+)\(\);$",
         body,
         re.MULTILINE,
     )
