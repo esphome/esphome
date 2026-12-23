@@ -42,6 +42,7 @@ enum BluetoothProxyFeature : uint32_t {
   FEATURE_RAW_ADVERTISEMENTS = 1 << 5,
   FEATURE_STATE_AND_MODE = 1 << 6,
   FEATURE_CONNECTION_PARAMS_SETTING = 1 << 7,
+  FEATURE_RSSI_READING = 1 << 8,
 };
 
 enum BluetoothProxySubscriptionFlag : uint32_t {
@@ -95,11 +96,9 @@ static_assert(PendingReply{}.empty());
 ///     return static_cast<MyFilter *>(self)->should_forward(adv);
 ///   }});
 ///
-/// Returning false drops the advertisement. RSSI updates of open connections
-/// (advertisements without data) skip the filter. Not called at all while the
-/// API is disconnected, which matters to a stateful filter. Compiled in only
-/// when an external component calls
-/// bluetooth_proxy.enable_advertisement_filter().
+/// Returning false drops the advertisement. Not called at all while the API is
+/// disconnected, which matters to a stateful filter. Compiled in only when an
+/// external component calls bluetooth_proxy.enable_advertisement_filter().
 /// A slot initialised with {} is "no filter"; the proxy guards on is_set().
 using AdvertisementFilter = InstanceCallback<bool(const ble_device_base::RawAdvertisement &)>;
 #endif  // USE_BLUETOOTH_PROXY_ADVERTISEMENT_FILTER
@@ -136,6 +135,7 @@ class BluetoothProxy final : public Component {
   void bluetooth_gatt_send_services(const api::BluetoothGATTGetServicesRequest &msg);
   void bluetooth_gatt_notify(const api::BluetoothGATTNotifyRequest &msg);
   void bluetooth_set_connection_params(const api::BluetoothSetConnectionParamsRequest &msg);
+  void bluetooth_read_rssi(const api::BluetoothReadRSSIRequest &msg);
 #endif
 
   void subscribe_api_connection(api::APIConnection *api_connection, uint32_t flags);
@@ -161,6 +161,7 @@ class BluetoothProxy final : public Component {
   void send_device_pairing(uint64_t address, conn_err_t error = CONN_OK);
   void send_device_unpairing(uint64_t address, conn_err_t error);
   void send_device_clear_cache(uint64_t address, conn_err_t error);
+  void send_device_rssi(uint64_t address, int8_t rssi, conn_err_t error);
 #endif
 
   void bluetooth_scanner_set_mode(bool active);
@@ -199,6 +200,9 @@ class BluetoothProxy final : public Component {
     if (bluetooth_connection::SUPPORTS_CACHE_CLEARING) {
       flags |= BluetoothProxyFeature::FEATURE_CACHE_CLEARING;
     }
+    if (bluetooth_connection::SUPPORTS_RSSI_READING) {
+      flags |= BluetoothProxyFeature::FEATURE_RSSI_READING;
+    }
 #endif
 
     return flags;
@@ -224,11 +228,6 @@ class BluetoothProxy final : public Component {
   void send_polled_scanner_state_();
 #endif
   void on_raw_advertisement_(const ble_device_base::RawAdvertisement &raw);
-  /// Caller must ensure api_connection_ is non-null.
-  void queue_advertisement_(const ble_device_base::RawAdvertisement &raw);
-#ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
-  void send_connection_rssi_(uint64_t address, int8_t rssi, uint8_t addr_type);
-#endif
 
   /// Caller must ensure api_connection_ is non-null and API server is connected.
   void flush_pending_advertisements_() {
@@ -309,6 +308,17 @@ class BluetoothProxy final : public Component {
   /// Tear down every held link; repeat calls are no-ops.
   void disconnect_all_connections_();
 #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
+  /// Start the next requested RSSI read. Bluedroid answers one at a time and
+  /// drops the others without an error.
+  void process_rssi_requests_(uint32_t now);
+  void finish_rssi_read_(BluetoothConnection *connection, int8_t rssi, conn_err_t error);
+  /// Drop the connection's RSSI request; true if there was one.
+  bool take_rssi_request_(const BluetoothConnection *connection) {
+    const uint16_t bit = 1U << connection->connection_index_;
+    const bool requested = (this->rssi_requested_ & bit) != 0;
+    this->rssi_requested_ &= ~bit;
+    return requested;
+  }
   /// Report a reply we deliberately do not latch, so no drop is silent.
   void log_reply_dropped_(const char *what, uint64_t address);
   /// A latched reply's leading edge; the drain's re-refusals stay quiet.
@@ -338,6 +348,9 @@ class BluetoothProxy final : public Component {
   // Group 3: 4-byte types; paired with hub_ so the 8-aligned messages below
   // start on an even word, closing two alignment holes.
   uint32_t last_advertisement_flush_time_{0};
+  // The connection whose RSSI is being read, and since when.
+  BluetoothConnection *rssi_reading_{nullptr};
+  uint32_t rssi_read_start_{0};
 #endif
 
 #ifdef USE_BLUETOOTH_PROXY_ADVERTISEMENT_FILTER
@@ -366,7 +379,9 @@ class BluetoothProxy final : public Component {
   // retrying it from loop() is an idempotent resync.
   bool connections_free_pending_{false};
   uint8_t connection_count_{0};
-  uint8_t rssi_next_{0};
+  // One bit per connection index
+  static_assert(BLUETOOTH_PROXY_MAX_CONNECTIONS <= 16, "rssi_requested_ too narrow");
+  uint16_t rssi_requested_{0};
 #endif
   bool configured_scan_active_{false};  // Configured scan mode from YAML
 #ifdef USE_WIFI

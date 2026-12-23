@@ -3144,6 +3144,18 @@ const char *BluetoothSetConnectionParamsResponse::dump_to(DumpBuffer &out) const
   dump_field(out, ESPHOME_PSTR("error"), this->error);
   return out.c_str();
 }
+const char *BluetoothReadRSSIRequest::dump_to(DumpBuffer &out) const {
+  MessageDumpHelper helper(out, ESPHOME_PSTR("BluetoothReadRSSIRequest"));
+  dump_field(out, ESPHOME_PSTR("address"), this->address);
+  return out.c_str();
+}
+const char *BluetoothReadRSSIResponse::dump_to(DumpBuffer &out) const {
+  MessageDumpHelper helper(out, ESPHOME_PSTR("BluetoothReadRSSIResponse"));
+  dump_field(out, ESPHOME_PSTR("address"), this->address);
+  dump_field(out, ESPHOME_PSTR("rssi"), this->rssi);
+  dump_field(out, ESPHOME_PSTR("error"), this->error);
+  return out.c_str();
+}
 #endif
 #ifdef USE_SENDSPIN
 const char *SendspinPairingTokenResponse::dump_to(DumpBuffer &out) const {

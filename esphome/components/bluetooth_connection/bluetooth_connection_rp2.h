@@ -104,6 +104,8 @@ class RP2GattClient final : public Component,
   int notify_characteristic(uint16_t handle, bool enable);
   int pair();
   int update_connection_params(uint16_t min_interval, uint16_t max_interval, uint16_t latency, uint16_t timeout);
+  // Not implemented on this backend, see SUPPORTS_RSSI_READING.
+  int read_rssi() { return ble_device_base::GATT_ERR_NOT_CONNECTED; }
   ble_device_base::GattServiceTable get_service_table();
   // Cached connections initiate at MEDIUM parameters (esp32 parity); FAST is
   // reserved for the discovery phase of uncached connects.

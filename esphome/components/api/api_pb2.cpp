@@ -4447,6 +4447,33 @@ uint32_t BluetoothSetConnectionParamsResponse::calc_size_msg(const void *self) {
   size += ProtoSize::calc_int32(1, msg.error);
   return size;
 }
+void BluetoothReadRSSIRequest::decode_field(void *self, uint32_t tag, const uint8_t *data,
+                                            proto_varint_value_t scalar) {
+  auto &msg = *static_cast<BluetoothReadRSSIRequest *>(self);
+  const ProtoFieldValue value(data, scalar);
+  switch (tag) {
+    case proto_tag(1, WIRE_TYPE_VARINT):
+      msg.address = value.as_varint();
+      break;
+    default:
+      break;
+  }
+}
+uint8_t *BluetoothReadRSSIResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
+  const auto &msg = *static_cast<const BluetoothReadRSSIResponse *>(self);
+  pos = ProtoEncode::encode_uint64(pos PROTO_ENCODE_DEBUG_ARG, 1, msg.address);
+  pos = ProtoEncode::encode_sint32(pos PROTO_ENCODE_DEBUG_ARG, 2, msg.rssi);
+  pos = ProtoEncode::encode_int32(pos PROTO_ENCODE_DEBUG_ARG, 3, msg.error);
+  return pos;
+}
+uint32_t BluetoothReadRSSIResponse::calc_size_msg(const void *self) {
+  const auto &msg = *static_cast<const BluetoothReadRSSIResponse *>(self);
+  uint32_t size = 0;
+  size += ProtoSize::calc_uint64(1, msg.address);
+  size += ProtoSize::calc_sint32(1, msg.rssi);
+  size += ProtoSize::calc_int32(1, msg.error);
+  return size;
+}
 #endif
 #ifdef USE_SENDSPIN
 uint8_t *SendspinPairingTokenResponse::encode_msg(const void *self,
@@ -4609,6 +4636,7 @@ static_assert(!std::is_polymorphic_v<SerialProxySetModeRequest>, "decodable mess
 #endif
 #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
 static_assert(!std::is_polymorphic_v<BluetoothSetConnectionParamsRequest>, "decodable messages carry no vtable");
+static_assert(!std::is_polymorphic_v<BluetoothReadRSSIRequest>, "decodable messages carry no vtable");
 #endif
 #endif
 

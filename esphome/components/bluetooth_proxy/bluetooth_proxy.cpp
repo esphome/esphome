@@ -15,17 +15,17 @@ namespace esphome::bluetooth_proxy {
 
 ESPHOME_LOG_TAG(TAG, "bluetooth_proxy");
 
+#ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
+// A failed read reports no usable address, so it is noticed only by this timeout.
+static constexpr uint32_t RSSI_READ_TIMEOUT_MS = 3000;
+#endif
+
 // BLUETOOTH_PROXY_ADVERTISEMENT_BATCH_SIZE is defined during code generation
 // It sets the batch size for BLE advertisements to maximize WiFi efficiency
 
 // Verify BLE advertisement data array size matches the BLE specification (31 bytes adv + 31 bytes scan response)
 static_assert(sizeof(((api::BluetoothLERawAdvertisement *) nullptr)->data) == 62,
               "BLE advertisement data array size mismatch");
-
-#ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
-// Each connection is read about this often.
-static constexpr uint32_t RSSI_INTERVAL_MS = 30000;
-#endif
 
 BluetoothProxy::BluetoothProxy() { global_bluetooth_proxy = this; }
 
@@ -77,16 +77,6 @@ void BluetoothProxy::setup() {
 #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
   this->connections_free_response_.limit = BLUETOOTH_PROXY_MAX_CONNECTIONS;
   this->connections_free_response_.free = BLUETOOTH_PROXY_MAX_CONNECTIONS;
-  // Bluedroid answers only one RSSI read at a time and drops the others without
-  // an error, so read one connection per tick, in turn.
-  this->set_interval(RSSI_INTERVAL_MS / BLUETOOTH_PROXY_MAX_CONNECTIONS, [this]() {
-    if (this->connection_count_ == 0)
-      return;
-    if (this->rssi_next_ >= this->connection_count_)
-      this->rssi_next_ = 0;
-    auto *connection = this->connections_[this->rssi_next_++];
-    connection->read_rssi_(connection->backend_);
-  });
 #endif
 
   // Capture the configured scan mode from YAML before any API changes
@@ -131,22 +121,6 @@ void BluetoothProxy::on_raw_advertisement_(const ble_device_base::RawAdvertiseme
   }
 #endif
 
-  this->queue_advertisement_(raw);
-}
-
-#ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
-// An advertisement without data tells the client that only the RSSI changed.
-// It skips the filter, as the client uses this device.
-void BluetoothProxy::send_connection_rssi_(uint64_t address, int8_t rssi, uint8_t addr_type) {
-  if (this->api_connection_ == nullptr)
-    return;
-  const uint8_t no_data = 0;
-  this->queue_advertisement_(
-      {.address = address, .data = &no_data, .data_len = 0, .rssi = rssi, .addr_type = addr_type});
-}
-#endif
-
-void BluetoothProxy::queue_advertisement_(const ble_device_base::RawAdvertisement &raw) {
   auto &adv = this->response_.advertisements[this->response_.advertisements_len];
   adv.address = raw.address;
   adv.rssi = raw.rssi;
@@ -600,6 +574,43 @@ void BluetoothProxy::bluetooth_set_connection_params(const api::BluetoothSetConn
   }
 }
 
+void BluetoothProxy::bluetooth_read_rssi(const api::BluetoothReadRSSIRequest &msg) {
+  auto *connection = this->get_connection_(msg.address, false);
+  if (connection == nullptr) {
+    this->send_device_rssi(msg.address, 0, GATT_NOT_CONNECTED);
+    return;
+  }
+  // Read from loop(), see process_rssi_requests_().
+  this->rssi_requested_ |= 1U << connection->connection_index_;
+}
+
+void BluetoothProxy::process_rssi_requests_(uint32_t now) {
+  if (this->rssi_reading_ != nullptr) {
+    if (now - this->rssi_read_start_ < RSSI_READ_TIMEOUT_MS)
+      return;
+    this->finish_rssi_read_(this->rssi_reading_, 0, GATT_NOT_CONNECTED);
+  }
+  for (uint8_t i = 0; i < this->connection_count_ && this->rssi_requested_ != 0; i++) {
+    auto *connection = this->connections_[i];
+    if ((this->rssi_requested_ & (1U << i)) == 0)
+      continue;
+    this->rssi_reading_ = connection;
+    this->rssi_read_start_ = now;
+    conn_err_t err = connection->read_rssi();
+    if (err == CONN_OK)
+      return;
+    this->finish_rssi_read_(connection, 0, err);
+  }
+}
+
+void BluetoothProxy::finish_rssi_read_(BluetoothConnection *connection, int8_t rssi, conn_err_t error) {
+  if (this->rssi_reading_ == connection)
+    this->rssi_reading_ = nullptr;
+  // No request is left if the link dropped or the client went away during the read.
+  if (this->take_rssi_request_(connection))
+    this->send_device_rssi(connection->get_address(), rssi, error);
+}
+
 #endif  // USE_BLUETOOTH_PROXY_CONNECTIONS
 
 #ifdef USE_ESP32
@@ -696,6 +707,8 @@ void BluetoothProxy::loop() {
   if (!this->pending_unpairing_.empty()) {
     this->send_device_unpairing(this->pending_unpairing_.address(), this->pending_unpairing_.error());
   }
+
+  this->process_rssi_requests_(now);
 #endif
 
 #ifdef USE_BLE_SCANNER_STATE_CALLBACK
@@ -752,6 +765,7 @@ void BluetoothProxy::reset_owed_replies_() {
 #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
   this->pending_unpairing_.clear();
   this->pending_disconnections_.fill({});
+  this->rssi_requested_ = 0;
   for (uint8_t i = 0; i < this->connection_count_; i++) {
     // Neither a partial stream's tail nor an owed done belongs to the next
     // session; silence (the client's timeout) arbitrates.
@@ -916,6 +930,20 @@ void BluetoothProxy::send_device_clear_cache(uint64_t address, conn_err_t error)
   if (!this->api_connection_->send_message(call)) {
     // Not latched: clear-cache is idempotent, so a retry gives the same answer.
     this->log_reply_dropped_("Clear-cache", address);
+  }
+}
+
+void BluetoothProxy::send_device_rssi(uint64_t address, int8_t rssi, conn_err_t error) {
+  if (this->api_connection_ == nullptr)
+    return;
+  api::BluetoothReadRSSIResponse call;
+  call.address = address;
+  call.rssi = rssi;
+  call.error = error;
+
+  if (!this->api_connection_->send_message(call)) {
+    // Not latched: the reading would be stale by the time it is sent again.
+    this->log_reply_dropped_("RSSI", address);
   }
 }
 #endif  // USE_BLUETOOTH_PROXY_CONNECTIONS

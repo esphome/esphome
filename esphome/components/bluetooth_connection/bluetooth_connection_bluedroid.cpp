@@ -890,10 +890,9 @@ void BluedroidGattClient::gap_event_handler(esp_gap_ble_cb_event_t event, esp_bl
       break;
     }
     case ESP_GAP_BLE_READ_RSSI_COMPLETE_EVT: {
-      const auto &result = param->read_rssi_cmpl;
-      // 127 means the controller has no reading
-      if (this->check_addr_(result.remote_addr) && result.status == ESP_BT_STATUS_SUCCESS && result.rssi != 127)
-        this->listener_->on_rssi(result.rssi, this->remote_addr_type_);
+      if (!this->check_addr_(param->read_rssi_cmpl.remote_addr))
+        break;
+      this->listener_->on_rssi_result(param->read_rssi_cmpl.rssi, param->read_rssi_cmpl.status);
       break;
     }
     default:

@@ -44,6 +44,7 @@ void BluetoothConnection::set_address(uint64_t address) {
   // Slot changing hands: anything owed belonged to the old address. The
   // choke point for every reassignment, not just reset_connection_()'s path.
   this->clear_owed_flags_();
+  this->proxy_->take_rssi_request_(this);
   this->address_ = address;
   if (address == 0) {
     this->address_str_[0] = '\0';
@@ -96,11 +97,7 @@ void BluetoothConnection::on_pairing_result(int status) {
   this->proxy_->send_device_pairing(this->address_, status);
 }
 
-void BluetoothConnection::on_rssi(int8_t rssi, uint8_t addr_type) {
-  if (!this->connected())
-    return;
-  this->proxy_->send_connection_rssi_(this->address_, rssi, addr_type);
-}
+void BluetoothConnection::on_rssi_result(int8_t rssi, int error) { this->proxy_->finish_rssi_read_(this, rssi, error); }
 
 void BluetoothConnection::reset_connection_(conn_err_t reason) {
   if (this->pending_error_ != 0) {
@@ -482,6 +479,12 @@ conn_err_t BluetoothConnection::update_connection_params(uint16_t min_interval, 
   if (conn_err_t err = this->check_connected_op_("update params of", "connection"); err != CONN_OK)
     return err;
   return this->backend_->update_connection_params(min_interval, max_interval, latency, timeout);
+}
+
+conn_err_t BluetoothConnection::read_rssi() {
+  if (conn_err_t err = this->check_connected_op_("read RSSI of", "connection"); err != CONN_OK)
+    return err;
+  return this->backend_->read_rssi();
 }
 
 // ---- Service streaming ----

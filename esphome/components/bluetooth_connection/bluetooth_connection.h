@@ -55,15 +55,18 @@ static constexpr conn_err_t GATT_NOT_CONNECTED = ble_device_base::GATT_ERR_NOT_C
 #if defined(USE_ESP32)
 static constexpr bool SUPPORTS_PAIRING = true;
 static constexpr bool SUPPORTS_CACHE_CLEARING = true;
+static constexpr bool SUPPORTS_RSSI_READING = true;
 #elif defined(USE_RP2040_BLE) && defined(USE_BLE_GATT_CLIENT)
 // The rp2 BTstack backend pairs (just works + bonding); it has no service
 // cache to clear. Keyed on the backend, not the generic client define, so a
 // future backend without pairing keeps the stub arm below.
 static constexpr bool SUPPORTS_PAIRING = true;
 static constexpr bool SUPPORTS_CACHE_CLEARING = false;
+static constexpr bool SUPPORTS_RSSI_READING = false;
 #else
 static constexpr bool SUPPORTS_PAIRING = false;
 static constexpr bool SUPPORTS_CACHE_CLEARING = false;
+static constexpr bool SUPPORTS_RSSI_READING = false;
 #endif
 
 // Address-scoped (not connection-scoped) maintenance requests.
