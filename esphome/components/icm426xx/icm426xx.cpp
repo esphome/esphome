@@ -98,6 +98,9 @@ static bool has_sample(const int16_t *axes) {
 }
 
 bool ICM426xxComponent::update_data(motion::MotionData &data) {
+  if (this->is_failed())
+    return false;
+
   uint8_t raw[DATA_LEN];
   if (!this->status_comm_result(this->read_bytes(REG_TEMP_DATA1, raw, sizeof(raw))))
     return false;

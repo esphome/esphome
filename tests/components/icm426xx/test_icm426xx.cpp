@@ -59,13 +59,15 @@ class FakeBus final : public i2c::I2CBus {
   }
 };
 
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 static motion::MotionData s_data;
 static unsigned s_data_calls;
+static float s_temperature;
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 static void record_data(const motion::MotionData &data) {
   s_data = data;
   ++s_data_calls;
 }
-static float s_temperature;
 static void record_temperature(float temperature) { s_temperature = temperature; }
 
 class ICM426xxTest : public ::testing::Test {
@@ -105,6 +107,17 @@ TEST_F(ICM426xxTest, RejectsOtherChipsWithoutConfiguringThem) {
     ASSERT_EQ(bus.writes.size(), 1u);
     EXPECT_EQ(bus.writes[0].first, BANK_SEL);
   }
+}
+
+// The calibration actions read the chip without update()'s own check for a failed component
+TEST_F(ICM426xxTest, DoesNotCalibrateARejectedChip) {
+  FakeBus bus(0x44);
+  bus.set_sample({0, 4096, 0, 8192, 0, 0, 0});
+  ICM426xxComponent imu;
+  start(imu, bus);
+  EXPECT_FALSE(imu.calibrate_level());
+  EXPECT_FALSE(imu.calibrate_heading());
+  EXPECT_TRUE(std::isnan(s_temperature));
 }
 
 TEST_F(ICM426xxTest, FailsWithoutAnAnswer) {
