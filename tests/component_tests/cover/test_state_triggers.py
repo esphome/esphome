@@ -16,10 +16,10 @@ def test_state_triggers_share_one_callback(
     blocks = listener_blocks(main_cpp)
     record = listener_record(blocks, "door", "state_callback_")
     assert "FLASH | 1)" in record
-    assert "(&esphome__door__state_triggers)" in record
+    assert "(&esphome__door__state_callback)" in record
     assert "__blind__" not in blocks
     assert "add_on_state_callback" not in main_cpp
-    body = main_cpp.split("static void esphome__door__state_triggers() {")[1]
+    body = main_cpp.split("static void esphome__door__state_callback() {")[1]
     body = body.split("\n}")[0]
     # Same order as dev's trigger objects: opened, closed, closing, opening, idle.
     checks = [
@@ -29,9 +29,13 @@ def test_state_triggers_share_one_callback(
         "::door->current_operation == cover::COVER_OPERATION_OPENING",
         "::door->current_operation == cover::COVER_OPERATION_IDLE",
     ]
-    for index, check in enumerate(checks):
-        assert f"static bool seen_{index} = false;" in body
-        assert f"if (cover::state_entered(seen_{index}, ({check})))" in body
+    keys = ["on_opened", "on_closed", "on_closing", "on_opening", "on_idle"]
+    for key, check in zip(keys, checks, strict=True):
+        assert f"static bool door_{key}_0_last;" in body
+        assert (
+            f"if (esphome::internal::change_trigger::entered(door_{key}_0_last, ({check})))"
+            in body
+        )
     positions = [body.index(f"({check})") for check in checks]
     assert positions == sorted(positions)
     assert "Trigger" not in main_cpp
@@ -43,6 +47,6 @@ def test_nothing_emitted_without_state_triggers(
 ) -> None:
     main_cpp = generate_main(component_config_path("no_state_triggers.yaml"))
 
-    assert "state_triggers" not in main_cpp
+    assert "state_callback" not in main_cpp
     assert "add_on_state_callback" not in main_cpp
     assert "esphome__listener_blocks" not in main_cpp

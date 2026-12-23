@@ -20,7 +20,7 @@ def test_state_listeners_triggers_first_then_followers(
     order = [
         record.index(entry)
         for entry in (
-            "(&esphome__door__state_triggers)",
+            "(&esphome__door__state_callback)",
             "(&mqtt::MQTTCoverComponent::on_cover_state)>",
             "copy__door_copy__pstorage)",
             "copy__door_copy_2__pstorage)",
