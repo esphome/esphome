@@ -33,7 +33,6 @@ from esphome.const import (
 )
 from esphome.core import CORE, ID, EsphomeError, HexInt, Lambda
 from esphome.cpp_generator import (
-    AssignmentExpression,
     CallExpression,
     Expression,
     LambdaExpression,
@@ -2639,21 +2638,8 @@ class GroupedAutomation:
     when: str | ApplyCall | None = None
     # A list other than the builder's
     callback_method: str | None = None
-    # Runs when the watched value becomes this; entries watching the same value share one static of last_type
-    enters: SafeExpType | None = None
 
     def __post_init__(self) -> None:
-        if self.enters is not None:
-            if (
-                self.watched is None
-                or self.last_type is None
-                or self.filter is not None
-                or self.args
-            ):
-                raise ValueError(
-                    f"{self.conf_key}: enters needs a watched value and last_type, and no filter or args"
-                )
-            return
         if (self.filter is not None or self.args) and self.watched is None:
             raise ValueError(f"{self.conf_key}: a filter or args need a watched value")
         if self.filter is None and (
@@ -2682,100 +2668,44 @@ class GroupedAutomation:
 class _CallbackGroup:
     """The automations registered on one callback list."""
 
-    # The callback's parameters, which every function on the list takes
-    params: TemplateArgsType = ()
     statics: list[Statement] = field(default_factory=list)
-    # Run before any automation, so a nested publish from an action sees every value already stored
-    updates: list[Statement] = field(default_factory=list)
-    # (condition or None, automation function), in run order
+    # (filter or None, automation function), in run order
     calls: list[tuple[str | None, MockObj]] = field(default_factory=list)
-    # Watched expression -> the local holding its value before this callback, for enters entries
-    previous: dict[str, MockObj] = field(default_factory=dict)
 
 
-def _unique(name: str, type_: SafeExpType) -> MockObj:
-    """A variable name no expression can already mean."""
-    var_id = cg.unique_global_id(name, type_)
-    var = MockObj(var_id)
-    CORE.register_variable(var_id, var)
-    return var
-
-
-def _static(group: _CallbackGroup, name: str, type_: SafeExpType) -> MockObj:
-    """Declare a zero-initialised static in the group function."""
-    var = _unique(name, type_)
-    group.statics.append(
-        cg.statement(VariableDeclarationExpression(type_, "", var, static=True))
-    )
-    return var
-
-
-def _local(
-    group: _CallbackGroup, name: str, type_: SafeExpType, value: Expression
+def _last_value(
+    group: _CallbackGroup, parent: MockObj, entry: GroupedAutomation, index: int
 ) -> MockObj:
-    """Declare a local, set before any automation runs."""
-    var = _unique(name, type_)
-    group.updates.append(cg.statement(AssignmentExpression(type_, "", var, value)))
-    return var
-
-
-def _last_type(entry: GroupedAutomation) -> SafeExpType:
+    """Declare the static holding one automation's last value."""
     if entry.last_type is not None:
-        return cg.safe_exp(entry.last_type)
-    return cg.safe_exp(entry.args[0][0] if entry.args else cg.bool_)
-
-
-def _condition(
-    group: _CallbackGroup,
-    parent: MockObj,
-    entry: GroupedAutomation,
-    index: int,
-    value: Expression,
-) -> str | None:
-    """The test before the automation runs.
-
-    Every edge is stored before any automation runs, so a publish from inside an action sees them all; an automation
-    then runs only if the value still holds, as a nested publish may have moved it.
-    """
-    last_type = _last_type(entry)
-    if entry.enters is not None:
-        if (previous := group.previous.get(str(value))) is None:
-            # Shared by every entry watching this value, so named after the parent
-            last = _static(group, f"{parent}_last", last_type)
-            previous = _local(group, f"{parent}_was", last_type, last)
-            group.updates.append(
-                cg.statement(AssignmentExpression(None, None, last, value))
-            )
-            group.previous[str(value)] = previous
-        target = cg.safe_exp(entry.enters)
-        return f"{value} == {target} && {previous} != {target}"
-    if entry.filter is None:
-        return None
-    last = _static(group, f"{parent}_{entry.conf_key}_{index}_last", last_type)
-    condition = entry.filter(last, value)
-    if str(entry.filter) not in _BOOL_FILTERS:
-        return str(condition)
-    fired = _local(
-        group, f"{parent}_{entry.conf_key}_{index}_fired", cg.bool_, condition
+        last_type = cg.safe_exp(entry.last_type)
+    else:
+        last_type = cg.safe_exp(entry.args[0][0] if entry.args else cg.bool_)
+    # Unique, so it cannot hide an id the filter names
+    last_id = cg.unique_global_id(f"{parent}_{entry.conf_key}_{index}_last", last_type)
+    last = MockObj(last_id)
+    CORE.register_variable(last_id, last)
+    group.statics.append(
+        cg.statement(VariableDeclarationExpression(last_type, "", last, static=True))
     )
-    held = last if str(entry.filter) == str(CHANGE_TRIGGER.entered) else f"!{last}"
-    return f"{fired} && {held}"
+    return last
 
 
-def _group_callback(parent_id: ID, method: str, group: _CallbackGroup) -> MockObj:
-    """A lone unfiltered automation as is, else one function running them in order."""
-    if len(group.calls) == 1 and group.calls[0][0] is None:
+def _group_callback(
+    parent_id: ID, method: str, group: _CallbackGroup, params: TemplateArgsType
+) -> MockObj:
+    """A lone unfiltered automation on a void() list as is, else one function taking params running them in order."""
+    if not params and len(group.calls) == 1 and group.calls[0][0] is None:
         return group.calls[0][1]
-    body = [*group.statics, *group.updates]
-    names = [MockObj(name) for _, name in group.params]
+    body = list(group.statics)
     for condition, target in group.calls:
-        run = cg.statement(MockObj(target)(*names))
+        run = cg.statement(MockObj(target)())
         # No statement builder for if
         body.append(
             run if condition is None else cg.RawStatement(f"if ({condition})\n  {run}")
         )
     return apply_static_function(
-        parent_id, cg.void, group.params, body, suffix=method.removeprefix("add_")
+        parent_id, cg.void, params, body, suffix=method.removeprefix("add_")
     )
 
 
@@ -2788,36 +2718,39 @@ async def build_grouped_callback_automations(
 ) -> None:
     """Register each callback list's automations as one callback, in entry then config order.
 
-    callback_method names the parent's add_*_callback method, whose callback takes ``params``; a watched value may name
-    them. An entry's callback_method names another list, which must take a void() callback.
+    callback_method names the parent's add_*_callback method, whose callback takes ``params``; the automations do not
+    get them. An entry's callback_method names another list, which must take a void() callback.
     """
     ref = parent_ref(parent)
     groups: dict[str, _CallbackGroup] = {}
     for entry in entries:
-        method = entry.callback_method or callback_method
         group = groups.setdefault(
-            method, _CallbackGroup(params if method == callback_method else ())
+            entry.callback_method or callback_method, _CallbackGroup()
         )
         value = None if entry.watched is None else entry.watched(ref)
-        # A copy, as actions take x by reference and may change the parent; the params are not passed on
-        if entry.args:
-            forward = [StaticCastExpression(cg.safe_exp(entry.args[0][0]), value)]
-        else:
-            forward = [] if group.params else None
+        # A copy, as actions take x by reference and may change the parent
+        forward = (
+            [StaticCastExpression(cg.safe_exp(entry.args[0][0]), value)]
+            if entry.args
+            else None
+        )
         for index, conf in enumerate(config.get(entry.conf_key, [])):
             target = await build_trigger_callback(
-                entry.args,
-                conf,
-                group.params,
-                forward=forward,
-                when=entry.when,
-                parent=parent,
+                entry.args, conf, [], forward=forward, when=entry.when, parent=parent
             )
-            condition = _condition(group, parent, entry, index, value)
+            condition = None
+            if entry.filter is not None:
+                last = _last_value(group, parent, entry, index)
+                condition = str(entry.filter(last, value))
             group.calls.append((condition, target))
     for method, group in groups.items():
         if group.calls:
-            callback = _group_callback(config[CONF_ID], method, group)
+            callback = _group_callback(
+                config[CONF_ID],
+                method,
+                group,
+                params if method == callback_method else (),
+            )
             cg.add(getattr(parent, method)(callback))
 
 
