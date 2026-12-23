@@ -16,7 +16,7 @@ def test_initial_state_published_after_listeners_installed(
         listener_blocks(main_cpp), "checked_sensor", "state_callbacks_"
     )
     assert "callback_function_thunk<bool>" in record
-    install = main_cpp.index("esphome::callback_blocks_install(")
+    install = main_cpp.index("esphome::install_flash_callbacks(")
     publish = main_cpp.index("checked_sensor->publish_initial_state(")
     assert main_cpp.count("checked_sensor->publish_initial_state(") == 1
     assert install < publish

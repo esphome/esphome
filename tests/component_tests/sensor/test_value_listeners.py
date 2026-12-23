@@ -63,4 +63,4 @@ def test_follow_sensor_number_source_uses_the_callback() -> None:
     CORE.flush_tasks()
     text = " ".join(CORE.cpp_main_section.split())
     assert "src->add_on_state_callback(" in text
-    assert "callback_blocks_install" not in text
+    assert "install_flash_callbacks" not in text

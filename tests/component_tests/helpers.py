@@ -138,7 +138,7 @@ def listener_blocks(main_cpp: str) -> str:
     marker = "ESPHOME_FLASH_CONSTINIT static const struct {"
     assert marker in text, "no flash listener blocks"
     start = text.index(marker)
-    return text[start : text.index("esphome::callback_blocks_install(", start)]
+    return text[start : text.index("esphome::install_flash_callbacks(", start)]
 
 
 def listener_record(blocks: str, entity: str, member: str) -> str:

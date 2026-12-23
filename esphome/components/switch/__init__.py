@@ -271,18 +271,16 @@ register_state_listener = STATE_LISTENERS.register
 
 
 _CALLBACK_AUTOMATIONS = (
-    automation.CallbackAutomation(
-        CONF_ON_STATE, args=[(bool, "x")], listeners=STATE_LISTENERS
-    ),
+    automation.CallbackAutomation(CONF_ON_STATE, STATE_LISTENERS, args=[(bool, "x")]),
     automation.CallbackAutomation(
         CONF_ON_TURN_ON,
+        STATE_LISTENERS,
         forwarder=automation.TriggerOnTrueForwarder,
-        listeners=STATE_LISTENERS,
     ),
     automation.CallbackAutomation(
         CONF_ON_TURN_OFF,
+        STATE_LISTENERS,
         forwarder=automation.TriggerOnFalseForwarder,
-        listeners=STATE_LISTENERS,
     ),
 )
 

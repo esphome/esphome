@@ -599,17 +599,15 @@ register_state_listener = STATE_LISTENERS.register
 _CALLBACK_AUTOMATIONS = (
     automation.CallbackAutomation(
         CONF_ON_PRESS,
+        STATE_LISTENERS,
         forwarder=automation.TriggerOnTrueForwarder,
-        listeners=STATE_LISTENERS,
     ),
     automation.CallbackAutomation(
         CONF_ON_RELEASE,
+        STATE_LISTENERS,
         forwarder=automation.TriggerOnFalseForwarder,
-        listeners=STATE_LISTENERS,
     ),
-    automation.CallbackAutomation(
-        CONF_ON_STATE, args=[(bool, "x")], listeners=STATE_LISTENERS
-    ),
+    automation.CallbackAutomation(CONF_ON_STATE, STATE_LISTENERS, args=[(bool, "x")]),
     automation.CallbackAutomation(
         CONF_ON_RAW_VALUE, "add_on_raw_state_callback", [(bool, "x")]
     ),
@@ -621,6 +619,7 @@ _CALLBACK_AUTOMATIONS = (
     *(
         automation.CallbackAutomation(
             conf_key,
+            STATE_LISTENERS,
             params=[(bool, "state")],
             forward=[],
             when=automation.ApplyCall(
@@ -631,7 +630,6 @@ _CALLBACK_AUTOMATIONS = (
                     (CONF_MAX_LENGTH, cg.uint32),
                 ),
             ),
-            listeners=STATE_LISTENERS,
         )
         for conf_key, detector in _CLICK_DETECTORS
     ),

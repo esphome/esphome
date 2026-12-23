@@ -64,14 +64,14 @@ def test_button_on_press_is_one_flash_block_per_button(
     main_cpp = generate_main("tests/component_tests/button/test_button_on_press.yaml")
 
     blocks = listener_blocks(main_cpp)
-    assert "esphome::ConstantCallbackBlock<void(), 1> r0;" in blocks
+    assert "esphome::FlashCallbackRecord<void(), 1> r0;" in blocks
     # btn_b has two automations
-    assert "esphome::ConstantCallbackBlock<void(), 2> r1;" in blocks
+    assert "esphome::FlashCallbackRecord<void(), 2> r1;" in blocks
     assert "__btn_a__pstorage" in blocks
     assert "__btn_b__pstorage" in blocks
     assert "__btn_c__pstorage" not in blocks
     # Installed after the automations are built, so an early press runs none of them
     assert main_cpp.index(
-        "esphome::callback_blocks_install((&esphome__listener_blocks), 2);"
+        "esphome::install_flash_callbacks((&esphome__listener_blocks), 2);"
     ) > main_cpp.rindex("new(automation_id")
     assert "add_on_press_callback" not in main_cpp

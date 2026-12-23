@@ -1242,11 +1242,9 @@ register_value_listener = VALUE_LISTENERS.register
 
 
 _CALLBACK_AUTOMATIONS = (
+    automation.CallbackAutomation(CONF_ON_VALUE, VALUE_LISTENERS, args=[(float, "x")]),
     automation.CallbackAutomation(
-        CONF_ON_VALUE, args=[(float, "x")], listeners=VALUE_LISTENERS
-    ),
-    automation.CallbackAutomation(
-        CONF_ON_RAW_VALUE, args=[(float, "x")], listeners=RAW_LISTENERS
+        CONF_ON_RAW_VALUE, RAW_LISTENERS, args=[(float, "x")]
     ),
 )
 
