@@ -86,6 +86,8 @@ class BluetoothConnection final : public ble_device_base::GattClientListener {
   uint8_t get_connection_index() const { return this->connection_index_; }
 
   ClientState state() const { return this->state_; }
+  /// Freed for the client but still held by a cancelled open the backend has not finished.
+  bool is_held() const { return this->address_ == 0 && this->state_ == ClientState::DISCONNECTING; }
   void set_state(ClientState st) { this->state_ = st; }
   bool connected() const { return this->state_ == ClientState::ESTABLISHED; }
   void set_connection_type(ConnectionType ct) {

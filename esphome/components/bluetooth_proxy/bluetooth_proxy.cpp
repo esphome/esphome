@@ -338,7 +338,7 @@ BluetoothConnection *BluetoothProxy::get_connection_(uint64_t address, bool rese
       return connection;
     }
 
-    if (free_slot == nullptr && conn_addr == 0)
+    if (free_slot == nullptr && conn_addr == 0 && !connection->is_held())
       free_slot = connection;
   }
   if (!reserve || free_slot == nullptr)

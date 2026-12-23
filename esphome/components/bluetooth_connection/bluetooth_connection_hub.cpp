@@ -40,7 +40,7 @@ static RelaxedConnParams relaxed_conn_params;
 
 void BluetoothConnection::set_address(uint64_t address) {
   // Keep the proxy's pre-allocated connections-free message in step
-  this->proxy_->update_address_slot_(this->address_, address);
+  this->proxy_->update_address_slot_(this->address_, address, this->state_ == ClientState::DISCONNECTING);
   // Slot changing hands: anything owed belonged to the old address. The
   // choke point for every reassignment, not just reset_connection_()'s path.
   this->clear_owed_flags_();
@@ -104,7 +104,8 @@ void BluetoothConnection::reset_connection_(conn_err_t reason) {
   if (this->forget_relaxed_ && !this->services_discovered_ && relaxed_conn_params.forget(this->address_))
     this->log_mode_change_(false);
   this->forget_relaxed_ = false;
-  this->state_ = ClientState::IDLE;
+  // Held until the backend's cancelled open ends
+  this->state_ = this->backend_->cancel_settling() ? ClientState::DISCONNECTING : ClientState::IDLE;
   this->services_discovered_ = false;
   this->paired_ = false;
   // Link gone: the slot may hold a different device before the drain runs.
@@ -174,7 +175,12 @@ void BluetoothConnection::on_connection_state(bool connected, uint16_t mtu, int 
   }
   // Disconnected, connect failed, or teardown complete
   if (this->address_ == 0) {
-    return;  // Slot already freed
+    // Slot already freed; a held one is released once the backend's cancelled open has ended
+    if (this->is_held() && !this->backend_->cancel_settling()) {
+      this->state_ = ClientState::IDLE;
+      this->proxy_->release_held_slot_();
+    }
+    return;
   }
   ESP_LOGD(TAG, "[%d] [%s] Disconnected, reason=0x%02x, freeing slot", this->connection_index_, this->address_str_,
            error);

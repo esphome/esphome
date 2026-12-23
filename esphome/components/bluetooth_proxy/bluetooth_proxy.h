@@ -253,14 +253,13 @@ class BluetoothProxy final : public Component {
   /// Keep the pre-allocated connections-free message in step when a
   /// connection slot changes address (0 = free). Called from the connection
   /// classes' set_address().
-  void update_address_slot_(uint64_t old_address, uint64_t new_address) {
+  /// A held slot (see BluetoothConnection::is_held()) leaves the allocated list but is counted free only by
+  /// release_held_slot_().
+  void update_address_slot_(uint64_t old_address, uint64_t new_address, bool held) {
     auto &resp = this->connections_free_response_;
     if (new_address == 0 && old_address != 0) {
-      if (resp.free < BLUETOOTH_PROXY_MAX_CONNECTIONS) {
-        resp.free++;
-      } else {
-        this->log_slot_accounting_mismatch_();
-      }
+      if (!held)
+        this->count_slot_freed_();
       this->replace_allocated_slot_(old_address, 0);
     } else if (new_address != 0 && old_address == 0) {
       if (resp.free > 0) {
@@ -272,6 +271,19 @@ class BluetoothProxy final : public Component {
     }
   }
   void replace_allocated_slot_(uint64_t find_value, uint64_t set_value);
+  void count_slot_freed_() {
+    auto &resp = this->connections_free_response_;
+    if (resp.free < BLUETOOTH_PROXY_MAX_CONNECTIONS) {
+      resp.free++;
+    } else {
+      this->log_slot_accounting_mismatch_();
+    }
+  }
+  /// A held slot's backend has finished its cancelled open: count it free.
+  void release_held_slot_() {
+    this->count_slot_freed_();
+    this->send_connections_free();
+  }
   void log_slot_accounting_mismatch_();
   /// Free a connection slot after teardown: notify the API client and reset
   /// the streaming cursor. Important: does NOT send send_gatt_services_done()

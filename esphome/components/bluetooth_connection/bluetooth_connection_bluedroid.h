@@ -68,6 +68,7 @@ class BluedroidGattClient final : public esp32_ble_tracker::ESPBTClient, public 
   int connect(uint64_t address, uint8_t addr_type);
   int gatt_disconnect();
   bool cancel_gatt_disconnect();
+  bool cancel_settling() const;
   int discover_services();
   int read_characteristic(uint16_t handle);
   int write_characteristic(uint16_t handle, const uint8_t *data, uint16_t len, bool response);
@@ -105,8 +106,6 @@ class BluedroidGattClient final : public esp32_ble_tracker::ESPBTClient, public 
   void set_idle_();
   void set_disconnecting_();
   void finish_cancelled_open_();
-  // A cancel was reported OK; waiting for the open to end
-  bool cancel_settling_() const;
   void close_stray_link_();
   void release_coex_priority_();
   esp_err_t update_conn_params_(uint16_t min_interval, uint16_t max_interval, uint16_t latency, uint16_t timeout,
