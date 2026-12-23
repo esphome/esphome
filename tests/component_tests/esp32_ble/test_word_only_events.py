@@ -44,4 +44,4 @@ def test_word_only_event_pool(
     generate_main(config)
     defines = {define.name: str(define.value) for define in CORE.defines}
     assert defines["ESPHOME_ESP32_BLE_QUEUE_SIZE"] == str(queue_size)
-    assert word_only_features.costs() == (features, reserved)
+    assert word_only_features.costs(32 * 1024) == (features, reserved)
