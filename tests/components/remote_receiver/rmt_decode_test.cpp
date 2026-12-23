@@ -76,6 +76,9 @@ std::vector<int32_t> nec_pulses() {
 const std::vector<Symbol> ODD_RAW{sym(300, true, 700, false), sym(1200, true, 400, false), sym(900, true, 0, false),
                                   sym(5, true, 5, false)};
 
+// Even length: a symbol whose first half is zero ends the frame, and its second half is garbage too
+const std::vector<Symbol> EVEN_RAW{sym(300, true, 700, false), sym(0, true, 5, false), sym(5, true, 5, false)};
+
 }  // namespace
 
 struct FrameCase {
@@ -97,7 +100,8 @@ INSTANTIATE_TEST_SUITE_P(
     Frames, RmtDecode,
     ::testing::Combine(::testing::Values(FrameCase{nec(), 50, nec_pulses()},
                                          FrameCase{ODD_RAW, 0, {0, 300, -700, 1200, -400, 900, -IDLE_US}},
-                                         FrameCase{ODD_RAW, 500, {-1000, 2500, -IDLE_US}}),
+                                         FrameCase{ODD_RAW, 500, {-1000, 2500, -IDLE_US}},
+                                         FrameCase{EVEN_RAW, 0, {0, 300, -700, IDLE_US}}),
                        ::testing::Bool()));
 
 // A long frame of strictly alternating marks and spaces with no filter: every half is its own pulse
