@@ -837,26 +837,31 @@ void ESP32BLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
     case ESP_GAP_BLE_UPDATE_CONN_PARAMS_EVT: {
       // A peer can keep asking for parameters it then rejects: warn once per peer, repeats are
       // verbose until an update succeeds or it disconnects.
-      if (param->update_conn_params.status != ESP_BT_STATUS_SUCCESS) {
+      const auto &update = param->update_conn_params;
+      if (update.status != ESP_BT_STATUS_SUCCESS) {
         char mac_s[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
-        format_mac_addr_upper(param->update_conn_params.bda, mac_s);
-        if (global_ble->conn_param_failed_slot_(param->update_conn_params.bda) != nullptr) {
-          ESP_LOGV(TAG, "[%s] Conn param update failed again, status=%d", mac_s, param->update_conn_params.status);
+        format_mac_addr_upper(update.bda, mac_s);
+        if (global_ble->conn_param_failed_slot_(update.bda) != nullptr) {
+          ESP_LOGV(TAG, "[%s] Conn param update failed again, status=%d", mac_s, update.status);
         } else {
-          ESP_LOGW(TAG, "[%s] Conn param update failed, status=%d", mac_s, param->update_conn_params.status);
+          // The requested range is 0 when the peer asked through the link layer instead of L2CAP
+          ESP_LOGW(TAG,
+                   "[%s] Conn param update failed, status=%d, requested interval=%u-%u, current interval=%u "
+                   "latency=%u timeout=%u (x1.25ms, x10ms)",
+                   mac_s, update.status, update.min_int, update.max_int, update.conn_int, update.latency,
+                   update.timeout);
           static constexpr esp_bd_addr_t FREE{};
           uint8_t *slot = global_ble->conn_param_failed_slot_(FREE);
           if (slot != nullptr)
-            memcpy(slot, param->update_conn_params.bda, sizeof(esp_bd_addr_t));
+            memcpy(slot, update.bda, sizeof(esp_bd_addr_t));
         }
       } else {
-        global_ble->forget_conn_param_failure_(param->update_conn_params.bda);
+        global_ble->forget_conn_param_failure_(update.bda);
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
         char mac_s[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
-        format_mac_addr_upper(param->update_conn_params.bda, mac_s);
+        format_mac_addr_upper(update.bda, mac_s);
         ESP_LOGV(TAG, "[%s] Conn params updated: interval=%u (x1.25ms) latency=%u timeout=%u (x10ms)", mac_s,
-                 param->update_conn_params.conn_int, param->update_conn_params.latency,
-                 param->update_conn_params.timeout);
+                 update.conn_int, update.latency, update.timeout);
 #endif
       }
       return;

@@ -20,14 +20,17 @@ _LOGGER = logging.getLogger(__name__)
 HEADER_TARGET = "esphome/core/word_only_features.h"
 # The IRAM heap's own TLSF control data and alignment
 SPARE_MARGIN = 2048
-# TLSF block header in front of each allocation, its smallest payload, and the canaries heap poisoning adds
+# TLSF block header in front of each allocation and its smallest payload
 HEAP_BLOCK_OVERHEAD = 4
 HEAP_MIN_PAYLOAD = 12
-HEAP_POISONING_OVERHEAD = 12
-_POISONING_OPTIONS = (
-    "CONFIG_HEAP_POISONING_LIGHT",
-    "CONFIG_HEAP_POISONING_COMPREHENSIVE",
-)
+# TLSF splits each power of two into 8 size classes on a heap up to this big, and into 16 on a bigger one
+HEAP_COARSE_MAX = 16 * 1024
+# Bytes these options add to each request: the poisoning canaries and the owner task
+_HEAP_OPTION_BYTES = {
+    "CONFIG_HEAP_POISONING_LIGHT": 12,
+    "CONFIG_HEAP_POISONING_COMPREHENSIVE": 12,
+    "CONFIG_HEAP_TASK_TRACKING": 4,
+}
 # Linker symbols: end of the IRAM code and the start of SRAM1 (the end of the word-only region)
 _IRAM_END = "_iram_end"
 _SRAM0_END = "_sram1_iram_start"
@@ -53,10 +56,13 @@ class WordOnlyFeaturesData:
 _get_data = core_data_accessor("word_only_features", WordOnlyFeaturesData)
 
 
-def heap_poisoning() -> bool:
-    """From the resolved sdkconfig of the build when there is one (menuconfig may differ from the YAML), else the
-    requested options. An unreadable sdkconfig raises OSError or UnicodeDecodeError, which the post-link check turns
-    into all off."""
+def heap_option_bytes() -> int:
+    """Bytes the heap debug options add to each request.
+
+    Read from the resolved sdkconfig of the build when there is one (menuconfig may differ from the YAML), else
+    from the requested options. An unreadable sdkconfig raises OSError or UnicodeDecodeError, which the post-link
+    check turns into all off.
+    """
     import re
 
     from esphome.components.esp32 import is_idf_sdkconfig_option_enabled
@@ -69,35 +75,46 @@ def heap_poisoning() -> bool:
         except FileNotFoundError:
             # Always written by the link; the YAML options can differ from menuconfig
             _LOGGER.warning(
-                "Word-only IRAM: %s not found, heap poisoning taken from the YAML",
+                "Word-only IRAM: %s not found, heap options taken from the YAML",
                 sdkconfig_h,
             )
             resolved = None
         if resolved is not None:
-            return any(
-                re.search(rf"^#define\s+{name}\s+1\b", resolved, re.MULTILINE)
-                for name in _POISONING_OPTIONS
+            return sum(
+                nbytes
+                for name, nbytes in _HEAP_OPTION_BYTES.items()
+                if re.search(rf"^#define\s+{name}\s+1\b", resolved, re.MULTILINE)
             )
     if KEY_SDKCONFIG_OPTIONS not in CORE.data.get(KEY_ESP32, {}):
-        return False
-    return any(is_idf_sdkconfig_option_enabled(name) for name in _POISONING_OPTIONS)
+        return 0
+    return sum(
+        nbytes
+        for name, nbytes in _HEAP_OPTION_BYTES.items()
+        if is_idf_sdkconfig_option_enabled(name)
+    )
 
 
-def heap_bytes(count: int, size: int, poisoning: bool) -> int:
-    """Heap the word-only allocator uses for ``count`` blocks of ``size`` bytes, with ``heap_poisoning()``.
+def heap_bytes(count: int, size: int, option_bytes: int, spare: int) -> int:
+    """Heap the word-only allocator uses for ``count`` blocks of ``size`` bytes, with ``heap_option_bytes()`` and
+    ``spare`` bytes of IRAM after the code.
 
-    Heap poisoning adds its canaries to the request first; TLSF then rounds that to a word, raises it to its
-    smallest payload, and splits a free block down to it, so only its block header adds to the result. An empty
-    block is no allocation (``word_only_calloc(0)`` returns nullptr), so it costs nothing.
+    The heap debug options add to the request first; TLSF then raises it to its smallest payload, rounds it up to
+    its next size class (at least a word), and splits a free block down to that, so only its block header adds to
+    the result. An empty block is no allocation (``word_only_calloc(0)`` returns nullptr), so it costs nothing.
     """
     if size == 0:
         return 0
-    request = size + (HEAP_POISONING_OVERHEAD if poisoning else 0)
-    return count * (max((request + 3) // 4 * 4, HEAP_MIN_PAYLOAD) + HEAP_BLOCK_OVERHEAD)
+    request = max(size + option_bytes, HEAP_MIN_PAYLOAD)
+    # The heap is a little smaller than the spare IRAM, so stay with the coarse classes a little longer
+    class_bits = 3 if spare <= HEAP_COARSE_MAX + SPARE_MARGIN else 4
+    step = max(4, (1 << (request.bit_length() - 1)) >> class_bits)
+    return count * ((request + step - 1) // step * step + HEAP_BLOCK_OVERHEAD)
 
 
-def _cost(blocks: Blocks, poisoning: bool) -> int:
-    return sum(heap_bytes(count, nbytes, poisoning) for count, nbytes in blocks)
+def _cost(blocks: Blocks, option_bytes: int, spare: int) -> int:
+    return sum(
+        heap_bytes(count, nbytes, option_bytes, spare) for count, nbytes in blocks
+    )
 
 
 def add_feature(define: str, nbytes: int, count: int = 1) -> None:
@@ -113,13 +130,15 @@ def add_reserved(nbytes: int, count: int = 1) -> None:
     _get_data().reserved.append((count, nbytes))
 
 
-def costs() -> tuple[dict[str, int], int]:
-    """Heap bytes each feature needs, in request order, and the reserved bytes. Reads the sdkconfig once."""
+def costs(spare: int) -> tuple[dict[str, int], int]:
+    """Heap bytes each feature needs, in request order, and the reserved bytes, with ``spare`` bytes of IRAM after
+    the code. Reads the sdkconfig once."""
     data = _get_data()
-    poisoning = heap_poisoning()
+    option_bytes = heap_option_bytes()
     return {
-        define: _cost(blocks, poisoning) for define, blocks in data.features.items()
-    }, _cost(data.reserved, poisoning)
+        define: _cost(blocks, option_bytes, spare)
+        for define, blocks in data.features.items()
+    }, _cost(data.reserved, option_bytes, spare)
 
 
 def _header_path() -> Path:
@@ -203,7 +222,7 @@ def spare_iram(elf: Path) -> int:
 
 def decide(spare: int) -> tuple[dict[str, bool], str]:
     """Features in request order while they fit, after the reserved memory and the margin."""
-    features, reserved = costs()
+    features, reserved = costs(spare)
     budget = spare - reserved - SPARE_MARGIN
     decisions: dict[str, bool] = {}
     parts: list[str] = []

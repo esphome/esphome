@@ -30,12 +30,13 @@ CLIENTS = "esp32_ble:\n  max_connections: 7\n\nble_client:\n" + "".join(
         # Other variants have no word-only heap
         pytest.param("esp32s3", "", 16, 88, {}, 0, id="esp32s3"),
         pytest.param("esp32c3", "", 16, 88, {}, 0, id="esp32c3"),
-        # Six clients grow the queue by the extra reserve, keeping the advertisement share
+        # Six clients grow the queue by the extra reserve, keeping the advertisement share; TLSF rounds the
+        # larger slot arrays up to its 32-byte size class
         pytest.param(
-            "esp32", CLIENTS, 46, 118, {GATE: 117 * 88}, 2 * (472 + 4), id="six"
+            "esp32", CLIENTS, 46, 118, {GATE: 117 * 88}, 2 * (480 + 4), id="six"
         ),
         pytest.param(
-            "esp32", "psram:\n" + CLIENTS, 46, 130, {}, 2 * (520 + 4), id="six_psram"
+            "esp32", "psram:\n" + CLIENTS, 46, 130, {}, 2 * (544 + 4), id="six_psram"
         ),
         # The server gets every disconnect too, and can take links up to max_connections
         pytest.param(
@@ -44,7 +45,7 @@ CLIENTS = "esp32_ble:\n  max_connections: 7\n\nble_client:\n" + "".join(
             60,
             132,
             {GATE: 131 * 88},
-            2 * (528 + 4),
+            2 * (544 + 4),
             id="six_and_server",
         ),
     ],
@@ -70,7 +71,7 @@ def test_word_only_event_pool(
     defines = {define.name: str(define.value) for define in CORE.defines}
     assert defines["ESPHOME_ESP32_BLE_QUEUE_RESERVE"] == str(reserve)
     assert defines["ESPHOME_ESP32_BLE_QUEUE_SIZE"] == str(queue_size)
-    assert word_only_features.costs() == (features, reserved)
+    assert word_only_features.costs(32 * 1024) == (features, reserved)
 
 
 @pytest.mark.parametrize(
