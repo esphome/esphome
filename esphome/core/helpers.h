@@ -2335,7 +2335,7 @@ template<typename... X> class LazyCallbackManager;
 /// A generated LazyCallbackManager and the block in flash it starts with, in the layout of a heap block.
 template<typename Sig, size_t N> struct FlashCallbackRecord;
 template<typename... Ts, size_t N> struct FlashCallbackRecord<void(Ts...), N> {
-  LazyCallbackManager<void(Ts...)> *manager;  // Null for an entity without a constant address
+  LazyCallbackManager<void(Ts...)> *manager;
   CallbackBlockHeader header;
   Callback<void(Ts...)> callbacks[N];
 };
@@ -2345,17 +2345,8 @@ struct FlashCallbackRecordHead {
   CallbackBlockHeader header;
 };
 
-/// Make `flash_block` a manager's block, with any callbacks the manager already has after the flash ones.
-/// Defined in helpers.cpp.
-void install_flash_block(CallbackBlockHeader *&manager_block, const CallbackBlockHeader *flash_block);
 /// Install the blocks of `count` consecutive records on their managers. Defined in helpers.cpp.
 void install_flash_callbacks(const void *records, size_t count);
-/// Install one record's block on `manager`, for an entity without a constant address.
-template<typename Sig, size_t N>
-void install_flash_callbacks(LazyCallbackManager<Sig> *manager, const FlashCallbackRecord<Sig, N> *record) {
-  // A LazyCallbackManager is only its block pointer
-  install_flash_block(*reinterpret_cast<CallbackBlockHeader **>(manager), &record->header);
-}
 
 /// A generated listener function's parameter: a reference as it is, a value by const reference.
 template<typename T>
