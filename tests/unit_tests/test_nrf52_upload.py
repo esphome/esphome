@@ -539,21 +539,6 @@ class TestUploadProgramSerialDfu:
                 upload_program(config={}, args=None, host=host)
         mock_run.assert_not_called()
 
-
-@pytest.mark.parametrize("host", ["JLINK", "PYOCD"])
-def test_no_sd_bootloader_rejects_probe_uploads(
-    setup_core: Path, tmp_path: Path, host: str
-) -> None:
-    """A probe would write only the application at slot0, leaving the board unbootable without stage2."""
-    from esphome.components.nrf52 import upload_program
-
-    _setup_nrf52_core(
-        bootloader=BOOTLOADER_ADAFRUIT_NRF52_NO_SD, build_path=tmp_path / "build"
-    )
-    CORE.config_path = tmp_path / "test.yaml"
-    with pytest.raises(EsphomeError, match="combined UF2"):
-        upload_program(config={}, args=None, host=host)
-
     def test_open_dfu_bootloader_skips_the_touch(
         self, setup_core: Path, tmp_path: Path
     ) -> None:
@@ -716,6 +701,21 @@ def test_no_sd_bootloader_rejects_probe_uploads(
             mock_run.return_value = False
             with pytest.raises(EsphomeError, match="serial DFU upload failed"):
                 upload_program(config={}, args=None, host=host)
+
+
+@pytest.mark.parametrize("host", ["JLINK", "PYOCD"])
+def test_no_sd_bootloader_rejects_probe_uploads(
+    setup_core: Path, tmp_path: Path, host: str
+) -> None:
+    """A probe would write only the application at slot0, leaving the board unbootable without stage2."""
+    from esphome.components.nrf52 import upload_program
+
+    _setup_nrf52_core(
+        bootloader=BOOTLOADER_ADAFRUIT_NRF52_NO_SD, build_path=tmp_path / "build"
+    )
+    CORE.config_path = tmp_path / "test.yaml"
+    with pytest.raises(EsphomeError, match="combined UF2"):
+        upload_program(config={}, args=None, host=host)
 
 
 # ---------------------------------------------------------------------------
