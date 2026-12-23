@@ -53,6 +53,9 @@ class RollerType(WidgetType):
             ROLLER_MODIFY_SCHEMA,
         )
 
+    def internal_depth(self, config: dict) -> int:
+        return 1
+
     async def to_code(self, w, config):
         if mode := config.get(CONF_MODE):
             mode = await ROLLER_MODES.process(mode)

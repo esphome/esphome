@@ -82,8 +82,7 @@ CONFIG_SCHEMA = cv.All(
 
 async def to_code(configs: list[ConfigType]) -> None:
     for config in configs:
-        var = cg.new_Pvariable(config[CONF_ID], config[CONF_CHANNEL])
-        await cg.register_component(var, config)
+        var = await cg.new_component(config, config[CONF_CHANNEL])
         voltage = config[CONF_VOLTAGE]
         if voltage == CONF_PASSTHROUGH:
             cg.add(var.set_voltage(3300))

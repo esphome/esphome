@@ -99,6 +99,11 @@ class Rtttl final : public Component {
    * and triggers the on_finished_playback_callback_.
    */
   void finish_();
+  /// Moves past the last note. Called before set_state_(), since on_finished_playback may start a new song.
+  void end_song_() {
+    this->position_ = this->song_len_;
+    this->note_duration_ = 0;
+  }
   void set_state_(State state);
   /// The value of a full scale sine wave at phase, where the full uint32_t range is one cycle.
   static int16_t sine_sample(uint32_t phase);
