@@ -140,6 +140,9 @@ class USBCDCACMInstance final : public uart::UARTComponent, public Parented<USBC
   size_t available() override;
   // Free space in the TX ring buffer: a write of up to this many bytes is queued whole
   size_t available_for_write() override;
+  // True while a program on the host has the port open (DTR on). On ESP32 the bus must also be mounted
+  // and not suspended; Zephyr reports DTR alone.
+  bool is_connected() override;
   uart::UARTFlushResult flush() override;
 #if defined(USE_ESP8266) || defined(USE_ESP32) || defined(USE_ZEPHYR)
   // No-op: in CDC ACM device mode the host dictates the line coding, so there are no

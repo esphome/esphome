@@ -53,10 +53,14 @@ struct Store {
 };
 
 bool RP2PreferenceBackend::save(const uint8_t *data, size_t len) {
+  if (!this->is_valid())
+    return false;
   return rtc_pref_save(Store{}, this->offset, rtc_pref_seed_with_length(this->type, len), len, data, len);
 }
 
 bool RP2PreferenceBackend::load(uint8_t *data, size_t len) {
+  if (!this->is_valid())
+    return false;
   if (rtc_pref_load(Store{}, this->offset, rtc_pref_seed_with_length(this->type, len), len, data, len))
     return true;
   // Fall back to the pre-2027.1.0 record and rewrite it in this format
@@ -84,10 +88,10 @@ ESPPreferenceObject RP2Preferences::make_preference(size_t length, uint32_t type
   if (end > RP2040_FLASH_STORAGE_SIZE) {
     return {};
   }
-  auto *pref = new RP2PreferenceBackend();  // NOLINT(cppcoreguidelines-owning-memory)
-  pref->offset = start;
-  pref->old_offset = old_start;
-  pref->type = type;
+  RP2PreferenceBackend pref;
+  pref.offset = start;
+  pref.old_offset = old_start;
+  pref.type = type;
   this->current_flash_offset = end;
   return ESPPreferenceObject(pref);
 }
@@ -129,7 +133,7 @@ bool RP2Preferences::reset() {
 
 static RP2Preferences s_preferences;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-bool RP2PreferenceBackend::sync() { return get_preferences()->sync(); }
+bool RP2PreferenceBackend::sync() { return this->is_valid() && get_preferences()->sync(); }
 
 RP2Preferences *get_preferences() { return &s_preferences; }
 

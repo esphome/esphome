@@ -13,7 +13,7 @@ import pytest
 from esphome import codegen as cg, const, cpp_helpers as ch, cpp_types as ct
 from esphome.core import ID, CoroPriority, EsphomeError, coroutine_with_priority
 from esphome.coroutine import FakeAwaitable
-from esphome.cpp_generator import MockObj, StaticPointer
+from esphome.cpp_generator import MockObj, StaticPointer, static_pointer
 from esphome.cpp_helpers import ComponentSourcePool, register_component_source
 from esphome.types import ConfigType
 from tests.testing_helpers import get_define_value
@@ -26,14 +26,17 @@ async def test_gpio_pin_expression__conf_is_none(monkeypatch):
     assert actual is None
 
 
-def _fake_static_pointer(var: Any, what: str) -> StaticPointer:
-    return StaticPointer(f"&{var.base}_storage", str(var.base.type))
+def _fake_static_pointer(var: Any) -> StaticPointer:
+    return static_pointer(var) or StaticPointer(
+        f"&{var.base}_storage", str(var.base.type)
+    )
 
 
 @pytest.fixture
 def static_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
     """Give every mocked component a fake static address, of its own type."""
-    monkeypatch.setattr(ch, "require_static_pointer", _fake_static_pointer)
+    monkeypatch.setattr(ch, "is_static_pointer", lambda var: True)
+    monkeypatch.setattr(ch, "static_pointer", _fake_static_pointer)
 
 
 @pytest.mark.asyncio
@@ -57,8 +60,7 @@ async def test_register_component(monkeypatch):
     # Registration is a table entry, not a statement per component
     add_mock.assert_not_called()
     (registration,) = ch._get_registered_components().components
-    assert registration.cpp_type == "foo::Bar"
-    assert registration.address == "&foo.bar_storage"
+    assert registration.var is var
     assert core_mock.component_ids == []
 
 
@@ -440,6 +442,26 @@ def test_component_counts_include_final_and_waiting_registrations() -> None:
     looping = _looping_count_statement()
     assert "(1 * HasLoopOverride<foo::Final>::value)" in looping
     assert "(2 * HasLoopOverride<foo::Slow>::value)" in looping
+
+
+@pytest.mark.usefixtures("stub_component_codegen")
+def test_component_count_reads_the_type_after_define() -> None:
+    """A LatePvariable registered before define() is counted with its final class."""
+    ch.CORE.component_ids.add("late_comp")
+    late = cg.LatePvariable(
+        ID("late_comp", is_declaration=True, type=cg.esphome_ns.class_("Provisional"))
+    )
+
+    async def registrar() -> None:
+        await ch.register_component(late.var, {})
+        late.define(cg.esphome_ns.class_("FinalComp"))
+
+    ch.CORE.add_job(ch.add_component_counts)
+    ch.CORE.add_job(registrar)
+    ch.CORE.flush_tasks()
+    looping = _looping_count_statement()
+    assert "HasLoopOverride<FinalComp>" in looping
+    assert "Provisional" not in looping
 
 
 @pytest.mark.asyncio
