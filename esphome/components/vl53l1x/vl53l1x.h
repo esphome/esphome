@@ -34,9 +34,11 @@ class VL53L1XSensor : public sensor::Sensor, public PollingComponent, public i2c
     this->roi_height_ = height;
   }
   void set_roi_center(uint8_t center) { this->roi_center_ = center; }
+  void set_max_timeouts(uint16_t n) { this->max_timeouts_ = n; }
 
  protected:
   void fail_at_default_address_(const LogString *message);
+  void recover_();
   bool wait_for_boot_();
   bool configure_();
   bool start_ranging_();
@@ -58,6 +60,10 @@ class VL53L1XSensor : public sensor::Sensor, public PollingComponent, public i2c
   uint8_t roi_center_{0};                           // 0 selects the centre the way the ULD does
   DistanceMode distance_mode_{DISTANCE_MODE_LONG};  // Must match the YAML default
   bool first_result_{true};
+  // Consecutive measurement timeouts; after max_timeouts_ the sensor is recovered.
+  uint16_t timeouts_{0};
+  uint32_t recoveries_{0};
+  uint16_t max_timeouts_{5};
 };
 
 }  // namespace esphome::vl53l1x

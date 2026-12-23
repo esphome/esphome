@@ -35,6 +35,7 @@ CONF_SIGNAL_RATE_LIMIT = "signal_rate_limit"
 CONF_ROI_WIDTH = "roi_width"
 CONF_ROI_HEIGHT = "roi_height"
 CONF_ROI_CENTER = "roi_center"
+CONF_MAX_TIMEOUTS = "max_timeouts"
 
 DEFAULT_ADDRESS = 0x29
 # The signal rate limit register holds MCPS as 9.7 fixed point
@@ -152,6 +153,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_OFFSET, default=DEFAULT_OFFSET): cv.int_range(
                 min=-1024, max=1023
             ),
+            # Consecutive failed measurements before the sensor is recovered
+            cv.Optional(CONF_MAX_TIMEOUTS, default=5): cv.int_range(min=1, max=65535),
         }
     )
     .extend(cv.polling_component_schema("1s"))
@@ -185,5 +188,6 @@ async def to_code(config: ConfigType) -> None:
     cg.add_optional(var.set_roi_center, config.get(CONF_ROI_CENTER))
     if (offset := config[CONF_OFFSET]) != DEFAULT_OFFSET:
         cg.add(var.set_offset(offset))
+    cg.add(var.set_max_timeouts(config[CONF_MAX_TIMEOUTS]))
 
     await cg.add_pin(var.set_enable_pin, config.get(CONF_ENABLE_PIN))
