@@ -22,6 +22,7 @@ from esphome.core import (
 )
 from esphome.coroutine import FakeAwaitable
 from esphome.cpp_generator import (
+    AFTER_ALL_JOBS,
     ArrayInitializer,
     AssignmentExpression,
     BinOpExpression,
@@ -38,7 +39,9 @@ from esphome.cpp_generator import (
     add_global,
     defined_values,
     get_variable,
+    is_static_pointer,
     new_Pvariable,
+    no_static_address_error,
     progmem_lookup_table,
     register_indexed_string,
     require_static_address,
@@ -88,17 +91,14 @@ _get_source_pool = core_data_accessor(_COMPONENT_SOURCE_DOMAIN, ComponentSourceP
 
 _REGISTERED_COMPONENTS_DOMAIN = "registered_components"
 
-# Below every finite priority, so the job runs only once every other job,
-# including FINAL ones and to_code tasks pushed down by waiting, is done.
-_AFTER_ALL_JOBS = float("-inf")
-
 
 @dataclass
 class _RegisteredComponents:
-    """C++ type of each register_component() call, which sizes App.components_
-    and App.looping_components_."""
+    """The id of each register_component() call, which sizes App.components_ and
+    App.looping_components_; its type is read when the counts are emitted, after any
+    LatePvariable.define()."""
 
-    types: list[str] = field(default_factory=list)
+    ids: list[ID] = field(default_factory=list)
     emitted: bool = False
 
 
@@ -107,18 +107,18 @@ _get_registered_components = core_data_accessor(
 )
 
 
-@coroutine_with_priority(_AFTER_ALL_JOBS)
+@coroutine_with_priority(AFTER_ALL_JOBS)
 async def add_component_counts() -> None:
     """Emit ESPHOME_COMPONENT_COUNT and ESPHOME_LOOPING_COMPONENT_COUNT from the
     components actually registered; declared but unregistered ids take no slot."""
     registered = _get_registered_components()
     registered.emitted = True
-    add_define("ESPHOME_COMPONENT_COUNT", len(registered.types))
+    add_define("ESPHOME_COMPONENT_COUNT", len(registered.ids))
     # Exact looping count, summed per type at C++ compile time. HasLoopOverride<T>
     # handles an ambiguous &T::loop from multiple inheritance.
     terms = [
         f"({count} * HasLoopOverride<{cpp_type}>::value)"
-        for cpp_type, count in Counter(registered.types).items()
+        for cpp_type, count in Counter(str(id_.type) for id_ in registered.ids).items()
     ] or ["0"]
     constexpr_expr = " + \\\n  ".join(terms)
     add_global(
@@ -442,7 +442,7 @@ _ENTITY_LISTENERS_DOMAIN = "entity_listeners"
 
 class _ListenerEntry(NamedTuple):
     listeners: "EntityListeners"
-    address: str
+    entity: MockObj
     entry: ArrayInitializer
     # Runs after the entries without this flag
     follower: bool
@@ -610,14 +610,15 @@ class EntityListeners:
     def _add_entry(
         self, entity: MockObj, entry: ArrayInitializer, follower: bool
     ) -> None:
-        # A cg.Pvariable alias has the address of the object it names
-        address = require_static_address(entity, "to have listeners")
+        # A LatePvariable has no address until it is defined
+        if not is_static_pointer(entity):
+            require_static_address(entity, "to have listeners")
         _open_listeners_data(f"{self!r}: listener for {entity}").entries.append(
-            _ListenerEntry(self, address, entry, follower)
+            _ListenerEntry(self, entity, entry, follower)
         )
 
 
-@coroutine_with_priority(_AFTER_ALL_JOBS)
+@coroutine_with_priority(AFTER_ALL_JOBS)
 async def _emit_entity_listeners() -> None:
     """Emit each entity's constant listener blocks and install them once every automation is built, then
     the statements that must run after."""
@@ -634,9 +635,11 @@ def _emit_blocks(data: _EntityListenersData) -> None:
     # Stable, so each group keeps the order added
     for entry in sorted(data.entries, key=lambda entry: entry.follower):
         member = entry.listeners.resolve_member()
+        # A cg.Pvariable alias has the address of the object it names
+        if (address := static_pointer_address(entry.entity)) is None:
+            raise no_static_address_error(entry.entity)
         blocks.setdefault(
-            (entry.address, member),
-            _ListenerBlock(entry.listeners, entry.address, member, []),
+            (address, member), _ListenerBlock(entry.listeners, address, member, [])
         ).entries.append(entry.entry)
     records: list[tuple[MockObj, ArrayInitializer]] = []
     for block in blocks.values():
@@ -819,7 +822,7 @@ async def register_component(var, config):
     else:
         add(App.register_component_(var))
 
-    registered.types.append(str(var.base.type))
+    registered.ids.append(var.base)
 
     return var
 
