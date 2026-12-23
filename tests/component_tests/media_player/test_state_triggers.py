@@ -30,6 +30,6 @@ def test_state_triggers_run_on_entering_their_state(
     for state in ("IDLE", "PLAYING", "PAUSED", "ANNOUNCING", "ON", "OFF"):
         value = f"media_player::MEDIA_PLAYER_STATE_{state}"
         assert (
-            f"if (player_last == player_now && player_now == {value} && player_was != {value})"
+            f"if (((player_last == player_now) && ((player_now == {value}) && (player_was != {value}))))"
             in body
         )
