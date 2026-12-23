@@ -37,15 +37,17 @@ struct WaitUntilKind {
   // Each queued wait is a list node
   static constexpr size_t SCALAR_ALLOCATIONS = 1;
   template<typename... Ts> struct Waits {
-    template<class A> void start_wait(A & /*action*/) { this->condition.ready = false; }
+    template<class A> void start_wait(A & /*action*/) { this->condition.ready = merged_ready = false; }
     template<class A> void end_wait(A &action) {
-      this->condition.ready = true;
+      this->condition.ready = merged_ready = true;
       action.loop();
     }
-    static constexpr ApplyWaitUntilEntry<Ts...> ENTRY{{count_run<Ts...>, count_run<Ts...>}, nullptr};
+    static inline bool merged_ready{false};
+    static constexpr ApplyWaitUntilEntry<Ts...> ENTRY{
+        {count_run<Ts...>, count_run<Ts...>}, [](const Ts &.../*x*/) { return merged_ready; }, nullptr};
     ReadyCondition<Ts...> condition;
     WaitUntilAction<Ts...> plain{&this->condition};
-    ApplyWaitUntilAction<Ts...> merged{&ENTRY, &this->condition};
+    ApplyWaitUntilAction<Ts...> merged{&ENTRY};
   };
 };
 
