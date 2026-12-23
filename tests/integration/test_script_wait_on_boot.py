@@ -1,20 +1,8 @@
 """Integration test for script.wait during on_boot (issue #12043).
 
-This test verifies that script.wait works correctly when triggered from on_boot.
-The issue was that ScriptWaitAction::setup() unconditionally disabled the loop,
-even if play_complex() had already been called (from an on_boot trigger at the
-same priority level) and enabled it.
-
-The race condition occurs because:
-1. on_boot's default priority is 600.0 (setup_priority::DATA)
-2. ScriptWaitAction's default setup priority is also DATA (600.0)
-3. When they have the same priority, if on_boot runs first and triggers a script,
-   ScriptWaitAction::play_complex() enables the loop
-4. Then ScriptWaitAction::setup() runs and unconditionally disables the loop
-5. The wait never completes because the loop is disabled
-
-The fix adds a conditional check (like WaitUntilAction has) to only disable the
-loop in setup() if num_running_ is 0.
+script.wait used to turn its loop off in setup(). An on_boot trigger at the same priority could run first
+and start a wait, which setup() then stopped for good. The action has no setup() now, so a wait started
+at any point during boot must finish.
 """
 
 from __future__ import annotations
@@ -36,7 +24,7 @@ async def test_script_wait_on_boot(
     """Test that script.wait works correctly when triggered from on_boot.
 
     This reproduces issue #12043 where script.wait would hang forever when
-    triggered from on_boot due to a race condition in ScriptWaitAction::setup().
+    triggered from on_boot, because the action's setup() turned its loop off.
     """
     # Boot sequence log lines, in order
     boot_start = "on_boot: Starting boot sequence"
