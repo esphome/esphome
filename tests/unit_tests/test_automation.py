@@ -3394,7 +3394,7 @@ async def test_condition_must_generate_one_return_statement(
 
 @pytest.mark.asyncio
 async def test_condition_group_outside_control_flow_is_an_object() -> None:
-    """A group built on its own, as ``wait_until`` does, stays an object with its children."""
+    """A group built on its own, as ``for`` does, stays an object with its children."""
     CORE.config = {}
     group = {
         "and": [_inline_condition("c_1"), _inline_condition("c_2")],

@@ -30,21 +30,20 @@ struct DelayKind {
 template<typename... Ts> class ReadyCondition : public Condition<Ts...> {
  public:
   bool check(const Ts &...x) override { return this->ready; }
-  bool ready{false};
+  static inline bool ready{false};
 };
 
 struct WaitUntilKind {
   // Each queued wait is a list node
   static constexpr size_t SCALAR_ALLOCATIONS = 1;
   template<typename... Ts> struct Waits {
-    template<class A> void start_wait(A & /*action*/) { this->condition.ready = merged_ready = false; }
+    template<class A> void start_wait(A & /*action*/) { ReadyCondition<Ts...>::ready = false; }
     template<class A> void end_wait(A &action) {
-      this->condition.ready = merged_ready = true;
+      ReadyCondition<Ts...>::ready = true;
       action.loop();
     }
-    static inline bool merged_ready{false};
     static constexpr ApplyWaitUntilEntry<Ts...> ENTRY{
-        {count_run<Ts...>, count_run<Ts...>}, [](const Ts &.../*x*/) { return merged_ready; }, nullptr};
+        {count_run<Ts...>, count_run<Ts...>}, [](const Ts &.../*x*/) { return ReadyCondition<Ts...>::ready; }, nullptr};
     ReadyCondition<Ts...> condition;
     WaitUntilAction<Ts...> plain{&this->condition};
     ApplyWaitUntilAction<Ts...> merged{&ENTRY};

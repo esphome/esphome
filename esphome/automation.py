@@ -504,18 +504,6 @@ def _condition_object(condition: MockObj | _InlineCondition) -> MockObj:
     return condition.emit() if isinstance(condition, _InlineCondition) else condition
 
 
-def _condition_function(
-    id_: ID, condition: MockObj | _InlineCondition, args: TemplateArgsType
-) -> MockObj:
-    """``bool fn(args...)`` that checks ``condition``, named after ``id_``."""
-    return cg.new_static_function(
-        _apply_function_name(id_),
-        cg.bool_,
-        _apply_params(args),
-        [f"return {_condition_expression(condition, args)};"],
-    )
-
-
 def flash_string(config: ConfigType, value: str) -> str:
     """Default renderer for ``std::string`` constants; copies the literal out of flash on ESP8266."""
     return str(cg.progmem_string(value))
@@ -1899,8 +1887,8 @@ async def wait_until_action_to_code(
     template_arg: cg.TemplateArguments,
     args: TemplateArgsType,
 ) -> MockObj:
-    build, _ = _control_flow_builders(action_id)
-    condition = await build(config[CONF_CONDITION], template_arg, args)
+    build_cond, _ = _control_flow_builders(action_id)
+    condition = await build_cond(config[CONF_CONDITION], template_arg, args)
     if not _is_collecting(action_id):
         # Declared before the timeout is built, so a lambda can refer to it by its type_id
         var = cg.new_Pvariable(action_id, template_arg, condition)
@@ -1925,10 +1913,16 @@ async def wait_until_action_to_code(
     def emit_folded(id_: ID, fns: list[SafeExpType]) -> MockObj:
         id_.type = ApplyWaitUntilAction
         entry_type = ApplyWaitUntilEntry.template(template_arg)
+        condition_fn = apply_static_function(
+            id_,
+            cg.bool_,
+            _apply_params(args),
+            [f"return {_condition_expression(condition, args)};"],
+        )
         entry = async_fold_entry(
             entry_type,
             fns,
-            _condition_function(id_, condition, args),
+            condition_fn,
             cg.nullptr if timeout is None else timeout,
         )
         var = cg.new_Pvariable(id_, template_arg, entry)

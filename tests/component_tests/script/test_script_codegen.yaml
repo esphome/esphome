@@ -141,6 +141,17 @@ script:
           timeout: 2s
       - logger.log: "WAIT_UNTIL after"
 
+  - id: wait_for_object
+    parameters:
+      level: int
+    then:
+      - logger.log: "WAIT_FOR before"
+      - wait_until:
+          for:
+            time: 5s
+            condition:
+              lambda: return id(counter) > level;
+
   - id: only_wait_until
     then:
       - wait_until:

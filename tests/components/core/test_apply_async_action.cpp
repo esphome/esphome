@@ -234,7 +234,7 @@ TYPED_TEST(ApplyAsyncActionTest, OnlyAfter) {
   EXPECT_EQ(f.state_.log, (std::vector<int>{3, 4, 5}));
 }
 
-TYPED_TEST(ApplyAsyncActionTest, NoLargerThanThePlainAction) {
+TYPED_TEST(ApplyAsyncActionTest, SmallerByWhatIsInTheEntry) {
   EXPECT_EQ(sizeof(typename TypeParam::template Wait<before_run, after_run>::Folded) + TypeParam::BYTES_SAVED,
             sizeof(typename TypeParam::Plain));
 }
