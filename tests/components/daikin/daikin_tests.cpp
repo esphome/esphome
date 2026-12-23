@@ -8,6 +8,7 @@
 #include "esphome/components/daikin/daikin.h"
 #include "esphome/components/remote_base/remote_base.h"
 #include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/preferences.h"
 
 namespace esphome::daikin::testing {
@@ -15,13 +16,6 @@ namespace esphome::daikin::testing {
 static constexpr size_t MESSAGE_SIZE = 35;
 using Message = std::array<uint8_t, MESSAGE_SIZE>;
 static constexpr uint32_t BOOST_TIMEOUT_ID = 0;
-
-// Explicit instantiation skips access checks, which lets the test run the 20 minute boost timer's callback itself.
-template<void (DaikinClimate::*M)()> struct BoostCallback {
-  friend void run_boost_callback(DaikinClimate &climate) { (climate.*M)(); }
-};
-void run_boost_callback(DaikinClimate &climate);
-template struct BoostCallback<&DaikinClimate::cancel_boost_mode_>;
 
 static uint8_t sum(const uint8_t *data, size_t len) {
   uint8_t total = 0;
@@ -150,7 +144,7 @@ struct Fixture {
 
   ~Fixture() {
     // Drop a pending boost timer while the climate is alive; App outlives each test
-    App.scheduler.cancel_timeout(&this->climate, BOOST_TIMEOUT_ID);
+    this->cancel_boost_timer();
     App.scheduler.call(millis());
   }
 
@@ -171,14 +165,14 @@ struct Fixture {
     return static_cast<remote_base::RemoteReceiverListener &>(this->climate).on_receive(data);
   }
 
-  /// Fires the boost timer as the scheduler would if it is pending; returns whether it was
-  bool fire_boost_timer() {
-    if (!App.scheduler.cancel_timeout(&this->climate, BOOST_TIMEOUT_ID))
-      return false;
-    run_boost_callback(this->climate);
-    return true;
-  }
+  /// Cancels the boost timer; returns whether it was pending
+  bool cancel_boost_timer() { return App.scheduler.cancel_timeout(&this->climate, BOOST_TIMEOUT_ID); }
 };
+
+static void pass_time(uint32_t ms) {
+  delay(ms);
+  App.scheduler.call(millis());
+}
 
 static void expect_checksums(const Message &m) {
   EXPECT_EQ(m[7], sum(m.data(), 7)) << hex(m.data(), MESSAGE_SIZE);
@@ -292,7 +286,7 @@ TEST(Daikin, BoostTimerCancelledWhenRemoteLeavesBoost) {
   EXPECT_TRUE(f.receive(state_frame(0x00, 0x04)));
   EXPECT_EQ(f.climate.preset, climate::CLIMATE_PRESET_ECO);
   // No boost timer may remain to end a boost that is already over
-  EXPECT_FALSE(f.fire_boost_timer());
+  EXPECT_FALSE(f.cancel_boost_timer());
   EXPECT_EQ(f.climate.preset, climate::CLIMATE_PRESET_ECO);
 }
 
@@ -300,7 +294,7 @@ TEST(Daikin, BoostTimerCancelledWhenEntityLeavesBoost) {
   Fixture f;
   f.command(climate::CLIMATE_MODE_COOL, 22.0f, climate::CLIMATE_PRESET_BOOST);
   f.command(climate::CLIMATE_MODE_COOL, 22.0f, climate::CLIMATE_PRESET_SLEEP);
-  EXPECT_FALSE(f.fire_boost_timer());
+  EXPECT_FALSE(f.cancel_boost_timer());
   EXPECT_EQ(f.climate.preset, climate::CLIMATE_PRESET_SLEEP);
 }
 
@@ -308,8 +302,9 @@ TEST(Daikin, ReceivedBoostEndsWhenTimerFires) {
   Fixture f;
   EXPECT_TRUE(f.receive(comfort_frame(0x00)));
   EXPECT_TRUE(f.receive(state_frame(0x01, 0x00)));
+  pass_time(DAIKIN_BOOST_DURATION_MS - 1000);
   EXPECT_EQ(f.climate.preset, climate::CLIMATE_PRESET_BOOST);
-  EXPECT_TRUE(f.fire_boost_timer());
+  pass_time(1000);
   EXPECT_EQ(f.climate.preset, climate::CLIMATE_PRESET_NONE);
 }
 
@@ -317,8 +312,8 @@ TEST(Daikin, RepeatedBoostFrameKeepsOneTimer) {
   Fixture f;
   EXPECT_TRUE(f.receive(state_frame(0x01, 0x00)));
   EXPECT_TRUE(f.receive(state_frame(0x01, 0x00)));
-  EXPECT_TRUE(f.fire_boost_timer());
-  EXPECT_FALSE(f.fire_boost_timer());
+  pass_time(DAIKIN_BOOST_DURATION_MS);
+  EXPECT_FALSE(f.cancel_boost_timer());
   EXPECT_EQ(f.climate.preset, climate::CLIMATE_PRESET_NONE);
 }
 
@@ -329,7 +324,7 @@ TEST(Daikin, BoostToComfortTimerDoesNotChangePreset) {
   EXPECT_TRUE(f.receive(state_frame(0x00, 0x00)));
   EXPECT_EQ(f.climate.preset, climate::CLIMATE_PRESET_COMFORT);
   // The state frame saw boost as the previous preset and cancelled the timer
-  EXPECT_FALSE(f.fire_boost_timer());
+  EXPECT_FALSE(f.cancel_boost_timer());
   EXPECT_EQ(f.climate.preset, climate::CLIMATE_PRESET_COMFORT);
 }
 
@@ -398,7 +393,7 @@ TEST(Daikin, RestoredBoostArmsTheTimer) {
   Fixture restored(true);
   EXPECT_EQ(restored.climate.preset, climate::CLIMATE_PRESET_BOOST);
   EXPECT_EQ(restored.climate.mode, climate::CLIMATE_MODE_COOL);
-  EXPECT_TRUE(App.scheduler.cancel_timeout(&restored.climate, BOOST_TIMEOUT_ID));
+  EXPECT_TRUE(restored.cancel_boost_timer());
 }
 
 TEST(Daikin, FreshClimateHasNoBoostTimer) {
@@ -409,7 +404,7 @@ TEST(Daikin, FreshClimateHasNoBoostTimer) {
   // A fixture that clears the saved state restores nothing and arms no timer
   Fixture fresh;
   EXPECT_NE(fresh.climate.preset, climate::CLIMATE_PRESET_BOOST);
-  EXPECT_FALSE(App.scheduler.cancel_timeout(&fresh.climate, BOOST_TIMEOUT_ID));
+  EXPECT_FALSE(fresh.cancel_boost_timer());
 }
 
 TEST(Daikin, RejectsBadStateChecksum) {
@@ -421,7 +416,7 @@ TEST(Daikin, RejectsBadStateChecksum) {
   EXPECT_EQ(f.climate.mode, climate::CLIMATE_MODE_HEAT);
   EXPECT_FLOAT_EQ(f.climate.target_temperature, 20.0f);
   EXPECT_EQ(f.climate.preset, climate::CLIMATE_PRESET_SLEEP);
-  EXPECT_FALSE(f.fire_boost_timer());
+  EXPECT_FALSE(f.cancel_boost_timer());
 }
 
 TEST(Daikin, RejectsBadComfortChecksum) {
