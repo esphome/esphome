@@ -38,6 +38,7 @@ class VL53L1XSensor : public sensor::Sensor, public PollingComponent, public i2c
 
  protected:
   void fail_at_default_address_(const LogString *message);
+  void maybe_recover_();
   void recover_();
   bool wait_for_boot_();
   bool configure_();

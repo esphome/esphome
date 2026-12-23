@@ -330,6 +330,7 @@ void VL53L1XSensor::update() {
     ESP_LOGW(TAG, "Starting measurement failed");
     this->status_set_warning();
     this->publish_state(NAN);
+    this->maybe_recover_();
     return;
   }
   this->measurement_start_ = App.get_loop_component_start_time();
@@ -348,10 +349,7 @@ void VL53L1XSensor::loop() {
       this->status_set_warning();
       this->publish_state(NAN);
       this->disable_loop();
-      if (++this->timeouts_ >= this->max_timeouts_) {
-        this->timeouts_ = 0;
-        this->recover_();
-      }
+      this->maybe_recover_();
     }
     return;
   }
@@ -363,6 +361,7 @@ void VL53L1XSensor::loop() {
     this->status_set_warning();
     this->publish_state(NAN);
     this->disable_loop();
+    this->maybe_recover_();
     return;
   }
   this->disable_loop();
@@ -386,6 +385,14 @@ void VL53L1XSensor::loop() {
   }
   const uint16_t distance_mm = encode_uint16(result[13], result[14]);
   this->publish_state(distance_mm / 1000.0f);
+}
+
+// Count consecutive failed measurements (start, timeout or read) and recover once enough pile up.
+void VL53L1XSensor::maybe_recover_() {
+  if (++this->timeouts_ >= this->max_timeouts_) {
+    this->timeouts_ = 0;
+    this->recover_();
+  }
 }
 
 // The sensor can stop completing measurements or hold SDA low; a power-cycle through the enable
