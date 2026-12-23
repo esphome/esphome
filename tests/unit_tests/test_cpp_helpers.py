@@ -1127,6 +1127,15 @@ def test_entity_listeners_of_a_late_entity() -> None:
     assert "install_flash_callbacks" in _main()[-1]
 
 
+@pytest.mark.asyncio
+async def test_entity_listeners_of_a_never_defined_entity_raise() -> None:
+    """A LatePvariable that got a listener but was never defined has no address for its record."""
+    late = cg.LatePvariable(ID("key_a", is_declaration=True, type=KEY_ENTITY))
+    key_listeners().add_callback(late.var, cg.RawExpression("on_a"))
+    with pytest.raises(EsphomeError, match="key_a has no static address"):
+        await ch._emit_entity_listeners()
+
+
 def test_after_listener_install_runs_after_the_install() -> None:
     """Statements added for after the install follow it, and are emitted without any block too."""
     ch.CORE.config = {}
