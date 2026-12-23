@@ -54,7 +54,8 @@ TEST_P(EncodeFrame, MatchesOneBytePerCall) {
   for (size_t index = 0; index < size;) {
     std::fill(chunk.begin(), chunk.end(), UNWRITTEN);
     const size_t bytes = encode_bytes(rmt_buf.data(), size, index, symbols_free, chunk.data(), BIT0, BIT1);
-    ASSERT_GT(bytes, 0u);
+    // As many whole bytes as fit
+    ASSERT_EQ(bytes, std::min(size - index, symbols_free / RMT_SYMBOLS_PER_BYTE));
     // Never past symbols_free, and only what it returned
     EXPECT_EQ(chunk[bytes * RMT_SYMBOLS_PER_BYTE], UNWRITTEN);
     stream.insert(stream.end(), chunk.begin(), chunk.begin() + bytes * RMT_SYMBOLS_PER_BYTE);

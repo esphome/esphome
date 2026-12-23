@@ -6,6 +6,7 @@
 
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/word_access.h"
 #include "word_bytes.h"
 
 #include <esp_attr.h>
