@@ -53,12 +53,15 @@ INSTANTIATE_TEST_SUITE_P(Pinned, WiFiRoamingTest, ::testing::Bool(),
 
 struct RoamCase {
   const char *name;
-  /// The station's own reading right after the scan, and what the scan saw for the connected and the other AP.
+  /// The station's own reading right after the scan, and what the scan saw for the connected and the other AP;
+  /// NOT_IN_SCAN leaves the connected AP out of the scan.
   int8_t station_rssi;
   int8_t connected_in_scan;
   int8_t other_in_scan;
   bool roams;
 };
+
+constexpr int8_t NOT_IN_SCAN = WIFI_RSSI_DISCONNECTED;
 
 class WiFiRoamSignalTest : public WiFiRoamingBase, public ::testing::WithParamInterface<RoamCase> {};
 
@@ -66,8 +69,9 @@ TEST_P(WiFiRoamSignalTest, ComparesTheScanReadings) {
   const RoamCase &roam = GetParam();
   this->connect_(false);
   host_hooks.rssi = roam.station_rssi;
-  host_hooks.scan_results = {make_result("home", BSSID_A, roam.connected_in_scan),
-                             make_result("home", BSSID_B, roam.other_in_scan)};
+  host_hooks.scan_results = {make_result("home", BSSID_B, roam.other_in_scan)};
+  if (roam.connected_in_scan != NOT_IN_SCAN)
+    host_hooks.scan_results.push_back(make_result("home", BSSID_A, roam.connected_in_scan));
   const int connects = host_hooks.connects;
 
   this->wifi_.force_roam_check();
@@ -83,7 +87,10 @@ INSTANTIATE_TEST_SUITE_P(Signal, WiFiRoamSignalTest,
                              // Issue 24685: the station reads -72 after the scan, the scan saw -47 against -62
                              RoamCase{"LowReadingAfterScanStays", -72, -47, -62, false},
                              RoamCase{"StrongerAPStillRoams", -60, -70, -55, true},
-                             RoamCase{"LessThanTenDbStays", -60, -60, -51, false}),
+                             RoamCase{"LessThanTenDbStays", -60, -60, -51, false},
+                             // A scan that missed the connected AP falls back to the station's own reading
+                             RoamCase{"MissedConnectedUsesStationRoams", -75, NOT_IN_SCAN, -60, true},
+                             RoamCase{"MissedConnectedUsesStationStays", -60, NOT_IN_SCAN, -55, false}),
                          [](const ::testing::TestParamInfo<RoamCase> &info) { return info.param.name; });
 
 }  // namespace
