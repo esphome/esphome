@@ -2191,9 +2191,19 @@ async def test_grouped_automations_take_the_callback_params(
             CHANGE_TRIGGER.entered,
         ),
         GroupedAutomation("on_end", callback_method="add_on_end_callback"),
+        GroupedAutomation(
+            "on_volume",
+            lambda player: player.volume,
+            CHANGE_TRIGGER.changed,
+            args=[(cg.uint8, "x")],
+        ),
     )
     config = _parent(
-        "player", on_state=[_conf(1)], on_play=[_conf(2)], on_end=[_conf(3)]
+        "player",
+        on_state=[_conf(1)],
+        on_play=[_conf(2)],
+        on_end=[_conf(3)],
+        on_volume=[_conf(4)],
     )
     await build_grouped_callback_automations(
         MockObj("player", "->"),
@@ -2209,10 +2219,17 @@ async def test_grouped_automations_take_the_callback_params(
     ]
     assert _definition(mock_cg, "esphome__player__on_state_callback") == (
         "static void esphome__player__on_state_callback(uint8_t state) { "
-        "static bool player_on_play_0_last; "
+        "static bool player_on_play_0_last; static uint8_t player_on_volume_0_last; "
         "esphome__automation_1__fn(state); "
         "if (esphome::internal::change_trigger::entered(player_on_play_0_last, (state == PLAYING))) "
-        "esphome__automation_2__fn(state); }"
+        "esphome__automation_2__fn(state); "
+        "if (esphome::internal::change_trigger::changed(player_on_volume_0_last, ::player->volume)) "
+        "esphome__automation_4__fn(state); }"
+    )
+    # An entry with args takes the callback's params and passes a copy of its value on
+    assert _definition(mock_cg, "esphome__automation_4__fn").startswith(
+        "static void esphome__automation_4__fn(const std::remove_cvref_t<uint8_t> & state) { "
+        "::var->trigger(static_cast<uint8_t>(::player->volume)); }"
     )
     assert _definition(mock_cg, "esphome__automation_1__fn").startswith(
         "static void esphome__automation_1__fn(const std::remove_cvref_t<uint8_t> & state)"
