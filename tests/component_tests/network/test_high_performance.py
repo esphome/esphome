@@ -39,6 +39,8 @@ from tests.component_tests.network import sdkconfig_option
         ("high_perf_wifi_psram_request.yaml", True, 512000, 512, 512, True, 512),
         # `false` with nothing requesting it changes nothing
         ("high_perf_wifi_off.yaml", False, None, None, None, None, None),
+        # `false` overrides a component's lwip request; its WiFi request stays
+        ("high_perf_wifi_off.yaml", True, None, None, None, None, 512),
     ],
 )
 def test_lwip_tier(

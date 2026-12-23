@@ -582,7 +582,7 @@ async def to_code(config: ConfigType) -> None:
         )
 
     # `true` is a request like a component's (see _request_high_performance);
-    # `false` overrides every request
+    # `false` overrides every lwip request; WiFi driver requests stay
     enable_high_perf = config.get(CONF_ENABLE_HIGH_PERFORMANCE)
     requested = has_high_performance_networking()
     should_enable = enable_high_perf is not False and requested
