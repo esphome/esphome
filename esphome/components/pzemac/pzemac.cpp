@@ -84,20 +84,14 @@ void PZEMAC::on_read_input_registers(uint16_t start_address, std::span<const uin
   float frequency = raw_frequency / 10.0f;
   float power_factor = raw_power_factor / 100.0f;
 
-  ESP_LOGD(TAG, "PZEM AC: Addr 0x%02X, V=%.1f V, I=%.3f A, P=%.1f W, E=%.1f Wh, F=%.1f Hz, PF=%.2f", this->address_,
+  ESP_LOGV(TAG, "PZEM AC: Addr 0x%02X, V=%.1f V, I=%.3f A, P=%.1f W, E=%.1f Wh, F=%.1f Hz, PF=%.2f", this->address_,
            voltage, current, active_power, active_energy, frequency, power_factor);
-  if (this->voltage_sensor_ != nullptr)
-    this->voltage_sensor_->publish_state(voltage);
-  if (this->current_sensor_ != nullptr)
-    this->current_sensor_->publish_state(current);
-  if (this->power_sensor_ != nullptr)
-    this->power_sensor_->publish_state(active_power);
-  if (this->energy_sensor_ != nullptr)
-    this->energy_sensor_->publish_state(active_energy);
-  if (this->frequency_sensor_ != nullptr)
-    this->frequency_sensor_->publish_state(frequency);
-  if (this->power_factor_sensor_ != nullptr)
-    this->power_factor_sensor_->publish_state(power_factor);
+  PUBLISH_STATE(this->voltage_sensor_, voltage);
+  PUBLISH_STATE(this->current_sensor_, current);
+  PUBLISH_STATE(this->power_sensor_, active_power);
+  PUBLISH_STATE(this->energy_sensor_, active_energy);
+  PUBLISH_STATE(this->frequency_sensor_, frequency);
+  PUBLISH_STATE(this->power_factor_sensor_, power_factor);
 }
 
 bool PZEMAC::on_no_response(std::span<const uint8_t> request_pdu) {
@@ -155,16 +149,11 @@ void PZEMAC::handle_read_failure_(const LogString *message) {
     ESP_LOGW(TAG, "PZEM AC Addr 0x%02X: No valid measurement, publishing zeros", this->address_);
   }
   // Keep feeding zeros to the sensor filters, which may discard the first zero (e.g. throttle).
-  if (this->voltage_sensor_ != nullptr)
-    this->voltage_sensor_->publish_state(0.0f);
-  if (this->current_sensor_ != nullptr)
-    this->current_sensor_->publish_state(0.0f);
-  if (this->power_sensor_ != nullptr)
-    this->power_sensor_->publish_state(0.0f);
-  if (this->frequency_sensor_ != nullptr)
-    this->frequency_sensor_->publish_state(0.0f);
-  if (this->power_factor_sensor_ != nullptr)
-    this->power_factor_sensor_->publish_state(0.0f);
+  PUBLISH_STATE(this->voltage_sensor_, 0.0f);
+  PUBLISH_STATE(this->current_sensor_, 0.0f);
+  PUBLISH_STATE(this->power_sensor_, 0.0f);
+  PUBLISH_STATE(this->frequency_sensor_, 0.0f);
+  PUBLISH_STATE(this->power_factor_sensor_, 0.0f);
 }
 
 void PZEMAC::dump_config() {
