@@ -32,7 +32,7 @@ binary_sensor:
     on_press:
       - button.press: sensor_button
 
-# All are pressed from LVGL code in the generated setup, before the listener blocks are installed
+# All are pressed by LVGL at startup, once the listener blocks are installed
 button:
   - platform: template
     id: text_button
