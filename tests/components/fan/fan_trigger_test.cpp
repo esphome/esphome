@@ -73,6 +73,14 @@ static void turn_off_from_turn_on() {
   record_turn_on();
   the_fan->turn_off().perform();
 }
+// Turns the fan off and on again, the first time only
+static void restart_from_turn_on() {
+  record_turn_on();
+  if (fired.size() > 1)
+    return;
+  the_fan->turn_off().perform();
+  the_fan->turn_on().perform();
+}
 // The on_preset_set automation of tests/components/fan/common.yaml
 static void turn_on_for_preset(StringRef x) {
   record_preset(x);
@@ -251,6 +259,16 @@ TEST_F(FanTriggerTest, TurnOffFromTurnOnRunsTurnOffOnce) {
   this->fan_.publish_state();
   EXPECT_EQ(fired, (Events{"turn_on", "turn_off"}));
   EXPECT_FALSE(this->fan_.state);
+}
+
+// Off and on again inside an action is a second turn on, which every on_turn_on sees, as the first one does
+TEST_F(FanTriggerTest, TurnOffAndOnFromTurnOnRunsEachTurnOnAutomationTwice) {
+  this->on_turn_on_<restart_from_turn_on>();
+  this->on_turn_on_<record_turn_on_again>();
+  this->fan_.turn_on().perform();
+  this->fan_.publish_state();
+  EXPECT_EQ(fired, (Events{"turn_on", "turn_on", "turn_on again", "turn_on again"}));
+  EXPECT_TRUE(this->fan_.state);
 }
 
 TEST_F(FanTriggerTest, ActionChangingTheSameFieldReportsOnlyTheFinalValue) {

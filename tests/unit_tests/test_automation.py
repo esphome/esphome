@@ -2297,6 +2297,14 @@ async def test_grouped_automations_lone_automation_with_callback_params(
             "on_x: this filter needs args or last_type",
         ),
         (
+            {
+                "watched": lambda parent: parent.name,
+                "filter": enters(MockObj("NAME")),
+                "last_type": cg.const_char_ptr,
+            },
+            "on_x: enters needs a value type",
+        ),
+        (
             {"watched": lambda parent: parent.speed},
             "on_x: a watched value without args, or last_type, needs a filter",
         ),

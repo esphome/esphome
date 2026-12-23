@@ -2675,6 +2675,11 @@ class GroupedAutomation:
         # A view type such as StringRef passes, with the lifetime rule on changed() in automation.h
         if self.args and any(c in str(cg.safe_exp(self.args[0][0])) for c in "&*"):
             raise ValueError(f"{self.conf_key}: the arg type must be a value type")
+        # A pointer copy would compare addresses, not the text
+        if isinstance(self.filter, Edge) and "*" in str(
+            cg.safe_exp(self.last_type or (self.args[0][0] if self.args else cg.bool_))
+        ):
+            raise ValueError(f"{self.conf_key}: enters needs a value type")
         # Without args or last_type the copy is a bool, which only suits ENTERED and LEFT
         if (
             self.filter is not None
@@ -2749,7 +2754,7 @@ def _condition(
         edge_test = BinOpExpression(UnaryOpExpression("!", now), "&&", was)
     else:
         edge_test = BinOpExpression(now == target, "&&", was != target)
-    # A publish from inside an earlier automation already ran this edge in its own call
+    # Once a publish from inside an earlier automation moved the value, its own call runs the edges
     return str(BinOpExpression(last == now, "&&", edge_test))
 
 
