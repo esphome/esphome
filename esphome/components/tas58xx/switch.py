@@ -92,5 +92,5 @@ async def to_code(config: ConfigType) -> None:
     await switches(CONF_ACTIVATE, apply="set_active(state)")
     if CONF_EQ_MODE in config:
         cg.add_define("USE_TAS58XX_EQ_MODE")
-        # Published only once the mute write succeeded; otherwise the switch springs back
+        # Published only when set_eq_mode() returns true; otherwise the switch keeps its state
         await switches(CONF_EQ_MODE, apply="set_eq_mode(state)", publish="on_success")
