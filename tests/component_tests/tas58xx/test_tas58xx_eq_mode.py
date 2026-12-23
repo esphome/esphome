@@ -251,7 +251,7 @@ def test_while_eq_on_needs_an_eq_mode_switch(
     with pytest.raises(
         cv.Invalid,
         match=r"while_eq_on needs a tas58xx eq_mode switch; without one these filters are always active: "
-        r"move them to always_on, or add the switch",
+        r"move them to always_on, or add eq_mode switch",
     ) as error:
         audio_dac._final_validate(_config({"coefficients": CUT}))
     assert error.value.path == ["dsp_filters", "while_eq_on"]

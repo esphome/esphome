@@ -520,7 +520,7 @@ def _final_validate(config: ConfigType) -> None:
     ):
         raise cv.Invalid(
             f"{CONF_WHILE_EQ_ON} needs a tas58xx {CONF_EQ_MODE} switch; without one these filters are always "
-            f"active: move them to {CONF_ALWAYS_ON}, or add the switch",
+            f"active: move them to {CONF_ALWAYS_ON}, or add {CONF_EQ_MODE} switch",
             [CONF_DSP_FILTERS, CONF_WHILE_EQ_ON],
         )
 
