@@ -9,6 +9,7 @@ import pytest
 
 from esphome import config_validation as cv
 from esphome.components import binary_sensor
+import esphome.components.logger  # noqa: F401  registers the logger.log action
 from tests.component_tests.helpers import function_body
 
 
