@@ -617,7 +617,6 @@ async def test_build_callback_automations_single_entry(
         params=None,
         forward=None,
         when=None,
-        listeners=None,
     )
 
 
@@ -645,7 +644,6 @@ async def test_build_callback_automations_multiple_configs(
         params=None,
         forward=None,
         when=None,
-        listeners=None,
     )
     mock_build_callback.assert_any_call(
         parent,
@@ -656,7 +654,6 @@ async def test_build_callback_automations_multiple_configs(
         params=None,
         forward=None,
         when=None,
-        listeners=None,
     )
 
 
@@ -693,7 +690,6 @@ async def test_build_callback_automations_multiple_entries(
             params=None,
             forward=None,
             when=None,
-            listeners=None,
         ),
         call(
             parent,
@@ -704,7 +700,6 @@ async def test_build_callback_automations_multiple_entries(
             params=None,
             forward=None,
             when=None,
-            listeners=None,
         ),
     ]
 
@@ -735,7 +730,6 @@ async def test_build_callback_automations_with_forwarder(
         params=None,
         forward=None,
         when=None,
-        listeners=None,
     )
 
 
@@ -777,7 +771,6 @@ async def test_build_callback_automations_mixed_entries(
             params=None,
             forward=None,
             when=None,
-            listeners=None,
         ),
         call(
             parent,
@@ -788,7 +781,6 @@ async def test_build_callback_automations_mixed_entries(
             params=None,
             forward=None,
             when=None,
-            listeners=None,
         ),
         call(
             parent,
@@ -799,7 +791,6 @@ async def test_build_callback_automations_mixed_entries(
             params=None,
             forward=None,
             when=None,
-            listeners=None,
         ),
     ]
 
@@ -833,7 +824,6 @@ async def test_build_callback_automations_skips_missing_keys(
         params=None,
         forward=None,
         when=None,
-        listeners=None,
     )
 
 
@@ -859,7 +849,6 @@ async def test_build_callback_automations_defaults(
         params=None,
         forward=None,
         when=None,
-        listeners=None,
     )
 
 
@@ -4515,7 +4504,7 @@ def _blocks_text() -> str:
 @pytest.mark.usefixtures("apply_actions")
 async def test_callback_automations_listener_is_flash_block_entry() -> None:
     """An all-inline automation is one entry in the entity's constant block, with nothing registered."""
-    entries = (CallbackAutomation("on_press", listeners=key_listeners()),)
+    entries = (CallbackAutomation("on_press", key_listeners()),)
     conf = _automation_conf(_action("my.a", "act_a"))
 
     await build_callback_automations(CALLBACK_PARENT, {"on_press": [conf]}, entries)
@@ -4530,9 +4519,9 @@ async def test_callback_automations_listener_is_flash_block_entry() -> None:
         in text
     )
     assert (
-        "void *const esphome__listener_managers[] = "
-        "{static_cast<esphome::LazyCallbackManager<void()> *>("
-        "(&static_cast<keys::Key *>(::parent)->press_callback_))};" in text
+        "esphome::install_flash_callbacks("
+        "(&static_cast<keys::Key *>(::parent)->press_callback_), (&esphome__listener_blocks.r0));"
+        in text
     )
     assert "::comp->do_a();" in text
 
@@ -4554,10 +4543,9 @@ async def test_callback_automation_listener_keeps_filter(
     """The listener parameters are passed to the callback, which applies the entry's filter."""
     await build_callback_automation(
         CALLBACK_PARENT,
-        None,
+        key_listeners([(cg.bool_, "state")]),
         [],
         _automation_conf(_action("my.a", "act_a")),
-        listeners=key_listeners([(cg.bool_, "state")]),
         **filter_kwargs,
     )
 
@@ -4572,10 +4560,9 @@ async def test_callback_automation_listener_triggers_automation_objects() -> Non
     """An automation that needs objects is triggered from the block entry, not through a forwarder."""
     await build_callback_automation(
         CALLBACK_PARENT,
-        None,
+        key_listeners(),
         [],
         _automation_conf(_delay("delay_1")),
-        listeners=key_listeners(),
     )
 
     text = _blocks_text()
@@ -4599,36 +4586,10 @@ async def test_callback_automation_listener_rejects_forwarder(
     with pytest.raises(ValueError, match="cannot be a listener"):
         await build_callback_automation(
             CALLBACK_PARENT,
-            None,
+            key_listeners(),
             [],
             _automation_conf(),
-            listeners=key_listeners(),
             **kwargs,
-        )
-
-
-@pytest.mark.parametrize(
-    "kwargs",
-    [{}, {"callback_method": "add_on_press_callback", "listeners": key_listeners()}],
-)
-def test_callback_automation_needs_one_target(kwargs: dict[str, object]) -> None:
-    with pytest.raises(ValueError, match="give one of callback_method and listeners"):
-        CallbackAutomation("on_press", **kwargs)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("callback_method", [None, "add_on_press_callback"])
-async def test_build_callback_automation_needs_one_target(
-    callback_method: str | None,
-) -> None:
-    """A direct call also needs exactly one of callback_method and listeners."""
-    with pytest.raises(ValueError, match="give one of callback_method and listeners"):
-        await build_callback_automation(
-            CALLBACK_PARENT,
-            callback_method,
-            [],
-            _automation_conf(),
-            listeners=None if callback_method is None else key_listeners(),
         )
 
 
@@ -4648,10 +4609,9 @@ async def test_callback_automation_listener_rejects_other_parameters(
     ):
         await build_callback_automation(
             CALLBACK_PARENT,
-            None,
+            key_listeners(listener_params),
             args,
             _automation_conf(),
-            listeners=key_listeners(listener_params),
         )
 
 

@@ -54,35 +54,29 @@ __attribute__((noinline, cold)) void *callback_manager_grow(void *data, uint16_t
   return new_data;
 }
 
-__attribute__((noinline, cold)) void callback_block_append(CallbackBlockHeader *&block, const void *entries,
-                                                           size_t count, size_t elem_size) {
-  const uint32_t size = block ? block->size() : 0;
-  ESPHOME_DEBUG_ASSERT(size + count < CallbackBlockHeader::FLASH);
-  auto *grown =
-      static_cast<CallbackBlockHeader *>(::operator new(sizeof(CallbackBlockHeader) + (size + count) * elem_size));
-  auto *dest = reinterpret_cast<uint8_t *>(grown + 1);
-  if (block) {
-    // The old block can be a constant block in flash
-    progmem_memcpy(dest, block + 1, size * elem_size);
-    if (!block->is_flash())
-      ::operator delete(block);
-  }
-  progmem_memcpy(dest + size * elem_size, entries, count * elem_size);
-  grown->word = size + count;
-  block = grown;
-}
-
 // One Callback: its function and context. LazyCallbackManager asserts the size.
 static constexpr size_t CALLBACK_SIZE = 2 * sizeof(void *);
 
-/// The record after `record`, which follows its callbacks.
-static const CallbackBlockRecord *next_record(const CallbackBlockRecord *record) {
-  const auto *callbacks = reinterpret_cast<const uint8_t *>(record + 1);
-  return reinterpret_cast<const CallbackBlockRecord *>(callbacks + record->header.size() * CALLBACK_SIZE);
+__attribute__((noinline, cold)) void callback_block_append(CallbackBlockHeader *&block, const void *callbacks,
+                                                           size_t count) {
+  const uint32_t size = block ? block->size() : 0;
+  ESPHOME_DEBUG_ASSERT(size + count < CallbackBlockHeader::FLASH);
+  auto *grown =
+      static_cast<CallbackBlockHeader *>(::operator new(sizeof(CallbackBlockHeader) + (size + count) * CALLBACK_SIZE));
+  auto *dest = reinterpret_cast<uint8_t *>(grown + 1);
+  if (block) {
+    // The old block can be a constant block in flash
+    progmem_memcpy(dest, block + 1, size * CALLBACK_SIZE);
+    if (!block->is_flash())
+      ::operator delete(block);
+  }
+  progmem_memcpy(dest + size * CALLBACK_SIZE, callbacks, count * CALLBACK_SIZE);
+  grown->size_and_flag = size + count;
+  block = grown;
 }
 
-/// Make `flash_block` a manager's block, with any callbacks the manager already has after the flash ones.
-static void install_flash_block(CallbackBlockHeader *&manager_block, const CallbackBlockHeader *flash_block) {
+__attribute__((cold)) void install_flash_block(CallbackBlockHeader *&manager_block,
+                                               const CallbackBlockHeader *flash_block) {
   CallbackBlockHeader *heap_block = manager_block;
   manager_block = const_cast<CallbackBlockHeader *>(flash_block);  // FLASH marks it as never written or freed
   if (heap_block == nullptr)
@@ -90,30 +84,23 @@ static void install_flash_block(CallbackBlockHeader *&manager_block, const Callb
   // Added by generated code: an external component's to_code, or a setter it calls. Each manager has one record,
   // so this is not another flash block.
   ESPHOME_DEBUG_ASSERT(!heap_block->is_flash());
-  callback_block_append(manager_block, heap_block + 1, heap_block->size(), CALLBACK_SIZE);
+  callback_block_append(manager_block, heap_block + 1, heap_block->size());
   ::operator delete(heap_block);
 }
 
-// A template so that each install_flash_callbacks() is its own copy, and a build links only the one it calls
-template<bool HasRuntimeManagers>
-static inline void install_records(const void *records, size_t count, void *const *runtime_managers) {
-  const auto *record = static_cast<const CallbackBlockRecord *>(records);
-  for (size_t i = 0; i < count; i++) {
-    void *manager = record->manager;
-    if (HasRuntimeManagers && manager == nullptr)
-      manager = *runtime_managers++;
-    // A LazyCallbackManager is only its block pointer
-    install_flash_block(*static_cast<CallbackBlockHeader **>(manager), &record->header);
-    record = next_record(record);
-  }
+/// The record after `record`, which follows its callbacks.
+static const FlashCallbackRecordHead *next_record(const FlashCallbackRecordHead *record) {
+  const auto *callbacks = reinterpret_cast<const uint8_t *>(record + 1);
+  return reinterpret_cast<const FlashCallbackRecordHead *>(callbacks + record->header.size() * CALLBACK_SIZE);
 }
 
 __attribute__((cold)) void install_flash_callbacks(const void *records, size_t count) {
-  install_records<false>(records, count, nullptr);
-}
-
-__attribute__((cold)) void install_flash_callbacks(const void *records, size_t count, void *const *runtime_managers) {
-  install_records<true>(records, count, runtime_managers);
+  const auto *record = static_cast<const FlashCallbackRecordHead *>(records);
+  for (size_t i = 0; i < count; i++) {
+    // A LazyCallbackManager is only its block pointer
+    install_flash_block(*static_cast<CallbackBlockHeader **>(record->manager), &record->header);
+    record = next_record(record);
+  }
 }
 
 static const uint16_t CRC16_A001_LE_LUT_L[] PROGMEM = {0x0000, 0xc0c1, 0xc181, 0x0140, 0xc301, 0x03c0, 0x0280, 0xc241,

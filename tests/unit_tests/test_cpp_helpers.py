@@ -943,8 +943,8 @@ def test_entity_listeners_one_flash_block_per_entity() -> None:
     ch.CORE.flush_tasks()
     text = _blocks()
     assert "ESPHOME_FLASH_CONSTINIT static const struct {" in text
-    assert "esphome::ConstantCallbackBlock<void(), 2> r0;" in text
-    assert "esphome::ConstantCallbackBlock<void(), 1> r1;" in text
+    assert "esphome::FlashCallbackRecord<void(), 2> r0;" in text
+    assert "esphome::FlashCallbackRecord<void(), 1> r1;" in text
     assert "} esphome__listener_blocks PROGMEM = {" in text
     assert text.count("(esphome::CallbackBlockHeader::FLASH | 2)") == 1
     assert _main()[-1] == (
@@ -1008,7 +1008,7 @@ def test_entity_listeners_alias_shares_the_entity_block() -> None:
     listeners.add_callback(key, cg.RawExpression("on_a"))
     listeners.add_callback(alias, cg.RawExpression("on_b"))
     ch.CORE.flush_tasks()
-    assert "esphome::ConstantCallbackBlock<void(), 2> r0;" in _blocks()
+    assert "esphome::FlashCallbackRecord<void(), 2> r0;" in _blocks()
     assert (
         "esphome::install_flash_callbacks((&esphome__listener_blocks), 1);" in _main()
     )
@@ -1100,8 +1100,8 @@ def test_entity_listeners_method_of_non_static_object_falls_back_to_a_function()
 
 
 def test_entity_listeners_non_static_entity_block_in_flash() -> None:
-    """A block of an entity without a constant address is in the same flash struct with a null manager;
-    its manager is passed to the install call, in record order."""
+    """Entities without a constant address are last in the flash struct, with a null manager and an
+    install call each."""
     ch.CORE.config = {}
     listeners = key_listeners()
     listeners.add_callback(cg.MockObj("key_rt", "->"), cg.RawExpression("on_rt"))
@@ -1111,20 +1111,16 @@ def test_entity_listeners_non_static_entity_block_in_flash() -> None:
     main = _main()
     text = "\n".join(main)
     assert text.count("ESPHOME_FLASH_CONSTINIT static const struct {") == 1
-    assert "{{nullptr, {(esphome::CallbackBlockHeader::FLASH | 1)}" in text
     assert text.count("{nullptr, ") == 2
-    managers = (
-        "void *const esphome__listener_managers[] = "
-        "{static_cast<esphome::LazyCallbackManager<void()> *>("
-        "(&static_cast<keys::Key *>(::key_rt)->press_callback_)), "
-        "static_cast<esphome::LazyCallbackManager<void()> *>("
-        "(&static_cast<keys::Key *>(::key_rt2)->press_callback_))};"
-    )
-    install = (
-        "esphome::install_flash_callbacks((&esphome__listener_blocks), 3, "
-        "esphome__listener_managers);"
-    )
-    assert main[-2:] == [managers, install]
+    runtime = [
+        f"esphome::install_flash_callbacks((&static_cast<keys::Key *>(::{key})->press_callback_), "
+        f"(&esphome__listener_blocks.{record}));"
+        for key, record in (("key_rt", "r1"), ("key_rt2", "r2"))
+    ]
+    assert main[-3:] == [
+        "esphome::install_flash_callbacks((&esphome__listener_blocks), 1);",
+        *runtime,
+    ]
 
 
 def test_after_listener_install_runs_after_the_install() -> None:
