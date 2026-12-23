@@ -1,3 +1,5 @@
+import struct
+
 import esphome.codegen as cg
 from esphome.components import binary_sensor, sensor
 import esphome.config_validation as cv
@@ -37,17 +39,26 @@ entry_one_parameter = {
     cv.Required(CONF_VALUE): cv.float_,
 }
 
-entry_bayesian_parameters = {
-    cv.Required(CONF_BINARY_SENSOR): cv.use_id(binary_sensor.BinarySensor),
+def _probability(value):
     # The update divides by prior * p(state|true) + (1 - prior) * p(state|false),
     # which is zero for some sensor state when any probability sits exactly on
-    # 0 or 1 - the sensor would publish NaN. Keep them strictly inside (0, 1).
-    cv.Required(CONF_PROB_GIVEN_TRUE): cv.float_range(
-        min=0, max=1, min_included=False, max_included=False
-    ),
-    cv.Required(CONF_PROB_GIVEN_FALSE): cv.float_range(
-        min=0, max=1, min_included=False, max_included=False
-    ),
+    # 0 or 1 - the sensor would publish NaN. The generated code stores them as
+    # C++ floats, so values that only survive as Python doubles (1e-46,
+    # 0.99999999) must be rejected too: they round to 0.0f / 1.0f.
+    value = cv.float_range(min=0, max=1, min_included=False, max_included=False)(value)
+    rounded = struct.unpack("f", struct.pack("f", value))[0]
+    if rounded in (0.0, 1.0):
+        raise cv.Invalid(
+            f"{value} rounds to {rounded} as a C++ float; "
+            "pick a value strictly inside (0, 1)"
+        )
+    return value
+
+
+entry_bayesian_parameters = {
+    cv.Required(CONF_BINARY_SENSOR): cv.use_id(binary_sensor.BinarySensor),
+    cv.Required(CONF_PROB_GIVEN_TRUE): _probability,
+    cv.Required(CONF_PROB_GIVEN_FALSE): _probability,
 }
 
 CONFIG_SCHEMA = cv.typed_schema(
@@ -79,9 +90,7 @@ CONFIG_SCHEMA = cv.typed_schema(
             accuracy_decimals=2,
         ).extend(
             {
-                cv.Required(CONF_PRIOR): cv.float_range(
-                    min=0, max=1, min_included=False, max_included=False
-                ),
+                cv.Required(CONF_PRIOR): _probability,
                 cv.Required(CONF_OBSERVATIONS): cv.All(
                     cv.ensure_list(entry_bayesian_parameters), cv.Length(min=1, max=64)
                 ),

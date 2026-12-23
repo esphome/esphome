@@ -52,6 +52,48 @@ def test_prior_is_strictly_between_0_and_1(prior: float) -> None:
         )
 
 
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        pytest.param("prob_given_true", 1e-46, id="given_true_underflow"),
+        pytest.param("prob_given_false", 1e-46, id="given_false_underflow"),
+        pytest.param("prob_given_true", 0.99999999, id="given_true_rounds_to_1"),
+        pytest.param("prob_given_false", 0.99999999, id="given_false_rounds_to_1"),
+    ],
+)
+def test_values_rounding_to_the_float32_endpoints_are_rejected(
+    key: str, value: float
+) -> None:
+    """1e-46 and 0.99999999 round to 0.0f / 1.0f in the generated C++."""
+    observation = {
+        "binary_sensor": "bs1",
+        "prob_given_true": 0.8,
+        "prob_given_false": 0.2,
+    }
+    observation[key] = value
+    with pytest.raises(cv.Invalid, match="rounds to"):
+        cv.Schema(entry_bayesian_parameters)(observation)
+
+
+@pytest.mark.parametrize("prior", [1e-46, 0.99999999])
+def test_prior_rounding_to_the_float32_endpoints_is_rejected(prior: float) -> None:
+    with pytest.raises(cv.Invalid, match="rounds to"):
+        CONFIG_SCHEMA(
+            {
+                "type": "bayesian",
+                "name": "Bayes",
+                "prior": prior,
+                "observations": [
+                    {
+                        "binary_sensor": "bs1",
+                        "prob_given_true": 0.8,
+                        "prob_given_false": 0.2,
+                    }
+                ],
+            }
+        )
+
+
 def test_accepts_probabilities_strictly_between_0_and_1() -> None:
     config = CONFIG_SCHEMA(
         {
