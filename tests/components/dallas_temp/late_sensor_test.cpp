@@ -29,7 +29,7 @@ struct FakeDS18B20 {
   uint8_t config{0x7F};  // 12 bits, as delivered
   unsigned conversions{0};
   unsigned eeprom_writes{0};
-  bool ignores_writes{false};
+  uint8_t writable{0xFF};  ///< Bits of the configuration that a write changes
   uint32_t eeprom_start_ms{0};
   unsigned disturbed_eeprom{0};  ///< Conversions that started before the EEPROM write was done
   bool present{true};
@@ -50,8 +50,8 @@ class FakeBus final : public one_wire::OneWireBus {
         break;
       case State::WRITE_SCRATCH_PAD:
         if (++this->position_ == 3) {
-          if (!this->selected_->ignores_writes)
-            this->selected_->config = val;
+          const uint8_t writable = this->selected_->writable;
+          this->selected_->config = (this->selected_->config & ~writable) | (val & writable);
           this->state_ = State::IDLE;
         }
         break;
@@ -140,9 +140,9 @@ class TestSensor {
 
 class LateSensor : public ::testing::Test {
  protected:
-  FakeDS18B20 a_{0x01, 10.0f};
+  FakeDS18B20 a_{0x00, 10.0f};
   FakeDS18B20 b_{0x02, 20.0f};
-  FakeDS18B20 c_{0x03, 30.0f};
+  FakeDS18B20 c_{0x01, 30.0f};
   FakeBus bus_;
   uint32_t now_{100000};
 
@@ -208,10 +208,22 @@ TEST_F(LateSensor, SensorThatIgnoresTheResolutionStillMeasures) {
   TestSensor sensor(this->bus_);
   this->boot_({&sensor});
   this->a_.present = true;
-  this->a_.ignores_writes = true;
+  this->a_.writable = 0;
   this->cycle_({&sensor});
   EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
   EXPECT_EQ(this->a_.eeprom_writes, 0u);
+}
+
+// The low bits of a DS1825 are address pins
+TEST_F(LateSensor, OnlyTheResolutionBitsHaveToMatch) {
+  TestSensor sensor(this->bus_);
+  this->boot_({&sensor});
+  this->a_.present = true;
+  this->a_.config = 0x60;
+  this->a_.writable = 0x60;
+  this->cycle_({&sensor});
+  EXPECT_EQ(this->a_.config, 0x00);
+  EXPECT_EQ(this->a_.eeprom_writes, 1u);
 }
 
 TEST_F(LateSensor, AllSensorsOfABusShareOneSearchPerInterval) {

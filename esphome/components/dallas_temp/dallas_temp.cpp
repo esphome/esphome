@@ -141,7 +141,8 @@ bool DallasTemperatureSensor::configure_() {
     // The bus does not report a lost write
     if (!this->read_scratch_pad_() || !this->check_scratch_pad_())
       return false;
-    if (this->scratch_pad_[4] == res) {
+    // Only the resolution bits, the other ones differ between models
+    if (((this->scratch_pad_[4] ^ res) & 0x60) == 0) {
       // write value to EEPROM
       this->send_command_(DALLAS_COMMAND_COPY_SCRATCH_PAD);
     } else {
