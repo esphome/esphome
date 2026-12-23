@@ -1,5 +1,6 @@
 #include "api_frame_helper.h"
 #ifdef USE_API
+#include "api_frame_helper_impl.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
@@ -12,39 +13,6 @@
 namespace esphome::api {
 
 ESPHOME_LOG_TAG(TAG, "api.frame_helper");
-
-// Maximum bytes to log in hex format (168 * 3 = 504, under TX buffer size of 512)
-static constexpr size_t API_MAX_LOG_BYTES = 168;
-
-#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERY_VERBOSE
-#define HELPER_LOG(msg, ...) \
-  do { \
-    char peername_buf[socket::SOCKADDR_STR_LEN]; \
-    this->get_peername_to(peername_buf); \
-    ESP_LOGVV(TAG, "%s (%s): " msg, this->client_name_, peername_buf, ##__VA_ARGS__); \
-  } while (0)
-#else
-#define HELPER_LOG(msg, ...) ((void) 0)
-#endif
-
-#ifdef HELPER_LOG_PACKETS
-#define LOG_PACKET_RECEIVED(buffer) \
-  do { \
-    char hex_buf_[format_hex_pretty_size(API_MAX_LOG_BYTES)]; \
-    ESP_LOGVV(TAG, "Received frame: %s", \
-              format_hex_pretty_to(hex_buf_, (buffer).data(), \
-                                   (buffer).size() < API_MAX_LOG_BYTES ? (buffer).size() : API_MAX_LOG_BYTES)); \
-  } while (0)
-#define LOG_PACKET_SENDING(data, len) \
-  do { \
-    char hex_buf_[format_hex_pretty_size(API_MAX_LOG_BYTES)]; \
-    ESP_LOGVV(TAG, "Sending raw: %s", \
-              format_hex_pretty_to(hex_buf_, data, (len) < API_MAX_LOG_BYTES ? (len) : API_MAX_LOG_BYTES)); \
-  } while (0)
-#else
-#define LOG_PACKET_RECEIVED(buffer) ((void) 0)
-#define LOG_PACKET_SENDING(data, len) ((void) 0)
-#endif
 
 #define API_ERROR_NAMES_BASE \
   "OK", "WOULD_BLOCK", "BAD_INDICATOR", "BAD_DATA_PACKET", "TCP_NODELAY_FAILED", "TCP_NONBLOCKING_FAILED", \
@@ -71,8 +39,14 @@ static_assert(static_cast<size_t>(LAST_NAMED_API_ERROR) + 1 == APIErrorStrings::
 const LogString *api_error_to_logstr(APIError err) { return APIErrorStrings::get_log_str(err); }
 
 #ifdef HELPER_LOG_PACKETS
+// Maximum bytes to log in hex format (168 * 3 = 504, under TX buffer size of 512)
+static constexpr size_t API_MAX_LOG_BYTES = 168;
+
 void APIFrameHelper::log_packet_sending_(const void *data, uint16_t len) {
-  LOG_PACKET_SENDING(reinterpret_cast<const uint8_t *>(data), len);
+  ESP_LOGVV_HEX(TAG, reinterpret_cast<const uint8_t *>(data), len, API_MAX_LOG_BYTES, "Sending raw: %s");
+}
+void APIFrameHelper::log_packet_received_() {
+  ESP_LOGVV_HEX(TAG, this->rx_buf_.data(), this->rx_buf_.size(), API_MAX_LOG_BYTES, "Received frame: %s");
 }
 #endif
 
@@ -95,7 +69,7 @@ APIError APIFrameHelper::write_raw_buf_(const void *data, uint16_t len, ssize_t 
 #ifdef HELPER_LOG_PACKETS
   // Log after write/enqueue so re-entrant log sends can't corrupt data before it's sent
   if (err == APIError::OK)
-    LOG_PACKET_SENDING(reinterpret_cast<const uint8_t *>(data), len);
+    this->log_packet_sending_(data, len);
 #endif
   return err;
 }

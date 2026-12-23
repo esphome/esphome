@@ -17,7 +17,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
     async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_TAS58XX_TAS5805M")
         cg.add_define("USE_TAS58XX_TAS5825M")
-        cg.add_define("USE_TAS58XX_RAW_BIQUADS")
+        cg.add_define("USE_TAS58XX_DSP_FILTERS")
         cg.add_define("USE_TAS58XX_EQ_MODE")
         # No select or switch is configured: count one of each to emit USE_SELECT and USE_SWITCH
         CORE.platform_counts["select"] += 1

@@ -82,7 +82,8 @@ COEFFICIENT_UNIT = (2**31 - 1) / COEFFICIENT_LIMIT
 # The DSP reads a word as word / 2^27
 WORD_ONE = 1 << 27
 WORD_MAX = 0xFFFFFFFF
-# The DSP runs at 96 kHz whatever the input rate (TI process flows SLOA263A, SLAA786A)
+# Biquads are designed for 96 kHz, the DSP rate with 48 or 96 kHz input. With 44.1 or 88.2 kHz input the DSP runs
+# at 88.2 kHz, so every frequency is about 8% lower (TI process flows SLOA263A, SLAA786A)
 DESIGN_SAMPLE_RATE = 96000.0
 BOOST_LIMIT_DB = 0.1
 # dB limit for pass filter that blocks 0 Hz or the top of the band
@@ -572,7 +573,7 @@ async def to_code(config: ConfigType) -> None:
     if not (biquads := raw_biquads(config)):
         return
     always_on = len(raw_biquad_lists(config)[CONF_ALWAYS_ON])
-    cg.add_define("USE_TAS58XX_RAW_BIQUADS")
+    cg.add_define("USE_TAS58XX_DSP_FILTERS")
     storage = cg.static_storage(config[CONF_ID], RawBiquad, len(biquads))
     cg.add(var.set_raw_biquad_storage(storage))
     bqs = raw_biquad_bqs(biquads, config[CONF_DAC_MODE] == "pbtl")

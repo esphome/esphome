@@ -115,7 +115,7 @@ def test_placement_and_generated_calls(
     assert "amp_btl->set_raw_biquad_counts(3, 3, 6);" in main_cpp
     assert "amp_pbtl->set_raw_biquad_counts(1, 0, 1);" in main_cpp
     assert "amp_none->set_raw_biquad_counts(" not in main_cpp
-    assert "USE_TAS58XX_RAW_BIQUADS" in {define.name for define in CORE.defines}
+    assert "USE_TAS58XX_DSP_FILTERS" in {define.name for define in CORE.defines}
     # Static storage sized to the entries; none without entries
     assert "amp_btl->set_raw_biquad_storage(" in main_cpp
     assert "amp_none->set_raw_biquad_storage(" not in main_cpp
@@ -131,7 +131,7 @@ def test_no_raw_biquad_code_without_entries(
     assert "set_raw_biquad_counts" not in main_cpp
     assert "add_raw_biquad" not in main_cpp
     assert "set_raw_biquad_storage" not in main_cpp
-    assert "USE_TAS58XX_RAW_BIQUADS" not in {define.name for define in CORE.defines}
+    assert "USE_TAS58XX_DSP_FILTERS" not in {define.name for define in CORE.defines}
 
 
 @pytest.mark.parametrize(
@@ -245,6 +245,10 @@ def test_boost_anywhere_without_channel_is_an_error(entry: dict, boost: str) -> 
         ({"words": [0] * 6}, "words must have exactly 5 values: b0 b1 b2 a1 a2"),
         ({"coefficients": [16.5, 0.0, 0.0, 0.0, 0.0]}, "value must be at most 16.0"),
         ({"coefficients": [-16.5, 0.0, 0.0, 0.0, 0.0]}, "value must be at least -16.0"),
+        (
+            {"coefficients": [math.nan, 0.0, 0.0, 0.0, 0.0]},
+            "value must be at least -16.0",
+        ),
         (
             {"words": [0x08000000, 0, 0, 0, 0x100000000]},
             "value must be at most 4294967295",

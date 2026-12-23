@@ -130,11 +130,14 @@ TEST(TAS58xxRawBiquads, MixerFirstThenEqControlThenBiquads) {
     if (write.reg != DEVICE_CTRL_2)
       order.emplace_back(write.book, write.page, write.reg);
   }
-  ASSERT_EQ(order.size(), 4u);
-  EXPECT_EQ(order[0], std::make_tuple(0x8C, 0x29, 0x18));  // mixer
-  EXPECT_EQ(order[1], std::make_tuple(0x00, 0x00, 0x66));  // EQ control
-  EXPECT_EQ(order[2], std::make_tuple(EQ_BOOK, 0x24, 0x18));
-  EXPECT_EQ(order[3], std::make_tuple(EQ_BOOK, 0x26, 0x54));
+  ASSERT_EQ(order.size(), 6u);
+  EXPECT_EQ(order[0], std::make_tuple(0x8C, 0x29, 0x18));         // mixer
+  EXPECT_EQ(order[1], std::make_tuple(0x00, 0x00, 0x66));         // EQ control
+  EXPECT_EQ(order[2], std::make_tuple(0x00, 0x00, BQ_WR_CTRL1));  // set, then cleared
+  EXPECT_EQ(order[3], std::make_tuple(0x00, 0x00, BQ_WR_CTRL1));
+  EXPECT_EQ(amp.bus.at(0, 0, BQ_WR_CTRL1), 0);
+  EXPECT_EQ(order[4], std::make_tuple(EQ_BOOK, 0x24, 0x18));
+  EXPECT_EQ(order[5], std::make_tuple(EQ_BOOK, 0x26, 0x54));
 }
 
 TEST(TAS58xxRawBiquads, NoBiquadWhileEqControlFails) {
@@ -164,15 +167,14 @@ TEST(TAS58xxRawBiquads, NoBiquadWhileEqControlFails) {
 
 TEST(TAS58xxRawBiquads, FailedBiquadStopsTheCallAndTheRetryRewritesAll) {
   Amp amp(&TAS5805M_MODEL);
-  amp.amp.add_raw_biquad(0, NO_BQ, WORDS_A);
-  amp.amp.add_raw_biquad(1, NO_BQ, WORDS_B);
-  amp.amp.add_raw_biquad(2, NO_BQ, WORDS_B);
+  amp.amp.add_raw_biquad(0, 0, WORDS_A);
+  amp.amp.add_raw_biquad(1, 1, WORDS_B);
   amp.setup();
-  amp.bus.eq_writes_left = 1;  // the first biquad is written, the second fails
+  amp.bus.eq_writes_left = 1;  // the left biquads are written, the right ones fail
   start_audio(amp);
   const int passes = amp.loop_until_idle();
 
-  EXPECT_EQ(passes, 3);  // the EQ control, the first biquad, then the failure turned the loop off
+  EXPECT_EQ(passes, 3);  // the EQ control, the left biquads, then the failure turned the loop off
   EXPECT_EQ(biquad_at(amp.bus, 0x24, 0x18), BYTES_A);
   EXPECT_EQ(amp.bus.eq_writes(), 1u);  // nothing tried after the failure
   EXPECT_TRUE(amp.amp.eq_pending());
@@ -183,17 +185,16 @@ TEST(TAS58xxRawBiquads, FailedBiquadStopsTheCallAndTheRetryRewritesAll) {
   amp.bus.writes.clear();
   amp.amp.update();
   amp.loop_until_idle();
-  EXPECT_EQ(amp.bus.eq_writes(), 3u);  // all three again, including the one written before the failure
+  EXPECT_EQ(amp.bus.eq_writes(), 2u);  // both channels again, including the one written before the failure
   EXPECT_FALSE(amp.amp.eq_pending());
   EXPECT_FALSE(amp.amp.status_has_warning());
 }
 
 TEST(TAS58xxRawBiquads, AudioRestartAfterAFailedBiquadRewritesAll) {
   Amp amp(&TAS5805M_MODEL);
-  amp.amp.add_raw_biquad(0, NO_BQ, WORDS_A);
-  amp.amp.add_raw_biquad(1, NO_BQ, WORDS_B);
+  amp.amp.add_raw_biquad(0, 0, WORDS_A);
   amp.setup();
-  amp.bus.eq_writes_left = 1;  // the first biquad is written, the second fails
+  amp.bus.eq_writes_left = 1;  // the left biquad is written, the right one fails
   start_audio(amp);
   amp.loop_until_idle();
   EXPECT_TRUE(amp.amp.eq_pending());
@@ -208,28 +209,69 @@ TEST(TAS58xxRawBiquads, AudioRestartAfterAFailedBiquadRewritesAll) {
 }
 
 TEST(TAS58xxRawBiquads, WritesOneItemPerCallAtTheFastLoopRate) {
-  Amp amp(&TAS5805M_MODEL);
-  for (uint8_t bq = 0; bq < 6; bq++)
-    amp.amp.add_raw_biquad(bq, bq, WORDS_A);
+  Amp amp(&TAS5825M_MODEL);
+  for (uint8_t bq = 0; bq < 4; bq++)
+    amp.amp.add_raw_biquad(bq, NO_BQ, WORDS_A);
+  amp.amp.add_raw_biquad(NO_BQ, 0, WORDS_B);
   amp.setup();
   start_audio(amp);
   EXPECT_TRUE(HighFrequencyLoopRequester::is_high_frequency());
 
   amp.loop();  // the EQ control
   EXPECT_EQ(amp.bus.eq_writes(), 0u);
-  amp.loop();  // the first biquad
-  EXPECT_EQ(amp.bus.eq_writes(), 1u);
+  amp.loop();  // the left biquads, in one write up to the end of the page
+  ASSERT_EQ(amp.bus.eq_writes(), 1u);
+  EXPECT_EQ(amp.bus.writes.back().reg, 0x30);
+  EXPECT_EQ(amp.bus.writes.back().bytes.size(), 80u);
   EXPECT_TRUE(amp.amp.eq_pending());
   EXPECT_FALSE(amp.amp.is_idle());
   EXPECT_TRUE(amp.bus.chip_muted());
 
-  const int passes = amp.loop_until_idle();
-  EXPECT_EQ(passes, 11);  // 12 items, the first two were written above
-  // BQ6 left and BQ3 right cross a page, so each takes two data writes
-  EXPECT_EQ(amp.bus.eq_writes(), 14u);
+  EXPECT_EQ(amp.loop_until_idle(), 1);  // the right biquad
+  EXPECT_EQ(amp.bus.eq_writes(), 2u);
   EXPECT_FALSE(amp.amp.eq_pending());
   EXPECT_FALSE(amp.bus.chip_muted());
   EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());
+}
+
+// All 30 biquads, each with its own coefficients: five per call at most, and every one at its address
+TEST(TAS58xxRawBiquads, WritesUpToFiveBiquadsPerCall) {
+  for (const ModelInfo *model : {&TAS5805M_MODEL, &TAS5825M_MODEL}) {
+    Amp amp(model);
+    for (uint8_t bq = 0; bq < TAS58XX_BIQUADS_PER_CHANNEL; bq++) {
+      amp.amp.add_raw_biquad(bq, NO_BQ, {bq, 0, 0, 0, 0x01020304});
+      amp.amp.add_raw_biquad(NO_BQ, bq, {uint32_t{100} + bq, 0, 0, 0, 0x01020304});
+    }
+    amp.setup();
+    start_audio(amp);
+    amp.loop();  // the EQ control
+    for (const size_t biquads : {5, 10, 15, 20, 25, 30}) {
+      EXPECT_TRUE(amp.bus.chip_muted());
+      amp.loop();
+      size_t bytes = 0;
+      for (const auto &write : amp.bus.writes)
+        bytes += write.book == EQ_BOOK ? write.bytes.size() : 0;
+      EXPECT_EQ(bytes, biquads * 20);
+    }
+    EXPECT_FALSE(amp.amp.eq_pending());
+    EXPECT_FALSE(amp.bus.chip_muted());
+
+    uint8_t page = model->biquad_page;
+    uint8_t reg = model->biquad_register;
+    for (uint8_t position = 0; position < 2 * TAS58XX_BIQUADS_PER_CHANNEL; position++) {
+      std::array<uint8_t, 20> expected{};
+      const bool right = position >= TAS58XX_BIQUADS_PER_CHANNEL;
+      expected[3] = right ? 100 + position - TAS58XX_BIQUADS_PER_CHANNEL : position;
+      for (uint8_t i = 0; i < 4; i++)
+        expected[16 + i] = i + 1;
+      EXPECT_EQ(biquad_at(amp.bus, page, reg), expected) << int(position);
+      reg += 20;
+      if (reg >= 0x80) {
+        page++;
+        reg -= 0x78;
+      }
+    }
+  }
 }
 
 TEST(TAS58xxRawBiquads, FailedComponentRefusesMuteAndVolumeChanges) {
@@ -350,16 +392,14 @@ TEST(TAS58xxRawBiquads, NothingWrittenOutsidePlay) {
 
 TEST(TAS58xxRawBiquads, LeavingPlayDuringTheRunWritesEverythingAgain) {
   Amp amp(&TAS5805M_MODEL);
-  for (uint8_t bq = 0; bq < 3; bq++)
-    amp.amp.add_raw_biquad(bq, NO_BQ, WORDS_A);
+  amp.amp.add_raw_biquad(0, 0, WORDS_A);
   amp.setup();
   start_audio(amp);
   amp.loop();  // the EQ control
   amp.loop();
-  amp.loop();
   amp.bus.power_state = HIZ;
   amp.loop();  // the last biquad; the power state is checked before the mute is released
-  EXPECT_EQ(amp.bus.eq_writes(), 3u);
+  EXPECT_EQ(amp.bus.eq_writes(), 2u);
   EXPECT_TRUE(amp.amp.eq_pending());
   EXPECT_TRUE(amp.amp.eq_force_mute());
   EXPECT_TRUE(amp.bus.chip_muted());
@@ -369,20 +409,18 @@ TEST(TAS58xxRawBiquads, LeavingPlayDuringTheRunWritesEverythingAgain) {
   amp.bus.power_state = PLAY;
   amp.amp.update();
   amp.loop_until_idle();
-  EXPECT_EQ(amp.bus.eq_writes(), 6u);
+  EXPECT_EQ(amp.bus.eq_writes(), 4u);
   EXPECT_FALSE(amp.amp.eq_pending());
   EXPECT_FALSE(amp.bus.chip_muted());
 }
 
 TEST(TAS58xxRawBiquads, VolumeChangeBetweenCallsGoesToTheControlBook) {
-  Amp amp(&TAS5805M_MODEL);
-  for (uint8_t bq = 0; bq < 3; bq++)
-    amp.amp.add_raw_biquad(bq, NO_BQ, WORDS_A);
+  Amp amp(&TAS5825M_MODEL);
+  amp.amp.add_raw_biquad(0, NO_BQ, WORDS_A);
   amp.setup();
   start_audio(amp);
   amp.loop();
-  amp.loop();
-  EXPECT_NE(amp.bus.book, 0);  // the EQ book stays selected between calls
+  EXPECT_EQ(amp.bus.book, 0);  // the control port is selected between calls
   amp.bus.writes.clear();
   EXPECT_TRUE(amp.amp.set_volume(0.5f));
   ASSERT_EQ(amp.bus.writes.size(), 1u);
@@ -390,19 +428,17 @@ TEST(TAS58xxRawBiquads, VolumeChangeBetweenCallsGoesToTheControlBook) {
   EXPECT_EQ(amp.bus.writes[0].page, 0);
 
   amp.loop_until_idle();
-  EXPECT_EQ(amp.bus.eq_writes(), 2u);  // the biquads still to write
+  EXPECT_EQ(amp.bus.eq_writes(), 1u);
   EXPECT_FALSE(amp.amp.eq_pending());
 }
 
 TEST(TAS58xxRawBiquads, DeactivateAndActivateBetweenCallsGoToTheControlBook) {
-  Amp amp(&TAS5805M_MODEL);
-  for (uint8_t bq = 0; bq < 3; bq++)
-    amp.amp.add_raw_biquad(bq, NO_BQ, WORDS_A);
+  Amp amp(&TAS5825M_MODEL);
+  amp.amp.add_raw_biquad(0, NO_BQ, WORDS_A);
   amp.setup();
   start_audio(amp);
   amp.loop();
-  amp.loop();
-  EXPECT_NE(amp.bus.book, 0);  // the EQ book stays selected between calls
+  EXPECT_EQ(amp.bus.book, 0);  // the control port is selected between calls
   amp.bus.writes.clear();
   amp.amp.deactivate();
   amp.amp.activate();
@@ -415,25 +451,25 @@ TEST(TAS58xxRawBiquads, DeactivateAndActivateBetweenCallsGoToTheControlBook) {
 
   amp.bus.writes.clear();
   amp.loop_until_idle();
-  EXPECT_EQ(amp.bus.eq_writes(), 3u);  // the DSP may have slept: every biquad again
+  ASSERT_FALSE(amp.bus.writes.empty());
+  EXPECT_EQ(amp.bus.writes[0].book, 0x8C);  // the DSP may have slept: the EQ control again
+  EXPECT_EQ(amp.bus.eq_writes(), 1u);
   EXPECT_FALSE(amp.amp.eq_force_mute());
 }
 
 TEST(TAS58xxRawBiquads, AudioRestartDuringTheRunWritesEverythingAgain) {
   Amp amp(&TAS5805M_MODEL);
-  for (uint8_t bq = 0; bq < 3; bq++)
-    amp.amp.add_raw_biquad(bq, NO_BQ, WORDS_A);
+  amp.amp.add_raw_biquad(0, 0, WORDS_A);
   amp.setup();
   start_audio(amp);
   amp.loop();  // the EQ control
   amp.loop();
-  amp.loop();
-  EXPECT_EQ(amp.bus.eq_writes(), 2u);
+  EXPECT_EQ(amp.bus.eq_writes(), 1u);
 
   start_audio(amp);  // clocks stopped and started again: the DSP may have lost the writes
   amp.bus.writes.clear();
   amp.loop_until_idle();
-  EXPECT_EQ(amp.bus.eq_writes(), 3u);
+  EXPECT_EQ(amp.bus.eq_writes(), 2u);
   bool eq_control_written = false;
   for (const auto &write : amp.bus.writes)
     eq_control_written |= write.book == 0 && write.page == 0 && write.reg == 0x66;
@@ -486,8 +522,7 @@ TEST(TAS58xxRawBiquads, MixerFailureWithoutRawBiquadsOnlyLogs) {
 
 TEST(TAS58xxRawBiquads, UpdateBetweenCallsDoesNotDisturbTheRun) {
   Amp amp(&TAS5805M_MODEL);
-  for (uint8_t bq = 0; bq < 3; bq++)
-    amp.amp.add_raw_biquad(bq, NO_BQ, WORDS_A);
+  amp.amp.add_raw_biquad(0, 0, WORDS_A);
   amp.setup();
   start_audio(amp);
   amp.loop();
@@ -497,8 +532,53 @@ TEST(TAS58xxRawBiquads, UpdateBetweenCallsDoesNotDisturbTheRun) {
   EXPECT_TRUE(amp.amp.eq_force_mute());
 
   amp.loop_until_idle();
-  EXPECT_EQ(amp.bus.eq_writes(), 3u);  // each biquad once
+  EXPECT_EQ(amp.bus.eq_writes(), 2u);  // each biquad once
   EXPECT_FALSE(amp.amp.eq_pending());
+  EXPECT_FALSE(amp.amp.status_has_warning());
+  EXPECT_FALSE(amp.bus.chip_muted());
+}
+
+// I2C acknowledged every write, but the DSP reports that the left biquad write failed: the run stops there, the
+// output stays muted, update() clears the fault and writes everything again
+TEST(TAS58xxRawBiquads, BiquadWriteErrorKeepsTheHoldAndWritesEverythingAgain) {
+  Amp amp(&TAS5805M_MODEL);
+  amp.amp.add_raw_biquad(0, 0, WORDS_A);
+  amp.setup();
+  amp.bus.bq_wr_errors = 1;
+  start_audio(amp);
+  amp.loop_until_idle();
+  EXPECT_EQ(amp.bus.eq_writes(), 1u);
+  EXPECT_TRUE(amp.amp.eq_pending());
+  EXPECT_TRUE(amp.amp.status_has_warning());
+  EXPECT_TRUE(amp.bus.chip_muted());
+
+  amp.bus.writes.clear();
+  amp.amp.update();
+  EXPECT_EQ(amp.bus.at(0, 0, GLOBAL_FAULT1), 0);  // cleared before the retry
+  amp.loop_until_idle();
+  EXPECT_EQ(amp.bus.eq_writes(), 2u);
+  EXPECT_FALSE(amp.amp.eq_pending());
+  EXPECT_FALSE(amp.amp.status_has_warning());
+  EXPECT_FALSE(amp.bus.chip_muted());
+}
+
+TEST(TAS58xxRawBiquads, FailedFaultReadKeepsTheHoldAndWritesEverythingAgain) {
+  Amp amp(&TAS5805M_MODEL);
+  amp.amp.add_raw_biquad(0, 0, WORDS_A);
+  amp.setup();
+  start_audio(amp);
+  amp.bus.reads_left = 1;  // the power state read works, the fault read after the left biquad fails
+  amp.loop_until_idle();
+  EXPECT_EQ(amp.bus.eq_writes(), 1u);  // the run stopped there
+  EXPECT_TRUE(amp.amp.eq_pending());
+  EXPECT_TRUE(amp.amp.status_has_warning());
+  EXPECT_TRUE(amp.bus.chip_muted());
+
+  amp.bus.reads_left = -1;
+  amp.bus.writes.clear();
+  amp.amp.update();
+  amp.loop_until_idle();
+  EXPECT_EQ(amp.bus.eq_writes(), 2u);
   EXPECT_FALSE(amp.amp.status_has_warning());
   EXPECT_FALSE(amp.bus.chip_muted());
 }
@@ -547,6 +627,54 @@ TEST(TAS58xxRawBiquads, FailedPageSelectStopsAndReturnsToControlPort) {
   EXPECT_EQ(biquad_at(amp.bus, 0x24, 0x7C), BYTES_A);
 }
 
+// The first write stops inside a biquad; the retry still stores every biquad at its address
+TEST(TAS58xxRawBiquads, RetryAfterAnIncompleteBiquadStoresEveryBiquad) {
+  for (const ModelInfo *model : {&TAS5805M_MODEL, &TAS5825M_MODEL}) {
+    Amp amp(model);
+    for (uint8_t bq = 0; bq < TAS58XX_BIQUADS_PER_CHANNEL; bq++)
+      amp.amp.add_raw_biquad(bq, bq, WORDS_A);
+    amp.setup();
+    amp.bus.fail_eq_page_select = model->biquad_page + 1;
+    start_audio(amp);
+    amp.loop_until_idle();
+    EXPECT_TRUE(amp.amp.status_has_warning());
+    EXPECT_TRUE(amp.bus.chip_muted());
+
+    amp.amp.update();
+    amp.loop_until_idle();
+    EXPECT_FALSE(amp.bus.chip_muted());
+    uint8_t page = model->biquad_page;
+    uint8_t reg = model->biquad_register;
+    for (uint8_t position = 0; position < 2 * TAS58XX_BIQUADS_PER_CHANNEL; position++) {
+      EXPECT_EQ(biquad_at(amp.bus, page, reg), BYTES_A) << int(position);
+      reg += 20;
+      if (reg >= 0x80) {
+        page++;
+        reg -= 0x78;
+      }
+    }
+  }
+}
+
+TEST(TAS58xxRawBiquads, FailedFirstCoefficientWriteKeepsTheHold) {
+  Amp amp(&TAS5805M_MODEL);
+  amp.amp.add_raw_biquad(0, 0, WORDS_A);
+  amp.setup();
+  amp.bus.fail_first_coef = true;
+  start_audio(amp);
+  amp.loop_until_idle();
+  EXPECT_EQ(amp.bus.eq_writes(), 0u);
+  EXPECT_TRUE(amp.amp.status_has_warning());
+  EXPECT_TRUE(amp.bus.chip_muted());
+
+  amp.bus.fail_first_coef = false;
+  amp.amp.update();
+  amp.loop_until_idle();
+  EXPECT_EQ(amp.bus.eq_writes(), 2u);
+  EXPECT_FALSE(amp.amp.status_has_warning());
+  EXPECT_FALSE(amp.bus.chip_muted());
+}
+
 TEST(TAS58xxRawBiquads, PowerStateReadFailureWritesNothing) {
   Amp amp(&TAS5805M_MODEL);
   amp.amp.add_raw_biquad(0, 0, WORDS_A);
@@ -591,7 +719,7 @@ TEST(TAS58xxRawBiquads, FailedFinalPowerStateReadKeepsTheHoldAndWritesEverything
   amp.amp.add_raw_biquad(0, 0, WORDS_A);
   amp.setup();
   start_audio(amp);
-  amp.bus.reads_left = 1;  // the read at the start of the run works, the one after the last item fails
+  amp.bus.reads_left = 3;  // the power state read and both fault reads work, the last power state read fails
   amp.loop_until_idle();
   EXPECT_TRUE(amp.amp.eq_pending());
   EXPECT_TRUE(amp.amp.eq_force_mute());
@@ -621,34 +749,31 @@ TEST(TAS58xxRawBiquads, UserMuteChangesDuringTheHoldAreStoredNotWritten) {
 }
 
 TEST(TAS58xxRawBiquads, FailedReturnToControlPortFailsTheStatusReadAndRecovers) {
-  Amp amp(&TAS5805M_MODEL);
+  Amp amp(&TAS5825M_MODEL);
   amp.amp.add_raw_biquad(0, 0, WORDS_A);
   amp.setup();
   start_audio(amp);
-  amp.loop();  // the EQ control, then the first biquad: the EQ book stays selected
-  amp.loop();
-  amp.bus.fail_control_select = true;
+  amp.bus.fail_control_selects = 3;
+  amp.loop();  // neither the EQ write nor its cleanup returns to the control port
   amp.amp.update();
   EXPECT_TRUE(amp.amp.status_has_warning());
 
   amp.amp.update();
-  EXPECT_FALSE(amp.amp.status_has_warning());
   amp.loop_until_idle();
+  EXPECT_FALSE(amp.amp.status_has_warning());
   EXPECT_FALSE(amp.amp.eq_force_mute());
 }
 
 TEST(TAS58xxRawBiquads, FailedReturnToControlPortRefusesTheVolumeChange) {
-  Amp amp(&TAS5805M_MODEL);
+  Amp amp(&TAS5825M_MODEL);
   amp.amp.add_raw_biquad(0, 0, WORDS_A);
   amp.setup();
   start_audio(amp);
-  amp.loop();
-  amp.loop();  // the EQ book stays selected
-  amp.bus.fail_control_select = true;
+  amp.bus.fail_control_selects = 3;
+  amp.loop();  // neither the EQ write nor its cleanup returns to the control port
   EXPECT_FALSE(amp.amp.set_volume(0.5f));
   EXPECT_NE(amp.amp.volume(), 0.5f);
   EXPECT_TRUE(amp.amp.set_volume(0.5f));
-  amp.loop_until_idle();
 }
 
 TEST(TAS58xxRawBiquads, StatusReadFailureAfterAFailedEqWriteKeepsTheWarning) {

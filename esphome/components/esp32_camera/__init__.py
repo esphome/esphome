@@ -198,6 +198,7 @@ WINDOW_SCHEMA = cv.Schema(
 
 
 def validate_fb_location_(value: Any) -> MockObj:
+    value = cv.string_strict(value)
     validator = cv.enum(ENUM_FB_LOCATION, upper=True)
     if value.lower() == psram_domain:
         validator = cv.All(validator, cv.requires_component(psram_domain))
@@ -454,7 +455,7 @@ async def to_code(config: ConfigType) -> None:
             )
         )
 
-    add_idf_component(name="espressif/esp32-camera", ref="2.1.7")
+    add_idf_component(name="espressif/esp32-camera", ref="2.2.0")
     add_idf_sdkconfig_option("CONFIG_SCCB_HARDWARE_I2C_DRIVER_NEW", True)
     add_idf_sdkconfig_option("CONFIG_SCCB_HARDWARE_I2C_DRIVER_LEGACY", False)
 

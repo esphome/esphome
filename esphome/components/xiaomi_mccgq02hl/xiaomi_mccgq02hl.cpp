@@ -33,13 +33,11 @@ static constexpr uint16_t OBJ_BATTERY = 0x100A;
 static constexpr uint16_t OBJ_BATTERY_ALT = 0x4803;
 
 void XiaomiMCCGQ02HL::dump_child_config() {
-  uint8_t mac[MAC_ADDRESS_SIZE];
-  ble_device_base::uint64_to_mac_msb_first(this->address_, mac);
   char mac_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
   ESP_LOGCONFIG(TAG,
                 "Xiaomi MCCGQ02HL\n"
                 "  MAC Address: %s",
-                format_mac_addr_upper(mac, mac_buf));
+                ble_device_base::format_address_to(mac_buf, this->address_));
   LOG_BINARY_SENSOR("  ", "Opening", this);
   LOG_BINARY_SENSOR("  ", "Light", this->light_binary_sensor_);
   LOG_SENSOR("  ", "Battery Level", this->battery_level_sensor_);

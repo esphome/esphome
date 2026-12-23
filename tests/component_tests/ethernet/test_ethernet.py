@@ -6,8 +6,7 @@ from pathlib import Path
 import pytest
 from voluptuous import Invalid
 
-from esphome import config_validation as cv
-import esphome.codegen as cg
+from esphome import codegen as cg, config_validation as cv
 from esphome.components.esp32 import (
     KEY_BOARD,
     KEY_IDF_VERSION,
@@ -23,6 +22,8 @@ from esphome.components.ethernet import (
     EthernetComponent,
     _final_validate_wifi,
     register_connect_state_listener,
+    request_connect_state_listener,
+    request_ethernet_ip_state_listener,
 )
 from esphome.components.network import _validate_priority_list
 from esphome.const import (
@@ -188,18 +189,37 @@ def test_rmii_requires_clk(set_core_config: SetCoreConfigCallable) -> None:
 
 
 def test_connect_state_listeners_size_the_list() -> None:
+    request_connect_state_listener()
+    request_connect_state_listener()
+    CORE.flush_tasks()
+    assert "USE_ETHERNET_CONNECT_STATE_LISTENERS" in {d.name for d in CORE.defines}
+    assert get_define_value("ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS") == "2"
+
+
+def test_deprecated_register_connect_state_listener_still_registers() -> None:
     eth_id = ID("eth", type=EthernetComponent)
     CORE.config = {DOMAIN: {CONF_ID: eth_id}}
     CORE.register_variable(eth_id, cg.MockObj("eth"))
     CORE.add_job(register_connect_state_listener, cg.MockObj("a"))
-    CORE.add_job(register_connect_state_listener, cg.MockObj("b"))
     CORE.flush_tasks()
-    assert get_define_value("ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS") == "2"
+    assert "USE_ETHERNET_CONNECT_STATE_LISTENERS" in {d.name for d in CORE.defines}
+    assert get_define_value("ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS") == "1"
+    assert "eth.add_connect_state_listener(a)" in CORE.cpp_main_section
 
 
-def test_no_connect_state_listener_emits_zero(
+def test_deprecated_request_ethernet_ip_state_listener_still_reserves_a_slot(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    request_ethernet_ip_state_listener()
+    CORE.flush_tasks()
+    assert get_define_value("ESPHOME_ETHERNET_IP_STATE_LISTENERS") == "1"
+    assert "request_ethernet_ip_state_listener() is deprecated" in caplog.text
+
+
+def test_no_connect_state_listener_emits_nothing(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
     generate_main(component_config_path("rmii_defaults.yaml"))
-    assert get_define_value("ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS") == "0"
+    assert "USE_ETHERNET_CONNECT_STATE_LISTENERS" not in {d.name for d in CORE.defines}
+    assert get_define_value("ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS") is None

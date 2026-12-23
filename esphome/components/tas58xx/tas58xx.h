@@ -108,7 +108,7 @@ struct ModelInfo {
   uint8_t fault_output_pins;
   /// Name of FAULTZ pin n, for dump_config
   const LogString *(*fault_output_name)(uint8_t pin);
-#ifdef USE_TAS58XX_RAW_BIQUADS
+#ifdef USE_TAS58XX_DSP_FILTERS
   /// First EQ biquad (BQ1 left) in book 0xAA; 15 left then 15 right follow, 20 bytes each
   uint8_t biquad_page;
   uint8_t biquad_register;
@@ -126,7 +126,7 @@ struct ModelInfo {
 #endif
 };
 
-#ifdef USE_TAS58XX_RAW_BIQUADS
+#ifdef USE_TAS58XX_DSP_FILTERS
 /// Biquads per channel in the EQ; same as BIQUADS_PER_CHANNEL in audio_dac.py
 static constexpr uint8_t TAS58XX_BIQUADS_PER_CHANNEL = 15;
 /// Raw biquad BQ number for a channel the biquad does not apply to; same as NO_BQ in audio_dac.py
@@ -158,7 +158,7 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::IO; }
   void update() override;
-#ifdef USE_TAS58XX_RAW_BIQUADS
+#ifdef USE_TAS58XX_DSP_FILTERS
   /// Writes pending EQ items in Play, one per call; disabled while nothing is pending
   void loop() override;
   /// Codegen only: storage for every raw biquad, before add_raw_biquad
@@ -255,7 +255,7 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   /// Show current mixer mode on mixer mode select
   void publish_mixer_mode_();
 #endif
-#ifdef USE_TAS58XX_RAW_BIQUADS
+#ifdef USE_TAS58XX_DSP_FILTERS
   /// Mark EQ control and every raw biquad pending, after a reset
   void mark_eq_pending_();
   /// Audio restart or deep sleep during EQ write: write all EQ again once loop() sees Play
@@ -265,11 +265,12 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   const uint8_t *eq_control_bytes_() const;
   /// A raw biquad's words for current EQ mode: its own, or flat when the EQ mode switch has turned it off
   const std::array<uint32_t, 5> &raw_biquad_words_(const RawBiquad &biquad) const;
-  /// Write next pending EQ item (the EQ control, or one raw biquad on one channel); false if the write failed
+  /// Write next pending EQ item (the EQ control, or up to 5 raw biquads of one channel); false if the write failed
   bool write_next_eq_item_();
   /// Page and register of a biquad: channel TAS58XX_CHANNEL_LEFT or _RIGHT; BQ 0-14
   void biquad_location_(uint8_t channel, uint8_t bq, uint8_t &page, uint8_t &reg) const;
-  bool write_biquad_(uint8_t channel, uint8_t bq, const std::array<uint32_t, 5> &words);
+  /// Write count biquads from first_bq on; false if the write failed or the DSP reports a failed biquad write
+  bool write_biquads_(uint8_t channel, uint8_t first_bq, const uint8_t *bytes, uint8_t count);
   /// Release the forced EQ mute after the last EQ write: the DSP now follows the user's mute state
   bool release_eq_force_mute_();
   /// Set the warning status (default: EQ write incomplete) and stop the loop; the output stays muted
@@ -305,7 +306,7 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   uint8_t selected_book_{0};   // Book and page last selected; 0xFF when unknown after a failed write
   uint8_t selected_page_{0};
   bool mixer_written_{false};  // False while mixer write is pending
-#ifdef USE_TAS58XX_RAW_BIQUADS
+#ifdef USE_TAS58XX_DSP_FILTERS
   HighFrequencyLoopRequester high_freq_;  // Fast loop while EQ items are pending
   uint8_t raw_biquads_left_{0};           // DSP biquads used per channel, from codegen
   uint8_t raw_biquads_right_{0};
