@@ -49,12 +49,12 @@ void OneWireBus::search() {
     address = this->search_int();
     if (address == 0)
       break;
-    if (check_address_crc_(address))
+    if (check_address_crc(address))
       this->devices_.push_back(address);
   }
 }
 
-bool OneWireBus::check_address_crc_(uint64_t address) {
+bool OneWireBus::check_address_crc(uint64_t address) {
   auto *address8 = reinterpret_cast<uint8_t *>(&address);
   if (crc8(address8, 7) == address8[7])
     return true;
@@ -89,7 +89,7 @@ bool OneWireBus::search_new_devices_() {
     if (address == 0)
       return found >= known;
     // A device that is left out would shift the ones behind it
-    if (!check_address_crc_(address))
+    if (!check_address_crc(address))
       break;
     if (found < known) {
       if (this->devices_[found] != address) {

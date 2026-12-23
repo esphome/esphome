@@ -59,7 +59,7 @@ class OneWireBus {
   bool search_new_devices_();
 
   /// Check the CRC of an address from the search, and log a bad one.
-  static bool check_address_crc_(uint64_t address);
+  static bool check_address_crc(uint64_t address);
 
   /// log the found devices
   void dump_devices_(const char *tag);
