@@ -11,6 +11,12 @@ gtests live in `tests/components/<component>/*.cpp` and run with `script/cpp_uni
 `tests/components/README.md`. Set the loop clock in a test with `LoopBlockingGuard{nullptr, nullptr,
 now_ms}`; the runner resets it before every test.
 
+`delay()` moves the test clock on and returns at once (`tests/components/main.cpp`):
+
+- Wait with `delay()`, never with `sleep_for()`, `usleep()` or a `steady_clock` deadline.
+- Only a wait for a socket or another thread needs a real `sleep_for()`; keep it short and say what it waits for.
+- The clock also moves while a test runs, so check a range, not an exact time.
+
 ## Integration tests
 
 `tests/integration/` runs real firmware on the host. Serial components prove timeouts and recovery with the
