@@ -32,7 +32,7 @@ class MinimalConnection {
     return 0;
   }
   bool cancel_gatt_disconnect() { return false; }
-  bool cancel_settling() const { return false; }
+  uint64_t settling_address() const { return 0; }
   int gatt_disconnect() { return 0; }
   int discover_services() {
     this->listener_->on_service_discovery_done(0);

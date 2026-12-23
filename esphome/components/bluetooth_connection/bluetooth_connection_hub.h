@@ -88,6 +88,8 @@ class BluetoothConnection final : public ble_device_base::GattClientListener {
   ClientState state() const { return this->state_; }
   /// Freed for the client but still held by a cancelled open the backend has not finished.
   bool is_held() const { return this->address_ == 0 && this->state_ == ClientState::DISCONNECTING; }
+  /// Held for this peer: Bluedroid reports a new link to every GATT app, so the held slot would close it.
+  bool holds(uint64_t address) const { return this->is_held() && this->backend_->settling_address() == address; }
   void set_state(ClientState st) { this->state_ = st; }
   bool connected() const { return this->state_ == ClientState::ESTABLISHED; }
   void set_connection_type(ConnectionType ct) {

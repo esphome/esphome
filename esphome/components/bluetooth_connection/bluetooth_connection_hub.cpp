@@ -105,7 +105,7 @@ void BluetoothConnection::reset_connection_(conn_err_t reason) {
     this->log_mode_change_(false);
   this->forget_relaxed_ = false;
   // Held until the backend's cancelled open ends
-  this->state_ = this->backend_->cancel_settling() ? ClientState::DISCONNECTING : ClientState::IDLE;
+  this->state_ = this->backend_->settling_address() != 0 ? ClientState::DISCONNECTING : ClientState::IDLE;
   this->services_discovered_ = false;
   this->paired_ = false;
   // Link gone: the slot may hold a different device before the drain runs.
@@ -176,7 +176,7 @@ void BluetoothConnection::on_connection_state(bool connected, uint16_t mtu, int 
   // Disconnected, connect failed, or teardown complete
   if (this->address_ == 0) {
     // Slot already freed; a held one is released once the backend's cancelled open has ended
-    if (this->is_held() && !this->backend_->cancel_settling()) {
+    if (this->is_held() && this->backend_->settling_address() == 0) {
       this->state_ = ClientState::IDLE;
       this->proxy_->release_held_slot_();
     }
