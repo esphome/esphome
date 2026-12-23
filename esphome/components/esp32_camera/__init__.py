@@ -198,6 +198,7 @@ WINDOW_SCHEMA = cv.Schema(
 
 
 def validate_fb_location_(value: Any) -> MockObj:
+    value = cv.string_strict(value)
     validator = cv.enum(ENUM_FB_LOCATION, upper=True)
     if value.lower() == psram_domain:
         validator = cv.All(validator, cv.requires_component(psram_domain))
