@@ -10,20 +10,11 @@ import pytest
 
 _GROUP = "esphome__fan_a__on_state_callback"
 
-# (last value static, its type, the filter, the x forwarded to the actions or None), in YAML order
+# (previous value static, its type, the filter, the x forwarded to the actions or None), in YAML order; on_turn_on
+# and on_turn_off share one
 _AUTOMATIONS = (
-    (
-        "fan_a_on_turn_on_0_last",
-        "bool",
-        "esphome::internal::change_trigger::entered(fan_a_on_turn_on_0_last, ::fan_a->state)",
-        None,
-    ),
-    (
-        "fan_a_on_turn_off_0_last",
-        "bool",
-        "esphome::internal::change_trigger::left(fan_a_on_turn_off_0_last, ::fan_a->state)",
-        None,
-    ),
+    ("fan_a_last", "bool", "fan_a_last == fan_a_now && fan_a_now && !fan_a_was", None),
+    ("fan_a_last", "bool", "fan_a_last == fan_a_now && !fan_a_now && fan_a_was", None),
     (
         "fan_a_on_direction_set_0_last",
         "fan::FanDirection",
@@ -86,12 +77,22 @@ def _runs(main_cpp: str) -> list[tuple[str, str]]:
     )
 
 
-def test_each_automation_has_its_own_last_value(main_cpp: str) -> None:
+def test_each_automation_has_its_own_last_value_but_the_edges_share_one(
+    main_cpp: str,
+) -> None:
     body = _body(main_cpp, _GROUP)
-    for last, type_, _, _ in _AUTOMATIONS:
+    statics = {(last, type_) for last, type_, _, _ in _AUTOMATIONS}
+    for last, type_ in statics:
         assert body.count(f"static {type_} {last};") == 1
     assert len(re.findall(r"^  static .* \w+_last;$", body, re.MULTILINE)) == len(
-        _AUTOMATIONS
+        statics
+    )
+    # Stored before any automation runs
+    assert body.startswith(
+        "  static bool fan_a_last;\n"
+        "  bool fan_a_was = fan_a_last;\n"
+        "  bool fan_a_now = ::fan_a->state;\n"
+        "  fan_a_last = fan_a_now;\n"
     )
 
 

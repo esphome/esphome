@@ -33,6 +33,7 @@ from esphome.const import (
 )
 from esphome.core import CORE, ID, EsphomeError, HexInt, Lambda
 from esphome.cpp_generator import (
+    AssignmentExpression,
     CallExpression,
     Expression,
     LambdaExpression,
@@ -2623,14 +2624,21 @@ _BOOL_FILTERS = (str(CHANGE_TRIGGER.entered), str(CHANGE_TRIGGER.left))
 
 
 @dataclass(frozen=True, slots=True)
+class enters:  # noqa: N801  # pylint: disable=invalid-name
+    """A GroupedAutomation filter: runs when the watched value becomes ``target``."""
+
+    target: SafeExpType
+
+
+@dataclass(frozen=True, slots=True)
 class GroupedAutomation:
     """An on_* key for build_grouped_callback_automations()."""
 
     conf_key: str
     # Reads the value from the parent; read again for args, so a plain read with no side effects
     watched: Callable[[MockObj], Expression] | None = None
-    # (last, value) -> condition; runs on every callback and updates last
-    filter: Callable[[MockObj, Expression], Expression] | None = None
+    # (last, value) -> condition that updates last, or enters(target)
+    filter: Callable[[MockObj, Expression], Expression] | enters | None = None
     # Type of last; defaults to the first arg's type, else bool
     last_type: SafeExpType | None = None
     args: TemplateArgsType = field(default_factory=list)
@@ -2659,6 +2667,7 @@ class GroupedAutomation:
             self.filter is not None
             and not self.args
             and self.last_type is None
+            and not isinstance(self.filter, enters)
             and str(self.filter) not in _BOOL_FILTERS
         ):
             raise ValueError(f"{self.conf_key}: this filter needs args or last_type")
@@ -2671,24 +2680,68 @@ class _CallbackGroup:
     statics: list[Statement] = field(default_factory=list)
     # (filter or None, automation function), in run order
     calls: list[tuple[str | None, MockObj]] = field(default_factory=list)
+    # (watched value, type) of an edge filter -> (newest value, value before this call, value in this call)
+    edges: dict[tuple[str, str], tuple[MockObj, MockObj, MockObj]] = field(
+        default_factory=dict
+    )
 
 
-def _last_value(
-    group: _CallbackGroup, parent: MockObj, entry: GroupedAutomation, index: int
-) -> MockObj:
-    """Declare the static holding one automation's last value."""
+def _variable(name: str, type_: SafeExpType) -> MockObj:
+    # Unique, so it cannot hide an id the filter names
+    var_id = cg.unique_global_id(name, type_)
+    var = MockObj(var_id)
+    CORE.register_variable(var_id, var)
+    return var
+
+
+def _condition(
+    group: _CallbackGroup,
+    parent: MockObj,
+    entry: GroupedAutomation,
+    index: int,
+    value: Expression,
+) -> str:
+    """The test an automation runs behind.
+
+    Edge filters (entered, left, enters) share one previous value per watched value, stored before any automation
+    runs. An action that publishes again runs the callback inside this one, which then sees every edge, and this call
+    skips every edge once the value has moved since.
+    """
     if entry.last_type is not None:
         last_type = cg.safe_exp(entry.last_type)
     else:
         last_type = cg.safe_exp(entry.args[0][0] if entry.args else cg.bool_)
-    # Unique, so it cannot hide an id the filter names
-    last_id = cg.unique_global_id(f"{parent}_{entry.conf_key}_{index}_last", last_type)
-    last = MockObj(last_id)
-    CORE.register_variable(last_id, last)
-    group.statics.append(
-        cg.statement(VariableDeclarationExpression(last_type, "", last, static=True))
-    )
-    return last
+    if not isinstance(entry.filter, enters) and str(entry.filter) not in _BOOL_FILTERS:
+        last = _variable(f"{parent}_{entry.conf_key}_{index}_last", last_type)
+        group.statics.append(
+            cg.statement(
+                VariableDeclarationExpression(last_type, "", last, static=True)
+            )
+        )
+        return str(entry.filter(last, value))
+    key = (str(value), str(last_type))
+    if (edge := group.edges.get(key)) is None:
+        last = _variable(f"{parent}_last", last_type)
+        was = _variable(f"{parent}_was", last_type)
+        now = _variable(f"{parent}_now", last_type)
+        edge = group.edges[key] = (last, was, now)
+        group.statics += [
+            cg.statement(
+                VariableDeclarationExpression(last_type, "", last, static=True)
+            ),
+            cg.statement(AssignmentExpression(last_type, "", was, last)),
+            cg.statement(AssignmentExpression(last_type, "", now, value)),
+            cg.statement(AssignmentExpression(None, None, last, now)),
+        ]
+    last, was, now = edge
+    if isinstance(entry.filter, enters):
+        target = cg.safe_exp(entry.filter.target)
+        edge_test = f"{now} == {target} && {was} != {target}"
+    elif str(entry.filter) == str(CHANGE_TRIGGER.entered):
+        edge_test = f"{now} && !{was}"
+    else:
+        edge_test = f"!{now} && {was}"
+    return f"{last} == {now} && {edge_test}"
 
 
 def _group_callback(
@@ -2740,8 +2793,7 @@ async def build_grouped_callback_automations(
             )
             condition = None
             if entry.filter is not None:
-                last = _last_value(group, parent, entry, index)
-                condition = str(entry.filter(last, value))
+                condition = _condition(group, parent, entry, index, value)
             group.calls.append((condition, target))
     for method, group in groups.items():
         if group.calls:
