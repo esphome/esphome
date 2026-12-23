@@ -73,8 +73,9 @@ void BluedroidGattClient::loop() {
   } else if (st == ClientState::DISCONNECTING || this->disconnect_pending()) {
     // The one teardown safety net: a lost CLOSE_EVT, or a scheduled
     // teardown whose OPEN_EVT never arrives.
+    // Until OPEN_EVT the open is Bluedroid's (a CONNECT_EVT can come late in it), so only a closing link gets 10 s
     if (millis() - this->disconnecting_started_ >
-        (this->conn_id_ == UNSET_CONN_ID ? PENDING_OPEN_TIMEOUT_MS : ble_device_base::GATT_DISCONNECT_TIMEOUT_MS)) {
+        (st == ClientState::CONNECTING ? PENDING_OPEN_TIMEOUT_MS : ble_device_base::GATT_DISCONNECT_TIMEOUT_MS)) {
       if (this->conn_id_ != UNSET_CONN_ID && st == ClientState::CONNECTING) {
         // CONNECT_EVT came but OPEN_EVT was lost, so our open still holds the ACL link.
         this->check_and_log_error_("esp_ble_gap_disconnect", esp_ble_gap_disconnect(this->remote_bda_));
