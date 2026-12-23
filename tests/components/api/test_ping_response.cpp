@@ -1,6 +1,7 @@
 #ifdef USE_HOST
 #include <gtest/gtest.h>
 
+#include <fcntl.h>
 #include <poll.h>
 #include <csignal>
 #include <sys/socket.h>
@@ -28,13 +29,23 @@ namespace esphome::api::testing {
 class PingResponseTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    ASSERT_NO_FATAL_FAILURE(open_loopback_pair(this->device_fd_, this->peer_fd_));
+    int tcp_peer_fd;
+    ASSERT_NO_FATAL_FAILURE(open_loopback_pair(this->device_fd_, tcp_peer_fd));
+    this->conn_ = std::make_unique<APIConnection>(std::make_unique<socket::Socket>(this->device_fd_), &this->server_);
+    this->conn_->start();
+    ::close(tcp_peer_fd);
+    // start() needs TCP, but loopback TCP may deliver after the write returns and keeps draining a full buffer (macOS).
+    // A Unix pair delivers within the write, so what is full stays full and what was sent can be read.
+    int fds[2];
+    ASSERT_EQ(::socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
+    this->peer_fd_ = fds[1];
+    ASSERT_EQ(::dup2(fds[0], this->device_fd_), this->device_fd_);
+    ::close(fds[0]);
+    ASSERT_EQ(::fcntl(this->device_fd_, F_SETFL, O_NONBLOCK), 0);
     // Small buffers, so a few messages fill the connection like a stalled Wi-Fi link
     int size = 4096;
     ASSERT_EQ(::setsockopt(this->device_fd_, SOL_SOCKET, SO_SNDBUF, &size, sizeof(size)), 0);
     ASSERT_EQ(::setsockopt(this->peer_fd_, SOL_SOCKET, SO_RCVBUF, &size, sizeof(size)), 0);
-    this->conn_ = std::make_unique<APIConnection>(std::make_unique<socket::Socket>(this->device_fd_), &this->server_);
-    this->conn_->start();
   }
   void TearDown() override {
     this->conn_.reset();
