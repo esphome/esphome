@@ -274,9 +274,9 @@ def require_high_performance_wifi() -> None:
     NAT of a WISP access point: more RX/TX buffers, AMPDU aggregation and a deeper
     lwip input mailbox help every forwarded packet, while the larger TCP windows
     would only serve the device's own connections and cost internal RAM for nothing.
-    ``network: enable_high_performance: true`` requests it too.
-    ``network: enable_high_performance: false`` turns the mailbox part off like the
-    lwip tier; the WiFi driver settings follow the component request alone.
+    ``network: enable_high_performance: true`` requests it too. ``false`` turns the
+    mailbox part off like the lwip tier, but does not undo a component's request for
+    the WiFi driver settings.
     """
     CORE.data[KEY_HIGH_PERFORMANCE_WIFI] = True
 
