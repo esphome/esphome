@@ -31,9 +31,9 @@ import csv
 import json
 import logging
 from pathlib import Path
-import struct
 
 from esphome.build_helpers.size_summary import print_size_line
+from esphome.espidf.elf32 import SHF_ALLOC, SHT_PROGBITS, section_headers
 
 _LOGGER = logging.getLogger(__name__)
 _SIZE_SUFFIXES = {"K": 1024, "M": 1024 * 1024}
@@ -81,24 +81,11 @@ def _image_size_from_elf(elf: Path) -> int:
     esptool's ``ELFFile`` filters sections differently and would not.
     Raises ``ValueError`` for anything but a well-formed ELF32 LE file.
     """
-    with elf.open("rb") as f:
-        header = f.read(52)  # ELF32 header
-        if len(header) < 52 or header[:6] != b"\x7fELF\x01\x01":
-            raise ValueError(f"{elf} is not a 32-bit little-endian ELF")
-        (e_shoff,) = struct.unpack_from("<I", header, 0x20)  # e_shoff
-        e_shentsize, e_shnum = struct.unpack_from("<HH", header, 0x2E)
-        if e_shentsize < 40:  # sizeof(Elf32_Shdr)
-            raise ValueError(f"{elf} has an invalid section header size")
-        f.seek(e_shoff)
-        table = f.read(e_shnum * e_shentsize)
-    if len(table) < e_shnum * e_shentsize:
-        raise ValueError(f"{elf} has a truncated section header table")
-    total = 0
-    for off in range(0, e_shnum * e_shentsize, e_shentsize):
-        sh_type, sh_flags = struct.unpack_from("<II", table, off + 4)
-        (sh_size,) = struct.unpack_from("<I", table, off + 20)
-        if sh_type == 1 and sh_flags & 0x2:  # SHT_PROGBITS with SHF_ALLOC
-            total += sh_size
+    total = sum(
+        section.size
+        for section in section_headers(elf)
+        if section.type == SHT_PROGBITS and section.flags & SHF_ALLOC
+    )
     if total == 0:
         # A used-0-bytes Flash line would read as a real measurement
         raise ValueError(f"{elf} has no allocated PROGBITS sections")
