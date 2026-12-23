@@ -10,13 +10,13 @@ dependencies:
   esphome/esp-micro-speech-features:
     version: 1.2.3
   esphome/micro-decoder:
-    version: 0.5.1
+    version: 0.6.0
   esphome/micro-flac:
     version: 0.5.2
   esphome/micro-mp3:
     version: 0.6.0
   esphome/micro-opus:
-    version: 0.4.1
+    version: 0.6.2
   esphome/micro-wav:
     version: 0.2.2
   esphome/vl53l4cx:
@@ -62,7 +62,7 @@ dependencies:
     rules:
       - if: "target in [esp32p4]"
   francescopace/espectre:
-    version: "3.2.2"
+    version: "3.2.3"
     rules:
       - if: "target in [esp32, esp32s2, esp32s3, esp32c3, esp32c5, esp32c6]"
   zorxx/multipart-parser:
@@ -153,7 +153,8 @@ dependencies:
   # noise (api, ota)
   esphome/noise-c:
     version: 0.1.31
-  # Declared alongside noise-c so the library converter skips wireguard's copy
+  esphome/wireguard:
+    version: 0.4.9
   esphome/libsodium:
     version: 1.10021.12
 # arduino-esp32 declares espressif/libsodium, which cannot share a build with
