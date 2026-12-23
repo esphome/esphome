@@ -17,7 +17,6 @@ CONF_ENGINE_ID = "engine_id"
 CONF_FEATURES_STEP_SIZE = "features_step_size"
 CONF_RING_BUFFER_DURATION = "ring_buffer_duration"
 CONF_TASK_CORE = "task_core"
-CONF_USE_LUT = "use_lut"
 
 # Spectrogram features per slice, as in audio_consumer.h.
 FEATURE_COUNT = 40
@@ -69,10 +68,7 @@ async def setup_engine(
     if stack_in_psram:
         cg.add(engine.set_task_stack_in_psram(True))
         psram.request_external_task_stack()
-    # Chosen at build time, so use_lut applies to every engine in the firmware: the table is compiled in
-    # unless the caller sets use_lut: false.
-    if config.get(CONF_USE_LUT, True):
-        cg.add_define("USE_TFLITE_AUDIO_ENGINE_LUT")
+    cg.add_define("USE_TFLITE_AUDIO_ENGINE_LUT")
     ota.request_ota_global_state_listener()
     esp32.add_idf_component(name="esphome/esp-micro-speech-features", ref="1.2.3")
     await cg.register_component(engine, {})
