@@ -41,11 +41,13 @@ def test_each_on_turn_on_has_its_own_flag_and_filter(main_cpp: str) -> None:
 
 def test_remote_values_callback_runs_the_automations_in_order(main_cpp: str) -> None:
     body = _body(main_cpp, "esphome__lamp__remote_values_callback")
+    for index in (0, 1):
+        assert (
+            f"  bool lamp_on_turn_on_{index}_fired = esphome::internal::change_trigger::entered("
+            f"lamp_on_turn_on_{index}_last, ::lamp->remote_values.is_on());"
+        ) in body
     filtered = re.findall(
-        r"^  if \(esphome::internal::change_trigger::entered\((\w+), ::lamp->remote_values\.is_on\(\)\)\)\n"
-        r"    (\w+)\(\);$",
-        body,
-        re.MULTILINE,
+        r"^  if \(\w+_fired && (\w+)\)\n    (\w+)\(\);$", body, re.MULTILINE
     )
     assert [flag for flag, _ in filtered] == [
         "lamp_on_turn_on_0_last",
