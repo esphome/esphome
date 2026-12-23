@@ -258,6 +258,19 @@ TEST(DaikinMadokaFanSpeed, WaitsForModeWhenSpeedsDiffer) {
   EXPECT_TRUE(find_fan_speed(incomplete, UNKNOWN_STATUS).empty());
 }
 
+TEST(DaikinMadokaFanSpeed, KeepsLastSpeedUntilAnUnambiguousReply) {
+  const auto different = make_message(0x0050, {0x20, 1, 1, 0x21, 1, 5});
+  const auto invalid = make_message(0x0050, {0x20, 1, 6});
+  const auto truncated = make_message(0x0050, {0x20, 2, 1});
+  EXPECT_FALSE(fan_mode_from_status(different, UNKNOWN_STATUS, std::nullopt).has_value());
+  const auto previous = fan_mode_from_status(different, 4, std::nullopt);
+  EXPECT_EQ(previous, climate::CLIMATE_FAN_HIGH);
+  EXPECT_EQ(fan_mode_from_status(different, UNKNOWN_STATUS, previous), previous);
+  EXPECT_EQ(fan_mode_from_status(invalid, 3, previous), previous);
+  EXPECT_EQ(fan_mode_from_status(truncated, 3, previous), previous);
+  EXPECT_EQ(fan_mode_from_status(different, 3, previous), climate::CLIMATE_FAN_LOW);
+}
+
 static std::span<const uint8_t> as_span(const QueryArgs &args) { return {args.begin(), args.size()}; }
 
 TEST(DaikinMadokaMergeArgs, ReplacesAndAppendsRecords) {

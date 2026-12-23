@@ -4,8 +4,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
+#include "esphome/components/climate/climate_mode.h"
 #include "esphome/core/helpers.h"
 
 // Wire format helpers kept free of ESP-IDF so they can be unit tested on the host.
@@ -147,6 +149,19 @@ inline std::span<const uint8_t> find_fan_speed(std::span<const uint8_t> msg, uin
     }
   }
   return cool;
+}
+
+/// The native API encodes an empty fan as ON. Only replace a confirmed speed with a valid new reading.
+inline std::optional<climate::ClimateFanMode> fan_mode_from_status(std::span<const uint8_t> msg, uint8_t device_mode,
+                                                                   std::optional<climate::ClimateFanMode> previous) {
+  static constexpr std::array<climate::ClimateFanMode, 6> FAN_MODES{
+      climate::CLIMATE_FAN_AUTO,   climate::CLIMATE_FAN_LOW,    climate::CLIMATE_FAN_MEDIUM,
+      climate::CLIMATE_FAN_MEDIUM, climate::CLIMATE_FAN_MEDIUM, climate::CLIMATE_FAN_HIGH};
+  const auto speed = find_fan_speed(msg, device_mode);
+  if (speed.size() == 1 && speed[0] < FAN_MODES.size()) {
+    return FAN_MODES[speed[0]];
+  }
+  return previous;
 }
 
 using QueryArgs = StaticVector<uint8_t, MAX_QUERY_ARGS>;

@@ -148,7 +148,7 @@ void DaikinMadoka::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_c
         this->fail_connection_(LOG_STR("Pairing failed"));
         break;
       }
-      // Reauthentication can precede the first poll that notices a lost connection.
+      // Reauthentication starts a new registration, even if the old link was never closed.
       this->clear_link_state_();
       this->notify_handle_ = this->parent_->find_char_handle(MADOKA_SERVICE_UUID, NOTIFY_CHARACTERISTIC_UUID);
       this->wwr_handle_ = this->parent_->find_char_handle(MADOKA_SERVICE_UUID, WWR_CHARACTERISTIC_UUID);
@@ -168,16 +168,17 @@ void DaikinMadoka::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_c
 }
 
 bool DaikinMadoka::check_link_() {
-  // Disabling BLE can skip the disconnect event. Leave newly discovered handles alone while registration is pending.
+  // Leave newly discovered handles alone while registration is pending.
   if (this->link_active_ && this->node_state != espbt::ClientState::ESTABLISHED) {
-    this->notify_handle_ = 0;
-    this->wwr_handle_ = 0;
     this->clear_link_state_();
   }
   return this->link_active_;
 }
 
 void DaikinMadoka::clear_link_state_() {
+  // A close can also interrupt a pending registration before link_active_ is set.
+  this->notify_handle_ = 0;
+  this->wwr_handle_ = 0;
   if (!this->link_active_) {
     return;
   }
@@ -193,8 +194,8 @@ void DaikinMadoka::clear_link_state_() {
   this->current_temperature = NAN;
   this->target_temperature_high = NAN;
   this->target_temperature_low = NAN;
-  this->fan_mode.reset();
-  // ClimateMode has no unknown value. Keep the last confirmed mode until fresh status arrives.
+  // The native API has no unknown mode or fan speed. Keep both last reported values for display
+  // only. Never use them to interpret the next connection's replies.
   this->device_mode_ = UNKNOWN_STATUS;
   this->power_ = UNKNOWN_STATUS;
   this->publish_state();
@@ -203,9 +204,8 @@ void DaikinMadoka::clear_link_state_() {
 void DaikinMadoka::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
                                        esp_ble_gattc_cb_param_t *param) {
   switch (event) {
-    case ESP_GATTC_DISCONNECT_EVT: {
-      this->notify_handle_ = 0;
-      this->wwr_handle_ = 0;
+    case ESP_GATTC_DISCONNECT_EVT:
+    case ESP_GATTC_CLOSE_EVT: {
       this->clear_link_state_();
       break;
     }
@@ -223,7 +223,9 @@ void DaikinMadoka::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t
       break;
     }
     case ESP_GATTC_REG_FOR_NOTIFY_EVT: {
-      if (this->notify_handle_ == 0 || param->reg_for_notify.handle != this->notify_handle_) {
+      // REG_FOR_NOTIFY carries no connection ID and can arrive after the link has closed.
+      if (!this->parent_->connected() || this->notify_handle_ == 0 ||
+          param->reg_for_notify.handle != this->notify_handle_) {
         break;
       }
       if (param->reg_for_notify.status != ESP_GATT_OK) {
@@ -388,11 +390,7 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
     }
     case CMD_GET_OPERATION_MODE: {
       const auto value = find_arg(msg, 0x20);
-      const uint8_t device_mode = value.size() == 1 && value[0] < DEVICE_MODES.size() ? value[0] : UNKNOWN_STATUS;
-      if (this->device_mode_ != UNKNOWN_STATUS && this->device_mode_ != device_mode) {
-        this->fan_mode.reset();
-      }
-      this->device_mode_ = device_mode;
+      this->device_mode_ = value.size() == 1 && value[0] < DEVICE_MODES.size() ? value[0] : UNKNOWN_STATUS;
       this->update_mode_from_status_();
       break;
     }
@@ -406,29 +404,7 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
       break;
     }
     case CMD_GET_FAN_SPEED: {
-      this->fan_mode.reset();
-      const auto value = find_fan_speed(msg, this->device_mode_);
-      if (value.size() != 1) {
-        break;
-      }
-      switch (value[0]) {
-        case 0:
-          this->fan_mode = climate::CLIMATE_FAN_AUTO;
-          break;
-        case 1:
-          this->fan_mode = climate::CLIMATE_FAN_LOW;
-          break;
-        case 2:
-        case 3:
-        case 4:
-          this->fan_mode = climate::CLIMATE_FAN_MEDIUM;
-          break;
-        case 5:
-          this->fan_mode = climate::CLIMATE_FAN_HIGH;
-          break;
-        default:
-          break;
-      }
+      this->fan_mode = fan_mode_from_status(msg, this->device_mode_, this->fan_mode);
       break;
     }
     case CMD_GET_SENSOR_INFORMATION: {
