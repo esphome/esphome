@@ -128,8 +128,8 @@ class MQTTBackendESP32 final : public MQTTBackend {
   static constexpr size_t TASK_STACK_SIZE_TLS = 4096;  // Larger stack for TLS operations
   static constexpr ssize_t TASK_PRIORITY = 5;
 #ifdef MQTT_PUBLISH_QUEUE_SIZE
-  // publish_queue_size: a node with many entities can publish more than 30 at once
-  static constexpr uint8_t MQTT_QUEUE_LENGTH = MQTT_PUBLISH_QUEUE_SIZE;  // 12 bytes a slot
+  // publish_queue_size publishes can wait: the ring keeps one slot empty, so it is one longer (12 bytes a slot)
+  static constexpr uint8_t MQTT_QUEUE_LENGTH = MQTT_PUBLISH_QUEUE_SIZE + 1;
 #else
   static constexpr uint8_t MQTT_QUEUE_LENGTH = 30;  // 30*12 bytes = 360
 #endif

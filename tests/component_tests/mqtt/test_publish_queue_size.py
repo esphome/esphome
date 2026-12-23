@@ -1,5 +1,8 @@
 """Tests for the mqtt publish_queue_size option."""
 
+from collections.abc import Callable
+from pathlib import Path
+
 import pytest
 
 from esphome import config_validation as cv
@@ -11,11 +14,12 @@ from esphome.components.mqtt import (
     validate_config,
 )
 from esphome.const import CONF_BROKER, CONF_TOPIC_PREFIX, PlatformFramework
+from esphome.core import CORE
 
 from ..types import SetCoreConfigCallable
 
 
-@pytest.mark.parametrize("value", [8, 128, 255])
+@pytest.mark.parametrize("value", [8, 128, 254])
 def test_range_accepted(set_core_config: SetCoreConfigCallable, value: int) -> None:
     set_core_config(
         PlatformFramework.ESP32_IDF, platform_data={KEY_VARIANT: VARIANT_ESP32S3}
@@ -30,7 +34,7 @@ def test_range_accepted(set_core_config: SetCoreConfigCallable, value: int) -> N
     assert config[CONF_PUBLISH_QUEUE_SIZE] == value
 
 
-@pytest.mark.parametrize("value", [0, 7, 256])
+@pytest.mark.parametrize("value", [0, 7, 255])
 def test_out_of_range_rejected(
     set_core_config: SetCoreConfigCallable, value: int
 ) -> None:
@@ -62,3 +66,40 @@ def test_rejected_without_send_async() -> None:
                 CONF_PUBLISH_QUEUE_SIZE: 64,
             }
         )
+
+
+CONFIG = """\
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+wifi:
+  ssid: test
+  password: testtest
+
+mqtt:
+  broker: 192.168.1.2
+  idf_send_async: true
+{queue}"""
+
+
+@pytest.mark.parametrize(
+    ("queue", "expected"), [("  publish_queue_size: 128\n", "128"), ("", None)]
+)
+def test_define(
+    generate_main: Callable[[str | Path], str],
+    tmp_path: Path,
+    queue: str,
+    expected: str | None,
+) -> None:
+    """The size reaches the C++ define; without the option there is none, and the backend keeps 30."""
+    path = tmp_path / "test.yaml"
+    path.write_text(CONFIG.format(queue=queue))
+    generate_main(path)
+    defines = {d.name: str(d.value) for d in CORE.defines}
+    assert defines.get("MQTT_PUBLISH_QUEUE_SIZE") == expected
+    assert "USE_MQTT_IDF_ENQUEUE" in defines

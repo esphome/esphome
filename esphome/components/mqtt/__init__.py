@@ -458,9 +458,9 @@ CONFIG_SCHEMA = cv.All(
             cv.SplitDefault(CONF_IDF_SEND_ASYNC, esp32=False): cv.All(
                 cv.boolean, cv.only_on_esp32
             ),
-            # Slots in the queue that idf_send_async publishes wait in for the MQTT task
+            # How many idf_send_async publishes can wait for the MQTT task at once
             cv.Optional(CONF_PUBLISH_QUEUE_SIZE): cv.All(
-                cv.int_range(min=8, max=255), cv.only_on_esp32
+                cv.int_range(min=8, max=254), cv.only_on_esp32
             ),
             cv.Optional(CONF_TLS): cv.All(cv.boolean, cv.only_on_esp32),
             cv.Optional(CONF_VERIFY_SSL): cv.All(cv.boolean, cv.only_on_esp32),
