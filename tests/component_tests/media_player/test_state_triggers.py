@@ -23,11 +23,13 @@ def test_state_triggers_run_on_entering_their_state(
         in main_cpp
     )
     body = static_function_body(main_cpp, "esphome__player__on_state_callback")
-    # One static for all six, stored before any automation runs
+    # One previous state for all six, stored before any automation runs, which are called without the argument
     assert body.count("static media_player::MediaPlayerState ") == 1
-    assert "media_player::MediaPlayerState player_was = player_last;" in body
-    assert "player_last = ::player->state;" in body
-    assert body.index("player_last = ::player->state;") < body.index("__fn(state);")
+    assert body.index("player_last = player_now;") < body.index("__fn();")
+    assert "__fn(state)" not in body
     for state in ("IDLE", "PLAYING", "PAUSED", "ANNOUNCING", "ON", "OFF"):
         value = f"media_player::MEDIA_PLAYER_STATE_{state}"
-        assert f"if (::player->state == {value} && player_was != {value})" in body
+        assert (
+            f"if (player_last == player_now && player_now == {value} && player_was != {value})"
+            in body
+        )

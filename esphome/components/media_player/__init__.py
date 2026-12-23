@@ -241,24 +241,18 @@ _STATE_CONDITIONS = (
 MediaPlayerCommand = media_player_ns.enum("MediaPlayerCommand", is_class=True)
 
 
-def _state_automation(
-    conf_key: str, state: MockObj | None
-) -> automation.GroupedAutomation:
-    if state is None:
-        return automation.GroupedAutomation(conf_key)
-    # Read from the player, not the callback's argument, which is stale after an action publishes again
-    return automation.GroupedAutomation(
+# Each state automation runs once, on the publish that enters its state, not again on a volume or mute change. They
+# share one previous state, and read it from the player, as the callback's argument is stale after a nested publish.
+_STATE_AUTOMATIONS = tuple(
+    automation.GroupedAutomation(conf_key)
+    if state is None
+    else automation.GroupedAutomation(
         conf_key,
         lambda player: player.state,
+        automation.enters(state),
         last_type=MediaPlayerState,
-        enters=state,
     )
-
-
-# Each state automation runs once, on the publish that enters its state, not again on a volume or mute change.
-# They share one static holding the previous state.
-_STATE_AUTOMATIONS = tuple(
-    _state_automation(conf_key, state) for conf_key, state in _STATE_TRIGGERS
+    for conf_key, state in _STATE_TRIGGERS
 )
 
 
