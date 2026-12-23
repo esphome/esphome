@@ -1,7 +1,6 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <atomic>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -9,15 +8,7 @@
 #include "esphome/components/logger/logger.h"
 #include "esphome/components/remote_base/pronto_protocol.h"
 
-// Needs AddressSanitizer's malloc hooks
-#ifndef __has_feature
-#define __has_feature(x) 0
-#endif
-#if defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer)
-#define PRONTO_TEST_ASAN
-extern "C" int __sanitizer_install_malloc_and_free_hooks(void (*malloc_hook)(const volatile void *, size_t),
-                                                         void (*free_hook)(const volatile void *));
-#endif
+#include "heap_probe.h"
 
 namespace esphome::remote_base::testing {
 
@@ -93,19 +84,15 @@ TEST(ProntoDumper, LogsTheTextInChunks) {
 }
 
 TEST(ProntoDumper, DumpDoesNotAllocate) {
-#ifdef PRONTO_TEST_ASAN
-  static std::atomic<size_t> allocations{0};
-  static const int hooks_installed = __sanitizer_install_malloc_and_free_hooks(
-      [](const volatile void *, size_t) { allocations.fetch_add(1, std::memory_order_relaxed); },
-      [](const volatile void *) {});
-  ASSERT_NE(hooks_installed, 0);
+#ifdef HEAP_PROBE_HAS_ASAN
+  ASSERT_TRUE(esphome::testing::heap_probe::install());
   const auto timings = long_timings();
   RemoteReceiveData src(timings, 25, TOLERANCE_MODE_PERCENTAGE);
   ProntoDumper dumper;
 
-  const size_t before = allocations.load(std::memory_order_relaxed);
+  const size_t before = esphome::testing::heap_probe::allocations();
   const bool dumped = dumper.dump(src);
-  const size_t after = allocations.load(std::memory_order_relaxed);
+  const size_t after = esphome::testing::heap_probe::allocations();
 
   EXPECT_TRUE(dumped);
   EXPECT_EQ(after - before, 0u);
