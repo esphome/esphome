@@ -4,7 +4,6 @@ from esphome import automation
 import esphome.codegen as cg
 from esphome.components import esp32, key_provider
 import esphome.config_validation as cv
-from esphome.const import CONF_ID as CONF_ID
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@martijnbuts"]
