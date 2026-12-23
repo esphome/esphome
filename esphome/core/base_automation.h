@@ -201,8 +201,7 @@ template<auto Fn> class ProjectUpdateCallback final : public Component {
 };
 #endif
 
-/// Schedules the rest of a delay's run; one copy for every argument list. skip_cancel lets parallel runs of the
-/// same delay coexist (issue #10264), which can accumulate delays if scripts are triggered faster than they finish.
+/// Schedules the rest of a delay's run. skip_cancel lets parallel runs of one delay coexist (issue #10264).
 inline void __attribute__((noinline)) delay_action_schedule(const void *action, uint32_t delay, bool skip_cancel,
                                                             SchedulerCallback &&f) {
   // The owner is the running script (if any), so the blocking warning can name it; it propagates across
@@ -212,8 +211,7 @@ inline void __attribute__((noinline)) delay_action_schedule(const void *action, 
                                   std::move(f), skip_cancel);
 }
 
-/// A before or after run of an ApplyAsyncAction in progress; stopping the action clears `running`. num_running_
-/// can't serve, as a restart inside the run sets it again.
+/// A Before or After run in progress; a stop clears `running`. num_running_ can't serve: a restart sets it again.
 struct AsyncActionRun {
   uint8_t running;
   const void *owner;
@@ -238,13 +236,10 @@ template<typename... Ts> class DelayActionBase : public Action<Ts...> {
   void stop() override { App.scheduler.cancel_timeout(this); }
 
  protected:
-  /// Starts the delay `self->wait_value_(x...)`, then calls `self->resume_(x...)`. Always inline: one call site per
-  /// Self.
+  /// Starts the delay `self->wait_value_(x...)`, then calls `self->resume_(x...)`.
   template<class Self> void ESPHOME_ALWAYS_INLINE wait_(Self *self, const Ts &...x) {
-    // Arguments are captured by value, as the original references may be gone when the delay ends. `mutable`
-    // passes copies of non-const reference args (e.g. std::string&) to resume_(const Ts&...) as lvalues. Captured
-    // before the duration is evaluated, so a duration lambda that changes a mutable argument does not reach them.
-    // The timer's key is this action, so the scheduler passes it back and the capture is only the arguments.
+    // Captured by value before the duration is evaluated, so a duration lambda can't change them. `mutable` passes
+    // the copies on as lvalues. The scheduler passes the key (this action) back.
     SchedulerCallback f([x...](SchedulerCallback::Key key) mutable {
       auto *base = reinterpret_cast<DelayActionBase *>(key.value);  // NOLINT(performance-no-int-to-ptr)
       static_cast<Self *>(base)->resume_(x...);
@@ -256,8 +251,7 @@ template<typename... Ts> class DelayActionBase : public Action<Ts...> {
   void resume_(const Ts &...x) { this->play_next_(x...); }
 
  private:
-  /// Schedules `f` after `delay` ms; parallel runs (num_running_ > 1) keep each other's timers. Not templated on
-  /// the resume, so a plain and a merged delay with the same arguments share it.
+  /// Not templated on the resume, so plain and folded delays share it.
   void schedule_(SchedulerCallback &&f, uint32_t delay) {
     delay_action_schedule(this, delay, this->num_running_ > 1, std::move(f));
   }
@@ -281,22 +275,17 @@ template<typename... Ts> class DelayAction : public DelayActionBase<Ts...> {
   uint32_t wait_value_(const Ts &...x) const { return this->delay_.value(x...); }
 };
 
-/// Marks a queued Base for ApplyAsyncAction, whatever its argument list, so a fold with other Ts fails to compile.
-struct QueuedAsyncActionTag {};
-
-/// The base of an async action that queues its waits and continues them from loop(). The derived class's loop() turns
-/// itself off once nothing is queued, so this base needs no setup().
-template<typename... Ts> class QueuedAsyncAction : public Action<Ts...>, public Component, public QueuedAsyncActionTag {
+/// Base of an async action that queues its waits. The derived loop() must disable itself when nothing is queued.
+template<typename... Ts> class QueuedAsyncAction : public Action<Ts...>, public Component {
  public:
   void play(const Ts &...x) override { /* ignore - see play_complex */ }
 
  protected:
-  /// Where a queued wait continues; ApplyAsyncAction runs its After first. Virtual, as the queue is processed
-  /// from loop().
-  virtual void resume(const Ts &...x) { this->play_next_(x...); }
+  /// Continues a queued wait from loop(). Pure, so a fold that is not an ApplyQueuedAsyncAction fails to compile.
+  virtual void resume(const Ts &...x) = 0;
 };
 
-/// The functions of an ApplyAsyncAction class, so the shared code needs no per-class copies.
+/// The Before and After of a fold; nullptr for a missing side.
 template<typename... Ts> struct ApplyAsyncFns {
   void (*before)(const uint8_t &, const Ts &...);
   void (*after)(const uint8_t &, const Ts &...);
@@ -324,51 +313,11 @@ bool async_action_run(const void *owner, void (*fn)(const uint8_t &, const Ts &.
   return async_action_run_end(&run);
 }
 
-/// The data and the After run of a fold: `entry_`, a PROGMEM Entry that starts with ApplyAsyncFns and gives the Base's
-/// own constant as `value(x...)` (a delay's duration), in place of the Base's member that holds it.
-template<class Base, class Entry, typename... Ts> class ApplyAsyncActionData : public Base {
- protected:
-  template<typename... A> explicit ApplyAsyncActionData(const Entry *entry, A... a) : Base(a...), entry_(entry) {}
-
-  /// The Base's constant, read from the entry.
-  auto wait_value_(const Ts &...x) const { return this->entry_->value(x...); }
-
-  /// Runs After, then the rest of the list.
-  void resume_after_(const Ts &...x) {
-    if (this->num_running_ == 0)
-      return;
-    if (this->entry_->after == nullptr || async_action_run<Ts...>(this, this->entry_->after, x...))
-      this->play_next_(x...);
-  }
-
-  const Entry *entry_;
-};
-
-/// How a fold continues when its wait ends. A Base like DelayAction calls `self->resume_(x...)` statically.
-template<class Base, class Entry, bool Queued, typename... Ts>
-class ApplyAsyncResume : public ApplyAsyncActionData<Base, Entry, Ts...> {
- protected:
-  using ApplyAsyncActionData<Base, Entry, Ts...>::ApplyAsyncActionData;
-  void resume_(const Ts &...x) { this->resume_after_(x...); }
-};
-
-/// A queued Base (QueuedAsyncAction) continues through its virtual resume(), which this overrides.
-template<class Base, class Entry, typename... Ts>
-class ApplyAsyncResume<Base, Entry, true, Ts...> : public ApplyAsyncActionData<Base, Entry, Ts...> {
- protected:
-  using ApplyAsyncActionData<Base, Entry, Ts...>::ApplyAsyncActionData;
-  void resume(const Ts &...x) override { this->resume_after_(x...); }
-};
-
-/// A fold around a Base: the runs before and after its wait, read from a flash entry. Base's `wait_(self, x...)` starts
-/// the wait and then continues the run (see ApplyAsyncResume). Not final: a Base that needs its constant in loop()
-/// (script.wait) adds a loop() that reads it from the entry.
-template<class Base, class Entry, typename... Ts>
-class ApplyAsyncAction : public ApplyAsyncResume<Base, Entry, std::is_base_of_v<QueuedAsyncActionTag, Base>, Ts...> {
+/// Runs Before, the Base's wait, then After. The PROGMEM Entry starts with ApplyAsyncFns and gives the Base's constant
+/// as `value(x...)`.
+template<class Base, class Entry, typename... Ts> class ApplyAsyncAction : public Base {
  public:
-  template<typename... A>
-  explicit ApplyAsyncAction(const Entry *entry, A... a)
-      : ApplyAsyncResume<Base, Entry, std::is_base_of_v<QueuedAsyncActionTag, Base>, Ts...>(entry, a...) {}
+  template<typename... A> explicit ApplyAsyncAction(const Entry *entry, A... a) : Base(a...), entry_(entry) {}
 
   void play_complex(const Ts &...x) override {
     this->num_running_++;
@@ -384,6 +333,28 @@ class ApplyAsyncAction : public ApplyAsyncResume<Base, Entry, std::is_base_of_v<
 
  protected:
   friend Base;
+
+  auto wait_value_(const Ts &...x) const { return this->entry_->value(x...); }
+
+  /// Runs After, then the rest of the list.
+  void resume_(const Ts &...x) {
+    if (this->num_running_ == 0)
+      return;
+    if (this->entry_->after == nullptr || async_action_run<Ts...>(this, this->entry_->after, x...))
+      this->play_next_(x...);
+  }
+
+  const Entry *entry_;
+};
+
+/// The fold of a QueuedAsyncAction, which continues through the virtual resume().
+template<class Base, class Entry, typename... Ts>
+class ApplyQueuedAsyncAction : public ApplyAsyncAction<Base, Entry, Ts...> {
+ public:
+  using ApplyAsyncAction<Base, Entry, Ts...>::ApplyAsyncAction;
+
+ protected:
+  void resume(const Ts &...x) override { this->resume_(x...); }
 };
 
 /// A fold's runs and its delay, in flash.
@@ -393,8 +364,7 @@ template<typename... Ts> struct ApplyDelayEntry : ApplyAsyncFns<Ts...> {
   uint32_t value(const Ts &...x) const { return this->duration(x...); }
 };
 
-/// A delay with the merged runs before and after it (nullptr for a side without one). A stop during Before skips the
-/// delay; a stop during After skips the rest of the list.
+/// A delay with the runs before and after it.
 template<typename... Ts>
 using ApplyDelayAction = ApplyAsyncAction<DelayActionBase<Ts...>, ApplyDelayEntry<Ts...>, Ts...>;
 
@@ -765,6 +735,7 @@ template<typename... Ts> class WaitUntilAction : public WaitUntilActionBase<Ts..
 
  protected:
   friend WaitUntilActionBase<Ts...>;
+  void resume(const Ts &...x) override { this->play_next_(x...); }
   uint32_t wait_value_(const Ts &...x) const { return this->timeout_value_.value_or(x..., this->NO_TIMEOUT); }
 };
 
@@ -778,6 +749,6 @@ template<typename... Ts> struct ApplyWaitUntilEntry : ApplyAsyncFns<Ts...> {
 
 /// A wait_until with the merged runs before and after it.
 template<typename... Ts>
-using ApplyWaitUntilAction = ApplyAsyncAction<WaitUntilActionBase<Ts...>, ApplyWaitUntilEntry<Ts...>, Ts...>;
+using ApplyWaitUntilAction = ApplyQueuedAsyncAction<WaitUntilActionBase<Ts...>, ApplyWaitUntilEntry<Ts...>, Ts...>;
 
 }  // namespace esphome

@@ -95,6 +95,7 @@ class QueuedTestAction : public QueuedAsyncAction<RunState *> {
   void stop() override { this->queue_.clear(); }
 
  protected:
+  void resume(RunState *const &state) override { this->play_next_(state); }
   void wait_(const void * /*self*/, RunState *const &state) { this->queue_.push_back(state); }
 
   std::vector<RunState *> queue_;
@@ -105,9 +106,8 @@ struct QueuedKind {
   // The test action has no constant member for the entry pointer to replace
   static constexpr size_t EXTRA_SIZE = sizeof(void *);
   template<auto Before, auto After> struct Wait {
-    // The queued resume: the virtual resume that ApplyAsyncAction overrides
     void end_wait() { this->action.loop(); }
-    using Folded = ApplyAsyncAction<Plain, ApplyAsyncFns<RunState *>, RunState *>;
+    using Folded = ApplyQueuedAsyncAction<Plain, ApplyAsyncFns<RunState *>, RunState *>;
     static constexpr ApplyAsyncFns<RunState *> ENTRY{Before, After};
     Folded action{&ENTRY};
   };
@@ -359,11 +359,10 @@ TEST(ApplyAsyncDelayAction, MutableReferenceArgument) {
   EXPECT_FALSE(list.is_running());
 }
 
-// The arguments are captured before the duration is evaluated, so a duration that changes a mutable argument does
-// not reach the actions after the delay
-TEST(ApplyAsyncDelayAction, DurationDoesNotChangeTheCapturedArguments) {
-  static constexpr ApplyDelayEntry<std::string &> ENTRY{{nullptr, nullptr}, append_in_duration};
-  ApplyDelayAction<std::string &> delay(&ENTRY);
+namespace {
+/// The arguments are captured before the duration is evaluated, so one that changes a mutable argument does not
+/// reach the actions after `delay`.
+void expect_duration_keeps_arguments(Action<std::string &> &delay) {
   RecordTextAction next;
   ActionList<std::string &> list;
   list.add_actions({&delay, &next});
@@ -374,19 +373,18 @@ TEST(ApplyAsyncDelayAction, DurationDoesNotChangeTheCapturedArguments) {
   EXPECT_EQ(next.seen, "x");
   EXPECT_EQ(text, "xd");
 }
+}  // namespace
+
+TEST(ApplyAsyncDelayAction, DurationDoesNotChangeTheCapturedArguments) {
+  static constexpr ApplyDelayEntry<std::string &> ENTRY{{nullptr, nullptr}, append_in_duration};
+  ApplyDelayAction<std::string &> delay(&ENTRY);
+  expect_duration_keeps_arguments(delay);
+}
 
 TEST(ApplyAsyncDelayAction, PlainDurationDoesNotChangeTheCapturedArguments) {
   DelayAction<std::string &> delay;
   delay.set_delay(append_in_duration);
-  RecordTextAction next;
-  ActionList<std::string &> list;
-  list.add_actions({&delay, &next});
-  std::string text = "x";
-
-  list.play(text);
-  run_scheduler();
-  EXPECT_EQ(next.seen, "x");
-  EXPECT_EQ(text, "xd");
+  expect_duration_keeps_arguments(delay);
 }
 
 }  // namespace esphome::core::testing

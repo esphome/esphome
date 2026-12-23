@@ -4558,14 +4558,14 @@ def test_float_bits(value: float, bits: int) -> None:
     assert _float_bits(value) == bits
 
 
-def test_collect_async_action_outside_a_plan_returns_none() -> None:
-    """An action that is not collected (a user-set id) is left to its builder to declare."""
+def test_collect_async_action_outside_a_plan_emits_at_once() -> None:
+    """An action that is not collected (a user-set id) is declared as the plain action."""
     action_id = ID("wait", type=WaitUntilAction)
     emit = MagicMock()
     emit_folded = MagicMock()
 
-    assert collect_async_action(action_id, emit, emit_folded) is None
-    emit.assert_not_called()
+    assert collect_async_action(action_id, emit, emit_folded) is emit.return_value
+    emit.assert_called_once_with()
     emit_folded.assert_not_called()
 
 

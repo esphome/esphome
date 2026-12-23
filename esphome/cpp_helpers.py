@@ -82,10 +82,7 @@ _REGISTERED_COMPONENTS_DOMAIN = "registered_components"
 
 @dataclass
 class ComponentRegistration:
-    """A place in the component registration order, for an object declared later (an action plan's fold).
-
-    ``register(var)`` fills it; registrations made after it wait behind it, so components keep their order.
-    """
+    """A place in the registration order; later registrations wait until ``register(var)`` fills it."""
 
     source: str | None
     var: MockObj | None = None
@@ -95,7 +92,16 @@ class ComponentRegistration:
             raise ValueError(
                 f"Component ID {var.base} was given a registration place already filled by {self.var.base}. Please create a bug report with your configuration."
             )
-        _check_component_id(var)
+        id_ = str(var.base)
+        if id_ not in CORE.component_ids:
+            raise ValueError(
+                f"Component ID {id_} was not declared to inherit from Component, or was registered twice. Please create a bug report with your configuration."
+            )
+        if _get_registered_components().emitted:
+            raise ValueError(
+                f"Component ID {id_} was registered after ESPHOME_COMPONENT_COUNT was emitted. Please create a bug report with your configuration."
+            )
+        CORE.component_ids.remove(id_)
         self.var = var
         _emit_registrations()
 
@@ -554,20 +560,12 @@ async def register_component(var, config):
     :param var: The variable representing the component.
     :param config: The configuration for the component.
     """
-    return register_component_now(var, config)
-
-
-def _check_component_id(var: MockObj) -> None:
-    id_ = str(var.base)
-    if id_ not in CORE.component_ids:
-        raise ValueError(
-            f"Component ID {id_} was not declared to inherit from Component, or was registered twice. Please create a bug report with your configuration."
-        )
-    if _get_registered_components().emitted:
-        raise ValueError(
-            f"Component ID {id_} was registered after ESPHOME_COMPONENT_COUNT was emitted. Please create a bug report with your configuration."
-        )
-    CORE.component_ids.remove(id_)
+    if CONF_SETUP_PRIORITY in config:
+        set_setup_priority(var, config[CONF_SETUP_PRIORITY])
+    if CONF_UPDATE_INTERVAL in config:
+        add(var.set_update_interval(config[CONF_UPDATE_INTERVAL]))
+    reserve_component_registration().register(var)
+    return var
 
 
 def _component_source() -> str | None:
@@ -612,26 +610,10 @@ def _emit_registrations() -> None:
 
 
 def reserve_component_registration() -> ComponentRegistration:
-    """Keep the current place in the component registration order for an object declared later.
-
-    Call it where ``register_component`` would be called, then ``register(var)`` once the object is declared.
-    """
+    """Keep the current registration place for a component declared later."""
     registration = ComponentRegistration(_component_source())
     _get_registered_components().pending.append(registration)
     return registration
-
-
-def register_component_now(var: MockObj, config: ConfigType) -> MockObj:
-    """``register_component`` without the coroutine, for code that is not run inside one (an action plan)."""
-    _check_component_id(var)
-    if CONF_SETUP_PRIORITY in config:
-        set_setup_priority(var, config[CONF_SETUP_PRIORITY])
-    if CONF_UPDATE_INTERVAL in config:
-        add(var.set_update_interval(config[CONF_UPDATE_INTERVAL]))
-    registration = ComponentRegistration(_component_source(), var)
-    _get_registered_components().pending.append(registration)
-    _emit_registrations()
-    return var
 
 
 async def new_component(
