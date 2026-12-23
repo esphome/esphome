@@ -55,9 +55,12 @@ _get_data = core_data_accessor("word_only_features", WordOnlyFeaturesData)
 
 
 def heap_option_bytes() -> int:
-    """Bytes the heap debug options add to each request. From the resolved sdkconfig of the build when there is one (menuconfig may differ from the YAML), else the
-    requested options. An unreadable sdkconfig raises OSError or UnicodeDecodeError, which the post-link check turns
-    into all off."""
+    """Bytes the heap debug options add to each request.
+
+    Read from the resolved sdkconfig of the build when there is one (menuconfig may differ from the YAML), else
+    from the requested options. An unreadable sdkconfig raises OSError or UnicodeDecodeError, which the post-link
+    check turns into all off.
+    """
     import re
 
     from esphome.components.esp32 import is_idf_sdkconfig_option_enabled
