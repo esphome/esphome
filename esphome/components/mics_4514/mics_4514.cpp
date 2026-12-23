@@ -40,7 +40,13 @@ void MICS4514Component::setup() {
     power_mode = 0x01;
     this->write_register(POWER_MODE_REGISTER, &power_mode, 1);
     delay(100);  // NOLINT
-    this->set_timeout(WARMUP_TIMEOUT_ID, 3 * 60 * 1000, [this]() { this->warmed_up_ = true; });
+    this->set_timeout(WARMUP_TIMEOUT_ID, 3 * 60 * 1000, [this]() {
+      this->warmed_up_ = true;
+#ifdef USE_MICS_4514_BASELINE
+      // The warm-up gave no readings, so it must not count towards the first learning step
+      this->last_step_ms_ = millis();
+#endif
+    });
     this->status_set_warning();
     return;
   }
@@ -157,9 +163,8 @@ void MICS4514Component::track_baseline_(float red, float ox) {
     return;
   const uint32_t now = millis();
   const uint32_t elapsed_ms = now - this->last_step_ms_;
-  // A reading that is not positive is a glitch; a baseline that is not positive is a failed capture.
-  if (elapsed_ms < MIN_STEP_MS || red <= 0.0f || ox <= 0.0f || this->red_calibration_ <= 0.0f ||
-      this->ox_calibration_ <= 0.0f)
+  // A reading that is not positive is a glitch
+  if (elapsed_ms < MIN_STEP_MS || red <= 0.0f || ox <= 0.0f)
     return;
   this->last_step_ms_ = now;
   const float clean_air_gain = -expm1f(-(float) elapsed_ms / CLEAN_AIR_TIME_CONSTANT_MS);
