@@ -36,9 +36,16 @@ class OneWireDevice {
   /// should be called from setup
   bool check_address_or_index_();
 
+  /// @brief find an address after boot, for a device that was missing in setup
+  /// Call it on each update while the address is 0. It searches the bus again at a limited rate.
+  bool find_late_address_();
+
   /// @brief send command on the bus
   /// @param cmd command to send
   bool send_command_(uint8_t cmd);
+
+  /// @brief take the address from the devices found so far, without logging a failure
+  bool select_address_();
 };
 
 }  // namespace esphome::one_wire
