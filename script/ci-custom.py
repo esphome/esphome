@@ -342,7 +342,12 @@ def lint_no_defines(fname, match):
     )
 
 
-@lint_re_check(r"^\s*delay\((\d+)\);" + CPP_RE_EOL, include=cpp_include)
+@lint_re_check(
+    r"^\s*delay\((\d+)\);" + CPP_RE_EOL,
+    include=cpp_include,
+    # The C++ unit tests run on a fake clock, where delay() returns at once
+    exclude=["tests/components/*"],
+)
 def lint_no_long_delays(fname, match):
     duration_ms = int(match.group(1))
     if duration_ms < 50:

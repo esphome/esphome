@@ -41,7 +41,11 @@ CONF_ENABLE_HIGH_PERFORMANCE = "enable_high_performance"
 CONF_TCP_SEND_BUFFER = "tcp_send_buffer"
 
 # TCP receive windows of the PSRAM and optimized (PSRAM not guaranteed) lwip tiers
-TCP_WND_PSRAM = 512000
+# Smaller than the esp-adf value on purpose: WiFi lends its 512 RX buffers to
+# lwip until the app reads the data or the out-of-order timeout frees it. At
+# about 89 segments per window five busy or paused connections fit, six do not;
+# an out-of-order limit alone does not help, unread data holds buffers too.
+TCP_WND_PSRAM = 128000
 TCP_WND_OPTIMIZED = 65534
 TCP_MSS_PSRAM = 1436
 TCP_MSS_DEFAULT = 1440
@@ -249,7 +253,7 @@ def require_high_performance_networking() -> None:
     - WiFi: Increased RX/TX buffers, AMPDU aggregation, PSRAM allocation (set by wifi component)
 
     Configuration is PSRAM-aware:
-    - With PSRAM guaranteed: Aggressive settings (512 RX buffers, 512KB TCP windows),
+    - With PSRAM guaranteed: Aggressive settings (512 RX buffers, 128KB TCP windows),
       when lwip may also allocate from PSRAM (this request, or ``wifi: use_psram``)
     - Without PSRAM: Conservative optimized settings (64 buffers, 65KB TCP windows)
     - Ethernet only: 16KB TCP windows regardless of PSRAM, because ESP-IDF

@@ -35,7 +35,7 @@ from tests.component_tests.network import sdkconfig_option
         "wifi_rx_buffers",
     ),
     [
-        ("high_perf_wifi_psram.yaml", 512000, 512, 512, True, 512),
+        ("high_perf_wifi_psram.yaml", 128000, 512, 512, True, 512),
         ("high_perf_wifi_no_psram.yaml", 65534, 64, 64, None, 64),
         # dual builds keep wifi's mailboxes, but the W5500 caps the window
         ("high_perf_wifi_ethernet_psram.yaml", 7180, 512, 512, True, 512),
