@@ -16,6 +16,7 @@
 #include "esphome/components/ble_device_base/ble_hub_impl.h"
 
 #include "esphome/components/bluetooth_connection/bluetooth_connection_hub.h"
+#include "esphome/components/bluetooth_connection/rssi_read_queue.h"
 
 namespace esphome::bluetooth_proxy {
 
@@ -30,6 +31,7 @@ using bluetooth_connection::SERVICES_DONE_PENDING;
 
 #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
 using bluetooth_connection::BluetoothConnection;
+using bluetooth_connection::RssiReadQueue;
 using ble_device_base::ClientState;
 #endif
 
@@ -308,17 +310,9 @@ class BluetoothProxy final : public Component {
   /// Tear down every held link; repeat calls are no-ops.
   void disconnect_all_connections_();
 #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
-  /// Start the next requested RSSI read. Bluedroid answers one at a time and
-  /// drops the others without an error.
+  /// Start the next requested RSSI read, after ending one that got no reply.
   void process_rssi_requests_(uint32_t now);
   void finish_rssi_read_(BluetoothConnection *connection, int8_t rssi, conn_err_t error);
-  /// Drop the connection's RSSI request. A read in progress still has to end
-  /// before the next one starts, but its result is not sent.
-  void drop_rssi_request_(const BluetoothConnection *connection) {
-    this->rssi_requested_ &= ~(1U << connection->connection_index_);
-    if (this->rssi_reading_ == connection)
-      this->rssi_reply_owed_ = false;
-  }
   /// Report a reply we deliberately do not latch, so no drop is silent.
   void log_reply_dropped_(const char *what, uint64_t address);
   /// A latched reply's leading edge; the drain's re-refusals stay quiet.
@@ -348,9 +342,8 @@ class BluetoothProxy final : public Component {
   // Group 3: 4-byte types; paired with hub_ so the 8-aligned messages below
   // start on an even word, closing two alignment holes.
   uint32_t last_advertisement_flush_time_{0};
-  // The connection whose RSSI is being read, and since when.
-  BluetoothConnection *rssi_reading_{nullptr};
-  uint32_t rssi_read_start_{0};
+  static_assert(BLUETOOTH_PROXY_MAX_CONNECTIONS <= RssiReadQueue::MAX_SLOTS, "RSSI queue too small");
+  RssiReadQueue rssi_queue_;
 #endif
 
 #ifdef USE_BLUETOOTH_PROXY_ADVERTISEMENT_FILTER
@@ -379,11 +372,6 @@ class BluetoothProxy final : public Component {
   // retrying it from loop() is an idempotent resync.
   bool connections_free_pending_{false};
   uint8_t connection_count_{0};
-  // One bit per connection index
-  static_assert(BLUETOOTH_PROXY_MAX_CONNECTIONS <= 16, "rssi_requested_ too narrow");
-  uint16_t rssi_requested_{0};
-  // The client still waits for the result of the read in progress.
-  bool rssi_reply_owed_{false};
 #endif
   bool configured_scan_active_{false};  // Configured scan mode from YAML
 #ifdef USE_WIFI

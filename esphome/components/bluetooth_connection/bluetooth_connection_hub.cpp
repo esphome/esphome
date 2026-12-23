@@ -44,7 +44,7 @@ void BluetoothConnection::set_address(uint64_t address) {
   // Slot changing hands: anything owed belonged to the old address. The
   // choke point for every reassignment, not just reset_connection_()'s path.
   this->clear_owed_flags_();
-  this->proxy_->drop_rssi_request_(this);
+  this->proxy_->rssi_queue_.drop(this->connection_index_);
   this->address_ = address;
   if (address == 0) {
     this->address_str_[0] = '\0';
