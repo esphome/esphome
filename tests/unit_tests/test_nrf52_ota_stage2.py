@@ -8,6 +8,7 @@ from esphome.components.nrf52 import ota_stage2
 from esphome.components.nrf52.const import (
     OTA_BOOTLOADER_SIZE,
     OTA_BOOTLOADER_START,
+    OTA_META_MAGIC,
     OTA_META_SIZE,
     OTA_META_START,
     OTA_SLOT0_START,
@@ -96,6 +97,10 @@ def test_build_stage2_uses_driver_linker_script(
     compile_cmd = commands[0]
     assert compile_cmd[compile_cmd.index("-T") + 1].endswith("stage2.ld")
     assert not any(part.startswith("-Wl,-T") for part in compile_cmd)
+    assert f"-DOTA_SLOT0_START=0x{OTA_SLOT0_START:x}U" in compile_cmd
+    assert f"-DOTA_META_MAGIC=0x{OTA_META_MAGIC:x}U" in compile_cmd
+    assert f"-Wl,--defsym=OTA_STAGE2_START=0x{OTA_STAGE2_START:x}" in compile_cmd
+    assert f"-Wl,--defsym=OTA_STAGE2_SIZE=0x{OTA_STAGE2_SIZE:x}" in compile_cmd
 
 
 def test_prepare_no_sd_ota_artifacts(

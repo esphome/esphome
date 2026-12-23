@@ -2,7 +2,8 @@ ENTRY(Reset_Handler)
 
 MEMORY
 {
-    FLASH (rx) : ORIGIN = 0x00001000, LENGTH = 0x00004000
+    /* OTA_STAGE2_START and OTA_STAGE2_SIZE come from nrf52/const.py via --defsym. */
+    FLASH (rx) : ORIGIN = OTA_STAGE2_START, LENGTH = OTA_STAGE2_SIZE
     RAM (rwx) : ORIGIN = 0x20000000, LENGTH = 0x00040000
 }
 

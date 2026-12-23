@@ -22,12 +22,9 @@ typedef unsigned char uint8_t;
 typedef unsigned int uint32_t;
 
 #define FLASH_PAGE_SIZE 0x1000U
-#define OTA_STAGE2_START 0x00001000U
-#define OTA_SLOT0_START 0x00005000U
-#define OTA_SLOT_SIZE 0x00073000U
-#define OTA_SLOT1_START 0x00078000U
-#define OTA_META_START 0x000EB000U
-#define OTA_META_MAGIC 0x3241544FU /* little-endian "OTA2" */
+
+/* The flash layout offsets and metadata magic come from nrf52/const.py via the
+ * compiler command line. */
 
 #define RAM_START 0x20000000U
 #define RAM_SIZE 0x00040000U

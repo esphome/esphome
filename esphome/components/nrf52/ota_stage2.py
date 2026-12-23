@@ -17,6 +17,7 @@ from esphome.framework_helpers import run_command_ok
 from .const import (
     OTA_BOOTLOADER_SIZE,
     OTA_BOOTLOADER_START,
+    OTA_META_MAGIC,
     OTA_META_SIZE,
     OTA_META_START,
     OTA_SLOT0_START,
@@ -129,6 +130,16 @@ def build_stage2(build_dir: Path, env: dict[str, str] | None = None) -> Path:
         "-fno-tree-loop-distribute-patterns",
         "-fno-unwind-tables",
         "-fno-asynchronous-unwind-tables",
+        # The flash layout lives in const.py; pass it to the C source and the
+        # linker script so all three cannot drift apart.
+        f"-DOTA_STAGE2_START=0x{OTA_STAGE2_START:x}U",
+        f"-DOTA_SLOT0_START=0x{OTA_SLOT0_START:x}U",
+        f"-DOTA_SLOT_SIZE=0x{OTA_SLOT_SIZE:x}U",
+        f"-DOTA_SLOT1_START=0x{OTA_SLOT1_START:x}U",
+        f"-DOTA_META_START=0x{OTA_META_START:x}U",
+        f"-DOTA_META_MAGIC=0x{OTA_META_MAGIC:x}U",
+        f"-Wl,--defsym=OTA_STAGE2_START=0x{OTA_STAGE2_START:x}",
+        f"-Wl,--defsym=OTA_STAGE2_SIZE=0x{OTA_STAGE2_SIZE:x}",
         "-Wl,--gc-sections",
         # Pass -T to the compiler driver, not through -Wl,-T: the Zephyr SDK
         # driver otherwise adds its default picolibc.ld script as well.
