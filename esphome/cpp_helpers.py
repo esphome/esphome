@@ -22,6 +22,7 @@ from esphome.core import (
 )
 from esphome.coroutine import FakeAwaitable
 from esphome.cpp_generator import (
+    AFTER_ALL_JOBS,
     ArrayInitializer,
     AssignmentExpression,
     BinOpExpression,
@@ -38,12 +39,14 @@ from esphome.cpp_generator import (
     add_global,
     defined_values,
     get_variable,
+    is_static_pointer,
     new_Pvariable,
+    new_static_function,
+    no_static_address_error,
     progmem_lookup_table,
     register_indexed_string,
     require_static_address,
     safe_exp,
-    shared_static_function,
     statement,
     static_function,
     static_pointer_address,
@@ -88,17 +91,14 @@ _get_source_pool = core_data_accessor(_COMPONENT_SOURCE_DOMAIN, ComponentSourceP
 
 _REGISTERED_COMPONENTS_DOMAIN = "registered_components"
 
-# Below every finite priority, so the job runs only once every other job,
-# including FINAL ones and to_code tasks pushed down by waiting, is done.
-_AFTER_ALL_JOBS = float("-inf")
-
 
 @dataclass
 class _RegisteredComponents:
-    """C++ type of each register_component() call, which sizes App.components_
-    and App.looping_components_."""
+    """The id of each register_component() call, which sizes App.components_ and
+    App.looping_components_; its type is read when the counts are emitted, after any
+    LatePvariable.define()."""
 
-    types: list[str] = field(default_factory=list)
+    ids: list[ID] = field(default_factory=list)
     emitted: bool = False
 
 
@@ -107,18 +107,18 @@ _get_registered_components = core_data_accessor(
 )
 
 
-@coroutine_with_priority(_AFTER_ALL_JOBS)
+@coroutine_with_priority(AFTER_ALL_JOBS)
 async def add_component_counts() -> None:
     """Emit ESPHOME_COMPONENT_COUNT and ESPHOME_LOOPING_COMPONENT_COUNT from the
     components actually registered; declared but unregistered ids take no slot."""
     registered = _get_registered_components()
     registered.emitted = True
-    add_define("ESPHOME_COMPONENT_COUNT", len(registered.types))
+    add_define("ESPHOME_COMPONENT_COUNT", len(registered.ids))
     # Exact looping count, summed per type at C++ compile time. HasLoopOverride<T>
     # handles an ambiguous &T::loop from multiple inheritance.
     terms = [
         f"({count} * HasLoopOverride<{cpp_type}>::value)"
-        for cpp_type, count in Counter(registered.types).items()
+        for cpp_type, count in Counter(str(id_.type) for id_ in registered.ids).items()
     ] or ["0"]
     constexpr_expr = " + \\\n  ".join(terms)
     add_global(
@@ -442,17 +442,10 @@ _ENTITY_LISTENERS_DOMAIN = "entity_listeners"
 
 class _ListenerEntry(NamedTuple):
     listeners: "EntityListeners"
-    address: str
+    entity: MockObj
     entry: ArrayInitializer
     # Runs after the entries without this flag
     follower: bool
-
-
-class _ListenerBlock(NamedTuple):
-    listeners: "EntityListeners"
-    address: str
-    member: str
-    entries: list[ArrayInitializer]
 
 
 @dataclass
@@ -513,9 +506,6 @@ class EntityListeners:
         self.parameters: TemplateArgsType = [
             (type_, _arg(arg)) for type_, arg in parameters
         ]
-        types = ", ".join(str(safe_exp(type_)) for type_, _ in parameters)
-        # The callback signature, such as void(bool)
-        self.signature = f"void({types})"
 
     def __repr__(self) -> str:
         return f"EntityListeners '{self.entity_type}::{self._member}'"
@@ -550,7 +540,7 @@ class EntityListeners:
         entry = (
             self._call_entry(entity, call)
             if method is None
-            else self._method_entry(entity, *method)
+            else self._method_entry(*method)
         )
         self._add_entry(entity, entry, follower)
 
@@ -559,19 +549,10 @@ class EntityListeners:
         self._add_entry(entity, self._function_entry(function), False)
 
     def _method_entry(
-        self, entity: MockObj, obj: MockObj, class_: MockObjClass, method: str
+        self, obj: MockObj, class_: MockObjClass, method: str
     ) -> ArrayInitializer:
-        """Call ``class_::method`` of ``obj`` with the parameters for ``entity``; one shared function serves
-        every static ``obj``."""
-        if (address := static_pointer_address(obj)) is None:
-            from esphome.automation import parent_ref
-
-            # Through class_, as the static path calls it
-            target = StaticCastExpression(class_.operator("ptr"), parent_ref(obj))
-            call = getattr(MockObj(target, "->"), method)(
-                *(MockObj(arg) for _, arg in self.parameters)
-            )
-            return self._call_entry(entity, call)
+        """Call ``class_::method`` of ``obj`` with the parameters; one shared function serves every ``obj``."""
+        address = require_static_address(obj, "to be a listener; pass a call instead")
         member = UnaryOpExpression("&", getattr(MockObj(class_, "::"), method))
         thunk = MockObj("esphome::callback_method_thunk").template(
             class_, member, *self._types
@@ -597,27 +578,27 @@ class EntityListeners:
     ) -> ArrayInitializer:
         from esphome.automation import _apply_params
 
-        function = shared_static_function(
+        # Never shared: a lambda in the call may keep static state
+        function = new_static_function(
             f"esphome__{entity}__listener",
             void,
             _apply_params(self.parameters),
             [statement(call)],
-            # A lambda in the call may keep static state
-            share=False,
         )
         return self._function_entry(function)
 
     def _add_entry(
         self, entity: MockObj, entry: ArrayInitializer, follower: bool
     ) -> None:
-        # A cg.Pvariable alias has the address of the object it names
-        address = require_static_address(entity, "to have listeners")
+        # A LatePvariable has no address until it is defined
+        if not is_static_pointer(entity):
+            require_static_address(entity, "to have listeners")
         _open_listeners_data(f"{self!r}: listener for {entity}").entries.append(
-            _ListenerEntry(self, address, entry, follower)
+            _ListenerEntry(self, entity, entry, follower)
         )
 
 
-@coroutine_with_priority(_AFTER_ALL_JOBS)
+@coroutine_with_priority(AFTER_ALL_JOBS)
 async def _emit_entity_listeners() -> None:
     """Emit each entity's constant listener blocks and install them once every automation is built, then
     the statements that must run after."""
@@ -630,28 +611,28 @@ async def _emit_entity_listeners() -> None:
 
 
 def _emit_blocks(data: _EntityListenersData) -> None:
-    blocks: dict[tuple[str, str], _ListenerBlock] = {}
+    blocks: dict[tuple[str, str], tuple[EntityListeners, list[ArrayInitializer]]] = {}
     # Stable, so each group keeps the order added
     for entry in sorted(data.entries, key=lambda entry: entry.follower):
         member = entry.listeners.resolve_member()
-        blocks.setdefault(
-            (entry.address, member),
-            _ListenerBlock(entry.listeners, entry.address, member, []),
-        ).entries.append(entry.entry)
+        # A cg.Pvariable alias has the address of the object it names
+        if (address := static_pointer_address(entry.entity)) is None:
+            raise no_static_address_error(entry.entity)
+        _, entries = blocks.setdefault((address, member), (entry.listeners, []))
+        entries.append(entry.entry)
     records: list[tuple[MockObj, ArrayInitializer]] = []
-    for block in blocks.values():
-        count = len(block.entries)
+    for (address, member), (listeners, entries) in blocks.items():
         owner = StaticCastExpression(
-            block.listeners.entity_type.operator("ptr"),
-            RawExpression(block.address),
+            listeners.entity_type.operator("ptr"), RawExpression(address)
         )
-        manager = UnaryOpExpression("&", getattr(MockObj(owner, "->"), block.member))
+        manager = UnaryOpExpression("&", getattr(MockObj(owner, "->"), member))
         record = ArrayInitializer(
             manager,
-            ArrayInitializer(BinOpExpression(_FLASH_FLAG, "|", count)),
-            ArrayInitializer(*block.entries),
+            ArrayInitializer(BinOpExpression(_FLASH_FLAG, "|", len(entries))),
+            ArrayInitializer(*entries),
         )
-        type_ = _FLASH_RECORD.template(RawExpression(block.listeners.signature), count)
+        types = ", ".join(str(safe_exp(type_)) for type_, _ in listeners.parameters)
+        type_ = _FLASH_RECORD.template(RawExpression(f"void({types})"), len(entries))
         records.append((type_, record))
     # Local to setup(), which the entity types let name their callback managers. A config id such as a
     # raw_data_id can take the plain name; emitted last, so nothing claims it later
@@ -819,7 +800,7 @@ async def register_component(var, config):
     else:
         add(App.register_component_(var))
 
-    registered.types.append(str(var.base.type))
+    registered.ids.append(var.base)
 
     return var
 
