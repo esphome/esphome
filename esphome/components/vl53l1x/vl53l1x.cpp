@@ -422,8 +422,9 @@ void VL53L1XSensor::recover_() {
     }
     if (ok && final_address != DEFAULT_ADDRESS) {
       ok = this->write_byte_reg16(I2C_DEVICE_ADDRESS, final_address & 0x7F);
-      if (!ok)
+      if (!ok) {
         ESP_LOGW(TAG, "Recovery: setting address failed");
+      }
     }
   }
   // Always restore the configured address on the component, even on a failure above.
