@@ -299,7 +299,7 @@ def test_reserved_registration_keeps_its_place() -> None:
     ch.CORE.component_ids.update({"first", "second"})
     first, second = _component_var("first"), _component_var("second")
     reservation = ch.reserve_component_registration()
-    ch.register_component_now(second, {})
+    ch.reserve_component_registration().register(second)
     assert ch.App.register_component_.call_count == 0
     reservation.register(first)
     assert [c.args[0] for c in ch.App.register_component_.call_args_list] == [

@@ -78,7 +78,6 @@ from esphome.cpp_helpers import (  # noqa: F401
     new_component,
     past_safe_mode,
     register_component,
-    register_component_now,
     register_parented,
     reserve_component_registration,
     set_setup_priority,

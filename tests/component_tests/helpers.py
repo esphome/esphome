@@ -61,20 +61,25 @@ def function_body(main_cpp: str, name: str) -> str:
     return match.group(1)
 
 
-def async_functions(main_cpp: str, var: str, fold: str) -> tuple[str, str]:
-    """The functions the fold ``var`` (class ``fold``) runs before and after its wait.
-
-    They are the first two fields of its flash entry; ``nullptr`` for a missing side.
-    """
+def fold_entry(main_cpp: str, var: str, fold: str) -> str:
+    """The initializer of the flash entry of the fold ``var`` (class ``fold``)."""
     code = constructed(main_cpp, var)
     match = re.match(rf"{fold}<.*?>\((\w+)[,)]", code)
     assert match is not None, code
-    # {{{before, after}, ...}} for an entry with more fields, {{before, after}} for ApplyAsyncFns alone
     entry = re.search(
-        rf"\b{match.group(1)}\[\] PROGMEM = \{{\{{\{{?(\w+), (\w+)\}}", main_cpp
+        rf"\b{match.group(1)}\[\] PROGMEM = (.*?\}}\}});", main_cpp, re.DOTALL
     )
     assert entry is not None, match.group(1)
-    return entry.group(1), entry.group(2)
+    return entry.group(1)
+
+
+def async_functions(main_cpp: str, var: str, fold: str) -> tuple[str, str]:
+    """The functions the fold ``var`` runs before and after its wait; ``nullptr`` for a missing side."""
+    entry = fold_entry(main_cpp, var, fold)
+    # {{{before, after}, ...}} for an entry with more fields, {{before, after}} for ApplyAsyncFns alone
+    match = re.match(r"\{\{\{?(\w+), (\w+)\}", entry)
+    assert match is not None, entry
+    return match.group(1), match.group(2)
 
 
 def callback_function(main_cpp: str, var: str) -> str:
