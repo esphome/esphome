@@ -26,6 +26,7 @@ void original_setup() {
   // =========== AUTO GENERATED CODE END ============
 }
 
+#ifdef ESPHOME_FAKE_CLOCK  // Not set when clang-tidy checks this file for a real board
 // The real clock plus skipped time. On the main thread delay() skips instead of sleeping, and each read skips a little
 // so a loop that spins until a deadline ends soon. Other threads sleep for real.
 namespace esphome {
@@ -55,6 +56,7 @@ void delay(uint32_t ms) { skip_us(ms * 1000ULL); }
 void delayMicroseconds(uint32_t us) { skip_us(us); }
 
 }  // namespace esphome
+#endif  // ESPHOME_FAKE_CLOCK
 
 // The loop clock and current component one test moves must not leak into the next, like CORE.reset() in Python
 class ResetAppListener : public ::testing::EmptyTestEventListener {
