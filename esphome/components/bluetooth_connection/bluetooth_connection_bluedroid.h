@@ -147,6 +147,8 @@ class BluedroidGattClient final : public esp32_ble_tracker::ESPBTClient, public 
   bool cancel_open_sent_ : 1 {false};
   // Holds a coex_ble_priority_acquire() until discovery ends or the link closes.
   bool coex_held_ : 1 {false};
+  // The settle timeout already closed a link left by a cancelled open; the next one ends the wait.
+  bool stray_link_closed_ : 1 {false};
   // Search issued at OPEN_EVT overlaps the MTU exchange; discover_services()
   // completes from it. Reset by set_idle_().
   static_assert(static_cast<uint8_t>(SearchState::REPORT_PENDING) < (1 << 3), "search_state_ bitfield too narrow");

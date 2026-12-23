@@ -85,8 +85,9 @@ void BluedroidGattClient::loop() {
         // A refused cancel's retry may have connected without telling anyone: close that link and
         // wait for its DISCONNECT_EVT, otherwise the attempt is over
         esp_gap_conn_params_t params;
-        if (esp_ble_get_current_conn_params(this->remote_bda_, &params) == ESP_OK) {
+        if (!this->stray_link_closed_ && esp_ble_get_current_conn_params(this->remote_bda_, &params) == ESP_OK) {
           this->close_stray_link_();
+          this->stray_link_closed_ = true;
           this->disconnecting_started_ = millis();
         } else {
           this->finish_cancelled_open_();
@@ -172,6 +173,7 @@ void BluedroidGattClient::tracker_connect_() {
   this->seen_mtu_ = false;
   this->mtu_failed_ = false;
   this->cancel_open_sent_ = false;
+  this->stray_link_closed_ = false;
   this->conn_id_ = UNSET_CONN_ID;
   this->enable_loop();
   this->set_state(ClientState::CONNECTING);
