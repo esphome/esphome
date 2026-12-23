@@ -2178,6 +2178,36 @@ async def test_grouped_automations_build_in_entry_order_across_lists(
     assert "esphome__automation_2__fn" not in remote
 
 
+@pytest.mark.asyncio
+async def test_grouped_automations_take_the_callback_params(
+    mock_cg: MockCodegen,
+) -> None:
+    """With params even a lone unfiltered automation gets the group function, which takes them; other lists do not."""
+    entries = (
+        GroupedAutomation("on_state"),
+        GroupedAutomation(
+            "on_turn_off", callback_method="add_target_state_reached_callback"
+        ),
+    )
+    config = _parent("light", on_state=[_conf(1)], on_turn_off=[_conf(2)])
+    await build_grouped_callback_automations(
+        LIGHT,
+        config,
+        "add_remote_values_callback",
+        entries,
+        params=[(cg.uint8, "state")],
+    )
+    registrations = [_squash(call.args[0]) for call in mock_cg.add.call_args_list]
+    assert registrations == [
+        "light->add_remote_values_callback(esphome__light__remote_values_callback)",
+        "light->add_target_state_reached_callback(esphome__automation_2__fn)",
+    ]
+    assert _definition(mock_cg, "esphome__light__remote_values_callback") == (
+        "static void esphome__light__remote_values_callback(uint8_t state) { "
+        "esphome__automation_1__fn(); }"
+    )
+
+
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
