@@ -2705,7 +2705,11 @@ def _group_callback(
             run if condition is None else cg.RawStatement(f"if ({condition})\n  {run}")
         )
     return apply_static_function(
-        parent_id, cg.void, params, body, suffix=method.removeprefix("add_")
+        parent_id,
+        cg.void,
+        _apply_params(params),
+        body,
+        suffix=method.removeprefix("add_"),
     )
 
 

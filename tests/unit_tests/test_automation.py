@@ -2208,7 +2208,7 @@ async def test_grouped_automations_take_the_callback_params(
         "player->add_on_end_callback(esphome__automation_3__fn)",
     ]
     assert _definition(mock_cg, "esphome__player__on_state_callback") == (
-        "static void esphome__player__on_state_callback(uint8_t state) { "
+        "static void esphome__player__on_state_callback(const std::remove_cvref_t<uint8_t> & state) { "
         "static bool player_on_play_0_last; "
         "esphome__automation_1__fn(); "
         "if (esphome::internal::change_trigger::entered(player_on_play_0_last, (::player->state == PLAYING))) "
@@ -2229,7 +2229,7 @@ async def test_grouped_automations_lone_automation_with_callback_params(
         params=[(cg.uint8, "state")],
     )
     assert _definition(mock_cg, "esphome__player__on_state_callback") == (
-        "static void esphome__player__on_state_callback(uint8_t state) { esphome__automation_1__fn(); }"
+        "static void esphome__player__on_state_callback(const std::remove_cvref_t<uint8_t> & state) { esphome__automation_1__fn(); }"
     )
 
 
