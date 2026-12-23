@@ -611,9 +611,10 @@ async def to_code(config: ConfigType) -> None:
 
             # Large TCP buffers and windows (requires PSRAM)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_SND_BUF_DEFAULT", 65534)
-            # WiFi hands its 512 RX buffers to lwip without copying; a few connections'
-            # windows must fit in them, or queued segments hold every buffer and the
-            # driver drops all frames until the out-of-order timeout frees them
+            # Smaller than the esp-adf value on purpose: WiFi lends its 512 RX buffers to
+            # lwip until the app reads the data or the out-of-order timeout frees it. At
+            # about 89 segments per window five busy or paused connections fit, six do not;
+            # an out-of-order limit alone does not help, unread data holds buffers too.
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT", 128000)
 
             # Large mailboxes for high throughput
