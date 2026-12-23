@@ -19,7 +19,7 @@ CONFIG_SCHEMA = MITSUBISHI_CN105_DEVICE_SCHEMA.extend(
 )
 
 
-def _validate_installer_numbers(config: ConfigType) -> ConfigType:
+def _validate_installer_numbers(config: ConfigType) -> None:
     if not fv.platform_entries(
         domain="number",
         platform=DOMAIN,
@@ -29,7 +29,6 @@ def _validate_installer_numbers(config: ConfigType) -> ConfigType:
             "query_params requires Mitsubishi CN105 installer numbers to be configured",
             path=[CONF_MITSUBISHI_CN105_ID],
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _validate_installer_numbers
