@@ -246,11 +246,12 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   /// Audio restart or deep sleep during EQ write: write all EQ again once loop() sees Play
   void restart_eq_write_();
   bool eq_pending_() const;
-  /// Write next pending EQ item (the EQ control, or one raw biquad on one channel); false if the write failed
+  /// Write next pending EQ item (the EQ control, or up to 5 raw biquads of one channel); false if the write failed
   bool write_next_eq_item_();
   /// Page and register of a biquad: channel TAS58XX_CHANNEL_LEFT or _RIGHT; BQ 0-14
   void biquad_location_(uint8_t channel, uint8_t bq, uint8_t &page, uint8_t &reg) const;
-  bool write_biquad_(uint8_t channel, uint8_t bq, const std::array<uint32_t, 5> &words);
+  /// Write count biquads from first_bq on; false if the write failed or the DSP rejected a biquad
+  bool write_biquads_(uint8_t channel, uint8_t first_bq, const uint8_t *bytes, uint8_t count);
   /// Release the forced EQ mute after the last EQ write: the DSP now follows the user's mute state
   bool release_eq_force_mute_();
   /// Set the warning status (default: EQ write incomplete) and stop the loop; the output stays muted

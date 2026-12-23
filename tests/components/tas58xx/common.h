@@ -62,7 +62,7 @@ class DspBus final : public i2c::I2CBus {
       if (this->reads_left > 0)
         this->reads_left--;
     }
-    if (size > 1 && reg != 0x00 && reg != 0x7F) {
+    if (size > 1 && reg_written(reg)) {
       this->writes.push_back({this->book, this->page, reg, std::vector<uint8_t>(data + 1, data + size)});
     }
     for (size_t i = 1; i < size; i++, reg++) {
@@ -74,11 +74,16 @@ class DspBus final : public i2c::I2CBus {
         this->memory[{this->book, this->page, reg}] = data[i];
       }
     }
-    // The DSP rejects the next EQ data writes; the fault clear resets the fault registers
-    if (size > 1 && this->book == EQ_BOOK && data[0] != 0x00 && this->bq_wr_errors > 0) {
-      this->bq_wr_errors--;
-      this->memory[{0, 0, GLOBAL_FAULT1}] |= BQ_WR_ERROR;
+    // BQ_WR_ERROR tells whether the DSP rejected the most recent EQ data write
+    if (size > 1 && this->book == EQ_BOOK && reg_written(data[0])) {
+      uint8_t &global_fault1 = this->memory[{0, 0, GLOBAL_FAULT1}];
+      global_fault1 &= ~BQ_WR_ERROR;
+      if (this->bq_wr_errors > 0) {
+        this->bq_wr_errors--;
+        global_fault1 |= BQ_WR_ERROR;
+      }
     }
+    // The fault clear resets the fault registers
     if (size > 1 && this->book == 0 && this->page == 0 && data[0] == FAULT_CLEAR && (data[1] & 0x80)) {
       for (uint8_t fault_reg = 0x70; fault_reg <= 0x73; fault_reg++)
         this->memory[{0, 0, fault_reg}] = 0;
@@ -115,6 +120,8 @@ class DspBus final : public i2c::I2CBus {
   int bq_wr_errors{0};  // EQ data writes that set BQ_WR_ERROR
 
  protected:
+  // A data register, not the page or book select
+  static bool reg_written(uint8_t reg) { return reg != 0x00 && reg != 0x7F; }
   bool fails_(uint8_t reg) {
     if (reg == 0x00 || reg == 0x7F)
       return false;

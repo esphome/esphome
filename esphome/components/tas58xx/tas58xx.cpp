@@ -63,6 +63,7 @@ static constexpr uint8_t TAS58XX_DSP_PAGE_BYTES = TAS58XX_DSP_PAGE_END - TAS58XX
 /* EQ biquads: book 0xAA, b0 b1 b2 a1 a2 as 5.27 fixed point big endian words */
 static constexpr uint8_t TAS58XX_EQ_BOOK = 0xAA;
 static constexpr uint8_t TAS58XX_BIQUAD_BYTES = 20;
+static constexpr uint8_t TAS58XX_BIQUADS_PER_WRITE = 5;  // 100 bytes keep a loop() call short on a slow I2C bus
 #endif
 
 static constexpr uint32_t PDN_LOW_MS = 1;
@@ -291,11 +292,6 @@ bool TAS58xx::read_faults_() {
              this->address_);
   }
   this->logged_faults_ = active;
-#ifdef USE_TAS58XX_DSP_FILTERS
-  // Set during the EQ upload: written again after the clear below
-  if ((fault_registers[TAS58XX_GLOBAL_FAULT1 - TAS58XX_CHAN_FAULT] & TAS58XX_BQ_WR_ERROR) && this->eq_force_mute_)
-    this->mark_eq_pending_();
-#endif
 
 #ifdef USE_BINARY_SENSOR
   PUBLISH_STATE(this->have_fault_binary_sensor_, (active & model.fault_error_mask) != 0);
@@ -397,14 +393,15 @@ void TAS58xx::biquad_location_(uint8_t channel, uint8_t bq, uint8_t &page, uint8
   reg = TAS58XX_DSP_FIRST_REGISTER + offset % TAS58XX_DSP_PAGE_BYTES;
 }
 
-bool TAS58xx::write_biquad_(uint8_t channel, uint8_t bq, const std::array<uint32_t, 5> &words) {
+bool TAS58xx::write_biquads_(uint8_t channel, uint8_t first_bq, const uint8_t *bytes, uint8_t count) {
   uint8_t page, reg;
-  this->biquad_location_(channel, bq, page, reg);
-  uint8_t bytes[TAS58XX_BIQUAD_BYTES];
-  uint8_t *out = bytes;
-  for (const uint32_t word : words)
-    out = put_be32(out, word);
-  return this->write_dsp_bytes_(TAS58XX_EQ_BOOK, page, reg, bytes, sizeof(bytes));
+  this->biquad_location_(channel, first_bq, page, reg);
+  if (!this->write_dsp_bytes_(TAS58XX_EQ_BOOK, page, reg, bytes, count * TAS58XX_BIQUAD_BYTES))
+    return false;
+  // The DSP can reject a biquad that I2C acknowledged
+  uint8_t global_fault1;
+  return this->return_to_book0_page0_() && this->read_byte(TAS58XX_GLOBAL_FAULT1, &global_fault1) &&
+         !(global_fault1 & TAS58XX_BQ_WR_ERROR);
 }
 
 bool TAS58xx::write_next_eq_item_() {
@@ -417,17 +414,27 @@ bool TAS58xx::write_next_eq_item_() {
     this->eq_control_written_ = true;
     return true;
   }
-  for (auto &biquad : this->raw_biquads_) {
-    for (const uint8_t channel : {TAS58XX_CHANNEL_LEFT, TAS58XX_CHANNEL_RIGHT}) {
-      const uint8_t pending = 1 << channel;
+  for (const uint8_t channel : {TAS58XX_CHANNEL_LEFT, TAS58XX_CHANNEL_RIGHT}) {
+    const uint8_t pending = 1 << channel;
+    uint8_t bytes[TAS58XX_BIQUADS_PER_WRITE * TAS58XX_BIQUAD_BYTES];
+    uint8_t *out = bytes;
+    uint8_t first_bq = 0;
+    uint8_t count = 0;
+    for (auto &biquad : this->raw_biquads_) {
       if (!(biquad.channels_to_write & pending))
         continue;
-      const uint8_t bq = biquad.bq[channel];
-      if (!this->write_biquad_(channel, bq, biquad.words))
-        return false;
-      biquad.channels_to_write &= ~pending;
-      return true;
+      if (count == 0)
+        first_bq = biquad.bq[channel];
+      // One write holds biquads that follow each other in DSP memory
+      if (count == TAS58XX_BIQUADS_PER_WRITE || biquad.bq[channel] != first_bq + count)
+        break;
+      for (const uint32_t word : biquad.words)
+        out = put_be32(out, word);
+      biquad.channels_to_write &= ~pending;  // A failed write marks every item pending again
+      count++;
     }
+    if (count != 0)
+      return this->write_biquads_(channel, first_bq, bytes, count);
   }
   return true;
 }
@@ -457,7 +464,7 @@ void TAS58xx::eq_write_failed_(const LogString *message) {
   this->stop_eq_loop_();
 }
 
-// EQ biquads are written each loop cycle
+// Each call writes the EQ control or one block of biquads
 void TAS58xx::loop() {
   // No forced mute to release (EQ written), or mixer not written yet: stop loop(); write_dsp_() re-enables loop()
   if (!this->eq_force_mute_ || !this->mixer_written_) {
@@ -465,7 +472,6 @@ void TAS58xx::loop() {
     return;
   }
   // The DSP must be in Play; read state once per set of EQ write loop calls
-  // Book and page remain selected for the next loop call
   uint8_t power_state;
   if (!this->eq_write_running_) {
     if (!this->read_power_state_(power_state)) {
@@ -500,13 +506,6 @@ void TAS58xx::loop() {
       ESP_LOGD(TAG, "[0x%02X] DSP left Play: EQ written again when it returns", this->address_);
       this->mark_eq_pending_();
       this->stop_eq_loop_();
-      return;
-    }
-    // The DSP can reject a biquad write that I2C acknowledged; update() clears the fault before the retry
-    uint8_t global_fault1;
-    if (!this->read_byte(TAS58XX_GLOBAL_FAULT1, &global_fault1) || (global_fault1 & TAS58XX_BQ_WR_ERROR)) {
-      this->mark_eq_pending_();
-      this->eq_write_failed_();
       return;
     }
     ESP_LOGD(TAG, "[0x%02X] EQ written: %u left, %u right biquads", this->address_, this->raw_biquads_left_,
