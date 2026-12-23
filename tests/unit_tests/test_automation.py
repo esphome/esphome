@@ -4655,6 +4655,44 @@ async def test_callback_automation_listener_rejects_other_parameters(
         )
 
 
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+async def test_grouped_automations_listener_is_one_flash_block_entry() -> None:
+    """With listeners, one function runs the group from the entity's constant block, with nothing registered."""
+    entries = (
+        GroupedAutomation("on_press", lambda key: key.pressed, CHANGE_TRIGGER.entered),
+        GroupedAutomation("on_change"),
+    )
+    config = {
+        CONF_ID: ID("key", type=cg.esphome_ns.class_("Key")),
+        "on_press": [_automation_conf(_action("my.a", "act_a"))],
+        "on_change": [_automation_conf(_action("my.a", "act_b"))],
+    }
+
+    await build_grouped_callback_automations(
+        CALLBACK_PARENT, config, key_listeners(), entries
+    )
+
+    text = _blocks_text()
+    assert "add_on_press_callback" not in text
+    assert "{(esphome::CallbackBlockHeader::FLASH | 1)}" in text
+    assert "((&esphome__key__press_callback))" in text
+    body = text.split("static void esphome__key__press_callback() {")[1]
+    assert body.index("change_trigger::entered(") < body.index("esphome__act_b__fn();")
+
+
+@pytest.mark.asyncio
+async def test_grouped_automations_listener_rejects_parameters() -> None:
+    """The generated function takes no arguments, so the listeners must pass none."""
+    with pytest.raises(ValueError, match="must not pass parameters"):
+        await build_grouped_callback_automations(
+            CALLBACK_PARENT,
+            {CONF_ID: ID("key")},
+            key_listeners([(cg.bool_, "state")]),
+            (GroupedAutomation("on_press"),),
+        )
+
+
 @pytest.mark.parametrize(
     ("schema", "entries"),
     [
