@@ -88,7 +88,8 @@ DESIGN_SAMPLE_RATE = 96000.0
 BOOST_LIMIT_DB = 0.1
 # dB limit for pass filter that blocks 0 Hz or the top of the band
 PASS_FILTER_LIMIT_DB = -60.0
-PASS_FILTER_FLOOR_DB = -120.0  # shown as "below" this, as an exact zero is -inf dB
+# The b terms of a pass filter add up to 0 at the end it blocks; rounding to words can leave up to this
+PASS_FILTER_ROUNDING = 4 / WORD_ONE
 # dB limit for a cut at 0 Hz or the top of the band that turning EQ off would remove, as a shelf makes
 END_CUT_LIMIT_DB = -6.0
 
@@ -268,12 +269,18 @@ def _end_gains_db(values: list[float]) -> list[tuple[float, str]]:
     return gains
 
 
-def pass_filter_gain(values: list[float]) -> tuple[float, str] | None:
-    """Check for a high/low pass filter: if the biquad blocks 0 Hz or 48 kHz with gain below -60 dB,
-    return (gain in dB, frequency); else None."""
-    for gain_db, frequency in _end_gains_db(values):
-        if gain_db < PASS_FILTER_LIMIT_DB:
-            return gain_db, frequency
+def pass_filter_type(values: list[float]) -> str | None:
+    """high-pass if the biquad blocks 0 Hz, low-pass if it blocks 48 kHz; else None"""
+    b0, b1, b2, _, _ = values
+    sums = (b0 + b1 + b2, b0 - b1 + b2)
+    names = ("high-pass", "low-pass")
+    for name, b_sum, (gain_db, _) in zip(
+        names, sums, _end_gains_db(values), strict=True
+    ):
+        if gain_db < PASS_FILTER_LIMIT_DB or (
+            abs(b_sum) <= PASS_FILTER_ROUNDING and gain_db < END_CUT_LIMIT_DB
+        ):
+            return name
     return None
 
 
@@ -287,13 +294,14 @@ def end_cut_gain(values: list[float]) -> tuple[float, str] | None:
 
 
 def _check_protection(
-    entry: ConfigType, values: list[float], prefix: str, path: list[str | int]
+    entry: ConfigType, values: list[float], number: int, path: list[str | int]
 ) -> None:
     """For a while_eq_on entry: error on a high/low pass filter, unless ignore_eq_protection_checks: true.
     Warn when that override is used, and when it is set on an entry that needs no override.
     Warn on a shelf that cuts 0 Hz or 48 kHz by more than 6 dB."""
     ignore = entry[CONF_IGNORE_EQ_PROTECTION_CHECKS]
-    if (unprotected := pass_filter_gain(values)) is None:
+    prefix = f"{CONF_WHILE_EQ_ON}: entry {number} ({entry[CONF_CHANNEL]}): "
+    if (filter_type := pass_filter_type(values)) is None:
         if ignore:
             _LOGGER.warning(
                 "%s%s has no effect here; it should be removed",
@@ -311,16 +319,10 @@ def _check_protection(
             )
         return
     if not ignore:
-        gain_db, frequency = unprotected
-        gain = (
-            f"{gain_db:.0f} dB"
-            if gain_db > PASS_FILTER_FLOOR_DB
-            else f"below {PASS_FILTER_FLOOR_DB:.0f} dB"
-        )
         raise cv.Invalid(
-            f"{prefix}a pass filter (gain {gain} at {frequency}): turning EQ off would remove the filter and could "
-            f"damage driver. Move it to {CONF_ALWAYS_ON}, or if it is definitely required here, set "
-            "ignore_eq_protection_checks: true",
+            f"{CONF_WHILE_EQ_ON}: entry {number} is a {filter_type} filter, which may protect your speaker. "
+            f"Turning EQ off would remove it. Moving it to {CONF_ALWAYS_ON} is recommended. If it is definitely "
+            f"required here, set {CONF_IGNORE_EQ_PROTECTION_CHECKS}: true",
             path,
         )
     _LOGGER.warning(
@@ -361,12 +363,7 @@ def _validate_raw_biquad(
             )
         entry[CONF_CHANNEL] = CHANNEL_BOTH
     if key == CONF_WHILE_EQ_ON:
-        _check_protection(
-            entry,
-            values,
-            f"{key}: entry {number} ({entry[CONF_CHANNEL]}): ",
-            path,
-        )
+        _check_protection(entry, values, number, path)
 
 
 def raw_biquad_bqs(biquads: list[ConfigType], pbtl: bool) -> list[tuple[int, int]]:

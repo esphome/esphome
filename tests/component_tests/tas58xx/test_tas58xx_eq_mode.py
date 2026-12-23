@@ -71,44 +71,68 @@ def _config(*entries: dict, always_on: tuple[dict, ...] = ()) -> dict:
     }
 
 
-def test_pass_filter_gain() -> None:
-    """A high pass blocks 0 Hz, a low pass 48 kHz; a cut blocks neither."""
-    assert audio_dac.pass_filter_gain(HIGH_PASS)[1] == "0 Hz"
-    gain_db, frequency = audio_dac.pass_filter_gain(LOW_PASS)
-    assert frequency == "48 kHz"
-    assert gain_db < -60
-    assert audio_dac.pass_filter_gain(CUT) is None
+def _with_decimals(values: list[float], decimals: int | None) -> list[float]:
+    """The values rounded to a number of decimals, then to the words the DSP runs"""
+    return [
+        audio_dac.decode_word(
+            audio_dac.pack_coefficient(
+                value if decimals is None else round(value, decimals)
+            )
+        )
+        for value in values
+    ]
+
+
+@pytest.mark.parametrize("decimals", [None, 8])
+@pytest.mark.parametrize("frequency", [10, 15, 20, 30, 40, 80, 500])
+def test_high_pass_is_found(frequency: float, decimals: int | None) -> None:
+    """Rounding leaves some gain at 0 Hz, the most at low frequencies (-54 dB at 30 Hz)."""
+    values = _with_decimals(_rbj("high", frequency), decimals)
+    assert audio_dac.pass_filter_type(values) == "high-pass"
+
+
+@pytest.mark.parametrize("decimals", [None, 8])
+@pytest.mark.parametrize("frequency", [40, 2000, 20000])
+def test_low_pass_is_found(frequency: float, decimals: int | None) -> None:
+    values = _with_decimals(_rbj("low", frequency), decimals)
+    assert audio_dac.pass_filter_type(values) == "low-pass"
 
 
 @pytest.mark.parametrize(
-    ("values", "frequency"), [(HIGH_PASS, "0 Hz"), (LOW_PASS, "48 kHz")]
+    "values",
+    [
+        CUT,
+        BASS_CUT,
+        TREBLE_CUT,
+        _rbj_shelf("low", 20, -12),
+        _rbj_shelf("low", 20, -30),
+        [1.0, 0.0, 0.0, 0.0, 0.0],
+    ],
+)
+def test_other_filters_are_not_pass_filters(values: list[float]) -> None:
+    assert audio_dac.pass_filter_type(_with_decimals(values, 8)) is None
+
+
+@pytest.mark.parametrize(
+    ("values", "filter_type"),
+    [
+        (HIGH_PASS, "high-pass"),
+        (_rbj("high", 30), "high-pass"),
+        (LOW_PASS, "low-pass"),
+    ],
 )
 def test_while_eq_on_pass_filter_is_an_error(
-    values: list[float], frequency: str
+    values: list[float], filter_type: str
 ) -> None:
     config = _config({"coefficients": values})
     with pytest.raises(cv.Invalid) as error:
         audio_dac.validate_raw_biquads(config)
-    message = str(error.value.msg)
-    assert message.startswith("while_eq_on: entry 1 (both): a pass filter (gain ")
-    assert f" at {frequency}): turning EQ off would remove the filter" in message
-    assert message.endswith(
-        "Move it to always_on, or if it is definitely required here, set "
+    assert str(error.value.msg) == (
+        f"while_eq_on: entry 1 is a {filter_type} filter, which may protect your speaker. Turning EQ off would "
+        "remove it. Moving it to always_on is recommended. If it is definitely required here, set "
         "ignore_eq_protection_checks: true"
     )
     assert error.value.path == ["dsp_filters", "while_eq_on", 0]
-
-
-def test_a_filter_that_blocks_completely_shows_below() -> None:
-    """An ideal high pass is exactly 0 at 0 Hz (-inf dB): the message says below -120 dB."""
-    config = _config(
-        {
-            "coefficients": [0.5, -1.0, 0.5, 0.5, 0.0],
-            "channel": "left",
-        }
-    )
-    with pytest.raises(cv.Invalid, match=r"pass filter \(gain below -120 dB at 0 Hz\)"):
-        audio_dac.validate_raw_biquads(config)
 
 
 def test_pass_filter_always_on_is_allowed() -> None:
