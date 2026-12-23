@@ -1,6 +1,4 @@
-#include <chrono>
 #include <cstdint>
-#include <thread>
 
 #include "esphome/core/application.h"
 #include "esphome/core/base_automation.h"
@@ -20,7 +18,7 @@ struct DelayKind {
     Waits() { this->plain.set_delay(one_ms<Ts...>); }
     template<class A> void start_wait(A & /*action*/) {}
     template<class A> void end_wait(A & /*action*/) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      delay(2);
       App.scheduler.call(millis());
     }
     static constexpr ApplyDelayEntry<Ts...> ENTRY{{count_run<Ts...>, count_run<Ts...>}, one_ms<Ts...>};
