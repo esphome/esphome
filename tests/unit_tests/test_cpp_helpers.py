@@ -465,6 +465,16 @@ def test_component_count_reads_the_type_after_define() -> None:
 
 
 @pytest.mark.asyncio
+async def test_component_count_of_a_never_defined_component_raises() -> None:
+    """A LatePvariable that was registered but never defined has no address to list."""
+    ch.CORE.component_ids.add("late_comp")
+    late = cg.LatePvariable(ID("late_comp", is_declaration=True, type=ct.Component))
+    await ch.register_component(late.var, {})
+    with pytest.raises(EsphomeError, match="late_comp has no static address"):
+        await ch.add_component_counts()
+
+
+@pytest.mark.asyncio
 @pytest.mark.usefixtures("stub_component_codegen")
 async def test_component_count_register_after_emit_raises() -> None:
     """A registration after the counts were emitted would be missing from APP_COMPONENT_LIST

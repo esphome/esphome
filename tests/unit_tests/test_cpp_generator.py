@@ -959,6 +959,21 @@ class TestSharedProgmemArray:
         assert cg.is_static_pointer(static)
         assert not cg.is_static_pointer(dynamic)
 
+    def test_require_static_address(self) -> None:
+        CORE.config = {}
+        static = cg.new_Pvariable(
+            ID("static_obj", is_declaration=True, type=ct.esphome_ns.class_("Foo"))
+        )
+        dynamic = cg.Pvariable(ID("dynamic", is_declaration=True, type=ct.uint8), 0)
+        assert cg.require_static_address(
+            static, "to be listed"
+        ) == cg.static_pointer_address(static)
+        with pytest.raises(
+            EsphomeError,
+            match="dynamic must be created with cg.new_Pvariable to be listed",
+        ):
+            cg.require_static_address(dynamic, "to be listed")
+
     def test_alias_keeps_the_storage_address_and_type(self) -> None:
         CORE.config = {}
         foo = ct.esphome_ns.namespace("foo")
