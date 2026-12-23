@@ -338,9 +338,12 @@ def test_reservation_is_filled_once() -> None:
 @pytest.mark.usefixtures("stub_component_codegen")
 def test_unfilled_reservation_fails_the_component_count() -> None:
     """A reservation that never gets its object would drop components, so the build fails."""
+    ch.CORE.component_ids.add("filled")
     ch.reserve_component_registration()
+    # Filled, but waiting behind the first: not one of the missing
+    ch.reserve_component_registration().register(_component_var("filled"))
     ch.CORE.add_job(ch.add_component_counts)
-    with pytest.raises(EsphomeError, match="never got their object"):
+    with pytest.raises(EsphomeError, match="^1 reserved .* never got their object"):
         ch.CORE.flush_tasks()
 
 
