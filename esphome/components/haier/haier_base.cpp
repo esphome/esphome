@@ -223,7 +223,7 @@ haier_protocol::HandlerError HaierClimateBase::timeout_default_handler_(haier_pr
            LOG_STR_ARG(phase_to_string_(this->protocol_phase_)));
   if ((this->protocol_phase_ == ProtocolPhases::SENDING_CONTROL) ||
       (this->protocol_phase_ == ProtocolPhases::SENDING_ACTION_COMMAND)) {
-    this->request_timeout_cleanup_();
+    this->request_timeout_cleanup();
   }
   if (this->protocol_phase_ > ProtocolPhases::IDLE) {
     this->set_phase(ProtocolPhases::IDLE);
@@ -233,7 +233,7 @@ haier_protocol::HandlerError HaierClimateBase::timeout_default_handler_(haier_pr
   return haier_protocol::HandlerError::HANDLER_OK;
 }
 
-void HaierClimateBase::request_timeout_cleanup_() {
+void HaierClimateBase::request_timeout_cleanup() {
   if (this->protocol_phase_ == ProtocolPhases::SENDING_ACTION_COMMAND) {
     this->action_request_.reset();
   } else if (this->protocol_phase_ == ProtocolPhases::SENDING_CONTROL) {

@@ -1584,12 +1584,12 @@ void HonClimate::clear_control_messages_queue_() {
     this->control_messages_queue_.pop();
 }
 
-void HonClimate::request_timeout_cleanup_() {
+void HonClimate::request_timeout_cleanup() {
   if (this->protocol_phase_ == ProtocolPhases::SENDING_CONTROL) {
     this->clear_control_messages_queue_();
     this->clear_quiet_mode_pending_();
   }
-  HaierClimateBase::request_timeout_cleanup_();
+  HaierClimateBase::request_timeout_cleanup();
 }
 
 bool HonClimate::prepare_pending_action() {
