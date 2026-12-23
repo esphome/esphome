@@ -125,18 +125,15 @@ InstanceLock InstanceLock::try_acquire(int delay) {
   }
   // The API only offers a non-blocking try lock, so poll until the delay runs out
   const uint32_t start = millis();
-  if (openthread_api_mutex_try_lock(ot_context) == 0) {
-    return InstanceLock(true);
-  }
-  while (delay > 0 && millis() - start < static_cast<uint32_t>(delay)) {
-    esphome::delay(1);
-    if (millis() - start >= static_cast<uint32_t>(delay)) {
-      return InstanceLock(false);
-    }
+  do {
     if (openthread_api_mutex_try_lock(ot_context) == 0) {
       return InstanceLock(true);
     }
-  }
+    if (delay <= 0) {
+      break;
+    }
+    esphome::delay(1);
+  } while (millis() - start < static_cast<uint32_t>(delay));
   return InstanceLock(false);
 }
 
