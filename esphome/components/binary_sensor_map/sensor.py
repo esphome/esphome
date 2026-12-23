@@ -39,6 +39,7 @@ entry_one_parameter = {
     cv.Required(CONF_VALUE): cv.float_,
 }
 
+
 def _probability(value):
     # The update divides by prior * p(state|true) + (1 - prior) * p(state|false),
     # which is zero for some sensor state when any probability sits exactly on
