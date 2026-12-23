@@ -1,11 +1,11 @@
 #include "../common.h"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
-
-#include "esphome/core/hal.h"
+#include <thread>
 
 namespace esphome::pzemac::testing {
 
@@ -65,7 +65,7 @@ TEST(PZEMACTest, DefaultTimeoutBehaviorDoesNotRepublishReadings) {
   Harness h;
   h.meter.set_update_interval(1);
   h.poll_ok();
-  delay(10);
+  std::this_thread::sleep_for(std::chrono::milliseconds(10));
   EXPECT_FALSE(h.meter.on_no_response(READ_REQUEST));
   h.meter.on_error(READ_REQUEST, modbus::ExceptionCode::ILLEGAL_DATA_ADDRESS);
   h.meter.on_response(READ_REQUEST, SHORT_RESPONSE);
@@ -84,13 +84,13 @@ TEST(PZEMACTest, EnabledTimeoutRepeatsZerosAndRecovers) {
   h.poll_ok();
 
   // The host's millis() uses real time. Leave a margin on both sides of the two-interval deadline.
-  delay(1500);
+  std::this_thread::sleep_for(std::chrono::milliseconds(1500));
   EXPECT_FALSE(h.meter.on_no_response(READ_REQUEST));
   h.expect_updates(1, 1);
   h.expect_valid_readings();
   EXPECT_TRUE(h.meter.status_has_warning());
 
-  delay(600);
+  std::this_thread::sleep_for(std::chrono::milliseconds(600));
   EXPECT_FALSE(h.meter.on_no_response(READ_REQUEST));
   h.expect_updates(2, 1);
   h.expect_zeros();
@@ -114,7 +114,7 @@ TEST(PZEMACTest, ShortModbusReplyAndExceptionTriggerFallback) {
   h.meter.set_update_interval(1);
   h.meter.set_zero_on_timeout(true);
   h.poll_ok();
-  delay(10);
+  std::this_thread::sleep_for(std::chrono::milliseconds(10));
 
   // Send a self-consistent short PDU through the actual Modbus dispatcher.
   h.meter.on_response(READ_REQUEST, SHORT_RESPONSE);
@@ -133,7 +133,7 @@ TEST(PZEMACTest, TimeoutBeforeFirstValidMeasurement) {
   EXPECT_FALSE(h.meter.on_no_response(READ_REQUEST));
   h.expect_updates(0, 0);
   h.meter.set_update_interval(1);
-  delay(10);
+  std::this_thread::sleep_for(std::chrono::milliseconds(10));
   EXPECT_FALSE(h.meter.on_no_response(READ_REQUEST));
   h.expect_updates(1, 0);
   h.expect_zeros();
@@ -155,7 +155,7 @@ TEST(PZEMACTest, EnergyResetFailuresDoNotInvalidateMeasurements) {
   h.meter.set_zero_on_timeout(true);
   h.meter.set_update_interval(1);
   h.poll_ok();
-  delay(10);
+  std::this_thread::sleep_for(std::chrono::milliseconds(10));
   EXPECT_FALSE(h.meter.on_no_response(RESET_REQUEST));
   h.meter.on_error(RESET_REQUEST, modbus::ExceptionCode::ILLEGAL_FUNCTION);
   h.expect_updates(1, 1);
