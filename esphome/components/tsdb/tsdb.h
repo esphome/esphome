@@ -161,16 +161,22 @@ class TsdbComponent final : public PollingComponent {
 #endif
 
   void request_flush() {
+    if (this->refuses_request_("tsdb.flush"))
+      return;
     this->flush_requested_ = true;
     this->enable_loop();
   }
 #ifdef USE_TSDB_DUMP
   void request_dump(uint32_t rows = 0) {
+    if (this->refuses_request_("tsdb.dump"))
+      return;
     this->dump_requested_ = rows == 0 ? this->dump_rows_ : rows;
     this->enable_loop();
   }
 #endif
   void request_clear() {
+    if (this->refuses_request_("tsdb.clear"))
+      return;
     this->clear_requested_ = true;
     this->enable_loop();
   }
@@ -178,6 +184,13 @@ class TsdbComponent final : public PollingComponent {
   bool is_ready() const { return this->db_ != nullptr; }
 
  protected:
+  // True, with a warning, once setup has failed: nothing would ever serve the request.
+  bool refuses_request_(const char *action);
+  // For a lost database: the last values must not pass for current ones.
+  void publish_unknown_stats_();
+#ifdef USE_TSDB_AGGREGATES
+  void publish_unknown_aggregates_();
+#endif
   bool waiting_for_media_();
   // Checks the filesystem and opens the history, once the media is there.
   void start_();
@@ -291,6 +304,7 @@ class TsdbComponent final : public PollingComponent {
   uint32_t writes_{0};
   uint32_t write_errors_{0};
   uint32_t read_errors_{0};
+  uint8_t failed_writes_{0};  // in a row
   uint32_t reopen_errors_{0};
   uint32_t dropped_{0};
   uint32_t dropped_missing_{0};

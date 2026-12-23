@@ -243,6 +243,16 @@ COLUMN_SCHEMA = cv.Schema(
     }
 )
 
+# Both are kept in a uint32. Zero is allowed: it disables the aggregates.
+_validate_aggregate_window = cv.All(
+    cv.positive_time_period_seconds,
+    cv.Range(max=cv.TimePeriod(seconds=0xFFFFFFFF)),
+)
+_validate_aggregate_interval = cv.All(
+    cv.positive_time_period_milliseconds,
+    cv.Range(max=cv.TimePeriod(milliseconds=0xFFFFFFFF)),
+)
+
 CONFIG_SCHEMA = cv.All(
     cv.only_on_esp32,
     # The engines are ESP-IDF components from the registry and the component is
@@ -297,10 +307,10 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Optional(
                 CONF_AGGREGATE_WINDOW, default="1h"
-            ): cv.positive_time_period_seconds,
+            ): _validate_aggregate_window,
             cv.Optional(
                 CONF_AGGREGATE_INTERVAL, default="5min"
-            ): cv.positive_time_period_milliseconds,
+            ): _validate_aggregate_interval,
             # No default: setting it also compiles the dump in for lambda users.
             cv.Optional(CONF_DUMP_ROWS): cv.int_range(min=1, max=1000),
             cv.Required(CONF_COLUMNS): cv.All(
