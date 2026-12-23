@@ -1,8 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <cmath>
-#include <thread>
 
 #include "esphome/components/integration/integration_sensor.h"
 #include "esphome/components/sensor/sensor.h"
@@ -11,7 +9,7 @@
 namespace esphome::integration::testing {
 
 // The integration sensor reads the real millis(), so the tests sleep between readings.
-static void wait_ms(uint32_t ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+static void wait_ms(uint32_t ms) { delay(ms); }
 
 // A NaN reading drops the time base: the first valid reading after the gap only restarts it,
 // so the gap adds nothing, and integration carries on from there.

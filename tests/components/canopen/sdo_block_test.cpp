@@ -1,14 +1,13 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <chrono>
 #include <numeric>
 #include <set>
-#include <thread>
 #include <utility>
 #include <vector>
 
 // canopen.h first: it reads defines.h (the CO_CONFIG_* values) before any CANopenNode header
+#include "esphome/core/hal.h"
 #include "esphome/components/canopen/canopen.h"
 
 #include "301/crc16-ccitt.h"
@@ -123,7 +122,7 @@ class BlockClient {
       if (r.empty()) {
         // the block's last segment was lost: nothing tells the server the block ended but its block timeout
         // (CANopenNode: 70% of the SDO server timeout, 1 s), measured with micros()
-        std::this_thread::sleep_for(std::chrono::milliseconds(800));
+        delay(800);
         r = this->reply();
       }
       EXPECT_EQ(r.size(), 8u);
@@ -206,7 +205,7 @@ TEST(CanopenSdoBlock, SlowWriteDoesNotEndTheNextBlock) {
     int calls{0};
     OdResult od_write(OdStream stream, const void *buf, size_t count, size_t *done) {
       if (++this->calls == 3)
-        std::this_thread::sleep_for(std::chrono::milliseconds(800));
+        delay(800);
       return Domain::od_write(stream, buf, count, done);
     }
   };
@@ -235,7 +234,7 @@ TEST(CanopenSdoBlock, SlowWriteThenLostBlockTail) {
     int calls{0};
     OdResult od_write(OdStream stream, const void *buf, size_t count, size_t *done) {
       if (++this->calls == 3)
-        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        delay(400);
       return Domain::od_write(stream, buf, count, done);
     }
   };
@@ -254,12 +253,12 @@ TEST(CanopenSdoBlock, SlowWriteThenLostBlockTail) {
   EXPECT_EQ(acks[3], 15);
 }
 
-// Only the sub-block timer is compensated for slow writes: other timers keep the wall-clock time, so a download into a
+// Only the sub-block timer is compensated for slow writes: other timers keep the full time, so a download into a
 // handler that's slow on every write doesn't hold back the heartbeat (a peer would take the node for offline).
 TEST(CanopenSdoBlock, SlowWritesKeepTheHeartbeat) {
   struct SlowDomain : Domain {
     OdResult od_write(OdStream stream, const void *buf, size_t count, size_t *done) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      delay(50);
       return Domain::od_write(stream, buf, count, done);
     }
   };
@@ -272,12 +271,11 @@ TEST(CanopenSdoBlock, SlowWritesKeepTheHeartbeat) {
   size_t heartbeats = 0;
   bus.on_send = [&heartbeats](uint32_t can_id) { heartbeats += can_id == 0x710; };
   BlockClient client(hub, bus);
-  const auto start = std::chrono::steady_clock::now();
+  const uint32_t start = millis();
   client.download(0x3000, 0, data);
-  const auto elapsed_ms =
-      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+  const uint32_t elapsed_ms = millis() - start;
   EXPECT_EQ(image.data, data);
-  // one heartbeat per 100 ms of wall-clock time, at most one per loop pass; give or take the pass a write lands in
+  // one heartbeat per 100 ms, at most one per loop pass; give or take the pass a write lands in
   EXPECT_GE(heartbeats, size_t(elapsed_ms / 100 / 2)) << elapsed_ms << " ms";
 }
 
@@ -552,7 +550,7 @@ TEST(CanopenSdoBlock, UploadBurstIsTimeBounded) {
   src.data.assign(500, 0x5A);
   setup_hub(hub, 0x3100, &src, OD_READ);
   BlockClient client(hub, bus);
-  bus.on_send = [](uint32_t) { std::this_thread::sleep_for(std::chrono::milliseconds(4)); };
+  bus.on_send = [](uint32_t) { delay(4); };
   start_block_upload(client);
   hub.loop();
   EXPECT_LT(upload_seqnos(bus).size(), 16u);  // the burst ended after UPLOAD_BURST_US

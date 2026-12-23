@@ -1,12 +1,14 @@
 #include <gtest/gtest.h>
 
 #include <arpa/inet.h>
+#include <chrono>
 #include <cmath>
 #include <csignal>
 #include <cstdint>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <thread>
 #include <unistd.h>
 
 #include "esphome/components/binary_sensor/binary_sensor.h"
@@ -71,6 +73,8 @@ class UartTcpDisconnect : public ::testing::Test {
   }
   // One main loop pass: select() marks readable sockets, then the component runs.
   void pass() {
+    // Until the bridge has a socket to select() on, the wait below does not sleep, and loopback needs a moment
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
     internal::wakeable_delay(5);
     this->tick();
     this->bridge_.loop();

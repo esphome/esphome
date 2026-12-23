@@ -1,4 +1,7 @@
+#include <atomic>
+#include <chrono>
 #include <gtest/gtest.h>
+#include <thread>
 
 #include "esphome/components/logger/logger.h"
 #include "esphome/core/application.h"
@@ -21,6 +24,37 @@ void original_setup() {
   // ========== AUTO GENERATED CODE BEGIN ===========
   // =========== AUTO GENERATED CODE END ============
 }
+
+// The real clock plus the time the main thread skipped. There delay() moves the clock on and returns at once, and each
+// read moves it on a little, so a driver that spins until a deadline gets there quickly. Another thread sleeps for
+// real, and a test that waits for a socket or a thread has to sleep for real too: std::this_thread::sleep_for().
+namespace esphome {
+
+static constexpr uint64_t CLOCK_READ_US = 10;
+static std::atomic<uint64_t> skipped_us{0};
+
+static uint64_t now_us() {
+  if (is_main_loop_thread())
+    skipped_us += CLOCK_READ_US;
+  const auto real = std::chrono::steady_clock::now().time_since_epoch();
+  return std::chrono::duration_cast<std::chrono::microseconds>(real).count() + skipped_us;
+}
+
+static void skip_us(uint64_t us) {
+  if (is_main_loop_thread()) {
+    skipped_us += us;
+  } else {
+    std::this_thread::sleep_for(std::chrono::microseconds(us));
+  }
+}
+
+uint32_t micros() { return static_cast<uint32_t>(now_us()); }
+uint32_t millis() { return static_cast<uint32_t>(now_us() / 1000); }
+uint64_t millis_64() { return now_us() / 1000; }
+void delay(uint32_t ms) { skip_us(ms * 1000ULL); }
+void delayMicroseconds(uint32_t us) { skip_us(us); }
+
+}  // namespace esphome
 
 // The loop clock and current component one test moves must not leak into the next, like CORE.reset() in Python
 class ResetAppListener : public ::testing::EmptyTestEventListener {

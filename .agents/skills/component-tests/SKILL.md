@@ -11,6 +11,18 @@ gtests live in `tests/components/<component>/*.cpp` and run with `script/cpp_uni
 `tests/components/README.md`. Set the loop clock in a test with `LoopBlockingGuard{nullptr, nullptr,
 now_ms}`; the runner resets it before every test.
 
+`millis()`, `micros()` and `delay()` run on a fake clock (`tests/components/main.cpp`), so thousands of tests finish in
+seconds:
+
+- Wait with `delay(ms)`. On the main thread it moves the clock on and returns at once, and every read of the clock moves
+  it on 10 us, so code that spins until a deadline gets there quickly too.
+- Never wait with `std::this_thread::sleep_for()`, `usleep()` or a deadline on `std::chrono::steady_clock`: that is real
+  time, and the fake clock does not skip it.
+- The exception is a wait for something outside the clock, a real socket or another thread. `delay()` gives those no
+  time, so sleep 1 ms at a time until the result is there, with a limit, and say in a comment what it waits for.
+- Time also passes while a test runs, so check a range, not an exact time. A test that needs exact times sets the loop
+  clock itself.
+
 ## Integration tests
 
 `tests/integration/` runs real firmware on the host. Serial components prove timeouts and recovery with the

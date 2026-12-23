@@ -76,6 +76,11 @@ Key methods:
 The function is called after `to_code` has already been set to `None`, so calling
 `enable_codegen()` is a deliberate opt-in.
 
+## Waiting in a test
+
+`millis()`, `micros()` and `delay()` run on a fake clock (see `main.cpp`). Wait with `delay()`: on the main thread it moves
+the clock on and returns at once. Use `std::this_thread::sleep_for()` only to wait for a real socket or another thread.
+
 ## Running component unit tests
 
 (from the repository root)

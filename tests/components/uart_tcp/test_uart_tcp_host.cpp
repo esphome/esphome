@@ -2,11 +2,13 @@
 
 #include <arpa/inet.h>
 #include <cerrno>
+#include <chrono>
 #include <csignal>
 #include <cstdint>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -97,6 +99,8 @@ class UartTcpClient : public ::testing::Test {
   // One main loop pass that started elapsed_ms after the previous one: select()
   // marks readable sockets, then the component runs.
   void pass(uint32_t elapsed_ms = 16) {
+    // Until the bridge has a socket to select() on, the wait below does not sleep, and loopback needs a moment
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
     internal::wakeable_delay(5);
     this->tick(elapsed_ms);
     this->bridge_.loop();

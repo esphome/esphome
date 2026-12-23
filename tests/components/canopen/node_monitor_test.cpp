@@ -1,10 +1,9 @@
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <cstdio>
-#include <thread>
 #include <vector>
 
+#include "esphome/core/hal.h"
 #include "fake_canbus.h"
 
 // Node monitoring (CANopenNode's heartbeat consumer, node events) and the NMT master.
@@ -141,7 +140,7 @@ TEST_P(NodeMonitorTimeoutTest, ReportsOffline) {
     ASSERT_EQ(this->hub_.get_nmt_state(), NMTState::NMT_STATE_STOPPED);
   }
   this->events_.clear();
-  std::this_thread::sleep_for(std::chrono::milliseconds(60));
+  delay(60);
   this->hub_.loop();
   ASSERT_FALSE(this->events_.empty());
   EXPECT_EQ(this->events_.front(), (Event{0x21, NodeEvent::NODE_EVENT_OFFLINE, NMTState::NMT_STATE_UNKNOWN}));
@@ -193,7 +192,7 @@ TEST_F(NodeMonitorTest, QueriesInAnEventSeeTheNewState) {
   hub.frame(0x721, {0x05});
   ASSERT_TRUE(hub.is_node_online(0x21));
   seen.clear();
-  std::this_thread::sleep_for(std::chrono::milliseconds(60));
+  delay(60);
   hub.loop();
   Seen offline = find(NodeEvent::NODE_EVENT_OFFLINE);
   EXPECT_FALSE(offline.online);
