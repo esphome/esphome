@@ -553,6 +553,11 @@ def _final_validate(config):
             raise cv.Invalid(
                 f"'{BOOTLOADER_ADAFRUIT_NRF52_NO_SD}' requires sdk-nrf 2.9.2 or newer"
             )
+        _LOGGER.warning(
+            "'%s' overwrites any installed SoftDevice; reflash the SoftDevice "
+            "before switching back to a SoftDevice bootloader",
+            BOOTLOADER_ADAFRUIT_NRF52_NO_SD,
+        )
     full_config = fv.full_config.get()
     conf = config[CONF_FRAMEWORK]
     advanced = conf[CONF_ADVANCED]

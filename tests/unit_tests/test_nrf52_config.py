@@ -222,6 +222,14 @@ def test_no_sd_bootloader_rejects_unverified_boards(
         nrf52_final_validate(_no_sd_final_config("nrf52833dk/nrf52833"))
 
 
+def test_no_sd_bootloader_warns_about_overwritten_softdevice(
+    _final_validate_ready: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING):
+        nrf52_final_validate(_no_sd_final_config())
+    assert "overwrites any installed SoftDevice" in caplog.text
+
+
 @pytest.mark.parametrize(
     ("version", "allowed"),
     [(cv.Version(2, 9, 1), False), (cv.Version(2, 9, 2), True)],
