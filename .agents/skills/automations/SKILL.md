@@ -90,7 +90,7 @@ the method name, and declare `ESPHOME_FRIEND_GENERATED_SETUP;` in the entity cla
 ```python
 PRESS_LISTENERS = cg.EntityListeners(Button, "press_callback_", [])
 CALLBACKS = (automation.CallbackAutomation(CONF_ON_PRESS, PRESS_LISTENERS),)
-# Another component's listener; it can run before that component's setup(), so the method checks is_ready()
+# May run before the listening component's setup(), so the method checks is_ready()
 PRESS_LISTENERS.register(button, method=(var, MyComponent, "on_press_"), follower=True)
 ```
 

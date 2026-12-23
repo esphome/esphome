@@ -473,11 +473,7 @@ def _open_listeners_data(what: str) -> _EntityListenersData:
 
 
 def add_after_listener_install(expression: Expression | Statement) -> None:
-    """Emit ``expression`` in the generated setup after the listener blocks are installed.
-
-    For a publish from generated code, such as an initial state, that the entity's build-time listeners
-    must see.
-    """
+    """Emit ``expression``, such as an initial publish the listeners must see, after the listeners are installed."""
     _open_listeners_data(str(expression)).after_install.append(statement(expression))
 
 
@@ -532,9 +528,10 @@ class EntityListeners:
         method: tuple[MockObj, MockObjClass, str] | None = None,
         follower: bool = False,
     ) -> None:
-        """Run ``call`` (built with ``parent_ref`` and ``param()``) or ``Class::name`` of ``obj`` for
-        ``method=(obj, Class, "name")``. A ``follower``, such as a listener a component's ``setup()`` used to
-        add, runs after every other listener of the entity; each group runs in the order registered."""
+        """Run ``call`` (built with ``parent_ref`` and ``param()``) or ``method=(obj, Class, "name")``.
+
+        A ``follower`` runs after every other listener of the entity, as one added in ``setup()`` would.
+        """
         if (call is None) == (method is None):
             raise ValueError(f"{self!r}: give one of call and method")
         entry = (
@@ -545,13 +542,13 @@ class EntityListeners:
         self._add_entry(entity, entry, follower)
 
     def add_callback(self, entity: MockObj, function: Expression) -> None:
-        """Call the static ``function``, which takes the parameters as ``_apply_params`` does, for ``entity``."""
+        """Call the static ``function``, whose parameters are as ``_apply_params`` gives them."""
         self._add_entry(entity, self._function_entry(function), False)
 
     def _method_entry(
         self, obj: MockObj, class_: MockObjClass, method: str
     ) -> ArrayInitializer:
-        """Call ``class_::method`` of ``obj`` with the parameters; one shared function serves every ``obj``."""
+        """Call ``class_::method`` of ``obj``; every ``obj`` shares one function."""
         address = require_static_address(obj, "to be a listener; pass a call instead")
         member = UnaryOpExpression("&", getattr(MockObj(class_, "::"), method))
         thunk = MockObj("esphome::callback_method_thunk").template(
@@ -600,8 +597,7 @@ class EntityListeners:
 
 @coroutine_with_priority(AFTER_ALL_JOBS)
 async def _emit_entity_listeners() -> None:
-    """Emit each entity's constant listener blocks and install them once every automation is built, then
-    the statements that must run after."""
+    """Emit and install the listener blocks, then the statements that must run after."""
     data = _entity_listeners_data()
     data.emitted = True
     if data.entries:
@@ -634,8 +630,7 @@ def _emit_blocks(data: _EntityListenersData) -> None:
         types = ", ".join(str(safe_exp(type_)) for type_, _ in listeners.parameters)
         type_ = _FLASH_RECORD.template(RawExpression(f"void({types})"), len(entries))
         records.append((type_, record))
-    # Local to setup(), which the entity types let name their callback managers. A config id such as a
-    # raw_data_id can take the plain name; emitted last, so nothing claims it later
+    # Local to setup(), a friend of the entity types. A config id can already have the plain name
     name = unique_global_id("esphome__listener_blocks", None).id
     members = " ".join(f"{t} r{i};" for i, (t, _) in enumerate(records))
     initializer = ArrayInitializer(*(r for _, r in records))

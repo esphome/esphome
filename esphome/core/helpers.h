@@ -2317,9 +2317,8 @@ template<auto Method, typename T> constexpr BoundMethod<Method, T> bind_method(T
 /// Grow a CallbackManager's backing array to exactly size+1. Defined in helpers.cpp.
 void *callback_manager_grow(void *data, uint16_t size, uint16_t &capacity, size_t elem_size);
 
-/// Header of a LazyCallbackManager block; the callbacks follow it. Read as one 32-bit word, which ESP8266 can
-/// load from flash: the entry count is in the low bits, and FLASH marks a generated block that is never written or
-/// freed.
+/// Header of a LazyCallbackManager block; the callbacks follow it. One 32-bit word, which ESP8266 can load from
+/// flash: the entry count, and FLASH for a generated block, which is never written or freed.
 struct alignas(void *) CallbackBlockHeader {
   static constexpr uint32_t FLASH = 1u << 31;
   uint32_t size_and_flag;
@@ -2327,12 +2326,11 @@ struct alignas(void *) CallbackBlockHeader {
   uint32_t size() const { return this->size_and_flag & ~FLASH; }
   bool is_flash() const { return this->size_and_flag & FLASH; }
 };
-/// Append `count` callbacks (RAM or flash) to a LazyCallbackManager block (null for none), reallocating it.
-/// Defined in helpers.cpp.
+/// Append `count` callbacks to a LazyCallbackManager block (may be null), reallocating it.
 void callback_block_append(CallbackBlockHeader *&block, const void *callbacks, size_t count);
 
 template<typename... X> class LazyCallbackManager;
-/// A generated LazyCallbackManager and the block in flash it starts with, in the layout of a heap block.
+/// A LazyCallbackManager and its flash block, laid out like a heap block.
 template<typename Sig, size_t N> struct FlashCallbackRecord;
 template<typename... Ts, size_t N> struct FlashCallbackRecord<void(Ts...), N> {
   LazyCallbackManager<void(Ts...)> *manager;
@@ -2345,7 +2343,7 @@ struct FlashCallbackRecordHead {
   CallbackBlockHeader header;
 };
 
-/// Install the blocks of `count` consecutive records on their managers. Defined in helpers.cpp.
+/// Install the blocks of `count` consecutive records on their managers.
 void install_flash_callbacks(const void *records, size_t count);
 
 /// A generated listener function's parameter: a reference as it is, a value by const reference.
@@ -2353,11 +2351,11 @@ template<typename T>
 using callback_function_param_t = std::conditional_t<std::is_reference_v<T>, T, const std::remove_cvref_t<T> &>;
 /// A generated listener function; codegen casts to it first so a wrong signature fails to compile.
 template<typename... Ts> using callback_function_t = void (*)(callback_function_param_t<Ts>...);
-/// Shared Callback function for a constant block entry whose ctx is a generated static function.
+/// Callback function for a flash entry whose ctx is a generated static function.
 template<typename... Ts> void callback_function_thunk(void *ctx, Ts... args) {
   reinterpret_cast<callback_function_t<Ts...>>(ctx)(std::forward<Ts>(args)...);
 }
-/// Shared Callback function for a constant block entry whose ctx is a C object; M may be a method of a base of C.
+/// Callback function for a flash entry whose ctx is a C object; M may be a method of a base of C.
 template<typename C, auto M, typename... Ts> void callback_method_thunk(void *ctx, Ts... args) {
   (static_cast<C *>(ctx)->*M)(std::forward<Ts>(args)...);
 }
@@ -2536,7 +2534,7 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
  protected:
   /// Non-template core to avoid code duplication per lambda type.
   void add_(CbType cb) { callback_block_append(this->block_, &cb, 1); }
-  /// Set only by add_() or install_flash_callbacks(), and nothing removes callbacks, so a set block is never empty.
+  /// Callbacks are never removed, so a set block is never empty.
   CallbackBlockHeader *block_{nullptr};
 
  private:
