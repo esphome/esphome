@@ -1097,22 +1097,13 @@ def test_entity_listeners_followers_after_the_others() -> None:
     assert order == sorted(order)
 
 
-def test_entity_listeners_method_of_non_static_object_falls_back_to_a_function() -> (
-    None
-):
-    """Without a static address the method is called, with the parameters, from a generated function."""
-    listeners = key_listeners([(ct.bool_, "state")])
-    listeners.register(
-        static_key("key_a"),
-        method=(cg.MockObj("mqtt_a", "->"), cg.esphome_ns.class_("Mqtt"), "on_state"),
-    )
-    ch.CORE.flush_tasks()
-    text = _blocks()
-    assert "callback_method_thunk" not in text
-    assert "&esphome::callback_function_thunk<bool>" in text
-    assert "static_cast<Mqtt *>(::mqtt_a)->on_state(esphome__arg_state);" in "\n".join(
-        _after_includes()
-    )
+def test_entity_listeners_method_needs_a_constant_address() -> None:
+    """The entry holds the object's address, so an object without one needs a call instead."""
+    with pytest.raises(EsphomeError, match="mqtt_a must be created .*pass a call"):
+        key_listeners().register(
+            static_key("key_a"),
+            method=(cg.MockObj("mqtt_a", "->"), _OBSERVER, "on_state"),
+        )
 
 
 def test_entity_listeners_need_a_constant_address() -> None:

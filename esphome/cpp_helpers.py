@@ -41,12 +41,12 @@ from esphome.cpp_generator import (
     get_variable,
     is_static_pointer,
     new_Pvariable,
+    new_static_function,
     no_static_address_error,
     progmem_lookup_table,
     register_indexed_string,
     require_static_address,
     safe_exp,
-    shared_static_function,
     statement,
     static_function,
     static_pointer_address,
@@ -448,13 +448,6 @@ class _ListenerEntry(NamedTuple):
     follower: bool
 
 
-class _ListenerBlock(NamedTuple):
-    listeners: "EntityListeners"
-    address: str
-    member: str
-    entries: list[ArrayInitializer]
-
-
 @dataclass
 class _EntityListenersData:
     entries: list[_ListenerEntry] = field(default_factory=list)
@@ -513,9 +506,6 @@ class EntityListeners:
         self.parameters: TemplateArgsType = [
             (type_, _arg(arg)) for type_, arg in parameters
         ]
-        types = ", ".join(str(safe_exp(type_)) for type_, _ in parameters)
-        # The callback signature, such as void(bool)
-        self.signature = f"void({types})"
 
     def __repr__(self) -> str:
         return f"EntityListeners '{self.entity_type}::{self._member}'"
@@ -550,7 +540,7 @@ class EntityListeners:
         entry = (
             self._call_entry(entity, call)
             if method is None
-            else self._method_entry(entity, *method)
+            else self._method_entry(*method)
         )
         self._add_entry(entity, entry, follower)
 
@@ -559,19 +549,10 @@ class EntityListeners:
         self._add_entry(entity, self._function_entry(function), False)
 
     def _method_entry(
-        self, entity: MockObj, obj: MockObj, class_: MockObjClass, method: str
+        self, obj: MockObj, class_: MockObjClass, method: str
     ) -> ArrayInitializer:
-        """Call ``class_::method`` of ``obj`` with the parameters for ``entity``; one shared function serves
-        every static ``obj``."""
-        if (address := static_pointer_address(obj)) is None:
-            from esphome.automation import parent_ref
-
-            # Through class_, as the static path calls it
-            target = StaticCastExpression(class_.operator("ptr"), parent_ref(obj))
-            call = getattr(MockObj(target, "->"), method)(
-                *(MockObj(arg) for _, arg in self.parameters)
-            )
-            return self._call_entry(entity, call)
+        """Call ``class_::method`` of ``obj`` with the parameters; one shared function serves every ``obj``."""
+        address = require_static_address(obj, "to be a listener; pass a call instead")
         member = UnaryOpExpression("&", getattr(MockObj(class_, "::"), method))
         thunk = MockObj("esphome::callback_method_thunk").template(
             class_, member, *self._types
@@ -597,13 +578,12 @@ class EntityListeners:
     ) -> ArrayInitializer:
         from esphome.automation import _apply_params
 
-        function = shared_static_function(
+        # Never shared: a lambda in the call may keep static state
+        function = new_static_function(
             f"esphome__{entity}__listener",
             void,
             _apply_params(self.parameters),
             [statement(call)],
-            # A lambda in the call may keep static state
-            share=False,
         )
         return self._function_entry(function)
 
@@ -631,30 +611,28 @@ async def _emit_entity_listeners() -> None:
 
 
 def _emit_blocks(data: _EntityListenersData) -> None:
-    blocks: dict[tuple[str, str], _ListenerBlock] = {}
+    blocks: dict[tuple[str, str], tuple[EntityListeners, list[ArrayInitializer]]] = {}
     # Stable, so each group keeps the order added
     for entry in sorted(data.entries, key=lambda entry: entry.follower):
         member = entry.listeners.resolve_member()
         # A cg.Pvariable alias has the address of the object it names
         if (address := static_pointer_address(entry.entity)) is None:
             raise no_static_address_error(entry.entity)
-        blocks.setdefault(
-            (address, member), _ListenerBlock(entry.listeners, address, member, [])
-        ).entries.append(entry.entry)
+        _, entries = blocks.setdefault((address, member), (entry.listeners, []))
+        entries.append(entry.entry)
     records: list[tuple[MockObj, ArrayInitializer]] = []
-    for block in blocks.values():
-        count = len(block.entries)
+    for (address, member), (listeners, entries) in blocks.items():
         owner = StaticCastExpression(
-            block.listeners.entity_type.operator("ptr"),
-            RawExpression(block.address),
+            listeners.entity_type.operator("ptr"), RawExpression(address)
         )
-        manager = UnaryOpExpression("&", getattr(MockObj(owner, "->"), block.member))
+        manager = UnaryOpExpression("&", getattr(MockObj(owner, "->"), member))
         record = ArrayInitializer(
             manager,
-            ArrayInitializer(BinOpExpression(_FLASH_FLAG, "|", count)),
-            ArrayInitializer(*block.entries),
+            ArrayInitializer(BinOpExpression(_FLASH_FLAG, "|", len(entries))),
+            ArrayInitializer(*entries),
         )
-        type_ = _FLASH_RECORD.template(RawExpression(block.listeners.signature), count)
+        types = ", ".join(str(safe_exp(type_)) for type_, _ in listeners.parameters)
+        type_ = _FLASH_RECORD.template(RawExpression(f"void({types})"), len(entries))
         records.append((type_, record))
     # Local to setup(), which the entity types let name their callback managers. A config id such as a
     # raw_data_id can take the plain name; emitted last, so nothing claims it later
