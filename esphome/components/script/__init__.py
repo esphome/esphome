@@ -304,8 +304,8 @@ async def script_wait_action_to_code(config, action_id, template_arg, args):
     # Declared when the plan is emitted, but registered where it is in the YAML
     registration = cg.reserve_component_registration()
 
-    def emit(id_: ID) -> MockObj:
-        var = cg.new_Pvariable(id_, wait_args, paren)
+    def emit() -> MockObj:
+        var = cg.new_Pvariable(action_id, wait_args, paren)
         registration.register(var)
         return var
 
@@ -322,11 +322,7 @@ async def script_wait_action_to_code(config, action_id, template_arg, args):
         registration.register(var)
         return var
 
-    if (
-        collected := automation.collect_async_action(action_id, emit, emit_folded)
-    ) is not None:
-        return collected
-    return emit(action_id)
+    return automation.collect_async_action(action_id, emit, emit_folded)
 
 
 automation.register_apply_condition(

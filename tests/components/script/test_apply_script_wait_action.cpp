@@ -4,17 +4,13 @@
 
 #include "esphome/components/script/script.h"
 
+#include "fake_script.h"
+
 // The Before/After, stop and restart cases are the typed tests in core/test_apply_async_action.cpp; these cover what
 // only script.wait does.
 namespace esphome::script::testing {
 
 namespace {
-
-class FakeScript {
- public:
-  bool is_running() const { return this->running; }
-  bool running{true};
-};
 
 void log_before(const uint8_t & /*running*/, std::vector<int> *const &log) { log->push_back(1); }
 void log_after(const uint8_t & /*running*/, std::vector<int> *const &log) { log->push_back(2); }

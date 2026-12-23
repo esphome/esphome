@@ -338,6 +338,7 @@ template<class C, typename... Ts> class ScriptWaitAction : public ScriptWaitActi
 
  protected:
   friend ScriptWaitActionBase<C, Ts...>;
+  void resume(const Ts &...x) override { this->play_next_(x...); }
   C *wait_value_(const Ts &...x) const { return this->script_; }
 
   C *script_;
@@ -352,9 +353,10 @@ template<class C, typename... Ts> struct ApplyScriptWaitEntry : ApplyAsyncFns<Ts
 /// A script.wait with the merged runs before and after it; its script is in the flash entry, not in RAM.
 template<class C, typename... Ts>
 class ApplyScriptWaitAction final
-    : public ApplyAsyncAction<ScriptWaitActionBase<C, Ts...>, ApplyScriptWaitEntry<C, Ts...>, Ts...> {
+    : public ApplyQueuedAsyncAction<ScriptWaitActionBase<C, Ts...>, ApplyScriptWaitEntry<C, Ts...>, Ts...> {
  public:
-  using ApplyAsyncAction<ScriptWaitActionBase<C, Ts...>, ApplyScriptWaitEntry<C, Ts...>, Ts...>::ApplyAsyncAction;
+  using ApplyQueuedAsyncAction<ScriptWaitActionBase<C, Ts...>, ApplyScriptWaitEntry<C, Ts...>,
+                               Ts...>::ApplyQueuedAsyncAction;
 
   void loop() override { this->loop_for_(this->entry_->script); }
 };

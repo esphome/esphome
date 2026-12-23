@@ -10,7 +10,12 @@ import re
 
 import pytest
 
-from tests.component_tests.helpers import async_functions, constructed, function_body
+from tests.component_tests.helpers import (
+    async_functions,
+    constructed,
+    fold_entry,
+    function_body,
+)
 
 CONFIG = "tests/component_tests/script/test_script_codegen.yaml"
 
@@ -287,10 +292,7 @@ def test_wait_until_timeout_is_in_the_fold_entry(
     """A folded wait_until's 2 s timeout is in its flash entry, not set at boot."""
     main_cpp = generate_main(CONFIG)
     (wait,) = _actions_of(main_cpp, _automation(main_cpp, "wait_both"))
-    entry = re.match(
-        r"ApplyWaitUntilAction<>\((\w+),", constructed(main_cpp, wait)
-    ).group(1)
-    assert re.search(rf"\b{entry}\[\] PROGMEM = .*?return 2000;", main_cpp, re.DOTALL)
+    assert "return 2000;" in fold_entry(main_cpp, wait, "ApplyWaitUntilAction")
     assert f"{wait}->set_timeout_value(" not in main_cpp
 
 
@@ -317,23 +319,23 @@ def test_wait_until_without_runs_is_plain_from_the_plan(
 
 # Scripts whose actions are all waits that register a component
 REGISTRATION_ORDER_CASES = [
-    pytest.param("wait_then_script_wait", 2, id="wait_until_then_script_wait"),
-    pytest.param("order_script_wait_then_wait", 2, id="script_wait_then_wait_until"),
-    pytest.param("order_folded_then_plain", 2, id="folded_then_plain"),
-    pytest.param("order_named_then_folded", 2, id="own_id_then_folded"),
-    pytest.param("order_folded_script_waits", 2, id="folded_script_waits"),
+    pytest.param("wait_then_script_wait", id="wait_until_then_script_wait"),
+    pytest.param("order_script_wait_then_wait", id="script_wait_then_wait_until"),
+    pytest.param("order_folded_then_plain", id="folded_then_plain"),
+    pytest.param("order_named_then_folded", id="own_id_then_folded"),
+    pytest.param("order_folded_script_waits", id="folded_script_waits"),
 ]
 
 
-@pytest.mark.parametrize(("script", "waits"), REGISTRATION_ORDER_CASES)
+@pytest.mark.parametrize("script", REGISTRATION_ORDER_CASES)
 def test_waits_register_in_yaml_order(
-    generate_main: Callable[[str | Path], str], script: str, waits: int
+    generate_main: Callable[[str | Path], str], script: str
 ) -> None:
     """Every wait registers its component where it is in the YAML, as on dev, even one declared later as a fold."""
     main_cpp = generate_main(CONFIG)
     actions = _actions_of(main_cpp, _automation(main_cpp, script))
     registrations = [_registration(main_cpp, action) for action in actions]
-    assert len(registrations) == waits
+    assert len(registrations) == 2
     assert registrations == sorted(registrations)
 
 
@@ -347,12 +349,7 @@ def test_wait_until_takes_only_the_run_after(
     assert none == "nullptr"
     assert '"WAIT_UNTIL only after"' in function_body(main_cpp, after)
     # No timeout: the entry's last field is nullptr
-    entry = re.match(
-        r"ApplyWaitUntilAction<>\((\w+),", constructed(main_cpp, wait)
-    ).group(1)
-    assert re.search(
-        rf"\b{entry}\[\] PROGMEM = \{{\{{\{{\w+, \w+\}}, nullptr\}}\}};", main_cpp
-    )
+    assert fold_entry(main_cpp, wait, "ApplyWaitUntilAction").endswith("}, nullptr}}")
 
 
 def test_manual_automation_id(generate_main) -> None:
