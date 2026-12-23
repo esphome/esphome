@@ -772,7 +772,8 @@ def validate_printf(value: ConfigType) -> ConfigType:
     [cCdiouxXeEfgGaAnpsSZ]              # type
     )
     """
-    matches = re.findall(cfmt, value[CONF_FORMAT], flags=re.VERBOSE)
+    # The flag class matches a space, so "100%% done" would count as "% d"
+    matches = re.findall(cfmt, value[CONF_FORMAT].replace("%%", ""), flags=re.VERBOSE)
     if len(matches) != len(value[CONF_ARGS]):
         raise cv.Invalid(
             f"Found {len(matches)} printf-patterns ({', '.join(matches)}), but {len(value[CONF_ARGS])} args were given!"

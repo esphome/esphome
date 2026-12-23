@@ -1780,6 +1780,11 @@ def validate_bytes(value):
 
     mantissa = int(match.group(1))
     if match.group(2) not in METRIC_SUFFIXES:
+        # Not accepted as kilo: storage uses uppercase K for 1024
+        if match.group(2) == "K":
+            raise Invalid(
+                "Invalid metric suffix K; the kilo prefix is lowercase, use kB"
+            )
         raise Invalid(f"Invalid metric suffix {match.group(2)}")
     multiplier = METRIC_SUFFIXES[match.group(2)]
     if multiplier < 1:
