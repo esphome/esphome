@@ -489,7 +489,7 @@ void TAS58xx::loop() {
     if (this->eq_pending_())
       return;  // Next loop call writes the next item
 
-    // EQ written: check the DSP is still in Play
+    // Last item written: check the DSP is still in Play
     if (!this->read_power_state_(power_state)) {
       this->mark_eq_pending_();  // DSP may not have retained the EQ writes
       this->eq_write_failed_();
