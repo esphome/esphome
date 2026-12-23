@@ -5,6 +5,7 @@
 #include <array>
 #include <map>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "esphome/components/tas58xx/tas58xx.h"
@@ -21,9 +22,12 @@ static constexpr uint8_t HIZ = 0x02;
 static constexpr uint8_t GLOBAL_FAULT1 = 0x71;
 static constexpr uint8_t BQ_WR_ERROR = 0x40;
 static constexpr uint8_t FAULT_CLEAR = 0x78;
+static constexpr uint8_t BQ_WR_CTRL1 = 0x5C;
+static constexpr size_t BIQUAD_BYTES = 20;
 
 // The chip's books and pages: register 0x00 selects the page in every book, 0x7F on page 0 selects the book. The
-// register pointer moves on after every byte. Writes can be made to fail or to take time.
+// register pointer moves on after every byte. EQ bytes are stored per complete biquad, from the address of its first
+// byte. Writes can be made to fail or to take time.
 class DspBus final : public i2c::I2CBus {
  public:
   using Key = std::tuple<uint8_t, uint8_t, uint8_t>;  // book, page, register
@@ -46,9 +50,9 @@ class DspBus final : public i2c::I2CBus {
       this->fail_eq_page_select = 0;
       return i2c::ERROR_NOT_ACKNOWLEDGED;
     }
-    // The next select of the control book fails once
-    if (size == 2 && reg == 0x7F && this->fail_control_select && data[1] == 0) {
-      this->fail_control_select = false;
+    // The next selects of the control book fail
+    if (size == 2 && reg == 0x7F && this->fail_control_selects > 0 && data[1] == 0) {
+      this->fail_control_selects--;
       return i2c::ERROR_NOT_ACKNOWLEDGED;
     }
     // The next select of the EQ book fails once
@@ -70,10 +74,16 @@ class DspBus final : public i2c::I2CBus {
         this->page = data[i];
       } else if (reg == 0x7F && this->page == 0) {
         this->book = data[i];
+      } else if (this->book == EQ_BOOK) {
+        this->biquad_bytes_.emplace_back(Key{this->book, this->page, reg}, data[i]);
+        if (this->biquad_bytes_.size() == BIQUAD_BYTES)
+          this->store_biquad_();
       } else {
         this->memory[{this->book, this->page, reg}] = data[i];
       }
     }
+    if (size == 2 && this->book == 0 && this->page == 0 && data[0] == BQ_WR_CTRL1 && data[1] == 1)
+      this->biquad_bytes_.clear();
     // BQ_WR_ERROR tells whether the DSP rejected the most recent EQ data write
     if (size > 1 && this->book == EQ_BOOK && reg_written(data[0])) {
       uint8_t &global_fault1 = this->memory[{0, 0, GLOBAL_FAULT1}];
@@ -114,12 +124,24 @@ class DspBus final : public i2c::I2CBus {
   bool fail_mixer{false};
   uint8_t fail_eq_page_select{0};   // Page in the EQ book whose next select fails once; 0 for none
   bool fail_eq_book_select{false};  // The next select of the EQ book fails once
-  bool fail_control_select{false};  // The next select of the control book fails once
-  int reads_left{-1};               // Reads that succeed before the rest fail; -1 for all
+  int fail_control_selects{0};      // Selects of the control book that fail
+  bool fail_first_coef{false};
+  int reads_left{-1};  // Reads that succeed before the rest fail; -1 for all
   bool fail_reads{false};
   int bq_wr_errors{0};  // EQ data writes that set BQ_WR_ERROR
 
  protected:
+  void store_biquad_() {
+    auto [book, page, reg] = this->biquad_bytes_.front().first;
+    for (const auto &byte : this->biquad_bytes_) {
+      this->memory[{book, page, reg}] = byte.second;
+      if (++reg == 0x80) {
+        page++;
+        reg = 0x08;
+      }
+    }
+    this->biquad_bytes_.clear();
+  }
   // A data register, not the page or book select
   static bool reg_written(uint8_t reg) { return reg != 0x00 && reg != 0x7F; }
   bool fails_(uint8_t reg) {
@@ -135,8 +157,12 @@ class DspBus final : public i2c::I2CBus {
                          (this->book == 0x8C && this->page == 0x0B && reg == 0x28);
     const bool ctrl_2 = this->book == 0 && this->page == 0 && reg == DEVICE_CTRL_2;
     const bool mixer = this->book == 0x8C && this->page == 0x29 && reg == 0x18;
-    return (control && this->fail_eq_control) || (ctrl_2 && this->fail_device_ctrl_2) || (mixer && this->fail_mixer);
+    const bool first_coef = this->book == 0 && this->page == 0 && reg == BQ_WR_CTRL1;
+    return (first_coef && this->fail_first_coef) || (control && this->fail_eq_control) ||
+           (ctrl_2 && this->fail_device_ctrl_2) || (mixer && this->fail_mixer);
   }
+
+  std::vector<std::pair<Key, uint8_t>> biquad_bytes_;  // Of a biquad that is not complete yet
 };
 
 class TestTAS58xx final : public TAS58xx {

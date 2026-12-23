@@ -35,9 +35,11 @@ static constexpr uint8_t TAS58XX_DIG_VOL_0DB = 0x30;
 static constexpr uint8_t TAS58XX_DIG_VOL_MINUS_103DB = 0xFE;
 static constexpr uint8_t TAS58XX_AGAIN = 0x54;  // 0x00 = 0 dB to 0x1F = -15.5 dB in 0.5 dB steps
 static constexpr uint8_t TAS58XX_AGAIN_MINUS_15_5DB = 0x1F;
-static constexpr uint8_t TAS58XX_GPIO_CTRL = 0x60;        // ADR_PIN_CTRL on TAS5805M: output enable, bit n for pin n
-static constexpr uint8_t TAS58XX_GPIO0_SEL = 0x61;        // ADR_PIN_CONFIG on TAS5805M: pin n is selected at 0x61 + n
-static constexpr uint8_t TAS58XX_GPIO_SEL_FAULTZ = 0x0B;  // pin function: FAULTZ output
+static constexpr uint8_t TAS58XX_BQ_WR_CTRL1 = 0x5C;
+static constexpr uint8_t TAS58XX_BQ_WR_FIRST_COEF = 0x01;  // The next coefficient is the first of a biquad
+static constexpr uint8_t TAS58XX_GPIO_CTRL = 0x60;         // ADR_PIN_CTRL on TAS5805M: output enable, bit n for pin n
+static constexpr uint8_t TAS58XX_GPIO0_SEL = 0x61;         // ADR_PIN_CONFIG on TAS5805M: pin n is selected at 0x61 + n
+static constexpr uint8_t TAS58XX_GPIO_SEL_FAULTZ = 0x0B;   // pin function: FAULTZ output
 static constexpr uint8_t TAS58XX_POWER_STATE = 0x68;
 static constexpr uint8_t TAS58XX_CHAN_FAULT = 0x70;  // GLOBAL_FAULT1, GLOBAL_FAULT2 and OT_WARNING follow
 static constexpr uint8_t TAS58XX_FAULT_REGISTER_COUNT = 4;
@@ -410,6 +412,10 @@ bool TAS58xx::write_next_eq_item_() {
     // No biquad is written before the EQ control
     if (!this->write_dsp_bytes_(model.eq_control_book, model.eq_control_page, model.eq_control_register,
                                 model.eq_control_on, model.eq_control_length))
+      return false;
+    // Start at a first coefficient, also after a write that stopped inside a biquad
+    if (!this->return_to_book0_page0_() || !this->write_byte(TAS58XX_BQ_WR_CTRL1, TAS58XX_BQ_WR_FIRST_COEF) ||
+        !this->write_byte(TAS58XX_BQ_WR_CTRL1, 0))
       return false;
     this->eq_control_written_ = true;
     return true;

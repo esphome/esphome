@@ -130,11 +130,14 @@ TEST(TAS58xxRawBiquads, MixerFirstThenEqControlThenBiquads) {
     if (write.reg != DEVICE_CTRL_2)
       order.emplace_back(write.book, write.page, write.reg);
   }
-  ASSERT_EQ(order.size(), 4u);
-  EXPECT_EQ(order[0], std::make_tuple(0x8C, 0x29, 0x18));  // mixer
-  EXPECT_EQ(order[1], std::make_tuple(0x00, 0x00, 0x66));  // EQ control
-  EXPECT_EQ(order[2], std::make_tuple(EQ_BOOK, 0x24, 0x18));
-  EXPECT_EQ(order[3], std::make_tuple(EQ_BOOK, 0x26, 0x54));
+  ASSERT_EQ(order.size(), 6u);
+  EXPECT_EQ(order[0], std::make_tuple(0x8C, 0x29, 0x18));         // mixer
+  EXPECT_EQ(order[1], std::make_tuple(0x00, 0x00, 0x66));         // EQ control
+  EXPECT_EQ(order[2], std::make_tuple(0x00, 0x00, BQ_WR_CTRL1));  // set, then cleared
+  EXPECT_EQ(order[3], std::make_tuple(0x00, 0x00, BQ_WR_CTRL1));
+  EXPECT_EQ(amp.bus.at(0, 0, BQ_WR_CTRL1), 0);
+  EXPECT_EQ(order[4], std::make_tuple(EQ_BOOK, 0x24, 0x18));
+  EXPECT_EQ(order[5], std::make_tuple(EQ_BOOK, 0x26, 0x54));
 }
 
 TEST(TAS58xxRawBiquads, NoBiquadWhileEqControlFails) {
@@ -416,7 +419,7 @@ TEST(TAS58xxRawBiquads, VolumeChangeBetweenCallsGoesToTheControlBook) {
   amp.setup();
   start_audio(amp);
   amp.loop();
-  EXPECT_NE(amp.bus.book, 0);  // the book of the EQ control stays selected between calls
+  EXPECT_EQ(amp.bus.book, 0);  // the control port is selected between calls
   amp.bus.writes.clear();
   EXPECT_TRUE(amp.amp.set_volume(0.5f));
   ASSERT_EQ(amp.bus.writes.size(), 1u);
@@ -434,7 +437,7 @@ TEST(TAS58xxRawBiquads, DeactivateAndActivateBetweenCallsGoToTheControlBook) {
   amp.setup();
   start_audio(amp);
   amp.loop();
-  EXPECT_NE(amp.bus.book, 0);  // the book of the EQ control stays selected between calls
+  EXPECT_EQ(amp.bus.book, 0);  // the control port is selected between calls
   amp.bus.writes.clear();
   amp.amp.deactivate();
   amp.amp.activate();
@@ -623,6 +626,54 @@ TEST(TAS58xxRawBiquads, FailedPageSelectStopsAndReturnsToControlPort) {
   EXPECT_EQ(biquad_at(amp.bus, 0x24, 0x7C), BYTES_A);
 }
 
+// The first write stops inside a biquad; the retry still stores every biquad at its address
+TEST(TAS58xxRawBiquads, RetryAfterAnIncompleteBiquadStoresEveryBiquad) {
+  for (const ModelInfo *model : {&TAS5805M_MODEL, &TAS5825M_MODEL}) {
+    Amp amp(model);
+    for (uint8_t bq = 0; bq < TAS58XX_BIQUADS_PER_CHANNEL; bq++)
+      amp.amp.add_raw_biquad(bq, bq, WORDS_A);
+    amp.setup();
+    amp.bus.fail_eq_page_select = model->biquad_page + 1;
+    start_audio(amp);
+    amp.loop_until_idle();
+    EXPECT_TRUE(amp.amp.status_has_warning());
+    EXPECT_TRUE(amp.bus.chip_muted());
+
+    amp.amp.update();
+    amp.loop_until_idle();
+    EXPECT_FALSE(amp.bus.chip_muted());
+    uint8_t page = model->biquad_page;
+    uint8_t reg = model->biquad_register;
+    for (uint8_t position = 0; position < 2 * TAS58XX_BIQUADS_PER_CHANNEL; position++) {
+      EXPECT_EQ(biquad_at(amp.bus, page, reg), BYTES_A) << int(position);
+      reg += 20;
+      if (reg >= 0x80) {
+        page++;
+        reg -= 0x78;
+      }
+    }
+  }
+}
+
+TEST(TAS58xxRawBiquads, FailedFirstCoefficientWriteKeepsTheHold) {
+  Amp amp(&TAS5805M_MODEL);
+  amp.amp.add_raw_biquad(0, 0, WORDS_A);
+  amp.setup();
+  amp.bus.fail_first_coef = true;
+  start_audio(amp);
+  amp.loop_until_idle();
+  EXPECT_EQ(amp.bus.eq_writes(), 0u);
+  EXPECT_TRUE(amp.amp.status_has_warning());
+  EXPECT_TRUE(amp.bus.chip_muted());
+
+  amp.bus.fail_first_coef = false;
+  amp.amp.update();
+  amp.loop_until_idle();
+  EXPECT_EQ(amp.bus.eq_writes(), 2u);
+  EXPECT_FALSE(amp.amp.status_has_warning());
+  EXPECT_FALSE(amp.bus.chip_muted());
+}
+
 TEST(TAS58xxRawBiquads, PowerStateReadFailureWritesNothing) {
   Amp amp(&TAS5805M_MODEL);
   amp.amp.add_raw_biquad(0, 0, WORDS_A);
@@ -701,14 +752,14 @@ TEST(TAS58xxRawBiquads, FailedReturnToControlPortFailsTheStatusReadAndRecovers) 
   amp.amp.add_raw_biquad(0, 0, WORDS_A);
   amp.setup();
   start_audio(amp);
-  amp.loop();  // the book of the EQ control stays selected
-  amp.bus.fail_control_select = true;
+  amp.bus.fail_control_selects = 3;
+  amp.loop();  // neither the EQ write nor its cleanup returns to the control port
   amp.amp.update();
   EXPECT_TRUE(amp.amp.status_has_warning());
 
   amp.amp.update();
-  EXPECT_FALSE(amp.amp.status_has_warning());
   amp.loop_until_idle();
+  EXPECT_FALSE(amp.amp.status_has_warning());
   EXPECT_FALSE(amp.amp.eq_force_mute());
 }
 
@@ -717,12 +768,11 @@ TEST(TAS58xxRawBiquads, FailedReturnToControlPortRefusesTheVolumeChange) {
   amp.amp.add_raw_biquad(0, 0, WORDS_A);
   amp.setup();
   start_audio(amp);
-  amp.loop();  // the book of the EQ control stays selected
-  amp.bus.fail_control_select = true;
+  amp.bus.fail_control_selects = 3;
+  amp.loop();  // neither the EQ write nor its cleanup returns to the control port
   EXPECT_FALSE(amp.amp.set_volume(0.5f));
   EXPECT_NE(amp.amp.volume(), 0.5f);
   EXPECT_TRUE(amp.amp.set_volume(0.5f));
-  amp.loop_until_idle();
 }
 
 TEST(TAS58xxRawBiquads, StatusReadFailureAfterAFailedEqWriteKeepsTheWarning) {
