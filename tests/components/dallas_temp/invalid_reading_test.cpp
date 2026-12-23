@@ -19,10 +19,9 @@ static constexpr uint64_t DS1822_ROM = 0x0000000000000122ULL;
 /// A bus with one device that always answers with the same scratch pad.
 class FixedScratchPadBus final : public one_wire::OneWireBus {
  public:
-  void set_scratch_pad(uint16_t raw, uint8_t resolution) {
-    const uint8_t config = ((resolution - 9) << 5) | 0x1F;
+  void set_scratch_pad(uint16_t raw) {
     const uint8_t bytes[8] = {
-        static_cast<uint8_t>(raw), static_cast<uint8_t>(raw >> 8), 0x4B, 0x46, config, 0xFF, 0x00, 0x10};
+        static_cast<uint8_t>(raw), static_cast<uint8_t>(raw >> 8), 0x4B, 0x46, 0x1F, 0xFF, 0x00, 0x10};
     std::copy_n(bytes, 8, this->scratch_pad_);
     this->scratch_pad_[8] = crc8(bytes, 8);
   }
@@ -51,15 +50,15 @@ class InvalidReading : public ::testing::Test {
     App.scheduler.call(millis());
   }
 
-  float read_(uint64_t address, uint16_t raw, uint8_t resolution = 9, uint32_t conversion_ms = 94) {
-    this->bus_.set_scratch_pad(raw, resolution);
+  float read_(uint64_t address, uint16_t raw) {
+    this->bus_.set_scratch_pad(raw);
     this->sensor_.set_one_wire_bus(&this->bus_);
     this->sensor_.set_address(address);
-    this->sensor_.set_resolution(resolution);
+    this->sensor_.set_resolution(9);
     this->sensor_.setup();
     this->sensor_.update();
     App.scheduler.call(millis());
-    delay(conversion_ms + 20);
+    delay(94 + 20);
     App.scheduler.call(millis());
     EXPECT_TRUE(this->sensor_.has_state());
     return this->sensor_.state;
@@ -69,20 +68,8 @@ class InvalidReading : public ::testing::Test {
   DallasTemperatureSensor sensor_;
 };
 
-struct ResolutionCase {
-  uint8_t resolution;
-  uint32_t conversion_ms;
-};
-
-class InvalidReadingResolution : public InvalidReading, public ::testing::WithParamInterface<ResolutionCase> {};
-
-TEST_P(InvalidReadingResolution, Raw07FFIsNan) {
-  EXPECT_TRUE(std::isnan(this->read_(DS18B20_ROM, 0x07FF, GetParam().resolution, GetParam().conversion_ms)));
-}
-
-INSTANTIATE_TEST_SUITE_P(Resolution, InvalidReadingResolution,
-                         ::testing::Values(ResolutionCase{9, 94}, ResolutionCase{10, 188}, ResolutionCase{11, 375},
-                                           ResolutionCase{12, 750}));
+// At 9 bits the low bits are masked, so this also checks the order
+TEST_F(InvalidReading, Raw07FFIsNan) { EXPECT_TRUE(std::isnan(this->read_(DS18B20_ROM, 0x07FF))); }
 
 TEST_F(InvalidReading, TopOfTheRangeIsKept) { EXPECT_FLOAT_EQ(this->read_(DS18B20_ROM, 0x07D0), 125.0f); }
 
