@@ -5,9 +5,9 @@ import pytest
 from esphome import config_validation as cv
 from esphome.components.micro_wake_word import (
     _GIT_SHORTHAND_RE,
-    _validate_model_source,
-    CONFIG_SCHEMA,
     CONF_MODELS,
+    CONFIG_SCHEMA,
+    _validate_model_source,
 )
 from esphome.const import PlatformFramework
 from tests.component_tests.types import SetCoreConfigCallable

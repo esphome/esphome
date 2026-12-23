@@ -344,6 +344,7 @@ def _validate_model_source(value):
         return _source_from_git_file(git_file)
     return MODEL_SOURCE_SCHEMA(value)
 
+
 MODEL_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_ID): cv.declare_id(WakeWordModel),
