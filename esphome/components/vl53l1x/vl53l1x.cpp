@@ -267,8 +267,8 @@ void VL53L1XSensor::fail_at_default_address_(const LogString *message) {
   this->mark_failed(message);
 }
 
-bool VL53L1XSensor::wait_for_boot_() {
-  for (uint8_t i = 0; i < 100; i++) {
+bool VL53L1XSensor::wait_for_boot_(uint8_t attempts) {
+  for (uint8_t i = 0; i < attempts; i++) {
     uint8_t status;
     if (this->read_byte_reg16(FIRMWARE_SYSTEM_STATUS, &status) && (status & 0x01))
       return true;
@@ -399,7 +399,9 @@ void VL53L1XSensor::maybe_recover_() {
 // pin (or a soft re-init when there is none) brings it back without a reboot.
 void VL53L1XSensor::recover_() {
   this->recoveries_++;
-  if (this->enable_pin_ != nullptr) {
+  const uint8_t final_address = this->address_;
+  const bool power_cycled = this->enable_pin_ != nullptr;
+  if (power_cycled) {
     ESP_LOGW(TAG, "No measurement for %u cycles - power-cycling the sensor", this->max_timeouts_);
     this->enable_pin_->digital_write(false);
     delay(4);
@@ -409,20 +411,25 @@ void VL53L1XSensor::recover_() {
     ESP_LOGW(TAG, "No measurement for %u cycles - re-initializing the sensor (no enable pin)", this->max_timeouts_);
   }
 
-  // A power-cycle puts the sensor back at the default address; without one it should still be there.
-  const uint8_t final_address = this->address_;
-  this->set_i2c_address(DEFAULT_ADDRESS);
-  if (!this->wait_for_boot_()) {
-    ESP_LOGW(TAG, "Recovery: boot timeout");
-    return;
-  }
-  if (final_address != DEFAULT_ADDRESS) {
-    if (!this->write_byte_reg16(I2C_DEVICE_ADDRESS, final_address & 0x7F)) {
-      ESP_LOGW(TAG, "Recovery: setting address failed");
-      return;
+  bool ok = true;
+  if (power_cycled) {
+    // A power-cycle resets the sensor to its default address: talk to it there, wait (briefly and
+    // bounded - this runs in the main loop) for it to boot, then re-address it.
+    this->set_i2c_address(DEFAULT_ADDRESS);
+    if (!this->wait_for_boot_(10)) {
+      ESP_LOGW(TAG, "Recovery: boot timeout");
+      ok = false;
     }
-    this->set_i2c_address(final_address);
+    if (ok && final_address != DEFAULT_ADDRESS) {
+      ok = this->write_byte_reg16(I2C_DEVICE_ADDRESS, final_address & 0x7F);
+      if (!ok)
+        ESP_LOGW(TAG, "Recovery: setting address failed");
+    }
   }
+  // Always restore the configured address on the component, even on a failure above.
+  this->set_i2c_address(final_address);
+  if (!ok)
+    return;
   if (!this->configure_()) {
     ESP_LOGW(TAG, "Recovery: configuration failed");
     return;
@@ -433,6 +440,9 @@ void VL53L1XSensor::recover_() {
   }
   this->first_result_ = true;
   this->measurement_start_ = millis();
+  // The failure paths disabled the loop; re-enable it so loop() reads the init result and
+  // finishes the ULD (VHV) calibration started by start_ranging_().
+  this->enable_loop();
 }
 
 // Indexed by DistanceMode

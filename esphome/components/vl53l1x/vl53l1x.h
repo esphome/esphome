@@ -40,7 +40,7 @@ class VL53L1XSensor : public sensor::Sensor, public PollingComponent, public i2c
   void fail_at_default_address_(const LogString *message);
   void maybe_recover_();
   void recover_();
-  bool wait_for_boot_();
+  bool wait_for_boot_(uint8_t attempts = 100);
   bool configure_();
   bool start_ranging_();
 
