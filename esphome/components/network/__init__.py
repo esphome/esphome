@@ -312,9 +312,11 @@ def limit_tcp_window_to_receive_buffer(size: int) -> None:
 
     Call this during validation from an interface whose hardware holds at most
     ``size`` bytes of received frames and drops the rest, such as an SPI Ethernet
-    chip. A sender may put a whole window on the wire at once, so the window is
-    capped to the full segments that fit. The window is global, so the cap also
-    applies to the other interfaces of the build; the smallest buffer wins.
+    chip. A sender may put a whole window on the wire at once, and the chip is
+    drained more slowly than the wire fills it, so the window is capped to the
+    full segments that fit in half the buffer; a full-buffer window still dropped
+    frames on a W5500. The window is global, so the cap also applies to the other
+    interfaces of the build; the smallest buffer wins.
     """
     data = _get_data()
     if data.receive_buffer_limit is None or size < data.receive_buffer_limit:
@@ -341,7 +343,7 @@ def _lwip_uses_psram() -> bool:
 def _cap_tcp_window(window: int, mss: int) -> int:
     if (limit := _get_data().receive_buffer_limit) is None:
         return window
-    return min(window, limit // BUFFERED_FRAME_SIZE * mss)
+    return min(window, limit // 2 // BUFFERED_FRAME_SIZE * mss)
 
 
 def _ip_request(

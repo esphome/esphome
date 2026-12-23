@@ -38,10 +38,10 @@ from tests.component_tests.network import sdkconfig_option
         ("high_perf_wifi_psram.yaml", 512000, 512, 512, True, 512),
         ("high_perf_wifi_no_psram.yaml", 65534, 64, 64, None, 64),
         # dual builds keep wifi's mailboxes, but the W5500 caps the window
-        ("high_perf_wifi_ethernet_psram.yaml", 14360, 512, 512, True, 512),
+        ("high_perf_wifi_ethernet_psram.yaml", 7180, 512, 512, True, 512),
         ("high_perf_ethernet_no_psram.yaml", 16384, 64, 32, None, None),
         # ethernet only with PSRAM guaranteed: the cell the guard exists for
-        ("high_perf_ethernet_psram.yaml", 14400, 64, 32, None, None),
+        ("high_perf_ethernet_psram.yaml", 7200, 64, 32, None, None),
     ],
 )
 def test_lwip_tier(
@@ -70,11 +70,11 @@ def test_lwip_tier(
     ("fixture", "window", "tcp_mailbox", "window_scale", "ooseq_max"),
     [
         # Setting the lwip PSRAM option here would cost about 30KB of internal heap
-        ("high_perf_wifi_ethernet_psram.yaml", 14400, 64, None, 12),
+        ("high_perf_wifi_ethernet_psram.yaml", 7200, 64, None, 12),
         # wifi: use_psram sets it anyway, so the PSRAM tier applies
-        ("high_perf_wifi_ethernet_psram_use_psram.yaml", 14360, 512, True, None),
+        ("high_perf_wifi_ethernet_psram_use_psram.yaml", 7180, 512, True, None),
         # so does setting the option by hand under sdkconfig_options
-        ("high_perf_wifi_ethernet_psram_sdkconfig.yaml", 14360, 512, True, None),
+        ("high_perf_wifi_ethernet_psram_sdkconfig.yaml", 7180, 512, True, None),
         # Wi-Fi only: the optimized tier, where ESP-IDF fell back to 5760 before
         ("high_perf_wifi_psram.yaml", 65534, 64, None, 12),
     ],
@@ -114,7 +114,7 @@ def test_every_spi_chip_has_a_receive_buffer_size() -> None:
 
 @pytest.mark.parametrize(
     ("chip", "segments"),
-    [("W5500", 10), ("DM9051", 8), ("CH390", 8), ("KSZ8851SNL", 8), ("ENC28J60", 4)],
+    [("W5500", 5), ("DM9051", 4), ("CH390", 4), ("KSZ8851SNL", 4), ("ENC28J60", 2)],
 )
 def test_window_fits_spi_chip_receive_buffer(chip: str, segments: int) -> None:
     limit_tcp_window_to_receive_buffer(SPI_RX_BUFFER_SIZES[chip])
@@ -132,4 +132,4 @@ def test_smallest_receive_buffer_wins() -> None:
     assert _cap_tcp_window(TCP_WND_PSRAM, TCP_MSS_PSRAM) == TCP_WND_PSRAM
     limit_tcp_window_to_receive_buffer(SPI_RX_BUFFER_SIZES["ENC28J60"])
     limit_tcp_window_to_receive_buffer(SPI_RX_BUFFER_SIZES["W5500"])
-    assert _cap_tcp_window(TCP_WND_PSRAM, TCP_MSS_PSRAM) == 4 * TCP_MSS_PSRAM
+    assert _cap_tcp_window(TCP_WND_PSRAM, TCP_MSS_PSRAM) == 2 * TCP_MSS_PSRAM
