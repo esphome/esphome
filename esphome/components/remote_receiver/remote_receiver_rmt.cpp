@@ -188,10 +188,8 @@ void RemoteReceiverComponent::decode_rmt_(rmt_symbol_word_t *item, size_t item_c
   // reserve() first so growing from a nonzero size allocates the exact size instead of doubling the capacity
   this->temp_.reserve(item_count * 2 + 2);
   this->temp_.resize(item_count * 2 + 2);
-  // Mirrors RemoteRMTChannel::to_microseconds_(); the two must change together
-  const uint32_t ticks_per_ten_us = this->clock_resolution_ / 100000u;
   const int32_t *end =
-      decode_rmt_symbols(item, item_count, this->from_microseconds_(this->filter_us_), ticks_per_ten_us,
+      decode_rmt_symbols(item, item_count, this->from_microseconds_(this->filter_us_), this->ticks_per_ten_us_(),
                          this->pin_->is_inverted(), this->idle_us_, this->temp_.data());
   this->temp_.resize(end - this->temp_.data());
 }
