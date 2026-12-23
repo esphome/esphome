@@ -323,7 +323,7 @@ template<class C, typename... Ts> class ScriptWaitActionBase : public QueuedAsyn
   std::list<std::tuple<stored_trigger_arg_t<Ts>...>> param_queue_;
 };
 
-template<class C, typename... Ts> class ScriptWaitAction : public ScriptWaitActionBase<C, Ts...> {
+template<class C, typename... Ts> class ScriptWaitAction final : public ScriptWaitActionBase<C, Ts...> {
  public:
   ScriptWaitAction(C *script) : script_(script) {}
 
