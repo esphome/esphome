@@ -75,8 +75,8 @@ COEFFICIENT_UNIT = (2**31 - 1) / COEFFICIENT_LIMIT
 # The DSP reads a word as word / 2^27
 WORD_ONE = 1 << 27
 WORD_MAX = 0xFFFFFFFF
-# The DSP runs at 96 kHz with 48 or 96 kHz input; with 44.1 or 88.2 kHz input it runs at 88.2 kHz and every
-# frequency is about 8% lower (TI process flows SLOA263A, SLAA786A)
+# Biquads are designed for 96 kHz, the DSP rate with 48 or 96 kHz input. With 44.1 or 88.2 kHz input the DSP runs
+# at 88.2 kHz, so every frequency is about 8% lower (TI process flows SLOA263A, SLAA786A)
 DESIGN_SAMPLE_RATE = 96000.0
 BOOST_LIMIT_DB = 0.1
 
