@@ -44,20 +44,13 @@ bool OneWireDevice::check_address_or_index_() {
 
 bool OneWireDevice::find_late_address_() {
   // The search of another device on this bus may have found it already
-  if (!this->select_address_()) {
-    // With several devices and no index, another search cannot make the choice clear
-    if (this->index_ == INDEX_NOT_SET && !this->bus_->get_devices().empty())
-      return false;
-    if (!this->bus_->search_again())
-      return false;
-    if (!this->select_address_()) {
-      if (this->index_ == INDEX_NOT_SET && !this->bus_->get_devices().empty()) {
-        ESP_LOGE(TAG, "More than one device, can't auto-select address");
-      }
-      return false;
-    }
-  }
-  return true;
+  if (this->select_address_())
+    return true;
+  // With several devices and no index, another search cannot make the choice clear
+  if (this->index_ == INDEX_NOT_SET && !this->bus_->get_devices().empty())
+    return false;
+  this->bus_->search_again();
+  return this->select_address_();
 }
 
 }  // namespace esphome::one_wire

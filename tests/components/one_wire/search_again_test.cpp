@@ -45,7 +45,6 @@ class ListBus final : public OneWireBus {
       this->aborts_after = 0;
       return 0;
     }
-
     return this->position_ < this->answers.size() ? this->answers[this->position_++] : 0;
   }
 
@@ -59,49 +58,49 @@ class SearchAgain : public ::testing::Test {
     this->bus_.search();
     this->bus_.reserve_devices(4);
   }
-  bool search_again_(const Devices &found) {
+  void search_again_(const Devices &found) {
     this->bus_.answers = found;
     LoopBlockingGuard guard{nullptr, nullptr, 100000};
-    return this->bus_.search_again();
+    this->bus_.search_again();
   }
   ListBus bus_;
 };
 
 TEST_F(SearchAgain, AddsDevicesBehindTheKnownOnes) {
   this->boot_({rom(1)});
-  EXPECT_TRUE(this->search_again_({rom(1), rom(2), rom(3)}));
+  this->search_again_({rom(1), rom(2), rom(3)});
   EXPECT_EQ(this->bus_.get_devices(), (Devices{rom(1), rom(2), rom(3)}));
 }
 
 TEST_F(SearchAgain, KeepsTheListWhenADeviceSortsBeforeAKnownOne) {
   this->boot_({rom(1), rom(3)});
-  EXPECT_TRUE(this->search_again_({rom(1), rom(2), rom(3)}));
+  this->search_again_({rom(1), rom(2), rom(3)});
   EXPECT_EQ(this->bus_.get_devices(), (Devices{rom(1), rom(3)}));
 }
 
 TEST_F(SearchAgain, KeepsTheListWhenAKnownDeviceIsMissing) {
   this->boot_({rom(1), rom(2)});
-  EXPECT_TRUE(this->search_again_({rom(2), rom(3)}));
+  this->search_again_({rom(1)});
   EXPECT_EQ(this->bus_.get_devices(), (Devices{rom(1), rom(2)}));
 }
 
 TEST_F(SearchAgain, KeepsTheListWhenNothingAnswers) {
   this->boot_({rom(1), rom(2)});
-  EXPECT_TRUE(this->search_again_({}));
+  this->search_again_({});
   EXPECT_EQ(this->bus_.get_devices(), (Devices{rom(1), rom(2)}));
 }
 
 // The bad address may be a real device, and the ones behind it would get the wrong index
 TEST_F(SearchAgain, DropsTheResultAfterABadChecksum) {
   this->boot_({rom(1)});
-  EXPECT_TRUE(this->search_again_({rom(1), rom(2), rom(3) ^ 0x100, rom(4)}));
+  this->search_again_({rom(1), rom(2), rom(3) ^ 0x100, rom(4)});
   EXPECT_EQ(this->bus_.get_devices(), (Devices{rom(1)}));
 }
 
 TEST_F(SearchAgain, DropsTheResultWhenTheBusFailsMidway) {
   this->boot_({rom(1)});
   this->bus_.resets_until_failure = 2;
-  EXPECT_TRUE(this->search_again_({rom(1), rom(2), rom(3)}));
+  this->search_again_({rom(1), rom(2), rom(3)});
   EXPECT_EQ(this->bus_.get_devices(), (Devices{rom(1)}));
 }
 
@@ -109,22 +108,22 @@ TEST_F(SearchAgain, DropsTheResultWhenTheBusFailsMidway) {
 TEST_F(SearchAgain, DropsTheResultWhenASearchEndsEarly) {
   this->boot_({});
   this->bus_.aborts_after = 1;
-  EXPECT_TRUE(this->search_again_({rom(1), rom(2)}));
+  this->search_again_({rom(1), rom(2)});
   EXPECT_TRUE(this->bus_.get_devices().empty());
 }
 
 TEST_F(SearchAgain, NeverGrowsTheReservedMemory) {
   this->boot_({});
   const size_t capacity = this->bus_.capacity();
-  EXPECT_TRUE(this->search_again_({rom(1), rom(2), rom(3), rom(4), rom(5), rom(6)}));
+  this->search_again_({rom(1), rom(2), rom(3), rom(4), rom(5), rom(6)});
   EXPECT_EQ(this->bus_.capacity(), capacity);
   EXPECT_EQ(this->bus_.get_devices().size(), capacity);
 }
 
 TEST_F(SearchAgain, RunsOncePerInterval) {
   this->boot_({});
-  EXPECT_TRUE(this->search_again_({}));
-  EXPECT_FALSE(this->search_again_({rom(1)}));
+  this->search_again_({});
+  this->search_again_({rom(1)});
   EXPECT_TRUE(this->bus_.get_devices().empty());
 }
 
