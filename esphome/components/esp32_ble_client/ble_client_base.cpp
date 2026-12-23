@@ -173,7 +173,7 @@ void BLEClientBase::connect() {
 }
 
 void BLEClientBase::request_connect() {
-  if (this->state() == espbt::ClientState::IDLE) {
+  if (this->state() == espbt::ClientState::IDLE && this->gattc_if_ != ESP_GATT_IF_NONE) {
     this->set_state(espbt::ClientState::DISCOVERED);
   } else if (this->state() != espbt::ClientState::DISCOVERED) {
     // Logs why it cannot start.
