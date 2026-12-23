@@ -295,7 +295,7 @@ def end_cut_gain(values: list[float]) -> tuple[float, str] | None:
 def _check_protection(
     entry: ConfigType, values: list[float], number: int, path: list[str | int]
 ) -> None:
-    """For a while_eq_on entry: error on a high/low pass filter, unless ignore_eq_protection_checks: true.
+    """For a while_eq_on entry: error on a pass filter, unless ignore_eq_protection_checks: true.
     Warn when that override is used, and when it is set on an entry that needs no override.
     Warn on a shelf that cuts 0 Hz or 48 kHz by more than 6 dB."""
     ignore = entry[CONF_IGNORE_EQ_PROTECTION_CHECKS]
