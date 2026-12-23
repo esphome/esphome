@@ -358,7 +358,7 @@ template<typename... Ts> class BLEClientConnectAction final : public Action<Ts..
       this->play_next_(x...);
     } else {
       this->var_ = std::make_tuple(x...);
-      this->ble_client_->connect();
+      this->ble_client_->request_connect();
     }
   }
 

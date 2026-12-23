@@ -40,7 +40,11 @@ class BLEClientBase : public espbt::ESPBTClient, public Component {
   bool gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
                            esp_ble_gattc_cb_param_t *param) override;
   void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) override;
+  /// Open now; the tracker calls this when it promotes the client.
   void connect() override;
+  /// Connect when the tracker next promotes, one open at a time: an open queued in Bluedroid behind
+  /// another can leave the classic ESP32 unable to connect or scan until reboot.
+  void request_connect();
   esp_err_t pair();
   void disconnect() override;
   void ble_before_disabled_event_handler() override;
