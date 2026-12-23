@@ -128,9 +128,9 @@ async def add_component_counts() -> None:
     """Emit ESPHOME_COMPONENT_COUNT and ESPHOME_LOOPING_COMPONENT_COUNT from the
     components actually registered; declared but unregistered ids take no slot."""
     registered = _get_registered_components()
-    if registered.pending:
+    if unfilled := sum(place.var is None for place in registered.pending):
         raise EsphomeError(
-            f"{len(registered.pending)} reserved component registrations never got their object. Please create a bug report with your configuration."
+            f"{unfilled} reserved component registrations never got their object. Please create a bug report with your configuration."
         )
     registered.emitted = True
     add_define("ESPHOME_COMPONENT_COUNT", len(registered.ids))
