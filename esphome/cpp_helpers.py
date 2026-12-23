@@ -611,6 +611,8 @@ class EntityListeners:
             void,
             _apply_params(self._parameters),
             [statement(call)],
+            # A lambda in the call may keep static state
+            share=False,
         )
         return self._function_entry(function)
 
