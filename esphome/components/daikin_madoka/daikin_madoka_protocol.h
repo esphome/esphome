@@ -23,6 +23,9 @@ static constexpr uint8_t MAX_QUERY_ARGS = 8;
 static constexpr uint8_t MESSAGE_HEADER_SIZE = 4;
 // A record length of 0xFF marks an argument with no value
 static constexpr uint8_t EMPTY_ARG_LENGTH = 0xFF;
+// The five operation modes are indexed from zero. Off is reported separately in the power reply.
+static constexpr uint8_t DEVICE_MODE_COUNT = 5;
+static constexpr uint8_t DEVICE_MODE_OFF = 0xFE;
 // No valid power or operation mode reply yet for this connection.
 static constexpr uint8_t UNKNOWN_STATUS = 0xFF;
 
@@ -119,6 +122,14 @@ inline std::span<const uint8_t> find_arg(std::span<const uint8_t> msg, uint8_t i
     i += len;
   }
   return {};
+}
+
+/// Off is conclusive by itself. Keep the last confirmed mode until both active replies are valid.
+constexpr uint8_t mode_from_status(uint8_t power, uint8_t device_mode) {
+  if (power == 0) {
+    return DEVICE_MODE_OFF;
+  }
+  return power == 1 && device_mode < DEVICE_MODE_COUNT ? device_mode : UNKNOWN_STATUS;
 }
 
 /// Heat uses the heating speed (0x21), all other modes use cooling (0x20).

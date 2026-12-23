@@ -25,8 +25,8 @@ static constexpr uint16_t CMD_GET_SENSOR_INFORMATION = 0x0110;
 static constexpr uint16_t CMD_SET_FLAG = 0x4000;
 
 // Indexed by the device's operation mode byte
-static constexpr std::array<ClimateMode, 5> DEVICE_MODES{CLIMATE_MODE_FAN_ONLY, CLIMATE_MODE_DRY,
-                                                         CLIMATE_MODE_HEAT_COOL, CLIMATE_MODE_COOL, CLIMATE_MODE_HEAT};
+static constexpr std::array<ClimateMode, DEVICE_MODE_COUNT> DEVICE_MODES{
+    CLIMATE_MODE_FAN_ONLY, CLIMATE_MODE_DRY, CLIMATE_MODE_HEAT_COOL, CLIMATE_MODE_COOL, CLIMATE_MODE_HEAT};
 // Publishes the parsed state when the poll's last reply, SENSOR_INFORMATION, does not arrive
 static constexpr uint32_t PUBLISH_DELAY_MS = 800;
 
@@ -59,7 +59,13 @@ static uint32_t get_command_cooldown(uint16_t cmd) {
 }
 
 void DaikinMadoka::control(const ClimateCall &call) {
+  const bool was_active = this->link_active_;
   if (!this->check_link_()) {
+    ESP_LOGW(TAG, "[%s] Disconnected, ignoring climate command", this->parent_->address_str());
+    // check_link_() already published state if this command detected the disconnect.
+    if (!was_active) {
+      this->publish_state();
+    }
     return;
   }
 
@@ -356,10 +362,11 @@ bool DaikinMadoka::write_query_(const Query &query) {
 }
 
 void DaikinMadoka::update_mode_from_status_() {
-  if (this->power_ == 0) {
+  const auto status = mode_from_status(this->power_, this->device_mode_);
+  if (status == DEVICE_MODE_OFF) {
     this->mode = CLIMATE_MODE_OFF;
-  } else if (this->power_ == 1 && this->device_mode_ < DEVICE_MODES.size()) {
-    this->mode = DEVICE_MODES[this->device_mode_];
+  } else if (status != UNKNOWN_STATUS) {
+    this->mode = DEVICE_MODES[status];
   }
 }
 

@@ -233,6 +233,19 @@ TEST(DaikinMadokaFindArg, MessageValidation) {
   EXPECT_FALSE(is_valid_message(msg));
 }
 
+TEST(DaikinMadokaStatus, ActiveModeNeedsBothReplies) {
+  EXPECT_EQ(mode_from_status(0, UNKNOWN_STATUS), DEVICE_MODE_OFF);
+  EXPECT_EQ(mode_from_status(0, 4), DEVICE_MODE_OFF);
+  EXPECT_EQ(mode_from_status(UNKNOWN_STATUS, UNKNOWN_STATUS), UNKNOWN_STATUS);
+  EXPECT_EQ(mode_from_status(UNKNOWN_STATUS, 4), UNKNOWN_STATUS);
+  EXPECT_EQ(mode_from_status(1, UNKNOWN_STATUS), UNKNOWN_STATUS);
+  EXPECT_EQ(mode_from_status(1, DEVICE_MODE_COUNT), UNKNOWN_STATUS);
+  EXPECT_EQ(mode_from_status(2, 4), UNKNOWN_STATUS);
+  for (uint8_t mode = 0; mode < DEVICE_MODE_COUNT; mode++) {
+    EXPECT_EQ(mode_from_status(1, mode), mode);
+  }
+}
+
 TEST(DaikinMadokaFanSpeed, WaitsForModeWhenSpeedsDiffer) {
   const auto different = make_message(0x0050, {0x20, 1, 1, 0x21, 1, 5});
   EXPECT_TRUE(find_fan_speed(different, UNKNOWN_STATUS).empty());
