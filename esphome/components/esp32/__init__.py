@@ -4825,32 +4825,14 @@ def _elf_code_ranges(elf: Path) -> tuple[tuple[int, int], ...]:
 
     Raises ``OSError``/``ValueError`` for an unreadable or malformed file.
     """
-    import struct
+    from esphome.espidf.elf32 import SHF_ALLOC, SHF_EXECINSTR, section_headers
 
-    with elf.open("rb") as f:
-        header = f.read(52)  # ELF32 header
-        if len(header) < 52 or header[:6] != b"\x7fELF\x01\x01":
-            raise ValueError(f"{elf} is not a 32-bit little-endian ELF")
-        (e_shoff,) = struct.unpack_from("<I", header, 0x20)
-        e_shentsize, e_shnum = struct.unpack_from("<HH", header, 0x2E)
-        if e_shentsize < 40:  # sizeof(Elf32_Shdr)
-            raise ValueError(f"{elf} has an invalid section header size")
-        table_size = e_shnum * e_shentsize
-        # Check against the file before reading: a corrupt header can claim
-        # a table of almost 4 GiB
-        if e_shoff + table_size > os.fstat(f.fileno()).st_size:
-            raise ValueError(f"{elf} has a truncated section header table")
-        f.seek(e_shoff)
-        table = f.read(table_size)
-    if len(table) < table_size:
-        raise ValueError(f"{elf} has a truncated section header table")
-    ranges: list[tuple[int, int]] = []
-    for off in range(0, table_size, e_shentsize):
-        sh_flags, sh_addr = struct.unpack_from("<II", table, off + 8)
-        (sh_size,) = struct.unpack_from("<I", table, off + 20)
-        if sh_flags & 0x6 == 0x6 and sh_size:  # SHF_ALLOC | SHF_EXECINSTR
-            ranges.append((sh_addr, sh_addr + sh_size))
-    return tuple(ranges)
+    return tuple(
+        (section.addr, section.addr + section.size)
+        for section in section_headers(elf)
+        if section.flags & (SHF_ALLOC | SHF_EXECINSTR) == (SHF_ALLOC | SHF_EXECINSTR)
+        and section.size
+    )
 
 
 def _rom_elfs_for(address: int) -> list[Path]:

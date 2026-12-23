@@ -16,6 +16,7 @@ SHT_PROGBITS = 1
 SHT_SYMTAB = 2
 SHT_STRTAB = 3
 SHF_ALLOC = 0x2
+SHF_EXECINSTR = 0x4
 _HEADER_SIZE = 52  # sizeof(Elf32_Ehdr)
 _SHDR_SIZE = 40  # sizeof(Elf32_Shdr)
 _SYM_SIZE = 16  # sizeof(Elf32_Sym)
@@ -25,6 +26,7 @@ _SYM_SIZE = 16  # sizeof(Elf32_Sym)
 class Section:
     type: int
     flags: int
+    addr: int
     offset: int
     size: int
     link: int
@@ -58,10 +60,10 @@ def _read_sections(f: BinaryIO, elf: Path, size: int) -> list[Section]:
     table = f.read(e_shnum * e_shentsize)
     sections = []
     for off in range(0, len(table), e_shentsize):
-        _, sh_type, flags, _, offset, sh_size, link, _, _, entsize = struct.unpack_from(
-            "<10I", table, off
+        _, sh_type, flags, addr, offset, sh_size, link, _, _, entsize = (
+            struct.unpack_from("<10I", table, off)
         )
-        sections.append(Section(sh_type, flags, offset, sh_size, link, entsize))
+        sections.append(Section(sh_type, flags, addr, offset, sh_size, link, entsize))
     return sections
 
 
