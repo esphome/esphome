@@ -16,6 +16,8 @@ class MAX31888Sensor final : public PollingComponent, public sensor::Sensor, pub
   bool send_checked_command_(uint8_t command);
   /// Reads the latest conversion from the FIFO; false when the bus or the checksum fails
   bool read_temperature_(int16_t &raw);
+
+  bool reset_done_{false};
 };
 
 }  // namespace esphome::max31888
