@@ -51,7 +51,7 @@ class InvalidReading : public ::testing::Test {
     App.scheduler.call(millis());
   }
 
-  float read(uint64_t address, uint16_t raw, uint8_t resolution = 9, uint32_t conversion_ms = 94) {
+  float read_(uint64_t address, uint16_t raw, uint8_t resolution = 9, uint32_t conversion_ms = 94) {
     this->bus_.set_scratch_pad(raw, resolution);
     this->sensor_.set_one_wire_bus(&this->bus_);
     this->sensor_.set_address(address);
@@ -77,15 +77,15 @@ struct ResolutionCase {
 class InvalidReadingResolution : public InvalidReading, public ::testing::WithParamInterface<ResolutionCase> {};
 
 TEST_P(InvalidReadingResolution, Raw07FFIsNan) {
-  EXPECT_TRUE(std::isnan(this->read(DS18B20_ROM, 0x07FF, GetParam().resolution, GetParam().conversion_ms)));
+  EXPECT_TRUE(std::isnan(this->read_(DS18B20_ROM, 0x07FF, GetParam().resolution, GetParam().conversion_ms)));
 }
 
 INSTANTIATE_TEST_SUITE_P(Resolution, InvalidReadingResolution,
                          ::testing::Values(ResolutionCase{9, 94}, ResolutionCase{10, 188}, ResolutionCase{11, 375},
                                            ResolutionCase{12, 750}));
 
-TEST_F(InvalidReading, TopOfTheRangeIsKept) { EXPECT_FLOAT_EQ(this->read(DS18B20_ROM, 0x07D0), 125.0f); }
+TEST_F(InvalidReading, TopOfTheRangeIsKept) { EXPECT_FLOAT_EQ(this->read_(DS18B20_ROM, 0x07D0), 125.0f); }
 
-TEST_F(InvalidReading, OtherModelsAreUntouched) { EXPECT_FLOAT_EQ(this->read(DS1822_ROM, 0x07FF), 127.5f); }
+TEST_F(InvalidReading, OtherModelsAreUntouched) { EXPECT_FLOAT_EQ(this->read_(DS1822_ROM, 0x07FF), 127.5f); }
 
 }  // namespace esphome::dallas_temp::testing
