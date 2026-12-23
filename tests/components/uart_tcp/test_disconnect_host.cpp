@@ -71,11 +71,10 @@ class UartTcpDisconnect : public ::testing::Test {
     this->now_ += 16;
     LoopBlockingGuard dispatch{nullptr, nullptr, this->now_};
   }
-  // One main loop pass: select() marks readable sockets, then the component runs.
+  // One main loop pass.
   void pass() {
-    // Until the bridge has a socket to select() on, the wait below does not sleep, and loopback needs a moment
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    internal::wakeable_delay(5);
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));  // loopback needs a moment
+    internal::wakeable_delay(0);                                // marks readable sockets
     this->tick();
     this->bridge_.loop();
   }

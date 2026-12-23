@@ -468,7 +468,7 @@ TEST(HoermannHcpReadWrite, PollingTimeoutDropsTheConnection) {
   door.update();
   ASSERT_TRUE(door.is_valid());
 
-  // Shrink the window so the expiry needs only a short sleep; overshooting it only makes it surer.
+  // Shrink the window so a short delay expires it; overshooting it only makes it surer.
   door.connection_timeout_ms_ = 20;
   delay(30);
   door.update();

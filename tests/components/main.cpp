@@ -25,9 +25,8 @@ void original_setup() {
   // =========== AUTO GENERATED CODE END ============
 }
 
-// The real clock plus the time the main thread skipped. There delay() moves the clock on and returns at once, and each
-// read moves it on a little, so a driver that spins until a deadline gets there quickly. Another thread sleeps for
-// real, and a test that waits for a socket or a thread has to sleep for real too: std::this_thread::sleep_for().
+// The real clock plus skipped time. On the main thread delay() skips instead of sleeping, and each read skips a little
+// so a loop that spins until a deadline ends soon. Other threads sleep for real.
 namespace esphome {
 
 static constexpr uint64_t CLOCK_READ_US = 10;

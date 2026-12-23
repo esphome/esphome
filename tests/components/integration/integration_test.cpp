@@ -8,9 +8,6 @@
 
 namespace esphome::integration::testing {
 
-// The integration sensor reads the real millis(), so the tests sleep between readings.
-static void wait_ms(uint32_t ms) { delay(ms); }
-
 // A NaN reading drops the time base: the first valid reading after the gap only restarts it,
 // so the gap adds nothing, and integration carries on from there.
 TEST(IntegrationSensor, NaNGapAddsNothing) {
@@ -24,12 +21,12 @@ TEST(IntegrationSensor, NaNGapAddsNothing) {
 
   source.publish_state(0.0f);
   source.publish_state(NAN);
-  wait_ms(100);
+  delay(100);
   const uint32_t restart = millis();
   source.publish_state(1.0f);  // without the reset: ~100 ms * (0 + 1) / 2 = ~50
   EXPECT_EQ(integration.state, 0.0f);
 
-  wait_ms(20);
+  delay(20);
   source.publish_state(1.0f);  // (1 + 1) / 2 over the time since the restart
   EXPECT_GT(integration.state, 0.0f);
   // A time base that wasn't restarted would also count the 100 ms gap.

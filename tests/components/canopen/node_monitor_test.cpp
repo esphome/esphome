@@ -126,8 +126,7 @@ TEST_F(NodeMonitorTest, MonitoringContinuesWhileStopped) {
   EXPECT_TRUE(this->hub_.is_node_online(0x21));
 }
 
-// The node is processed on the real clock (micros()), so the test waits out a short timeout; also while this node is
-// stopped.
+// The node is processed on micros(), so the test waits out a short timeout; also while this node is stopped.
 class NodeMonitorTimeoutTest : public NodeMonitorTest, public ::testing::WithParamInterface<bool> {};
 
 TEST_P(NodeMonitorTimeoutTest, ReportsOffline) {

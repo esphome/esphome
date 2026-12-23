@@ -333,9 +333,8 @@ leave alone.
   the default combination is never built.
 - No `!extend` or `!remove` in a `test.*.yaml`; add a standalone entity with its own id instead
   (`component-tests` skill).
-- A C++ unit test that really waits: `sleep_for()`, `usleep()` or a `steady_clock` deadline where `delay()` would do. The
-  unit tests run on a fake clock and `delay()` returns at once; only a wait for a real socket or thread needs real time
-  (`component-tests` skill). Do not flag a long `delay()` in `tests/components/`.
+- No real sleep in a C++ unit test (`sleep_for()`, `usleep()`, a `steady_clock` deadline) unless it waits for a socket
+  or another thread: `delay()` returns at once there, so a long one is fine.
 - No `#ifdef USE_HOST` test hooks in production headers, and an `__init__.py` in every new
   `tests/component_tests/<c>/`.
 - Python tests pass on Linux, macOS and Windows: expected paths built with `Path`, not typed with `/`, and no

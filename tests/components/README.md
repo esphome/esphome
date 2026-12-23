@@ -78,8 +78,8 @@ The function is called after `to_code` has already been set to `None`, so callin
 
 ## Waiting in a test
 
-`millis()`, `micros()` and `delay()` run on a fake clock (see `main.cpp`). Wait with `delay()`: on the main thread it moves
-the clock on and returns at once. Use `std::this_thread::sleep_for()` only to wait for a real socket or another thread.
+Wait with `delay()`: it moves the test clock on and returns at once. Sleep for real only to wait for a socket or
+another thread.
 
 ## Running component unit tests
 

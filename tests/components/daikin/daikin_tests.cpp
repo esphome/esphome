@@ -16,8 +16,7 @@ static constexpr size_t MESSAGE_SIZE = 35;
 using Message = std::array<uint8_t, MESSAGE_SIZE>;
 static constexpr uint32_t BOOST_TIMEOUT_ID = 0;
 
-// The host scheduler reads the real clock, so the 20 minute boost timer cannot elapse in a test.
-// Explicit instantiation skips access checks, which lets the test run the timer's callback itself.
+// Explicit instantiation skips access checks, which lets the test run the 20 minute boost timer's callback itself.
 template<void (DaikinClimate::*M)()> struct BoostCallback {
   friend void run_boost_callback(DaikinClimate &climate) { (climate.*M)(); }
 };

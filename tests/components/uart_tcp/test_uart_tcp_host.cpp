@@ -96,12 +96,10 @@ class UartTcpClient : public ::testing::Test {
     this->now_ += elapsed_ms;
     LoopBlockingGuard dispatch{nullptr, nullptr, this->now_};
   }
-  // One main loop pass that started elapsed_ms after the previous one: select()
-  // marks readable sockets, then the component runs.
+  // One main loop pass that started elapsed_ms after the previous one.
   void pass(uint32_t elapsed_ms = 16) {
-    // Until the bridge has a socket to select() on, the wait below does not sleep, and loopback needs a moment
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    internal::wakeable_delay(5);
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));  // loopback needs a moment
+    internal::wakeable_delay(0);                                // marks readable sockets
     this->tick(elapsed_ms);
     this->bridge_.loop();
   }

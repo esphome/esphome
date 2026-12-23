@@ -74,7 +74,7 @@ struct CancelDelayedPoll {
   ~CancelDelayedPoll() { App.scheduler.cancel_timeout(&this->hub, uint32_t{0}); }
 };
 
-// Runs the poll a configuration write schedules once the ADC has converted, on the real clock
+// Runs the poll a configuration write schedules once the ADC has converted
 inline void run_delayed_poll() {
   App.scheduler.call(millis());
   delay(1010);  // NOLINT: waits for the real one second timer

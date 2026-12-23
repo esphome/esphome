@@ -7,8 +7,8 @@
 #include <vector>
 
 // canopen.h first: it reads defines.h (the CO_CONFIG_* values) before any CANopenNode header
-#include "esphome/core/hal.h"
 #include "esphome/components/canopen/canopen.h"
+#include "esphome/core/hal.h"
 
 #include "301/crc16-ccitt.h"
 #include "fake_canbus.h"
