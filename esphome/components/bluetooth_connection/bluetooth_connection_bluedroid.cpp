@@ -79,8 +79,10 @@ void BluedroidGattClient::loop() {
     // The one teardown safety net: a lost CLOSE_EVT, or a scheduled
     // teardown whose OPEN_EVT never arrives.
     const bool settling = this->cancel_settling_();
-    if (millis() - this->disconnecting_started_ >
-        (settling ? CANCEL_SETTLE_TIMEOUT_MS : ble_device_base::GATT_DISCONNECT_TIMEOUT_MS)) {
+    // After closing a stray link, its DISCONNECT_EVT only needs the normal teardown wait
+    if (millis() - this->disconnecting_started_ > (settling && !this->stray_link_closed_
+                                                       ? CANCEL_SETTLE_TIMEOUT_MS
+                                                       : ble_device_base::GATT_DISCONNECT_TIMEOUT_MS)) {
       if (settling) {
         // A refused cancel's retry may have connected without telling anyone: close that link and
         // wait for its DISCONNECT_EVT, otherwise the attempt is over
@@ -90,6 +92,10 @@ void BluedroidGattClient::loop() {
           this->stray_link_closed_ = true;
           this->disconnecting_started_ = millis();
         } else {
+          if (this->stray_link_closed_) {
+            ESP_LOGW(TAG, "[%d] No disconnect after closing the cancelled open's link, freeing slot",
+                     this->connection_index_);
+          }
           this->finish_cancelled_open_();
         }
         return;
@@ -229,7 +235,7 @@ int BluedroidGattClient::gatt_disconnect() {
     this->disconnecting_started_ = millis();
     this->enable_loop();
     if (this->conn_id_ == UNSET_CONN_ID) {
-      // CANCEL_OPEN_EVT or a racing OPEN_EVT settles the slot.
+      // CANCEL_OPEN_EVT (then the settle wait) or a racing OPEN_EVT settles the slot.
       this->cancel_pending_open_();
     }
     return 0;
@@ -276,7 +282,7 @@ bool BluedroidGattClient::cancel_gatt_disconnect() {
     return false;
   }
   if (this->cancel_open_sent_) {
-    // The cancel already went out, so CANCEL_OPEN_EVT ends it.
+    // The cancel already went out, so CANCEL_OPEN_EVT and the settle wait end it.
     return false;
   }
   this->want_disconnect_ = false;

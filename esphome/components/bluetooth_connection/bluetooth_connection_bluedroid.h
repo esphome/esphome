@@ -133,6 +133,8 @@ class BluedroidGattClient final : public esp32_ble_tracker::ESPBTClient, public 
   esp32_ble_tracker::ConnectionType connection_type_ : 2 {esp32_ble_tracker::ConnectionType::V3_WITHOUT_CACHE};
   // The hub asked for MEDIUM instead of FAST on the next uncached open.
   bool relaxed_open_ : 1 {false};
+  // The settle timeout already closed a link left by a cancelled open; the next one ends the wait.
+  bool stray_link_closed_ : 1 {false};
   uint8_t connection_index_{0};
   // Terminates an in-flight stream (never send a partial list as authoritative)
   // and marks a cleaned cache unsafe to walk (Bluedroid asserts).
@@ -142,13 +144,11 @@ class BluedroidGattClient final : public esp32_ble_tracker::ESPBTClient, public 
   bool seen_mtu_ : 1 {false};
   // The MTU request was refused at CONNECT_EVT; OPEN_EVT reports instead.
   bool mtu_failed_ : 1 {false};
-  // esp_ble_gattc_cancel_open() was accepted; CANCEL_OPEN_EVT or OPEN_EVT ends
-  // the attempt, so the scheduled teardown can no longer be cancelled.
+  // esp_ble_gattc_cancel_open() was accepted; CANCEL_OPEN_EVT (then the settle wait) or
+  // OPEN_EVT ends the attempt, so the scheduled teardown can no longer be cancelled.
   bool cancel_open_sent_ : 1 {false};
   // Holds a coex_ble_priority_acquire() until discovery ends or the link closes.
   bool coex_held_ : 1 {false};
-  // The settle timeout already closed a link left by a cancelled open; the next one ends the wait.
-  bool stray_link_closed_ : 1 {false};
   // Search issued at OPEN_EVT overlaps the MTU exchange; discover_services()
   // completes from it. Reset by set_idle_().
   static_assert(static_cast<uint8_t>(SearchState::REPORT_PENDING) < (1 << 3), "search_state_ bitfield too narrow");
