@@ -19,6 +19,7 @@ from tests.component_tests.network import sdkconfig_option
 @pytest.mark.parametrize(
     (
         "fixture",
+        "component_request",
         "window",
         "tcp_mailbox",
         "tcpip_mailbox",
@@ -26,25 +27,33 @@ from tests.component_tests.network import sdkconfig_option
         "wifi_rx_buffers",
     ),
     [
-        ("high_perf_wifi_psram.yaml", 512000, 512, 512, True, 512),
-        ("high_perf_wifi_no_psram.yaml", 65534, 64, 64, None, 64),
+        # the config key alone
+        ("high_perf_wifi_psram.yaml", False, 512000, 512, 512, True, 512),
+        ("high_perf_wifi_no_psram.yaml", False, 65534, 64, 64, None, 64),
         # dual builds keep wifi's sizes; the ethernet component moves frames to PSRAM
-        ("high_perf_wifi_ethernet_psram.yaml", 512000, 512, 512, True, 512),
-        ("high_perf_ethernet_no_psram.yaml", 16384, 64, 32, None, None),
+        ("high_perf_wifi_ethernet_psram.yaml", False, 512000, 512, 512, True, 512),
+        ("high_perf_ethernet_no_psram.yaml", False, 16384, 64, 32, None, None),
         # ethernet only with PSRAM guaranteed: the cell the guard exists for
-        ("high_perf_ethernet_psram.yaml", 16384, 64, 32, None, None),
+        ("high_perf_ethernet_psram.yaml", False, 16384, 64, 32, None, None),
+        # a component request alone, as sendspin makes it
+        ("high_perf_wifi_psram_request.yaml", True, 512000, 512, 512, True, 512),
+        # `false` with nothing requesting it changes nothing
+        ("high_perf_wifi_off.yaml", False, None, None, None, None, None),
     ],
 )
 def test_lwip_tier(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
     fixture: str,
-    window: int,
-    tcp_mailbox: int,
-    tcpip_mailbox: int,
+    component_request: bool,
+    window: int | None,
+    tcp_mailbox: int | None,
+    tcpip_mailbox: int | None,
     window_scale: bool | None,
     wifi_rx_buffers: int | None,
 ) -> None:
+    if component_request:
+        require_high_performance_networking()
     generate_main(component_config_path(fixture))
     assert sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT") == window
     assert sdkconfig_option("CONFIG_LWIP_TCP_RECVMBOX_SIZE") == tcp_mailbox
@@ -52,9 +61,10 @@ def test_lwip_tier(
     assert sdkconfig_option("CONFIG_LWIP_WND_SCALE") is window_scale
     # Wifi RX buffers really go to PSRAM, so the wifi tier is never downgraded
     assert sdkconfig_option("CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM") == wifi_rx_buffers
-    # the PSRAM tier only takes effect when lwip may allocate from PSRAM
-    if window_scale:
-        assert sdkconfig_option("CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP") is True
+    # the wifi tier lets lwip allocate from PSRAM, which the 512000 window needs
+    assert sdkconfig_option("CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP") is (
+        True if wifi_rx_buffers else None
+    )
 
 
 def test_wifi_only_request_leaves_lwip_alone(
@@ -67,26 +77,3 @@ def test_wifi_only_request_leaves_lwip_alone(
     assert sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT") is None
     assert sdkconfig_option("CONFIG_LWIP_TCPIP_RECVMBOX_SIZE") == 64
     assert sdkconfig_option("CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM") == 64
-
-
-def test_config_key_off_keeps_wifi_defaults(
-    generate_main: Callable[[str | Path], str],
-    component_config_path: Callable[[str], Path],
-) -> None:
-    """With no component request, ``enable_high_performance: false`` changes nothing."""
-    generate_main(component_config_path("high_perf_wifi_off.yaml"))
-    assert sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT") is None
-    assert sdkconfig_option("CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM") is None
-    assert sdkconfig_option("CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP") is None
-
-
-def test_component_request_with_config_key_unset(
-    generate_main: Callable[[str | Path], str],
-    component_config_path: Callable[[str], Path],
-) -> None:
-    """A component request alone, as sendspin makes it, gets the same PSRAM tier."""
-    require_high_performance_networking()
-    generate_main(component_config_path("high_perf_wifi_psram_request.yaml"))
-    assert sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT") == 512000
-    assert sdkconfig_option("CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM") == 512
-    assert sdkconfig_option("CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP") is True
