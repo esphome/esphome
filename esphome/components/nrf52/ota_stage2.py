@@ -217,8 +217,6 @@ def prepare_no_sd_ota_artifacts(
     _validate_app_vector_table(app_bin)
 
     stage2_bin = build_stage2(build_dir, env).read_bytes()
-    if len(stage2_bin) > OTA_STAGE2_SIZE:
-        raise EsphomeError("The nRF52 OTA stage2 loader is larger than its region")
 
     combined = stage2_bin + b"\xff" * (OTA_STAGE2_SIZE - len(stage2_bin)) + app_bin
     combined_path = zephyr_dir / "stage2" / "combined.bin"

@@ -544,11 +544,6 @@ def _final_validate(config):
                 f"'{BOOTLOADER_ADAFRUIT_NRF52_NO_SD}' is only supported on boards "
                 f"verified for this layout: {supported}"
             )
-        if get_nrf52_variant() != VARIANT_NRF52840:
-            raise cv.Invalid(
-                f"'{BOOTLOADER_ADAFRUIT_NRF52_NO_SD}' is only supported on "
-                f"{VARIANT_NRF52840}"
-            )
         if CORE.using_toolchain_platformio:
             raise cv.Invalid(
                 f"'{BOOTLOADER_ADAFRUIT_NRF52_NO_SD}' requires "
@@ -1127,25 +1122,21 @@ def upload_program(config: ConfigType, args, host: str) -> bool:
                 raise EsphomeError("nRF52 serial DFU upload failed")
             return True
 
+    if host in ("JLINK", "PYOCD") and (
+        zephyr_data().get(KEY_BOOTLOADER) == BOOTLOADER_ADAFRUIT_NRF52_NO_SD
+    ):
+        raise EsphomeError(
+            "Flashing over SWD is not supported with the "
+            f"'{BOOTLOADER_ADAFRUIT_NRF52_NO_SD}' bootloader: the probe would write "
+            "the application without the stage2 loader. "
+            f"{_NO_SD_FLASH_HINT}"
+        )
+
     if host == "JLINK":
-        if zephyr_data().get(KEY_BOOTLOADER) == BOOTLOADER_ADAFRUIT_NRF52_NO_SD:
-            raise EsphomeError(
-                "Flashing over SWD is not supported with the "
-                f"'{BOOTLOADER_ADAFRUIT_NRF52_NO_SD}' bootloader: the probe would write "
-                "the application without the stage2 loader. "
-                f"{_NO_SD_FLASH_HINT}"
-            )
         upload_using_jlink()
         return True
 
     if host == "PYOCD":
-        if zephyr_data().get(KEY_BOOTLOADER) == BOOTLOADER_ADAFRUIT_NRF52_NO_SD:
-            raise EsphomeError(
-                "Flashing over SWD is not supported with the "
-                f"'{BOOTLOADER_ADAFRUIT_NRF52_NO_SD}' bootloader: the probe would write "
-                "the application without the stage2 loader. "
-                f"{_NO_SD_FLASH_HINT}"
-            )
         if not CORE.using_toolchain_platformio:
             check_and_install()
             paths = get_build_paths()
