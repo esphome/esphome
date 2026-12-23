@@ -867,6 +867,10 @@ async def to_code(config: ConfigType) -> None:
         for logger in BTLoggers:
             if logger not in required_loggers:
                 add_idf_sdkconfig_option(f"{logger.value}_NONE", True)
+        # Bluedroid warns on every failed connection parameter update, and a peer can ask for parameters it then
+        # rejects every second for minutes; keep only L2CAP errors (the other L2CAP warnings go quiet too)
+        if BTLoggers.L2CAP in required_loggers:
+            add_idf_sdkconfig_option(f"{BTLoggers.L2CAP.value}_ERROR", True)
 
     # Set BLE connection establishment timeout to match aioesphomeapi/bleak-retry-connector
     # Default is 20 seconds instead of ESP-IDF's 30 seconds. Because there is no way to
