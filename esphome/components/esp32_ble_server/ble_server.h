@@ -62,6 +62,7 @@ class BLEServer final : public Component, public Parented<ESP32BLE> {
   const uint16_t *get_clients() const { return this->clients_; }
   uint8_t get_client_count() const { return this->client_count_; }
   /// ATT MTU negotiated with the client on `conn_id`, or the default 23 if the client is unknown or has not negotiated.
+  /// Always 23 inside on_connect (the exchange comes later) and on_disconnect (the client is already removed).
   uint16_t get_client_mtu(uint16_t conn_id) const;
 
   void gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_ble_gatts_cb_param_t *param);

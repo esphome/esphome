@@ -268,7 +268,6 @@ void BLEServer::remove_client_(uint16_t conn_id) {
     // Replace with last element and decrement count (client order not preserved)
     this->clients_[index] = this->clients_[--this->client_count_];
     this->client_mtus_[index] = this->client_mtus_[this->client_count_];
-    this->client_mtus_[this->client_count_] = ESP_GATT_DEF_BLE_MTU_SIZE;
 #ifdef USE_ESP32_BLE_SERVER_SECURITY
     memcpy(this->client_addresses_[index], this->client_addresses_[this->client_count_], sizeof(esp_bd_addr_t));
 #endif
