@@ -17,7 +17,6 @@ static const uint8_t DALLAS_COMMAND_START_CONVERSION = 0x44;
 static const uint8_t DALLAS_COMMAND_READ_SCRATCH_PAD = 0xBE;
 static const uint8_t DALLAS_COMMAND_WRITE_SCRATCH_PAD = 0x4E;
 static const uint8_t DALLAS_COMMAND_COPY_SCRATCH_PAD = 0x48;
-static constexpr uint8_t RESOLUTION_MASK = 0x60;  // In the configuration byte
 
 uint16_t DallasTemperatureSensor::millis_to_wait_for_conversion_() const {
   switch (this->resolution_) {
@@ -130,42 +129,28 @@ bool DallasTemperatureSensor::configure_() {
       break;
   }
 
-  if ((this->scratch_pad_[4] != res || this->eeprom_pending_) && !this->write_resolution_(res))
-    return false;
-  this->configured_ = true;
-  return true;
-}
-
-bool DallasTemperatureSensor::write_resolution_(uint8_t config) {
-  const uint8_t high_alarm = this->scratch_pad_[2];
-  const uint8_t low_alarm = this->scratch_pad_[3];
-  this->eeprom_pending_ = true;
-  for (uint8_t attempt = 0; attempt < 2; attempt++) {
+  if (this->scratch_pad_[4] != res) {
     if (!this->send_command_(DALLAS_COMMAND_WRITE_SCRATCH_PAD)) {
       this->status_set_warning(LOG_STR("setting resolution failed"));
       return false;
     }
-    this->bus_->write8(high_alarm);
-    this->bus_->write8(low_alarm);
-    this->bus_->write8(config);
+    this->bus_->write8(this->scratch_pad_[2]);  // high alarm temp
+    this->bus_->write8(this->scratch_pad_[3]);  // low alarm temp
+    this->bus_->write8(res);
 
     // The bus does not report a lost write
     if (!this->read_scratch_pad_() || !this->check_scratch_pad_())
       return false;
-    if (this->scratch_pad_[2] == high_alarm && this->scratch_pad_[3] == low_alarm &&
-        (this->scratch_pad_[4] & RESOLUTION_MASK) == (config & RESOLUTION_MASK)) {
+    if (this->scratch_pad_[4] == res) {
       // write value to EEPROM
-      if (!this->send_command_(DALLAS_COMMAND_COPY_SCRATCH_PAD)) {
-        this->status_set_warning(LOG_STR("storing resolution failed"));
-        return false;
-      }
-      this->eeprom_pending_ = false;
-      return true;
+      this->send_command_(DALLAS_COMMAND_COPY_SCRATCH_PAD);
+    } else {
+      // It can still measure
+      ESP_LOGW(TAG, "'%s': The sensor did not accept the resolution, readings may be delayed",
+               LOG_STR_ARG(this->get_log_name()));
     }
   }
-  this->eeprom_pending_ = false;
-  ESP_LOGW(TAG, "'%s': The sensor did not accept the settings, readings may be delayed",
-           LOG_STR_ARG(this->get_log_name()));
+  this->configured_ = true;
   return true;
 }
 
