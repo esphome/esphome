@@ -38,10 +38,12 @@ SPIN_ACTIONS = (
 def validate_spinbox(config):
     max_val = 2**31 - 1
     min_val = -1 - max_val
-    range_from = int(config[CONF_RANGE_FROM])
-    range_to = int(config[CONF_RANGE_TO])
-    step = config[CONF_SELECTED_DIGIT]
-    digits = config[CONF_DIGITS]
+    # The range is set on the widget scaled by 10**decimal_places, so a value
+    # that fits before scaling may not once it is scaled to the C++ int32_t
+    # lv_spinbox_set_range() takes.
+    scale = 10 ** config[CONF_DECIMAL_PLACES]
+    range_from = int(config[CONF_RANGE_FROM]) * scale
+    range_to = int(config[CONF_RANGE_TO]) * scale
     if (
         range_from > max_val
         or range_from < min_val
@@ -49,6 +51,13 @@ def validate_spinbox(config):
         or range_to < min_val
     ):
         raise cv.Invalid("Range outside allowed limits", path=[CONF_RANGE_FROM])
+    if range_from > range_to:
+        raise cv.Invalid(
+            f"{CONF_RANGE_FROM} must not be greater than {CONF_RANGE_TO}",
+            path=[CONF_RANGE_FROM],
+        )
+    step = config[CONF_SELECTED_DIGIT]
+    digits = config[CONF_DIGITS]
     if digits <= config[CONF_DECIMAL_PLACES]:
         raise cv.Invalid(
             "Number of digits must exceed number of decimal places", path=[CONF_DIGITS]
