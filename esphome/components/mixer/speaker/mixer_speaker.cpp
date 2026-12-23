@@ -214,12 +214,33 @@ void SourceSpeaker::loop() {
   }
 }
 
+// Guards copying and replacing audio_source_ and ring_buffer_ across tasks. A spinlock with interrupts off, so a
+// higher priority task never waits on a preempted main loop. The old value is freed after the lock is released.
+static portMUX_TYPE source_pointers_lock = portMUX_INITIALIZER_UNLOCKED;
+
+template<typename T> static T locked_copy(const T &pointer) {
+  portENTER_CRITICAL(&source_pointers_lock);
+  T copy = pointer;
+  portEXIT_CRITICAL(&source_pointers_lock);
+  return copy;
+}
+
+template<typename T> static void locked_replace(T &pointer, T value) {
+  portENTER_CRITICAL(&source_pointers_lock);
+  pointer.swap(value);
+  portEXIT_CRITICAL(&source_pointers_lock);
+}
+
+std::weak_ptr<audio::RingBufferAudioSource> SourceSpeaker::get_audio_source() {
+  return locked_copy(this->audio_source_);
+}
+
 size_t SourceSpeaker::play(const uint8_t *data, size_t length, TickType_t ticks_to_wait) {
   if (this->is_stopped()) {
     this->start();
   }
   size_t bytes_written = 0;
-  std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->ring_buffer_.lock();
+  std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = locked_copy(this->ring_buffer_).lock();
   if (temp_ring_buffer != nullptr) {
     // Only write to the ring buffer if the reference is valid
     bytes_written = temp_ring_buffer->write_without_replacement(data, length, ticks_to_wait);
@@ -256,7 +277,7 @@ esp_err_t SourceSpeaker::start_() {
     std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->ring_buffer_.lock();
     if (temp_ring_buffer == nullptr) {
       temp_ring_buffer = ring_buffer::RingBuffer::create(ring_buffer_size);
-      this->ring_buffer_ = temp_ring_buffer;
+      locked_replace(this->ring_buffer_, std::weak_ptr<ring_buffer::RingBuffer>(temp_ring_buffer));
     }
 
     if (temp_ring_buffer == nullptr) {
@@ -269,7 +290,7 @@ esp_err_t SourceSpeaker::start_() {
     if (source == nullptr) {
       return ESP_ERR_NO_MEM;
     }
-    this->audio_source_ = std::move(source);
+    locked_replace(this->audio_source_, std::shared_ptr<audio::RingBufferAudioSource>(std::move(source)));
   }
 
   return this->parent_->start(this->audio_stream_info_);
@@ -286,7 +307,8 @@ void SourceSpeaker::drain() {
 }
 
 bool SourceSpeaker::has_buffered_data() const {
-  return ((this->audio_source_ != nullptr) && this->audio_source_->has_buffered_data());
+  const auto source = locked_copy(this->audio_source_);
+  return (source != nullptr) && source->has_buffered_data();
 }
 
 bool SourceSpeaker::has_unplayed_audio() const {
@@ -335,7 +357,7 @@ void SourceSpeaker::apply_ducking(uint8_t decibel_reduction, uint32_t duration) 
 void SourceSpeaker::enter_stopping_state_() {
   this->state_ = speaker::STATE_STOPPING;
   this->stopping_start_ms_ = millis();
-  this->audio_source_.reset();
+  locked_replace(this->audio_source_, {});
 }
 
 void MixerSpeaker::dump_config() {
