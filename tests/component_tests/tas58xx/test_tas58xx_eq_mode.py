@@ -51,6 +51,7 @@ def _rbj_shelf(kind: str, frequency: float, gain_db: float) -> list[float]:
 
 HIGH_PASS = _rbj("high", 80)
 LOW_PASS = _rbj("low", 2000)
+BAND_PASS = [0.03166604, 0.0, -0.03166604, 1.93252137, -0.93666793]  # 1 kHz Q 1
 BASS_CUT = _rbj_shelf("low", 100, -12)
 TREBLE_CUT = _rbj_shelf("high", 8000, -9)
 
@@ -119,6 +120,7 @@ def test_other_filters_are_not_pass_filters(values: list[float]) -> None:
         (HIGH_PASS, "high-pass"),
         (_rbj("high", 30), "high-pass"),
         (LOW_PASS, "low-pass"),
+        (BAND_PASS, "band-pass"),
     ],
 )
 def test_while_eq_on_pass_filter_is_an_error(

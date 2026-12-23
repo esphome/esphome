@@ -270,18 +270,17 @@ def _end_gains_db(values: list[float]) -> list[tuple[float, str]]:
 
 
 def pass_filter_type(values: list[float]) -> str | None:
-    """high-pass if the biquad blocks 0 Hz, low-pass if it blocks 48 kHz; else None"""
+    """high-pass if the biquad blocks 0 Hz, low-pass if it blocks 48 kHz, band-pass if both; else None"""
     b0, b1, b2, _, _ = values
     sums = (b0 + b1 + b2, b0 - b1 + b2)
-    names = ("high-pass", "low-pass")
-    for name, b_sum, (gain_db, _) in zip(
-        names, sums, _end_gains_db(values), strict=True
-    ):
-        if gain_db < PASS_FILTER_LIMIT_DB or (
-            abs(b_sum) <= PASS_FILTER_ROUNDING and gain_db < END_CUT_LIMIT_DB
-        ):
-            return name
-    return None
+    blocks_0_hz, blocks_48_khz = (
+        gain_db < PASS_FILTER_LIMIT_DB
+        or (abs(b_sum) <= PASS_FILTER_ROUNDING and gain_db < END_CUT_LIMIT_DB)
+        for b_sum, (gain_db, _) in zip(sums, _end_gains_db(values), strict=True)
+    )
+    if blocks_0_hz:
+        return "band-pass" if blocks_48_khz else "high-pass"
+    return "low-pass" if blocks_48_khz else None
 
 
 def end_cut_gain(values: list[float]) -> tuple[float, str] | None:
