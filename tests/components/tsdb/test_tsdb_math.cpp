@@ -290,7 +290,8 @@ TEST(TsdbMath, SidecarSlotWrapped) {
 TEST(TsdbMath, ParseBoundTakesDigitsOnly) {
   EXPECT_EQ(*tsdbmath::parse_bound("0"), 0u);
   EXPECT_EQ(*tsdbmath::parse_bound("1700000000"), 1700000000u);
-  for (const char *text : {"", "-1", "+1", " 1", "1x", "abc"})
+  EXPECT_EQ(*tsdbmath::parse_bound("4294967295"), 4294967295u);
+  for (const char *text : {"", "-1", "+1", " 1", "1x", "abc", "4294967296", "1700000000000"})
     EXPECT_FALSE(tsdbmath::parse_bound(text).has_value()) << text;
 }
 

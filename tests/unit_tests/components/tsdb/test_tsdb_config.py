@@ -24,6 +24,8 @@ from esphome.components.tsdb import (
     IDF_COMPONENTS,
     WEB_EXPORT_SCHEMA,
     _final_validate,
+    _validate_aggregate_interval,
+    _validate_aggregate_window,
     _validate_buffer_pool_size,
     _validate_column_name,
     _validate_config,
@@ -188,6 +190,17 @@ def _config(**kwargs: object) -> dict:
     }
     config.update(kwargs)
     return config
+
+
+@pytest.mark.parametrize(
+    "validator", [_validate_aggregate_window, _validate_aggregate_interval]
+)
+def test_aggregate_times_allow_zero_and_reject_overflow(
+    validator: Callable[[object], object],
+) -> None:
+    validator("0s")
+    with pytest.raises(cv.Invalid):
+        validator("100000000min")
 
 
 def test_validate_config_accepts_a_fitting_budget() -> None:

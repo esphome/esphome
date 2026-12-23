@@ -239,11 +239,21 @@ constexpr bool dump_needs_widening(uint32_t window_records, uint32_t rows, uint3
   return window_records < rows && start > (oldest != 0 ? oldest : 1);
 }
 
-// A from/to bound of a download. Digits only: the libc parser would wrap a negative number.
+// A from/to bound of a download. Digits that fit 32 bits only: the libc parser would wrap a
+// negative number, and saturates a larger one where long has 32 bits.
 inline optional<uint32_t> parse_bound(const char *text) {
-  if (text == nullptr || *text < '0' || *text > '9')
+  if (text == nullptr || *text == '\0')
     return {};
-  return parse_number<uint32_t>(text);
+  uint32_t value = 0;
+  for (; *text != '\0'; text++) {
+    if (*text < '0' || *text > '9')
+      return {};
+    const uint32_t digit = *text - '0';
+    if (value > (UINT32_MAX - digit) / 10)
+      return {};
+    value = value * 10 + digit;
+  }
+  return value;
 }
 
 // Where the next chunk of a download resumes. Several rows can share a second, so it counts

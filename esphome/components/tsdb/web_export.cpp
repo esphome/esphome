@@ -159,8 +159,7 @@ void TsdbComponent::fill_export_chunk_() {
   job.cursor.new_query();
   bool full = false;
   if (!job.failed && job.cursor.next <= job.to) {
-    // Static, like the other queries: the handle is large and the engine lock serializes them.
-    static tsdb_query_t query = {};
+    tsdb_query_t &query = job_query();
     if (tsdb_query_init_h(db, &query, job.cursor.next, job.to, nullptr, 0) != ESP_OK) {
       ESP_LOGW(TAG, "%s: reading the history for a download failed", this->file_.c_str());
       job.failed = true;

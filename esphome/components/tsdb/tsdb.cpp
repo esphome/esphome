@@ -61,6 +61,7 @@ static constexpr size_t CSV_HEADER_LIMIT =
 static constexpr uint32_t DUMP_WINDOW_MARGIN = 2;
 #endif
 static constexpr uint32_t REOPEN_RETRY_MS = 300000;
+static constexpr uint8_t FAILED_WRITES_BEFORE_REOPEN = 3;
 // A write keeps two engine blocks (1376 bytes each) on the stack above the stdio and
 // littlefs calls.
 static constexpr uint32_t STORAGE_TASK_STACK_SIZE = 8192;
@@ -154,6 +155,12 @@ static bool header_is_sane(const tsdb_header_t &header) {
                                        header.overflow_record_size > TSDB_BLOCK_SIZE))
     return false;
   return header.max_records <= 100000000UL;
+}
+
+// The one query handle, too large for a stack. Only the storage task uses it.
+tsdb_query_t &job_query() {
+  static tsdb_query_t query = {};
+  return query;
 }
 
 // The engine reports a block it cannot read like the end of the history. Asked again, a
@@ -342,6 +349,7 @@ void TsdbComponent::fail_setup_(const LogString *reason) {
   this->write_errors_++;
   this->publish_errors_();
   this->mark_failed(reason);
+  this->storage_task_.deallocate();  // no job ever runs: give its stack back
 }
 
 void TsdbComponent::on_shutdown() {
@@ -740,6 +748,18 @@ void TsdbComponent::invalidate_database_(const LogString *reason) {
   this->close_database_();
   this->db_lost_ = true;
   this->status_set_warning(LOG_STR("history database unavailable"));
+  this->publish_unknown_stats_();
+#ifdef USE_TSDB_AGGREGATES
+  this->publish_unknown_aggregates_();
+#endif
+}
+
+bool TsdbComponent::refuses_request_(const char *action) {
+  if (!this->is_failed())
+    return false;
+  ESP_LOGW(TAG, "%s: %s ignored, no history is open", this->file_.c_str(), action);
+  this->publish_log_("action ignored, no history is open");
+  return true;
 }
 
 void TsdbComponent::reopen_if_lost_() {
@@ -1025,8 +1045,8 @@ bool TsdbComponent::collect_values_(const LogString *&degraded) {
         // Per column, so the first clamp of every column is named even when another one clamps on every record.
         if (!column.saturated_warned) {
           column.saturated_warned = true;
-          ESP_LOGW(TAG, "%s: %s out of range for scale_factor %.6g - clamped, raise it?", this->file_.c_str(),
-                   column.name.c_str(), column.scale);
+          ESP_LOGW(TAG, "%s: %s out of range for scale_factor %.6g - clamped, a smaller one needs a new history",
+                   this->file_.c_str(), column.name.c_str(), column.scale);
         }
         if (degraded == nullptr)
           degraded = LOG_STR("a value was clamped");
@@ -1101,12 +1121,16 @@ void TsdbComponent::finish_write_() {
     this->write_errors_++;
     ESP_LOGE(TAG, "%s: writing a record failed: %s", this->file_.c_str(), esp_err_to_name(this->job_error_));
     this->status_set_warning(LOG_STR("writing a record failed"));
-    // The engine closed the handle; recover instead of failing every write.
-    if (!tsdb_is_initialized_h(static_cast<tsdb_t *>(this->db_)))
-      this->invalidate_database_(LOG_STR("a write failed and closed the database"));
+    // The engine keeps its handle after a failed write, and a stale one (the media was
+    // swapped) fails for good: open the history afresh after a few in a row.
+    if (++this->failed_writes_ >= FAILED_WRITES_BEFORE_REOPEN) {
+      this->failed_writes_ = 0;
+      this->invalidate_database_(LOG_STR("writes keep failing"));
+    }
     this->publish_errors_();
     return;
   }
+  this->failed_writes_ = 0;
   this->last_timestamp_ = this->pending_timestamp_;
   this->dropped_backwards_ = 0;
   this->dirty_ = true;
@@ -1287,7 +1311,10 @@ void TsdbComponent::finish_sync_() {
   } else {
     ESP_LOGE(TAG, "%s: sync did not persist the header", this->file_.c_str());
   }
-  this->report_flush_ = false;
+  if (this->report_flush_) {
+    this->report_flush_ = false;
+    this->publish_log_("flushing the history failed");
+  }
   this->write_errors_++;
   // A later successful write must not clear this warning: only a sync that works may.
   this->sync_failed_ = true;
@@ -1378,8 +1405,7 @@ void TsdbComponent::start_aggregates_() {
 // decoded values instead.
 void TsdbComponent::read_aggregates_() {
   this->windows_ = {};
-  // Static, like the other queries: the handle is large and only the task queries.
-  static tsdb_query_t query = {};
+  tsdb_query_t &query = job_query();
   this->job_error_ =
       tsdb_query_init_h(static_cast<tsdb_t *>(this->db_), &query, this->window_start_, this->window_end_, nullptr, 0);
   if (this->job_error_ != ESP_OK)
@@ -1399,12 +1425,7 @@ void TsdbComponent::read_aggregates_() {
 void TsdbComponent::publish_aggregates_() {
   if (this->job_error_ != ESP_OK) {
     ESP_LOGW(TAG, "%s: reading the aggregate window failed", this->file_.c_str());
-    // Unknown, so the last values do not pass for current ones.
-    for (const TsdbAggregateSensors &sensors : this->aggregates_) {
-      PUBLISH_STATE(sensors.average, NAN);
-      PUBLISH_STATE(sensors.min, NAN);
-      PUBLISH_STATE(sensors.max, NAN);
-    }
+    this->publish_unknown_aggregates_();
     this->read_errors_++;
     this->publish_errors_();
     return;
@@ -1415,6 +1436,14 @@ void TsdbComponent::publish_aggregates_() {
     PUBLISH_STATE(sensors.average, static_cast<float>(this->windows_[index].average()));
     PUBLISH_STATE(sensors.min, static_cast<float>(this->windows_[index].min()));
     PUBLISH_STATE(sensors.max, static_cast<float>(this->windows_[index].max()));
+  }
+}
+
+void TsdbComponent::publish_unknown_aggregates_() {
+  for (const TsdbAggregateSensors &sensors : this->aggregates_) {
+    PUBLISH_STATE(sensors.average, NAN);
+    PUBLISH_STATE(sensors.min, NAN);
+    PUBLISH_STATE(sensors.max, NAN);
   }
 }
 #endif  // USE_TSDB_AGGREGATES
@@ -1432,17 +1461,21 @@ uint32_t TsdbComponent::wall_clock_() const {
   return tsdbmath::is_valid_timestamp(fallback) ? fallback : 0;
 }
 
+void TsdbComponent::publish_unknown_stats_() {
+#ifdef USE_SENSOR
+  PUBLISH_STATE(this->records_sensor_, NAN);
+  PUBLISH_STATE(this->evictions_sensor_, NAN);
+  PUBLISH_STATE(this->oldest_age_sensor_, NAN);
+  PUBLISH_STATE(this->newest_age_sensor_, NAN);
+#endif
+}
+
 void TsdbComponent::publish_stats_() {
   auto *db = static_cast<tsdb_t *>(this->db_);
   tsdb_stats_t stats = {};
   if (tsdb_get_stats_h(db, &stats) != ESP_OK) {
     ESP_LOGW(TAG, "%s: reading the database statistics failed", this->file_.c_str());
-#ifdef USE_SENSOR
-    PUBLISH_STATE(this->records_sensor_, NAN);
-    PUBLISH_STATE(this->evictions_sensor_, NAN);
-    PUBLISH_STATE(this->oldest_age_sensor_, NAN);
-    PUBLISH_STATE(this->newest_age_sensor_, NAN);
-#endif
+    this->publish_unknown_stats_();
     this->read_errors_++;
     this->publish_errors_();
     return;
@@ -1539,8 +1572,7 @@ void TsdbComponent::start_dump_(uint32_t rows) {
 void TsdbComponent::read_dump_() {
   DumpState &dump = this->dump_;
   dump.count = 0;
-  // Static, like the other queries: the handle is large and only the task queries.
-  static tsdb_query_t query = {};
+  tsdb_query_t &query = job_query();
   if (tsdb_query_init_h(static_cast<tsdb_t *>(this->db_), &query, dump.next, dump.end, nullptr, 0) != ESP_OK) {
     dump.failed = true;
     return;
@@ -1602,9 +1634,11 @@ void TsdbComponent::finish_dump_chunk_() {
     int length = snprintf(line, sizeof(line), "%" PRIu32, dump.timestamps[row]);
     for (size_t index = 0; index < this->columns_.size() && length > 0 && length < static_cast<int>(sizeof(line));
          index++) {
-      const double value =
-          tsdbmath::decode(dump.values[row][index], this->columns_[index].scale, this->columns_[index].offset);
-      length += snprintf(line + length, sizeof(line) - static_cast<size_t>(length), ",%.4f", value);
+      const size_t written =
+          tsdbmath::format_csv_field(line + length, sizeof(line) - static_cast<size_t>(length), dump.values[row][index],
+                                     this->columns_[index].scale, this->columns_[index].offset);
+      // 0 means the field does not fit, which the check below reports.
+      length = written == 0 ? static_cast<int>(sizeof(line)) : length + static_cast<int>(written);
     }
     // snprintf() reports the length it would have written, so a row the buffer or a log
     // line would cut is detectable: stop rather than export fewer columns than the header.
