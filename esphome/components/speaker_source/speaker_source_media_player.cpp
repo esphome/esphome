@@ -261,6 +261,14 @@ media_player::MediaPlayerState SpeakerSourceMediaPlayer::get_media_state_(media_
   if (this->state == media_player::MEDIA_PLAYER_STATE_OFF) {
     return media_player::MEDIA_PLAYER_STATE_OFF;
   }
+  if (this->state == media_player::MEDIA_PLAYER_STATE_ON && !this->is_turn_off_) {
+    // Stay ON while a request starts, so on_idle does not fire before it plays
+    const PipelineContext &ann_ps = this->pipelines_[ANNOUNCEMENT_PIPELINE];
+    if (playlist_active || ann_ps.playlist_index < ann_ps.playlist.size() ||
+        uxQueueMessagesWaiting(this->media_control_command_queue_) > 0) {
+      return media_player::MEDIA_PLAYER_STATE_ON;
+    }
+  }
   if (this->is_turn_off_) {
     this->is_turn_off_ = false;
     // Pass through IDLE so on_idle fires before on_turn_off
