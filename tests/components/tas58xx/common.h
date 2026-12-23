@@ -213,7 +213,7 @@ struct Amp {
     while (!this->amp.is_idle() && passes < limit) {
       this->loop();
       passes++;
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      delay(1);
     }
     EXPECT_LT(passes, limit) << "the loop never went idle";
     return passes;
