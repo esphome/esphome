@@ -153,6 +153,11 @@ def listener_record(blocks: str, entity: str, member: str) -> str:
 KEY_ENTITY = cg.esphome_ns.namespace("keys").class_("Key")
 
 
+def static_key(name: str) -> cg.MockObj:
+    """A test entity made with ``cg.new_Pvariable``, as an entity with listeners must be."""
+    return cg.new_Pvariable(ID(name, is_declaration=True, type=KEY_ENTITY))
+
+
 def key_listeners(params: TemplateArgsType | None = None) -> cg.EntityListeners:
     """Listeners on the ``press_callback_`` of a test entity type."""
     return cg.EntityListeners(KEY_ENTITY, "press_callback_", params or [])
