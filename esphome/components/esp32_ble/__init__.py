@@ -6,6 +6,7 @@ from typing import Any
 
 from esphome import automation
 import esphome.codegen as cg
+from esphome.components import psram
 
 # bt_uuid validation lives in the platform-neutral ble_device_base; re-exported
 # here for backward compatibility.
@@ -683,6 +684,8 @@ def final_validation(config: ConfigType) -> None:
             "classic_max_acl_connections requires classic_bt: true",
             path=[CONF_CLASSIC_MAX_ACL_CONNECTIONS],
         )
+    if psram.is_enabled():
+        _get_queue().size = BLE_QUEUE_SIZE_PSRAM
     validate_name_with_mac_suffix(config)
     validate_ble_feature_sets(config)
 
@@ -829,6 +832,15 @@ async def _finalize_bluetooth_mode() -> None:
         if not needs_ble:
             return
 
+    queue_size = _get_queue().size
+    cg.add_define("ESPHOME_ESP32_BLE_QUEUE_SIZE", queue_size)
+    # Pool the events in the original ESP32's 32-bit-only IRAM heap when it holds them; with PSRAM they stay put
+    cg.word_only_feature(
+        WORD_ONLY_EVENTS, BLE_EVENT_SIZE, count=queue_size - 1, psram=True
+    )
+    # The queue and pool slot arrays (BLE_QUEUE_HEAP_SLOTS) are always allocated there
+    cg.word_only_reserve(queue_size * 4, count=2)
+
     # ESP-IDF 5.5.6 and 6.1.1 drop BLE bond keys on re-encryption. These symbols
     # only exist when Bluedroid includes BLE.
     if idf_private_headers_supported() and _drops_bond_keys(idf_version()):
@@ -860,6 +872,23 @@ def _configure_classic_bt(config: ConfigType, needs_ble: bool) -> None:
         "CONFIG_BTDM_CTRL_BR_EDR_MAX_ACL_CONN", classic_connections
     )
     add_idf_sdkconfig_option("CONFIG_BTDM_CTRL_BR_EDR_MAX_SYNC_CONN", 0)
+
+
+# Event queue length (MAX_BLE_QUEUE_SIZE in ble.h): 64 plus the ring buffer esp32_ble_tracker used to have, which
+# was larger with PSRAM
+BLE_QUEUE_SIZE = 88
+BLE_QUEUE_SIZE_PSRAM = 100
+# Size of one BLEEvent; ble.cpp checks it on the word-only build
+BLE_EVENT_SIZE = 84
+WORD_ONLY_EVENTS = "USE_ESP32_BLE_WORD_ONLY_EVENTS"
+
+
+@dataclass
+class _QueueData:
+    size: int = BLE_QUEUE_SIZE
+
+
+_get_queue = core_data_accessor(f"{DOMAIN}_queue", _QueueData)
 
 
 async def to_code(config: ConfigType) -> None:
@@ -956,6 +985,10 @@ async def to_code(config: ConfigType) -> None:
         for logger in BTLoggers:
             if logger not in required_loggers:
                 add_idf_sdkconfig_option(f"{logger.value}_NONE", True)
+        # Bluedroid warns on every failed connection parameter update, and a peer can ask for parameters it then
+        # rejects every second for minutes; keep only L2CAP errors (the other L2CAP warnings go quiet too)
+        if BTLoggers.L2CAP in required_loggers:
+            add_idf_sdkconfig_option(f"{BTLoggers.L2CAP.value}_ERROR", True)
 
     # Set BLE connection establishment timeout to match aioesphomeapi/bleak-retry-connector
     # Default is 20 seconds instead of ESP-IDF's 30 seconds. Because there is no way to

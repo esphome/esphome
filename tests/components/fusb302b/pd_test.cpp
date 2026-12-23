@@ -49,7 +49,7 @@ class FakePhy : public PowerDelivery {
   PackedContract contract() const { return PackedContract{this->contract_}; }
   // What the PHY does when a source is attached
   void attach() { this->set_state_and_contract_(PdState::PD_STATE_DEFAULT_CONTRACT, DEFAULT_CONTRACT); }
-  // Moves the timestamps back instead of sleeping, since millis() is real time on the host
+  // Moves the timestamps back instead of waiting
   void advance_ms(uint32_t ms) {
     this->ams_start_ -= ms;
     this->wait_received_ms_ -= ms;
