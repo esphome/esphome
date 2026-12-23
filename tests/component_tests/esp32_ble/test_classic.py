@@ -311,3 +311,7 @@ def test_generated_classic_stack(
     assert options["CONFIG_BT_BLE_ENABLED"] is with_proxy
     assert options["CONFIG_BT_ACL_CONNECTIONS"] == (6 if with_proxy else 2)
     assert ("-Wl,--wrap=btm_sec_clear_ble_keys" in CORE.build_flags) is with_proxy
+    assert (
+        any(d.name == "ESPHOME_ESP32_BLE_QUEUE_SIZE" for d in CORE.defines)
+        is with_proxy
+    )
