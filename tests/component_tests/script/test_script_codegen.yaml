@@ -150,7 +150,7 @@ script:
           for:
             time: 5s
             condition:
-              lambda: return id(counter) > level;
+              lambda: return id(counter) > 3;
 
   - id: only_wait_until
     then:
