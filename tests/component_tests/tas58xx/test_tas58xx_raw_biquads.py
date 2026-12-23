@@ -115,7 +115,7 @@ def test_placement_and_generated_calls(
     assert "amp_btl->set_raw_biquad_counts(3, 3);" in main_cpp
     assert "amp_pbtl->set_raw_biquad_counts(1, 0);" in main_cpp
     assert "amp_none->set_raw_biquad_counts(" not in main_cpp
-    assert "USE_TAS58XX_RAW_BIQUADS" in {define.name for define in CORE.defines}
+    assert "USE_TAS58XX_DSP_FILTERS" in {define.name for define in CORE.defines}
     # Static storage sized to the entries; none without entries
     assert "amp_btl->set_raw_biquad_storage(" in main_cpp
     assert "amp_none->set_raw_biquad_storage(" not in main_cpp
@@ -131,7 +131,7 @@ def test_no_raw_biquad_code_without_entries(
     assert "set_raw_biquad_counts" not in main_cpp
     assert "add_raw_biquad" not in main_cpp
     assert "set_raw_biquad_storage" not in main_cpp
-    assert "USE_TAS58XX_RAW_BIQUADS" not in {define.name for define in CORE.defines}
+    assert "USE_TAS58XX_DSP_FILTERS" not in {define.name for define in CORE.defines}
 
 
 @pytest.mark.parametrize(

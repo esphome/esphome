@@ -108,7 +108,7 @@ struct ModelInfo {
   uint8_t fault_output_pins;
   /// Name of FAULTZ pin n, for dump_config
   const LogString *(*fault_output_name)(uint8_t pin);
-#ifdef USE_TAS58XX_RAW_BIQUADS
+#ifdef USE_TAS58XX_DSP_FILTERS
   /// First EQ biquad (BQ1 left) in book 0xAA; 15 left then 15 right follow, 20 bytes each
   uint8_t biquad_page;
   uint8_t biquad_register;
@@ -122,7 +122,7 @@ struct ModelInfo {
 #endif
 };
 
-#ifdef USE_TAS58XX_RAW_BIQUADS
+#ifdef USE_TAS58XX_DSP_FILTERS
 /// Biquads per channel in the EQ; same as BIQUADS_PER_CHANNEL in audio_dac.py
 static constexpr uint8_t TAS58XX_BIQUADS_PER_CHANNEL = 15;
 /// Raw biquad BQ number for a channel the biquad does not apply to; same as NO_BQ in audio_dac.py
@@ -153,7 +153,7 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::IO; }
   void update() override;
-#ifdef USE_TAS58XX_RAW_BIQUADS
+#ifdef USE_TAS58XX_DSP_FILTERS
   /// Writes pending EQ items in Play, one per call; disabled while nothing is pending
   void loop() override;
   /// Codegen only: storage for every raw biquad, before add_raw_biquad
@@ -240,7 +240,7 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   /// Show current mixer mode on mixer mode select
   void publish_mixer_mode_();
 #endif
-#ifdef USE_TAS58XX_RAW_BIQUADS
+#ifdef USE_TAS58XX_DSP_FILTERS
   /// Mark EQ control and every raw biquad pending, after a reset
   void mark_eq_pending_();
   /// Audio restart or deep sleep during EQ write: write all EQ again once loop() sees Play
@@ -279,7 +279,7 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   uint8_t selected_book_{0};   // Book and page last selected; 0xFF when unknown after a failed write
   uint8_t selected_page_{0};
   bool mixer_written_{false};  // False while mixer write is pending
-#ifdef USE_TAS58XX_RAW_BIQUADS
+#ifdef USE_TAS58XX_DSP_FILTERS
   HighFrequencyLoopRequester high_freq_;  // Fast loop while EQ items are pending
   uint8_t raw_biquads_left_{0};           // DSP biquads used per channel, from codegen
   uint8_t raw_biquads_right_{0};

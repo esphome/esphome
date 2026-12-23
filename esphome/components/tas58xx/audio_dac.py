@@ -439,7 +439,7 @@ async def to_code(config: ConfigType) -> None:
 
     if not (biquads := raw_biquads(config)):
         return
-    cg.add_define("USE_TAS58XX_RAW_BIQUADS")
+    cg.add_define("USE_TAS58XX_DSP_FILTERS")
     storage = cg.static_storage(config[CONF_ID], RawBiquad, len(biquads))
     cg.add(var.set_raw_biquad_storage(storage))
     bqs = raw_biquad_bqs(biquads, config[CONF_DAC_MODE] == "pbtl")
