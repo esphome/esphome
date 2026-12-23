@@ -6,6 +6,7 @@ from typing import Any
 
 from esphome import automation
 import esphome.codegen as cg
+from esphome.components import psram
 
 # bt_uuid validation lives in the platform-neutral ble_device_base; re-exported
 # here for backward compatibility.
@@ -652,6 +653,8 @@ def validate_ble_feature_sets(config: ConfigType) -> None:
 
 def final_validation(config: ConfigType) -> None:
     validate_variant(config)
+    if psram.is_enabled():
+        _get_queue().size = BLE_QUEUE_SIZE_PSRAM
     validate_name_with_mac_suffix(config)
     validate_ble_feature_sets(config)
 
@@ -744,6 +747,23 @@ def final_validation(config: ConfigType) -> None:
 FINAL_VALIDATE_SCHEMA = final_validation
 
 
+# Event queue length (MAX_BLE_QUEUE_SIZE in ble.h): 64 plus the ring buffer esp32_ble_tracker used to have, which
+# was larger with PSRAM
+BLE_QUEUE_SIZE = 88
+BLE_QUEUE_SIZE_PSRAM = 100
+# Size of one BLEEvent; ble.cpp checks it on the word-only build
+BLE_EVENT_SIZE = 84
+WORD_ONLY_EVENTS = "USE_ESP32_BLE_WORD_ONLY_EVENTS"
+
+
+@dataclass
+class _QueueData:
+    size: int = BLE_QUEUE_SIZE
+
+
+_get_queue = core_data_accessor(f"{DOMAIN}_queue", _QueueData)
+
+
 async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
     cg.add(var.set_enable_on_boot(config[CONF_ENABLE_ON_BOOT]))
@@ -769,6 +789,14 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_ESP32_BLE_MAX_CONNECTIONS", max_connections)
 
     request_bluetooth()
+    queue_size = _get_queue().size
+    cg.add_define("ESPHOME_ESP32_BLE_QUEUE_SIZE", queue_size)
+    # Pool the events in the original ESP32's 32-bit-only IRAM heap when it holds them; with PSRAM they stay put
+    cg.word_only_feature(
+        WORD_ONLY_EVENTS, BLE_EVENT_SIZE, count=queue_size - 1, psram=True
+    )
+    # The queue and pool slot arrays (BLE_QUEUE_HEAP_SLOTS) are always allocated there
+    cg.word_only_reserve(queue_size * 4, count=2)
     CORE.add_job(_set_scan_duplicate_cache_size)
 
     # Replace Bluedroid's only two sscanf callers so the C library's scanf engine is
