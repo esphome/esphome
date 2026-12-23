@@ -42,8 +42,7 @@ class OneWireBus {
   ///
   /// New devices are only added behind the known ones, and only if those still answer in the same order. So an
   /// index never changes its device. Otherwise the list stays as it is.
-  /// @return Whether a search ran.
-  bool search_again();
+  void search_again();
 
   /// Get the description string for this model.
   const LogString *get_model_str(uint8_t model);
@@ -55,7 +54,8 @@ class OneWireBus {
   RateLimiter<SEARCH_AGAIN_INTERVAL_MS> search_again_limit_;
 
   /// Add the devices behind the known ones to the list, up to its capacity.
-  /// Returns false, and adds nothing, if the search failed or the known devices did not answer in the same order.
+  /// Returns false if the search failed or the known devices did not answer in the same order. The caller then removes
+  /// what was added.
   bool search_new_devices_();
 
   /// Check the CRC of an address from the search, and log a bad one.

@@ -63,47 +63,41 @@ bool OneWireBus::check_address_crc(uint64_t address) {
   return false;
 }
 
-bool OneWireBus::search_again() {
+void OneWireBus::search_again() {
   if (!this->search_again_limit_.allow(App.get_loop_component_start_time()))
-    return false;
+    return;
 
   const size_t known = this->devices_.size();
-  if (!this->search_new_devices_())
-    return true;
+  bool ok = this->search_new_devices_();
   const size_t found = this->devices_.size();
   // search_int() also returns 0 when a transfer failed, so a short result can look complete. Search twice.
-  if (found != known && (!this->search_new_devices_() || this->devices_.size() != found)) {
-    ESP_LOGW(TAG, "Two searches gave different results, ignoring new devices");
+  if (ok && found != known)
+    ok = this->search_new_devices_() && this->devices_.size() == found;
+  if (!ok)
     this->devices_.erase(this->devices_.begin() + known, this->devices_.end());
-  }
-  return true;
 }
 
 bool OneWireBus::search_new_devices_() {
-  const size_t known = this->devices_.size();
-  size_t found = 0;
   this->reset_search();
-  while (this->reset_()) {
+  for (size_t i = 0; this->reset_(); i++) {
     this->write8(ONE_WIRE_ROM_SEARCH);
     const uint64_t address = this->search_int();
     if (address == 0)
-      return found >= known;
+      return i >= this->devices_.size();
     // A device that is left out would shift the ones behind it
     if (!check_address_crc(address))
-      break;
-    if (found < known) {
-      if (this->devices_[found] != address) {
+      return false;
+    if (i < this->devices_.size()) {
+      if (this->devices_[i] != address) {
         ESP_LOGW(TAG, "Known devices changed, ignoring new ones. Restart to assign the indexes again");
         return false;
       }
-    } else if (this->devices_.size() < this->devices_.capacity()) {
-      this->devices_.push_back(address);
-    } else {
+    } else if (this->devices_.size() == this->devices_.capacity()) {
       return true;  // Nobody waits for a device behind this one
+    } else {
+      this->devices_.push_back(address);
     }
-    found++;
   }
-  this->devices_.erase(this->devices_.begin() + known, this->devices_.end());
   return false;
 }
 
