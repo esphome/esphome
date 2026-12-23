@@ -8,8 +8,8 @@ namespace esphome::one_wire {
 
 enum class TransactionStatus : uint8_t {
   TRANSACTION_STATUS_OK,
-  TRANSACTION_STATUS_NO_PRESENCE,
-  TRANSACTION_STATUS_BUS_LOW,  ///< Reset failed: bus held low, or a bridge such as DS248x could not run the reset
+  TRANSACTION_STATUS_NO_PRESENCE,  ///< No device answered the reset, or a DS248x hub has failed or is recovering
+  TRANSACTION_STATUS_BUS_LOW,      ///< Reset failed: bus held low, or a bridge could not run the reset
   TRANSACTION_STATUS_CAPTURE_ERROR,
   TRANSACTION_STATUS_TIMEOUT,
   TRANSACTION_STATUS_HARDWARE_ERROR,
