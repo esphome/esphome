@@ -128,6 +128,11 @@ struct SetpointConfig {
     return result;
   }
 
+  // Only a complete report retains both targets. Missing and expired reports clear them.
+  bool is_unsupported(float heat, float cool) const {
+    return this->profile == TargetProfile::TARGET_PROFILE_UNKNOWN && std::isfinite(heat) && std::isfinite(cool);
+  }
+
   bool accepts(float heat, float cool) const {
     if (!std::isfinite(heat) || !std::isfinite(cool) || heat < this->heat_min || heat > this->heat_max ||
         cool < this->cool_min || cool > this->cool_max) {
