@@ -20,7 +20,7 @@ ConstantCallbackBlock<void(Ts...), sizeof...(Fns)> listener_block(Fns... fns) {
 template<typename Sig, size_t N>
 void install_listener_block(LazyCallbackManager<Sig> &manager, ConstantCallbackBlock<Sig, N> &block) {
   block.manager = &manager;
-  callback_blocks_install(&block, 1);
+  install_flash_callbacks(&block, 1);
 }
 
 }  // namespace esphome::listener_testing

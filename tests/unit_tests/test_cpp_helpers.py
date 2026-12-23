@@ -929,7 +929,7 @@ def test_entity_listeners_blocks_avoid_config_ids() -> None:
     ch.CORE.flush_tasks()
     text = "\n".join(_main())
     assert "} esphome__listener_blocks PROGMEM" not in text
-    assert "callback_blocks_install((&esphome__listener_blocks_2), 1);" in text
+    assert "install_flash_callbacks((&esphome__listener_blocks_2), 1);" in text
 
 
 def test_entity_listeners_one_flash_block_per_entity() -> None:
@@ -948,7 +948,7 @@ def test_entity_listeners_one_flash_block_per_entity() -> None:
     assert "} esphome__listener_blocks PROGMEM = {" in text
     assert text.count("(esphome::CallbackBlockHeader::FLASH | 2)") == 1
     assert _main()[-1] == (
-        "esphome::callback_blocks_install((&esphome__listener_blocks), 2);"
+        "esphome::install_flash_callbacks((&esphome__listener_blocks), 2);"
     )
 
 
@@ -1010,7 +1010,7 @@ def test_entity_listeners_alias_shares_the_entity_block() -> None:
     ch.CORE.flush_tasks()
     assert "esphome::ConstantCallbackBlock<void(), 2> r0;" in _blocks()
     assert (
-        "esphome::callback_blocks_install((&esphome__listener_blocks), 1);" in _main()
+        "esphome::install_flash_callbacks((&esphome__listener_blocks), 1);" in _main()
     )
 
 
@@ -1121,7 +1121,7 @@ def test_entity_listeners_non_static_entity_block_in_flash() -> None:
         "(&static_cast<keys::Key *>(::key_rt2)->press_callback_))};"
     )
     install = (
-        "esphome::callback_blocks_install((&esphome__listener_blocks), 3, "
+        "esphome::install_flash_callbacks((&esphome__listener_blocks), 3, "
         "esphome__listener_managers);"
     )
     assert main[-2:] == [managers, install]
@@ -1134,7 +1134,7 @@ def test_after_listener_install_runs_after_the_install() -> None:
     key_listeners().add_callback(_static_key("key_a"), cg.RawExpression("on_a"))
     ch.CORE.flush_tasks()
     main = _main()
-    install = next(i for i, s in enumerate(main) if "callback_blocks_install" in s)
+    install = next(i for i, s in enumerate(main) if "install_flash_callbacks" in s)
     assert main.index("publish_a();") > install
     with pytest.raises(ValueError, match="after the blocks were emitted"):
         cg.add_after_listener_install(cg.RawExpression("publish_b()"))

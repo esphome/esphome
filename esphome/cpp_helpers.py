@@ -697,7 +697,7 @@ def _emit_blocks(data: _EntityListenersData) -> None:
             )
         )
         args.append(MockObj(managers_name))
-    add(MockObj("esphome::callback_blocks_install")(*args))
+    add(MockObj("esphome::install_flash_callbacks")(*args))
 
 
 @dataclass(frozen=True, kw_only=True)

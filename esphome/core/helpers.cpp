@@ -72,39 +72,48 @@ __attribute__((noinline, cold)) void callback_block_append(CallbackBlockHeader *
   block = grown;
 }
 
-// Each entry point gets its own copy, so a build links only the one its generated setup calls
-template<bool WithManagers>
-static inline void install_blocks(const void *records, size_t count, void *const *managers) {
-  static constexpr size_t ELEM_SIZE = 2 * sizeof(void *);
+// One Callback: its function and context. LazyCallbackManager asserts the size.
+static constexpr size_t CALLBACK_SIZE = 2 * sizeof(void *);
+
+/// The record after `record`, which follows its callbacks.
+static const CallbackBlockRecord *next_record(const CallbackBlockRecord *record) {
+  const auto *callbacks = reinterpret_cast<const uint8_t *>(record + 1);
+  return reinterpret_cast<const CallbackBlockRecord *>(callbacks + record->header.size() * CALLBACK_SIZE);
+}
+
+/// Make `flash_block` a manager's block, with any callbacks the manager already has after the flash ones.
+static void install_flash_block(CallbackBlockHeader *&manager_block, const CallbackBlockHeader *flash_block) {
+  CallbackBlockHeader *heap_block = manager_block;
+  manager_block = const_cast<CallbackBlockHeader *>(flash_block);  // FLASH marks it as never written or freed
+  if (heap_block == nullptr)
+    return;
+  // Added by generated code: an external component's to_code, or a setter it calls. Each manager has one record,
+  // so this is not another flash block.
+  ESPHOME_DEBUG_ASSERT(!heap_block->is_flash());
+  callback_block_append(manager_block, heap_block + 1, heap_block->size(), CALLBACK_SIZE);
+  ::operator delete(heap_block);
+}
+
+// A template so that each install_flash_callbacks() is its own copy, and a build links only the one it calls
+template<bool HasRuntimeManagers>
+static inline void install_records(const void *records, size_t count, void *const *runtime_managers) {
   const auto *record = static_cast<const CallbackBlockRecord *>(records);
-  for (; count != 0; count--) {
+  for (size_t i = 0; i < count; i++) {
     void *manager = record->manager;
-    if (WithManagers && manager == nullptr)
-      manager = *managers++;
-    auto *&block = *static_cast<CallbackBlockHeader **>(manager);
-    const uint32_t size = record->header.size();
-    if (block == nullptr) {
-      block = const_cast<CallbackBlockHeader *>(&record->header);
-    } else {
-      // Generated code already added callbacks (an external component's to_code or a setter it calls); they go
-      // after the flash entries, the entity's own automations. One record per manager, so they are on the heap.
-      CallbackBlockHeader *added = block;
-      ESPHOME_DEBUG_ASSERT(!added->is_flash());
-      block = const_cast<CallbackBlockHeader *>(&record->header);
-      callback_block_append(block, added + 1, added->size(), ELEM_SIZE);
-      ::operator delete(added);
-    }
-    record =
-        reinterpret_cast<const CallbackBlockRecord *>(reinterpret_cast<const uint8_t *>(record + 1) + size * ELEM_SIZE);
+    if (HasRuntimeManagers && manager == nullptr)
+      manager = *runtime_managers++;
+    // A LazyCallbackManager is only its block pointer
+    install_flash_block(*static_cast<CallbackBlockHeader **>(manager), &record->header);
+    record = next_record(record);
   }
 }
 
-__attribute__((cold)) void callback_blocks_install(const void *records, size_t count) {
-  install_blocks<false>(records, count, nullptr);
+__attribute__((cold)) void install_flash_callbacks(const void *records, size_t count) {
+  install_records<false>(records, count, nullptr);
 }
 
-__attribute__((cold)) void callback_blocks_install(const void *records, size_t count, void *const *managers) {
-  install_blocks<true>(records, count, managers);
+__attribute__((cold)) void install_flash_callbacks(const void *records, size_t count, void *const *runtime_managers) {
+  install_records<true>(records, count, runtime_managers);
 }
 
 static const uint16_t CRC16_A001_LE_LUT_L[] PROGMEM = {0x0000, 0xc0c1, 0xc181, 0x0140, 0xc301, 0x03c0, 0x0280, 0xc241,

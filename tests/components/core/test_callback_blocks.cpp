@@ -30,7 +30,7 @@ TEST_F(CallbackBlocksTest, FlashThenRuntimeAddsCopyOnce) {
   Block block = make_block();
   TestManager manager;
   block.manager = &manager;
-  callback_blocks_install(&block, 1);
+  install_flash_callbacks(&block, 1);
   EXPECT_EQ(manager.block(), &block.header);
   EXPECT_EQ(manager.size(), 2u);
   for (int i = 1; i <= 3; i++)
@@ -50,7 +50,7 @@ TEST_F(CallbackBlocksTest, InstallKeepsCallbacksAddedBefore) {
   TestManager manager;
   block.manager = &manager;
   manager.add([](int x) { calls.push_back(1000 + x); });
-  callback_blocks_install(&block, 1);
+  install_flash_callbacks(&block, 1);
   EXPECT_FALSE(manager.block()->is_flash());
   EXPECT_EQ(manager.size(), 3u);
   manager.call(4);
@@ -70,7 +70,7 @@ TEST_F(CallbackBlocksTest, InstallsConsecutiveRecords) {
   TestManager first, second;
   records.a.manager = &first;
   records.b.manager = &second;
-  callback_blocks_install(&records, 2);
+  install_flash_callbacks(&records, 2);
   first.call(5);
   second.call(6);
   EXPECT_EQ(calls, (std::vector<int>{105, 205, 206}));
@@ -92,7 +92,7 @@ TEST_F(CallbackBlocksTest, NullManagersComeFromTheArray) {
   TestManager first, second, third;
   records.b.manager = &second;
   void *const managers[] = {&first, &third};
-  callback_blocks_install(&records, 3, managers);
+  install_flash_callbacks(&records, 3, managers);
   first.call(1);
   second.call(2);
   third.call(3);
@@ -105,7 +105,7 @@ TEST_F(CallbackBlocksTest, DestructorLeavesTheFlashBlockAlone) {
   {
     TestManager manager;
     block.manager = &manager;
-    callback_blocks_install(&block, 1);
+    install_flash_callbacks(&block, 1);
   }
   EXPECT_EQ(block.header.word, CallbackBlockHeader::FLASH | 2u);
 }
@@ -140,7 +140,7 @@ TEST_F(CallbackBlocksTest, MethodThunks) {
        {&callback_method_thunk<ConstListener, &ConstListener::on_value, int>, &const_listener}}};
   TestManager manager;
   block.manager = &manager;
-  callback_blocks_install(&block, 1);
+  install_flash_callbacks(&block, 1);
   manager.call(7);
   EXPECT_EQ(calls, (std::vector<int>{307, 408, 509}));
 }
@@ -154,7 +154,7 @@ TEST_F(CallbackBlocksTest, FunctionThunkKeepsReferenceParameters) {
                                               {{&callback_function_thunk<int &>, reinterpret_cast<void *>(&on_ref)}}};
   LazyCallbackManager<void(int &)> manager;
   block.manager = &manager;
-  callback_blocks_install(&block, 1);
+  install_flash_callbacks(&block, 1);
   int value = 1;
   manager.call(value);
   EXPECT_EQ(value, 11);
