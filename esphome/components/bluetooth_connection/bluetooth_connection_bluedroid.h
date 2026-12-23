@@ -131,8 +131,6 @@ class BluedroidGattClient final : public esp32_ble_tracker::ESPBTClient, public 
   esp32_ble_tracker::ConnectionType connection_type_ : 2 {esp32_ble_tracker::ConnectionType::V3_WITHOUT_CACHE};
   // The hub asked for MEDIUM instead of FAST on the next uncached open.
   bool relaxed_open_ : 1 {false};
-  // The settle timeout already closed a link left by a cancelled open; the next one ends the wait.
-  bool stray_link_closed_ : 1 {false};
   uint8_t connection_index_{0};
   // Terminates an in-flight stream (never send a partial list as authoritative)
   // and marks a cleaned cache unsafe to walk (Bluedroid asserts).

@@ -26,7 +26,8 @@
 #endif
 
 // Bluedroid reports a cancelled open as OK even when L2CAP refused the cancel, and then its own
-// connect retry runs on (until this connect timeout) and can bring up a link nobody owns.
+// connect retry runs on (until this connect timeout) and can bring up a link nobody owns. A retry
+// queued behind another slot's connect starts its own timer later and may outlive this.
 static constexpr uint32_t CANCEL_SETTLE_TIMEOUT_MS = CONFIG_BT_BLE_ESTAB_LINK_CONN_TOUT * 1000 + 2000;
 
 namespace esphome::bluetooth_connection {
@@ -79,27 +80,18 @@ void BluedroidGattClient::loop() {
     // The one teardown safety net: a lost CLOSE_EVT, or a scheduled
     // teardown whose OPEN_EVT never arrives.
     const bool settling = this->cancel_settling();
-    const uint32_t now = millis();
-    // After closing a stray link, its DISCONNECT_EVT only needs the normal teardown wait
-    if (now - this->disconnecting_started_ > (settling && !this->stray_link_closed_
-                                                  ? CANCEL_SETTLE_TIMEOUT_MS
-                                                  : ble_device_base::GATT_DISCONNECT_TIMEOUT_MS)) {
+    if (millis() - this->disconnecting_started_ >
+        (settling ? CANCEL_SETTLE_TIMEOUT_MS : ble_device_base::GATT_DISCONNECT_TIMEOUT_MS)) {
       if (settling) {
-        // A refused cancel's retry may have connected without telling anyone: close that link and
-        // wait for its DISCONNECT_EVT, otherwise the attempt is over
+        // A refused cancel's retry that connected sends no CONNECT_EVT. The probe is also OK for a
+        // connect still pending, and the disconnect only acts on a connected link; a late
+        // DISCONNECT_EVT finds the slot idle and is ignored.
         esp_gap_conn_params_t params;
-        if (!this->stray_link_closed_ && esp_ble_get_current_conn_params(this->remote_bda_, &params) == ESP_OK) {
-          ESP_LOGW(TAG, "[%d] Closing link left by a cancelled open", this->connection_index_);
+        if (esp_ble_get_current_conn_params(this->remote_bda_, &params) == ESP_OK) {
+          ESP_LOGW(TAG, "[%d] Cancelled open still present, disconnecting", this->connection_index_);
           this->check_and_log_error_("esp_ble_gap_disconnect", esp_ble_gap_disconnect(this->remote_bda_));
-          this->stray_link_closed_ = true;
-          this->disconnecting_started_ = now;
-        } else {
-          if (this->stray_link_closed_) {
-            ESP_LOGW(TAG, "[%d] No disconnect after closing the cancelled open's link, freeing slot",
-                     this->connection_index_);
-          }
-          this->finish_cancelled_open_();
         }
+        this->finish_cancelled_open_();
         return;
       }
       if (this->conn_id_ == UNSET_CONN_ID) {
@@ -181,7 +173,6 @@ void BluedroidGattClient::tracker_connect_() {
   this->seen_mtu_ = false;
   this->mtu_failed_ = false;
   this->cancel_open_sent_ = false;
-  this->stray_link_closed_ = false;
   this->conn_id_ = UNSET_CONN_ID;
   this->enable_loop();
   this->set_state(ClientState::CONNECTING);
