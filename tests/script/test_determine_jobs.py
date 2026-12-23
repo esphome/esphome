@@ -1559,6 +1559,11 @@ def test_count_changed_cpp_files_with_branch() -> None:
         (["esphome/core/helpers.cpp"], (True, [])),
         # Core Python change runs everything too
         (["esphome/core/config.py"], (True, [])),
+        # Shared by every C++ test build
+        (["script/build_helpers.py"], (True, [])),
+        (["script/cpp_unit_test.py"], (True, [])),
+        (["tests/components/main.cpp"], (True, [])),
+        (["tests/testing_helpers.py", "README.md"], (True, [])),
         # A header shared by several components' tests runs everything
         (["tests/cpp_test_helpers/heap_probe.h"], (True, [])),
         # Component C++ change: component plus dependents with C++ tests

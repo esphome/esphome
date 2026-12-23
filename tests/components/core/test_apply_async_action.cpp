@@ -1,7 +1,5 @@
 #include <gtest/gtest.h>
-#include <chrono>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include "esphome/core/application.h"
@@ -58,7 +56,7 @@ class RecordAction : public Action<RunState *> {
 };
 
 void run_scheduler() {
-  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  delay(5);
   App.scheduler.call(millis());
 }
 
