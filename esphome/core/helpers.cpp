@@ -57,8 +57,7 @@ __attribute__((noinline, cold)) void *callback_manager_grow(void *data, uint16_t
 // One Callback: its function and context. LazyCallbackManager asserts the size.
 static constexpr size_t CALLBACK_SIZE = 2 * sizeof(void *);
 
-/// A new heap block with the callbacks of `block` (RAM or flash, null for none) and then `count` more.
-/// Neither source is freed.
+/// A new heap block: the callbacks of `block` (may be null), then `count` more. Frees neither source.
 __attribute__((noinline, cold)) static CallbackBlockHeader *copy_callback_block(const CallbackBlockHeader *block,
                                                                                 const void *callbacks, size_t count) {
   const uint32_t size = block ? block->size() : 0;
@@ -81,15 +80,14 @@ __attribute__((noinline, cold)) void callback_block_append(CallbackBlockHeader *
     ::operator delete(old);
 }
 
-/// Make `flash_block` a manager's block, with any callbacks the manager already has after the flash ones.
+/// Install `flash_block`, keeping callbacks the manager already has after it.
 static void install_flash_block(CallbackBlockHeader *&manager_block, const CallbackBlockHeader *flash_block) {
   CallbackBlockHeader *heap_block = manager_block;
   if (heap_block == nullptr) {
     manager_block = const_cast<CallbackBlockHeader *>(flash_block);  // FLASH marks it as never written or freed
     return;
   }
-  // Added by generated code: an external component's to_code, or a setter it calls. Each manager has one record,
-  // so this is not another flash block.
+  // Added by an external component's generated code; each manager has only one flash block
   ESPHOME_DEBUG_ASSERT(!heap_block->is_flash());
   manager_block = copy_callback_block(flash_block, heap_block + 1, heap_block->size());
   ::operator delete(heap_block);

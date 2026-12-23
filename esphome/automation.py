@@ -2526,10 +2526,9 @@ async def build_callback_automation(
     same filter. A ``forwarder`` alone keeps its objects.
 
     :param parent: The component object (e.g., button, sensor).
-    :param callback_method: Name of the callback method (e.g., "add_on_press_callback"), or the
-        ``cg.EntityListeners`` to add the callback to, in flash. With listeners, ``forwarder`` can only be
-        ``TriggerOnTrueForwarder`` or ``TriggerOnFalseForwarder``; give any other filter as ``params``,
-        ``forward`` and ``when``, without ``forwarder``.
+    :param callback_method: Name of the callback method (e.g., "add_on_press_callback"), or a
+        ``cg.EntityListeners``, which takes no ``forwarder`` but ``TriggerOnTrueForwarder`` and
+        ``TriggerOnFalseForwarder``.
     :param args: Automation template args as list of (type, name) tuples.
     :param config: The automation config dict.
     :param forwarder: Optional forwarder type to use instead of the default
@@ -2734,9 +2733,8 @@ async def build_grouped_callback_automations(
 ) -> None:
     """Register each callback list's automations as one callback, in entry then config order.
 
-    callback_method is the parent's add_*_callback method, or the cg.EntityListeners to add the callback to; an
-    entry's callback_method names another method. Each must take a void() callback, as the generated function takes no
-    arguments.
+    callback_method is the parent's add_*_callback method or a cg.EntityListeners, unless an entry names its own.
+    Each must take a void() callback.
     """
     if isinstance(callback_method, cg.EntityListeners) and callback_method.parameters:
         raise ValueError(
