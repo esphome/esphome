@@ -28,15 +28,15 @@ from tests.component_tests.network import sdkconfig_option
     ),
     [
         # the config key alone
-        ("high_perf_wifi_psram.yaml", False, 512000, 512, 512, True, 512),
+        ("high_perf_wifi_psram.yaml", False, 128000, 512, 512, True, 512),
         ("high_perf_wifi_no_psram.yaml", False, 65534, 64, 64, None, 64),
         # dual builds keep wifi's sizes; the ethernet component moves frames to PSRAM
-        ("high_perf_wifi_ethernet_psram.yaml", False, 512000, 512, 512, True, 512),
+        ("high_perf_wifi_ethernet_psram.yaml", False, 128000, 512, 512, True, 512),
         ("high_perf_ethernet_no_psram.yaml", False, 16384, 64, 32, None, None),
         # ethernet only with PSRAM guaranteed: the cell the guard exists for
         ("high_perf_ethernet_psram.yaml", False, 16384, 64, 32, None, None),
         # a component request alone, as sendspin makes it
-        ("high_perf_wifi_psram_request.yaml", True, 512000, 512, 512, True, 512),
+        ("high_perf_wifi_psram_request.yaml", True, 128000, 512, 512, True, 512),
         # `false` with nothing requesting it changes nothing
         ("high_perf_wifi_off.yaml", False, None, None, None, None, None),
         # `false` overrides a component's lwip request; its WiFi request stays
@@ -63,7 +63,7 @@ def test_lwip_tier(
     assert sdkconfig_option("CONFIG_LWIP_WND_SCALE") is window_scale
     # Wifi RX buffers really go to PSRAM, so the wifi tier is never downgraded
     assert sdkconfig_option("CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM") == wifi_rx_buffers
-    # the wifi tier lets lwip allocate from PSRAM, which the 512000 window needs
+    # the wifi tier lets lwip allocate from PSRAM, which the 128000 window needs
     assert sdkconfig_option("CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP") is (
         True if wifi_rx_buffers else None
     )
