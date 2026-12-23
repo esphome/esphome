@@ -6,7 +6,6 @@
 #include <vector>
 
 #include "esphome/components/one_wire/one_wire_bus.h"
-#include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 
 namespace esphome::one_wire::testing {
@@ -60,8 +59,7 @@ class SearchAgain : public ::testing::Test {
   }
   void search_again_(const Devices &found) {
     this->bus_.answers = found;
-    LoopBlockingGuard guard{nullptr, nullptr, 100000};
-    this->bus_.search_again();
+    this->bus_.search_again(100000);
   }
   ListBus bus_;
 };

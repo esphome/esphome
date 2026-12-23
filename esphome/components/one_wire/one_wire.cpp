@@ -1,4 +1,5 @@
 #include "one_wire.h"
+#include "esphome/core/application.h"
 
 namespace esphome::one_wire {
 
@@ -49,7 +50,7 @@ bool OneWireDevice::find_late_address_() {
   // With several devices and no index, another search cannot make the choice clear
   if (this->index_ == INDEX_NOT_SET && !this->bus_->get_devices().empty())
     return false;
-  this->bus_->search_again();
+  this->bus_->search_again(App.get_loop_component_start_time());
   return this->select_address_();
 }
 
