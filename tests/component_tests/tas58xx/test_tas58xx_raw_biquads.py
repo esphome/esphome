@@ -246,6 +246,10 @@ def test_boost_anywhere_without_channel_is_an_error(entry: dict, boost: str) -> 
         ({"coefficients": [16.5, 0.0, 0.0, 0.0, 0.0]}, "value must be at most 16.0"),
         ({"coefficients": [-16.5, 0.0, 0.0, 0.0, 0.0]}, "value must be at least -16.0"),
         (
+            {"coefficients": [math.nan, 0.0, 0.0, 0.0, 0.0]},
+            "value must be at least -16.0",
+        ),
+        (
             {"words": [0x08000000, 0, 0, 0, 0x100000000]},
             "value must be at most 4294967295",
         ),
