@@ -303,56 +303,66 @@ TEST(DaikinMadokaSetpoint, LinkedProfilesFollowEditedBound) {
     for (bool heat : {false, true}) {
       auto args =
           heat ? config.encode(23, std::nullopt, 21, 21 + gap) : config.encode(std::nullopt, 23 + gap, 21, 21 + gap);
-      ASSERT_EQ(args.size(), 8u);
-      EXPECT_EQ(args[0], 0x20);
-      EXPECT_EQ(args[4], 0x21);
-      EXPECT_FLOAT_EQ(decode_setpoint(as_span(args).subspan(2)), 23 + gap);
-      EXPECT_FLOAT_EQ(decode_setpoint(as_span(args).subspan(6)), 23);
+      ASSERT_TRUE(args.has_value());
+      ASSERT_EQ(args->size(), 8u);
+      EXPECT_EQ((*args)[0], 0x20);
+      EXPECT_EQ((*args)[4], 0x21);
+      EXPECT_FLOAT_EQ(decode_setpoint(as_span(*args).subspan(2)), 23 + gap);
+      EXPECT_FLOAT_EQ(decode_setpoint(as_span(*args).subspan(6)), 23);
     }
     // A range editor can send the untouched end along with the changed one.
     auto low = config.encode(20, 21 + gap, 21, 21 + gap);
     auto high = config.encode(21, 25, 21, 21 + gap);
-    ASSERT_EQ(low.size(), 8u);
-    ASSERT_EQ(high.size(), 8u);
-    EXPECT_FLOAT_EQ(decode_setpoint(as_span(low).subspan(2)), 20 + gap);
-    EXPECT_FLOAT_EQ(decode_setpoint(as_span(high).subspan(6)), 25 - gap);
-    EXPECT_TRUE(config.encode(18, 26, 21, 21 + gap).empty());
-    EXPECT_TRUE(config.encode(32, std::nullopt, 21, 21 + gap).empty());
-    EXPECT_TRUE(config.encode(std::nullopt, 16, 21, 21 + gap).empty());
-    EXPECT_TRUE(config.encode(20.5f, std::nullopt, 21, 21 + gap).empty());
-    EXPECT_TRUE(config.encode(std::nullopt, NAN, 21, 21 + gap).empty());
+    ASSERT_TRUE(low.has_value());
+    ASSERT_EQ(low->size(), 8u);
+    ASSERT_TRUE(high.has_value());
+    ASSERT_EQ(high->size(), 8u);
+    EXPECT_FLOAT_EQ(decode_setpoint(as_span(*low).subspan(2)), 20 + gap);
+    EXPECT_FLOAT_EQ(decode_setpoint(as_span(*high).subspan(6)), 25 - gap);
+    EXPECT_FALSE(config.encode(18, 26, 21, 21 + gap).has_value());
+    EXPECT_FALSE(config.encode(32, std::nullopt, 21, 21 + gap).has_value());
+    EXPECT_FALSE(config.encode(std::nullopt, 16, 21, 21 + gap).has_value());
+    EXPECT_FALSE(config.encode(20.5f, std::nullopt, 21, 21 + gap).has_value());
+    EXPECT_FALSE(config.encode(std::nullopt, NAN, 21, 21 + gap).has_value());
   }
+}
+
+static void expect_encoded_size(const std::optional<QueryArgs> &args, size_t size) {
+  ASSERT_TRUE(args.has_value());
+  EXPECT_EQ(args->size(), size);
 }
 
 TEST(DaikinMadokaSetpoint, SameValuesCanHaveDifferentProfiles) {
   auto linked = read_profile(setpoint_reply(1, 0, 22, 22));
   auto independent = read_profile(setpoint_reply(2, 0, 22, 22));
   EXPECT_NE(linked, independent);
-  EXPECT_EQ(linked.encode(20, std::nullopt, 22, 22).size(), 8u);
-  EXPECT_EQ(independent.encode(20, std::nullopt, 22, 22).size(), 4u);
-  EXPECT_EQ(independent.encode(17, 24, 22, 22).size(), 8u);
+  expect_encoded_size(linked.encode(20, std::nullopt, 22, 22), 8);
+  expect_encoded_size(independent.encode(20, std::nullopt, 22, 22), 4);
+  expect_encoded_size(independent.encode(17, 24, 22, 22), 8);
   auto crossed = read_profile(setpoint_reply(2, 0, 22, 20));
   EXPECT_EQ(independent, crossed);
   auto heat = crossed.encode(23, std::nullopt, 22, 20);
   auto cool = crossed.encode(std::nullopt, 21, 22, 20);
-  ASSERT_EQ(heat.size(), 4u);
-  ASSERT_EQ(cool.size(), 4u);
-  EXPECT_EQ(heat[0], 0x21);
-  EXPECT_EQ(cool[0], 0x20);
-  EXPECT_FLOAT_EQ(decode_setpoint(as_span(heat).subspan(2)), 23);
-  EXPECT_FLOAT_EQ(decode_setpoint(as_span(cool).subspan(2)), 21);
+  ASSERT_TRUE(heat.has_value());
+  ASSERT_EQ(heat->size(), 4u);
+  ASSERT_TRUE(cool.has_value());
+  ASSERT_EQ(cool->size(), 4u);
+  EXPECT_EQ((*heat)[0], 0x21);
+  EXPECT_EQ((*cool)[0], 0x20);
+  EXPECT_FLOAT_EQ(decode_setpoint(as_span(*heat).subspan(2)), 23);
+  EXPECT_FLOAT_EQ(decode_setpoint(as_span(*cool).subspan(2)), 21);
 }
 
 TEST(DaikinMadokaSetpoint, HeatCoolChecksBothEndsEvenForSingleBoundEdits) {
   const auto config = read_profile(setpoint_reply(2, 0, 19, 20));
-  EXPECT_TRUE(config.encode(25, std::nullopt, 19, 20, true).empty());
-  EXPECT_TRUE(config.encode(std::nullopt, 18, 19, 20, true).empty());
-  EXPECT_TRUE(config.encode(25, 18, 19, 20, true).empty());
-  EXPECT_EQ(config.encode(20, std::nullopt, 19, 20, true).size(), 4u);
-  EXPECT_EQ(config.encode(std::nullopt, 25, 19, 20, true).size(), 4u);
+  EXPECT_FALSE(config.encode(25, std::nullopt, 19, 20, true).has_value());
+  EXPECT_FALSE(config.encode(std::nullopt, 18, 19, 20, true).has_value());
+  EXPECT_FALSE(config.encode(25, 18, 19, 20, true).has_value());
+  expect_encoded_size(config.encode(20, std::nullopt, 19, 20, true), 4);
+  expect_encoded_size(config.encode(std::nullopt, 25, 19, 20, true), 4);
   // Heat and Cool can still store crossed targets.
-  EXPECT_EQ(config.encode(25, std::nullopt, 19, 20, false).size(), 4u);
-  EXPECT_EQ(config.encode(std::nullopt, 18, 19, 20, false).size(), 4u);
+  expect_encoded_size(config.encode(25, std::nullopt, 19, 20, false), 4);
+  expect_encoded_size(config.encode(std::nullopt, 18, 19, 20, false), 4);
 }
 
 TEST(DaikinMadokaSetpoint, FractionalReadingsDoNotBlockWholeDegreeEdits) {
@@ -361,21 +371,33 @@ TEST(DaikinMadokaSetpoint, FractionalReadingsDoNotBlockWholeDegreeEdits) {
   ASSERT_EQ(config.profile, TargetProfile::TARGET_PROFILE_INDEPENDENT);
   EXPECT_FLOAT_EQ(heat, 21.5f);
   EXPECT_FLOAT_EQ(cool, 24.5f);
+  // An echoed fraction is accepted with no write, so an accompanying mode can still start.
+  const auto same_heat = config.encode(heat, std::nullopt, heat, cool);
+  const auto same_cool = config.encode(std::nullopt, cool, heat, cool);
+  ASSERT_TRUE(same_heat.has_value());
+  ASSERT_TRUE(same_cool.has_value());
+  EXPECT_TRUE(same_heat->empty());
+  EXPECT_TRUE(same_cool->empty());
   for (bool echo : {false, true}) {
     const auto high = config.encode(echo ? std::optional{heat} : std::nullopt, 25, heat, cool, true);
     const auto low = config.encode(22, echo ? std::optional{cool} : std::nullopt, heat, cool, true);
-    ASSERT_EQ(high.size(), 4u);
-    ASSERT_EQ(low.size(), 4u);
-    EXPECT_EQ(high[0], 0x20);
-    EXPECT_EQ(low[0], 0x21);
-    EXPECT_FLOAT_EQ(decode_setpoint(as_span(high).subspan(2)), 25);
-    EXPECT_FLOAT_EQ(decode_setpoint(as_span(low).subspan(2)), 22);
+    ASSERT_TRUE(high.has_value());
+    ASSERT_EQ(high->size(), 4u);
+    ASSERT_TRUE(low.has_value());
+    ASSERT_EQ(low->size(), 4u);
+    EXPECT_EQ((*high)[0], 0x20);
+    EXPECT_EQ((*low)[0], 0x21);
+    EXPECT_FLOAT_EQ(decode_setpoint(as_span(*high).subspan(2)), 25);
+    EXPECT_FLOAT_EQ(decode_setpoint(as_span(*low).subspan(2)), 22);
   }
-  EXPECT_TRUE(config.encode(22.5f, 25, heat, cool).empty());
-  EXPECT_TRUE(config.encode(22, 23.5f, heat, cool).empty());
-  EXPECT_TRUE(config.encode(22, std::nullopt, NAN, cool).empty());
+  EXPECT_FALSE(config.encode(22.5f, 25, heat, cool).has_value());
+  EXPECT_FALSE(config.encode(22, 23.5f, heat, cool).has_value());
+  EXPECT_FALSE(config.encode(22, std::nullopt, NAN, cool).has_value());
   const auto linked = read_profile(setpoint_reply(0, 1, 21.5f, 22.5f));
-  EXPECT_EQ(linked.encode(23, 22.5f, 21.5f, 22.5f).size(), 8u);
+  const auto same_pair = linked.encode(21.5f, 22.5f, 21.5f, 22.5f);
+  ASSERT_TRUE(same_pair.has_value());
+  EXPECT_TRUE(same_pair->empty());
+  expect_encoded_size(linked.encode(23, 22.5f, 21.5f, 22.5f), 8);
   EXPECT_EQ(read_profile(setpoint_reply(0, 1, 21.5f, 22)).profile, TargetProfile::TARGET_PROFILE_UNKNOWN);
   EXPECT_EQ(read_profile(setpoint_reply(2, 0, 31.5f, 24)).profile, TargetProfile::TARGET_PROFILE_UNKNOWN);
 }
@@ -410,7 +432,7 @@ TEST(DaikinMadokaSetpoint, RejectsIncompleteOrUnsupportedProfiles) {
                           setpoint_reply(2, 0, 32, 20), setpoint_reply(3, 0, 22, 20)}) {
     const auto config = read_profile(msg);
     EXPECT_EQ(config.profile, TargetProfile::TARGET_PROFILE_UNKNOWN);
-    EXPECT_TRUE(config.encode(20, 23, 22, 20).empty());
+    EXPECT_FALSE(config.encode(20, 23, 22, 20).has_value());
   }
 }
 

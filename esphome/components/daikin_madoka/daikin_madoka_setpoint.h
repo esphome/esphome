@@ -25,7 +25,8 @@ struct SetpointConfig {
 
   // ClimateCall discards both targets if the edited end crosses the other one.
   // Remove only the echoed end before validation. encode() applies the controller's gap.
-  static void normalize_range(climate::ClimateCall &call, float heat, float cool) {
+  // Return true only if an invalid target also suppressed a requested start.
+  static bool normalize_range(climate::ClimateCall &call, float heat, float cool) {
     const auto low = call.get_target_temperature_low();
     const auto high = call.get_target_temperature_high();
     // ClimateCall removes invalid targets before control(). Suppress a paired start
@@ -33,22 +34,20 @@ struct SetpointConfig {
     if (call.get_target_temperature() || (low && !std::isfinite(*low)) || (high && !std::isfinite(*high))) {
       call.set_target_temperature_low(std::nullopt);
       call.set_target_temperature_high(std::nullopt);
-      if (call.get_mode() != climate::CLIMATE_MODE_OFF) {
-        call.set_mode(std::nullopt);
-      }
-      return;
-    }
-    if (!low || !high || *low <= *high) {
-      return;
-    }
-    if (*high == cool && *low != heat) {
+    } else if (!low || !high || *low <= *high) {
+      return false;
+    } else if (*high == cool && *low != heat) {
       call.set_target_temperature_high(std::nullopt);
+      return false;
     } else if (*low == heat && *high != cool) {
       call.set_target_temperature_low(std::nullopt);
-    } else if (call.get_mode() != climate::CLIMATE_MODE_OFF) {
-      // Validation will drop the invalid pair. Do not start with the old target.
-      call.set_mode(std::nullopt);
+      return false;
     }
+    if (!call.get_mode() || call.get_mode() == climate::CLIMATE_MODE_OFF) {
+      return false;
+    }
+    call.set_mode(std::nullopt);
+    return true;
   }
 
   static SetpointConfig from_reply(std::span<const uint8_t> msg, float &heat_out, float &cool_out) {
@@ -58,8 +57,8 @@ struct SetpointConfig {
     }
     // Validate the entire record stream before trusting any of its settings.
     // Auxiliary tags differ between firmware versions and are ignored.
-    constexpr std::array<uint8_t, 9> tags{0x30, 0x31, 0x32, 0x21, 0x20, 0xA3, 0xB3, 0xA2, 0xB2};
-    std::array<float, tags.size()> fields{};
+    static constexpr std::array<uint8_t, 9> TAGS{0x30, 0x31, 0x32, 0x21, 0x20, 0xA3, 0xB3, 0xA2, 0xB2};
+    std::array<float, TAGS.size()> fields{};
     uint16_t seen = 0;
     for (size_t pos = MESSAGE_HEADER_SIZE; pos < msg.size();) {
       if (msg.size() - pos < 2) {
@@ -71,9 +70,9 @@ struct SetpointConfig {
       if (size > msg.size() - pos) {
         return {};
       }
-      const auto *const it = std::find(tags.begin(), tags.end(), tag);
-      if (it != tags.end()) {
-        const auto index = static_cast<size_t>(it - tags.begin());
+      const auto *const it = std::find(TAGS.begin(), TAGS.end(), tag);
+      if (it != TAGS.end()) {
+        const auto index = static_cast<size_t>(it - TAGS.begin());
         const uint16_t bit = 1U << index;
         if (size != (index < 3 ? 1U : 2U)) {
           return {};
@@ -90,7 +89,7 @@ struct SetpointConfig {
       pos += size;
     }
     const auto [range, mode, gap, heat, cool, heat_min, heat_max, cool_min, cool_max] = fields;
-    if (seen != (1U << tags.size()) - 1 || heat < MIN_TEMP || heat > MAX_TEMP || cool < MIN_TEMP || cool > MAX_TEMP) {
+    if (seen != (1U << TAGS.size()) - 1 || heat < MIN_TEMP || heat > MAX_TEMP || cool < MIN_TEMP || cool > MAX_TEMP) {
       return {};
     }
     // Report complete pairs even when this controller's rules only allow readback.
@@ -140,10 +139,11 @@ struct SetpointConfig {
 
   // Home Assistant sends either bound for Heat or Cool, both in Heat/Cool.
   // When a range editor sends an unchanged bound too, honor the edited end.
-  QueryArgs encode(std::optional<float> low, std::optional<float> high, float heat, float cool,
-                   bool require_ordered = false) const {
+  // nullopt rejects the edit. An empty payload accepts an unchanged fractional target.
+  std::optional<QueryArgs> encode(std::optional<float> low, std::optional<float> high, float heat, float cool,
+                                  bool require_ordered = false) const {
     if ((!low && !high) || !this->accepts(heat, cool)) {
-      return {};
+      return std::nullopt;
     }
     float new_heat = low.value_or(heat);
     float new_cool = high.value_or(cool);
@@ -162,7 +162,7 @@ struct SetpointConfig {
     const bool whole_cool = std::floor(new_cool) == new_cool;
     if (!this->accepts(new_heat, new_cool) || (require_ordered && new_heat > new_cool) ||
         (!whole_heat && new_heat != heat) || (!whole_cool && new_cool != cool)) {
-      return {};
+      return std::nullopt;
     }
     QueryArgs args;
     if (whole_cool && (paired || high)) {

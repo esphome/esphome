@@ -14,6 +14,7 @@
 #include "esphome/core/helpers.h"
 
 #include "daikin_madoka_protocol.h"
+#include "daikin_madoka_queue.h"
 #ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
 #include "daikin_madoka_setpoint.h"
 #endif
@@ -22,10 +23,6 @@ namespace esphome::daikin_madoka {
 
 namespace espbt = esphome::esp32_ble_tracker;
 
-// Deepest backlog is one poll (5) plus each SET command once (4): a command queued again replaces
-// its queued entry, and the readback poll is only queued once the queue has drained
-static constexpr uint8_t QUERY_QUEUE_SIZE = 9;
-
 // BLE service and characteristic UUIDs
 static const espbt::ESPBTUUID MADOKA_SERVICE_UUID = espbt::ESPBTUUID::from_raw("2141e110-213a-11e6-b67b-9e71128cae77");
 static const espbt::ESPBTUUID NOTIFY_CHARACTERISTIC_UUID =
@@ -33,22 +30,10 @@ static const espbt::ESPBTUUID NOTIFY_CHARACTERISTIC_UUID =
 static const espbt::ESPBTUUID WWR_CHARACTERISTIC_UUID =
     espbt::ESPBTUUID::from_raw("2141e112-213a-11e6-b67b-9e71128cae77");
 
-struct Query {
-  uint16_t cmd;
-  QueryArgs args;
-  bool requires_profile{false};
-  uint8_t failures{0};
-};
-
 class DaikinMadoka final : public climate::Climate, public esphome::ble_client::BLEClientNode, public PollingComponent {
  public:
 #ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
-  void enable_adaptive_setpoints() {
-    this->adaptive_setpoints_ = true;
-    this->add_on_control_callback([this](climate::ClimateCall &call) {
-      SetpointConfig::normalize_range(call, this->target_temperature_low, this->target_temperature_high);
-    });
-  }
+  void enable_adaptive_setpoints();
 #endif
   void update() override;
   void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
@@ -97,8 +82,8 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
 
 #ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
   void set_profile_(const SetpointConfig &profile);
-  QueryArgs encode_setpoints_(std::optional<float> low, std::optional<float> high,
-                              std::optional<climate::ClimateMode> requested_mode);
+  std::optional<QueryArgs> encode_setpoints_(std::optional<float> low, std::optional<float> high,
+                                             std::optional<climate::ClimateMode> requested_mode);
   void clear_setpoints_();
   // Keep in sync with SETPOINT_EXPIRY_MS in climate.py.
   static constexpr uint32_t SETPOINT_EXPIRY_MS = 45000;
@@ -110,9 +95,7 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   static constexpr bool adaptive_setpoints_ = false;
 #endif
 
-  void fail_command_(uint16_t cmd);
-
-  StaticRingBuffer<Query, QUERY_QUEUE_SIZE> query_queue_;
+  QueryQueue query_queue_;
   MessageAssembler assembler_;
   uint16_t notify_handle_{0};
   uint16_t wwr_handle_{0};

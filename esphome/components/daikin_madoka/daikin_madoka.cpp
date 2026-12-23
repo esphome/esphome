@@ -14,13 +14,9 @@ using namespace esphome::climate;
 ESPHOME_LOG_TAG(TAG, "daikin_madoka");
 
 static constexpr uint16_t CMD_GET_SETTING_STATUS = 0x0020;
-static constexpr uint16_t CMD_SET_SETTING_STATUS = 0x4020;
 static constexpr uint16_t CMD_GET_OPERATION_MODE = 0x0030;
-static constexpr uint16_t CMD_SET_OPERATION_MODE = 0x4030;
 static constexpr uint16_t CMD_GET_SETPOINT = 0x0040;
-static constexpr uint16_t CMD_SET_SETPOINT = 0x4040;
 static constexpr uint16_t CMD_GET_FAN_SPEED = 0x0050;
-static constexpr uint16_t CMD_SET_FAN_SPEED = 0x4050;
 static constexpr uint16_t CMD_GET_SENSOR_INFORMATION = 0x0110;
 static constexpr uint16_t CMD_SET_FLAG = 0x4000;
 
@@ -72,8 +68,9 @@ void DaikinMadoka::control(const ClimateCall &call) {
 #ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
   if (this->adaptive_setpoints_) {
     if (low || high) {
-      setpoint_args = this->encode_setpoints_(low, high, mode_opt);
-      if (setpoint_args.empty()) {
+      if (auto encoded = this->encode_setpoints_(low, high, mode_opt)) {
+        setpoint_args = *encoded;
+      } else {
         // The rejected target must neither start the unit nor prevent OFF or a fan change.
         if (mode_opt && mode_opt != CLIMATE_MODE_OFF) {
           ESP_LOGW(TAG, "Invalid or stale target, skipping requested mode and power-on");
@@ -155,8 +152,17 @@ void DaikinMadoka::control(const ClimateCall &call) {
 }
 
 #ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
-QueryArgs DaikinMadoka::encode_setpoints_(std::optional<float> low, std::optional<float> high,
-                                          std::optional<ClimateMode> requested_mode) {
+void DaikinMadoka::enable_adaptive_setpoints() {
+  this->adaptive_setpoints_ = true;
+  this->add_on_control_callback([this](ClimateCall &call) {
+    if (SetpointConfig::normalize_range(call, this->target_temperature_low, this->target_temperature_high)) {
+      ESP_LOGW(TAG, "Invalid target, skipping requested mode and power-on");
+    }
+  });
+}
+
+std::optional<QueryArgs> DaikinMadoka::encode_setpoints_(std::optional<float> low, std::optional<float> high,
+                                                         std::optional<ClimateMode> requested_mode) {
   float heat = this->target_temperature_low;
   float cool = this->target_temperature_high;
   // Consecutive edits can straddle a BLE write. Include both submitted and queued
@@ -186,14 +192,9 @@ void DaikinMadoka::set_profile_(const SetpointConfig &profile) {
   }
   const bool changed = !(this->setpoints_ == profile);
   this->setpoints_ = profile;
-  if (!changed) {
-    return;
-  }
   // Do not start the unit with an outdated target after the rules change.
-  for (auto &query : this->query_queue_) {
-    if (query.requires_profile) {
-      query.args = {};
-    }
+  if (changed && this->query_queue_.cancel_profile()) {
+    ESP_LOGW(TAG, "Setpoint profile changed or expired, cancelling dependent commands");
   }
 }
 
@@ -346,49 +347,11 @@ void DaikinMadoka::process_incoming_chunk_(std::span<const uint8_t> chunk) {
 }
 
 bool DaikinMadoka::enqueue_query_(uint16_t cmd, std::span<const uint8_t> args, bool requires_profile) {
-  Query *same = nullptr;
-  const bool power_on = cmd == CMD_SET_SETTING_STATUS && args[2] == 1;
-  for (Query &queued : this->query_queue_) {
-    if (queued.cmd == cmd) {
-      same = &queued;
-    } else if (same != nullptr &&
-               ((cmd == CMD_SET_SETTING_STATUS && queued.cmd == CMD_SET_OPERATION_MODE) ||
-                (requires_profile && ((power_on && queued.cmd == CMD_SET_SETPOINT) ||
-                                      (cmd == CMD_SET_SETPOINT && queued.cmd == CMD_SET_OPERATION_MODE))))) {
-      // Preserve mode -> target -> power-on even when replacing an older command in place.
-      std::swap(*same, queued);
-      same = &queued;
-    }
-  }
-  // A command queued again keeps its one entry with the newest values, so the backlog stays bounded
-  if (same != nullptr && merge_args(same->args, args)) {
-    same->requires_profile = requires_profile;
-    same->failures = 0;
-    return true;
-  }
-  Query query{.cmd = cmd, .args = {}, .requires_profile = requires_profile};
-  query.args.resize(args.size());
-  std::copy(args.begin(), args.end(), query.args.begin());
-  if (!this->query_queue_.push(query)) {
-    ESP_LOGW(TAG, "Query queue full, dropping command 0x%04X", cmd);
-    if (requires_profile) {
-      this->fail_command_(cmd);
-    }
+  if (!this->query_queue_.enqueue(cmd, args, requires_profile)) {
+    ESP_LOGW(TAG, "Failed to queue command 0x%04X", cmd);
     return false;
   }
   return true;
-}
-
-void DaikinMadoka::fail_command_(uint16_t cmd) {
-  if (cmd == CMD_SET_OPERATION_MODE || cmd == CMD_SET_SETPOINT) {
-    // A target validated for Heat may be invalid if the unit remains in Heat/Cool.
-    for (auto &queued : this->query_queue_) {
-      if (queued.requires_profile &&
-          (queued.cmd == CMD_SET_SETTING_STATUS || (cmd == CMD_SET_OPERATION_MODE && queued.cmd == CMD_SET_SETPOINT))) {
-        queued.args = {};
-      }
-    }
-  }
 }
 
 void DaikinMadoka::send_next_query_() {
@@ -400,11 +363,7 @@ void DaikinMadoka::send_next_query_() {
     this->get_in_flight_ = false;
     return;
   }
-  // Every valid command carries arguments, including the two-byte GET selector.
-  while (!this->query_queue_.empty() && this->query_queue_.front().args.empty()) {
-    this->query_queue_.pop();
-  }
-  if (this->query_queue_.empty()) {
+  if (!this->query_queue_.has_pending()) {
     if (!this->poll_pending_) {
       this->query_cooldown_ = false;
       return;
@@ -416,13 +375,12 @@ void DaikinMadoka::send_next_query_() {
       this->enqueue_query_(cmd, NO_ARGS);
     }
   }
-  Query &query = this->query_queue_.front();
+  const Query &query = this->query_queue_.front();
   const uint16_t cmd = query.cmd;
   const bool is_set = (cmd & CMD_SET_FLAG) != 0;
   // A GET's reply may still be arriving when the next command goes out, so a SET resets only when none is
   if (is_set && !this->get_in_flight_)
     this->assembler_.reset();
-  // Only adaptive transactions have a retry limit. In particular, keep retrying OFF.
   if (this->write_query_(query)) {
 #ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
     if (this->adaptive_setpoints_) {
@@ -435,10 +393,8 @@ void DaikinMadoka::send_next_query_() {
 #endif
     this->query_queue_.pop();
     this->get_in_flight_ = !is_set;
-  } else if (query.requires_profile && ++query.failures >= 3) {
+  } else if (this->query_queue_.write_failed()) {
     ESP_LOGW(TAG, "Dropping adaptive command 0x%04X after three failed writes, cancelling power-on", cmd);
-    this->query_queue_.pop();
-    this->fail_command_(cmd);
   }
   this->query_cooldown_ = true;
   this->set_timeout(QUERY_TIMEOUT_ID, get_command_cooldown(cmd), [this]() { this->send_next_query_(); });
