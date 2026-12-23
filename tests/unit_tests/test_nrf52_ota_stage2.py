@@ -112,6 +112,8 @@ def test_prepare_no_sd_ota_artifacts(
     west_out.mkdir(parents=True)
     app = _app_image() + b"app"
     (west_out / "zephyr.bin").write_bytes(app)
+    (west_out / "zephyr.uf2").write_bytes(b"app-only")
+    (zephyr_dir / "zephyr.uf2").write_bytes(b"stale")
 
     stage2_bin = tmp_path / "stage2.bin"
     stage2_bin.write_bytes(b"\x11\x22\x33\x44")
@@ -132,6 +134,7 @@ def test_prepare_no_sd_ota_artifacts(
 
     def fake_run(cmd, **_kwargs) -> bool:
         calls.append([str(part) for part in cmd])
+        Path(cmd[cmd.index("-o") + 1]).write_bytes(b"combined")
         return True
 
     monkeypatch.setattr(ota_stage2, "run_command_ok", fake_run)
@@ -140,6 +143,8 @@ def test_prepare_no_sd_ota_artifacts(
 
     combined = (zephyr_dir / "stage2" / "combined.bin").read_bytes()
     assert combined == b"\x11\x22\x33\x44" + b"\xff" * (OTA_STAGE2_SIZE - 4) + app
+    assert not (west_out / "zephyr.uf2").exists()
+    assert (zephyr_dir / "zephyr.uf2").read_bytes() == b"combined"
     assert len(calls) == 1
     cmd = calls[0]
     assert "-f" in cmd and "0xADA52840" in cmd
@@ -154,6 +159,8 @@ def test_prepare_no_sd_ota_artifacts_rejects_oversized_app(
     zephyr_dir = build_dir / "zephyr"
     west_out = zephyr_dir / "zephyr"
     west_out.mkdir(parents=True)
+    (west_out / "zephyr.uf2").write_bytes(b"app-only")
+    (zephyr_dir / "zephyr.uf2").write_bytes(b"stale")
     too_big = _app_image() + b"\x00" * OTA_SLOT_SIZE
     (west_out / "zephyr.bin").write_bytes(too_big)
     with pytest.raises(EsphomeError, match="OTA slot"):
@@ -163,3 +170,5 @@ def test_prepare_no_sd_ota_artifacts_rejects_oversized_app(
             west_out,
             {"framework_path": tmp_path, "python_executable": tmp_path / "python"},
         )
+    assert not (west_out / "zephyr.uf2").exists()
+    assert not (zephyr_dir / "zephyr.uf2").exists()

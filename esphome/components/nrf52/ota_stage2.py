@@ -219,6 +219,12 @@ def prepare_no_sd_ota_artifacts(
     env: dict[str, str] | None = None,
 ) -> None:
     """Create the combined stage2+app UF2 for initial flash."""
+    # West's app-only UF2 starts at slot0 and cannot boot this layout. Remove
+    # it and any stale combined UF2 before a check can fail, so a failed build
+    # never leaves a flashable UF2 without the stage2 loader.
+    for stale_uf2 in (west_out / "zephyr.uf2", zephyr_dir / "zephyr.uf2"):
+        stale_uf2.unlink(missing_ok=True)
+
     app_bin = _find_app_bin(west_out, zephyr_dir).read_bytes()
     if len(app_bin) > OTA_SLOT_SIZE:
         raise EsphomeError(

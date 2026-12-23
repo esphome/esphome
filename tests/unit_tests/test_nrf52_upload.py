@@ -17,6 +17,7 @@ from esphome.components.nrf52.const import (
     BOOTLOADER_ADAFRUIT_NRF52_SD132_V6,
     BOOTLOADER_ADAFRUIT_NRF52_SD140_V7,
     BOOTLOADER_NRF,
+    OTA_SLOT0_START,
 )
 from esphome.components.zephyr.const import (
     BOOTLOADER_MCUBOOT,
@@ -83,6 +84,14 @@ def _make_paths(tmp_path: Path) -> dict:
         "python_executable": tmp_path / "penv" / "python",
         "framework_path": tmp_path / "framework",
     }
+
+
+def _app_image() -> bytes:
+    return (
+        (0x20040000).to_bytes(4, "little")
+        + (OTA_SLOT0_START | 1).to_bytes(4, "little")
+        + b"\x00" * 8
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -307,6 +316,72 @@ class TestRunCompilePlatformio:
             assert run_compile(args=None, config={}) is False
 
         mock_setup.assert_called_once_with()
+
+
+class TestRunCompileNoSd:
+    def test_does_not_leave_west_app_only_uf2(
+        self, setup_core: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """West's UF2 lacks stage2, so it must not be copied or left available."""
+        from esphome.components import nrf52
+        from esphome.components.nrf52 import ota_stage2, run_compile
+
+        _setup_nrf52_core(
+            bootloader=BOOTLOADER_ADAFRUIT_NRF52_NO_SD,
+            build_path=tmp_path / "build",
+        )
+        paths = _make_paths(tmp_path)
+        uf2conv = (
+            paths["framework_path"] / "zephyr" / "scripts" / "build" / "uf2conv.py"
+        )
+        uf2conv.parent.mkdir(parents=True)
+        uf2conv.touch()
+
+        build_dir = CORE.relative_pioenvs_path(CORE.name)
+        zephyr_dir = build_dir / "zephyr"
+        west_out = zephyr_dir / "zephyr"
+        west_out.mkdir(parents=True)
+        app = _app_image()
+        (west_out / "zephyr.bin").write_bytes(app)
+        (west_out / "zephyr.uf2").write_bytes(b"app-only")
+        (zephyr_dir / "zephyr.uf2").write_bytes(b"stale")
+        stage2_bin = tmp_path / "stage2.bin"
+        stage2_bin.write_bytes(b"\x11\x22\x33\x44")
+        monkeypatch.setattr(
+            ota_stage2, "build_stage2", lambda _build_dir, _env=None: stage2_bin
+        )
+
+        def fake_uf2(cmd, **_kwargs) -> bool:
+            if cmd[1].endswith("uf2conv.py"):
+                Path(cmd[cmd.index("-o") + 1]).write_bytes(b"combined")
+            return True
+
+        copied: list[Path] = []
+        original_copy = nrf52._copy_if_exists
+
+        def spy_copy(src: Path, dst: Path) -> None:
+            copied.append(src)
+            original_copy(src, dst)
+
+        with (
+            patch("esphome.components.nrf52.check_and_install"),
+            patch("esphome.components.nrf52.get_build_paths", return_value=paths),
+            patch("esphome.components.nrf52.get_build_env", return_value={}),
+            patch("esphome.components.nrf52.resolve_ccache_path", return_value=None),
+            patch("esphome.components.nrf52._pch_usable", return_value=False),
+            patch("esphome.components.nrf52.generate_cmake_lists", return_value=False),
+            patch("esphome.components.nrf52.clean_changed_build"),
+            patch("esphome.components.nrf52.west_build_command", return_value=["west"]),
+            patch("esphome.components.nrf52.run_command_ok", return_value=True),
+            patch("esphome.components.nrf52._copy_if_exists", side_effect=spy_copy),
+            patch("esphome.components.nrf52.ota_stage2.run_command_ok", fake_uf2),
+            patch("esphome.build_helpers.idedata.warn_if_idedata_missing"),
+        ):
+            assert run_compile(args=None, config={}) is True
+
+        assert (west_out / "zephyr.uf2") not in copied
+        assert not (west_out / "zephyr.uf2").exists()
+        assert (zephyr_dir / "zephyr.uf2").read_bytes() == b"combined"
 
 
 class TestUploadProgramSerialPlatformio:
