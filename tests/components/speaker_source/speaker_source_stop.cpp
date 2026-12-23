@@ -41,12 +41,13 @@ class FakeSource : public media_source::MediaSource {
     if (command == MediaSourceCommand::STOP && this->idle_on_stop)
       this->set_state_(MediaSourceState::IDLE);
   }
-  bool can_handle(const std::string &uri) const override { return true; }
+  bool can_handle(const std::string &uri) const override { return this->handles_uris; }
   bool has_internal_playlist() const override { return this->internal_playlist; }
   void report(MediaSourceState state) { this->set_state_(state); }
 
   std::vector<std::string> played;
   std::vector<MediaSourceCommand> commands;
+  bool handles_uris{true};
   bool idle_on_stop{false};
   bool internal_playlist{false};
 };
@@ -430,6 +431,13 @@ TEST_F(SpeakerSourceOnOff, GoesIdleWhenNothingStarts) {
   // The source cannot open the request
   this->play("http://a");
   this->report(MediaSourceState::ERROR);
+  EXPECT_EQ(this->take_states(), (std::vector<std::string>{"ON", "IDLE"}));
+  this->command(media_player::MEDIA_PLAYER_COMMAND_TURN_OFF);
+  this->take_states();
+
+  // No source can handle the request
+  this->source_.handles_uris = false;
+  this->play("http://a");
   EXPECT_EQ(this->take_states(), (std::vector<std::string>{"ON", "IDLE"}));
 }
 

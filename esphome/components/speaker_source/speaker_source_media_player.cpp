@@ -262,10 +262,14 @@ media_player::MediaPlayerState SpeakerSourceMediaPlayer::get_media_state_(media_
     return media_player::MEDIA_PLAYER_STATE_OFF;
   }
   if (this->state == media_player::MEDIA_PLAYER_STATE_ON && !this->is_turn_off_) {
-    // Stay ON while a request starts, so on_idle does not fire before it plays
-    const PipelineContext &ann_ps = this->pipelines_[ANNOUNCEMENT_PIPELINE];
-    if (playlist_active || ann_ps.playlist_index < ann_ps.playlist.size() ||
-        uxQueueMessagesWaiting(this->media_control_command_queue_) > 0) {
+    // Stay ON while a request starts, so on_idle does not fire before it plays. A source that failed to start stays
+    // pending in ERROR.
+    bool starting = uxQueueMessagesWaiting(this->media_control_command_queue_) > 0;
+    for (const auto &ps : this->pipelines_) {
+      starting |=
+          ps.pending_source != nullptr && ps.pending_source->get_state() != media_source::MediaSourceState::ERROR;
+    }
+    if (starting) {
       return media_player::MEDIA_PLAYER_STATE_ON;
     }
   }
