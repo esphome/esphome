@@ -161,6 +161,17 @@ async def register_active_interface_listener(listener: cg.MockObj) -> bool:
 IPAddress = network_ns.class_("IPAddress")
 
 
+def _request_high_performance_wifi(config: ConfigType) -> ConfigType:
+    """``enable_high_performance: true`` sizes the WiFi driver like a component request.
+
+    The lwip windows are sized for the larger WiFi buffers, and on PSRAM builds
+    the PSRAM tier needs lwip allowed in PSRAM, which the wifi component sets.
+    """
+    if config.get(CONF_ENABLE_HIGH_PERFORMANCE):
+        require_high_performance_wifi()
+    return config
+
+
 def _register_provisioning_source(config: ConfigType) -> ConfigType:
     """Register network connectivity as a provisioning source.
 
@@ -263,6 +274,7 @@ def require_high_performance_wifi() -> None:
     NAT of a WISP access point: more RX/TX buffers, AMPDU aggregation and a deeper
     lwip input mailbox help every forwarded packet, while the larger TCP windows
     would only serve the device's own connections and cost internal RAM for nothing.
+    ``network: enable_high_performance: true`` requests it too.
     ``network: enable_high_performance: false`` turns the mailbox part off like the
     lwip tier; the WiFi driver settings follow the component request alone.
     """
@@ -270,7 +282,7 @@ def require_high_performance_wifi() -> None:
 
 
 def has_high_performance_wifi() -> bool:
-    """True when a component asked for the high performance WiFi driver settings."""
+    """True when a component or the config key asked for the WiFi driver settings."""
     return CORE.data.get(KEY_HIGH_PERFORMANCE_WIFI, False)
 
 
@@ -459,6 +471,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ),
     _register_provisioning_source,
+    _request_high_performance_wifi,
 )
 
 
