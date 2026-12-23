@@ -14,6 +14,7 @@ from esphome.components.esp32 import RawSdkconfigValue
 from esphome.components.esp32.const import KEY_ESP32, KEY_SDKCONFIG_OPTIONS
 from esphome.core import CORE, EsphomeError
 from esphome.espidf import elf32
+from esphome.writer import ESPHOME_H_EXCLUDE
 
 FIRST = "USE_TEST_WORD_ONLY"
 SECOND = "USE_SECOND_WORD_ONLY"
@@ -571,3 +572,8 @@ def test_rebuild_with_every_feature_off_reads_nothing(
     with caplog.at_level(logging.WARNING):
         word_only_features.check_after_rebuild(elf)
     assert _rebuild_warnings(caplog) == []
+
+
+def test_esphome_h_leaves_out_the_header() -> None:
+    """main.cpp includes esphome.h, so a changed decision would rebuild it."""
+    assert Path(word_only_features.HEADER_TARGET) in ESPHOME_H_EXCLUDE

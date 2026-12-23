@@ -225,6 +225,8 @@ ESPHOME_H_EXCLUDE = {
     Path("esphome/core/controller_dispatch.h"),
     # build machinery, not user API
     Path("esphome/core/pch_prefix.h"),
+    # a changed decision rewrites it, which must not rebuild main.cpp
+    Path(WORD_ONLY_FEATURES_H_TARGET),
 }
 ESPHOME_README_TXT = """
 THIS DIRECTORY IS AUTO-GENERATED, DO NOT MODIFY
