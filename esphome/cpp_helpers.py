@@ -462,7 +462,12 @@ class _EntityListenersData:
     emitted: bool = False
 
 
-def _listeners_data_to_add(what: str) -> _EntityListenersData:
+_entity_listeners_data = core_data_accessor(
+    _ENTITY_LISTENERS_DOMAIN, _EntityListenersData
+)
+
+
+def _open_listeners_data(what: str) -> _EntityListenersData:
     data = _entity_listeners_data()
     if data.emitted:
         raise ValueError(
@@ -479,17 +484,12 @@ def add_after_listener_install(expression: Expression | Statement) -> None:
     For a publish from generated code, such as an initial state, that the entity's build-time listeners
     must see.
     """
-    _listeners_data_to_add(str(expression)).after_install.append(statement(expression))
+    _open_listeners_data(str(expression)).after_install.append(statement(expression))
 
 
-_entity_listeners_data = core_data_accessor(
-    _ENTITY_LISTENERS_DOMAIN, _EntityListenersData
-)
-
-
-_FLASH_BLOCK = MockObj("esphome::CallbackBlockHeader::FLASH")
-_CONSTANT_BLOCK = MockObj("esphome::ConstantCallbackBlock")
-_CALLBACK_MANAGER = MockObj("esphome::LazyCallbackManager")
+_FLASH_FLAG = MockObj("esphome::CallbackBlockHeader::FLASH")
+_FLASH_RECORD = MockObj("esphome::FlashCallbackRecord")
+_INSTALL = MockObj("esphome::install_flash_callbacks")
 
 
 class EntityListeners:
@@ -506,29 +506,19 @@ class EntityListeners:
         *,
         member_without: tuple[str, str] | None = None,
     ) -> None:
-        self._entity_type = entity_type
+        self.entity_type = entity_type
         self._member = member
         self._member_without = member_without
-        self._parameters = [(type_, _arg(arg)) for type_, arg in parameters]
+        # Every parameter in order as (type, name)
+        self.parameters: TemplateArgsType = [
+            (type_, _arg(arg)) for type_, arg in parameters
+        ]
         types = ", ".join(str(safe_exp(type_)) for type_, _ in parameters)
-        self._signature = f"void({types})"
+        # The callback signature, such as void(bool)
+        self.signature = f"void({types})"
 
     def __repr__(self) -> str:
-        return f"EntityListeners '{self._entity_type}::{self._member}'"
-
-    @property
-    def entity_type(self) -> MockObjClass:
-        return self._entity_type
-
-    @property
-    def signature(self) -> str:
-        """The callback signature, such as ``void(bool)``."""
-        return self._signature
-
-    @property
-    def parameters(self) -> TemplateArgsType:
-        """Every parameter in order as ``(type, name)``."""
-        return self._parameters
+        return f"EntityListeners '{self.entity_type}::{self._member}'"
 
     def resolve_member(self) -> str:
         """The member the listeners go to with the defines set so far."""
@@ -540,7 +530,7 @@ class EntityListeners:
     def param(self, name: str) -> MockObj:
         """The parameter ``name``, for use in a call passed to ``register``."""
         arg = _arg(name)
-        if arg not in (param for _, param in self._parameters):
+        if arg not in (param for _, param in self.parameters):
             raise ValueError(f"{self!r} has no parameter '{name}'")
         return MockObj(arg)
 
@@ -579,7 +569,7 @@ class EntityListeners:
             # Through class_, as the static path calls it
             target = StaticCastExpression(class_.operator("ptr"), parent_ref(obj))
             call = getattr(MockObj(target, "->"), method)(
-                *(MockObj(arg) for _, arg in self._parameters)
+                *(MockObj(arg) for _, arg in self.parameters)
             )
             return self._call_entry(entity, call)
         member = UnaryOpExpression("&", getattr(MockObj(class_, "::"), method))
@@ -591,13 +581,14 @@ class EntityListeners:
 
     @property
     def _types(self) -> list[SafeExpType]:
-        return [type_ for type_, _ in self._parameters]
+        return [type_ for type_, _ in self.parameters]
 
     def _function_entry(self, function: Expression) -> ArrayInitializer:
         thunk = MockObj("esphome::callback_function_thunk").template(*self._types)
-        typed = MockObj("static_cast").template(
-            MockObj("esphome::callback_function_t").template(*self._types)
-        )(UnaryOpExpression("&", function))
+        typed = StaticCastExpression(
+            MockObj("esphome::callback_function_t").template(*self._types),
+            UnaryOpExpression("&", function),
+        )
         ctx = MockObj("reinterpret_cast").template(void.operator("ptr"))(typed)
         return ArrayInitializer(UnaryOpExpression("&", thunk), ctx)
 
@@ -609,7 +600,7 @@ class EntityListeners:
         function = shared_static_function(
             f"esphome__{entity}__listener",
             void,
-            _apply_params(self._parameters),
+            _apply_params(self.parameters),
             [statement(call)],
             # A lambda in the call may keep static state
             share=False,
@@ -619,7 +610,7 @@ class EntityListeners:
     def _add_entry(
         self, entity: MockObj, entry: ArrayInitializer, follower: bool
     ) -> None:
-        _listeners_data_to_add(f"{self!r}: listener for {entity}").entries.append(
+        _open_listeners_data(f"{self!r}: listener for {entity}").entries.append(
             _ListenerEntry(self, entity, entry, follower)
         )
 
@@ -649,9 +640,11 @@ def _emit_blocks(data: _EntityListenersData) -> None:
             key, _ListenerBlock(entry.listeners, entry.entity, member, [])
         ).entries.append(entry.entry)
     records: list[tuple[MockObj, ArrayInitializer]] = []
-    # Entities without a constant address get a null manager in flash and theirs at install
-    managers: list[UnaryOpExpression] = []
-    for block in blocks.values():
+    # Entities without a constant address come last, with a null manager in flash and an install call each
+    runtime_managers: list[UnaryOpExpression] = []
+    for block in sorted(
+        blocks.values(), key=lambda block: static_pointer_address(block.entity) is None
+    ):
         count = len(block.entries)
         address = static_pointer_address(block.entity)
         owner = StaticCastExpression(
@@ -660,23 +653,14 @@ def _emit_blocks(data: _EntityListenersData) -> None:
         )
         manager = UnaryOpExpression("&", getattr(MockObj(owner, "->"), block.member))
         if address is None:
-            # Typed first, so a manager of another signature fails to compile
-            managers.append(
-                MockObj("static_cast").template(
-                    _CALLBACK_MANAGER.template(
-                        RawExpression(block.listeners.signature)
-                    ).operator("ptr")
-                )(manager)
-            )
+            runtime_managers.append(manager)
             manager = nullptr
         record = ArrayInitializer(
             manager,
-            ArrayInitializer(BinOpExpression(_FLASH_BLOCK, "|", count)),
+            ArrayInitializer(BinOpExpression(_FLASH_FLAG, "|", count)),
             ArrayInitializer(*block.entries),
         )
-        type_ = _CONSTANT_BLOCK.template(
-            RawExpression(block.listeners.signature), count
-        )
+        type_ = _FLASH_RECORD.template(RawExpression(block.listeners.signature), count)
         records.append((type_, record))
     # Local to setup(), which the entity types let name their callback managers. A config id such as a
     # raw_data_id can take the plain name; emitted last, so nothing claims it later
@@ -688,16 +672,12 @@ def _emit_blocks(data: _EntityListenersData) -> None:
             f"ESPHOME_FLASH_CONSTINIT static const struct {{ {members} }} {name} PROGMEM = {initializer};"
         )
     )
-    args: list[SafeExpType] = [UnaryOpExpression("&", MockObj(name)), len(records)]
-    if managers:
-        managers_name = unique_global_id("esphome__listener_managers", None).id
-        add(
-            RawStatement(
-                f"void *const {managers_name}[] = {ArrayInitializer(*managers)};"
-            )
-        )
-        args.append(MockObj(managers_name))
-    add(MockObj("esphome::callback_blocks_install")(*args))
+    blocks_obj = MockObj(name)
+    static_count = len(records) - len(runtime_managers)
+    if static_count:
+        add(_INSTALL(UnaryOpExpression("&", blocks_obj), static_count))
+    for i, manager in enumerate(runtime_managers, static_count):
+        add(_INSTALL(manager, UnaryOpExpression("&", getattr(blocks_obj, f"r{i}"))))
 
 
 @dataclass(frozen=True, kw_only=True)

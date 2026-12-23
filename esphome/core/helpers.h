@@ -2322,33 +2322,40 @@ void *callback_manager_grow(void *data, uint16_t size, uint16_t &capacity, size_
 /// freed.
 struct alignas(void *) CallbackBlockHeader {
   static constexpr uint32_t FLASH = 1u << 31;
-  uint32_t word;
+  uint32_t size_and_flag;
   // Masked rather than narrowed, so the compiler cannot read it with a 16-bit load
-  uint32_t size() const { return this->word & ~FLASH; }
-  bool is_flash() const { return this->word & FLASH; }
+  uint32_t size() const { return this->size_and_flag & ~FLASH; }
+  bool is_flash() const { return this->size_and_flag & FLASH; }
 };
-/// Append `count` entries (RAM or flash) to a LazyCallbackManager block (null for none), reallocating it.
+/// Append `count` callbacks (RAM or flash) to a LazyCallbackManager block (null for none), reallocating it.
 /// Defined in helpers.cpp.
-void callback_block_append(CallbackBlockHeader *&block, const void *entries, size_t count, size_t elem_size);
+void callback_block_append(CallbackBlockHeader *&block, const void *callbacks, size_t count);
 
+template<typename... X> class LazyCallbackManager;
 /// A generated LazyCallbackManager and the block in flash it starts with, in the layout of a heap block.
-struct CallbackBlockRecord {
+template<typename Sig, size_t N> struct FlashCallbackRecord;
+template<typename... Ts, size_t N> struct FlashCallbackRecord<void(Ts...), N> {
+  LazyCallbackManager<void(Ts...)> *manager;  // Null for an entity without a constant address
+  CallbackBlockHeader header;
+  Callback<void(Ts...)> callbacks[N];
+};
+/// The start of every FlashCallbackRecord, whatever its signature and size.
+struct FlashCallbackRecordHead {
   void *manager;
   CallbackBlockHeader header;
 };
-template<typename... X> class LazyCallbackManager;
-template<typename Sig, size_t N> struct ConstantCallbackBlock;
-template<typename... Ts, size_t N> struct ConstantCallbackBlock<void(Ts...), N> {
-  LazyCallbackManager<void(Ts...)> *manager;
-  CallbackBlockHeader header;
-  Callback<void(Ts...)> entries[N];
-};
-/// Point each manager of `count` consecutive records at its flash block, or copy the entries in front of callbacks
-/// it already has.
+
+/// Make `flash_block` a manager's block, with any callbacks the manager already has after the flash ones.
 /// Defined in helpers.cpp.
-void callback_blocks_install(const void *records, size_t count);
-/// As above; a record with a null manager takes the next of `managers`, for entities without a constant address.
-void callback_blocks_install(const void *records, size_t count, void *const *managers);
+void install_flash_block(CallbackBlockHeader *&manager_block, const CallbackBlockHeader *flash_block);
+/// Install the blocks of `count` consecutive records on their managers. Defined in helpers.cpp.
+void install_flash_callbacks(const void *records, size_t count);
+/// Install one record's block on `manager`, for an entity without a constant address.
+template<typename Sig, size_t N>
+void install_flash_callbacks(LazyCallbackManager<Sig> *manager, const FlashCallbackRecord<Sig, N> *record) {
+  // A LazyCallbackManager is only its block pointer
+  install_flash_block(*reinterpret_cast<CallbackBlockHeader **>(manager), &record->header);
+}
 
 /// A generated listener function's parameter: a reference as it is, a value by const reference.
 template<typename T>
@@ -2500,7 +2507,7 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
   using CbType = Callback<void(Ts...)>;
   static_assert(std::is_trivially_copyable_v<CbType>, "Callback must be trivially copyable");
   static_assert(alignof(CbType) <= alignof(CallbackBlockHeader), "callbacks must fit the block alignment");
-  static_assert(sizeof(CbType) == 2 * sizeof(void *), "callback_blocks_install() steps two pointers per entry");
+  static_assert(sizeof(CbType) == 2 * sizeof(void *), "CALLBACK_SIZE in helpers.cpp is two pointers");
 
  public:
   LazyCallbackManager() = default;
@@ -2537,8 +2544,8 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
 
  protected:
   /// Non-template core to avoid code duplication per lambda type.
-  void add_(CbType cb) { callback_block_append(this->block_, &cb, 1, sizeof(CbType)); }
-  /// Set only by add_() or callback_blocks_install(), and nothing removes callbacks, so a set block is never empty.
+  void add_(CbType cb) { callback_block_append(this->block_, &cb, 1); }
+  /// Set only by add_() or install_flash_callbacks(), and nothing removes callbacks, so a set block is never empty.
   CallbackBlockHeader *block_{nullptr};
 
  private:
@@ -2555,7 +2562,7 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
   }
 };
 
-// callback_blocks_install() writes a manager's block pointer through the manager's address
+// install_flash_callbacks() writes a manager's block pointer through the manager's address
 static_assert(std::is_standard_layout_v<LazyCallbackManager<void()>> &&
                   sizeof(LazyCallbackManager<void()>) == sizeof(CallbackBlockHeader *),
               "a LazyCallbackManager is only its block pointer");

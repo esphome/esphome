@@ -15,7 +15,7 @@ static std::vector<int> events;  // NOLINT(cppcoreguidelines-avoid-non-const-glo
 class TestButton : public Button {
  public:
   // As generated setup() does: point the press callbacks at a constant block
-  void install_listeners(ConstantCallbackBlock<void(), 1> &block) {
+  void install_listeners(FlashCallbackRecord<void(), 1> &block) {
     install_listener_block(this->press_callback_, block);
   }
 
@@ -40,7 +40,7 @@ TEST(ButtonPress, PressRunsTheActionAndEveryListener) {
   button.press();
   // The action, then the flash listeners, then callbacks added at run time
   EXPECT_EQ(events, (std::vector<int>{0, 1, 2, 3}));
-  EXPECT_EQ(block.header.word, CallbackBlockHeader::FLASH | 1u);
+  EXPECT_EQ(block.header.size_and_flag, CallbackBlockHeader::FLASH | 1u);
 }
 
 }  // namespace esphome::button::testing
