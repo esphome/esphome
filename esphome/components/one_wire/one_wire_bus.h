@@ -42,7 +42,8 @@ class OneWireBus {
   ///
   /// New devices are only added behind the known ones, and only if those still answer in the same order. So an
   /// index never changes its device. Otherwise the list stays as it is.
-  void search_again();
+  /// @param now App.get_loop_component_start_time()
+  void search_again(uint32_t now);
 
   /// Get the description string for this model.
   const LogString *get_model_str(uint8_t model);
