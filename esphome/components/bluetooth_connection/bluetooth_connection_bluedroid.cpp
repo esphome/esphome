@@ -89,7 +89,8 @@ void BluedroidGattClient::loop() {
         // wait for its DISCONNECT_EVT, otherwise the attempt is over
         esp_gap_conn_params_t params;
         if (!this->stray_link_closed_ && esp_ble_get_current_conn_params(this->remote_bda_, &params) == ESP_OK) {
-          this->close_stray_link_();
+          ESP_LOGW(TAG, "[%d] Closing link left by a cancelled open", this->connection_index_);
+          this->check_and_log_error_("esp_ble_gap_disconnect", esp_ble_gap_disconnect(this->remote_bda_));
           this->stray_link_closed_ = true;
           this->disconnecting_started_ = now;
         } else {
@@ -424,11 +425,6 @@ void BluedroidGattClient::release_coex_priority_() {
 bool BluedroidGattClient::cancel_settling() const {
   // Only a cancelled open reaches DISCONNECTING without a conn_id, so no CLOSE_EVT will come
   return this->state() == ClientState::DISCONNECTING && this->conn_id_ == UNSET_CONN_ID;
-}
-
-void BluedroidGattClient::close_stray_link_() {
-  ESP_LOGW(TAG, "[%d] Closing link left by a cancelled open", this->connection_index_);
-  this->check_and_log_error_("esp_ble_gap_disconnect", esp_ble_gap_disconnect(this->remote_bda_));
 }
 
 void BluedroidGattClient::finish_cancelled_open_() {
@@ -777,8 +773,9 @@ bool BluedroidGattClient::gattc_event_handler(esp_gattc_cb_event_t event, esp_ga
       // Every client interface gets CONNECT_EVT for every new link; only an
       // attempt in flight owns it. An idle slot must not adopt another slot's link.
       if (this->cancel_settling()) {
-        // The retry of an open we cancelled connected anyway; its DISCONNECT_EVT ends the attempt
-        this->close_stray_link_();
+        // Bluedroid sends no CONNECT_EVT for the link a refused cancel's retry brings up (the GATT
+        // channel is closing), so this link is another client's open of the same peer: ours ended
+        this->finish_cancelled_open_();
         break;
       }
       if (this->state() != ClientState::CONNECTING)
