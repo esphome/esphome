@@ -22,7 +22,7 @@ static std::vector<Seen> seen;  // NOLINT(cppcoreguidelines-avoid-non-const-glob
 static void on_raw(const float &value) { seen.push_back({1, value}); }
 static void on_value(const float &value) { seen.push_back({2, value}); }
 
-using Block = ConstantCallbackBlock<void(float), 1>;
+using Block = FlashCallbackRecord<void(float), 1>;
 
 class ListenerSensor : public Sensor {
  public:
