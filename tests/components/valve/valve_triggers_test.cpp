@@ -22,44 +22,28 @@ class TestValve final : public Valve {
   void control(const ValveCall & /*call*/) override {}
 };
 
-// The check codegen emits for each on_open and on_closed automation, counting runs.
-struct EndState {
-  Valve *valve;
-  bool (Valve::*in_state)() const;
-  int *count;
-  bool last{false};
-};
-
-static void attach(Valve *valve, bool (Valve::*in_state)() const, int *count) {
-  auto *ctx = new EndState{valve, in_state, count};  // NOLINT(cppcoreguidelines-owning-memory)
-  valve->add_on_state_callback([ctx]() {
-    if (internal::change_trigger::entered(ctx->last, (ctx->valve->*ctx->in_state)()))
-      ++*ctx->count;
-  });
-}
-
-class ValveTriggersTest : public ::testing::Test {
- protected:
-  void SetUp() override {
-    attach(&this->valve_, &Valve::is_fully_open, &this->opened_);
-    attach(&this->valve_, &Valve::is_fully_closed, &this->closed_);
-  }
-
-  TestValve valve_;
-  int opened_{0};
-  int closed_{0};
-};
-
 // Each end runs once per arrival, not on every publish while the valve stays there.
-TEST_F(ValveTriggersTest, EachEndRunsOncePerArrival) {
-  this->valve_.publish(VALVE_CLOSED, VALVE_OPERATION_IDLE);
-  this->valve_.publish(0.3f, VALVE_OPERATION_OPENING);
-  this->valve_.publish(VALVE_OPEN, VALVE_OPERATION_OPENING);
-  this->valve_.publish(VALVE_OPEN, VALVE_OPERATION_IDLE);
-  this->valve_.publish(0.6f, VALVE_OPERATION_CLOSING);
-  this->valve_.publish(VALVE_CLOSED, VALVE_OPERATION_IDLE);
-  EXPECT_EQ(this->opened_, 1);
-  EXPECT_EQ(this->closed_, 2);
+TEST(ValveTriggersTest, EachEndRunsOncePerArrival) {
+  TestValve valve;
+  int opened = 0;
+  int closed = 0;
+  bool open_last = false;
+  bool closed_last = false;
+  valve.add_on_state_callback([&]() {
+    if (internal::change_trigger::entered(open_last, valve.is_fully_open()))
+      ++opened;
+    if (internal::change_trigger::entered(closed_last, valve.is_fully_closed()))
+      ++closed;
+  });
+
+  valve.publish(VALVE_CLOSED, VALVE_OPERATION_IDLE);
+  valve.publish(0.3f, VALVE_OPERATION_OPENING);
+  valve.publish(VALVE_OPEN, VALVE_OPERATION_OPENING);
+  valve.publish(VALVE_OPEN, VALVE_OPERATION_IDLE);
+  valve.publish(0.6f, VALVE_OPERATION_CLOSING);
+  valve.publish(VALVE_CLOSED, VALVE_OPERATION_IDLE);
+  EXPECT_EQ(opened, 1);
+  EXPECT_EQ(closed, 2);
 }
 
 }  // namespace esphome::valve::testing
