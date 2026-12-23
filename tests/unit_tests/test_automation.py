@@ -2028,10 +2028,12 @@ async def test_grouped_automations_run_in_order_with_their_own_statics(
     assert definition == (
         "static void esphome__light__remote_values_callback() { "
         "static bool light_on_turn_on_0_last; static bool light_on_turn_on_1_last; "
-        "if (esphome::internal::change_trigger::entered(light_on_turn_on_0_last, ::light->remote_values.is_on())) "
-        "esphome__automation_1__fn(); "
-        "if (esphome::internal::change_trigger::entered(light_on_turn_on_1_last, ::light->remote_values.is_on())) "
-        "esphome__automation_2__fn(); "
+        "bool light_on_turn_on_0_fired = "
+        "esphome::internal::change_trigger::entered(light_on_turn_on_0_last, ::light->remote_values.is_on()); "
+        "bool light_on_turn_on_1_fired = "
+        "esphome::internal::change_trigger::entered(light_on_turn_on_1_last, ::light->remote_values.is_on()); "
+        "if (light_on_turn_on_0_fired && light_on_turn_on_0_last) esphome__automation_1__fn(); "
+        "if (light_on_turn_on_1_fired && light_on_turn_on_1_last) esphome__automation_2__fn(); "
         "esphome__automation_3__fn(); }"
     )
 
@@ -2098,8 +2100,9 @@ async def test_grouped_automations_filter_then_when(mock_cg: MockCodegen) -> Non
     )
     _, definition = _registered_function(mock_cg)
     assert (
-        "if (esphome::internal::change_trigger::entered(light_on_turn_on_0_last, ::light->remote_values.is_on())) "
-        "esphome__automation_1__fn();"
+        "bool light_on_turn_on_0_fired = "
+        "esphome::internal::change_trigger::entered(light_on_turn_on_0_last, ::light->remote_values.is_on()); "
+        "if (light_on_turn_on_0_fired && light_on_turn_on_0_last) esphome__automation_1__fn();"
     ) in definition
     assert "if (!(::light->is_ready())) return;" in _definition(
         mock_cg, "esphome__automation_1__fn"
@@ -2220,9 +2223,10 @@ async def test_grouped_automations_take_the_callback_params(
     assert _definition(mock_cg, "esphome__player__on_state_callback") == (
         "static void esphome__player__on_state_callback(uint8_t state) { "
         "static bool player_on_play_0_last; static uint8_t player_on_volume_0_last; "
+        "bool player_on_play_0_fired = "
+        "esphome::internal::change_trigger::entered(player_on_play_0_last, (state == PLAYING)); "
         "esphome__automation_1__fn(state); "
-        "if (esphome::internal::change_trigger::entered(player_on_play_0_last, (state == PLAYING))) "
-        "esphome__automation_2__fn(state); "
+        "if (player_on_play_0_fired && player_on_play_0_last) esphome__automation_2__fn(state); "
         "if (esphome::internal::change_trigger::changed(player_on_volume_0_last, ::player->volume)) "
         "esphome__automation_4__fn(state); }"
     )
@@ -2255,6 +2259,37 @@ async def test_grouped_automations_lone_automation_takes_the_callback_params(
     assert registration == "player->add_on_state_callback(esphome__automation_1__fn)"
     assert definition.startswith(
         "static void esphome__automation_1__fn(const std::remove_cvref_t<uint8_t> & state)"
+    )
+
+
+@pytest.mark.asyncio
+async def test_grouped_automations_entering_one_value_share_its_previous(
+    mock_cg: MockCodegen,
+) -> None:
+    """Entries entering values of one watched expression share one static, stored before any automation runs."""
+
+    def entering(conf_key: str, value: str) -> GroupedAutomation:
+        return GroupedAutomation(
+            conf_key,
+            lambda player: player.state,
+            last_type=cg.uint8,
+            enters=MockObj(value),
+        )
+
+    await build_grouped_callback_automations(
+        MockObj("player", "->"),
+        _parent("player", on_play=[_conf(1), _conf(2)], on_pause=[_conf(3)]),
+        "add_on_state_callback",
+        (entering("on_play", "PLAYING"), entering("on_pause", "PAUSED")),
+    )
+    assert _definition(mock_cg, "esphome__player__on_state_callback") == (
+        "static void esphome__player__on_state_callback() { "
+        "static uint8_t player_last; "
+        "uint8_t player_was = player_last; "
+        "player_last = ::player->state; "
+        "if (::player->state == PLAYING && player_was != PLAYING) esphome__automation_1__fn(); "
+        "if (::player->state == PLAYING && player_was != PLAYING) esphome__automation_2__fn(); "
+        "if (::player->state == PAUSED && player_was != PAUSED) esphome__automation_3__fn(); }"
     )
 
 
@@ -2295,6 +2330,14 @@ async def test_grouped_automations_lone_automation_takes_the_callback_params(
         (
             {"watched": lambda parent: parent.name, "args": [(cg.const_char_ptr, "x")]},
             "on_x: the arg type must be a value type",
+        ),
+        (
+            {"watched": lambda parent: parent.state, "enters": 1},
+            "on_x: enters needs a watched value and last_type, and no filter or args",
+        ),
+        (
+            {"last_type": cg.uint8, "enters": 1},
+            "on_x: enters needs a watched value and last_type, and no filter or args",
         ),
     ],
 )

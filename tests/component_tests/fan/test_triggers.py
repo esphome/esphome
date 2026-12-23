@@ -15,13 +15,13 @@ _AUTOMATIONS = (
     (
         "fan_a_on_turn_on_0_last",
         "bool",
-        "esphome::internal::change_trigger::entered(fan_a_on_turn_on_0_last, ::fan_a->state)",
+        "fan_a_on_turn_on_0_fired && fan_a_on_turn_on_0_last",
         None,
     ),
     (
         "fan_a_on_turn_off_0_last",
         "bool",
-        "esphome::internal::change_trigger::left(fan_a_on_turn_off_0_last, ::fan_a->state)",
+        "fan_a_on_turn_off_0_fired && !fan_a_on_turn_off_0_last",
         None,
     ),
     (
@@ -93,6 +93,16 @@ def test_each_automation_has_its_own_last_value(main_cpp: str) -> None:
     assert len(re.findall(r"^  static .* \w+_last;$", body, re.MULTILINE)) == len(
         _AUTOMATIONS
     )
+
+
+def test_edges_are_stored_before_any_automation_runs(main_cpp: str) -> None:
+    """An action may publish again; every edge flag is updated before the first automation runs."""
+    body = _body(main_cpp, _GROUP)
+    on = "bool fan_a_on_turn_on_0_fired = esphome::internal::change_trigger::entered(fan_a_on_turn_on_0_last, ::fan_a->state);"
+    off = "bool fan_a_on_turn_off_0_fired = esphome::internal::change_trigger::left(fan_a_on_turn_off_0_last, ::fan_a->state);"
+    assert on in body
+    assert off in body
+    assert body.index(off) < body.index("  if (")
 
 
 def test_filters_run_the_automations_in_yaml_order(main_cpp: str) -> None:
