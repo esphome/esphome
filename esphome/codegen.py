@@ -61,6 +61,8 @@ from esphome.cpp_generator import (  # noqa: F401
     unique_global_id,
     variable,
     with_local_variable,
+    word_only_buffer,
+    word_only_heap_used,
 )
 from esphome.cpp_helpers import (  # noqa: F401
     HubFunction,
