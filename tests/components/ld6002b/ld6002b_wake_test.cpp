@@ -1,4 +1,5 @@
 #ifdef USE_HOST
+#include "esphome/core/hal.h"
 #include "common.h"
 
 namespace esphome::ld6002b::testing {
@@ -34,7 +35,7 @@ class LD6002BWakeTest : public LD6002BTest {
 
   /// Run the scheduler past the pending wake pulse.
   void finish_pulse_() {
-    std::this_thread::sleep_for(std::chrono::milliseconds(PULSE_MS + 10));
+    delay(PULSE_MS + 10);
     App.scheduler.call(millis());
   }
 

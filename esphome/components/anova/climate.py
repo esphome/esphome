@@ -31,5 +31,5 @@ CONFIG_SCHEMA = (
 
 async def to_code(config: ConfigType) -> None:
     var = await ble_client.new_ble_node_component(config)
-    await climate.register_climate(var, config)
+    await climate.register_climate(var, config, preferences=False)
     cg.add(var.set_unit_of_measurement(config[CONF_UNIT_OF_MEASUREMENT]))

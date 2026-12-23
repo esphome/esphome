@@ -208,9 +208,8 @@ void EPaperBase::loop() {
       if (busy_for > FAST_BUSY_POLL_MS)
         this->high_frequency_loop_.stop();
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
-      if (now - this->waiting_for_idle_last_print_ >= 1000) {
+      if (this->waiting_for_idle_log_.allow(now)) {
         ESP_LOGV(TAG, "Waiting for idle in state %s", LOG_STR_ARG(EPaperStateStrings::get_log_str(this->state_)));
-        this->waiting_for_idle_last_print_ = millis();
       }
 #endif
       return;

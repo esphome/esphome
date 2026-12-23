@@ -47,7 +47,7 @@ static constexpr uint8_t RESPONSE_SPEED_COUNT = sizeof(RESPONSE_SPEEDS);
 
 class LD2410SComponent final : public Component, public uart::UARTDevice {
 #ifdef USE_BINARY_SENSOR
-  SUB_BINARY_SENSOR(target)
+  SUB_BINARY_SENSOR(has_target)
 #endif
 #ifdef USE_SENSOR
   SUB_SENSOR_WITH_DEDUP(distance, uint16_t)

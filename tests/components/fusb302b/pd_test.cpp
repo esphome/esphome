@@ -119,7 +119,7 @@ class FakePhy : public PowerDelivery {
     this->clear_contract_();
     this->set_state_(PdState::PD_STATE_ERROR);
   }
-  // Moves the timestamps back instead of sleeping, since millis() is real time on the host
+  // Moves the timestamps back instead of waiting
   void advance_ms(uint32_t ms) {
     this->ams_start_ -= ms;
     this->wait_received_ms_ -= ms;

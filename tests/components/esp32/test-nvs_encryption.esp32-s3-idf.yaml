@@ -5,5 +5,6 @@ esp32:
     advanced:
       nvs_encryption:
         key_id: 0
+        migrate_plaintext: true
 
 <<: !include common.yaml

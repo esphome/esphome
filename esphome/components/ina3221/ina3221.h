@@ -19,12 +19,10 @@ class INA3221Component final : public PollingComponent, public i2c::I2CDevice {
   void update() override;
   void on_powerdown() override;
 
-  void set_bus_voltage_sensor(int channel, sensor::Sensor *obj) { this->channels_[channel].bus_voltage_sensor_ = obj; }
-  void set_shunt_voltage_sensor(int channel, sensor::Sensor *obj) {
-    this->channels_[channel].shunt_voltage_sensor_ = obj;
-  }
-  void set_current_sensor(int channel, sensor::Sensor *obj) { this->channels_[channel].current_sensor_ = obj; }
-  void set_power_sensor(int channel, sensor::Sensor *obj) { this->channels_[channel].power_sensor_ = obj; }
+  SUB_SENSOR_INDEXED(channel_bus_voltage, channels_, bus_voltage_sensor_)
+  SUB_SENSOR_INDEXED(channel_shunt_voltage, channels_, shunt_voltage_sensor_)
+  SUB_SENSOR_INDEXED(channel_current, channels_, current_sensor_)
+  SUB_SENSOR_INDEXED(channel_power, channels_, power_sensor_)
   void set_shunt_resistance(int channel, float resistance_ohm);
   /// Configuration register value built by code generation: channel enables, averaging, conversion times, mode
   void set_config_register(uint16_t config) { this->config_ = config; }

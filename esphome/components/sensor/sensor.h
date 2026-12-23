@@ -27,6 +27,11 @@ void log_sensor(const char *tag, const char *prefix, const char *type, Sensor *o
  public: \
   void set_##name##_sensor(sensor::Sensor *sensor) { this->name##_sensor_ = sensor; }
 
+/// Declare set_<name>_sensor(idx, sensor), storing into this->array[idx].field; the class declares the array.
+#define SUB_SENSOR_INDEXED(name, array, field) \
+ public: \
+  void set_##name##_sensor(uint8_t idx, sensor::Sensor *sensor) { this->array[idx].field = sensor; }
+
 /**
  * Sensor state classes
  */
