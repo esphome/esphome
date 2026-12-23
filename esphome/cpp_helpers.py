@@ -41,6 +41,7 @@ from esphome.cpp_generator import (
     new_Pvariable,
     progmem_lookup_table,
     register_indexed_string,
+    require_static_address,
     safe_exp,
     shared_static_function,
     statement,
@@ -48,7 +49,7 @@ from esphome.cpp_generator import (
     static_pointer_address,
     unique_global_id,
 )
-from esphome.cpp_types import App, nullptr, void
+from esphome.cpp_types import App, void
 from esphome.types import (
     ConfigFragmentType,
     ConfigType,
@@ -441,7 +442,7 @@ _ENTITY_LISTENERS_DOMAIN = "entity_listeners"
 
 class _ListenerEntry(NamedTuple):
     listeners: "EntityListeners"
-    entity: MockObj
+    address: str
     entry: ArrayInitializer
     # Runs after the entries without this flag
     follower: bool
@@ -449,7 +450,7 @@ class _ListenerEntry(NamedTuple):
 
 class _ListenerBlock(NamedTuple):
     listeners: "EntityListeners"
-    entity: MockObj
+    address: str
     member: str
     entries: list[ArrayInitializer]
 
@@ -489,7 +490,6 @@ def add_after_listener_install(expression: Expression | Statement) -> None:
 
 _FLASH_FLAG = MockObj("esphome::CallbackBlockHeader::FLASH")
 _FLASH_RECORD = MockObj("esphome::FlashCallbackRecord")
-_INSTALL = MockObj("esphome::install_flash_callbacks")
 
 
 class EntityListeners:
@@ -610,8 +610,10 @@ class EntityListeners:
     def _add_entry(
         self, entity: MockObj, entry: ArrayInitializer, follower: bool
     ) -> None:
+        # A cg.Pvariable alias has the address of the object it names
+        address = require_static_address(entity, "to have listeners")
         _open_listeners_data(f"{self!r}: listener for {entity}").entries.append(
-            _ListenerEntry(self, entity, entry, follower)
+            _ListenerEntry(self, address, entry, follower)
         )
 
 
@@ -628,33 +630,22 @@ async def _emit_entity_listeners() -> None:
 
 
 def _emit_blocks(data: _EntityListenersData) -> None:
-    from esphome.automation import parent_ref
-
     blocks: dict[tuple[str, str], _ListenerBlock] = {}
     # Stable, so each group keeps the order added
     for entry in sorted(data.entries, key=lambda entry: entry.follower):
         member = entry.listeners.resolve_member()
-        # A cg.Pvariable alias shares the static address of the object it names
-        key = (static_pointer_address(entry.entity) or str(entry.entity), member)
         blocks.setdefault(
-            key, _ListenerBlock(entry.listeners, entry.entity, member, [])
+            (entry.address, member),
+            _ListenerBlock(entry.listeners, entry.address, member, []),
         ).entries.append(entry.entry)
     records: list[tuple[MockObj, ArrayInitializer]] = []
-    # Entities without a constant address come last, with a null manager in flash and an install call each
-    runtime_managers: list[UnaryOpExpression] = []
-    for block in sorted(
-        blocks.values(), key=lambda block: static_pointer_address(block.entity) is None
-    ):
+    for block in blocks.values():
         count = len(block.entries)
-        address = static_pointer_address(block.entity)
         owner = StaticCastExpression(
             block.listeners.entity_type.operator("ptr"),
-            parent_ref(block.entity) if address is None else RawExpression(address),
+            RawExpression(block.address),
         )
         manager = UnaryOpExpression("&", getattr(MockObj(owner, "->"), block.member))
-        if address is None:
-            runtime_managers.append(manager)
-            manager = nullptr
         record = ArrayInitializer(
             manager,
             ArrayInitializer(BinOpExpression(_FLASH_FLAG, "|", count)),
@@ -672,12 +663,11 @@ def _emit_blocks(data: _EntityListenersData) -> None:
             f"ESPHOME_FLASH_CONSTINIT static const struct {{ {members} }} {name} PROGMEM = {initializer};"
         )
     )
-    blocks_obj = MockObj(name)
-    static_count = len(records) - len(runtime_managers)
-    if static_count:
-        add(_INSTALL(UnaryOpExpression("&", blocks_obj), static_count))
-    for i, manager in enumerate(runtime_managers, static_count):
-        add(_INSTALL(manager, UnaryOpExpression("&", getattr(blocks_obj, f"r{i}"))))
+    add(
+        MockObj("esphome::install_flash_callbacks")(
+            UnaryOpExpression("&", MockObj(name)), len(records)
+        )
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
