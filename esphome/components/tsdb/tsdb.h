@@ -165,6 +165,7 @@ class TsdbComponent final : public PollingComponent {
   esp_err_t job_error_{ESP_OK};
   uint32_t writes_{0};
   uint32_t write_errors_{0};
+  uint8_t failed_writes_{0};  // in a row
   uint32_t reopen_errors_{0};
   uint32_t dropped_{0};
   uint32_t dropped_missing_{0};

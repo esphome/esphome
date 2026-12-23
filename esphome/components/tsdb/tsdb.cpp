@@ -39,6 +39,7 @@ static constexpr const char *const ENCODING_SUFFIX = ".enc";
 // A shutdown gives up on a storage job that does not finish in this time.
 static constexpr uint32_t SHUTDOWN_JOB_TIMEOUT_MS = 30000;
 static constexpr uint32_t REOPEN_RETRY_MS = 300000;
+static constexpr uint8_t FAILED_WRITES_BEFORE_REOPEN = 3;
 // A write keeps two engine blocks (1376 bytes each) on the stack above the stdio and
 // littlefs calls.
 static constexpr uint32_t STORAGE_TASK_STACK_SIZE = 8192;
@@ -272,11 +273,13 @@ void TsdbComponent::start_() {
   if (!this->check_filesystem_()) {
     this->log_init_failure_();
     this->mark_failed(LOG_STR("filesystem not usable"));
+    this->storage_task_.deallocate();  // no job ever runs: give its stack back
     return;
   }
   if (!this->open_database_()) {
     this->log_init_failure_();
     this->mark_failed(LOG_STR("opening the database"));
+    this->storage_task_.deallocate();  // no job ever runs: give its stack back
     return;
   }
   if (this->db_ != nullptr) {
@@ -814,8 +817,8 @@ bool TsdbComponent::collect_values_(const LogString *&degraded) {
         // Per column, so the first clamp of every column is named even when another one clamps on every record.
         if (!column.saturated_warned) {
           column.saturated_warned = true;
-          ESP_LOGW(TAG, "%s: %s out of range for scale_factor %.6g - clamped, raise it?", this->file_.c_str(),
-                   column.name.c_str(), column.scale);
+          ESP_LOGW(TAG, "%s: %s out of range for scale_factor %.6g - clamped, a smaller one needs a new history",
+                   this->file_.c_str(), column.name.c_str(), column.scale);
         }
         if (degraded == nullptr)
           degraded = LOG_STR("a value was clamped");
@@ -886,11 +889,15 @@ void TsdbComponent::finish_write_() {
     this->write_errors_++;
     ESP_LOGE(TAG, "%s: writing a record failed: %s", this->file_.c_str(), esp_err_to_name(this->job_error_));
     this->status_set_warning(LOG_STR("writing a record failed"));
-    // The engine closed the handle; recover instead of failing every write.
-    if (!tsdb_is_initialized_h(static_cast<tsdb_t *>(this->db_)))
-      this->invalidate_database_(LOG_STR("a write failed and closed the database"));
+    // The engine keeps its handle after a failed write, and a stale one (the media was
+    // swapped) fails for good: open the history afresh after a few in a row.
+    if (++this->failed_writes_ >= FAILED_WRITES_BEFORE_REOPEN) {
+      this->failed_writes_ = 0;
+      this->invalidate_database_(LOG_STR("writes keep failing"));
+    }
     return;
   }
+  this->failed_writes_ = 0;
   this->last_timestamp_ = this->pending_timestamp_;
   this->dropped_backwards_ = 0;
   this->dirty_ = true;
