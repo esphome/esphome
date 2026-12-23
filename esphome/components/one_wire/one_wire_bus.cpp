@@ -1,5 +1,4 @@
 #include "one_wire_bus.h"
-#include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 
 namespace esphome::one_wire {
@@ -63,8 +62,8 @@ bool OneWireBus::check_address_crc(uint64_t address) {
   return false;
 }
 
-void OneWireBus::search_again() {
-  if (!this->search_again_limit_.allow(App.get_loop_component_start_time()))
+void OneWireBus::search_again(uint32_t now) {
+  if (!this->search_again_limit_.allow(now))
     return;
 
   const size_t known = this->devices_.size();
