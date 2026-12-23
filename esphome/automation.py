@@ -2668,6 +2668,8 @@ class GroupedAutomation:
 class _CallbackGroup:
     """The automations registered on one callback list."""
 
+    # The callback's parameters, which every function on the list takes
+    params: TemplateArgsType = ()
     statics: list[Statement] = field(default_factory=list)
     # (filter or None, automation function), in run order
     calls: list[tuple[str | None, MockObj]] = field(default_factory=list)
@@ -2691,21 +2693,20 @@ def _last_value(
     return last
 
 
-def _group_callback(
-    parent_id: ID, method: str, group: _CallbackGroup, params: TemplateArgsType
-) -> MockObj:
+def _group_callback(parent_id: ID, method: str, group: _CallbackGroup) -> MockObj:
     """A lone unfiltered automation as is, else one function running them in order."""
-    if not params and len(group.calls) == 1 and group.calls[0][0] is None:
+    if len(group.calls) == 1 and group.calls[0][0] is None:
         return group.calls[0][1]
     body = list(group.statics)
+    names = [MockObj(name) for _, name in group.params]
     for condition, target in group.calls:
-        run = cg.statement(MockObj(target)())
+        run = cg.statement(MockObj(target)(*names))
         # No statement builder for if
         body.append(
             run if condition is None else cg.RawStatement(f"if ({condition})\n  {run}")
         )
     return apply_static_function(
-        parent_id, cg.void, params, body, suffix=method.removeprefix("add_")
+        parent_id, cg.void, group.params, body, suffix=method.removeprefix("add_")
     )
 
 
@@ -2718,25 +2719,30 @@ async def build_grouped_callback_automations(
 ) -> None:
     """Register each callback list's automations as one callback, in entry then config order.
 
-    callback_method names the parent's add_*_callback method, whose callback takes ``params`` (unused, as the watched
-    values are read from the parent); an entry's callback_method names another one, which must take a void() callback.
+    callback_method names the parent's add_*_callback method, whose callback takes ``params``; a watched value may name
+    them. An entry's callback_method names another list, which must take a void() callback.
     """
     ref = parent_ref(parent)
     groups: dict[str, _CallbackGroup] = {}
     for entry in entries:
+        method = entry.callback_method or callback_method
         group = groups.setdefault(
-            entry.callback_method or callback_method, _CallbackGroup()
+            method, _CallbackGroup(params if method == callback_method else ())
         )
         value = None if entry.watched is None else entry.watched(ref)
-        # A copy, as actions take x by reference and may change the parent
-        forward = (
-            [StaticCastExpression(cg.safe_exp(entry.args[0][0]), value)]
-            if entry.args
-            else None
-        )
+        # A copy, as actions take x by reference and may change the parent; the params are not passed on
+        if entry.args:
+            forward = [StaticCastExpression(cg.safe_exp(entry.args[0][0]), value)]
+        else:
+            forward = [] if group.params else None
         for index, conf in enumerate(config.get(entry.conf_key, [])):
             target = await build_trigger_callback(
-                entry.args, conf, [], forward=forward, when=entry.when, parent=parent
+                entry.args,
+                conf,
+                group.params,
+                forward=forward,
+                when=entry.when,
+                parent=parent,
             )
             condition = None
             if entry.filter is not None:
@@ -2745,12 +2751,7 @@ async def build_grouped_callback_automations(
             group.calls.append((condition, target))
     for method, group in groups.items():
         if group.calls:
-            callback = _group_callback(
-                config[CONF_ID],
-                method,
-                group,
-                params if method == callback_method else (),
-            )
+            callback = _group_callback(config[CONF_ID], method, group)
             cg.add(getattr(parent, method)(callback))
 
 

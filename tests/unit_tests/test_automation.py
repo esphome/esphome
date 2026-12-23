@@ -2182,29 +2182,62 @@ async def test_grouped_automations_build_in_entry_order_across_lists(
 async def test_grouped_automations_take_the_callback_params(
     mock_cg: MockCodegen,
 ) -> None:
-    """With params even a lone unfiltered automation gets the group function, which takes them; other lists do not."""
+    """Functions on the list take its params and the group passes them on; a watched value may name them."""
     entries = (
         GroupedAutomation("on_state"),
         GroupedAutomation(
-            "on_turn_off", callback_method="add_target_state_reached_callback"
+            "on_play",
+            lambda player: MockObj("state") == MockObj("PLAYING"),
+            CHANGE_TRIGGER.entered,
         ),
+        GroupedAutomation("on_end", callback_method="add_on_end_callback"),
     )
-    config = _parent("light", on_state=[_conf(1)], on_turn_off=[_conf(2)])
+    config = _parent(
+        "player", on_state=[_conf(1)], on_play=[_conf(2)], on_end=[_conf(3)]
+    )
     await build_grouped_callback_automations(
-        LIGHT,
+        MockObj("player", "->"),
         config,
-        "add_remote_values_callback",
+        "add_on_state_callback",
         entries,
         params=[(cg.uint8, "state")],
     )
     registrations = [_squash(call.args[0]) for call in mock_cg.add.call_args_list]
     assert registrations == [
-        "light->add_remote_values_callback(esphome__light__remote_values_callback)",
-        "light->add_target_state_reached_callback(esphome__automation_2__fn)",
+        "player->add_on_state_callback(esphome__player__on_state_callback)",
+        "player->add_on_end_callback(esphome__automation_3__fn)",
     ]
-    assert _definition(mock_cg, "esphome__light__remote_values_callback") == (
-        "static void esphome__light__remote_values_callback(uint8_t state) { "
-        "esphome__automation_1__fn(); }"
+    assert _definition(mock_cg, "esphome__player__on_state_callback") == (
+        "static void esphome__player__on_state_callback(uint8_t state) { "
+        "static bool player_on_play_0_last; "
+        "esphome__automation_1__fn(state); "
+        "if (esphome::internal::change_trigger::entered(player_on_play_0_last, (state == PLAYING))) "
+        "esphome__automation_2__fn(state); }"
+    )
+    assert _definition(mock_cg, "esphome__automation_1__fn").startswith(
+        "static void esphome__automation_1__fn(const std::remove_cvref_t<uint8_t> & state)"
+    )
+    assert _definition(mock_cg, "esphome__automation_3__fn").startswith(
+        "static void esphome__automation_3__fn()"
+    )
+
+
+@pytest.mark.asyncio
+async def test_grouped_automations_lone_automation_takes_the_callback_params(
+    mock_cg: MockCodegen,
+) -> None:
+    """A lone unfiltered automation takes the callback's params, so it is registered as is."""
+    await build_grouped_callback_automations(
+        MockObj("player", "->"),
+        _parent("player", on_state=[_conf(1)]),
+        "add_on_state_callback",
+        (GroupedAutomation("on_state"),),
+        params=[(cg.uint8, "state")],
+    )
+    registration, definition = _registered_function(mock_cg)
+    assert registration == "player->add_on_state_callback(esphome__automation_1__fn)"
+    assert definition.startswith(
+        "static void esphome__automation_1__fn(const std::remove_cvref_t<uint8_t> & state)"
     )
 
 
