@@ -75,8 +75,8 @@ __attribute__((noinline, cold)) void callback_block_append(CallbackBlockHeader *
   block = grown;
 }
 
-__attribute__((cold)) void install_flash_block(CallbackBlockHeader *&manager_block,
-                                               const CallbackBlockHeader *flash_block) {
+/// Make `flash_block` a manager's block, with any callbacks the manager already has after the flash ones.
+static void install_flash_block(CallbackBlockHeader *&manager_block, const CallbackBlockHeader *flash_block) {
   CallbackBlockHeader *heap_block = manager_block;
   manager_block = const_cast<CallbackBlockHeader *>(flash_block);  // FLASH marks it as never written or freed
   if (heap_block == nullptr)
