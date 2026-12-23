@@ -317,8 +317,10 @@ def limit_tcp_window_to_receive_buffer(size: int) -> None:
     chip. A sender may put a whole window on the wire at once, and the chip is
     drained more slowly than the wire fills it, so the window is capped to the
     full segments that fit in half the buffer; a full-buffer window still dropped
-    frames on a W5500. The window is global, so the cap also applies to the other
-    interfaces of the build; the smallest buffer wins.
+    frames on a W5500. The cap never goes below ESP-IDF's stock 4 segments, so a
+    buffer under about 12 KB gets more than half of it. The window is global, so
+    the cap also applies to the other interfaces of the build; the smallest buffer
+    wins.
     """
     data = _get_data()
     if data.receive_buffer_limit is None or size < data.receive_buffer_limit:
