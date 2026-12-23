@@ -15,7 +15,7 @@ static std::string seen;  // NOLINT(cppcoreguidelines-avoid-non-const-global-var
 static void first() { seen.push_back('1'); }
 static void second() { seen.push_back('2'); }
 
-using Block = ConstantCallbackBlock<void(), 2>;
+using Block = FlashCallbackRecord<void(), 2>;
 
 class ListenerCover final : public Cover {
  public:
