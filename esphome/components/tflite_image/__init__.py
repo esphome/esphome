@@ -216,6 +216,9 @@ def build_pipeline(config: ConfigType, model_path: Path) -> cg.MockObj:
         )
     if config.get(CONF_USE_LUT, True):
         cg.add_define("USE_TFLITE_IMAGE_LUT")
+    # Set whatever this entry's use_lut is: another entry may compile the lookup tables in.
+    if values[CONF_INPUT_TYPE] == "float32":
+        cg.add_define("USE_TFLITE_IMAGE_FLOAT32")
     cg.add(pipeline.set_normalize(values[CONF_NORMALIZE]))
     cg.add(pipeline.set_invert(values[CONF_INVERT]))
     return pipeline

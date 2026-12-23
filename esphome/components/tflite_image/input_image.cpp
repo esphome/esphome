@@ -152,10 +152,12 @@ bool ImageInputPipeline::fill(TfLiteTensor *input, const uint8_t *src, size_t si
   }
   switch (input->type) {
 #ifdef USE_TFLITE_IMAGE_LUT
+#ifdef USE_TFLITE_IMAGE_FLOAT32
     case kTfLiteFloat32:
       build_lut(this->lut_f32_, [this](float unit) { return this->normalize_ ? unit / 255.0f : unit; });
       fill_with(input->data.f, this->lut_f32_);
       return true;
+#endif
     case kTfLiteUInt8:
       build_lut(this->lut_8_, [this, input](float unit) {
         return static_cast<uint8_t>(quantized_value(input, unit, this->normalize_, 0, UINT8_MAX));

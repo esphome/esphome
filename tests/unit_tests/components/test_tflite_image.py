@@ -68,3 +68,20 @@ def test_a_classifier_output_without_scores_is_rejected(
 def test_the_lookup_table_fill_is_on_unless_disabled() -> None:
     assert tflite_image.FRAME_SCHEMA({})["use_lut"] is True
     assert tflite_image.FRAME_SCHEMA({"use_lut": False})["use_lut"] is False
+
+
+@pytest.mark.parametrize(("kind", "expected"), [("float32", True), ("int8", False)])
+@pytest.mark.parametrize("use_lut", [True, False])
+def test_the_float_table_is_compiled_for_a_float_input(
+    kind: str, expected: bool, use_lut: bool
+) -> None:
+    model_io = ModelIo(inputs=(TensorSpec((1, 96, 96, 3), kind),), outputs=(SCORES,))
+    with (
+        patch.object(tflite_image, "read_model_io", return_value=model_io),
+        patch.object(tflite_image, "cg") as codegen,
+    ):
+        tflite_image.build_pipeline(
+            {"pipeline_id": "pipeline", "use_lut": use_lut}, Path("model.tflite")
+        )
+    defines = [call.args[0] for call in codegen.add_define.call_args_list]
+    assert ("USE_TFLITE_IMAGE_FLOAT32" in defines) is expected
