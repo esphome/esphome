@@ -337,6 +337,26 @@ def test_component_counts_include_final_and_waiting_registrations() -> None:
     assert "(2 * HasLoopOverride<foo::Slow>::value)" in looping
 
 
+@pytest.mark.usefixtures("stub_component_codegen")
+def test_component_count_reads_the_type_after_define() -> None:
+    """A LatePvariable registered before define() is counted with its final class."""
+    ch.CORE.component_ids.add("late_comp")
+    late = cg.LatePvariable(
+        ID("late_comp", is_declaration=True, type=cg.esphome_ns.class_("Provisional"))
+    )
+
+    async def registrar() -> None:
+        await ch.register_component(late.var, {})
+        late.define(cg.esphome_ns.class_("FinalComp"))
+
+    ch.CORE.add_job(ch.add_component_counts)
+    ch.CORE.add_job(registrar)
+    ch.CORE.flush_tasks()
+    looping = _looping_count_statement()
+    assert "HasLoopOverride<FinalComp>" in looping
+    assert "Provisional" not in looping
+
+
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("stub_component_codegen")
 async def test_component_count_register_after_emit_raises() -> None:
@@ -1077,22 +1097,13 @@ def test_entity_listeners_followers_after_the_others() -> None:
     assert order == sorted(order)
 
 
-def test_entity_listeners_method_of_non_static_object_falls_back_to_a_function() -> (
-    None
-):
-    """Without a static address the method is called, with the parameters, from a generated function."""
-    listeners = key_listeners([(ct.bool_, "state")])
-    listeners.register(
-        static_key("key_a"),
-        method=(cg.MockObj("mqtt_a", "->"), cg.esphome_ns.class_("Mqtt"), "on_state"),
-    )
-    ch.CORE.flush_tasks()
-    text = _blocks()
-    assert "callback_method_thunk" not in text
-    assert "&esphome::callback_function_thunk<bool>" in text
-    assert "static_cast<Mqtt *>(::mqtt_a)->on_state(esphome__arg_state);" in "\n".join(
-        _after_includes()
-    )
+def test_entity_listeners_method_needs_a_constant_address() -> None:
+    """The entry holds the object's address, so an object without one needs a call instead."""
+    with pytest.raises(EsphomeError, match="mqtt_a must be created .*pass a call"):
+        key_listeners().register(
+            static_key("key_a"),
+            method=(cg.MockObj("mqtt_a", "->"), _OBSERVER, "on_state"),
+        )
 
 
 def test_entity_listeners_need_a_constant_address() -> None:
@@ -1103,6 +1114,17 @@ def test_entity_listeners_need_a_constant_address() -> None:
         key_listeners().add_callback(
             cg.MockObj("key_rt", "->"), cg.RawExpression("on_rt")
         )
+
+
+def test_entity_listeners_of_a_late_entity() -> None:
+    """An entity defined after its listeners are added gets its address in the block."""
+    ch.CORE.config = {}
+    late = cg.LatePvariable(ID("key_a", is_declaration=True, type=KEY_ENTITY))
+    key_listeners().add_callback(late.var, cg.RawExpression("on_a"))
+    late.define(KEY_ENTITY)
+    ch.CORE.flush_tasks()
+    assert "static_cast<keys::Key *>(" in _blocks()
+    assert "install_flash_callbacks" in _main()[-1]
 
 
 def test_after_listener_install_runs_after_the_install() -> None:
