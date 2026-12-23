@@ -518,7 +518,7 @@ def eq_mode_switch_count(dac_id: ID) -> int:
     )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     if raw_biquad_lists(config)[CONF_WHILE_EQ_ON] and not eq_mode_switch_count(
         config[CONF_ID]
     ):
@@ -527,7 +527,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
             f"active: move them to {CONF_ALWAYS_ON}, or add the switch",
             [CONF_DSP_FILTERS, CONF_WHILE_EQ_ON],
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

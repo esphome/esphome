@@ -56,9 +56,9 @@ CONFIG_SCHEMA = {
 }
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     if CONF_EQ_MODE not in config:
-        return config
+        return
     dac_id = config[CONF_TAS58XX_ID]
     # The amplifier keeps one EQ switch, so a second one would not show the EQ state
     if eq_mode_switch_count(dac_id) > 1:
@@ -80,7 +80,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
             CONF_WHILE_EQ_ON,
             CONF_EQ_MODE,
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
