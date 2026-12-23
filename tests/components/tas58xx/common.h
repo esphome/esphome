@@ -165,6 +165,19 @@ class DspBus final : public i2c::I2CBus {
   std::vector<std::pair<Key, uint8_t>> biquad_bytes_;  // Of a biquad that is not complete yet
 };
 
+// The 20 bytes in DSP memory from book 0xAA, page, register, continuing at 0x08 of the next page past 0x7F
+inline std::array<uint8_t, 20> biquad_at(DspBus &bus, uint8_t page, uint8_t reg) {
+  std::array<uint8_t, 20> bytes{};
+  for (auto &byte : bytes) {
+    if (reg == 0x80) {
+      page++;
+      reg = 0x08;
+    }
+    byte = bus.at(EQ_BOOK, page, reg++);
+  }
+  return bytes;
+}
+
 class TestTAS58xx final : public TAS58xx {
  public:
   explicit TestTAS58xx(const ModelInfo *model) : TAS58xx(model) {}

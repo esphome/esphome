@@ -1,3 +1,7 @@
+#include <algorithm>
+#include <array>
+#include <vector>
+
 #include "common.h"
 
 namespace esphome::tas58xx::testing {
@@ -311,6 +315,112 @@ TEST(TAS58xxEqMode, UserMuteKeptAfterASwitch) {
   amp.loop_until_idle();
   EXPECT_TRUE(amp.bus.chip_muted());
   EXPECT_TRUE(amp.amp.is_muted());
+}
+
+// Every switch writes the EQ control and sets the first coefficient before the biquads, also for a partial write
+TEST(TAS58xxEqMode, SwitchStartsAtAFirstCoefficient) {
+  Amp amp(&TAS5805M_MODEL);
+  setup_case_b(amp);
+  // The DSP is left inside a biquad
+  const uint8_t stray[4]{1, 2, 3, 4};
+  ASSERT_TRUE(amp.amp.write_dsp_bytes(EQ_BOOK, 0x24, 0x18, stray, sizeof(stray)));
+  for (const bool on : {false, true}) {
+    EXPECT_TRUE(amp.amp.set_eq_mode(on));
+    amp.loop_until_idle();
+    EXPECT_EQ(left_biquad(amp.bus, 0), on ? CUT_BYTES : FLAT_BYTES);
+    EXPECT_EQ(left_biquad(amp.bus, 1), PEAK_BYTES);
+    EXPECT_FALSE(amp.bus.chip_muted());
+  }
+}
+
+// 15 biquads on the left, some always on: a switch writes the others in blocks of up to five that follow each other
+TEST(TAS58xxEqMode, SwitchWritesOnlyTheRunsOfSwitchableBiquads) {
+  struct Case {
+    std::vector<uint8_t> always_on;  // BQ numbers, 0-14
+    std::vector<size_t> blocks;      // Biquads in each write
+  };
+  const Case cases[] = {
+      {{0}, {5, 5, 4}},
+      {{14}, {5, 5, 4}},
+      {{0, 1, 2, 3, 4, 5, 6, 7, 8}, {5, 1}},
+      {{2, 5, 13}, {2, 2, 5, 2, 1}},
+      {{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14}, {1}},
+  };
+  for (const ModelInfo *model : {&TAS5805M_MODEL, &TAS5825M_MODEL}) {
+    for (const Case &c : cases) {
+      Amp amp(model);
+      auto is_always_on = [&c](uint8_t bq) {
+        return std::find(c.always_on.begin(), c.always_on.end(), bq) != c.always_on.end();
+      };
+      for (uint8_t bq = 0; bq < TAS58XX_BIQUADS_PER_CHANNEL; bq++)
+        amp.amp.add_raw_biquad(bq, NO_BQ, {uint32_t{1} + bq, 0, 0, 0, 0}, is_always_on(bq));
+      amp.amp.set_raw_biquad_counts(TAS58XX_BIQUADS_PER_CHANNEL, 0, c.always_on.size());
+      amp.setup();
+      amp.amp.on_audio_started();
+      amp.loop_until_idle();
+
+      for (const bool on : {false, true}) {
+        EXPECT_TRUE(amp.amp.set_eq_mode(on));
+        amp.clock_ahead_ms = 40;
+        amp.loop();  // the EQ control
+        for (const size_t biquads : c.blocks) {
+          EXPECT_TRUE(amp.bus.chip_muted());
+          amp.bus.writes.clear();
+          amp.loop();
+          size_t bytes = 0;
+          for (const auto &write : amp.bus.writes)
+            bytes += write.book == EQ_BOOK ? write.bytes.size() : 0;
+          EXPECT_EQ(bytes, biquads * BIQUAD_BYTES);
+        }
+        EXPECT_FALSE(amp.amp.eq_pending());
+        EXPECT_FALSE(amp.bus.chip_muted());
+        amp.clock_ahead_ms = 0;
+
+        uint8_t page = model->biquad_page;
+        uint8_t reg = model->biquad_register;
+        for (uint8_t bq = 0; bq < TAS58XX_BIQUADS_PER_CHANNEL; bq++) {
+          std::array<uint8_t, 20> expected{};
+          if (on || is_always_on(bq)) {
+            expected[3] = bq + 1;
+          } else {
+            expected = FLAT_BYTES;
+          }
+          EXPECT_EQ(biquad_at(amp.bus, page, reg), expected) << int(bq);
+          reg += BIQUAD_BYTES;
+          if (reg >= 0x80) {
+            page++;
+            reg -= 0x78;
+          }
+        }
+      }
+    }
+  }
+}
+
+// A write that fails during a switch keeps the output muted; update() writes every biquad again in the new mode
+TEST(TAS58xxEqMode, FailedWriteDuringASwitchWritesEverythingAgain) {
+  for (const bool dsp_error : {false, true}) {
+    Amp amp(&TAS5805M_MODEL);
+    setup_case_b(amp);
+    if (dsp_error) {
+      amp.bus.bq_wr_errors = 1;
+    } else {
+      amp.bus.eq_writes_left = 0;
+    }
+    EXPECT_TRUE(amp.amp.set_eq_mode(false));
+    amp.loop_until_idle();
+    EXPECT_TRUE(amp.amp.status_has_warning());
+    EXPECT_TRUE(amp.bus.chip_muted());
+
+    amp.bus.eq_writes_left = -1;
+    amp.bus.memory[{EQ_BOOK, 0x24, 0x18 + 20}] = 0;  // the peak is written again too
+    amp.amp.update();
+    amp.loop_until_idle();
+    EXPECT_EQ(left_biquad(amp.bus, 0), FLAT_BYTES);
+    EXPECT_EQ(left_biquad(amp.bus, 1), PEAK_BYTES);
+    EXPECT_FALSE(amp.amp.status_has_warning());
+    EXPECT_FALSE(amp.bus.chip_muted());
+  }
 }
 
 }  // namespace esphome::tas58xx::testing
