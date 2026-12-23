@@ -30,7 +30,7 @@ class StubGattBackend {
   int connect(uint64_t address, uint8_t addr_type) { return ble_device_base::GATT_ERR_NOT_CONNECTED; }
   int gatt_disconnect() { return ble_device_base::GATT_ERR_NOT_CONNECTED; }
   bool cancel_gatt_disconnect() { return false; }
-  uint64_t settling_address() const { return 0; }
+  bool cancel_settling() const { return false; }
   int discover_services() { return ble_device_base::GATT_ERR_NOT_CONNECTED; }
   int read_characteristic(uint16_t handle) { return ble_device_base::GATT_ERR_NOT_CONNECTED; }
   int write_characteristic(uint16_t handle, const uint8_t *data, uint16_t len, bool response) {

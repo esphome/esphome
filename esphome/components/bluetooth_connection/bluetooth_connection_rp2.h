@@ -96,7 +96,7 @@ class RP2GattClient final : public Component,
   // Teardown starts inside gatt_disconnect() on this backend; nothing is
   // ever scheduled, so there is nothing to cancel.
   bool cancel_gatt_disconnect() { return false; }
-  uint64_t settling_address() const { return 0; }
+  bool cancel_settling() const { return false; }
   int discover_services();
   int read_characteristic(uint16_t handle);
   int write_characteristic(uint16_t handle, const uint8_t *data, uint16_t len, bool response);

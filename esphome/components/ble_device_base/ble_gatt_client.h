@@ -111,10 +111,9 @@ class GattClientListener {
 // - cancel_gatt_disconnect: true cancels a scheduled teardown that has not
 //   started closing - the in-flight connect resumes and completes normally.
 //   False once the teardown owns the link (or nothing was scheduled).
-// - settling_address: nonzero (the peer) after a cancelled connect was already
-//   reported disconnected but the stack may still hold the link; the consumer
-//   keeps the slot, and new connects to that peer, off until a second
-//   disconnected report finds it 0.
+// - cancel_settling: true after a cancelled connect was already reported
+//   disconnected but the stack may still hold the link; the consumer keeps the
+//   slot unused until a second disconnected report finds it false.
 // - notify_characteristic: local registration only; the CCCD write is the
 //   API client's responsibility (a plain write_descriptor).
 // - get_service_table/release_services: backend-owned transient storage,
@@ -134,7 +133,7 @@ concept BLEGattConnectionContract = requires(T conn, GattClientListener *listene
   { conn.connect(uint64_t{}, uint8_t{}) } -> std::same_as<int>;
   { conn.gatt_disconnect() } -> std::same_as<int>;
   { conn.cancel_gatt_disconnect() } -> std::same_as<bool>;
-  { conn.settling_address() } -> std::same_as<uint64_t>;
+  { conn.cancel_settling() } -> std::same_as<bool>;
   { conn.discover_services() } -> std::same_as<int>;
   { conn.read_characteristic(uint16_t{}) } -> std::same_as<int>;
   { conn.write_characteristic(uint16_t{}, data, uint16_t{}, true) } -> std::same_as<int>;

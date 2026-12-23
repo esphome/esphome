@@ -330,11 +330,6 @@ BluetoothConnection *BluetoothProxy::get_connection_(uint64_t address, bool rese
     auto *connection = this->connections_[i];
     uint64_t conn_addr = connection->get_address();
 
-    if (reserve && connection->holds(address)) {
-      ESP_LOGD(TAG, "[%d] Previous connection to this device still closing", connection->get_connection_index());
-      return nullptr;
-    }
-
     if (conn_addr == address) {
       // A connect request supersedes an owed disconnect.
       if (reserve) {
