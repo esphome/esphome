@@ -458,6 +458,12 @@ def _run_statements(run: list[_InlineAction]) -> list[str]:
     return statements
 
 
+def _statements_without_stop_checks(run: list[_InlineAction]) -> list[str]:
+    """``_run_statements`` without its stop checks, nested ones included, for a run nothing can stop
+    (no Trigger or manual id reaches it)."""
+    return [line for line in _run_statements(run) if line != _STOP_CHECK]
+
+
 def _plan_statements(plan: list[_PlanItem] | None) -> list[str]:
     return _run_statements(plan[0]) if plan else []
 
@@ -2058,17 +2064,24 @@ async def _build_condition_or_inline(
 
 
 def _run_function(
-    id_: ID, running_type: MockObj, args: TemplateArgsType, statements: list[str]
+    id_: ID,
+    running_type: MockObj,
+    args: TemplateArgsType,
+    statements: list[str],
+    add_global_: Callable[[Statement], object] | None = None,
 ) -> MockObj:
-    """``void fn(const running_type &esphome__running, args...)``, which returns at a stop check once it reads 0."""
-    return apply_static_function(
-        id_,
+    """``void fn(const running_type &esphome__running, args...)``, which returns at a stop check once it reads 0.
+
+    ``add_global_`` places its declaration."""
+    return cg.new_static_function(
+        _apply_function_name(id_),
         cg.void,
         [
             (running_type.operator("const").operator("ref"), _RUNNING_PARAM),
             *_apply_params(args),
         ],
         statements,
+        add_global_,
     )
 
 
@@ -2307,7 +2320,7 @@ def _automation_from_plan(
 
 
 def _is_direct(plan: list[_PlanItem], config: ConfigType) -> bool:
-    """Whether a plan is all inline actions, so it needs no objects.
+    """Whether an automation is all inline actions without a manual id, so it needs no objects.
 
     Callbacks drop its stop checks; a stoppable target keeps them.
     """
@@ -2321,7 +2334,7 @@ def _is_direct(plan: list[_PlanItem], config: ConfigType) -> bool:
 def _direct_statements(plan: list[_PlanItem], config: ConfigType) -> list[str] | None:
     if not _is_direct(plan, config):
         return None
-    return [line for line in _run_statements(plan[0]) if line != _STOP_CHECK]
+    return _statements_without_stop_checks(plan[0])
 
 
 def _direct_function(
@@ -2329,6 +2342,7 @@ def _direct_function(
     args: TemplateArgsType,
     config: ConfigType,
 ) -> MockObj | None:
+    """The function that runs ``plan`` if it is direct, named after its first action."""
     if (statements := _direct_statements(plan, config)) is None:
         return None
     return apply_static_function(
@@ -2370,6 +2384,46 @@ async def build_automation(
     trigger: MockObj, args: TemplateArgsType, config: ConfigType
 ) -> MockObj:
     return await new_automation(args, config, trigger)
+
+
+@dataclass(frozen=True)
+class AutomationPlan:
+    """The built actions of an automation, before they become an Automation or a function."""
+
+    actions: list[_PlanItem]
+    args: TemplateArgsType
+    config: ConfigType
+
+    @property
+    def direct(self) -> bool:
+        """Whether it can run as a function: every action inline and no manual id."""
+        return _is_direct(self.actions, self.config)
+
+    def run_function(
+        self, trigger: MockObj, add_global_: Callable[[Statement], object]
+    ) -> MockObj:
+        """The function ``esphome__<trigger id>__fn`` running a direct plan; it takes the run count
+        and returns as soon as a stop (``script.stop``) clears it."""
+        if not self.direct:
+            raise EsphomeError(
+                "run_function() needs a direct plan; use build() for this one"
+            )
+        return _run_function(
+            trigger.base,
+            cg.int_,
+            self.args,
+            _run_statements(self.actions[0]),
+            add_global_,
+        )
+
+    def build(self, trigger: MockObj) -> MockObj:
+        """Build the actions on ``trigger`` as an Automation, like ``build_automation``."""
+        return _automation_from_plan(self.actions, self.args, self.config, trigger)
+
+
+async def plan_automation(args: TemplateArgsType, config: ConfigType) -> AutomationPlan:
+    """Build the actions of ``config``, to emit later with ``run_function()`` or ``build()``."""
+    return AutomationPlan(await _build_automation_plan(args, config), args, config)
 
 
 async def build_component_automation(
