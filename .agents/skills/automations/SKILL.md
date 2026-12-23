@@ -85,21 +85,16 @@ automation.CallbackAutomation(
 )
 ```
 
-A `LazyCallbackManager` member takes a `cg.EntityListeners` in place of the method name: each entity's listeners become one
-flash block (a runtime add copies it once), and the entity class declares `ESPHOME_FRIEND_GENERATED_SETUP;`. Every
-listener generated code adds to it goes through `register(entity, call)` or `register(entity, method=(obj, Class,
-"name"))`; blocks run from boot, so a former `setup()` listener checks `is_ready()` and passes `follower=True`. A
-block runs the other listeners in the order added, then the followers in the order registered. Callbacks a
-`setup()` still adds at run time run after the block.
+To keep an entity's listeners in flash, pass a `cg.EntityListeners` for its `LazyCallbackManager` member in place of
+the method name, and declare `ESPHOME_FRIEND_GENERATED_SETUP;` in the entity class:
 ```python
 PRESS_LISTENERS = cg.EntityListeners(Button, "press_callback_", [])
 CALLBACKS = (automation.CallbackAutomation(CONF_ON_PRESS, PRESS_LISTENERS),)
+# May run before the listening component's setup(), so the method checks is_ready()
+PRESS_LISTENERS.register(button, method=(var, MyComponent, "on_press_"), follower=True)
 ```
-With listeners, give a filter as `params`, `forward` and `when` without `forwarder`; only `TriggerOnTrueForwarder`
-and `TriggerOnFalseForwarder` may be passed, alone.
-The entity component wraps this in a `register_*_listener()` function for other components (see
-`button.register_press_listener()`). Existing entity types keep `add_on_*_callback()` for backwards
-compatibility; a **new** entity type has no callers yet, so it gets only the member and the wrapper.
+Other components call the entity's wrapper instead, such as `button.register_press_listener()`. A new entity type
+needs the wrapper but no `add_on_*_callback()`.
 
 **C++: no trigger class needed.** The registration method must be a template, so a lambda or forwarder
 struct is stored without the heap:
