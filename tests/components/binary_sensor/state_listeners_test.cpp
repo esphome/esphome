@@ -21,7 +21,7 @@ static std::vector<Seen> seen;  // NOLINT(cppcoreguidelines-avoid-non-const-glob
 static void first(const bool &state) { seen.push_back({1, state}); }
 static void second(const bool &state) { seen.push_back({2, state}); }
 
-using Block = ConstantCallbackBlock<void(bool), 2>;
+using Block = FlashCallbackRecord<void(bool), 2>;
 
 class ListenerBinarySensor : public BinarySensor {
  public:
