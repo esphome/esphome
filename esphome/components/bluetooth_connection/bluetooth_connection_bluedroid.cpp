@@ -20,7 +20,8 @@
 
 // A pending open is never cancelled: esp_ble_gattc_cancel_open() reports OK even when L2CAP refused it,
 // and the connect then runs on unowned. Bluedroid ends every open (OPEN_EVT) within its establishment
-// timeout, retries included, so a disconnect during a connect waits that long before giving up.
+// timeout, retries included, so a disconnect during a connect waits that long before giving up. The
+// timer starts when the open leaves Bluedroid's queue, so this relies on the tracker running one open at a time.
 static constexpr uint32_t PENDING_OPEN_TIMEOUT_MS = CONFIG_BT_BLE_ESTAB_LINK_CONN_TOUT * 1000 + 2000;
 
 namespace esphome::bluetooth_connection {
