@@ -610,10 +610,8 @@ template<typename... Ts> class WaitUntilActionBase : public QueuedAsyncAction<Ts
   explicit WaitUntilActionBase(Condition<Ts...> *condition) : condition_(condition) {}
 
   void loop() override {
-    // Safe to use cached time - only called from Application::loop(). Also turns the loop off on its first pass when
-    // nothing is waiting, so no setup() is needed.
+    // Cached time is safe here. The first pass turns an idle loop off, so no setup() is needed.
     if (this->num_running_ == 0 || !this->process_queue_(App.get_loop_component_start_time())) {
-      // If queue is now empty, disable loop until next play_complex
       this->disable_loop();
     }
   }
@@ -630,9 +628,7 @@ template<typename... Ts> class WaitUntilActionBase : public QueuedAsyncAction<Ts
   static constexpr uint32_t NO_TIMEOUT = UINT32_MAX;
 
  protected:
-  /// Continues at once if the condition holds, else queues the wait with the timeout `self->wait_value_(x...)`, which
-  /// is only evaluated when the wait is queued. The wait starts before the timeout is evaluated, so the time that
-  /// takes counts toward it.
+  /// Continues at once if the condition holds, else queues the wait. The timeout is evaluated only then, after `now`.
   template<class Self> void ESPHOME_ALWAYS_INLINE wait_(Self *self, const Ts &...x) {
     if (this->continue_if_ready_(x...))
       return;
