@@ -10,7 +10,6 @@
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/event_groups.h>
-#include <freertos/semphr.h>
 #include <freertos/task.h>
 
 #include <atomic>
@@ -72,7 +71,6 @@ class I2SAudioMicrophone final : public I2SAudioIn, public microphone::Microphon
   /// @brief Counts a buffer the driver dropped because the task fell behind; it will never be read.
   static bool i2s_on_recv_q_ovf_cb(i2s_chan_handle_t handle, i2s_event_data_t *event, void *user_ctx);
 
-  SemaphoreHandle_t active_listeners_semaphore_{nullptr};
   EventGroupHandle_t event_group_{nullptr};
 
   TaskHandle_t task_handle_{nullptr};
@@ -103,6 +101,7 @@ class I2SAudioMicrophone final : public I2SAudioIn, public microphone::Microphon
   bool pdm_{false};
   bool correct_dc_offset_;
   bool locked_driver_{false};
+  std::atomic<uint8_t> active_listeners_{0};  // start() and stop() may be called from other tasks
   DCOffsetFilter dc_offset_filter_;
 };
 

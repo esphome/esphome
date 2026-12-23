@@ -15,7 +15,7 @@
 
 namespace esphome::i2s_audio {
 
-static const UBaseType_t MAX_LISTENERS = 16;
+static constexpr uint8_t MAX_LISTENERS = 16;
 
 // How long the task waits before checking again for a listener
 static constexpr uint32_t IDLE_POLL_MS = 16;
@@ -39,13 +39,6 @@ enum MicrophoneEventGroupBits : uint32_t {
 };
 
 void I2SAudioMicrophone::setup() {
-  this->active_listeners_semaphore_ = xSemaphoreCreateCounting(MAX_LISTENERS, MAX_LISTENERS);
-  if (this->active_listeners_semaphore_ == nullptr) {
-    ESP_LOGE(TAG, "Creating semaphore failed");
-    this->mark_failed();
-    return;
-  }
-
   this->event_group_ = xEventGroupCreate();
   if (this->event_group_ == nullptr) {
     ESP_LOGE(TAG, "Creating event group failed");
@@ -102,10 +95,14 @@ void I2SAudioMicrophone::configure_stream_settings_() {
 }
 
 void I2SAudioMicrophone::start() {
-  if (!this->is_ready())
+  // Counted before setup() too, for an automation that starts the microphone early; loop() acts on it once it runs
+  if (this->is_failed())
     return;
-
-  xSemaphoreTake(this->active_listeners_semaphore_, 0);
+  uint8_t listeners = this->active_listeners_.load();
+  do {
+    if (listeners >= MAX_LISTENERS)
+      return;
+  } while (!this->active_listeners_.compare_exchange_weak(listeners, listeners + 1));
 }
 
 void I2SAudioMicrophone::build_std_config_(i2s_std_config_t &std_cfg) const {
@@ -269,11 +266,12 @@ bool I2SAudioMicrophone::start_driver_() {
 }
 
 void I2SAudioMicrophone::stop() {
-  if (!this->is_ready())
-    return;
-
   // Not gated on state_: a start() that loop() has not acted on yet must be given back too
-  xSemaphoreGive(this->active_listeners_semaphore_);
+  uint8_t listeners = this->active_listeners_.load();
+  do {
+    if (listeners == 0)
+      return;
+  } while (!this->active_listeners_.compare_exchange_weak(listeners, listeners - 1));
 }
 
 void I2SAudioMicrophone::stop_driver_() {
@@ -452,15 +450,12 @@ void I2SAudioMicrophone::loop() {
     this->state_ = microphone::STATE_STOPPED;
   }
 
-  // Start the microphone if any semaphores are taken
-  if ((uxSemaphoreGetCount(this->active_listeners_semaphore_) < MAX_LISTENERS) &&
-      (this->state_ == microphone::STATE_STOPPED)) {
+  const uint8_t listeners = this->active_listeners_.load();
+  if ((listeners > 0) && (this->state_ == microphone::STATE_STOPPED)) {
     this->state_ = microphone::STATE_STARTING;
   }
 
-  // Stop the microphone if all semaphores are returned
-  if ((uxSemaphoreGetCount(this->active_listeners_semaphore_) == MAX_LISTENERS) &&
-      (this->state_ == microphone::STATE_RUNNING)) {
+  if ((listeners == 0) && (this->state_ == microphone::STATE_RUNNING)) {
     this->state_ = microphone::STATE_STOPPING;
   }
 
