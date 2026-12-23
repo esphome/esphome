@@ -130,18 +130,30 @@ def has_active_interface() -> bool:
     return CORE.is_esp32 and len(CORE.config.get(DOMAIN, {}).get(CONF_PRIORITY, [])) > 1
 
 
-async def register_active_interface_listener(listener: cg.MockObj) -> bool:
-    """Register an ActiveInterfaceListener with the NetworkComponent.
+async def request_active_interface_listener() -> cg.MockObj | None:
+    """Reserve an active interface callback slot; call once per callback from to_code.
 
-    The listener is notified from the main loop when the interface holding the
-    default route changes. Returns False, and registers nothing, when
-    has_active_interface() is False; the caller then needs another way to
-    follow interface changes.
+    Returns the NetworkComponent to pass the callback to with add_active_interface_callback(),
+    called from the main loop when the interface holding the default route changes. Returns
+    None, and reserves nothing, when has_active_interface() is False; the caller then needs
+    another way to follow interface changes.
     """
     if not has_active_interface():
-        return False
+        return None
     _request_active_interface_listener_slot()
-    network = await cg.get_variable(CORE.config[DOMAIN][CONF_ID])
+    return await cg.get_variable(CORE.config[DOMAIN][CONF_ID])
+
+
+async def register_active_interface_listener(listener: cg.MockObj) -> bool:
+    """Deprecated, removed in 2027.7.0: use request_active_interface_listener() and
+    add_active_interface_callback() instead."""
+    _LOGGER.warning(
+        "network.register_active_interface_listener() is deprecated and will be removed in "
+        "2027.7.0; use network.request_active_interface_listener() and "
+        "add_active_interface_callback() instead"
+    )
+    if (network := await request_active_interface_listener()) is None:
+        return False
     cg.add(network.add_active_interface_listener(listener))
     return True
 
@@ -291,6 +303,14 @@ def _ip_request(
     return validator
 
 
+def ipv4_enabled() -> bool:
+    """Return whether IPv4 is enabled after final validation. Call during code generation."""
+    if DOMAIN not in CORE.config:
+        # Not loaded, e.g. esp32_hosted without wifi: the framework default applies
+        return True
+    return CORE.config[DOMAIN][CONF_ENABLE_IPV4]
+
+
 def require_ipv4(*path: str) -> Callable[[ConfigType], ConfigType]:
     """Return a validator declaring that the component or option at `path` needs IPv4."""
     return _ip_request(lambda data: data.require_ipv4.add(": ".join(path)))
@@ -304,11 +324,6 @@ def require_ipv6(name: str) -> Callable[[ConfigType], ConfigType]:
 def request_ipv4_off(name: str) -> Callable[[ConfigType], ConfigType]:
     """Return a validator asking for IPv4 to default to off, on behalf of `name`."""
     return _ip_request(lambda data: data.request_ipv4_off.add(name))
-
-
-def ipv4_enabled() -> bool:
-    """Return whether IPv4 is on. Call only at compile time, once final validation has resolved it."""
-    return CORE.config.get(DOMAIN, {}).get(CONF_ENABLE_IPV4, True)
 
 
 def get_network_priority(iface: str) -> float | None:
@@ -728,5 +743,4 @@ async def to_code(config: ConfigType) -> None:
 
 @coroutine_with_priority(CoroPriority.NETWORK_SERVICES)
 async def network_component_to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    await cg.new_component(config)

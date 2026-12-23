@@ -1,7 +1,7 @@
 from esphome import pins
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_SCL_PIN, CONF_SDO_PIN
+from esphome.const import CONF_SCL_PIN, CONF_SDO_PIN
 from esphome.types import ConfigType
 
 DOMAIN = "ttp229_bsf"
@@ -31,8 +31,7 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     await cg.add_pin(var.set_sdo_pin, config[CONF_SDO_PIN])
     await cg.add_pin(var.set_scl_pin, config[CONF_SCL_PIN])

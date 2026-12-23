@@ -106,6 +106,12 @@ def test_ip_family_defines(
     assert _define_value("USE_NETWORK_IPV6") == ipv6
 
 
+def test_ipv4_enabled_without_network() -> None:
+    """IPv4 counts as enabled when the network component is not loaded."""
+    CORE.config = {}
+    assert ipv4_enabled() is True
+
+
 @pytest.mark.parametrize(
     "config_file",
     [
