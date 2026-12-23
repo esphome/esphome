@@ -84,7 +84,7 @@ class DspBus final : public i2c::I2CBus {
     }
     if (size == 2 && this->book == 0 && this->page == 0 && data[0] == BQ_WR_CTRL1 && data[1] == 1)
       this->biquad_bytes_.clear();
-    // BQ_WR_ERROR tells whether the DSP rejected the most recent EQ data write
+    // BQ_WR_ERROR tells whether the most recent EQ data write failed in the DSP
     if (size > 1 && this->book == EQ_BOOK && reg_written(data[0])) {
       uint8_t &global_fault1 = this->memory[{0, 0, GLOBAL_FAULT1}];
       global_fault1 &= ~BQ_WR_ERROR;

@@ -250,7 +250,7 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   bool write_next_eq_item_();
   /// Page and register of a biquad: channel TAS58XX_CHANNEL_LEFT or _RIGHT; BQ 0-14
   void biquad_location_(uint8_t channel, uint8_t bq, uint8_t &page, uint8_t &reg) const;
-  /// Write count biquads from first_bq on; false if the write failed or the DSP rejected a biquad
+  /// Write count biquads from first_bq on; false if the write failed or the DSP reports a failed biquad write
   bool write_biquads_(uint8_t channel, uint8_t first_bq, const uint8_t *bytes, uint8_t count);
   /// Release the forced EQ mute after the last EQ write: the DSP now follows the user's mute state
   bool release_eq_force_mute_();

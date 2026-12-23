@@ -537,8 +537,8 @@ TEST(TAS58xxRawBiquads, UpdateBetweenCallsDoesNotDisturbTheRun) {
   EXPECT_FALSE(amp.bus.chip_muted());
 }
 
-// I2C acknowledged every write, but the DSP rejected the left biquad: the run stops there, the output stays muted,
-// update() clears the fault and writes everything again
+// I2C acknowledged every write, but the DSP reports that the left biquad write failed: the run stops there, the
+// output stays muted, update() clears the fault and writes everything again
 TEST(TAS58xxRawBiquads, BiquadWriteErrorKeepsTheHoldAndWritesEverythingAgain) {
   Amp amp(&TAS5805M_MODEL);
   amp.amp.add_raw_biquad(0, 0, WORDS_A);
