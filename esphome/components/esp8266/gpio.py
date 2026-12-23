@@ -160,6 +160,20 @@ ESP8266_PIN_SCHEMA = cv.All(
 class PinInitialState:
     mode: int = 255
     level: int = 255
+    # Set by request_pin_initial_level(); wins over level in any generation order
+    requested_level: int | None = None
+
+
+def request_pin_initial_level(config: ConfigType, level: bool) -> None:
+    """Start this pin at a logical level at boot instead of off, even if another output shares it.
+
+    The config must be an internal pin, not one on an I/O expander. GPIO16 has no early level,
+    so a request for it does nothing.
+    """
+    if (num := config[CONF_NUMBER]) < 16:
+        CORE.data[KEY_ESP8266][KEY_PIN_INITIAL_STATES][num].requested_level = int(
+            level != config[CONF_INVERTED]
+        )
 
 
 @pins.PIN_SCHEMA_REGISTRY.register(PLATFORM_ESP8266, ESP8266_PIN_SCHEMA)
@@ -201,7 +215,10 @@ async def add_pin_initial_states_array() -> None:
         KEY_PIN_INITIAL_STATES
     ]
     initial_modes_s = ", ".join(str(x.mode) for x in initial_states)
-    initial_levels_s = ", ".join(str(x.level) for x in initial_states)
+    initial_levels_s = ", ".join(
+        str(x.level if x.requested_level is None else x.requested_level)
+        for x in initial_states
+    )
 
     cg.add_global(
         cg.RawExpression(

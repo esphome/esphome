@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import logging
 
 from esphome import automation, pins
 import esphome.codegen as cg
@@ -7,6 +8,7 @@ from esphome.components.network import (
     add_use_address,
     get_network_priority,
     get_priority_interfaces_from_full_config,
+    ipv4_enabled,
     require_ipv4,
 )
 from esphome.config_helpers import (
@@ -51,6 +53,7 @@ from esphome.const import (
 from esphome.core import (
     CORE,
     CoroPriority,
+    EsphomeError,
     TimePeriodMilliseconds,
     coroutine_with_priority,
 )
@@ -58,34 +61,50 @@ import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 AUTO_LOAD = ["network"]
+_LOGGER = logging.getLogger(__name__)
 DOMAIN = "ethernet"
 
-# Key for tracking IP state listener count in CORE.data
-ETHERNET_IP_STATE_LISTENERS_KEY = "ethernet_ip_state_listeners"
 # Key for tracking configured ethernet type
 ETHERNET_TYPE_KEY = "ethernet_type"
 
-
-def request_ethernet_ip_state_listener() -> None:
-    """Request an IP state listener slot.
-
-    Components that implement EthernetIPStateListener should call this
-    in their to_code() to register for IP state notifications.
-    """
-    CORE.data[ETHERNET_IP_STATE_LISTENERS_KEY] = (
-        CORE.data.get(ETHERNET_IP_STATE_LISTENERS_KEY, 0) + 1
-    )
-
-
-_register_connect_state_listener = cg.slot_list(
-    "ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS", "add_connect_state_listener", DOMAIN
+_request_ip_state_slot = cg.slot_counter("ESPHOME_ETHERNET_IP_STATE_LISTENERS")
+_request_connect_state_slot = cg.slot_counter(
+    "ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS"
 )
 
 
+def request_ip_state_listener() -> None:
+    """Reserve an IP state callback slot; call once per callback from to_code."""
+    cg.add_define("USE_ETHERNET_IP_STATE_LISTENERS")
+    _request_ip_state_slot()
+
+
+def request_ethernet_ip_state_listener() -> None:
+    """Deprecated alias of request_ip_state_listener(), removed in 2027.7.0."""
+    _LOGGER.warning(
+        "ethernet.request_ethernet_ip_state_listener() is deprecated and will be removed in 2027.7.0; "
+        "use ethernet.request_ip_state_listener()"
+    )
+    request_ip_state_listener()
+
+
+def request_connect_state_listener() -> None:
+    """Reserve a connect state callback slot; call once per callback from to_code."""
+    cg.add_define("USE_ETHERNET_CONNECT_STATE_LISTENERS")
+    _request_connect_state_slot()
+
+
 async def register_connect_state_listener(listener: cg.MockObj) -> None:
-    """Register an EthernetConnectStateListener; call from to_code()."""
+    """Deprecated, removed in 2027.7.0: call request_connect_state_listener() in
+    to_code and add_connect_state_callback() in setup() instead."""
+    _LOGGER.warning(
+        "ethernet.register_connect_state_listener() is deprecated and will be removed in "
+        "2027.7.0; call ethernet.request_connect_state_listener() in to_code and "
+        "add_connect_state_callback() in setup() instead"
+    )
+    request_connect_state_listener()
     ethernet = await cg.get_variable(CORE.config[DOMAIN][CONF_ID])
-    cg.add(_register_connect_state_listener(ethernet, listener))
+    cg.add(ethernet.add_connect_state_listener(listener))
 
 
 # RMII pins that are hardcoded on ESP32 classic and cannot be changed
@@ -182,6 +201,8 @@ class IDFRegistryComponent:
 
     name: str
     version: str
+    # Set when arduino-esp32 requires an older release than ESP-IDF builds use
+    arduino_version: str | None = None
 
 
 # IDF 6.0 moved per-chip PHY/MAC drivers to the Espressif Component Registry.
@@ -192,7 +213,8 @@ _IDF6_ETHERNET_COMPONENTS: dict[str, IDFRegistryComponent] = {
     "IP101": IDFRegistryComponent("espressif/ip101", "1.1.0"),
     "KSZ8081": IDFRegistryComponent("espressif/ksz80xx", "1.1.0"),
     "KSZ8081RNA": IDFRegistryComponent("espressif/ksz80xx", "1.1.0"),
-    "W5500": IDFRegistryComponent("espressif/w5500", "1.0.1"),
+    # arduino-esp32 4.x requires espressif/w5500 ^1.0.1
+    "W5500": IDFRegistryComponent("espressif/w5500", "2.0.1", arduino_version="1.0.1"),
     "DM9051": IDFRegistryComponent("espressif/dm9051", "1.1.1"),
     "ENC28J60": IDFRegistryComponent("espressif/enc28j60", "1.1.0"),
     "LAN8670": IDFRegistryComponent("espressif/lan867x", "2.1.0"),
@@ -252,6 +274,20 @@ MANUAL_IP_SCHEMA = cv.Schema(
 )
 
 EthernetComponent = ethernet_ns.class_("EthernetComponent", cg.Component)
+
+
+def request_manual_ip_setter() -> None:
+    """Compile in EthernetComponent::set_manual_ip() for addresses chosen at runtime.
+
+    Call from to_code(); the caller sets the address before Ethernet setup.
+    """
+    if (config := CORE.config.get(DOMAIN)) is None:
+        raise EsphomeError("set_manual_ip() requires ethernet")
+    if CONF_MANUAL_IP in config:
+        raise EsphomeError("set_manual_ip() cannot be combined with ethernet.manual_ip")
+    if not ipv4_enabled():
+        raise EsphomeError("set_manual_ip() requires IPv4")
+    cg.add_define("USE_ETHERNET_MANUAL_IP_SETTER")
 
 
 # Options that come from the referenced spi bus when spi_id is set
@@ -699,25 +735,18 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add_define("USE_ETHERNET")
 
-    if on_connect_config := config.get(CONF_ON_CONNECT):
-        cg.add_define("USE_ETHERNET_CONNECT_TRIGGER")
-        await automation.build_automation(
-            var.get_connect_trigger(), [], on_connect_config
-        )
-
-    if on_disconnect_config := config.get(CONF_ON_DISCONNECT):
-        cg.add_define("USE_ETHERNET_DISCONNECT_TRIGGER")
-        await automation.build_automation(
-            var.get_disconnect_trigger(), [], on_disconnect_config
-        )
-
-    if on_link_detected_config := config.get(CONF_ON_LINK_DETECTED):
-        cg.add_define("USE_ETHERNET_LINK_DETECT_TRIGGER")
-        await automation.build_automation(
-            var.get_link_detect_trigger(), [], on_link_detected_config
-        )
-
-    CORE.add_job(final_step)
+    for conf_key, define, setter in (
+        (CONF_ON_CONNECT, "USE_ETHERNET_CONNECT_TRIGGER", var.set_on_connect),
+        (CONF_ON_DISCONNECT, "USE_ETHERNET_DISCONNECT_TRIGGER", var.set_on_disconnect),
+        (
+            CONF_ON_LINK_DETECTED,
+            "USE_ETHERNET_LINK_DETECT_TRIGGER",
+            var.set_on_link_detected,
+        ),
+    ):
+        if (conf := config.get(conf_key)) is not None:
+            cg.add_define(define)
+            cg.add(setter(await automation.build_trigger_callback([], conf, params=[])))
 
 
 def _add_mdio_setters(var: cg.MockObj, config: ConfigType) -> None:
@@ -729,9 +758,39 @@ def _add_mdio_setters(var: cg.MockObj, config: ConfigType) -> None:
         cg.add(var.set_mdio_pin(mdio_pin))
 
 
+@coroutine_with_priority(CoroPriority.FINAL - 1)
+async def _add_arduino_aware_component(component: IDFRegistryComponent) -> None:
+    """Pick the driver version once the `framework: components:` entries are registered.
+
+    An ESP-IDF build can add arduino-esp32 there, which CORE.using_arduino does not show.
+    """
+    from esphome.components.esp32 import ARDUINO_ESP32_COMPONENT_NAME, add_idf_component
+    from esphome.components.esp32.const import KEY_COMPONENTS, KEY_ESP32
+
+    components = CORE.data[KEY_ESP32][KEY_COMPONENTS]
+    # A version the configuration gives for the driver itself is kept
+    if component.name in components:
+        return
+    arduino_linked = ARDUINO_ESP32_COMPONENT_NAME in components
+    add_idf_component(
+        name=component.name,
+        ref=component.arduino_version if arduino_linked else component.version,
+    )
+
+
+def _add_registry_component(component: IDFRegistryComponent) -> None:
+    from esphome.components.esp32 import add_idf_component
+
+    if component.arduino_version is None:
+        add_idf_component(name=component.name, ref=component.version)
+    elif CORE.using_arduino:
+        add_idf_component(name=component.name, ref=component.arduino_version)
+    else:
+        CORE.add_job(_add_arduino_aware_component, component)
+
+
 async def _to_code_esp32(var: cg.MockObj, config: ConfigType) -> None:
     from esphome.components.esp32 import (
-        add_idf_component,
         add_idf_sdkconfig_option,
         idf_version,
         include_builtin_idf_component,
@@ -794,13 +853,12 @@ async def _to_code_esp32(var: cg.MockObj, config: ConfigType) -> None:
     include_builtin_idf_component("esp_eth")
 
     if config[CONF_TYPE] in _ALWAYS_EXTERNAL_IDF_COMPONENTS:
-        component = _IDF6_ETHERNET_COMPONENTS[config[CONF_TYPE]]
-        add_idf_component(name=component.name, ref=component.version)
+        _add_registry_component(_IDF6_ETHERNET_COMPONENTS[config[CONF_TYPE]])
     elif idf_version() >= cv.Version(6, 0, 0) and (
         # IDF 6.0 moved per-chip PHY/MAC drivers to the Espressif Component Registry
         component := _IDF6_ETHERNET_COMPONENTS.get(config[CONF_TYPE])
     ):
-        add_idf_component(name=component.name, ref=component.version)
+        _add_registry_component(component)
 
 
 async def _to_code_rp2040(var: cg.MockObj, config: ConfigType) -> None:
@@ -880,14 +938,6 @@ def _final_validate(config: ConfigType) -> None:
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
-
-
-@coroutine_with_priority(CoroPriority.FINAL)
-async def final_step() -> None:
-    """Final code generation step to configure optional Ethernet features."""
-    if ip_state_count := CORE.data.get(ETHERNET_IP_STATE_LISTENERS_KEY, 0):
-        cg.add_define("USE_ETHERNET_IP_STATE_LISTENERS")
-        cg.add_define("ESPHOME_ETHERNET_IP_STATE_LISTENERS", ip_state_count)
 
 
 _platform_filter = filter_source_files_from_platform(

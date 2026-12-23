@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from pathlib import Path
 import textwrap
 from types import ModuleType
@@ -109,6 +109,10 @@ class ZephyrData(TypedDict):
     # The active variant with its resolved manifest and version; set by the chips in a
     # platform's zephyr_variants, not by nrf52
     variant_resolved: NotRequired["ZephyrVariantResolved"]
+    # Board -> its parsed devicetree (an edtlib EDT); dts_lookup
+    board_edt_cache: NotRequired[dict[str, object]]
+    # (board, lookup) -> what dts_lookup read from that devicetree
+    board_lookup_cache: NotRequired[dict[tuple[str, Hashable], object]]
 
 
 def zephyr_set_core_data(config: ConfigType) -> None:

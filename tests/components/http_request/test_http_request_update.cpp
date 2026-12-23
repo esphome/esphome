@@ -3,6 +3,7 @@
 #include <string>
 
 #include "esphome/components/http_request/update/http_request_update.h"
+#include "esphome/core/application.h"
 
 #if defined(__SANITIZE_ADDRESS__)
 #define HAS_ASAN
@@ -43,7 +44,41 @@ class HttpRequestUpdateTest : public ::testing::Test {
  protected:
   static void begin_check(HttpRequestUpdate &update, TaskResult &result) { update.begin_check_(&result); }
   static void end_check(HttpRequestUpdate &update, TaskResult &result) { update.end_check_(&result); }
+  // How long after `from` the first poll is armed for
+  static uint32_t first_poll_in(HttpRequestUpdate &update, uint32_t from) {
+    EXPECT_TRUE(update.is_poller_armed_());
+    return update.next_update_ - from;
+  }
+  static void arm_boot_check(HttpRequestUpdate &update) { update.arm_boot_check_(); }
+  // The boot retry would outlive the test in the shared scheduler
+  static void cancel_boot_retry(HttpRequestUpdate &update) { EXPECT_TRUE(update.cancel_interval(uint32_t{0})); }
 };
+
+// setup() registers on the global OTA list, which keeps the pointer, so these live for the whole run
+static OtaHttpRequestComponent ota_parent;   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static ota::OTAComponent other_ota;          // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static HttpRequestUpdate registered_update;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+// Every OTA component's events reach the global listener; only the configured parent may move the entity
+TEST(HttpRequestUpdateOta, OnlyTheParentOtaChangesTheEntity) {
+  registered_update.set_ota_parent(&ota_parent);
+  registered_update.setup();
+  auto *global = ota::get_global_ota_callback();
+
+  global->notify_ota_state(ota::OTA_IN_PROGRESS, 30.0f, 0, &other_ota);
+  EXPECT_EQ(registered_update.state, update::UPDATE_STATE_UNKNOWN);
+  EXPECT_FALSE(registered_update.update_info.has_progress);
+
+  global->notify_ota_state(ota::OTA_IN_PROGRESS, 40.0f, 0, &ota_parent);
+  EXPECT_EQ(registered_update.state, update::UPDATE_STATE_INSTALLING);
+  EXPECT_FLOAT_EQ(registered_update.update_info.progress, 40.0f);
+
+  global->notify_ota_state(ota::OTA_ERROR, 0.0f, ota::OTA_RESPONSE_ERROR_UPDATE_END, &other_ota);
+  EXPECT_EQ(registered_update.state, update::UPDATE_STATE_INSTALLING);
+
+  global->notify_ota_state(ota::OTA_ERROR, 0.0f, ota::OTA_RESPONSE_ERROR_UPDATE_END, &ota_parent);
+  EXPECT_EQ(registered_update.state, update::UPDATE_STATE_AVAILABLE);
+}
 
 TEST(HttpRequestUpdateSourceUrl, ConfigLiteralIsKeptByPointer) {
   HttpRequestUpdate update;
@@ -136,6 +171,34 @@ TEST_F(HttpRequestUpdateTest, ConfigLiteralDuringACheckIsNeverFreed) {
   end_check(update, result);
   EXPECT_STREQ(LITERAL, "http://example.invalid/manifest.json");
   EXPECT_STREQ(update.get_source_url(), "http://example.invalid/runtime-manifest.json");
+}
+
+// The boot check is armed the way call_setup() does, without setup()'s OTA registration, which would take
+// slots of the fixed-size global listener list from the OTA test above
+static void arm_like_call_setup(HttpRequestUpdate &update, uint32_t interval) {
+  update.set_update_interval(interval);
+  update.start_poller();
+}
+
+// With the boot retry armed, the first poll waits a full interval, so the two never check back to back
+TEST_F(HttpRequestUpdateTest, BootRetryPushesTheFirstPollAFullIntervalOut) {
+  constexpr uint32_t interval = 6 * 60 * 60 * 1000;
+  HttpRequestUpdate update;
+  arm_like_call_setup(update, interval);
+  arm_boot_check(update);
+  EXPECT_EQ(first_poll_in(update, App.get_loop_component_start_time()), interval);
+  cancel_boot_retry(update);
+}
+
+// An interval inside the retry window arms no retry, so the first poll keeps its usual staggered start
+TEST_F(HttpRequestUpdateTest, NoBootRetryKeepsTheStaggeredFirstPoll) {
+  constexpr uint32_t interval = 30 * 1000;
+  HttpRequestUpdate update;
+  // Read before arming: the staggered offset may be 0, so a later read could pass the deadline
+  const uint32_t before = millis();
+  arm_like_call_setup(update, interval);
+  arm_boot_check(update);
+  EXPECT_LT(first_poll_in(update, before), interval / 2);
 }
 
 }  // namespace esphome::http_request::testing

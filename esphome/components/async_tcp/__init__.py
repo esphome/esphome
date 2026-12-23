@@ -32,11 +32,11 @@ async def to_code(config: ConfigType) -> None:
         # https://github.com/ESP32Async/AsyncTCP
         from esphome.components.esp32 import add_idf_component
 
-        add_idf_component(name="esp32async/asynctcp", ref="3.4.91")
+        add_idf_component(name="esp32async/asynctcp", ref="3.6.1")
     elif CORE.is_libretiny:
         # https://github.com/ESP32Async/AsyncTCP
-        cg.add_library("ESP32Async/AsyncTCP", "3.5.0")
-        # AsyncTCP 3.5.0 debug logs call xPortGetCoreID(), which LibreTiny (single core) lacks; they are compiled
+        cg.add_library("ESP32Async/AsyncTCP", "3.6.1")
+        # AsyncTCP debug logs call xPortGetCoreID(), which LibreTiny (single core) lacks; they are compiled
         # in by LibreTiny's debug level or CONFIG_ASYNC_TCP_DEBUG, so the call always expands to int(), which is 0
         # (a function-like -D does not survive PlatformIO's build flags)
         cg.add_build_flag("-DxPortGetCoreID=int")
