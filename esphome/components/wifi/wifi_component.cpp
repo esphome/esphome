@@ -926,7 +926,7 @@ void WiFiComponent::loop() {
       }
       case WIFI_COMPONENT_STATE_STA_SCANNING: {
         this->status_set_warning(LOG_STR("scanning for networks"));
-        this->check_scanning_finished();
+        this->check_scanning_finished(now);
         break;
       }
       case WIFI_COMPONENT_STATE_STA_CONNECTING: {

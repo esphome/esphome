@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "esphome/components/wifi/wifi_component.h"
+#include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "host_hooks.h"
 
@@ -67,6 +68,20 @@ TEST_F(WiFiRetryPhaseTest, RefusedScanIsAskedForAgain) {
   this->wifi_.check_scanning_finished(start + 2 * SCAN_RETRY_MS);
   ASSERT_EQ(host_hooks.connects, 1);
   EXPECT_EQ(host_hooks.last_connect.get_bssid(), BSSID_A);
+}
+
+TEST_F(WiFiRetryPhaseTest, LoopAsksAgainForARefusedScanByItsOwnTime) {
+  this->add_network_(make_ap("home"));
+  host_hooks.scan_start_ok = false;
+  // The host's clock is far past the reboot timeout, and a reboot exits the test binary
+  this->wifi_.set_reboot_timeout(0);
+  this->wifi_.start_scanning();
+  ASSERT_EQ(host_hooks.scans, 1);
+
+  // Only the loop's time moves on
+  LoopBlockingGuard clock{nullptr, nullptr, millis() + SCAN_RETRY_MS};
+  this->wifi_.loop();
+  EXPECT_EQ(host_hooks.scans, 2);
 }
 
 TEST_F(WiFiRetryPhaseTest, ScanThatStartsLateGetsItsWholeTimeout) {
