@@ -36,9 +36,9 @@ void Application::register_components_(size_t count) {
     const uint16_t registration = progmem_read_uint16(&app_lists::APP_COMPONENT_REGISTRATIONS[i]);
     comp->component_source_index_ = registration & 0xFF;
     comp->component_state_ |= registration >> 8;
-    this->component_order_[i] = static_cast<ComponentIndex>(i);
+    this->component_order_[i] = static_cast<app_lists::ComponentIndex>(i);
   }
-  this->component_count_ = static_cast<ComponentIndex>(count);
+  this->component_count_ = static_cast<app_lists::ComponentIndex>(count);
 }
 
 void Application::call_reverse_(void (Component::*fn)()) {
@@ -55,7 +55,7 @@ void Application::setup() {
   // It is stable, which keeps the user's order for components of the same priority.
   auto &order = this->component_order_;
   for (size_t i = 1; i < this->component_count_; i++) {
-    const ComponentIndex key = order[i];
+    const app_lists::ComponentIndex key = order[i];
     const float key_priority = app_lists::APP_COMPONENT_LIST[key]->get_actual_setup_priority();
     size_t j = i;
     // Using '<' (not '<=') ensures stability - equal priority components keep their order

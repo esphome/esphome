@@ -16,11 +16,11 @@ class ViaVirtualPollingComponent : public virtual PollingComponent {};  // NOLIN
 
 // APP_COMPONENT_LIST converts each component's address to Component * at compile time,
 // which only works without a virtual base on the way
-static_assert(HasNonVirtualComponentBase<PlainComponent>::value);
-static_assert(HasNonVirtualComponentBase<ViaPollingComponent>::value);
-static_assert(!HasNonVirtualComponentBase<VirtualComponent>::value);
-static_assert(!HasNonVirtualComponentBase<ViaVirtualComponent>::value);
-static_assert(!HasNonVirtualComponentBase<ViaVirtualPollingComponent>::value);
+static_assert(app_lists::HasNonVirtualComponentBase<PlainComponent>::value);
+static_assert(app_lists::HasNonVirtualComponentBase<ViaPollingComponent>::value);
+static_assert(!app_lists::HasNonVirtualComponentBase<VirtualComponent>::value);
+static_assert(!app_lists::HasNonVirtualComponentBase<ViaVirtualComponent>::value);
+static_assert(!app_lists::HasNonVirtualComponentBase<ViaVirtualPollingComponent>::value);
 
 TEST(ComponentRegistration, SourceAndLoopFlag) {
   EXPECT_EQ(app_lists::component_registration<PlainComponent>(3), 3);

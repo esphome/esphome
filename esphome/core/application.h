@@ -59,6 +59,7 @@ struct HasLoopOverride<T, std::void_t<decltype(&T::loop)>>
 // cleanly is a warning in the log.
 static constexpr uint32_t TEARDOWN_TIMEOUT_REBOOT_MS = 1000;  // 1 second for quick reboot
 
+// A namespace of its own, so a user id with one of these names cannot make generated code ambiguous
 namespace app_lists {
 /// Every registered component in registration order; App.setup() sorts an index into it.
 extern Component *const APP_COMPONENT_LIST[];
@@ -81,9 +82,8 @@ extern serial_proxy::SerialProxy *const APP_SERIAL_PROXY_LIST[];
 #undef ENTITY_TYPE_
 #undef ENTITY_CONTROLLER_TYPE_
 // NOLINTEND(bugprone-macro-parentheses)
-}  // namespace app_lists
 
-/// Index into app_lists::APP_COMPONENT_LIST, one byte unless there are more than 255 components.
+/// Index into APP_COMPONENT_LIST, one byte unless there are more than 255 components.
 using ComponentIndex = std::conditional_t<(ESPHOME_COMPONENT_COUNT <= 255), uint8_t, uint16_t>;
 
 /// True when Component is not a virtual base of T. A member pointer only converts to a derived
@@ -91,8 +91,6 @@ using ComponentIndex = std::conditional_t<(ESPHOME_COMPONENT_COUNT <= 255), uint
 template<typename T>
 struct HasNonVirtualComponentBase : std::bool_constant<std::is_convertible_v<int Component::*, int T::*>> {};
 
-// In app_lists, so a user id named component_registration cannot make generated code ambiguous
-namespace app_lists {
 /// Registration data of a component of type T: its source index in the low byte and the
 /// component_state_ bits to set in the high byte.
 template<typename T> constexpr uint16_t component_registration(uint8_t source_index) {
@@ -585,9 +583,9 @@ class Application {
   volatile bool has_pending_enable_loop_requests_{false};
 
   // Components registered so far; the rest of APP_COMPONENT_LIST may not be constructed yet
-  ComponentIndex component_count_{0};
+  app_lists::ComponentIndex component_count_{0};
   // Indexes into app_lists::APP_COMPONENT_LIST: registration order until setup() sorts them by priority
-  std::array<ComponentIndex, ESPHOME_COMPONENT_COUNT> component_order_;
+  std::array<app_lists::ComponentIndex, ESPHOME_COMPONENT_COUNT> component_order_;
 };
 
 /// Global storage of Application pointer - only one Application can exist.
