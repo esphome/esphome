@@ -189,7 +189,7 @@ class LateSensor : public ::testing::Test {
       device->present = false;
   }
 
-  void boot(std::initializer_list<TestSensor *> sensors) {
+  void boot_(std::initializer_list<TestSensor *> sensors) {
     this->bus_.search();
     for (auto *sensor : sensors)
       sensor->sensor.setup();
@@ -197,7 +197,7 @@ class LateSensor : public ::testing::Test {
   }
 
   /// One polling cycle of all sensors, \p after_ms later on the loop clock
-  void cycle(std::initializer_list<TestSensor *> sensors, uint32_t after_ms = SEARCH_INTERVAL_MS) {
+  void cycle_(std::initializer_list<TestSensor *> sensors, uint32_t after_ms = SEARCH_INTERVAL_MS) {
     this->now_ += after_ms;
     {
       LoopBlockingGuard guard{nullptr, nullptr, this->now_};
@@ -214,51 +214,51 @@ class LateSensor : public ::testing::Test {
 
 TEST_F(LateSensor, MissingSensorPublishesNanOnEveryUpdate) {
   TestSensor sensor(this->bus_);
-  this->boot({&sensor});
-  this->cycle({&sensor});
+  this->boot_({&sensor});
+  this->cycle_({&sensor});
   EXPECT_EQ(sensor.publications, 1u);
   EXPECT_TRUE(std::isnan(sensor.sensor.state));
   EXPECT_TRUE(sensor.sensor.status_has_warning());
-  this->cycle({&sensor}, 1000);
+  this->cycle_({&sensor}, 1000);
   EXPECT_EQ(sensor.publications, 2u);
 }
 
 TEST_F(LateSensor, FoundLaterWithTheConfiguredResolution) {
   TestSensor sensor(this->bus_);
-  this->boot({&sensor});
-  this->cycle({&sensor});
+  this->boot_({&sensor});
+  this->cycle_({&sensor});
   this->a_.present = true;
-  this->cycle({&sensor});
+  this->cycle_({&sensor});
   EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
   EXPECT_FALSE(sensor.sensor.status_has_warning());
   EXPECT_EQ(this->a_.config, 0x1F);
   EXPECT_EQ(this->a_.eeprom_writes, 1u);
   EXPECT_EQ(this->a_.disturbed_eeprom, 0u);
   // The EEPROM wears out, so it is written only once
-  this->cycle({&sensor});
+  this->cycle_({&sensor});
   EXPECT_EQ(this->a_.eeprom_writes, 1u);
   EXPECT_EQ(this->a_.conversions, 2u);
 }
 
 TEST_F(LateSensor, LostResolutionWriteIsRepeated) {
   TestSensor sensor(this->bus_);
-  this->boot({&sensor});
+  this->boot_({&sensor});
   this->a_.present = true;
   this->a_.lost_writes = 1;
-  this->cycle({&sensor});
+  this->cycle_({&sensor});
   EXPECT_EQ(this->a_.config, 0x1F);
   EXPECT_EQ(this->a_.eeprom_writes, 1u);
 }
 
 TEST_F(LateSensor, ResolutionReachesTheEepromAfterAFailedCheck) {
   TestSensor sensor(this->bus_);
-  this->boot({&sensor});
+  this->boot_({&sensor});
   this->a_.present = true;
   this->a_.corrupt_after_write = true;
-  this->cycle({&sensor});
+  this->cycle_({&sensor});
   EXPECT_TRUE(std::isnan(sensor.sensor.state));
   EXPECT_EQ(this->a_.eeprom_writes, 0u);
-  this->cycle({&sensor});
+  this->cycle_({&sensor});
   EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
   EXPECT_EQ(this->a_.eeprom_writes, 1u);
 }
@@ -267,32 +267,32 @@ TEST_F(LateSensor, ResolutionReachesTheEepromAfterAFailedCheckInSetup) {
   this->a_.present = true;
   this->a_.corrupt_after_write = true;
   TestSensor sensor(this->bus_);
-  this->boot({&sensor});
+  this->boot_({&sensor});
   EXPECT_EQ(this->a_.eeprom_writes, 0u);
-  this->cycle({&sensor});
+  this->cycle_({&sensor});
   EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
   EXPECT_EQ(this->a_.eeprom_writes, 1u);
 }
 
 TEST_F(LateSensor, FailedEepromCopyIsRepeated) {
   TestSensor sensor(this->bus_);
-  this->boot({&sensor});
+  this->boot_({&sensor});
   this->a_.present = true;
   this->bus_.fail_eeprom_copy = true;
-  this->cycle({&sensor});
+  this->cycle_({&sensor});
   EXPECT_TRUE(std::isnan(sensor.sensor.state));
   EXPECT_EQ(this->a_.eeprom_writes, 0u);
-  this->cycle({&sensor});
+  this->cycle_({&sensor});
   EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
   EXPECT_EQ(this->a_.eeprom_writes, 1u);
 }
 
 TEST_F(LateSensor, WrongAlarmValuesDoNotReachTheEeprom) {
   TestSensor sensor(this->bus_);
-  this->boot({&sensor});
+  this->boot_({&sensor});
   this->a_.present = true;
   this->a_.corrupt_alarm = true;
-  this->cycle({&sensor});
+  this->cycle_({&sensor});
   EXPECT_FALSE(this->a_.corrupt_alarm);
   EXPECT_EQ(this->a_.alarms[0], 0x4B);
   EXPECT_EQ(this->a_.alarms[1], 0x46);
@@ -302,10 +302,10 @@ TEST_F(LateSensor, WrongAlarmValuesDoNotReachTheEeprom) {
 // Such a sensor still measured before, so it must not stay at NaN
 TEST_F(LateSensor, SensorThatIgnoresTheResolutionStillMeasures) {
   TestSensor sensor(this->bus_);
-  this->boot({&sensor});
+  this->boot_({&sensor});
   this->a_.present = true;
   this->a_.lost_writes = 1000;
-  this->cycle({&sensor});
+  this->cycle_({&sensor});
   EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
   EXPECT_EQ(this->a_.eeprom_writes, 0u);
 }
@@ -314,20 +314,20 @@ TEST_F(LateSensor, AllSensorsOfABusShareOneSearchPerInterval) {
   TestSensor first(this->bus_), second(this->bus_);
   first.sensor.set_index(0);
   second.sensor.set_index(1);
-  this->boot({&first, &second});
-  this->cycle({&first, &second});
+  this->boot_({&first, &second});
+  this->cycle_({&first, &second});
   EXPECT_EQ(this->bus_.searches, 1u);
-  this->cycle({&first, &second}, SEARCH_INTERVAL_MS - 1);
+  this->cycle_({&first, &second}, SEARCH_INTERVAL_MS - 1);
   EXPECT_EQ(this->bus_.searches, 1u);
-  this->cycle({&first, &second}, 1);
+  this->cycle_({&first, &second}, 1);
   EXPECT_EQ(this->bus_.searches, 2u);
 }
 
 TEST_F(LateSensor, AmbiguousBusStaysNanWithoutSearching) {
   this->a_.present = this->b_.present = true;
   TestSensor sensor(this->bus_);
-  this->boot({&sensor});
-  this->cycle({&sensor});
+  this->boot_({&sensor});
+  this->cycle_({&sensor});
   EXPECT_EQ(sensor.publications, 1u);
   EXPECT_TRUE(std::isnan(sensor.sensor.state));
   EXPECT_EQ(this->bus_.searches, 0u);
@@ -335,12 +335,12 @@ TEST_F(LateSensor, AmbiguousBusStaysNanWithoutSearching) {
 
 TEST_F(LateSensor, TwoSensorsAfterAnEmptyBootStayAmbiguous) {
   TestSensor sensor(this->bus_);
-  this->boot({&sensor});
+  this->boot_({&sensor});
   this->a_.present = this->b_.present = true;
-  this->cycle({&sensor});
+  this->cycle_({&sensor});
   EXPECT_TRUE(std::isnan(sensor.sensor.state));
   const unsigned searches = this->bus_.searches;
-  this->cycle({&sensor});
+  this->cycle_({&sensor});
   EXPECT_EQ(sensor.publications, 2u);
   EXPECT_TRUE(std::isnan(sensor.sensor.state));
   EXPECT_EQ(this->bus_.searches, searches);
@@ -352,9 +352,9 @@ TEST_F(LateSensor, IndexOfTheLastSensor) {
   first.sensor.set_index(0);
   second.sensor.set_index(1);
   third.sensor.set_index(2);
-  this->boot({&first, &second, &third});
+  this->boot_({&first, &second, &third});
   this->c_.present = true;
-  this->cycle({&first, &second, &third});
+  this->cycle_({&first, &second, &third});
   EXPECT_FLOAT_EQ(first.sensor.state, 10.0f);
   EXPECT_FLOAT_EQ(second.sensor.state, 20.0f);
   EXPECT_FLOAT_EQ(third.sensor.state, 30.0f);
@@ -366,9 +366,9 @@ TEST_F(LateSensor, IndexNeverMovesToAnotherSensor) {
   first.sensor.set_index(0);
   second.sensor.set_index(1);
   third.sensor.set_index(2);
-  this->boot({&first, &second, &third});
+  this->boot_({&first, &second, &third});
   this->a_.present = true;  // Sorts before the others, so index 2 would now be c, which index 1 already has
-  this->cycle({&first, &second, &third});
+  this->cycle_({&first, &second, &third});
   EXPECT_FLOAT_EQ(first.sensor.state, 20.0f);
   EXPECT_FLOAT_EQ(second.sensor.state, 30.0f);
   EXPECT_EQ(third.publications, 1u);
@@ -379,9 +379,9 @@ TEST_F(LateSensor, AllIndexesFoundAfterAnEmptyBoot) {
   TestSensor first(this->bus_), second(this->bus_);
   first.sensor.set_index(0);
   second.sensor.set_index(1);
-  this->boot({&first, &second});
+  this->boot_({&first, &second});
   this->a_.present = this->b_.present = true;
-  this->cycle({&first, &second});
+  this->cycle_({&first, &second});
   EXPECT_FLOAT_EQ(first.sensor.state, 10.0f);
   EXPECT_FLOAT_EQ(second.sensor.state, 20.0f);
 }
@@ -389,11 +389,11 @@ TEST_F(LateSensor, AllIndexesFoundAfterAnEmptyBoot) {
 TEST_F(LateSensor, FixedAddressGetsItsResolutionLater) {
   TestSensor sensor(this->bus_);
   sensor.sensor.set_address(this->a_.address);
-  this->boot({&sensor});
-  this->cycle({&sensor});
+  this->boot_({&sensor});
+  this->cycle_({&sensor});
   EXPECT_TRUE(std::isnan(sensor.sensor.state));
   this->a_.present = true;
-  this->cycle({&sensor});
+  this->cycle_({&sensor});
   EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
   EXPECT_EQ(this->a_.config, 0x1F);
   EXPECT_EQ(this->bus_.searches, 0u);
@@ -402,14 +402,14 @@ TEST_F(LateSensor, FixedAddressGetsItsResolutionLater) {
 TEST_F(LateSensor, DropoutWhileRunning) {
   this->a_.present = true;
   TestSensor sensor(this->bus_);
-  this->boot({&sensor});
-  this->cycle({&sensor});
+  this->boot_({&sensor});
+  this->cycle_({&sensor});
   EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
   this->a_.present = false;
-  this->cycle({&sensor});
+  this->cycle_({&sensor});
   EXPECT_TRUE(std::isnan(sensor.sensor.state));
   this->a_.present = true;
-  this->cycle({&sensor});
+  this->cycle_({&sensor});
   EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
   EXPECT_EQ(this->bus_.searches, 0u);
 }
@@ -417,10 +417,10 @@ TEST_F(LateSensor, DropoutWhileRunning) {
 TEST_F(LateSensor, ReplacedSensorIsNotTakenOver) {
   this->a_.present = true;
   TestSensor sensor(this->bus_);
-  this->boot({&sensor});
+  this->boot_({&sensor});
   this->a_.present = false;
   this->b_.present = true;
-  this->cycle({&sensor});
+  this->cycle_({&sensor});
   EXPECT_TRUE(std::isnan(sensor.sensor.state));
   EXPECT_EQ(this->b_.conversions, 0u);
 }
