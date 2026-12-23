@@ -236,19 +236,19 @@ template<typename... Ts> class DelayActionBase : public Action<Ts...> {
   void stop() override { App.scheduler.cancel_timeout(this); }
 
  protected:
-  /// Starts the delay `self->wait_value_(x...)`, then calls `self->resume_(x...)`.
+  /// Starts the delay `self->wait_value_(x...)`, then calls `self->continue_(x...)`.
   template<class Self> void ESPHOME_ALWAYS_INLINE wait_(Self *self, const Ts &...x) {
     // Captured by value before the duration is evaluated, so a duration lambda can't change them. `mutable` passes
     // the copies on as lvalues. The scheduler passes the key (this action) back.
     SchedulerCallback f([x...](SchedulerCallback::Key key) mutable {
       auto *base = reinterpret_cast<DelayActionBase *>(key.value);  // NOLINT(performance-no-int-to-ptr)
-      static_cast<Self *>(base)->resume_(x...);
+      static_cast<Self *>(base)->continue_(x...);
     });
     const uint32_t delay = self->wait_value_(x...);
     this->schedule_(std::move(f), delay);
   }
   /// Where a plain delay resumes: the rest of the list.
-  void resume_(const Ts &...x) { this->play_next_(x...); }
+  void continue_(const Ts &...x) { this->play_next_(x...); }
 
  private:
   /// Not templated on the resume, so plain and folded delays share it.
@@ -337,7 +337,7 @@ template<class Base, class Entry, typename... Ts> class ApplyAsyncAction : publi
   auto wait_value_(const Ts &...x) const { return this->entry_->value(x...); }
 
   /// Runs After, then the rest of the list.
-  void resume_(const Ts &...x) {
+  void continue_(const Ts &...x) {
     if (this->num_running_ == 0)
       return;
     if (this->entry_->after == nullptr || async_action_run<Ts...>(this, this->entry_->after, x...))
@@ -354,7 +354,7 @@ class ApplyQueuedAsyncAction : public ApplyAsyncAction<Base, Entry, Ts...> {
   using ApplyAsyncAction<Base, Entry, Ts...>::ApplyAsyncAction;
 
  protected:
-  void resume(const Ts &...x) override { this->resume_(x...); }
+  void resume(const Ts &...x) override { this->continue_(x...); }
 };
 
 /// A fold's runs and its delay, in flash.
