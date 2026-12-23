@@ -13,6 +13,7 @@ import pytest
 from esphome.component_aliases import COMPONENT_ALIASES
 from esphome.loader import (
     _COMPONENT_CACHE,
+    CORE_COMPONENTS_PATH,
     AliasMeta,
     ComponentManifest,
     ComponentMetaFinder,
@@ -812,6 +813,23 @@ def test_component_meta_finder_skips_directory_without_init(
         (stale / name).mkdir()
     finder = ComponentMetaFinder(tmp_path)
     assert finder.find_spec("esphome.components.json", None) is None
+
+
+def test_directory_without_init_does_not_shadow_core_component(tmp_path: Path) -> None:
+    """With the finder installed, the core component still loads and its files resolve."""
+    (tmp_path / "json" / "__pycache__").mkdir(parents=True)
+    saved = list(sys.meta_path)
+    with patch.dict(sys.modules), patch.dict(_COMPONENT_CACHE):
+        sys.modules.pop("esphome.components.json", None)
+        _COMPONENT_CACHE.pop("json", None)
+        try:
+            install_meta_finder(tmp_path)
+            manifest = get_component("json")
+            assert manifest is not None
+            assert manifest.resources
+        finally:
+            sys.meta_path[:] = saved
+    assert Path(manifest.module.__file__).parent == CORE_COMPONENTS_PATH / "json"
 
 
 def test_component_meta_finder_ignores_other_names(meta_finder_root: Path) -> None:
