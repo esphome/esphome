@@ -1,4 +1,4 @@
-# IPv4 off, no Wi-Fi on the host: eppp_link and the remote Wi-Fi glue must not be built.
+# IPv4 off, no Wi-Fi on the host: the remote Wi-Fi glue must not be built.
 esp32_hosted:
   variant: ESP32C6
   slot: 1
