@@ -221,12 +221,26 @@ haier_protocol::HandlerError HaierClimateBase::report_network_status_answer_hand
 haier_protocol::HandlerError HaierClimateBase::timeout_default_handler_(haier_protocol::FrameType request_type) {
   ESP_LOGW(TAG, "Answer timeout for command %02X, phase %s", (uint8_t) request_type,
            LOG_STR_ARG(phase_to_string_(this->protocol_phase_)));
+  if ((this->protocol_phase_ == ProtocolPhases::SENDING_CONTROL) ||
+      (this->protocol_phase_ == ProtocolPhases::SENDING_ACTION_COMMAND)) {
+    this->request_timeout_cleanup_();
+  }
   if (this->protocol_phase_ > ProtocolPhases::IDLE) {
     this->set_phase(ProtocolPhases::IDLE);
   } else {
     this->set_phase(ProtocolPhases::SENDING_INIT_1);
   }
   return haier_protocol::HandlerError::HANDLER_OK;
+}
+
+void HaierClimateBase::request_timeout_cleanup_() {
+  if (this->protocol_phase_ == ProtocolPhases::SENDING_ACTION_COMMAND) {
+    this->action_request_.reset();
+  } else if (this->protocol_phase_ == ProtocolPhases::SENDING_CONTROL) {
+    this->force_send_control_ = false;
+    if (this->current_hvac_settings_.valid)
+      this->current_hvac_settings_.reset();
+  }
 }
 
 void HaierClimateBase::setup() {

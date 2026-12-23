@@ -1584,6 +1584,14 @@ void HonClimate::clear_control_messages_queue_() {
     this->control_messages_queue_.pop();
 }
 
+void HonClimate::request_timeout_cleanup_() {
+  if (this->protocol_phase_ == ProtocolPhases::SENDING_CONTROL) {
+    this->clear_control_messages_queue_();
+    this->clear_quiet_mode_pending_();
+  }
+  HaierClimateBase::request_timeout_cleanup_();
+}
+
 bool HonClimate::prepare_pending_action() {
   auto &action_request = this->action_request_.value();  // NOLINT(bugprone-unchecked-optional-access)
   switch (action_request.action) {
