@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from ipaddress import IPv4Address
 import logging
 import math
@@ -10,6 +11,7 @@ from esphome.components.esp32 import (
     add_idf_sdkconfig_option,
     const,
     get_esp32_variant,
+    idf_version,
     only_on_variant,
     request_wifi,
     require_idf_version,
@@ -75,6 +77,7 @@ from esphome.core import (
     CoroPriority,
     EsphomeError,
     HexInt,
+    core_data_accessor,
     coroutine_with_priority,
 )
 import esphome.final_validate as fv
@@ -171,6 +174,7 @@ DEFAULT_REBOOT_TIMEOUT = "15min"
 # Similar to AP timeout, but reduced to allow repetitive enrollment attempts
 # in the case of failure. Does not affect AP or scanning.
 DEFAULT_DPP_TIMEOUT = "1min"
+DEFAULT_DPP_CHANNEL = 6
 
 wifi_ns = cg.esphome_ns.namespace("wifi")
 EAPAuth = wifi_ns.struct("EAPAuth")
@@ -181,6 +185,9 @@ WiFiPowerSaveMode = wifi_ns.enum("WiFiPowerSaveMode")
 WIFI_POWER_SAVE_MODES = WiFiPowerSaveMode.options(
     "NONE", "LIGHT", "HIGH", prefix="WIFI_POWER_SAVE_"
 )
+
+# Variants whose soc_caps.h defines SOC_WIFI_SUPPORT_5G
+WIFI_5GHZ_VARIANTS = [const.VARIANT_ESP32C5]
 
 WiFiBandMode = cg.global_ns.enum("wifi_band_mode_t")
 WIFI_BAND_MODES = {
@@ -326,9 +333,8 @@ DPP_SCHEMA = cv.Schema(
     {
         cv.Optional(CONF_PRIVATE_KEY): cv.sensitive(_validate_dpp_private_key),
         cv.Optional(CONF_DEVICE_INFO): _validate_dpp_device_info,
-        cv.Optional(CONF_CHANNELS, default=[6]): cv.ensure_list(
-            cv.int_range(min=1, max=14)
-        ),
+        # Default: the AP's channel, else DEFAULT_DPP_CHANNEL
+        cv.Optional(CONF_CHANNELS): cv.ensure_list(cv.int_range(min=1, max=14)),
         cv.Optional(
             CONF_TIMEOUT, default=DEFAULT_DPP_TIMEOUT
         ): cv.positive_time_period_milliseconds,
@@ -427,6 +433,27 @@ def _validate_min_auth_mode(value: str) -> str:
     if value == "WPA3" and CORE.is_esp8266:
         raise cv.Invalid("ESP8266 does not support WPA3; use WPA or WPA2 instead")
     return value
+
+
+_VALIDATE_POWER_SAVE_MODE = cv.enum(WIFI_POWER_SAVE_MODES, upper=True)
+_POWER_SAVE_MODE_DEFAULTS = {
+    Platform.ESP8266: "none",
+    Platform.ESP32: "light",
+    Platform.RP2: "light",
+    Platform.BK72XX: "none",
+    Platform.RTL87XX: "none",
+    Platform.LN882X: "none",
+}
+
+
+def _apply_power_save_mode_default(config: ConfigType) -> ConfigType:
+    """Apply the platform default for power_save_mode, noting whether the user set it."""
+    _get_data().power_save_mode_set = CONF_POWER_SAVE_MODE in config
+    if CONF_POWER_SAVE_MODE not in config and (
+        default := _POWER_SAVE_MODE_DEFAULTS.get(CORE.target_platform)
+    ):
+        config[CONF_POWER_SAVE_MODE] = _VALIDATE_POWER_SAVE_MODE(default)
+    return config
 
 
 def _apply_min_auth_mode_default(config):
@@ -568,6 +595,40 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 )
 
 
+def _match_dpp_and_ap_channels(config: ConfigType) -> ConfigType:
+    """Listening for DPP takes the radio off every other channel, so next to an access point
+    it listens on the access point's channel only."""
+    if (dpp := config.get(CONF_DPP)) is None:
+        return config
+    channels = dpp.get(CONF_CHANNELS)
+    if (ap := config.get(CONF_AP)) is None:
+        if channels is not None:
+            return config
+        ap_channel = None
+    else:
+        if str(config.get(CONF_BAND_MODE)) == "5GHZ":
+            # The AP moves to a 5 GHz channel, while DPP listens on 2.4 GHz channels only
+            raise cv.Invalid(
+                "DPP cannot run next to an access point in 5 GHz only mode. Set 'band_mode' to "
+                "'AUTO' or '2.4GHZ', or remove 'ap:' or 'dpp:'",
+                path=[CONF_DPP],
+            )
+        ap_channel = ap.get(CONF_CHANNEL)
+    if channels is None:
+        channels = [ap_channel or DEFAULT_DPP_CHANNEL]
+    elif len(channels) != 1 or ap_channel not in (None, channels[0]):
+        raise cv.Invalid(
+            "With 'ap:', DPP can only listen on the access point's channel. Set 'dpp: channels:' "
+            "to one channel and 'ap: channel:' to the same channel, or remove one of them",
+            path=[CONF_DPP, CONF_CHANNELS],
+        )
+    config = config.copy()
+    config[CONF_DPP] = {**dpp, CONF_CHANNELS: channels}
+    if ap is not None and ap_channel is None:
+        config[CONF_AP] = {**ap, CONF_CHANNEL: channels[0]}
+    return config
+
+
 def _validate(config: ConfigType) -> ConfigType:
     if CONF_SSID in config:
         # Automatically move single network to 'networks' section
@@ -706,15 +767,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(
                 CONF_REBOOT_TIMEOUT, default=DEFAULT_REBOOT_TIMEOUT
             ): cv.positive_time_period_milliseconds,
-            cv.SplitDefault(
-                CONF_POWER_SAVE_MODE,
-                esp8266="none",
-                esp32="light",
-                rp2="light",
-                bk72xx="none",
-                rtl87xx="none",
-                ln882x="none",
-            ): cv.enum(WIFI_POWER_SAVE_MODES, upper=True),
+            cv.Optional(CONF_POWER_SAVE_MODE): _VALIDATE_POWER_SAVE_MODE,
             cv.Optional(CONF_FAST_CONNECT, default=False): _fast_connect_schema,
             cv.Optional(CONF_LEASE_CACHE, default=False): _lease_cache_schema,
             cv.Optional(CONF_USE_ADDRESS): cv.string_strict,
@@ -739,7 +792,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_BAND_MODE): cv.All(
                 cv.enum(WIFI_BAND_MODES, upper=True),
                 cv.only_on_esp32,
-                only_on_variant(supported=[const.VARIANT_ESP32C5]),
+                only_on_variant(supported=WIFI_5GHZ_VARIANTS),
             ),
             cv.Optional(CONF_PHY_MODE): cv.All(
                 cv.enum(WIFI_8266_PHY_MODES, upper=True),
@@ -769,7 +822,9 @@ CONFIG_SCHEMA = cv.All(
         hint="With 'networks', put 'hidden' inside the network entry",
     ),
     _apply_min_auth_mode_default,
+    _apply_power_save_mode_default,
     _validate,
+    _match_dpp_and_ap_channels,
     _report_provisioning_credentials,
 )
 
@@ -980,11 +1035,13 @@ async def to_code(config):
         cg.add(var.set_reboot_timeout(reboot_timeout))
     if (power_save_mode := config[CONF_POWER_SAVE_MODE]) != "NONE":
         if reasons := CORE.data.get(POWER_SAVE_OFF_REASONS_KEY):
-            _LOGGER.warning(
-                "power_save_mode %s is not applied: %s",
-                power_save_mode,
-                "; ".join(reasons),
-            )
+            # The platform default is dropped silently; only a mode the user chose warns
+            if _get_data().power_save_mode_set:
+                _LOGGER.warning(
+                    "power_save_mode %s is not applied: %s",
+                    power_save_mode,
+                    "; ".join(reasons),
+                )
         else:
             cg.add(var.set_power_save_mode(power_save_mode))
     # From here on force_power_save_off() can no longer take effect
@@ -1040,6 +1097,10 @@ async def to_code(config):
 
     if CORE.is_esp8266:
         cg.add_library("ESP8266WiFi", None)
+        if not has_eap:
+            # Use the boot ROM's AES-128 key expansion instead of the SDK copy; the
+            # Enterprise TLS client needs AES-256, so EAP builds keep the SDK copy.
+            cg.add_build_flag("-Wl,--wrap=rijndaelKeySetupEnc")
         if (phy_mode := config.get(CONF_PHY_MODE)) is not None:
             cg.add_define("USE_WIFI_PHY_MODE")
             cg.add(var.set_phy_mode(phy_mode))
@@ -1057,6 +1118,10 @@ async def to_code(config):
         set_idf_sdkconfig_default(
             "CONFIG_ESP_WIFI_ENABLE_SAE_PK", config[CONF_ENABLE_SAE_PK]
         )
+        if idf_version() >= cv.Version(6, 0, 0):
+            # A station in WPA3 compatible mode is refused by an access point that only
+            # has an RSNE Override 2 element. ESP-IDF 5 has no such mode.
+            set_idf_sdkconfig_default("CONFIG_ESP_WIFI_WPA3_COMPATIBLE_SUPPORT", False)
         cg.add_optional(var.set_band_mode, config.get(CONF_BAND_MODE))
 
     if config.get(CONF_USE_PSRAM):
@@ -1124,22 +1189,12 @@ async def to_code(config):
     for conf_key, define, setter in (
         (CONF_ON_AP_START, "USE_WIFI_AP_START_TRIGGER", var.set_on_ap_start),
         (CONF_ON_AP_STOP, "USE_WIFI_AP_STOP_TRIGGER", var.set_on_ap_stop),
+        (CONF_ON_CONNECT, "USE_WIFI_CONNECT_TRIGGER", var.set_on_connect),
+        (CONF_ON_DISCONNECT, "USE_WIFI_DISCONNECT_TRIGGER", var.set_on_disconnect),
     ):
         if (conf := config.get(conf_key)) is not None:
             cg.add_define(define)
             cg.add(setter(await automation.build_trigger_callback([], conf, params=[])))
-
-    if on_connect_config := config.get(CONF_ON_CONNECT):
-        cg.add_define("USE_WIFI_CONNECT_TRIGGER")
-        await automation.build_automation(
-            var.get_connect_trigger(), [], on_connect_config
-        )
-
-    if on_disconnect_config := config.get(CONF_ON_DISCONNECT):
-        cg.add_define("USE_WIFI_DISCONNECT_TRIGGER")
-        await automation.build_automation(
-            var.get_disconnect_trigger(), [], on_disconnect_config
-        )
 
     if (on_dpp_uri := config.get(CONF_ON_DPP_URI)) is not None:
         cg.add_define("USE_WIFI_DPP_URI_TRIGGER")
@@ -1178,11 +1233,16 @@ RUNTIME_POWER_SAVE_KEY = "wifi_runtime_power_save"
 POWER_SAVE_OFF_REASONS_KEY = "wifi_power_save_off_reasons"
 POWER_SAVE_APPLIED_KEY = "wifi_power_save_applied"
 RUNTIME_ROAMING_SUPPRESSION_KEY = "wifi_runtime_roaming_suppression"
-# Keys for listener counts
-IP_STATE_LISTENERS_KEY = "wifi_ip_state_listeners"
-SCAN_RESULTS_LISTENERS_KEY = "wifi_scan_results_listeners"
-CONNECT_STATE_LISTENERS_KEY = "wifi_connect_state_listeners"
-POWER_SAVE_LISTENERS_KEY = "wifi_power_save_listeners"
+
+
+@dataclass
+class WifiData:
+    power_save_mode_set: bool = False
+
+
+_get_data = core_data_accessor(DOMAIN, WifiData)
+
+
 SCAN_RESULTS_LOCK_KEY = "wifi_scan_results_lock"
 
 # Size of the station list: one slot per YAML network plus the slots components
@@ -1192,6 +1252,11 @@ NETWORK_COUNT_DEFINE = "WIFI_NETWORK_COUNT"
 _NETWORKS_KEY = "networks"
 _MINIMUM_KEY = "minimum"
 _request_network_slot = cg.slot_counter(NETWORK_COUNT_DEFINE)
+
+_request_ip_state_slot = cg.slot_counter("ESPHOME_WIFI_IP_STATE_LISTENERS")
+_request_scan_results_slot = cg.slot_counter("ESPHOME_WIFI_SCAN_RESULTS_LISTENERS")
+_request_connect_state_slot = cg.slot_counter("ESPHOME_WIFI_CONNECT_STATE_LISTENERS")
+_request_power_save_slot = cg.slot_counter("ESPHOME_WIFI_POWER_SAVE_LISTENERS")
 
 
 def request_wifi_scan_results():
@@ -1236,6 +1301,17 @@ def force_power_save_off(reason: str) -> None:
         reasons.append(reason)
 
 
+def request_long_range() -> None:
+    """Add Espressif Long Range to the ESP32 station protocols, set before the driver starts."""
+    cg.add_define("USE_WIFI_LONG_RANGE")
+
+
+def station_band_is_2ghz_only() -> bool:
+    """Return whether wifi is configured with band_mode 2.4GHZ; for final validation."""
+    wifi_config = fv.full_config.get().get(DOMAIN)
+    return wifi_config is not None and wifi_config.get(CONF_BAND_MODE) == "2.4GHZ"
+
+
 def enable_runtime_power_save_control():
     """Enable runtime WiFi power save control.
 
@@ -1254,36 +1330,72 @@ def enable_runtime_roaming_suppression() -> None:
 
     Components that are disrupted by the radio briefly going off-channel during a
     roaming scan (e.g., audio playback) should call this function during their code
-    generation. This enables the request_roaming_suppression() and
-    release_roaming_suppression() APIs, which pause periodic roaming scans while active.
+    generation. This enables set_roaming_suppressed() and its request_roaming_suppression()
+    and release_roaming_suppression() wrappers, which pause periodic roaming scans while active.
 
     Only supported on ESP32.
     """
     CORE.data[RUNTIME_ROAMING_SUPPRESSION_KEY] = True
 
 
+def request_ip_state_listener() -> None:
+    """Reserve an IP state callback slot; call once per callback from to_code."""
+    cg.add_define("USE_WIFI_IP_STATE_LISTENERS")
+    _request_ip_state_slot()
+
+
+def request_scan_results_listener() -> None:
+    """Reserve a scan results callback slot; call once per callback from to_code."""
+    cg.add_define("USE_WIFI_SCAN_RESULTS_LISTENERS")
+    _request_scan_results_slot()
+
+
+def request_connect_state_listener() -> None:
+    """Reserve a connect state callback slot; call once per callback from to_code."""
+    cg.add_define("USE_WIFI_CONNECT_STATE_LISTENERS")
+    _request_connect_state_slot()
+
+
+def request_power_save_listener() -> None:
+    """Reserve a power save callback slot; call once per callback from to_code."""
+    cg.add_define("USE_WIFI_POWER_SAVE_LISTENERS")
+    _request_power_save_slot()
+
+
 def request_wifi_ip_state_listener() -> None:
-    """Request an IP state listener slot."""
-    CORE.data[IP_STATE_LISTENERS_KEY] = CORE.data.get(IP_STATE_LISTENERS_KEY, 0) + 1
+    """Deprecated alias of request_ip_state_listener(), removed in 2027.7.0."""
+    _LOGGER.warning(
+        "wifi.request_wifi_ip_state_listener() is deprecated and will be removed in 2027.7.0; "
+        "use wifi.request_ip_state_listener()"
+    )
+    request_ip_state_listener()
 
 
 def request_wifi_scan_results_listener() -> None:
-    """Request a scan results listener slot."""
-    CORE.data[SCAN_RESULTS_LISTENERS_KEY] = (
-        CORE.data.get(SCAN_RESULTS_LISTENERS_KEY, 0) + 1
+    """Deprecated alias of request_scan_results_listener(), removed in 2027.7.0."""
+    _LOGGER.warning(
+        "wifi.request_wifi_scan_results_listener() is deprecated and will be removed in 2027.7.0; "
+        "use wifi.request_scan_results_listener()"
     )
+    request_scan_results_listener()
 
 
 def request_wifi_connect_state_listener() -> None:
-    """Request a connect state listener slot."""
-    CORE.data[CONNECT_STATE_LISTENERS_KEY] = (
-        CORE.data.get(CONNECT_STATE_LISTENERS_KEY, 0) + 1
+    """Deprecated alias of request_connect_state_listener(), removed in 2027.7.0."""
+    _LOGGER.warning(
+        "wifi.request_wifi_connect_state_listener() is deprecated and will be removed in 2027.7.0; "
+        "use wifi.request_connect_state_listener()"
     )
+    request_connect_state_listener()
 
 
 def request_wifi_power_save_listener() -> None:
-    """Request a power save listener slot."""
-    CORE.data[POWER_SAVE_LISTENERS_KEY] = CORE.data.get(POWER_SAVE_LISTENERS_KEY, 0) + 1
+    """Deprecated alias of request_power_save_listener(), removed in 2027.7.0."""
+    _LOGGER.warning(
+        "wifi.request_wifi_power_save_listener() is deprecated and will be removed in 2027.7.0; "
+        "use wifi.request_power_save_listener()"
+    )
+    request_power_save_listener()
 
 
 def request_wifi_network_slots(count: int) -> None:
@@ -1324,25 +1436,6 @@ async def final_step():
             f"more than the {MAX_WIFI_NETWORKS} allowed"
         )
 
-    # Generate listener defines - each listener type has its own #ifdef
-    ip_state_count = CORE.data.get(IP_STATE_LISTENERS_KEY, 0)
-    scan_results_count = CORE.data.get(SCAN_RESULTS_LISTENERS_KEY, 0)
-    connect_state_count = CORE.data.get(CONNECT_STATE_LISTENERS_KEY, 0)
-    power_save_count = CORE.data.get(POWER_SAVE_LISTENERS_KEY, 0)
-
-    if ip_state_count:
-        cg.add_define("USE_WIFI_IP_STATE_LISTENERS")
-        cg.add_define("ESPHOME_WIFI_IP_STATE_LISTENERS", ip_state_count)
-    if scan_results_count:
-        cg.add_define("USE_WIFI_SCAN_RESULTS_LISTENERS")
-        cg.add_define("ESPHOME_WIFI_SCAN_RESULTS_LISTENERS", scan_results_count)
-    if connect_state_count:
-        cg.add_define("USE_WIFI_CONNECT_STATE_LISTENERS")
-        cg.add_define("ESPHOME_WIFI_CONNECT_STATE_LISTENERS", connect_state_count)
-    if power_save_count:
-        cg.add_define("USE_WIFI_POWER_SAVE_LISTENERS")
-        cg.add_define("ESPHOME_WIFI_POWER_SAVE_LISTENERS", power_save_count)
-
 
 @automation.register_action(
     "wifi.configure",
@@ -1371,12 +1464,12 @@ async def wifi_set_sta_to_code(config, action_id, template_arg, args):
     cg.add(var.set_password(password))
     cg.add(var.set_save(save))
     cg.add(var.set_connection_timeout(timeout))
-    if on_connect_config := config.get(CONF_ON_CONNECT):
-        await automation.build_automation(
-            var.get_connect_trigger(), [], on_connect_config
-        )
-    if on_error_config := config.get(CONF_ON_ERROR):
-        await automation.build_automation(var.get_error_trigger(), [], on_error_config)
+    for conf_key, setter in (
+        (CONF_ON_CONNECT, var.set_on_connect),
+        (CONF_ON_ERROR, var.set_on_error),
+    ):
+        if (conf := config.get(conf_key)) is not None:
+            cg.add(setter(await automation.build_trigger_callback([], conf, params=[])))
     await cg.register_component(var, config)
     return var
 

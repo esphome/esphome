@@ -3,6 +3,7 @@
 #ifdef USE_TIME_TIMEZONE
 
 #include "posix_tz.h"
+#include <algorithm>
 #include <cstdio>
 
 namespace esphome::time {
@@ -17,112 +18,50 @@ const ParsedTimezone &get_global_tz() { return global_tz_; }
 
 namespace internal {
 
-static constexpr int SECONDS_PER_DAY = 86400;
-
-void __attribute__((noinline)) julian_to_month_day(int julian_day, int &out_month, int &out_day) {
-  // J format: day 1-365, Feb 29 is NOT counted even in leap years
-  // So day 60 is always March 1
-  // Iterate forward through months (no array needed)
-  int remaining = julian_day;
-  out_month = 1;
-  while (out_month <= 12) {
-    // Days in month for non-leap year (J format ignores leap years)
-    int dim = days_in_month(2001, out_month);  // 2001 is non-leap year
-    if (remaining <= dim) {
-      out_day = remaining;
-      return;
-    }
-    remaining -= dim;
-    out_month++;
-  }
-  out_day = remaining;
-}
-
-void __attribute__((noinline)) day_of_year_to_month_day(int day_of_year, int year, int &out_month, int &out_day) {
-  // Plain format: day 0-365, Feb 29 IS counted in leap years
-  // Day 0 = Jan 1
-  int remaining = day_of_year;
-  out_month = 1;
-
-  while (out_month <= 12) {
-    int days_this_month = days_in_month(year, out_month);
-    if (remaining < days_this_month) {
-      out_day = remaining + 1;
-      return;
-    }
-    remaining -= days_this_month;
-    out_month++;
-  }
-
-  // Shouldn't reach here with valid input
-  out_month = 12;
-  out_day = 31;
-}
-
-// Calculate days from Jan 1 of given year to given month/day
-static int __attribute__((noinline)) days_from_year_start(int year, int month, int day) {
-  int days = day - 1;
-  for (int m = 1; m < month; m++) {
-    days += days_in_month(year, m);
-  }
-  return days;
-}
-
-// Day of week (0 = Sunday); Jan 1, 1970 was a Thursday
-int __attribute__((noinline)) day_of_week(int year, int month, int day) {
-  int wday = (days_to_year_start(year) + days_from_year_start(year, month, day) + 4) % 7;
-  return wday < 0 ? wday + 7 : wday;
-}
-
 time_t __attribute__((noinline)) calculate_dst_transition(int year, const DSTRule &rule, int32_t base_offset_seconds) {
-  int month = 1;
-  int day = 1;
+  const int32_t year_start = days_to_year_start(year);
+  int day_offset = 0;  // days after Jan 1
 
   switch (rule.type) {
     case DSTRuleType::MONTH_WEEK_DAY: {
       // Find the nth occurrence of day_of_week in the given month
-      int first_dow = day_of_week(year, rule.month, 1);
+      const int month_offset = days_before_month(year, rule.month);
+      int first_dow = days_to_weekday(year_start + month_offset);
 
       // Days until first occurrence of target day
       int days_until_first = (rule.day_of_week - first_dow + 7) % 7;
-      int first_occurrence = 1 + days_until_first;
+      int day = 1 + days_until_first;
 
       if (rule.week == 5) {
         // "Last" occurrence - find the last one in the month
         int dim = days_in_month(year, rule.month);
-        day = first_occurrence;
         while (day + 7 <= dim) {
           day += 7;
         }
       } else {
         // nth occurrence
-        day = first_occurrence + (rule.week - 1) * 7;
+        day += (rule.week - 1) * 7;
       }
-      month = rule.month;
+      day_offset = month_offset + day - 1;
       break;
     }
 
     case DSTRuleType::JULIAN_NO_LEAP:
-      // J format: day 1-365, Feb 29 not counted
-      julian_to_month_day(rule.day, month, day);
+      // J format: day 1-365, Feb 29 not counted, so J60 is always March 1
+      day_offset = rule.day - 1 + (rule.day >= 60 && is_leap_year(year));
       break;
 
     case DSTRuleType::DAY_OF_YEAR:
-      // Plain format: day 0-365, Feb 29 counted
-      day_of_year_to_month_day(rule.day, year, month, day);
+      // Plain format: day 0-365, Feb 29 counted; a day past the end of the year is Dec 31
+      day_offset = std::min<int>(rule.day, is_leap_year(year) ? 365 : 364);
       break;
 
     case DSTRuleType::NONE:
-      // Should never be called with NONE, but handle it gracefully
-      month = 1;
-      day = 1;
       break;
   }
 
-  // Calculate days from epoch to this date
-  int64_t days = days_to_year_start(year) + days_from_year_start(year, month, day);
-
   // Convert to epoch and add transition time and base offset
+  int64_t days = year_start + day_offset;
   return days * SECONDS_PER_DAY + rule.time_seconds + base_offset_seconds;
 }
 
@@ -181,17 +120,57 @@ bool epoch_to_local_tm(time_t utc_epoch, const ParsedTimezone &tz, struct tm *ou
   return true;
 }
 
+time_t local_to_utc(int64_t local, const ParsedTimezone &tz, int is_dst) {
+  const time_t utc_if_std = static_cast<time_t>(local + tz.std_offset_seconds);
+  if (!tz.has_dst() || is_dst == 0) {
+    return utc_if_std;
+  }
+  const time_t utc_if_dst = static_cast<time_t>(local + tz.dst_offset_seconds);
+  if (is_dst > 0) {
+    return utc_if_dst;
+  }
+  if (!is_in_dst(utc_if_std, tz)) {
+    return utc_if_std;  // standard time, or the repeated hour
+  }
+  // Neither reading is valid in the skipped hour; the later one moves it forward like libc, also when DST is negative
+  return is_in_dst(utc_if_dst, tz) ? utc_if_dst : std::max(utc_if_std, utc_if_dst);
+}
+
+time_t local_tm_to_epoch(struct tm *tm, const ParsedTimezone &tz) {
+  // A month outside 0 to 11 carries into the year, like libc
+  int64_t year = tm->tm_year + int64_t{1900} + tm->tm_mon / 12;
+  int month = tm->tm_mon % 12;
+  if (month < 0) {
+    month += 12;
+    year--;
+  }
+  if (year < 0 || year > 65535) {
+    return -1;
+  }
+  const int y = static_cast<int>(year);
+  const int64_t local = internal::date_to_seconds(
+      y, internal::days_before_month(y, month + 1) + int64_t{tm->tm_mday} - 1, tm->tm_hour, tm->tm_min, tm->tm_sec);
+  // Both UTC readings must be valid epochs, for is_in_dst() and for the result
+  if (!internal::epoch_in_range(local + tz.std_offset_seconds) ||
+      (tz.has_dst() && !internal::epoch_in_range(local + tz.dst_offset_seconds))) {
+    return -1;
+  }
+  const time_t utc = local_to_utc(local, tz, tm->tm_isdst);
+  epoch_to_local_tm(utc, tz, tm);
+  return utc;
+}
+
 }  // namespace esphome::time
 
 #ifndef USE_HOST
-// Override libc's localtime functions to use our timezone on embedded platforms.
-// This allows user lambdas calling ::localtime() to get correct local time
+// Override libc's localtime and mktime functions to use our timezone on embedded platforms.
+// This allows user lambdas calling ::localtime() and ::mktime() to get correct local time
 // without needing the TZ environment variable (which pulls in scanf bloat).
 // On host, we use the normal TZ mechanism since there's no memory constraint.
 
 // Thread-safe version
 extern "C" struct tm *localtime_r(const time_t *timer, struct tm *result) {
-  if (timer == nullptr || result == nullptr) {
+  if (timer == nullptr) {
     return nullptr;
   }
   return esphome::time::epoch_to_local_tm(*timer, esphome::time::get_global_tz(), result) ? result : nullptr;
@@ -203,6 +182,9 @@ extern "C" struct tm *localtime(const time_t *timer) {
   static struct tm localtime_buf;
   return localtime_r(timer, &localtime_buf);
 }
+
+// NOLINTNEXTLINE(readability-inconsistent-declaration-parameter-name) - libc names it _timeptr
+extern "C" time_t mktime(struct tm *tm) { return esphome::time::local_tm_to_epoch(tm, esphome::time::get_global_tz()); }
 #endif  // !USE_HOST
 
 #endif  // USE_TIME_TIMEZONE

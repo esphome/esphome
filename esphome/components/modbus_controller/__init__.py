@@ -19,7 +19,7 @@ from esphome.const import (
     CONF_NAME,
     CONF_OFFSET,
 )
-from esphome.core import CORE
+from esphome.core import core_data_accessor
 from esphome.cpp_helpers import logging
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -77,10 +77,7 @@ class ModbusControllerData:
     skip_updates_warned: bool = False
 
 
-def _get_data() -> ModbusControllerData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = ModbusControllerData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, ModbusControllerData)
 
 
 # Remove before 2027.2.0
@@ -483,8 +480,7 @@ _CALLBACK_AUTOMATIONS = (
 async def to_code(config: ConfigType) -> None:
     # Await the hub first, so no entity can bind to a controller that doesn't have one yet.
     hub = await cg.get_variable(config[modbus.CONF_MODBUS_ID])
-    var = cg.new_Pvariable(config[CONF_ID], hub, config[CONF_ADDRESS])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, hub, config[CONF_ADDRESS])
     cg.add(var.set_max_cmd_retries(config[CONF_MAX_CMD_RETRIES]))
     cg.add(var.set_offline_skip_updates(config[CONF_OFFLINE_SKIP_UPDATES]))
     modbus.add_command_options(var, "set_read_options", config, direction="read")

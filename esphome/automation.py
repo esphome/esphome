@@ -38,7 +38,11 @@ from esphome.cpp_generator import (
     LambdaExpression,
     MockObj,
     MockObjClass,
+    Statement,
+    StaticCastExpression,
     TemplateArgsType,
+    UnaryOpExpression,
+    VariableDeclarationExpression,
     call_lambda,
 )
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
@@ -278,6 +282,8 @@ class _InlineAction:
     statements: list[str]
     # None for control flow, which always needs the stop checks of a merged run
     emit: Callable[[], MockObj] | None
+    # False for a condition that runs no user code, so it cannot stop the automation
+    can_stop: bool = True
 
 
 @dataclass(frozen=True)
@@ -286,6 +292,7 @@ class _InlineCondition:
 
     expression: str
     emit: Callable[[], MockObj]
+    can_stop: bool = True
 
 
 @dataclass
@@ -391,14 +398,32 @@ def _plan_statements(plan: list[MockObj | list[_InlineAction]] | None) -> list[s
     return _run_statements(plan[0]) if plan else []
 
 
-def _if_statements(
-    condition: str, then: list[str], otherwise: list[str] | None
+def _condition_statements(
+    condition: MockObj | _InlineCondition, args: TemplateArgsType
 ) -> list[str]:
-    # The condition itself can stop the automation
+    """Evaluate ``condition`` into ``esphome__condition``, then stop if it stopped the automation."""
+    statements = [
+        f"const bool esphome__condition = {_condition_expression(condition, args)};"
+    ]
+    if _condition_can_stop(condition):
+        statements.append(_STOP_CHECK)
+    return statements
+
+
+def _condition_can_stop(condition: MockObj | _InlineCondition) -> bool:
+    # An object may be a lambda or anything else that runs user code
+    return not isinstance(condition, _InlineCondition) or condition.can_stop
+
+
+def _if_statements(
+    condition: MockObj | _InlineCondition,
+    args: TemplateArgsType,
+    then: list[str],
+    otherwise: list[str] | None,
+) -> list[str]:
     statements = [
         "{",
-        f"const bool esphome__condition = {condition};",
-        _STOP_CHECK,
+        *_condition_statements(condition, args),
         "if (esphome__condition) {",
         *then,
     ]
@@ -555,7 +580,7 @@ IN_RANGE_CHECK = ApplyCall(
 IN_RANGE_DEFAULTS = {CONF_ABOVE: math.nan, CONF_BELOW: math.nan}
 
 ValueRange = cg.esphome_ns.struct("ValueRange")
-# The bounds of an on_value_range trigger, rendered by ``new_value_range_trigger``.
+# The bounds of an on_value_range trigger, rendered by ``build_value_range_automation``.
 _VALUE_RANGE_BOUNDS = ApplyCall(
     "ValueRange{{{}, {}}}", ((CONF_ABOVE, cg.float_), (CONF_BELOW, cg.float_))
 )
@@ -675,10 +700,11 @@ def _apply_function(
     template_arg: cg.TemplateArguments,
     args: TemplateArgsType,
     statements: list[str],
+    can_stop: bool = True,
 ) -> MockObj:
     """Emit the generated function and declare ``id_`` as the ``ApplyAction`` or
     ``ApplyCondition`` templated on it, so ``play()`` calls it directly."""
-    action = _inline_action(id_, return_type, template_arg, args, statements)
+    action = _inline_action(id_, return_type, template_arg, args, statements, can_stop)
     return _COLLECTED_ACTION if _collect_action(action) else action.emit()
 
 
@@ -688,12 +714,13 @@ def _inline_action(
     template_arg: cg.TemplateArguments,
     args: TemplateArgsType,
     statements: list[str],
+    can_stop: bool = True,
 ) -> _InlineAction:
     def emit() -> MockObj:
         fn = apply_static_function(id_, return_type, _apply_params(args), statements)
         return cg.new_Pvariable(id_, cg.TemplateArguments(fn, *template_arg))
 
-    return _InlineAction(id_, statements, emit)
+    return _InlineAction(id_, statements, emit, can_stop)
 
 
 def apply_statements_action(
@@ -973,17 +1000,22 @@ def _apply_call_active(members: list[tuple[Any, Any, Any]], values: list[Any]) -
     return not members or any(value is not None for value in values)
 
 
-async def new_value_range_trigger(
-    trigger_id: ID, parent: MockObj, config: ConfigType
+async def build_value_range_automation(
+    config: ConfigType, base: MockObjClass, parent: MockObj
 ) -> MockObj:
-    """Create ``trigger_id`` with ``parent`` and a generated ``ValueRange (*)(float x)``: the bounds at ``x``.
+    """Build ``FireCallback<fn, base>`` for ``parent`` with a generated ``ValueRange (*)(float x)``: the bounds at ``x``.
 
-    The trigger is declared before its bounds are rendered, so a bound may use the trigger's own id.
+    The component exists before its bounds are rendered, so a bound may use the component's own id.
     A bound that names ``x`` gets its own copy, so it cannot change the value the other bound sees;
     the const ``x`` is a backstop if bounds are ever inlined again.
     """
-    trigger = cg.new_Pvariable(
-        trigger_id, parent, cg.RawExpression(_apply_function_name(trigger_id))
+    bounds_name = _apply_function_name(config[CONF_TRIGGER_ID])
+    var = await build_component_automation(
+        config,
+        FireCallback,
+        template_args=[base],
+        args=[(cg.float_, "x")],
+        ctor_args=[parent, cg.RawExpression(bounds_name)],
     )
     config = {**IN_RANGE_DEFAULTS, **config}
     members = _VALUE_RANGE_BOUNDS.members
@@ -996,14 +1028,14 @@ async def new_value_range_trigger(
         None,
         [(cg.float_, "x")],
     )
-    # The trigger above already names this function, so it must keep this exact name
+    # The component above already names this function, so it must keep this exact name
     cg.static_function(
-        _apply_function_name(trigger_id),
+        bounds_name,
         ValueRange,
         [(cg.RawExpression("const float"), "x")],
         [f"return {bounds};"],
     )
-    return trigger
+    return var
 
 
 def register_apply_condition(
@@ -1021,6 +1053,7 @@ def register_apply_condition(
     A ``cg.std_string`` constant stays in flash on ESP8266 and supports only ``==`` or ``!=``
     against a ``std::string`` or ``StringRef`` member; other string types are plain literals.
     ``defaults`` fills absent keys at code generation only, so the validated config is unchanged.
+    The check itself must not run user code; only a lambda value can.
     Generates one static predicate and an ``ApplyCondition`` templated on it.
     """
     call = check if isinstance(check, ApplyCall) else ApplyCall(check)
@@ -1047,6 +1080,8 @@ def register_apply_condition(
             template_arg,
             args,
             [f"return {parent}->{check};"],
+            # A lambda value is user code, which can stop the automation
+            can_stop=any(isinstance(value, Lambda) for value in values),
         )
 
     register_condition(name, ApplyCondition, schema)(builder)
@@ -1177,6 +1212,10 @@ Automation = cg.esphome_ns.class_("Automation")
 TriggerForwarder = cg.esphome_ns.class_("TriggerForwarder")
 TriggerOnTrueForwarder = cg.esphome_ns.class_("TriggerOnTrueForwarder")
 TriggerOnFalseForwarder = cg.esphome_ns.class_("TriggerOnFalseForwarder")
+TriggerTarget = cg.esphome_ns.class_("TriggerTarget")
+_trigger_target_call = cg.esphome_ns.trigger_target_call
+_trigger_target_stoppable = cg.esphome_ns.trigger_target_stoppable
+_trigger_target_automation = cg.esphome_ns.trigger_target_automation
 
 LambdaCondition = cg.esphome_ns.class_("LambdaCondition", Condition)
 StatelessLambdaCondition = cg.esphome_ns.class_("StatelessLambdaCondition", Condition)
@@ -1332,7 +1371,10 @@ async def condition_group_to_code(
 
         operator = " || " if condition_id.type is OrCondition else " && "
         check = operator.join(_condition_expression(item, args) for item in items)
-        _collect_action(_InlineAction(condition_id, [f"return {check};"], emit))
+        can_stop = any(_condition_can_stop(item) for item in items)
+        _collect_action(
+            _InlineAction(condition_id, [f"return {check};"], emit, can_stop)
+        )
         return _COLLECTED_ACTION
     conditions = await build_condition_list(config, template_arg, args)
     return _new_condition_group(condition_id, template_arg, conditions)
@@ -1365,6 +1407,7 @@ async def not_condition_to_code(
                 lambda: cg.new_Pvariable(
                     condition_id, template_arg, _condition_object(item)
                 ),
+                _condition_can_stop(item),
             )
         )
         return _COLLECTED_ACTION
@@ -1510,7 +1553,8 @@ async def if_action_to_code(
         return _collect_control_flow(
             action_id,
             _if_statements(
-                _condition_expression(condition, args),
+                condition,
+                args,
                 _plan_statements(then_actions),
                 _plan_statements(else_actions) if has_else else None,
             ),
@@ -1622,7 +1666,8 @@ async def choose_action_to_code(
         statements = None if else_actions is None else _plan_statements(else_actions)
         for condition, then_actions in reversed(built):
             statements = _if_statements(
-                _condition_expression(condition, args),
+                condition,
+                args,
                 _plan_statements(then_actions),
                 statements,
             )
@@ -1669,8 +1714,7 @@ async def while_action_to_code(
             action_id,
             [
                 "while (true) {",
-                f"const bool esphome__condition = {_condition_expression(condition, args)};",
-                _STOP_CHECK,
+                *_condition_statements(condition, args),
                 "if (!esphome__condition)\n  break;",
                 *_plan_statements(actions),
                 _STOP_CHECK,
@@ -1835,9 +1879,7 @@ for _name, _call in (
     maybe_simple_id(
         {
             cv.Required(CONF_ID): cv.use_id(cg.PollingComponent),
-            cv.Optional(CONF_UPDATE_INTERVAL): cv.templatable(
-                cv.positive_time_period_milliseconds
-            ),
+            cv.Optional(CONF_UPDATE_INTERVAL): cv.templatable(cv.poll_interval),
         }
     ),
     synchronous=True,
@@ -1934,7 +1976,22 @@ async def _build_condition_or_inline(
             f"'return <expression>;' statement, not {collected.statements}"
         )
     expression = collected.statements[0].removeprefix("return ").removesuffix(";")
-    return _InlineCondition(expression, collected.emit)
+    return _InlineCondition(expression, collected.emit, collected.can_stop)
+
+
+def _run_function(
+    id_: ID, running_type: MockObj, args: TemplateArgsType, statements: list[str]
+) -> MockObj:
+    """``void fn(const running_type &esphome__running, args...)``, which returns at a stop check once it reads 0."""
+    return apply_static_function(
+        id_,
+        cg.void,
+        [
+            (running_type.operator("const").operator("ref"), _RUNNING_PARAM),
+            *_apply_params(args),
+        ],
+        statements,
+    )
 
 
 def _emit_inline_run(
@@ -1949,18 +2006,9 @@ def _emit_inline_run(
     """
     if len(run) == 1 and run[0].emit is not None:
         return run[0].emit()
-    statements = _run_statements(run)
     id_ = run[0].id_.copy()
     id_.type = ApplyRunAction
-    fn = apply_static_function(
-        id_,
-        cg.void,
-        [
-            (cg.RawExpression("const int &"), _RUNNING_PARAM),
-            *_apply_params(args),
-        ],
-        statements,
-    )
+    fn = _run_function(id_, cg.int_, args, _run_statements(run))
     return cg.new_Pvariable(id_, cg.TemplateArguments(fn, *template_arg))
 
 
@@ -2148,10 +2196,9 @@ def _automation_from_plan(
 
 
 def _is_direct(plan: list[MockObj | list[_InlineAction]], config: ConfigType) -> bool:
-    """Whether a callback automation is all inline actions, so it needs no objects.
+    """Whether a plan is all inline actions, so it needs no objects.
 
-    Without a Trigger or an automation id set by hand nothing can reach such an automation
-    to stop it, so no stop checks are needed either. Only for callers that create no Trigger.
+    Callbacks drop its stop checks; a stoppable target keeps them.
     """
     return (
         not config[CONF_AUTOMATION_ID].is_manual
@@ -2308,6 +2355,43 @@ async def build_trigger_callback(
     call = _when_call(when, parent)
     plan = await _build_automation_plan(args, config)
     return await _trigger_callback(plan, args, config, params, forward, call, parent)
+
+
+async def _trigger_target_function(
+    args: TemplateArgsType, config: ConfigType, stoppable: bool
+) -> MockObj:
+    """The ``TriggerTarget`` function for ``config``: one of the adapters in ``automation.h``."""
+    plan = await _build_automation_plan(args, config)
+    types = _args_templ(args)
+    if (
+        stoppable
+        and _is_direct(plan, config)
+        and _STOP_CHECK in (statements := _run_statements(plan[0]))
+    ):
+        body = _run_function(plan[0][0].id_, cg.uint8, args, statements)
+        return _trigger_target_stoppable.template(body, *types)
+    if (body := _direct_function(plan, args, config)) is not None:
+        return _trigger_target_call.template(body, *types)
+    automation = _automation_from_plan(plan, args, config)
+    return _trigger_target_automation.template(
+        UnaryOpExpression("&", automation), *types
+    )
+
+
+async def build_trigger_target(
+    args: TemplateArgsType,
+    config: ConfigType,
+    *,
+    stoppable: bool = False,
+) -> MockObj:
+    """Build ``config`` into a ``TriggerTarget<args>``, in place of a ``Trigger`` member.
+
+    Pass it to a setter, not the parent's constructor:
+    ``cg.add(var.set_turn_on_action(await build_trigger_target([], conf)))``.
+    ``stoppable``: an action may stop it from inside, so an inline run ends early (one byte of RAM).
+    """
+    target = await _trigger_target_function(args, config, stoppable)
+    return TriggerTarget.template(_args_templ(args))(target)
 
 
 async def _trigger_callback(
@@ -2474,6 +2558,138 @@ async def build_automation_lists(
             request_slot(str(parent))
             obj = await new_automation(entry.args, conf)
             cg.add(getattr(parent, f"add_{entry.conf_key}_automation")(obj))
+
+
+# Filters for GroupedAutomation: CHANGE_TRIGGER.entered, .left or .changed.
+# Fully qualified, under esphome::internal, so no YAML id can clash with them.
+CHANGE_TRIGGER = (
+    cg.global_ns.namespace("esphome").namespace("internal").namespace("change_trigger")
+)
+_BOOL_FILTERS = (str(CHANGE_TRIGGER.entered), str(CHANGE_TRIGGER.left))
+
+
+@dataclass(frozen=True, slots=True)
+class GroupedAutomation:
+    """An on_* key for build_grouped_callback_automations()."""
+
+    conf_key: str
+    # Reads the value from the parent; read again for args, so a plain read with no side effects
+    watched: Callable[[MockObj], Expression] | None = None
+    # (last, value) -> condition; runs on every callback and updates last
+    filter: Callable[[MockObj, Expression], Expression] | None = None
+    # Type of last; defaults to the first arg's type, else bool
+    last_type: SafeExpType | None = None
+    args: TemplateArgsType = field(default_factory=list)
+    # Tested after the filter; may name {parent}
+    when: str | ApplyCall | None = None
+    # A list other than the builder's
+    callback_method: str | None = None
+
+    def __post_init__(self) -> None:
+        if (self.filter is not None or self.args) and self.watched is None:
+            raise ValueError(f"{self.conf_key}: a filter or args need a watched value")
+        if self.filter is None and (
+            self.last_type is not None or (self.watched is not None and not self.args)
+        ):
+            raise ValueError(
+                f"{self.conf_key}: a watched value without args, or last_type, needs a filter"
+            )
+        if len(self.args) > 1:
+            raise ValueError(f"{self.conf_key}: only the watched value can be passed")
+        # The automation gets a copy; references and raw pointers would alias the parent's value.
+        # A view type such as StringRef passes, with the lifetime rule on changed() in automation.h
+        if self.args and any(c in str(cg.safe_exp(self.args[0][0])) for c in "&*"):
+            raise ValueError(f"{self.conf_key}: the arg type must be a value type")
+        # Without args or last_type the copy is a bool, which only suits entered and left
+        if (
+            self.filter is not None
+            and not self.args
+            and self.last_type is None
+            and str(self.filter) not in _BOOL_FILTERS
+        ):
+            raise ValueError(f"{self.conf_key}: this filter needs args or last_type")
+
+
+@dataclass(slots=True)
+class _CallbackGroup:
+    """The automations registered on one callback list."""
+
+    statics: list[Statement] = field(default_factory=list)
+    # (filter or None, automation function), in run order
+    calls: list[tuple[str | None, MockObj]] = field(default_factory=list)
+
+
+def _last_value(
+    group: _CallbackGroup, parent: MockObj, entry: GroupedAutomation, index: int
+) -> MockObj:
+    """Declare the static holding one automation's last value."""
+    if entry.last_type is not None:
+        last_type = cg.safe_exp(entry.last_type)
+    else:
+        last_type = cg.safe_exp(entry.args[0][0] if entry.args else cg.bool_)
+    # Unique, so it cannot hide an id the filter names
+    last_id = cg.unique_global_id(f"{parent}_{entry.conf_key}_{index}_last", last_type)
+    last = MockObj(last_id)
+    CORE.register_variable(last_id, last)
+    group.statics.append(
+        cg.statement(VariableDeclarationExpression(last_type, "", last, static=True))
+    )
+    return last
+
+
+def _group_callback(parent_id: ID, method: str, group: _CallbackGroup) -> MockObj:
+    """A lone unfiltered automation as is, else one function running them in order."""
+    if len(group.calls) == 1 and group.calls[0][0] is None:
+        return group.calls[0][1]
+    body = list(group.statics)
+    for condition, target in group.calls:
+        run = cg.statement(MockObj(target)())
+        # No statement builder for if
+        body.append(
+            run if condition is None else cg.RawStatement(f"if ({condition})\n  {run}")
+        )
+    return apply_static_function(
+        parent_id, cg.void, [], body, suffix=method.removeprefix("add_")
+    )
+
+
+async def build_grouped_callback_automations(
+    parent: MockObj,
+    config: ConfigType,
+    callback_method: str,
+    entries: tuple[GroupedAutomation, ...],
+) -> None:
+    """Register each callback list's automations as one callback, in entry then config order.
+
+    callback_method names the parent's add_*_callback method, and an entry's callback_method another one; each must
+    take a void() callback, as the generated function takes no arguments.
+    """
+    ref = parent_ref(parent)
+    groups: dict[str, _CallbackGroup] = {}
+    for entry in entries:
+        group = groups.setdefault(
+            entry.callback_method or callback_method, _CallbackGroup()
+        )
+        value = None if entry.watched is None else entry.watched(ref)
+        # A copy, as actions take x by reference and may change the parent
+        forward = (
+            [StaticCastExpression(cg.safe_exp(entry.args[0][0]), value)]
+            if entry.args
+            else None
+        )
+        for index, conf in enumerate(config.get(entry.conf_key, [])):
+            target = await build_trigger_callback(
+                entry.args, conf, [], forward=forward, when=entry.when, parent=parent
+            )
+            condition = None
+            if entry.filter is not None:
+                last = _last_value(group, parent, entry, index)
+                condition = str(entry.filter(last, value))
+            group.calls.append((condition, target))
+    for method, group in groups.items():
+        if group.calls:
+            callback = _group_callback(config[CONF_ID], method, group)
+            cg.add(getattr(parent, method)(callback))
 
 
 @dataclass(frozen=True, slots=True)

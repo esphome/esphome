@@ -3,6 +3,7 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include <cmath>
+#include <cstring>
 
 namespace esphome::cse7766 {
 
@@ -23,12 +24,15 @@ static constexpr uint8_t HEADER_VOLTAGE_CYCLE_EXCEEDS = 1 << 3;
 static constexpr uint8_t HEADER_CURRENT_CYCLE_EXCEEDS = 1 << 2;
 static constexpr uint8_t HEADER_POWER_CYCLE_EXCEEDS = 1 << 1;
 static constexpr uint8_t HEADER_COEFF_STORAGE_ABNORMAL = 1 << 0;
-static constexpr uint8_t HEADER2 = 0x5A;
 
 // Adjustment byte: which registers hold a new measurement
 static constexpr uint8_t ADJ_POWER = 0x10;
 static constexpr uint8_t ADJ_CURRENT = 0x20;
 static constexpr uint8_t ADJ_VOLTAGE = 0x40;
+
+static bool is_header1(uint8_t byte) {
+  return byte == HEADER_OK || high_nibble(byte) == 0xF || byte == HEADER_NOT_CALIBRATED;
+}
 
 void CSE7766Component::loop() {
   size_t avail = this->available();
@@ -36,55 +40,50 @@ void CSE7766Component::loop() {
     return;
 
   const uint32_t now = App.get_loop_component_start_time();
-  if (now - this->last_transmission_ >= RX_RESET_TIMEOUT_MS)
-    this->raw_data_index_ = 0;
+  if (now - this->last_transmission_ >= RX_RESET_TIMEOUT_MS) {
+    this->reader_.reset();
+    this->prev_byte_ = 0;  // not a header byte, so a frame cannot start on a byte from before the gap
+  }
   this->last_transmission_ = now;
 
   // At 4800 baud (~480 bytes/sec) with ~122 Hz loop rate, typically ~4 bytes per call
-  this->read_available<RAW_DATA_SIZE>(
+  this->read_available<FRAME_SIZE>(
       [this](uint8_t byte) {
-        const uint8_t index = this->raw_data_index_;
-        this->raw_data_[index] = byte;
-        if (!this->check_byte_(index, byte)) {
-          this->raw_data_index_ = 0;
-          this->status_set_warning();
+        const uint8_t *frame = this->reader_.feed(byte);
+        const uint8_t prev = this->prev_byte_;
+        this->prev_byte_ = byte;
+        if (frame == nullptr) {
+          if (this->reader_.length() == 1) {
+            // Without a first header byte before it, this 0x5A is data
+            if (!is_header1(prev)) {
+              this->reader_.reset();
+              return;
+            }
+            this->header1_ = prev;
+          }
           return;
         }
-        if (index == RAW_DATA_SIZE - 1) {
-          this->raw_data_index_ = 0;
-          this->status_comm_result(this->parse_data_(), LOG_STR("Chip reports an error"));
-          return;
+        if (is_header1(this->header1_)) {
+          const uint8_t checksum = sum_bytes(frame + 1, FRAME_SIZE - 2);
+          if (checksum == frame[FRAME_SIZE - 1]) {
+            this->prev_byte_ = 0;  // the checksum is not the next frame's first header byte
+            this->status_comm_result(this->parse_data_(this->header1_, frame), LOG_STR("Chip reports an error"));
+            return;
+          }
+          ESP_LOGW(TAG, "Invalid checksum from CSE7766: 0x%02X != 0x%02X", checksum, frame[FRAME_SIZE - 1]);
         }
-        this->raw_data_index_ = index + 1;
+        this->status_set_warning();
+        // HEADER2 may have been data: resync() realigns on the next one, whose preceding byte is its header
+        if (const auto *next = static_cast<const uint8_t *>(memchr(frame + 1, HEADER2, FRAME_SIZE - 1)))
+          this->header1_ = next[-1];
+        this->reader_.resync();
       },
       avail);
 }
 
-bool CSE7766Component::check_byte_(uint8_t index, uint8_t byte) const {
-  if (index == 0)
-    return byte == HEADER_OK || high_nibble(byte) == 0xF || byte == HEADER_NOT_CALIBRATED;
+bool CSE7766Component::parse_data_(uint8_t header1, const uint8_t *d) {
+  ESP_LOGVV_HEX(TAG, d, FRAME_SIZE, FRAME_SIZE, "Raw data after header byte 0x%02X: %s", header1);
 
-  if (index == 1) {
-    if (byte == HEADER2)
-      return true;
-    ESP_LOGV(TAG, "Invalid Header 2 Start: 0x%02X!", byte);
-    return false;
-  }
-
-  if (index == RAW_DATA_SIZE - 1) {
-    const uint8_t checksum = sum_bytes(this->raw_data_ + 2, RAW_DATA_SIZE - 3);
-    if (checksum != byte) {
-      ESP_LOGW(TAG, "Invalid checksum from CSE7766: 0x%02X != 0x%02X", checksum, byte);
-      return false;
-    }
-  }
-  return true;
-}
-
-bool CSE7766Component::parse_data_() {
-  ESP_LOGVV_HEX(TAG, this->raw_data_, RAW_DATA_SIZE, RAW_DATA_SIZE, "Raw data: %s");
-
-  const uint8_t header1 = this->raw_data_[0];
   if (header1 == HEADER_NOT_CALIBRATED) {
     ESP_LOGE(TAG, "CSE7766 not calibrated!");
     return false;
@@ -110,15 +109,15 @@ bool CSE7766Component::parse_data_() {
     power_cycle_exceeds_range = header1 & HEADER_POWER_CYCLE_EXCEEDS;
   }
 
-  const uint8_t *d = this->raw_data_;
-  uint32_t voltage_coeff = encode_uint24(d[2], d[3], d[4]);
-  uint32_t voltage_cycle = encode_uint24(d[5], d[6], d[7]);
-  uint32_t current_coeff = encode_uint24(d[8], d[9], d[10]);
-  uint32_t current_cycle = encode_uint24(d[11], d[12], d[13]);
-  uint32_t power_coeff = encode_uint24(d[14], d[15], d[16]);
-  uint32_t power_cycle = encode_uint24(d[17], d[18], d[19]);
-  uint8_t adj = d[20];
-  uint16_t cf_pulses = encode_uint16(d[21], d[22]);
+  // d starts at HEADER2
+  uint32_t voltage_coeff = encode_uint24(d[1], d[2], d[3]);
+  uint32_t voltage_cycle = encode_uint24(d[4], d[5], d[6]);
+  uint32_t current_coeff = encode_uint24(d[7], d[8], d[9]);
+  uint32_t current_cycle = encode_uint24(d[10], d[11], d[12]);
+  uint32_t power_coeff = encode_uint24(d[13], d[14], d[15]);
+  uint32_t power_cycle = encode_uint24(d[16], d[17], d[18]);
+  uint8_t adj = d[19];
+  uint16_t cf_pulses = encode_uint16(d[20], d[21]);
 
   bool have_power = adj & ADJ_POWER;
   bool have_current = adj & ADJ_CURRENT;

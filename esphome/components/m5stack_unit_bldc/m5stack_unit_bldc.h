@@ -106,7 +106,9 @@ class M5StackUnitBldc : public i2c::I2CDevice, public PollingComponent {
   void finish_direction_change_();
 
   int32_t pid_[3]{};
+#ifdef USE_M5STACK_UNIT_BLDC_PREFERENCES
   ESPPreferenceObject save_pref_;
+#endif
   // Last command, restored after the stop a direction change needs
   float last_command_{0};
   Direction current_direction_;  // what the unit drives, so selecting it again does not stop the motor

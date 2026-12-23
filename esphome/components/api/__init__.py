@@ -1,4 +1,5 @@
 from collections.abc import Callable
+import dataclasses
 from ipaddress import IPv4Address, IPv6Address
 import logging
 import math
@@ -34,6 +35,7 @@ from esphome.const import (
     CONF_ENCRYPTION,
     CONF_EVENT,
     CONF_ID,
+    CONF_KEEPALIVE,
     CONF_KEY,
     CONF_MAX_CONNECTIONS,
     CONF_ON_CLIENT_CONNECTED,
@@ -58,14 +60,21 @@ from esphome.core import (
     CoroPriority,
     EsphomeError,
     Lambda,
+    core_data_accessor,
     coroutine_with_priority,
 )
-from esphome.cpp_generator import Expression, MockObj, TemplateArgsType
+from esphome.cpp_generator import (
+    Expression,
+    LambdaExpression,
+    MockObj,
+    TemplateArgsType,
+)
 from esphome.helpers import fnv1_hash
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigFragmentType, ConfigType
 
 from . import wizard
+from .wizard import WizardData
 
 # Compat alias: downstream consumers (e.g. device-builder) referenced the
 # schema by its old private name before it moved to the noise component
@@ -78,6 +87,17 @@ DEPENDENCIES = ["network"]
 CODEOWNERS = ["@esphome/core"]
 
 
+@dataclasses.dataclass
+class APIData:
+    """Codegen state of the api component, kept in CORE.data."""
+
+    needs_json: bool = False
+    wizard: WizardData = dataclasses.field(default_factory=WizardData)
+
+
+_get_data = core_data_accessor(DOMAIN, APIData)
+
+
 def AUTO_LOAD(config: ConfigType) -> list[str]:
     """Conditionally auto-load noise (encryption) and json (capture_response)."""
     base = ["socket"]
@@ -88,9 +108,8 @@ def AUTO_LOAD(config: ConfigType) -> list[str]:
     if not config or CONF_ENCRYPTION in config:
         base = base + ["noise"]
 
-    # Check if any homeassistant.action/homeassistant.service has capture_response: true
-    # This flag is set during config validation in _validate_response_config
-    if not config or CORE.data.get(DOMAIN, {}).get(CONF_CAPTURE_RESPONSE, False):
+    # Set during validation by capture_response: true or api.respond data
+    if not config or _get_data().needs_json:
         return base + ["json"]
 
     return base
@@ -146,6 +165,7 @@ CONF_HOMEASSISTANT_SERVICES = "homeassistant_services"
 CONF_HOMEASSISTANT_STATES = "homeassistant_states"
 CONF_LISTEN_BACKLOG = "listen_backlog"
 CONF_MAX_SEND_QUEUE = "max_send_queue"
+CONF_ON_CLIENT_SYNCED = "on_client_synced"
 CONF_OUTGOING_CONNECTION = "outgoing_connection"
 CONF_STATE_SUBSCRIPTION_ONLY = "state_subscription_only"
 
@@ -155,6 +175,7 @@ DEFAULT_PORT = 6053
 DEFAULT_REBOOT_TIMEOUT = "15min"
 DEFAULT_BATCH_DELAY = "100ms"
 DEFAULT_LISTEN_BACKLOG = 4
+DEFAULT_KEEPALIVE = "60s"
 
 
 def _register_provisioning_source(config: ConfigType) -> ConfigType:
@@ -457,10 +478,16 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_ENCRYPTION): encryption_schema,
             cv.Optional(wizard.CONF_WIZARD): wizard.WIZARD_SCHEMA,
             cv.Optional(CONF_OUTGOING_CONNECTION): _outgoing_connection_schema,
-            cv.Optional(CONF_BATCH_DELAY, default=DEFAULT_BATCH_DELAY): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(max=cv.TimePeriod(milliseconds=65535)),
+            # Sent to the client in HelloResponse; raised for sleepy devices
+            # Sent in whole seconds
+            cv.Optional(
+                CONF_KEEPALIVE, default=DEFAULT_KEEPALIVE
+            ): cv.time_period_range(
+                cv.positive_time_period_seconds, min="60s", max="1h"
             ),
+            cv.Optional(
+                CONF_BATCH_DELAY, default=DEFAULT_BATCH_DELAY
+            ): cv.uint16_milliseconds(),
             cv.Optional(CONF_CUSTOM_SERVICES, default=False): cv.boolean,
             cv.Optional(CONF_HOMEASSISTANT_SERVICES, default=False): cv.boolean,
             cv.Optional(CONF_HOMEASSISTANT_STATES, default=False): cv.boolean,
@@ -468,6 +495,9 @@ CONFIG_SCHEMA = cv.All(
                 single=True
             ),
             cv.Optional(CONF_ON_CLIENT_DISCONNECTED): automation.validate_automation(
+                single=True
+            ),
+            cv.Optional(CONF_ON_CLIENT_SYNCED): automation.validate_automation(
                 single=True
             ),
             # Connection limits to prevent memory exhaustion on resource-constrained devices
@@ -581,9 +611,8 @@ def _action_strings(
     return strings
 
 
-def _validate_wizard(config: ConfigType) -> ConfigType:
+def _validate_wizard(config: ConfigType) -> None:
     wizard.final_validate(config)
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _validate_wizard
@@ -597,10 +626,14 @@ def _add_action_strings(index: int, strings: list[str | None]) -> MockObj:
     )
 
 
+def keep_loopback_clients() -> None:
+    """Keep clients on the IPv4 loopback address (127.0.0.0/8) while the network is down; call from to_code."""
+    cg.add_define("USE_API_LOOPBACK_CLIENTS")
+
+
 @coroutine_with_priority(CoroPriority.WEB)
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     CORE.register_controller(var)
 
@@ -622,6 +655,10 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_listen_backlog(listen_backlog))
     cg.add_define("MAX_API_CONNECTIONS", config[CONF_MAX_CONNECTIONS])
     cg.add_define("API_MAX_SEND_QUEUE", config[CONF_MAX_SEND_QUEUE])
+    keepalive = config[CONF_KEEPALIVE]
+    cg.add_define("API_KEEPALIVE_TIMEOUT_MS", keepalive.total_milliseconds)
+    if keepalive != cv.time_period(DEFAULT_KEEPALIVE):
+        cg.add_define("USE_API_KEEPALIVE_INTERVAL")
 
     actions = config.get(CONF_ACTIONS, [])
     has_user_actions = bool(actions) or config[CONF_CUSTOM_SERVICES]
@@ -715,21 +752,23 @@ async def to_code(config: ConfigType) -> None:
     if (wizard_config := config.get(wizard.CONF_WIZARD)) is not None:
         await wizard.to_code(wizard_config)
 
-    if CONF_ON_CLIENT_CONNECTED in config:
-        cg.add_define("USE_API_CLIENT_CONNECTED_TRIGGER")
-        await automation.build_automation(
-            var.get_client_connected_trigger(),
-            [(cg.std_string, "client_info"), (cg.std_string, "client_address")],
-            config[CONF_ON_CLIENT_CONNECTED],
-        )
-
-    if CONF_ON_CLIENT_DISCONNECTED in config:
-        cg.add_define("USE_API_CLIENT_DISCONNECTED_TRIGGER")
-        await automation.build_automation(
-            var.get_client_disconnected_trigger(),
-            [(cg.std_string, "client_info"), (cg.std_string, "client_address")],
-            config[CONF_ON_CLIENT_DISCONNECTED],
-        )
+    for conf_key in (
+        CONF_ON_CLIENT_CONNECTED,
+        CONF_ON_CLIENT_DISCONNECTED,
+        CONF_ON_CLIENT_SYNCED,
+    ):
+        if (automation_conf := config.get(conf_key)) is not None:
+            # on_client_connected -> USE_API_CLIENT_CONNECTED_TRIGGER
+            cg.add_define(f"USE_API_{conf_key.removeprefix('on_').upper()}_TRIGGER")
+            await automation.build_callback_automation(
+                var,
+                f"set_{conf_key}_callback",
+                automation.owning_args(
+                    [(cg.StringRef, "client_info"), (cg.StringRef, "client_address")],
+                    automation_conf,
+                ),
+                automation_conf,
+            )
 
     if (encryption_config := config.get(CONF_ENCRYPTION, None)) is not None:
         if key := encryption_config.get(CONF_KEY):
@@ -810,9 +849,8 @@ def _validate_response_config(config: ConfigType) -> ConfigType:
             path=[CONF_CAPTURE_RESPONSE],
         )
 
-    # Track if any action uses capture_response for AUTO_LOAD
     if config[CONF_CAPTURE_RESPONSE]:
-        CORE.data.setdefault(DOMAIN, {})[CONF_CAPTURE_RESPONSE] = True
+        _get_data().needs_json = True
 
     return config
 
@@ -889,7 +927,7 @@ async def _send_service_call(
     groups: tuple[dict[str, Any], ...],
 ) -> MockObj:
     """Send the action or event from a generated function, without waiting for a response."""
-    server = MockObj(await automation.apply_parent(config))
+    server = automation.parent_ref(await cg.get_variable(config[CONF_ID]))
     table, *counts = await _service_call_table(template_arg, args, service, groups)
     call = api_ns.send_homeassistant_fields(
         server,
@@ -899,7 +937,7 @@ async def _send_service_call(
         *(MockObj(name) for _, name in args),
     )
     return automation.apply_statements_action(
-        action_id, template_arg, args, [f"{call};"]
+        action_id, template_arg, args, [str(cg.statement(call))]
     )
 
 
@@ -941,7 +979,7 @@ async def homeassistant_service_to_code(
             _service_call_fields(config),
         )
 
-    # Waiting for the response needs an object that holds the triggers
+    # Waiting for the response needs an object that holds the callbacks
     cg.add_define("USE_API_HOMEASSISTANT_ACTION_RESPONSES")
     action_id.type = HomeAssistantServiceCallAction
     var = cg.new_Pvariable(
@@ -955,32 +993,31 @@ async def homeassistant_service_to_code(
 
     if on_error:
         cg.add_define("USE_API_HOMEASSISTANT_ACTION_RESPONSES_ERRORS")
-        await automation.build_automation(
-            var.get_error_trigger(),
-            [(cg.std_string, "error"), *args],
-            on_error,
+        error_args = [(cg.std_string, "error"), *args]
+        callback = await automation.build_trigger_callback(
+            error_args, on_error, params=error_args
         )
+        cg.add(var.set_on_error(callback))
 
     if on_success:
         if config[CONF_CAPTURE_RESPONSE]:
-            cg.add(var.set_wants_response())
             cg.add_define("USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON")
-            await automation.build_automation(
-                var.get_success_trigger_with_response(),
-                [(cg.JsonObjectConst, "response"), *args],
-                on_success,
+            success_args = [(cg.JsonObjectConst, "response"), *args]
+            callback = await automation.build_trigger_callback(
+                success_args, on_success, params=success_args
             )
+            cg.add(var.set_on_success_with_response(callback))
 
             if response_template := config.get(CONF_RESPONSE_TEMPLATE):
                 templ = await cg.templatable(response_template, args, cg.std_string)
                 cg.add(var.set_response_template(templ))
 
         else:
-            await automation.build_automation(
-                var.get_success_trigger(),
-                args,
-                on_success,
+            cg.add_define("USE_API_HOMEASSISTANT_ACTION_RESPONSES_SUCCESS")
+            callback = await automation.build_trigger_callback(
+                args, on_success, params=args
             )
+            cg.add(var.set_on_success(callback))
 
     return var
 
@@ -1065,12 +1102,14 @@ async def homeassistant_tag_scanned_to_code(
 
 CONF_SUCCESS = "success"
 CONF_ERROR_MESSAGE = "error_message"
+# Named from global scope, so a trigger argument cannot shadow it
+_STRING_REF = MockObj("::esphome::StringRef", "::")
 
 
 def _validate_api_respond_data(config: ConfigType) -> ConfigType:
     """Set flag during validation so AUTO_LOAD can include json component."""
     if CONF_DATA in config:
-        CORE.data.setdefault(DOMAIN, {})[CONF_CAPTURE_RESPONSE] = True
+        _get_data().needs_json = True
     return config
 
 
@@ -1110,44 +1149,43 @@ async def api_respond_to_code(
         )
 
     cg.add_define("USE_API_USER_DEFINED_ACTION_RESPONSES")
-    parent = await automation.apply_parent(config)
+    server = automation.parent_ref(await cg.get_variable(config[CONF_ID]))
     # Lambdas are bound in order before the response is sent
     statements: list[str] = []
     if isinstance(success := config[CONF_SUCCESS], Lambda):
         statements.append(
             await automation.bind_lambda(success, args, cg.bool_, "esphome__success")
         )
-        success = "esphome__success"
-    else:
-        success = cg.safe_exp(success)
+        success = MockObj("esphome__success")
     if isinstance(error := config[CONF_ERROR_MESSAGE], Lambda):
         statements.append(
             await automation.bind_lambda(
                 error, args, cg.std_string, "esphome__error_message"
             )
         )
-        error = "::esphome::StringRef(esphome__error_message)"
+        error = _STRING_REF(MockObj("esphome__error_message"))
     else:
-        error = f"::esphome::StringRef::from_lit({cg.safe_exp(error)})"
+        error = _STRING_REF.from_lit(error)
+    call_id = MockObj("call_id")
     if CONF_DATA not in config:
-        call = f"send_action_response(call_id, {success}, {error})"
+        call = server.send_action_response(call_id, success, error)
     else:
         cg.add_define("USE_API_USER_DEFINED_ACTION_RESPONSES_JSON")
         # Fills root; only args the lambda names are copied, so it may modify them
         data = await automation.call_user_lambda(
             config[CONF_DATA], [*args, (cg.JsonObject, "root")], cg.void
         )
-        build = f"[&]({cg.JsonObject} root) {{ {data}; }}"
+        build = LambdaExpression((data, ";"), [(cg.JsonObject, "root")], capture="&")
         # Optional mode passes bool return_response right after call_id (repeat: may put iteration first)
         after = [name for _, name in args].index("call_id") + 1
         optional = [(str(t), n) for t, n in args[after : after + 1]] == [
             ("bool", "return_response")
         ]
-        data_arg = ", return_response" if optional else ""
-        call = (
-            f"send_action_response_json(call_id, {success}, {error}, {build}{data_arg})"
+        data_args = [MockObj("return_response")] if optional else []
+        call = server.send_action_response_json(
+            call_id, success, error, build, *data_args
         )
-    statements.append(f"{parent}->{call};")
+    statements.append(str(cg.statement(call)))
     return automation.apply_statements_action(action_id, template_arg, args, statements)
 
 

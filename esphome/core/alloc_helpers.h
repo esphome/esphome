@@ -74,6 +74,13 @@ std::string format_hex(const uint8_t *data, size_t length);
 /// @warning Allocates heap memory. Use format_hex_to() with a stack buffer instead.
 std::string format_hex(const std::vector<uint8_t> &data);
 
+/// Format the ByteView \p data in lowercased hex, without the copy its std::vector conversion makes.
+/// @warning Allocates heap memory. Use format_hex_to() with a stack buffer instead.
+/// Only ByteView itself matches, so a container that converts to both std::vector and ByteView is not ambiguous.
+template<typename T, enable_if_t<std::is_same<T, ByteView>::value, int> = 0> std::string format_hex(const T &data) {
+  return format_hex(data.data(), data.size());
+}
+
 /// Format an unsigned integer in lowercased hex, starting with the most significant byte.
 /// @warning Allocates heap memory. Use format_hex_to() with a stack buffer instead.
 template<typename T, enable_if_t<std::is_unsigned<T>::value, int> = 0> std::string format_hex(T val) {
@@ -98,6 +105,13 @@ std::string format_hex_pretty(const uint16_t *data, size_t length, char separato
 /// Format a byte vector in pretty-printed, human-readable hex format.
 /// @warning Allocates heap memory. Use format_hex_pretty_to() with a stack buffer instead.
 std::string format_hex_pretty(const std::vector<uint8_t> &data, char separator = '.', bool show_length = true);
+
+/// Format a ByteView in pretty-printed hex format, without the copy its std::vector conversion makes.
+/// @warning Allocates heap memory. Use format_hex_pretty_to() with a stack buffer instead.
+template<typename T, enable_if_t<std::is_same<T, ByteView>::value, int> = 0>
+std::string format_hex_pretty(const T &data, char separator = '.', bool show_length = true) {
+  return format_hex_pretty(data.data(), data.size(), separator, show_length);
+}
 
 /// Format a 16-bit word vector in pretty-printed, human-readable hex format.
 /// @warning Allocates heap memory. Use format_hex_pretty_to() with a stack buffer instead.

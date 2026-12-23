@@ -13,7 +13,6 @@ from esphome.components.http_request import validate_url
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_FILE,
-    CONF_FRAMEWORK,
     CONF_ID,
     CONF_INTERNAL,
     CONF_MICROPHONE,
@@ -27,12 +26,10 @@ from esphome.const import (
     CONF_TYPE,
     CONF_URL,
     CONF_USERNAME,
-    PLATFORM_ESP32,
     TYPE_GIT,
     TYPE_LOCAL,
 )
 from esphome.core import CORE, HexInt
-import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
@@ -66,6 +63,7 @@ MicroWakeWord = micro_wake_word_ns.class_("MicroWakeWord", cg.Component)
 
 
 WakeWordModel = micro_wake_word_ns.class_("WakeWordModel")
+DetectionEvent = micro_wake_word_ns.struct("DetectionEvent")
 
 
 def _validate_json_filename(value):
@@ -426,17 +424,9 @@ def _validate_task_core(config: ConfigType) -> ConfigType:
         ],
         msg_prefix="micro_wake_word task_core: 1",
     )(config)
-    sdkconfig = fv.full_config.get()[PLATFORM_ESP32][CONF_FRAMEWORK][
-        esp32.CONF_SDKCONFIG_OPTIONS
-    ]
-    if sdkconfig.get("CONFIG_FREERTOS_UNICORE") == "y":
+    if esp32.user_sdkconfig_bool("CONFIG_FREERTOS_UNICORE"):
         raise cv.Invalid("task_core: 1 requires FreeRTOS dual-core mode")
     return config
-
-
-# The capture buffer holds at least one feature window and at most a second of audio
-MIN_RING_BUFFER_DURATION = cv.TimePeriod(milliseconds=120)
-MAX_RING_BUFFER_DURATION = cv.TimePeriod(seconds=1)
 
 
 CONFIG_SCHEMA = cv.All(
@@ -461,9 +451,9 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_STOP_AFTER_DETECTION, default=True): cv.boolean,
             cv.Optional(CONF_TASK_CORE, default=-1): cv.int_range(min=-1, max=1),
             cv.Optional(CONF_PREFER_INTERNAL_RAM, default=False): cv.boolean,
-            cv.Optional(CONF_RING_BUFFER_DURATION): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(min=MIN_RING_BUFFER_DURATION, max=MAX_RING_BUFFER_DURATION),
+            # At least one feature window and at most a second of audio
+            cv.Optional(CONF_RING_BUFFER_DURATION): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="120ms", max="1s"
             ),
             cv.Optional(CONF_TASK_STACK_IN_PSRAM): psram.validate_task_stack_in_psram,
             cv.Optional(CONF_MODEL): cv.invalid(
@@ -552,8 +542,7 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 
 
 async def to_code(config):
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     mic_source = await microphone.microphone_source_to_code(config[CONF_MICROPHONE])
     cg.add(var.set_microphone_source(mic_source))
@@ -567,15 +556,15 @@ async def to_code(config):
     )
     if config[CONF_PREFER_INTERNAL_RAM]:
         cg.add_define("USE_MICRO_WAKE_WORD_INTERNAL_RAM")
-    ota.request_ota_state_listeners()
+    ota.request_ota_global_state_listener()
 
     if config.get(CONF_TASK_STACK_IN_PSRAM):
         cg.add(var.set_task_stack_in_psram(True))
         psram.request_external_task_stack()
 
-    esp32.add_idf_component(name="espressif/esp-tflite-micro", ref="1.4.1")
+    esp32.add_idf_component(name="espressif/esp-tflite-micro", ref="1.4.4")
     # Pin esp-nn for stable future builds (esp-tflite-micro depends on esp-nn)
-    esp32.add_idf_component(name="espressif/esp-nn", ref="1.5.0")
+    esp32.add_idf_component(name="espressif/esp-nn", ref="1.6.0")
 
     esp32.add_idf_component(name="esphome/esp-micro-speech-features", ref="1.2.3")
 
@@ -649,11 +638,18 @@ async def to_code(config):
         cg.add(var.set_ring_buffer_duration_ms(ring_buffer_duration.total_milliseconds))
     cg.add(var.set_stop_after_detection(config[CONF_STOP_AFTER_DETECTION]))
 
-    if on_wake_word_detection_config := config.get(CONF_ON_WAKE_WORD_DETECTED):
-        await automation.build_automation(
-            var.get_wake_word_detected_trigger(),
-            [(cg.std_string, "wake_word")],
-            on_wake_word_detection_config,
+    if (on_detected := config.get(CONF_ON_WAKE_WORD_DETECTED)) is not None:
+        cg.add_define("USE_MICRO_WAKE_WORD_DETECTED_TRIGGER")
+        # Not on the shared callbacks: voice_assistant must record the detection first
+        cg.add(
+            var.set_on_wake_word_detected(
+                await automation.build_trigger_callback(
+                    [(cg.std_string, "wake_word")],
+                    on_detected,
+                    params=[(DetectionEvent.const_ref(), "event")],
+                    forward=["*event.wake_word"],
+                )
+            )
         )
 
 

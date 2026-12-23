@@ -13,7 +13,7 @@ from esphome.components.nrf52.framework import (
 from esphome.components.zephyr import zephyr_add_prj_conf
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, Framework
-from esphome.core import CORE, CoroPriority, coroutine_with_priority
+from esphome.core import CORE, CoroPriority, core_data_accessor, coroutine_with_priority
 from esphome.types import ConfigType
 
 # BLE LE Data Length Extension maximum LL PDU payload (BLE spec)
@@ -28,10 +28,7 @@ class _BLEServerData:
     mtu_emitted: bool = False
 
 
-def _get_data() -> _BLEServerData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = _BLEServerData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, _BLEServerData)
 
 
 @coroutine_with_priority(CoroPriority.FINAL)

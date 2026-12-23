@@ -13,6 +13,9 @@ ISRInternalGPIOPin HostGPIOPin::to_isr() const { return ISRInternalGPIOPin(this)
 
 void HostGPIOPin::attach_interrupt_(void (*func)(void *), void *arg, gpio::InterruptType type) const {
   ESP_LOGD(TAG, "Attaching interrupt %p to pin %d and mode %d", func, pin_, (uint32_t) type);
+  this->isr_func_ = func;
+  this->isr_arg_ = arg;
+  this->isr_type_ = type;
 }
 void HostGPIOPin::pin_mode(gpio::Flags flags) { ESP_LOGD(TAG, "Setting pin %d mode to %02X", pin_, (uint32_t) flags); }
 
@@ -23,7 +26,10 @@ void HostGPIOPin::digital_write(bool value) {
   // pass
   ESP_LOGD(TAG, "Setting pin %d to %s", pin_, value != inverted_ ? "HIGH" : "LOW");
 }
-void HostGPIOPin::detach_interrupt() const {}
+void HostGPIOPin::detach_interrupt() const {
+  this->isr_func_ = nullptr;
+  this->isr_arg_ = nullptr;
+}
 
 }  // namespace host
 

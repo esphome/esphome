@@ -5,7 +5,7 @@ from esphome.const import CONF_DISCOVERY, CONF_ID, CONF_TIME, CONF_TIME_ID
 from esphome.core import ID
 from esphome.types import ConfigType
 
-CODEOWNERS = ["@kokx"]
+CODEOWNERS = ["@kokx", "@w1ll14m"]
 DEPENDENCIES = ["uart"]
 DOMAIN = "duco"
 MULTI_CONF = True
@@ -54,9 +54,7 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
     baud_rate=57600,
     require_tx=True,
     require_rx=True,
-    data_bits=8,
-    parity="NONE",
-    stop_bits=1,
+    framing=uart.Framing.F_8N1,
 )
 
 
@@ -81,6 +79,5 @@ async def to_code(config: ConfigType) -> None:
 
     if (time_config := config.get(CONF_TIME)) is not None:
         clock = await cg.get_variable(time_config[CONF_TIME_ID])
-        time_var = cg.new_Pvariable(time_config[CONF_ID], clock)
-        await cg.register_component(time_var, time_config)
+        time_var = await cg.new_component(time_config, clock)
         await cg.register_parented(time_var, var)

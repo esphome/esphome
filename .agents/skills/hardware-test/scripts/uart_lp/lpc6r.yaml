@@ -1,0 +1,7 @@
+# Retest around the XTAL_D2 / RC boundary with divider readback
+substitutions:
+  name: lpc6r
+  lp_baud: "115200"
+  step: lpt::retest(id(lp))
+packages:
+  common: !include c6common.yaml

@@ -13,6 +13,7 @@
 #include <list>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace esphome {
@@ -92,13 +93,17 @@ template<size_t N, typename... Ts> class XorCondition : public Condition<Ts...> 
   std::array<Condition<Ts...> *, N> conditions_{};
 };
 
+// A callable larger than one pointer, or mutable, is moved to the heap and never freed;
+// create these once at setup.
 template<typename... Ts> class LambdaCondition : public Condition<Ts...> {
  public:
-  explicit LambdaCondition(std::function<bool(Ts...)> &&f) : f_(std::move(f)) {}
-  bool check(const Ts &...x) override { return this->f_(x...); }
+  template<typename F>
+    requires std::is_invocable_r_v<bool, std::decay_t<F> &, Ts &...>
+  explicit LambdaCondition(F &&f) : f_(Callback<bool(Ts...)>::create(std::forward<F>(f))) {}
+  bool check(const Ts &...x) override { return this->f_.call(x...); }
 
  protected:
-  std::function<bool(Ts...)> f_;
+  Callback<bool(Ts...)> f_;
 };
 
 /// Optimized lambda condition for stateless lambdas (no capture).
@@ -123,8 +128,6 @@ template<typename... Ts> class ForCondition : public Condition<Ts...>, public Co
     // Safe to use cached time - only called from Application::loop()
     this->check_internal_(App.get_loop_component_start_time());
   }
-
-  float get_setup_priority() const override { return setup_priority::DATA; }
 
   bool check(const Ts &...x) override {
     auto now = millis();
@@ -181,19 +184,16 @@ template<auto Fn> class LoopCallback final : public Component {
 };
 
 #ifdef ESPHOME_PROJECT_NAME
-class ProjectUpdateTrigger : public Trigger<std::string>, public Component {
+/// Stores the project version; runs Fn from setup() with the stored one when it was lower.
+template<auto Fn> class ProjectUpdateCallback final : public Component {
  public:
   void setup() override {
     uint32_t hash = fnv1_hash(ESPHOME_PROJECT_NAME);
     ESPPreferenceObject pref = global_preferences->make_preference<char[30]>(hash, true);
     char previous_version[30];
     char current_version[30] = ESPHOME_PROJECT_VERSION_30;
-    if (pref.load(&previous_version)) {
-      int cmp = strcmp(previous_version, current_version);
-      if (cmp < 0) {
-        this->trigger(previous_version);
-      }
-    }
+    if (pref.load(&previous_version) && strcmp(previous_version, current_version) < 0)
+      Fn(previous_version);
     pref.save(&current_version);
     global_preferences->sync();
   }
@@ -219,32 +219,18 @@ template<typename... Ts> class DelayAction : public Action<Ts...> {
     // Users should set max_runs on parallel scripts to limit concurrent executions.
     // Issue #10264: This is a workaround for parallel script delays interfering with each other.
 
-    // Optimization: For no-argument delays (most common case), use direct lambda
-    // to avoid overhead from capturing arguments by value
-    if constexpr (sizeof...(Ts) == 0) {
-      auto f = [this]() { this->play_next_(); };
-      App.scheduler.set_timer_common_(
-          /* component= */ nullptr, Scheduler::SchedulerItem::TIMEOUT, Scheduler::NameType::SELF_POINTER,
-          /* static_name= */ reinterpret_cast<const char *>(this), /* hash_or_id= */ 0, this->delay_.value(),
-          std::move(f),
-          /* skip_cancel= */ this->num_running_ > 1,
-          // Record the owning script (if any) so the blocking warning can name it; propagates across
-          // chained delays via the scheduler.
-          /* source= */ App.get_current_source());
-    } else {
-      // For delays with arguments, capture by value to preserve argument values
-      // Arguments must be copied because original references may be invalid after delay
-      // `mutable` is required so captured copies of non-const reference args (e.g. std::string&)
-      // are passed as non-const lvalues to play_next_(const Ts&...) where Ts may be `T&`
-      auto f = [this, x...]() mutable { this->play_next_(x...); };
-      App.scheduler.set_timer_common_(
-          /* component= */ nullptr, Scheduler::SchedulerItem::TIMEOUT, Scheduler::NameType::SELF_POINTER,
-          /* static_name= */ reinterpret_cast<const char *>(this), /* hash_or_id= */ 0, this->delay_.value(x...),
-          std::move(f),
-          /* skip_cancel= */ this->num_running_ > 1,
-          // See the no-argument branch above: record the owning script for log attribution.
-          /* source= */ App.get_current_source());
-    }
+    // Arguments are captured by value, as the original references may be gone when the delay ends. `mutable`
+    // passes copies of non-const reference args (e.g. std::string&) to play_next_(const Ts&...) as lvalues.
+    // The timer's key is this action, so the scheduler passes it back and the capture is only the arguments.
+    auto f = [x...](SchedulerCallback::Key key) mutable {
+      reinterpret_cast<DelayAction *>(key.value)->play_next_(x...);  // NOLINT(performance-no-int-to-ptr)
+    };
+    // The owner is the running script (if any), so the blocking warning can name it; it propagates across
+    // chained delays. Read after the delay is evaluated, so it is not held across that call.
+    const uint32_t delay = this->delay_.value(x...);
+    App.scheduler.set_timer_common_(/* owner= */ App.get_current_source(), Scheduler::SchedulerItem::TIMEOUT,
+                                    Scheduler::NameType::SELF_POINTER, /* key= */ Scheduler::name_key(this), delay,
+                                    std::move(f), /* skip_cancel= */ this->num_running_ > 1);
   }
 
   void play(const Ts &...x) override { /* ignore - see play_complex */ }
@@ -252,14 +238,18 @@ template<typename... Ts> class DelayAction : public Action<Ts...> {
   void stop() override { App.scheduler.cancel_timeout(this); }
 };
 
+// A callable larger than one pointer, or mutable, is moved to the heap and never freed;
+// create these once at setup.
 template<typename... Ts> class LambdaAction : public Action<Ts...> {
  public:
-  explicit LambdaAction(std::function<void(Ts...)> &&f) : f_(std::move(f)) {}
+  template<typename F>
+    requires std::is_invocable_v<std::decay_t<F> &, Ts &...>
+  explicit LambdaAction(F &&f) : f_(Callback<void(Ts...)>::create(std::forward<F>(f))) {}
 
-  void play(const Ts &...x) override { this->f_(x...); }
+  void play(const Ts &...x) override { this->f_.call(x...); }
 
  protected:
-  std::function<void(Ts...)> f_;
+  Callback<void(Ts...)> f_;
 };
 
 /// Optimized lambda action for stateless lambdas (no capture).
@@ -513,7 +503,7 @@ template<typename... Ts> class WaitUntilAction : public Action<Ts...>, public Co
 
     // Store for later processing
     auto now = millis();
-    auto timeout = this->timeout_value_.optional_value(x...);
+    auto timeout = this->timeout_value_.value_or(x..., NO_TIMEOUT);
     this->var_queue_.emplace_back(now, timeout, x...);
 
     // Do immediate check with fresh timestamp - don't call loop() synchronously!
@@ -540,16 +530,16 @@ template<typename... Ts> class WaitUntilAction : public Action<Ts...>, public Co
     this->disable_loop();
   }
 
-  float get_setup_priority() const override { return setup_priority::DATA; }
-
   void play(const Ts &...x) override { /* ignore - see play_complex */ }
 
  protected:
+  // Plain sentinel instead of optional<uint32_t> keeps each queued wait 4 bytes smaller
+  static constexpr uint32_t NO_TIMEOUT = UINT32_MAX;
+
   struct QueueItem {
-    QueueItem(uint32_t start, optional<uint32_t> timeout, const Ts &...x)
-        : start(start), timeout(timeout), args(x...) {}
+    QueueItem(uint32_t start, uint32_t timeout, const Ts &...x) : start(start), timeout(timeout), args(x...) {}
     uint32_t start;
-    optional<uint32_t> timeout;
+    uint32_t timeout;
     std::tuple<stored_trigger_arg_t<Ts>...> args;
   };
 
@@ -569,7 +559,7 @@ template<typename... Ts> class WaitUntilAction : public Action<Ts...>, public Co
       auto timeout = it->timeout;
 
       // Check if timeout has expired
-      auto expired = timeout && (now - start) >= *timeout;
+      auto expired = timeout != NO_TIMEOUT && (now - start) >= timeout;
 
       // Keep waiting if not expired and condition not met
       if (!expired && !std::apply([this](auto &...args) { return this->condition_->check(args...); }, it->args)) {

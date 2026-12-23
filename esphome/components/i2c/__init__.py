@@ -40,7 +40,6 @@ from esphome.const import (
     CONF_DEVICE,
     CONF_FREQUENCY,
     CONF_I2C_ID,
-    CONF_ID,
     CONF_INVERTED,
     CONF_LOW_POWER_MODE,
     CONF_SCAN,
@@ -102,7 +101,8 @@ CONF_SCL_PULLUP_ENABLED = "scl_pullup_enabled"
 MULTI_CONF = True
 
 
-def validate_device(value: str) -> str:
+def validate_device(value: Any) -> str:
+    value = cv.string(value)
     if not re.match(r"^/(?:[^/]+/)*[^/]+$", value):
         raise cv.Invalid("Device must be an absolute device path (e.g., /dev/i2c-0)")
     return value
@@ -183,10 +183,6 @@ def validate_config(config: ConfigType) -> ConfigType:
                     f"'{CONF_INVERTED}' is not supported on the I2C pins",
                     [key, CONF_INVERTED],
                 )
-    if CORE.is_esp32:
-        return cv.require_framework_version(
-            esp_idf=cv.Version(5, 4, 2), esp32_arduino=cv.Version(3, 2, 1)
-        )(config)
     if CORE.is_nrf52:
         _validate_pins_in_bus_domain(config)
     if CORE.is_rp2:
@@ -357,8 +353,7 @@ async def to_code(config: ConfigType) -> None:
             cg.add_define("USE_I2C_ISR_GUARD")
             cg.add_build_flag("-Wl,--wrap=esp_intr_alloc_intrstatus")
     if CORE.is_host:
-        var = cg.new_Pvariable(config[CONF_ID])
-        await cg.register_component(var, config)
+        var = await cg.new_component(config)
         cg.add(var.set_device(config[CONF_DEVICE]))
         cg.add(var.set_frequency(int(config[CONF_FREQUENCY])))
         cg.add(var.set_scan(config[CONF_SCAN]))
@@ -378,6 +373,7 @@ async def to_code(config: ConfigType) -> None:
                         group1 {{
                             psels = <NRF_PSEL(TWIM_SDA, {config[CONF_SDA] // 32}, {config[CONF_SDA] % 32})>,
                                 <NRF_PSEL(TWIM_SCL, {config[CONF_SCL] // 32}, {config[CONF_SCL] % 32})>;
+                            bias-pull-up;
                         }};
                     }};
                     {i2c}_sleep: {i2c}_sleep {{
@@ -402,10 +398,9 @@ async def to_code(config: ConfigType) -> None:
                     }};
                 """
             )
-        var = cg.new_Pvariable(
-            config[CONF_ID], MockObj(f"DEVICE_DT_GET(DT_NODELABEL({i2c}))")
+        var = await cg.new_component(
+            config, MockObj(f"DEVICE_DT_GET(DT_NODELABEL({i2c}))")
         )
-        await cg.register_component(var, config)
 
         cg.add(var.set_sda_pin(config[CONF_SDA]))
         cg.add_optional(var.set_sda_pullup_enabled, config.get(CONF_SDA_PULLUP_ENABLED))
@@ -418,8 +413,7 @@ async def to_code(config: ConfigType) -> None:
             cg.add(var.set_timeout(int(timeout.total_microseconds)))
         cg.add_optional(var.set_lp_mode, config.get(CONF_LOW_POWER_MODE))
     elif CORE.is_libretiny:
-        var = cg.new_Pvariable(config[CONF_ID])
-        await cg.register_component(var, config)
+        var = await cg.new_component(config)
 
         cg.add(var.set_sda_pin(await cg.gpio_pin_expression(config[CONF_SDA])))
         cg.add(var.set_scl_pin(await cg.gpio_pin_expression(config[CONF_SCL])))
@@ -428,8 +422,7 @@ async def to_code(config: ConfigType) -> None:
         if (timeout := config.get(CONF_TIMEOUT)) is not None:
             cg.add(var.set_timeout(int(timeout.total_microseconds)))
     else:
-        var = cg.new_Pvariable(config[CONF_ID])
-        await cg.register_component(var, config)
+        var = await cg.new_component(config)
 
         cg.add(var.set_sda_pin(config[CONF_SDA]))
         cg.add_optional(var.set_sda_pullup_enabled, config.get(CONF_SDA_PULLUP_ENABLED))
