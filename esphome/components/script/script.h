@@ -267,9 +267,9 @@ template<typename... Ts> class ParallelScript : public Script<Ts...> {
  * (e.g., rapid button presses, high-frequency sensor updates), so we use
  * queue-based storage for correctness.
  *
- * The derived class holds the script; not templated on it, so waits for every script type share this code.
+ * The derived class holds the script and gives it as wait_value_().
  */
-template<typename... Ts> class ScriptWaitActionBase : public QueuedAsyncAction<Ts...> {
+template<class C, typename... Ts> class ScriptWaitActionBase : public QueuedAsyncAction<Ts...> {
  public:
   void stop() override {
     this->param_queue_.clear();
@@ -279,11 +279,11 @@ template<typename... Ts> class ScriptWaitActionBase : public QueuedAsyncAction<T
  protected:
   /// Continues at once if the script is not running, else queues the wait.
   template<class Self> void ESPHOME_ALWAYS_INLINE wait_(Self *self, const Ts &...x) {
-    this->wait_for_(self->wait_value_(x...)->is_running(), x...);
+    this->wait_for_(self->wait_value_(x...), x...);
   }
 
-  void wait_for_(bool running, const Ts &...x) {
-    if (!running) {
+  void wait_for_(C *script, const Ts &...x) {
+    if (!script->is_running()) {
       this->resume(x...);
       return;
     }
@@ -295,15 +295,15 @@ template<typename... Ts> class ScriptWaitActionBase : public QueuedAsyncAction<T
     this->enable_loop();
   }
 
-  /// The body of loop(), given whether the script is running.
-  void loop_for_(bool running) {
+  /// The body of loop(), for the script the derived class holds.
+  void loop_for_(C *script) {
     if (this->num_running_ == 0) {
       // Nothing left to wait for, e.g. once the last queued item has run
       this->disable_loop();
       return;
     }
 
-    if (running)
+    if (script->is_running())
       return;
 
     // Only process ONE queued item per loop iteration
@@ -323,7 +323,7 @@ template<typename... Ts> class ScriptWaitActionBase : public QueuedAsyncAction<T
   std::list<std::tuple<stored_trigger_arg_t<Ts>...>> param_queue_;
 };
 
-template<class C, typename... Ts> class ScriptWaitAction : public ScriptWaitActionBase<Ts...> {
+template<class C, typename... Ts> class ScriptWaitAction : public ScriptWaitActionBase<C, Ts...> {
  public:
   ScriptWaitAction(C *script) : script_(script) {}
 
@@ -332,10 +332,10 @@ template<class C, typename... Ts> class ScriptWaitAction : public ScriptWaitActi
     this->wait_(this, x...);
   }
 
-  void loop() override { this->loop_for_(this->script_->is_running()); }
+  void loop() override { this->loop_for_(this->script_); }
 
  protected:
-  friend ScriptWaitActionBase<Ts...>;
+  friend ScriptWaitActionBase<C, Ts...>;
   void resume(const Ts &...x) override { this->play_next_(x...); }
   C *wait_value_(const Ts &...x) const { return this->script_; }
 
@@ -351,12 +351,12 @@ template<class C, typename... Ts> struct ApplyScriptWaitEntry : ApplyAsyncFns<Ts
 /// A script.wait with the merged runs before and after it; its script is in the flash entry, not in RAM.
 template<class C, typename... Ts>
 class ApplyScriptWaitAction final
-    : public ApplyQueuedAsyncAction<ScriptWaitActionBase<Ts...>, ApplyScriptWaitEntry<C, Ts...>, Ts...> {
+    : public ApplyQueuedAsyncAction<ScriptWaitActionBase<C, Ts...>, ApplyScriptWaitEntry<C, Ts...>, Ts...> {
  public:
-  using ApplyQueuedAsyncAction<ScriptWaitActionBase<Ts...>, ApplyScriptWaitEntry<C, Ts...>,
+  using ApplyQueuedAsyncAction<ScriptWaitActionBase<C, Ts...>, ApplyScriptWaitEntry<C, Ts...>,
                                Ts...>::ApplyQueuedAsyncAction;
 
-  void loop() override { this->loop_for_(this->entry_->script->is_running()); }
+  void loop() override { this->loop_for_(this->entry_->script); }
 };
 
 }  // namespace esphome::script
