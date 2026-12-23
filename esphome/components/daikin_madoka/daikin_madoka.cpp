@@ -208,8 +208,6 @@ void DaikinMadoka::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t
         break;
       }
       this->node_state = espbt::ClientState::ESTABLISHED;
-      // Disabling Bluetooth can skip the disconnect event.
-      this->cancel_timeout(POST_MODE_READ_TIMEOUT_ID);
       this->status_clear_warning();
       this->update();
       break;
