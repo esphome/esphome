@@ -18,7 +18,7 @@ from tests.component_tests.types import SetCoreConfigCallable
 FLAT = [1.0, 0.0, 0.0, 0.0, 0.0]
 CUT = [0.99980853, -1.99894535, 0.99915382, 1.99894535, -0.99896235]  # 63 Hz -4 dB Q 5
 BOOST = [1.00563275, -1.97418004, 0.97022009, 1.97418004, -0.97585284]
-ADD = re.compile(r"(\w+)->add_raw_biquad\((\d+), (\d+), \{([^}]*)\}\);")
+ADD = re.compile(r"(\w+)->add_raw_biquad\((\d+), (\d+), \{([^}]*)\}, true\);")
 
 
 def _config(*entries: dict, dac_mode: str = "btl") -> dict:

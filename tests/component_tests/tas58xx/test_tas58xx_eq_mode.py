@@ -211,13 +211,13 @@ def test_no_shelf_cut_warning(config: dict, caplog: pytest.LogCaptureFixture) ->
 def test_generated_calls(generate_main: Callable[[str | Path], str]) -> None:
     """Entries in while_eq_on follow always_on and pass false; the switch publishes once the hub call succeeds."""
     main_cpp = generate_main(EQ_MODE_YAML)
-    # The always_on peak (left only) has no false; the while_eq_on cut follows on both channels
+    # The always_on peak (left only) passes true; the while_eq_on cut follows on both channels
     flat_calls = [
         line for line in main_cpp.splitlines() if "amp_flat->add_raw_biquad" in line
     ]
     assert len(flat_calls) == 2
     assert flat_calls[0].lstrip().startswith("amp_flat->add_raw_biquad(0, 255, {")
-    assert flat_calls[0].endswith("});")
+    assert flat_calls[0].endswith("}, true);")
     assert flat_calls[1].lstrip().startswith("amp_flat->add_raw_biquad(1, 0, {")
     assert flat_calls[1].endswith("}, false);")
     # DSP biquads per channel and how many are always on: the peak on the left only

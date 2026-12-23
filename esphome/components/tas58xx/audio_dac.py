@@ -579,9 +579,8 @@ async def to_code(config: ConfigType) -> None:
         words = cg.ArrayInitializer(
             *(cg.RawExpression(f"0x{word:08X}") for word in raw_biquad_words(entry))
         )
-        # add_raw_biquad() defaults always_on to true, so false is passed only for while_eq_on
-        have_always_on = () if index < always_on else (False,)
-        cg.add(var.add_raw_biquad(left_bq, right_bq, words, *have_always_on))
+        is_always_on = index < always_on
+        cg.add(var.add_raw_biquad(left_bq, right_bq, words, is_always_on))
     # DSP biquads used per channel, and how many are always on
     always_on_count = sum(raw_biquad_counts(bqs[:always_on]))
     cg.add(var.set_raw_biquad_counts(*raw_biquad_counts(bqs), always_on_count))
