@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import heapq
 import json
 from operator import itemgetter
 from pathlib import Path
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from . import (
     _COMPONENT_API,
@@ -27,19 +27,44 @@ if TYPE_CHECKING:
     from . import ComponentMemory, StringLiteral
 
 
-def _format_pstorage_name(name: str) -> str:
-    """Format a __pstorage symbol as 'storage for {id}'."""
+def _format_pstorage_name(name: str, labels: Mapping[str, str] | None = None) -> str:
+    """Format a __pstorage symbol as 'storage for {id}', or its label from the config."""
     if not name.endswith(_PSTORAGE_SUFFIX):
         return name
     prefix = name[: -len(_PSTORAGE_SUFFIX)]
     # Strip component namespace prefix: {component}__{id} -> {id}
     dunder_pos = prefix.find("__")
     var_id = prefix[dunder_pos + 2 :] if dunder_pos != -1 else prefix
+    if labels and (label := labels.get(var_id)):
+        return f"storage for {var_id}: {label}"
     return f"storage for {var_id}"
+
+
+def _truncate_name(name: str, limit: int) -> str:
+    """Cut a name to *limit* characters with "...".
+
+    Storage lines lose the middle, keeping the id and the end of the YAML path.
+    """
+    if len(name) <= limit:
+        return name
+    if name.startswith("storage for "):
+        # Keep "storage for <id>: " whole when it leaves room for the path's end
+        head = name.find(": ") + 2
+        if not 2 <= head <= limit - 13:
+            head = (limit - 3) // 2
+        return f"{name[:head]}...{name[len(name) - (limit - 3 - head) :]}"
+    return f"{name[: limit - 3]}..."
 
 
 class MemoryAnalyzerCLI(MemoryAnalyzer):
     """Memory analyzer with CLI-specific report generation."""
+
+    def __init__(
+        self, *args: Any, id_labels: Mapping[str, str] | None = None, **kwargs: Any
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        # Generated id -> what it is and where in the YAML, from describe_auto_ids()
+        self.id_labels: Mapping[str, str] = id_labels or {}
 
     # Symbol size threshold for detailed analysis
     SYMBOL_SIZE_THRESHOLD: int = (
@@ -168,7 +193,7 @@ class MemoryAnalyzerCLI(MemoryAnalyzer):
 
         Placement new storage symbols are formatted as "storage for {id}".
         """
-        display_name = _format_pstorage_name(demangled)
+        display_name = _format_pstorage_name(demangled, self.id_labels)
         section_label = ""
         if section in RAM_SECTIONS:
             section_label = f" [{section[1:]}]"  # .data -> [data], .bss -> [bss]
@@ -190,18 +215,13 @@ class MemoryAnalyzerCLI(MemoryAnalyzer):
 
         lines.append("")
         lines.append(f"Top {self.TOP_SYMBOLS_LIMIT} Largest Symbols:")
-        # Calculate truncation limit from column width (leaving room for "...")
-        truncate_limit = self.COL_TOP_SYMBOL_NAME - 3
         for i, (_, demangled, size, section, component) in enumerate(top_symbols):
             # Format section label
             section_label = f"[{section[1:]}]" if section else ""
             # Format storage symbols readably
-            display_name = _format_pstorage_name(demangled)
-            # Truncate if too long
-            demangled_display = (
-                f"{display_name[:truncate_limit]}..."
-                if len(display_name) > self.COL_TOP_SYMBOL_NAME
-                else display_name
+            demangled_display = _truncate_name(
+                _format_pstorage_name(demangled, self.id_labels),
+                self.COL_TOP_SYMBOL_NAME,
             )
             lines.append(
                 f"{i + 1:>2}. {size:>7,} B {section_label:<8} {demangled_display:<{self.COL_TOP_SYMBOL_NAME}} {component}"
@@ -748,12 +768,8 @@ class MemoryAnalyzerCLI(MemoryAnalyzer):
                 for _symbol, demangled, size, section in large_ram_syms[:10]:
                     # Format section label consistently by stripping leading dot
                     section_label = section.lstrip(".") if section else ""
-                    display_name = _format_pstorage_name(demangled)
-                    # Add ellipsis if name is truncated
-                    display_name = (
-                        f"{display_name[:70]}..."
-                        if len(display_name) > 70
-                        else display_name
+                    display_name = _truncate_name(
+                        _format_pstorage_name(demangled, self.id_labels), 73
                     )
                     lines.append(f"    {size:>6,} B [{section_label}] {display_name}")
                 if len(large_ram_syms) > 10:

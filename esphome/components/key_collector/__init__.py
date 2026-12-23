@@ -7,7 +7,6 @@ from esphome.components import key_provider
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ENABLE_ON_BOOT,
-    CONF_ID,
     CONF_MAX_LENGTH,
     CONF_MIN_LENGTH,
     CONF_ON_TIMEOUT,
@@ -90,8 +89,7 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     for source_conf in config.get(CONF_SOURCE_ID, ()):
         await cg.add_variable(var.add_provider, source_conf)
     cg.add_optional(var.set_min_length, config.get(CONF_MIN_LENGTH))
