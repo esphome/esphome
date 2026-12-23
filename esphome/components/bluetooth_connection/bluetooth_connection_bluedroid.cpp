@@ -17,13 +17,11 @@
 #include "esphome/core/log.h"
 
 #include <cstring>
-#include <esp_idf_version.h>
 
-// cancel_open exists from ESP-IDF 5.5.5 and 6.0.1.
-#if (ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 5) && ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(6, 0, 0)) || \
-    ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 1)
-#define BLUEDROID_HAS_CANCEL_OPEN
-#endif
+// A pending open is never cancelled: esp_ble_gattc_cancel_open() reports OK even when L2CAP refused it,
+// and the connect then runs on unowned. Bluedroid ends every open (OPEN_EVT) within its establishment
+// timeout, retries included, so a disconnect during a connect waits that long before giving up.
+static constexpr uint32_t PENDING_OPEN_TIMEOUT_MS = CONFIG_BT_BLE_ESTAB_LINK_CONN_TOUT * 1000 + 2000;
 
 namespace esphome::bluetooth_connection {
 
@@ -74,10 +72,9 @@ void BluedroidGattClient::loop() {
   } else if (st == ClientState::DISCONNECTING || this->disconnect_pending()) {
     // The one teardown safety net: a lost CLOSE_EVT, or a scheduled
     // teardown whose OPEN_EVT never arrives.
-    if (millis() - this->disconnecting_started_ > ble_device_base::GATT_DISCONNECT_TIMEOUT_MS) {
-      if (this->conn_id_ == UNSET_CONN_ID) {
-        this->cancel_pending_open_();
-      } else if (st == ClientState::CONNECTING) {
+    if (millis() - this->disconnecting_started_ >
+        (this->conn_id_ == UNSET_CONN_ID ? PENDING_OPEN_TIMEOUT_MS : ble_device_base::GATT_DISCONNECT_TIMEOUT_MS)) {
+      if (this->conn_id_ != UNSET_CONN_ID && st == ClientState::CONNECTING) {
         // CONNECT_EVT came but OPEN_EVT was lost, so our open still holds the ACL link.
         this->check_and_log_error_("esp_ble_gap_disconnect", esp_ble_gap_disconnect(this->remote_bda_));
       }
@@ -153,7 +150,6 @@ void BluedroidGattClient::tracker_connect_() {
   this->services_released_ = false;
   this->seen_mtu_ = false;
   this->mtu_failed_ = false;
-  this->cancel_open_sent_ = false;
   this->conn_id_ = UNSET_CONN_ID;
   this->enable_loop();
   this->set_state(ClientState::CONNECTING);
@@ -208,26 +204,10 @@ int BluedroidGattClient::gatt_disconnect() {
     // Arm the safety window: a lost OPEN_EVT must not leak the teardown.
     this->disconnecting_started_ = millis();
     this->enable_loop();
-    if (this->conn_id_ == UNSET_CONN_ID) {
-      // CANCEL_OPEN_EVT or a racing OPEN_EVT settles the slot.
-      this->cancel_pending_open_();
-    }
     return 0;
   }
   this->unconditional_disconnect_();
   return 0;
-}
-
-void BluedroidGattClient::cancel_pending_open_() {
-#ifdef BLUEDROID_HAS_CANCEL_OPEN
-  esp_ble_gattc_cancel_open_params_t params{};
-  params.gattc_if = this->gattc_if_;
-  memcpy(params.remote_bda, this->remote_bda_, sizeof(esp_bd_addr_t));
-  // A refused cancel schedules no CANCEL_OPEN_EVT, so the teardown stays cancellable.
-  if (this->check_and_log_error_("esp_ble_gattc_cancel_open", esp_ble_gattc_cancel_open(&params)) == ESP_OK) {
-    this->cancel_open_sent_ = true;
-  }
-#endif
 }
 
 void BluedroidGattClient::unconditional_disconnect_() {
@@ -253,10 +233,6 @@ bool BluedroidGattClient::cancel_gatt_disconnect() {
   // still in flight) is cancellable; once closing started the terminal
   // report settles the race.
   if (this->state() != ClientState::CONNECTING || !this->disconnect_pending()) {
-    return false;
-  }
-  if (this->cancel_open_sent_) {
-    // The cancel already went out, so CANCEL_OPEN_EVT ends it.
     return false;
   }
   this->want_disconnect_ = false;
@@ -840,24 +816,6 @@ bool BluedroidGattClient::gattc_event_handler(esp_gattc_cb_event_t event, esp_ga
       this->listener_->on_notify_data(param->notify.handle, param->notify.value, param->notify.value_len);
       break;
     }
-#ifdef BLUEDROID_HAS_CANCEL_OPEN
-    case ESP_GATTC_CANCEL_OPEN_EVT: {
-      if (!this->check_addr_(param->cancel_open.remote_bda))
-        return false;
-      if (param->cancel_open.status != ESP_GATT_OK) {
-        // Too late to cancel: OPEN_EVT follows and settles the slot. The latch
-        // stays set because the event cannot be tied to this attempt's cancel.
-        break;
-      }
-      if (this->state() == ClientState::CONNECTING && this->disconnect_pending()) {
-        ESP_LOGD(TAG, "[%d] Pending open cancelled", this->connection_index_);
-        this->release_services();
-        this->set_idle_();
-        this->listener_->on_connection_state(false, 0, ESP_GATT_CONN_CONN_CANCEL);
-      }
-      break;
-    }
-#endif
     default:
       break;
   }
