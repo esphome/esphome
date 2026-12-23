@@ -23,6 +23,8 @@ PROXY = GATT_CLIENTS["bluetooth_proxy"]
         pytest.param("esp32_ble_tracker: {}\n", "NONE", id="tracker"),
         # The proxy keeps L2CAP errors, not the warning for every refused connection parameter update
         pytest.param(PROXY, "ERROR", id="proxy"),
+        # An esp32_ble block above the proxy is set up first; the proxy's loggers still count
+        pytest.param("esp32_ble: {}\n\n" + PROXY, "ERROR", id="esp32_ble_first"),
         # With disable_bt_logs off, ESP-IDF's own level applies
         pytest.param(
             "esp32_ble:\n  disable_bt_logs: false\n\n" + PROXY,

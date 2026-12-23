@@ -214,6 +214,19 @@ async def _set_scan_duplicate_cache_size() -> None:
         set_idf_sdkconfig_default(option, cache.size)
 
 
+@coroutine_with_priority(CoroPriority.FINAL)
+async def _disable_bt_loggers() -> None:
+    """Turn off every Bluetooth logger no component registered."""
+    required_loggers = _get_required_loggers()
+    for logger in BTLoggers:
+        if logger not in required_loggers:
+            add_idf_sdkconfig_option(f"{logger.value}_NONE", True)
+    # Bluedroid warns on every connection parameter update the controller refuses, and a peer can ask again
+    # every second for minutes; keep only L2CAP errors (the other L2CAP warnings go quiet too)
+    if BTLoggers.L2CAP in required_loggers:
+        add_idf_sdkconfig_option(f"{BTLoggers.L2CAP.value}_ERROR", True)
+
+
 # Handler slot counters sizing the StaticCallbackManager storage in ble.h;
 # one request per register_* call below.
 _request_gap_event_slot = cg.slot_counter("ESPHOME_ESP32_BLE_GAP_EVENT_HANDLER_COUNT")
@@ -832,17 +845,9 @@ async def to_code(config: ConfigType) -> None:
     # Register the core BLE loggers that are always needed
     register_bt_logger(BTLoggers.GAP, BTLoggers.BTM, BTLoggers.HCI)
 
-    # Apply logger settings if log disabling is enabled
-    if config.get(CONF_DISABLE_BT_LOGS, False):
-        # Disable all Bluetooth loggers that are not required
-        required_loggers = _get_required_loggers()
-        for logger in BTLoggers:
-            if logger not in required_loggers:
-                add_idf_sdkconfig_option(f"{logger.value}_NONE", True)
-        # Bluedroid warns on every connection parameter update the controller refuses, and a peer can ask again
-        # every second for minutes; keep only L2CAP errors (the other L2CAP warnings go quiet too)
-        if BTLoggers.L2CAP in required_loggers:
-            add_idf_sdkconfig_option(f"{BTLoggers.L2CAP.value}_ERROR", True)
+    # Components register their loggers in their own to_code, which can run after this one
+    if config[CONF_DISABLE_BT_LOGS]:
+        CORE.add_job(_disable_bt_loggers)
 
     # Set BLE connection establishment timeout to match aioesphomeapi/bleak-retry-connector
     # Default is 20 seconds instead of ESP-IDF's 30 seconds. Because there is no way to
