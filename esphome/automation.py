@@ -2436,16 +2436,24 @@ def _same_types(params: TemplateArgsType, args: TemplateArgsType) -> bool:
     ]
 
 
+def _add_callback(
+    parent: MockObj, callback_method: str | cg.EntityListeners, callback: Expression
+) -> None:
+    if isinstance(callback_method, cg.EntityListeners):
+        callback_method.add_callback(parent, callback)
+    else:
+        cg.add(getattr(parent, callback_method)(callback))
+
+
 async def build_callback_automation(
     parent: MockObj,
-    callback_method: str | None,
+    callback_method: str | cg.EntityListeners,
     args: TemplateArgsType,
     config: ConfigType,
     forwarder: MockObj | MockObjClass | None = None,
     params: TemplateArgsType | None = None,
     forward: Sequence[str | Expression] | None = None,
     when: str | ApplyCall | None = None,
-    listeners: cg.EntityListeners | None = None,
 ) -> None:
     """Build an Automation and register it as a callback on the parent.
 
@@ -2464,18 +2472,19 @@ async def build_callback_automation(
     same filter. A ``forwarder`` alone keeps its objects.
 
     :param parent: The component object (e.g., button, sensor).
-    :param callback_method: Name of the callback method (e.g., "add_on_press_callback"); None with ``listeners``.
+    :param callback_method: Name of the callback method (e.g., "add_on_press_callback"), or the
+        ``cg.EntityListeners`` to add the callback to, in flash. With listeners, ``forwarder`` can only be
+        ``TriggerOnTrueForwarder`` or ``TriggerOnFalseForwarder``; give any other filter as ``params``,
+        ``forward`` and ``when``, without ``forwarder``.
     :param args: Automation template args as list of (type, name) tuples.
     :param config: The automation config dict.
     :param forwarder: Optional forwarder type to use instead of the default
         TriggerForwarder<Ts...>. Pass any struct type whose aggregate init takes
         a single Automation pointer (e.g., TriggerOnTrueForwarder).
-    :param listeners: Add the callback to this ``cg.EntityListeners`` instead of registering it. Its
-        ``forwarder`` can only be ``TriggerOnTrueForwarder`` or ``TriggerOnFalseForwarder``; give any other
-        filter as ``params``, ``forward`` and ``when``, without ``forwarder``.
     """
-    if (callback_method is None) == (listeners is None):
-        raise ValueError("give one of callback_method and listeners")
+    listeners = (
+        callback_method if isinstance(callback_method, cg.EntityListeners) else None
+    )
     custom = params is not None or forward is not None or when is not None
     if not custom and (
         forwarder is TriggerOnTrueForwarder or forwarder is TriggerOnFalseForwarder
@@ -2505,10 +2514,7 @@ async def build_callback_automation(
         callback = await _trigger_callback(
             plan, args, config, params, forward, call, parent
         )
-        if listeners is None:
-            cg.add(getattr(parent, callback_method)(callback))
-        else:
-            listeners.add_callback(parent, callback)
+        _add_callback(parent, callback_method, callback)
         return
     obj = _automation_from_plan(plan, args, config)
     # Use template forwarder structs for deduplication. The compiler generates
@@ -2669,20 +2675,25 @@ def _group_callback(parent_id: ID, suffix: str, group: _CallbackGroup) -> MockOb
 async def build_grouped_callback_automations(
     parent: MockObj,
     config: ConfigType,
-    target: str | cg.EntityListeners,
+    callback_method: str | cg.EntityListeners,
     entries: tuple[GroupedAutomation, ...],
 ) -> None:
     """Register each callback list's automations as one callback, in entry then config order.
 
-    target is the parent's add_*_callback method, or the cg.EntityListeners to add the callback to; an entry's
-    callback_method names another method. Each must take a void() callback, as the generated function takes no arguments.
+    callback_method is the parent's add_*_callback method, or the cg.EntityListeners to add the callback to; an
+    entry's callback_method names another method. Each must take a void() callback, as the generated function takes no
+    arguments.
     """
-    if isinstance(target, cg.EntityListeners) and target.parameters:
-        raise ValueError(f"{target!r} must not pass parameters to a grouped callback")
+    if isinstance(callback_method, cg.EntityListeners) and callback_method.parameters:
+        raise ValueError(
+            f"{callback_method!r} must not pass parameters to a grouped callback"
+        )
     ref = parent_ref(parent)
     groups: dict[str | cg.EntityListeners, _CallbackGroup] = {}
     for entry in entries:
-        group = groups.setdefault(entry.callback_method or target, _CallbackGroup())
+        group = groups.setdefault(
+            entry.callback_method or callback_method, _CallbackGroup()
+        )
         value = None if entry.watched is None else entry.watched(ref)
         # A copy, as actions take x by reference and may change the parent
         forward = (
@@ -2691,44 +2702,37 @@ async def build_grouped_callback_automations(
             else None
         )
         for index, conf in enumerate(config.get(entry.conf_key, [])):
-            run = await build_trigger_callback(
+            target = await build_trigger_callback(
                 entry.args, conf, [], forward=forward, when=entry.when, parent=parent
             )
             condition = None
             if entry.filter is not None:
                 last = _last_value(group, parent, entry, index)
                 condition = str(entry.filter(last, value))
-            group.calls.append((condition, run))
-    for key, group in groups.items():
-        if not group.calls:
-            continue
-        if isinstance(key, cg.EntityListeners):
-            suffix = key.resolve_member().removesuffix("_")
-            key.add_callback(parent, _group_callback(config[CONF_ID], suffix, group))
-        else:
-            suffix = key.removeprefix("add_")
-            callback = _group_callback(config[CONF_ID], suffix, group)
-            cg.add(getattr(parent, key)(callback))
+            group.calls.append((condition, target))
+    for method, group in groups.items():
+        if group.calls:
+            suffix = (
+                method.resolve_member().removesuffix("_")
+                if isinstance(method, cg.EntityListeners)
+                else method.removeprefix("add_")
+            )
+            _add_callback(
+                parent, method, _group_callback(config[CONF_ID], suffix, group)
+            )
 
 
 @dataclass(frozen=True, slots=True)
 class CallbackAutomation:
-    """A callback automation entry for build_callback_automations; give ``callback_method`` or ``listeners``."""
+    """A callback automation entry for build_callback_automations."""
 
     conf_key: str
-    callback_method: str | None = None
+    callback_method: str | cg.EntityListeners
     args: TemplateArgsType = field(default_factory=list)
     forwarder: MockObj | MockObjClass | None = None
     params: TemplateArgsType | None = None
     forward: Sequence[str | Expression] | None = None
     when: str | ApplyCall | None = None
-    listeners: cg.EntityListeners | None = None
-
-    def __post_init__(self) -> None:
-        if (self.callback_method is None) == (self.listeners is None):
-            raise ValueError(
-                f"{self.conf_key}: give one of callback_method and listeners"
-            )
 
 
 async def build_callback_automations(
@@ -2753,5 +2757,4 @@ async def build_callback_automations(
                 params=entry.params,
                 forward=entry.forward,
                 when=entry.when,
-                listeners=entry.listeners,
             )

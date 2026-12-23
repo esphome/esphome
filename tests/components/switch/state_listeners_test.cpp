@@ -22,7 +22,7 @@ static std::vector<Seen> seen;  // NOLINT(cppcoreguidelines-avoid-non-const-glob
 class ListenerSwitch : public Switch {
  public:
   // As generated setup() does: point the state callbacks at a constant block
-  void install_listeners(ConstantCallbackBlock<void(bool), 2> &block) {
+  void install_listeners(FlashCallbackRecord<void(bool), 2> &block) {
     install_listener_block(this->state_callback_, block);
   }
 

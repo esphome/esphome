@@ -132,9 +132,7 @@ PRESS_LISTENERS = cg.EntityListeners(Button, "press_callback_", [])
 register_press_listener = PRESS_LISTENERS.register
 
 
-_CALLBACK_AUTOMATIONS = (
-    automation.CallbackAutomation(CONF_ON_PRESS, listeners=PRESS_LISTENERS),
-)
+_CALLBACK_AUTOMATIONS = (automation.CallbackAutomation(CONF_ON_PRESS, PRESS_LISTENERS),)
 
 
 @setup_entity("button")
