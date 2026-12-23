@@ -32,6 +32,7 @@ void MicrophoneSource::stop() {
   if (this->enabled_ && !this->passive_) {
     this->enabled_ = false;
     this->mic_->stop();
+    LockGuard lock(this->processed_samples_mutex_);
     this->processed_samples_.reset();
   }
 }
