@@ -2652,7 +2652,7 @@ def _last_value(
     return last
 
 
-def _group_callback(parent_id: ID, method: str, group: _CallbackGroup) -> MockObj:
+def _group_callback(parent_id: ID, suffix: str, group: _CallbackGroup) -> MockObj:
     """A lone unfiltered automation as is, else one function running them in order."""
     if len(group.calls) == 1 and group.calls[0][0] is None:
         return group.calls[0][1]
@@ -2663,28 +2663,26 @@ def _group_callback(parent_id: ID, method: str, group: _CallbackGroup) -> MockOb
         body.append(
             run if condition is None else cg.RawStatement(f"if ({condition})\n  {run}")
         )
-    return apply_static_function(
-        parent_id, cg.void, [], body, suffix=method.removeprefix("add_")
-    )
+    return apply_static_function(parent_id, cg.void, [], body, suffix=suffix)
 
 
 async def build_grouped_callback_automations(
     parent: MockObj,
     config: ConfigType,
-    callback_method: str,
+    target: str | cg.EntityListeners,
     entries: tuple[GroupedAutomation, ...],
 ) -> None:
     """Register each callback list's automations as one callback, in entry then config order.
 
-    callback_method names the parent's add_*_callback method, and an entry's callback_method another one; each must
-    take a void() callback, as the generated function takes no arguments.
+    target is the parent's add_*_callback method, or the cg.EntityListeners to add the callback to; an entry's
+    callback_method names another method. Each must take a void() callback, as the generated function takes no arguments.
     """
+    if isinstance(target, cg.EntityListeners) and target.parameters:
+        raise ValueError(f"{target!r} must not pass parameters to a grouped callback")
     ref = parent_ref(parent)
-    groups: dict[str, _CallbackGroup] = {}
+    groups: dict[str | cg.EntityListeners, _CallbackGroup] = {}
     for entry in entries:
-        group = groups.setdefault(
-            entry.callback_method or callback_method, _CallbackGroup()
-        )
+        group = groups.setdefault(entry.callback_method or target, _CallbackGroup())
         value = None if entry.watched is None else entry.watched(ref)
         # A copy, as actions take x by reference and may change the parent
         forward = (
@@ -2693,18 +2691,24 @@ async def build_grouped_callback_automations(
             else None
         )
         for index, conf in enumerate(config.get(entry.conf_key, [])):
-            target = await build_trigger_callback(
+            run = await build_trigger_callback(
                 entry.args, conf, [], forward=forward, when=entry.when, parent=parent
             )
             condition = None
             if entry.filter is not None:
                 last = _last_value(group, parent, entry, index)
                 condition = str(entry.filter(last, value))
-            group.calls.append((condition, target))
-    for method, group in groups.items():
-        if group.calls:
-            callback = _group_callback(config[CONF_ID], method, group)
-            cg.add(getattr(parent, method)(callback))
+            group.calls.append((condition, run))
+    for key, group in groups.items():
+        if not group.calls:
+            continue
+        if isinstance(key, cg.EntityListeners):
+            suffix = key.resolve_member().removesuffix("_")
+            key.add_callback(parent, _group_callback(config[CONF_ID], suffix, group))
+        else:
+            suffix = key.removeprefix("add_")
+            callback = _group_callback(config[CONF_ID], suffix, group)
+            cg.add(getattr(parent, key)(callback))
 
 
 @dataclass(frozen=True, slots=True)
