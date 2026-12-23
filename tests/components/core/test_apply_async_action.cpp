@@ -262,7 +262,7 @@ TEST(ApplyAsyncWaitUntilAction, PendingTimeoutKeepsWaiting) {
 // A condition that already holds continues at once; the timeout is only evaluated for a wait that is queued
 TEST(ApplyAsyncWaitUntilAction, ConditionAlreadyTrueContinuesAtOnce) {
   Fixture<WaitUntilKind, before_run, after_run, counted_timeout> f;
-  f.wait_.ready = true;
+  decltype(f.wait_)::ready = true;
 
   f.list_.play(&f.state_);
   EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 3, 4, 5}));

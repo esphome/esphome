@@ -29,7 +29,7 @@ struct DelayKind {
 
 template<typename... Ts> class ReadyCondition : public Condition<Ts...> {
  public:
-  bool check(const Ts &...x) override { return this->ready; }
+  bool check(const Ts &...x) override { return ready; }
   static inline bool ready{false};
 };
 
