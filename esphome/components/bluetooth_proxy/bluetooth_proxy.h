@@ -312,12 +312,12 @@ class BluetoothProxy final : public Component {
   /// drops the others without an error.
   void process_rssi_requests_(uint32_t now);
   void finish_rssi_read_(BluetoothConnection *connection, int8_t rssi, conn_err_t error);
-  /// Drop the connection's RSSI request; true if there was one.
-  bool take_rssi_request_(const BluetoothConnection *connection) {
-    const uint16_t bit = 1U << connection->connection_index_;
-    const bool requested = (this->rssi_requested_ & bit) != 0;
-    this->rssi_requested_ &= ~bit;
-    return requested;
+  /// Drop the connection's RSSI request. A read in progress still has to end
+  /// before the next one starts, but its result is not sent.
+  void drop_rssi_request_(const BluetoothConnection *connection) {
+    this->rssi_requested_ &= ~(1U << connection->connection_index_);
+    if (this->rssi_reading_ == connection)
+      this->rssi_reply_owed_ = false;
   }
   /// Report a reply we deliberately do not latch, so no drop is silent.
   void log_reply_dropped_(const char *what, uint64_t address);
@@ -382,6 +382,8 @@ class BluetoothProxy final : public Component {
   // One bit per connection index
   static_assert(BLUETOOTH_PROXY_MAX_CONNECTIONS <= 16, "rssi_requested_ too narrow");
   uint16_t rssi_requested_{0};
+  // The client still waits for the result of the read in progress.
+  bool rssi_reply_owed_{false};
 #endif
   bool configured_scan_active_{false};  // Configured scan mode from YAML
 #ifdef USE_WIFI
