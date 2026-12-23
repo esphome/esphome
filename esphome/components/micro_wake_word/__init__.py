@@ -294,13 +294,25 @@ def _validate_source_shorthand(value):
     except cv.Invalid:
         pass
 
-    try:
-        git_file = git.GitFile.from_shorthand(value)
-    except ValueError as err:
-        # from_shorthand's message names what is wrong with the shorthand;
-        # a bare ValueError would be reduced to a generic "not a valid value"
-        raise cv.Invalid(str(err)) from err
+    raise cv.Invalid(
+        "Not a valid model name, local path, http(s) url, or github shorthand"
+    )
 
+
+MODEL_SOURCE_SCHEMA = cv.Any(
+    _validate_source_shorthand,
+    cv.typed_schema(
+        {
+            TYPE_GIT: GIT_SCHEMA,
+            TYPE_LOCAL: LOCAL_SCHEMA,
+            TYPE_HTTP: HTTP_SCHEMA,
+        }
+    ),
+    msg="Not a valid model name, local path, http(s) url, or github shorthand",
+)
+
+
+def _source_from_git_file(git_file):
     conf = {
         CONF_TYPE: TYPE_GIT,
         CONF_URL: git_file.git_url,
@@ -317,22 +329,25 @@ def _validate_source_shorthand(value):
         ) from e
 
 
-MODEL_SOURCE_SCHEMA = cv.Any(
-    _validate_source_shorthand,
-    cv.typed_schema(
-        {
-            TYPE_GIT: GIT_SCHEMA,
-            TYPE_LOCAL: LOCAL_SCHEMA,
-            TYPE_HTTP: HTTP_SCHEMA,
-        }
-    ),
-    msg="Not a valid model name, local path, http(s) url, or github shorthand",
-)
+# A URL-shaped string that is not http(s) can only be a git shorthand. It is
+# parsed outside MODEL_SOURCE_SCHEMA because the Any(msg=...) there replaces
+# every alternative's error with the generic fallback.
+_GIT_SHORTHAND_RE = re.compile(r"^(?!https?://)[a-zA-Z0-9\-]+://")
+
+
+def _validate_model_source(value):
+    if isinstance(value, str) and _GIT_SHORTHAND_RE.match(value):
+        try:
+            git_file = git.GitFile.from_shorthand(value)
+        except ValueError as err:
+            raise cv.Invalid(str(err)) from err
+        return _source_from_git_file(git_file)
+    return MODEL_SOURCE_SCHEMA(value)
 
 MODEL_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_ID): cv.declare_id(WakeWordModel),
-        cv.Optional(CONF_MODEL): MODEL_SOURCE_SCHEMA,
+        cv.Optional(CONF_MODEL): _validate_model_source,
         cv.Optional(CONF_PROBABILITY_CUTOFF): cv.percentage,
         cv.Optional(CONF_SLIDING_WINDOW_SIZE): cv.positive_int,
         cv.Optional(CONF_INTERNAL, default=False): cv.boolean,
@@ -347,7 +362,7 @@ VAD_MODEL_SCHEMA = MODEL_SCHEMA.extend(
             cv.Optional(
                 CONF_MODEL,
                 default="vad",
-            ): MODEL_SOURCE_SCHEMA,
+            ): _validate_model_source,
         }
     )
 )
