@@ -15,7 +15,6 @@ DOMAIN = "script"
 script_ns = cg.esphome_ns.namespace("script")
 Script = script_ns.class_("Script", automation.Trigger.template())
 ScriptWaitAction = script_ns.class_("ScriptWaitAction", automation.Action, cg.Component)
-# The fold of a script.wait with the merged runs around it
 ApplyScriptWaitAction = script_ns.class_(
     "ApplyScriptWaitAction", automation.Action, cg.Component
 )

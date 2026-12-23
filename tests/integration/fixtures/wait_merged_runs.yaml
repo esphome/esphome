@@ -58,14 +58,14 @@ script:
       value: int
     then:
       - logger.log:
-          format: "WAIT before %d"
+          format: "UNTIL before %d"
           args: [value]
       - wait_until:
           condition:
             lambda: return id(ready);
           timeout: !lambda "return value >= 100 ? 300 : 0x7FFFFFFF;"
       - logger.log:
-          format: "WAIT after %d"
+          format: "UNTIL after %d"
           args: [value]
 
   - id: blocker
@@ -79,9 +79,9 @@ script:
       value: int
     then:
       - logger.log:
-          format: "SWAIT before %d"
+          format: "SCRIPT before %d"
           args: [value]
       - script.wait: blocker
       - logger.log:
-          format: "SWAIT after %d"
+          format: "SCRIPT after %d"
           args: [value]

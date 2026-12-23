@@ -266,10 +266,10 @@ template<typename... Ts> class ParallelScript : public Script<Ts...> {
  * While concurrent execution from the same trigger is uncommon, it's possible
  * (e.g., rapid button presses, high-frequency sensor updates), so we use
  * queue-based storage for correctness.
+ *
+ * The derived class holds the script; not templated on it, so waits for every script type share this code.
  */
-/// The code of a script.wait, without its script: ScriptWaitAction and ApplyScriptWaitAction each give it as
-/// `wait_value_(x...)` and pass it to loop_for_().
-template<class C, typename... Ts> class ScriptWaitActionBase : public QueuedAsyncAction<Ts...> {
+template<typename... Ts> class ScriptWaitActionBase : public QueuedAsyncAction<Ts...> {
  public:
   void stop() override {
     this->param_queue_.clear();
@@ -277,15 +277,13 @@ template<class C, typename... Ts> class ScriptWaitActionBase : public QueuedAsyn
   }
 
  protected:
-  /// Continues at once if the script `self->wait_value_(x...)` is not running, else queues the wait; the run
-  /// continues through resume().
+  /// Continues at once if the script is not running, else queues the wait.
   template<class Self> void ESPHOME_ALWAYS_INLINE wait_(Self *self, const Ts &...x) {
-    this->wait_for_(self->wait_value_(x...), x...);
+    this->wait_for_(self->wait_value_(x...)->is_running(), x...);
   }
 
-  void wait_for_(C *script, const Ts &...x) {
-    // Check if we can continue immediately.
-    if (!script->is_running()) {
+  void wait_for_(bool running, const Ts &...x) {
+    if (!running) {
       this->resume(x...);
       return;
     }
@@ -297,15 +295,15 @@ template<class C, typename... Ts> class ScriptWaitActionBase : public QueuedAsyn
     this->enable_loop();
   }
 
-  /// The body of loop(), for the script the derived class holds.
-  void loop_for_(C *script) {
+  /// The body of loop(), given whether the script is running.
+  void loop_for_(bool running) {
     if (this->num_running_ == 0) {
       // Nothing left to wait for, e.g. once the last queued item has run
       this->disable_loop();
       return;
     }
 
-    if (script->is_running())
+    if (running)
       return;
 
     // Only process ONE queued item per loop iteration
@@ -325,7 +323,7 @@ template<class C, typename... Ts> class ScriptWaitActionBase : public QueuedAsyn
   std::list<std::tuple<stored_trigger_arg_t<Ts>...>> param_queue_;
 };
 
-template<class C, typename... Ts> class ScriptWaitAction : public ScriptWaitActionBase<C, Ts...> {
+template<class C, typename... Ts> class ScriptWaitAction : public ScriptWaitActionBase<Ts...> {
  public:
   ScriptWaitAction(C *script) : script_(script) {}
 
@@ -334,10 +332,10 @@ template<class C, typename... Ts> class ScriptWaitAction : public ScriptWaitActi
     this->wait_(this, x...);
   }
 
-  void loop() override { this->loop_for_(this->script_); }
+  void loop() override { this->loop_for_(this->script_->is_running()); }
 
  protected:
-  friend ScriptWaitActionBase<C, Ts...>;
+  friend ScriptWaitActionBase<Ts...>;
   void resume(const Ts &...x) override { this->play_next_(x...); }
   C *wait_value_(const Ts &...x) const { return this->script_; }
 
@@ -353,12 +351,12 @@ template<class C, typename... Ts> struct ApplyScriptWaitEntry : ApplyAsyncFns<Ts
 /// A script.wait with the merged runs before and after it; its script is in the flash entry, not in RAM.
 template<class C, typename... Ts>
 class ApplyScriptWaitAction final
-    : public ApplyQueuedAsyncAction<ScriptWaitActionBase<C, Ts...>, ApplyScriptWaitEntry<C, Ts...>, Ts...> {
+    : public ApplyQueuedAsyncAction<ScriptWaitActionBase<Ts...>, ApplyScriptWaitEntry<C, Ts...>, Ts...> {
  public:
-  using ApplyQueuedAsyncAction<ScriptWaitActionBase<C, Ts...>, ApplyScriptWaitEntry<C, Ts...>,
+  using ApplyQueuedAsyncAction<ScriptWaitActionBase<Ts...>, ApplyScriptWaitEntry<C, Ts...>,
                                Ts...>::ApplyQueuedAsyncAction;
 
-  void loop() override { this->loop_for_(this->entry_->script); }
+  void loop() override { this->loop_for_(this->entry_->script->is_running()); }
 };
 
 }  // namespace esphome::script

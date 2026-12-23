@@ -251,13 +251,9 @@ def test_script_wait_fold_keeps_its_script_in_the_entry(
     """A folded script.wait reads its script from the flash entry, as the script's static address."""
     main_cpp = generate_main(CONFIG)
     (wait,) = _actions_of(main_cpp, _automation(main_cpp, "script_wait_both"))
-    entry = re.match(
-        r"script::ApplyScriptWaitAction<script::SingleScript<>>\((\w+)\)",
-        constructed(main_cpp, wait),
-    ).group(1)
-    assert re.search(
-        rf"\b{entry}\[\] PROGMEM = \{{\{{\{{\w+, \w+\}}, reinterpret_cast<script::SingleScript<> \*>",
-        main_cpp,
+    entry = fold_entry(main_cpp, wait, "script::ApplyScriptWaitAction")
+    assert re.match(
+        r"\{\{\{\w+, \w+\}, reinterpret_cast<script::SingleScript<> \*>", entry
     )
 
 
