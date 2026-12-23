@@ -72,25 +72,36 @@ def _write_header() -> str:
     return path.read_text()
 
 
+FINE_SPARE = 32 * 1024  # Enough IRAM for TLSF's finer size classes
+
+
 @pytest.mark.parametrize(
-    ("count", "size", "option_bytes", "expected"),
+    ("count", "size", "option_bytes", "spare", "expected"),
     [
-        (87, 84, 0, 87 * 88),
-        (1, 13, 0, 16 + 4),
+        (87, 84, 0, FINE_SPARE, 87 * 88),
+        (1, 13, 0, FINE_SPARE, 16 + 4),
         # The smallest payload TLSF hands out
-        (1024, 4, 0, 1024 * (12 + 4)),
+        (1024, 4, 0, FINE_SPARE, 1024 * (12 + 4)),
         # The canaries are part of the request TLSF raises to its 12 B minimum
-        (1, 4, 12, 20),
-        (1, 84, 0, 88),
-        (1, 84, 12, 100),
+        (1, 4, 12, FINE_SPARE, 20),
+        (1, 84, 12, FINE_SPARE, 100),
         # Task tracking alone, and with poisoning
-        (87, 84, 4, 87 * 92),
-        (1, 84, 16, 104),
+        (87, 84, 4, FINE_SPARE, 87 * 92),
+        (1, 84, 16, FINE_SPARE, 104),
+        # Measured on a board: the block keeps the size class it was rounded up to
+        (1, 32772, 0, 40000, 34820),
+        (1, 32768, 0, 40000, 32772),
+        # A smaller heap has coarser classes, still used just above 16 KB as the heap is smaller than the spare IRAM
+        (1, 84, 0, 16 * 1024, 88 + 4),
+        (1, 4100, 0, 18 * 1024, 4608 + 4),
+        (1, 4100, 0, 18 * 1024 + 4, 4352 + 4),
     ],
 )
-def test_heap_bytes(count: int, size: int, option_bytes: int, expected: int) -> None:
-    """Rounded to words, plus the block header and what the heap debug options add."""
-    assert word_only_features.heap_bytes(count, size, option_bytes) == expected
+def test_heap_bytes(
+    count: int, size: int, option_bytes: int, spare: int, expected: int
+) -> None:
+    """Rounded to TLSF's size classes, plus the block header and what the heap debug options add."""
+    assert word_only_features.heap_bytes(count, size, option_bytes, spare) == expected
 
 
 @pytest.mark.parametrize(
@@ -125,7 +136,7 @@ def test_empty_blocks_cost_nothing() -> None:
     """word_only_calloc(0) allocates nothing, so an empty reservation leaves the whole budget."""
     word_only_features.add_reserved(0, count=4)
     word_only_features.add_feature(FIRST, 0)
-    assert word_only_features.costs() == ({FIRST: 0}, 0)
+    assert word_only_features.costs(FINE_SPARE) == ({FIRST: 0}, 0)
     assert word_only_features.decide(MARGIN)[0] == {FIRST: True}
 
 
@@ -250,7 +261,7 @@ def test_header_without_features_defines_nothing(build: Path) -> None:
 
 
 def test_new_feature_starts_on_and_keeps_the_last_decision(build: Path) -> None:
-    word_only_features.add_feature(FIRST, 996)
+    word_only_features.add_feature(FIRST, 1024)
     assert f"#define {FIRST}" in _write_header()
     # An unchanged decision leaves the header alone
     assert not word_only_features.write_header(_header_path())
@@ -259,7 +270,7 @@ def test_new_feature_starts_on_and_keeps_the_last_decision(build: Path) -> None:
 
 
 def test_testing_mode_compiles_the_feature(build: Path) -> None:
-    word_only_features.add_feature(FIRST, 996)
+    word_only_features.add_feature(FIRST, 1024)
     _header_path().write_text(f"// {FIRST}: off\n")
     CORE.testing_mode = True
     assert f"#define {FIRST}" in _write_header()
@@ -270,7 +281,8 @@ def test_feature_turns_off_and_back_on_from_the_link(build: Path) -> None:
     word_only_features.add_feature(FIRST, 84, count=87)
     word_only_features.add_reserved(352, count=2)
     _write_header()
-    need = 7656 + 712 + MARGIN
+    # 88 B blocks: this little IRAM is a heap with coarse size classes
+    need = 87 * 92 + 712 + MARGIN
     # Fits: the build stands
     assert not word_only_features.check_after_link(_write_elf(build, need))
     # One byte short: off, and the build runs again
@@ -302,44 +314,44 @@ def test_unreadable_elf_turns_every_feature_off(
 
 def test_calls_for_one_define_add_up() -> None:
     word_only_features.add_feature(FIRST, 96)
-    word_only_features.add_feature(FIRST, 196)
-    assert word_only_features.decide(MARGIN + 299)[0] == {FIRST: False}
-    assert word_only_features.decide(MARGIN + 300)[0] == {FIRST: True}
+    word_only_features.add_feature(FIRST, 192)
+    assert word_only_features.decide(MARGIN + 295)[0] == {FIRST: False}
+    assert word_only_features.decide(MARGIN + 296)[0] == {FIRST: True}
 
 
 @pytest.mark.parametrize(
     ("spare", "expected"),
     [
         # Both fit
-        (MARGIN + 3000, {FIRST: True, SECOND: True}),
+        (MARGIN + 3080, {FIRST: True, SECOND: True}),
         # Only the first request fits: it wins even though the second is smaller
-        (MARGIN + 2000, {FIRST: True, SECOND: False}),
+        (MARGIN + 2052, {FIRST: True, SECOND: False}),
         # The first does not fit; the second still does
         (MARGIN + 1500, {FIRST: False, SECOND: True}),
-        (MARGIN + 999, {FIRST: False, SECOND: False}),
+        (MARGIN + 1027, {FIRST: False, SECOND: False}),
     ],
 )
 def test_features_are_taken_in_request_order(
     spare: int, expected: dict[str, bool]
 ) -> None:
-    word_only_features.add_feature(FIRST, 1996)
-    word_only_features.add_feature(SECOND, 996)
+    word_only_features.add_feature(FIRST, 2048)
+    word_only_features.add_feature(SECOND, 1024)
     assert word_only_features.decide(spare)[0] == expected
 
 
 def test_log_line_gives_each_decision_and_why(
     build: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    word_only_features.add_reserved(496)
-    word_only_features.add_feature(FIRST, 1996)
-    word_only_features.add_feature(SECOND, 996)
+    word_only_features.add_reserved(512)
+    word_only_features.add_feature(FIRST, 2048)
+    word_only_features.add_feature(SECOND, 1024)
     _write_header()
     with caplog.at_level(logging.INFO):
-        word_only_features.check_after_link(_write_elf(build, MARGIN + 500 + 2500))
+        word_only_features.check_after_link(_write_elf(build, MARGIN + 516 + 2552))
     lines = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
     expected = (
-        f"Word-only IRAM: {MARGIN + 3000} B free after code, 500 B reserved, {MARGIN} B margin; "
-        f"{FIRST} on (2000 B), {SECOND} off (needs 1000 B, 500 B left)"
+        f"Word-only IRAM: {MARGIN + 3068} B free after code, 516 B reserved, {MARGIN} B margin; "
+        f"{FIRST} on (2052 B), {SECOND} off (needs 1028 B, 500 B left)"
     )
     assert lines == [expected]
 
@@ -483,7 +495,7 @@ def test_missing_sdkconfig_warns_once_and_uses_the_yaml(
     word_only_features.add_feature(FIRST, 84)
     word_only_features.add_feature(SECOND, 84)
     with caplog.at_level(logging.WARNING):
-        assert word_only_features.costs() == ({FIRST: 100, SECOND: 100}, 100)
+        assert word_only_features.costs(FINE_SPARE) == ({FIRST: 100, SECOND: 100}, 100)
     warnings = [
         r
         for r in caplog.records
@@ -525,8 +537,8 @@ def _link_turning_on(build: Path, spare: int) -> None:
     """A link that turns FIRST and SECOND on, as the build before the rebuild does."""
     CORE.relative_build_path("build", "config").mkdir(parents=True)
     CORE.relative_build_path("build", "config", "sdkconfig.h").write_text("")
-    word_only_features.add_feature(FIRST, 996)
-    word_only_features.add_feature(SECOND, 996)
+    word_only_features.add_feature(FIRST, 1024)
+    word_only_features.add_feature(SECOND, 1024)
     _header_path().write_text(f"// {FIRST}: off\n// {SECOND}: off\n")
     assert word_only_features.check_after_link(_write_elf(build, spare))
 
@@ -534,10 +546,10 @@ def _link_turning_on(build: Path, spare: int) -> None:
 @pytest.mark.parametrize(
     ("rebuilt_spare", "expected"),
     [
-        pytest.param(MARGIN + 2000, [], id="still_fits"),
+        pytest.param(MARGIN + 2056, [], id="still_fits"),
         # The rebuild took IRAM: SECOND no longer fits
         pytest.param(
-            MARGIN + 1000,
+            MARGIN + 1028,
             [f"the next build turns them off: {SECOND}."],
             id="moved",
         ),
@@ -549,7 +561,7 @@ def test_rebuild_warns_with_the_features_that_no_longer_fit(
     rebuilt_spare: int,
     expected: list[str],
 ) -> None:
-    _link_turning_on(build, MARGIN + 2000)
+    _link_turning_on(build, MARGIN + 2056)
     with caplog.at_level(logging.WARNING):
         word_only_features.check_after_rebuild(_write_elf(build, rebuilt_spare))
     warnings = _rebuild_warnings(caplog)
@@ -562,7 +574,7 @@ def test_rebuild_warns_with_the_features_that_no_longer_fit(
 def test_unreadable_rebuilt_elf_warns(
     build: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    _link_turning_on(build, MARGIN + 2000)
+    _link_turning_on(build, MARGIN + 2056)
     elf = build / "test.elf"
     elf.write_bytes(b"not an elf")
     with caplog.at_level(logging.WARNING):
@@ -577,7 +589,7 @@ def test_rebuild_with_every_feature_off_reads_nothing(
     build: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Nothing turned on, nothing to check: the ELF is not read (a bad one would warn)."""
-    word_only_features.add_feature(FIRST, 996)
+    word_only_features.add_feature(FIRST, 1024)
     _write_header()
     assert word_only_features.check_after_link(_write_elf(build, 0))
     elf = build / "test.elf"
@@ -588,5 +600,5 @@ def test_rebuild_with_every_feature_off_reads_nothing(
 
 
 def test_esphome_h_leaves_out_the_header() -> None:
-    """main.cpp includes esphome.h, so a changed decision would rebuild it."""
+    """main.cpp includes esphome.h, so a changed decision would always rebuild it."""
     assert Path(word_only_features.HEADER_TARGET) in ESPHOME_H_EXCLUDE

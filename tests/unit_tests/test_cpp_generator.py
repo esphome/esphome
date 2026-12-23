@@ -1228,7 +1228,7 @@ class TestWordOnlyBuffer:
         cg.word_only_feature("USE_X", 84, count=87, psram=psram)
         cg.word_only_feature("USE_X", 8, psram=psram)
         cg.word_only_reserve(352, count=2, psram=psram)
-        assert word_only_features.costs() == expected
+        assert word_only_features.costs(32 * 1024) == expected
 
     _BAD_SIZES = [("84", 1), (84.0, 1), (-4, 1), (84, -1), (True, 1), (84, "2")]
 
@@ -1287,7 +1287,7 @@ class TestWordOnlyBuffer:
             type=ct.esphome_ns.namespace("uart").class_("Hub"),
         )
         cg.word_only_buffer(hub, 8)
-        assert word_only_features.costs() == ({}, 36)
+        assert word_only_features.costs(32 * 1024) == ({}, 36)
 
 
 def test_word_only_buffer_needs_an_int_size() -> None:
