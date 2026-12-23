@@ -8,12 +8,16 @@ ESPHOME_LOG_TAG(TAG, "dallas.temp.sensor");
 
 static constexpr uint32_t CONVERSION_TIMEOUT_ID = 0;
 
+// Copying the scratch pad to the EEPROM takes up to 10 ms, the sensor must not be disturbed meanwhile
+static constexpr uint32_t EEPROM_WRITE_MS = 20;
+
 static const uint8_t DALLAS_MODEL_DS18S20 = 0x10;
 static const uint8_t DALLAS_MODEL_DS18B20 = 0x28;
 static const uint8_t DALLAS_COMMAND_START_CONVERSION = 0x44;
 static const uint8_t DALLAS_COMMAND_READ_SCRATCH_PAD = 0xBE;
 static const uint8_t DALLAS_COMMAND_WRITE_SCRATCH_PAD = 0x4E;
 static const uint8_t DALLAS_COMMAND_COPY_SCRATCH_PAD = 0x48;
+static constexpr uint8_t RESOLUTION_MASK = 0x60;  // In the configuration byte
 
 uint16_t DallasTemperatureSensor::millis_to_wait_for_conversion_() const {
   switch (this->resolution_) {
@@ -40,9 +44,30 @@ void DallasTemperatureSensor::dump_config() {
 }
 
 void DallasTemperatureSensor::update() {
-  if (this->address_ == 0)
-    return;
+  if (this->address_ == 0) {
+    if (!this->find_late_address_()) {
+      this->status_set_warning(LOG_STR("no sensor selected"));
+      this->publish_state(NAN);
+      return;
+    }
+    char address_buf[format_hex_prefixed_size(sizeof(uint64_t))];
+    ESP_LOGI(TAG, "'%s': Found sensor %s", LOG_STR_ARG(this->get_log_name()),
+             format_hex_prefixed_to(address_buf, this->address_));
+  }
 
+  if (this->configured_) {
+    this->start_conversion_();
+    return;
+  }
+  // The sensor did not answer in setup()
+  if (!this->configure_()) {
+    this->publish_state(NAN);
+    return;
+  }
+  this->set_timeout(CONVERSION_TIMEOUT_ID, EEPROM_WRITE_MS, [this] { this->start_conversion_(); });
+}
+
+void DallasTemperatureSensor::start_conversion_() {
   this->status_clear_warning();
 
   this->send_command_(DALLAS_COMMAND_START_CONVERSION);
@@ -73,17 +98,19 @@ bool DallasTemperatureSensor::read_scratch_pad_() {
 }
 
 void DallasTemperatureSensor::setup() {
-  if (!this->check_address_or_index_())
-    return;
-  if (!this->read_scratch_pad_())
-    return;
-  if (!this->check_scratch_pad_())
-    return;
+  if (this->check_address_or_index_())
+    this->configure_();
+}
+
+bool DallasTemperatureSensor::configure_() {
+  if (!this->read_scratch_pad_() || !this->check_scratch_pad_())
+    return false;
 
   if ((this->address_ & 0xff) == DALLAS_MODEL_DS18S20) {
     // DS18S20 doesn't support resolution.
     ESP_LOGW(TAG, "DS18S20 doesn't support setting resolution");
-    return;
+    this->configured_ = true;
+    return true;
   }
 
   uint8_t res;
@@ -103,18 +130,43 @@ void DallasTemperatureSensor::setup() {
       break;
   }
 
-  if (this->scratch_pad_[4] == res)
-    return;
-  this->scratch_pad_[4] = res;
+  if ((this->scratch_pad_[4] != res || this->eeprom_pending_) && !this->write_resolution_(res))
+    return false;
+  this->configured_ = true;
+  return true;
+}
 
-  if (this->send_command_(DALLAS_COMMAND_WRITE_SCRATCH_PAD)) {
-    this->bus_->write8(this->scratch_pad_[2]);  // high alarm temp
-    this->bus_->write8(this->scratch_pad_[3]);  // low alarm temp
-    this->bus_->write8(this->scratch_pad_[4]);  // resolution
+bool DallasTemperatureSensor::write_resolution_(uint8_t config) {
+  const uint8_t high_alarm = this->scratch_pad_[2];
+  const uint8_t low_alarm = this->scratch_pad_[3];
+  this->eeprom_pending_ = true;
+  for (uint8_t attempt = 0; attempt < 2; attempt++) {
+    if (!this->send_command_(DALLAS_COMMAND_WRITE_SCRATCH_PAD)) {
+      this->status_set_warning(LOG_STR("setting resolution failed"));
+      return false;
+    }
+    this->bus_->write8(high_alarm);
+    this->bus_->write8(low_alarm);
+    this->bus_->write8(config);
+
+    // The bus does not report a lost write
+    if (!this->read_scratch_pad_() || !this->check_scratch_pad_())
+      return false;
+    if (this->scratch_pad_[2] == high_alarm && this->scratch_pad_[3] == low_alarm &&
+        (this->scratch_pad_[4] & RESOLUTION_MASK) == (config & RESOLUTION_MASK)) {
+      // write value to EEPROM
+      if (!this->send_command_(DALLAS_COMMAND_COPY_SCRATCH_PAD)) {
+        this->status_set_warning(LOG_STR("storing resolution failed"));
+        return false;
+      }
+      this->eeprom_pending_ = false;
+      return true;
+    }
   }
-
-  // write value to EEPROM
-  this->send_command_(DALLAS_COMMAND_COPY_SCRATCH_PAD);
+  this->eeprom_pending_ = false;
+  ESP_LOGW(TAG, "'%s': The sensor did not accept the settings, readings may be delayed",
+           LOG_STR_ARG(this->get_log_name()));
+  return true;
 }
 
 bool DallasTemperatureSensor::check_scratch_pad_() {
