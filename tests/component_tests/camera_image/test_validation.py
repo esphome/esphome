@@ -54,7 +54,8 @@ def _validate_final(
     set_core_config(
         PlatformFramework.ESP32_IDF, full_config=_full_config(**camera_options)
     )
-    return camera_image.FINAL_VALIDATE_SCHEMA(config)
+    camera_image.FINAL_VALIDATE_SCHEMA(config)
+    return config
 
 
 def test_defaults(set_core_config: Callable[..., None]) -> None:

@@ -180,7 +180,7 @@ def _output_size(config: ConfigType) -> tuple[int, int]:
     return width, height
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     """Check the options that depend on the referenced camera's configuration."""
     camera_config = fv.get_declaring_config(config[CONF_CAMERA_ID])
 
@@ -269,7 +269,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
             "image with 'resize' or 'crop'",
             width * height * _BYTES_PER_PIXEL[config[CONF_TYPE]],
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
