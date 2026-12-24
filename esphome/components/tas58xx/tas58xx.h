@@ -133,8 +133,7 @@ static constexpr uint8_t TAS58XX_CHANNEL_RIGHT = 1;
 
 struct RawBiquad {
   std::array<uint32_t, 5> words;
-  std::array<uint8_t, 2> bq;  // BQ number per channel, NO_BQ where it does not apply
-  uint8_t channels_to_write;  // Bit per channel: 1 << TAS58XX_CHANNEL_LEFT or _RIGHT
+  std::array<uint8_t, 2> bq;  // BQ number per channel (0-14 for BQ1-BQ15), NO_BQ where it does not apply
 };
 #endif
 
@@ -156,10 +155,8 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
 #ifdef USE_TAS58XX_DSP_FILTERS
   /// Writes pending EQ items in Play, one per call; disabled while nothing is pending
   void loop() override;
-  /// Codegen only: storage for every raw biquad, before add_raw_biquad
-  void set_raw_biquad_storage(std::span<RawBiquad> storage) { this->raw_biquads_.init(storage); }
-  /// Codegen only: add a raw biquad; left_bq / right_bq 0-14 (BQ1-BQ15), or NO_BQ for a channel it does not apply to
-  void add_raw_biquad(uint8_t left_bq, uint8_t right_bq, const std::array<uint32_t, 5> &words);
+  /// Codegen only: the raw biquads, a table in flash
+  void set_raw_biquads(std::span<const RawBiquad> biquads) { this->raw_biquads_ = biquads; }
   /// Codegen only: DSP biquads used on each channel, for the logs
   void set_raw_biquad_counts(uint8_t left, uint8_t right) {
     this->raw_biquads_left_ = left;
@@ -258,7 +255,8 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   void eq_write_failed_(const LogString *message = nullptr);
   void stop_eq_loop_();
 
-  StaticFixedVector<RawBiquad> raw_biquads_;
+  std::span<const RawBiquad> raw_biquads_;
+  std::array<uint32_t, 2> biquads_to_write_{};  // Per channel, one bit for each entry of raw_biquads_
 #endif
 
   const ModelInfo *model_;

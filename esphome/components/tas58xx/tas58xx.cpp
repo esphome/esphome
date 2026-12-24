@@ -353,18 +353,13 @@ void TAS58xx::write_dsp_() {
 }
 
 #ifdef USE_TAS58XX_DSP_FILTERS
-void TAS58xx::add_raw_biquad(uint8_t left_bq, uint8_t right_bq, const std::array<uint32_t, 5> &words) {
-  this->raw_biquads_.push_back(RawBiquad{words, {left_bq, right_bq}, 0});
-}
-
 void TAS58xx::mark_eq_pending_() {
   this->eq_control_written_ = this->raw_biquads_.empty();
   this->eq_force_mute_ = !this->raw_biquads_.empty();
-  for (auto &biquad : this->raw_biquads_) {
-    biquad.channels_to_write = 0;
+  for (size_t index = 0; index < this->raw_biquads_.size(); index++) {
     for (const uint8_t channel : {TAS58XX_CHANNEL_LEFT, TAS58XX_CHANNEL_RIGHT}) {
-      if (biquad.bq[channel] != NO_BQ)
-        biquad.channels_to_write |= 1 << channel;
+      if (this->raw_biquads_[index].bq[channel] != NO_BQ)
+        this->biquads_to_write_[channel] |= uint32_t{1} << index;
     }
   }
 }
@@ -378,13 +373,8 @@ void TAS58xx::restart_eq_write_() {
 }
 
 bool TAS58xx::eq_pending_() const {
-  if (!this->eq_control_written_)
-    return true;
-  for (const auto &biquad : this->raw_biquads_) {
-    if (biquad.channels_to_write != 0)
-      return true;
-  }
-  return false;
+  return !this->eq_control_written_ || this->biquads_to_write_[TAS58XX_CHANNEL_LEFT] != 0 ||
+         this->biquads_to_write_[TAS58XX_CHANNEL_RIGHT] != 0;
 }
 
 void TAS58xx::biquad_location_(uint8_t channel, uint8_t bq, uint8_t &page, uint8_t &reg) const {
@@ -421,14 +411,16 @@ bool TAS58xx::write_next_eq_item_() {
     return true;
   }
   for (const uint8_t channel : {TAS58XX_CHANNEL_LEFT, TAS58XX_CHANNEL_RIGHT}) {
-    const uint8_t pending = 1 << channel;
+    uint32_t &pending = this->biquads_to_write_[channel];
     uint8_t bytes[TAS58XX_BIQUADS_PER_WRITE * TAS58XX_BIQUAD_BYTES];
     uint8_t *out = bytes;
     uint8_t first_bq = 0;
     uint8_t count = 0;
-    for (auto &biquad : this->raw_biquads_) {
-      if (!(biquad.channels_to_write & pending))
+    for (size_t index = 0; index < this->raw_biquads_.size(); index++) {
+      const uint32_t mask = uint32_t{1} << index;
+      if (!(pending & mask))
         continue;
+      const RawBiquad &biquad = this->raw_biquads_[index];
       if (count == 0)
         first_bq = biquad.bq[channel];
       // One write holds biquads that follow each other in DSP memory
@@ -436,7 +428,7 @@ bool TAS58xx::write_next_eq_item_() {
         break;
       for (const uint32_t word : biquad.words)
         out = put_be32(out, word);
-      biquad.channels_to_write &= ~pending;  // A failed write marks every item pending again
+      pending &= ~mask;  // A failed write marks every item pending again
       count++;
     }
     if (count != 0)

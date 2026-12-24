@@ -168,11 +168,20 @@ class DspBus final : public i2c::I2CBus {
 class TestTAS58xx final : public TAS58xx {
  public:
   explicit TestTAS58xx(const ModelInfo *model) : TAS58xx(model) {}
+  // Add a row to the table that codegen writes
+  void add_raw_biquad(uint8_t left_bq, uint8_t right_bq, const std::array<uint32_t, 5> &words) {
+    this->biquads_[this->biquad_count_++] = RawBiquad{words, {left_bq, right_bq}};
+    this->set_raw_biquads({this->biquads_.data(), this->biquad_count_});
+  }
   bool eq_force_mute() const { return this->eq_force_mute_; }
   bool eq_pending() const { return this->eq_pending_(); }
   bool write_dsp_bytes(uint8_t book, uint8_t page, uint8_t reg, const uint8_t *data, uint8_t length) {
     return this->write_dsp_bytes_(book, page, reg, data, length);
   }
+
+ protected:
+  std::array<RawBiquad, 2 * TAS58XX_BIQUADS_PER_CHANNEL> biquads_{};
+  size_t biquad_count_{0};
 };
 
 // An amplifier on a DspBus, set up and with its clocks running
@@ -180,7 +189,6 @@ struct Amp {
   explicit Amp(const ModelInfo *model) : amp(model) {
     this->amp.set_i2c_bus(&this->bus);
     this->amp.set_i2c_address(0x2D);
-    this->amp.set_raw_biquad_storage(this->biquad_storage);
   }
   // setup() as the application runs it
   void setup() {
@@ -204,7 +212,6 @@ struct Amp {
   }
 
   DspBus bus;
-  std::array<RawBiquad, 2 * TAS58XX_BIQUADS_PER_CHANNEL> biquad_storage{};
   TestTAS58xx amp;
 };
 

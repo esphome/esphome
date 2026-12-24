@@ -18,7 +18,10 @@ from tests.component_tests.types import SetCoreConfigCallable
 FLAT = [1.0, 0.0, 0.0, 0.0, 0.0]
 CUT = [0.99980853, -1.99894535, 0.99915382, 1.99894535, -0.99896235]  # 63 Hz -4 dB Q 5
 BOOST = [1.00563275, -1.97418004, 0.97022009, 1.97418004, -0.97585284]
-ADD = re.compile(r"(\w+)->add_raw_biquad\((\d+), (\d+), \{([^}]*)\}\);")
+TABLE = re.compile(
+    r"static const tas58xx::RawBiquad (\w+)_raw_biquads\w*\[\] = (.*?);", re.DOTALL
+)
+ROW = re.compile(r"\.words = \{([^}]*)\},\s*\.bq = \{(\d+), (\d+)\}")
 
 
 def _config(*entries: dict, dac_mode: str = "btl") -> dict:
@@ -76,19 +79,20 @@ def test_words_are_used_as_given() -> None:
     assert audio_dac.raw_biquad_words(entry) == words
 
 
-def test_placement_and_generated_calls(
+def test_placement_and_generated_table(
     generate_main: Callable[[str | Path], str],
 ) -> None:
-    """Each channel takes BQ1, BQ2 ... in YAML order; PBTL puts both on the left only; no calls without entries."""
+    """Each channel takes BQ1, BQ2 ... in YAML order; PBTL puts both on the left only; no table without entries."""
     main_cpp = generate_main(
         "tests/component_tests/tas58xx/test_tas58xx_raw_biquads.yaml"
     )
-    calls = [
-        (m[1], int(m[2]), int(m[3]), m[4].replace(" ", "").split(","))
-        for m in ADD.finditer(main_cpp)
+    rows = [
+        (table[1], int(row[2]), int(row[3]), row[1].replace(" ", "").split(","))
+        for table in TABLE.finditer(main_cpp)
+        for row in ROW.finditer(table[2])
     ]
     no = audio_dac.NO_BQ
-    assert [(amp, left, right) for amp, left, right, _ in calls] == [
+    assert [(amp, left, right) for amp, left, right, _ in rows] == [
         ("amp_btl", 0, 0),
         ("amp_btl", 1, no),
         ("amp_btl", no, 1),
@@ -96,15 +100,15 @@ def test_placement_and_generated_calls(
         ("amp_btl", 2, no),
         ("amp_pbtl", 0, no),
     ]
-    assert calls[0][3] == [f"0x{audio_dac.pack_coefficient(v):08X}" for v in CUT]
-    assert calls[4][3] == [
+    assert rows[0][3] == [f"0x{audio_dac.pack_coefficient(v):08X}" for v in CUT]
+    assert rows[4][3] == [
         "0x07FB2FA0",
         "0xF00E1A3C",
         "0x07F6BBBD",
         "0x0FF1E5C4",
         "0xF80E14A4",
     ]
-    assert calls[5][3] == [
+    assert rows[5][3] == [
         "0x08000000",
         "0x00000000",
         "0x00000000",
@@ -116,9 +120,8 @@ def test_placement_and_generated_calls(
     assert "amp_pbtl->set_raw_biquad_counts(1, 0);" in main_cpp
     assert "amp_none->set_raw_biquad_counts(" not in main_cpp
     assert "USE_TAS58XX_DSP_FILTERS" in {define.name for define in CORE.defines}
-    # Static storage sized to the entries; none without entries
-    assert "amp_btl->set_raw_biquad_storage(" in main_cpp
-    assert "amp_none->set_raw_biquad_storage(" not in main_cpp
+    assert "amp_btl->set_raw_biquads(" in main_cpp
+    assert "amp_none->set_raw_biquads(" not in main_cpp
 
 
 def test_no_raw_biquad_code_without_entries(
@@ -129,8 +132,7 @@ def test_no_raw_biquad_code_without_entries(
         "tests/component_tests/tas58xx/test_tas58xx_activate_switch.yaml"
     )
     assert "set_raw_biquad_counts" not in main_cpp
-    assert "add_raw_biquad" not in main_cpp
-    assert "set_raw_biquad_storage" not in main_cpp
+    assert "set_raw_biquads" not in main_cpp
     assert "USE_TAS58XX_DSP_FILTERS" not in {define.name for define in CORE.defines}
 
 
