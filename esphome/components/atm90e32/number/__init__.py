@@ -24,6 +24,27 @@ ATM90E32Number = atm90e32_ns.class_(
 CONF_REFERENCE_CURRENT = "reference_current"
 
 
+def validate_number_range(config):
+    """Reject ranges the Home Assistant number entity cannot render.
+
+    An empty or inverted span has no usable value in between and a non-positive
+    step cannot step at all, which shows up as a broken entity at runtime
+    instead of a config error.
+    """
+    if config[CONF_MAX_VALUE] <= config[CONF_MIN_VALUE]:
+        raise cv.Invalid(
+            f"max_value ({config[CONF_MAX_VALUE]}) must be greater than "
+            f"min_value ({config[CONF_MIN_VALUE]})"
+        )
+    # not (step > 0) also catches NaN, which every comparison lets through
+    if not config[CONF_STEP] > 0:
+        raise cv.Invalid(
+            f"step ({config[CONF_STEP]}) must be greater than 0; the entity "
+            "cannot step between values"
+        )
+    return config
+
+
 REFERENCE_VOLTAGE_PHASE_SCHEMA = cv.All(
     cv.Schema(
         {
@@ -39,7 +60,8 @@ REFERENCE_VOLTAGE_PHASE_SCHEMA = cv.All(
             entity_category=ENTITY_CATEGORY_CONFIG,
             icon="mdi:power-plug",
         )
-    )
+    ),
+    validate_number_range,
 )
 
 
@@ -58,7 +80,8 @@ REFERENCE_CURRENT_PHASE_SCHEMA = cv.All(
             entity_category=ENTITY_CATEGORY_CONFIG,
             icon="mdi:home-lightning-bolt",
         )
-    )
+    ),
+    validate_number_range,
 )
 
 
