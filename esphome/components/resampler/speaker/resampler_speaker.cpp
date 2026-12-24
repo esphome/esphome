@@ -240,6 +240,9 @@ void ResamplerSpeaker::set_start_error_(esp_err_t err) {
   }
 }
 
+// Guards ring_buffer_, which the resampler task replaces while play() and has_buffered_data() lock it
+static Mutex ring_buffer_lock;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 size_t ResamplerSpeaker::play(const uint8_t *data, size_t length, TickType_t ticks_to_wait) {
   if (this->is_stopped()) {
     this->start();
@@ -249,7 +252,7 @@ size_t ResamplerSpeaker::play(const uint8_t *data, size_t length, TickType_t tic
   if ((this->output_speaker_->is_running()) && (!this->requires_resampling_())) {
     bytes_written = this->output_speaker_->play(data, length, ticks_to_wait);
   } else {
-    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->ring_buffer_.lock();
+    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = locked_lock(ring_buffer_lock, this->ring_buffer_);
     if (temp_ring_buffer != nullptr) {
       // Only write to the ring buffer if the reference is valid
       bytes_written = temp_ring_buffer->write_without_replacement(data, length, ticks_to_wait);
@@ -321,7 +324,7 @@ void ResamplerSpeaker::drain() { this->send_command_(ResamplingEventGroupBits::C
 bool ResamplerSpeaker::has_buffered_data() const {
   bool has_ring_buffer_data = false;
   if (this->requires_resampling_()) {
-    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->ring_buffer_.lock();
+    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = locked_lock(ring_buffer_lock, this->ring_buffer_);
     if (temp_ring_buffer != nullptr) {
       has_ring_buffer_data = (temp_ring_buffer->available() > 0);
     }
@@ -378,7 +381,7 @@ void ResamplerSpeaker::resample_task(void *params) {
       if (temp_ring_buffer == nullptr) {
         err = ESP_ERR_NO_MEM;
       } else {
-        this_resampler->ring_buffer_ = temp_ring_buffer;
+        locked_replace(ring_buffer_lock, this_resampler->ring_buffer_, temp_ring_buffer);
         resampler->add_source(this_resampler->ring_buffer_);
 
         this_resampler->output_speaker_->set_audio_stream_info(this_resampler->target_stream_info_);
