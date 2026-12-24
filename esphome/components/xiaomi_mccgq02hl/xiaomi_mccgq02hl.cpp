@@ -1,5 +1,5 @@
 #include "xiaomi_mccgq02hl.h"
-#include "esphome/components/ble_device_base/ble_aes_ccm.h"
+#include "esphome/components/aes_ccm/aes_ccm.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
@@ -81,9 +81,8 @@ bool XiaomiMCCGQ02HL::decrypt_(const uint8_t *frame, size_t size, size_t offset,
   memcpy(nonce + MAC_ADDRESS_SIZE, frame + 2, 3);                             // product id + frame count
   memcpy(nonce + MAC_ADDRESS_SIZE + 3, frame + size - ENCRYPTED_TRAILER, 3);  // extended counter
   static constexpr uint8_t AUTH_DATA[1] = {0x11};
-  return ble_device_base::aes_ccm_auth_decrypt(this->bindkey_, nonce, sizeof(nonce), AUTH_DATA, sizeof(AUTH_DATA),
-                                               frame + offset, size - offset - ENCRYPTED_TRAILER, plaintext,
-                                               frame + size - MIC_SIZE, MIC_SIZE);
+  return aes_ccm::auth_decrypt(this->bindkey_, nonce, sizeof(nonce), AUTH_DATA, sizeof(AUTH_DATA), frame + offset,
+                               size - offset - ENCRYPTED_TRAILER, plaintext, frame + size - MIC_SIZE, MIC_SIZE);
 }
 
 bool XiaomiMCCGQ02HL::parse_service_data_(const std::vector<uint8_t> &data, Reading &reading) {
