@@ -9,6 +9,7 @@ from esphome.components.esp32_camera import (
     CONF_JPEG_CHROMA_SUBSAMPLING,
     DOMAIN as ESP32_CAMERA_DOMAIN,
     FRAME_SIZES,
+    configured_jpeg_chroma_subsampling,
 )
 import esphome.config_validation as cv
 from esphome.const import (
@@ -100,7 +101,7 @@ def _final_validate(config: ConfigType) -> None:
             f"format in '{ESP32_CAMERA_DOMAIN}:'"
         )
     # RFC 2435 types 0 and 1 cover only 4:2:2 and 4:2:0 frames.
-    if camera.get(CONF_JPEG_CHROMA_SUBSAMPLING) == "4:4:4":
+    if configured_jpeg_chroma_subsampling() == "4:4:4":
         raise cv.Invalid(
             f"{DOMAIN} cannot stream '{CONF_JPEG_CHROMA_SUBSAMPLING}: \"4:4:4\"', use "
             f'"4:2:2" or "4:2:0" in \'{ESP32_CAMERA_DOMAIN}:\''

@@ -437,6 +437,11 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
+def configured_jpeg_chroma_subsampling() -> str | None:
+    """The `jpeg_chroma_subsampling` of the camera, for final validation in other components."""
+    return fv.full_config.get().get(DOMAIN, {}).get(CONF_JPEG_CHROMA_SUBSAMPLING)
+
+
 def _final_validate(config: ConfigType) -> None:
     # Check psram requirement for non-JPEG formats
     if (
