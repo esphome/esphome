@@ -343,9 +343,9 @@ TEST(LockedSharedPointerTest, ReplaceReleasesTheOldValueAfterTheLock) {
   struct Probe {
     bool *lock_free_at_destruction;
     ~Probe() {
-      *this->lock_free_at_destruction = shared_pointer_lock().try_lock();
+      *this->lock_free_at_destruction = internal::shared_pointer_lock().try_lock();
       if (*this->lock_free_at_destruction)
-        shared_pointer_lock().unlock();
+        internal::shared_pointer_lock().unlock();
     }
   };
   bool lock_free_at_destruction = false;
@@ -355,7 +355,9 @@ TEST(LockedSharedPointerTest, ReplaceReleasesTheOldValueAfterTheLock) {
   EXPECT_EQ(pointer, nullptr);
   EXPECT_TRUE(weak.expired());
   EXPECT_TRUE(lock_free_at_destruction);
+}
 
+TEST(LockedSharedPointerTest, ReplaceWeakFromShared) {
   std::weak_ptr<int> target;
   auto value = std::make_shared<int>(3);
   locked_replace(target, value);
