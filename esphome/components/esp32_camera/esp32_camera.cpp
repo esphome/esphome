@@ -666,7 +666,7 @@ bool ESP32Camera::trigger_focus() {
   // After a failed restart the driver is down and the state below is stale
   if (!this->supports_autofocus() || this->driver_restart_pending_ || this->init_error_ != ESP_OK)
     return false;
-  // One scope for the upload and the trigger, a nested one would restore the default too early
+  // One scope covers the firmware upload and the trigger
   watchdog::WatchdogManager wdm(ESP32_CAMERA_AF_WATCHDOG_MS);
   if (this->af_state_ != AutofocusState::AUTOFOCUS_STATE_LOADED && !this->load_autofocus_())
     return false;
