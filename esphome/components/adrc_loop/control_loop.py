@@ -195,8 +195,9 @@ def _validate_adrc(config: ConfigType) -> ConfigType:
             f"{control_loop.ms_text(_min_response_ms(buffered, h, factor, 1.0))} "
             f"for a "
             f"'{CONF_DELAY}' of {buffered:g}s with this '{CONF_UPDATE_INTERVAL}', otherwise the loop oscillates if "
-            f"the plant reacts twice as strongly as '{CONF_GAIN}' says; about 4 times '{CONF_DELAY}' is a good "
-            f"start, and a shorter '{CONF_UPDATE_INTERVAL}' helps",
+            f"the plant reacts twice as strongly as '{CONF_GAIN}' says; "
+            f"{control_loop.ms_text(_min_response_ms(buffered, h, factor, WARN_DELAY_SHARE))} or more is "
+            f"recommended, and a shorter '{CONF_UPDATE_INTERVAL}' helps",
             path=[CONF_RESPONSE_TIME],
         )
     if not _delay_fits(buffered, h, factor, WARN_DELAY_SHARE, response):

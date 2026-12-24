@@ -372,6 +372,44 @@ void check_dead_time_wrong_gain(float factor) {
 TEST(ADRCTest, DeadTimeWithGainTimesTwoStaysStable) { check_dead_time_wrong_gain(2.0f); }
 TEST(ADRCTest, DeadTimeWithGainTimesHalfStaysStable) { check_dead_time_wrong_gain(0.5f); }
 
+/// A plant that settles by itself, with values from step tests on a real water circuit (pump speed to outlet
+/// temperature): dead time 60 s, gain 0.097 and 0.077 K/s, time constant 357 and 666 s for a step up and down. The
+/// controller is set from the test: gain 0.1, response time 250 s, delay 60 s. A load of 0.02 K/s, which would move the
+/// value by 7 to 13 K at a fixed output, must stay below 3 K and be below 1 K again within 20 min.
+void check_step_test_plant(float gain, float time_constant, size_t dead_time) {
+  const float wc = 1.0f / 250.0f;
+  TestADRC c(-0.1f, wc, 4.0f * wc, 60);
+  const float heat = gain * 0.45f;  // settled at 45 % output
+  Plant p(65.0f, heat, -gain, dead_time, 0.45f);
+  for (int t = 0; t < 1500; t++)  // fixed output, so that the estimate knows the heat before the controller takes over
+    c.track(p.y, 65.0f, 0.45f, 1.0f, true);
+  float peak = 0.0f, late = 0.0f;
+  int back = 0;
+  for (int t = 0; t < 6000; t++) {
+    const float load = t >= 600 ? 0.02f : 0.0f;
+    p.d = heat + load - (p.y - 65.0f) / time_constant;
+    p.step(c.update(std::round(p.y * 16.0f) / 16.0f, 65.0f, 1.0f, true), 1.0f);  // sensor steps of 1/16 K
+    const float error = std::fabs(p.y - 65.0f);
+    peak = std::fmax(peak, error);
+    if (error > 1.0f)
+      back = t + 1 - 600;
+    if (t >= 4200)
+      late = std::fmax(late, error);
+  }
+  EXPECT_LT(peak, 3.0f);
+  EXPECT_LT(back, 1200);
+  EXPECT_LT(late, 0.1f);
+}
+TEST(ADRCTest, StepTestPlantRejectsLoad) {
+  check_step_test_plant(0.097f, 357.0f, 60);
+  check_step_test_plant(0.077f, 666.0f, 60);
+}
+TEST(ADRCTest, StepTestPlantWithWrongValuesRejectsLoad) {
+  check_step_test_plant(0.194f, 357.0f, 60);
+  check_step_test_plant(0.0485f, 357.0f, 60);
+  check_step_test_plant(0.097f, 357.0f, 90);
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Time steps: sub-steps, sample times above the step limit, jitter, gaps
 

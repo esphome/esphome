@@ -10,7 +10,7 @@ namespace esphome::adrc_loop {
 /// A control loop with a first-order ADRC (platform adrc_loop of control_loop).
 class ADRCLoop final : public control_loop::ControlLoop {
  public:
-  explicit ADRCLoop(sensor::Sensor *sensor) : ControlLoop(sensor) { this->method_ = &this->adrc_; }
+  explicit ADRCLoop(sensor::Sensor *sensor) : ControlLoop(sensor, &this->adrc_) {}
 
   /// b0 with sign (dy/dt per unit of output), wc and wo in 1/s; see ADRC::set_gains(). Code generation only, like the
   /// setters below: a value the core rejects makes the component fail in setup() (see ControlLoop::config_ok_).
