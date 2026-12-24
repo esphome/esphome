@@ -14,23 +14,23 @@ KEY = "7E1C93A05BD2468F0E39C7614DB8F225"
 
 def _suggested_key() -> str:
     with pytest.raises(cv.Invalid) as error:
-        homematicip.CONFIG_SCHEMA({"devices": [{"address": 1}]})
+        homematicip.CONFIG_SCHEMA({"devices": [{"number": 1}]})
     return re.search(r"network_key: ([0-9a-f]{32})\n", str(error.value.msg))[1]
 
 
 def test_a_missing_network_key_suggests_a_new_one_each_time() -> None:
     first, second = _suggested_key(), _suggested_key()
     assert first != second
-    config = {"network_key": first, "devices": [{"address": 1}]}
+    config = {"network_key": first, "devices": [{"number": 1}]}
     assert homematicip.CONFIG_SCHEMA(config)["network_key"] == first.upper()
 
 
 @pytest.mark.parametrize(
-    ("addresses", "match"),
+    ("numbers", "match"),
     [([1, 1], "of its own"), ([0], "at least 1"), ([256], "at most 255"), ([], "")],
 )
-def test_wrong_addresses_are_refused(addresses: list[int], match: str) -> None:
-    devices = [{"address": address} for address in addresses]
+def test_wrong_numbers_are_refused(numbers: list[int], match: str) -> None:
+    devices = [{"number": number} for number in numbers]
     with pytest.raises(cv.Invalid, match=match):
         homematicip.CONFIG_SCHEMA({"network_key": KEY, "devices": devices})
 

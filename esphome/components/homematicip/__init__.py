@@ -14,7 +14,7 @@ from esphome.components.packet_interface import (
 )
 from esphome.components.packet_interface.layers import CONF_ADDRESSING, STACK_ORDER
 import esphome.config_validation as cv
-from esphome.const import CONF_ADDRESS, CONF_CODE, CONF_DEVICES, CONF_ID, CONF_TIME_ID
+from esphome.const import CONF_CODE, CONF_DEVICES, CONF_ID, CONF_NUMBER, CONF_TIME_ID
 from esphome.core import HexInt
 from esphome.types import ConfigType
 
@@ -49,8 +49,8 @@ def _suggest_network_key(config: ConfigType) -> ConfigType:
 
 
 def _validate_unique(devices: list[ConfigType]) -> list[ConfigType]:
-    if len({device[CONF_ADDRESS] for device in devices}) < len(devices):
-        raise cv.Invalid("Each device needs an address of its own")
+    if len({device[CONF_NUMBER] for device in devices}) < len(devices):
+        raise cv.Invalid("Each device needs a number of its own")
     return devices
 
 
@@ -66,7 +66,7 @@ CONFIG_SCHEMA = cv.All(
                 cv.ensure_list(
                     {
                         cv.GenerateID(): cv.declare_id(Device),
-                        cv.Required(CONF_ADDRESS): cv.int_range(1, MAX_DEVICES),
+                        cv.Required(CONF_NUMBER): cv.int_range(1, MAX_DEVICES),
                     }
                 ),
                 cv.Length(min=1),
@@ -103,7 +103,7 @@ async def to_code(config: ConfigType) -> None:
         config, interface, clock, HexInt(address), cg.ArrayInitializer(*network_key)
     )
     for device in config[CONF_DEVICES]:
-        var = cg.new_Pvariable(device[CONF_ID], HexInt(address + device[CONF_ADDRESS]))
+        var = cg.new_Pvariable(device[CONF_ID], HexInt(address + device[CONF_NUMBER]))
         cg.add(_register_device(hub, var))
 
 
@@ -112,11 +112,11 @@ automation.register_apply_action(
     cv.Schema(
         {
             cv.GenerateID(): cv.use_id(HomematicIP),
-            cv.Required(CONF_ADDRESS): cv.templatable(cv.int_range(1, MAX_DEVICES)),
+            cv.Required(CONF_NUMBER): cv.templatable(cv.int_range(1, MAX_DEVICES)),
             cv.Required(CONF_CODE): cv.templatable(cv.sensitive(cv.string_strict)),
         }
     ),
     automation.ApplyCall(
-        "pair({}, {})", ((CONF_ADDRESS, cg.uint32), (CONF_CODE, cg.std_string))
+        "pair({}, {})", ((CONF_NUMBER, cg.uint32), (CONF_CODE, cg.std_string))
     ),
 )

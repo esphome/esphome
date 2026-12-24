@@ -31,9 +31,9 @@ homematicip:
   network_key: 7E1C93A05BD2468F0E39C7614DB8F225
   devices:
     - id: homematicip_light
-      address: 1
+      number: 1
     - id: homematicip_other_light
-      address: 2
+      number: 2
 
 switch:
   - platform: homematicip
@@ -48,8 +48,8 @@ button:
     name: Pair office light
     on_press:
       - homematicip.pair:
-          address: 1
+          number: 1
           code: XX01SG3014F711A000000000000001DLK00112233445566778899AABBCCDDEEFF
       - homematicip.pair:
-          address: !lambda return 2;
+          number: !lambda return 2;
           code: !lambda return "XX01SG3014F711A000000000000002DLKFFEEDDCCBBAA99887766554433221100";

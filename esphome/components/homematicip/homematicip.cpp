@@ -255,10 +255,10 @@ void HomematicIP::receive_pairing_request_(const Frame &frame, uint32_t now) {
   }
 }
 
-void HomematicIP::pair(uint32_t address, const std::string &code) {
-  auto *const device = std::ranges::find(this->devices_, this->address_ + address, &Device::address_);
+void HomematicIP::pair(uint32_t number, const std::string &code) {
+  auto *const device = std::ranges::find(this->devices_, this->address_ + number, &Device::address_);
   if (device == this->devices_.end()) {
-    ESP_LOGE(TAG, "No device with the address %" PRIu32 " is in the configuration", address);
+    ESP_LOGE(TAG, "Device %" PRIu32 " is not in the configuration", number);
     return;
   }
   // 4 characters, "SG", 24 hexadecimal digits, "DLK" and 32 of them
@@ -269,7 +269,7 @@ void HomematicIP::pair(uint32_t address, const std::string &code) {
     ESP_LOGE(TAG, "This is not the text of the QR code on a Homematic IP device");
     return;
   }
-  ESP_LOGI(TAG, "Device %" PRIu32 ": waiting for it to ask to be paired", address);
+  ESP_LOGI(TAG, "Device %" PRIu32 ": waiting for it to ask to be paired", number);
   this->pairing_device_ = *device;
   this->pairing_sgtin_ = sgtin;
   this->pairing_key_ = key;

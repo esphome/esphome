@@ -80,8 +80,8 @@ class HomematicIP final : public Component {
   void setup() override;
   void loop() override;
   void dump_config() override;
-  /// Lets a device join in the next minutes, with its address in the configuration and the text of its QR code.
-  void pair(uint32_t address, const std::string &code);
+  /// Lets a device join in the next minutes, with its number in the configuration and the text of its QR code.
+  void pair(uint32_t number, const std::string &code);
 
   SLOT_LIST(Device, devices_, register_device, HOMEMATICIP_DEVICE_COUNT)
 
@@ -117,7 +117,7 @@ class HomematicIP final : public Component {
   Task current_task_(const Device &device) const {
     return this->exchange_.device == &device ? this->exchange_.task : Task::TASK_NONE;
   }
-  /// The address of the device in the configuration
+  /// The number of the device in the configuration
   uint32_t number_(const Device &device) const { return device.address_ - this->address_; }
 
   void schedule_reply_(const Frame &frame, uint32_t at);
