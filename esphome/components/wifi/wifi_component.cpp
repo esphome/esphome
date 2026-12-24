@@ -1734,16 +1734,18 @@ __attribute__((noinline)) static void log_scan_result(const WiFiScanResult &res)
 
 void WiFiComponent::check_scanning_finished(uint32_t now) {
   if (!this->scan_done_) {
-    const uint32_t elapsed = now - this->action_started_;
-    if (elapsed > WIFI_SCAN_TIMEOUT_MS) {
+    // Signed: a trigger earlier in this loop pass can start the scan after now
+    const int32_t elapsed = static_cast<int32_t>(now - this->action_started_);
+    if (elapsed > static_cast<int32_t>(WIFI_SCAN_TIMEOUT_MS)) {
       ESP_LOGE(TAG, "Scan timeout");
       this->retry_connect();
-    } else if (this->scan_retry_slot_ != 0 && elapsed >= this->scan_retry_slot_ * WIFI_SCAN_RETRY_INTERVAL_MS &&
+    } else if (this->scan_retry_slot_ != 0 &&
+               elapsed >= static_cast<int32_t>(this->scan_retry_slot_ * WIFI_SCAN_RETRY_INTERVAL_MS) &&
                !this->ota_hold_()) {
       // The next ask is at the next whole interval, never in a burst after a pause such as an OTA upload
       this->scan_retry_slot_ = elapsed / WIFI_SCAN_RETRY_INTERVAL_MS + 1;
       if (this->wifi_scan_start_(this->passive_scan_)) {
-        ESP_LOGD(TAG, "Scan started, refused for %" PRIu32 " ms", elapsed);
+        ESP_LOGD(TAG, "Scan started, refused for %" PRId32 " ms", elapsed);
         this->scan_retry_slot_ = 0;
         this->action_started_ = now;  // the scan gets its whole timeout
       }

@@ -84,6 +84,20 @@ TEST_F(WiFiRetryPhaseTest, LoopAsksAgainForARefusedScanByItsOwnTime) {
   EXPECT_EQ(host_hooks.scans, 2);
 }
 
+TEST_F(WiFiRetryPhaseTest, ScanStartedAfterTheLoopTimeIsNotTimedOut) {
+  this->add_network_(make_ap("home"));
+  host_hooks.scan_start_ok = false;
+  // A trigger in this loop pass starts the scan after the loop's time was taken
+  const uint32_t loop_time = millis() - 10;
+  this->wifi_.start_scanning();
+
+  this->wifi_.check_scanning_finished(loop_time);
+  EXPECT_EQ(host_hooks.scans, 1);
+  this->wifi_.check_scanning_finished(loop_time + 10 + SCAN_RETRY_MS);
+  EXPECT_EQ(host_hooks.scans, 2);
+  EXPECT_EQ(host_hooks.connects, 0);
+}
+
 TEST_F(WiFiRetryPhaseTest, ScanThatStartsLateGetsItsWholeTimeout) {
   this->add_network_(make_ap("home"));
   host_hooks.scan_start_ok = false;
