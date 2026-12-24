@@ -258,9 +258,9 @@ void ESP32Camera::loop() {
   }
   if (now - this->last_update_ <= this->max_update_interval_)
     return;
-#ifdef USE_ESP32_CAMERA_CAPTURE
-  // Requests that arrive after this wait for the next frame, so none skip the capture
+  // Requests that arrive after this wait for the next frame, so none skip a capture or a conversion attempt
   const uint8_t requesters = this->single_requesters_.load();
+#ifdef USE_ESP32_CAMERA_CAPTURE
   if (this->advance_capture_(now, requesters))
     return;
 #endif
@@ -322,11 +322,7 @@ void ESP32Camera::loop() {
       free(jpg_buf);  // NOLINT(cppcoreguidelines-no-malloc)
     }
     if (fb == nullptr) {
-#ifdef USE_ESP32_CAMERA_CAPTURE
       this->conversion_failed_(now, requesters);
-#else
-      this->conversion_failed_(now, this->single_requesters_.load());
-#endif
       return;
     }
     this->failed_conversions_ = 0;
@@ -340,11 +336,7 @@ void ESP32Camera::loop() {
   }
 #endif
   // A request that arrives while this image is handed out is kept for the next frame
-#ifdef USE_ESP32_CAMERA_CAPTURE
   this->single_requesters_.fetch_and(static_cast<uint8_t>(~requesters));
-#else
-  const uint8_t requesters = this->single_requesters_.exchange(0);
-#endif
   this->current_image_ = std::make_shared<ESP32CameraImage>(fb, requesters | this->stream_requesters_);
 
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
@@ -372,7 +364,8 @@ void ESP32Camera::loop() {
 
 #ifdef USE_ESP32_CAMERA_JPEG_CONVERSION
 // A failed conversion waits like a delivered frame. After a few in a row the pending single requests end without a
-// picture, so a scene that never fits does not keep converting; streams keep trying.
+// picture, so a scene that never fits does not keep converting; streams keep trying. The count is shared, so a
+// single request that comes after failed stream frames may get fewer tries.
 void ESP32Camera::conversion_failed_(uint32_t now, uint8_t requesters) {
   this->last_update_ = now;
 #ifdef USE_ESP32_CAMERA_CAPTURE
