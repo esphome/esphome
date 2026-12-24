@@ -20,6 +20,7 @@
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/socket/socket.h"
+#include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/core/application.h"
 
 #include "common.h"
@@ -32,6 +33,7 @@ static constexpr size_t BIG_BUDGET = 1000;
 static constexpr uint32_t BINARY_SENSOR_KEY = 0x1001;
 static constexpr uint32_t SENSOR_KEY = 0x1002;
 static constexpr uint32_t INTERNAL_SENSOR_KEY = 0x1003;
+static constexpr uint32_t TEXT_SENSOR_KEY = 0x1004;
 
 class EntityIdentity : public EntityBase {
  public:
@@ -125,7 +127,7 @@ class EntityIteratorTest : public ::testing::Test {
           });
       pos = end;
       if (type == ListEntitiesDoneResponse::MESSAGE_TYPE || key == BINARY_SENSOR_KEY || key == SENSOR_KEY ||
-          key == INTERNAL_SENSOR_KEY)
+          key == INTERNAL_SENSOR_KEY || key == TEXT_SENSOR_KEY)
         types.push_back(type);
     }
     return types;
@@ -209,13 +211,13 @@ TEST_F(EntityIteratorTest, SendsEachStateAndSkipsInternalOnes) {
 // The large message goes out alone, and the next batch sends the one behind it
 TEST_F(EntityIteratorTest, AFirstMessageAboveThePacketLimitIsSentAlone) {
   this->connect_({});
-  const std::string name(2000, 'x');
-  binary_sensor::BinarySensor large;
-  EntityIdentity::configure(&large, name.c_str(), BINARY_SENSOR_KEY);
-  this->schedule_(&large, ListEntitiesBinarySensorResponse::MESSAGE_TYPE);
-  this->schedule_(app_lists::APP_SENSOR_LIST[0], ListEntitiesSensorResponse::MESSAGE_TYPE);
-  EXPECT_EQ(this->sent_types_(), (std::vector<uint16_t>{ListEntitiesBinarySensorResponse::MESSAGE_TYPE}));
-  EXPECT_EQ(this->sent_types_(), (std::vector<uint16_t>{ListEntitiesSensorResponse::MESSAGE_TYPE}));
+  text_sensor::TextSensor large;
+  EntityIdentity::configure(&large, "Log", TEXT_SENSOR_KEY);
+  large.state = std::string(2000, 'x');
+  this->schedule_(&large, TextSensorStateResponse::MESSAGE_TYPE);
+  this->schedule_(app_lists::APP_SENSOR_LIST[0], SensorStateResponse::MESSAGE_TYPE);
+  EXPECT_EQ(this->sent_types_(), (std::vector<uint16_t>{TextSensorStateResponse::MESSAGE_TYPE}));
+  EXPECT_EQ(this->sent_types_(), (std::vector<uint16_t>{SensorStateResponse::MESSAGE_TYPE}));
 }
 
 }  // namespace esphome::api::testing
