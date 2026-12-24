@@ -369,7 +369,8 @@ RadioEffects SX126xRadio::receive_(bool holding, uint32_t now, std::span<uint8_t
   this->busy_ = true;
   this->bus().begin();
   // A packet whose read failed has had its flags cleared, so they are kept until it is read.
-  const uint16_t status = this->commands_.read_irq() | this->pending_irq_;
+  const uint16_t irq = this->commands_.read_irq();
+  const uint16_t status = irq | this->pending_irq_;
   bool received = (status & IRQ_RX_DONE) && !(status & IRQ_CRC_ERROR);
   if (!holding) {
     // Cleared before the read, so a packet that completes during the read raises DIO1 again.
@@ -379,7 +380,7 @@ RadioEffects SX126xRadio::receive_(bool holding, uint32_t now, std::span<uint8_t
   float rssi = 0, snr = 0;
   uint8_t length = 0;
   if (received) {
-    this->commands_.read_packet(this->applied_, packet, length, rssi, snr);
+    this->commands_.read_packet(this->applied_, (irq & IRQ_RX_DONE) != 0, packet, length, rssi, snr);
   }
   const bool read = this->bus().ok();
   if (read && received && this->applied_.uses_cc1101_framing()) {

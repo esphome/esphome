@@ -388,8 +388,9 @@ void SX126xCommands::write_fifo(const uint8_t *data, size_t size) {
   this->spi_device_.write(header, {data, size});
 }
 
-void SX126xCommands::read_packet(const AppliedProfile &applied, std::span<uint8_t, SX126X_MAX_PACKET_SIZE> packet,
-                                 uint8_t &length, float &rssi, float &snr) {
+void SX126xCommands::read_packet(const AppliedProfile &applied, bool ended_by_chip,
+                                 std::span<uint8_t, SX126X_MAX_PACKET_SIZE> packet, uint8_t &length, float &rssi,
+                                 float &snr) {
   uint8_t data[3]{};
   this->read_opcode_(RADIO_GET_PACKETSTATUS, data, 3);
   if (applied.modulation == PACKET_TYPE_LORA) {
@@ -400,8 +401,8 @@ void SX126xCommands::read_packet(const AppliedProfile &applied, std::span<uint8_
     rssi = (applied.uses_cc1101_framing() ? data[1] : data[2]) / -2.0f;
     snr = NAN;  // FSK packets report no SNR
   }
-  if (applied.uses_cc1101_framing()) {
-    // The chip only knows the size of a packet that it completed itself
+  if (applied.uses_cc1101_framing() && !ended_by_chip) {
+    // The chip does not know its size, but it is the first one since the reception began
     data[0] = CC1101_RAW_SIZE;
     data[1] = 0;
   } else {

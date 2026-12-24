@@ -41,9 +41,10 @@ class SX126xCommands {
   // Returns 0 if the read was skipped or failed.
   uint16_t read_irq();
   void write_fifo(const uint8_t *data, size_t size);
-  // Leaves the packet unchanged if a read fails. With CC1101 framing it is still raw, and old bytes follow it.
-  void read_packet(const AppliedProfile &applied, std::span<uint8_t, SX126X_MAX_PACKET_SIZE> packet, uint8_t &length,
-                   float &rssi, float &snr);
+  // Leaves the packet unchanged if a read fails. With CC1101 framing it is still raw, and old bytes may follow it. Such
+  // a packet can also be complete without the chip knowing it.
+  void read_packet(const AppliedProfile &applied, bool ended_by_chip, std::span<uint8_t, SX126X_MAX_PACKET_SIZE> packet,
+                   uint8_t &length, float &rssi, float &snr);
   // The power on the channel at this moment, in dBm, while receiving
   float read_rssi_instant();
   // True if the last mode command put the chip in receive mode

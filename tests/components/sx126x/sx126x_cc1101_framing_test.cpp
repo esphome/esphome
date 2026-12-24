@@ -129,6 +129,20 @@ TEST(SX126xCC1101Framing, TheReceiveActionForgetsAnOldSyncWord) {
   EXPECT_FALSE(hw.radio.is_receiving());
 }
 
+// The loop was so late that the chip received the first packet with the full length, and then another one
+TEST(SX126xCC1101Framing, DeliversTheLastOfSeveralPacketsLikeOtherFormats) {
+  RadioHardware hw;
+  PacketListener listener;
+  hw.radio.register_listener(&listener);
+  use_cc1101_framing(hw);
+  hw.packet = received(on_air());
+  hw.fifo_start = CC1101_RAW_SIZE;
+  hw.irq = IRQ_SYNCWORD_VALID | IRQ_RX_DONE;
+  hw.radio.loop();
+  ASSERT_EQ(listener.packets.size(), 1u);
+  EXPECT_EQ(listener.packets[0], PAYLOAD);
+}
+
 TEST(SX126xCC1101Framing, DropsNoiseAndKeepsListening) {
   RadioHardware hw;
   PacketListener listener;
