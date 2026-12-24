@@ -90,10 +90,11 @@ TEST_F(WiFiRetryPhaseTest, ScanStartedAfterTheLoopTimeIsNotTimedOut) {
   // A trigger in this loop pass starts the scan after the loop's time was taken
   const uint32_t loop_time = millis() - 10;
   this->wifi_.start_scanning();
+  const uint32_t started = millis();
 
   this->wifi_.check_scanning_finished(loop_time);
   EXPECT_EQ(host_hooks.scans, 1);
-  this->wifi_.check_scanning_finished(loop_time + 10 + SCAN_RETRY_MS);
+  this->wifi_.check_scanning_finished(started + SCAN_RETRY_MS);
   EXPECT_EQ(host_hooks.scans, 2);
   EXPECT_EQ(host_hooks.connects, 0);
 }
