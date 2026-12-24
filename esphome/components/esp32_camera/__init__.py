@@ -531,10 +531,8 @@ async def to_code(config: ConfigType) -> None:
     if registers := config.get(CONF_SENSOR_REGISTERS):
         cg.add_define("USE_ESP32_CAMERA_SENSOR_REGISTERS")
         table = cg.static_const_array(
-            ID(
-                f"{config[CONF_ID].id}_sensor_registers",
-                is_declaration=True,
-                type=SensorRegister,
+            cg.unique_global_id(
+                f"{config[CONF_ID].id}_sensor_registers", SensorRegister
             ),
             cg.ArrayInitializer(
                 *(

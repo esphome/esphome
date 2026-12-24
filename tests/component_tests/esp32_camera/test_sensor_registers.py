@@ -57,3 +57,13 @@ def test_set_sensor_register_action(
     assert "set_sensor_registers" not in main_cpp
     assert "USE_ESP32_CAMERA_SET_SENSOR_REGISTER" in defines
     assert "USE_ESP32_CAMERA_SENSOR_REGISTERS" not in defines
+
+
+def test_sensor_registers_table_name_avoids_config_ids(
+    generate_main: Callable[[str | Path], str], tmp_path: Path
+) -> None:
+    yaml = (BASE + REGISTERS).replace("camera_bus", "cam_sensor_registers")
+    main_cpp, _ = _generate(generate_main, tmp_path, yaml)
+
+    assert "SensorRegister cam_sensor_registers[]" not in main_cpp
+    assert "cam->set_sensor_registers(cam_sensor_registers_2, 2);" in main_cpp
