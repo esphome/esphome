@@ -138,26 +138,23 @@ class LambdaLightEffect : public LightEffect {
   bool initial_run_;
 };
 
-class AutomationLightEffect : public LightEffect {
+class AutomationLightEffect final : public LightEffect {
  public:
-  AutomationLightEffect(const char *name) : LightEffect(name) {}
-  void stop() override { this->trig_.stop_action(); }
-  void apply() override {
-    if (!this->trig_.is_action_running()) {
-      this->trig_.trigger();
-    }
-  }
-  Trigger<> *get_trig() { return &this->trig_; }
+  explicit AutomationLightEffect(const char *name) : LightEffect(name) {}
+  void set_sequence(TriggerTarget<> sequence) { this->sequence_ = sequence; }
+  void stop() override { this->sequence_.stop_action(); }
+  // An all inline sequence is never still running, so it runs again on every apply()
+  void apply() override { this->sequence_.trigger_if_idle(); }
 
   /// Get the current effect index for use in automations.
   /// Useful for automations that need to know which effect is running.
   uint32_t get_current_index() const { return this->get_index(); }
 
  protected:
-  Trigger<> trig_;
+  TriggerTarget<> sequence_;
 };
 
-/// One strobe step. Codegen keeps the steps in a flash table, so it is read with progmem_memcpy.
+/// One strobe step. Codegen keeps the steps in a flash table, so it is read with progmem_load() or progmem_memcpy().
 struct StrobeLightEffectColor {
   float state;
   float brightness;
@@ -193,8 +190,7 @@ class StrobeLightEffect : public LightEffect {
 
     // Switch to next color
     this->at_color_ = (this->at_color_ + 1) % this->colors_.size();
-    StrobeLightEffectColor step;
-    progmem_memcpy(&step, &this->colors_[this->at_color_], sizeof(step));
+    const StrobeLightEffectColor step = progmem_load(&this->colors_[this->at_color_]);
     LightColorValues color(step.color_mode, step.state, step.brightness, step.color_brightness, step.red, step.green,
                            step.blue, step.white, step.color_temperature, step.cold_white, step.warm_white);
 
@@ -247,6 +243,10 @@ class FlickerLightEffect : public LightEffect {
     const float alpha = this->alpha_;
     const float beta = 1.0f - alpha;
     out.set_state(true);
+    // Copy these without noise: at their defaults the call would apply full color brightness and a color
+    // temperature of 0 mireds, which is clamped to the coldest the light supports (with a warning on every step)
+    out.set_color_brightness(remote.get_color_brightness());
+    out.set_color_temperature(remote.get_color_temperature());
     out.set_brightness(remote.get_brightness() * beta + current.get_brightness() * alpha +
                        (random_cubic_float() * this->intensity_));
     out.set_red(remote.get_red() * beta + current.get_red() * alpha + (random_cubic_float() * this->intensity_));

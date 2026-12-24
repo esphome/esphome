@@ -8,6 +8,7 @@
 #include "esphome/components/switch/switch.h"
 
 #include <array>
+#include <cstdint>
 #include <span>
 #include <vector>
 
@@ -41,9 +42,6 @@ class SprinklerControllerSwitch;  // switches that appear in the front end; base
 class SprinklerValveOperator;     // manages all switching on/off of valves and associated pumps
 class SprinklerValveRunRequest;   // tells the sprinkler controller what valve to run and for how long as well as what
                                   //  SprinklerValveOperator is handling it
-template<typename... Ts> class StartSingleValveAction;
-template<typename... Ts> class ShutdownAction;
-template<typename... Ts> class ResumeOrStartAction;
 
 struct SprinklerQueueItem {
   size_t valve_number;
@@ -64,10 +62,6 @@ struct SprinklerValve {
   uint32_t run_duration;
   optional<size_t> pump_switch_index;
   bool valve_cycle_complete;
-  std::unique_ptr<ShutdownAction<>> valve_shutdown_action;
-  std::unique_ptr<StartSingleValveAction<>> valve_resumeorstart_action;
-  std::unique_ptr<Automation<>> valve_turn_off_automation;
-  std::unique_ptr<Automation<>> valve_turn_on_automation;
 };
 
 class SprinklerControllerNumber final : public number::Number, public Component {
@@ -86,19 +80,27 @@ class SprinklerControllerNumber final : public number::Number, public Component 
   bool restore_value_{true};
   Trigger<float> set_trigger_;
 
+#ifdef USE_SPRINKLER_NUMBER_PREFERENCES
   ESPPreferenceObject pref_;
+#endif
 };
 
 class SprinklerControllerSwitch final : public switch_::Switch, public Component {
  public:
+  static constexpr size_t MAIN_SWITCH = SIZE_MAX;
+  static constexpr size_t STANDBY_SWITCH = SIZE_MAX - 1;
+
   SprinklerControllerSwitch();
 
   void setup() override;
   void dump_config() override;
 
-  void set_state_lambda(std::function<optional<bool>()> &&f);
-  Trigger<> *get_turn_on_trigger() { return &this->turn_on_trigger_; }
-  Trigger<> *get_turn_off_trigger() { return &this->turn_off_trigger_; }
+  /// Hand writes to the controller; a valve number or MAIN_SWITCH also mirrors that state every loop, STANDBY_SWITCH
+  /// does not
+  void set_controller(Sprinkler *controller, size_t role) {
+    this->controller_ = controller;
+    this->role_ = role;
+  }
   void loop() override;
 
   float get_setup_priority() const override;
@@ -106,10 +108,8 @@ class SprinklerControllerSwitch final : public switch_::Switch, public Component
  protected:
   void write_state(bool state) override;
 
-  optional<std::function<optional<bool>()>> f_;
-  Trigger<> turn_on_trigger_;
-  Trigger<> turn_off_trigger_;
-  Trigger<> *prev_trigger_{nullptr};
+  Sprinkler *controller_{nullptr};
+  size_t role_{0};
 };
 
 class SprinklerValveOperator {
@@ -408,6 +408,12 @@ class Sprinkler final : public Component {
   /// returns a pointer to a valve's pump switch object
   switch_::Switch *valve_pump_switch_by_pump_index(size_t pump_index);
 
+  /// state shown by a valve's controller switch, or by the main switch for MAIN_SWITCH
+  bool controller_switch_state(size_t valve_number);
+
+  /// runs what a write to a controller switch asks for (see SprinklerControllerSwitch::set_controller)
+  void controller_switch_written(size_t role, bool state);
+
  protected:
   /// returns true if valve number is enabled
   bool valve_is_enabled_(size_t valve_number);
@@ -576,14 +582,6 @@ class Sprinkler final : public Component {
   /// Number components we'll present to the front end
   SprinklerControllerNumber *multiplier_number_{nullptr};
   SprinklerControllerNumber *repeat_number_{nullptr};
-
-  std::unique_ptr<ShutdownAction<>> sprinkler_shutdown_action_;
-  std::unique_ptr<ShutdownAction<>> sprinkler_standby_shutdown_action_;
-  std::unique_ptr<ResumeOrStartAction<>> sprinkler_resumeorstart_action_;
-
-  std::unique_ptr<Automation<>> sprinkler_turn_off_automation_;
-  std::unique_ptr<Automation<>> sprinkler_turn_on_automation_;
-  std::unique_ptr<Automation<>> sprinkler_standby_turn_on_automation_;
   /// Sprinkler valve operator objects, last so the inline storage does not push the other members past short
   /// load offsets
   std::array<SprinklerValveOperator, 2> valve_op_{};

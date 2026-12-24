@@ -1,0 +1,69 @@
+# Package: publish_state timing, no network; runs at boot and prints over the serial logger.
+esphome:
+  name: ${name}
+  includes:
+    - ../logger_on_message/lghelp.hpp
+  on_boot:
+    - priority: -100
+      then:
+        - delay: 3s
+        - lambda: |-
+            static constexpr int N = 1000;
+            static constexpr int RUNS = 7;
+            ESP_LOGI("obs", "CPU %u MHz", (unsigned) lg_cpu_mhz());
+            for (int r = 0; r < RUNS; r++) {
+              uint32_t c[5];
+              uint32_t h0 = id(hits);
+              uint32_t t = lg_cycles();
+              for (int i = 0; i < N; i++) id(s0).publish_state((float) i);
+              c[0] = lg_cycles() - t;
+              t = lg_cycles();
+              for (int i = 0; i < N; i++) id(s1).publish_state((float) i);
+              c[1] = lg_cycles() - t;
+              t = lg_cycles();
+              for (int i = 0; i < N; i++) id(s2).publish_state((float) i);
+              c[2] = lg_cycles() - t;
+              t = lg_cycles();
+              for (int i = 0; i < N; i++) id(b0).publish_state((i & 1) != 0);
+              c[3] = lg_cycles() - t;
+              t = lg_cycles();
+              for (int i = 0; i < N; i++) id(b1).publish_state((i & 1) != 0);
+              c[4] = lg_cycles() - t;
+              App.feed_wdt();
+              ESP_LOGI("obs", "RES r%d s0=%u s1=%u s2=%u b0=%u b1=%u hits=%u", r, (unsigned) c[0], (unsigned) c[1],
+                       (unsigned) c[2], (unsigned) c[3], (unsigned) c[4], (unsigned) (id(hits) - h0));
+            }
+            ESP_LOGI("obs", "RESEND");
+
+logger:
+  level: INFO
+
+globals:
+  - id: hits
+    type: uint32_t
+    initial_value: '0'
+
+sensor:
+  - platform: template
+    id: s0
+    update_interval: never
+  - platform: template
+    id: s1
+    update_interval: never
+    on_value:
+      - lambda: 'id(hits) += 1;'
+  - platform: template
+    id: s2
+    update_interval: never
+    filters:
+      - multiply: 2.0
+    on_value:
+      - lambda: 'id(hits) += 1001;'
+
+binary_sensor:
+  - platform: template
+    id: b0
+  - platform: template
+    id: b1
+    on_state:
+      - lambda: 'id(hits) += 1002001;'

@@ -1,0 +1,13 @@
+# A TCP timer slower than 0.5 s builds the immediate-ACK path in lwip_fast_select.c.
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_LWIP_TCP_TMR_INTERVAL: "10000"
+
+wifi:
+  ssid: MySSID
+  password: password1
+
+socket:

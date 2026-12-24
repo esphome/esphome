@@ -10,8 +10,8 @@
 #include "esphome/components/speaker/announcement_volume.h"
 #include "esphome/components/speaker/speaker.h"
 
-#include "esphome/core/automation.h"
 #include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/preferences.h"
 
 #include <array>
@@ -30,7 +30,7 @@ namespace esphome::speaker_source {
 // - Main loop task: setup(), loop(), dump_config(), handle_media_state_changed_(),
 //   handle_volume_request_(), handle_mute_request_(), handle_play_uri_request_(),
 //   set_volume_(), apply_speaker_volume_(), set_announcement_volume(), is_media_playing_(), set_mute_state_(),
-//   control(), get_source_state_(),
+//   control(), get_source_state_(), get_media_state_(), turn_on_(),
 //   find_source_for_uri_(), try_execute_play_uri_(), save_volume_restore_state_(),
 //   process_control_queue_(), handle_player_command_(), queue_command_(), queue_play_current_()
 //
@@ -184,11 +184,22 @@ class SpeakerSourceMediaPlayer final : public Component, public media_player::Me
     this->pipelines_[pipeline].format = format;
   }
 
-  Trigger<> *get_mute_trigger() { return &this->mute_trigger_; }
-  Trigger<> *get_unmute_trigger() { return &this->unmute_trigger_; }
-  Trigger<float> *get_volume_trigger() { return &this->volume_trigger_; }
+#ifdef USE_SPEAKER_SOURCE_MUTE_CALLBACK
+  /// Called on the main loop with the new mute state
+  template<typename F> void add_on_mute_callback(F &&callback) { this->mute_callback_.add(std::forward<F>(callback)); }
+#endif
+#ifdef USE_SPEAKER_SOURCE_VOLUME_CALLBACK
+  /// Called on the main loop with the new volume
+  template<typename F> void add_on_volume_callback(F &&callback) {
+    this->volume_callback_.add(std::forward<F>(callback));
+  }
+#endif
 
   void set_playlist_delay_ms(uint8_t pipeline, uint32_t delay_ms);
+
+#ifdef USE_SPEAKER_SOURCE_MEDIA_PLAYER_ON_OFF
+  void set_on_off_enabled(bool on_off_enabled) { this->on_off_enabled_ = on_off_enabled; }
+#endif
 
  protected:
   // Callbacks from source bindings (pipeline index is captured at binding creation time)
@@ -235,6 +246,13 @@ class SpeakerSourceMediaPlayer final : public Component, public media_player::Me
   /// @return The appropriate MediaPlayerState
   media_player::MediaPlayerState get_source_state_(media_source::MediaSource *media_source, bool playlist_active,
                                                    media_player::MediaPlayerState old_state) const;
+  /// @brief get_source_state_() with on/off applied
+  media_player::MediaPlayerState get_media_state_(media_source::MediaSource *media_source, bool playlist_active,
+                                                  media_player::MediaPlayerState old_state);
+#ifdef USE_SPEAKER_SOURCE_MEDIA_PLAYER_ON_OFF
+  /// @brief Also cancels a pending turn-off
+  void turn_on_();
+#endif
 
   void process_control_queue_();
   void handle_player_command_(media_player::MediaPlayerCommand player_command, uint8_t pipeline);
@@ -261,9 +279,12 @@ class SpeakerSourceMediaPlayer final : public Component, public media_player::Me
   // Used to save volume/mute state for restoration on reboot
   ESPPreferenceObject pref_;
 
-  Trigger<> mute_trigger_;
-  Trigger<> unmute_trigger_;
-  Trigger<float> volume_trigger_;
+#ifdef USE_SPEAKER_SOURCE_MUTE_CALLBACK
+  LazyCallbackManager<void(bool)> mute_callback_;
+#endif
+#ifdef USE_SPEAKER_SOURCE_VOLUME_CALLBACK
+  LazyCallbackManager<void(float)> volume_callback_;
+#endif
 
   // The amount to change the volume on volume up/down commands
   float volume_increment_;
@@ -277,6 +298,11 @@ class SpeakerSourceMediaPlayer final : public Component, public media_player::Me
   speaker::AnnouncementVolume announcement_volume_;
 
   bool is_muted_{false};
+#ifdef USE_SPEAKER_SOURCE_MEDIA_PLAYER_ON_OFF
+  // Per instance: the define covers every player in the build
+  bool on_off_enabled_{false};
+  bool is_turn_off_{false};
+#endif
 };
 
 }  // namespace esphome::speaker_source

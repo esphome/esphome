@@ -1,10 +1,7 @@
 """Configuration keys used by the `mipi_csi` component."""
 
 CONF_EXTERNAL_CLOCK = "external_clock"
-CONF_FRAME_BUFFER_COUNT = "frame_buffer_count"
-CONF_FRAMERATE = "framerate"
 CONF_HORIZONTAL_FLIP = "horizontal_flip"
-CONF_IDLE_FRAMERATE = "idle_framerate"
 CONF_IPA_CONFIGURATION_FILE = "ipa_configuration_file"
 CONF_ON_IMAGE = "on_image"
 CONF_ON_STREAM_START = "on_stream_start"

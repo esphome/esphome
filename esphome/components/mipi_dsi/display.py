@@ -13,9 +13,9 @@ from esphome.components.const import (
 )
 from esphome.components.display import CONF_SHOW_TEST_CARD
 from esphome.components.esp32 import (
-    CONF_EXECUTE_FROM_PSRAM,
     VARIANT_ESP32P4,
     add_idf_sdkconfig_option,
+    execute_from_psram,
     only_on_variant,
 )
 from esphome.components.mipi import (
@@ -43,13 +43,11 @@ from esphome.components.mipi import (
 )
 import esphome.config_validation as cv
 from esphome.const import (
-    CONF_ADVANCED,
     CONF_AUTO_CLEAR_ENABLED,
     CONF_BRIGHTNESS,
     CONF_COLOR_ORDER,
     CONF_DIMENSIONS,
     CONF_ENABLE_PIN,
-    CONF_FRAMEWORK,
     CONF_ID,
     CONF_INIT_SEQUENCE,
     CONF_INVERT_COLORS,
@@ -58,13 +56,11 @@ from esphome.const import (
     CONF_ROTATION,
     CONF_TRANSFORM,
     CONF_WIDTH,
-    KEY_ESP32,
 )
-from esphome.core import CORE
 from esphome.final_validate import full_config
 from esphome.types import ConfigType
 
-from . import mipi_dsi_ns, models
+from . import mipi_dsi_ns, models, register_enable_pin
 from .models import DsiDriverChip
 
 # Currently only ESP32-P4 is supported, so esp_ldo and psram are required
@@ -210,9 +206,7 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 async def to_code(config: ConfigType) -> None:
     # While flash is written (NVS, OTA) the cache is off; a DSI interrupt that waits for it makes the
     # panel miss a frame, seen as a white flash. Code run from PSRAM does not wait for the flash.
-    if not CORE.config[KEY_ESP32][CONF_FRAMEWORK][CONF_ADVANCED][
-        CONF_EXECUTE_FROM_PSRAM
-    ]:
+    if not execute_from_psram():
         add_idf_sdkconfig_option("CONFIG_LCD_DSI_ISR_CACHE_SAFE", True)
 
     model = MODELS[config[CONF_MODEL].upper()]
@@ -239,9 +233,8 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_lanes(int(config[CONF_LANES])))
     cg.add(var.set_lane_bit_rate(config[CONF_LANE_BIT_RATE] / 1.0e6))
     await cg.add_pin(var.set_reset_pin, config.get(CONF_RESET_PIN))
-    if enable_pin := config.get(CONF_ENABLE_PIN):
-        enable = [await cg.gpio_pin_expression(pin) for pin in enable_pin]
-        cg.add(var.set_enable_pins(enable))
+    for pin in config.get(CONF_ENABLE_PIN, ()):
+        cg.add(register_enable_pin(var, await cg.gpio_pin_expression(pin)))
 
     if model.rotation_as_transform(config):
         config[CONF_ROTATION] = 0

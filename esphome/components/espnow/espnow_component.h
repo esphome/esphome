@@ -88,11 +88,7 @@ class ESPNowBroadcastHandler {
   virtual bool on_broadcast(const ESPNowRecvInfo &info, const uint8_t *data, uint16_t size) = 0;
 };
 
-#if defined(USE_WIFI) && defined(USE_WIFI_CONNECT_STATE_LISTENERS)
-class ESPNowComponent final : public Component, public wifi::WiFiConnectStateListener {
-#else
 class ESPNowComponent final : public Component {
-#endif
  public:
   ESPNowComponent();
   void setup() override;
@@ -127,10 +123,8 @@ class ESPNowComponent final : public Component {
 
   void set_auto_add_peer(bool value) { this->auto_add_peer_ = value; }
   bool get_auto_add_peer() const { return this->auto_add_peer_; }
-
-#if defined(USE_WIFI) && defined(USE_WIFI_CONNECT_STATE_LISTENERS)
-  // WiFiConnectStateListener interface: refresh the cached channel after each (re)connect
-  void on_wifi_connect_state(StringRef ssid, std::span<const uint8_t, 6> bssid) override;
+#ifdef USE_ESPNOW_DATA_RATE
+  void set_data_rate(ESPNowDataRate rate) { this->data_rate_ = rate; }
 #endif
 
   void enable();
@@ -170,6 +164,10 @@ class ESPNowComponent final : public Component {
   void send_reported(const uint8_t *mac_addr, esp_now_send_status_t status);
 
  protected:
+#if defined(USE_WIFI) && defined(USE_WIFI_CONNECT_STATE_LISTENERS)
+  /// Refresh the cached channel after each (re)connect
+  void on_wifi_connect_state_(StringRef ssid, std::span<const uint8_t, 6> bssid);
+#endif
   void enable_();
   void send_();
 
@@ -196,6 +194,9 @@ class ESPNowComponent final : public Component {
 
   bool auto_add_peer_{false};
   bool enable_on_boot_{true};
+#ifdef USE_ESPNOW_DATA_RATE
+  ESPNowDataRate data_rate_{ESPNowDataRate::ESPNOW_DATA_RATE_1M};
+#endif
 };
 
 extern ESPNowComponent *global_esp_now;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)

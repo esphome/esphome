@@ -3,7 +3,7 @@ from esphome.components import binary_sensor
 import esphome.config_validation as cv
 from esphome.types import ConfigType
 
-from . import CONF_PIPSOLAR_ID, PIPSOLAR_COMPONENT_SCHEMA
+from . import CONF_PIPSOLAR_ID, PIPSOLAR_COMPONENT_SCHEMA, validate_protocol
 
 DEPENDENCIES = ["uart"]
 
@@ -129,8 +129,10 @@ TYPES = [
 ]
 
 CONFIG_SCHEMA = PIPSOLAR_COMPONENT_SCHEMA.extend(
-    {cv.Optional(type): binary_sensor.binary_sensor_schema() for type in TYPES}
+    cv.indexed_keys(TYPES, binary_sensor.binary_sensor_schema())
 )
+
+FINAL_VALIDATE_SCHEMA = validate_protocol(TYPES)
 
 
 async def to_code(config: ConfigType) -> None:

@@ -1,0 +1,41 @@
+name: Close autonomous agent contributions
+
+# Comments on, closes and locks issues and pull requests a maintainer labeled
+# autonomous-agent, citing the Open Home Foundation AI policy. Details:
+# esphome/workflows close-autonomous-agent.yml.
+
+on:
+  issues:
+    types: [labeled]
+  # pull_request_target so fork PR runs need no approval; nothing from the PR is checked out or run.
+  pull_request_target:
+    types: [labeled]
+  schedule:
+    - cron: "47 4 * * *"  # daily sweep for any label event that was missed
+  workflow_dispatch:
+    inputs:
+      number:
+        description: Issue or pull request number (all labeled items when empty)
+        required: false
+
+permissions: {}
+
+jobs:
+  close:
+    name: Close autonomous agent contributions
+    # Must match the label in the shared script; other labels need no run.
+    if: >-
+      github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
+      || github.event.label.name == 'autonomous-agent'
+    # yamllint disable-line rule:line-length
+    uses: esphome/workflows/.github/workflows/close-autonomous-agent.yml@80f8e6e947d2f053e14ee243ce8301a347f1fb10  # main, until released
+    permissions:
+      contents: read  # the shared workflow checks out its own script
+      issues: write  # list labeled items; GITHUB_TOKEN fallback comment, close and lock
+      pull-requests: write  # GITHUB_TOKEN fallback comment, close and lock on pull requests
+    with:
+      number: ${{ github.event.issue.number || github.event.pull_request.number || inputs.number }}
+      app-client-id: ${{ vars.ESPHOME_GITHUB_APP_CLIENT_ID }}
+    secrets:
+      ESPHOME_GITHUB_APP_PRIVATE_KEY: ${{ secrets.ESPHOME_GITHUB_APP_PRIVATE_KEY }}
