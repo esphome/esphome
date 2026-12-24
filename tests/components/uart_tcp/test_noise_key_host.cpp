@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <csignal>
 #include <cstdint>
 #include <cstdlib>
@@ -7,6 +8,7 @@
 #include <memory>
 #include <string>
 #include <sys/socket.h>
+#include <thread>
 #include <unistd.h>
 
 #include "common.h"
@@ -65,7 +67,8 @@ class UartTcpKey : public ::testing::Test {
   // One main loop pass: the bridge runs only while its loop is on, as under App. The test's end
   // accepts, answers the handshake and collects what arrives.
   void pass() {
-    internal::wakeable_delay(5);
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));  // loopback needs a moment
+    internal::wakeable_delay(0);                                // marks readable sockets
     this->tick(16);
     if (!this->bridge_.is_idle())
       this->bridge_.loop();

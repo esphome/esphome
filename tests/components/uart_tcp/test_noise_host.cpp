@@ -1,10 +1,12 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <csignal>
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <sys/socket.h>
+#include <thread>
 #include <unistd.h>
 
 #include "common.h"
@@ -53,7 +55,8 @@ class UartTcpNoise : public ::testing::Test {
   }
   // One main loop pass for the bridge, then the test's end.
   void pass() {
-    internal::wakeable_delay(5);
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));  // loopback needs a moment
+    internal::wakeable_delay(0);                                // marks readable sockets
     this->tick(16);
     this->bridge_.loop();
     if (!this->peer_.connected()) {
@@ -129,7 +132,8 @@ TEST_F(UartTcpNoise, NoConnectionStartsWhileAFailedHandshakeHolds) {
   int held_passes = 0;
   int connects_while_held = 0;
   for (int i = 0; i < 400; i++) {
-    internal::wakeable_delay(1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));  // loopback needs a moment
+    internal::wakeable_delay(0);                                // marks readable sockets
     this->tick(16);
     bool held = this->bridge_stream_.holding();
     this->bridge_.loop();
