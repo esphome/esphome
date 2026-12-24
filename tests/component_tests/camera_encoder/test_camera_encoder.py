@@ -7,7 +7,7 @@ import pytest
 
 from esphome import config_validation as cv
 from esphome.components.esp32 import KEY_BOARD, VARIANT_ESP32P4, VARIANT_ESP32S3
-from esphome.const import KEY_VARIANT, PlatformFramework
+from esphome.const import KEY_IDF_VERSION, KEY_VARIANT, PlatformFramework
 from esphome.core import CORE
 from tests.component_tests.types import SetCoreConfigCallable
 
@@ -32,7 +32,11 @@ def test_hardware_encoder_defaults(set_core_config: SetCoreConfigCallable) -> No
     """The hardware type fills in its own defaults on the ESP32-P4."""
     set_core_config(
         PlatformFramework.ESP32_IDF,
-        platform_data={KEY_BOARD: "esp32-p4-evboard", KEY_VARIANT: VARIANT_ESP32P4},
+        platform_data={
+            KEY_BOARD: "esp32-p4-evboard",
+            KEY_VARIANT: VARIANT_ESP32P4,
+            KEY_IDF_VERSION: cv.Version(6, 1, 1),
+        },
     )
     CORE.loaded_integrations.add("psram")
     from esphome.components.camera_encoder import CONFIG_SCHEMA
@@ -55,6 +59,38 @@ def test_hardware_encoder_requires_psram(
     from esphome.components.camera_encoder import CONFIG_SCHEMA
 
     with pytest.raises(cv.Invalid, match="psram"):
+        CONFIG_SCHEMA({"type": "hardware"})
+
+
+@pytest.mark.parametrize(
+    ("version", "accepted"),
+    [
+        (cv.Version(5, 5, 4), False),
+        (cv.Version(5, 5, 5), True),
+        (cv.Version(6, 0, 0), False),
+        (cv.Version(6, 0, 1), True),
+        (cv.Version(6, 1, 1), True),
+    ],
+)
+def test_hardware_encoder_needs_the_fixed_driver(
+    set_core_config: SetCoreConfigCallable, version: cv.Version, accepted: bool
+) -> None:
+    """Older drivers write past the end of an output buffer that is too small."""
+    set_core_config(
+        PlatformFramework.ESP32_IDF,
+        platform_data={
+            KEY_BOARD: "esp32-p4-evboard",
+            KEY_VARIANT: VARIANT_ESP32P4,
+            KEY_IDF_VERSION: version,
+        },
+    )
+    CORE.loaded_integrations.add("psram")
+    from esphome.components.camera_encoder import CONFIG_SCHEMA
+
+    if accepted:
+        CONFIG_SCHEMA({"type": "hardware"})
+        return
+    with pytest.raises(cv.Invalid, match="requires ESP-IDF"):
         CONFIG_SCHEMA({"type": "hardware"})
 
 

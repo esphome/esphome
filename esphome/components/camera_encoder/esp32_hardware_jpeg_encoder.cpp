@@ -2,6 +2,7 @@
 
 #if defined(USE_ESP32_HARDWARE_JPEG_ENCODER) && defined(USE_ESP32_VARIANT_ESP32P4)
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -139,7 +140,8 @@ camera::EncoderError ESP32HardwareJPEGEncoder::encode_pixels(camera::CameraImage
   // ESP_ERR_INVALID_STATE means that the image does not fit the output buffer, but also that the codec failed. No
   // image needs more than MAX_BYTES_PER_PIXEL, so a buffer of that size does not grow any further.
   const size_t capacity = this->output_->get_max_size();
-  if (err != ESP_ERR_INVALID_STATE || capacity >= MAX_BYTES_PER_PIXEL * spec->width * spec->height) {
+  const size_t largest = MAX_BYTES_PER_PIXEL * spec->width * spec->height;
+  if (err != ESP_ERR_INVALID_STATE || capacity >= largest) {
     ESP_LOGW(TAG, "Encoding failed: %s", esp_err_to_name(err));
     return camera::ENCODER_ERROR_SKIP_FRAME;
   }
@@ -147,7 +149,7 @@ camera::EncoderError ESP32HardwareJPEGEncoder::encode_pixels(camera::CameraImage
     ESP_LOGW(TAG, "Image does not fit the %zu byte output buffer", capacity);
     return camera::ENCODER_ERROR_SKIP_FRAME;
   }
-  const size_t new_size = capacity + this->buffer_expand_size_;
+  const size_t new_size = std::min(capacity + this->buffer_expand_size_, largest);
   if (!this->output_->set_buffer_size(new_size)) {
     ESP_LOGE(TAG, "Failed to expand the output buffer to %zu bytes", new_size);
     this->buffer_expand_size_ = 0;

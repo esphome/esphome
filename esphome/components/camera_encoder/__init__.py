@@ -80,6 +80,18 @@ ESP32_CAMERA_ENCODER_SCHEMA = _encoder_schema(
     ESP32CameraJPEGEncoder, EncoderBufferImpl, 4096, 1024
 )
 
+
+def _validate_driver(config: ConfigType) -> ConfigType:
+    """Refuse the ESP-IDF releases whose driver writes past the end of an output buffer that is too small."""
+    if cv.Version(6, 0, 0) <= (version := esp32.idf_version()) < cv.Version(6, 0, 1):
+        raise cv.Invalid(
+            f"The hardware JPEG encoder requires ESP-IDF 6.0.1 or newer, got {version}"
+        )
+    return esp32.require_idf_version(cv.Version(5, 5, 5), "The hardware JPEG encoder")(
+        config
+    )
+
+
 # The JPEG codec of the ESP32-P4. A screenshot or camera frame is usually tens of kilobytes,
 # and each retry with a larger buffer encodes the whole frame again, so it starts larger.
 HARDWARE_ENCODER_SCHEMA = cv.All(
@@ -97,6 +109,7 @@ HARDWARE_ENCODER_SCHEMA = cv.All(
     ),
     # ESP-IDF allocates the buffers of the codec in PSRAM only
     cv.requires_component("psram"),
+    _validate_driver,
 )
 
 CONFIG_SCHEMA = cv.typed_schema(
