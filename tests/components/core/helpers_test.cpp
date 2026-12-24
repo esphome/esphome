@@ -363,11 +363,12 @@ TEST(LockedSharedPointerTest, ReplaceReleasesTheOldValueAfterTheLock) {
   EXPECT_TRUE(lock_free_at_destruction);
 }
 
-TEST(LockedSharedPointerTest, ReplaceReturnsTheOldValue) {
+TEST(LockedSharedPointerTest, TakeClearsAndReturnsTheValue) {
   auto first = std::make_shared<int>(1);
   auto pointer = first;
-  EXPECT_EQ(locked_replace(test_pointer_lock, pointer, nullptr), first);
+  EXPECT_EQ(locked_take(test_pointer_lock, pointer), first);
   EXPECT_EQ(pointer, nullptr);
+  EXPECT_EQ(locked_take(test_pointer_lock, pointer), nullptr);
 }
 
 TEST(LockedSharedPointerTest, ReplaceWeakFromShared) {
