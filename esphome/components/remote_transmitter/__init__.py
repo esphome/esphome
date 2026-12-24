@@ -108,8 +108,8 @@ CONFIG_SCHEMA = (
             ]
         )
     )
-    # setup_priority::DATA - 1, from RemoteTransmitterComponent::get_setup_priority()
-    .add_extra(esp32_rmt.request_rmt_channel("TX", 599.0))
+    # setup_priority::DATA, the default of Component::get_setup_priority()
+    .add_extra(esp32_rmt.request_rmt_channel("TX", 600.0))
 )
 
 
