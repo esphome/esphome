@@ -26,7 +26,6 @@ from esphome.const import (
     CONF_AP,
     CONF_CONTINUOUS,
     CONF_DURATION,
-    CONF_ID,
     CONF_INTERVAL,
     CONF_MAX_CONNECTIONS,
     CONF_TRIGGER_ID,
@@ -275,7 +274,18 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-FINAL_VALIDATE_SCHEMA = esp32_ble.validate_variant
+def _final_validate(config: ConfigType) -> None:
+    esp32_ble.validate_variant(config)
+    # https://github.com/espressif/esp-idf/issues/4101
+    # https://github.com/espressif/esp-idf/issues/2503
+    # https://github.com/espressif/arduino-esp32/blob/fd72cf46ad6fc1a6de99c1d83ba8eba17d80a4ee/tools/sdk/esp32/sdkconfig#L1866
+    # Set before esp32's to_code applies sdkconfig_options, so a size set there wins
+    add_idf_sdkconfig_option(
+        "CONFIG_BT_BTU_TASK_STACK_SIZE", esp32_ble.tracker_btu_task_stack_kconfig()
+    )
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
 
 ESP_BLE_DEVICE_SCHEMA = cv.Schema(
     {
@@ -295,8 +305,7 @@ async def to_code(config: ConfigType) -> None:
     # Selects the BLEHub alias arm in ble_device_base/ble_hub_impl.h.
     cg.add_define("USE_ESP32_BLE_TRACKER")
 
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     parent = await cg.get_variable(config[esp32_ble.CONF_BLE_ID])
     esp32_ble.register_gap_event_handler(parent, var)
@@ -342,11 +351,6 @@ async def to_code(config: ConfigType) -> None:
     request_bluetooth()
     if config.get(CONF_SOFTWARE_COEXISTENCE):
         request_software_coexistence()
-    # https://github.com/espressif/esp-idf/issues/4101
-    # https://github.com/espressif/esp-idf/issues/2503
-    # Match arduino CONFIG_BTU_TASK_STACK_SIZE
-    # https://github.com/espressif/arduino-esp32/blob/fd72cf46ad6fc1a6de99c1d83ba8eba17d80a4ee/tools/sdk/esp32/sdkconfig#L1866
-    add_idf_sdkconfig_option("CONFIG_BT_BTU_TASK_STACK_SIZE", 8192)
     # Note: CONFIG_BT_ACL_CONNECTIONS and CONFIG_BTDM_CTRL_BLE_MAX_CONN are now
     # configured in esp32_ble component based on max_connections setting
 
