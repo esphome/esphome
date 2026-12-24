@@ -461,6 +461,7 @@ async def to_code(config: ConfigType) -> None:
         cg.add_optional(getattr(var, setter), config.get(key))
     for key, option in SENSOR_OPTIONS.items():
         if (value := config.get(key)) is not None:
+            cg.add_define("USE_ESP32_CAMERA_SENSOR_OPTIONS")
             cg.add(var.set_sensor_option(option, int(value)))
 
     extclk = config[CONF_EXTERNAL_CLOCK]

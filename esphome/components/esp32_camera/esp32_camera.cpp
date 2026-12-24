@@ -68,6 +68,7 @@ static const char *frame_size_to_str(framesize_t size) {
   }
 }
 
+#ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
 static constexpr int8_t SENSOR_OPTION_UNSET = INT8_MIN;
 
 struct SensorOptionSetter {
@@ -80,6 +81,7 @@ static constexpr SensorOptionSetter SENSOR_OPTION_SETTERS[ESP32_SENSOR_OPTION_CO
     {&sensor_t::set_denoise, "denoise"}, {&sensor_t::set_lenc, "lenc"},         {&sensor_t::set_bpc, "bpc"},
     {&sensor_t::set_wpc, "wpc"},         {&sensor_t::set_dcw, "dcw"},           {&sensor_t::set_raw_gma, "raw_gamma"},
 };
+#endif
 
 static const char *pixel_format_to_str(pixformat_t format) {
   switch (format) {
@@ -193,17 +195,14 @@ void ESP32Camera::dump_config() {
                 "  AGC Gain: %u\n"
                 "  Gain Ceiling: %u",
                 st.aec, st.aec2, st.ae_level, st.aec_value, st.agc, st.agc_gain, st.gainceiling);
-  ESP_LOGCONFIG(TAG,
-                "  Auto White Balance: %u\n"
-                "  Auto White Balance Gain: %u\n"
-                "  Sharpness: %d\n"
-                "  Denoise: %d\n"
-                "  Lens Correction: %u\n"
-                "  BPC: %u\n"
-                "  WPC: %u\n"
-                "  DCW: %u\n"
-                "  Raw Gamma: %u",
-                st.awb, st.awb_gain, st.sharpness, st.denoise, st.lenc, st.bpc, st.wpc, st.dcw, st.raw_gma);
+#ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
+  // Only the configured ones: the driver's status does not track settings the sensor runs automatically
+  for (uint8_t i = 0; i < ESP32_SENSOR_OPTION_COUNT; i++) {
+    if (this->sensor_options_[i] != SENSOR_OPTION_UNSET) {
+      ESP_LOGCONFIG(TAG, "  %s: %d", SENSOR_OPTION_SETTERS[i].name, this->sensor_options_[i]);
+    }
+  }
+#endif
   ESP_LOGCONFIG(TAG, "  Test Pattern: %s", YESNO(st.colorbar));
 #ifdef USE_ESP32_CAMERA_WINDOW
   this->dump_window_config_(s);
@@ -344,7 +343,9 @@ void ESP32Camera::loop() {
 
 /* ---------------- constructors ---------------- */
 ESP32Camera::ESP32Camera() {
+#ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
   this->sensor_options_.fill(SENSOR_OPTION_UNSET);
+#endif
   this->config_.pin_pwdn = -1;
   this->config_.pin_reset = -1;
   this->config_.pin_xclk = -1;
@@ -557,6 +558,7 @@ void ESP32Camera::update_camera_parameters() {
   s->set_gainceiling(s, (gainceiling_t) this->agc_gain_ceiling_);
   /* update white balance mode */
   s->set_wb_mode(s, (int) this->wb_mode_);  // 0 to 4
+#ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
   /* update the configured sensor options */
   for (uint8_t i = 0; i < ESP32_SENSOR_OPTION_COUNT; i++) {
     const int8_t value = this->sensor_options_[i];
@@ -571,6 +573,7 @@ void ESP32Camera::update_camera_parameters() {
       ESP_LOGW(TAG, "The sensor rejected '%s'", SENSOR_OPTION_SETTERS[i].name);
     }
   }
+#endif
   /* update test pattern */
   s->set_colorbar(s, this->test_pattern_);
 #ifdef USE_ESP32_CAMERA_WINDOW
