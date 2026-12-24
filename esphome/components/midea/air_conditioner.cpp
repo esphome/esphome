@@ -66,6 +66,8 @@ void AirConditioner::on_status_change() {
   } else if (this->set_fan_mode_(Converters::to_climate_fan_mode(fan_mode))) {
     need_publish = true;
   }
+  if (this->report_action_)
+    update_property(this->action, this->compute_action_(), need_publish);
   if (need_publish)
     this->publish_state();
   set_sensor(this->outdoor_temperature_sensor_, this->base_.getOutdoorTemp());
@@ -83,13 +85,13 @@ void AirConditioner::setup() {
   ApplianceBase::setup();
 }
 
-// Poll only what the configured entities need
+// Poll only what the configuration needs
 void AirConditioner::request_appliance_data_() {
   auto &b = this->base_;
-  if (this->compressor_frequency_sensor_ != nullptr || this->compressor_target_frequency_sensor_ != nullptr ||
-      this->compressor_current_sensor_ != nullptr || this->compressor_voltage_sensor_ != nullptr ||
-      this->indoor_coil_temperature_sensor_ != nullptr || this->outdoor_coil_temperature_sensor_ != nullptr ||
-      this->discharge_temperature_sensor_ != nullptr)
+  if (this->report_action_ || this->compressor_frequency_sensor_ != nullptr ||
+      this->compressor_target_frequency_sensor_ != nullptr || this->compressor_current_sensor_ != nullptr ||
+      this->compressor_voltage_sensor_ != nullptr || this->indoor_coil_temperature_sensor_ != nullptr ||
+      this->outdoor_coil_temperature_sensor_ != nullptr || this->discharge_temperature_sensor_ != nullptr)
     b.request_group(MideaGroup::MIDEA_GROUP_1);
   bool group2 = this->indoor_fan_speed_sensor_ != nullptr || this->indoor_fan_target_speed_sensor_ != nullptr;
   bool group5 = this->indoor_humidity_sensor_ != nullptr || this->outdoor_fan_speed_sensor_ != nullptr;
@@ -157,6 +159,41 @@ void AirConditioner::publish_appliance_state_() {
 #endif
 }
 
+// Difference between indoor coil and room that tells heating from cooling, in degrees
+static constexpr float COIL_MARGIN = 3.0f;
+
+climate::ClimateAction AirConditioner::compute_action_() const {
+  if (this->mode == ClimateMode::CLIMATE_MODE_OFF)
+    return climate::CLIMATE_ACTION_OFF;
+  if (this->mode == ClimateMode::CLIMATE_MODE_FAN_ONLY)
+    return climate::CLIMATE_ACTION_FAN;
+  const auto &e = this->base_.get_appliance_state();
+  // Known only when an entity polls group 5; without it a defrost shows as heating, or as cooling in HEAT_COOL
+  if (e.defrost > 0)
+    return climate::CLIMATE_ACTION_DEFROSTING;
+  // Also false for NAN: before the first group 1 reply, or when the unit never sends one
+  if (!(e.compressor_frequency > 0.0f))
+    return climate::CLIMATE_ACTION_IDLE;
+  switch (this->mode) {
+    case ClimateMode::CLIMATE_MODE_HEAT:
+      return climate::CLIMATE_ACTION_HEATING;
+    case ClimateMode::CLIMATE_MODE_COOL:
+      return climate::CLIMATE_ACTION_COOLING;
+    case ClimateMode::CLIMATE_MODE_DRY:
+      return climate::CLIMATE_ACTION_DRYING;
+    default:
+      // HEAT_COOL: the unit does not say which way it runs, but the indoor coil gets warmer or colder than the room
+      if (e.indoor_coil_temperature > this->current_temperature + COIL_MARGIN)
+        return climate::CLIMATE_ACTION_HEATING;
+      if (e.indoor_coil_temperature < this->current_temperature - COIL_MARGIN)
+        return climate::CLIMATE_ACTION_COOLING;
+      // Too close to tell, e.g. right after the compressor started
+      if (this->action == climate::CLIMATE_ACTION_HEATING || this->action == climate::CLIMATE_ACTION_COOLING)
+        return this->action;
+      return climate::CLIMATE_ACTION_IDLE;
+  }
+}
+
 void AirConditioner::control(const ClimateCall &call) {
   dudanov::midea::ac::Control ctrl{};
   auto target_temp_val = call.get_target_temperature();
@@ -188,6 +225,8 @@ void AirConditioner::control(const ClimateCall &call) {
 ClimateTraits AirConditioner::traits() {
   auto traits = ClimateTraits();
   traits.add_feature_flags(climate::CLIMATE_SUPPORTS_CURRENT_TEMPERATURE);
+  if (this->report_action_)
+    traits.add_feature_flags(climate::CLIMATE_SUPPORTS_ACTION);
   traits.set_visual_min_temperature(17);
   traits.set_visual_max_temperature(30);
   traits.set_visual_temperature_step(0.5);
