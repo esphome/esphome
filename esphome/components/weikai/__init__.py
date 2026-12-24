@@ -56,7 +56,7 @@ def check_channel_max_2(value: ConfigType) -> ConfigType:
 WKBASE_SCHEMA = cv.Schema(
     {
         cv.GenerateID(): cv.declare_id(WeikaiComponent),
-        cv.Optional(CONF_CRYSTAL, default=14745600): cv.int_,
+        cv.Optional(CONF_CRYSTAL, default=14745600): cv.int_range(min=16),
         cv.Optional(CONF_TEST_MODE, default=0): cv.int_,
         cv.Required(CONF_UART): cv.ensure_list(
             {
