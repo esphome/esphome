@@ -3,6 +3,7 @@
 #if defined(USE_ESP32_HARDWARE_JPEG_ENCODER) && defined(USE_ESP32_VARIANT_ESP32P4)
 
 #include <cstdlib>
+#include <cstring>
 
 #include "esphome/core/log.h"
 
@@ -58,7 +59,16 @@ bool ESP32HardwareJPEGEncoder::swap_rgb565_(const uint8_t *frame, size_t length)
     this->rgb565_ = data;
     this->rgb565_capacity_ = allocated;
   }
-  for (size_t i = 0; i + 1 < length; i += 2) {
+  // Two pixels at a time: both buffers are usually in PSRAM, where single byte access is slow
+  size_t i = 0;
+  for (; i + 4 <= length; i += 4) {
+    uint32_t pair;
+    std::memcpy(&pair, frame + i, 4);
+    pair = ((pair & 0x00FF00FF) << 8) | ((pair >> 8) & 0x00FF00FF);
+    std::memcpy(this->rgb565_ + i, &pair, 4);
+  }
+  // The last pixel of an image with an odd number of pixels
+  if (i + 2 <= length) {
     this->rgb565_[i] = frame[i + 1];
     this->rgb565_[i + 1] = frame[i];
   }
