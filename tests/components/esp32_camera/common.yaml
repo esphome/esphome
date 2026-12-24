@@ -10,6 +10,12 @@ esp32_camera:
     offset_y: 80
     width: 320
     height: 240
+  sensor_registers:
+    - address: 0x3820
+      value: 0x40
+      mask: 0x40
+    - address: 0xFF
+      value: 0x01
 
 esphome:
   on_boot:
@@ -27,6 +33,17 @@ esphome:
             width: !lambda "return 320;"
             height: 240
         - esp32_camera.reset_window: test_camera
+    - priority: -100
+      then:
+        - esp32_camera.set_sensor_register:
+            id: test_camera
+            address: 0x3820
+            value: 0x00
+            mask: 0x40
+        - esp32_camera.set_sensor_register:
+            id: test_camera
+            address: !lambda "return 0x3821;"
+            value: !lambda "return 0x01;"
     # After the saved values are restored, before the camera starts
     - priority: 700
       then:
