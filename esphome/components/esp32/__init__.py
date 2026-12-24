@@ -1,7 +1,6 @@
 from collections.abc import Callable, Iterable
 import contextlib
 from dataclasses import dataclass, field
-import functools
 import itertools
 import logging
 import math
@@ -4803,55 +4802,31 @@ def _decode_pc(config, addr):
     if not addr2line_path or not firmware_elf_path:
         _LOGGER.debug("decode_pc no addr2line")
         return
-    command = [str(addr2line_path), "-pfiaC", "-e", str(firmware_elf_path), addr]
-    try:
-        translation = subprocess.check_output(command, close_fds=False).decode().strip()
-    except Exception:  # noqa: BLE001  # pylint: disable=broad-except
-        _LOGGER.debug("Caught exception for command %s", command, exc_info=1)
+    if (translation := _addr2line(addr2line_path, firmware_elf_path, addr)) is None:
         return
 
     if "?? ??:0" in translation:
         # Not in the firmware: code in the chip's mask ROM has no symbols there
-        if (rom_translation := _decode_rom_pc(addr2line_path, addr)) is not None:
+        if CORE.using_toolchain_esp_idf and (
+            rom_translation := _decode_rom_pc(addr2line_path, addr)
+        ):
             _LOGGER.warning("Decoded %s", rom_translation)
         return
     translation = translation.replace(" at ??:?", "").replace(":?", "")
     _LOGGER.warning("Decoded %s", translation)
 
 
-@functools.cache
-def _elf_code_ranges(elf: Path) -> tuple[tuple[int, int], ...]:
-    """The address ranges of an ELF32 file's allocated, executable sections.
-
-    Raises ``OSError``/``ValueError`` for an unreadable or malformed file.
-    """
-    from esphome.espidf.elf32 import SHF_ALLOC, SHF_EXECINSTR, section_headers
-
-    return tuple(
-        (section.addr, section.addr + section.size)
-        for section in section_headers(elf)
-        if section.flags & (SHF_ALLOC | SHF_EXECINSTR) == (SHF_ALLOC | SHF_EXECINSTR)
-        and section.size
-    )
+def _addr2line(addr2line_path: str | Path, elf: str | Path, addr: str) -> str | None:
+    """addr2line's answer for ``addr`` in ``elf``, or None when it could not run."""
+    command = [str(addr2line_path), "-pfiaC", "-e", str(elf), addr]
+    try:
+        return subprocess.check_output(command, close_fds=False).decode().strip()
+    except Exception:  # noqa: BLE001  # pylint: disable=broad-except
+        _LOGGER.debug("Caught exception for command %s", command, exc_info=1)
+        return None
 
 
-def _rom_elfs_for(address: int) -> list[Path]:
-    """The chip's ROM ELFs, when every one of them has code at ``address``."""
-    from esphome.espidf import toolchain as idf_toolchain
-
-    if (rom_elf_dir := idf_toolchain.get_rom_elf_dir()) is None:
-        return []
-    rom_elfs = sorted(rom_elf_dir.glob(f"{get_esp32_variant().lower()}_rev*_rom.elf"))
-    # Code only: the RISC-V ROM ELFs also describe SRAM that the application
-    # reuses as heap and stacks, where a wild pointer would otherwise be named
-    # after a ROM linker symbol.
-    for rom_elf in rom_elfs:
-        if not any(start <= address < end for start, end in _elf_code_ranges(rom_elf)):
-            return []
-    return rom_elfs
-
-
-def _decode_rom_pc(addr2line_path: Path, addr: str) -> str | None:
+def _decode_rom_pc(addr2line_path: str | Path, addr: str) -> str | None:
     """Name an address in the chip's mask ROM, or None.
 
     The firmware ELF has no symbols for ROM code (libc, the system timer and
@@ -4859,32 +4834,36 @@ def _decode_rom_pc(addr2line_path: Path, addr: str) -> str | None:
     all. Espressif's ROM ELFs carry those symbols, one per ROM revision; when
     a chip has more than one, the name is used only if every revision agrees.
     """
-    if not CORE.using_toolchain_esp_idf:
-        return None
+    from esphome.espidf import elf32, toolchain as idf_toolchain
+
+    address = int(addr, 16)
     try:
-        rom_elfs = _rom_elfs_for(int(addr, 16))
-    except (KeyError, OSError, ValueError) as err:
-        # Unknown variant, or an unreadable ROM ELF directory or file
+        rom_elfs = idf_toolchain.get_rom_elfs(get_esp32_variant())
+        # Code only: the RISC-V ROM ELFs also describe SRAM that the application
+        # reuses as heap and stacks, where a wild pointer would otherwise be named
+        # after a ROM linker symbol.
+        if not rom_elfs or not all(
+            any(start <= address < end for start, end in elf32.code_ranges(rom_elf))
+            for rom_elf in rom_elfs
+        ):
+            return None
+    except (OSError, ValueError) as err:
         _LOGGER.debug("Not decoding %s with the ROM ELFs: %s", addr, err)
         return None
-    address = ""
     names: set[str] = set()
     for rom_elf in rom_elfs:
-        command = [str(addr2line_path), "-pfiaC", "-e", str(rom_elf), addr]
-        try:
-            output = subprocess.check_output(command, close_fds=False).decode()
-        except Exception:  # noqa: BLE001  # pylint: disable=broad-except
-            _LOGGER.debug("Caught exception for command %s", command, exc_info=1)
+        if (output := _addr2line(addr2line_path, rom_elf, addr)) is None:
             return None
         # ROM ELFs have symbols but no line info: "0x40020878: name at ??:?"
-        address, _, location = output.strip().partition("\n")[0].partition(": ")
+        decoded_address, _, location = output.partition("\n")[0].partition(": ")
         name = location.split(" at ", 1)[0].strip()
         if not name or name.startswith("??"):
             return None
         names.add(name)
     if len(names) != 1:
         return None
-    return f"{address}: {names.pop()} at ROM ({', '.join(e.name for e in rom_elfs)})"
+    rom_names = ", ".join(rom_elf.name for rom_elf in rom_elfs)
+    return f"{decoded_address}: {names.pop()} at ROM ({rom_names})"
 
 
 def _parse_register(config, regex, line):

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+import functools
 from pathlib import Path
 import struct
 from typing import BinaryIO
@@ -122,3 +123,17 @@ def symbol_values(elf: Path, names: Iterable[str]) -> dict[str, int]:
                 if found.setdefault(name, st_value) != st_value:
                     raise EsphomeError(f"{elf} defines {name} twice")
     return found
+
+
+@functools.cache
+def code_ranges(elf: Path) -> tuple[tuple[int, int], ...]:
+    """The address ranges of the allocated, executable sections of ``elf``.
+
+    Raises ``OSError``/``ValueError`` for an unreadable or malformed file.
+    """
+    code = SHF_ALLOC | SHF_EXECINSTR
+    return tuple(
+        (section.addr, section.addr + section.size)
+        for section in section_headers(elf)
+        if section.flags & code == code
+    )
