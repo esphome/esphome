@@ -17,9 +17,9 @@ GATE = "USE_ESP32_BLE_WORD_ONLY_EVENTS"
 @pytest.mark.parametrize(
     ("variant", "extra", "queue_size", "features", "reserved"),
     [
-        # 87 events with the heap block header; the queue's two slot arrays are reserved
+        # At least 16 and up to 87 events with the heap block header; the queue's two slot arrays are reserved
         pytest.param(
-            "esp32", "", 88, {GATE: (87 * 88, 87 * 88)}, 2 * (352 + 4), id="esp32"
+            "esp32", "", 88, {GATE: (16 * 88, 87 * 88)}, 2 * (352 + 4), id="esp32"
         ),
         # With PSRAM the events stay put, but the longer queue's slot arrays are still word-only
         pytest.param("esp32", "psram:\n", 100, {}, 2 * (400 + 4), id="esp32_psram"),

@@ -729,7 +729,7 @@ void load_ble_event(BLEEvent *event, esp_gatts_cb_event_t e, esp_gatt_if_t i, es
 #endif
 
 #ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
-// A pooled event in 32-bit-only IRAM: built in ordinary RAM and copied in whole words
+// A pooled event that may be in 32-bit-only IRAM: built in ordinary RAM and copied in whole words
 void load_ble_event(BLEEventWords *event, esp_gap_ble_cb_event_t e, esp_ble_gap_cb_param_t *p) {
   BLEEvent::pool_gap_event(*event, e, p);
 }
