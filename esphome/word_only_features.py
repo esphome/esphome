@@ -45,6 +45,8 @@ Blocks = list[tuple[int, int]]
 class WordOnlyFeaturesData:
     # define -> its blocks, in request order
     features: dict[str, Blocks] = field(default_factory=dict)
+    # define -> the part of its blocks that must fit for it to be on; the rest may fall back to DRAM
+    minimums: dict[str, Blocks] = field(default_factory=dict)
     # Blocks that are always allocated (cg.word_only_reserve, cg.word_only_buffer)
     reserved: Blocks = field(default_factory=list)
     # Defines a request left out (psram=True with PSRAM on): off whatever the other requests for them say
@@ -117,8 +119,13 @@ def _cost(blocks: Blocks, option_bytes: int, spare: int) -> int:
     )
 
 
-def add_feature(define: str, nbytes: int, count: int = 1) -> None:
-    _get_data().features.setdefault(define, []).append((count, nbytes))
+def add_feature(
+    define: str, nbytes: int, count: int = 1, min_count: int | None = None
+) -> None:
+    data = _get_data()
+    data.features.setdefault(define, []).append((count, nbytes))
+    needed = count if min_count is None else min(min_count, count)
+    data.minimums.setdefault(define, []).append((needed, nbytes))
 
 
 def exclude(define: str) -> None:
@@ -130,13 +137,16 @@ def add_reserved(nbytes: int, count: int = 1) -> None:
     _get_data().reserved.append((count, nbytes))
 
 
-def costs(spare: int) -> tuple[dict[str, int], int]:
-    """Heap bytes each feature needs, in request order, and the reserved bytes, with ``spare`` bytes of IRAM after
-    the code. Reads the sdkconfig once."""
+def costs(spare: int) -> tuple[dict[str, tuple[int, int]], int]:
+    """Heap bytes each feature needs at least and in full, in request order, and the reserved bytes, with ``spare``
+    bytes of IRAM after the code. Reads the sdkconfig once."""
     data = _get_data()
     option_bytes = heap_option_bytes()
     return {
-        define: _cost(blocks, option_bytes, spare)
+        define: (
+            _cost(data.minimums[define], option_bytes, spare),
+            _cost(blocks, option_bytes, spare),
+        )
         for define, blocks in data.features.items()
     }, _cost(data.reserved, option_bytes, spare)
 
@@ -221,21 +231,23 @@ def spare_iram(elf: Path) -> int:
 
 
 def decide(spare: int) -> tuple[dict[str, bool], str]:
-    """Features in request order while they fit, after the reserved memory and the margin."""
+    """Features in request order while their minimum fits, after the reserved memory and the margin."""
     features, reserved = costs(spare)
     budget = spare - reserved - SPARE_MARGIN
     decisions: dict[str, bool] = {}
     parts: list[str] = []
     excluded = _get_data().excluded
-    for define, need in features.items():
-        decisions[define] = define not in excluded and need <= budget
+    for define, (minimum, need) in features.items():
+        decisions[define] = define not in excluded and minimum <= budget
         if define in excluded:
             parts.append(f"{define} off (a request opted out with PSRAM)")
         elif decisions[define]:
-            budget -= need
-            parts.append(f"{define} on ({need} B)")
+            used = min(need, budget)
+            budget -= used
+            part = f"{used} of {need}" if used < need else str(need)
+            parts.append(f"{define} on ({part} B)")
         else:
-            parts.append(f"{define} off (needs {need} B, {max(budget, 0)} B left)")
+            parts.append(f"{define} off (needs {minimum} B, {max(budget, 0)} B left)")
     summary = (
         f"Word-only IRAM: {spare} B free after code, {reserved} B reserved, "
         f"{SPARE_MARGIN} B margin; " + ", ".join(parts)

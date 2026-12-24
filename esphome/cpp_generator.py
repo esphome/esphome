@@ -842,19 +842,29 @@ def word_only_buffer(owner: ID, words: int, *, psram: bool = False) -> "MockObj"
     return static_buffer(owner, uint32, words, psram=psram)
 
 
-def _word_only_features_apply(nbytes: int, count: int, psram: bool) -> bool:
+def _check_word_only_sizes(**sizes: int) -> None:
     # Checked on every platform, so a bad size fails at codegen, not after the link
-    for name, value in (("nbytes", nbytes), ("count", count)):
+    for name, value in sizes.items():
         if not isinstance(value, int) or isinstance(value, bool) or value < 0:
             raise TypeError(f"{name} must be a non-negative int, got {value!r}")
+
+
+def _word_only_features_apply(nbytes: int, count: int, psram: bool) -> bool:
+    _check_word_only_sizes(nbytes=nbytes, count=count)
     return CORE.using_toolchain_esp_idf and word_only_heap_used(psram=psram)
 
 
 def word_only_feature(
-    define: str, nbytes: int, *, count: int = 1, psram: bool = False
+    define: str,
+    nbytes: int,
+    *,
+    count: int = 1,
+    min_count: int | None = None,
+    psram: bool = False,
 ) -> None:
-    """Set ``define`` only when the IRAM left after the code holds ``count`` more ``word_only_alloc()`` blocks of
-    ``nbytes`` bytes each, after every ``word_only_reserve()`` and the features requested before it.
+    """Set ``define`` only when the IRAM left after the code holds ``min_count`` (all ``count`` by default) more
+    ``word_only_alloc()`` blocks of ``nbytes`` bytes each, after every ``word_only_reserve()`` and the features
+    requested before it. Blocks that do not fit fall back to DRAM, and such a feature leaves no room for later ones.
 
     Native ESP-IDF builds on the original ESP32 only (not with ``psram=True`` when PSRAM is on), and always on in
     testing mode there; never set elsewhere. The build decides from the linked firmware and rebuilds once if the
@@ -870,12 +880,14 @@ def word_only_feature(
         raise TypeError(f"define must be a C identifier, got {define!r}")
     from esphome import word_only_features
 
+    if min_count is not None:
+        _check_word_only_sizes(min_count=min_count)
     if not _word_only_features_apply(nbytes, count, psram):
         if CORE.using_toolchain_esp_idf and word_only_heap_used():
             # Left out only for PSRAM: the define must stay off, whatever other requests for it say
             word_only_features.exclude(define)
         return
-    word_only_features.add_feature(define, nbytes, count)
+    word_only_features.add_feature(define, nbytes, count, min_count)
 
 
 def word_only_reserve(nbytes: int, *, count: int = 1, psram: bool = False) -> None:

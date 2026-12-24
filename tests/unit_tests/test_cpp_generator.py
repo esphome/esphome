@@ -1193,13 +1193,19 @@ class TestWordOnlyBuffer:
         [
             # Calls for one define add up; each block rounds to words and adds the heap block header, and an
             # 8 B block still takes the 12 B smallest payload
-            (Toolchain.ESP_IDF, "ESP32", False, {}, ({"USE_X": 87 * 88 + 16}, 712)),
+            (
+                Toolchain.ESP_IDF,
+                "ESP32",
+                False,
+                {},
+                ({"USE_X": (87 * 88 + 16,) * 2}, 712),
+            ),
             (
                 Toolchain.ESP_IDF,
                 "ESP32",
                 True,
                 {"psram": {"disabled": True}},
-                ({"USE_X": 87 * 88 + 16}, 712),
+                ({"USE_X": (87 * 88 + 16,) * 2}, 712),
             ),
             (Toolchain.ESP_IDF, "ESP32", True, {"psram": {"disabled": False}}, ({}, 0)),
             (
@@ -1207,7 +1213,7 @@ class TestWordOnlyBuffer:
                 "ESP32",
                 False,
                 {"psram": {"disabled": False}},
-                ({"USE_X": 87 * 88 + 16}, 712),
+                ({"USE_X": (87 * 88 + 16,) * 2}, 712),
             ),
             (Toolchain.ESP_IDF, "ESP32S3", False, {}, ({}, 0)),
             (Toolchain.PLATFORMIO, "ESP32", False, {}, ({}, 0)),
@@ -1219,7 +1225,7 @@ class TestWordOnlyBuffer:
         variant: str,
         psram: bool,
         config: ConfigType,
-        expected: tuple[dict[str, int], int],
+        expected: tuple[dict[str, tuple[int, int]], int],
     ) -> None:
         CORE.config = config
         CORE.toolchain = toolchain
@@ -1249,6 +1255,12 @@ class TestWordOnlyBuffer:
                     "USE_X", nbytes, count=count
                 ),
                 id="feature",
+            ),
+            pytest.param(
+                lambda nbytes, count: cg.word_only_feature(
+                    "USE_X", nbytes, min_count=count
+                ),
+                id="min_count",
             ),
             pytest.param(
                 lambda nbytes, count: cg.word_only_reserve(nbytes, count=count),
