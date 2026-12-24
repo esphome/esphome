@@ -618,9 +618,10 @@ async def reset_window_to_code(
     return await _reset_window_builder(config, action_id, template_arg, args)
 
 
-# The watchdog is fed between the driver calls, so the longest one sets the budget: the firmware upload
-# (about 4.2 s) plus up to the longest allowed timeout. The trigger (2 s twice) and the focus wait (up to the
-# timeout) are shorter. WatchdogManager never lowers a longer configured timeout and leaves a disabled one off.
+# The watchdog is fed between the driver calls. The longest call is the firmware upload (about 4.2 s) plus up
+# to the longest allowed timeout (2 s), 6.2 s. The budget adds the trigger call's two 2 s acknowledgement
+# waits and 1 s on top, as headroom for driver delays past these figures: 11.2 s in all.
+# WatchdogManager never lowers a longer configured timeout and leaves a disabled one off.
 AF_WATCHDOG_MS = 4200 + 2000 + 4000 + 1000
 
 
