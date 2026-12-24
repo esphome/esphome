@@ -1,8 +1,8 @@
-"""Tests for where the wireguard library gets libsodium from.
+"""Tests for where the wireguard library and its libsodium come from.
 
 Another component can bring in the registry libsodium without ESPHome knowing
-(sendspin-cpp does, through noise-c). The build then fails if the converted
-wireguard library also brings its own copy.
+(sendspin-cpp does, through noise-c). The build then fails if wireguard brings
+its own copy, so wireguard follows the same choice as noise.
 """
 
 from collections.abc import Callable
@@ -12,9 +12,11 @@ import pytest
 
 from esphome.components.esp32.const import KEY_COMPONENTS, KEY_ESP32, KEY_REF
 from esphome.components.noise import LIBSODIUM_VERSION
+from esphome.components.wireguard import WIREGUARD_VERSION
 from esphome.core import CORE
 
 _LIBSODIUM = "esphome/libsodium"
+_WIREGUARD = "esphome/wireguard"
 
 
 def _libraries() -> set[str]:
@@ -30,7 +32,7 @@ def _libraries() -> set[str]:
         "esp32_arduino4_platformio.yaml",
     ],
 )
-def test_declares_the_registry_libsodium(
+def test_declares_the_registry_components(
     config: str,
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
@@ -39,7 +41,8 @@ def test_declares_the_registry_libsodium(
 
     components = CORE.data[KEY_ESP32][KEY_COMPONENTS]
     assert components[_LIBSODIUM][KEY_REF] == LIBSODIUM_VERSION
-    assert "esphome/wireguard" in _libraries()
+    assert components[_WIREGUARD][KEY_REF] == WIREGUARD_VERSION
+    assert _WIREGUARD not in _libraries()
 
 
 def test_arduino_3_on_platformio_keeps_the_library_dependency(
@@ -50,8 +53,10 @@ def test_arduino_3_on_platformio_keeps_the_library_dependency(
     the registry copy either."""
     generate_main(component_config_path("esp32_arduino_platformio.yaml"))
 
-    assert _LIBSODIUM not in CORE.data[KEY_ESP32][KEY_COMPONENTS]
-    assert "esphome/wireguard" in _libraries()
+    components = CORE.data[KEY_ESP32][KEY_COMPONENTS]
+    assert _LIBSODIUM not in components
+    assert _WIREGUARD not in components
+    assert _WIREGUARD in _libraries()
 
 
 def test_other_platforms_have_no_idf_components(
@@ -61,4 +66,4 @@ def test_other_platforms_have_no_idf_components(
     generate_main(component_config_path("esp8266.yaml"))
 
     assert KEY_ESP32 not in CORE.data
-    assert "esphome/wireguard" in _libraries()
+    assert _WIREGUARD in _libraries()

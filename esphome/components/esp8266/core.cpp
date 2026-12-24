@@ -35,10 +35,11 @@ extern "C" void resetPins() {  // NOLINT
   for (int i = 0; i < 16; i++) {
     uint8_t mode = progmem_read_byte(&ESPHOME_ESP8266_GPIO_INITIAL_MODE[i]);
     uint8_t level = progmem_read_byte(&ESPHOME_ESP8266_GPIO_INITIAL_LEVEL[i]);
-    if (mode != 255)
-      pinMode(i, mode);  // NOLINT
+    // Level first, so an output never drives the wrong level when it is enabled
     if (level != 255)
       digitalWrite(i, level);  // NOLINT
+    if (mode != 255)
+      pinMode(i, mode);  // NOLINT
   }
 #endif
 }
