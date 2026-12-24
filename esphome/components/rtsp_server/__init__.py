@@ -5,7 +5,10 @@ from esphome.components.const import (
     CONF_JPEG_QUALITY,
     CONF_PIXEL_FORMAT,
 )
-from esphome.components.esp32_camera import DOMAIN as ESP32_CAMERA_DOMAIN, FRAME_SIZES
+from esphome.components.esp32_camera import (
+    DOMAIN as ESP32_CAMERA_DOMAIN,
+    frame_size_dimensions,
+)
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
@@ -101,9 +104,7 @@ def _final_validate(config: ConfigType) -> None:
             f"{DOMAIN} streams JPEG frames, set '{CONF_JPEG_QUALITY}' in "
             f"'{ESP32_CAMERA_DOMAIN}:' to convert '{CONF_PIXEL_FORMAT}: {pixel_format}'"
         )
-    resolution = camera[CONF_RESOLUTION]
-    # The enum names end in the frame size, e.g. ESP32_CAMERA_SIZE_2560X1440
-    width, height = map(int, str(FRAME_SIZES[resolution]).rsplit("_", 1)[1].split("X"))
+    width, height = frame_size_dimensions(camera[CONF_RESOLUTION])
     if max(width, height) > RTP_JPEG_MAX_DIMENSION:
         raise cv.Invalid(
             f"{DOMAIN} supports frames up to {RTP_JPEG_MAX_DIMENSION} pixels per side, "
