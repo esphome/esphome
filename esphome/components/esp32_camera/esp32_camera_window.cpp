@@ -534,14 +534,13 @@ bool ESP32Camera::set_window(int offset_x, int offset_y, int width, int height) 
     return false;
   }
   const Window window{offset_x, offset_y, width, height};
-  // The window would nest inside the crop that is left over, so give up when it cannot be put back
-  if (!this->restore_ov3640_crop_(sensor))
-    return false;
-  if (apply_window(sensor, window, frame)) {
+  // The window would nest inside the crop that is left over, so it is only applied once the crop is back
+  if (this->restore_ov3640_crop_(sensor) && apply_window(sensor, window, frame)) {
     this->window_ = window;
     return true;
   }
-  // A failed window can leave the sensor half set up; put the previous window back, or the full readout
+  // A failed crop restore or window can leave the sensor half set up; put the previous window back, or the
+  // full readout
   if (this->window_.width == 0 || !this->restore_ov3640_crop_(sensor) || !apply_window(sensor, this->window_, frame)) {
     this->window_ = {};
     this->full_readout_(sensor);
