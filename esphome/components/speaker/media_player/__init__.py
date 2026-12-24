@@ -19,6 +19,7 @@ from esphome.components import (
 from esphome.components.const import (
     CONF_ANNOUNCEMENT_VOLUME,
     CONF_BITRATE,
+    CONF_CA_CERTIFICATE_PATH,
     CONF_VERIFY_SSL,
     CONF_VOLUME_INCREMENT,
     CONF_VOLUME_INITIAL,
@@ -52,7 +53,6 @@ DOMAIN = "media_player"
 
 CONF_ANNOUNCEMENT = "announcement"
 CONF_ANNOUNCEMENT_PIPELINE = "announcement_pipeline"
-CONF_CA_CERTIFICATE_PATH = "ca_certificate_path"
 CONF_CODEC_SUPPORT_ENABLED = "codec_support_enabled"  # Remove before 2027.4.0
 CONF_ENQUEUE = "enqueue"
 CONF_HTTP_REQUEST = "http_request"
