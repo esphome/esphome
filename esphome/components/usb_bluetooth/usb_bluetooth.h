@@ -14,6 +14,12 @@
 
 namespace esphome::usb_bluetooth {
 
+// The event read stays queued all the time, and is queued again from its own callback before that one's slot is
+// free; the next command can be sent before the last one's slot is free
+static constexpr size_t MIN_TRANSFER_REQUESTS = 4;
+static_assert(usb_host::MAX_REQUESTS >= MIN_TRANSFER_REQUESTS,
+              "usb_bluetooth needs max_transfer_requests: 4 or more under usb_host");
+
 /// A USB Bluetooth dongle (Bluetooth Core Specification, USB transport) as a usb_host client.
 ///
 /// HCI commands are class requests on endpoint 0 and events arrive on the interrupt IN endpoint
@@ -33,8 +39,6 @@ class USBBluetooth final : public usb_host::USBClient, public HciCommandSender {
 
   /// Whether a controller is connected and answered the start-up commands.
   bool is_controller_ready() const { return this->step_ == ProbeStep::PROBE_STEP_READY; }
-  /// The controller's public address, most significant byte first; all zero until it is ready.
-  const uint8_t *address() const { return this->address_; }
 
  protected:
   enum class ProbeStep : uint8_t {
@@ -57,11 +61,8 @@ class USBBluetooth final : public usb_host::USBClient, public HciCommandSender {
 
   enum class FindResult : uint8_t { FIND_RESULT_FOUND, FIND_RESULT_NONE, FIND_RESULT_ERROR };
   FindResult find_interface_();
-  void decline_();
-  // Main loop: open the next device that is plugged in and not yet looked at, after one was closed.
-  void try_next_device_();
   // USB task (main loop for the first read). False when no transfer slot was free.
-  bool read_event_(uint32_t generation);
+  bool read_event_();
   // Main loop: stop and release the interface; false while a transfer has not completed
   bool release_interface_();
   // Main loop.
@@ -87,11 +88,9 @@ class USBBluetooth final : public usb_host::USBClient, public HciCommandSender {
   VendorSetup *vendor_setup_{nullptr};
   // The HCI command being sent, reserved in setup() so sending allocates nothing
   std::vector<uint8_t> command_{};
-  // Device addresses (0..127) already looked at and not to be opened again while they stay plugged in
-  uint32_t declined_[4]{};
 
-  // Bumped on connect and disconnect, so completions of an earlier device are dropped.
-  std::atomic<uint32_t> generation_{0};
+  // Cleared before the interface is released, so a read that completes after that is dropped
+  std::atomic<bool> receiving_{false};
   // The USB task stores the answer to the pending command here and sets the flag;
   // the main loop handles it and clears the flag.
   std::atomic<bool> complete_ready_{false};

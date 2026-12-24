@@ -12,7 +12,6 @@ from esphome.components.esp32 import (
 )
 from esphome.components.usb_host import (
     CONF_INTERFACE_DESCRIPTION,
-    CONF_MAX_TRANSFER_REQUESTS,
     CONF_PID,
     CONF_PRODUCT,
     CONF_VID,
@@ -40,10 +39,6 @@ CONF_REALTEK = "realtek"
 # A Realtek download fragment is an HCI command of 3 + 1 + 252 bytes, sent as one control
 # transfer behind the 8 byte setup packet: more than the 256 byte transfer buffers hold.
 REALTEK_MIN_PACKET_SIZE = 512
-# The event read stays queued all the time, and is queued again from its own callback before
-# that one's slot is free; the next command can be sent before the last one's slot is free.
-MIN_TRANSFER_REQUESTS = 4
-
 usb_bluetooth_ns = cg.esphome_ns.namespace("usb_bluetooth")
 USBBluetooth = usb_bluetooth_ns.class_("USBBluetooth", USBClient)
 RealtekSetup = usb_bluetooth_ns.class_("RealtekSetup")
@@ -113,21 +108,12 @@ def _final_validate(config: ConfigType) -> None:
             f"Downloading Realtek firmware sends HCI commands of 256 bytes in one control "
             f"transfer: set usb_host max_packet_size to {REALTEK_MIN_PACKET_SIZE} or more"
         )
-    full = fv.full_config.get()
-    instances = full.get(DOMAIN) or []
+    instances = fv.full_config.get().get(DOMAIN) or []
     # Checked once, for the first entry: two entries that could match the same device would race for it.
     # Other usb_host clients may match the same device: this client only takes a device's Bluetooth
     # controller interface and leaves devices without one alone.
     if instances and config is instances[0]:
         validate_usb_clients(instances)
-    usb_host_config = full.get("usb_host") or {}
-    if (
-        usb_host_config.get(CONF_MAX_TRANSFER_REQUESTS, MIN_TRANSFER_REQUESTS)
-        < MIN_TRANSFER_REQUESTS
-    ):
-        raise cv.Invalid(
-            f"usb_bluetooth needs usb_host {CONF_MAX_TRANSFER_REQUESTS} of {MIN_TRANSFER_REQUESTS} or more"
-        )
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
