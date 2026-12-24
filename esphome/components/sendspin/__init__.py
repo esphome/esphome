@@ -60,6 +60,7 @@ DEVICE_INFO_STRING = cv.All(cv.string_strict, cv.Length(min=1), cv.ByteLength(ma
 CONF_INITIAL_STATIC_DELAY = "initial_static_delay"
 CONF_FIXED_DELAY = "fixed_delay"
 CONF_DECODE_MEMORY = "decode_memory"
+CONF_CODEC = "codec"
 CONF_CODECS = "codecs"
 
 CONF_STATIC_PAIRING_CODE = "static_pairing_code"
@@ -122,6 +123,10 @@ OPUS_SAMPLE_RATE = 48000
 
 # The source role's limits, matching SourceRoleConfig in sendspin-cpp.
 SOURCE_BITS_PER_SAMPLE = (16, 24, 32)
+SOURCE_CODECS = {
+    CODEC_FLAC: CODEC_FORMAT_FLAC,
+    CODEC_PCM: CODEC_FORMAT_PCM,
+}
 
 SendspinImageFormat = sendspin_library_ns.enum("SendspinImageFormat", is_class=True)
 IMAGE_FORMAT_JPEG = SendspinImageFormat.enum("JPEG")
@@ -202,6 +207,8 @@ class SendspinConfiguration:
     visualizer_support: bool = False
     pairing_code_display_support: bool = False
     switch_types: set[str] = field(default_factory=set)
+    # The unpaired access switch sets no restore option, so it takes the hub's default.
+    unpaired_access_switch_uses_default: bool = False
     # Set by the sendspin.source actions and conditions, which need a source block.
     source_referenced: bool = False
     # The microphone's sample rate, read during final validation.
@@ -340,6 +347,7 @@ SOURCE_SCHEMA = cv.All(
                 min_channels=1,
                 max_channels=2,
             ),
+            cv.Optional(CONF_CODEC): cv.enum(SOURCE_CODECS, lower=True),
             cv.Optional(CONF_TASK_STACK_IN_PSRAM): psram.validate_task_stack_in_psram,
             cv.Optional(CONF_ON_STREAMING_STARTED): automation.validate_automation({}),
             cv.Optional(CONF_ON_STREAMING_STOPPED): automation.validate_automation({}),
@@ -393,12 +401,17 @@ def _offers_dynamic_pairing_code(config: ConfigType) -> bool:
     )
 
 
+def default_unpaired_access(config: ConfigType) -> bool:
+    """Unpaired access defaults to on, except with a source: an unpaired server could start it."""
+    return CONF_SOURCE not in config
+
+
 def _has_pairing_method(config: ConfigType) -> bool:
     """Whether the config gives a server any way to pair with the device."""
     return CONF_STATIC_PAIRING_CODE in config or _offers_dynamic_pairing_code(config)
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     dynamic_code = _offers_dynamic_pairing_code(config)
     # The protocol allows only one pairing code method.
     if dynamic_code and CONF_STATIC_PAIRING_CODE in config:
@@ -408,15 +421,29 @@ def _final_validate(config: ConfigType) -> ConfigType:
             "one pairing code method can be offered",
             path=[CONF_STATIC_PAIRING_CODE],
         )
-    if not config.get(CONF_UNPAIRED_ACCESS, True) and not _has_pairing_method(config):
+    # An unpaired access switch drives the setting and warns on its own
+    explicit = CONF_UNPAIRED_ACCESS in config
+    unpaired_access = config.get(CONF_UNPAIRED_ACCESS, default_unpaired_access(config))
+    if (
+        not unpaired_access
+        and CONF_UNPAIRED_ACCESS not in _get_data().switch_types
+        and not _has_pairing_method(config)
+    ):
         _LOGGER.warning(
-            "'%s' is off but there is no pairing method (%s or a dynamic pairing code), so no "
-            "new server can pair with this device",
+            "'%s' is off and there is no pairing code (%s or a dynamic pairing code), so a "
+            "new server can only pair through the native API when it uses an encryption "
+            "key%s",
             CONF_UNPAIRED_ACCESS,
             CONF_STATIC_PAIRING_CODE,
+            ""
+            if explicit
+            else (
+                f". It is off by default with a '{CONF_SOURCE}'; add a pairing code, or set "
+                f"'{CONF_UNPAIRED_ACCESS}: true' to let any server on the network use the "
+                "device without pairing"
+            ),
         )
     _final_validate_source(config)
-    return config
 
 
 def _final_validate_source(config: ConfigType) -> None:
@@ -520,8 +547,7 @@ automation.register_apply_action(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     if config.get(CONF_TASK_STACK_IN_PSRAM):
         cg.add(var.set_task_stack_in_psram(True))
@@ -551,7 +577,11 @@ async def to_code(config: ConfigType) -> None:
     if CONF_ENABLED not in switch_types:
         cg.add(var.set_enabled(True))
     if CONF_UNPAIRED_ACCESS not in switch_types:
-        cg.add(var.set_unpaired_access_enabled(config.get(CONF_UNPAIRED_ACCESS, True)))
+        cg.add(
+            var.set_unpaired_access_enabled(
+                config.get(CONF_UNPAIRED_ACCESS, default_unpaired_access(config))
+            )
+        )
 
     if _offers_dynamic_pairing_code(config):
         cg.add(var.set_pairing_code_display_supported(True))
@@ -695,6 +725,7 @@ async def to_code(config: ConfigType) -> None:
                 cg.StructInitializer(
                     SourceRoleConfig,
                     ("sample_rate", data.source_sample_rate),
+                    ("codec", source.get(CONF_CODEC)),
                     ("channels", len(source[CONF_MICROPHONE][CONF_CHANNELS])),
                     ("bit_depth", source[CONF_MICROPHONE][CONF_BITS_PER_SAMPLE]),
                     ("psram_stack", source_psram_stack),

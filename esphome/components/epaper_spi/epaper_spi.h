@@ -36,10 +36,15 @@ static constexpr size_t MAX_TRANSFER_SIZE = 128;
 static constexpr uint32_t FAST_BUSY_POLL_MS = 50;
 static constexpr uint8_t DELAY_FLAG = 0xFF;
 
+template<typename V1, typename V2> class EPaperSticky;
+
 class EPaperBase : public Display,
                    public spi::SPIDevice<spi::BIT_ORDER_MSB_FIRST, spi::CLOCK_POLARITY_LOW, spi::CLOCK_PHASE_LEADING,
                                          spi::DATA_RATE_2MHZ> {
  public:
+  // Passes the drawing calls on to the driver it chooses
+  template<typename V1, typename V2> friend class EPaperSticky;
+
   EPaperBase(const char *name, uint16_t width, uint16_t height, const uint8_t *init_sequence = nullptr,
              size_t init_sequence_length = 0, DisplayType display_type = DISPLAY_TYPE_BINARY,
              uint8_t bits_per_pixel = 1, uint8_t planes = 1)
@@ -57,7 +62,7 @@ class EPaperBase : public Display,
   float get_setup_priority() const override;
   void set_reset_pin(GPIOPin *reset) { this->reset_pin_ = reset; }
   void set_busy_pin(GPIOPin *busy) { this->busy_pin_ = busy; }
-  void set_enable_pins(std::vector<GPIOPin *> enable_pins) { this->enable_pins_ = std::move(enable_pins); }
+  SLOT_LIST(GPIOPin, enable_pins_, register_enable_pin, EPAPER_SPI_ENABLE_PIN_COUNT)
   void set_reset_duration(uint32_t reset_duration) { this->reset_duration_ = reset_duration; }
   void set_transform(uint8_t transform) {
     this->transform_ = transform;
@@ -238,7 +243,6 @@ class EPaperBase : public Display,
   GPIOPin *dc_pin_{};
   GPIOPin *busy_pin_{};
   GPIOPin *reset_pin_{};
-  std::vector<GPIOPin *> enable_pins_{};
   bool waiting_for_idle_{};
   HighFrequencyLoopRequester high_frequency_loop_;
   uint32_t delay_until_{};  // timestamp until which to delay processing
@@ -254,7 +258,8 @@ class EPaperBase : public Display,
 
   uint32_t waiting_for_idle_start_{};
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
-  uint32_t waiting_for_idle_last_print_{};
+  static constexpr uint32_t WAITING_FOR_IDLE_LOG_INTERVAL_MS = 1000;
+  RateLimiter<WAITING_FOR_IDLE_LOG_INTERVAL_MS> waiting_for_idle_log_;
 #endif
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
   uint32_t update_start_time_{};

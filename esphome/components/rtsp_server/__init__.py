@@ -1,11 +1,11 @@
 import esphome.codegen as cg
 from esphome.components import microphone, network, socket
-from esphome.components.const import CONF_ALLOWED_IPS, CONF_PIXEL_FORMAT
-from esphome.components.esp32_camera import (
+from esphome.components.const import (
+    CONF_ALLOWED_IPS,
     CONF_JPEG_QUALITY,
-    DOMAIN as ESP32_CAMERA_DOMAIN,
-    FRAME_SIZES,
+    CONF_PIXEL_FORMAT,
 )
+from esphome.components.esp32_camera import DOMAIN as ESP32_CAMERA_DOMAIN, FRAME_SIZES
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
@@ -120,8 +120,7 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID], config[CONF_PORT])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, config[CONF_PORT])
     cg.add_define("MAX_RTSP_CONNECTIONS", config[CONF_MAX_CONNECTIONS])
     socket.add_ipv4_allow(var.set_allow, config.get(CONF_ALLOWED_IPS), config[CONF_ID])
     if (mic := config.get(CONF_MICROPHONE)) is not None:

@@ -30,6 +30,11 @@ static constexpr uint32_t FRAME_STALL_MS = 500;
 // Once one session has sent a frame, the others get this much longer before they drop it, so a slow but steady
 // client cannot hold the camera image for the faster ones either.
 static constexpr uint32_t FRAME_LAGGARD_MS = 200;
+// A session that released its frame more than FRAME_SKIP_MIN_MS after the first one finished takes no new frame
+// for FRAME_SKIP_FACTOR times that delay, so it holds the camera at most a quarter of the time instead of on
+// every frame: the camera and the faster sessions keep their rate, and the slow one gets fewer frames.
+static constexpr uint32_t FRAME_SKIP_MIN_MS = 100;
+static constexpr uint32_t FRAME_SKIP_FACTOR = 3;
 static constexpr size_t FILL_LEN = 64;  // padding is written in chunks of this size
 // Interleaved channels (RFC 2326 section 10.12), fixed per track.
 static constexpr uint8_t VIDEO_RTP_CHANNEL = 0;
@@ -110,6 +115,7 @@ class FrameLaggards {
   /// returns those that must drop it now.
   uint8_t update(uint8_t sending, uint8_t finished, uint32_t now) {
     sending &= this->sending_;
+    this->released_ = this->sending_ & ~sending;
     if ((this->sending_ & ~sending & finished) != 0 && !this->any_done_) {
       this->any_done_ = true;
       this->first_done_ms_ = now;
@@ -118,12 +124,18 @@ class FrameLaggards {
     if (sending == 0 || !this->any_done_ || now - this->first_done_ms_ <= FRAME_LAGGARD_MS)
       return 0;
     this->sending_ = 0;
+    this->released_ |= sending;
     return sending;
   }
+  /// The sessions that stopped sending the frame in the last update(), for any reason, the dropped ones included.
+  uint8_t released() const { return this->released_; }
+  /// How long ago the first session finished the frame; 0 while none has.
+  uint32_t behind_ms(uint32_t now) const { return this->any_done_ ? now - this->first_done_ms_ : 0; }
 
  protected:
   uint32_t first_done_ms_{0};
   uint8_t sending_{0};
+  uint8_t released_{0};
   bool any_done_{false};
 };
 
@@ -149,6 +161,11 @@ class RTSPSession {
   void open(std::unique_ptr<socket::Socket> socket, uint32_t now);
   void loop(uint32_t now, uint16_t port);
   bool has_frame() const { return this->frame_ != nullptr; }
+  /// Makes on_new_frame() refuse frames for `ms` from `now`.
+  void skip_frames(uint32_t now, uint32_t ms) {
+    this->skip_until_ms_ = now + ms;
+    this->skipping_ = true;
+  }
   /// Whether the last frame taken was sent in full, rather than dropped or abandoned.
   bool finished_frame() const { return this->frame_finished_; }
 
@@ -204,6 +221,7 @@ class RTSPSession {
   uint32_t last_activity_ms_{0};
   uint32_t last_frame_ms_{0};
   uint32_t frame_progress_ms_{0};
+  uint32_t skip_until_ms_{0};
 #ifdef USE_RTSP_SERVER_AUDIO
   uint64_t frame_time_ms_{0};  // of the last frame taken, for the sender reports
 #endif
@@ -243,6 +261,7 @@ class RTSPSession {
   uint8_t tracks_{0};  // TRACK_ bits set up by the client
   bool should_close_{false};
   bool close_after_send_{false};
+  bool skipping_{false};        // no frame is taken before skip_until_ms_
   bool frame_finished_{false};  // the last frame taken was sent in full
   bool read_pending_{false};    // reading stopped before EAGAIN; read again without waiting for ready()
   char session_id_[9]{};

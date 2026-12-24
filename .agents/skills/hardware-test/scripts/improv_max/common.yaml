@@ -1,0 +1,42 @@
+esphome:
+  name: ${name}
+  includes:
+    - heapfree.h
+  on_boot:
+    - priority: 800
+      then:
+        - lambda: 'ESP_LOGI("heap", "HEAP0 free=%u rx_size=%d", (unsigned) hw_free_heap(), hw_rx_size());'
+    - priority: -100
+      then:
+        - lambda: 'ESP_LOGI("heap", "HEAP1 free=%u", (unsigned) hw_free_heap());'
+
+wifi:
+  power_save_mode: none
+
+improv_serial:
+  next_url: https://example.com/?device_name={{device_name}}&ip_address={{ip_address}}
+
+globals:
+  - id: seq
+    type: uint32_t
+    initial_value: "0"
+
+interval:
+  - interval: 100ms
+    then:
+      - lambda: |-
+          ESP_LOGI("burst", "SEQ %u", (unsigned) id(seq)++);
+          ESP_LOGI("burst", "plain line without arguments");
+  - interval: 3s
+    then:
+      - lambda: |-
+          ESP_LOGI("burst", "BURSTSTART");
+          for (int i = 0; i < 40; i++)
+            ESP_LOGI("burst", "dense burst line %d of 40 padding padding padding", i);
+          ESP_LOGI("burst", "BURSTEND");
+  - interval: 1s
+    then:
+      - lambda: 'if (hw_rx_overrun()) ESP_LOGW("rx", "RX OVERRUN");'
+  - interval: 10s
+    then:
+      - lambda: 'ESP_LOGI("heap", "HEAP t=%u free=%u", (unsigned) (millis() / 1000), (unsigned) hw_free_heap());'

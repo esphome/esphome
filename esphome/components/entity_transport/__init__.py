@@ -78,13 +78,12 @@ CONFIG_SCHEMA = cv.Schema(
         cv.GenerateID(): cv.declare_id(EntityTransport),
         cv.Required(CONF_PACKET_INTERFACE): cv.use_id(packet_interface.PacketInterface),
         # Defaults to a periodic resend unless the interface has session and reliability layers
-        cv.Optional(CONF_UPDATE_INTERVAL): cv.All(
-            cv.update_interval, cv.Range(min=cv.TimePeriod(seconds=1))
+        cv.Optional(CONF_UPDATE_INTERVAL): cv.time_period_range(
+            cv.update_interval, min="1s"
         ),
         # Remote entities lose their state when none arrives for this long
-        cv.Optional(CONF_TIMEOUT): cv.All(
-            cv.positive_time_period_milliseconds,
-            cv.Range(min=cv.TimePeriod(seconds=1)),
+        cv.Optional(CONF_TIMEOUT): cv.time_period_range(
+            cv.positive_time_period_milliseconds, min="1s"
         ),
         # Entities are numbered with one byte
         cv.Optional(CONF_SENSORS): cv.All(
@@ -162,8 +161,7 @@ async def to_code(config: ConfigType) -> None:
     interface = await cg.get_variable(config[CONF_PACKET_INTERFACE])
     size = interface_packet_size(config[CONF_PACKET_INTERFACE])
     buffer = cg.static_buffer(config[CONF_ID], cg.uint8, size, psram=True)
-    var = cg.new_Pvariable(config[CONF_ID], interface, buffer, size)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, interface, buffer, size)
     if (interval := config.get(CONF_UPDATE_INTERVAL)) is not None:
         cg.add(var.set_update_interval(interval))
     if (timeout := config.get(CONF_TIMEOUT)) is not None:

@@ -76,13 +76,14 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_VEVOR_DTX_ID])
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TEMPERATURE, hub.set_temperature_sensor)
-    await sensors(CONF_HUMIDITY, hub.set_humidity_sensor)
-    await sensors(CONF_WIND_SPEED, hub.set_wind_speed_sensor)
-    await sensors(CONF_WIND_GUST, hub.set_wind_gust_sensor)
-    await sensors(CONF_WIND_DIRECTION_DEGREES, hub.set_wind_direction_sensor)
-    await sensors(CONF_RAIN, hub.set_rain_sensor)
-    await sensors(CONF_UV_INDEX, hub.set_uv_index_sensor)
-    await sensors(CONF_ILLUMINANCE, hub.set_illuminance_sensor)
-    await sensors(CONF_TX_COUNTER, hub.set_tx_counter_sensor)
+    await sensor.sub_sensors(config, hub=hub).each(
+        CONF_TEMPERATURE,
+        CONF_HUMIDITY,
+        CONF_WIND_SPEED,
+        CONF_WIND_GUST,
+        CONF_WIND_DIRECTION_DEGREES,
+        CONF_RAIN,
+        CONF_UV_INDEX,
+        CONF_ILLUMINANCE,
+        CONF_TX_COUNTER,
+    )

@@ -1,14 +1,12 @@
 #ifdef USE_HOST
 #include <gtest/gtest.h>
 #include <algorithm>
-#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <new>
 #include <string>
-#include <thread>
 #include <vector>
 #include "esphome/components/snapshot/snapshot.h"
 #include "esphome/core/application.h"
@@ -46,7 +44,6 @@ class SnapshotAnimationTest : public ::testing::Test {
     fs::remove_all(this->dir_);
     fs::create_directories(this->dir_);
     setenv("ESPHOME_SNAPSHOT_DIR", this->dir_.c_str(), 1);
-    App.pre_setup("test_snapshot", 10, "", 0);
   }
   void TearDown() override {
     unsetenv("ESPHOME_SNAPSHOT_DIR");
@@ -66,7 +63,7 @@ class SnapshotAnimationTest : public ::testing::Test {
   static void run_scheduler() {
     for (int i = 0; i != 50; i++) {
       App.scheduler.call(millis());
-      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      delay(10);
     }
   }
 

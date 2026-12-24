@@ -653,7 +653,7 @@ def icon(value):
     value = string_strict(value)
     if not value:
         return value
-    if not re.match("^[\\w\\-]+:[\\w\\-]+$", value):
+    if not re.fullmatch(r"[\w\-]+:[\w\-]+", value):
         raise Invalid(
             'Icons must match the format "[icon pack]:[icon]", e.g. "mdi:home-assistant"'
         )
@@ -763,6 +763,8 @@ def int_(value):
     if isinstance(value, int):
         return value
     if isinstance(value, float):
+        if not math.isfinite(value):
+            raise Invalid(f"Expected integer, but {value} is not a finite number")
         if int(value) == value:
             return int(value)
         raise Invalid(
@@ -1084,6 +1086,21 @@ def only_on_rp2040(obj):
 only_with_arduino = only_with_framework(Framework.ARDUINO)
 
 
+def numbered_keys(template: str, count: int, *, start: int = 1) -> tuple[str, ...]:
+    """``count`` config keys numbered from ``start``: ``numbered_keys("zone_{}", 2)`` is zone_1, zone_2."""
+    return tuple(template.format(n) for n in range(start, start + count))
+
+
+def indexed_keys(
+    keys: typing.Iterable[str], schema: typing.Any
+) -> dict[Optional, typing.Any]:
+    """Optional ``keys`` sharing ``schema``, to unpack into a ``Schema`` dict.
+
+    Pass the same key tuple (often from ``numbered_keys``) that code generation iterates.
+    """
+    return {Optional(key): schema for key in keys}
+
+
 # Adapted from:
 # https://github.com/alecthomas/voluptuous/issues/115#issuecomment-144464666
 def has_at_least_one_key(*keys):
@@ -1308,6 +1325,12 @@ def time_period_str_colon(value):
     else:
         raise Invalid(TIME_PERIOD_ERROR.format(value))
 
+    # hours may exceed 23 (a duration), but a 99th minute or second would
+    # silently carry into the next unit ("0:99" was 1h39) and a negative one
+    # would be borrowed from it ("1:-30" was 30min)
+    if not (0 <= minute <= 59 and 0 <= second <= 59):
+        raise Invalid(f"Minutes and seconds must be between 0 and 59, got {value}")
+
     return TimePeriod(hours=hour, minutes=minute, seconds=second)
 
 
@@ -1356,9 +1379,14 @@ def time_period_str_unit(value):
 
 
 def time_period_in_milliseconds_(value):
-    if value.microseconds is not None and value.microseconds != 0:
+    if not value.microseconds and not value.nanoseconds:
+        return TimePeriodMilliseconds(**value.as_dict())
+    # total_milliseconds ignores the microseconds and nanoseconds fields, so a
+    # value given in us or ns is converted here; anything finer is rejected
+    milliseconds, rest = divmod(value.total_nanoseconds, 1_000_000)
+    if rest:
         raise Invalid("Maximum precision is milliseconds")
-    return TimePeriodMilliseconds(**value.as_dict())
+    return TimePeriodMilliseconds(milliseconds=milliseconds)
 
 
 def time_period_in_microseconds_(value):
@@ -1393,6 +1421,23 @@ def time_period_in_minutes_(value):
     return TimePeriodMinutes(**value.as_dict())
 
 
+# PollingComponent deadlines are 32-bit wrapping millisecond counts
+MAX_POLL_INTERVAL_MS = 2**31 - 1
+
+
+_poll_interval_range = Range(
+    max=TimePeriodMilliseconds(milliseconds=MAX_POLL_INTERVAL_MS),
+    msg=f"Interval must be at most {MAX_POLL_INTERVAL_MS}ms (about 24.8 days)",
+)
+
+
+def _poll_interval_or_never(value: TimePeriodMilliseconds) -> TimePeriodMilliseconds:
+    # 4294967295ms is the old numeric spelling of never, still found in configs
+    if value.total_milliseconds == SCHEDULER_DONT_RUN:
+        return value
+    return _poll_interval_range(value)
+
+
 def update_interval(value):
     if value == "never":
         return TimePeriodMilliseconds(milliseconds=SCHEDULER_DONT_RUN)
@@ -1418,11 +1463,17 @@ def update_interval(value):
     return result
 
 
+def poll_update_interval(value: typing.Any) -> TimePeriodMilliseconds:
+    """update_interval of a PollingComponent: also at most MAX_POLL_INTERVAL_MS."""
+    return _poll_interval_or_never(update_interval(value))
+
+
 time_period = Any(time_period_str_unit, time_period_str_colon, time_period_dict)
 positive_time_period = All(time_period, Range(min=TimePeriod()))
 positive_time_period_milliseconds = All(
     positive_time_period, time_period_in_milliseconds_
 )
+poll_interval = All(positive_time_period_milliseconds, _poll_interval_or_never)
 positive_time_period_seconds = All(positive_time_period, time_period_in_seconds_)
 positive_time_period_minutes = All(positive_time_period, time_period_in_minutes_)
 time_period_microseconds = All(time_period, time_period_in_microseconds_)
@@ -1435,6 +1486,39 @@ positive_time_period_nanoseconds = All(
 positive_not_null_time_period = All(
     time_period, Range(min=TimePeriod(), min_included=False)
 )
+
+
+def time_period_range(
+    validator: Callable[[typing.Any], TimePeriod],
+    min: str | TimePeriod | None = None,
+    max: str | TimePeriod | None = None,
+) -> All:
+    """Run a time period validator, then bound the result.
+
+    Bounds are a TimePeriod or a string with a unit such as "512ms" or "1h".
+    """
+
+    def to_period(bound: str | TimePeriod | None) -> TimePeriod | None:
+        return time_period_str_unit(bound) if isinstance(bound, str) else bound
+
+    return All(validator, Range(min=to_period(min), max=to_period(max)))
+
+
+def uint16_milliseconds(min: str | TimePeriod | None = None) -> All:
+    """A positive time period in milliseconds that fits a uint16_t (at most 65535 ms)."""
+    return time_period_range(positive_time_period_milliseconds, min=min, max="65535ms")
+
+
+def uint16_seconds(min: str | TimePeriod | None = None) -> All:
+    """A positive time period in seconds that fits a uint16_t (at most 65535 s)."""
+    return time_period_range(positive_time_period_seconds, min=min, max="65535s")
+
+
+def uint32_microseconds(min: str | TimePeriod | None = None) -> All:
+    """A positive time period in microseconds that fits a uint32_t."""
+    return time_period_range(
+        positive_time_period_microseconds, min=min, max="4294967295us"
+    )
 
 
 def time_of_day(value):
@@ -1548,12 +1632,12 @@ def mac_address(value):
     if any(len(part) != 2 for part in parts):
         raise Invalid("MAC Address must be format XX:XX:XX:XX:XX:XX")
     for part in parts:
-        try:
-            parts_int.append(int(part, 16))
-        except ValueError:
-            raise Invalid(
-                "MAC Address parts must be hexadecimal values from 00 to FF"
-            ) from None
+        # int() also accepts surrounding whitespace and a +/- sign, which would
+        # silently normalize the address (" A" -> 0x0A) or wrap a part negative
+        # ("-B" -> -11, breaking the generated C++ literal)
+        if not re.fullmatch(r"[0-9A-Fa-f]{2}", part):
+            raise Invalid("MAC Address parts must be hexadecimal values from 00 to FF")
+        parts_int.append(int(part, 16))
 
     return core.MACAddress(*parts_int)
 
@@ -1614,7 +1698,9 @@ bind_key = BindKeyValidator()
 
 
 def uuid(value):
-    return Coerce(uuid_.UUID)(value)
+    # uuid.UUID's first parameter is the hex string; an int/float would die
+    # inside it with a raw AttributeError instead of a config error
+    return Coerce(uuid_.UUID)(string_strict(value))
 
 
 METRIC_SUFFIXES = {
@@ -1781,6 +1867,11 @@ def validate_bytes(value):
 
     mantissa = int(match.group(1))
     if match.group(2) not in METRIC_SUFFIXES:
+        # Not accepted as kilo: storage uses uppercase K for 1024
+        if match.group(2) == "K":
+            raise Invalid(
+                "Invalid metric suffix K; the kilo prefix is lowercase, use kB"
+            )
         raise Invalid(f"Invalid metric suffix {match.group(2)}")
     multiplier = METRIC_SUFFIXES[match.group(2)]
     if multiplier < 1:
@@ -1799,7 +1890,7 @@ def hostname(value):
     esphome/core/helpers.h to accommodate the new maximum length.
     """
     value = string(value)
-    if re.match(r"^[a-z0-9-]{1,63}$", value, re.IGNORECASE) is not None:
+    if re.fullmatch(r"[a-z0-9-]{1,63}", value, re.IGNORECASE) is not None:
         return value
     raise Invalid(f"Invalid hostname: {value}")
 
@@ -1960,6 +2051,11 @@ def mqtt_payload(value):
 
 
 def mqtt_qos(value):
+    if isinstance(value, bool) or (isinstance(value, float) and not value.is_integer()):
+        # bool is an int subclass so `yes`/`no` silently selected 1/0, and a
+        # fractional float silently truncated to the QoS below it
+        # (`is_integer()` is False for nan/inf, which int() would raise on)
+        raise Invalid(f"MQTT Quality of Service must be integer, got {value}")
     try:
         value = int(value)
     except (TypeError, ValueError):
@@ -2153,6 +2249,14 @@ def one_of(*values, **kwargs):
         if string_:
             value = string(value)
             value = value.translate(separators)
+        # bool is an int subclass (True == 1): a YAML boolean must not match a
+        # numeric option. This has to run before the int_/float_ coercions,
+        # which would turn the boolean into a matching 1/1.0 first. String
+        # validators keep cv.string's more helpful quoting diagnostic above.
+        if isinstance(value, bool) and not any(
+            isinstance(option, bool) for option in values
+        ):
+            raise Invalid(f"Unknown value '{value}', valid options are {options}.")
         if to_int:
             value = int_(value)
         if to_float:
@@ -2304,14 +2408,19 @@ def returning_lambda(value):
     return value
 
 
+def _is_dimension(value) -> bool:
+    if isinstance(value, str):
+        return value.isascii() and value.isdigit()
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def dimensions(value):
     if isinstance(value, list):
         if len(value) != 2:
             raise Invalid(f"Dimensions must have a length of two, not {len(value)}")
-        try:
-            width, height = int(value[0]), int(value[1])
-        except ValueError:
-            raise Invalid("Width and height dimensions must be integers") from None
+        if not all(_is_dimension(v) for v in value):
+            raise Invalid("Width and height dimensions must be integers")
+        width, height = int(value[0]), int(value[1])
         if width <= 0 or height <= 0:
             raise Invalid("Width and height must at least be 1")
         return [width, height]
@@ -2655,12 +2764,12 @@ def validate_registry_entry(name, registry):
                 f"Did you forget to indent the block inside the {key}?"
             )
 
-        if value[key] is None:
-            value[key] = {}
-
         registry_entry = registry[key]
 
+        # copy before mutating: the caller may hold the YAML-parsed mapping
         value = value.copy()
+        if value[key] is None:
+            value[key] = {}
 
         with prepend_path([key]):
             value[key] = registry_entry.schema(value[key])
@@ -2894,7 +3003,7 @@ def polling_component_schema(
         # See the docstring for the UX rationale.
         return COMPONENT_SCHEMA.extend(
             {
-                Required(CONF_UPDATE_INTERVAL): update_interval,
+                Required(CONF_UPDATE_INTERVAL): poll_update_interval,
             }
         )
     assert isinstance(default_update_interval, str)
@@ -2904,7 +3013,7 @@ def polling_component_schema(
                 CONF_UPDATE_INTERVAL,
                 default=default_update_interval,
                 visibility=visibility,
-            ): update_interval,
+            ): poll_update_interval,
         }
     )
 
@@ -3006,7 +3115,10 @@ def _check_supported_toolchain(
 def toolchain_enum(supported: tuple[Toolchain, ...]) -> Callable[[str], Toolchain]:
     """Schema validator for a platform's ``toolchain`` config key."""
 
-    def validator(value: str) -> Toolchain:
+    @schema_extractor("one_of")
+    def validator(value: str) -> Toolchain | tuple[Toolchain, ...]:
+        if value is SCHEMA_EXTRACT:
+            return supported
         return Toolchain(one_of(*supported, lower=True)(value))
 
     return validator
@@ -3164,7 +3276,7 @@ GIT_SCHEMA = Schema(
         Required(CONF_URL): url,
         Optional(CONF_REF): git_ref,
         Optional(CONF_USERNAME): string,
-        Optional(CONF_PASSWORD): string,
+        Optional(CONF_PASSWORD): sensitive(string),
         Optional(CONF_PATH): string,
     }
 )

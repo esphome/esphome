@@ -53,18 +53,17 @@ class BLEClientBase : public espbt::ESPBTClient, public Component {
   /// True while a register_for_notify() request has not completed.
   bool notify_registration_pending() const { return this->pending_notify_regs_ > 0; }
 
+  /// Queue a characteristic write; logs and returns false for handle 0 or when the stack refuses it.
+  bool write_char(uint16_t handle, const uint8_t *data, uint16_t len,
+                  esp_gatt_write_type_t write_type = ESP_GATT_WRITE_TYPE_NO_RSP);
+
   bool connected() { return this->state() == espbt::ClientState::ESTABLISHED; }
 
   void set_auto_connect(bool auto_connect) { this->auto_connect_ = auto_connect; }
 
   virtual void set_address(uint64_t address) {
     this->address_ = address;
-    this->remote_bda_[0] = (address >> 40) & 0xFF;
-    this->remote_bda_[1] = (address >> 32) & 0xFF;
-    this->remote_bda_[2] = (address >> 24) & 0xFF;
-    this->remote_bda_[3] = (address >> 16) & 0xFF;
-    this->remote_bda_[4] = (address >> 8) & 0xFF;
-    this->remote_bda_[5] = (address >> 0) & 0xFF;
+    ble_device_base::uint64_to_mac_msb_first(address, this->remote_bda_);
     if (address == 0) {
       this->address_str_[0] = '\0';
     } else {
@@ -82,6 +81,11 @@ class BLEClientBase : public espbt::ESPBTClient, public Component {
   BLEDescriptor *get_descriptor(espbt::ESPBTUUID service, espbt::ESPBTUUID chr, espbt::ESPBTUUID descr);
   BLEDescriptor *get_descriptor(uint16_t service, uint16_t chr, uint16_t descr);
   BLEDescriptor *get_descriptor(uint16_t handle);
+  /// Handle of a discovered characteristic, or 0 (logged) when missing; `notify` also registers for notifications.
+  uint16_t find_char_handle(const espbt::ESPBTUUID &service, const espbt::ESPBTUUID &chr, bool notify = false);
+  uint16_t find_char_handle(uint16_t service, uint16_t chr, bool notify = false) {
+    return this->find_char_handle(espbt::ESPBTUUID::from_uint16(service), espbt::ESPBTUUID::from_uint16(chr), notify);
+  }
   // Get the configuration descriptor for the given characteristic handle.
   BLEDescriptor *get_config_descriptor(uint16_t handle);
 #endif

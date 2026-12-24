@@ -26,17 +26,20 @@ SPI_HOST = "SPI2_HOST"
 ns = cg.esphome_ns.namespace("brizlabs_led_string")
 BrizLabsLEDString = ns.class_("BrizLabsLEDString", light.AddressableLight)
 
-CONFIG_SCHEMA = light.ADDRESSABLE_LIGHT_SCHEMA.extend(
-    {
-        cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(BrizLabsLEDString),
-        cv.Required(CONF_PIN): pins.internal_gpio_output_pin_number,
-        cv.Optional(CONF_NUM_ZONES, default=6): cv.int_range(min=1, max=15),
-        cv.Optional(light.CONF_POWER_ESTIMATION): cv.invalid(
-            "power_estimation is not supported on brizlabs_led_string "
-            "because each pixel represents a zone, not one LED"
-        ),
-    }
-).extend(cv.COMPONENT_SCHEMA)
+CONFIG_SCHEMA = (
+    light.light_schema(BrizLabsLEDString, light.LightType.ADDRESSABLE)
+    .extend(
+        {
+            cv.Required(CONF_PIN): pins.internal_gpio_output_pin_number,
+            cv.Optional(CONF_NUM_ZONES, default=6): cv.int_range(min=1, max=15),
+            cv.Optional(light.CONF_POWER_ESTIMATION): cv.invalid(
+                "power_estimation is not supported on brizlabs_led_string "
+                "because each pixel represents a zone, not one LED"
+            ),
+        }
+    )
+    .extend(cv.COMPONENT_SCHEMA)
+)
 
 
 def _final_validate_spi(config: ConfigType) -> ConfigType:
@@ -72,6 +75,5 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 async def to_code(config: ConfigType) -> None:
     # Sizes the per-zone arrays. FINAL_VALIDATE_SCHEMA allows only one instance, so one define is enough.
     cg.add_define("BRIZLABS_LED_STRING_ZONE_COUNT", config[CONF_NUM_ZONES])
-    var = cg.new_Pvariable(config[CONF_OUTPUT_ID], config[CONF_PIN])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, config[CONF_PIN], id_key=CONF_OUTPUT_ID)
     await light.register_light(var, config)
