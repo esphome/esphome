@@ -5,8 +5,7 @@
 
 #include "ble_device.h"
 
-#include "ble_aes_ccm.h"
-
+#include "esphome/components/aes_ccm/aes_ccm.h"
 #include "esphome/core/defines.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
@@ -465,7 +464,7 @@ bool ESPBTDevice::resolve_irk(const uint8_t *irk) const {
   ecb_plaintext[13] = (addr64 >> 40) & 0xff;
   ecb_plaintext[14] = (addr64 >> 32) & 0xff;
   ecb_plaintext[15] = (addr64 >> 24) & 0xff;
-  aes128_encrypt_block(irk, ecb_plaintext, ecb_ciphertext);
+  aes_ccm::aes128_encrypt_block(irk, ecb_plaintext, ecb_ciphertext);
   return ecb_ciphertext[15] == (addr64 & 0xff) && ecb_ciphertext[14] == ((addr64 >> 8) & 0xff) &&
          ecb_ciphertext[13] == ((addr64 >> 16) & 0xff);
 #else
