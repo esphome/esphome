@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 
 #include "esphome/components/output/float_output.h"
@@ -30,7 +31,6 @@ class ControlLoop : public PollingComponent {
 
   // Configuration from code generation, before setup(). A value the method rejects (the schema checks in double,
   // the method in float) makes setup() fail; later calls are not checked.
-  void set_output(output::FloatOutput *output) { this->output_ = output; }
   void set_configured_setpoint(float setpoint) { this->setpoint_ = setpoint; }
   void set_output_lowers(bool lowers) { this->lowers_ = lowers; }
   void set_output_limits(float min_output, float max_output);
@@ -42,7 +42,8 @@ class ControlLoop : public PollingComponent {
 
  protected:
   /// method is a member of the platform's class: not constructed yet, so only its address may be used here.
-  ControlLoop(sensor::Sensor *sensor, ControlMethod *method) : sensor_(sensor), method_(method) {}
+  ControlLoop(sensor::Sensor *sensor, output::FloatOutput *output, ControlMethod *method)
+      : sensor_(sensor), output_(output), method_(method) {}
 
   virtual void dump_method_config() {}
 
@@ -60,7 +61,7 @@ class ControlLoop : public PollingComponent {
   void write_output_(float value);
 
   sensor::Sensor *sensor_;
-  output::FloatOutput *output_{nullptr};
+  output::FloatOutput *output_;
   ControlMethod *const method_;
 
   float setpoint_{NAN};

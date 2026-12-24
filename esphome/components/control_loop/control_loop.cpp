@@ -45,7 +45,7 @@ void ControlLoop::setup() {
   this->last_step_us_ = micros();
   // The controller continues from the start output, however the first valid measurement comes.
   this->method_->track(NAN, NAN, this->initial_output_, 0.0f, false);
-  this->sensor_->add_on_state_callback([this](float value) { this->on_measurement_(value); });
+  this->sensor_->add_on_state_callback(bind_method<&ControlLoop::on_measurement_>(this));
   if (this->sensor_->has_state())
     this->on_measurement_(this->sensor_->state);
 }
