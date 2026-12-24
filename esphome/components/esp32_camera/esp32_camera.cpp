@@ -303,6 +303,13 @@ void ESP32Camera::loop() {
 #endif
     // return the original frame buffer to the queue
     xQueueSend(this->framebuffer_return_queue_, &fb, portMAX_DELAY);
+    // The encoder stops writing at its 128 KB output buffer but still reports success; a cut-off picture has no
+    // end-of-image marker
+    if (ok && (jpg_buf_len < 2 || jpg_buf[jpg_buf_len - 2] != 0xFF || jpg_buf[jpg_buf_len - 1] != 0xD9)) {
+      ESP_LOGE(TAG, "Converted JPEG is cut off; lower the resolution or jpeg_quality");
+      free(jpg_buf);  // NOLINT(cppcoreguidelines-no-malloc)
+      ok = false;
+    }
     if (!ok) {
       ESP_LOGE(TAG, "Failed to convert frame to JPEG!");
 #ifdef USE_ESP32_CAMERA_CAPTURE
