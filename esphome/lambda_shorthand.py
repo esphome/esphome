@@ -84,10 +84,11 @@ def arg_kind(type_: Any) -> ArgKind | None:
 
 
 @cache
-def state_bearing_types() -> tuple[tuple[Any, ArgKind | None], ...]:
+def state_bearing_types() -> tuple[tuple[Any, ArgKind], ...]:
     """Declared-id types with a public `.state` C++ field, paired with the kind of
-    that field, or None for an enum state whose kind is not checked. Not a dict
-    because `MockObjClass` isn't hashable. The imports are local because component
+    that field. An unscoped enum state (lock, media player) counts as numeric, since
+    it converts implicitly to a number or bool. Not a dict because `MockObjClass`
+    isn't hashable. The imports are local because component
     modules import `esphome.config_validation`, which imports this module.
 
     `light.LightState` is left out: it has no usable `.state` field.
@@ -110,6 +111,6 @@ def state_bearing_types() -> tuple[tuple[Any, ArgKind | None], ...]:
         (Fan, ArgKind.BOOLEAN),
         (Text, ArgKind.STRING),
         (TextSensor, ArgKind.STRING),
-        (Lock, None),
-        (MediaPlayer, None),
+        (Lock, ArgKind.NUMERIC),
+        (MediaPlayer, ArgKind.NUMERIC),
     )

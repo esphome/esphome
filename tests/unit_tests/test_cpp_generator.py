@@ -1,4 +1,5 @@
 from collections.abc import Callable, Iterator
+import importlib
 import io
 import math
 from pathlib import Path
@@ -1005,16 +1006,35 @@ class TestProcessLambda:
         with pytest.raises(EsphomeError, match="not compatible"):
             await cg.process_lambda(lambda_obj, [], return_type=ct.const_char_ptr)
 
-    async def test_process_lambda__entity_state_shorthand_enum_state_unchecked(
-        self,
+    @pytest.mark.parametrize("component", ["lock", "media_player"])
+    async def test_process_lambda__entity_state_shorthand_enum_state_to_float_allowed(
+        self, component: str
     ) -> None:
-        """A lock's enum state has no kind, so it is not compared with the field."""
-        from esphome.components.lock import Lock
+        """A lock or media player enum state is accepted for a float field."""
+        entity_type = self._enum_state_type(component)
 
-        lambda_obj = self._entity_state_lambda("my_lock", Lock)
+        lambda_obj = self._entity_state_lambda(f"my_{component}", entity_type)
         result = await cg.process_lambda(lambda_obj, [], return_type=float)
 
         assert isinstance(result, cg.LambdaExpression)
+
+    @pytest.mark.parametrize("component", ["lock", "media_player"])
+    async def test_process_lambda__entity_state_shorthand_enum_state_to_string_raises(
+        self, component: str
+    ) -> None:
+        """A lock or media player enum state is rejected for a std::string field."""
+        from esphome.core import EsphomeError
+
+        entity_type = self._enum_state_type(component)
+
+        lambda_obj = self._entity_state_lambda(f"my_{component}", entity_type)
+        with pytest.raises(EsphomeError, match="not compatible"):
+            await cg.process_lambda(lambda_obj, [], return_type=ct.std_string)
+
+    @staticmethod
+    def _enum_state_type(component: str) -> Any:
+        module = importlib.import_module(f"esphome.components.{component}")
+        return module.Lock if component == "lock" else module.MediaPlayer
 
     async def test_process_lambda__entity_state_shorthand_compatible_kind_allowed(
         self,
