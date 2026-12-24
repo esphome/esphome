@@ -103,7 +103,8 @@ class UVCCamera final : public camera::Camera {
   /// Returns true when opening failed and is worth another attempt.
   bool open_stream_(uint8_t address);
   void close_stream_();
-  void log_formats_(uint8_t address, size_t count);
+  /// Returns false when the device has no camera with this index.
+  bool log_formats_(uint8_t address, uint8_t index);
   void release_image_();
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
   void log_stats_();
@@ -128,8 +129,6 @@ class UVCCamera final : public camera::Camera {
   std::atomic<uint32_t> underflows_{0};
   /// Why the last attempt to open the stream failed, for the main loop to log
   std::atomic<esp_err_t> open_error_{ESP_OK};
-  /// Number of frame formats of the camera that arrived, for the log
-  std::atomic<uint16_t> connected_formats_{0};
   uint16_t vid_;
   uint16_t pid_;
   uint16_t width_;
