@@ -51,7 +51,12 @@ bool OneWireDevice::find_late_address_() {
   if (this->index_ == INDEX_NOT_SET && !this->bus_->get_devices().empty())
     return false;
   this->bus_->search_again(App.get_loop_component_start_time());
-  return this->select_address_();
+  if (this->select_address_())
+    return true;
+  if (this->index_ == INDEX_NOT_SET && !this->bus_->get_devices().empty()) {
+    ESP_LOGE(TAG, "More than one device, can't auto-select address");
+  }
+  return false;
 }
 
 }  // namespace esphome::one_wire
