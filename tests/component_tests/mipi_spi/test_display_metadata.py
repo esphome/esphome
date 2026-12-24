@@ -244,6 +244,14 @@ def test_no_rotation_accepted_with_lvgl(
     set_core_config(
         PlatformFramework.ESP32_IDF,
         platform_data={KEY_BOARD: "esp32dev", KEY_VARIANT: VARIANT_ESP32},
+        full_config={
+            "esp32": {
+                "framework": {
+                    "advanced": {"loop_task_stack_size": 8192},
+                    "components": [],
+                }
+            }
+        },
     )
     CONFIG_SCHEMA({"model": "ST7735", "dc_pin": 18, "id": "unrotated"})
     # Should not raise.

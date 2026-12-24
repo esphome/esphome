@@ -3,6 +3,7 @@ import contextlib
 from dataclasses import dataclass, field
 import itertools
 import logging
+import math
 import os
 from pathlib import Path
 import re
@@ -57,6 +58,7 @@ from esphome.core import CORE, EsphomeError, HexInt
 from esphome.core.config import BOARD_MAX_LENGTH
 from esphome.coroutine import CoroPriority, coroutine_with_priority
 from esphome.espidf.component import IDFComponent, generate_idf_components
+from esphome.espidf.framework import XTENSA_TARGETS
 import esphome.final_validate as fv
 from esphome.helpers import (
     copy_file_if_changed,
@@ -76,11 +78,13 @@ from .const import (
     KEY_COMPONENTS,
     KEY_ESP32,
     KEY_EXCLUDE_COMPONENTS,
+    KEY_EXECUTE_FROM_PSRAM,
     KEY_EXTRA_BUILD_FILES,
     KEY_FLASH_SIZE,
     KEY_FULL_CERT_BUNDLE,
     KEY_IDF_EXTRA_TARGETS,
     KEY_IDF_VERSION,
+    KEY_LWIP_TCPIP_CORE_LOCKING,
     KEY_MBEDTLS_SDKCONFIG,
     KEY_NETWORK_SDKCONFIG,
     KEY_PATH,
@@ -88,6 +92,7 @@ from .const import (
     KEY_REPO,
     KEY_SDKCONFIG_OPTIONS,
     KEY_SRC_CMAKE,
+    KEY_TASK_WDT_FROM_SDKCONFIG,
     KEY_TASK_WDT_TIMEOUT_MS,
     KEY_VARIANT,
     VARIANT_ESP32,
@@ -127,6 +132,7 @@ CONF_EXECUTE_FROM_PSRAM = "execute_from_psram"
 CONF_NVS_CACHE_IN_PSRAM = "nvs_cache_in_psram"
 CONF_FLASH_CHIP = "flash_chip"
 CONF_KEY_ID = "key_id"
+CONF_MIGRATE_PLAINTEXT = "migrate_plaintext"
 CONF_MINIMUM_CHIP_REVISION = "minimum_chip_revision"
 CONF_NVS_ENCRYPTION = "nvs_encryption"
 CONF_RELEASE = "release"
@@ -197,9 +203,13 @@ SIGNED_OTA_V1_ECDSA_VARIANTS = {
     VARIANT_ESP32,
 }
 
-# Variants that support execution from PSRAM
+# Variants that support execution from PSRAM, based on SOC_SPIRAM_XIP_SUPPORTED in soc_caps.h
 PSRAM_XIP_VARIANTS = {
+    VARIANT_ESP32S2,
     VARIANT_ESP32S3,
+    VARIANT_ESP32C5,
+    VARIANT_ESP32C61,
+    VARIANT_ESP32H4,
     VARIANT_ESP32P4,
     VARIANT_ESP32S31,
 }
@@ -215,6 +225,9 @@ ROM_VSNPRINTF_WITHOUT_VASPRINTF_VARIANTS = {VARIANT_ESP32C6}
 # (esp32c6.rom.newlib-normal.ld). The ESP32-C2 ROM only has it in the nano
 # format, which ESPHome turns off.
 ROM_SSCANF_VARIANTS = {VARIANT_ESP32C6}
+
+# Variants with Xtensa cores; every other variant is RISC-V
+XTENSA_VARIANTS = {v for v in VARIANTS if v.lower() in XTENSA_TARGETS}
 
 # NVS encryption (HMAC peripheral scheme) is only available on variants that
 # expose the HMAC peripheral (SOC_HMAC_SUPPORTED in soc_caps.h). The original
@@ -549,6 +562,13 @@ ARDUINO_ALLOWED_VARIANTS = [
     VARIANT_ESP32S3,
 ]
 
+# Variants that need a newer ESP-IDF than ESPHome's general minimum. ESP-IDF 5.5
+# and 6.0 have the ESP32-H4 only as an early preview, and no ESP32-S31 at all.
+VARIANT_MIN_IDF_VERSIONS = {
+    VARIANT_ESP32H4: cv.Version(6, 1, 0),
+    VARIANT_ESP32S31: cv.Version(6, 1, 0),
+}
+
 
 def get_cpu_frequencies(*frequencies: int) -> list[str]:
     return [f"{frequency}MHZ" for frequency in frequencies]
@@ -581,6 +601,7 @@ _SDKCONFIG_TASK_WDT_TIMEOUT = "CONFIG_ESP_TASK_WDT_TIMEOUT_S"
 # ESP-IDF accepts 1 to 60 s; under 5 s the main loop feeds the watchdog too often
 _TASK_WDT_MIN_S = 5
 _TASK_WDT_MAX_S = 60
+TASK_WDT_MAX_MS = _TASK_WDT_MAX_S * 1000
 _SDKCONFIG_CPU_FREQUENCY_PREFIX = f"{_SDKCONFIG_CPU_FREQUENCY_OPTION}_"
 # Older IDF versions named the CPU frequency options after the chip
 _LEGACY_SDKCONFIG_CPU_FREQUENCY_VARIANTS = frozenset(
@@ -688,7 +709,7 @@ def set_core_data(config):
             "Consider using 360MHz instead. See https://github.com/esphome/esphome/issues/13425"
         )
 
-    CORE.data[KEY_ESP32] = {}
+    core_key_esp32 = CORE.data[KEY_ESP32] = {}
     CORE.data[KEY_CORE][KEY_TARGET_PLATFORM] = PLATFORM_ESP32
     conf = config[CONF_FRAMEWORK]
     if conf[CONF_TYPE] == FRAMEWORK_ESP_IDF:
@@ -700,17 +721,17 @@ def set_core_data(config):
                 f"ESPHome does not support using the Arduino framework for the {variant}. Please use the ESP-IDF framework instead.",
                 path=[CONF_FRAMEWORK, CONF_TYPE],
             )
-    CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS] = {}
-    CORE.data[KEY_ESP32][KEY_COMPONENTS] = {}
+    core_key_esp32[KEY_SDKCONFIG_OPTIONS] = {}
+    core_key_esp32[KEY_COMPONENTS] = {}
     # Initialize with default exclusions - components can call include_builtin_idf_component()
     # to re-enable any they need
     excluded = set(DEFAULT_EXCLUDED_IDF_COMPONENTS)
     # Add Arduino-specific managed component exclusions when using Arduino framework
     if conf[CONF_TYPE] == FRAMEWORK_ARDUINO:
         excluded.update(ARDUINO_EXCLUDED_IDF_COMPONENTS)
-    CORE.data[KEY_ESP32][KEY_EXCLUDE_COMPONENTS] = excluded
+    core_key_esp32[KEY_EXCLUDE_COMPONENTS] = excluded
     # Initialize Arduino library tracking - cg.add_library() auto-enables libraries
-    CORE.data[KEY_ESP32][KEY_ARDUINO_LIBRARIES] = set()
+    core_key_esp32[KEY_ARDUINO_LIBRARIES] = set()
     framework_ver = cv.Version.parse(config[CONF_FRAMEWORK][CONF_VERSION])
     CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] = framework_ver
 
@@ -726,16 +747,37 @@ def set_core_data(config):
     # The esp-idf toolchain doesn't use pioarduino's packaging revision; PIO does.
     if CORE.using_toolchain_esp_idf:
         idf_ver = _strip_pioarduino_revision(idf_ver)
+    if (min_idf_ver := VARIANT_MIN_IDF_VERSIONS.get(variant)) and idf_ver < min_idf_ver:
+        raise cv.Invalid(
+            f"{VARIANT_FRIENDLY[variant]} requires ESP-IDF {min_idf_ver} or newer, got {idf_ver}",
+            path=[CONF_FRAMEWORK, CONF_VERSION],
+        )
 
-    CORE.data[KEY_ESP32][KEY_IDF_VERSION] = idf_ver
-    CORE.data[KEY_ESP32][KEY_BOARD] = config[CONF_BOARD]
-    CORE.data[KEY_ESP32][KEY_FLASH_SIZE] = config[CONF_FLASH_SIZE]
-    CORE.data[KEY_ESP32][KEY_VARIANT] = variant
-    CORE.data[KEY_ESP32][KEY_EXTRA_BUILD_FILES] = {}
-    CORE.data[KEY_ESP32][KEY_SRC_CMAKE] = []
-    CORE.data[KEY_ESP32][KEY_IDF_EXTRA_TARGETS] = set()
-    CORE.data[KEY_ESP32][KEY_TASK_WDT_TIMEOUT_MS] = _effective_task_wdt_timeout_ms(
-        config
+    core_key_esp32[KEY_IDF_VERSION] = idf_ver
+    # Kept here so components can read it before to_code applies sdkconfig_options
+    core_key_esp32[KEY_LIBC_NEWLIB] = (
+        _sdkconfig_bool(conf[CONF_SDKCONFIG_OPTIONS], "CONFIG_LIBC_NEWLIB") is True
+    )
+    core_key_esp32[KEY_BOARD] = config[CONF_BOARD]
+    core_key_esp32[KEY_FLASH_SIZE] = config[CONF_FLASH_SIZE]
+    core_key_esp32[KEY_VARIANT] = variant
+    core_key_esp32[KEY_EXTRA_BUILD_FILES] = {}
+    core_key_esp32[KEY_SRC_CMAKE] = []
+    core_key_esp32[KEY_IDF_EXTRA_TARGETS] = set()
+    core_key_esp32[KEY_TASK_WDT_TIMEOUT_MS] = _effective_task_wdt_timeout_ms(config)
+    core_key_esp32[KEY_TASK_WDT_FROM_SDKCONFIG] = (
+        _SDKCONFIG_TASK_WDT_TIMEOUT in conf[CONF_SDKCONFIG_OPTIONS]
+    )
+    advanced = conf[CONF_ADVANCED]
+    core_key_esp32[KEY_EXECUTE_FROM_PSRAM] = advanced[CONF_EXECUTE_FROM_PSRAM]
+    # A user sdkconfig_options value wins over the advanced option, as in to_code
+    core_locking = _sdkconfig_bool(
+        conf[CONF_SDKCONFIG_OPTIONS], "CONFIG_LWIP_TCPIP_CORE_LOCKING"
+    )
+    core_key_esp32[KEY_LWIP_TCPIP_CORE_LOCKING] = (
+        advanced[CONF_ENABLE_LWIP_TCPIP_CORE_LOCKING]
+        if core_locking is None
+        else core_locking
     )
 
     return config
@@ -924,14 +966,32 @@ def effective_task_wdt_timeout_ms() -> int:
     return CORE.data[KEY_ESP32][KEY_TASK_WDT_TIMEOUT_MS]
 
 
+def task_wdt_loop_limits_ms(wdt_ms: int) -> tuple[int, int]:
+    """Return the main loop's feed interval and maximum sleep in ms for a task watchdog of ``wdt_ms``.
+
+    A fifth of the watchdog: esp_task_wdt_reset() takes a spinlock and walks the task list, so a longer
+    interval saves loop time. The loop wakes at least every two feed intervals.
+    """
+    feed_ms = wdt_ms // 5
+    return feed_ms, 2 * feed_ms
+
+
 def execute_from_psram() -> bool:
     """Return whether execute_from_psram is set; a raw override that turns XIP off is rejected.
 
-    For final validation only, as it reads the full config.
+    Recorded while the esp32 config is validated, so final validation and code generation can use it.
     """
-    return fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_ADVANCED][
-        CONF_EXECUTE_FROM_PSRAM
-    ]
+    return CORE.data[KEY_ESP32][KEY_EXECUTE_FROM_PSRAM]
+
+
+def lwip_tcpip_core_locking_enabled() -> bool:
+    """Return whether the firmware is built with CONFIG_LWIP_TCPIP_CORE_LOCKING.
+
+    That is enable_lwip_tcpip_core_locking, unless sdkconfig_options sets the option itself.
+
+    Recorded while the esp32 config is validated, so final validation and code generation can use it.
+    """
+    return CORE.data[KEY_ESP32][KEY_LWIP_TCPIP_CORE_LOCKING]
 
 
 def user_sdkconfig_bool(name: str) -> bool | None:
@@ -940,8 +1000,48 @@ def user_sdkconfig_bool(name: str) -> bool | None:
     None when it is unset or not ``y``/``n``, so callers keep the Kconfig default.
     For final validation only, as it reads the full config.
     """
-    options = fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS]
+    return _sdkconfig_bool(
+        fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS], name
+    )
+
+
+def loop_task_stack_size() -> int:
+    """Return the loop task stack size in bytes. For final validation only, as it reads the full config."""
+    return fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_ADVANCED][
+        CONF_LOOP_TASK_STACK_SIZE
+    ]
+
+
+def configured_idf_component(name: str) -> ConfigType | None:
+    """Return the user's ``components:`` entry for an IDF component, or None when it is not listed.
+
+    For final validation only, as it reads the full config.
+    """
+    components = fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_COMPONENTS]
+    # A later entry replaces an earlier one with the same name
+    return next((c for c in reversed(components) if c[CONF_NAME] == name), None)
+
+
+def _sdkconfig_bool(options: dict[str, str], name: str) -> bool | None:
+    """Return True for ``y``, False for ``n`` in any case, None otherwise."""
     return {"y": True, "n": False}.get(options.get(name, "").lower())
+
+
+def raise_task_wdt_timeout_ms(min_ms: int) -> None:
+    """Raise the task watchdog the firmware is built with to at least ``min_ms``, in whole seconds.
+
+    For a component that can block the main loop for a known worst case. Call it during final
+    validation, so code generation sees the raised value. A watchdog that is off, already long enough
+    or set through sdkconfig_options is left as it is; check effective_task_wdt_timeout_ms() after.
+    A final validator that ran earlier may have read the old value, so only to_code sees the result.
+    """
+    data = CORE.data[KEY_ESP32]
+    current_ms = data[KEY_TASK_WDT_TIMEOUT_MS]
+    if current_ms == 0 or current_ms >= min_ms or data[KEY_TASK_WDT_FROM_SDKCONFIG]:
+        return
+    data[KEY_TASK_WDT_TIMEOUT_MS] = (
+        min(math.ceil(min_ms / 1000), _TASK_WDT_MAX_S) * 1000
+    )
 
 
 def validate_task_wdt_enabled(config: ConfigType, key: str) -> None:
@@ -1043,6 +1143,9 @@ class MbedtlsSdkconfigData:
     tls13_required: bool = False  # offer TLS 1.3 next to TLS 1.2
     pkcs7_required: bool = False  # PKCS#7 parsing
     sha512_required: bool = False  # SHA-384/SHA-512
+    curve25519_required: bool = False  # X25519 key exchange without TLS (Zigbee)
+    psa_persistent_key_slots: int = 0  # PSA keys stored in NVS
+    reconciled: bool = False  # the flags were written; later requests would be lost
     # esp32 advanced disable_mbedtls_* options
     disable_tls: bool = True
     disable_tls_server: bool = True
@@ -2160,15 +2263,52 @@ def final_validate(config) -> None:
                 "You must sign them externally before flashing."
             )
     if (nvs_enc := advanced.get(CONF_NVS_ENCRYPTION)) is not None:
+        # sdkconfig_options are applied after nvs_encryption and would silently turn it off
+        if conf_fw[CONF_SDKCONFIG_OPTIONS].get("CONFIG_NVS_ENCRYPTION", "y") != "y":
+            errs.append(
+                cv.Invalid(
+                    f"'{CONF_NVS_ENCRYPTION}' cannot be used with "
+                    "'CONFIG_NVS_ENCRYPTION' turned off in 'sdkconfig_options'",
+                    path=[CONF_FRAMEWORK, CONF_SDKCONFIG_OPTIONS],
+                )
+            )
         variant = config[CONF_VARIANT]
         if variant in NVS_ENCRYPTION_HMAC_VARIANTS:
+            if nvs_enc[CONF_MIGRATE_PLAINTEXT]:
+                if CORE.using_arduino:
+                    # initArduino() starts the encrypted NVS before preferences can copy the plaintext
+                    errs.append(
+                        cv.Invalid(
+                            f"'{CONF_MIGRATE_PLAINTEXT}' is not supported with the Arduino framework, "
+                            "which starts NVS before the data can be moved. Use 'type: esp-idf'.",
+                            path=[
+                                CONF_FRAMEWORK,
+                                CONF_ADVANCED,
+                                CONF_NVS_ENCRYPTION,
+                                CONF_MIGRATE_PLAINTEXT,
+                            ],
+                        )
+                    )
+                data_note = (
+                    "Data saved before encryption was enabled is moved into the "
+                    "encrypted storage on the first boot when possible. Migration "
+                    "can fail and erase saved data, so back it up first. Disabling "
+                    "encryption later wipes the saved preferences once, and so "
+                    "does enabling it again."
+                )
+            else:
+                data_note = (
+                    "Enabling (or later disabling) encryption also wipes any "
+                    "previously saved preferences once, because the older data can "
+                    "no longer be read. Set 'migrate_plaintext: true' to keep the "
+                    "data when enabling encryption."
+                )
             _LOGGER.warning(
                 "NVS encryption will burn an HMAC key into eFuse key block %d on the "
                 "first boot of each device. This is PERMANENT and IRREVERSIBLE: "
-                "the block cannot be erased or reused afterwards. Enabling (or "
-                "later disabling) encryption also wipes any previously saved "
-                "preferences once, because the older data can no longer be read.",
+                "the block cannot be erased or reused afterwards. %s",
                 nvs_enc[CONF_KEY_ID],
+                data_note,
             )
         else:
             supported = ", ".join(
@@ -2208,6 +2348,7 @@ CONF_FREERTOS_IN_IRAM = "freertos_in_iram"
 CONF_RINGBUF_IN_IRAM = "ringbuf_in_iram"
 CONF_HEAP_IN_IRAM = "heap_in_iram"
 CONF_LOOP_TASK_STACK_SIZE = "loop_task_stack_size"
+LOOP_TASK_STACK_SIZE_MAX = 32768
 CONF_USE_FULL_CERTIFICATE_BUNDLE = "use_full_certificate_bundle"
 CONF_DISABLE_DEBUG_STUBS = "disable_debug_stubs"
 CONF_DISABLE_OCD_AWARE = "disable_ocd_aware"
@@ -2234,6 +2375,7 @@ KEY_USB_SERIAL_JTAG_SECONDARY_REQUIRED = "usb_serial_jtag_secondary_required"
 KEY_FATFS_REQUIRED = "fatfs_required"
 KEY_ADC_ONESHOT_IRAM_REQUIRED = "adc_oneshot_iram_required"
 KEY_LIBC_PICOLIBC_NEWLIB_COMPAT_REQUIRED = "libc_picolibc_newlib_compat_required"
+KEY_LIBC_NEWLIB = "libc_newlib"
 
 
 def require_vfs_select() -> None:
@@ -2319,6 +2461,26 @@ def require_mbedtls_ecp() -> None:
     _mbedtls_sdkconfig().ecp_required = True
 
 
+def request_psa_persistent_key_slots(count: int) -> None:
+    """Keep PSA persistent key storage, with room for `count` more keys in its RAM cache.
+
+    For components that create PSA keys with a persistent lifetime. Without any
+    request, ESP-IDF 6 builds drop the storage layer and keep one cache slot.
+    Call it from to_code; a request after the mbedTLS flags were written raises.
+    """
+    data = _mbedtls_sdkconfig()
+    if count < 1:
+        raise ValueError(
+            f"request_psa_persistent_key_slots() needs a count of at least 1, got {count}"
+        )
+    if data.reconciled:
+        raise ValueError(
+            "request_psa_persistent_key_slots() called after the mbedTLS flags were "
+            "written; call it from to_code"
+        )
+    data.psa_persistent_key_slots += count
+
+
 def require_mbedtls_peer_cert() -> None:
     """Keep the peer certificate after the TLS handshake (CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE).
 
@@ -2368,6 +2530,17 @@ def require_mbedtls_tls_extras(options: Iterable[str] | None = None) -> None:
 def require_mbedtls_sha512() -> None:
     """Keep mbedTLS SHA-384/SHA-512 (CONFIG_MBEDTLS_SHA384_C / CONFIG_MBEDTLS_SHA512_C)."""
     _mbedtls_sdkconfig().sha512_required = True
+
+
+def require_mbedtls_curve25519() -> None:
+    """Keep the Curve25519 curve (CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED) and elliptic curve support.
+
+    ESP-IDF 6 builds without TLS drop every curve but P-256. Call this from components that
+    do an X25519 key exchange outside TLS (Zigbee's dynamic link keys). A user sdkconfig_options
+    value takes precedence.
+    """
+    require_mbedtls_ecp()
+    _mbedtls_sdkconfig().curve25519_required = True
 
 
 def idf_version() -> cv.Version:
@@ -2506,7 +2679,7 @@ FRAMEWORK_SCHEMA = cv.Schema(
                 cv.Optional(CONF_EXECUTE_FROM_PSRAM, default=False): cv.boolean,
                 cv.Optional(CONF_NVS_CACHE_IN_PSRAM): cv.boolean,
                 cv.Optional(CONF_LOOP_TASK_STACK_SIZE, default=8192): cv.int_range(
-                    min=8192, max=32768
+                    min=8192, max=LOOP_TASK_STACK_SIZE_MAX
                 ),
                 cv.Optional(CONF_ENABLE_OTA_ROLLBACK, default=True): cv.boolean,
                 cv.Optional(
@@ -2522,6 +2695,9 @@ FRAMEWORK_SCHEMA = cv.Schema(
                         # written on first boot if empty -- an irreversible
                         # operation -- so it must be chosen explicitly.
                         cv.Required(CONF_KEY_ID): cv.int_range(min=0, max=5),
+                        # Move data saved before encryption was enabled into the
+                        # encrypted storage on the first boot, instead of wiping it.
+                        cv.Optional(CONF_MIGRATE_PLAINTEXT, default=False): cv.boolean,
                     }
                 ),
                 cv.Optional(
@@ -2880,6 +3056,46 @@ async def _set_libc_picolibc_newlib_compat() -> None:
     )
 
 
+# Kconfig defaults (IDF 6.0 and 6.1) of the system tasks that get TASK_EXTRA_STACK_SIZE
+_EXTRA_STACK_TASK_DEFAULTS = {
+    "CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE": 2304,
+    "CONFIG_LWIP_TCPIP_TASK_STACK_SIZE": 3072,
+    "CONFIG_ESP_TIMER_TASK_STACK_SIZE": 3584,
+}
+
+
+def uses_picolibc() -> bool:
+    """Whether the build links picolibc, IDF 6's default C library."""
+    return (
+        idf_version() >= cv.Version(6, 0, 0)
+        and not CORE.data[KEY_ESP32][KEY_LIBC_NEWLIB]
+    )
+
+
+def picolibc_task_stack_trim() -> int:
+    """Bytes to take off a Kconfig stack size that IDF adds TASK_EXTRA_STACK_SIZE to.
+
+    IDF 6 still adds newlib's 512 B printf allowance (esp_task.h) on picolibc, which
+    needs less; remove once IDF drops it there.
+    """
+    return 512 if uses_picolibc() else 0
+
+
+def set_idf_task_stack_default(name: str, kconfig_default: int) -> None:
+    """Default a task stack Kconfig option to its Kconfig default less the picolibc trim."""
+    if trim := picolibc_task_stack_trim():
+        set_idf_sdkconfig_default(name, kconfig_default - trim)
+
+
+def _trim_picolibc_task_stacks() -> None:
+    """Lower the system task stacks by the newlib allowance on picolibc builds."""
+    if picolibc_task_stack_trim():
+        # core.cpp fails the build if the trim no longer matches IDF
+        cg.add_define("USE_ESP32_PICOLIBC_STACK_TRIM")
+        for name, size in _EXTRA_STACK_TASK_DEFAULTS.items():
+            set_idf_task_stack_default(name, size)
+
+
 @coroutine_with_priority(CoroPriority.FINAL)
 async def _apply_nvs_cache_in_psram(explicit: bool) -> None:
     """Keep the NVS cache in PSRAM unless NVS encryption is on, however it was enabled."""
@@ -3148,6 +3364,7 @@ async def _reconcile_mbedtls_sdkconfig() -> None:
     win; a user-chosen TLS role leaves the whole choice alone.
     """
     data = _mbedtls_sdkconfig()
+    data.reconciled = True
     version = idf_version()
     idf6 = version >= cv.Version(6, 0, 0)
     opts = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
@@ -3179,6 +3396,11 @@ async def _reconcile_mbedtls_sdkconfig() -> None:
             # larger than the hardware supports need the software MPI.
             set_idf_sdkconfig_default("CONFIG_MBEDTLS_PEM_PARSE_C", False)
             set_idf_sdkconfig_default("CONFIG_MBEDTLS_LARGE_KEY_SOFTWARE_MPI", False)
+            # Set first, so the trim below leaves it alone
+            if data.curve25519_required:
+                set_idf_sdkconfig_default(
+                    "CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED", True
+                )
             _trim_mbedtls_options(MBEDTLS_NON_P256_CURVE_OPTIONS)
             # Without TLS only Wi-Fi (WPA), websocket handshakes and PPP use
             # SHA-1, yet the hardware SHA driver links it whenever it is on.
@@ -3259,6 +3481,8 @@ async def _reconcile_mbedtls_sdkconfig() -> None:
         # Shared by every project on the machine, so publish it atomically.
         write_file_if_changed(header, PSA_USER_CONFIG_SOURCE.read_text())
         cg.add_build_flag(path_define_flag("MBEDTLS_USER_CONFIG_FILE", header))
+        if slots := data.psa_persistent_key_slots:
+            cg.add_build_flag(f"-DESPHOME_PSA_PERSISTENT_KEY_SLOTS={slots}")
 
     # Arduino's libraries call mbedTLS directly, so its builds keep every mode.
     if idf6 and not CORE.using_arduino:
@@ -3505,6 +3729,7 @@ async def to_code(config):
     # Deferred so KEY_COMPONENTS is fully populated -- see the coroutine.
     CORE.add_job(_finalize_arduino_aware_flags)
     cg.add_define("ESPHOME_BOARD", config[CONF_BOARD])
+    cg.add_define("ESPHOME_MANUFACTURER", "Espressif")
     variant = config[CONF_VARIANT]
     cg.add_build_flag(f"-DUSE_ESP32_VARIANT_{variant}")
     cg.add_define("ESPHOME_VARIANT", VARIANT_FRIENDLY[variant])
@@ -3553,6 +3778,9 @@ async def to_code(config):
             "_ZSt25__throw_bad_function_callv",
         ]:
             cg.add_build_flag(f"-Wl,--wrap={mangled}")
+        # Replace operator new so nothrow new returns nullptr. See operator_new.cpp.
+        # --undefined pulls it from libsrc.a before libstdc++ (_Znwj: 32 bit size_t on every ESP32).
+        cg.add_build_flag("-Wl,--undefined=_Znwj")
 
         # Wrap FILE*-based printf functions to eliminate newlib's _vfprintf_r
         # (~11 KB). See printf_stubs.cpp for implementation.
@@ -3721,8 +3949,8 @@ async def to_code(config):
     if not conf[CONF_ADVANCED][CONF_HEAP_IN_IRAM]:
         add_idf_sdkconfig_option("CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH", True)
 
-    # Setup watchdog
-    wdt = config[CONF_WATCHDOG_TIMEOUT].total_seconds
+    # Setup watchdog; a component may have raised it during final validation
+    wdt = effective_task_wdt_timeout_ms() // 1000
     add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_INIT", wdt != 0)
     if wdt:
         cg.add_define("USE_ESP32_TASK_WDT")
@@ -3801,6 +4029,9 @@ async def to_code(config):
 
     if use_platformio:
         cg.add_platformio_option("board_build.partitions", "partitions.csv")
+        pio_options = CORE.config[CONF_ESPHOME].get(CONF_PLATFORMIO_OPTIONS, {})
+        if "board_build.partitions" in pio_options:
+            CORE.data[KEY_ESP32][KEY_PARTITION_TABLE_FILE] = True
     if CONF_PARTITIONS in config:
         if isinstance(config[CONF_PARTITIONS], list):
             for partition in config[CONF_PARTITIONS]:
@@ -3811,6 +4042,7 @@ async def to_code(config):
                     partition[CONF_SIZE],
                 )
         else:
+            CORE.data[KEY_ESP32][KEY_PARTITION_TABLE_FILE] = True
             add_extra_build_file(
                 "partitions.csv", CORE.relative_config_path(config[CONF_PARTITIONS])
             )
@@ -3964,14 +4196,16 @@ async def to_code(config):
     # (no flash encryption required). The HMAC key is generated and burned into
     # the eFuse block on first boot if it is empty. With the scheme selected,
     # nvs_sec_provider registers it at startup and the default nvs_flash_init()
-    # (used in esp32/preferences.cpp) transparently performs the secure init, so
-    # no C++ changes are needed.
+    # (used in esp32/preferences.cpp) transparently performs the secure init.
+    # Only migrate_plaintext needs C++ code, to move the plaintext data first.
     if (nvs_enc := advanced.get(CONF_NVS_ENCRYPTION)) is not None:
         add_idf_sdkconfig_option("CONFIG_NVS_ENCRYPTION", True)
         add_idf_sdkconfig_option("CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC", True)
         add_idf_sdkconfig_option(
             "CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID", nvs_enc[CONF_KEY_ID]
         )
+        if nvs_enc[CONF_MIGRATE_PLAINTEXT]:
+            cg.add_define("USE_ESP32_NVS_PLAINTEXT_MIGRATION")
 
     cg.add_define("ESPHOME_LOOP_TASK_STACK_SIZE", advanced[CONF_LOOP_TASK_STACK_SIZE])
 
@@ -4055,6 +4289,7 @@ async def to_code(config):
 
     for name, value in conf[CONF_SDKCONFIG_OPTIONS].items():
         add_idf_sdkconfig_option(name, RawSdkconfigValue(value))
+    _trim_picolibc_task_stacks()
     # A bundle forced on through sdkconfig_options is a request like any other,
     # so it still gets the CMN variant pinned.
     if conf[CONF_SDKCONFIG_OPTIONS].get("CONFIG_MBEDTLS_CERTIFICATE_BUNDLE") == "y":
@@ -4079,6 +4314,7 @@ async def to_code(config):
 
 
 KEY_CUSTOM_PARTITIONS = "custom_partitions"
+KEY_PARTITION_TABLE_FILE = "partition_table_file"
 
 
 @dataclass
@@ -4213,9 +4449,7 @@ def _get_app_partition_size(flash_size_mb: str) -> int:
     return app_size
 
 
-def get_partition_csv(flash_size_mb: str) -> str:
-    app_size = _get_app_partition_size(flash_size_mb)
-
+def _partition_entries(app_size: int) -> list[PartitionEntry]:
     partitions: list[PartitionEntry] = [
         PartitionEntry(name="otadata", type="data", subtype="ota", size=OTADATA_SIZE),
         PartitionEntry(name="phy_init", type="data", subtype="phy", size=PHY_INIT_SIZE),
@@ -4241,7 +4475,21 @@ def get_partition_csv(flash_size_mb: str) -> str:
             PartitionEntry(name="nvs", type="data", subtype="nvs", size=IDF_NVS_SIZE)
         )
     partitions.extend(CORE.data[KEY_ESP32].get(KEY_CUSTOM_PARTITIONS, {}).values())
+    return partitions
 
+
+def partition_table_labels() -> set[str] | None:
+    """The labels in the partition table ESPHome generates, or None when the config gives its own CSV file.
+
+    add_partition() adds to the table from to_code, so the set is complete only at CoroPriority.FINAL.
+    """
+    if CORE.data[KEY_ESP32].get(KEY_PARTITION_TABLE_FILE):
+        return None
+    return {p.name for p in _partition_entries(0)}
+
+
+def get_partition_csv(flash_size_mb: str) -> str:
+    partitions = _partition_entries(_get_app_partition_size(flash_size_mb))
     csv = "".join(
         f"{p.name}, {p.type}, {p.subtype}, , 0x{p.size:X},\n" for p in partitions
     )
@@ -4554,18 +4802,68 @@ def _decode_pc(config, addr):
     if not addr2line_path or not firmware_elf_path:
         _LOGGER.debug("decode_pc no addr2line")
         return
-    command = [str(addr2line_path), "-pfiaC", "-e", str(firmware_elf_path), addr]
-    try:
-        translation = subprocess.check_output(command, close_fds=False).decode().strip()
-    except Exception:  # noqa: BLE001  # pylint: disable=broad-except
-        _LOGGER.debug("Caught exception for command %s", command, exc_info=1)
+    if (translation := _addr2line(addr2line_path, firmware_elf_path, addr)) is None:
         return
 
     if "?? ??:0" in translation:
-        # Nothing useful
+        # Not in the firmware: code in the chip's mask ROM has no symbols there
+        if CORE.using_toolchain_esp_idf and (
+            rom_translation := _decode_rom_pc(addr2line_path, addr)
+        ):
+            _LOGGER.warning("Decoded %s", rom_translation)
         return
     translation = translation.replace(" at ??:?", "").replace(":?", "")
     _LOGGER.warning("Decoded %s", translation)
+
+
+def _addr2line(addr2line_path: str | Path, elf: str | Path, addr: str) -> str | None:
+    """addr2line's answer for ``addr`` in ``elf``, or None when it could not run."""
+    command = [str(addr2line_path), "-pfiaC", "-e", str(elf), addr]
+    try:
+        return subprocess.check_output(command, close_fds=False).decode().strip()
+    except Exception:  # noqa: BLE001  # pylint: disable=broad-except
+        _LOGGER.debug("Caught exception for command %s", command, exc_info=1)
+        return None
+
+
+def _decode_rom_pc(addr2line_path: str | Path, addr: str) -> str | None:
+    """Name an address in the chip's mask ROM, or None.
+
+    The firmware ELF has no symbols for ROM code (libc, the system timer and
+    other HAL helpers), so a fault there would otherwise not be decoded at
+    all. Espressif's ROM ELFs carry those symbols, one per ROM revision; when
+    a chip has more than one, the name is used only if every revision agrees.
+    """
+    from esphome.espidf import elf32, toolchain as idf_toolchain
+
+    address = int(addr, 16)
+    try:
+        rom_elfs = idf_toolchain.get_rom_elfs(get_esp32_variant())
+        # Code only: the RISC-V ROM ELFs also describe SRAM that the application
+        # reuses as heap and stacks, where a wild pointer would otherwise be named
+        # after a ROM linker symbol.
+        if not rom_elfs or not all(
+            any(start <= address < end for start, end in elf32.code_ranges(rom_elf))
+            for rom_elf in rom_elfs
+        ):
+            return None
+    except (OSError, ValueError) as err:
+        _LOGGER.debug("Not decoding %s with the ROM ELFs: %s", addr, err)
+        return None
+    names: set[str] = set()
+    for rom_elf in rom_elfs:
+        if (output := _addr2line(addr2line_path, rom_elf, addr)) is None:
+            return None
+        # ROM ELFs have symbols but no line info: "0x40020878: name at ??:?"
+        decoded_address, _, location = output.partition("\n")[0].partition(": ")
+        name = location.split(" at ", 1)[0].strip()
+        if not name or name.startswith("??"):
+            return None
+        names.add(name)
+    if len(names) != 1:
+        return None
+    rom_names = ", ".join(rom_elf.name for rom_elf in rom_elfs)
+    return f"{decoded_address}: {names.pop()} at ROM ({rom_names})"
 
 
 def _parse_register(config, regex, line):

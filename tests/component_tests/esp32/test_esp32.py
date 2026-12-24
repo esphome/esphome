@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Callable
 import logging
 from pathlib import Path
+import re
 from typing import Any
 
 import pytest
@@ -16,6 +17,7 @@ from esphome.components.esp32 import (
     DEFAULT_EXCLUDED_IDF_COMPONENTS,
     ESP32_FLASH_CHIPS,
     KEY_FATFS_REQUIRED,
+    KEY_LIBC_NEWLIB,
     KEY_VFS_DIR_REQUIRED,
     KEY_VFS_SELECT_REQUIRED,
     KEY_VFS_TERMIOS_REQUIRED,
@@ -27,6 +29,7 @@ from esphome.components.esp32 import (
     PSA_USER_CONFIG_SOURCE,
     VARIANT_ESP32,
     VARIANTS,
+    XTENSA_VARIANTS,
     MbedtlsSdkconfigData,
     NetworkSdkconfigData,
     RawSdkconfigValue,
@@ -35,12 +38,16 @@ from esphome.components.esp32 import (
     _reconcile_network_sdkconfig,
     _reconcile_unused_idf_features,
     _reconcile_vfs_fatfs_sdkconfig,
+    _trim_picolibc_task_stacks,
     _user_sdkconfig_wants_tls,
     allow_insecure_tls,
     idf_private_headers_cmake,
     idf_version,
+    request_psa_persistent_key_slots,
     require_fatfs,
     require_idf_version,
+    require_mbedtls_curve25519,
+    uses_picolibc,
 )
 from esphome.components.esp32.boards import BOARDS, STANDARD_BOARDS
 from esphome.components.esp32.const import (
@@ -82,6 +89,7 @@ from esphome.const import (
 )
 from esphome.core import CORE
 from esphome.helpers import path_define_flag
+from esphome.types import ConfigType
 from tests.component_tests.types import SetCoreConfigCallable
 
 
@@ -426,6 +434,81 @@ def test_effective_task_wdt_timeout_ms(
 
 
 @pytest.mark.parametrize(
+    ("watchdog_timeout", "sdkconfig_options", "min_ms", "expected_ms"),
+    [
+        # Rounded up to whole seconds
+        ("5s", {}, 21250, 22000),
+        ("30s", {}, 21250, 30000),
+        ("5s", {}, 90000, 60000),
+        ("0s", {}, 21250, 0),
+        # A timeout set through sdkconfig_options is the user's choice
+        ("5s", {"CONFIG_ESP_TASK_WDT_TIMEOUT_S": "10"}, 21250, 10000),
+    ],
+)
+def test_raise_task_wdt_timeout_ms(
+    set_core_config: SetCoreConfigCallable,
+    watchdog_timeout: str,
+    sdkconfig_options: dict[str, str],
+    min_ms: int,
+    expected_ms: int,
+) -> None:
+    """A component can only raise an enabled watchdog, up to the 60 s limit."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    from esphome.components.esp32 import (
+        CONFIG_SCHEMA,
+        effective_task_wdt_timeout_ms,
+        raise_task_wdt_timeout_ms,
+    )
+
+    CONFIG_SCHEMA(
+        {
+            "variant": VARIANT_ESP32,
+            "watchdog_timeout": watchdog_timeout,
+            "framework": {"type": "esp-idf", "sdkconfig_options": sdkconfig_options},
+        }
+    )
+    raise_task_wdt_timeout_ms(min_ms)
+    assert effective_task_wdt_timeout_ms() == expected_ms
+
+
+@pytest.mark.parametrize(
+    ("advanced", "sdkconfig_options", "expected"),
+    [
+        ({}, {}, True),
+        ({"enable_lwip_tcpip_core_locking": True}, {}, True),
+        ({"enable_lwip_tcpip_core_locking": False}, {}, False),
+        ({}, {"CONFIG_LWIP_TCPIP_CORE_LOCKING": "n"}, False),
+        (
+            {"enable_lwip_tcpip_core_locking": False},
+            {"CONFIG_LWIP_TCPIP_CORE_LOCKING": "y"},
+            True,
+        ),
+    ],
+)
+def test_lwip_tcpip_core_locking_enabled(
+    set_core_config: SetCoreConfigCallable,
+    advanced: dict[str, bool],
+    sdkconfig_options: dict[str, str],
+    expected: bool,
+) -> None:
+    """The helper reports the option, on by default, and a user sdkconfig value wins."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    from esphome.components.esp32 import CONFIG_SCHEMA, lwip_tcpip_core_locking_enabled
+
+    CONFIG_SCHEMA(
+        {
+            "variant": VARIANT_ESP32,
+            "framework": {
+                "type": "esp-idf",
+                "advanced": advanced,
+                "sdkconfig_options": sdkconfig_options,
+            },
+        }
+    )
+    assert lwip_tcpip_core_locking_enabled() is expected
+
+
+@pytest.mark.parametrize(
     ("watchdog_timeout", "override"),
     [("5s", "5"), ("5s", "30"), ("5s", "60"), ("0s", "3")],
 )
@@ -550,7 +633,7 @@ def test_esp32_rejects_unsupported_cli_toolchain(
         ),
         pytest.param(
             {
-                "variant": "esp32s2",
+                "variant": "esp32c3",
                 "framework": {
                     "type": "esp-idf",
                     "advanced": {"execute_from_psram": True},
@@ -626,6 +709,18 @@ def test_esp32_rejects_unsupported_cli_toolchain(
             },
             r"value must be at most 5 .* @ data\['framework'\]\['advanced'\]\['nvs_encryption'\]\['key_id'\]",
             id="nvs_encryption_key_id_out_of_range",
+        ),
+        pytest.param(
+            {
+                "variant": "esp32s3",
+                "framework": {
+                    "type": "esp-idf",
+                    "advanced": {"nvs_encryption": {"key_id": 0}},
+                    "sdkconfig_options": {"CONFIG_NVS_ENCRYPTION": "n"},
+                },
+            },
+            r"'nvs_encryption' cannot be used with 'CONFIG_NVS_ENCRYPTION' turned off in 'sdkconfig_options' @ data\['framework'\]\['sdkconfig_options'\]",
+            id="nvs_encryption_turned_off_in_sdkconfig",
         ),
         pytest.param(
             {
@@ -730,6 +825,60 @@ def test_esp32_configuration_errors(
 
     with pytest.raises(cv.Invalid, match=error_match):
         FINAL_VALIDATE_SCHEMA(CONFIG_SCHEMA(config))
+
+
+def test_nvs_encryption_migrate_plaintext_rejected_on_arduino(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """Arduino starts NVS before the migration could copy the plaintext."""
+    set_core_config(PlatformFramework.ESP32_ARDUINO, full_config={CONF_ESPHOME: {}})
+    from esphome.components.esp32 import CONFIG_SCHEMA, FINAL_VALIDATE_SCHEMA
+
+    config = {
+        "variant": "esp32s3",
+        "framework": {
+            "type": "arduino",
+            "advanced": {"nvs_encryption": {"key_id": 0, "migrate_plaintext": True}},
+        },
+    }
+    with pytest.raises(
+        cv.Invalid,
+        match=r"'migrate_plaintext' is not supported with the Arduino framework",
+    ):
+        FINAL_VALIDATE_SCHEMA(CONFIG_SCHEMA(config))
+
+
+@pytest.mark.parametrize("variant", [VARIANT_ESP32H4, VARIANT_ESP32S31])
+@pytest.mark.parametrize(
+    ("version", "accepted"),
+    [
+        pytest.param("5.5.4", False, id="idf_5_5_4_rejected"),
+        pytest.param("6.0.1", False, id="idf_6_0_1_rejected"),
+        pytest.param("6.1.0", True, id="idf_6_1_0_accepted"),
+        pytest.param("6.1.1", True, id="idf_6_1_1_accepted"),
+    ],
+)
+def test_variant_minimum_idf_version(
+    variant: str,
+    version: str,
+    accepted: bool,
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    set_core_config(PlatformFramework.ESP32_IDF)
+    from esphome.components.esp32 import CONFIG_SCHEMA, VARIANT_FRIENDLY
+
+    config = {"variant": variant, "framework": {"type": "esp-idf", "version": version}}
+    if accepted:
+        assert CONFIG_SCHEMA(config)["variant"] == variant
+        return
+    with pytest.raises(
+        cv.Invalid,
+        match=re.escape(
+            f"{VARIANT_FRIENDLY[variant]} requires ESP-IDF 6.1.0 or newer, got {version} "
+            "@ data['framework']['version']"
+        ),
+    ):
+        CONFIG_SCHEMA(config)
 
 
 @pytest.mark.parametrize(
@@ -962,6 +1111,9 @@ _TLS_OFF_IDF6 = {
     "CONFIG_MBEDTLS_LARGE_KEY_SOFTWARE_MPI": False,
     **dict.fromkeys(MBEDTLS_NON_P256_CURVE_OPTIONS, False),
 }
+_TLS_OFF_IDF6_KEEP_ECP = {
+    k: v for k, v in _TLS_OFF_IDF6.items() if k != "CONFIG_MBEDTLS_ECP_C"
+}
 _CIPHER_MODES_OFF = dict.fromkeys(MBEDTLS_UNUSED_CIPHER_MODE_OPTIONS, False)
 _SHA512_OFF = {
     "CONFIG_MBEDTLS_SHA384_C": False,
@@ -1165,6 +1317,34 @@ _IDF61 = cv.Version(6, 1, 1)
             },
             set(_ESP_TLS_LINKING_COMPONENTS),
             id="idf6_sha512_required",
+        ),
+        pytest.param(
+            # require_mbedtls_curve25519() keeps ECP and Curve25519 out of the trim.
+            PlatformFramework.ESP32_IDF,
+            _IDF6,
+            MbedtlsSdkconfigData(ecp_required=True, curve25519_required=True),
+            {},
+            {
+                **_TLS_OFF_IDF6_KEEP_ECP,
+                "CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED": True,
+                **_IDF6_TRIMS,
+            },
+            set(_ESP_TLS_LINKING_COMPONENTS),
+            id="idf6_curve25519_required",
+        ),
+        pytest.param(
+            # A user choice for Curve25519 still wins.
+            PlatformFramework.ESP32_IDF,
+            _IDF6,
+            MbedtlsSdkconfigData(ecp_required=True, curve25519_required=True),
+            {"CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED": RawSdkconfigValue("n")},
+            {
+                **_TLS_OFF_IDF6_KEEP_ECP,
+                "CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED": RawSdkconfigValue("n"),
+                **_IDF6_TRIMS,
+            },
+            set(_ESP_TLS_LINKING_COMPONENTS),
+            id="idf6_curve25519_user_wins",
         ),
         pytest.param(
             PlatformFramework.ESP32_IDF,
@@ -1379,6 +1559,18 @@ def test_reconcile_mbedtls_sdkconfig(
 _WIFI = NetworkSdkconfigData(wifi=True)
 
 
+def test_require_mbedtls_curve25519_keeps_ecp(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """Curve25519 needs ECP, so the helper asks for both."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    _seed_mbedtls()
+    require_mbedtls_curve25519()
+    assert CORE.data[KEY_ESP32][KEY_MBEDTLS_SDKCONFIG] == MbedtlsSdkconfigData(
+        ecp_required=True, curve25519_required=True
+    )
+
+
 def _seed_mbedtls(
     *,
     variant: str = VARIANT_ESP32,
@@ -1544,6 +1736,54 @@ def test_reconcile_mbedtls_psa_user_config_flag_is_per_machine(
         )
     assert len(flags[0]) == 1
     assert flags[0] == flags[1]
+
+
+@pytest.mark.parametrize(
+    ("requests", "flag"),
+    [
+        pytest.param((), None, id="none"),
+        pytest.param((7,), "-DESPHOME_PSA_PERSISTENT_KEY_SLOTS=7", id="one"),
+        pytest.param((7, 2), "-DESPHOME_PSA_PERSISTENT_KEY_SLOTS=9", id="added_up"),
+    ],
+)
+def test_reconcile_psa_persistent_key_slots(
+    set_core_config: SetCoreConfigCallable,
+    idf_tools_in_tmp: Path,
+    requests: tuple[int, ...],
+    flag: str | None,
+) -> None:
+    """Requests add up and reach the PSA user config header as one define; without
+    any the header drops PSA storage and keeps one cache slot."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    CORE.toolchain = Toolchain.ESP_IDF
+    _seed_mbedtls(net=_WIFI)
+    for count in requests:
+        request_psa_persistent_key_slots(count)
+
+    asyncio.run(_reconcile_mbedtls_sdkconfig())
+
+    flags = {f for f in CORE.build_flags if "ESPHOME_PSA_PERSISTENT_KEY_SLOTS" in f}
+    assert flags == ({flag} if flag else set())
+
+
+@pytest.mark.parametrize("count", [0, -1])
+def test_request_psa_persistent_key_slots_rejects_no_slots(count: int) -> None:
+    _seed_mbedtls()
+    with pytest.raises(ValueError, match="at least 1"):
+        request_psa_persistent_key_slots(count)
+
+
+def test_request_psa_persistent_key_slots_after_reconcile_raises(
+    set_core_config: SetCoreConfigCallable, idf_tools_in_tmp: Path
+) -> None:
+    """A late request would leave PSA storage compiled out, so it fails the build."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    CORE.toolchain = Toolchain.ESP_IDF
+    _seed_mbedtls(net=_WIFI)
+    asyncio.run(_reconcile_mbedtls_sdkconfig())
+
+    with pytest.raises(ValueError, match="call it from to_code"):
+        request_psa_persistent_key_slots(7)
 
 
 @pytest.mark.parametrize(
@@ -1775,8 +2015,8 @@ def _tls_compiled_out(sdkconfig: dict[str, Any]) -> bool:
             "exclusion_reincludes_nextion.yaml", False, False, False, id="nextion"
         ),
         pytest.param("mbedtls_tls_wifi_eap.yaml", False, False, True, id="wifi_eap"),
-        # zigbee needs neither TLS nor ECP
-        pytest.param("tls_zigbee_c6.yaml", True, True, True, id="zigbee"),
+        # zigbee needs no TLS, but keeps ECP for its Curve25519 key exchange
+        pytest.param("tls_zigbee_c6.yaml", True, False, True, id="zigbee"),
         # A raw bundle keeps the TLS role but no longer compiles esp-tls.
         pytest.param(
             "certificate_bundle_sdkconfig.yaml", False, False, True, id="raw_bundle"
@@ -1812,36 +2052,14 @@ def test_tls_disabled_sdkconfig(
     ) is esp_tls_excluded
 
 
-def test_execute_from_psram_s3_sdkconfig(
+@pytest.mark.parametrize("variant", ["s2", "s3", "c5", "c61", "h4", "p4", "s31"])
+def test_execute_from_psram_sdkconfig(
+    variant: str,
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
-    """Test that execute_from_psram on ESP32-S3 sets the correct sdkconfig option."""
-    generate_main(component_config_path("execute_from_psram_s3.yaml"))
-    sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
-    assert sdkconfig.get("CONFIG_SPIRAM_XIP_FROM_PSRAM") is True
-    assert "CONFIG_SPIRAM_FETCH_INSTRUCTIONS" not in sdkconfig
-    assert "CONFIG_SPIRAM_RODATA" not in sdkconfig
-
-
-def test_execute_from_psram_p4_sdkconfig(
-    generate_main: Callable[[str | Path], str],
-    component_config_path: Callable[[str], Path],
-) -> None:
-    """Test that execute_from_psram on ESP32-P4 sets the correct sdkconfig options."""
-    generate_main(component_config_path("execute_from_psram_p4.yaml"))
-    sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
-    assert sdkconfig.get("CONFIG_SPIRAM_XIP_FROM_PSRAM") is True
-    assert "CONFIG_SPIRAM_FETCH_INSTRUCTIONS" not in sdkconfig
-    assert "CONFIG_SPIRAM_RODATA" not in sdkconfig
-
-
-def test_execute_from_psram_s31_sdkconfig(
-    generate_main: Callable[[str | Path], str],
-    component_config_path: Callable[[str], Path],
-) -> None:
-    """Test that execute_from_psram on ESP32-S31 sets the correct sdkconfig option."""
-    generate_main(component_config_path("execute_from_psram_s31.yaml"))
+    """Test that execute_from_psram sets the correct sdkconfig option on each variant that has it."""
+    generate_main(component_config_path(f"execute_from_psram_{variant}.yaml"))
     sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
     assert sdkconfig.get("CONFIG_SPIRAM_XIP_FROM_PSRAM") is True
     assert "CONFIG_SPIRAM_FETCH_INSTRUCTIONS" not in sdkconfig
@@ -3012,6 +3230,8 @@ def test_mbedtls_tls_zigbee_keeps_only_what_it_uses(
     generate_main(component_config_path("tls_zigbee_c6.yaml"))
     sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
     assert _tls_compiled_out(sdkconfig)
+    # esp-zigbee-sdk 2.1's dynamic link key exchange needs Curve25519
+    assert sdkconfig.get("CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED") is True
     assert tuple(sdkconfig.get(name) for name in _TLS_SERVER_OPTIONS) == (None, None)
     for name in MBEDTLS_TLS_EXTRA_OPTIONS:
         assert sdkconfig.get(name) is (None if name in _CCM_EXTRAS else False)
@@ -3357,6 +3577,32 @@ def test_require_idf_version_rejects_other_platforms(
 
 @pytest.mark.parametrize(
     ("config_name", "timeout"),
+    [("watchdog_disabled", None), ("watchdog_default", 22), ("watchdog_custom", 22)],
+)
+def test_raised_task_wdt_reaches_sdkconfig(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    config_name: str,
+    timeout: int | None,
+) -> None:
+    """A raise during final validation is the timeout the firmware is built with."""
+    from esphome.components import esp32
+
+    final_validate = esp32.FINAL_VALIDATE_SCHEMA
+
+    def raise_then_validate(config: ConfigType) -> ConfigType:
+        esp32.raise_task_wdt_timeout_ms(21250)
+        return final_validate(config)
+
+    monkeypatch.setattr(esp32, "FINAL_VALIDATE_SCHEMA", raise_then_validate)
+    generate_main(component_config_path(f"{config_name}.yaml"))
+    sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
+    assert sdkconfig.get("CONFIG_ESP_TASK_WDT_TIMEOUT_S") == timeout
+
+
+@pytest.mark.parametrize(
+    ("config_name", "timeout"),
     [("watchdog_disabled", None), ("watchdog_default", 5), ("watchdog_custom", 10)],
 )
 def test_task_watchdog_sdkconfig_and_define(
@@ -3432,15 +3678,13 @@ def test_execute_from_psram_helper(
     expected: bool,
     set_core_config: SetCoreConfigCallable,
 ) -> None:
-    """Other components read the setting through esp32.execute_from_psram() in final validation."""
+    """Recorded while the esp32 config is validated, so final validation and code generation can read it."""
     set_core_config(PlatformFramework.ESP32_IDF)
-    from esphome import final_validate as fv
-    from esphome.components.esp32 import CONFIG_SCHEMA, DOMAIN, execute_from_psram
+    from esphome.components.esp32 import CONFIG_SCHEMA, execute_from_psram
 
-    config = CONFIG_SCHEMA(
+    CONFIG_SCHEMA(
         {"variant": "esp32p4", "framework": {"type": "esp-idf", "advanced": advanced}}
     )
-    fv.full_config.set({DOMAIN: config})
     assert execute_from_psram() is expected
 
 
@@ -3507,3 +3751,64 @@ def test_idf_private_headers_cmake() -> None:
     assert '"$<TARGET_PROPERTY:${esphome_idf_lib},INCLUDE_DIRECTORIES>"' in cmake
     assert "USE_X_HEADERS)" in cmake
     assert r'EXCLUDE REGEX "/esphome/components/x/y\\.c$"' in cmake
+
+
+_TRIMMED_STACKS = {
+    "CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE": 1792,
+    "CONFIG_LWIP_TCPIP_TASK_STACK_SIZE": 2560,
+    "CONFIG_ESP_TIMER_TASK_STACK_SIZE": 3072,
+}
+
+
+@pytest.mark.parametrize(
+    ("idf", "preset", "expected"),
+    [
+        pytest.param(_IDF61, {}, _TRIMMED_STACKS, id="picolibc_trimmed"),
+        pytest.param(_IDF5, {}, {}, id="idf5_newlib_untouched"),
+        pytest.param(
+            _IDF61,
+            {"CONFIG_LIBC_NEWLIB": RawSdkconfigValue("y")},
+            {"CONFIG_LIBC_NEWLIB": RawSdkconfigValue("y")},
+            id="newlib_chosen_untouched",
+        ),
+        pytest.param(
+            _IDF61,
+            {"CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE": 4096},
+            _TRIMMED_STACKS | {"CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE": 4096},
+            id="size_already_set_kept",
+        ),
+    ],
+)
+def test_trim_picolibc_task_stacks(
+    idf: cv.Version, preset: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    """Picolibc builds drop IDF's 512 B newlib printf allowance; set sizes win."""
+    CORE.data[KEY_ESP32] = {
+        KEY_IDF_VERSION: idf,
+        KEY_LIBC_NEWLIB: "CONFIG_LIBC_NEWLIB" in preset,
+        KEY_SDKCONFIG_OPTIONS: dict(preset),
+    }
+
+    _trim_picolibc_task_stacks()
+
+    assert CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS] == expected
+
+
+@pytest.mark.parametrize(
+    ("idf", "newlib", "expected"),
+    [
+        pytest.param(_IDF61, False, True, id="idf6_default"),
+        pytest.param(_IDF61, True, False, id="idf6_newlib"),
+        pytest.param(_IDF5, False, False, id="idf5"),
+    ],
+)
+def test_uses_picolibc(idf: cv.Version, newlib: bool, expected: bool) -> None:
+    """IDF 6 links picolibc unless newlib is chosen; IDF 5 is always newlib."""
+    CORE.data[KEY_ESP32] = {KEY_IDF_VERSION: idf, KEY_LIBC_NEWLIB: newlib}
+
+    assert uses_picolibc() is expected
+
+
+def test_xtensa_variants() -> None:
+    """Only the ESP32, S2 and S3 are Xtensa; every other variant is RISC-V."""
+    assert {VARIANT_ESP32, VARIANT_ESP32S2, VARIANT_ESP32S3} == XTENSA_VARIANTS

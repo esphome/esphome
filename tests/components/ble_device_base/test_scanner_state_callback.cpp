@@ -7,7 +7,7 @@
 namespace esphome::ble_device_base::testing {
 
 // Pins the ScannerStateCallback slot semantics, mirroring test_raw_callback:
-// a default-constructed slot is "no subscriber", a set slot delivers the
+// a slot initialised with {} is "no subscriber", a set slot delivers the
 // state, and a new registration replaces the old.
 namespace {
 

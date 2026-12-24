@@ -148,25 +148,24 @@ void EmonTx::loop() {
 }
 
 void EmonTx::parse_json_(const char *data, size_t len) {
-  bool success = json::parse_json(reinterpret_cast<const uint8_t *>(data), len, [this, data, len](JsonObject root) {
+  JsonDocument doc = json::parse_json(reinterpret_cast<const uint8_t *>(data), len);
+  if (doc.overflowed() || doc.isNull()) {
+    ESP_LOGW(TAG, "Failed to parse JSON");
+    return;
+  }
+  JsonObject root = doc.as<JsonObject>();
 #ifdef USE_SENSOR
-    for (auto &sensor_pair : this->sensors_) {
-      auto val = root[sensor_pair.first];
-      if (val.is<JsonVariant>()) {
-        float value = val;
-        ESP_LOGV(TAG, "Updating sensor '%s' with value: %.2f", sensor_pair.first, value);
-        sensor_pair.second->publish_state(value);
-      }
+  for (auto &sensor_pair : this->sensors_) {
+    auto val = root[sensor_pair.first];
+    if (val.is<JsonVariant>()) {
+      float value = val;
+      ESP_LOGV(TAG, "Updating sensor '%s' with value: %.2f", sensor_pair.first, value);
+      sensor_pair.second->publish_state(value);
     }
+  }
 #endif
 
-    this->json_callbacks_.call(root, StringRef(data, len));
-    return true;
-  });
-
-  if (!success) {
-    ESP_LOGW(TAG, "Failed to parse JSON");
-  }
+  this->json_callbacks_.call(root, StringRef(data, len));
 }
 
 #ifdef USE_EMONTX_VERSION

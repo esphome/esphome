@@ -5,6 +5,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 import json
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -156,6 +157,98 @@ def _up_to_date_compile(ninja_side_effect=None) -> Iterator[tuple]:
         yield mock_ninja, mock_summary
 
 
+@pytest.mark.parametrize(
+    (
+        "requested",
+        "after_link",
+        "ninja_rcs",
+        "calls",
+        "checked",
+        "rebuilds",
+        "rechecked",
+        "rc",
+    ),
+    [
+        pytest.param(
+            False, False, [0], [("all", "size")], [], False, [], 0, id="no_features"
+        ),
+        pytest.param(
+            True,
+            False,
+            [0, 0],
+            [("test.elf",), ("all", "size")],
+            ["test.elf"],
+            False,
+            [],
+            0,
+            id="settled",
+        ),
+        # The final run rebuilds what the changed header touches
+        pytest.param(
+            True,
+            True,
+            [0, 0],
+            [("test.elf",), ("all", "size")],
+            ["test.elf"],
+            True,
+            ["test.elf"],
+            0,
+            id="changed",
+        ),
+        pytest.param(
+            True, False, [1], [("test.elf",)], [], False, [], 1, id="link_fails"
+        ),
+        pytest.param(
+            True,
+            True,
+            [0, 1],
+            [("test.elf",), ("all", "size")],
+            ["test.elf"],
+            True,
+            [],
+            1,
+            id="image_fails",
+        ),
+    ],
+)
+def test_run_compile_settles_word_only_features_before_the_size_report(
+    setup_core: Path,
+    caplog: pytest.LogCaptureFixture,
+    requested: bool,
+    after_link: bool,
+    ninja_rcs: list[int],
+    calls: list[tuple[str, ...]],
+    checked: list[str],
+    rebuilds: bool,
+    rechecked: list[str],
+    rc: int,
+) -> None:
+    """With word-only features the ELF is linked and settled before the image, its checks and one size run."""
+    _setup_build(setup_core)
+    with (
+        _up_to_date_compile(ninja_side_effect=ninja_rcs) as (mock_ninja, _),
+        patch.object(toolchain, "_sync_component_mirror"),
+        patch.object(toolchain.word_only_features, "requested", return_value=requested),
+        patch.object(
+            toolchain.word_only_features, "check_after_link", return_value=after_link
+        ) as mock_check,
+        patch.object(
+            toolchain.word_only_features, "check_after_rebuild"
+        ) as mock_recheck,
+        patch("esphome.build_gen.espidf.write_pch_checksum") as mock_pch,
+        caplog.at_level(logging.INFO),
+    ):
+        assert toolchain.run_compile({CONF_ESPHOME: {}}, verbose=False) == rc
+    # A changed header refreshes the precompiled header checksum before the rebuild
+    assert mock_pch.call_count == 1 + int(rebuilds)
+    assert [c.args for c in mock_ninja.call_args_list] == calls
+    # The decision reads the ELF the link just wrote
+    assert [c.args[0].name for c in mock_check.call_args_list] == checked
+    assert ("Rebuilding for the word-only IRAM features" in caplog.text) == rebuilds
+    # Only a relinked build that succeeded reads the ELF again
+    assert [c.args[0].name for c in mock_recheck.call_args_list] == rechecked
+
+
 def test_has_outdated_files_detects_exclusion_change(setup_core: Path) -> None:
     """A newer exclude_components.esphomeinternal stamp forces a reconfigure
     so components that leave the exclusion set get rediscovered."""
@@ -222,7 +315,7 @@ def test_get_idedata_prog_path_points_at_firmware_elf(setup_core: Path) -> None:
 
     # Use Path semantics so the contract holds on Windows too (backslashes).
     prog_path = Path(result["prog_path"])
-    assert prog_path.name == "firmware.elf"
+    assert prog_path.name == "test.elf"
     assert prog_path.parent.name == "build"
 
 
@@ -763,7 +856,7 @@ def test_component_cache_is_per_target_and_drops_missing_component(
         (idf_path / "components" / "lwip").mkdir()
         toolchain.save_cached_builtin_components(["lwip"])
         path = toolchain._builtin_component_cache_path()
-        assert path.parent == idf_path / ".esphome_component_lists"
+        assert path.parent == idf_path / ".esphome_component_lists_v2"
         assert path.name == "esp32.json"
         assert toolchain.load_cached_builtin_components() == ["lwip"]
         with patch.dict(os.environ, {"IDF_PATH": str(idf_path)}):
@@ -789,7 +882,7 @@ def test_component_cache_save_skips_empty_list_or_custom_idf_path(
         toolchain.save_cached_builtin_components([])
         with patch.dict(os.environ, {"IDF_PATH": str(idf_path)}):
             toolchain.save_cached_builtin_components(["lwip"])
-        assert not (idf_path / ".esphome_component_lists").exists()
+        assert not (idf_path / ".esphome_component_lists_v2").exists()
 
 
 def test_component_cache_write_failure_is_logged(
@@ -1037,9 +1130,8 @@ def test_run_compile_passes_compile_process_limit(
 
 
 def test_run_compile_passes_size_summary_paths(setup_core: Path) -> None:
-    """print_summary receives the size json, partitions.csv, and the built
-    ELF from get_built_elf_path, which must stay in lockstep with the
-    project() name in the generated CMakeLists."""
+    """print_summary receives the size json, partitions.csv, and the ELF,
+    which ESP-IDF names after the project() in the generated CMakeLists."""
     _setup_build(setup_core)
     with _up_to_date_compile() as (_, mock_summary):
         assert toolchain.run_compile({CONF_ESPHOME: {}}, verbose=False) == 0
@@ -1051,20 +1143,20 @@ def test_run_compile_passes_size_summary_paths(setup_core: Path) -> None:
     )
 
 
-def test_create_elf_copy(setup_core: Path) -> None:
-    """The built <name>.elf is copied to the firmware.elf dashboard name."""
+def test_check_elf(setup_core: Path) -> None:
+    """The build writes <name>.elf."""
     _setup_build(setup_core)
-    src = toolchain.get_built_elf_path()
-    src.parent.mkdir(parents=True, exist_ok=True)
-    src.write_bytes(b"elf")
-    assert toolchain.create_elf_copy() is True
-    assert toolchain.get_elf_path().read_bytes() == b"elf"
+    elf = toolchain.get_elf_path()
+    assert elf.name == "test.elf"
+    elf.parent.mkdir(parents=True, exist_ok=True)
+    elf.write_bytes(b"elf")
+    assert toolchain.check_elf() is True
 
 
-def test_create_elf_copy_missing_source(setup_core: Path) -> None:
-    """A missing built ELF is a warning and False, not a crash."""
+def test_check_elf_missing(setup_core: Path) -> None:
+    """A missing ELF is a warning and False, not a crash."""
     _setup_build(setup_core)
-    assert toolchain.create_elf_copy() is False
+    assert toolchain.check_elf() is False
 
 
 def test_run_compile_writes_the_pch_checksum_before_the_build(

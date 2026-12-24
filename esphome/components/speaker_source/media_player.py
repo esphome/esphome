@@ -14,8 +14,9 @@ import esphome.config_validation as cv
 from esphome.const import (
     CONF_DELAY,
     CONF_FORMAT,
-    CONF_ID,
     CONF_NUM_CHANNELS,
+    CONF_ON_TURN_OFF,
+    CONF_ON_TURN_ON,
     CONF_SAMPLE_RATE,
     CONF_SPEAKER,
     CONF_VOLUME,
@@ -183,9 +184,12 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await media_player.register_media_player(var, config)
+
+    if CONF_ON_TURN_OFF in config or CONF_ON_TURN_ON in config:
+        cg.add_define("USE_SPEAKER_SOURCE_MEDIA_PLAYER_ON_OFF", True)
+        cg.add(var.set_on_off_enabled(True))
 
     cg.add(var.set_volume_increment(config[CONF_VOLUME_INCREMENT]))
     cg.add(var.set_volume_initial(config[CONF_VOLUME_INITIAL]))
@@ -215,24 +219,34 @@ async def to_code(config: ConfigType) -> None:
                     )
                 )
 
-    if on_mute := config.get(CONF_ON_MUTE):
-        await automation.build_automation(
-            var.get_mute_trigger(),
+    for key, define, method, args, forwarder in (
+        (
+            CONF_ON_MUTE,
+            "USE_SPEAKER_SOURCE_MUTE_CALLBACK",
+            "add_on_mute_callback",
             [],
-            on_mute,
-        )
-    if on_unmute := config.get(CONF_ON_UNMUTE):
-        await automation.build_automation(
-            var.get_unmute_trigger(),
+            automation.TriggerOnTrueForwarder,
+        ),
+        (
+            CONF_ON_UNMUTE,
+            "USE_SPEAKER_SOURCE_MUTE_CALLBACK",
+            "add_on_mute_callback",
             [],
-            on_unmute,
-        )
-    if on_volume := config.get(CONF_ON_VOLUME):
-        await automation.build_automation(
-            var.get_volume_trigger(),
+            automation.TriggerOnFalseForwarder,
+        ),
+        (
+            CONF_ON_VOLUME,
+            "USE_SPEAKER_SOURCE_VOLUME_CALLBACK",
+            "add_on_volume_callback",
             [(cg.float_, "x")],
-            on_volume,
-        )
+            None,
+        ),
+    ):
+        if (conf := config.get(key)) is not None:
+            cg.add_define(define)
+            await automation.build_callback_automation(
+                var, method, args, conf, forwarder=forwarder
+            )
 
 
 SET_PLAYLIST_DELAY_ACTION_SCHEMA = cv.Schema(

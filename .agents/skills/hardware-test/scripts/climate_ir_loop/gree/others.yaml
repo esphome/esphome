@@ -1,0 +1,21 @@
+# The other Gree models: TX on all nine, RX on five, and the YAN feature switches.
+climate:
+  - {platform: gree, id: gen_tx, name: GEN TX, model: generic, transmitter_id: irtx}
+  - {platform: gree, id: yan_tx, name: YAN TX, model: yan, transmitter_id: irtx}
+  - {platform: gree, id: yaa_tx, name: YAA TX, model: yaa, transmitter_id: irtx}
+  - {platform: gree, id: yac_tx, name: YAC TX, model: yac, transmitter_id: irtx}
+  - {platform: gree, id: yac9_tx, name: YAC1FB9 TX, model: yac1fb9, transmitter_id: irtx}
+  - {platform: gree, id: yb_tx, name: YB1FA TX, model: yb1fa, transmitter_id: irtx}
+  - {platform: gree, id: yx_tx, name: YX1FF TX, model: yx1ff, transmitter_id: irtx}
+  - {platform: gree, id: yag_tx, name: YAG TX, model: yag, transmitter_id: irtx}
+  - {platform: gree, id: yaw_tx, name: YAW1F TX, model: yaw1f, transmitter_id: irtx}
+  - {platform: gree, id: yan_rx, name: YAN RX, model: yan, transmitter_id: irtx, receiver_id: irrx}
+  - {platform: gree, id: yac_rx, name: YAC RX, model: yac, transmitter_id: irtx, receiver_id: irrx}
+  - {platform: gree, id: yac9_rx, name: YAC1FB9 RX, model: yac1fb9, transmitter_id: irtx, receiver_id: irrx}
+  - {platform: gree, id: yx_rx, name: YX1FF RX, model: yx1ff, transmitter_id: irtx, receiver_id: irrx}
+  - {platform: gree, id: yaw_rx, name: YAW1F RX, model: yaw1f, transmitter_id: irtx, receiver_id: irrx}
+switch:
+  - platform: gree
+    gree_id: yan_tx
+    turbo: {name: YAN Turbo, restore_mode: ALWAYS_OFF}
+    light: {name: YAN Light, restore_mode: ALWAYS_ON}
