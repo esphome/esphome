@@ -35,10 +35,8 @@ static constexpr int OV_REG_PAIR_STEP = 2;
 static constexpr int OV_REG_MASK = 0xFFFF;
 
 // OV3640 crop window: 16-bit registers holding the start and size of the area read out of the array.
-static constexpr int OV3640_REG_WIN_X = 0x3020;
-static constexpr int OV3640_REG_WIN_Y = 0x3022;
-static constexpr int OV3640_REG_WIN_WIDTH = 0x3024;
-static constexpr int OV3640_REG_WIN_HEIGHT = 0x3026;
+static constexpr int OV3640_REG_WIN_X = 0x3020;      // x start, y start
+static constexpr int OV3640_REG_WIN_WIDTH = 0x3024;  // width, height
 // OV3640 zoom sizes: a register with the high bits of both, then the low bytes of width and height. The packing
 // and the output margins below follow set_window() in esp32-camera 2.2.0 sensors/ov3640.c.
 static constexpr int OV3640_REG_SIZE_IN = 0x335F;
