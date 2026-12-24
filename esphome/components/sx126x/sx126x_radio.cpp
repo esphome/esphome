@@ -336,10 +336,13 @@ bool SX126xRadio::read_packet_start_(uint32_t now) {
   }
   this->commands_.clear_irqs(IRQ_SYNCWORD_VALID);
   const uint32_t start = micros();
-  uint8_t received = this->commands_.received_bytes();
-  while (received == 0 && this->bus().ok() && micros() - start < 2 * this->applied_.byte_time_us) {
+  bool in_time;
+  uint8_t received;
+  do {
+    // Checked before the read, as another task may run in between for longer than that
+    in_time = micros() - start < 2 * this->applied_.byte_time_us;
     received = this->commands_.received_bytes();
-  }
+  } while (received == 0 && in_time && this->bus().ok());
   const size_t length = received == 0 ? 0 : cc1101_raw_size(this->commands_.read_first_byte());
   if (length == 0 && this->bus().ok()) {
     // Noise

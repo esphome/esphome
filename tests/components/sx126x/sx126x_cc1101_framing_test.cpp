@@ -268,6 +268,21 @@ TEST(SX126xCC1101Framing, WaitsForTheFirstByte) {
   EXPECT_EQ(shortened_to(hw), Bytes{6});
 }
 
+TEST(SX126xCC1101Framing, WaitsForTheFirstByteIfAnotherTaskRuns) {
+  RadioHardware hw;
+  use_cc1101_framing(hw);
+  hw.clear_trace();
+  arrive(hw, on_air(), 0);
+  hw.on_command = [&](uint8_t command) {
+    if (command == RADIO_READ_REGISTER && hw.received_bytes == 0) {
+      delay(5);  // Longer than two bytes take
+      hw.received_bytes = 1;
+    }
+  };
+  hw.radio.loop();
+  EXPECT_EQ(shortened_to(hw), Bytes{6});
+}
+
 TEST(SX126xCC1101Framing, StartsAgainAfterASyncWordInNoise) {
   const struct {
     const char *name;
