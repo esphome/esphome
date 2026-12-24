@@ -1,0 +1,43 @@
+# I2C bus for camera sensor
+psram:
+  mode: quad
+
+i2c:
+  - id: i2c_camera_bus
+    sda: 1
+    scl: 2
+    frequency: 400kHz
+
+esp32_camera:
+  id: test_camera
+  name: ESP32 Camera
+  data_pins:
+    - number: 11
+    - number: 12
+    - number: 13
+    - number: 14
+    - number: 15
+    - number: 16
+    - number: 17
+    - number: 18
+  vsync_pin: 6
+  href_pin: 7
+  pixel_clock_pin: 5
+  external_clock:
+    pin: 4
+    frequency: 20MHz
+  i2c_id: i2c_camera_bus
+  reset_pin: 21
+  power_down_pin: 38
+  resolution: 640x480
+  jpeg_quality: 10
+  frame_buffer_location: PSRAM
+  pixel_format: JPEG
+  on_image:
+    then:
+      - lambda: |-
+          ESP_LOGD("main", "image len=%d, data=%c", image.length, image.data[0]);
+  on_stream_start:
+    - logger.log: Stream started
+  on_stream_stop:
+    - logger.log: Stream stopped
