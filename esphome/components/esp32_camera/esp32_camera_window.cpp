@@ -249,9 +249,9 @@ static bool write_ov3640_size(sensor_t *sensor, int reg, int width, int height) 
   return write_reg_bytes(sensor, reg, values);
 }
 
-/// The driver keeps the Bayer alignment of a mirrored or flipped image in the low byte of the crop start Y
-/// (0x3023, which set_hmirror()/set_vflip() write), so every crop write overwrites it. Setting the current flip
-/// again puts it right, as the driver's set_framesize() does after its own crop.
+/// The driver keeps the row alignment of a flipped image in the low byte of the crop start Y (0x3023, which
+/// set_hmirror()/set_vflip() write as a whole byte), and a saved crop carries the byte of the time it was read.
+/// Setting the current flip again puts that byte right, as the driver's set_framesize() does after its own crop.
 static bool reapply_ov3640_flip(sensor_t *sensor) {
   if (sensor->set_vflip(sensor, sensor->status.vflip) != 0) {
     ESP_LOGE(TAG, "Setting the flip of the OV3640 after the crop failed");
@@ -309,6 +309,8 @@ static bool set_ov3640_window(sensor_t *sensor, const Window &window, int frame_
   // The zoom output has to stay smaller than its input
   const int scale_width = std::min(frame_width + OV3640_SCALE_MARGIN_X, crop.width - 1);
   const int scale_height = std::min(frame_height + OV3640_SCALE_MARGIN_Y, crop.height - 1);
+  // The start read back after set_framesize() already carries the flip's row alignment, and an even offset keeps
+  // it; setting the flip again would overwrite the low byte of the start row and move the window.
   if (!write_ov_pair(sensor, OV3640_REG_WIN_X, start_x + crop.offset_x, start_y + crop.offset_y) ||
       !write_ov_pair(sensor, OV3640_REG_WIN_WIDTH, crop.width, crop.height) ||
       !write_ov3640_size(sensor, OV3640_REG_SIZE_IN, crop.width, crop.height) ||
@@ -316,8 +318,6 @@ static bool set_ov3640_window(sensor_t *sensor, const Window &window, int frame_
     ESP_LOGE(TAG, "Writing the crop registers of the OV3640 failed");
     return false;
   }
-  if (!reapply_ov3640_flip(sensor))
-    return false;
 
   ESP_LOGI(TAG, "Window at %d,%d of %dx%d reads out %dx%d at %d,%d and fills the %dx%d frame", frame_window.offset_x,
            frame_window.offset_y, frame_window.width, frame_window.height, crop.width, crop.height,
