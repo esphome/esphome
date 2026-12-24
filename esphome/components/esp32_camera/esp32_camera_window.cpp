@@ -233,14 +233,22 @@ static bool set_ov_window(sensor_t *sensor, const Window &window, int frame_widt
   return true;
 }
 
+/// Writes one byte to each of the registers from reg on, stopping at the first that fails.
+template<size_t N> static bool write_reg_bytes(sensor_t *sensor, int reg, const int (&values)[N]) {
+  for (int offset = 0; offset < static_cast<int>(N); offset++) {
+    const int ret = sensor->set_reg(sensor, reg + offset, 0xFF, values[offset]);
+    if (ret != 0) {
+      ESP_LOGE(TAG, "Writing register 0x%04X failed with %d", reg + offset, ret);
+      return false;
+    }
+  }
+  return true;
+}
+
 /// Writes the input or output size of the OV3640 zoom.
 static bool write_ov3640_size(sensor_t *sensor, int reg, int width, int height) {
   const int values[] = {((height >> 4) & 0x70) | ((width >> 8) & 0x0F), width & 0xFF, height & 0xFF};
-  for (int offset = 0; offset < 3; offset++) {
-    if (sensor->set_reg(sensor, reg + offset, 0xFF, values[offset]) != 0)
-      return false;
-  }
-  return true;
+  return write_reg_bytes(sensor, reg, values);
 }
 
 /// Reads out a window on an OV3640. It has none of the OV3660's window registers, so the driver's
@@ -405,14 +413,7 @@ static bool write_sc_axis(sensor_t *sensor, int reg, int first, int last, int ed
   const int mask = (1 << edge_bits) - 1;
   // The high bits of both edges share the third register of the group.
   const int values[SC_REG_GROUP] = {first & 0xFF, last & 0xFF, ((first >> 8) & mask) | (((last >> 8) & mask) << 4)};
-  for (int offset = 0; offset < SC_REG_GROUP; offset++) {
-    const int ret = sensor->set_reg(sensor, reg + offset, 0xFF, values[offset]);
-    if (ret != 0) {
-      ESP_LOGE(TAG, "Writing register 0x%04X failed with %d", reg + offset, ret);
-      return false;
-    }
-  }
-  return true;
+  return write_reg_bytes(sensor, reg, values);
 }
 
 /// Reads out a window on an SC101IOT or SC030IOT, counted from the corner of the sensor readout.
