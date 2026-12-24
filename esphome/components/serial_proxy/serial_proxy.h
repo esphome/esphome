@@ -123,7 +123,8 @@ class SerialProxy;
 /// tap is not served, so the holder has the wire to itself. The hold ends when this object
 /// is released or destroyed, so a holder that fails or returns early still frees the port.
 /// Empty when the hold was refused. Main loop only, like everything about the port.
-class SerialProxyHold {
+/// [[nodiscard]]: a hold nobody keeps ends at the end of the statement that made it.
+class [[nodiscard]] SerialProxyHold {
  public:
   SerialProxyHold() = default;
   SerialProxyHold(const SerialProxyHold &) = delete;
@@ -293,7 +294,7 @@ class SerialProxy final : public uart::UARTDevice, public Component {
   /// framing, modem lines): the next client would inherit it.
   /// @param holder Names the holder in the log and in dump_config(). Not null; the pointer is
   ///        kept for the whole hold, so pass a string literal
-  [[nodiscard]] SerialProxyHold try_hold(const char *holder);
+  SerialProxyHold try_hold(const char *holder);
 
   /// Whether a component on the device holds the port
   bool is_held() const { return this->holder_ != nullptr; }
