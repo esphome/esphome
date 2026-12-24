@@ -2093,6 +2093,57 @@ def test_time_period_in_milliseconds_too_precise() -> None:
         cv.time_period_in_milliseconds_(TimePeriod(microseconds=5))
 
 
+@pytest.mark.parametrize(
+    "value", ["1500000ns", "500000ns", "1500us", "1ns", "0.5ms", "1000001ns"]
+)
+def test_time_period_in_milliseconds__rejects_values_finer_than_ms(
+    value: str,
+) -> None:
+    """A value that is not a whole number of milliseconds is rejected in any
+    unit, not truncated to the milliseconds field."""
+    with pytest.raises(Invalid, match="Maximum precision is milliseconds"):
+        cv.positive_time_period_milliseconds(value)
+
+
+@pytest.mark.parametrize(
+    ("value", "milliseconds"),
+    [
+        ("2000000000ns", 2000),
+        ("100000000ns", 100),
+        ("1000000ns", 1),
+        ("2000us", 2),
+        ("0ns", 0),
+        ("1.5s", 1500),
+        ("250ms", 250),
+    ],
+)
+def test_time_period_in_milliseconds__converts_whole_ms_in_any_unit(
+    value: str, milliseconds: int
+) -> None:
+    result = cv.positive_time_period_milliseconds(value)
+    assert type(result) is cv.TimePeriodMilliseconds
+    assert result.total_milliseconds == milliseconds
+    assert str(cpp_generator.safe_exp(result)) == str(milliseconds)
+
+
+def test_time_period_in_milliseconds__keeps_the_given_unit() -> None:
+    """A value without a part below 1ms keeps its unit (shown as written)."""
+    assert str(cv.positive_time_period_milliseconds("2s")) == "2s"
+    assert str(cv.positive_time_period_milliseconds("1min")) == "1min"
+
+
+def test_update_interval__converts_nanoseconds(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """update_interval in ns is the same interval, not 0ms coerced to 1ms."""
+    with caplog.at_level("WARNING"):
+        assert cv.update_interval("2000000000ns").total_milliseconds == 2000
+        assert cv.poll_update_interval("100000000ns").total_milliseconds == 100
+    assert "update_interval of 0ms" not in caplog.text
+    with pytest.raises(Invalid, match="Maximum precision is milliseconds"):
+        cv.update_interval("1500000ns")
+
+
 def test_time_period_in_microseconds_too_precise() -> None:
     with pytest.raises(Invalid, match="Maximum precision is microseconds"):
         cv.time_period_in_microseconds_(TimePeriod(nanoseconds=5))
@@ -2539,6 +2590,15 @@ def test_validate_bytes_no_match() -> None:
 def test_validate_bytes_invalid_suffix() -> None:
     with pytest.raises(Invalid, match="Invalid metric suffix"):
         cv.validate_bytes("5xx")
+
+
+@pytest.mark.parametrize("value", ["64KB", "64K"])
+def test_validate_bytes_uppercase_kilo_points_at_kB(value: str) -> None:
+    # an uppercase K is deliberately not accepted (storage sizes conventionally
+    # use it for 1024 bytes), but the error should point at the spelling that
+    # works instead of a generic suffix error
+    with pytest.raises(Invalid, match="use kB"):
+        cv.validate_bytes(value)
 
 
 def test_validate_bytes_negative_exponent() -> None:
@@ -3148,6 +3208,7 @@ def test_looks_like_returning_lambda(value: str, expected: bool) -> None:
 
 def test_dimensions_list_valid() -> None:
     assert cv.dimensions([320, 240]) == [320, 240]
+    assert cv.dimensions(["320", "240"]) == [320, 240]
 
 
 def test_dimensions_list_wrong_length() -> None:
@@ -3163,6 +3224,32 @@ def test_dimensions_list_non_int() -> None:
 def test_dimensions_list_non_positive() -> None:
     with pytest.raises(Invalid, match="at least be 1"):
         cv.dimensions([0, 240])
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        # int() raises TypeError on None and OverflowError on +/-inf, escaping
+        # validation as a traceback; floats were silently truncated instead of
+        # rejected ([1.9, 2.5] became [1, 2]), and booleans coerced to 0/1
+        [None, 240],
+        [float("inf"), 240],
+        [-float("inf"), 240],
+        [float("nan"), 240],
+        [1.9, 2.5],
+        [320.0, 240],
+        [True, 240],
+        [False, 240],
+        # spellings int() accepts but that are not plain integers
+        ["3_20", 240],
+        [" 320 ", 240],
+        ["+320", 240],
+        ["٣٢٠", 240],
+    ],
+)
+def test_dimensions_list_non_integer_elements(value: list) -> None:
+    with pytest.raises(Invalid, match="must be integers"):
+        cv.dimensions(value)
 
 
 def test_dimensions_string_valid() -> None:

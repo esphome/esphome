@@ -72,6 +72,13 @@ void USBHost::setup() {
   }
 }
 
+#ifdef USE_USB_HOST_JTAG_PORT
+void USBHost::on_powerdown() {
+  // The PHY selection outlasts a restart and a system reset, so the next firmware would start with swapped pins
+  usb_wrap_ll_phy_select(&USB_WRAP, 1);
+}
+#endif
+
 #if defined(USE_USB_HOST_FULL_SPEED_ONLY) || defined(USE_USB_HOST_DUAL_PORT)
 void USBHost::dump_config() {
   ESP_LOGCONFIG(TAG, "USB Host:"

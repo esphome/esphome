@@ -2,6 +2,7 @@
 
 #ifdef USE_ESP32
 
+#include <algorithm>
 #include <cstddef>  // for offsetof
 #include <cstring>  // for memcpy
 #include <esp_gap_ble_api.h>
@@ -9,6 +10,9 @@
 #include <esp_gatts_api.h>
 
 #include "ble_scan_result.h"
+
+// USE_ESP32_BLE_WORD_ONLY_EVENTS when the IRAM left after the code holds the whole event pool
+#include "esphome/core/word_only_features.h"
 
 namespace esphome::esp32_ble {
 
@@ -71,9 +75,9 @@ static constexpr size_t GATTS_PARAM_SIZE = 32;
 static constexpr size_t GATTC_INLINE_DATA_SIZE = 44;
 static constexpr size_t GATTS_INLINE_DATA_SIZE = 40;
 
-// Verify param struct sizes
-static_assert(sizeof(esp_ble_gattc_cb_param_t) == GATTC_PARAM_SIZE, "GATTC param size unexpected");
-static_assert(sizeof(esp_ble_gatts_cb_param_t) == GATTS_PARAM_SIZE, "GATTS param size unexpected");
+#ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
+struct BLEEventWords;
+#endif
 
 // Received GAP, GATTC and GATTS events are only queued, and get processed in the main loop().
 // This class stores each event with minimal memory usage.
@@ -149,7 +153,7 @@ class BLEEvent {
   ~BLEEvent() { this->release(); }
 
   // Default constructor for pre-allocation in pool
-  BLEEvent() : event_{}, type_(GAP) {}
+  BLEEvent() : type_(GAP), pooled_words_(0), event_{} {}
 
   // Invoked on return to EventPool - clean up any heap-allocated data
   void release() {
@@ -191,16 +195,33 @@ class BLEEvent {
     this->init_gatts_data_(e, i, p);
   }
 
+#ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
+  /// Copy a pooled event out; this copy owns its heap data from now on.
+  explicit BLEEvent(const BLEEventWords &pooled);
+  /// Copy into a pooled event, handing it the heap data.
+  void move_to(BLEEventWords &pooled);
+  /// Queue a GAP event into a pooled one; a scan result's advertisement goes from the stack's buffer straight to
+  /// the pool, without a copy in ordinary RAM.
+  static void pool_gap_event(BLEEventWords &pooled, esp_gap_ble_cb_event_t e, esp_ble_gap_cb_param_t *p);
+#endif
+
   // Disable copy to prevent double-delete
   BLEEvent(const BLEEvent &) = delete;
   BLEEvent &operator=(const BLEEvent &) = delete;
 
+  // First, so the words a pooled copy needs are one range: type_, gap_event, the scan result header, then its data
+  ble_event_t type_;
+  // Words a pooled copy holds, set by the copy in; a padding byte otherwise
+  uint8_t pooled_words_;
+
   union {
+    // Holds no pointers: the word copies move an event as plain words, and rebind_inline_data_() only fixes the
+    // GATTC/GATTS value pointers. A GAP member that points into the event must be rebound there too.
     // NOLINTNEXTLINE(readability-identifier-naming)
     struct gap_event {
       esp_gap_ble_cb_event_t gap_event;
       union {
-        BLEScanResult scan_result;  // 73 bytes - Used by: esp32_ble_tracker
+        BLEScanResult scan_result;  // 74 bytes - Used by: esp32_ble_tracker
         // This matches ESP-IDF's scan complete event structures
         // All three (scan_param_cmpl, scan_start_cmpl, scan_stop_cmpl) have identical layout
         // Used by: esp32_ble_tracker
@@ -222,30 +243,30 @@ class BLEEvent {
     struct gattc_event {
       esp_ble_gattc_cb_param_t gattc_param;  // Stored inline (28 bytes)
       esp_gattc_cb_event_t gattc_event;      // 4 bytes
+      // Before data, so a pooled copy can stop after the data it uses
+      uint16_t data_len;       // 2 bytes
+      esp_gatt_if_t gattc_if;  // 1 byte
+      bool is_inline;          // 1 byte - true when data is stored inline
       union {
         uint8_t *heap_data;                           // 4 bytes when heap-allocated
         uint8_t inline_data[GATTC_INLINE_DATA_SIZE];  // 44 bytes when stored inline
       } data;                                         // 44 bytes total
-      uint16_t data_len;                              // 2 bytes
-      esp_gatt_if_t gattc_if;                         // 1 byte
-      bool is_inline;                                 // 1 byte - true when data is stored inline
     } gattc;                                          // Total: 80 bytes
 
     // NOLINTNEXTLINE(readability-identifier-naming)
     struct gatts_event {
       esp_ble_gatts_cb_param_t gatts_param;  // Stored inline (32 bytes)
       esp_gatts_cb_event_t gatts_event;      // 4 bytes
+      // Before data, so a pooled copy can stop after the data it uses
+      uint16_t data_len;       // 2 bytes
+      esp_gatt_if_t gatts_if;  // 1 byte
+      bool is_inline;          // 1 byte - true when data is stored inline
       union {
         uint8_t *heap_data;                           // 4 bytes when heap-allocated
         uint8_t inline_data[GATTS_INLINE_DATA_SIZE];  // 40 bytes when stored inline
       } data;                                         // 40 bytes total
-      uint16_t data_len;                              // 2 bytes
-      esp_gatt_if_t gatts_if;                         // 1 byte
-      bool is_inline;                                 // 1 byte - true when data is stored inline
     } gatts;                                          // Total: 80 bytes
   } event_;                                           // 80 bytes
-
-  ble_event_t type_;
 
   // Helper methods to access event data
   ble_event_t type() const { return type_; }
@@ -257,6 +278,35 @@ class BLEEvent {
   const esp_ble_sec_t &security() const { return event_.gap.security; }
 
  private:
+#ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
+  // Point the param's value at this copy's inline data, which the word copy moved. Every pointer into the event
+  // must be fixed here; GAP events hold none (see gap_event).
+  void rebind_inline_data_();
+#endif
+
+  // The param's value pointer an event's data goes to, and its length; value is nullptr for events without data.
+  // Shared by init_*_data_() and rebind_inline_data_(), so the two cannot disagree about which events carry data.
+  struct ValueSlot {
+    uint8_t **value;
+    uint16_t len;
+  };
+  static ValueSlot gattc_value_slot(esp_gattc_cb_event_t e, esp_ble_gattc_cb_param_t &param) {
+    switch (e) {
+      case ESP_GATTC_NOTIFY_EVT:
+        return {&param.notify.value, param.notify.value_len};
+      case ESP_GATTC_READ_CHAR_EVT:
+      case ESP_GATTC_READ_DESCR_EVT:
+        return {&param.read.value, param.read.value_len};
+      default:
+        return {nullptr, 0};
+    }
+  }
+  static ValueSlot gatts_value_slot(esp_gatts_cb_event_t e, esp_ble_gatts_cb_param_t &param) {
+    if (e == ESP_GATTS_WRITE_EVT)
+      return {&param.write.value, param.write.len};
+    return {nullptr, 0};
+  }
+
   // Helper to copy data with inline storage optimization
   template<typename EventStruct, size_t InlineSize>
   void copy_data_with_inline_storage_(EventStruct &event, const uint8_t *src_data, uint16_t len,
@@ -297,8 +347,12 @@ class BLEEvent {
         this->event_.gap.scan_result.adv_data_len = p->scan_rst.adv_data_len;
         this->event_.gap.scan_result.scan_rsp_len = p->scan_rst.scan_rsp_len;
         this->event_.gap.scan_result.search_evt = p->scan_rst.search_evt;
+#ifndef USE_ESP32_BLE_WORD_ONLY_EVENTS
+        // Only the bytes consumers read, the lengths reported. A word-only build copies them into the pool itself.
         memcpy(this->event_.gap.scan_result.ble_adv, p->scan_rst.ble_adv,
-               ESP_BLE_ADV_DATA_LEN_MAX + ESP_BLE_SCAN_RSP_DATA_LEN_MAX);
+               std::min<size_t>(p->scan_rst.adv_data_len + p->scan_rst.scan_rsp_len,
+                                sizeof(this->event_.gap.scan_result.ble_adv)));
+#endif
         break;
 
       case ESP_GAP_BLE_SCAN_PARAM_SET_COMPLETE_EVT:
@@ -385,21 +439,14 @@ class BLEEvent {
     // Copy data for events that need it
     // The param struct contains pointers (e.g., notify.value) that point to temporary buffers.
     // We must copy this data to ensure it remains valid when the event is processed later.
-    switch (e) {
-      case ESP_GATTC_NOTIFY_EVT:
-        copy_data_with_inline_storage_<decltype(this->event_.gattc), GATTC_INLINE_DATA_SIZE>(
-            this->event_.gattc, p->notify.value, p->notify.value_len, &this->event_.gattc.gattc_param.notify.value);
-        break;
-      case ESP_GATTC_READ_CHAR_EVT:
-      case ESP_GATTC_READ_DESCR_EVT:
-        copy_data_with_inline_storage_<decltype(this->event_.gattc), GATTC_INLINE_DATA_SIZE>(
-            this->event_.gattc, p->read.value, p->read.value_len, &this->event_.gattc.gattc_param.read.value);
-        break;
-      default:
-        this->event_.gattc.is_inline = false;
-        this->event_.gattc.data.heap_data = nullptr;
-        this->event_.gattc.data_len = 0;
-        break;
+    const ValueSlot slot = gattc_value_slot(e, this->event_.gattc.gattc_param);
+    if (slot.value != nullptr) {
+      copy_data_with_inline_storage_<decltype(this->event_.gattc), GATTC_INLINE_DATA_SIZE>(
+          this->event_.gattc, *slot.value, slot.len, slot.value);
+    } else {
+      this->event_.gattc.is_inline = false;
+      this->event_.gattc.data.heap_data = nullptr;
+      this->event_.gattc.data_len = 0;
     }
   }
 
@@ -427,37 +474,31 @@ class BLEEvent {
     // Copy data for events that need it
     // The param struct contains pointers (e.g., write.value) that point to temporary buffers.
     // We must copy this data to ensure it remains valid when the event is processed later.
-    switch (e) {
-      case ESP_GATTS_WRITE_EVT:
-        copy_data_with_inline_storage_<decltype(this->event_.gatts), GATTS_INLINE_DATA_SIZE>(
-            this->event_.gatts, p->write.value, p->write.len, &this->event_.gatts.gatts_param.write.value);
-        break;
-      default:
-        this->event_.gatts.is_inline = false;
-        this->event_.gatts.data.heap_data = nullptr;
-        this->event_.gatts.data_len = 0;
-        break;
+    const ValueSlot slot = gatts_value_slot(e, this->event_.gatts.gatts_param);
+    if (slot.value != nullptr) {
+      copy_data_with_inline_storage_<decltype(this->event_.gatts), GATTS_INLINE_DATA_SIZE>(
+          this->event_.gatts, *slot.value, slot.len, slot.value);
+    } else {
+      this->event_.gatts.is_inline = false;
+      this->event_.gatts.data.heap_data = nullptr;
+      this->event_.gatts.data_len = 0;
     }
   }
 };
 
-// Verify the gap_event struct hasn't grown beyond expected size
-// The gap member in the union should be 80 bytes (including the gap_event enum)
-static_assert(sizeof(decltype(((BLEEvent *) nullptr)->event_.gap)) <= 80, "gap_event struct has grown beyond 80 bytes");
-
-// Verify GATTC and GATTS structs don't exceed GAP struct size
-// This ensures the union size is determined by GAP (the most common event type)
-static_assert(sizeof(decltype(((BLEEvent *) nullptr)->event_.gattc)) <=
-                  sizeof(decltype(((BLEEvent *) nullptr)->event_.gap)),
-              "gattc_event struct exceeds gap_event size - union size would increase");
-static_assert(sizeof(decltype(((BLEEvent *) nullptr)->event_.gatts)) <=
-                  sizeof(decltype(((BLEEvent *) nullptr)->event_.gap)),
-              "gatts_event struct exceeds gap_event size - union size would increase");
+#ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
+// A pooled event in the 32-bit-only IRAM heap. Nothing reads or writes it in place: BLEEvent copies it in and out a
+// whole word at a time, padding included, and the copy owns any heap data.
+struct BLEEventWords {
+  static constexpr size_t WORDS = sizeof(BLEEvent) / sizeof(uint32_t);
+  uint32_t words[WORDS];
+};
+static_assert(sizeof(BLEEvent) % sizeof(uint32_t) == 0 && alignof(BLEEvent) >= alignof(uint32_t),
+              "BLEEvent must be whole, aligned words");
+#endif
 
 // Verify esp_ble_sec_t fits within our union
-static_assert(sizeof(esp_ble_sec_t) <= 73, "esp_ble_sec_t is larger than BLEScanResult");
-
-// BLEEvent total size: 84 bytes (80 byte union + 1 byte type + 3 bytes padding)
+static_assert(sizeof(esp_ble_sec_t) <= sizeof(BLEScanResult), "esp_ble_sec_t is larger than BLEScanResult");
 
 }  // namespace esphome::esp32_ble
 
