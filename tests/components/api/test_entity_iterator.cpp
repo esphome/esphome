@@ -9,6 +9,7 @@
 #include <initializer_list>
 #include <memory>
 #include <new>
+#include <string>
 #include <vector>
 
 #include "esphome/components/api/api_connection.h"
@@ -129,6 +130,7 @@ class EntityIteratorTest : public ::testing::Test {
     }
     return types;
   }
+  void schedule_(EntityBase *entity, uint16_t message_type) { this->conn_->schedule_message_(entity, message_type, 0); }
   // A connection being removed refuses every direct send
   void refuse_sends_(bool refuse) { this->conn_->flags_.remove = refuse; }
 
@@ -202,6 +204,18 @@ TEST_F(EntityIteratorTest, SendsEachStateAndSkipsInternalOnes) {
   EXPECT_TRUE(it.completed());
   EXPECT_EQ(this->sent_types_(),
             (std::vector<uint16_t>{BinarySensorStateResponse::MESSAGE_TYPE, SensorStateResponse::MESSAGE_TYPE}));
+}
+
+// The large message goes out alone, and the next batch sends the one behind it
+TEST_F(EntityIteratorTest, AFirstMessageAboveThePacketLimitIsSentAlone) {
+  this->connect_({});
+  const std::string name(2000, 'x');
+  binary_sensor::BinarySensor large;
+  EntityIdentity::configure(&large, name.c_str(), BINARY_SENSOR_KEY);
+  this->schedule_(&large, ListEntitiesBinarySensorResponse::MESSAGE_TYPE);
+  this->schedule_(app_lists::APP_SENSOR_LIST[0], ListEntitiesSensorResponse::MESSAGE_TYPE);
+  EXPECT_EQ(this->sent_types_(), (std::vector<uint16_t>{ListEntitiesBinarySensorResponse::MESSAGE_TYPE}));
+  EXPECT_EQ(this->sent_types_(), (std::vector<uint16_t>{ListEntitiesSensorResponse::MESSAGE_TYPE}));
 }
 
 }  // namespace esphome::api::testing

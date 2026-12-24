@@ -2437,7 +2437,8 @@ void APIConnection::process_batch_multi_(APIBuffer &shared_buf, size_t num_items
     if (items_processed == 1) {
       remaining_size = MAX_BATCH_PACKET_SIZE;
     }
-    remaining_size -= payload_size;
+    // A first message above that limit leaves no room for others
+    remaining_size -= std::min(remaining_size, payload_size);
     // Calculate where the next message's header padding will start
     // Current buffer size + footer space for this message
     current_offset = shared_buf.size() + footer_size;
