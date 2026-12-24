@@ -68,6 +68,21 @@ static const char *frame_size_to_str(framesize_t size) {
   }
 }
 
+#ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
+static constexpr int8_t SENSOR_OPTION_UNSET = INT8_MIN;
+
+struct SensorOptionSetter {
+  int (*sensor_t::*setter)(sensor_t *, int);
+  const char *name;
+};
+// Indexed by ESP32SensorOption; a sensor that lacks a feature leaves its function pointer unset
+static constexpr SensorOptionSetter SENSOR_OPTION_SETTERS[ESP32_SENSOR_OPTION_COUNT] = {
+    {&sensor_t::set_whitebal, "awb"},    {&sensor_t::set_awb_gain, "awb_gain"}, {&sensor_t::set_sharpness, "sharpness"},
+    {&sensor_t::set_denoise, "denoise"}, {&sensor_t::set_lenc, "lenc"},         {&sensor_t::set_bpc, "bpc"},
+    {&sensor_t::set_wpc, "wpc"},         {&sensor_t::set_dcw, "dcw"},           {&sensor_t::set_raw_gma, "raw_gamma"},
+};
+#endif
+
 static const char *pixel_format_to_str(pixformat_t format) {
   switch (format) {
     case PIXFORMAT_RGB565:
@@ -171,8 +186,6 @@ void ESP32Camera::dump_config() {
                 "  White Balance Mode: %u",
                 quality, conf.fb_count, this->config_.fb_location == CAMERA_FB_IN_PSRAM ? "PSRAM" : "DRAM", st.contrast,
                 st.brightness, st.saturation, ONOFF(st.vflip), ONOFF(st.hmirror), st.special_effect, st.wb_mode);
-  // ESP_LOGCONFIG(TAG, "  Auto White Balance: %u", st.awb);
-  // ESP_LOGCONFIG(TAG, "  Auto White Balance Gain: %u", st.awb_gain);
   ESP_LOGCONFIG(TAG,
                 "  Auto Exposure Control: %u\n"
                 "  Auto Exposure Control 2: %u\n"
@@ -182,11 +195,18 @@ void ESP32Camera::dump_config() {
                 "  AGC Gain: %u\n"
                 "  Gain Ceiling: %u",
                 st.aec, st.aec2, st.ae_level, st.aec_value, st.agc, st.agc_gain, st.gainceiling);
-  // ESP_LOGCONFIG(TAG, "  BPC: %u", st.bpc);
-  // ESP_LOGCONFIG(TAG, "  WPC: %u", st.wpc);
-  // ESP_LOGCONFIG(TAG, "  RAW_GMA: %u", st.raw_gma);
-  // ESP_LOGCONFIG(TAG, "  Lens Correction: %u", st.lenc);
-  // ESP_LOGCONFIG(TAG, "  DCW: %u", st.dcw);
+#ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
+  // Only the configured ones: the driver's status does not track settings the sensor runs automatically
+  for (uint8_t i = 0; i < ESP32_SENSOR_OPTION_COUNT; i++) {
+    if (this->sensor_options_[i] == SENSOR_OPTION_UNSET)
+      continue;
+    if (s->*SENSOR_OPTION_SETTERS[i].setter == nullptr) {
+      ESP_LOGCONFIG(TAG, "  %s: not supported by this sensor", SENSOR_OPTION_SETTERS[i].name);
+    } else {
+      ESP_LOGCONFIG(TAG, "  %s: %d", SENSOR_OPTION_SETTERS[i].name, this->sensor_options_[i]);
+    }
+  }
+#endif
   ESP_LOGCONFIG(TAG, "  Test Pattern: %s", YESNO(st.colorbar));
 #ifdef USE_ESP32_CAMERA_WINDOW
   this->dump_window_config_(s);
@@ -331,6 +351,9 @@ void ESP32Camera::loop() {
 
 /* ---------------- constructors ---------------- */
 ESP32Camera::ESP32Camera() {
+#ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
+  this->sensor_options_.fill(SENSOR_OPTION_UNSET);
+#endif
   this->config_.pin_pwdn = -1;
   this->config_.pin_reset = -1;
   this->config_.pin_xclk = -1;
@@ -543,6 +566,22 @@ void ESP32Camera::update_camera_parameters() {
   s->set_gainceiling(s, (gainceiling_t) this->agc_gain_ceiling_);
   /* update white balance mode */
   s->set_wb_mode(s, (int) this->wb_mode_);  // 0 to 4
+#ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
+  /* update the configured sensor options */
+  for (uint8_t i = 0; i < ESP32_SENSOR_OPTION_COUNT; i++) {
+    const int8_t value = this->sensor_options_[i];
+    if (value == SENSOR_OPTION_UNSET)
+      continue;
+    const auto setter = s->*SENSOR_OPTION_SETTERS[i].setter;
+    if (setter == nullptr) {
+      ESP_LOGW(TAG, "The sensor has no '%s' setting", SENSOR_OPTION_SETTERS[i].name);
+    } else if (const int ret = setter(s, value);
+               // The OV7725 returns its new AWB state, so only a negative AWB result is a failure
+               i == ESP32_SENSOR_OPTION_AWB ? ret < 0 : ret != 0) {
+      ESP_LOGW(TAG, "The sensor rejected '%s'", SENSOR_OPTION_SETTERS[i].name);
+    }
+  }
+#endif
   /* update test pattern */
   s->set_colorbar(s, this->test_pattern_);
 #ifdef USE_ESP32_CAMERA_WINDOW
