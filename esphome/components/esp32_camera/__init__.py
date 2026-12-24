@@ -11,11 +11,7 @@ from esphome.components.const import (
     CONF_PIXEL_FORMAT,
     CONF_WINDOW,
 )
-from esphome.components.esp32 import (
-    add_idf_component,
-    add_idf_sdkconfig_option,
-    effective_task_wdt_timeout_ms,
-)
+from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
 from esphome.components.psram import DOMAIN as psram_domain
 from esphome.config_helpers import filter_source_files_from_defines
 import esphome.config_validation as cv
@@ -622,20 +618,15 @@ async def reset_window_to_code(
     return await _reset_window_builder(config, action_id, template_arg, args)
 
 
-# The driver blocks for the firmware upload (about 4.1 s), up to the longest allowed timeout, and the
-# trigger waits up to 2 s twice; the focus wait after it is a separate call with the watchdog fed before.
-# The task watchdog is raised for that long, never below its own setting.
+# The watchdog is fed between the driver calls, so the longest one sets the budget: the firmware upload
+# (about 4.2 s) plus up to the longest allowed timeout. The trigger (2 s twice) and the focus wait (up to the
+# timeout) are shorter. WatchdogManager never lowers a longer configured timeout and leaves a disabled one off.
 AF_WATCHDOG_MS = 4200 + 2000 + 4000 + 1000
 
 
 def _enable_autofocus() -> None:
     cg.add_define("USE_ESP32_CAMERA_AUTOFOCUS")
-    # 0 keeps the watchdog untouched when it is disabled
-    platform_ms = effective_task_wdt_timeout_ms()
-    cg.add_define(
-        "ESP32_CAMERA_AF_WATCHDOG_MS",
-        max(AF_WATCHDOG_MS, platform_ms) if platform_ms else 0,
-    )
+    cg.add_define("ESP32_CAMERA_AF_WATCHDOG_MS", AF_WATCHDOG_MS)
     # Builds the OV5640 autofocus firmware into the driver
     add_idf_sdkconfig_option("CONFIG_CAMERA_AF_SUPPORT", True)
 
