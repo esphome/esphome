@@ -154,8 +154,9 @@ def _validate_ipa_configuration(config: ConfigType) -> ConfigType:
             f"Custom IPA configuration is not registered for sensor '{sensor}'",
             path=[CONF_IPA_CONFIGURATION_FILE],
         )
+    preset = ipa.preset_path(source)
     try:
-        path = ipa.preset_path(source) or cv.file_(source)
+        path = preset or cv.file_(source)
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, cv.Invalid) as err:
         raise cv.Invalid(
@@ -171,7 +172,9 @@ def _validate_ipa_configuration(config: ConfigType) -> ConfigType:
             f"Expected a version 1 IPA JSON with a {ipa.json_key} configuration object",
             path=[CONF_IPA_CONFIGURATION_FILE],
         )
-    config[CONF_IPA_CONFIGURATION_FILE] = path
+    # A preset keeps its name: its install path would make the config hash differ between machines
+    if preset is None:
+        config[CONF_IPA_CONFIGURATION_FILE] = path
     return config
 
 
@@ -358,11 +361,11 @@ def _add_idf_config(config: ConfigType) -> None:
         for fmt in sensor_formats(sensor, config.get(CONF_RESOLUTION)):
             add_idf_sdkconfig_option(f"CONFIG_CAMERA_{sensor}_MIPI_{fmt}", True)
 
-    if (path := config.get(CONF_IPA_CONFIGURATION_FILE)) is not None:
+    if (source := config.get(CONF_IPA_CONFIGURATION_FILE)) is not None:
         filename = f"mipi_csi/{sensor.lower()}_ipa.json"
-        add_extra_build_file(filename, path)
         ipa = SENSORS[sensor].ipa
         assert ipa is not None  # Verified by the configuration validator.
+        add_extra_build_file(filename, ipa.preset_path(source) or source)
         prefix = ipa.kconfig_prefix
         add_idf_sdkconfig_option(f"{prefix}_DEFAULT_IPA_JSON_CONFIGURATION_FILE", False)
         add_idf_sdkconfig_option(
@@ -370,7 +373,7 @@ def _add_idf_config(config: ConfigType) -> None:
         )
         add_idf_sdkconfig_option(
             f"{prefix}_CUSTOMIZED_IPA_JSON_CONFIGURATION_FILE_PATH",
-            str(CORE.relative_build_path(filename)),
+            CORE.relative_build_path(filename).resolve().as_posix(),
         )
 
     for option, value in {

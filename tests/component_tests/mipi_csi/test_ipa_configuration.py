@@ -99,7 +99,10 @@ mipi_csi:
 
     assert sdkconfig[default] is False
     assert sdkconfig[custom] is True
-    assert sdkconfig[custom_path] == str(CORE.relative_build_path(filename))
+    assert (
+        sdkconfig[custom_path]
+        == CORE.relative_build_path(filename).resolve().as_posix()
+    )
     selected = files[filename]["path"]
     if source == "sc202cs_calibrated":
         assert selected.name == "sc202cs.json"
@@ -107,6 +110,64 @@ mipi_csi:
         assert json.loads(selected.read_text(encoding="utf-8"))["version"] == 1
     else:
         assert selected == local_file
+
+
+def test_ipa_path_with_relative_data_dir(
+    generate_main: Callable[[str | Path], str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CMake runs in another directory, so the staged file needs an absolute path."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ESPHOME_DATA_DIR", "data")
+    yaml_path = tmp_path / "camera.yaml"
+    yaml_path.write_text(
+        """\
+esphome:
+  name: p4-ipa-test
+
+esp32:
+  board: esp32-p4-evboard
+  framework:
+    type: esp-idf
+
+psram:
+
+i2c:
+  scl: GPIO8
+  sda: GPIO7
+
+mipi_csi:
+  name: Camera
+  sensor: SC202CS
+  sccb_frequency: 100kHz
+  ipa_configuration_file: sc202cs_calibrated
+""",
+        encoding="utf-8",
+    )
+    generate_main(yaml_path)
+    path = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS][
+        "CONFIG_CAMERA_SC202CS_CUSTOMIZED_IPA_JSON_CONFIGURATION_FILE_PATH"
+    ]
+    assert "\\" not in path
+    assert Path(path) == (
+        tmp_path.resolve() / "data/build/p4-ipa-test/mipi_csi/sc202cs_ipa.json"
+    )
+
+
+def test_ipa_validated_value(tmp_path: Path) -> None:
+    """A preset stays a name, so the config hash does not depend on the install path."""
+    CORE.config_path = tmp_path / "camera.yaml"
+    local_file = tmp_path / "custom.json"
+    local_file.write_text(json.dumps({"version": 1, "SC202CS": {}}), encoding="utf-8")
+    for source, expected in (
+        ("sc202cs_calibrated", "sc202cs_calibrated"),
+        ("custom.json", local_file),
+    ):
+        config = {CONF_SENSOR: "SC202CS", CONF_IPA_CONFIGURATION_FILE: source}
+        assert (
+            _validate_ipa_configuration(config)[CONF_IPA_CONFIGURATION_FILE] == expected
+        )
 
 
 @pytest.mark.parametrize(
@@ -323,7 +384,10 @@ mipi_csi:
     if custom:
         assert options[default] is False
         assert options[customized] is True
-        assert options[f"{customized}_PATH"] == str(CORE.relative_build_path(filename))
+        assert (
+            options[f"{customized}_PATH"]
+            == CORE.relative_build_path(filename).resolve().as_posix()
+        )
         assert files[filename]["path"] == local_file
     else:
         assert default not in options
