@@ -44,9 +44,9 @@ class CameraWebServer final : public Component, public camera::CameraListener {
   void *httpd_{nullptr};
   SemaphoreHandle_t semaphore_{nullptr};
   std::shared_ptr<camera::CameraImage> image_;
-  // Set by the main loop and the web server task
-  std::atomic<bool> running_{false};
-  std::atomic<bool> stopping_{false};
+  // Set by the main loop and the web server task; uint8_t, as GCC on Xtensa does not inline atomic<bool> loads
+  std::atomic<uint8_t> running_{false};
+  std::atomic<uint8_t> stopping_{false};
   Mode mode_{STREAM};
 };
 
