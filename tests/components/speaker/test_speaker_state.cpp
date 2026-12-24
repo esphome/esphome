@@ -24,6 +24,7 @@ class FakeSpeaker : public Speaker {
 
   void set_state(State state) { this->state_ = state; }
   void notify_started() { this->notify_audio_dacs_started_(); }
+  void notify_started(uint32_t sample_rate) { this->notify_audio_dacs_started_(sample_rate); }
 
   bool buffered{false};
   int stop_calls{0};
@@ -128,6 +129,16 @@ TEST(SpeakerState, StartPassesTheSampleRateAndStillCallsOnAudioStarted) {
   }
   EXPECT_EQ(plain_dac.started_calls, 2);
   EXPECT_EQ(rate_dac.started_calls, 2);
+}
+
+TEST(SpeakerState, StartPassesTheClockRateWhenTheStreamHasChanged) {
+  FakeSpeaker speaker;
+  RateAudioDac rate_dac;
+  audio_dac::AudioDac *const dacs[] = {&rate_dac};
+  speaker.set_audio_dacs(dacs, 1);
+  speaker.set_audio_stream_info(audio::AudioStreamInfo(16, 2, 48000));
+  speaker.notify_started(44100);
+  EXPECT_EQ(rate_dac.sample_rate, 44100u);
 }
 
 }  // namespace esphome::speaker::testing
