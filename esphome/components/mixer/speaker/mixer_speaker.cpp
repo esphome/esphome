@@ -214,22 +214,19 @@ void SourceSpeaker::loop() {
   }
 }
 
-// Guards copying and replacing audio_source_ and ring_buffer_ across tasks. A spinlock with interrupts off, so a
-// higher priority task never waits on a preempted main loop. The old value is freed after the lock is released.
-static portMUX_TYPE source_pointers_lock = portMUX_INITIALIZER_UNLOCKED;
+// Guards copying and replacing audio_source_ and ring_buffer_ across tasks. A mutex, not a spinlock: on chips without
+// atomic instructions a pointer copy takes libstdc++'s own mutex. The old value is freed after the lock is released.
+static Mutex source_pointers_lock;
 
 template<typename T> static T locked_copy(const T &pointer) {
-  portENTER_CRITICAL(&source_pointers_lock);
-  T copy = pointer;
-  portEXIT_CRITICAL(&source_pointers_lock);
-  return copy;
+  LockGuard guard(source_pointers_lock);
+  return pointer;
 }
 
 template<typename T> static void locked_replace(T &pointer, T value) {
-  portENTER_CRITICAL(&source_pointers_lock);
+  LockGuard guard(source_pointers_lock);
   pointer.swap(value);
-  portEXIT_CRITICAL(&source_pointers_lock);
-}
+}  // value, now the old pointer, is destroyed after guard
 
 std::weak_ptr<audio::RingBufferAudioSource> SourceSpeaker::get_audio_source() {
   return locked_copy(this->audio_source_);
