@@ -9,7 +9,7 @@ from esphome.components.const import (
     CONF_PID,
 )
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_RESOLUTION
+from esphome.const import CONF_RESOLUTION
 from esphome.core.entity_helpers import setup_entity
 from esphome.types import ConfigType
 
@@ -25,6 +25,9 @@ USB_HOST_UVC_VERSION = "2.6.1"
 # The configuration descriptor of a webcam is about 1 to 3 KB; a device whose descriptor does not fit is not
 # enumerated at all
 CONTROL_TRANSFER_SIZE = 4096
+# The largest packet the driver takes from a camera (MAX_MPS_IN) at full speed, and of one packet at high speed
+MAX_PACKET_SIZE_FULL_SPEED = 596
+MAX_PACKET_SIZE_HIGH_SPEED = 1024
 
 usb_uvc_ns = cg.esphome_ns.namespace("usb_uvc")
 UVCCamera = usb_uvc_ns.class_("UVCCamera", cg.Component, cg.EntityBase)
@@ -37,8 +40,17 @@ def _whole_framerate(value: float) -> float:
     return value
 
 
-def _request_control_transfer_size(config: ConfigType) -> ConfigType:
+def _request_usb_resources(config: ConfigType) -> ConfigType:
     usb_host.request_control_transfer_size(CONTROL_TRANSFER_SIZE)
+    full_speed = esp32.get_esp32_variant() in (
+        esp32.VARIANT_ESP32S2,
+        esp32.VARIANT_ESP32S3,
+    )
+    usb_host.request_periodic_fifo(
+        in_bytes=MAX_PACKET_SIZE_FULL_SPEED
+        if full_speed
+        else MAX_PACKET_SIZE_HIGH_SPEED
+    )
     return config
 
 
@@ -59,7 +71,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_FRAME_BUFFER_COUNT, default=3): cv.int_range(min=2, max=4),
         }
     ).extend(cv.COMPONENT_SCHEMA),
-    _request_control_transfer_size,
+    _request_usb_resources,
 )
 
 
@@ -68,8 +80,8 @@ async def to_code(config: ConfigType) -> None:
     esp32.add_idf_component(name="espressif/usb_host_uvc", ref=USB_HOST_UVC_VERSION)
     width, height = config[CONF_RESOLUTION]
     idle_framerate = config[CONF_IDLE_FRAMERATE]
-    var = cg.new_Pvariable(
-        config[CONF_ID],
+    var = await cg.new_component(
+        config,
         config[usb_host.CONF_VID],
         config[CONF_PID],
         width,
@@ -80,4 +92,3 @@ async def to_code(config: ConfigType) -> None:
         int(1000 / idle_framerate) if idle_framerate else 0,
     )
     await setup_entity(var, config, "camera")
-    await cg.register_component(var, config)

@@ -155,15 +155,17 @@ void UVCCamera::worker_task(void *param) {
       self->state_.store(StreamState::STREAM_STATE_IDLE);
     }
     if (self->state_.load() == StreamState::STREAM_STATE_IDLE) {
-      uint8_t address = self->connected_address_.exchange(0);
-      if (address != 0) {
-        attempts = 0;
-      } else {
-        address = retry_address;
+      const uint8_t connected = self->connected_address_.exchange(0);
+      const uint8_t address = connected != 0 ? connected : retry_address;
+      if (address == 0)
+        continue;
+      if (self->open_stream_(address)) {
+        attempts = connected != 0 ? 1 : attempts + 1;
+        retry_address = attempts < MAX_OPEN_ATTEMPTS ? address : 0;
+      } else if (connected == 0 || self->state_.load() != StreamState::STREAM_STATE_IDLE) {
+        // Open, or gone. Another device that is not the camera leaves the next attempt in place.
+        retry_address = 0;
       }
-      retry_address = 0;
-      if (address != 0 && self->open_stream_(address) && ++attempts < MAX_OPEN_ATTEMPTS)
-        retry_address = address;
     }
   }
 }
@@ -280,6 +282,9 @@ void UVCCamera::loop() {
       return;
     // The driver does not close a stream that has a frame out
     this->frame_wanted_.store(false);
+    // Asked for but not received: ask again once the camera is back. Streams keep asking by themselves.
+    this->single_requesters_ |= this->pending_requesters_ & ~this->stream_requesters_.load();
+    this->pending_requesters_ = 0;
     uvc_host_frame_t *frame;
     if (xQueueReceive(this->frame_queue_, &frame, 0) == pdTRUE)
       uvc_host_frame_return(this->stream_, frame);
