@@ -21,9 +21,13 @@ static constexpr uint32_t SPEAKER_IDLE_TIMEOUT_ID = 2;
 static constexpr uint32_t TIMER_TICK_INTERVAL_ID = 3;
 static constexpr uint32_t WAKE_WORD_VERDICT_TIMEOUT_ID = 4;
 static constexpr uint32_t RUN_END_TIMEOUT_ID = 5;
+static constexpr uint32_t SUBMIT_TIMEOUT_ID = 6;
 
 // Fallback for a run whose RUN_END never arrives
 static constexpr uint32_t RUN_END_TIMEOUT_MS = 2000;
+
+// How long a submit retries a refused end of audio, with the microphone still capturing
+static constexpr uint32_t SUBMIT_TIMEOUT_MS = 1500;
 
 #ifdef SAMPLE_RATE_HZ
 #undef SAMPLE_RATE_HZ
@@ -838,6 +842,10 @@ void VoiceAssistant::set_state_(State state) {
   this->state_ = state;
   ESP_LOGD(TAG, "State changed from %s to %s", LOG_STR_ARG(StateStrings::get_log_str(old_state)),
            LOG_STR_ARG(StateStrings::get_log_str(state)));
+  // Every way out of a pending submit leaves this state
+  if (old_state == State::STREAMING_MICROPHONE && state != State::STREAMING_MICROPHONE) {
+    this->cancel_timeout(SUBMIT_TIMEOUT_ID);
+  }
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
   if (this->wake_word_audio_buffering_ && is_microphone_streaming_state(old_state) &&
       !is_microphone_streaming_state(state)) {
@@ -1046,7 +1054,13 @@ void VoiceAssistant::request_submit() {
         break;
       }
       ESP_LOGD(TAG, "Signaling end of audio");
-      // loop() retries until the end of audio has been sent
+      // loop() retries until the end of audio is sent or the limit passes, which a repeated submit does not restart
+      if (this->desired_state_ != State::AWAITING_RESPONSE) {
+        this->set_timeout(SUBMIT_TIMEOUT_ID, SUBMIT_TIMEOUT_MS, [this]() {
+          ESP_LOGW(TAG, "End of audio was not sent in time, stopping");
+          this->request_stop();
+        });
+      }
       this->desired_state_ = State::AWAITING_RESPONSE;
       this->signal_audio_end_();
       return;

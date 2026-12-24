@@ -71,6 +71,11 @@ struct VoiceAssistantRequest {
   uint32_t flags{0};
   VoiceAssistantAudioSettings audio_settings{};
   StringRef wake_word_phrase{};
+  StringRef wake_word_id{};
+  uint32_t wake_word_audio_bytes{0};
+  uint32_t wake_word_audio_bytes2{0};
+  float wake_word_probability{0};
+  float wake_word_probability_cutoff{0};
 };
 struct VoiceAssistantEventData {
   StringRef name{};
@@ -176,6 +181,7 @@ class VoiceAssistantTestRingBuffer {
     this->bytes.insert(this->bytes.end(), bytes, bytes + len);
     return len;
   }
+  size_t available() const { return this->bytes.size(); }
 
   std::vector<uint8_t> bytes;
 };
@@ -214,7 +220,46 @@ class VoiceAssistantTestAudioSource {
 
 }  // namespace esphome::audio
 
+// The real header is empty on the host. These stand in for it, for the wake word audio build of the voice assistant.
+namespace esphome::micro_wake_word {
+
+struct DetectionEvent {
+  const std::string *id;
+  uint8_t average_probability;
+  uint8_t probability_cutoff;
+};
+
+class WakeWordModel {
+ public:
+  const std::string &get_id() const { return this->id_; }
+  const std::string &get_wake_word() const { return this->id_; }
+  std::vector<std::string> get_trained_languages() const { return {}; }
+  bool is_enabled() const { return false; }
+  void enable() {}
+  void disable() {}
+
+ protected:
+  std::string id_;
+};
+
+class MicroWakeWord {
+ public:
+  template<typename F> void add_on_wake_word_detected_callback(F &&callback) {
+    this->callback_ = std::forward<F>(callback);
+  }
+  bool is_running() const { return true; }
+  std::vector<WakeWordModel *> get_wake_words() { return {}; }
+  void detect() { this->callback_(DetectionEvent{nullptr, 255, 128}); }
+
+ protected:
+  std::function<void(const DetectionEvent &)> callback_;
+};
+
+}  // namespace esphome::micro_wake_word
+
 #define USE_VOICE_ASSISTANT
+#define USE_MICRO_WAKE_WORD
+#define USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
 #define USE_VOICE_ASSISTANT_EVENT_CALLBACK
 #define USE_VOICE_ASSISTANT_TEXT_EVENT_CALLBACK
 #ifndef USE_MEDIA_PLAYER
@@ -265,6 +310,7 @@ class VoiceAssistantStateMachine : public ::testing::Test {
   virtual void configure() {}
   void SetUp() override {
     this->va_.set_microphone_source(&this->mic_);
+    this->va_.set_micro_wake_word(&this->wake_word_);
     this->configure();
     this->va_.set_media_player(&this->player_);
     this->va_.set_use_wake_word(true);
@@ -283,7 +329,7 @@ class VoiceAssistantStateMachine : public ::testing::Test {
   // The scheduler outlives the voice assistant: drop its timers and run what it deferred while it is still alive
   void TearDown() override {
     for (uint32_t id : {RESET_CONVERSATION_TIMEOUT_ID, PLAYBACK_TIMEOUT_ID, SPEAKER_IDLE_TIMEOUT_ID,
-                        WAKE_WORD_VERDICT_TIMEOUT_ID, RUN_END_TIMEOUT_ID}) {
+                        WAKE_WORD_VERDICT_TIMEOUT_ID, RUN_END_TIMEOUT_ID, SUBMIT_TIMEOUT_ID}) {
       App.scheduler.cancel_timeout(&this->va_, id);
     }
     App.scheduler.cancel_interval(&this->va_, TIMER_TICK_INTERVAL_ID);
@@ -429,6 +475,7 @@ class VoiceAssistantStateMachine : public ::testing::Test {
 
   api::VoiceAssistantTestConnection connection_;
   microphone::VoiceAssistantTestMicrophoneSource mic_;
+  micro_wake_word::MicroWakeWord wake_word_;
   FakeMediaPlayer player_;
   VoiceAssistant va_;
   std::vector<TriggerEvent> events_;
@@ -921,6 +968,136 @@ TEST_F(VoiceAssistantStateMachine, StopEndsASubmitThatCouldNotBeSent) {
   EXPECT_EQ(this->aborts(), 1);
   EXPECT_FALSE(this->mic_.is_running());
   EXPECT_FALSE(this->va_.is_running());
+}
+
+TEST_F(VoiceAssistantStateMachine, SubmitThatCannotBeSentStopsAtTheLimit) {
+  this->start_pipeline(true);
+  this->connection_.refuse_messages = true;
+  this->va_.request_submit();
+  this->run_loop();
+  delay(SUBMIT_TIMEOUT_MS * 3 / 5);
+  // A repeated submit does not restart the limit
+  this->va_.request_submit();
+  this->run_loop();
+  ASSERT_TRUE(this->mic_.is_running());
+
+  delay(SUBMIT_TIMEOUT_MS / 2);
+  // The limit passes before loop() gets to retry, and the connection takes messages again
+  this->connection_.refuse_messages = false;
+  App.scheduler.call(millis());
+  this->run_loop();
+  EXPECT_EQ(this->aborts(), 1);
+  EXPECT_EQ(this->connection_.audio_ends, 0);
+  EXPECT_FALSE(this->mic_.is_running());
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_EQ(this->pipelines(), 1);
+}
+
+TEST_F(VoiceAssistantStateMachine, SubmitThatGetsThroughCancelsTheLimit) {
+  this->start_pipeline();
+  this->connection_.refuse_messages = true;
+  this->va_.request_submit();
+  this->run_loop();
+  this->connection_.refuse_messages = false;
+  this->run_loop();
+  ASSERT_EQ(this->connection_.audio_ends, 1);
+
+  delay(SUBMIT_TIMEOUT_MS + 100);
+  this->run_loop();
+  EXPECT_EQ(this->aborts(), 0);
+  EXPECT_TRUE(this->va_.is_running());
+  this->respond(false);
+  EXPECT_EQ(this->player_.urls, std::vector<std::string>{"http://tts/response"});
+}
+
+enum class SubmitEndedBy { STOP, HOME_ASSISTANT, DISCONNECT };
+
+class SubmitLimit : public VoiceAssistantStateMachine, public ::testing::WithParamInterface<SubmitEndedBy> {};
+
+TEST_P(SubmitLimit, DoesNotReachTheNextRun) {
+  this->start_pipeline();
+  this->connection_.refuse_messages = true;
+  this->va_.request_submit();
+  this->run_loop();
+  this->connection_.refuse_messages = false;
+  switch (GetParam()) {
+    case SubmitEndedBy::STOP:
+      this->va_.request_stop();
+      break;
+    case SubmitEndedBy::HOME_ASSISTANT:
+      this->send(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+      break;
+    case SubmitEndedBy::DISCONNECT:
+      this->va_.client_subscription(&this->connection_, false);
+      this->run_loop();
+      this->va_.client_subscription(&this->connection_, true);
+      break;
+  }
+  this->run_loop();
+  ASSERT_FALSE(this->va_.is_running());
+  this->start_pipeline();
+  const size_t aborts = this->aborts();
+
+  delay(SUBMIT_TIMEOUT_MS + 100);
+  this->run_loop();
+  EXPECT_EQ(this->aborts(), aborts);
+  EXPECT_TRUE(this->streams_microphone());
+}
+
+INSTANTIATE_TEST_SUITE_P(VoiceAssistantStateMachine, SubmitLimit,
+                         ::testing::Values(SubmitEndedBy::STOP, SubmitEndedBy::HOME_ASSISTANT,
+                                           SubmitEndedBy::DISCONNECT));
+
+TEST_F(VoiceAssistantStateMachine, SubmitOverUdpAbortsTheRun) {
+  this->va_.request_start(false, true);
+  this->run_loop();
+  // Home Assistant asks for the audio over UDP, as versions from before audio over the API do
+  struct sockaddr_storage address{};
+  address.ss_family = AF_INET;
+  this->va_.start_streaming(&address, 6055);
+  this->run_loop();
+  ASSERT_TRUE(this->mic_.is_running());
+
+  this->va_.request_submit();
+  this->run_loop();
+  EXPECT_EQ(this->aborts(), 1);
+  EXPECT_EQ(this->connection_.audio_ends, 0);
+  EXPECT_FALSE(this->va_.is_running());
+}
+
+class WakeWordAudio : public VoiceAssistantStateMachine {
+ protected:
+  void configure() override { this->va_.set_wake_word_audio(2000, 10000); }
+  /// The device hears its wake word and streams it for Home Assistant to verify.
+  void start_with_detection() {
+    this->va_.client_subscription(&this->connection_, false);
+    this->va_.client_subscription(&this->connection_, true, api::enums::VOICE_ASSISTANT_SUBSCRIBE_WAKE_WORD_AUDIO);
+    this->run_loop();
+    this->wake_word_.detect();
+    this->va_.request_start(false, true);
+    this->run_loop();
+  }
+};
+
+TEST_F(WakeWordAudio, SubmitBeforeTheWakeWordIsAcceptedAbortsTheRun) {
+  this->start_with_detection();
+  ASSERT_TRUE(this->streams_microphone());
+
+  this->va_.request_submit();
+  this->run_loop();
+  EXPECT_EQ(this->aborts(), 1);
+  EXPECT_EQ(this->connection_.audio_ends, 0);
+  EXPECT_FALSE(this->va_.is_running());
+}
+
+TEST_F(WakeWordAudio, SubmitAfterTheWakeWordIsAcceptedEndsTheAudio) {
+  this->start_with_detection();
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_WAKE_WORD_END);
+
+  this->va_.request_submit();
+  this->run_loop();
+  EXPECT_EQ(this->aborts(), 0);
+  EXPECT_EQ(this->connection_.audio_ends, 1);
 }
 
 TEST_F(VoiceAssistantStateMachine, FollowUpEndsAtSilenceEvenWhenTheFirstTurnHadNoSilenceDetection) {
