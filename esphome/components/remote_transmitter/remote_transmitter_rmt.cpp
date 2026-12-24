@@ -58,12 +58,17 @@ void RemoteTransmitterComponent::fail_(esp_err_t error, const LogString *reason)
   this->mark_failed(reason);
 }
 
+bool RemoteTransmitterComponent::ensure_setup_() {
+  if (!this->initialized_ && !this->is_failed()) {
+    this->inverted_ = this->pin_->is_inverted();
+    this->configure_rmt_();
+  }
+  return !this->is_failed();
+}
+
 bool RemoteTransmitterComponent::can_send_() {
-  if (!this->is_failed()) {
-    if (this->initialized_) {
-      return true;
-    }
-    ESP_LOGW(TAG, "Transmit ignored: not set up yet");
+  if (this->ensure_setup_()) {
+    return true;
   }
   // both triggers still fire, so a paced API client or on_complete automation is not left waiting
   this->fire_transmit_();
@@ -71,10 +76,7 @@ bool RemoteTransmitterComponent::can_send_() {
   return false;
 }
 
-void RemoteTransmitterComponent::setup() {
-  this->inverted_ = this->pin_->is_inverted();
-  this->configure_rmt_();
-}
+void RemoteTransmitterComponent::setup() { this->ensure_setup_(); }
 
 void RemoteTransmitterComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "Remote Transmitter:");
@@ -90,6 +92,9 @@ void RemoteTransmitterComponent::dump_config() {
 }
 
 void RemoteTransmitterComponent::digital_write(bool value) {
+  if (!this->ensure_setup_()) {
+    return;
+  }
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 1)
   rmt_symbol_half_t symbol = {
       .duration = 1,
@@ -187,8 +192,9 @@ void RemoteTransmitterComponent::configure_rmt_() {
       this->fail_(error, LOG_STR("in rmt_enable"));
       return;
     }
-    this->digital_write(open_drain || this->inverted_);
+    // set first: digital_write() would otherwise start the setup again
     this->initialized_ = true;
+    this->digital_write(open_drain || this->inverted_);
   }
 
   if (this->current_carrier_frequency_ == 0 || this->carrier_duty_percent_ == 100) {
