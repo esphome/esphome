@@ -343,20 +343,31 @@ TEST(LockedSharedPointerTest, CopyAndLock) {
 
 TEST(LockedSharedPointerTest, ReplaceReleasesTheOldValueAfterTheLock) {
   struct Probe {
+    explicit Probe(bool *flag) : lock_free_at_destruction(flag) {}
     bool *lock_free_at_destruction;
     ~Probe() {
-      *this->lock_free_at_destruction = test_pointer_lock.try_lock();
-      if (*this->lock_free_at_destruction)
-        test_pointer_lock.unlock();
+      // Another thread, as try_lock() on a mutex this thread already holds is undefined
+      std::thread([this] {
+        *this->lock_free_at_destruction = test_pointer_lock.try_lock();
+        if (*this->lock_free_at_destruction)
+          test_pointer_lock.unlock();
+      }).join();
     }
   };
   bool lock_free_at_destruction = false;
-  auto pointer = std::make_shared<Probe>(Probe{&lock_free_at_destruction});
+  auto pointer = std::make_shared<Probe>(&lock_free_at_destruction);
   std::weak_ptr<Probe> weak = pointer;
   locked_replace(test_pointer_lock, pointer, {});
   EXPECT_EQ(pointer, nullptr);
   EXPECT_TRUE(weak.expired());
   EXPECT_TRUE(lock_free_at_destruction);
+}
+
+TEST(LockedSharedPointerTest, ReplaceReturnsTheOldValue) {
+  auto first = std::make_shared<int>(1);
+  auto pointer = first;
+  EXPECT_EQ(locked_replace(test_pointer_lock, pointer, nullptr), first);
+  EXPECT_EQ(pointer, nullptr);
 }
 
 TEST(LockedSharedPointerTest, ReplaceWeakFromShared) {
@@ -366,23 +377,28 @@ TEST(LockedSharedPointerTest, ReplaceWeakFromShared) {
   EXPECT_EQ(target.lock(), value);
 }
 
-TEST(LockedSharedPointerTest, ReplaceWhileAnotherThreadLocks) {
-  std::weak_ptr<int> shared;
+TEST(LockedSharedPointerTest, ReplaceWhileAnotherThreadReads) {
+  std::shared_ptr<int> strong = std::make_shared<int>(0);
+  std::weak_ptr<int> weak = strong;
   std::atomic<bool> done{false};
+  std::atomic<int> reads{0};
   std::thread reader([&] {
     while (!done.load()) {
-      auto value = locked_lock(test_pointer_lock, shared);
-      if (value != nullptr) {
-        EXPECT_GE(*value, 0);
-      }
+      auto locked = locked_lock(test_pointer_lock, weak);
+      auto copied = locked_copy(test_pointer_lock, strong);
+      if (locked != nullptr && copied != nullptr && *locked >= 0 && *copied >= 0)
+        reads.fetch_add(1);
     }
   });
-  for (int i = 0; i < 20000; i++) {
+  for (int i = 1; i < 20000 || reads.load() < 100; i++) {
+    // Keep the published value alive in strong, so the reader can see it
     auto value = std::make_shared<int>(i);
-    locked_replace(test_pointer_lock, shared, value);
+    locked_replace(test_pointer_lock, weak, value);
+    locked_replace(test_pointer_lock, strong, value);
   }
   done = true;
   reader.join();
+  EXPECT_GE(reads.load(), 100);
 }
 
 }  // namespace esphome
