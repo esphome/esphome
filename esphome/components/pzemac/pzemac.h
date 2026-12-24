@@ -32,9 +32,12 @@ class PZEMAC final : public PollingComponent, public modbus::ModbusClientDevice 
   void reset_energy();
 
  protected:
-  void handle_read_failure_(const LogString *message);
+  void note_measurement_reply_();
+  bool warn_read_failure_(const LogString *message);
 
-  uint32_t last_update_time_{0};
+  const LogString *last_warning_message_{nullptr};
+  uint32_t last_reply_time_{0};
+  uint32_t last_warning_time_{0};
   bool zero_on_timeout_{false};
   bool timeout_published_{false};
 };
