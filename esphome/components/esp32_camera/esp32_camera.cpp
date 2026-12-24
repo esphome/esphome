@@ -582,10 +582,14 @@ void ESP32Camera::update_camera_parameters() {
   s->set_colorbar(s, this->test_pattern_);
 #ifdef USE_ESP32_CAMERA_SENSOR_REGISTERS
   // Written on every pass, as the setters above may change the same registers
-  for (uint8_t i = 0; i < this->sensor_register_count_; i++) {
-    const SensorRegister &reg = this->sensor_registers_[i];
-    if (s->set_reg(s, reg.address, reg.mask, reg.value) < 0) {
-      ESP_LOGW(TAG, "Writing sensor register 0x%04X failed", reg.address);
+  if (s->set_reg == nullptr) {
+    ESP_LOGW(TAG, "The sensor has no register access");
+  } else {
+    for (uint8_t i = 0; i < this->sensor_register_count_; i++) {
+      const SensorRegister &reg = this->sensor_registers_[i];
+      if (s->set_reg(s, reg.address, reg.mask, reg.value) < 0) {
+        ESP_LOGW(TAG, "Writing sensor register 0x%04X failed", reg.address);
+      }
     }
   }
 #endif
