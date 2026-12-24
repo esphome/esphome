@@ -249,6 +249,17 @@ static bool write_ov3640_size(sensor_t *sensor, int reg, int width, int height) 
   return write_reg_bytes(sensor, reg, values);
 }
 
+/// The driver keeps the Bayer alignment of a mirrored or flipped image in the low byte of the crop start Y
+/// (0x3023, which set_hmirror()/set_vflip() write), so every crop write overwrites it. Setting the current flip
+/// again puts it right, as the driver's set_framesize() does after its own crop.
+static bool reapply_ov3640_flip(sensor_t *sensor) {
+  if (sensor->set_vflip(sensor, sensor->status.vflip) != 0) {
+    ESP_LOGE(TAG, "Setting the flip of the OV3640 after the crop failed");
+    return false;
+  }
+  return true;
+}
+
 /// Reads out a window on an OV3640. It has none of the OV3660's window registers, so the driver's
 /// set_res_raw() has no effect on it: the crop and the zoom input are written instead.
 static bool set_ov3640_window(sensor_t *sensor, const Window &window, int frame_width, int frame_height) {
@@ -305,6 +316,8 @@ static bool set_ov3640_window(sensor_t *sensor, const Window &window, int frame_
     ESP_LOGE(TAG, "Writing the crop registers of the OV3640 failed");
     return false;
   }
+  if (!reapply_ov3640_flip(sensor))
+    return false;
 
   ESP_LOGI(TAG, "Window at %d,%d of %dx%d reads out %dx%d at %d,%d and fills the %dx%d frame", frame_window.offset_x,
            frame_window.offset_y, frame_window.width, frame_window.height, crop.width, crop.height,
@@ -452,14 +465,7 @@ bool ESP32Camera::restore_ov3640_crop_(sensor_t *sensor) {
     ESP_LOGE(TAG, "Restoring the crop of the OV3640 failed");
     return false;
   }
-  // The driver keeps the Bayer alignment of a mirrored or flipped image in the low byte of the crop start Y
-  // (0x3023, which set_hmirror()/set_vflip() write), and the saved crop carries the byte of the time it was read.
-  // Setting the current flip again puts that byte right for the present mirror and flip.
-  if (sensor->set_vflip(sensor, sensor->status.vflip) != 0) {
-    ESP_LOGE(TAG, "Setting the flip of the OV3640 after the crop restore failed");
-    return false;
-  }
-  return true;
+  return reapply_ov3640_flip(sensor);
 }
 
 bool ESP32Camera::full_readout_(sensor_t *sensor) {
