@@ -407,17 +407,22 @@ TEST(LockedSharedPointerTest, EveryHelperWaitsForTheLock) {
   auto strong = std::make_shared<int>(1);
   std::weak_ptr<int> weak = strong;
   auto wait_for = [](auto helper) {
+    std::atomic<bool> started{false};
     std::atomic<bool> finished{false};
     test_pointer_lock.lock();
     std::thread caller([&] {
+      started = true;
       helper();
       finished = true;
     });
+    for (int i = 0; i < 1000 && !started.load(); i++)
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    bool started_in_time = started.load();
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     bool finished_while_held = finished.load();
     test_pointer_lock.unlock();
     caller.join();
-    return !finished_while_held && finished.load();
+    return started_in_time && !finished_while_held && finished.load();
   };
   EXPECT_TRUE(wait_for([&] { (void) locked_copy(test_pointer_lock, strong); }));
   EXPECT_TRUE(wait_for([&] { (void) locked_lock(test_pointer_lock, weak); }));

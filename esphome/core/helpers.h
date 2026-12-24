@@ -2648,6 +2648,7 @@ template<typename T> std::shared_ptr<T> locked_lock(Mutex &lock, const std::weak
 }
 
 /// Replace a smart pointer that other tasks copy with locked_copy() or locked_lock().
+/// value is copied before the lock, so a source another task replaces must come from locked_copy() first.
 template<typename T> void locked_replace(Mutex &lock, T &pointer, std::type_identity_t<T> value) {
   LockGuard guard(lock);
   pointer.swap(value);
