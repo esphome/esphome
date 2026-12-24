@@ -569,17 +569,23 @@ async def to_code(config: ConfigType) -> None:
         return
     always_on = len(raw_biquad_lists(config)[CONF_ALWAYS_ON])
     cg.add_define("USE_TAS58XX_DSP_FILTERS")
-    storage = cg.static_storage(config[CONF_ID], RawBiquad, len(biquads))
-    cg.add(var.set_raw_biquad_storage(storage))
     bqs = raw_biquad_bqs(biquads, config[CONF_DAC_MODE] == "pbtl")
-    for index, (entry, (left_bq, right_bq)) in enumerate(
-        zip(biquads, bqs, strict=True)
-    ):
+    rows = []
+    for index, (entry, bq) in enumerate(zip(biquads, bqs, strict=True)):
         words = cg.ArrayInitializer(
             *(cg.RawExpression(f"0x{word:08X}") for word in raw_biquad_words(entry))
         )
-        is_always_on = index < always_on
-        cg.add(var.add_raw_biquad(left_bq, right_bq, words, is_always_on))
+        rows.append(
+            cg.StructInitializer(
+                RawBiquad,
+                ("words", words),
+                ("bq", cg.ArrayInitializer(*bq)),
+                ("always_on", index < always_on),
+            )
+        )
+    table_id = cg.unique_global_id(f"{config[CONF_ID].id}_raw_biquads", RawBiquad)
+    table = cg.static_const_array(table_id, cg.ArrayInitializer(*rows))
+    cg.add(var.set_raw_biquads(table))
     # DSP biquads used per channel, and how many are always on
     always_on_count = sum(raw_biquad_counts(bqs[:always_on]))
     cg.add(var.set_raw_biquad_counts(*raw_biquad_counts(bqs), always_on_count))

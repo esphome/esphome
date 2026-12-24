@@ -96,18 +96,6 @@ static const LogString *power_state_name(uint8_t state) {
 // DSP coefficients can only be written while I2S clock runs, i.e. in Play (datasheet 7.5.3.1)
 static bool dsp_writable(uint8_t power_state) { return power_state == TAS58XX_CTRL_STATE_PLAY; }
 
-#ifdef USE_TAS58XX_DSP_FILTERS
-// Channels a raw biquad applies to (left, right or both)
-static uint8_t channels_biquad_applies_to(const RawBiquad &biquad) {
-  uint8_t channels = 0;
-  for (const uint8_t channel : {TAS58XX_CHANNEL_LEFT, TAS58XX_CHANNEL_RIGHT}) {
-    if (biquad.bq[channel] != NO_BQ)
-      channels |= 1 << channel;
-  }
-  return channels;
-}
-#endif
-
 static const LogString *mixer_mode_name(MixerMode mixer_mode) {
   if (mixer_mode == MIXER_MODE_STEREO_INVERSE)
     return LOG_STR("Stereo inverse");
@@ -380,15 +368,22 @@ void TAS58xx::write_dsp_() {
 }
 
 #ifdef USE_TAS58XX_DSP_FILTERS
-void TAS58xx::add_raw_biquad(uint8_t left_bq, uint8_t right_bq, const std::array<uint32_t, 5> &words, bool always_on) {
-  this->raw_biquads_.push_back(RawBiquad{words, {left_bq, right_bq}, 0, always_on});
-}
-
 void TAS58xx::mark_eq_pending_() {
   this->eq_control_written_ = this->raw_biquads_.empty();
   this->eq_force_mute_ = !this->raw_biquads_.empty();
-  for (auto &biquad : this->raw_biquads_)
-    biquad.channels_to_write = channels_biquad_applies_to(biquad);
+  this->mark_biquads_pending_(true);
+}
+
+void TAS58xx::mark_biquads_pending_(bool include_always_on) {
+  for (size_t index = 0; index < this->raw_biquads_.size(); index++) {
+    const RawBiquad &biquad = this->raw_biquads_[index];
+    if (biquad.always_on && !include_always_on)
+      continue;
+    for (const uint8_t channel : {TAS58XX_CHANNEL_LEFT, TAS58XX_CHANNEL_RIGHT}) {
+      if (biquad.bq[channel] != NO_BQ)
+        this->biquads_to_write_[channel] |= uint32_t{1} << index;
+    }
+  }
 }
 
 void TAS58xx::restart_eq_write_() {
@@ -400,13 +395,8 @@ void TAS58xx::restart_eq_write_() {
 }
 
 bool TAS58xx::eq_pending_() const {
-  if (!this->eq_control_written_)
-    return true;
-  for (const auto &biquad : this->raw_biquads_) {
-    if (biquad.channels_to_write != 0)
-      return true;
-  }
-  return false;
+  return !this->eq_control_written_ || this->biquads_to_write_[TAS58XX_CHANNEL_LEFT] != 0 ||
+         this->biquads_to_write_[TAS58XX_CHANNEL_RIGHT] != 0;
 }
 
 const uint8_t *TAS58xx::eq_control_bytes_() const {
@@ -460,14 +450,16 @@ bool TAS58xx::write_next_eq_item_() {
     return true;
   }
   for (const uint8_t channel : {TAS58XX_CHANNEL_LEFT, TAS58XX_CHANNEL_RIGHT}) {
-    const uint8_t pending = 1 << channel;
+    uint32_t &pending = this->biquads_to_write_[channel];
     uint8_t bytes[TAS58XX_BIQUADS_PER_WRITE * TAS58XX_BIQUAD_BYTES];
     uint8_t *out = bytes;
     uint8_t first_bq = 0;
     uint8_t count = 0;
-    for (auto &biquad : this->raw_biquads_) {
-      if (!(biquad.channels_to_write & pending))
+    for (size_t index = 0; index < this->raw_biquads_.size(); index++) {
+      const uint32_t mask = uint32_t{1} << index;
+      if (!(pending & mask))
         continue;
+      const RawBiquad &biquad = this->raw_biquads_[index];
       if (count == 0)
         first_bq = biquad.bq[channel];
       // One write holds biquads that follow each other in DSP memory
@@ -475,7 +467,7 @@ bool TAS58xx::write_next_eq_item_() {
         break;
       for (const uint32_t word : this->raw_biquad_words_(biquad))
         out = put_be32(out, word);
-      biquad.channels_to_write &= ~pending;  // A failed write marks every item pending again
+      pending &= ~mask;  // A failed write marks every item pending again
       count++;
     }
     if (count != 0)
@@ -529,12 +521,8 @@ bool TAS58xx::set_eq_mode(bool on) {
   this->eq_ramp_wait_ = true;
   this->eq_on_ = on;
   this->eq_control_written_ = false;  // Every EQ write starts with the EQ control and the first coefficient step
-  if (this->raw_biquads_always_on_ != 0) {
-    for (auto &biquad : this->raw_biquads_) {
-      if (!biquad.always_on)
-        biquad.channels_to_write = channels_biquad_applies_to(biquad);
-    }
-  }
+  if (this->raw_biquads_always_on_ != 0)
+    this->mark_biquads_pending_(false);
   ESP_LOGD(TAG, "[0x%02X] EQ %s requested", this->address_, on ? LOG_STR_LITERAL("on") : LOG_STR_LITERAL("off"));
   this->high_freq_.start();
   this->enable_loop();

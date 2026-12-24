@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import math
 from pathlib import Path
+import re
 
 import pytest
 
@@ -211,17 +212,16 @@ def test_no_shelf_cut_warning(config: dict, caplog: pytest.LogCaptureFixture) ->
 
 
 def test_generated_calls(generate_main: Callable[[str | Path], str]) -> None:
-    """Entries in while_eq_on follow always_on and pass false; the switch publishes once the hub call succeeds."""
+    """Entries in while_eq_on follow always_on, with always_on false; the switch publishes once the hub call succeeds."""
     main_cpp = generate_main(EQ_MODE_YAML)
-    # The always_on peak (left only) passes true; the while_eq_on cut follows on both channels
-    flat_calls = [
-        line for line in main_cpp.splitlines() if "amp_flat->add_raw_biquad" in line
+    # The always_on peak (left only), then the while_eq_on cut on both channels
+    table = re.search(
+        r"RawBiquad amp_flat_raw_biquads\w*\[\] = (.*?);", main_cpp, re.DOTALL
+    )
+    assert re.findall(r"\.bq = \{(\d+), (\d+)\},\s*\.always_on = (\w+)", table[1]) == [
+        ("0", "255", "true"),
+        ("1", "0", "false"),
     ]
-    assert len(flat_calls) == 2
-    assert flat_calls[0].lstrip().startswith("amp_flat->add_raw_biquad(0, 255, {")
-    assert flat_calls[0].endswith("}, true);")
-    assert flat_calls[1].lstrip().startswith("amp_flat->add_raw_biquad(1, 0, {")
-    assert flat_calls[1].endswith("}, false);")
     # DSP biquads per channel and how many are always on: the peak on the left only
     assert "amp_flat->set_raw_biquad_counts(2, 1, 1);" in main_cpp
     assert "amp_bypass->set_raw_biquad_counts(1, 1, 0);" in main_cpp

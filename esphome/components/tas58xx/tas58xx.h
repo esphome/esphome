@@ -137,8 +137,7 @@ static constexpr uint8_t TAS58XX_CHANNEL_RIGHT = 1;
 
 struct RawBiquad {
   std::array<uint32_t, 5> words;
-  std::array<uint8_t, 2> bq;  // BQ number per channel, NO_BQ where it does not apply
-  uint8_t channels_to_write;  // Bit per channel: 1 << TAS58XX_CHANNEL_LEFT or _RIGHT
+  std::array<uint8_t, 2> bq;  // BQ number per channel (0-14 for BQ1-BQ15), NO_BQ where it does not apply
   bool always_on;             // false: the EQ mode switch turns it off
 };
 #endif
@@ -161,11 +160,8 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
 #ifdef USE_TAS58XX_DSP_FILTERS
   /// Writes pending EQ items in Play, one per call; disabled while nothing is pending
   void loop() override;
-  /// Codegen only: storage for every raw biquad, before add_raw_biquad
-  void set_raw_biquad_storage(std::span<RawBiquad> storage) { this->raw_biquads_.init(storage); }
-  /// Codegen only: add a raw biquad; left_bq / right_bq 0-14 (BQ1-BQ15), or NO_BQ for a channel it does not apply to.
-  /// always_on false: the EQ mode switch turns it off
-  void add_raw_biquad(uint8_t left_bq, uint8_t right_bq, const std::array<uint32_t, 5> &words, bool always_on = true);
+  /// Codegen only: the raw biquads, a table in flash
+  void set_raw_biquads(std::span<const RawBiquad> biquads) { this->raw_biquads_ = biquads; }
   /// Codegen only: DSP biquads used on each channel, and how many of them are always on
   void set_raw_biquad_counts(uint8_t left, uint8_t right, [[maybe_unused]] uint8_t always_on) {
     this->raw_biquads_left_ = left;
@@ -258,6 +254,8 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
 #ifdef USE_TAS58XX_DSP_FILTERS
   /// Mark EQ control and every raw biquad pending, after a reset
   void mark_eq_pending_();
+  /// Mark raw biquads pending: every one, or only those the EQ mode switch turns off
+  void mark_biquads_pending_(bool include_always_on);
   /// Audio restart or deep sleep during EQ write: write all EQ again once loop() sees Play
   void restart_eq_write_();
   bool eq_pending_() const;
@@ -281,7 +279,8 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   uint8_t mute_ramp_ms_();
 #endif
 
-  StaticFixedVector<RawBiquad> raw_biquads_;
+  std::span<const RawBiquad> raw_biquads_;
+  std::array<uint32_t, 2> biquads_to_write_{};  // Per channel, one bit for each entry of raw_biquads_
 #ifdef USE_TAS58XX_EQ_MODE
   uint32_t eq_ramp_end_ms_{0};  // EQ writes wait until here for the mute ramp to end
 #endif
