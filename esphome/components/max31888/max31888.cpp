@@ -33,7 +33,7 @@ bool MAX31888Sensor::send_checked_command_(uint8_t command) {
 }
 
 void MAX31888Sensor::setup() {
-  if (this->check_address_or_index_())
+  if (this->check_address_or_index_(true))
     this->reset_done_ = this->send_checked_command_(MAX31888_COMMAND_SOFT_RESET);
 }
 

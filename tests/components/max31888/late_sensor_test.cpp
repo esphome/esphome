@@ -109,6 +109,8 @@ class LateMAX31888 : public ::testing::Test {
       LoopBlockingGuard guard{nullptr, nullptr, this->now_};
       this->sensor_.update();
     }
+    for (int loop = 0; this->bus_.is_searching() && loop < 100; loop++)
+      App.scheduler.call(millis());
     for (int i = 0; i < 2; i++) {
       App.scheduler.call(millis());
       delay(TIMER_WAIT_MS);
@@ -145,7 +147,8 @@ TEST_F(LateMAX31888, FoundLater) {
   this->boot_();
   this->cycle_();
   this->bus_.present = true;
-  this->cycle_();
+  this->cycle_();  // Starts the search
+  this->cycle_(1000);
   EXPECT_FLOAT_EQ(this->sensor_.state, 25.0f);
   EXPECT_FALSE(this->sensor_.status_has_warning());
   EXPECT_EQ(this->bus_.soft_resets, 1u);
