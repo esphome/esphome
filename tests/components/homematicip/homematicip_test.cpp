@@ -36,6 +36,8 @@ static constexpr uint32_t ACCESS_POINT = 0x123456;
 static constexpr uint32_t DEVICE = ACCESS_POINT + 1;
 static constexpr uint32_t DEVICE_2 = ACCESS_POINT + 255;
 static constexpr uint32_t UNPAIRED_ADDRESS = 0x1ED165;
+static constexpr uint32_t BOSCH_LIGHT_CONTROL = 355;
+static constexpr uint32_t HMIP_BSM = 288;
 
 static Bytes to_packet(const Frame &frame) {
   uint8_t buffer[Frame::MAX_SIZE];
@@ -134,7 +136,7 @@ struct FakeSwitch {
   uint32_t other_counter{0};
   uint32_t next_request{0};
   uint32_t send_again{0};
-  uint32_t type{355};
+  uint32_t type{BOSCH_LIGHT_CONTROL};
   uint8_t sequence{1};
   bool paired{false};
   bool knows_counter{false};
@@ -408,7 +410,7 @@ class HomematicIPTest : public ::testing::Test {
     this->create();
   }
   virtual void create() {
-    this->device_ = std::make_unique<Device>(DEVICE);
+    this->device_ = std::make_unique<Device>(DEVICE, BOSCH_LIGHT_CONTROL);
     this->device_->set_relay_switch(&this->relay_);
     this->hub_ = std::make_unique<HomematicIP>(&this->radio_, &this->clock_, ACCESS_POINT, NETWORK_KEY);
     this->hub_->register_device(this->device_.get());
@@ -948,10 +950,10 @@ TEST_F(HomematicIPTest, ARecordedConfirmationDoesNotEndThePairing) {
   EXPECT_TRUE(this->switch_.paired);
 }
 
-TEST_F(HomematicIPTest, DoesNotPairOtherKindsOfDevices) {
+TEST_F(HomematicIPTest, DoesNotPairAnotherModel) {
   this->start_();
   this->hub_->pair(1, QR_CODE);
-  this->switch_.type = 354;
+  this->switch_.type = HMIP_BSM;
   this->switch_.request_pairing(0);
   this->run_(1000);
   for (const Bytes &packet : this->radio_.sent) {
@@ -1051,12 +1053,12 @@ class HomematicIPTwoDevicesTest : public HomematicIPTest {
  protected:
   void create() override {
     HomematicIPTest::create();
-    this->device_2_ = std::make_unique<Device>(DEVICE_2);
+    this->device_2_ = std::make_unique<Device>(DEVICE_2, HMIP_BSM);
     this->device_2_->set_relay_switch(&this->relay_2_);
     this->hub_->register_device(this->device_2_.get());
   }
 
-  FakeSwitch switch_2_{.radio = this->radio_, .label_key = LABEL_KEY_2, .sgtin = SGTIN_2};
+  FakeSwitch switch_2_{.radio = this->radio_, .label_key = LABEL_KEY_2, .sgtin = SGTIN_2, .type = HMIP_BSM};
   FakeRelay relay_2_;
   std::unique_ptr<Device> device_2_;
 };

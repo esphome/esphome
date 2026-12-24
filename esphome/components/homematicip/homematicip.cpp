@@ -49,9 +49,6 @@ static constexpr uint8_t LEVEL_ON = 200;  // In steps of 0.5 %
 static constexpr uint8_t VALUE_TYPE_BINARY = 8;
 static constexpr uint8_t VALUE_ON_MASK = 0xC0;
 
-// The light switch HmIP-BSM and its Bosch twin
-static constexpr uint32_t DEVICE_TYPE_HMIP_BSM = 288;
-static constexpr uint32_t DEVICE_TYPE_BOSCH_LIGHT_CONTROL = 355;
 // This channel reports the relay; commands go to the next one
 static constexpr uint8_t CHANNEL_RELAY_STATE = 3;
 static constexpr uint8_t CHANNEL_RELAY_COMMAND = 4;
@@ -246,12 +243,12 @@ void HomematicIP::receive_pairing_request_(const Frame &frame, uint32_t now) {
   const uint32_t type = encode_value<uint32_t>(&request[REQUEST_TYPE]);
   char sgtin_hex[2 * sizeof(Sgtin) + 1];
   format_hex_to(sgtin_hex, sgtin.data(), sgtin.size());
-  const bool is_supported = type == DEVICE_TYPE_HMIP_BSM || type == DEVICE_TYPE_BOSCH_LIGHT_CONTROL;
-  if (is_supported && this->pairing_device_ != nullptr && std::ranges::equal(sgtin, this->pairing_sgtin_)) {
+  const bool has_code = this->pairing_device_ != nullptr && std::ranges::equal(sgtin, this->pairing_sgtin_);
+  if (has_code && type == this->pairing_device_->type_) {
     this->accept_pairing_(frame, now);
   } else if (this->request_log_.allow(now)) {
-    ESP_LOGI(TAG, "Device %s of type %" PRIu32 " wants to be paired, which %s", sgtin_hex, type,
-             is_supported ? LOG_STR_LITERAL("needs its code") : LOG_STR_LITERAL("is not supported"));
+    ESP_LOGI(TAG, "Device %s of type %" PRIu32 " wants to be paired, which needs %s", sgtin_hex, type,
+             has_code ? LOG_STR_LITERAL("another model in the configuration") : LOG_STR_LITERAL("its code"));
   }
 }
 

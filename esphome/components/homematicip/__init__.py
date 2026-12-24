@@ -14,7 +14,14 @@ from esphome.components.packet_interface import (
 )
 from esphome.components.packet_interface.layers import CONF_ADDRESSING, STACK_ORDER
 import esphome.config_validation as cv
-from esphome.const import CONF_CODE, CONF_DEVICES, CONF_ID, CONF_NUMBER, CONF_TIME_ID
+from esphome.const import (
+    CONF_CODE,
+    CONF_DEVICES,
+    CONF_ID,
+    CONF_MODEL,
+    CONF_NUMBER,
+    CONF_TIME_ID,
+)
 from esphome.core import HexInt
 from esphome.types import ConfigType
 
@@ -27,6 +34,8 @@ CONF_HOMEMATICIP_DEVICE_ID = "homematicip_device_id"
 CONF_NETWORK_KEY = "network_key"
 
 MAX_DEVICES = 255
+# With the type that they send when they ask to be paired
+MODELS = {"bosch_light_control": 355, "hmip-bsm": 288}
 MAX_PACKET_SIZE = 61
 
 homematicip_ns = cg.esphome_ns.namespace("homematicip")
@@ -41,8 +50,7 @@ def _suggest_network_key(config: ConfigType) -> ConfigType:
     if isinstance(config, dict) and config.get(CONF_NETWORK_KEY) is None:
         raise cv.Invalid(
             f"'{CONF_NETWORK_KEY}' is required. Here is a new random one for you:\n\n"
-            f"  {CONF_NETWORK_KEY}: {secrets.token_hex(16)}\n\n"
-            "Keep it, as with another key all devices have to be paired again",
+            f"  {CONF_NETWORK_KEY}: {secrets.token_hex(16)}\n",
             path=[CONF_NETWORK_KEY],
         )
     return config
@@ -67,6 +75,7 @@ CONFIG_SCHEMA = cv.All(
                     {
                         cv.GenerateID(): cv.declare_id(Device),
                         cv.Required(CONF_NUMBER): cv.int_range(1, MAX_DEVICES),
+                        cv.Required(CONF_MODEL): cv.enum(MODELS, lower=True),
                     }
                 ),
                 cv.Length(min=1),
@@ -103,7 +112,8 @@ async def to_code(config: ConfigType) -> None:
         config, interface, clock, HexInt(address), cg.ArrayInitializer(*network_key)
     )
     for device in config[CONF_DEVICES]:
-        var = cg.new_Pvariable(device[CONF_ID], HexInt(address + device[CONF_NUMBER]))
+        device_address = HexInt(address + device[CONF_NUMBER])
+        var = cg.new_Pvariable(device[CONF_ID], device_address, device[CONF_MODEL])
         cg.add(_register_device(hub, var))
 
 

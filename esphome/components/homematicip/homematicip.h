@@ -33,7 +33,7 @@ enum class Task : uint8_t {
 /// A light switch.
 class Device final {
  public:
-  explicit Device(uint32_t address) : address_(address) {}
+  Device(uint32_t address, uint32_t type) : address_(address), type_(type) {}
 
   /// Sent as soon as possible. The switch entity changes when the device confirms it.
   void set_relay(bool on);
@@ -52,6 +52,8 @@ class Device final {
 
   /// Chosen by the access point, which tells it to the device when they are paired.
   const uint32_t address_;
+  /// Of the model, which the device sends when it asks to be paired
+  const uint32_t type_;
   /// Of the last frame that is certain to be from the device
   uint32_t counter_{0};
   /// The own counter that the device has to send back, which a recorded frame cannot contain. 0 if not asked.
