@@ -1,0 +1,24 @@
+# Tables only ever read and written as whole 32-bit words, moved to the classic ESP32's word-only IRAM
+
+[scheme:esphome_word_only]
+entries:
+    data -> iram0_data
+    bss -> iram0_bss
+
+[mapping:esphome_iram_xtensa]
+archive: libxtensa.a
+entries:
+    xtensa_intr_asm (esphome_word_only)
+
+[mapping:esphome_iram_freertos]
+archive: libfreertos.a
+entries:
+    tasks:pxReadyTasksLists (esphome_word_only)
+
+[mapping:esphome_iram_wifi]
+archive: libesp_wifi.a
+entries:
+    if ESP_WIFI_ENABLED = y:
+        esp_adapter:g_wifi_osi_funcs (esphome_word_only)
+    else:
+        * (default)
