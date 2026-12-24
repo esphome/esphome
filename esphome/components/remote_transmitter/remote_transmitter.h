@@ -166,6 +166,8 @@ class RemoteTransmitterComponent final : public remote_base::RemoteTransmitterBa
 #if defined(USE_ESP32) && SOC_RMT_SUPPORTED
   // log the failed RMT call and mark the component failed
   void fail_(esp_err_t error, const LogString *reason);
+  // false, after firing both triggers, when the channel is not set up yet or setup failed
+  bool can_send_();
   void configure_rmt_();
   void wait_for_rmt_();
 
