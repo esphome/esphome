@@ -1,5 +1,7 @@
 #pragma once
 
+#include "esphome/core/helpers.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -30,8 +32,8 @@ inline bool parse_local_version(const uint8_t *params, size_t len, HciVersion &v
   if (len < HCI_VERSION_LENGTH)
     return false;
   // HCI version, HCI revision, LMP version, manufacturer, LMP subversion; little endian
-  version = {params[0], static_cast<uint16_t>(params[1] | (params[2] << 8)),
-             static_cast<uint16_t>(params[4] | (params[5] << 8)), static_cast<uint16_t>(params[6] | (params[7] << 8))};
+  version = {params[0], encode_uint16(params[2], params[1]), encode_uint16(params[5], params[4]),
+             encode_uint16(params[7], params[6])};
   return true;
 }
 

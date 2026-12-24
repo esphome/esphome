@@ -39,6 +39,7 @@ CONF_REALTEK = "realtek"
 # A Realtek download fragment is an HCI command of 3 + 1 + 252 bytes, sent as one control
 # transfer behind the 8 byte setup packet: more than the 256 byte transfer buffers hold.
 REALTEK_MIN_PACKET_SIZE = 512
+
 usb_bluetooth_ns = cg.esphome_ns.namespace("usb_bluetooth")
 USBBluetooth = usb_bluetooth_ns.class_("USBBluetooth", USBClient)
 RealtekSetup = usb_bluetooth_ns.class_("RealtekSetup")
@@ -46,13 +47,10 @@ RealtekImage = RealtekSetup.class_("Image")
 
 
 def _read_realtek_firmware(config: ConfigType) -> tuple[dict[int, bytes], int, int]:
-    fw = config[CONF_FIRMWARE].read_bytes()
-    cfg = (
-        config[CONF_FIRMWARE_CONFIG].read_bytes()
-        if CONF_FIRMWARE_CONFIG in config
-        else None
-    )
-    return realtek.images(fw, cfg)
+    cfg = None
+    if (cfg_path := config.get(CONF_FIRMWARE_CONFIG)) is not None:
+        cfg = cfg_path.read_bytes()
+    return realtek.images(config[CONF_FIRMWARE].read_bytes(), cfg)
 
 
 def _validate_realtek_firmware(config: ConfigType) -> ConfigType:
