@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <type_traits>
 
 namespace esphome::mixer_speaker {
 
@@ -223,13 +224,9 @@ template<typename T> static T locked_copy(const T &pointer) {
   return pointer;
 }
 
-template<typename T> static void locked_replace(T &pointer, T value) {
+template<typename T> static void locked_replace(T &pointer, std::type_identity_t<T> value) {
   LockGuard guard(source_pointers_lock);
   pointer.swap(value);
-}  // value, now the old pointer, is destroyed after guard
-
-std::weak_ptr<audio::RingBufferAudioSource> SourceSpeaker::get_audio_source() {
-  return locked_copy(this->audio_source_);
 }
 
 size_t SourceSpeaker::play(const uint8_t *data, size_t length, TickType_t ticks_to_wait) {
@@ -237,7 +234,11 @@ size_t SourceSpeaker::play(const uint8_t *data, size_t length, TickType_t ticks_
     this->start();
   }
   size_t bytes_written = 0;
-  std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = locked_copy(this->ring_buffer_).lock();
+  std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer;
+  {
+    LockGuard guard(source_pointers_lock);
+    temp_ring_buffer = this->ring_buffer_.lock();
+  }
   if (temp_ring_buffer != nullptr) {
     // Only write to the ring buffer if the reference is valid
     bytes_written = temp_ring_buffer->write_without_replacement(data, length, ticks_to_wait);
@@ -274,7 +275,7 @@ esp_err_t SourceSpeaker::start_() {
     std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->ring_buffer_.lock();
     if (temp_ring_buffer == nullptr) {
       temp_ring_buffer = ring_buffer::RingBuffer::create(ring_buffer_size);
-      locked_replace(this->ring_buffer_, std::weak_ptr<ring_buffer::RingBuffer>(temp_ring_buffer));
+      locked_replace(this->ring_buffer_, temp_ring_buffer);
     }
 
     if (temp_ring_buffer == nullptr) {
@@ -287,7 +288,7 @@ esp_err_t SourceSpeaker::start_() {
     if (source == nullptr) {
       return ESP_ERR_NO_MEM;
     }
-    locked_replace(this->audio_source_, std::shared_ptr<audio::RingBufferAudioSource>(std::move(source)));
+    locked_replace(this->audio_source_, std::move(source));
   }
 
   return this->parent_->start(this->audio_stream_info_);
@@ -528,7 +529,7 @@ void MixerSpeaker::audio_mixer_task(void *params) {
       for (auto &speaker : this_mixer->source_speakers_) {
         if (speaker->is_running() && !speaker->get_pause_state()) {
           // Speaker is running and not paused, so it possibly can provide audio data
-          std::shared_ptr<audio::RingBufferAudioSource> audio_source = speaker->get_audio_source().lock();
+          std::shared_ptr<audio::RingBufferAudioSource> audio_source = locked_copy(speaker->audio_source_);
           if (audio_source == nullptr) {
             // No audio source allocated, so skip processing this speaker
             continue;
