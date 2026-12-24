@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
+#include <atomic>
 #include <cmath>
+#include <memory>
+#include <thread>
 #include "esphome/core/helpers.h"
 
 namespace esphome {
@@ -326,5 +329,56 @@ TEST(RateLimiterTest, Reset) {
 }
 
 TEST(RateLimiterTest, Size) { EXPECT_EQ(sizeof(RateLimiter<60000>), sizeof(uint32_t)); }
+
+TEST(LockedSharedPointerTest, CopyAndLock) {
+  auto value = std::make_shared<int>(7);
+  std::weak_ptr<int> weak = value;
+  EXPECT_EQ(locked_copy(value), value);
+  EXPECT_EQ(locked_lock(weak), value);
+  value.reset();
+  EXPECT_EQ(locked_lock(weak), nullptr);
+}
+
+TEST(LockedSharedPointerTest, ReplaceReleasesTheOldValueAfterTheLock) {
+  struct Probe {
+    bool *lock_free_at_destruction;
+    ~Probe() {
+      *this->lock_free_at_destruction = shared_pointer_lock().try_lock();
+      if (*this->lock_free_at_destruction)
+        shared_pointer_lock().unlock();
+    }
+  };
+  bool lock_free_at_destruction = false;
+  auto pointer = std::make_shared<Probe>(Probe{&lock_free_at_destruction});
+  std::weak_ptr<Probe> weak = pointer;
+  locked_replace(pointer, {});
+  EXPECT_EQ(pointer, nullptr);
+  EXPECT_TRUE(weak.expired());
+  EXPECT_TRUE(lock_free_at_destruction);
+
+  std::weak_ptr<int> target;
+  auto value = std::make_shared<int>(3);
+  locked_replace(target, value);
+  EXPECT_EQ(target.lock(), value);
+}
+
+TEST(LockedSharedPointerTest, ReplaceWhileAnotherThreadLocks) {
+  std::weak_ptr<int> shared;
+  std::atomic<bool> done{false};
+  std::thread reader([&] {
+    while (!done.load()) {
+      auto value = locked_lock(shared);
+      if (value != nullptr) {
+        EXPECT_GE(*value, 0);
+      }
+    }
+  });
+  for (int i = 0; i < 20000; i++) {
+    auto value = std::make_shared<int>(i);
+    locked_replace(shared, value);
+  }
+  done = true;
+  reader.join();
+}
 
 }  // namespace esphome
