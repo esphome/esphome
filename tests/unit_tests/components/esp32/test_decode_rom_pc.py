@@ -47,8 +47,8 @@ def native_build(tmp_path: Path) -> Generator[Path]:
     """A native ESP-IDF build with a firmware ELF and an esp-rom-elfs directory."""
     firmware_elf = tmp_path / "firmware.elf"
     firmware_elf.write_bytes(b"")
-    rom_elf_dir = tmp_path / "esp-rom-elfs"
-    rom_elf_dir.mkdir()
+    rom_elf_dir = tmp_path / "esp-rom-elfs" / str(idf_toolchain.MIN_ROM_ELFS_VERSION)
+    rom_elf_dir.mkdir(parents=True)
     CORE.toolchain = Toolchain.ESP_IDF
     with (
         patch.object(idf_toolchain, "get_addr2line_path", return_value=ADDR2LINE),
@@ -274,26 +274,42 @@ def test_code_ranges_reads_executable_sections(tmp_path: Path) -> None:
     elf32.code_ranges.cache_clear()
 
 
-def test_get_rom_elfs(tmp_path: Path) -> None:
-    """The variant's ROM ELFs from ESP_ROM_ELF_DIR, sorted; none without the dir."""
+@pytest.mark.parametrize(
+    ("release", "found"),
+    [
+        pytest.param(str(idf_toolchain.MIN_ROM_ELFS_VERSION), True, id="supported"),
+        pytest.param("20241011", False, id="missing-newer-revisions"),
+        pytest.param("esp-rom-elfs", False, id="undated"),
+    ],
+)
+def test_get_rom_elfs(tmp_path: Path, release: str, found: bool) -> None:
+    """The variant's ROM ELFs from a recent esp-rom-elfs release, sorted."""
+    rom_elf_dir = tmp_path / release
+    rom_elf_dir.mkdir()
     for name in (
         "esp32c3_rev3_rom.elf",
         "esp32c3_rev0_rom.elf",
         "esp32c6_rev0_rom.elf",
     ):
-        (tmp_path / name).write_bytes(b"")
-    with patch.object(idf_toolchain, "_get_idf_env", return_value={}):
-        assert idf_toolchain.get_rom_elfs("ESP32C3") == []
+        (rom_elf_dir / name).write_bytes(b"")
     with patch.object(
         idf_toolchain,
         "_get_idf_env",
-        return_value={"ESP_ROM_ELF_DIR": str(tmp_path / "missing")},
+        return_value={"ESP_ROM_ELF_DIR": f"{rom_elf_dir}/"},
+    ):
+        assert idf_toolchain.get_rom_elfs("ESP32C3") == (
+            [rom_elf_dir / "esp32c3_rev0_rom.elf", rom_elf_dir / "esp32c3_rev3_rom.elf"]
+            if found
+            else []
+        )
+
+
+def test_get_rom_elfs_without_a_directory(tmp_path: Path) -> None:
+    """No ESP_ROM_ELF_DIR, or one that does not exist, gives no ROM ELFs."""
+    with patch.object(idf_toolchain, "_get_idf_env", return_value={}):
+        assert idf_toolchain.get_rom_elfs("ESP32C3") == []
+    missing = tmp_path / str(idf_toolchain.MIN_ROM_ELFS_VERSION)
+    with patch.object(
+        idf_toolchain, "_get_idf_env", return_value={"ESP_ROM_ELF_DIR": str(missing)}
     ):
         assert idf_toolchain.get_rom_elfs("ESP32C3") == []
-    with patch.object(
-        idf_toolchain, "_get_idf_env", return_value={"ESP_ROM_ELF_DIR": f"{tmp_path}/"}
-    ):
-        assert idf_toolchain.get_rom_elfs("ESP32C3") == [
-            tmp_path / "esp32c3_rev0_rom.elf",
-            tmp_path / "esp32c3_rev3_rom.elf",
-        ]
