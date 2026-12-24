@@ -119,7 +119,7 @@ size_t I2SAudioSpeakerSPDIF::play(const uint8_t *data, size_t length, TickType_t
             temp_ring_buffer->write_without_replacement((void *) data, length, pdMS_TO_TICKS(SPDIF_PLAY_RETRY_WAIT_MS));
       }
     } else {
-      // The task has ended but the main loop has not marked the speaker stopped yet; wait so callers do not spin
+      // No ring buffer while the task starts or after it ended; wait so callers do not spin
       vTaskDelay(ticks_to_wait);
     }
   }
