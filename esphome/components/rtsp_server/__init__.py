@@ -5,7 +5,11 @@ from esphome.components.const import (
     CONF_JPEG_QUALITY,
     CONF_PIXEL_FORMAT,
 )
-from esphome.components.esp32_camera import DOMAIN as ESP32_CAMERA_DOMAIN, FRAME_SIZES
+from esphome.components.esp32_camera import (
+    CONF_JPEG_CHROMA_SUBSAMPLING,
+    DOMAIN as ESP32_CAMERA_DOMAIN,
+    FRAME_SIZES,
+)
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
@@ -94,6 +98,12 @@ def _final_validate(config: ConfigType) -> None:
         raise cv.Invalid(
             f"{DOMAIN} cannot stream '{CONF_PIXEL_FORMAT}: GRAYSCALE', use a color "
             f"format in '{ESP32_CAMERA_DOMAIN}:'"
+        )
+    # RFC 2435 types 0 and 1 cover only 4:2:2 and 4:2:0 frames.
+    if camera.get(CONF_JPEG_CHROMA_SUBSAMPLING) == "4:4:4":
+        raise cv.Invalid(
+            f"{DOMAIN} cannot stream '{CONF_JPEG_CHROMA_SUBSAMPLING}: \"4:4:4\"', use "
+            f'"4:2:2" or "4:2:0" in \'{ESP32_CAMERA_DOMAIN}:\''
         )
     # Other formats are converted to JPEG only when jpeg_quality is set.
     if pixel_format != "JPEG" and camera[CONF_JPEG_QUALITY] == 0:
