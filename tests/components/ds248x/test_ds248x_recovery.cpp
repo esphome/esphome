@@ -119,4 +119,48 @@ TEST_F(DS248xTest, FailedConfigureKeepsRecoveryPending) {
   EXPECT_FALSE(this->hub_.status_has_warning());
 }
 
+TEST_F(DS248xTest, PowerLossRestoresConfigurationAndChannel) {
+  this->hub_.set_active_pullup(true);
+  this->setup_hub();
+  ASSERT_TRUE(this->hub_.select_channel(2));
+
+  this->bus_.power_on_reset();
+  const unsigned commands = this->bus_.one_wire_commands;
+  bool presence = false;
+  EXPECT_TRUE(this->hub_.ow_reset(presence));
+  EXPECT_EQ(this->bus_.one_wire_commands, commands + 1);
+  EXPECT_EQ(this->bus_.one_wire_channel, 2);
+  EXPECT_EQ(this->bus_.one_wire_config, DS248X_CONFIG_ACTIVE_PULLUP);
+
+  // Only once, the next reset finds a configured chip
+  const unsigned selects = this->bus_.channel_selects;
+  EXPECT_TRUE(this->hub_.ow_reset(presence));
+  EXPECT_EQ(this->bus_.channel_selects, selects);
+}
+
+TEST_F(DS248xTest, PowerLossOnASingleChannelChipSelectsNoChannel) {
+  this->hub_.set_channel_count(1);
+  this->hub_.set_active_pullup(true);
+  this->setup_hub();
+
+  this->bus_.power_on_reset();
+  bool presence = false;
+  EXPECT_TRUE(this->hub_.ow_reset(presence));
+  EXPECT_EQ(this->bus_.one_wire_config, DS248X_CONFIG_ACTIVE_PULLUP);
+  EXPECT_EQ(this->bus_.channel_selects, 0u);
+}
+
+TEST_F(DS248xTest, PowerLossWithFailedConfigureSendsNothingOnTheWire) {
+  this->setup_hub();
+  ASSERT_TRUE(this->hub_.select_channel(2));
+
+  this->bus_.power_on_reset();
+  this->bus_.nack_command = DS248X_COMMAND_WRITECONFIG;
+  const unsigned commands = this->bus_.one_wire_commands;
+  bool presence = false;
+  EXPECT_FALSE(this->hub_.ow_reset(presence));
+  EXPECT_EQ(this->bus_.one_wire_commands, commands);
+  EXPECT_TRUE(this->hub_.is_recovery_pending());
+}
+
 }  // namespace esphome::ds248x::testing
