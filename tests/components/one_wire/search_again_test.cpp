@@ -10,6 +10,8 @@
 #include "esphome/components/logger/logger.h"
 #include "esphome/components/one_wire/one_wire.h"
 #include "esphome/components/one_wire/one_wire_bus.h"
+#include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 
 namespace esphome::one_wire::testing {
@@ -28,7 +30,16 @@ class ListBus final : public OneWireBus {
   size_t resets_until_failure{SIZE_MAX};
   size_t aborts_after{0};  ///< One search ends after this many devices, as if a bit was lost
 
+  size_t searched{0};  ///< Calls of search_int()
+
+  ~ListBus() { App.scheduler.cancel_timeout(this); }
   size_t capacity() const { return this->devices_.capacity(); }
+  /// Run the main loop until the search is over
+  void finish_search() {
+    for (size_t loop = 0; this->is_searching() && loop < 100; loop++)
+      App.scheduler.call(millis());
+    EXPECT_FALSE(this->is_searching());
+  }
 
   void write8(uint8_t val) override {}
   void write64(uint64_t val) override {}
@@ -44,6 +55,7 @@ class ListBus final : public OneWireBus {
   }
   void reset_search() override { this->position_ = 0; }
   uint64_t search_int() override {
+    this->searched++;
     if (this->aborts_after != 0 && this->position_ == this->aborts_after) {
       this->aborts_after = 0;
       return 0;
@@ -59,11 +71,12 @@ class SearchAgain : public ::testing::Test {
   void boot_(const Devices &found) {
     this->bus_.answers = found;
     this->bus_.search();
-    this->bus_.reserve_devices(4);
+    this->bus_.expect_devices(4);
   }
   void search_again_(const Devices &found) {
     this->bus_.answers = found;
     this->bus_.search_again(100000);
+    this->bus_.finish_search();
   }
   ListBus bus_;
 };
@@ -106,6 +119,13 @@ TEST_F(SearchAgain, DropsTheResultWhenTheBusFailsMidway) {
   EXPECT_EQ(this->bus_.get_devices(), (Devices{rom(1)}));
 }
 
+TEST_F(SearchAgain, DropsTheResultWhenTheBusFailsInTheSecondPass) {
+  this->boot_({rom(1)});
+  this->bus_.resets_until_failure = 4;  // The first pass takes three
+  this->search_again_({rom(1), rom(2)});
+  EXPECT_EQ(this->bus_.get_devices(), (Devices{rom(1)}));
+}
+
 // A bus reports a lost bit like the end of the search. A sensor without an index would take rom(1) as the only one.
 TEST_F(SearchAgain, DropsTheResultWhenASearchEndsEarly) {
   this->boot_({});
@@ -114,12 +134,36 @@ TEST_F(SearchAgain, DropsTheResultWhenASearchEndsEarly) {
   EXPECT_TRUE(this->bus_.get_devices().empty());
 }
 
+// A bad device behind the expected ones must not hide them
+TEST_F(SearchAgain, StopsBehindTheLastExpectedDevice) {
+  this->bus_.expect_devices(1);
+  this->search_again_({rom(1), rom(2) ^ 0x100});
+  EXPECT_EQ(this->bus_.get_devices(), (Devices{rom(1)}));
+}
+
 TEST_F(SearchAgain, NeverGrowsTheReservedMemory) {
   this->boot_({});
   const size_t capacity = this->bus_.capacity();
+  EXPECT_EQ(capacity, 4u);
   this->search_again_({rom(1), rom(2), rom(3), rom(4), rom(5), rom(6)});
   EXPECT_EQ(this->bus_.capacity(), capacity);
   EXPECT_EQ(this->bus_.get_devices().size(), capacity);
+}
+
+TEST_F(SearchAgain, ReadsOneDevicePerLoop) {
+  this->boot_({});
+  this->bus_.searched = 0;
+  this->bus_.answers = {rom(1), rom(2), rom(3)};
+  this->bus_.search_again(100000);
+  EXPECT_EQ(this->bus_.searched, 0u);
+  // Two passes, each reads the three devices and the end of the search
+  for (size_t loop = 1; loop <= 8; loop++) {
+    EXPECT_TRUE(this->bus_.is_searching());
+    App.scheduler.call(millis());
+    EXPECT_EQ(this->bus_.searched, loop);
+  }
+  EXPECT_FALSE(this->bus_.is_searching());
+  EXPECT_EQ(this->bus_.get_devices().size(), 3u);
 }
 
 TEST_F(SearchAgain, RunsOncePerInterval) {
@@ -153,6 +197,11 @@ class FindLateAddress : public ::testing::Test {
     logger::global_logger->set_baud_rate(baud_rate);
     return log;
   }
+  // The first call starts the search, a call after it takes the address
+  void start_search_(LateDevice &device) {
+    EXPECT_FALSE(device.find_late_address_());
+    this->bus_.finish_search();
+  }
   ListBus bus_;
 };
 
@@ -160,8 +209,9 @@ TEST_F(FindLateAddress, TakesTheDeviceAtItsIndex) {
   this->boot_({rom(1)});
   LateDevice device(this->bus_);
   device.set_index(1);
-  EXPECT_FALSE(device.check_address_or_index_());
+  EXPECT_FALSE(device.check_address_or_index_(true));
   this->bus_.answers = {rom(1), rom(2)};
+  this->start_search_(device);
   EXPECT_TRUE(device.find_late_address_());
   EXPECT_EQ(device.address(), rom(2));
 }
@@ -169,23 +219,76 @@ TEST_F(FindLateAddress, TakesTheDeviceAtItsIndex) {
 TEST_F(FindLateAddress, TakesNoneOfSeveralWithoutAnIndex) {
   this->boot_({});
   LateDevice device(this->bus_);
-  EXPECT_FALSE(device.check_address_or_index_());
+  EXPECT_FALSE(device.check_address_or_index_(true));
   this->bus_.answers = {rom(1), rom(2)};
+  this->start_search_(device);
   EXPECT_NE(this->log_of_failure_(device).find("More than one device"), std::string::npos);
   EXPECT_EQ(this->log_of_failure_(device), "");  // Not again on every update
   EXPECT_EQ(device.address(), 0u);
+}
+
+// Halfway through the search, the first of two devices looks like the only one
+TEST_F(FindLateAddress, WaitsForTheEndOfTheSearch) {
+  this->boot_({});
+  LateDevice device(this->bus_);
+  EXPECT_FALSE(device.check_address_or_index_(true));
+  this->bus_.answers = {rom(1), rom(2)};
+  EXPECT_FALSE(device.find_late_address_());
+  while (this->bus_.is_searching()) {
+    EXPECT_FALSE(device.find_late_address_());
+    App.scheduler.call(millis());
+  }
+  EXPECT_EQ(device.address(), 0u);
+}
+
+// A device that stays missing starts one search after the other, and must not keep the others waiting
+TEST_F(FindLateAddress, TakesAConfirmedDeviceDuringTheNextSearch) {
+  this->boot_({});
+  LateDevice device(this->bus_);
+  device.set_index(0);
+  EXPECT_FALSE(device.check_address_or_index_(true));
+  this->bus_.expect_devices(2);
+  this->bus_.answers = {rom(1)};
+  this->start_search_(device);
+  this->bus_.search_again(100000);
+  EXPECT_TRUE(this->bus_.is_searching());
+  EXPECT_TRUE(device.find_late_address_());
+  EXPECT_EQ(device.address(), rom(1));
 }
 
 TEST_F(FindLateAddress, UsesTheSearchOfAnotherDevice) {
   this->boot_({});
   LateDevice first(this->bus_), second(this->bus_);
   first.set_index(0);
-  EXPECT_FALSE(first.check_address_or_index_());
-  EXPECT_FALSE(second.check_address_or_index_());
+  EXPECT_FALSE(first.check_address_or_index_(true));
+  EXPECT_FALSE(second.check_address_or_index_(true));
   this->bus_.answers = {rom(1)};
+  this->start_search_(first);
   EXPECT_TRUE(first.find_late_address_());
   EXPECT_TRUE(second.find_late_address_());
   EXPECT_EQ(second.address(), rom(1));
+}
+
+TEST_F(FindLateAddress, ReportsSeveralFoundByTheSearchOfAnotherDevice) {
+  this->boot_({});
+  LateDevice first(this->bus_), second(this->bus_);
+  first.set_index(0);
+  EXPECT_FALSE(first.check_address_or_index_(true));
+  EXPECT_FALSE(second.check_address_or_index_(true));
+  this->bus_.answers = {rom(1), rom(2)};
+  this->start_search_(first);
+  EXPECT_TRUE(first.find_late_address_());
+  EXPECT_NE(this->log_of_failure_(second).find("More than one device"), std::string::npos);
+  EXPECT_EQ(this->log_of_failure_(second), "");
+}
+
+TEST_F(FindLateAddress, ReservesNothingForADriverWithoutLateSearch) {
+  this->boot_({});
+  LateDevice device(this->bus_);
+  EXPECT_FALSE(device.check_address_or_index_());
+  device.set_index(254);
+  EXPECT_FALSE(device.check_address_or_index_());
+  EXPECT_EQ(this->bus_.capacity(), 0u);
 }
 
 }  // namespace esphome::one_wire::testing
