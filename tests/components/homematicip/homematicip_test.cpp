@@ -1,3 +1,4 @@
+#ifdef USE_HOST
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -1146,3 +1147,4 @@ TEST_P(HomematicIPLossTest, WorksWhenOneFrameInTenIsLost) {
 INSTANTIATE_TEST_SUITE_P(Seeds, HomematicIPLossTest, ::testing::Range(1u, 11u));
 
 }  // namespace esphome::homematicip::testing
+#endif  // USE_HOST
