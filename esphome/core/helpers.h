@@ -2629,32 +2629,27 @@ class LockGuard {
   Mutex &mutex_;
 };
 
-namespace internal {
-/// The lock behind locked_copy(), locked_lock() and locked_replace(), created on first use.
-/// A blocking mutex, not std::atomic<std::shared_ptr> (spins with a yield, starving a preempted lower priority writer)
-/// or a spinlock (on chips without atomic instructions every count change takes a pthread mutex).
-inline Mutex &shared_pointer_lock() {
-  static Mutex lock;
-  return lock;
-}
-}  // namespace internal
-
-/// Copy a smart pointer that another task may replace with locked_replace().
-template<typename T> T locked_copy(const T &pointer) {
-  LockGuard guard(internal::shared_pointer_lock());
+/** Copy, lock and replace a std::shared_ptr or std::weak_ptr that one task replaces while another copies it.
+ *
+ * Without a lock the copy is undefined: the assignment can free the old control block. Pass the same Mutex at every
+ * access, usually one file-level `static Mutex` per component. A blocking mutex, not std::atomic<std::shared_ptr>
+ * (spins with a yield, starving a preempted lower priority writer) or a spinlock (on chips without atomic
+ * instructions every count change takes a pthread mutex). The old value is released after the lock.
+ */
+template<typename T> T locked_copy(Mutex &lock, const T &pointer) {
+  LockGuard guard(lock);
   return pointer;
 }
 
 /// Lock a std::weak_ptr that another task may replace with locked_replace(); one count change instead of two.
-template<typename T> std::shared_ptr<T> locked_lock(const std::weak_ptr<T> &pointer) {
-  LockGuard guard(internal::shared_pointer_lock());
+template<typename T> std::shared_ptr<T> locked_lock(Mutex &lock, const std::weak_ptr<T> &pointer) {
+  LockGuard guard(lock);
   return pointer.lock();
 }
 
 /// Replace a smart pointer that other tasks copy with locked_copy() or locked_lock().
-/// The old value is released after the lock, so a destructor that frees memory never runs while it is held.
-template<typename T> void locked_replace(T &pointer, std::type_identity_t<T> value) {
-  LockGuard guard(internal::shared_pointer_lock());
+template<typename T> void locked_replace(Mutex &lock, T &pointer, std::type_identity_t<T> value) {
+  LockGuard guard(lock);
   pointer.swap(value);
 }
 

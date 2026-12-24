@@ -330,28 +330,30 @@ TEST(RateLimiterTest, Reset) {
 
 TEST(RateLimiterTest, Size) { EXPECT_EQ(sizeof(RateLimiter<60000>), sizeof(uint32_t)); }
 
+static Mutex test_pointer_lock;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 TEST(LockedSharedPointerTest, CopyAndLock) {
   auto value = std::make_shared<int>(7);
   std::weak_ptr<int> weak = value;
-  EXPECT_EQ(locked_copy(value), value);
-  EXPECT_EQ(locked_lock(weak), value);
+  EXPECT_EQ(locked_copy(test_pointer_lock, value), value);
+  EXPECT_EQ(locked_lock(test_pointer_lock, weak), value);
   value.reset();
-  EXPECT_EQ(locked_lock(weak), nullptr);
+  EXPECT_EQ(locked_lock(test_pointer_lock, weak), nullptr);
 }
 
 TEST(LockedSharedPointerTest, ReplaceReleasesTheOldValueAfterTheLock) {
   struct Probe {
     bool *lock_free_at_destruction;
     ~Probe() {
-      *this->lock_free_at_destruction = internal::shared_pointer_lock().try_lock();
+      *this->lock_free_at_destruction = test_pointer_lock.try_lock();
       if (*this->lock_free_at_destruction)
-        internal::shared_pointer_lock().unlock();
+        test_pointer_lock.unlock();
     }
   };
   bool lock_free_at_destruction = false;
   auto pointer = std::make_shared<Probe>(Probe{&lock_free_at_destruction});
   std::weak_ptr<Probe> weak = pointer;
-  locked_replace(pointer, {});
+  locked_replace(test_pointer_lock, pointer, {});
   EXPECT_EQ(pointer, nullptr);
   EXPECT_TRUE(weak.expired());
   EXPECT_TRUE(lock_free_at_destruction);
@@ -360,7 +362,7 @@ TEST(LockedSharedPointerTest, ReplaceReleasesTheOldValueAfterTheLock) {
 TEST(LockedSharedPointerTest, ReplaceWeakFromShared) {
   std::weak_ptr<int> target;
   auto value = std::make_shared<int>(3);
-  locked_replace(target, value);
+  locked_replace(test_pointer_lock, target, value);
   EXPECT_EQ(target.lock(), value);
 }
 
@@ -369,7 +371,7 @@ TEST(LockedSharedPointerTest, ReplaceWhileAnotherThreadLocks) {
   std::atomic<bool> done{false};
   std::thread reader([&] {
     while (!done.load()) {
-      auto value = locked_lock(shared);
+      auto value = locked_lock(test_pointer_lock, shared);
       if (value != nullptr) {
         EXPECT_GE(*value, 0);
       }
@@ -377,7 +379,7 @@ TEST(LockedSharedPointerTest, ReplaceWhileAnotherThreadLocks) {
   });
   for (int i = 0; i < 20000; i++) {
     auto value = std::make_shared<int>(i);
-    locked_replace(shared, value);
+    locked_replace(test_pointer_lock, shared, value);
   }
   done = true;
   reader.join();
