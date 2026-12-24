@@ -9,6 +9,7 @@
 
 #include <cstdlib>
 #include <esp_http_server.h>
+#include <sys/socket.h>
 #include <utility>
 
 namespace esphome::esp32_camera_web_server {
@@ -82,6 +83,10 @@ void CameraWebServer::on_shutdown() {
   // Wake a handler waiting for a frame; httpd_stop() waits for it
   if (this->semaphore_ != nullptr)
     xSemaphoreGive(this->semaphore_);
+  // A client that stopped reading leaves the handler blocked in a send; shutting the socket down ends it
+  const int fd = this->client_fd_;
+  if (fd >= 0)
+    shutdown(fd, SHUT_RDWR);
   httpd_stop(this->httpd_);
   this->httpd_ = nullptr;
   if (this->semaphore_ != nullptr) {
@@ -148,10 +153,12 @@ esp_err_t CameraWebServer::handler_(struct httpd_req *req) {
   esp_err_t res = ESP_FAIL;
 
   this->image_ = nullptr;
+  this->client_fd_ = httpd_req_to_sockfd(req);
   this->running_ = true;
   // Checked after setting running_, so a request that starts during on_shutdown() cannot wait for a frame
   if (this->stopping_) {
     this->running_ = false;
+    this->client_fd_ = -1;
     return ESP_FAIL;
   }
 
@@ -166,6 +173,7 @@ esp_err_t CameraWebServer::handler_(struct httpd_req *req) {
   }
 
   this->running_ = false;
+  this->client_fd_ = -1;
   this->image_ = nullptr;
   return res;
 }
