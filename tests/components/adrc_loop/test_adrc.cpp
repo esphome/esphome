@@ -354,7 +354,7 @@ TEST(ADRCTest, DeadTimeWithLateCalls) {
   EXPECT_LT(overshoot, 0.3f);
 }
 
-/// Dead time with a wrong gain: response time 4 x delay, as recommended, stays stable for a plant gain of half or
+/// Dead time with a wrong gain: response time 4 x delay stays stable for a plant gain of half or
 /// twice b0.
 void check_dead_time_wrong_gain(float factor) {
   const float wc = 1.0f / 80.0f;  // response time 80 s, delay 20 s, steps of 1 s
