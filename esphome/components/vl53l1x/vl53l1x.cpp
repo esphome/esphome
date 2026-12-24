@@ -267,11 +267,15 @@ void VL53L1XSensor::fail_at_default_address_(const LogString *message) {
   this->mark_failed(message);
 }
 
-bool VL53L1XSensor::wait_for_boot_(uint8_t attempts) {
+bool VL53L1XSensor::wait_for_boot_(uint8_t attempts, uint32_t timeout_ms) {
+  const uint32_t start = millis();
   for (uint8_t i = 0; i < attempts; i++) {
     uint8_t status;
     if (this->read_byte_reg16(FIRMWARE_SYSTEM_STATUS, &status) && (status & 0x01))
       return true;
+    // A held bus makes each read take longer than the delay, so also bound the wait by wall time.
+    if (timeout_ms != 0 && millis() - start >= timeout_ms)
+      break;
     delay(1);
   }
   return false;
@@ -416,7 +420,7 @@ void VL53L1XSensor::recover_() {
     // A power-cycle resets the sensor to its default address: talk to it there, wait (briefly and
     // bounded - this runs in the main loop) for it to boot, then re-address it.
     this->set_i2c_address(DEFAULT_ADDRESS);
-    if (!this->wait_for_boot_(10)) {
+    if (!this->wait_for_boot_(10, 10)) {
       ESP_LOGW(TAG, "Recovery: boot timeout");
       ok = false;
     }
@@ -429,8 +433,14 @@ void VL53L1XSensor::recover_() {
   }
   // Always restore the configured address on the component, even on a failure above.
   this->set_i2c_address(final_address);
-  if (!ok)
+  if (!ok) {
+    // The chip never booted, or the address write failed, so it is still answering at the default
+    // 0x29. Hold it in reset so a sibling's bring-up cannot re-address both to the same address,
+    // the way setup() avoids it through fail_at_default_address_().
+    if (this->enable_pin_ != nullptr)
+      this->enable_pin_->digital_write(false);
     return;
+  }
   if (!this->configure_()) {
     ESP_LOGW(TAG, "Recovery: configuration failed");
     return;
