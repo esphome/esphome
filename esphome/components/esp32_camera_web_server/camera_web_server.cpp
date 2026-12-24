@@ -112,7 +112,7 @@ void CameraWebServer::loop() {
 }
 
 std::shared_ptr<esphome::camera::CameraImage> CameraWebServer::wait_for_image_() {
-  std::shared_ptr<esphome::camera::CameraImage> image = locked_replace(image_lock, this->image_, nullptr);
+  std::shared_ptr<esphome::camera::CameraImage> image = locked_take(image_lock, this->image_);
 
   if (image)
     return image;
@@ -136,7 +136,7 @@ std::shared_ptr<esphome::camera::CameraImage> CameraWebServer::wait_for_image_()
     if (elapsed >= IMAGE_REQUEST_TIMEOUT)
       break;
     xSemaphoreTake(this->semaphore_, pdMS_TO_TICKS(IMAGE_REQUEST_TIMEOUT - elapsed));
-    image = locked_replace(image_lock, this->image_, nullptr);
+    image = locked_take(image_lock, this->image_);
     if (image)
       break;
   }
