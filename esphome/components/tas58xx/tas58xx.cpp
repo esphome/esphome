@@ -44,7 +44,7 @@ static constexpr uint8_t TAS58XX_POWER_STATE = 0x68;
 static constexpr uint8_t TAS58XX_CHAN_FAULT = 0x70;  // GLOBAL_FAULT1, GLOBAL_FAULT2 and OT_WARNING follow
 static constexpr uint8_t TAS58XX_FAULT_REGISTER_COUNT = 4;
 static constexpr uint8_t TAS58XX_GLOBAL_FAULT1 = 0x71;
-static constexpr uint8_t TAS58XX_BQ_WR_ERROR = 0x40;  // GLOBAL_FAULT1: the last biquad write failed
+static constexpr uint8_t TAS58XX_BQ_WR_ERROR = 0x40;  // GLOBAL_FAULT1: a biquad write failed
 static constexpr uint8_t TAS58XX_FAULT_CLEAR = 0x78;
 static constexpr uint8_t TAS58XX_FAULT_CLEAR_ANALOG = 0x80;
 
@@ -390,7 +390,7 @@ bool TAS58xx::write_biquads_(uint8_t channel, uint8_t first_bq, const uint8_t *b
   this->biquad_location_(channel, first_bq, page, reg);
   if (!this->write_dsp_bytes_(TAS58XX_EQ_BOOK, page, reg, bytes, count * TAS58XX_BIQUAD_BYTES))
     return false;
-  // The DSP can report a failed biquad write that I2C acknowledged
+  // DSP reports a failed biquad write here, not over I2C
   uint8_t global_fault1;
   return this->return_to_book0_page0_() && this->read_byte(TAS58XX_GLOBAL_FAULT1, &global_fault1) &&
          !(global_fault1 & TAS58XX_BQ_WR_ERROR);
@@ -486,7 +486,7 @@ void TAS58xx::loop() {
   if (this->eq_pending_()) {
     if (!this->write_next_eq_item_()) {
       this->return_to_book0_page0_();  // Result unused: a failed select leaves the book and page unknown
-      this->mark_eq_pending_();        // DSP may not have retained earlier EQ writes
+      this->mark_eq_pending_();        // The retry writes the whole EQ
       this->eq_write_failed_();
       return;
     }
@@ -495,7 +495,7 @@ void TAS58xx::loop() {
 
     // Last item written: check the DSP is still in Play
     if (!this->read_power_state_(power_state)) {
-      this->mark_eq_pending_();  // DSP may not have retained the EQ writes
+      this->mark_eq_pending_();  // The retry writes the whole EQ
       this->eq_write_failed_();
       return;
     }

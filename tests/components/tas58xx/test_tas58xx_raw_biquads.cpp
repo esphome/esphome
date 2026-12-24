@@ -465,7 +465,7 @@ TEST(TAS58xxRawBiquads, AudioRestartDuringTheRunWritesEverythingAgain) {
   amp.loop();
   EXPECT_EQ(amp.bus.eq_writes(), 1u);
 
-  start_audio(amp);  // clocks stopped and started again: the DSP may have lost the writes
+  start_audio(amp);  // clocks stopped and started again: the whole EQ is written again
   amp.bus.writes.clear();
   amp.loop_until_idle();
   EXPECT_EQ(amp.bus.eq_writes(), 2u);
