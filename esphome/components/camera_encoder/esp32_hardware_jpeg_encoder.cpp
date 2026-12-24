@@ -59,13 +59,18 @@ bool ESP32HardwareJPEGEncoder::swap_rgb565_(const uint8_t *frame, size_t length)
     this->rgb565_ = data;
     this->rgb565_capacity_ = allocated;
   }
-  // Copied first, because the frame may be unaligned and reading that word by word is slow. The buffer is aligned and
-  // its size is a multiple of the cache line, so the last word may hold a single pixel.
-  std::memcpy(this->rgb565_, frame, length);
-  auto *pixel_pairs = reinterpret_cast<uint32_t *>(this->rgb565_);
-  for (size_t i = 0; i < (length + 3) / 4; i++) {
-    const uint32_t pair = pixel_pairs[i];
-    pixel_pairs[i] = ((pair & 0x00FF00FF) << 8) | ((pair >> 8) & 0x00FF00FF);
+  // Two pixels at a time, in one pass: most of the time goes to reading and writing PSRAM
+  size_t i = 0;
+  for (; i + 4 <= length; i += 4) {
+    uint32_t pair;
+    std::memcpy(&pair, frame + i, 4);
+    pair = ((pair & 0x00FF00FF) << 8) | ((pair >> 8) & 0x00FF00FF);
+    std::memcpy(this->rgb565_ + i, &pair, 4);
+  }
+  // The last pixel of an image with an odd number of pixels
+  if (i + 2 <= length) {
+    this->rgb565_[i] = frame[i + 1];
+    this->rgb565_[i + 1] = frame[i];
   }
   return true;
 }
