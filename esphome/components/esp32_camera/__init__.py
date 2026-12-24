@@ -151,10 +151,11 @@ ENUM_SPECIAL_EFFECT = ESP32SpecialEffect.options(
 )
 
 camera_fb_location_t = cg.global_ns.enum("camera_fb_location_t")
+AF_DEFAULT_TIMEOUT_MS = 2000
 AUTOFOCUS_SCHEMA = cv.Schema(
     {
         cv.Optional(CONF_MODE, default="AUTO"): cv.one_of("AUTO", "MANUAL", upper=True),
-        cv.Optional(CONF_TIMEOUT, default="2s"): cv.All(
+        cv.Optional(CONF_TIMEOUT, default=f"{AF_DEFAULT_TIMEOUT_MS}ms"): cv.All(
             cv.positive_time_period_milliseconds,
             # Bounds the wait for the firmware; the task watchdog is raised for the whole call
             cv.Range(min=TimePeriod(milliseconds=100), max=TimePeriod(seconds=2)),
@@ -529,13 +530,14 @@ async def to_code(config: ConfigType) -> None:
             )
         )
 
+    # Set without an autofocus: block too, for a trigger_focus action alone
+    af_timeout_ms = AF_DEFAULT_TIMEOUT_MS
     if (autofocus := config.get(CONF_AUTOFOCUS)) is not None:
         if autofocus[CONF_MODE] == "AUTO":
             cg.add_define("USE_ESP32_CAMERA_AUTOFOCUS_CONTINUOUS")
-        cg.add_define(
-            "ESP32_CAMERA_AF_TIMEOUT_MS", autofocus[CONF_TIMEOUT].total_milliseconds
-        )
+        af_timeout_ms = autofocus[CONF_TIMEOUT].total_milliseconds
         _enable_autofocus()
+    cg.add_define("ESP32_CAMERA_AF_TIMEOUT_MS", af_timeout_ms)
 
     add_idf_component(name="espressif/esp32-camera", ref="2.2.0")
     add_idf_sdkconfig_option("CONFIG_SCCB_HARDWARE_I2C_DRIVER_NEW", True)

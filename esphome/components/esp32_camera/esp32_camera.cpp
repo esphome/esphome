@@ -31,11 +31,7 @@ static constexpr bool AF_CONTINUOUS = true;
 static constexpr bool AF_CONTINUOUS = false;
 #endif
 // Bounds the wait for the autofocus firmware only, the driver fixes the other waits
-#ifdef ESP32_CAMERA_AF_TIMEOUT_MS
 static constexpr uint32_t AF_TIMEOUT_MS = ESP32_CAMERA_AF_TIMEOUT_MS;
-#else
-static constexpr uint32_t AF_TIMEOUT_MS = 2000;  // the schema default, for a trigger_focus action alone
-#endif
 #endif  // USE_ESP32_CAMERA_AUTOFOCUS
 
 static const char *frame_size_to_str(framesize_t size) {
