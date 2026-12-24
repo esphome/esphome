@@ -121,6 +121,12 @@ static bool read_ov_pair(sensor_t *sensor, int reg, SensorPair *value) {
   return true;
 }
 
+/// Writes the 16-bit registers at reg and reg + 2, reporting whether both were written.
+static bool write_ov_pair(sensor_t *sensor, int reg, int x, int y) {
+  return sensor->set_reg(sensor, reg, OV_REG_MASK, x) == 0 &&
+         sensor->set_reg(sensor, reg + OV_REG_PAIR_STEP, OV_REG_MASK, y) == 0;
+}
+
 /// The readout area an OV3660 or OV5640 is set to, read back from the driver's registers.
 /// Reading it back keeps the frame mapping right without repeating the driver's tables.
 struct OvReadout {
@@ -248,12 +254,16 @@ static bool set_ov3640_window(sensor_t *sensor, const Window &window, int frame_
   // Start from the full readout, or the new window would nest inside the previous one.
   if (!restore_full_readout(sensor))
     return false;
-  const int start_x = sensor->get_reg(sensor, OV3640_REG_WIN_X, OV_REG_MASK);
-  const int start_y = sensor->get_reg(sensor, OV3640_REG_WIN_Y, OV_REG_MASK);
-  const int full_width = sensor->get_reg(sensor, OV3640_REG_WIN_WIDTH, OV_REG_MASK);
-  const int full_height = sensor->get_reg(sensor, OV3640_REG_WIN_HEIGHT, OV_REG_MASK);
-  if (start_x < 0 || start_y < 0 || full_width <= 0 || full_height <= 0) {
-    ESP_LOGW(TAG, "The crop registers of the OV3640 could not be read");
+  SensorPair start;
+  SensorPair full;
+  if (!read_ov_pair(sensor, OV3640_REG_WIN_X, &start) || !read_ov_pair(sensor, OV3640_REG_WIN_WIDTH, &full))
+    return false;
+  const int start_x = start.x;
+  const int start_y = start.y;
+  const int full_width = full.x;
+  const int full_height = full.y;
+  if (full_width <= 0 || full_height <= 0) {
+    ESP_LOGW(TAG, "The OV3640 reported a crop of %d by %d pixels", full_width, full_height);
     return false;
   }
 
@@ -282,10 +292,8 @@ static bool set_ov3640_window(sensor_t *sensor, const Window &window, int frame_
   // The zoom output has to stay smaller than its input
   const int scale_width = std::min(frame_width + OV3640_SCALE_MARGIN_X, crop.width - 1);
   const int scale_height = std::min(frame_height + OV3640_SCALE_MARGIN_Y, crop.height - 1);
-  if (sensor->set_reg(sensor, OV3640_REG_WIN_X, OV_REG_MASK, start_x + crop.offset_x) != 0 ||
-      sensor->set_reg(sensor, OV3640_REG_WIN_Y, OV_REG_MASK, start_y + crop.offset_y) != 0 ||
-      sensor->set_reg(sensor, OV3640_REG_WIN_WIDTH, OV_REG_MASK, crop.width) != 0 ||
-      sensor->set_reg(sensor, OV3640_REG_WIN_HEIGHT, OV_REG_MASK, crop.height) != 0 ||
+  if (!write_ov_pair(sensor, OV3640_REG_WIN_X, start_x + crop.offset_x, start_y + crop.offset_y) ||
+      !write_ov_pair(sensor, OV3640_REG_WIN_WIDTH, crop.width, crop.height) ||
       !write_ov3640_size(sensor, OV3640_REG_SIZE_IN, crop.width, crop.height) ||
       !write_ov3640_size(sensor, OV3640_REG_SIZE_OUT, scale_width, scale_height)) {
     ESP_LOGE(TAG, "Writing the crop registers of the OV3640 failed");
@@ -426,23 +434,22 @@ static bool set_sc_window(sensor_t *sensor, const Window &window, const ScWindow
 bool ESP32Camera::restore_ov3640_crop_(sensor_t *sensor) {
   if (sensor->id.PID != OV3640_PID)
     return true;
-  if (this->ov3640_crop_.width == 0) {
-    const Window crop{sensor->get_reg(sensor, OV3640_REG_WIN_X, OV_REG_MASK),
-                      sensor->get_reg(sensor, OV3640_REG_WIN_Y, OV_REG_MASK),
-                      sensor->get_reg(sensor, OV3640_REG_WIN_WIDTH, OV_REG_MASK),
-                      sensor->get_reg(sensor, OV3640_REG_WIN_HEIGHT, OV_REG_MASK)};
-    if (crop.offset_x < 0 || crop.offset_y < 0 || crop.width <= 0 || crop.height <= 0) {
+  Ov3640Crop &saved = this->ov3640_crop_;
+  if (saved.width == 0) {
+    SensorPair start;
+    SensorPair size;
+    if (!read_ov_pair(sensor, OV3640_REG_WIN_X, &start) || !read_ov_pair(sensor, OV3640_REG_WIN_WIDTH, &size) ||
+        size.x == 0 || size.y == 0) {
       // Without the original crop a later window would be taken for it, so no window is applied
       ESP_LOGE(TAG, "The crop of the OV3640 could not be read");
       return false;
     }
-    this->ov3640_crop_ = crop;
+    saved = {static_cast<uint16_t>(start.x), static_cast<uint16_t>(start.y), static_cast<uint16_t>(size.x),
+             static_cast<uint16_t>(size.y)};
     return true;
   }
-  if (sensor->set_reg(sensor, OV3640_REG_WIN_X, OV_REG_MASK, this->ov3640_crop_.offset_x) != 0 ||
-      sensor->set_reg(sensor, OV3640_REG_WIN_Y, OV_REG_MASK, this->ov3640_crop_.offset_y) != 0 ||
-      sensor->set_reg(sensor, OV3640_REG_WIN_WIDTH, OV_REG_MASK, this->ov3640_crop_.width) != 0 ||
-      sensor->set_reg(sensor, OV3640_REG_WIN_HEIGHT, OV_REG_MASK, this->ov3640_crop_.height) != 0) {
+  if (!write_ov_pair(sensor, OV3640_REG_WIN_X, saved.x, saved.y) ||
+      !write_ov_pair(sensor, OV3640_REG_WIN_WIDTH, saved.width, saved.height)) {
     ESP_LOGE(TAG, "Restoring the crop of the OV3640 failed");
     return false;
   }

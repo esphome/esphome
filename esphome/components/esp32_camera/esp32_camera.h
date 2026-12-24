@@ -271,8 +271,14 @@ class ESP32Camera final : public camera::Camera {
 
   // The window in effect (before setup() the configured one); a width of 0 means none
   Window window_{};
-  // The OV3640 crop from before the first window (a width of 0 means not read yet)
-  Window ov3640_crop_{};
+  // The OV3640 crop from before the first window, as its 16-bit registers hold it (a width of 0 means not read yet)
+  struct Ov3640Crop {
+    uint16_t x{0};
+    uint16_t y{0};
+    uint16_t width{0};
+    uint16_t height{0};
+  };
+  Ov3640Crop ov3640_crop_{};
 #endif  // USE_ESP32_CAMERA_WINDOW
 
   /* attributes */
