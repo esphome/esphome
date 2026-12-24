@@ -1,6 +1,7 @@
 #ifdef USE_HOST
 #include <array>
 
+#include "esphome/core/hal.h"
 #include "common.h"
 
 namespace esphome::ld6002b::testing {
@@ -29,7 +30,7 @@ struct BootedHub {
     this->hub.set_area_id_select(&this->area_id);
     this->hub.setup();
     // The preferences load in setup()'s boot timeout
-    std::this_thread::sleep_for(std::chrono::milliseconds(120));
+    delay(120);
     App.scheduler.call(millis());
   }
 

@@ -76,6 +76,11 @@ Key methods:
 The function is called after `to_code` has already been set to `None`, so calling
 `enable_codegen()` is a deliberate opt-in.
 
+## Waiting in a test
+
+Wait with `delay()`: it moves the test clock on and returns at once. Sleep for real only to wait for a socket or
+another thread.
+
 ## Running component unit tests
 
 (from the repository root)
