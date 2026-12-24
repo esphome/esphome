@@ -118,16 +118,25 @@ ESP32_RMII_FIXED_PINS = {
     27: "EMAC_RX_CRS_DV",
 }
 
-# RMII default pins for ESP32-P4
-# These are the default pins used by ESP-IDF and are configurable in principle,
-# but ESPHome's ethernet component currently has no way to change them
+CONF_RMII_PINS = "rmii_pins"
+
+# RMII data signals of the ESP32-P4, in the order set_rmii_data_pins() takes them:
+# (function name, ESP-IDF default pad, every pad the IO_MUX can route the signal to,
+# as listed in ESP-IDF's esp32p4/emac_periph.c)
+ESP32P4_RMII_DATA_SIGNALS = {
+    "tx_en": ("EMAC_TX_EN", 49, (33, 40, 49)),
+    "txd0": ("EMAC_TXD0", 34, (34, 41)),
+    "txd1": ("EMAC_TXD1", 35, (35, 42)),
+    "crs_dv": ("EMAC_RX_CRS_DV", 28, (28, 45, 51)),
+    "rxd0": ("EMAC_RXD0", 29, (29, 46, 52)),
+    "rxd1": ("EMAC_RXD1", 30, (30, 47, 53)),
+}
+# The input signals; the others are outputs
+_RMII_INPUT_SIGNALS = ("crs_dv", "rxd0", "rxd1")
+
+# RMII pins ESP-IDF uses on the ESP32-P4 when rmii_pins is not set
 ESP32P4_RMII_DEFAULT_PINS = {
-    34: "EMAC_TXD0",
-    35: "EMAC_TXD1",
-    28: "EMAC_RX_CRS_DV",
-    29: "EMAC_RXD0",
-    30: "EMAC_RXD1",
-    49: "EMAC_TX_EN",
+    default: name for name, default, _ in ESP32P4_RMII_DATA_SIGNALS.values()
 }
 
 ethernet_ns = cg.esphome_ns.namespace("ethernet")
@@ -426,6 +435,12 @@ def _validate(config: ConfigType) -> ConfigType:
                     f"{config[CONF_TYPE]} PHY requires RMII interface and is only supported "
                     f"on ESP32 classic and ESP32-P4, not {variant}"
                 )
+            if CONF_RMII_PINS in config and variant != VARIANT_ESP32P4:
+                raise cv.Invalid(
+                    f"'{CONF_RMII_PINS}' is only supported on the ESP32-P4; the "
+                    f"RMII data pins of the {variant} cannot be changed",
+                    path=[CONF_RMII_PINS],
+                )
     elif CORE.is_rp2 and config[CONF_TYPE] not in _RP2_ALL_ETHERNET_TYPES:
         raise cv.Invalid(
             f"Only {', '.join(sorted(_RP2_ALL_ETHERNET_TYPES))} are supported on the RP2 "
@@ -463,6 +478,45 @@ CLK_SCHEMA = cv.Schema(
         cv.Required(CONF_PIN): pins.internal_gpio_pin_number,
     }
 )
+
+
+def _rmii_data_pin(signal: str) -> cv.Schema:
+    name, _, pads = ESP32P4_RMII_DATA_SIGNALS[signal]
+    pin_number = (
+        pins.internal_gpio_input_pin_number
+        if signal in _RMII_INPUT_SIGNALS
+        else pins.internal_gpio_output_pin_number
+    )
+
+    def validator(value):
+        value = pin_number(value)
+        if value not in pads:
+            raise cv.Invalid(
+                f"{name} can only use "
+                + ", ".join(f"GPIO{pad}" for pad in pads)
+                + f" on the ESP32-P4, not GPIO{value}"
+            )
+        return value
+
+    return validator
+
+
+RMII_PINS_SCHEMA = cv.Schema(
+    {
+        cv.Optional(signal): _rmii_data_pin(signal)
+        for signal in ESP32P4_RMII_DATA_SIGNALS
+    }
+)
+
+
+def _rmii_data_pins(rmii_pins: ConfigType) -> list[int]:
+    """All six RMII data pins in set_rmii_data_pins() order, ESP-IDF's pad for any not set."""
+    return [
+        rmii_pins.get(signal, default)
+        for signal, (_, default, _) in ESP32P4_RMII_DATA_SIGNALS.items()
+    ]
+
+
 RMII_SCHEMA = cv.All(
     BASE_SCHEMA.extend(
         cv.Schema(
@@ -485,6 +539,7 @@ RMII_SCHEMA = cv.All(
                 ),
                 cv.Optional(CONF_POWER_PIN): pins.internal_gpio_output_pin_number,
                 cv.Optional(CONF_PHY_REGISTERS): cv.ensure_list(PHY_REGISTER_SCHEMA),
+                cv.Optional(CONF_RMII_PINS): RMII_PINS_SCHEMA,
             }
         )
     ),
@@ -843,6 +898,9 @@ async def _to_code_esp32(var: cg.MockObj, config: ConfigType) -> None:
             cg.add(var.set_clk_pin(clk_pin))
         cg.add_optional(var.set_power_pin, config.get(CONF_POWER_PIN))
         _add_phy_registers(var, config)
+        if (rmii_pins := config.get(CONF_RMII_PINS)) is not None:
+            cg.add_define("USE_ETHERNET_RMII_DATA_PINS")
+            cg.add(var.set_rmii_data_pins(*_rmii_data_pins(rmii_pins)))
 
     # Register Ethernet with the esp32 sdkconfig reconciler. It disables the
     # WiFi stack and WiFi/BT coexistence only when Ethernet runs without WiFi,
@@ -893,8 +951,17 @@ def _final_validate_rmii_pins(config: ConfigType) -> None:
     if variant == VARIANT_ESP32:
         rmii_pins = ESP32_RMII_FIXED_PINS
         is_configurable = False
+        configured = {}
     elif variant == VARIANT_ESP32P4:
-        rmii_pins = ESP32P4_RMII_DEFAULT_PINS
+        configured = config.get(CONF_RMII_PINS, {})
+        rmii_pins = {
+            pin: name
+            for pin, (name, _, _) in zip(
+                _rmii_data_pins(configured),
+                ESP32P4_RMII_DATA_SIGNALS.values(),
+                strict=True,
+            )
+        }
         is_configurable = True
     else:
         return  # No RMII validation needed for other variants
@@ -908,15 +975,23 @@ def _final_validate_rmii_pins(config: ConfigType) -> None:
             # Skip if pin is not directly on ESP, but at some expander (device set to something else than 'None')
             if pin_device is not None:
                 continue
+            # A pad set in rmii_pins is registered by this component; another use of it
+            # is reported by the general check for pins used twice
+            if pin_path and pin_path[0] == DOMAIN and pin_num in configured.values():
+                continue
             # Found a conflict - show helpful error message
             pin_function = rmii_pins[pin_num]
             component_path = ".".join(str(p) for p in pin_path)
             if is_configurable:
+                source = (
+                    f"set in '{CONF_RMII_PINS}'"
+                    if pin_num in configured.values()
+                    else f"by default; '{CONF_RMII_PINS}' can move it"
+                )
                 error_msg = (
                     f"GPIO{pin_num} is used by Ethernet RMII "
-                    f"({pin_function}) with the current default "
-                    f"configuration. This conflicts with '{component_path}'. "
-                    f"Please choose a different GPIO pin for "
+                    f"({pin_function}), {source}. This conflicts with "
+                    f"'{component_path}'. Please choose a different GPIO pin for "
                     f"'{component_path}'."
                 )
             else:

@@ -474,6 +474,15 @@ void EthernetComponent::ethernet_lazy_init_() {
     esp32_emac_config.clock_config.rmii.clock_mode = this->clk_mode_;
     esp32_emac_config.clock_config.rmii.clock_gpio =
         static_cast<decltype(esp32_emac_config.clock_config.rmii.clock_gpio)>(this->clk_pin_);
+#ifdef USE_ETHERNET_RMII_DATA_PINS
+    auto &rmii = esp32_emac_config.emac_dataif_gpio.rmii;
+    rmii.tx_en_num = this->rmii_data_pins_.tx_en;
+    rmii.txd0_num = this->rmii_data_pins_.txd0;
+    rmii.txd1_num = this->rmii_data_pins_.txd1;
+    rmii.crs_dv_num = this->rmii_data_pins_.crs_dv;
+    rmii.rxd0_num = this->rmii_data_pins_.rxd0;
+    rmii.rxd1_num = this->rmii_data_pins_.rxd1;
+#endif
   }
 
   esp_eth_mac_t *mac = esp_eth_mac_new_esp32(&esp32_emac_config, &mac_config);
@@ -819,6 +828,11 @@ void EthernetComponent::dump_config() {
                 "  MDIO Pin: %u\n"
                 "  PHY addr: %u",
                 this->clk_pin_, this->mdc_pin_, this->mdio_pin_, this->phy_addr_);
+#ifdef USE_ETHERNET_RMII_DATA_PINS
+  ESP_LOGCONFIG(TAG, "  RMII pins: TX_EN %u, TXD0 %u, TXD1 %u, CRS_DV %u, RXD0 %u, RXD1 %u",
+                this->rmii_data_pins_.tx_en, this->rmii_data_pins_.txd0, this->rmii_data_pins_.txd1,
+                this->rmii_data_pins_.crs_dv, this->rmii_data_pins_.rxd0, this->rmii_data_pins_.rxd1);
+#endif
 #endif
   ESP_LOGCONFIG(TAG, "  Type: %s", eth_type);
 #ifdef USE_ETHERNET_RX_PSRAM
