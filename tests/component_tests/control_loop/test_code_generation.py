@@ -38,20 +38,18 @@ def generate_loop(
     return generate
 
 
-def test_lowers_negates_all_gains(generate_loop: Callable[..., str]) -> None:
+@pytest.mark.parametrize(
+    ("effect", "lowers", "gains"),
+    [("raises", False, "2.0f, 0.5f, 4.0f"), ("lowers", True, "-2.0f, -0.5f, -4.0f")],
+)
+def test_output_effect_sets_the_sign_of_all_gains(
+    effect: str, lowers: bool, gains: str, generate_loop: Callable[..., str]
+) -> None:
     main = generate_loop(
-        "output_effect: lowers", "failure_output: 0%", "kp: 2", "ki: 0.5", "kd: 4"
+        f"output_effect: {effect}", "failure_output: 0%", "kp: 2", "ki: 0.5", "kd: 4"
     )
-    assert "loop1->set_output_lowers(true);" in main
-    assert "loop1->set_gains(-2.0f, -0.5f, -4.0f, 0.0f);" in main
-
-
-def test_raises_keeps_the_gains_positive(generate_loop: Callable[..., str]) -> None:
-    main = generate_loop(
-        "output_effect: raises", "failure_output: 0%", "kp: 2", "ki: 0.5", "kd: 4"
-    )
-    assert "set_output_lowers" not in main
-    assert "loop1->set_gains(2.0f, 0.5f, 4.0f, 0.0f);" in main
+    assert ("loop1->set_output_lowers(true);" in main) is lowers
+    assert f"loop1->set_gains({gains}, 0.0f);" in main
 
 
 def test_initial_output_defaults_to_the_failure_output(
