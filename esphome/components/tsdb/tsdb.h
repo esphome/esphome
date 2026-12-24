@@ -99,7 +99,8 @@ struct CsvExport {
   size_t sent{0};
   bool done{false};
   bool failed{false};
-  uint32_t evictions{0};  // the history's count at the last read
+  bool read_failed{false};  // counted by the main loop
+  uint32_t evictions{0};    // the history's count at the last read
   // Room for the size line, the rows, their CRLF and the last chunk.
   char data[HEAD_SIZE + PAYLOAD_SIZE + tsdbmath::CHUNK_TAIL_SIZE];
 
@@ -109,7 +110,7 @@ struct CsvExport {
     this->to = UINT32_MAX;
     this->evictions = 0;
     this->length = this->sent = 0;
-    this->done = this->failed = false;
+    this->done = this->failed = this->read_failed = false;
   }
 };
 #endif

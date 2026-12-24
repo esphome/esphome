@@ -766,6 +766,9 @@ void TsdbComponent::invalidate_database_(const LogString *reason, bool on_task) 
   ESP_LOGE(TAG, "%s: database unusable (%s) - will reopen on a later interval", this->file_.c_str(),
            LOG_STR_ARG(reason));
   if (on_task) {
+#ifdef USE_TSDB_WEB_EXPORT
+    this->available_ = false;
+#endif
     this->start_job_(StorageJob::STORAGE_JOB_CLOSE);
   } else {
     this->close_database_();
@@ -1300,9 +1303,18 @@ void TsdbComponent::consume_job_result_() {
       }
       this->db_ = nullptr;
       break;
-    case StorageJob::STORAGE_JOB_EXPORT:
+    case StorageJob::STORAGE_JOB_EXPORT: {
+#ifdef USE_TSDB_WEB_EXPORT
+      // A failed read ends the download, so it is counted once.
+      const CsvExport *job = this->export_.load(std::memory_order_acquire);
+      if (job != nullptr && job->read_failed) {
+        this->read_errors_++;
+        this->publish_errors_();
+      }
+#endif
       this->take_due_sample_();
       break;
+    }
     case StorageJob::STORAGE_JOB_AGGREGATE:
 #ifdef USE_TSDB_AGGREGATES
       this->publish_aggregates_();

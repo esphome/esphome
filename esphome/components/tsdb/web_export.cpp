@@ -149,7 +149,7 @@ void TsdbComponent::fill_export_chunk_() {
   const esp_err_t err = tsdb_get_stats_h(db, &stats);
   if (err != ESP_OK) {
     ESP_LOGW(TAG, "%s: reading the history for a download failed: %s", this->file_.c_str(), esp_err_to_name(err));
-    job.failed = true;
+    job.failed = job.read_failed = true;
   } else if (job.cursor.overtaken(stats.oldest_timestamp, stats.total_evictions, job.evictions)) {
     ESP_LOGW(TAG, "%s: the history overtook a download", this->file_.c_str());
     job.failed = true;
@@ -162,7 +162,7 @@ void TsdbComponent::fill_export_chunk_() {
     tsdb_query_t &query = job_query();
     if (tsdb_query_init_h(db, &query, job.cursor.next, job.to, nullptr, 0) != ESP_OK) {
       ESP_LOGW(TAG, "%s: reading the history for a download failed", this->file_.c_str());
-      job.failed = true;
+      job.failed = job.read_failed = true;
     } else {
       int16_t values[TSDB_COLUMN_COUNT];
       uint32_t timestamp = 0;
@@ -180,7 +180,7 @@ void TsdbComponent::fill_export_chunk_() {
       }
       if (!full && query_truncated(query)) {
         ESP_LOGW(TAG, "%s: reading the history for a download failed", this->file_.c_str());
-        job.failed = true;
+        job.failed = job.read_failed = true;
       }
       tsdb_query_close(&query);
     }
