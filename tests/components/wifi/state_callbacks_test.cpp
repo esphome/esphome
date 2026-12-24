@@ -142,7 +142,7 @@ class WiFiStateCallbacksTest : public ::testing::Test {
     this->wifi_.add_sta(make_ap("home"));
     host_hooks.scan_results = {make_result("home", BSSID_A)};
     this->wifi_.start_scanning();
-    this->wifi_.check_scanning_finished();
+    this->wifi_.check_scanning_finished(millis());
     ASSERT_EQ(host_hooks.connects, 1);
   }
 

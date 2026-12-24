@@ -22,7 +22,7 @@ class WiFiRoamingTest : public ::testing::TestWithParam<bool> {
     this->wifi_.add_sta(ap);
     host_hooks.scan_results = {make_result("home", BSSID_A)};
     this->wifi_.start_scanning();
-    this->wifi_.check_scanning_finished();
+    this->wifi_.check_scanning_finished(millis());
     host_hooks.connect_status = WiFiSTAConnectStatus::CONNECTED;
     this->wifi_.check_connecting_finished(millis());
     ASSERT_TRUE(this->wifi_.is_connected());

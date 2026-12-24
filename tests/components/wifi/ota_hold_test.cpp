@@ -32,7 +32,7 @@ class WiFiOTAHoldTest : public ::testing::Test {
   void scan_finding_network_() {
     host_hooks.scan_results = {make_result("home", BSSID_A)};
     this->wifi_.start_scanning();
-    this->wifi_.check_scanning_finished();
+    this->wifi_.check_scanning_finished(millis());
   }
 
   WiFiComponent *previous_global_{global_wifi_component};
@@ -49,7 +49,7 @@ TEST_F(WiFiOTAHoldTest, ScanDuringUploadConnectsOnceItEnds) {
   EXPECT_EQ(host_hooks.connects, 0);
 
   this->upload_.release();
-  this->wifi_.check_scanning_finished();
+  this->wifi_.check_scanning_finished(millis());
   ASSERT_EQ(host_hooks.connects, 1);
   EXPECT_TRUE(host_hooks.last_connect.has_bssid());
   EXPECT_EQ(host_hooks.last_connect.get_bssid(), BSSID_A);

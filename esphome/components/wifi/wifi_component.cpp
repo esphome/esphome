@@ -430,8 +430,8 @@ static constexpr uint32_t WIFI_COOLDOWN_WITH_AP_ACTIVE_MS = 30000;
 static constexpr uint32_t WIFI_SCAN_TIMEOUT_MS = 31000;
 
 /// How often a scan the driver refused to start is asked for again, within WIFI_SCAN_TIMEOUT_MS.
-/// A driver refuses a scan while it is joining a network, which ESP-Hosted co-processor firmware older than
-/// 2.12.0 does by itself after every boot.
+/// A driver refuses a scan while it is joining a network (ESP-Hosted co-processors before 2.12.0 join one by
+/// themselves after every boot).
 static constexpr uint32_t WIFI_SCAN_RETRY_INTERVAL_MS = 500;
 
 /// Timeout for WiFi connection attempts
@@ -1592,8 +1592,7 @@ void WiFiComponent::disable() {
 void WiFiComponent::start_scanning() {
   this->action_started_ = millis();
   ESP_LOGD(TAG, "Starting scan");
-  this->scan_asked_at_ = this->action_started_;
-  this->scan_refused_ = !this->wifi_scan_start_(this->passive_scan_);
+  this->scan_retry_slot_ = this->wifi_scan_start_(this->passive_scan_) ? 0 : 1;
   this->state_ = WIFI_COMPONENT_STATE_STA_SCANNING;
 }
 
@@ -1733,18 +1732,19 @@ __attribute__((noinline)) static void log_scan_result(const WiFiScanResult &res)
 #endif
 }
 
-void WiFiComponent::check_scanning_finished() { this->check_scanning_finished(millis()); }
-
 void WiFiComponent::check_scanning_finished(uint32_t now) {
   if (!this->scan_done_) {
-    if (now - this->action_started_ > WIFI_SCAN_TIMEOUT_MS) {
+    const uint32_t elapsed = now - this->action_started_;
+    if (elapsed > WIFI_SCAN_TIMEOUT_MS) {
       ESP_LOGE(TAG, "Scan timeout");
       this->retry_connect();
-    } else if (this->scan_refused_ && now - this->scan_asked_at_ >= WIFI_SCAN_RETRY_INTERVAL_MS && !this->ota_hold_()) {
-      this->scan_asked_at_ = now;
-      this->scan_refused_ = !this->wifi_scan_start_(this->passive_scan_);
-      if (!this->scan_refused_) {
-        ESP_LOGD(TAG, "Scan started, refused for %" PRIu32 " ms", now - this->action_started_);
+    } else if (this->scan_retry_slot_ != 0 && elapsed >= this->scan_retry_slot_ * WIFI_SCAN_RETRY_INTERVAL_MS &&
+               !this->ota_hold_()) {
+      // The next ask is at the next whole interval, never in a burst after a pause such as an OTA upload
+      this->scan_retry_slot_ = elapsed / WIFI_SCAN_RETRY_INTERVAL_MS + 1;
+      if (this->wifi_scan_start_(this->passive_scan_)) {
+        ESP_LOGD(TAG, "Scan started, refused for %" PRIu32 " ms", elapsed);
+        this->scan_retry_slot_ = 0;
         this->action_started_ = now;  // the scan gets its whole timeout
       }
     }

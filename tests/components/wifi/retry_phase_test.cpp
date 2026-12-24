@@ -31,7 +31,7 @@ class WiFiRetryPhaseTest : public ::testing::Test {
   void scan_(std::vector<WiFiScanResult> results) {
     host_hooks.scan_results = std::move(results);
     this->wifi_.start_scanning();
-    this->wifi_.check_scanning_finished();
+    this->wifi_.check_scanning_finished(millis());
   }
 
   WiFiComponent *previous_global_{global_wifi_component};
