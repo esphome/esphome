@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <memory>
 #include <thread>
@@ -391,7 +392,7 @@ TEST(LockedSharedPointerTest, ReplaceWhileAnotherThreadReads) {
         reads.fetch_add(1);
     }
   });
-  for (int i = 1; i < 20000 || reads.load() < 100; i++) {
+  for (int i = 1; i < 20000 || (reads.load() < 100 && i < 2000000); i++) {
     // Keep the published value alive in strong, so the reader can see it
     auto value = std::make_shared<int>(i);
     locked_replace(test_pointer_lock, weak, value);
@@ -400,6 +401,28 @@ TEST(LockedSharedPointerTest, ReplaceWhileAnotherThreadReads) {
   done = true;
   reader.join();
   EXPECT_GE(reads.load(), 100);
+}
+
+TEST(LockedSharedPointerTest, EveryHelperWaitsForTheLock) {
+  auto strong = std::make_shared<int>(1);
+  std::weak_ptr<int> weak = strong;
+  auto wait_for = [](auto helper) {
+    std::atomic<bool> finished{false};
+    test_pointer_lock.lock();
+    std::thread caller([&] {
+      helper();
+      finished = true;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    bool finished_while_held = finished.load();
+    test_pointer_lock.unlock();
+    caller.join();
+    return !finished_while_held && finished.load();
+  };
+  EXPECT_TRUE(wait_for([&] { (void) locked_copy(test_pointer_lock, strong); }));
+  EXPECT_TRUE(wait_for([&] { (void) locked_lock(test_pointer_lock, weak); }));
+  EXPECT_TRUE(wait_for([&] { locked_replace(test_pointer_lock, strong, std::make_shared<int>(2)); }));
+  EXPECT_TRUE(wait_for([&] { (void) locked_take(test_pointer_lock, strong); }));
 }
 
 }  // namespace esphome
