@@ -631,7 +631,7 @@ def _match_dpp_and_ap_channels(config: ConfigType) -> ConfigType:
 
 def _require_ipv4_through_esp32_hosted(config: ConfigType) -> ConfigType:
     # A host without a radio uses the esp32_hosted remote Wi-Fi glue, which does not build without IPv4
-    if CORE.is_esp32 and get_esp32_variant() in NO_WIFI_VARIANTS:
+    if CORE.is_esp32 and not variant_has_wifi(get_esp32_variant()):
         require_ipv4(f"{DOMAIN} through esp32_hosted")(config)
     return config
 
