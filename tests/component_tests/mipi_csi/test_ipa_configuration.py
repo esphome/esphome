@@ -170,6 +170,25 @@ def test_sensor_without_explicit_driver_is_unchanged(sensor: str) -> None:
     assert _resolve_sensor({CONF_SENSOR: sensor})[CONF_SENSOR] == sensor
 
 
+@pytest.mark.parametrize(
+    ("sensor", "hint"),
+    [
+        pytest.param("SC2356", "Set 'sensor_driver: SC202CS'", id="alias"),
+        pytest.param("SC2335", "did you mean 'SC2336'?", id="typo"),
+        pytest.param("CUSTOM_SENSOR", None, id="unknown"),
+    ],
+)
+def test_external_sensor_warning(
+    sensor: str, hint: str | None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The warning names the built-in driver of an alias, not a similar sensor."""
+    _resolve_sensor({CONF_SENSOR: sensor})
+    assert f"Sensor '{sensor}' is not built into esp_cam_sensor" in caplog.text
+    for other in ("sensor_driver", "did you mean"):
+        assert (other in caplog.text) is (hint is not None and other in hint)
+    assert hint is None or hint in caplog.text
+
+
 def test_explicit_alias_resolves_to_builtin_driver() -> None:
     """The module alias uses the canonical driver only when requested."""
     config = {CONF_SENSOR: "SC2356", CONF_SENSOR_DRIVER: "SC202CS"}

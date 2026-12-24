@@ -110,6 +110,16 @@ def _resolve_sensor(config: ConfigType) -> ConfigType:
 
     if value not in SENSORS:
         # Warn only: existing external driver configurations must remain valid.
+        for name, definition in SENSORS.items():
+            if value in definition.aliases:
+                _LOGGER.warning(
+                    "Sensor '%s' is not built into esp_cam_sensor under this name. Set "
+                    "'sensor_driver: %s' to use the built-in driver, or provide its driver from "
+                    "another IDF component (for example under esp32: framework: components:).",
+                    value,
+                    name,
+                )
+                return config
         close = difflib.get_close_matches(value, SENSOR_FORMATS, n=1, cutoff=0.8)
         _LOGGER.warning(
             "Sensor '%s' is not built into esp_cam_sensor%s. Its driver must come from another "
