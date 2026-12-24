@@ -1236,6 +1236,14 @@ class TestWordOnlyBuffer:
         cg.word_only_reserve(352, count=2, psram=psram)
         assert word_only_features.costs(32 * 1024) == expected
 
+    def test_word_only_feature_passes_its_min_count_on(self) -> None:
+        CORE.config = {}
+        CORE.toolchain = Toolchain.ESP_IDF
+        CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: "esp32"}
+        CORE.data[KEY_ESP32] = {KEY_VARIANT: "ESP32"}
+        cg.word_only_feature("USE_X", 84, count=87, min_count=16)
+        assert word_only_features.costs(32 * 1024) == ({"USE_X": (16 * 88, 87 * 88)}, 0)
+
     _BAD_SIZES = [("84", 1), (84.0, 1), (-4, 1), (84, -1), (True, 1), (84, "2")]
 
     @pytest.mark.parametrize(
