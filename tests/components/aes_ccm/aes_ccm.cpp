@@ -120,6 +120,37 @@ TEST(AesCcm, DecryptsSeveralBlocksInPlace) {
     EXPECT_EQ(buf[i], 0x08 + i);
 }
 
+TEST(AesCcm, EncryptsTheKnownVectors) {
+  uint8_t out[sizeof(PLAINTEXT)] = {};
+  uint8_t tag[sizeof(TAG)] = {};
+  EXPECT_TRUE(
+      encrypt_and_tag(KEY, NONCE, sizeof(NONCE), nullptr, 0, PLAINTEXT, sizeof(PLAINTEXT), out, tag, sizeof(tag)));
+  EXPECT_EQ(0, memcmp(out, CIPHERTEXT, sizeof(CIPHERTEXT)));
+  EXPECT_EQ(0, memcmp(tag, TAG, sizeof(TAG)));
+
+  EXPECT_TRUE(encrypt_and_tag(KEY, NONCE_XIAOMI, sizeof(NONCE_XIAOMI), AAD_XIAOMI, sizeof(AAD_XIAOMI), PLAINTEXT_XIAOMI,
+                              sizeof(PLAINTEXT_XIAOMI), out, tag, sizeof(tag)));
+  EXPECT_EQ(0, memcmp(out, CIPHERTEXT_XIAOMI, sizeof(CIPHERTEXT_XIAOMI)));
+  EXPECT_EQ(0, memcmp(tag, TAG_XIAOMI, sizeof(TAG_XIAOMI)));
+}
+
+TEST(AesCcm, DecryptsWhatItEncryptedInPlace) {
+  // Lengths and AAD around the block borders
+  for (size_t aad_len : {0, 1, 14, 15, 30, 31}) {
+    for (size_t len : {0, 1, 15, 16, 17, 40}) {
+      uint8_t aad[31], buf[40], tag[8];
+      for (size_t i = 0; i < sizeof(aad); i++)
+        aad[i] = i * 3;
+      for (size_t i = 0; i < sizeof(buf); i++)
+        buf[i] = i;
+      ASSERT_TRUE(encrypt_and_tag(KEY, NONCE, sizeof(NONCE), aad, aad_len, buf, len, buf, tag, sizeof(tag)));
+      ASSERT_TRUE(auth_decrypt(KEY, NONCE, sizeof(NONCE), aad, aad_len, buf, len, buf, tag, sizeof(tag)));
+      for (size_t i = 0; i < sizeof(buf); i++)
+        ASSERT_EQ(buf[i], i);
+    }
+  }
+}
+
 TEST(AesCcm, RejectsSizesOutOfRange) {
   struct Sizes {
     size_t nonce;

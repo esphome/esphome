@@ -17,4 +17,9 @@ void aes128_encrypt_block(const uint8_t key[16], const uint8_t in[16], uint8_t o
 bool auth_decrypt(const uint8_t key[16], const uint8_t *nonce, size_t nonce_len, const uint8_t *aad, size_t aad_len,
                   const uint8_t *ciphertext, size_t ct_len, uint8_t *plaintext, const uint8_t *tag, size_t tag_len);
 
+/// Returns false if a size is not allowed, with the same limits as auth_decrypt(). `ciphertext` may be the same buffer
+/// as `plaintext`. A nonce must never be used twice with the same key.
+bool encrypt_and_tag(const uint8_t key[16], const uint8_t *nonce, size_t nonce_len, const uint8_t *aad, size_t aad_len,
+                     const uint8_t *plaintext, size_t len, uint8_t *ciphertext, uint8_t *tag, size_t tag_len);
+
 }  // namespace esphome::aes_ccm
