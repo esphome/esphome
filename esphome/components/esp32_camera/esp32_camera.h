@@ -4,6 +4,7 @@
 
 #include <array>
 #include <atomic>
+#include <type_traits>
 #include <esp_camera.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
@@ -15,6 +16,9 @@
 #ifdef USE_I2C
 #include "esphome/components/i2c/i2c_bus.h"
 #endif  // USE_I2C
+#ifdef USE_ESP32_CAMERA_RESOLUTION_SELECT
+#include "esphome/components/select/select.h"
+#endif
 
 namespace esphome::esp32_camera {
 
@@ -201,26 +205,6 @@ class ESP32Camera final : public camera::Camera {
   /* -- test */
   void set_test_pattern(bool test_pattern) { this->test_pattern_ = test_pattern; }
   /* -- framerates */
-  /* values in use, for the switch, number and select entities */
-  bool get_vertical_flip() const { return this->vertical_flip_; }
-  bool get_horizontal_mirror() const { return this->horizontal_mirror_; }
-  bool get_aec2() const { return this->aec2_; }
-  bool get_test_pattern() const { return this->test_pattern_; }
-  int get_contrast() const { return this->contrast_; }
-  int get_brightness() const { return this->brightness_; }
-  int get_saturation() const { return this->saturation_; }
-  int get_ae_level() const { return this->ae_level_; }
-  uint32_t get_aec_value() const { return this->aec_value_; }
-  uint8_t get_agc_value() const { return this->agc_value_; }
-  int get_jpeg_quality() const { return this->config_.jpeg_quality; }
-  ESP32SpecialEffect get_special_effect() const { return this->special_effect_; }
-  ESP32WhiteBalanceMode get_wb_mode() const { return this->wb_mode_; }
-  ESP32GainControlMode get_aec_mode() const { return this->aec_mode_; }
-  ESP32GainControlMode get_agc_mode() const { return this->agc_mode_; }
-  ESP32AgcGainCeiling get_agc_gain_ceiling() const { return this->agc_gain_ceiling_; }
-  /// The resolution the driver runs at, as reported after its last successful start. A sensor that cannot do
-  /// the one asked for runs at a smaller one.
-  ESP32CameraFrameSize get_active_frame_size() const { return this->active_frame_size_; }
   void set_max_update_interval(uint32_t max_update_interval) { this->max_update_interval_ = max_update_interval; }
   void set_idle_update_interval(uint32_t idle_update_interval) { this->idle_update_interval_ = idle_update_interval; }
   /* -- frame buffer */
@@ -235,12 +219,25 @@ class ESP32Camera final : public camera::Camera {
     this->capture_callback_.add(std::forward<F>(callback));
   }
 #endif  // USE_ESP32_CAMERA_CAPTURE
-#ifdef USE_ESP32_CAMERA_SELECT
-  /// Called after every successful driver start, when get_active_frame_size() is up to date
-  template<typename F> void add_on_driver_start_callback(F &&callback) {
-    this->driver_start_callback_.add(std::forward<F>(callback));
+#ifdef USE_ESP32_CAMERA_INITIAL_STATE
+  HUB_PUBLISHER(initial_state)
+#endif
+#ifdef USE_ESP32_CAMERA_RESOLUTION_SELECT
+  /// Shows the resolution the driver runs at after each start, which can be smaller than the one asked for
+  SUB_SELECT(resolution)
+#endif
+  /// Call a setter, then send the settings to the sensor: what the switch, number and select entities do.
+  template<typename T> void apply_setting(void (ESP32Camera::*setter)(T), std::type_identity_t<T> value) {
+    (this->*setter)(value);
+    this->update_camera_parameters();
   }
-#endif  // USE_ESP32_CAMERA_SELECT
+  /// As above, for a setter that refuses a value by returning false; nothing is sent then.
+  template<typename T> bool apply_setting(bool (ESP32Camera::*setter)(T), std::type_identity_t<T> value) {
+    if (!(this->*setter)(value))
+      return false;
+    this->update_camera_parameters();
+    return true;
+  }
 
   /* public API (derivated) */
   void setup() override;
@@ -316,10 +313,6 @@ class ESP32Camera final : public camera::Camera {
   /* attributes */
   /* camera configuration */
   camera_config_t config_{};
-  ESP32CameraFrameSize requested_frame_size_{ESP32_CAMERA_SIZE_640X480};
-  // What the driver reported after its last successful start; the requested size until there is one
-  ESP32CameraFrameSize active_frame_size_{ESP32_CAMERA_SIZE_640X480};
-  bool driver_started_{false};
   /* -- image */
   bool vertical_flip_{true};
   bool horizontal_mirror_{true};
@@ -374,9 +367,6 @@ class ESP32Camera final : public camera::Camera {
   uint16_t capture_delay_{0};
   CaptureState capture_state_{CaptureState::CAPTURE_STATE_IDLE};
 #endif  // USE_ESP32_CAMERA_CAPTURE
-#ifdef USE_ESP32_CAMERA_SELECT
-  LazyCallbackManager<void()> driver_start_callback_{};
-#endif  // USE_ESP32_CAMERA_SELECT
   RAMAllocator<camera_fb_t> fb_allocator_{RAMAllocator<camera_fb_t>::ALLOC_INTERNAL};
 };
 

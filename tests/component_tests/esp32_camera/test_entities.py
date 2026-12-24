@@ -1,9 +1,11 @@
-"""Tests for the esp32_camera number entity validation."""
+"""Tests for the esp32_camera switch, number and select platforms."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
+from esphome.components.esp32_camera.select import ENTITIES, RESOLUTION_OPTIONS
 from esphome.config import read_config
 from esphome.core import CORE
 
@@ -36,6 +38,7 @@ NUMBER = """
 number:
   - platform: esp32_camera
     jpeg_quality:
+      id: quality
       name: Quality
 """
 
@@ -56,3 +59,131 @@ def test_jpeg_quality_number_needs_jpeg(
 
     assert (read_config({}) is not None) == valid
     assert ("has no effect" in capsys.readouterr().out) != valid
+
+
+def test_option_labels() -> None:
+    labels = {
+        key: [label(option) for option in table]
+        for key, (_, table, label, _) in ENTITIES.items()
+    }
+    assert labels == {
+        "special_effect": [
+            "None",
+            "Negative",
+            "Grayscale",
+            "Red Tint",
+            "Green Tint",
+            "Blue Tint",
+            "Sepia",
+        ],
+        "wb_mode": ["Auto", "Sunny", "Cloudy", "Office", "Home"],
+        "aec_mode": ["Manual", "Auto"],
+        "agc_mode": ["Manual", "Auto"],
+        "agc_gain_ceiling": ["2x", "4x", "8x", "16x", "32x", "64x", "128x"],
+    }
+    assert RESOLUTION_OPTIONS == [
+        "160x120",
+        "176x144",
+        "240x176",
+        "320x240",
+        "400x296",
+        "640x480",
+        "800x600",
+        "1024x768",
+        "1280x1024",
+        "1600x1200",
+        "1920x1080",
+        "720x1280",
+        "864x1536",
+        "2048x1536",
+        "2560x1440",
+        "2560x1600",
+        "1080x1920",
+        "2560x1920",
+        "1280x720",
+        "2592x1944",
+    ]
+
+
+ENTITIES_YAML = """
+  contrast: 1
+  vertical_flip: false
+  wb_mode: CLOUDY
+  agc_gain_ceiling: 8X
+switch:
+  - platform: esp32_camera
+    vertical_flip:
+      id: flip
+      name: Flip
+    horizontal_mirror:
+      id: mirror
+      name: Mirror
+      inverted: true
+number:
+  - platform: esp32_camera
+    contrast:
+      id: contrast
+      name: Contrast
+    jpeg_quality:
+      id: quality
+      name: Quality
+select:
+  - platform: esp32_camera
+    wb_mode:
+      id: wb
+      name: WB
+    agc_gain_ceiling:
+      id: ceiling
+      name: Ceiling
+"""
+
+
+@pytest.mark.parametrize(
+    ("resolution", "define"),
+    [("", False), ("    resolution:\n      name: Res\n", True)],
+)
+def test_entities_codegen(
+    generate_main: Callable[[str | Path], str],
+    tmp_path: Path,
+    resolution: str,
+    define: bool,
+) -> None:
+    path = tmp_path / "test.yaml"
+    path.write_text(BASE + ENTITIES_YAML + resolution)
+    main_cpp = generate_main(path)
+
+    # The start states come from the camera configuration, inverted switches included
+    for line in (
+        "::flip->restore(false);",
+        "::mirror->restore(false);",
+        "::contrast->publish_state(1);",
+        "::quality->publish_state(10);",
+        "::wb->publish_state(size_t{2});",
+        "::ceiling->publish_state(size_t{2});",
+        "cam->set_initial_state_publisher(",
+        "::cam->apply_setting(&esp32_camera::ESP32Camera::set_vertical_flip, state);",
+        "::cam->apply_setting(&esp32_camera::ESP32Camera::set_contrast, static_cast<int>(value));",
+        "if (::cam->apply_setting(&esp32_camera::ESP32Camera::set_jpeg_quality, static_cast<int>(value)))",
+        (
+            "::cam->apply_setting(&esp32_camera::ESP32Camera::set_wb_mode, "
+            "static_cast<esp32_camera::ESP32WhiteBalanceMode>(index));"
+        ),
+    ):
+        assert line in main_cpp, line
+    assert ("cam->set_resolution_select(" in main_cpp) == define
+    defines = {d.name for d in CORE.defines}
+    assert "USE_ESP32_CAMERA_INITIAL_STATE" in defines
+    assert ("USE_ESP32_CAMERA_RESOLUTION_SELECT" in defines) == define
+
+
+def test_no_entities_no_defines(
+    generate_main: Callable[[str | Path], str], tmp_path: Path
+) -> None:
+    path = tmp_path / "test.yaml"
+    path.write_text(BASE)
+    main_cpp = generate_main(path)
+
+    assert "initial_state_publisher" not in main_cpp
+    defines = {d.name for d in CORE.defines}
+    assert "USE_ESP32_CAMERA_INITIAL_STATE" not in defines
+    assert "USE_ESP32_CAMERA_RESOLUTION_SELECT" not in defines
