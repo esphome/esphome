@@ -1,0 +1,44 @@
+sx126x:
+  id: homematicip_radio
+  cs_pin: ${cs_pin}
+  rst_pin: ${rst_pin}
+  busy_pin: ${busy_pin}
+  dio1_pin: ${dio1_pin}
+  hw_version: sx1262
+  rf_switch: true
+  modulation: FSK
+  frequency: 868.3MHz
+  bitrate: 9993
+  deviation: 19kHz
+  bandwidth: 117_3kHz
+  sync_value: [0xE9, 0xCA, 0xE9, 0xCA]
+  cc1101_framing: true
+
+packet_interface:
+  - platform: sx126x
+    id: homematicip_link
+    sx126x_id: homematicip_radio
+    max_packet_size: 61
+
+time:
+  - platform: host
+    id: homematicip_time
+
+homematicip:
+  id: homematicip_hub
+  packet_interface: homematicip_link
+  time_id: homematicip_time
+  network_key: 7E1C93A05BD2468F0E39C7614DB8F225
+  devices:
+    - id: homematicip_light
+      qr_code: XX01SG3014F711A000000000000001DLK00112233445566778899AABBCCDDEEFF
+    - id: homematicip_other_light
+      qr_code: XX01SG3014F711A000000000000002DLKFFEEDDCCBBAA99887766554433221100
+
+switch:
+  - platform: homematicip
+    homematicip_device_id: homematicip_light
+    name: Office light
+  - platform: homematicip
+    homematicip_device_id: homematicip_other_light
+    name: Kitchen light

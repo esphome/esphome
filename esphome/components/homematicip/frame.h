@@ -1,0 +1,78 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+#include "esphome/core/helpers.h"
+
+namespace esphome::homematicip {
+
+using Key = std::array<uint8_t, 16>;
+using Nonce = std::array<uint8_t, 13>;
+
+static constexpr size_t MIC_SIZE = 4;
+
+/// The kinds of frames that devices and access points exchange directly.
+enum class Content : uint8_t {
+  CONTENT_APPLICATION = 0,
+  CONTENT_NETWORK_MANAGEMENT = 1,
+  CONTENT_COUNTER = 4,
+};
+
+/// A frame as the radio sends it, except for the scrambling. It has 3 bytes of flags, the source and the destination.
+/// An encrypted frame goes on with a counter and an integrity code. The payload is last. An acknowledgement is only the
+/// source and the destination of the acknowledged frame.
+class Frame {
+ public:
+  static constexpr size_t MAX_SIZE = 61;
+
+  Frame() = default;
+  static Frame acknowledgement(const Frame &frame);
+  static Frame plain(uint32_t source, uint32_t destination, Content content, std::span<const uint8_t> payload);
+  static Frame encrypted(uint32_t source, uint32_t destination, Content content, std::span<const uint8_t> payload,
+                         uint32_t counter, const Key &network_key);
+
+  /// Takes a packet from the radio. False for frames that are not meant for direct reception, such as routed ones.
+  bool decode(std::span<const uint8_t> packet);
+  /// The packet for the radio, written to the buffer.
+  std::span<const uint8_t> encode(std::span<uint8_t, MAX_SIZE> buffer) const;
+  /// Decrypts the payload. False if the integrity code does not match the key.
+  bool decrypt(const Key &network_key);
+
+  bool is_acknowledgement() const { return this->size_ == ACKNOWLEDGEMENT_SIZE; }
+  bool is_encrypted() const { return (this->data_[0] & SECURITY_MASK) != 0; }
+  /// The sender also acknowledges the frame it received before, instead of sending an acknowledgement of its own.
+  bool acknowledges() const { return (this->data_[1] & FLAG_ACKNOWLEDGES) != 0; }
+  Content content() const { return static_cast<Content>(this->data_[0] & CONTENT_MASK); }
+  uint32_t source() const { return this->address_(this->is_acknowledgement() ? 0 : 3); }
+  uint32_t destination() const { return this->address_(this->is_acknowledgement() ? 3 : 6); }
+  uint32_t counter() const { return encode_value<uint32_t>(&this->data_[COUNTER_OFFSET]); }
+  std::span<const uint8_t> payload() const;
+  size_t size() const { return this->size_; }
+
+ protected:
+  static constexpr size_t ACKNOWLEDGEMENT_SIZE = 6;
+  static constexpr size_t HEADER_SIZE = 9;
+  static constexpr size_t COUNTER_OFFSET = HEADER_SIZE;
+  static constexpr size_t MIC_OFFSET = COUNTER_OFFSET + 4;
+  static constexpr size_t SECURED_HEADER_SIZE = MIC_OFFSET + MIC_SIZE;
+  static constexpr uint8_t SECURITY_MASK = 0x30;
+  static constexpr uint8_t CONTENT_MASK = 0x0F;
+  static constexpr uint8_t FLAG_ACKNOWLEDGES = 0x01;
+
+  Frame(uint8_t control, uint32_t source, uint32_t destination, size_t offset, std::span<const uint8_t> payload);
+  uint32_t address_(size_t offset) const {
+    return encode_uint24(this->data_[offset], this->data_[offset + 1], this->data_[offset + 2]);
+  }
+  Nonce nonce_() const;
+
+  std::array<uint8_t, MAX_SIZE> data_{};
+  uint8_t size_{0};
+};
+
+/// Encrypts data in place and returns the integrity code. Never use a nonce twice with the same key.
+std::array<uint8_t, MIC_SIZE> encrypt(const Key &key, const Nonce &nonce, std::span<uint8_t> data);
+
+}  // namespace esphome::homematicip
