@@ -1,3 +1,4 @@
+import math
 import struct
 
 import esphome.codegen as cg
@@ -34,6 +35,10 @@ SENSOR_MAP_TYPES = {
     CONF_BAYESIAN: SensorMapType.BINARY_SENSOR_MAP_TYPE_BAYESIAN,
 }
 
+# Smallest positive normal C++ float (float32). Nonzero values below it are
+# subnormals, and multiplying one by another underflows back to zero.
+_FLOAT32_MIN_NORMAL = 2.0**-126
+
 entry_one_parameter = {
     cv.Required(CONF_BINARY_SENSOR): cv.use_id(binary_sensor.BinarySensor),
     cv.Required(CONF_VALUE): cv.float_,
@@ -45,13 +50,25 @@ def _probability(value):
     # which is zero for some sensor state when any probability sits exactly on
     # 0 or 1 - the sensor would publish NaN. The generated code stores them as
     # C++ floats, so values that only survive as Python doubles (1e-46,
-    # 0.99999999) must be rejected too: they round to 0.0f / 1.0f.
+    # 0.99999999) must be rejected too: they round to 0.0f / 1.0f. Subnormal
+    # float32s (1e-45) pass an endpoint check but underflow the products of the
+    # denominator back to zero, so only normal float32s are usable.
+    if isinstance(value, float) and not math.isfinite(value):
+        # float_range would report NaN as "value must be higher than 0",
+        # which reads like a bounds problem rather than a NaN input
+        raise cv.Invalid(f"{value} is not a usable finite probability")
     value = cv.float_range(min=0, max=1, min_included=False, max_included=False)(value)
     rounded = struct.unpack("f", struct.pack("f", value))[0]
     if rounded in (0.0, 1.0):
         raise cv.Invalid(
             f"{value} rounds to {rounded} as a C++ float; "
             "pick a value strictly inside (0, 1)"
+        )
+    if rounded < _FLOAT32_MIN_NORMAL:
+        raise cv.Invalid(
+            f"{value} rounds to the subnormal C++ float {rounded}, "
+            "which underflows to zero in the update; pick a value of at "
+            "least 1.2e-38"
         )
     return value
 

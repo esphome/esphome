@@ -94,6 +94,63 @@ def test_prior_rounding_to_the_float32_endpoints_is_rejected(prior: float) -> No
         )
 
 
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        pytest.param("prob_given_true", 1e-45, id="given_true_subnormal"),
+        pytest.param("prob_given_false", 1e-45, id="given_false_subnormal"),
+    ],
+)
+def test_subnormal_probabilities_are_rejected(key: str, value: float) -> None:
+    """A subnormal float32 likelihood passes an endpoint check but the
+    denominator's products underflow back to zero, publishing NaN anyway."""
+    observation = {
+        "binary_sensor": "bs1",
+        "prob_given_true": 0.8,
+        "prob_given_false": 0.2,
+    }
+    observation[key] = value
+    with pytest.raises(cv.Invalid, match="subnormal"):
+        cv.Schema(entry_bayesian_parameters)(observation)
+
+
+def test_subnormal_prior_is_rejected() -> None:
+    with pytest.raises(cv.Invalid, match="subnormal"):
+        CONFIG_SCHEMA(
+            {
+                "type": "bayesian",
+                "name": "Bayes",
+                "prior": 1e-45,
+                "observations": [
+                    {
+                        "binary_sensor": "bs1",
+                        "prob_given_true": 0.8,
+                        "prob_given_false": 0.2,
+                    }
+                ],
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        pytest.param("prob_given_true", float("nan"), id="given_true_nan"),
+        pytest.param("prob_given_false", float("nan"), id="given_false_nan"),
+    ],
+)
+def test_nan_probabilities_get_a_probability_error(key: str, value: float) -> None:
+    """NaN must be reported as an unusable probability, not a range error."""
+    observation = {
+        "binary_sensor": "bs1",
+        "prob_given_true": 0.8,
+        "prob_given_false": 0.2,
+    }
+    observation[key] = value
+    with pytest.raises(cv.Invalid, match="finite probability"):
+        cv.Schema(entry_bayesian_parameters)(observation)
+
+
 def test_accepts_probabilities_strictly_between_0_and_1() -> None:
     config = CONFIG_SCHEMA(
         {
