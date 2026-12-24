@@ -26,10 +26,10 @@ from tests.component_tests.network import sdkconfig_option
         "wifi_rx_buffers",
     ),
     [
-        ("high_perf_wifi_psram.yaml", 512000, 512, 512, True, 512),
+        ("high_perf_wifi_psram.yaml", 128000, 512, 512, True, 512),
         ("high_perf_wifi_no_psram.yaml", 65534, 64, 64, None, 64),
         # dual builds keep wifi's sizes; the ethernet component moves frames to PSRAM
-        ("high_perf_wifi_ethernet_psram.yaml", 512000, 512, 512, True, 512),
+        ("high_perf_wifi_ethernet_psram.yaml", 128000, 512, 512, True, 512),
         ("high_perf_ethernet_no_psram.yaml", 16384, 64, 32, None, None),
         # ethernet only with PSRAM guaranteed: the cell the guard exists for
         ("high_perf_ethernet_psram.yaml", 16384, 64, 32, None, None),
