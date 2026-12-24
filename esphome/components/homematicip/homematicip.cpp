@@ -34,24 +34,9 @@ static constexpr uint8_t ANSWER_REQUESTED = 0x80;
 static constexpr uint8_t TYPE_MASK = 0x3F;
 static constexpr uint8_t TYPE_ANSWER = 2;
 static constexpr uint8_t TYPE_STATUS = 5;
-static constexpr uint8_t TYPE_COMMAND = 6;
-static constexpr uint8_t TYPE_STATUS_REQUEST = 33;
 // The third one
 static constexpr uint8_t ANSWER_OK = 0;
 static constexpr uint8_t ANSWER_ERROR = 0x80;
-static constexpr uint8_t COMMAND_SET_LEVEL = 2;
-static constexpr uint8_t STATUS_CONFIRMS_COMMAND = 0x20;
-static constexpr uint8_t STATUS_FORMAT_MASK = 0x03;
-static constexpr uint8_t STATUS_FORMAT_ONE_TYPE = 2;
-
-static constexpr uint8_t LEVEL_OFF = 0;
-static constexpr uint8_t LEVEL_ON = 200;  // In steps of 0.5 %
-static constexpr uint8_t VALUE_TYPE_BINARY = 8;
-static constexpr uint8_t VALUE_ON_MASK = 0xC0;
-
-// This channel reports the relay; commands go to the next one
-static constexpr uint8_t CHANNEL_RELAY_STATE = 3;
-static constexpr uint8_t CHANNEL_RELAY_COMMAND = 4;
 
 // Devices expect the reply to a frame 7 to 13 ms after it
 static constexpr uint32_t REPLY_DELAY_MS = 6;
@@ -73,25 +58,12 @@ static constexpr uint32_t FRAME_OVERHEAD = 15;
 // The 868 MHz band may be used for 1 % of the time, that is 36 s in an hour: 30 s regained and 6 s at once, of which
 // the last frame may need more than was left
 static constexpr uint32_t MAX_AIRTIME_MS = 5900;
-// Enough for all tries of a command
-static constexpr uint32_t COMMAND_AIRTIME_MS = 200;
 static constexpr uint32_t AIRTIME_DIVISOR = 120;
 
 // The counter limit is written to flash once for so many frames. A restart skips the rest of them.
 static constexpr uint32_t COUNTER_BLOCK = 50;
 
 static bool reached(uint32_t now, uint32_t time) { return static_cast<int32_t>(now - time) >= 0; }
-
-void Device::set_relay(bool on) {
-  this->relay_target_ = on;
-  this->request_(Task::TASK_RELAY);
-}
-
-void Device::publish_relay_(bool on) {
-#ifdef USE_SWITCH
-  PUBLISH_STATE(this->relay_switch_, on);
-#endif
-}
 
 void HomematicIP::setup() {
   // With another network key, and so another address, all counters are new
@@ -104,13 +76,8 @@ void HomematicIP::setup() {
         if (data.is_contiguous())
           this->receive_(data.as_span());
       });
-  for (Device *device : this->devices_) {
+  for (Device *device : this->devices_)
     device->request_(Task::TASK_STATUS);
-#ifdef USE_SWITCH
-    if (device->relay_switch_ != nullptr)
-      device->relay_switch_->restore();
-#endif
-  }
 }
 
 void HomematicIP::dump_config() { ESP_LOGCONFIG(TAG, "Homematic IP:\n  Address: 0x%06" PRIX32, this->address_); }
@@ -167,14 +134,12 @@ Frame HomematicIP::make_counter_(Device &device, uint8_t kind, uint32_t last_cou
 Frame HomematicIP::make_task_(Device &device, Task task) {
   if (task == Task::TASK_COUNTER)
     return this->make_counter_(device, COUNTER_REQUEST, device.counter_);
-  StaticVector<uint8_t, 5> message;
+  Message message;
   if (task == Task::TASK_ANSWER) {
     message = {TYPE_ANSWER, device.answer_sequence_, ANSWER_OK};
-  } else if (task == Task::TASK_RELAY) {
-    message = {ANSWER_REQUESTED | TYPE_COMMAND, ++device.sequence_, COMMAND_SET_LEVEL, CHANNEL_RELAY_COMMAND,
-               device.relay_target_ ? LEVEL_ON : LEVEL_OFF};
   } else {
-    message = {ANSWER_REQUESTED | TYPE_STATUS_REQUEST, ++device.sequence_, CHANNEL_RELAY_STATE};
+    message = device.make_message(task, ++device.sequence_);
+    message[0] |= ANSWER_REQUESTED;
   }
   return this->seal_(device, Content::CONTENT_APPLICATION, message);
 }
@@ -210,7 +175,7 @@ bool HomematicIP::send_(const Frame &frame) {
   const auto packet = frame.encode(buffer);
   if (!this->interface_->send_to_interface(packet_interface::PacketBuffer(packet.data(), packet.size()), {}))
     return false;
-  this->airtime_ms_ += ((frame.size() + FRAME_OVERHEAD) * 8 + 9) / 10;
+  this->airtime_ms_ += ((packet.size() + FRAME_OVERHEAD) * 8 + 9) / 10;
   return true;
 }
 
@@ -254,16 +219,13 @@ void HomematicIP::receive_pairing_request_(const Frame &frame, uint32_t now) {
 
 void HomematicIP::pair(uint32_t number, const std::string &code) {
   auto *const device = std::ranges::find(this->devices_, this->address_ + number, &Device::address_);
-  if (device == this->devices_.end()) {
-    ESP_LOGE(TAG, "Device %" PRIu32 " is not in the configuration", number);
-    return;
-  }
   // 4 characters, "SG", 24 hexadecimal digits, "DLK" and 32 of them
   Sgtin sgtin;
   Key key;
-  if (code.size() < 65 || parse_hex(&code[6], 24, sgtin.data(), sizeof(Sgtin)) != 24 ||
+  if (device == this->devices_.end() || code.size() < 65 ||
+      parse_hex(&code[6], 24, sgtin.data(), sizeof(Sgtin)) != 24 ||
       parse_hex(&code[33], 32, key.data(), sizeof(Key)) != 32) {
-    ESP_LOGE(TAG, "This is not the text of the QR code on a Homematic IP device");
+    ESP_LOGE(TAG, "Device %" PRIu32 " is not in the configuration, or this is not the text of its QR code", number);
     return;
   }
   ESP_LOGI(TAG, "Device %" PRIu32 ": waiting for it to ask to be paired", number);
@@ -362,32 +324,12 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
   if (type == TYPE_ANSWER) {
     if (this->exchange_.device == &device && payload[1] == device.sequence_)
       this->finish_exchange_(payload[2] < ANSWER_ERROR);
-  } else if (type == TYPE_STATUS) {
-    this->receive_status_(device, payload);
+  } else if (type == TYPE_STATUS && device.receive_status(payload, this->current_task_(device))) {
+    this->finish_exchange_(true);
   }
   if ((payload[0] & ANSWER_REQUESTED) != 0) {
     device.answer_sequence_ = payload[1];
     device.request_(Task::TASK_ANSWER);
-  }
-}
-
-// After the sequence number: flags, the signal strength at the device, then values. Each value has a type and a
-// channel, and the flags say which of the two is given only once, before all values.
-void HomematicIP::receive_status_(Device &device, std::span<const uint8_t> payload) {
-  if (payload.size() < 7)
-    return;
-  // A late confirmation can be that of an earlier command
-  if (this->current_task_(device) == Task::TASK_RELAY && (payload[2] & STATUS_CONFIRMS_COMMAND) != 0 &&
-      ((payload[6] & VALUE_ON_MASK) != 0) == this->exchange_.relay)
-    this->finish_exchange_(true);
-  if ((payload[2] & STATUS_FORMAT_MASK) != STATUS_FORMAT_ONE_TYPE || payload[4] != VALUE_TYPE_BINARY)
-    return;  // It does not contain the relay
-  for (size_t i = 5; i + 1 < payload.size(); i += 2) {
-    if (payload[i] != CHANNEL_RELAY_STATE)
-      continue;
-    device.publish_relay_((payload[i + 1] & VALUE_ON_MASK) != 0);
-    if (this->current_task_(device) == Task::TASK_STATUS)
-      this->finish_exchange_(true);
   }
 }
 
@@ -410,8 +352,8 @@ void HomematicIP::finish_exchange_(bool accepted) {
   device.requested_ |= this->exchange_.others;
   if (!accepted) {
     ESP_LOGW(TAG, "Device %" PRIu32 ": it refused a command", this->number_(device));
-  } else if (this->exchange_.task == Task::TASK_RELAY) {
-    device.publish_relay_(this->exchange_.relay);  // The device reports its new state only seconds later
+  } else if (this->exchange_.task == Task::TASK_COMMAND) {
+    device.command_accepted();
   }
 }
 
@@ -439,19 +381,17 @@ bool HomematicIP::start_exchange_(uint32_t now) {
     const Task task = device->next_task_();
     if (task == Task::TASK_NONE)
       continue;
-    const bool is_command = (device->requested_ & static_cast<uint8_t>(Task::TASK_RELAY)) != 0;
-    // Recorded frames can cause the rest, so that must not use up the airtime for commands
-    if (!this->has_airtime_(is_command ? MAX_AIRTIME_MS - COMMAND_AIRTIME_MS : MAX_AIRTIME_MS / 2) ||
-        !this->prepare_counter_()) {
+    const bool is_command = (device->requested_ & static_cast<uint8_t>(Task::TASK_COMMAND)) != 0;
+    // A command needs up to 200 ms for all its tries. Recorded frames can cause the rest, so that leaves some for it.
+    if (!this->has_airtime_(is_command ? MAX_AIRTIME_MS - 200 : MAX_AIRTIME_MS / 2) || !this->prepare_counter_()) {
       if (is_command) {
-        ESP_LOGW(TAG, "Device %" PRIu32 ": not switched, as the time is not known or the airtime of 1 %% is used up",
+        ESP_LOGW(TAG, "Device %" PRIu32 ": command dropped, as the time is not known or the airtime of 1 %% is used up",
                  this->number_(*device));
       }
       device->requested_ = static_cast<uint8_t>(Task::TASK_STATUS);  // The rest would come too late
       continue;
     }
     this->exchange_ = {.device = device, .frame = this->make_task_(*device, task), .at = now, .task = task};
-    this->exchange_.relay = device->relay_target_;
     this->exchange_.others = std::exchange(device->requested_, 0) & ~static_cast<uint8_t>(task);
     return true;
   }

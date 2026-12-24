@@ -1,8 +1,5 @@
 #pragma once
 
-#include <array>
-#include <cstdint>
-#include <span>
 #include <string>
 
 #include "esphome/components/packet_interface/packet_interface.h"
@@ -12,43 +9,42 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/preferences.h"
 #include "frame.h"
-#ifdef USE_SWITCH
-#include "esphome/components/switch/switch.h"
-#endif
 
 namespace esphome::homematicip {
 
 /// The unique number of a device
 using Sgtin = std::array<uint8_t, 12>;
+/// The payload of an application frame: its type, a sequence number, and what belongs to the type
+using Message = StaticVector<uint8_t, 5>;
 
 /// What the access point sends to a device, the most urgent first. Also used as bits.
 enum class Task : uint8_t {
   TASK_NONE = 0,
   TASK_COUNTER = 1,
   TASK_ANSWER = 2,
-  TASK_RELAY = 4,
+  TASK_COMMAND = 4,
   TASK_STATUS = 8,
 };
 
-/// A light switch.
-class Device final {
+/// The connection to a device. Each kind of device has a class of its own, which knows what the messages mean.
+class Device {
  public:
   Device(uint32_t address, uint32_t type) : address_(address), type_(type) {}
 
-  /// Sent as soon as possible. The switch entity changes when the device confirms it.
-  void set_relay(bool on);
-#ifdef USE_SWITCH
-  SUB_SWITCH(relay)
-#endif
-
  protected:
   friend class HomematicIP;
+  /// For the command or the status request
+  virtual Message make_message(Task task, uint8_t sequence) = 0;
+  /// Returns whether the status is what the task waits for.
+  virtual bool receive_status(std::span<const uint8_t> status, Task task) = 0;
+  /// The device reports its new state only seconds later.
+  virtual void command_accepted() = 0;
+
   void request_(Task task) { this->requested_ |= static_cast<uint8_t>(task); }
   Task next_task_() const {
     const uint8_t most_urgent = this->requested_ & -this->requested_;  // The lowest bit
     return this->requested_ != 0 && !this->verified_ ? Task::TASK_COUNTER : static_cast<Task>(most_urgent);
   }
-  void publish_relay_(bool on);
 
   /// Chosen by the access point, which tells it to the device when they are paired.
   const uint32_t address_;
@@ -64,7 +60,6 @@ class Device final {
   /// Of the message from the device that has to be answered
   uint8_t answer_sequence_{0};
   uint8_t failures_{0};
-  bool relay_target_{false};
   /// The device sent the challenge back since the start, so its counter is known. Until then, its frames may be
   /// recordings, and it may ignore commands.
   bool verified_{false};
@@ -100,15 +95,12 @@ class HomematicIP final : public Component {
     uint8_t others{0};
     Step step{Step::STEP_SEND};
     uint8_t sends{0};
-    /// What the relay is switched to
-    bool relay{false};
   };
 
   void receive_(std::span<const uint8_t> packet);
   void receive_pairing_request_(const Frame &frame, uint32_t now);
   void receive_from_device_(Device &device, Frame &frame, uint32_t now);
   void receive_application_(Device &device, std::span<const uint8_t> payload);
-  void receive_status_(Device &device, std::span<const uint8_t> payload);
   void receive_acknowledgement_(const Device &device, uint32_t now);
 
   void accept_pairing_(const Frame &frame, uint32_t now);

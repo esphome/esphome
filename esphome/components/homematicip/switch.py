@@ -1,15 +1,21 @@
 import esphome.codegen as cg
 from esphome.components import switch
 import esphome.config_validation as cv
+from esphome.const import CONF_RESTORE_MODE
 from esphome.types import ConfigType
 
-from . import CONF_HOMEMATICIP_DEVICE_ID, Device
+from . import CONF_HOMEMATICIP_DEVICE_ID, LightSwitch
 
 DEPENDENCIES = ["homematicip"]
 
 CONFIG_SCHEMA = switch.switch_schema(
     switch.ApplySwitch, default_restore_mode="DISABLED"
-).extend({cv.GenerateID(CONF_HOMEMATICIP_DEVICE_ID): cv.use_id(Device)})
+).extend(
+    {
+        cv.GenerateID(CONF_HOMEMATICIP_DEVICE_ID): cv.use_id(LightSwitch),
+        cv.Optional(CONF_RESTORE_MODE): cv.invalid("The device keeps its state itself"),
+    }
+)
 
 
 async def to_code(config: ConfigType) -> None:

@@ -1,7 +1,5 @@
 """Tests for the configuration of the homematicip component."""
 
-import re
-
 import pytest
 
 from esphome import config_validation as cv
@@ -11,19 +9,6 @@ import esphome.final_validate as fv
 
 KEY = "7E1C93A05BD2468F0E39C7614DB8F225"
 MODEL = "bosch_light_control"
-
-
-def _suggested_key() -> str:
-    with pytest.raises(cv.Invalid) as error:
-        homematicip.CONFIG_SCHEMA({"devices": [{"number": 1, "model": MODEL}]})
-    return re.search(r"network_key: ([0-9a-f]{32})\n", str(error.value.msg))[1]
-
-
-def test_a_missing_network_key_suggests_a_new_one_each_time() -> None:
-    first, second = _suggested_key(), _suggested_key()
-    assert first != second
-    config = {"network_key": first, "devices": [{"number": 1, "model": MODEL}]}
-    assert homematicip.CONFIG_SCHEMA(config)["network_key"] == first.upper()
 
 
 @pytest.mark.parametrize(
@@ -49,15 +34,15 @@ def test_the_model_is_required_and_known() -> None:
     [
         ({"id": ID("link"), "max_packet_size": 61}, None),
         ({"id": ID("link"), "max_packet_size": 60}, "at least 61"),
-        ({"id": ID("link"), "max_packet_size": 61, "addressing": {}}, "without layers"),
+        ({"id": ID("link"), "max_packet_size": 61, "addressing": {}}, "no layers"),
         (
             {"id": ID("link"), "max_packet_size": 61, "reliability": {}},
-            "without layers",
+            "no layers",
         ),
         # The id of a peer
         (
             {"id": ID("radio"), "addressing": {"peers": [{"id": ID("link")}]}},
-            "without layers",
+            "no layers",
         ),
     ],
 )

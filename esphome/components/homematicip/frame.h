@@ -50,7 +50,6 @@ class Frame {
   uint32_t destination() const { return this->address_(this->is_acknowledgement() ? 3 : 6); }
   uint32_t counter() const { return encode_value<uint32_t>(&this->data_[COUNTER_OFFSET]); }
   std::span<const uint8_t> payload() const;
-  size_t size() const { return this->size_; }
 
  protected:
   static constexpr size_t ACKNOWLEDGEMENT_SIZE = 6;

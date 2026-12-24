@@ -1,7 +1,6 @@
 """An access point for Homematic IP devices, which are paired with the key on their label."""
 
 import hmac
-import secrets
 
 from esphome import automation
 import esphome.codegen as cg
@@ -25,7 +24,7 @@ from esphome.const import (
 from esphome.core import HexInt
 from esphome.types import ConfigType
 
-AUTO_LOAD = ["aes_ccm"]
+AUTO_LOAD = ["aes_ccm", "switch"]
 CODEOWNERS = ["@RaHehl"]
 DEPENDENCIES = ["packet_interface", "time"]
 DOMAIN = "homematicip"
@@ -40,20 +39,9 @@ MAX_PACKET_SIZE = 61
 
 homematicip_ns = cg.esphome_ns.namespace("homematicip")
 HomematicIP = homematicip_ns.class_("HomematicIP", cg.Component)
-Device = homematicip_ns.class_("Device")
+LightSwitch = homematicip_ns.class_("LightSwitch")
 
 _register_device = cg.slot_list("HOMEMATICIP_DEVICE_COUNT", "register_device", DOMAIN)
-
-
-def _suggest_network_key(config: ConfigType) -> ConfigType:
-    """Everyone needs a key of their own, so there is no default but a new one to copy."""
-    if isinstance(config, dict) and config.get(CONF_NETWORK_KEY) is None:
-        raise cv.Invalid(
-            f"'{CONF_NETWORK_KEY}' is required. Here is a new random one for you:\n\n"
-            f"  {CONF_NETWORK_KEY}: {secrets.token_hex(16)}\n",
-            path=[CONF_NETWORK_KEY],
-        )
-    return config
 
 
 def _validate_unique(devices: list[ConfigType]) -> list[ConfigType]:
@@ -62,28 +50,25 @@ def _validate_unique(devices: list[ConfigType]) -> list[ConfigType]:
     return devices
 
 
-CONFIG_SCHEMA = cv.All(
-    _suggest_network_key,
-    cv.Schema(
-        {
-            cv.GenerateID(): cv.declare_id(HomematicIP),
-            cv.GenerateID(CONF_PACKET_INTERFACE): cv.use_id(PacketInterface),
-            cv.GenerateID(CONF_TIME_ID): cv.use_id(time.RealTimeClock),
-            cv.Required(CONF_NETWORK_KEY): cv.sensitive(cv.bind_key),
-            cv.Required(CONF_DEVICES): cv.All(
-                cv.ensure_list(
-                    {
-                        cv.GenerateID(): cv.declare_id(Device),
-                        cv.Required(CONF_NUMBER): cv.int_range(1, MAX_DEVICES),
-                        cv.Required(CONF_MODEL): cv.enum(MODELS, lower=True),
-                    }
-                ),
-                cv.Length(min=1),
-                _validate_unique,
+CONFIG_SCHEMA = cv.Schema(
+    {
+        cv.GenerateID(): cv.declare_id(HomematicIP),
+        cv.GenerateID(CONF_PACKET_INTERFACE): cv.use_id(PacketInterface),
+        cv.GenerateID(CONF_TIME_ID): cv.use_id(time.RealTimeClock),
+        cv.Required(CONF_NETWORK_KEY): cv.sensitive(cv.bind_key),
+        cv.Required(CONF_DEVICES): cv.All(
+            cv.ensure_list(
+                {
+                    cv.GenerateID(): cv.declare_id(LightSwitch),
+                    cv.Required(CONF_NUMBER): cv.int_range(1, MAX_DEVICES),
+                    cv.Required(CONF_MODEL): cv.enum(MODELS, lower=True),
+                }
             ),
-        }
-    ).extend(cv.COMPONENT_SCHEMA),
-)
+            cv.Length(min=1),
+            _validate_unique,
+        ),
+    }
+).extend(cv.COMPONENT_SCHEMA)
 
 
 def _final_validate(config: ConfigType) -> None:
@@ -92,8 +77,7 @@ def _final_validate(config: ConfigType) -> None:
     # The id can also be that of an addressing peer, which has no size
     if layers & link.keys() or link.get(CONF_MAX_PACKET_SIZE, 0) < MAX_PACKET_SIZE:
         raise cv.Invalid(
-            f"Homematic IP needs a packet interface with a '{CONF_MAX_PACKET_SIZE}' of at least {MAX_PACKET_SIZE} and "
-            f"without layers such as '{CONF_ADDRESSING}', which the devices do not know",
+            f"Homematic IP needs a '{CONF_MAX_PACKET_SIZE}' of at least {MAX_PACKET_SIZE} and no layers such as '{CONF_ADDRESSING}'",
             path=[CONF_PACKET_INTERFACE],
         )
 

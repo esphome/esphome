@@ -11,7 +11,7 @@
 #include <unistd.h>
 #include <vector>
 
-#include "esphome/components/homematicip/homematicip.h"
+#include "esphome/components/homematicip/light_switch.h"
 #include "esphome/components/host/preferences.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
@@ -410,7 +410,7 @@ class HomematicIPTest : public ::testing::Test {
     this->create();
   }
   virtual void create() {
-    this->device_ = std::make_unique<Device>(DEVICE, BOSCH_LIGHT_CONTROL);
+    this->device_ = std::make_unique<LightSwitch>(DEVICE, BOSCH_LIGHT_CONTROL);
     this->device_->set_relay_switch(&this->relay_);
     this->hub_ = std::make_unique<HomematicIP>(&this->radio_, &this->clock_, ACCESS_POINT, NETWORK_KEY);
     this->hub_->register_device(this->device_.get());
@@ -465,7 +465,7 @@ class HomematicIPTest : public ::testing::Test {
   FakeSwitch switch_{.radio = this->radio_};
   FakeClock clock_;
   FakeRelay relay_;
-  std::unique_ptr<Device> device_;
+  std::unique_ptr<LightSwitch> device_;
   std::unique_ptr<HomematicIP> hub_;
 };
 
@@ -1053,14 +1053,14 @@ class HomematicIPTwoDevicesTest : public HomematicIPTest {
  protected:
   void create() override {
     HomematicIPTest::create();
-    this->device_2_ = std::make_unique<Device>(DEVICE_2, HMIP_BSM);
+    this->device_2_ = std::make_unique<LightSwitch>(DEVICE_2, HMIP_BSM);
     this->device_2_->set_relay_switch(&this->relay_2_);
     this->hub_->register_device(this->device_2_.get());
   }
 
   FakeSwitch switch_2_{.radio = this->radio_, .label_key = LABEL_KEY_2, .sgtin = SGTIN_2, .type = HMIP_BSM};
   FakeRelay relay_2_;
-  std::unique_ptr<Device> device_2_;
+  std::unique_ptr<LightSwitch> device_2_;
 };
 
 TEST_F(HomematicIPTwoDevicesTest, EachIsPairedAndSwitchedOnItsOwn) {
