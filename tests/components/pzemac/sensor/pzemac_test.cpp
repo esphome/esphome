@@ -5,7 +5,11 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <thread>
+
+#include "esphome/components/logger/logger.h"
+#include "esphome/core/application.h"
 
 namespace esphome::pzemac::testing {
 
@@ -101,6 +105,13 @@ TEST(PZEMACTest, EnabledTimeoutRepeatsZerosAndRecovers) {
   h.expect_zeros();
   EXPECT_FLOAT_EQ(h.energy.value.state, 77881.0f);
 
+  // A rejected reply restarts the silence timer without updating any sensor.
+  h.meter.on_response(READ_REQUEST, SHORT_RESPONSE);
+  h.expect_updates(3, 1);
+  EXPECT_TRUE(h.meter.status_has_warning());
+  EXPECT_FALSE(h.meter.on_no_response(READ_REQUEST));
+  h.expect_updates(3, 1);
+
   h.poll_ok();
   EXPECT_FALSE(h.meter.status_has_warning());
   h.expect_updates(4, 2);
@@ -109,22 +120,35 @@ TEST(PZEMACTest, EnabledTimeoutRepeatsZerosAndRecovers) {
   h.expect_updates(4, 2);
 }
 
-TEST(PZEMACTest, ShortModbusReplyAndExceptionTriggerFallback) {
-  Harness h;
-  h.meter.set_update_interval(1);
-  h.meter.set_zero_on_timeout(true);
-  h.poll_ok();
-  std::this_thread::sleep_for(std::chrono::milliseconds(10));
+TEST(PZEMACTest, RejectedRepliesDoNotPublishFallback) {
+  struct ReplyCase {
+    const char *name;
+    void (*send)(PZEMAC &meter);
+  };
+  const ReplyCase cases[] = {
+      {"short Modbus reply", [](PZEMAC &meter) { meter.on_response(READ_REQUEST, SHORT_RESPONSE); }},
+      {"Modbus exception",
+       [](PZEMAC &meter) { meter.on_error(READ_REQUEST, modbus::ExceptionCode::ILLEGAL_DATA_ADDRESS); }},
+      {"implausible voltage",
+       [](PZEMAC &meter) {
+         auto frame = VALID_FRAME;
+         frame[0] = 4501;
+         meter.on_read_input_registers(0, frame, std::nullopt);
+       }},
+  };
+  for (const auto &test_case : cases) {
+    SCOPED_TRACE(test_case.name);
+    Harness h;
+    h.meter.set_update_interval(1);
+    h.meter.set_zero_on_timeout(true);
+    h.poll_ok();
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
 
-  // Send a self-consistent short PDU through the actual Modbus dispatcher.
-  h.meter.on_response(READ_REQUEST, SHORT_RESPONSE);
-  EXPECT_TRUE(h.meter.status_has_warning());
-  h.expect_updates(2, 1);
-  h.expect_zeros();
-  h.meter.on_error(READ_REQUEST, modbus::ExceptionCode::ILLEGAL_DATA_ADDRESS);
-  h.expect_updates(3, 1);
-  h.expect_zeros();
-  EXPECT_FLOAT_EQ(h.energy.value.state, 77881.0f);
+    test_case.send(h.meter);
+    EXPECT_TRUE(h.meter.status_has_warning());
+    h.expect_updates(1, 1);
+    h.expect_valid_readings();
+  }
 }
 
 TEST(PZEMACTest, TimeoutBeforeFirstValidMeasurement) {
@@ -138,6 +162,31 @@ TEST(PZEMACTest, TimeoutBeforeFirstValidMeasurement) {
   h.expect_updates(1, 0);
   h.expect_zeros();
   EXPECT_FALSE(h.energy.value.has_state());
+}
+
+TEST(PZEMACTest, LogsFirstFailureChangesAndFiveSecondRepeats) {
+  Harness h;
+  auto capture = [](uint32_t now, auto action) {
+    LoopBlockingGuard{nullptr, nullptr, now};
+    const uint32_t baud_rate = logger::global_logger->get_baud_rate();
+    logger::global_logger->set_baud_rate(115200);
+    ::testing::internal::CaptureStdout();
+    action();
+    auto log = ::testing::internal::GetCapturedStdout();
+    logger::global_logger->set_baud_rate(baud_rate);
+    return log;
+  };
+  const auto timeout = [&h] { h.meter.on_no_response(READ_REQUEST); };
+  const auto malformed = [&h] { h.meter.on_response(READ_REQUEST, SHORT_RESPONSE); };
+  const char *timeout_message = "Measurement response timeout";
+  const char *malformed_message = "Ignoring malformed measurement response";
+  EXPECT_NE(capture(0, timeout).find(timeout_message), std::string::npos);
+  EXPECT_EQ(capture(4999, timeout).find(timeout_message), std::string::npos);
+  EXPECT_NE(capture(5000, timeout).find(timeout_message), std::string::npos);
+  EXPECT_NE(capture(5500, malformed).find(malformed_message), std::string::npos);
+  EXPECT_EQ(capture(6000, malformed).find(malformed_message), std::string::npos);
+  h.poll_ok();
+  EXPECT_NE(capture(6500, malformed).find(malformed_message), std::string::npos);
 }
 
 TEST(PZEMACTest, DisabledPollerDoesNotPublishFallback) {
