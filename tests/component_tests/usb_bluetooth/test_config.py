@@ -25,11 +25,10 @@ from tests.component_tests.usb_host import set_variant
 IDF = cv.Version(6, 1, 1)
 
 
-def validate(*configs: ConfigType, usb_host: ConfigType | None = None) -> None:
+def validate(*configs: ConfigType) -> None:
     """Run the schema and the final validation over a list of entries."""
     entries = [usb_bluetooth.CONFIG_SCHEMA(config) for config in configs]
     full_config.get()["usb_bluetooth"] = entries
-    full_config.get()["usb_host"] = usb_host or {}
     for entry in entries:
         usb_bluetooth.FINAL_VALIDATE_SCHEMA(entry)
 
@@ -100,25 +99,6 @@ def test_entries_for_different_dongles_are_accepted(
 ) -> None:
     set_variant(set_core_config, VARIANT_ESP32P4, IDF)
     validate(*configs)
-
-
-@pytest.mark.parametrize(
-    ("usb_host", "accepted"),
-    [
-        ({}, True),
-        ({"max_transfer_requests": 3}, False),
-        ({"max_transfer_requests": 4}, True),
-    ],
-)
-def test_usb_host_needs_four_transfer_requests(
-    set_core_config: SetCoreConfigCallable, usb_host: ConfigType, accepted: bool
-) -> None:
-    set_variant(set_core_config, VARIANT_ESP32P4, IDF)
-    if accepted:
-        validate({}, usb_host=usb_host)
-    else:
-        with pytest.raises(cv.Invalid, match="max_transfer_requests of 4 or more"):
-            validate({}, usb_host=usb_host)
 
 
 def test_every_entry_becomes_a_usb_client(

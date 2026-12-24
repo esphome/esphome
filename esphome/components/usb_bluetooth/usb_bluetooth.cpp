@@ -3,6 +3,7 @@
 
 #include "usb_bluetooth.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 #include "usb/usb_helpers.h"
 
 #include <cstring>
@@ -26,12 +27,11 @@ static constexpr uint16_t OP_READ_LOCAL_NAME = 0x0C14;
 static constexpr uint16_t OP_READ_LOCAL_VERSION = 0x1001;
 static constexpr uint16_t OP_READ_BD_ADDR = 0x1009;
 
-// Bluetooth SIG assigned numbers for the HCI version
-static const char *core_version(uint8_t version) {
-  static constexpr const char *NAMES[] = {"1.0b", "1.1", "1.2", "2.0", "2.1", "3.0", "4.0", "4.1",
-                                          "4.2",  "5.0", "5.1", "5.2", "5.3", "5.4", "6.0", "6.1"};
-  return version < sizeof(NAMES) / sizeof(NAMES[0]) ? NAMES[version] : "?";
-}
+// Bluetooth SIG assigned numbers for the HCI version; a higher one gives the last entry
+PROGMEM_STRING_TABLE(CoreVersionStrings, "1.0b", "1.1", "1.2", "2.0", "2.1", "3.0", "4.0", "4.1", "4.2", "5.0", "5.1",
+                     "5.2", "5.3", "5.4", "6.0", "6.1", "?");
+
+static const LogString *core_version(uint8_t version) { return CoreVersionStrings::get_log_str(version); }
 
 USBBluetooth::FindResult USBBluetooth::find_interface_() {
   const usb_config_desc_t *cfg;
@@ -73,21 +73,13 @@ USBBluetooth::FindResult USBBluetooth::find_interface_() {
   return FindResult::FIND_RESULT_FOUND;
 }
 
-void USBBluetooth::decline_() {
-  const int addr = this->device_addr_;
-  if (addr >= 0 && addr < 128)
-    this->declined_[addr / 32] |= 1u << (addr % 32);
-}
-
 void USBBluetooth::setup() {
   usb_host::USBClient::setup();
   this->command_.reserve(HCI_COMMAND_LENGTH);
 }
 
 void USBBluetooth::on_connected() {
-  const uint32_t generation = this->generation_.fetch_add(1, std::memory_order_acq_rel) + 1;
-  // A device that is closed here is not opened again until it is plugged in again; on_disconnected()
-  // then looks at the next device
+  // usb_host tries the next attached device after one that is closed here
   const FindResult found = this->find_interface_();
   if (found != FindResult::FIND_RESULT_FOUND) {
     if (found == FindResult::FIND_RESULT_ERROR) {
@@ -95,7 +87,6 @@ void USBBluetooth::on_connected() {
     } else {
       ESP_LOGD(TAG, "No Bluetooth controller interface, closing");
     }
-    this->decline_();
     this->disconnect();
     return;
   }
@@ -103,7 +94,6 @@ void USBBluetooth::on_connected() {
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "Claiming interface %u failed: %s", this->intf_, esp_err_to_name(err));
     this->intf_ = 0xFF;
-    this->decline_();
     this->disconnect();
     return;
   }
@@ -114,7 +104,8 @@ void USBBluetooth::on_connected() {
   // A host may send one command before the controller has said how many it takes
   this->command_allowed_.store(true, std::memory_order_release);
   this->command_queued_ = false;
-  if (!this->read_event_(generation)) {
+  this->receiving_.store(true, std::memory_order_release);
+  if (!this->read_event_()) {
     this->finish_probe_(false);
     return;
   }
@@ -141,9 +132,9 @@ bool USBBluetooth::release_interface_() {
 
 void USBBluetooth::disconnect() {
   if (this->intf_ != 0xFF) {
-    // Completions from here on see an old generation and leave the buffers alone
+    // Event reads that complete from here on leave the buffers alone
     if (!this->closing_) {
-      this->generation_.fetch_add(1, std::memory_order_acq_rel);
+      this->receiving_.store(false, std::memory_order_release);
       this->cancel_timeout(COMMAND_TIMEOUT_ID);
       this->pending_opcode_.store(0, std::memory_order_release);
       this->command_queued_ = false;
@@ -166,25 +157,17 @@ void USBBluetooth::on_disconnected() {
     // Released by disconnect()
     this->intf_ = 0xFF;
     ESP_LOGI(TAG, "Bluetooth controller removed");
-    // Another device may have taken a declined device's address meanwhile: look at all again
-    memset(this->declined_, 0, sizeof(this->declined_));
-  } else {
-    // Not a Bluetooth dongle, or refused by the vid/pid filter: not opened again while plugged in
-    this->decline_();
   }
-  // The host library announces a device once, so one plugged in while this client was busy with
-  // another device (claimed or not) was never offered to it. Deferred: the device is still open here.
-  this->defer([this]() { this->try_next_device_(); });
   usb_host::USBClient::on_disconnected();
 }
 
 // USB task. One read is one wMaxPacketSize packet; events are put back together by their own length
 // field, because an event that is a whole number of packets long ends without a short packet.
-bool USBBluetooth::read_event_(uint32_t generation) {
+bool USBBluetooth::read_event_() {
   const bool submitted = this->transfer_in(
       this->evt_ep_,
-      [this, generation](const usb_host::TransferStatus &status) {
-        if (generation != this->generation_.load(std::memory_order_acquire))
+      [this](const usb_host::TransferStatus &status) {
+        if (!this->receiving_.load(std::memory_order_acquire))
           return;
         if (!status.success) {
           // A removed or closed device is handled by the disconnect
@@ -221,7 +204,7 @@ bool USBBluetooth::read_event_(uint32_t generation) {
           case HciEventAssembler::Result::RESULT_INCOMPLETE:
             break;
         }
-        if (!this->read_event_(generation)) {
+        if (!this->read_event_()) {
           this->events_stopped_.store(true, std::memory_order_release);
           this->enable_loop_soon_any_context();
         }
@@ -231,39 +214,6 @@ bool USBBluetooth::read_event_(uint32_t generation) {
     ESP_LOGE(TAG, "Event read not submitted");
   }
   return submitted;
-}
-
-void USBBluetooth::try_next_device_() {
-  // Busy with another device: the scan runs again when that one is closed
-  if (this->state_ != usb_host::USB_CLIENT_INIT) {
-    ESP_LOGD(TAG, "Busy, looking at other devices later");
-    return;
-  }
-  uint8_t addrs[32];
-  int count = 0;
-  const esp_err_t err = usb_host_device_addr_list_fill(sizeof(addrs), addrs, &count);
-  if (err != ESP_OK) {
-    ESP_LOGW(TAG, "Listing devices failed: %s", esp_err_to_name(err));
-    return;
-  }
-  // Addresses are reused: forget declined devices that are gone
-  uint32_t present[4]{};
-  for (int i = 0; i < count; i++) {
-    if (addrs[i] < 128)
-      present[addrs[i] / 32] |= 1u << (addrs[i] % 32);
-  }
-  for (size_t i = 0; i < 4; i++)
-    this->declined_[i] &= present[i];
-  for (int i = 0; i < count; i++) {
-    const uint8_t addr = addrs[i];
-    if (addr < 128 && (this->declined_[addr / 32] & (1u << (addr % 32))) == 0) {
-      // Each device is looked at once, also when the vid/pid filter refuses it
-      this->declined_[addr / 32] |= 1u << (addr % 32);
-      this->on_opened(addr);
-      this->enable_loop();
-      return;
-    }
-  }
 }
 
 void USBBluetooth::send_command_(uint16_t opcode) {
@@ -289,9 +239,10 @@ void USBBluetooth::submit_command_() {
   // A device-recipient class request: wIndex is 0 (Bluetooth Core, USB transport)
   const bool sent = this->control_transfer(
       HCI_COMMAND_REQUEST_TYPE, 0, 0, 0,
-      [this, opcode](const usb_host::TransferStatus &status) {
+      [this](const usb_host::TransferStatus &status) {
         if (!status.success) {
-          ESP_LOGW(TAG, "HCI command 0x%04X not taken (status %u)", opcode, status.error_code);
+          // The command timeout names the command
+          ESP_LOGW(TAG, "HCI command not taken (status %u)", status.error_code);
         }
         this->commands_in_flight_.fetch_sub(1, std::memory_order_acq_rel);
         // A command queued behind this transfer can go now
@@ -316,14 +267,6 @@ void USBBluetooth::loop() {
     this->disconnect();
     return;
   }
-  // A device that could not be opened is left with its address set and is not announced again:
-  // skip it and look at the other ones
-  if (this->state_ == usb_host::USB_CLIENT_INIT && this->device_addr_ >= 0) {
-    this->decline_();
-    this->device_addr_ = -1;
-    this->try_next_device_();
-    work = true;
-  }
   // After process_usb_events_(): a stop caused by removing the dongle is then already a disconnect
   if (this->events_stopped_.exchange(false, std::memory_order_acq_rel) && this->intf_ != 0xFF &&
       this->step_ != ProbeStep::PROBE_STEP_FAILED) {
@@ -346,8 +289,8 @@ void USBBluetooth::loop() {
         this->handle_command_complete_(answer.params, answer.params_len);
       } else if (this->step_ == ProbeStep::PROBE_STEP_READ_NAME) {
         // Read Local Name is a BR/EDR command: an LE-only controller may refuse it and still work
-        ESP_LOGI(TAG, "Controller ready: Bluetooth %s, manufacturer %u, no name", core_version(this->hci_version_),
-                 this->manufacturer_);
+        ESP_LOGI(TAG, "Controller ready: Bluetooth %s, manufacturer %u, no name",
+                 LOG_STR_ARG(core_version(this->hci_version_)), this->manufacturer_);
         this->finish_probe_(true);
       } else {
         ESP_LOGE(TAG, "HCI command 0x%04X failed, status 0x%02X", opcode, answer.status);
@@ -410,7 +353,7 @@ void USBBluetooth::handle_command_complete_(const uint8_t *ret, size_t len) {
         name_len++;
       ESP_LOGI(TAG,
                "Controller ready: Bluetooth %s, manufacturer %u, address %02X:%02X:%02X:%02X:%02X:%02X, name '%.*s'",
-               core_version(this->hci_version_), this->manufacturer_, this->address_[0], this->address_[1],
+               LOG_STR_ARG(core_version(this->hci_version_)), this->manufacturer_, this->address_[0], this->address_[1],
                this->address_[2], this->address_[3], this->address_[4], this->address_[5], static_cast<int>(name_len),
                reinterpret_cast<const char *>(ret));
       this->finish_probe_(true);
@@ -465,9 +408,9 @@ void USBBluetooth::dump_config() {
                 "  Controller: Bluetooth %s, manufacturer %u\n"
                 "  HCI revision: 0x%04X, LMP subversion: 0x%04X\n"
                 "  Address: %02X:%02X:%02X:%02X:%02X:%02X",
-                core_version(this->hci_version_), this->manufacturer_, this->hci_revision_, this->lmp_subversion_,
-                this->address_[0], this->address_[1], this->address_[2], this->address_[3], this->address_[4],
-                this->address_[5]);
+                LOG_STR_ARG(core_version(this->hci_version_)), this->manufacturer_, this->hci_revision_,
+                this->lmp_subversion_, this->address_[0], this->address_[1], this->address_[2], this->address_[3],
+                this->address_[4], this->address_[5]);
 }
 
 }  // namespace esphome::usb_bluetooth
