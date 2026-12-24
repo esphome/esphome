@@ -23,6 +23,18 @@ RESTORE_MODES = TuyaCoverRestoreMode.options(
 
 
 def validate_range(config):
+    # The position maps with (raw - min_value) / (max_value - min_value), so an
+    # empty range divides by zero and a negative min_value underflows the
+    # unsigned position arithmetic.
+    if config[CONF_MIN_VALUE] < 0:
+        raise cv.Invalid(
+            f"min_value ({config[CONF_MIN_VALUE]}) cannot be negative; datapoint values are unsigned"
+        )
+    if config[CONF_MAX_VALUE] == config[CONF_MIN_VALUE]:
+        raise cv.Invalid(
+            f"min_value ({config[CONF_MIN_VALUE]}) cannot equal max_value ({config[CONF_MAX_VALUE]}); "
+            "the position divides by their difference"
+        )
     if config[CONF_MIN_VALUE] > config[CONF_MAX_VALUE]:
         raise cv.Invalid(
             f"min_value ({config[CONF_MIN_VALUE]}) cannot be greater than max_value ({config[CONF_MAX_VALUE]})"

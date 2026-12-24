@@ -34,6 +34,38 @@ COLOR_TYPES = TuyaColorType.options("RGB", "HSV", "RGBHSV")
 
 TuyaLight = tuya_ns.class_("TuyaLight", light.LightOutput, cg.Component)
 
+
+def validate_dimmer_range(config):
+    """Reject dimmer ranges that would divide by zero or invert in the generated code.
+
+    The brightness is mapped with ``value / max_value``, so ``max_value`` of 0 or
+    below cannot produce a usable state, and ``max_value <= min_value`` has no
+    usable span left between the two ends.
+    """
+    min_value = config.get(CONF_MIN_VALUE)
+    max_value = config.get(CONF_MAX_VALUE)
+    if min_value is not None and min_value < 0:
+        raise cv.Invalid(
+            f"min_value ({min_value}) cannot be negative; datapoint values are unsigned"
+        )
+    if max_value is not None and max_value <= 0:
+        raise cv.Invalid(
+            f"max_value ({max_value}) must be greater than 0; it scales the raw "
+            "datapoint value down to a brightness"
+        )
+    if min_value is not None and max_value is not None and max_value <= min_value:
+        raise cv.Invalid(
+            f"max_value ({max_value}) must be greater than min_value ({min_value})"
+        )
+    color_temperature_max_value = config.get(CONF_COLOR_TEMPERATURE_MAX_VALUE)
+    if color_temperature_max_value is not None and color_temperature_max_value <= 0:
+        raise cv.Invalid(
+            f"color_temperature_max_value ({color_temperature_max_value}) must be "
+            "greater than 0; it scales the raw datapoint value down to a mired value"
+        )
+    return config
+
+
 CONFIG_SCHEMA = cv.All(
     light.light_schema(TuyaLight, light.LightType.BRIGHTNESS_ONLY)
     .extend(
@@ -73,6 +105,7 @@ CONFIG_SCHEMA = cv.All(
         CONF_SWITCH_DATAPOINT,
         CONF_COLOR_DATAPOINT,
     ),
+    validate_dimmer_range,
 )
 
 
