@@ -196,11 +196,10 @@ bool auth_decrypt(const uint8_t key[16], const uint8_t *nonce, size_t nonce_len,
     aes.encrypt(x, x);
   }
 
-  // Expected tag U = T XOR S_0[0..m). Constant-time compare with the received tag.
-  uint8_t diff = 0;
+  // Expected tag U = T XOR S_0[0..m)
   for (size_t i = 0; i < m; i++)
-    diff |= static_cast<uint8_t>((x[i] ^ s0[i]) ^ tag[i]);
-  return diff == 0;
+    x[i] ^= s0[i];
+  return constant_time_equals(x, tag, m);
 }
 
 }  // namespace esphome::aes_ccm

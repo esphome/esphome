@@ -40,27 +40,70 @@ TEST(AesCcm, EncryptsOneBlock) {
   EXPECT_EQ(0, memcmp(out, expected, sizeof(out)));
 }
 
-TEST(AesCcm, DecryptsXiaomiShapedVector) {
-  uint8_t out[sizeof(PLAINTEXT_XIAOMI)] = {};
-  EXPECT_TRUE(auth_decrypt(KEY, NONCE_XIAOMI, sizeof(NONCE_XIAOMI), AAD_XIAOMI, sizeof(AAD_XIAOMI), CIPHERTEXT_XIAOMI,
-                           sizeof(CIPHERTEXT_XIAOMI), out, TAG_XIAOMI, sizeof(TAG_XIAOMI)));
-  EXPECT_EQ(0, memcmp(out, PLAINTEXT_XIAOMI, sizeof(PLAINTEXT_XIAOMI)));
+struct KnownVector {
+  const char *name;
+  const uint8_t *key;
+  const uint8_t *nonce;
+  size_t nonce_len;
+  const uint8_t *aad;
+  size_t aad_len;
+  const uint8_t *ciphertext;
+  size_t ct_len;
+  const uint8_t *tag;
+  size_t tag_len;
+  const uint8_t *plaintext;
+};
+
+// NIST SP 800-38C example 1. The length field is wider than 32 bits only with a short nonce.
+namespace {
+const uint8_t NIST_KEY[16] = {0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47,
+                              0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f};
+const uint8_t NIST_NONCE[7] = {0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16};
+const uint8_t NIST_AAD[8] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07};
+const uint8_t NIST_CIPHERTEXT[4] = {0x71, 0x62, 0x01, 0x5b};
+const uint8_t NIST_TAG[4] = {0x4d, 0xac, 0x25, 0x5d};
+const uint8_t NIST_PLAINTEXT[4] = {0x20, 0x21, 0x22, 0x23};
+}  // namespace
+
+TEST(AesCcm, DecryptsKnownVectors) {
+  const KnownVector vectors[] = {
+      {"bthome", KEY, NONCE, sizeof(NONCE), nullptr, 0, CIPHERTEXT, sizeof(CIPHERTEXT), TAG, sizeof(TAG), PLAINTEXT},
+      {"xiaomi", KEY, NONCE_XIAOMI, sizeof(NONCE_XIAOMI), AAD_XIAOMI, sizeof(AAD_XIAOMI), CIPHERTEXT_XIAOMI,
+       sizeof(CIPHERTEXT_XIAOMI), TAG_XIAOMI, sizeof(TAG_XIAOMI), PLAINTEXT_XIAOMI},
+      {"shortest nonce", NIST_KEY, NIST_NONCE, sizeof(NIST_NONCE), NIST_AAD, sizeof(NIST_AAD), NIST_CIPHERTEXT,
+       sizeof(NIST_CIPHERTEXT), NIST_TAG, sizeof(NIST_TAG), NIST_PLAINTEXT},
+  };
+  for (const KnownVector &v : vectors) {
+    SCOPED_TRACE(v.name);
+    uint8_t out[16] = {};
+    EXPECT_TRUE(
+        auth_decrypt(v.key, v.nonce, v.nonce_len, v.aad, v.aad_len, v.ciphertext, v.ct_len, out, v.tag, v.tag_len));
+    EXPECT_EQ(0, memcmp(out, v.plaintext, v.ct_len));
+  }
 }
 
-TEST(AesCcm, RejectsWrongAssociatedData) {
-  uint8_t bad_aad[sizeof(AAD_XIAOMI)];
-  memcpy(bad_aad, AAD_XIAOMI, sizeof(AAD_XIAOMI));
-  bad_aad[0] ^= 0x01;
+// One changed bit in any input fails the tag check
+TEST(AesCcm, RejectsAChangedInput) {
+  uint8_t key[sizeof(KEY)];
+  uint8_t aad[sizeof(AAD_XIAOMI)];
+  uint8_t ciphertext[sizeof(CIPHERTEXT_XIAOMI)];
+  uint8_t tag[sizeof(TAG_XIAOMI)];
+  memcpy(key, KEY, sizeof(key));
+  memcpy(aad, AAD_XIAOMI, sizeof(aad));
+  memcpy(ciphertext, CIPHERTEXT_XIAOMI, sizeof(ciphertext));
+  memcpy(tag, TAG_XIAOMI, sizeof(tag));
+  const struct {
+    const char *name;
+    uint8_t *byte;
+  } changes[] = {{"key", key}, {"aad", aad}, {"ciphertext", ciphertext}, {"tag", tag}};
   uint8_t out[sizeof(PLAINTEXT_XIAOMI)] = {};
-  EXPECT_FALSE(auth_decrypt(KEY, NONCE_XIAOMI, sizeof(NONCE_XIAOMI), bad_aad, sizeof(bad_aad), CIPHERTEXT_XIAOMI,
-                            sizeof(CIPHERTEXT_XIAOMI), out, TAG_XIAOMI, sizeof(TAG_XIAOMI)));
-}
-
-TEST(AesCcm, DecryptsAndAuthenticatesKnownVector) {
-  uint8_t out[sizeof(PLAINTEXT)] = {};
-  EXPECT_TRUE(
-      auth_decrypt(KEY, NONCE, sizeof(NONCE), nullptr, 0, CIPHERTEXT, sizeof(CIPHERTEXT), out, TAG, sizeof(TAG)));
-  EXPECT_EQ(0, memcmp(out, PLAINTEXT, sizeof(PLAINTEXT)));
+  for (const auto &change : changes) {
+    SCOPED_TRACE(change.name);
+    *change.byte ^= 0x01;
+    EXPECT_FALSE(auth_decrypt(key, NONCE_XIAOMI, sizeof(NONCE_XIAOMI), aad, sizeof(aad), ciphertext, sizeof(ciphertext),
+                              out, tag, sizeof(tag)));
+    *change.byte ^= 0x01;
+  }
 }
 
 // RFC 3610 packet vector 1
@@ -77,21 +120,6 @@ TEST(AesCcm, DecryptsSeveralBlocksInPlace) {
     EXPECT_EQ(buf[i], 0x08 + i);
 }
 
-// NIST SP 800-38C example 1. The length field is wider than 32 bits only with a short nonce.
-TEST(AesCcm, DecryptsWithTheShortestNonce) {
-  const uint8_t key[16] = {0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47,
-                           0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f};
-  const uint8_t nonce[7] = {0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16};
-  const uint8_t aad[8] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07};
-  const uint8_t ciphertext[4] = {0x71, 0x62, 0x01, 0x5b};
-  const uint8_t tag[4] = {0x4d, 0xac, 0x25, 0x5d};
-  const uint8_t plaintext[4] = {0x20, 0x21, 0x22, 0x23};
-  uint8_t out[sizeof(plaintext)] = {};
-  EXPECT_TRUE(
-      auth_decrypt(key, nonce, sizeof(nonce), aad, sizeof(aad), ciphertext, sizeof(ciphertext), out, tag, sizeof(tag)));
-  EXPECT_EQ(0, memcmp(out, plaintext, sizeof(plaintext)));
-}
-
 TEST(AesCcm, RejectsSizesOutOfRange) {
   struct Sizes {
     size_t nonce;
@@ -105,15 +133,6 @@ TEST(AesCcm, RejectsSizesOutOfRange) {
         auth_decrypt(KEY, zeros, sizes.nonce, nullptr, 0, CIPHERTEXT, sizeof(CIPHERTEXT), out, zeros, sizes.tag));
     EXPECT_EQ(out[0], 0xEE) << "nonce " << sizes.nonce << " tag " << sizes.tag;
   }
-}
-
-TEST(AesCcm, RejectsTamperedTag) {
-  uint8_t bad_tag[sizeof(TAG)];
-  memcpy(bad_tag, TAG, sizeof(TAG));
-  bad_tag[0] ^= 0x01;
-  uint8_t out[sizeof(PLAINTEXT)] = {};
-  EXPECT_FALSE(auth_decrypt(KEY, NONCE, sizeof(NONCE), nullptr, 0, CIPHERTEXT, sizeof(CIPHERTEXT), out, bad_tag,
-                            sizeof(bad_tag)));
 }
 
 // More than 255 blocks, AAD that does not fit in one block, and the longest tag. The ciphertext is all zeros, so that
@@ -136,23 +155,6 @@ TEST(AesCcm, AuthenticatesLongDataWithEveryTagByte) {
     EXPECT_FALSE(decrypt());
     byte ^= 0x80;
   }
-}
-
-TEST(AesCcm, RejectsTamperedCiphertext) {
-  uint8_t bad_ct[sizeof(CIPHERTEXT)];
-  memcpy(bad_ct, CIPHERTEXT, sizeof(CIPHERTEXT));
-  bad_ct[0] ^= 0x01;
-  uint8_t out[sizeof(PLAINTEXT)] = {};
-  EXPECT_FALSE(auth_decrypt(KEY, NONCE, sizeof(NONCE), nullptr, 0, bad_ct, sizeof(bad_ct), out, TAG, sizeof(TAG)));
-}
-
-TEST(AesCcm, RejectsWrongKey) {
-  uint8_t bad_key[sizeof(KEY)];
-  memcpy(bad_key, KEY, sizeof(KEY));
-  bad_key[0] ^= 0xFF;
-  uint8_t out[sizeof(PLAINTEXT)] = {};
-  EXPECT_FALSE(
-      auth_decrypt(bad_key, NONCE, sizeof(NONCE), nullptr, 0, CIPHERTEXT, sizeof(CIPHERTEXT), out, TAG, sizeof(TAG)));
 }
 
 }  // namespace esphome::aes_ccm::testing
