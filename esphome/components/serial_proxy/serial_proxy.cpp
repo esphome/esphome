@@ -99,7 +99,8 @@ bool SerialProxy::drop_dead_subscriber_() {
   if (this->subscriber_alive_()) {
     return false;
   }
-  ESP_LOGW(TAG, "Previous subscriber disconnected; taking over subscription");
+  ESP_LOGW(TAG, "Previous subscriber of serial proxy [%" PRIu32 "] disconnected; ending its session",
+           this->instance_index_);
   // End the dead client's session first, so its mode cannot leak into what comes next
   this->end_session_();
 #endif
