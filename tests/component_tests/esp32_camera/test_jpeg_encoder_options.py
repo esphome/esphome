@@ -51,9 +51,9 @@ BIG_ENDIAN = "  rgb565_byte_order: big_endian\n"
     ("options", "chroma", "big_endian"),
     [
         (CONVERTED, None, None),
-        (CONVERTED + CHROMA_422, "ESP32_JPEG_CHROMA_422", None),
+        (CONVERTED + CHROMA_422, "CHROMA_422", None),
         (CONVERTED + LITTLE_ENDIAN, None, "false"),
-        (CONVERTED + CHROMA_444 + BIG_ENDIAN, "ESP32_JPEG_CHROMA_444", "true"),
+        (CONVERTED + CHROMA_444 + BIG_ENDIAN, "CHROMA_444", "true"),
     ],
 )
 def test_jpeg_encoder_options_codegen(
@@ -70,36 +70,58 @@ def test_jpeg_encoder_options_codegen(
     if chroma is None:
         assert "set_jpeg_chroma_subsampling" not in main_cpp
     else:
-        assert f"cam->set_jpeg_chroma_subsampling(esp32_camera::{chroma});" in main_cpp
+        assert f"cam->set_jpeg_chroma_subsampling({chroma});" in main_cpp
     if big_endian is None:
         assert "set_rgb565_big_endian" not in main_cpp
     else:
         assert f"cam->set_rgb565_big_endian({big_endian});" in main_cpp
-    assert "USE_ESP32_CAMERA_JPEG_CONVERSION" in {d.name for d in CORE.defines}
+    defines = {d.name for d in CORE.defines}
+    assert "USE_ESP32_CAMERA_JPEG_CONVERSION" in defines
+    assert ("USE_ESP32_CAMERA_JPEG_ENCODER_OPTIONS" in defines) == (
+        chroma is not None or big_endian is not None
+    )
 
 
 @pytest.mark.parametrize(
-    "config",
+    ("config", "message"),
     [
         # Nothing is converted to JPEG
-        {
-            CONF_PIXEL_FORMAT: "JPEG",
-            CONF_JPEG_QUALITY: 10,
-            CONF_JPEG_CHROMA_SUBSAMPLING: "x",
-        },
-        {
-            CONF_PIXEL_FORMAT: "RGB565",
-            CONF_JPEG_QUALITY: 0,
-            CONF_RGB565_BYTE_ORDER: "x",
-        },
+        (
+            {
+                CONF_PIXEL_FORMAT: "JPEG",
+                CONF_JPEG_QUALITY: 10,
+                CONF_JPEG_CHROMA_SUBSAMPLING: "x",
+            },
+            "only applies",
+        ),
+        (
+            {
+                CONF_PIXEL_FORMAT: "RGB565",
+                CONF_JPEG_QUALITY: 0,
+                CONF_RGB565_BYTE_ORDER: "x",
+            },
+            "only applies",
+        ),
         # The byte order only applies to RGB565
-        {
-            CONF_PIXEL_FORMAT: "YUV422",
-            CONF_JPEG_QUALITY: 20,
-            CONF_RGB565_BYTE_ORDER: "x",
-        },
+        (
+            {
+                CONF_PIXEL_FORMAT: "YUV422",
+                CONF_JPEG_QUALITY: 20,
+                CONF_RGB565_BYTE_ORDER: "x",
+            },
+            "only applies",
+        ),
+        # Grayscale has no color to subsample
+        (
+            {
+                CONF_PIXEL_FORMAT: "GRAYSCALE",
+                CONF_JPEG_QUALITY: 20,
+                CONF_JPEG_CHROMA_SUBSAMPLING: "x",
+            },
+            "does nothing",
+        ),
     ],
 )
-def test_jpeg_encoder_options_rejected(config: dict) -> None:
-    with pytest.raises(cv.Invalid, match="only applies"):
+def test_jpeg_encoder_options_rejected(config: dict, message: str) -> None:
+    with pytest.raises(cv.Invalid, match=message):
         validate_jpeg_conversion_options(config)

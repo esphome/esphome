@@ -145,11 +145,10 @@ ENUM_SPECIAL_EFFECT = ESP32SpecialEffect.options(
 )
 
 camera_fb_location_t = cg.global_ns.enum("camera_fb_location_t")
-ESP32JpegChroma = esp32_camera_ns.enum("ESP32JpegChroma")
 ENUM_JPEG_CHROMA = {
-    "4:4:4": ESP32JpegChroma.ESP32_JPEG_CHROMA_444,
-    "4:2:2": ESP32JpegChroma.ESP32_JPEG_CHROMA_422,
-    "4:2:0": ESP32JpegChroma.ESP32_JPEG_CHROMA_420,
+    "4:4:4": cg.global_ns.CHROMA_444,
+    "4:2:2": cg.global_ns.CHROMA_422,
+    "4:2:0": cg.global_ns.CHROMA_420,
 }
 ENUM_RGB565_BYTE_ORDER = {
     "BIG_ENDIAN": True,
@@ -261,11 +260,12 @@ def validate_jpeg_quality(config: ConfigType) -> ConfigType:
     return config
 
 
+def _converts_to_jpeg(config: ConfigType) -> bool:
+    return config[CONF_PIXEL_FORMAT] != "JPEG" and config[CONF_JPEG_QUALITY] != 0
+
+
 def validate_jpeg_conversion_options(config: ConfigType) -> ConfigType:
-    converting = (
-        config.get(CONF_PIXEL_FORMAT, "JPEG") != "JPEG"
-        and config[CONF_JPEG_QUALITY] != 0
-    )
+    converting = _converts_to_jpeg(config)
     for key in (CONF_JPEG_CHROMA_SUBSAMPLING, CONF_RGB565_BYTE_ORDER):
         if key in config and not converting:
             raise cv.Invalid(
@@ -273,6 +273,15 @@ def validate_jpeg_conversion_options(config: ConfigType) -> ConfigType:
                 f"which needs a '{CONF_JPEG_QUALITY}' other than 0",
                 path=[key],
             )
+    if (
+        CONF_JPEG_CHROMA_SUBSAMPLING in config
+        and config[CONF_PIXEL_FORMAT] == "GRAYSCALE"
+    ):
+        raise cv.Invalid(
+            f"'{CONF_JPEG_CHROMA_SUBSAMPLING}' does nothing for the GRAYSCALE pixel format, "
+            "which has no color to subsample",
+            path=[CONF_JPEG_CHROMA_SUBSAMPLING],
+        )
     if CONF_RGB565_BYTE_ORDER in config and config[CONF_PIXEL_FORMAT] != "RGB565":
         raise cv.Invalid(
             f"'{CONF_RGB565_BYTE_ORDER}' only applies to the RGB565 pixel format",
@@ -535,11 +544,13 @@ async def to_code(config: ConfigType) -> None:
         )
 
     cg.add_define("USE_CAMERA")
-    if config[CONF_JPEG_QUALITY] != 0 and config[CONF_PIXEL_FORMAT] != "JPEG":
+    if _converts_to_jpeg(config):
         cg.add_define("USE_ESP32_CAMERA_JPEG_CONVERSION")
     if (chroma := config.get(CONF_JPEG_CHROMA_SUBSAMPLING)) is not None:
+        cg.add_define("USE_ESP32_CAMERA_JPEG_ENCODER_OPTIONS")
         cg.add(var.set_jpeg_chroma_subsampling(chroma))
     if (rgb565_be := config.get(CONF_RGB565_BYTE_ORDER)) is not None:
+        cg.add_define("USE_ESP32_CAMERA_JPEG_ENCODER_OPTIONS")
         cg.add(var.set_rgb565_big_endian(rgb565_be))
     if (window := config.get(CONF_WINDOW)) is not None:
         cg.add_define("USE_ESP32_CAMERA_WINDOW")

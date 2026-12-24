@@ -159,6 +159,13 @@ void ESP32Camera::dump_config() {
 #ifdef USE_ESP32_CAMERA_CAPTURE
   ESP_LOGCONFIG(TAG, "  Capture Delay: %u ms", this->capture_delay_);
 #endif
+#ifdef USE_ESP32_CAMERA_JPEG_ENCODER_OPTIONS
+  ESP_LOGCONFIG(TAG, "  JPEG Encoder: chroma %s, RGB565 %s endian",
+                this->jpeg_chroma_ == CHROMA_444   ? LOG_STR_LITERAL("4:4:4")
+                : this->jpeg_chroma_ == CHROMA_422 ? LOG_STR_LITERAL("4:2:2")
+                                                   : LOG_STR_LITERAL("4:2:0"),
+                this->rgb565_big_endian_ ? LOG_STR_LITERAL("big") : LOG_STR_LITERAL("little"));
+#endif
 
   if (this->init_error_ != ESP_OK) {
     ESP_LOGE(TAG, "  Init Failed: %s", esp_err_to_name(this->init_error_));
@@ -285,11 +292,15 @@ void ESP32Camera::loop() {
     size_t width = fb->width;
     size_t height = fb->height;
     struct timeval timestamp = fb->timestamp;
+#ifdef USE_ESP32_CAMERA_JPEG_ENCODER_OPTIONS
     // The encoder keeps these settings for the whole library, camera_encoder included, so they are only
     // changed around this conversion and put back to the library defaults
     this->set_jpeg_encoder_options_(true);
+#endif
     bool ok = frame2jpg(fb, 100 - this->config_.jpeg_quality, &jpg_buf, &jpg_buf_len);
+#ifdef USE_ESP32_CAMERA_JPEG_ENCODER_OPTIONS
     this->set_jpeg_encoder_options_(false);
+#endif
     // return the original frame buffer to the queue
     xQueueSend(this->framebuffer_return_queue_, &fb, portMAX_DELAY);
     if (!ok) {
@@ -607,24 +618,15 @@ bool ESP32Camera::start_driver_(bool restart) {
     this->config_.frame_size = s->status.framesize;
   return true;
 }
-#ifdef USE_ESP32_CAMERA_JPEG_CONVERSION
+#ifdef USE_ESP32_CAMERA_JPEG_ENCODER_OPTIONS
 // The esp32-camera encoder defaults, restored after the camera's own conversion so that
 // camera_encoder is not affected. Check them again when the library version is bumped.
 static constexpr chroma_t LIBRARY_DEFAULT_CHROMA = CHROMA_420;
 static constexpr bool LIBRARY_DEFAULT_RGB565_BIG_ENDIAN = true;
 
 void ESP32Camera::set_jpeg_encoder_options_(bool configured) {
-  if (this->jpeg_chroma_.has_value()) {
-    chroma_t chroma = LIBRARY_DEFAULT_CHROMA;
-    if (configured && *this->jpeg_chroma_ == ESP32_JPEG_CHROMA_444) {
-      chroma = CHROMA_444;
-    } else if (configured && *this->jpeg_chroma_ == ESP32_JPEG_CHROMA_422) {
-      chroma = CHROMA_422;
-    }
-    jpgSetChroma(chroma);
-  }
-  if (this->rgb565_big_endian_.has_value())
-    jpgSetRgb565BE(configured ? *this->rgb565_big_endian_ : LIBRARY_DEFAULT_RGB565_BIG_ENDIAN);
+  jpgSetChroma(configured ? this->jpeg_chroma_ : LIBRARY_DEFAULT_CHROMA);
+  jpgSetRgb565BE(configured ? this->rgb565_big_endian_ : LIBRARY_DEFAULT_RGB565_BIG_ENDIAN);
 }
 #endif
 bool ESP32Camera::start_framebuffer_task_() {
