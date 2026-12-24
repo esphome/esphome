@@ -158,11 +158,18 @@ TEST(AesCcm, RejectsSizesOutOfRange) {
   };
   const uint8_t zeros[18] = {};
   uint8_t out[sizeof(PLAINTEXT)] = {};
+  uint8_t tag[18];
   for (const Sizes &sizes : {Sizes{6, 4}, Sizes{14, 4}, Sizes{13, 2}, Sizes{13, 5}, Sizes{13, 18}}) {
     memset(out, 0xEE, sizeof(out));
     EXPECT_FALSE(
         auth_decrypt(KEY, zeros, sizes.nonce, nullptr, 0, CIPHERTEXT, sizeof(CIPHERTEXT), out, zeros, sizes.tag));
     EXPECT_EQ(out[0], 0xEE) << "nonce " << sizes.nonce << " tag " << sizes.tag;
+
+    memset(tag, 0xEE, sizeof(tag));
+    EXPECT_FALSE(
+        encrypt_and_tag(KEY, zeros, sizes.nonce, nullptr, 0, PLAINTEXT, sizeof(PLAINTEXT), out, tag, sizes.tag));
+    EXPECT_EQ(out[0], 0xEE) << "nonce " << sizes.nonce << " tag " << sizes.tag;
+    EXPECT_EQ(tag[0], 0xEE) << "nonce " << sizes.nonce << " tag " << sizes.tag;
   }
 }
 
