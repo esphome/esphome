@@ -103,3 +103,27 @@ def test_control_transfer_size_request_reaches_sdkconfig(
         ]
         == 4096
     )
+
+
+@pytest.mark.parametrize(
+    ("requests", "warned"),
+    [([], False), ([2048], False), ([4096], False), ([8192], True)],
+)
+def test_user_control_transfer_size_below_a_request_warns(
+    requests: list[int],
+    warned: bool,
+    generate_main: Callable[[str], str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The user's 4096 is kept; a warning says when a client asked for more."""
+    for size in requests:
+        usb_host.request_control_transfer_size(size)
+    generate_main(
+        "tests/component_tests/usb_host/usb_host_control_transfer_override.yaml"
+    )
+
+    value = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS][
+        "CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE"
+    ]
+    assert value.value == "4096"
+    assert ("a component asks for 8192" in caplog.text) is warned

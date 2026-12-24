@@ -10,6 +10,7 @@ from esphome.components.esp32 import (
     VARIANT_ESP32S2,
     VARIANT_ESP32S3,
     VARIANT_ESP32S31,
+    RawSdkconfigValue,
     add_idf_component,
     add_idf_sdkconfig_option,
     get_esp32_variant,
@@ -19,6 +20,7 @@ from esphome.components.esp32 import (
     set_idf_sdkconfig_default,
     user_sdkconfig_bool,
 )
+from esphome.components.esp32.const import KEY_ESP32, KEY_SDKCONFIG_OPTIONS
 import esphome.config_validation as cv
 from esphome.const import CONF_BAUD_RATE, CONF_DEVICES, CONF_HARDWARE_UART, CONF_ID
 from esphome.core import CORE
@@ -207,6 +209,7 @@ def request_periodic_fifo(in_bytes: int = 0, out_bytes: int = 0) -> None:
 # CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE; large enough for the configuration descriptor of most devices
 CONTROL_TRANSFER_SIZE_DEFAULT = 1024
 KEY_CONTROL_TRANSFER_SIZE = "control_transfer_size"
+CONTROL_TRANSFER_SIZE_OPTION = "CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE"
 
 
 def request_control_transfer_size(size: int) -> None:
@@ -224,6 +227,24 @@ def control_transfer_size() -> int:
         CONTROL_TRANSFER_SIZE_DEFAULT,
         CORE.data.get(DOMAIN, {}).get(KEY_CONTROL_TRANSFER_SIZE, 0),
     )
+
+
+def _set_control_transfer_size() -> None:
+    """Set the control transfer size, or keep the user's value and warn when a client asked for more."""
+    size = control_transfer_size()
+    set_idf_sdkconfig_default(CONTROL_TRANSFER_SIZE_OPTION, size)
+    option = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS][CONTROL_TRANSFER_SIZE_OPTION]
+    if not isinstance(option, RawSdkconfigValue):
+        return
+    requested = CORE.data.get(DOMAIN, {}).get(KEY_CONTROL_TRANSFER_SIZE, 0)
+    if option.value.isdecimal() and int(option.value) < requested:
+        _LOGGER.warning(
+            "%s is set to %s in sdkconfig_options, but a component asks for %d. "
+            "A device with a longer configuration descriptor is not detected.",
+            CONTROL_TRANSFER_SIZE_OPTION,
+            option.value,
+            requested,
+        )
 
 
 def _fifo_lines(size: int) -> int:
@@ -384,9 +405,7 @@ async def to_code(config: ConfigType) -> None:
     # IDF 6.0 moved USB host to an external component
     if idf_version() >= cv.Version(6, 0, 0):
         add_idf_component(name="espressif/usb", ref="1.7.0")
-    set_idf_sdkconfig_default(
-        "CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE", control_transfer_size()
-    )
+    _set_control_transfer_size()
     if config.get(CONF_ENABLE_HUBS):
         add_idf_sdkconfig_option("CONFIG_USB_HOST_HUBS_SUPPORTED", True)
         # The USB driver in ESP-IDF 5.x resets a hub port once and starts its 30 ms wait when it sends
