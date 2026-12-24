@@ -32,7 +32,7 @@ homematicip:
   devices:
     - id: homematicip_light
       number: 1
-      model: bosch_light_control
+      model: bosch-light-control
     - id: homematicip_other_light
       number: 2
       model: HmIP-BSM

@@ -14,42 +14,43 @@ namespace esphome::homematicip {
 
 /// The unique number of a device
 using Sgtin = std::array<uint8_t, 12>;
-/// The payload of an application frame: its type, a sequence number, and what belongs to the type
-using Message = StaticVector<uint8_t, 5>;
 
 /// What the access point sends to a device, the most urgent first. Also used as bits.
 enum class Task : uint8_t {
   TASK_NONE = 0,
   TASK_COUNTER = 1,
   TASK_ANSWER = 2,
-  TASK_COMMAND = 4,
+  TASK_LEVEL = 4,
   TASK_STATUS = 8,
 };
 
-/// The connection to a device. Each kind of device has a class of its own, which knows what the messages mean.
-class Device {
+/// The connection to a device. One of its channels reports a level, and the next channel takes commands to change it.
+class Device final {
  public:
-  Device(uint32_t address, uint32_t type) : address_(address), type_(type) {}
+  Device(uint32_t address, uint32_t type, uint8_t channel) : address_(address), type_(type), channel_(channel) {}
+
+  /// Sent as soon as possible. The publisher gets the level when the device confirms it.
+  void set_level(uint8_t level);
+#ifdef USE_HOMEMATICIP_LEVEL_PUBLISHER
+  HUB_PUBLISHER(level, uint8_t)
+#endif
 
  protected:
   friend class HomematicIP;
-  /// For the command or the status request
-  virtual Message make_message(Task task, uint8_t sequence) = 0;
-  /// Returns whether the status is what the task waits for.
-  virtual bool receive_status(std::span<const uint8_t> status, Task task) = 0;
-  /// The device reports its new state only seconds later.
-  virtual void command_accepted() = 0;
-
   void request_(Task task) { this->requested_ |= static_cast<uint8_t>(task); }
   Task next_task_() const {
     const uint8_t most_urgent = this->requested_ & -this->requested_;  // The lowest bit
     return this->requested_ != 0 && !this->verified_ ? Task::TASK_COUNTER : static_cast<Task>(most_urgent);
   }
+  void publish_level_(uint8_t level);
 
   /// Chosen by the access point, which tells it to the device when they are paired.
   const uint32_t address_;
   /// Of the model, which the device sends when it asks to be paired
   const uint32_t type_;
+  /// Reports the level
+  const uint8_t channel_;
+  uint8_t level_{0};
   /// Of the last frame that is certain to be from the device
   uint32_t counter_{0};
   /// The own counter that the device has to send back, which a recorded frame cannot contain. 0 if not asked.
@@ -95,12 +96,15 @@ class HomematicIP final : public Component {
     uint8_t others{0};
     Step step{Step::STEP_SEND};
     uint8_t sends{0};
+    /// In the command
+    uint8_t level{0};
   };
 
   void receive_(std::span<const uint8_t> packet);
   void receive_pairing_request_(const Frame &frame, uint32_t now);
   void receive_from_device_(Device &device, Frame &frame, uint32_t now);
   void receive_application_(Device &device, std::span<const uint8_t> payload);
+  void receive_status_(Device &device, std::span<const uint8_t> payload);
   void receive_acknowledgement_(const Device &device, uint32_t now);
 
   void accept_pairing_(const Frame &frame, uint32_t now);
@@ -133,6 +137,7 @@ class HomematicIP final : public Component {
   uint32_t counter_{0};
   /// All counters below this one may have been used, also before a restart.
   uint32_t counter_limit_{0};
+  uint32_t save_failed_at_{0};
   uint32_t reply_at_{0};
   uint32_t last_received_{0};
   uint32_t airtime_ms_{0};
@@ -150,7 +155,6 @@ class HomematicIP final : public Component {
   ESPPreferenceObject preference_;
   HighFrequencyLoopRequester high_freq_;
   RateLimiter<1000> request_log_;
-  RateLimiter<10000> save_retry_;
   uint8_t next_device_{0};
   bool reply_due_{false};
   bool clock_used_{false};

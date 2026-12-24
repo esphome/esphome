@@ -24,7 +24,7 @@ from esphome.const import (
 from esphome.core import HexInt
 from esphome.types import ConfigType
 
-AUTO_LOAD = ["aes_ccm", "switch"]
+AUTO_LOAD = ["aes_ccm"]
 CODEOWNERS = ["@RaHehl"]
 DEPENDENCIES = ["packet_interface", "time"]
 DOMAIN = "homematicip"
@@ -33,14 +33,18 @@ CONF_HOMEMATICIP_DEVICE_ID = "homematicip_device_id"
 CONF_NETWORK_KEY = "network_key"
 
 MAX_DEVICES = 255
-# With the type that they send when they ask to be paired
-MODELS = {"bosch_light_control": 355, "hmip-bsm": 288}
+# The type that they send when they ask to be paired, and the channel that reports the relay
+MODELS = {"bosch-light-control": (355, 3), "hmip-bsm": (288, 3)}
 MAX_PACKET_SIZE = 61
 
 homematicip_ns = cg.esphome_ns.namespace("homematicip")
 HomematicIP = homematicip_ns.class_("HomematicIP", cg.Component)
-LightSwitch = homematicip_ns.class_("LightSwitch")
+Device = homematicip_ns.class_("Device")
 
+# Tells the entity of a device its level, from 0 to 200
+LEVEL_PUBLISHER = cg.HubFunction(
+    "level", cg.void, [(cg.uint8, "level")], define="USE_HOMEMATICIP_LEVEL_PUBLISHER"
+)
 _register_device = cg.slot_list("HOMEMATICIP_DEVICE_COUNT", "register_device", DOMAIN)
 
 
@@ -59,9 +63,9 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Required(CONF_DEVICES): cv.All(
             cv.ensure_list(
                 {
-                    cv.GenerateID(): cv.declare_id(LightSwitch),
+                    cv.GenerateID(): cv.declare_id(Device),
                     cv.Required(CONF_NUMBER): cv.int_range(1, MAX_DEVICES),
-                    cv.Required(CONF_MODEL): cv.enum(MODELS, lower=True),
+                    cv.Required(CONF_MODEL): cv.one_of(*MODELS, lower=True),
                 }
             ),
             cv.Length(min=1),
@@ -97,7 +101,9 @@ async def to_code(config: ConfigType) -> None:
     )
     for device in config[CONF_DEVICES]:
         device_address = HexInt(address + device[CONF_NUMBER])
-        var = cg.new_Pvariable(device[CONF_ID], device_address, device[CONF_MODEL])
+        var = cg.new_Pvariable(
+            device[CONF_ID], device_address, *MODELS[device[CONF_MODEL]]
+        )
         cg.add(_register_device(hub, var))
 
 

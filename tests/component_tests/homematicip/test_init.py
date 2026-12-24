@@ -8,7 +8,7 @@ from esphome.core import ID
 import esphome.final_validate as fv
 
 KEY = "7E1C93A05BD2468F0E39C7614DB8F225"
-MODEL = "bosch_light_control"
+MODEL = "bosch-light-control"
 
 
 @pytest.mark.parametrize(
