@@ -27,9 +27,12 @@ void SoundLevelComponent::dump_config() {
   LOG_SENSOR("  ", "RMS:", this->rms_sensor_);
 }
 
+// Guards ring_buffer_, which the main loop replaces while the microphone task locks it
+static Mutex ring_buffer_lock;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 void SoundLevelComponent::setup() {
   this->microphone_source_->add_data_callback([this](const microphone::AudioCapture &capture) {
-    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->ring_buffer_.lock();
+    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = locked_lock(ring_buffer_lock, this->ring_buffer_);
     if (temp_ring_buffer != nullptr) {
       temp_ring_buffer->write((void *) capture.data.data(), capture.data.size());
     }
@@ -161,7 +164,6 @@ bool SoundLevelComponent::start_() {
 
   // Allocate a ring buffer for the microphone callback to write into. Round the size down to a multiple
   // of bytes_per_frame so the wrap boundary stays frame-aligned and avoids unnecessary single-frame splices.
-  this->ring_buffer_.reset();  // Reset pointer to any previous ring buffer allocation
   const size_t ring_buffer_size =
       (stream_info.ms_to_bytes(RING_BUFFER_DURATION_MS) / bytes_per_frame) * bytes_per_frame;
   std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = ring_buffer::RingBuffer::create(ring_buffer_size);
@@ -178,7 +180,7 @@ bool SoundLevelComponent::start_() {
     this->status_momentary_error(15000);
     return false;
   }
-  this->ring_buffer_ = temp_ring_buffer;
+  locked_replace(ring_buffer_lock, this->ring_buffer_, temp_ring_buffer);
 
   this->status_clear_error();
   return true;
