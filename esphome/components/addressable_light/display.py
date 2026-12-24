@@ -8,7 +8,6 @@ from esphome.const import (
     CONF_LAMBDA,
     CONF_PAGES,
     CONF_PIXEL_MAPPER,
-    CONF_UPDATE_INTERVAL,
     CONF_WIDTH,
 )
 from esphome.types import ConfigType
@@ -29,10 +28,9 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Required(CONF_WIDTH): cv.positive_not_null_int,
             cv.Required(CONF_HEIGHT): cv.positive_not_null_int,
-            cv.Optional(CONF_UPDATE_INTERVAL, default="16ms"): cv.poll_interval,
             cv.Optional(CONF_PIXEL_MAPPER): cv.returning_lambda,
         }
-    ),
+    ).extend(cv.polling_component_schema("16ms")),
     cv.has_at_most_one_key(CONF_PAGES, CONF_LAMBDA),
 )
 

@@ -7,9 +7,11 @@
 #include <string>
 
 #include "rtttl_with_speaker.h"
-// Same Speaker layout as the speaker tests, which share the test binary
+// Same Rtttl layout in every test file, which share the test binary
 #define USE_ESP32
 #define USE_SPEAKER
+#define USE_OUTPUT
+#define USE_RTTTL_FINISHED_PLAYBACK_CALLBACK
 
 #include "esphome/components/rtttl/rtttl.h"
 
