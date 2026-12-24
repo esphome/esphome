@@ -65,15 +65,16 @@ const uint8_t NIST_TAG[4] = {0x4d, 0xac, 0x25, 0x5d};
 const uint8_t NIST_PLAINTEXT[4] = {0x20, 0x21, 0x22, 0x23};
 }  // namespace
 
+static const KnownVector VECTORS[] = {
+    {"bthome", KEY, NONCE, sizeof(NONCE), nullptr, 0, CIPHERTEXT, sizeof(CIPHERTEXT), TAG, sizeof(TAG), PLAINTEXT},
+    {"xiaomi", KEY, NONCE_XIAOMI, sizeof(NONCE_XIAOMI), AAD_XIAOMI, sizeof(AAD_XIAOMI), CIPHERTEXT_XIAOMI,
+     sizeof(CIPHERTEXT_XIAOMI), TAG_XIAOMI, sizeof(TAG_XIAOMI), PLAINTEXT_XIAOMI},
+    {"shortest nonce", NIST_KEY, NIST_NONCE, sizeof(NIST_NONCE), NIST_AAD, sizeof(NIST_AAD), NIST_CIPHERTEXT,
+     sizeof(NIST_CIPHERTEXT), NIST_TAG, sizeof(NIST_TAG), NIST_PLAINTEXT},
+};
+
 TEST(AesCcm, DecryptsKnownVectors) {
-  const KnownVector vectors[] = {
-      {"bthome", KEY, NONCE, sizeof(NONCE), nullptr, 0, CIPHERTEXT, sizeof(CIPHERTEXT), TAG, sizeof(TAG), PLAINTEXT},
-      {"xiaomi", KEY, NONCE_XIAOMI, sizeof(NONCE_XIAOMI), AAD_XIAOMI, sizeof(AAD_XIAOMI), CIPHERTEXT_XIAOMI,
-       sizeof(CIPHERTEXT_XIAOMI), TAG_XIAOMI, sizeof(TAG_XIAOMI), PLAINTEXT_XIAOMI},
-      {"shortest nonce", NIST_KEY, NIST_NONCE, sizeof(NIST_NONCE), NIST_AAD, sizeof(NIST_AAD), NIST_CIPHERTEXT,
-       sizeof(NIST_CIPHERTEXT), NIST_TAG, sizeof(NIST_TAG), NIST_PLAINTEXT},
-  };
-  for (const KnownVector &v : vectors) {
+  for (const KnownVector &v : VECTORS) {
     SCOPED_TRACE(v.name);
     uint8_t out[16] = {};
     EXPECT_TRUE(
@@ -120,18 +121,16 @@ TEST(AesCcm, DecryptsSeveralBlocksInPlace) {
     EXPECT_EQ(buf[i], 0x08 + i);
 }
 
-TEST(AesCcm, EncryptsTheKnownVectors) {
-  uint8_t out[sizeof(PLAINTEXT)] = {};
-  uint8_t tag[sizeof(TAG)] = {};
-  EXPECT_TRUE(
-      encrypt_and_tag(KEY, NONCE, sizeof(NONCE), nullptr, 0, PLAINTEXT, sizeof(PLAINTEXT), out, tag, sizeof(tag)));
-  EXPECT_EQ(0, memcmp(out, CIPHERTEXT, sizeof(CIPHERTEXT)));
-  EXPECT_EQ(0, memcmp(tag, TAG, sizeof(TAG)));
-
-  EXPECT_TRUE(encrypt_and_tag(KEY, NONCE_XIAOMI, sizeof(NONCE_XIAOMI), AAD_XIAOMI, sizeof(AAD_XIAOMI), PLAINTEXT_XIAOMI,
-                              sizeof(PLAINTEXT_XIAOMI), out, tag, sizeof(tag)));
-  EXPECT_EQ(0, memcmp(out, CIPHERTEXT_XIAOMI, sizeof(CIPHERTEXT_XIAOMI)));
-  EXPECT_EQ(0, memcmp(tag, TAG_XIAOMI, sizeof(TAG_XIAOMI)));
+TEST(AesCcm, EncryptsKnownVectors) {
+  for (const KnownVector &v : VECTORS) {
+    SCOPED_TRACE(v.name);
+    uint8_t out[16] = {};
+    uint8_t tag[16] = {};
+    EXPECT_TRUE(
+        encrypt_and_tag(v.key, v.nonce, v.nonce_len, v.aad, v.aad_len, v.plaintext, v.ct_len, out, tag, v.tag_len));
+    EXPECT_EQ(0, memcmp(out, v.ciphertext, v.ct_len));
+    EXPECT_EQ(0, memcmp(tag, v.tag, v.tag_len));
+  }
 }
 
 TEST(AesCcm, DecryptsWhatItEncryptedInPlace) {
