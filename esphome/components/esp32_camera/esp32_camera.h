@@ -103,9 +103,10 @@ enum ESP32SpecialEffect {
   ESP32_SPECIAL_EFFECT_SEPIA = 6U,
 };
 
-enum ESP32AutofocusMode {
-  ESP32_AF_MODE_AUTO = 0,    // the sensor keeps the image in focus
-  ESP32_AF_MODE_MANUAL = 1,  // focus on trigger_focus()
+enum class AutofocusState : uint8_t {
+  AUTOFOCUS_STATE_UNSUPPORTED,  // no sensor yet, or one without autofocus
+  AUTOFOCUS_STATE_SUPPORTED,    // firmware not loaded since the driver started
+  AUTOFOCUS_STATE_LOADED,
 };
 
 enum class FramebufferTaskState : uint8_t {
@@ -222,15 +223,10 @@ class ESP32Camera final : public camera::Camera {
   }
 #endif  // USE_ESP32_CAMERA_CAPTURE
 #ifdef USE_ESP32_CAMERA_AUTOFOCUS
-  /// timeout_ms bounds the wait for the autofocus firmware only, the driver fixes the other waits
-  void set_autofocus(ESP32AutofocusMode mode, uint32_t timeout_ms) {
-    this->af_mode_ = mode;
-    this->af_timeout_ms_ = timeout_ms;
-  }
   /// Run one autofocus cycle (OV5640 only); false when the sensor has no autofocus.
   bool trigger_focus();
   /// True when the sensor has autofocus; meant for lambdas.
-  bool supports_autofocus() const { return this->af_supported_; }
+  bool supports_autofocus() const { return this->af_state_ != AutofocusState::AUTOFOCUS_STATE_UNSUPPORTED; }
 #endif  // USE_ESP32_CAMERA_AUTOFOCUS
 
   /* public API (derivated) */
@@ -340,16 +336,11 @@ class ESP32Camera final : public camera::Camera {
   uint32_t max_update_interval_{1000};
   uint32_t idle_update_interval_{15000};
 
-#ifdef USE_ESP32_CAMERA_AUTOFOCUS
-  // Manual unless an autofocus: block says otherwise, so a trigger_focus action alone starts nothing at boot
-  ESP32AutofocusMode af_mode_{ESP32_AF_MODE_MANUAL};
-  uint32_t af_timeout_ms_{2000};
-  bool af_supported_{false};
-  // The sensor loses the autofocus firmware whenever the driver starts
-  bool af_loaded_{false};
-#endif
   esp_err_t init_error_{ESP_OK};
   bool driver_restart_pending_{false};
+#ifdef USE_ESP32_CAMERA_AUTOFOCUS
+  AutofocusState af_state_{AutofocusState::AUTOFOCUS_STATE_UNSUPPORTED};
+#endif
   std::atomic<FramebufferTaskState> task_state_{FramebufferTaskState::FRAMEBUFFER_TASK_STATE_STOPPED};
   std::shared_ptr<ESP32CameraImage> current_image_;
   std::atomic<uint8_t> single_requesters_{0};

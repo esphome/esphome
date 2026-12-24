@@ -1,10 +1,12 @@
 #ifdef USE_ESP32
 
 #include "esp32_camera.h"
-#include "esphome/components/watchdog/watchdog.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
+#ifdef USE_ESP32_CAMERA_AUTOFOCUS
+#include "esphome/components/watchdog/watchdog.h"
+#endif
 
 #include <freertos/task.h>
 
@@ -21,6 +23,20 @@ static constexpr uint8_t JPEG_QUALITY_MAX = 63;
 // Below the 5 s snapshot timeout of esp32_camera_web_server, at least 1 s after the longest capture_delay
 static constexpr uint32_t CAPTURE_TIMEOUT_MS = 4000;
 #endif
+#ifdef USE_ESP32_CAMERA_AUTOFOCUS
+// Manual unless an autofocus: block says otherwise, so a trigger_focus action alone starts nothing at boot
+#ifdef USE_ESP32_CAMERA_AUTOFOCUS_CONTINUOUS
+static constexpr bool AF_CONTINUOUS = true;
+#else
+static constexpr bool AF_CONTINUOUS = false;
+#endif
+// Bounds the wait for the autofocus firmware only, the driver fixes the other waits
+#ifdef ESP32_CAMERA_AF_TIMEOUT_MS
+static constexpr uint32_t AF_TIMEOUT_MS = ESP32_CAMERA_AF_TIMEOUT_MS;
+#else
+static constexpr uint32_t AF_TIMEOUT_MS = 2000;  // the schema default, for a trigger_focus action alone
+#endif
+#endif  // USE_ESP32_CAMERA_AUTOFOCUS
 
 static const char *frame_size_to_str(framesize_t size) {
   switch (size) {
@@ -210,8 +226,9 @@ void ESP32Camera::dump_config() {
 #endif
   ESP_LOGCONFIG(TAG, "  Test Pattern: %s", YESNO(st.colorbar));
 #ifdef USE_ESP32_CAMERA_AUTOFOCUS
-  ESP_LOGCONFIG(TAG, "  Autofocus: %s (%s)", this->af_supported_ ? "available" : "not available",
-                this->af_mode_ == ESP32_AF_MODE_MANUAL ? "manual" : "auto");
+  ESP_LOGCONFIG(TAG, "  Autofocus: %s (%s)",
+                this->supports_autofocus() ? LOG_STR_LITERAL("available") : LOG_STR_LITERAL("not available"),
+                AF_CONTINUOUS ? LOG_STR_LITERAL("auto") : LOG_STR_LITERAL("manual"));
 #endif
 #ifdef USE_ESP32_CAMERA_WINDOW
   this->dump_window_config_(s);
@@ -614,14 +631,14 @@ bool ESP32Camera::start_driver_(bool restart) {
 #ifdef USE_ESP32_CAMERA_AUTOFOCUS
 void ESP32Camera::init_autofocus_() {
   // The sensor lost the firmware with the driver restart
-  this->af_loaded_ = false;
-  this->af_supported_ = esp_camera_af_is_supported(esp_camera_sensor_get());
-  if (!this->af_supported_) {
+  if (!esp_camera_af_is_supported(esp_camera_sensor_get())) {
+    this->af_state_ = AutofocusState::AUTOFOCUS_STATE_UNSUPPORTED;
     ESP_LOGW(TAG, "Sensor has no autofocus");
     return;
   }
+  this->af_state_ = AutofocusState::AUTOFOCUS_STATE_SUPPORTED;
   // Loading blocks for seconds, so manual mode leaves it to the first trigger_focus()
-  if (this->af_mode_ == ESP32_AF_MODE_AUTO) {
+  if (AF_CONTINUOUS) {
     // The upload outlasts the default task watchdog
     watchdog::WatchdogManager wdm(ESP32_CAMERA_AF_WATCHDOG_MS);
     this->load_autofocus_();
@@ -634,28 +651,28 @@ bool ESP32Camera::load_autofocus_() {
   App.feed_wdt();
   esp_camera_af_config_t af_config{};
   af_config.mode = ESP_CAMERA_AF_MODE_MANUAL;
-  af_config.timeout_ms = this->af_timeout_ms_;
+  af_config.timeout_ms = AF_TIMEOUT_MS;
   esp_err_t err = esp_camera_af_init(s, &af_config);
   App.feed_wdt();
-  if (err == ESP_OK && this->af_mode_ == ESP32_AF_MODE_AUTO) {
+  if (AF_CONTINUOUS && err == ESP_OK) {
     err = esp_camera_af_set_mode(s, ESP_CAMERA_AF_MODE_AUTO);
     App.feed_wdt();
   }
   if (err != ESP_OK) {
-    // af_supported_ stays set, so the next trigger_focus() tries again
+    // The state stays supported, so the next trigger_focus() tries again
     ESP_LOGW(TAG, "Autofocus init failed: %s", esp_err_to_name(err));
     return false;
   }
-  this->af_loaded_ = true;
+  this->af_state_ = AutofocusState::AUTOFOCUS_STATE_LOADED;
   return true;
 }
 bool ESP32Camera::trigger_focus() {
   // After a failed restart the driver is down and the state below is stale
-  if (!this->af_supported_ || this->driver_restart_pending_ || this->init_error_ != ESP_OK)
+  if (!this->supports_autofocus() || this->driver_restart_pending_ || this->init_error_ != ESP_OK)
     return false;
   // One scope for the upload and the trigger, a nested one would restore the default too early
   watchdog::WatchdogManager wdm(ESP32_CAMERA_AF_WATCHDOG_MS);
-  if (!this->af_loaded_ && !this->load_autofocus_())
+  if (this->af_state_ != AutofocusState::AUTOFOCUS_STATE_LOADED && !this->load_autofocus_())
     return false;
   // The driver waits up to 2 s twice for the sensor to acknowledge
   App.feed_wdt();
@@ -663,7 +680,7 @@ bool ESP32Camera::trigger_focus() {
   App.feed_wdt();
   // The OV5640 firmware takes a single focus command in place of the continuous one, so an auto mode that
   // was configured has to be started again
-  if (this->af_mode_ == ESP32_AF_MODE_AUTO) {
+  if (AF_CONTINUOUS) {
     const esp_err_t resume = esp_camera_af_set_mode(esp_camera_sensor_get(), ESP_CAMERA_AF_MODE_AUTO);
     App.feed_wdt();
     if (resume != ESP_OK) {

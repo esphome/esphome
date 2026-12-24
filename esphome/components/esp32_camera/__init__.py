@@ -151,16 +151,9 @@ ENUM_SPECIAL_EFFECT = ESP32SpecialEffect.options(
 )
 
 camera_fb_location_t = cg.global_ns.enum("camera_fb_location_t")
-ESP32AutofocusMode = esp32_camera_ns.enum("ESP32AutofocusMode")
-ENUM_AUTOFOCUS_MODE = {
-    "AUTO": ESP32AutofocusMode.ESP32_AF_MODE_AUTO,
-    "MANUAL": ESP32AutofocusMode.ESP32_AF_MODE_MANUAL,
-}
 AUTOFOCUS_SCHEMA = cv.Schema(
     {
-        cv.Optional(CONF_MODE, default="AUTO"): cv.enum(
-            ENUM_AUTOFOCUS_MODE, upper=True
-        ),
+        cv.Optional(CONF_MODE, default="AUTO"): cv.one_of("AUTO", "MANUAL", upper=True),
         cv.Optional(CONF_TIMEOUT, default="2s"): cv.All(
             cv.positive_time_period_milliseconds,
             # Bounds the wait for the firmware; the task watchdog is raised for the whole call
@@ -537,10 +530,10 @@ async def to_code(config: ConfigType) -> None:
         )
 
     if (autofocus := config.get(CONF_AUTOFOCUS)) is not None:
-        cg.add(
-            var.set_autofocus(
-                autofocus[CONF_MODE], autofocus[CONF_TIMEOUT].total_milliseconds
-            )
+        if autofocus[CONF_MODE] == "AUTO":
+            cg.add_define("USE_ESP32_CAMERA_AUTOFOCUS_CONTINUOUS")
+        cg.add_define(
+            "ESP32_CAMERA_AF_TIMEOUT_MS", autofocus[CONF_TIMEOUT].total_milliseconds
         )
         _enable_autofocus()
 
