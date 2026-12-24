@@ -126,6 +126,7 @@ ENUM_WB_MODE = ESP32WhiteBalanceMode.options(
     "AUTO", "SUNNY", "CLOUDY", "OFFICE", "HOME", prefix="ESP32_WB_MODE_"
 )
 ESP32SpecialEffect = esp32_camera_ns.enum("ESP32SpecialEffect")
+ESP32SensorOption = esp32_camera_ns.enum("ESP32SensorOption")
 ENUM_SPECIAL_EFFECT = ESP32SpecialEffect.options(
     "NONE",
     "NEGATIVE",
@@ -310,7 +311,6 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Optional(CONF_AWB): cv.boolean,
             cv.Optional(CONF_AWB_GAIN): cv.boolean,
-            # image processing, left to the sensor default unless set; not every sensor supports all of them
             cv.Optional(CONF_SHARPNESS): cv.int_range(min=-3, max=3),
             cv.Optional(CONF_DENOISE): cv.int_range(min=0, max=8),
             cv.Optional(CONF_LENC): cv.boolean,
@@ -390,6 +390,19 @@ def _final_validate(config: ConfigType) -> None:
 
 FINAL_VALIDATE_SCHEMA = _final_validate
 
+# Left to the sensor default unless set, in the order of ESP32SensorOption
+SENSOR_OPTIONS = {
+    CONF_AWB: ESP32SensorOption.ESP32_SENSOR_OPTION_AWB,
+    CONF_AWB_GAIN: ESP32SensorOption.ESP32_SENSOR_OPTION_AWB_GAIN,
+    CONF_SHARPNESS: ESP32SensorOption.ESP32_SENSOR_OPTION_SHARPNESS,
+    CONF_DENOISE: ESP32SensorOption.ESP32_SENSOR_OPTION_DENOISE,
+    CONF_LENC: ESP32SensorOption.ESP32_SENSOR_OPTION_LENC,
+    CONF_BPC: ESP32SensorOption.ESP32_SENSOR_OPTION_BPC,
+    CONF_WPC: ESP32SensorOption.ESP32_SENSOR_OPTION_WPC,
+    CONF_DCW: ESP32SensorOption.ESP32_SENSOR_OPTION_DCW,
+    CONF_RAW_GAMMA: ESP32SensorOption.ESP32_SENSOR_OPTION_RAW_GAMMA,
+}
+
 SETTERS = {
     # pin assignment
     CONF_DATA_PINS: "set_data_pins",
@@ -418,15 +431,6 @@ SETTERS = {
     CONF_AGC_GAIN_CEILING: "set_agc_gain_ceiling",
     # white balance
     CONF_WB_MODE: "set_wb_mode",
-    CONF_AWB: "set_awb",
-    CONF_AWB_GAIN: "set_awb_gain",
-    CONF_SHARPNESS: "set_sharpness",
-    CONF_DENOISE: "set_denoise",
-    CONF_LENC: "set_lenc",
-    CONF_BPC: "set_bpc",
-    CONF_WPC: "set_wpc",
-    CONF_DCW: "set_dcw",
-    CONF_RAW_GAMMA: "set_raw_gamma",
     # test pattern
     CONF_TEST_PATTERN: "set_test_pattern",
     CONF_FRAME_BUFFER_LOCATION: "set_frame_buffer_location",
@@ -455,6 +459,9 @@ async def to_code(config: ConfigType) -> None:
 
     for key, setter in SETTERS.items():
         cg.add_optional(getattr(var, setter), config.get(key))
+    for key, option in SENSOR_OPTIONS.items():
+        if (value := config.get(key)) is not None:
+            cg.add(var.set_sensor_option(option, int(value)))
 
     extclk = config[CONF_EXTERNAL_CLOCK]
     cg.add(var.set_external_clock(extclk[CONF_PIN], extclk[CONF_FREQUENCY]))

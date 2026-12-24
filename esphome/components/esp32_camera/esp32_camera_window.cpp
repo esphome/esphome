@@ -71,16 +71,20 @@ static const char *sensor_name(sensor_t *sensor) {
   return info != nullptr ? info->name : "unknown sensor";
 }
 
-/// The OV2640's mode writes clear the colour bar bit, so it is set again after them.
-static void restore_test_pattern(sensor_t *sensor) {
-  if (sensor->id.PID == OV2640_PID && sensor->status.colorbar)
+/// The OV2640's mode writes clear the colour bar bit and turn DCW on, so both are set again after them.
+static void restore_mode_overrides(sensor_t *sensor) {
+  if (sensor->id.PID != OV2640_PID)
+    return;
+  if (sensor->status.colorbar)
     sensor->set_colorbar(sensor, 1);
+  if (!sensor->status.dcw)
+    sensor->set_dcw(sensor, 0);
 }
 
 /// Restores the full readout the driver wants for the current frame size, so windows do not nest.
 static bool restore_full_readout(sensor_t *sensor) {
   const int ret = sensor->set_framesize(sensor, sensor->status.framesize);
-  restore_test_pattern(sensor);
+  restore_mode_overrides(sensor);
   if (ret != 0) {
     ESP_LOGE(TAG, "Restoring the full readout failed with %d", ret);
     return false;
@@ -291,7 +295,7 @@ static bool set_ov2640_window(sensor_t *sensor, const Window &window, int frame_
   const int ret =
       sensor->set_res_raw(sensor, ov2640_mode_for(sensor->status.framesize), 0, 0, 0, crop.offset_x + offset_x,
                           crop.offset_y + offset_y, width, height, output_x, output_y, false, false);
-  restore_test_pattern(sensor);
+  restore_mode_overrides(sensor);
   if (ret != 0) {
     ESP_LOGE(TAG, "Cropping to offset %d,%d size %dx%d failed with %d", crop.offset_x + offset_x,
              crop.offset_y + offset_y, width, height, ret);
@@ -340,12 +344,6 @@ void ESP32Camera::apply_window_() {
   if (this->window_.width == 0)
     return;
   this->set_window(this->window_.offset_x, this->window_.offset_y, this->window_.width, this->window_.height);
-}
-
-// Writing a window reloads the OV2640's mode table, which turns DCW on again
-void ESP32Camera::restore_dcw_(sensor_t *sensor) const {
-  if (this->dcw_.has_value() && sensor->set_dcw != nullptr)
-    sensor->set_dcw(sensor, *this->dcw_);
 }
 
 void ESP32Camera::dump_window_config_(sensor_t *sensor) {
@@ -408,7 +406,6 @@ bool ESP32Camera::set_window(int offset_x, int offset_y, int width, int height) 
   const Window window{offset_x, offset_y, width, height};
   if (apply_window(sensor, window, frame)) {
     this->window_ = window;
-    this->restore_dcw_(sensor);
     return true;
   }
   // A failed window can leave the sensor half set up; put the previous window back, or the full readout
@@ -416,7 +413,6 @@ bool ESP32Camera::set_window(int offset_x, int offset_y, int width, int height) 
     this->window_ = {};
     restore_full_readout(sensor);
   }
-  this->restore_dcw_(sensor);
   return false;
 }
 
@@ -426,9 +422,7 @@ bool ESP32Camera::reset_window() {
     return false;
 
   // set_framesize() programs the full readout again; the next captures drain stale frames on their own.
-  const bool restored = restore_full_readout(sensor);
-  this->restore_dcw_(sensor);
-  if (!restored)
+  if (!restore_full_readout(sensor))
     return false;
   this->window_ = {};
 

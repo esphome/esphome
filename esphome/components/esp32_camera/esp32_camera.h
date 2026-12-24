@@ -2,6 +2,7 @@
 
 #ifdef USE_ESP32
 
+#include <array>
 #include <atomic>
 #include <esp_camera.h>
 #include <freertos/FreeRTOS.h>
@@ -75,6 +76,20 @@ enum ESP32WhiteBalanceMode {
   ESP32_WB_MODE_CLOUDY = 2U,
   ESP32_WB_MODE_OFFICE = 3U,
   ESP32_WB_MODE_HOME = 4U,
+};
+
+/// Sensor settings that are left to the sensor default unless configured, in the order of the setter table.
+enum ESP32SensorOption : uint8_t {
+  ESP32_SENSOR_OPTION_AWB,
+  ESP32_SENSOR_OPTION_AWB_GAIN,
+  ESP32_SENSOR_OPTION_SHARPNESS,
+  ESP32_SENSOR_OPTION_DENOISE,
+  ESP32_SENSOR_OPTION_LENC,
+  ESP32_SENSOR_OPTION_BPC,
+  ESP32_SENSOR_OPTION_WPC,
+  ESP32_SENSOR_OPTION_DCW,
+  ESP32_SENSOR_OPTION_RAW_GAMMA,
+  ESP32_SENSOR_OPTION_COUNT,
 };
 
 enum ESP32SpecialEffect {
@@ -180,16 +195,7 @@ class ESP32Camera final : public camera::Camera {
   void set_agc_gain_ceiling(ESP32AgcGainCeiling gain_ceiling) { this->agc_gain_ceiling_ = gain_ceiling; }
   /* -- white balance */
   void set_wb_mode(ESP32WhiteBalanceMode mode) { this->wb_mode_ = mode; }
-  void set_awb(bool awb) { this->awb_ = awb; }
-  void set_awb_gain(bool awb_gain) { this->awb_gain_ = awb_gain; }
-  /* image processing, only applied when set; sensors without the feature ignore it */
-  void set_sharpness(int sharpness) { this->sharpness_ = sharpness; }
-  void set_denoise(int denoise) { this->denoise_ = denoise; }
-  void set_lenc(bool lenc) { this->lenc_ = lenc; }
-  void set_bpc(bool bpc) { this->bpc_ = bpc; }
-  void set_wpc(bool wpc) { this->wpc_ = wpc; }
-  void set_dcw(bool dcw) { this->dcw_ = dcw; }
-  void set_raw_gamma(bool raw_gamma) { this->raw_gamma_ = raw_gamma; }
+  void set_sensor_option(ESP32SensorOption option, int8_t value) { this->sensor_options_[option] = value; }
   /* -- test */
   void set_test_pattern(bool test_pattern) { this->test_pattern_ = test_pattern; }
   /* -- framerates */
@@ -272,7 +278,6 @@ class ESP32Camera final : public camera::Camera {
 
 #ifdef USE_ESP32_CAMERA_WINDOW
   void apply_window_();
-  void restore_dcw_(sensor_t *sensor) const;
   void dump_window_config_(sensor_t *sensor);
   sensor_t *window_sensor_() const;
 
@@ -301,16 +306,8 @@ class ESP32Camera final : public camera::Camera {
   ESP32AgcGainCeiling agc_gain_ceiling_{ESP32_GAINCEILING_2X};
   /* -- white balance */
   ESP32WhiteBalanceMode wb_mode_{ESP32_WB_MODE_AUTO};
-  optional<bool> awb_{};
-  optional<bool> awb_gain_{};
-  /* -- image processing */
-  optional<int> sharpness_{};
-  optional<int> denoise_{};
-  optional<bool> lenc_{};
-  optional<bool> bpc_{};
-  optional<bool> wpc_{};
-  optional<bool> dcw_{};
-  optional<bool> raw_gamma_{};
+  /* -- sensor options, SENSOR_OPTION_UNSET when not configured */
+  std::array<int8_t, ESP32_SENSOR_OPTION_COUNT> sensor_options_;
   /* -- Test */
   bool test_pattern_{false};
   /* -- framerates */
