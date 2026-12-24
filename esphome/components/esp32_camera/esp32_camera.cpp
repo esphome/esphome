@@ -198,7 +198,11 @@ void ESP32Camera::dump_config() {
 #ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
   // Only the configured ones: the driver's status does not track settings the sensor runs automatically
   for (uint8_t i = 0; i < ESP32_SENSOR_OPTION_COUNT; i++) {
-    if (this->sensor_options_[i] != SENSOR_OPTION_UNSET) {
+    if (this->sensor_options_[i] == SENSOR_OPTION_UNSET)
+      continue;
+    if (s->*SENSOR_OPTION_SETTERS[i].setter == nullptr) {
+      ESP_LOGCONFIG(TAG, "  %s: not supported by this sensor", SENSOR_OPTION_SETTERS[i].name);
+    } else {
       ESP_LOGCONFIG(TAG, "  %s: %d", SENSOR_OPTION_SETTERS[i].name, this->sensor_options_[i]);
     }
   }
