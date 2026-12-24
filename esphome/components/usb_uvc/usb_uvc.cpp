@@ -19,11 +19,14 @@ static constexpr uint32_t DRIVER_TASK_STACK_SIZE = 4096;
 static constexpr unsigned DRIVER_TASK_PRIORITY = 5;
 static constexpr uint32_t WORKER_TASK_STACK_SIZE = 4096;
 static constexpr UBaseType_t WORKER_TASK_PRIORITY = 4;
-static constexpr int STREAM_OPEN_TIMEOUT_MS = 2000;
+// The device is connected already, so the driver need not wait for it
+static constexpr int STREAM_OPEN_TIMEOUT_MS = 0;
 static constexpr uint32_t OPEN_RETRY_MS = 2000;
 static constexpr uint8_t MAX_OPEN_ATTEMPTS = 3;
 static constexpr int NUMBER_OF_URBS = 3;
 static constexpr size_t MAX_LOGGED_FORMATS = 24;
+// A webcam for face recognition is two cameras in one device: color and infrared, in any order
+static constexpr uint8_t MAX_CAMERAS_PER_DEVICE = 4;
 static constexpr uint32_t STATS_INTERVAL_MS = 10000;
 
 static const LogString *format_name(enum uvc_host_stream_format format) {
@@ -100,9 +103,9 @@ void UVCCamera::dump_config() {
 // Driver task: only record the camera; the worker opens the stream
 void UVCCamera::driver_event_cb(const uvc_host_driver_event_data_t *event, void *ctx) {
   auto *self = static_cast<UVCCamera *>(ctx);
-  if (event->type != UVC_HOST_DRIVER_EVENT_DEVICE_CONNECTED)
+  // One event for each camera in the device; the worker goes through them itself
+  if (event->type != UVC_HOST_DRIVER_EVENT_DEVICE_CONNECTED || event->device_connected.uvc_stream_index != 0)
     return;
-  self->connected_formats_.store(event->device_connected.frame_info_num);
   self->connected_address_.store(event->device_connected.dev_addr);
   xTaskNotifyGive(self->worker_.get_handle());
 }
@@ -165,27 +168,25 @@ void UVCCamera::worker_task(void *param) {
   }
 }
 
-void UVCCamera::log_formats_(uint8_t address, size_t count) {
-  if (count > MAX_LOGGED_FORMATS)
-    count = MAX_LOGGED_FORMATS;
-  auto list = std::make_unique<uvc_host_frame_info_t[]>(count);
-  size_t size = count;
-  if (uvc_host_get_frame_list(address, 0, reinterpret_cast<uvc_host_frame_info_t(*)[]>(list.get()), &size) == ESP_OK) {
-    for (size_t i = 0; i < size; i++) {
-      const auto &f = list[i];
-      ESP_LOGD(TAG, "  %s %ux%u, default %.1f fps", LOG_STR_ARG(format_name(f.format)), f.h_res, f.v_res,
-               f.default_interval != 0 ? 10000000.0f / static_cast<float>(f.default_interval) : 0.0f);
-    }
+bool UVCCamera::log_formats_(uint8_t address, uint8_t index) {
+  auto list = std::make_unique<uvc_host_frame_info_t[]>(MAX_LOGGED_FORMATS);
+  size_t size = MAX_LOGGED_FORMATS;
+  if (uvc_host_get_frame_list(address, index, reinterpret_cast<uvc_host_frame_info_t(*)[]>(list.get()), &size) !=
+      ESP_OK)
+    return false;
+  ESP_LOGD(TAG, "Camera %u at address %u, formats:", index, address);
+  for (size_t i = 0; i < size; i++) {
+    const auto &f = list[i];
+    ESP_LOGD(TAG, "  %s %ux%u, default %.1f fps", LOG_STR_ARG(format_name(f.format)), f.h_res, f.v_res,
+             f.default_interval != 0 ? 10000000.0f / static_cast<float>(f.default_interval) : 0.0f);
   }
+  return true;
 }
 
 // Worker task
 bool UVCCamera::open_stream_(uint8_t address) {
   this->state_.store(StreamState::STREAM_STATE_OPENING);
   this->disconnected_.store(false);
-  ESP_LOGD(TAG, "Camera at address %u, formats:", address);
-  this->log_formats_(address, this->connected_formats_.load());
-
   uvc_host_stream_config_t config{};
   config.event_cb = &UVCCamera::stream_event_cb;
   config.frame_cb = &UVCCamera::frame_cb;
@@ -193,7 +194,6 @@ bool UVCCamera::open_stream_(uint8_t address) {
   config.usb.dev_addr = address;
   config.usb.vid = this->vid_;
   config.usb.pid = this->pid_;
-  config.usb.uvc_stream_index = 0;
   config.vs_format.h_res = this->width_;
   config.vs_format.v_res = this->height_;
   config.vs_format.fps = this->framerate_;
@@ -206,7 +206,16 @@ bool UVCCamera::open_stream_(uint8_t address) {
   config.advanced.urb_size = 0;
 
   uvc_host_stream_hdl_t stream = nullptr;
-  esp_err_t err = uvc_host_stream_open(&config, STREAM_OPEN_TIMEOUT_MS, &stream);
+  esp_err_t err = ESP_ERR_NOT_FOUND;
+  uint8_t index = 0;
+  for (; index < MAX_CAMERAS_PER_DEVICE; index++) {
+    if (!this->log_formats_(address, index))
+      break;
+    config.usb.uvc_stream_index = index;
+    err = uvc_host_stream_open(&config, STREAM_OPEN_TIMEOUT_MS, &stream);
+    if (err != ESP_ERR_NOT_FOUND)
+      break;
+  }
   if (err != ESP_OK) {
     this->open_error_.store(err);
     this->state_.store(StreamState::STREAM_STATE_IDLE);
@@ -224,18 +233,19 @@ bool UVCCamera::open_stream_(uint8_t address) {
   }
   this->stream_ = stream;
   this->state_.store(StreamState::STREAM_STATE_STREAMING);
-  ESP_LOGI(TAG, "Streaming MJPEG %ux%u at %u fps from address %u", this->width_, this->height_, this->framerate_,
-           address);
+  ESP_LOGI(TAG, "Streaming MJPEG %ux%u at %u fps from camera %u at address %u", this->width_, this->height_,
+           this->framerate_, index, address);
   this->enable_loop_soon_any_context();
   return false;
 }
 
 // Worker task; the main loop holds no frame
 void UVCCamera::close_stream_() {
-  uvc_host_stream_close(this->stream_);
+  const esp_err_t err = uvc_host_stream_close(this->stream_);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Closing the stream failed: %s", esp_err_to_name(err));
+  }
   this->stream_ = nullptr;
-  // The driver has freed its frames, so one that arrived after the main loop emptied the queue must not be used
-  xQueueReset(this->frame_queue_);
   ESP_LOGI(TAG, "Camera disconnected; %" PRIu32 " frames sent, %" PRIu32 " transfer errors", this->frames_published_,
            this->transfer_errors_.load());
 }
@@ -268,9 +278,11 @@ void UVCCamera::loop() {
   if (this->disconnected_.load()) {
     if (this->current_image_)
       return;
-    // A frame still in the queue is freed by the driver together with the stream
+    // The driver does not close a stream that has a frame out
     this->frame_wanted_.store(false);
-    xQueueReset(this->frame_queue_);
+    uvc_host_frame_t *frame;
+    if (xQueueReceive(this->frame_queue_, &frame, 0) == pdTRUE)
+      uvc_host_frame_return(this->stream_, frame);
     this->state_.store(StreamState::STREAM_STATE_CLOSING);
     xTaskNotifyGive(this->worker_.get_handle());
     return;
