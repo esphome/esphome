@@ -10,7 +10,7 @@
 
 namespace esphome::epaper_spi::testing {
 
-/// SPI delegate that records transaction boundaries and burns wall-clock time on each
+/// SPI delegate that records transaction boundaries and takes time on each
 /// row write, so a transfer can be driven past its MAX_TRANSFER_TIME yield deadline.
 class TimedSPIDelegate : public spi::SPIDelegate {
  public:
@@ -59,7 +59,7 @@ class SwitchableBusyPin : public RecordingPin {
 };
 
 /// SPI delegate that records what reaches the bus, filing each payload under the command it
-/// followed; commands are the bytes written while D/C is low. Optionally burns wall-clock time on
+/// followed; commands are the bytes written while D/C is low. Optionally takes time on
 /// each data row, so a transfer can be driven past its yield deadline.
 class RecordingDelegate : public spi::SPIDelegate {
  public:
