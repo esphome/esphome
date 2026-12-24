@@ -230,7 +230,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
 
     // SPDIF continuous mode: loop runs indefinitely, outputting silence when no audio data
     // to keep the receiver synced. Exits only via break (stream info change, silence timeout,
-    // or a failed lockstep resync).
+    // a stop while paused, or a failed lockstep resync).
     while (true) {
       uint32_t event_group_bits = xEventGroupGetBits(this->event_group_);
 
