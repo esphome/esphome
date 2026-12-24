@@ -306,7 +306,7 @@ void ESP32Camera::loop() {
     // The encoder stops writing at its 128 KB output buffer but still reports success; a cut-off picture has no
     // end-of-image marker
     if (ok && (jpg_buf_len < 2 || jpg_buf[jpg_buf_len - 2] != 0xFF || jpg_buf[jpg_buf_len - 1] != 0xD9)) {
-      ESP_LOGE(TAG, "Converted JPEG is cut off; lower the resolution or jpeg_quality");
+      ESP_LOGE(TAG, "Converted JPEG is cut off; lower the resolution or raise jpeg_quality");
       free(jpg_buf);  // NOLINT(cppcoreguidelines-no-malloc)
       ok = false;
     }
