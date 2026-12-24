@@ -150,6 +150,23 @@ ENUM_JPEG_CHROMA = {
     "4:2:2": cg.global_ns.CHROMA_422,
     "4:2:0": cg.global_ns.CHROMA_420,
 }
+# YAML 1.1 reads an unquoted 4:4:4 as the base-60 integer 4*3600 + 4*60 + 4
+_UNQUOTED_JPEG_CHROMA = {14644: "4:4:4", 14522: "4:2:2", 14520: "4:2:0"}
+
+
+def _require_quoted_chroma(value: Any) -> Any:
+    if isinstance(value, int) and (key := _UNQUOTED_JPEG_CHROMA.get(value)):
+        raise cv.Invalid(
+            f'Put the value in quotes, for example "{key}": '
+            f"YAML reads an unquoted {key} as the number {value}"
+        )
+    return value
+
+
+validate_jpeg_chroma_subsampling = cv.All(
+    _require_quoted_chroma, cv.enum(ENUM_JPEG_CHROMA)
+)
+
 ENUM_RGB565_BYTE_ORDER = {
     "BIG_ENDIAN": True,
     "LITTLE_ENDIAN": False,
@@ -380,7 +397,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(
                 CONF_FRAME_BUFFER_LOCATION, default="PSRAM"
             ): validate_fb_location_,
-            cv.Optional(CONF_JPEG_CHROMA_SUBSAMPLING): cv.enum(ENUM_JPEG_CHROMA),
+            cv.Optional(CONF_JPEG_CHROMA_SUBSAMPLING): validate_jpeg_chroma_subsampling,
             cv.Optional(CONF_RGB565_BYTE_ORDER): cv.enum(
                 ENUM_RGB565_BYTE_ORDER, upper=True
             ),

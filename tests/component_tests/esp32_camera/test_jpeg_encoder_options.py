@@ -9,10 +9,12 @@ from esphome.components.const import CONF_JPEG_QUALITY, CONF_PIXEL_FORMAT
 from esphome.components.esp32_camera import (
     CONF_JPEG_CHROMA_SUBSAMPLING,
     CONF_RGB565_BYTE_ORDER,
+    validate_jpeg_chroma_subsampling,
     validate_jpeg_conversion_options,
 )
 import esphome.config_validation as cv
 from esphome.core import CORE
+from esphome.yaml_util import load_yaml
 
 BASE = """
 esphome:
@@ -125,3 +127,15 @@ def test_jpeg_encoder_options_codegen(
 def test_jpeg_encoder_options_rejected(config: dict, message: str) -> None:
     with pytest.raises(cv.Invalid, match=message):
         validate_jpeg_conversion_options(config)
+
+
+@pytest.mark.parametrize("value", ["4:4:4", "4:2:2", "4:2:0"])
+def test_jpeg_chroma_subsampling_unquoted(tmp_path: Path, value: str) -> None:
+    """YAML reads an unquoted value as a base-60 integer; the error asks for quotes."""
+    path = tmp_path / "test.yaml"
+    path.write_text(f'unquoted: {value}\nquoted: "{value}"\n')
+    loaded = load_yaml(path)
+    assert isinstance(loaded["unquoted"], int)
+    with pytest.raises(cv.Invalid, match=f'quotes, for example "{value}"'):
+        validate_jpeg_chroma_subsampling(loaded["unquoted"])
+    assert validate_jpeg_chroma_subsampling(loaded["quoted"]) == value
