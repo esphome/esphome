@@ -89,13 +89,6 @@ void PanasonicIrClimate::sync_vane_select_() {
 }
 
 void PanasonicIrClimate::control(const climate::ClimateCall &call) {
-  // The base class only knows about the regular fan modes
-  if (call.has_custom_fan_mode()) {
-    this->set_custom_fan_mode_(call.get_custom_fan_mode());
-  } else if (call.get_fan_mode().has_value()) {
-    this->clear_custom_fan_mode_();
-  }
-
   // Frost protection is a mode of its own on the remote. Changing anything else takes the unit out of it
   const bool in_maintenance = this->preset.value_or(climate::CLIMATE_PRESET_NONE) == climate::CLIMATE_PRESET_AWAY;
   if (call.get_preset().has_value()) {
