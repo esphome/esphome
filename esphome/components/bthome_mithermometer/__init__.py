@@ -7,7 +7,7 @@ from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@nagyrobi"]
-AUTO_LOAD = ["ble_device_base"]
+AUTO_LOAD = ["aes_ccm", "ble_device_base"]
 DOMAIN = "bthome_mithermometer"
 
 CONF_REPLAY_PROTECTION = "replay_protection"
