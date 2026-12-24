@@ -2629,6 +2629,35 @@ class LockGuard {
   Mutex &mutex_;
 };
 
+namespace internal {
+/// The lock behind locked_copy(), locked_lock() and locked_replace(), created on first use.
+/// A blocking mutex, not std::atomic<std::shared_ptr> (spins with a yield, starving a preempted lower priority writer)
+/// or a spinlock (on chips without atomic instructions every count change takes a pthread mutex).
+inline Mutex &shared_pointer_lock() {
+  static Mutex lock;
+  return lock;
+}
+}  // namespace internal
+
+/// Copy a smart pointer that another task may replace with locked_replace().
+template<typename T> T locked_copy(const T &pointer) {
+  LockGuard guard(internal::shared_pointer_lock());
+  return pointer;
+}
+
+/// Lock a std::weak_ptr that another task may replace with locked_replace(); one count change instead of two.
+template<typename T> std::shared_ptr<T> locked_lock(const std::weak_ptr<T> &pointer) {
+  LockGuard guard(internal::shared_pointer_lock());
+  return pointer.lock();
+}
+
+/// Replace a smart pointer that other tasks copy with locked_copy() or locked_lock().
+/// The old value is released after the lock, so a destructor that frees memory never runs while it is held.
+template<typename T> void locked_replace(T &pointer, std::type_identity_t<T> value) {
+  LockGuard guard(internal::shared_pointer_lock());
+  pointer.swap(value);
+}
+
 /** Helper class to disable interrupts.
  *
  * This behaves like std::lock_guard: as long as the object is alive, all interrupts are disabled.
