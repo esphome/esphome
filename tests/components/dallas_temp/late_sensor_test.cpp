@@ -167,11 +167,19 @@ class LateSensor : public ::testing::Test {
       for (auto *sensor : sensors)
         sensor->sensor.update();
     }
+    for (int loop = 0; this->bus_.is_searching() && loop < 100; loop++)
+      App.scheduler.call(millis());
     for (const uint32_t wait : {EEPROM_WAIT_MS, WAIT_9_BIT_MS}) {
       App.scheduler.call(millis());
       delay(wait + 10);
       App.scheduler.call(millis());
     }
+  }
+
+  /// The first update starts the search, the next one uses its result
+  void find_(std::initializer_list<TestSensor *> sensors) {
+    this->cycle_(sensors);
+    this->cycle_(sensors, 1000);
   }
 };
 
@@ -191,7 +199,7 @@ TEST_F(LateSensor, FoundLaterWithTheConfiguredResolution) {
   this->boot_({&sensor});
   this->cycle_({&sensor});
   this->a_.present = true;
-  this->cycle_({&sensor});
+  this->find_({&sensor});
   EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
   EXPECT_FALSE(sensor.sensor.status_has_warning());
   EXPECT_EQ(this->a_.config, 0x1F);
@@ -209,7 +217,7 @@ TEST_F(LateSensor, SensorThatIgnoresTheResolutionStillMeasures) {
   this->boot_({&sensor});
   this->a_.present = true;
   this->a_.writable = 0;
-  this->cycle_({&sensor});
+  this->find_({&sensor});
   EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
   EXPECT_EQ(this->a_.eeprom_writes, 0u);
 }
@@ -221,7 +229,7 @@ TEST_F(LateSensor, OnlyTheResolutionBitsHaveToMatch) {
   this->a_.present = true;
   this->a_.config = 0x60;
   this->a_.writable = 0x60;
-  this->cycle_({&sensor});
+  this->find_({&sensor});
   EXPECT_EQ(this->a_.config, 0x00);
   EXPECT_EQ(this->a_.eeprom_writes, 1u);
 }
@@ -283,7 +291,7 @@ TEST_F(LateSensor, AllIndexesFoundAfterAnEmptyBoot) {
   second.sensor.set_index(1);
   this->boot_({&first, &second});
   this->a_.present = this->b_.present = true;
-  this->cycle_({&first, &second});
+  this->find_({&first, &second});
   EXPECT_FLOAT_EQ(first.sensor.state, 10.0f);
   EXPECT_FLOAT_EQ(second.sensor.state, 20.0f);
 }
