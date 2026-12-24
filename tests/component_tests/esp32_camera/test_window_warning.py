@@ -1,34 +1,16 @@
 """Tests for the esp32_camera window bounds warning."""
 
-from collections.abc import Callable
-from pathlib import Path
-
 import pytest
 
-BASE = """
-esphome:
-  name: test
-esp32:
-  board: esp32cam
-logger:
-psram:
-i2c:
-  id: camera_bus
-  sda: 26
-  scl: 27
-esp32_camera:
-  id: cam
-  name: Camera
-  data_pins: [5, 18, 19, 21, 36, 39, 34, 35]
-  vsync_pin: 25
-  href_pin: 23
-  pixel_clock_pin: 22
-  external_clock:
-    pin: 0
-    frequency: 20MHz
-  i2c_id: camera_bus
-  power_down_pin: 32
-"""
+from esphome.components.const import CONF_WINDOW
+from esphome.components.esp32_camera import _check_window_fits
+from esphome.const import (
+    CONF_HEIGHT,
+    CONF_OFFSET_X,
+    CONF_OFFSET_Y,
+    CONF_RESOLUTION,
+    CONF_WIDTH,
+)
 
 
 @pytest.mark.parametrize(
@@ -56,26 +38,23 @@ esp32_camera:
     ],
 )
 def test_window_bounds_warning(
-    generate_main: Callable[[str | Path], str],
-    tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
     resolution: str,
     window: tuple[int, int, int, int],
     expected: str,
 ) -> None:
     offset_x, offset_y, width, height = window
-    path = tmp_path / "test.yaml"
-    path.write_text(
-        BASE
-        + f"  resolution: {resolution}\n"
-        + "  window:\n"
-        + f"    offset_x: {offset_x}\n"
-        + f"    offset_y: {offset_y}\n"
-        + f"    width: {width}\n"
-        + f"    height: {height}\n"
+    _check_window_fits(
+        {
+            CONF_RESOLUTION: resolution,
+            CONF_WINDOW: {
+                CONF_OFFSET_X: offset_x,
+                CONF_OFFSET_Y: offset_y,
+                CONF_WIDTH: width,
+                CONF_HEIGHT: height,
+            },
+        }
     )
-
-    generate_main(path)
 
     if not expected:
         assert "camera window" not in caplog.text
