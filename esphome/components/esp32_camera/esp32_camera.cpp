@@ -10,6 +10,8 @@
 namespace esphome::esp32_camera {
 
 ESPHOME_LOG_TAG(TAG, "esp32_camera");
+
+static constexpr size_t MIN_JPEG_BUFFER_SIZE = 8 * 1024;
 static constexpr size_t FRAMEBUFFER_TASK_STACK_SIZE = 1792;
 #if ESPHOME_LOG_LEVEL < ESPHOME_LOG_LEVEL_VERBOSE
 static constexpr uint32_t FRAME_LOG_INTERVAL_MS = 60000;
@@ -446,6 +448,12 @@ bool ESP32Camera::can_return_image_() const { return this->current_image_.use_co
 // Starts the driver with config_, or stops and starts it again when restart is set. The driver lowers a frame size
 // the sensor does not take, config_ follows it.
 bool ESP32Camera::start_driver_(bool restart) {
+  if (this->config_.pixel_format == PIXFORMAT_JPEG) {
+    // The driver sizes the JPEG buffer as width * height / 5 when none is given, which cuts off frames at the
+    // smallest sizes. Worked out at every start, as the resolution can change at run time.
+    const resolution_info_t &res = resolution[this->config_.frame_size];
+    this->config_.jpeg_buffer_size = res.width * res.height / 5 < MIN_JPEG_BUFFER_SIZE ? MIN_JPEG_BUFFER_SIZE : 0;
+  }
   const esp_err_t err = restart ? esp_camera_reconfigure(&this->config_) : esp_camera_init(&this->config_);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "esp_camera_init failed: %s", esp_err_to_name(err));

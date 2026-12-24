@@ -105,16 +105,6 @@ FRAME_SIZES = {
     "480X320": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_480X320,
     "HVGA": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_480X320,
 }
-# The driver sizes a JPEG buffer as width * height / 5 when none is given, too small for the smallest sizes
-MIN_JPEG_BUFFER_SIZE = 8 * 1024
-
-
-def jpeg_buffer_floor(resolution: str) -> int | None:
-    """Return the JPEG buffer size to use for a resolution the driver would undersize, else None."""
-    width, height = map(int, str(FRAME_SIZES[resolution]).rsplit("_", 1)[1].split("X"))
-    return MIN_JPEG_BUFFER_SIZE if width * height // 5 < MIN_JPEG_BUFFER_SIZE else None
-
-
 ESP32CameraPixelFormat = esp32_camera_ns.enum("ESP32CameraPixelFormat")
 PIXEL_FORMATS = ESP32CameraPixelFormat.options(
     "RGB565",
@@ -446,10 +436,6 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_frame_buffer_count(config[CONF_FRAME_BUFFER_COUNT]))
     cg.add(var.set_frame_buffer_location(config[CONF_FRAME_BUFFER_LOCATION]))
     cg.add(var.set_frame_size(config[CONF_RESOLUTION]))
-    if config[CONF_PIXEL_FORMAT] == "JPEG":
-        cg.add_optional(
-            var.set_jpeg_buffer_size, jpeg_buffer_floor(config[CONF_RESOLUTION])
-        )
     capture_delay = config[CONF_CAPTURE_DELAY].total_milliseconds
     if capture_delay or any(
         entry.conf_key in config for entry in _CAPTURE_CALLBACK_AUTOMATIONS
