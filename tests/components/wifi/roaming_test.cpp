@@ -86,7 +86,9 @@ INSTANTIATE_TEST_SUITE_P(Signal, WiFiRoamSignalTest,
                          ::testing::Values(
                              // Issue 24685: the station reads -72 after the scan, the scan saw -47 against -62
                              RoamCase{"LowReadingAfterScanStays", -72, -47, -62, false},
-                             RoamCase{"StrongerAPStillRoams", -60, -70, -55, true},
+                             // The scan's reading of the connected AP can be far too low as well
+                             RoamCase{"LowReadingInScanStays", -50, -79, -62, false},
+                             RoamCase{"StrongerAPStillRoams", -70, -72, -55, true},
                              RoamCase{"LessThanTenDbStays", -60, -60, -51, false},
                              // A scan that missed the connected AP falls back to the station's own reading
                              RoamCase{"MissedConnectedUsesStationRoams", -75, NOT_IN_SCAN, -60, true},

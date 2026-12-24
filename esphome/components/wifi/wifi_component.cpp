@@ -2897,9 +2897,9 @@ void WiFiComponent::process_roaming_scan_() {
   for (const auto &result : this->scan_result_) {
     if (result.ssid_ != current_ssid)
       continue;
-    // Compare like with like: on ESP8266 the station's own reading is far too low right after a scan
+    // Either reading of the connected AP can be far too low around a scan on ESP8266; use the stronger one
     if (result.get_bssid() == current_bssid) {
-      current_rssi = result.get_rssi();
+      current_rssi = std::max(current_rssi, result.get_rssi());
       continue;
     }
 
