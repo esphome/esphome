@@ -113,4 +113,14 @@ TEST_F(GPIOSwitchInterlock, InvertedSwitchesKeepTheLastCommand) {
   EXPECT_TRUE(this->pin_b_.written.empty());
 }
 
+TEST_F(GPIOSwitchInterlock, SwitchThatFailedDuringTheWaitStaysOff) {
+  this->a_.turn_on();
+  this->b_.turn_on();
+  run_scheduler_after(WAIT_MS / 2);
+  this->b_.mark_failed();
+  run_scheduler_after(2 * WAIT_MS);
+  EXPECT_FALSE(this->b_.state);
+  EXPECT_FALSE(this->pin_b_.level);
+}
+
 }  // namespace esphome::gpio::testing

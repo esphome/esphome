@@ -52,6 +52,9 @@ void GPIOSwitch::write_state(bool state) {
     }
     if (found && this->interlock_wait_time_ != 0) {
       App.scheduler.set_timeout(self, this->interlock_wait_time_, [this, state] {
+        // A timeout keyed by a pointer also runs for a failed component
+        if (this->is_failed())
+          return;
         // Don't write directly, call the function again
         // (some other switch may have changed state while we were waiting)
         this->write_state(state);
