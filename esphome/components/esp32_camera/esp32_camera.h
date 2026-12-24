@@ -277,6 +277,9 @@ class ESP32Camera final : public camera::Camera {
 #ifdef USE_ESP32_CAMERA_JPEG_ENCODER_OPTIONS
   void set_jpeg_encoder_options_(bool configured);
 #endif
+#ifdef USE_ESP32_CAMERA_JPEG_CONVERSION
+  void conversion_failed_(uint32_t now, uint8_t requesters);
+#endif
 #ifdef USE_ESP32_CAMERA_CAPTURE
   void cancel_capture_();
   bool advance_capture_(uint32_t now, uint8_t requesters);
@@ -332,6 +335,9 @@ class ESP32Camera final : public camera::Camera {
 #endif
   esp_err_t init_error_{ESP_OK};
   bool driver_restart_pending_{false};
+#ifdef USE_ESP32_CAMERA_JPEG_CONVERSION
+  uint8_t failed_conversions_{0};  // in a row, the pending single requests end at MAX_FAILED_CONVERSIONS
+#endif
 #ifdef USE_ESP32_CAMERA_JPEG_ENCODER_OPTIONS
   bool rgb565_big_endian_{true};
 #endif

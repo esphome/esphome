@@ -16,6 +16,9 @@ static constexpr uint32_t FRAME_LOG_INTERVAL_MS = 60000;
 #endif
 static constexpr uint8_t JPEG_QUALITY_MIN = 6;
 static constexpr uint8_t JPEG_QUALITY_MAX = 63;
+#ifdef USE_ESP32_CAMERA_JPEG_CONVERSION
+static constexpr uint8_t MAX_FAILED_CONVERSIONS = 3;
+#endif
 #ifdef USE_ESP32_CAMERA_CAPTURE
 // Below the 5 s snapshot timeout of esp32_camera_web_server, at least 1 s after the longest capture_delay
 static constexpr uint32_t CAPTURE_TIMEOUT_MS = 4000;
@@ -310,23 +313,23 @@ void ESP32Camera::loop() {
       free(jpg_buf);  // NOLINT(cppcoreguidelines-no-malloc)
       ok = false;
     }
+    // create a new camera_fb_t for the JPEG data
+    fb = nullptr;
     if (!ok) {
       ESP_LOGE(TAG, "Failed to convert frame to JPEG!");
-#ifdef USE_ESP32_CAMERA_CAPTURE
-      this->finish_ended_capture_();
-#endif
-      return;
-    }
-    // create a new camera_fb_t for the JPEG data
-    fb = this->fb_allocator_.allocate(1);
-    if (fb == nullptr) {
+    } else if ((fb = this->fb_allocator_.allocate(1)) == nullptr) {
       ESP_LOGE(TAG, "Failed to allocate memory for camera frame buffer!");
       free(jpg_buf);  // NOLINT(cppcoreguidelines-no-malloc)
+    }
+    if (fb == nullptr) {
 #ifdef USE_ESP32_CAMERA_CAPTURE
-      this->finish_ended_capture_();
+      this->conversion_failed_(now, requesters);
+#else
+      this->conversion_failed_(now, this->single_requesters_.load());
 #endif
       return;
     }
+    this->failed_conversions_ = 0;
     memset(fb, 0, sizeof(camera_fb_t));
     fb->buf = jpg_buf;
     fb->len = jpg_buf_len;
@@ -366,6 +369,23 @@ void ESP32Camera::loop() {
   }
   this->last_update_ = now;
 }
+
+#ifdef USE_ESP32_CAMERA_JPEG_CONVERSION
+// A failed conversion waits like a delivered frame. After a few in a row the pending single requests end without a
+// picture, so a scene that never fits does not keep converting; streams keep trying.
+void ESP32Camera::conversion_failed_(uint32_t now, uint8_t requesters) {
+  this->last_update_ = now;
+#ifdef USE_ESP32_CAMERA_CAPTURE
+  this->finish_ended_capture_();
+#endif
+  if (++this->failed_conversions_ < MAX_FAILED_CONVERSIONS)
+    return;
+  this->failed_conversions_ = 0;
+  if ((this->single_requesters_.fetch_and(static_cast<uint8_t>(~requesters)) & requesters) != 0) {
+    ESP_LOGW(TAG, "Giving up on the single image after %u failed conversions", MAX_FAILED_CONVERSIONS);
+  }
+}
+#endif
 
 /* ---------------- constructors ---------------- */
 ESP32Camera::ESP32Camera() {
