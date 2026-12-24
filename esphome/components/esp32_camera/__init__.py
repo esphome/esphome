@@ -1,5 +1,4 @@
 import logging
-import re
 from typing import Any
 
 from esphome import automation, pins
@@ -335,40 +334,19 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
+def frame_size_dimensions(resolution: str) -> tuple[int, int]:
+    """Return the width and height of a `resolution` value, aliases included."""
+    # The enum names end in the frame size, e.g. ESP32_CAMERA_SIZE_2560X1440
+    width, height = str(FRAME_SIZES[resolution]).rsplit("_", 1)[1].split("X")
+    return int(width), int(height)
+
+
 def _check_window_fits(config: ConfigType) -> None:
-    """Warn about a window the configured frame size cannot hold.
-
-    ``resolution`` takes names such as ``QVGA`` as well as ``320X240``, and the
-    enum member name always ends in ``_<W>X<H>``, so the check works from the
-    resolved frame size rather than the spelling in the config.
-
-    How far a window may reach depends on the sensor, which is not known here, so
-    the warning is worded per case. A sensor that does not support the configured
-    resolution runs at its own largest frame size instead, which is not known
-    here either, so the checks are against the configured one.
-
-    * a window larger than the configured frame has to be made smaller;
-    * a full-resolution window with an offset keeps that offset on the SC
-      sensors, which count it in pixels of the whole sensor, only while the
-      window fits their readout (1280x720 on the SC101IOT, 640x480 on the
-      SC030IOT); so a VGA window at an offset is clamped back to 0 on the
-      SC030IOT. The OV sensors drop the offset;
-    * a window that is not the resolution is clamped by the OV sensors, and
-      rejected by the SC sensors, which require the size to equal it.
-
-    The OV2640 takes a window only with JPEG output. The OV3660 and OV5640 only
-    scale down, so they reject a window covering fewer sensor pixels than the
-    frame.
-    """
-    window = config.get(CONF_WINDOW)
-    if window is None:
+    """Warn about a window that reaches past the configured resolution."""
+    if (window := config.get(CONF_WINDOW)) is None:
         return
 
-    match = re.search(r"(\d+)X(\d+)$", str(config[CONF_RESOLUTION].enum_value))
-    if match is None:
-        return
-    frame_width = int(match.group(1))
-    frame_height = int(match.group(2))
+    frame_width, frame_height = frame_size_dimensions(config[CONF_RESOLUTION])
 
     offset_x = window[CONF_OFFSET_X]
     offset_y = window[CONF_OFFSET_Y]
