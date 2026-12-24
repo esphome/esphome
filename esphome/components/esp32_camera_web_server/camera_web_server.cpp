@@ -78,6 +78,9 @@ void CameraWebServer::on_camera_image(const std::shared_ptr<camera::CameraImage>
 void CameraWebServer::on_shutdown() {
   this->running_ = false;
   this->image_ = nullptr;
+  // Wake a handler waiting for a frame; httpd_stop() waits for it
+  if (this->semaphore_ != nullptr)
+    xSemaphoreGive(this->semaphore_);
   httpd_stop(this->httpd_);
   this->httpd_ = nullptr;
   if (this->semaphore_ != nullptr) {
