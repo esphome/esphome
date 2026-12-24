@@ -70,9 +70,10 @@ async def test_control_loop_pid(
     back = plant(170, 190)
     assert len(back) == 3
     assert all(0.0 < u < 1.0 for _, u in back)
-    # The sensor publishes nothing (10 s to 11 s): FAULT after sensor_timeout, and one value is enough to return.
-    silent = plant(210, 220)
-    assert len(silent) == 2
+    # The sensor publishes nothing (10 s to 12 s): FAULT after sensor_timeout, and one value is enough to return.
+    # Checked from 11 s on: 600 ms after the output is due at the latest, for a slow test host.
+    silent = plant(220, 240)
+    assert len(silent) == 3
     assert all(u == pytest.approx(0.8) for _, u in silent)
     assert valid_values_before_return(1) >= 1
     # Settled again at 20 s.

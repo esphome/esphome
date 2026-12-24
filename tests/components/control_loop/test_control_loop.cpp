@@ -46,7 +46,7 @@ class StubMethod final : public ControlMethod {
 
 class TestLoop : public ControlLoop {
  public:
-  explicit TestLoop(sensor::Sensor *sensor) : ControlLoop(sensor) { this->method_ = &this->stub; }
+  explicit TestLoop(sensor::Sensor *sensor) : ControlLoop(sensor, &this->stub) {}
   LoopState state() const { return this->state_; }
   /// Moves the previous step this far into the past, as if update() had not run for that long.
   void age_last_step(uint32_t ms) { this->last_step_ms_ -= ms; }
@@ -135,6 +135,19 @@ TEST_F(ControlLoopTest, MeasurementBeforeSetupIsUsed) {
   this->loop_.update();
   EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_AUTO);
   EXPECT_FLOAT_EQ(this->loop_.stub.y, 45.0f);
+}
+
+TEST_F(ControlLoopTest, RestartWithAValidMeasurementStartsFromTheInitialOutput) {
+  // A restart while the plant runs: the sensor is valid at once, the method still starts from the start output.
+  this->publish_(45.0f);
+  this->loop_.setup();
+  EXPECT_FLOAT_EQ(this->output_.level, INITIAL);
+  EXPECT_FLOAT_EQ(this->loop_.stub.applied, INITIAL);
+  EXPECT_EQ(this->loop_.stub.updates, 0);
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_AUTO);
+  EXPECT_EQ(this->loop_.stub.updates, 1);
+  EXPECT_FLOAT_EQ(this->output_.level, METHOD_OUTPUT);
 }
 
 TEST_F(ControlLoopTest, NanEntersFaultWithFailureOutputAndNeedsTwoValidValues) {
@@ -440,7 +453,17 @@ TEST_F(ControlLoopTest, LongTimeStepIsMeasuredInMilliseconds) {
   EXPECT_NEAR(this->loop_.stub.dt, 90.0f, 1.0f);
 }
 
-TEST_F(ControlLoopTest, RejectedParametersFailSetupAfterTheInitialOutput) {
+TEST_F(ControlLoopTest, RejectedParametersFailSetupWithTheFailureOutput) {
+  this->loop_.stub.accept_limits = false;
+  this->loop_.set_output_limits(0.0f, 1.0f);
+  this->loop_.setup();
+  EXPECT_TRUE(this->loop_.is_failed());
+  EXPECT_FLOAT_EQ(this->output_.level, FAILURE);
+  EXPECT_EQ(this->output_.writes, 1);
+}
+
+TEST_F(ControlLoopTest, RejectedParametersWithHoldKeepTheInitialOutput) {
+  this->loop_.set_failure_output(NAN);
   this->loop_.stub.accept_limits = false;
   this->loop_.set_output_limits(0.0f, 1.0f);
   this->loop_.setup();
