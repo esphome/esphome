@@ -480,7 +480,7 @@ CLK_SCHEMA = cv.Schema(
 )
 
 
-def _rmii_data_pin(signal: str) -> cv.Schema:
+def _rmii_data_pin(signal: str) -> cv.All:
     name, _, pads = ESP32P4_RMII_DATA_SIGNALS[signal]
     pin_number = (
         pins.internal_gpio_input_pin_number
@@ -488,8 +488,7 @@ def _rmii_data_pin(signal: str) -> cv.Schema:
         else pins.internal_gpio_output_pin_number
     )
 
-    def validator(value):
-        value = pin_number(value)
+    def check_pad(value: int) -> int:
         if value not in pads:
             raise cv.Invalid(
                 f"{name} can only use "
@@ -498,7 +497,8 @@ def _rmii_data_pin(signal: str) -> cv.Schema:
             )
         return value
 
-    return validator
+    # The pin validator stays first in cv.All so the language schema shows a pin
+    return cv.All(pin_number, check_pad)
 
 
 RMII_PINS_SCHEMA = cv.Schema(
@@ -510,7 +510,7 @@ RMII_PINS_SCHEMA = cv.Schema(
 
 
 def _rmii_data_pins(rmii_pins: ConfigType) -> list[int]:
-    """All six RMII data pins in set_rmii_data_pins() order, ESP-IDF's pad for any not set."""
+    """All six RMII pins in set_rmii_data_pins() order, ESP-IDF's pad for any not set."""
     return [
         rmii_pins.get(signal, default)
         for signal, (_, default, _) in ESP32P4_RMII_DATA_SIGNALS.items()
