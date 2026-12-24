@@ -282,6 +282,14 @@ TEST_F(FindLateAddress, ReportsSeveralFoundByTheSearchOfAnotherDevice) {
   EXPECT_EQ(this->log_of_failure_(second), "");
 }
 
+TEST_F(FindLateAddress, KeepsAnAddressThatIsSet) {
+  this->boot_({rom(1)});
+  LateDevice device(this->bus_);
+  device.set_address(rom(2));
+  EXPECT_TRUE(device.find_late_address_());
+  EXPECT_EQ(device.address(), rom(2));
+}
+
 TEST_F(FindLateAddress, ReservesNothingForADriverWithoutLateSearch) {
   this->boot_({});
   LateDevice device(this->bus_);
