@@ -2647,11 +2647,20 @@ template<typename T> std::shared_ptr<T> locked_lock(Mutex &lock, const std::weak
   return pointer.lock();
 }
 
-/// Replace a smart pointer that other tasks copy with locked_copy() or locked_lock(), and return the old value.
-template<typename T> T locked_replace(Mutex &lock, T &pointer, std::type_identity_t<T> value) {
+/// Replace a smart pointer that other tasks copy with locked_copy() or locked_lock().
+template<typename T> void locked_replace(Mutex &lock, T &pointer, std::type_identity_t<T> value) {
   LockGuard guard(lock);
   pointer.swap(value);
-  return value;
+}
+
+/// Clear a smart pointer that other tasks replace with locked_replace(), and return what it held.
+template<typename T> T locked_take(Mutex &lock, T &pointer) {
+  T taken;
+  {
+    LockGuard guard(lock);
+    taken.swap(pointer);
+  }
+  return taken;
 }
 
 /** Helper class to disable interrupts.
