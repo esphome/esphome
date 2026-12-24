@@ -4,7 +4,11 @@ from typing import Any
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components import esp32
-from esphome.components.const import CONF_REQUEST_HEADERS, CONF_VERIFY_SSL
+from esphome.components.const import (
+    CONF_CA_CERTIFICATE_PATH,
+    CONF_REQUEST_HEADERS,
+    CONF_VERIFY_SSL,
+)
 from esphome.config_helpers import filter_source_files_from_platform
 import esphome.config_validation as cv
 from esphome.const import (
@@ -53,7 +57,6 @@ CONF_BUFFER_SIZE_RX = "buffer_size_rx"
 CONF_BUFFER_SIZE_TX = "buffer_size_tx"
 CONF_TLS_BUFFER_SIZE_RX = "tls_buffer_size_rx"
 CONF_TLS_BUFFER_SIZE_TX = "tls_buffer_size_tx"
-CONF_CA_CERTIFICATE_PATH = "ca_certificate_path"
 
 CONF_MAX_RESPONSE_BUFFER_SIZE = "max_response_buffer_size"
 CONF_HEADERS = "headers"
@@ -175,7 +178,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(cv.COMPONENT_SCHEMA),
     cv.require_framework_version(
-        esp8266_arduino=cv.Version(2, 5, 1),
+        esp8266_arduino=cv.Version(0, 0, 0),
         esp32_arduino=cv.Version(0, 0, 0),
         esp_idf=cv.Version(0, 0, 0),
         rp2_arduino=cv.Version(0, 0, 0),

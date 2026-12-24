@@ -69,6 +69,26 @@ SECTION_MAPPING = {
     ),
 }
 
+# SDK and framework archives that hold one kind of code, named without "lib" and ".a".
+# A symbol the linker map places in one goes to this category before any name pattern,
+# and so does RAM in it that no symbol covers.
+ARCHIVE_CATEGORIES = {
+    "phy": "phy_radio",
+    "esp_phy": "phy_radio",
+    "pp": "wifi_phy_pp",
+    "net80211": "wifi_stack",
+    "esp_wifi": "wifi_stack",
+    "wpa_supplicant": "wifi_stack",
+    "wpa": "wifi_stack",  # ESP8266 SDK
+    "espnow": "wifi_stack",
+    "mesh": "wifi_stack",
+    "coexist": "wifi_bt_coex",
+    "esp_coex": "wifi_bt_coex",
+    "esp_eth": "ethernet_phy",
+    "spi_flash": "spi_flash",
+    "bootloader_support": "bootloader",
+}
+
 # Component identification rules
 # In SYMBOL_PATTERNS and DEMANGLED_PATTERNS a pattern matches anywhere in the name,
 # only at the start when it begins with "^", or the whole name when it also ends
@@ -211,12 +231,34 @@ SYMBOL_PATTERNS = {
     ],
     "xtensa": ["xt_", "_xt_", "xPortEnterCriticalTimeout"],
     "heap": ["heap_", "multi_heap"],
-    "spi_flash": ["spi_flash"],
+    "spi_flash": [
+        "spi_flash",
+        "^chip_name$",  # Static name string in each spi_flash_chip_*.c driver
+    ],
     "rtc": ["rtc_", "rtcio_ll_"],
     "gpio_driver": ["gpio_", "pins"],
     "uart_driver": ["uart", "_uart", "UART"],
     "timer": ["timer_", "esp_timer"],
     "peripherals": ["periph_", "periman"],
+    "ethernet_phy": [
+        "emac_",
+        "eth_phy_",
+        "phy_tlk110",
+        "phy_lan87",
+        "phy_ip101",
+        "phy_rtl",
+        "phy_dp83",
+        "phy_ksz",
+        "lan87xx_",
+        "rtl8201_",
+        "ip101_",
+        "ksz80xx_",
+        "jl1101_",
+        "dp83848_",
+        "phy_wiznet_",
+        "w5500_",
+        "eth_on_state_changed",
+    ],
     "network_stack": [
         "vj_compress",
         "raw_sendto",
@@ -355,6 +397,9 @@ SYMBOL_PATTERNS = {
         "sta_",
         "wifi_ap_",  # More specific than "ap_" to avoid matching "cap_", "map_"
         "wifi_scan_",  # More specific than "scan_" to avoid matching "_scan_" in other contexts
+        "app_scan_params",
+        "scan_reset_default_app_params",
+        "cipher_type_map_",
         "wifi_",
         "wpa_",
         "wps_",
@@ -576,7 +621,9 @@ SYMBOL_PATTERNS = {
     "phy_radio": [
         "phy_",
         "rf_",
-        "chip_",
+        "^chip_",
+        "chip_v6_",
+        "chip_i2c_",
         "register_chipv7",
         "pbus_",
         "bb_",
@@ -584,7 +631,7 @@ SYMBOL_PATTERNS = {
         "rfcal_",
         "ram_rfcal",
         "tx_pwctrl",
-        "rx_chan",
+        "^rx_chan",
         "set_rx_gain",
         "set_chan",
         "agc_reg",
@@ -645,11 +692,11 @@ SYMBOL_PATTERNS = {
         "tx_delay_cfg",  # TX delay configuration
         "tx_gain_table_set",  # TX gain table set
         "check_and_reset_hw_deadlock",  # Hardware deadlock check
-        "s_config",  # System/hardware config
         "chan14_mic_cfg",  # Channel 14 MIC config
     ],
     "wifi_phy_pp": [
-        "pp_",
+        "^pp_",
+        "_pp_",
         "ppT",
         "ppR",
         "ppP",
@@ -699,23 +746,6 @@ SYMBOL_PATTERNS = {
     "error_handling": ["panic", "abort", "assert", "error_", "fault"],
     "authentication": ["auth"],
     "ppp_protocol": ["ppp", "ipcp_", "lcp_", "chap_", "LcpEchoCheck"],
-    "ethernet_phy": [
-        "emac_",
-        "eth_phy_",
-        "phy_tlk110",
-        "phy_lan87",
-        "phy_ip101",
-        "phy_rtl",
-        "phy_dp83",
-        "phy_ksz",
-        "lan87xx_",
-        "rtl8201_",
-        "ip101_",
-        "ksz80xx_",
-        "jl1101_",
-        "dp83848_",
-        "eth_on_state_changed",
-    ],
     "threading": ["pthread_", "thread_", "_task_"],
     "pthread": ["pthread"],
     "synchronization": ["mutex", "semaphore", "spinlock", "portMUX"],
@@ -821,7 +851,6 @@ SYMBOL_PATTERNS = {
     ],
     "wifi_crypto": [
         "pk_use_ecparams",
-        "process_segments",
         "ccmp_",
         "rc4_",
         "aria_",
@@ -851,6 +880,7 @@ SYMBOL_PATTERNS = {
         "elf_add_note",
         "elf_add_segment",
         "process_image",
+        "process_segments",
         "read_encoded",
         "read_encoded_value",
         "read_encoded_value_with_base",

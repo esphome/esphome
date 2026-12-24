@@ -28,6 +28,10 @@ esphome:
         const auto &w12 = progmem_load(&WORD12[i]);
         const auto &b3 = progmem_load(&BYTES3[i]);
         ESP_LOGD("test", "%" PRIu32 " %" PRIu32 " %.1f %" PRIu32 " %u", progmem_load(&WORD4[i]), w8.a, w8.b, w12.c, b3.c);
+    # unqualified abs() on a float must not resolve to int abs(int) (picolibc)
+    - lambda: |-
+        static_assert(std::is_same<decltype(abs(0.07f)), float>::value, "abs(float) must stay float");
+        ESP_LOGD("test", "%.2f", abs(-0.07f));
   on_shutdown:
     logger.log: on_shutdown
   on_loop:
