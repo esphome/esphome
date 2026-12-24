@@ -53,7 +53,8 @@ UNSTABLE_DELAY = (
 WARN_H_WO = 0.4
 WARN_DELAY_SHARE = 0.75
 # response_time / update_interval above this: each step changes the estimate by less than a float resolves next to the
-# measured value, so the loop wanders around the setpoint, by about 0.2 % of the measured value here. Warning.
+# measured value, so the loop settles beside the setpoint, here by roughly 0.2 % of the measured value (more for values
+# near 0 or a fast plant). Warning.
 WARN_INTERVALS_PER_RESPONSE = 100_000
 # Dead time buffer: one float per update interval, a static array sized at compile time.
 MAX_DELAY_SLOTS = 1000
