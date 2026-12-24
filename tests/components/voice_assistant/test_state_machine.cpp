@@ -226,7 +226,7 @@ using api::enums::VoiceAssistantEvent;
 using TriggerEvent = voice_assistant::VoiceAssistantEvent;
 using media_player::MediaPlayerState;
 
-// Short, so that a test can wait for it. The scheduler runs on the real clock.
+// Short, so that a test can wait for it.
 static constexpr uint32_t PLAYBACK_START_TIMEOUT_MS = 20;
 
 /// A media player that records what it is asked to play; the test decides when it reports a state.

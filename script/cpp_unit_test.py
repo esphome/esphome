@@ -25,6 +25,7 @@ BUILD_FLAGS = [
     "-g3",  # max debug info
     "-ggdb3",
     "-DESPHOME_DEBUG",  # enable debug assertions
+    "-DESPHOME_FAKE_CLOCK",  # delay() moves the clock on instead of sleeping, see main.cpp
     "-fno-omit-frame-pointer",
 ]
 SANITIZER_FLAGS = ["-fsanitize=address", "-fsanitize=undefined"]
