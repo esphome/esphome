@@ -52,6 +52,9 @@ UNSTABLE_DELAY = (
 # Above these the loop works, but with less margin or late: warning (for the dead time: this share of the limit).
 WARN_H_WO = 0.4
 WARN_DELAY_SHARE = 0.75
+# response_time / update_interval above this: each step changes the estimate by less than a float resolves next to the
+# measured value, so the loop wanders around the setpoint, by about 0.2 % of the measured value here. Warning.
+WARN_INTERVALS_PER_RESPONSE = 100_000
 # Dead time buffer: one float per update interval, a static array sized at compile time.
 MAX_DELAY_SLOTS = 1000
 
@@ -164,6 +167,18 @@ def _validate_adrc(config: ConfigType) -> ConfigType:
             CONF_RESPONSE_TIME,
             response,
             recommended,
+        )
+    min_ms = _ms_at_least(response / WARN_INTERVALS_PER_RESPONSE)
+    if interval_ms < min_ms:
+        _LOGGER.warning(
+            "control_loop (%s): '%s' %gs is very short for '%s' %gs, the loop loses precision; at least %s is "
+            "recommended",
+            name,
+            CONF_UPDATE_INTERVAL,
+            h,
+            CONF_RESPONSE_TIME,
+            response,
+            control_loop.ms_text(min_ms),
         )
     if CONF_DELAY not in config:
         return config

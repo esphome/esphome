@@ -74,6 +74,14 @@ WARNINGS: dict[str, tuple[list[str], str]] = {
         [*ADRC, "update_interval: 7s"],
         "'update_interval' 7s is long for 'response_time' 60s",
     ),
+    "update_interval very short": (
+        [
+            *_without(ADRC, "response_time"),
+            "response_time: 1h",
+            "update_interval: 10ms",
+        ],
+        "'update_interval' 0.01s is very short for 'response_time' 3600s",
+    ),
     "response_time short for delay": (
         [*ADRC, "delay: 16s"],
         "'response_time' 60s is short for 'delay' 16s",
@@ -195,6 +203,15 @@ RECOMMENDED: dict[str, tuple[list[str], str, str]] = {
         ],
         "update_interval",
         "at most ",
+    ),
+    "update_interval, very short": (
+        [
+            *_without(ADRC, "response_time"),
+            "response_time: 1h",
+            "update_interval: 10ms",
+        ],
+        "update_interval",
+        "at least ",
     ),
     "response_time": (
         [*ADRC, "observer_factor: 7", "delay: 13.477s"],
