@@ -16,11 +16,14 @@ from esphome.components.logger import (
     request_console,
     request_tag_log_level,
     serial_hardware_uart,
+    validate_printf,
     validate_task_log_buffer_alignment,
 )
 from esphome.config_validation import Invalid
 from esphome.const import (
+    CONF_ARGS,
     CONF_BAUD_RATE,
+    CONF_FORMAT,
     CONF_HARDWARE_UART,
     CONF_LOGGER,
     PlatformFramework,
@@ -458,3 +461,34 @@ def test_hardware_uart_helpers(
     set_core_config(PlatformFramework.ESP8266_ARDUINO, full_config=full_config)
     assert serial_hardware_uart() == serial
     assert configured_hardware_uart() == configured
+
+
+@pytest.mark.parametrize(
+    ("fmt", "args"),
+    [
+        pytest.param("Battery at 100%% now", [], id="escape_space_word"),
+        pytest.param("50%% off", [], id="escape_space_type_char"),
+        pytest.param("100%%", [], id="escape_at_end"),
+        pytest.param("Progress: %d%% (%s)", ["one", "two"], id="mixed"),
+        pytest.param("%s%%", ["one"], id="trailing_escape"),
+    ],
+)
+def test_validate_printf_counts_escapes_as_no_conversion(
+    fmt: str, args: list[str]
+) -> None:
+    """An escaped %% is literal text, not a conversion."""
+    config = {CONF_FORMAT: fmt, CONF_ARGS: args}
+    assert validate_printf(config) is config
+
+
+@pytest.mark.parametrize(
+    ("fmt", "args"),
+    [
+        pytest.param("Value: %d", [], id="missing_arg"),
+        pytest.param("Values: %s and %s", ["one"], id="too_few_args"),
+    ],
+)
+def test_validate_printf_rejects_wrong_arg_counts(fmt: str, args: list[str]) -> None:
+    """The conversion count still has to match the args."""
+    with pytest.raises(Invalid):
+        validate_printf({CONF_FORMAT: fmt, CONF_ARGS: args})
