@@ -216,7 +216,7 @@ void SourceSpeaker::loop() {
 
 // Guards copying and replacing audio_source_ and ring_buffer_ across tasks. A mutex, not a spinlock: on chips without
 // atomic instructions a pointer copy takes libstdc++'s own mutex. The old value is freed after the lock is released.
-static Mutex source_pointers_lock;
+static Mutex source_pointers_lock;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 template<typename T> static T locked_copy(const T &pointer) {
   LockGuard guard(source_pointers_lock);
