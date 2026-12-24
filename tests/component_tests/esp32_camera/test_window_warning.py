@@ -17,31 +17,25 @@ from esphome.const import (
     ("resolution", "window", "expected"),
     [
         # A window that exactly fills the frame stays quiet.
-        ("QVGA", (0, 0, 320, 240), ""),
+        ("QVGA", (0, 0, 320, 240), None),
         # Filling a larger frame from an offset fits.
-        ("VGA", (100, 0, 320, 240), ""),
+        ("VGA", (100, 0, 320, 240), None),
         # A window inside the frame stays quiet.
-        ("QVGA", (100, 0, 200, 200), ""),
-        # One pixel of overflow on the height axis, full-resolution window.
-        ("QVGA", (0, 1, 320, 240), "the offset is preserved there only while"),
-        # A full-resolution window with an offset keeps it on an SC101IOT, whose
-        # readout is larger, but not on an SC030IOT.
-        ("320X240", (100, 0, 320, 240), "the offset is preserved there only while"),
-        # A VGA window is the whole SC030IOT readout, so its offset is clamped to 0.
-        ("VGA", (1, 0, 640, 480), "640x480 for SC030IOT"),
-        # The same frame size spelled as an alias must be checked as well.
-        ("QVGA", (100, 0, 320, 240), "the offset is preserved there only while"),
-        # Larger than the frame itself: only a smaller window fits.
-        ("QVGA", (0, 0, 400, 100), "reduce its size to fit"),
-        # Not the resolution and reaching past it: the SC sensors reject it.
-        ("QVGA", (100, 0, 300, 240), "cannot be used there"),
+        ("QVGA", (100, 0, 200, 200), None),
+        # One pixel of overflow on the height axis.
+        ("QVGA", (0, 1, 320, 240), "from (0,1) to (320,241) reaches past the 320x240"),
+        # The same frame size spelled as a size instead of an alias.
+        ("320X240", (100, 0, 320, 240), "to (420,240) reaches past the 320x240"),
+        ("VGA", (1, 0, 640, 480), "to (641,480) reaches past the 640x480"),
+        # Larger than the frame itself.
+        ("QVGA", (0, 0, 400, 100), "to (400,100) reaches past the 320x240"),
     ],
 )
 def test_window_bounds_warning(
     caplog: pytest.LogCaptureFixture,
     resolution: str,
     window: tuple[int, int, int, int],
-    expected: str,
+    expected: str | None,
 ) -> None:
     offset_x, offset_y, width, height = window
     _check_window_fits(
@@ -56,8 +50,7 @@ def test_window_bounds_warning(
         }
     )
 
-    if not expected:
+    if expected is None:
         assert "camera window" not in caplog.text
-        return
-    assert "camera window" in caplog.text
-    assert expected in caplog.text
+    else:
+        assert expected in caplog.text
