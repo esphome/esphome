@@ -142,7 +142,13 @@ class SX126xRadio {
   }
   static RadioEffects comm_report(bool ok);
   const LogString *apply_configuration_(const RadioProfile &requested, std::span<char, 16> version);
-  bool restore_();
+  // Reads the length of a CC1101 packet that has started to arrive, and lets the chip stop there. False if there is
+  // something for receive_() instead, such as a packet that is already complete.
+  bool read_packet_start_(uint32_t now);
+  // Receives after a CC1101 packet may have shortened the length.
+  void receive_any_length_();
+  // Ends a send or a reception, then receives packets of any length or sleeps.
+  bool restore_(bool listen);
   // A received packet that passed its CRC is in the FIFO
   bool packet_waiting_();
   RadioEffects finish_transmit_(SX126xError result);
@@ -152,7 +158,8 @@ class SX126xRadio {
   TxOperation tx_;
   uint32_t rx_retry_started_ms_{0};
   uint32_t preamble_seen_ms_{0};  // when read_rssi_instant() first saw the current preamble flag
-  uint16_t pending_irq_{0};       // flags of a received packet whose read failed after they were cleared
+  uint16_t pending_irq_{0};       // flags of a received packet that are not set in the chip, or no longer
+  bool arriving_{false};          // a CC1101 packet whose sync word flag was cleared
   GPIOPin *dio1_pin_{nullptr};
   GPIOPin *rst_pin_{nullptr};
   RadioState state_{RadioState::RADIO_STATE_NEEDS_CONFIGURATION};

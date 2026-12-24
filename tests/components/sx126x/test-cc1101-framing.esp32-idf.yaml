@@ -1,0 +1,22 @@
+packages:
+  spi: !include ../../test_build_components/common/spi/esp32-idf.yaml
+
+sx126x:
+  cs_pin: GPIO12
+  rst_pin: GPIO13
+  busy_pin: GPIO25
+  dio1_pin: GPIO26
+  hw_version: sx1262
+  rf_switch: true
+  frequency: 868.3MHz
+  modulation: FSK
+  bitrate: 9993
+  deviation: 19kHz
+  bandwidth: 117_3kHz
+  sync_value: [0xE9, 0xCA, 0xE9, 0xCA]
+  cc1101_framing: true
+
+packet_interface:
+  - platform: sx126x
+    id: sx126x_packet_interface
+    max_packet_size: 63

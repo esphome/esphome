@@ -28,16 +28,22 @@ class SX126xCommands {
   void calibrate_image(uint32_t frequency);
   void set_frequency(uint32_t frequency);
   void standby(SX126xStandbyMode mode);
-  void receive();
+  // With signal_sync_word, DIO1 also rises when a packet starts to arrive.
+  void receive(bool signal_sync_word);
+  // Ends the packet that is arriving after this many bytes. Setting the packet parameters undoes it.
+  void set_receiving_length(uint8_t length);
+  // How many bytes of the arriving packet are in the FIFO, if the reception began at the start of the FIFO.
+  uint8_t received_bytes();
+  uint8_t read_first_byte();
   void transmit(uint32_t timeout_ms = 0);
   void sleep(bool cold = false);
   void clear_irqs(uint16_t mask = 0xFFFF);
   // Returns 0 if the read was skipped or failed.
   uint16_t read_irq();
   void write_fifo(const uint8_t *data, size_t size);
-  // Leaves the packet unchanged if a read fails.
-  void read_packet(uint8_t modulation, std::span<uint8_t, SX126X_MAX_PACKET_SIZE> packet, uint8_t &length, float &rssi,
-                   float &snr);
+  // Leaves the packet unchanged if a read fails. With CC1101 framing it is still raw, and old bytes follow it.
+  void read_packet(const AppliedProfile &applied, std::span<uint8_t, SX126X_MAX_PACKET_SIZE> packet, uint8_t &length,
+                   float &rssi, float &snr);
   // The power on the channel at this moment, in dBm, while receiving
   float read_rssi_instant();
   // True if the last mode command put the chip in receive mode

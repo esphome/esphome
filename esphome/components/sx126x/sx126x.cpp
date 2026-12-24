@@ -260,6 +260,9 @@ void SX126x::dump_config() {
                   "  Bitrate: %" PRIu32 "b/s",
                   this->requested_profile_.deviation, shaping, this->requested_profile_.preamble_size,
                   this->requested_profile_.preamble_detect, this->requested_profile_.bitrate);
+#ifdef USE_SX126X_CC1101_FRAMING
+    ESP_LOGCONFIG(TAG, "  CC1101 Framing: %s", TRUEFALSE(this->requested_profile_.cc1101_framing));
+#endif
   } else if (this->requested_profile_.modulation == PACKET_TYPE_LORA) {
     const char *cr = "4/8";
     if (this->requested_profile_.coding_rate == LORA_CR_4_5) {
