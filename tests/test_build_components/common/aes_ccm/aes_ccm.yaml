@@ -1,0 +1,7 @@
+# Builds aes_ccm on its own, without Bluetooth. The source path is relative to the build directory
+# (tests/test_build_components/build/).
+external_components:
+  - source: ../common/aes_ccm/components
+    components: [aes_ccm_test]
+
+aes_ccm_test:
