@@ -102,6 +102,11 @@ bool UpdateLock::any_held() {
 #endif
 }
 
+#ifdef OTA_PARTITION_TABLE_CALLBACK_COUNT
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+StaticCallbackManager<OTA_PARTITION_TABLE_CALLBACK_COUNT, void()> partition_table_callbacks;
+#endif
+
 #ifdef USE_OTA_STATE_LISTENER
 #ifdef OTA_STATE_CALLBACK_COUNT
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)

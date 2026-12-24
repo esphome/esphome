@@ -42,7 +42,7 @@ from esphome.const import (
 )
 from esphome.cpp_generator import RawExpression
 
-from . import models, register_sources
+from . import models, register_enable_pin, register_sources
 
 AUTO_LOAD = ["split_buffer"]
 DEPENDENCIES = ["spi"]
@@ -125,7 +125,9 @@ def model_schema(config):
             cv.Required(CONF_MODEL): cv.one_of(model.name, upper=True),
             cv.Optional(
                 CONF_UPDATE_INTERVAL, default=cv.UNDEFINED
-            ): cv.time_period_range(update_interval, min=minimum_update_interval),
+            ): cv.time_period_range(
+                cv.poll_update_interval, min=minimum_update_interval
+            ),
             cv.Optional(CONF_TRANSFORM): cv.Schema(
                 {
                     cv.Required(CONF_MIRROR_X): cv.boolean,
@@ -248,9 +250,8 @@ async def to_code(config):
     await display.add_writer(var, config)
     await cg.add_pin(var.set_reset_pin, config.get(CONF_RESET_PIN))
     await cg.add_pin(var.set_busy_pin, config.get(CONF_BUSY_PIN))
-    if enable_pin := config.get(CONF_ENABLE_PIN):
-        enable = [await cg.gpio_pin_expression(pin) for pin in enable_pin]
-        cg.add(var.set_enable_pins(enable))
+    for pin in config.get(CONF_ENABLE_PIN, ()):
+        cg.add(register_enable_pin(var, await cg.gpio_pin_expression(pin)))
     cg.add(var.set_full_update_every(config[CONF_FULL_UPDATE_EVERY]))
     cg.add_optional(var.set_reset_duration, config.get(CONF_RESET_DURATION))
     if transform := config.get(CONF_TRANSFORM):

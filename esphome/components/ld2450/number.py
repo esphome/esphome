@@ -77,6 +77,8 @@ CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
 
 
 async def to_code(config: ConfigType) -> None:
+    # presence_timeout is required, so every hub with numbers stores it
+    cg.add_define("USE_LD2450_PREFERENCES")
     hub = await cg.get_variable(config[CONF_LD2450_ID])
     numbers = number.sub_numbers(config, parent=hub)
     await numbers(

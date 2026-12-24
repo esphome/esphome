@@ -479,14 +479,36 @@ char *format_hex_to(char *buffer, size_t buffer_size, const uint8_t *data, size_
   return format_hex_internal(buffer, buffer_size, data, length, 0, 'a');
 }
 
+// Length of the well-formed multi-byte UTF-8 sequence at data, or 0 if there is none. Rejects overlong forms,
+// surrogates and code points above U+10FFFF.
+static size_t utf8_multibyte_length(const char *data, size_t remaining) {
+  const auto lead = static_cast<uint8_t>(data[0]);
+  if (lead < 0xC2 || lead > 0xF4)
+    return 0;
+  const size_t length = lead < 0xE0 ? 2 : (lead < 0xF0 ? 3 : 4);
+  if (remaining < length)
+    return 0;
+  for (size_t i = 1; i < length; i++) {
+    if ((static_cast<uint8_t>(data[i]) & 0xC0) != 0x80)
+      return 0;
+  }
+  const auto second = static_cast<uint8_t>(data[1]);
+  if ((lead == 0xE0 && second < 0xA0) || (lead == 0xED && second > 0x9F) || (lead == 0xF0 && second < 0x90) ||
+      (lead == 0xF4 && second > 0x8F))
+    return 0;
+  return length;
+}
+
 const char *json_escape_into_buffer(std::span<char> buf, StringRef value, bool short_control_escapes) {
   if (buf.empty())
     return "";
   // Reserve one byte for the null terminator.
   const size_t limit = buf.size() - 1;
+  const char *data = value.c_str();
+  const size_t size = value.size();
   size_t pos = 0;
-  for (char ch : value) {
-    auto c = static_cast<unsigned char>(ch);
+  for (size_t i = 0; i < size; i++) {
+    auto c = static_cast<unsigned char>(data[i]);
     // Every short form is a backslash followed by a single character, so only that character is needed here. Keeping
     // it a char rather than a string avoids putting the sequences in read only data, which is RAM on the ESP8266.
     char escape = '\0';
@@ -535,10 +557,23 @@ const char *json_escape_into_buffer(std::span<char> buf, StringRef value, bool s
       buf[pos++] = '0';
       buf[pos++] = format_hex_char(static_cast<uint8_t>(c >> 4));
       buf[pos++] = format_hex_char(static_cast<uint8_t>(c & 0x0F));
-    } else {
+    } else if (c < 0x80) {
       if (pos + 1 > limit)
         break;
       buf[pos++] = static_cast<char>(c);
+    } else if (const size_t length = utf8_multibyte_length(data + i, size - i); length != 0) {
+      if (pos + length > limit)
+        break;
+      memcpy(&buf[pos], data + i, length);
+      pos += length;
+      i += length - 1;
+    } else {
+      // Not valid UTF-8: write U+FFFD for this byte
+      if (pos + 3 > limit)
+        break;
+      buf[pos++] = '\xEF';
+      buf[pos++] = '\xBF';
+      buf[pos++] = '\xBD';
     }
   }
   buf[pos] = '\0';

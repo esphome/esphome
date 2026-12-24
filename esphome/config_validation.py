@@ -1292,9 +1292,14 @@ def time_period_str_unit(value):
 
 
 def time_period_in_milliseconds_(value):
-    if value.microseconds is not None and value.microseconds != 0:
+    if not value.microseconds and not value.nanoseconds:
+        return TimePeriodMilliseconds(**value.as_dict())
+    # total_milliseconds ignores the microseconds and nanoseconds fields, so a
+    # value given in us or ns is converted here; anything finer is rejected
+    milliseconds, rest = divmod(value.total_nanoseconds, 1_000_000)
+    if rest:
         raise Invalid("Maximum precision is milliseconds")
-    return TimePeriodMilliseconds(**value.as_dict())
+    return TimePeriodMilliseconds(milliseconds=milliseconds)
 
 
 def time_period_in_microseconds_(value):
@@ -1329,6 +1334,23 @@ def time_period_in_minutes_(value):
     return TimePeriodMinutes(**value.as_dict())
 
 
+# PollingComponent deadlines are 32-bit wrapping millisecond counts
+MAX_POLL_INTERVAL_MS = 2**31 - 1
+
+
+_poll_interval_range = Range(
+    max=TimePeriodMilliseconds(milliseconds=MAX_POLL_INTERVAL_MS),
+    msg=f"Interval must be at most {MAX_POLL_INTERVAL_MS}ms (about 24.8 days)",
+)
+
+
+def _poll_interval_or_never(value: TimePeriodMilliseconds) -> TimePeriodMilliseconds:
+    # 4294967295ms is the old numeric spelling of never, still found in configs
+    if value.total_milliseconds == SCHEDULER_DONT_RUN:
+        return value
+    return _poll_interval_range(value)
+
+
 def update_interval(value):
     if value == "never":
         return TimePeriodMilliseconds(milliseconds=SCHEDULER_DONT_RUN)
@@ -1354,11 +1376,17 @@ def update_interval(value):
     return result
 
 
+def poll_update_interval(value: typing.Any) -> TimePeriodMilliseconds:
+    """update_interval of a PollingComponent: also at most MAX_POLL_INTERVAL_MS."""
+    return _poll_interval_or_never(update_interval(value))
+
+
 time_period = Any(time_period_str_unit, time_period_str_colon, time_period_dict)
 positive_time_period = All(time_period, Range(min=TimePeriod()))
 positive_time_period_milliseconds = All(
     positive_time_period, time_period_in_milliseconds_
 )
+poll_interval = All(positive_time_period_milliseconds, _poll_interval_or_never)
 positive_time_period_seconds = All(positive_time_period, time_period_in_seconds_)
 positive_time_period_minutes = All(positive_time_period, time_period_in_minutes_)
 time_period_microseconds = All(time_period, time_period_in_microseconds_)
@@ -1752,6 +1780,11 @@ def validate_bytes(value):
 
     mantissa = int(match.group(1))
     if match.group(2) not in METRIC_SUFFIXES:
+        # Not accepted as kilo: storage uses uppercase K for 1024
+        if match.group(2) == "K":
+            raise Invalid(
+                "Invalid metric suffix K; the kilo prefix is lowercase, use kB"
+            )
         raise Invalid(f"Invalid metric suffix {match.group(2)}")
     multiplier = METRIC_SUFFIXES[match.group(2)]
     if multiplier < 1:
@@ -2283,14 +2316,19 @@ def returning_lambda(value):
     return value
 
 
+def _is_dimension(value) -> bool:
+    if isinstance(value, str):
+        return value.isascii() and value.isdigit()
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def dimensions(value):
     if isinstance(value, list):
         if len(value) != 2:
             raise Invalid(f"Dimensions must have a length of two, not {len(value)}")
-        try:
-            width, height = int(value[0]), int(value[1])
-        except ValueError:
-            raise Invalid("Width and height dimensions must be integers") from None
+        if not all(_is_dimension(v) for v in value):
+            raise Invalid("Width and height dimensions must be integers")
+        width, height = int(value[0]), int(value[1])
         if width <= 0 or height <= 0:
             raise Invalid("Width and height must at least be 1")
         return [width, height]
@@ -2873,7 +2911,7 @@ def polling_component_schema(
         # See the docstring for the UX rationale.
         return COMPONENT_SCHEMA.extend(
             {
-                Required(CONF_UPDATE_INTERVAL): update_interval,
+                Required(CONF_UPDATE_INTERVAL): poll_update_interval,
             }
         )
     assert isinstance(default_update_interval, str)
@@ -2883,7 +2921,7 @@ def polling_component_schema(
                 CONF_UPDATE_INTERVAL,
                 default=default_update_interval,
                 visibility=visibility,
-            ): update_interval,
+            ): poll_update_interval,
         }
     )
 
