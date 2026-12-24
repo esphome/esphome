@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 
+from esphome import word_only_features
 from esphome.build_helpers.tool_runner import run_build_tool
 from esphome.const import (
     CONF_COMPILE_PROCESS_LIMIT,
@@ -931,15 +932,32 @@ def run_compile(config, verbose: bool) -> int:
 
     write_pch_checksum()
 
+    def ninja(*targets: str) -> int:
+        return _run_ninja(
+            *targets, verbose=verbose, jobs=jobs, progress=True, extra_env=_size_env()
+        )
+
+    # Word-only IRAM features are settled on the linked ELF, before the image, its partition check and the
+    # size report; turning one on does not move the IRAM end, so the final run rebuilds at most once
+    rebuilt = False
+    if word_only_features.requested():
+        elf = get_elf_path()
+        if (rc := ninja(elf.name)) != 0:
+            return rc
+        if rebuilt := word_only_features.check_after_link(elf):
+            _LOGGER.info("Rebuilding for the word-only IRAM features")
+            # The header may be in the precompiled header's tree: ccache must not reuse objects built with the old one
+            write_pch_checksum()
     # idf.py's ``build size`` in one ninja run; size needs the map, so it
     # runs after the link.
-    rc = _run_ninja(
-        "all", "size", verbose=verbose, jobs=jobs, progress=True, extra_env=_size_env()
-    )
+    rc = ninja("all", "size")
     if rc == 0:
         size_json = CORE.relative_build_path("build", "esp_idf_size.json")
         partitions = CORE.relative_build_path("partitions.csv")
         print_summary(size_json, partitions, get_elf_path())
+        # Only a changed header relinked: the usual build reads the ELF once
+        if rebuilt:
+            word_only_features.check_after_rebuild(get_elf_path())
     return rc
 
 
@@ -999,6 +1017,28 @@ def get_readelf_path() -> Path:
 
 def get_addr2line_path() -> Path:
     return _get_cmake_tool_path("CMAKE_ADDR2LINE")
+
+
+# esp-rom-elfs releases before this one lack the newer ESP32-C2, C5 and P4 ROM revisions, so a
+# single older revision would always "agree" and name the wrong function
+MIN_ROM_ELFS_VERSION = 20260528
+
+
+def get_rom_elfs(variant: str) -> list[Path]:
+    """Espressif's mask-ROM ELFs (esp-rom-elfs) for ``variant``, one per chip revision.
+
+    ESP-IDF's tool export sets ESP_ROM_ELF_DIR. Call this only after
+    get_addr2line_path() has succeeded: resolving the env runs the framework
+    install check, which must never start for a build that isn't there.
+    Empty unless the directory is a dated esp-rom-elfs release at least
+    MIN_ROM_ELFS_VERSION.
+    """
+    if not (rom_elf_dir := _get_idf_env().get("ESP_ROM_ELF_DIR")):
+        return []
+    rom_elf_path = Path(rom_elf_dir)
+    if not rom_elf_path.name.isdigit() or int(rom_elf_path.name) < MIN_ROM_ELFS_VERSION:
+        return []
+    return sorted(rom_elf_path.glob(f"{variant.lower()}_rev*_rom.elf"))
 
 
 def get_idedata() -> dict | None:

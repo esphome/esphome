@@ -83,7 +83,6 @@ Bytes frame(uint8_t cmd, const Bytes &payload, uint8_t version = MCU_VERSION) {
 }  // namespace
 
 // Friend of TuyaUART. The reply wait of 1 s is not run: the time of the last send is moved back.
-// The reset time runs on the real clock.
 class TuyaResetTest : public ::testing::Test {
  protected:
   void SetUp() override {
