@@ -2,12 +2,11 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstdint>
 #include <string>
-#include <thread>
 #include <vector>
 
+#include "esphome/core/hal.h"
 #include "esphome/components/dsmr/dsmr.h"
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/components/uart/uart_component.h"
@@ -79,7 +78,7 @@ TEST(DsmrDecryptionTest, PublishesTheDecryptedTelegram) {
 
   uart.rx.assign(ENCRYPTED_FRAME.begin(), ENCRYPTED_FRAME.end());
   dsmr.loop();  // reads the frame
-  std::this_thread::sleep_for(std::chrono::milliseconds(2 * RECEIVE_TIMEOUT_MS));
+  delay(2 * RECEIVE_TIMEOUT_MS);
   dsmr.loop();  // the pause ends the frame: decrypt and publish
 
   EXPECT_EQ(published, EXPECTED_TELEGRAM);

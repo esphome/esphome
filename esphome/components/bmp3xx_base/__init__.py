@@ -3,7 +3,6 @@ from esphome.components import sensor
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_DATA_RATE,
-    CONF_ID,
     CONF_IIR_FILTER,
     CONF_OVERSAMPLING,
     CONF_PRESSURE,
@@ -129,8 +128,7 @@ def bmp3xx_schema(bus_schema: cv.Schema, component: MockObjClass) -> cv.All:
 
 
 async def to_code_base(config: ConfigType) -> MockObj:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     cg.add(var.set_iir_filter_config(config[CONF_IIR_FILTER]))
     cg.add_optional(var.set_output_data_rate_config, config.get(CONF_DATA_RATE))

@@ -39,7 +39,6 @@ void Lock::publish_state(LockState state) {
     return;
 
   this->state = state;
-  this->rtc_.save(&this->state);
   ESP_LOGV(TAG, "'%s' >> %s", LOG_STR_ARG(this->get_log_name()), LOG_STR_ARG(lock_state_to_string(state)));
   this->state_callback_.call(state);
 #if defined(USE_LOCK) && defined(USE_CONTROLLER_REGISTRY)
