@@ -19,7 +19,8 @@ static constexpr uint32_t DRIVER_TASK_STACK_SIZE = 4096;
 static constexpr unsigned DRIVER_TASK_PRIORITY = 5;
 static constexpr uint32_t WORKER_TASK_STACK_SIZE = 4096;
 static constexpr UBaseType_t WORKER_TASK_PRIORITY = 4;
-static constexpr int STREAM_OPEN_TIMEOUT_MS = 2000;
+// The device is connected already, so the driver need not wait for it
+static constexpr int STREAM_OPEN_TIMEOUT_MS = 0;
 static constexpr uint32_t OPEN_RETRY_MS = 2000;
 static constexpr uint8_t MAX_OPEN_ATTEMPTS = 3;
 static constexpr int NUMBER_OF_URBS = 3;
@@ -102,7 +103,8 @@ void UVCCamera::dump_config() {
 // Driver task: only record the camera; the worker opens the stream
 void UVCCamera::driver_event_cb(const uvc_host_driver_event_data_t *event, void *ctx) {
   auto *self = static_cast<UVCCamera *>(ctx);
-  if (event->type != UVC_HOST_DRIVER_EVENT_DEVICE_CONNECTED)
+  // One event for each camera in the device; the worker goes through them itself
+  if (event->type != UVC_HOST_DRIVER_EVENT_DEVICE_CONNECTED || event->device_connected.uvc_stream_index != 0)
     return;
   self->connected_address_.store(event->device_connected.dev_addr);
   xTaskNotifyGive(self->worker_.get_handle());
@@ -205,11 +207,14 @@ bool UVCCamera::open_stream_(uint8_t address) {
 
   uvc_host_stream_hdl_t stream = nullptr;
   esp_err_t err = ESP_ERR_NOT_FOUND;
-  for (uint8_t index = 0; err == ESP_ERR_NOT_FOUND && index < MAX_CAMERAS_PER_DEVICE; index++) {
+  uint8_t index = 0;
+  for (; index < MAX_CAMERAS_PER_DEVICE; index++) {
     if (!this->log_formats_(address, index))
       break;
     config.usb.uvc_stream_index = index;
     err = uvc_host_stream_open(&config, STREAM_OPEN_TIMEOUT_MS, &stream);
+    if (err != ESP_ERR_NOT_FOUND)
+      break;
   }
   if (err != ESP_OK) {
     this->open_error_.store(err);
@@ -228,18 +233,18 @@ bool UVCCamera::open_stream_(uint8_t address) {
   }
   this->stream_ = stream;
   this->state_.store(StreamState::STREAM_STATE_STREAMING);
-  ESP_LOGI(TAG, "Streaming MJPEG %ux%u at %u fps from address %u", this->width_, this->height_, this->framerate_,
-           address);
+  ESP_LOGI(TAG, "Streaming MJPEG %ux%u at %u fps from camera %u at address %u", this->width_, this->height_,
+           this->framerate_, index, address);
   this->enable_loop_soon_any_context();
   return false;
 }
 
 // Worker task; the main loop holds no frame
 void UVCCamera::close_stream_() {
-  uvc_host_stream_close(this->stream_);
+  const esp_err_t err = uvc_host_stream_close(this->stream_);
+  if (err != ESP_OK)
+    ESP_LOGE(TAG, "Closing the stream failed: %s", esp_err_to_name(err));
   this->stream_ = nullptr;
-  // The driver has freed its frames, so one that arrived after the main loop emptied the queue must not be used
-  xQueueReset(this->frame_queue_);
   ESP_LOGI(TAG, "Camera disconnected; %" PRIu32 " frames sent, %" PRIu32 " transfer errors", this->frames_published_,
            this->transfer_errors_.load());
 }
@@ -272,9 +277,11 @@ void UVCCamera::loop() {
   if (this->disconnected_.load()) {
     if (this->current_image_)
       return;
-    // A frame still in the queue is freed by the driver together with the stream
+    // The driver does not close a stream that has a frame out
     this->frame_wanted_.store(false);
-    xQueueReset(this->frame_queue_);
+    uvc_host_frame_t *frame;
+    if (xQueueReceive(this->frame_queue_, &frame, 0) == pdTRUE)
+      uvc_host_frame_return(this->stream_, frame);
     this->state_.store(StreamState::STREAM_STATE_CLOSING);
     xTaskNotifyGive(this->worker_.get_handle());
     return;
