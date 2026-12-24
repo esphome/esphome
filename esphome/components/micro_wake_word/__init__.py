@@ -275,6 +275,12 @@ def _validate_source_model_name(value):
     )
 
 
+# A URL-shaped string that is not http(s) can only be a git shorthand
+# ("github://user/repo/file.json@ref"); parsing it names the actual problem
+# instead of falling back to the generic message below.
+_GIT_SHORTHAND_RE = re.compile(r"^(?!https?://)[a-zA-Z0-9\-]+://")
+
+
 def _validate_source_shorthand(value):
     if not isinstance(value, str):
         raise cv.Invalid("Shorthand only for strings")
@@ -294,11 +300,22 @@ def _validate_source_shorthand(value):
     except cv.Invalid:
         pass
 
+    if _GIT_SHORTHAND_RE.match(value):
+        try:
+            git_file = git.GitFile.from_shorthand(value)
+        except ValueError as err:
+            raise cv.Invalid(str(err)) from err
+        return _source_from_git_file(git_file)
+
     raise cv.Invalid(
         "Not a valid model name, local path, http(s) url, or github shorthand"
     )
 
 
+# No msg= fallback: voluptuous' Union keeps the first error when its
+# alternatives fail at the same depth, so the shorthand parser's specific
+# message (malformed shorthand, unknown domain) reaches the config error
+# instead of being replaced by a generic one.
 MODEL_SOURCE_SCHEMA = cv.Any(
     _validate_source_shorthand,
     cv.typed_schema(
@@ -308,7 +325,6 @@ MODEL_SOURCE_SCHEMA = cv.Any(
             TYPE_HTTP: HTTP_SCHEMA,
         }
     ),
-    msg="Not a valid model name, local path, http(s) url, or github shorthand",
 )
 
 
@@ -329,26 +345,10 @@ def _source_from_git_file(git_file):
         ) from e
 
 
-# A URL-shaped string that is not http(s) can only be a git shorthand. It is
-# parsed outside MODEL_SOURCE_SCHEMA because the Any(msg=...) there replaces
-# every alternative's error with the generic fallback.
-_GIT_SHORTHAND_RE = re.compile(r"^(?!https?://)[a-zA-Z0-9\-]+://")
-
-
-def _validate_model_source(value):
-    if isinstance(value, str) and _GIT_SHORTHAND_RE.match(value):
-        try:
-            git_file = git.GitFile.from_shorthand(value)
-        except ValueError as err:
-            raise cv.Invalid(str(err)) from err
-        return _source_from_git_file(git_file)
-    return MODEL_SOURCE_SCHEMA(value)
-
-
 MODEL_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_ID): cv.declare_id(WakeWordModel),
-        cv.Optional(CONF_MODEL): _validate_model_source,
+        cv.Optional(CONF_MODEL): MODEL_SOURCE_SCHEMA,
         cv.Optional(CONF_PROBABILITY_CUTOFF): cv.percentage,
         cv.Optional(CONF_SLIDING_WINDOW_SIZE): cv.positive_int,
         cv.Optional(CONF_INTERNAL, default=False): cv.boolean,
@@ -363,7 +363,7 @@ VAD_MODEL_SCHEMA = MODEL_SCHEMA.extend(
             cv.Optional(
                 CONF_MODEL,
                 default="vad",
-            ): _validate_model_source,
+            ): MODEL_SOURCE_SCHEMA,
         }
     )
 )

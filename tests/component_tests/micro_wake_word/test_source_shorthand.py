@@ -7,7 +7,7 @@ from esphome.components.micro_wake_word import (
     _GIT_SHORTHAND_RE,
     CONF_MODELS,
     CONFIG_SCHEMA,
-    _validate_model_source,
+    MODEL_SOURCE_SCHEMA,
 )
 from esphome.const import PlatformFramework
 from tests.component_tests.types import SetCoreConfigCallable
@@ -34,14 +34,14 @@ MALFORMED_SHORTHANDS = [
 @pytest.mark.parametrize(("shorthand", "match"), MALFORMED_SHORTHANDS)
 def test_malformed_shorthand_names_the_problem(shorthand: str, match: str) -> None:
     with pytest.raises(cv.Invalid, match=match):
-        _validate_model_source(shorthand)
+        MODEL_SOURCE_SCHEMA(shorthand)
 
 
 @pytest.mark.parametrize(("shorthand", "match"), MALFORMED_SHORTHANDS[:2])
 def test_config_error_keeps_the_parser_message(
     shorthand: str, match: str, set_core_config: SetCoreConfigCallable
 ) -> None:
-    """The detailed message must survive MODEL_SOURCE_SCHEMA's Any(msg=...)."""
+    """The parser's message must survive the trip through CONFIG_SCHEMA."""
     set_core_config(PlatformFramework.ESP32_IDF)
     with pytest.raises(cv.Invalid, match=match):
         CONFIG_SCHEMA({CONF_MODELS: [shorthand]})
