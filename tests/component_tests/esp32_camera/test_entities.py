@@ -162,8 +162,11 @@ def test_entities_codegen(
         "::ceiling->publish_state(size_t{2});",
         "cam->set_initial_state_publisher(",
         "::cam->apply_setting(&esp32_camera::ESP32Camera::set_vertical_flip, state);",
-        "::cam->apply_setting(&esp32_camera::ESP32Camera::set_contrast, static_cast<int>(value));",
-        "if (::cam->apply_setting(&esp32_camera::ESP32Camera::set_jpeg_quality, static_cast<int>(value)))",
+        "::cam->apply_setting(&esp32_camera::ESP32Camera::set_contrast, static_cast<int>(value = std::round(value)));",
+        (
+            "if (::cam->apply_setting(&esp32_camera::ESP32Camera::set_jpeg_quality, "
+            "static_cast<int>(value = std::round(value))))"
+        ),
         (
             "::cam->apply_setting(&esp32_camera::ESP32Camera::set_wb_mode, "
             "static_cast<esp32_camera::ESP32WhiteBalanceMode>(index));"

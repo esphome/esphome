@@ -78,7 +78,11 @@ async def to_code(config: ConfigType) -> None:
             min_value=minimum,
             max_value=maximum,
             step=1,
-            apply=f"apply_setting(&{ESP32Camera}::set_{key}, static_cast<int>(value))",
+            # NumberCall does not enforce the step; round so the published state is what the sensor got
+            apply=(
+                f"apply_setting(&{ESP32Camera}::set_{key}, "
+                "static_cast<int>(value = std::round(value)))"
+            ),
             # The camera refuses a JPEG quality it cannot use
             publish="on_success" if key == CONF_JPEG_QUALITY else "after",
         )
