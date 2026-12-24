@@ -88,7 +88,8 @@ bool OneWireBus::search_new_devices_() {
       return false;
     if (i < this->devices_.size()) {
       if (this->devices_[i] != address) {
-        ESP_LOGW(TAG, "Known devices changed, ignoring new ones. Restart to assign the indexes again");
+        ESP_LOGW(TAG, "Search result does not match the known devices, adding none. "
+                      "A restart may assign indexes to other devices");
         return false;
       }
     } else if (this->devices_.size() == this->devices_.capacity()) {
