@@ -32,8 +32,7 @@ CONFIG_SCHEMA = cv.All(
 
 async def to_code(config):
     hub = await cg.get_variable(config[CONF_NEXTION_ID])
-    var = cg.new_Pvariable(config[CONF_ID], hub)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, hub)
     await switch.register_switch(var, config)
 
     cg.add(register_switch_component(hub, var))
