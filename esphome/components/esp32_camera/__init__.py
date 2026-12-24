@@ -248,10 +248,7 @@ def validate_jpeg_quality(config: ConfigType) -> ConfigType:
 
 
 def validate_jpeg_buffer_size(config: ConfigType) -> ConfigType:
-    if (
-        CONF_JPEG_BUFFER_SIZE in config
-        and config.get(CONF_PIXEL_FORMAT, "JPEG") != "JPEG"
-    ):
+    if CONF_JPEG_BUFFER_SIZE in config and config[CONF_PIXEL_FORMAT] != "JPEG":
         raise cv.Invalid(
             f"'{CONF_JPEG_BUFFER_SIZE}' only applies to the JPEG pixel format",
             path=[CONF_JPEG_BUFFER_SIZE],
