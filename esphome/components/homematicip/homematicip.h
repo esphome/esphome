@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <string>
 
 #include "esphome/components/packet_interface/packet_interface.h"
 #include "esphome/components/time/real_time_clock.h"
@@ -32,8 +33,7 @@ enum class Task : uint8_t {
 /// A light switch.
 class Device final {
  public:
-  Device(uint32_t address, const Sgtin &sgtin, const Key &label_key)
-      : address_(address), sgtin_(sgtin), label_key_(label_key) {}
+  explicit Device(uint32_t address) : address_(address) {}
 
   /// Sent as soon as possible. The switch entity changes when the device confirms it.
   void set_relay(bool on);
@@ -43,10 +43,7 @@ class Device final {
 
  protected:
   friend class HomematicIP;
-
   void request_(Task task) { this->requested_ |= static_cast<uint8_t>(task); }
-  void withdraw_(Task task) { this->requested_ &= ~static_cast<uint8_t>(task); }
-  bool is_requested_(Task task) const { return (this->requested_ & static_cast<uint8_t>(task)) != 0; }
   Task next_task_() const {
     const uint8_t most_urgent = this->requested_ & -this->requested_;  // The lowest bit
     return this->requested_ != 0 && !this->verified_ ? Task::TASK_COUNTER : static_cast<Task>(most_urgent);
@@ -59,10 +56,6 @@ class Device final {
   uint32_t counter_{0};
   /// The own counter that the device has to send back, which a recorded frame cannot contain. 0 if not asked.
   uint32_t challenge_{0};
-  /// Anyone can send a request to be paired, but the device repeats it only every 10 s
-  RateLimiter<8000> pairing_limit_;
-  const Sgtin sgtin_;
-  const Key label_key_;
   uint8_t requested_{0};
   /// Of the last message to the device, which its answer contains
   uint8_t sequence_{0};
@@ -87,6 +80,8 @@ class HomematicIP final : public Component {
   void setup() override;
   void loop() override;
   void dump_config() override;
+  /// Lets a device join in the next minutes, with its address in the configuration and the text of its QR code.
+  void pair(uint32_t address, const std::string &code);
 
   SLOT_LIST(Device, devices_, register_device, HOMEMATICIP_DEVICE_COUNT)
 
@@ -99,6 +94,8 @@ class HomematicIP final : public Component {
     /// When to go on if nothing arrives
     uint32_t at{0};
     Task task{Task::TASK_NONE};
+    /// What else was requested at the start. If the device does not reply, only later requests are kept.
+    uint8_t others{0};
     Step step{Step::STEP_SEND};
     uint8_t sends{0};
     /// What the relay is switched to
@@ -112,7 +109,7 @@ class HomematicIP final : public Component {
   void receive_status_(Device &device, std::span<const uint8_t> payload);
   void receive_acknowledgement_(const Device &device, uint32_t now);
 
-  void accept_pairing_();
+  void accept_pairing_(const Frame &frame, uint32_t now);
   bool start_exchange_(uint32_t now);
   void continue_exchange_(uint32_t now);
   void finish_exchange_(bool accepted);
@@ -120,12 +117,16 @@ class HomematicIP final : public Component {
   Task current_task_(const Device &device) const {
     return this->exchange_.device == &device ? this->exchange_.task : Task::TASK_NONE;
   }
+  /// The address of the device in the configuration
+  uint32_t number_(const Device &device) const { return device.address_ - this->address_; }
 
+  void schedule_reply_(const Frame &frame, uint32_t at);
+  /// Whether less than that was used lately.
+  bool has_airtime_(uint32_t limit_ms);
   bool send_(const Frame &frame);
   /// These encrypt, so they require prepare_counter_().
   Frame seal_(const Device &device, Content content, std::span<const uint8_t> payload);
-  Frame make_counter_(const Device &device, uint8_t kind, uint32_t last_counter);
-  Frame make_counter_request_(Device &device, uint32_t last_counter);
+  Frame make_counter_(Device &device, uint8_t kind, uint32_t last_counter);
   Frame make_task_(Device &device, Task task);
   Frame make_reply_(Device &device, const Frame &frame);
   /// False while there is no counter that is certain to be new.
@@ -145,15 +146,18 @@ class HomematicIP final : public Component {
   const Key network_key_;
   Frame reply_;
   Exchange exchange_;
-  /// Asked to be paired, which is not accepted at once
+  /// May join until the deadline
   Device *pairing_device_{nullptr};
-  Frame pairing_request_;
-  uint32_t pairing_at_{0};
+  Sgtin pairing_sgtin_;
+  Key pairing_key_;
+  /// The device counts from this one if it accepts the key
+  uint32_t pairing_counter_{0};
+  uint32_t pairing_deadline_{0};
   ESPPreferenceObject preference_;
   HighFrequencyLoopRequester high_freq_;
-  RateLimiter<60000> airtime_log_;
-  RateLimiter<60000> key_log_;
+  RateLimiter<1000> request_log_;
   RateLimiter<10000> save_retry_;
+  uint8_t next_device_{0};
   bool reply_due_{false};
   bool clock_used_{false};
 };

@@ -31,9 +31,9 @@ homematicip:
   network_key: 7E1C93A05BD2468F0E39C7614DB8F225
   devices:
     - id: homematicip_light
-      qr_code: XX01SG3014F711A000000000000001DLK00112233445566778899AABBCCDDEEFF
+      address: 1
     - id: homematicip_other_light
-      qr_code: XX01SG3014F711A000000000000002DLKFFEEDDCCBBAA99887766554433221100
+      address: 2
 
 switch:
   - platform: homematicip
@@ -42,3 +42,14 @@ switch:
   - platform: homematicip
     homematicip_device_id: homematicip_other_light
     name: Kitchen light
+
+button:
+  - platform: template
+    name: Pair office light
+    on_press:
+      - homematicip.pair:
+          address: 1
+          code: XX01SG3014F711A000000000000001DLK00112233445566778899AABBCCDDEEFF
+      - homematicip.pair:
+          address: !lambda return 2;
+          code: !lambda return "XX01SG3014F711A000000000000002DLKFFEEDDCCBBAA99887766554433221100";
