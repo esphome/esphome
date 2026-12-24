@@ -565,7 +565,7 @@ void ESP32Camera::update_camera_parameters() {
     const auto setter = s->*SENSOR_OPTION_SETTERS[i].setter;
     if (setter == nullptr) {
       ESP_LOGW(TAG, "The sensor has no '%s' setting", SENSOR_OPTION_SETTERS[i].name);
-    } else if (setter(s, value) != 0) {
+    } else if (setter(s, value) < 0) {  // failures are negative; the OV7725 returns its new AWB state
       ESP_LOGW(TAG, "The sensor rejected '%s'", SENSOR_OPTION_SETTERS[i].name);
     }
   }
