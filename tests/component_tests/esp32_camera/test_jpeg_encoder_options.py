@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from pathlib import Path
+import re
 
 import pytest
 
@@ -50,38 +51,37 @@ BIG_ENDIAN = "  rgb565_byte_order: big_endian\n"
 
 
 @pytest.mark.parametrize(
-    ("options", "chroma", "big_endian"),
+    ("options", "expected_calls"),
     [
-        (CONVERTED, None, None),
-        (CONVERTED + CHROMA_422, "CHROMA_422", None),
-        (CONVERTED + LITTLE_ENDIAN, None, "false"),
-        (CONVERTED + CHROMA_444 + BIG_ENDIAN, "CHROMA_444", "true"),
+        (CONVERTED, []),
+        (CONVERTED + CHROMA_422, ["cam->set_jpeg_chroma_subsampling(CHROMA_422);"]),
+        (CONVERTED + LITTLE_ENDIAN, ["cam->set_rgb565_big_endian(false);"]),
+        (
+            CONVERTED + CHROMA_444 + BIG_ENDIAN,
+            [
+                "cam->set_jpeg_chroma_subsampling(CHROMA_444);",
+                "cam->set_rgb565_big_endian(true);",
+            ],
+        ),
     ],
 )
 def test_jpeg_encoder_options_codegen(
     generate_main: Callable[[str | Path], str],
     tmp_path: Path,
     options: str,
-    chroma: str | None,
-    big_endian: str | None,
+    expected_calls: list[str],
 ) -> None:
     path = tmp_path / "test.yaml"
     path.write_text(BASE + options)
     main_cpp = generate_main(path)
 
-    if chroma is None:
-        assert "set_jpeg_chroma_subsampling" not in main_cpp
-    else:
-        assert f"cam->set_jpeg_chroma_subsampling({chroma});" in main_cpp
-    if big_endian is None:
-        assert "set_rgb565_big_endian" not in main_cpp
-    else:
-        assert f"cam->set_rgb565_big_endian({big_endian});" in main_cpp
+    calls = re.findall(
+        r"cam->set_(?:jpeg_chroma_subsampling|rgb565_big_endian)\(.*?\);", main_cpp
+    )
+    assert calls == expected_calls
     defines = {d.name for d in CORE.defines}
     assert "USE_ESP32_CAMERA_JPEG_CONVERSION" in defines
-    assert ("USE_ESP32_CAMERA_JPEG_ENCODER_OPTIONS" in defines) == (
-        chroma is not None or big_endian is not None
-    )
+    assert ("USE_ESP32_CAMERA_JPEG_ENCODER_OPTIONS" in defines) == bool(expected_calls)
 
 
 @pytest.mark.parametrize(
