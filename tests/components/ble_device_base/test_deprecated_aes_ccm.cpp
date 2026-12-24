@@ -22,7 +22,7 @@ TEST(DeprecatedAesCcm, ForwardsDecryption) {
   uint8_t out[4] = {};
   EXPECT_TRUE(aes_ccm_auth_decrypt(key, nonce, sizeof(nonce), aad, sizeof(aad), ciphertext, sizeof(ciphertext), out,
                                    tag, sizeof(tag)));
-  for (uint8_t i = 0; i < sizeof(out); i++)
+  for (size_t i = 0; i < sizeof(out); i++)
     EXPECT_EQ(out[i], 0x20 + i);
 }
 
