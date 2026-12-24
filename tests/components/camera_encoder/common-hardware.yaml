@@ -1,3 +1,5 @@
+psram:
+
 camera_encoder:
   type: hardware
   id: hardware_jpeg_encoder

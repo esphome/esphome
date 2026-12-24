@@ -99,6 +99,14 @@ camera::EncoderError ESP32HardwareJPEGEncoder::encode_pixels(camera::CameraImage
       return camera::ENCODER_ERROR_CONFIGURATION;
   }
 
+  const uint8_t *input = pixels->get_data_buffer();
+  const size_t input_length = pixels->get_data_length();
+  // ESP-IDF 5.5 does not check this and would read past the end
+  if (input_length < spec->bytes_per_pixel() * spec->width * spec->height) {
+    ESP_LOGE(TAG, "%zu bytes is too short for a %ux%u image", input_length, spec->width, spec->height);
+    return camera::ENCODER_ERROR_CONFIGURATION;
+  }
+
   if (this->engine_ == nullptr) {
     jpeg_encode_engine_cfg_t engine_config{};
     engine_config.timeout_ms = ENCODE_TIMEOUT_MS;
@@ -110,8 +118,6 @@ camera::EncoderError ESP32HardwareJPEGEncoder::encode_pixels(camera::CameraImage
     }
   }
 
-  const uint8_t *input = pixels->get_data_buffer();
-  const size_t input_length = pixels->get_data_length();
   // Frames have the high byte of an RGB565 pixel first, the codec reads the low byte first
   if (spec->format == camera::PIXEL_FORMAT_RGB565) {
     if (!this->swap_rgb565_(input, input_length))

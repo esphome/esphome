@@ -34,6 +34,7 @@ def test_hardware_encoder_defaults(set_core_config: SetCoreConfigCallable) -> No
         PlatformFramework.ESP32_IDF,
         platform_data={KEY_BOARD: "esp32-p4-evboard", KEY_VARIANT: VARIANT_ESP32P4},
     )
+    CORE.loaded_integrations.add("psram")
     from esphome.components.camera_encoder import CONFIG_SCHEMA
 
     config = CONFIG_SCHEMA({"type": "hardware"})
@@ -41,6 +42,20 @@ def test_hardware_encoder_defaults(set_core_config: SetCoreConfigCallable) -> No
     assert config["buffer_size"] == 65536
     assert config["buffer_expand_size"] == 32768
     assert str(config["chroma_subsampling"]) == "4:2:0"
+
+
+def test_hardware_encoder_requires_psram(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """ESP-IDF allocates the buffers of the codec in PSRAM only."""
+    set_core_config(
+        PlatformFramework.ESP32_IDF,
+        platform_data={KEY_BOARD: "esp32-p4-evboard", KEY_VARIANT: VARIANT_ESP32P4},
+    )
+    from esphome.components.camera_encoder import CONFIG_SCHEMA
+
+    with pytest.raises(cv.Invalid, match="psram"):
+        CONFIG_SCHEMA({"type": "hardware"})
 
 
 @pytest.mark.parametrize(

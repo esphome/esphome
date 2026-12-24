@@ -8,6 +8,8 @@ esp32:
   framework:
     type: esp-idf
 
+psram:
+
 camera_encoder:
   type: hardware
   id: hw_encoder

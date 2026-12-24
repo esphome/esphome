@@ -95,6 +95,8 @@ HARDWARE_ENCODER_SCHEMA = cv.All(
     esp32.only_on_variant(
         supported=[esp32.VARIANT_ESP32P4], msg_prefix="The hardware JPEG encoder"
     ),
+    # ESP-IDF allocates the buffers of the codec in PSRAM only
+    cv.requires_component("psram"),
 )
 
 CONFIG_SCHEMA = cv.typed_schema(
