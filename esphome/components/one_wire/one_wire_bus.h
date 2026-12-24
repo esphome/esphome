@@ -34,30 +34,50 @@ class OneWireBus {
   /// Search for 1-Wire devices on the bus.
   void search();
 
-  /// Make room for \p count devices, so search_again() does not allocate. Call it from setup() only.
-  void reserve_devices(size_t count) { this->devices_.reserve(count); }
+  /// Let search_again() look for up to \p count devices. Reserves the memory for them, so call it from setup() only.
+  void expect_devices(uint8_t count) {
+    if (count <= this->expected_count_)
+      return;
+    this->expected_count_ = count;
+    this->devices_.reserve(count);
+  }
 
-  /// Look for devices that did not answer the search at boot. The limit of one search every 30 s is shared by all
-  /// devices on the bus, because a search blocks the main loop.
+  /// Start a search for expected devices that did not answer at boot. It reads one device per main loop iteration, and
+  /// starts at most every 30 s for all devices on the bus together.
   ///
   /// New devices are only added behind the known ones, and only if those still answer in the same order. So an
   /// index never changes its device. Otherwise the list stays as it is.
   /// @param now App.get_loop_component_start_time()
   void search_again(uint32_t now);
 
+  bool is_searching() const { return this->search_pass_ != SearchPass::NONE; }
+
+  /// The number of devices that can be used. During a search, get_devices() can contain more, not confirmed yet.
+  size_t get_device_count() const { return this->is_searching() ? this->known_count_ : this->devices_.size(); }
+
   /// Get the description string for this model.
   const LogString *get_model_str(uint8_t model);
 
  protected:
+  enum class SearchPass : uint8_t { NONE, FIRST, CONFIRM };
+  enum class SearchResult : uint8_t { MORE, DONE, FAILED };
+
   static constexpr uint32_t SEARCH_AGAIN_INTERVAL_MS = 30000;
 
   std::vector<uint64_t> devices_;
   RateLimiter<SEARCH_AGAIN_INTERVAL_MS> search_again_limit_;
+  // State of search_again(). An index is below 255, so all counts fit.
+  SearchPass search_pass_{SearchPass::NONE};
+  uint8_t expected_count_{0};
+  uint8_t known_count_{0};       ///< Devices before the search
+  uint8_t first_pass_count_{0};  ///< Devices after the first pass
+  uint8_t search_position_{0};
 
-  /// Add the devices behind the known ones to the list, up to its capacity.
-  /// Returns false if the search failed or the known devices did not answer in the same order. The caller then removes
-  /// what was added.
-  bool search_new_devices_();
+  void start_search_pass_(SearchPass pass);
+  void schedule_search_step_();
+  void search_step_();
+  /// Read one device, and add it to the list if it is behind the known ones.
+  SearchResult search_next_device_();
 
   /// Check the CRC of an address from the search, and log a bad one.
   static bool check_address_crc(uint64_t address);

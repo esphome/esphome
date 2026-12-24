@@ -15,48 +15,55 @@ bool OneWireDevice::send_command_(uint8_t cmd) {
 bool OneWireDevice::select_address_() {
   const auto &devices = this->bus_->get_devices();
   if (this->index_ != INDEX_NOT_SET) {
-    if (this->index_ >= devices.size())
+    if (this->index_ >= this->bus_->get_device_count())
       return false;
     this->address_ = devices[this->index_];
     return true;
   }
-  if (devices.size() != 1)
+  if (this->bus_->get_device_count() != 1)
     return false;
   this->address_ = devices[0];
   return true;
 }
 
-bool OneWireDevice::check_address_or_index_() {
+bool OneWireDevice::check_address_or_index_(bool find_late) {
   if (this->address_ != 0 || this->select_address_())
     return true;
 
-  const size_t count = this->bus_->get_devices().size();
+  const size_t count = this->bus_->get_device_count();
+  uint8_t expected = 0;
   if (this->index_ != INDEX_NOT_SET) {
     ESP_LOGE(TAG, "Index %d out of range, only %zu devices found", this->index_, count);
-    this->bus_->reserve_devices(this->index_ + 1);
+    expected = this->index_ + 1;
   } else if (count == 0) {
     ESP_LOGE(TAG, "No devices, can't auto-select address");
-    this->bus_->reserve_devices(2);  // Room for a second device, to notice that the choice is not clear
+    expected = 2;  // A second device shows that the choice is not clear
   } else {
-    ESP_LOGE(TAG, "More than one device, can't auto-select address");
+    this->report_ambiguous_();
   }
+  if (find_late)
+    this->bus_->expect_devices(expected);
   return false;
 }
 
 bool OneWireDevice::find_late_address_() {
-  // The search of another device on this bus may have found it already
+  // Found by an earlier search, maybe one that another device started
   if (this->select_address_())
     return true;
-  // With several devices and no index, another search cannot make the choice clear
-  if (this->index_ == INDEX_NOT_SET && !this->bus_->get_devices().empty())
-    return false;
-  this->bus_->search_again(App.get_loop_component_start_time());
-  if (this->select_address_())
-    return true;
-  if (this->index_ == INDEX_NOT_SET && !this->bus_->get_devices().empty()) {
-    ESP_LOGE(TAG, "More than one device, can't auto-select address");
+  if (this->index_ == INDEX_NOT_SET && this->bus_->get_device_count() != 0) {
+    // Another search cannot make the choice clear
+    this->report_ambiguous_();
+  } else {
+    this->bus_->search_again(App.get_loop_component_start_time());
   }
   return false;
+}
+
+void OneWireDevice::report_ambiguous_() {
+  if (this->ambiguous_reported_)
+    return;
+  this->ambiguous_reported_ = true;
+  ESP_LOGE(TAG, "More than one device, can't auto-select address");
 }
 
 }  // namespace esphome::one_wire
