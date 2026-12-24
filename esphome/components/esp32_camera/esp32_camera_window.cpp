@@ -541,7 +541,7 @@ bool ESP32Camera::set_window(int offset_x, int offset_y, int width, int height) 
     return true;
   }
   // A failed window can leave the sensor half set up; put the previous window back, or the full readout
-  if (!this->restore_ov3640_crop_(sensor) || this->window_.width == 0 || !apply_window(sensor, this->window_, frame)) {
+  if (this->window_.width == 0 || !this->restore_ov3640_crop_(sensor) || !apply_window(sensor, this->window_, frame)) {
     this->window_ = {};
     this->full_readout_(sensor);
   }
