@@ -900,7 +900,7 @@ class TestProcessLambda:
         lambda_obj = make_data_base(Lambda("return y;"), from_database=source)
         lambda_obj.argument_name = "y"
 
-        with pytest.raises(EsphomeError, match=r"at test\.yaml 3:5"):
+        with pytest.raises(EsphomeError, match=r"at test\.yaml 4:6"):
             await cg.process_lambda(lambda_obj, [(float, "x")])
 
     async def test_process_lambda__argument_shorthand_no_parameters_raises(

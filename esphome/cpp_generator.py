@@ -33,7 +33,7 @@ from esphome.helpers import (
 )
 from esphome.types import Expression, SafeExpType, TemplateArgsType
 from esphome.util import OrderedDict
-from esphome.yaml_util import ESPHomeDataBase
+from esphome.yaml_util import ESPHomeDataBase, fmt_mark
 
 
 class RawExpression(Expression):
@@ -1449,7 +1449,7 @@ async def get_variable_with_full_id(id_: ID) -> tuple[ID, "MockObj"]:
 def _lambda_location(value: Lambda) -> str:
     """`' at <file> <line>:<col>'`, or `''` if `value` has no YAML location."""
     if isinstance(value, ESPHomeDataBase) and value.esp_range is not None:
-        return f" at {value.esp_range.start_mark}"
+        return f" at {fmt_mark(value.esp_range.start_mark)}"
     return ""
 
 
