@@ -204,13 +204,17 @@ class TsdbComponent final : public PollingComponent {
   void handle_requests_();
   void take_due_sample_();
   void note_dropped_();
-  void invalidate_database_(const LogString *reason);
+  // on_task closes on the storage task: closing rewrites the header, too slow for a media that fails.
+  void invalidate_database_(const LogString *reason, bool on_task = false);
+  // Whether esp_tsdb would refuse to open what is on the flash for its record count.
+  bool wrapped_past_reopen_() const;
   void reopen_if_lost_();
   bool read_saved_index_stride_(uint32_t *stride) const;
   bool resolve_timestamp_(uint32_t *timestamp, const LogString *&degraded);
   bool collect_values_(const LogString *&degraded);
   bool write_record_();
   void finish_write_();
+  void count_failed_write_();
   void after_write_();
   void finish_clear_();
   void publish_errors_();
@@ -226,7 +230,7 @@ class TsdbComponent final : public PollingComponent {
   }
   static void storage_task_fn(void *arg);
   bool saved_names_match_() const;
-  bool saved_encoding_usable_(uint32_t columns) const;
+  bool saved_encoding_usable_(uint32_t columns, bool *unreadable) const;
   bool encoding_matches_(bool *unreadable) const;
   bool remove_encoding_();
   bool schema_matches_(bool *unreadable) const;

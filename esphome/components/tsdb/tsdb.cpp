@@ -513,11 +513,18 @@ bool TsdbComponent::open_database_() {
       ESP_LOGE(TAG, "%s: could not delete the files of an earlier history", path);
       return false;
     }
-  } else if (!this->saved_encoding_usable_(read_stored_columns(path))) {
+  } else {
     // Checked before anything may recreate the history: damaged metadata proves no schema change.
-    ESP_LOGE(TAG, "%s: %s%s is damaged - delete it to adopt the configured scale_factor and offset",
-             this->file_.c_str(), path, ENCODING_SUFFIX);
-    return false;
+    bool enc_unreadable = false;
+    if (!this->saved_encoding_usable_(read_stored_columns(path), &enc_unreadable)) {
+      if (enc_unreadable) {
+        ESP_LOGE(TAG, "%s: %s%s cannot be read - not opening the history", this->file_.c_str(), path, ENCODING_SUFFIX);
+      } else {
+        ESP_LOGE(TAG, "%s: %s%s is damaged - delete it to adopt the configured scale_factor and offset",
+                 this->file_.c_str(), path, ENCODING_SUFFIX);
+      }
+      return false;
+    }
   }
 
   tsdb_config_t config = {};
@@ -627,21 +634,25 @@ bool TsdbComponent::saved_names_match_() const {
 
 // The header keeps the column names but not how a value is stored, so <file>.enc holds a
 // {scale_factor, offset} pair per column: a change would reread every retained sample.
-// False when the file exists but is not a usable set of `columns` pairs.
-bool TsdbComponent::saved_encoding_usable_(uint32_t columns) const {
+// False when the file exists but is not a usable set of `columns` pairs, or cannot be read.
+bool TsdbComponent::saved_encoding_usable_(uint32_t columns, bool *unreadable) const {
   const PathBuffer path_buffer = this->format_path_();
   char enc_path[PATH_BUFFER_SIZE + 8];
   snprintf(enc_path, sizeof(enc_path), "%s%s", path_buffer.data(), ENCODING_SUFFIX);
   FILE *file = fopen(enc_path, "rb");
-  if (file == nullptr)
-    return errno == ENOENT;
+  if (file == nullptr) {
+    *unreadable = errno != ENOENT;
+    return !*unreadable;
+  }
   bool usable = true;
   double pair[2];
   for (uint32_t index = 0; usable && index < columns; index++) {
     usable =
         fread(pair, sizeof(pair), 1, file) == 1 && std::isfinite(pair[0]) && pair[0] != 0 && std::isfinite(pair[1]);
   }
-  usable = usable && fgetc(file) == EOF && ferror(file) == 0;
+  usable = usable && fgetc(file) == EOF;
+  *unreadable = ferror(file) != 0;
+  usable = usable && !*unreadable;
   fclose(file);
   return usable;
 }
@@ -731,12 +742,25 @@ void TsdbComponent::close_database_() {
 }
 
 // A failed sync closes the handle and every later write returns ESP_ERR_INVALID_STATE.
-void TsdbComponent::invalidate_database_(const LogString *reason) {
+bool TsdbComponent::wrapped_past_reopen_() const {
+  tsdb_header_t header = {};
+  if (!this->read_disk_header_(&header) || header.magic != static_cast<uint32_t>(TSDB_MAGIC))
+    return false;
+  bool wrapped = header.max_records > 0 && header.total_records > header.max_records * 2;
+  this->newest_sidecar_seq_on_disk_(&wrapped);
+  return wrapped;
+}
+
+void TsdbComponent::invalidate_database_(const LogString *reason, bool on_task) {
   if (this->db_ == nullptr)
     return;
   ESP_LOGE(TAG, "%s: database unusable (%s) - will reopen on a later interval", this->file_.c_str(),
            LOG_STR_ARG(reason));
-  this->close_database_();
+  if (on_task) {
+    this->start_job_(StorageJob::STORAGE_JOB_CLOSE);
+  } else {
+    this->close_database_();
+  }
   this->db_lost_ = true;
   this->status_set_warning(LOG_STR("history database unavailable"));
   this->publish_unknown_stats_();
@@ -856,7 +880,7 @@ void TsdbComponent::update() {
 void TsdbComponent::after_write_() {
   // A write that failed dropped the handle; it already counted the write error, and the
   // aggregates and stats have no database to read until a later interval reopens it.
-  if (this->db_ == nullptr || this->shutting_down_)
+  if (this->db_ == nullptr || this->busy_() || this->shutting_down_)
     return;
 
   const uint32_t now = App.get_loop_component_start_time();
@@ -1088,6 +1112,19 @@ bool TsdbComponent::write_record_() {
   return true;
 }
 
+// The engine keeps its handle after a failed write, and a stale one (the media was swapped)
+// fails for good: open the history afresh after a few in a row.
+void TsdbComponent::count_failed_write_() {
+  if (++this->failed_writes_ < FAILED_WRITES_BEFORE_REOPEN)
+    return;
+  this->failed_writes_ = 0;
+  if (this->wrapped_past_reopen_()) {
+    ESP_LOGW(TAG, "%s: a reopen would be refused - keeping the history open", this->file_.c_str());
+  } else {
+    this->invalidate_database_(LOG_STR("writes keep failing"), true);
+  }
+}
+
 void TsdbComponent::finish_write_() {
   if (this->job_error_ == ESP_ERR_NOT_FINISHED) {
     // Skipped without calling the engine, and the probe logs why at its own rate.
@@ -1099,16 +1136,10 @@ void TsdbComponent::finish_write_() {
     this->write_errors_++;
     ESP_LOGE(TAG, "%s: writing a record failed: %s", this->file_.c_str(), esp_err_to_name(this->job_error_));
     this->status_set_warning(LOG_STR("writing a record failed"));
-    // The engine keeps its handle after a failed write, and a stale one (the media was
-    // swapped) fails for good: open the history afresh after a few in a row.
-    if (++this->failed_writes_ >= FAILED_WRITES_BEFORE_REOPEN) {
-      this->failed_writes_ = 0;
-      this->invalidate_database_(LOG_STR("writes keep failing"));
-    }
+    this->count_failed_write_();
     this->publish_errors_();
     return;
   }
-  this->failed_writes_ = 0;
   this->last_timestamp_ = this->pending_timestamp_;
   this->dropped_backwards_ = 0;
   this->dirty_ = true;
@@ -1116,9 +1147,11 @@ void TsdbComponent::finish_write_() {
     this->write_errors_++;
     ESP_LOGE(TAG, "%s: the record's durable header write failed - a reboot may drop it", this->file_.c_str());
     this->status_set_warning(LOG_STR("the durable header write failed"));
+    this->count_failed_write_();
     this->publish_errors_();
     return;
   }
+  this->failed_writes_ = 0;
   this->writes_++;
   // "hold" repeats the last stored value, so a dropped or failed record must not change it.
   for (size_t index = 0; index < this->columns_.size(); index++) {
@@ -1354,7 +1387,7 @@ void TsdbComponent::start_aggregates_() {
       std::any_of(this->aggregates_.begin(), this->aggregates_.end(), [](const TsdbAggregateSensors &sensors) {
         return sensors.average != nullptr || sensors.min != nullptr || sensors.max != nullptr;
       });
-  if (!has_aggregates || this->time_ == nullptr || this->aggregate_window_ == 0) {
+  if (!has_aggregates || this->time_ == nullptr || this->aggregate_window_ == 0 || this->aggregate_interval_ == 0) {
     this->aggregate_due_ = false;
     return;
   }
@@ -1434,6 +1467,8 @@ void TsdbComponent::publish_unknown_stats_() {
   PUBLISH_STATE(this->evictions_sensor_, NAN);
   PUBLISH_STATE(this->oldest_age_sensor_, NAN);
   PUBLISH_STATE(this->newest_age_sensor_, NAN);
+  PUBLISH_STATE(this->used_sensor_, NAN);
+  PUBLISH_STATE(this->free_sensor_, NAN);
 #endif
 }
 
@@ -1625,6 +1660,9 @@ void TsdbComponent::finish_dump_chunk_() {
   }
   if (dump.failed) {
     ESP_LOGE(TAG, "%s: csv-dump stopped - the history could not be read", this->file_.c_str());
+    this->read_errors_++;
+    this->publish_errors_();
+    this->publish_log_("the csv dump failed");
   } else if (dump.done || dump.remaining == 0) {
     ESP_LOGI(TAG, "%s: csv-dump end (%" PRIu32 " rows)", this->file_.c_str(), dump.printed);
   } else {
