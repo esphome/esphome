@@ -134,8 +134,8 @@ SerialProxyHold SerialProxy::try_hold(const char *holder) {
     ESP_LOGW(TAG, "Serial proxy [%" PRIu32 "] held by %s for %" PRIu32 " min", this->instance_index_, this->holder_,
              (millis() - since) / 60000);
   });
-  // The holder reads the UART now; loop() stops itself while the port is held. Not
-  // disable_loop() here: before the proxy's own setup() that would skip the setup for good.
+  // The holder reads the UART now. loop() stops itself while the port is held, which it must do
+  // anyway: tap_request_port() can enable the loop again during a hold.
   return SerialProxyHold(this);
 }
 
@@ -158,19 +158,21 @@ void SerialProxy::release_hold_() {
 #endif
 
 void SerialProxy::loop() {
-#ifdef USE_SERIAL_PROXY_HOLD
-  if (this->is_held()) {
-    this->disable_loop();
-    return;
-  }
-#endif
 #ifdef USE_API
   // Detect subscriber disconnect
   if (this->api_connection_ != nullptr && !this->subscriber_alive_()) {
     ESP_LOGW(TAG, "Subscriber disconnected");
     this->end_session_();
   }
-
+#endif
+#ifdef USE_SERIAL_PROXY_HOLD
+  // After the disconnect warning: it can run callbacks, which could take a hold meanwhile
+  if (this->is_held()) {
+    this->disable_loop();
+    return;
+  }
+#endif
+#ifdef USE_API
   // With no subscriber there is normally nothing to do, but a tap may still need the port
   // read -- it does its protocol work precisely while nobody else is listening.
   if (this->api_connection_ == nullptr) [[unlikely]] {

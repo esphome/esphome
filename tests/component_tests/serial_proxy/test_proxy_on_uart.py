@@ -58,4 +58,7 @@ def test_config_with_two_proxies_on_one_uart_is_refused(tmp_path: Path) -> None:
     path.write_text(TWO_PROXIES_ON_ONE_UART, encoding="utf-8")
     CORE.config_path = path
     result = config.validate_config(yaml_util.load_yaml(path), {})
-    assert any("uart_bus" in str(err) for err in result.errors), result.errors
+    assert any(
+        "uart_id uart_bus is used by more than one serial_proxy" in str(err)
+        for err in result.errors
+    ), result.errors

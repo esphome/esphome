@@ -293,7 +293,7 @@ class SerialProxy final : public uart::UARTDevice, public Component {
   /// framing, modem lines): the next client would inherit it.
   /// @param holder Names the holder in the log and in dump_config(). Not null; the pointer is
   ///        kept for the whole hold, so pass a string literal
-  SerialProxyHold try_hold(const char *holder);
+  [[nodiscard]] SerialProxyHold try_hold(const char *holder);
 
   /// Whether a component on the device holds the port
   bool is_held() const { return this->holder_ != nullptr; }
