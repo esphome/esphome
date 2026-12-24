@@ -314,10 +314,10 @@ void ESP32Camera::loop() {
       ok = false;
     }
     // create a new camera_fb_t for the JPEG data
-    fb = nullptr;
+    fb = ok ? this->fb_allocator_.allocate(1) : nullptr;
     if (!ok) {
       ESP_LOGE(TAG, "Failed to convert frame to JPEG!");
-    } else if ((fb = this->fb_allocator_.allocate(1)) == nullptr) {
+    } else if (fb == nullptr) {
       ESP_LOGE(TAG, "Failed to allocate memory for camera frame buffer!");
       free(jpg_buf);  // NOLINT(cppcoreguidelines-no-malloc)
     }
