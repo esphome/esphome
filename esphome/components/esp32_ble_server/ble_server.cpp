@@ -15,7 +15,9 @@
 #endif
 #include <freertos/task.h>
 #include <esp_gap_ble_api.h>
+#ifdef USE_ESP32_BLE_SERVER_CLIENT_MTU
 #include <esp_gatt_common_api.h>
+#endif
 #include <cstring>
 
 namespace esphome::esp32_ble_server {
@@ -198,6 +200,7 @@ void BLEServer::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t ga
       this->dispatch_callbacks_(CallbackType::ON_DISCONNECT, param->disconnect.conn_id);
       break;
     }
+#ifdef USE_ESP32_BLE_SERVER_CLIENT_MTU
     case ESP_GATTS_MTU_EVT: {
       int8_t index = this->find_client_index_(param->mtu.conn_id);
       if (index >= 0) {
@@ -205,6 +208,7 @@ void BLEServer::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t ga
       }
       break;
     }
+#endif
     case ESP_GATTS_REG_EVT: {
       this->gatts_if_ = gatts_if;
       this->registered_ = true;
@@ -233,10 +237,12 @@ int8_t BLEServer::find_client_index_(uint16_t conn_id) const {
   return -1;
 }
 
+#ifdef USE_ESP32_BLE_SERVER_CLIENT_MTU
 uint16_t BLEServer::get_client_mtu(uint16_t conn_id) const {
   int8_t index = this->find_client_index_(conn_id);
   return index >= 0 ? this->client_mtus_[index] : ESP_GATT_DEF_BLE_MTU_SIZE;
 }
+#endif
 
 void BLEServer::add_client_(const esp_ble_gatts_cb_param_t::gatts_connect_evt_param &connect) {
   // Check if already in list
@@ -254,7 +260,9 @@ void BLEServer::add_client_(const esp_ble_gatts_cb_param_t::gatts_connect_evt_pa
       memset(address, 0, sizeof(esp_bd_addr_t));
     }
 #endif
+#ifdef USE_ESP32_BLE_SERVER_CLIENT_MTU
     this->client_mtus_[this->client_count_] = ESP_GATT_DEF_BLE_MTU_SIZE;
+#endif
     this->clients_[this->client_count_++] = connect.conn_id;
   } else {
     // This should never happen since max clients is known at compile time
@@ -267,7 +275,9 @@ void BLEServer::remove_client_(uint16_t conn_id) {
   if (index >= 0) {
     // Replace with last element and decrement count (client order not preserved)
     this->clients_[index] = this->clients_[--this->client_count_];
+#ifdef USE_ESP32_BLE_SERVER_CLIENT_MTU
     this->client_mtus_[index] = this->client_mtus_[this->client_count_];
+#endif
 #ifdef USE_ESP32_BLE_SERVER_SECURITY
     memcpy(this->client_addresses_[index], this->client_addresses_[this->client_count_], sizeof(esp_bd_addr_t));
 #endif
