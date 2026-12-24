@@ -420,7 +420,8 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
 
         if (this->timeout_.has_value()) {
           const uint32_t silence_duration = millis() - this->spdif_silence_start_;
-          if (silence_duration >= this->timeout_.value()) {
+          // Don't free audio written as the timeout ran out
+          if (silence_duration >= this->timeout_.value() && !audio_source->has_buffered_data()) {
             ESP_LOGV(TAG, "Silence timeout reached (%" PRIu32 "ms) - stopping speaker", silence_duration);
             break;
           }
