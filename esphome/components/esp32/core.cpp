@@ -46,7 +46,7 @@ static StackType_t
 /// CPUs. uart_param_config() then waits forever for the UART, until the interrupt watchdog resets the chip.
 static void enable_console_uart_clock() {
   PERIPH_RCC_ATOMIC() {
-    uart_ll_enable_bus_clock(CONFIG_ESP_CONSOLE_UART_NUM, true);
+    uart_ll_enable_bus_clock(static_cast<uart_port_t>(CONFIG_ESP_CONSOLE_UART_NUM), true);
     uart_ll_sclk_enable(UART_LL_GET_HW(CONFIG_ESP_CONSOLE_UART_NUM));
   }
 }
