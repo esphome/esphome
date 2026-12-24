@@ -8,7 +8,7 @@ namespace esphome::pid_loop {
 /// A control loop with a PID controller (platform pid_loop of control_loop).
 class PIDLoop final : public control_loop::ControlLoop {
  public:
-  explicit PIDLoop(sensor::Sensor *sensor) : ControlLoop(sensor, &this->pid_) {}
+  PIDLoop(sensor::Sensor *sensor, output::FloatOutput *output) : ControlLoop(sensor, output, &this->pid_) {}
 
   /// Gains with sign (negative if a larger output lowers the measurement); see PID::set_gains(). Code generation only:
   /// a value the core rejects makes the component fail in setup() instead of running with the core's placeholder

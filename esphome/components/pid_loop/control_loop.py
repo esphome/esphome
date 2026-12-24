@@ -59,6 +59,11 @@ def _validate_pid(config: ConfigType) -> ConfigType:
         raise cv.Invalid(
             f"A derivative without a proportional part needs '{CONF_DERIVATIVE_FILTER}'"
         )
+    if kd == 0 and CONF_DERIVATIVE_FILTER in config:
+        raise cv.Invalid(
+            f"'{CONF_DERIVATIVE_FILTER}' needs '{CONF_KD}' or '{CONF_TD}' greater than 0",
+            path=[CONF_DERIVATIVE_FILTER],
+        )
     if kp > 0 and ki > 0:
         limit_ms = control_loop.ms_at_most(MAX_INTERVAL_PER_TI * kp / ki)
         if limit_ms < 1:
@@ -69,7 +74,8 @@ def _validate_pid(config: ConfigType) -> ConfigType:
         if config[CONF_UPDATE_INTERVAL].total_milliseconds > limit_ms:
             raise cv.Invalid(
                 f"'{CONF_UPDATE_INTERVAL}' must be at most {control_loop.ms_text(limit_ms)} (a quarter of the integral time ti = "
-                f"{kp / ki:g}s), otherwise the integral does not act",
+                f"{kp / ki:g}s), otherwise the integral does not act; or use a longer '{CONF_TI}' (smaller '{CONF_KI}'), "
+                f"or '{CONF_KP}: 0' with '{CONF_KI}' for a purely integral controller",
                 path=[CONF_UPDATE_INTERVAL],
             )
     return config

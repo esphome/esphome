@@ -125,6 +125,18 @@ CASES: dict[str, tuple[list[list[str]], str]] = {
         [[*PID, "update_interval: 10s", "ti: 20s"]],
         "'update_interval' must be at most 5s",
     ),
+    "update_interval too long for ki": (
+        [[*_without(PID, "kp"), "kp: 0.05", "ki: 0.5"]],
+        "or 'kp: 0' with 'ki' for a purely integral controller",
+    ),
+    "derivative_filter without a derivative": (
+        [[*PID, "derivative_filter: 5s"]],
+        "'derivative_filter' needs 'kd' or 'td' greater than 0",
+    ),
+    "derivative_filter with td 0": (
+        [[*PID, "td: 0s", "derivative_filter: 5s"]],
+        "'derivative_filter' needs 'kd' or 'td' greater than 0",
+    ),
     "ti shorter than four intervals of 1ms": (
         [[*PID, "update_interval: 1ms", "ti: 3ms"]],
         "The integral time ti = kp / ki (0.003s) must be at least 4ms",

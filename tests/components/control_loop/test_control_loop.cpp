@@ -46,7 +46,7 @@ class StubMethod final : public ControlMethod {
 
 class TestLoop : public ControlLoop {
  public:
-  explicit TestLoop(sensor::Sensor *sensor) : ControlLoop(sensor, &this->stub) {}
+  TestLoop(sensor::Sensor *sensor, output::FloatOutput *output) : ControlLoop(sensor, output, &this->stub) {}
   LoopState state() const { return this->state_; }
   /// Moves the previous step this far into the past, as if update() had not run for that long.
   void age_last_step(uint32_t ms) { this->last_step_ms_ -= ms; }
@@ -82,7 +82,6 @@ class NamedSensor : public sensor::Sensor {
 class ControlLoopTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    this->loop_.set_output(&this->output_);
     this->loop_.set_configured_setpoint(SETPOINT);
     this->loop_.set_output_limits(0.0f, 1.0f);
     this->loop_.set_initial_output(INITIAL);
@@ -103,7 +102,7 @@ class ControlLoopTest : public ::testing::Test {
 
   NamedSensor sensor_;
   TestOutput output_;
-  TestLoop loop_{&this->sensor_};
+  TestLoop loop_{&this->sensor_, &this->output_};
 };
 
 TEST_F(ControlLoopTest, StartWritesInitialOutputUntilAValidMeasurement) {
