@@ -155,7 +155,8 @@ esp_err_t CameraWebServer::handler_(struct httpd_req *req) {
   this->image_ = nullptr;
   this->client_fd_ = httpd_req_to_sockfd(req);
   this->running_ = true;
-  // Checked after setting running_, so a request that starts during on_shutdown() cannot wait for a frame
+  // Checked after storing client_fd_ and setting running_, so a request that starts during on_shutdown() is
+  // either turned away here or has its socket shut down and running_ cleared by it
   if (this->stopping_) {
     this->running_ = false;
     this->client_fd_ = -1;
