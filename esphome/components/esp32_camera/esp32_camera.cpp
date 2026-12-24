@@ -460,15 +460,6 @@ void ESP32Camera::set_frame_size(ESP32CameraFrameSize size) {
       break;
   }
 }
-#ifdef USE_ESP32_CAMERA_FORMAT_CONVERSION
-void ESP32Camera::set_format_conversion(ESP32FormatConversion conversion) {
-  switch (conversion) {
-    case ESP32_CONVERSION_YUV422_TO_RGB565:
-      this->config_.conv_mode = YUV422_TO_RGB565;
-      break;
-  }
-}
-#endif
 bool ESP32Camera::set_jpeg_quality(int quality) {
   // 0 is only the configuration value for "no conversion", it is no quality to apply
 #ifdef USE_ESP32_CAMERA_JPEG_CONVERSION
