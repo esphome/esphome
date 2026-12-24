@@ -334,10 +334,19 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
+# Frame sizes where the camera driver differs from the name of the size
+_DRIVER_FRAME_SIZES = {
+    "ESP32_CAMERA_SIZE_1080X1920": (1088, 1920),
+}
+
+
 def frame_size_dimensions(resolution: str) -> tuple[int, int]:
     """Return the width and height of a `resolution` value, aliases included."""
+    name = str(FRAME_SIZES[resolution]).rsplit("::", 1)[-1]
+    if (size := _DRIVER_FRAME_SIZES.get(name)) is not None:
+        return size
     # The enum names end in the frame size, e.g. ESP32_CAMERA_SIZE_2560X1440
-    width, height = str(FRAME_SIZES[resolution]).rsplit("_", 1)[1].split("X")
+    width, height = name.rsplit("_", 1)[1].split("X")
     return int(width), int(height)
 
 

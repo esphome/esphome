@@ -27,6 +27,10 @@ from esphome.const import (
         # The same frame size spelled as a size instead of an alias.
         ("320X240", (100, 0, 320, 240), "to (420,240) reaches past the 320x240"),
         ("VGA", (1, 0, 640, 480), "to (641,480) reaches past the 640x480"),
+        # The driver's portrait full HD frame is 1088 pixels wide.
+        ("PFHD", (0, 0, 1088, 1920), None),
+        ("1080X1920", (0, 0, 1088, 1920), None),
+        ("PFHD", (0, 0, 1089, 1920), "to (1089,1920) reaches past the 1088x1920"),
         # Larger than the frame itself.
         ("QVGA", (0, 0, 400, 100), "to (400,100) reaches past the 320x240"),
     ],
