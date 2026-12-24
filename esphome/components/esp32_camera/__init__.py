@@ -366,7 +366,7 @@ def _check_window_fits(config: ConfigType) -> None:
     _LOGGER.warning(
         "The camera window from (%d,%d) to (%d,%d) reaches past the %dx%d "
         "resolution; depending on the sensor it may be used as is, moved, shrunk "
-        "or rejected. The device log shows what the sensor did with it.",
+        "or rejected.",
         offset_x,
         offset_y,
         right,
