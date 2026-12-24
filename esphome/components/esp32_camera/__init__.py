@@ -190,17 +190,15 @@ CONF_ON_STREAM_START = "on_stream_start"
 CONF_ON_STREAM_STOP = "on_stream_stop"
 CONF_ON_IMAGE = "on_image"
 
-_REGISTER_VALIDATORS = {
-    CONF_ADDRESS: cv.int_range(min=0, max=0xFFFF),
-    CONF_VALUE: cv.int_range(min=0, max=0xFF),
-}
-SENSOR_REGISTER_SCHEMA = cv.Schema(
-    {
-        cv.Required(CONF_ADDRESS): _REGISTER_VALIDATORS[CONF_ADDRESS],
-        cv.Required(CONF_VALUE): _REGISTER_VALIDATORS[CONF_VALUE],
-        cv.Optional(CONF_MASK, default=0xFF): cv.int_range(min=0, max=0xFF),
-    }
+SensorRegister = esp32_camera_ns.struct("SensorRegister")
+
+# Shared by the sensor_registers list and the set_sensor_register action
+_REGISTER_FIELDS = (
+    (cv.Required(CONF_ADDRESS), cv.hex_uint16_t),
+    (cv.Required(CONF_VALUE), cv.hex_uint8_t),
+    (cv.Optional(CONF_MASK, default=0xFF), cv.hex_uint8_t),
 )
+SENSOR_REGISTER_SCHEMA = cv.Schema(dict(_REGISTER_FIELDS))
 
 
 camera_range_param = cv.int_range(min=-2, max=2)
@@ -325,7 +323,9 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_ON_CAPTURE_START): automation.validate_automation({}),
             cv.Optional(CONF_ON_CAPTURE_END): automation.validate_automation({}),
             cv.Optional(CONF_WINDOW): WINDOW_SCHEMA,
-            cv.Optional(CONF_SENSOR_REGISTERS): cv.ensure_list(SENSOR_REGISTER_SCHEMA),
+            cv.Optional(CONF_SENSOR_REGISTERS): cv.All(
+                cv.ensure_list(SENSOR_REGISTER_SCHEMA), cv.Length(min=1, max=255)
+            ),
             cv.Optional(CONF_ON_STREAM_START): automation.validate_automation(
                 {
                     cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(
@@ -476,13 +476,25 @@ async def to_code(config: ConfigType) -> None:
 
     if registers := config.get(CONF_SENSOR_REGISTERS):
         cg.add_define("USE_ESP32_CAMERA_SENSOR_REGISTERS")
-        cg.add(var.init_sensor_registers(len(registers)))
-        for register in registers:
-            cg.add(
-                var.add_sensor_register(
-                    register[CONF_ADDRESS], register[CONF_MASK], register[CONF_VALUE]
+        table = cg.static_const_array(
+            ID(
+                f"{config[CONF_ID].id}_sensor_registers",
+                is_declaration=True,
+                type=SensorRegister,
+            ),
+            cg.ArrayInitializer(
+                *(
+                    cg.StructInitializer(
+                        SensorRegister,
+                        ("address", reg[CONF_ADDRESS]),
+                        ("mask", reg[CONF_MASK]),
+                        ("value", reg[CONF_VALUE]),
+                    )
+                    for reg in registers
                 )
-            )
+            ),
+        )
+        cg.add(var.set_sensor_registers(table, len(registers)))
 
     add_idf_component(name="espressif/esp32-camera", ref="2.2.0")
     add_idf_sdkconfig_option("CONFIG_SCCB_HARDWARE_I2C_DRIVER_NEW", True)
@@ -570,11 +582,7 @@ async def reset_window_to_code(
 SET_SENSOR_REGISTER_SCHEMA = cv.Schema(
     {
         cv.Required(CONF_ID): cv.use_id(ESP32Camera),
-        cv.Required(CONF_ADDRESS): cv.templatable(_REGISTER_VALIDATORS[CONF_ADDRESS]),
-        cv.Required(CONF_VALUE): cv.templatable(_REGISTER_VALIDATORS[CONF_VALUE]),
-        cv.Optional(CONF_MASK, default=0xFF): cv.templatable(
-            cv.int_range(min=0, max=0xFF)
-        ),
+        **{key: cv.templatable(validator) for key, validator in _REGISTER_FIELDS},
     }
 )
 _set_sensor_register_builder = automation.apply_action_builder(
@@ -603,7 +611,7 @@ async def set_sensor_register_to_code(
     template_arg: cg.TemplateArguments,
     args: TemplateArgsType,
 ) -> MockObj:
-    cg.add_define("USE_ESP32_CAMERA_SENSOR_REGISTERS")
+    cg.add_define("USE_ESP32_CAMERA_SET_SENSOR_REGISTER")
     return await _set_sensor_register_builder(config, action_id, template_arg, args)
 
 

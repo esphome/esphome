@@ -542,10 +542,12 @@ void ESP32Camera::update_camera_parameters() {
   /* update test pattern */
   s->set_colorbar(s, this->test_pattern_);
 #ifdef USE_ESP32_CAMERA_SENSOR_REGISTERS
-  if (this->sensor_registers_pending_) {
-    this->sensor_registers_pending_ = false;
-    for (const auto &reg : this->sensor_registers_)
-      this->set_sensor_register(reg.address, reg.mask, reg.value);
+  // Written on every pass, as the setters above may change the same registers
+  for (uint8_t i = 0; i < this->sensor_register_count_; i++) {
+    const SensorRegister &reg = this->sensor_registers_[i];
+    if (s->set_reg(s, reg.address, reg.mask, reg.value) < 0) {
+      ESP_LOGW(TAG, "Writing sensor register 0x%04X failed", reg.address);
+    }
   }
 #endif
 #ifdef USE_ESP32_CAMERA_WINDOW
@@ -567,14 +569,11 @@ bool ESP32Camera::start_driver_(bool restart) {
     return false;
   }
   this->init_error_ = ESP_OK;
-#ifdef USE_ESP32_CAMERA_SENSOR_REGISTERS
-  this->sensor_registers_pending_ = true;
-#endif
   if (sensor_t *s = esp_camera_sensor_get(); s != nullptr)
     this->config_.frame_size = s->status.framesize;
   return true;
 }
-#ifdef USE_ESP32_CAMERA_SENSOR_REGISTERS
+#ifdef USE_ESP32_CAMERA_SET_SENSOR_REGISTER
 bool ESP32Camera::set_sensor_register(int address, int mask, int value) {
   // Lambda values skip the schema's range checks
   if (address < 0 || address > 0xFFFF || mask < 0 || mask > 0xFF || value < 0 || value > 0xFF) {
