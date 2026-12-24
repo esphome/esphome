@@ -9,6 +9,7 @@
 #include "freertos/task.h"
 
 #include "esphome/components/network/util.h"
+#include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "esp_image_format.h"
@@ -54,6 +55,9 @@ void EmonTxUpdate::setup() {
   // Check every 10 s until the network is up, at most 6 times; not with `update_interval: never`
   if (this->get_update_interval() != SCHEDULER_DONT_RUN && this->get_update_interval() > 60000) {
     this->initial_check_remaining_ = 6;
+    // The retry makes the boot check; the first poll, staggered by its own random offset, could otherwise land
+    // right after it and fetch the same manifest again
+    this->arm_poller_(App.get_loop_component_start_time() + poll_deadline_interval(this->get_update_interval()));
     this->set_interval(INITIAL_CHECK_INTERVAL_ID, 10000, [this]() {
       bool connected = network::is_connected();
       if (--this->initial_check_remaining_ == 0 || connected) {
@@ -421,6 +425,8 @@ void EmonTxUpdate::check() {
     ESP_LOGD(TAG, "Network not connected, skipping update check");
     return;
   }
+  // A check with the network up is the boot check: no need for the retry any more
+  this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
   if (this->check_running_) {
     ESP_LOGW(TAG, "Update check already in progress");
     return;
