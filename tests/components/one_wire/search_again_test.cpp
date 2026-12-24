@@ -1,10 +1,14 @@
 // OneWireBus::search_again(): what a later search may change in the device list.
+// OneWireDevice::find_late_address_(): which device a sensor takes from it.
 
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
+#include "esphome/components/logger/logger.h"
+#include "esphome/components/one_wire/one_wire.h"
 #include "esphome/components/one_wire/one_wire_bus.h"
 #include "esphome/core/helpers.h"
 
@@ -123,6 +127,65 @@ TEST_F(SearchAgain, RunsOncePerInterval) {
   this->search_again_({});
   this->search_again_({rom(1)});
   EXPECT_TRUE(this->bus_.get_devices().empty());
+}
+
+class LateDevice final : public OneWireDevice {
+ public:
+  explicit LateDevice(OneWireBus &bus) { this->set_one_wire_bus(&bus); }
+  uint64_t address() const { return this->address_; }
+  using OneWireDevice::check_address_or_index_;
+  using OneWireDevice::find_late_address_;
+};
+
+class FindLateAddress : public ::testing::Test {
+ protected:
+  void boot_(const Devices &found) {
+    this->bus_.answers = found;
+    this->bus_.search();
+  }
+  // Returns what the failed attempt logged. The test logger only prints while it has a baud rate.
+  std::string log_of_failure_(LateDevice &device) {
+    const uint32_t baud_rate = logger::global_logger->get_baud_rate();
+    logger::global_logger->set_baud_rate(115200);
+    ::testing::internal::CaptureStdout();
+    EXPECT_FALSE(device.find_late_address_());
+    std::string log = ::testing::internal::GetCapturedStdout();
+    logger::global_logger->set_baud_rate(baud_rate);
+    return log;
+  }
+  ListBus bus_;
+};
+
+TEST_F(FindLateAddress, TakesTheDeviceAtItsIndex) {
+  this->boot_({rom(1)});
+  LateDevice device(this->bus_);
+  device.set_index(1);
+  EXPECT_FALSE(device.check_address_or_index_());
+  this->bus_.answers = {rom(1), rom(2)};
+  EXPECT_TRUE(device.find_late_address_());
+  EXPECT_EQ(device.address(), rom(2));
+}
+
+TEST_F(FindLateAddress, TakesNoneOfSeveralWithoutAnIndex) {
+  this->boot_({});
+  LateDevice device(this->bus_);
+  EXPECT_FALSE(device.check_address_or_index_());
+  this->bus_.answers = {rom(1), rom(2)};
+  EXPECT_NE(this->log_of_failure_(device).find("More than one device"), std::string::npos);
+  EXPECT_EQ(this->log_of_failure_(device), "");  // Not again on every update
+  EXPECT_EQ(device.address(), 0u);
+}
+
+TEST_F(FindLateAddress, UsesTheSearchOfAnotherDevice) {
+  this->boot_({});
+  LateDevice first(this->bus_), second(this->bus_);
+  first.set_index(0);
+  EXPECT_FALSE(first.check_address_or_index_());
+  EXPECT_FALSE(second.check_address_or_index_());
+  this->bus_.answers = {rom(1)};
+  EXPECT_TRUE(first.find_late_address_());
+  EXPECT_TRUE(second.find_late_address_());
+  EXPECT_EQ(second.address(), rom(1));
 }
 
 }  // namespace esphome::one_wire::testing
