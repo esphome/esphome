@@ -15,6 +15,7 @@
 #include "esphome/components/key_provider/key_provider.h"
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/static_task.h"
 
 #include "usb/hid_host.h"
@@ -28,20 +29,18 @@ static constexpr size_t REPORT_SIZE = 8;
 
 class USBHID;
 
-/// A keyboard or mouse interface in use. The worker task takes a free one, the main loop frees it after the disconnect.
+/// A keyboard or mouse interface in use. The worker task takes a free one, the main loop frees it.
 struct HIDInterface {
   USBHID *parent{nullptr};
   hid_host_device_handle_t handle{nullptr};
   std::atomic<bool> in_use{false};
+  /// The worker makes requests to the device, so the driver must not free it
+  std::atomic<bool> busy{false};
+  /// The worker could not set the device up
+  std::atomic<bool> failed{false};
   hid_protocol_t protocol{HID_PROTOCOL_NONE};
   /// The last report, main loop only
   std::array<uint8_t, REPORT_SIZE> report{};
-};
-
-struct HIDEvent {
-  HIDInterface *interface;
-  bool disconnected;
-  std::array<uint8_t, REPORT_SIZE> report;
 };
 
 struct HIDRequest {
@@ -86,8 +85,10 @@ class USBHID final : public Component, public key_provider::KeyProvider {
   static void worker_task(void *param);
 
   void open_(hid_host_device_handle_t handle);
-  void restart_(const HIDInterface &interface);
-  void queue_event_(const HIDEvent &event);
+  /// Set the device up for the boot protocol and start reading
+  static esp_err_t start_(const HIDInterface &interface);
+  void restart_(HIDInterface &interface);
+  void disconnected_(HIDInterface &interface);
 
   void handle_report_(HIDInterface &interface, const std::array<uint8_t, REPORT_SIZE> &report);
   void handle_keyboard_(const std::array<uint8_t, REPORT_SIZE> &last, const std::array<uint8_t, REPORT_SIZE> &report);
@@ -97,16 +98,16 @@ class USBHID final : public Component, public key_provider::KeyProvider {
 
   StaticTask worker_;
   std::array<HIDInterface, MAX_INTERFACES> interfaces_{};
-  /// From the driver task to the main loop
-  QueueHandle_t events_{nullptr};
-  /// From the driver task to the worker task
+  /// From the main loop to the worker task
   QueueHandle_t requests_{nullptr};
+  /// Held while the driver handles events, which can free a device
+  Mutex driver_mutex_;
+  HighFrequencyLoopRequester high_freq_;
+  uint32_t last_report_{0};
   /// Mouse motion of the reports handled in this loop
   int motion_x_{0};
   int motion_y_{0};
   int motion_wheel_{0};
-  /// A report did not fit in the queue, so a release may be missing
-  std::atomic<bool> events_lost_{false};
 
 #ifdef USB_HID_ON_KEY_PRESS_COUNT
   AutomationList<USB_HID_ON_KEY_PRESS_COUNT, uint8_t, uint8_t> key_press_;

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <span>
 
+#include "esphome/core/application.h"
 #include "esphome/core/log.h"
 
 namespace esphome::usb_hid {
@@ -13,12 +14,10 @@ namespace esphome::usb_hid {
 ESPHOME_LOG_TAG(TAG, "usb_hid");
 
 static constexpr uint32_t TASK_STACK_SIZE = 4096;
-static constexpr UBaseType_t DRIVER_TASK_PRIORITY = 5;
 static constexpr UBaseType_t WORKER_TASK_PRIORITY = 4;
-static constexpr UBaseType_t EVENT_QUEUE_SIZE = 32;
 static constexpr UBaseType_t REQUEST_QUEUE_SIZE = 16;
-/// While the driver waits for room, the devices hold their reports back
-static constexpr uint32_t EVENT_QUEUE_WAIT_MS = 100;
+/// How long the main loop keeps running without a pause after a report. The driver reads one report per loop.
+static constexpr uint32_t FAST_LOOP_MS = 1000;
 static constexpr uint32_t RESTART_DELAY_MS = 500;
 
 // Key codes of the HID usage page "Keyboard"
@@ -62,23 +61,21 @@ static const LogString *protocol_name(hid_protocol_t protocol) {
 void USBHID::setup() {
   for (auto &interface : this->interfaces_)
     interface.parent = this;
-  this->events_ = xQueueCreate(EVENT_QUEUE_SIZE, sizeof(HIDEvent));
   this->requests_ = xQueueCreate(REQUEST_QUEUE_SIZE, sizeof(HIDRequest));
-  if (this->events_ == nullptr || this->requests_ == nullptr) {
-    this->mark_failed(LOG_STR("Failed to create the queues"));
+  if (this->requests_ == nullptr) {
+    this->mark_failed(LOG_STR("Failed to create the queue"));
     return;
   }
-  // The requests that set a device up wait for an answer that the driver task handles, so they cannot be made from a
-  // driver callback, and they can take seconds, so not from the main loop either
+  // The requests that set a device up wait for an answer that the main loop handles, and they can take seconds
   if (!this->worker_.create(&USBHID::worker_task, "usb_hid", TASK_STACK_SIZE, this, WORKER_TASK_PRIORITY, false)) {
     this->mark_failed(LOG_STR("Failed to create the worker task"));
     return;
   }
   hid_host_driver_config_t config{};
-  config.create_background_task = true;
-  config.task_priority = DRIVER_TASK_PRIORITY;
-  config.stack_size = TASK_STACK_SIZE;
-  config.core_id = 0;
+  // The main loop also runs the USB host library. Handling the events of the driver there too means that no device can
+  // disappear while the driver handles the disconnect of another one: with a task of its own, the driver then frees a
+  // transfer that is still in use.
+  config.create_background_task = false;
   config.callback = &USBHID::driver_event_cb;
   config.callback_arg = this;
   esp_err_t err = hid_host_install(&config);
@@ -97,7 +94,7 @@ void USBHID::dump_config() {
   }
 }
 
-// Driver task
+// Main loop
 void USBHID::driver_event_cb(hid_host_device_handle_t handle, hid_host_driver_event_t event, void *arg) {
   if (event != HID_HOST_DRIVER_EVENT_CONNECTED)
     return;
@@ -107,18 +104,20 @@ void USBHID::driver_event_cb(hid_host_device_handle_t handle, hid_host_driver_ev
   }
 }
 
-// Driver task
+// Main loop
 void USBHID::interface_event_cb(hid_host_device_handle_t handle, hid_host_interface_event_t event, void *arg) {
   auto *interface = static_cast<HIDInterface *>(arg);
   USBHID *self = interface->parent;
   switch (event) {
     case HID_HOST_INTERFACE_EVENT_INPUT_REPORT: {
-      HIDEvent report{.interface = interface, .disconnected = false, .report = {}};
+      std::array<uint8_t, REPORT_SIZE> report{};
       size_t length = 0;
-      if (hid_host_device_get_raw_input_report_data(handle, report.report.data(), report.report.size(), &length) ==
-              ESP_OK &&
-          length > 0)
-        self->queue_event_(report);
+      if (hid_host_device_get_raw_input_report_data(handle, report.data(), report.size(), &length) == ESP_OK &&
+          length > 0) {
+        self->last_report_ = App.get_loop_component_start_time();
+        self->high_freq_.start();
+        self->handle_report_(*interface, report);
+      }
       break;
     }
     case HID_HOST_INTERFACE_EVENT_TRANSFER_ERROR: {
@@ -130,22 +129,24 @@ void USBHID::interface_event_cb(hid_host_device_handle_t handle, hid_host_interf
       break;
     }
     case HID_HOST_INTERFACE_EVENT_DISCONNECTED:
-      // Frees the interface in the driver
-      hid_host_device_close(handle);
-      self->queue_event_({.interface = interface, .disconnected = true, .report = {}});
+      self->disconnected_(*interface);
       break;
     default:
       break;
   }
 }
 
-// Driver task
-void USBHID::queue_event_(const HIDEvent &event) {
-  // A lost disconnect would keep the interface in use for ever
-  const TickType_t wait = event.disconnected ? portMAX_DELAY : pdMS_TO_TICKS(EVENT_QUEUE_WAIT_MS);
-  if (xQueueSend(this->events_, &event, wait) != pdTRUE)
-    this->events_lost_.store(true);
-  this->enable_loop_soon_any_context();
+void USBHID::disconnected_(HIDInterface &interface) {
+  // The driver frees the device after this. Its transfers have ended, so a request of the worker ends at once.
+  while (interface.busy.load())
+    vTaskDelay(1);
+  // Frees the interface in the driver
+  hid_host_device_close(interface.handle);
+  // An empty report releases what is still pressed
+  this->handle_report_(interface, {});
+  ESP_LOGI(TAG, "%s disconnected", LOG_STR_ARG(protocol_name(interface.protocol)));
+  interface.failed.store(false);
+  interface.in_use.store(false);
 }
 
 void USBHID::worker_task(void *param) {
@@ -156,7 +157,7 @@ void USBHID::worker_task(void *param) {
       continue;
     if (request.interface == nullptr) {
       self->open_(request.handle);
-    } else if (request.interface->in_use.load() && request.interface->handle == request.handle) {
+    } else {
       self->restart_(*request.interface);
     }
   }
@@ -164,54 +165,72 @@ void USBHID::worker_task(void *param) {
 
 // Worker task
 void USBHID::open_(hid_host_device_handle_t handle) {
-  hid_host_dev_params_t params;
-  if (hid_host_device_get_params(handle, &params) != ESP_OK)
-    return;  // Gone already
+  HIDInterface *interface;
   hid_host_dev_info_t info{};
-  hid_host_get_device_info(handle, &info);
-  const auto protocol = static_cast<hid_protocol_t>(params.proto);
-  if (params.sub_class != HID_SUBCLASS_BOOT_INTERFACE ||
-      (protocol != HID_PROTOCOL_KEYBOARD && protocol != HID_PROTOCOL_MOUSE)) {
-    ESP_LOGD(TAG, "Interface %u of %04X:%04X is not a boot keyboard or mouse", params.iface_num, info.VID, info.PID);
-    return;
+  {
+    // The device stays while this is held
+    LockGuard lock(this->driver_mutex_);
+    hid_host_dev_params_t params;
+    if (hid_host_device_get_params(handle, &params) != ESP_OK || hid_host_get_device_info(handle, &info) != ESP_OK)
+      return;  // Gone already
+    const auto protocol = static_cast<hid_protocol_t>(params.proto);
+    if (params.sub_class != HID_SUBCLASS_BOOT_INTERFACE ||
+        (protocol != HID_PROTOCOL_KEYBOARD && protocol != HID_PROTOCOL_MOUSE)) {
+      ESP_LOGD(TAG, "Interface %u of %04X:%04X is not a boot keyboard or mouse", params.iface_num, info.VID, info.PID);
+      return;
+    }
+    interface = std::find_if(this->interfaces_.begin(), this->interfaces_.end(),
+                             [](const HIDInterface &other) { return !other.in_use.load(); });
+    if (interface == this->interfaces_.end()) {
+      ESP_LOGW(TAG, "%04X:%04X ignored: at most %u keyboards and mice", info.VID, info.PID,
+               static_cast<unsigned>(MAX_INTERFACES));
+      return;
+    }
+    const hid_host_device_config_t config{.callback = &USBHID::interface_event_cb, .callback_arg = interface};
+    const esp_err_t err = hid_host_device_open(handle, &config);
+    if (err != ESP_OK) {
+      ESP_LOGW(TAG, "Opening %04X:%04X failed: %s", info.VID, info.PID, esp_err_to_name(err));
+      return;
+    }
+    interface->handle = handle;
+    interface->protocol = protocol;
+    interface->busy.store(true);
+    interface->in_use.store(true);
   }
-  auto *interface = std::find_if(this->interfaces_.begin(), this->interfaces_.end(),
-                                 [](const HIDInterface &other) { return !other.in_use.load(); });
-  if (interface == this->interfaces_.end()) {
-    ESP_LOGW(TAG, "%04X:%04X ignored: at most %u keyboards and mice", info.VID, info.PID,
-             static_cast<unsigned>(MAX_INTERFACES));
-    return;
-  }
-  interface->handle = handle;
-  interface->protocol = protocol;
-  interface->in_use.store(true);
-  const hid_host_device_config_t config{.callback = &USBHID::interface_event_cb, .callback_arg = interface};
-  esp_err_t err = hid_host_device_open(handle, &config);
-  if (err != ESP_OK) {
-    ESP_LOGW(TAG, "Opening %04X:%04X failed: %s", info.VID, info.PID, esp_err_to_name(err));
-    interface->in_use.store(false);
-    return;
-  }
-  err = hid_class_request_set_protocol(handle, HID_REPORT_PROTOCOL_BOOT);
+  const esp_err_t err = start_(*interface);
   if (err == ESP_OK) {
-    // Report changes only; optional for a device, so an error does not matter
-    if (protocol == HID_PROTOCOL_KEYBOARD)
-      hid_class_request_set_idle(handle, 0, 0);
-    err = hid_host_device_start(handle);
-  }
-  if (err != ESP_OK) {
+    ESP_LOGI(TAG, "%s %04X:%04X connected", LOG_STR_ARG(protocol_name(interface->protocol)), info.VID, info.PID);
+  } else {
     ESP_LOGW(TAG, "Setting up %04X:%04X failed: %s", info.VID, info.PID, esp_err_to_name(err));
-    // Reported as a disconnect, which frees the interface
-    hid_host_device_close(handle);
-    return;
+    interface->failed.store(true);
   }
-  ESP_LOGI(TAG, "%s %04X:%04X connected", LOG_STR_ARG(protocol_name(protocol)), info.VID, info.PID);
+  // The main loop can free the interface from here on
+  interface->busy.store(false);
 }
 
 // Worker task
-void USBHID::restart_(const HIDInterface &interface) {
+esp_err_t USBHID::start_(const HIDInterface &interface) {
+  esp_err_t err = hid_class_request_set_protocol(interface.handle, HID_REPORT_PROTOCOL_BOOT);
+  if (err != ESP_OK)
+    return err;
+  // Some devices accept the request and keep sending reports of their own format, which would read as random keys
+  hid_report_protocol_t protocol = HID_REPORT_PROTOCOL_BOOT;
+  if (hid_class_request_get_protocol(interface.handle, &protocol) == ESP_OK && protocol != HID_REPORT_PROTOCOL_BOOT) {
+    ESP_LOGW(TAG, "The device does not switch to the boot protocol");
+    return ESP_ERR_NOT_SUPPORTED;
+  }
+  // Report changes only; optional for a device, so an error does not matter
+  if (interface.protocol == HID_PROTOCOL_KEYBOARD)
+    hid_class_request_set_idle(interface.handle, 0, 0);
+  return hid_host_device_start(interface.handle);
+}
+
+// Worker task
+void USBHID::restart_(HIDInterface &interface) {
   // A device that is being unplugged also fails to read; give the driver time to notice
   vTaskDelay(pdMS_TO_TICKS(RESTART_DELAY_MS));
+  // Halting and starting the endpoint does not wait for the device, so the main loop can wait for this
+  LockGuard lock(this->driver_mutex_);
   if (!interface.in_use.load())
     return;
   esp_err_t err = hid_host_device_stop(interface.handle);
@@ -225,23 +244,18 @@ void USBHID::restart_(const HIDInterface &interface) {
 }
 
 void USBHID::loop() {
-  HIDEvent event;
-  while (xQueueReceive(this->events_, &event, 0) == pdTRUE) {
-    // The empty report of a disconnect releases what is still pressed
-    this->handle_report_(*event.interface, event.report);
-    if (event.disconnected) {
-      ESP_LOGI(TAG, "%s disconnected", LOG_STR_ARG(protocol_name(event.interface->protocol)));
-      event.interface->in_use.store(false);
+  {
+    LockGuard lock(this->driver_mutex_);
+    hid_host_handle_events(0);
+    for (auto &interface : this->interfaces_) {
+      // Reported as a disconnect, which frees the interface
+      if (interface.failed.exchange(false))
+        hid_host_device_close(interface.handle);
     }
   }
   this->flush_motion_();
-  if (this->events_lost_.exchange(false)) {
-    ESP_LOGW(TAG, "Reports lost, the main loop was blocked too long");
-    for (auto &interface : this->interfaces_)
-      this->handle_report_(interface, {});
-  }
-  // Enabled again when the driver queues an event
-  this->disable_loop();
+  if (App.get_loop_component_start_time() - this->last_report_ > FAST_LOOP_MS)
+    this->high_freq_.stop();
 }
 
 void USBHID::handle_report_(HIDInterface &interface, const std::array<uint8_t, REPORT_SIZE> &report) {
