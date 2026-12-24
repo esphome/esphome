@@ -157,7 +157,7 @@ AUTOFOCUS_SCHEMA = cv.Schema(
         cv.Optional(CONF_MODE, default="AUTO"): cv.one_of("AUTO", "MANUAL", upper=True),
         cv.Optional(CONF_TIMEOUT, default=f"{AF_DEFAULT_TIMEOUT_MS}ms"): cv.All(
             cv.positive_time_period_milliseconds,
-            # Bounds the wait for the firmware; the task watchdog is raised for the whole call
+            # Bounds the waits for the firmware and for a focus; the task watchdog is raised for the call
             cv.Range(min=TimePeriod(milliseconds=100), max=TimePeriod(seconds=2)),
         ),
     }
@@ -623,7 +623,8 @@ async def reset_window_to_code(
 
 
 # The driver blocks for the firmware upload (about 4.1 s), up to the longest allowed timeout, and the
-# trigger waits up to 2 s twice. The task watchdog is raised for that long, never below its own setting.
+# trigger waits up to 2 s twice; the focus wait after it is a separate call with the watchdog fed before.
+# The task watchdog is raised for that long, never below its own setting.
 AF_WATCHDOG_MS = 4200 + 2000 + 4000 + 1000
 
 

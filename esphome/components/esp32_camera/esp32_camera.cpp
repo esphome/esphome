@@ -30,7 +30,7 @@ static constexpr bool AF_CONTINUOUS = true;
 #else
 static constexpr bool AF_CONTINUOUS = false;
 #endif
-// Bounds the wait for the autofocus firmware only, the driver fixes the other waits
+// Bounds the waits for the autofocus firmware and for a focus to finish, the driver fixes the other waits
 static constexpr uint32_t AF_TIMEOUT_MS = ESP32_CAMERA_AF_TIMEOUT_MS;
 #endif  // USE_ESP32_CAMERA_AUTOFOCUS
 
@@ -670,14 +670,22 @@ bool ESP32Camera::trigger_focus() {
   watchdog::WatchdogManager wdm(ESP32_CAMERA_AF_WATCHDOG_MS);
   if (this->af_state_ != AutofocusState::AUTOFOCUS_STATE_LOADED && !this->load_autofocus_())
     return false;
-  // The driver waits up to 2 s twice for the sensor to acknowledge
+  // The driver waits up to 2 s twice for the sensor to acknowledge, then the lens is still moving
+  sensor_t *s = esp_camera_sensor_get();
   App.feed_wdt();
-  const esp_err_t err = esp_camera_af_trigger(esp_camera_sensor_get());
+  esp_err_t err = esp_camera_af_trigger(s);
   App.feed_wdt();
+  if (err == ESP_OK) {
+    esp_camera_af_status_t status{};
+    err = esp_camera_af_wait(s, AF_TIMEOUT_MS, &status);
+    App.feed_wdt();
+    if (err == ESP_OK && !status.focused)
+      err = ESP_FAIL;
+  }
   // The OV5640 firmware takes a single focus command in place of the continuous one, so an auto mode that
   // was configured has to be started again
   if (AF_CONTINUOUS) {
-    const esp_err_t resume = esp_camera_af_set_mode(esp_camera_sensor_get(), ESP_CAMERA_AF_MODE_AUTO);
+    const esp_err_t resume = esp_camera_af_set_mode(s, ESP_CAMERA_AF_MODE_AUTO);
     App.feed_wdt();
     if (resume != ESP_OK) {
       ESP_LOGW(TAG, "Continuous autofocus could not be resumed: %s", esp_err_to_name(resume));
