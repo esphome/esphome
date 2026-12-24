@@ -19,9 +19,15 @@ esp32_camera:
     offset_y: 80
     width: 320
     height: 240
+  autofocus:
+    mode: AUTO
+    timeout: 1s
 
 esphome:
   on_boot:
+    - priority: -100
+      then:
+        - esp32_camera.trigger_focus: test_camera
     - then:
         - esp32_camera.set_window:
             id: test_camera
