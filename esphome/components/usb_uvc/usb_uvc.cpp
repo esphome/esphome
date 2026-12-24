@@ -242,8 +242,9 @@ bool UVCCamera::open_stream_(uint8_t address) {
 // Worker task; the main loop holds no frame
 void UVCCamera::close_stream_() {
   const esp_err_t err = uvc_host_stream_close(this->stream_);
-  if (err != ESP_OK)
+  if (err != ESP_OK) {
     ESP_LOGE(TAG, "Closing the stream failed: %s", esp_err_to_name(err));
+  }
   this->stream_ = nullptr;
   ESP_LOGI(TAG, "Camera disconnected; %" PRIu32 " frames sent, %" PRIu32 " transfer errors", this->frames_published_,
            this->transfer_errors_.load());
