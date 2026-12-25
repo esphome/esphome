@@ -138,7 +138,7 @@ static void security_changed(bt_conn *conn, bt_security_t level, bt_security_err
 }
 
 struct BondCount {
-  const bt_addr_le_t *newest;
+  const bt_addr_le_t *keep;
   bt_addr_le_t other;
   uint8_t count;
 };
@@ -146,13 +146,13 @@ struct BondCount {
 static void count_bond(const bt_bond_info *info, void *user_data) {
   auto *bonds = static_cast<BondCount *>(user_data);
   bonds->count++;
-  if (!bt_addr_le_eq(&info->addr, bonds->newest))
+  if (bonds->keep == nullptr || !bt_addr_le_eq(&info->addr, bonds->keep))
     bt_addr_le_copy(&bonds->other, &info->addr);
 }
 
 // Keep one place free, so that the next pairing attempt does not remove a bond before it is confirmed
-static void free_bond_place(bt_conn *conn) {
-  BondCount bonds{.newest = bt_conn_get_dst(conn)};
+static void free_bond_place(const bt_addr_le_t *keep) {
+  BondCount bonds{.keep = keep};
   bt_foreach_bond(BT_ID_DEFAULT, count_bond, &bonds);
   if (bonds.count < CONFIG_BT_MAX_PAIRED)
     return;
@@ -169,7 +169,7 @@ static void pairing_complete(bt_conn *conn, bool bonded) {
 
   ESP_LOGD(TAG, "Pairing completed: %s, bonded: %d", addr, bonded);
   if (bonded)
-    free_bond_place(conn);
+    free_bond_place(bt_conn_get_dst(conn));
 }
 
 static void pairing_failed(bt_conn *conn, bt_security_err reason) {
@@ -310,6 +310,8 @@ void BLEServer::setup() {
   if (err) {
     ESP_LOGE(TAG, "Cannot load settings, err: %d", err);
   }
+  // All places are taken when an earlier configuration allowed more bonds
+  free_bond_place(nullptr);
 #endif
   k_work_submit(&advertise_work);
 }
