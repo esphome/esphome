@@ -97,9 +97,10 @@ void GenibusBLE::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t g
       }
       break;
     case ESP_GATTC_WRITE_CHAR_EVT:
-      // A queued write that failed; CONGESTED still sent the data
-      if (param->write.status != ESP_GATT_OK && param->write.status != ESP_GATT_CONGESTED &&
-          param->write.conn_id == this->parent_->get_conn_id() && this->link_.is_ours(param->write.handle))
+      // A queued write of the open request that failed; CONGESTED still sent the data. Count every completion first.
+      if (param->write.conn_id == this->parent_->get_conn_id() && this->link_.is_ours(param->write.handle) &&
+          this->link_.write_completed() && param->write.status != ESP_GATT_OK &&
+          param->write.status != ESP_GATT_CONGESTED)
         this->write_failed_();
       break;
     case ESP_GATTC_NOTIFY_EVT:
@@ -149,8 +150,12 @@ bool GenibusBLE::is_connected() const {
 bool GenibusBLE::write_frame(std::span<const uint8_t> frame) {
   if (!this->is_connected())
     return false;
+  this->link_.request_started();
   return write_in_chunks(frame, CHUNK_SIZE, [this](std::span<const uint8_t> chunk) {
-    return this->parent_->write_char(this->link_.handle(), chunk.data(), chunk.size());
+    const bool queued = this->parent_->write_char(this->link_.handle(), chunk.data(), chunk.size());
+    if (queued)
+      this->link_.write_queued();
+    return queued;
   });
 }
 
