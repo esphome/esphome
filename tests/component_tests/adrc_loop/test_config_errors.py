@@ -99,7 +99,7 @@ WARNINGS: dict[str, tuple[list[str], str]] = {
     ),
     "sensor slow": (
         [*_without(ADRC, "sensor"), "sensor: s16"],
-        "'delay' does not include half of that interval; at most 15s is recommended",
+        "otherwise at most 15s or a longer 'response_time' is recommended",
     ),
     "sensor slow for the observer": (
         [
@@ -108,7 +108,18 @@ WARNINGS: dict[str, tuple[list[str], str]] = {
             "response_time: 100s",
             "observer_factor: 10",
         ],
-        "'delay' does not include half of that interval; at most 10s is recommended",
+        "otherwise at most 10s or a longer 'response_time' is recommended",
+    ),
+    # With update_interval * wo = 0.3 the limit of the delay is 50 s, not 66 s.
+    "sensor slow with delay and a long update_interval": (
+        [
+            *_without(ADRC, "sensor", "response_time"),
+            "sensor: s16",
+            "response_time: 200s",
+            "update_interval: 15s",
+            "delay: 45s",
+        ],
+        "otherwise at most 15s or a longer 'response_time' is recommended",
     ),
     # 60 s of delay and half of 16 s are above 0.33 * 200 s = 66 s, although 16 s is far below 200 s / 4.
     "sensor slow with delay": (
@@ -118,7 +129,7 @@ WARNINGS: dict[str, tuple[list[str], str]] = {
             "response_time: 200s",
             "delay: 60s",
         ],
-        "'delay' does not include half of that interval; at most 12s is recommended",
+        "otherwise at most 12s or a longer 'response_time' is recommended",
     ),
 }
 
@@ -216,6 +227,22 @@ def test_no_warning_about_a_sensor_as_fast_as_the_loop(
     )
     assert "is short for 'delay' 45s" in caplog.text
     assert "updates every" not in caplog.text
+
+
+def test_recommended_sensor_interval_is_accepted(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2.007 * 1000 is a little above 2007 in float."""
+    monkeypatch.setattr(adrc_loop.control_loop, "final_validate", lambda config: None)
+    monkeypatch.setattr(adrc_loop.control_loop, "sensor_interval", lambda config: 2.007)
+    adrc_loop._final_validate(
+        {
+            "update_interval": cv.positive_time_period_milliseconds("100ms"),
+            "response_time": cv.positive_time_period("8028ms"),
+            "observer_factor": 4.0,
+        }
+    )
+    assert caplog.text == ""
 
 
 def test_delay_limits_fall_with_a_longer_interval() -> None:

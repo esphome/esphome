@@ -264,12 +264,12 @@ def _final_validate(config: ConfigType) -> None:
         limit = min(limit, max(2.0 * (spare - _delay_slots(config) * h), h))
     # In whole ms, as the suggestion; at least 1ms, since _check_interval() rejects shorter response times.
     max_ms = control_loop.ms_at_most(limit)
-    if interval * 1000.0 > max_ms:
+    if round(interval * 1000) > max_ms:
         control_loop.warn(
             config,
             f"sensor '{config[CONF_SENSOR]}' updates every {interval:g}s, which is long for these times: the loop can "
-            f"oscillate if '{CONF_DELAY}' does not include half of that interval; at most "
-            f"{control_loop.ms_text(max_ms)} is recommended",
+            f"oscillate if '{CONF_DELAY}' does not include half of that interval. If it does, ignore this; otherwise "
+            f"at most {control_loop.ms_text(max_ms)} or a longer '{CONF_RESPONSE_TIME}' is recommended",
         )
 
 
