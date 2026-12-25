@@ -148,10 +148,11 @@ class BL0939 final : public PollingComponent, public uart::UARTDevice {
   static bool validate_checksum(const DataPacket *data);
 
   void received_package_(const DataPacket *data);
-  void read_packet_();
+  bool read_packet_();
   bool read_corner_(uint8_t reg, uint8_t channel_bit, sensor::Sensor *phase_angle_sensor);
   void request_register_(uint8_t reg, BL0939ReadState next_state);
-  void finish_read_();
+  void request_corner_b_or_finish_();
+  void finish_read_(bool ok);
   void write_register_(uint8_t reg, uint8_t low, uint8_t middle, uint8_t high);
 };
 }  // namespace esphome::bl0939

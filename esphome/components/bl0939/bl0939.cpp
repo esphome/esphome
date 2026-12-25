@@ -29,6 +29,8 @@ static constexpr uint8_t BL0939_REG_TPS_CTRL = 0x1B;
 // MODE as written by the init sequence (CF pin as alarm output) with AC_FREQ_SEL (bit 9) set for 60 Hz mains.
 static constexpr uint8_t BL0939_MODE_60HZ_MIDDLE = 0x12;
 
+static constexpr size_t BL0939_REGISTER_ANSWER_SIZE = 4;
+
 // A full read (packet plus both phase angle registers) takes about 150 ms at 4800 baud.
 static constexpr uint32_t READ_TIMEOUT_ID = 0;
 static constexpr uint32_t READ_TIMEOUT_MS = 500;
@@ -56,65 +58,71 @@ static float power_factor(float active_power, float apparent_power) {
 }
 
 void BL0939::loop() {
-  const bool channel_2_angle = this->phase_angle_2_sensor_ != nullptr;
   switch (this->read_state_) {
     case BL0939ReadState::BL0939_READ_STATE_IDLE:
+      this->disable_loop();
       break;
     case BL0939ReadState::BL0939_READ_STATE_PACKET:
       // Wait for the whole packet: a blocking read would stall the loop for about 75 ms at 4800 baud.
       if (this->available() < sizeof(DataPacket))
         return;
-      this->read_packet_();
-      if (this->phase_angle_1_sensor_ != nullptr) {
+      if (!this->read_packet_()) {
+        this->finish_read_(false);
+      } else if (this->phase_angle_1_sensor_ != nullptr) {
         this->request_register_(BL0939_REG_A_CORNER, BL0939ReadState::BL0939_READ_STATE_A_CORNER);
-      } else if (channel_2_angle) {
-        this->request_register_(BL0939_REG_B_CORNER, BL0939ReadState::BL0939_READ_STATE_B_CORNER);
       } else {
-        this->finish_read_();
+        this->request_corner_b_or_finish_();
       }
       break;
     case BL0939ReadState::BL0939_READ_STATE_A_CORNER:
-      if (!this->read_corner_(BL0939_REG_A_CORNER, 1, this->phase_angle_1_sensor_))
+      if (this->available() < BL0939_REGISTER_ANSWER_SIZE)
         return;
-      if (channel_2_angle) {
-        this->request_register_(BL0939_REG_B_CORNER, BL0939ReadState::BL0939_READ_STATE_B_CORNER);
+      if (this->read_corner_(BL0939_REG_A_CORNER, 1, this->phase_angle_1_sensor_)) {
+        this->request_corner_b_or_finish_();
       } else {
-        this->finish_read_();
+        this->finish_read_(false);
       }
       break;
     case BL0939ReadState::BL0939_READ_STATE_B_CORNER:
-      if (!this->read_corner_(BL0939_REG_B_CORNER, 2, this->phase_angle_2_sensor_))
+      if (this->available() < BL0939_REGISTER_ANSWER_SIZE)
         return;
-      this->finish_read_();
+      this->finish_read_(this->read_corner_(BL0939_REG_B_CORNER, 2, this->phase_angle_2_sensor_));
       break;
   }
 }
 
-void BL0939::finish_read_() {
+void BL0939::request_corner_b_or_finish_() {
+  if (this->phase_angle_2_sensor_ != nullptr) {
+    this->request_register_(BL0939_REG_B_CORNER, BL0939ReadState::BL0939_READ_STATE_B_CORNER);
+  } else {
+    this->finish_read_(true);
+  }
+}
+
+void BL0939::finish_read_(bool ok) {
   this->cancel_timeout(READ_TIMEOUT_ID);
+  this->status_comm_result(ok);
   this->read_state_ = BL0939ReadState::BL0939_READ_STATE_IDLE;
   this->disable_loop();
 }
 
-void BL0939::read_packet_() {
+bool BL0939::read_packet_() {
   DataPacket buffer;
   this->read_array(buffer.raw, sizeof(buffer.raw));
-  if (this->status_comm_result(validate_checksum(&buffer))) {
-    this->received_package_(&buffer);
-  }
+  if (!validate_checksum(&buffer))
+    return false;
+  this->received_package_(&buffer);
+  return true;
 }
 
-// Returns false while the 4-byte register answer (data low, middle, high, checksum) is still incomplete.
+// Reads a register answer: data low, middle, high, checksum.
 bool BL0939::read_corner_(uint8_t reg, uint8_t channel_bit, sensor::Sensor *phase_angle_sensor) {
-  uint8_t answer[4];
-  if (this->available() < sizeof(answer))
-    return false;
+  uint8_t answer[BL0939_REGISTER_ANSWER_SIZE];
   this->read_array(answer, sizeof(answer));
   const uint8_t checksum = sum_bytes(answer, 3, BL0939_READ_COMMAND + reg) ^ 0xFF;
   if (checksum != answer[3]) {
     ESP_LOGW(TAG, "Register 0x%02X invalid checksum! 0x%02X != 0x%02X", reg, checksum, answer[3]);
-    this->status_set_warning();
-    return true;
+    return false;
   }
   float angle = NAN;
   if (this->channels_with_current_ & channel_bit) {
@@ -124,7 +132,7 @@ bool BL0939::read_corner_(uint8_t reg, uint8_t channel_bit, sensor::Sensor *phas
       angle -= 360.0f;
   }
   ESP_LOGV(TAG, "Register 0x%02X: phase angle %f°", reg, angle);
-  phase_angle_sensor->publish_state(angle);
+  PUBLISH_STATE(phase_angle_sensor, angle);
   return true;
 }
 
@@ -152,10 +160,8 @@ void BL0939::update() {
   this->request_register_(BL0939_FULL_PACKET, BL0939ReadState::BL0939_READ_STATE_PACKET);
   this->set_timeout(READ_TIMEOUT_ID, READ_TIMEOUT_MS, [this]() {
     ESP_LOGW(TAG, "No complete answer from BL0939");
-    this->status_set_warning();
     this->discard_available();
-    this->read_state_ = BL0939ReadState::BL0939_READ_STATE_IDLE;
-    this->disable_loop();
+    this->finish_read_(false);
   });
   this->enable_loop();
 }
