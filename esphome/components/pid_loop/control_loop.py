@@ -25,6 +25,9 @@ MAX_GAIN = control_loop.MAX_GAIN
 MAX_INTERVAL_PER_TI = 0.25
 # The same gap limit for a pure I controller, which has no Ti: in update intervals.
 MAX_DT_PER_INTERVAL = 2.0
+# But not below this (seconds): a busy main loop can delay every step of a very short interval by more than that, and
+# then the integral would never act.
+MIN_MAX_DT = 0.1
 
 seconds = control_loop.seconds
 
@@ -118,4 +121,4 @@ async def to_code(config: ConfigType) -> None:
     if kp == 0 and ki > 0:
         # No Ti to derive the gap limit from: a step much later than planned is a sensor gap, not integrated.
         interval = config[CONF_UPDATE_INTERVAL].total_milliseconds / 1000.0
-        cg.add(var.set_max_dt(MAX_DT_PER_INTERVAL * interval))
+        cg.add(var.set_max_dt(max(MAX_DT_PER_INTERVAL * interval, MIN_MAX_DT)))
