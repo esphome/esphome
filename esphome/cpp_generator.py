@@ -1260,23 +1260,19 @@ def _function_signature(
     return f"{safe_exp(return_type)} {name}({ParameterListExpression(*parameters)})"
 
 
-def _add_function_body(signature: str, body: list[str | Statement]) -> None:
-    """Emit the definition after the user includes, where every id is in scope."""
-    lines = indent("\n".join(map(str, body)))
-    add_global_after_includes(RawStatement(f"{signature} {{\n{lines}\n}}"))
-
-
 def define_function(
     name: str,
     return_type: SafeExpType,
     parameters: TemplateArgsType,
     body: list[str | Statement],
 ) -> None:
-    """Define the function ``name`` that a component header declares, such as ``my_ns::publish``.
+    """Define the declared function ``name`` after the user includes, where every id is in scope.
 
-    The name is qualified, so a header that declares other parameters fails to compile.
+    A name in a namespace (``my_ns::publish``) must match a header's declaration or the build fails.
     """
-    _add_function_body(_function_signature(name, return_type, parameters), body)
+    signature = _function_signature(name, return_type, parameters)
+    lines = indent("\n".join(map(str, body)))
+    add_global_after_includes(RawStatement(f"{signature} {{\n{lines}\n}}"))
 
 
 def declare_static_function(
@@ -1289,11 +1285,12 @@ def declare_static_function(
 
     The body goes after the user includes, where every id is in scope.
     """
-    signature = f"static {_function_signature(name, return_type, parameters)}"
+    static_type = RawExpression(f"static {safe_exp(return_type)}")
+    signature = _function_signature(name, static_type, parameters)
     (add_global_ or add_global)(RawStatement(f"{signature};"))
 
     def define(body: list[str | Statement]) -> RawExpression:
-        _add_function_body(signature, body)
+        define_function(name, static_type, parameters, body)
         return RawExpression(name)
 
     return define

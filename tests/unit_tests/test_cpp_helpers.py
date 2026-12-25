@@ -616,12 +616,19 @@ def test_slot_list_declared_for_two_domains_raises() -> None:
         ch.slot_list("TEST_SLOT_LIST_TWICE", "register_listener", "rc522")
 
 
-_REGS = cg.esphome_ns.namespace("hub").class_("Regs")
+_HUB_NS = cg.esphome_ns.namespace("hub")
+_REGS = _HUB_NS.class_("Regs")
 
 
-def _status_function(define: str | None = "USE_HUB_STATUS") -> ch.HubFunction:
+def _status_function(
+    define: str | None = "USE_HUB_STATUS", direct: MockObj | None = None
+) -> ch.HubFunction:
     return ch.HubFunction(
-        "status", ct.void, [(_REGS.const_ref(), "status")], define=define
+        "status",
+        ct.void,
+        [(_REGS.const_ref(), "status")],
+        define=define,
+        direct=direct,
     )
 
 
@@ -660,8 +667,9 @@ def test_hub_function_one_function_per_hub_in_add_order() -> None:
     assert [d.name for d in ch.CORE.defines].count("USE_HUB_STATUS") == 1
 
 
-def test_hub_function_without_items_emits_nothing() -> None:
-    _status_function()
+@pytest.mark.parametrize("direct", [None, _HUB_NS.publish_status])
+def test_hub_function_without_items_emits_nothing(direct: MockObj | None) -> None:
+    _status_function(direct=direct)
     ch.CORE.flush_tasks()
     assert _after_includes() == []
     assert _main() == []
@@ -762,22 +770,9 @@ def test_hub_function_bool_rejects_statements() -> None:
         fn.add(cg.MockObj("reader", "->"), cg.statement(cg.MockObj("f")()))
 
 
-_HUB_NS = cg.esphome_ns.namespace("hub")
-
-
-def _direct_function() -> ch.HubFunction:
-    return ch.HubFunction(
-        "status",
-        ct.void,
-        [(_REGS.const_ref(), "status")],
-        define="USE_HUB_STATUS",
-        direct=_HUB_NS.publish_status,
-    )
-
-
 def test_hub_function_direct_defines_the_declared_function() -> None:
     """The body goes into the component's own function; no setter call and no static function."""
-    fn = _direct_function()
+    fn = _status_function(direct=_HUB_NS.publish_status)
     hub = cg.MockObj("hub_a", "->")
     for index, var in enumerate(("x", "y")):
         fn.add(hub, cg.MockObj(var, "->").publish_state(fn.param("status")[index]))
@@ -792,64 +787,50 @@ def test_hub_function_direct_defines_the_declared_function() -> None:
     assert [d.name for d in ch.CORE.defines] == ["USE_HUB_STATUS"]
 
 
-def test_hub_function_direct_returns_bool() -> None:
-    fn = ch.HubFunction(
-        "claim", ct.bool_, [], define="USE_HUB_CLAIM", direct=_HUB_NS.claim
-    )
-    fn.add(cg.MockObj("reader", "->"), cg.MockObj("card", "->").process())
-    ch.CORE.flush_tasks()
-    assert _after_includes() == [
-        "bool hub::claim() {\n"
-        "  bool esphome__found = false;\n"
-        "  (esphome__found |= card->process());\n"
-        "  return esphome__found;\n}"
-    ]
-
-
-def test_hub_function_direct_without_items_emits_nothing() -> None:
-    _direct_function()
-    ch.CORE.flush_tasks()
-    assert _after_includes() == []
-    assert get_define_value("USE_HUB_STATUS") is None
-
-
-def test_hub_function_direct_refuses_a_second_hub() -> None:
-    fn = _direct_function()
-    fn.add(cg.MockObj("hub_a", "->"), cg.MockObj("x", "->").publish_state(1))
-    with pytest.raises(ValueError, match="one hub, but hub_a and hub_b both"):
-        fn.add(cg.MockObj("hub_b", "->"), cg.MockObj("y", "->").publish_state(1))
-
-
 @pytest.mark.parametrize(
-    ("define", "direct", "message"),
+    ("second_type", "second_has_items", "message"),
     [
-        (None, _HUB_NS.publish_status, "direct needs a define"),
-        ("USE_HUB_STATUS", cg.MockObj("publish_status"), "not in a namespace"),
+        ("Hub", False, "one hub, but the .* has hub_a, hub_b"),
+        ("Hub", True, "one hub, but the .* has hub_a, hub_b"),
+        ("OtherHub", True, "two functions named hub::publish_status"),
     ],
 )
-def test_hub_function_direct_rejects_unusable_declarations(
-    define: str | None, direct: MockObj, message: str
+def test_hub_function_direct_refuses_a_second_hub(
+    second_type: str, second_has_items: bool, message: str
 ) -> None:
+    """A second hub would publish to the first one's children, even with none of its own."""
+    fn = _status_function(direct=_HUB_NS.publish_status)
+    for name, type_, has_items in (
+        ("hub_a", "Hub", True),
+        ("hub_b", second_type, second_has_items),
+    ):
+        hub = cg.MockObj(name, "->")
+        ch.CORE.register_variable(ID(name, type=_HUB_NS.class_(type_)), hub)
+        if has_items:
+            fn.add(hub, cg.MockObj("x", "->").publish_state(1))
     with pytest.raises(ValueError, match=message):
-        ch.HubFunction("status", ct.void, [], define=define, direct=direct)
-
-
-def test_hub_functions_with_one_direct_function_raise() -> None:
-    for _ in range(2):
-        _direct_function().add(
-            cg.MockObj("hub_a", "->"), cg.MockObj("x", "->").publish_state(1)
-        )
-    with pytest.raises(ValueError, match="two functions named hub::publish_status"):
         ch.CORE.flush_tasks()
 
 
-def test_hub_functions_with_one_name_on_one_hub_raise() -> None:
+def test_hub_function_direct_needs_a_define() -> None:
+    with pytest.raises(ValueError, match="direct needs a define"):
+        _status_function(define=None, direct=_HUB_NS.publish_status)
+
+
+@pytest.mark.parametrize(
+    ("direct", "name"),
+    [
+        (None, "esphome__hub_a__status_fn"),
+        (_HUB_NS.publish_status, "hub::publish_status"),
+    ],
+)
+def test_hub_functions_with_one_name_on_one_hub_raise(
+    direct: MockObj | None, name: str
+) -> None:
     hub = cg.MockObj("hub_a", "->")
-    for fn in (_status_function(), _status_function(define=None)):
-        fn.add(hub, cg.MockObj("x", "->").publish_state(1))
-    with pytest.raises(
-        ValueError, match="two functions named esphome__hub_a__status_fn"
-    ):
+    for _ in range(2):
+        _status_function(direct=direct).add(hub, cg.MockObj("x", "->").publish_state(1))
+    with pytest.raises(ValueError, match=f"two functions named {name}"):
         ch.CORE.flush_tasks()
 
 

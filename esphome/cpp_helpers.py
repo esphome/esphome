@@ -337,10 +337,9 @@ class HubFunction:
     A hub without items keeps ``nullptr``. ``void`` items are statements or expressions; ``bool`` items
     are expressions that all run (no short-circuit), and the function returns whether any was true.
 
-    ``direct`` names a function the hub's header declares in its namespace, such as
-    ``my_ns.publish_status``. The items become its body and the hub calls it itself, under ``define``,
-    without storing a pointer. It cannot tell hubs apart, so only one hub may have items. Name entities
-    with ``parent_ref`` in the items: names of the namespace hide plain ids.
+    ``direct`` names a function the hub's header declares in its namespace (``my_ns.publish_status``);
+    the items become its body and the hub calls it under ``define``. Only one hub may exist. Name
+    entities with ``parent_ref``: names of the namespace hide plain ids.
     """
 
     def __init__(
@@ -354,13 +353,8 @@ class HubFunction:
     ) -> None:
         if str(return_type) not in ("void", "bool"):
             raise ValueError(f"HubFunction '{name}' returns void or bool")
-        if direct is not None:
-            if define is None:
-                raise ValueError(f"HubFunction '{name}': direct needs a define")
-            if "::" not in str(direct):
-                raise ValueError(
-                    f"HubFunction '{name}': {direct} is not in a namespace"
-                )
+        if direct is not None and define is None:
+            raise ValueError(f"HubFunction '{name}': direct needs a define")
         self._name = name
         self._return_type = return_type
         self._returns_bool = str(return_type) == "bool"
@@ -391,11 +385,6 @@ class HubFunction:
                 f"HubFunction '{self._name}': item for {hub} added after the "
                 f"functions were emitted; add items from to_code"
             )
-        if self._direct is not None and state.hubs and str(hub) not in state.hubs:
-            raise ValueError(
-                f"HubFunction '{self._name}': {self._direct} serves one hub, but "
-                f"{next(iter(state.hubs))} and {hub} both have items"
-            )
         if not state.hubs:
             CORE.add_job(self._emit_job)
         state.hubs.setdefault(str(hub), (hub, []))[1].append(item)
@@ -414,6 +403,20 @@ class HubFunction:
             RawStatement(f"return {any_};"),
         ]
 
+    def _check_only_hub(self, hub: str) -> None:
+        """A second hub, even one without items, would publish to this one's children."""
+        if (hub_id := CORE.variable_ids.get(hub)) is None:
+            return
+        type_ = str(hub_id.type)
+        hubs = [
+            name for name, id_ in CORE.variable_ids.items() if str(id_.type) == type_
+        ]
+        if len(hubs) > 1:
+            raise ValueError(
+                f"HubFunction '{self._name}': {self._direct} serves one hub, but the "
+                f"configuration has {', '.join(hubs)}"
+            )
+
     def _emit(self) -> None:
         state = self._state()
         state.emitted = True
@@ -427,10 +430,11 @@ class HubFunction:
             names.add(name)
             body = self._body(items)
             if self._direct is not None:
+                self._check_only_hub(str(hub))
                 define_function(name, self._return_type, self._parameters, body)
-                continue
-            fn = static_function(name, self._return_type, self._parameters, body)
-            add(getattr(hub, f"set_{self._name}_publisher")(fn))
+            else:
+                fn = static_function(name, self._return_type, self._parameters, body)
+                add(getattr(hub, f"set_{self._name}_publisher")(fn))
 
     async def publish_children(
         self,
