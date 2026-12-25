@@ -56,7 +56,9 @@ void ByronSXProtocol::encode(RemoteTransmitData *dst, const ByronSXData &data) {
 
   out_data = data.address;
   out_data <<= NBITS_COMMAND;
-  out_data |= data.command;
+  // The command field is 4 bits. The default command 0x10 (match any command) has bit 4 set,
+  // which would otherwise land on the lowest address bit.
+  out_data |= data.command & ((1U << NBITS_COMMAND) - 1);
 
   ESP_LOGV(TAG, "Send ByronSX: out_data %03" PRIx32, out_data);
 
