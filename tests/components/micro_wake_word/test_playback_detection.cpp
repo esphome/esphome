@@ -31,6 +31,22 @@ TEST(PlaybackDetectionTest, DelayedReferenceCatchesUpToTheFirstPositiveScore) {
   }
 }
 
+TEST(PlaybackDetectionTest, VadCanPassOnALaterPositiveScore) {
+  PlaybackDetection detection;
+  DetectionEvent event{};
+  event.detected = true;
+  event.blocked_by_vad = true;
+  ASSERT_EQ(detection.process(event, 1000, false, false), Result::SKIP);
+  event.blocked_by_vad = false;
+  ASSERT_EQ(detection.process(event, 1030, false, false), Result::SKIP);
+  EXPECT_EQ(detection.target_ms(1060), 1000);
+  event.detected = false;
+  event.blocked_by_vad = true;
+  ASSERT_EQ(detection.process(event, 1060, false, true), Result::ACCEPT);
+  EXPECT_TRUE(event.detected);
+  EXPECT_FALSE(event.blocked_by_vad);
+}
+
 TEST(PlaybackDetectionTest, StalledReferenceReturnsOriginalVadDecisionOnce) {
   for (bool blocked : {false, true}) {
     PlaybackDetection detection;

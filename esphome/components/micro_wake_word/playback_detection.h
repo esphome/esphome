@@ -29,6 +29,9 @@ class PlaybackDetection {
       // The microphone score and VAD can both fall before the reference arrives.
       this->held_ = event;
       this->since_ms_ = now_ms;
+    } else if (this->held_.detected && event.detected && !event.blocked_by_vad) {
+      // VAD can pass one block after the wake word. Keep the original reference deadline.
+      this->held_.blocked_by_vad = false;
     }
     if (!current && now_ms - this->since_ms_ < HOLD_MAX_MS)
       return Result::SKIP;
