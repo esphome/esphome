@@ -114,17 +114,45 @@ TEST_F(GrundfosAlphaTest, ZeroMediumTemperatureAfterPowerUpIsUnknown) {
   EXPECT_NEAR(this->head_.state, 1400.447f / 9804.0f, 1e-6f);  // the other fields are published
 }
 
-TEST_F(GrundfosAlphaTest, ErrorAckGivesNanAndChainGoesOn) {
+TEST_F(GrundfosAlphaTest, UnusableReplyGivesNanAndIsAskedAgain) {
+  this->read_all_();
+  for (const auto &reply : {REPLY_PROCESS_REFUSED, REPLY_EMPTY}) {
+    this->pump_.update();
+    ASSERT_EQ(this->next_request_(), FRAME_PROCESS);  // unlike a missing object, not skipped
+    this->reply_(reply);
+    EXPECT_TRUE(std::isnan(this->flow_.state));
+    EXPECT_TRUE(std::isnan(this->head_.state));
+    ASSERT_EQ(this->next_request_(), FRAME_MOTOR);
+    this->reply_(REPLY_MOTOR);
+    EXPECT_FLOAT_EQ(this->power_.state, 19.5f);
+  }
+  this->pump_.update();
+  ASSERT_EQ(this->next_request_(), FRAME_PROCESS);
+  this->reply_(REPLY_PROCESS);
+  EXPECT_FLOAT_EQ(this->head_.state, 4.0f);
+}
+
+TEST_F(GrundfosAlphaTest, UnknownObjectIdIsSkippedAtTheNextUpdate) {
   this->pump_.update();
   ASSERT_EQ(this->next_request_(), FRAME_IDENTITY);
   this->reply_(REPLY_IDENTITY_ALPHA3);
   ASSERT_EQ(this->next_request_(), FRAME_PROCESS);
   this->reply_(REPLY_PROCESS_ID_UNKNOWN);
   EXPECT_TRUE(std::isnan(this->flow_.state));
-  EXPECT_TRUE(std::isnan(this->head_.state));
   ASSERT_EQ(this->next_request_(), FRAME_MOTOR);
   this->reply_(REPLY_MOTOR);
-  EXPECT_FLOAT_EQ(this->power_.state, 19.5f);
+  this->pump_.update();
+  EXPECT_EQ(this->next_request_(), FRAME_MOTOR);
+}
+
+TEST_F(GrundfosAlphaTest, IdentityReplyWithoutApduIsRetried) {
+  this->pump_.update();
+  ASSERT_EQ(this->next_request_(), FRAME_IDENTITY);
+  this->reply_(REPLY_EMPTY);
+  EXPECT_TRUE(this->next_request_().empty());
+  EXPECT_TRUE(this->pump_.status_has_warning());
+  this->pump_.update();
+  EXPECT_EQ(this->next_request_(), FRAME_IDENTITY);
 }
 
 TEST_F(GrundfosAlphaTest, MissingObjectGivesNanAndIsSkippedUntilReconnect) {

@@ -9,8 +9,6 @@ genibus_ble:
 grundfos_alpha:
   id: grundfos_alpha_pump
   genibus_id: grundfos_alpha_bus
-  address: 0xE7
-  update_interval: 30s
 
 sensor:
   - platform: grundfos_alpha
