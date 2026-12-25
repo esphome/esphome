@@ -472,7 +472,8 @@ file does, and it is the authority when they disagree. The most useful starting 
         shared packages from `tests/test_build_components/common/` with dict-style `packages:`. Test file naming,
         `validate.*.yaml` config-only tests, CI grouping, C++ unit tests and integration tests are in the
         `component-tests` skill. Tests that differ only in their inputs are one `pytest.mark.parametrize` test
-        or a table-driven gtest.
+        or a table-driven gtest. In a C++ unit test `delay()` moves the clock on and returns at once: wait with
+        it, never with a real sleep, unless the test waits for a socket or another thread.
     *   **On a real board:** a change to what a device does (a driver, a bus, a platform, a fix for a fault seen on a
         device) is tested with the `hardware-test` skill on a board it targets, and once the PR is open its results are
         posted on it as a comment, not in the description. "It compiles and runs on my board" does not show that the

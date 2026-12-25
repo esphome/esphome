@@ -21,6 +21,7 @@ namespace esphome {
 // yield(), arch_init(), arch_feed_wdt(), arch_get_cpu_freq_hz() inlined in
 // components/host/hal.h.
 
+#ifndef ESPHOME_FAKE_CLOCK  // The C++ unit tests bring their own clock (tests/components/main.cpp)
 uint32_t IRAM_ATTR HOT millis() {
   struct timespec spec;
   clock_gettime(CLOCK_MONOTONIC, &spec);
@@ -54,6 +55,7 @@ void IRAM_ATTR HOT delayMicroseconds(uint32_t us) {
     res = nanosleep(&ts, &ts);
   } while (res != 0 && errno == EINTR);
 }
+#endif  // ESPHOME_FAKE_CLOCK
 void arch_restart() {
   // Host OTA: if a re-exec is armed, swap binaries instead of exiting.
   if (const char *target = host::get_reexec_path()) {
