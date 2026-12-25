@@ -88,6 +88,7 @@ valve:
       - switch.turn_off: current_based_template_switch1
       - switch.turn_off: template_switch2
     obstacle_rollback: 5%
+    direction_change_wait_time: 1s
     max_duration: 150s
     start_sensing_delay: 1.5s
     sensor_timeout: 3s

@@ -28,19 +28,15 @@ from ..cover import (
 
 CODEOWNERS = ["@tomwellnitz"]
 
+# The motor's standstill before it runs in the other direction: after a change of direction, a stop or an obstacle.
+CONF_DIRECTION_CHANGE_WAIT_TIME = "direction_change_wait_time"
+
 # Not in the cover: how long the active current sensor may go without a reading while the motor runs.
 CONF_SENSOR_TIMEOUT = "sensor_timeout"
 
 CurrentBasedValve = current_based_ns.class_(
     "CurrentBasedValve", valve.Valve, cg.Component
 )
-
-# Default max_duration in halves of the longer run time (3 / 2 = 1.5), to stay in integer milliseconds.
-MAX_DURATION_FACTOR: int = 3
-
-MIN_SENSOR_TIMEOUT_MS: int = 100
-
-_THRESHOLD = cv.float_range(min=0, min_included=False)
 
 
 def _validate_limits(config: ConfigType) -> ConfigType:
@@ -53,24 +49,33 @@ def _validate_limits(config: ConfigType) -> ConfigType:
             raise cv.Invalid(
                 f"'{obstacle}' must be greater than '{moving}'", [obstacle]
             )
-    # max_duration is the limit for a run into an end position whose current does not fall (no end switch, a sensor
-    # that stopped reporting). It always applies: without a setting it is 1.5 times the longer run time. Below the run
-    # time it would end every full run early.
+    # max_duration always applies. It ends a run into an end position whose current does not fall (no end switch).
+    # The default leaves time for sensor_timeout to act first if the sensor does not report, also on a fast valve.
     longest = max(config[CONF_OPEN_DURATION], config[CONF_CLOSE_DURATION])
     if CONF_MAX_DURATION not in config:
+        run_ms = longest.total_milliseconds
+        sensing_ms = (
+            config[CONF_START_SENSING_DELAY].total_milliseconds
+            + config[CONF_SENSOR_TIMEOUT].total_milliseconds
+        )
         config[CONF_MAX_DURATION] = cv.positive_time_period_milliseconds(
-            f"{longest.total_milliseconds * MAX_DURATION_FACTOR // 2}ms"
+            f"{run_ms + max(run_ms // 2, sensing_ms)}ms"
         )
     elif config[CONF_MAX_DURATION] <= longest:
         raise cv.Invalid(
             f"'{CONF_MAX_DURATION}' must be longer than '{CONF_OPEN_DURATION}' and '{CONF_CLOSE_DURATION}'",
             [CONF_MAX_DURATION],
         )
-    # The loop judges the age of a reading only every few ms; a shorter timeout would stop every run.
-    if config[CONF_SENSOR_TIMEOUT].total_milliseconds < MIN_SENSOR_TIMEOUT_MS:
+    if config[CONF_MALFUNCTION_DETECTION]:
+        if config[CONF_OPEN_SENSOR] == config[CONF_CLOSE_SENSOR]:
+            raise cv.Invalid(
+                f"One sensor for both directions needs '{CONF_MALFUNCTION_DETECTION}: false'",
+                [CONF_CLOSE_SENSOR],
+            )
+    elif CONF_MALFUNCTION_ACTION in config:
         raise cv.Invalid(
-            f"'{CONF_SENSOR_TIMEOUT}' must be at least {MIN_SENSOR_TIMEOUT_MS}ms",
-            [CONF_SENSOR_TIMEOUT],
+            f"'{CONF_MALFUNCTION_ACTION}' never runs with '{CONF_MALFUNCTION_DETECTION}: false'",
+            [CONF_MALFUNCTION_ACTION],
         )
     return config
 
@@ -81,16 +86,29 @@ CONFIG_SCHEMA = cv.All(
         {
             cv.Required(CONF_STOP_ACTION): automation.validate_automation(single=True),
             cv.Required(CONF_OPEN_SENSOR): cv.use_id(sensor.Sensor),
-            cv.Required(CONF_OPEN_MOVING_CURRENT_THRESHOLD): _THRESHOLD,
-            cv.Optional(CONF_OPEN_OBSTACLE_CURRENT_THRESHOLD): _THRESHOLD,
+            cv.Required(CONF_OPEN_MOVING_CURRENT_THRESHOLD): cv.float_range(
+                min=0, min_included=False
+            ),
+            cv.Optional(CONF_OPEN_OBSTACLE_CURRENT_THRESHOLD): cv.float_range(
+                min=0, min_included=False
+            ),
             cv.Required(CONF_OPEN_ACTION): automation.validate_automation(single=True),
-            cv.Required(CONF_OPEN_DURATION): cv.positive_time_period_milliseconds,
+            cv.Required(CONF_OPEN_DURATION): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="1ms"
+            ),
             cv.Required(CONF_CLOSE_SENSOR): cv.use_id(sensor.Sensor),
-            cv.Required(CONF_CLOSE_MOVING_CURRENT_THRESHOLD): _THRESHOLD,
-            cv.Optional(CONF_CLOSE_OBSTACLE_CURRENT_THRESHOLD): _THRESHOLD,
+            cv.Required(CONF_CLOSE_MOVING_CURRENT_THRESHOLD): cv.float_range(
+                min=0, min_included=False
+            ),
+            cv.Optional(CONF_CLOSE_OBSTACLE_CURRENT_THRESHOLD): cv.float_range(
+                min=0, min_included=False
+            ),
             cv.Required(CONF_CLOSE_ACTION): automation.validate_automation(single=True),
-            cv.Required(CONF_CLOSE_DURATION): cv.positive_time_period_milliseconds,
-            cv.Optional(CONF_OBSTACLE_ROLLBACK, default="10%"): cv.percentage,
+            cv.Required(CONF_CLOSE_DURATION): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="1ms"
+            ),
+            # Unlike the cover no rollback: a shut-off valve that meets an obstacle must not open again by itself.
+            cv.Optional(CONF_OBSTACLE_ROLLBACK, default="0%"): cv.percentage,
             cv.Optional(CONF_MAX_DURATION): cv.positive_time_period_milliseconds,
             cv.Optional(CONF_MALFUNCTION_DETECTION, default=True): cv.boolean,
             cv.Optional(CONF_MALFUNCTION_ACTION): automation.validate_automation(
@@ -100,8 +118,12 @@ CONFIG_SCHEMA = cv.All(
                 CONF_START_SENSING_DELAY, default="500ms"
             ): cv.positive_time_period_milliseconds,
             cv.Optional(
-                CONF_SENSOR_TIMEOUT, default="5s"
+                CONF_DIRECTION_CHANGE_WAIT_TIME, default="300ms"
             ): cv.positive_time_period_milliseconds,
+            # The loop judges the age of a reading only every few ms; a shorter timeout would stop every run.
+            cv.Optional(CONF_SENSOR_TIMEOUT, default="5s"): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="100ms"
+            ),
         }
     )
     .extend(cv.COMPONENT_SCHEMA),
@@ -163,4 +185,5 @@ async def to_code(config: ConfigType) -> None:
         )
         cg.add(var.set_on_malfunction(callback))
     cg.add(var.set_start_sensing_delay(config[CONF_START_SENSING_DELAY]))
+    cg.add(var.set_direction_change_wait_time(config[CONF_DIRECTION_CHANGE_WAIT_TIME]))
     cg.add(var.set_sensor_timeout(config[CONF_SENSOR_TIMEOUT]))

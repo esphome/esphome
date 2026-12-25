@@ -1,0 +1,22 @@
+# Only the valve with its required options: no cover and no malfunction_action, so that code is compiled out
+sensor:
+  - platform: template
+    id: valve_open_current
+  - platform: template
+    id: valve_close_current
+
+valve:
+  - platform: current_based
+    name: Minimal Valve
+    open_sensor: valve_open_current
+    open_moving_current_threshold: 0.05
+    open_duration: 30s
+    open_action:
+      - logger.log: open
+    close_sensor: valve_close_current
+    close_moving_current_threshold: 0.05
+    close_duration: 30s
+    close_action:
+      - logger.log: close
+    stop_action:
+      - logger.log: stop

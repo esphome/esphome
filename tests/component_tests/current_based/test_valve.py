@@ -1,0 +1,96 @@
+"""Configuration validation tests for the current_based valve."""
+
+from typing import Any
+
+import pytest
+
+from esphome.components.current_based.valve import CONFIG_SCHEMA
+import esphome.config_validation as cv
+from esphome.types import ConfigType
+
+
+def _validate(**options: Any) -> ConfigType:
+    return CONFIG_SCHEMA(
+        {
+            "name": "Mixer",
+            "open_sensor": "open_current",
+            "open_moving_current_threshold": 0.05,
+            "open_duration": "120s",
+            "open_action": [],
+            "close_sensor": "close_current",
+            "close_moving_current_threshold": 0.05,
+            "close_duration": "100s",
+            "close_action": [],
+            "stop_action": [],
+            **options,
+        }
+    )
+
+
+def test_defaults() -> None:
+    config = _validate()
+    assert config["obstacle_rollback"] == 0
+    assert config["direction_change_wait_time"].total_milliseconds == 300
+    assert config["start_sensing_delay"].total_milliseconds == 500
+    assert config["sensor_timeout"].total_milliseconds == 5000
+
+
+@pytest.mark.parametrize(
+    ("options", "expected_ms"),
+    [
+        # 1.5 times the longer run time
+        ({}, 180000),
+        ({"close_duration": "200s"}, 300000),
+        # A fast valve: time for start_sensing_delay and sensor_timeout after the run
+        ({"open_duration": "2s", "close_duration": "3s"}, 8500),
+        (
+            {
+                "open_duration": "3s",
+                "close_duration": "3s",
+                "start_sensing_delay": "1s",
+                "sensor_timeout": "2s",
+            },
+            6000,
+        ),
+        ({"max_duration": "121s"}, 121000),
+    ],
+)
+def test_max_duration(options: dict[str, Any], expected_ms: int) -> None:
+    assert _validate(**options)["max_duration"].total_milliseconds == expected_ms
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        (
+            {"open_obstacle_current_threshold": 0.05},
+            "'open_obstacle_current_threshold' must be greater",
+        ),
+        (
+            {"close_obstacle_current_threshold": 0.04},
+            "'close_obstacle_current_threshold' must be greater",
+        ),
+        ({"open_moving_current_threshold": 0}, "open_moving_current_threshold"),
+        ({"max_duration": "120s"}, "'max_duration' must be longer"),
+        ({"open_duration": "0s"}, "open_duration"),
+        ({"close_duration": "0s"}, "close_duration"),
+        ({"sensor_timeout": "99ms"}, "sensor_timeout"),
+        ({"close_sensor": "open_current"}, "One sensor for both directions"),
+        (
+            {"malfunction_detection": False, "malfunction_action": []},
+            "'malfunction_action' never runs",
+        ),
+    ],
+)
+def test_invalid(options: dict[str, Any], message: str) -> None:
+    with pytest.raises(cv.Invalid, match=message):
+        _validate(**options)
+
+
+def test_one_sensor_without_malfunction_detection() -> None:
+    _validate(close_sensor="open_current", malfunction_detection=False)
+
+
+def test_shortest_sensor_timeout() -> None:
+    config = _validate(sensor_timeout="100ms")
+    assert config["sensor_timeout"].total_milliseconds == 100
