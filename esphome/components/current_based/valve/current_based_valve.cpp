@@ -68,8 +68,8 @@ void CurrentBasedValve::update_() {
 }
 
 void CurrentBasedValve::on_reading_() {
-  // While apply_() runs (a trigger's action published a reading), the next loop judges it.
-  if (this->apply_depth_ == 0 && this->actuator_.motion() != Motion::MOTION_STOP)
+  // Also safe if an action publishes the reading: a run that has just started judges nothing yet.
+  if (this->actuator_.motion() != Motion::MOTION_STOP)
     this->update_();
 }
 
@@ -94,7 +94,6 @@ void CurrentBasedValve::control(const ValveCall &call) {
 void CurrentBasedValve::apply_(const Step &step) {
   // Triggers, state callbacks (on_open, on_closed, other listeners) and the malfunction action may issue a new
   // command, which re-enters apply_(). So everything after them reads the actuator afresh.
-  this->apply_depth_++;
   const Motion motion = this->actuator_.motion();
   if (motion != step.from) {
     const bool was_waiting = this->actuator_.is_waiting();
@@ -138,7 +137,6 @@ void CurrentBasedValve::apply_(const Step &step) {
       this->enable_loop();
     }
   }
-  this->apply_depth_--;
 }
 
 void CurrentBasedValve::sync_state_() {

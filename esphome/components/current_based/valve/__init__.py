@@ -66,6 +66,11 @@ def _validate_limits(config: ConfigType) -> ConfigType:
             f"'{CONF_MAX_DURATION}' must be longer than '{CONF_OPEN_DURATION}' and '{CONF_CLOSE_DURATION}'",
             [CONF_MAX_DURATION],
         )
+    elif config[CONF_MAX_DURATION] <= config[CONF_START_SENSING_DELAY]:
+        raise cv.Invalid(
+            f"'{CONF_MAX_DURATION}' must be longer than '{CONF_START_SENSING_DELAY}'",
+            [CONF_MAX_DURATION],
+        )
     if config[CONF_MALFUNCTION_DETECTION]:
         if config[CONF_OPEN_SENSOR] == config[CONF_CLOSE_SENSOR]:
             raise cv.Invalid(
@@ -94,7 +99,7 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Required(CONF_OPEN_ACTION): automation.validate_automation(single=True),
             cv.Required(CONF_OPEN_DURATION): cv.time_period_range(
-                cv.positive_time_period_milliseconds, min="1ms"
+                cv.positive_time_period_milliseconds, min="100ms"
             ),
             cv.Required(CONF_CLOSE_SENSOR): cv.use_id(sensor.Sensor),
             cv.Required(CONF_CLOSE_MOVING_CURRENT_THRESHOLD): cv.float_range(
@@ -105,7 +110,7 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Required(CONF_CLOSE_ACTION): automation.validate_automation(single=True),
             cv.Required(CONF_CLOSE_DURATION): cv.time_period_range(
-                cv.positive_time_period_milliseconds, min="1ms"
+                cv.positive_time_period_milliseconds, min="100ms"
             ),
             # Unlike the cover no rollback: a shut-off valve that meets an obstacle must not open again by itself.
             cv.Optional(CONF_OBSTACLE_ROLLBACK, default="0%"): cv.percentage,

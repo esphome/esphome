@@ -435,6 +435,7 @@ TEST(CurrentBasedActuatorTest, RunAndStandstillCountFromTheEndOfTheAction) {
   // start_sensing_delay is not over, although 2.4 s have passed since the command.
   s = loop_at(a, 3400, OFF, OFF);
   EXPECT_TRUE(s.event == Event::EVENT_NONE);
+  EXPECT_TRUE(s.publish == Publish::PUBLISH_NONE);
   EXPECT_NEAR(a.position(), 0.04, 1e-3);
   s = loop_at(a, 4000, RUN, OFF);
   EXPECT_NEAR(a.position(), 0.1, 1e-3);

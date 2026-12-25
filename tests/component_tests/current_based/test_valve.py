@@ -72,8 +72,12 @@ def test_max_duration(options: dict[str, Any], expected_ms: int) -> None:
         ),
         ({"open_moving_current_threshold": 0}, "open_moving_current_threshold"),
         ({"max_duration": "120s"}, "'max_duration' must be longer"),
-        ({"open_duration": "0s"}, "open_duration"),
-        ({"close_duration": "0s"}, "close_duration"),
+        (
+            {"start_sensing_delay": "200s", "max_duration": "200s"},
+            "'max_duration' must be longer than 'start_sensing_delay'",
+        ),
+        ({"open_duration": "99ms"}, "open_duration"),
+        ({"close_duration": "99ms"}, "close_duration"),
         ({"sensor_timeout": "99ms"}, "sensor_timeout"),
         ({"close_sensor": "open_current"}, "One sensor for both directions"),
         (

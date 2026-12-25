@@ -66,8 +66,7 @@ class CurrentBasedValve final : public valve::Valve, public Component {
 #endif
   uint32_t open_reading_time_{0};
   uint32_t close_reading_time_{0};
-  uint8_t fire_count_{0};   ///< Counts fired actions, to notice one fired from within another.
-  uint8_t apply_depth_{0};  ///< Calls of apply_() running; a reading published from within one waits for the loop.
+  uint8_t fire_count_{0};  ///< Counts fired actions, to notice one fired from within another.
   bool restored_{false};
 };
 

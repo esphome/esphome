@@ -35,6 +35,7 @@ Relays relays;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 StopSends stop_sends = StopSends::STOP_SENDS_NOTHING;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 float stop_position = 0.0f;                            // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 CurrentBasedValve *stop_valve = nullptr;               // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+sensor::Sensor *open_updates = nullptr;                // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 uint32_t open_blocks_ms = 0;                           // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 uint32_t stop_blocks_ms = 0;                           // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 uint32_t stop_blocks_after_ms = 0;                     // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -43,6 +44,8 @@ void relay_open(TriggerTargetOp op) {
   if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP)
     return;
   delay(open_blocks_ms);
+  if (open_updates != nullptr)
+    open_updates->publish_state(0.0f);
   relays.open = true;
   relays.both_on |= relays.close;
 }
@@ -100,6 +103,7 @@ class CurrentBasedValveTest : public ::testing::Test {
     stop_sends = StopSends::STOP_SENDS_NOTHING;
     stop_valve = &this->valve_;
     open_blocks_ms = 0;
+    open_updates = nullptr;
     stop_blocks_ms = 0;
     stop_blocks_after_ms = 0;
     this->valve_.set_open_sensor(&this->open_sensor_);
@@ -195,6 +199,18 @@ class CurrentBasedValveTest : public ::testing::Test {
   sensor::Sensor open_sensor_;
   sensor::Sensor close_sensor_;
 };
+
+// The open action blocks and then reads the sensor before it switches the relay: that is no end position
+TEST_F(CurrentBasedValveTest, ReadingFromTheActionIsNotJudged) {
+  this->setup_();
+  this->valve_.set_start_sensing_delay(50);
+  open_blocks_ms = 100;
+  open_updates = &this->open_sensor_;
+  this->command_(VALVE_OPEN);
+  EXPECT_EQ(this->valve_.current_operation, VALVE_OPERATION_OPENING);
+  EXPECT_EQ(relays.stops, 0);
+  EXPECT_NE(this->valve_.position, VALVE_OPEN);
+}
 
 TEST_F(CurrentBasedValveTest, EndIsReachedWhenTheCurrentDrops) {
   this->setup_();
