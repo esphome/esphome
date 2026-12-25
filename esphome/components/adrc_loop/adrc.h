@@ -48,7 +48,10 @@ class ADRC : public control_loop::ControlMethod {
   bool accept_(float y, bool other_inputs_finite, float dt, float &h);
   /// Observer over h in sub-steps, or a restart after a gap. False if the estimate overflowed: the sample is dropped,
   /// after two in a row the estimate starts over from y.
-  bool observe_(float y, float h, float dt);
+  bool observe_(float y, float r, float h, float dt);
+  /// Disturbance to start with after track(): the applied output holds the plant, and the control law continues from
+  /// it. The part for the control error is left out where the law stays at its limit without it.
+  float start_disturbance_(float y, float r) const;
   void integrate_(float y, float h, float u_obs);
   /// Advances the dead time buffer by dt with the held output; returns the mean output that reached the plant.
   float delay_advance_(float dt);

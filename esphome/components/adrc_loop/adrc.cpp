@@ -44,7 +44,7 @@ bool ADRC::set_input_delay(float *buffer, uint16_t slots, float slot_time) {
 
 float ADRC::update(float y, float r, float dt, bool /*fresh*/) {
   float h;
-  if (!this->accept_(y, std::isfinite(r), dt, h) || !this->observe_(y, h, dt)) {
+  if (!this->accept_(y, std::isfinite(r), dt, h) || !this->observe_(y, r, h, dt)) {
     // u_ may lie outside the limits after track(); from now on the plant gets the clamped value, so the dead time
     // buffer and the observer must see that one as well.
     this->u_ = this->clamp_(this->u_);
@@ -66,14 +66,16 @@ float ADRC::update(float y, float r, float dt, bool /*fresh*/) {
   return this->u_;
 }
 
-void ADRC::track(float y, float /*r*/, float u_applied, float dt, bool /*fresh*/) {
+void ADRC::track(float y, float r, float u_applied, float dt, bool /*fresh*/) {
   bool u_finite = std::isfinite(u_applied);
   float h;
   if (this->accept_(y, u_finite, dt, h)) {
-    if (!this->initialized_)
+    if (!this->initialized_) {
       this->u_ = u_applied;  // warm start: assume u_applied was applied before
+      this->tracking_ = true;
+    }
     // A measurement that overflows the estimate is dropped here as in update(); there is no output to hold.
-    this->observe_(y, h, dt);
+    this->observe_(y, r, h, dt);
   }
   if (!u_finite)
     return;
@@ -98,11 +100,23 @@ bool ADRC::accept_(float y, bool other_inputs_finite, float dt, float &h) {
   return true;
 }
 
-bool ADRC::observe_(float y, float h, float dt) {
+float ADRC::start_disturbance_(float y, float r) const {
+  float z2 = -this->b0_ * this->u_;
+  float p = this->wc_ * (r - y);
+  if (!std::isfinite(p))
+    p = 0.0f;  // no setpoint yet
+  if (this->clamp_(this->u_ + p * this->inv_b0_) != this->clamp_(this->u_))
+    z2 += p;
+  return std::isfinite(z2) ? z2 : 0.0f;
+}
+
+bool ADRC::observe_(float y, float r, float h, float dt) {
   float z1 = this->z1_, z2 = this->z2_, pending_u = this->pending_u_dt_;
   float h_all = h;
   if (!this->initialized_) {
     this->z1_ = y;
+    if (this->tracking_)
+      this->z2_ = this->start_disturbance_(y, r);
     this->fill_delay_(this->u_);
     this->initialized_ = true;
   }

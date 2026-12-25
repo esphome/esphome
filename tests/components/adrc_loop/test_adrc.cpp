@@ -550,8 +550,9 @@ TEST(ADRCTest, NoTimeBeforeTheFirstMeasurement) {
     c.track(NAN, 65.0f, 1.0f, 1.0f, true);
   EXPECT_NEAR(c.pending_dt(), 0.0, 0.0);
   c.track(65.0f, 65.0f, 1.0f, 1.0f, true);
-  // One step of 1 s from z1 = y, z2 = 0: z2 moves by wo^2 * e * h with e = h * b0 * u = -0.1.
-  EXPECT_LT(std::fabs(c.z2()), 0.001f);
+  // One step of 1 s from z1 = y and the disturbance that the output of 1 holds: nothing moves.
+  EXPECT_NEAR(c.z1(), 65.0, 1e-5);
+  EXPECT_NEAR(c.z2(), 0.1, 1e-6);
 }
 
 /// During a sensor gap the output changes. The observer accounts for the output the plant got in the gap and does
@@ -756,7 +757,8 @@ TEST(ADRCTest, TrackObserverUsesPreviouslyAppliedOutput) {
   // Compared with the observer equations written out (b0 = -0.1, wo = 0.2, h = 1).
   TestADRC c(-0.1f, 0.05f, 0.2f);
   static const float U[] = {0.3f, 0.9f, 0.1f, 0.6f, 0.6f, 0.0f, 1.0f, 0.4f};
-  float y = 64.0f, z1 = y, z2 = 0.0f, u_prev = U[0];  // warm start: the first u_applied counts as applied before
+  // Warm start: the first u_applied counts as applied before, and z2 starts where the control law gives it.
+  float y = 64.0f, z1 = y, u_prev = U[0], z2 = 0.05f * (65.0f - y) + 0.1f * u_prev;
   for (float u : U) {
     c.track(y, 65.0f, u, 1.0f, true);
     float e = z1 - y;
@@ -768,6 +770,54 @@ TEST(ADRCTest, TrackObserverUsesPreviouslyAppliedOutput) {
   EXPECT_NEAR(c.z1(), z1, 1e-5);
   EXPECT_NEAR(c.z2(), z2, 1e-6);
   EXPECT_NEAR(c.output(), 0.4f, 0.0);
+}
+
+/// Start at the output that holds the plant: the output stays there, also with long steps (up to wo * h = 0.7), a dead
+/// time and a first measurement that goes to track().
+TEST(ADRCTest, StartAtTheRightOutputStaysThere) {
+  for (float h : {1.0f, 5.0f, 8.75f}) {
+    for (uint16_t dead_steps : {0, 3}) {
+      for (int tracked : {0, 1}) {
+        SCOPED_TRACE(::testing::Message() << "h " << h << " dead_steps " << dead_steps << " tracked " << tracked);
+        TestADRC c(-0.1f, 0.02f, 0.08f, dead_steps, h);
+        Plant p(65.0f, 0.05f, -0.1f, dead_steps, 0.5f);
+        c.track(NAN, 65.0f, 0.5f, h, true);
+        for (int k = 0; k < 200; k++) {
+          float u = 0.5f;
+          if (k < tracked) {
+            c.track(p.y, 65.0f, u, h, true);
+          } else {
+            u = c.update(p.y, 65.0f, h, true);
+          }
+          ASSERT_NEAR(u, 0.5, 1e-3) << "step " << k;
+          p.step(u, h);
+        }
+      }
+    }
+  }
+}
+
+/// The disturbance at the start: the applied output holds the plant, plus the part for the control error only where the
+/// control law would leave that output without it.
+TEST(ADRCTest, StartDisturbance) {
+  struct Case {
+    const char *name;
+    float b0, y, r, u, z2;
+  };
+  static const Case CASES[] = {
+      {"at the setpoint", -0.1f, 65.0f, 65.0f, 0.5f, 0.05f},
+      {"off the setpoint", -0.1f, 64.0f, 65.0f, 0.5f, 0.07f},
+      {"cold, lowers, at its limit", -0.1f, 20.0f, 65.0f, 0.0f, 0.0f},
+      {"cold, raises, has to start", 0.1f, 20.0f, 65.0f, 0.0f, 0.9f},
+      {"no setpoint", -0.1f, 64.0f, NAN, 0.5f, 0.05f},
+      {"overflow", 0.1f, -3e38f, 3e38f, 0.5f, -0.05f},
+  };
+  for (const auto &t : CASES) {
+    SCOPED_TRACE(t.name);
+    TestADRC c(t.b0, 0.02f, 0.08f);
+    c.track(t.y, t.r, t.u, 1e-6f, true);  // a step too short to move the estimate
+    EXPECT_NEAR(c.z2(), t.z2, 1e-5);
+  }
 }
 
 TEST(ADRCTest, TrackIsBumpless) {
