@@ -34,6 +34,7 @@ struct FakeDS18B20 {
   uint32_t eeprom_start_ms{0};
   unsigned disturbed_eeprom{0};  ///< Conversions that started before the EEPROM write was done
   bool present{true};
+  bool reads_zeros{false};  ///< As if the data line was shorted after the reset
 };
 
 class FakeBus final : public one_wire::OneWireBus {
@@ -72,6 +73,8 @@ class FakeBus final : public one_wire::OneWireBus {
   uint8_t read8() override {
     if (this->state_ != State::READ_SCRATCH_PAD)
       return 0xFF;
+    if (this->selected_->reads_zeros)
+      return 0;
     const auto raw = static_cast<uint16_t>(this->selected_->raw);
     uint8_t pad[9] = {
         static_cast<uint8_t>(raw), static_cast<uint8_t>(raw >> 8), 0x4B, 0x46, this->selected_->config, 0xFF, 0, 0x10};
@@ -245,6 +248,21 @@ TEST_F(LateSensor, OtherConfigurationBitsDoNotCauseAWrite) {
   this->boot_({&sensor});
   EXPECT_EQ(this->a_.config, 0x00);
   EXPECT_EQ(this->a_.eeprom_writes, 0u);
+}
+
+// The checksum of zeros is zero, so they look valid: 0 degrees at 9 bits
+TEST_F(LateSensor, ZerosAreNotAnAnswer) {
+  this->a_.present = true;
+  this->a_.reads_zeros = true;
+  TestSensor sensor(this->bus_);
+  this->boot_({&sensor});
+  this->cycle_({&sensor});
+  EXPECT_EQ(sensor.publications, 1u);
+  EXPECT_TRUE(std::isnan(sensor.sensor.state));
+  this->a_.reads_zeros = false;
+  this->cycle_({&sensor});
+  EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
+  EXPECT_EQ(this->a_.config, 0x1F);
 }
 
 TEST_F(LateSensor, AllSensorsOfABusShareOneSearchPerInterval) {

@@ -2,6 +2,9 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
+#include <algorithm>
+#include <iterator>
+
 namespace esphome::dallas_temp {
 
 ESPHOME_LOG_TAG(TAG, "dallas.temp.sensor");
@@ -160,7 +163,10 @@ bool DallasTemperatureSensor::configure_() {
 
 bool DallasTemperatureSensor::check_scratch_pad_() {
   const uint8_t crc = crc8(this->scratch_pad_, 8);
-  const bool chksum_validity = (crc == this->scratch_pad_[8]);
+  // A shorted data line reads as zeros, and their checksum is zero, too. Byte 5 of a sensor is 0xFF.
+  const bool all_zeros = std::all_of(std::begin(this->scratch_pad_), std::end(this->scratch_pad_),
+                                     [](uint8_t value) { return value == 0; });
+  const bool chksum_validity = !all_zeros && crc == this->scratch_pad_[8];
 
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
   char hex_buf[format_hex_pretty_size(sizeof(this->scratch_pad_))];
