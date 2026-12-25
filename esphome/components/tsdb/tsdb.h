@@ -220,6 +220,10 @@ class TsdbComponent final : public PollingComponent {
   }
 #endif
   void request_clear() {
+    if (this->wrapped_refused_) {
+      this->discard_refused_history_();
+      return;
+    }
     if (this->refuses_request_("tsdb.clear"))
       return;
     this->clear_requested_ = true;
@@ -231,6 +235,8 @@ class TsdbComponent final : public PollingComponent {
  protected:
   // True, with a warning, once setup has failed: nothing would ever serve the request.
   bool refuses_request_(const char *action);
+  // tsdb.clear on a history esp_tsdb cannot reopen: there is no handle to clear, so delete it.
+  void discard_refused_history_();
   // For a lost database: the last values must not pass for current ones.
   void publish_unknown_stats_();
 #ifdef USE_TSDB_AGGREGATES
@@ -252,7 +258,7 @@ class TsdbComponent final : public PollingComponent {
   // on_task closes on the storage task: closing rewrites the header, too slow for a media that fails.
   void invalidate_database_(const LogString *reason, bool on_task = false);
   // Whether esp_tsdb would refuse to open what is on the flash for its record count.
-  bool wrapped_past_reopen_() const;
+  bool wrapped_past_reopen_(bool *unreadable = nullptr) const;
   void reopen_if_lost_();
   bool read_saved_index_stride_(uint32_t *stride) const;
   bool resolve_timestamp_(uint32_t *timestamp, const LogString *&degraded);
@@ -369,6 +375,7 @@ class TsdbComponent final : public PollingComponent {
   uint32_t write_errors_{0};
   uint32_t read_errors_{0};
   uint8_t failed_writes_{0};  // in a row
+  bool wrapped_refused_{false};
   uint32_t reopen_errors_{0};
   uint32_t dropped_{0};
   uint32_t dropped_missing_{0};
