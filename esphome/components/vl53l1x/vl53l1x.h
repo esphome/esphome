@@ -61,6 +61,8 @@ class VL53L1XSensor : public sensor::Sensor, public PollingComponent, public i2c
   uint8_t roi_center_{0};                           // 0 selects the centre the way the ULD does
   DistanceMode distance_mode_{DISTANCE_MODE_LONG};  // Must match the YAML default
   bool first_result_{true};
+  // False after a recovery that failed before the configuration was complete.
+  bool configured_{true};
   // Consecutive measurement timeouts; after max_timeouts_ the sensor is recovered.
   uint16_t timeouts_{0};
   uint32_t recoveries_{0};

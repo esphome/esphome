@@ -330,7 +330,8 @@ void VL53L1XSensor::update() {
     ESP_LOGD(TAG, "Measurement still running");
     return;
   }
-  if (!this->start_ranging_()) {
+  // If a recovery stopped before the configuration was written, write it again before measuring.
+  if ((!this->configured_ && !(this->configured_ = this->configure_())) || !this->start_ranging_()) {
     ESP_LOGW(TAG, "Starting measurement failed");
     this->status_set_warning();
     this->publish_state(NAN);
@@ -402,7 +403,6 @@ void VL53L1XSensor::maybe_recover_() {
 // The sensor can stop completing measurements or hold SDA low; a power-cycle through the enable
 // pin (or a soft re-init when there is none) brings it back without a reboot.
 void VL53L1XSensor::recover_() {
-  this->recoveries_++;
   const uint8_t final_address = this->address_;
   const bool power_cycled = this->enable_pin_ != nullptr;
   if (power_cycled) {
@@ -433,23 +433,20 @@ void VL53L1XSensor::recover_() {
   }
   // Always restore the configured address on the component, even on a failure above.
   this->set_i2c_address(final_address);
-  if (!ok) {
-    // The chip never booted, or the address write failed, so it is still answering at the default
-    // 0x29. Hold it in reset so a sibling's bring-up cannot re-address both to the same address,
-    // the way setup() avoids it through fail_at_default_address_().
-    if (this->enable_pin_ != nullptr)
-      this->enable_pin_->digital_write(false);
-    return;
-  }
-  if (!this->configure_()) {
-    ESP_LOGW(TAG, "Recovery: configuration failed");
-    return;
-  }
-  if (!this->start_ranging_()) {
-    ESP_LOGW(TAG, "Recovery: starting measurement failed");
-    return;
-  }
+  // Remember whether the configuration was written: if not, update() writes it again before the
+  // next measurement, so a single I2C error here cannot leave the sensor half configured for good.
   this->first_result_ = true;
+  this->configured_ = ok && this->configure_();
+  if (!this->configured_ || !this->start_ranging_()) {
+    ESP_LOGW(TAG, "Recovery failed");
+    // Still at 0x29, or only partly configured: hold it in reset so it cannot collide with a
+    // sibling (setup() avoids that through fail_at_default_address_()).
+    if (power_cycled) {
+      this->enable_pin_->digital_write(false);
+    }
+    return;
+  }
+  this->recoveries_++;
   this->measurement_start_ = millis();
   // The failure paths disabled the loop; re-enable it so loop() reads the init result and
   // finishes the ULD (VHV) calibration started by start_ranging_().
