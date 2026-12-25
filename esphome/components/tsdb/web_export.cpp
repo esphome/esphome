@@ -160,8 +160,9 @@ void TsdbComponent::fill_export_chunk_() {
   bool full = false;
   if (!job.failed && job.cursor.next <= job.to) {
     tsdb_query_t &query = job_query();
-    if (tsdb_query_init_h(db, &query, job.cursor.next, job.to, nullptr, 0) != ESP_OK) {
-      ESP_LOGW(TAG, "%s: reading the history for a download failed", this->file_.c_str());
+    const esp_err_t init = tsdb_query_init_h(db, &query, job.cursor.next, job.to, nullptr, 0);
+    if (init != ESP_OK) {
+      ESP_LOGW(TAG, "%s: reading the history for a download failed: %s", this->file_.c_str(), esp_err_to_name(init));
       job.failed = job.read_failed = true;
     } else {
       int16_t values[TSDB_COLUMN_COUNT];
