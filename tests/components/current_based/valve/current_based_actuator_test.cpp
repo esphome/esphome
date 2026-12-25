@@ -11,22 +11,25 @@ namespace esphome::current_based::testing {
 
 namespace {
 
-constexpr float MOVING = 0.05f;    // A of a running motor is above this
-constexpr float OBSTACLE = 0.30f;  // A above this means blocked
-constexpr float RUN = 0.10f;       // current of a running motor
-constexpr float BLOCK = 0.50f;     // current of a blocked motor
-constexpr float OFF = 0.0f;        // current after the end switch cut the motor
+constexpr float MOVING = 0.05f;        // current of a motor running open is above this
+constexpr float CLOSE_MOVING = 0.15f;  // the same for close
+constexpr float OBSTACLE = 0.30f;      // A above this means blocked
+constexpr float RUN = 0.20f;           // current of a running motor
+constexpr float LOW = 0.10f;           // runs open, but not close
+constexpr float BLOCK = 0.50f;         // current of a blocked motor
+constexpr float OFF = 0.0f;            // current after the end switch cut the motor
 
 CurrentBasedActuator make() {
   CurrentBasedActuator a;
   a.set_open_duration(10000);
   a.set_close_duration(20000);
   a.set_open_moving_current_threshold(MOVING);
-  a.set_close_moving_current_threshold(MOVING);
+  a.set_close_moving_current_threshold(CLOSE_MOVING);
   a.set_open_obstacle_current_threshold(OBSTACLE);
   a.set_close_obstacle_current_threshold(OBSTACLE);
   a.set_start_sensing_delay(500);
   a.set_obstacle_rollback(0.1f);
+  a.set_direction_change_wait_time(300);
   a.set_malfunction_detection(true);
   return a;
 }
@@ -83,7 +86,7 @@ TEST(CurrentBasedActuatorTest, PositionFollowsRunTime) {
   EXPECT_TRUE(a.motion() == Motion::MOTION_STOP);
   EXPECT_NEAR(a.position(), 0.5, 1e-3);
   // Closing uses close_duration (20 s): 0.5 -> 0.25 takes 5 s.
-  a.move_to(now, 0.25f);
+  a.move_to(now += 300, 0.25f);
   EXPECT_TRUE(a.motion() == Motion::MOTION_CLOSE);
   uint32_t start = now;
   s = run(a, now, 10000, OFF, RUN);
@@ -150,8 +153,12 @@ TEST(CurrentBasedActuatorTest, ObstacleStopsAndRollsBack) {
   EXPECT_TRUE(a.motion() == Motion::MOTION_STOP);
   float blocked_at = a.position();
   EXPECT_NEAR(blocked_at, 0.701, 1e-3);
-  s = a.rollback(now += 300);
+  EXPECT_TRUE(a.is_waiting());
+  EXPECT_TRUE(a.is_rollback());
+  EXPECT_EQ(a.wait_left(now + 100), 200u);
+  s = a.start_waiting(now += 300);
   EXPECT_TRUE(s.from == Motion::MOTION_STOP);
+  EXPECT_FALSE(a.is_waiting());
   EXPECT_TRUE(a.motion() == Motion::MOTION_CLOSE);
   EXPECT_NEAR(a.target(), blocked_at - 0.1, 1e-6);
   s = run(a, now, 5000, OFF, RUN);
@@ -167,24 +174,23 @@ TEST(CurrentBasedActuatorTest, ObstacleWhileClosingRollsBackOpen) {
   run(a, now, 1000, OFF, RUN);
   Step s = loop_at(a, now += 10, OFF, BLOCK);
   EXPECT_TRUE(s.event == Event::EVENT_BLOCKED);
-  a.rollback(now += 300);
+  a.start_waiting(now += 300);
   EXPECT_TRUE(a.motion() == Motion::MOTION_OPEN);
   EXPECT_NEAR(a.target(), a.position() + 0.1, 1e-6);
 }
 
-TEST(CurrentBasedActuatorTest, RollbackOnlyWhenIdleAndConfigured) {
+TEST(CurrentBasedActuatorTest, NoRollbackUnlessConfigured) {
   auto a = make();
+  a.set_obstacle_rollback(0.0f);
   a.set_position(0.5f);
   uint32_t now = 0;
   a.move_to(now, 1.0f);
-  Step s = a.rollback(now + 10);
-  EXPECT_TRUE(s.publish == Publish::PUBLISH_NONE);
-  EXPECT_TRUE(a.motion() == Motion::MOTION_OPEN);
-  a.stop(now + 20);
-  a.set_obstacle_rollback(0.0f);
-  s = a.rollback(now + 30);
+  run(a, now, 1000, RUN, OFF);
+  Step s = loop_at(a, now += 10, BLOCK, OFF);
+  EXPECT_TRUE(s.event == Event::EVENT_BLOCKED);
+  EXPECT_FALSE(a.is_waiting());
+  s = a.start_waiting(now += 300);
   EXPECT_TRUE(a.motion() == Motion::MOTION_STOP);
-  EXPECT_TRUE(s.publish == Publish::PUBLISH_NONE);
 }
 
 TEST(CurrentBasedActuatorTest, RollbackOnlyOnce) {
@@ -196,19 +202,48 @@ TEST(CurrentBasedActuatorTest, RollbackOnlyOnce) {
   run(a, now, 1000, RUN, OFF);
   Step s = loop_at(a, now += 10, BLOCK, OFF);
   EXPECT_TRUE(s.event == Event::EVENT_BLOCKED);
-  EXPECT_TRUE(a.can_roll_back());
-  a.rollback(now += 300);
+  ASSERT_TRUE(a.is_waiting());
+  a.start_waiting(now += 300);
   EXPECT_TRUE(a.motion() == Motion::MOTION_CLOSE);
   run(a, now, 1000, OFF, RUN);
   s = loop_at(a, now += 10, OFF, BLOCK);
   EXPECT_TRUE(s.event == Event::EVENT_BLOCKED);
-  EXPECT_TRUE(!a.can_roll_back());
-  s = a.rollback(now += 300);
-  EXPECT_TRUE(a.motion() == Motion::MOTION_STOP);
-  EXPECT_TRUE(s.publish == Publish::PUBLISH_NONE);
+  EXPECT_FALSE(a.is_waiting());
   // A new command allows a rollback again.
+  a.move_to(now += 300, 1.0f);
+  run(a, now, 1000, RUN, OFF);
+  loop_at(a, now += 10, BLOCK, OFF);
+  EXPECT_TRUE(a.is_waiting());
+}
+
+// Stop and toggle clear the mark of the rollback, so an obstacle in the run after them is rolled back again
+TEST(CurrentBasedActuatorTest, StopAndToggleAllowARollbackAgain) {
+  for (const bool with_toggle : {false, true}) {
+    auto a = make();
+    a.set_position(0.5f);
+    uint32_t now = 0;
+    a.move_to(now, 1.0f);
+    loop_at(a, now += 1000, BLOCK, OFF);
+    a.start_waiting(now += 300);
+    EXPECT_TRUE(a.is_rollback());
+    if (with_toggle) {
+      a.toggle(now += 10);
+    } else {
+      a.stop(now += 10);
+    }
+    EXPECT_FALSE(a.is_rollback());
+  }
+  // A toggle from the standstill after the second obstacle
+  auto a = make();
+  a.set_position(0.5f);
+  uint32_t now = 0;
   a.move_to(now, 1.0f);
-  EXPECT_TRUE(a.can_roll_back());
+  loop_at(a, now += 1000, BLOCK, OFF);
+  a.start_waiting(now += 300);
+  loop_at(a, now += 510, OFF, BLOCK);
+  EXPECT_TRUE(a.is_rollback());
+  a.toggle(now += 1000);
+  EXPECT_FALSE(a.is_rollback());
 }
 
 TEST(CurrentBasedActuatorTest, NoObstacleThresholdMeansNoObstacleDetection) {
@@ -282,6 +317,7 @@ TEST(CurrentBasedActuatorTest, MaxDurationCountsFromLastChangeOfDirection) {
   a.move_to(now, 1.0f);
   run(a, now, 2000, RUN, OFF);
   a.move_to(now, 0.0f);
+  a.start_waiting(now += 300);
   EXPECT_TRUE(a.motion() == Motion::MOTION_CLOSE);
   Step s = run(a, now, 2500, OFF, RUN);
   EXPECT_TRUE(s.event == Event::EVENT_NONE);
@@ -304,7 +340,7 @@ TEST(CurrentBasedActuatorTest, NanReadingStopsWithoutEndPosition) {
   EXPECT_NEAR(a.position(), 0.551, 1e-3);  // run-time estimate, not the end position
 
   // NaN in the other circuit is no malfunction; the run goes on.
-  a.move_to(now, 0.0f);
+  a.move_to(now += 300, 0.0f);
   s = run(a, now, 1000, NAN, RUN);
   EXPECT_TRUE(s.event == Event::EVENT_NONE);
   EXPECT_TRUE(a.motion() == Motion::MOTION_CLOSE);
@@ -316,10 +352,18 @@ TEST(CurrentBasedActuatorTest, ChangeOfDirection) {
   uint32_t now = 0;
   a.move_to(now, 1.0f);
   run(a, now, 2000, RUN, OFF);
+  // Stops first and waits
   Step s = a.move_to(now, 0.3f);
   EXPECT_TRUE(s.from == Motion::MOTION_OPEN);
-  EXPECT_TRUE(a.motion() == Motion::MOTION_CLOSE);
+  EXPECT_TRUE(s.publish == Publish::PUBLISH_STATE);
+  EXPECT_TRUE(a.motion() == Motion::MOTION_STOP);
+  EXPECT_TRUE(a.is_waiting());
+  EXPECT_FALSE(a.is_rollback());
   EXPECT_NEAR(a.position(), 0.7, 1e-3);
+  EXPECT_EQ(a.wait_left(now), 300u);
+  s = a.start_waiting(now += 300);
+  EXPECT_TRUE(s.from == Motion::MOTION_STOP);
+  EXPECT_TRUE(a.motion() == Motion::MOTION_CLOSE);
   // A new target in the same direction keeps the run going.
   s = a.move_to(now + 10, 0.2f);
   EXPECT_TRUE(s.from == Motion::MOTION_CLOSE);
@@ -327,20 +371,228 @@ TEST(CurrentBasedActuatorTest, ChangeOfDirection) {
   EXPECT_NEAR(a.target(), 0.2, 1e-6);
 }
 
+TEST(CurrentBasedActuatorTest, StandstillBeforeTheOtherDirection) {
+  auto a = make();
+  a.set_position(0.5f);
+  // The first run after a restart does not wait, also right after the boot.
+  uint32_t now = 10;
+  a.move_to(now, 0.0f);
+  EXPECT_TRUE(a.motion() == Motion::MOTION_CLOSE);
+  a.stop(now += 100);
+  // The same direction does not wait.
+  a.move_to(now += 10, 0.0f);
+  EXPECT_TRUE(a.motion() == Motion::MOTION_CLOSE);
+  a.stop(now += 100);
+  // The other one waits for the rest of the time; the standstill counts from the stop, not from the command.
+  a.move_to(now += 100, 1.0f);
+  EXPECT_TRUE(a.motion() == Motion::MOTION_STOP);
+  EXPECT_TRUE(a.is_waiting());
+  EXPECT_EQ(a.wait_left(now), 200u);
+  a.move_to(now += 100, 0.9f);
+  EXPECT_EQ(a.wait_left(now), 100u);
+  a.start_waiting(now += 100);
+  EXPECT_TRUE(a.motion() == Motion::MOTION_OPEN);
+  // After a standstill of at least the wait time the other direction starts at once.
+  a.stop(now += 100);
+  a.move_to(now += 300, 0.0f);
+  EXPECT_TRUE(a.motion() == Motion::MOTION_CLOSE);
+}
+
+TEST(CurrentBasedActuatorTest, CommandReplacesTheWaitingRun) {
+  for (int command = 0; command < 4; command++) {
+    auto a = make();
+    a.set_position(0.5f);
+    uint32_t now = 0;
+    a.move_to(now, 1.0f);
+    run(a, now, 1000, RUN, OFF);
+    a.move_to(now, 0.0f);
+    ASSERT_TRUE(a.is_waiting());
+    if (command == 0) {
+      a.stop(now += 10);
+    } else if (command == 1) {
+      a.toggle(now += 10);
+    } else if (command == 2) {
+      a.move_to(now += 10, a.position());
+    } else {
+      a.move_to(now += 10, 1.0f);  // back in the direction of the last run: no reason to wait
+    }
+    EXPECT_FALSE(a.is_waiting()) << command;
+    a.start_waiting(now += 300);
+    EXPECT_TRUE(a.motion() == (command == 3 ? Motion::MOTION_OPEN : Motion::MOTION_STOP)) << command;
+  }
+}
+
+TEST(CurrentBasedActuatorTest, RunAndStandstillCountFromTheEndOfTheAction) {
+  auto a = make();
+  a.set_position(0.0f);
+  a.move_to(1000, 0.5f);
+  a.action_done(3000);  // the open action blocked for 2 s
+  // The loop clock may still be at the time of the command.
+  Step s = loop_at(a, 1000, OFF, OFF);
+  EXPECT_TRUE(s.event == Event::EVENT_NONE);
+  EXPECT_TRUE(s.publish == Publish::PUBLISH_NONE);
+  EXPECT_EQ(a.position(), 0.0f);
+  // start_sensing_delay is not over, although 2.4 s have passed since the command.
+  s = loop_at(a, 3400, OFF, OFF);
+  EXPECT_TRUE(s.event == Event::EVENT_NONE);
+  EXPECT_NEAR(a.position(), 0.04, 1e-3);
+  s = loop_at(a, 4000, RUN, OFF);
+  EXPECT_NEAR(a.position(), 0.1, 1e-3);
+  a.move_to(4000, 0.0f);
+  a.action_done(5000);  // the stop action blocked for 1 s
+  EXPECT_EQ(a.wait_left(4000), 300u);
+  EXPECT_EQ(a.wait_left(5100), 200u);
+}
+
+TEST(CurrentBasedActuatorTest, NanTargetIsIgnored) {
+  auto a = make();
+  a.set_position(0.5f);
+  uint32_t now = 0;
+  Step s = a.move_to(now, NAN);
+  EXPECT_TRUE(a.motion() == Motion::MOTION_STOP);
+  EXPECT_TRUE(s.publish == Publish::PUBLISH_NONE);
+  // It does not end a run or a rollback either.
+  a.move_to(now, 1.0f);
+  a.move_to(now, NAN);
+  EXPECT_TRUE(a.motion() == Motion::MOTION_OPEN);
+  EXPECT_EQ(a.target(), 1.0f);
+  loop_at(a, now += 1000, BLOCK, OFF);
+  a.move_to(now, NAN);
+  EXPECT_TRUE(a.is_waiting());
+  EXPECT_TRUE(a.is_rollback());
+}
+
 TEST(CurrentBasedActuatorTest, CommandToCurrentPosition) {
   auto a = make();
   a.set_position(0.5f);
   uint32_t now = 0;
-  Step s = a.move_to(now, 0.505f);
+  Step s = a.move_to(now, 0.503f);
   EXPECT_TRUE(a.motion() == Motion::MOTION_STOP);
   EXPECT_TRUE(s.publish == Publish::PUBLISH_NONE);
   // While moving it means "stop here".
   a.move_to(now, 1.0f);
   run(a, now, 1000, RUN, OFF);
-  s = a.move_to(now, a.position() + 0.005f);
+  s = a.move_to(now, a.position() + 0.003f);
   EXPECT_TRUE(s.from == Motion::MOTION_OPEN);
   EXPECT_TRUE(a.motion() == Motion::MOTION_STOP);
   EXPECT_TRUE(s.publish == Publish::PUBLISH_STATE);
+}
+
+TEST(CurrentBasedActuatorTest, StepsOfOnePercentMove) {
+  auto a = make();
+  a.set_position(0.5f);
+  uint32_t now = 0;
+  for (int i = 1; i <= 5; i++) {
+    a.move_to(now, 0.5f + i * 0.01f);
+    ASSERT_TRUE(a.motion() == Motion::MOTION_OPEN) << i;
+    Step s = run(a, now, 1000, RUN, OFF);
+    EXPECT_TRUE(s.event == Event::EVENT_TARGET_REACHED) << i;
+  }
+  EXPECT_NEAR(a.position(), 0.55, 2e-3);
+}
+
+// 50 ms are 2.5 % of a stroke of 2 s: shorter runs are not worth switching the relays
+TEST(CurrentBasedActuatorTest, NoRunShorterThanTheMinimum) {
+  auto a = make();
+  a.set_open_duration(2000);
+  a.set_close_duration(1000);
+  a.set_position(0.5f);
+  a.move_to(0, 0.52f);
+  EXPECT_TRUE(a.motion() == Motion::MOTION_STOP);
+  a.move_to(0, 0.46f);  // 40 ms of the 1 s to close
+  EXPECT_TRUE(a.motion() == Motion::MOTION_STOP);
+  a.move_to(0, 0.53f);
+  EXPECT_TRUE(a.motion() == Motion::MOTION_OPEN);
+}
+
+// The estimate stays between 1 % and 99 %, so a target beyond must not run on into the end switch
+TEST(CurrentBasedActuatorTest, TargetNextToAnEndStopsBeforeIt) {
+  auto a = make();
+  a.set_position(0.9f);
+  uint32_t now = 0;
+  a.move_to(now, 0.996f);
+  Step s = run(a, now, 3000, RUN, OFF);
+  EXPECT_TRUE(s.event == Event::EVENT_TARGET_REACHED);
+  EXPECT_NEAR(a.position(), 0.99, 1e-3);
+  a.move_to(now, 0.996f);
+  EXPECT_TRUE(a.motion() == Motion::MOTION_STOP);
+}
+
+// A controller sends its target again and again: start_sensing_delay and max_duration count from the first command
+TEST(CurrentBasedActuatorTest, RepeatedCommandKeepsTheStartOfTheRun) {
+  auto a = make();
+  a.set_max_duration(15000);
+  a.set_position(0.0f);
+  uint32_t now = 0;
+  Step s{Motion::MOTION_STOP};
+  while (now < 20000 && s.event == Event::EVENT_NONE) {
+    a.move_to(now, 1.0f);
+    s = run(a, now, 200, RUN, OFF);
+  }
+  EXPECT_TRUE(s.event == Event::EVENT_END_NOT_DETECTED);
+  EXPECT_NEAR(now, 15010, 10);
+}
+
+TEST(CurrentBasedActuatorTest, MaxDurationWhileClosingReachesTheEnd) {
+  auto a = make();
+  a.set_max_duration(25000);
+  a.set_position(0.9f);
+  uint32_t now = 0;
+  a.move_to(now, 0.0f);
+  Step s = run(a, now, 24000, OFF, RUN);
+  EXPECT_TRUE(s.event == Event::EVENT_NONE);
+  EXPECT_NEAR(a.position(), 0.01, 1e-6);  // not reported as closed before the end is confirmed
+  s = run(a, now, 2000, OFF, RUN);
+  EXPECT_TRUE(s.event == Event::EVENT_END_NOT_DETECTED);
+  EXPECT_EQ(a.position(), 0.0f);
+  a.move_to(now += 1000, 0.0f);
+  EXPECT_TRUE(a.motion() == Motion::MOTION_STOP);
+}
+
+TEST(CurrentBasedActuatorTest, EachDirectionHasItsMovingThreshold) {
+  auto a = make();
+  a.set_position(0.5f);
+  uint32_t now = 0;
+  a.move_to(now, 1.0f);
+  Step s = run(a, now, 1000, LOW, LOW);  // too low to be a malfunction of the close circuit
+  EXPECT_TRUE(s.event == Event::EVENT_NONE);
+  a.stop(now);
+  a.move_to(now += 300, 0.0f);
+  s = run(a, now, 1000, OFF, LOW);
+  EXPECT_TRUE(s.event == Event::EVENT_CLOSED_REACHED);
+}
+
+// Without one reading in the run nothing says that the motor ran: max_duration must not confirm the end
+TEST(CurrentBasedActuatorTest, MaxDurationWithoutAReadingIsNoEnd) {
+  for (const bool opening : {true, false}) {
+    auto a = make();
+    a.set_open_duration(2000);
+    a.set_close_duration(2000);
+    a.set_max_duration(3000);
+    a.set_sensor_timeout(5000);
+    a.set_position(0.5f);
+    uint32_t now = 1000;
+    a.move_to(now, opening ? 1.0f : 0.0f);
+    const Reading old{RUN, 900};
+    Step s = run_with(a, now, 4000, old, old);
+    EXPECT_TRUE(s.event == Event::EVENT_NO_READING);
+    EXPECT_NEAR(now, 4010, 1);
+    EXPECT_NEAR(a.position(), opening ? 0.99 : 0.01, 1e-6);
+    // Not confirmed: the command drives again.
+    a.move_to(now, opening ? 1.0f : 0.0f);
+    EXPECT_TRUE(a.motion() != Motion::MOTION_STOP);
+  }
+}
+
+TEST(CurrentBasedActuatorTest, WithoutADurationThePositionStaysANumber) {
+  auto a = make();
+  a.set_open_duration(0);
+  a.set_position(0.5f);
+  uint32_t now = 0;
+  a.move_to(now, 1.0f);
+  loop_at(a, now, RUN, OFF);
+  loop_at(a, now += 100, RUN, OFF);
+  EXPECT_EQ(a.position(), 0.5f);
 }
 
 TEST(CurrentBasedActuatorTest, StopAndToggle) {
@@ -356,7 +608,7 @@ TEST(CurrentBasedActuatorTest, StopAndToggle) {
   EXPECT_TRUE(s.from == Motion::MOTION_CLOSE);
   EXPECT_TRUE(a.motion() == Motion::MOTION_STOP);
   EXPECT_TRUE(s.publish == Publish::PUBLISH_STATE);
-  a.toggle(now);
+  a.toggle(now += 300);
   EXPECT_TRUE(a.motion() == Motion::MOTION_OPEN);
   EXPECT_NEAR(a.target(), 1.0, 1e-6);
   s = a.stop(now + 100);
@@ -364,7 +616,7 @@ TEST(CurrentBasedActuatorTest, StopAndToggle) {
   EXPECT_TRUE(s.publish == Publish::PUBLISH_STATE);
   // From fully closed, toggle opens.
   a.set_position(0.0f);
-  a.toggle(now + 200);
+  a.toggle(now + 400);
   EXPECT_TRUE(a.motion() == Motion::MOTION_OPEN);
 }
 
@@ -409,6 +661,8 @@ TEST(CurrentBasedActuatorTest, RestoredPositionIsClamped) {
   EXPECT_EQ(a.position(), 1.0f);
   a.set_position(-0.5f);
   EXPECT_EQ(a.position(), 0.0f);
+  a.set_position(NAN);
+  EXPECT_EQ(a.position(), 0.5f);
 }
 
 TEST(CurrentBasedActuatorTest, UnconfirmedEndPositionDrivesIntoEndSwitch) {
@@ -429,12 +683,27 @@ TEST(CurrentBasedActuatorTest, UnconfirmedEndPositionDrivesIntoEndSwitch) {
   // After any other run the end position needs confirming again.
   a.move_to(now, 0.004f);  // within tolerance of an intermediate target: no run
   EXPECT_TRUE(a.motion() == Motion::MOTION_STOP);
-  a.move_to(now, 0.5f);
-  run(a, now, 100, RUN, OFF);
+  a.move_to(now += 300, 0.5f);
   a.stop(now);
-  a.set_position(1.0f);  // e.g. restored after a reboot
+  a.move_to(now += 300, 0.0f);
+  EXPECT_TRUE(a.motion() == Motion::MOTION_CLOSE);
+  // So does a position that is set.
+  s = run(a, now, 1000, OFF, OFF);
+  EXPECT_TRUE(s.event == Event::EVENT_CLOSED_REACHED);
+  a.set_position(0.0f);
+  a.move_to(now, 0.0f);
+  EXPECT_TRUE(a.motion() == Motion::MOTION_CLOSE);
+}
+
+TEST(CurrentBasedActuatorTest, ConfirmedOpenPositionStartsNoRun) {
+  auto a = make();
+  a.set_position(0.5f);
+  uint32_t now = 0;
   a.move_to(now, 1.0f);
-  EXPECT_TRUE(a.motion() == Motion::MOTION_OPEN);
+  Step s = run(a, now, 1000, OFF, OFF);
+  EXPECT_TRUE(s.event == Event::EVENT_OPEN_REACHED);
+  a.move_to(now += 1000, 1.0f);
+  EXPECT_TRUE(a.motion() == Motion::MOTION_STOP);
 }
 
 TEST(CurrentBasedActuatorTest, CommandToEndWhileEstimateIsThereKeepsRunning) {
@@ -450,6 +719,8 @@ TEST(CurrentBasedActuatorTest, CommandToEndWhileEstimateIsThereKeepsRunning) {
   // "close" while opening near the open end reverses.
   Step s = a.move_to(now, 0.0f);
   EXPECT_TRUE(s.from == Motion::MOTION_OPEN);
+  EXPECT_TRUE(a.motion() == Motion::MOTION_STOP);
+  a.start_waiting(now + 300);
   EXPECT_TRUE(a.motion() == Motion::MOTION_CLOSE);
 }
 
@@ -509,8 +780,9 @@ TEST(CurrentBasedActuatorTest, ReadingFromBeforeTheRunIsNoMalfunction) {
   uint32_t now = 0;
   a.move_to(now, 1.0f);
   run(a, now, 1000, RUN, OFF);
-  a.move_to(now, 0.0f);
   const Reading old_open{RUN, now};
+  a.move_to(now, 0.0f);
+  a.start_waiting(now += 300);
   Step s = run_with(a, now, 1000, old_open, Reading{OFF, 0});
   EXPECT_TRUE(s.event == Event::EVENT_NONE);
   now += 10;

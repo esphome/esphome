@@ -37,9 +37,14 @@ class CurrentBasedValve final : public valve::Valve, public Component {
   void set_obstacle_rollback(float fraction) { this->actuator_.set_obstacle_rollback(fraction); }
   void set_malfunction_detection(bool on) { this->actuator_.set_malfunction_detection(on); }
   void set_sensor_timeout(uint32_t ms) { this->actuator_.set_sensor_timeout(ms); }
+  void set_direction_change_wait_time(uint32_t ms) { this->actuator_.set_direction_change_wait_time(ms); }
 
  protected:
+  friend class testing::ValveClockAccess;
+
   void control(const valve::ValveCall &call) override;
+  /// Take over the saved position, once: before the first command, which may come before setup().
+  void restore_position_();
   /// Judge the latest readings and the run time.
   void update_();
   /// Called for each new reading of either sensor.
@@ -61,9 +66,9 @@ class CurrentBasedValve final : public valve::Valve, public Component {
 #endif
   uint32_t open_reading_time_{0};
   uint32_t close_reading_time_{0};
-  uint8_t command_count_{0};  ///< Counts commands, to notice one issued from a trigger or callback.
-  uint8_t fire_count_{0};     ///< Counts fired actions, to notice one fired from within another.
-  uint8_t apply_depth_{0};    ///< Calls of apply_() running; a reading published from within one waits for the loop.
+  uint8_t fire_count_{0};   ///< Counts fired actions, to notice one fired from within another.
+  uint8_t apply_depth_{0};  ///< Calls of apply_() running; a reading published from within one waits for the loop.
+  bool restored_{false};
 };
 
 }  // namespace esphome::current_based

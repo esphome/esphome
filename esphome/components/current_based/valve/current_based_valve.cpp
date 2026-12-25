@@ -3,19 +3,19 @@
 #include "esphome/core/log.h"
 
 #include <cfloat>
+#include <cmath>
 
 namespace esphome::current_based {
 
 ESPHOME_LOG_TAG(TAG, "current_based.valve");
 
-static constexpr uint32_t ROLLBACK_TIMEOUT_ID = 0;
-/// Pause between stopping at an obstacle and moving back, as in the current_based cover.
-static constexpr uint32_t ROLLBACK_DELAY_MS = 300;
+/// A run that waits for its start: a rollback or a change of direction.
+static constexpr uint32_t START_TIMEOUT_ID = 0;
 
 using namespace esphome::valve;
 
-/// Every time (commands, readings, the loop) is the start time of the running loop or scheduler call. It never goes
-/// back, so the time of a command or a reading is never later than the time it is judged at.
+/// Commands, readings and the loop take the start time of the running loop or scheduler call. It never goes back, so
+/// a reading is never later than the time it is judged at. Only the end of an action is taken from millis().
 static uint32_t now() { return App.get_loop_component_start_time(); }
 
 ValveTraits CurrentBasedValve::get_traits() {
@@ -37,19 +37,26 @@ void CurrentBasedValve::setup() {
     this->close_reading_time_ = now();
     this->on_reading_();
   });
-  // Also sets up saving the state, so it runs even when a command has already arrived.
-  auto restore = this->restore_state_();
-  // A command may already have arrived (on_boot with a high priority); then that run stays as it is.
-  if (this->actuator_.motion() != Motion::MOTION_STOP)
+  this->restore_position_();
+  // No run after a restart without a command. One may already have come, from on_boot or from a state callback of the
+  // restored position; that run needs the loop.
+  if (this->actuator_.motion() == Motion::MOTION_STOP)
+    this->disable_loop();
+}
+
+void CurrentBasedValve::restore_position_() {
+  if (this->restored_)
     return;
+  this->restored_ = true;
+  // Also sets up saving the state.
+  auto restore = this->restore_state_();
   if (restore.has_value()) {
+    // The actuator first: apply() publishes, and a state callback may answer with a command.
+    this->actuator_.set_position(restore->position);
     restore->apply(this);
   } else {
-    this->position = 0.5f;
+    this->position = this->actuator_.position();
   }
-  this->actuator_.set_position(this->position);
-  // No run after a restart without a command.
-  this->disable_loop();
 }
 
 void CurrentBasedValve::loop() { this->update_(); }
@@ -67,9 +74,7 @@ void CurrentBasedValve::on_reading_() {
 }
 
 void CurrentBasedValve::control(const ValveCall &call) {
-  this->command_count_++;
-  // A new command replaces a pending move back from an obstacle.
-  this->cancel_timeout(ROLLBACK_TIMEOUT_ID);
+  this->restore_position_();
   if (call.get_stop()) {
     this->apply_(this->actuator_.stop(now()));
   }
@@ -78,29 +83,25 @@ void CurrentBasedValve::control(const ValveCall &call) {
   }
   auto position = call.get_position();
   if (position.has_value()) {
+    if (std::isnan(*position)) {
+      ESP_LOGW(TAG, "'%s' - Position is not a number, command ignored", LOG_STR_ARG(this->get_log_name()));
+      return;
+    }
     this->apply_(this->actuator_.move_to(now(), *position));
   }
 }
 
 void CurrentBasedValve::apply_(const Step &step) {
   // Triggers, state callbacks (on_open, on_closed, other listeners) and the malfunction action may issue a new
-  // command, which re-enters apply_(). So everything after them reads the actuator afresh, and a rollback is only
-  // scheduled if no command came in between.
+  // command, which re-enters apply_(). So everything after them reads the actuator afresh.
   this->apply_depth_++;
-  const uint8_t command_count = this->command_count_;
   const Motion motion = this->actuator_.motion();
   if (motion != step.from) {
-    if (step.from != Motion::MOTION_STOP && motion != Motion::MOTION_STOP) {
-      // A change of direction always goes through the stop action, so both directions are never driven at once.
-      const uint8_t fire_count = this->fire_count_;
-      this->fire_(this->stop_action_);
-      // The stop action may have sent a command. If that fired an action, it drives the motor now, and firing the
-      // direction from before would drive both. If it fired none (the same target again), the direction the
-      // actuator holds now still needs its action.
-      if (this->fire_count_ == static_cast<uint8_t>(fire_count + 1))
-        this->fire_motion_(this->actuator_.motion());
-    } else {
-      this->fire_motion_(motion);
+    const bool was_waiting = this->actuator_.is_waiting();
+    this->fire_motion_(motion);
+    if (was_waiting && !this->actuator_.is_waiting()) {
+      ESP_LOGD(TAG, "'%s' - Change of direction replaced by a command from the stop action",
+               LOG_STR_ARG(this->get_log_name()));
     }
   }
 
@@ -119,10 +120,13 @@ void CurrentBasedValve::apply_(const Step &step) {
   if (step.event == Event::EVENT_MALFUNCTION && this->on_malfunction_ != nullptr)
     this->on_malfunction_();
 #endif
-  if (step.event == Event::EVENT_BLOCKED && command_count == this->command_count_ && this->actuator_.can_roll_back()) {
-    this->set_timeout(ROLLBACK_TIMEOUT_ID, ROLLBACK_DELAY_MS, [this]() {
-      ESP_LOGD(TAG, "'%s' - Rollback", LOG_STR_ARG(this->get_log_name()));
-      this->apply_(this->actuator_.rollback(now()));
+  // A command may replace the waiting run; then the timeout finds nothing to start, or a new one takes its place.
+  if (this->actuator_.is_waiting()) {
+    this->set_timeout(START_TIMEOUT_ID, this->actuator_.wait_left(now()), [this]() {
+      if (this->actuator_.is_waiting() && this->actuator_.is_rollback()) {
+        ESP_LOGD(TAG, "'%s' - Rollback", LOG_STR_ARG(this->get_log_name()));
+      }
+      this->apply_(this->actuator_.start_waiting(now()));
     });
   }
 
@@ -138,6 +142,7 @@ void CurrentBasedValve::apply_(const Step &step) {
 }
 
 void CurrentBasedValve::sync_state_() {
+  // The actuator holds the position. Writing valve.position from a lambda has no effect, unlike in the cover.
   this->position = this->actuator_.position();
   switch (this->actuator_.motion()) {
     case Motion::MOTION_OPEN:
@@ -167,12 +172,16 @@ void CurrentBasedValve::fire_motion_(Motion motion) {
 }
 
 void CurrentBasedValve::fire_(TriggerTarget<> action) {
-  // As in the cover: a new command ends the actions still running from the previous one. Stop actions should
-  // therefore switch the relays without delays.
+  // As in the cover: a new command ends the actions still running from the previous one. A stop action must therefore
+  // switch off both relays without delays, and before any step that may command this valve: the steps after such a
+  // command either do not run, or switch off the relay that the command has just switched on.
   this->prev_command_action_.stop_action();
   this->prev_command_action_ = action;
-  this->fire_count_++;
+  const uint8_t fire_count = ++this->fire_count_;
   action.trigger();
+  // Not if the action sent a command that fired another one: that one has set the time.
+  if (fire_count == this->fire_count_)
+    this->actuator_.action_done(millis());
 }
 
 void CurrentBasedValve::log_event_(const Step &step) {
@@ -202,8 +211,8 @@ void CurrentBasedValve::log_event_(const Step &step) {
       break;
     case Event::EVENT_NO_READING:
       ESP_LOGW(TAG,
-               "'%s' - No current reading during %s (missing, or none for %.1fs: is sensor_timeout longer than the "
-               "sensor's update interval?), stopped",
+               "'%s' - No current reading during %s (missing, or none for %.1fs), stopped. Check the sensor's update "
+               "interval and filters that hold readings back, such as delta or throttle",
                LOG_STR_ARG(this->get_log_name()), opening ? LOG_STR_LITERAL("opening") : LOG_STR_LITERAL("closing"),
                this->actuator_.get_sensor_timeout() / 1e3f);
       break;
@@ -219,24 +228,25 @@ void CurrentBasedValve::dump_config() {
   LOG_SENSOR("  ", "Open Sensor", this->open_sensor_);
   LOG_SENSOR("  ", "Close Sensor", this->close_sensor_);
   ESP_LOGCONFIG(TAG,
-                "  Open moving current threshold: %.3fA\n"
-                "  Close moving current threshold: %.3fA\n"
+                "  Open moving current threshold: %.3f\n"
+                "  Close moving current threshold: %.3f\n"
                 "  Open duration: %.1fs\n"
                 "  Close duration: %.1fs\n"
                 "  Obstacle rollback: %.1f%%\n"
                 "  Start sensing delay: %.1fs\n"
+                "  Direction change wait time: %.1fs\n"
                 "  Max duration: %.1fs\n"
                 "  Sensor timeout: %.1fs\n"
                 "  Malfunction detection: %s",
                 a.get_open_moving_current_threshold(), a.get_close_moving_current_threshold(),
                 a.get_open_duration() / 1e3f, a.get_close_duration() / 1e3f, a.get_obstacle_rollback() * 100,
-                a.get_start_sensing_delay() / 1e3f, a.get_max_duration() / 1e3f, a.get_sensor_timeout() / 1e3f,
-                YESNO(a.get_malfunction_detection()));
+                a.get_start_sensing_delay() / 1e3f, a.get_direction_change_wait_time() / 1e3f,
+                a.get_max_duration() / 1e3f, a.get_sensor_timeout() / 1e3f, YESNO(a.get_malfunction_detection()));
   if (a.get_open_obstacle_current_threshold() != FLT_MAX) {
-    ESP_LOGCONFIG(TAG, "  Open obstacle current threshold: %.3fA", a.get_open_obstacle_current_threshold());
+    ESP_LOGCONFIG(TAG, "  Open obstacle current threshold: %.3f", a.get_open_obstacle_current_threshold());
   }
   if (a.get_close_obstacle_current_threshold() != FLT_MAX) {
-    ESP_LOGCONFIG(TAG, "  Close obstacle current threshold: %.3fA", a.get_close_obstacle_current_threshold());
+    ESP_LOGCONFIG(TAG, "  Close obstacle current threshold: %.3f", a.get_close_obstacle_current_threshold());
   }
 }
 
