@@ -95,9 +95,9 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add(var.set_gain(config[CONF_GAIN]))
 
-    if config.get(CONF_ON_FINISHED_PLAYBACK):
+    for _ in config.get(CONF_ON_FINISHED_PLAYBACK, ()):
         request_finished_playback_listener()
-        await automation.build_callback_automations(var, config, _CALLBACK_AUTOMATIONS)
+    await automation.build_callback_automations(var, config, _CALLBACK_AUTOMATIONS)
 
 
 def _static_song(config: ConfigType, value: str) -> str:
