@@ -36,6 +36,8 @@ inline CurrentBasedCover *open_stops = nullptr;   // NOLINT(cppcoreguidelines-av
 
 inline uint32_t open_blocks_ms = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
+inline uint32_t stop_blocks_ms = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 inline void relay_open(TriggerTargetOp op) {
   if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP)
     return;
@@ -59,6 +61,7 @@ inline void relay_close(TriggerTargetOp op) {
 inline void relay_stop(TriggerTargetOp op) {
   if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP)
     return;
+  delay(stop_blocks_ms);
   relays.open = false;
   relays.close = false;
   relays.stops++;
@@ -69,6 +72,16 @@ inline void relay_stop(TriggerTargetOp op) {
 }
 
 inline void malfunction() { relays.malfunctions++; }
+
+// Lets time pass without waiting for it: the clock stays the real one, the times the cover has stored move back
+class CoverClockAccess {
+ public:
+  static void age(CurrentBasedCover &cover, uint32_t ms) {
+    cover.start_dir_time_ -= ms;
+    cover.last_recompute_time_ -= ms;
+    cover.last_publish_time_ -= ms;
+  }
+};
 
 class CurrentBasedCoverRunTest : public ::testing::Test {
  protected:
@@ -89,6 +102,7 @@ class CurrentBasedCoverRunTest : public ::testing::Test {
     stop_stops = nullptr;
     open_stops = nullptr;
     open_blocks_ms = 0;
+    stop_blocks_ms = 0;
     this->cover_.set_open_action(TriggerTarget<>(relay_open));
     this->cover_.set_close_action(TriggerTarget<>(relay_close));
     this->cover_.set_stop_action(TriggerTarget<>(relay_stop));
@@ -105,10 +119,10 @@ class CurrentBasedCoverRunTest : public ::testing::Test {
     this->close_sensor_.publish_state(close);
   }
 
-  // Moves the loop clock on and runs one loop of the cover
+  // Lets time pass and runs one loop of the cover
   void tick_(uint32_t ms) {
-    this->now_ += ms;
-    LoopBlockingGuard clock{nullptr, nullptr, this->now_};
+    CoverClockAccess::age(this->cover_, ms);
+    LoopBlockingGuard clock{nullptr, nullptr, millis()};
     this->cover_.loop();
   }
 
@@ -125,16 +139,12 @@ class CurrentBasedCoverRunTest : public ::testing::Test {
   // The timeout runs on the scheduler, which on the host build reads the real time (USE_NATIVE_64BIT_TIME),
   // so the test waits for it. The scheduler also sets the loop clock to millis().
   void run_scheduler_(uint32_t ms) {
-    // The loop clock must not go back: wait until the real time has caught up with the ticks
-    while (static_cast<int32_t>(this->now_ - millis()) > 0)
-      delay(5);
     const uint32_t start = millis();
     while (millis() - start < ms) {
       App.scheduler.call(millis());
       delay(5);
     }
     App.scheduler.call(millis());  // a sleep past the end must not skip a timeout that is due
-    this->now_ = millis();
   }
 
   // Cancels a movement that waits for its start; returns whether one was waiting
@@ -144,7 +154,6 @@ class CurrentBasedCoverRunTest : public ::testing::Test {
   sensor::Sensor open_sensor_;
   sensor::Sensor close_sensor_;
   Relays &relays_ = relays;
-  uint32_t now_{millis() - 2000};  // ticks move it on from here
 };
 
 }  // namespace esphome::current_based::testing

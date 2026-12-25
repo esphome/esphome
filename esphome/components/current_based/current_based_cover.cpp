@@ -12,7 +12,7 @@ ESPHOME_LOG_TAG(TAG, "current_based.cover");
 static constexpr uint32_t START_TIMEOUT_ID = 0;
 
 // No action blocks longer than this, the watchdog would reset the device
-static constexpr uint32_t MAX_ACTION_MS = 60000;
+static constexpr uint32_t MAX_ACTION_MS = 10000;
 
 using namespace esphome::cover;
 
@@ -279,15 +279,11 @@ void CurrentBasedCover::start_direction_(CoverOperation dir) {
   this->stop_prev_action_();
   // Before the trigger: a command from the action starts a newer movement, which must own the action and timing
   this->prev_command_action_ = action;
-  this->start_dir_time_ = App.get_loop_component_start_time();
-  this->last_recompute_time_ = this->start_dir_time_;
-  const uint32_t trigger_time = millis();
+  this->start_dir_time_ = this->last_recompute_time_ = millis();
   action.trigger();
   // The movement starts when the action is done, unless a command from the action has started another one
   if (this->current_operation == dir) {
-    const uint32_t action_ms = millis() - trigger_time;
-    this->start_dir_time_ += action_ms;
-    this->last_recompute_time_ += action_ms;
+    this->start_dir_time_ = this->last_recompute_time_ = millis();
     if (dir != COVER_OPERATION_IDLE) {
       // Not only with the next periodic update: a short movement could end before it
       this->last_publish_time_ = App.get_loop_component_start_time();

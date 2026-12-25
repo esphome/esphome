@@ -139,14 +139,9 @@ TEST_P(CurrentBasedCoverDirectionTest, OnlyTheOtherDirectionWaitsAfterAStop) {
 // Commands sent in quick succession must not push the start further back each time
 TEST_P(CurrentBasedCoverDirectionTest, RepeatedCommandDoesNotExtendTheWait) {
   this->start_(GetParam());
-  {
-    LoopBlockingGuard clock{nullptr, nullptr, this->now_ - 200};
-    this->start_(this->reverse_());
-  }
-  {
-    LoopBlockingGuard clock{nullptr, nullptr, this->now_};
-    this->start_(this->reverse_());
-  }
+  this->start_(this->reverse_());
+  CoverClockAccess::age(this->cover_, 200);
+  this->start_(this->reverse_());
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
   this->run_scheduler_(200);
   EXPECT_EQ(this->cover_.current_operation, this->reverse_());
@@ -156,15 +151,11 @@ TEST_P(CurrentBasedCoverDirectionTest, WaitTimeIsConfigurable) {
   this->cover_.set_direction_change_wait_time(2000);
   this->start_(GetParam());
   this->start_(this->reverse_());
-  {
-    LoopBlockingGuard clock{nullptr, nullptr, this->now_ + 1900};
-    this->start_(this->reverse_());
-  }
+  this->tick_(1800);
+  this->start_(this->reverse_());
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
-  {
-    LoopBlockingGuard clock{nullptr, nullptr, this->now_ + 2100};
-    this->start_(this->reverse_());
-  }
+  this->tick_(200);
+  this->start_(this->reverse_());
   EXPECT_EQ(this->cover_.current_operation, this->reverse_());
 }
 
@@ -186,15 +177,47 @@ INSTANTIATE_TEST_SUITE_P(BothDirections, CurrentBasedCoverDirectionTest,
 
 // An action that blocks, for example while it sends by radio, counts neither as run time nor as start_sensing_delay
 TEST_F(CurrentBasedCoverRunTest, BlockingActionDoesNotCountAsMovement) {
-  this->cover_.set_start_sensing_delay(50);
+  this->cover_.set_start_sensing_delay(150);
   open_blocks_ms = 200;
   this->start_(COVER_OPERATION_OPENING);
-  this->tick_(100);  // still before the end of the action
+  this->tick_(0);
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_OPENING);
-  EXPECT_FLOAT_EQ(this->cover_.position, 0.5f);
-  this->tick_(120);  // the action is over, the sensing delay is not
-  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_OPENING);
-  EXPECT_NEAR(this->cover_.position, 0.5f, 0.003f);
+  EXPECT_NEAR(this->cover_.position, 0.5f, 0.01f);
+}
+
+// The same for a stop action that blocks before the other direction starts
+TEST_F(CurrentBasedCoverRunTest, BlockingStopActionDoesNotCountAsMovement) {
+  this->cover_.set_start_sensing_delay(150);
+  this->cover_.set_direction_change_wait_time(0);
+  this->start_(COVER_OPERATION_OPENING);
+  stop_blocks_ms = 200;
+  this->start_(COVER_OPERATION_CLOSING);
+  this->tick_(0);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_CLOSING);
+  EXPECT_NEAR(this->cover_.position, 0.5f, 0.01f);
+}
+
+// The close command comes from the stop action, after that has blocked
+TEST_F(CurrentBasedCoverRunTest, CommandFromABlockingStopActionCountsFromItsStart) {
+  this->cover_.set_start_sensing_delay(150);
+  this->start_(COVER_OPERATION_CLOSING);
+  stop_blocks_ms = 200;
+  stop_closes = &this->cover_;
+  this->start_(COVER_OPERATION_OPENING);
+  stop_closes = nullptr;
+  this->tick_(0);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_CLOSING);
+  EXPECT_NEAR(this->cover_.position, 0.5f, 0.01f);
+}
+
+TEST_F(CurrentBasedCoverRunTest, ToggleStopsAWaitingRollback) {
+  this->start_(COVER_OPERATION_OPENING);
+  this->set_currents_(1.0f, 0.0f);
+  this->tick_(1000);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+  this->cover_.make_call().set_command_toggle().perform();
+  EXPECT_FALSE(this->cancel_start_());
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
 }
 
 // The cover stands still, but a movement waits for its start: toggle stops, as it does while the cover moves

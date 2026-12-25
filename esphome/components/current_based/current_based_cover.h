@@ -8,6 +8,10 @@
 
 namespace esphome::current_based {
 
+namespace testing {
+class CoverClockAccess;
+}  // namespace testing
+
 class CurrentBasedCover final : public cover::Cover, public Component {
   SUB_SENSOR(open)
   SUB_SENSOR(close)
@@ -51,6 +55,8 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   cover::CoverTraits get_traits() override;
 
  protected:
+  friend class testing::CoverClockAccess;
+
   void control(const cover::CoverCall &call) override;
   void stop_prev_action_();
 
