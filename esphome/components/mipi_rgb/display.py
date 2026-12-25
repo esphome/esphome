@@ -34,7 +34,7 @@ from esphome.components.mipi import (
     CONF_VSYNC_PULSE_WIDTH,
     MODE_RGB,
     PIXEL_MODE_16BIT,
-    PIXEL_MODE_18BIT,
+    PIXEL_MODES,
     DriverChip,
     dimension_schema,
     map_sequence,
@@ -79,7 +79,7 @@ from esphome.const import (
 from esphome.final_validate import full_config
 from esphome.types import ConfigType
 
-from . import models
+from . import models, register_enable_pin
 from .models import RgbDriverChip
 
 DEPENDENCIES = ["esp32"]
@@ -146,7 +146,7 @@ def model_schema(config: ConfigType) -> cv.Schema:
         cv.Optional if model.get_default(CONF_WIDTH) and not is_swapped else cv.Required
     )
 
-    pixel_modes = (PIXEL_MODE_16BIT, PIXEL_MODE_18BIT, "16", "18")
+    pixel_modes = (*PIXEL_MODES, *(mode.removesuffix("bit") for mode in PIXEL_MODES))
     schema = display.FULL_DISPLAY_SCHEMA.extend(
         {
             model.option(CONF_RESET_PIN, cv.UNDEFINED): pins.gpio_output_pin_schema,
@@ -154,9 +154,7 @@ def model_schema(config: ConfigType) -> cv.Schema:
             cv_dimensions(CONF_DIMENSIONS): dimension_schema(
                 model.get_default(CONF_DRAW_ROUNDING, 1)
             ),
-            model.option(CONF_ENABLE_PIN, cv.UNDEFINED): cv.ensure_list(
-                pins.gpio_output_pin_schema
-            ),
+            **display.enable_pin_schema(model, config),
             model.option(CONF_COLOR_ORDER, MODE_RGB): cv.enum(COLOR_ORDERS, upper=True),
             model.option(CONF_DRAW_ROUNDING, 2): power_of_two,
             model.option(CONF_PIXEL_MODE, PIXEL_MODE_16BIT): cv.one_of(
@@ -226,14 +224,14 @@ def _config_schema(config: ConfigType) -> ConfigType:
         },
         extra=cv.ALLOW_EXTRA,
     )(config)
-    schema = model_schema(config)
     config = cv.All(
-        schema,
         cv.only_on_esp32,
         only_on_variant(supported=[VARIANT_ESP32S3, VARIANT_ESP32P4, VARIANT_ESP32S31]),
     )(config)
+    # Check before the schema, which would fail on default pins of a missing expander
     model = MODELS[config[CONF_MODEL].upper()]
     model.check_requirements()
+    config = model_schema(config)(config)
     width, height, _offset_width, _offset_height, _pad_width, _pad_height = (
         model.get_dimensions(config)
     )
@@ -263,7 +261,7 @@ def _final_validate(config: ConfigType) -> None:
         # If no drawing methods are configured, and LVGL is not enabled, show a test card
         config[CONF_SHOW_TEST_CARD] = True
     if CONF_SPI_ID in config:
-        config = spi.final_validate_device_schema(
+        spi.final_validate_device_schema(
             "mipi_rgb", require_miso=False, require_mosi=True
         )(config)
 
@@ -278,9 +276,8 @@ async def to_code(config: ConfigType) -> None:
     )
     var = cg.new_Pvariable(config[CONF_ID], width, height)
     cg.add(var.set_model(model.name))
-    if enable_pin := config.get(CONF_ENABLE_PIN):
-        enable = [await cg.gpio_pin_expression(pin) for pin in enable_pin]
-        cg.add(var.set_enable_pins(enable))
+    for pin in config.get(CONF_ENABLE_PIN, ()):
+        cg.add(register_enable_pin(var, await cg.gpio_pin_expression(pin)))
 
     if CONF_SPI_ID in config:
         await spi.register_spi_device(var, config, write_only=True)

@@ -17,21 +17,22 @@ struct BangBangClimateTargetTempConfig {
 };
 
 class BangBangClimate final : public climate::Climate, public Component {
+  SUB_SENSOR(temperature)
+  SUB_SENSOR(humidity)
+
  public:
   BangBangClimate();
   void setup() override;
   void dump_config() override;
 
-  void set_sensor(sensor::Sensor *sensor) { this->sensor_ = sensor; }
-  void set_humidity_sensor(sensor::Sensor *humidity_sensor) { this->humidity_sensor_ = humidity_sensor; }
   void set_supports_cool(bool supports_cool) { this->supports_cool_ = supports_cool; }
   void set_supports_heat(bool supports_heat) { this->supports_heat_ = supports_heat; }
-  void set_normal_config(const BangBangClimateTargetTempConfig &normal_config);
+  void set_normal_config(const BangBangClimateTargetTempConfig &normal_config) { this->normal_config_ = normal_config; }
   void set_away_config(const BangBangClimateTargetTempConfig &away_config);
 
-  Trigger<> *get_idle_trigger();
-  Trigger<> *get_cool_trigger();
-  Trigger<> *get_heat_trigger();
+  void set_idle_action(TriggerTarget<> target) { this->idle_action_ = target; }
+  void set_cool_action(TriggerTarget<> target) { this->cool_action_ = target; }
+  void set_heat_action(TriggerTarget<> target) { this->heat_action_ = target; }
 
  protected:
   /// Override control to change settings of the climate device.
@@ -47,27 +48,22 @@ class BangBangClimate final : public climate::Climate, public Component {
   /// Switch the climate device to the given climate mode.
   void switch_to_action_(climate::ClimateAction action);
 
-  /// The sensor used for getting the current temperature
-  sensor::Sensor *sensor_{nullptr};
-  /// The sensor used for getting the current humidity
-  sensor::Sensor *humidity_sensor_{nullptr};
-
   /** The trigger to call when the controller should switch to idle mode.
    *
    * In idle mode, the controller is assumed to have both heating and cooling disabled.
    */
-  Trigger<> idle_trigger_;
+  TriggerTarget<> idle_action_;
   /** The trigger to call when the controller should switch to cooling mode.
    */
-  Trigger<> cool_trigger_;
+  TriggerTarget<> cool_action_;
   /** The trigger to call when the controller should switch to heating mode.
    */
-  Trigger<> heat_trigger_;
-  /** A reference to the trigger that was previously active.
+  TriggerTarget<> heat_action_;
+  /** The action that was previously active.
    *
-   * This is so that the previous trigger can be stopped before enabling a new one.
+   * This is so that the previous action can be stopped before enabling a new one.
    */
-  Trigger<> *prev_trigger_{nullptr};
+  TriggerTarget<> prev_action_;
 
   /** Whether the controller supports cooling/heating
    *

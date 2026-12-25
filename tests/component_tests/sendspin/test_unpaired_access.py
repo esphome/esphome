@@ -26,7 +26,8 @@ from esphome.types import ConfigType
 from tests.component_tests.types import SetCoreConfigCallable
 
 HUB_ID = "sendspin_hub_id"
-NO_PAIRING_WARNING = "no new server can pair with this device"
+NO_PAIRING_WARNING = "can only pair through the native API"
+STARTS_OFF_HINT = "restore_mode: RESTORE_DEFAULT_ON"
 
 
 def _switch_config(switch_type: str) -> ConfigType:
@@ -62,6 +63,8 @@ def test_off_without_pairing_method_warns(
         HUB_FINAL_VALIDATE_SCHEMA(config)
 
     assert NO_PAIRING_WARNING in caplog.text
+    # The source default hint is only for an unset key
+    assert "off by default" not in caplog.text
 
 
 @pytest.mark.parametrize("method", ["static_pairing_code", "pairing_code"])
@@ -114,20 +117,47 @@ def test_switch_without_hub_key_accepted(
     set_core_config(PlatformFramework.ESP32_IDF, full_config={DOMAIN: {"id": HUB_ID}})
     config = _switch_config(CONF_UNPAIRED_ACCESS)
 
-    assert SWITCH_FINAL_VALIDATE_SCHEMA(config) is config
+    SWITCH_FINAL_VALIDATE_SCHEMA(config)
 
 
-def test_switch_without_pairing_method_warns(
-    set_core_config: SetCoreConfigCallable, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize(
+    ("hub_config", "restore_mode"),
+    [
+        ({"id": HUB_ID}, "RESTORE_DEFAULT_ON"),
+        ({"id": HUB_ID, "source": {}}, "RESTORE_DEFAULT_OFF"),
+    ],
+)
+def test_switch_default_in_validated_config(
+    set_core_config: SetCoreConfigCallable, hub_config: ConfigType, restore_mode: str
 ) -> None:
-    """Turning the switch off would leave no way for a new server to pair."""
-    set_core_config(PlatformFramework.ESP32_IDF, full_config={DOMAIN: {"id": HUB_ID}})
+    """The validated config shows the default, so compiling that output keeps it."""
+    set_core_config(PlatformFramework.ESP32_IDF, full_config={DOMAIN: hub_config})
+    config = _switch_config(CONF_UNPAIRED_ACCESS)
+
+    SWITCH_FINAL_VALIDATE_SCHEMA(config)
+
+    assert str(config["restore_mode"]) == restore_mode
+
+
+@pytest.mark.parametrize("source", [False, True])
+def test_switch_without_pairing_code_warns(
+    set_core_config: SetCoreConfigCallable,
+    caplog: pytest.LogCaptureFixture,
+    source: bool,
+) -> None:
+    """While the switch is off only native API pairing is left; with a source the switch
+    defaults to off, so the warning also says how to default it to on."""
+    hub_config: ConfigType = {"id": HUB_ID}
+    if source:
+        hub_config["source"] = {}
+    set_core_config(PlatformFramework.ESP32_IDF, full_config={DOMAIN: hub_config})
     config = _switch_config(CONF_UNPAIRED_ACCESS)
 
     with caplog.at_level(logging.WARNING):
         SWITCH_FINAL_VALIDATE_SCHEMA(config)
 
     assert NO_PAIRING_WARNING in caplog.text
+    assert (STARTS_OFF_HINT in caplog.text) is source
 
 
 def test_switch_with_pairing_method_does_not_warn(
@@ -153,7 +183,7 @@ def test_enabled_switch_ignores_hub_key(set_core_config: SetCoreConfigCallable) 
     )
     config = _switch_config("enabled")
 
-    assert SWITCH_FINAL_VALIDATE_SCHEMA(config) is config
+    SWITCH_FINAL_VALIDATE_SCHEMA(config)
 
 
 @pytest.mark.parametrize("switch_type", ["enabled", CONF_UNPAIRED_ACCESS])

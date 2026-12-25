@@ -1,6 +1,16 @@
 import esphome.codegen as cg
 from esphome.components.const import CONF_BORDER_ROUTER
-from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
+from esphome.components.esp32 import (
+    add_idf_component,
+    add_idf_sdkconfig_option,
+    set_idf_task_stack_default,
+)
+from esphome.components.network import (
+    INTERFACE_ETHERNET,
+    INTERFACE_WIFI_AP,
+    INTERFACE_WIFI_STA,
+    configured_interfaces,
+)
 from esphome.config_helpers import filter_source_files_from_platform, get_logger_level
 import esphome.config_validation as cv
 from esphome.const import (
@@ -231,29 +241,40 @@ async def to_code(config: ConfigType) -> None:
             cg.add_library("LEAmDNS", None)
 
         # Subscribe to the network IP state listener(s) so MDNS.update() is only
-        # scheduled during the probe+announce phase. Same on_ip_state() override
-        # serves both WiFi and Ethernet (signatures match).
+        # scheduled during the probe+announce phase. One handler serves both.
         if CORE.is_esp8266 or CORE.is_rp2:
             if "wifi" in CORE.config:
                 from esphome.components import wifi
 
-                wifi.request_wifi_ip_state_listener()
+                wifi.request_ip_state_listener()
             if CORE.is_rp2 and "ethernet" in CORE.config:
                 from esphome.components import ethernet
 
-                ethernet.request_ethernet_ip_state_listener()
+                ethernet.request_ip_state_listener()
 
     if CORE.is_esp32:
-        add_idf_component(name="espressif/mdns", ref="1.14.0")
+        add_idf_component(name="espressif/mdns", ref="1.16.1")
         # ESPHome only advertises; the browse APIs are unused
         add_idf_sdkconfig_option("CONFIG_MDNS_ENABLE_BROWSE", False)
         # The mdns console CLI is never used by ESPHome
         add_idf_sdkconfig_option("CONFIG_MDNS_ENABLE_CONSOLE_CLI", False)
-        if CONF_WIFI not in CORE.config:
-            # Without WiFi the predefined STA/AP interface handlers are dead
-            # code; disabling them lets mdns build without the WiFi stack.
-            add_idf_sdkconfig_option("CONFIG_MDNS_PREDEF_NETIF_STA", False)
-            add_idf_sdkconfig_option("CONFIG_MDNS_PREDEF_NETIF_AP", False)
+        # Each predefined interface takes one of the MDNS_MAX_INTERFACES slots that size
+        # static arrays; keep only those the config brings up (without WiFi, mdns then
+        # builds without the WiFi stack)
+        interfaces = configured_interfaces()
+        add_idf_sdkconfig_option(
+            "CONFIG_MDNS_PREDEF_NETIF_STA", INTERFACE_WIFI_STA in interfaces
+        )
+        add_idf_sdkconfig_option(
+            "CONFIG_MDNS_PREDEF_NETIF_AP", INTERFACE_WIFI_AP in interfaces
+        )
+        add_idf_sdkconfig_option(
+            "CONFIG_MDNS_PREDEF_NETIF_ETH", INTERFACE_ETHERNET in interfaces
+        )
+        # At least one slot: an OpenThread-only config has no predefined interface
+        add_idf_sdkconfig_option("CONFIG_MDNS_MAX_INTERFACES", max(1, len(interfaces)))
+        # mdns's Kconfig default
+        set_idf_task_stack_default("CONFIG_MDNS_TASK_STACK_SIZE", 4096)
 
     cg.add_define("USE_MDNS")
 
@@ -291,8 +312,7 @@ async def to_code(config: ConfigType) -> None:
     if get_logger_level() in ("VERBOSE", "VERY_VERBOSE"):
         enable_mdns_storage()
 
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     # With both wifi and ethernet, the _esphomelib "network" TXT value follows the
     # connected interface. The OpenThread SRP client registers the services once,
@@ -308,8 +328,11 @@ async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_MDNS_DYNAMIC_NETWORK_TXT")
         # Where the network component tracks the default route (ESP32), follow
         # it; otherwise mdns checks the connected interface every second.
-        if await network.register_active_interface_listener(var):
+        if (
+            network_component := await network.request_active_interface_listener()
+        ) is not None:
             cg.add_define("USE_MDNS_ACTIVE_INTERFACE_LISTENER")
+            cg.add(var.follow_active_interface(network_component))
 
     for service in config[CONF_SERVICES]:
         txt_records = [

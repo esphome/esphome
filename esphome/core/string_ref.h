@@ -26,7 +26,8 @@ namespace esphome {
  *
  * A StringRef may carry a null pointer while its length is zero (the generated api messages start their encode only
  * string fields that way). Every member treats that as the empty string: the iterators form an empty range, and
- * c_str() and byte() return the null pointer, so callers that print or copy through those must check empty() first.
+ * c_str(), data() and byte() return the null pointer, so callers that print or copy through those must check empty()
+ * first.
  */
 class StringRef {
  public:
@@ -76,10 +77,14 @@ class StringRef {
   const_reverse_iterator crend() const { return const_reverse_iterator{base_}; }
 
   constexpr const char *c_str() const { return base_; }
+  constexpr const char *data() const { return base_; }
   constexpr size_type size() const { return len_; }
   constexpr size_type length() const { return len_; }
   constexpr bool empty() const { return len_ == 0; }
   constexpr const_reference operator[](size_type pos) const { return *(base_ + pos); }
+  /// Undefined on an empty view, as for std::string
+  constexpr const_reference front() const { return *base_; }
+  constexpr const_reference back() const { return *(base_ + len_ - 1); }
 
   /// True if the view begins with the given prefix (std::string::starts_with-like)
   bool starts_with(const StringRef &prefix) const {
@@ -117,17 +122,23 @@ class StringRef {
   int compare(const char *s) const { return compare(StringRef(s)); }
   int compare(const std::string &s) const { return compare(StringRef(s)); }
 
-  /// Find first occurrence of substring, returns std::string::npos if not found.
-  /// Note: Requires the underlying string to be null-terminated.
-  size_type find(const char *s, size_type pos = 0) const {
-    if (pos >= len_)
+  /// Find first occurrence of a substring, returns std::string::npos if not found.
+  /// Bounded by the lengths, so the view does not need a null terminator.
+  size_type find(const StringRef &s, size_type pos = 0) const {
+    if (pos > len_)
       return std::string::npos;
-    const char *result = std::strstr(base_ + pos, s);
-    // Verify entire match is within bounds (strstr searches to null terminator)
-    if (result && result + std::strlen(s) <= base_ + len_)
-      return static_cast<size_type>(result - base_);
+    if (s.len_ == 0)
+      return pos;
+    if (s.len_ > len_ - pos)
+      return std::string::npos;
+    for (size_type i = pos, last = len_ - s.len_; i <= last; i++) {
+      if (std::memcmp(base_ + i, s.base_, s.len_) == 0)
+        return i;
+    }
     return std::string::npos;
   }
+  size_type find(const char *s, size_type pos = 0) const { return this->find(StringRef(s), pos); }
+  size_type find(const std::string &s, size_type pos = 0) const { return this->find(StringRef(s), pos); }
   size_type find(char c, size_type pos = 0) const {
     if (pos >= len_)
       return std::string::npos;

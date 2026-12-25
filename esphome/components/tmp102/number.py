@@ -9,6 +9,7 @@ from esphome.const import (
     ENTITY_CATEGORY_CONFIG,
     UNIT_CELSIUS,
 )
+from esphome.cpp_generator import MockObj
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -25,7 +26,7 @@ from . import (
     max_temperature,
     number_parent_extended,
     tmp102_ns,
-    validate_unique_child,
+    unique_child,
 )
 
 TMP102LimitNumber = tmp102_ns.class_(
@@ -51,15 +52,22 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
-    validate_unique_child(config, "number")
-    full = fv.full_config.get()
-    parent = full.get_config_for_path(full.get_path_for_id(config[CONF_TMP102_ID])[:-1])
+_validate_unique = unique_child("number")
+
+
+def _final_validate(config: ConfigType) -> None:
+    _validate_unique(config)
+    parent = fv.get_declaring_config(config[CONF_TMP102_ID])
     add_number_parent(config[CONF_TMP102_ID], parent.get(CONF_EXTENDED_MODE, False))
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
+
+
+def _set_restore_value(var: MockObj, config: ConfigType) -> None:
+    if config[CONF_RESTORE_VALUE]:
+        cg.add_define("USE_TMP102_NUMBER_PREFERENCES")
+    cg.add(var.set_restore_value(config[CONF_RESTORE_VALUE]))
 
 
 async def to_code(config: ConfigType) -> None:
@@ -77,11 +85,11 @@ async def to_code(config: ConfigType) -> None:
         TMP102LimitType.TMP102_LIMIT_HIGH,
         **limits,
     ):
-        cg.add(var.set_restore_value(config[CONF_TEMPERATURE_HIGH][CONF_RESTORE_VALUE]))
+        _set_restore_value(var, config[CONF_TEMPERATURE_HIGH])
     if var := await numbers(
         CONF_TEMPERATURE_LOW,
         parent.set_limit_control,
         TMP102LimitType.TMP102_LIMIT_LOW,
         **limits,
     ):
-        cg.add(var.set_restore_value(config[CONF_TEMPERATURE_LOW][CONF_RESTORE_VALUE]))
+        _set_restore_value(var, config[CONF_TEMPERATURE_LOW])

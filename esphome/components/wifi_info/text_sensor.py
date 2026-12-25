@@ -16,6 +16,7 @@ from esphome.types import ConfigType
 DEPENDENCIES = ["wifi"]
 
 wifi_info_ns = cg.esphome_ns.namespace("wifi_info")
+_request_ip_sensor_slot = cg.slot_counter("WIFI_INFO_IP_SENSOR_COUNT")
 IPAddressWiFiInfo = wifi_info_ns.class_(
     "IPAddressWiFiInfo", text_sensor.TextSensor, cg.Component
 )
@@ -36,17 +37,19 @@ PowerSaveModeWiFiInfo = wifi_info_ns.class_(
     "PowerSaveModeWiFiInfo", text_sensor.TextSensor, cg.Component
 )
 
+ADDRESS_KEYS = cv.numbered_keys("address_{}", 5, start=0)
+
 CONFIG_SCHEMA = cv.Schema(
     {
         cv.Optional(CONF_IP_ADDRESS): text_sensor.text_sensor_schema(
             IPAddressWiFiInfo, entity_category=ENTITY_CATEGORY_DIAGNOSTIC
         ).extend(
-            {
-                cv.Optional(f"address_{x}"): text_sensor.text_sensor_schema(
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                )
-                for x in range(5)
-            }
+            cv.indexed_keys(
+                ADDRESS_KEYS,
+                text_sensor.text_sensor_schema(
+                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC
+                ),
+            )
         ),
         cv.Optional(CONF_SCAN_RESULTS): text_sensor.text_sensor_schema(
             ScanResultsWiFiInfo, entity_category=ENTITY_CATEGORY_DIAGNOSTIC
@@ -79,27 +82,21 @@ async def setup_conf(config: ConfigType, key: str) -> None:
 
 
 async def to_code(config: ConfigType) -> None:
-    # Request specific WiFi listeners based on which sensors are configured
-    # Each sensor needs its own listener slot - call request for EACH sensor
-
-    # SSID and BSSID use WiFiConnectStateListener
+    # Each sensor needs its own listener slot
     for key in (CONF_SSID, CONF_BSSID):
         if key in config:
-            wifi.request_wifi_connect_state_listener()
+            wifi.request_connect_state_listener()
 
-    # IP address and DNS use WiFiIPStateListener
     for key in (CONF_IP_ADDRESS, CONF_DNS_ADDRESS):
         if key in config:
-            wifi.request_wifi_ip_state_listener()
+            wifi.request_ip_state_listener()
 
-    # Scan results use WiFiScanResultsListener
     if CONF_SCAN_RESULTS in config:
-        wifi.request_wifi_scan_results_listener()
+        wifi.request_scan_results_listener()
         wifi.request_wifi_scan_results()
 
-    # Power save mode uses WiFiPowerSaveListener
     if CONF_POWER_SAVE_MODE in config:
-        wifi.request_wifi_power_save_listener()
+        wifi.request_power_save_listener()
 
     await setup_conf(config, CONF_SSID)
     await setup_conf(config, CONF_BSSID)
@@ -110,7 +107,10 @@ async def to_code(config: ConfigType) -> None:
     if conf := config.get(CONF_IP_ADDRESS):
         wifi_info = await text_sensor.new_text_sensor(config[CONF_IP_ADDRESS])
         await cg.register_component(wifi_info, config[CONF_IP_ADDRESS])
-        for x in range(5):
-            if sensor_conf := conf.get(f"address_{x}"):
-                sens = await text_sensor.new_text_sensor(sensor_conf)
-                cg.add(wifi_info.add_ip_sensors(x, sens))
+        indexes = [x for x, key in enumerate(ADDRESS_KEYS) if key in conf]
+        # One shared array size: the largest highest index of any entry, so add_ip_sensors(x) stays in range
+        for _ in range(max(indexes, default=-1) + 1):
+            _request_ip_sensor_slot(str(wifi_info))
+        for x in indexes:
+            sens = await text_sensor.new_text_sensor(conf[ADDRESS_KEYS[x]])
+            cg.add(wifi_info.add_ip_sensors(x, sens))

@@ -6,7 +6,8 @@ import os
 from pathlib import Path
 import sys
 from types import SimpleNamespace
-from unittest.mock import ANY, call, patch
+from typing import Any
+from unittest.mock import patch
 
 import platformdirs
 import pytest
@@ -15,13 +16,10 @@ from esphome.components.nrf52 import _resolve_toolchain, framework
 from esphome.components.nrf52.framework import (
     _PLATFORMIO_PENV_REQUIREMENTS,
     _REQUIREMENTS,
-    DEFAULT_WEST_PROJECTS,
     TOOLCHAIN_VERSION,
     _get_penv_site_packages,
     _get_platformio_penv_path,
-    _get_toolchain_platform_info,
     _install_toolchain,
-    _needs_venv_rebuild,
     check_and_install,
     get_build_env,
     get_sdk_nrf_tools_path,
@@ -30,6 +28,7 @@ from esphome.components.nrf52.framework import (
     wanted_west_projects,
 )
 from esphome.components.zephyr.const import KEY_SYSBUILD, KEY_ZEPHYR
+from esphome.components.zephyr.variants import NRF_CONNECT_SDK
 import esphome.config_validation as cv
 from esphome.config_validation import Version
 from esphome.const import KEY_CORE, KEY_FRAMEWORK_VERSION, Toolchain
@@ -52,38 +51,11 @@ def _isolate_sdk_nrf_install_path(
     monkeypatch.setenv("ESPHOME_SDK_NRF_PREFIX", str(tmp_path / "sdk_nrf_install"))
 
 
-@pytest.mark.parametrize(
-    ("system", "machine", "expected"),
-    [
-        # default — no branch hit
-        ("Linux", "x86_64", ("linux", "x86_64", "tar.xz")),
-        # arm64 → aarch64 rename
-        ("Linux", "arm64", ("linux", "aarch64", "tar.xz")),
-        # darwin → macos rename only
-        ("Darwin", "x86_64", ("macos", "x86_64", "tar.xz")),
-        # both renames apply
-        ("Darwin", "arm64", ("macos", "aarch64", "tar.xz")),
-        # windows forces x86_64 + 7z; arm64 rename is overwritten
-        ("Windows", "arm64", ("windows", "x86_64", "7z")),
-    ],
-)
-def test_get_toolchain_platform_info(
-    system: str, machine: str, expected: tuple[str, str, str]
-) -> None:
-    with (
-        patch("platform.system", return_value=system),
-        patch("platform.machine", return_value=machine),
-    ):
-        assert _get_toolchain_platform_info() == expected
-
-
 # ---------------------------------------------------------------------------
 # Helpers and fixtures for check_and_install tests
 # ---------------------------------------------------------------------------
 
 _TEST_SDK_VERSION = "2.9.0"
-# The filter that keeps only DEFAULT_WEST_PROJECTS
-_DEFAULTS_FILTER = "-.*,+cmsis,+hal_nordic,+nrfxlib,+zephyr"
 
 
 @pytest.fixture
@@ -111,10 +83,21 @@ def mock_nrf52_ops():
     """Patch all heavy I/O operations used by check_and_install."""
     with (
         patch("esphome.components.nrf52.framework.rmdir") as mock_rmdir,
+        # The toolchain install lives in the shared Zephyr SDK installer
+        patch("esphome.components.zephyr.sdk_install.rmdir", mock_rmdir),
         patch("esphome.components.nrf52.framework.create_venv") as mock_create_venv,
         patch(
             "esphome.components.nrf52.framework.run_command_ok", return_value=True
         ) as mock_run_cmd,
+        # The penv build lives in the shared Zephyr framework helpers
+        patch("esphome.components.zephyr.framework_helpers.rmdir", mock_rmdir),
+        patch(
+            "esphome.components.zephyr.framework_helpers.create_venv",
+            mock_create_venv,
+        ),
+        patch(
+            "esphome.components.zephyr.framework_helpers.run_command_ok", mock_run_cmd
+        ),
         # download_and_extract resolves its internals in framework_helpers,
         # so the download/extract seams are patched there.
         patch(
@@ -135,12 +118,6 @@ def mock_nrf52_ops():
 # ---------------------------------------------------------------------------
 # check_and_install tests
 # ---------------------------------------------------------------------------
-
-
-def _mark_west_initialized(framework: Path) -> None:
-    """What a finished ``west init`` leaves behind."""
-    (framework / ".west").mkdir()
-    (framework / ".west" / "config").touch()
 
 
 def _touch_penv_python(penv: Path) -> None:
@@ -173,7 +150,12 @@ def _mark_installed(dirs: SimpleNamespace) -> None:
     """Every install step finished: venv, zephyr requirements, SDK, toolchain."""
     _mark_venv_ready(dirs.python_env)
     (dirs.python_env / ".zephyr_reqs_ready").touch()
+    (dirs.framework / ".west").mkdir()
+    (dirs.framework / ".west" / "config").touch()
     (dirs.framework / ".ready").touch()
+    (dirs.framework / ".west_projects").write_text(
+        "\n".join(sorted(NRF_CONNECT_SDK.required)), encoding="utf-8"
+    )
     (dirs.toolchain / ".ready").touch()
 
 
@@ -272,7 +254,12 @@ class TestCheckAndInstall:
         """Venv and framework ready → only toolchain downloaded and extracted."""
         _mark_venv_ready(nrf52_dirs.python_env)
         (nrf52_dirs.python_env / ".zephyr_reqs_ready").touch()
+        (nrf52_dirs.framework / ".west").mkdir()
+        (nrf52_dirs.framework / ".west" / "config").touch()
         (nrf52_dirs.framework / ".ready").touch()
+        (nrf52_dirs.framework / ".west_projects").write_text(
+            "\n".join(sorted(NRF_CONNECT_SDK.required)), encoding="utf-8"
+        )
 
         check_and_install()
 
@@ -282,113 +269,21 @@ class TestCheckAndInstall:
         assert mock_nrf52_ops.download_from_mirrors.call_count == 2
         assert mock_nrf52_ops.archive_extract_all.call_count == 2
 
-    def test_framework_clone_is_shallow(
+    def test_missing_west_config_installs_the_sdk_again(
         self,
         nrf52_dirs: SimpleNamespace,
         mock_nrf52_ops: SimpleNamespace,
     ) -> None:
-        """Both the manifest repository and every project are fetched at depth 1."""
-        _mark_venv_ready(nrf52_dirs.python_env)
+        """West can't run in a workspace without its config."""
+        _mark_installed(nrf52_dirs)
+        (nrf52_dirs.framework / ".west" / "config").unlink()
 
         check_and_install()
 
-        init, _, update = mock_nrf52_ops.run_command_ok.call_args_list[:3]
-        assert "-o=--depth=1" in init.args[0]
-        assert "--fetch-opt=--depth=1" in update.args[0]
-        # Streamed, so the long clone's progress reaches the log
-        assert init.kwargs["stream_output"] is True
-        assert update.kwargs["stream_output"] is True
-
-    def test_interrupted_download_resumes(
-        self,
-        nrf52_dirs: SimpleNamespace,
-        mock_nrf52_ops: SimpleNamespace,
-    ) -> None:
-        """A workspace left by a cut-short download is updated in place, not
-        wiped and cloned again."""
-        _mark_venv_ready(nrf52_dirs.python_env)
-        _mark_west_initialized(nrf52_dirs.framework)
-
-        # A marker left by an earlier failed resume
-        (nrf52_dirs.framework / ".resume_failed").touch()
-
-        check_and_install()
-
-        assert (
-            call(nrf52_dirs.framework, msg=ANY)
-            not in mock_nrf52_ops.rmdir.call_args_list
-        )
-        assert not (nrf52_dirs.framework / ".resume_failed").exists()
-        # west update in the workspace (no init), then pip install zephyr reqs
-        assert _subcommands(mock_nrf52_ops.run_command_ok) == [
-            "config",
-            "update",
-            "list",
-            "install",
-        ]
-        update = mock_nrf52_ops.run_command_ok.call_args_list[1]
-        assert update.kwargs["cwd"] == nrf52_dirs.framework
-        assert (nrf52_dirs.framework / ".ready").exists()
-
-    def test_failed_resume_keeps_the_download_once(
-        self,
-        nrf52_dirs: SimpleNamespace,
-        mock_nrf52_ops: SimpleNamespace,
-    ) -> None:
-        """A first failed resume keeps what was fetched (the network likely
-        dropped again) and is retried on the next build."""
-        _mark_venv_ready(nrf52_dirs.python_env)
-        _mark_west_initialized(nrf52_dirs.framework)
-        # config succeeds, the resumed update fails
-        mock_nrf52_ops.run_command_ok.side_effect = [True, False]
-
-        with pytest.raises(EsphomeError, match="Can't resume"):
-            check_and_install()
-
-        assert (
-            call(nrf52_dirs.framework, msg=ANY)
-            not in mock_nrf52_ops.rmdir.call_args_list
-        )
-        assert (nrf52_dirs.framework / ".resume_failed").exists()
-
-    def test_cut_short_init_starts_over(
-        self,
-        nrf52_dirs: SimpleNamespace,
-        mock_nrf52_ops: SimpleNamespace,
-    ) -> None:
-        """A ``.west`` without its config (init cut short) clones clean."""
-        _mark_venv_ready(nrf52_dirs.python_env)
-        (nrf52_dirs.framework / ".west").mkdir()
-
-        check_and_install()
-
-        mock_nrf52_ops.rmdir.assert_any_call(nrf52_dirs.framework, msg=ANY)
-        first = mock_nrf52_ops.run_command_ok.call_args_list[0]
-        assert "init" in first.args[0]
-
-    def test_second_failed_resume_starts_over(
-        self,
-        nrf52_dirs: SimpleNamespace,
-        mock_nrf52_ops: SimpleNamespace,
-    ) -> None:
-        """A resume failing twice in a row wipes the workspace and clones clean."""
-        _mark_venv_ready(nrf52_dirs.python_env)
-        _mark_west_initialized(nrf52_dirs.framework)
-        (nrf52_dirs.framework / ".resume_failed").touch()
-        # resumed update fails; the clean clone and zephyr reqs succeed
-        mock_nrf52_ops.run_command_ok.side_effect = [True, False, *[True] * 5]
-
-        check_and_install()
-
-        mock_nrf52_ops.rmdir.assert_any_call(nrf52_dirs.framework, msg=ANY)
-        assert _subcommands(mock_nrf52_ops.run_command_ok) == [
-            "config",
-            "update",
+        assert _subcommands(mock_nrf52_ops.run_command_ok)[:3] == [
             "init",
             "config",
             "update",
-            "list",
-            "install",
         ]
 
     def test_requirements_install_failure_raises(
@@ -402,37 +297,12 @@ class TestCheckAndInstall:
         with pytest.raises(EsphomeError, match="Install requirements"):
             check_and_install()
 
-    def test_framework_init_failure_raises(
-        self,
-        nrf52_dirs: SimpleNamespace,
-        mock_nrf52_ops: SimpleNamespace,
-    ) -> None:
-        """Failing west init raises EsphomeError."""
-        _mark_venv_ready(nrf52_dirs.python_env)
-        mock_nrf52_ops.run_command_ok.return_value = False
-
-        with pytest.raises(EsphomeError, match="Can't initialize"):
-            check_and_install()
-
-    def test_framework_update_failure_raises(
-        self,
-        nrf52_dirs: SimpleNamespace,
-        mock_nrf52_ops: SimpleNamespace,
-    ) -> None:
-        """Failing west update raises EsphomeError."""
-        _mark_venv_ready(nrf52_dirs.python_env)
-        # init and config succeed, update fails
-        mock_nrf52_ops.run_command_ok.side_effect = [True, True, False]
-
-        with pytest.raises(EsphomeError, match="Can't update"):
-            check_and_install()
-
     def test_fresh_install_fetches_only_default_projects(
         self,
         nrf52_dirs: SimpleNamespace,
         mock_nrf52_ops: SimpleNamespace,
     ) -> None:
-        """A fresh clone leaves every west project out except the defaults."""
+        """A fresh clone leaves every west project out except the required ones."""
         _mark_venv_ready(nrf52_dirs.python_env)
 
         check_and_install()
@@ -442,7 +312,7 @@ class TestCheckAndInstall:
         )
         stamp = nrf52_dirs.framework / ".west_projects"
         assert stamp.read_text(encoding="utf-8").split() == sorted(
-            DEFAULT_WEST_PROJECTS
+            NRF_CONNECT_SDK.required
         )
 
     def test_included_project_joins_the_filter(
@@ -450,7 +320,7 @@ class TestCheckAndInstall:
         nrf52_dirs: SimpleNamespace,
         mock_nrf52_ops: SimpleNamespace,
     ) -> None:
-        """A project a component includes is fetched with the defaults."""
+        """A project a component includes is fetched with the required ones."""
         _mark_venv_ready(nrf52_dirs.python_env)
         include_west_project("oberon-psa-crypto")
 
@@ -471,7 +341,8 @@ class TestCheckAndInstall:
         (nrf52_dirs.framework / ".west_projects").write_text(
             "cmsis\nhal_nordic\nnrfxlib\ntinycrypt\nzephyr", encoding="utf-8"
         )
-        include_west_project("openthread")
+        # segger comes in through the zephyr import, as debug: adds it
+        include_west_project("segger")
 
         check_and_install()
 
@@ -481,40 +352,16 @@ class TestCheckAndInstall:
             "config",
             "update",
         ]
-        wanted = "-.*,+cmsis,+hal_nordic,+nrfxlib,+openthread,+tinycrypt,+zephyr"
+        wanted = "-.*,+cmsis,+hal_nordic,+nrfxlib,+segger,+tinycrypt,+zephyr"
         assert _project_filter(mock_nrf52_ops.run_command_ok) == wanted
+        update = mock_nrf52_ops.run_command_ok.call_args_list[2].args[0]
+        # No names: west refuses to update by name a project from a manifest import
+        assert update[update.index("update") :] == [
+            "update",
+            "--narrow",
+            "--fetch-opt=--depth=1",
+        ]
         mock_nrf52_ops.rmdir.assert_not_called()
-
-    @pytest.mark.parametrize(
-        "stamp",
-        [
-            pytest.param(None, id="install_from_before_the_filter"),
-            pytest.param(
-                "cmsis\nhal_nordic\nnrfxlib\nopenthread\nzephyr",
-                id="project_already_fetched",
-            ),
-        ],
-    )
-    def test_installed_sdk_with_the_project_fetches_nothing(
-        self,
-        nrf52_dirs: SimpleNamespace,
-        mock_nrf52_ops: SimpleNamespace,
-        stamp: str | None,
-    ) -> None:
-        """No fetch when the install already has every wanted project; an
-        install without the stamp (west config, no filter) has them all. The
-        names are still checked, which only reads the manifest."""
-        _mark_installed(nrf52_dirs)
-        _mark_west_initialized(nrf52_dirs.framework)
-        if stamp is not None:
-            (nrf52_dirs.framework / ".west_projects").write_text(
-                stamp, encoding="utf-8"
-            )
-        include_west_project("openthread")
-
-        check_and_install()
-
-        assert _subcommands(mock_nrf52_ops.run_command_ok) == ["list"]
 
     def test_sysbuild_fetches_mcuboot(
         self,
@@ -541,109 +388,6 @@ class TestCheckAndInstall:
 
         assert ("cmsis_6" in wanted_west_projects()) is has_cmsis_6
 
-    def test_default_projects_never_read_the_stamp(
-        self,
-        nrf52_dirs: SimpleNamespace,
-        mock_nrf52_ops: SimpleNamespace,
-    ) -> None:
-        """A build wanting only the defaults has them on any install; an
-        unreadable stamp shows the check never looked."""
-        _mark_installed(nrf52_dirs)
-        (nrf52_dirs.framework / ".west_projects").mkdir()
-
-        check_and_install()
-
-        mock_nrf52_ops.run_command_ok.assert_not_called()
-
-    def test_failed_project_fetch_raises(
-        self,
-        nrf52_dirs: SimpleNamespace,
-        mock_nrf52_ops: SimpleNamespace,
-    ) -> None:
-        """A failed fetch of a newly needed project raises, keeps the stamp and
-        puts the workspace filter back to the stamp's projects and the defaults."""
-        _mark_venv_ready(nrf52_dirs.python_env)
-        (nrf52_dirs.framework / ".ready").touch()
-        stamp = nrf52_dirs.framework / ".west_projects"
-        stamp.write_text("zephyr", encoding="utf-8")
-        include_west_project("openthread")
-        # list and config succeed, update fails, the restoring config succeeds
-        mock_nrf52_ops.run_command_ok.side_effect = [True, True, False, True]
-
-        with pytest.raises(EsphomeError, match="Can't update"):
-            check_and_install()
-
-        assert stamp.read_text(encoding="utf-8") == "zephyr"
-        assert _subcommands(mock_nrf52_ops.run_command_ok) == [
-            "list",
-            "config",
-            "update",
-            "config",
-        ]
-        # The defaults always stay in the restored filter
-        assert _project_filter(mock_nrf52_ops.run_command_ok) == _DEFAULTS_FILTER
-
-    def test_failed_fetch_with_a_lost_stamp_keeps_the_defaults_active(
-        self,
-        nrf52_dirs: SimpleNamespace,
-        mock_nrf52_ops: SimpleNamespace,
-    ) -> None:
-        """An unknown installed set must not leave a filter with every module off."""
-        _mark_installed(nrf52_dirs)
-        _mark_west_initialized(nrf52_dirs.framework)
-        (nrf52_dirs.framework / ".west" / "config").write_text(
-            "[manifest]\nproject-filter = -.*,+zephyr\n", encoding="utf-8"
-        )
-        include_west_project("openthread")
-        # list and config succeed, update fails, the restoring config succeeds
-        mock_nrf52_ops.run_command_ok.side_effect = [True, True, False, True]
-
-        with pytest.raises(EsphomeError, match="Can't update"):
-            check_and_install()
-
-        assert _project_filter(mock_nrf52_ops.run_command_ok) == _DEFAULTS_FILTER
-
-    def test_failed_filter_restore_is_logged(
-        self,
-        nrf52_dirs: SimpleNamespace,
-        mock_nrf52_ops: SimpleNamespace,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        """When the filter can't be put back after a failed fetch, the user is told."""
-        _mark_venv_ready(nrf52_dirs.python_env)
-        (nrf52_dirs.framework / ".ready").touch()
-        (nrf52_dirs.framework / ".west_projects").write_text("zephyr", encoding="utf-8")
-        include_west_project("openthread")
-        # list and config succeed, update fails, the restoring config fails too
-        mock_nrf52_ops.run_command_ok.side_effect = [True, True, False, False]
-
-        with pytest.raises(EsphomeError, match="Can't update"):
-            check_and_install()
-
-        assert "Couldn't put the nRF Connect SDK" in caplog.text
-
-    def test_lost_stamp_on_a_filtered_install_fetches_again(
-        self,
-        nrf52_dirs: SimpleNamespace,
-        mock_nrf52_ops: SimpleNamespace,
-    ) -> None:
-        """A workspace with a project filter but no stamp is a filtered install
-        whose record was lost, so the wanted projects are fetched, not assumed."""
-        _mark_installed(nrf52_dirs)
-        _mark_west_initialized(nrf52_dirs.framework)
-        (nrf52_dirs.framework / ".west" / "config").write_text(
-            "[manifest]\nproject-filter = -.*,+zephyr\n", encoding="utf-8"
-        )
-        include_west_project("openthread")
-
-        check_and_install()
-
-        assert _subcommands(mock_nrf52_ops.run_command_ok) == [
-            "list",
-            "config",
-            "update",
-        ]
-
     def test_install_waits_for_another_build_holding_the_lock(
         self,
         nrf52_dirs: SimpleNamespace,
@@ -666,27 +410,6 @@ class TestCheckAndInstall:
         assert file_lock.return_value.acquire.call_count == 2
         assert "Waiting for another build" in caplog.text
         assert "continuing without a lock" not in caplog.text
-
-    def test_install_from_before_the_filter_still_checks_the_names(
-        self,
-        nrf52_dirs: SimpleNamespace,
-        mock_nrf52_ops: SimpleNamespace,
-    ) -> None:
-        """An install with every project fetches nothing, but an unknown name
-        is still rejected so a mistake shows on every install alike."""
-        _mark_installed(nrf52_dirs)
-        _mark_west_initialized(nrf52_dirs.framework)
-        include_west_project("openthread")
-
-        check_and_install()
-
-        assert _subcommands(mock_nrf52_ops.run_command_ok) == ["list"]
-
-        mock_nrf52_ops.run_command_ok.reset_mock()
-        mock_nrf52_ops.run_command_ok.return_value = False
-        include_west_project("no_such_project")
-        with pytest.raises(EsphomeError, match="west list failed"):
-            check_and_install()
 
     def test_install_lock_is_per_sdk_version(
         self,
@@ -722,82 +445,17 @@ class TestCheckAndInstall:
         assert file_lock.call_args.kwargs == {"fallback_to_soft": False}
         assert "continuing without a lock" in caplog.text
 
-    def test_unknown_project_raises_before_anything_is_written(
-        self,
-        nrf52_dirs: SimpleNamespace,
-        mock_nrf52_ops: SimpleNamespace,
-    ) -> None:
-        """A filter naming a project the manifest lacks fetches nothing, so
-        the names are checked once the update resolved the manifest, and an
-        unknown one is never recorded as installed."""
-        _mark_venv_ready(nrf52_dirs.python_env)
-        include_west_project("no_such_project")
-        # init, config and update succeed, list fails
-        mock_nrf52_ops.run_command_ok.side_effect = [True, True, True, False]
-
-        with pytest.raises(EsphomeError, match="west list failed .*no_such_project"):
-            check_and_install()
-
-        assert _subcommands(mock_nrf52_ops.run_command_ok) == [
-            "init",
-            "config",
-            "update",
-            "list",
-        ]
-        assert "no_such_project" in mock_nrf52_ops.run_command_ok.call_args.args[0]
-        assert not (nrf52_dirs.framework / ".west_projects").exists()
-
-    def test_unknown_project_on_an_installed_sdk_fetches_nothing(
-        self,
-        nrf52_dirs: SimpleNamespace,
-        mock_nrf52_ops: SimpleNamespace,
-    ) -> None:
-        """On a finished install the names are checked first, so an unknown one
-        costs no fetch and leaves the workspace as it was."""
-        _mark_venv_ready(nrf52_dirs.python_env)
-        (nrf52_dirs.framework / ".ready").touch()
-        (nrf52_dirs.framework / ".west_projects").write_text("zephyr", encoding="utf-8")
-        include_west_project("no_such_project")
-        # list fails before anything is fetched or changed
-        mock_nrf52_ops.run_command_ok.side_effect = [False]
-
-        with pytest.raises(EsphomeError, match="west list failed"):
-            check_and_install()
-
-        assert _subcommands(mock_nrf52_ops.run_command_ok) == ["list"]
-        assert (nrf52_dirs.framework / ".west_projects").read_text(
-            encoding="utf-8"
-        ) == "zephyr"
-
-    def test_missing_stamp_and_west_config_fetches_again(
-        self,
-        nrf52_dirs: SimpleNamespace,
-        mock_nrf52_ops: SimpleNamespace,
-    ) -> None:
-        """With neither the stamp nor .west/config left, nothing says what the
-        install has, so the wanted projects are fetched rather than assumed."""
-        _mark_installed(nrf52_dirs)
-        include_west_project("openthread")
-
-        check_and_install()
-
-        assert _subcommands(mock_nrf52_ops.run_command_ok) == [
-            "list",
-            "config",
-            "update",
-        ]
-
     def test_toolchain_download_passes_platform_substitutions(
         self,
         nrf52_dirs: SimpleNamespace,
         mock_nrf52_ops: SimpleNamespace,
     ) -> None:
-        """download_from_mirrors receives VERSION + platform triple from _get_toolchain_platform_info."""
+        """download_from_mirrors receives VERSION + platform triple from get_sdk_host_info."""
         _mark_venv_ready(nrf52_dirs.python_env)
         (nrf52_dirs.framework / ".ready").touch()
 
         with patch(
-            "esphome.components.nrf52.framework._get_toolchain_platform_info",
+            "esphome.components.zephyr.sdk_install.get_sdk_host_info",
             return_value=("linux", "x86_64", "tar.xz"),
         ):
             check_and_install()
@@ -1166,7 +824,7 @@ def test_install_toolchain_keeps_other_live_toolchain_leftovers(
         leftover.write_text("")
 
     with patch(
-        "esphome.components.nrf52.framework.download_and_extract",
+        "esphome.components.zephyr.sdk_install.download_and_extract",
         side_effect=lambda *args, **kwargs: args[3].mkdir(parents=True),
     ):
         _install_toolchain()
@@ -1175,6 +833,75 @@ def test_install_toolchain_keeps_other_live_toolchain_leftovers(
     assert other.exists()
     assert not retired.exists()
     assert (toolchains / "1.0.1" / ".ready").exists()
+
+
+@pytest.mark.parametrize(
+    ("ncs", "sdk", "toolchain_url", "toolchain_dir"),
+    [
+        (
+            "3.3.0",
+            "0.17.4",
+            "toolchain_linux-x86_64_arm-zephyr-eabi.tar.xz",
+            ("arm-zephyr-eabi",),
+        ),
+        (
+            "3.4.0",
+            "1.0.1",
+            "toolchain_gnu_linux-x86_64_arm-zephyr-eabi.tar.xz",
+            ("gnu", "arm-zephyr-eabi"),
+        ),
+    ],
+)
+def test_install_toolchain_downloads_the_arm_toolchain(
+    setup_core: Path,
+    ncs: str,
+    sdk: str,
+    toolchain_url: str,
+    toolchain_dir: tuple[str, ...],
+) -> None:
+    """The exact archives nrf52 installs, and where they are extracted."""
+    CORE.data[KEY_CORE] = {KEY_FRAMEWORK_VERSION: Version.parse(ncs)}
+    toolchains = get_sdk_nrf_tools_path() / "toolchains"
+    base = f"https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v{sdk}/"
+    downloads: list[tuple[list[str], Path, Path]] = []
+
+    def _download(
+        mirrors: list[str],
+        substitutions: dict[str, str],
+        archive: Path,
+        extract_dir: Path,
+        **kwargs: Any,
+    ) -> None:
+        downloads.append(
+            ([m.format(**substitutions) for m in mirrors], archive, extract_dir)
+        )
+        extract_dir.mkdir(parents=True, exist_ok=True)
+
+    with (
+        patch(
+            "esphome.components.zephyr.sdk_install.download_and_extract",
+            side_effect=_download,
+        ),
+        patch(
+            "esphome.components.zephyr.sdk_install.get_sdk_host_info",
+            return_value=("linux", "x86_64", "tar.xz"),
+        ),
+    ):
+        _install_toolchain()
+
+    assert downloads == [
+        (
+            [f"{base}zephyr-sdk-{sdk}_linux-x86_64_minimal.tar.xz"],
+            toolchains / f"{sdk}.minimal.archive",
+            toolchains / sdk,
+        ),
+        (
+            [f"{base}{toolchain_url}"],
+            toolchains / f"{sdk}.toolchain.archive",
+            toolchains.joinpath(sdk, *toolchain_dir),
+        ),
+    ]
+    assert (toolchains / sdk / ".ready").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -1218,48 +945,6 @@ def testget_tools_path_default_is_global_cache(
     assert get_sdk_nrf_tools_path() == expected
 
 
-def test_needs_venv_rebuild_gates(tmp_path: Path) -> None:
-    """The shared penv gate rebuilds on any missing or stale piece."""
-    penv = tmp_path / "penv"
-    penv.mkdir()
-    python = penv / "python"
-    sentinel = penv / ".ready"
-    good_hash = "abc123"
-
-    # Nothing in place yet
-    assert _needs_venv_rebuild(python, sentinel, good_hash)
-
-    python.write_text("")
-    # Interpreter present but no sentinel
-    assert _needs_venv_rebuild(python, sentinel, good_hash)
-
-    sentinel.write_text(good_hash, encoding="utf-8")
-    # Everything in place
-    assert not _needs_venv_rebuild(python, sentinel, good_hash)
-
-    # Stale requirements hash
-    assert _needs_venv_rebuild(python, sentinel, "otherhash")
-
-
-@pytest.mark.skipif(
-    sys.platform == "win32", reason="symlink creation needs privileges on Windows"
-)
-def test_needs_venv_rebuild_on_dangling_interpreter_symlink(tmp_path: Path) -> None:
-    """A cached venv restored after a host interpreter upgrade has a
-    bin/python symlink whose target is gone; the valid sentinel must not
-    mask it."""
-    penv = tmp_path / "penv"
-    penv.mkdir()
-    python = penv / "python"
-    sentinel = penv / ".ready"
-    sentinel.write_text("abc123", encoding="utf-8")
-    python.symlink_to(tmp_path / "hostedtoolcache" / "3.12.14" / "python3")
-    assert python.is_symlink()
-    assert not python.exists()
-
-    assert _needs_venv_rebuild(python, sentinel, "abc123")
-
-
 def test_resolve_toolchain_rejects_unsupported() -> None:
     """A --toolchain nRF52 cannot serve fails instead of degrading silently."""
 
@@ -1268,28 +953,103 @@ def test_resolve_toolchain_rejects_unsupported() -> None:
         _resolve_toolchain({})
 
 
-def test_patch_gen_defines_relativizes_the_dts_path(tmp_path: Path) -> None:
-    """The absolute dts.pre path is the only per device byte in the
-    devicetree header; the patch makes gen_defines emit the basename."""
-    gen = tmp_path / "zephyr" / "scripts" / "dts" / "gen_defines.py"
-    gen.parent.mkdir(parents=True)
-    gen.write_text("s = f'DTS input file:\\n  {edt.dts_path}\\n'\n")
-    framework._patch_gen_defines_dts_path(tmp_path)
-    assert "{os.path.basename(edt.dts_path)}" in gen.read_text()
-    assert not list(gen.parent.glob("*.tmp"))  # no leftovers
-    before = gen.read_text()
-    framework._patch_gen_defines_dts_path(tmp_path)  # idempotent
-    assert gen.read_text() == before
-    framework._patch_gen_defines_dts_path(tmp_path / "absent")  # tolerant
+PYOCD_NRF54LM20A_BEFORE = """\
+from ..family.target_nRF54L import NRF54L
+
+FLASH_ALGO = {
+    'load_address' : 0x20000000,
+    'instructions': [
+    0xe7fdbe00,
+    0x68134a02, 0xd1fc2b01, 0x46c04770, 0x5004e400, 0x47702000, 0x47702000, 0x2501b570, 0x60254c05,
+    ],
+    'page_size' : 0x4,
+    'sector_sizes': (
+        (0x0, 0x1fd000),
+        (0xffd000, 0x1000),
+    )
+}
+
+class NRF54LM20A(NRF54L):
+    pass
+"""
 
 
-def test_patch_gen_defines_warns_when_the_anchor_is_gone(
+def test_patch_pyocd_nrf54lm20a_flash_algo(tmp_path: Path) -> None:
+    """PyOCD's faulting nRF54LM20A flash algorithm is replaced by the fixed one."""
+    target = (
+        framework._get_penv_site_packages(tmp_path)
+        / "pyocd"
+        / "target"
+        / "builtin"
+        / "target_nRF54LM20A.py"
+    )
+    target.parent.mkdir(parents=True)
+    target.write_text(PYOCD_NRF54LM20A_BEFORE)
+    framework._patch_pyocd_nrf54lm20a_flash_algo(tmp_path)
+    patched = target.read_text()
+    assert framework._PYOCD_NRF54LM20A_FLASH_ALGO in patched
+    assert "0x68134a02" not in patched
+    assert patched.startswith("from ..family.target_nRF54L import NRF54L\n\n")
+    assert patched.endswith("\nclass NRF54LM20A(NRF54L):\n    pass\n")
+    framework._patch_pyocd_nrf54lm20a_flash_algo(tmp_path)  # idempotent
+    assert target.read_text() == patched
+    framework._patch_pyocd_nrf54lm20a_flash_algo(tmp_path / "absent")  # tolerant
+
+
+def test_unpatched_pyocd_nrf54lm20a_target(tmp_path: Path) -> None:
+    """The upload error names pyOCD's target file until the fix is in it."""
+    target = framework._pyocd_nrf54lm20a_target(tmp_path)
+    with (
+        patch.object(framework, "_get_version_str", return_value="v3.4.0"),
+        patch.object(framework, "_get_python_env_path", return_value=tmp_path),
+    ):
+        assert framework.unpatched_pyocd_nrf54lm20a_target() is None  # absent
+        target.parent.mkdir(parents=True)
+        target.write_text(PYOCD_NRF54LM20A_BEFORE)
+        assert framework.unpatched_pyocd_nrf54lm20a_target() == target
+        framework._patch_pyocd_nrf54lm20a_flash_algo(tmp_path)
+        assert framework.unpatched_pyocd_nrf54lm20a_target() is None
+
+
+def test_patch_pyocd_nrf54lm20a_leaves_another_algorithm_alone(tmp_path: Path) -> None:
+    """A newer pyOCD's algorithm, without the faulting instructions, is not replaced."""
+    target = framework._pyocd_nrf54lm20a_target(tmp_path)
+    target.parent.mkdir(parents=True)
+    newer = PYOCD_NRF54LM20A_BEFORE.replace("0x68134a02", "0x12345678")
+    target.write_text(newer)
+    framework._patch_pyocd_nrf54lm20a_flash_algo(tmp_path)
+    assert target.read_text() == newer
+    with (
+        patch.object(framework, "_get_version_str", return_value="v3.4.0"),
+        patch.object(framework, "_get_python_env_path", return_value=tmp_path),
+    ):
+        assert framework.unpatched_pyocd_nrf54lm20a_target() is None
+
+
+def test_patch_pyocd_nrf54lm20a_warns_on_an_unknown_layout(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A reformatted upstream must not silently cost the sharing."""
-    gen = tmp_path / "zephyr" / "scripts" / "dts" / "gen_defines.py"
-    gen.parent.mkdir(parents=True)
-    gen.write_text("s = 'something else entirely'\n")
-    with caplog.at_level("WARNING"):
-        framework._patch_gen_defines_dts_path(tmp_path)
-    assert "gen_defines.py no longer matches" in caplog.text
+    """The faulting algorithm in a layout the patch cannot find is left as it is."""
+    target = framework._pyocd_nrf54lm20a_target(tmp_path)
+    target.parent.mkdir(parents=True)
+    indented = PYOCD_NRF54LM20A_BEFORE.replace("FLASH_ALGO = {", "  FLASH_ALGO = {")
+    target.write_text(indented)
+    framework._patch_pyocd_nrf54lm20a_flash_algo(tmp_path)
+    assert target.read_text() == indented
+    assert "Could not patch pyOCD's nRF54LM20A flash algorithm" in caplog.text
+
+
+def test_pyocd_target_found_in_an_env_of_another_python_version(
+    tmp_path: Path,
+) -> None:
+    """An SDK env kept across a Python upgrade still has its packages under its own version."""
+    builtin = tmp_path / "lib" / "python3.9" / "site-packages" / "pyocd" / "target"
+    (builtin / "builtin").mkdir(parents=True)
+    (builtin / "builtin" / "target_nRF54L15.py").write_text("")
+    with (
+        patch.object(framework.sys, "version_info", SimpleNamespace(major=3, minor=99)),
+        patch.object(framework, "_get_version_str", return_value="v3.4.0"),
+        patch.object(framework, "_get_python_env_path", return_value=tmp_path),
+    ):
+        assert framework.pyocd_has_builtin_target("target_nRF54L15.py")
+        assert not framework.pyocd_has_builtin_target("target_nRF54LM20A.py")

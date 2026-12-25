@@ -1,4 +1,5 @@
 from collections import defaultdict
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 import logging
@@ -6,7 +7,7 @@ import math
 import os
 from pathlib import Path
 import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from esphome.const import (
     CONF_BUILD_PATH,
@@ -15,10 +16,12 @@ from esphome.const import (
     CONF_ETHERNET,
     CONF_OPENTHREAD,
     CONF_PORT,
+    CONF_PRIORITY,
     CONF_USE_ADDRESS,
     CONF_WEB_SERVER,
     CONF_WIFI,
     KEY_CORE,
+    KEY_FRAMEWORK_VERSION,
     KEY_TARGET_FRAMEWORK,
     KEY_TARGET_PLATFORM,
     NATIVE_TOOLCHAINS,
@@ -30,6 +33,7 @@ from esphome.const import (
     PLATFORM_NRF52,
     PLATFORM_RP2,
     PLATFORM_RTL87XX,
+    PLATFORM_STM32,
     ErrorFormat,
     Toolchain,
 )
@@ -42,7 +46,7 @@ from esphome.coroutine import (  # noqa: F401
     coroutine,
     coroutine_with_priority,
 )
-from esphome.helpers import ensure_unique_string, get_str_env, is_ha_addon
+from esphome.helpers import get_str_env, is_ha_addon, unique_name
 from esphome.util import OrderedDict
 
 if TYPE_CHECKING:
@@ -97,6 +101,16 @@ def is_approximately_integer(value):
     if isinstance(value, int):
         return True
     return abs(value - round(value)) < 0.001
+
+
+class TemperatureWithUnit(NamedTuple):
+    """A temperature as written: the number and the unit it came with, None without one."""
+
+    value: float
+    unit: str | None
+
+    def __str__(self) -> str:
+        return f"{self.value}{self.unit or ''}"
 
 
 class TimePeriod:
@@ -402,15 +416,23 @@ class ID:
         self.match_config: dict | None = match_config
 
     def resolve(self, registered_ids):
-        from esphome.config_validation import RESERVED_IDS
+        """Give an unnamed ID a unique generated name.
 
+        ``registered_ids`` is any collection of names in use; pass a set when
+        resolving many IDs so each name check is a hash lookup.
+        """
         if self.id is None:
+            from esphome.config_validation import RESERVED_IDS_SET
+
             base = str(self.type).replace("::", "_").lower()
             if base == self.type:
                 base = base + "_id"
             name = "".join(c for c in base if c.isalnum() or c == "_")
-            used = set(registered_ids) | set(RESERVED_IDS) | CORE.loaded_integrations
-            self.id = ensure_unique_string(name, used)
+            loaded = CORE.loaded_integrations
+            self.id = unique_name(
+                name,
+                lambda c: c in registered_ids or c in RESERVED_IDS_SET or c in loaded,
+            )
         return self.id
 
     def __str__(self):
@@ -599,13 +621,34 @@ class Library:
 
 # pylint: disable=too-many-public-methods
 class EsphomeCore:
+    # Set by _reset_build_state(); declared here because other methods assign them too
+    current_component: str | None
+    _config_hash: int | None
+
     def __init__(self):
-        # True if command is run from dashboard
-        self.dashboard = False
         # True if command is run from vscode api
         self.vscode = False
         # True if running in testing mode (disables validation checks for grouped testing)
         self.testing_mode = False
+        # Whether ESPHome was started in verbose mode
+        self.verbose = False
+        # Whether ESPHome was started in quiet mode
+        self.quiet = False
+        # A list of all known ID classes
+        self.id_classes = {}
+        # Not reset(): esphome.pins imports this module, so it can't load while CORE is built
+        self._reset_build_state()
+
+    def reset(self):
+        from esphome.pins import PIN_SCHEMA_REGISTRY
+
+        self._reset_build_state()
+        PIN_SCHEMA_REGISTRY.reset()
+
+    def _reset_build_state(self) -> None:
+        """Set every per-build field to its starting value; called by __init__ and reset()."""
+        # True if command is run from dashboard
+        self.dashboard = False
         # True if this build skips the bootloader and factory image (OTA only)
         self.skip_bootloader = False
         # The name of the node
@@ -624,10 +667,7 @@ class EsphomeCore:
         #   class MyComponentData:
         #       feature_enabled: bool = False
         #
-        #   def _get_data() -> MyComponentData:
-        #       if DOMAIN not in CORE.data:
-        #           CORE.data[DOMAIN] = MyComponentData()
-        #       return CORE.data[DOMAIN]
+        #   _get_data = core_data_accessor(DOMAIN, MyComponentData)
         #
         # The first key should always be the component domain name (DOMAIN constant).
         self.data = {}
@@ -654,10 +694,14 @@ class EsphomeCore:
         self.task_counter = 0
         # The variable cache, for each ID this holds a MockObj of the variable obj
         self.variables: dict[str, MockObj] = {}
+        # Registered ID keyed by its name, so the full ID is found without scanning variables
+        self.variable_ids: dict[str, ID] = {}
         # A list of statements that go in the main setup() block
         self.main_statements: list[Statement] = []
         # A list of statements to insert in the global block (includes and global variables)
         self.global_statements: list[Statement] = []
+        # Generated code emitted after the user includes, so it can use what they declare
+        self.global_statements_after_includes: list[Statement] = []
         # A map of platformio libraries to add to the project (shortname: (name, version, repository))
         self.platformio_libraries: dict[str, Library] = {}
         # A set of build flags to set in the platformio project
@@ -687,20 +731,14 @@ class EsphomeCore:
         # Track entity unique IDs to handle duplicates
         # Dict mapping (device_id, platform, name_hash) -> entity metadata
         self.unique_ids: dict[tuple[str, str, int], EntityMetadata] = {}
-        # Whether ESPHome was started in verbose mode
-        self.verbose = False
-        # Whether ESPHome was started in quiet mode
-        self.quiet = False
         # How configuration errors are printed
         self.error_format: ErrorFormat = ErrorFormat.YAML
-        # A list of all known ID classes
-        self.id_classes = {}
         # The current component being processed during validation
-        self.current_component: str | None = None
+        self.current_component = None
         # Address cache for DNS and mDNS lookups from command line arguments
         self.address_cache: AddressCache | None = None
         # Cached config hash (computed lazily)
-        self._config_hash: int | None = None
+        self._config_hash = None
         # When True, skip network freshness checks for cached external files
         # (e.g. for `esphome logs`, where remote downloads aren't needed)
         self.skip_external_update: bool = False
@@ -708,46 +746,6 @@ class EsphomeCore:
         # by CLI (--toolchain) or by `esphome.toolchain:` in YAML during
         # preload_core_config; defaults to PLATFORMIO if neither sets it.
         self.toolchain: Toolchain | None = None
-
-    def reset(self):
-        from esphome.pins import PIN_SCHEMA_REGISTRY
-
-        self.dashboard = False
-        self.skip_bootloader = False
-        self.name = None
-        self.friendly_name = None
-        self.area = None
-        self.data = {}
-        self.config_path = None
-        self.build_path = None
-        self.config = None
-        self.raw_config = None
-        self.frontmatter = {}
-        self.event_loop = _FakeEventLoop()
-        self.task_counter = 0
-        self.variables = {}
-        self.main_statements = []
-        self.global_statements = []
-        self.platformio_libraries = {}
-        self.build_flags = set()
-        self.cmake_args = {}
-        self.cxx_build_flags = set()
-        self.build_unflags = set()
-        self.cpp_standard = None
-        self.defines = set()
-        self.platformio_options = {}
-        self.loaded_integrations = set()
-        self.loaded_platforms = set()
-        self.component_ids = set()
-        self.platform_counts = defaultdict(int)
-        self.unique_ids = {}
-        self.current_component = None
-        self.address_cache = None
-        self._config_hash = None
-        self.skip_external_update = False
-        self.toolchain = None
-        self.error_format = ErrorFormat.YAML
-        PIN_SCHEMA_REGISTRY.reset()
 
     @contextmanager
     def component_context(self, component: str):
@@ -764,12 +762,23 @@ class EsphomeCore:
         if self.config is None:
             raise ValueError("Config has not been loaded yet")
 
-        for network_type in (CONF_WIFI, CONF_ETHERNET, CONF_OPENTHREAD):
+        # Matches network::get_use_address_to(), with modem and ethernet never both present
+        # (CONFLICTS_WITH); a wifi-first priority list lifts wifi, the rule that emits
+        # USE_NETWORK_PRIMARY_INTERFACE_WIFI in network/__init__.py
+        priority = self.config.get("network", {}).get(CONF_PRIORITY, [])
+        wifi_first = bool(priority) and priority[0]["interface"] == CONF_WIFI
+        first = (CONF_WIFI, "modem") if wifi_first else ("modem", CONF_WIFI)
+        for network_type in (*first, CONF_ETHERNET, CONF_OPENTHREAD):
             if network_type in self.config:
                 return self.config[network_type][CONF_USE_ADDRESS]
 
         if CONF_OPENTHREAD in self.config:
             return f"{self.name}.local"
+
+        if PLATFORM_HOST in self.config:
+            return self.config[PLATFORM_HOST].get(
+                CONF_USE_ADDRESS, f"{self.name}.local"
+            )
 
         return None
 
@@ -990,12 +999,21 @@ class EsphomeCore:
         return self.target_platform == PLATFORM_NRF52
 
     @property
+    def is_stm32(self) -> bool:
+        return self.target_platform == PLATFORM_STM32
+
+    @property
     def is_host(self):
         return self.target_platform == PLATFORM_HOST
 
     @property
     def target_framework(self):
         return self.data[KEY_CORE][KEY_TARGET_FRAMEWORK]
+
+    @property
+    def framework_version(self) -> Version:
+        """The version of the target platform's framework, set by the platform component."""
+        return self.data[KEY_CORE][KEY_FRAMEWORK_VERSION]
 
     @property
     def using_arduino(self):
@@ -1012,6 +1030,10 @@ class EsphomeCore:
     @property
     def using_toolchain_sdk_nrf(self):
         return self.toolchain == Toolchain.SDK_NRF
+
+    @property
+    def using_toolchain_zephyr(self) -> bool:
+        return self.toolchain == Toolchain.ZEPHYR
 
     @property
     def using_toolchain_arduino(self):
@@ -1045,8 +1067,8 @@ class EsphomeCore:
         except RuntimeError as e:
             raise EsphomeError(str(e)) from e
 
-    def add(self, expression, prepend=False) -> "Statement":
-        """Add an expression or statement to the main setup() block."""
+    @staticmethod
+    def _as_statement(expression) -> "Statement":
         from esphome.cpp_generator import Expression, Statement, statement
 
         if isinstance(expression, Expression):
@@ -1055,7 +1077,11 @@ class EsphomeCore:
             raise ValueError(
                 f"Add '{expression}' must be expression or statement, not {type(expression)}"
             )
+        return expression
 
+    def add(self, expression, prepend=False) -> "Statement":
+        """Add an expression or statement to the main setup() block."""
+        expression = self._as_statement(expression)
         if prepend:
             self.main_statements.insert(0, expression)
         else:
@@ -1064,19 +1090,19 @@ class EsphomeCore:
         return expression
 
     def add_global(self, expression, prepend=False) -> "Statement":
-        from esphome.cpp_generator import Expression, Statement, statement
-
-        if isinstance(expression, Expression):
-            expression = statement(expression)
-        if not isinstance(expression, Statement):
-            raise ValueError(
-                f"Add '{expression}' must be expression or statement, not {type(expression)}"
-            )
+        expression = self._as_statement(expression)
         if prepend:
             self.global_statements.insert(0, expression)
         else:
             self.global_statements.append(expression)
         _LOGGER.debug("Adding global: %s", expression)
+        return expression
+
+    def add_global_after_includes(self, expression) -> "Statement":
+        """Add a global after the user includes, for generated code that may use them."""
+        expression = self._as_statement(expression)
+        self.global_statements_after_includes.append(expression)
+        _LOGGER.debug("Adding global after includes: %s", expression)
         return expression
 
     def add_library(self, library: Library):
@@ -1091,16 +1117,6 @@ class EsphomeCore:
         short_name = (
             library.name if "/" not in library.name else library.name.split("/")[-1]
         )
-
-        # Auto-enable Arduino libraries on ESP32 Arduino builds
-        if self.is_esp32 and self.using_arduino:
-            from esphome.components.esp32 import (
-                ARDUINO_DISABLED_LIBRARIES,
-                _enable_arduino_library,
-            )
-
-            if short_name in ARDUINO_DISABLED_LIBRARIES:
-                _enable_arduino_library(short_name)
 
         if short_name not in self.platformio_libraries:
             _LOGGER.debug("Adding library: %s", library)
@@ -1147,12 +1163,14 @@ class EsphomeCore:
     def add_build_unflag(self, build_unflag: str) -> None:
         # No warning for using_toolchain_arduino: the native ESP8266 build
         # honors build_unflags (token-level, matching PlatformIO).
-        if self.using_toolchain_esp_idf:
-            # The native ESP-IDF build generator does not consume build_unflags
+        if self.using_toolchain_esp_idf or self.using_toolchain_sdk_nrf:
+            # The native ESP-IDF and nRF52 build generators do not consume
+            # build_unflags
             _LOGGER.warning(
                 "Build unflag %s is ignored when building with the native "
-                "ESP-IDF toolchain",
+                "'%s' toolchain",
                 build_unflag,
+                self.toolchain.value,
             )
         self.build_unflags.add(build_unflag)
         _LOGGER.debug("Adding build unflag: %s", build_unflag)
@@ -1200,10 +1218,8 @@ class EsphomeCore:
 
     def _get_variable_with_full_id_generator(self, id):
         while True:
-            if id in self.variables:
-                for k, v in self.variables.items():
-                    if k == id:
-                        return (k, v)
+            if (full_id := self.variable_ids.get(id.id)) is not None:
+                return (full_id, self.variables[full_id])
             _LOGGER.debug("Waiting for variable %s", id)
             yield
 
@@ -1217,6 +1233,7 @@ class EsphomeCore:
             raise EsphomeError(f"ID {id} is already registered")
         _LOGGER.debug("Registered variable %s of type %s", id.id, id.type)
         self.variables[id] = obj
+        self.variable_ids[id.id] = id
 
     def has_id(self, id):
         return id in self.variables
@@ -1258,7 +1275,7 @@ class EsphomeCore:
         from esphome.cpp_generator import statement
 
         global_code = []
-        for exp in self.global_statements:
+        for exp in (*self.global_statements, *self.global_statements_after_includes):
             text = str(statement(exp))
             text = text.rstrip()
             global_code.append(text)
@@ -1282,3 +1299,15 @@ class EnumValue:
 
 
 CORE = EsphomeCore()
+
+
+def core_data_accessor[T](key: str, factory: Callable[[], T]) -> Callable[[], T]:
+    """Return a function giving ``CORE.data[key]``, created with ``factory`` on first use."""
+
+    def get() -> T:
+        if (data := CORE.data.get(key)) is not None:
+            return data
+        # setdefault keeps a first use racing in worker threads to one entry
+        return CORE.data.setdefault(key, factory())
+
+    return get

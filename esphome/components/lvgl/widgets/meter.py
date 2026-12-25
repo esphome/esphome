@@ -1,5 +1,6 @@
 from esphome import automation
 import esphome.codegen as cg
+from esphome.components.const import CONF_SCALE
 from esphome.components.image import DOMAIN as IMAGE_DOMAIN, get_image_metadata
 import esphome.config_validation as cv
 from esphome.const import (
@@ -17,6 +18,7 @@ from esphome.const import (
     CONF_WIDTH,
     CONF_X,
 )
+from esphome.core import ID
 from esphome.cpp_generator import MockObj
 from esphome.cpp_types import nullptr
 
@@ -34,7 +36,6 @@ from ..defines import (
     CONF_PIVOT_X,
     CONF_PIVOT_Y,
     CONF_RADIUS,
-    CONF_SCALE,
     CONF_SRC,
     CONF_START_VALUE,
     CONF_TICKS,
@@ -62,18 +63,18 @@ from ..lv_validation import (
     pixels_or_percent,
     size,
 )
-from ..lvcode import LambdaContext, LocalVariable, lv, lv_add, lv_expr, lv_obj
-from ..schemas import STATE_SCHEMA
-from ..styles import LVStyle
-from ..types import (
-    LV_EVENT,
-    LvCompound,
-    LvType,
-    ObjUpdateAction,
-    lv_event_t,
-    lv_image_t,
-    lv_obj_t,
+from ..lvcode import (
+    LambdaContext,
+    LocalVariable,
+    lv,
+    lv_add,
+    lv_expr,
+    lv_global,
+    lv_obj,
 )
+from ..schemas import STATE_SCHEMA
+from ..styles import LVStyle, create_style
+from ..types import LV_EVENT, LvCompound, LvType, lv_event_t, lv_image_t, lv_obj_t
 from . import Widget, WidgetType, get_widgets, widget_to_code
 from .arc import CONF_ARC
 from .img import CONF_IMAGE
@@ -99,6 +100,12 @@ CONF_RADIAL_OFFSET = "radial_offset"
 CONF_SCALES = "scales"
 CONF_STRIDE = "stride"
 CONF_TICK_STYLE = "tick_style"
+
+
+def _arc_style_name(indicator_id: str) -> str:
+    """Name of the style variable generated for an arc indicator."""
+    return f"meter_arc_{indicator_id}_style"
+
 
 # LVGL 9.4 Migration: Use scale widget instead of removed meter widget
 #
@@ -356,6 +363,17 @@ class MeterType(WidgetType):
     def validate(self, value):
         return cv.has_at_most_one_key(CONF_INDICATOR, CONF_PIVOT)(value)
 
+    def internal_depth(self, config: dict) -> int:
+        # Each scale is an object, which holds the line and image indicators
+        scales = config.get(CONF_SCALES, ())
+        if any(
+            CONF_LINE in indicator or CONF_IMAGE in indicator
+            for scale in scales
+            for indicator in scale.get(CONF_INDICATORS, ())
+        ):
+            return 2
+        return 1 if scales else 0
+
     async def on_create(self, var: MockObj, config: dict):
         # Remove theme styling from outer container
         lv.obj_add_style(var, await LIGHT_STYLE.get_var(), LV_PART.MAIN)
@@ -423,11 +441,9 @@ class MeterType(WidgetType):
                         get_warnings().add(
                             "The 'r_mod' indicator property is not supported in LVGL 9.x and will be ignored."
                         )
-                    arc_style = LVStyle(f"meter_arc_{iid.id}", props)
+                    style_var = await create_style(_arc_style_name(iid.id), props)
                     tvar = cg.Pvariable(iid, lv_expr.scale_add_section(scale_var))
-                    lv.scale_section_set_style(
-                        tvar, LV_PART.MAIN, await arc_style.get_var()
-                    )
+                    lv.scale_section_set_style(tvar, LV_PART.MAIN, style_var)
                     lw = Widget.create(iid, tvar, arc_indicator_type)
                     lw.parent = scale_var
                     await set_indicator_values(scale_var, lw, v)
@@ -593,7 +609,7 @@ meter_spec = MeterType()
 
 @automation.register_action(
     "lvgl.indicator.update",
-    ObjUpdateAction,
+    automation.ApplyAction,
     cv.Schema(
         {
             cv.Required(CONF_ID): cv.use_id(lv_meter_indicator_t),
@@ -610,6 +626,15 @@ async def indicator_update_to_code(config, action_id, template_arg, args):
 
     async def set_value(w: Widget):
         await set_indicator_values(w.parent, w, config)
+        if (opa := config.get(CONF_OPA)) is None:
+            return
+        opa = await opacity.process(opa)
+        if w.type is arc_indicator_type:
+            style = await lv_global(ID(_arc_style_name(str(w.var))))
+            lv.style_set_arc_opa(style, opa)
+            lv_obj.invalidate(w.parent)
+        else:
+            lv_obj.set_style_opa(w.obj, opa, LV_PART.MAIN)
 
     return await action_to_code(widget, set_value, action_id, template_arg, args)
 

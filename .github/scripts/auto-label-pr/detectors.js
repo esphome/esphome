@@ -13,6 +13,9 @@ const { loadCodeowners, getEffectiveOwners } = require('../codeowners');
 // so we can match strictly: `CONFIG_SCHEMA ` or `CONFIG_SCHEMA:`.
 const CONFIG_SCHEMA_REGEX = /^CONFIG_SCHEMA[ :]/m;
 
+// The heading the type-of-change checkboxes sit under in .github/PULL_REQUEST_TEMPLATE.md
+const PR_TEMPLATE_HEADING_REGEX = /^## Types of changes\s*$/m;
+
 // Fetch a file's contents from the PR head SHA via the GitHub API.
 // The auto-label workflow runs on `pull_request_target`, which checks out the
 // base branch — files added by the PR don't exist in the workspace, so we have
@@ -272,6 +275,18 @@ async function detectTests(changedFiles) {
   return labels;
 }
 
+// Strategy: API protocol change detection
+// aioesphomeapi carries copies of both files, so every change here needs a sync there
+const API_PROTO_FILES = ['esphome/components/api/api.proto', 'esphome/components/api/api_options.proto'];
+
+async function detectApiProto(changedFiles) {
+  const labels = new Set();
+  if (changedFiles.some(file => API_PROTO_FILES.includes(file))) {
+    labels.add('api.proto');
+  }
+  return labels;
+}
+
 // Strategy: PR Template Checkbox detection
 async function detectPRTemplateCheckboxes(context) {
   const labels = new Set();
@@ -295,6 +310,24 @@ async function detectPRTemplateCheckboxes(context) {
       console.log(`Found checked checkbox for: ${label}`);
       labels.add(label);
     }
+  }
+
+  return labels;
+}
+
+// Strategy: PR template detection
+async function detectPRTemplate(context) {
+  const labels = new Set();
+  const pr = context.payload.pull_request;
+
+  // Bot PRs (Dependabot) never carry the template
+  if (pr.user?.type === 'Bot') {
+    return labels;
+  }
+
+  if (!PR_TEMPLATE_HEADING_REGEX.test(pr.body || '')) {
+    console.log('PR description does not use the PR template');
+    labels.add('needs-pr-template');
   }
 
   return labels;
@@ -460,7 +493,9 @@ module.exports = {
   detectGitHubActionsChanges,
   detectCodeOwner,
   detectTests,
+  detectApiProto,
   detectPRTemplateCheckboxes,
+  detectPRTemplate,
   detectDeprecatedComponents,
   detectMaintainerAccess,
   detectRequirements

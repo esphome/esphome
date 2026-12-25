@@ -58,6 +58,19 @@ void RemoteTransmitterComponent::fail_(esp_err_t error, const LogString *reason)
   this->mark_failed(reason);
 }
 
+bool RemoteTransmitterComponent::can_send_() {
+  if (!this->is_failed()) {
+    if (this->initialized_) {
+      return true;
+    }
+    ESP_LOGW(TAG, "Transmit ignored: not set up yet");
+  }
+  // both triggers still fire, so a paced API client or on_complete automation is not left waiting
+  this->fire_transmit_();
+  this->fire_complete_(false);
+  return false;
+}
+
 void RemoteTransmitterComponent::setup() {
   this->inverted_ = this->pin_->is_inverted();
   this->configure_rmt_();
@@ -216,10 +229,7 @@ void RemoteTransmitterComponent::flush_pending_completion() {
 void RemoteTransmitterComponent::send_internal(uint32_t send_times, uint32_t send_wait) {
   uint64_t total_duration = 0;
 
-  if (this->is_failed()) {
-    // both triggers still fire, so a paced API client or on_complete automation is not left waiting
-    this->transmit_trigger_.trigger();
-    this->fire_complete_(false);
+  if (!this->can_send_()) {
     return;
   }
 
@@ -227,7 +237,7 @@ void RemoteTransmitterComponent::send_internal(uint32_t send_times, uint32_t sen
     this->current_carrier_frequency_ = this->temp_.get_carrier_frequency();
     this->configure_rmt_();
     if (this->is_failed()) {  // the carrier change failed, there is no channel to send on
-      this->transmit_trigger_.trigger();
+      this->fire_transmit_();
       this->fire_complete_(false);
       return;
     }
@@ -270,12 +280,12 @@ void RemoteTransmitterComponent::send_internal(uint32_t send_times, uint32_t sen
 
   if ((this->rmt_temp_.data() == nullptr) || this->rmt_temp_.size() <= offset) {
     ESP_LOGE(TAG, "Empty data");
-    this->transmit_trigger_.trigger();
+    this->fire_transmit_();
     this->fire_complete_(false);
     return;
   }
 
-  this->transmit_trigger_.trigger();
+  this->fire_transmit_();
 
   rmt_transmit_config_t config;
   memset(&config, 0, sizeof(config));
@@ -301,9 +311,7 @@ void RemoteTransmitterComponent::send_internal(uint32_t send_times, uint32_t sen
 void RemoteTransmitterComponent::flush_pending_completion() {}
 
 void RemoteTransmitterComponent::send_internal(uint32_t send_times, uint32_t send_wait) {
-  if (this->is_failed()) {
-    this->transmit_trigger_.trigger();
-    this->fire_complete_(false);
+  if (!this->can_send_()) {
     return;
   }
 
@@ -311,7 +319,7 @@ void RemoteTransmitterComponent::send_internal(uint32_t send_times, uint32_t sen
     this->current_carrier_frequency_ = this->temp_.get_carrier_frequency();
     this->configure_rmt_();
     if (this->is_failed()) {  // the carrier change failed, there is no channel to send on
-      this->transmit_trigger_.trigger();
+      this->fire_transmit_();
       this->fire_complete_(false);
       return;
     }
@@ -352,11 +360,11 @@ void RemoteTransmitterComponent::send_internal(uint32_t send_times, uint32_t sen
 
   if ((this->rmt_temp_.data() == nullptr) || this->rmt_temp_.empty()) {
     ESP_LOGE(TAG, "Empty data");
-    this->transmit_trigger_.trigger();
+    this->fire_transmit_();
     this->fire_complete_(false);
     return;
   }
-  this->transmit_trigger_.trigger();
+  this->fire_transmit_();
   bool sent = send_times != 0;  // same answer as the ISR backend for a frame sent zero times
   for (uint32_t i = 0; i < send_times; i++) {
     rmt_transmit_config_t config;

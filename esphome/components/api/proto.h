@@ -29,16 +29,7 @@ constexpr uint8_t WIRE_TYPE_MASK = 0b111;          // Mask to extract wire type 
 
 // Reinterpret float bits as uint32_t without floating-point comparison.
 // Used by both encode_float() and calc_float() to ensure identical zero checks.
-// Uses union type-punning which is a GCC/Clang extension (not standard C++),
-// but bit_cast/memcpy don't optimize to a no-op on xtensa-gcc (ESP8266).
-inline uint32_t float_to_raw(float value) {
-  union {
-    float f;
-    uint32_t u;
-  } v;
-  v.f = value;
-  return v.u;
-}
+inline uint32_t float_to_raw(float value) { return bit_cast<uint32_t>(value); }
 
 // Helper functions for ZigZag encoding/decoding
 inline constexpr uint32_t encode_zigzag32(int32_t value) {
@@ -76,16 +67,6 @@ template<typename Word = size_t> inline uint16_t count_packed_varints(const uint
     }
   }
   return static_cast<uint16_t>(len - continuations);
-}
-
-/// Encode a varint directly into a pre-allocated buffer.
-/// Caller must ensure buffer has space (use ProtoSize::varint() to calculate).
-inline void encode_varint_to_buffer(uint32_t val, uint8_t *buffer) {
-  while (val > 0x7F) {
-    *buffer++ = static_cast<uint8_t>(val | 0x80);
-    val >>= 7;
-  }
-  *buffer = static_cast<uint8_t>(val);
 }
 
 /*
@@ -200,14 +181,7 @@ class ProtoFieldValue {
   // Fixed32 accessors
   uint32_t as_fixed32() const { return static_cast<uint32_t>(this->scalar_); }
   int32_t as_sfixed32() const { return static_cast<int32_t>(this->as_fixed32()); }
-  float as_float() const {
-    union {
-      uint32_t raw;
-      float value;
-    } s{};
-    s.raw = this->as_fixed32();
-    return s.value;
-  }
+  float as_float() const { return bit_cast<float>(this->as_fixed32()); }
 
  private:
   const uint8_t *data_;
@@ -301,7 +275,7 @@ constexpr uint32_t VARINT_MAX_1_BYTE = 1 << 7;   // 128
 constexpr uint32_t VARINT_MAX_2_BYTE = 1 << 14;  // 16384
 
 /// Generated encode body: writes the fields at pos, returns the cursor past them.
-using ProtoEncodeFn = uint8_t *(*) (const void *, uint8_t *PROTO_ENCODE_DEBUG_PARAM);
+using ProtoEncodeFn = uint8_t *(*)(const void *, uint8_t *PROTO_ENCODE_DEBUG_PARAM);
 
 /// Static encode helpers for the generated encode bodies. Each takes the write cursor by value and
 /// returns it advanced, so outlined calls at -Os chain through the return register instead of a
@@ -735,6 +709,8 @@ class DumpBuffer {
 
   const char *c_str() const { return buf_; }
   size_t size() const { return pos_; }
+  /// True once no more text fits; the dump helpers skip formatting then
+  bool full() const { return pos_ >= CAPACITY - 1; }
 
   /// Get writable buffer pointer for use with buf_append_printf
   char *data() { return buf_; }
@@ -742,11 +718,7 @@ class DumpBuffer {
   size_t pos() const { return pos_; }
   /// Update position after buf_append_printf call
   void set_pos(size_t pos) {
-    if (pos >= CAPACITY) {
-      pos_ = CAPACITY - 1;
-    } else {
-      pos_ = pos;
-    }
+    pos_ = pos >= CAPACITY ? CAPACITY - 1 : pos;
     buf_[pos_] = '\0';
   }
 

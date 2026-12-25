@@ -91,14 +91,15 @@ void IRAM_ATTR HOT RotaryEncoderSensorStore::gpio_intr(RotaryEncoderSensorStore 
 
   int8_t rotation_dir = 0;
   uint16_t new_state = STATE_LOOKUP_TABLE[input_state];
-  if ((new_state & arg->resolution & STATE_HAS_INCREMENTED) != 0) {
+  const uint8_t counted = (new_state >> 8) & arg->resolution;
+  if ((counted & (STATE_HAS_INCREMENTED >> 8)) != 0) {
     if (arg->counter < arg->max_value) {
       auto x = arg->counter + 1;
       arg->counter = x;
     }
     rotation_dir = 1;
   }
-  if ((new_state & arg->resolution & STATE_HAS_DECREMENTED) != 0) {
+  if ((counted & (STATE_HAS_DECREMENTED >> 8)) != 0) {
     if (arg->counter > arg->min_value) {
       auto x = arg->counter - 1;
       arg->counter = x;
@@ -129,6 +130,7 @@ void IRAM_ATTR HOT RotaryEncoderSensorStore::gpio_intr(RotaryEncoderSensorStore 
 
 void RotaryEncoderSensor::setup() {
   int32_t initial_value = 0;
+#ifdef USE_ROTARY_ENCODER_PREFERENCES
   switch (this->restore_mode_) {
     case ROTARY_ENCODER_RESTORE_DEFAULT_ZERO:
       this->rtc_ = this->make_entity_preference<int32_t>();
@@ -140,6 +142,7 @@ void RotaryEncoderSensor::setup() {
       initial_value = 0;
       break;
   }
+#endif
   initial_value = clamp(initial_value, this->store_.min_value, this->store_.max_value);
 
   this->store_.counter = initial_value;
@@ -224,21 +227,16 @@ void RotaryEncoderSensor::loop() {
   }
   int counter = this->store_.counter;
   if (this->store_.last_read != counter || this->publish_initial_value_) {
+#ifdef USE_ROTARY_ENCODER_PREFERENCES
     if (this->restore_mode_ == ROTARY_ENCODER_RESTORE_DEFAULT_ZERO) {
       this->rtc_.save(&counter);
     }
+#endif
     this->store_.last_read = counter;
     this->publish_state(counter);
     this->listeners_.call(counter);
     this->publish_initial_value_ = false;
   }
 }
-
-void RotaryEncoderSensor::set_restore_mode(RotaryEncoderRestoreMode restore_mode) {
-  this->restore_mode_ = restore_mode;
-}
-void RotaryEncoderSensor::set_resolution(RotaryEncoderResolution mode) { this->store_.resolution = mode; }
-void RotaryEncoderSensor::set_min_value(int32_t min_value) { this->store_.min_value = min_value; }
-void RotaryEncoderSensor::set_max_value(int32_t max_value) { this->store_.max_value = max_value; }
 
 }  // namespace esphome::rotary_encoder

@@ -3,7 +3,6 @@
 from collections.abc import Callable
 from pathlib import Path
 import re
-from typing import Any
 
 import pytest
 
@@ -65,7 +64,14 @@ FIX_HINT = (
     "its class's .cpp and every parent class's .cpp, excluding epaper_spi.cpp."
 )
 
-CLASS_RE = re.compile(r"^class\s+(\w+)\s+(?:final\s+)?:\s*public\s+(\w+)", re.MULTILINE)
+# A header-only template base such as EPaperGray4<EPaperSSD2677> has no source, so its argument counts as the parent
+CLASS_RE = re.compile(
+    r"^(?:template<[^>]*>\s+)?class\s+(\w+)\s+(?:final\s+)?:\s*public\s+(?:\w+<)?(\w+)",
+    re.MULTILINE,
+)
+# A model class can be an alias of a template, such as EPaperSticky<EPaperSSD1677, EPaperSSD2677>, which needs the
+# template's sources and each argument's
+ALIAS_RE = re.compile(r"^using\s+(\w+)\s*=\s*(\w+)<([\w,\s]+)>;", re.MULTILINE)
 
 
 def _class_table() -> dict[str, tuple[str, str]]:
@@ -77,8 +83,19 @@ def _class_table() -> dict[str, tuple[str, str]]:
     return table
 
 
+def _alias_table() -> dict[str, list[str]]:
+    """Map each template alias to the template and its arguments, read from the headers."""
+    table: dict[str, list[str]] = {}
+    for header in COMPONENT_DIR.glob("*.h"):
+        for name, template, arguments in ALIAS_RE.findall(header.read_text()):
+            table[name] = [template, *(a.strip() for a in arguments.split(","))]
+    return table
+
+
 def _expected_sources(class_name: str, table: dict[str, tuple[str, str]]) -> set[str]:
     """The .cpp files of a class and its parents, up to but excluding epaper_spi.cpp."""
+    if (parts := _alias_table().get(class_name)) is not None:
+        return set().union(*(_expected_sources(part, table) for part in parts))
     sources: set[str] = set()
     current = class_name
     while current != "EPaperBase":
@@ -130,8 +147,7 @@ def test_missing_class_declaration_is_reported() -> None:
 def test_extend_keeps_class_name_and_source_files() -> None:
 
     class _Model(EpaperModel):
-        def __init__(self, name: str, **kwargs: Any) -> None:
-            super().__init__(name, "EPaperX", **kwargs)
+        class_name = "EPaperX"
 
     base = _Model("test-extend-base", source_files=("x.cpp",))
     try:
@@ -174,9 +190,12 @@ def test_sources_filtered_via_code_generation(
 
     assert _cpp_names(_resource_names()) == {
         BASE_SOURCE_FILE,
+        "epaper_spi_sticky.cpp",
         "epaper_spi_ssd1677_gray4.cpp",
         "epaper_spi_ssd1677.cpp",
         "epaper_spi_mono.cpp",
+        "epaper_spi_ssd2677.cpp",
+        "epaper_spi_ultrachip.cpp",
     }
 
 
@@ -191,9 +210,24 @@ def test_sources_filtered_for_two_models(
 
     assert _cpp_names(_resource_names()) == {
         BASE_SOURCE_FILE,
+        "epaper_spi_sticky.cpp",
         "epaper_spi_ssd1677_gray4.cpp",
         "epaper_spi_ssd1677.cpp",
         "epaper_spi_mono.cpp",
+        "epaper_spi_ssd2677.cpp",
         "epaper_spi_ultrachip.cpp",
         "epaper_spi_uc8179.cpp",
+    }
+
+
+def test_sources_filtered_for_uc8151_mono(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    generate_main(component_config_path("uc8151_gdew029t5_test.yaml"))
+
+    assert _cpp_names(_resource_names()) == {
+        BASE_SOURCE_FILE,
+        "epaper_spi_ultrachip.cpp",
+        "epaper_spi_uc8151.cpp",
     }

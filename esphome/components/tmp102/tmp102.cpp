@@ -334,13 +334,8 @@ bool TMP102Component::set_limit_temperature_(TMP102LimitType limit, float temper
 void TMP102Component::publish_threshold_status_(uint8_t status) {
   if (this->threshold_status_text_sensor_ == nullptr)
     return;
-  char text[40];
-  ESPHOME_strncpy_P(
-      text,
-      reinterpret_cast<ESPHOME_PGM_P>(ThresholdStatusStrings::get_progmem_str(status, TMP102_THRESHOLD_STATUS_OK)),
-      sizeof(text));
-  text[sizeof(text) - 1] = '\0';
-  this->threshold_status_text_sensor_->publish_state(text);
+  this->threshold_status_text_sensor_->publish_state(
+      ThresholdStatusStrings::get_progmem_str(status, TMP102_THRESHOLD_STATUS_OK));
 }
 
 void TMP102Component::publish_threshold_rejection_(bool high, float value, float other) {
@@ -379,10 +374,12 @@ bool TMP102Component::read_alert_state_() {
 #ifdef USE_TMP102_NUMBER
 float TMP102LimitNumber::load_value_(float fallback, bool &corrected) {
   float value = fallback;
+#ifdef USE_TMP102_NUMBER_PREFERENCES
   if (this->restore_value_) {
     this->pref_ = this->make_entity_preference<float>();
     this->pref_.load(&value);
   }
+#endif
   if (!std::isfinite(value) || value < this->traits.get_min_value() || value > this->traits.get_max_value()) {
     ESP_LOGW(TAG, "Invalid restored threshold; using configured value");
     value = fallback;
@@ -391,7 +388,13 @@ float TMP102LimitNumber::load_value_(float fallback, bool &corrected) {
   return value;
 }
 
-bool TMP102LimitNumber::save_value_(float value) { return !this->restore_value_ || this->pref_.save(&value); }
+bool TMP102LimitNumber::save_value_([[maybe_unused]] float value) {
+#ifdef USE_TMP102_NUMBER_PREFERENCES
+  if (this->restore_value_)
+    return this->pref_.save(&value);
+#endif
+  return true;
+}
 
 void TMP102LimitNumber::control(float value) {
   // A chip that failed setup holds nothing the entity could show

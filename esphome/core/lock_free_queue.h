@@ -4,6 +4,10 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdlib>
+#include <type_traits>
+
+#include "esphome/core/word_access.h"
 
 #ifdef USE_ESP32
 #include <freertos/FreeRTOS.h>
@@ -37,8 +41,8 @@ namespace lockfree_internal {
 //    instructions (currently the ARMv5TE BK72xx SoCs — no LDREX/STREX, no
 //    libatomic; other LibreTiny chips such as LN882x/RTL87xx are ARMv7-M and
 //    keep std::atomic).
-//  - ESPHOME_THREAD_SINGLE: every platform on this model (ESP8266, RP2,
-//    nRF52) runs everything on one core (the chip may have more — RP2 is
+//  - ESPHOME_THREAD_SINGLE: every platform on this model (ESP8266, RP2)
+//    runs everything on one core (the chip may have more — RP2 is
 //    dual-core, but ESPHome and its interrupt producers stay on core 0), so
 //    the only possible concurrency is same-core interrupt preemption (on RP2
 //    the BTstack packet handler runs in the CYW43 async-context low-priority
@@ -59,13 +63,15 @@ template<typename T> class PlainAtomic {
   constexpr PlainAtomic(T value) : value_(value) {}
   T load(std::memory_order order = std::memory_order_seq_cst) const {
     T value = value_;
-    if (order != std::memory_order_relaxed)
+    if (order != std::memory_order_relaxed) {
       ESPHOME_LFQ_COMPILER_BARRIER();  // acquire: later reads may not hoist above this load
+    }
     return value;
   }
   void store(T value, std::memory_order order = std::memory_order_seq_cst) {
-    if (order != std::memory_order_relaxed)
+    if (order != std::memory_order_relaxed) {
       ESPHOME_LFQ_COMPILER_BARRIER();  // release: earlier writes may not sink below this store
+    }
     value_ = value;
   }
   T fetch_add(T amount, std::memory_order /*order*/ = std::memory_order_seq_cst) {
@@ -86,12 +92,34 @@ template<typename T> using AtomicIndex = PlainAtomic<T>;
 #else
 template<typename T> using AtomicIndex = std::atomic<T>;
 #endif
+
+// Slot array in a word_only_alloc() buffer, freed with the queue
+template<class T, uint8_t SIZE> struct HeapSlots {
+  T **slots{word_only_alloc<T *>(SIZE)};
+  HeapSlots() = default;
+  HeapSlots(const HeapSlots &) = delete;
+  HeapSlots &operator=(const HeapSlots &) = delete;
+  ~HeapSlots() { free(this->slots); }  // NOLINT(cppcoreguidelines-no-malloc)
+  // Volatile, so a slot is always loaded and stored as a whole pointer
+  T *volatile &operator[](size_t index) { return static_cast<T *volatile *>(this->slots)[index]; }
+};
 }  // namespace lockfree_internal
 
 // Base lock-free queue without task notification
-template<class T, uint8_t SIZE> class LockFreeQueue {
+// @tparam HEAP_SLOTS Keep the slot array in a word_only_alloc() heap buffer instead of inside the queue; check
+//                    slots_allocated() before use, the queue must not be used when it is false
+template<class T, uint8_t SIZE, bool HEAP_SLOTS = false> class LockFreeQueue {
  public:
   LockFreeQueue() : dropped_count_(0), head_(0), tail_(0) {}
+
+  /// False if a HEAP_SLOTS allocation failed; the queue must not be used then.
+  bool slots_allocated() const {
+    if constexpr (HEAP_SLOTS) {
+      return this->buffer_.slots != nullptr;
+    } else {
+      return true;
+    }
+  }
 
   bool push(T *element) {
     bool was_empty;
@@ -186,7 +214,8 @@ template<class T, uint8_t SIZE> class LockFreeQueue {
   }
 
  protected:
-  T *buffer_[SIZE]{};
+  // With HEAP_SLOTS the slots are only ever accessed as whole pointers
+  std::conditional_t<HEAP_SLOTS, lockfree_internal::HeapSlots<T, SIZE>, T *[SIZE]> buffer_ {};
   // Atomic: written by producer (push/increment), read+reset by consumer (get_and_reset)
   lockfree_internal::AtomicIndex<uint16_t> dropped_count_;  // 65535 max - more than enough for drop tracking
   // Atomic: written by consumer (pop), read by producer (push) to check if full

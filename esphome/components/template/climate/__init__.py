@@ -1,3 +1,5 @@
+import logging
+
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components import climate, sensor
@@ -12,7 +14,6 @@ from esphome.const import (
     CONF_CUSTOM_PRESETS,
     CONF_FAN_MODE,
     CONF_HUMIDITY_SENSOR,
-    CONF_ID,
     CONF_INITIAL_STATE,
     CONF_MODE,
     CONF_OPTIMISTIC,
@@ -27,10 +28,23 @@ from esphome.const import (
     CONF_TARGET_TEMPERATURE,
     CONF_TARGET_TEMPERATURE_HIGH,
     CONF_TARGET_TEMPERATURE_LOW,
+    CONF_UNIT_OF_MEASUREMENT,
 )
+from esphome.core.entity_helpers import (
+    UNRESOLVED_PROPERTY,
+    convert_temperature_keys,
+    entity_temperature_unit,
+    resolve_inherited_property,
+    temperature_in_entity_unit,
+)
+from esphome.cpp_types import TEMPERATURE_UNITS
 from esphome.types import ConfigType
 
 from .. import template_ns
+
+# The root package holds the shared set_action.h header.
+AUTO_LOAD = ["template"]
+_LOGGER = logging.getLogger(__name__)
 
 CONF_CURRENT_HUMIDITY = "current_humidity"
 CONF_TARGET_HUMIDITY = "target_humidity"
@@ -59,38 +73,18 @@ CLIMATE_RESTORE_MODES = TemplateClimateRestoreMode.options(
     "NO_RESTORE", "RESTORE", prefix="TEMPLATE_CLIMATE_RESTORE_MODE_"
 )
 
-# Per-field actions that forward a requested value on. The third item is the type of `x`.
+# Per-field actions that forward a requested value on, with the type of `x`.
 SET_ACTIONS = (
-    (CONF_SET_MODE_ACTION, "get_set_mode_trigger", climate.ClimateMode),
-    (
-        CONF_SET_TARGET_TEMPERATURE_ACTION,
-        "get_set_target_temperature_trigger",
-        cg.float_,
-    ),
-    (
-        CONF_SET_TARGET_TEMPERATURE_LOW_ACTION,
-        "get_set_target_temperature_low_trigger",
-        cg.float_,
-    ),
-    (
-        CONF_SET_TARGET_TEMPERATURE_HIGH_ACTION,
-        "get_set_target_temperature_high_trigger",
-        cg.float_,
-    ),
-    (CONF_SET_TARGET_HUMIDITY_ACTION, "get_set_target_humidity_trigger", cg.float_),
-    (CONF_SET_FAN_MODE_ACTION, "get_set_fan_mode_trigger", climate.ClimateFanMode),
-    (
-        CONF_SET_CUSTOM_FAN_MODE_ACTION,
-        "get_set_custom_fan_mode_trigger",
-        cg.StringRef,
-    ),
-    (
-        CONF_SET_SWING_MODE_ACTION,
-        "get_set_swing_mode_trigger",
-        climate.ClimateSwingMode,
-    ),
-    (CONF_SET_PRESET_ACTION, "get_set_preset_trigger", climate.ClimatePreset),
-    (CONF_SET_CUSTOM_PRESET_ACTION, "get_set_custom_preset_trigger", cg.StringRef),
+    (CONF_SET_MODE_ACTION, climate.ClimateMode),
+    (CONF_SET_TARGET_TEMPERATURE_ACTION, cg.float_),
+    (CONF_SET_TARGET_TEMPERATURE_LOW_ACTION, cg.float_),
+    (CONF_SET_TARGET_TEMPERATURE_HIGH_ACTION, cg.float_),
+    (CONF_SET_TARGET_HUMIDITY_ACTION, cg.float_),
+    (CONF_SET_FAN_MODE_ACTION, climate.ClimateFanMode),
+    (CONF_SET_CUSTOM_FAN_MODE_ACTION, cg.StringRef),
+    (CONF_SET_SWING_MODE_ACTION, climate.ClimateSwingMode),
+    (CONF_SET_PRESET_ACTION, climate.ClimatePreset),
+    (CONF_SET_CUSTOM_PRESET_ACTION, cg.StringRef),
 )
 
 # supports_* keys have no default so that an omitted key can mean "derive it from the sensor or
@@ -190,6 +184,9 @@ def _validate_initial_state(config: ConfigType) -> ConfigType:
             f"'{CONF_TARGET_HUMIDITY}' requires '{CONF_SUPPORTS_TARGET_HUMIDITY}' to be enabled",
             path=[CONF_INITIAL_STATE, CONF_TARGET_HUMIDITY],
         )
+    convert_temperature_keys(
+        initial_state, climate.TARGET_TEMPERATURE_KEYS, entity_temperature_unit(config)
+    )
     return config
 
 
@@ -199,9 +196,9 @@ INITIAL_STATE_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.Optional(CONF_MODE): climate.validate_climate_mode,
-            cv.Optional(CONF_TARGET_TEMPERATURE): cv.temperature,
-            cv.Optional(CONF_TARGET_TEMPERATURE_LOW): cv.temperature,
-            cv.Optional(CONF_TARGET_TEMPERATURE_HIGH): cv.temperature,
+            cv.Optional(CONF_TARGET_TEMPERATURE): cv.temperature_with_unit,
+            cv.Optional(CONF_TARGET_TEMPERATURE_LOW): cv.temperature_with_unit,
+            cv.Optional(CONF_TARGET_TEMPERATURE_HIGH): cv.temperature_with_unit,
             cv.Optional(CONF_TARGET_HUMIDITY): cv.percentage_int,
             cv.Exclusive(CONF_FAN_MODE, "fan_mode"): climate.validate_climate_fan_mode,
             cv.Exclusive(
@@ -216,7 +213,7 @@ INITIAL_STATE_SCHEMA = cv.All(
 )
 
 CONFIG_SCHEMA = cv.All(
-    climate.climate_schema(TemplateClimate)
+    climate.climate_schema(TemplateClimate, temperature_unit=True)
     .extend(
         {
             cv.Optional(CONF_SENSOR): cv.use_id(sensor.Sensor),
@@ -290,12 +287,36 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
-    await climate.register_climate(var, config)
+def _sensor_reports_in_the_entity_unit(config: ConfigType) -> None:
+    """A sensor's state is copied as is, so a temperature sensor must report in the climate's unit."""
+    if (sensor_id := config.get(CONF_SENSOR)) is None:
+        return
+    unit = entity_temperature_unit(config)
+    sensor_unit = resolve_inherited_property(sensor_id, CONF_UNIT_OF_MEASUREMENT)
+    if sensor_unit is UNRESOLVED_PROPERTY:
+        _LOGGER.warning(
+            "Could not determine the unit of sensor '%s'; it must report in %s",
+            sensor_id,
+            unit,
+        )
+        return
+    if sensor_unit in TEMPERATURE_UNITS and sensor_unit != unit:
+        raise cv.Invalid(
+            f"'{CONF_SENSOR}' reports in {sensor_unit} but the climate reports in {unit}",
+            path=[CONF_SENSOR],
+        )
 
-    await cg.add_variable(var.set_sensor, config.get(CONF_SENSOR))
+
+FINAL_VALIDATE_SCHEMA = _sensor_reports_in_the_entity_unit
+
+
+async def to_code(config: ConfigType) -> None:
+    var = await cg.new_component(config)
+    await climate.register_climate(
+        var, config, preferences=config[CONF_RESTORE_MODE] == "RESTORE"
+    )
+
+    await cg.add_variable(var.set_temperature_sensor, config.get(CONF_SENSOR))
     await cg.add_variable(var.set_humidity_sensor, config.get(CONF_HUMIDITY_SENSOR))
 
     for key, flag in (
@@ -330,10 +351,14 @@ async def to_code(config: ConfigType) -> None:
 
     climate.set_custom_presets(var, config.get(CONF_CUSTOM_PRESETS, []))
 
-    for key, trigger_getter, arg_type in SET_ACTIONS:
+    for key, arg_type in SET_ACTIONS:
         if (conf := config.get(key)) is not None:
-            await automation.build_automation(
-                getattr(var, trigger_getter)(), [(arg_type, "x")], conf
+            cg.add_define(f"USE_TEMPLATE_CLIMATE_{key.upper()}")
+            args = [(arg_type, "x")]
+            cg.add(
+                getattr(var, f"set_{key}")(
+                    await automation.build_trigger_callback(args, conf, args)
+                )
             )
 
     cg.add(var.set_optimistic(config[CONF_OPTIMISTIC]))
@@ -367,11 +392,11 @@ CLIMATE_TEMPLATE_PUBLISH_ACTION_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.use_id(TemplateClimate),
-            cv.Optional(CONF_CURRENT_TEMPERATURE): cv.templatable(cv.temperature),
+            cv.Optional(CONF_CURRENT_TEMPERATURE): cv.templatable_temperature,
             cv.Optional(CONF_CURRENT_HUMIDITY): cv.templatable(cv.percentage_int),
-            cv.Optional(CONF_TARGET_TEMPERATURE): cv.templatable(cv.temperature),
-            cv.Optional(CONF_TARGET_TEMPERATURE_LOW): cv.templatable(cv.temperature),
-            cv.Optional(CONF_TARGET_TEMPERATURE_HIGH): cv.templatable(cv.temperature),
+            cv.Optional(CONF_TARGET_TEMPERATURE): cv.templatable_temperature,
+            cv.Optional(CONF_TARGET_TEMPERATURE_LOW): cv.templatable_temperature,
+            cv.Optional(CONF_TARGET_TEMPERATURE_HIGH): cv.templatable_temperature,
             cv.Optional(CONF_TARGET_HUMIDITY): cv.templatable(cv.percentage_int),
             cv.Optional(CONF_MODE): cv.templatable(climate.validate_climate_mode),
             cv.Optional(CONF_ACTION): cv.templatable(climate.validate_climate_action),
@@ -400,16 +425,13 @@ automation.register_apply_action(
     "climate.template.publish",
     CLIMATE_TEMPLATE_PUBLISH_ACTION_SCHEMA,
     automation.ApplyField(
-        CONF_CURRENT_TEMPERATURE, "current_temperature = {}", cg.float_
+        CONF_CURRENT_TEMPERATURE,
+        "current_temperature = {}",
+        cg.float_,
+        temperature_in_entity_unit,
     ),
     automation.ApplyField(CONF_CURRENT_HUMIDITY, "current_humidity = {}", cg.float_),
-    automation.ApplyField(CONF_TARGET_TEMPERATURE, "set_target_temperature", cg.float_),
-    automation.ApplyField(
-        CONF_TARGET_TEMPERATURE_LOW, "set_target_temperature_low", cg.float_
-    ),
-    automation.ApplyField(
-        CONF_TARGET_TEMPERATURE_HIGH, "set_target_temperature_high", cg.float_
-    ),
+    *climate.TARGET_TEMPERATURE_APPLY_FIELDS,
     automation.ApplyField(CONF_TARGET_HUMIDITY, "set_target_humidity", cg.float_),
     automation.ApplyField(CONF_MODE, "set_mode", climate.ClimateMode),
     automation.ApplyField(CONF_ACTION, "action = {}", climate.ClimateAction),

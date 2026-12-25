@@ -3,7 +3,7 @@ import esphome.codegen as cg
 from esphome.components import binary_sensor, uart
 import esphome.config_validation as cv
 from esphome.const import CONF_DATA, CONF_UART_ID
-from esphome.core import CORE, ID
+from esphome.core import ID, core_data_accessor
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -40,18 +40,17 @@ CONFIG_SCHEMA = (
 _validate_bus = uart.final_validate_device_schema("uart binary_sensor", require_rx=True)
 
 
-def _one_hub_per_bus(config: ConfigType) -> ConfigType:
+def _one_hub_per_bus(config: ConfigType) -> None:
     """The first matching sensor takes the bytes and clears them, so a sequence that contains
     another on the same bus would leave one of them dead; and the sensors of a bus share the hub
     the first one creates, so only that one can name it and claim the bus's receive side."""
     data = bytes(config[CONF_DATA])
     first = True
-    for other in fv.full_config.get().get("binary_sensor", []):
-        if (
-            other.get("platform") != "uart"
-            or other[CONF_UART_ID] != config[CONF_UART_ID]
-        ):
-            continue
+    for other in fv.platform_entries(
+        domain="binary_sensor",
+        platform="uart",
+        match={CONF_UART_ID: config[CONF_UART_ID]},
+    ):
         if other is config:
             break  # Every sensor before this one on the bus has been seen
         first = False
@@ -68,15 +67,13 @@ def _one_hub_per_bus(config: ConfigType) -> ConfigType:
             )
     if first:
         _validate_bus(config)
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _one_hub_per_bus
 
 
-def _hubs() -> dict[ID, cg.MockObj]:
-    """The hub of each bus, keyed by the bus id."""
-    return CORE.data.setdefault(DOMAIN, {})
+# The hub of each bus, keyed by the bus id
+_hubs = core_data_accessor(DOMAIN, dict[ID, cg.MockObj])
 
 
 async def _hub_for(config: ConfigType) -> cg.MockObj:

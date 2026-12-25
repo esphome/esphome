@@ -1,7 +1,7 @@
 import esphome.codegen as cg
 from esphome.components import alarm_control_panel, binary_sensor
 import esphome.config_validation as cv
-from esphome.const import CONF_BINARY_SENSORS, CONF_INPUT, CONF_RESTORE_MODE
+from esphome.const import CONF_BINARY_SENSORS, CONF_ID, CONF_INPUT, CONF_RESTORE_MODE
 
 from .. import template_ns
 
@@ -115,7 +115,9 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config):
-    var = await alarm_control_panel.new_alarm_control_panel(config)
+    var = await alarm_control_panel.new_alarm_control_panel(
+        config, preferences=config[CONF_RESTORE_MODE] == "RESTORE_DEFAULT_DISARMED"
+    )
     await cg.register_component(var, config)
     # Shared flash table ended by nullptr, so the panel stores only a pointer.
     # requires_code_to_arm needs codes (validate_config) and defaults to false.
@@ -124,8 +126,9 @@ async def to_code(config):
             "alarm_codes", cg.const_char_ptr, [*codes, cg.nullptr]
         )
         cg.add(var.set_codes(table))
-        if CONF_REQUIRES_CODE_TO_ARM in config:
-            cg.add(var.set_requires_code_to_arm(config[CONF_REQUIRES_CODE_TO_ARM]))
+        cg.add_optional(
+            var.set_requires_code_to_arm, config.get(CONF_REQUIRES_CODE_TO_ARM)
+        )
 
     cg.add(var.set_arming_away_time(config[CONF_ARMING_AWAY_TIME]))
     cg.add(var.set_pending_time(config[CONF_PENDING_TIME]))
@@ -142,8 +145,10 @@ async def to_code(config):
         supports_arm_night = True
 
     if sensors := config.get(CONF_BINARY_SENSORS, []):
-        # Initialize FixedVector with the exact number of sensors
-        cg.add(var.init_sensors(len(sensors)))
+        storage = cg.static_storage(
+            config[CONF_ID], template_ns.struct("AlarmSensor"), len(sensors)
+        )
+        cg.add(var.set_sensor_storage(storage))
 
     for sensor in sensors:
         bs = await cg.get_variable(sensor[CONF_INPUT])

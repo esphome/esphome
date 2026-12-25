@@ -157,6 +157,37 @@ def test_package_invalid(packages) -> None:
         CONFIG_SCHEMA(packages)
 
 
+@pytest.mark.parametrize(
+    ("shorthand", "match"),
+    [
+        pytest.param(
+            "someplace://esphome/non-existant-repo/file1.yml@main",
+            "Unknown git domain someplace",
+            id="unknown_domain",
+        ),
+        pytest.param(
+            "github://esphome/file1.yml",
+            "URL is not in expected github://username/name/",
+            id="missing_repo",
+        ),
+        pytest.param(
+            "github://esphome/non-existant-repo/@main",
+            "URL is not in expected github://username/name/",
+            id="missing_file",
+        ),
+        pytest.param(
+            "invalid string, not shorthand",
+            "URL is not in expected github://username/name/",
+            id="not_a_url",
+        ),
+    ],
+)
+def test_package_shorthand_error_names_the_problem(shorthand: str, match: str) -> None:
+    """The shorthand parser's message is kept, not reduced to a generic one."""
+    with pytest.raises(cv.Invalid, match=match):
+        CONFIG_SCHEMA({"pkg": shorthand})
+
+
 def test_package_include(basic_wifi, basic_esphome) -> None:
     """
     Tests the simple case where an independent config present in a package is added to the top-level config as is.
@@ -225,7 +256,7 @@ def test_package_override(basic_wifi, basic_esphome) -> None:
 
 def test_multiple_package_order() -> None:
     """
-    Ensures that mutiple packages are merged in order.
+    Ensures that multiple packages are merged in order.
     """
     config = {
         CONF_PACKAGES: {

@@ -24,10 +24,9 @@
 #endif
 
 // Key-lookup preference backends find stored data by key; their platforms add the
-// USE_PREFERENCE_KEY_LOOKUP define from Python codegen, which enables one-shot reads
-// of stored data by key (the primitive preference key migrations need). Slot-based
-// backends (ESP8266, RP2040) instead allocate a storage slot for every
-// make_preference() call and use the key only as a validity tag on that slot;
+// USE_PREFERENCE_KEY_LOOKUP define from Python codegen, which enables preference key
+// migration. Slot-based backends (ESP8266, RP2040) instead allocate a storage slot for
+// every make_preference() call and use the key only as a validity tag on that slot;
 // migration is not possible there, and key collisions cannot corrupt data.
 
 namespace esphome {
@@ -35,11 +34,18 @@ namespace esphome {
 // The PreferenceBackend method surface, asserted on the alias each platform
 // header binds. save() persists len bytes; load() fills dest only when the
 // stored data exists and matches len. Both report success as their return.
+// ESPPreferenceObject holds the backend by value, so it must be small and
+// copyable; a default-constructed backend is invalid (is_valid() false) and its
+// save(), load() and sync() return false.
 template<typename T>
-concept PreferenceBackendContract = requires(T backend, const uint8_t *src, uint8_t *dest, size_t len) {
-  { backend.save(src, len) } -> std::same_as<bool>;
-  { backend.load(dest, len) } -> std::same_as<bool>;
-};
+concept PreferenceBackendContract =
+    std::copyable<T> && std::default_initializable<T> &&
+    requires(T backend, const T cbackend, const uint8_t *src, uint8_t *dest, size_t len) {
+      { backend.save(src, len) } -> std::same_as<bool>;
+      { backend.load(dest, len) } -> std::same_as<bool>;
+      { backend.sync() } -> std::same_as<bool>;
+      { cbackend.is_valid() } -> std::same_as<bool>;
+    };
 
 #if !defined(USE_ESP32) && !defined(USE_ESP8266) && !defined(USE_RP2) && !defined(USE_LIBRETINY) && \
     !defined(USE_HOST) && !(defined(USE_ZEPHYR) && defined(CONFIG_SETTINGS))
@@ -47,38 +53,40 @@ concept PreferenceBackendContract = requires(T backend, const uint8_t *src, uint
 struct PreferenceBackend {
   bool save(const uint8_t *, size_t) { return false; }
   bool load(uint8_t *, size_t) { return false; }
+  bool sync() { return false; }
+  bool is_valid() const { return false; }
 };
 #endif
 
 using ESPPreferenceBackend = PreferenceBackend;
 static_assert(PreferenceBackendContract<PreferenceBackend>,
               "The platform's preference backend is missing part of the PreferenceBackend surface");
+static_assert(sizeof(PreferenceBackend) <= 8, "Every preference user holds a copy of the backend; keep it small");
 
 class ESPPreferenceObject {
  public:
   ESPPreferenceObject() = default;
-  explicit ESPPreferenceObject(PreferenceBackend *backend) : backend_(backend) {}
+  explicit ESPPreferenceObject(const PreferenceBackend &backend) : backend_(backend) {}
 
   template<typename T> bool save(const T *src) { return this->save(reinterpret_cast<const uint8_t *>(src), sizeof(T)); }
 
   template<typename T> bool load(T *dest) { return this->load(reinterpret_cast<uint8_t *>(dest), sizeof(T)); }
 
   /// Raw save with explicit length, for callers that only know the size at runtime.
-  bool save(const uint8_t *src, size_t len) {
-    if (this->backend_ == nullptr)
-      return false;
-    return this->backend_->save(src, len);
-  }
+  bool save(const uint8_t *src, size_t len) { return this->backend_.save(src, len); }
 
   /// Raw load with explicit length, for callers that only know the size at runtime.
-  bool load(uint8_t *dest, size_t len) {
-    if (this->backend_ == nullptr)
-      return false;
-    return this->backend_->load(dest, len);
-  }
+  bool load(uint8_t *dest, size_t len) { return this->backend_.load(dest, len); }
+
+  /// Write this preference to flash now; ESP8266, RP2040, LibreTiny and host also write the other pending saves.
+  /// False when it is not on flash afterwards: no backend, RTC storage or a write error. Each call can write flash,
+  /// so use it only for rare saves.
+  bool sync() { return this->backend_.sync(); }
 
  protected:
-  PreferenceBackend *backend_{nullptr};
+  // Held by value, so this object allocates nothing (Zephyr's make_preference() still allocates a backend per new key);
+  // copies share the stored data.
+  PreferenceBackend backend_{};
 };
 
 // The preferences manager method surface, asserted in esphome/core/preferences.h
@@ -105,9 +113,10 @@ concept PreferencesContract = requires(T prefs, size_t len, uint32_t type, bool 
 };
 
 // Key-lookup platforms additionally provide load_from_key(), a one-shot read
-// of a stored preference by key; see the key-lookup note at the top of this
-// file. Not part of PreferencesContract, so it is asserted in preferences.h
-// only where USE_PREFERENCE_KEY_LOOKUP is set.
+// of a stored preference by key that migrate_preference() relies on; see the
+// key-lookup note at the top of this file. Not part of PreferencesContract,
+// so it is asserted in preferences.h only where USE_PREFERENCE_KEY_LOOKUP
+// is set.
 template<typename T>
 concept PreferencesKeyLookupContract = requires(T prefs, uint32_t type, uint8_t *data, size_t len) {
   { prefs.load_from_key(type, data, len) } -> std::same_as<bool>;

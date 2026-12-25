@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cstring>
-#include <utility>
 
 #include "esphome/components/spi/spi.h"
 #include "esphome/components/display/display.h"
@@ -49,11 +48,6 @@ static constexpr uint8_t MADCTL_YFLIP = 0x01;        // Mirror the display verti
 static constexpr uint16_t MADCTL_FLIP_FLAG = 0x100;  // controller uses axis flip bits
 
 static constexpr uint8_t DELAY_FLAG = 0xFF;
-// store a 16 bit value in a buffer, big endian.
-static inline void put16_be(uint8_t *buf, uint16_t value) {
-  buf[0] = value >> 8;
-  buf[1] = value;
-}
 
 // Buffer mode, conveniently also the number of bytes in a pixel
 enum PixelMode {
@@ -112,7 +106,7 @@ class MipiSpi : public display::Display,
   void draw_pixel_at(int x, int y, Color color) override {}
   void set_model(const char *model) { this->model_ = model; }
   void set_reset_pin(GPIOPin *reset_pin) { this->reset_pin_ = reset_pin; }
-  void set_enable_pins(std::vector<GPIOPin *> enable_pins) { this->enable_pins_ = std::move(enable_pins); }
+  SLOT_LIST(GPIOPin, enable_pins_, register_enable_pin, MIPI_SPI_ENABLE_PIN_COUNT)
   void set_dc_pin(GPIOPin *dc_pin) { this->dc_pin_ = dc_pin; }
   void set_invert_colors(bool invert_colors) {
     this->invert_colors_ = invert_colors;
@@ -143,23 +137,12 @@ class MipiSpi : public display::Display,
   // reset the display, and write the init sequence
   void setup() override {
     this->spi_setup();
-    if (this->dc_pin_ != nullptr) {
-      this->dc_pin_->setup();
-      this->dc_pin_->digital_write(false);
-    }
+    setup_output_pin(this->dc_pin_, false);
     for (auto *pin : this->enable_pins_) {
-      pin->setup();
-      pin->digital_write(true);
+      setup_output_pin(pin, true);
     }
-    if (this->reset_pin_ != nullptr) {
-      this->reset_pin_->setup();
-      this->reset_pin_->digital_write(true);
-      delay(5);
-      this->reset_pin_->digital_write(false);
-      delay(5);
-      this->reset_pin_->digital_write(true);
-      // required delay after reset is already in the init sequence, don't duplicate
-    }
+    // required delay after reset is already in the init sequence, don't duplicate
+    pulse_reset(this->reset_pin_, {.high_before_ms = 5, .low_ms = 5});
 
     // need to know when the display is ready for SLPOUT command - will be 120ms after reset
     auto when = millis() + 120;
@@ -244,9 +227,9 @@ class MipiSpi : public display::Display,
     char hex_buf[format_hex_pretty_size(MIPI_SPI_MAX_CMD_LOG_BYTES)];
     // Don't spam the log after setup
     if (this->init_sequence_len_ == 0) {
-      esph_log_v(TAG, "Command %02X, length %d, bytes %s", cmd, len, format_hex_pretty_to(hex_buf, bytes, len));
+      esph_log_v(TAG, "Command %02X, length %zu, bytes %s", cmd, len, format_hex_pretty_to(hex_buf, bytes, len));
     } else {
-      esph_log_d(TAG, "Command %02X, length %d, bytes %s", cmd, len, format_hex_pretty_to(hex_buf, bytes, len));
+      esph_log_d(TAG, "Command %02X, length %zu, bytes %s", cmd, len, format_hex_pretty_to(hex_buf, bytes, len));
     }
     if constexpr (BUS_TYPE == BUS_TYPE_QUAD) {
       this->enable();
@@ -367,11 +350,11 @@ class MipiSpi : public display::Display,
     x2 += get_offset_width_();
     y1 += get_offset_height_();
     y2 += get_offset_height_();
-    put16_be(buf, y1);
-    put16_be(buf + 2, y2);
+    put_be16(buf, y1);
+    put_be16(buf + 2, y2);
     this->write_command_(RASET, buf, sizeof buf);
-    put16_be(buf, x1);
-    put16_be(buf + 2, x2);
+    put_be16(buf, x1);
+    put_be16(buf + 2, x2);
     this->write_command_(CASET, buf, sizeof buf);
     if constexpr (BUS_TYPE != BUS_TYPE_QUAD) {
       this->write_command_(WDATA);
@@ -498,7 +481,6 @@ class MipiSpi : public display::Display,
 
   // GPIO pins
   GPIOPin *reset_pin_{nullptr};
-  std::vector<GPIOPin *> enable_pins_{};
   GPIOPin *dc_pin_{nullptr};
 
   // other properties set by configuration

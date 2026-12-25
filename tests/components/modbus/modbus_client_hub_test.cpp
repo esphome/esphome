@@ -7,6 +7,7 @@
 
 #include "common.h"
 #include "esphome/components/modbus/modbus.h"
+#include "esphome/components/modbus_client/modbus_client.h"
 #include "esphome/core/hal.h"
 
 namespace esphome::modbus::testing {
@@ -2544,5 +2545,199 @@ TEST(ModbusClientHubAddress, BroadcastReportsAddressZero) {
   device.set_address(0x05);
   hub.send_next_for_test();
   EXPECT_EQ(device.sent_, BROADCAST_ADDRESS);
+}
+
+// One action, overlapping sends with a moving address: each handler reports its own request's address, not the
+// action's latest stamp. The requests dropped in between cover on_not_sent from the hub.
+TEST(ModbusClientHubRequestAddress, ActionHandlersReportTheirOwnRequestsAddress) {
+  NullUART uart;
+  NoResponseProbeHub hub;
+  hub.set_uart_parent(&uart);
+  hub.setup();
+  modbus_client::ModbusClientSendAction<> action;
+  action.set_parent(&hub);
+  action.set_pdu([]() { return read_pdu(); });
+  static uint8_t target;
+  action.set_target_address([]() -> uint8_t { return target; });
+  // Each handler records the address argument of every firing.
+  static std::vector<uint8_t> sent, answered, failed, unanswered, dropped;
+  for (auto *recorded : {&sent, &answered, &failed, &unanswered, &dropped})
+    recorded->clear();  // statics outlive the test, so --gtest_repeat starts empty
+  action.set_on_sent([](const uint8_t &address, const std::span<const uint8_t> &) { sent.push_back(address); });
+  action.set_on_response([](const uint8_t &address, const std::span<const uint8_t> &,
+                            const std::span<const uint8_t> &) { answered.push_back(address); });
+  action.set_on_error([](const uint8_t &address, const std::span<const uint8_t> &, const ExceptionCode &) {
+    failed.push_back(address);
+  });
+  action.set_on_no_response(
+      [](const uint8_t &address, const std::span<const uint8_t> &) { unanswered.push_back(address); });
+  action.set_on_not_sent([](const uint8_t &address, const std::span<const uint8_t> &) { dropped.push_back(address); });
+  const uint8_t exception_response[] = {0x83, 0x02};
+  auto drop = [&hub](uint8_t address) {
+    hub.clear_tx_queue_for_address(address);
+    hub.sweep_for_test();
+  };
+
+  for (target = 0x02; target <= 0x08; target++)
+    action.play_complex();  // the stamp ends at 0x08, which no handler below may report
+  hub.send_next_for_test();
+  drop(0x05);
+  hub.receive_frame_for_test(0x02, OK_RESPONSE);
+  hub.send_next_for_test();
+  drop(0x06);
+  hub.receive_frame_for_test(0x03, exception_response);
+  hub.send_next_for_test();
+  drop(0x07);
+  hub.timeout_waiting();
+
+  EXPECT_EQ(sent, (std::vector<uint8_t>{0x02, 0x03, 0x04}));
+  EXPECT_EQ(answered, std::vector<uint8_t>{0x02});
+  EXPECT_EQ(failed, std::vector<uint8_t>{0x03});
+  EXPECT_EQ(unanswered, std::vector<uint8_t>{0x04});
+  EXPECT_EQ(dropped, (std::vector<uint8_t>{0x05, 0x06, 0x07}));
+}
+
+// A full queue refuses the send at the door: on_not_sent reports the address of the refused request, also
+// while the action's address moves from one play to the next.
+TEST(ModbusClientHubRequestAddress, FullQueueReportsTheRefusedRequestsAddress) {
+  NullUART uart;
+  NoResponseProbeHub hub;
+  hub.set_uart_parent(&uart);
+  hub.setup();
+  modbus_client::ModbusClientSendAction<> action;
+  action.set_parent(&hub);
+  action.set_pdu([]() { return read_pdu(); });
+  static uint8_t target;
+  action.set_target_address([]() -> uint8_t { return target; });
+  static std::vector<uint8_t> dropped;
+  dropped.clear();
+  action.set_on_not_sent([](const uint8_t &address, const std::span<const uint8_t> &) { dropped.push_back(address); });
+
+  for (target = 1; target <= MODBUS_TX_BUFFER_SIZE; target++)
+    action.play_complex();  // one entry per address fills the queue
+  ASSERT_TRUE(dropped.empty());
+  target = 200;
+  action.play_complex();
+  target = 201;
+  action.play_complex();
+
+  EXPECT_EQ(dropped, (std::vector<uint8_t>{200, 201}));
+}
+
+// The on_no_response handler re-plays the action at 0x03 and the hub refuses it (empty PDU), which reports
+// 0x03 to on_not_sent. The retry lambda that runs after the handler still gets 0x02, the timed-out request.
+TEST(ModbusClientHubRequestAddress, RetryGetsTheTimedOutRequestsAddress) {
+  NullUART uart;
+  NoResponseProbeHub hub;
+  hub.set_uart_parent(&uart);
+  hub.setup();
+  modbus_client::ModbusClientSendAction<> action;
+  action.set_parent(&hub);
+  action.set_pdu([]() { return read_pdu(); });
+  action.set_target_address([]() -> uint8_t { return 0x02; });
+  static uint8_t retry_address;
+  retry_address = 0;
+  action.set_retry([](uint8_t address, std::span<const uint8_t>) {
+    retry_address = address;
+    return false;
+  });
+  static modbus_client::ModbusClientSendAction<> *replayed;
+  replayed = &action;
+  action.set_on_no_response([](const uint8_t &, const std::span<const uint8_t> &) {
+    replayed->set_target_address([]() -> uint8_t { return 0x03; });
+    replayed->set_pdu([]() { return helpers::PduBuffer{}; });
+    replayed->play_complex();
+  });
+  static std::vector<uint8_t> dropped;
+  dropped.clear();
+  action.set_on_not_sent([](const uint8_t &address, const std::span<const uint8_t> &) { dropped.push_back(address); });
+
+  action.play_complex();
+  hub.send_next_for_test();
+  hub.timeout_waiting();
+
+  EXPECT_EQ(dropped, std::vector<uint8_t>{0x03});
+  EXPECT_EQ(retry_address, 0x02);
+  replayed = nullptr;  // action lives on this stack frame
+}
+
+// A typed read delivers the decoded registers to its on_response handler.
+TEST(ModbusClientTypedAction, ReadRegistersResponseDeliversValues) {
+  NullUART uart;
+  NoResponseProbeHub hub;
+  hub.set_uart_parent(&uart);
+  hub.setup();
+  modbus_client::ReadRegistersAction<> action(/*holding=*/true);
+  action.set_parent(&hub);
+  action.set_target_address([]() -> uint8_t { return 0x02; });
+  action.set_start_address([]() -> uint16_t { return 0x100; });
+  action.set_count([]() -> uint16_t { return 2; });
+  static std::vector<uint16_t> values;
+  values.clear();
+  action.set_on_response(
+      [](const std::span<const uint16_t> &registers) { values.assign(registers.begin(), registers.end()); });
+
+  action.play_complex();
+  hub.send_next_for_test();
+  hub.receive_frame_for_test(0x02, OK_RESPONSE);
+
+  EXPECT_EQ(values, (std::vector<uint16_t>{0x002A, 0x0100}));
+}
+
+namespace {
+// Exposes the base fallback's warn-once flag, which only the base on_custom_response() sets.
+class CustomResponseProbeAction : public modbus_client::ReadRegistersAction<> {
+ public:
+  CustomResponseProbeAction() : modbus_client::ReadRegistersAction<>(/*holding=*/true) {}
+  bool base_fallback_ran() const { return this->custom_response_warned_; }
+};
+
+// A reply carrying one register to a two register read, which the dispatch gate diverts.
+constexpr uint8_t SHORT_RESPONSE[] = {0x03, 0x02, 0x00, 0x2A};
+}  // namespace
+
+// A diverted reply to a typed action runs on_custom_response with both PDUs when a handler is set, and the
+// base fallback when none is.
+TEST(ModbusClientTypedAction, DivertedReplyRunsCustomResponseHandlerOrFallback) {
+  static std::vector<uint8_t> request, response;
+  static int handled;
+  for (bool with_handler : {true, false}) {
+    SCOPED_TRACE(with_handler ? "handler set" : "no handler");
+    request.clear();
+    response.clear();
+    handled = 0;
+    NullUART uart;
+    NoResponseProbeHub hub;
+    hub.set_uart_parent(&uart);
+    hub.setup();
+    CustomResponseProbeAction action;
+    action.set_parent(&hub);
+    action.set_target_address([]() -> uint8_t { return 0x02; });
+    action.set_start_address([]() -> uint16_t { return 0x100; });
+    action.set_count([]() -> uint16_t { return 2; });
+    action.set_on_response([](const std::span<const uint16_t> &) { ADD_FAILURE() << "diverted reply decoded"; });
+    if (with_handler) {
+      action.set_on_custom_response(
+          [](const std::span<const uint8_t> &request_pdu, const std::span<const uint8_t> &response_pdu) {
+            handled++;
+            request.assign(request_pdu.begin(), request_pdu.end());
+            response.assign(response_pdu.begin(), response_pdu.end());
+          });
+    }
+
+    action.play_complex();
+    hub.send_next_for_test();
+    hub.receive_frame_for_test(0x02, SHORT_RESPONSE);
+
+    if (with_handler) {
+      EXPECT_EQ(handled, 1);
+      EXPECT_EQ(request, std::vector<uint8_t>(READ_PDU, READ_PDU + sizeof(READ_PDU)));
+      EXPECT_EQ(response, std::vector<uint8_t>(SHORT_RESPONSE, SHORT_RESPONSE + sizeof(SHORT_RESPONSE)));
+      EXPECT_FALSE(action.base_fallback_ran());
+    } else {
+      EXPECT_EQ(handled, 0);
+      EXPECT_TRUE(action.base_fallback_ran());
+    }
+  }
 }
 }  // namespace esphome::modbus::testing

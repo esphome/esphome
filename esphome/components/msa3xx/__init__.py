@@ -1,6 +1,7 @@
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components import i2c
+from esphome.components.const import CONF_ON_DOUBLE_TAP, CONF_ON_TAP
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_CALIBRATION,
@@ -27,10 +28,8 @@ CONF_MSA3XX_ID = "msa3xx_id"
 
 CONF_MIRROR_Z = "mirror_z"
 CONF_ON_ACTIVE = "on_active"
-CONF_ON_DOUBLE_TAP = "on_double_tap"
 CONF_ON_FREEFALL = "on_freefall"
 CONF_ON_ORIENTATION = "on_orientation"
-CONF_ON_TAP = "on_tap"
 
 MODEL_MSA301 = "MSA301"
 MODEL_MSA311 = "MSA311"
@@ -45,6 +44,8 @@ MSA_MODELS = {
     MODEL_MSA301: MSAModels.MSA301,
     MODEL_MSA311: MSAModels.MSA311,
 }
+
+MotionEvent = msa3xx_ns.enum("MotionEvent", True)
 
 MSARange = msa3xx_ns.enum("Range", True)
 MSA_RANGES = MSARange.options("2G", "4G", "8G", "16G", prefix="RANGE_")
@@ -145,39 +146,22 @@ async def to_code(config: ConfigType) -> None:
             )
         )
 
-    # Triggers secton
-
-    if CONF_ON_ORIENTATION in config:
-        await automation.build_automation(
-            var.get_orientation_trigger(),
-            [],
-            config[CONF_ON_ORIENTATION],
-        )
-
-    if CONF_ON_TAP in config:
-        await automation.build_automation(
-            var.get_tap_trigger(),
-            [],
-            config[CONF_ON_TAP],
-        )
-
-    if CONF_ON_DOUBLE_TAP in config:
-        await automation.build_automation(
-            var.get_double_tap_trigger(),
-            [],
-            config[CONF_ON_DOUBLE_TAP],
-        )
-
-    if CONF_ON_ACTIVE in config:
-        await automation.build_automation(
-            var.get_active_trigger(),
-            [],
-            config[CONF_ON_ACTIVE],
-        )
-
-    if CONF_ON_FREEFALL in config:
-        await automation.build_automation(
-            var.get_freefall_trigger(),
-            [],
-            config[CONF_ON_FREEFALL],
-        )
+    # One callback for all motion events; each automation runs only for its own event.
+    for conf_key, event in (
+        (CONF_ON_TAP, MotionEvent.MOTION_EVENT_TAP),
+        (CONF_ON_DOUBLE_TAP, MotionEvent.MOTION_EVENT_DOUBLE_TAP),
+        (CONF_ON_ACTIVE, MotionEvent.MOTION_EVENT_ACTIVE),
+        (CONF_ON_FREEFALL, MotionEvent.MOTION_EVENT_FREEFALL),
+        (CONF_ON_ORIENTATION, MotionEvent.MOTION_EVENT_ORIENTATION),
+    ):
+        if (conf := config.get(conf_key)) is not None:
+            cg.add_define("USE_MSA3XX_MOTION_CALLBACK")
+            await automation.build_callback_automation(
+                var,
+                "add_on_motion_callback",
+                [],
+                conf,
+                params=[(MotionEvent, "event")],
+                forward=[],
+                when=f"event == {event}",
+            )

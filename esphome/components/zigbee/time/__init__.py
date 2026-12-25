@@ -6,13 +6,13 @@ from esphome.core import CORE
 from esphome.types import ConfigType
 
 from .. import consume_endpoint
-from ..const import zigbee_ns
+from ..const import CONF_ZIGBEE_ID, ZigbeeComponent, zigbee_ns
 from ..const_esp32 import ROLE
-from ..const_zephyr import CONF_ZIGBEE_ID
+from ..endpoints_zephyr import endpoint_ids
 from ..zigbee_ep_esp32 import add_clusters_to_first_ep, get_first_ep_num
 from ..zigbee_zephyr import (
     ZigbeeClusterDesc,
-    ZigbeeComponent,
+    add_zcl_device_handler,
     get_slot_index,
     zigbee_assign,
     zigbee_new_attr_list,
@@ -53,7 +53,7 @@ CONFIG_SCHEMA = cv.All(
                 CONF_UPDATE_INTERVAL,
                 nrf52="1s",
                 esp32="15min",
-            ): cv.update_interval,  # override default from TIME_SCHEMA. Remove once nrf52 implementation is aligned.
+            ): cv.poll_update_interval,  # override default from TIME_SCHEMA. Remove once nrf52 implementation is aligned.
         }
     ).extend(cv.COMPONENT_SCHEMA),
     _validate_zigbee_time,
@@ -65,13 +65,13 @@ async def to_code(config: ConfigType) -> None:
         CORE.add_job(_add_time_zephyr, config)
     if CORE.is_esp32:
         zb = await cg.get_variable(config[CONF_ZIGBEE_ID])
-        var = cg.new_Pvariable(config[CONF_ID], zb, get_first_ep_num())
-        await cg.register_component(var, config)
+        var = await cg.new_component(config, zb, get_first_ep_num())
         await time_.register_time(var, config)
 
 
 async def _add_time_zephyr(config: ConfigType) -> None:
     slot_index = get_slot_index()
+    ep_id = endpoint_ids().allocate()
 
     # Create unique names for this sensor's variables based on slot index
     prefix = f"zigbee_ep{slot_index + 1}"
@@ -103,6 +103,7 @@ async def _add_time_zephyr(config: ConfigType) -> None:
         0,
         clusters,
         slot_index,
+        ep_id,
         "ZB_HA_CUSTOM_ATTR_DEVICE_ID",
     )
 
@@ -111,6 +112,7 @@ async def _add_time_zephyr(config: ConfigType) -> None:
     await time_.register_time(var, config)
     await cg.register_component(var, config)
 
-    cg.add(var.set_endpoint(slot_index + 1))
+    cg.add(var.set_endpoint(ep_id))
     cg.add(var.set_cluster_attributes(time_attrs))
     await cg.register_parented(var, config[CONF_ZIGBEE_ID])
+    await add_zcl_device_handler(config, var, ep_id)

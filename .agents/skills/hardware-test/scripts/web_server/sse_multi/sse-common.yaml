@@ -1,0 +1,118 @@
+# Shared entities for the multi-session /events test: six counter sensors (200-500 ms), two large text
+# sensors (Mid ~660 B JSON, over the ESP8266 512 B stack buffer; Big ~1.5 kB, over the 1024 B buffer elsewhere),
+# a heap / stack / allocation probe every 2 s.
+substitutions:
+  i200: 200ms
+  i250: 250ms
+  i300: 300ms
+  i350: 350ms
+  i400: 400ms
+  i500: 500ms
+
+esphome:
+  name: ${name}
+  includes:
+    - alloc_hook.h
+    - alloc_hook.cpp
+
+logger:
+  level: DEBUG
+  logs:
+    sensor: INFO
+    text_sensor: INFO
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+
+api:
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+
+globals:
+  - id: min_free
+    type: uint32_t
+    initial_value: "0xFFFFFFFF"
+
+interval:
+  - interval: 100ms
+    then:
+      - lambda: |-
+          uint32_t f = probe_free_heap();
+          if (f < id(min_free)) id(min_free) = f;
+  - interval: 2s
+    then:
+      - lambda: |-
+          ESP_LOGI("probe", "free=%u min=%u sysmin=%u blk=%u stack=%u allocs=%u",
+                   (unsigned) probe_free_heap(), (unsigned) id(min_free), (unsigned) probe_sys_min_heap(),
+                   (unsigned) probe_largest_block(), (unsigned) probe_min_stack(), (unsigned) g_alloc_count);
+
+sensor:
+  - platform: template
+    name: c200
+    update_interval: ${i200}
+    accuracy_decimals: 0
+    lambda: |-
+      static uint32_t n = 0;
+      return n++;
+  - platform: template
+    name: c250
+    update_interval: ${i250}
+    accuracy_decimals: 0
+    lambda: |-
+      static uint32_t n = 0;
+      return n++;
+  - platform: template
+    name: c300
+    update_interval: ${i300}
+    accuracy_decimals: 0
+    lambda: |-
+      static uint32_t n = 0;
+      return n++;
+  - platform: template
+    name: c350
+    update_interval: ${i350}
+    accuracy_decimals: 0
+    lambda: |-
+      static uint32_t n = 0;
+      return n++;
+  - platform: template
+    name: c400
+    update_interval: ${i400}
+    accuracy_decimals: 0
+    lambda: |-
+      static uint32_t n = 0;
+      return n++;
+  - platform: template
+    name: c500
+    update_interval: ${i500}
+    accuracy_decimals: 0
+    lambda: |-
+      static uint32_t n = 0;
+      return n++;
+
+text_sensor:
+  - platform: template
+    name: Mid
+    update_interval: 1s
+    lambda: |-
+      static uint32_t n = 0;
+      std::string s = std::to_string(n++) + ":";
+      s.append(300 - s.size(), 'm');
+      return s;
+  - platform: template
+    name: Big
+    update_interval: 2s
+    lambda: |-
+      static uint32_t n = 0;
+      std::string s = std::to_string(n++) + ":";
+      s.append(700 - s.size(), 'b');
+      return s;
+
+switch:
+  - platform: template
+    name: Relay
+    optimistic: true

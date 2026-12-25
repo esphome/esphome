@@ -3,7 +3,7 @@ import importlib
 import pkgutil
 from typing import Any
 
-from esphome import automation, core, pins
+from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import display, spi
 from esphome.components.display import CONF_SHOW_TEST_CARD, validate_rotation
@@ -42,11 +42,7 @@ from esphome.const import (
 )
 from esphome.cpp_generator import RawExpression
 
-from . import (  # pylint: disable=unused-import
-    FILTER_SOURCE_FILES,  # noqa: F401
-    models,
-    register_sources,
-)
+from . import models, register_enable_pin, register_sources
 
 AUTO_LOAD = ["split_buffer"]
 DEPENDENCIES = ["spi"]
@@ -127,8 +123,10 @@ def model_schema(config):
         {
             cv.Optional(CONF_ROTATION, default=0): validate_rotation,
             cv.Required(CONF_MODEL): cv.one_of(model.name, upper=True),
-            cv.Optional(CONF_UPDATE_INTERVAL, default=cv.UNDEFINED): cv.All(
-                update_interval, cv.Range(min=minimum_update_interval)
+            cv.Optional(
+                CONF_UPDATE_INTERVAL, default=cv.UNDEFINED
+            ): cv.time_period_range(
+                cv.poll_update_interval, min=minimum_update_interval
             ),
             cv.Optional(CONF_TRANSFORM): cv.Schema(
                 {
@@ -146,13 +144,12 @@ def model_schema(config):
             cv.GenerateID(): cv.declare_id(class_name),
             cv.GenerateID(CONF_INIT_SEQUENCE_ID): cv.declare_id(cg.uint8),
             cv_dimensions(CONF_DIMENSIONS): dimension_schema(model),
-            model.option(CONF_ENABLE_PIN): cv.ensure_list(pins.gpio_output_pin_schema),
+            **display.enable_pin_schema(model, config),
             model.option(CONF_INIT_SEQUENCE, cv.UNDEFINED): cv.ensure_list(
                 map_sequence
             ),
-            model.option(CONF_RESET_DURATION, cv.UNDEFINED): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(max=core.TimePeriod(milliseconds=500)),
+            model.option(CONF_RESET_DURATION, cv.UNDEFINED): cv.time_period_range(
+                cv.positive_time_period_milliseconds, max="500ms"
             ),
             **model.get_config_options(),
         }
@@ -253,9 +250,8 @@ async def to_code(config):
     await display.add_writer(var, config)
     await cg.add_pin(var.set_reset_pin, config.get(CONF_RESET_PIN))
     await cg.add_pin(var.set_busy_pin, config.get(CONF_BUSY_PIN))
-    if enable_pin := config.get(CONF_ENABLE_PIN):
-        enable = [await cg.gpio_pin_expression(pin) for pin in enable_pin]
-        cg.add(var.set_enable_pins(enable))
+    for pin in config.get(CONF_ENABLE_PIN, ()):
+        cg.add(register_enable_pin(var, await cg.gpio_pin_expression(pin)))
     cg.add(var.set_full_update_every(config[CONF_FULL_UPDATE_EVERY]))
     cg.add_optional(var.set_reset_duration, config.get(CONF_RESET_DURATION))
     if transform := config.get(CONF_TRANSFORM):

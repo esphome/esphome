@@ -1,7 +1,8 @@
+from collections.abc import Callable
+
 from esphome import automation
 from esphome.automation import maybe_simple_id
 import esphome.codegen as cg
-from esphome.components import mqtt, web_server
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_DIRECTION,
@@ -28,16 +29,16 @@ from esphome.const import (
     CONF_SPEED_LEVEL_COMMAND_TOPIC,
     CONF_SPEED_LEVEL_STATE_TOPIC,
     CONF_SPEED_STATE_TOPIC,
-    CONF_TRIGGER_ID,
-    CONF_WEB_SERVER,
 )
-from esphome.core import CORE, CoroPriority, coroutine_with_priority
+from esphome.core import CORE, CoroPriority, coroutine_with_priority, entity_helpers
 from esphome.core.entity_helpers import (
     entity_duplicate_validator,
+    mqtt_component_class,
     queue_entity_register,
     setup_entity,
 )
-from esphome.cpp_generator import MockObj
+from esphome.cpp_generator import Expression, MockObj
+from esphome.types import ConfigType, SafeExpType
 
 DOMAIN = "fan"
 IS_PLATFORM_COMPONENT = True
@@ -59,33 +60,17 @@ RESTORE_MODES = FanRestoreMode.options(
     "RESTORE_INVERTED_DEFAULT_ON",
 )
 
-# Actions
-CycleSpeedAction = fan_ns.class_("CycleSpeedAction", automation.Action)
-
-FanTurnOnTrigger = fan_ns.class_("FanTurnOnTrigger", automation.Trigger.template())
-FanTurnOffTrigger = fan_ns.class_("FanTurnOffTrigger", automation.Trigger.template())
-FanDirectionSetTrigger = fan_ns.class_(
-    "FanDirectionSetTrigger", automation.Trigger.template(FanDirection)
-)
-FanOscillatingSetTrigger = fan_ns.class_(
-    "FanOscillatingSetTrigger", automation.Trigger.template(cg.bool_)
-)
-FanSpeedSetTrigger = fan_ns.class_(
-    "FanSpeedSetTrigger", automation.Trigger.template(cg.int_)
-)
-FanPresetSetTrigger = fan_ns.class_(
-    "FanPresetSetTrigger", automation.Trigger.template(cg.StringRef)
-)
-
 _FAN_SCHEMA = (
-    cv.ENTITY_BASE_SCHEMA.extend(web_server.WEBSERVER_SORTING_SCHEMA)
+    cv.ENTITY_BASE_SCHEMA.extend(entity_helpers.WEBSERVER_SORTING_SCHEMA)
     .extend(cv.MQTT_COMMAND_COMPONENT_SCHEMA)
     .extend(
         {
             cv.Optional(CONF_RESTORE_MODE, default="ALWAYS_OFF"): cv.enum(
                 RESTORE_MODES, upper=True, space="_"
             ),
-            cv.OnlyWith(CONF_MQTT_ID, "mqtt"): cv.declare_id(mqtt.MQTTFanComponent),
+            cv.OnlyWith(CONF_MQTT_ID, "mqtt"): cv.declare_id(
+                mqtt_component_class("MQTTFanComponent")
+            ),
             cv.Optional(CONF_DIRECTION_STATE_TOPIC): cv.All(
                 cv.requires_component("mqtt"), cv.publish_topic
             ),
@@ -111,40 +96,12 @@ _FAN_SCHEMA = (
                 cv.requires_component("mqtt"), cv.subscribe_topic
             ),
             cv.Optional(CONF_ON_STATE): automation.validate_automation(),
-            cv.Optional(CONF_ON_TURN_ON): automation.validate_automation(
-                {
-                    cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(FanTurnOnTrigger),
-                }
-            ),
-            cv.Optional(CONF_ON_TURN_OFF): automation.validate_automation(
-                {
-                    cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(FanTurnOffTrigger),
-                }
-            ),
-            cv.Optional(CONF_ON_DIRECTION_SET): automation.validate_automation(
-                {
-                    cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(
-                        FanDirectionSetTrigger
-                    ),
-                }
-            ),
-            cv.Optional(CONF_ON_OSCILLATING_SET): automation.validate_automation(
-                {
-                    cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(
-                        FanOscillatingSetTrigger
-                    ),
-                }
-            ),
-            cv.Optional(CONF_ON_SPEED_SET): automation.validate_automation(
-                {
-                    cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(FanSpeedSetTrigger),
-                }
-            ),
-            cv.Optional(CONF_ON_PRESET_SET): automation.validate_automation(
-                {
-                    cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(FanPresetSetTrigger),
-                }
-            ),
+            cv.Optional(CONF_ON_TURN_ON): automation.validate_automation(),
+            cv.Optional(CONF_ON_TURN_OFF): automation.validate_automation(),
+            cv.Optional(CONF_ON_DIRECTION_SET): automation.validate_automation(),
+            cv.Optional(CONF_ON_OSCILLATING_SET): automation.validate_automation(),
+            cv.Optional(CONF_ON_SPEED_SET): automation.validate_automation(),
+            cv.Optional(CONF_ON_PRESET_SET): automation.validate_automation(),
         }
     )
 )
@@ -185,6 +142,10 @@ _PRESET_MODES_SCHEMA = cv.All(
 )
 
 
+# speed_count_ is a uint16_t in FanTraits
+validate_speed_count = cv.int_range(min=1, max=65535)
+
+
 def validate_preset_modes(value):
     # Check against defined schema
     value = _PRESET_MODES_SCHEMA(value)
@@ -221,14 +182,33 @@ def set_preset_modes(var: MockObj, preset_modes: list[str]) -> None:
         cg.add(var.set_supported_preset_modes_static(table, len(preset_modes)))
 
 
-# The edge and set triggers keep their classes; each tracks the previous value.
-_TRIGGER_AUTOMATIONS = (
-    (CONF_ON_TURN_ON, []),
-    (CONF_ON_TURN_OFF, []),
-    (CONF_ON_DIRECTION_SET, [(FanDirection, "x")]),
-    (CONF_ON_OSCILLATING_SET, [(cg.bool_, "x")]),
-    (CONF_ON_SPEED_SET, [(cg.int_, "x")]),
-    (CONF_ON_PRESET_SET, [(cg.StringRef, "x")]),
+def _set_automation(
+    conf_key: str, type_: SafeExpType, value: Callable[[MockObj], Expression]
+) -> automation.GroupedAutomation:
+    return automation.GroupedAutomation(
+        conf_key, value, automation.CHANGE_TRIGGER.changed, args=[(type_, "x")]
+    )
+
+
+# Run in this order, each key's automations in config order. The last values start at zero, as the fan's own do.
+_CHANGE_AUTOMATIONS = (
+    automation.GroupedAutomation(
+        CONF_ON_TURN_ON, lambda fan: fan.state, automation.CHANGE_TRIGGER.entered
+    ),
+    automation.GroupedAutomation(
+        CONF_ON_TURN_OFF, lambda fan: fan.state, automation.CHANGE_TRIGGER.left
+    ),
+    _set_automation(CONF_ON_DIRECTION_SET, FanDirection, lambda fan: fan.direction),
+    _set_automation(CONF_ON_OSCILLATING_SET, cg.bool_, lambda fan: fan.oscillating),
+    _set_automation(CONF_ON_SPEED_SET, cg.int_, lambda fan: fan.speed),
+    automation.GroupedAutomation(
+        CONF_ON_PRESET_SET,
+        lambda fan: fan.get_preset_mode(),
+        # Compared as text through a 4-byte pointer copy; the automation gets the StringRef
+        lambda last, preset: automation.CHANGE_TRIGGER.changed(last, preset.c_str()),
+        last_type=cg.const_char_ptr,
+        args=[(cg.StringRef, "x")],
+    ),
 )
 
 
@@ -236,10 +216,8 @@ _TRIGGER_AUTOMATIONS = (
 async def setup_fan_core_(var, config):
     cg.add(var.set_restore_mode(config[CONF_RESTORE_MODE]))
 
-    if (mqtt_id := config.get(CONF_MQTT_ID)) is not None:
-        mqtt_ = cg.new_Pvariable(mqtt_id, var)
-        await mqtt.register_mqtt_component(mqtt_, config)
-
+    mqtt_ = await entity_helpers.setup_entity_integrations(var, config)
+    if mqtt_ is not None:
         if (
             direction_state_topic := config.get(CONF_DIRECTION_STATE_TOPIC)
         ) is not None:
@@ -273,17 +251,24 @@ async def setup_fan_core_(var, config):
         if (speed_command_topic := config.get(CONF_SPEED_COMMAND_TOPIC)) is not None:
             cg.add(mqtt_.set_custom_speed_command_topic(speed_command_topic))
 
-    if web_server_config := config.get(CONF_WEB_SERVER):
-        await web_server.add_entity_config(var, web_server_config)
-
     for conf in config.get(CONF_ON_STATE, []):
         await automation.build_parent_callback_automation(
             var, "add_on_state_callback", (Fan.operator("ptr"), "x"), conf
         )
-    await automation.build_trigger_automations(var, config, _TRIGGER_AUTOMATIONS)
+    await automation.build_grouped_callback_automations(
+        var, config, "add_on_state_callback", _CHANGE_AUTOMATIONS
+    )
 
 
-async def register_fan(var, config):
+async def register_fan(
+    var: MockObj, config: ConfigType, *, preferences: bool = True
+) -> None:
+    """Register a fan; pass preferences=False when it never calls restore_state_().
+
+    restore_state_() creates the preference for every restore mode, NO_RESTORE included.
+    """
+    if preferences:
+        cg.add_define("USE_FAN_PREFERENCES")
     if not CORE.has_id(config[CONF_ID]):
         var = cg.Pvariable(config[CONF_ID], var)
     queue_entity_register("fan", config)
@@ -291,9 +276,11 @@ async def register_fan(var, config):
     await setup_fan_core_(var, config)
 
 
-async def new_fan(config, *args):
+async def new_fan(
+    config: ConfigType, *args: SafeExpType, preferences: bool = True
+) -> MockObj:
     var = cg.new_Pvariable(config[CONF_ID], *args)
-    await register_fan(var, config)
+    await register_fan(var, config, preferences=preferences)
     return var
 
 
@@ -328,7 +315,7 @@ automation.register_apply_action(
 
 @automation.register_action(
     "fan.cycle_speed",
-    CycleSpeedAction,
+    automation.ApplyAction,
     maybe_simple_id(
         {
             cv.Required(CONF_ID): cv.use_id(Fan),
@@ -338,11 +325,9 @@ automation.register_apply_action(
     synchronous=True,
 )
 async def fan_cycle_speed_to_code(config, action_id, template_arg, args):
-    paren = await cg.get_variable(config[CONF_ID])
-    var = cg.new_Pvariable(action_id, template_arg, paren)
-    template_ = await cg.templatable(config[CONF_OFF_SPEED_CYCLE], args, cg.bool_)
-    cg.add(var.set_no_off_cycle(template_))
-    return var
+    paren = automation.parent_ref(await cg.get_variable(config[CONF_ID]))
+    text = str(cg.statement(fan_ns.cycle_speed(paren, config[CONF_OFF_SPEED_CYCLE])))
+    return automation.apply_statements_action(action_id, template_arg, args, [text])
 
 
 FAN_CONDITION_SCHEMA = automation.maybe_simple_id(

@@ -10,7 +10,6 @@
 namespace esphome::water_heater {
 
 class WaterHeater;
-struct WaterHeaterCallInternal;
 
 #define LOG_WATER_HEATER(prefix, type, obj) log_entity_header(TAG, prefix, LOG_STR_LITERAL(type), (obj))
 
@@ -66,8 +65,6 @@ struct SavedWaterHeaterState {
 } __attribute__((packed));
 
 class WaterHeaterCall {
-  friend struct WaterHeaterCallInternal;
-
  public:
   WaterHeaterCall() : parent_(nullptr) {}
 
@@ -116,16 +113,6 @@ class WaterHeaterCall {
 
 struct WaterHeaterCallInternal : public WaterHeaterCall {
   WaterHeaterCallInternal(WaterHeater *parent) : WaterHeaterCall(parent) {}
-
-  WaterHeaterCallInternal &set_from_restore(const WaterHeaterCall &restore) {
-    this->mode_ = restore.mode_;
-    this->target_temperature_ = restore.target_temperature_;
-    this->target_temperature_low_ = restore.target_temperature_low_;
-    this->target_temperature_high_ = restore.target_temperature_high_;
-    this->state_ = restore.state_;
-    this->state_mask_ = restore.state_mask_;
-    return *this;
-  }
 };
 
 class WaterHeaterTraits {
@@ -234,8 +221,10 @@ class WaterHeater : public EntityBase {
   /// Log the traits of this water heater for dump_config().
   void dump_traits_(const char *tag);
 
+#ifdef USE_WATER_HEATER_PREFERENCES
   /// Restore the state of the water heater, call this from your setup() method.
   optional<WaterHeaterCall> restore_state_();
+#endif
 
   /// Set the mode of the water heater. Should only be called from control().
   void set_mode_(WaterHeaterMode mode) { this->mode_ = mode; }
@@ -252,13 +241,7 @@ class WaterHeater : public EntityBase {
   /// Set the state flags. Should only be called from control().
   void set_state_(uint32_t state) { this->state_ = state; }
   /// Set or clear a state flag. Should only be called from control().
-  void set_state_flag_(uint32_t flag, bool value) {
-    if (value) {
-      this->state_ |= flag;
-    } else {
-      this->state_ &= ~flag;
-    }
-  }
+  void set_state_flag_(uint32_t flag, bool value) { assign_bits(this->state_, flag, value); }
 
   WaterHeaterMode mode_{WATER_HEATER_MODE_OFF};
   float current_temperature_{NAN};
@@ -273,7 +256,9 @@ class WaterHeater : public EntityBase {
   float visual_target_temperature_step_override_{NAN};
 #endif
 
+#ifdef USE_WATER_HEATER_PREFERENCES
   ESPPreferenceObject pref_;
+#endif
 };
 
 /// Convert the given WaterHeaterMode to a human-readable string for logging.

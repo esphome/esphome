@@ -110,8 +110,7 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     spkr = await cg.get_variable(config[CONF_OUTPUT_SPEAKER])
 
@@ -124,8 +123,12 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_task_stack_in_psram(True))
         psram.request_external_task_stack()
 
-    # Initialize FixedVector with exact count of source speakers
-    cg.add(var.init_source_speakers(len(config[CONF_SOURCE_SPEAKERS])))
+    storage = cg.static_storage(
+        config[CONF_ID],
+        SourceSpeaker.operator("ptr"),
+        len(config[CONF_SOURCE_SPEAKERS]),
+    )
+    cg.add(var.set_source_speaker_storage(storage))
 
     for speaker_config in config[CONF_SOURCE_SPEAKERS]:
         source_speaker = cg.new_Pvariable(speaker_config[CONF_ID])

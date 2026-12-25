@@ -43,6 +43,16 @@ esphome:
           id: yard_sprinkler_ctrlr
           valve_number: !lambda return 1;
           run_duration: !lambda return 120;
+      - sprinkler.set_divider:
+          id: yard_sprinkler_ctrlr
+          divider: !lambda return 3;
+      - sprinkler.set_repeat:
+          id: yard_sprinkler_ctrlr
+          repeat: !lambda return 1;
+      - sprinkler.start_single_valve:
+          id: yard_sprinkler_ctrlr
+          valve_number: !lambda return 1;
+          run_duration: !lambda return 240;
 
 switch:
   - platform: template
@@ -81,6 +91,7 @@ sprinkler:
     main_switch: Garden Sprinklers
     auto_advance_switch: Garden Sprinklers Auto Advance
     reverse_switch: Garden Sprinklers Reverse
+    multiplier_number: Garden Multiplier
     valve_overlap: 5s
     valves:
       - valve_switch: Garden Valve 0

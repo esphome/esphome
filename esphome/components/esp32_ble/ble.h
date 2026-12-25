@@ -14,6 +14,9 @@
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
+#ifdef USE_ESP32_BLE_SWITCH
+#include "esphome/components/switch/switch.h"
+#endif
 
 #include "ble_event.h"
 #include "esphome/core/lock_free_queue.h"
@@ -27,13 +30,28 @@
 
 namespace esphome::esp32_ble {
 
-// Maximum size of the BLE event queue
-// Increased to absorb the ring buffer capacity from esp32_ble_tracker
-#ifdef USE_PSRAM
-static constexpr uint8_t MAX_BLE_QUEUE_SIZE = 100;  // 64 + 36 (ring buffer size with PSRAM)
+// Set by esp32_ble/__init__.py
+static constexpr uint8_t MAX_BLE_QUEUE_SIZE = ESPHOME_ESP32_BLE_QUEUE_SIZE;
+#ifdef USE_ESP32_VARIANT_ESP32
+// The queue and pool slot arrays go to the 32-bit-only IRAM heap when it has room
+static constexpr bool BLE_QUEUE_HEAP_SLOTS = true;
 #else
-static constexpr uint8_t MAX_BLE_QUEUE_SIZE = 88;  // 64 + 24 (ring buffer size without PSRAM)
+static constexpr bool BLE_QUEUE_HEAP_SLOTS = false;
 #endif
+#ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
+// Pooled events live in the 32-bit-only IRAM heap too, and are only ever copied in and out
+using PooledBLEEvent = BLEEventWords;
+static constexpr EventPoolStorage BLE_EVENT_POOL_STORAGE = EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY;
+#else
+using PooledBLEEvent = BLEEvent;
+static constexpr EventPoolStorage BLE_EVENT_POOL_STORAGE = BLE_QUEUE_HEAP_SLOTS
+                                                               ? EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY_SLOTS
+                                                               : EventPoolStorage::EVENT_POOL_STORAGE_INLINE;
+#endif
+// Handlers can be slower than the stack refills the queue (VERY_VERBOSE UART logs, heavy GATT traffic)
+static constexpr uint8_t MAX_EVENTS_PER_LOOP = 32;
+// Loop passes that empty a full queue
+static constexpr uint8_t FULL_QUEUE_DRAIN_PASSES = (MAX_BLE_QUEUE_SIZE + MAX_EVENTS_PER_LOOP - 1) / MAX_EVENTS_PER_LOOP;
 
 inline uint64_t ble_addr_to_uint64(const esp_bd_addr_t address) {
   uint64_t u = 0;
@@ -104,6 +122,10 @@ class ESP32BLE final : public Component {
 
   void enable() { this->request_state_(true); }
   void disable() { this->request_state_(false); }
+  void set_enabled(bool enabled) { this->request_state_(enabled); }
+#ifdef USE_ESP32_BLE_SWITCH
+  SUB_SWITCH(enabled)
+#endif
   ESPHOME_ALWAYS_INLINE bool is_active() { return this->state_ == BLE_COMPONENT_STATE_ACTIVE; }
   void setup() override;
   void loop() override;
@@ -112,6 +134,10 @@ class ESP32BLE final : public Component {
   void get_mac_msb_first(uint8_t out[MAC_ADDRESS_SIZE]) const;
   float get_setup_priority() const override;
   void set_name(const char *name) { this->name_ = name; }
+  // BLE device names are limited to 20 bytes (UTF-8)
+  static constexpr size_t DEVICE_NAME_BUFFER_SIZE = 21;
+  /// The device name; written to `buffer` unless the configured name is used as is.
+  const char *device_name(char *buffer) const;
 
 #ifdef USE_ESP32_BLE_ADVERTISING
   /** Request advertising on behalf of a component.
@@ -131,6 +157,9 @@ class ESP32BLE final : public Component {
   void advertising_set_service_data_and_name(std::span<const uint8_t> data, bool include_name);
   void advertising_add_service_uuid(ESPBTUUID uuid);
   void advertising_remove_service_uuid(ESPBTUUID uuid);
+  /// Keep `uuid` and the service data alone in the advertising packet; applies on the next refresh.
+  void advertising_set_priority_uuid(ESPBTUUID uuid);
+  void advertising_clear_priority_uuid();
   void advertising_register_raw_advertisement_callback(std::function<void(bool)> &&callback);
 #endif
 
@@ -174,19 +203,40 @@ class ESP32BLE final : public Component {
   // Other non-ACTIVE states (e.g. OFF, DISABLED) are currently treated as no-ops.
   void __attribute__((noinline)) loop_handle_state_transition_not_active_();
 
+  uint8_t *conn_param_failed_slot_(const uint8_t *bda);
+  void forget_conn_param_failure_(const uint8_t *bda);
+
   bool ble_setup_();
   bool ble_dismantle_();
   void request_state_(bool enable);
   // Drop what the old stack queued; the next stack reuses the same interface ids.
   void drain_ble_events_() {
-    BLEEvent *ble_event;
+    PooledBLEEvent *ble_event;
     while ((ble_event = this->ble_events_.pop()) != nullptr) {
+#ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
+      BLEEvent dropped(*ble_event);  // owns and frees the heap data
+#endif
       this->ble_event_pool_.release(ble_event);
     }
     this->ble_events_.get_and_reset_dropped_count();
   }
+  ESPHOME_ALWAYS_INLINE void advertising_loop_() {
+#ifdef USE_ESP32_BLE_ADVERTISING
+    this->advertising_deferred_passes_ = 0;
+    if (this->advertising_ != nullptr)
+      this->advertising_->loop();
+#endif
+  }
 #ifdef USE_ESP32_BLE_ADVERTISING
   void advertising_init_();
+  void advertising_cancel_start_() {
+    this->advertising_deferred_passes_ = 0;
+    if (this->advertising_ != nullptr)
+      this->advertising_->cancel_start();
+  }
+  bool advertising_start_pending_() const {
+    return this->advertising_ != nullptr && this->advertising_->is_start_pending();
+  }
 #endif
 
   // BLE uses the core wake_loop_threadsafe() mechanism to wake the main event loop
@@ -196,6 +246,8 @@ class ESP32BLE final : public Component {
 
  private:
   template<typename... Args> friend void enqueue_ble_event(Args... args);
+  // Out of line: the atomic add is a compare-and-swap loop on Xtensa, shared by every enqueue path
+  static void count_dropped_event() __attribute__((noinline));
 
 #ifdef ESPHOME_ESP32_BLE_GAP_EVENT_HANDLER_COUNT
   StaticCallbackManager<ESPHOME_ESP32_BLE_GAP_EVENT_HANDLER_COUNT,
@@ -221,14 +273,14 @@ class ESP32BLE final : public Component {
 #endif
 
   // Large objects (size depends on template parameters, but typically aligned to 4 bytes)
-  esphome::LockFreeQueue<BLEEvent, MAX_BLE_QUEUE_SIZE> ble_events_;
+  esphome::LockFreeQueue<PooledBLEEvent, MAX_BLE_QUEUE_SIZE, BLE_QUEUE_HEAP_SLOTS> ble_events_;
   // Pool sized to queue capacity (SIZE-1) because LockFreeQueue<T,N> is a ring
   // buffer that holds N-1 elements (one slot distinguishes full from empty).
   // This guarantees allocate() returns nullptr before push() can fail, which:
   //  1. Prevents leaking a pool slot (the Nth allocate succeeds but push fails)
   //  2. Avoids needing release() on the producer path after a failed push(),
   //     preserving the SPSC contract on the pool's internal free list
-  esphome::EventPool<BLEEvent, MAX_BLE_QUEUE_SIZE - 1> ble_event_pool_;
+  esphome::EventPool<PooledBLEEvent, MAX_BLE_QUEUE_SIZE - 1, BLE_EVENT_POOL_STORAGE> ble_event_pool_;
 
   // 4-byte aligned members
 #ifdef USE_ESP32_BLE_ADVERTISING
@@ -244,8 +296,11 @@ class ESP32BLE final : public Component {
   esp_ble_io_cap_t io_cap_{ESP_IO_CAP_NONE};          // 1 byte (uint8_t typedef)
   BLEComponentState state_{BLE_COMPONENT_STATE_OFF};  // 1 byte (uint8_t enum)
   bool enable_on_boot_{};                             // 1 byte
+  // Peers already warned about a failed conn param update, one per connection; all-zero is free
+  esp_bd_addr_t conn_param_failed_bdas_[USE_ESP32_BLE_MAX_CONNECTIONS]{};
 #ifdef USE_ESP32_BLE_ADVERTISING
-  uint8_t advertising_ref_count_{0};  // 1 byte, number of components requesting advertising
+  uint8_t advertising_ref_count_{0};        // 1 byte, number of components requesting advertising
+  uint8_t advertising_deferred_passes_{0};  // 1 byte, budget-cut passes the pending start has waited
 #endif
 
 #ifdef ESPHOME_ESP32_BLE_EXTENDED_AUTH_PARAMS

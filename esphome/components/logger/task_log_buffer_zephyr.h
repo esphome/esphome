@@ -6,12 +6,12 @@
 #include "esphome/core/helpers.h"
 #include <zephyr/sys/mpsc_pbuf.h>
 
+#include "log_buffer.h"
+#include "task_log_message.h"
+
 namespace esphome::logger {
 
-// "0x" + 2 hex digits per byte + '\0'
-static constexpr size_t MAX_POINTER_REPRESENTATION = 2 + sizeof(void *) * 2 + 1;
-
-extern __thread bool non_main_task_recursion_guard_;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+extern __thread bool non_main_task_recursion_guard;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 #ifdef USE_ESPHOME_TASK_LOG_BUFFER
 
@@ -19,22 +19,17 @@ class TaskLogBuffer {
  public:
   // Structure for a log message header (text data follows immediately after)
   struct LogMessage {
-    MPSC_PBUF_HDR;  // this is only 2 bits but no more than 30 bits directly after
-    uint16_t line;  // Source code line number
-    uint8_t level;  // Log level (0-7)
-#if defined(CONFIG_THREAD_NAME)
-    char thread_name[CONFIG_THREAD_MAX_NAME_LEN];  // Store thread name directly (only used for non-main threads)
-#else
-    char thread_name[MAX_POINTER_REPRESENTATION];  // Store thread name directly (only used for non-main threads)
-#endif
-    const char *tag;       // We store the pointer, assuming tags are static
-    uint16_t text_length;  // Length of the message text (up to ~64KB)
+    MPSC_PBUF_HDR;                             // this is only 2 bits but no more than 30 bits directly after
+    uint16_t line;                             // Source code line number
+    uint8_t level;                             // Log level (0-7)
+    char thread_name[MAX_THREAD_NAME_LENGTH];  // Store thread name directly (only used for non-main threads)
+    const char *tag;                           // We store the pointer, assuming tags are static
+    uint16_t text_length;                      // Length of the message text (up to ~64KB)
 
     // Methods for accessing message contents
     inline char *text_data() { return reinterpret_cast<char *>(this) + sizeof(LogMessage); }
   };
   TaskLogBuffer();
-  ~TaskLogBuffer() = default;
 
   // Check if there are messages ready to be processed using an atomic counter for performance
   inline bool HOT has_messages() { return mpsc_pbuf_is_pending(&this->log_buffer_); }

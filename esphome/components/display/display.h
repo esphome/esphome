@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdarg>
+#include <utility>
 #include <vector>
 
 #include "rect.h"
@@ -181,96 +182,27 @@ enum RegularPolygonDrawing {
 class Display;
 class DisplayPage;
 
-/** Optimized display writer that uses function pointers for stateless lambdas.
+/** Display writer callback, two words and trivially copyable.
  *
- * Similar to TemplatableValue but specialized for display writer callbacks.
- * Saves ~8 bytes per stateless lambda on 32-bit platforms (16 bytes std::function → ~8 bytes discriminator+pointer).
- *
- * Supports both:
- * - Stateless lambdas (from YAML) → function pointer (4 bytes)
- * - Stateful lambdas/std::function (from C++ code) → std::function* (heap allocated)
+ * YAML lambdas (stateless) and [this] lambdas are stored inline; a larger callable, such as a
+ * std::function from an external component, is stored once on the heap for the device lifetime.
  *
  * @tparam T The display type (e.g., Display, Nextion, GPIOLCDDisplay)
  */
 template<typename T> class DisplayWriter {
  public:
-  DisplayWriter() : type_(NONE) {}
+  DisplayWriter() = default;
 
-  // For stateless lambdas (convertible to function pointer): use function pointer (4 bytes)
   template<typename F>
   DisplayWriter(F f)
-    requires std::invocable<F, T &> && std::convertible_to<F, void (*)(T &)>
-      : type_(STATELESS_LAMBDA) {
-    this->stateless_f_ = f;  // Implicit conversion to function pointer
-  }
+    requires std::invocable<F, T &> && (!std::same_as<F, DisplayWriter>)
+      : cb_(Callback<void(T &)>::create(std::move(f))) {}
 
-  // For stateful lambdas and std::function (not convertible to function pointer): use std::function* (heap allocated)
-  // This handles backwards compatibility with external components
-  template<typename F>
-  DisplayWriter(F f)
-    requires std::invocable<F, T &> && (!std::convertible_to<F, void (*)(T &)>)
-      : type_(LAMBDA) {
-    this->f_ = new std::function<void(T &)>(std::move(f));
-  }
-
-  // Copy constructor
-  DisplayWriter(const DisplayWriter &other) : type_(other.type_) {
-    if (type_ == LAMBDA) {
-      this->f_ = new std::function<void(T &)>(*other.f_);
-    } else if (type_ == STATELESS_LAMBDA) {
-      this->stateless_f_ = other.stateless_f_;
-    }
-  }
-
-  // Move constructor
-  DisplayWriter(DisplayWriter &&other) noexcept : type_(other.type_) {
-    if (type_ == LAMBDA) {
-      this->f_ = other.f_;
-      other.f_ = nullptr;
-    } else if (type_ == STATELESS_LAMBDA) {
-      this->stateless_f_ = other.stateless_f_;
-    }
-    other.type_ = NONE;
-  }
-
-  // Assignment operators
-  DisplayWriter &operator=(const DisplayWriter &other) {
-    if (this != &other) {
-      this->~DisplayWriter();
-      new (this) DisplayWriter(other);
-    }
-    return *this;
-  }
-
-  DisplayWriter &operator=(DisplayWriter &&other) noexcept {
-    if (this != &other) {
-      this->~DisplayWriter();
-      new (this) DisplayWriter(std::move(other));
-    }
-    return *this;
-  }
-
-  ~DisplayWriter() {
-    if (type_ == LAMBDA) {
-      delete this->f_;
-    }
-    // STATELESS_LAMBDA/NONE: no cleanup needed (function pointer or empty)
-  }
-
-  bool has_value() const { return this->type_ != NONE; }
+  bool has_value() const { return this->cb_.fn_ != nullptr; }
 
   void call(T &display) const {
-    switch (this->type_) {
-      case STATELESS_LAMBDA:
-        this->stateless_f_(display);  // Direct function pointer call
-        break;
-      case LAMBDA:
-        (*this->f_)(display);  // std::function call
-        break;
-      case NONE:
-      default:
-        break;
-    }
+    if (this->has_value())
+      this->cb_.call(display);
   }
 
   // Operator() for convenience
@@ -281,19 +213,9 @@ template<typename T> class DisplayWriter {
   const DisplayWriter &operator*() const { return *this; }
 
  protected:
-  enum : uint8_t {
-    NONE,
-    LAMBDA,
-    STATELESS_LAMBDA,
-  } type_;
-
-  union {
-    std::function<void(T &)> *f_;
-    void (*stateless_f_)(T &);
-  };
+  Callback<void(T &)> cb_;
 };
 
-// Type alias for Display writer - uses optimized DisplayWriter instead of std::function
 using display_writer_t = DisplayWriter<Display>;
 
 // Callers usually pass `this`; checking a copy keeps GCC's -Wnonnull-compare quiet.
@@ -726,7 +648,7 @@ class Display : public PollingComponent {
                        int *height);
 
   /// Internal method to set the display writer lambda.
-  void set_writer(display_writer_t &&writer);
+  void set_writer(display_writer_t &&writer) { this->writer_ = writer; }
 
   void show_page(DisplayPage *page);
   void show_next_page();
@@ -743,7 +665,7 @@ class Display : public PollingComponent {
 #endif
 
   /// Internal method to set the display rotation with.
-  virtual void set_rotation(DisplayRotation rotation);
+  virtual void set_rotation(DisplayRotation rotation) { this->rotation_ = rotation; }
 
   // Internal method to set display auto clearing.
   void set_auto_clear(bool auto_clear_enabled) { this->auto_clear_enabled_ = auto_clear_enabled; }
@@ -782,7 +704,7 @@ class Display : public PollingComponent {
     this->extend_clipping(Rect(left, top, right - left, bottom - top));
   };
 
-  /** substract a rectangular region to the invalidation region
+  /** subtract a rectangular region to the invalidation region
    *  - This is usually called when an element has been modified
    *
    * @param[in]  rect: Rectangle to add to the invalidation region
@@ -892,18 +814,6 @@ class DisplayPage final {
 
 inline void Display::show_next_page() { this->page_->show_next(); }
 inline void Display::show_prev_page() { this->page_->show_prev(); }
-
-template<typename... Ts> class DisplayPageShowAction final : public Action<Ts...> {
- public:
-  TEMPLATABLE_VALUE(DisplayPage *, page)
-
-  void play(const Ts &...x) override {
-    auto *page = this->page_.value(x...);
-    if (page != nullptr) {
-      page->show();
-    }
-  }
-};
 
 const LogString *text_align_to_string(TextAlign textalign);
 

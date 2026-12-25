@@ -82,7 +82,10 @@ inline void lv_style_set_text_font(lv_style_t *style, const font::Font *font) {
 #ifdef USE_IMAGE
 #ifdef USE_LVGL_IMAGE
 // Shortcut / overload, so that the source of an image widget can easily be updated from within a lambda.
-inline void lv_image_set_src(lv_obj_t *obj, image::Image *image) { ::lv_image_set_src(obj, image->get_lv_image_dsc()); }
+inline void lv_image_set_src(lv_obj_t *obj, image::Image *image) {
+  ::lv_image_set_src(obj, image->get_lv_image_dsc());
+  image->add_lvgl_widget(obj);
+}
 
 inline void lv_obj_set_style_bitmap_mask_src(lv_obj_t *obj, image::Image *image, lv_style_selector_t selector) {
   ::lv_obj_set_style_bitmap_mask_src(obj, image->get_lv_image_dsc(), selector);
@@ -195,15 +198,6 @@ class LvLambdaComponent final : public Component {
   void (*callback_)();
 };
 
-template<typename... Ts> class ObjUpdateAction final : public Action<Ts...> {
- public:
-  explicit ObjUpdateAction(std::function<void(Ts...)> &&lamb) : lamb_(std::move(lamb)) {}
-
- protected:
-  void play(const Ts &...x) override { this->lamb_(x...); }
-
-  std::function<void(Ts...)> lamb_;
-};
 #ifdef USE_LVGL_ANIMIMG
 void lv_animimg_stop(lv_obj_t *obj);
 #endif  // USE_LVGL_ANIMIMG
@@ -213,11 +207,13 @@ enum RotationType : uint8_t {
   ROTATION_HARDWARE,
 };
 
+#ifdef USE_LVGL_ORIENTATION_TRIGGER
 enum class Orientation : uint8_t {
   UNKNOWN,
   LANDSCAPE,
   PORTRAIT,
 };
+#endif
 
 class LvglComponent final : public PollingComponent {
   constexpr static const char *const TAG = "lvgl";  // NOLINT: lvgl does not build for ESP8266
@@ -237,10 +233,16 @@ class LvglComponent final : public PollingComponent {
   void setup() override;
   void update() override;
   void loop() override;
+#ifdef USE_LVGL_IDLE_TRIGGER
   template<typename F> void add_on_idle_callback(F &&callback) { this->idle_callbacks_.add(std::forward<F>(callback)); }
+  /// Inactive time sampled once per update, so an on_idle action cannot hide it from the others
+  uint32_t get_idle_time() const { return this->idle_time_; }
+#endif
 
   static void render_end_cb(lv_event_t *event);
+#ifdef USE_LVGL_DRAW_START_TRIGGER
   static void render_start_cb(lv_event_t *event);
+#endif
   void dump_config() override;
   lv_display_t *get_disp() { return this->disp_; }
   lv_obj_t *get_screen_active() { return lv_display_get_screen_active(this->disp_); }
@@ -256,6 +258,8 @@ class LvglComponent final : public PollingComponent {
 
   // Returns true if the display has been explicitly paused via set_paused().
   bool is_paused() const { return this->paused_; }
+  // True when there has been no input for longer than timeout ms.
+  bool is_idle(uint32_t timeout) const { return lv_display_get_inactive_time(this->disp_) > timeout; }
   // If the display is paused and we have resume_on_input_ set to true, resume the display.
   void maybe_wakeup() {
     if (this->paused_ && this->resume_on_input_) {
@@ -325,12 +329,22 @@ class LvglComponent final : public PollingComponent {
   // rounding factor to align bounds of update area when drawing
   size_t draw_rounding{2};
 
-  void set_pause_trigger(Trigger<> *trigger) { this->pause_callback_ = trigger; }
-  void set_resume_trigger(Trigger<> *trigger) { this->resume_callback_ = trigger; }
-  void set_draw_start_trigger(Trigger<> *trigger) { this->draw_start_callback_ = trigger; }
-  void set_draw_end_trigger(Trigger<> *trigger) { this->draw_end_callback_ = trigger; }
-  void set_landscape_trigger(Trigger<> *trigger) { this->landscape_callback_ = trigger; }
-  void set_portrait_trigger(Trigger<> *trigger) { this->portrait_callback_ = trigger; }
+#ifdef USE_LVGL_PAUSE_TRIGGER
+  void set_on_pause(void (*callback)()) { this->pause_callback_ = callback; }
+#endif
+#ifdef USE_LVGL_RESUME_TRIGGER
+  void set_on_resume(void (*callback)()) { this->resume_callback_ = callback; }
+#endif
+#ifdef USE_LVGL_DRAW_START_TRIGGER
+  void set_on_draw_start(void (*callback)()) { this->draw_start_callback_ = callback; }
+#endif
+#ifdef USE_LVGL_DRAW_END_TRIGGER
+  void set_on_draw_end(void (*callback)()) { this->draw_end_callback_ = callback; }
+#endif
+#ifdef USE_LVGL_ORIENTATION_TRIGGER
+  void set_on_landscape(void (*callback)()) { this->landscape_callback_ = callback; }
+  void set_on_portrait(void (*callback)()) { this->portrait_callback_ = callback; }
+#endif
   void set_rotation(display::DisplayRotation rotation);
   /// Set the rotation from an angle in degrees. Must be a multiple of 90.
   void set_rotation(int angle);
@@ -342,13 +356,17 @@ class LvglComponent final : public PollingComponent {
 
  protected:
   void set_resolution_() const;
+#ifdef USE_LVGL_ORIENTATION_TRIGGER
   // Determine the current orientation from the effective resolution and fire the
   // landscape/portrait trigger if it has changed since the last check.
   void update_orientation_();
+#endif
   void draw_end_();
+#ifdef USE_LVGL_DRAW_START_TRIGGER
   // Not checking for non-null callback since the
   // LVGL callback that calls it is not set in that case
-  void draw_start_() const { this->draw_start_callback_->trigger(); }
+  void draw_start_() const { this->draw_start_callback_(); }
+#endif
   // Returns true if update_when_display_idle is enabled and at least one underlying display
   // component is currently busy (e.g. mid-refresh).
   bool displays_busy_() const;
@@ -387,14 +405,27 @@ class LvglComponent final : public PollingComponent {
   bool big_endian_{};
   std::map<lv_group_t *, lv_obj_t *> focus_marks_{};
 
-  CallbackManager<void(uint32_t)> idle_callbacks_{};
-  Trigger<> *pause_callback_{};
-  Trigger<> *resume_callback_{};
-  Trigger<> *draw_start_callback_{};
-  Trigger<> *draw_end_callback_{};
-  Trigger<> *landscape_callback_{};
-  Trigger<> *portrait_callback_{};
+#ifdef USE_LVGL_IDLE_TRIGGER
+  LazyCallbackManager<void()> idle_callbacks_{};
+  uint32_t idle_time_{};
+#endif
+#ifdef USE_LVGL_PAUSE_TRIGGER
+  void (*pause_callback_)(){};
+#endif
+#ifdef USE_LVGL_RESUME_TRIGGER
+  void (*resume_callback_)(){};
+#endif
+#ifdef USE_LVGL_DRAW_START_TRIGGER
+  void (*draw_start_callback_)(){};
+#endif
+#ifdef USE_LVGL_DRAW_END_TRIGGER
+  void (*draw_end_callback_)(){};
+#endif
+#ifdef USE_LVGL_ORIENTATION_TRIGGER
+  void (*landscape_callback_)(){};
+  void (*portrait_callback_)(){};
   Orientation orientation_{Orientation::UNKNOWN};
+#endif
   void *rotate_buf_{};
   display::DisplayRotation rotation_{display::DISPLAY_ROTATION_0_DEGREES};
   RotationType rotation_type_;
@@ -403,32 +434,17 @@ class LvglComponent final : public PollingComponent {
 #endif
 };
 
-class IdleTrigger final : public Trigger<> {
+#ifdef USE_LVGL_IDLE_TRIGGER
+/// Tracks the idle state of one on_idle automation.
+class IdleDetector {
  public:
-  explicit IdleTrigger(LvglComponent *parent, TemplatableFn<uint32_t> timeout);
+  /// Whether the display of `parent` has just become idle for longer than `timeout` ms.
+  bool check(LvglComponent *parent, uint32_t timeout);
 
  protected:
-  TemplatableFn<uint32_t> timeout_;
   bool is_idle_{};
 };
-
-template<typename... Ts> class LvglAction final : public Action<Ts...>, public Parented<LvglComponent> {
- public:
-  explicit LvglAction(std::function<void(LvglComponent *)> &&lamb) : action_(std::move(lamb)) {}
-
- protected:
-  void play(const Ts &...x) override { this->action_(this->parent_); }
-  std::function<void(LvglComponent *)> action_{};
-};
-
-template<typename Tc, typename... Ts> class LvglCondition final : public Condition<Ts...>, public Parented<Tc> {
- public:
-  LvglCondition(std::function<bool(Tc *)> &&condition_lambda) : condition_lambda_(std::move(condition_lambda)) {}
-  bool check(const Ts &...x) override { return this->condition_lambda_(this->parent_); }
-
- protected:
-  std::function<bool(Tc *)> condition_lambda_{};
-};
+#endif
 
 #ifdef USE_LVGL_TOUCHSCREEN
 class LVTouchListener final : public touchscreen::TouchListener, public Parented<LvglComponent> {
@@ -530,19 +546,19 @@ class LvLineType : public LvCompound {
 // content width changes.
 class LvTableType : public LvCompound {
  public:
+  struct ColumnPct {
+    uint32_t col;
+    uint8_t pct;
+  };
+
   void set_obj(lv_obj_t *lv_obj) override;
-  // count is the number of percentage-width columns, known at code-generation time.
-  void init_column_pct(size_t count) { this->column_pct_.init(count); }
+  void set_column_pct_storage(std::span<ColumnPct> storage) { this->column_pct_.init(storage); }
   void add_column_width_pct(uint32_t col, uint8_t pct);
 
  protected:
   void update_column_widths_();
 
-  struct ColumnPct {
-    uint32_t col;
-    uint8_t pct;
-  };
-  FixedVector<ColumnPct> column_pct_{};
+  StaticFixedVector<ColumnPct> column_pct_;
 };
 #endif  // USE_LVGL_TABLE
 #if defined(USE_LVGL_DROPDOWN) || defined(LV_USE_ROLLER)

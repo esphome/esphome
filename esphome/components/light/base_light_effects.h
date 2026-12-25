@@ -1,9 +1,12 @@
 #pragma once
 
+#include <type_traits>
 #include <utility>
 
 #include "esphome/core/automation.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/optional.h"
 #include "light_effect.h"
 
 namespace esphome::light {
@@ -135,30 +138,42 @@ class LambdaLightEffect : public LightEffect {
   bool initial_run_;
 };
 
-class AutomationLightEffect : public LightEffect {
+class AutomationLightEffect final : public LightEffect {
  public:
-  AutomationLightEffect(const char *name) : LightEffect(name) {}
-  void stop() override { this->trig_.stop_action(); }
-  void apply() override {
-    if (!this->trig_.is_action_running()) {
-      this->trig_.trigger();
-    }
-  }
-  Trigger<> *get_trig() { return &this->trig_; }
+  explicit AutomationLightEffect(const char *name) : LightEffect(name) {}
+  void set_sequence(TriggerTarget<> sequence) { this->sequence_ = sequence; }
+  void stop() override { this->sequence_.stop_action(); }
+  // An all inline sequence is never still running, so it runs again on every apply()
+  void apply() override { this->sequence_.trigger_if_idle(); }
 
   /// Get the current effect index for use in automations.
   /// Useful for automations that need to know which effect is running.
   uint32_t get_current_index() const { return this->get_index(); }
 
  protected:
-  Trigger<> trig_;
+  TriggerTarget<> sequence_;
 };
 
+/// One strobe step. Codegen keeps the steps in a flash table, so it is read with progmem_load() or progmem_memcpy().
 struct StrobeLightEffectColor {
-  LightColorValues color;
+  float state;
+  float brightness;
+  float color_brightness;
+  float red;
+  float green;
+  float blue;
+  float white;
+  float color_temperature;
+  float cold_white;
+  float warm_white;
   uint32_t duration;
   uint32_t transition_length;
+  ColorMode color_mode;
+  bool use_color_temperature{false};
 };
+static_assert(std::is_trivially_copyable_v<StrobeLightEffectColor>, "StrobeLightEffectColor is copied out of flash");
+static_assert(sizeof(StrobeLightEffectColor) % sizeof(uint32_t) == 0,
+              "StrobeLightEffectColor must be whole words for ESP8266 flash reads");
 
 class StrobeLightEffect : public LightEffect {
  public:
@@ -166,19 +181,29 @@ class StrobeLightEffect : public LightEffect {
   void start() override {
     // Place the cycle at the end of the last color, so the first apply() switches straight to the first color
     this->at_color_ = this->colors_.size() - 1;
-    this->last_switch_ = millis() - this->colors_.back().duration;
+    this->last_switch_ = millis() - this->duration_(this->at_color_);
   }
   void apply() override {
     const uint32_t now = millis();
-    if (now - this->last_switch_ < this->colors_[this->at_color_].duration)
+    if (now - this->last_switch_ < this->duration_(this->at_color_))
       return;
 
     // Switch to next color
     this->at_color_ = (this->at_color_ + 1) % this->colors_.size();
-    auto color = this->colors_[this->at_color_].color;
+    const StrobeLightEffectColor step = progmem_load(&this->colors_[this->at_color_]);
+    LightColorValues color(step.color_mode, step.state, step.brightness, step.color_brightness, step.red, step.green,
+                           step.blue, step.white, step.color_temperature, step.cold_white, step.warm_white);
 
     auto call = this->state_->turn_on();
-    call.from_light_color_values(this->colors_[this->at_color_].color);
+    call.from_light_color_values(color);
+    if (step.use_color_temperature) {
+      const auto traits = this->state_->get_traits();
+      // Keep the default channels if LightCall cannot convert the temperature.
+      if (traits.get_min_mireds() > 0.0f && traits.get_max_mireds() > traits.get_min_mireds()) {
+        call.set_cold_white(optional<float>{});
+        call.set_warm_white(optional<float>{});
+      }
+    }
 
     if (!color.is_on()) {
       // Don't turn the light off, otherwise the light effect will be stopped
@@ -187,15 +212,22 @@ class StrobeLightEffect : public LightEffect {
     }
     call.set_publish(false);
     call.set_save(false);
-    call.set_transition_length_if_supported(this->colors_[this->at_color_].transition_length);
+    call.set_transition_length_if_supported(step.transition_length);
     call.perform();
     this->last_switch_ = now;
   }
 
-  void set_colors(const std::initializer_list<StrobeLightEffectColor> &colors) { this->colors_ = colors; }
+  /// Codegen only: point at the generated flash table of steps, which must outlive the effect.
+  void set_colors(const StrobeLightEffectColor *colors, size_t count) { this->colors_ = {colors, count}; }
 
  protected:
-  FixedVector<StrobeLightEffectColor> colors_;
+  uint32_t duration_(size_t index) const {
+    uint32_t duration;
+    progmem_memcpy(&duration, &this->colors_[index].duration, sizeof(duration));
+    return duration;
+  }
+
+  ConstVector<StrobeLightEffectColor> colors_;
   uint32_t last_switch_{0};
   size_t at_color_{0};
 };
@@ -211,6 +243,10 @@ class FlickerLightEffect : public LightEffect {
     const float alpha = this->alpha_;
     const float beta = 1.0f - alpha;
     out.set_state(true);
+    // Copy these without noise: at their defaults the call would apply full color brightness and a color
+    // temperature of 0 mireds, which is clamped to the coldest the light supports (with a warning on every step)
+    out.set_color_brightness(remote.get_color_brightness());
+    out.set_color_temperature(remote.get_color_temperature());
     out.set_brightness(remote.get_brightness() * beta + current.get_brightness() * alpha +
                        (random_cubic_float() * this->intensity_));
     out.set_red(remote.get_red() * beta + current.get_red() * alpha + (random_cubic_float() * this->intensity_));

@@ -22,9 +22,7 @@ const LogString *cover_command_to_str(float pos) {
 // Cover operation strings indexed by CoverOperation enum (0-2): IDLE, OPENING, CLOSING, plus UNKNOWN
 PROGMEM_STRING_TABLE(CoverOperationStrings, "IDLE", "OPENING", "CLOSING", "UNKNOWN");
 
-const LogString *cover_operation_to_str(CoverOperation op) {
-  return CoverOperationStrings::get_log_str(static_cast<uint8_t>(op), CoverOperationStrings::LAST_INDEX);
-}
+const LogString *cover_operation_to_str(CoverOperation op) { return CoverOperationStrings::get_log_str(op); }
 
 Cover::Cover() : position{COVER_OPEN} {}
 
@@ -55,6 +53,10 @@ CoverCall &CoverCall::set_command_stop() {
   this->stop_ = true;
   return *this;
 }
+CoverCall &CoverCall::set_command_stop_tilt() {
+  this->stop_tilt_ = true;
+  return *this;
+}
 CoverCall &CoverCall::set_command_toggle() {
   this->toggle_ = true;
   return *this;
@@ -73,6 +75,9 @@ void CoverCall::perform() {
   this->validate_();
   if (this->stop_) {
     ESP_LOGV(TAG, "  Command: STOP");
+  }
+  if (this->stop_tilt_) {
+    ESP_LOGV(TAG, "  Command: STOP_TILT");
   }
   if (this->position_.has_value()) {
     if (traits.get_supports_position()) {
@@ -122,6 +127,15 @@ void CoverCall::validate_() {
       this->toggle_.reset();
     }
   }
+  if (this->stop_tilt_) {
+    if (!traits.get_supports_stop_tilt()) {
+      ESP_LOGW(TAG, "'%s': stop tilt unsupported", name);
+      this->stop_tilt_ = false;
+    } else if (this->tilt_.has_value()) {
+      ESP_LOGW(TAG, "'%s': cannot tilt when stopping tilt", name);
+      this->tilt_.reset();
+    }
+  }
   if (this->stop_) {
     if (this->position_.has_value() || this->tilt_.has_value() || this->toggle_.has_value()) {
       ESP_LOGW(TAG, "'%s': cannot position/tilt/toggle when stopping", name);
@@ -135,7 +149,11 @@ CoverCall &CoverCall::set_stop(bool stop) {
   this->stop_ = stop;
   return *this;
 }
-void Cover::publish_state(bool save) {
+CoverCall &CoverCall::set_stop_tilt(bool stop_tilt) {
+  this->stop_tilt_ = stop_tilt;
+  return *this;
+}
+void Cover::publish_state([[maybe_unused]] bool save) {
   this->position = clamp(this->position, 0.0f, 1.0f);
   this->tilt = clamp(this->tilt, 0.0f, 1.0f);
 
@@ -162,6 +180,7 @@ void Cover::publish_state(bool save) {
   ControllerRegistry::notify_cover_update(this);
 #endif
 
+#ifdef USE_COVER_PREFERENCES
   if (save) {
     CoverRestoreState restore{};
     memset(&restore, 0, sizeof(restore));
@@ -171,7 +190,9 @@ void Cover::publish_state(bool save) {
     }
     this->rtc_.save(&restore);
   }
+#endif
 }
+#ifdef USE_COVER_PREFERENCES
 optional<CoverRestoreState> Cover::restore_state_() {
   this->rtc_ = this->make_entity_preference<CoverRestoreState>();
   CoverRestoreState recovered{};
@@ -179,6 +200,7 @@ optional<CoverRestoreState> Cover::restore_state_() {
     return {};
   return recovered;
 }
+#endif
 
 CoverCall CoverRestoreState::to_call(Cover *cover) {
   auto call = cover->make_call();

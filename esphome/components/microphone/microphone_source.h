@@ -3,10 +3,13 @@
 #include "microphone.h"
 
 #include "esphome/components/audio/audio.h"
+#include "esphome/core/helpers.h"
 
 #include <bitset>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <span>
 #include <vector>
 
 namespace esphome::microphone {
@@ -45,20 +48,20 @@ class MicrophoneSource final {
   /// @param channel 0-indexed channel number to enable
   void add_channel(uint8_t channel) { this->channels_.set(channel); }
 
+  /// Same callbacks as Microphone::add_data_callback; stream_info is the processed format.
   template<typename F> void add_data_callback(F &&data_callback) {
-    this->mic_->add_data_callback([this, data_callback](const std::vector<uint8_t> &data) {
-      if (this->enabled_ || this->passive_) {
-        if (this->processed_samples_ == nullptr) {
-          // Create vector if its unused
-          this->processed_samples_ = std::make_shared<std::vector<uint8_t>>();
-        }
-
-        // Take temporary ownership of samples vector to avoid deallocation before the callback finishes
-        std::shared_ptr<std::vector<uint8_t>> output_samples = this->processed_samples_;
-        this->process_audio_(data, *output_samples);
-        data_callback(*output_samples);
-      }
-    });
+    this->mic_->add_data_callback(
+        [this, callback = as_capture_callback(std::forward<F>(data_callback))](const AudioCapture &capture) {
+          if (this->enabled_ || this->passive_) {
+            // Take temporary ownership of samples vector to avoid deallocation before the callback finishes
+            std::shared_ptr<std::vector<uint8_t>> output_samples = this->share_processed_samples_();
+            this->process_audio_(capture.data, capture.stream_info, *output_samples);
+            callback(AudioCapture{*output_samples,
+                                  audio::AudioStreamInfo(this->bits_per_sample_, this->channels_.count(),
+                                                         capture.stream_info.get_sample_rate()),
+                                  capture.capture_time_us});
+          }
+        });
   }
 
   void set_gain_factor(int32_t gain_factor) { this->gain_factor_ = clamp<int32_t>(gain_factor, 1, MAX_GAIN_FACTOR); }
@@ -76,8 +79,20 @@ class MicrophoneSource final {
   bool is_stopped() const { return !this->is_running(); };
 
  protected:
-  void process_audio_(const std::vector<uint8_t> &data, std::vector<uint8_t> &filtered_data);
+  void process_audio_(std::span<const uint8_t> data, const audio::AudioStreamInfo &source_info,
+                      std::vector<uint8_t> &filtered_data);
 
+  /// The samples vector, created if unused. For the microphone task, while stop() may run on another one.
+  std::shared_ptr<std::vector<uint8_t>> share_processed_samples_() {
+    LockGuard lock(this->processed_samples_mutex_);
+    if (this->processed_samples_ == nullptr) {
+      this->processed_samples_ = std::make_shared<std::vector<uint8_t>>();
+    }
+    return this->processed_samples_;
+  }
+
+  // Guards the pointer only: a callback keeps its own share of the vector, so the lock is not held while it runs
+  Mutex processed_samples_mutex_;
   std::shared_ptr<std::vector<uint8_t>> processed_samples_;
 
   Microphone *mic_;

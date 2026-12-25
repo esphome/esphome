@@ -13,6 +13,7 @@ import pytest
 from esphome.component_aliases import COMPONENT_ALIASES
 from esphome.loader import (
     _COMPONENT_CACHE,
+    CORE_COMPONENTS_PATH,
     AliasMeta,
     ComponentManifest,
     ComponentMetaFinder,
@@ -26,6 +27,7 @@ from esphome.loader import (
     clear_component_meta_finders,
     get_alias_metadata,
     get_component,
+    get_platform,
     install_meta_finder,
 )
 from tests.testing_helpers import ComponentManifestOverride
@@ -200,6 +202,14 @@ def _mock_file(filename: str) -> MagicMock:
     return m
 
 
+def _mock_component_module(package: str) -> MagicMock:
+    """Mock a component's ``__init__`` module without ``FILTER_SOURCE_FILES``."""
+    m = MagicMock()
+    m.__package__ = m.__name__ = package
+    del m.FILTER_SOURCE_FILES
+    return m
+
+
 def _mock_dir(dirname: str, children: list, has_init: bool = False) -> MagicMock:
     """Mock a directory entry with an iterdir() and joinpath('__init__.py')."""
     d = MagicMock()
@@ -215,10 +225,7 @@ def _mock_dir(dirname: str, children: list, has_init: bool = False) -> MagicMock
 
 def test_component_manifest_resources_non_recursive_skips_subdirs() -> None:
     """Default (recursive_sources=False) does not descend into subdirectories."""
-    mock_module = MagicMock()
-    mock_module.__package__ = "esphome.components.test_component"
-    # No FILTER_SOURCE_FILES.
-    del mock_module.FILTER_SOURCE_FILES
+    mock_module = _mock_component_module("esphome.components.test_component")
 
     manifest = ComponentManifest(mock_module)  # recursive_sources defaults to False
 
@@ -238,9 +245,7 @@ def test_component_manifest_resources_non_recursive_skips_subdirs() -> None:
 
 def test_component_manifest_resources_recursive_walks_non_subpackage_subdirs() -> None:
     """With recursive_sources=True, a subdir without __init__.py is walked."""
-    mock_module = MagicMock()
-    mock_module.__package__ = "esphome.core"
-    del mock_module.FILTER_SOURCE_FILES
+    mock_module = _mock_component_module("esphome.core")
 
     manifest = ComponentManifest(mock_module, recursive_sources=True)
 
@@ -271,9 +276,7 @@ def test_component_manifest_resources_recursive_skips_subpackages() -> None:
     """Subdirectories that ARE Python subpackages (contain __init__.py) are
     skipped even with recursive_sources=True — those load as their own
     ComponentManifest and would otherwise be double-counted."""
-    mock_module = MagicMock()
-    mock_module.__package__ = "esphome.components.haier"
-    del mock_module.FILTER_SOURCE_FILES
+    mock_module = _mock_component_module("esphome.components.haier")
 
     manifest = ComponentManifest(mock_module, recursive_sources=True)
 
@@ -298,9 +301,7 @@ def test_component_manifest_resources_recursive_skips_subpackages() -> None:
 
 def test_component_manifest_resources_recursive_skips_pycache() -> None:
     """__pycache__ inside a recursive walk must never be descended into."""
-    mock_module = MagicMock()
-    mock_module.__package__ = "esphome.core"
-    del mock_module.FILTER_SOURCE_FILES
+    mock_module = _mock_component_module("esphome.core")
 
     manifest = ComponentManifest(mock_module, recursive_sources=True)
 
@@ -347,6 +348,39 @@ def test_component_manifest_resources_recursive_filter_source_files_supports_sub
         names = [r.resource for r in manifest.resources]
 
     assert names == ["wake/wake_freertos.cpp"]
+
+
+@pytest.mark.parametrize(
+    ("package_platform", "platform_filter", "expected"),
+    [
+        (False, None, ["hub.cpp"]),
+        (False, ["hub.cpp"], ["hub_extra.cpp"]),
+        (True, None, ["hub.cpp", "hub_extra.cpp"]),
+    ],
+    ids=["inherits_parent_filter", "keeps_own_filter", "package_ignores_parent"],
+)
+def test_component_manifest_resources_platform_filter(
+    package_platform: bool, platform_filter: list[str] | None, expected: list[str]
+) -> None:
+    """A module platform (sensor.py) without its own filter uses its component's;
+    a package platform (sensor/__init__.py) has its own directory and does not."""
+    parent = ModuleType("esphome.components._test_parent")
+    parent.FILTER_SOURCE_FILES = lambda: ["hub_extra.cpp"]
+    platform = ModuleType("esphome.components._test_parent.sensor")
+    platform.__package__ = platform.__name__ if package_platform else parent.__name__
+    if platform_filter is not None:
+        platform.FILTER_SOURCE_FILES = lambda: platform_filter
+    with (
+        patch.dict(sys.modules, {parent.__name__: parent}),
+        patch("importlib.resources.files") as mock_files_func,
+    ):
+        mock_files_func.return_value.iterdir.return_value = [
+            _mock_file("hub.cpp"),
+            _mock_file("hub_extra.cpp"),
+        ]
+        names = [r.resource for r in ComponentManifest(platform).resources]
+
+    assert names == expected
 
 
 # ---------------------------------------------------------------------------
@@ -730,9 +764,7 @@ def test_component_manifest_metadata_defaults() -> None:
 
 def test_component_manifest_resources_recursive_skips_non_file_entries() -> None:
     """Nested directories inside a walked subdirectory are ignored."""
-    mock_module = MagicMock()
-    mock_module.__package__ = "esphome.core"
-    del mock_module.FILTER_SOURCE_FILES
+    mock_module = _mock_component_module("esphome.core")
     manifest = ComponentManifest(mock_module, recursive_sources=True)
 
     group = _mock_dir(
@@ -768,6 +800,36 @@ def test_component_meta_finder_returns_none_when_not_found(
     """A component absent from the directory is left to other finders."""
     finder = ComponentMetaFinder(meta_finder_root)
     assert finder.find_spec("esphome.components.absentcomp", None) is None
+
+
+@pytest.mark.parametrize("contents", [[], ["__pycache__"]])
+def test_component_meta_finder_skips_directory_without_init(
+    tmp_path: Path, contents: list[str]
+) -> None:
+    """A directory without ``__init__.py`` must not shadow a core component."""
+    stale = tmp_path / "json"
+    stale.mkdir()
+    for name in contents:
+        (stale / name).mkdir()
+    finder = ComponentMetaFinder(tmp_path)
+    assert finder.find_spec("esphome.components.json", None) is None
+
+
+def test_directory_without_init_does_not_shadow_core_component(tmp_path: Path) -> None:
+    """With the finder installed, the core component still loads and its files resolve."""
+    (tmp_path / "json" / "__pycache__").mkdir(parents=True)
+    saved = list(sys.meta_path)
+    with patch.dict(sys.modules), patch.dict(_COMPONENT_CACHE):
+        sys.modules.pop("esphome.components.json", None)
+        _COMPONENT_CACHE.pop("json", None)
+        try:
+            install_meta_finder(tmp_path)
+            manifest = get_component("json")
+            assert manifest is not None
+            assert manifest.resources
+        finally:
+            sys.meta_path[:] = saved
+    assert Path(manifest.module.__file__).parent == CORE_COMPONENTS_PATH / "json"
 
 
 def test_component_meta_finder_ignores_other_names(meta_finder_root: Path) -> None:
@@ -807,6 +869,44 @@ def test_lookup_module_import_error_missing_module_returns_none(
         assert get_component("definitely_missing_component_xyz") is None
     assert "Unable to import component definitely_missing_component_xyz" in caplog.text
     assert "definitely_missing_component_xyz" not in _COMPONENT_CACHE
+
+
+def test_lookup_module_missing_platform_returns_none(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A platform file that does not exist is "not found", not an error."""
+    with caplog.at_level(logging.INFO, logger="esphome.loader"):
+        assert get_platform("definitely_missing_platform_xyz", "template") is None
+    assert "Unable to import component template.definitely_missing_platform_xyz" in (
+        caplog.text
+    )
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+def test_lookup_module_missing_dependency_is_logged_as_error(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A component that exists but imports a missing package reports that
+    package as an error, instead of looking like a missing component."""
+    comp = tmp_path / "depfailcomp"
+    comp.mkdir()
+    (comp / "__init__.py").write_text("import definitely_missing_package_xyz\n")
+    saved = list(sys.meta_path)
+    try:
+        install_meta_finder(tmp_path)
+        with caplog.at_level(logging.INFO, logger="esphome.loader"):
+            assert get_component("depfailcomp") is None
+    finally:
+        sys.meta_path[:] = saved
+        for name in [
+            m for m in sys.modules if m.startswith("esphome.components.depfailcomp")
+        ]:
+            del sys.modules[name]
+    errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert len(errors) == 1
+    assert errors[0].getMessage() == "Unable to import component depfailcomp:"
+    assert errors[0].exc_info is not None
+    assert errors[0].exc_info[1].name == "definitely_missing_package_xyz"
 
 
 def test_lookup_module_missing_module_raises_when_requested() -> None:

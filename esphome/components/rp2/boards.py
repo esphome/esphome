@@ -224,6 +224,7 @@ RP2_BOARD_PINS = {
         "SDA1": 2,
         "TX": 0,
     },
+    "adafruit_light_path_menorah": {"SCL": 19, "SDA": 18},
     "adafruit_macropad2040": {"LED": 13, "SCL": 21, "SDA": 20},
     "adafruit_metro": {
         "LED": 13,
@@ -486,6 +487,18 @@ RP2_BOARD_PINS = {
         "SS": 21,
         "TX": 16,
     },
+    "challenger_zp_2350_lora": {
+        "LED": 15,
+        "MISO": 16,
+        "MOSI": 19,
+        "RX": 13,
+        "SCK": 18,
+        "SCL": 21,
+        "SDA": 20,
+        "SS": 17,
+        "TX": 12,
+    },
+    "chirp_audio_trigger": {"RX": 1, "TX": 0},
     "connectivity_2040_lte_wifi_ble": {
         "LED": 19,
         "MISO": 20,
@@ -528,6 +541,7 @@ RP2_BOARD_PINS = {
         "SDA1": 2,
         "TX": 0,
     },
+    "cytron_maker_sumo_rp2350": {"LED": 3, "RX": 1, "SCL": 1, "SDA": 0, "TX": 0},
     "cytron_maker_uno_rp2040": {
         "LED": 3,
         "MISO": 12,
@@ -868,7 +882,7 @@ RP2_BOARD_PINS = {
     },
     "pcbcupid_glyph_2040": {
         "LED": 0,
-        "MISO": 8,
+        "MISO": 4,
         "MOSI": 7,
         "RX": 13,
         "SCK": 6,
@@ -1292,6 +1306,19 @@ RP2_BOARD_PINS = {
         "TX": 12,
     },
     "sparkfun_xrp_controller_beta": {"LED": 64, "SCL": 19, "SDA": 18},
+    "unit_pulsar_rp2350a": {
+        "LED": 22,
+        "MISO": 20,
+        "MOSI": 23,
+        "RX": 19,
+        "SCK": 22,
+        "SCL": 9,
+        "SCL1": 25,
+        "SDA": 8,
+        "SDA1": 24,
+        "SS": 21,
+        "TX": 18,
+    },
     "upesy_rp2040_devkit": {
         "LED": 25,
         "MISO": 16,
@@ -1674,6 +1701,11 @@ BOARDS = {
         "mcu": "rp2040",
         "max_pin": 29,
     },
+    "adafruit_light_path_menorah": {
+        "name": "Adafruit Light Path Menorah",
+        "mcu": "rp2040",
+        "max_pin": 29,
+    },
     "adafruit_macropad2040": {
         "name": "Adafruit MacroPad RP2040",
         "mcu": "rp2040",
@@ -1828,6 +1860,18 @@ BOARDS = {
         "mcu": "rp2040",
         "max_pin": 29,
     },
+    "challenger_zp_2350_lora": {
+        "name": "iLabs Challenger ZP 2350 LoRa",
+        "mcu": "rp2350",
+        "max_pin": 29,
+        "die": "A",
+    },
+    "chirp_audio_trigger": {
+        "name": "CHIRP Audio Trigger",
+        "mcu": "rp2350",
+        "max_pin": 29,
+        "die": "A",
+    },
     "connectivity_2040_lte_wifi_ble": {
         "name": "iLabs Connectivity 2040 LTE/WiFi/BLE",
         "mcu": "rp2040",
@@ -1848,6 +1892,12 @@ BOARDS = {
         "name": "Cytron Maker Pi RP2040",
         "mcu": "rp2040",
         "max_pin": 29,
+    },
+    "cytron_maker_sumo_rp2350": {
+        "name": "Cytron Maker Sumo RP2350",
+        "mcu": "rp2350",
+        "max_pin": 29,
+        "die": "A",
     },
     "cytron_maker_uno_rp2040": {
         "name": "Cytron Maker Uno RP2040",
@@ -2250,6 +2300,12 @@ BOARDS = {
         "max_pin": 29,
         "wifi": True,
         "max_virtual_pin": 64,
+    },
+    "unit_pulsar_rp2350a": {
+        "name": "UNIT Electronics Pulsar RP2350A Sense",
+        "mcu": "rp2350",
+        "max_pin": 29,
+        "die": "A",
     },
     "upesy_rp2040_devkit": {
         "name": "uPesy RP2040 DevKit",

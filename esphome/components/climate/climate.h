@@ -79,6 +79,10 @@ class ClimateCall {
   ClimateCall &set_fan_mode(optional<std::string> fan_mode);
   /// Set the custom fan mode of the climate device.
   ClimateCall &set_fan_mode(const char *custom_fan_mode);
+  /// Set the custom fan mode of the climate device (StringRef overload to resolve ambiguity, zero-copy).
+  ClimateCall &set_fan_mode(StringRef custom_fan_mode) {
+    return this->set_fan_mode(custom_fan_mode.c_str(), custom_fan_mode.size());
+  }
   /// Set the custom fan mode of the climate device (zero-copy API path).
   ClimateCall &set_fan_mode(const char *custom_fan_mode, size_t len);
   /// Set the swing mode of the climate device.
@@ -99,6 +103,10 @@ class ClimateCall {
   ClimateCall &set_preset(optional<std::string> preset);
   /// Set the custom preset of the climate device.
   ClimateCall &set_preset(const char *custom_preset);
+  /// Set the custom preset of the climate device (StringRef overload to resolve ambiguity, zero-copy).
+  ClimateCall &set_preset(StringRef custom_preset) {
+    return this->set_preset(custom_preset.c_str(), custom_preset.size());
+  }
   /// Set the custom preset of the climate device (zero-copy API path).
   ClimateCall &set_preset(const char *custom_preset, size_t len);
 
@@ -369,6 +377,7 @@ class Climate : public EntityBase {
    * @param call The ClimateCall instance encoding all attribute changes.
    */
   virtual void control(const ClimateCall &call) = 0;
+#ifdef USE_CLIMATE_PREFERENCES
   /// Restore the state of the climate device, call this from your setup() method.
   optional<ClimateDeviceRestoreState> restore_state_();
   /** Internal method to save the state of the climate device to recover memory. This is automatically
@@ -376,12 +385,15 @@ class Climate : public EntityBase {
    */
   void save_state_(const ClimateTraits &traits);
   void save_state_() { this->save_state_(this->get_traits()); }
+#endif
 
   void dump_traits_(const char *tag);
 
-  LazyCallbackManager<void(Climate &)> state_callback_{};
+  EntityCallbackManager<void(Climate &)> state_callback_{};
   LazyCallbackManager<void(ClimateCall &)> control_callback_{};
+#ifdef USE_CLIMATE_PREFERENCES
   ESPPreferenceObject rtc_;
+#endif
 
 #ifdef USE_CLIMATE_VISUAL_OVERRIDES
   float visual_min_temperature_override_{NAN};

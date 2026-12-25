@@ -5,7 +5,7 @@ import esphome.codegen as cg
 from esphome.components import uart
 import esphome.config_validation as cv
 from esphome.const import CONF_ID
-from esphome.core import CORE
+from esphome.core import core_data_accessor
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@ljungqvist"]
@@ -26,10 +26,7 @@ class UFM01Data:
     clear_action_used: bool = False
 
 
-def _get_data() -> UFM01Data:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = UFM01Data()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, UFM01Data)
 
 
 def _note_clear_action(config: ConfigType) -> ConfigType:
@@ -59,9 +56,7 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
     require_tx=True,
     require_rx=True,
     baud_rate=2400,
-    data_bits=8,
-    parity="EVEN",
-    stop_bits=1,
+    framing=uart.Framing.F_8E1,
 )
 
 

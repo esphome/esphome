@@ -12,21 +12,17 @@ void TemplateTime::setup() {
   if (this->f_.has_value())
     return;
 
-  ESPTime state{};
-
-  if (!this->restore_value_) {
-    state = this->initial_value_;
-  } else {
+  ESPTime state = this->initial_value_;
+#ifdef USE_TEMPLATE_TIME_PREFERENCES
+  if (this->restore_value_) {
     datetime::TimeEntityRestoreState temp;
     this->pref_ = this->make_entity_preference<datetime::TimeEntityRestoreState>(194434060U);
     if (this->pref_.load(&temp)) {
       temp.apply(this);
       return;
-    } else {
-      // set to inital value if loading from pref failed
-      state = this->initial_value_;
     }
   }
+#endif
 
   this->hour_ = state.hour;
   this->minute_ = state.minute;
@@ -65,7 +61,9 @@ void TemplateTime::control(const datetime::TimeCall &call) {
   if (has_second)
     value.second = *opt_second;
 
-  this->set_trigger_.trigger(value);
+#ifdef USE_TEMPLATE_TIME_SET_ACTION
+  this->set_action_(value);
+#endif
 
   if (this->optimistic_) {
     if (has_hour)
@@ -77,26 +75,16 @@ void TemplateTime::control(const datetime::TimeCall &call) {
     this->publish_state();
   }
 
+#ifdef USE_TEMPLATE_TIME_PREFERENCES
   if (this->restore_value_) {
     datetime::TimeEntityRestoreState temp = {};
-    if (has_hour) {
-      temp.hour = *opt_hour;
-    } else {
-      temp.hour = this->hour_;
-    }
-    if (has_minute) {
-      temp.minute = *opt_minute;
-    } else {
-      temp.minute = this->minute_;
-    }
-    if (has_second) {
-      temp.second = *opt_second;
-    } else {
-      temp.second = this->second_;
-    }
+    temp.hour = opt_hour.value_or(this->hour_);
+    temp.minute = opt_minute.value_or(this->minute_);
+    temp.second = opt_second.value_or(this->second_);
 
     this->pref_.save(&temp);
   }
+#endif
 }
 
 void TemplateTime::dump_config() {

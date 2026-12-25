@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
@@ -22,18 +23,21 @@ class TestablePacketTransport : public PacketTransport {
  public:
   using PacketTransport::add_key_;
   using PacketTransport::data_;
+  using PacketTransport::decrypt_buffer_;
+  using PacketTransport::decrypt_words_;
   using PacketTransport::encryption_key_;
   using PacketTransport::flush_;
   using PacketTransport::header_;
   using PacketTransport::increment_code_;
   using PacketTransport::init_data_;
+  using PacketTransport::init_decrypt_buffer_;
   using PacketTransport::is_encrypted_;
   using PacketTransport::is_provider_;
   using PacketTransport::name_;
   using PacketTransport::ping_key_;
   using PacketTransport::ping_keys_;
   using PacketTransport::ping_pong_enable_;
-  using PacketTransport::ping_pong_recyle_time_;
+  using PacketTransport::ping_pong_recycle_time_;
   using PacketTransport::process_;
   using PacketTransport::providers_;
   using PacketTransport::rolling_code_;
@@ -55,11 +59,28 @@ class TestablePacketTransport : public PacketTransport {
   // consider using StaticVector or FixedVector from esphome/core/helpers.h instead.
   mutable std::vector<std::vector<uint8_t>> sent_packets;
   size_t max_packet_size{512};
+  size_t max_receive_size{0};  // 0: same as max_packet_size
   bool send_enabled{true};
 
   void send_packet(const std::vector<uint8_t> &buf) const override { this->sent_packets.push_back(buf); }
   size_t get_max_packet_size() override { return this->max_packet_size; }
+  size_t get_max_receive_size() override {
+    return this->max_receive_size != 0 ? this->max_receive_size : this->max_packet_size;
+  }
   bool should_send() override { return this->send_enabled; }
+
+  // Stand-in for the storage the generated code declares; count must not exceed STORAGE_COUNT
+  static constexpr size_t STORAGE_COUNT = 4;
+#ifdef USE_SENSOR
+  std::array<Sensor, STORAGE_COUNT> sensor_storage{};
+  void set_sensor_count(size_t count) { this->sensors_.init({this->sensor_storage.data(), count}); }
+#endif
+#ifdef USE_BINARY_SENSOR
+  std::array<BinarySensor, STORAGE_COUNT> binary_sensor_storage{};
+  void set_binary_sensor_count(size_t count) {
+    this->binary_sensors_.init({this->binary_sensor_storage.data(), count});
+  }
+#endif
 
   /// Build the packet header for testing without requiring App or global_preferences.
   void init_for_test(const char *name) {

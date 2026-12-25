@@ -2,12 +2,9 @@
 
 #include <cinttypes>
 #include <type_traits>
-#include <utility>
 
 #include "esphome/core/component.h"
-#include "esphome/core/automation.h"
 #include "esphome/core/hal.h"
-#include "esphome/core/helpers.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
 
 namespace esphome::binary_sensor {
@@ -24,90 +21,99 @@ static_assert(std::is_same_v<decltype(MultiClickTriggerEvent::state), uint32_t> 
 
 bool match_interval(uint32_t min_length, uint32_t max_length, uint32_t length);
 
-class ClickTrigger final : public Trigger<> {
+/// Times the presses of one on_click automation.
+class ClickDetector {
  public:
-  explicit ClickTrigger(BinarySensor *parent, uint32_t min_length, uint32_t max_length)
-      : min_length_(min_length), max_length_(max_length) {
-    parent->add_on_state_callback([this](bool state) {
-      if (state) {
-        this->start_time_ = millis();
-      } else {
-        const uint32_t length = millis() - this->start_time_;
-        if (match_interval(this->min_length_, this->max_length_, length))
-          this->trigger();
-      }
-    });
-  }
+  /// Whether `state` ends a press of min_length to max_length ms; a max_length of 0 means no maximum.
+  bool check(bool state, uint32_t min_length, uint32_t max_length);
 
  protected:
-  uint32_t start_time_{0};  /// The millis() time when the click started.
-  uint32_t min_length_;     /// Minimum length of click. 0 means no minimum.
-  uint32_t max_length_;     /// Maximum length of click. 0 means no maximum.
+  uint32_t start_time_{0};  ///< The millis() time when the press started.
 };
 
-class DoubleClickTrigger final : public Trigger<> {
+/// Times the presses of one on_double_click automation.
+class DoubleClickDetector {
  public:
-  explicit DoubleClickTrigger(BinarySensor *parent, uint32_t min_length, uint32_t max_length)
-      : min_length_(min_length), max_length_(max_length) {
-    parent->add_on_state_callback([this](bool state) {
-      const uint32_t now = millis();
-
-      if (state && this->start_time_ != 0 && this->end_time_ != 0) {
-        if (match_interval(this->min_length_, this->max_length_, this->end_time_ - this->start_time_) &&
-            match_interval(this->min_length_, this->max_length_, now - this->end_time_)) {
-          this->trigger();
-          this->start_time_ = 0;
-          this->end_time_ = 0;
-          return;
-        }
-      }
-
-      this->start_time_ = this->end_time_;
-      this->end_time_ = now;
-    });
-  }
+  /// Whether `state` is the second press, with the first press and the gap both in the window.
+  bool check(bool state, uint32_t min_length, uint32_t max_length);
 
  protected:
-  uint32_t start_time_{0};
-  uint32_t end_time_{0};
-  uint32_t min_length_;  /// Minimum length of click. 0 means no minimum.
-  uint32_t max_length_;  /// Maximum length of click. 0 means no maximum.
+  uint32_t start_time_{0};  ///< The millis() time of the edge before the last one.
+  uint32_t end_time_{0};    ///< The millis() time of the last edge.
 };
 
-class MultiClickTrigger final : public Trigger<>, public Component {
- public:
-  /// `timing` is a codegen PROGMEM table shared by triggers with the same timing.
-  MultiClickTrigger(BinarySensor *parent, const MultiClickTriggerEvent *timing, uint8_t timing_count)
-      : parent_(parent), timing_(timing), timing_count_(timing_count) {}
+/// One on_multi_click automation, a codegen PROGMEM entry. All words, for aligned loads on ESP8266.
+struct MultiClickAutomation {
+  const MultiClickTriggerEvent *timing;  ///< Codegen PROGMEM table, shared by automations with the same timing.
+  void (*fire)();                        ///< Runs the automation's actions.
+  uint32_t invalid_cooldown;
+  uint32_t timing_count;
+};
 
-  void setup() override {
-    this->last_state_ = this->parent_->get_state_default(false);
-    this->parent_->add_on_state_callback([this](bool state) { this->on_state_(state); });
-  }
+/// Where one on_multi_click automation is in its timing.
+struct MultiClickState {
+  uint8_t at_index;  ///< 0: not matching, otherwise the index of the next timing event.
+  bool in_cooldown;
+  bool valid;
+};
+
+/// The sensor's on_long_press and on_short_click, a codegen PROGMEM entry. All words, for aligned
+/// loads on ESP8266.
+struct LongPressAutomation {
+  void (*long_press)();         ///< Runs on_long_press's actions.
+  void (*short_click)();        ///< Runs on_short_click's actions; nullptr without one.
+  uint32_t long_press_length;   ///< on_long_press fires once the press has lasted this long, while held.
+  uint32_t short_click_length;  ///< The shortest press that counts as a short click.
+};
+
+/// Tracks the presses of one binary sensor for its timed triggers: one Component for all of the
+/// sensor's on_multi_click automations, and for its on_long_press and on_short_click.
+class PressTracker final : public Component {
+ public:
+#ifdef USE_BINARY_SENSOR_MULTI_CLICK_TRIGGER
+  /// `automations` is a codegen PROGMEM table and `states` a codegen static array, both `count` long;
+  /// left out for a sensor without on_multi_click.
+  explicit PressTracker(BinarySensor *parent, const MultiClickAutomation *automations = nullptr,
+                        MultiClickState *states = nullptr, uint8_t count = 0)
+      : parent_(parent), automations_(automations), states_(states), count_(count) {}
+#else
+  explicit PressTracker(BinarySensor *parent) : parent_(parent) {}
+#endif
+
+#ifdef USE_BINARY_SENSOR_LONG_PRESS_TRIGGER
+  /// `long_press` is a codegen PROGMEM entry.
+  void set_long_press(const LongPressAutomation *long_press) { this->long_press_ = long_press; }
+#endif
+
+  void setup() override;
 
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
 
-  void set_invalid_cooldown(uint32_t invalid_cooldown) { this->invalid_cooldown_ = invalid_cooldown; }
-
-  void cancel();
-  MultiClickTrigger(const MultiClickTrigger &) = delete;
-  MultiClickTrigger &operator=(const MultiClickTrigger &) = delete;
-
  protected:
+#ifdef USE_BINARY_SENSOR_LONG_PRESS_TRIGGER
+  void on_long_press_state_(optional<bool> previous, optional<bool> current);
+#endif
   void on_state_(bool state);
-  void schedule_cooldown_();
-  void schedule_is_valid_(uint32_t min_length);
-  void schedule_is_not_valid_(uint32_t max_length);
-  void trigger_();
+  void step_(uint8_t index, bool state);
+  void schedule_cooldown_(uint8_t index);
+  void schedule_is_valid_(uint8_t index, uint32_t min_length);
+  void schedule_is_not_valid_(uint8_t index, uint32_t max_length);
+  void schedule_trigger_(uint8_t index, uint32_t delay);
+  void trigger_(uint8_t index);
 
   BinarySensor *parent_;
-  const MultiClickTriggerEvent *timing_;
-  uint32_t invalid_cooldown_{1000};  // Must match DEFAULT_INVALID_COOLDOWN_MS in __init__.py
-  uint8_t timing_count_;
-  uint8_t at_index_{0};  // 0: not matching, otherwise the index of the next timing event
+#ifdef USE_BINARY_SENSOR_MULTI_CLICK_TRIGGER
+  const MultiClickAutomation *automations_;
+  MultiClickState *states_;
+#endif
+#ifdef USE_BINARY_SENSOR_LONG_PRESS_TRIGGER
+  const LongPressAutomation *long_press_{nullptr};
+  uint32_t press_start_{0};  ///< The millis() time when the press started.
+#endif
+#ifdef USE_BINARY_SENSOR_MULTI_CLICK_TRIGGER
+  uint8_t count_;
   bool last_state_{false};
-  bool is_in_cooldown_{false};
-  bool is_valid_{false};
+#endif
 };
 
 }  // namespace esphome::binary_sensor
