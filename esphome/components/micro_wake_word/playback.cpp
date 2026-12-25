@@ -105,13 +105,14 @@ void MicroWakeWord::process_playback_(uint32_t microphone_ms) {
       this->playback_above_ = above;
     }
   }
-  // Current once every reference block up to the microphone's time has been received and run.
+  // A delayed reference can catch up to the first detection even if it always trails the microphone.
+  const uint32_t target_ms = this->holding_detection_ ? this->hold_since_ms_ : microphone_ms;
+  const bool queued_behind =
+      xQueuePeek(this->playback_queue_, &block, 0) == pdTRUE && static_cast<int32_t>(block.time_ms - target_ms) <= 0;
   // A failed reference never matches, so there is nothing to wait for.
-  const bool queued_behind = xQueuePeek(this->playback_queue_, &block, 0) == pdTRUE &&
-                             static_cast<int32_t>(block.time_ms - microphone_ms) <= 0;
   this->playback_current_ =
       this->playback_failed_ ||
-      (!queued_behind && static_cast<int32_t>(this->playback_received_ms_.load() - microphone_ms) >= 0);
+      (!queued_behind && static_cast<int32_t>(this->playback_received_ms_.load() - target_ms) >= 0);
 }
 
 }  // namespace esphome::micro_wake_word
