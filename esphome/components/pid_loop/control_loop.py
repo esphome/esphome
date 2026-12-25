@@ -1,7 +1,7 @@
 import esphome.codegen as cg
 from esphome.components import control_loop
 import esphome.config_validation as cv
-from esphome.const import CONF_SENSOR, CONF_UPDATE_INTERVAL
+from esphome.const import CONF_UPDATE_INTERVAL
 from esphome.types import ConfigType
 
 from . import pid_loop_ns
@@ -108,28 +108,7 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _final_validate(config: ConfigType) -> None:
-    control_loop.final_validate(config)
-    kp, ki, _ = gains(config)
-    interval = control_loop.sensor_interval(config)
-    # A coarse check: how slow the sensor may be depends on the plant, but the integral must not run through its whole
-    # time on one value.
-    # In whole ms: with ti = 60s, kp / ki can be a little below 60.
-    if (
-        interval is not None
-        and kp > 0
-        and ki > 0
-        and round(interval * 1000) > control_loop.ms_at_most(kp / ki)
-    ):
-        control_loop.warn(
-            config,
-            f"sensor '{config[CONF_SENSOR]}' updates every {interval:g}s, less often than the integral time ti = "
-            f"{kp / ki:g}s: the loop can oscillate; use a shorter '{CONF_UPDATE_INTERVAL}' for the sensor or a longer "
-            f"'{CONF_TI}'",
-        )
-
-
-FINAL_VALIDATE_SCHEMA = _final_validate
+FINAL_VALIDATE_SCHEMA = control_loop.final_validate
 
 
 async def to_code(config: ConfigType) -> None:
