@@ -818,6 +818,24 @@ TEST(ADRCTest, StartDisturbance) {
     c.track(t.y, t.r, t.u, 1e-6f, true);  // a step too short to move the estimate
     EXPECT_NEAR(c.z2(), t.z2, 1e-5);
   }
+  // An applied output beyond the limits: the plant got all of it, and the law stays at its limit.
+  TestADRC beyond(-0.1f, 0.02f, 0.08f);
+  beyond.set_output_limits(0.0f, 0.6f);
+  beyond.track(66.0f, 65.0f, 1.0f, 1e-6f, true);
+  EXPECT_NEAR(beyond.z2(), 0.1, 1e-5);
+  // Without track() no output is known to hold the plant: the estimate starts at 0.
+  TestADRC untracked(-0.1f, 0.02f, 0.08f);
+  EXPECT_NEAR(untracked.update(66.0f, 65.0f, 1e-6f, true), 0.2, 1e-5);
+  EXPECT_NEAR(untracked.z2(), 0.0, 1e-5);
+}
+
+/// A first measurement that overflows the estimate is dropped; the next one starts it, at the applied output.
+TEST(ADRCTest, StartAfterAnOverflowedFirstSample) {
+  TestADRC c(-0.1f, 10.0f, 40.0f);
+  c.track(NAN, 65.0f, 0.5f, 0.01f, true);
+  EXPECT_NEAR(c.update(3e38f, 65.0f, 0.01f, true), 0.5, 1e-6);
+  EXPECT_NEAR(c.update(65.0f, 65.0f, 0.01f, true), 0.5, 1e-3);
+  EXPECT_NEAR(c.z2(), 0.05, 1e-3);
 }
 
 TEST(ADRCTest, TrackIsBumpless) {

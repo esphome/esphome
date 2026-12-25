@@ -107,13 +107,14 @@ float ADRC::start_disturbance_(float y, float r) const {
     p = 0.0f;  // no setpoint yet
   if (this->clamp_(this->u_ + p * this->inv_b0_) != this->clamp_(this->u_))
     z2 += p;
-  return std::isfinite(z2) ? z2 : 0.0f;
+  return z2;
 }
 
 bool ADRC::observe_(float y, float r, float h, float dt) {
   float z1 = this->z1_, z2 = this->z2_, pending_u = this->pending_u_dt_;
   float h_all = h;
-  if (!this->initialized_) {
+  bool initialized = this->initialized_;
+  if (!initialized) {
     this->z1_ = y;
     if (this->tracking_)
       this->z2_ = this->start_disturbance_(y, r);
@@ -158,6 +159,7 @@ bool ADRC::observe_(float y, float r, float h, float dt) {
   }
   this->z1_ = z1;
   this->z2_ = z2;
+  this->initialized_ = initialized;  // a dropped first sample does not start the estimate
   this->pending_dt_ = h_all;
   this->pending_u_dt_ = pending_u + u_obs * dt;
   return false;
