@@ -753,6 +753,22 @@ TEST(PIDTest, TrackAcceptsOutputBeyondLimits) {
   EXPECT_NEAR(c.output(), 1.0f, 0.0);
 }
 
+/// The first update() after an output beyond the limits continues from the limit the plant gets, not from that output.
+TEST(PIDTest, IntegralContinuesFromTheClampedOutput) {
+  TestPID c(-0.5f, -0.005f, 0.0f, 0.0f, 0.2f, 1.0f);
+  c.track(65.0f, 65.0f, 1.2f, 1.0f, true);
+  EXPECT_NEAR(c.update(65.0f, 65.0f, 1.0f, true), 1.0f, 1e-6);
+  EXPECT_NEAR(c.i(), 1.0f, 1e-6);
+}
+
+/// The time of a sample that overflowed is not lost: the next valid one covers it.
+TEST(PIDTest, OverflowedSampleKeepsItsTime) {
+  TestPID c(10.0f, 0.1f);
+  c.update(20.0f, 20.0f, 1.0f, true);
+  c.update(3e38f, 20.0f, 2.0f, true);
+  EXPECT_NEAR(c.pending_dt(), 2.0f, 0.0);
+}
+
 /// A P controller has no integral that could take a bumpless shift back: after track() (here a start output of 0 with
 /// the room 6 K too cold) the output follows the error alone, and keeps no offset.
 TEST(PIDTest, TrackWithoutIntegralKeepsNoBias) {

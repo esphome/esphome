@@ -1,13 +1,24 @@
+import logging
 import math
 
 import esphome.codegen as cg
 from esphome.components import output, sensor
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_OUTPUT, CONF_SENSOR, CONF_UPDATE_INTERVAL
+from esphome.const import (
+    CONF_ID,
+    CONF_LAMBDA,
+    CONF_OUTPUT,
+    CONF_PLATFORM,
+    CONF_SENSOR,
+    CONF_UPDATE_INTERVAL,
+    SCHEDULER_DONT_RUN,
+)
 from esphome.core import TimePeriodMilliseconds
 from esphome.cpp_generator import MockObj, MockObjClass
 import esphome.final_validate as fv
 from esphome.types import ConfigType
+
+_LOGGER = logging.getLogger(__name__)
 
 CODEOWNERS = ["@tomwellnitz"]
 DOMAIN = "control_loop"
@@ -126,8 +137,33 @@ def output_sign(config: ConfigType) -> float:
     return -1.0 if OUTPUT_EFFECTS[config[CONF_OUTPUT_EFFECT]] else 1.0
 
 
+def warn(config: ConfigType, message: str) -> None:
+    """Logs a warning with the loop's id, or without one its sensor."""
+    name = config[CONF_ID].id if config[CONF_ID].is_manual else config[CONF_SENSOR]
+    _LOGGER.warning("control_loop (%s): %s", name, message)
+
+
+def sensor_interval(config: ConfigType) -> float | None:
+    """Seconds between two updates of the loop's sensor; None if unknown (it publishes on events, or a hub polls it).
+    Good for warnings only: filters and actions can make the sensor publish at other times."""
+    full_config = fv.full_config.get()
+    path = full_config.get_path_for_id(config[CONF_SENSOR])[:-1]
+    # A sensor of a chip with several has the interval one level up, in the platform's entry.
+    while len(path) >= 2:
+        entry = full_config.get_config_for_path(path)
+        if isinstance(entry, dict) and CONF_UPDATE_INTERVAL in entry:
+            if entry.get(CONF_PLATFORM) == "template" and CONF_LAMBDA not in entry:
+                return None  # published by actions; its interval does nothing
+            interval = entry[CONF_UPDATE_INTERVAL]
+            if interval.total_milliseconds == SCHEDULER_DONT_RUN:
+                return None  # never
+            return seconds(interval)
+        path = path[:-1]
+    return None
+
+
 def final_validate(config: ConfigType) -> None:
-    """FINAL_VALIDATE_SCHEMA of the platforms: no output driven by two loops."""
+    """FINAL_VALIDATE_SCHEMA of the platforms: no output driven by two loops, a timeout that fits the sensor."""
     own = config[CONF_ID].id
     out = config[CONF_OUTPUT].id
     for other in fv.full_config.get().get(DOMAIN, []):
@@ -137,6 +173,14 @@ def final_validate(config: ConfigType) -> None:
                 "write the same output",
                 path=[CONF_OUTPUT],
             )
+    interval = sensor_interval(config)
+    timeout = config.get(CONF_SENSOR_TIMEOUT)
+    if interval is not None and timeout is not None and seconds(timeout) <= interval:
+        warn(
+            config,
+            f"'{CONF_SENSOR_TIMEOUT}' {seconds(timeout):g}s is not longer than the '{CONF_UPDATE_INTERVAL}' "
+            f"{interval:g}s of sensor '{config[CONF_SENSOR]}': the loop can go to FAULT between two values",
+        )
 
 
 async def new_control_loop(config: ConfigType) -> MockObj:
