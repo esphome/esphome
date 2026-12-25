@@ -21,7 +21,9 @@ IMPORTS = (
 
 
 def _body(main_cpp: str, name: str) -> str:
-    match = re.search(rf"static void {name}\(\) \{{\n(.*?)\n\}}", main_cpp, re.DOTALL)
+    match = re.search(
+        rf"^void {name}\(\) \{{\n(.*?)\n\}}", main_cpp, re.DOTALL | re.MULTILINE
+    )
     assert match, name
     return match.group(1)
 
@@ -31,8 +33,8 @@ def test_imports_subscribed_and_dumped_by_api_server(
 ) -> None:
     """Every imported entity is subscribed and dumped exactly once; button and light are not."""
     main_cpp = generate_main(DIR / "mixed_entities.yaml")
-    subscribe = _body(main_cpp, "esphome__api_apiserver_id__homeassistant_subscribe_fn")
-    dump = _body(main_cpp, "esphome__api_apiserver_id__homeassistant_dump_fn")
+    subscribe = _body(main_cpp, "api::subscribe_homeassistant_imports")
+    dump = _body(main_cpp, "api::dump_homeassistant_imports")
     for var in IMPORTS:
         assert subscribe.count(f"::{var}->subscribe();") == 1, var
         assert dump.count(f"::{var}->dump_config();") == 1, var
@@ -40,8 +42,6 @@ def test_imports_subscribed_and_dumped_by_api_server(
     for var in ("ha_button", "homeassistant_homeassistantlight_id"):
         assert var not in subscribe
         assert var not in dump
-    assert "esphome__api_apiserver_id__homeassistant_subscribe_fn);" in main_cpp
-    assert "esphome__api_apiserver_id__homeassistant_dump_fn);" in main_cpp
     assert any(d.name == "USE_API_HOMEASSISTANT_IMPORTS" for d in CORE.defines)
 
 
@@ -50,5 +50,5 @@ def test_button_only_has_no_imports(
 ) -> None:
     """A button alone imports nothing, so the API server's import hooks are compiled out."""
     main_cpp = generate_main(DIR / "button_valid.yaml")
-    assert "homeassistant_subscribe_fn" not in main_cpp
+    assert "homeassistant_imports" not in main_cpp
     assert not any(d.name == "USE_API_HOMEASSISTANT_IMPORTS" for d in CORE.defines)

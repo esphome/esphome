@@ -15,12 +15,21 @@ CODEOWNERS = ["@OttoWinter", "@esphome/core"]
 DOMAIN = "homeassistant"
 homeassistant_ns = cg.esphome_ns.namespace("homeassistant")
 
-# The API server subscribes the imported entities in its setup() and prints their dumps
+# Declared in api_server.h; the API server calls them from its setup() and dump_config()
+_api_ns = cg.esphome_ns.namespace("api")
 IMPORT_SUBSCRIBE = cg.HubFunction(
-    "homeassistant_subscribe", cg.void, [], define="USE_API_HOMEASSISTANT_IMPORTS"
+    "homeassistant_subscribe",
+    cg.void,
+    [],
+    define="USE_API_HOMEASSISTANT_IMPORTS",
+    direct=_api_ns.subscribe_homeassistant_imports,
 )
 IMPORT_DUMP = cg.HubFunction(
-    "homeassistant_dump", cg.void, [], define="USE_API_HOMEASSISTANT_IMPORTS"
+    "homeassistant_dump",
+    cg.void,
+    [],
+    define="USE_API_HOMEASSISTANT_IMPORTS",
+    direct=_api_ns.dump_homeassistant_imports,
 )
 
 
