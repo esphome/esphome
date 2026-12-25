@@ -7,6 +7,7 @@
 
 #include "esphome/components/genibus/genibus.h"
 #include "esphome/core/application.h"
+#include "esphome/core/wake.h"
 
 // The byte sequences are frames recorded from a real ALPHA3 or built to the same layout
 namespace esphome::genibus::testing {
@@ -72,6 +73,8 @@ class TestDevice : public GenibusDevice {
   void update() override {}
   void on_response(const GenibusResponse &response) override {
     this->responses.push_back({response.error, Bytes(response.apdus.begin(), response.apdus.end())});
+    if (this->bus_to_lose != nullptr)
+      this->bus_to_lose->lose_connection();
     this->busy_in_response = this->parent_->is_busy(this);
     if (this->send_next) {
       this->send_next = false;
@@ -90,6 +93,7 @@ class TestDevice : public GenibusDevice {
   bool request_flow_head() { return this->request_object_(93, 289); }
 
   std::vector<Received> responses;
+  TestBus *bus_to_lose{nullptr};  // loses its connection from on_response()
   int connects{0};
   int disconnects{0};
   bool busy_in_response{false};
@@ -543,6 +547,36 @@ TEST_F(GenibusBusTest, BusyWhileAnswerIsHandled) {
   ASSERT_EQ(this->pump_.responses.size(), 1u);
   EXPECT_TRUE(this->pump_.busy_in_response);  // an update() run from the answer must not send in between
   EXPECT_FALSE(this->bus_.is_busy(&this->pump_));
+}
+
+TEST_F(GenibusBusTest, BusyWhileDisconnectOfQueuedRequestIsHandled) {
+  this->bus_.send(&this->pump_, GET_FLOW_HEAD);
+  this->bus_.lose_connection();  // before loop() has sent the request
+  ASSERT_EQ(this->pump_.responses.size(), 1u);
+  EXPECT_EQ(this->pump_.responses[0].error, GenibusError::GENIBUS_ERROR_DISCONNECTED);
+  EXPECT_TRUE(this->pump_.busy_in_response);
+  EXPECT_FALSE(this->bus_.is_busy(&this->pump_));
+}
+
+TEST_F(GenibusBusTest, BusyAfterConnectionIsLostFromResponse) {
+  this->bus_.send(&this->pump_, GET_FLOW_HEAD);
+  this->run_();
+  this->bus_.send(&this->other_, GET_POWER);
+  this->pump_.bus_to_lose = &this->bus_;
+  this->receive_(REPLY_FLOW_HEAD);
+  ASSERT_EQ(this->other_.responses.size(), 1u);  // ended while the answer of the pump is handled
+  EXPECT_TRUE(this->other_.busy_in_response);
+  EXPECT_TRUE(this->pump_.busy_in_response);
+  EXPECT_FALSE(this->bus_.is_busy(&this->pump_));
+  EXPECT_FALSE(this->bus_.is_busy(&this->other_));
+}
+
+TEST_F(GenibusBusTest, AcceptedRequestWakesTheLoop) {
+  wake_request_take();
+  ASSERT_TRUE(this->pump_.request_flow_head());
+  EXPECT_TRUE(wake_request_take());
+  EXPECT_FALSE(this->pump_.request_flow_head());  // refused, so there is nothing to wake for
+  EXPECT_FALSE(wake_request_take());
 }
 
 TEST_F(GenibusBusTest, QueuedWriteFailureEndsTransaction) {
