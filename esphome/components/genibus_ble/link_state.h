@@ -63,10 +63,23 @@ class LinkState {
     this->settling_ = false;
     this->settled_ = false;
     this->encrypted_ = false;
+    this->open_writes_ = 0;
     if (!this->up_)
       return false;
     this->up_ = false;
     return true;
+  }
+  /// A new request starts; writes still without a completion belong to an earlier one.
+  void request_started() { this->stale_writes_ = this->open_writes_; }
+  void write_queued() { this->open_writes_++; }
+  /// The stack completes writes in order. Returns whether this completion belongs to the current request.
+  bool write_completed() {
+    if (this->open_writes_ != 0)
+      this->open_writes_--;
+    if (this->stale_writes_ == 0)
+      return true;
+    this->stale_writes_--;
+    return false;
   }
   /// Record a fault. Returns true for the first fault of a series, the one to warn about.
   bool fault() {
@@ -78,6 +91,8 @@ class LinkState {
  protected:
   uint16_t handle_{0};
   uint16_t notify_descriptor_{0};
+  uint16_t open_writes_{0};
+  uint16_t stale_writes_{0};
   bool settling_{false};
   bool settled_{false};
   bool encrypted_{false};

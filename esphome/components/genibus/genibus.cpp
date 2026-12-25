@@ -162,8 +162,6 @@ void GenibusBus::finish_(GenibusError error, std::span<const uint8_t> apdus) {
       ESP_LOGD(TAG, "Request to 0x%02X: %s", this->active_address_, LOG_STR_ARG(text));
     }
   }
-  if (device == nullptr || this->active_ != device)  // a disconnect while logging ended it
-    return;
   this->active_ = nullptr;
   this->deliver_(device, {error, apdus});
 }

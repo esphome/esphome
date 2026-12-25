@@ -139,6 +139,28 @@ TEST(GenibusBleLinkState, UpLinkDoesNotSettleAgain) {
   EXPECT_TRUE(link.is_up());
 }
 
+TEST(GenibusBleLinkState, LateCompletionBelongsToTheEarlierRequest) {
+  LinkState link;
+  link.request_started();
+  link.write_queued();
+  link.write_queued();
+  EXPECT_TRUE(link.write_completed());  // the first piece failed and ended the request
+  link.request_started();
+  link.write_queued();
+  EXPECT_FALSE(link.write_completed());  // the second piece of the earlier request
+  EXPECT_TRUE(link.write_completed());
+}
+
+TEST(GenibusBleLinkState, DisconnectForgetsOpenWrites) {
+  LinkState link;
+  link.request_started();
+  link.write_queued();
+  link.down();
+  link.request_started();
+  link.write_queued();
+  EXPECT_TRUE(link.write_completed());
+}
+
 TEST(GenibusBleLinkState, LinkWaitsForEncryptionAfterSettling) {
   LinkState link;
   link.set_handles(GENI_HANDLE, DESCRIPTOR_HANDLE);
