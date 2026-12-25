@@ -55,10 +55,6 @@ MAX_DELAY_PER_RESPONSE = (
 # Above these the loop works, but with less margin or late: warning (for the dead time: this share of the limit).
 WARN_H_WO = 0.4
 WARN_DELAY_SHARE = 0.75
-# The sensor's own interval times wo above this: warning. The loop reuses the last value, which acts like dead time.
-# Without dead time, a plant that reacts twice as strongly as `gain` says oscillates from 2.1 (observer_factor 2) to 2.6
-# (10). With a delay, half of the interval on top of it must also stay within MAX_DELAY_PER_RESPONSE.
-WARN_SENSOR_H_WO = 1.0
 # response_time / update_interval above this: each step changes the estimate by less than a float resolves next to the
 # measured value, so the loop settles beside the setpoint, here by roughly 0.2 % of the measured value (more for values
 # near 0 or a fast plant). Warning.
@@ -124,6 +120,12 @@ def _ms_at_least(value: float) -> int:
     return -(-round(value * 1e6) // 1000)
 
 
+def _warn(config: ConfigType, message: str) -> None:
+    """Logs a warning with the loop's id, or without one its sensor."""
+    name = config[CONF_ID].id if config[CONF_ID].is_manual else config[CONF_SENSOR]
+    _LOGGER.warning("control_loop (%s): %s", name, message)
+
+
 def _check_interval(config: ConfigType) -> None:
     """Checks update_interval against response_time and observer_factor."""
     h = _interval(config)
@@ -158,14 +160,14 @@ def _check_interval(config: ConfigType) -> None:
             else f"a '{CONF_RESPONSE_TIME}' of at least "
             f"{control_loop.ms_text(_ms_at_least(h * factor / WARN_H_WO))}"
         )
-        control_loop.warn(
+        _warn(
             config,
             f"'{CONF_UPDATE_INTERVAL}' {h:g}s is long for '{CONF_RESPONSE_TIME}' {response:g}s, the loop reacts late; "
             f"{recommended} is recommended",
         )
     min_ms = _ms_at_least(response / WARN_INTERVALS_PER_RESPONSE)
     if interval_ms < min_ms:
-        control_loop.warn(
+        _warn(
             config,
             f"'{CONF_UPDATE_INTERVAL}' {h:g}s is very short for '{CONF_RESPONSE_TIME}' {response:g}s, the loop loses "
             f"precision; at least {control_loop.ms_text(min_ms)} is recommended",
@@ -212,7 +214,7 @@ def _check_delay(config: ConfigType) -> None:
         )
     if not _delay_fits(buffered, h, factor, WARN_DELAY_SHARE, response):
         recommended = _min_response_ms(buffered, h, factor, WARN_DELAY_SHARE)
-        control_loop.warn(
+        _warn(
             config,
             f"'{CONF_RESPONSE_TIME}' {response:g}s is short for '{CONF_DELAY}' {buffered:g}s, which leaves little room "
             f"for a wrong '{CONF_GAIN}'; at least {control_loop.ms_text(recommended)} is recommended",
@@ -249,31 +251,7 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _final_validate(config: ConfigType) -> None:
-    control_loop.final_validate(config)
-    interval = control_loop.sensor_interval(config)
-    if interval is None:
-        return
-    h = _interval(config)
-    factor = config[CONF_OBSERVER_FACTOR]
-    response = seconds(config[CONF_RESPONSE_TIME])
-    limit = WARN_SENSOR_H_WO * response / factor
-    if CONF_DELAY in config:
-        # Half of the interval on top of the delay must fit as well; a sensor as fast as the loop always does.
-        spare = _delay_limit(factor, h * factor / response) * response
-        limit = min(limit, max(2.0 * (spare - _delay_slots(config) * h), h))
-    # In whole ms, as the suggestion; at least 1ms, since _check_interval() rejects shorter response times.
-    max_ms = control_loop.ms_at_most(limit)
-    if round(interval * 1000) > max_ms:
-        control_loop.warn(
-            config,
-            f"sensor '{config[CONF_SENSOR]}' updates every {interval:g}s, which is long for these times: the loop can "
-            f"oscillate if '{CONF_DELAY}' does not include half of that interval. If it does, ignore this; otherwise "
-            f"at most {control_loop.ms_text(max_ms)} or a longer '{CONF_RESPONSE_TIME}' is recommended",
-        )
-
-
-FINAL_VALIDATE_SCHEMA = _final_validate
+FINAL_VALIDATE_SCHEMA = control_loop.final_validate
 
 
 async def to_code(config: ConfigType) -> None:

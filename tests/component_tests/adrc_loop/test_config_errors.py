@@ -97,40 +97,6 @@ WARNINGS: dict[str, tuple[list[str], str]] = {
         [*ADRC, "delay: 16s"],
         "'response_time' 60s is short for 'delay' 16s",
     ),
-    "sensor slow": (
-        [*_without(ADRC, "sensor"), "sensor: s16"],
-        "otherwise at most 15s or a longer 'response_time' is recommended",
-    ),
-    "sensor slow for the observer": (
-        [
-            *_without(ADRC, "sensor", "response_time"),
-            "sensor: s16",
-            "response_time: 100s",
-            "observer_factor: 10",
-        ],
-        "otherwise at most 10s or a longer 'response_time' is recommended",
-    ),
-    # With update_interval * wo = 0.3 the limit of the delay is 50 s, not 66 s.
-    "sensor slow with delay and a long update_interval": (
-        [
-            *_without(ADRC, "sensor", "response_time"),
-            "sensor: s16",
-            "response_time: 200s",
-            "update_interval: 15s",
-            "delay: 45s",
-        ],
-        "otherwise at most 15s or a longer 'response_time' is recommended",
-    ),
-    # 60 s of delay and half of 16 s are above 0.33 * 200 s = 66 s, although 16 s is far below 200 s / 4.
-    "sensor slow with delay": (
-        [
-            *_without(ADRC, "sensor", "response_time"),
-            "sensor: s16",
-            "response_time: 200s",
-            "delay: 60s",
-        ],
-        "otherwise at most 12s or a longer 'response_time' is recommended",
-    ),
 }
 
 
@@ -199,50 +165,6 @@ def test_config_warning(
     """Settings that work, but with little margin, are accepted with a warning."""
     assert read_loop(loop)
     assert message in caplog.text
-
-
-@pytest.mark.parametrize("sensor", ["s_fast", "s15", "s1", "s_action"])
-def test_no_warning_about_the_sensor(
-    sensor: str,
-    read_loop: Callable[[list[str]], bool],
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Fast enough, or no interval of its own: never (s1), or published by actions only (the default would be 60s)."""
-    assert read_loop([*_without(ADRC, "sensor"), f"sensor: {sensor}"])
-    assert "updates every" not in caplog.text
-
-
-def test_no_warning_about_a_sensor_as_fast_as_the_loop(
-    read_loop: Callable[[list[str]], bool], caplog: pytest.LogCaptureFixture
-) -> None:
-    """Close to the limit of the delay (50 s), the warning about response_time is enough."""
-    assert read_loop(
-        [
-            *_without(ADRC, "sensor", "response_time"),
-            "sensor: s15",
-            "response_time: 200s",
-            "update_interval: 15s",
-            "delay: 45s",
-        ]
-    )
-    assert "is short for 'delay' 45s" in caplog.text
-    assert "updates every" not in caplog.text
-
-
-def test_recommended_sensor_interval_is_accepted(
-    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """2.007 * 1000 is a little above 2007 in float."""
-    monkeypatch.setattr(adrc_loop.control_loop, "final_validate", lambda config: None)
-    monkeypatch.setattr(adrc_loop.control_loop, "sensor_interval", lambda config: 2.007)
-    adrc_loop._final_validate(
-        {
-            "update_interval": cv.positive_time_period_milliseconds("100ms"),
-            "response_time": cv.positive_time_period("8028ms"),
-            "observer_factor": 4.0,
-        }
-    )
-    assert caplog.text == ""
 
 
 def test_delay_limits_fall_with_a_longer_interval() -> None:

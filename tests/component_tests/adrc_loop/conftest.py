@@ -20,10 +20,6 @@ output:
   - {platform: template, id: o1, type: float, write_action: []}
 sensor:
   - {platform: template, id: s1, lambda: "return 1.0;", update_interval: never}
-  - {platform: template, id: s15, lambda: "return 1.0;", update_interval: 15s}
-  - {platform: template, id: s16, lambda: "return 1.0;", update_interval: 16s}
-  - {platform: template, id: s_fast, lambda: "return 1.0;", update_interval: 1s}
-  - {platform: template, id: s_action}
 control_loop:
 """
 
