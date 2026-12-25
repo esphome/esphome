@@ -77,10 +77,22 @@ def test_configured_initial_output_wins(generate_loop: Callable[..., str]) -> No
     assert "loop1->set_initial_output(0.3f);" in main
 
 
-def test_gap_limit_only_without_kp(generate_loop: Callable[..., str]) -> None:
-    """A purely integral controller skips steps longer than two update intervals; with kp the core derives it from Ti."""
-    lines = ("output_effect: raises", "failure_output: 0%", "update_interval: 500ms")
-    assert "loop1->set_max_dt(1.0f);" in generate_loop(*lines, "kp: 0", "ki: 0.1")
+@pytest.mark.parametrize(
+    ("interval", "limit"), [("500ms", "1.0f"), ("50ms", "0.1f"), ("1ms", "0.1f")]
+)
+def test_gap_limit_without_kp(
+    interval: str, limit: str, generate_loop: Callable[..., str]
+) -> None:
+    """A purely integral controller skips steps longer than two update intervals, but none up to 0.1 s: a busy main loop
+    may delay each of them. With kp the core derives the limit from Ti."""
+    main = generate_loop(
+        "output_effect: raises",
+        "failure_output: 0%",
+        f"update_interval: {interval}",
+        "kp: 0",
+        "ki: 0.1",
+    )
+    assert f"loop1->set_max_dt({limit});" in main
 
 
 def test_no_gap_limit_with_kp(generate_loop: Callable[..., str]) -> None:
