@@ -24,6 +24,7 @@ CONF_OBSTACLE_ROLLBACK = "obstacle_rollback"
 CONF_MALFUNCTION_DETECTION = "malfunction_detection"
 CONF_MALFUNCTION_ACTION = "malfunction_action"
 CONF_START_SENSING_DELAY = "start_sensing_delay"
+CONF_DIRECTION_CHANGE_WAIT_TIME = "direction_change_wait_time"
 
 current_based_ns = cg.esphome_ns.namespace("current_based")
 CurrentBasedCover = current_based_ns.class_(
@@ -61,6 +62,9 @@ CONFIG_SCHEMA = (
             ),
             cv.Optional(
                 CONF_START_SENSING_DELAY, default="500ms"
+            ): cv.positive_time_period_milliseconds,
+            cv.Optional(
+                CONF_DIRECTION_CHANGE_WAIT_TIME, default="300ms"
             ): cv.positive_time_period_milliseconds,
         }
     )
@@ -132,3 +136,4 @@ async def to_code(config: ConfigType) -> None:
         )
         cg.add(var.set_on_malfunction(callback))
     cg.add(var.set_start_sensing_delay(config[CONF_START_SENSING_DELAY]))
+    cg.add(var.set_direction_change_wait_time(config[CONF_DIRECTION_CHANGE_WAIT_TIME]))

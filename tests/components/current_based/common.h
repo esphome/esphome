@@ -76,6 +76,7 @@ class CurrentBasedCoverRunTest : public ::testing::Test {
     this->cover_.set_open_duration(10000);
     this->cover_.set_close_duration(10000);
     this->cover_.set_start_sensing_delay(500);
+    this->cover_.set_direction_change_wait_time(300);
     this->cover_.set_obstacle_rollback(0.1f);
     relays = {};
     stop_closes = nullptr;

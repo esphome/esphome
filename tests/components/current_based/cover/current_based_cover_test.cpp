@@ -151,11 +151,56 @@ TEST_P(CurrentBasedCoverDirectionTest, RepeatedCommandDoesNotExtendTheWait) {
   EXPECT_EQ(this->cover_.current_operation, this->reverse_());
 }
 
+TEST_P(CurrentBasedCoverDirectionTest, WaitTimeIsConfigurable) {
+  this->cover_.set_direction_change_wait_time(2000);
+  this->start_(GetParam());
+  this->start_(this->reverse_());
+  {
+    LoopBlockingGuard clock{nullptr, nullptr, this->now_ + 1999};
+    this->start_(this->reverse_());
+  }
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+  {
+    LoopBlockingGuard clock{nullptr, nullptr, this->now_ + 2000};
+    this->start_(this->reverse_());
+  }
+  EXPECT_EQ(this->cover_.current_operation, this->reverse_());
+}
+
+// Without a wait time the other direction starts at once, but still after the stop action
+TEST_P(CurrentBasedCoverDirectionTest, NoWaitTimeReversesAtOnce) {
+  this->cover_.set_direction_change_wait_time(0);
+  this->start_(GetParam());
+  this->start_(this->reverse_());
+  EXPECT_EQ(this->cover_.current_operation, this->reverse_());
+  EXPECT_EQ(this->relays_.stops, 1);
+  EXPECT_FALSE(this->relays_.both_on);
+}
+
 INSTANTIATE_TEST_SUITE_P(BothDirections, CurrentBasedCoverDirectionTest,
                          ::testing::Values(COVER_OPERATION_OPENING, COVER_OPERATION_CLOSING),
                          [](const ::testing::TestParamInfo<CoverOperation> &info) {
                            return info.param == COVER_OPERATION_OPENING ? "Opening" : "Closing";
                          });
+
+TEST_F(CurrentBasedCoverRunTest, FirstMovementAfterARestartDoesNotWait) {
+  LoopBlockingGuard clock{nullptr, nullptr, 100};
+  this->cover_.setup();
+  this->start_(COVER_OPERATION_CLOSING);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_CLOSING);
+}
+
+// The way back from an obstacle is a change of direction too
+TEST_F(CurrentBasedCoverRunTest, RollbackWaitsForTheConfiguredTime) {
+  this->cover_.set_direction_change_wait_time(60000);
+  this->start_(COVER_OPERATION_OPENING);
+  this->set_currents_(1.0f, 0.0f);
+  this->tick_(600);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+  this->run_scheduler_(400);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+  EXPECT_TRUE(this->cancel_start_());
+}
 
 // The stop action of a change of direction may itself send a command. Closing again starts at once, as the motor does
 // not reverse, and replaces the change of direction.

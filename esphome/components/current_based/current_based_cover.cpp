@@ -61,6 +61,9 @@ void CurrentBasedCover::setup() {
   } else {
     this->position = 0.5f;
   }
+  // The first movement after a restart does not wait. A command may already have started one (on_boot).
+  if (this->current_operation == COVER_OPERATION_IDLE)
+    this->start_dir_time_ = App.get_loop_component_start_time() - this->direction_change_wait_time_;
 }
 
 void CurrentBasedCover::loop() {
@@ -127,7 +130,7 @@ void CurrentBasedCover::schedule_rollback_() {
   // Only once: if the way back is blocked too, rolling back again would reverse the motor endlessly
   if (this->obstacle_rollback_ == 0 || this->rollback_done_)
     return;
-  this->set_timeout(START_TIMEOUT_ID, REVERSE_DELAY_MS, [this]() {
+  this->set_timeout(START_TIMEOUT_ID, this->direction_change_wait_time_, [this]() {
     ESP_LOGD(TAG, "'%s' - Rollback.", LOG_STR_ARG(this->get_log_name()));
     const bool was_opening = this->last_operation_ == COVER_OPERATION_OPENING;
     const float rollback = was_opening ? -this->obstacle_rollback_ : this->obstacle_rollback_;
@@ -159,8 +162,10 @@ void CurrentBasedCover::dump_config() {
   }
   ESP_LOGCONFIG(TAG,
                 "  Start sensing delay: %.1fs\n"
+                "  Direction change wait time: %.1fs\n"
                 "  Malfunction detection: %s",
-                this->start_sensing_delay_ / 1e3f, YESNO(this->malfunction_detection_));
+                this->start_sensing_delay_ / 1e3f, this->direction_change_wait_time_ / 1e3f,
+                YESNO(this->malfunction_detection_));
 }
 
 void CurrentBasedCover::stop_prev_action_() {
@@ -230,8 +235,8 @@ void CurrentBasedCover::start_direction_(CoverOperation dir) {
     // The motor must not be reversed at once. An interlock_wait_time of the relays does not help here: it only acts
     // if the other relay is still on, and the stop action has switched it off.
     const uint32_t stopped_for = now - this->start_dir_time_;
-    if (stopped_for < REVERSE_DELAY_MS) {
-      this->set_timeout(START_TIMEOUT_ID, REVERSE_DELAY_MS - stopped_for,
+    if (stopped_for < this->direction_change_wait_time_) {
+      this->set_timeout(START_TIMEOUT_ID, this->direction_change_wait_time_ - stopped_for,
                         [this, dir]() { this->start_direction_(dir); });
       this->publish_state();  // a command may replace the waiting start, so show the standstill now
       return;

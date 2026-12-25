@@ -68,6 +68,7 @@ TEST(CurrentBasedCoverTest, StopsThePreviousActionBeforeTheNextOne) {
   sensor::Sensor open_sensor;
   sensor::Sensor close_sensor;
   CurrentBasedCover cover;
+  cover.set_direction_change_wait_time(300);
   cover.set_open_sensor(&open_sensor);
   cover.set_close_sensor(&close_sensor);
   cover.set_open_duration(10000);

@@ -42,6 +42,7 @@ class CurrentBasedCover final : public cover::Cover, public Component {
 
   void set_malfunction_detection(bool malfunction_detection) { this->malfunction_detection_ = malfunction_detection; }
   void set_start_sensing_delay(uint32_t start_sensing_delay) { this->start_sensing_delay_ = start_sensing_delay; }
+  void set_direction_change_wait_time(uint32_t wait_time) { this->direction_change_wait_time_ = wait_time; }
 
 #ifdef USE_CURRENT_BASED_MALFUNCTION_TRIGGER
   void set_on_malfunction(void (*callback)()) { this->on_malfunction_ = callback; }
@@ -72,9 +73,6 @@ class CurrentBasedCover final : public cover::Cover, public Component {
 #endif
   }
 
-  // Standstill between a movement and one in the other direction
-  static constexpr uint32_t REVERSE_DELAY_MS = 300;
-
   TriggerTarget<> stop_action_;
 
   TriggerTarget<> open_action_;
@@ -89,6 +87,7 @@ class CurrentBasedCover final : public cover::Cover, public Component {
 
   uint32_t max_duration_{UINT32_MAX};
   uint32_t start_sensing_delay_{0};
+  uint32_t direction_change_wait_time_{0};  // standstill between a movement and one in the other direction
   float obstacle_rollback_{0.0f};
 
   TriggerTarget<> prev_command_action_;
@@ -96,7 +95,7 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   void (*on_malfunction_)(){nullptr};
 #endif
   uint32_t last_recompute_time_{0};
-  uint32_t start_dir_time_{0U - REVERSE_DELAY_MS};  // start of the movement or of the standstill
+  uint32_t start_dir_time_{0};  // start of the movement or of the standstill
   uint32_t last_publish_time_{0};
   float target_position_{0};
 
