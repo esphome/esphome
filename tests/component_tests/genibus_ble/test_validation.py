@@ -4,6 +4,7 @@ import pytest
 
 from esphome import config_validation as cv
 from esphome.components import genibus_ble
+from esphome.components.alpha3 import sensor as alpha3_sensor
 from esphome.components.ble_client import CONF_BLE_CLIENT_ID
 from esphome.const import CONF_PLATFORM, PlatformFramework
 from esphome.core import ID
@@ -59,3 +60,21 @@ def test_rejects(
     )
     with pytest.raises(cv.Invalid, match="used by more than one genibus_ble or alpha3"):
         genibus_ble._final_validate(entries[0])
+
+
+def test_rejects_entry_from_the_real_alpha3_schema(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """The check reads alpha3's validated config, so it must follow changes to that schema."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    alpha3 = alpha3_sensor.CONFIG_SCHEMA({CONF_BLE_CLIENT_ID: "pump"})
+    entry = _entry("pump")
+    set_core_config(
+        PlatformFramework.ESP32_IDF,
+        full_config={
+            genibus_ble.DOMAIN: [entry],
+            "sensor": [{CONF_PLATFORM: "alpha3", **alpha3}],
+        },
+    )
+    with pytest.raises(cv.Invalid, match="used by more than one genibus_ble or alpha3"):
+        genibus_ble._final_validate(entry)
