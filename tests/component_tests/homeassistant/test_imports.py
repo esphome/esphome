@@ -2,9 +2,9 @@
 
 from collections.abc import Callable
 from pathlib import Path
-import re
 
 from esphome.core import CORE
+from tests.component_tests.helpers import function_body
 
 DIR = Path(__file__).parent
 
@@ -20,21 +20,13 @@ IMPORTS = (
 )
 
 
-def _body(main_cpp: str, name: str) -> str:
-    match = re.search(
-        rf"^void {name}\(\) \{{\n(.*?)\n\}}", main_cpp, re.DOTALL | re.MULTILINE
-    )
-    assert match, name
-    return match.group(1)
-
-
 def test_imports_subscribed_and_dumped_by_api_server(
     generate_main: Callable[[str | Path], str],
 ) -> None:
     """Every imported entity is subscribed and dumped exactly once; button and light are not."""
     main_cpp = generate_main(DIR / "mixed_entities.yaml")
-    subscribe = _body(main_cpp, "api::subscribe_homeassistant_imports")
-    dump = _body(main_cpp, "api::dump_homeassistant_imports")
+    subscribe = function_body(main_cpp, "api::subscribe_homeassistant_imports")
+    dump = function_body(main_cpp, "api::dump_homeassistant_imports")
     for var in IMPORTS:
         assert subscribe.count(f"::{var}->subscribe();") == 1, var
         assert dump.count(f"::{var}->dump_config();") == 1, var

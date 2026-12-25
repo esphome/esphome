@@ -15,23 +15,6 @@ CODEOWNERS = ["@OttoWinter", "@esphome/core"]
 DOMAIN = "homeassistant"
 homeassistant_ns = cg.esphome_ns.namespace("homeassistant")
 
-# Declared in api_server.h; the API server calls them from its setup() and dump_config()
-_api_ns = cg.esphome_ns.namespace("api")
-IMPORT_SUBSCRIBE = cg.HubFunction(
-    "homeassistant_subscribe",
-    cg.void,
-    [],
-    define="USE_API_HOMEASSISTANT_IMPORTS",
-    direct=_api_ns.subscribe_homeassistant_imports,
-)
-IMPORT_DUMP = cg.HubFunction(
-    "homeassistant_dump",
-    cg.void,
-    [],
-    define="USE_API_HOMEASSISTANT_IMPORTS",
-    direct=_api_ns.dump_homeassistant_imports,
-)
-
 
 def validate_entity_domain(
     platform: str, supported_domains: Iterable[str]
@@ -123,8 +106,12 @@ def setup_home_assistant_entity(
 
 async def register_home_assistant_import(var: MockObj) -> None:
     """Attach an imported entity to the API server, which subscribes it and prints its dump."""
-    from esphome.components.api import DOMAIN as API_DOMAIN
+    from esphome.components.api import (
+        DOMAIN as API_DOMAIN,
+        DUMP_HOMEASSISTANT_IMPORTS,
+        SUBSCRIBE_HOMEASSISTANT_IMPORTS,
+    )
 
     api = await cg.get_variable(CORE.config[API_DOMAIN][CONF_ID])
-    IMPORT_SUBSCRIBE.add(api, parent_ref(var).subscribe())
-    IMPORT_DUMP.add(api, parent_ref(var).dump_config())
+    SUBSCRIBE_HOMEASSISTANT_IMPORTS.add(api, parent_ref(var).subscribe())
+    DUMP_HOMEASSISTANT_IMPORTS.add(api, parent_ref(var).dump_config())

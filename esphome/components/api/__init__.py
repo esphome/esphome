@@ -117,6 +117,21 @@ def AUTO_LOAD(config: ConfigType) -> list[str]:
 
 api_ns = cg.esphome_ns.namespace("api")
 APIServer = api_ns.class_("APIServer", cg.Component)
+# The homeassistant component adds an item to both for each imported entity
+SUBSCRIBE_HOMEASSISTANT_IMPORTS = cg.HubFunction(
+    "subscribe_homeassistant_imports",
+    cg.void,
+    [],
+    define="USE_API_HOMEASSISTANT_IMPORTS",
+    direct=api_ns.subscribe_homeassistant_imports,
+)
+DUMP_HOMEASSISTANT_IMPORTS = cg.HubFunction(
+    "dump_homeassistant_imports",
+    cg.void,
+    [],
+    define="USE_API_HOMEASSISTANT_IMPORTS",
+    direct=api_ns.dump_homeassistant_imports,
+)
 HomeAssistantServiceCallAction = api_ns.class_(
     "HomeAssistantServiceCallAction", automation.Action
 )
