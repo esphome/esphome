@@ -5,18 +5,15 @@ import esphome.codegen as cg
 from esphome.components import sensor
 import esphome.config_validation as cv
 from esphome.const import (
-    CONF_ID,
     CONF_MODEL,
     CONF_TEMPERATURE,
     CONF_TEMPERATURE_COMPENSATION,
     CONF_THRESHOLD,
     CONF_TYPE,
     DEVICE_CLASS_CARBON_MONOXIDE,
-    DEVICE_CLASS_TEMPERATURE,
     ICON_GAS_CYLINDER,
     ICON_MOLECULE_CO,
     STATE_CLASS_MEASUREMENT,
-    UNIT_CELSIUS,
     UNIT_PARTS_PER_MILLION,
     UNIT_PERCENT,
 )
@@ -183,12 +180,7 @@ def _model_schema(
             device_class=model.device_class,
             state_class=STATE_CLASS_MEASUREMENT,
         ),
-        cv.Optional(CONF_TEMPERATURE): sensor.sensor_schema(
-            unit_of_measurement=UNIT_CELSIUS,
-            accuracy_decimals=1,
-            device_class=DEVICE_CLASS_TEMPERATURE,
-            state_class=STATE_CLASS_MEASUREMENT,
-        ),
+        cv.Optional(CONF_TEMPERATURE): sensor.sensor_schema(kind=sensor.TEMPERATURE),
     }
     if model.compensation:
         schema[cv.Optional(CONF_TEMPERATURE_COMPENSATION, default=False)] = cv.boolean
@@ -221,8 +213,7 @@ def dfrobot_sen0465_schema(
 
 async def to_code_base(config: ConfigType) -> MockObj:
     model = MODELS[config[CONF_MODEL]]
-    var = cg.new_Pvariable(config[CONF_ID], model.gas_type, model.gas)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, model.gas_type, model.gas)
 
     if config.get(CONF_TEMPERATURE_COMPENSATION):
         cg.add_define("USE_DFROBOT_SEN0465_TEMPERATURE_COMPENSATION")
@@ -235,7 +226,5 @@ async def to_code_base(config: ConfigType) -> MockObj:
         threshold = round(alarm[CONF_THRESHOLD] * 10**decimals)
         cg.add(var.set_alarm(alarm[CONF_TYPE], threshold, decimals))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_CONCENTRATION, var.set_concentration_sensor)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
+    await sensor.sub_sensors(config, hub=var).each(CONF_CONCENTRATION, CONF_TEMPERATURE)
     return var

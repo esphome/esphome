@@ -8,23 +8,8 @@
 #include <array>
 #include <cinttypes>
 #include <cstring>
-#include <span>
 
-// AES-CCM backend for encrypted-advertisement (bindkey) decryption:
-//   - ESP32 + ESP-IDF >= 6.0 -> PSA crypto (psa_aead_decrypt), hardware-backed.
-//   - every other platform   -> the portable software AES-CCM in ble_device_base, so
-//     decryption never depends on the SDK exposing mbedtls/PSA to application code
-//     (e.g. LibreTiny beken-72xx keeps its mbedtls internal). Works on any BLE platform.
-#ifdef USE_ESP32
-#include <esp_idf_version.h>
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
-#include <psa/crypto.h>
-#define BTHOME_CRYPTO_PSA
-#endif
-#endif
-#ifndef BTHOME_CRYPTO_PSA
-#include "esphome/components/ble_device_base/ble_aes_ccm.h"
-#endif
+#include "esphome/components/aes_ccm/aes_ccm.h"
 
 namespace esphome::bthome_mithermometer {
 
@@ -36,20 +21,6 @@ static constexpr size_t BTHOME_COUNTER_SIZE = 4;
 // If no frame with a higher counter has been accepted for this long, a lower
 // counter is accepted again (the sensor rebooted, e.g. after a battery swap).
 static constexpr uint32_t BTHOME_REPLAY_RESYNC_MS = 10 * 60 * 1000;
-
-// Both callers are log macros (LOGCONFIG / LOGVV); below CONFIG level they
-// compile away and an ungated helper trips -Wunused-function.
-#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_CONFIG
-static const char *format_mac_address(std::span<char, MAC_ADDRESS_PRETTY_BUFFER_SIZE> buffer, uint64_t address) {
-  std::array<uint8_t, MAC_ADDRESS_SIZE> mac{};
-  for (size_t i = 0; i < MAC_ADDRESS_SIZE; i++) {
-    mac[i] = (address >> ((MAC_ADDRESS_SIZE - 1 - i) * 8)) & 0xFF;
-  }
-
-  format_mac_addr_upper(mac.data(), buffer.data());
-  return buffer.data();
-}
-#endif  // ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_CONFIG
 
 static bool get_bthome_value_length(uint8_t obj_type, size_t &value_length) {
   switch (obj_type) {
@@ -154,10 +125,10 @@ static bool get_bthome_value_length(uint8_t obj_type, size_t &value_length) {
   }
 }
 
-void BTHomeMiThermometer::dump_config() {
+void BTHomeMiThermometer::dump_child_config() {
   char addr_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
   ESP_LOGCONFIG(TAG, "BTHome MiThermometer");
-  ESP_LOGCONFIG(TAG, "  MAC Address: %s", format_mac_address(addr_buf, this->address_));
+  ESP_LOGCONFIG(TAG, "  MAC Address: %s", ble_device_base::format_address_to(addr_buf, this->address_));
   if (this->has_bindkey_) {
     char bindkey_hex[format_hex_pretty_size(BTHOME_BINDKEY_SIZE)];
     ESP_LOGCONFIG(TAG, "  Bindkey: %s", format_hex_pretty_to(bindkey_hex, this->bindkey_, BTHOME_BINDKEY_SIZE, '.'));
@@ -204,13 +175,8 @@ bool BTHomeMiThermometer::decrypt_bthome_payload_(const std::vector<uint8_t> &da
   const size_t ciphertext_size = data.size() - 1 - BTHOME_COUNTER_SIZE - BTHOME_MIC_SIZE;
   payload.resize(ciphertext_size);
 
-  std::array<uint8_t, MAC_ADDRESS_SIZE> mac{};
-  for (size_t i = 0; i < MAC_ADDRESS_SIZE; i++) {
-    mac[i] = (source_address >> ((MAC_ADDRESS_SIZE - 1 - i) * 8)) & 0xFF;
-  }
-
   std::array<uint8_t, BTHOME_NONCE_SIZE> nonce{};
-  memcpy(nonce.data(), mac.data(), mac.size());
+  ble_device_base::uint64_to_mac_msb_first(source_address, nonce.data());
   nonce[6] = 0xD2;
   nonce[7] = 0xFC;
   nonce[8] = data[0];
@@ -219,45 +185,11 @@ bool BTHomeMiThermometer::decrypt_bthome_payload_(const std::vector<uint8_t> &da
   const uint8_t *ciphertext = data.data() + 1;
   const uint8_t *mic = data.data() + data.size() - BTHOME_MIC_SIZE;
 
-#if defined(BTHOME_CRYPTO_PSA)
-  // PSA AEAD expects ciphertext + tag concatenated
-  // BLE advertisement max payload is 31 bytes, so this is always sufficient
-  static constexpr size_t MAX_CT_WITH_TAG = 32;
-  uint8_t ct_with_tag[MAX_CT_WITH_TAG];
-  size_t ct_with_tag_size = ciphertext_size + BTHOME_MIC_SIZE;
-  memcpy(ct_with_tag, ciphertext, ciphertext_size);
-  memcpy(ct_with_tag + ciphertext_size, mic, BTHOME_MIC_SIZE);
-
-  psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
-  psa_set_key_type(&attributes, PSA_KEY_TYPE_AES);
-  psa_set_key_bits(&attributes, BTHOME_BINDKEY_SIZE * 8);
-  psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_DECRYPT);
-  psa_set_key_algorithm(&attributes, PSA_ALG_AEAD_WITH_SHORTENED_TAG(PSA_ALG_CCM, BTHOME_MIC_SIZE));
-
-  mbedtls_svc_key_id_t key_id;
-  if (psa_import_key(&attributes, this->bindkey_, BTHOME_BINDKEY_SIZE, &key_id) != PSA_SUCCESS) {
-    ESP_LOGVV(TAG, "psa_import_key() failed.");
-    return false;
-  }
-
-  size_t plaintext_length;
-  // NOLINTNEXTLINE(readability-suspicious-call-argument) - similarly named size args are not swapped
-  psa_status_t status = psa_aead_decrypt(key_id, PSA_ALG_AEAD_WITH_SHORTENED_TAG(PSA_ALG_CCM, BTHOME_MIC_SIZE),
-                                         nonce.data(), nonce.size(), nullptr, 0, ct_with_tag, ct_with_tag_size,
-                                         payload.data(), ciphertext_size, &plaintext_length);
-  psa_destroy_key(key_id);
-  if (status != PSA_SUCCESS || plaintext_length != ciphertext_size) {
+  if (!aes_ccm::auth_decrypt(this->bindkey_, nonce.data(), nonce.size(), nullptr, 0, ciphertext, ciphertext_size,
+                             payload.data(), mic, BTHOME_MIC_SIZE)) {
     ESP_LOGVV(TAG, "BTHome decryption failed.");
     return false;
   }
-#else
-  // Portable software AES-CCM (ble_device_base) — no SDK mbedtls/PSA dependency.
-  if (!ble_device_base::aes_ccm_auth_decrypt(this->bindkey_, nonce.data(), nonce.size(), nullptr, 0, ciphertext,
-                                             ciphertext_size, payload.data(), mic, BTHOME_MIC_SIZE)) {
-    ESP_LOGVV(TAG, "BTHome decryption failed.");
-    return false;
-  }
-#endif
   return true;
 }
 
@@ -377,7 +309,8 @@ bool BTHomeMiThermometer::handle_service_data_(const ble_device_base::ServiceDat
 
   char addr_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
   if (source_address != this->address_) {
-    ESP_LOGVV(TAG, "BTHome frame from unexpected device %s", format_mac_address(addr_buf, source_address));
+    ESP_LOGVV(TAG, "BTHome frame from unexpected device %s",
+              ble_device_base::format_address_to(addr_buf, source_address));
     return false;
   }
 

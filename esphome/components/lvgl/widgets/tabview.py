@@ -24,7 +24,7 @@ from ..defines import (
 from ..lv_validation import animated, lv_int, size
 from ..lvcode import LocalVariable, lv, lv_assign, lv_expr, lv_obj, lv_Pvariable
 from ..schemas import container_schema, part_schema
-from ..types import LV_EVENT, LvType, ObjUpdateAction, lv_obj_t, lv_obj_t_ptr
+from ..types import LV_EVENT, LvType, lv_obj_t, lv_obj_t_ptr
 from . import Widget, WidgetType, add_widgets, get_widgets, set_obj_properties
 from .button import button_spec
 from .buttonmatrix import CONF_BUTTONMATRIX, buttonmatrix_spec
@@ -74,6 +74,14 @@ class TabviewType(WidgetType):
             modify_schema={},
         )
 
+    def child_containers(self, config: dict) -> list[tuple[int, dict]]:
+        # Each tab is a child of the tabview's content object
+        return [(0, config)] + [(2, tab) for tab in config[CONF_TABS]]
+
+    def internal_depth(self, config: dict) -> int:
+        # Each tab adds a button with a label to the tab bar
+        return 3 if config[CONF_TABS] else 0
+
     def get_uses(self):
         return CONF_BUTTONMATRIX, TYPE_FLEX, CONF_BUTTON, CONF_LABEL
 
@@ -116,7 +124,7 @@ tabview_spec = TabviewType()
 
 @automation.register_action(
     "lvgl.tabview.select",
-    ObjUpdateAction,
+    automation.ApplyAction,
     cv.Schema(
         {
             cv.Required(CONF_ID): cv.use_id(tabview_spec.w_type),

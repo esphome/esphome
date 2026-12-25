@@ -11,6 +11,7 @@ from esphome.components.socket import needs_tcp
 from esphome.components.zephyr import zephyr_add_prj_conf
 import esphome.config_validation as cv
 from esphome.const import (
+    CONF_AP,
     CONF_ENABLE_IPV6,
     CONF_ETHERNET,
     CONF_ID,
@@ -18,7 +19,7 @@ from esphome.const import (
     CONF_PRIORITY,
     CONF_WIFI,
 )
-from esphome.core import CORE, CoroPriority, coroutine_with_priority
+from esphome.core import CORE, CoroPriority, core_data_accessor, coroutine_with_priority
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -129,18 +130,30 @@ def has_active_interface() -> bool:
     return CORE.is_esp32 and len(CORE.config.get(DOMAIN, {}).get(CONF_PRIORITY, [])) > 1
 
 
-async def register_active_interface_listener(listener: cg.MockObj) -> bool:
-    """Register an ActiveInterfaceListener with the NetworkComponent.
+async def request_active_interface_listener() -> cg.MockObj | None:
+    """Reserve an active interface callback slot; call once per callback from to_code.
 
-    The listener is notified from the main loop when the interface holding the
-    default route changes. Returns False, and registers nothing, when
-    has_active_interface() is False; the caller then needs another way to
-    follow interface changes.
+    Returns the NetworkComponent to pass the callback to with add_active_interface_callback(),
+    called from the main loop when the interface holding the default route changes. Returns
+    None, and reserves nothing, when has_active_interface() is False; the caller then needs
+    another way to follow interface changes.
     """
     if not has_active_interface():
-        return False
+        return None
     _request_active_interface_listener_slot()
-    network = await cg.get_variable(CORE.config[DOMAIN][CONF_ID])
+    return await cg.get_variable(CORE.config[DOMAIN][CONF_ID])
+
+
+async def register_active_interface_listener(listener: cg.MockObj) -> bool:
+    """Deprecated, removed in 2027.7.0: use request_active_interface_listener() and
+    add_active_interface_callback() instead."""
+    _LOGGER.warning(
+        "network.register_active_interface_listener() is deprecated and will be removed in "
+        "2027.7.0; use network.request_active_interface_listener() and "
+        "add_active_interface_callback() instead"
+    )
+    if (network := await request_active_interface_listener()) is None:
+        return False
     cg.add(network.add_active_interface_listener(listener))
     return True
 
@@ -222,7 +235,7 @@ def require_high_performance_networking() -> None:
     - WiFi: Increased RX/TX buffers, AMPDU aggregation, PSRAM allocation (set by wifi component)
 
     Configuration is PSRAM-aware:
-    - With PSRAM guaranteed: Aggressive settings (512 RX buffers, 512KB TCP windows)
+    - With PSRAM guaranteed: Aggressive settings (512 RX buffers, 128KB TCP windows)
     - Without PSRAM: Conservative optimized settings (64 buffers, 65KB TCP windows)
     - Ethernet only: 16KB TCP windows regardless of PSRAM, because ESP-IDF
       ethernet drivers keep received frames in internal RAM
@@ -277,10 +290,7 @@ def has_high_performance_networking() -> bool:
     return CORE.data.get(KEY_HIGH_PERFORMANCE_NETWORKING, False)
 
 
-def _get_data() -> NetworkData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = NetworkData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, NetworkData)
 
 
 def _ip_request(
@@ -293,9 +303,14 @@ def _ip_request(
     return validator
 
 
-def require_ipv4(name: str) -> Callable[[ConfigType], ConfigType]:
-    """Return a validator declaring that component `name` needs IPv4."""
-    return _ip_request(lambda data: data.require_ipv4.add(name))
+def ipv4_enabled() -> bool:
+    """Return whether IPv4 is enabled after final validation. Call during code generation."""
+    return CORE.config[DOMAIN][CONF_ENABLE_IPV4]
+
+
+def require_ipv4(*path: str) -> Callable[[ConfigType], ConfigType]:
+    """Return a validator declaring that the component or option at `path` needs IPv4."""
+    return _ip_request(lambda data: data.require_ipv4.add(": ".join(path)))
 
 
 def require_ipv6(name: str) -> Callable[[ConfigType], ConfigType]:
@@ -352,6 +367,27 @@ def get_network_priority(iface: str) -> float | None:
         if entry["interface"] == iface_lower:
             return NETWORK_PRIORITY_BASE - (idx * NETWORK_PRIORITY_STEP)
     return None
+
+
+# Network interfaces a config can bring up; each exists at most once
+INTERFACE_WIFI_STA = "wifi_sta"
+INTERFACE_WIFI_AP = "wifi_ap"
+INTERFACE_ETHERNET = "ethernet"
+
+
+def configured_interfaces() -> frozenset[str]:
+    """Return the network interfaces the config brings up.
+
+    Any ``wifi:`` block brings up the station interface, plus the access point when it has ``ap:``.
+    """
+    interfaces: set[str] = set()
+    if (wifi_config := CORE.config.get(CONF_WIFI)) is not None:
+        interfaces.add(INTERFACE_WIFI_STA)
+        if CONF_AP in wifi_config:
+            interfaces.add(INTERFACE_WIFI_AP)
+    if CONF_ETHERNET in CORE.config:
+        interfaces.add(INTERFACE_ETHERNET)
+    return frozenset(interfaces)
 
 
 def get_priority_interfaces_from_full_config(full_config: ConfigType) -> set[str]:
@@ -456,7 +492,10 @@ def _final_validate(config: ConfigType) -> None:
         CONF_ENABLE_IPV4,
         "IPv4",
         data.require_ipv4,
-        default=not data.request_ipv4_off,
+        # Wi-Fi and Ethernet keep IPv4 unless the config turns it off explicitly
+        default=not data.request_ipv4_off
+        or CONF_WIFI in full_config
+        or CONF_ETHERNET in full_config,
     )
 
     if not config[CONF_ENABLE_IPV4] and not config[CONF_ENABLE_IPV6]:
@@ -555,11 +594,11 @@ async def to_code(config: ConfigType) -> None:
         psram_guaranteed = psram_is_guaranteed()
         # ESP-IDF ethernet drivers malloc() received frames into internal RAM, so
         # lwip is never sized for PSRAM on an ethernet-only build.
-        ethernet_only = CONF_ETHERNET in CORE.config and CONF_WIFI not in CORE.config
+        ethernet_only = configured_interfaces() == {INTERFACE_ETHERNET}
 
         if psram_guaranteed and not ethernet_only:
             _LOGGER.info(
-                "Applying high-performance lwip settings (PSRAM guaranteed): 512KB TCP windows, 512 mailbox sizes"
+                "Applying high-performance lwip settings (PSRAM guaranteed): 128KB TCP windows, 512 mailbox sizes"
             )
             # PSRAM is guaranteed - use aggressive settings
             # Higher maximum values are allowed because CONFIG_LWIP_WND_SCALE is set to true
@@ -572,7 +611,11 @@ async def to_code(config: ConfigType) -> None:
 
             # Large TCP buffers and windows (requires PSRAM)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_SND_BUF_DEFAULT", 65534)
-            add_idf_sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT", 512000)
+            # Smaller than the esp-adf value on purpose: WiFi lends its 512 RX buffers to
+            # lwip until the app reads the data or the out-of-order timeout frees it. At
+            # about 89 segments per window five busy or paused connections fit, six do not;
+            # an out-of-order limit alone does not help, unread data holds buffers too.
+            add_idf_sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT", 128000)
 
             # Large mailboxes for high throughput
             add_idf_sdkconfig_option("CONFIG_LWIP_TCPIP_RECVMBOX_SIZE", 512)
@@ -662,9 +705,11 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add_define("USE_NETWORK_IPV6", enable_ipv6)
     if enable_ipv6:
-        cg.add_define(
-            "USE_NETWORK_MIN_IPV6_ADDR_COUNT", config[CONF_MIN_IPV6_ADDR_COUNT]
-        )
+        # Without IPv4 an IPv6 address is the connection, so wait for at least one
+        min_count = config[CONF_MIN_IPV6_ADDR_COUNT]
+        if not enable_ipv4:
+            min_count = max(min_count, 1)
+        cg.add_define("USE_NETWORK_MIN_IPV6_ADDR_COUNT", min_count)
     if CORE.is_esp32:
         add_idf_sdkconfig_option("CONFIG_LWIP_IPV6", enable_ipv6)
         add_idf_sdkconfig_option("CONFIG_LWIP_IPV6_AUTOCONFIG", enable_ipv6)
@@ -681,6 +726,13 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_NETWORK_IPV4", enable_ipv4)
     if CORE.is_esp32:
         add_idf_sdkconfig_option("CONFIG_LWIP_IPV4", enable_ipv4)
+        # DNS over RDNSS or stateless DHCPv6 is for IPv6-only Wi-Fi and Ethernet; leave
+        # other IPv4-less builds (OpenThread) on the sdkconfig they already build with.
+        if not enable_ipv4 and CORE.has_at_least_one_component(
+            CONF_WIFI, CONF_ETHERNET
+        ):
+            add_idf_sdkconfig_option("CONFIG_LWIP_IPV6_RDNSS_MAX_DNS_SERVERS", 2)
+            add_idf_sdkconfig_option("CONFIG_LWIP_IPV6_DHCP6", True)
 
     # Pvariable creation lives in a separate coroutine at NETWORK_SERVICES so it
     # emits after wifi/ethernet at COMMUNICATION. This keeps compile-time config
@@ -692,5 +744,4 @@ async def to_code(config: ConfigType) -> None:
 
 @coroutine_with_priority(CoroPriority.NETWORK_SERVICES)
 async def network_component_to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    await cg.new_component(config)

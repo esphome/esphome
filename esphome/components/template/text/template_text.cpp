@@ -20,18 +20,9 @@ void TemplateText::setup() {
 
   // Need std::string for pref_->setup() to fill from flash
   std::string value{this->initial_value_ != nullptr ? this->initial_value_ : ""};
-  // For future hash migration: use migrate_entity_preference_() with:
-  //   old_key = get_preference_hash() + extra
-  //   new_key = get_preference_hash_v2() + extra
-  // See: https://github.com/esphome/backlog/issues/85
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-  uint32_t key = this->get_preference_hash();
-#pragma GCC diagnostic pop
-  key += this->traits.get_min_length() << 2;
-  key += this->traits.get_max_length() << 4;
-  key += fnv1_hash(this->traits.get_pattern_c_str()) << 6;
-  this->pref_->setup(key, value);
+  const uint32_t extra = (this->traits.get_min_length() << 2) + (this->traits.get_max_length() << 4) +
+                         (fnv1_hash(this->traits.get_pattern_c_str()) << 6);
+  this->pref_->setup(this->preference_key_base_() + extra, this->old_preference_key_base_() + extra, value);
   if (!value.empty())
     this->publish_state(value);
 }
@@ -47,7 +38,9 @@ void TemplateText::update() {
 }
 
 void TemplateText::control(const std::string &value) {
-  this->set_trigger_.trigger(value);
+#ifdef USE_TEMPLATE_TEXT_SET_ACTION
+  this->set_action_(value);
+#endif
 
   if (this->optimistic_)
     this->publish_state(value);

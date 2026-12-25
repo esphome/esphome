@@ -7,10 +7,10 @@ Constants already defined in esphome.const are not duplicated here and must be i
 import logging
 from typing import Any
 
-from esphome import codegen as cg, config_validation as cv
+from esphome import automation, codegen as cg, config_validation as cv
 from esphome.const import CONF_ITEMS
 from esphome.core import CORE, ID, Lambda
-from esphome.cpp_generator import MockObj, StaticCastExpression, call_lambda
+from esphome.cpp_generator import MockObj, StaticCastExpression
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import Expression, SafeExpType
 
@@ -20,6 +20,7 @@ DOMAIN = "lvgl"
 KEY_COLOR_FORMATS = "color_formats"
 KEY_ESPHOME_FONTS_USED = "esphome_fonts_used"
 KEY_FOCUSED_WIDGETS = "focused_widgets"
+KEY_LIST_ROWS = "list_rows"
 KEY_LIST_TRIGGERS = "list_triggers"
 KEY_LV_DEFINES = "lv_defines"
 KEY_LV_FONTS_USED = "lv_fonts_used"
@@ -165,6 +166,11 @@ def get_widget_map() -> dict[str, Any]:
     return _get_data(KEY_WIDGET_MAP, {})
 
 
+def get_list_rows() -> dict[str, list[dict]]:
+    """Get the widget entries that list actions add to each list at run time, by list id."""
+    return _get_data(KEY_LIST_ROWS, {})
+
+
 def get_focused_widgets() -> set:
     return _get_data(KEY_FOCUSED_WIDGETS, set())
 
@@ -244,17 +250,19 @@ class LValidator:
             if args is None:
                 args = get_lambda_context_args()
 
-            lamb = await cg.process_lambda(value, args, return_type=self.rtype)
             if raw_lambda:
-                return lamb
-            return call_lambda(lamb)
+                return await cg.process_lambda(value, args, return_type=self.rtype)
+            return await automation.call_user_lambda(value, args, self.rtype)
         if self.retmapper is not None:
             return self.retmapper(value)
         if isinstance(value, ID):
-            return await cg.get_variable(value)
+            return automation.parent_ref(await cg.get_variable(value))
         if isinstance(value, list):
             value = [
-                await cg.get_variable(x) if isinstance(x, ID) else x for x in value
+                automation.parent_ref(await cg.get_variable(x))
+                if isinstance(x, ID)
+                else x
+                for x in value
             ]
         if self.rtype is cg.int_:
             value = int(value)
@@ -824,7 +832,6 @@ CONF_RIGHT_BUTTON = "right_button"
 CONF_ROLLOVER = "rollover"
 CONF_ROOT_BACK_BTN = "root_back_btn"
 CONF_ROOT_PAGE = "root_page"
-CONF_SCALE = "scale"
 CONF_SCALE_LINES = "scale_lines"
 CONF_SCROLLBAR_MODE = "scrollbar_mode"
 CONF_SCROLL_DIR = "scroll_dir"

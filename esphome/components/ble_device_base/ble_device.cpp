@@ -5,12 +5,15 @@
 
 #include "ble_device.h"
 
-#include "ble_aes_ccm.h"
-
+#include "esphome/components/aes_ccm/aes_ccm.h"
 #include "esphome/core/defines.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+
+#if defined(ESPHOME_LOG_HAS_VERY_VERBOSE) && defined(USE_LOGGER)
+#include "esphome/components/logger/logger.h"
+#endif
 
 #include <cstring>
 
@@ -368,6 +371,17 @@ void ESPBTDevice::from_scan_result(const uint8_t *mac, int rssi, uint8_t addr_ty
   this->parse_adv_(data, data_len);
 
 #ifdef ESPHOME_LOG_HAS_VERY_VERBOSE
+  // Runs for every advertisement, so skip the formatting when very verbose is lowered at run time
+#ifdef USE_LOGGER
+  if (logger::global_logger != nullptr && logger::global_logger->get_log_level(TAG) < ESPHOME_LOG_LEVEL_VERY_VERBOSE)
+    return;
+#endif
+  this->dump_parse_result_(data, data_len);
+#endif
+}
+
+#ifdef ESPHOME_LOG_HAS_VERY_VERBOSE
+void ESPBTDevice::dump_parse_result_(const uint8_t *data, uint16_t data_len) const {
   char addr_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
   ESP_LOGVV(TAG,
             "Parse Result:\n"
@@ -414,8 +428,8 @@ void ESPBTDevice::from_scan_result(const uint8_t *mac, int rssi, uint8_t addr_ty
               format_hex_pretty_to(hex_buf, svc_data.data.data(), svc_data.data.size()));
   }
   ESP_LOGVV(TAG, "  Adv data: %s", format_hex_pretty_to(hex_buf, data, data_len));
-#endif  // ESPHOME_LOG_HAS_VERY_VERBOSE
 }
+#endif  // ESPHOME_LOG_HAS_VERY_VERBOSE
 
 // Remove before 2027.2.0
 std::string ESPBTDevice::address_str() const {
@@ -450,7 +464,7 @@ bool ESPBTDevice::resolve_irk(const uint8_t *irk) const {
   ecb_plaintext[13] = (addr64 >> 40) & 0xff;
   ecb_plaintext[14] = (addr64 >> 32) & 0xff;
   ecb_plaintext[15] = (addr64 >> 24) & 0xff;
-  aes128_encrypt_block(irk, ecb_plaintext, ecb_ciphertext);
+  aes_ccm::aes128_encrypt_block(irk, ecb_plaintext, ecb_ciphertext);
   return ecb_ciphertext[15] == (addr64 & 0xff) && ecb_ciphertext[14] == ((addr64 >> 8) & 0xff) &&
          ecb_ciphertext[13] == ((addr64 >> 16) & 0xff);
 #else

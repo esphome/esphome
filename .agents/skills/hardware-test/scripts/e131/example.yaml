@@ -1,0 +1,12 @@
+# Per-run file: copy, set name and board, and pick the common package for the chip.
+substitutions:
+  name: e131pr
+  board: pico32
+
+packages:
+  common: !include common-esp32.yaml
+  # second: !include second-light-esp32.yaml
+
+e131:
+  method: unicast
+  arbitrate_sources: true

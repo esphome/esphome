@@ -35,14 +35,14 @@ from esphome.const import (
     CONF_VERSION,
     CONF_WIDTH,
 )
-from esphome.core import CORE
+from esphome.core import CORE, core_data_accessor
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
 
-# mdns for autodiscovery
-AUTO_LOAD = ["mdns"]
+# mdns for autodiscovery; noise declares the noise-c and libsodium that sendspin-cpp uses
+AUTO_LOAD = ["mdns", "noise"]
 CODEOWNERS = ["@kahrendt"]
 DEPENDENCIES = ["network"]
 DOMAIN = "sendspin"
@@ -60,6 +60,7 @@ DEVICE_INFO_STRING = cv.All(cv.string_strict, cv.Length(min=1), cv.ByteLength(ma
 CONF_INITIAL_STATIC_DELAY = "initial_static_delay"
 CONF_FIXED_DELAY = "fixed_delay"
 CONF_DECODE_MEMORY = "decode_memory"
+CONF_CODEC = "codec"
 CONF_CODECS = "codecs"
 
 CONF_STATIC_PAIRING_CODE = "static_pairing_code"
@@ -122,6 +123,10 @@ OPUS_SAMPLE_RATE = 48000
 
 # The source role's limits, matching SourceRoleConfig in sendspin-cpp.
 SOURCE_BITS_PER_SAMPLE = (16, 24, 32)
+SOURCE_CODECS = {
+    CODEC_FLAC: CODEC_FORMAT_FLAC,
+    CODEC_PCM: CODEC_FORMAT_PCM,
+}
 
 SendspinImageFormat = sendspin_library_ns.enum("SendspinImageFormat", is_class=True)
 IMAGE_FORMAT_JPEG = SendspinImageFormat.enum("JPEG")
@@ -135,6 +140,9 @@ IMAGE_SOURCE_ARTIST = SendspinImageSource.enum("ARTIST")
 AudioSupportedFormatObject = sendspin_library_ns.struct("AudioSupportedFormatObject")
 PlayerRoleConfig = sendspin_library_ns.struct("PlayerRoleConfig")
 ArtworkRoleConfig = sendspin_library_ns.struct("ArtworkRoleConfig")
+MetadataRoleConfig = sendspin_library_ns.struct("MetadataRoleConfig")
+# MetadataRoleConfig's text fields, in declaration order.
+METADATA_TEXT_FIELDS = ("title", "artist", "album_artist", "album", "artwork_url")
 ImageSlotPreference = sendspin_library_ns.struct("ImageSlotPreference")
 SourceRoleConfig = sendspin_library_ns.struct("SourceRoleConfig")
 
@@ -190,12 +198,17 @@ _CALLBACK_AUTOMATIONS = (
 @dataclass
 class SendspinConfiguration:
     artwork_support: bool = False
+    color_support: bool = False
     controller_support: bool = False
     metadata_support: bool = False
+    # The TrackMetadata text fields a text sensor shows; the metadata role drops the others.
+    metadata_text_fields: set[str] = field(default_factory=set)
     player_support: bool = False
     visualizer_support: bool = False
     pairing_code_display_support: bool = False
     switch_types: set[str] = field(default_factory=set)
+    # The unpaired access switch sets no restore option, so it takes the hub's default.
+    unpaired_access_switch_uses_default: bool = False
     # Set by the sendspin.source actions and conditions, which need a source block.
     source_referenced: bool = False
     # The microphone's sample rate, read during final validation.
@@ -205,10 +218,7 @@ class SendspinConfiguration:
     player_config: ConfigType | None = None
 
 
-def _get_data() -> SendspinConfiguration:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = SendspinConfiguration()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, SendspinConfiguration)
 
 
 def request_artwork_support() -> None:
@@ -216,14 +226,22 @@ def request_artwork_support() -> None:
     _get_data().artwork_support = True
 
 
+def request_color_support() -> None:
+    """Request color role support for Sendspin."""
+    _get_data().color_support = True
+
+
 def request_controller_support() -> None:
     """Request controller role support for Sendspin."""
     _get_data().controller_support = True
 
 
-def request_metadata_support() -> None:
-    """Request metadata role support for Sendspin."""
-    _get_data().metadata_support = True
+def request_metadata_support(text_field: str | None = None) -> None:
+    """Request metadata role support for Sendspin, keeping the named TrackMetadata text field."""
+    data = _get_data()
+    data.metadata_support = True
+    if text_field is not None:
+        data.metadata_text_fields.add(text_field)
 
 
 def request_player_support() -> None:
@@ -232,8 +250,14 @@ def request_player_support() -> None:
 
 
 def request_visualizer_support() -> None:
-    """Request visualizer role support for Sendspin."""
-    _get_data().visualizer_support = True
+    """Request visualizer role support for Sendspin.
+
+    The visualizer role has a single consumer, so only one component may request it.
+    """
+    data = _get_data()
+    if data.visualizer_support:
+        raise cv.Invalid("Only one component can consume the sendspin visualizer role")
+    data.visualizer_support = True
 
 
 def request_pairing_code_display_support() -> None:
@@ -323,6 +347,7 @@ SOURCE_SCHEMA = cv.All(
                 min_channels=1,
                 max_channels=2,
             ),
+            cv.Optional(CONF_CODEC): cv.enum(SOURCE_CODECS, lower=True),
             cv.Optional(CONF_TASK_STACK_IN_PSRAM): psram.validate_task_stack_in_psram,
             cv.Optional(CONF_ON_STREAMING_STARTED): automation.validate_automation({}),
             cv.Optional(CONF_ON_STREAMING_STOPPED): automation.validate_automation({}),
@@ -361,8 +386,8 @@ CONFIG_SCHEMA = cv.All(
         }
     ),
     cv.only_on_esp32,
-    # Arduino fails: below ESP-IDF 6.0 arduino-esp32 bundles a second libsodium next to the one
-    # noise-c brings in, and from 6.0 sendspin-cpp's enumerators collide with Arduino.h macros (DISPLAY).
+    # Arduino fails: where arduino-esp32's own libsodium cannot be replaced it sits next to the one
+    # noise-c brings in, and from ESP-IDF 6.0 sendspin-cpp's enumerators collide with Arduino.h macros (DISPLAY).
     cv.only_with_framework("esp-idf"),
     _request_high_performance_networking,
 )
@@ -376,12 +401,17 @@ def _offers_dynamic_pairing_code(config: ConfigType) -> bool:
     )
 
 
+def default_unpaired_access(config: ConfigType) -> bool:
+    """Unpaired access defaults to on, except with a source: an unpaired server could start it."""
+    return CONF_SOURCE not in config
+
+
 def _has_pairing_method(config: ConfigType) -> bool:
     """Whether the config gives a server any way to pair with the device."""
     return CONF_STATIC_PAIRING_CODE in config or _offers_dynamic_pairing_code(config)
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     dynamic_code = _offers_dynamic_pairing_code(config)
     # The protocol allows only one pairing code method.
     if dynamic_code and CONF_STATIC_PAIRING_CODE in config:
@@ -391,15 +421,29 @@ def _final_validate(config: ConfigType) -> ConfigType:
             "one pairing code method can be offered",
             path=[CONF_STATIC_PAIRING_CODE],
         )
-    if not config.get(CONF_UNPAIRED_ACCESS, True) and not _has_pairing_method(config):
+    # An unpaired access switch drives the setting and warns on its own
+    explicit = CONF_UNPAIRED_ACCESS in config
+    unpaired_access = config.get(CONF_UNPAIRED_ACCESS, default_unpaired_access(config))
+    if (
+        not unpaired_access
+        and CONF_UNPAIRED_ACCESS not in _get_data().switch_types
+        and not _has_pairing_method(config)
+    ):
         _LOGGER.warning(
-            "'%s' is off but there is no pairing method (%s or a dynamic pairing code), so no "
-            "new server can pair with this device",
+            "'%s' is off and there is no pairing code (%s or a dynamic pairing code), so a "
+            "new server can only pair through the native API when it uses an encryption "
+            "key%s",
             CONF_UNPAIRED_ACCESS,
             CONF_STATIC_PAIRING_CODE,
+            ""
+            if explicit
+            else (
+                f". It is off by default with a '{CONF_SOURCE}'; add a pairing code, or set "
+                f"'{CONF_UNPAIRED_ACCESS}: true' to let any server on the network use the "
+                "device without pairing"
+            ),
         )
     _final_validate_source(config)
-    return config
 
 
 def _final_validate_source(config: ConfigType) -> None:
@@ -503,8 +547,7 @@ automation.register_apply_action(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     if config.get(CONF_TASK_STACK_IN_PSRAM):
         cg.add(var.set_task_stack_in_psram(True))
@@ -534,7 +577,11 @@ async def to_code(config: ConfigType) -> None:
     if CONF_ENABLED not in switch_types:
         cg.add(var.set_enabled(True))
     if CONF_UNPAIRED_ACCESS not in switch_types:
-        cg.add(var.set_unpaired_access_enabled(config.get(CONF_UNPAIRED_ACCESS, True)))
+        cg.add(
+            var.set_unpaired_access_enabled(
+                config.get(CONF_UNPAIRED_ACCESS, default_unpaired_access(config))
+            )
+        )
 
     if _offers_dynamic_pairing_code(config):
         cg.add(var.set_pairing_code_display_supported(True))
@@ -542,7 +589,7 @@ async def to_code(config: ConfigType) -> None:
     await automation.build_callback_automations(var, config, _CALLBACK_AUTOMATIONS)
 
     # sendspin-cpp library
-    esp32.add_idf_component(name="sendspin/sendspin-cpp", ref="0.9.3")
+    esp32.add_idf_component(name="sendspin/sendspin-cpp", ref="0.10.0")
     # esp_websocket_client links esp_tls even for ws:// connections.
     esp32.request_tls()
 
@@ -553,9 +600,6 @@ async def to_code(config: ConfigType) -> None:
         await cg.add_variable(var.set_mdns, CORE.config[MDNS_DOMAIN][CONF_ID])
 
     data = _get_data()
-
-    # The color role is not yet wired up in ESPHome; disable it in the library for now.
-    esp32.add_idf_sdkconfig_option("CONFIG_SENDSPIN_ENABLE_COLOR", False)
 
     # Configure Sendspin roles based on requested features (ESPHome internally via USE_SENDSPIN_*)
     # and disable building unused code paths in the sendspin-cpp library (IDF SDKConfig via CONFIG_SENDSPIN_ENABLE_*).
@@ -587,6 +631,11 @@ async def to_code(config: ConfigType) -> None:
     else:
         esp32.add_idf_sdkconfig_option("CONFIG_SENDSPIN_ENABLE_ARTWORK", False)
 
+    if data.color_support:
+        cg.add_define("USE_SENDSPIN_COLOR", True)
+    else:
+        esp32.add_idf_sdkconfig_option("CONFIG_SENDSPIN_ENABLE_COLOR", False)
+
     if data.controller_support:
         cg.add_define("USE_SENDSPIN_CONTROLLER", True)
     else:
@@ -594,6 +643,18 @@ async def to_code(config: ConfigType) -> None:
 
     if data.metadata_support:
         cg.add_define("USE_SENDSPIN_METADATA", True)
+        # Every text field is on by default; a field no text sensor shows costs storage for nothing.
+        cg.add(
+            var.set_metadata_config(
+                cg.StructInitializer(
+                    MetadataRoleConfig,
+                    *(
+                        (text_field, text_field in data.metadata_text_fields)
+                        for text_field in METADATA_TEXT_FIELDS
+                    ),
+                )
+            )
+        )
     else:
         esp32.add_idf_sdkconfig_option("CONFIG_SENDSPIN_ENABLE_METADATA", False)
 
@@ -664,6 +725,7 @@ async def to_code(config: ConfigType) -> None:
                 cg.StructInitializer(
                     SourceRoleConfig,
                     ("sample_rate", data.source_sample_rate),
+                    ("codec", source.get(CONF_CODEC)),
                     ("channels", len(source[CONF_MICROPHONE][CONF_CHANNELS])),
                     ("bit_depth", source[CONF_MICROPHONE][CONF_BITS_PER_SAMPLE]),
                     ("psram_stack", source_psram_stack),

@@ -4,7 +4,8 @@ import sys
 from typing import Any
 
 from esphome import codegen as cg, config_validation as cv
-from esphome.automation import register_action
+from esphome.automation import ApplyAction, register_action
+from esphome.components.const import CONF_SCALE
 from esphome.config_validation import Schema
 from esphome.const import (
     CONF_DEFAULT,
@@ -35,7 +36,6 @@ from ..defines import (
     CONF_MAIN,
     CONF_PAD_COLUMN,
     CONF_PAD_ROW,
-    CONF_SCALE,
     CONF_STYLES,
     CONF_WIDGETS,
     CUSTOM_FLAGS,
@@ -62,19 +62,12 @@ from ..lvcode import (
     lv_add,
     lv_assign,
     lv_expr,
+    lv_global,
     lv_obj,
     lv_Pvariable,
     lvgl_static,
 )
-from ..types import (
-    LV_STATE,
-    LvCompound,
-    LvType,
-    ObjUpdateAction,
-    lv_coord_t,
-    lv_obj_t,
-    lv_obj_t_ptr,
-)
+from ..types import LV_STATE, LvCompound, LvType, lv_coord_t, lv_obj_t, lv_obj_t_ptr
 
 EVENT_LAMB = "event_lamb__"
 
@@ -156,7 +149,7 @@ class WidgetType:
 
             register_action(
                 f"lvgl.{self.name}.update",
-                ObjUpdateAction,
+                ApplyAction,
                 _update_action_schema(self),
                 synchronous=True,
             )(update_to_code)
@@ -267,6 +260,24 @@ class WidgetType:
         :return:
         """
         return [(w, part)]
+
+    def child_containers(self, config: dict) -> list[tuple[int, dict]]:
+        """
+        Get the configs whose ``widgets:`` become children of this widget, each paired with
+        the number of LVGL objects the widget creates between itself and those children.
+        :param config: Its configuration
+        :return:
+        """
+        return [(0, config)]
+
+    def internal_depth(self, config: dict) -> int:
+        """
+        Get the number of levels of LVGL objects the widget creates below itself, apart from
+        its configured children, such as the label inside a textarea.
+        :param config: Its configuration
+        :return:
+        """
+        return 0
 
     def get_uses(self) -> tuple:
         """
@@ -744,7 +755,7 @@ async def set_obj_properties(w: Widget, config):
                     for prop_r, value in values:
                         target.set_style(prop_r, value, lv_state)
     if group := config.get(CONF_GROUP):
-        group = await cg.get_variable(group)
+        group = await lv_global(group)
         lv.group_add_obj(group, w.obj)
     props = parts[CONF_MAIN][CONF_DEFAULT]
     for flag, value in props.items():
@@ -779,6 +790,28 @@ async def add_widgets(parent: Widget, config: dict):
     for w in config.get(CONF_WIDGETS, ()):
         w_type, w_cnfig = next(iter(w.items()))
         await widget_to_code(w_cnfig, w_type, parent.obj)
+
+
+def _widgets_depth(container: dict) -> int:
+    from ..schemas import WIDGET_TYPES
+
+    deepest = 0
+    for entry in container.get(CONF_WIDGETS, ()):
+        w_type, w_config = next(iter(entry.items()))
+        spec = w_type if isinstance(w_type, WidgetType) else WIDGET_TYPES[w_type]
+        deepest = max(deepest, widget_depth(spec, w_config))
+    return deepest
+
+
+def widget_depth(spec: WidgetType, config: dict) -> int:
+    """Return the number of LVGL objects on the longest path down from a widget, itself included."""
+    return 1 + max(
+        spec.internal_depth(config),
+        *(
+            extra + _widgets_depth(container)
+            for extra, container in spec.child_containers(config)
+        ),
+    )
 
 
 async def widget_to_code(w_cnfig, w_type: WidgetType | str, parent) -> Widget:

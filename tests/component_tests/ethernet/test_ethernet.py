@@ -1,9 +1,12 @@
 """Tests for the ethernet final-validation coexistence gate and schema bounds."""
 
+from collections.abc import Callable
+from pathlib import Path
+
 import pytest
 from voluptuous import Invalid
 
-from esphome import config_validation as cv
+from esphome import codegen as cg, config_validation as cv
 from esphome.components.esp32 import (
     KEY_BOARD,
     KEY_IDF_VERSION,
@@ -15,13 +18,25 @@ from esphome.components.esp32 import (
 from esphome.components.ethernet import (
     CONF_CLOCK_SPEED,
     CONFIG_SCHEMA,
+    DOMAIN,
+    EthernetComponent,
     _final_validate_wifi,
+    register_connect_state_listener,
+    request_connect_state_listener,
+    request_ethernet_ip_state_listener,
 )
 from esphome.components.network import _validate_priority_list
-from esphome.const import CONF_AP, CONF_NETWORKS, CONF_PRIORITY, PlatformFramework
-from esphome.core import CORE
+from esphome.const import (
+    CONF_AP,
+    CONF_ID,
+    CONF_NETWORKS,
+    CONF_PRIORITY,
+    PlatformFramework,
+)
+from esphome.core import CORE, ID
 import esphome.final_validate as fv
 
+from ..helpers import get_define_value
 from ..types import SetCoreConfigCallable
 
 _CH390_CONFIG = {
@@ -171,3 +186,40 @@ def test_rmii_requires_clk(set_core_config: SetCoreConfigCallable) -> None:
     _set_esp32_core(set_core_config)
     with pytest.raises(Invalid, match=r"required key not provided @ data\['clk'\]"):
         CONFIG_SCHEMA(_LAN8720_CONFIG)
+
+
+def test_connect_state_listeners_size_the_list() -> None:
+    request_connect_state_listener()
+    request_connect_state_listener()
+    CORE.flush_tasks()
+    assert "USE_ETHERNET_CONNECT_STATE_LISTENERS" in {d.name for d in CORE.defines}
+    assert get_define_value("ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS") == "2"
+
+
+def test_deprecated_register_connect_state_listener_still_registers() -> None:
+    eth_id = ID("eth", type=EthernetComponent)
+    CORE.config = {DOMAIN: {CONF_ID: eth_id}}
+    CORE.register_variable(eth_id, cg.MockObj("eth"))
+    CORE.add_job(register_connect_state_listener, cg.MockObj("a"))
+    CORE.flush_tasks()
+    assert "USE_ETHERNET_CONNECT_STATE_LISTENERS" in {d.name for d in CORE.defines}
+    assert get_define_value("ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS") == "1"
+    assert "eth.add_connect_state_listener(a)" in CORE.cpp_main_section
+
+
+def test_deprecated_request_ethernet_ip_state_listener_still_reserves_a_slot(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    request_ethernet_ip_state_listener()
+    CORE.flush_tasks()
+    assert get_define_value("ESPHOME_ETHERNET_IP_STATE_LISTENERS") == "1"
+    assert "request_ethernet_ip_state_listener() is deprecated" in caplog.text
+
+
+def test_no_connect_state_listener_emits_nothing(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    generate_main(component_config_path("rmii_defaults.yaml"))
+    assert "USE_ETHERNET_CONNECT_STATE_LISTENERS" not in {d.name for d in CORE.defines}
+    assert get_define_value("ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS") is None

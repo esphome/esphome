@@ -36,7 +36,7 @@ from esphome.const import (
     CONF_VARS,
     __version__ as ESPHOME_VERSION,
 )
-from esphome.core import CORE, EsphomeError
+from esphome.core import CORE, EsphomeError, core_data_accessor
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -59,10 +59,7 @@ class PackagesData:
     remote_sources: dict[RemotePackageSource, None] = field(default_factory=dict)
 
 
-def _get_data() -> PackagesData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = PackagesData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, PackagesData)
 
 
 def get_remote_package_sources() -> tuple[RemotePackageSource, ...]:
@@ -146,7 +143,11 @@ def validate_source_shorthand(value: Any) -> dict:
     if not isinstance(value, str):
         raise cv.Invalid("Git URL shorthand only for strings")
 
-    git_file = git.GitFile.from_shorthand(value)
+    try:
+        git_file = git.GitFile.from_shorthand(value)
+    except ValueError as err:
+        # Keep the message; a ValueError would become "not a valid value"
+        raise cv.Invalid(str(err)) from err
 
     conf = {
         CONF_URL: git_file.git_url,

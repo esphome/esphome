@@ -38,13 +38,11 @@ async def to_code(config: ConfigType) -> None:
     switches = switch.sub_switches(config, parent=hub)
     await switches(
         CONF_BLUETOOTH,
-        hub.set_bluetooth_switch,
         apply="set_bluetooth(state)",
         publish="before",
     )
     await switches(
         CONF_MULTI_TARGET,
-        hub.set_multi_target_switch,
         apply="set_multi_target(state)",
         publish="before",
     )

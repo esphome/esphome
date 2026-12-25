@@ -4,7 +4,11 @@ from typing import Any
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components import esp32
-from esphome.components.const import CONF_REQUEST_HEADERS, CONF_VERIFY_SSL
+from esphome.components.const import (
+    CONF_CA_CERTIFICATE_PATH,
+    CONF_REQUEST_HEADERS,
+    CONF_VERIFY_SSL,
+)
 from esphome.config_helpers import filter_source_files_from_platform
 import esphome.config_validation as cv
 from esphome.const import (
@@ -17,14 +21,12 @@ from esphome.const import (
     CONF_TIMEOUT,
     CONF_URL,
     CONF_WATCHDOG_TIMEOUT,
-    PLATFORM_ESP32,
     PLATFORM_HOST,
     PlatformFramework,
     __version__,
 )
 from esphome.core import CORE, ID, Lambda, TimePeriodMilliseconds
 from esphome.cpp_generator import MockObj, TemplateArgsType
-import esphome.final_validate as fv
 from esphome.helpers import IS_MACOS
 from esphome.types import ConfigType
 
@@ -55,7 +57,6 @@ CONF_BUFFER_SIZE_RX = "buffer_size_rx"
 CONF_BUFFER_SIZE_TX = "buffer_size_tx"
 CONF_TLS_BUFFER_SIZE_RX = "tls_buffer_size_rx"
 CONF_TLS_BUFFER_SIZE_TX = "tls_buffer_size_tx"
-CONF_CA_CERTIFICATE_PATH = "ca_certificate_path"
 
 CONF_MAX_RESPONSE_BUFFER_SIZE = "max_response_buffer_size"
 CONF_HEADERS = "headers"
@@ -104,17 +105,20 @@ def default_watchdog_timeout(config: ConfigType) -> None:
     """Arm the request watchdog on ESP32 when the user did not set it.
 
     The default never goes below the platform task watchdog, so a user who
-    widened `esp32.watchdog_timeout` keeps that window during requests.
+    widened `esp32.watchdog_timeout` or overrode it in sdkconfig_options keeps
+    that window during requests.
+    When the task watchdog is disabled, the request watchdog cannot be set.
     """
-    if not CORE.is_esp32 or CONF_WATCHDOG_TIMEOUT in config:
+    if not CORE.is_esp32:
+        return
+    esp32.validate_task_wdt_enabled(config, CONF_WATCHDOG_TIMEOUT)
+    platform_ms = esp32.effective_task_wdt_timeout_ms()
+    if platform_ms == 0 or CONF_WATCHDOG_TIMEOUT in config:
         return
     derived_ms = (
         config[CONF_TIMEOUT].total_milliseconds * WATCHDOG_TIMEOUT_MULTIPLIER
         + WATCHDOG_TIMEOUT_MARGIN_MS
     )
-    platform_ms = fv.full_config.get()[PLATFORM_ESP32][
-        CONF_WATCHDOG_TIMEOUT
-    ].total_milliseconds
     config[CONF_WATCHDOG_TIMEOUT] = TimePeriodMilliseconds(
         milliseconds=max(derived_ms, platform_ms)
     )
@@ -174,7 +178,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(cv.COMPONENT_SCHEMA),
     cv.require_framework_version(
-        esp8266_arduino=cv.Version(2, 5, 1),
+        esp8266_arduino=cv.Version(0, 0, 0),
         esp32_arduino=cv.Version(0, 0, 0),
         esp_idf=cv.Version(0, 0, 0),
         rp2_arduino=cv.Version(0, 0, 0),
@@ -394,26 +398,27 @@ async def http_request_action_to_code(
     for value in config.get(CONF_COLLECT_HEADERS, []):
         cg.add(var.add_collect_header(value.lower()))
 
-    if response_conf := config.get(CONF_ON_RESPONSE):
+    response = (cg.std_shared_ptr.template(HttpContainer), "response")
+    if (response_conf := config.get(CONF_ON_RESPONSE)) is not None:
         if capture_response:
-            await automation.build_automation(
-                var.get_success_trigger_with_response(),
-                [
-                    (cg.std_shared_ptr.template(HttpContainer), "response"),
-                    (cg.std_string_ref, "body"),
-                    *args,
-                ],
-                response_conf,
-            )
+            # The body slot is compiled with USE_HTTP_REQUEST_RESPONSE, set above
+            response_args = [response, (cg.std_string_ref, "body"), *args]
+            setter = var.set_on_response_with_body
         else:
-            await automation.build_automation(
-                var.get_success_trigger(),
-                [(cg.std_shared_ptr.template(HttpContainer), "response"), *args],
-                response_conf,
-            )
+            cg.add_define("USE_HTTP_REQUEST_ON_RESPONSE")
+            response_args = [response, *args]
+            setter = var.set_on_response
+        callback = await automation.build_trigger_callback(
+            response_args, response_conf, params=response_args
+        )
+        cg.add(setter(callback))
 
-    if error_conf := config.get(CONF_ON_ERROR):
-        await automation.build_automation(var.get_error_trigger(), args, error_conf)
+    if (error_conf := config.get(CONF_ON_ERROR)) is not None:
+        cg.add_define("USE_HTTP_REQUEST_ON_ERROR")
+        callback = await automation.build_trigger_callback(
+            args, error_conf, params=args
+        )
+        cg.add(var.set_on_error(callback))
 
     return var
 

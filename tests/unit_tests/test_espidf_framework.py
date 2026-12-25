@@ -1762,6 +1762,7 @@ def test_ccache_env_default_enabled_when_available(tmp_path: Path) -> None:
     assert env["CCACHE_DIR"] == str(tmp_path / "tools" / "ccache")
     assert env["CCACHE_NOHASHDIR"] == "true"
     assert env["CCACHE_DEPEND"] == "1"
+    assert env["CCACHE_COMPILERCHECK"] == "content"
     assert env["CCACHE_BASEDIR"] == str((tmp_path / "build").resolve())
     # The pch cannot cache under ccache without these
     assert env["CCACHE_SLOPPINESS"] == "pch_defines,time_macros"
@@ -1792,7 +1793,13 @@ def test_ccache_env_opt_in_without_binary(
     # Explicit IDF_CCACHE_ENABLE=1 forces it on; without a usable binary
     # IDF's CMake silently skips ccache, so this branch must say so out loud.
     p1, p2, p3 = _ccache_patches(tmp_path, None, tmp_path / "build")
-    with patch.dict("os.environ", {"IDF_CCACHE_ENABLE": "1"}, clear=True), p1, p2, p3:
+    with (
+        patch.dict("os.environ", {"IDF_CCACHE_ENABLE": "1"}, clear=True),
+        patch("esphome.espidf.framework.shutil.which", return_value=None),
+        p1,
+        p2,
+        p3,
+    ):
         env = _ccache_env()
     assert env["IDF_CCACHE_ENABLE"] == "1"
     assert env["CCACHE_DIR"] == str(tmp_path / "tools" / "ccache")

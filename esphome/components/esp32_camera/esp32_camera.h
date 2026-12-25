@@ -2,6 +2,7 @@
 
 #ifdef USE_ESP32
 
+#include <array>
 #include <atomic>
 #include <esp_camera.h>
 #include <freertos/FreeRTOS.h>
@@ -38,6 +39,8 @@ enum ESP32CameraFrameSize {
   ESP32_CAMERA_SIZE_2560X1600,  // WQXGA
   ESP32_CAMERA_SIZE_1080X1920,  // PFHD
   ESP32_CAMERA_SIZE_2560X1920,  // QSXGA
+  ESP32_CAMERA_SIZE_1280X720,   // HD
+  ESP32_CAMERA_SIZE_2592X1944,  // 5MP
 };
 
 enum ESP32CameraPixelFormat {
@@ -75,6 +78,20 @@ enum ESP32WhiteBalanceMode {
   ESP32_WB_MODE_HOME = 4U,
 };
 
+/// Sensor settings that are left to the sensor default unless configured, in the order of the setter table.
+enum ESP32SensorOption : uint8_t {
+  ESP32_SENSOR_OPTION_AWB,
+  ESP32_SENSOR_OPTION_AWB_GAIN,
+  ESP32_SENSOR_OPTION_SHARPNESS,
+  ESP32_SENSOR_OPTION_DENOISE,
+  ESP32_SENSOR_OPTION_LENC,
+  ESP32_SENSOR_OPTION_BPC,
+  ESP32_SENSOR_OPTION_WPC,
+  ESP32_SENSOR_OPTION_DCW,
+  ESP32_SENSOR_OPTION_RAW_GAMMA,
+  ESP32_SENSOR_OPTION_COUNT,
+};
+
 enum ESP32SpecialEffect {
   ESP32_SPECIAL_EFFECT_NONE = 0U,
   ESP32_SPECIAL_EFFECT_NEGATIVE = 1U,
@@ -83,6 +100,12 @@ enum ESP32SpecialEffect {
   ESP32_SPECIAL_EFFECT_GREEN_TINT = 4U,
   ESP32_SPECIAL_EFFECT_BLUE_TINT = 5U,
   ESP32_SPECIAL_EFFECT_SEPIA = 6U,
+};
+
+enum class FramebufferTaskState : uint8_t {
+  FRAMEBUFFER_TASK_STATE_STOPPED,   // not running, or about to end
+  FRAMEBUFFER_TASK_STATE_RUNNING,   // fetching frames from the driver
+  FRAMEBUFFER_TASK_STATE_STOPPING,  // asked to end at its next frame
 };
 
 #ifdef USE_ESP32_CAMERA_CAPTURE
@@ -147,8 +170,14 @@ class ESP32Camera final : public camera::Camera {
   void set_power_down_pin(uint8_t pin) { this->config_.pin_pwdn = pin; }
   /* -- image */
   void set_pixel_format(ESP32CameraPixelFormat format);
+  /// After setup(), a new size takes effect on update_camera_parameters(), which starts the camera driver again:
+  /// the frame buffers are allocated as at boot, a failure is logged and leaves the camera down, and any window is
+  /// cleared. The camera comes back with the next update_camera_parameters() that succeeds.
   void set_frame_size(ESP32CameraFrameSize size);
-  void set_jpeg_quality(uint8_t quality) { this->config_.jpeg_quality = quality; }
+  /// Set the JPEG quality, 6 (best) to 63. Returns false and keeps the current value when it is out of range.
+  /// After setup(), JPEG output takes a new value on update_camera_parameters(), and frames converted from
+  /// another format use it from the next frame on.
+  bool set_jpeg_quality(int quality);
   void set_vertical_flip(bool vertical_flip) { this->vertical_flip_ = vertical_flip; }
   void set_horizontal_mirror(bool horizontal_mirror) { this->horizontal_mirror_ = horizontal_mirror; }
   void set_contrast(int contrast) { this->contrast_ = contrast; }
@@ -166,6 +195,9 @@ class ESP32Camera final : public camera::Camera {
   void set_agc_gain_ceiling(ESP32AgcGainCeiling gain_ceiling) { this->agc_gain_ceiling_ = gain_ceiling; }
   /* -- white balance */
   void set_wb_mode(ESP32WhiteBalanceMode mode) { this->wb_mode_ = mode; }
+#ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
+  void set_sensor_option(ESP32SensorOption option, int8_t value) { this->sensor_options_[option] = value; }
+#endif
   /* -- test */
   void set_test_pattern(bool test_pattern) { this->test_pattern_ = test_pattern; }
   /* -- framerates */
@@ -232,6 +264,10 @@ class ESP32Camera final : public camera::Camera {
   /* internal methods */
   bool has_requested_image_() const;
   bool can_return_image_() const;
+  bool start_driver_(bool restart);
+  bool start_framebuffer_task_();
+  void release_current_image_(bool return_frame);
+  void restart_driver_step_();
 #ifdef USE_ESP32_CAMERA_CAPTURE
   void cancel_capture_();
   bool advance_capture_(uint32_t now, uint8_t requesters);
@@ -272,6 +308,10 @@ class ESP32Camera final : public camera::Camera {
   ESP32AgcGainCeiling agc_gain_ceiling_{ESP32_GAINCEILING_2X};
   /* -- white balance */
   ESP32WhiteBalanceMode wb_mode_{ESP32_WB_MODE_AUTO};
+#ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
+  /* -- sensor options, SENSOR_OPTION_UNSET when not configured */
+  std::array<int8_t, ESP32_SENSOR_OPTION_COUNT> sensor_options_;
+#endif
   /* -- Test */
   bool test_pattern_{false};
   /* -- framerates */
@@ -279,6 +319,8 @@ class ESP32Camera final : public camera::Camera {
   uint32_t idle_update_interval_{15000};
 
   esp_err_t init_error_{ESP_OK};
+  bool driver_restart_pending_{false};
+  std::atomic<FramebufferTaskState> task_state_{FramebufferTaskState::FRAMEBUFFER_TASK_STATE_STOPPED};
   std::shared_ptr<ESP32CameraImage> current_image_;
   std::atomic<uint8_t> single_requesters_{0};
   std::atomic<uint8_t> stream_requesters_{0};

@@ -20,8 +20,8 @@ bypasses the registry). Adding a new BLE chip requires a new in-tree tracker
 component plus its alias arm and define (see above); out-of-tree BLE hubs
 are not supported.
 
-AES-CCM decryption for encrypted advertisements is provided portably in
-ble_aes_ccm.h.
+AES-CCM decryption for encrypted advertisements is provided portably by the
+aes_ccm component.
 """
 
 from collections.abc import Callable, Coroutine
@@ -35,12 +35,14 @@ from esphome.const import (
     CONF_ACTIVE,
     CONF_CONTINUOUS,
     CONF_DURATION,
+    CONF_ID,
     CONF_INTERVAL,
     KEY_TARGET_PLATFORM,
 )
 from esphome.core import CORE, ID, KEY_CORE, TimePeriod
 from esphome.types import ConfigType
 
+AUTO_LOAD = ["aes_ccm"]
 CODEOWNERS = ["@Bl00d-B0b"]
 DOMAIN = "ble_device_base"
 
@@ -191,6 +193,11 @@ def new_ble_device_component(
 ) -> Coroutine[Any, Any, cg.MockObj]:
     """Construct, register and attach to the BLE hub; args go to the constructor."""
     return cg.new_bus_component(register_ble_device, config, *args)
+
+
+async def new_ble_device(config: ConfigType, *args: Any) -> cg.MockObj:
+    """Construct a listener that is not a Component and attach it to the BLE hub."""
+    return await register_ble_device(cg.new_Pvariable(config[CONF_ID], *args), config)
 
 
 # ---- shared validation / codegen helpers (platform-neutral) ----

@@ -10,6 +10,8 @@ import pytest
 from esphome.automation import (
     _COLLECTED_ACTION,
     ACTION_REGISTRY,
+    CHANGE_TRIGGER,
+    CONDITION_REGISTRY,
     CONF_CHOICE_ID,
     CONF_CHOOSE,
     IN_RANGE_CHECK,
@@ -28,6 +30,7 @@ from esphome.automation import (
     CallbackAutomation,
     DelayAction,
     ForCondition,
+    GroupedAutomation,
     IfAction,
     LambdaAction,
     LambdaCondition,
@@ -35,25 +38,33 @@ from esphome.automation import (
     OrCondition,
     RepeatAction,
     StatelessLambdaCondition,
+    Trigger,
     TriggerForwarder,
     TriggerOnFalseForwarder,
     TriggerOnTrueForwarder,
     WaitUntilAction,
     WhileAction,
     XorCondition,
+    _float_bits,
     _shadow_iteration,
     apply_action_builder,
+    apply_parent,
     apply_statements_action,
     apply_static_function,
+    bind_lambda,
     build_action,
     build_action_list,
     build_automation_lists,
     build_callback_automation,
     build_callback_automations,
+    build_component_automation,
     build_condition,
+    build_grouped_callback_automations,
     build_parent_callback_automation,
     build_trigger_automations,
     build_trigger_callback,
+    build_trigger_target,
+    build_value_range_automation,
     call_user_lambda,
     choose_action_to_code,
     has_non_synchronous_actions,
@@ -62,9 +73,9 @@ from esphome.automation import (
     maybe_simple_id,
     new_automation,
     new_lambda_pvariable,
-    new_value_range_trigger,
     owning_args,
     parent_ref,
+    plan_automation,
     progmem_bytes,
     register_action,
     register_apply_action,
@@ -85,6 +96,7 @@ from esphome.automation import (
     validate_synchronous_automation,
 )
 import esphome.codegen as cg
+from esphome.components import cover, fan, light
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ALL,
@@ -97,6 +109,7 @@ from esphome.const import (
     CONF_THEN,
     CONF_TIME,
     CONF_TIMEOUT,
+    CONF_TRIGGER_ID,
     CONF_TYPE_ID,
     CONF_UPDATE_INTERVAL,
 )
@@ -1823,6 +1836,23 @@ def _squash(expr: object) -> str:
     return " ".join(str(expr).split())
 
 
+def _definition(mock_cg: MockCodegen, function: object) -> str:
+    """The squashed definition of the last generated static function of that name."""
+    return next(
+        text
+        for call in reversed(mock_cg.add_global_after_includes.call_args_list)
+        if (text := _squash(call.args[0])).startswith(f"static void {function}(")
+    )
+
+
+def _registered_function(mock_cg: MockCodegen) -> tuple[str, str]:
+    """The last callback registration and the definition of the function it registers."""
+    registration = _squash(mock_cg.add.call_args.args[0])
+    return registration, _definition(
+        mock_cg, registration[registration.rindex("(") + 1 : -1]
+    )
+
+
 def test_parent_ref_is_global_scoped() -> None:
     """A parent named through parent_ref cannot be shadowed by a trigger argument."""
     assert (
@@ -1833,13 +1863,14 @@ def test_parent_ref_is_global_scoped() -> None:
 
 @pytest.mark.asyncio
 async def test_trigger_callback_forwards_params(mock_cg: MockCodegen) -> None:
-    """Without forward or when the callback passes its parameters straight to trigger()."""
-    text = str(
+    """Without forward or when the function passes its parameters straight to trigger()."""
+    text = _definition(
+        mock_cg,
         await build_trigger_callback(
             [(cg.bool_, "state")], TRIGGER_CONF, [(cg.bool_, "state")]
-        )
+        ),
     )
-    assert text.startswith("[](const std::remove_cvref_t<bool> & state) -> void {")
+    assert "__fn(const std::remove_cvref_t<bool> & state) {" in text
     assert f"::{NEW_OBJ}->trigger(state);" in text
     assert "if (" not in text
 
@@ -1849,22 +1880,24 @@ async def test_trigger_callback_reshapes_and_filters(mock_cg: MockCodegen) -> No
     """A filter returns early, forward picks the trigger args, a string constant is a plain literal."""
     when = ApplyCall("payload == {}", (("payload", cg.std_string),))
     params = [(cg.std_string, "topic"), (cg.std_string, "payload")]
-    text = _squash(
+    text = _definition(
+        mock_cg,
         await build_trigger_callback(
             [(cg.std_string, "x")],
             {**TRIGGER_CONF, "payload": "hi"},
             params,
             forward=["payload"],
             when=when,
-        )
+        ),
     )
-    assert "& topic, const std::remove_cvref_t<std::string> & payload) -> void" in text
+    assert "& topic, const std::remove_cvref_t<std::string> & payload) {" in text
     assert f'if (!(payload == "hi")) return; ::{NEW_OBJ}->trigger(payload);' in text
     # An absent optional key skips the filter, as for any ApplyCall.
-    text = str(
+    text = _definition(
+        mock_cg,
         await build_trigger_callback(
             [(cg.std_string, "x")], TRIGGER_CONF, params, forward=["payload"], when=when
-        )
+        ),
     )
     assert "if (" not in text
 
@@ -1889,7 +1922,8 @@ async def test_trigger_callback_filter_has_no_parent(mock_cg: MockCodegen) -> No
 @pytest.mark.asyncio
 async def test_trigger_callback_filter_names_parent(mock_cg: MockCodegen) -> None:
     """With the parent given, {parent} in a filter is the global-scoped parent."""
-    text = _squash(
+    text = _definition(
+        mock_cg,
         await build_trigger_callback(
             [],
             TRIGGER_CONF,
@@ -1897,7 +1931,7 @@ async def test_trigger_callback_filter_names_parent(mock_cg: MockCodegen) -> Non
             forward=[],
             when="state == 1 && {parent}->is_failed() == false",
             parent=MockObj("improv", "->"),
-        )
+        ),
     )
     assert (
         "if (!(state == 1 && ::improv->is_failed() == false)) return; "
@@ -1909,15 +1943,16 @@ async def test_trigger_callback_filter_names_parent(mock_cg: MockCodegen) -> Non
 @pytest.mark.parametrize("body", LAMBDA_BODIES)
 async def test_trigger_callback_filter_lambdas(mock_cg: MockCodegen, body: str) -> None:
     """A filter lambda is called in place with the callback's arg by value."""
-    text = _squash(
+    text = _definition(
+        mock_cg,
         await build_trigger_callback(
             [(cg.int32, "x")],
             {**TRIGGER_CONF, "level": Lambda(body)},
             [(cg.int32, "x")],
             when=ApplyCall("x == {}", (("level", cg.int32),)),
-        )
+        ),
     )
-    assert text.startswith("[](const std::remove_cvref_t<int32_t> & x) -> void {")
+    assert "__fn(const std::remove_cvref_t<int32_t> & x) {" in text
     assert f"if (!(x == {_by_value_call('int32_t', body)})) return;" in text
 
 
@@ -1934,15 +1969,275 @@ async def test_build_callback_automations_when_names_parent(
     await build_callback_automations(
         MockObj("valve", "->"), {"on_open": [TRIGGER_CONF]}, entries
     )
-    assert _squash(mock_cg.add.call_args.args[0]) == (
-        "valve->add_on_state_callback([]() -> void { "
-        f"if (!(::valve->is_fully_open())) return; ::{NEW_OBJ}->trigger(); }})"
+    assert _registered_function(mock_cg) == (
+        "valve->add_on_state_callback(esphome__automation_1__fn)",
+        (
+            "static void esphome__automation_1__fn() { "
+            f"if (!(::valve->is_fully_open())) return; ::{NEW_OBJ}->trigger(); }}"
+        ),
+    )
+
+
+def _conf(index: int) -> ConfigType:
+    return {CONF_AUTOMATION_ID: ID(f"automation_{index}"), CONF_THEN: []}
+
+
+def _parent(parent: str, **keys: list[ConfigType]) -> ConfigType:
+    return {CONF_ID: ID(parent), **keys}
+
+
+LIGHT = MockObj("light", "->")
+ON_TURN_ON = GroupedAutomation(
+    "on_turn_on", lambda light: light.remote_values.is_on(), CHANGE_TRIGGER.entered
+)
+
+
+@pytest.mark.asyncio
+async def test_grouped_automations_single_unfiltered_registers_its_function(
+    mock_cg: MockCodegen,
+) -> None:
+    """One automation with no filter keeps nothing and is registered as is."""
+    await build_grouped_callback_automations(
+        LIGHT,
+        _parent("light", on_state=[_conf(1)]),
+        "add_remote_values_callback",
+        (GroupedAutomation("on_state"),),
+    )
+    registration, definition = _registered_function(mock_cg)
+    assert (
+        registration == "light->add_remote_values_callback(esphome__automation_1__fn)"
+    )
+    assert "static" not in definition.removeprefix("static void")
+
+
+@pytest.mark.asyncio
+async def test_grouped_automations_run_in_order_with_their_own_statics(
+    mock_cg: MockCodegen,
+) -> None:
+    """Each filtered automation gets its own zero-initialised static; one function runs them in order."""
+    await build_grouped_callback_automations(
+        LIGHT,
+        _parent("light", on_state=[_conf(3)], on_turn_on=[_conf(1), _conf(2)]),
+        "add_remote_values_callback",
+        (ON_TURN_ON, GroupedAutomation("on_state")),
+    )
+    registration, definition = _registered_function(mock_cg)
+    assert registration == (
+        "light->add_remote_values_callback(esphome__light__remote_values_callback)"
+    )
+    assert definition == (
+        "static void esphome__light__remote_values_callback() { "
+        "static bool light_on_turn_on_0_last; static bool light_on_turn_on_1_last; "
+        "if (esphome::internal::change_trigger::entered(light_on_turn_on_0_last, ::light->remote_values.is_on())) "
+        "esphome__automation_1__fn(); "
+        "if (esphome::internal::change_trigger::entered(light_on_turn_on_1_last, ::light->remote_values.is_on())) "
+        "esphome__automation_2__fn(); "
+        "esphome__automation_3__fn(); }"
+    )
+
+
+@pytest.mark.parametrize("last_type", [None, bool, cg.bool_])
+@pytest.mark.asyncio
+async def test_grouped_automations_single_filtered_gets_a_function(
+    mock_cg: MockCodegen, last_type: object
+) -> None:
+    """Even one filtered automation is called from the group function, for its static; a Python type works."""
+    entry = GroupedAutomation(
+        "on_turn_on",
+        lambda light: light.remote_values.is_on(),
+        CHANGE_TRIGGER.entered,
+        last_type,
+    )
+    await build_grouped_callback_automations(
+        LIGHT,
+        _parent("light", on_turn_on=[_conf(1)]),
+        "add_remote_values_callback",
+        (entry,),
+    )
+    registration, definition = _registered_function(mock_cg)
+    assert registration == (
+        "light->add_remote_values_callback(esphome__light__remote_values_callback)"
+    )
+    assert "static bool light_on_turn_on_0_last;" in definition
+
+
+@pytest.mark.asyncio
+async def test_grouped_automations_copy_a_python_arg_type(mock_cg: MockCodegen) -> None:
+    """A Python type in args becomes its C++ type in the copy handed to the automation."""
+    entry = GroupedAutomation(
+        "on_speed_set",
+        lambda fan: fan.speed,
+        CHANGE_TRIGGER.changed,
+        args=[(int, "x")],
+    )
+    await build_grouped_callback_automations(
+        MockObj("fan", "->"),
+        _parent("fan", on_speed_set=[_conf(1)]),
+        "add_on_state_callback",
+        (entry,),
+    )
+    assert f"::{NEW_OBJ}->trigger(static_cast<int32_t>(::fan->speed));" in _definition(
+        mock_cg, "esphome__automation_1__fn"
     )
 
 
 @pytest.mark.asyncio
+async def test_grouped_automations_filter_then_when(mock_cg: MockCodegen) -> None:
+    """With both, the filter runs on every callback and the automation tests the when filter after it."""
+    entry = GroupedAutomation(
+        "on_turn_on",
+        lambda light: light.remote_values.is_on(),
+        CHANGE_TRIGGER.entered,
+        when="{parent}->is_ready()",
+    )
+    await build_grouped_callback_automations(
+        LIGHT,
+        _parent("light", on_turn_on=[_conf(1)]),
+        "add_remote_values_callback",
+        (entry,),
+    )
+    _, definition = _registered_function(mock_cg)
+    assert (
+        "if (esphome::internal::change_trigger::entered(light_on_turn_on_0_last, ::light->remote_values.is_on())) "
+        "esphome__automation_1__fn();"
+    ) in definition
+    assert "if (!(::light->is_ready())) return;" in _definition(
+        mock_cg, "esphome__automation_1__fn"
+    )
+
+
+@pytest.mark.asyncio
+async def test_grouped_automations_when_alone_is_registered_as_is(
+    mock_cg: MockCodegen,
+) -> None:
+    """A lone automation with only a when filter tests it itself and is registered as is."""
+    entry = GroupedAutomation("on_turn_off", when="!{parent}->is_on()")
+    await build_grouped_callback_automations(
+        LIGHT,
+        _parent("light", on_turn_off=[_conf(1)]),
+        "add_target_state_reached_callback",
+        (entry,),
+    )
+    registration, definition = _registered_function(mock_cg)
+    assert registration == (
+        "light->add_target_state_reached_callback(esphome__automation_1__fn)"
+    )
+    assert "if (!(!::light->is_on())) return;" in definition
+
+
+@pytest.mark.asyncio
+async def test_grouped_automations_statics_avoid_taken_names(
+    mock_cg: MockCodegen,
+) -> None:
+    """A copy's name is unique against ids already taken, so it cannot hide a config ID."""
+    CORE.register_variable(ID("light_on_turn_on_0_last"), MockObj("taken"))
+    await build_grouped_callback_automations(
+        LIGHT,
+        _parent("light", on_turn_on=[_conf(1)]),
+        "add_remote_values_callback",
+        (ON_TURN_ON,),
+    )
+    _, definition = _registered_function(mock_cg)
+    assert "static bool light_on_turn_on_0_last;" not in definition
+    assert "static bool light_on_turn_on_0_last_" in definition
+
+
+@pytest.mark.asyncio
+async def test_grouped_automations_build_in_entry_order_across_lists(
+    mock_cg: MockCodegen,
+) -> None:
+    """Entries on another list are built in entry order; each list is registered once."""
+    entries = (
+        ON_TURN_ON,
+        GroupedAutomation(
+            "on_turn_off", callback_method="add_target_state_reached_callback"
+        ),
+        GroupedAutomation("on_state"),
+    )
+    config = _parent(
+        "light", on_turn_on=[_conf(1)], on_turn_off=[_conf(2)], on_state=[_conf(3)]
+    )
+    await build_grouped_callback_automations(
+        LIGHT, config, "add_remote_values_callback", entries
+    )
+    built = [
+        call.args[0].id
+        for call in mock_cg.new_pvariable.call_args_list
+        if str(call.args[0].id).startswith("automation_")
+    ]
+    assert built == ["automation_1", "automation_2", "automation_3"]
+    registrations = [_squash(call.args[0]) for call in mock_cg.add.call_args_list]
+    assert registrations == [
+        "light->add_remote_values_callback(esphome__light__remote_values_callback)",
+        "light->add_target_state_reached_callback(esphome__automation_2__fn)",
+    ]
+    remote = _definition(mock_cg, "esphome__light__remote_values_callback")
+    assert remote.index("esphome__automation_1__fn") < remote.index(
+        "esphome__automation_3__fn"
+    )
+    assert "esphome__automation_2__fn" not in remote
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"args": [(cg.int_, "x")]}, "on_x: a filter or args need a watched value"),
+        (
+            {"filter": CHANGE_TRIGGER.changed},
+            "on_x: a filter or args need a watched value",
+        ),
+        (
+            {
+                "watched": lambda parent: parent.speed,
+                "args": [(cg.int_, "x"), (cg.int_, "y")],
+            },
+            "on_x: only the watched value can be passed",
+        ),
+        (
+            {"watched": lambda parent: parent.speed, "filter": CHANGE_TRIGGER.changed},
+            "on_x: this filter needs args or last_type",
+        ),
+        (
+            {"watched": lambda parent: parent.speed},
+            "on_x: a watched value without args, or last_type, needs a filter",
+        ),
+        (
+            {"watched": lambda parent: parent.speed, "last_type": cg.int_, "args": []},
+            "on_x: a watched value without args, or last_type, needs a filter",
+        ),
+        (
+            {
+                "watched": lambda parent: parent.name,
+                "args": [(cg.std_string.operator("const").operator("ref"), "x")],
+            },
+            "on_x: the arg type must be a value type",
+        ),
+        (
+            {"watched": lambda parent: parent.name, "args": [(cg.const_char_ptr, "x")]},
+            "on_x: the arg type must be a value type",
+        ),
+    ],
+)
+def test_grouped_automation_rejects_a_missing_value(
+    kwargs: dict[str, object], message: str
+) -> None:
+    """A filter or args without a value to read are rejected when the table is built."""
+    with pytest.raises(ValueError, match=message):
+        GroupedAutomation("on_x", **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_grouped_automations_none_configured(mock_cg: MockCodegen) -> None:
+    """Without automations nothing is registered."""
+    await build_grouped_callback_automations(
+        LIGHT, _parent("light"), "add_remote_values_callback", (ON_TURN_ON,)
+    )
+    mock_cg.add.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_build_parent_callback_automation(mock_cg: MockCodegen) -> None:
-    """A no-argument callback registers a lambda that hands the parent to the automation."""
+    """A no-argument callback registers a function that hands the parent to the automation."""
     parent = MockObj("fan", "->")
     await build_parent_callback_automation(
         parent,
@@ -1950,14 +2245,15 @@ async def test_build_parent_callback_automation(mock_cg: MockCodegen) -> None:
         (cg.RawExpression("Fan *"), "x"),
         TRIGGER_CONF,
     )
-    assert _squash(mock_cg.add.call_args.args[0]) == (
-        f"fan->add_on_state_callback([]() -> void {{ ::{NEW_OBJ}->trigger(::fan); }})"
+    assert _registered_function(mock_cg) == (
+        "fan->add_on_state_callback(esphome__automation_1__fn)",
+        f"static void esphome__automation_1__fn() {{ ::{NEW_OBJ}->trigger(::fan); }}",
     )
 
 
 @pytest.mark.asyncio
 async def test_build_callback_automation_lambda(mock_cg: MockCodegen) -> None:
-    """Reshaping keywords switch the registration to the lambda."""
+    """Reshaping keywords register a function that reshapes the arguments."""
     parent = MockObj("sel", "->")
     await build_callback_automation(
         parent,
@@ -1967,9 +2263,12 @@ async def test_build_callback_automation_lambda(mock_cg: MockCodegen) -> None:
         params=[(cg.size_t, "index")],
         forward=[parent_ref(parent).option_at(RawExpression("index")), "index"],
     )
-    assert _squash(mock_cg.add.call_args.args[0]) == (
-        "sel->add_cb([](const std::remove_cvref_t<size_t> & index) -> void { "
-        f"::{NEW_OBJ}->trigger(::sel->option_at(index), index); }})"
+    assert _registered_function(mock_cg) == (
+        "sel->add_cb(esphome__automation_1__fn)",
+        (
+            "static void esphome__automation_1__fn(const std::remove_cvref_t<size_t> & index) { "
+            f"::{NEW_OBJ}->trigger(::sel->option_at(index), index); }}"
+        ),
     )
 
 
@@ -2246,7 +2545,7 @@ def test_shadow_iteration_picks_first_unused_suffix() -> None:
 def _repeat_conf(id_: str, then: list[ConfigType]) -> ConfigType:
     return {
         "repeat": {CONF_COUNT: 2, CONF_THEN: then},
-        CONF_TYPE_ID: ID(id_, is_declaration=True, type=RepeatAction),
+        CONF_TYPE_ID: ID(id_, is_declaration=True, type=RepeatAction, is_manual=False),
     }
 
 
@@ -2441,16 +2740,25 @@ def polling_component() -> None:
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("polling_component")
 @pytest.mark.parametrize(
-    "name",
-    ["component.update", "component.suspend", "component.resume"],
+    ("name", "call"),
+    [
+        ("component.update", "update()"),
+        ("component.suspend", "stop_poller()"),
+        ("component.resume", "start_poller()"),
+    ],
 )
-async def test_component_action_codegen(name: str) -> None:
-    """Each action is an object constructed with the component, with no interval set."""
+async def test_component_action_codegen(name: str, call: str) -> None:
+    """The call goes through ``PollingComponent`` and only once the component is ready."""
     await build_action(_component_action(name), TEMPLATE_ARG, [])
 
-    class_name = str(ACTION_REGISTRY[name].type_id)
-    assert f"new(act) {class_name}<>(comp);" in CORE.cpp_main_section
-    assert "set_update_interval" not in CORE.cpp_main_section
+    assert "new(act) ApplyAction<esphome__act__fn>();" in CORE.cpp_main_section
+    assert (
+        "  PollingComponent &esphome__component = *::comp;\n"
+        "  if (esphome__component.is_ready()) {\n"
+        f"    esphome__component.{call};\n"
+        "  }\n"
+    ) in CORE.cpp_global_section
+    assert "set_update_interval" not in CORE.cpp_global_section
 
 
 @pytest.mark.asyncio
@@ -2466,14 +2774,17 @@ async def test_component_resume_constant_interval_codegen() -> None:
     )
 
     assert (
-        "act->set_update_interval([]() -> uint32_t {\n    return 250;\n});"
-    ) in CORE.cpp_main_section
+        "  if (esphome__component.is_ready()) {\n"
+        "    esphome__component.set_update_interval(250);\n"
+        "    esphome__component.start_poller();\n"
+        "  }\n"
+    ) in CORE.cpp_global_section
 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("polling_component")
 async def test_component_resume_interval_lambda_codegen() -> None:
-    """A templated interval is a lambda over the trigger args."""
+    """A templated interval is computed from the trigger args, only once ready."""
     await build_action(
         _component_action(
             "component.resume", {CONF_UPDATE_INTERVAL: Lambda("return x * 1000;")}
@@ -2482,27 +2793,91 @@ async def test_component_resume_interval_lambda_codegen() -> None:
         [(cg.uint32, "x")],
     )
 
-    main = CORE.cpp_main_section
-    assert "new(act) ResumeComponentAction<uint32_t>(comp);" in main
     assert (
-        "act->set_update_interval([](uint32_t x) -> uint32_t {\n"
+        "static void esphome__act__fn(const std::remove_cvref_t<uint32_t> & x) {\n"
+        "  PollingComponent &esphome__component = *::comp;\n"
+        "  if (esphome__component.is_ready()) {\n"
+        "    esphome__component.set_update_interval([](uint32_t x) -> uint32_t {\n"
         "    return x * 1000;\n"
-        "});"
-    ) in main
+        "  }(x));\n"
+        "    esphome__component.start_poller();\n"
+        "  }\n"
+    ) in CORE.cpp_global_section
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+async def test_component_update_not_ready_still_runs_merged_actions() -> None:
+    """The ready check skips only the update, never the actions merged after it."""
+    cg.new_Pvariable(ID("pcomp", is_declaration=True, type=cg.PollingComponent))
+    update = _component_action("component.update")
+    update["component.update"][CONF_ID] = ID("pcomp", type=cg.PollingComponent)
+
+    result = await build_action_list(
+        [update, _action("my.a", "act_a")], TEMPLATE_ARG, []
+    )
+
+    assert [str(action) for action in result] == ["act"]
+    text = CORE.cpp_global_section
+    assert text.index("esphome__component.update();") < text.index("::comp->do_a();")
+    # The only return is the stop check between the two actions
+    assert text.count("return;") == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+async def test_callback_automation_if_with_component_update_is_direct() -> None:
+    """An ``if`` whose branches update components becomes plain C++ in the callback."""
+    cg.new_Pvariable(ID("pcomp", is_declaration=True, type=cg.PollingComponent))
+
+    def update(id_: str) -> ConfigType:
+        return {
+            "component.update": {CONF_ID: ID("pcomp", type=cg.PollingComponent)},
+            CONF_TYPE_ID: ID(
+                id_, is_declaration=True, type=ApplyAction, is_manual=False
+            ),
+        }
+
+    conf = _automation_conf(
+        {
+            "if": {
+                CONF_CONDITION: _inline_condition(),
+                CONF_THEN: [update("upd_then")],
+                CONF_ELSE: [update("upd_else")],
+            },
+            CONF_TYPE_ID: ID(
+                "act_if", is_declaration=True, type=IfAction, is_manual=False
+            ),
+        }
+    )
+
+    await build_callback_automation(CALLBACK_PARENT, "add_cb", [], conf)
+
+    assert "Action" not in CORE.cpp_main_section
+    assert "Condition" not in CORE.cpp_main_section
+    text = CORE.cpp_global_section
+    assert "if (esphome__condition) {" in text
+    assert text.count("esphome__component.update();") == 2
 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("polling_component")
 @pytest.mark.parametrize("body", ["x *= 1000; return x;", "return x *= 1000;"])
 async def test_component_resume_interval_lambda_takes_args_by_value(body: str) -> None:
-    """The user's interval lambda gets the trigger args by value, so it may modify them."""
+    """The user's interval lambda gets the trigger args by value, so it may modify them.
+
+    It is called rather than reduced, so even a single return modifies only its own copy.
+    """
     await build_action(
         _component_action("component.resume", {CONF_UPDATE_INTERVAL: Lambda(body)}),
         cg.TemplateArguments(cg.uint32),
         [(cg.uint32, "x")],
     )
 
-    assert f"[](uint32_t x) -> uint32_t {{\n    {body}\n}}" in CORE.cpp_main_section
+    assert (
+        f"set_update_interval([](uint32_t x) -> uint32_t {{\n    {body}\n  }}(x));"
+        in CORE.cpp_global_section
+    )
 
 
 COMPONENT_ID = ID("comp", type=cg.Component)
@@ -3113,6 +3488,129 @@ async def test_inline_while_checks_condition_and_stops() -> None:
     assert text.count("if (!esphome__running)") == 2
 
 
+@pytest.fixture
+def apply_condition_registry(apply_actions: None) -> Generator[None]:
+    """Register the apply conditions ``my.ready`` and ``my.level`` beside the built-in ones."""
+    conditions = Registry()
+    conditions.update(CONDITION_REGISTRY)
+    with patch("esphome.automation.CONDITION_REGISTRY", conditions):
+        register_apply_condition(
+            "my.ready", {cv.Required(CONF_ID): cv.use_id(cg.Component)}, "is_ready()"
+        )
+        register_apply_condition(
+            "my.level",
+            {
+                cv.Required(CONF_ID): cv.use_id(cg.Component),
+                cv.Required("level"): cv.templatable(cv.int_),
+            },
+            ApplyCall("level() == {}", (("level", cg.int_),)),
+        )
+        yield
+
+
+def _ready_condition(id_: str) -> ConfigType:
+    return {
+        "my.ready": {CONF_ID: COMPONENT_ID},
+        CONF_TYPE_ID: ID(
+            id_, is_declaration=True, type=ApplyCondition, is_manual=False
+        ),
+    }
+
+
+def _condition_group(type_: MockObj, *items: ConfigType) -> ConfigType:
+    key = "not" if type_ is NotCondition else "and"
+    return {
+        key: items[0] if type_ is NotCondition else list(items),
+        CONF_TYPE_ID: ID("grp", is_declaration=True, type=type_, is_manual=False),
+    }
+
+
+def _while_action(condition: ConfigType) -> ConfigType:
+    return {
+        "while": {CONF_CONDITION: condition, CONF_THEN: [_action("my.a", "act_a")]},
+        CONF_TYPE_ID: ID(
+            "act_w", is_declaration=True, type=WhileAction, is_manual=False
+        ),
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_condition_registry")
+@pytest.mark.parametrize(
+    ("condition", "can_stop"),
+    [
+        pytest.param(lambda: _ready_condition("rdy"), False, id="apply"),
+        pytest.param(
+            lambda: _condition_group(
+                AndCondition, _ready_condition("rdy1"), _ready_condition("rdy2")
+            ),
+            False,
+            id="and_of_apply",
+        ),
+        pytest.param(
+            lambda: _condition_group(NotCondition, _ready_condition("rdy")),
+            False,
+            id="not_apply",
+        ),
+        pytest.param(_inline_condition, True, id="lambda"),
+        pytest.param(
+            lambda: {
+                "my.level": {CONF_ID: COMPONENT_ID, "level": Lambda("return 3;")},
+                CONF_TYPE_ID: ID(
+                    "lvl", is_declaration=True, type=ApplyCondition, is_manual=False
+                ),
+            },
+            True,
+            id="apply_with_lambda_value",
+        ),
+        pytest.param(
+            lambda: _condition_group(
+                AndCondition, _ready_condition("rdy"), _inline_condition()
+            ),
+            True,
+            id="and_with_lambda",
+        ),
+        pytest.param(
+            lambda: _condition_group(NotCondition, _inline_condition()),
+            True,
+            id="not_lambda",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("build", "check_end"),
+    [
+        # The stop check between the two outer actions stays
+        pytest.param(
+            lambda c: [
+                _action("my.c", "act_c"),
+                _if_action(_action("my.a", "act_a"), condition=c),
+            ],
+            "if (esphome__condition) {",
+            id="if",
+        ),
+        # The stop check at the end of each pass stays
+        pytest.param(
+            lambda c: [_while_action(c)], "if (!esphome__condition)", id="while"
+        ),
+    ],
+)
+async def test_inline_stop_check_only_after_user_code(
+    condition: Callable[[], ConfigType],
+    can_stop: bool,
+    build: Callable[[ConfigType], list[ConfigType]],
+    check_end: str,
+) -> None:
+    """Only a condition that can run user code can stop the automation while it is checked."""
+    await build_action_list(build(condition()), TEMPLATE_ARG, [])
+
+    assert "Condition" not in CORE.cpp_main_section
+    text = CORE.cpp_global_section
+    after = text[text.index("const bool esphome__condition = ") :]
+    assert ("if (!esphome__running)" in after.split(check_end)[0]) is can_stop
+    assert text.count("if (!esphome__running)") == 1 + can_stop
+
+
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("apply_actions")
 async def test_inline_while_with_empty_body_keeps_its_object() -> None:
@@ -3298,9 +3796,10 @@ async def test_callback_automation_all_inline_has_no_objects() -> None:
     main = CORE.cpp_main_section
     assert "Automation" not in main
     assert "Action" not in main
-    assert "parent->add_cb([](const std::remove_cvref_t<bool> & x) -> void {" in main
-    assert "esphome__act_a__fn(x);" in main
+    # The generated function itself is registered, not a lambda that calls it
+    assert "parent->add_cb(esphome__act_a__fn);" in main
     text = CORE.cpp_global_section
+    assert "static void esphome__act_a__fn(const std::remove_cvref_t<bool> & x)" in text
     assert "::comp->do_a();" in text
     assert "::comp->do_b();" in text
     assert "esphome__running" not in text
@@ -3318,7 +3817,7 @@ async def test_callback_automation_all_inline_has_no_objects() -> None:
 async def test_callback_automation_core_forwarder_becomes_filter(
     forwarder: MockObj, check: str
 ) -> None:
-    """The on-true and on-false forwarders turn into the same filter in the lambda."""
+    """The on-true and on-false forwarders turn into the same filter in the registered function."""
     conf = _automation_conf(_action("my.a", "act_a"))
 
     await build_callback_automation(
@@ -3328,8 +3827,13 @@ async def test_callback_automation_core_forwarder_becomes_filter(
     main = CORE.cpp_main_section
     assert "Forwarder" not in main
     assert "Automation" not in main
-    assert check in main
-    assert "esphome__act_a__fn();" in main
+    assert "parent->add_cb(esphome__auto__fn);" in main
+    text = CORE.cpp_global_section
+    assert (
+        "static void esphome__auto__fn(const std::remove_cvref_t<bool> & state)" in text
+    )
+    assert check in text
+    assert "esphome__act_a__fn();" in text
 
 
 @pytest.mark.asyncio
@@ -3380,6 +3884,63 @@ async def test_callback_automation_with_object_action_keeps_objects() -> None:
     assert "parent->add_cb(TriggerForwarder<>{auto})" in main
 
 
+def _run_trigger() -> MockObj:
+    return MockObj(ID("trig", is_declaration=True, type=Trigger.template()), "->")
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+async def test_plan_run_function() -> None:
+    """Inline actions only: a function with stop checks, named after the trigger, declared where asked."""
+    plan = await plan_automation([], _automation_conf(_action("my.a", "act_a")))
+    assert plan.direct
+    declarations: list[cg.Statement] = []
+
+    fn = plan.run_function(_run_trigger(), declarations.append)
+
+    assert str(fn) == "esphome__trig__fn"
+    assert [str(st) for st in declarations] == [
+        "static void esphome__trig__fn(const int & esphome__running);"
+    ]
+    assert "Automation" not in CORE.cpp_main_section
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+async def test_plan_run_function_rejects_a_deferring_plan() -> None:
+    """A plan with a delay cannot run as a function: run_function() refuses it instead of dropping the rest."""
+    plan = await plan_automation(
+        [], _automation_conf(_action("my.a", "act_a"), _delay("act_d"))
+    )
+    with pytest.raises(EsphomeError, match="direct plan"):
+        plan.run_function(_run_trigger(), lambda _st: None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+@pytest.mark.parametrize(
+    ("then", "is_manual", "direct"),
+    [
+        ((_action("my.a", "act_a"),), False, True),
+        ((_action("my.a", "act_a"), _delay("act_d")), False, False),
+        ((_action("my.a", "act_a"),), True, False),
+    ],
+    ids=["inline", "delay", "manual_automation_id"],
+)
+async def test_plan_build(
+    then: tuple[ConfigType, ...], is_manual: bool, direct: bool
+) -> None:
+    """build() puts any plan on the trigger as an Automation; a deferring action or a hand-set
+    automation_id makes a plan need it."""
+    plan = await plan_automation([], _automation_conf(*then, is_manual=is_manual))
+    assert plan.direct is direct
+
+    plan.build(_run_trigger())
+
+    assert "esphome__trig__fn" not in CORE.cpp_global_section
+    assert "Automation<>(trig);" in CORE.cpp_main_section
+
+
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("apply_actions")
 async def test_trigger_callback_all_inline_is_direct() -> None:
@@ -3390,8 +3951,222 @@ async def test_trigger_callback_all_inline_is_direct() -> None:
         [(cg.int_, "x")], conf, [(cg.int_, "index")], forward=["index + 1"]
     )
 
-    assert "esphome__act_a__fn(index + 1);" in str(callback)
+    assert str(callback) == "esphome__auto__fn"
+    assert "esphome__act_a__fn(index + 1);" in CORE.cpp_global_section
     assert "Automation" not in CORE.cpp_main_section
+
+
+FLOAT_CALLBACK = cg.esphome_ns.class_("FloatCallback", cg.Component)
+
+
+def _component_conf(*then: ConfigType, is_manual: bool = False) -> ConfigType:
+    CORE.component_ids.add("trig")
+    return {
+        **_automation_conf(*then),
+        CONF_TRIGGER_ID: ID(
+            "trig", is_declaration=True, type=FLOAT_CALLBACK, is_manual=is_manual
+        ),
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+@pytest.mark.parametrize("is_manual", [False, True])
+async def test_component_automation_args_inline(is_manual: bool) -> None:
+    """The component's function takes the arguments and passes them to the actions.
+
+    A hand-set id only names the component.
+    """
+    conf = _component_conf(
+        _action("my.a", "act_a"),
+        _lambda_action("act_l", "use(x);"),
+        is_manual=is_manual,
+    )
+
+    var = await build_component_automation(
+        conf, FLOAT_CALLBACK, args=[(cg.float_, "x")]
+    )
+
+    assert str(var) == "trig"
+    main = CORE.cpp_main_section
+    assert "new(trig) FloatCallback<esphome__auto__fn>();" in main
+    assert "Automation" not in main
+    text = CORE.cpp_global_section
+    assert "static void esphome__auto__fn(const std::remove_cvref_t<float> & x)" in text
+    assert "::comp->do_a();" in text
+    # The lambda gets the trigger argument
+    assert "[](float x) -> void {\n    use(x);\n  }(x);" in text
+    assert "esphome__act_a__fn" not in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+async def test_component_automation_ctor_args() -> None:
+    """Constructor arguments follow the template arguments."""
+    conf = _component_conf(_action("my.a", "act_a"))
+
+    await build_component_automation(
+        conf,
+        FLOAT_CALLBACK,
+        template_args=[7],
+        ctor_args=[cg.RawExpression("parent"), 3],
+    )
+
+    assert (
+        "new(trig) FloatCallback<esphome__auto__fn, 7>(parent, 3);"
+        in CORE.cpp_main_section
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+async def test_component_automation_args_delay_triggers_automation() -> None:
+    """With a delay the function passes its arguments to the Automation."""
+    conf = _component_conf(_action("my.a", "act_a"), _delay("act_d"))
+
+    await build_component_automation(conf, FLOAT_CALLBACK, args=[(cg.float_, "x")])
+
+    assert "new(auto) Automation<float>();" in CORE.cpp_main_section
+    assert "::auto->trigger(x);" in CORE.cpp_global_section
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+@pytest.mark.parametrize(
+    ("bounds", "expected"),
+    [
+        ({"above": 10.0}, "return ValueRange{10.0f, NAN};"),
+        ({"below": 90.0}, "return ValueRange{NAN, 90.0f};"),
+        ({"above": 10.0, "below": 90.0}, "return ValueRange{10.0f, 90.0f};"),
+        (
+            {"below": Lambda("return x * 2.0f;")},
+            "return ValueRange{NAN, [](float x) -> float {\n    return x * 2.0f;\n  }(x)};",
+        ),
+    ],
+)
+async def test_build_value_range_automation(bounds: ConfigType, expected: str) -> None:
+    """FireCallback over the base takes the parent and the bounds function, named after the trigger id.
+
+    Unset bounds are NaN and a lambda bound naming x gets its own copy; the actions run from a
+    function named after the automation id, so the two names do not clash.
+    """
+    conf = {**_component_conf(_action("my.a", "act_a")), **bounds}
+
+    var = await build_value_range_automation(
+        conf, cg.esphome_ns.class_("RangeBase"), cg.RawExpression("parent")
+    )
+
+    assert str(var) == "trig"
+    assert (
+        "new(trig) FireCallback<esphome__auto__fn, RangeBase>(parent, esphome__trig__fn);"
+        in CORE.cpp_main_section
+    )
+    text = CORE.cpp_global_section
+    # A const x is a backstop: each bound naming x already gets its own copy
+    assert "static ValueRange esphome__trig__fn(const float x)" in text
+    assert expected in text
+    assert "static void esphome__auto__fn(const std::remove_cvref_t<float> & x)" in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+async def test_trigger_callback_unchanged_params_returns_action_function() -> None:
+    """Arguments passed through unchanged register the action function, with no wrapper."""
+    conf = _automation_conf(_action("my.a", "act_a"))
+
+    callback = await build_trigger_callback(
+        [(cg.int_, "x")], conf, [(cg.int_, "index")]
+    )
+
+    assert str(callback) == "esphome__act_a__fn"
+    assert "esphome__auto__fn" not in CORE.cpp_global_section
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+@pytest.mark.parametrize(
+    "arg_type", [cg.bool_, cg.const_char_ptr], ids=["value", "pointer"]
+)
+async def test_trigger_target_all_inline_is_a_function(arg_type: MockObj) -> None:
+    """A target nothing stops is one plain function under ``trigger_target_call``, with no stop checks."""
+    conf = _automation_conf(_action("my.a", "act_a"), _action("my.b", "act_b"))
+
+    target = await build_trigger_target([(arg_type, "x")], conf)
+
+    assert (
+        str(target)
+        == f"TriggerTarget<{arg_type}>(trigger_target_call<esphome__act_a__fn, {arg_type}>)"
+    )
+    assert "Automation" not in CORE.cpp_main_section
+    assert "Action" not in CORE.cpp_main_section
+    assert (
+        f"static void esphome__act_a__fn(const std::remove_cvref_t<{arg_type}> & x) {{ "
+        "{ ::comp->do_a(); } { ::comp->do_b(); } }" in _squash(CORE.cpp_global_section)
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+@pytest.mark.parametrize(
+    ("then", "is_manual"),
+    [
+        ([_action("my.a", "act_a"), _delay("act_d")], False),
+        ([_action("my.a", "act_a")], True),
+    ],
+    ids=["delay", "manual_id"],
+)
+async def test_trigger_target_keeps_automation(
+    then: list[ConfigType], is_manual: bool
+) -> None:
+    """A deferring action or a hand-set id keeps the Automation, reached through ``trigger_target_automation``."""
+    conf = _automation_conf(*then, is_manual=is_manual)
+
+    target = await build_trigger_target([(cg.float_, "x")], conf)
+
+    assert (
+        str(target) == "TriggerTarget<float>(trigger_target_automation<(&auto), float>)"
+    )
+    assert "new(auto) Automation<float>();" in CORE.cpp_main_section
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+@pytest.mark.parametrize(
+    ("then", "adapter"),
+    [
+        (
+            [_action("my.a", "act_a"), _action("my.b", "act_b")],
+            "trigger_target_stoppable",
+        ),
+        ([_if_action(_action("my.a", "act_a"))], "trigger_target_stoppable"),
+        ([_while_action(_inline_condition())], "trigger_target_stoppable"),
+        (
+            [_repeat_conf("act_r", [_action("my.a", "act_a")])],
+            "trigger_target_stoppable",
+        ),
+        ([_action("my.a", "act_a")], "trigger_target_call"),
+        ([_action("my.a", "act_a"), _delay("act_d")], "trigger_target_automation"),
+    ],
+    ids=[
+        "two_steps",
+        "nested_if",
+        "nested_while",
+        "nested_repeat",
+        "single_step",
+        "delay",
+    ],
+)
+async def test_trigger_target_stoppable_stop_checks(
+    then: list[ConfigType], adapter: str
+) -> None:
+    """Only a run with a stop check takes the running reference; nested checks return from the body."""
+    target = await build_trigger_target([], _automation_conf(*then), stoppable=True)
+
+    assert str(target).startswith(f"TriggerTarget<>({adapter}<")
+    text = _squash(CORE.cpp_global_section)
+    stoppable = adapter == "trigger_target_stoppable"
+    assert ("(const uint8_t & esphome__running) {" in text) is stoppable
+    assert ("if (!esphome__running) return;" in text) is stoppable
 
 
 @pytest.fixture
@@ -3697,41 +4472,22 @@ def test_apply_static_function_share() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("config", "expected"),
-    [
-        ({"above": 10.0}, "return ValueRange{10.0f, NAN};"),
-        ({"below": 90.0}, "return ValueRange{NAN, 90.0f};"),
-        ({"above": 10.0, "below": 90.0}, "return ValueRange{10.0f, 90.0f};"),
-        (
-            {"below": Lambda("return x * 2.0f;")},
-            "return ValueRange{NAN, [](float x) -> float {\n    return x * 2.0f;\n  }(x)};",
-        ),
-    ],
-)
-async def test_new_value_range_trigger(
-    mock_cg: MockCodegen, config: dict, expected: str
-) -> None:
-    """Unset bounds are NaN, a lambda bound naming x gets its own copy, and the trigger comes first."""
-    trigger_id = ID("range_trigger", is_declaration=True)
-    assert await new_value_range_trigger(trigger_id, PARENT_OBJ, config) is NEW_OBJ
-    new_id, parent, function = mock_cg.new_pvariable.call_args.args
-    assert (new_id, parent, str(function)) == (
-        trigger_id,
-        PARENT_OBJ,
-        "esphome__range_trigger__fn",
+async def test_bind_lambda_keeps_args_by_value() -> None:
+    """A lambda that names a trigger arg gets it by value and is called in place."""
+    statement = await bind_lambda(
+        Lambda("return x *= 2;"), [(cg.int_, "x")], cg.uint8, "esphome__v"
     )
-    # Declared before the bounds are rendered, so a bound lambda can use the trigger's own id
-    assert [c[0] for c in mock_cg.calls.mock_calls] == [
-        "new_pvariable",
-        "add_global",
-        "add_global_after_includes",
-    ]
-    # A const x is a backstop: each bound naming x already gets its own copy
-    assert str(mock_cg.add_global.call_args.args[0]) == (
-        "static ValueRange esphome__range_trigger__fn(const float x);"
+
+    assert statement == (
+        "const uint8_t esphome__v = [](int x) -> uint8_t {\n  return x *= 2;\n}(x);"
     )
-    assert expected in _apply_definition(mock_cg)
+
+
+@pytest.mark.asyncio
+async def test_apply_parent_names_the_id_from_global_scope() -> None:
+    cg.new_Pvariable(ID("comp", is_declaration=True, type=cg.Component))
+
+    assert await apply_parent({"out": ID("comp", type=cg.Component)}, "out") == "::comp"
 
 
 @pytest.mark.asyncio
@@ -3781,3 +4537,34 @@ async def test_new_automation(mock_cg: MockCodegen) -> None:
     assert str(obj) == "a1"
     ((id_, templ), _) = mock_cg.new_pvariable.call_args
     assert (str(id_), str(templ)) == ("a1", "<float>")
+
+
+@pytest.mark.parametrize(
+    ("value", "bits"),
+    [
+        (800.0, 0x44480000),
+        (-600.0, 0xC4160000),
+        (3.4028235e38, 0x7F7FFFFF),
+        (1e40, 0x7F800000),
+        (-1e40, 0xFF800000),
+    ],
+)
+def test_float_bits(value: float, bits: int) -> None:
+    """A priority is a float's bit pattern; out of range is signed infinity."""
+    assert _float_bits(value) == bits
+
+
+@pytest.mark.parametrize(
+    ("schema", "entries"),
+    [
+        pytest.param(cover._COVER_SCHEMA, cover._STATE_AUTOMATIONS, id="cover"),
+        pytest.param(fan._FAN_SCHEMA, fan._CHANGE_AUTOMATIONS, id="fan"),
+        pytest.param(light._LIGHT_SCHEMA, light._TRIGGER_AUTOMATIONS, id="light"),
+    ],
+)
+def test_grouped_automation_tables_use_schema_keys(
+    schema: cv.Schema, entries: tuple[GroupedAutomation, ...]
+) -> None:
+    """A conf_key missing from the schema would drop that trigger's automations silently."""
+    keys = {str(key) for key in schema.schema}
+    assert [e.conf_key for e in entries if e.conf_key not in keys] == []

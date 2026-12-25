@@ -1,5 +1,5 @@
 #include "xiaomi_body_scale.h"
-#include "esphome/components/ble_device_base/ble_aes_ccm.h"
+#include "esphome/components/aes_ccm/aes_ccm.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
@@ -31,13 +31,11 @@ XiaomiBodyScale::XiaomiBodyScale(uint64_t address, const char *bindkey) : addres
 }
 
 void XiaomiBodyScale::dump_config() {
-  uint8_t mac[MAC_ADDRESS_SIZE];
-  ble_device_base::uint64_to_mac_msb_first(this->address_, mac);
   char mac_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
   ESP_LOGCONFIG(TAG,
                 "Xiaomi Body Scale\n"
                 "  MAC Address: %s",
-                format_mac_addr_upper(mac, mac_buf));
+                ble_device_base::format_address_to(mac_buf, this->address_));
   LOG_SENSOR("  ", "Weight", this->weight_sensor_);
   LOG_SENSOR("  ", "Impedance Low (50 kHz)", this->impedance_low_sensor_);
   LOG_SENSOR("  ", "Impedance High (250 kHz)", this->impedance_high_sensor_);
@@ -53,8 +51,8 @@ bool XiaomiBodyScale::decrypt_(const uint8_t *frame, uint8_t *plaintext) const {
   memcpy(nonce + MAC_ADDRESS_SIZE, frame + DEVICE_ID_POS, 3);    // device id + frame count
   memcpy(nonce + MAC_ADDRESS_SIZE + 3, frame + COUNTER_POS, 3);
   static constexpr uint8_t AUTH_DATA[1] = {0x11};
-  return ble_device_base::aes_ccm_auth_decrypt(this->bindkey_, nonce, sizeof(nonce), AUTH_DATA, sizeof(AUTH_DATA),
-                                               frame + CIPHER_POS, CIPHER_SIZE, plaintext, frame + TAG_POS, TAG_SIZE);
+  return aes_ccm::auth_decrypt(this->bindkey_, nonce, sizeof(nonce), AUTH_DATA, sizeof(AUTH_DATA), frame + CIPHER_POS,
+                               CIPHER_SIZE, plaintext, frame + TAG_POS, TAG_SIZE);
 }
 
 void XiaomiBodyScale::publish_stabilized_(bool stabilized) {
