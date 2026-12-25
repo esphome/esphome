@@ -838,6 +838,15 @@ TEST(ADRCTest, StartAfterAnOverflowedFirstSample) {
   EXPECT_NEAR(c.update(65.0f, 65.0f, 0.05f, true), 0.5, 1e-3);
   EXPECT_NEAR(c.z1(), 65.0, 1e-3);
   EXPECT_NEAR(c.z2(), 0.05, 1e-3);
+  // Off the setpoint as well: the time of the dropped sample does not count, as with a NaN before the first value.
+  TestADRC dropped(0.1f, 10.0f, 40.0f), nan(0.1f, 10.0f, 40.0f);
+  for (TestADRC *t : {&dropped, &nan})
+    t->track(NAN, 65.0f, 0.5f, 0.05f, true);
+  dropped.update(3e37f, 65.0f, 0.05f, true);
+  nan.update(NAN, 65.0f, 0.05f, true);
+  EXPECT_NEAR(dropped.update(60.0f, 65.0f, 0.05f, true), nan.update(60.0f, 65.0f, 0.05f, true), 1e-6);
+  EXPECT_NEAR(dropped.z1(), nan.z1(), 1e-4);
+  EXPECT_NEAR(dropped.z2(), nan.z2(), 1e-4);
 }
 
 TEST(ADRCTest, TrackIsBumpless) {

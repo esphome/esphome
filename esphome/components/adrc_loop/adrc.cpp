@@ -159,7 +159,9 @@ bool ADRC::observe_(float y, float r, float h, float dt) {
   }
   this->z1_ = z1;
   this->z2_ = z2;
-  this->initialized_ = initialized;  // a dropped first sample does not start the estimate
+  this->initialized_ = initialized;
+  if (!initialized)
+    return false;  // a dropped first sample does not start the estimate, and its time does not count
   this->pending_dt_ = h_all;
   this->pending_u_dt_ = pending_u + u_obs * dt;
   return false;
