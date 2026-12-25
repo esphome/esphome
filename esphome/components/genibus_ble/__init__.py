@@ -23,7 +23,7 @@ CONFIG_SCHEMA = (
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     # Two masters on one connection would both take every reply of the pump
     client_id = config[ble_client.CONF_BLE_CLIENT_ID]
     users = [
@@ -42,7 +42,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
             "give each pump its own ble_client and use one of the two per pump",
             path=[ble_client.CONF_BLE_CLIENT_ID],
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

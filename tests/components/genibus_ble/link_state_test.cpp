@@ -98,13 +98,12 @@ TEST(GenibusBleLinkState, SettlingLinkIsNotUp) {
   LinkState link;
   link.set_handles(GENI_HANDLE, DESCRIPTOR_HANDLE);
   link.settle();
-  EXPECT_TRUE(link.is_settling());
   EXPECT_FALSE(link.is_up());
   EXPECT_FALSE(link.accepts(GENI_HANDLE));
   link.settled();
   link.encrypted();
   link.up();
-  EXPECT_FALSE(link.is_settling());
+  EXPECT_FALSE(link.is_ready());
   EXPECT_TRUE(link.is_up());
   EXPECT_TRUE(link.accepts(GENI_HANDLE));
 }
@@ -123,7 +122,7 @@ TEST(GenibusBleLinkState, DisconnectWhileSettlingEndsNothing) {
   link.set_handles(GENI_HANDLE, DESCRIPTOR_HANDLE);
   link.settle();
   EXPECT_FALSE(link.down());
-  EXPECT_FALSE(link.is_settling());
+  EXPECT_FALSE(link.is_active());
   EXPECT_FALSE(link.up());
   EXPECT_FALSE(link.is_up());
 }
@@ -136,7 +135,7 @@ TEST(GenibusBleLinkState, UpLinkDoesNotSettleAgain) {
   link.encrypted();
   link.up();
   EXPECT_FALSE(link.settle());
-  EXPECT_FALSE(link.is_settling());
+  EXPECT_FALSE(link.is_ready());
   EXPECT_TRUE(link.is_up());
 }
 

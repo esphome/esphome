@@ -101,7 +101,7 @@ void GenibusBus::transmit_next_() {
     this->rx_.reset();
     ESP_LOGV_HEX(TAG, frame.data(), size, MAX_LOG_BYTES, "TX %s");
     // build_request() cannot fail here: send() limits the request to MAX_REQUEST_SIZE
-    if (size == 0 || !this->write_frame({frame.data(), size}))
+    if (!this->write_frame({frame.data(), size}))
       this->finish_(GenibusError::GENIBUS_ERROR_WRITE_FAILED);
     return;
   }
