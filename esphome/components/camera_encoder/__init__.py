@@ -129,7 +129,6 @@ async def to_code(config: ConfigType) -> None:
         esp32.add_idf_component(name="espressif/esp32-camera", ref="2.2.0")
         cg.add_define("USE_ESP32_CAMERA_JPEG_ENCODER")
     else:
-        esp32.include_builtin_idf_component("esp_driver_jpeg")
         cg.add_define("USE_ESP32_HARDWARE_JPEG_ENCODER")
         args.append(config[CONF_CHROMA_SUBSAMPLING])
     var = cg.new_Pvariable(config[CONF_ID], *args, buffer)

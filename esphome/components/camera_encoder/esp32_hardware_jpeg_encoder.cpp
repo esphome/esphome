@@ -103,7 +103,7 @@ camera::EncoderError ESP32HardwareJPEGEncoder::encode_pixels(camera::CameraImage
   const uint8_t *input = pixels->get_data_buffer();
   const size_t input_length = pixels->get_data_length();
   // ESP-IDF 5.5 does not check this and would read past the end
-  if (input_length < spec->bytes_per_pixel() * spec->width * spec->height) {
+  if (input_length < spec->bytes_per_image()) {
     ESP_LOGE(TAG, "%zu bytes is too short for a %ux%u image", input_length, spec->width, spec->height);
     return camera::ENCODER_ERROR_CONFIGURATION;
   }
@@ -137,12 +137,16 @@ camera::EncoderError ESP32HardwareJPEGEncoder::encode_pixels(camera::CameraImage
     this->output_->set_buffer_size(encoded);
     return camera::ENCODER_ERROR_SUCCESS;
   }
-  // ESP_ERR_INVALID_STATE means that the image does not fit the output buffer, but also that the codec failed. No
-  // image needs more than MAX_BYTES_PER_PIXEL, so a buffer of that size does not grow any further.
+  if (err != ESP_ERR_INVALID_STATE) {
+    ESP_LOGW(TAG, "Encoding failed: %s", esp_err_to_name(err));
+    return camera::ENCODER_ERROR_SKIP_FRAME;
+  }
+  // The error also means that the codec failed, so the buffer stops growing at a size that real images do not reach.
   const size_t capacity = this->output_->get_max_size();
   const size_t largest = MAX_BYTES_PER_PIXEL * spec->width * spec->height;
-  if (err != ESP_ERR_INVALID_STATE || capacity >= largest) {
-    ESP_LOGW(TAG, "Encoding failed: %s", esp_err_to_name(err));
+  if (capacity >= largest) {
+    ESP_LOGW(TAG, "Encoding failed, or the image does not fit the %zu byte output buffer; try a lower quality",
+             capacity);
     return camera::ENCODER_ERROR_SKIP_FRAME;
   }
   if (this->buffer_expand_size_ == 0) {
