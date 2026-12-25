@@ -59,7 +59,7 @@ class GenibusBus : public Component {
   /// waiting or on the wire. Every accepted request gets exactly one on_response(), which may send the next one.
   /// is_busy() also stays true while on_response() runs.
   bool send(GenibusDevice *device, std::span<const uint8_t> apdus);
-  /// Whether device has a request waiting or on the wire, or its on_response() is running.
+  /// Whether device has a request waiting or on the wire, or its on_response() is running (the innermost if they nest).
   bool is_busy(const GenibusDevice *device) const;
 
   /// Feed received bytes, in any chunks. Call from the main loop only.
@@ -81,6 +81,8 @@ class GenibusBus : public Component {
   bool handle_frame_(std::span<const uint8_t> frame);
   void transmit_next_();
   void finish_(GenibusError error, std::span<const uint8_t> apdus = {});
+  /// Hand device its answer; the device counts as busy until on_response() returns.
+  void deliver_(GenibusDevice *device, const GenibusResponse &response);
   /// Call when a write of the open request failed after write_frame() had accepted it.
   void write_failed_();
   void wake_after_(uint32_t ms);
