@@ -54,6 +54,8 @@ class FakeDS2482 final : public i2c::I2CBus {
   uint8_t config() const { return this->config_; }
   // The next 1-Wire command keeps 1WB set until a device reset; cleared once used
   bool stick_busy{false};
+  // Status reads that still show 1WB after a 1-Wire command, without the result bits
+  unsigned busy_reads{0};
 
  protected:
   void command_(const uint8_t *data, size_t size) {
@@ -102,9 +104,13 @@ class FakeDS2482 final : public i2c::I2CBus {
     }
   }
 
-  uint8_t read_register_() const {
+  uint8_t read_register_() {
     switch (this->pointer_) {
       case DS248X_POINTER_STATUS:
+        if (this->busy_reads != 0) {
+          this->busy_reads--;
+          return DS248X_STATUS_BUSY;
+        }
         return this->status_ | (this->busy_ ? DS248X_STATUS_BUSY : 0);
       case DS248X_POINTER_CONFIG:
         return this->config_;

@@ -5,6 +5,8 @@
 
 namespace esphome::ds248x::testing {
 
+static constexpr uint8_t READ_POINTER_TO_DATA[] = {DS248X_COMMAND_SETREADPTR, DS248X_POINTER_DATA};
+
 class DS248xOneWireBusTest : public DS248xTest {
  protected:
   void SetUp() override {
@@ -101,6 +103,27 @@ TEST_F(DS248xOneWireBusTest, Read64ReturnsAllOnesWhenALaterByteFails) {
   this->bus_.nack_byte_read = 3;
   EXPECT_EQ(this->wire_.read64(), UINT64_MAX);
   EXPECT_EQ(this->bus_.byte_reads, 3);
+}
+
+// A search takes 64 of them per device. The command moves the read pointer to the status register itself.
+TEST_F(DS248xTest, TripletTakesOneWriteAndOneRead) {
+  this->setup_hub();
+  EXPECT_EQ(this->bus_.write_readv(ADDRESS, READ_POINTER_TO_DATA, sizeof(READ_POINTER_TO_DATA), nullptr, 0),
+            i2c::ERROR_OK);
+  this->bus_.transfers = 0;
+  uint8_t status = 0;
+  EXPECT_TRUE(this->hub_.search_triplet(false, status));
+  EXPECT_EQ(status, DS248X_STATUS_SBR | DS248X_STATUS_TSB);
+  EXPECT_EQ(this->bus_.transfers, 2u);
+}
+
+TEST_F(DS248xTest, TripletReturnsTheStatusAfterTheBusyBitClears) {
+  this->setup_hub();
+  this->bus_.busy_reads = 2;
+  uint8_t status = 0;
+  EXPECT_TRUE(this->hub_.search_triplet(false, status));
+  EXPECT_EQ(status, DS248X_STATUS_SBR | DS248X_STATUS_TSB);
+  EXPECT_EQ(this->bus_.busy_reads, 0u);
 }
 
 }  // namespace esphome::ds248x::testing

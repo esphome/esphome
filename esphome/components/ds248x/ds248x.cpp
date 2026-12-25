@@ -69,9 +69,13 @@ static constexpr uint32_t RECOVERY_RETRY_MS = 1000;
 bool DS248xComponent::set_read_pointer_(uint8_t ptr) { return this->write_byte(DS248X_COMMAND_SETREADPTR, ptr); }
 
 bool DS248xComponent::wait_busy_() {
+  uint8_t status;
+  return this->wait_busy_(status);
+}
+
+bool DS248xComponent::wait_busy_(uint8_t &status) {
   uint32_t start = millis();
   do {
-    uint8_t status;
     if (this->read(&status, 1) == i2c::ERROR_OK && !(status & DS248X_STATUS_BUSY))
       return true;
     delayMicroseconds(100);
@@ -308,9 +312,6 @@ bool DS248xComponent::ow_read_byte(uint8_t &byte) {
 }
 
 bool DS248xComponent::search_triplet(bool search_direction, uint8_t &status) {
-  if (!this->set_read_pointer_(DS248X_POINTER_STATUS))
-    return false;
-
   // DS248x Datasheet: 1-Wire Triplet command requires 2 bytes:
   // Byte 1: Command code 0x78
   // Byte 2: Direction byte (bit 7 = V, search direction if discrepancy)
@@ -318,13 +319,8 @@ bool DS248xComponent::search_triplet(bool search_direction, uint8_t &status) {
   if (this->write(buffer, 2) != i2c::ERROR_OK)
     return false;
 
-  if (!this->wait_busy_())
-    return false;
-
-  if (this->read(&status, 1) != i2c::ERROR_OK)
-    return false;
-
-  return true;
+  // The command sets the read pointer to the status register, and the status that ends the wait holds the result
+  return this->wait_busy_(status);
 }
 
 }  // namespace esphome::ds248x
