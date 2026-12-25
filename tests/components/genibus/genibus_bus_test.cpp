@@ -579,6 +579,15 @@ TEST_F(GenibusBusTest, AcceptedRequestWakesTheLoop) {
   EXPECT_FALSE(wake_request_take());
 }
 
+TEST_F(GenibusBusTest, ReplyWakesTheLoopForTheNextRequest) {
+  this->bus_.send(&this->pump_, GET_FLOW_HEAD);
+  this->run_();
+  this->bus_.send(&this->other_, GET_POWER);
+  wake_request_take();  // the wake of the send() is used up while the reply is awaited
+  this->receive_(REPLY_FLOW_HEAD);
+  EXPECT_TRUE(wake_request_take());
+}
+
 TEST_F(GenibusBusTest, QueuedWriteFailureEndsTransaction) {
   this->bus_.send(&this->pump_, GET_FLOW_HEAD);
   this->run_();

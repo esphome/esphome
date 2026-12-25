@@ -153,6 +153,8 @@ void GenibusBus::finish_(GenibusError error, std::span<const uint8_t> apdus) {
       this->quiet_ = true;
       this->quiet_since_ = App.get_loop_component_start_time();
       this->wake_after_(QUIET_MS);
+    } else {
+      App.wake_loop_threadsafe();  // another device's request may be waiting
     }
     const LogString *text = GenibusErrorStrings::get_log_str(static_cast<uint8_t>(error), 0);
     this->status_comm_result(ok, text);
