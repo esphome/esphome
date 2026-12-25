@@ -209,8 +209,8 @@ a second hub function (`"dump"`, a `const char *` tag parameter, no define of it
 A hub that can exist only once (a top-level component without `MULTI_CONF`, not a platform entry) saves the stored
 pointer with `direct=`: its header declares `void publish_status(const Regs &status);` in the component's namespace,
 `cg.HubFunction(..., define=..., direct=my_ns.publish_status)` generates the body, and the hub calls it under the
-`#ifdef`, with no `HUB_PUBLISHER` and no null check. Direct functions share a define only when every child adds to
-all of them; otherwise it could be set while one has no items, which fails to link.
+`#ifdef`, with no `HUB_PUBLISHER` and no null check. Direct functions may share a define only if each of them
+has an item whenever it is set; a function without items is not defined, and the call fails to link.
 
 **Entities that each watch a register field:** when every field is known at build time, use the rule above
 (see `bq25186`). Describe each field with `cg.RegisterField(register=..., shift=..., mask=..., on=...)`.

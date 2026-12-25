@@ -407,9 +407,12 @@ class HubFunction:
         """A second hub, even one without items, would publish to this one's children."""
         if (hub_id := CORE.variable_ids.get(hub)) is None:
             return
-        type_ = str(hub_id.type)
+        # Without template arguments, which may differ between hubs of one class
+        type_ = str(hub_id.type).partition("<")[0]
         hubs = [
-            name for name, id_ in CORE.variable_ids.items() if str(id_.type) == type_
+            name
+            for name, id_ in CORE.variable_ids.items()
+            if str(id_.type).partition("<")[0] == type_
         ]
         if len(hubs) > 1:
             raise ValueError(
