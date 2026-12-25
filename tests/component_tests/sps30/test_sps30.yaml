@@ -1,0 +1,26 @@
+esphome:
+  name: test
+
+esp8266:
+  board: d1_mini
+
+i2c:
+  sda: GPIO4
+  scl: GPIO5
+
+sensor:
+  - platform: sps30
+    id: week
+    address: 0x69
+    auto_cleaning_interval: 7d
+  - platform: sps30
+    id: seconds
+    address: 0x6A
+    auto_cleaning_interval: 604800s
+  - platform: sps30
+    id: ninety_minutes
+    address: 0x6B
+    auto_cleaning_interval: 90min
+  - platform: sps30
+    id: default_interval
+    address: 0x6C

@@ -171,7 +171,6 @@ CONFIG_SCHEMA = cv.All(
 )
 
 SETTING_MAP = {
-    CONF_AUTO_CLEANING_INTERVAL: "set_auto_cleaning_interval",
     CONF_ACCELERATION_MODE: "set_acceleration_mode",
     CONF_STORE_BASELINE: "set_store_baseline",
 }
@@ -184,6 +183,9 @@ async def to_code(config: ConfigType) -> None:
         if cfg := config.get(key):
             cg.add(getattr(var, funcName)(cfg))
 
+    if (interval := config.get(CONF_AUTO_CLEANING_INTERVAL)) is not None:
+        # The sensor takes the interval in seconds
+        cg.add(var.set_auto_cleaning_interval(interval.total_milliseconds // 1000))
     cg.add_optional(var.set_model, config.get(CONF_MODEL))
     if config[CONF_STORE_BASELINE] and CONF_VOC_INDEX in config:
         cg.add_define("USE_SEN5X_PREFERENCES")

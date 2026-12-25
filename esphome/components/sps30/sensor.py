@@ -115,9 +115,9 @@ async def to_code(config: ConfigType) -> None:
         CONF_PM_SIZE,
     )
 
-    cg.add_optional(
-        var.set_auto_cleaning_interval, config.get(CONF_AUTO_CLEANING_INTERVAL)
-    )
+    if (interval := config.get(CONF_AUTO_CLEANING_INTERVAL)) is not None:
+        # The sensor takes the interval in seconds
+        cg.add(var.set_auto_cleaning_interval(interval.total_milliseconds // 1000))
 
     cg.add_optional(var.set_idle_interval, config.get(CONF_IDLE_INTERVAL))
 
