@@ -14,11 +14,15 @@ void MicroWakeWord::set_playback_rejection(microphone::MicrophoneSource *source,
   this->playback_source_ = source;
   this->playback_target_ = target;
   this->playback_model_ = reference;
-  this->playback_model_->enable();
+  this->playback_model_->disable();
   this->playback_window_ms_ = window_ms;
 }
 
 void MicroWakeWord::receive_playback_(const microphone::AudioCapture &capture) {
+  // A passive source or an in-flight callback can still deliver samples after stop().
+  LockGuard lock(this->capture_mutex_);
+  if (!this->playback_model_->is_enabled())
+    return;
   const size_t frames = capture.data.size() / sizeof(int16_t);
   const auto *samples = reinterpret_cast<const int16_t *>(capture.data.data());
   const int64_t start = capture.capture_time_us != 0
@@ -55,9 +59,27 @@ void MicroWakeWord::receive_playback_(const microphone::AudioCapture &capture) {
   }
 }
 
-void MicroWakeWord::process_playback_(uint32_t microphone_ms) {
-  if (this->playback_queue_ == nullptr)
+void MicroWakeWord::stop_playback_() {
+  if (!this->playback_model_->is_enabled())
     return;
+  this->playback_model_->disable();
+  this->playback_model_->unload_model();
+  FrontendReset(&this->playback_frontend_);
+  this->playback_matched_ = false;
+  this->playback_failed_ = false;
+  this->playback_above_ = false;
+  this->ignoring_playback_ = false;
+  this->holding_detection_ = false;
+
+  // Drain any callback already in progress before discarding the partial block and queue.
+  LockGuard lock(this->capture_mutex_);
+  xQueueReset(this->playback_queue_);
+  this->playback_fill_ = 0;
+  this->silent_blocks_ = 0;
+  this->playback_received_ms_.store(0);
+}
+
+void MicroWakeWord::process_playback_(uint32_t microphone_ms) {
   if (this->playback_matched_ && microphone_ms - this->matched_ms_ > this->playback_window_ms_)
     this->playback_matched_ = false;
   PlaybackBlock block;

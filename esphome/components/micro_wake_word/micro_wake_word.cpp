@@ -247,12 +247,17 @@ void MicroWakeWord::inference_task(void *params) {
         audio_source->fill(pdMS_TO_TICKS(DATA_TIMEOUT_MS));
 #ifdef USE_MICRO_WAKE_WORD_PLAYBACK
         int64_t chunk_end_us = 0;
-        if (this_mww->playback_queue_) {
+        const bool run_playback = this_mww->playback_enabled_();
+        if (run_playback) {
+          if (!this_mww->playback_model_->is_enabled())
+            this_mww->playback_model_->enable();
           // Snapshot the producer timestamp and ring occupancy together. The local transfer buffer
           // already holds this chunk, so only the frames still in the ring follow it.
           LockGuard lock(this_mww->capture_mutex_);
           if (auto ring = this_mww->ring_buffer_.lock())
             chunk_end_us = this_mww->microphone_end_us_ - static_cast<int64_t>(ring->available() / 2) * 1000000 / 16000;
+        } else if (this_mww->playback_queue_) {
+          this_mww->stop_playback_();
         }
 #endif
 
@@ -276,7 +281,7 @@ void MicroWakeWord::inference_task(void *params) {
 
             // Process each model's probabilities and possibly send a Detection Event to the queue
 #ifdef USE_MICRO_WAKE_WORD_PLAYBACK
-            if (this_mww->playback_queue_) {
+            if (run_playback) {
               this_mww->microphone_ms_ =
                   (chunk_end_us - static_cast<int64_t>(audio_source->available() / 2) * 1000000 / 16000) / 1000;
               this_mww->process_playback_(this_mww->microphone_ms_);
@@ -293,15 +298,8 @@ void MicroWakeWord::inference_task(void *params) {
 
   this_mww->unload_models_();
 #ifdef USE_MICRO_WAKE_WORD_PLAYBACK
-  if (this_mww->playback_model_ != nullptr) {
-    // The reference model is not in wake_word_models_, so free its arenas here.
-    this_mww->playback_model_->unload_model();
-    this_mww->playback_model_->restart_playback_stream();
-    this_mww->playback_matched_ = false;
-    this_mww->playback_above_ = false;
-    this_mww->ignoring_playback_ = false;
-    this_mww->holding_detection_ = false;
-  }
+  if (this_mww->playback_queue_)
+    this_mww->stop_playback_();
 #endif
   this_mww->microphone_source_->stop();
   FrontendFreeStateContents(&this_mww->frontend_state_);
@@ -468,8 +466,8 @@ void MicroWakeWord::resume_task_() {
 
 void MicroWakeWord::loop() {
 #ifdef USE_MICRO_WAKE_WORD_PLAYBACK
-  const bool run_reference = this->state_ == State::DETECTING_WAKE_WORD;
-  if (this->playback_queue_ && run_reference != this->playback_source_started_) {
+  const bool run_reference = this->state_ == State::DETECTING_WAKE_WORD && this->playback_enabled_();
+  if (run_reference != this->playback_source_started_) {
     if (run_reference) {
       this->playback_source_->start();
     } else {

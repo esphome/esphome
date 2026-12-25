@@ -176,6 +176,8 @@ class MicroWakeWord final : public Component
   };
   void receive_playback_(const microphone::AudioCapture &capture);
   void process_playback_(uint32_t microphone_ms);
+  void stop_playback_();
+  bool playback_enabled_() const { return this->playback_queue_ != nullptr && this->playback_target_->is_enabled(); }
   Mutex capture_mutex_;
   int64_t microphone_end_us_{};
   uint32_t microphone_ms_{};

@@ -8,6 +8,7 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/preferences.h"
 
+#include <atomic>
 #include <memory>
 #include <tensorflow/lite/micro/c/common.h>
 #include <tensorflow/lite/micro/micro_interpreter.h>
@@ -84,7 +85,7 @@ class StreamingModel {
   tflite::MicroMutableOpResolver<20> streaming_op_resolver_;
 
   bool loaded_{false};
-  bool enabled_{true};
+  std::atomic<uint8_t> enabled_{true};
   bool tensor_arena_size_probed_{false};
   bool unprocessed_probability_status_{false};
   uint8_t current_stride_step_{0};
@@ -176,14 +177,16 @@ class WakeWordModel final : public StreamingModel {
   const std::vector<std::string> &get_trained_languages() const { return this->trained_languages_; }
 
   /// @brief Enable the model and save to flash. The next performing_streaming_inference call will load it.
-  void enable() override;
+  void enable() override { this->set_enabled_(true); }
 
   /// @brief Disable the model and save to flash. The next performing_streaming_inference call will unload it.
-  void disable() override;
+  void disable() override { this->set_enabled_(false); }
 
   bool get_internal_only() { return this->internal_only_; }
 
  protected:
+  void set_enabled_(bool enabled);
+
   // Kept for runtime-downloaded models so the model buffer stays alive for the model's lifetime.
   // Null for compiled-in models (their data lives in flash).
   std::shared_ptr<ModelData> model_data_;

@@ -359,17 +359,10 @@ WakeWordModel::WakeWordModel(const std::string &id, std::shared_ptr<ModelData> m
   }
 };
 
-void WakeWordModel::enable() {
-  this->enabled_ = true;
+void WakeWordModel::set_enabled_(bool enabled) {
+  this->enabled_ = enabled;
   if (!this->internal_only_) {
-    this->pref_.save(&this->enabled_);
-  }
-}
-
-void WakeWordModel::disable() {
-  this->enabled_ = false;
-  if (!this->internal_only_) {
-    this->pref_.save(&this->enabled_);
+    this->pref_.save(&enabled);
   }
 }
 
