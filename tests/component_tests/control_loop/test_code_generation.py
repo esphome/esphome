@@ -52,6 +52,17 @@ def test_output_effect_sets_the_sign_of_all_gains(
     assert f"loop1->set_gains({gains}, 0.0f);" in main
 
 
+def test_derivative_filter_in_seconds(generate_loop: Callable[..., str]) -> None:
+    main = generate_loop(
+        "output_effect: raises",
+        "failure_output: 0%",
+        "kp: 2",
+        "td: 3s",
+        "derivative_filter: 1500ms",
+    )
+    assert "loop1->set_gains(2.0f, 0.0f, 6.0f, 1.5f);" in main
+
+
 def test_initial_output_defaults_to_the_failure_output(
     generate_loop: Callable[..., str],
 ) -> None:

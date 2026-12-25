@@ -145,7 +145,7 @@ bool PID::terms_(float y, float r, float h, bool fresh, float &p, float &d, bool
   if (this->kd_ == 0.0f || !has_prev) {
     d = 0.0f;
     // A repeated sample is not a new reference: the next fresh one is compared with the last fresh one, so its
-    // time span covers the whole time between them.
+    // time span covers the whole time between them (also with kd = 0, for a kd set later).
     new_prev = fresh || !has_prev;
   } else if (!fresh) {
     d = this->faded_d_(hd);
