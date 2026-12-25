@@ -1019,6 +1019,28 @@ def get_addr2line_path() -> Path:
     return _get_cmake_tool_path("CMAKE_ADDR2LINE")
 
 
+# esp-rom-elfs releases before this one lack the newer ESP32-C2, C5 and P4 ROM revisions, so a
+# single older revision would always "agree" and name the wrong function
+MIN_ROM_ELFS_VERSION = 20260528
+
+
+def get_rom_elfs(variant: str) -> list[Path]:
+    """Espressif's mask-ROM ELFs (esp-rom-elfs) for ``variant``, one per chip revision.
+
+    ESP-IDF's tool export sets ESP_ROM_ELF_DIR. Call this only after
+    get_addr2line_path() has succeeded: resolving the env runs the framework
+    install check, which must never start for a build that isn't there.
+    Empty unless the directory is a dated esp-rom-elfs release at least
+    MIN_ROM_ELFS_VERSION.
+    """
+    if not (rom_elf_dir := _get_idf_env().get("ESP_ROM_ELF_DIR")):
+        return []
+    rom_elf_path = Path(rom_elf_dir)
+    if not rom_elf_path.name.isdigit() or int(rom_elf_path.name) < MIN_ROM_ELFS_VERSION:
+        return []
+    return sorted(rom_elf_path.glob(f"{variant.lower()}_rev*_rom.elf"))
+
+
 def get_idedata() -> dict | None:
     """Derive idedata from the build's compile_commands.json.
 

@@ -14,6 +14,7 @@ sx126x:
   frequency: 433920000
   modulation: LORA
   rx_start: true
+  rx_boosted_gain: true
   hw_version: sx1262
   rf_switch: true
   sync_value: [0x14, 0x24]
