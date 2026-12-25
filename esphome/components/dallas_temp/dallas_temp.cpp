@@ -11,6 +11,8 @@ static constexpr uint32_t CONVERSION_TIMEOUT_ID = 0;
 // Copying the scratch pad to the EEPROM takes up to 10 ms, the sensor must not be disturbed meanwhile
 static constexpr uint32_t EEPROM_WRITE_MS = 20;
 
+static constexpr uint8_t RESOLUTION_MASK = 0x60;  // In the configuration register
+
 static const uint8_t DALLAS_MODEL_DS18S20 = 0x10;
 static const uint8_t DALLAS_MODEL_DS18B20 = 0x28;
 static const uint8_t DALLAS_COMMAND_START_CONVERSION = 0x44;
@@ -129,7 +131,8 @@ bool DallasTemperatureSensor::configure_() {
       break;
   }
 
-  if (this->scratch_pad_[4] != res) {
+  // Only the resolution bits, the other ones differ between models
+  if (((this->scratch_pad_[4] ^ res) & RESOLUTION_MASK) != 0) {
     if (!this->send_command_(DALLAS_COMMAND_WRITE_SCRATCH_PAD)) {
       this->status_set_warning(LOG_STR("setting resolution failed"));
       return false;
@@ -141,14 +144,14 @@ bool DallasTemperatureSensor::configure_() {
     // The bus does not report a lost write
     if (!this->read_scratch_pad_() || !this->check_scratch_pad_())
       return false;
-    // Only the resolution bits, the other ones differ between models
-    if (((this->scratch_pad_[4] ^ res) & 0x60) == 0) {
+    if (((this->scratch_pad_[4] ^ res) & RESOLUTION_MASK) == 0) {
       // write value to EEPROM
       this->send_command_(DALLAS_COMMAND_COPY_SCRATCH_PAD);
     } else {
-      // It can still measure
-      ESP_LOGW(TAG, "'%s': The sensor did not accept the resolution, readings may be delayed",
-               LOG_STR_ARG(this->get_log_name()));
+      // It can still measure, but it needs the time for its own resolution
+      this->resolution_ = 9 + ((this->scratch_pad_[4] & RESOLUTION_MASK) >> 5);
+      ESP_LOGW(TAG, "'%s': The sensor did not accept the resolution, using %u bits", LOG_STR_ARG(this->get_log_name()),
+               this->resolution_);
     }
   }
   this->configured_ = true;

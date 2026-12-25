@@ -16,6 +16,7 @@ namespace esphome::dallas_temp::testing {
 
 static constexpr uint32_t SEARCH_INTERVAL_MS = 30000;  // Mirrors the bus
 static constexpr uint32_t WAIT_9_BIT_MS = 94;
+static constexpr uint32_t WAIT_12_BIT_MS = 750;
 static constexpr uint32_t EEPROM_WAIT_MS = 20;
 
 struct FakeDS18B20 {
@@ -211,13 +212,16 @@ TEST_F(LateSensor, FoundLaterWithTheConfiguredResolution) {
   EXPECT_EQ(this->a_.conversions, 2u);
 }
 
-// Such a sensor still measured before, so it must not stay at NaN
-TEST_F(LateSensor, SensorThatIgnoresTheResolutionStillMeasures) {
+// Such a sensor converts at its own resolution. After the time for 9 bits it still holds the previous value.
+TEST_F(LateSensor, SensorThatIgnoresTheResolutionGetsTheTimeItNeeds) {
   TestSensor sensor(this->bus_);
   this->boot_({&sensor});
   this->a_.present = true;
   this->a_.writable = 0;
   this->find_({&sensor});
+  EXPECT_EQ(sensor.publications, 1u);  // Only the NaN from before it was found
+  delay(WAIT_12_BIT_MS);
+  App.scheduler.call(millis());
   EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
   EXPECT_EQ(this->a_.eeprom_writes, 0u);
 }
@@ -232,6 +236,15 @@ TEST_F(LateSensor, OnlyTheResolutionBitsHaveToMatch) {
   this->find_({&sensor});
   EXPECT_EQ(this->a_.config, 0x00);
   EXPECT_EQ(this->a_.eeprom_writes, 1u);
+}
+
+TEST_F(LateSensor, OtherConfigurationBitsDoNotCauseAWrite) {
+  this->a_.present = true;
+  this->a_.config = 0x00;
+  TestSensor sensor(this->bus_);
+  this->boot_({&sensor});
+  EXPECT_EQ(this->a_.config, 0x00);
+  EXPECT_EQ(this->a_.eeprom_writes, 0u);
 }
 
 TEST_F(LateSensor, AllSensorsOfABusShareOneSearchPerInterval) {
