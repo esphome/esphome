@@ -1,0 +1,41 @@
+lr1110:
+  id: lr1110_radio
+  cs_pin: ${cs_pin}
+  busy_pin: ${busy_pin}
+  irq_pin: ${irq_pin}
+  rst_pin: ${rst_pin}
+  frequency: 868.3MHz
+  bandwidth: 125_0kHz
+  spreading_factor: 7
+  coding_rate: CR_4_5
+  preamble_size: 8
+  crc_enable: true
+  sync_word: 0x12
+  pa_power: 0
+  rx_start: true
+  rx_boosted_gain: true
+  tcxo_voltage: 1_6V
+  tcxo_delay: 5ms
+  rf_switch:
+    rx: [DIO5, DIO8]
+    tx: [DIO5, DIO6, DIO8]
+    tx_hp: [DIO6, DIO8]
+    gnss: DIO7
+  on_packet:
+    then:
+      - lambda: |-
+          ESP_LOGD("lambda", "packet %.1f %.1f %zu", rssi, snr, x.size());
+
+button:
+  - platform: template
+    name: LR1110 Button
+    on_press:
+      then:
+        - lr1110.set_mode_standby
+        - lr1110.set_mode_sleep
+        - lr1110.set_mode_rx
+        - lr1110.send_packet:
+            data: [0xC5, 0x51, 0x78]
+        - lr1110.send_packet: "hello"
+        - lr1110.send_packet: !lambda |-
+            return {0x01, 0x02};

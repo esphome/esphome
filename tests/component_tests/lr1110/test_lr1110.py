@@ -1,0 +1,36 @@
+"""Tests for the values that the lr1110 code generation works out."""
+
+import pytest
+
+from esphome.components.const import (
+    CONF_BANDWIDTH,
+    CONF_CODING_RATE,
+    CONF_CRC_ENABLE,
+    CONF_PREAMBLE_SIZE,
+    CONF_SPREADING_FACTOR,
+)
+from esphome.components.lr1110 import airtime_ms, low_data_rate
+
+
+@pytest.mark.parametrize(
+    ("spreading_factor", "bandwidth", "expected"),
+    [(10, 125000, False), (11, 125000, True), (11, 250000, False), (12, 250000, True)],
+)
+def test_low_data_rate(spreading_factor: int, bandwidth: int, expected: bool) -> None:
+    """Needed for symbols of 16 ms and longer."""
+    assert low_data_rate(spreading_factor, bandwidth) is expected
+
+
+@pytest.mark.parametrize(
+    ("spreading_factor", "length", "expected"),
+    [(7, 12, 41.216), (7, 255, 399.616), (12, 255, 9019.392)],
+)
+def test_airtime(spreading_factor: int, length: int, expected: float) -> None:
+    config = {
+        CONF_BANDWIDTH: "125_0kHz",
+        CONF_CODING_RATE: "CR_4_5",
+        CONF_CRC_ENABLE: True,
+        CONF_PREAMBLE_SIZE: 8,
+        CONF_SPREADING_FACTOR: spreading_factor,
+    }
+    assert airtime_ms(config, length) == pytest.approx(expected)

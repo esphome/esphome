@@ -393,6 +393,7 @@ esphome/components/logger/* @esphome/core
 esphome/components/logger/select/* @clydebarrow
 esphome/components/lp5562/* @DennisGaida
 esphome/components/lps22/* @nagisa
+esphome/components/lr1110/* @venglin
 esphome/components/lr2021/* @clydebarrow
 esphome/components/lr2021/packet_interface/* @clydebarrow
 esphome/components/lsm6ds/* @clydebarrow
