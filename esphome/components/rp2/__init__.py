@@ -323,6 +323,7 @@ CONFIG_SCHEMA = cv.All(
 @coroutine_with_priority(CoroPriority.PLATFORM)
 async def to_code(config: ConfigType) -> None:
     cg.add(rp2_ns.setup_preferences())
+    cg.add_define("USE_PREFERENCE_SLOT_SEARCH")
 
     # Allow LDF to properly discover dependency including those in preprocessor
     # conditionals
@@ -372,6 +373,10 @@ async def to_code(config: ConfigType) -> None:
     else:
         for symbol in ("vprintf", "printf", "fprintf"):
             cg.add_build_flag(f"-Wl,--wrap={symbol}")
+
+    # strftime() and mktime() reload TZ, and newlib's parser links the scanf engine.
+    # ESPHome never sets TZ, so the reload is skipped. See tzset_stubs.cpp.
+    cg.add_build_flag("-Wl,--wrap=_tzset_unlocked")
 
     cg.add_platformio_option("board_build.core", "earlephilhower")
     # In testing mode, use all flash for sketch to allow linking grouped component tests.

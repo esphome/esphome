@@ -28,6 +28,7 @@ esphome/components/ade7953_spi/* @angelnu
 esphome/components/ads1118/* @solomondg1
 esphome/components/ads131m0x/* @Nawo
 esphome/components/ads1xxx/* @bdraco
+esphome/components/aes_ccm/* @RaHehl
 esphome/components/ags10/* @mak-42
 esphome/components/aic3204/* @kbx81
 esphome/components/airthings_ble/* @jeromelaban
@@ -300,7 +301,7 @@ esphome/components/hlw8032/* @rici4kubicek
 esphome/components/hm3301/* @freekode
 esphome/components/hmac_md5/* @dwmw2
 esphome/components/hmac_sha256/* @dwmw2
-esphome/components/hoermann_hcp/* @zweckj
+esphome/components/hoermann_hcp/* @burmistrzak @zweckj
 esphome/components/homeassistant/* @esphome/core @OttoWinter
 esphome/components/homeassistant/button/* @jesserockz
 esphome/components/homeassistant/light/* @egormanga

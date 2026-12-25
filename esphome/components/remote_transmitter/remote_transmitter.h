@@ -108,7 +108,7 @@ class RemoteTransmitterComponent final : public remote_base::RemoteTransmitterBa
 #if defined(USE_ESP8266) || \
     (defined(USE_LIBRETINY) && !defined(USE_LIBRETINY_VARIANT_RTL8720C) && !defined(REMOTE_TRANSMITTER_BK_PWM)) || \
     defined(USE_RP2) || (defined(USE_ESP32) && !SOC_RMT_SUPPORTED)
-  void await_target_time_(int32_t lead_us = 0);
+  void await_target_time_();
   uint32_t target_time_{0};
 #endif
 #if defined(USE_ESP8266) || \
@@ -119,7 +119,6 @@ class RemoteTransmitterComponent final : public remote_base::RemoteTransmitterBa
   void mark_(uint32_t on_time, uint32_t off_time, uint32_t usec);
 
   void space_(uint32_t usec);
-  void write_at_target_(bool value);
 #endif
 #ifdef USE_RTL87XX
   // Carrier frequency the PWM is currently configured for; 0 = not yet configured
@@ -167,6 +166,8 @@ class RemoteTransmitterComponent final : public remote_base::RemoteTransmitterBa
 #if defined(USE_ESP32) && SOC_RMT_SUPPORTED
   // log the failed RMT call and mark the component failed
   void fail_(esp_err_t error, const LogString *reason);
+  // false, after firing both triggers, when the channel is not set up yet or setup failed
+  bool can_send_();
   void configure_rmt_();
   void wait_for_rmt_();
 

@@ -6,11 +6,9 @@
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
-#include <thread>
 #include <vector>
 
 #include "esphome/components/binary_sensor/binary_sensor.h"
@@ -164,7 +162,7 @@ class LD6004Test : public ::testing::Test {
 
     this->sut_.setup();
     // Past setup()'s 100 ms boot timeout, which starts the streams and queues the queries
-    std::this_thread::sleep_for(std::chrono::milliseconds(120));
+    delay(120);
     App.scheduler.call(millis());
   }
 

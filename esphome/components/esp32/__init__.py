@@ -3,6 +3,7 @@ import contextlib
 from dataclasses import dataclass, field
 import itertools
 import logging
+import math
 import os
 from pathlib import Path
 import re
@@ -91,6 +92,7 @@ from .const import (
     KEY_REPO,
     KEY_SDKCONFIG_OPTIONS,
     KEY_SRC_CMAKE,
+    KEY_TASK_WDT_FROM_SDKCONFIG,
     KEY_TASK_WDT_TIMEOUT_MS,
     KEY_VARIANT,
     VARIANT_ESP32,
@@ -599,6 +601,7 @@ _SDKCONFIG_TASK_WDT_TIMEOUT = "CONFIG_ESP_TASK_WDT_TIMEOUT_S"
 # ESP-IDF accepts 1 to 60 s; under 5 s the main loop feeds the watchdog too often
 _TASK_WDT_MIN_S = 5
 _TASK_WDT_MAX_S = 60
+TASK_WDT_MAX_MS = _TASK_WDT_MAX_S * 1000
 _SDKCONFIG_CPU_FREQUENCY_PREFIX = f"{_SDKCONFIG_CPU_FREQUENCY_OPTION}_"
 # Older IDF versions named the CPU frequency options after the chip
 _LEGACY_SDKCONFIG_CPU_FREQUENCY_VARIANTS = frozenset(
@@ -762,6 +765,9 @@ def set_core_data(config):
     core_key_esp32[KEY_SRC_CMAKE] = []
     core_key_esp32[KEY_IDF_EXTRA_TARGETS] = set()
     core_key_esp32[KEY_TASK_WDT_TIMEOUT_MS] = _effective_task_wdt_timeout_ms(config)
+    core_key_esp32[KEY_TASK_WDT_FROM_SDKCONFIG] = (
+        _SDKCONFIG_TASK_WDT_TIMEOUT in conf[CONF_SDKCONFIG_OPTIONS]
+    )
     advanced = conf[CONF_ADVANCED]
     core_key_esp32[KEY_EXECUTE_FROM_PSRAM] = advanced[CONF_EXECUTE_FROM_PSRAM]
     # A user sdkconfig_options value wins over the advanced option, as in to_code
@@ -960,6 +966,16 @@ def effective_task_wdt_timeout_ms() -> int:
     return CORE.data[KEY_ESP32][KEY_TASK_WDT_TIMEOUT_MS]
 
 
+def task_wdt_loop_limits_ms(wdt_ms: int) -> tuple[int, int]:
+    """Return the main loop's feed interval and maximum sleep in ms for a task watchdog of ``wdt_ms``.
+
+    A fifth of the watchdog: esp_task_wdt_reset() takes a spinlock and walks the task list, so a longer
+    interval saves loop time. The loop wakes at least every two feed intervals.
+    """
+    feed_ms = wdt_ms // 5
+    return feed_ms, 2 * feed_ms
+
+
 def execute_from_psram() -> bool:
     """Return whether execute_from_psram is set; a raw override that turns XIP off is rejected.
 
@@ -989,9 +1005,43 @@ def user_sdkconfig_bool(name: str) -> bool | None:
     )
 
 
+def loop_task_stack_size() -> int:
+    """Return the loop task stack size in bytes. For final validation only, as it reads the full config."""
+    return fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_ADVANCED][
+        CONF_LOOP_TASK_STACK_SIZE
+    ]
+
+
+def configured_idf_component(name: str) -> ConfigType | None:
+    """Return the user's ``components:`` entry for an IDF component, or None when it is not listed.
+
+    For final validation only, as it reads the full config.
+    """
+    components = fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_COMPONENTS]
+    # A later entry replaces an earlier one with the same name
+    return next((c for c in reversed(components) if c[CONF_NAME] == name), None)
+
+
 def _sdkconfig_bool(options: dict[str, str], name: str) -> bool | None:
     """Return True for ``y``, False for ``n`` in any case, None otherwise."""
     return {"y": True, "n": False}.get(options.get(name, "").lower())
+
+
+def raise_task_wdt_timeout_ms(min_ms: int) -> None:
+    """Raise the task watchdog the firmware is built with to at least ``min_ms``, in whole seconds.
+
+    For a component that can block the main loop for a known worst case. Call it during final
+    validation, so code generation sees the raised value. A watchdog that is off, already long enough
+    or set through sdkconfig_options is left as it is; check effective_task_wdt_timeout_ms() after.
+    A final validator that ran earlier may have read the old value, so only to_code sees the result.
+    """
+    data = CORE.data[KEY_ESP32]
+    current_ms = data[KEY_TASK_WDT_TIMEOUT_MS]
+    if current_ms == 0 or current_ms >= min_ms or data[KEY_TASK_WDT_FROM_SDKCONFIG]:
+        return
+    data[KEY_TASK_WDT_TIMEOUT_MS] = (
+        min(math.ceil(min_ms / 1000), _TASK_WDT_MAX_S) * 1000
+    )
 
 
 def validate_task_wdt_enabled(config: ConfigType, key: str) -> None:
@@ -2298,6 +2348,7 @@ CONF_FREERTOS_IN_IRAM = "freertos_in_iram"
 CONF_RINGBUF_IN_IRAM = "ringbuf_in_iram"
 CONF_HEAP_IN_IRAM = "heap_in_iram"
 CONF_LOOP_TASK_STACK_SIZE = "loop_task_stack_size"
+LOOP_TASK_STACK_SIZE_MAX = 32768
 CONF_USE_FULL_CERTIFICATE_BUNDLE = "use_full_certificate_bundle"
 CONF_DISABLE_DEBUG_STUBS = "disable_debug_stubs"
 CONF_DISABLE_OCD_AWARE = "disable_ocd_aware"
@@ -2628,7 +2679,7 @@ FRAMEWORK_SCHEMA = cv.Schema(
                 cv.Optional(CONF_EXECUTE_FROM_PSRAM, default=False): cv.boolean,
                 cv.Optional(CONF_NVS_CACHE_IN_PSRAM): cv.boolean,
                 cv.Optional(CONF_LOOP_TASK_STACK_SIZE, default=8192): cv.int_range(
-                    min=8192, max=32768
+                    min=8192, max=LOOP_TASK_STACK_SIZE_MAX
                 ),
                 cv.Optional(CONF_ENABLE_OTA_ROLLBACK, default=True): cv.boolean,
                 cv.Optional(
@@ -3898,8 +3949,8 @@ async def to_code(config):
     if not conf[CONF_ADVANCED][CONF_HEAP_IN_IRAM]:
         add_idf_sdkconfig_option("CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH", True)
 
-    # Setup watchdog
-    wdt = config[CONF_WATCHDOG_TIMEOUT].total_seconds
+    # Setup watchdog; a component may have raised it during final validation
+    wdt = effective_task_wdt_timeout_ms() // 1000
     add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_INIT", wdt != 0)
     if wdt:
         cg.add_define("USE_ESP32_TASK_WDT")
@@ -4751,18 +4802,68 @@ def _decode_pc(config, addr):
     if not addr2line_path or not firmware_elf_path:
         _LOGGER.debug("decode_pc no addr2line")
         return
-    command = [str(addr2line_path), "-pfiaC", "-e", str(firmware_elf_path), addr]
-    try:
-        translation = subprocess.check_output(command, close_fds=False).decode().strip()
-    except Exception:  # noqa: BLE001  # pylint: disable=broad-except
-        _LOGGER.debug("Caught exception for command %s", command, exc_info=1)
+    if (translation := _addr2line(addr2line_path, firmware_elf_path, addr)) is None:
         return
 
     if "?? ??:0" in translation:
-        # Nothing useful
+        # Not in the firmware: code in the chip's mask ROM has no symbols there
+        if CORE.using_toolchain_esp_idf and (
+            rom_translation := _decode_rom_pc(addr2line_path, addr)
+        ):
+            _LOGGER.warning("Decoded %s", rom_translation)
         return
     translation = translation.replace(" at ??:?", "").replace(":?", "")
     _LOGGER.warning("Decoded %s", translation)
+
+
+def _addr2line(addr2line_path: str | Path, elf: str | Path, addr: str) -> str | None:
+    """addr2line's answer for ``addr`` in ``elf``, or None when it could not run."""
+    command = [str(addr2line_path), "-pfiaC", "-e", str(elf), addr]
+    try:
+        return subprocess.check_output(command, close_fds=False).decode().strip()
+    except Exception:  # noqa: BLE001  # pylint: disable=broad-except
+        _LOGGER.debug("Caught exception for command %s", command, exc_info=1)
+        return None
+
+
+def _decode_rom_pc(addr2line_path: str | Path, addr: str) -> str | None:
+    """Name an address in the chip's mask ROM, or None.
+
+    The firmware ELF has no symbols for ROM code (libc, the system timer and
+    other HAL helpers), so a fault there would otherwise not be decoded at
+    all. Espressif's ROM ELFs carry those symbols, one per ROM revision; when
+    a chip has more than one, the name is used only if every revision agrees.
+    """
+    from esphome.espidf import elf32, toolchain as idf_toolchain
+
+    address = int(addr, 16)
+    try:
+        rom_elfs = idf_toolchain.get_rom_elfs(get_esp32_variant())
+        # Code only: the RISC-V ROM ELFs also describe SRAM that the application
+        # reuses as heap and stacks, where a wild pointer would otherwise be named
+        # after a ROM linker symbol.
+        if not rom_elfs or not all(
+            any(start <= address < end for start, end in elf32.code_ranges(rom_elf))
+            for rom_elf in rom_elfs
+        ):
+            return None
+    except (OSError, ValueError) as err:
+        _LOGGER.debug("Not decoding %s with the ROM ELFs: %s", addr, err)
+        return None
+    names: set[str] = set()
+    for rom_elf in rom_elfs:
+        if (output := _addr2line(addr2line_path, rom_elf, addr)) is None:
+            return None
+        # ROM ELFs have symbols but no line info: "0x40020878: name at ??:?"
+        decoded_address, _, location = output.partition("\n")[0].partition(": ")
+        name = location.split(" at ", 1)[0].strip()
+        if not name or name.startswith("??"):
+            return None
+        names.add(name)
+    if len(names) != 1:
+        return None
+    rom_names = ", ".join(rom_elf.name for rom_elf in rom_elfs)
+    return f"{decoded_address}: {names.pop()} at ROM ({rom_names})"
 
 
 def _parse_register(config, regex, line):
