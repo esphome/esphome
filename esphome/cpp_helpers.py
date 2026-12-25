@@ -32,6 +32,7 @@ from esphome.cpp_generator import (
     add,
     add_define,
     add_global,
+    define_function,
     get_variable,
     new_Pvariable,
     progmem_lookup_table,
@@ -335,6 +336,11 @@ class HubFunction:
     ``add`` in ``to_code`` and passed to the ``set_<name>_publisher()`` that ``HUB_PUBLISHER`` declares.
     A hub without items keeps ``nullptr``. ``void`` items are statements or expressions; ``bool`` items
     are expressions that all run (no short-circuit), and the function returns whether any was true.
+
+    ``direct`` names a function the hub's header declares in its namespace, such as
+    ``my_ns.publish_status``. The items become its body and the hub calls it itself, under ``define``,
+    without storing a pointer. It cannot tell hubs apart, so only one hub may have items. Name entities
+    with ``parent_ref`` in the items: names of the namespace hide plain ids.
     """
 
     def __init__(
@@ -344,14 +350,23 @@ class HubFunction:
         parameters: TemplateArgsType,
         *,
         define: str | None = None,
+        direct: MockObj | None = None,
     ) -> None:
         if str(return_type) not in ("void", "bool"):
             raise ValueError(f"HubFunction '{name}' returns void or bool")
+        if direct is not None:
+            if define is None:
+                raise ValueError(f"HubFunction '{name}': direct needs a define")
+            if "::" not in str(direct):
+                raise ValueError(
+                    f"HubFunction '{name}': {direct} is not in a namespace"
+                )
         self._name = name
         self._return_type = return_type
         self._returns_bool = str(return_type) == "bool"
         self._parameters = [(type_, _arg(arg)) for type_, arg in parameters]
         self._define = define
+        self._direct = direct
 
         @coroutine_with_priority(CoroPriority.FINAL)
         async def emit_job() -> None:
@@ -375,6 +390,11 @@ class HubFunction:
             raise ValueError(
                 f"HubFunction '{self._name}': item for {hub} added after the "
                 f"functions were emitted; add items from to_code"
+            )
+        if self._direct is not None and state.hubs and str(hub) not in state.hubs:
+            raise ValueError(
+                f"HubFunction '{self._name}': {self._direct} serves one hub, but "
+                f"{next(iter(state.hubs))} and {hub} both have items"
             )
         if not state.hubs:
             CORE.add_job(self._emit_job)
@@ -401,13 +421,15 @@ class HubFunction:
             add_define(self._define)
         names = _hub_function_data().names
         for hub, items in state.hubs.values():
-            name = f"esphome__{hub}__{self._name}_fn"
+            name = str(self._direct or f"esphome__{hub}__{self._name}_fn")
             if name in names:
                 raise ValueError(f"HubFunction: two functions named {name}")
             names.add(name)
-            fn = static_function(
-                name, self._return_type, self._parameters, self._body(items)
-            )
+            body = self._body(items)
+            if self._direct is not None:
+                define_function(name, self._return_type, self._parameters, body)
+                continue
+            fn = static_function(name, self._return_type, self._parameters, body)
             add(getattr(hub, f"set_{self._name}_publisher")(fn))
 
     async def publish_children(

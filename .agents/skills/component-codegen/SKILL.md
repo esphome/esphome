@@ -206,6 +206,10 @@ ends on `public:`) and its call under that `#ifdef`; call the pointer only when 
 plain entities, with no listener class or list. A child that lost a `Component` base keeps its dump lines through
 a second hub function (`"dump"`, a `const char *` tag parameter, no define of its own) that the hub's
 `dump_config()` calls inside the value function's `#ifdef` (see `mk2pvrouter`); every child adds to both.
+A hub that can exist only once (no `MULTI_CONF`) saves the stored pointer with `direct=`: its header declares
+`void publish_status(const Regs &status);` in the component's namespace, `cg.HubFunction(..., define=...,
+direct=my_ns.publish_status)` generates the body, and the hub calls it under the `#ifdef`, with no
+`HUB_PUBLISHER` and no null check.
 
 **Entities that each watch a register field:** when every field is known at build time, use the rule above
 (see `bq25186`). Describe each field with `cg.RegisterField(register=..., shift=..., mask=..., on=...)`.
