@@ -14,6 +14,7 @@ from esphome.components.nrf52 import (
     _validate_open_dfu_toolchain,
     _warn_without_antenna,
     set_core_data,
+    set_framework,
 )
 from esphome.components.nrf52.boards import BOARDS_ZEPHYR, BOOTLOADER_CONFIG
 from esphome.components.nrf52.const import (
@@ -216,6 +217,14 @@ def test_seeed_t1000_e_builds_on_the_xiao_ble() -> None:
     assert get_nrf52_variant() == VARIANT_NRF52840
     assert registered["SoftDevice"].end_address == 0x27000
     assert registered["Adafruit_nRF52_Bootloader"].address == 0xF4000
+
+
+def test_seeed_t1000_e_rejects_the_platformio_toolchain() -> None:
+    """PlatformIO would look for a board named seeed_t1000_e, which it does not have."""
+    _core_data("seeed_t1000_e", BOOTLOADER_ADAFRUIT_NRF52_SD140_V7)
+    CORE.toolchain = Toolchain.PLATFORMIO
+    with pytest.raises(cv.Invalid, match="seeed_t1000_e is not supported by"):
+        set_framework({"board": "seeed_t1000_e", "framework": {}})
 
 
 def test_xiao_nrf54lm20a_builds_on_the_nrf54lm20_dk() -> None:

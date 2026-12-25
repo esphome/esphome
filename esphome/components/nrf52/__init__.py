@@ -250,6 +250,14 @@ def set_framework(config: ConfigType) -> ConfigType:
     minimum = MIN_SDK_NRF_VERSIONS.get(get_nrf52_variant())
     if minimum is not None:
         _check_min_sdk_version(config, minimum)
+    # The PlatformIO build looks the board up by its ESPHome name
+    if CORE.using_toolchain_platformio and KEY_BOARD in BOARDS_ZEPHYR.get(
+        config[CONF_BOARD], {}
+    ):
+        raise cv.Invalid(
+            f"Board {config[CONF_BOARD]} is not supported by PlatformIO",
+            path=[CONF_TOOLCHAIN],
+        )
     if CONF_VERSION not in config[CONF_FRAMEWORK]:
         if CORE.using_toolchain_platformio:
             default_version = RECOMMENDED_PLATFORMIO_VERSION
