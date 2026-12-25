@@ -31,6 +31,7 @@ struct Relays {
 
 inline Relays relays;                             // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 inline CurrentBasedCover *stop_closes = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+inline CurrentBasedCover *stop_holds = nullptr;   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 inline CurrentBasedCover *stop_stops = nullptr;   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 inline CurrentBasedCover *open_stops = nullptr;   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -69,6 +70,8 @@ inline void relay_stop(TriggerTargetOp op) {
     stop_closes->make_call().set_command_close().perform();
   if (stop_stops != nullptr)
     stop_stops->make_call().set_command_stop().perform();
+  if (stop_holds != nullptr)
+    stop_holds->make_call().set_position(stop_holds->position).perform();
 }
 
 inline void malfunction() { relays.malfunctions++; }
@@ -100,6 +103,7 @@ class CurrentBasedCoverRunTest : public ::testing::Test {
     relays = {};
     stop_closes = nullptr;
     stop_stops = nullptr;
+    stop_holds = nullptr;
     open_stops = nullptr;
     open_blocks_ms = 0;
     stop_blocks_ms = 0;

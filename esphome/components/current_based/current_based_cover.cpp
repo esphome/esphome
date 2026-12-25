@@ -11,8 +11,8 @@ ESPHOME_LOG_TAG(TAG, "current_based.cover");
 // A movement that waits for its start: a rollback or a change of direction
 static constexpr uint32_t START_TIMEOUT_ID = 0;
 
-// No action blocks longer than this, the watchdog would reset the device
-static constexpr uint32_t MAX_ACTION_MS = 10000;
+// No action blocks longer than this: it is the longest watchdog timeout that can be set
+static constexpr uint32_t MAX_ACTION_MS = 60000;
 
 using namespace esphome::cover;
 
@@ -239,6 +239,8 @@ void CurrentBasedCover::start_direction_(CoverOperation dir) {
     this->start_direction_(COVER_OPERATION_IDLE);
     if (command != this->command_count_) {
       // A command from the stop action, also a stop, replaces this movement
+      ESP_LOGD(TAG, "'%s' - Change of direction replaced by a command from the stop action",
+               LOG_STR_ARG(this->get_log_name()));
       this->publish_state();
       return;
     }

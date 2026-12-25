@@ -210,6 +210,29 @@ TEST_F(CurrentBasedCoverRunTest, CommandFromABlockingStopActionCountsFromItsStar
   EXPECT_NEAR(this->cover_.position, 0.5f, 0.01f);
 }
 
+// The standstill then starts after the time of the current loop, which must not count as a long standstill
+TEST_F(CurrentBasedCoverRunTest, BlockingStopActionDoesNotShortenTheWait) {
+  this->start_(COVER_OPERATION_OPENING);
+  stop_blocks_ms = 20;
+  this->start_(COVER_OPERATION_CLOSING);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+  EXPECT_FALSE(this->relays_.close);
+  EXPECT_TRUE(this->cancel_start_());
+}
+
+// A command for the current position publishes nothing itself, but the cover has stopped
+TEST_F(CurrentBasedCoverRunTest, StandstillIsPublishedWhenTheStopActionKeepsThePosition) {
+  CoverOperation shown = COVER_OPERATION_IDLE;
+  this->cover_.add_on_state_callback([this, &shown]() { shown = this->cover_.current_operation; });
+  this->start_(COVER_OPERATION_OPENING);
+  EXPECT_EQ(shown, COVER_OPERATION_OPENING);
+  stop_holds = &this->cover_;
+  this->start_(COVER_OPERATION_CLOSING);
+  stop_holds = nullptr;
+  EXPECT_EQ(shown, COVER_OPERATION_IDLE);
+  EXPECT_FALSE(this->cancel_start_());
+}
+
 TEST_F(CurrentBasedCoverRunTest, ToggleStopsAWaitingRollback) {
   this->start_(COVER_OPERATION_OPENING);
   this->set_currents_(1.0f, 0.0f);
