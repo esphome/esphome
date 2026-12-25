@@ -51,6 +51,11 @@ def test_only_the_gain_takes_the_sign(
     assert "set_delay" not in main
 
 
+def test_observer_factor(generate_loop: Callable[..., str]) -> None:
+    main = generate_loop("output_effect: raises", "observer_factor: 5")
+    assert "loop1->set_gains(0.5f, 0.125f, 0.625f);" in main
+
+
 def test_delay_in_update_intervals(generate_loop: Callable[..., str]) -> None:
     main = generate_loop("output_effect: raises", "update_interval: 500ms", "delay: 1s")
     assert "loop1->set_delay(" in main

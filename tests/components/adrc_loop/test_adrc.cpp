@@ -563,7 +563,7 @@ TEST(ADRCTest, GapPredictsWithTheOutputInIt) {
   Plant p(20.0f, -0.25f, 0.5f, 3, 0.0f), q(20.0f, -0.25f, 0.5f, 3, 0.0f);
   run(gap, p, 30.0f, 400.0f);
   run(twin, q, 30.0f, 400.0f);
-  for (int k = 0; k < 7; k++) {  // 7 s, shorter than the restart limit of 40 s; the output is set to 1
+  for (int k = 0; k < 7; k++) {  // 7 s, shorter than the restart limit of 20 s; the output is set to 1
     gap.track(NAN, 30.0f, 1.0f, 1.0f, true);
     twin.track(q.y, 30.0f, 1.0f, 1.0f, true);
     p.step(1.0f, 1.0f);
@@ -593,6 +593,27 @@ TEST(ADRCTest, GapRestartsObserver) {
   EXPECT_TRUE(c.delay_all(u_held));
   run(c, p, 65.0f, 400.0f);
   EXPECT_NEAR(p.y, 65.0, 1e-2);
+}
+
+TEST(ADRCTest, GapLimitFromBothSides) {
+  // 16 sub-steps of 0.5 / wo = 40 s: a shorter step corrects the estimate, a longer one restarts it from y.
+  for (float dt : {39.0f, 41.0f}) {
+    TestADRC c(-0.1f, 0.05f, 0.2f);
+    Plant p(65.0f, 0.05f, -0.1f);
+    run(c, p, 65.0f, 600.0f);
+    float z2 = c.z2();
+    c.update(75.0f, 65.0f, dt, true);
+    EXPECT_EQ(c.z2() == z2, dt > 40.0f) << dt;
+  }
+}
+
+TEST(ADRCTest, OverflowedSampleKeepsItsTime) {
+  // A glitch after a skipped sample: the next valid one covers both.
+  TestADRC c(-0.1f, 1.0f, 4.0f);
+  c.update(65.0f, 65.0f, 0.1f, true);
+  c.update(NAN, 65.0f, 0.2f, true);
+  c.update(3e38f, 65.0f, 0.1f, true);
+  EXPECT_NEAR(c.pending_dt(), 0.3f, 1e-6);
 }
 
 TEST(ADRCTest, GapFillsDelayBuffer) {
@@ -1001,14 +1022,14 @@ TEST(ADRCTest, LateStepFadesTheOffsetOverItsTime) {
 
 TEST(ADRCTest, TrackAcceptsOutputBeyondLimits) {
   // The failure output is 100 % although the controller is limited to 0.6.
-  ADRC c;
-  c.set_gains(-0.1f, 0.05f, 0.2f);
+  TestADRC c(-0.1f, 0.05f, 0.2f);
   c.set_output_limits(0.0f, 0.6f);
   Plant p(65.0f, 0.05f, -0.1f);
   for (int k = 0; k < 300; k++) {
     c.track(p.y, 65.0f, 1.0f, 1.0f, true);
     p.step(1.0f, 1.0f);
   }
+  EXPECT_NEAR(c.z2(), 0.05f, 1e-3);  // the disturbance, estimated with the output the plant really got
   // y is now far below r, the control law wants u_min. The output starts at the limit and leaves it at once.
   float u1 = c.update(p.y, 65.0f, 1.0f, true);
   float u2 = c.update(p.y, 65.0f, 1.0f, true);

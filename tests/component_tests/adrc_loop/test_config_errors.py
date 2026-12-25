@@ -8,11 +8,9 @@ import re
 import pytest
 
 from esphome.components.adrc_loop import control_loop as adrc_loop
-from esphome.config import Config
 import esphome.config_validation as cv
 from esphome.const import CONF_DELAY, CONF_ID, CONF_SENSOR, CONF_UPDATE_INTERVAL
 from esphome.core import ID
-import esphome.final_validate as fv
 
 # One ADRC loop on sensor s1 and output o1 (update_interval 1 s by default); the cases add or replace keys.
 ADRC = [
@@ -65,6 +63,17 @@ CASES: dict[str, tuple[list[str], str]] = {
         ],
         "'response_time' must be at least 0.015s for this 'update_interval'",
     ),
+    # The last column of the dead time table: at most 0.156 * 100 s, two intervals.
+    "delay too long at the longest interval": (
+        [
+            *_without(ADRC, "response_time"),
+            "response_time: 100s",
+            "observer_factor: 10",
+            "update_interval: 7s",
+            "delay: 21s",
+        ],
+        "'response_time' must be at least",
+    ),
     "response_time too short for delay": (
         [*ADRC, "delay: 30s"],
         "'response_time' must be at least",
@@ -90,7 +99,17 @@ WARNINGS: dict[str, tuple[list[str], str]] = {
     ),
     "sensor slow": (
         [*_without(ADRC, "sensor"), "sensor: s16"],
-        "'delay' does not include half of that time; at most 15s is recommended",
+        "'delay' does not include half of that interval; at most 15s is recommended",
+    ),
+    # 60 s of delay and half of 16 s are above 0.33 * 200 s = 66 s, although 16 s is far below 200 s / 4.
+    "sensor slow with delay": (
+        [
+            *_without(ADRC, "sensor", "response_time"),
+            "sensor: s16",
+            "response_time: 200s",
+            "delay: 60s",
+        ],
+        "'delay' does not include half of that interval; at most 12s is recommended",
     ),
 }
 
@@ -98,6 +117,20 @@ WARNINGS: dict[str, tuple[list[str], str]] = {
 def test_valid_base(read_loop: Callable[[list[str]], bool]) -> None:
     """The loop the cases start from is valid, also with a delay."""
     assert read_loop([*ADRC, "delay: 5s"])
+
+
+def test_two_intervals_of_delay_fit_at_the_longest_interval(
+    read_loop: Callable[[list[str]], bool],
+) -> None:
+    assert read_loop(
+        [
+            *_without(ADRC, "response_time"),
+            "response_time: 100s",
+            "observer_factor: 10",
+            "update_interval: 7s",
+            "delay: 14s",
+        ]
+    )
 
 
 def test_delay_is_rounded_half_up(
@@ -159,24 +192,10 @@ def test_no_warning_about_the_sensor(
     assert "updates every" not in caplog.text
 
 
-def test_sensor_of_a_chip_with_several() -> None:
-    """The interval is in the platform's entry, one level above the sensor."""
-    interval = cv.positive_time_period_milliseconds("60s")
-    full = Config()
-    full["sensor"] = [
-        {CONF_UPDATE_INTERVAL: interval, "temperature": {CONF_ID: ID("t1")}},
-        {"temperature": {CONF_ID: ID("t2")}},
-    ]
-    for i in range(2):
-        full.declare_ids.append(
-            (ID(f"t{i + 1}"), ["sensor", i, "temperature", CONF_ID])
-        )
-    token = fv.full_config.set(full)
-    try:
-        assert adrc_loop._sensor_interval(ID("t1")) == interval
-        assert adrc_loop._sensor_interval(ID("t2")) is None
-    finally:
-        fv.full_config.reset(token)
+def test_interval_limit_is_the_one_tested_with_the_core() -> None:
+    """The values of update_interval * wo in test_adrc.cpp (StableAtIntervalLimitWithGainTimesTwo)."""
+    assert adrc_loop._interpolate(adrc_loop.MAX_H_WO, 2) == 0.68
+    assert adrc_loop._interpolate(adrc_loop.MAX_H_WO, 4) == 0.7
 
 
 # The same points as in test_adrc.cpp (StableAtDelayLimitWithGainTimesTwo), where the core must settle.

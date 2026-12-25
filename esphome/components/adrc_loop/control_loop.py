@@ -9,14 +9,9 @@ from esphome.const import (
     CONF_DELAY,
     CONF_GAIN,
     CONF_ID,
-    CONF_LAMBDA,
-    CONF_PLATFORM,
     CONF_SENSOR,
     CONF_UPDATE_INTERVAL,
-    SCHEDULER_DONT_RUN,
 )
-from esphome.core import ID, TimePeriod
-import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 from . import adrc_ns
@@ -36,6 +31,8 @@ seconds = control_loop.seconds
 # an integrating plant. Both assume that the plant reacts up to twice as strongly as `gain` says. A run counts as
 # unstable if its oscillation does not decay over hundreds of response times. To measure the dead time again, raise the
 # slots in test_adrc.cpp (StableAtDelayLimitWithGainTimesTwo) until it fails; an entry stays below the first failure.
+# Measured with a value taken in the step itself and a dead time in whole intervals. A sensor value up to one interval
+# old and the rounding of `delay` use up the reserve that starts at the recommended values (WARN_*).
 # - update_interval * wo, no dead time: allowed up to this. Unstable from 0.69 (observer_factor 2), 0.83 (3),
 #   0.91 (4), 0.97 (5), 1.02 (6), 1.28 (8), stable up to 1.5 at 10; held at 0.7, where the table below ends.
 MAX_H_WO = (
@@ -59,9 +56,8 @@ MAX_DELAY_PER_RESPONSE = (
 WARN_H_WO = 0.4
 WARN_DELAY_SHARE = 0.75
 # The sensor's own interval times wo above this: warning. The loop reuses the last value, which acts like dead time.
-# If the plant reacts twice as strongly as `gain` says, the loop oscillates without dead time from 2.1 (observer_factor
-# 2) to 2.6 (10). With a dead time of a fifth of response_time or more it can start below 1, without this warning, if
-# `delay` does not include half of the sensor's interval, as the documentation asks for.
+# Without dead time, a plant that reacts twice as strongly as `gain` says oscillates from 2.1 (observer_factor 2) to 2.6
+# (10). With a delay, half of the interval on top of it must also stay within MAX_DELAY_PER_RESPONSE.
 WARN_SENSOR_H_WO = 1.0
 # response_time / update_interval above this: each step changes the estimate by less than a float resolves next to the
 # measured value, so the loop settles beside the setpoint, here by roughly 0.2 % of the measured value (more for values
@@ -128,11 +124,6 @@ def _ms_at_least(value: float) -> int:
     return -(-round(value * 1e6) // 1000)
 
 
-def _name(config: ConfigType) -> str:
-    """The loop in a log message: its id, or without one its sensor."""
-    return config[CONF_ID].id if config[CONF_ID].is_manual else config[CONF_SENSOR]
-
-
 def _check_interval(config: ConfigType) -> None:
     """Checks update_interval against response_time and observer_factor."""
     h = _interval(config)
@@ -167,26 +158,17 @@ def _check_interval(config: ConfigType) -> None:
             else f"a '{CONF_RESPONSE_TIME}' of at least "
             f"{control_loop.ms_text(_ms_at_least(h * factor / WARN_H_WO))}"
         )
-        _LOGGER.warning(
-            "control_loop (%s): '%s' %gs is long for '%s' %gs, the loop reacts late; %s is recommended",
-            _name(config),
-            CONF_UPDATE_INTERVAL,
-            h,
-            CONF_RESPONSE_TIME,
-            response,
-            recommended,
+        control_loop.warn(
+            config,
+            f"'{CONF_UPDATE_INTERVAL}' {h:g}s is long for '{CONF_RESPONSE_TIME}' {response:g}s, the loop reacts late; "
+            f"{recommended} is recommended",
         )
     min_ms = _ms_at_least(response / WARN_INTERVALS_PER_RESPONSE)
     if interval_ms < min_ms:
-        _LOGGER.warning(
-            "control_loop (%s): '%s' %gs is very short for '%s' %gs, the loop loses precision; at least %s is "
-            "recommended",
-            _name(config),
-            CONF_UPDATE_INTERVAL,
-            h,
-            CONF_RESPONSE_TIME,
-            response,
-            control_loop.ms_text(min_ms),
+        control_loop.warn(
+            config,
+            f"'{CONF_UPDATE_INTERVAL}' {h:g}s is very short for '{CONF_RESPONSE_TIME}' {response:g}s, the loop loses "
+            f"precision; at least {control_loop.ms_text(min_ms)} is recommended",
         )
 
 
@@ -211,7 +193,7 @@ def _check_delay(config: ConfigType) -> None:
     if not math.isclose(buffered, seconds(config[CONF_DELAY]), abs_tol=5e-4):
         _LOGGER.info(
             "control_loop (%s): '%s' %gs is rounded to %d update intervals (%gs)",
-            _name(config),
+            config[CONF_SENSOR],
             CONF_DELAY,
             seconds(config[CONF_DELAY]),
             slots,
@@ -229,18 +211,11 @@ def _check_delay(config: ConfigType) -> None:
             path=[CONF_RESPONSE_TIME],
         )
     if not _delay_fits(buffered, h, factor, WARN_DELAY_SHARE, response):
-        _LOGGER.warning(
-            "control_loop (%s): '%s' %gs is short for '%s' %gs, which leaves little room for a wrong '%s'; "
-            "at least %s is recommended",
-            _name(config),
-            CONF_RESPONSE_TIME,
-            response,
-            CONF_DELAY,
-            buffered,
-            CONF_GAIN,
-            control_loop.ms_text(
-                _min_response_ms(buffered, h, factor, WARN_DELAY_SHARE)
-            ),
+        recommended = _min_response_ms(buffered, h, factor, WARN_DELAY_SHARE)
+        control_loop.warn(
+            config,
+            f"'{CONF_RESPONSE_TIME}' {response:g}s is short for '{CONF_DELAY}' {buffered:g}s, which leaves little room "
+            f"for a wrong '{CONF_GAIN}'; at least {control_loop.ms_text(recommended)} is recommended",
         )
 
 
@@ -274,43 +249,27 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _sensor_interval(sensor_id: ID) -> TimePeriod | None:
-    """How often the sensor publishes by itself; None if that is unknown (published on events, or by a hub)."""
-    full_config = fv.full_config.get()
-    path = full_config.get_path_for_id(sensor_id)[:-1]
-    # A sensor of a chip with several has the interval one level up, in the platform's entry.
-    while len(path) >= 2:
-        config = full_config.get_config_for_path(path)
-        if isinstance(config, dict) and CONF_UPDATE_INTERVAL in config:
-            if config.get(CONF_PLATFORM) == "template" and CONF_LAMBDA not in config:
-                return None  # published by actions; its interval does nothing
-            interval = config[CONF_UPDATE_INTERVAL]
-            never = interval.total_milliseconds == SCHEDULER_DONT_RUN
-            return None if never else interval
-        path = path[:-1]
-    return None
-
-
 def _final_validate(config: ConfigType) -> None:
     control_loop.final_validate(config)
-    interval = _sensor_interval(config[CONF_SENSOR])
+    interval = control_loop.sensor_interval(config)
     if interval is None:
         return
+    h = _interval(config)
+    factor = config[CONF_OBSERVER_FACTOR]
     response = seconds(config[CONF_RESPONSE_TIME])
-    limit = WARN_SENSOR_H_WO * response / config[CONF_OBSERVER_FACTOR]
-    # A warning only: filters can make the sensor publish at other times.
-    if interval.total_milliseconds > (max_ms := control_loop.ms_at_most(limit)):
-        _LOGGER.warning(
-            "control_loop (%s): sensor '%s' updates every %gs, which is long for '%s' %gs: the loop can oscillate if "
-            "'%s' does not include half of that time; at most %s is recommended",
-            _name(config),
-            config[CONF_SENSOR],
-            seconds(interval),
-            CONF_RESPONSE_TIME,
-            response,
-            CONF_DELAY,
-            # At least 1ms: _check_interval() rejects a response_time that is too short for that.
-            control_loop.ms_text(max_ms),
+    limit = WARN_SENSOR_H_WO * response / factor
+    if CONF_DELAY in config:
+        # Half of the interval on top of the delay must fit as well; a sensor as fast as the loop always does.
+        spare = _delay_limit(factor, h * factor / response) * response
+        limit = min(limit, max(2.0 * (spare - _delay_slots(config) * h), h))
+    # In whole ms, as the suggestion; at least 1ms, since _check_interval() rejects shorter response times.
+    max_ms = control_loop.ms_at_most(limit)
+    if interval * 1000.0 > max_ms:
+        control_loop.warn(
+            config,
+            f"sensor '{config[CONF_SENSOR]}' updates every {interval:g}s, which is long for these times: the loop can "
+            f"oscillate if '{CONF_DELAY}' does not include half of that interval; at most "
+            f"{control_loop.ms_text(max_ms)} is recommended",
         )
 
 
