@@ -3,6 +3,7 @@
 
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
+#include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 
 // The test drives the microphone clock one block at a time.
