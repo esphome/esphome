@@ -778,9 +778,11 @@ def test_hub_function_direct_defines_the_declared_function() -> None:
         fn.add(hub, cg.MockObj(var, "->").publish_state(fn.param("status")[index]))
     ch.CORE.flush_tasks()
     assert _after_includes() == [
-        "void hub::publish_status(const hub::Regs & esphome__arg_status) {\n"
-        "  x->publish_state(esphome__arg_status[0]);\n"
-        "  y->publish_state(esphome__arg_status[1]);\n}"
+        (
+            "void hub::publish_status(const hub::Regs & esphome__arg_status) {\n"
+            "  x->publish_state(esphome__arg_status[0]);\n"
+            "  y->publish_state(esphome__arg_status[1]);\n}"
+        )
     ]
     assert _main() == []
     assert not ch.CORE.global_statements
@@ -792,6 +794,7 @@ def test_hub_function_direct_defines_the_declared_function() -> None:
     [
         ("Hub", False, "one hub, but the .* has hub_a, hub_b"),
         ("Hub", True, "one hub, but the .* has hub_a, hub_b"),
+        ("Hub<2>", False, "one hub, but the .* has hub_a, hub_b"),
         ("OtherHub", True, "two functions named hub::publish_status"),
     ],
 )

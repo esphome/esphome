@@ -1260,6 +1260,11 @@ def _function_signature(
     return f"{safe_exp(return_type)} {name}({ParameterListExpression(*parameters)})"
 
 
+def _add_function_body(signature: str, body: list[str | Statement]) -> None:
+    lines = indent("\n".join(map(str, body)))
+    add_global_after_includes(RawStatement(f"{signature} {{\n{lines}\n}}"))
+
+
 def define_function(
     name: str,
     return_type: SafeExpType,
@@ -1270,9 +1275,7 @@ def define_function(
 
     A name in a namespace (``my_ns::publish``) must match a header's declaration or the build fails.
     """
-    signature = _function_signature(name, return_type, parameters)
-    lines = indent("\n".join(map(str, body)))
-    add_global_after_includes(RawStatement(f"{signature} {{\n{lines}\n}}"))
+    _add_function_body(_function_signature(name, return_type, parameters), body)
 
 
 def declare_static_function(
@@ -1285,12 +1288,11 @@ def declare_static_function(
 
     The body goes after the user includes, where every id is in scope.
     """
-    static_type = RawExpression(f"static {safe_exp(return_type)}")
-    signature = _function_signature(name, static_type, parameters)
+    signature = f"static {_function_signature(name, return_type, parameters)}"
     (add_global_ or add_global)(RawStatement(f"{signature};"))
 
     def define(body: list[str | Statement]) -> RawExpression:
-        define_function(name, static_type, parameters, body)
+        _add_function_body(signature, body)
         return RawExpression(name)
 
     return define
