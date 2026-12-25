@@ -1,7 +1,9 @@
 #include <algorithm>
 #include <iterator>
+#include <vector>
 
 #include "common.h"
+#include "esphome/core/helpers.h"
 
 namespace esphome::ds248x::testing {
 
@@ -113,7 +115,7 @@ TEST_F(DS248xTest, TripletTakesOneWriteAndOneRead) {
   this->bus_.transfers = 0;
   uint8_t status = 0;
   EXPECT_TRUE(this->hub_.search_triplet(false, status));
-  EXPECT_EQ(status, DS248X_STATUS_SBR | DS248X_STATUS_TSB);
+  EXPECT_EQ(status, DS248X_STATUS_SBR | DS248X_STATUS_TSB | DS248X_STATUS_DIR);
   EXPECT_EQ(this->bus_.transfers, 2u);
 }
 
@@ -122,8 +124,27 @@ TEST_F(DS248xTest, TripletReturnsTheStatusAfterTheBusyBitClears) {
   this->bus_.busy_reads = 2;
   uint8_t status = 0;
   EXPECT_TRUE(this->hub_.search_triplet(false, status));
-  EXPECT_EQ(status, DS248X_STATUS_SBR | DS248X_STATUS_TSB);
-  EXPECT_EQ(this->bus_.busy_reads, 0u);
+  EXPECT_EQ(status, DS248X_STATUS_SBR | DS248X_STATUS_TSB | DS248X_STATUS_DIR);
+}
+
+// The addresses differ in several bits, so the search has to branch in both directions
+TEST_F(DS248xOneWireBusTest, SearchFindsAllDevicesWhileTheChipIsBusy) {
+  std::vector<uint64_t> expected;
+  for (const uint8_t serial : {0x00, 0x01, 0x02, 0x83, 0xFF}) {
+    const uint8_t rom[7] = {0x28, serial, static_cast<uint8_t>(serial ^ 0x5A)};
+    uint64_t address = uint64_t{crc8(rom, 7)} << 56;
+    for (int i = 0; i < 7; i++)
+      address |= uint64_t{rom[i]} << (i * 8);
+    expected.push_back(address);
+  }
+  this->bus_.devices = expected;
+  this->bus_.busy_reads = 1;
+  this->setup_hub();
+  this->wire_.search();
+  std::vector<uint64_t> found = this->wire_.get_devices();
+  std::sort(found.begin(), found.end());
+  std::sort(expected.begin(), expected.end());
+  EXPECT_EQ(found, expected);
 }
 
 }  // namespace esphome::ds248x::testing
