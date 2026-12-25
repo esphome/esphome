@@ -39,6 +39,9 @@ static constexpr uint32_t PLAYBACK_HOLD_MAX_MS = 100;
 #if defined(CONFIG_IDF_TARGET_ESP32P4) || defined(USE_MICRO_WAKE_WORD_PLAYBACK)
 // Allow for the P4 optimized kernels or the additional playback inference call frames.
 static const uint32_t INFERENCE_TASK_STACK_SIZE = 8192;
+#elif defined(CONFIG_IDF_TARGET_ESP32S3)
+// esp-nn 1.6.0 kernels peak at about 2.9 KB of stack on ESP32-S3 with five models, too close to 3072.
+static const uint32_t INFERENCE_TASK_STACK_SIZE = 3584;
 #else
 static const uint32_t INFERENCE_TASK_STACK_SIZE = 3072;
 #endif
@@ -566,7 +569,9 @@ void MicroWakeWord::loop() {
                    detection_event.wake_word->c_str(), (detection_event.average_probability / uint8_to_float_divisor),
                    (detection_event.max_probability / uint8_to_float_divisor));
           this->wake_word_detected_callback_.call(detection_event);
-          this->wake_word_detected_trigger_.trigger(*detection_event.wake_word);
+#ifdef USE_MICRO_WAKE_WORD_DETECTED_TRIGGER
+          this->on_wake_word_detected_(detection_event);
+#endif
           if (this->stop_after_detection_) {
             this->stop();
           }

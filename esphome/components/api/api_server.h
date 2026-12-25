@@ -57,6 +57,12 @@ struct SavedNoisePsk {
 bool load_saved_noise_psk(noise::psk_t &out);
 #endif
 
+#ifdef USE_API_HOMEASSISTANT_IMPORTS
+// Bodies generated from the homeassistant component's entities, one line each
+void subscribe_homeassistant_imports();
+void dump_homeassistant_imports();
+#endif
+
 class APIServer final : public Component
 #ifdef USE_CAMERA
     ,
@@ -248,12 +254,6 @@ class APIServer final : public Component
   void get_home_assistant_state(std::string entity_id, optional<std::string> attribute,
                                 std::function<void(StringRef)> &&f);
 
-  // Legacy std::string overload (for custom_api_device.h - converts StringRef to std::string for callback)
-  void subscribe_home_assistant_state(std::string entity_id, optional<std::string> attribute,
-                                      std::function<void(const std::string &)> &&f);
-  void get_home_assistant_state(std::string entity_id, optional<std::string> attribute,
-                                std::function<void(const std::string &)> &&f);
-
   /// Call every subscription that matches a state from Home Assistant; state must be null-terminated
   ESPHOME_ALWAYS_INLINE void dispatch_home_assistant_state(const HomeAssistantStateResponse &msg) {
     // Counted subscriptions first, then the extra ones
@@ -289,11 +289,6 @@ class APIServer final : public Component
 #ifdef USE_API_WIZARD_LINKED_INPUTS
   /// Measure again the subscriptions whose entity id is this buffer, after the wizard wrote a new id into it.
   void update_state_subscription_entity_id(const char *entity_id);
-#endif
-#ifdef USE_API_HOMEASSISTANT_IMPORTS
-  // Generated: subscribes the imported Home Assistant entities, and prints their dumps
-  HUB_PUBLISHER(homeassistant_subscribe)
-  HUB_PUBLISHER(homeassistant_dump)
 #endif
 #endif
 #ifdef USE_API_USER_DEFINED_ACTIONS

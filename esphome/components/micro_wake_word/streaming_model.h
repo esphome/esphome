@@ -9,7 +9,7 @@
 #include "esphome/core/preferences.h"
 
 #include <memory>
-#include <tensorflow/lite/core/c/common.h>
+#include <tensorflow/lite/micro/c/common.h>
 #include <tensorflow/lite/micro/micro_interpreter.h>
 #include <tensorflow/lite/micro/micro_mutable_op_resolver.h>
 
