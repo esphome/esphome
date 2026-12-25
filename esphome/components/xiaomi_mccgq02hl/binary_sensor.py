@@ -12,7 +12,7 @@ from esphome.const import (
 )
 from esphome.types import ConfigType
 
-AUTO_LOAD = ["ble_device_base", "sensor"]
+AUTO_LOAD = ["aes_ccm", "ble_device_base", "sensor"]
 
 xiaomi_mccgq02hl_ns = cg.esphome_ns.namespace("xiaomi_mccgq02hl")
 XiaomiMCCGQ02HL = xiaomi_mccgq02hl_ns.class_(

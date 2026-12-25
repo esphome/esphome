@@ -79,6 +79,11 @@ _CALLBACK_AUTOMATIONS = (
 )
 
 
+def request_finished_playback_listener() -> None:
+    """Compile in add_on_finished_playback_callback(); call once per callback from to_code."""
+    cg.add_define("USE_RTTTL_FINISHED_PLAYBACK_CALLBACK")
+
+
 async def to_code(config: ConfigType) -> None:
     var = await cg.new_component(config)
 
@@ -90,9 +95,9 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add(var.set_gain(config[CONF_GAIN]))
 
-    if config.get(CONF_ON_FINISHED_PLAYBACK):
-        cg.add_define("USE_RTTTL_FINISHED_PLAYBACK_CALLBACK")
-        await automation.build_callback_automations(var, config, _CALLBACK_AUTOMATIONS)
+    for _ in config.get(CONF_ON_FINISHED_PLAYBACK, ()):
+        request_finished_playback_listener()
+    await automation.build_callback_automations(var, config, _CALLBACK_AUTOMATIONS)
 
 
 def _static_song(config: ConfigType, value: str) -> str:

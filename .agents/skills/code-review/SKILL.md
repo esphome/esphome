@@ -333,6 +333,8 @@ leave alone.
   the default combination is never built.
 - No `!extend` or `!remove` in a `test.*.yaml`; add a standalone entity with its own id instead
   (`component-tests` skill).
+- No real sleep in a C++ unit test (`sleep_for()`, `usleep()`, a `steady_clock` deadline) unless it waits for a socket
+  or another thread: `delay()` returns at once there, so a long one is fine.
 - No `#ifdef USE_HOST` test hooks in production headers, and an `__init__.py` in every new
   `tests/component_tests/<c>/`.
 - Python tests pass on Linux, macOS and Windows: expected paths built with `Path`, not typed with `/`, and no
