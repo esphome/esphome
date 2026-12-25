@@ -4,6 +4,9 @@
 #include "esphome/core/log.h"
 #include "esphome/core/wake.h"
 #include <zephyr/sys/poweroff.h>
+#ifdef USE_NRF52
+#include <hal/nrf_gpio.h>
+#endif
 #include <algorithm>
 
 namespace esphome::deep_sleep {
@@ -36,9 +39,35 @@ WakeupCause get_wakeup_cause() { return WAKEUP_CAUSE_NONE; }
 
 optional<uint32_t> DeepSleepComponent::get_run_duration_() const { return this->run_duration_; }
 
-void DeepSleepComponent::dump_config_platform_() {}
+void DeepSleepComponent::dump_config_platform_() {
+#ifdef USE_NRF52
+  LOG_PIN("  Wakeup Pin: ", this->wakeup_pin_);
+#endif
+}
 
-bool DeepSleepComponent::prepare_to_sleep_() { return true; }
+bool DeepSleepComponent::prepare_to_sleep_() {
+#ifdef USE_NRF52
+  if (this->wakeup_pin_ == nullptr)
+    return true;
+  if (this->sleep_duration_.has_value()) {
+    // Only deep_sleep.enter can get here; the configuration does not allow both
+    ESP_LOGW(TAG, "The wakeup pin does not end a sleep with a duration");
+    return true;
+  }
+  // Setting up a pin removes its interrupt, so leave a pin that another component already reads alone
+  if (nrf_gpio_pin_input_get(this->wakeup_pin_->get_pin()) != NRF_GPIO_PIN_INPUT_CONNECT)
+    this->wakeup_pin_->setup();
+  if (this->wakeup_pin_mode_ == WAKEUP_PIN_MODE_KEEP_AWAKE && this->wakeup_pin_->digital_read()) {
+    if (!this->next_enter_deep_sleep_) {
+      this->status_set_warning();
+      ESP_LOGW(TAG, "Waiting for wakeup pin state change");
+    }
+    this->defer_sleep_();
+    return false;
+  }
+#endif
+  return true;
+}
 
 void DeepSleepComponent::deep_sleep_() {
   bool woke = false;
@@ -54,6 +83,16 @@ void DeepSleepComponent::deep_sleep_() {
     // - A reset.
     //
     // The system is reset when it wakes up from System OFF mode.
+#ifdef USE_NRF52
+    if (this->wakeup_pin_ != nullptr) {
+      bool level = !this->wakeup_pin_->is_inverted();
+      if (this->wakeup_pin_mode_ == WAKEUP_PIN_MODE_INVERT_WAKEUP && this->wakeup_pin_->digital_read())
+        level = !level;
+      // The same signal can raise a GPIO interrupt, which must not run before the power is off
+      irq_lock();
+      nrf_gpio_cfg_sense_set(this->wakeup_pin_->get_pin(), level ? NRF_GPIO_PIN_SENSE_HIGH : NRF_GPIO_PIN_SENSE_LOW);
+    }
+#endif
     sys_poweroff();
 #else
     woke = wakeable_delay_feed_wdt(UINT32_MAX);

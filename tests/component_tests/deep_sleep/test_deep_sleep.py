@@ -20,7 +20,7 @@ from esphome.components.esp32 import (
     VARIANT_ESP32P4,
     VARIANT_ESP32S31,
 )
-from esphome.const import CONF_WAKEUP_PIN, PlatformFramework
+from esphome.const import CONF_SLEEP_DURATION, CONF_WAKEUP_PIN, PlatformFramework
 from esphome.core import CORE
 
 from ..helpers import callback_function, constructed, function_body
@@ -183,16 +183,39 @@ def test_deep_sleep_esp32_wakeup_pin_mode_without_wakeup_pin_rejected(
         deep_sleep.CONFIG_SCHEMA(config)
 
 
-@pytest.mark.parametrize(
-    "platform", [PlatformFramework.ESP8266_ARDUINO, PlatformFramework.NRF52_ZEPHYR]
-)
 def test_deep_sleep_wakeup_pin_rejected_on_unsupported_platform(
-    set_core_config: SetCoreConfigCallable, platform: PlatformFramework
+    set_core_config: SetCoreConfigCallable,
 ) -> None:
     """wakeup_pin is rejected where the C++ component has no wakeup pin support."""
-    set_core_config(platform)
+    set_core_config(PlatformFramework.ESP8266_ARDUINO)
     with pytest.raises(cv.Invalid, match="only available on"):
         deep_sleep.CONFIG_SCHEMA({CONF_WAKEUP_PIN: "GPIO4"})
+
+
+def test_deep_sleep_nrf52_wakeup_pin_with_sleep_duration_rejected(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """The pin wakes the nRF52 only from power off, which a duration rules out."""
+    set_core_config(PlatformFramework.NRF52_ZEPHYR)
+    config = {CONF_WAKEUP_PIN: [{"pin": "P0.6"}], CONF_SLEEP_DURATION: "50s"}
+    with pytest.raises(cv.Invalid, match="only works without 'sleep_duration'") as exc:
+        deep_sleep.validate_config(config)
+    assert exc.value.path == [CONF_WAKEUP_PIN]
+
+
+@pytest.mark.parametrize("zigbee", [True, False])
+def test_deep_sleep_nrf52_wakeup_pin_with_zigbee_rejected(
+    set_core_config: SetCoreConfigCallable, zigbee: bool
+) -> None:
+    """Zigbee builds never power off, so the pin could not wake them."""
+    set_core_config(PlatformFramework.NRF52_ZEPHYR)
+    config = {CONF_WAKEUP_PIN: [{"pin": "P0.6"}]}
+    if not zigbee:
+        deep_sleep.FINAL_VALIDATE_SCHEMA(config)
+        return
+    CORE.loaded_integrations.add("zigbee")
+    with pytest.raises(cv.Invalid, match="together with 'zigbee'"):
+        deep_sleep.FINAL_VALIDATE_SCHEMA(config)
 
 
 def test_deep_sleep_esp32_multiple_wakeup_pins_rejected(
