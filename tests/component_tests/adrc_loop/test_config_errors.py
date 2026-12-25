@@ -101,6 +101,15 @@ WARNINGS: dict[str, tuple[list[str], str]] = {
         [*_without(ADRC, "sensor"), "sensor: s16"],
         "'delay' does not include half of that interval; at most 15s is recommended",
     ),
+    "sensor slow for the observer": (
+        [
+            *_without(ADRC, "sensor", "response_time"),
+            "sensor: s16",
+            "response_time: 100s",
+            "observer_factor: 10",
+        ],
+        "'delay' does not include half of that interval; at most 10s is recommended",
+    ),
     # 60 s of delay and half of 16 s are above 0.33 * 200 s = 66 s, although 16 s is far below 200 s / 4.
     "sensor slow with delay": (
         [
@@ -190,6 +199,28 @@ def test_no_warning_about_the_sensor(
     """Fast enough, or no interval of its own: never (s1), or published by actions only (the default would be 60s)."""
     assert read_loop([*_without(ADRC, "sensor"), f"sensor: {sensor}"])
     assert "updates every" not in caplog.text
+
+
+def test_no_warning_about_a_sensor_as_fast_as_the_loop(
+    read_loop: Callable[[list[str]], bool], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Close to the limit of the delay (50 s), the warning about response_time is enough."""
+    assert read_loop(
+        [
+            *_without(ADRC, "sensor", "response_time"),
+            "sensor: s15",
+            "response_time: 200s",
+            "update_interval: 15s",
+            "delay: 45s",
+        ]
+    )
+    assert "is short for 'delay' 45s" in caplog.text
+    assert "updates every" not in caplog.text
+
+
+def test_delay_limits_fall_with_a_longer_interval() -> None:
+    for _, row in adrc_loop.MAX_DELAY_PER_RESPONSE:
+        assert list(row) == sorted(row, reverse=True)
 
 
 def test_interval_limit_is_the_one_tested_with_the_core() -> None:

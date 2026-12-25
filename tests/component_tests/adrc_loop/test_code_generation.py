@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from pathlib import Path
+import re
 
 import pytest
 
@@ -60,3 +61,4 @@ def test_delay_in_update_intervals(generate_loop: Callable[..., str]) -> None:
     main = generate_loop("output_effect: raises", "update_interval: 500ms", "delay: 1s")
     assert "loop1->set_delay(" in main
     assert ", 2, 0.5f);" in main
+    assert re.search(r"static float \w+\[2\];", main)
