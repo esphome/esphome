@@ -312,7 +312,8 @@ void EthernetComponent::start_link_detect_() {
   }
   bool started = false;
 #if defined(USE_ETHERNET_W5500)
-  started = w5500_link_probe_start(this->spi_parent_->get_interface(), this->cs_pin_, this->clock_speed_);
+  started =
+      w5500_link_probe_start(this->spi_parent_->get_interface(), this->cs_pin_, this->clock_speed_, this->spi_mode_);
 #endif
   if (!started) {
     ESP_LOGW(TAG, "Link detection unavailable: could not add SPI device");
@@ -406,7 +407,11 @@ void EthernetComponent::ethernet_lazy_init_() {
       .command_bits = 0,
       .address_bits = 0,
       .dummy_bits = 0,
+#ifdef USE_ETHERNET_W5500
+      .mode = this->spi_mode_,
+#else
       .mode = 0,
+#endif
       .duty_cycle_pos = 0,
       .cs_ena_pretrans = 0,
       .cs_ena_posttrans = 0,

@@ -144,6 +144,7 @@ CONF_INTERFACE = "interface"
 
 CONF_CLOCK_SPEED = "clock_speed"
 CONF_ON_LINK_DETECTED = "on_link_detected"
+CONF_SPI_MODE = "spi_mode"
 
 EthernetType = ethernet_ns.enum("EthernetType")
 ETHERNET_TYPES = EthernetType.options(
@@ -511,7 +512,17 @@ GENERIC_SCHEMA = cv.All(
 )
 
 
-def _spi_schema(default_clock: str = "26.67MHz", max_clock: int = int(80e6)) -> cv.All:
+def _validate_spi_mode(value: object) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise cv.Invalid("SPI mode must be an integer from 0 to 3")
+    return cv.int_range(min=0, max=3)(value)
+
+
+def _spi_schema(
+    default_clock: str = "26.67MHz",
+    max_clock: int = int(80e6),
+    supports_spi_mode: bool = False,
+) -> cv.All:
     return cv.All(
         BASE_SCHEMA.extend(
             cv.Schema(
@@ -547,6 +558,15 @@ def _spi_schema(default_clock: str = "26.67MHz", max_clock: int = int(80e6)) -> 
                     ),
                 }
             ),
+        ).extend(
+            {
+                cv.Optional(CONF_SPI_MODE): cv.All(
+                    cv.only_on_esp32,
+                    _validate_spi_mode,
+                ),
+            }
+            if supports_spi_mode
+            else {}
         ),
         cv.only_on([Platform.ESP32, Platform.RP2]),
         _validate_spi_bus,
@@ -555,6 +575,7 @@ def _spi_schema(default_clock: str = "26.67MHz", max_clock: int = int(80e6)) -> 
 
 
 SPI_SCHEMA = _spi_schema()
+SPI_SCHEMA_W5500 = _spi_schema(supports_spi_mode=True)
 
 # The ENC28J60's SCK maximum is 20 MHz, so the shared 26.67 MHz default is out
 # of spec for it and makes the driver's CS hold time helper compute no hold
@@ -583,7 +604,7 @@ CONFIG_SCHEMA = cv.All(
             "KSZ8081": RMII_SCHEMA,
             "KSZ8081RNA": RMII_SCHEMA,
             "W5100": cv.All(SPI_SCHEMA, cv.only_on([Platform.RP2])),
-            "W5500": SPI_SCHEMA,
+            "W5500": SPI_SCHEMA_W5500,
             "OPENETH": cv.All(BASE_SCHEMA, cv.only_on([Platform.ESP32])),
             "DM9051": SPI_SCHEMA,
             "CH390": SPI_SCHEMA_CH390,
@@ -814,6 +835,11 @@ async def _to_code_esp32(var: cg.MockObj, config: ConfigType) -> None:
             cg.add(var.set_polling_interval(config[CONF_POLLING_INTERVAL]))
         cg.add_optional(var.set_reset_pin, config.get(CONF_RESET_PIN))
         cg.add(var.set_clock_speed(config[CONF_CLOCK_SPEED]))
+        if (
+            config[CONF_TYPE] == "W5500"
+            and (spi_mode := config.get(CONF_SPI_MODE)) is not None
+        ):
+            cg.add(var.set_spi_mode(spi_mode))
 
         cg.add_define("USE_ETHERNET_SPI")
 

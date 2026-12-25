@@ -140,13 +140,13 @@ bool w5500_link_probe_read_register(uint16_t addr, uint8_t &value) {
 
 }  // namespace
 
-bool w5500_link_probe_start(spi_host_device_t host, int cs_pin, int clock_speed_hz) {
+bool w5500_link_probe_start(spi_host_device_t host, int cs_pin, int clock_speed_hz, uint8_t spi_mode) {
   if (w5500_link_probe_handle != nullptr)
     return true;
   spi_device_interface_config_t devcfg = {};
   devcfg.command_bits = 16;
   devcfg.address_bits = 8;
-  devcfg.mode = 0;
+  devcfg.mode = spi_mode;
   devcfg.clock_speed_hz = clock_speed_hz;
   devcfg.spics_io_num = cs_pin;
   devcfg.queue_size = 1;
