@@ -90,7 +90,7 @@ WARNINGS: dict[str, tuple[list[str], str]] = {
     ),
     "sensor slow": (
         [*_without(ADRC, "sensor"), "sensor: s16"],
-        "sensor 's16' updates every 16s, which is long for 'response_time' 60s",
+        "'delay' does not include half of that time; at most 15s is recommended",
     ),
 }
 

@@ -60,7 +60,8 @@ WARN_H_WO = 0.4
 WARN_DELAY_SHARE = 0.75
 # The sensor's own interval times wo above this: warning. The loop reuses the last value, which acts like dead time.
 # If the plant reacts twice as strongly as `gain` says, the loop oscillates without dead time from 2.1 (observer_factor
-# 2) to 2.6 (10), and from about 1 with a delay of a fifth of response_time.
+# 2) to 2.6 (10). With a dead time of a fifth of response_time or more it can start below 1, without this warning, if
+# `delay` does not include half of the sensor's interval, as the documentation asks for.
 WARN_SENSOR_H_WO = 1.0
 # response_time / update_interval above this: each step changes the estimate by less than a float resolves next to the
 # measured value, so the loop settles beside the setpoint, here by roughly 0.2 % of the measured value (more for values
@@ -274,7 +275,7 @@ CONFIG_SCHEMA = cv.All(
 
 
 def _sensor_interval(sensor_id: ID) -> TimePeriod | None:
-    """How often the sensor publishes by itself; None if its configuration does not say (it publishes on events)."""
+    """How often the sensor publishes by itself; None if that is unknown (published on events, or by a hub)."""
     full_config = fv.full_config.get()
     path = full_config.get_path_for_id(sensor_id)[:-1]
     # A sensor of a chip with several has the interval one level up, in the platform's entry.
@@ -300,16 +301,16 @@ def _final_validate(config: ConfigType) -> None:
     # A warning only: filters can make the sensor publish at other times.
     if interval.total_milliseconds > (max_ms := control_loop.ms_at_most(limit)):
         _LOGGER.warning(
-            "control_loop (%s): sensor '%s' updates every %gs, which is long for '%s' %gs, the loop can oscillate; "
-            "%s is recommended",
+            "control_loop (%s): sensor '%s' updates every %gs, which is long for '%s' %gs: the loop can oscillate if "
+            "'%s' does not include half of that time; at most %s is recommended",
             _name(config),
             config[CONF_SENSOR],
             seconds(interval),
             CONF_RESPONSE_TIME,
             response,
-            f"an '{CONF_UPDATE_INTERVAL}' of the sensor of at most {control_loop.ms_text(max_ms)}"
-            if max_ms >= 1
-            else f"a longer '{CONF_RESPONSE_TIME}'",
+            CONF_DELAY,
+            # At least 1ms: _check_interval() rejects a response_time that is too short for that.
+            control_loop.ms_text(max_ms),
         )
 
 
