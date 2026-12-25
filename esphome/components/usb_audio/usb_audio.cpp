@@ -407,14 +407,15 @@ void USBAudioComponent::on_opened_(const USBAudioEvent &event) {
     return;
   }
   if (!event.ok) {
+    // Kept while a deferred connect is tried, which may turn out to be another device than the configured one
+    ep.open_failed = true;
+    ep.failed_addr = event.addr;
+    ep.failed_iface = event.iface_num;
     if (this->open_deferred_(event.endpoint)) {
       // A connect arrived during the failed open; try that one.
       return;
     }
     this->schedule_speaker_retry_(event.endpoint);
-    ep.open_failed = true;
-    ep.failed_addr = event.addr;
-    ep.failed_iface = event.iface_num;
     if (ep.active) {
       this->stream_failed_(event.endpoint);
     }
