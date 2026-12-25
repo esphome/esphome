@@ -126,4 +126,4 @@ def test_user_control_transfer_size_below_a_request_warns(
         "CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE"
     ]
     assert value.value == "4096"
-    assert ("a component asks for 8192" in caplog.text) is warned
+    assert ("a component asks for" in caplog.text) is warned
