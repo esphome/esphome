@@ -453,8 +453,13 @@ bool TsdbComponent::open_database_() {
     }
   } else {
     // Checked before anything may recreate the history: damaged metadata proves no schema change.
+    const uint32_t stored = read_stored_columns(path);
+    if (stored == 0) {
+      ESP_LOGE(TAG, "%s: %s: the history header cannot be read - not opening it", this->file_.c_str(), path);
+      return false;
+    }
     bool enc_unreadable = false;
-    if (!this->saved_encoding_usable_(read_stored_columns(path), &enc_unreadable)) {
+    if (!this->saved_encoding_usable_(stored, &enc_unreadable)) {
       if (enc_unreadable) {
         ESP_LOGE(TAG, "%s: %s%s cannot be read - not opening the history", this->file_.c_str(), path, ENCODING_SUFFIX);
       } else {
@@ -462,6 +467,12 @@ bool TsdbComponent::open_database_() {
                  this->file_.c_str(), path, ENCODING_SUFFIX);
       }
       return false;
+    }
+    char enc_path[PATH_BUFFER_SIZE + 8];
+    snprintf(enc_path, sizeof(enc_path), "%s%s", path, ENCODING_SUFFIX);
+    if (!database_file_exists(enc_path)) {
+      ESP_LOGW(TAG, "%s: no %s beside the history - adopting the configured scale_factor and offset",
+               this->file_.c_str(), enc_path);
     }
   }
 
@@ -677,15 +688,23 @@ void TsdbComponent::close_database_() {
   this->db_ = nullptr;
 }
 
-// A failed sync closes the handle and every later write returns ESP_ERR_INVALID_STATE.
-bool TsdbComponent::wrapped_past_reopen_() const {
+bool TsdbComponent::wrapped_past_reopen_(bool *unreadable) const {
   tsdb_header_t header = {};
-  if (!this->read_disk_header_(&header) || header.magic != static_cast<uint32_t>(TSDB_MAGIC))
+  errno = 0;
+  if (!this->read_disk_header_(&header)) {
+    // A missing file (the media was swapped) is not a fault: a reopen starts a new history.
+    if (unreadable != nullptr)
+      *unreadable = errno != ENOENT;
+    return false;
+  }
+  if (header.magic != static_cast<uint32_t>(TSDB_MAGIC))
     return false;
   bool wrapped = header.max_records > 0 && header.total_records > header.max_records * 2;
-  this->newest_sidecar_seq_on_disk_(&wrapped);
+  this->newest_sidecar_seq_on_disk_(&wrapped, unreadable);
   return wrapped;
 }
+
+// A failed sync closes the handle and every later write returns ESP_ERR_INVALID_STATE.
 
 void TsdbComponent::invalidate_database_(const LogString *reason, bool on_task) {
   if (this->db_ == nullptr)
@@ -754,9 +773,8 @@ void TsdbComponent::update() {
     return;
   }
   if (this->db_ == nullptr) {
-    if (this->db_lost_) {
-      this->dropped_++;
-    }
+    // Lost, or still waiting for its media: the sample is gone either way.
+    this->dropped_++;
     this->reopen_if_lost_();
     return;
   }
@@ -908,8 +926,10 @@ void TsdbComponent::count_failed_write_() {
   if (++this->failed_writes_ < FAILED_WRITES_BEFORE_REOPEN)
     return;
   this->failed_writes_ = 0;
-  if (this->wrapped_past_reopen_()) {
-    ESP_LOGW(TAG, "%s: a reopen would be refused - keeping the history open", this->file_.c_str());
+  bool unreadable = false;
+  if (this->wrapped_past_reopen_(&unreadable) || unreadable) {
+    // Without the header a refusal cannot be ruled out, and the next failures ask again.
+    ESP_LOGW(TAG, "%s: a reopen might be refused - keeping the history open", this->file_.c_str());
   } else {
     this->invalidate_database_(LOG_STR("writes keep failing"), true);
   }
@@ -1040,6 +1060,9 @@ void TsdbComponent::finish_sync_() {
     this->sync_failed_ = false;
     this->dirty_ = false;
     ESP_LOGD(TAG, "%s: synced after %" PRIu32 " writes", this->file_.c_str(), this->writes_);
+    if (this->wrapped_past_reopen_()) {
+      ESP_LOGW(TAG, "%s: wrapped more than twice - esp_tsdb 2.4.4 will refuse it after a restart", this->file_.c_str());
+    }
     return;
   }
   if (this->job_error_ != ESP_OK) {
