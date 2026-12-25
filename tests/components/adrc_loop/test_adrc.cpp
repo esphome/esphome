@@ -831,10 +831,12 @@ TEST(ADRCTest, StartDisturbance) {
 
 /// A first measurement that overflows the estimate is dropped; the next one starts it, at the applied output.
 TEST(ADRCTest, StartAfterAnOverflowedFirstSample) {
-  TestADRC c(-0.1f, 10.0f, 40.0f);
-  c.track(NAN, 65.0f, 0.5f, 0.01f, true);
-  EXPECT_NEAR(c.update(3e38f, 65.0f, 0.01f, true), 0.5, 1e-6);
-  EXPECT_NEAR(c.update(65.0f, 65.0f, 0.01f, true), 0.5, 1e-3);
+  TestADRC c(-0.1f, 10.0f, 40.0f);  // steps of 0.05 s are split into sub-steps, the second one overflows
+  c.track(NAN, 65.0f, 0.5f, 0.05f, true);
+  EXPECT_NEAR(c.update(3e37f, 65.0f, 0.05f, true), 0.5, 1e-6);
+  EXPECT_NEAR(c.z1(), 0.0, 0.0);  // dropped
+  EXPECT_NEAR(c.update(65.0f, 65.0f, 0.05f, true), 0.5, 1e-3);
+  EXPECT_NEAR(c.z1(), 65.0, 1e-3);
   EXPECT_NEAR(c.z2(), 0.05, 1e-3);
 }
 
