@@ -35,6 +35,10 @@ bool IRAM_ATTR OneWireBus::select(uint64_t address) {
 }
 
 void OneWireBus::search() {
+  if (this->is_searching()) {
+    App.scheduler.cancel_timeout(this);
+    this->search_pass_ = SearchPass::NONE;
+  }
   this->devices_.clear();
 
   this->reset_search();
