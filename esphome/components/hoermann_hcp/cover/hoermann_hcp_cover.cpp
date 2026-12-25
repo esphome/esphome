@@ -61,7 +61,9 @@ void HoermannHcpCover::update_from_state_() {
       break;
     case DoorState::MOVE_VENTING:
     case DoorState::MOVE_HALF:
-      // These states carry no direction, so keep the current one until the position actually moves.
+      // The motor encodes the direction in the low bits of these states (0x01 opening, 0x02 closing),
+      // but DoorState does not carry it. Infer it from the position change instead,
+      // and keep the current operation until the position actually moves.
       if (!std::isnan(this->previous_position_) && current_position != this->previous_position_) {
         this->current_operation = current_position > this->previous_position_ ? cover::COVER_OPERATION_OPENING
                                                                               : cover::COVER_OPERATION_CLOSING;
