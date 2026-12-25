@@ -33,9 +33,12 @@ inline Relays relays;                             // NOLINT(cppcoreguidelines-av
 inline CurrentBasedCover *stop_closes = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 inline CurrentBasedCover *open_stops = nullptr;   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
+inline uint32_t open_blocks_ms = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 inline void relay_open(TriggerTargetOp op) {
   if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP)
     return;
+  delay(open_blocks_ms);
   relays.open = true;
   relays.both_on |= relays.close;
   if (open_stops != nullptr)
@@ -81,6 +84,7 @@ class CurrentBasedCoverRunTest : public ::testing::Test {
     relays = {};
     stop_closes = nullptr;
     open_stops = nullptr;
+    open_blocks_ms = 0;
     this->cover_.set_open_action(TriggerTarget<>(relay_open));
     this->cover_.set_close_action(TriggerTarget<>(relay_close));
     this->cover_.set_stop_action(TriggerTarget<>(relay_stop));
@@ -117,6 +121,9 @@ class CurrentBasedCoverRunTest : public ::testing::Test {
   // The timeout runs on the scheduler, which on the host build reads the real time (USE_NATIVE_64BIT_TIME),
   // so the test waits for it. The scheduler also sets the loop clock to millis().
   void run_scheduler_(uint32_t ms) {
+    // The loop clock must not go back: wait until the real time has caught up with the ticks
+    while (static_cast<int32_t>(this->now_ - millis()) > 0)
+      delay(5);
     const uint32_t start = millis();
     while (millis() - start < ms) {
       App.scheduler.call(millis());
@@ -133,7 +140,7 @@ class CurrentBasedCoverRunTest : public ::testing::Test {
   sensor::Sensor open_sensor_;
   sensor::Sensor close_sensor_;
   Relays &relays_ = relays;
-  uint32_t now_{millis()};
+  uint32_t now_{millis() - 2000};  // ticks move it on from here
 };
 
 }  // namespace esphome::current_based::testing

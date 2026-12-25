@@ -156,12 +156,12 @@ TEST_P(CurrentBasedCoverDirectionTest, WaitTimeIsConfigurable) {
   this->start_(GetParam());
   this->start_(this->reverse_());
   {
-    LoopBlockingGuard clock{nullptr, nullptr, this->now_ + 1999};
+    LoopBlockingGuard clock{nullptr, nullptr, this->now_ + 1900};
     this->start_(this->reverse_());
   }
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
   {
-    LoopBlockingGuard clock{nullptr, nullptr, this->now_ + 2000};
+    LoopBlockingGuard clock{nullptr, nullptr, this->now_ + 2100};
     this->start_(this->reverse_());
   }
   EXPECT_EQ(this->cover_.current_operation, this->reverse_());
@@ -182,6 +182,32 @@ INSTANTIATE_TEST_SUITE_P(BothDirections, CurrentBasedCoverDirectionTest,
                          [](const ::testing::TestParamInfo<CoverOperation> &info) {
                            return info.param == COVER_OPERATION_OPENING ? "Opening" : "Closing";
                          });
+
+// An action that blocks, for example while it sends by radio, counts neither as run time nor as start_sensing_delay
+TEST_F(CurrentBasedCoverRunTest, BlockingActionDoesNotCountAsMovement) {
+  this->cover_.set_start_sensing_delay(50);
+  open_blocks_ms = 200;
+  this->start_(COVER_OPERATION_OPENING);
+  this->tick_(100);  // still before the end of the action
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_OPENING);
+  EXPECT_FLOAT_EQ(this->cover_.position, 0.5f);
+  this->tick_(120);  // the action is over, the sensing delay is not
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_OPENING);
+  EXPECT_NEAR(this->cover_.position, 0.5f, 0.003f);
+}
+
+// The cover stands still, but a movement waits for its start: toggle stops, as it does while the cover moves
+TEST_F(CurrentBasedCoverRunTest, ToggleStopsAWaitingChangeOfDirection) {
+  this->start_(COVER_OPERATION_OPENING);
+  this->start_(COVER_OPERATION_CLOSING);
+  this->cover_.make_call().set_command_toggle().perform();
+  EXPECT_FALSE(this->cancel_start_());
+  EXPECT_FALSE(this->relays_.close);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+  // The next one moves again
+  this->cover_.make_call().set_command_toggle().perform();
+  EXPECT_TRUE(this->cancel_start_());
+}
 
 TEST_F(CurrentBasedCoverRunTest, FirstMovementAfterARestartDoesNotWait) {
   LoopBlockingGuard clock{nullptr, nullptr, 100};

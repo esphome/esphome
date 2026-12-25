@@ -11,7 +11,16 @@ ESPHOME_LOG_TAG(TAG, "current_based.cover");
 // A movement that waits for its start: a rollback or a change of direction
 static constexpr uint32_t START_TIMEOUT_ID = 0;
 
+// No action blocks longer than this, the watchdog would reset the device
+static constexpr uint32_t MAX_ACTION_MS = 60000;
+
 using namespace esphome::cover;
+
+/// Loop time since `start`. An action that blocks (sending by radio) can put the start after the time of this loop.
+static uint32_t time_since(uint32_t start) {
+  const uint32_t elapsed = App.get_loop_component_start_time() - start;
+  return elapsed > UINT32_MAX - MAX_ACTION_MS ? 0 : elapsed;
+}
 
 CoverTraits CurrentBasedCover::get_traits() {
   auto traits = CoverTraits();
@@ -23,7 +32,7 @@ CoverTraits CurrentBasedCover::get_traits() {
 }
 void CurrentBasedCover::control(const CoverCall &call) {
   // A command replaces a movement that waits for its start, and allows a rollback again
-  this->cancel_timeout(START_TIMEOUT_ID);
+  const bool was_waiting = this->cancel_timeout(START_TIMEOUT_ID);
   this->rollback_done_ = false;
   if (call.get_stop()) {
     this->direction_idle_();
@@ -32,7 +41,7 @@ void CurrentBasedCover::control(const CoverCall &call) {
     if (this->current_operation != COVER_OPERATION_IDLE) {
       this->start_direction_(COVER_OPERATION_IDLE);
       this->publish_state();
-    } else {
+    } else if (!was_waiting) {  // otherwise the toggle has stopped the movement that waited
       if (this->position == COVER_CLOSED || this->last_operation_ == COVER_OPERATION_CLOSING) {
         this->target_position_ = COVER_OPEN;
         this->start_direction_(COVER_OPERATION_OPENING);
@@ -93,13 +102,13 @@ void CurrentBasedCover::loop() {
       this->schedule_rollback_();
       this->direction_idle_();
     } else if (!(opening ? this->is_opening_() : this->is_closing_())) {  // End reached
-      auto dur = (now - this->start_dir_time_) / 1e3f;
+      auto dur = time_since(this->start_dir_time_) / 1e3f;
       ESP_LOGD(TAG, "'%s' - %s position reached. Took %.1fs.", LOG_STR_ARG(this->get_log_name()),
                LOG_STR_ARG(opening ? LOG_STR("Open") : LOG_STR("Close")), dur);
       this->direction_idle_(opening ? COVER_OPEN : COVER_CLOSED);
     }
   }
-  if (now - this->start_dir_time_ > this->max_duration_) {
+  if (time_since(this->start_dir_time_) > this->max_duration_) {
     ESP_LOGD(TAG, "'%s' - Max duration reached. Stopping cover.", LOG_STR_ARG(this->get_log_name()));
     this->direction_idle_();
   }
@@ -195,7 +204,7 @@ bool CurrentBasedCover::is_closing_blocked_() const {
   return this->close_sensor_->get_state() > this->close_obstacle_current_threshold_;
 }
 bool CurrentBasedCover::is_initial_delay_finished_() const {
-  return App.get_loop_component_start_time() - this->start_dir_time_ > this->start_sensing_delay_;
+  return time_since(this->start_dir_time_) > this->start_sensing_delay_;
 }
 
 bool CurrentBasedCover::is_at_target_() const {
@@ -230,11 +239,10 @@ void CurrentBasedCover::start_direction_(CoverOperation dir) {
       return;  // the stop action already started a movement
   }
 
-  const uint32_t now = App.get_loop_component_start_time();
   if (dir != COVER_OPERATION_IDLE && dir != this->last_operation_) {
     // The motor must not be reversed at once. An interlock_wait_time of the relays does not help here: it only acts
     // if the other relay is still on, and the stop action has switched it off.
-    const uint32_t stopped_for = now - this->start_dir_time_;
+    const uint32_t stopped_for = time_since(this->start_dir_time_);
     if (stopped_for < this->direction_change_wait_time_) {
       this->set_timeout(START_TIMEOUT_ID, this->direction_change_wait_time_ - stopped_for,
                         [this, dir]() { this->start_direction_(dir); });
@@ -266,9 +274,16 @@ void CurrentBasedCover::start_direction_(CoverOperation dir) {
   this->stop_prev_action_();
   // Before the trigger: a command from the action starts a newer movement, which must own the action and timing
   this->prev_command_action_ = action;
-  this->start_dir_time_ = now;
-  this->last_recompute_time_ = now;
+  this->start_dir_time_ = App.get_loop_component_start_time();
+  this->last_recompute_time_ = this->start_dir_time_;
+  const uint32_t trigger_time = millis();
   action.trigger();
+  // The movement starts when the action is done, unless a command from the action has started another one
+  if (this->current_operation == dir) {
+    const uint32_t action_ms = millis() - trigger_time;
+    this->start_dir_time_ += action_ms;
+    this->last_recompute_time_ += action_ms;
+  }
 }
 void CurrentBasedCover::recompute_position_() {
   if (this->current_operation == COVER_OPERATION_IDLE)
@@ -289,11 +304,11 @@ void CurrentBasedCover::recompute_position_() {
       return;
   }
 
-  const uint32_t now = App.get_loop_component_start_time();
-  this->position += dir * (now - this->last_recompute_time_) / action_dur;
+  const uint32_t elapsed = time_since(this->last_recompute_time_);
+  this->position += dir * elapsed / action_dur;
   this->position = clamp(this->position, 0.0F, 1.0F);
 
-  this->last_recompute_time_ = now;
+  this->last_recompute_time_ += elapsed;
 }
 
 }  // namespace esphome::current_based
