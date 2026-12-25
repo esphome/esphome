@@ -14,8 +14,6 @@ class LinkState {
   }
   uint16_t handle() const { return this->handle_; }
   bool is_up() const { return this->up_; }
-  /// Whether the link waits to come up: notifications are enabled, settling or encryption may still be pending.
-  bool is_settling() const { return this->settling_; }
   /// Whether the status warning is the transport's own and not one the bus set.
   bool has_fault() const { return this->fault_; }
   bool is_ours(uint16_t handle) const { return this->handle_ != 0 && handle == this->handle_; }
