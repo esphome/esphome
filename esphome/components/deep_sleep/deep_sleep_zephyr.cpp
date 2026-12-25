@@ -52,11 +52,16 @@ bool DeepSleepComponent::prepare_to_sleep_() {
   if (this->sleep_duration_.has_value()) {
     // Only deep_sleep.enter can get here; the configuration does not allow both
     ESP_LOGW(TAG, "The wakeup pin does not end a sleep with a duration");
+    this->status_clear_warning();
     return true;
   }
-  // Setting up a pin removes its interrupt, so leave a pin that another component already reads alone
-  if (nrf_gpio_pin_input_get(this->wakeup_pin_->get_pin()) != NRF_GPIO_PIN_INPUT_CONNECT)
-    this->wakeup_pin_->setup();
+  // Another component may read this pin too. setup() would remove its interrupt, so change only what the wakeup needs.
+  const auto flags = this->wakeup_pin_->get_flags();
+  static constexpr nrf_gpio_pin_dir_t DIR = NRF_GPIO_PIN_DIR_INPUT;
+  static constexpr nrf_gpio_pin_input_t INPUT_BUFFER = NRF_GPIO_PIN_INPUT_CONNECT;
+  const nrf_gpio_pin_pull_t pull = (flags & gpio::FLAG_PULLUP) ? NRF_GPIO_PIN_PULLUP : NRF_GPIO_PIN_PULLDOWN;
+  const bool has_pull = flags & (gpio::FLAG_PULLUP | gpio::FLAG_PULLDOWN);
+  nrf_gpio_reconfigure(this->wakeup_pin_->get_pin(), &DIR, &INPUT_BUFFER, has_pull ? &pull : nullptr, nullptr, nullptr);
   if (this->wakeup_pin_mode_ == WAKEUP_PIN_MODE_KEEP_AWAKE && this->wakeup_pin_->digital_read()) {
     if (!this->next_enter_deep_sleep_) {
       this->status_set_warning();
