@@ -24,8 +24,9 @@ class LoopbackMicrophone : public microphone::Microphone {
     if (--this->listeners_ == 0)
       this->state_ = microphone::STATE_STOPPED;
   }
+  bool has_listeners() const { return this->listeners_ != 0; }
   void publish(int16_t *data, size_t frames, int64_t time) {
-    if (this->listeners_)
+    if (this->has_listeners())
       this->publish_audio_({reinterpret_cast<uint8_t *>(data), frames * 2}, this->audio_stream_info_, time);
   }
 
@@ -42,9 +43,18 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   size_t play(const uint8_t *data, size_t length) override { return this->play(data, length, 0); }
   size_t play(const uint8_t *data, size_t length, TickType_t wait) override;
   void start() override;
-  void stop() override { this->output_->stop(); }
-  void drain() override { this->output_->drain(); }
-  void finish() override { this->output_->finish(); }
+  void stop() override {
+    this->restart_pending_ = 0;
+    this->output_->stop();
+  }
+  void drain() override {
+    this->restart_pending_ = 0;
+    this->output_->drain();
+  }
+  void finish() override {
+    this->restart_pending_ = 0;
+    this->output_->finish();
+  }
   void set_pause_state(bool paused) override { this->output_->set_pause_state(paused); }
   bool get_pause_state() const override { return this->output_->get_pause_state(); }
   bool has_buffered_data() const override { return this->output_->has_buffered_data(); }
@@ -67,7 +77,8 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   static void microphone_task(void *arg);
   void render_(int16_t *mono, int64_t start_us);
   void on_played_(uint32_t frames, int64_t end_us);
-  void sync_stream_();
+  bool sync_stream_();
+  void apply_stream_();
   void release_reference_();
   /// Copies data into the history before the output sees it. Returns how many bytes may be played.
   size_t stage_(const uint8_t *data, size_t length);
@@ -80,11 +91,11 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   QueueHandle_t played_queue_{};
   uint32_t committed_{};
   uint32_t played_{};
-  bool stream_started_{};
+  std::atomic<uint8_t> restart_pending_{};
   uint8_t width_{};
   uint8_t channels_{};
   bool rate_matches_{};
-  std::atomic<bool> audible_{true};
+  std::atomic<uint8_t> audible_{1};
   std::atomic<uint32_t> lost_{};
   uint32_t partial_writes_{};
   uint32_t zero_writes_{};

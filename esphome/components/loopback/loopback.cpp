@@ -40,11 +40,28 @@ void LoopbackSpeaker::release_reference_() {
   this->ring_.reset();
 }
 
-void LoopbackSpeaker::sync_stream_() {
-  LockGuard lock(this->mutex_);
-  if (this->stream_started_)
-    return;
-  this->output_->set_audio_stream_info(this->audio_stream_info_);
+bool LoopbackSpeaker::sync_stream_() {
+  {
+    LockGuard lock(this->mutex_);
+    if (this->output_->is_stopped()) {
+      this->restart_pending_ = 0;
+      this->apply_stream_();
+      return true;
+    }
+    if (this->restart_pending_)
+      return false;
+    if (this->width_ != 0 && this->output_->get_audio_stream_info() == this->audio_stream_info_)
+      return true;
+    this->restart_pending_ = 1;
+  }
+  // Even an idle output can keep its driver open. Finish old frames with their original stride.
+  this->output_->finish();
+  return false;
+}
+
+void LoopbackSpeaker::apply_stream_() {
+  if (this->output_->get_audio_stream_info() != this->audio_stream_info_)
+    this->output_->set_audio_stream_info(this->audio_stream_info_);
   // A forced stop may discard committed frames without reporting them as played.
   this->played_ = this->committed_;
   this->width_ = this->audio_stream_info_.samples_to_bytes(1);
@@ -54,15 +71,16 @@ void LoopbackSpeaker::sync_stream_() {
   if (!this->rate_matches_) {
     ESP_LOGW(TAG, "Unsupported playback reference format");
   }
-  this->stream_started_ = true;
 }
 
 void LoopbackSpeaker::start() {
-  this->sync_stream_();
-  this->output_->start();
+  if (this->sync_stream_())
+    this->output_->start();
 }
 
 size_t LoopbackSpeaker::stage_(const uint8_t *data, size_t length) {
+  if (!this->sync_stream_())
+    return 0;
   LockGuard lock(this->mutex_);
   if (!this->ring_ || !this->rate_matches_)
     return length;
@@ -86,7 +104,6 @@ size_t LoopbackSpeaker::stage_(const uint8_t *data, size_t length) {
 }
 
 size_t LoopbackSpeaker::play(const uint8_t *data, size_t length, TickType_t wait) {
-  this->sync_stream_();
   size_t staged = this->stage_(data, length);
   // A full history waits for playback to catch up, as a full output buffer would.
   const TickType_t started = xTaskGetTickCount();
@@ -115,7 +132,8 @@ size_t LoopbackSpeaker::play(const uint8_t *data, size_t length, TickType_t wait
 
 void LoopbackSpeaker::on_played_(uint32_t frames, int64_t end_us) {
   LockGuard lock(this->mutex_);
-  Played event{end_us, this->played_, frames, this->width_, this->channels_, this->audible_.load()};
+  // I2S recovery and router switches credit dropped frames through the same callback as audible frames.
+  Played event{end_us, this->played_, frames, this->width_, this->channels_, this->audible_.load() != 0};
   this->played_ += frames * this->width_ * this->channels_;
   if (frames && this->rate_matches_ && this->played_queue_ && xQueueSend(this->played_queue_, &event, 0) != pdTRUE)
     ++this->lost_;
@@ -128,10 +146,10 @@ void LoopbackSpeaker::loop() {
     this->state_ = speaker::STATE_IDLE;
   } else if (this->output_->is_running()) {
     this->state_ = speaker::STATE_RUNNING;
-  } else if (this->output_->is_stopped() && this->state_ != speaker::STATE_STOPPED) {
-    LockGuard lock(this->mutex_);
-    this->stream_started_ = false;
+  } else if (this->output_->is_stopped()) {
     this->state_ = speaker::STATE_STOPPED;
+    if (this->restart_pending_.exchange(0))
+      this->start();
   }
   {
     LockGuard lock(this->mutex_);
@@ -180,7 +198,8 @@ void LoopbackSpeaker::render_(int16_t *mono, int64_t start_us) {
       break;
     const int first = std::max<int64_t>(0, begin);
     const int last = std::min<int64_t>(count, end);
-    if (first < last && event.audible) {
+    // Keep the normal lookback when a listener starts, but skip decoding while nobody listens.
+    if (first < last && event.audible && this->mic_->has_listeners()) {
       const uint32_t stride = event.channels * event.width;
       uint32_t offset = event.offset + (first - begin) * stride;
       LockGuard lock(this->mutex_);
