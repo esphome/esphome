@@ -4,6 +4,7 @@ from esphome.components.const import CONF_COLUMNS
 from esphome.config import Config
 import esphome.config_validation as cv
 from esphome.const import (
+    CONF_ACCURACY_DECIMALS,
     CONF_DEVICE_CLASS,
     CONF_FREE,
     CONF_NAME,
@@ -51,7 +52,7 @@ _STATISTICS = (
     CONF_ERRORS,
 )
 # Metadata an aggregate takes from the sensor it summarizes.
-_METADATA = (CONF_UNIT_OF_MEASUREMENT, CONF_DEVICE_CLASS)
+_METADATA = (CONF_UNIT_OF_MEASUREMENT, CONF_DEVICE_CLASS, CONF_ACCURACY_DECIMALS)
 
 _COUNTER_SCHEMA = sensor.sensor_schema(
     accuracy_decimals=0,
@@ -103,7 +104,7 @@ def _column_names(hub: ConfigType) -> list[str]:
 def _inherit_source_metadata(
     hub: ConfigType, columns: list[ConfigType], full: Config
 ) -> None:
-    """Give each aggregate the unit and device class of the sensor it summarizes.
+    """Give each aggregate the unit, device class and decimals of the sensor it summarizes.
 
     Units and device classes are registered during code generation, so this has to be
     decided here, before the sensors are built. A value set on the aggregate wins,

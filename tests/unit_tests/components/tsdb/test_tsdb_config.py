@@ -45,6 +45,7 @@ from esphome.components.tsdb.text_sensor import (
 from esphome.config import Config
 import esphome.config_validation as cv
 from esphome.const import (
+    CONF_ACCURACY_DECIMALS,
     CONF_DEVICE_CLASS,
     CONF_ID,
     CONF_TIME,
@@ -266,6 +267,7 @@ def test_aggregate_takes_the_source_unit_and_device_class(nested: bool) -> None:
     source = {
         CONF_UNIT_OF_MEASUREMENT: "ppm",
         CONF_DEVICE_CLASS: "carbon_dioxide",
+        CONF_ACCURACY_DECIMALS: 1,
     }
     _final_validate_with_hub(
         _config(**{CONF_TIME_ID: "clock"}), platform, source, nested
@@ -274,6 +276,7 @@ def test_aggregate_takes_the_source_unit_and_device_class(nested: bool) -> None:
         aggregate = platform[CONF_COLUMNS][0][key]
         assert aggregate[CONF_UNIT_OF_MEASUREMENT] == "ppm"
         assert aggregate[CONF_DEVICE_CLASS] == "carbon_dioxide"
+        assert aggregate[CONF_ACCURACY_DECIMALS] == 1
 
 
 def test_aggregate_keeps_its_own_metadata() -> None:

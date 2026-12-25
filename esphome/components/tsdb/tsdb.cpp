@@ -337,6 +337,7 @@ void TsdbComponent::start_() {
     // stats tick.
     this->last_stats_ = millis();
     this->publish_stats_();
+    this->enable_loop();  // for what was requested while waiting for the media
   }
 }
 
@@ -501,9 +502,14 @@ bool TsdbComponent::open_database_() {
   // check. Inspect it first so only a column mismatch the config allows may delete it.
   const LogString *unreadable = nullptr;
   const HistoryState history = this->inspect_history_(path, &unreadable);
+  this->wrapped_refused_ = false;
   if (history == HistoryState::HISTORY_STATE_UNREADABLE) {
     ESP_LOGE(TAG, "%s: not opening an unreadable history (%s) - delete %s to start over", this->file_.c_str(),
              LOG_STR_ARG(unreadable), path);
+    this->wrapped_refused_ = this->wrapped_past_reopen_();
+    if (this->wrapped_refused_) {
+      ESP_LOGE(TAG, "%s: tsdb.clear deletes it", this->file_.c_str());
+    }
     return false;
   }
 
@@ -515,8 +521,13 @@ bool TsdbComponent::open_database_() {
     }
   } else {
     // Checked before anything may recreate the history: damaged metadata proves no schema change.
+    const uint32_t stored = read_stored_columns(path);
+    if (stored == 0) {
+      ESP_LOGE(TAG, "%s: %s: the history header cannot be read - not opening it", this->file_.c_str(), path);
+      return false;
+    }
     bool enc_unreadable = false;
-    if (!this->saved_encoding_usable_(read_stored_columns(path), &enc_unreadable)) {
+    if (!this->saved_encoding_usable_(stored, &enc_unreadable)) {
       if (enc_unreadable) {
         ESP_LOGE(TAG, "%s: %s%s cannot be read - not opening the history", this->file_.c_str(), path, ENCODING_SUFFIX);
       } else {
@@ -524,6 +535,12 @@ bool TsdbComponent::open_database_() {
                  this->file_.c_str(), path, ENCODING_SUFFIX);
       }
       return false;
+    }
+    char enc_path[PATH_BUFFER_SIZE + 8];
+    snprintf(enc_path, sizeof(enc_path), "%s%s", path, ENCODING_SUFFIX);
+    if (!database_file_exists(enc_path)) {
+      ESP_LOGW(TAG, "%s: no %s beside the history - adopting the configured scale_factor and offset",
+               this->file_.c_str(), enc_path);
     }
   }
 
@@ -741,15 +758,23 @@ void TsdbComponent::close_database_() {
   this->db_ = nullptr;
 }
 
-// A failed sync closes the handle and every later write returns ESP_ERR_INVALID_STATE.
-bool TsdbComponent::wrapped_past_reopen_() const {
+bool TsdbComponent::wrapped_past_reopen_(bool *unreadable) const {
   tsdb_header_t header = {};
-  if (!this->read_disk_header_(&header) || header.magic != static_cast<uint32_t>(TSDB_MAGIC))
+  errno = 0;
+  if (!this->read_disk_header_(&header)) {
+    // A missing file (the media was swapped) is not a fault: a reopen starts a new history.
+    if (unreadable != nullptr)
+      *unreadable = errno != ENOENT;
+    return false;
+  }
+  if (header.magic != static_cast<uint32_t>(TSDB_MAGIC))
     return false;
   bool wrapped = header.max_records > 0 && header.total_records > header.max_records * 2;
-  this->newest_sidecar_seq_on_disk_(&wrapped);
+  this->newest_sidecar_seq_on_disk_(&wrapped, unreadable);
   return wrapped;
 }
+
+// A failed sync closes the handle and every later write returns ESP_ERR_INVALID_STATE.
 
 void TsdbComponent::invalidate_database_(const LogString *reason, bool on_task) {
   if (this->db_ == nullptr)
@@ -775,6 +800,25 @@ bool TsdbComponent::refuses_request_(const char *action) {
   ESP_LOGW(TAG, "%s: %s ignored, no history is open", this->file_.c_str(), action);
   this->publish_log_("action ignored, no history is open");
   return true;
+}
+
+void TsdbComponent::discard_refused_history_() {
+  const PathBuffer path_buffer = this->format_path_();
+  // The header slots go first: left behind, they would bring the old history back.
+  if (!this->remove_sidecars_() || (remove(path_buffer.data()) != 0 && errno != ENOENT) || !this->remove_encoding_()) {
+    ESP_LOGE(TAG, "%s: the refused history could not be deleted", this->file_.c_str());
+    this->publish_log_("clearing the history did not persist");
+    return;
+  }
+  this->wrapped_refused_ = false;
+  this->records_ = 0;
+  this->last_timestamp_ = 0;
+  this->dirty_ = false;
+  // A failed setup is not retried; a database lost at runtime is, on a later interval.
+  const bool restart = this->is_failed();
+  ESP_LOGW(TAG, "%s: refused history deleted%s", this->file_.c_str(),
+           restart ? LOG_STR_LITERAL(" - restart to start a new one") : "");
+  this->publish_log_(restart ? "history cleared, restart to log again" : "history cleared");
 }
 
 void TsdbComponent::reopen_if_lost_() {
@@ -951,7 +995,7 @@ void TsdbComponent::finish_clear_() {
     // The engine has already reset its counters: a record written now would land on top
     // of the history the disk still describes. Drop the handle and reopen from disk.
     if (this->job_error_ == ESP_OK)
-      this->invalidate_database_(LOG_STR("a clear did not persist"));
+      this->invalidate_database_(LOG_STR("a clear did not persist"), true);
     return;
   }
   this->records_ = 0;
@@ -1118,8 +1162,10 @@ void TsdbComponent::count_failed_write_() {
   if (++this->failed_writes_ < FAILED_WRITES_BEFORE_REOPEN)
     return;
   this->failed_writes_ = 0;
-  if (this->wrapped_past_reopen_()) {
-    ESP_LOGW(TAG, "%s: a reopen would be refused - keeping the history open", this->file_.c_str());
+  bool unreadable = false;
+  if (this->wrapped_past_reopen_(&unreadable) || unreadable) {
+    // Without the header a refusal cannot be ruled out, and the next failures ask again.
+    ESP_LOGW(TAG, "%s: a reopen might be refused - keeping the history open", this->file_.c_str());
   } else {
     this->invalidate_database_(LOG_STR("writes keep failing"), true);
   }
@@ -1306,6 +1352,12 @@ void TsdbComponent::finish_sync_() {
       this->report_flush_ = false;
       ESP_LOGI(TAG, "%s: flushed on request", this->file_.c_str());
       this->publish_log_("history flushed");
+    }
+    if (this->wrapped_past_reopen_()) {
+      ESP_LOGW(TAG,
+               "%s: wrapped more than twice - esp_tsdb 2.4.4 will refuse it after a restart, tsdb.clear starts over",
+               this->file_.c_str());
+      this->publish_log_("history will not reopen after a restart");
     }
     return;
   }
@@ -1524,6 +1576,9 @@ void TsdbComponent::start_dump_(uint32_t rows) {
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "%s: nothing to dump - reading the database statistics failed: %s", this->file_.c_str(),
              esp_err_to_name(err));
+    this->read_errors_++;
+    this->publish_errors_();
+    this->publish_log_("the csv dump failed");
     return;
   }
   if (stats.total_records == 0) {
@@ -1545,6 +1600,7 @@ void TsdbComponent::start_dump_(uint32_t rows) {
              "%s: csv-dump header needs %" PRIu32 " bytes, a log line holds %" PRIu32
              " - shorten the column names or raise the logger's tx_buffer_size",
              this->file_.c_str(), static_cast<uint32_t>(header_bytes), static_cast<uint32_t>(CSV_HEADER_LIMIT));
+    this->publish_log_("the csv dump failed");
     return;
   }
   // Column names in a stack buffer: header and rows stay heap free.
@@ -1651,6 +1707,7 @@ void TsdbComponent::finish_dump_chunk_() {
           TAG,
           "%s: csv-dump row does not fit a log line - stopping, shorten the column names or lower the column count",
           this->file_.c_str());
+      this->publish_log_("the csv dump failed");
       dump.active = false;
       return;
     }
