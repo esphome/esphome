@@ -69,13 +69,16 @@ static constexpr uint32_t RECOVERY_RETRY_MS = 1000;
 bool DS248xComponent::set_read_pointer_(uint8_t ptr) { return this->write_byte(DS248X_COMMAND_SETREADPTR, ptr); }
 
 bool DS248xComponent::wait_busy_() {
-  uint32_t start = millis();
+  const uint32_t start = millis();
+  bool timed_out;
   do {
+    // Checked before the read: if another task holds this one up, the status is still read once after the time is over
+    timed_out = millis() - start >= BUSY_TIMEOUT_MS;
     uint8_t status;
     if (this->read(&status, 1) == i2c::ERROR_OK && !(status & DS248X_STATUS_BUSY))
       return true;
     delayMicroseconds(100);
-  } while (millis() - start < BUSY_TIMEOUT_MS);
+  } while (!timed_out);
   ESP_LOGW(TAG, "DS248x busy timeout");
   if (!this->recover_()) {
     ESP_LOGE(TAG, "DS248x recovery failed after busy timeout");
