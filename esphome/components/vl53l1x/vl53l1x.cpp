@@ -331,7 +331,10 @@ void VL53L1XSensor::update() {
     return;
   }
   // If a recovery stopped before the configuration was written, write it again before measuring.
-  if ((!this->configured_ && !(this->configured_ = this->configure_())) || !this->start_ranging_()) {
+  if (!this->configured_) {
+    this->configured_ = this->configure_();
+  }
+  if (!this->configured_ || !this->start_ranging_()) {
     ESP_LOGW(TAG, "Starting measurement failed");
     this->status_set_warning();
     this->publish_state(NAN);
