@@ -72,6 +72,9 @@ class CurrentBasedCover final : public cover::Cover, public Component {
 #endif
   }
 
+  // Standstill between a movement and one in the other direction
+  static constexpr uint32_t REVERSE_DELAY_MS = 300;
+
   TriggerTarget<> stop_action_;
 
   TriggerTarget<> open_action_;
@@ -85,7 +88,6 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   uint32_t close_duration_{0};
 
   uint32_t max_duration_{UINT32_MAX};
-  bool rollback_done_{false};
   uint32_t start_sensing_delay_{0};
   float obstacle_rollback_{0.0f};
 
@@ -94,12 +96,13 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   void (*on_malfunction_)(){nullptr};
 #endif
   uint32_t last_recompute_time_{0};
-  uint32_t start_dir_time_{0};
+  uint32_t start_dir_time_{0U - REVERSE_DELAY_MS};  // start of the movement or of the standstill
   uint32_t last_publish_time_{0};
   float target_position_{0};
 
   cover::CoverOperation last_operation_{cover::COVER_OPERATION_OPENING};
   bool malfunction_detection_{true};
+  bool rollback_done_{false};
 };
 
 }  // namespace esphome::current_based

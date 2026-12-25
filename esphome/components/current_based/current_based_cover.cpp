@@ -8,8 +8,8 @@ namespace esphome::current_based {
 
 ESPHOME_LOG_TAG(TAG, "current_based.cover");
 
-static constexpr uint32_t ROLLBACK_TIMEOUT_ID = 0;
-static constexpr uint32_t ROLLBACK_DELAY_MS = 300;
+// A movement that waits for its start: a rollback or a change of direction
+static constexpr uint32_t START_TIMEOUT_ID = 0;
 
 using namespace esphome::cover;
 
@@ -22,8 +22,8 @@ CoverTraits CurrentBasedCover::get_traits() {
   return traits;
 }
 void CurrentBasedCover::control(const CoverCall &call) {
-  // A command replaces a pending rollback, and allows a rollback again
-  this->cancel_timeout(ROLLBACK_TIMEOUT_ID);
+  // A command replaces a movement that waits for its start, and allows a rollback again
+  this->cancel_timeout(START_TIMEOUT_ID);
   this->rollback_done_ = false;
   if (call.get_stop()) {
     this->direction_idle_();
@@ -127,7 +127,7 @@ void CurrentBasedCover::schedule_rollback_() {
   // Only once: if the way back is blocked too, rolling back again would reverse the motor endlessly
   if (this->obstacle_rollback_ == 0 || this->rollback_done_)
     return;
-  this->set_timeout(ROLLBACK_TIMEOUT_ID, ROLLBACK_DELAY_MS, [this]() {
+  this->set_timeout(START_TIMEOUT_ID, REVERSE_DELAY_MS, [this]() {
     ESP_LOGD(TAG, "'%s' - Rollback.", LOG_STR_ARG(this->get_log_name()));
     const bool was_opening = this->last_operation_ == COVER_OPERATION_OPENING;
     const float rollback = was_opening ? -this->obstacle_rollback_ : this->obstacle_rollback_;
@@ -225,6 +225,19 @@ void CurrentBasedCover::start_direction_(CoverOperation dir) {
       return;  // the stop action already started a movement
   }
 
+  const uint32_t now = App.get_loop_component_start_time();
+  if (dir != COVER_OPERATION_IDLE && dir != this->last_operation_) {
+    // The motor must not be reversed at once. An interlock_wait_time of the relays does not help here: it only acts
+    // if the other relay is still on, and the stop action has switched it off.
+    const uint32_t stopped_for = now - this->start_dir_time_;
+    if (stopped_for < REVERSE_DELAY_MS) {
+      this->set_timeout(START_TIMEOUT_ID, REVERSE_DELAY_MS - stopped_for,
+                        [this, dir]() { this->start_direction_(dir); });
+      this->publish_state();  // a command may replace the waiting start, so show the standstill now
+      return;
+    }
+  }
+
   this->recompute_position_();
   TriggerTarget<> action;
   switch (dir) {
@@ -248,7 +261,6 @@ void CurrentBasedCover::start_direction_(CoverOperation dir) {
   this->stop_prev_action_();
   // Before the trigger: a command from the action starts a newer movement, which must own the action and timing
   this->prev_command_action_ = action;
-  const uint32_t now = App.get_loop_component_start_time();
   this->start_dir_time_ = now;
   this->last_recompute_time_ = now;
   action.trigger();

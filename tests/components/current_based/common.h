@@ -16,8 +16,8 @@ using cover::COVER_OPERATION_IDLE;
 using cover::COVER_OPERATION_OPENING;
 using cover::CoverOperation;
 
-// The id the cover uses for its rollback timeout
-static constexpr uint32_t ROLLBACK_TIMEOUT_ID = 0;
+// The id the cover uses for a movement that waits for its start (rollback or change of direction)
+static constexpr uint32_t START_TIMEOUT_ID = 0;
 
 // The two motor relays switched by the cover's actions, and what else the actions saw
 struct Relays {
@@ -89,7 +89,7 @@ class CurrentBasedCoverRunTest : public ::testing::Test {
     this->tick_(0);
   }
 
-  void TearDown() override { this->cancel_rollback_(); }
+  void TearDown() override { this->cancel_start_(); }
 
   void set_currents_(float open, float close) {
     this->open_sensor_.publish_state(open);
@@ -113,7 +113,7 @@ class CurrentBasedCoverRunTest : public ::testing::Test {
     call.perform();
   }
 
-  // The rollback timeout runs on the scheduler, which on the host build reads the real time (USE_NATIVE_64BIT_TIME),
+  // The timeout runs on the scheduler, which on the host build reads the real time (USE_NATIVE_64BIT_TIME),
   // so the test waits for it. The scheduler also sets the loop clock to millis().
   void run_scheduler_(uint32_t ms) {
     const uint32_t start = millis();
@@ -125,8 +125,8 @@ class CurrentBasedCoverRunTest : public ::testing::Test {
     this->now_ = millis();
   }
 
-  // Cancels a pending rollback; returns whether one was pending
-  bool cancel_rollback_() { return App.scheduler.cancel_timeout(&this->cover_, ROLLBACK_TIMEOUT_ID); }
+  // Cancels a movement that waits for its start; returns whether one was waiting
+  bool cancel_start_() { return App.scheduler.cancel_timeout(&this->cover_, START_TIMEOUT_ID); }
 
   CurrentBasedCover cover_;
   sensor::Sensor open_sensor_;
