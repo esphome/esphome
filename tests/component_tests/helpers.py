@@ -83,10 +83,8 @@ def constructed(main_cpp: str, var: str) -> str:
 
 
 def function_body(main_cpp: str, name: str) -> str:
-    """The body of the generated ``static void name(...)``."""
-    match = re.search(
-        rf"static void {name}\([^;{{]*\) \{{(.*?)\n\}}\n", main_cpp, re.DOTALL
-    )
+    """The body of the generated ``void name(...)``, static or not."""
+    match = re.search(rf"\bvoid {name}\([^;{{]*\) \{{(.*?)\n\}}\n", main_cpp, re.DOTALL)
     assert match is not None, name
     return match.group(1)
 

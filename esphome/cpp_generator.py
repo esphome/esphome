@@ -789,11 +789,104 @@ def progmem_lookup_table(
     return "\n".join(lines) + "\n"
 
 
-def _owned_static_name(owner: ID, suffix: str, type_: "MockObjClass") -> tuple[ID, str]:
+def _check_buffer_owner(owner: ID) -> None:
     if not isinstance(owner, ID) or owner.type is None:
         raise EsphomeError(f"Buffer owner '{owner}' must be the owning component's ID")
+
+
+def _owned_static_name(owner: ID, suffix: str, type_: "MockObjClass") -> tuple[ID, str]:
+    _check_buffer_owner(owner)
     base = unique_global_id(f"{owner.id}_{suffix}", type_)
     return base, _pstorage_name(owner.type, base)
+
+
+def _psram_enabled() -> bool:
+    # Same condition as the USE_PSRAM define: psram is configured and not disabled
+    return not CORE.config.get("psram", {"disabled": True}).get("disabled")
+
+
+def word_only_heap_used(*, psram: bool = False) -> bool:
+    """Whether ``word_only_buffer(..., psram=psram)`` allocates from the word-only heap."""
+    if psram and _psram_enabled():
+        return False
+    if not CORE.is_esp32:
+        return False
+    from esphome.components.esp32 import VARIANT_ESP32, get_esp32_variant
+
+    return get_esp32_variant() == VARIANT_ESP32
+
+
+def word_only_buffer(owner: ID, words: int, *, psram: bool = False) -> "MockObj":
+    """A ``uint32_t`` buffer of ``words`` words that is only ever accessed a whole word at a time.
+
+    On the original ESP32 it is ``esphome::word_only_alloc<uint32_t>(words)``, which takes the 32-bit-only
+    IRAM heap when it has room and internal DRAM otherwise; it is nullptr if both are full, which callers
+    must check. It counts as ``word_only_reserve()`` once, so emit the returned expression once (pass it to one
+    setter): every copy in the generated code allocates again. Elsewhere, or for a PSRAM buffer, it is
+    ``static_buffer(owner, uint32_t, words, psram=psram)``. ``words`` is an int, worked out in Python, so the
+    memory it takes can be counted.
+    """
+    _check_buffer_owner(owner)
+    if not isinstance(words, int):
+        raise TypeError(
+            f"word_only_buffer() takes the size in words as an int, got {words!r}"
+        )
+    # Checked before the path is chosen, so every target rejects it the same way
+    if words < 1:
+        raise ValueError(f"word_only_buffer() needs at least one word, got {words}")
+    uint32 = MockObj("uint32_t", "::")
+    if word_only_heap_used(psram=psram):
+        word_only_reserve(words * 4, psram=psram)
+        # Qualified: generated IDs share the global namespace
+        return MockObj("esphome::word_only_alloc", "::").template(uint32)(words)
+    return static_buffer(owner, uint32, words, psram=psram)
+
+
+def _word_only_features_apply(nbytes: int, count: int, psram: bool) -> bool:
+    # Checked on every platform, so a bad size fails at codegen, not after the link
+    for name, value in (("nbytes", nbytes), ("count", count)):
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise TypeError(f"{name} must be a non-negative int, got {value!r}")
+    return CORE.using_toolchain_esp_idf and word_only_heap_used(psram=psram)
+
+
+def word_only_feature(
+    define: str, nbytes: int, *, count: int = 1, psram: bool = False
+) -> None:
+    """Set ``define`` only when the IRAM left after the code holds ``count`` more ``word_only_alloc()`` blocks of
+    ``nbytes`` bytes each, after every ``word_only_reserve()`` and the features requested before it.
+
+    Native ESP-IDF builds on the original ESP32 only (not with ``psram=True`` when PSRAM is on), and always on in
+    testing mode there; never set elsewhere. The build decides from the linked firmware and rebuilds once if the
+    answer changed. Repeated calls for one define add up. C++ includes ``esphome/core/word_only_features.h``.
+
+    The code and data ``define`` gates must not change the linked IRAM use (no ``IRAM_ATTR`` code, no static IRAM
+    data): the decision is measured with the previous answer compiled in. A rebuild that breaks this only warns.
+    """
+    # The define goes through the generated header and is read back from it
+    if not isinstance(define, str) or not re.fullmatch(
+        r"[A-Za-z_][A-Za-z0-9_]*", define
+    ):
+        raise TypeError(f"define must be a C identifier, got {define!r}")
+    from esphome import word_only_features
+
+    if not _word_only_features_apply(nbytes, count, psram):
+        if CORE.using_toolchain_esp_idf and word_only_heap_used():
+            # Left out only for PSRAM: the define must stay off, whatever other requests for it say
+            word_only_features.exclude(define)
+        return
+    word_only_features.add_feature(define, nbytes, count)
+
+
+def word_only_reserve(nbytes: int, *, count: int = 1, psram: bool = False) -> None:
+    """Count ``count`` ``word_only_alloc()`` blocks of ``nbytes`` bytes each that are always allocated; they come
+    ahead of every ``word_only_feature()``. ``word_only_buffer()`` does this itself.
+    """
+    if not _word_only_features_apply(nbytes, count, psram):
+        return
+    from esphome import word_only_features
+
+    word_only_features.add_reserved(nbytes, count)
 
 
 def static_buffer(
@@ -817,8 +910,7 @@ def static_buffer(
             "A PSRAM buffer can only be aligned to 4 bytes, the heap alignment"
         )
     base, name = _owned_static_name(owner, "buffer", type_)
-    # Same condition as the USE_PSRAM define: psram is configured and not disabled
-    if psram and not CORE.config.get("psram", {"disabled": True}).get("disabled"):
+    if psram and _psram_enabled():
         return MockObj(f"psram_buffer<{type_}>({size})", ".")
     prefix = "" if align is None else f"alignas({align}) "
     CORE.add_global(RawStatement(f"{prefix}static {type_} {name}[{size}];"))
@@ -1182,6 +1274,30 @@ def new_Pvariable(id_: ID, *args: SafeExpType) -> "MockObj":
     return Pvariable(id_, rhs)
 
 
+def _function_signature(
+    name: str, return_type: SafeExpType, parameters: TemplateArgsType
+) -> str:
+    return f"{safe_exp(return_type)} {name}({ParameterListExpression(*parameters)})"
+
+
+def _add_function_body(signature: str, body: list[str | Statement]) -> None:
+    lines = indent("\n".join(map(str, body)))
+    add_global_after_includes(RawStatement(f"{signature} {{\n{lines}\n}}"))
+
+
+def define_function(
+    name: str,
+    return_type: SafeExpType,
+    parameters: TemplateArgsType,
+    body: list[str | Statement],
+) -> None:
+    """Define the declared function ``name`` after the user includes, where every id is in scope.
+
+    A name in a namespace (``my_ns::publish``) must match a header's declaration or the build fails.
+    """
+    _add_function_body(_function_signature(name, return_type, parameters), body)
+
+
 def declare_static_function(
     name: str,
     return_type: SafeExpType,
@@ -1192,14 +1308,11 @@ def declare_static_function(
 
     The body goes after the user includes, where every id is in scope.
     """
-    signature = (
-        f"static {safe_exp(return_type)} {name}({ParameterListExpression(*parameters)})"
-    )
+    signature = f"static {_function_signature(name, return_type, parameters)}"
     (add_global_ or add_global)(RawStatement(f"{signature};"))
 
     def define(body: list[str | Statement]) -> RawExpression:
-        lines = indent("\n".join(map(str, body)))
-        add_global_after_includes(RawStatement(f"{signature} {{\n{lines}\n}}"))
+        _add_function_body(signature, body)
         return RawExpression(name)
 
     return define

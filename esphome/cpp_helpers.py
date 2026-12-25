@@ -36,6 +36,7 @@ from esphome.cpp_generator import (
     add,
     add_define,
     add_global,
+    define_function,
     extern_progmem_table,
     get_variable,
     is_static_pointer,
@@ -391,6 +392,10 @@ class HubFunction:
     ``add`` in ``to_code`` and passed to the ``set_<name>_publisher()`` that ``HUB_PUBLISHER`` declares.
     A hub without items keeps ``nullptr``. ``void`` items are statements or expressions; ``bool`` items
     are expressions that all run (no short-circuit), and the function returns whether any was true.
+
+    ``direct`` names a function the hub's header declares in its namespace (``my_ns.publish_status``);
+    the items become its body and the hub calls it under ``define``. Only one hub may exist. Name
+    entities with ``parent_ref``: names of the namespace hide plain ids.
     """
 
     def __init__(
@@ -400,14 +405,18 @@ class HubFunction:
         parameters: TemplateArgsType,
         *,
         define: str | None = None,
+        direct: MockObj | None = None,
     ) -> None:
         if str(return_type) not in ("void", "bool"):
             raise ValueError(f"HubFunction '{name}' returns void or bool")
+        if direct is not None and define is None:
+            raise ValueError(f"HubFunction '{name}': direct needs a define")
         self._name = name
         self._return_type = return_type
         self._returns_bool = str(return_type) == "bool"
         self._parameters = [(type_, _arg(arg)) for type_, arg in parameters]
         self._define = define
+        self._direct = direct
 
         @coroutine_with_priority(CoroPriority.FINAL)
         async def emit_job() -> None:
@@ -450,6 +459,23 @@ class HubFunction:
             RawStatement(f"return {any_};"),
         ]
 
+    def _check_only_hub(self, hub: str) -> None:
+        """A second hub, even one without items, would publish to this one's children."""
+        if (hub_id := CORE.variable_ids.get(hub)) is None:
+            return
+        # Without template arguments, which may differ between hubs of one class
+        type_ = str(hub_id.type).partition("<")[0]
+        hubs = [
+            name
+            for name, id_ in CORE.variable_ids.items()
+            if str(id_.type).partition("<")[0] == type_
+        ]
+        if len(hubs) > 1:
+            raise ValueError(
+                f"HubFunction '{self._name}': {self._direct} serves one hub, but the "
+                f"configuration has {', '.join(hubs)}"
+            )
+
     def _emit(self) -> None:
         state = self._state()
         state.emitted = True
@@ -457,14 +483,17 @@ class HubFunction:
             add_define(self._define)
         names = _hub_function_data().names
         for hub, items in state.hubs.values():
-            name = f"esphome__{hub}__{self._name}_fn"
+            name = str(self._direct or f"esphome__{hub}__{self._name}_fn")
             if name in names:
                 raise ValueError(f"HubFunction: two functions named {name}")
             names.add(name)
-            fn = static_function(
-                name, self._return_type, self._parameters, self._body(items)
-            )
-            add(getattr(hub, f"set_{self._name}_publisher")(fn))
+            body = self._body(items)
+            if self._direct is not None:
+                self._check_only_hub(str(hub))
+                define_function(name, self._return_type, self._parameters, body)
+            else:
+                fn = static_function(name, self._return_type, self._parameters, body)
+                add(getattr(hub, f"set_{self._name}_publisher")(fn))
 
     async def publish_children(
         self,
