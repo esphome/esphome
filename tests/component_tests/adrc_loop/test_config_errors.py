@@ -8,9 +8,11 @@ import re
 import pytest
 
 from esphome.components.adrc_loop import control_loop as adrc_loop
+from esphome.config import Config
 import esphome.config_validation as cv
 from esphome.const import CONF_DELAY, CONF_ID, CONF_SENSOR, CONF_UPDATE_INTERVAL
 from esphome.core import ID
+import esphome.final_validate as fv
 
 # One ADRC loop on sensor s1 and output o1 (update_interval 1 s by default); the cases add or replace keys.
 ADRC = [
@@ -86,6 +88,10 @@ WARNINGS: dict[str, tuple[list[str], str]] = {
         [*ADRC, "delay: 16s"],
         "'response_time' 60s is short for 'delay' 16s",
     ),
+    "sensor slow": (
+        [*_without(ADRC, "sensor"), "sensor: s16"],
+        "sensor 's16' updates every 16s, which is long for 'response_time' 60s",
+    ),
 }
 
 
@@ -140,6 +146,51 @@ def test_config_warning(
     """Settings that work, but with little margin, are accepted with a warning."""
     assert read_loop(loop)
     assert message in caplog.text
+
+
+@pytest.mark.parametrize("sensor", ["s_fast", "s15", "s1", "s_action"])
+def test_no_warning_about_the_sensor(
+    sensor: str,
+    read_loop: Callable[[list[str]], bool],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Fast enough, or no interval of its own: never (s1), or published by actions only (the default would be 60s)."""
+    assert read_loop([*_without(ADRC, "sensor"), f"sensor: {sensor}"])
+    assert "updates every" not in caplog.text
+
+
+def test_sensor_of_a_chip_with_several() -> None:
+    """The interval is in the platform's entry, one level above the sensor."""
+    interval = cv.positive_time_period_milliseconds("60s")
+    full = Config()
+    full["sensor"] = [
+        {CONF_UPDATE_INTERVAL: interval, "temperature": {CONF_ID: ID("t1")}},
+        {"temperature": {CONF_ID: ID("t2")}},
+    ]
+    for i in range(2):
+        full.declare_ids.append(
+            (ID(f"t{i + 1}"), ["sensor", i, "temperature", CONF_ID])
+        )
+    token = fv.full_config.set(full)
+    try:
+        assert adrc_loop._sensor_interval(ID("t1")) == interval
+        assert adrc_loop._sensor_interval(ID("t2")) is None
+    finally:
+        fv.full_config.reset(token)
+
+
+# The same points as in test_adrc.cpp (StableAtDelayLimitWithGainTimesTwo), where the core must settle.
+@pytest.mark.parametrize(
+    ("factor", "h_wo", "slots"),
+    [(2, 0.05, 15), (2, 0.3, 1), (4, 0.05, 26), (4, 0.3, 3), (4, 0.4, 1)]
+    + [(10, 0.05, 56), (10, 0.3, 7), (10, 0.7, 2)],
+)
+def test_delay_limit_is_the_one_tested_with_the_core(
+    factor: int, h_wo: float, slots: int
+) -> None:
+    """The largest delay in whole update intervals that the table allows."""
+    limit = adrc_loop._delay_limit(factor, h_wo)
+    assert math.floor(limit * factor / h_wo + 1e-9) == slots
 
 
 # A value that an error or a warning suggests is itself valid: (loop, the key it is for, the text before the value).
@@ -358,7 +409,7 @@ def test_interval_suggestions_on_a_grid(caplog: pytest.LogCaptureFixture) -> Non
         for factor in range(2, 11):
             intervals = {"1ms"}
             for limit in (
-                adrc_loop._interpolate(adrc_loop.UNSTABLE_H_WO, factor),
+                adrc_loop._interpolate(adrc_loop.MAX_H_WO, factor),
                 adrc_loop.WARN_H_WO,
             ):
                 value = limit * response_s / factor

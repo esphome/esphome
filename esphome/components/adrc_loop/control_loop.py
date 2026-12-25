@@ -9,9 +9,14 @@ from esphome.const import (
     CONF_DELAY,
     CONF_GAIN,
     CONF_ID,
+    CONF_LAMBDA,
+    CONF_PLATFORM,
     CONF_SENSOR,
     CONF_UPDATE_INTERVAL,
+    SCHEDULER_DONT_RUN,
 )
+from esphome.core import ID, TimePeriod
+import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 from . import adrc_ns
@@ -27,20 +32,21 @@ CONF_OBSERVER_FACTOR = "observer_factor"
 
 seconds = control_loop.seconds
 
-# Stability limits by observer_factor, measured with the core in closed loop against an integrating plant. Both
-# assume that the plant reacts up to twice as strongly as `gain` says. A run counts as unstable if its oscillation
-# does not decay over hundreds of response times.
+# Largest allowed values by observer_factor, below the stability limits measured with the core in closed loop against
+# an integrating plant. Both assume that the plant reacts up to twice as strongly as `gain` says. A run counts as
+# unstable if its oscillation does not decay over hundreds of response times. To measure the dead time again, raise the
+# slots in test_adrc.cpp (StableAtDelayLimitWithGainTimesTwo) until it fails; an entry stays below the first failure.
 # - update_interval * wo, no dead time: allowed up to this. Unstable from 0.69 (observer_factor 2), 0.83 (3),
 #   0.91 (4), 0.97 (5), 1.02 (6), 1.28 (8), stable up to 1.5 at 10; held at 0.7, where the table below ends.
-UNSTABLE_H_WO = (
+MAX_H_WO = (
     (2, 0.68),
     (3, 0.7),
 )
 # - delay / response_time: allowed up to this, by observer_factor (rows) and update_interval * wo (columns), in
 #   whole update intervals. Each entry is the smallest safe value around it, so the interpolation stays safe. With
 #   the exact gain the limit is 1.3 or more.
-UNSTABLE_DELAY_H_WO = (0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7)
-UNSTABLE_DELAY = (
+DELAY_H_WO = (0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7)
+MAX_DELAY_PER_RESPONSE = (
     (2, (0.383, 0.366, 0.320, 0.262, 0.112, 0.091, 0.091, 0.091)),
     (3, (0.356, 0.356, 0.309, 0.250, 0.112, 0.091, 0.084, 0.084)),
     (4, (0.330, 0.330, 0.302, 0.250, 0.150, 0.091, 0.084, 0.084)),
@@ -52,6 +58,10 @@ UNSTABLE_DELAY = (
 # Above these the loop works, but with less margin or late: warning (for the dead time: this share of the limit).
 WARN_H_WO = 0.4
 WARN_DELAY_SHARE = 0.75
+# The sensor's own interval times wo above this: warning. The loop reuses the last value, which acts like dead time.
+# If the plant reacts twice as strongly as `gain` says, the loop oscillates without dead time from 2.1 (observer_factor
+# 2) to 2.6 (10), and from about 1 with a delay of a fifth of response_time.
+WARN_SENSOR_H_WO = 1.0
 # response_time / update_interval above this: each step changes the estimate by less than a float resolves next to the
 # measured value, so the loop settles beside the setpoint, here by roughly 0.2 % of the measured value (more for values
 # near 0 or a fast plant). Warning.
@@ -71,20 +81,12 @@ def _interpolate(points: tuple[tuple[float, float], ...], x: float) -> float:
 
 
 def _delay_limit(factor: float, h_wo: float) -> float:
-    """Limit of delay / response_time from UNSTABLE_DELAY, over observer_factor and update_interval * wo."""
+    """Limit of delay / response_time from MAX_DELAY_PER_RESPONSE, over observer_factor and update_interval * wo."""
     by_factor = tuple(
-        (f, _interpolate(tuple(zip(UNSTABLE_DELAY_H_WO, row, strict=True)), h_wo))
-        for f, row in UNSTABLE_DELAY
+        (f, _interpolate(tuple(zip(DELAY_H_WO, row, strict=True)), h_wo))
+        for f, row in MAX_DELAY_PER_RESPONSE
     )
     return _interpolate(by_factor, factor)
-
-
-def _min_response_time(delay: float, h: float, factor: float, share: float) -> float:
-    """Shortest response_time (in steps of 1 %) whose dead time limit, times share, allows delay."""
-    response = delay
-    while delay / response > share * _delay_limit(factor, h * factor / response):
-        response *= 1.01
-    return response
 
 
 def _interval(config: ConfigType) -> float:
@@ -107,11 +109,10 @@ def _delay_fits(
 
 def _min_response_ms(buffered: float, h: float, factor: float, share: float) -> int:
     """Shortest response_time in whole milliseconds that _delay_fits(): a suggestion that passes the check itself."""
-    # _min_response_time() steps by 1 % from one that does not fit, so the answer lies in (found / 1.01, found].
-    found = _min_response_time(buffered, h, factor, share)
-    low, high = math.floor(found / 1.01 * 1000.0), math.ceil(found * 1000.0)
+    low = math.floor(buffered * 1000.0)  # does not fit: every limit is below 1
+    high = 2 * low + 1
     while not _delay_fits(buffered, h, factor, share, high / 1000.0):
-        high += 1
+        low, high = high, 2 * high
     while high - low > 1:
         middle = (low + high) // 2
         if _delay_fits(buffered, h, factor, share, middle / 1000.0):
@@ -126,13 +127,18 @@ def _ms_at_least(value: float) -> int:
     return -(-round(value * 1e6) // 1000)
 
 
-def _validate_adrc(config: ConfigType) -> ConfigType:
+def _name(config: ConfigType) -> str:
+    """The loop in a log message: its id, or without one its sensor."""
+    return config[CONF_ID].id if config[CONF_ID].is_manual else config[CONF_SENSOR]
+
+
+def _check_interval(config: ConfigType) -> None:
+    """Checks update_interval against response_time and observer_factor."""
     h = _interval(config)
     factor = config[CONF_OBSERVER_FACTOR]
     response = seconds(config[CONF_RESPONSE_TIME])
     wo = factor / response
-    name = config[CONF_ID].id if config[CONF_ID].is_manual else config[CONF_SENSOR]
-    limit = _interpolate(UNSTABLE_H_WO, factor)
+    limit = _interpolate(MAX_H_WO, factor)
     # The interval limits in whole milliseconds, as their suggestions: with response_time 100s and observer_factor 4
     # the limit is 17.5s, and 17.5s passes (in float, 17.5 * 0.04 is a little above 0.7).
     max_ms = control_loop.ms_at_most(limit / wo)
@@ -162,7 +168,7 @@ def _validate_adrc(config: ConfigType) -> ConfigType:
         )
         _LOGGER.warning(
             "control_loop (%s): '%s' %gs is long for '%s' %gs, the loop reacts late; %s is recommended",
-            name,
+            _name(config),
             CONF_UPDATE_INTERVAL,
             h,
             CONF_RESPONSE_TIME,
@@ -174,15 +180,20 @@ def _validate_adrc(config: ConfigType) -> ConfigType:
         _LOGGER.warning(
             "control_loop (%s): '%s' %gs is very short for '%s' %gs, the loop loses precision; at least %s is "
             "recommended",
-            name,
+            _name(config),
             CONF_UPDATE_INTERVAL,
             h,
             CONF_RESPONSE_TIME,
             response,
             control_loop.ms_text(min_ms),
         )
-    if CONF_DELAY not in config:
-        return config
+
+
+def _check_delay(config: ConfigType) -> None:
+    """Checks delay against update_interval, response_time and observer_factor."""
+    h = _interval(config)
+    factor = config[CONF_OBSERVER_FACTOR]
+    response = seconds(config[CONF_RESPONSE_TIME])
     slots = _delay_slots(config)
     if slots < 1:
         raise cv.Invalid(
@@ -199,7 +210,7 @@ def _validate_adrc(config: ConfigType) -> ConfigType:
     if not math.isclose(buffered, seconds(config[CONF_DELAY]), abs_tol=5e-4):
         _LOGGER.info(
             "control_loop (%s): '%s' %gs is rounded to %d update intervals (%gs)",
-            name,
+            _name(config),
             CONF_DELAY,
             seconds(config[CONF_DELAY]),
             slots,
@@ -220,7 +231,7 @@ def _validate_adrc(config: ConfigType) -> ConfigType:
         _LOGGER.warning(
             "control_loop (%s): '%s' %gs is short for '%s' %gs, which leaves little room for a wrong '%s'; "
             "at least %s is recommended",
-            name,
+            _name(config),
             CONF_RESPONSE_TIME,
             response,
             CONF_DELAY,
@@ -230,6 +241,12 @@ def _validate_adrc(config: ConfigType) -> ConfigType:
                 _min_response_ms(buffered, h, factor, WARN_DELAY_SHARE)
             ),
         )
+
+
+def _validate_adrc(config: ConfigType) -> ConfigType:
+    _check_interval(config)
+    if CONF_DELAY in config:
+        _check_delay(config)
     return config
 
 
@@ -256,7 +273,47 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-FINAL_VALIDATE_SCHEMA = control_loop.final_validate
+def _sensor_interval(sensor_id: ID) -> TimePeriod | None:
+    """How often the sensor publishes by itself; None if its configuration does not say (it publishes on events)."""
+    full_config = fv.full_config.get()
+    path = full_config.get_path_for_id(sensor_id)[:-1]
+    # A sensor of a chip with several has the interval one level up, in the platform's entry.
+    while len(path) >= 2:
+        config = full_config.get_config_for_path(path)
+        if isinstance(config, dict) and CONF_UPDATE_INTERVAL in config:
+            if config.get(CONF_PLATFORM) == "template" and CONF_LAMBDA not in config:
+                return None  # published by actions; its interval does nothing
+            interval = config[CONF_UPDATE_INTERVAL]
+            never = interval.total_milliseconds == SCHEDULER_DONT_RUN
+            return None if never else interval
+        path = path[:-1]
+    return None
+
+
+def _final_validate(config: ConfigType) -> None:
+    control_loop.final_validate(config)
+    interval = _sensor_interval(config[CONF_SENSOR])
+    if interval is None:
+        return
+    response = seconds(config[CONF_RESPONSE_TIME])
+    limit = WARN_SENSOR_H_WO * response / config[CONF_OBSERVER_FACTOR]
+    # A warning only: filters can make the sensor publish at other times.
+    if interval.total_milliseconds > (max_ms := control_loop.ms_at_most(limit)):
+        _LOGGER.warning(
+            "control_loop (%s): sensor '%s' updates every %gs, which is long for '%s' %gs, the loop can oscillate; "
+            "%s is recommended",
+            _name(config),
+            config[CONF_SENSOR],
+            seconds(interval),
+            CONF_RESPONSE_TIME,
+            response,
+            f"an '{CONF_UPDATE_INTERVAL}' of the sensor of at most {control_loop.ms_text(max_ms)}"
+            if max_ms >= 1
+            else f"a longer '{CONF_RESPONSE_TIME}'",
+        )
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config: ConfigType) -> None:

@@ -430,7 +430,7 @@ TEST(ADRCTest, StableAtStepLimitWithWrongB0) {
   EXPECT_NEAR(y_max, 65.0, 1e-2);
 }
 
-// The update interval limit of the YAML checks (UNSTABLE_H_WO in control_loop.py) assumes the plant reacts up to
+// The update interval limit of the YAML checks (MAX_H_WO in control_loop.py) assumes the plant reacts up to
 // twice as strongly as b0 says: at h * wo = 0.68 (wo = 2 * wc) and 0.7 (wo = 4 * wc) that loop must settle.
 TEST(ADRCTest, StableAtIntervalLimitWithGainTimesTwo) {
   for (float factor : {2.0f, 4.0f}) {
@@ -446,6 +446,35 @@ TEST(ADRCTest, StableAtIntervalLimitWithGainTimesTwo) {
     }
     EXPECT_NEAR(y_min, 65.0, 1e-2);
     EXPECT_NEAR(y_max, 65.0, 1e-2);
+  }
+}
+
+// The dead time limits of the YAML checks (MAX_DELAY_PER_RESPONSE in control_loop.py): the largest delay they allow at
+// corners and in the middle of the table, for a plant that reacts twice as strongly as b0 says. test_config_errors.py
+// checks that these are the slots the table gives.
+TEST(ADRCTest, StableAtDelayLimitWithGainTimesTwo) {
+  struct Point {
+    float factor, h_wo;
+    uint16_t slots;
+  };
+  for (const Point &k : {Point{2.0f, 0.05f, 15}, Point{2.0f, 0.3f, 1}, Point{4.0f, 0.05f, 26}, Point{4.0f, 0.3f, 3},
+                         Point{4.0f, 0.4f, 1}, Point{10.0f, 0.05f, 56}, Point{10.0f, 0.3f, 7}, Point{10.0f, 0.7f, 2}}) {
+    const float wc = k.h_wo / k.factor;  // steps of 1 s
+    TestADRC c(1.0f, wc, k.h_wo, k.slots);
+    c.set_output_limits(-1e30f, 1e30f);  // linear: a limit would hide growth
+    c.track(1.0f, 0.0f, 0.0f, 1.0f, true);
+    Plant p(1.0f, 0.0f, 2.0f, k.slots, 0.0f);
+    const int steps = static_cast<int>(2000.0f / wc);
+    float middle = 0.0f, late = 0.0f;
+    for (int i = 0; i < steps; i++) {
+      p.step(c.update(p.y, 0.0f, 1.0f, true), 1.0f);
+      if (i >= steps * 4 / 10 && i < steps / 2)
+        middle = std::fmax(middle, std::fabs(p.y));
+      if (i >= steps * 9 / 10)
+        late = std::fmax(late, std::fabs(p.y));
+    }
+    EXPECT_TRUE(late < 0.5f * middle || late < 1e-6f)
+        << "observer_factor " << k.factor << ", h * wo " << k.h_wo << ": " << middle << " -> " << late;
   }
 }
 
