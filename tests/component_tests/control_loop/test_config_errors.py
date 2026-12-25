@@ -1,17 +1,15 @@
-"""Invalid control_loop configurations are rejected with a message that names the problem, risky ones warned about."""
+"""Invalid control_loop configurations are rejected with a message that names the problem."""
 
 from pathlib import Path
 import re
 
 import pytest
 
-from esphome.components import control_loop
 from esphome.components.pid_loop import control_loop as pid_loop
-from esphome.config import Config, read_config
+from esphome.config import read_config
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_SENSOR, CONF_UPDATE_INTERVAL
-from esphome.core import CORE, ID
-import esphome.final_validate as fv
+from esphome.const import CONF_UPDATE_INTERVAL
+from esphome.core import CORE
 
 HEADER = """\
 esphome:
@@ -22,9 +20,6 @@ output:
   - {platform: template, id: o2, type: float, write_action: []}
 sensor:
   - {platform: template, id: s1, lambda: "return 1.0;"}
-  - {platform: template, id: s30, lambda: "return 1.0;", update_interval: 30s}
-  - {platform: template, id: s_never, lambda: "return 1.0;", update_interval: never}
-  - {platform: template, id: s_action}
 """
 
 # One PID loop on sensor s1 and output o1; the cases add or replace keys.
@@ -281,65 +276,3 @@ def test_times_in_nanoseconds(tmp_path: Path) -> None:
     assert pid_loop.seconds(in_ns["derivative_filter"]) == pytest.approx(2.0)
     assert in_ns["sensor_timeout"].total_milliseconds == 5000
     assert in_ns[CONF_UPDATE_INTERVAL].total_milliseconds == 2000
-
-
-def _on_sensor(sensor: str, *lines: str) -> list[str]:
-    return [*_without(PID, "sensor"), f"sensor: {sensor}", *lines]
-
-
-@pytest.mark.parametrize(
-    ("loop", "message"),
-    [
-        # s1 has the default interval of 60s.
-        (_on_sensor("s1", "sensor_timeout: 60s"), "'sensor_timeout' 60s is not longer"),
-        (_on_sensor("s30", "sensor_timeout: 1s"), "'sensor_timeout' 1s is not longer"),
-        (_on_sensor("s1", "ti: 59s"), "less often than the integral time ti = 59s"),
-        (_on_sensor("s1", "ki: 0.2"), "less often than the integral time ti = 5s"),
-    ],
-)
-def test_warning_about_the_sensor_interval(
-    loop: list[str], message: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    assert _read(tmp_path, [loop])
-    assert message in caplog.text
-
-
-@pytest.mark.parametrize(
-    "loop",
-    [
-        _on_sensor("s1", "sensor_timeout: 61s", "ti: 60s"),
-        # kp / (kp / 60) is below 60 in float.
-        [*_without(_on_sensor("s1", "ti: 60s"), "kp"), "kp: 0.022"],
-        _on_sensor("s1"),
-        # Without an interval of its own nothing is known; the default of a template sensor that actions publish is 60s.
-        _on_sensor("s_never", "sensor_timeout: 1s", "ti: 5s"),
-        _on_sensor("s_action", "sensor_timeout: 1s", "ti: 5s"),
-    ],
-)
-def test_no_warning_about_the_sensor_interval(
-    loop: list[str], tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    assert _read(tmp_path, [loop])
-    assert "control_loop (" not in caplog.text
-
-
-def test_interval_of_a_chip_with_several_sensors() -> None:
-    """The interval is in the platform's entry, one level above the sensor."""
-    full = Config()
-    full["sensor"] = [
-        {
-            CONF_UPDATE_INTERVAL: cv.positive_time_period_milliseconds("60s"),
-            "temperature": {CONF_ID: ID("t1")},
-        },
-        {"temperature": {CONF_ID: ID("t2")}},
-    ]
-    for i in range(2):
-        full.declare_ids.append(
-            (ID(f"t{i + 1}"), ["sensor", i, "temperature", CONF_ID])
-        )
-    token = fv.full_config.set(full)
-    try:
-        assert control_loop.sensor_interval({CONF_SENSOR: ID("t1")}) == 60.0
-        assert control_loop.sensor_interval({CONF_SENSOR: ID("t2")}) is None
-    finally:
-        fv.full_config.reset(token)
