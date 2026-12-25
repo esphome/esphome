@@ -117,5 +117,5 @@ def test_dual_port_refuses_a_request_too_large_for_the_full_speed_port(
     set_variant(set_core_config, VARIANT_ESP32P4, IDF_6_0)
     usb_host.CONFIG_SCHEMA({usb_host.CONF_DUAL_PORT: True})
     usb_host.request_periodic_fifo(in_bytes=1023, out_bytes=600)
-    with pytest.raises(cv.Invalid, match="full-speed controller"):
+    with pytest.raises(cv.Invalid, match="full-speed controller.*remove 'dual_port'"):
         usb_host.port_fifo_splits()

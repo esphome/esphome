@@ -214,7 +214,7 @@ def _bias_option() -> str | None:
 
 
 def _split_for(
-    geometry: FifoGeometry, controller: str, requested: list[int]
+    geometry: FifoGeometry, controller: str, requested: list[int], hint: str = ""
 ) -> tuple[int, int, int] | None:
     """(RX, NPTX, PTX) lines on one controller for the requests, or None when its default split fits them."""
     in_bytes, out_bytes = requested
@@ -235,7 +235,7 @@ def _split_for(
     if spare < 0:
         raise cv.Invalid(
             f"The requested USB packets need {(rx + ptx + geometry.nptx) * FIFO_LINE_BYTES} bytes of USB FIFO, "
-            f"but {controller} has {geometry.usable * FIFO_LINE_BYTES} usable"
+            f"but {controller} has {geometry.usable * FIFO_LINE_BYTES} usable{hint}"
         )
     # Devices may declare a larger max packet size, so the requested directions share the rest
     if in_bytes and out_bytes:
@@ -282,6 +282,8 @@ def port_fifo_splits() -> tuple[tuple[int, int, int] | None, ...]:
             FIFO_GEOMETRY_FULL_SPEED,
             "the ESP32-P4's full-speed controller",
             requested,
+            f". With '{CONF_DUAL_PORT}' a device can be on either port: use a smaller audio format, or remove "
+            f"'{CONF_DUAL_PORT}' to use only the high-speed port",
         ),
     )
 
@@ -341,7 +343,7 @@ def _validate_ports(config: ConfigType) -> ConfigType:
             f"'{CONF_FULL_SPEED_ONLY}' applies to the high-speed port, not to '{CONF_JTAG_PORT}'; "
             f"add '{CONF_DUAL_PORT}: true' to run both ports"
         )
-    # The FIFO is sized for the controller jtag_port selects, or left to the library with two ports
+    # The FIFO is sized for the controller jtag_port selects, or for each controller with dual_port
     data = CORE.data.setdefault(DOMAIN, {})
     data[CONF_JTAG_PORT] = config[CONF_JTAG_PORT]
     data[CONF_DUAL_PORT] = config[CONF_DUAL_PORT]
