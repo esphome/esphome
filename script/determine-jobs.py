@@ -1000,12 +1000,13 @@ def windows_build_matrix(
     ]
 
 
-# Files every C++ unit test build uses, besides esphome/core
-CPP_UNIT_TEST_INFRASTRUCTURE_FILES = frozenset(
+# Files every C++ unit test build uses
+CPP_TEST_INFRASTRUCTURE_FILES = frozenset(
     {
         "script/build_helpers.py",
         "script/cpp_unit_test.py",
         "tests/components/main.cpp",
+        "tests/testing_helpers.py",
     }
 )
 
@@ -1013,7 +1014,7 @@ CPP_UNIT_TEST_INFRASTRUCTURE_FILES = frozenset(
 def _cpp_unit_test_infra_changed(files: list[str]) -> bool:
     # A header directly in tests/components goes into every test build
     return any(
-        f in CPP_UNIT_TEST_INFRASTRUCTURE_FILES
+        f in CPP_TEST_INFRASTRUCTURE_FILES
         or (
             f.startswith("tests/components/") and f.count("/") == 2 and f.endswith(".h")
         )
@@ -1031,10 +1032,9 @@ def determine_cpp_unit_tests(
 
     C++ unit tests will run when any of the following conditions are met:
 
-    1. Any core C++ or Python files changed (esphome/core/*), or the test
-       build itself (build_helpers.py, cpp_unit_test.py, main.cpp or a shared
-       header directly in tests/components/), in which case all cpp unit
-       tests run.
+    1. Any core C++ or Python files changed (esphome/core/*), a file every test
+       build uses (CPP_TEST_INFRASTRUCTURE_FILES) or a shared header directly in
+       tests/components/, in which case all cpp unit tests run.
     2. A test file for a component changed, which triggers tests for that
        component.
     3. The code for a component changed, which triggers tests for that
