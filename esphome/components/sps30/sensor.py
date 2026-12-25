@@ -36,6 +36,17 @@ SPS30Component = sps30_ns.class_(
 CONF_AUTO_CLEANING_INTERVAL = "auto_cleaning_interval"
 CONF_IDLE_INTERVAL = "idle_interval"
 
+
+def auto_cleaning_interval(value):
+    """Validate the auto cleaning interval, in whole seconds.
+
+    `never` (or 0s) sets the interval to 0, which disables auto cleaning.
+    """
+    if isinstance(value, str) and value.lower() == "never":
+        return cv.TimePeriodSeconds(seconds=0)
+    return cv.positive_time_period_seconds(value)
+
+
 CONFIG_SCHEMA = (
     cv.Schema(
         {
@@ -90,7 +101,7 @@ CONFIG_SCHEMA = (
                 accuracy_decimals=0,
                 state_class=STATE_CLASS_MEASUREMENT,
             ),
-            cv.Optional(CONF_AUTO_CLEANING_INTERVAL): cv.update_interval,
+            cv.Optional(CONF_AUTO_CLEANING_INTERVAL): auto_cleaning_interval,
             cv.Optional(CONF_IDLE_INTERVAL): cv.update_interval,
         }
     )
@@ -116,8 +127,7 @@ async def to_code(config: ConfigType) -> None:
     )
 
     if (interval := config.get(CONF_AUTO_CLEANING_INTERVAL)) is not None:
-        # The sensor takes the interval in seconds
-        cg.add(var.set_auto_cleaning_interval(interval.total_milliseconds // 1000))
+        cg.add(var.set_auto_cleaning_interval(interval.total_seconds))
 
     cg.add_optional(var.set_idle_interval, config.get(CONF_IDLE_INTERVAL))
 

@@ -51,6 +51,16 @@ CONF_ACCELERATION_MODE = "acceleration_mode"
 CONF_AUTO_CLEANING_INTERVAL = "auto_cleaning_interval"
 
 
+def auto_cleaning_interval(value):
+    """Validate the auto cleaning interval, in whole seconds.
+
+    `never` (or 0s) sets the interval to 0, which disables auto cleaning.
+    """
+    if isinstance(value, str) and value.lower() == "never":
+        return cv.TimePeriodSeconds(seconds=0)
+    return cv.positive_time_period_seconds(value)
+
+
 ACCELERATION_MODES = {
     "low": RhtAccelerationMode.LOW_ACCELERATION,
     "medium": RhtAccelerationMode.MEDIUM_ACCELERATION,
@@ -129,7 +139,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_PM_10_0): sensor.sensor_schema(
                 kind=sensor.PM10, accuracy_decimals=2
             ),
-            cv.Optional(CONF_AUTO_CLEANING_INTERVAL): cv.update_interval,
+            cv.Optional(CONF_AUTO_CLEANING_INTERVAL): auto_cleaning_interval,
             cv.Optional(CONF_VOC_INDEX): _gas_sensor(
                 index_offset=100,
                 learning_time_offset=12,
@@ -184,8 +194,7 @@ async def to_code(config: ConfigType) -> None:
             cg.add(getattr(var, funcName)(cfg))
 
     if (interval := config.get(CONF_AUTO_CLEANING_INTERVAL)) is not None:
-        # The sensor takes the interval in seconds
-        cg.add(var.set_auto_cleaning_interval(interval.total_milliseconds // 1000))
+        cg.add(var.set_auto_cleaning_interval(interval.total_seconds))
     cg.add_optional(var.set_model, config.get(CONF_MODEL))
     if config[CONF_STORE_BASELINE] and CONF_VOC_INDEX in config:
         cg.add_define("USE_SEN5X_PREFERENCES")

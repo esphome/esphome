@@ -24,3 +24,7 @@ sensor:
   - platform: sps30
     id: default_interval
     address: 0x6C
+  - platform: sps30
+    id: never_clean
+    address: 0x6D
+    auto_cleaning_interval: never

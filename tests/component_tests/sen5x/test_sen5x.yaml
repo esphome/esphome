@@ -24,3 +24,7 @@ sensor:
   - platform: sen5x
     id: default_interval
     address: 0x6C
+  - platform: sen5x
+    id: never_clean
+    address: 0x6D
+    auto_cleaning_interval: never
