@@ -68,8 +68,7 @@ void MicroWakeWord::stop_playback_() {
   this->playback_matched_ = false;
   this->playback_failed_ = false;
   this->playback_above_ = false;
-  this->ignoring_playback_ = false;
-  this->holding_detection_ = false;
+  this->playback_detection_ = {};
 
   // Drain any callback already in progress before discarding the partial block and queue.
   LockGuard lock(this->capture_mutex_);
@@ -127,8 +126,7 @@ void MicroWakeWord::process_playback_(uint32_t microphone_ms) {
       this->playback_above_ = above;
     }
   }
-  // A delayed reference can catch up to the first detection even if it always trails the microphone.
-  const uint32_t target_ms = this->holding_detection_ ? this->hold_since_ms_ : microphone_ms;
+  const uint32_t target_ms = this->playback_detection_.target_ms(microphone_ms);
   const bool queued_behind =
       xQueuePeek(this->playback_queue_, &block, 0) == pdTRUE && static_cast<int32_t>(block.time_ms - target_ms) <= 0;
   // A failed reference never matches, so there is nothing to wait for.

@@ -4,6 +4,9 @@
 
 #include "preprocessor_settings.h"
 #include "streaming_model.h"
+#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
+#include "playback_detection.h"
+#endif
 
 #include "esphome/components/microphone/microphone_source.h"
 #include "esphome/components/ring_buffer/ring_buffer.h"
@@ -196,13 +199,11 @@ class MicroWakeWord final : public Component
   uint32_t matched_ms_{};
   uint32_t playback_window_ms_{};
   bool playback_matched_{};
-  bool ignoring_playback_{};
   bool playback_above_{};
   bool playback_failed_{};
   // Whether the reference has caught up with the microphone, so a target detection can be decided.
   bool playback_current_{};
-  bool holding_detection_{};
-  uint32_t hold_since_ms_{};
+  PlaybackDetection playback_detection_;
   // End of the newest reference block received, queued or skipped as silence.
   std::atomic<uint32_t> playback_received_ms_{};
   std::atomic<uint32_t> playback_dropped_{};

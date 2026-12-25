@@ -31,11 +31,6 @@ static const ssize_t DETECTION_QUEUE_LENGTH = 5;
 
 static const size_t DATA_TIMEOUT_MS = 50;
 
-#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
-// Longest a target detection waits for the playback reference to reach its capture time.
-static constexpr uint32_t PLAYBACK_HOLD_MAX_MS = 100;
-#endif
-
 #if defined(CONFIG_IDF_TARGET_ESP32P4) || defined(USE_MICRO_WAKE_WORD_PLAYBACK)
 // Allow for the P4 optimized kernels or the additional playback inference call frames.
 static const uint32_t INFERENCE_TASK_STACK_SIZE = 8192;
@@ -668,40 +663,31 @@ void MicroWakeWord::process_probabilities_() {
     if (model->get_unprocessed_probability_status()) {
       // Only detect wake words if there is a new probability since the last check
       DetectionEvent wake_word_state = model->determine_detected();
+#ifdef USE_MICRO_WAKE_WORD_VAD
+      wake_word_state.blocked_by_vad = !vad_state.detected;
+#endif
 #ifdef USE_MICRO_WAKE_WORD_PLAYBACK
       if (model == this->playback_target_ && this->playback_queue_ != nullptr) {
-        if (!wake_word_state.detected) {
-          this->ignoring_playback_ = false;
-          this->holding_detection_ = false;
-        } else if (this->ignoring_playback_) {
-          continue;
-        } else {
-          const uint32_t age_ms = this->microphone_ms_ - this->matched_ms_;
-          if (this->playback_matched_ && age_ms <= this->playback_window_ms_) {
-            // Ignore this activation until it falls below threshold. Resetting the
-            // microphone model here would apply its cooldown to the user's next word.
-            this->ignoring_playback_ = true;
-            this->holding_detection_ = false;
+        const uint32_t age_ms = this->microphone_ms_ - this->matched_ms_;
+        const bool matched = this->playback_matched_ && age_ms <= this->playback_window_ms_;
+        switch (this->playback_detection_.process(wake_word_state, this->microphone_ms_, matched,
+                                                  this->playback_current_)) {
+          case PlaybackDetection::Result::SKIP:
+            continue;
+          case PlaybackDetection::Result::REJECT:
             ESP_LOGD(TAG, "Ignoring '%s' from playback (%" PRIu32 " ms)", wake_word_state.wake_word->c_str(), age_ms);
             continue;
-          }
-          if (!this->playback_current_) {
-            // The reference trails playback, so its match for this echo may not have arrived yet.
-            if (!this->holding_detection_) {
-              this->holding_detection_ = true;
-              this->hold_since_ms_ = this->microphone_ms_;
-            }
-            if (this->microphone_ms_ - this->hold_since_ms_ < PLAYBACK_HOLD_MAX_MS)
-              continue;
+          case PlaybackDetection::Result::TIMEOUT:
             ESP_LOGD(TAG, "Playback reference is late, accepting '%s'", wake_word_state.wake_word->c_str());
-          }
-          this->holding_detection_ = false;
+            break;
+          case PlaybackDetection::Result::ACCEPT:
+            break;
         }
       }
 #endif
       if (wake_word_state.detected) {
 #ifdef USE_MICRO_WAKE_WORD_VAD
-        if (vad_state.detected) {
+        if (!wake_word_state.blocked_by_vad) {
 #endif
           xQueueSend(this->detection_queue_, &wake_word_state, portMAX_DELAY);
 
@@ -711,7 +697,6 @@ void MicroWakeWord::process_probabilities_() {
           model->reset_probabilities();
 #ifdef USE_MICRO_WAKE_WORD_VAD
         } else {
-          wake_word_state.blocked_by_vad = true;
           xQueueSend(this->detection_queue_, &wake_word_state, portMAX_DELAY);
         }
 #endif

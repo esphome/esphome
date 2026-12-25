@@ -1,0 +1,70 @@
+#ifdef USE_HOST
+#include <gtest/gtest.h>
+
+#include "esphome/core/helpers.h"
+#include "esphome/core/preferences.h"
+
+#define USE_ESP32
+#include "esphome/components/micro_wake_word/playback_detection.h"
+
+namespace esphome::micro_wake_word::testing {
+using Result = PlaybackDetection::Result;
+
+TEST(PlaybackDetectionTest, DelayedReferenceCatchesUpToTheFirstPositiveScore) {
+  for (uint32_t start : {1000U, UINT32_MAX - 15}) {
+    PlaybackDetection detection;
+    for (uint32_t delay : {0U, 30U, 60U}) {
+      const uint32_t now = start + delay;
+      const uint32_t received = now - 40;
+      EXPECT_EQ(detection.target_ms(now), start);
+      const bool current = static_cast<int32_t>(received - detection.target_ms(now)) >= 0;
+      DetectionEvent event{};
+      event.detected = delay == 0;
+      event.average_probability = delay == 0 ? 200 : 0;
+      EXPECT_EQ(detection.process(event, now, false, current), delay == 60 ? Result::ACCEPT : Result::SKIP);
+      if (delay == 60) {
+        EXPECT_TRUE(event.detected);
+        EXPECT_EQ(event.average_probability, 200);
+      }
+    }
+    EXPECT_EQ(detection.target_ms(start + 90), start + 90);
+  }
+}
+
+TEST(PlaybackDetectionTest, StalledReferenceReturnsOriginalVadDecisionOnce) {
+  for (bool blocked : {false, true}) {
+    PlaybackDetection detection;
+    DetectionEvent event{};
+    event.detected = true;
+    event.blocked_by_vad = blocked;
+    ASSERT_EQ(detection.process(event, 1000, false, false), Result::SKIP);
+    event.detected = false;
+    event.blocked_by_vad = !blocked;
+    EXPECT_EQ(detection.process(event, 1099, false, false), Result::SKIP);
+    EXPECT_EQ(detection.process(event, 1100, false, false), Result::TIMEOUT);
+    EXPECT_TRUE(event.detected);
+    EXPECT_EQ(event.blocked_by_vad, blocked);
+    event.detected = false;
+    EXPECT_EQ(detection.process(event, 1130, false, true), Result::SKIP);
+  }
+}
+
+TEST(PlaybackDetectionTest, DelayedEchoVetoEndsWhenTheScoreFalls) {
+  for (bool still_positive : {false, true}) {
+    PlaybackDetection detection;
+    DetectionEvent event{};
+    event.detected = true;
+    ASSERT_EQ(detection.process(event, 1000, false, false), Result::SKIP);
+    event.detected = still_positive;
+    EXPECT_EQ(detection.process(event, 1030, true, true), Result::REJECT);
+    if (still_positive) {
+      EXPECT_EQ(detection.process(event, 1060, false, true), Result::SKIP);
+      event.detected = false;
+      EXPECT_EQ(detection.process(event, 1090, false, true), Result::SKIP);
+    }
+    event.detected = true;
+    EXPECT_EQ(detection.process(event, 1120, false, true), Result::ACCEPT);
+  }
+}
+}  // namespace esphome::micro_wake_word::testing
+#endif

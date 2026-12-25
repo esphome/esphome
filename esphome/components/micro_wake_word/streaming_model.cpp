@@ -367,7 +367,7 @@ void WakeWordModel::set_enabled_(bool enabled) {
 }
 
 DetectionEvent WakeWordModel::determine_detected() {
-  DetectionEvent detection_event;
+  DetectionEvent detection_event{};
   detection_event.wake_word = &this->wake_word_;
   detection_event.id = &this->id_;
   detection_event.max_probability = 0;

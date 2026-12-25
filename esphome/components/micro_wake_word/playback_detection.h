@@ -1,0 +1,50 @@
+#pragma once
+
+#ifdef USE_ESP32
+#include "streaming_model.h"
+
+namespace esphome::micro_wake_word {
+
+class PlaybackDetection {
+ public:
+  enum class Result : uint8_t { SKIP, REJECT, ACCEPT, TIMEOUT };
+
+  // The reference can catch up to the first detection even if it always trails the microphone.
+  uint32_t target_ms(uint32_t now_ms) const { return this->held_.detected ? this->since_ms_ : now_ms; }
+
+  Result process(DetectionEvent &event, uint32_t now_ms, bool matched, bool current) {
+    if (this->ignoring_) {
+      this->ignoring_ = event.detected;
+      return Result::SKIP;
+    }
+    if (!event.detected && !this->held_.detected)
+      return Result::SKIP;
+    if (matched) {
+      // Suppress the rest of the echo without applying the model cooldown to the next word.
+      this->ignoring_ = event.detected;
+      this->held_.detected = false;
+      return Result::REJECT;
+    }
+    if (!current && !this->held_.detected) {
+      // The microphone score and VAD can both fall before the reference arrives.
+      this->held_ = event;
+      this->since_ms_ = now_ms;
+    }
+    if (!current && now_ms - this->since_ms_ < HOLD_MAX_MS)
+      return Result::SKIP;
+    if (this->held_.detected) {
+      event = this->held_;
+      this->held_.detected = false;
+    }
+    return current ? Result::ACCEPT : Result::TIMEOUT;
+  }
+
+ protected:
+  static constexpr uint32_t HOLD_MAX_MS = 100;
+  DetectionEvent held_{};
+  uint32_t since_ms_{};
+  bool ignoring_{};
+};
+
+}  // namespace esphome::micro_wake_word
+#endif
