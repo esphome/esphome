@@ -40,6 +40,8 @@ lr1110_ns = cg.esphome_ns.namespace("lr1110")
 LR1110 = lr1110_ns.class_("LR1110", cg.Component, spi.SPIDevice)
 
 MAX_PACKET_SIZE = 255
+# The radio counts 24 bits of 1/32768 s
+MAX_TRANSMIT_TIMEOUT_MS = 0xFFFFFF * 1000 // 32768
 
 # Name: (register value, Hz)
 BANDWIDTHS = {
@@ -92,6 +94,21 @@ def airtime_ms(config: ConfigType, length: int) -> float:
         + blocks * (CODING_RATES[config[CONF_CODING_RATE]] + 4)
     )
     return symbols * 2**sf / bandwidth * 1000
+
+
+def transmit_timeout_ms(config: ConfigType) -> int:
+    """A fifth more than the longest packet takes."""
+    return math.ceil(airtime_ms(config, MAX_PACKET_SIZE) * 1.2) + 50
+
+
+def validate_transmit_timeout(config: ConfigType) -> ConfigType:
+    if transmit_timeout_ms(config) > MAX_TRANSMIT_TIMEOUT_MS:
+        raise cv.Invalid(
+            "Sending the longest packet would take longer than the radio allows; use a shorter preamble, "
+            "a lower spreading factor or a higher bandwidth",
+            path=[CONF_PREAMBLE_SIZE],
+        )
+    return config
 
 
 def validate_raw_data(value: Any) -> bytes | list[int]:
@@ -148,6 +165,11 @@ CONFIG_SCHEMA = (
     .extend({cv.Optional(CONF_ON_PACKET): automation.validate_automation(single=True)})
     .extend(cv.COMPONENT_SCHEMA)
     .extend(spi.spi_device_schema(True, 8e6, "mode0"))
+    .add_extra(validate_transmit_timeout)
+)
+
+FINAL_VALIDATE_SCHEMA = spi.final_validate_device_schema(
+    DOMAIN, require_miso=True, require_mosi=True
 )
 
 
@@ -174,12 +196,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_pa_power(config[CONF_PA_POWER]))
     cg.add(var.set_rx_start(config[CONF_RX_START]))
     cg.add(var.set_rx_boosted_gain(config[CONF_RX_BOOSTED_GAIN]))
-    # A fifth more than the longest packet takes
-    cg.add(
-        var.set_transmit_timeout(
-            math.ceil(airtime_ms(config, MAX_PACKET_SIZE) * 1.2) + 50
-        )
-    )
+    cg.add(var.set_transmit_timeout(transmit_timeout_ms(config)))
     if (voltage := config[CONF_TCXO_VOLTAGE]) != TCXO_NONE:
         steps = config[CONF_TCXO_DELAY].total_microseconds * 32768 // 1000000
         cg.add(var.set_tcxo(TCXO_VOLTAGES[voltage], steps))

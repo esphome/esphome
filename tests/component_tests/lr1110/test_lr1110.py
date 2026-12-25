@@ -9,7 +9,23 @@ from esphome.components.const import (
     CONF_PREAMBLE_SIZE,
     CONF_SPREADING_FACTOR,
 )
-from esphome.components.lr1110 import airtime_ms, low_data_rate
+from esphome.components.lr1110 import (
+    airtime_ms,
+    low_data_rate,
+    validate_transmit_timeout,
+)
+import esphome.config_validation as cv
+from esphome.types import ConfigType
+
+
+def _config(spreading_factor: int, **changes: int | str) -> ConfigType:
+    return {
+        CONF_BANDWIDTH: "125_0kHz",
+        CONF_CODING_RATE: "CR_4_5",
+        CONF_CRC_ENABLE: True,
+        CONF_PREAMBLE_SIZE: 8,
+        CONF_SPREADING_FACTOR: spreading_factor,
+    } | changes
 
 
 @pytest.mark.parametrize(
@@ -26,11 +42,12 @@ def test_low_data_rate(spreading_factor: int, bandwidth: int, expected: bool) ->
     [(7, 12, 41.216), (7, 255, 399.616), (12, 255, 9019.392)],
 )
 def test_airtime(spreading_factor: int, length: int, expected: float) -> None:
-    config = {
-        CONF_BANDWIDTH: "125_0kHz",
-        CONF_CODING_RATE: "CR_4_5",
-        CONF_CRC_ENABLE: True,
-        CONF_PREAMBLE_SIZE: 8,
-        CONF_SPREADING_FACTOR: spreading_factor,
-    }
-    assert airtime_ms(config, length) == pytest.approx(expected)
+    assert airtime_ms(_config(spreading_factor), length) == pytest.approx(expected)
+
+
+def test_transmit_timeout_fits_the_radio() -> None:
+    """The radio cannot count longer than 512 s."""
+    slow = _config(12, bandwidth="62_5kHz")
+    assert validate_transmit_timeout(slow) is slow
+    with pytest.raises(cv.Invalid, match="longer than the radio allows"):
+        validate_transmit_timeout(slow | {CONF_PREAMBLE_SIZE: 8192})

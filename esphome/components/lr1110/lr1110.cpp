@@ -364,6 +364,8 @@ LR1110Error LR1110::transmit_packet(const uint8_t *data, size_t len) {
   } else {
     ESP_LOGV(TAG, "Sent %zu bytes in %" PRIu32 " ms", len, millis() - start);
   }
+  // Left set, it would make the next send report a busy radio
+  this->clear_irq_(IRQ_ALL);
   this->resume_();
   return result;
 }
@@ -397,6 +399,10 @@ void LR1110::set_mode_sleep() {
   this->command_(CMD_SET_STANDBY, std::array{STANDBY_RC});
   this->clear_irq_(IRQ_ALL);
   this->command_(CMD_SET_SLEEP, std::array<uint8_t, 5>{SLEEP_KEEP_CONFIGURATION, 0, 0, 0, 0});
+  if (!this->command_ok_) {
+    this->resume_();
+    return;
+  }
   this->asleep_ = true;
 }
 
