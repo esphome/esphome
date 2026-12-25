@@ -19,9 +19,11 @@ from esphome.components.nrf52.boards import BOARDS_ZEPHYR, BOOTLOADER_CONFIG
 from esphome.components.nrf52.const import (
     BOOTLOADER_ADAFRUIT_NRF52_SD132_V2,
     BOOTLOADER_ADAFRUIT_NRF52_SD132_V6,
+    BOOTLOADER_ADAFRUIT_NRF52_SD140_V7,
     BOOTLOADER_NRF,
     VARIANT_NRF54LM20,
     VARIANT_NRF52832,
+    VARIANT_NRF52840,
 )
 from esphome.components.nrf52.framework import get_nrf52_board, get_nrf52_variant
 from esphome.components.zephyr import Section
@@ -203,6 +205,17 @@ def test_dfu_component_needs_usb() -> None:
 def test_board_dcdc_default(given: dict[str, str | bool], dcdc: bool | None) -> None:
     """The Feather defaults to LDO; a user setting wins and other boards get nothing."""
     assert _default_dcdc(given).get("dcdc") is dcdc
+
+
+def test_seeed_t1000_e_builds_on_the_xiao_ble() -> None:
+    """Zephyr has no T1000-E board; the XIAO BLE has the same bootloader and flash layout."""
+    config = _detect_bootloader({"board": "seeed_t1000_e"})
+    assert config["bootloader"] == BOOTLOADER_ADAFRUIT_NRF52_SD140_V7
+    registered = _core_data("seeed_t1000_e", BOOTLOADER_ADAFRUIT_NRF52_SD140_V7)
+    assert CORE.data[KEY_ZEPHYR][KEY_BOARD] == "xiao_ble"
+    assert get_nrf52_variant() == VARIANT_NRF52840
+    assert registered["SoftDevice"].end_address == 0x27000
+    assert registered["Adafruit_nRF52_Bootloader"].address == 0xF4000
 
 
 def test_xiao_nrf54lm20a_builds_on_the_nrf54lm20_dk() -> None:
