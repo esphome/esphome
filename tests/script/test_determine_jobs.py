@@ -1559,9 +1559,12 @@ def test_count_changed_cpp_files_with_branch() -> None:
         (["esphome/core/helpers.cpp"], (True, [])),
         # Core Python change runs everything too
         (["esphome/core/config.py"], (True, [])),
-        # So do the test build and the shared headers every test build includes
+        # Shared by every C++ test build
         (["script/build_helpers.py"], (True, [])),
         (["script/cpp_unit_test.py"], (True, [])),
+        (["tests/components/main.cpp"], (True, [])),
+        (["tests/testing_helpers.py", "README.md"], (True, [])),
+        # A header directly in tests/components goes into every test build
         (["tests/components/listener_block_testing.h"], (True, [])),
         # A component's own header is still only that component
         (["tests/components/time/common.h"], (False, ["time"])),
