@@ -147,3 +147,16 @@ def test_successful_build_writes_idedata(build_dir: Path, run_cmd: Mock) -> None
     ) as get_idedata:
         _build(build_dir, cv.Version(3, 4, 0), ["zephyr/zephyr/zephyr.hex"], run_cmd)
     get_idedata.assert_called_once_with()
+
+
+def test_app_image_is_also_firmware_bin(build_dir: Path, run_cmd: Mock) -> None:
+    """The remote build packager and the default OTA image read firmware.bin, which Zephyr never writes."""
+    _build(
+        build_dir,
+        cv.Version(3, 4, 0),
+        ["zephyr/zephyr/zephyr.signed.bin", "zephyr/zephyr/zephyr.hex"],
+        run_cmd,
+    )
+    app_image = build_dir / "zephyr" / "app_update.bin"
+    assert app_image.is_file()
+    assert (build_dir / "firmware.bin").read_bytes() == app_image.read_bytes()

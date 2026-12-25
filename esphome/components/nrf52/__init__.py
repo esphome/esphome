@@ -1473,6 +1473,8 @@ def run_compile(args, config: ConfigType) -> bool:
             _check_mcuboot_swap_limit(build_dir, west_out / "zephyr.signed.bin")
         _copy_if_exists(west_out / "zephyr.uf2", zephyr_dir / "zephyr.uf2")
         _copy_if_exists(west_out / "zephyr.signed.bin", zephyr_dir / "app_update.bin")
+        # The remote build packager only ships .pioenvs/<name>/firmware.bin; Zephyr never writes it
+        _copy_if_exists(zephyr_dir / "app_update.bin", build_dir / "firmware.bin")
         _copy_if_exists(west_out / "zephyr.hex", zephyr_dir / "zephyr.hex")
         _copy_if_exists(build_dir / "merged.hex", zephyr_dir / "merged.hex")
 
