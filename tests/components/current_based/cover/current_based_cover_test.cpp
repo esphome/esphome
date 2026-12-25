@@ -263,6 +263,16 @@ TEST_F(CurrentBasedCoverRunTest, FirstMovementAfterARestartDoesNotWait) {
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_CLOSING);
 }
 
+// A movement from on_boot may end before setup(): the motor must still stand still before it reverses
+TEST_F(CurrentBasedCoverRunTest, SetupKeepsTheTimeOfAnEarlierStop) {
+  this->start_(COVER_OPERATION_OPENING);
+  this->cover_.make_call().set_command_stop().perform();
+  this->cover_.setup();
+  this->start_(COVER_OPERATION_CLOSING);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+  EXPECT_TRUE(this->cancel_start_());
+}
+
 // The way back from an obstacle is a change of direction too
 TEST_F(CurrentBasedCoverRunTest, RollbackWaitsForTheConfiguredTime) {
   this->cover_.set_direction_change_wait_time(60000);

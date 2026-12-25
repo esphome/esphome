@@ -47,7 +47,7 @@ std::string run_malfunction(bool opening, bool with_callback) {
     open_sensor.publish_state(1.0f);
   }
   // The current is only judged after start_sensing_delay (0 here), so the loop runs a moment after the start
-  LoopBlockingGuard clock{nullptr, nullptr, App.get_loop_component_start_time() + 1};
+  LoopBlockingGuard clock{nullptr, nullptr, millis() + 1};
   cover.loop();
   return events;
 }

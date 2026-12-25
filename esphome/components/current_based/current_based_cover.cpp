@@ -71,8 +71,8 @@ void CurrentBasedCover::setup() {
   } else {
     this->position = 0.5f;
   }
-  // The first movement after a restart does not wait. A command may already have started one (on_boot).
-  if (this->current_operation == COVER_OPERATION_IDLE)
+  // The first movement after a restart does not wait, unless a command has already moved the cover (on_boot)
+  if (this->start_dir_time_ == 0)
     this->start_dir_time_ = App.get_loop_component_start_time() - this->direction_change_wait_time_;
 }
 
