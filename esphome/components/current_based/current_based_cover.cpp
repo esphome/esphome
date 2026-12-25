@@ -32,6 +32,7 @@ CoverTraits CurrentBasedCover::get_traits() {
 }
 void CurrentBasedCover::control(const CoverCall &call) {
   // A command replaces a movement that waits for its start, and allows a rollback again
+  this->command_count_++;
   const bool was_waiting = this->cancel_timeout(START_TIMEOUT_ID);
   this->rollback_done_ = false;
   if (call.get_stop()) {
@@ -234,9 +235,13 @@ void CurrentBasedCover::start_direction_(CoverOperation dir) {
 
   if (dir != COVER_OPERATION_IDLE && this->current_operation != COVER_OPERATION_IDLE) {
     // Change of direction: stop first, so both directions are never driven at once
+    const uint8_t command = this->command_count_;
     this->start_direction_(COVER_OPERATION_IDLE);
-    if (this->current_operation != COVER_OPERATION_IDLE)
-      return;  // the stop action already started a movement
+    if (command != this->command_count_) {
+      // A command from the stop action, also a stop, replaces this movement
+      this->publish_state();
+      return;
+    }
   }
 
   if (dir != COVER_OPERATION_IDLE && dir != this->last_operation_) {
@@ -283,6 +288,11 @@ void CurrentBasedCover::start_direction_(CoverOperation dir) {
     const uint32_t action_ms = millis() - trigger_time;
     this->start_dir_time_ += action_ms;
     this->last_recompute_time_ += action_ms;
+    if (dir != COVER_OPERATION_IDLE) {
+      // Not only with the next periodic update: a short movement could end before it
+      this->last_publish_time_ = App.get_loop_component_start_time();
+      this->publish_state(false);
+    }
   }
 }
 void CurrentBasedCover::recompute_position_() {

@@ -1,4 +1,5 @@
 #include <cmath>
+#include <vector>
 
 #include "../common.h"
 
@@ -270,6 +271,28 @@ TEST_F(CurrentBasedCoverRunTest, CommandFromTheOpenActionKeepsThePosition) {
   open_stops = nullptr;
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
   EXPECT_NEAR(this->cover_.position, position, 0.001f);
+}
+
+// A stop from the stop action also counts as a newer command: the motor must not start again after the pause
+TEST_F(CurrentBasedCoverRunTest, StopFromTheStopActionCancelsTheChangeOfDirection) {
+  this->start_(COVER_OPERATION_OPENING);
+  stop_stops = &this->cover_;
+  this->start_(COVER_OPERATION_CLOSING);
+  stop_stops = nullptr;
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+  EXPECT_FALSE(this->cancel_start_());
+  EXPECT_FALSE(this->relays_.close);
+}
+
+// Every start and stop is published when it happens, not with the next update after up to a second
+TEST_F(CurrentBasedCoverRunTest, ChangeOfDirectionIsPublishedAtOnce) {
+  std::vector<CoverOperation> published;
+  this->cover_.add_on_state_callback([this, &published]() { published.push_back(this->cover_.current_operation); });
+  this->start_(COVER_OPERATION_OPENING);
+  this->start_(COVER_OPERATION_CLOSING);
+  this->run_scheduler_(400);
+  EXPECT_EQ(published,
+            (std::vector<CoverOperation>{COVER_OPERATION_OPENING, COVER_OPERATION_IDLE, COVER_OPERATION_CLOSING}));
 }
 
 // A command from the stop action after an obstacle replaces the rollback: it closes fully instead of by 10 %

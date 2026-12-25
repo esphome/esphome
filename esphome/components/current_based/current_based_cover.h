@@ -102,6 +102,7 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   cover::CoverOperation last_operation_{cover::COVER_OPERATION_OPENING};
   bool malfunction_detection_{true};
   bool rollback_done_{false};
+  uint8_t command_count_{0};  // tells whether the stop action has sent a command
 };
 
 }  // namespace esphome::current_based
