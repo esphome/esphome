@@ -114,7 +114,13 @@ def _final_validate(config: ConfigType) -> None:
     interval = control_loop.sensor_interval(config)
     # A coarse check: how slow the sensor may be depends on the plant, but the integral must not run through its whole
     # time on one value.
-    if interval is not None and kp > 0 and ki > 0 and interval > kp / ki:
+    # In whole ms: with ti = 60s, kp / ki can be a little below 60.
+    if (
+        interval is not None
+        and kp > 0
+        and ki > 0
+        and round(interval * 1000) > control_loop.ms_at_most(kp / ki)
+    ):
         control_loop.warn(
             config,
             f"sensor '{config[CONF_SENSOR]}' updates every {interval:g}s, less often than the integral time ti = "
