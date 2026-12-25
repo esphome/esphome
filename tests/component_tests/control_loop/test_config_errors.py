@@ -308,6 +308,8 @@ def test_warning_about_the_sensor_interval(
     "loop",
     [
         _on_sensor("s1", "sensor_timeout: 61s", "ti: 60s"),
+        # kp / (kp / 60) is below 60 in float.
+        [*_without(_on_sensor("s1", "ti: 60s"), "kp"), "kp: 0.022"],
         _on_sensor("s1"),
         # Without an interval of its own nothing is known; the default of a template sensor that actions publish is 60s.
         _on_sensor("s_never", "sensor_timeout: 1s", "ti: 5s"),
