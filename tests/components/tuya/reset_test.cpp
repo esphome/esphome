@@ -252,6 +252,18 @@ TEST_F(TuyaResetTest, TxIsReleasedAfterTheResetTime) {
   EXPECT_EQ(this->uart_.tx, frame(DATAPOINT_QUERY, {}, MODULE_VERSION));
 }
 
+// datapoint_query: false: nothing is queried after the reset
+TEST_F(TuyaResetTest, NoDatapointQueryAfterTheResetWhenDisabled) {
+  this->sut_.set_datapoint_query(false);
+  this->start_reset_();
+  this->uart_.tx.clear();
+
+  this->finish_reset_();
+
+  EXPECT_EQ(this->uart_.breaks, (std::vector<bool>{true, false}));
+  EXPECT_TRUE(this->uart_.tx.empty());
+}
+
 TEST_F(TuyaResetTest, TxStaysLowBeforeTheResetTime) {
   this->start_reset_();
 
