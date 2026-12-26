@@ -1,0 +1,13 @@
+opentherm_boiler:
+  id: boiler
+  in_pin: 4
+  out_pin: 16
+  dhw_present: true
+  member_id: 0
+
+sensor:
+  - platform: opentherm_boiler
+    ch_setpoint:
+      name: "Boiler CH setpoint"
+    max_modulation_level:
+      name: "Boiler Max modulation level"
