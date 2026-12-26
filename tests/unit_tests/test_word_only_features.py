@@ -136,7 +136,7 @@ def test_empty_blocks_cost_nothing() -> None:
     """word_only_calloc(0) allocates nothing, so an empty reservation leaves the whole budget."""
     word_only_features.add_reserved(0, count=4)
     word_only_features.add_feature(FIRST, 0)
-    assert word_only_features.costs(FINE_SPARE) == ({FIRST: 0}, 0)
+    assert word_only_features.costs(FINE_SPARE) == ({FIRST: (0, 0)}, 0)
     assert word_only_features.decide(MARGIN)[0] == {FIRST: True}
 
 
@@ -320,6 +320,34 @@ def test_calls_for_one_define_add_up() -> None:
 
 
 @pytest.mark.parametrize(
+    ("spare", "expected", "summary"),
+    [
+        # 10 blocks of 100 B (108 B each: rounded up to 104 B, and the header), of which 4 must fit
+        (1080, {FIRST: True, SECOND: False}, f"{FIRST} on (1080 B)"),
+        (1079, {FIRST: True, SECOND: False}, f"{FIRST} on (1079 of 1080 B)"),
+        (432, {FIRST: True, SECOND: False}, f"{FIRST} on (432 of 1080 B)"),
+        # Too little for the minimum: the next feature gets the room
+        (431, {FIRST: False, SECOND: True}, f"{FIRST} off (needs 432 B, 431 B left)"),
+        (1096, {FIRST: True, SECOND: True}, f"{FIRST} on (1080 B)"),
+    ],
+)
+def test_a_feature_with_a_minimum_takes_what_is_left(
+    spare: int, expected: dict[str, bool], summary: str
+) -> None:
+    word_only_features.add_feature(FIRST, 100, count=10, min_count=4)
+    word_only_features.add_feature(SECOND, 8)
+    decisions, line = word_only_features.decide(MARGIN + spare)
+    assert decisions == expected
+    assert summary in line
+
+
+def test_a_minimum_above_the_count_asks_for_every_block() -> None:
+    word_only_features.add_feature(FIRST, 100, count=2, min_count=4)
+    assert word_only_features.decide(MARGIN + 215)[0] == {FIRST: False}
+    assert word_only_features.decide(MARGIN + 216)[0] == {FIRST: True}
+
+
+@pytest.mark.parametrize(
     ("spare", "expected"),
     [
         # Both fit
@@ -495,7 +523,10 @@ def test_missing_sdkconfig_warns_once_and_uses_the_yaml(
     word_only_features.add_feature(FIRST, 84)
     word_only_features.add_feature(SECOND, 84)
     with caplog.at_level(logging.WARNING):
-        assert word_only_features.costs(FINE_SPARE) == ({FIRST: 100, SECOND: 100}, 100)
+        assert word_only_features.costs(FINE_SPARE) == (
+            {FIRST: (100, 100), SECOND: (100, 100)},
+            100,
+        )
     warnings = [
         r
         for r in caplog.records

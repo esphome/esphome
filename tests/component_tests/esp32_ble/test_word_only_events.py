@@ -18,7 +18,9 @@ GATE = "USE_ESP32_BLE_WORD_ONLY_EVENTS"
     ("variant", "extra", "queue_size", "features", "reserved"),
     [
         # 87 events with the heap block header; the queue's two slot arrays are reserved
-        pytest.param("esp32", "", 88, {GATE: 87 * 88}, 2 * (352 + 4), id="esp32"),
+        pytest.param(
+            "esp32", "", 88, {GATE: (87 * 88, 87 * 88)}, 2 * (352 + 4), id="esp32"
+        ),
         # With PSRAM the events stay put, but the longer queue's slot arrays are still word-only
         pytest.param("esp32", "psram:\n", 100, {}, 2 * (400 + 4), id="esp32_psram"),
         # Other variants have no word-only heap
@@ -32,7 +34,7 @@ def test_word_only_event_pool(
     variant: str,
     extra: str,
     queue_size: int,
-    features: dict[str, int],
+    features: dict[str, tuple[int, int]],
     reserved: int,
 ) -> None:
     """The queue length goes to ble.h, and only the original ESP32 without PSRAM asks for the word-only pool."""

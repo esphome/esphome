@@ -1193,13 +1193,19 @@ class TestWordOnlyBuffer:
         [
             # Calls for one define add up; each block rounds to words and adds the heap block header, and an
             # 8 B block still takes the 12 B smallest payload
-            (Toolchain.ESP_IDF, "ESP32", False, {}, ({"USE_X": 87 * 88 + 16}, 712)),
+            (
+                Toolchain.ESP_IDF,
+                "ESP32",
+                False,
+                {},
+                ({"USE_X": (87 * 88 + 16,) * 2}, 712),
+            ),
             (
                 Toolchain.ESP_IDF,
                 "ESP32",
                 True,
                 {"psram": {"disabled": True}},
-                ({"USE_X": 87 * 88 + 16}, 712),
+                ({"USE_X": (87 * 88 + 16,) * 2}, 712),
             ),
             (Toolchain.ESP_IDF, "ESP32", True, {"psram": {"disabled": False}}, ({}, 0)),
             (
@@ -1207,7 +1213,7 @@ class TestWordOnlyBuffer:
                 "ESP32",
                 False,
                 {"psram": {"disabled": False}},
-                ({"USE_X": 87 * 88 + 16}, 712),
+                ({"USE_X": (87 * 88 + 16,) * 2}, 712),
             ),
             (Toolchain.ESP_IDF, "ESP32S3", False, {}, ({}, 0)),
             (Toolchain.PLATFORMIO, "ESP32", False, {}, ({}, 0)),
@@ -1219,7 +1225,7 @@ class TestWordOnlyBuffer:
         variant: str,
         psram: bool,
         config: ConfigType,
-        expected: tuple[dict[str, int], int],
+        expected: tuple[dict[str, tuple[int, int]], int],
     ) -> None:
         CORE.config = config
         CORE.toolchain = toolchain
@@ -1229,6 +1235,14 @@ class TestWordOnlyBuffer:
         cg.word_only_feature("USE_X", 8, psram=psram)
         cg.word_only_reserve(352, count=2, psram=psram)
         assert word_only_features.costs(32 * 1024) == expected
+
+    def test_word_only_feature_passes_its_min_count_on(self) -> None:
+        CORE.config = {}
+        CORE.toolchain = Toolchain.ESP_IDF
+        CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: "esp32"}
+        CORE.data[KEY_ESP32] = {KEY_VARIANT: "ESP32"}
+        cg.word_only_feature("USE_X", 84, count=87, min_count=16)
+        assert word_only_features.costs(32 * 1024) == ({"USE_X": (16 * 88, 87 * 88)}, 0)
 
     _BAD_SIZES = [("84", 1), (84.0, 1), (-4, 1), (84, -1), (True, 1), (84, "2")]
 
@@ -1249,6 +1263,12 @@ class TestWordOnlyBuffer:
                     "USE_X", nbytes, count=count
                 ),
                 id="feature",
+            ),
+            pytest.param(
+                lambda nbytes, count: cg.word_only_feature(
+                    "USE_X", nbytes, min_count=count
+                ),
+                id="min_count",
             ),
             pytest.param(
                 lambda nbytes, count: cg.word_only_reserve(nbytes, count=count),
