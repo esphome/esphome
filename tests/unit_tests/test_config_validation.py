@@ -2333,6 +2333,25 @@ def test_date_time_dict_input() -> None:
     assert result[CONF_YEAR] == 2024
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        {CONF_YEAR: 2025, CONF_MONTH: 2, CONF_DAY: 29},
+        {CONF_YEAR: 2024, CONF_MONTH: 4, CONF_DAY: 31},
+        "2025-02-29",
+    ],
+)
+def test_date_time_invalid_calendar_date(value) -> None:
+    validator = cv.date_time(date=True, time=False)
+    with pytest.raises(Invalid, match="day is out of range for month"):
+        validator(value)
+
+
+def test_date_time_dict_leap_day() -> None:
+    validator = cv.date_time(date=True, time=False)
+    assert validator({CONF_YEAR: 2024, CONF_MONTH: 2, CONF_DAY: 29})[CONF_DAY] == 29
+
+
 def test_date_time_date_only_string() -> None:
     validator = cv.date_time(date=True, time=False)
     assert validator("2024-5-1") == {CONF_YEAR: 2024, CONF_MONTH: 5, CONF_DAY: 1}
