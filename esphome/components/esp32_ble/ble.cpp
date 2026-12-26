@@ -56,8 +56,15 @@ namespace esphome::esp32_ble {
 
 ESPHOME_LOG_TAG(TAG, "esp32_ble");
 
-// Scan results stop here, about to overflow, so scan complete, connection and GATT events still fit
-static constexpr uint8_t SCAN_RESULT_QUEUE_LIMIT = MAX_BLE_QUEUE_SIZE - 1 - 4;
+// Advertisements and notifications arrive unasked and stop here, so the last slots keep room for state changes and
+// replies; losing one of those (a scan stop, a link open or close) leaves the scanner or a client stuck until reboot.
+// The reserve grows with the number of GATT clients (queue_reserve() in __init__.py); one more slot is for the
+// event being handled, which keeps its pool entry until its callbacks return.
+static constexpr uint8_t BULK_EVENT_QUEUE_LIMIT = MAX_BLE_QUEUE_SIZE - 2 - ESPHOME_ESP32_BLE_QUEUE_RESERVE;
+#ifdef ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD
+static_assert(BULK_EVENT_QUEUE_LIMIT > ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD,
+              "scan wake must fire below the bulk limit");
+#endif
 
 #ifdef USE_ESP32_BLE_TERMINATE_PATCH
 // The controller ends its terminate procedure after 6 connection events without an acknowledgement and reports
@@ -751,6 +758,15 @@ void load_ble_event(BLEEventWords *event, esp_gatts_cb_event_t e, esp_gatt_if_t 
 
 void ESP32BLE::count_dropped_event() { global_ble->ble_events_.increment_dropped_count(); }
 
+bool ESP32BLE::bulk_event_dropped(size_t queued) {
+  if (queued < BULK_EVENT_QUEUE_LIMIT)
+    return false;
+  ESP32BLE::count_dropped_event();
+  // The queue is near full: make sure a sleeping loop drains it
+  App.wake_loop_threadsafe();
+  return true;
+}
+
 template<typename... Args> void enqueue_ble_event(Args... args) {
   // Allocate an event from the pool
   PooledBLEEvent *event = global_ble->ble_event_pool_.allocate();
@@ -789,10 +805,8 @@ void ESP32BLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
         return;
       }
       const size_t queued = global_ble->ble_events_.size();
-      if (queued >= SCAN_RESULT_QUEUE_LIMIT) {
-        ESP32BLE::count_dropped_event();
+      if (bulk_event_dropped(queued))
         return;
-      }
       enqueue_ble_event(event, param);
 #ifdef ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD
       // A consumer's batch is full: wake the loop instead of waiting out its sleep
@@ -883,8 +897,12 @@ void ESP32BLE::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gat
 #ifdef USE_ESP32_BLE_CLIENT
 void ESP32BLE::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
                                    esp_ble_gattc_cb_param_t *param) {
-  if (event == ESP_GATTC_DISCONNECT_EVT)
+  if (event == ESP_GATTC_DISCONNECT_EVT) {
     global_ble->forget_conn_param_failure_(param->disconnect.remote_bda);
+  } else if (event == ESP_GATTC_NOTIFY_EVT && bulk_event_dropped(global_ble->ble_events_.size())) {
+    // Indications too: Bluedroid confirms them before this callback, so a slow loop never holds the peer back
+    return;
+  }
   enqueue_ble_event(event, gattc_if, param);
   // Wake up main loop to process GATT event immediately
   App.wake_loop_threadsafe();
