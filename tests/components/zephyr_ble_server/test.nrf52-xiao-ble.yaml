@@ -1,4 +1,5 @@
 zephyr_ble_server:
+  max_bonds: 2
   on_numeric_comparison_request:
     then:
       - logger.log:

@@ -21,6 +21,8 @@ _DLE_MAX_PDU = 251
 
 DOMAIN = "zephyr_ble_server"
 
+CONF_MAX_BONDS = "max_bonds"
+
 
 @dataclass
 class _BLEServerData:
@@ -63,8 +65,10 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(
                 CONF_ON_NUMERIC_COMPARISON_REQUEST
             ): automation.validate_automation({}),
+            cv.Optional(CONF_MAX_BONDS): cv.int_range(min=1, max=8),
         }
     ).extend(cv.COMPONENT_SCHEMA),
+    cv.key_requires(CONF_MAX_BONDS, CONF_ON_NUMERIC_COMPARISON_REQUEST),
     cv.only_with_framework(Framework.ZEPHYR),
 )
 
@@ -93,6 +97,9 @@ async def to_code(config: ConfigType) -> None:
         zephyr_add_prj_conf("BT_SETTINGS", True)
         zephyr_add_prj_conf("BT_SMP_SC_ONLY", True)
         zephyr_add_prj_conf("BT_KEYS_OVERWRITE_OLDEST", True)
+        # A pairing attempt takes a place before it is confirmed. The extra one keeps it
+        # from removing a bond; ble_server.cpp frees it again after a new bond.
+        zephyr_add_prj_conf("BT_MAX_PAIRED", config.get(CONF_MAX_BONDS, 1) + 1)
         request_ble_l2cap_mtu(65)  # BT_SMP Kconfig default and range minimum
     # Pairing confirmation is the user's automation, so in safe mode new pairings
     # are rejected (ble_server.cpp) and only bonded hosts can connect
