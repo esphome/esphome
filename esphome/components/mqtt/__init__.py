@@ -119,6 +119,7 @@ def AUTO_LOAD():
 CONF_TLS = "tls"
 CONF_SSL_FINGERPRINTS = "ssl_fingerprints"
 CONF_IDF_SEND_ASYNC = "idf_send_async"
+CONF_PUBLISH_QUEUE_SIZE = "publish_queue_size"
 CONF_SUB_DEVICE_TOPICS = "sub_device_topics"
 CONF_WAIT_FOR_CONNECTION = "wait_for_connection"
 CONF_PERSIST_SUBSCRIPTIONS = "persist_subscriptions"
@@ -333,6 +334,10 @@ def validate_config(value):
         raise cv.Invalid(
             f"'{CONF_PERSIST_SUBSCRIPTIONS}' requires '{CONF_CLEAN_SESSION}: false'"
         )
+    if CONF_PUBLISH_QUEUE_SIZE in value and not value.get(CONF_IDF_SEND_ASYNC):
+        raise cv.Invalid(
+            f"'{CONF_PUBLISH_QUEUE_SIZE}' requires '{CONF_IDF_SEND_ASYNC}: true'"
+        )
 
     # Populate default fields
     out = value.copy()
@@ -452,6 +457,10 @@ CONFIG_SCHEMA = cv.All(
             ): cv.All(cv.validate_bytes, cv.int_range(min=512, max=65535)),
             cv.SplitDefault(CONF_IDF_SEND_ASYNC, esp32=False): cv.All(
                 cv.boolean, cv.only_on_esp32
+            ),
+            # How many idf_send_async publishes can wait for the MQTT task at once
+            cv.Optional(CONF_PUBLISH_QUEUE_SIZE): cv.All(
+                cv.int_range(min=8, max=254), cv.only_on_esp32
             ),
             cv.Optional(CONF_TLS): cv.All(cv.boolean, cv.only_on_esp32),
             cv.Optional(CONF_VERIFY_SSL): cv.All(cv.boolean, cv.only_on_esp32),
@@ -1037,6 +1046,8 @@ async def to_code(config):
 
     if CONF_IDF_SEND_ASYNC in config and config[CONF_IDF_SEND_ASYNC]:
         cg.add_define("USE_MQTT_IDF_ENQUEUE")
+        if CONF_PUBLISH_QUEUE_SIZE in config:
+            cg.add_define("MQTT_PUBLISH_QUEUE_SIZE", config[CONF_PUBLISH_QUEUE_SIZE])
     # end esp-idf
 
     if fingerprints := config.get(CONF_SSL_FINGERPRINTS):
