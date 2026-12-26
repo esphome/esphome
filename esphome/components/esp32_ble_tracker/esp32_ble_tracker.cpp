@@ -597,12 +597,17 @@ void ESP32BLETracker::handle_scanner_failure_() {
 }
 
 void ESP32BLETracker::try_promote_discovered_clients_() {
-  // Only promote the first discovered client to avoid multiple simultaneous connections
+  // Only promote one discovered client to avoid multiple simultaneous connections. Start after the
+  // last one promoted, so clients that keep asking (proxy retries) cannot hold the others out.
 #ifdef ESPHOME_ESP32_BLE_TRACKER_CLIENT_COUNT
-  for (auto *client : this->clients_) {
+  const size_t count = this->clients_.size();
+  for (size_t step = 1; step <= count; step++) {
+    const size_t index = (this->last_promoted_ + step) % count;
+    auto *client = this->clients_[index];
     if (client->state() != ClientState::DISCOVERED) {
       continue;
     }
+    this->last_promoted_ = index;
 
     if (this->scanner_state_ == ScannerState::RUNNING) {
       ESP_LOGD(TAG, "Stopping scan to make connection");

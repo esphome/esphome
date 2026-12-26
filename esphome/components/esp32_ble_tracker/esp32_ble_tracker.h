@@ -345,6 +345,10 @@ class ESP32BLETracker final : public Component,
   // Group 4: 1-byte types (enums, uint8_t, bool)
   uint8_t app_id_{0};
   uint8_t scan_start_fail_count_{0};
+#ifdef ESPHOME_ESP32_BLE_TRACKER_CLIENT_COUNT
+  /// Index in clients_ of the last client promoted to connect.
+  uint8_t last_promoted_{0};
+#endif
   /// Version counter for loop() fast-path optimization. Incremented when:
   /// - Scanner state changes (via set_scanner_state_())
   /// - Any registered client's state changes (clients hold pointer to this counter)

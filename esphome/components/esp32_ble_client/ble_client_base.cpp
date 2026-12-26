@@ -172,6 +172,15 @@ void BLEClientBase::connect() {
   this->handle_connection_result_(ret);
 }
 
+void BLEClientBase::request_connect() {
+  if (this->state() == espbt::ClientState::IDLE && this->gattc_if_ != ESP_GATT_IF_NONE) {
+    this->set_state(espbt::ClientState::DISCOVERED);
+  } else if (this->state() != espbt::ClientState::DISCOVERED) {
+    // Logs why it cannot start.
+    this->connect();
+  }
+}
+
 esp_err_t BLEClientBase::pair() { return esp_ble_set_encryption(this->remote_bda_, ESP_BLE_SEC_ENCRYPT); }
 
 void BLEClientBase::disconnect() {
