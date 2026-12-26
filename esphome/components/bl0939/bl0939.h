@@ -34,6 +34,17 @@ static constexpr float BL0939_UREF_CT = 79931 * 24.9 * 1000 / (1.218 * 5 * 22000
 static constexpr float BL0939_PREF_CT = 4046 * 0.3 * 24.9 * 1000 / (1.218 * 1.218 * 5 * 22000);
 static constexpr float BL0939_EREF_CT = 3.6e6 * 4046 * 0.3 * 24.9 * 1000 / (1638.4 * 256 * 1.218 * 1.218 * 5 * 22000);
 
+// The phase angle registers count the time between the voltage and current zero crossings in steps of the
+// 1 MHz sample clock: angle = 360 degrees * CORNER * f_mains / 1 MHz.
+static constexpr float BL0939_CORNER_CLOCK_HZ = 1000000.0f;
+
+enum class BL0939ReadState : uint8_t {
+  BL0939_READ_STATE_IDLE = 0,
+  BL0939_READ_STATE_PACKET,
+  BL0939_READ_STATE_A_CORNER,
+  BL0939_READ_STATE_B_CORNER,
+};
+
 enum class BL0939Mode : uint8_t {
   BL0939_MODE_DIRECT = 0,
   BL0939_MODE_CURRENT_TRANSFORMER = 1,
@@ -92,6 +103,10 @@ class BL0939 final : public PollingComponent, public uart::UARTDevice {
   SUB_SENSOR(energy_2)
   SUB_SENSOR(energy_total)
   SUB_SENSOR(internal_temperature)
+  SUB_SENSOR(phase_angle_1)
+  SUB_SENSOR(phase_angle_2)
+  SUB_SENSOR(power_factor_1)
+  SUB_SENSOR(power_factor_2)
   // Inline so a constant mode from codegen folds down to plain stores.
   void set_mode(BL0939Mode mode) {
     this->mode_ = mode;
@@ -102,6 +117,7 @@ class BL0939 final : public PollingComponent, public uart::UARTDevice {
     this->energy_reference_ = current_transformer ? BL0939_EREF_CT : BL0939_EREF;
   }
   void set_anti_creep_threshold(uint8_t threshold) { this->anti_creep_threshold_ = threshold; }
+  void set_line_frequency(uint8_t line_frequency) { this->line_frequency_ = line_frequency; }
 
   void loop() override;
 
@@ -119,7 +135,11 @@ class BL0939 final : public PollingComponent, public uart::UARTDevice {
   // Divide by this to turn into kWh
   float energy_reference_ = BL0939_EREF;
   BL0939Mode mode_{BL0939Mode::BL0939_MODE_DIRECT};
+  BL0939ReadState read_state_{BL0939ReadState::BL0939_READ_STATE_IDLE};
   uint8_t anti_creep_threshold_{BL0939_DEFAULT_ANTI_CREEP_THRESHOLD};
+  uint8_t line_frequency_{50};
+  // Bit 0 and 1: channel 1 and 2 had current in the last packet. Without current there is no phase angle.
+  uint8_t channels_with_current_{0};
 
   static uint32_t to_uint32_t(ube24_t input);
 
@@ -127,6 +147,12 @@ class BL0939 final : public PollingComponent, public uart::UARTDevice {
 
   static bool validate_checksum(const DataPacket *data);
 
-  void received_package_(const DataPacket *data) const;
+  void received_package_(const DataPacket *data);
+  bool read_packet_();
+  bool read_corner_(uint8_t reg, uint8_t channel_bit, sensor::Sensor *phase_angle_sensor);
+  void request_register_(uint8_t reg, BL0939ReadState next_state);
+  void request_corner_b_or_finish_();
+  void finish_read_(bool ok);
+  void write_register_(uint8_t reg, uint8_t low, uint8_t middle, uint8_t high);
 };
 }  // namespace esphome::bl0939
