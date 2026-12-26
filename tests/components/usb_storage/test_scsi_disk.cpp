@@ -90,7 +90,7 @@ TEST(ScsiDisk, NeverReportsSuccessForWrongData) {
   FakeStick stick;
   stick.plug_in();
   stick.run_probe();
-  std::minstd_rand random(3);
+  std::minstd_rand random(3);  // NOLINT(bugprone-random-generator-seed,cert-msc51-cpp) - the same run each time
   std::vector<uint8_t> back(256 * 512);
   int good = 0;
   for (uint32_t i = 0; i != 4000; i++) {
