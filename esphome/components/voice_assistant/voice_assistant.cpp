@@ -1000,6 +1000,10 @@ void VoiceAssistant::request_stop() {
       if (this->desired_state_ == State::STREAMING_RESPONSE) {
         this->cancel_response_();
       } else {
+        // The command has ended and Home Assistant is still working on it, so abort it as in AWAITING_RESPONSE
+        if (this->desired_state_ == State::AWAITING_RESPONSE) {
+          this->signal_stop_();
+        }
         this->set_state_after_mic_stop_(State::IDLE);
       }
       break;
