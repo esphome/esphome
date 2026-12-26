@@ -42,7 +42,7 @@ def test_config_schema_defaults_to_the_largest_nucleo() -> None:
     assert zephyr_variant_name() == "STM32C5"
     assert zephyr_variant_family_name() == "stm32"
     assert zephyr_framework_type() == "zephyr"
-    assert CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] == cv.Version(4, 5, 0)
+    assert CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] == cv.Version(4, 5, 1)
 
 
 def test_stm32c5_builds_with_the_stm32_hal_and_arm_toolchain() -> None:
