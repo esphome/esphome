@@ -189,7 +189,8 @@ def _get_or_create_gamma_table(gamma_correct: float, table_id: ID) -> cg.RawExpr
 
     # table_id is generated and resolved against every declared ID, so it can't collide with a
     # YAML ID; lights sharing a gamma reuse the first light's table.
-    cg.add(
+    # File scope, so lights in other setup() lambdas can share it
+    CORE.add_global_after_includes(
         cg.RawStatement(
             f"static constexpr light::GammaTable {table_id} PROGMEM = "
             f"{gamma_table_initializer(gamma_correct)};"

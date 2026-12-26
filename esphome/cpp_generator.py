@@ -463,6 +463,24 @@ class LineComment(Statement):
         return "\n".join(parts)
 
 
+class SetupScopeStatement(Statement):
+    """A statement that must stay at setup() scope: a local other components use, or a return out of setup()."""
+
+    __slots__ = ("inner",)
+
+    def __init__(self, inner: Expression | Statement) -> None:
+        self.inner = inner
+
+    def __str__(self) -> str:
+        return str(statement(self.inner))
+
+
+class ComponentMarker(LineComment):
+    """The comment that starts each config entry's code; setup() is split into lambdas at these."""
+
+    __slots__ = ()
+
+
 class ProgmemAssignmentExpression(AssignmentExpression):
     __slots__ = ("constexpr", "align")
 
@@ -500,7 +518,8 @@ def progmem_array(id_, rhs, *, align: int | None = None) -> "MockObj":
     rhs = safe_exp(rhs)
     obj = MockObj(id_, ".")
     assignment = ProgmemAssignmentExpression(id_.type, id_, rhs, align=align)
-    CORE.add(assignment)
+    # File scope, so every setup() lambda can use it; constexpr, so nothing runs early
+    CORE.add_global_after_includes(assignment)
     CORE.register_variable(id_, obj)
     return obj
 
@@ -944,8 +963,8 @@ def static_storage(
 def static_const_array(id_, rhs) -> "MockObj":
     rhs = safe_exp(rhs)
     obj = MockObj(id_, ".")
-    assignment = StaticConstAssignmentExpression(id_.type, id_, rhs)
-    CORE.add(assignment)
+    # Its values can be lambdas (LVGL gradients), so it is set in setup(), at a scope every lambda sees
+    CORE.add(SetupScopeStatement(StaticConstAssignmentExpression(id_.type, id_, rhs)))
     CORE.register_variable(id_, obj)
     return obj
 
@@ -968,7 +987,7 @@ def literal(name: str) -> "MockObj":
 
 
 def variable(
-    id_: ID, rhs: SafeExpType, type_: "MockObj" = None, register=True
+    id_: ID, rhs: SafeExpType, type_: "MockObj" = None, register: bool = True
 ) -> "MockObj":
     """Declare a new variable, not pointer type, in the code generation.
 
@@ -985,8 +1004,8 @@ def variable(
     obj = MockObj(id_, ".")
     if type_ is not None:
         id_.type = type_
-    assignment = AssignmentExpression(id_.type, "", id_, rhs)
-    CORE.add(assignment)
+    # At setup() scope, so code from other components can use it
+    CORE.add(SetupScopeStatement(AssignmentExpression(id_.type, "", id_, rhs)))
     if register:
         CORE.register_variable(id_, obj)
     return obj

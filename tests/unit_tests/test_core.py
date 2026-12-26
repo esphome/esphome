@@ -8,6 +8,13 @@ from hypothesis import given
 import pytest
 
 from esphome import const, core
+from esphome.cpp_generator import (
+    ComponentMarker,
+    LineComment,
+    RawExpression,
+    RawStatement,
+    SetupScopeStatement,
+)
 from tests.unit_tests.strategies import mac_addr_strings
 
 
@@ -1122,3 +1129,173 @@ def test_core_data_accessor_keeps_existing_entry() -> None:
     core.CORE.data["test_domain"] = {"a": 1}
 
     assert core.core_data_accessor("test_domain", dict)() == {"a": 1}
+
+
+M = ComponentMarker
+
+
+@pytest.mark.parametrize(
+    ("statements", "expected"),
+    [
+        pytest.param(
+            [RawStatement("a();"), RawStatement("b();")],
+            ["a();", "b();"],
+            id="no_entries_stay_flat",
+        ),
+        pytest.param(
+            [
+                RawStatement("pre();"),
+                M("a:"),
+                RawStatement("a();"),
+                M("b:"),
+                RawStatement("b();"),
+            ],
+            ["pre();", "[&]() {", "// a:", "a();", "// b:", "b();", "}();"],
+            id="entries_share_a_lambda",
+        ),
+        pytest.param(
+            [M("a:"), LineComment("only a comment")],
+            ["// a:", "// only a comment"],
+            id="comment_only_has_no_lambda",
+        ),
+        pytest.param(
+            [
+                M("a:"),
+                RawStatement("a();"),
+                M("safe:"),
+                SetupScopeStatement(RawExpression("if (x) return")),
+                RawStatement("s();"),
+                M("b:"),
+                RawStatement("b();"),
+            ],
+            [
+                "[&]() {",
+                "// a:",
+                "a();",
+                "}();",
+                "// safe:",
+                "if (x) return;",
+                "s();",
+                "[&]() {",
+                "// b:",
+                "b();",
+                "}();",
+            ],
+            id="setup_scope_entry_stays_flat",
+        ),
+        pytest.param(
+            [
+                M("a:"),
+                RawStatement("a1();"),
+                RawStatement("a2();"),
+                M("b:"),
+                RawStatement("b();"),
+            ],
+            [
+                "[&]() {",
+                "// a:",
+                "a1();",
+                "a2();",
+                "}();",
+                "[&]() {",
+                "// b:",
+                "b();",
+                "}();",
+            ],
+            id="full_lambda_ends_after_whole_entry",
+        ),
+        pytest.param(
+            [
+                M("a:"),
+                RawStatement("{"),
+                RawStatement("a1();"),
+                M("b:"),
+                RawStatement("b();"),
+                RawStatement("a2();"),
+                RawStatement("}"),
+                M("c:"),
+                RawStatement("c();"),
+            ],
+            ["[&]() {", "// a:", "{", "a1();", "// b:", "b();", "a2();", "}", "}();"]
+            + ["[&]() {", "// c:", "c();", "}();"],
+            id="open_block_is_never_cut",
+        ),
+        pytest.param(
+            [
+                M("a:"),
+                RawStatement("{"),
+                M("v:"),
+                SetupScopeStatement(RawStatement("int v = 1;")),
+                M("a2:"),
+                RawStatement("}"),
+                M("b:"),
+                RawStatement("b(v);"),
+            ],
+            ["// a:", "{", "// v:", "int v = 1;", "// a2:", "}"]
+            + ["[&]() {", "// b:", "b(v);", "}();"],
+            id="setup_scope_entry_in_open_block_stays_flat",
+        ),
+        pytest.param(
+            [
+                M("a:"),
+                RawStatement("{"),
+                RawStatement("a();"),
+                M("b:"),
+                SetupScopeStatement(RawExpression("int x = 1")),
+                RawStatement("}"),
+                M("d:"),
+                RawStatement("d();"),
+            ],
+            ["// a:", "{", "a();", "// b:", "int x = 1;", "}"]
+            + ["[&]() {", "// d:", "d();", "}();"],
+            id="setup_scope_entry_closing_a_block_stays_flat",
+        ),
+        pytest.param(
+            [
+                M("a:"),
+                RawStatement("{"),
+                M("v:"),
+                SetupScopeStatement(RawStatement("int v = 1;")),
+                RawStatement("}"),
+                M("b:"),
+                RawStatement("b();"),
+                M("c:"),
+                RawStatement("c();"),
+            ],
+            ["// a:", "{", "// v:", "int v = 1;", "}"]
+            + ["[&]() {", "// b:", "b();", "// c:", "c();", "}();"],
+            id="lambdas_resume_after_a_flat_block",
+        ),
+        pytest.param(
+            [
+                M("a:"),
+                RawStatement('x("}");  // name {'),
+                RawStatement("y(/* { */ 1);"),
+                RawStatement("a();"),
+                M("b:"),
+                RawStatement("b();"),
+            ],
+            ["[&]() {", "// a:", 'x("}");  // name {', "y(/* { */ 1);", "a();", "}();"]
+            + ["[&]() {", "// b:", "b();", "}();"],
+            id="braces_in_strings_and_comments_are_not_blocks",
+        ),
+    ],
+)
+def test_cpp_main_section_chunks(
+    monkeypatch: pytest.MonkeyPatch, statements: list, expected: list[str]
+) -> None:
+    monkeypatch.setattr(core, "SETUP_CHUNK_STATEMENTS", 3)
+    target = core.EsphomeCore()
+    # Comments ahead of the entries take setup() past the limit, so it is cut at all
+    target.main_statements = [*(LineComment("pad") for _ in range(3)), *statements]
+    expected = [*(["// pad"] * 3), *expected]
+    assert target.cpp_main_section == "\n".join(expected) + "\n\n"
+
+
+def test_cpp_main_section_under_the_limit_is_not_cut(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(core, "SETUP_CHUNK_STATEMENTS", 3)
+    target = core.EsphomeCore()
+    target.main_statements = [M("a:"), RawStatement("a();"), RawStatement("b();")]
+    assert target.cpp_main_section == "// a:\na();\nb();\n\n"
