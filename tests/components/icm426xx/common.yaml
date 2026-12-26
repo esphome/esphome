@@ -1,0 +1,30 @@
+sensor:
+  - platform: icm426xx
+    name: "ICM-426xx Temperature"
+  - platform: motion
+    motion_id: icm426xx_motion
+    type: acceleration_x
+    name: "ICM-426xx Accel X"
+  - platform: motion
+    motion_id: icm426xx_motion
+    type: angular_rate_z
+    name: "ICM-426xx Angular Rate Z"
+  - platform: motion
+    motion_id: icm426xx_motion
+    type: pitch
+    name: "ICM-426xx Pitch"
+
+motion:
+  - platform: icm426xx
+    id: icm426xx_motion
+    i2c_id: i2c_bus
+    address: 0x69
+    update_interval: 100ms
+    accelerometer_range: 16G
+    accelerometer_odr: 500HZ
+    gyroscope_range: 125DPS
+    gyroscope_odr: 12_5HZ
+    axis_map:
+      x: -y
+      y: x
+      z: z
