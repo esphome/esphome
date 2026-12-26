@@ -1,6 +1,8 @@
 #include "remote_receiver.h"
 #include "esphome/core/log.h"
 #include "esphome/core/wake.h"
+#include "esphome/core/word_access.h"
+#include "rmt_decode.h"
 
 #ifdef USE_ESP32
 #include <soc/soc_caps.h>
@@ -48,6 +50,14 @@ void RemoteReceiverComponent::fail_(esp_err_t error, const LogString *reason) {
 }
 
 void RemoteReceiverComponent::setup() {
+#ifdef USE_ESP32_VARIANT_ESP32
+  if (this->store_.buffer == nullptr) {
+    // Out of heap: the allocation-free overload, so recording the reason cannot allocate
+    ESP_LOGE(TAG, "Buffer allocation failed");
+    this->mark_failed();
+    return;
+  }
+#endif
   rmt_rx_channel_config_t channel;
   memset(&channel, 0, sizeof(channel));
   channel.clk_src = RMT_CLK_SRC_DEFAULT;
@@ -164,84 +174,24 @@ void RemoteReceiverComponent::loop() {
 }
 
 void RemoteReceiverComponent::decode_rmt_(rmt_symbol_word_t *item, size_t item_count) {
-  bool prev_level = false;
-  bool idle_level = false;
-  uint32_t prev_length = 0;
-  this->temp_.clear();
-  int32_t multiplier = this->pin_->is_inverted() ? -1 : 1;
-  uint32_t filter_ticks = this->from_microseconds_(this->filter_us_);
-
-  ESP_LOGVV(TAG, "START:");
+#ifdef ESPHOME_LOG_HAS_VERY_VERBOSE
   for (size_t i = 0; i < item_count; i++) {
-    if (item[i].level0) {
-      ESP_LOGVV(TAG, "%zu A: ON %" PRIu32 "us (%u ticks)", i, this->to_microseconds_(item[i].duration0),
-                item[i].duration0);
-    } else {
-      ESP_LOGVV(TAG, "%zu A: OFF %" PRIu32 "us (%u ticks)", i, this->to_microseconds_(item[i].duration0),
-                item[i].duration0);
-    }
-    if (item[i].level1) {
-      ESP_LOGVV(TAG, "%zu B: ON %" PRIu32 "us (%u ticks)", i, this->to_microseconds_(item[i].duration1),
-                item[i].duration1);
-    } else {
-      ESP_LOGVV(TAG, "%zu B: OFF %" PRIu32 "us (%u ticks)", i, this->to_microseconds_(item[i].duration1),
-                item[i].duration1);
-    }
+    rmt_symbol_word_t sym;
+    sym.val = word_load(&item[i]);
+    ESP_LOGVV(TAG, "%zu A: %s %" PRIu32 "us, B: %s %" PRIu32 "us", i,
+              sym.level0 ? LOG_STR_LITERAL("ON") : LOG_STR_LITERAL("OFF"), this->to_microseconds_(sym.duration0),
+              sym.level1 ? LOG_STR_LITERAL("ON") : LOG_STR_LITERAL("OFF"), this->to_microseconds_(sym.duration1));
   }
-  ESP_LOGVV(TAG, "\n");
-
-  this->temp_.reserve(item_count * 2);  // each RMT item has 2 pulses
-  for (size_t i = 0; i < item_count; i++) {
-    if (item[i].duration0 == 0u) {
-      // EOF, sometimes garbage follows, break early
-      break;
-    } else if ((bool(item[i].level0) == prev_level) || (item[i].duration0 < filter_ticks)) {
-      prev_length += item[i].duration0;
-    } else {
-      if (prev_length >= filter_ticks) {
-        if (prev_level) {
-          this->temp_.push_back(this->to_microseconds_(prev_length) * multiplier);
-        } else {
-          this->temp_.push_back(-int32_t(this->to_microseconds_(prev_length)) * multiplier);
-        }
-      }
-      prev_level = bool(item[i].level0);
-      prev_length = item[i].duration0;
-    }
-    idle_level = !bool(item[i].level0);
-
-    if (item[i].duration1 == 0u) {
-      // EOF, sometimes garbage follows, break early
-      break;
-    } else if ((bool(item[i].level1) == prev_level) || (item[i].duration1 < filter_ticks)) {
-      prev_length += item[i].duration1;
-    } else {
-      if (prev_length >= filter_ticks) {
-        if (prev_level) {
-          this->temp_.push_back(this->to_microseconds_(prev_length) * multiplier);
-        } else {
-          this->temp_.push_back(-int32_t(this->to_microseconds_(prev_length)) * multiplier);
-        }
-      }
-      prev_level = bool(item[i].level1);
-      prev_length = item[i].duration1;
-    }
-    idle_level = !bool(item[i].level1);
-  }
-  if (prev_length >= filter_ticks && prev_level != idle_level) {
-    if (prev_level) {
-      this->temp_.push_back(this->to_microseconds_(prev_length) * multiplier);
-    } else {
-      this->temp_.push_back(-int32_t(this->to_microseconds_(prev_length)) * multiplier);
-    }
-  }
-  if (!this->temp_.empty()) {
-    if (idle_level) {
-      this->temp_.push_back(this->idle_us_ * multiplier);
-    } else {
-      this->temp_.push_back(-int32_t(this->idle_us_) * multiplier);
-    }
-  }
+#endif
+  // Up to two pulses per symbol, the last pulse and the idle one; written through a pointer, then trimmed. temp_ is
+  // handed to the listeners as is, so on_raw takes it without a copy.
+  // reserve() first so growing from a nonzero size allocates the exact size instead of doubling the capacity
+  this->temp_.reserve(item_count * 2 + 2);
+  this->temp_.resize(item_count * 2 + 2);
+  const int32_t *end =
+      decode_rmt_symbols(item, item_count, this->from_microseconds_(this->filter_us_), this->ticks_per_ten_us_(),
+                         this->pin_->is_inverted(), this->idle_us_, this->temp_.data());
+  this->temp_.resize(end - this->temp_.data());
 }
 
 }  // namespace esphome::remote_receiver

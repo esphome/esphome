@@ -12,16 +12,29 @@ from esphome.const import PlatformFramework
 from tests.component_tests.types import SetCoreConfigCallable
 
 
+@pytest.mark.parametrize(
+    ("config", "buffer"),
+    [
+        # The original ESP32 puts the RMT ring in the word-only heap
+        (
+            "receiver_buffer_size.yaml",
+            "esphome::word_only_alloc<uint32_t>(500)",
+        ),
+        ("receiver_esp32_s3.yaml", "remote_receiver__rcvr_buffer__pstorage"),
+    ],
+)
 def test_explicit_buffer_size_is_passed_through(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
+    config: str,
+    buffer: str,
 ) -> None:
-    main_cpp = generate_main(component_config_path("receiver_buffer_size.yaml"))
-    assert (
-        "rcvr_buffer__pstorage[remote_receiver::rmt_buffer_words(192, 2000)];"
-        in main_cpp
+    main_cpp = generate_main(component_config_path(config))
+    words = 500  # buffer_size 2000 is above two 780-byte slots
+    assert f"rcvr->set_buffer({buffer}, {words});" in main_cpp
+    assert ("word_only_alloc" in main_cpp) == buffer.startswith(
+        "esphome::word_only_alloc"
     )
-    assert "rcvr->set_buffer(remote_receiver__rcvr_buffer__pstorage);" in main_cpp
 
 
 @pytest.mark.parametrize(
@@ -39,15 +52,28 @@ def test_pulse_ring_default_holds_1000_pulses(
 
 @pytest.mark.parametrize(
     ("value", "expected"),
-    [("32b", None), ("64b", 64), ("65b", 65), ("65535b", 65535), ("65536b", None)],
+    [("64b", 64), ("65b", 65), ("65535b", 65535)],
 )
 def test_buffer_size_range(
-    set_core_config: SetCoreConfigCallable, value: str, expected: int | None
+    set_core_config: SetCoreConfigCallable, value: str, expected: int
 ) -> None:
     set_core_config(PlatformFramework.ESP8266_ARDUINO)
     config = {"pin": "GPIO4", "buffer_size": value}
-    if expected is None:
-        with pytest.raises(Invalid):
-            remote_receiver.CONFIG_SCHEMA(config)
-    else:
-        assert remote_receiver.CONFIG_SCHEMA(config)["buffer_size"] == expected
+    assert remote_receiver.CONFIG_SCHEMA(config)["buffer_size"] == expected
+
+
+@pytest.mark.parametrize("value", ["32b", "65536b"])
+def test_buffer_size_out_of_range(
+    set_core_config: SetCoreConfigCallable, value: str
+) -> None:
+    set_core_config(PlatformFramework.ESP8266_ARDUINO)
+    with pytest.raises(Invalid):
+        remote_receiver.CONFIG_SCHEMA({"pin": "GPIO4", "buffer_size": value})
+
+
+@pytest.mark.parametrize(
+    ("receive_symbols", "buffer_size", "words"),
+    [(192, 0, 780), (192, 2000, 500), (192, 1000, 390), (64, 0, 268)],
+)
+def test_rmt_buffer_words(receive_symbols: int, buffer_size: int, words: int) -> None:
+    assert remote_receiver.rmt_buffer_words(receive_symbols, buffer_size) == words
