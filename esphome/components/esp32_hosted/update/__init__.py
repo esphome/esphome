@@ -77,6 +77,7 @@ CONFIG_SCHEMA = cv.All(
     ),
     esp32.only_on_variant(
         supported=[
+            esp32.VARIANT_ESP32C5,
             esp32.VARIANT_ESP32H2,
             esp32.VARIANT_ESP32P4,
         ]
