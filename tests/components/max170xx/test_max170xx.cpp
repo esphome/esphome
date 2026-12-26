@@ -50,21 +50,25 @@ class RegisterBus final : public i2c::I2CBus {
 class Gauge43 final : public MAX170xxComponent<Model::MODEL_MAX17043> {
  public:
   void update() override {}
+  using MAX170xxComponent::after_wake_;
   using MAX170xxComponent::clear_wake_alert_;
   using MAX170xxComponent::configure_;
   using MAX170xxComponent::configured_;
+  using MAX170xxComponent::quick_start_if_wrong_;
   using MAX170xxComponent::ready_for_update_;
-  bool take_pending_clear() { return this->cancel_timeout(WAKE_ALERT_CLEAR_TIMEOUT_ID); }
+  bool take_pending_clear() { return this->cancel_timeout(WAKE_TIMEOUT_ID); }
 };
 
 class Gauge48 final : public MAX170xxComponent<Model::MODEL_MAX17048> {
  public:
   void update() override {}
+  using MAX170xxComponent::after_wake_;
   using MAX170xxComponent::clear_wake_alert_;
   using MAX170xxComponent::configure_;
   using MAX170xxComponent::configured_;
+  using MAX170xxComponent::quick_start_if_wrong_;
   using MAX170xxComponent::ready_for_update_;
-  bool take_pending_clear() { return this->cancel_timeout(WAKE_ALERT_CLEAR_TIMEOUT_ID); }
+  bool take_pending_clear() { return this->cancel_timeout(WAKE_TIMEOUT_ID); }
 };
 
 template<typename G> struct Fixture {
@@ -120,7 +124,7 @@ TEST(MAX170xxTest, WriteBackFailureIsRetried) {
   EXPECT_TRUE(f.gauge.ready_for_update_());
 }
 
-TEST(MAX170xxTest, WakeFromSleepSchedulesClear) {
+TEST(MAX170xxTest, WakeFromSleepSchedulesWakeWork) {
   Fixture<Gauge48> f;
   f.bus.registers[REG_CONFIG] = 0x979C;
   f.gauge.setup();
@@ -188,6 +192,88 @@ TEST(MAX170xxTest, SleepModeRunsPendingClearFirst) {
   EXPECT_EQ(f.bus.registers[REG_STATUS], 0x0100);
   ASSERT_FALSE(f.bus.writes.empty());
   EXPECT_EQ(f.bus.writes.back(), (Write{0x0C, 0x979C}));
+}
+
+struct QuickStartCase {
+  uint32_t millivolts;
+  uint16_t soc;  // percent in the high byte, 1/256 % in the low byte
+  bool quick_start;
+};
+
+static constexpr Write QUICK_START_WRITE{0x06, 0x4000};
+
+template<typename G> void check_quick_start(const QuickStartCase &c) {
+  Fixture<G> f;
+  f.bus.registers[REG_VCELL] = vcell_raw(c.millivolts);
+  f.bus.registers[REG_SOC] = c.soc;
+  f.gauge.quick_start_if_wrong_();
+  EXPECT_EQ(f.bus.writes, c.quick_start ? std::vector<Write>{QUICK_START_WRITE} : std::vector<Write>{})
+      << c.millivolts << " mV, SOC 0x" << std::hex << c.soc;
+  EXPECT_FALSE(f.gauge.status_has_warning());
+}
+
+TEST(MAX170xxTest, QuickStartOnlyWhenLevelPlainlyDisagreesWithVoltage) {
+  static constexpr QuickStartCase CASES[] = {
+      {4100, 0x00B3, true},   // charged while asleep after a deep discharge: 0.7%
+      {3680, 0x000D, false},  // part way through that charge; within the margin
+      {4000, 0x09FF, true},   // both limits, just inside
+      {3990, 0x0000, false},  // just outside
+      {4000, 0x0A00, false},  // just outside
+      {3900, 0x0300, false},  // a nearly empty cell charging fast
+      {3400, 0x5A00, true},   // discharged while asleep: 90%
+      {3500, 0x4600, true},   // both limits, just inside
+      {3510, 0x6400, false},  // just outside
+      {3500, 0x45FF, false},  // just outside
+      {3800, 0x3700, false},  // ordinary reading
+  };
+  for (const QuickStartCase &c : CASES) {
+    check_quick_start<Gauge43>(c);
+    check_quick_start<Gauge48>(c);
+  }
+}
+
+TEST(MAX170xxTest, QuickStartCheckOnSilentBusWritesNothing) {
+  Fixture<Gauge48> f;
+  f.bus.silent = true;
+  f.gauge.quick_start_if_wrong_();
+  EXPECT_TRUE(f.bus.writes.empty());
+  EXPECT_TRUE(f.gauge.status_has_warning());
+}
+
+TEST(MAX170xxTest, QuickStartWriteFailureSetsWarning) {
+  Fixture<Gauge48> f;
+  f.bus.registers[REG_VCELL] = vcell_raw(4100);
+  f.bus.registers[REG_SOC] = 0x00B3;
+  f.bus.fail_writes = true;
+  f.gauge.quick_start_if_wrong_();
+  EXPECT_TRUE(f.bus.writes.empty());
+  EXPECT_TRUE(f.gauge.status_has_warning());
+
+  f.bus.fail_writes = false;
+  f.gauge.quick_start_if_wrong_();
+  EXPECT_EQ(f.bus.writes, (std::vector<Write>{QUICK_START_WRITE}));
+}
+
+TEST(MAX170xxTest, AfterWakeClearsAlertThenQuickStartsWhenLevelIsWrong) {
+  Fixture<Gauge48> f;
+  f.bus.registers[REG_CONFIG] = 0x973C;
+  f.bus.registers[REG_STATUS] = 0x1100;
+  f.bus.registers[REG_VCELL] = vcell_raw(4100);
+  f.bus.registers[REG_SOC] = 0x00B3;
+  f.gauge.after_wake_();
+  EXPECT_EQ(f.bus.writes, (std::vector<Write>{{0x0C, 0x971C}, {0x1A, 0x0100}, QUICK_START_WRITE}));
+}
+
+TEST(MAX170xxTest, SleepModeSoonAfterWakeLeavesQuickStartForLater) {
+  Fixture<Gauge48> f;
+  f.bus.registers[REG_CONFIG] = 0x979C;
+  f.gauge.setup();
+  f.bus.registers[REG_VCELL] = vcell_raw(4100);
+  f.bus.registers[REG_SOC] = 0x00B3;
+  f.bus.writes.clear();
+  f.gauge.sleep_mode();
+  // Quick-starting here would put the gauge to sleep before the new estimate is ready
+  EXPECT_EQ(f.bus.writes, (std::vector<Write>{{0x0C, 0x971C}, {0x1A, 0x0000}, {0x06, 0x2000}, {0x0C, 0x979C}}));
 }
 
 TEST(MAX170xxTest, SleepModeOnSilentBusWritesNothing) {
