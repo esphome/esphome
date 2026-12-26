@@ -98,16 +98,6 @@ void FeedbackCover::dump_config() {
 }
 
 #ifdef USE_FEEDBACK_COVER_MOVEMENT
-void FeedbackCover::set_open_sensor(binary_sensor::BinarySensor *open_feedback) {
-  this->open_feedback_ = open_feedback;
-  open_feedback->add_on_state_callback([this](bool state) { this->on_feedback_(true, state); });
-}
-
-void FeedbackCover::set_close_sensor(binary_sensor::BinarySensor *close_feedback) {
-  this->close_feedback_ = close_feedback;
-  close_feedback->add_on_state_callback([this](bool state) { this->on_feedback_(false, state); });
-}
-
 void FeedbackCover::on_feedback_(bool open, bool state) {
   const CoverOperation operation = open ? COVER_OPERATION_OPENING : COVER_OPERATION_CLOSING;
   ESP_LOGD(TAG, "'%s' - %s feedback '%s'.", LOG_STR_ARG(this->get_log_name()),
@@ -120,24 +110,6 @@ void FeedbackCover::on_feedback_(bool open, bool state) {
   // In a reversal the other sensor may already report the new direction
   if (state || this->current_operation == operation)
     this->set_current_operation_(state ? operation : COVER_OPERATION_IDLE, false);
-}
-#endif
-
-#ifdef USE_FEEDBACK_COVER_ENDSTOP
-void FeedbackCover::set_open_endstop(binary_sensor::BinarySensor *open_endstop) {
-  this->open_endstop_ = open_endstop;
-  open_endstop->add_on_state_callback([this](bool state) {
-    if (state)
-      this->endstop_reached_(true);
-  });
-}
-
-void FeedbackCover::set_close_endstop(binary_sensor::BinarySensor *close_endstop) {
-  this->close_endstop_ = close_endstop;
-  close_endstop->add_on_state_callback([this](bool state) {
-    if (state)
-      this->endstop_reached_(false);
-  });
 }
 #endif
 
@@ -199,16 +171,6 @@ void FeedbackCover::set_current_operation_(cover::CoverOperation operation, bool
 }
 
 #ifdef USE_FEEDBACK_COVER_OBSTACLE
-void FeedbackCover::set_open_obstacle_sensor(binary_sensor::BinarySensor *open_obstacle) {
-  this->open_obstacle_ = open_obstacle;
-  open_obstacle->add_on_state_callback([this](bool state) { this->on_obstacle_(true, state); });
-}
-
-void FeedbackCover::set_close_obstacle_sensor(binary_sensor::BinarySensor *close_obstacle) {
-  this->close_obstacle_ = close_obstacle;
-  close_obstacle->add_on_state_callback([this](bool state) { this->on_obstacle_(false, state); });
-}
-
 void FeedbackCover::on_obstacle_(bool open, bool state) {
   const CoverOperation operation = open ? COVER_OPERATION_OPENING : COVER_OPERATION_CLOSING;
   if (!state || (this->current_operation != operation && this->current_trigger_operation_ != operation))

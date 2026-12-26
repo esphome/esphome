@@ -12,6 +12,7 @@ from .defines import (
     add_lv_use,
     literal,
 )
+from .encoders import add_key_button
 from .lvcode import lv, lv_assign, lv_expr, lv_Pvariable
 from .schemas import ENCODER_SCHEMA
 from .types import lv_group_t, lv_indev_type_t
@@ -59,7 +60,7 @@ async def keypads_to_code(var, config, default_group):
         await cg.register_parented(listener, var)
         for key in [x for x in enc_conf if x in KEYPAD_KEYS]:
             b_sensor = await cg.get_variable(enc_conf[key])
-            cg.add(listener.add_button(b_sensor, literal(f"LV_KEY_{key.upper()}")))
+            add_key_button(listener, b_sensor, literal(f"LV_KEY_{key.upper()}"))
         if group := enc_conf.get(CONF_GROUP):
             group = lv_Pvariable(lv_group_t, group)
             lv_assign(group, lv_expr.group_create())

@@ -4,7 +4,11 @@ from collections.abc import Callable
 from pathlib import Path
 import re
 
-from tests.component_tests.helpers import function_body
+from tests.component_tests.helpers import (
+    function_body,
+    listener_blocks,
+    listener_record,
+)
 
 
 def test_multi_click_tracker(generate_main: Callable[[str | Path], str]) -> None:
@@ -54,3 +58,12 @@ def test_multi_click_tracker(generate_main: Callable[[str | Path], str]) -> None
         body = function_body(main_cpp, function)
         assert f'"{message}"' in body
         assert "->trigger(" not in body
+    # Each tracker listens once, in its own binary sensor's block
+    blocks = listener_blocks(main_cpp)
+    for button, tracker in (
+        ("button_a", "binary_sensor__binary_sensor_presstracker_id"),
+        ("button_b", "binary_sensor__binary_sensor_presstracker_id_2"),
+    ):
+        record = listener_record(blocks, button, "state_callbacks_")
+        assert record.count("(&binary_sensor::PressTracker::on_state), bool>") == 1
+        assert re.findall(r"(\w+)__pstorage\)\)\}", record) == [tracker]

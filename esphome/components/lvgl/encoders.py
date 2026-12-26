@@ -1,4 +1,6 @@
+from esphome.automation import parent_ref
 import esphome.codegen as cg
+from esphome.components import binary_sensor
 from esphome.components.binary_sensor import BinarySensor
 from esphome.components.rotary_encoder import DOMAIN as ROTARY_ENCODER_DOMAIN
 from esphome.components.rotary_encoder.sensor import RotaryEncoderSensor
@@ -48,6 +50,16 @@ def get_default_group(config):
     return default_group
 
 
+def add_key_button(
+    listener: cg.MockObj, button: cg.MockObj, key: cg.Expression
+) -> None:
+    """Send ``key`` to ``listener`` on each state change of the binary sensor ``button``."""
+    state = binary_sensor.STATE_LISTENERS.param("state")
+    binary_sensor.register_state_listener(
+        button, parent_ref(listener).event(key, state)
+    )
+
+
 async def encoders_to_code(var, config, default_group):
     for enc_conf in config[CONF_ENCODERS]:
         add_lv_use("KEY_LISTENER")
@@ -60,15 +72,15 @@ async def encoders_to_code(var, config, default_group):
         if sensor_config := enc_conf.get(CONF_SENSOR):
             if isinstance(sensor_config, dict):
                 b_sensor = await cg.get_variable(sensor_config[CONF_LEFT_BUTTON])
-                cg.add(listener.add_button(b_sensor, lv_key_t.LV_KEY_LEFT))
+                add_key_button(listener, b_sensor, lv_key_t.LV_KEY_LEFT)
                 b_sensor = await cg.get_variable(sensor_config[CONF_RIGHT_BUTTON])
-                cg.add(listener.add_button(b_sensor, lv_key_t.LV_KEY_RIGHT))
+                add_key_button(listener, b_sensor, lv_key_t.LV_KEY_RIGHT)
             else:
                 add_lv_use("ROTARY_ENCODER")
                 sensor_config = await cg.get_variable(sensor_config)
                 lv_add(listener.set_sensor(sensor_config))
         b_sensor = await cg.get_variable(enc_conf[CONF_ENTER_BUTTON])
-        cg.add(listener.add_button(b_sensor, lv_key_t.LV_KEY_ENTER))
+        add_key_button(listener, b_sensor, lv_key_t.LV_KEY_ENTER)
         if group := enc_conf.get(CONF_GROUP):
             group = lv_Pvariable(lv_group_t, group)
             lv_assign(group, lv_expr.group_create())

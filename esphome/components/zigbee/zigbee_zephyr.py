@@ -34,6 +34,7 @@ from .const import (
     AnalogAttrs,
     AnalogAttrsOutput,
     BinaryAttrs,
+    ZigbeeBinarySensor,
     ZigbeeSensor,
     ZigbeeSwitch,
 )
@@ -376,7 +377,7 @@ async def _add_zigbee_ep(
 
 
 async def add_binary_sensor(entity: cg.MockObj, config: ConfigType) -> None:
-    await _add_zigbee_ep(
+    var, _ = await _add_zigbee_ep(
         entity,
         config,
         CONF_ZIGBEE_BINARY_SENSOR,
@@ -384,6 +385,13 @@ async def add_binary_sensor(entity: cg.MockObj, config: ConfigType) -> None:
         "ESPHOME_ZB_ZCL_DECLARE_BINARY_INPUT_ATTRIB_LIST",
         ZB_ZCL_CLUSTER_ID_BINARY_INPUT,
         "ZB_HA_SIMPLE_SENSOR_DEVICE_ID",
+    )
+    from esphome.components import binary_sensor
+
+    binary_sensor.register_state_listener(
+        entity,
+        method=(var, ZigbeeBinarySensor, "on_binary_sensor_state"),
+        follower=True,
     )
 
 
