@@ -6,13 +6,9 @@
 
 #include "esphome/components/script/script.h"
 
-namespace esphome::script::testing {
+#include "fake_script.h"
 
-class FakeScript {
- public:
-  bool is_running() const { return this->running; }
-  bool running{true};
-};
+namespace esphome::script::testing {
 
 class RecordAction : public Action<const std::string &> {
  public:

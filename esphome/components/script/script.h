@@ -6,6 +6,7 @@
 #include <type_traits>
 #include "esphome/core/application.h"
 #include "esphome/core/automation.h"
+#include "esphome/core/base_automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
@@ -265,26 +266,25 @@ template<typename... Ts> class ParallelScript : public Script<Ts...> {
  * While concurrent execution from the same trigger is uncommon, it's possible
  * (e.g., rapid button presses, high-frequency sensor updates), so we use
  * queue-based storage for correctness.
+ *
+ * The derived class holds the script and gives it as wait_value_().
  */
-template<class C, typename... Ts> class ScriptWaitAction final : public Action<Ts...>, public Component {
+template<class C, typename... Ts> class ScriptWaitActionBase : public QueuedAsyncAction<Ts...> {
  public:
-  ScriptWaitAction(C *script) : script_(script) {}
-
-  void setup() override {
-    // Start with loop disabled - only enable when there's work to do
-    // IMPORTANT: Only disable if num_running_ is 0, otherwise play_complex() was already
-    // called before our setup() (e.g., from on_boot trigger at same priority level)
-    // and we must not undo its enable_loop() call
-    if (this->num_running_ == 0) {
-      this->disable_loop();
-    }
+  void stop() override {
+    this->param_queue_.clear();
+    this->disable_loop();
   }
 
-  void play_complex(const Ts &...x) override {
-    this->num_running_++;
-    // Check if we can continue immediately.
-    if (!this->script_->is_running()) {
-      this->play_next_(x...);
+ protected:
+  /// Continues at once if the script is not running, else queues the wait.
+  template<class Self> void ESPHOME_ALWAYS_INLINE wait_(Self *self, const Ts &...x) {
+    this->wait_for_(self->wait_value_(x...), x...);
+  }
+
+  void wait_for_(C *script, const Ts &...x) {
+    if (!script->is_running()) {
+      this->resume(x...);
       return;
     }
 
@@ -295,14 +295,15 @@ template<class C, typename... Ts> class ScriptWaitAction final : public Action<T
     this->enable_loop();
   }
 
-  void loop() override {
+  /// The body of loop(), for the script the derived class holds.
+  void loop_for_(C *script) {
     if (this->num_running_ == 0) {
       // Nothing left to wait for, e.g. once the last queued item has run
       this->disable_loop();
       return;
     }
 
-    if (this->script_->is_running())
+    if (script->is_running())
       return;
 
     // Only process ONE queued item per loop iteration
@@ -312,23 +313,50 @@ template<class C, typename... Ts> class ScriptWaitAction final : public Action<T
       // Take the item out first: the chain may call stop(), which clears the queue
       auto params = std::move(this->param_queue_.front());
       this->param_queue_.pop_front();
-      std::apply([this](auto &...args) { this->play_next_(args...); }, params);
+      std::apply([this](auto &...args) { this->resume(args...); }, params);
     } else {
       // Queue is now empty - disable loop until next play_complex
       this->disable_loop();
     }
   }
 
-  void play(const Ts &...x) override { /* ignore - see play_complex */ }
+  std::list<std::tuple<stored_trigger_arg_t<Ts>...>> param_queue_;
+};
 
-  void stop() override {
-    this->param_queue_.clear();
-    this->disable_loop();
+template<class C, typename... Ts> class ScriptWaitAction final : public ScriptWaitActionBase<C, Ts...> {
+ public:
+  ScriptWaitAction(C *script) : script_(script) {}
+
+  void play_complex(const Ts &...x) override {
+    this->num_running_++;
+    this->wait_(this, x...);
   }
 
+  void loop() override { this->loop_for_(this->script_); }
+
  protected:
+  friend ScriptWaitActionBase<C, Ts...>;
+  void resume(const Ts &...x) override { this->play_next_(x...); }
+  C *wait_value_(const Ts &...x) const { return this->script_; }
+
   C *script_;
-  std::list<std::tuple<stored_trigger_arg_t<Ts>...>> param_queue_;
+};
+
+/// A fold's runs and its script, in flash.
+template<class C, typename... Ts> struct ApplyScriptWaitEntry : ApplyAsyncFns<Ts...> {
+  C *script;
+  C *value(const Ts &...x) const { return this->script; }
+};
+
+/// A script.wait with the merged runs before and after it; its script is in the flash entry, not in RAM.
+template<class C, typename... Ts>
+class ApplyScriptWaitAction final
+    : public ApplyQueuedAsyncAction<ScriptWaitActionBase<C, Ts...>, ApplyScriptWaitEntry<C, Ts...>, Ts...> {
+ public:
+  using ApplyQueuedAsyncAction<ScriptWaitActionBase<C, Ts...>, ApplyScriptWaitEntry<C, Ts...>,
+                               Ts...>::ApplyQueuedAsyncAction;
+
+  void loop() override { this->loop_for_(this->entry_->script); }
 };
 
 }  // namespace esphome::script
