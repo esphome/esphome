@@ -3,10 +3,18 @@
 #include "esphome/components/canbus/canbus.h"
 #include "esphome/components/spi/spi.h"
 #include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
 #include "mcp2515_defs.h"
+
+#include <array>
 
 namespace esphome::mcp2515 {
 static const uint32_t SPI_CLOCK = 10000000;  // 10MHz
+
+// How long the continuously running loop keeps polling after the last drained frame before
+// dropping back to the default cadence. A burst tail arriving right after an empty poll would
+// otherwise wait up to one loop interval, which is enough to overflow the two hardware buffers.
+static const uint32_t RX_DRAIN_IDLE_MS = 50;
 
 static const int N_TXBUFFERS = 3;
 static const int N_RXBUFFERS = 2;
@@ -84,6 +92,24 @@ class MCP2515 final : public canbus::Canbus,
 
   uint8_t last_error_flags_{0};
 
+  // Frames drained from the hardware RX buffers in a single pass are staged here so one status
+  // read plus both buffers are consumed before returning to the caller. Two frames max, no heap.
+  std::array<struct canbus::CanFrame, N_RXBUFFERS> rx_fifo_{};
+  size_t rx_fifo_len_{0};
+  size_t rx_fifo_pos_{0};
+
+  // While frames are pending in the hardware RX buffers, request the main loop to run
+  // continuously so Canbus::loop() is polled back-to-back instead of at the default 16 ms
+  // cadence. Held for RX_DRAIN_IDLE_MS after the last frame as well, so a burst tail arriving
+  // right after an empty poll does not wait a full interval behind the buffers' last free spot.
+  HighFrequencyLoopRequester high_freq_;
+  uint32_t last_rx_time_{0};
+
+ public:
+  /// Test seam: backdate the last frame time so the idle hold counts as elapsed (gtest only).
+  void test_backdate_last_rx(uint32_t delta) { this->last_rx_time_ -= delta; }
+
+ protected:
   bool setup_internal() override;
   canbus::CanEventFlags get_events() override;
   canbus::Error set_mode_(CanctrlReqopMode mode);
