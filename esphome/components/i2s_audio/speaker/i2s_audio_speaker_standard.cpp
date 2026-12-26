@@ -124,6 +124,11 @@ void I2SAudioSpeaker::run_speaker_task() {
   const size_t dma_buffer_input_bytes = this->current_stream_info_.frames_to_bytes(frames_per_dma_buffer);
 
   bool successful_setup = false;
+#ifdef USE_I2S_AUDIO_FULL_DUPLEX
+  const bool continuous_tx = this->parent_->is_full_duplex() && this->parent_->is_keep_tx_active();
+#else
+  const bool continuous_tx = false;
+#endif
 
   std::unique_ptr<audio::RingBufferAudioSource> audio_source;
 
@@ -170,17 +175,36 @@ void I2SAudioSpeaker::run_speaker_task() {
     return true;
   };
 
-  if (successful_setup) {
-    successful_setup = preload_silence();
+#ifdef USE_I2S_AUDIO_FULL_DUPLEX
+  if (successful_setup && continuous_tx) {
+    // Idle TX has already freed descriptors. Reset to a cold start so each preloaded DMA buffer has
+    // exactly one matching write record before forwarding completion events.
+    successful_setup = this->drain_lockstep_(0);
   }
+#endif
+
+  if (successful_setup)
+    successful_setup = preload_silence();
 
   if (successful_setup) {
-    // Register the on_sent callback BEFORE enabling the channel so the very first transmitted buffer
-    // generates a queued event that pairs with the first preloaded silence record.
-    const i2s_event_callbacks_t callbacks = {.on_sent = i2s_on_sent_cb};
-    i2s_channel_register_event_callback(this->tx_handle_, &callbacks, this);
+    // Attach the callback BEFORE enabling TX so the first completion pairs with the first preload record.
+#ifdef USE_I2S_AUDIO_FULL_DUPLEX
+    if (continuous_tx) {
+      this->parent_->set_tx_sent_callback(i2s_on_sent_cb, this);
+    } else
+#endif
+    {
+      const i2s_event_callbacks_t callbacks = {.on_sent = i2s_on_sent_cb};
+      i2s_channel_register_event_callback(this->tx_handle_, &callbacks, this);
+    }
 
-    if (i2s_channel_enable(this->tx_handle_) != ESP_OK) {
+#ifdef USE_I2S_AUDIO_FULL_DUPLEX
+    const esp_err_t enable_result =
+        continuous_tx ? this->parent_->resume_continuous_tx() : i2s_channel_enable(this->tx_handle_);
+#else
+    const esp_err_t enable_result = i2s_channel_enable(this->tx_handle_);
+#endif
+    if (enable_result != ESP_OK) {
       ESP_LOGV(TAG, "Failed to enable I2S channel");
       successful_setup = false;
     }
@@ -218,6 +242,15 @@ void I2SAudioSpeaker::run_speaker_task() {
 
       if (event_group_bits & SpeakerEventGroupBits::COMMAND_STOP) {
         xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP);
+#ifdef USE_I2S_AUDIO_FULL_DUPLEX
+        if (continuous_tx) {
+          this->parent_->set_tx_sent_callback(nullptr, nullptr);
+          const esp_err_t err = this->parent_->discard_continuous_tx_audio();
+          if (err != ESP_OK) {
+            ESP_LOGE(TAG, "Failed to discard queued TX audio: %s", esp_err_to_name(err));
+          }
+        }
+#endif
         ESP_LOGV(TAG, "Exiting: COMMAND_STOP received");
         break;
       }
@@ -408,6 +441,10 @@ void I2SAudioSpeaker::run_speaker_task() {
     }
   }
 
+#ifdef USE_I2S_AUDIO_FULL_DUPLEX
+  if (continuous_tx)
+    this->parent_->set_tx_sent_callback(nullptr, nullptr);
+#endif
   xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::TASK_IDLE);
   xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::TASK_STOPPING);
 
@@ -474,7 +511,7 @@ esp_err_t I2SAudioSpeaker::start_i2s_driver(audio::AudioStreamInfo &audio_stream
       return ESP_ERR_NOT_SUPPORTED;
     }
     this->current_stream_info_ = audio_stream_info;
-    // The speaker task will enable the channel after preloading.
+    // The speaker task preloads and enables TX; with keep_tx_active it first stops the idle clock briefly.
     return this->acquire_full_duplex_channel_(I2S_EVENT_QUEUE_COUNT);
   }
 #endif  // USE_I2S_AUDIO_FULL_DUPLEX
