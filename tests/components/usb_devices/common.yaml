@@ -1,0 +1,19 @@
+usb_host:
+  enable_hubs: true
+
+usb_devices:
+  id: usb_devices_1
+  update_interval: 30s
+
+sensor:
+  - platform: usb_devices
+    usb_devices_id: usb_devices_1
+    count:
+      name: USB Device Count
+
+text_sensor:
+  - platform: usb_devices
+    usb_devices_id: usb_devices_1
+    devices:
+      - name: USB Device 1
+      - name: USB Device 2
