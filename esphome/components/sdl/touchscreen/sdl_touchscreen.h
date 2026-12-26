@@ -14,7 +14,9 @@ class SdlTouchscreen final : public touchscreen::Touchscreen, public Parented<Sd
   }
 
   void update_touches() override {
-    if (this->parent_->mouse_down) {
+    // mouse_pressed latches a click that has already ended, so it is still reported for one poll.
+    if (this->parent_->mouse_down || this->parent_->mouse_pressed) {
+      this->parent_->mouse_pressed = false;
       add_raw_touch_position_(0, this->parent_->mouse_x, this->parent_->mouse_y);
     }
   }
