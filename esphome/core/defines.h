@@ -1017,6 +1017,7 @@
 #define USE_ZIGBEE
 #endif
 #if defined(USE_ESP32_VARIANT_ESP32)
+#define USE_ESP32_RMT_LED_STRIP_WORD_BUFFER
 #define USE_I2C_ISR_GUARD
 #endif
 #if defined(USE_ESP32_VARIANT_ESP32S3)
