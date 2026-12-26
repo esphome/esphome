@@ -64,7 +64,8 @@ optional<DishData> DishProtocol::decode(RemoteReceiveData src) {
     }
   }
 
-  for (uint8_t mask = 1UL; mask < 1UL << 5; mask <<= 1) {
+  // ADDRESS: 4 bits like encode(), the 6 zero bits after it are the padding
+  for (uint8_t mask = 1UL; mask < 1UL << 4; mask <<= 1) {
     if (src.expect_item(BIT_HIGH_US, BIT_ONE_LOW_US)) {
       data.address |= mask;
     } else if (src.expect_item(BIT_HIGH_US, BIT_ZERO_LOW_US)) {
