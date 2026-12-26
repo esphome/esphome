@@ -38,9 +38,10 @@ async def test_control_loop_adrc(
                 "[Water raises] State auto -> fault",
                 BACK_TO_AUTO,
                 "tick 620 ",
-                timeout=15.0,
+                # The longest wait is 13 s and the run 31 s; the rest is for a slow test host.
+                timeout=30.0,
             ),
-            40.0,
+            60.0,
             "control loop did not run through its states",
         )
 
