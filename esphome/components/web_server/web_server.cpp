@@ -488,10 +488,26 @@ static void set_json_icon_state_value(JsonObject root, EntityBase *obj, ProgmemS
   }
 }
 
-// Helper to get request detail parameter
-[[maybe_unused]] static JsonDetail get_request_detail(AsyncWebServerRequest *request) {
-  return request->arg(ESPHOME_F("detail")) == "all" ? DETAIL_ALL : DETAIL_STATE;
+// Helper to get request detail parameter; out of line, since inlining it grows the ESP8266 handlers
+[[maybe_unused]] static JsonDetail __attribute__((noinline)) get_request_detail(AsyncWebServerRequest *request) {
+  const web_server_base::RequestArg detail(request, ESPHOME_F("detail"));
+  return detail.ref() == "all" ? DETAIL_ALL : DETAIL_STATE;
 }
+
+#if defined(USE_DATETIME_DATE) || defined(USE_DATETIME_TIME)
+// Applies the value parameter, or sends 409 and returns false when it is missing or empty
+template<typename T, typename Ret>
+static bool ESPHOME_REQUEST_ARG_HELPER set_value_arg(AsyncWebServerRequest *request, T &call,
+                                                     Ret (T::*setter)(const char *, size_t)) {
+  const web_server_base::RequestArg value(request, ESPHOME_F("value"));
+  if (value.size() == 0) {
+    request->send(409);
+    return false;
+  }
+  (call.*setter)(value.c_str(), value.size());
+  return true;
+}
+#endif
 
 void WebServer::send_state_event_(void *source, const EntityBase *entity, message_generator_t *generator) {
   if (!entity->is_internal() || this->include_internal_)
@@ -750,12 +766,10 @@ void WebServer::handle_fan_request(AsyncWebServerRequest *request, const UrlMatc
 
       parse_num_param_(request, ESPHOME_F("speed_level"), call, &decltype(call)::set_speed);
 
-      if (request->hasArg(ESPHOME_F("oscillation"))) {
-        auto oscillation = request->arg(ESPHOME_F("oscillation"));
-        if (!call.parse_oscillating(oscillation.c_str())) {
-          request->send(404);
-          return;
-        }
+      const web_server_base::RequestArg oscillation(request, ESPHOME_F("oscillation"));
+      if (oscillation.has_value() && !call.parse_oscillating(oscillation.c_str())) {
+        request->send(404);
+        return;
       }
       DEFER_ACTION(call, call.perform());
       request->send(200);
@@ -1021,13 +1035,8 @@ void WebServer::handle_date_request(AsyncWebServerRequest *request, const UrlMat
 
     auto call = obj->make_call();
 
-    const auto &value = request->arg(ESPHOME_F("value"));
-    // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
-    if (value.length() == 0) {  // NOLINT(readability-container-size-empty)
-      request->send(409);
+    if (!set_value_arg(request, call, &decltype(call)::set_date))
       return;
-    }
-    call.set_date(value.c_str(), value.length());
 
     DEFER_ACTION(call, call.perform());
     request->send(200);
@@ -1076,13 +1085,8 @@ void WebServer::handle_time_request(AsyncWebServerRequest *request, const UrlMat
 
     auto call = obj->make_call();
 
-    const auto &value = request->arg(ESPHOME_F("value"));
-    // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
-    if (value.length() == 0) {  // NOLINT(readability-container-size-empty)
-      request->send(409);
+    if (!set_value_arg(request, call, &decltype(call)::set_time))
       return;
-    }
-    call.set_time(value.c_str(), value.length());
 
     DEFER_ACTION(call, call.perform());
     request->send(200);
@@ -1130,14 +1134,13 @@ void WebServer::handle_datetime_request(AsyncWebServerRequest *request, const Ur
       return;
     }
 
-    const auto &value = request->arg(ESPHOME_F("value"));
-    // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
-    if (value.length() == 0) {  // NOLINT(readability-container-size-empty)
+    const web_server_base::RequestArg value(request, ESPHOME_F("value"));
+    if (value.size() == 0) {
       request->send(409);
       return;
     }
     ESPTime t{};
-    if (ESPTime::strptime(value.c_str(), value.length(), t)) {
+    if (ESPTime::strptime(value.c_str(), value.size(), t)) {
       // A DateTimeCall is too big for the scheduler's inline slot; defer the packed fields and build it there
       datetime::DateTimeEntityRestoreState v{t.year, t.month, t.day_of_month, t.hour, t.minute, t.second};
       this->defer([obj, v]() mutable { v.to_call(obj).perform(); });
@@ -1836,9 +1839,9 @@ IR_RF_SHARED_HELPER bool WebServer::ir_rf_request_(AsyncWebServerRequest *reques
     request->send(400, ESPHOME_F("text/plain"), error);
     return false;
   }
-  args.frequency = parse_number<uint32_t>(request->arg(frequency_param).c_str());
+  args.frequency = parse_num_arg<uint32_t>(request, frequency_param);
   // A call starts at one transmission, so a missing or invalid repeat_count keeps that
-  args.repeat_count = parse_number<uint32_t>(request->arg(ESPHOME_F("repeat_count")).c_str()).value_or(1);
+  args.repeat_count = parse_num_arg<uint32_t>(request, ESPHOME_F("repeat_count")).value_or(1);
   // The caller queues the transmit; nothing after this point can fail
   request->send(200);
   return true;
