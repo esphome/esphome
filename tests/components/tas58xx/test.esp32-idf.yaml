@@ -2,4 +2,5 @@ packages:
   i2c: !include ../../test_build_components/common/i2c/esp32-idf.yaml
   i2s_audio: !include ../../test_build_components/common/i2s_audio/esp32-idf.yaml
   tas58xx: !include common.yaml
+  tas58xx_raw_biquads: !include common-raw-biquads.yaml
   tas58xx_speaker: !include common-speaker.yaml
