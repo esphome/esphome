@@ -541,6 +541,24 @@ def test_get_component_cmakelists_without_src_cmake_blocks() -> None:
     assert content.count("target_link_options(") == 1
 
 
+@pytest.mark.parametrize("pch_enabled", ["0", "1"])
+def test_get_component_cmakelists_xtensa_literal_pools(
+    monkeypatch: pytest.MonkeyPatch, pch_enabled: str
+) -> None:
+    """Xtensa GCC application sources and their optional PCH share the flag."""
+    from esphome.build_gen.espidf import get_component_cmakelists
+
+    monkeypatch.setenv("ESPHOME_PCH_ENABLE", pch_enabled)
+    content = get_component_cmakelists()
+    option = """if(CONFIG_IDF_TARGET_ARCH_XTENSA AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(${COMPONENT_LIB} PRIVATE -mauto-litpools)
+endif()"""
+    assert content.index("idf_component_register(") < content.index(option)
+    assert ("target_precompile_headers(" in content) == (pch_enabled == "1")
+    if pch_enabled == "1":
+        assert content.index(option) < content.index("target_precompile_headers(")
+
+
 def test_get_component_cmakelists_multiple_link_flags_sorted() -> None:
     """Multiple -Wl, flags are sorted and joined with the four-space indent."""
     CORE.build_flags = {"-Wl,-z,noexecstack", "-Wl,--gc-sections", "-Wl,-Map=out.map"}
