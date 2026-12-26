@@ -32,7 +32,7 @@ class AQICalculator : public AbstractAQICalculator {
       {35.5f, 55.5f},
       {55.5f, 125.5f},
       {125.5f, 225.5f},
-      {225.5f, 500.4f}  // EPA 2024: AQI 301-500 maps to PM2.5 225.5-500.4 ug/m3
+      {225.5f, 325.4f}  // EPA 2024: AQI 301-500 maps to PM2.5 225.5-325.4 ug/m3
       // clang-format on
   };
 
