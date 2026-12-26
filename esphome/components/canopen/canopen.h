@@ -214,6 +214,8 @@ class CANopenComponent : public Component {
                       SDOCallback callback = nullptr, void *context = nullptr);
   // Drops all queued requests of context and aborts its transfer in flight, without callbacks.
   void cancel_sdo(void *context);
+  // Remove a matching expedited write before the controller accepts it, without a callback.
+  bool cancel_unsent_write(SDOCallback callback, void *context);
 #endif
 
 #ifdef USE_CANOPEN_NMT_MASTER
