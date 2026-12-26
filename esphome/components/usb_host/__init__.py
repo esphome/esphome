@@ -38,6 +38,7 @@ USBHost = usb_host_ns.class_("USBHost", Component)
 USBClient = usb_host_ns.class_("USBClient", Component)
 DOMAIN = "usb_host"
 CONF_JTAG_PORT = "jtag_port"
+CONF_DUAL_PORT = "dual_port"
 CONF_VID = "vid"
 CONF_PRODUCT = "product"
 CONF_INTERFACE_DESCRIPTION = "interface_description"
@@ -217,6 +218,9 @@ def fifo_split() -> tuple[int, int, int] | None:
     data = CORE.data.get(DOMAIN, {})
     if (requested := data.get(KEY_PERIODIC_FIFO)) is None:
         return None
+    # With two root ports espressif/usb ignores fifo_settings_custom and takes its default split
+    if data.get(CONF_DUAL_PORT):
+        return None
     controller = f"the {get_esp32_variant()}"
     if data.get(CONF_JTAG_PORT):
         geometry = FIFO_GEOMETRY_FULL_SPEED
@@ -255,6 +259,15 @@ def fifo_split() -> tuple[int, int, int] | None:
 
 
 def _reconcile_fifo() -> None:
+    data = CORE.data.get(DOMAIN, {})
+    if data.get(CONF_DUAL_PORT) and (requested := data.get(KEY_PERIODIC_FIFO)):
+        _LOGGER.warning(
+            "'%s': ESP-IDF uses its default USB FIFO split on both ports, so the FIFO space requested "
+            "for periodic packets (IN %d, OUT %d bytes) is not reserved",
+            CONF_DUAL_PORT,
+            requested[0],
+            requested[1],
+        )
     if (split := fifo_split()) is None:
         return
     require_idf_version(
@@ -282,14 +295,29 @@ def _validate_jtag_port(value: bool) -> bool:
     return require_idf_version(cv.Version(5, 5, 1), CONF_JTAG_PORT)(value)
 
 
+def _validate_dual_port(value: bool) -> bool:
+    if not value:
+        return value
+    only_on_variant(supported=VARIANT_ESP32P4, msg_prefix=CONF_DUAL_PORT)(value)
+    # The USB Host Library in ESP-IDF 5.5 installs one controller only; espressif/usb (IDF 6.0) runs both
+    return require_idf_version(cv.Version(6, 0, 0), CONF_DUAL_PORT)(value)
+
+
 def _validate_ports(config: ConfigType) -> ConfigType:
-    # full_speed_only sets up the high-speed controller, which jtag_port leaves unused
-    if config[CONF_JTAG_PORT] and config.get(CONF_FULL_SPEED_ONLY):
+    # full_speed_only sets up the high-speed controller, which jtag_port alone leaves unused
+    if (
+        config[CONF_JTAG_PORT]
+        and not config[CONF_DUAL_PORT]
+        and config.get(CONF_FULL_SPEED_ONLY)
+    ):
         raise cv.Invalid(
-            f"'{CONF_FULL_SPEED_ONLY}' applies to the high-speed port, not to '{CONF_JTAG_PORT}'"
+            f"'{CONF_FULL_SPEED_ONLY}' applies to the high-speed port, not to '{CONF_JTAG_PORT}'; "
+            f"add '{CONF_DUAL_PORT}: true' to run both ports"
         )
-    # The FIFO is sized for the controller jtag_port selects
-    CORE.data.setdefault(DOMAIN, {})[CONF_JTAG_PORT] = config[CONF_JTAG_PORT]
+    # The FIFO is sized for the controller jtag_port selects, or left to the library with two ports
+    data = CORE.data.setdefault(DOMAIN, {})
+    data[CONF_JTAG_PORT] = config[CONF_JTAG_PORT]
+    data[CONF_DUAL_PORT] = config[CONF_DUAL_PORT]
     return config
 
 
@@ -322,6 +350,11 @@ CONFIG_SCHEMA = cv.All(
             # ESP32-P4: host on the full-speed controller, through the pins of the USB JTAG unit (GPIO24/25)
             cv.Optional(CONF_JTAG_PORT, default=False): cv.All(
                 cv.boolean, _validate_jtag_port
+            ),
+            # ESP32-P4: host on both controllers, the high-speed one and the full-speed one (GPIO26/27, or
+            # GPIO24/25 with jtag_port)
+            cv.Optional(CONF_DUAL_PORT, default=False): cv.All(
+                cv.boolean, _validate_dual_port
             ),
         }
     ),
@@ -382,6 +415,8 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("USB_HOST_MAX_PACKET_SIZE", config[CONF_MAX_PACKET_SIZE])
     if config[CONF_JTAG_PORT]:
         cg.add_define("USE_USB_HOST_JTAG_PORT")
+    if config[CONF_DUAL_PORT]:
+        cg.add_define("USE_USB_HOST_DUAL_PORT")
 
     await cg.new_component(config)
     for device in config.get(CONF_DEVICES) or ():
