@@ -381,9 +381,6 @@ class APIServer final : public Component
 #endif
   }
 #endif  // USE_API_HOMEASSISTANT_STATES
-  /// Log the failure, drop the listen socket, and mark the component failed
-  /// unless this build can still dial out
-  void socket_failed_(const LogString *msg);
   // Pointer and int sized fields first; closed until setup() opens it
   socket::ListenSocket socket_;
   // Callbacks (two pointers each)

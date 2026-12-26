@@ -190,6 +190,10 @@ inline std::unique_ptr<ListenSocket> socket_ip_loop_monitored(int type, int prot
   return socket_listen_loop_monitored(IP_DOMAIN, type, protocol);
 }
 
+/// Opens sock as a non-blocking, loop-monitored TCP listener on the any address and port.
+/// A failed step is logged as "Socket <step>, port <port>: errno <n>" with tag; sock is closed and false returned.
+bool socket_ip_listen_tcp(ListenSocket &sock, uint16_t port, int backlog, const char *tag);
+
 /// Set a sockaddr to the specified address and port for the IP version used by socket_ip().
 /// @param addr Destination sockaddr structure
 /// @param addrlen Size of the addr buffer
