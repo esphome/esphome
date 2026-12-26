@@ -1,5 +1,9 @@
 #include <gtest/gtest.h>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <memory>
+#include <thread>
 #include "esphome/core/helpers.h"
 
 namespace esphome {
@@ -326,5 +330,104 @@ TEST(RateLimiterTest, Reset) {
 }
 
 TEST(RateLimiterTest, Size) { EXPECT_EQ(sizeof(RateLimiter<60000>), sizeof(uint32_t)); }
+
+static Mutex test_pointer_lock;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+TEST(LockedSharedPointerTest, CopyAndLock) {
+  auto value = std::make_shared<int>(7);
+  std::weak_ptr<int> weak = value;
+  EXPECT_EQ(locked_copy(test_pointer_lock, value), value);
+  EXPECT_EQ(locked_lock(test_pointer_lock, weak), value);
+  value.reset();
+  EXPECT_EQ(locked_lock(test_pointer_lock, weak), nullptr);
+}
+
+TEST(LockedSharedPointerTest, ReplaceReleasesTheOldValueAfterTheLock) {
+  struct Probe {
+    explicit Probe(bool *flag) : lock_free_at_destruction(flag) {}
+    bool *lock_free_at_destruction;
+    ~Probe() {
+      // Another thread, as try_lock() on a mutex this thread already holds is undefined
+      std::thread([this] {
+        *this->lock_free_at_destruction = test_pointer_lock.try_lock();
+        if (*this->lock_free_at_destruction)
+          test_pointer_lock.unlock();
+      }).join();
+    }
+  };
+  bool lock_free_at_destruction = false;
+  auto pointer = std::make_shared<Probe>(&lock_free_at_destruction);
+  std::weak_ptr<Probe> weak = pointer;
+  locked_replace(test_pointer_lock, pointer, {});
+  EXPECT_EQ(pointer, nullptr);
+  EXPECT_TRUE(weak.expired());
+  EXPECT_TRUE(lock_free_at_destruction);
+}
+
+TEST(LockedSharedPointerTest, TakeClearsAndReturnsTheValue) {
+  auto first = std::make_shared<int>(1);
+  auto pointer = first;
+  EXPECT_EQ(locked_take(test_pointer_lock, pointer), first);
+  EXPECT_EQ(pointer, nullptr);
+  EXPECT_EQ(locked_take(test_pointer_lock, pointer), nullptr);
+}
+
+TEST(LockedSharedPointerTest, ReplaceWeakFromShared) {
+  std::weak_ptr<int> target;
+  auto value = std::make_shared<int>(3);
+  locked_replace(test_pointer_lock, target, value);
+  EXPECT_EQ(target.lock(), value);
+}
+
+TEST(LockedSharedPointerTest, ReplaceWhileAnotherThreadReads) {
+  std::shared_ptr<int> strong = std::make_shared<int>(0);
+  std::weak_ptr<int> weak = strong;
+  std::atomic<bool> done{false};
+  std::atomic<int> reads{0};
+  std::thread reader([&] {
+    while (!done.load()) {
+      auto locked = locked_lock(test_pointer_lock, weak);
+      auto copied = locked_copy(test_pointer_lock, strong);
+      if (locked != nullptr && copied != nullptr && *locked >= 0 && *copied >= 0)
+        reads.fetch_add(1);
+    }
+  });
+  for (int i = 1; i < 20000 || (reads.load() < 100 && i < 2000000); i++) {
+    // Keep the published value alive in strong, so the reader can see it
+    auto value = std::make_shared<int>(i);
+    locked_replace(test_pointer_lock, weak, value);
+    locked_replace(test_pointer_lock, strong, value);
+  }
+  done = true;
+  reader.join();
+  EXPECT_GE(reads.load(), 100);
+}
+
+TEST(LockedSharedPointerTest, EveryHelperWaitsForTheLock) {
+  auto strong = std::make_shared<int>(1);
+  std::weak_ptr<int> weak = strong;
+  auto wait_for = [](auto helper) {
+    std::atomic<bool> started{false};
+    std::atomic<bool> finished{false};
+    test_pointer_lock.lock();
+    std::thread caller([&] {
+      started = true;
+      helper();
+      finished = true;
+    });
+    for (int i = 0; i < 1000 && !started.load(); i++)
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    bool started_in_time = started.load();
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    bool finished_while_held = finished.load();
+    test_pointer_lock.unlock();
+    caller.join();
+    return started_in_time && !finished_while_held && finished.load();
+  };
+  EXPECT_TRUE(wait_for([&] { (void) locked_copy(test_pointer_lock, strong); }));
+  EXPECT_TRUE(wait_for([&] { (void) locked_lock(test_pointer_lock, weak); }));
+  EXPECT_TRUE(wait_for([&] { locked_replace(test_pointer_lock, strong, std::make_shared<int>(2)); }));
+  EXPECT_TRUE(wait_for([&] { (void) locked_take(test_pointer_lock, strong); }));
+}
 
 }  // namespace esphome
