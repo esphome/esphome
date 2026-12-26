@@ -19,6 +19,7 @@ from tests.component_tests.network import sdkconfig_option
 @pytest.mark.parametrize(
     (
         "fixture",
+        "component_request",
         "window",
         "tcp_mailbox",
         "tcpip_mailbox",
@@ -26,28 +27,35 @@ from tests.component_tests.network import sdkconfig_option
         "wifi_rx_buffers",
     ),
     [
-        ("high_perf_wifi_psram.yaml", 128000, 512, 512, True, 512),
-        ("high_perf_wifi_no_psram.yaml", 65534, 64, 64, None, 64),
+        # the config key alone
+        ("high_perf_wifi_psram.yaml", False, 128000, 512, 512, True, 512),
+        ("high_perf_wifi_no_psram.yaml", False, 65534, 64, 64, None, 64),
         # dual builds keep wifi's sizes; the ethernet component moves frames to PSRAM
-        ("high_perf_wifi_ethernet_psram.yaml", 128000, 512, 512, True, 512),
-        ("high_perf_ethernet_no_psram.yaml", 16384, 64, 32, None, None),
+        ("high_perf_wifi_ethernet_psram.yaml", False, 128000, 512, 512, True, 512),
+        ("high_perf_ethernet_no_psram.yaml", False, 16384, 64, 32, None, None),
         # ethernet only with PSRAM guaranteed: the cell the guard exists for
-        ("high_perf_ethernet_psram.yaml", 16384, 64, 32, None, None),
+        ("high_perf_ethernet_psram.yaml", False, 16384, 64, 32, None, None),
+        # a component request alone, as sendspin makes it
+        ("high_perf_wifi_psram_request.yaml", True, 128000, 512, 512, True, 512),
+        # `false` with nothing requesting it changes nothing
+        ("high_perf_wifi_off.yaml", False, None, None, None, None, None),
+        # `false` overrides a component's lwip request; its WiFi request stays
+        ("high_perf_wifi_off.yaml", True, None, None, None, None, 512),
     ],
 )
 def test_lwip_tier(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
     fixture: str,
-    window: int,
-    tcp_mailbox: int,
-    tcpip_mailbox: int,
+    component_request: bool,
+    window: int | None,
+    tcp_mailbox: int | None,
+    tcpip_mailbox: int | None,
     window_scale: bool | None,
     wifi_rx_buffers: int | None,
 ) -> None:
-    # The wifi component only reacts to a component request, so request it the
-    # way sendspin does; the config key alone decides the lwip tier.
-    require_high_performance_networking()
+    if component_request:
+        require_high_performance_networking()
     generate_main(component_config_path(fixture))
     assert sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT") == window
     assert sdkconfig_option("CONFIG_LWIP_TCP_RECVMBOX_SIZE") == tcp_mailbox
@@ -55,6 +63,10 @@ def test_lwip_tier(
     assert sdkconfig_option("CONFIG_LWIP_WND_SCALE") is window_scale
     # Wifi RX buffers really go to PSRAM, so the wifi tier is never downgraded
     assert sdkconfig_option("CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM") == wifi_rx_buffers
+    # the wifi tier lets lwip allocate from PSRAM, which the 128000 window needs
+    assert sdkconfig_option("CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP") is (
+        True if wifi_rx_buffers else None
+    )
 
 
 def test_wifi_only_request_leaves_lwip_alone(
