@@ -110,7 +110,11 @@ static bool network_is_connected() {
 }
 
 void TuyaUART::setup() {
-  if (this->heartbeat_) {
+  if (this->send_only_) {
+    // The MCU never replies: nothing to initialize, nothing to wait for
+    this->init_state_ = TuyaInitState::INIT_DONE;
+    this->defer([this] { this->mark_initialized_(); });
+  } else if (this->heartbeat_) {
     this->schedule_heartbeat_(0);
   } else {
     this->init_state_ = TuyaInitState::INIT_PRODUCT;
@@ -128,9 +132,17 @@ void TuyaUART::setup() {
     this->status_pin_->setup();
     this->status_pin_->digital_write(false);
   }
+  if (this->send_only_ && this->status_pin_ != nullptr)
+    this->set_interval(WIFI_STATUS_INTERVAL_ID, 1000, [this] { this->set_status_pin_(); });
 }
 
 void TuyaUART::loop() {
+  if (this->send_only_) {
+    // RX is not connected: whatever arrives is noise
+    this->discard_available();
+    this->process_command_queue_();
+    return;
+  }
 #ifdef USE_TUYA_MCU_WATCHDOG_RESET
   if (this->tx_break_active_) {
     // signed: the break starts at millis(), which can be later than the time of this loop pass
@@ -263,6 +275,10 @@ void TuyaUART::dump_config() {
 // Also logged again once the MCU reports its datapoints
 void TuyaUART::dump_mcu_config_() {
   ESP_LOGCONFIG(TAG, "Tuya:");
+  if (this->send_only_) {
+    ESP_LOGCONFIG(TAG, "  Send only: no heartbeat, no initialization, datapoint writes are sent once");
+    return;
+  }
   if (!this->heartbeat_ || this->datapoint_ack_) {
     ESP_LOGCONFIG(TAG, "  Heartbeat: %s, Datapoint Ack: %s", YESNO(this->heartbeat_), YESNO(this->datapoint_ack_));
     if (!this->heartbeat_) {
@@ -780,23 +796,26 @@ void TuyaUART::handle_datapoints_(const uint8_t *buffer, size_t len, bool ack) {
 }
 
 void TuyaUART::send_raw_command_(const TuyaCommand &command) {
-  switch (command.cmd) {
-    case TuyaCommandType::HEARTBEAT:
-      this->expected_response_ = TuyaCommandType::HEARTBEAT;
-      this->last_heartbeat_timestamp_ = millis();
-      break;
-    case TuyaCommandType::PRODUCT_QUERY:
-      this->expected_response_ = TuyaCommandType::PRODUCT_QUERY;
-      break;
-    case TuyaCommandType::CONF_QUERY:
-      this->expected_response_ = TuyaCommandType::CONF_QUERY;
-      break;
-    case TuyaCommandType::DATAPOINT_DELIVER:
-    case TuyaCommandType::DATAPOINT_QUERY:
-      this->expected_response_ = TuyaCommandType::DATAPOINT_REPORT_ASYNC;
-      break;
-    default:
-      break;
+  // send-only: no reply is expected, so the command leaves the queue as soon as it is written
+  if (!this->send_only_) {
+    switch (command.cmd) {
+      case TuyaCommandType::HEARTBEAT:
+        this->expected_response_ = TuyaCommandType::HEARTBEAT;
+        this->last_heartbeat_timestamp_ = millis();
+        break;
+      case TuyaCommandType::PRODUCT_QUERY:
+        this->expected_response_ = TuyaCommandType::PRODUCT_QUERY;
+        break;
+      case TuyaCommandType::CONF_QUERY:
+        this->expected_response_ = TuyaCommandType::CONF_QUERY;
+        break;
+      case TuyaCommandType::DATAPOINT_DELIVER:
+      case TuyaCommandType::DATAPOINT_QUERY:
+        this->expected_response_ = TuyaCommandType::DATAPOINT_REPORT_ASYNC;
+        break;
+      default:
+        break;
+    }
   }
   this->send_frame_(command.cmd, command.payload.data(), command.payload.size());
 }
