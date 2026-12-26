@@ -107,6 +107,9 @@ static constexpr uint16_t MAX_NUM_OF_DISCRETE_INPUTS_TO_READ = 2000;  // 0x7D0
 // 6.4 04 (0x04) Read Input Registers
 static constexpr uint16_t MAX_NUM_OF_REGISTERS_TO_READ = 125;  // 0x7D
 
+// 6.18 24 (0x18) Read FIFO Queue
+static constexpr uint16_t MAX_NUM_OF_FIFO_VALUES = 31;  // 0x1F
+
 // Smallest possible frame is 4 bytes (custom function with no data): address(1) + function(1) + CRC(2)
 static constexpr uint16_t MIN_FRAME_SIZE = 4;
 static constexpr uint16_t MIN_PDU_SIZE = 1;

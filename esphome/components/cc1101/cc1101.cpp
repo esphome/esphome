@@ -136,11 +136,12 @@ void CC1101Component::setup() {
 
   // Defer pin mode setup until after all components have completed setup()
   // This handles the case where remote_transmitter runs after CC1101 and changes pin mode
+  // On ESP32 this also hands the output enable to the GPIO register, which begin_tx()/begin_rx() rely on
   if (this->gdo0_pin_ != nullptr) {
     this->defer([this]() {
       this->gdo0_pin_->pin_mode(gpio::FLAG_INPUT);
       if (this->state_.PKT_FORMAT == static_cast<uint8_t>(PacketFormat::PACKET_FORMAT_FIFO)) {
-        this->gdo0_pin_->attach_interrupt(&CC1101Component::gpio_intr, this, gpio::INTERRUPT_RISING_EDGE);
+        attach_wake_interrupt(this->gdo0_pin_, this, gpio::INTERRUPT_RISING_EDGE);
       }
     });
   }
@@ -196,7 +197,10 @@ void CC1101Component::call_listeners_(const std::vector<uint8_t> &packet, float 
   for (auto &listener : this->listeners_) {
     listener->on_packet(packet, freq_offset, rssi, lqi);
   }
-  this->packet_trigger_.trigger(packet, freq_offset, rssi, lqi);
+#ifdef USE_CC1101_PACKET_TRIGGER
+  if (this->on_packet_ != nullptr)
+    this->on_packet_(packet, freq_offset, rssi, lqi);
+#endif
 }
 
 float CC1101Component::symbol_rate_() const {
@@ -521,7 +525,13 @@ void CC1101Component::begin_tx() {
   }
   ESP_LOGV(TAG, "Beginning TX sequence");
   if (this->gdo0_pin_ != nullptr) {
+#ifdef USE_ESP32
+    // pin_mode() would route the plain GPIO output to the pad and cut off the RMT signal of
+    // remote_transmitter, so only switch the output driver on and keep the GPIO matrix routing
+    this->gdo0_pin_->to_isr().pin_mode(gpio::FLAG_INPUT | gpio::FLAG_OUTPUT);
+#else
     this->gdo0_pin_->pin_mode(gpio::FLAG_OUTPUT);
+#endif
   }
   // Transition through IDLE to bypass CCA (Clear Channel Assessment) which can
   // block TX entry when strobing from RX, and to ensure FS_AUTOCAL calibration
@@ -534,7 +544,12 @@ void CC1101Component::begin_tx() {
 void CC1101Component::begin_rx() {
   ESP_LOGV(TAG, "Beginning RX sequence");
   if (this->gdo0_pin_ != nullptr) {
+#ifdef USE_ESP32
+    // Only switch the output driver off, see begin_tx()
+    this->gdo0_pin_->to_isr().pin_mode(gpio::FLAG_INPUT);
+#else
     this->gdo0_pin_->pin_mode(gpio::FLAG_INPUT);
+#endif
   }
   // Transition through IDLE to ensure FS_AUTOCAL calibration occurs
   this->enter_idle_();
@@ -668,10 +683,7 @@ void CC1101Component::write_(Register reg) {
     return;  // wake_up() writes state_ to the chip
   }
   uint8_t index = static_cast<uint8_t>(reg);
-  this->enable();
-  this->write_byte(index);
-  this->write_array(&this->state_.regs()[index], 1);
-  this->disable();
+  this->write_register(index, this->state_.regs()[index]);
 }
 
 void CC1101Component::write_(Register reg, uint8_t value) {
@@ -686,26 +698,17 @@ void CC1101Component::write_(Register reg, const uint8_t *buffer, size_t length)
     return;
   }
   uint8_t index = static_cast<uint8_t>(reg);
-  this->enable();
-  this->write_byte(index | BUS_WRITE | BUS_BURST);
-  this->write_array(buffer, length);
-  this->disable();
+  this->write_registers(index | BUS_WRITE | BUS_BURST, buffer, length);
 }
 
 void CC1101Component::read_(Register reg) {
   uint8_t index = static_cast<uint8_t>(reg);
-  this->enable();
-  this->write_byte(index | BUS_READ | BUS_BURST);
-  this->state_.regs()[index] = this->transfer_byte(0);
-  this->disable();
+  this->state_.regs()[index] = this->read_register(index | BUS_READ | BUS_BURST);
 }
 
 void CC1101Component::read_(Register reg, uint8_t *buffer, size_t length) {
   uint8_t index = static_cast<uint8_t>(reg);
-  this->enable();
-  this->write_byte(index | BUS_READ | BUS_BURST);
-  this->read_array(buffer, length);
-  this->disable();
+  this->read_registers(index | BUS_READ | BUS_BURST, buffer, length);
 }
 
 CC1101Error CC1101Component::transmit_packet(const uint8_t *data, size_t len) {
@@ -1156,7 +1159,7 @@ void CC1101Component::set_packet_mode(bool value) {
   if (this->initialized_) {
     if (this->gdo0_pin_ != nullptr) {
       if (value) {
-        this->gdo0_pin_->attach_interrupt(&CC1101Component::gpio_intr, this, gpio::INTERRUPT_RISING_EDGE);
+        attach_wake_interrupt(this->gdo0_pin_, this, gpio::INTERRUPT_RISING_EDGE);
       } else {
         this->gdo0_pin_->detach_interrupt();
       }

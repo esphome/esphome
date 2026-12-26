@@ -1,12 +1,19 @@
 """Tests for script/ci_memory_impact_comment.py symbol matching."""
 
+import json
 from pathlib import Path
+import subprocess
 import sys
+from unittest.mock import patch
 
 # Add script directory to path so we can import the module
 sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent / "script"))
 
-from ci_memory_impact_comment import prepare_symbol_changes_data  # noqa: E402
+from ci_memory_impact_comment import (  # noqa: E402
+    COMMENT_MARKER,
+    find_existing_comment,
+    prepare_symbol_changes_data,
+)
 
 
 def test_prepare_symbol_changes_signature_match() -> None:
@@ -97,3 +104,15 @@ def test_prepare_symbol_changes_exact_match_preferred() -> None:
     sym, t_size, p_size, delta = result["changed_symbols"][0]
     assert sym == "Foo::bar(int)"
     assert delta == 20
+
+
+def test_find_existing_comment_reads_every_page() -> None:
+    """The marker comment is found past the first page of comments."""
+    lines = [json.dumps({"id": i, "body": "other"}) for i in range(1, 101)]
+    lines.append(json.dumps({"id": 101, "body": f"{COMMENT_MARKER}\nresults"}))
+    result = subprocess.CompletedProcess([], 0, stdout="\n".join(lines), stderr="")
+    with patch(
+        "ci_memory_impact_comment.run_gh_command_logged", return_value=result
+    ) as gh:
+        assert find_existing_comment("123") == "101"
+    assert "--paginate" in gh.call_args.args[0]

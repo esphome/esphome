@@ -1,5 +1,3 @@
-from typing import Any
-
 import esphome.codegen as cg
 from esphome.components import i2c, sensor
 from esphome.components.const import CONF_ADC_AVERAGING, CONF_ADC_TIME
@@ -56,11 +54,6 @@ VOLTAGE_SCHEMA = sensor.sensor_schema(kind=sensor.VOLTAGE, accuracy_decimals=2)
 CURRENT_SCHEMA = sensor.sensor_schema(kind=sensor.CURRENT, accuracy_decimals=2)
 POWER_SCHEMA = sensor.sensor_schema(kind=sensor.POWER, accuracy_decimals=2)
 CURRENT_LIMIT_SCHEMA = cv.All(cv.current, cv.Range(min=0.0, min_included=False))
-
-
-def validate_adc_time(value: Any) -> int:
-    value = cv.positive_time_period_microseconds(value).total_microseconds
-    return cv.one_of(*ADC_TIMES_US, int=True)(value)
 
 
 def validate_alert_limits(config: ConfigType) -> ConfigType:
@@ -143,19 +136,21 @@ CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(INA3221Component),
-            cv.Optional(CONF_CHANNEL_1): INA3221_CHANNEL_SCHEMA,
-            cv.Optional(CONF_CHANNEL_2): INA3221_CHANNEL_SCHEMA,
-            cv.Optional(CONF_CHANNEL_3): INA3221_CHANNEL_SCHEMA,
+            **cv.indexed_keys(CHANNELS, INA3221_CHANNEL_SCHEMA),
             cv.Optional(CONF_CONTINUOUS_MODE, default=True): cv.boolean,
             cv.Optional(CONF_ADC_AVERAGING, default=1): cv.one_of(
                 *ADC_AVERAGING, int=True
             ),
             cv.Optional(CONF_ADC_TIME, default="8244us"): cv.Any(
-                validate_adc_time,
+                cv.time_period_enum(ADC_TIMES_US, unit="us"),
                 cv.Schema(
                     {
-                        cv.Required(CONF_BUS_VOLTAGE): validate_adc_time,
-                        cv.Required(CONF_SHUNT_VOLTAGE): validate_adc_time,
+                        cv.Required(CONF_BUS_VOLTAGE): cv.time_period_enum(
+                            ADC_TIMES_US, unit="us"
+                        ),
+                        cv.Required(CONF_SHUNT_VOLTAGE): cv.time_period_enum(
+                            ADC_TIMES_US, unit="us"
+                        ),
                     }
                 ),
             ),
@@ -191,18 +186,6 @@ async def to_code(config: ConfigType) -> None:
         register |= CHANNEL_ENABLE_BITS[i]
         shunt = conf[CONF_SHUNT_RESISTANCE]
         cg.add(var.set_shunt_resistance(i, shunt))
-        if CONF_BUS_VOLTAGE in conf:
-            sens = await sensor.new_sensor(conf[CONF_BUS_VOLTAGE])
-            cg.add(var.set_bus_voltage_sensor(i, sens))
-        if CONF_SHUNT_VOLTAGE in conf:
-            sens = await sensor.new_sensor(conf[CONF_SHUNT_VOLTAGE])
-            cg.add(var.set_shunt_voltage_sensor(i, sens))
-        if CONF_CURRENT in conf:
-            sens = await sensor.new_sensor(conf[CONF_CURRENT])
-            cg.add(var.set_current_sensor(i, sens))
-        if CONF_POWER in conf:
-            sens = await sensor.new_sensor(conf[CONF_POWER])
-            cg.add(var.set_power_sensor(i, sens))
         for key, setter in (
             (CONF_WARNING_CURRENT_LIMIT, var.set_warning_limit),
             (CONF_CRITICAL_CURRENT_LIMIT, var.set_critical_limit),
@@ -211,6 +194,15 @@ async def to_code(config: ConfigType) -> None:
                 cg.add_define("USE_INA3221_ALERT_LIMITS")
                 cg.add(setter(i, alert_limit_register(limit, shunt)))
     cg.add(var.set_config_register(register))
+    sensors = sensor.sub_sensors(config, hub=var)
+    await sensors.indexed(
+        CHANNELS,
+        CONF_BUS_VOLTAGE,
+        CONF_SHUNT_VOLTAGE,
+        CONF_CURRENT,
+        CONF_POWER,
+        prefix="channel",
+    )
     if not config[CONF_CONTINUOUS_MODE]:
         cg.add(var.set_single_shot_wait_ms(single_shot_wait_ms(config)))
 
@@ -219,7 +211,4 @@ async def to_code(config: ConfigType) -> None:
         for key in (CONF_SUM_SHUNT_VOLTAGE, CONF_SUM_CURRENT, CONF_SUM_POWER)
     ):
         cg.add_define("USE_INA3221_SUMMATION")
-        sensors = sensor.sub_sensors(config)
-        await sensors(CONF_SUM_SHUNT_VOLTAGE, var.set_sum_shunt_voltage_sensor)
-        await sensors(CONF_SUM_CURRENT, var.set_sum_current_sensor)
-        await sensors(CONF_SUM_POWER, var.set_sum_power_sensor)
+        await sensors.each(CONF_SUM_SHUNT_VOLTAGE, CONF_SUM_CURRENT, CONF_SUM_POWER)

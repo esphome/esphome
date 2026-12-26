@@ -1,0 +1,8 @@
+substitutions:
+  cs_pin: GPIO5
+  wp_pin: GPIO4
+  hold_pin: GPIO15
+
+packages:
+  spi: !include ../../test_build_components/common/spi/esp32-idf.yaml
+  nor_flash: !include common.yaml

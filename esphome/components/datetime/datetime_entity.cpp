@@ -68,63 +68,18 @@ ESPTime DateTimeEntity::state_as_esptime() const {
   return obj;
 }
 
-void DateTimeCall::validate_() {
-  if (this->year_.has_value() && (this->year_ < 1970 || this->year_ > 3000)) {
-    ESP_LOGE(TAG, "Year must be between 1970 and 3000");
-    this->year_.reset();
-    this->month_.reset();
-    this->day_.reset();
-  }
-  if (this->month_.has_value() && (this->month_ < 1 || this->month_ > 12)) {
-    ESP_LOGE(TAG, "Month must be between 1 and 12");
-    this->month_.reset();
-    this->day_.reset();
-  }
-  if (this->day_.has_value()) {
-    uint16_t year = 0;
-    uint8_t month = 0;
-    if (this->month_.has_value()) {
-      month = *this->month_;
-    } else {
-      if (this->parent_->month != 0) {
-        month = this->parent_->month;
-      } else {
-        ESP_LOGE(TAG, "Month must be set to validate day");
-        this->day_.reset();
-      }
-    }
-    if (this->year_.has_value()) {
-      year = *this->year_;
-    } else {
-      if (this->parent_->year != 0) {
-        year = this->parent_->year;
-      } else {
-        ESP_LOGE(TAG, "Year must be set to validate day");
-        this->day_.reset();
-      }
-    }
-    if (this->day_.has_value() && *this->day_ > days_in_month(month, year)) {
-      ESP_LOGE(TAG, "Day must be between 1 and %d for month %d", days_in_month(month, year), month);
-      this->day_.reset();
-    }
-  }
-
-  if (this->hour_.has_value() && this->hour_ > 23) {
-    ESP_LOGE(TAG, "Hour must be between 0 and 23");
-    this->hour_.reset();
-  }
-  if (this->minute_.has_value() && this->minute_ > 59) {
-    ESP_LOGE(TAG, "Minute must be between 0 and 59");
-    this->minute_.reset();
-  }
-  if (this->second_.has_value() && this->second_ > 59) {
-    ESP_LOGE(TAG, "Second must be between 0 and 59");
-    this->second_.reset();
-  }
+bool DateTimeCall::validate_() {
+  // Nothing set, for example a string that did not parse
+  if (!this->year_.has_value() && !this->month_.has_value() && !this->day_.has_value() && !this->hour_.has_value() &&
+      !this->minute_.has_value() && !this->second_.has_value())
+    return false;
+  return validate_date(this->year_, this->month_, this->day_, this->parent_->year, this->parent_->month) &&
+         validate_time(this->hour_, this->minute_, this->second_);
 }
 
 void DateTimeCall::perform() {
-  this->validate_();
+  if (!this->validate_())
+    return;
   ESP_LOGV(TAG, "'%s' - Setting", LOG_STR_ARG(this->parent_->get_log_name()));
 
   if (this->year_.has_value()) {
@@ -198,7 +153,7 @@ void DateTimeEntityRestoreState::apply(DateTimeEntity *time) {
 static const int MAX_TIMESTAMP_DRIFT = 900;  // how far can the clock drift before we consider
                                              // there has been a drastic time synchronization
 
-void OnDateTimeTrigger::loop() {
+void OnDateTimeBase::loop() {
   if (!this->parent_->has_state()) {
     return;
   }
@@ -226,7 +181,7 @@ void OnDateTimeTrigger::loop() {
         break;
 
       if (this->matches_(*this->last_check_)) {
-        this->trigger();
+        this->fire();
         break;
       }
     }
@@ -240,10 +195,10 @@ void OnDateTimeTrigger::loop() {
   }
 
   if (this->matches_(time))
-    this->trigger();
+    this->fire();
 }
 
-bool OnDateTimeTrigger::matches_(const ESPTime &time) const {
+bool OnDateTimeBase::matches_(const ESPTime &time) const {
   return time.is_valid() && time.year == this->parent_->year && time.month == this->parent_->month &&
          time.day_of_month == this->parent_->day && time.hour == this->parent_->hour &&
          time.minute == this->parent_->minute && time.second == this->parent_->second;

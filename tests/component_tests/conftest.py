@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Collection, Generator
 from pathlib import Path
 import sys
 from typing import Any
@@ -147,8 +147,9 @@ def choose_variant_with_pins() -> Generator[Callable[[list], None]]:
     from esphome.const import CONF_INPUT, CONF_OUTPUT
     from esphome.pins import PIN_SCHEMA_REGISTRY, gpio_pin_schema
 
-    def chooser(pins: list) -> None:
-        for variant in VARIANTS:
+    def chooser(pins: list, variants: Collection[str] | None = None) -> None:
+        # A model can name the variants it is on; only those are tried, in the usual order
+        for variant in (v for v in VARIANTS if not variants or v in variants):
             try:
                 CORE.data[KEY_ESP32][KEY_VARIANT] = variant
                 for pin in pins:
@@ -212,6 +213,23 @@ def generate_main() -> Generator[Callable[[str | Path], str]]:
         return CORE.cpp_global_section + CORE.cpp_main_section
 
     yield generator
+
+
+@pytest.fixture
+def generate_defines(
+    tmp_path: Path, generate_main: Callable[[str | Path], str]
+) -> Callable[[str], set[str]]:
+    """Generate an ESP8266 config with the given YAML body and return the names of its defines."""
+
+    def generator(body: str) -> set[str]:
+        path = tmp_path / "test.yaml"
+        path.write_text(
+            "esphome:\n  name: test\nesp8266:\n  board: d1_mini\nlogger:\n" + body
+        )
+        generate_main(path)
+        return {define.name for define in CORE.defines}
+
+    return generator
 
 
 @pytest.fixture

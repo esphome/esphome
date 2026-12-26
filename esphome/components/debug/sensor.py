@@ -102,11 +102,12 @@ CONFIG_SCHEMA = {
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_DEBUG_ID])
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_FREE, hub.set_free_sensor)
-    await sensors(CONF_BLOCK, hub.set_block_sensor)
-    await sensors(CONF_FRAGMENTATION, hub.set_fragmentation_sensor)
-    await sensors(CONF_MIN_FREE, hub.set_min_free_sensor)
-    await sensors(CONF_LOOP_TIME, hub.set_loop_time_sensor)
-    await sensors(CONF_PSRAM, hub.set_psram_sensor)
-    await sensors(CONF_CPU_FREQUENCY, hub.set_cpu_frequency_sensor)
+    await sensor.sub_sensors(config, hub=hub).each(
+        CONF_FREE,
+        CONF_BLOCK,
+        CONF_FRAGMENTATION,
+        CONF_MIN_FREE,
+        CONF_LOOP_TIME,
+        CONF_PSRAM,
+        CONF_CPU_FREQUENCY,
+    )

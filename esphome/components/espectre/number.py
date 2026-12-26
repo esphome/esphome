@@ -45,7 +45,6 @@ async def to_code(config: ConfigType) -> None:
     # The hub publishes each value once the runtime has applied it.
     await numbers(
         CONF_THRESHOLD,
-        hub.set_threshold_number,
         min_value=0.0,
         max_value=1.0,
         step=0.01,
@@ -54,13 +53,11 @@ async def to_code(config: ConfigType) -> None:
     hits = {"min_value": MOTION_HITS_MIN, "max_value": MOTION_HITS_MAX, "step": 1}
     await numbers(
         CONF_MOTION_ON_HITS,
-        hub.set_motion_on_hits_number,
         **hits,
         apply="request_motion_on_hits(value)",
     )
     await numbers(
         CONF_MOTION_OFF_HITS,
-        hub.set_motion_off_hits_number,
         **hits,
         apply="request_motion_off_hits(value)",
     )

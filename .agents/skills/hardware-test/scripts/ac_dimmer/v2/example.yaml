@@ -1,0 +1,16 @@
+# Per-run file: copy it to run-<name>.yaml next to it, set the substitutions, then pass it to run.sh.
+substitutions:
+  name: acd2
+  method: leading pulse
+  method_name: leading_pulse
+  method_idx: "0"  # 0 leading pulse, 1 leading, 2 trailing
+  min_power: 10%
+  min_pm: "100"  # min_power in per mille, for the expected gate time
+  program: "0"  # see the ac_dimmer recipe
+  # 0: CCOMPARE0 when the build under test owns timer1 (dev: the waveform generator); 1: timer1 when it owns CCOMPARE0
+  gen_timer: "0"
+  # -DACDM_PEEK reads the phase-lock store of builds that have it; any other define (dev) leaves it out
+  peek_flag: -DACDM_NO_PEEK
+packages:
+  harness: !include esp8266.yaml
+  # mqtt: !include mqtt.yaml  # program 4 load

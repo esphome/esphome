@@ -56,8 +56,8 @@ void DebugComponent::on_shutdown() {
     buffer[REBOOT_MAX_LEN - 1] = '\0';
   }
   ESP_LOGD(TAG, "Storing reboot source: %s", buffer);
-  pref.save(&buffer);
-  global_preferences->sync();
+  if (pref.save(&buffer))
+    pref.sync();
 }
 
 const char *DebugComponent::get_reset_reason_(std::span<char, RESET_REASON_BUFFER_SIZE> buffer) {
@@ -254,8 +254,8 @@ size_t DebugComponent::get_device_info_(std::span<char, DEVICE_INFO_BUFFER_SIZE>
   const char *reset_reason = get_reset_reason_(std::span<char, RESET_REASON_BUFFER_SIZE>(reset_buffer));
   const char *wakeup_cause = get_wakeup_cause_(std::span<char, WAKEUP_CAUSE_BUFFER_SIZE>(wakeup_buffer));
 
-  uint8_t mac[MAC_ADDRESS_SIZE];
-  get_mac_address_raw(mac);
+  char mac[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
+  get_mac_address_pretty_into_buffer(mac);
 
   ESP_LOGD(TAG,
            "ESP32 debug info:\n"
@@ -264,11 +264,10 @@ size_t DebugComponent::get_device_info_(std::span<char, DEVICE_INFO_BUFFER_SIZE>
            "  Revision: %u\n"
            "  CPU Frequency: %" PRIu32 " MHz\n"
            "  ESP-IDF Version: %s\n"
-           "  EFuse MAC: %02X:%02X:%02X:%02X:%02X:%02X\n"
+           "  EFuse MAC: %s\n"
            "  Reset Reason: %s\n"
            "  Wakeup Cause: %s",
-           model, info.cores, info.revision, cpu_freq_mhz, esp_get_idf_version(), mac[0], mac[1], mac[2], mac[3],
-           mac[4], mac[5], reset_reason, wakeup_cause);
+           model, info.cores, info.revision, cpu_freq_mhz, esp_get_idf_version(), mac, reset_reason, wakeup_cause);
 #if defined(USE_ARDUINO)
   ESP_LOGD(TAG, "  Flash: Size=%" PRIu32 "kB Speed=%" PRIu32 "MHz Mode=%s", flash_size, flash_speed, flash_mode);
 #endif
@@ -283,8 +282,8 @@ size_t DebugComponent::get_device_info_(std::span<char, DEVICE_INFO_BUFFER_SIZE>
 
   pos = buf_append_str(buf, size, pos, "|ESP-IDF: ");
   pos = buf_append_str(buf, size, pos, esp_get_idf_version());
-  pos = buf_append_printf(buf, size, pos, "|EFuse MAC: %02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1], mac[2], mac[3],
-                          mac[4], mac[5]);
+  pos = buf_append_str(buf, size, pos, "|EFuse MAC: ");
+  pos = buf_append_str(buf, size, pos, mac);
   pos = buf_append_str(buf, size, pos, "|Reset: ");
   pos = buf_append_str(buf, size, pos, reset_reason);
   pos = buf_append_str(buf, size, pos, "|Wakeup: ");

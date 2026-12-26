@@ -7,10 +7,7 @@ from esphome.const import (
     CONF_PRESSURE,
     CONF_TEMPERATURE,
     CONF_TVOC,
-    DEVICE_CLASS_VOLATILE_ORGANIC_COMPOUNDS_PARTS,
     ENTITY_CATEGORY_DIAGNOSTIC,
-    STATE_CLASS_MEASUREMENT,
-    UNIT_PARTS_PER_BILLION,
 )
 from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
@@ -38,12 +35,7 @@ BASE_SCHEMA = (
                 kind=sensor.TEMPERATURE, accuracy_decimals=2
             ),
             cv.Optional(CONF_PRESSURE): sensor.sensor_schema(kind=sensor.PRESSURE),
-            cv.Optional(CONF_TVOC): sensor.sensor_schema(
-                unit_of_measurement=UNIT_PARTS_PER_BILLION,
-                accuracy_decimals=0,
-                device_class=DEVICE_CLASS_VOLATILE_ORGANIC_COMPOUNDS_PARTS,
-                state_class=STATE_CLASS_MEASUREMENT,
-            ),
+            cv.Optional(CONF_TVOC): sensor.sensor_schema(kind=sensor.VOC_PPB),
             cv.Optional(CONF_BATTERY_VOLTAGE): sensor.sensor_schema(
                 kind=sensor.VOLTAGE,
                 accuracy_decimals=3,
@@ -65,11 +57,8 @@ async def wave_base_to_code(var: MockObj, config: ConfigType) -> None:
 
     await ble_client.register_ble_node(var, config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_HUMIDITY, var.set_humidity_sensor)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
-    await sensors(CONF_PRESSURE, var.set_pressure_sensor)
-    await sensors(CONF_TVOC, var.set_tvoc_sensor)
+    sensors = sensor.sub_sensors(config, hub=var)
+    await sensors.each(CONF_HUMIDITY, CONF_TEMPERATURE, CONF_PRESSURE, CONF_TVOC)
     await sensors(CONF_BATTERY_VOLTAGE, var.set_battery_voltage)
     if config_battery_update_interval := config.get(CONF_BATTERY_UPDATE_INTERVAL):
         cg.add(var.set_battery_update_interval(config_battery_update_interval))

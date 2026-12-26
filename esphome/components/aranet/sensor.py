@@ -10,7 +10,6 @@ from esphome.const import (
     CONF_RADON,
     CONF_SIGNAL_STRENGTH,
     CONF_TEMPERATURE,
-    DEVICE_CLASS_DURATION,
     DEVICE_CLASS_RADON,
     ENTITY_CATEGORY_DIAGNOSTIC,
     ICON_RADIOACTIVE,
@@ -18,7 +17,6 @@ from esphome.const import (
     STATE_CLASS_TOTAL_INCREASING,
     UNIT_BECQUEREL_PER_CUBIC_METER,
     UNIT_MICROSILVERTS_PER_HOUR,
-    UNIT_SECOND,
 )
 from esphome.types import ConfigType
 
@@ -73,10 +71,7 @@ CONFIG_SCHEMA = cv.Schema(
             state_class=STATE_CLASS_TOTAL_INCREASING,
         ),
         cv.Optional(CONF_RADIATION_DURATION): sensor.sensor_schema(
-            unit_of_measurement=UNIT_SECOND,
-            accuracy_decimals=0,
-            device_class=DEVICE_CLASS_DURATION,
-            state_class=STATE_CLASS_TOTAL_INCREASING,
+            kind=sensor.DURATION_S, state_class=STATE_CLASS_TOTAL_INCREASING
         ),
     }
 ).extend(ble_device_base.BLE_DEVICE_SCHEMA)
@@ -85,16 +80,17 @@ CONFIG_SCHEMA = cv.Schema(
 async def to_code(config: ConfigType) -> None:
     var = await ble_device_base.new_ble_device(config, config[CONF_MAC_ADDRESS].as_hex)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_CO2, var.set_co2_sensor)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
-    await sensors(CONF_HUMIDITY, var.set_humidity_sensor)
-    await sensors(CONF_PRESSURE, var.set_pressure_sensor)
-    await sensors(CONF_BATTERY_LEVEL, var.set_battery_level_sensor)
-    await sensors(CONF_MEASUREMENT_INTERVAL, var.set_measurement_interval_sensor)
-    await sensors(CONF_MEASUREMENT_AGE, var.set_measurement_age_sensor)
-    await sensors(CONF_SIGNAL_STRENGTH, var.set_signal_strength_sensor)
-    await sensors(CONF_RADON, var.set_radon_sensor)
-    await sensors(CONF_RADIATION_RATE, var.set_radiation_rate_sensor)
-    await sensors(CONF_RADIATION_TOTAL, var.set_radiation_total_sensor)
-    await sensors(CONF_RADIATION_DURATION, var.set_radiation_duration_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_CO2,
+        CONF_TEMPERATURE,
+        CONF_HUMIDITY,
+        CONF_PRESSURE,
+        CONF_BATTERY_LEVEL,
+        CONF_MEASUREMENT_INTERVAL,
+        CONF_MEASUREMENT_AGE,
+        CONF_SIGNAL_STRENGTH,
+        CONF_RADON,
+        CONF_RADIATION_RATE,
+        CONF_RADIATION_TOTAL,
+        CONF_RADIATION_DURATION,
+    )

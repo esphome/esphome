@@ -51,6 +51,9 @@ class AudioHTTPMediaSource final : public Component,
   void on_state_change(micro_decoder::DecoderState state) override;
 
  protected:
+  /// Sets the state and keeps Wi-Fi roaming scans suppressed while the stream is open (PLAYING or PAUSED).
+  void update_state_(media_source::MediaSourceState state);
+
   std::unique_ptr<micro_decoder::DecoderSource> decoder_;
   audio::AudioStreamInfo stream_info_;
 

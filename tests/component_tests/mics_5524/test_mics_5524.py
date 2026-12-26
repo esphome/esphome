@@ -158,9 +158,7 @@ def test_pin_creates_an_internal_adc(
 
     assert "new(mics_5524_pin_adc) adc::ADCSensor();" in main_cpp
     # Without `adc_attenuation:` an ESP32 gets 12 dB, since the 0 dB default clips at about 1 V.
-    assert (
-        "mics_5524_pin_adc->set_attenuation(adc::ADC_ATTEN_DB_12_COMPAT);" in main_cpp
-    )
+    assert "mics_5524_pin_adc->set_attenuation(ADC_ATTEN_DB_12);" in main_cpp
     assert (
         "new(mics_5524_pin) mics_5524::MiCS5524Component(mics_5524_pin_adc);"
         in main_cpp

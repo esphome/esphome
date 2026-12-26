@@ -1,4 +1,4 @@
-from esphome import automation, core
+from esphome import automation
 import esphome.codegen as cg
 from esphome.components import i2c, sensirion_common, sensor
 import esphome.config_validation as cv
@@ -45,11 +45,8 @@ CONFIG_SCHEMA = (
                 cv.temperature_delta,
                 cv.float_range(min=0, max=655.35),
             ),
-            cv.Optional(CONF_UPDATE_INTERVAL, default="60s"): cv.All(
-                cv.positive_time_period_seconds,
-                cv.Range(
-                    min=core.TimePeriod(seconds=2), max=core.TimePeriod(seconds=1800)
-                ),
+            cv.Optional(CONF_UPDATE_INTERVAL, default="60s"): cv.time_period_range(
+                cv.positive_time_period_seconds, min="2s", max="1800s"
             ),
         }
     )
@@ -62,24 +59,23 @@ async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
 
     cg.add(var.set_automatic_self_calibration(config[CONF_AUTOMATIC_SELF_CALIBRATION]))
-    if CONF_ALTITUDE_COMPENSATION in config:
-        cg.add(var.set_altitude_compensation(config[CONF_ALTITUDE_COMPENSATION]))
+    cg.add_optional(
+        var.set_altitude_compensation, config.get(CONF_ALTITUDE_COMPENSATION)
+    )
 
-    if CONF_AMBIENT_PRESSURE_COMPENSATION in config:
-        cg.add(
-            var.set_ambient_pressure_compensation(
-                config[CONF_AMBIENT_PRESSURE_COMPENSATION]
-            )
+    cg.add(
+        var.set_ambient_pressure_compensation(
+            config[CONF_AMBIENT_PRESSURE_COMPENSATION]
         )
+    )
 
     cg.add_optional(var.set_temperature_offset, config.get(CONF_TEMPERATURE_OFFSET))
 
     cg.add(var.set_update_interval(config[CONF_UPDATE_INTERVAL]))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_CO2, var.set_co2_sensor)
-    await sensors(CONF_HUMIDITY, var.set_humidity_sensor)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_CO2, CONF_HUMIDITY, CONF_TEMPERATURE
+    )
 
 
 automation.register_apply_action(

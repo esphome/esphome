@@ -1,0 +1,26 @@
+esphome:
+  name: vbus-tx-codegen
+host:
+logger:
+uart:
+  id: test_uart
+  port: /dev/null
+  baud_rate: 9600
+vbus:
+  id: test_bus
+  uart_id: test_uart
+  transmit:
+    grant_source: 0x2211
+
+button:
+  - platform: template
+    name: Read VBus Value
+    on_press:
+      - wait_until:
+          vbus.can_request:
+            id: test_bus
+      - vbus.send_datagram:
+          id: null
+          destination: !lambda return 0x3311;
+          command: 0x0300
+          value_id: !lambda return 2;

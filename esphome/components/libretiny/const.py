@@ -11,6 +11,7 @@ class LibreTinyComponent:
     board_pins: dict[str, dict[str, int]]
     pin_validation: Callable[[int], int]
     usage_validation: Callable[[dict], dict]
+    manufacturer: str  # Sent as the device manufacturer by the API and MQTT
     supports_atomics: bool = False  # True for Cortex-M4(F) with LDREX/STREX
 
 
@@ -18,6 +19,10 @@ CONF_LOGLEVEL = "loglevel"
 CONF_SDK_SILENT = "sdk_silent"
 CONF_GPIO_RECOVER = "gpio_recover"
 CONF_UART_PORT = "uart_port"
+
+# Package versions ESPHome selects itself through ``custom_versions.<name>``
+# in place of the ones the LibreTiny platform lists
+CUSTOM_VERSIONS = {"freertos": "8.2.3", "beken-bdk": "3.0.78"}
 
 LT_LOGLEVELS = [
     "VERBOSE",
@@ -104,4 +109,4 @@ FAMILY_COMPONENT = {
 # FAMILIES - end
 
 libretiny_ns = cg.esphome_ns.namespace("libretiny")
-LTComponent = libretiny_ns.class_("LTComponent", cg.PollingComponent)
+LTComponent = libretiny_ns.class_("LTComponent", cg.Component)

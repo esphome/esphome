@@ -18,7 +18,9 @@ from esphome.const import (
     PLATFORM_LN882X,
     PLATFORM_RTL87XX,
 )
-from esphome.core import TimePeriod
+
+# Keep in sync with platformio.ini and esphome/idf_component.yml.
+WIREGUARD_VERSION = "0.4.9"
 
 CONF_NETMASK = "netmask"
 CONF_PRIVATE_KEY = "private_key"
@@ -74,10 +76,9 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_PEER_ALLOWED_IPS, default=["0.0.0.0/0"]): cv.ensure_list(
                 _cidr_network
             ),
-            cv.Optional(CONF_PEER_PERSISTENT_KEEPALIVE, default="0s"): cv.All(
-                cv.positive_time_period_seconds,
-                cv.Range(max=TimePeriod(seconds=65535)),
-            ),
+            cv.Optional(
+                CONF_PEER_PERSISTENT_KEEPALIVE, default="0s"
+            ): cv.uint16_seconds(),
             cv.Optional(
                 CONF_REBOOT_TIMEOUT, default="15min"
             ): cv.positive_time_period_milliseconds,
@@ -153,11 +154,12 @@ async def to_code(config):
     # the '+1' modifier is relative to the device's own address that will
     # be automatically added to the provided list.
     cg.add_build_flag(f"-DCONFIG_WIREGUARD_MAX_SRC_IPS={len(allowed_ips) + 1}")
-    cg.add_library("esphome/wireguard", "0.4.8")
-    # Same rule as noise: the wireguard library then uses the registry libsodium
-    # instead of its own copy
+    # Same rule as noise, so every libsodium consumer shares one copy
     if use_registry_libsodium():
+        add_idf_component(name="esphome/wireguard", ref=WIREGUARD_VERSION)
         add_idf_component(name="esphome/libsodium", ref=LIBSODIUM_VERSION)
+    else:
+        cg.add_library("esphome/wireguard", WIREGUARD_VERSION)
 
     await cg.register_component(var, config)
 

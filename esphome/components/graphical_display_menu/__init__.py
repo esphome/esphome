@@ -12,7 +12,6 @@ from esphome.const import (
     CONF_DISPLAY,
     CONF_FONT,
     CONF_FOREGROUND_COLOR,
-    CONF_ID,
 )
 from esphome.types import ConfigType
 
@@ -52,8 +51,7 @@ CONFIG_SCHEMA = DISPLAY_MENU_BASE_SCHEMA.extend(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     await cg.add_variable(var.set_display, config.get(CONF_DISPLAY))
     await cg.add_variable(var.set_font, config[CONF_FONT])

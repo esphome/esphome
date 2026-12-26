@@ -4,6 +4,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include <algorithm>
 #include <utility>
 #include <vector>
 
@@ -183,6 +184,11 @@ class Utility {
 
 class SPIDelegateDummy;
 
+#ifdef USE_SPI_RX_DELAY
+// A device with no rx_delay keeps the delay of its interface
+static constexpr uint8_t RX_DELAY_UNSET = 0xFF;
+#endif
+
 // represents a device attached to an SPI bus, with a defined clock rate, mode and bit order. On Arduino this is
 // a thin wrapper over SPIClass.
 class SPIDelegate {
@@ -265,6 +271,9 @@ class SPIDelegate {
 #ifdef USE_SPI_PSRAM_DMA
   void set_psram_dma(bool enable) { this->psram_dma_ = enable; }
 #endif
+#ifdef USE_SPI_RX_DELAY
+  void set_rx_delay(uint8_t rx_delay) { this->rx_delay_ = rx_delay; }
+#endif
 
  protected:
   SPIBitOrder bit_order_{BIT_ORDER_MSB_FIRST};
@@ -273,6 +282,9 @@ class SPIDelegate {
   GPIOPin *cs_pin_{&NullPin::instance};  // the address is constant, unlike NULL_PIN's value
 #ifdef USE_SPI_PSRAM_DMA
   bool psram_dma_{false};
+#endif
+#ifdef USE_SPI_RX_DELAY
+  uint8_t rx_delay_{RX_DELAY_UNSET};
 #endif
   static SPIDelegate *const NULL_DELEGATE;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 };
@@ -407,6 +419,9 @@ class SPIClient {
       esph_log_config("spi_device", "PSRAM DMA: enabled");
     }
 #endif
+#ifdef USE_SPI_RX_DELAY
+    this->delegate_->set_rx_delay(this->rx_delay_);
+#endif
   }
 
   virtual void spi_teardown() { this->parent_->unregister_device(this); }
@@ -416,6 +431,9 @@ class SPIClient {
   void set_write_only(bool write_only) { this->write_only_ = write_only; }
 #ifdef USE_SPI_PSRAM_DMA
   void set_psram_dma(bool enable) { this->psram_dma_ = enable; }
+#endif
+#ifdef USE_SPI_RX_DELAY
+  void set_rx_delay(uint8_t rx_delay) { this->rx_delay_ = rx_delay; }
 #endif
 
  protected:
@@ -428,6 +446,9 @@ class SPIClient {
   bool write_only_{false};
 #ifdef USE_SPI_PSRAM_DMA
   bool psram_dma_{false};
+#endif
+#ifdef USE_SPI_RX_DELAY
+  uint8_t rx_delay_{RX_DELAY_UNSET};
 #endif
   SPIDelegate *delegate_{SPIDelegate::NULL_DELEGATE};
 };
@@ -524,6 +545,59 @@ class SPIDevice : public SPIClient {
   void write_array(const std::vector<uint8_t> &data) { this->write_array(data.data(), data.size()); }
 
   template<size_t N> void transfer_array(std::array<uint8_t, N> &data) { this->transfer_array(data.data(), N); }
+
+  /// Register access in one chip-select window. The header (an address byte, or a command and address such as
+  /// `{INSTRUCTION_READ, reg}`) is sent as given, so the caller adds the chip's read or write flag (`reg | 0x80`).
+  template<size_t N> uint8_t read_register(const uint8_t (&header)[N]) {
+    // Not `buf[N + 1]{}`: GCC copies the zeros from .rodata, which is RAM on ESP8266
+    uint8_t buf[N + 1];
+    std::copy_n(header, N, buf);
+    buf[N] = 0;
+    this->enable();
+    this->transfer_array(buf, N + 1);
+    this->disable();
+    return buf[N];
+  }
+  uint8_t read_register(uint8_t address) {
+    const uint8_t header[]{address};
+    return this->read_register(header);
+  }
+
+  template<size_t N> void read_registers(const uint8_t (&header)[N], uint8_t *data, size_t length) {
+    this->enable();
+    this->write_array(header, N);
+    this->read_array(data, length);
+    this->disable();
+  }
+  void read_registers(uint8_t address, uint8_t *data, size_t length) {
+    const uint8_t header[]{address};
+    this->read_registers(header, data, length);
+  }
+
+  template<size_t N> void write_register(const uint8_t (&header)[N], uint8_t value) {
+    uint8_t buf[N + 1];
+    std::copy_n(header, N, buf);
+    buf[N] = value;
+    this->enable();
+    this->write_array(buf, N + 1);
+    this->disable();
+  }
+  void write_register(uint8_t address, uint8_t value) {
+    const uint8_t header[]{address};
+    this->write_register(header, value);
+  }
+
+  /// Burst write, unlike I2C's table form: chips that auto-increment store the bytes in consecutive registers.
+  template<size_t N> void write_registers(const uint8_t (&header)[N], const uint8_t *data, size_t length) {
+    this->enable();
+    this->write_array(header, N);
+    this->write_array(data, length);
+    this->disable();
+  }
+  void write_registers(uint8_t address, const uint8_t *data, size_t length) {
+    const uint8_t header[]{address};
+    this->write_registers(header, data, length);
+  }
 };
 
 }  // namespace esphome::spi

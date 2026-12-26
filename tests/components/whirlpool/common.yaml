@@ -13,3 +13,9 @@ climate:
     model: HITACHI_HCRA31NEWH
     transmitter_id: xmitr
     receiver_id: rcvr
+  - platform: whirlpool
+    name: Whirlpool WLP Climate
+    model: WLP
+    supports_heat: false
+    transmitter_id: xmitr
+    receiver_id: rcvr

@@ -1,14 +1,9 @@
 from esphome.automation import parent_ref
 import esphome.codegen as cg
 from esphome.components import sensor
+from esphome.components.const import CONF_VBUS_VOLTAGE
 import esphome.config_validation as cv
-from esphome.const import (
-    CONF_BATTERY_VOLTAGE,
-    CONF_ID,
-    DEVICE_CLASS_CURRENT,
-    ENTITY_CATEGORY_DIAGNOSTIC,
-    UNIT_AMPERE,
-)
+from esphome.const import CONF_BATTERY_VOLTAGE, CONF_ID, ENTITY_CATEGORY_DIAGNOSTIC
 from esphome.core import CORE
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -35,7 +30,6 @@ CONF_BATTERY_CURRENT = "battery_current"
 CONF_BATTERY_TEMPERATURE = "battery_temperature"
 CONF_DIE_TEMPERATURE = "die_temperature"
 CONF_SYSTEM_VOLTAGE = "system_voltage"
-CONF_VBUS_VOLTAGE = "vbus_voltage"
 
 ADC_MAX_CODE = 1023
 
@@ -78,9 +72,8 @@ CONFIG_SCHEMA = NPM1300_CHILD_SCHEMA.extend(
             kind=sensor.VOLTAGE, accuracy_decimals=3
         ),
         cv.Optional(CONF_VBUS_CURRENT_LIMIT): sensor.sensor_schema(
-            unit_of_measurement=UNIT_AMPERE,
+            kind=sensor.CURRENT,
             accuracy_decimals=1,
-            device_class=DEVICE_CLASS_CURRENT,
             entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
         ),
     }
@@ -120,7 +113,7 @@ def _add_adc_sensor(
 async def to_code(config: ConfigType) -> None:
     hub_id = config[CONF_NPM1300_ID]
     hub = await cg.get_variable(hub_id)
-    sensors = sensor.sub_sensors(config)
+    sensors = sensor.sub_sensors(config, hub=hub)
     for key, (state, name) in STATES.items():
         if (var := await sensors(key, None)) is not None:
             _add_adc_sensor(hub, var, state, name)
@@ -130,4 +123,4 @@ async def to_code(config: ConfigType) -> None:
             _adc(2, 5, 2), 1.0 / thermistor_beta(hub_config)
         )
         _add_adc_sensor(hub, var, state, "Battery Temperature")
-    await sensors(CONF_VBUS_CURRENT_LIMIT, hub.set_vbus_current_limit_sensor)
+    await sensors(CONF_VBUS_CURRENT_LIMIT)

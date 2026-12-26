@@ -9,6 +9,7 @@ from esphome.components.const import (
     BYTE_ORDER_LITTLE,
     CONF_BUTTONS,
     CONF_HOST,
+    CONF_PIXEL_FORMAT,
     CONF_RECONNECT_INTERVAL,
 )
 from esphome.components.touchscreen import CONF_TOUCHSCREEN_ID, Touchscreen
@@ -47,7 +48,6 @@ _LOGGER = logging.getLogger(__name__)
 
 CONF_MAX_UPDATE_DELAY = "max_update_delay"
 CONF_UPDATE_DELAY = "update_delay"
-CONF_PIXEL_FORMAT = "pixel_format"
 
 VNC_PASSWORD_MAX_BYTES = 8
 
@@ -111,9 +111,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Required(CONF_HOST): socket.ipv4_host,
             cv.Optional(CONF_PORT, default=5900): cv.port,
             cv.Optional(CONF_PASSWORD): cv.sensitive(validate_password),
-            cv.Optional(CONF_RECONNECT_INTERVAL, default="5s"): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(min=cv.TimePeriod(seconds=1)),
+            cv.Optional(CONF_RECONNECT_INTERVAL, default="5s"): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="1s"
             ),
             cv.Optional(
                 CONF_UPDATE_DELAY, default="200ms"
@@ -192,8 +191,7 @@ async def to_code(config: ConfigType) -> None:
     disp = await cg.get_variable(config[CONF_DISPLAY_ID])
     # Ask the server for the display's own byte order, so block-copying drivers skip the per-pixel path
     meta = display.get_display_metadata(config[CONF_DISPLAY_ID])
-    var = cg.new_Pvariable(config[CONF_ID], disp, meta.byte_order != BYTE_ORDER_LITTLE)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, disp, meta.byte_order != BYTE_ORDER_LITTLE)
     socket.require_tcp_client_link()
     cg.add(var.set_host(config[CONF_HOST]))
     cg.add(var.set_port(config[CONF_PORT]))

@@ -33,12 +33,10 @@ CONFIG_SCHEMA = cv.All(
             ).extend(
                 {
                     cv.Optional(CONF_GAIN, default=1): cv.enum(ALS_GAINS),
-                    cv.Optional(CONF_INTEGRATION_TIME, default="100ms"): cv.All(
-                        cv.positive_time_period_milliseconds,
-                        cv.Range(
-                            min=cv.TimePeriod(milliseconds=1),
-                            max=cv.TimePeriod(milliseconds=512),
-                        ),
+                    cv.Optional(
+                        CONF_INTEGRATION_TIME, default="100ms"
+                    ): cv.time_period_range(
+                        cv.positive_time_period_milliseconds, min="1ms", max="512ms"
                     ),
                 }
             ),
@@ -57,12 +55,12 @@ FINAL_VALIDATE_SCHEMA = fv.unique_platform_key(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_VL6180X_ID])
-    sensors = sensor.sub_sensors(config)
+    sensors = sensor.sub_sensors(config, hub=hub)
     if (distance_config := config.get(CONF_DISTANCE)) is not None:
-        await sensors(CONF_DISTANCE, hub.set_distance_sensor)
+        await sensors(CONF_DISTANCE)
         cg.add(hub.set_scaler(distance_config[CONF_SCALER]))
     if (illuminance_config := config.get(CONF_ILLUMINANCE)) is not None:
-        await sensors(CONF_ILLUMINANCE, hub.set_illuminance_sensor)
+        await sensors(CONF_ILLUMINANCE)
         gain = illuminance_config[CONF_GAIN]
         time_ms = illuminance_config[CONF_INTEGRATION_TIME].total_milliseconds
         # The datasheet scale is 0.32 lux per count at 1x gain and 100 ms
