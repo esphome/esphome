@@ -72,6 +72,10 @@ API_STATE_ENTITY_TYPE_(select::Select, select, ListEntitiesSelectResponse, Selec
 #ifdef USE_LOCK
 API_STATE_ENTITY_TYPE_(lock::Lock, lock, ListEntitiesLockResponse, LockStateResponse, lock_update)
 #endif
+#ifdef USE_HUMIDIFIER
+API_STATE_ENTITY_TYPE_(humidifier::Humidifier, humidifier, ListEntitiesHumidifierResponse, HumidifierStateResponse,
+                       humidifier_update)
+#endif
 #ifdef USE_VALVE
 API_STATE_ENTITY_TYPE_(valve::Valve, valve, ListEntitiesValveResponse, ValveStateResponse, valve_update)
 #endif
