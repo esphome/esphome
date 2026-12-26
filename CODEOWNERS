@@ -233,6 +233,7 @@ esphome/components/esp32_ulp/* @swoboda1337
 esphome/components/esp32_wifi/* @esphome/core
 esphome/components/esp8266/* @esphome/core
 esphome/components/esp_ldo/* @clydebarrow
+esphome/components/espdl_runtime/* @nliaudat
 esphome/components/espectre/* @francescopace
 esphome/components/esphome/ota/* @esphome/core
 esphome/components/espnow/* @jesserockz
