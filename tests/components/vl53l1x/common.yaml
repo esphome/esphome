@@ -16,3 +16,4 @@ sensor:
     offset: 5
     signal_rate_limit: 2.0
     roi_center: 167
+    max_timeouts: 3
