@@ -2341,9 +2341,11 @@ def test_date_time_dict_input() -> None:
         "2025-02-29",
     ],
 )
-def test_date_time_invalid_calendar_date(value) -> None:
+def test_date_time_invalid_calendar_date(value: dict[str, int] | str) -> None:
     validator = cv.date_time(date=True, time=False)
-    with pytest.raises(Invalid, match="day is out of range for month"):
+    # The string form reports strptime's message, which differs between
+    # Python versions, so only the common prefix is checked here.
+    with pytest.raises(Invalid, match="Invalid date: "):
         validator(value)
 
 
