@@ -21,6 +21,12 @@
 
 #include <esp_wireguard.h>
 
+#if defined(USE_ESP32) && USE_NETWORK_IPV6
+#include <atomic>
+
+#include <lwip/ip_addr.h>
+#endif
+
 namespace esphome::wireguard {
 
 /// Allowed IP entry for WireGuard peer configuration.
@@ -133,6 +139,36 @@ class Wireguard final : public PollingComponent {
    */
   time_t latest_saved_handshake_ = 0;
 
+#if defined(USE_ESP32) && USE_NETWORK_IPV6
+  enum class EndpointDnsState : uint8_t {
+    ENDPOINT_DNS_STATE_IDLE,
+    ENDPOINT_DNS_STATE_PENDING,
+    ENDPOINT_DNS_STATE_RESOLVED,
+    ENDPOINT_DNS_STATE_FAILED,
+  };
+
+  /** Resolve the peer endpoint, IPv6 first, and pass the address to the library as a literal.
+   *
+   * The library resolves with lwIP's default order, which asks for an AAAA record only when there is no A record.
+   *
+   * @return true when endpoint_ip_ holds the address to connect to
+   */
+  bool resolve_endpoint_();
+  /// Try the other address family first on the next attempt if this one got no answer.
+  void check_endpoint_family_();
+  static bool has_routable_ipv6_address();
+  static void endpoint_dns_callback(const char *name, const ip_addr_t *ipaddr, void *arg);
+
+  /// Written by the lwIP task while endpoint_dns_state_ is pending, by the main loop otherwise.
+  char endpoint_ip_[IPADDR_STRLEN_MAX]{"0.0.0.0"};
+  std::atomic<EndpointDnsState> endpoint_dns_state_{EndpointDnsState::ENDPOINT_DNS_STATE_IDLE};
+  bool endpoint_is_literal_{false};
+  /// Address family asked for first.
+  bool endpoint_prefer_ipv6_{true};
+  /// The name has no record of the first family, the second one is being asked for.
+  bool endpoint_second_family_{false};
+#endif
+
   void start_connection_();
   void stop_connection_();
 };
@@ -144,6 +180,8 @@ void resume_wdt();
 /// Size of buffer required for mask_key_to: 5 chars + "[...]=" + null = 12
 static constexpr size_t MASK_KEY_BUFFER_SIZE = 12;
 static constexpr uint32_t RECONNECT_INTERVAL_MS = 30000;
+/// Time SLAAC gets to assign an address before an IPv6 endpoint is given up on.
+static constexpr uint32_t IPV6_ADDRESS_TIMEOUT_MS = 5000;
 
 /// Strip most part of the key only for secure printing
 void mask_key_to(char *buffer, size_t len, const char *key);
