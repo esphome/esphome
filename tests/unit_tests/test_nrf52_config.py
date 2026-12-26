@@ -3,6 +3,7 @@
 from collections.abc import Generator
 import itertools
 import logging
+import re
 
 import pytest
 
@@ -217,6 +218,13 @@ def test_seeed_t1000_e_builds_on_the_xiao_ble() -> None:
     assert get_nrf52_variant() == VARIANT_NRF52840
     assert registered["SoftDevice"].end_address == 0x27000
     assert registered["Adafruit_nRF52_Bootloader"].address == 0xF4000
+
+
+def test_seeed_t1000_e_disables_the_xiao_peripherals() -> None:
+    """Left on, they would drive the tracker's LED, buzzer and GPS pins from boot."""
+    overlay = BOARDS_ZEPHYR["seeed_t1000_e"][KEY_OVERLAY]
+    disabled = re.findall(r'&(\w+) \{\s*status = "disabled";\s*\};', overlay)
+    assert sorted(disabled) == ["p25q16h", "qspi", "spi2", "uart0"]
 
 
 def test_seeed_t1000_e_rejects_the_platformio_toolchain() -> None:
