@@ -30,17 +30,6 @@ template<typename Base> class EPaperGray4 : public Base {
               size_t init_sequence_length)
       : Base(name, width, height, init_sequence, init_sequence_length, DISPLAY_TYPE_GRAYSCALE, 2) {}
 
-  void fill(Color color) override {
-    if (this->get_clipping().is_set()) {
-      // Falls back to the generic per-pixel implementation for the clipped rectangle.
-      Base::fill(color);
-      return;
-    }
-    const uint8_t level = color_to_gray4(color);
-    this->buffer_.fill((uint8_t) (level | (level << 2) | (level << 4) | (level << 6)));
-    this->mark_all_drawn_();
-  }
-
   void HOT draw_pixel_at(int x, int y, Color color) override {
     if (!this->rotate_coordinates_(x, y))
       return;
@@ -52,6 +41,10 @@ template<typename Base> class EPaperGray4 : public Base {
   }
 
  protected:
+  void fill_buffer(Color color) override {
+    const uint8_t level = color_to_gray4(color);
+    this->buffer_.fill((uint8_t) (level | (level << 2) | (level << 4) | (level << 6)));
+  }
   // A partial update reduces each pixel to its high bit: levels 2 and 3 are light, 0 and 1 dark.
   void mono_row(size_t y, uint8_t *out) override {
     const size_t src_row = y * this->row_width_;
