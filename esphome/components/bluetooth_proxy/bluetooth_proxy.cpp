@@ -569,6 +569,35 @@ void BluetoothProxy::bluetooth_set_connection_params(const api::BluetoothSetConn
   }
 }
 
+void BluetoothProxy::bluetooth_read_rssi(const api::BluetoothReadRSSIRequest &msg) {
+  auto *connection = this->get_connection_(msg.address, false);
+  if (connection == nullptr) {
+    this->send_device_rssi(msg.address, 0, GATT_NOT_CONNECTED);
+    return;
+  }
+  // Read from loop(), see process_rssi_requests_().
+  this->rssi_queue_.request(connection->connection_index_);
+}
+
+void BluetoothProxy::process_rssi_requests_(uint32_t now) {
+  uint8_t slot = this->rssi_queue_.timed_out(now);
+  if (slot != RssiReadQueue::NO_SLOT) {
+    ESP_LOGW(TAG, "[%d] RSSI read timed out", slot);
+    this->finish_rssi_read_(this->connections_[slot], 0, ble_device_base::GATT_ERR_UNLIKELY);
+  }
+  while ((slot = this->rssi_queue_.start_next(now)) != RssiReadQueue::NO_SLOT) {
+    conn_err_t err = this->connections_[slot]->read_rssi();
+    if (err == CONN_OK)
+      return;
+    this->finish_rssi_read_(this->connections_[slot], 0, err);
+  }
+}
+
+void BluetoothProxy::finish_rssi_read_(BluetoothConnection *connection, int8_t rssi, conn_err_t error) {
+  if (this->rssi_queue_.finish(connection->connection_index_))
+    this->send_device_rssi(connection->get_address(), rssi, error);
+}
+
 #endif  // USE_BLUETOOTH_PROXY_CONNECTIONS
 
 #ifdef USE_ESP32
@@ -665,6 +694,8 @@ void BluetoothProxy::loop() {
   if (!this->pending_unpairing_.empty()) {
     this->send_device_unpairing(this->pending_unpairing_.address(), this->pending_unpairing_.error());
   }
+
+  this->process_rssi_requests_(now);
 #endif
 
 #ifdef USE_BLE_SCANNER_STATE_CALLBACK
@@ -721,6 +752,7 @@ void BluetoothProxy::reset_owed_replies_() {
 #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
   this->pending_unpairing_.clear();
   this->pending_disconnections_.fill({});
+  this->rssi_queue_.drop_all();
   for (uint8_t i = 0; i < this->connection_count_; i++) {
     // Neither a partial stream's tail nor an owed done belongs to the next
     // session; silence (the client's timeout) arbitrates.
@@ -885,6 +917,20 @@ void BluetoothProxy::send_device_clear_cache(uint64_t address, conn_err_t error)
   if (!this->api_connection_->send_message(call)) {
     // Not latched: clear-cache is idempotent, so a retry gives the same answer.
     this->log_reply_dropped_("Clear-cache", address);
+  }
+}
+
+void BluetoothProxy::send_device_rssi(uint64_t address, int8_t rssi, conn_err_t error) {
+  if (this->api_connection_ == nullptr)
+    return;
+  api::BluetoothReadRSSIResponse call;
+  call.address = address;
+  call.rssi = rssi;
+  call.error = error;
+
+  if (!this->api_connection_->send_message(call)) {
+    // Not latched: the reading would be stale by the time it is sent again.
+    this->log_reply_dropped_("RSSI", address);
   }
 }
 #endif  // USE_BLUETOOTH_PROXY_CONNECTIONS

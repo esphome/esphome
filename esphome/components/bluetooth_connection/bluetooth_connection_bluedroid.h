@@ -76,6 +76,7 @@ class BluedroidGattClient final : public esp32_ble_tracker::ESPBTClient, public 
   int notify_characteristic(uint16_t handle, bool enable);
   int pair();
   int update_connection_params(uint16_t min_interval, uint16_t max_interval, uint16_t latency, uint16_t timeout);
+  int read_rssi();
   // Contract stub: the proxy streams in place; the on-demand materializer
   // for direct consumers lands with #18205. NOTE: a direct consumer reaching
   // this stub gets an empty table indistinguishable from a service-less

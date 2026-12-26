@@ -27,6 +27,7 @@ class BluetoothProxy {
   void send_connections_free(api::APIConnection *conn) {}
   void bluetooth_scanner_set_mode(bool active) {}
   void bluetooth_set_connection_params(const api::BluetoothSetConnectionParamsRequest &msg) {}
+  void bluetooth_read_rssi(const api::BluetoothReadRSSIRequest &msg) {}
   uint32_t get_feature_flags() const { return 0; }
   void get_bluetooth_mac_address_pretty(char *buf) const { buf[0] = '\0'; }
 };

@@ -53,6 +53,7 @@ class BluetoothConnection final : public ble_device_base::GattClientListener {
   conn_err_t write_descriptor(uint16_t handle, const uint8_t *data, size_t length, bool response);
   conn_err_t notify_characteristic(uint16_t handle, bool enable);
   conn_err_t update_connection_params(uint16_t min_interval, uint16_t max_interval, uint16_t latency, uint16_t timeout);
+  conn_err_t read_rssi();
 
   /// Streamer abort: latch the GATT cause, park the cursor, tear down.
   void abort_service_stream(conn_err_t err) {
@@ -118,6 +119,7 @@ class BluetoothConnection final : public ble_device_base::GattClientListener {
   void on_notify_state(uint16_t handle, bool enabled, int error) override;
   void on_notify_data(uint16_t handle, const uint8_t *data, uint16_t len) override;
   void on_pairing_result(int status) override;
+  void on_rssi_result(int8_t rssi, int error) override;
 
  protected:
   friend class bluetooth_proxy::BluetoothProxy;
