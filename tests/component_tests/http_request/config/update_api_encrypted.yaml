@@ -1,0 +1,6 @@
+packages:
+  base: !include update_api.yaml
+
+api:
+  encryption:
+    key: "pfV2y1Ld6CdyoCp9N7VJuBmqhE9I8P5rJxGcRWJsaWc="

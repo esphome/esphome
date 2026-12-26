@@ -65,6 +65,12 @@ CONF_BODY = "body"
 CONF_JSON = "json"
 
 
+def custom_ca_configured() -> bool:
+    """True when HTTPS requests trust only a configured CA certificate."""
+    config = CORE.config.get(DOMAIN) or {}
+    return bool(config.get(CONF_VERIFY_SSL) and config.get(CONF_CA_CERTIFICATE_PATH))
+
+
 def validate_url(value: Any) -> str:
     value = cv.url(value)
     if value.startswith(("http://", "https://")):

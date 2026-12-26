@@ -1,6 +1,7 @@
 import logging
 
 import esphome.codegen as cg
+from esphome.components import api
 from esphome.components.noise import (
     ENCRYPTION_SCHEMA,
     new_psk_progmem,
@@ -353,6 +354,18 @@ FILTER_SOURCE_FILES = filter_source_files_from_defines(
         "ota_esphome_inflate.c": "USE_OTA_DEFLATE",
     }
 )
+
+
+def unprotected_ota_configured() -> bool:
+    """True when an esphome OTA accepts firmware with neither a password nor an encryption key."""
+    if api.encryption_configured():
+        return False  # the api key also guards OTA uploads
+    return any(
+        conf.get(CONF_PLATFORM) == DOMAIN
+        and CONF_PASSWORD not in conf
+        and CONF_ENCRYPTION not in conf
+        for conf in CORE.config.get(OTA_DOMAIN) or []
+    )
 
 
 def enable_deflate() -> None:
