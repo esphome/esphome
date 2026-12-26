@@ -45,16 +45,17 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   void on_shutdown() override;
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
 
-  /// Negotiate a new contract with the highest source voltage that does not exceed `voltage`.
-  /// Values outside 5-20 V are clamped with a warning.
-  void request_voltage(int voltage);
+  /// Negotiate a new contract with the highest source voltage that does not exceed `voltage`, or with exactly
+  /// `voltage` from a Programmable Power Supply when PPS is enabled. Values outside 5-20 V are clamped with a warning,
+  /// and values are rounded to 100 mV.
+  void request_voltage(float voltage);
 
   /// Callbacks receive each new state in order, with the state before it.
   template<typename F> void add_on_state_callback(F &&callback) {
     this->state_callback_.add(std::forward<F>(callback));
   }
   /// Called when a voltage request was rejected, got no answer, or was dropped because the component failed.
-  /// A contract already in place stays valid.
+  /// A contract already in place stays valid. Lost PPS keepalives are reported once until one succeeds again.
   template<typename F> void add_on_request_failed_callback(F &&callback) {
     this->request_failed_callback_.add(std::forward<F>(callback));
   }
@@ -62,6 +63,7 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
  protected:
   enum class SourceCapStep : uint8_t {
     SOURCE_CAP_STEP_WAIT,
+    SOURCE_CAP_STEP_GET_PENDING,
     SOURCE_CAP_STEP_GET_SENT,
     SOURCE_CAP_STEP_SOFT_RESET_SENT,
   };
@@ -70,6 +72,7 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   static void task_func(void *arg);
 
   bool send_message(const PdMsg &msg) override;
+  bool sink_tx_ok() override;
   void on_state_changed() override;
   void on_soft_reset_received() override { this->start_source_cap_wait_(SourceCapStep::SOURCE_CAP_STEP_WAIT); }
   void on_source_caps_received() override { this->waiting_for_source_caps_ = false; }
@@ -79,7 +82,8 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   // PHY task only
   [[noreturn]] void run_task_();
   bool init_chip_();
-  bool reset_pd_();
+  bool reset_pd_(bool reset_revision = true);
+  bool update_spec_revision_();
   bool enable_auto_crc_();
   void handle_interrupt_();
   bool read_message_(PdMsg &msg, bool &is_sop);
@@ -90,6 +94,8 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   void start_source_cap_wait_(SourceCapStep step);
   void start_negotiation_();
   void send_soft_reset_();
+  /// Sends a soft reset to get the capabilities, or gives up at once while a PPS contract is in place.
+  void source_caps_not_received_();
   void source_caps_failed_();
   void check_source_caps_();
   void enter_error_();
@@ -104,6 +110,8 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   // PHY task only
   uint32_t source_cap_step_start_{0};
   SourceCapStep source_cap_step_{SourceCapStep::SOURCE_CAP_STEP_WAIT};
+  // Revision whose retry count was last written to CONTROL3
+  PdSpecRevision phy_spec_revision_{PD_SPEC_REV_3};
   bool attached_{false};
   bool waiting_for_source_caps_{false};
   bool cc_ambiguous_logged_{false};
