@@ -16,6 +16,10 @@ static constexpr uint8_t PGA_IB_8 =
     0x009;  // PGA_IB, (R/W) Default: 0x00, Unsigned, Current Channel B gain configuration (Bits[2:0])
 
 static constexpr uint16_t CONFIG_16 = 0x102;  // CONFIG, (R/W) Default: 0x8004, Unsigned, Configuration register
+static constexpr uint16_t PHCALA_16 =
+    0x108;  // PHCALA, (R/W) Default: 0x0000, Sign magnitude, Phase calibration (Current Channel A)(Bits[9:0])
+static constexpr uint16_t PHCALB_16 =
+    0x109;  // PHCALB, (R/W) Default: 0x0000, Sign magnitude, Phase calibration (Current Channel B)(Bits[9:0])
 
 static constexpr uint16_t AIGAIN_32 =
     0x380;  // AIGAIN, (R/W)   Default: 0x400000, Unsigned,Current channel gain (Current Channel A)(32 bit)
@@ -60,6 +64,11 @@ class ADE7953 : public PollingComponent, public sensor::Sensor {
   void set_awgain(uint32_t awgain) { awgain_ = awgain; }
   void set_bwgain(uint32_t bwgain) { bwgain_ = bwgain; }
 
+  // Set phase calibration in steps of 1.117us (0.02 deg @ 50 Hz); positive delays the current channel.
+  // Written to the chip immediately when called after setup.
+  void set_phase_calibration_a(int16_t value) { this->phcala_ = this->write_phase_calibration_(PHCALA_16, value); }
+  void set_phase_calibration_b(int16_t value) { this->phcalb_ = this->write_phase_calibration_(PHCALB_16, value); }
+
   void set_use_acc_energy_regs(bool use_acc_energy_regs) { use_acc_energy_regs_ = use_acc_energy_regs; }
 
   SUB_SENSOR(voltage)
@@ -87,6 +96,9 @@ class ADE7953 : public PollingComponent, public sensor::Sensor {
   void update() override;
 
  protected:
+  // Returns the value limited to the register's range, and writes it to the chip once that is set up
+  int16_t write_phase_calibration_(uint16_t reg, int16_t value);
+
   InternalGPIOPin *irq_pin_{nullptr};
   bool is_setup_{false};
   uint8_t pga_v_;
@@ -98,6 +110,8 @@ class ADE7953 : public PollingComponent, public sensor::Sensor {
   uint32_t bigain_;
   uint32_t awgain_;
   uint32_t bwgain_;
+  int16_t phcala_{0};
+  int16_t phcalb_{0};
   bool use_acc_energy_regs_{false};
   uint32_t last_update_;
 
