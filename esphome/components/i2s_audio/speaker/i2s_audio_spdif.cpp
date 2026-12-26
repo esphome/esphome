@@ -230,14 +230,17 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
 
     // SPDIF continuous mode: loop runs indefinitely, outputting silence when no audio data
     // to keep the receiver synced. Exits only via break (stream info change, silence timeout,
-    // or a failed lockstep resync).
+    // a stop while paused, or a failed lockstep resync).
     while (true) {
       uint32_t event_group_bits = xEventGroupGetBits(this->event_group_);
 
       if (event_group_bits & SpeakerEventGroupBits::COMMAND_STOP) {
         xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP);
-        // User-initiated stop. In SPDIF continuous mode, transition to silence output rather
-        // than tearing the task down.
+        if (this->pause_state_) {
+          break;  // Nothing would play the buffered audio
+        }
+        // User-initiated stop while playing. In SPDIF continuous mode, transition to silence output
+        // rather than tearing the task down.
         this->spdif_silence_start_ = millis();
         ESP_LOGV(TAG, "COMMAND_STOP received, continuing in silence mode");
       }
@@ -420,7 +423,8 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
 
         if (this->timeout_.has_value()) {
           const uint32_t silence_duration = millis() - this->spdif_silence_start_;
-          if (silence_duration >= this->timeout_.value()) {
+          // Don't free audio written as the timeout ran out
+          if (silence_duration >= this->timeout_.value() && !audio_source->has_buffered_data()) {
             ESP_LOGV(TAG, "Silence timeout reached (%" PRIu32 "ms) - stopping speaker", silence_duration);
             break;
           }

@@ -203,7 +203,8 @@ void I2SAudioSpeaker::run_speaker_task() {
     // Main speaker task loop. Continues while:
     // - Paused, OR
     // - No timeout configured, OR
-    // - Timeout hasn't elapsed since last data
+    // - Timeout hasn't elapsed since last data, OR
+    // - Audio is still buffered (else frames the mixer counted are freed unplayed)
     //
     // Always-fill model: every iteration writes exactly one DMA buffer's worth, mixing real audio
     // and silence padding as needed. The blocking ``i2s_channel_write`` paces the loop at the DMA
@@ -213,7 +214,7 @@ void I2SAudioSpeaker::run_speaker_task() {
     // the same blocking ``i2s_channel_write`` provides natural pacing (one buffer per ~DMA_BUFFER_DURATION_MS),
     // so the lockstep invariant is preserved without burning CPU.
     while (this->pause_state_ || !this->timeout_.has_value() ||
-           (millis() - last_data_received_time) <= this->timeout_.value()) {
+           (millis() - last_data_received_time) <= this->timeout_.value() || audio_source->has_buffered_data()) {
       uint32_t event_group_bits = xEventGroupGetBits(this->event_group_);
 
       if (event_group_bits & SpeakerEventGroupBits::COMMAND_STOP) {
