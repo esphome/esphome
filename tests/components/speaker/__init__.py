@@ -13,11 +13,13 @@ FREERTOS_DOUBLE = Path(__file__).parent.parent / "speaker_source" / "__sdk"
 
 def override_manifest(manifest: ComponentManifestOverride) -> None:
     """Copy the startup helper without loading the ESP32 media player."""
+    manifest.dependencies = [*manifest.dependencies, "audio_dac"]
     manifest.add_resources(
         FileResource("esphome.components.speaker", "media_player/playback_start.h")
     )
 
     async def to_code_testing(config: ConfigType) -> None:
         cg.add_build_flag(f"-I{FREERTOS_DOUBLE}")
+        cg.add_define("USE_AUDIO_DAC")
 
     manifest.to_code = to_code_testing

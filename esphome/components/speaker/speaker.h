@@ -150,10 +150,12 @@ class Speaker {
     }
   }
 
-  /// @brief Tells every audio dac that its audio clocks are running; call from the main loop.
-  void notify_audio_dacs_started_() {
+  /// @brief Tells every audio dac that its audio clocks are running, and their sample rate; call from the main loop.
+  /// Without a rate, the current stream's is used; pass the clocks' own rate if the stream can change during a start.
+  void notify_audio_dacs_started_() { this->notify_audio_dacs_started_(this->audio_stream_info_.get_sample_rate()); }
+  void notify_audio_dacs_started_(uint32_t sample_rate) {
     for (auto *audio_dac : this->audio_dacs_) {
-      audio_dac->on_audio_started();
+      audio_dac->on_audio_started(sample_rate);
     }
   }
 #endif
