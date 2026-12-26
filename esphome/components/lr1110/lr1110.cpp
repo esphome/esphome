@@ -49,6 +49,8 @@ static constexpr uint32_t IRQ_USED =
     IRQ_TX_DONE | IRQ_RX_DONE | IRQ_HEADER_ERROR | IRQ_CRC_ERROR | IRQ_TIMEOUT | IRQ_COMMAND_ERROR | IRQ_ERROR;
 static constexpr uint32_t IRQ_ALL = 0x1BF80FFC;
 
+static constexpr uint16_t ERROR_IMAGE_CALIBRATION = 1U << 4;
+
 static constexpr uint8_t DEVICE_LR1110 = 0x01;
 static constexpr uint8_t PACKET_TYPE_LORA = 0x02;
 static constexpr uint8_t CALIBRATE_ALL = 0x3F;
@@ -217,10 +219,6 @@ const LogString *LR1110::configure_() {
   std::array<uint8_t, 4> frequency;
   put_be32(frequency.data(), this->frequency_);
   this->command_(CMD_SET_RF_FREQUENCY, frequency);
-  // 4 MHz around the frequency, rounded outwards
-  this->command_(CMD_CALIBRATE_IMAGE,
-                 std::array<uint8_t, 2>{static_cast<uint8_t>(this->frequency_ / IMAGE_CALIBRATION_STEP - 1),
-                                        static_cast<uint8_t>(this->frequency_ / IMAGE_CALIBRATION_STEP + 2)});
   this->command_(CMD_SET_MODULATION_PARAMS, this->modulation_);
   this->command_(CMD_SET_LORA_SYNC_WORD, std::array{this->sync_word_});
   this->command_(CMD_SET_RX_BOOSTED, std::array{static_cast<uint8_t>(this->rx_boosted_gain_)});
@@ -236,6 +234,18 @@ const LogString *LR1110::configure_() {
   put_be32(irq_params.data(), IRQ_USED);
   this->command_(CMD_SET_DIO_IRQ_PARAMS, irq_params);
 
+  if (const LogString *error = this->check_errors_(0); error != nullptr)
+    return error;
+  // Last, so that its command error cannot be taken for that of another command.
+  // 4 MHz around the frequency, rounded outwards
+  this->command_(CMD_CALIBRATE_IMAGE,
+                 std::array<uint8_t, 2>{static_cast<uint8_t>(this->frequency_ / IMAGE_CALIBRATION_STEP - 1),
+                                        static_cast<uint8_t>(this->frequency_ / IMAGE_CALIBRATION_STEP + 2)});
+  // Some radios always fail this in some bands, and work without it
+  return this->check_errors_(ERROR_IMAGE_CALIBRATION);
+}
+
+const LogString *LR1110::check_errors_(uint16_t tolerated) {
   std::array<uint8_t, 2> errors{};
   this->query_(CMD_GET_ERRORS, {}, errors);
   const uint32_t irq = this->read_irq_();
@@ -243,9 +253,14 @@ const LogString *LR1110::configure_() {
   if (!this->command_ok_)
     return LOG_STR("Radio stays busy during configuration");
   const uint16_t error_bits = encode_uint16(errors[0], errors[1]);
-  if (error_bits != 0 || (irq & IRQ_COMMAND_ERROR) != 0) {
+  // A tolerated error also explains the command error
+  if ((error_bits & ~tolerated) != 0 || (error_bits == 0 && (irq & IRQ_COMMAND_ERROR) != 0)) {
     ESP_LOGE(TAG, "Radio errors 0x%04X, interrupts 0x%08" PRIX32, error_bits, irq);
     return LOG_STR("Radio rejected the configuration");
+  }
+  if (error_bits != 0) {
+    ESP_LOGW(TAG, "Image calibration failed; signals on other frequencies may disturb reception more");
+    this->command_(CMD_CLEAR_ERRORS);
   }
   return nullptr;
 }
@@ -295,7 +310,12 @@ void LR1110::loop() {
     ESP_LOGW(TAG, "Radio error, interrupts 0x%08" PRIX32, irq);
     this->command_ok_ = false;
   }
-  if (!this->command_ok_)
+  const bool header_error = (irq & IRQ_HEADER_ERROR) != 0;
+  if (header_error) {
+    // MeshCore's driver does this too: the next packets may otherwise be read from the wrong place
+    this->command_(CMD_SET_STANDBY, std::array{STANDBY_RC});
+  }
+  if (header_error || !this->command_ok_)
     this->resume_();
 }
 

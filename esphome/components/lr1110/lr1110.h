@@ -91,6 +91,8 @@ class LR1110 final : public Component,
   bool wait_while_busy_(uint32_t timeout_ms);
   uint32_t busy_timeout_ms_() const;
   const LogString *configure_();
+  // Reads and clears the errors; returns the reason if there are others than the tolerated ones
+  const LogString *check_errors_(uint16_t tolerated);
   uint32_t read_irq_();
   void clear_irq_(uint32_t irq);
   void write_packet_params_(uint8_t length);
