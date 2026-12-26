@@ -159,6 +159,13 @@ static bool is_fixed_followup(const GreeState &state) {
 }
 #endif
 
+#ifdef USE_GREE_YAG1FB3
+static bool is_yag1fb3_third(const GreeState &state) {
+  return state[3] == GREE_FIXED_FOLLOWUP_BYTE && state[7] == GREE_FIXED_FOLLOWUP_BYTE &&
+         (state[0] | state[1] | low_nibble(state[2]) | state[4] | state[5] | state[6]) == 0;
+}
+#endif
+
 // YAC sends a 0x70 follow-up frame and YAW1F, YAA1FB8 and YAG1FB3 a fixed/third message; none carries climate state.
 // GreeClimate reads the YAA1FB8/YAG1FB3 0x70 message for fan speed and the YAG1FB3 third message for low temp first.
 static bool is_auxiliary_frame(Model model, const GreeState &state) {
@@ -167,7 +174,7 @@ static bool is_auxiliary_frame(Model model, const GreeState &state) {
     return true;
 #endif
 #ifdef USE_GREE_YAG1FB3
-  if (model == GREE_YAG1FB3 && GreeClimateCodec::decode_yag1fb3_third(state).has_value())
+  if (model == GREE_YAG1FB3 && is_yag1fb3_third(state))
     return true;
 #endif
 #if defined(USE_GREE_YAA1FB8) || defined(USE_GREE_YAG1FB3)
@@ -328,7 +335,7 @@ optional<GreeState> GreeProtocol::decode(remote_base::RemoteReceiveData data,
         if (const auto third_temp = GreeClimateCodec::decode_yag1fb3_third(third); third_temp.has_value()) {
           third_valid = true;
           if (*third_temp != 0 && low_temp != nullptr)
-            *low_temp = *third_temp;
+            *low_temp = third_temp;
         }
       } else
 #endif
@@ -492,10 +499,8 @@ optional<climate::ClimateFanMode> GreeClimateCodec::decode_yaa1fb8_second(const 
 
 #ifdef USE_GREE_YAG1FB3
 optional<uint8_t> GreeClimateCodec::decode_yag1fb3_third(const GreeState &state) {
-  if (state[3] != GREE_FIXED_FOLLOWUP_BYTE || state[7] != GREE_FIXED_FOLLOWUP_BYTE ||
-      (state[0] | state[1] | low_nibble(state[2]) | state[4] | state[5] | state[6]) != 0) {
+  if (!is_yag1fb3_third(state))
     return {};
-  }
   const uint8_t step = high_nibble(state[2]);
   if (step > GREE_TEMP_MIN - GREE_LOW_TEMP_MIN)
     return {};
@@ -833,8 +838,20 @@ void GreeClimate::control(const climate::ClimateCall &call) {
   if (this->model_ == GREE_YAG1FB3) {
     const auto target_mode = call.get_mode().value_or(this->mode);
     if (const auto preset = call.get_preset(); preset.has_value()) {
-      if (target_mode == climate::CLIMATE_MODE_COOL)
+      if (target_mode == climate::CLIMATE_MODE_COOL) {
         this->eco_remembered_ = (*preset == climate::CLIMATE_PRESET_ECO);
+      } else {
+        if (this->mode == climate::CLIMATE_MODE_COOL) {
+          this->eco_remembered_ =
+              (*preset == climate::CLIMATE_PRESET_ECO && this->preset == climate::CLIMATE_PRESET_ECO);
+        }
+        if (*preset == climate::CLIMATE_PRESET_ECO) {
+          climate::ClimateCall adjusted(call);
+          adjusted.set_preset(climate::CLIMATE_PRESET_NONE);
+          climate_ir::ClimateIR::control(adjusted);
+          return;
+        }
+      }
     } else if (call.get_mode().has_value()) {
       if (this->mode == climate::CLIMATE_MODE_COOL && target_mode != climate::CLIMATE_MODE_COOL) {
         this->eco_remembered_ = (this->preset == climate::CLIMATE_PRESET_ECO);
@@ -928,14 +945,13 @@ bool GreeClimate::on_receive(remote_base::RemoteReceiveData data) {
 
 #ifdef USE_GREE_YAG1FB3
   // The third message carries low target temperatures (8..15 C) on YAG1FB3
-  if (this->model_ == GREE_YAG1FB3) {
-    if (const auto third_temp = GreeClimateCodec::decode_yag1fb3_third(*state); third_temp.has_value()) {
-      if (*third_temp == 0)
-        return false;
-      this->target_temperature = *third_temp;
-      this->publish_state();
-      return true;
-    }
+  if (this->model_ == GREE_YAG1FB3 && is_yag1fb3_third(*state)) {
+    const auto third_temp = GreeClimateCodec::decode_yag1fb3_third(*state);
+    if (!third_temp.has_value() || *third_temp == 0)
+      return false;
+    this->target_temperature = *third_temp;
+    this->publish_state();
+    return true;
   }
 #endif
 

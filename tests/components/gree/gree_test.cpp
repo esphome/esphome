@@ -1579,8 +1579,11 @@ TEST(GreeYAG1FB3, ReceiveSplitAndCombinedCaptures) {
   EXPECT_FLOAT_EQ(device.target_temperature, 13.0f);
   EXPECT_FALSE(receive(device, GREE_YAG1FB3, {0x00, 0x00, 0x00, 0xA0, 0x00, 0x00, 0x00, 0xA0}));
 
-  // Invalid low-temp nibble (> 8) rejected
+  // Invalid low-temp nibble (> 8) rejected without overwriting existing state
   EXPECT_FALSE(GreeClimateCodec::decode_yag1fb3_third({0x00, 0x00, 0x90, 0xA0, 0x00, 0x00, 0x00, 0xA0}).has_value());
+  EXPECT_FALSE(receive(device, GREE_YAG1FB3, {0x00, 0x00, 0x90, 0xA0, 0x00, 0x00, 0x00, 0xA0}));
+  EXPECT_EQ(device.mode, climate::CLIMATE_MODE_HEAT);
+  EXPECT_FLOAT_EQ(device.target_temperature, 13.0f);
 }
 
 TEST(GreeYAG1FB3, FahrenheitKeepsLowTempEncodingBelowSixteen) {
@@ -1650,6 +1653,23 @@ TEST(GreeYAG1FB3, EcoPresetClearedOutsideCoolAndRememberedOnReturn) {
   rx_device.make_call().set_mode(climate::CLIMATE_MODE_HEAT).perform();
   rx_device.make_call().set_mode(climate::CLIMATE_MODE_COOL).perform();
   EXPECT_EQ(rx_device.preset, climate::CLIMATE_PRESET_NONE);
+
+  // Explicit ECO in a combined mode+preset call switching out of COOL normalizes to NONE and remembers ECO
+  device.make_call().set_mode(climate::CLIMATE_MODE_COOL).set_preset(climate::CLIMATE_PRESET_ECO).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_ECO);
+  device.make_call().set_mode(climate::CLIMATE_MODE_HEAT).set_preset(climate::CLIMATE_PRESET_ECO).perform();
+  EXPECT_EQ(device.mode, climate::CLIMATE_MODE_HEAT);
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_NONE);
+  EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[7] & GREE_ECO_BIT, 0);
+  device.make_call().set_mode(climate::CLIMATE_MODE_COOL).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_ECO);
+
+  // Explicit ECO while already outside COOL normalizes to NONE and omits the ECO bit
+  device.make_call().set_mode(climate::CLIMATE_MODE_HEAT).perform();
+  device.make_call().set_preset(climate::CLIMATE_PRESET_ECO).perform();
+  EXPECT_EQ(device.mode, climate::CLIMATE_MODE_HEAT);
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_NONE);
+  EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[7] & GREE_ECO_BIT, 0);
 }
 
 }  // namespace esphome::gree::testing
