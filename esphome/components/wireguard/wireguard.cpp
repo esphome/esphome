@@ -364,8 +364,8 @@ void Wireguard::check_endpoint_family_() {
   }
   const uint32_t elapsed = millis() - this->wg_reconnect_time_;
   const bool ipv6 = strchr(this->endpoint_ip_, ':') != nullptr;
-  if (elapsed < RECONNECT_INTERVAL_MS &&
-      !(ipv6 && elapsed >= IPV6_ADDRESS_TIMEOUT_MS && !Wireguard::has_routable_ipv6_address())) {
+  const bool no_ipv6_address = ipv6 && elapsed >= IPV6_ADDRESS_TIMEOUT_MS && !Wireguard::has_routable_ipv6_address();
+  if (elapsed < RECONNECT_INTERVAL_MS && !no_ipv6_address) {
     return;
   }
   this->endpoint_prefer_ipv6_ = !ipv6;
