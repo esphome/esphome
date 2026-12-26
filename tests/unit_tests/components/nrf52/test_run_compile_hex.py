@@ -8,7 +8,12 @@ import pytest
 
 from esphome.components import nrf52
 from esphome.components.nrf52.const import BOOTLOADER_ADAFRUIT_NRF52_SD140_V7
-from esphome.components.zephyr.const import KEY_BOARD, KEY_BOOTLOADER
+from esphome.components.zephyr.const import (
+    BOOTLOADER_MCUBOOT,
+    KEY_BOARD,
+    KEY_BOOTLOADER,
+    KEY_SYSBUILD,
+)
 import esphome.config_validation as cv
 from esphome.const import KEY_CORE, KEY_FRAMEWORK_VERSION, Toolchain
 from esphome.core import CORE
@@ -75,7 +80,8 @@ def _build(
     def west_build(cmd: list[str], **kwargs: object) -> bool:
         if "west" in cmd:
             for name in outputs:
-                (build_dir / name).write_text("")
+                # The file's name as content, so a copy can be traced to its source
+                (build_dir / name).write_text(name)
         return True
 
     run_cmd.side_effect = west_build
@@ -147,3 +153,36 @@ def test_successful_build_writes_idedata(build_dir: Path, run_cmd: Mock) -> None
     ) as get_idedata:
         _build(build_dir, cv.Version(3, 4, 0), ["zephyr/zephyr/zephyr.hex"], run_cmd)
     get_idedata.assert_called_once_with()
+
+
+def test_sysbuild_firmware_bin_is_the_signed_image(
+    build_dir: Path, run_cmd: Mock
+) -> None:
+    """With sysbuild the packager gets the MCUboot-signed app image."""
+    with (
+        patch.object(
+            nrf52,
+            "zephyr_data",
+            return_value={
+                KEY_BOARD: "board",
+                KEY_BOOTLOADER: BOOTLOADER_MCUBOOT,
+                KEY_SYSBUILD: True,
+            },
+        ),
+        patch.object(nrf52, "_check_mcuboot_swap_limit"),
+    ):
+        _build(
+            build_dir,
+            cv.Version(3, 4, 0),
+            ["zephyr/zephyr/zephyr.signed.bin", "zephyr/zephyr/zephyr.hex"],
+            run_cmd,
+        )
+    assert (build_dir / "firmware.bin").read_text() == "zephyr/zephyr/zephyr.signed.bin"
+
+
+def test_non_sysbuild_firmware_bin_is_the_app_binary(
+    build_dir: Path, run_cmd: Mock
+) -> None:
+    """Without sysbuild there is no signed image, so the packager gets zephyr.bin."""
+    _build(build_dir, cv.Version(3, 4, 0), ["zephyr/zephyr/zephyr.bin"], run_cmd)
+    assert (build_dir / "firmware.bin").read_text() == "zephyr/zephyr/zephyr.bin"

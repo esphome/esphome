@@ -1473,6 +1473,14 @@ def run_compile(args, config: ConfigType) -> bool:
             _check_mcuboot_swap_limit(build_dir, west_out / "zephyr.signed.bin")
         _copy_if_exists(west_out / "zephyr.uf2", zephyr_dir / "zephyr.uf2")
         _copy_if_exists(west_out / "zephyr.signed.bin", zephyr_dir / "app_update.bin")
+        # The remote build packager only ships .pioenvs/<name>/firmware.bin; Zephyr never writes it.
+        # Without sysbuild there is no signed image, so use the plain app binary.
+        app_image = (
+            zephyr_dir / "app_update.bin"
+            if zephyr_data().get(KEY_SYSBUILD)
+            else west_out / "zephyr.bin"
+        )
+        _copy_if_exists(app_image, build_dir / "firmware.bin")
         _copy_if_exists(west_out / "zephyr.hex", zephyr_dir / "zephyr.hex")
         _copy_if_exists(build_dir / "merged.hex", zephyr_dir / "merged.hex")
 
