@@ -23,9 +23,17 @@ from esphome.core import CORE, TimePeriodMilliseconds
         ("test_esp32_sdkconfig_override.yaml", 30000),
         # explicit value is kept as is
         ("test_esp32_explicit.yaml", 20000),
+        # LibreTiny: stock 4.5s timeout, 3 x 4.5s plus 1s margin
+        ("test_bk72xx_stock.yaml", 14500),
+        # LibreTiny: never below the 10s hardware watchdog
+        ("test_rtl87xx_short.yaml", 10000),
+        ("test_ln882x_explicit.yaml", 30000),
+        # BK72xx and LN882x: 3 x 30s plus 1s margin is capped at the longest period they hold
+        ("test_bk72xx_long_timeout.yaml", 65535),
+        ("test_ln882x_long_timeout.yaml", 65535),
     ],
 )
-def test_esp32_watchdog_timeout(
+def test_watchdog_timeout_default(
     component_config_path: Callable[[str], Path], yaml_file: str, expected_ms: int
 ) -> None:
     CORE.config_path = component_config_path(yaml_file)
@@ -61,3 +69,12 @@ def test_explicit_watchdog_rejected_when_platform_disabled(
     )
     assert read_config({}) is None
     assert "Cannot be set when esp32.watchdog_timeout is 0s" in capsys.readouterr().out
+
+
+def test_explicit_watchdog_rejected_above_bk72xx_limit(
+    component_config_path: Callable[[str], Path],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    CORE.config_path = component_config_path("test_bk72xx_explicit_too_long.yaml")
+    assert read_config({}) is None
+    assert "Must be at most 65535ms on bk72xx" in capsys.readouterr().out
