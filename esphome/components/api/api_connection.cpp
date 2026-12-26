@@ -290,8 +290,8 @@ void APIConnection::loop() {
     }
   }
 
-  // Process deferred batch if scheduled and timer has expired
-  if (this->flags_.batch_scheduled && now - this->deferred_batch_.batch_start_time >= this->get_batch_delay_ms_()) {
+  // Process deferred batch if it has items and the timer has expired
+  if (!this->deferred_batch_.empty() && now - this->deferred_batch_.batch_start_time >= this->get_batch_delay_ms_()) {
     this->process_batch_();
   }
 
@@ -358,6 +358,20 @@ void APIConnection::check_keepalive_(uint32_t now) {
       this->flags_.sent_ping = true;  // Mark as sent to avoid scheduling multiple pings
     }
   }
+}
+
+void APIConnection::on_ping_request() {
+  PingResponse resp;
+  if (this->send_message(resp))
+    return;
+  // A socket or allocation error, not a full buffer, closes the connection; any frame tells the client the link is
+  // alive, so one queued answer covers every ping still waiting
+  if (this->flags_.remove || this->deferred_batch_.contains(nullptr, PingResponse::MESSAGE_TYPE))
+    return;
+  // Buffer full: queue the answer first and make the batch due, so only the buffer delays it, not batch_delay
+  ESP_LOGV(TAG, "Buffer full, ping response queued");
+  this->schedule_message_front_(nullptr, PingResponse::MESSAGE_TYPE, PingResponse::ESTIMATED_SIZE);
+  this->make_batch_due_now_();
 }
 
 void APIConnection::process_active_iterator_() {
@@ -1849,6 +1863,7 @@ void APIConnection::on_hello_request(const HelloRequest &msg) {
     DisconnectRequest req;
     req.reason = enums::DISCONNECT_REASON_PROVISIONING_CLOSED;
     this->send_or_fatal_(req);
+    this->flags_.next_close = true;
     return;
   }
 #endif
@@ -2280,9 +2295,9 @@ void APIConnection::on_fatal_error() {
   this->flags_.remove = true;
 }
 
-bool APIConnection::schedule_message_front_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size) {
+void APIConnection::schedule_message_front_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size) {
+  this->start_batch_timer_if_empty_();
   this->deferred_batch_.add_item_front(entity, message_type, estimated_size);
-  return this->schedule_batch_();
 }
 
 bool APIConnection::send_message_smart_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
@@ -2308,23 +2323,11 @@ bool APIConnection::send_message_smart_(EntityBase *entity, uint16_t message_typ
     if (this->flags_.remove) [[unlikely]]
       return false;
   }
-  return this->schedule_message_(entity, message_type, estimated_size, aux_data_index);
-}
-
-bool APIConnection::schedule_batch_() {
-  if (!this->flags_.batch_scheduled) {
-    this->flags_.batch_scheduled = true;
-    this->deferred_batch_.batch_start_time = App.get_loop_component_start_time();
-  }
+  this->schedule_message_(entity, message_type, estimated_size, aux_data_index);
   return true;
 }
 
 void APIConnection::process_batch_() {
-  if (this->deferred_batch_.empty()) {
-    this->flags_.batch_scheduled = false;
-    return;
-  }
-
   // Ensure TCP_NODELAY is on before draining overflow and writing batch data.
   // Log messages enable Nagle (NODELAY off) to coalesce small packets.
   // If Nagle is still on when we try to drain, LWIP holds data in the
@@ -2358,7 +2361,7 @@ void APIConnection::process_batch_() {
 
   if (!this->prepare_first_message_buffer(header_padding, total_estimated_size)) [[unlikely]] {
     this->fatal_out_of_memory_();
-    this->clear_batch_();
+    this->deferred_batch_.clear();
     return;
   }
 
@@ -2373,14 +2376,14 @@ void APIConnection::process_batch_() {
       // Log message after send attempt for VV debugging
       this->log_batch_item_(item);
 #endif
-      this->clear_batch_();
+      this->deferred_batch_.clear();
     } else if (payload_size == 0) {
       // payload_size == 0 with remove set means encoding hit OOM and the
       // connection is being dropped; warn only for a genuinely oversized message
       if (!this->flags_.remove) {
         ESP_LOGW(TAG, "Message too large to send: type=%u", item.message_type);
       }
-      this->clear_batch_();
+      this->deferred_batch_.clear();
     }
     return;
   }
@@ -2444,7 +2447,7 @@ void APIConnection::process_batch_multi_(APIBuffer &shared_buf, size_t num_items
     // Add footer space for the last message (for Noise protocol MAC)
     if (footer_size > 0 && !shared_buf.resize(shared_buf.size() + footer_size)) [[unlikely]] {
       this->fatal_out_of_memory_();
-      this->clear_batch_();
+      this->deferred_batch_.clear();
       return;
     }
 
@@ -2464,16 +2467,15 @@ void APIConnection::process_batch_multi_(APIBuffer &shared_buf, size_t num_items
     }
 #endif
 
-    // Partial batch — remove processed items and reschedule
+    // Partial batch: remove processed items; the rest go out on the next loop
     if (items_processed < this->deferred_batch_.size()) {
       this->deferred_batch_.remove_front(items_processed);
-      this->schedule_batch_();
       return;
     }
   }
 
   // All items processed (or none could be processed)
-  this->clear_batch_();
+  this->deferred_batch_.clear();
 }
 
 // Dispatch message encoding based on message_type
@@ -2517,6 +2519,7 @@ uint16_t APIConnection::dispatch_message_(const DeferredBatch::BatchItem &item, 
     case ListEntitiesDoneResponse::MESSAGE_TYPE:
     case DisconnectRequest::MESSAGE_TYPE:
     case PingRequest::MESSAGE_TYPE:
+    case PingResponse::MESSAGE_TYPE:
       func = &try_send_empty_message;
       break;
     default:
@@ -2532,11 +2535,20 @@ uint16_t APIConnection::try_send_empty_message(EntityBase *entity, APIConnection
   ListEntitiesDoneResponse done;
   DisconnectRequest disconnect;
   PingRequest ping;
+  PingResponse pong;
   const ProtoMessage *msg = &done;
-  if (conn->batch_message_type_ == DisconnectRequest::MESSAGE_TYPE) {
-    msg = &disconnect;
-  } else if (conn->batch_message_type_ == PingRequest::MESSAGE_TYPE) {
-    msg = &ping;
+  switch (conn->batch_message_type_) {
+    case DisconnectRequest::MESSAGE_TYPE:
+      msg = &disconnect;
+      break;
+    case PingRequest::MESSAGE_TYPE:
+      msg = &ping;
+      break;
+    case PingResponse::MESSAGE_TYPE:
+      msg = &pong;
+      break;
+    default:
+      break;
   }
 #else
   const void *msg = nullptr;
