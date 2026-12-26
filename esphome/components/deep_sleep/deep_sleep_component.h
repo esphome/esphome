@@ -190,6 +190,10 @@ class DeepSleepComponent final : public Component {
     this->enable_loop();
   }
 
+#ifdef USE_NRF52
+  void setup_wakeup_pin_();
+#endif  // USE_NRF52
+
 #ifdef USE_BK72XX
   void setup_wakeup_pins_();
   bool pin_prevents_sleep_(WakeUpPinItem &pin_item) const;

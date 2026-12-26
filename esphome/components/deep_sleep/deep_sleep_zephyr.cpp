@@ -45,6 +45,20 @@ void DeepSleepComponent::dump_config_platform_() {
 #endif
 }
 
+#ifdef USE_NRF52
+void DeepSleepComponent::setup_wakeup_pin_() {
+  if (this->wakeup_pin_ == nullptr)
+    return;
+  // Another component may read this pin too. setup() would remove its interrupt, so change only what the wakeup needs.
+  const auto flags = this->wakeup_pin_->get_flags();
+  static constexpr nrf_gpio_pin_dir_t DIR = NRF_GPIO_PIN_DIR_INPUT;
+  static constexpr nrf_gpio_pin_input_t INPUT_BUFFER = NRF_GPIO_PIN_INPUT_CONNECT;
+  const nrf_gpio_pin_pull_t pull = (flags & gpio::FLAG_PULLUP) ? NRF_GPIO_PIN_PULLUP : NRF_GPIO_PIN_PULLDOWN;
+  const bool has_pull = flags & (gpio::FLAG_PULLUP | gpio::FLAG_PULLDOWN);
+  nrf_gpio_reconfigure(this->wakeup_pin_->get_pin(), &DIR, &INPUT_BUFFER, has_pull ? &pull : nullptr, nullptr, nullptr);
+}
+#endif
+
 bool DeepSleepComponent::prepare_to_sleep_() {
 #ifdef USE_NRF52
   if (this->wakeup_pin_ == nullptr)
@@ -55,13 +69,8 @@ bool DeepSleepComponent::prepare_to_sleep_() {
     this->status_clear_warning();
     return true;
   }
-  // Another component may read this pin too. setup() would remove its interrupt, so change only what the wakeup needs.
-  const auto flags = this->wakeup_pin_->get_flags();
-  static constexpr nrf_gpio_pin_dir_t DIR = NRF_GPIO_PIN_DIR_INPUT;
-  static constexpr nrf_gpio_pin_input_t INPUT_BUFFER = NRF_GPIO_PIN_INPUT_CONNECT;
-  const nrf_gpio_pin_pull_t pull = (flags & gpio::FLAG_PULLUP) ? NRF_GPIO_PIN_PULLUP : NRF_GPIO_PIN_PULLDOWN;
-  const bool has_pull = flags & (gpio::FLAG_PULLUP | gpio::FLAG_PULLDOWN);
-  nrf_gpio_reconfigure(this->wakeup_pin_->get_pin(), &DIR, &INPUT_BUFFER, has_pull ? &pull : nullptr, nullptr, nullptr);
+  // Again, because deep_sleep.enter can run before setup() and another component may set up the pin later
+  this->setup_wakeup_pin_();
   if (this->wakeup_pin_mode_ == WAKEUP_PIN_MODE_KEEP_AWAKE && this->wakeup_pin_->digital_read()) {
     if (!this->next_enter_deep_sleep_) {
       this->status_set_warning();
