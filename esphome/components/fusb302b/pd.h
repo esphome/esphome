@@ -88,6 +88,70 @@ struct PackedContract {
   float current() const { return (this->value & 0xFFFF) * 0.01f; }
 };
 
+struct VbusVoltageSearch {
+  static constexpr uint16_t STEP_MV = 420;
+  static constexpr uint8_t NUM_CODES = 64;
+
+  uint8_t next_code() const { return this->low_ + (this->high_ - this->low_) / 2; }
+  void advance(bool above) {
+    const uint8_t code = this->next_code();
+    if (above) {
+      this->low_ = code + 1;
+    } else {
+      this->high_ = code;
+    }
+  }
+  bool done() const { return this->low_ == this->high_; }
+  uint16_t result_mv() const {
+    // Above the highest threshold there is no bounded step to report.
+    if (this->low_ == NUM_CODES)
+      return UINT16_MAX;
+    return this->low_ == 0 ? 0 : this->low_ * STEP_MV + STEP_MV / 2;
+  }
+
+ protected:
+  // Bounds on the number of thresholds VBUS exceeds.
+  uint8_t low_{0};
+  uint8_t high_{NUM_CODES};
+};
+
+/// VBUS can take seconds to fall after a detach. After start(), each result above 0 V asks for another measurement
+/// INTERVAL_MS later, at most MAX_REPEATS times.
+struct VbusFallCheck {
+  static constexpr uint32_t INTERVAL_MS = 1000;
+  static constexpr uint8_t MAX_REPEATS = 5;
+
+  void start() {
+    this->repeats_left_ = MAX_REPEATS;
+    this->waiting_ = false;
+  }
+  void stop() {
+    this->repeats_left_ = 0;
+    this->waiting_ = false;
+  }
+  void on_result(uint16_t result_mv, uint32_t now) {
+    if (result_mv == 0 || this->repeats_left_ == 0) {
+      this->stop();
+      return;
+    }
+    this->repeats_left_--;
+    this->waiting_ = true;
+    this->result_ms_ = now;
+  }
+  /// Returns true once when the next measurement is due.
+  bool due(uint32_t now) {
+    if (!this->waiting_ || now - this->result_ms_ < INTERVAL_MS)
+      return false;
+    this->waiting_ = false;
+    return true;
+  }
+
+ protected:
+  uint32_t result_ms_{0};
+  uint8_t repeats_left_{0};
+  bool waiting_{false};
+};
+
 struct PdMsg {
   uint8_t type{0};
   PdSpecRevision spec_rev{PD_SPEC_REV_2};
