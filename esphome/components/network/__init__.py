@@ -305,6 +305,9 @@ def _ip_request(
 
 def ipv4_enabled() -> bool:
     """Return whether IPv4 is enabled after final validation. Call during code generation."""
+    if DOMAIN not in CORE.config:
+        # Not loaded, e.g. esp32_hosted without wifi: the framework default applies
+        return True
     return CORE.config[DOMAIN][CONF_ENABLE_IPV4]
 
 

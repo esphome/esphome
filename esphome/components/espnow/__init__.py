@@ -2,7 +2,7 @@ from typing import Any
 
 from esphome import automation, core
 import esphome.codegen as cg
-from esphome.components import wifi
+from esphome.components import network, wifi
 from esphome.components.esp32 import (
     VARIANT_ESP32,
     VARIANT_ESP32C3,
@@ -146,6 +146,13 @@ def _validate_data_rate(config: ConfigType) -> ConfigType:
     return config
 
 
+def _require_ipv4_through_esp32_hosted(config: ConfigType) -> ConfigType:
+    # A host without a radio uses the esp32_hosted remote Wi-Fi glue, which does not build without IPv4
+    if CORE.is_esp32 and not wifi.variant_has_wifi(get_esp32_variant()):
+        network.require_ipv4(f"{DOMAIN} through esp32_hosted")(config)
+    return config
+
+
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
@@ -200,6 +207,7 @@ CONFIG_SCHEMA = cv.All(
     ).extend(cv.COMPONENT_SCHEMA),
     cv.only_on([PLATFORM_ESP32, PLATFORM_ESP8266]),
     _validate_data_rate,
+    _require_ipv4_through_esp32_hosted,
 )
 
 

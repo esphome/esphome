@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 from esphome import pins
-from esphome.components import esp32
+from esphome.components import esp32, network
 from esphome.components.const import CONF_ACTIVE_HIGH, CONF_SLOT, CONF_USE_PSRAM
 import esphome.config_validation as cv
 from esphome.const import (
@@ -357,7 +357,11 @@ async def to_code(config: ConfigType) -> None:
     os.environ["ESP_IDF_VERSION"] = f"{idf_ver.major}.{idf_ver.minor}"
     esp32.add_idf_component(name="espressif/esp_wifi_remote", ref="1.6.5")
     esp32.add_idf_component(name="espressif/wifi_remote_over_eppp", ref="0.3.3")
-    esp32.add_idf_component(name="espressif/eppp_link", ref="1.1.6")
+    esp32.add_idf_component(name="espressif/eppp_link", ref="1.1.7")
+    if not network.ipv4_enabled():
+        # The remote Wi-Fi glue needs IPv4; wifi and espnow require IPv4 on a host
+        # without Wi-Fi
+        esp32.add_idf_sdkconfig_option("CONFIG_ESP_HOSTED_HOST_FEAT_WIFI", False)
     esp32.add_idf_component(name="espressif/esp_hosted", ref="3.1.0")
     esp32.add_extra_script(
         "post",
