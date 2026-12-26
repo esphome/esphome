@@ -125,9 +125,14 @@ def query_button_schema(class_: MockObjClass) -> cv.Schema:
     )
 
 
-_CALLBACK_AUTOMATIONS = (
-    automation.CallbackAutomation(CONF_ON_PRESS, "add_on_press_callback"),
-)
+PRESS_LISTENERS = cg.EntityListeners(Button, "press_callback_", [])
+
+
+# Run a call (built with parent_ref) or method=(obj, Class, "name") on each press, from flash
+register_press_listener = PRESS_LISTENERS.register
+
+
+_CALLBACK_AUTOMATIONS = (automation.CallbackAutomation(CONF_ON_PRESS, PRESS_LISTENERS),)
 
 
 @setup_entity("button")
