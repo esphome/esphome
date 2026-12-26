@@ -128,6 +128,7 @@ class DS248xComponent : public Component, public i2c::I2CDevice {
   // Internal helpers
   bool set_read_pointer_(uint8_t ptr);
   bool wait_busy_();
+  bool wait_busy_(uint8_t &status);
   bool device_reset_();
   bool device_configure_();
   bool configure_ds2484_port_(uint8_t param, uint8_t val);
