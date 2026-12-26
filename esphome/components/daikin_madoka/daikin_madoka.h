@@ -38,6 +38,7 @@ struct Query {
 class DaikinMadoka final : public climate::Climate, public esphome::ble_client::BLEClientNode, public PollingComponent {
  public:
   void update() override;
+  void ble_before_disabled_event_handler() { this->clear_link_state_(); }
   void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
                            esp_ble_gattc_cb_param_t *param) override;
   void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) override;
@@ -78,13 +79,16 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   void parse_cb_(std::span<const uint8_t> msg);
   void update_mode_from_status_();
   void fail_connection_(const LogString *reason);
+  bool check_link_();
+  void clear_link_state_();
 
   StaticRingBuffer<Query, QUERY_QUEUE_SIZE> query_queue_;
   MessageAssembler assembler_;
   uint16_t notify_handle_{0};
   uint16_t wwr_handle_{0};
-  uint8_t device_mode_{0};
-  bool power_on_{false};
+  uint8_t device_mode_{UNKNOWN_STATUS};
+  uint8_t power_{UNKNOWN_STATUS};
+  bool link_active_{false};
   // True while the query timeout is armed to pace the next send
   bool query_cooldown_{false};
   // A poll waits for the queue to drain, so it runs after any SET command ahead of it
