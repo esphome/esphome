@@ -3,7 +3,10 @@ import logging
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components.const import CONF_ON_NUMERIC_COMPARISON_REQUEST
-from esphome.components.nrf52.const import BOOTLOADER_ADAFRUIT
+from esphome.components.nrf52.const import (
+    BOOTLOADER_ADAFRUIT,
+    BOOTLOADER_ADAFRUIT_NRF52_NO_SD,
+)
 from esphome.components.ota import (
     BASE_OTA_SCHEMA,
     CONF_ON_ABORT,
@@ -57,6 +60,11 @@ CONFIG_SCHEMA = cv.All(
 def _final_validate(config: ConfigType) -> None:
     # Every Adafruit bootloader variant is named adafruit*
     bootloader = zephyr_data().get(KEY_BOOTLOADER, "")
+    if bootloader == BOOTLOADER_ADAFRUIT_NRF52_NO_SD:
+        raise cv.Invalid(
+            f"Adafruit BLE OTA is not supported with the '{bootloader}' bootloader: "
+            "the no-SD layout has no BLE DFU update path"
+        )
     if not bootloader.startswith(BOOTLOADER_ADAFRUIT):
         raise cv.Invalid(
             f"Adafruit BLE OTA requires an Adafruit bootloader, but '{bootloader}' "

@@ -20,6 +20,7 @@ from esphome.components.zephyr import (
     zephyr_add_overlay,
     zephyr_add_pm_static,
     zephyr_add_prj_conf,
+    zephyr_add_sysbuild_conf,
     zephyr_data,
     zephyr_enable_cdc_acm_rate_callback,
     zephyr_require_cdc_acm,
@@ -87,6 +88,7 @@ from .cmsis_dap import (
 )
 from .const import (
     BOOTLOADER_ADAFRUIT,
+    BOOTLOADER_ADAFRUIT_NRF52_NO_SD,
     BOOTLOADER_ADAFRUIT_NRF52_SD132,
     BOOTLOADER_ADAFRUIT_NRF52_SD132_V2,
     BOOTLOADER_ADAFRUIT_NRF52_SD132_V6,
@@ -125,6 +127,7 @@ from .framework import (
 # force import gpio to register pin schema
 from .gpio import nrf52_pin_to_code  # noqa: F401
 from .jlink import can_upload_using_jlink, jlink_serial_number, upload_using_jlink
+from .ota_stage2 import partition_overlay, prepare_no_sd_ota_artifacts
 
 CODEOWNERS = ["@tomaszduda23"]
 AUTO_LOAD = ["zephyr", "preferences"]
@@ -280,20 +283,33 @@ def set_framework(config: ConfigType) -> ConfigType:
     )(config)
 
 
-ADAFRUIT_BOOTLOADERS = (
-    BOOTLOADER_ADAFRUIT,
+SOFTDEVICE_BOOTLOADERS = (
     BOOTLOADER_ADAFRUIT_NRF52_SD132,
     BOOTLOADER_ADAFRUIT_NRF52_SD132_V2,
     BOOTLOADER_ADAFRUIT_NRF52_SD132_V6,
     BOOTLOADER_ADAFRUIT_NRF52_SD140_V6,
     BOOTLOADER_ADAFRUIT_NRF52_SD140_V7,
 )
+ADAFRUIT_BOOTLOADERS = (
+    BOOTLOADER_ADAFRUIT,
+    *SOFTDEVICE_BOOTLOADERS,
+    BOOTLOADER_ADAFRUIT_NRF52_NO_SD,
+)
 # Adafruit bootloaders that receive an image into a second bank before copying it over the app
 DUAL_BANK_BOOTLOADERS = (BOOTLOADER_ADAFRUIT_NRF52_SD132_V2,)
 # Bootloaders flashed over USB serial DFU: the Adafruit ones with adafruit-nrfutil, the factory Open
-# DFU bootloader with Nordic's nrfutil; mcuboot uses mcumgr instead
-SERIAL_DFU_BOOTLOADERS = (*ADAFRUIT_BOOTLOADERS, BOOTLOADER_NRF)
-BOOTLOADERS = [*SERIAL_DFU_BOOTLOADERS, BOOTLOADER_MCUBOOT]
+# DFU bootloader with Nordic's nrfutil; mcuboot uses mcumgr instead. The no-SD Adafruit
+# bootloader is flashed as a UF2.
+SERIAL_DFU_BOOTLOADERS = (
+    BOOTLOADER_ADAFRUIT,
+    *SOFTDEVICE_BOOTLOADERS,
+    BOOTLOADER_NRF,
+)
+BOOTLOADERS = [
+    *SERIAL_DFU_BOOTLOADERS,
+    BOOTLOADER_MCUBOOT,
+    BOOTLOADER_ADAFRUIT_NRF52_NO_SD,
+]
 
 
 _validate_toolchain = cv.toolchain_enum(_TOOLCHAINS)
@@ -345,6 +361,13 @@ def _detect_bootloader(config: ConfigType) -> ConfigType:
             f"{board} does not support {config[KEY_BOOTLOADER]}, select one of: {', '.join(bootloaders)}"
         )
     return config
+
+
+def _board_supports_no_sd_bootloader(board: str) -> bool:
+    """True when the board is verified for the no-SD Adafruit UF2 bootloader layout."""
+    return BOOTLOADER_ADAFRUIT_NRF52_NO_SD in BOARDS_ZEPHYR.get(board, {}).get(
+        KEY_BOOTLOADER, ()
+    )
 
 
 nrf52_ns = cg.esphome_ns.namespace("nrf52")
@@ -509,6 +532,32 @@ def _final_validate(config):
         _LOGGER.warning(
             "Selected generic Adafruit bootloader. The board might crash. Consider settings `bootloader:`"
         )
+    if config[KEY_BOOTLOADER] == BOOTLOADER_ADAFRUIT_NRF52_NO_SD:
+        if not _board_supports_no_sd_bootloader(config[CONF_BOARD]):
+            supported = ", ".join(
+                board
+                for board, board_config in BOARDS_ZEPHYR.items()
+                if BOOTLOADER_ADAFRUIT_NRF52_NO_SD
+                in board_config.get(KEY_BOOTLOADER, ())
+            )
+            raise cv.Invalid(
+                f"'{BOOTLOADER_ADAFRUIT_NRF52_NO_SD}' is only supported on boards "
+                f"verified for this layout: {supported}"
+            )
+        if CORE.using_toolchain_platformio:
+            raise cv.Invalid(
+                f"'{BOOTLOADER_ADAFRUIT_NRF52_NO_SD}' requires "
+                f"'toolchain: {Toolchain.SDK_NRF}'"
+            )
+        if CORE.framework_version < cv.Version(2, 9, 2):
+            raise cv.Invalid(
+                f"'{BOOTLOADER_ADAFRUIT_NRF52_NO_SD}' requires sdk-nrf 2.9.2 or newer"
+            )
+        _LOGGER.warning(
+            "'%s' overwrites any installed SoftDevice; reflash the SoftDevice "
+            "before switching back to a SoftDevice bootloader",
+            BOOTLOADER_ADAFRUIT_NRF52_NO_SD,
+        )
     full_config = fv.full_config.get()
     conf = config[CONF_FRAMEWORK]
     advanced = conf[CONF_ADVANCED]
@@ -630,7 +679,7 @@ async def to_code(config: ConfigType) -> None:
 
     if config[KEY_BOOTLOADER] == BOOTLOADER_MCUBOOT:
         cg.add_define("USE_BOOTLOADER_MCUBOOT")
-    elif "_sd" in config[KEY_BOOTLOADER]:
+    elif config[KEY_BOOTLOADER] in SOFTDEVICE_BOOTLOADERS:
         bootloader = config[KEY_BOOTLOADER].split("_")
         sd_id = bootloader[2][2:]
         cg.add_define("USE_SOFTDEVICE_ID", int(sd_id))
@@ -639,6 +688,12 @@ async def to_code(config: ConfigType) -> None:
             cg.add_define("USE_SOFTDEVICE_VERSION", int(sd_version))
     if config[KEY_BOOTLOADER] in ADAFRUIT_BOOTLOADERS:
         cg.add_define("USE_BOOTLOADER_ADAFRUIT")
+    if config[KEY_BOOTLOADER] == BOOTLOADER_ADAFRUIT_NRF52_NO_SD:
+        # No SoftDevice: the app is linked into slot0 after the stage2 loader
+        # and the fixed partitions are used instead of the NCS partition manager.
+        zephyr_add_overlay(partition_overlay())
+        zephyr_add_prj_conf("USE_DT_CODE_PARTITION", True)
+        zephyr_add_sysbuild_conf("PARTITION_MANAGER", False)
 
     zephyr_setup_preferences(_preferences_storage(variant))
     zephyr_to_code(config)
@@ -950,6 +1005,9 @@ def has_network_ota(config: ConfigType) -> bool:
     )
 
 
+_NO_SD_FLASH_HINT = "Flash the combined UF2 (zephyr/zephyr.uf2) through the Adafruit UF2 bootloader instead."
+
+
 def upload_program(config: ConfigType, args, host: str) -> bool:
     from esphome.__main__ import check_permissions
     from esphome.upload_targets import PortType, get_port_type
@@ -1016,6 +1074,11 @@ def upload_program(config: ConfigType, args, host: str) -> bool:
             if result != 0:
                 raise EsphomeError(f"Upload failed with result: {result}")
             return True
+        elif bootloader == BOOTLOADER_ADAFRUIT_NRF52_NO_SD:
+            raise EsphomeError(
+                f"Serial upload is not supported with the '{bootloader}' bootloader. "
+                f"{_NO_SD_FLASH_HINT}"
+            )
         elif bootloader not in SERIAL_DFU_BOOTLOADERS:
             raise EsphomeError(
                 f"Serial upload is not implemented for the {bootloader} bootloader"
@@ -1063,6 +1126,16 @@ def upload_program(config: ConfigType, args, host: str) -> bool:
             if not run_command_ok(dfu_cmd, env=env, stream_output=True):
                 raise EsphomeError("nRF52 serial DFU upload failed")
             return True
+
+    if host in ("JLINK", "PYOCD") and (
+        zephyr_data().get(KEY_BOOTLOADER) == BOOTLOADER_ADAFRUIT_NRF52_NO_SD
+    ):
+        raise EsphomeError(
+            "Flashing over SWD is not supported with the "
+            f"'{BOOTLOADER_ADAFRUIT_NRF52_NO_SD}' bootloader: the probe would write "
+            "the application without the stage2 loader. "
+            f"{_NO_SD_FLASH_HINT}"
+        )
 
     if host == "JLINK":
         upload_using_jlink()
@@ -1471,10 +1544,15 @@ def run_compile(args, config: ConfigType) -> bool:
         if zephyr_data().get(KEY_SYSBUILD):
             # Before the copies, so a failed check leaves no oversized app_update.bin
             _check_mcuboot_swap_limit(build_dir, west_out / "zephyr.signed.bin")
-        _copy_if_exists(west_out / "zephyr.uf2", zephyr_dir / "zephyr.uf2")
+        # The no-SD bootloader needs the combined UF2 from prepare_no_sd_ota_artifacts().
+        if bootloader != BOOTLOADER_ADAFRUIT_NRF52_NO_SD:
+            _copy_if_exists(west_out / "zephyr.uf2", zephyr_dir / "zephyr.uf2")
         _copy_if_exists(west_out / "zephyr.signed.bin", zephyr_dir / "app_update.bin")
         _copy_if_exists(west_out / "zephyr.hex", zephyr_dir / "zephyr.hex")
         _copy_if_exists(build_dir / "merged.hex", zephyr_dir / "merged.hex")
+
+    if bootloader == BOOTLOADER_ADAFRUIT_NRF52_NO_SD:
+        prepare_no_sd_ota_artifacts(build_dir, zephyr_dir, west_out, paths, env)
 
     # For Adafruit bootloader builds, regenerate the UF2 from a hex file.
     # merged.hex carries the correct flash addresses; SDK 3.4.0+ no longer

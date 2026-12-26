@@ -3,6 +3,7 @@ from esphome.components.zephyr.const import KEY_BOARD, KEY_BOOTLOADER, KEY_OVERL
 
 from .const import (
     BOOTLOADER_ADAFRUIT,
+    BOOTLOADER_ADAFRUIT_NRF52_NO_SD,
     BOOTLOADER_ADAFRUIT_NRF52_SD132,
     BOOTLOADER_ADAFRUIT_NRF52_SD132_V2,
     BOOTLOADER_ADAFRUIT_NRF52_SD132_V6,
@@ -19,6 +20,7 @@ BOARDS_ZEPHYR = {
             BOOTLOADER_ADAFRUIT,
             BOOTLOADER_ADAFRUIT_NRF52_SD132,
             BOOTLOADER_ADAFRUIT_NRF52_SD140_V7,
+            BOOTLOADER_ADAFRUIT_NRF52_NO_SD,
         ]
     },
     "xiao_ble": {
@@ -27,6 +29,7 @@ BOARDS_ZEPHYR = {
             BOOTLOADER_ADAFRUIT,
             BOOTLOADER_ADAFRUIT_NRF52_SD132,
             BOOTLOADER_ADAFRUIT_NRF52_SD140_V6,
+            BOOTLOADER_ADAFRUIT_NRF52_NO_SD,
         ]
     },
     "adafruit_itsybitsy": {
@@ -35,6 +38,7 @@ BOARDS_ZEPHYR = {
             BOOTLOADER_ADAFRUIT,
             BOOTLOADER_ADAFRUIT_NRF52_SD132,
             BOOTLOADER_ADAFRUIT_NRF52_SD140_V7,
+            BOOTLOADER_ADAFRUIT_NRF52_NO_SD,
         ]
     },
     # Adafruit Feather nRF52832: current bootloader with S132 6.1.1, or the original 0.5.0 with S132 2.0.1.
