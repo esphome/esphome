@@ -3,6 +3,8 @@
 from collections.abc import Callable
 from pathlib import Path
 
+from tests.component_tests.helpers import listener_blocks, listener_record
+
 
 def test_state_triggers_share_one_callback(
     generate_main: Callable[[str | Path], str],
@@ -10,9 +12,14 @@ def test_state_triggers_share_one_callback(
 ) -> None:
     main_cpp = generate_main(component_config_path("state_triggers.yaml"))
 
-    assert main_cpp.count("door->add_on_state_callback(") == 1
-    assert "door->add_on_state_callback(esphome__door__on_state_callback);" in main_cpp
-    body = main_cpp.split("static void esphome__door__on_state_callback() {")[1]
+    # One function in the door's flash block, none for the blind
+    blocks = listener_blocks(main_cpp)
+    record = listener_record(blocks, "door", "state_callback_")
+    assert "FLASH | 1)" in record
+    assert "(&esphome__door__state_callback)" in record
+    assert "__blind__" not in blocks
+    assert "add_on_state_callback" not in main_cpp
+    body = main_cpp.split("static void esphome__door__state_callback() {")[1]
     body = body.split("\n}")[0]
     # Same order as dev's trigger objects: opened, closed, closing, opening, idle.
     checks = [
@@ -32,7 +39,6 @@ def test_state_triggers_share_one_callback(
     positions = [body.index(f"({check})") for check in checks]
     assert positions == sorted(positions)
     assert "Trigger" not in main_cpp
-    assert "blind->add_on_state_callback(" not in main_cpp
 
 
 def test_nothing_emitted_without_state_triggers(
@@ -41,5 +47,6 @@ def test_nothing_emitted_without_state_triggers(
 ) -> None:
     main_cpp = generate_main(component_config_path("no_state_triggers.yaml"))
 
-    assert "on_state_callback" not in main_cpp
+    assert "state_callback" not in main_cpp
     assert "add_on_state_callback" not in main_cpp
+    assert "esphome__listener_blocks" not in main_cpp
