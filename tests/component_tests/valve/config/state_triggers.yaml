@@ -1,0 +1,19 @@
+esphome:
+  name: test
+
+esp8266:
+  board: d1_mini_lite
+
+valve:
+  - platform: template
+    id: tap
+    name: Tap
+    on_open:
+      - logger.log: open
+    on_closed:
+      - logger.log: closed
+  - platform: template
+    id: drain
+    name: Drain
+
+logger:
