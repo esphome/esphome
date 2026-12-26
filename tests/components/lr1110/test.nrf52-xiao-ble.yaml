@@ -1,0 +1,10 @@
+substitutions:
+  cs_pin: P0.2
+  busy_pin: P0.3
+  irq_pin: P0.28
+  rst_pin: P0.29
+
+packages:
+  spi: !include ../../test_build_components/common/spi/nrf52.yaml
+
+<<: !include common.yaml

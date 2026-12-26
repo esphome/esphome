@@ -1,0 +1,10 @@
+substitutions:
+  cs_pin: GPIO12
+  busy_pin: GPIO25
+  irq_pin: GPIO26
+  rst_pin: GPIO13
+
+packages:
+  spi: !include ../../test_build_components/common/spi/esp32-idf.yaml
+
+<<: !include common.yaml
