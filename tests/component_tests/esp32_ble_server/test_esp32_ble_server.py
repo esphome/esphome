@@ -18,6 +18,7 @@ from esphome.components.esp32_ble_server import (
     characteristic_permissions,
     descriptor_permissions,
     float32,
+    request_client_mtu,
     uuid_is,
     value_bytes,
 )
@@ -26,6 +27,7 @@ from esphome.components.esp32_ble_server import (
 import esphome.components.zephyr_ble_server  # noqa: F401
 import esphome.config_validation as cv
 from esphome.const import CONF_DATA, CONF_TYPE, CONF_UUID
+from esphome.core import CORE
 from esphome.schema_extractors import SCHEMA_EXTRACT
 
 
@@ -299,3 +301,22 @@ def test_numeric_comparison_reply_language_schema_has_both_platforms_keys() -> N
     assert isinstance(markers["accept"], cv.Required)
     assert isinstance(markers["address"], cv.Optional)
     assert isinstance(markers["id"], cv.GenerateID)
+
+
+def test_client_mtu_not_compiled_in_by_default(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    generate_main(component_config_path("own_service.yaml"))
+
+    assert "USE_ESP32_BLE_SERVER_CLIENT_MTU" not in {d.name for d in CORE.defines}
+
+
+def test_request_client_mtu_adds_define(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    generate_main(component_config_path("own_service.yaml"))
+    request_client_mtu()
+
+    assert "USE_ESP32_BLE_SERVER_CLIENT_MTU" in {d.name for d in CORE.defines}
