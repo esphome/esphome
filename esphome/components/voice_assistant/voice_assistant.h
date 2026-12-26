@@ -211,6 +211,10 @@ class VoiceAssistant final : public Component {
 
   void request_start(bool continuous, bool silence_detection);
   void request_stop();
+  /// End the voice command. Home Assistant answers what it has heard so far, as if its silence detection had ended
+  /// the command. Never discards a response, and does the same as request_stop() before the audio stream starts, or if
+  /// the end of audio cannot be sent in time.
+  void request_submit();
 
   void on_event(const api::VoiceAssistantEventResponse &msg);
   void on_audio(const api::VoiceAssistantAudio &msg);
@@ -373,6 +377,9 @@ class VoiceAssistant final : public Component {
   void cancel_response_();
   bool start_udp_socket_();
   void signal_stop_();
+  /// Send the audio captured so far, then the end of audio, and wait for the response. Leaves the state
+  /// unchanged when a send is refused, for loop() to retry until the submit limit passes.
+  void signal_audio_end_();
   void start_playback_timeout_(uint32_t timeout_ms);
 #ifdef USE_MEDIA_PLAYER
   /// Track the response that the media player is about to get, from its start to its end
@@ -380,7 +387,9 @@ class VoiceAssistant final : public Component {
 #endif
 
   // Drains the exposed microphone audio and sends it to Home Assistant over the API in one loop() pass.
-  void stream_api_audio_();
+  // Returns false if a send was refused, leaving audio to send on the next pass. With end_of_audio, also sends
+  // what one channel holds beyond the other.
+  bool stream_api_audio_(bool end_of_audio = false);
   // Handles a pass where at least one configured channel has no audio exposed, timing out a channel that
   // stalls. See audio_channel_stall_start_.
   void handle_channel_stall_(size_t available, size_t available2);

@@ -21,9 +21,13 @@ static constexpr uint32_t SPEAKER_IDLE_TIMEOUT_ID = 2;
 static constexpr uint32_t TIMER_TICK_INTERVAL_ID = 3;
 static constexpr uint32_t WAKE_WORD_VERDICT_TIMEOUT_ID = 4;
 static constexpr uint32_t RUN_END_TIMEOUT_ID = 5;
+static constexpr uint32_t SUBMIT_TIMEOUT_ID = 6;
 
 // Fallback for a run whose RUN_END never arrives
 static constexpr uint32_t RUN_END_TIMEOUT_MS = 2000;
+
+// How long a submit retries a refused end of audio, with the microphone still capturing
+static constexpr uint32_t SUBMIT_TIMEOUT_MS = 1500;
 
 #ifdef SAMPLE_RATE_HZ
 #undef SAMPLE_RATE_HZ
@@ -275,13 +279,14 @@ void VoiceAssistant::reset_conversation_id() {
   ESP_LOGD(TAG, "reset conversation ID");
 }
 
-void VoiceAssistant::stream_api_audio_() {
+bool VoiceAssistant::stream_api_audio_(bool end_of_audio) {
   // Both microphone channels are sent together, if configured. Home Assistant feeds one of the
   // channels to its speech-to-text stream and treats an empty payload on that channel as
   // end-of-stream, and the device cannot know which channel it picked, so only send once every
   // configured channel has audio exposed, and always send them together. We don't target any
   // particular message size: Home Assistant re-chunks the audio, and each fill() exposes at most
-  // SEND_BUFFER_SIZE bytes.
+  // SEND_BUFFER_SIZE bytes. Just before the end of audio the stream ends anyway, so what one channel
+  // holds beyond the other is sent on its own.
   while (true) {
     // fill() exposes a new chunk, or returns 0 if a previous chunk is still exposed; available()
     // reports the currently exposed bytes either way.
@@ -295,14 +300,15 @@ void VoiceAssistant::stream_api_audio_() {
 
     const bool channel_empty = (available == 0);
     const bool channel2_empty = (this->audio_source2_ != nullptr) && (available2 == 0);
-    if (channel_empty || channel2_empty) {
+    const bool all_sent = (available == 0) && (available2 == 0);
+    if (all_sent || (!end_of_audio && (channel_empty || channel2_empty))) {
       // A configured channel has no audio yet, so keep any chunk exposed on the other channel for the
       // next pass rather than sending an empty payload.
       this->handle_channel_stall_(available, available2);
-      break;
+      return true;
     }
 
-    // Both channels have audio exposed; clear any in-progress stall timer.
+    // Audio to send; clear any in-progress stall timer.
     this->audio_channel_stall_start_ = 0;
 
     api::VoiceAssistantAudio msg;
@@ -319,7 +325,7 @@ void VoiceAssistant::stream_api_audio_() {
       // APIConnection::try_send_camera_image_(): the slice is only lost if
       // the ring buffer overflows before the TCP buffer clears, instead of
       // on every refusal. The api layer already reports the refusal at V.
-      return;
+      return false;
     }
 
     this->audio_source_->consume(available);
@@ -562,6 +568,11 @@ void VoiceAssistant::loop() {
       break;  // State changed when udp server port received
     }
     case State::STREAMING_MICROPHONE: {
+      if (this->desired_state_ == State::AWAITING_RESPONSE) {
+        // A submit whose end of audio could not be sent yet
+        this->signal_audio_end_();
+        break;
+      }
       if (this->audio_mode_ == AUDIO_MODE_API) {
         this->stream_api_audio_();
       } else {
@@ -727,6 +738,8 @@ void VoiceAssistant::loop() {
       }
 #endif
       if (this->continue_conversation_) {
+        // The device starts this turn by itself, so nobody is holding a button that could end it
+        this->silence_detection_ = true;
         this->set_state_(State::START_MICROPHONE, State::START_PIPELINE);
       } else {
         this->set_state_(State::IDLE, State::IDLE);
@@ -829,6 +842,10 @@ void VoiceAssistant::set_state_(State state) {
   this->state_ = state;
   ESP_LOGD(TAG, "State changed from %s to %s", LOG_STR_ARG(StateStrings::get_log_str(old_state)),
            LOG_STR_ARG(StateStrings::get_log_str(state)));
+  // Every way out of a pending submit leaves this state
+  if (old_state == State::STREAMING_MICROPHONE && state != State::STREAMING_MICROPHONE) {
+    this->cancel_timeout(SUBMIT_TIMEOUT_ID);
+  }
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
   if (this->wake_word_audio_buffering_ && is_microphone_streaming_state(old_state) &&
       !is_microphone_streaming_state(state)) {
@@ -1022,6 +1039,46 @@ void VoiceAssistant::request_stop() {
   }
 }
 
+void VoiceAssistant::request_submit() {
+  switch (this->state_) {
+    case State::STREAMING_MICROPHONE:
+#ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
+      // Until Home Assistant accepts the wake word there is no command to answer
+      if (this->cancel_timeout(WAKE_WORD_VERDICT_TIMEOUT_ID)) {
+        break;
+      }
+#endif
+      // Only Home Assistant versions from before audio over the API stream over UDP, and those end the audio
+      // stream on a stop request
+      if ((this->api_client_ == nullptr) || (this->audio_mode_ == AUDIO_MODE_UDP)) {
+        break;
+      }
+      ESP_LOGD(TAG, "Signaling end of audio");
+      // loop() retries until the end of audio is sent or the limit passes, which a repeated submit does not restart
+      if (this->desired_state_ != State::AWAITING_RESPONSE) {
+        this->set_timeout(SUBMIT_TIMEOUT_ID, SUBMIT_TIMEOUT_MS, [this]() {
+          ESP_LOGW(TAG, "End of audio was not sent in time, stopping");
+          this->request_stop();
+        });
+      }
+      this->desired_state_ = State::AWAITING_RESPONSE;
+      this->signal_audio_end_();
+      return;
+    case State::STOP_MICROPHONE:
+    case State::STOPPING_MICROPHONE:
+    case State::AWAITING_RESPONSE:
+    case State::STREAMING_RESPONSE:
+    case State::RESPONSE_FINISHED:
+      // The command has already ended. Silence detection can end it, and the response can even start, while the
+      // user still holds the button, so letting go must not discard the response.
+      return;
+    default:
+      // Before the audio stream starts there is nothing to answer
+      break;
+  }
+  this->request_stop();
+}
+
 void VoiceAssistant::cancel_response_() {
 #ifdef USE_MEDIA_PLAYER
   // Stop any ongoing media player announcement
@@ -1042,6 +1099,19 @@ void VoiceAssistant::cancel_response_() {
     this->signal_stop_();
   }
 #endif
+}
+
+void VoiceAssistant::signal_audio_end_() {
+  // Send the audio already captured first. A refused send leaves the state as it is, so loop() tries again.
+  if (!this->stream_api_audio_(true)) {
+    return;
+  }
+  api::VoiceAssistantAudio msg;
+  msg.end = true;
+  if (!this->api_client_->send_message(msg)) {
+    return;
+  }
+  this->set_state_(State::STOP_MICROPHONE, State::AWAITING_RESPONSE);
 }
 
 void VoiceAssistant::signal_stop_() {
