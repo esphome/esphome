@@ -1,6 +1,6 @@
 #include "esp32_camera.h"
 
-#if defined(USE_ESP32) && defined(USE_ESP32_CAMERA_WINDOW)
+#if defined(USE_ESP32) && defined(USE_ESP32_CAMERA) && defined(USE_ESP32_CAMERA_WINDOW)
 
 #include "esphome/core/log.h"
 
@@ -454,4 +454,4 @@ sensor_t *ESP32Camera::window_sensor_() const {
 
 }  // namespace esphome::esp32_camera
 
-#endif  // USE_ESP32 && USE_ESP32_CAMERA_WINDOW
+#endif  // USE_ESP32 && USE_ESP32_CAMERA && USE_ESP32_CAMERA_WINDOW

@@ -1,6 +1,8 @@
 #pragma once
 
-#ifdef USE_ESP32
+#include "esphome/core/defines.h"
+
+#if defined(USE_ESP32) && defined(USE_ESP32_CAMERA)
 
 #include <array>
 #include <atomic>
@@ -372,4 +374,4 @@ class ESP32CameraStreamStopTrigger final : public Trigger<>, public camera::Came
 
 }  // namespace esphome::esp32_camera
 
-#endif
+#endif  // USE_ESP32 && USE_ESP32_CAMERA
