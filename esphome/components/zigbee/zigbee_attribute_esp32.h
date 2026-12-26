@@ -47,6 +47,8 @@ class ZigbeeAttribute final : public ZigbeeAttributeBase {
 #endif
 #ifdef USE_SWITCH
   template<typename T> void connect(switch_::Switch *device);
+  /// From the switch's listener block.
+  template<typename T> void set_binary_state(bool value) { this->set_attr((T) (this->scale_ * value)); }
 #endif
  protected:
   float scale_;
@@ -70,7 +72,6 @@ template<typename T> void ZigbeeAttribute::connect(binary_sensor::BinarySensor *
 template<typename T> void ZigbeeAttribute::connect(switch_::Switch *device) {
   this->add_on_value_callback(
       [device](ezb_zcl_attribute_t attribute) { device->control(*(T *) attribute.data.value); });
-  device->add_on_state_callback([this](bool value) { this->set_attr((T) (this->scale_ * value)); });
 }
 #endif
 
