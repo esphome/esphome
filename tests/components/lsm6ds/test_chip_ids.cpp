@@ -7,7 +7,7 @@
 namespace esphome::lsm6ds::testing {
 
 // WHO_AM_I values and temperature sensitivities from ST's datasheets:
-// LSM6DS3 DocID026899, LSM6DS3TR-C DocID030071, LSM6DSO DS12140
+// LSM6DS3 DocID026899, LSM6DS3TR-C DocID030071, LSM6DSR DS11976, LSM6DSO DS12140
 
 static const char *name_of(uint8_t who_am_i) {
   const LogString *name = chip_name_from_who_am_i(who_am_i);
@@ -24,6 +24,11 @@ TEST(LSM6DSChipIds, Lsm6ds3trC) {
   EXPECT_EQ(temperature_sensitivity_from_who_am_i(0x6A), 256);
 }
 
+TEST(LSM6DSChipIds, Lsm6dsr) {
+  EXPECT_STREQ(name_of(0x6B), "LSM6DSR");
+  EXPECT_EQ(temperature_sensitivity_from_who_am_i(0x6B), 256);
+}
+
 TEST(LSM6DSChipIds, Lsm6dso) {
   EXPECT_STREQ(name_of(0x6C), "LSM6DSO");
   EXPECT_EQ(temperature_sensitivity_from_who_am_i(0x6C), 256);
@@ -31,7 +36,7 @@ TEST(LSM6DSChipIds, Lsm6dso) {
 
 TEST(LSM6DSChipIds, UnknownIsRejected) {
   EXPECT_EQ(name_of(0x00), nullptr);
-  EXPECT_EQ(name_of(0x6B), nullptr);
+  EXPECT_EQ(name_of(0x6D), nullptr);
   EXPECT_EQ(name_of(0xFF), nullptr);
 }
 
