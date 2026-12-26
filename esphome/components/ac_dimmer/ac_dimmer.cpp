@@ -43,12 +43,29 @@ uint32_t IRAM_ATTR HOT AcDimmerDataStore::timer_intr(uint32_t now) {
     return 0;
 
   uint32_t time_since_zc = now - this->crossed_zero_at;
-  if (this->value == 65535 || this->value == 0) {
+  if (this->value == 65535) {
+    // Fully on: keep gate enabled to prevent flicker
+    this->gate_pin.digital_write(true);
+    return 0;
+  } else if (this->value == 0) {
     return 0;
   }
 
   if (this->enable_time_us != 0 && time_since_zc >= this->enable_time_us) {
-    this->enable_time_us = 0;
+    if (this->method == DIM_METHOD_LEADING_PULSE_DOUBLE) {
+      const uint32_t half_cycle_us = this->cycle_time_us >> 1;
+      const uint32_t min_window_end = (this->first_cycle_done ? half_cycle_us : 0) + half_cycle_us / 10;
+      if (!this->first_cycle_done) {
+        this->first_cycle_done = true;
+        // Schedule the second pulse half a full AC cycle later (avoid float math in ISR).
+        this->enable_time_us += half_cycle_us;
+      } else {
+        this->enable_time_us = 0;
+      }
+      this->disable_time_us = min_window_end;
+    } else {
+      this->enable_time_us = 0;
+    }
     this->gate_pin.digital_write(true);
     // Prevent too short pulses
     this->disable_time_us = std::max(this->disable_time_us, time_since_zc + GATE_ENABLE_TIME);
@@ -58,11 +75,14 @@ uint32_t IRAM_ATTR HOT AcDimmerDataStore::timer_intr(uint32_t now) {
     this->gate_pin.digital_write(false);
   }
 
-  if (time_since_zc < this->enable_time_us) {
-    // Next event is enable, return time until that event
+  const bool has_enable = time_since_zc < this->enable_time_us;
+  const bool has_disable = time_since_zc < this->disable_time_us;
+  if (has_enable && has_disable) {
+    // Return whichever pending deadline comes first (e.g. gate-off before second double pulse).
+    return std::min(this->enable_time_us - time_since_zc, this->disable_time_us - time_since_zc);
+  } else if (has_enable) {
     return this->enable_time_us - time_since_zc;
-  } else if (time_since_zc < disable_time_us) {
-    // Next event is disable, return time until that event
+  } else if (has_disable) {
     return this->disable_time_us - time_since_zc;
   }
 
@@ -125,15 +145,33 @@ void IRAM_ATTR HOT AcDimmerDataStore::gpio_intr() {
       this->enable_time_us = 1;  // cannot be 0
       // calculate time until disable in µs with integer arithmetic and take into account min_power
       this->disable_time_us = std::max((uint32_t) 10, this->value * (this->cycle_time_us - min_us) / 65535 + min_us);
+      if (this->max_dimmer > 0) {
+        const uint32_t max_disable_us = (this->cycle_time_us * this->max_dimmer) / 1000;
+        this->disable_time_us = std::min(this->disable_time_us, std::max((uint32_t) 10, max_disable_us));
+      }
     } else {
       // calculate time until enable in µs: (1.0-value)*cycle_time, but with integer arithmetic
       // also take into account min_power
       this->enable_time_us = std::max((uint32_t) 1, ((65535 - this->value) * (this->cycle_time_us - min_us)) / 65535);
 
+      if (this->max_dimmer > 0) {
+        // Minimum off-time before firing the triac, computed against the same full cycle_time_us
+        // as enable_time_us (fixes PR #8144's double-scaling bug for LEADING_PULSE_DOUBLE).
+        uint32_t max_us = (this->cycle_time_us * (1000 - this->max_dimmer)) / 1000;
+        this->enable_time_us = std::max(max_us, this->enable_time_us);
+      }
+
       if (this->method == DIM_METHOD_LEADING_PULSE) {
         // Minimum pulse time should be enough for the triac to trigger when it is close to the ZC zone
         // this is for brightness near 99%
         this->disable_time_us = std::max(this->enable_time_us + GATE_ENABLE_TIME, (uint32_t) cycle_time_us / 10);
+      } else if (this->method == DIM_METHOD_LEADING_PULSE_DOUBLE) {
+        this->gate_pin.digital_write(false);
+        // Halve enable time because cycle_time_us spans a full AC cycle (integer shift in ISR)
+        this->enable_time_us = std::max((uint32_t) 1, this->enable_time_us >> 1);
+        const uint32_t half_cycle_us = this->cycle_time_us >> 1;
+        this->disable_time_us = std::max(this->enable_time_us + GATE_ENABLE_TIME, half_cycle_us / 10);
+        this->first_cycle_done = false;
       } else {
         this->gate_pin.digital_write(false);
         this->disable_time_us = this->cycle_time_us;
@@ -184,6 +222,8 @@ void AcDimmer::setup() {
   this->store_.zero_cross_pin_number = this->zero_cross_pin_->get_pin();
   this->store_.min_power = static_cast<uint16_t>(this->min_power_ * 1000);
   this->min_power_ = 0;
+  this->store_.max_dimmer = static_cast<uint16_t>(this->max_dimmer_ * 1000);
+  this->max_dimmer_ = 0;
 
   if (setup_zero_cross_pin) {
     this->zero_cross_pin_->setup();
@@ -225,20 +265,24 @@ void AcDimmer::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "AcDimmer:\n"
                 "  Min Power: %.1f%%\n"
+                "  Max Dimmer: %.1f%%\n"
                 "  Init with half cycle: %s\n"
                 "  Interrupt Type: %s\n"
                 "  Method: %s",
-                this->store_.min_power / 10.0f, YESNO(this->init_with_half_cycle_),
+                this->store_.min_power / 10.0f, this->store_.max_dimmer / 10.0f, YESNO(this->init_with_half_cycle_),
                 this->zero_cross_interrupt_type_ == gpio::INTERRUPT_RISING_EDGE    ? LOG_STR_LITERAL("rising")
                 : this->zero_cross_interrupt_type_ == gpio::INTERRUPT_FALLING_EDGE ? LOG_STR_LITERAL("falling")
                                                                                    : LOG_STR_LITERAL("any"),
-                this->store_.method == DIM_METHOD_LEADING_PULSE ? LOG_STR_LITERAL("leading pulse")
-                : this->store_.method == DIM_METHOD_LEADING     ? LOG_STR_LITERAL("leading")
-                                                                : LOG_STR_LITERAL("trailing"));
+                this->store_.method == DIM_METHOD_LEADING_PULSE          ? LOG_STR_LITERAL("leading pulse")
+                : this->store_.method == DIM_METHOD_LEADING_PULSE_DOUBLE ? LOG_STR_LITERAL("leading pulse double")
+                : this->store_.method == DIM_METHOD_LEADING              ? LOG_STR_LITERAL("leading")
+                                                                         : LOG_STR_LITERAL("trailing"));
   LOG_PIN("  Output Pin: ", this->gate_pin_);
   LOG_PIN("  Zero-Cross Pin: ", this->zero_cross_pin_);
   LOG_FLOAT_OUTPUT(this);
-  ESP_LOGV(TAG, "  Estimated Frequency: %.3fHz", 1e6f / this->store_.cycle_time_us / 2);
+  // In LEADING_PULSE_DOUBLE mode, cycle_time_us spans a full AC cycle instead of a half cycle.
+  const float freq_divisor = this->store_.method == DIM_METHOD_LEADING_PULSE_DOUBLE ? 1.0f : 2.0f;
+  ESP_LOGV(TAG, "  Estimated Frequency: %.3fHz", 1e6f / this->store_.cycle_time_us / freq_divisor);
 }
 
 }  // namespace esphome::ac_dimmer
