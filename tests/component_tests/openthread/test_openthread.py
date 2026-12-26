@@ -345,6 +345,19 @@ def test_border_router_rcp_rejects_uart_conflicts(
         _run_final_validation(otbr_config, full_config)
 
 
+def test_border_router_rcp_accepts_auto_loaded_uart(
+    set_core_config: SetCoreConfigCallable,
+    otbr_config: ConfigType,
+    full_config: ConfigType,
+) -> None:
+    """usb_uart auto-loads uart with no entries, which claims no hardware UART."""
+    _set_esp32_idf_core(set_core_config, VARIANT_ESP32S3)
+    otbr_config[CONF_BORDER_ROUTER][CONF_RCP] = RCP_PINS
+    full_config["uart"] = []
+
+    _run_final_validation(otbr_config, full_config)
+
+
 @pytest.mark.parametrize(
     "rcp_config",
     [
