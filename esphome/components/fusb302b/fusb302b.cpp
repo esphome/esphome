@@ -27,6 +27,7 @@ static constexpr uint32_t STARTUP_DELAY_MS = 2000;
 static constexpr uint32_t CC_SETTLE_MS = 5;
 static constexpr uint32_t CC_POLL_INTERVAL_MS = 500;
 static constexpr uint32_t PD_POLL_INTERVAL_MS = 100;
+static constexpr uint32_t SINK_TX_POLL_INTERVAL_MS = 5;
 // Safety net in case an interrupt edge is missed while attached and idle
 static constexpr uint32_t IDLE_POLL_INTERVAL_MS = 1000;
 // Time to wait for the source to send its capabilities on its own after attach
@@ -212,9 +213,15 @@ void FUSB302B::run_task_() {
       const bool busy = this->waiting_for_source_caps_ || this->request_pending_ || this->retry_request_pending_ ||
                         this->check_ams_();
       wait_ms = busy ? PD_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS;
+      // A message of our own may wait for SinkTxOk; the BC_LVL interrupt is masked, so poll for it
+      if (this->uses_sink_tx_ok_() &&
+          (this->retry_request_pending_ ||
+           (this->waiting_for_source_caps_ && this->source_cap_step_ == SourceCapStep::SOURCE_CAP_STEP_GET_PENDING)))
+        wait_ms = SINK_TX_POLL_INTERVAL_MS;
     }
     uint32_t bits = 0;
-    xTaskNotifyWait(0, UINT32_MAX, &bits, pdMS_TO_TICKS(wait_ms));
+    // At least one tick: below 200 Hz the 5 ms poll would round down to no wait and keep the I2C bus busy
+    xTaskNotifyWait(0, UINT32_MAX, &bits, std::max<TickType_t>(pdMS_TO_TICKS(wait_ms), 1));
 
     if (bits & NOTIFY_STOP) {
       while (true)
@@ -251,6 +258,8 @@ bool FUSB302B::init_chip_() {
   // Software reset restores all registers to their defaults
   if (!this->write_byte(FUSB_RESET, FUSB_RESET_SW_RES))
     return false;
+  // The CONTROL3 write below sets the revision 3 retry count before any message is sent
+  this->phy_spec_revision_ = PD_SPEC_REV_3;
   if (!this->reset_pd_())
     return false;
 
@@ -259,9 +268,9 @@ bool FUSB302B::init_chip_() {
       !this->write_byte(FUSB_MASKB, 0))
     return false;
 
-  // Let the chip retransmit unacknowledged messages up to 3 times
+  // PD 3.0 allows two retries; negotiation adjusts this for older sources
   if (!this->update_register(FUSB_CONTROL3, FUSB_CONTROL3_N_RETRIES_MASK | FUSB_CONTROL3_AUTO_RETRY,
-                             (3 << FUSB_CONTROL3_N_RETRIES_SHIFT) | FUSB_CONTROL3_AUTO_RETRY))
+                             (2 << FUSB_CONTROL3_N_RETRIES_SHIFT) | FUSB_CONTROL3_AUTO_RETRY))
     return false;
 
   if (!this->write_byte(FUSB_POWER, FUSB_POWER_ALL))
@@ -269,11 +278,26 @@ bool FUSB302B::init_chip_() {
   return this->reset_pd_();
 }
 
-bool FUSB302B::reset_pd_() {
-  this->reset_protocol_();
+bool FUSB302B::reset_pd_(bool reset_revision) {
+  this->reset_protocol_(reset_revision);
   // Writing CONTROL0 as a whole byte also clears INT_MASK, which is what enables the INT_N pin
   return this->write_byte(FUSB_CONTROL0, FUSB_CONTROL0_TX_FLUSH) &&
-         this->write_byte(FUSB_CONTROL1, FUSB_CONTROL1_RX_FLUSH) && this->write_byte(FUSB_RESET, FUSB_RESET_PD_RESET);
+         this->write_byte(FUSB_CONTROL1, FUSB_CONTROL1_RX_FLUSH) && this->write_byte(FUSB_RESET, FUSB_RESET_PD_RESET) &&
+         this->update_spec_revision_();
+}
+
+bool FUSB302B::update_spec_revision_() {
+  const PdSpecRevision revision = this->get_spec_revision_();
+  if (revision == this->phy_spec_revision_)
+    return true;
+  // The chip repeats unacknowledged messages by itself: 2 times in PD 3.0, 3 times in PD 2.0
+  const uint8_t retries = revision == PD_SPEC_REV_3 ? 2 : 3;
+  if (!this->update_register(FUSB_CONTROL3, FUSB_CONTROL3_N_RETRIES_MASK, retries << FUSB_CONTROL3_N_RETRIES_SHIFT))
+    return false;
+  this->phy_spec_revision_ = revision;
+  // The enum value is the major revision minus one
+  ESP_LOGD(TAG, "Using PD revision %u.0", revision + 1);
+  return true;
 }
 
 bool FUSB302B::enable_auto_crc_() {
@@ -345,6 +369,11 @@ bool FUSB302B::read_message_(PdMsg &msg, bool &is_sop) {
 }
 
 bool FUSB302B::send_message(const PdMsg &msg) {
+  // Source capabilities may have changed the revision, and with it the retry count for this message
+  if (!this->update_spec_revision_()) {
+    ESP_LOGW(TAG, "Updating protocol revision failed");
+    return false;
+  }
   // Register address, then the TX tokens; written in one transfer without the copy write_register() makes
   uint8_t buf[1 + 4 + 1 + 2 + PD_MAX_NUM_DATA_OBJECTS * 4 + 4];
   uint8_t *p = buf;
@@ -369,6 +398,19 @@ bool FUSB302B::send_message(const PdMsg &msg) {
     return false;
   }
   return true;
+}
+
+bool FUSB302B::sink_tx_ok() {
+  // The measure switch points at the active CC line. BC_LVL can flicker during traffic, so both reads must show Rp at
+  // 3 A with no packet on the line.
+  static constexpr uint8_t MASK = FUSB_STATUS0_BC_LVL | FUSB_STATUS0_ACTIVITY;
+  uint8_t first;
+  uint8_t second;
+  if (!this->read_byte(FUSB_STATUS0, &first) || !this->read_byte(FUSB_STATUS0, &second)) {
+    this->enter_error_();
+    return false;
+  }
+  return (first & MASK) == FUSB_STATUS0_BC_LVL_SINK_TX_OK && (second & MASK) == FUSB_STATUS0_BC_LVL_SINK_TX_OK;
 }
 
 bool FUSB302B::measure_cc_(uint8_t meas_switch, uint8_t &level) {
@@ -411,6 +453,7 @@ void FUSB302B::try_attach_() {
 
   uint8_t cc1 = 0;
   uint8_t cc2 = 0;
+  // SPECREV stays at 2.0 for GoodCRC: the datasheet forbids higher values and receivers do not check it
   if (!this->write_byte(FUSB_SWITCHES1, FUSB_SWITCHES1_SPECREV_REV2) ||
       !this->write_byte(FUSB_MEASURE, FUSB_MEASURE_MDAC_CC) || !this->measure_cc_(FUSB_SWITCHES0_MEAS_CC1, cc1) ||
       !this->measure_cc_(FUSB_SWITCHES0_MEAS_CC2, cc2)) {
@@ -485,16 +528,11 @@ void FUSB302B::enter_error_() {
 
 void FUSB302B::start_negotiation_() {
   ESP_LOGD(TAG, "Requesting source capabilities for %u V", this->get_request_voltage());
-  // send_message() logs a failure; the soft reset is the next step either way, so do not wait for an answer
-  if (!this->send_message(this->make_control_msg_(PD_CNTRL_GET_SOURCE_CAP))) {
-    this->send_soft_reset_();
-    return;
-  }
-  this->start_source_cap_wait_(SourceCapStep::SOURCE_CAP_STEP_GET_SENT);
+  this->start_source_cap_wait_(SourceCapStep::SOURCE_CAP_STEP_GET_PENDING);
 }
 
 void FUSB302B::send_soft_reset_() {
-  if (!this->reset_pd_()) {
+  if (!this->reset_pd_(false)) {
     this->enter_error_();
     return;
   }
@@ -534,6 +572,17 @@ void FUSB302B::check_source_caps_() {
       if (elapsed < SOURCE_CAP_WAIT_MS)
         return;
       ESP_LOGD(TAG, "No source capabilities received, requesting them");
+      this->start_source_cap_wait_(SourceCapStep::SOURCE_CAP_STEP_GET_PENDING);
+      [[fallthrough]];
+    case SourceCapStep::SOURCE_CAP_STEP_GET_PENDING:
+      // Checked first, since sink_tx_ok() may enter the error state. A soft reset needs no SinkTxOk.
+      if (millis() - this->source_cap_step_start_ >= SOURCE_CAP_RETRY_MS) {
+        ESP_LOGD(TAG, "Source did not allow requesting its capabilities, sending soft reset");
+        this->send_soft_reset_();
+        return;
+      }
+      if (!this->can_start_ams_())
+        return;
       if (!this->send_message(this->make_control_msg_(PD_CNTRL_GET_SOURCE_CAP))) {
         this->send_soft_reset_();
         return;
