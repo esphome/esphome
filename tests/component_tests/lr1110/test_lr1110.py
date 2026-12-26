@@ -6,12 +6,17 @@ from esphome.components.const import (
     CONF_BANDWIDTH,
     CONF_CODING_RATE,
     CONF_CRC_ENABLE,
+    CONF_PA_POWER,
     CONF_PREAMBLE_SIZE,
     CONF_SPREADING_FACTOR,
 )
 from esphome.components.lr1110 import (
+    CONF_RF_SWITCH,
+    CONF_TX,
+    CONF_TX_HP,
     airtime_ms,
     low_data_rate,
+    validate_rf_switch,
     validate_transmit_timeout,
 )
 import esphome.config_validation as cv
@@ -51,3 +56,20 @@ def test_transmit_timeout_fits_the_radio() -> None:
     assert validate_transmit_timeout(slow) is slow
     with pytest.raises(cv.Invalid, match="longer than the radio allows"):
         validate_transmit_timeout(slow | {CONF_PREAMBLE_SIZE: 8192})
+
+
+@pytest.mark.parametrize(
+    ("pa_power", "used", "other"),
+    [(14, CONF_TX, CONF_TX_HP), (15, CONF_TX_HP, CONF_TX)],
+)
+def test_rf_switch_needs_the_mode_for_sending(
+    pa_power: int, used: str, other: str
+) -> None:
+    """Which amplifier sends depends on the power; an empty list is a valid setting."""
+    config: ConfigType = {CONF_PA_POWER: pa_power}
+    assert validate_rf_switch(config) is config
+    config[CONF_RF_SWITCH] = {used: []}
+    assert validate_rf_switch(config) is config
+    config[CONF_RF_SWITCH] = {other: ["DIO5"]}
+    with pytest.raises(cv.Invalid, match=f"'{used}' is required"):
+        validate_rf_switch(config)

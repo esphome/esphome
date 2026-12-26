@@ -78,6 +78,11 @@ bool LR1110::wait_while_busy_(uint32_t timeout_ms) {
   return true;
 }
 
+uint32_t LR1110::busy_timeout_ms_() const {
+  // The radio is also busy while the TCXO starts; 32 steps are just under 1 ms
+  return BUSY_TIMEOUT_MS + this->tcxo_delay_steps_ / 32;
+}
+
 bool LR1110::select_() {
   // Once a command failed, the rest of its sequence is skipped
   if (!this->command_ok_)
@@ -92,7 +97,7 @@ bool LR1110::select_() {
     delayMicroseconds(100);
   }
   // Unlike on the SX126x, BUSY has to be low before the radio is selected
-  if (!this->wait_while_busy_(BUSY_TIMEOUT_MS)) {
+  if (!this->wait_while_busy_(this->busy_timeout_ms_())) {
     this->command_ok_ = false;
     return false;
   }
@@ -264,7 +269,9 @@ void LR1110::resume_() {
   }
   // Nothing else would bring a node back that only listens
   this->set_interval(RECONFIGURE_INTERVAL_ID, RECONFIGURE_INTERVAL_MS, [this]() {
-    if (this->configure_() == nullptr)
+    // Kept false after a failure, so that no action takes the radio for a working one
+    this->command_ok_ = this->configure_() == nullptr;
+    if (this->command_ok_)
       this->resume_();
   });
 }
@@ -346,7 +353,7 @@ LR1110Error LR1110::transmit_packet(const uint8_t *data, size_t len) {
 
   const uint32_t start = millis();
   while (this->command_ok_ && !this->irq_pin_->digital_read()) {
-    if (millis() - start > this->transmit_timeout_ms_ + BUSY_TIMEOUT_MS)
+    if (millis() - start > this->transmit_timeout_ms_ + this->busy_timeout_ms_())
       break;
     App.feed_wdt();
   }

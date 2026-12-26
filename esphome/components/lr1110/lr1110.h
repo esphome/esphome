@@ -89,6 +89,7 @@ class LR1110 final : public Component,
   // Reads until the end of the open chip-select window
   void read_zeros_(std::span<uint8_t> response);
   bool wait_while_busy_(uint32_t timeout_ms);
+  uint32_t busy_timeout_ms_() const;
   const LogString *configure_();
   uint32_t read_irq_();
   void clear_irq_(uint32_t irq);

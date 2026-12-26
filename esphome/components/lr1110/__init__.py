@@ -40,6 +40,8 @@ lr1110_ns = cg.esphome_ns.namespace("lr1110")
 LR1110 = lr1110_ns.class_("LR1110", cg.Component, spi.SPIDevice)
 
 MAX_PACKET_SIZE = 255
+# In dBm; more needs the high power amplifier
+LOW_POWER_PA_MAX = 14
 # The radio counts 24 bits of 1/32768 s
 MAX_TRANSMIT_TIMEOUT_MS = 0xFFFFFF * 1000 // 32768
 
@@ -111,6 +113,18 @@ def validate_transmit_timeout(config: ConfigType) -> ConfigType:
     return config
 
 
+def validate_rf_switch(config: ConfigType) -> ConfigType:
+    """The switch levels for sending must be given, even if all are low."""
+    mode = CONF_TX_HP if config[CONF_PA_POWER] > LOW_POWER_PA_MAX else CONF_TX
+    if (rf_switch := config.get(CONF_RF_SWITCH)) is not None and mode not in rf_switch:
+        raise cv.Invalid(
+            f"'{mode}' is required with a pa_power of {config[CONF_PA_POWER]} dBm; "
+            "use an empty list if all outputs are low",
+            path=[CONF_RF_SWITCH],
+        )
+    return config
+
+
 def validate_raw_data(value: Any) -> bytes | list[int]:
     if isinstance(value, str):
         return value.encode("utf-8")
@@ -155,10 +169,7 @@ CONFIG_SCHEMA = (
                 ),
             ),
             cv.Optional(CONF_RF_SWITCH): cv.Schema(
-                {
-                    cv.Optional(mode, default=[]): _OUTPUT_LIST
-                    for mode in RF_SWITCH_MODES
-                }
+                {cv.Optional(mode): _OUTPUT_LIST for mode in RF_SWITCH_MODES}
             ),
         }
     )
@@ -166,6 +177,7 @@ CONFIG_SCHEMA = (
     .extend(cv.COMPONENT_SCHEMA)
     .extend(spi.spi_device_schema(True, 8e6, "mode0"))
     .add_extra(validate_transmit_timeout)
+    .add_extra(validate_rf_switch)
 )
 
 FINAL_VALIDATE_SCHEMA = spi.final_validate_device_schema(
@@ -202,7 +214,7 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_tcxo(TCXO_VOLTAGES[voltage], steps))
     if (rf_switch := config.get(CONF_RF_SWITCH)) is not None:
         levels = [
-            sum(RF_SWITCH_OUTPUTS[output] for output in set(rf_switch[mode]))
+            sum(RF_SWITCH_OUTPUTS[output] for output in set(rf_switch.get(mode, [])))
             for mode in RF_SWITCH_MODES
         ]
         used = 0
