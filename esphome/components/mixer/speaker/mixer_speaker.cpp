@@ -214,12 +214,15 @@ void SourceSpeaker::loop() {
   }
 }
 
+// Guards audio_source_ and ring_buffer_, which the main loop replaces while other tasks copy them
+static Mutex source_pointers_lock;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 size_t SourceSpeaker::play(const uint8_t *data, size_t length, TickType_t ticks_to_wait) {
   if (this->is_stopped()) {
     this->start();
   }
   size_t bytes_written = 0;
-  std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->ring_buffer_.lock();
+  std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = locked_lock(source_pointers_lock, this->ring_buffer_);
   if (temp_ring_buffer != nullptr) {
     // Only write to the ring buffer if the reference is valid
     bytes_written = temp_ring_buffer->write_without_replacement(data, length, ticks_to_wait);
@@ -256,7 +259,7 @@ esp_err_t SourceSpeaker::start_() {
     std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->ring_buffer_.lock();
     if (temp_ring_buffer == nullptr) {
       temp_ring_buffer = ring_buffer::RingBuffer::create(ring_buffer_size);
-      this->ring_buffer_ = temp_ring_buffer;
+      locked_replace(source_pointers_lock, this->ring_buffer_, temp_ring_buffer);
     }
 
     if (temp_ring_buffer == nullptr) {
@@ -269,7 +272,7 @@ esp_err_t SourceSpeaker::start_() {
     if (source == nullptr) {
       return ESP_ERR_NO_MEM;
     }
-    this->audio_source_ = std::move(source);
+    locked_replace(source_pointers_lock, this->audio_source_, std::move(source));
   }
 
   return this->parent_->start(this->audio_stream_info_);
@@ -286,7 +289,8 @@ void SourceSpeaker::drain() {
 }
 
 bool SourceSpeaker::has_buffered_data() const {
-  return ((this->audio_source_ != nullptr) && this->audio_source_->has_buffered_data());
+  const auto source = locked_copy(source_pointers_lock, this->audio_source_);
+  return (source != nullptr) && source->has_buffered_data();
 }
 
 bool SourceSpeaker::has_unplayed_audio() const {
@@ -335,7 +339,7 @@ void SourceSpeaker::apply_ducking(uint8_t decibel_reduction, uint32_t duration) 
 void SourceSpeaker::enter_stopping_state_() {
   this->state_ = speaker::STATE_STOPPING;
   this->stopping_start_ms_ = millis();
-  this->audio_source_.reset();
+  locked_replace(source_pointers_lock, this->audio_source_, {});
 }
 
 void MixerSpeaker::dump_config() {
@@ -509,7 +513,8 @@ void MixerSpeaker::audio_mixer_task(void *params) {
       for (auto &speaker : this_mixer->source_speakers_) {
         if (speaker->is_running() && !speaker->get_pause_state()) {
           // Speaker is running and not paused, so it possibly can provide audio data
-          std::shared_ptr<audio::RingBufferAudioSource> audio_source = speaker->get_audio_source().lock();
+          std::shared_ptr<audio::RingBufferAudioSource> audio_source =
+              locked_copy(source_pointers_lock, speaker->audio_source_);
           if (audio_source == nullptr) {
             // No audio source allocated, so skip processing this speaker
             continue;
