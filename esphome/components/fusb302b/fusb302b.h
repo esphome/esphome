@@ -64,6 +64,8 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
     SOURCE_CAP_STEP_WAIT,
     SOURCE_CAP_STEP_GET_SENT,
     SOURCE_CAP_STEP_SOFT_RESET_SENT,
+    SOURCE_CAP_STEP_UNKNOWN_CONTRACT_WAIT,
+    SOURCE_CAP_STEP_UNKNOWN_CONTRACT_SOFT_RESET_SENT,
   };
 
   static void gpio_intr(FUSB302B *arg);
@@ -89,7 +91,7 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   void handle_hard_reset_();
   void start_source_cap_wait_(SourceCapStep step);
   void start_negotiation_();
-  void send_soft_reset_();
+  void send_soft_reset_(bool source_contract_unknown = false);
   void source_caps_failed_();
   void check_source_caps_();
   void enter_error_();
@@ -105,6 +107,7 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   uint32_t source_cap_step_start_{0};
   SourceCapStep source_cap_step_{SourceCapStep::SOURCE_CAP_STEP_WAIT};
   bool attached_{false};
+  bool source_contract_unknown_{true};
   bool waiting_for_source_caps_{false};
   bool cc_ambiguous_logged_{false};
   bool request_pending_{false};
