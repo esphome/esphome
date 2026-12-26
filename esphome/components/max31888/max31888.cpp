@@ -33,11 +33,8 @@ bool MAX31888Sensor::send_checked_command_(uint8_t command) {
 }
 
 void MAX31888Sensor::setup() {
-  if (!this->check_address_or_index_())
-    return;
-  if (!this->send_checked_command_(MAX31888_COMMAND_SOFT_RESET)) {
-    this->mark_failed();
-  }
+  if (this->check_address_or_index_(true))
+    this->reset_done_ = this->send_checked_command_(MAX31888_COMMAND_SOFT_RESET);
 }
 
 void MAX31888Sensor::dump_config() {
@@ -51,10 +48,21 @@ void MAX31888Sensor::dump_config() {
 }
 
 void MAX31888Sensor::update() {
-  if (this->address_ == 0)
-    return;
+  if (this->address_ == 0) {
+    if (!this->find_late_address_()) {
+      this->status_set_warning(LOG_STR("no sensor selected"));
+      this->publish_state(NAN);
+      return;
+    }
+    char address_buf[format_hex_prefixed_size(sizeof(uint64_t))];
+    ESP_LOGI(TAG, "'%s': Found sensor %s", LOG_STR_ARG(this->get_log_name()),
+             format_hex_prefixed_to(address_buf, this->address_));
+  }
 
-  if (!this->send_checked_command_(MAX31888_COMMAND_START_CONVERSION)) {
+  // Catch up on the reset when the sensor did not answer in setup()
+  if (!this->reset_done_)
+    this->reset_done_ = this->send_checked_command_(MAX31888_COMMAND_SOFT_RESET);
+  if (!this->reset_done_ || !this->send_checked_command_(MAX31888_COMMAND_START_CONVERSION)) {
     this->publish_state(NAN);
     return;
   }
