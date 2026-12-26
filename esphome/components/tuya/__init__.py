@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from esphome import automation, pins
 from esphome.automation import parent_ref
 import esphome.codegen as cg
@@ -7,6 +9,7 @@ from esphome.const import (
     CONF_ACTION,
     CONF_HEARTBEAT,
     CONF_ID,
+    CONF_PROTOCOL,
     CONF_RX_PIN,
     CONF_SENSOR_DATAPOINT,
     CONF_TIME_ID,
@@ -32,9 +35,11 @@ def AUTO_LOAD(config: ConfigType | AutoLoad | None) -> list[str]:
 CONF_IGNORE_MCU_UPDATE_ON_DATAPOINTS = "ignore_mcu_update_on_datapoints"
 
 CONF_ON_DATAPOINT_UPDATE = "on_datapoint_update"
+CONF_ON_MCU_READY = "on_mcu_ready"
 CONF_DATAPOINT_TYPE = "datapoint_type"
 CONF_STATUS_PIN = "status_pin"
 CONF_FORCE_TIME_SYNC = "force_time_sync"
+CONF_MCU_WAKE_PIN = "mcu_wake_pin"
 CONF_MCU_WATCHDOG = "mcu_watchdog"
 CONF_MISSED_HEARTBEATS = "missed_heartbeats"
 CONF_RESET_TIME = "reset_time"
@@ -46,7 +51,9 @@ ACTION_RESET = "reset"
 tuya_ns = cg.esphome_ns.namespace("tuya")
 TuyaDatapointType = tuya_ns.enum("TuyaDatapointType", is_class=True)
 Tuya = tuya_ns.class_("Tuya", cg.Component)
-TuyaUART = tuya_ns.class_("TuyaUART", Tuya, uart.UARTDevice)
+TuyaUARTTransport = tuya_ns.class_("TuyaUARTTransport", Tuya, uart.UARTDevice)
+TuyaUART = tuya_ns.class_("TuyaUART", TuyaUARTTransport)
+TuyaLowPowerUART = tuya_ns.class_("TuyaLowPowerUART", TuyaUARTTransport)
 
 TuyaDatapoint = tuya_ns.struct("TuyaDatapoint")
 
@@ -73,6 +80,7 @@ DATAPOINT_TYPES = {
 
 
 CONF_TUYA_ID = "tuya_id"
+PROTOCOL_LOW_POWER = "low_power"
 
 # The hub's dump_config prints each child's dump
 DUMP_PUBLISHER = cg.HubFunction("dump", cg.void, [], define="USE_TUYA_DUMP_PUBLISHER")
@@ -144,20 +152,38 @@ TUYA_SCHEMA = cv.Schema(
     }
 ).extend(cv.COMPONENT_SCHEMA)
 
-UART_SCHEMA = cv.All(
-    TUYA_SCHEMA.extend(
-        {
-            cv.GenerateID(): cv.declare_id(TuyaUART),
-            cv.Optional(CONF_TIME_ID): cv.use_id(time.RealTimeClock),
-            cv.Optional(CONF_FORCE_TIME_SYNC, default=False): cv.boolean,
-            cv.Optional(CONF_STATUS_PIN): pins.gpio_output_pin_schema,
-            cv.Optional(CONF_HEARTBEAT, default=True): cv.boolean,
-            cv.Optional(CONF_DATAPOINT_ACK, default=False): cv.boolean,
-            cv.Optional(CONF_MCU_WATCHDOG): MCU_WATCHDOG_SCHEMA,
-        }
-    ).extend(uart.UART_DEVICE_SCHEMA),
-    _validate_time_options,
-    _validate_heartbeat,
+UART_BASE_SCHEMA = TUYA_SCHEMA.extend(
+    {cv.Optional(CONF_TIME_ID): cv.use_id(time.RealTimeClock)}
+).extend(uart.UART_DEVICE_SCHEMA)
+
+UART_SCHEMA = cv.typed_schema(
+    {
+        "standard": cv.All(
+            UART_BASE_SCHEMA.extend(
+                {
+                    cv.GenerateID(): cv.declare_id(TuyaUART),
+                    cv.Optional(CONF_FORCE_TIME_SYNC, default=False): cv.boolean,
+                    cv.Optional(CONF_STATUS_PIN): pins.gpio_output_pin_schema,
+                    cv.Optional(CONF_HEARTBEAT, default=True): cv.boolean,
+                    cv.Optional(CONF_DATAPOINT_ACK, default=False): cv.boolean,
+                    cv.Optional(CONF_MCU_WATCHDOG): MCU_WATCHDOG_SCHEMA,
+                }
+            ),
+            _validate_time_options,
+            _validate_heartbeat,
+        ),
+        # The MCU starts each exchange: the module asks for nothing and acknowledges reports itself
+        PROTOCOL_LOW_POWER: UART_BASE_SCHEMA.extend(
+            {
+                cv.GenerateID(): cv.declare_id(TuyaLowPowerUART),
+                cv.Optional(CONF_MCU_WAKE_PIN): pins.gpio_output_pin_schema,
+                cv.Optional(CONF_ON_MCU_READY): automation.validate_automation({}),
+            }
+        ),
+    },
+    key=CONF_PROTOCOL,
+    default_type="standard",
+    lower=True,
 )
 
 
@@ -218,14 +244,17 @@ async def to_code(config: ConfigType | AutoLoad) -> None:
         return
 
     var = await uart.new_uart_component(config)
+    if config[CONF_PROTOCOL] == PROTOCOL_LOW_POWER:
+        cg.add_define("USE_TUYA_LOW_POWER")
+        await cg.add_pin(var.set_mcu_wake_pin, config.get(CONF_MCU_WAKE_PIN))
     if (time_id := config.get(CONF_TIME_ID)) is not None:
         await cg.add_variable(var.set_time_id, time_id)
-        if config[CONF_FORCE_TIME_SYNC]:
+        if config.get(CONF_FORCE_TIME_SYNC):
             cg.add(var.set_force_time_sync(True))
     await cg.add_pin(var.set_status_pin, config.get(CONF_STATUS_PIN))
-    if not config[CONF_HEARTBEAT]:
+    if not config.get(CONF_HEARTBEAT, True):
         cg.add(var.set_heartbeat(False))
-    if config[CONF_DATAPOINT_ACK]:
+    if config.get(CONF_DATAPOINT_ACK):
         cg.add(var.set_datapoint_ack(True))
     if watchdog := config.get(CONF_MCU_WATCHDOG):
         cg.add_define("USE_TUYA_MCU_WATCHDOG")
@@ -237,10 +266,14 @@ async def to_code(config: ConfigType | AutoLoad) -> None:
                 var.set_mcu_watchdog_reset(watchdog[CONF_RESET_TIME].total_milliseconds)
             )
     await setup_tuya(var, config)
+    for conf in config.get(CONF_ON_MCU_READY, []):
+        await automation.build_callback_automation(
+            var, "add_on_mcu_ready_callback", [], conf
+        )
 
 
 def FILTER_SOURCE_FILES() -> list[str]:
-    # When only auto-loaded as a base class, the UART implementation is unused
+    # When only auto-loaded as a base class, the UART transports are unused
     if isinstance(CORE.config.get(DOMAIN), AutoLoad):
-        return ["tuya_uart.cpp", "tuya_uart.h"]
+        return [p.name for p in Path(__file__).parent.glob("tuya_*.[ch]*")]
     return []
