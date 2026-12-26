@@ -13,7 +13,7 @@ from esphome.config import Config
 from esphome.const import (
     CONF_ID,
     CONF_PLATFORM,
-    KEY_FRAMEWORK_VERSION,
+    KEY_IDF_VERSION,
     KEY_VARIANT,
     PlatformFramework,
 )
@@ -69,11 +69,24 @@ def test_entries_must_not_match_the_same_device(
         fv.full_config.reset(token)
 
 
-def test_needs_esp_idf_6(set_core_config: SetCoreConfigCallable) -> None:
+@pytest.mark.parametrize(
+    "framework", [PlatformFramework.ESP32_IDF, PlatformFramework.ESP32_ARDUINO]
+)
+@pytest.mark.parametrize(
+    ("version", "valid"), [(cv.Version(6, 0, 0), True), (cv.Version(5, 5, 6), False)]
+)
+def test_needs_esp_idf_6(
+    set_core_config: SetCoreConfigCallable,
+    framework: PlatformFramework,
+    version: cv.Version,
+    valid: bool,
+) -> None:
     set_core_config(
-        PlatformFramework.ESP32_IDF,
-        core_data={KEY_FRAMEWORK_VERSION: cv.Version(5, 5, 6)},
-        platform_data={KEY_VARIANT: VARIANT_ESP32P4},
+        framework,
+        platform_data={KEY_VARIANT: VARIANT_ESP32P4, KEY_IDF_VERSION: version},
     )
-    with pytest.raises(cv.Invalid, match="6.0.0"):
+    if valid:
+        CONFIG_SCHEMA({CONF_ID: "stick"})
+        return
+    with pytest.raises(cv.Invalid, match="usb_storage requires ESP-IDF 6.0.0"):
         CONFIG_SCHEMA({CONF_ID: "stick"})

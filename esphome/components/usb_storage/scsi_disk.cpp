@@ -102,7 +102,9 @@ uint32_t ScsiDisk::probe_() {
     const uint8_t ready_command[6] = {CMD_TEST_UNIT_READY};
     result = this->command_(ready_command, nullptr, nullptr, 0, PROBE_TIMEOUT_MS, received);
   }
-  if (result == CommandResult::COMMAND_RESULT_OK && this->read_geometry_())
+  if (result == CommandResult::COMMAND_RESULT_OK)
+    result = this->read_geometry_();
+  if (this->has_media())
     return 0;
   // Reading the sense data also clears a "media changed" condition
   Sense sense{};
@@ -125,14 +127,14 @@ uint32_t ScsiDisk::probe_() {
   return result == CommandResult::COMMAND_RESULT_FAILED ? NO_ANSWER_INTERVAL_MS : NOT_READY_INTERVAL_MS;
 }
 
-bool ScsiDisk::read_geometry_() {
+CommandResult ScsiDisk::read_geometry_() {
   uint8_t capacity[CAPACITY_LENGTH];
   const uint8_t capacity_command[10] = {CMD_READ_CAPACITY};
   uint32_t received = 0;
-  if (this->command_(capacity_command, capacity, nullptr, sizeof(capacity), PROBE_TIMEOUT_MS, received) !=
-          CommandResult::COMMAND_RESULT_OK ||
-      received != sizeof(capacity))
-    return false;
+  const CommandResult result =
+      this->command_(capacity_command, capacity, nullptr, sizeof(capacity), PROBE_TIMEOUT_MS, received);
+  if (result != CommandResult::COMMAND_RESULT_OK || received != sizeof(capacity))
+    return result;
   const uint32_t last_block = encode_uint32(capacity[0], capacity[1], capacity[2], capacity[3]);
   const uint32_t block_size = encode_uint32(capacity[4], capacity[5], capacity[6], capacity[7]);
   if (last_block == UINT32_MAX || block_size < 512 || block_size > 4096 || (block_size & (block_size - 1)) != 0) {
@@ -141,7 +143,7 @@ bool ScsiDisk::read_geometry_() {
       ESP_LOGW(TAG, "Not supported: last block %" PRIu32 ", block size %" PRIu32, last_block, block_size);
     }
     this->size_warned_ = true;
-    return false;
+    return result;
   }
   this->probe_failures_ = 0;
   this->geometry_.block_size = block_size;
@@ -151,7 +153,7 @@ bool ScsiDisk::read_geometry_() {
   this->media_changed_();
   this->set_warning_(false);
   ESP_LOGI(TAG, "Ready, %" PRIu32 " MiB", static_cast<uint32_t>(this->get_capacity() >> 20));
-  return true;
+  return result;
 }
 
 void ScsiDisk::drop_media_() {
@@ -159,6 +161,11 @@ void ScsiDisk::drop_media_() {
     return;
   this->geometry_.block_count = 0;
   this->media_changed_();
+}
+
+void ScsiDisk::lose_media_() {
+  this->drop_media_();
+  this->on_media_lost_();
 }
 
 // Commands
@@ -266,8 +273,7 @@ StorageError ScsiDisk::run_(std::span<const uint8_t> command, uint8_t *in, const
     if (result == CommandResult::COMMAND_RESULT_CHECK && this->request_sense_(sense, PROBE_TIMEOUT_MS)) {
       if (sense.code == SENSE_CODE_NO_MEDIA || sense.code == SENSE_CODE_MEDIA_CHANGED) {
         ESP_LOGI(TAG, "Media removed");
-        this->drop_media_();
-        this->on_media_lost_();
+        this->lose_media_();
         return StorageError::STORAGE_ERROR_NO_MEDIA;
       }
       if (sense.key == SENSE_DATA_PROTECT)
@@ -277,11 +283,16 @@ StorageError ScsiDisk::run_(std::span<const uint8_t> command, uint8_t *in, const
     }
     ESP_LOGW(TAG, "Command 0x%02X for %" PRIu32 " bytes failed (attempt %u, sense key 0x%02X, code 0x%02X)", command[0],
              len, attempt, sense.key, sense.code);
+    const bool time_is_up = millis() - start >= COMMAND_TIMEOUT_MS;
     // A deferred error is about data that an earlier write reported as stored, so a retry would hide it
-    if (attempt == attempts || sense.deferred || millis() - start >= COMMAND_TIMEOUT_MS) {
-      this->set_warning_(true);
+    if (attempt != attempts && !sense.deferred && !time_is_up)
+      continue;
+    this->set_warning_(true);
+    if (!time_is_up || result == CommandResult::COMMAND_RESULT_CHECK)
       return StorageError::STORAGE_ERROR_IO;
-    }
+    // Set it up again, so that further calls fail at once until it answers
+    this->lose_media_();
+    return StorageError::STORAGE_ERROR_TIMEOUT;
   }
 }
 

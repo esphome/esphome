@@ -155,7 +155,9 @@ TransferResult FakeStick::transfer_(bool in, uint32_t len, uint32_t timeout_ms) 
   this->transferred_ = 0;
   if (!this->present)
     return TransferResult::TRANSFER_RESULT_FAILED;
-  if (this->silent || (this->phase_ != Phase::PHASE_COMMAND && this->take_(Fault::FAULT_NO_ANSWER))) {
+  const bool started = this->phase_ != Phase::PHASE_COMMAND;
+  if (this->silent || (started && this->silent_capacity && this->command_block_[0] == 0x25) ||
+      (started && this->take_(Fault::FAULT_NO_ANSWER))) {
     delay(timeout_ms);
     return TransferResult::TRANSFER_RESULT_FAILED;
   }

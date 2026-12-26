@@ -60,12 +60,14 @@ TEST_P(ScsiDiskFaultTest, IsRetried) {
   std::vector<uint8_t> back(data.size());
 
   stick.fault = fault;
-  // A device that does not answer uses up the time for the retries, and the next call works
+  // A device that does not answer uses up the time for the retries, and is set up again
   const bool gives_up = fault == Fault::FAULT_NO_ANSWER;
   EXPECT_EQ(stick.read(20, 0, back.data(), back.size()),
-            gives_up ? StorageError::STORAGE_ERROR_IO : StorageError::STORAGE_ERROR_NONE);
+            gives_up ? StorageError::STORAGE_ERROR_TIMEOUT : StorageError::STORAGE_ERROR_NONE);
   EXPECT_EQ(stick.warning, gives_up);
-  if (!gives_up) {
+  if (gives_up) {
+    EXPECT_EQ(stick.run_probe(), 0u);
+  } else {
     EXPECT_EQ(memcmp(stick.block(20), back.data(), back.size()), 0);
   }
 
@@ -73,7 +75,8 @@ TEST_P(ScsiDiskFaultTest, IsRetried) {
   if (fault == Fault::FAULT_WRITE_PROTECT) {
     EXPECT_EQ(stick.program(20, 0, data.data(), data.size()), StorageError::STORAGE_ERROR_READ_ONLY);
   } else if (gives_up) {
-    EXPECT_EQ(stick.program(20, 0, data.data(), data.size()), StorageError::STORAGE_ERROR_IO);
+    EXPECT_EQ(stick.program(20, 0, data.data(), data.size()), StorageError::STORAGE_ERROR_TIMEOUT);
+    EXPECT_EQ(stick.run_probe(), 0u);
   }
   EXPECT_EQ(stick.program(20, 0, data.data(), data.size()), StorageError::STORAGE_ERROR_NONE);
   EXPECT_EQ(memcmp(stick.block(20), data.data(), data.size()), 0);
@@ -91,6 +94,8 @@ TEST(ScsiDisk, NeverReportsSuccessForWrongData) {
   std::vector<uint8_t> back(256 * 512);
   int good = 0;
   for (uint32_t i = 0; i != 4000; i++) {
+    if (!stick.has_media())
+      ASSERT_EQ(stick.run_probe(), 0u);
     const uint32_t count = 1 + random() % 256;
     const uint32_t first = random() % (stick.block_count - count);
     if (random() % 2 == 0)
@@ -128,9 +133,17 @@ TEST(ScsiDisk, LimitsTheTimeWithoutAnAnswer) {
   stick.run_probe();
   stick.silent = true;
   uint8_t data[512]{};
-  const uint32_t start = millis();
-  EXPECT_EQ(stick.read(1, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_IO);
+  uint32_t start = millis();
+  EXPECT_EQ(stick.read(1, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_TIMEOUT);
   EXPECT_LT(millis() - start, 5500u);
+  // The next call does not wait again
+  start = millis();
+  EXPECT_EQ(stick.read(1, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_NO_MEDIA);
+  EXPECT_LT(millis() - start, 100u);
+  EXPECT_EQ(stick.media_lost, 1);
+  stick.silent = false;
+  EXPECT_EQ(stick.run_probe(), 0u);
+  EXPECT_EQ(stick.read(1, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_NONE);
 }
 
 TEST(ScsiDisk, WaitsForADeviceThatStarts) {
@@ -151,6 +164,11 @@ TEST(ScsiDisk, AsksLessOftenWithoutAnAnswer) {
   stick.silent = false;
   EXPECT_EQ(stick.run_probe(), 0u);
   EXPECT_TRUE(stick.has_media());
+
+  FakeStick no_capacity;
+  no_capacity.silent_capacity = true;
+  no_capacity.plug_in();
+  EXPECT_GE(no_capacity.run_probe(1), 3000u);
 }
 
 TEST(ScsiDisk, RefusesWhatItDoesNotSupport) {

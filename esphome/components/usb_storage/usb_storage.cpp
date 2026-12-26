@@ -262,8 +262,10 @@ bool USBStorage::control_request_(uint8_t type, uint8_t request, uint16_t index)
   transfer->bEndpointAddress = 0;
   transfer->num_bytes = usb_host::SETUP_PACKET_SIZE;
   xSemaphoreTake(this->control_done_, 0);
-  if (usb_host_transfer_submit_control(this->handle_, transfer) != ESP_OK)
+  if (usb_host_transfer_submit_control(this->handle_, transfer) != ESP_OK) {
+    this->reset_needed_ = true;
     return false;
+  }
   if (!this->wait_done_(this->control_done_, CONTROL_TIMEOUT_MS)) {
     // Also happens when another task waits here while the main loop is busy. The answer can still come
     ESP_LOGW(TAG, "No answer to request 0x%02X", request);
@@ -287,6 +289,8 @@ bool USBStorage::clear_halt_(bool in) {
 }
 
 void USBStorage::reset_transport_() {
+  if (!this->usable_.load())
+    return;
   this->reset_needed_ = false;
   this->control_request_(usb_host::USB_DIR_OUT | usb_host::USB_TYPE_CLASS | usb_host::USB_RECIP_INTERFACE,
                          REQUEST_RESET, this->interface_);

@@ -1,7 +1,7 @@
 """USB sticks, disks and card readers (USB mass storage) as a storage device."""
 
 import esphome.codegen as cg
-from esphome.components import storage, usb_host
+from esphome.components import esp32, storage, usb_host
 from esphome.components.const import CONF_MANUFACTURER, CONF_PID
 import esphome.config_validation as cv
 import esphome.final_validate as fv
@@ -29,7 +29,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ),
     # The USB host library of ESP-IDF 5 cannot reset the data toggle, which the recovery from an error needs
-    cv.require_framework_version(esp_idf=cv.Version(6, 0, 0)),
+    esp32.require_idf_version(cv.Version(6, 0, 0), DOMAIN),
 )
 
 

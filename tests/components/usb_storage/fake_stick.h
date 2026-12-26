@@ -48,6 +48,7 @@ class FakeStick : public ScsiDisk {
   Fault fault{Fault::FAULT_NONE};  // Happens once, in the next command that moves blocks
   bool broken{false};              // Every read and write fails with a medium error
   bool silent{false};              // Never answers
+  bool silent_capacity{false};     // Does not send its capacity
   bool present{false};
   bool has_card{true};
   bool attention{false};  // The next command is refused with "media changed"

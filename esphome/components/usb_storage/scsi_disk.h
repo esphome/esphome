@@ -42,7 +42,8 @@ class ScsiDisk : public storage::BlockDevice {
   virtual void reset_transport_() = 0;
   /// False once the device is gone. Another task can change it at any time.
   virtual bool is_usable_() const = 0;
-  /// The media went away during a transfer, so the subclass has to start calling probe_() again.
+  /// The media went away, or the device stopped answering, during a transfer, so the subclass has to start calling
+  /// probe_() again.
   virtual void on_media_lost_() = 0;
   virtual void set_warning_(bool warning) = 0;
 
@@ -56,11 +57,10 @@ class ScsiDisk : public storage::BlockDevice {
   uint32_t probe_();
   void drop_media_();
 
-  uint8_t *buffer_{nullptr};
-  uint32_t transferred_{0};
-
- private:
-  bool read_geometry_();
+  /// Reports whether the command worked; has_media() tells whether the media can be used.
+  CommandResult read_geometry_();
+  /// drop_media_() during a transfer
+  void lose_media_();
   /// Run a command with a data phase into in or from out; one of them is nullptr. received is the length of the data
   /// that the device says is good.
   CommandResult command_(std::span<const uint8_t> command, uint8_t *in, const uint8_t *out, uint32_t len,
@@ -72,6 +72,8 @@ class ScsiDisk : public storage::BlockDevice {
                              uint8_t attempts);
   storage::StorageError transfer_blocks_(uint32_t block, uint8_t *in, const uint8_t *out, uint32_t len);
 
+  uint8_t *buffer_{nullptr};
+  uint32_t transferred_{0};
   uint32_t tag_{0};
   uint32_t max_bulk_{0};
   uint16_t in_packet_size_{0};
