@@ -12,7 +12,6 @@
 #include <memory>
 #include <vector>
 #include <unordered_map>
-#include <functional>
 
 #ifdef USE_ESP32
 
@@ -81,11 +80,18 @@ class BLEServer final : public Component, public Parented<ESP32BLE> {
   void remove_bond(uint64_t address);
 
   // Direct callback registration - supports multiple callbacks
-  void on_connect(std::function<void(uint16_t)> &&callback) {
-    this->callbacks_.push_back({CallbackType::ON_CONNECT, std::move(callback)});
+  template<typename F> void on_connect(F &&callback) {
+    static_assert(
+        Callback<void(uint16_t)>::fits_inline<F>(),
+        "pass a non-mutable lambda capturing at most one pointer, such as [this]; keep other state in members");
+    this->callbacks_.push_back({Callback<void(uint16_t)>::create(std::forward<F>(callback)), CallbackType::ON_CONNECT});
   }
-  void on_disconnect(std::function<void(uint16_t)> &&callback) {
-    this->callbacks_.push_back({CallbackType::ON_DISCONNECT, std::move(callback)});
+  template<typename F> void on_disconnect(F &&callback) {
+    static_assert(
+        Callback<void(uint16_t)>::fits_inline<F>(),
+        "pass a non-mutable lambda capturing at most one pointer, such as [this]; keep other state in members");
+    this->callbacks_.push_back(
+        {Callback<void(uint16_t)>::create(std::forward<F>(callback)), CallbackType::ON_DISCONNECT});
   }
 #ifdef USE_ESP32_BLE_SERVER_ON_PASSKEY_REQUEST
   template<typename F> void add_on_passkey_request_callback(F &&callback) {
@@ -110,8 +116,8 @@ class BLEServer final : public Component, public Parented<ESP32BLE> {
   };
 
   struct CallbackEntry {
+    Callback<void(uint16_t)> callback;
     CallbackType type;
-    std::function<void(uint16_t)> callback;
   };
 
   void restart_advertising_();

@@ -172,7 +172,7 @@ BLEService *BLEServer::get_service(ESPBTUUID uuid, uint8_t inst_id) {
 void BLEServer::dispatch_callbacks_(CallbackType type, uint16_t conn_id) {
   for (auto &entry : this->callbacks_) {
     if (entry.type == type) {
-      entry.callback(conn_id);
+      entry.callback.call(conn_id);
     }
   }
 }
