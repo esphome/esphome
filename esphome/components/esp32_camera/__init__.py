@@ -24,6 +24,7 @@ from esphome.const import (
     CONF_I2C,
     CONF_I2C_ID,
     CONF_ID,
+    CONF_MODE,
     CONF_OFFSET_X,
     CONF_OFFSET_Y,
     CONF_PIN,
@@ -31,11 +32,12 @@ from esphome.const import (
     CONF_RESOLUTION,
     CONF_SCL,
     CONF_SDA,
+    CONF_TIMEOUT,
     CONF_TRIGGER_ID,
     CONF_VSYNC_PIN,
     CONF_WIDTH,
 )
-from esphome.core import CORE, ID
+from esphome.core import CORE, ID, TimePeriod
 from esphome.core.entity_helpers import setup_entity
 from esphome.cpp_generator import MockObj
 import esphome.final_validate as fv
@@ -43,7 +45,7 @@ from esphome.types import ConfigType, TemplateArgsType
 
 _LOGGER = logging.getLogger(__name__)
 
-AUTO_LOAD = ["camera"]
+AUTO_LOAD = ["camera", "watchdog"]
 DEPENDENCIES = ["esp32"]
 DOMAIN = "esp32_camera"
 
@@ -145,6 +147,18 @@ ENUM_SPECIAL_EFFECT = ESP32SpecialEffect.options(
 )
 
 camera_fb_location_t = cg.global_ns.enum("camera_fb_location_t")
+AF_DEFAULT_TIMEOUT_MS = 2000
+AUTOFOCUS_SCHEMA = cv.Schema(
+    {
+        cv.Optional(CONF_MODE, default="AUTO"): cv.one_of("AUTO", "MANUAL", upper=True),
+        cv.Optional(CONF_TIMEOUT, default=f"{AF_DEFAULT_TIMEOUT_MS}ms"): cv.All(
+            cv.positive_time_period_milliseconds,
+            # Bounds the waits for the firmware and for a focus; the task watchdog is raised for the call
+            cv.Range(min=TimePeriod(milliseconds=100), max=TimePeriod(seconds=2)),
+        ),
+    }
+)
+
 ENUM_FB_LOCATION = {
     "PSRAM": cg.global_ns.CAMERA_FB_IN_PSRAM,
     "DRAM": cg.global_ns.CAMERA_FB_IN_DRAM,
@@ -193,6 +207,9 @@ CONF_FRAME_BUFFER_LOCATION = "frame_buffer_location"
 CONF_CAPTURE_DELAY = "capture_delay"
 CONF_ON_CAPTURE_START = "on_capture_start"
 CONF_ON_CAPTURE_END = "on_capture_end"
+
+# autofocus (OV5640)
+CONF_AUTOFOCUS = "autofocus"
 
 # stream trigger
 CONF_ON_STREAM_START = "on_stream_start"
@@ -342,6 +359,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_ON_CAPTURE_START): automation.validate_automation({}),
             cv.Optional(CONF_ON_CAPTURE_END): automation.validate_automation({}),
             cv.Optional(CONF_WINDOW): WINDOW_SCHEMA,
+            cv.Optional(CONF_AUTOFOCUS): AUTOFOCUS_SCHEMA,
             cv.Optional(CONF_ON_STREAM_START): automation.validate_automation(
                 {
                     cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(
@@ -508,6 +526,15 @@ async def to_code(config: ConfigType) -> None:
             )
         )
 
+    # Set without an autofocus: block too, for a trigger_focus action alone
+    af_timeout_ms = AF_DEFAULT_TIMEOUT_MS
+    if (autofocus := config.get(CONF_AUTOFOCUS)) is not None:
+        if autofocus[CONF_MODE] == "AUTO":
+            cg.add_define("USE_ESP32_CAMERA_AUTOFOCUS_CONTINUOUS")
+        af_timeout_ms = autofocus[CONF_TIMEOUT].total_milliseconds
+        _enable_autofocus()
+    cg.add_define("ESP32_CAMERA_AF_TIMEOUT_MS", af_timeout_ms)
+
     add_idf_component(name="espressif/esp32-camera", ref="2.2.0")
     add_idf_sdkconfig_option("CONFIG_SCCB_HARDWARE_I2C_DRIVER_NEW", True)
     add_idf_sdkconfig_option("CONFIG_SCCB_HARDWARE_I2C_DRIVER_LEGACY", False)
@@ -589,6 +616,46 @@ async def reset_window_to_code(
 ) -> MockObj:
     cg.add_define("USE_ESP32_CAMERA_WINDOW")
     return await _reset_window_builder(config, action_id, template_arg, args)
+
+
+# The watchdog is fed between the driver calls. The longest call is the firmware upload (about 4.2 s) plus up
+# to the longest allowed timeout (2 s), 6.2 s. The budget adds the trigger call's two 2 s acknowledgement
+# waits and 1 s on top, as headroom for driver delays past these figures: 11.2 s in all.
+# WatchdogManager never lowers a longer configured timeout and leaves a disabled one off.
+AF_WATCHDOG_MS = 4200 + 2000 + 4000 + 1000
+
+
+def _enable_autofocus() -> None:
+    cg.add_define("USE_ESP32_CAMERA_AUTOFOCUS")
+    cg.add_define("ESP32_CAMERA_AF_WATCHDOG_MS", AF_WATCHDOG_MS)
+    # Builds the OV5640 autofocus firmware into the driver
+    add_idf_sdkconfig_option("CONFIG_CAMERA_AF_SUPPORT", True)
+
+
+FOCUS_ID_SCHEMA = automation.maybe_simple_id(
+    {cv.Required(CONF_ID): cv.use_id(ESP32Camera)}
+)
+_trigger_focus_builder = automation.apply_action_builder(
+    f"{DOMAIN}.trigger_focus",
+    FOCUS_ID_SCHEMA,
+    automation.ApplyCall("trigger_focus()"),
+)
+
+
+@automation.register_action(
+    f"{DOMAIN}.trigger_focus",
+    automation.ApplyAction,
+    FOCUS_ID_SCHEMA,
+    synchronous=True,
+)
+async def trigger_focus_to_code(
+    config: ConfigType,
+    action_id: ID,
+    template_arg: cg.TemplateArguments,
+    args: TemplateArgsType,
+) -> MockObj:
+    _enable_autofocus()
+    return await _trigger_focus_builder(config, action_id, template_arg, args)
 
 
 FILTER_SOURCE_FILES = filter_source_files_from_defines(

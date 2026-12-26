@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <esp_camera.h>
+#include <esp_camera_af.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include "esphome/core/automation.h"
@@ -100,6 +101,12 @@ enum ESP32SpecialEffect {
   ESP32_SPECIAL_EFFECT_GREEN_TINT = 4U,
   ESP32_SPECIAL_EFFECT_BLUE_TINT = 5U,
   ESP32_SPECIAL_EFFECT_SEPIA = 6U,
+};
+
+enum class AutofocusState : uint8_t {
+  AUTOFOCUS_STATE_UNSUPPORTED,  // no sensor yet, or one without autofocus
+  AUTOFOCUS_STATE_SUPPORTED,    // firmware not loaded since the driver started
+  AUTOFOCUS_STATE_LOADED,
 };
 
 enum class FramebufferTaskState : uint8_t {
@@ -215,6 +222,13 @@ class ESP32Camera final : public camera::Camera {
     this->capture_callback_.add(std::forward<F>(callback));
   }
 #endif  // USE_ESP32_CAMERA_CAPTURE
+#ifdef USE_ESP32_CAMERA_AUTOFOCUS
+  /// Run one autofocus cycle (OV5640 only). False when the sensor has no autofocus, the camera driver is not
+  /// running, the autofocus firmware fails to load, or the focus fails or does not settle in time.
+  bool trigger_focus();
+  /// True when the sensor has autofocus; meant for lambdas.
+  bool supports_autofocus() const { return this->af_state_ != AutofocusState::AUTOFOCUS_STATE_UNSUPPORTED; }
+#endif  // USE_ESP32_CAMERA_AUTOFOCUS
 
   /* public API (derivated) */
   void setup() override;
@@ -268,6 +282,11 @@ class ESP32Camera final : public camera::Camera {
   bool start_framebuffer_task_();
   void release_current_image_(bool return_frame);
   void restart_driver_step_();
+#ifdef USE_ESP32_CAMERA_AUTOFOCUS
+  void init_autofocus_();
+  /// Upload the autofocus firmware, which blocks for a few seconds; the caller raises the task watchdog.
+  bool load_autofocus_();
+#endif
 #ifdef USE_ESP32_CAMERA_CAPTURE
   void cancel_capture_();
   bool advance_capture_(uint32_t now, uint8_t requesters);
@@ -320,6 +339,9 @@ class ESP32Camera final : public camera::Camera {
 
   esp_err_t init_error_{ESP_OK};
   bool driver_restart_pending_{false};
+#ifdef USE_ESP32_CAMERA_AUTOFOCUS
+  AutofocusState af_state_{AutofocusState::AUTOFOCUS_STATE_UNSUPPORTED};
+#endif
   std::atomic<FramebufferTaskState> task_state_{FramebufferTaskState::FRAMEBUFFER_TASK_STATE_STOPPED};
   std::shared_ptr<ESP32CameraImage> current_image_;
   std::atomic<uint8_t> single_requesters_{0};
