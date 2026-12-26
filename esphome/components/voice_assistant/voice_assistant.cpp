@@ -1030,9 +1030,9 @@ void VoiceAssistant::cancel_response_() {
         .set_command(media_player::MEDIA_PLAYER_COMMAND_STOP)
         .set_announcement(true)
         .perform();
-    if (this->media_player_response_state_ == MediaPlayerResponseState::URL_SENT) {
-      // Playback never started, so no media player state change will finish the response.
-      // Finish it now instead of waiting for the playback start timeout.
+    if (this->media_player_response_state_ == MediaPlayerResponseState::IDLE ||
+        this->media_player_response_state_ == MediaPlayerResponseState::URL_SENT) {
+      // The URL may still be deferred. No playback state change will finish this response.
       ESP_LOGD(TAG, "Response stopped before playback started");
       this->media_player_response_state_ = MediaPlayerResponseState::FINISHED;
     }
@@ -1233,7 +1233,10 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         if (!this->is_current_client_(generation))
           return;
 #ifdef USE_MEDIA_PLAYER
-        if ((this->media_player_ != nullptr) && (!this->started_streaming_tts_)) {
+        // Stop may have cancelled the response before this deferred call ran.
+        if (this->media_player_ != nullptr && !this->started_streaming_tts_ &&
+            this->desired_state_ == State::STREAMING_RESPONSE &&
+            this->media_player_response_state_ == MediaPlayerResponseState::IDLE) {
           this->expect_media_player_response_();
 
           this->media_player_->make_call().set_media_url(url).set_announcement(true).perform();
