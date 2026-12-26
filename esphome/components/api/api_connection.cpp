@@ -75,6 +75,12 @@ namespace esphome::api {
 // Since each message could contain multiple protobuf messages when using packet batching,
 // this limits the number of messages processed, not the number of TCP packets.
 static constexpr uint8_t MAX_MESSAGES_PER_LOOP = 10;
+// Only the idle loop off build reads what loop() returns; elsewhere it folds to a constant
+#ifdef USE_API_IDLE_LOOP_OFF
+static constexpr bool LOOP_REPORTS_WORK = true;
+#else
+static constexpr bool LOOP_REPORTS_WORK = false;
+#endif
 static constexpr uint8_t MAX_PING_RETRIES = 60;
 static constexpr uint16_t PING_RETRY_INTERVAL = 1000;
 // Ping answer grace: 1.5x keepalive, at most 5 min so a vanished client frees its slot
@@ -227,20 +233,22 @@ void APIConnection::upgrade_helper_to_noise_() {
 }
 #endif  // USE_API_NOISE && USE_API_PLAINTEXT
 
-void APIConnection::loop() {
+bool APIConnection::loop() {
   if (this->flags_.next_close) {
     // requested a disconnect - don't close socket here, let APIServer::loop() do it
     // so getpeername() still works for the disconnect trigger
     this->flags_.remove = true;
-    return;
+    return LOOP_REPORTS_WORK;
   }
 
   APIError err = this->helper_->loop();
   if (err != APIError::OK) {
     this->fatal_error_with_log_(LOG_STR("Socket operation failed"), err);
-    return;
+    return LOOP_REPORTS_WORK;
   }
 
+  // Every branch below that does work sets it
+  bool did_work = false;
   const uint32_t now = App.get_loop_component_start_time();
   // Check if socket has data ready before attempting to read.
   // Also try reading if we hit the message limit last time — LWIP's rcvevent
@@ -265,11 +273,11 @@ void APIConnection::loop() {
         // helper on an unprovisioned device
         if (err == APIError::PROTOCOL_SWITCH_TO_NOISE) {
           this->upgrade_helper_to_noise_();
-          return;
+          return LOOP_REPORTS_WORK;
         }
 #endif
         this->fatal_error_with_log_(LOG_STR("Reading failed"), err);
-        return;
+        return LOOP_REPORTS_WORK;
       } else {
         // Only update last_traffic_ after authentication to ensure the
         // handshake timeout is an absolute deadline from connection start.
@@ -280,7 +288,7 @@ void APIConnection::loop() {
         // read a packet
         this->read_message_(buffer.data_len, buffer.type, buffer.data);
         if (this->flags_.remove)
-          return;
+          return LOOP_REPORTS_WORK;
       }
     }
     // If we hit the limit, there may be more data remaining in LWIP's
@@ -288,15 +296,18 @@ void APIConnection::loop() {
     if (message_count == MAX_MESSAGES_PER_LOOP) {
       this->flags_.may_have_remaining_data = true;
     }
+    did_work = true;
   }
 
   // Process deferred batch if it has items and the timer has expired
   if (!this->deferred_batch_.empty() && now - this->deferred_batch_.batch_start_time >= this->get_batch_delay_ms_()) {
     this->process_batch_();
+    did_work = true;
   }
 
   if (this->active_iterator_ != ActiveIterator::NONE) {
     this->process_active_iterator_();
+    did_work = true;
   }
 
   // Disconnect clients that haven't completed the handshake in time.
@@ -305,12 +316,13 @@ void APIConnection::loop() {
   if (!this->is_authenticated() && now - this->last_traffic_ > HANDSHAKE_TIMEOUT_MS) {
     this->on_fatal_error();
     this->log_client_(ESPHOME_LOG_LEVEL_WARN, LOG_STR("handshake timeout; disconnecting"));
-    return;
+    return LOOP_REPORTS_WORK;
   }
 
   // Keepalive: only call into the cold path when enough time has elapsed.
   // When sent_ping is true, last_traffic_ hasn't been updated so this
   // condition is already satisfied — covers both send-ping and disconnect cases.
+  // Timed, not work: it runs on every pass while a ping waits, and idle_ms_() wakes the loop for it
   if (now - this->last_traffic_ > KEEPALIVE_TIMEOUT_MS) {
     this->check_keepalive_(now);
   }
@@ -318,6 +330,7 @@ void APIConnection::loop() {
 #ifdef USE_API_HOMEASSISTANT_STATES
   if (state_subs_at_ >= 0) {
     this->process_state_subscriptions_();
+    did_work = true;
   }
 #endif
 
@@ -331,8 +344,11 @@ void APIConnection::loop() {
   // Guard inline so the idle hot path pays a compare, not a function call.
   if (this->store_yaml_pos_ != STORE_YAML_IDLE) {
     this->try_send_store_yaml_();
+    did_work = true;
   }
 #endif
+  // did_work comes first so the analyzer sees it read; the constant still folds the result
+  return did_work && LOOP_REPORTS_WORK;
 }
 
 void APIConnection::check_keepalive_(uint32_t now) {
@@ -359,6 +375,35 @@ void APIConnection::check_keepalive_(uint32_t now) {
     }
   }
 }
+
+#ifdef USE_API_IDLE_LOOP_OFF
+uint32_t APIConnection::idle_ms_(uint32_t now) {
+  // A handshake and unsent data have no wake
+  if (!this->is_authenticated() || !this->helper_->can_write_without_blocking())
+    return 0;
+  // loop() acts once the elapsed time is past the limit
+  const uint32_t limit = this->flags_.sent_ping ? KEEPALIVE_DISCONNECT_TIMEOUT : KEEPALIVE_TIMEOUT_MS;
+  const uint32_t elapsed = now - this->last_traffic_;
+  if (elapsed >= limit)
+    return 0;
+  uint32_t wait_ms = limit - elapsed + 1;
+  if (!this->deferred_batch_.empty()) {
+    // loop() sends the batch once the batch delay has passed
+    const uint32_t batch_elapsed = now - this->deferred_batch_.batch_start_time;
+    const uint32_t batch_delay = this->get_batch_delay_ms_();
+    if (batch_elapsed >= batch_delay)
+      return 0;
+    wait_ms = std::min(wait_ms, batch_delay - batch_elapsed);
+  }
+  return wait_ms;
+}
+
+void APIConnection::wake_server_loop_() {
+  if (this->parent_->is_idle())
+    this->parent_->enable_loop_soon_any_context();
+}
+void APIConnection::enable_server_loop_() { this->parent_->enable_loop(); }
+#endif
 
 void APIConnection::on_ping_request() {
   PingResponse resp;
@@ -2279,6 +2324,11 @@ bool APIConnection::send_buffer(ProtoWriteBuffer buffer, uint16_t message_type) 
     this->fatal_error_with_log_(LOG_STR("Packet write failed"), err);
     return false;
   }
+#ifdef USE_API_IDLE_LOOP_OFF
+  // What the socket did not take is drained by loop()
+  if (!this->helper_->can_write_without_blocking())
+    this->wake_server_loop_();
+#endif
   // Do not set last_traffic_ on send
   return true;
 }
@@ -2293,6 +2343,9 @@ void APIConnection::on_fatal_error() {
   // Don't close socket here - keep it open so getpeername() works for logging
   // Socket will be closed when client is removed from the list in APIServer::loop()
   this->flags_.remove = true;
+#ifdef USE_API_IDLE_LOOP_OFF
+  this->wake_server_loop_();
+#endif
 }
 
 void APIConnection::schedule_message_front_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size) {
