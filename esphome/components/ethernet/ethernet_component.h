@@ -217,6 +217,11 @@ class EthernetComponent final : public Component {
   void set_mdio_pin(uint8_t mdio_pin) { this->mdio_pin_ = mdio_pin; }
   void set_clk_pin(uint8_t clk_pin) { this->clk_pin_ = clk_pin; }
   void set_clk_mode(emac_rmii_clock_mode_t clk_mode) { this->clk_mode_ = clk_mode; }
+#ifdef USE_ETHERNET_RMII_DATA_PINS
+  void set_rmii_data_pins(uint8_t tx_en, uint8_t txd0, uint8_t txd1, uint8_t crs_dv, uint8_t rxd0, uint8_t rxd1) {
+    this->rmii_data_pins_ = {tx_en, txd0, txd1, crs_dv, rxd0, rxd1};
+  }
+#endif
 #ifdef ESPHOME_ETHERNET_PHY_REGISTER_COUNT
   void add_phy_register(PHYRegister register_value) { this->phy_registers_.push_back(register_value); }
 #endif
@@ -362,6 +367,11 @@ class EthernetComponent final : public Component {
   uint8_t phy_addr_{0};   // Must match DEFAULT_PHY_ADDR in __init__.py
   uint8_t mdc_pin_{23};   // Must match DEFAULT_MDC_PIN in __init__.py
   uint8_t mdio_pin_{18};  // Must match DEFAULT_MDIO_PIN in __init__.py
+#ifdef USE_ETHERNET_RMII_DATA_PINS
+  struct {
+    uint8_t tx_en, txd0, txd1, crs_dv, rxd0, rxd1;
+  } rmii_data_pins_{};
+#endif
 #endif  // USE_ETHERNET_SPI
 
   // ESP32 pointers

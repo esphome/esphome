@@ -1,0 +1,21 @@
+ethernet:
+  type: IP101
+  mdc_pin: 53
+  # Free for MDIO because rmii_pins moves TX_EN off its default pad
+  mdio_pin: 49
+  clk:
+    mode: CLK_EXT_IN
+    pin: 50
+  phy_addr: 1
+  power_pin: 36
+  rmii_pins:
+    tx_en: 33
+    txd0: 34
+    txd1: 35
+    crs_dv: 51
+    rxd0: 52
+    rxd1: 47
+  manual_ip:
+    static_ip: 192.168.178.56
+    gateway: 192.168.178.1
+    subnet: 255.255.255.0
