@@ -258,7 +258,7 @@ class GreeClimate final : public climate_ir::ClimateIR {
 #endif
 
 #ifdef USE_GREE_IFEEL
-  void transmit_ifeel_report_();
+  void transmit_ifeel_report_(bool force = true);
 #endif
 
   Model model_{};
@@ -266,6 +266,7 @@ class GreeClimate final : public climate_ir::ClimateIR {
 #ifdef USE_GREE_IFEEL
   // 0 when this climate does not use iFeel
   uint16_t ifeel_interval_s_{0};
+  uint8_t last_ifeel_temp_{0};
 #endif
 #ifdef USE_GREE_FAHRENHEIT
   bool use_fahrenheit_{false};

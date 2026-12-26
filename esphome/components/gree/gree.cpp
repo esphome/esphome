@@ -17,6 +17,10 @@ static constexpr remote_base::BitTimings GREE_BIT_TIMINGS{
 static constexpr uint16_t GREE_FRAME_TIMINGS = 139;
 static constexpr uint16_t GREE_REPORT_TIMINGS = 35;
 
+#ifdef USE_GREE_IFEEL
+static constexpr uint32_t IFEEL_REPORT_DEFER_ID = 1;
+#endif
+
 static constexpr uint8_t GREE_SWING_AUTO_MASK = 0x40;
 #if defined(USE_GREE_YAW1F) || defined(USE_GREE_YAA1FB8)
 // The fixed message YAW1F sends second and YAA1FB8 third: 00 00 00 A0 | 00 00 00 A0.
@@ -663,8 +667,14 @@ bool GreeClimate::get_feature_state(GreeFeature feature) const {
 void GreeClimate::setup() {
   climate_ir::ClimateIR::setup();
 #ifdef USE_GREE_IFEEL
-  if (this->ifeel_interval_s_ != 0)
-    this->set_interval(this->ifeel_interval_s_ * 1000U, [this]() { this->transmit_ifeel_report_(); });
+  if (this->ifeel_interval_s_ != 0) {
+    this->set_interval(this->ifeel_interval_s_ * 1000U, [this]() { this->transmit_ifeel_report_(true); });
+    if (this->sensor_ != nullptr) {
+      this->sensor_->add_on_state_callback([this](float /*value*/) {
+        this->defer(IFEEL_REPORT_DEFER_ID, [this]() { this->transmit_ifeel_report_(false); });
+      });
+    }
+  }
 #endif
 #ifdef USE_GREE_FEATURE_SWITCH
   // Apply every restored switch, then send one frame. Models that receive feature state have restoring disabled,
@@ -709,17 +719,23 @@ uint8_t GreeClimateCodec::ifeel_report_temperature(climate::ClimateMode mode, fl
   return temperature;
 }
 
-void GreeClimate::transmit_ifeel_report_() {
+void GreeClimate::transmit_ifeel_report_(bool force) {
+  if (this->mode == climate::CLIMATE_MODE_OFF) {
+    this->last_ifeel_temp_ = 0;
+    // No report is due while off
+    this->status_clear_warning();
+    return;
+  }
   const uint8_t temperature = GreeClimateCodec::ifeel_report_temperature(this->mode, this->current_temperature);
-  if (temperature == 0 && this->mode != climate::CLIMATE_MODE_OFF) {
+  if (temperature == 0) {
     // Warns once, not on every interval; the unit falls back to its own sensor after about 10 minutes
     this->status_set_warning(LOG_STR("No room temperature for the iFeel report"));
     return;
   }
-  // Also while off: no report is due then
   this->status_clear_warning();
-  if (temperature == 0)
+  if (!force && temperature == this->last_ifeel_temp_)
     return;
+  this->last_ifeel_temp_ = temperature;
   auto transmit = this->transmitter_->transmit();
   GreeProtocol::encode_ifeel_report(transmit.get_data(), temperature);
   transmit.perform();
@@ -787,8 +803,14 @@ void GreeClimate::transmit_state() {
 #endif
 #ifdef USE_GREE_IFEEL
   // Before transmit(), which clears the transmitter's buffer: the log line could run an automation that sends IR
-  if (climate_data.ifeel)
+  if (this->mode == climate::CLIMATE_MODE_OFF) {
+    this->last_ifeel_temp_ = 0;
+    this->status_clear_warning();
+  } else if (climate_data.ifeel) {
     ifeel_temperature = GreeClimateCodec::ifeel_report_temperature(this->mode, this->current_temperature);
+    if (ifeel_temperature != 0)
+      this->last_ifeel_temp_ = ifeel_temperature;
+  }
 #endif
   auto transmit = this->transmitter_->transmit();
   GreeProtocol(this->model_).encode(transmit.get_data(), state, second, ifeel_temperature);
@@ -825,6 +847,12 @@ bool GreeClimate::on_receive(remote_base::RemoteReceiveData data) {
   }
 
   this->mode = decoded->mode;
+#ifdef USE_GREE_IFEEL
+  if (this->mode == climate::CLIMATE_MODE_OFF) {
+    this->last_ifeel_temp_ = 0;
+    this->status_clear_warning();
+  }
+#endif
   const int half_steps = 2 * (decoded->target_temperature - GREE_TEMP_MIN) + decoded->half_degree;
   float target = GREE_TEMP_MIN + 0.5f * half_steps;
   // The panel shows (10 * 32 + 18 * GREE_TEMP_MIN + 9 * k) / 10 F; store that degree so it is sent back unchanged
