@@ -68,6 +68,14 @@ static const char *frame_size_to_str(framesize_t size) {
   }
 }
 
+// The driver's frame size for each ESP32CameraFrameSize, in its order
+static constexpr uint8_t DRIVER_FRAME_SIZES[] = {
+    FRAMESIZE_QQVGA, FRAMESIZE_QCIF,  FRAMESIZE_HQVGA, FRAMESIZE_QVGA,  FRAMESIZE_CIF,  FRAMESIZE_VGA,   FRAMESIZE_SVGA,
+    FRAMESIZE_XGA,   FRAMESIZE_SXGA,  FRAMESIZE_UXGA,  FRAMESIZE_FHD,   FRAMESIZE_P_HD, FRAMESIZE_P_3MP, FRAMESIZE_QXGA,
+    FRAMESIZE_QHD,   FRAMESIZE_WQXGA, FRAMESIZE_P_FHD, FRAMESIZE_QSXGA, FRAMESIZE_HD,   FRAMESIZE_5MP,
+};
+static_assert(std::size(DRIVER_FRAME_SIZES) == ESP32_CAMERA_SIZE_COUNT);
+
 #ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
 static constexpr int8_t SENSOR_OPTION_UNSET = INT8_MIN;
 
@@ -118,6 +126,12 @@ void ESP32Camera::setup() {
 
   /* initialize time to now */
   this->last_update_ = millis();
+
+#ifdef USE_ESP32_CAMERA_INITIAL_STATE
+  // The entities' start states, restored switch states included, are sent to the sensor below
+  if (this->initial_state_publisher_ != nullptr)
+    this->initial_state_publisher_();
+#endif
 
   /* initialize camera */
   if (!this->start_driver_(false)) {
@@ -393,68 +407,7 @@ void ESP32Camera::set_i2c_id(i2c::InternalI2CBus *i2c_bus) {
 
 /* set image parameters */
 void ESP32Camera::set_frame_size(ESP32CameraFrameSize size) {
-  switch (size) {
-    case ESP32_CAMERA_SIZE_160X120:
-      this->config_.frame_size = FRAMESIZE_QQVGA;
-      break;
-    case ESP32_CAMERA_SIZE_176X144:
-      this->config_.frame_size = FRAMESIZE_QCIF;
-      break;
-    case ESP32_CAMERA_SIZE_240X176:
-      this->config_.frame_size = FRAMESIZE_HQVGA;
-      break;
-    case ESP32_CAMERA_SIZE_320X240:
-      this->config_.frame_size = FRAMESIZE_QVGA;
-      break;
-    case ESP32_CAMERA_SIZE_400X296:
-      this->config_.frame_size = FRAMESIZE_CIF;
-      break;
-    case ESP32_CAMERA_SIZE_640X480:
-      this->config_.frame_size = FRAMESIZE_VGA;
-      break;
-    case ESP32_CAMERA_SIZE_800X600:
-      this->config_.frame_size = FRAMESIZE_SVGA;
-      break;
-    case ESP32_CAMERA_SIZE_1024X768:
-      this->config_.frame_size = FRAMESIZE_XGA;
-      break;
-    case ESP32_CAMERA_SIZE_1280X1024:
-      this->config_.frame_size = FRAMESIZE_SXGA;
-      break;
-    case ESP32_CAMERA_SIZE_1600X1200:
-      this->config_.frame_size = FRAMESIZE_UXGA;
-      break;
-    case ESP32_CAMERA_SIZE_1920X1080:
-      this->config_.frame_size = FRAMESIZE_FHD;
-      break;
-    case ESP32_CAMERA_SIZE_720X1280:
-      this->config_.frame_size = FRAMESIZE_P_HD;
-      break;
-    case ESP32_CAMERA_SIZE_864X1536:
-      this->config_.frame_size = FRAMESIZE_P_3MP;
-      break;
-    case ESP32_CAMERA_SIZE_2048X1536:
-      this->config_.frame_size = FRAMESIZE_QXGA;
-      break;
-    case ESP32_CAMERA_SIZE_2560X1440:
-      this->config_.frame_size = FRAMESIZE_QHD;
-      break;
-    case ESP32_CAMERA_SIZE_2560X1600:
-      this->config_.frame_size = FRAMESIZE_WQXGA;
-      break;
-    case ESP32_CAMERA_SIZE_1080X1920:
-      this->config_.frame_size = FRAMESIZE_P_FHD;
-      break;
-    case ESP32_CAMERA_SIZE_2560X1920:
-      this->config_.frame_size = FRAMESIZE_QSXGA;
-      break;
-    case ESP32_CAMERA_SIZE_1280X720:
-      this->config_.frame_size = FRAMESIZE_HD;
-      break;
-    case ESP32_CAMERA_SIZE_2592X1944:
-      this->config_.frame_size = FRAMESIZE_5MP;
-      break;
-  }
+  this->config_.frame_size = static_cast<framesize_t>(DRIVER_FRAME_SIZES[size]);
 }
 bool ESP32Camera::set_jpeg_quality(int quality) {
   // 0 is only the configuration value for "no conversion", it is no quality to apply
@@ -560,8 +513,6 @@ void ESP32Camera::update_camera_parameters() {
   s->set_gain_ctrl(s, (bool) this->agc_mode_);
   s->set_agc_gain(s, (int) this->agc_value_);  // 0 to 30
   s->set_gainceiling(s, (gainceiling_t) this->agc_gain_ceiling_);
-  /* update white balance mode */
-  s->set_wb_mode(s, (int) this->wb_mode_);  // 0 to 4
 #ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
   /* update the configured sensor options */
   for (uint8_t i = 0; i < ESP32_SENSOR_OPTION_COUNT; i++) {
@@ -578,6 +529,8 @@ void ESP32Camera::update_camera_parameters() {
     }
   }
 #endif
+  /* update white balance mode, after the sensor options: the OV5640 'awb_gain' setter resets it to auto */
+  s->set_wb_mode(s, (int) this->wb_mode_);  // 0 to 4
   /* update test pattern */
   s->set_colorbar(s, this->test_pattern_);
 #ifdef USE_ESP32_CAMERA_WINDOW
@@ -599,8 +552,18 @@ bool ESP32Camera::start_driver_(bool restart) {
     return false;
   }
   this->init_error_ = ESP_OK;
-  if (sensor_t *s = esp_camera_sensor_get(); s != nullptr)
+  if (sensor_t *s = esp_camera_sensor_get(); s != nullptr) {
     this->config_.frame_size = s->status.framesize;
+#ifdef USE_ESP32_CAMERA_RESOLUTION_SELECT
+    // A size the select does not offer leaves it as it was
+    for (size_t i = 0; i < std::size(DRIVER_FRAME_SIZES); i++) {
+      if (DRIVER_FRAME_SIZES[i] == s->status.framesize) {
+        this->resolution_select_->publish_state(i);
+        break;
+      }
+    }
+#endif
+  }
   return true;
 }
 bool ESP32Camera::start_framebuffer_task_() {

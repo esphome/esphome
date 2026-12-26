@@ -46,7 +46,34 @@ esphome:
             id: camera_resolution
             option: !lambda "return id(camera_resolution).current_option().str();"
 
+switch:
+  - platform: esp32_camera
+    vertical_flip:
+      name: Camera vertical flip
+      restore_mode: RESTORE_DEFAULT_ON
+    horizontal_mirror:
+      name: Camera horizontal mirror
+      inverted: true
+    aec2:
+      name: Camera aec2
+    test_pattern:
+      name: Camera test pattern
+
 number:
+  # jpeg_quality is in test.esp32-idf.yaml, the RGB565 test does not convert to JPEG
+  - platform: esp32_camera
+    contrast:
+      name: Camera contrast
+    brightness:
+      name: Camera brightness
+    saturation:
+      name: Camera saturation
+    ae_level:
+      name: Camera ae level
+    aec_value:
+      name: Camera aec value
+    agc_value:
+      name: Camera agc value
   - platform: template
     id: camera_jpeg_quality
     name: Camera JPEG Quality
@@ -63,6 +90,19 @@ number:
             id(test_camera).update_camera_parameters();
 
 select:
+  - platform: esp32_camera
+    special_effect:
+      name: Camera special effect
+    wb_mode:
+      name: Camera wb mode
+    aec_mode:
+      name: Camera aec mode
+    agc_mode:
+      name: Camera agc mode
+    agc_gain_ceiling:
+      name: Camera agc gain ceiling
+    resolution:
+      name: Camera resolution select
   - platform: template
     id: camera_resolution
     name: Camera Resolution

@@ -50,6 +50,10 @@ DOMAIN = "esp32_camera"
 esp32_camera_ns = cg.esphome_ns.namespace("esp32_camera")
 ESP32Camera = esp32_camera_ns.class_("ESP32Camera", cg.Component, cg.EntityBase)
 ESP32CameraImageData = esp32_camera_ns.struct("CameraImageData")
+# The start states of the switch, number and select entities, applied at the start of setup()
+INITIAL_STATE_PUBLISHER = cg.HubFunction(
+    "initial_state", cg.void, [], define="USE_ESP32_CAMERA_INITIAL_STATE"
+)
 # Triggers
 ESP32CameraImageTrigger = esp32_camera_ns.class_(
     "ESP32CameraImageTrigger", automation.Trigger.template()
@@ -151,6 +155,7 @@ ENUM_FB_LOCATION = {
 }
 
 # pin assignment
+CONF_ESP32_CAMERA_ID = "esp32_camera_id"
 CONF_HREF_PIN = "href_pin"
 CONF_PIXEL_CLOCK_PIN = "pixel_clock_pin"
 CONF_EXTERNAL_CLOCK = "external_clock"
@@ -199,7 +204,13 @@ CONF_ON_STREAM_START = "on_stream_start"
 CONF_ON_STREAM_STOP = "on_stream_stop"
 CONF_ON_IMAGE = "on_image"
 
-camera_range_param = cv.int_range(min=-2, max=2)
+# Ranges of the settings, also used by the number platform
+CAMERA_PARAM_RANGE = (-2, 2)
+AEC_VALUE_RANGE = (0, 1200)
+AGC_VALUE_RANGE = (0, 30)
+JPEG_QUALITY_RANGE = (6, 63)
+
+camera_range_param = cv.int_range(*CAMERA_PARAM_RANGE)
 
 _WINDOW_VALIDATORS = {
     CONF_OFFSET_X: cv.int_range(min=0),
@@ -210,6 +221,11 @@ _WINDOW_VALIDATORS = {
 WINDOW_SCHEMA = cv.Schema(
     {cv.Required(key): validator for key, validator in _WINDOW_VALIDATORS.items()}
 )
+
+
+def converts_to_jpeg(config: ConfigType) -> bool:
+    """Whether frames of another pixel format are converted to JPEG, with the camera's jpeg_quality."""
+    return config[CONF_PIXEL_FORMAT] != "JPEG" and config[CONF_JPEG_QUALITY] != 0
 
 
 def validate_fb_location_(value: Any) -> MockObj:
@@ -240,8 +256,11 @@ def validate_jpeg_quality(config: ConfigType) -> ConfigType:
         if pixel_format == "JPEG":
             config[CONF_JPEG_QUALITY] = 10
         # For pixel formats other than JPEG, the valid 0 means no conversion
-    elif quality < 6 or quality > 63:
-        raise cv.Invalid(f"jpeg_quality must be between 6 and 63, got {quality}")
+    elif not JPEG_QUALITY_RANGE[0] <= quality <= JPEG_QUALITY_RANGE[1]:
+        raise cv.Invalid(
+            f"jpeg_quality must be between {JPEG_QUALITY_RANGE[0]} and "
+            f"{JPEG_QUALITY_RANGE[1]}, got {quality}"
+        )
 
     return config
 
@@ -285,7 +304,7 @@ CONFIG_SCHEMA = cv.All(
                 PIXEL_FORMATS, upper=True
             ),
             cv.Optional(CONF_JPEG_QUALITY, default=0): cv.Any(
-                cv.one_of(0), cv.int_range(min=6, max=63)
+                cv.one_of(0), cv.int_range(*JPEG_QUALITY_RANGE)
             ),
             cv.Optional(CONF_CONTRAST, default=0): camera_range_param,
             cv.Optional(CONF_BRIGHTNESS, default=0): camera_range_param,
@@ -301,12 +320,12 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Optional(CONF_AEC2, default=False): cv.boolean,
             cv.Optional(CONF_AE_LEVEL, default=0): camera_range_param,
-            cv.Optional(CONF_AEC_VALUE, default=300): cv.int_range(min=0, max=1200),
+            cv.Optional(CONF_AEC_VALUE, default=300): cv.int_range(*AEC_VALUE_RANGE),
             # gains
             cv.Optional(CONF_AEC_MODE, default="AUTO"): cv.enum(
                 ENUM_GAIN_CONTROL_MODE, upper=True
             ),
-            cv.Optional(CONF_AGC_VALUE, default=0): cv.int_range(min=0, max=30),
+            cv.Optional(CONF_AGC_VALUE, default=0): cv.int_range(*AGC_VALUE_RANGE),
             cv.Optional(CONF_AGC_GAIN_CEILING, default="2X"): cv.enum(
                 ENUM_GAIN_CEILING, upper=True
             ),
@@ -495,7 +514,7 @@ async def to_code(config: ConfigType) -> None:
         )
 
     cg.add_define("USE_CAMERA")
-    if config[CONF_JPEG_QUALITY] != 0 and config[CONF_PIXEL_FORMAT] != "JPEG":
+    if converts_to_jpeg(config):
         cg.add_define("USE_ESP32_CAMERA_JPEG_CONVERSION")
     if (window := config.get(CONF_WINDOW)) is not None:
         cg.add_define("USE_ESP32_CAMERA_WINDOW")

@@ -4,6 +4,7 @@
 
 #include <array>
 #include <atomic>
+#include <type_traits>
 #include <esp_camera.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
@@ -15,6 +16,9 @@
 #ifdef USE_I2C
 #include "esphome/components/i2c/i2c_bus.h"
 #endif  // USE_I2C
+#ifdef USE_ESP32_CAMERA_RESOLUTION_SELECT
+#include "esphome/components/select/select.h"
+#endif
 
 namespace esphome::esp32_camera {
 
@@ -41,6 +45,7 @@ enum ESP32CameraFrameSize {
   ESP32_CAMERA_SIZE_2560X1920,  // QSXGA
   ESP32_CAMERA_SIZE_1280X720,   // HD
   ESP32_CAMERA_SIZE_2592X1944,  // 5MP
+  ESP32_CAMERA_SIZE_COUNT,
 };
 
 enum ESP32CameraPixelFormat {
@@ -215,6 +220,25 @@ class ESP32Camera final : public camera::Camera {
     this->capture_callback_.add(std::forward<F>(callback));
   }
 #endif  // USE_ESP32_CAMERA_CAPTURE
+#ifdef USE_ESP32_CAMERA_INITIAL_STATE
+  HUB_PUBLISHER(initial_state)
+#endif
+#ifdef USE_ESP32_CAMERA_RESOLUTION_SELECT
+  /// Shows the resolution the driver runs at after each start, which can be smaller than the one asked for
+  SUB_SELECT(resolution)
+#endif
+  /// Call a setter, then send the settings to the sensor: what the switch, number and select entities do.
+  template<typename T> void apply_setting(void (ESP32Camera::*setter)(T), std::type_identity_t<T> value) {
+    (this->*setter)(value);
+    this->update_camera_parameters();
+  }
+  /// As above, for a setter that refuses a value by returning false; nothing is sent then.
+  template<typename T> bool apply_setting(bool (ESP32Camera::*setter)(T), std::type_identity_t<T> value) {
+    if (!(this->*setter)(value))
+      return false;
+    this->update_camera_parameters();
+    return true;
+  }
 
   /* public API (derivated) */
   void setup() override;
