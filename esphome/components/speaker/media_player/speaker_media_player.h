@@ -90,6 +90,12 @@ class SpeakerMediaPlayer final : public Component,
     this->media_format_ = media_format;
   }
 
+#ifdef USE_SPEAKER_MEDIA_PLAYER_CA_CERTIFICATE
+  /// @brief Sets the PEM-encoded CA certificate used as the sole trust anchor for HTTPS playback URLs,
+  /// replacing the built-in certificate bundle.
+  void set_ca_certificate(const char *ca_certificate) { this->ca_certificate_ = ca_certificate; }
+#endif
+
 #ifdef USE_SPEAKER_MEDIA_PLAYER_MUTE_CALLBACK
   /// Called on the main loop with the new mute state
   template<typename F> void add_on_mute_callback(F &&callback) { this->mute_callback_.add(std::forward<F>(callback)); }
@@ -166,6 +172,11 @@ class SpeakerMediaPlayer final : public Component,
   size_t buffer_size_;
 
   bool task_stack_in_psram_;
+
+#ifdef USE_SPEAKER_MEDIA_PLAYER_CA_CERTIFICATE
+  // PEM-encoded CA certificate(s) for HTTPS playback, or nullptr for the built-in bundle
+  const char *ca_certificate_{nullptr};
+#endif
 
   bool is_paused_{false};
   bool is_muted_{false};

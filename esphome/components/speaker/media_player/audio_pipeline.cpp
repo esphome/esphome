@@ -334,6 +334,9 @@ void AudioPipeline::read_task(void *params) {
 
       std::unique_ptr<audio::AudioReader> reader =
           make_unique<audio::AudioReader>(this_pipeline->transfer_buffer_size_);
+#ifdef USE_SPEAKER_MEDIA_PLAYER_CA_CERTIFICATE
+      reader->set_ca_certificate(this_pipeline->ca_certificate_);
+#endif
 
       if (event_bits & EventGroupBits::READER_COMMAND_INIT_FILE) {
         err = reader->start(this_pipeline->current_audio_file_, this_pipeline->current_audio_file_type_);
