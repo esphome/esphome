@@ -10,6 +10,7 @@
 
 #include <cmath>
 #include <initializer_list>
+#include <iterator>
 #include <memory>
 
 namespace esphome::sensor {
@@ -19,13 +20,89 @@ class Sensor;
 void log_sensor(const char *tag, const char *prefix, const char *type, Sensor *obj);
 
 #define LOG_SENSOR(prefix, type, obj) log_sensor(TAG, prefix, LOG_STR_LITERAL(type), obj)
+/// Log every sensor of obj's SUB_SENSORS() list.
+#define LOG_SUB_SENSORS(obj) (obj)->dump_sub_sensors_(TAG)
 
 #define SUB_SENSOR(name) \
  protected: \
   sensor::Sensor *name##_sensor_{nullptr}; \
 \
  public: \
-  void set_##name##_sensor(sensor::Sensor *sensor) { this->name##_sensor_ = sensor; }
+  ESPHOME_SUB_SENSORS_SETTER_(name)
+
+#ifdef USE_ESP8266
+using SubSensorLabels = const char *;  // one flash string with a NUL after each label
+#else
+using SubSensorLabels = const char *const *;  // one pointer per label, so identical strings can share storage
+#endif
+/// Log the count sensors of a SUB_SENSORS() list; used by its dump method. count must be at least 1.
+void log_sub_sensors(const char *tag, SubSensorLabels labels, Sensor *const *sensors, size_t count);
+
+/**
+ * Declare sub-sensors as SUB_SENSOR(name) would; LOG_SUB_SENSORS(this) in dump_config() then logs each one as
+ * LOG_SENSOR("  ", label, ...) does. One list per class, of up to 128 entries; the members share storage with the
+ * array sub_sensors_, which relies on GCC/Clang anonymous structs and reading through the union.
+ *
+ *   SUB_SENSORS((voltage, "Voltage"), (current, "Current"))
+ *
+ * An entry that only some builds have goes through a component macro that expands to its arguments or to nothing:
+ * MY_HUB_EXTRA((extra, "Extra"), (more, "More")), with #define MY_HUB_EXTRA(...) __VA_ARGS__ under #ifdef.
+ */
+#define SUB_SENSORS(...) ESPHOME_SUB_SENSORS_(ESPHOME_SUB_SENSORS_SEQ_(__VA_ARGS__))
+#define ESPHOME_SUB_SENSORS_(LIST) \
+  static_assert(0 ESPHOME_SUB_SENSORS_COUNT_A LIST() > 0, "SUB_SENSORS() needs at least one entry in this build"); \
+\
+ protected: \
+  union { \
+    struct { \
+      ESPHOME_SUB_SENSORS_MEMBER_A LIST() \
+    }; \
+    sensor::Sensor *sub_sensors_[0 ESPHOME_SUB_SENSORS_COUNT_A LIST()]{}; \
+  }; \
+  void dump_sub_sensors_(const char *tag) const { \
+    ESPHOME_SUB_SENSORS_LABELS_(ESPHOME_SUB_SENSORS_LABEL_A LIST()) \
+    sensor::log_sub_sensors(tag, LABELS, this->sub_sensors_, std::size(this->sub_sensors_)); \
+  } \
+\
+ public: \
+  ESPHOME_SUB_SENSORS_SETTER_A LIST()
+
+#define ESPHOME_SUB_SENSORS_SETTER_(name, ...) \
+  void set_##name##_sensor(sensor::Sensor *s) { this->name##_sensor_ = s; }
+#ifdef USE_ESP8266
+// A PROGMEM array, not PSTR(): the linker splits a PSTR() at each NUL and merges the pieces with other strings.
+#define ESPHOME_SUB_SENSORS_LABELS_(...) static constexpr char LABELS[] PROGMEM = __VA_ARGS__;
+#define ESPHOME_SUB_SENSORS_LABEL_(name, label) label "\0"
+#else
+#define ESPHOME_SUB_SENSORS_LABELS_(...) static constexpr const char *const LABELS[] = {__VA_ARGS__};
+#define ESPHOME_SUB_SENSORS_LABEL_(name, label) label,
+#endif
+
+// Walk the sequence LIST, (a, "A")(b, "B"): each _A and _B macro handles one entry and names the other for the
+// next, and the empty () after the last entry ends the walk.
+#define ESPHOME_SUB_SENSORS_MEMBER_A(name, ...) __VA_OPT__(sensor::Sensor *name##_sensor_; ESPHOME_SUB_SENSORS_MEMBER_B)
+#define ESPHOME_SUB_SENSORS_MEMBER_B(name, ...) __VA_OPT__(sensor::Sensor *name##_sensor_; ESPHOME_SUB_SENSORS_MEMBER_A)
+#define ESPHOME_SUB_SENSORS_COUNT_A(...) __VA_OPT__(+1 ESPHOME_SUB_SENSORS_COUNT_B)
+#define ESPHOME_SUB_SENSORS_COUNT_B(...) __VA_OPT__(+1 ESPHOME_SUB_SENSORS_COUNT_A)
+#define ESPHOME_SUB_SENSORS_LABEL_A(...) __VA_OPT__(ESPHOME_SUB_SENSORS_LABEL_(__VA_ARGS__) ESPHOME_SUB_SENSORS_LABEL_B)
+#define ESPHOME_SUB_SENSORS_LABEL_B(...) __VA_OPT__(ESPHOME_SUB_SENSORS_LABEL_(__VA_ARGS__) ESPHOME_SUB_SENSORS_LABEL_A)
+#define ESPHOME_SUB_SENSORS_SETTER_A(...) \
+  __VA_OPT__(ESPHOME_SUB_SENSORS_SETTER_(__VA_ARGS__) ESPHOME_SUB_SENSORS_SETTER_B)
+#define ESPHOME_SUB_SENSORS_SETTER_B(...) \
+  __VA_OPT__(ESPHOME_SUB_SENSORS_SETTER_(__VA_ARGS__) ESPHOME_SUB_SENSORS_SETTER_A)
+
+// Turn the comma list into that sequence, two entries per step, dropping empty entries (optional ones this build
+// leaves out); the empty last argument pairs up an odd entry. AGAIN_ () only expands on the next rescan; the
+// 4 * 4 * 4 nest of SSX macros gives enough rescans for 170 entries.
+#define ESPHOME_SUB_SENSORS_SEQ_(...) \
+  __VA_OPT__(ESPHOME_SSX2_(ESPHOME_SSX2_(ESPHOME_SSX2_(ESPHOME_SSX2_(ESPHOME_SUB_SENSORS_STEP_(__VA_ARGS__, ))))))
+#define ESPHOME_SUB_SENSORS_STEP_(a, b, ...) \
+  a b __VA_OPT__(ESPHOME_SUB_SENSORS_AGAIN_ ESPHOME_SUB_SENSORS_PARENS_(__VA_ARGS__))
+#define ESPHOME_SUB_SENSORS_AGAIN_() ESPHOME_SUB_SENSORS_STEP_
+#define ESPHOME_SUB_SENSORS_PARENS_ ()
+#define ESPHOME_SSX2_(...) ESPHOME_SSX1_(ESPHOME_SSX1_(ESPHOME_SSX1_(ESPHOME_SSX1_(__VA_ARGS__))))
+#define ESPHOME_SSX1_(...) ESPHOME_SSX0_(ESPHOME_SSX0_(ESPHOME_SSX0_(ESPHOME_SSX0_(__VA_ARGS__))))
+#define ESPHOME_SSX0_(...) __VA_ARGS__
 
 /// Declare set_<name>_sensor(idx, sensor), storing into this->array[idx].field; the class declares the array.
 #define SUB_SENSOR_INDEXED(name, array, field) \
