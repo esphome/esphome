@@ -1,0 +1,13 @@
+wifi:
+  ssid: MySSID
+  password: password1
+
+# Both keys come at runtime: the api asks the link before it takes a key
+api:
+  encryption:
+
+tcp_uart:
+  - id: tcp_uart_runtime_key
+    host: 192.0.2.10
+    port: 6638
+    encryption:
