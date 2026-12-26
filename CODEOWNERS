@@ -333,7 +333,6 @@ esphome/components/iaqcore/* @yozik04
 esphome/components/icm20689/* @lboue
 esphome/components/icnt86/* @danepowell
 esphome/components/ili9xxx/* @clydebarrow @nielsnl68
-esphome/components/image_fill/* @nliaudat
 esphome/components/improv_base/* @esphome/core
 esphome/components/improv_ble/* @jesserockz
 esphome/components/improv_serial/* @esphome/core

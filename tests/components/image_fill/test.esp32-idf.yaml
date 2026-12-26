@@ -1,2 +1,0 @@
-packages:
-  image_fill: !include common.yaml

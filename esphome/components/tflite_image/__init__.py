@@ -9,13 +9,6 @@ import logging
 from pathlib import Path
 
 import esphome.codegen as cg
-from esphome.components.image_fill import (
-    CONF_FRAME_HEIGHT,
-    CONF_FRAME_WIDTH,
-    CONF_INPUT_ORDER,
-    CONF_MEAN,
-    CONF_STD,
-)
 from esphome.components.tflite_micro_runtime import (
     CONF_PIPELINE_ID,
     PER_MODEL_SCHEMA,
@@ -40,7 +33,7 @@ CODEOWNERS = ["@nliaudat"]
 DOMAIN = "tflite_image"
 
 # The runtime is loaded for the model; only this component appears in the YAML.
-AUTO_LOAD = ["image_fill", "tflite_micro_runtime"]
+AUTO_LOAD = ["tflite_micro_runtime"]
 MULTI_CONF = True
 # Detection, segmentation and pose auto-load this component without an entry of their own.
 MULTI_CONF_NO_DEFAULT = True
@@ -50,7 +43,12 @@ CONF_INPUT_TYPE = "input_type"
 CONF_INPUT_CHANNELS = "input_channels"
 CONF_INPUT_WIDTH = "input_width"
 CONF_INPUT_HEIGHT = "input_height"
+CONF_INPUT_ORDER = "input_order"
 CONF_NORMALIZE = "normalize"
+CONF_FRAME_WIDTH = "frame_width"
+CONF_FRAME_HEIGHT = "frame_height"
+CONF_MEAN = "mean"
+CONF_STD = "std"
 
 # (mean, std) on the 0-255 pixel scale
 RAW_PIXELS = (0.0, 1.0)

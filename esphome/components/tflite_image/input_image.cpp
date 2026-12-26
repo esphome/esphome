@@ -4,14 +4,11 @@
 
 #include <cstdint>
 
-#include "esphome/components/image_fill/image_fill.h"
 #include "esphome/core/log.h"
 
-namespace esphome::tflite_image {
+#include "image_fill.h"
 
-using image_fill::fill_from_frame;
-using image_fill::normalized_value;
-using image_fill::quantized_value;
+namespace esphome::tflite_image {
 
 ESPHOME_LOG_TAG(TAG, "tflite_image");
 
