@@ -247,8 +247,9 @@ bool USBStorage::read_geometry_() {
   const uint32_t block_size = encode_uint32(capacity[4], capacity[5], capacity[6], capacity[7]);
   if (last_block == UINT32_MAX || block_size < 512 || block_size > 4096 || (block_size & (block_size - 1)) != 0) {
     // It is tried again, for other media in a card reader
-    if (this->probe_failures_ == 0)
+    if (this->probe_failures_ == 0) {
       ESP_LOGW(TAG, "Not supported: last block %" PRIu32 ", block size %" PRIu32, last_block, block_size);
+    }
     return false;
   }
   this->probe_failures_ = 0;
