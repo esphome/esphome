@@ -2178,6 +2178,61 @@ async def test_grouped_automations_build_in_entry_order_across_lists(
     assert "esphome__automation_2__fn" not in remote
 
 
+@pytest.mark.asyncio
+async def test_grouped_automations_take_the_callback_params(
+    mock_cg: MockCodegen,
+) -> None:
+    """The group function on the builder's list takes its params; the automations are called without them."""
+    entries = (
+        GroupedAutomation("on_state"),
+        GroupedAutomation(
+            "on_play",
+            lambda player: player.state == MockObj("PLAYING"),
+            CHANGE_TRIGGER.entered,
+        ),
+        GroupedAutomation("on_end", callback_method="add_on_end_callback"),
+    )
+    config = _parent(
+        "player", on_state=[_conf(1)], on_play=[_conf(2)], on_end=[_conf(3)]
+    )
+    await build_grouped_callback_automations(
+        MockObj("player", "->"),
+        config,
+        "add_on_state_callback",
+        entries,
+        params=[(cg.uint8, "state")],
+    )
+    registrations = [_squash(call.args[0]) for call in mock_cg.add.call_args_list]
+    assert registrations == [
+        "player->add_on_state_callback(esphome__player__on_state_callback)",
+        "player->add_on_end_callback(esphome__automation_3__fn)",
+    ]
+    assert _definition(mock_cg, "esphome__player__on_state_callback") == (
+        "static void esphome__player__on_state_callback(const std::remove_cvref_t<uint8_t> & state) { "
+        "static bool player_on_play_0_last; "
+        "esphome__automation_1__fn(); "
+        "if (esphome::internal::change_trigger::entered(player_on_play_0_last, (::player->state == PLAYING))) "
+        "esphome__automation_2__fn(); }"
+    )
+
+
+@pytest.mark.asyncio
+async def test_grouped_automations_lone_automation_with_callback_params(
+    mock_cg: MockCodegen,
+) -> None:
+    """A lone automation on a list with params still gets a group function with the callback's signature."""
+    await build_grouped_callback_automations(
+        MockObj("player", "->"),
+        _parent("player", on_state=[_conf(1)]),
+        "add_on_state_callback",
+        (GroupedAutomation("on_state"),),
+        params=[(cg.uint8, "state")],
+    )
+    assert _definition(mock_cg, "esphome__player__on_state_callback") == (
+        "static void esphome__player__on_state_callback(const std::remove_cvref_t<uint8_t> & state) { esphome__automation_1__fn(); }"
+    )
+
+
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [

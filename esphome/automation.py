@@ -2691,9 +2691,11 @@ def _last_value(
     return last
 
 
-def _group_callback(parent_id: ID, method: str, group: _CallbackGroup) -> MockObj:
-    """A lone unfiltered automation as is, else one function running them in order."""
-    if len(group.calls) == 1 and group.calls[0][0] is None:
+def _group_callback(
+    parent_id: ID, method: str, group: _CallbackGroup, params: TemplateArgsType
+) -> MockObj:
+    """A lone unfiltered automation on a void() list as is, else one function taking params running them in order."""
+    if not params and len(group.calls) == 1 and group.calls[0][0] is None:
         return group.calls[0][1]
     body = list(group.statics)
     for condition, target in group.calls:
@@ -2703,7 +2705,11 @@ def _group_callback(parent_id: ID, method: str, group: _CallbackGroup) -> MockOb
             run if condition is None else cg.RawStatement(f"if ({condition})\n  {run}")
         )
     return apply_static_function(
-        parent_id, cg.void, [], body, suffix=method.removeprefix("add_")
+        parent_id,
+        cg.void,
+        _apply_params(params),
+        body,
+        suffix=method.removeprefix("add_"),
     )
 
 
@@ -2712,11 +2718,12 @@ async def build_grouped_callback_automations(
     config: ConfigType,
     callback_method: str,
     entries: tuple[GroupedAutomation, ...],
+    params: TemplateArgsType = (),
 ) -> None:
     """Register each callback list's automations as one callback, in entry then config order.
 
-    callback_method names the parent's add_*_callback method, and an entry's callback_method another one; each must
-    take a void() callback, as the generated function takes no arguments.
+    callback_method names the parent's add_*_callback method, whose callback takes ``params``; the automations do not
+    get them. An entry's callback_method names another list, which must take a void() callback.
     """
     ref = parent_ref(parent)
     groups: dict[str, _CallbackGroup] = {}
@@ -2742,7 +2749,12 @@ async def build_grouped_callback_automations(
             group.calls.append((condition, target))
     for method, group in groups.items():
         if group.calls:
-            callback = _group_callback(config[CONF_ID], method, group)
+            callback = _group_callback(
+                config[CONF_ID],
+                method,
+                group,
+                params if method == callback_method else (),
+            )
             cg.add(getattr(parent, method)(callback))
 
 
