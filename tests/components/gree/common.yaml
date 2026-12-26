@@ -33,6 +33,7 @@ climate:
     sensor: room_temperature
     ifeel: true
     ifeel_interval: 3min
+    transmit_debounce: true
     transmitter_id: xmitr
     receiver_id: rcvr
   # A second climate without iFeel keeps the per-instance check covered

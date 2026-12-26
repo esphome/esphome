@@ -1431,4 +1431,34 @@ TEST(GreeYAA1FB8, AdvertisesFiveFanSpeedsAndVerticalSwingOnly) {
   EXPECT_FALSE(traits.supports_swing_mode(climate::CLIMATE_SWING_BOTH));
 }
 
+TEST(GreeClimateTest, TransmitDebounceDefersTransmitWhenEnabled) {
+  CapturingTransmitter transmitter;
+  GreeClimate device;
+  device.set_transmitter(&transmitter);
+  device.set_model(GREE_YAA1FB8);
+  device.mode = climate::CLIMATE_MODE_COOL;
+  device.target_temperature = 22.0f;
+
+  // Default (disabled): transmits synchronously
+  device.make_call().perform();
+  EXPECT_EQ(transmitter.send_count, 1U);
+
+  // Enabled: defers transmission to scheduler timeout
+  device.set_transmit_debounce(true);
+  device.make_call().perform();
+  EXPECT_EQ(transmitter.send_count, 1U);
+
+  // Receiving a valid frame cancels any pending debounced transmit
+  GreeClimate rx_device;
+  rx_device.set_transmitter(&transmitter);
+  rx_device.set_model(GREE_YAA1FB8);
+  rx_device.set_transmit_debounce(true);
+  rx_device.mode = climate::CLIMATE_MODE_COOL;
+  rx_device.target_temperature = 22.0f;
+  rx_device.make_call().perform();
+  const GreeState rx_frame = with_checksum({0x1C, 0x04, 0x20, 0x50, 0x00, 0xC0, 0x00, 0x00});
+  ASSERT_TRUE(receive(rx_device, GREE_YAA1FB8, rx_frame));
+  EXPECT_FALSE(App.scheduler.cancel_timeout(&rx_device, uint32_t{0}));
+}
+
 }  // namespace esphome::gree::testing
