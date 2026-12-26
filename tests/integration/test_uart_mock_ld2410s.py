@@ -1,19 +1,20 @@
 """Integration tests for the LD2410S component with mock UART.
 
 test_uart_mock_ld2410s:
-  1. Init sequence - config-mode start, version read, parameter read, output-mode
+  1. Init sequence - 3.5 s after boot (no frame comes earlier), config-mode start, version read, parameter read, output-mode
      switch and config-mode end go out in order, each after the previous one is
      acknowledged, then the component logs "Setup done" and clears its warning;
-     the version and parameter answers are parsed and logged
+     the version and parameter answers are parsed and logged; the version read answered
+     with the wake-up acknowledgement of a sleeping module is sent again
   1a. The numbers show the values read at init in their own units (gates of 0.7 m,
      seconds, tenths of a hertz) and the response speed select shows Normal
   1b. Setting the max distance number to 7.3 m writes all six parameters (gate 10
-     plus the values read at init) inside a configuration-mode session, and the
-     number reports the 7 m the module got, not 7.3 m
+     plus the values read at init) inside a configuration-mode session and reads
+     them back, and the number reports the 7 m the module got, not 7.3 m
   1c. Selecting the Fast response speed writes speed 10 with the same values and
      the select reports Fast
   1d. Setting no delay to 20 s reports 20 s at once; the module rejects the write,
-     so the values are read back and every entity shows the module's own value again
+     so the values are read back and the number shows the module's own value again
   2. Presence from short frames (states 0/1 off, 2/3 on) and from a standard
      data frame
   3. Resync - a noise byte or a partial header directly before a short frame
@@ -35,8 +36,18 @@ test_uart_mock_ld2410s_recovery (the mock never answers the init commands):
   6. 100 bytes that never start a header are skipped
   7. A standard frame of the largest size that fits (86 byte payload) is accepted
 
-test_uart_mock_ld2410s_link_lost:
-  1. Short frames arriving for longer than the 5 s link timeout keep the link up
+test_uart_mock_ld2410s_engineering:
+  1. Picking Engineering on the output mode select sends the output mode 2 in a session of its own; the engineering
+     frame after it shows the hold time left (80 frames of 1/8 s = 10 s) and the absence check progress (12 of 24
+     frames = 50 %)
+  2. Minimal frames 2.5 s later mean the module restarted: the init runs again and sends the output mode 2
+  3. The lock_state action writes only the state lock parameter (0x11 for state 1), unlock_state writes 0
+
+test_uart_mock_ld2410s_link_lost (the mock reports firmware 1.2.3):
+  0. Firmware other than 1.1.1 logs a warning and the parameters are not read
+  1. Short frames arriving for longer than the 5 s link timeout keep the link up; one of them carries a state locked
+     from the vendor's tool (0x12), which counts as state 2
+  1a. The error text the module prints when it stops is logged once as an error
   2. 5 s of silence logs "No data for 5 s (0 frames dropped), starting over", sets the warning flag
      and sends a new config-mode start
 """
@@ -70,14 +81,18 @@ from .wait_utils import wait_or_fail
 
 CONFIG_START_TX = "FD:FC:FB:FA:04:00:FF:00:01:00:04:03:02:01"
 VERSION_READ_TX = "FD:FC:FB:FA:02:00:00:00:04:03:02:01"
+SERIAL_NUMBER_READ_TX = "FD:FC:FB:FA:02:00:11:00:04:03:02:01"
 PARAMETERS_READ_TX = (
-    "FD:FC:FB:FA:0E:00:71:00:05:00:0A:00:06:00:02:00:0C:00:0B:00:04:03:02:01"
+    "FD:FC:FB:FA:0E:00:71:00:0A:00:05:00:06:00:02:00:0C:00:0B:00:04:03:02:01"
 )
 OUTPUT_MODE_TX = "FD:FC:FB:FA:08:00:7A:00:00:00:00:00:00:00:04:03:02:01"
 CONFIG_END_TX = "FD:FC:FB:FA:02:00:FE:00:04:03:02:01"
 INIT_TX = [
     CONFIG_START_TX,
+    # The fixture answers the first version read with a wake-up acknowledgement
     VERSION_READ_TX,
+    VERSION_READ_TX,
+    SERIAL_NUMBER_READ_TX,
     # The fixture cuts the first answer short, so the read goes out again
     PARAMETERS_READ_TX,
     PARAMETERS_READ_TX,
@@ -87,20 +102,32 @@ INIT_TX = [
 
 
 def _parameters_write_tx(no_delay: int, speed: int) -> str:
-    """The 0x0070 write with max gate 10, min gate 0 and both frequencies 80."""
-    values = [(0x05, 10), (0x0A, 0), (0x06, no_delay), (0x02, 80), (0x0C, 80)]
+    """The 0x0070 write with min gate 0, max gate 10 and both frequencies 80."""
+    values = [(0x0A, 0), (0x05, 10), (0x06, no_delay), (0x02, 80), (0x0C, 80)]
     body = "".join(f"{key:02X}:00:{value:02X}:00:00:00:" for key, value in values)
     return f"FD:FC:FB:FA:26:00:70:00:{body}0B:00:{speed:02X}:00:00:00:04:03:02:01"
 
 
-WRITE_TX = [CONFIG_START_TX, _parameters_write_tx(10, 5), CONFIG_END_TX]
+WRITE_TX = [
+    CONFIG_START_TX,
+    _parameters_write_tx(10, 5),
+    PARAMETERS_READ_TX,
+    CONFIG_END_TX,
+]
 # The same values with response speed 10 (Fast)
-SPEED_WRITE_TX = [CONFIG_START_TX, _parameters_write_tx(10, 10), CONFIG_END_TX]
-# No delay 20 s; the fixture rejects it
-REJECTED_WRITE_TX = [CONFIG_START_TX, _parameters_write_tx(20, 10), CONFIG_END_TX]
+SPEED_WRITE_TX = [
+    CONFIG_START_TX,
+    _parameters_write_tx(10, 10),
+    PARAMETERS_READ_TX,
+    CONFIG_END_TX,
+]
+# No delay 20 s; the fixture rejects it, and the init that reads the values back follows
+REJECTED_WRITE_TX = [CONFIG_START_TX, _parameters_write_tx(20, 10), CONFIG_START_TX]
 # Logged once the version and parameter answers are parsed
 PARSED_ANSWERS = [
-    "Firmware 1.2.3",
+    "Module woke up, resending command 0000",
+    "Firmware 1.1.1",
+    "Serial number ICL_LP",
     "Parameter answer too short (4 bytes)",
     "Parameters: gates 0 to 16, no delay 10 s",
 ]
@@ -207,14 +234,16 @@ async def test_uart_mock_ld2410s(
         run_compiled(yaml_config, line_callback=waiter.callback),
         api_client_connected() as client,
     ):
+        # The first init waits 3.5 s after boot for the module, which sends no frame here
         await wait_or_fail(
             asyncio.gather(setup_done, warning_cleared),
-            5.0,
+            10.0,
             "Init sequence did not finish",
             tx_frames=tx_frames,
         )
 
-        assert tx_frames()[:6] == INIT_TX
+        init = len(INIT_TX)
+        assert tx_frames()[:init] == INIT_TX
         parsed_answers = [
             answer
             for line in waiter.lines
@@ -241,14 +270,15 @@ async def test_uart_mock_ld2410s(
 
         # 7.3 m is between gates 10 and 11: gate 10 is written and 7 m reported
         client.number_command(max_distance_key, 7.3)
-        await waiter.wait_count(TX_LINE, 9, 5.0, "Parameter write not sent")
-        assert tx_frames()[6:9] == WRITE_TX, tx_frames()
-        assert number_states[max_distance_key] == [pytest.approx(7.0)]
+        await waiter.wait_count(TX_LINE, init + 4, 5.0, "Parameter write not sent")
+        assert tx_frames()[init : init + 4] == WRITE_TX, tx_frames()
+        # Shown at once, then again from the read after the write
+        assert number_states[max_distance_key] == [pytest.approx(7.0)] * 2
 
         client.select_command(speed_key, "Fast")
-        await waiter.wait_count(TX_LINE, 12, 5.0, "Response speed write not sent")
-        assert tx_frames()[9:12] == SPEED_WRITE_TX, tx_frames()
-        assert select_states == ["Fast"]
+        await waiter.wait_count(TX_LINE, init + 8, 5.0, "Response speed write not sent")
+        assert tx_frames()[init + 4 : init + 8] == SPEED_WRITE_TX, tx_frames()
+        assert select_states[-1] == "Fast"
 
         start_btn = require_entity(entities, "start_scenario", ButtonInfo)
         client.button_command(start_btn.key)
@@ -266,29 +296,26 @@ async def test_uart_mock_ld2410s(
         # A target 300 cm away, then none: the distance follows the presence
         assert collector.sensor_states["distance"][:2] == [300, 0]
         # Data frames must not restart the init sequence
-        assert len(tx_frames()) == 12, tx_frames()
+        assert len(tx_frames()) == init + 8, tx_frames()
 
         # A rejected write leaves configuration mode and reads the module's values back
-        read_back = waiter.expect("Parameters: gates 0 to 16, no delay 10 s")
+        read_back = waiter.expect("Parameters: gates 0 to 10, no delay 10 s")
         client.number_command(no_delay_key, 20)
         await wait_or_fail(read_back, 5.0, "Values not read back", tx_frames=tx_frames)
 
         async def republished() -> None:
-            while (
-                len(number_states.get(no_delay_key, ())) < 2
-                or len(number_states.get(max_distance_key, ())) < 2
-                or len(select_states) < 2
-            ):
+            while number_states.get(no_delay_key, [None])[-1] != pytest.approx(10):
                 await asyncio.sleep(0.01)
 
         await wait_or_fail(republished(), 5.0, "Read-back values not published")
-        assert tx_frames()[12:15] == REJECTED_WRITE_TX, tx_frames()
-        assert number_states[no_delay_key] == [pytest.approx(20), pytest.approx(10)]
-        assert number_states[max_distance_key] == [
-            pytest.approx(7.0),
-            pytest.approx(11.2),
+        assert tx_frames()[init + 8 : init + 11] == REJECTED_WRITE_TX, tx_frames()
+        assert number_states[no_delay_key][-2:] == [
+            pytest.approx(20),
+            pytest.approx(10),
         ]
-        assert select_states == ["Fast", "Normal"]
+        # The accepted writes stay
+        assert number_states[max_distance_key][-1] == pytest.approx(7.0)
+        assert select_states[-1] == "Fast"
 
 
 @pytest.mark.asyncio
@@ -399,9 +426,15 @@ async def test_uart_mock_ld2410s_link_lost(
     warning_set_after_loss = loop.create_future()
     restarted = loop.create_future()
     config_start_before_loss = 0
+    other_firmware_warned = False
+    error_text_logged = 0
 
     def line_callback(line: str) -> None:
-        nonlocal config_start_before_loss
+        nonlocal config_start_before_loss, other_firmware_warned, error_text_logged
+        if 'The module stopped with "Error State"' in line:
+            error_text_logged += 1
+        if "Firmware 1.2.3 is not 1.1.1" in line:
+            other_firmware_warned = True
         if (frame := _tx_frame(line)) is not None:
             tx_frames.append(frame)
             if frame == CONFIG_START_TX and link_lost.done() and not restarted.done():
@@ -437,7 +470,7 @@ async def test_uart_mock_ld2410s_link_lost(
         api_client_connected() as client,
     ):
         await wait_or_fail(
-            setup_done, 5.0, "Init sequence did not finish", tx_frames=tx_frames
+            setup_done, 10.0, "Init sequence did not finish", tx_frames=tx_frames
         )
 
         await _start_scenario(client, collector)
@@ -448,6 +481,8 @@ async def test_uart_mock_ld2410s_link_lost(
             has_target=collector.binary_states["has_target"],
         )
         assert collector.binary_states["has_target"] == EXPECTED_LINK_PRESENCE
+        assert other_firmware_warned
+        assert PARAMETERS_READ_TX not in tx_frames, tx_frames
 
         lost_at = await wait_or_fail(
             link_lost, 7.0, "No link-lost warning", tx_frames=tx_frames
@@ -465,6 +500,80 @@ async def test_uart_mock_ld2410s_link_lost(
             f"Link declared lost {silence:.2f} s after the last frame"
         )
 
+        assert error_text_logged == 1
+
         # The init sequence starts over with a new config-mode start
         assert config_start_before_loss == 1, tx_frames
         assert tx_frames.count(CONFIG_START_TX) == 2, tx_frames
+
+
+ENGINEERING_MODE_TX = "FD:FC:FB:FA:08:00:7A:00:00:00:02:00:00:00:04:03:02:01"
+LOCK_TX = "FD:FC:FB:FA:08:00:70:00:00:00:11:00:00:00:04:03:02:01"
+UNLOCK_TX = "FD:FC:FB:FA:08:00:70:00:00:00:00:00:00:00:04:03:02:01"
+
+
+@pytest.mark.asyncio
+async def test_uart_mock_ld2410s_engineering(
+    yaml_config: str,
+    run_compiled: RunCompiledFunction,
+    api_client_connected: APIClientConnectedFactory,
+) -> None:
+    """Test the engineering output mode, its restore after a module restart and the state lock actions."""
+    waiter = LineWaiter()
+    setup_done = waiter.expect(re.compile(r"\[ld2410s.*Setup done"))
+
+    def tx_frames() -> list[str]:
+        return [
+            frame for line in waiter.lines if (frame := _tx_frame(line)) is not None
+        ]
+
+    collector = SensorStateCollector(
+        sensor_names=["detection_state", "hold_remaining", "absence_check_progress"]
+    )
+    timers = collector.add_waiter(
+        lambda: bool(collector.sensor_states["absence_check_progress"])
+    )
+
+    async with (
+        run_compiled(yaml_config, line_callback=waiter.callback),
+        api_client_connected() as client,
+    ):
+        await wait_or_fail(
+            setup_done, 10.0, "Init sequence did not finish", tx_frames=tx_frames
+        )
+        entities, _ = await client.list_entities_services()
+        collector.build_key_mapping(entities)
+        await subscribe_after_initial_states(
+            client, entities, on_state=collector.on_state
+        )
+
+        mode_sent = waiter.expect(ENGINEERING_MODE_TX)
+        client.select_command(
+            require_entity(entities, "output_mode", SelectInfo).key, "Engineering"
+        )
+        await waiter.wait(mode_sent, msg="Engineering output mode not sent")
+        await wait_or_fail(
+            timers, 5.0, "No engineering frame read", states=collector.sensor_states
+        )
+        assert collector.sensor_states["hold_remaining"][-1] == pytest.approx(10)
+        assert collector.sensor_states["absence_check_progress"][-1] == pytest.approx(
+            50
+        )
+        assert collector.sensor_states["detection_state"][-1] == pytest.approx(2)
+
+        restarted = waiter.expect("Module back in minimal output, setting it up again")
+        mode_again = waiter.expect(ENGINEERING_MODE_TX)
+        setup_again = waiter.expect(re.compile(r"\[ld2410s.*Setup done"))
+        client.button_command(
+            require_entity(entities, "start_scenario", ButtonInfo).key
+        )
+        await waiter.wait(restarted, timeout=6.0, msg="Module restart not seen")
+        await waiter.wait(
+            mode_again, msg="Output mode not sent again after the restart"
+        )
+        await waiter.wait(setup_again, msg="The init after the restart did not finish")
+
+        for button, frame in (("lock_state", LOCK_TX), ("unlock_state", UNLOCK_TX)):
+            written = waiter.expect(frame)
+            client.button_command(require_entity(entities, button, ButtonInfo).key)
+            await waiter.wait(written, msg=f"{button} did not write the state lock")
