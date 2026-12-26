@@ -232,6 +232,12 @@ def _validate_config(config: ConfigType) -> ConfigType:
     return config
 
 
+def _require_plain_http(config: ConfigType) -> ConfigType:
+    # AsyncStreamResponse answers 501 on an HTTPS server.
+    web_server_idf.require_plain_http(DOMAIN)
+    return config
+
+
 WEB_EXPORT_SCHEMA = cv.All(
     cv.Schema(
         {
@@ -241,6 +247,7 @@ WEB_EXPORT_SCHEMA = cv.All(
         }
     ),
     cv.requires_component("web_server"),
+    _require_plain_http,
 )
 
 COLUMN_SCHEMA = cv.Schema(
@@ -357,8 +364,6 @@ def _final_validate(config: ConfigType) -> None:
     # The engine reads and writes through the C library.
     require_vfs_path(config[CONF_FILESYSTEM_ID])
     if CONF_WEB_EXPORT in config:
-        # AsyncStreamResponse answers 501 on an HTTPS server.
-        web_server_idf.require_plain_http(DOMAIN)
         web_server_base.add_httpd_clients(1, DOMAIN)
     if (
         not config[CONF_REQUIRE_TIME]
