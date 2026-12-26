@@ -30,15 +30,28 @@ class OneWireDevice {
 
   uint64_t address_{0};
   uint8_t index_{INDEX_NOT_SET};
+  bool ambiguous_reported_{false};
   OneWireBus *bus_{nullptr};  ///< pointer to OneWireBus instance
 
   /// @brief find an address if necessary
   /// should be called from setup
-  bool check_address_or_index_();
+  /// @param find_late the driver calls find_late_address_() if this fails
+  bool check_address_or_index_(bool find_late = false);
+
+  /// @brief find an address after boot, for a device that was missing in setup
+  /// Needs check_address_or_index_(true) in setup. Call it on each update while the address is 0. It starts a search in
+  /// the background at a limited rate, so a device that is found gets its address on a later call.
+  bool find_late_address_();
 
   /// @brief send command on the bus
   /// @param cmd command to send
   bool send_command_(uint8_t cmd);
+
+  /// @brief take the address from the devices found so far, without logging a failure
+  bool select_address_();
+
+  /// @brief log once that there are several devices and no index
+  void report_ambiguous_();
 };
 
 }  // namespace esphome::one_wire
