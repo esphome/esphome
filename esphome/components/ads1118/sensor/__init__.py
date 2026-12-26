@@ -3,6 +3,8 @@ from esphome.components import sensor, voltage_sampler
 from esphome.components.ads1xxx import MUX_GAIN_SCHEMA, mux_gain_bits
 import esphome.config_validation as cv
 from esphome.const import CONF_TYPE
+from esphome.core import ID
+import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 from .. import ADS1118, CONF_ADS1118_ID, ads1118_ns
@@ -45,6 +47,15 @@ CONFIG_SCHEMA = cv.typed_schema(
     },
     default_type=TYPE_ADC,
 )
+
+
+def measures_voltage(sensor_id: ID) -> bool:
+    """False for a ``type: temperature`` sensor, whose ``sample()`` is in degC.
+
+    For final validation by a component that takes an ADS1118 sensor as its
+    voltage sampler.
+    """
+    return fv.get_declaring_config(sensor_id)[CONF_TYPE] != TYPE_TEMPERATURE
 
 
 async def to_code(config: ConfigType) -> None:
