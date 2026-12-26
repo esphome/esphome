@@ -27,6 +27,17 @@ namespace esphome::uart {
 
 ESPHOME_LOG_TAG(TAG, "uart");
 
+static bool *get_reserved_uart_nums() {
+  static bool reserved_uart_nums[SOC_UART_NUM] = {};
+  return reserved_uart_nums;
+}
+
+void reserve_uart_num(uint8_t uart_num) {
+  if (uart_num < SOC_UART_NUM) {
+    get_reserved_uart_nums()[uart_num] = true;
+  }
+}
+
 /// Check if a pin number matches one of the default UART0 GPIO pins.
 /// These pins may have residual IOMUX state from the ROM bootloader that
 /// must be cleared before UART reconfiguration.
@@ -144,29 +155,43 @@ void IDFUARTComponent::setup() {
 
 #ifdef USE_LOGGER_USB_CDC
   if (logger::global_logger->get_uart() == logger::UART_SELECTION_USB_CDC) {
-    // this is not a hardware UART, ignore it
     logger_uses_hardware_uart = false;
   }
 #endif  // USE_LOGGER_USB_CDC
 
 #ifdef USE_LOGGER_USB_SERIAL_JTAG
   if (logger::global_logger->get_uart() == logger::UART_SELECTION_USB_SERIAL_JTAG) {
-    // this is not a hardware UART, ignore it
     logger_uses_hardware_uart = false;
   }
 #endif  // USE_LOGGER_USB_SERIAL_JTAG
 
-  if (logger_uses_hardware_uart && logger::global_logger->get_baud_rate() > 0 &&
-      logger::global_logger->get_uart_num() == next_uart_num) {
+  const bool logger_uart_in_use = logger_uses_hardware_uart && logger::global_logger->get_baud_rate() > 0;
+  const uint8_t logger_uart_num = logger::global_logger->get_uart_num();
+#endif  // USE_LOGGER
+
+  // Skip UARTs reserved by other components and the logger UART.
+  while (next_uart_num < SOC_UART_NUM) {
+    bool uart_reserved = get_reserved_uart_nums()[next_uart_num];
+
+#ifdef USE_LOGGER
+    if (logger_uart_in_use && logger_uart_num == next_uart_num) {
+      uart_reserved = true;
+    }
+#endif  // USE_LOGGER
+
+    if (!uart_reserved) {
+      break;
+    }
+
     next_uart_num++;
   }
-#endif  // USE_LOGGER
 
   if (next_uart_num >= SOC_UART_NUM) {
     ESP_LOGW(TAG, "Maximum number of UART components created already");
     this->mark_failed();
     return;
   }
+
   this->uart_num_ = static_cast<uart_port_t>(next_uart_num++);
 
   size_t fifo_len = hw_fifo_len(this->uart_num_);
@@ -177,6 +202,7 @@ void IDFUARTComponent::setup() {
     ESP_LOGW(TAG, "rx_buffer_size is too small, must be greater than %zu", fifo_len);
     this->rx_buffer_size_ = fifo_len * 2;
   }
+
   // Above the FIFO size the RX full interrupt never fires; on the LP UART even the 10 ms default can pass it.
   this->rx_full_threshold_ = std::min(this->rx_full_threshold_, max_rx_threshold(this->uart_num_));
 
