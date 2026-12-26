@@ -1,4 +1,5 @@
 #include "one_wire_bus.h"
+#include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 
 namespace esphome::one_wire {
@@ -48,14 +49,75 @@ void OneWireBus::search() {
     address = this->search_int();
     if (address == 0)
       break;
-    auto *address8 = reinterpret_cast<uint8_t *>(&address);
-    if (crc8(address8, 7) != address8[7]) {
-      char hex_buf[17];
-      ESP_LOGW(TAG, "Dallas device 0x%s has invalid CRC.", format_hex_to(hex_buf, address));
-    } else {
+    if (check_address_crc(address))
       this->devices_.push_back(address);
-    }
   }
+}
+
+bool OneWireBus::check_address_crc(uint64_t address) {
+  auto *address8 = reinterpret_cast<uint8_t *>(&address);
+  if (crc8(address8, 7) == address8[7])
+    return true;
+  char hex_buf[17];
+  ESP_LOGW(TAG, "Dallas device 0x%s has invalid CRC.", format_hex_to(hex_buf, address));
+  return false;
+}
+
+void OneWireBus::search_again(uint32_t now) {
+  if (this->is_searching() || this->devices_.size() >= this->expected_count_ || !this->search_again_limit_.allow(now))
+    return;
+  this->known_count_ = this->devices_.size();
+  this->start_search_pass_(SearchPass::FIRST);
+}
+
+void OneWireBus::start_search_pass_(SearchPass pass) {
+  this->search_pass_ = pass;
+  this->search_position_ = 0;
+  this->reset_search();
+  this->schedule_search_step_();
+}
+
+void OneWireBus::schedule_search_step_() {
+  App.scheduler.set_timeout(this, 0, [this] { this->search_step_(); });
+}
+
+void OneWireBus::search_step_() {
+  const SearchResult result = this->search_next_device_();
+  if (result == SearchResult::MORE) {
+    this->schedule_search_step_();
+    return;
+  }
+  const size_t count = this->devices_.size();
+  // search_int() also returns 0 when a transfer failed, so a short result can look complete. Search twice.
+  if (result == SearchResult::DONE && this->search_pass_ == SearchPass::FIRST && count != this->known_count_) {
+    this->first_pass_count_ = count;
+    this->start_search_pass_(SearchPass::CONFIRM);
+    return;
+  }
+  if (result == SearchResult::FAILED || count != this->first_pass_count_)
+    this->devices_.erase(this->devices_.begin() + this->known_count_, this->devices_.end());
+  this->search_pass_ = SearchPass::NONE;
+}
+
+OneWireBus::SearchResult OneWireBus::search_next_device_() {
+  if (!this->reset_())
+    return SearchResult::FAILED;
+  this->write8(ONE_WIRE_ROM_SEARCH);
+  const uint64_t address = this->search_int();
+  if (address == 0)
+    return this->search_position_ < this->devices_.size() ? SearchResult::FAILED : SearchResult::DONE;
+  // A device that is left out would shift the ones behind it
+  if (!check_address_crc(address))
+    return SearchResult::FAILED;
+  if (this->search_position_ == this->devices_.size()) {
+    this->devices_.push_back(address);
+  } else if (this->devices_[this->search_position_] != address) {
+    ESP_LOGW(TAG, "Search result does not match the known devices, adding none. "
+                  "A restart may assign indexes to other devices");
+    return SearchResult::FAILED;
+  }
+  // Nobody waits for a device behind the last expected one
+  return ++this->search_position_ == this->expected_count_ ? SearchResult::DONE : SearchResult::MORE;
 }
 
 bool OneWireBus::skip() {

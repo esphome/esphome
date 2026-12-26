@@ -2,11 +2,19 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
+#include <algorithm>
+#include <iterator>
+
 namespace esphome::dallas_temp {
 
 ESPHOME_LOG_TAG(TAG, "dallas.temp.sensor");
 
 static constexpr uint32_t CONVERSION_TIMEOUT_ID = 0;
+
+// Copying the scratch pad to the EEPROM takes up to 10 ms, the sensor must not be disturbed meanwhile
+static constexpr uint32_t EEPROM_WRITE_MS = 20;
+
+static constexpr uint8_t RESOLUTION_MASK = 0x60;  // In the configuration register
 
 static const uint8_t DALLAS_MODEL_DS18S20 = 0x10;
 static const uint8_t DALLAS_MODEL_DS18B20 = 0x28;
@@ -40,9 +48,30 @@ void DallasTemperatureSensor::dump_config() {
 }
 
 void DallasTemperatureSensor::update() {
-  if (this->address_ == 0)
-    return;
+  if (this->address_ == 0) {
+    if (!this->find_late_address_()) {
+      this->status_set_warning(LOG_STR("no sensor selected"));
+      this->publish_state(NAN);
+      return;
+    }
+    char address_buf[format_hex_prefixed_size(sizeof(uint64_t))];
+    ESP_LOGI(TAG, "'%s': Found sensor %s", LOG_STR_ARG(this->get_log_name()),
+             format_hex_prefixed_to(address_buf, this->address_));
+  }
 
+  if (this->configured_) {
+    this->start_conversion_();
+    return;
+  }
+  // The sensor did not answer in setup()
+  if (!this->configure_()) {
+    this->publish_state(NAN);
+    return;
+  }
+  this->set_timeout(CONVERSION_TIMEOUT_ID, EEPROM_WRITE_MS, [this] { this->start_conversion_(); });
+}
+
+void DallasTemperatureSensor::start_conversion_() {
   this->status_clear_warning();
 
   this->send_command_(DALLAS_COMMAND_START_CONVERSION);
@@ -73,17 +102,19 @@ bool DallasTemperatureSensor::read_scratch_pad_() {
 }
 
 void DallasTemperatureSensor::setup() {
-  if (!this->check_address_or_index_())
-    return;
-  if (!this->read_scratch_pad_())
-    return;
-  if (!this->check_scratch_pad_())
-    return;
+  if (this->check_address_or_index_(true))
+    this->configure_();
+}
+
+bool DallasTemperatureSensor::configure_() {
+  if (!this->read_scratch_pad_() || !this->check_scratch_pad_())
+    return false;
 
   if ((this->address_ & 0xff) == DALLAS_MODEL_DS18S20) {
     // DS18S20 doesn't support resolution.
     ESP_LOGW(TAG, "DS18S20 doesn't support setting resolution");
-    return;
+    this->configured_ = true;
+    return true;
   }
 
   uint8_t res;
@@ -103,23 +134,39 @@ void DallasTemperatureSensor::setup() {
       break;
   }
 
-  if (this->scratch_pad_[4] == res)
-    return;
-  this->scratch_pad_[4] = res;
-
-  if (this->send_command_(DALLAS_COMMAND_WRITE_SCRATCH_PAD)) {
+  // Only the resolution bits, the other ones differ between models
+  if (((this->scratch_pad_[4] ^ res) & RESOLUTION_MASK) != 0) {
+    if (!this->send_command_(DALLAS_COMMAND_WRITE_SCRATCH_PAD)) {
+      this->status_set_warning(LOG_STR("setting resolution failed"));
+      return false;
+    }
     this->bus_->write8(this->scratch_pad_[2]);  // high alarm temp
     this->bus_->write8(this->scratch_pad_[3]);  // low alarm temp
-    this->bus_->write8(this->scratch_pad_[4]);  // resolution
-  }
+    this->bus_->write8(res);
 
-  // write value to EEPROM
-  this->send_command_(DALLAS_COMMAND_COPY_SCRATCH_PAD);
+    // The bus does not report a lost write
+    if (!this->read_scratch_pad_() || !this->check_scratch_pad_())
+      return false;
+    if (((this->scratch_pad_[4] ^ res) & RESOLUTION_MASK) == 0) {
+      // write value to EEPROM
+      this->send_command_(DALLAS_COMMAND_COPY_SCRATCH_PAD);
+    } else {
+      // It can still measure, but it needs the time for its own resolution
+      this->resolution_ = 9 + ((this->scratch_pad_[4] & RESOLUTION_MASK) >> 5);
+      ESP_LOGW(TAG, "'%s': The sensor did not accept the resolution, using %u bits", LOG_STR_ARG(this->get_log_name()),
+               this->resolution_);
+    }
+  }
+  this->configured_ = true;
+  return true;
 }
 
 bool DallasTemperatureSensor::check_scratch_pad_() {
   const uint8_t crc = crc8(this->scratch_pad_, 8);
-  const bool chksum_validity = (crc == this->scratch_pad_[8]);
+  // A shorted data line reads as zeros, and their checksum is zero, too. Byte 5 of a sensor is 0xFF.
+  const bool all_zeros = std::all_of(std::begin(this->scratch_pad_), std::end(this->scratch_pad_),
+                                     [](uint8_t value) { return value == 0; });
+  const bool chksum_validity = !all_zeros && crc == this->scratch_pad_[8];
 
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
   char hex_buf[format_hex_pretty_size(sizeof(this->scratch_pad_))];
