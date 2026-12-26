@@ -11,11 +11,18 @@
 
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <unistd.h>
 #include <fcntl.h>
 #include <termios.h>
 #include <sys/ioctl.h>
+#ifdef __linux__
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
+#endif
 
 #ifdef USE_LOGGER
 #include "esphome/components/logger/logger.h"
@@ -92,6 +99,18 @@ speed_t get_baud(int baud) {
       return B0;
   }
 #endif
+}
+
+// A missing attribute reads as an empty string, or 0
+std::string read_attribute(const std::filesystem::path &path) {
+  std::ifstream file(path);
+  std::string value;
+  std::getline(file, value);
+  return value;
+}
+
+uint32_t read_number(const std::filesystem::path &path, int base) {
+  return strtoul(read_attribute(path).c_str(), nullptr, base);
 }
 
 }  // namespace
@@ -309,6 +328,61 @@ int HostUartComponent::get_modem_bits_() const {
     ioctl(this->file_descriptor_, TIOCMGET, &bits);
   }
   return bits;
+}
+
+bool HostUartComponent::is_connected() {
+  if (this->file_descriptor_ == -1) {
+    return false;
+  }
+  // The descriptor outlives a removed device, but every call on it then fails. A port that
+  // is not a terminal, such as /dev/null, fails with ENOTTY and is still there.
+  struct termios options;
+  return tcgetattr(this->file_descriptor_, &options) == 0 || (errno != EIO && errno != ENXIO && errno != ENODEV);
+}
+
+bool HostUartComponent::get_usb_info(HostUsbInfo &info) const {
+#ifdef __linux__
+  // Look the port up by device number: its path may be a symlink, or a device node that a
+  // container runtime gave another name than the kernel's
+  struct stat status;
+  if (fstat(this->file_descriptor_, &status) != 0) {
+    return false;
+  }
+  char link[48];
+  snprintf(link, sizeof(link), "/sys/dev/char/%u:%u/device", major(status.st_rdev), minor(status.st_rdev));
+  std::error_code ec;
+  const std::filesystem::path directory = std::filesystem::canonical(link, ec);
+  return !ec && read_usb_info(directory.string(), info);
+#else
+  return false;
+#endif
+}
+
+bool read_usb_info(const std::string &port_directory, HostUsbInfo &info) {
+  namespace fs = std::filesystem;
+  const fs::path port(port_directory);
+  std::error_code ec;
+  // A CDC ACM port belongs directly to its USB interface; the USB serial drivers put a
+  // port device in between
+  fs::path interface = port;
+  while (!fs::exists(interface / "bInterfaceNumber", ec)) {
+    if (!interface.has_relative_path()) {
+      return false;
+    }
+    interface = interface.parent_path();
+  }
+  const fs::path device = interface.parent_path();
+  info.vendor_id = read_number(device / "idVendor", 16);
+  info.product_id = read_number(device / "idProduct", 16);
+  info.bcd_device = read_number(device / "bcdDevice", 16);
+  info.interface_number = read_number(interface / "bInterfaceNumber", 16);
+  info.interface_class = read_number(interface / "bInterfaceClass", 16);
+  info.port_number = read_number(port / "port_number", 10);
+  info.interface_description = read_attribute(interface / "interface");
+  info.manufacturer = read_attribute(device / "manufacturer");
+  info.product = read_attribute(device / "product");
+  info.serial_number = read_attribute(device / "serial");
+  return true;
 }
 
 void HostUartComponent::update_error_(const std::string &error) {
