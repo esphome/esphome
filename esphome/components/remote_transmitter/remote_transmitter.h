@@ -54,9 +54,6 @@ class RemoteTransmitterComponent final : public remote_base::RemoteTransmitterBa
 
   void dump_config() override;
 
-  // transmitter setup must run after receiver setup to allow the same GPIO to be used by both
-  float get_setup_priority() const override { return setup_priority::DATA - 1; }
-
   void set_carrier_duty_percent(uint8_t carrier_duty_percent) { this->carrier_duty_percent_ = carrier_duty_percent; }
 
   void digital_write(bool value);
@@ -166,7 +163,9 @@ class RemoteTransmitterComponent final : public remote_base::RemoteTransmitterBa
 #if defined(USE_ESP32) && SOC_RMT_SUPPORTED
   // log the failed RMT call and mark the component failed
   void fail_(esp_err_t error, const LogString *reason);
-  // false, after firing both triggers, when the channel is not set up yet or setup failed
+  // set the channel up on first use, which can be before setup(), such as a transmit from on_boot
+  bool ensure_setup_();
+  // false, after firing both triggers, when setup failed
   bool can_send_();
   void configure_rmt_();
   void wait_for_rmt_();
