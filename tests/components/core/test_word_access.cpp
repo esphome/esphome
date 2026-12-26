@@ -31,6 +31,61 @@ TEST(WordAccess, CopyInAndOutOfAnyType) {
   EXPECT_EQ(memcmp(&back, &item, sizeof(Item)), 0);
 }
 
+struct PaddingCase {
+  uintptr_t addr;
+  size_t padding;
+};
+
+class WordPadding : public ::testing::TestWithParam<PaddingCase> {};
+
+TEST_P(WordPadding, ReachesTheNextWord) {
+  const auto [addr, padding] = GetParam();
+  EXPECT_EQ(word_only_internal::word_padding(addr), padding);
+}
+
+INSTANTIATE_TEST_SUITE_P(Addresses, WordPadding,
+                         ::testing::Values(PaddingCase{0x40106b68, 0}, PaddingCase{0x40106b69, 3},
+                                           PaddingCase{0x40106b6a, 2}, PaddingCase{0x40106b6b, 1}));
+
+struct TailBytesCase {
+  uintptr_t start;
+  uintptr_t end;
+  size_t bytes;
+};
+
+class TailBytes : public ::testing::TestWithParam<TailBytesCase> {};
+
+TEST_P(TailBytes, IsZeroOnceTheCodeReachesTheEnd) {
+  const auto [start, end, bytes] = GetParam();
+  EXPECT_EQ(word_only_internal::tail_bytes(start, end), bytes);
+}
+
+INSTANTIATE_TEST_SUITE_P(Bounds, TailBytes,
+                         ::testing::Values(TailBytesCase{0x40106b68, 0x40108000, 0x1498},
+                                           TailBytesCase{0x40108000, 0x40108000, 0},
+                                           // A testing-mode link can put the code past MMU_IRAM_SIZE
+                                           TailBytesCase{0x40108100, 0x40108000, 0}));
+
+TEST(WordOnlyBump, TakesBlocksInOrderUntilTheEnd) {
+  char tail[0x100];
+  char *next = tail;
+  EXPECT_EQ(word_only_internal::bump(next, sizeof(tail), 0x80), tail);
+  EXPECT_EQ(word_only_internal::bump(next, sizeof(tail) - 0x80, 0x80), tail + 0x80);
+  // Nothing left: the caller falls back to DRAM, and the tail stays where it was
+  EXPECT_EQ(word_only_internal::bump(next, 0, 4), nullptr);
+  EXPECT_EQ(next, tail + sizeof(tail));
+}
+
+TEST(WordOnlyBump, RefusesABlockLargerThanTheRest) {
+  char tail[8];
+  char *next = tail;
+  EXPECT_EQ(word_only_internal::bump(next, sizeof(tail), 12), nullptr);
+  EXPECT_EQ(next, tail);
+  EXPECT_EQ(word_only_internal::bump(next, sizeof(tail), 8), tail);
+}
+
+TEST(WordOnlyIram, NoTailOffTheEsp8266) { EXPECT_EQ(word_only_iram_free(), 0u); }
+
 // Every count around the unroll by four and its remainder, then one past the buffer end that must stay untouched
 class WordCopyCount : public ::testing::TestWithParam<size_t> {
  protected:
