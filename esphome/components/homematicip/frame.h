@@ -22,15 +22,17 @@ enum class Content : uint8_t {
 };
 
 /// A frame as the radio sends it, except for the scrambling. It has 3 bytes of flags, the source and the destination.
-/// An encrypted frame goes on with a counter and an integrity code. The payload is last. An acknowledgement is only the
-/// source and the destination of the acknowledged frame.
+/// An encrypted frame goes on with a counter and an integrity code. The payload is last. An acknowledgement is only its
+/// destination and its source, as in the acknowledged frame.
 class Frame {
  public:
   static constexpr size_t MAX_SIZE = 61;
 
   Frame() = default;
   static Frame acknowledgement(const Frame &frame);
-  static Frame plain(uint32_t source, uint32_t destination, Content content, std::span<const uint8_t> payload);
+  static Frame plain(uint32_t source, uint32_t destination, Content content, std::span<const uint8_t> payload) {
+    return Frame(static_cast<uint8_t>(content), source, destination, HEADER_SIZE, payload);
+  }
   static Frame encrypted(uint32_t source, uint32_t destination, Content content, std::span<const uint8_t> payload,
                          uint32_t counter, const Key &network_key);
 
@@ -46,8 +48,8 @@ class Frame {
   /// The sender also acknowledges the frame it received before, instead of sending an acknowledgement of its own.
   bool acknowledges() const { return (this->data_[1] & FLAG_ACKNOWLEDGES) != 0; }
   Content content() const { return static_cast<Content>(this->data_[0] & CONTENT_MASK); }
-  uint32_t source() const { return this->address_(this->is_acknowledgement() ? 0 : 3); }
-  uint32_t destination() const { return this->address_(this->is_acknowledgement() ? 3 : 6); }
+  uint32_t source() const { return this->address_(3); }
+  uint32_t destination() const { return this->address_(this->is_acknowledgement() ? 0 : 6); }
   uint32_t counter() const { return encode_value<uint32_t>(&this->data_[COUNTER_OFFSET]); }
   std::span<const uint8_t> payload() const;
 

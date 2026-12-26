@@ -9,6 +9,7 @@ from esphome.components.packet_interface import (
     CONF_MAX_PACKET_SIZE,
     CONF_PACKET_INTERFACE,
     PacketInterface,
+    interface_has_layer,
     interface_layers,
 )
 from esphome.components.packet_interface.layers import CONF_ADDRESSING, STACK_ORDER
@@ -33,18 +34,20 @@ CONF_HOMEMATICIP_DEVICE_ID = "homematicip_device_id"
 CONF_NETWORK_KEY = "network_key"
 
 MAX_DEVICES = 255
-# The type that they send when they ask to be paired, and the channel that reports the relay
-MODELS = {"bosch-light-control": (355, 3), "hmip-bsm": (288, 3)}
 MAX_PACKET_SIZE = 61
+# The type of a device, which the log shows when it asks to be paired, and the channel that reports its state
+MODELS = {
+    "bosch-light-control": (355, 3),
+}
 
 homematicip_ns = cg.esphome_ns.namespace("homematicip")
 HomematicIP = homematicip_ns.class_("HomematicIP", cg.Component)
 Device = homematicip_ns.class_("Device")
+Status = homematicip_ns.struct("Status")
 
-# Tells the entity of a device its level, from 0 to 200
-LEVEL_PUBLISHER = cg.HubFunction(
-    "level", cg.void, [(cg.uint8, "level")], define="USE_HOMEMATICIP_LEVEL_PUBLISHER"
-)
+DEVICE_SCHEMA = {cv.GenerateID(CONF_HOMEMATICIP_DEVICE_ID): cv.use_id(Device)}
+STATUS_PUBLISHER = cg.HubFunction("status", cg.bool_, [(Status.const_ref(), "status")])
+STATUS = STATUS_PUBLISHER.param("status")
 _register_device = cg.slot_list("HOMEMATICIP_DEVICE_COUNT", "register_device", DOMAIN)
 
 
@@ -76,10 +79,12 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 def _final_validate(config: ConfigType) -> None:
-    link = interface_layers(config[CONF_PACKET_INTERFACE])
-    layers = {CONF_ADDRESSING, *(kind.key for kind in STACK_ORDER)}
+    interface = config[CONF_PACKET_INTERFACE]
+    layers = (CONF_ADDRESSING, *(kind.key for kind in STACK_ORDER))
     # The id can also be that of an addressing peer, which has no size
-    if layers & link.keys() or link.get(CONF_MAX_PACKET_SIZE, 0) < MAX_PACKET_SIZE:
+    size = interface_layers(interface).get(CONF_MAX_PACKET_SIZE, 0)
+    has_layer = any(interface_has_layer(interface, layer) for layer in layers)
+    if has_layer or size < MAX_PACKET_SIZE:
         raise cv.Invalid(
             f"Homematic IP needs a '{CONF_MAX_PACKET_SIZE}' of at least {MAX_PACKET_SIZE} and no layers such as '{CONF_ADDRESSING}'",
             path=[CONF_PACKET_INTERFACE],
@@ -101,9 +106,8 @@ async def to_code(config: ConfigType) -> None:
     )
     for device in config[CONF_DEVICES]:
         device_address = HexInt(address + device[CONF_NUMBER])
-        var = cg.new_Pvariable(
-            device[CONF_ID], device_address, *MODELS[device[CONF_MODEL]]
-        )
+        type_, channel = MODELS[device[CONF_MODEL]]
+        var = cg.new_Pvariable(device[CONF_ID], device_address, type_, channel)
         cg.add(_register_device(hub, var))
 
 

@@ -35,7 +35,7 @@ homematicip:
       model: bosch-light-control
     - id: homematicip_other_light
       number: 2
-      model: HmIP-BSM
+      model: Bosch-Light-Control
 
 switch:
   - platform: homematicip

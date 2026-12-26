@@ -3,7 +3,6 @@
 #include <algorithm>
 
 #include "esphome/components/aes_ccm/aes_ccm.h"
-#include "esphome/core/helpers.h"
 
 namespace esphome::homematicip {
 
@@ -33,10 +32,6 @@ Frame Frame::acknowledgement(const Frame &frame) {
   put_be24(put_be24(result.data_.data(), frame.source()), frame.destination());
   result.size_ = ACKNOWLEDGEMENT_SIZE;
   return result;
-}
-
-Frame Frame::plain(uint32_t source, uint32_t destination, Content content, std::span<const uint8_t> payload) {
-  return Frame(static_cast<uint8_t>(content), source, destination, HEADER_SIZE, payload);
 }
 
 Frame Frame::encrypted(uint32_t source, uint32_t destination, Content content, std::span<const uint8_t> payload,
