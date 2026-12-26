@@ -1,0 +1,4 @@
+psram:
+
+packages:
+  usb_uvc: !include common.yaml

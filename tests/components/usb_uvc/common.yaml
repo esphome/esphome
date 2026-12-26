@@ -1,0 +1,8 @@
+usb_uvc:
+  name: USB Camera
+  vid: 0x046D
+  pid: 0x0990
+  resolution: 640x480
+  framerate: 15 fps
+  idle_framerate: 0.1 fps
+  frame_buffer_count: 3

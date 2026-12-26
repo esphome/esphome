@@ -761,6 +761,7 @@ esphome/components/usb_audio/* @ab-tools
 esphome/components/usb_cdc_acm/* @kbx81
 esphome/components/usb_host/* @clydebarrow
 esphome/components/usb_uart/* @clydebarrow
+esphome/components/usb_uvc/* @martijnbuts
 esphome/components/valve/* @esphome/core
 esphome/components/vbus/* @labodj @ssieb
 esphome/components/veml3235/* @kbx81
