@@ -576,6 +576,9 @@
 #define USE_TOUCHSCREEN_TOUCH_TRIGGER
 #define USE_TOUCHSCREEN_UPDATE_TRIGGER
 #define USE_TPS65185_TEMPERATURE
+#define USE_TSDB_AGGREGATES
+#define USE_TSDB_DUMP
+#define USE_TSDB_WEB_EXPORT
 #define USE_TTP229_BSF_CHANNELS_PUBLISHER
 #define USE_TTP229_LSF_CHANNELS_PUBLISHER
 #define USE_TUYA_DUMP_PUBLISHER
@@ -1358,6 +1361,11 @@
 #define ESPHOME_MAX_USB_CDC_INSTANCES 1
 
 // Keep clang-tidy happy.
+
+// Emitted by the tsdb code generator from the configured column count.
+#ifndef TSDB_COLUMN_COUNT
+#define TSDB_COLUMN_COUNT 1
+#endif
 
 // The real value comes from lvgl/gradient.py, which works it out from the configuration. The
 // largest it uses is set here so that static analysis sees every gradient in the component,
