@@ -6,6 +6,7 @@
 #include "esphome/core/log.h"
 #ifdef USE_USB_HOST_FULL_SPEED_ONLY
 #include "hal/usb_dwc_ll.h"
+#include "soc/usb_utmi_struct.h"
 
 // espressif/usb's usb_host_config_t.fsls_only needs USB DWC HAL support that ESP-IDF 6.1.1 lacks (it arrives in
 // 6.1.2; switch to it then). HCFG.FSLSSupp only sticks once the core is in host mode, and every core reset (install,
@@ -54,6 +55,11 @@ void USBHost::setup() {
     this->mark_failed();
     return;
   }
+#ifdef USE_USB_HOST_FULL_SPEED_ONLY
+  // Lets the high-speed PHY send the preamble that a full-speed hub needs to pass a packet on to a low-speed device.
+  // ESP-IDF leaves it off, so such a device fails its first transfer (espressif/esp-usb#689).
+  USB_UTMI.fc_06.pre_hphy_lsie = 1;
+#endif
 }
 
 #ifdef USE_USB_HOST_JTAG_PORT
