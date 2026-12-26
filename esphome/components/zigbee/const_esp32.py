@@ -13,6 +13,7 @@ SCALE = "scale"
 KEY_ZIGBEE_EP = "zigbee_ep"
 KEY_ZIGBEE_EP_NO_NUM = "zigbee_ep_no_num"
 KEY_ZIGBEE_FIRST_EP_CL = "zigbee_first_ep_cl"
+KEY_ZIGBEE_REPORTS = "reports"
 
 DEVICE_ID = {
     "ON_OFF_SWITCH": cg.RawExpression("EZB_ZHA_ON_OFF_SWITCH_DEVICE_ID"),
