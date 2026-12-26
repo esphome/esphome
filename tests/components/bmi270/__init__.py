@@ -11,6 +11,9 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         # The update test reads INT_STATUS_0 with and without the BMM150 burst in front
         cg.add_define("USE_BMI270_BMM150")
         cg.add_define("USE_BMI270_FEATURE_STATUS")
+        # The tap test reports taps from INT_STATUS_0 and ORIENT_ACT
+        cg.add_define("USE_MOTION_TAP")
+        cg.add_define("USE_MOTION_TRIPLE_TAP")
 
     manifest.to_code = to_code_testing
     # bmi270 declares i2c on its motion platform, which the harness does not walk
