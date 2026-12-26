@@ -17,7 +17,13 @@ def test_yaw1f_model_emits_its_define(
 
 
 @pytest.mark.parametrize(
-    "define", ["USE_GREE_YAW1F", "USE_GREE_YAA1FB8", "USE_GREE_IFEEL"]
+    "define",
+    [
+        "USE_GREE_YAW1F",
+        "USE_GREE_YAA1FB8",
+        "USE_GREE_IFEEL",
+        "USE_GREE_TRANSMIT_DEBOUNCE",
+    ],
 )
 def test_other_models_leave_the_define_out(
     generate_main: Callable[[Path], str],
@@ -49,3 +55,12 @@ def test_transmit_only_config_leaves_the_receiver_out(
     defines = {define.name for define in CORE.defines}
     assert "USE_GREE_RECEIVER" not in defines
     assert "USE_GREE_FEATURE_SWITCH" not in defines
+
+
+def test_transmit_debounce_emits_define_and_setter(
+    generate_main: Callable[[Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    main_cpp = generate_main(component_config_path("transmit_debounce.yaml"))
+    assert "USE_GREE_TRANSMIT_DEBOUNCE" in {define.name for define in CORE.defines}
+    assert "set_transmit_debounce(true);" in main_cpp

@@ -28,6 +28,7 @@ MODELS = Model.options(
 
 CONF_IFEEL = "ifeel"
 CONF_IFEEL_INTERVAL = "ifeel_interval"
+CONF_TRANSMIT_DEBOUNCE = "transmit_debounce"
 
 
 def _validate_ifeel(config: ConfigType) -> ConfigType:
@@ -59,6 +60,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_IFEEL_INTERVAL): cv.time_period_range(
                 cv.positive_time_period_seconds, min="30s", max="9min"
             ),
+            cv.Optional(CONF_TRANSMIT_DEBOUNCE, default=False): cv.boolean,
         }
     ),
     _validate_ifeel,
@@ -81,3 +83,6 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_ifeel_interval(interval.total_seconds))
     if remote_base.CONF_RECEIVER_ID in config:
         cg.add_define("USE_GREE_RECEIVER")
+    if config[CONF_TRANSMIT_DEBOUNCE]:
+        cg.add_define("USE_GREE_TRANSMIT_DEBOUNCE")
+        cg.add(var.set_transmit_debounce(True))

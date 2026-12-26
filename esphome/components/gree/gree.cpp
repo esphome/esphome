@@ -17,6 +17,11 @@ static constexpr remote_base::BitTimings GREE_BIT_TIMINGS{
 static constexpr uint16_t GREE_FRAME_TIMINGS = 139;
 static constexpr uint16_t GREE_REPORT_TIMINGS = 35;
 
+#ifdef USE_GREE_TRANSMIT_DEBOUNCE
+static constexpr uint32_t TRANSMIT_DEBOUNCE_TIMEOUT_ID = 0;
+static constexpr uint32_t TRANSMIT_DEBOUNCE_MS = 100;
+#endif
+
 static constexpr uint8_t GREE_SWING_AUTO_MASK = 0x40;
 #if defined(USE_GREE_YAW1F) || defined(USE_GREE_YAA1FB8)
 // The fixed message YAW1F sends second and YAA1FB8 third: 00 00 00 A0 | 00 00 00 A0.
@@ -757,6 +762,17 @@ void GreeClimate::control(const climate::ClimateCall &call) {
 }
 
 void GreeClimate::transmit_state() {
+#ifdef USE_GREE_TRANSMIT_DEBOUNCE
+  if (this->transmit_debounce_) {
+    ESP_LOGV(TAG, "Debouncing transmit of state");
+    this->set_timeout(TRANSMIT_DEBOUNCE_TIMEOUT_ID, TRANSMIT_DEBOUNCE_MS, [this]() { this->do_transmit_state_(); });
+    return;
+  }
+#endif
+  this->do_transmit_state_();
+}
+
+void GreeClimate::do_transmit_state_() {
   GreeClimateData climate_data{
       .mode = this->mode,
       .target_temperature =
@@ -812,6 +828,9 @@ bool GreeClimate::on_receive(remote_base::RemoteReceiveData data) {
       return false;
     }
     this->fan_mode = fan_mode;
+#ifdef USE_GREE_TRANSMIT_DEBOUNCE
+    this->cancel_timeout(TRANSMIT_DEBOUNCE_TIMEOUT_ID);
+#endif
     this->publish_state();
     return true;
   }
@@ -843,6 +862,9 @@ bool GreeClimate::on_receive(remote_base::RemoteReceiveData data) {
   this->swing_mode = decoded->swing_mode;
   this->preset = decoded->preset;
   this->feature_bits_ = decoded->feature_bits;
+#ifdef USE_GREE_TRANSMIT_DEBOUNCE
+  this->cancel_timeout(TRANSMIT_DEBOUNCE_TIMEOUT_ID);
+#endif
 #ifdef USE_GREE_FEATURE_SWITCH
   this->publish_feature_states_();
 #endif

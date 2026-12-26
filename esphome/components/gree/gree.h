@@ -234,6 +234,9 @@ class GreeClimate final : public climate_ir::ClimateIR {
 #ifdef USE_GREE_FAHRENHEIT
   void set_use_fahrenheit(bool use_fahrenheit) { this->use_fahrenheit_ = use_fahrenheit; }
 #endif
+#ifdef USE_GREE_TRANSMIT_DEBOUNCE
+  void set_transmit_debounce(bool debounce) { this->transmit_debounce_ = debounce; }
+#endif
   void set_feature_state(GreeFeature feature, bool enabled);
   bool get_feature_state(GreeFeature feature) const;
 #ifdef USE_GREE_FEATURE_SWITCH
@@ -244,6 +247,7 @@ class GreeClimate final : public climate_ir::ClimateIR {
   void control(const climate::ClimateCall &call) override;
   // Transmit via IR the state of this climate controller.
   void transmit_state() override;
+  void do_transmit_state_();
 #ifdef USE_GREE_RECEIVER
   bool on_receive(remote_base::RemoteReceiveData data) override;
 #endif
@@ -269,6 +273,9 @@ class GreeClimate final : public climate_ir::ClimateIR {
 #endif
 #ifdef USE_GREE_FAHRENHEIT
   bool use_fahrenheit_{false};
+#endif
+#ifdef USE_GREE_TRANSMIT_DEBOUNCE
+  bool transmit_debounce_{false};
 #endif
 };
 
