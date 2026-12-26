@@ -1125,6 +1125,9 @@ const char *DeviceInfoResponse::dump_to(DumpBuffer &out) const {
 #ifdef USE_API_OUTGOING_CONNECTION
   dump_field(out, ESPHOME_PSTR("api_outgoing_connection_supported"), this->api_outgoing_connection_supported);
 #endif
+#ifdef USE_ETHERNET
+  dump_field(out, ESPHOME_PSTR("ethernet_mac_address"), this->ethernet_mac_address);
+#endif
   return out.c_str();
 }
 #ifdef USE_BLUETOOTH_PROXY
