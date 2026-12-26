@@ -41,7 +41,8 @@ using PathBuffer = std::array<char, PATH_BUFFER_SIZE>;
 enum class HistoryState : uint8_t {
   HISTORY_STATE_MISSING = 0,
   HISTORY_STATE_READABLE = 1,
-  HISTORY_STATE_UNREADABLE = 2,
+  HISTORY_STATE_UNREADABLE = 2,  // content the engine cannot use
+  HISTORY_STATE_IO_ERROR = 3,    // may read fine after a restart
 };
 
 // What the storage task is asked to do: every one of these can rewrite most of the file.
@@ -258,7 +259,7 @@ class TsdbComponent final : public PollingComponent {
   // on_task closes on the storage task: closing rewrites the header, too slow for a media that fails.
   void invalidate_database_(const LogString *reason, bool on_task = false);
   // Whether esp_tsdb would refuse to open what is on the flash for its record count.
-  bool wrapped_past_reopen_(bool *unreadable = nullptr) const;
+  bool wrapped_past_reopen_() const;
   void reopen_if_lost_();
   bool read_saved_index_stride_(uint32_t *stride) const;
   bool resolve_timestamp_(uint32_t *timestamp, const LogString *&degraded);
@@ -402,6 +403,8 @@ class TsdbComponent final : public PollingComponent {
   bool report_flush_{false};
   // Whether the job's result reached the flash: the engine does not report every failed write.
   bool job_durable_{false};
+  bool job_wrapped_{false};  // set by a sync: a reopen would be refused
+  bool wrap_warned_{false};
   bool shutting_down_{false};
   // An interval that fell on a read: taken as soon as the read is done.
   bool sample_due_{false};
