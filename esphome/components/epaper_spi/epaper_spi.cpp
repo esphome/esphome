@@ -267,6 +267,7 @@ void EPaperBase::process_state_() {
         this->full_update_requested_ = false;
         this->update_count_ = 0;
         this->set_full_bounds_();
+        this->on_full_update_requested();
       }
       if (this->x_high_ < this->x_low_ || this->y_high_ < this->y_low_) {
         this->set_state_(EPaperState::IDLE);
