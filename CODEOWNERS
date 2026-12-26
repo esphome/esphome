@@ -7,11 +7,10 @@
 
 # Core Code
 pyproject.toml @esphome/core
-esphome/*.py @esphome/core
-esphome/core/* @esphome/core
 .github/** @esphome/core
 
 # Integrations
+esphome/*.py @esphome/core
 esphome/components/a01nyub/* @MrSuicideParrot
 esphome/components/a02yyuw/* @TH-Braemer
 esphome/components/absolute_humidity/* @DAVe3283
@@ -333,6 +332,7 @@ esphome/components/iaqcore/* @yozik04
 esphome/components/icm20689/* @lboue
 esphome/components/icnt86/* @danepowell
 esphome/components/ili9xxx/* @clydebarrow @nielsnl68
+esphome/components/image_fill/* @nliaudat
 esphome/components/improv_base/* @esphome/core
 esphome/components/improv_ble/* @jesserockz
 esphome/components/improv_serial/* @esphome/core
@@ -708,7 +708,6 @@ esphome/components/template/event/* @nohat
 esphome/components/template/fan/* @ssieb
 esphome/components/text/* @mauritskorse
 esphome/components/tflite_image/* @nliaudat
-esphome/components/tflite_image_fill/* @nliaudat
 esphome/components/tfluna/* @candrews
 esphome/components/thermopro_ble/* @sittner
 esphome/components/thermostat/* @kbx81
@@ -823,3 +822,4 @@ esphome/components/zhlt01/* @cfeenstra1024
 esphome/components/zigbee/* @luar123 @tomaszduda23
 esphome/components/zio_ultrasonic/* @kahrendt
 esphome/components/zwave_proxy/* @kbx81
+esphome/core/* @esphome/core

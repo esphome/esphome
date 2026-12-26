@@ -2,9 +2,9 @@
 
 #include <array>
 
-#include "esphome/components/tflite_image_fill/image_fill.h"
+#include "esphome/components/image_fill/image_fill.h"
 
-namespace esphome::tflite_image_fill::testing {
+namespace esphome::image_fill::testing {
 
 static constexpr std::array<uint8_t, 256> identity_lut() {
   std::array<uint8_t, 256> lut{};
@@ -64,4 +64,4 @@ TEST(ImageFill, SamplesTheNearestSourcePixel) {
   }
 }
 
-}  // namespace esphome::tflite_image_fill::testing
+}  // namespace esphome::image_fill::testing

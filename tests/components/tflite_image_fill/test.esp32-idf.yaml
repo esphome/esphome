@@ -1,2 +1,0 @@
-packages:
-  tflite_image_fill: !include common.yaml

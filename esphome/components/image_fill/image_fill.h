@@ -8,7 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace esphome::tflite_image_fill {
+namespace esphome::image_fill {
 
 /// A pixel value after inversion (on the 0-255 scale) and normalization.
 inline float normalized_value(uint8_t value, bool invert, float mean, float std_dev) {
@@ -62,4 +62,4 @@ void fill_from_frame(T *dst, const T *lut, const uint8_t *src, int frame_width, 
   }
 }
 
-}  // namespace esphome::tflite_image_fill
+}  // namespace esphome::image_fill

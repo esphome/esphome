@@ -7,7 +7,14 @@ import esphome.config_validation as cv
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@nliaudat"]
-DOMAIN = "tflite_image_fill"
+DOMAIN = "image_fill"
+
+# Options every component that fills an image input takes
+CONF_FRAME_HEIGHT = "frame_height"
+CONF_FRAME_WIDTH = "frame_width"
+CONF_INPUT_ORDER = "input_order"
+CONF_MEAN = "mean"
+CONF_STD = "std"
 
 # Header only: the components that fill an image input load it.
 CONFIG_SCHEMA = cv.Schema({})
