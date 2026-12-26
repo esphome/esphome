@@ -1431,4 +1431,27 @@ TEST(GreeYAA1FB8, AdvertisesFiveFanSpeedsAndVerticalSwingOnly) {
   EXPECT_FALSE(traits.supports_swing_mode(climate::CLIMATE_SWING_BOTH));
 }
 
+TEST(GreeClimateTest, ReceiverIgnoresFramesImmediatelyAfterTransmit) {
+  CapturingTransmitter transmitter;
+  GreeClimate device;
+  device.set_transmitter(&transmitter);
+  device.set_model(GREE_YAA1FB8);
+  device.mode = climate::CLIMATE_MODE_COOL;
+  device.target_temperature = 22.0f;
+
+  // Before any transmit, receive succeeds even at boot/low millis()
+  const GreeState heat_frame = with_checksum({0x1C, 0x04, 0x20, 0x50, 0x00, 0xC0, 0x00, 0x00});
+  ASSERT_TRUE(receive(device, GREE_YAA1FB8, heat_frame));
+  EXPECT_EQ(device.mode, climate::CLIMATE_MODE_HEAT);
+  EXPECT_FLOAT_EQ(device.target_temperature, 20.0f);
+
+  // Immediately after transmitting, incoming IR is ignored so self-echoes cannot overwrite state
+  device.make_call().perform();
+  EXPECT_EQ(transmitter.send_count, 1U);
+  const GreeState cool_frame = with_checksum({0x19, 0x08, 0x20, 0x50, 0x00, 0xC0, 0x00, 0x00});
+  EXPECT_FALSE(receive(device, GREE_YAA1FB8, cool_frame));
+  EXPECT_EQ(device.mode, climate::CLIMATE_MODE_HEAT);
+  EXPECT_FLOAT_EQ(device.target_temperature, 20.0f);
+}
+
 }  // namespace esphome::gree::testing
