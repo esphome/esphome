@@ -371,7 +371,51 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
+# Frame sizes where the camera driver differs from the name of the size
+_DRIVER_FRAME_SIZES = {
+    "ESP32_CAMERA_SIZE_1080X1920": (1088, 1920),
+}
+
+
+def frame_size_dimensions(resolution: str) -> tuple[int, int]:
+    """Return the width and height of a `resolution` value, aliases included."""
+    name = str(FRAME_SIZES[resolution]).rsplit("::", 1)[-1]
+    if (size := _DRIVER_FRAME_SIZES.get(name)) is not None:
+        return size
+    # The enum names end in the frame size, e.g. ESP32_CAMERA_SIZE_2560X1440
+    width, height = name.rsplit("_", 1)[1].split("X")
+    return int(width), int(height)
+
+
+def _check_window_fits(config: ConfigType) -> None:
+    """Warn about a window that reaches past the configured resolution."""
+    if (window := config.get(CONF_WINDOW)) is None:
+        return
+
+    frame_width, frame_height = frame_size_dimensions(config[CONF_RESOLUTION])
+
+    offset_x = window[CONF_OFFSET_X]
+    offset_y = window[CONF_OFFSET_Y]
+    right = offset_x + window[CONF_WIDTH]
+    bottom = offset_y + window[CONF_HEIGHT]
+    if right <= frame_width and bottom <= frame_height:
+        return
+    _LOGGER.warning(
+        "The camera window from (%d,%d) to (%d,%d) reaches past the %dx%d "
+        "resolution; depending on the sensor it may be used as is, moved, shrunk "
+        "or rejected.",
+        offset_x,
+        offset_y,
+        right,
+        bottom,
+        frame_width,
+        frame_height,
+    )
+
+
 def _final_validate(config: ConfigType) -> None:
+    _check_window_fits(config)
+
     # Check psram requirement for non-JPEG formats
     if (
         config.get(CONF_PIXEL_FORMAT, "JPEG") != "JPEG"
