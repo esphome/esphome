@@ -14,7 +14,7 @@ from esphome.types import ConfigType
 
 from . import bthome_mithermometer_base_schema, setup_bthome_mithermometer
 
-AUTO_LOAD = ["ble_device_base"]
+AUTO_LOAD = ["aes_ccm", "ble_device_base"]
 
 CODEOWNERS = ["@nagyrobi"]
 

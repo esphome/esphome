@@ -117,6 +117,21 @@ def AUTO_LOAD(config: ConfigType) -> list[str]:
 
 api_ns = cg.esphome_ns.namespace("api")
 APIServer = api_ns.class_("APIServer", cg.Component)
+# The homeassistant component adds an item to both for each imported entity
+SUBSCRIBE_HOMEASSISTANT_IMPORTS = cg.HubFunction(
+    "subscribe_homeassistant_imports",
+    cg.void,
+    [],
+    define="USE_API_HOMEASSISTANT_IMPORTS",
+    direct=api_ns.subscribe_homeassistant_imports,
+)
+DUMP_HOMEASSISTANT_IMPORTS = cg.HubFunction(
+    "dump_homeassistant_imports",
+    cg.void,
+    [],
+    define="USE_API_HOMEASSISTANT_IMPORTS",
+    direct=api_ns.dump_homeassistant_imports,
+)
 HomeAssistantServiceCallAction = api_ns.class_(
     "HomeAssistantServiceCallAction", automation.Action
 )
@@ -626,10 +641,14 @@ def _add_action_strings(index: int, strings: list[str | None]) -> MockObj:
     )
 
 
+def keep_loopback_clients() -> None:
+    """Keep clients on the IPv4 loopback address (127.0.0.0/8) while the network is down; call from to_code."""
+    cg.add_define("USE_API_LOOPBACK_CLIENTS")
+
+
 @coroutine_with_priority(CoroPriority.WEB)
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     CORE.register_controller(var)
 
