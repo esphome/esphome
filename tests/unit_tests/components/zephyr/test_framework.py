@@ -27,6 +27,7 @@ from esphome.const import (
     KEY_FRAMEWORK_VERSION,
 )
 from esphome.core import CORE, EsphomeError
+import esphome.final_validate as fv
 
 TOOLCHAIN: str = "riscv64-zephyr-elf"
 
@@ -373,12 +374,18 @@ def test_workspace_is_installed_before_the_variants_toolchain(
     monkeypatch.setattr(
         framework, "check_and_install", lambda *args: calls.append(("workspace", *args))
     )
-    monkeypatch.setattr(
-        framework, "install_toolchain", lambda *args: calls.append(("toolchain", *args))
+    sdk_path = Path("/sdk")
+
+    def install_toolchain(*args: object) -> Path:
+        calls.append(("toolchain", *args))
+        return sdk_path
+
+    monkeypatch.setattr(framework, "install_toolchain", install_toolchain)
+
+    assert framework.install_workspace_and_toolchain() == (
+        *framework.get_build_paths(ZEPHYR_MAINLINE, VERSION),
+        sdk_path,
     )
-
-    framework.install_workspace_and_toolchain()
-
     assert calls == [
         ("workspace", ZEPHYR_MAINLINE, VERSION, HALS),
         ("toolchain", workspace, TOOLCHAIN),
@@ -477,6 +484,31 @@ def test_build_env_keeps_a_configured_tool_root(
 
     assert env["DTC_ROOT"] == "/configured/dtc"
     assert env["GIT_ROOT"] == str(Path("/usr/bin"))
+
+
+@pytest.mark.parametrize(
+    ("env_vars", "banned"),
+    [
+        ({"APPLICATION_CONFIG_DIR": "mine"}, "APPLICATION_CONFIG_DIR"),
+        ({"CONF_FILE": "mine"}, "CONF_FILE"),
+        ({"DTC_OVERLAY_FILE": "mine"}, "DTC_OVERLAY_FILE"),
+        ({"conf_file": "mine"}, "conf_file"),
+        ({"EXTRA_DTC_OVERLAY_FILE": "mine"}, None),
+    ],
+)
+def test_validate_environment_variables(
+    env_vars: dict[str, str], banned: str | None
+) -> None:
+    """Each banned name would make Zephyr skip the prj.conf or app.overlay ESPHome writes."""
+    token = fv.full_config.set({CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: env_vars}})
+    try:
+        if banned is None:
+            framework.validate_environment_variables({})
+        else:
+            with pytest.raises(cv.Invalid, match=f"must not set {banned}$"):
+                framework.validate_environment_variables({})
+    finally:
+        fv.full_config.reset(token)
 
 
 def test_build_env_searches_the_configured_path_first(

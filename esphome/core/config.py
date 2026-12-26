@@ -233,6 +233,14 @@ def get_loop_interval() -> TimePeriodMilliseconds:
     )
 
 
+def environment_variables() -> dict[str, str]:
+    """Return the build's environment variables from the configuration; for final
+    validation and code generation."""
+    # CORE.config is set only after validation, full_config only during it
+    config = fv.full_config.get(CORE.config)
+    return config[CONF_ESPHOME][CONF_ENVIRONMENT_VARIABLES]
+
+
 def debug_scheduler_enabled() -> bool:
     """Whether the configuration turns on debug_scheduler; for code generation."""
     return CORE.config[CONF_ESPHOME][CONF_DEBUG_SCHEDULER]
@@ -942,7 +950,11 @@ async def to_code(config: ConfigType) -> None:
 
     CORE.add_job(_add_automations, config)
 
-    if not (CORE.using_toolchain_esp_idf or CORE.using_toolchain_sdk_nrf):
+    if not (
+        CORE.using_toolchain_esp_idf
+        or CORE.using_toolchain_sdk_nrf
+        or CORE.using_toolchain_zephyr
+    ):
         cg.add_build_flag("-fno-exceptions")
 
     # Libraries
@@ -1122,6 +1134,7 @@ _filter_platform_sources = filter_source_files_from_platform(
         },
         "wake/wake_zephyr.cpp": {
             PlatformFramework.NRF52_ZEPHYR,
+            PlatformFramework.STM32_ZEPHYR,
         },
         # Note: lock_free_queue.h and event_pool.h are header files and don't need to be filtered
         # as they are only included when needed by the preprocessor

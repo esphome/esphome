@@ -1,4 +1,7 @@
+from argparse import Namespace
 from collections.abc import Callable, Hashable
+import logging
+import os
 from pathlib import Path
 import textwrap
 from types import ModuleType
@@ -8,6 +11,8 @@ import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BOARD,
+    CONF_COMPILE_PROCESS_LIMIT,
+    CONF_ESPHOME,
     CONF_FRAMEWORK,
     CONF_TOOLCHAIN,
     CONF_TYPE,
@@ -18,13 +23,18 @@ from esphome.const import (
     KEY_TARGET_PLATFORM,
     Toolchain,
 )
-from esphome.core import CORE, CoroPriority, coroutine_with_priority
-from esphome.core.config import BOARD_MAX_LENGTH, debug_scheduler_enabled
+from esphome.core import CORE, CoroPriority, EsphomeError, coroutine_with_priority
+from esphome.core.config import (
+    BOARD_MAX_LENGTH,
+    debug_scheduler_enabled,
+    environment_variables,
+)
 from esphome.helpers import copy_file_if_changed, write_file_if_changed
 from esphome.types import ConfigType
 from esphome.writer import clean_cmake_cache
 
 from .const import (
+    KEY_BOARD,
     KEY_BOOTLOADER,
     KEY_EXTRA_BUILD_FILES,
     KEY_KCONFIG,
@@ -43,6 +53,8 @@ if TYPE_CHECKING:
 
 CODEOWNERS = ["@tomaszduda23"]
 DOMAIN = "zephyr"
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class HexValue:
@@ -296,6 +308,41 @@ def zephyr_add_overlay(content: str, image: str = "") -> None:
     if image not in data[KEY_OVERLAY]:
         data[KEY_OVERLAY][image] = ""
     data[KEY_OVERLAY][image] += textwrap.dedent(content)
+
+
+def zephyr_entropy_to_code(
+    rng_compat: str | None, advice: str = "", *, allow_insecure: bool = False
+) -> None:
+    """Give random_bytes() an entropy source: the board's zephyr,entropy choice, else
+    the SoC's first `rng_compat` node, enabled and chosen; else, with `allow_insecure`,
+    Zephyr's insecure test generator. Raises EsphomeError without it.
+    `rng_compat` None: the chip has no hardware source to use. `allow_insecure` is for
+    variants with such chips. `advice` ends the warning the test generator gets."""
+    # deferred: dts_lookup imports this module
+    from .dts_lookup import get_rng_node_ref
+
+    board = zephyr_data()[KEY_BOARD]
+    if rng_compat is not None and (ref := get_rng_node_ref(board, rng_compat)):
+        zephyr_add_prj_conf("ENTROPY_GENERATOR", True)
+        # Zephyr reads only the chosen node; without it sys_rand_get() uses the cycle counter
+        zephyr_add_overlay(
+            f'&{ref} {{ status = "okay"; }};\n'
+            f"/ {{ chosen {{ zephyr,entropy = &{ref}; }}; }};"
+        )
+        return
+    if not allow_insecure:
+        raise EsphomeError(
+            f"Board '{board}' has no hardware random number source ESPHome can use, and "
+            f"{zephyr_variant_name()} does not allow an insecure software one"
+        )
+    zephyr_add_prj_conf("TEST_RANDOM_GENERATOR", True)
+    _LOGGER.warning(
+        "Board '%s' has no hardware random number source ESPHome can use, so an "
+        "insecure software one is used (CONFIG_TEST_RANDOM_GENERATOR). WPA2 and "
+        "TLS keys are not secure.%s",
+        board,
+        f" {advice}" if advice else "",
+    )
 
 
 def zephyr_add_overlay_builder(func: Callable[[], str]) -> None:
@@ -605,3 +652,73 @@ def copy_files() -> None:
         # can't reuse stale configure results (the native sdk-nrf toolchain
         # rebuilds pristine when the cache is missing).
         clean_cmake_cache()
+
+
+async def zephyr_toolchain_to_code(
+    config: ConfigType, variant_module: ModuleType
+) -> None:
+    """Code generation of a platform building a Zephyr variant, whose module is
+    `variant_module`."""
+    # deferred: the variants module imports this one
+    from .framework import install_workspace_and_toolchain
+
+    # Core sets these at the end of code generation, too late for a proxy the install
+    # needs
+    os.environ.update(environment_variables())
+    # Code generation reads the board's devicetree from the workspace; the compile
+    # installs again for projects components ask for later
+    install_workspace_and_toolchain()
+
+    # Before zephyr_to_code: its weak 2048 is too small for these builds
+    zephyr_add_prj_conf("MAIN_STACK_SIZE", 4096, required=False)
+    zephyr_to_code(config)
+    if (family := zephyr_variant_family_module()) is not None:
+        family.to_code(config)
+    variant_module.to_code(config)
+
+
+def run_compile(args: Namespace, config: ConfigType) -> bool:
+    """Build a platform's Zephyr variant with west."""
+    # deferred: the variants module imports this one
+    from esphome.build_helpers.ccache import resolve_ccache_path
+    from esphome.build_helpers.idedata import warn_if_idedata_missing
+    from esphome.framework_helpers import run_command_ok
+
+    from .build_zephyr import (
+        clean_changed_build,
+        generate_cmake_lists,
+        west_build_command,
+    )
+    from .framework import get_build_env, install_workspace_and_toolchain
+    from .toolchain import get_build_dir, get_idedata
+
+    # Again: components may ask for more projects after code generation
+    python_executable, framework_path, sdk_path = install_workspace_and_toolchain()
+    env = get_build_env(
+        python_executable, framework_path, sdk_path, resolve_ccache_path()
+    )
+    if (limit := config[CONF_ESPHOME].get(CONF_COMPILE_PROCESS_LIMIT)) is not None:
+        # west's -j would not reach the app's build, which sysbuild starts on its own
+        env["CMAKE_BUILD_PARALLEL_LEVEL"] = str(limit)
+
+    build_dir = get_build_dir()
+    clean_changed_build(build_dir, generate_cmake_lists("Zephyr", False))
+    west_cmd = west_build_command(
+        python_executable,
+        zephyr_data()[KEY_BOARD],
+        build_dir,
+        build_dir.parent / "zephyr",
+        # Off by default on mainline; the image paths assume its layout
+        sysbuild=True,
+    )
+    if not run_command_ok(
+        west_cmd,
+        env=env,
+        stream_output=True,
+        cwd=str(framework_path),
+        clean_env=True,
+    ):
+        raise EsphomeError("Zephyr native build failed")
+
+    warn_if_idedata_missing(get_idedata)
+    return True

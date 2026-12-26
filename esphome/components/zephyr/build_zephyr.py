@@ -76,7 +76,7 @@ def generate_cmake_lists(platform_name: str, pch_on: bool) -> bool:
     ]
 
     if module_dirs:
-        modules = ";".join(str(d).replace("\\", "/") for d in module_dirs)
+        modules = ";".join(str(d.absolute()).replace("\\", "/") for d in module_dirs)
         lines += [f'set(EXTRA_ZEPHYR_MODULES "{modules}")', ""]
         if defines:
             escaped = ";".join(cmake_escape(flag) for flag in defines)
@@ -169,13 +169,18 @@ def west_build_command(
     board: str,
     build_dir: Path,
     source_dir: Path,
+    *,
+    sysbuild: bool = False,
 ) -> list[str]:
+    """``sysbuild`` turns sysbuild on where the framework leaves it off (mainline
+    Zephyr); the build then nests the app's output in ``build_dir/zephyr/``."""
     return [
         str(python_executable),
         "-m",
         "west",
         "build",
         "--pristine=auto",
+        *(["--sysbuild"] if sysbuild else []),
         "-b",
         board,
         "-d",
