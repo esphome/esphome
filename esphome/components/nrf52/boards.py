@@ -94,6 +94,12 @@ SELF_RESET_PINS = {
     "nrf52840dongle": "P0.19",
 }
 
+# Boards whose devicetree has no reserved_partition_0, the SoftDevice partition label of Adafruit's
+# board files that the mcumgr OTA layout deletes; deleting an undefined label fails the build
+BOARDS_WITHOUT_RESERVED_PARTITION_0 = {
+    "xiao_ble",
+}
+
 # Bootloaders whose layout has a SoftDevice and the Adafruit bootloader, between which the mcumgr OTA
 # image slot is placed
 MCUMGR_OTA_BOOTLOADERS = (

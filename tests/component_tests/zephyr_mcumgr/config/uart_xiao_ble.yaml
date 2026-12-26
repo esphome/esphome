@@ -1,0 +1,11 @@
+esphome:
+  name: mcumgrtest
+
+nrf52:
+  board: xiao_ble
+  bootloader: adafruit_nrf52_sd140_v7
+
+ota:
+  - platform: zephyr_mcumgr
+    transport:
+      hardware_uart: UART0
