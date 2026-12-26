@@ -7,8 +7,38 @@
 #include "esphome/components/vbus/vbus.h"
 #include "esphome/core/application.h"
 
+#ifdef USE_LOGGER
+#include "esphome/components/logger/logger.h"
+#endif
+
 namespace esphome::vbus::testing {
 namespace {
+
+#ifdef USE_LOGGER
+class VBusLogCapture {
+ public:
+  VBusLogCapture() {
+    this->logger_.pre_setup();
+    this->logger_.set_log_level(ESPHOME_LOG_LEVEL_INFO);
+    this->logger_.add_log_callback(bind_method<&VBusLogCapture::on_log_>(this));
+  }
+  ~VBusLogCapture() { logger::global_logger = this->previous_; }
+  size_t count(const char *text) const {
+    return std::count_if(this->messages_.begin(), this->messages_.end(),
+                         [text](const std::string &message) { return message.find(text) != std::string::npos; });
+  }
+
+ protected:
+  void on_log_(uint8_t level, const char *, const char *message, size_t length) {
+    if (level == ESPHOME_LOG_LEVEL_WARN)
+      this->messages_.emplace_back(message, length);
+  }
+
+  logger::Logger logger_{0};
+  logger::Logger *previous_{logger::global_logger};
+  std::vector<std::string> messages_;
+};
+#endif
 
 class TransmitTestUART : public uart::UARTComponent {
  public:
@@ -224,6 +254,38 @@ TEST_F(VBusTransmitTest, RequestErrorsReachOnlyTheirOwnHandlerOnce) {
   EXPECT_EQ(errors, (std::vector<std::string>{"second:busy", "first:grant_timeout", "second:invalid_request",
                                               "second:reply_timeout", "first:stopped"}));
 }
+
+#ifdef USE_LOGGER
+TEST_F(VBusTransmitTest, ReportsMissingRepliesOnceWithoutAnErrorHandler) {
+  VBusLogCapture logs;
+  ASSERT_TRUE(this->bus_.request_datagram(0x0300, 2, 0));
+  this->feed_(wire_datagram());
+  this->advance_(500);
+  EXPECT_EQ(logs.count("reply_timeout"), 1u);
+
+  this->acquire_();
+  ASSERT_TRUE(this->tx_.send_datagram(this->grant_id_, 0x0300, 3, 0));
+  this->feed_(wire_datagram(0x0100, 0x2211, 0x0010));
+  EXPECT_EQ(logs.count("bus_lost"), 1u);
+
+  this->acquire_();
+  ASSERT_TRUE(this->tx_.send_datagram(this->grant_id_, 0x0300, 4, 0));
+  this->tx_.on_shutdown();
+  EXPECT_EQ(logs.count("No reply"), 2u);
+  EXPECT_EQ(logs.count("Missed bus release"), 0u);
+}
+
+TEST_F(VBusTransmitTest, WarnsWhenTheUartBlocksAutomaticRelease) {
+  VBusLogCapture logs;
+  this->acquire_();
+  this->uart_.room = 15;
+  this->advance_(500);
+  this->uart_.room = 16;
+  this->cycle_();
+  EXPECT_EQ(logs.count("Missed bus release deadline"), 1u);
+  EXPECT_TRUE(this->uart_.writes.empty());
+}
+#endif
 
 TEST_F(VBusTransmitTest, ShutdownPreservesPendingError) {
   static unsigned reports;
@@ -788,6 +850,519 @@ TEST_P(VBusTxSplitTest, FreshSplitGrantWorksButAStalledSplitDoesNot) {
 }
 
 INSTANTIATE_TEST_SUITE_P(EverySplit, VBusTxSplitTest, ::testing::Range(size_t{1}, size_t{16}));
+
+#ifdef USE_VBUS_TRANSACTIONS
+struct TransactionResult {
+  uint32_t grant_id;
+  uint16_t command;
+  uint16_t value_id;
+  uint32_t value;
+  TransactionStatus status;
+};
+
+class VBusTransactionTest : public VBusTransmitTest {
+ protected:
+  void SetUp() override {
+    VBusTransmitTest::SetUp();
+    this->bus_.set_transactions(&this->transactions_);
+    this->transactions_.setup();
+    this->transactions_.add_on_result_callback(
+        [this](uint32_t grant_id, uint16_t command, uint16_t value_id, uint32_t value, TransactionStatus status) {
+          this->results_.push_back({grant_id, command, value_id, value, status});
+        });
+  }
+  void step_(uint32_t elapsed = 0) {
+    do {
+      const uint32_t step = std::min(elapsed, uint32_t{10});
+      this->now_ += step;
+      elapsed -= step;
+      LoopBlockingGuard guard{nullptr, nullptr, this->now_};
+      this->bus_.loop();
+      this->tx_.loop();
+      this->transactions_.loop();
+    } while (elapsed > 0);
+  }
+  void receive_(const std::vector<uint8_t> &bytes) {
+    this->uart_.inject(bytes);
+    this->step_();
+  }
+  void reply_(uint32_t value, uint16_t value_id = 2) {
+    this->receive_(wire_datagram(0x0100, 0x2211, 0x0020, value_id, value));
+  }
+  VBusTransactions transactions_{&this->bus_, &this->tx_};
+  std::vector<TransactionResult> results_;
+};
+
+TEST_F(VBusTransmitTest, RequestBeforeSetupRecoversAfterGrantTimeout) {
+  VBusTransactions transactions(&this->bus_, &this->tx_);
+  transactions.enable_standalone();
+  ASSERT_TRUE(transactions.request_value(0x0300, 2, 0));
+  transactions.call();  // Setup after the early request.
+  this->advance_(10000);
+  transactions.call();  // A parked component would skip its loop.
+  EXPECT_FALSE(transactions.is_busy());
+  EXPECT_TRUE(transactions.request_value(0x0300, 3, 0));
+}
+
+TEST_F(VBusTransactionTest, ReadRequiresAValidMatchingReplyAndDoesNotConsumeRawCallbacks) {
+  size_t raw = 0;
+  this->bus_.add_on_datagram_callback([&raw](uint16_t, uint16_t, uint16_t, uint16_t, uint32_t) { ++raw; });
+  this->acquire_();
+  ASSERT_TRUE(this->transactions_.read_value(this->grant_id_, 2));
+  this->receive_(this->uart_.writes[0]);
+  this->reply_(111);
+  this->step_(25);
+  this->reply_(222, 3);
+  this->receive_(wire_datagram(0x0900, 0x2211, 0x0020, 2, 333));
+  EXPECT_TRUE(this->results_.empty());
+  EXPECT_FALSE(this->bus_.request_datagram(0x0200, 2, 1));
+  EXPECT_FALSE(this->transactions_.read_value(this->grant_id_, 3));
+  EXPECT_FALSE(this->transactions_.write_value(this->grant_id_, 3, 1));
+  this->reply_(0x89abcdef);
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->results_[0].status, TransactionStatus::TRANSACTION_STATUS_SUCCESS);
+  EXPECT_EQ(this->results_[0].grant_id, this->grant_id_);
+  EXPECT_EQ(this->results_[0].command, 0x0300);
+  EXPECT_EQ(this->results_[0].value_id, 2);
+  EXPECT_EQ(this->results_[0].value, 0x89abcdef);
+  EXPECT_EQ(raw, 6u);
+  EXPECT_FALSE(this->transactions_.is_busy());
+}
+
+TEST_F(VBusTransactionTest, ExpiredStandaloneRequestCannotBeReplacedBeforeItsResult) {
+  this->transactions_.enable_standalone();
+  ASSERT_TRUE(this->bus_.request_read_value(2));
+  EXPECT_FALSE(this->bus_.request_write_value(3, 123));
+  this->advance_(10010);  // Drive the transport before the transaction component gets its next loop.
+  EXPECT_FALSE(this->bus_.can_request_bus());
+  static unsigned errors;
+  errors = 0;
+  auto on_error = +[](const char *const &reason) {
+    EXPECT_STREQ(reason, "busy");
+    ++errors;
+  };
+  EXPECT_FALSE(this->bus_.request_datagram(0x0300, 4, 0, true, {}, nullptr, on_error));
+  this->step_();
+  EXPECT_EQ(errors, 1u);
+  EXPECT_TRUE(this->bus_.can_request_bus());
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->results_[0].status, TransactionStatus::TRANSACTION_STATUS_BUS_LOST);
+  EXPECT_EQ(this->results_[0].value_id, 2);
+  EXPECT_TRUE(this->uart_.writes.empty());
+  EXPECT_TRUE(this->bus_.request_datagram(0x0300, 4, 0));
+  EXPECT_FALSE(this->bus_.request_read_value(2));
+}
+
+TEST_F(VBusTransactionTest, WriteAcknowledgementAloneDoesNotConfirmTheSetting) {
+  this->acquire_();
+  ASSERT_TRUE(this->transactions_.write_value(this->grant_id_, 2, 123));
+  EXPECT_EQ(this->uart_.writes[0], wire_datagram(0x0200, 0x0020, 0x2211, 2, 123));
+  this->step_(25);
+  this->reply_(0);
+  EXPECT_TRUE(this->results_.empty());
+  ASSERT_EQ(this->uart_.writes.size(), 2u);
+  EXPECT_EQ(this->uart_.writes[1], wire_datagram(0x0300, 0x0020, 0x2211, 2));
+  this->reply_(123);
+  EXPECT_TRUE(this->results_.empty());
+  this->step_(25);
+  this->reply_(123);
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->results_[0].command, 0x0200);
+  EXPECT_EQ(this->results_[0].status, TransactionStatus::TRANSACTION_STATUS_SUCCESS);
+  EXPECT_EQ(this->results_[0].value, 123u);
+}
+
+TEST_F(VBusTransactionTest, ReportsTheActualValueWhenVerificationDoesNotMatch) {
+  this->acquire_();
+  ASSERT_TRUE(this->transactions_.write_value(this->grant_id_, 2, 123, 0x0400));
+  this->step_(25);
+  this->reply_(123);
+  this->step_(25);
+  this->reply_(122);
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->results_[0].command, 0x0400);
+  EXPECT_EQ(this->results_[0].status, TransactionStatus::TRANSACTION_STATUS_VERIFY_MISMATCH);
+  EXPECT_EQ(this->results_[0].value, 122u);
+  EXPECT_FALSE(this->transactions_.read_value(this->grant_id_, 2));
+  this->step_(1000);
+  EXPECT_EQ(this->uart_.writes.size(), 3u);  // Write, verification read, release; no retry.
+}
+
+TEST_F(VBusTransactionTest, TimeoutRetiresTheLeaseAndIgnoresLateReplies) {
+#ifdef USE_LOGGER
+  VBusLogCapture logs;
+#endif
+  this->acquire_();
+  ASSERT_TRUE(this->transactions_.read_value(this->grant_id_, 2));
+  this->step_(100);
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->results_[0].status, TransactionStatus::TRANSACTION_STATUS_TIMEOUT);
+  EXPECT_FALSE(this->transactions_.read_value(this->grant_id_, 2));
+  this->reply_(123);
+  this->step_(500);
+  EXPECT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->uart_.writes.size(), 2u);  // A late valid reply permits only release.
+#ifdef USE_LOGGER
+  EXPECT_EQ(logs.count("Transaction timeout"), 1u);
+#endif
+  this->acquire_();
+  ASSERT_TRUE(this->transactions_.read_value(this->grant_id_, 3));
+  this->step_(25);
+  this->reply_(123, 2);
+  EXPECT_EQ(this->results_.size(), 1u);
+  this->reply_(456, 3);
+  ASSERT_EQ(this->results_.size(), 2u);
+  EXPECT_EQ(this->results_[1].value, 456u);
+}
+
+TEST_F(VBusTransactionTest, NeitherWriteNorVerificationReadsAreRetried) {
+#ifdef USE_LOGGER
+  VBusLogCapture logs;
+#endif
+  this->acquire_();
+  ASSERT_TRUE(this->transactions_.write_value(this->grant_id_, 2, 123));
+  this->step_(500);
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->results_[0].status, TransactionStatus::TRANSACTION_STATUS_TIMEOUT);
+  EXPECT_EQ(this->uart_.writes.size(), 1u);
+  this->acquire_();
+  ASSERT_TRUE(this->transactions_.write_value(this->grant_id_, 2, 123));
+  this->step_(25);
+  this->reply_(123);
+  this->step_(500);
+  ASSERT_EQ(this->results_.size(), 2u);
+  EXPECT_EQ(this->results_[1].status, TransactionStatus::TRANSACTION_STATUS_TIMEOUT);
+  EXPECT_EQ(this->uart_.writes.size(), 3u);
+#ifdef USE_LOGGER
+  EXPECT_EQ(logs.count("Transaction timeout"), 2u);
+  EXPECT_EQ(logs.count("No reply"), 0u);
+#endif
+}
+
+TEST_F(VBusTransactionTest, VerificationWaitsForUartCapacityWithoutRepeatingTheWrite) {
+  this->acquire_();
+  ASSERT_TRUE(this->transactions_.write_value(this->grant_id_, 2, 123));
+  this->uart_.room = 15;
+  this->step_(25);
+  this->reply_(123);
+  this->reply_(123);  // Duplicate ACK before the verification read is sent.
+  this->step_(40);
+  EXPECT_EQ(this->uart_.writes.size(), 1u);
+  EXPECT_TRUE(this->results_.empty());
+  this->uart_.room = 16;
+  this->step_();
+  ASSERT_EQ(this->uart_.writes.size(), 2u);
+  this->step_(25);
+  this->reply_(123);
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->results_[0].status, TransactionStatus::TRANSACTION_STATUS_SUCCESS);
+}
+
+TEST_F(VBusTransactionTest, VerificationCapacityTimeoutNeverRepeatsTheWrite) {
+  this->acquire_();
+  ASSERT_TRUE(this->transactions_.write_value(this->grant_id_, 2, 123));
+  this->uart_.room = 15;
+  this->step_(25);
+  this->reply_(123);
+  this->step_(49);
+  EXPECT_TRUE(this->results_.empty());
+  this->step_(1);
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->results_[0].status, TransactionStatus::TRANSACTION_STATUS_TIMEOUT);
+  this->uart_.room = 16;
+  this->step_(500);
+  ASSERT_EQ(this->uart_.writes.size(), 2u);
+  EXPECT_EQ(this->uart_.writes[1], wire_datagram(0x0600, 0x0020, 0x2211));
+}
+
+TEST_F(VBusTransactionTest, WrongAcknowledgementCommandDoesNotStartVerification) {
+  this->acquire_();
+  ASSERT_TRUE(this->transactions_.write_value(this->grant_id_, 2, 123));
+  this->step_(25);
+  this->receive_(wire_datagram(0x0900, 0x2211, 0x0020, 2, 123));
+  EXPECT_EQ(this->uart_.writes.size(), 1u);
+  EXPECT_TRUE(this->results_.empty());
+  this->step_(75);
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->results_[0].status, TransactionStatus::TRANSACTION_STATUS_TIMEOUT);
+  this->reply_(123);
+  EXPECT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->uart_.writes.size(), 2u);
+}
+
+TEST_F(VBusTransactionTest, EachWriteStageHasItsOwnResponseTimeout) {
+  this->acquire_();
+  ASSERT_TRUE(this->transactions_.write_value(this->grant_id_, 2, 123));
+  this->step_(99);
+  this->reply_(123);
+  this->step_(99);
+  this->reply_(123);
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->results_[0].status, TransactionStatus::TRANSACTION_STATUS_SUCCESS);
+}
+
+TEST_F(VBusTransactionTest, LeaseLossTakesPrecedenceOverALongerResponseTimeout) {
+  this->transactions_.set_response_timeout(1000);
+  this->acquire_();
+  ASSERT_TRUE(this->transactions_.read_value(this->grant_id_, 2));
+  this->step_(500);
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->results_[0].status, TransactionStatus::TRANSACTION_STATUS_BUS_LOST);
+  EXPECT_EQ(this->uart_.writes.size(), 1u);
+}
+
+TEST_F(VBusTransactionTest, WrongDestinationCannotCompleteTheRead) {
+  this->acquire_();
+  ASSERT_TRUE(this->transactions_.read_value(this->grant_id_, 2));
+  this->step_(25);
+  this->receive_(wire_datagram(0x0100, 0x2211, 0x0030, 2, 123));
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->results_[0].status, TransactionStatus::TRANSACTION_STATUS_BUS_LOST);
+}
+
+TEST_F(VBusTransactionTest, ZeroAndMaximumRawValuesRemainSuccessfulValues) {
+  this->acquire_();
+  for (uint32_t value : {0u, 0xffffffffu}) {
+    ASSERT_TRUE(this->transactions_.read_value(this->grant_id_, 0xffff));
+    this->step_(25);
+    this->reply_(value, 0xffff);
+    ASSERT_EQ(this->results_.back().status, TransactionStatus::TRANSACTION_STATUS_SUCCESS);
+    EXPECT_EQ(this->results_.back().value_id, 0xffff);
+    EXPECT_EQ(this->results_.back().value, value);
+  }
+}
+
+TEST_F(VBusTransactionTest, AReadCanFinishInTheReservedReleaseWindow) {
+  this->acquire_();
+  this->step_(290);
+  ASSERT_TRUE(this->transactions_.read_value(this->grant_id_, 2));
+  this->step_(25);
+  EXPECT_FALSE(this->tx_.has_bus());
+  this->reply_(123);
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->results_[0].status, TransactionStatus::TRANSACTION_STATUS_SUCCESS);
+}
+
+TEST_F(VBusTransactionTest, ADelayedGrantCannotStartAnUnverifiableWrite) {
+  this->tx_.set_lease_duration(441);
+  this->transactions_.enable_standalone();
+  ASSERT_TRUE(this->bus_.request_write_value(2, 123));
+  ++this->now_;  // One millisecond in the RX buffer consumes the remaining slack.
+  this->receive_(wire_datagram());
+  this->step_(100);
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->results_[0].status, TransactionStatus::TRANSACTION_STATUS_BUS_LOST);
+  ASSERT_EQ(this->uart_.writes.size(), 1u);
+  EXPECT_EQ(this->uart_.writes[0], wire_datagram(0x0600, 0x0020, 0x2211));
+}
+
+TEST_F(VBusTransactionTest, WrongPeerAbortsWithoutAcceptingItsValue) {
+  this->acquire_();
+  ASSERT_TRUE(this->transactions_.read_value(this->grant_id_, 2));
+  this->step_(25);
+  this->receive_(wire_datagram(0x0100, 0x2212, 0x0020, 2, 123));
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->results_[0].status, TransactionStatus::TRANSACTION_STATUS_BUS_LOST);
+  this->reply_(123);
+  EXPECT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->uart_.writes.size(), 1u);
+}
+
+TEST_F(VBusTransactionTest, CallbackCanStartTheNextReadAndOtherCallbacksKeepTheOriginalArguments) {
+  this->acquire_();
+  this->transactions_.add_on_result_callback(
+      [this](uint32_t grant_id, uint16_t, uint16_t value_id, uint32_t, TransactionStatus) {
+        if (value_id == 2)
+          EXPECT_TRUE(this->transactions_.read_value(grant_id, 3));
+      });
+  std::vector<uint16_t> ids;
+  this->transactions_.add_on_result_callback(
+      [&ids](uint32_t, uint16_t, uint16_t value_id, uint32_t, TransactionStatus) { ids.push_back(value_id); });
+  ASSERT_TRUE(this->transactions_.read_value(this->grant_id_, 2));
+  this->step_(25);
+  this->reply_(123);
+  EXPECT_TRUE(this->transactions_.is_busy());
+  this->step_(25);
+  this->reply_(456, 3);
+  ASSERT_EQ(this->results_.size(), 2u);
+  EXPECT_EQ(ids, (std::vector<uint16_t>{2, 3}));
+  EXPECT_EQ(this->results_[0].value, 123u);
+  EXPECT_EQ(this->results_[1].value, 456u);
+}
+
+#ifdef USE_LOGGER
+TEST_F(VBusTransactionTest, RawDatagramRejectionWarnsWithoutDisturbingAnActiveTransaction) {
+  VBusLogCapture logs;
+  this->acquire_();
+  ASSERT_TRUE(this->transactions_.read_value(this->grant_id_, 2));
+  const size_t sent = this->uart_.writes.size();
+  EXPECT_FALSE(this->bus_.request_datagram(0x0300, 3, 0));
+  EXPECT_EQ(logs.count("Datagram not sent: transaction in progress"), 1u);
+  EXPECT_EQ(this->uart_.writes.size(), sent);
+  EXPECT_TRUE(this->transactions_.is_busy());
+  EXPECT_TRUE(this->results_.empty());
+  this->step_(25);
+  this->reply_(123);
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->results_[0].value_id, 2);
+  EXPECT_EQ(this->results_[0].value, 123u);
+  EXPECT_EQ(this->results_[0].status, TransactionStatus::TRANSACTION_STATUS_SUCCESS);
+}
+#endif
+
+TEST_F(VBusTransactionTest, RejectedRequestsDoNotAllocateAnOperationOrPublishAResult) {
+  EXPECT_FALSE(this->bus_.request_write_value(2, 123, 0x0300));  // A templated command must still be a write.
+  EXPECT_FALSE(this->transactions_.read_value(0, 2));
+  this->acquire_();
+  EXPECT_FALSE(this->transactions_.read_value(this->grant_id_ + 1, 2));
+  for (uint16_t command : {0x0100, 0x0300, 0x0500, 0x0600, 0x8000})
+    EXPECT_FALSE(this->transactions_.write_value(this->grant_id_, 2, 123, command));
+  this->uart_.room = 15;
+  EXPECT_FALSE(this->transactions_.read_value(this->grant_id_, 2));
+  EXPECT_TRUE(this->results_.empty());
+  EXPECT_TRUE(this->uart_.writes.empty());
+  EXPECT_FALSE(this->transactions_.is_busy());
+}
+
+TEST_F(VBusTransactionTest, ShutdownCannotRearmCallbacksOrSendAnotherFrame) {
+  this->acquire_();
+  ASSERT_TRUE(this->transactions_.write_value(this->grant_id_, 2, 123));
+  this->transactions_.on_shutdown();
+  this->tx_.on_shutdown();
+  this->step_(25);
+  this->reply_(123);
+  this->step_(1000);
+  EXPECT_TRUE(this->results_.empty());
+  EXPECT_EQ(this->uart_.writes.size(), 1u);
+  EXPECT_FALSE(this->transactions_.read_value(this->grant_id_, 2));
+}
+
+TEST_F(VBusTransactionTest, ExplicitReleaseDuringAWriteCannotConfirmAnUnverifiedValue) {
+  this->acquire_();
+  ASSERT_TRUE(this->transactions_.write_value(this->grant_id_, 2, 123));
+  this->tx_.release_bus(this->grant_id_);
+  this->step_(25);
+  this->reply_(123);
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->results_[0].status, TransactionStatus::TRANSACTION_STATUS_BUS_LOST);
+  ASSERT_EQ(this->uart_.writes.size(), 2u);
+  EXPECT_EQ(this->uart_.writes[1], wire_datagram(0x0600, 0x0020, 0x2211));
+}
+
+TEST_F(VBusTransactionTest, AnOldGrantCannotStartATransactionAfterAnotherLeaseIsAcquired) {
+  this->acquire_();
+  const uint32_t old_grant = this->grant_id_;
+  this->tx_.release_bus(old_grant);
+  this->step_(100);
+  this->acquire_();
+  EXPECT_FALSE(this->transactions_.read_value(old_grant, 2));
+  EXPECT_FALSE(this->transactions_.write_value(old_grant, 2, 123));
+  EXPECT_TRUE(this->transactions_.read_value(this->grant_id_, 2));
+}
+
+TEST_F(VBusTransactionTest, TwoManagersDoNotSharePendingRequestsOrResults) {
+  TransmitTestUART other_uart;
+  VBus other_bus;
+  VBusTransmitter other_tx{&other_bus};
+  VBusTransactions other_manager{&other_bus, &other_tx};
+  other_bus.set_uart_parent(&other_uart);
+  other_bus.set_transmitter(&other_tx);
+  other_bus.set_transactions(&other_manager);
+  other_tx.set_grant_source(0x2211);
+  other_manager.setup();
+  this->acquire_();
+  ASSERT_TRUE(this->transactions_.read_value(this->grant_id_, 2));
+  EXPECT_FALSE(other_manager.read_value(this->grant_id_, 2));
+  other_uart.inject(wire_datagram(0x0100, 0x2211, 0x0020, 2, 999));
+  this->step_(25);
+  other_bus.loop();
+  EXPECT_TRUE(this->results_.empty());
+  this->reply_(123);
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->results_[0].value, 123u);
+  EXPECT_TRUE(other_uart.writes.empty());
+}
+
+TEST_F(VBusTransactionTest, TimeoutsAndSuccessfulRepliesWorkAcrossClockRollover) {
+  this->now_ = 0xffffff60;
+  this->step_(10);
+  this->step_(10);
+  this->acquire_();
+  ASSERT_TRUE(this->transactions_.read_value(this->grant_id_, 2));
+  this->step_(60);
+  this->reply_(123);
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->results_[0].status, TransactionStatus::TRANSACTION_STATUS_SUCCESS);
+  ASSERT_TRUE(this->transactions_.read_value(this->grant_id_, 3));
+  this->step_(100);
+  ASSERT_EQ(this->results_.size(), 2u);
+  EXPECT_EQ(this->results_[1].status, TransactionStatus::TRANSACTION_STATUS_TIMEOUT);
+}
+
+TEST_F(VBusTransactionTest, FragmentedReplyPreservesThePendingRead) {
+  this->tx_.set_grant_source(0);  // With no filter, the controller that granted the bus must reply.
+  this->transactions_.enable_standalone();
+  ASSERT_TRUE(this->bus_.request_read_value(2));
+  this->receive_(wire_datagram(0x0500, 0x3311));
+  this->step_(125);
+  ASSERT_EQ(this->uart_.writes.size(), 1u);
+  EXPECT_EQ(this->uart_.writes[0], wire_datagram(0x0300, 0x0020, 0x3311, 2));
+  const auto reply = wire_datagram(0x0100, 0x3311, 0x0020, 2, 0x89abcdef);
+  this->receive_({reply.begin(), reply.begin() + 7});
+  EXPECT_TRUE(this->results_.empty());
+  this->step_(10);
+  this->receive_({reply.begin() + 7, reply.end()});
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->results_[0].status, TransactionStatus::TRANSACTION_STATUS_SUCCESS);
+  EXPECT_EQ(this->results_[0].value, 0x89abcdef);
+}
+
+class VBusTransactionTimeoutTest : public VBusTransactionTest, public ::testing::WithParamInterface<int> {};
+TEST_P(VBusTransactionTimeoutTest, MinimumResponseTimeoutHasAnExactBoundary) {
+  this->transactions_.set_response_timeout(40);
+  this->acquire_();
+  ASSERT_TRUE(this->transactions_.read_value(this->grant_id_, 2));
+  this->step_(GetParam());
+  this->reply_(123);
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->results_[0].status, GetParam() < 40 ? TransactionStatus::TRANSACTION_STATUS_SUCCESS
+                                                      : TransactionStatus::TRANSACTION_STATUS_TIMEOUT);
+}
+INSTANTIATE_TEST_SUITE_P(Deadline, VBusTransactionTimeoutTest, ::testing::Values(39, 40));
+
+TEST_F(VBusTransactionTest, CorruptWriteAckNeverStartsVerification) {
+  this->acquire_();
+  ASSERT_TRUE(this->transactions_.write_value(this->grant_id_, 2, 123));
+  this->step_(25);
+  auto reply = wire_datagram(0x0100, 0x2211, 0x0020, 2, 123);
+  reply.back() ^= 1;
+  this->receive_(reply);
+  this->step_(500);
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_NE(this->results_[0].status, TransactionStatus::TRANSACTION_STATUS_SUCCESS);
+  EXPECT_EQ(this->uart_.writes.size(), 1u);
+}
+
+TEST_F(VBusTransactionTest, VerifiedWritePreservesHighBits) {
+  constexpr uint16_t id = 0x92b4;
+  constexpr uint32_t value = 0x89abcdef;
+  this->acquire_();
+  ASSERT_TRUE(this->transactions_.read_value(this->grant_id_, id));
+  this->step_(25);
+  this->reply_(value, id);
+  ASSERT_TRUE(this->transactions_.write_value(this->grant_id_, id, value));
+  this->step_(25);
+  this->reply_(0, id);
+  this->step_(25);
+  this->reply_(value, id);
+  ASSERT_EQ(this->results_.size(), 2u);
+  for (const auto &result : this->results_) {
+    EXPECT_EQ(result.status, TransactionStatus::TRANSACTION_STATUS_SUCCESS);
+    EXPECT_EQ(result.value_id, id);
+    EXPECT_EQ(result.value, value);
+  }
+}
+#endif
 
 }  // namespace
 }  // namespace esphome::vbus::testing

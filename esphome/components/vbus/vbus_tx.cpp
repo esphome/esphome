@@ -86,6 +86,19 @@ bool VBusTransmitter::has_bus() const {
          now - this->granted_at_ < this->lease_duration_ms_ - RELEASE_MARGIN_MS;
 }
 
+bool VBusTransmitter::owns_bus(uint32_t grant_id) const {
+  const uint32_t now = App.get_loop_component_start_time();
+  return grant_id == this->grant_id_ && this->state_ == State::STATE_OWNED && this->observed_ &&
+         now - this->observed_at_ <= MAX_RX_AGE_MS &&
+         now - this->granted_at_ < this->lease_duration_ms_ - FRAME_TIME_MS;
+}
+
+bool VBusTransmitter::has_time(uint32_t grant_id, uint32_t duration) const {
+  const uint32_t elapsed = App.get_loop_component_start_time() - this->granted_at_;
+  return grant_id == this->grant_id_ && this->has_bus() &&
+         duration < this->lease_duration_ms_ - RELEASE_MARGIN_MS - elapsed;
+}
+
 bool VBusTransmitter::can_send_() {
   auto *uart = this->receiver_->parent_;
   if (!uart->is_connected()) {
@@ -96,7 +109,7 @@ bool VBusTransmitter::can_send_() {
   }
   const uint32_t now = App.get_loop_component_start_time();
   return this->observed_ && now - this->observed_at_ <= MAX_RX_AGE_MS && this->rx_fresh_ && !this->packet_pending_ &&
-         !this->awaiting_reply_ && this->receiver_->state_ == 0 && !this->receiver_->available() &&
+         this->reply_state_ == ReplyState::NONE && this->receiver_->state_ == 0 && !this->receiver_->available() &&
          (!this->sent_ || now - this->sent_at_ >= FRAME_TIME_MS) && uart->available_for_write() >= 16;
 }
 
@@ -134,7 +147,7 @@ void VBusTransmitter::send_(uint16_t destination, uint16_t command, uint16_t val
   this->frame_value_id_ = value_id;
   this->frame_value_ = value;
   this->sent_ = true;
-  this->awaiting_reply_ = expect_reply;
+  this->reply_state_ = expect_reply ? ReplyState::PENDING : ReplyState::NONE;
   this->receiver_->write_array(bytes);
 }
 
@@ -142,6 +155,9 @@ void VBusTransmitter::stop_(const char *reason) {
   if (this->state_ == State::STATE_REPORT_ERROR)
     return;
   this->state_ = State::STATE_IDLE;
+  if (this->reply_state_ == ReplyState::PENDING && !this->stopped_) {
+    ESP_LOGW(TAG, "No reply for command 0x%04x, value ID %u: %s", this->frame_command_, this->frame_value_id_, reason);
+  }
 #ifdef USE_VBUS_SEND_ACTION
   if (this->pending_send_ != PendingSend::NONE && !this->stopped_) {
     ESP_LOGW(TAG, "Datagram not sent: %s", reason);
@@ -155,12 +171,14 @@ void VBusTransmitter::stop_(const char *reason) {
   }
 #endif
   this->release_pending_ = false;
-  this->awaiting_reply_ = false;
+  this->reply_state_ = ReplyState::NONE;
 }
 
-void VBusTransmitter::release_bus(uint32_t grant_id) {
+void VBusTransmitter::release_bus(uint32_t grant_id, bool timed_out) {
   if (this->state_ == State::STATE_OWNED && grant_id == this->grant_id_) {
     this->release_pending_ = true;
+    if (timed_out && this->reply_state_ == ReplyState::PENDING)
+      this->reply_state_ = ReplyState::TIMED_OUT;
   } else if (this->state_ != State::STATE_OWNED && grant_id == 0) {
     this->stop_();
   }
@@ -260,11 +278,12 @@ void VBusTransmitter::on_datagram(uint16_t command, uint16_t source, uint16_t de
                                            value_id != this->frame_value_id_ || value != this->frame_value_)) ||
               command == 0x0500 || command == 0x0600)) {
     this->stop_();
-  } else if (this->state_ == State::STATE_OWNED && this->awaiting_reply_ && source == this->frame_destination_ &&
-             destination == this->source_ && now - this->granted_at_ < this->lease_duration_ms_ - FRAME_TIME_MS &&
-             this->sent_ && now - this->sent_at_ >= FRAME_TIME_MS &&
+  } else if (this->state_ == State::STATE_OWNED && this->reply_state_ != ReplyState::NONE &&
+             source == this->frame_destination_ && destination == this->source_ &&
+             now - this->granted_at_ < this->lease_duration_ms_ - FRAME_TIME_MS && this->sent_ &&
+             now - this->sent_at_ >= FRAME_TIME_MS &&
              (!requires_reply(this->frame_command_) || (command == 0x0100 && value_id == this->frame_value_id_))) {
-    this->awaiting_reply_ = false;
+    this->reply_state_ = ReplyState::NONE;
 #ifdef USE_VBUS_SEND_ACTION
     this->error_ = nullptr;
     if (this->response_ != nullptr)
@@ -302,10 +321,11 @@ void VBusTransmitter::loop() {
   if (this->state_ != State::STATE_CONTEND && this->state_ != State::STATE_OWNED)
     return;
   if (now - this->granted_at_ >= this->lease_duration_ms_ - FRAME_TIME_MS) {
-    if (this->release_pending_ && !this->awaiting_reply_) {
+    // The automatic release at the end of a lease does not set release_pending_.
+    if (this->state_ == State::STATE_OWNED && this->reply_state_ == ReplyState::NONE) {
       ESP_LOGW(TAG, "Missed bus release deadline");
     }
-    this->stop_(this->awaiting_reply_ ? "reply_timeout" : "bus_lost");
+    this->stop_(this->reply_state_ != ReplyState::NONE ? "reply_timeout" : "bus_lost");
     return;
   }
   if (now - this->observed_at_ > MAX_RX_AGE_MS) {
