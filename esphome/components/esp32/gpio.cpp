@@ -34,7 +34,17 @@ ESPHOME_LOG_TAG(TAG, "esp32");
 
 static const gpio_hal_context_t GPIO_HAL = {.dev = GPIO_HAL_GET_HW(GPIO_PORT_0)};
 
-bool ESP32InternalGPIOPin::isr_service_installed = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+esp_err_t install_gpio_isr_service() {
+  static bool isr_service_installed = false;
+  if (!isr_service_installed) {
+    esp_err_t res = gpio_install_isr_service(ESP_INTR_FLAG_LEVEL3);
+    if (res != ESP_OK) {
+      return res;
+    }
+    isr_service_installed = true;
+  }
+  return ESP_OK;
+}
 
 static gpio_mode_t flags_to_mode(gpio::Flags flags) {
   flags = flags & (gpio::FLAG_INPUT | gpio::FLAG_OUTPUT | gpio::FLAG_OPEN_DRAIN);
@@ -109,13 +119,10 @@ void ESP32InternalGPIOPin::attach_interrupt_(void (*func)(void *), void *arg, gp
   }
   gpio_set_intr_type(this->get_pin_num(), idf_type);
   gpio_intr_enable(this->get_pin_num());
-  if (!isr_service_installed) {
-    auto res = gpio_install_isr_service(ESP_INTR_FLAG_LEVEL3);
-    if (res != ESP_OK) {
-      ESP_LOGE(TAG, "attach_interrupt(): call to gpio_install_isr_service() failed, error code: %d", res);
-      return;
-    }
-    isr_service_installed = true;
+  auto res = install_gpio_isr_service();
+  if (res != ESP_OK) {
+    ESP_LOGE(TAG, "attach_interrupt(): call to gpio_install_isr_service() failed, error code: %d", res);
+    return;
   }
   gpio_isr_handler_add(this->get_pin_num(), func, arg);
 }
