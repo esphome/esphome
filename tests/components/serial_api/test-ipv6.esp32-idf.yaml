@@ -1,0 +1,7 @@
+packages:
+  uart: !include ../../test_build_components/common/uart/esp32-idf.yaml
+  serial_api: !include common.yaml
+
+# A dual-stack listener reports the loopback client as ::ffff:127.0.0.1
+network:
+  enable_ipv6: true

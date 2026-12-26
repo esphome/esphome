@@ -1,0 +1,12 @@
+wifi:
+  ssid: MySSID
+  password: password1
+
+api:
+
+serial_api:
+  uart_id: uart_bus
+  passthrough_uart_id: serial_api_passthrough
+
+improv_serial:
+  uart_id: serial_api_passthrough
