@@ -36,7 +36,11 @@ class ImageInputPipeline final : public tflite_micro_runtime::InputPipeline {
     *height = this->frame_height_;
   }
   void set_channel_order(ChannelOrder order) { this->channel_order_ = order; }
-  void set_normalize(bool normalize) { this->normalize_ = normalize; }
+  /// The model's input is (pixel - mean) / std_dev, with the pixel on the 0-255 scale.
+  void set_normalization(float mean, float std_dev) {
+    this->mean_ = mean;
+    this->std_ = std_dev;
+  }
   void set_invert(bool invert) { this->invert_ = invert; }
 
   bool fill(TfLiteTensor *input, const uint8_t *src, size_t size) override;
@@ -49,9 +53,9 @@ class ImageInputPipeline final : public tflite_micro_runtime::InputPipeline {
   int frame_width_{0};   // 0 = the frame matches the model's input size
   int frame_height_{0};  // 0 = the frame matches the model's input size
   ChannelOrder channel_order_{ChannelOrder::CHANNEL_ORDER_RGB};
-  bool normalize_{false};
+  float mean_{0.0f};
+  float std_{1.0f};
   bool invert_{false};
-#ifdef USE_TFLITE_IMAGE_LUT
   // Value lookup table, rebuilt by every fill() for the tensor type in use, so the types share the storage.
   // The float table is four times larger and only present when a model has a float32 input.
   union {
@@ -60,7 +64,6 @@ class ImageInputPipeline final : public tflite_micro_runtime::InputPipeline {
     float lut_f32_[256];
 #endif
   };
-#endif  // USE_TFLITE_IMAGE_LUT
 };
 
 }  // namespace esphome::tflite_image

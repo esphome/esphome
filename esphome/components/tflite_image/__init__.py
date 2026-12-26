@@ -5,6 +5,7 @@ pipeline fills the tensor from an RGB888 frame, applying the channel order,
 normalization and inversion the model was trained with.
 """
 
+import logging
 from pathlib import Path
 
 import esphome.codegen as cg
@@ -14,7 +15,7 @@ from esphome.components.tflite_micro_runtime import (
     declare_model,
     final_validate,
 )
-from esphome.components.tflite_model_io.model_reader import read_model_io
+from esphome.components.tflite_model_io.model_reader import TensorSpec, read_model_io
 from esphome.components.tflite_model_source import resolve_model_source
 from esphome.components.tflite_output_processor import (
     CONF_DECODER_ID,
@@ -25,6 +26,8 @@ from esphome.components.tflite_output_processor import (
 import esphome.config_validation as cv
 from esphome.const import CONF_DEBUG, CONF_INVERT
 from esphome.types import ConfigType
+
+_LOGGER = logging.getLogger(__name__)
 
 CODEOWNERS = ["@nliaudat"]
 DOMAIN = "tflite_image"
@@ -44,7 +47,13 @@ CONF_INPUT_ORDER = "input_order"
 CONF_NORMALIZE = "normalize"
 CONF_FRAME_WIDTH = "frame_width"
 CONF_FRAME_HEIGHT = "frame_height"
-CONF_USE_LUT = "use_lut"
+CONF_MEAN = "mean"
+CONF_STD = "std"
+
+# (mean, std) on the 0-255 pixel scale
+RAW_PIXELS = (0.0, 1.0)
+ZERO_TO_ONE = (0.0, 255.0)
+MINUS_ONE_TO_ONE = (127.5, 127.5)
 
 tflite_image_ns = cg.esphome_ns.namespace("tflite_image")
 ImageInputPipeline = tflite_image_ns.class_("ImageInputPipeline")
@@ -71,10 +80,9 @@ FRAME_SCHEMA = cv.Schema(
         cv.Optional(CONF_FRAME_WIDTH): cv.int_range(min=8, max=4096),
         cv.Optional(CONF_FRAME_HEIGHT): cv.int_range(min=8, max=4096),
         cv.Optional(CONF_NORMALIZE): cv.boolean,
+        cv.Optional(CONF_MEAN): cv.float_range(min=0.0, max=255.0),
+        cv.Optional(CONF_STD): cv.float_range(min=0.0, max=255.0, min_included=False),
         cv.Optional(CONF_INVERT): cv.boolean,
-        # Compiles the lookup-table fill into the firmware. The code is chosen at build time, so it
-        # applies to every image model: it is left out only when no entry enables it.
-        cv.Optional(CONF_USE_LUT, default=True): cv.boolean,
         cv.GenerateID(CONF_PIPELINE_ID): cv.declare_id(ImageInputPipeline),
     }
 )
@@ -93,6 +101,43 @@ CONFIG_SCHEMA = cv.All(
     PER_MODEL_SCHEMA.extend(IMAGE_SCHEMA).extend(cv.COMPONENT_SCHEMA),
     cv.only_on_esp32,
 )
+
+
+def _quantized_range(tensor: TensorSpec) -> tuple[float, float] | None:
+    """The real values a quantized input can hold; None for a float input."""
+    if tensor.type == "float32":
+        return None
+    lowest, highest = (0, 255) if tensor.type == "uint8" else (-128, 127)
+    return (
+        (lowest - tensor.zero_point) * tensor.scale,
+        (highest - tensor.zero_point) * tensor.scale,
+    )
+
+
+def _model_normalization(tensor: TensorSpec) -> tuple[float, float]:
+    """The (mean, std) an input's quantization implies; raw pixels when it implies none."""
+    if (limits := _quantized_range(tensor)) is not None:
+        low, high = limits
+        if abs(high - 1.0) <= 0.1:
+            if abs(low) <= 0.1:
+                return ZERO_TO_ONE
+            if abs(low + 1.0) <= 0.1:
+                return MINUS_ONE_TO_ONE
+    return RAW_PIXELS
+
+
+def _normalization(entry: ConfigType, tensor: TensorSpec) -> tuple[float, float]:
+    """The (mean, std) of the YAML values, or else of the model's input."""
+    explicit = CONF_MEAN in entry or CONF_STD in entry
+    if (normalize := entry.get(CONF_NORMALIZE)) is not None:
+        if explicit:
+            raise cv.Invalid(
+                f"Set either {CONF_NORMALIZE} or {CONF_MEAN} and {CONF_STD}"
+            )
+        return ZERO_TO_ONE if normalize else RAW_PIXELS
+    if explicit:
+        return entry.get(CONF_MEAN, 0.0), entry.get(CONF_STD, 1.0)
+    return _model_normalization(tensor)
 
 
 def resolve_image_config(entry: ConfigType, model_path: Path) -> ConfigType:
@@ -134,7 +179,6 @@ def resolve_image_config(entry: ConfigType, model_path: Path) -> ConfigType:
         CONF_INPUT_ORDER: "GRAY" if shape[3] == 1 else "RGB",
         CONF_FRAME_WIDTH: 0,
         CONF_FRAME_HEIGHT: 0,
-        CONF_NORMALIZE: False,
         CONF_INVERT: False,
     }
     # These describe the fixed input tensor, so a different value cannot work.
@@ -163,6 +207,7 @@ def resolve_image_config(entry: ConfigType, model_path: Path) -> ConfigType:
             "input_order: GRAY goes with input_channels: 1, and RGB or BGR with 3; "
             "a three-channel model has a colour order to apply"
         )
+    values[CONF_MEAN], values[CONF_STD] = _normalization(entry, tensor)
     return values
 
 
@@ -171,7 +216,31 @@ def final_validate_image(config: ConfigType) -> Path:
     final_validate(config)
     model_path, _ = resolve_model_source(config)
     resolve_image_config(config, model_path)
+    _warn_unknown_range(config, model_path)
     return model_path
+
+
+def _warn_unknown_range(config: ConfigType, model_path: Path) -> None:
+    """Warn when raw pixels are passed to an input that does not look made for them."""
+    if any(key in config for key in (CONF_NORMALIZE, CONF_MEAN, CONF_STD)):
+        return
+    tensor = read_model_io(model_path).inputs[0]
+    limits = _quantized_range(tensor)
+    # Raw pixels need an input that reaches at least 127, as a scale of 1 gives.
+    if (
+        limits is None
+        or limits[1] >= 16.0
+        or _model_normalization(tensor) != RAW_PIXELS
+    ):
+        return
+    _LOGGER.warning(
+        "Model '%s' takes input values from %.2f to %.2f, which raw pixels exceed; "
+        "set %s and %s to the ones it was trained with",
+        Path(str(model_path)).name,
+        *limits,
+        CONF_MEAN,
+        CONF_STD,
+    )
 
 
 def final_validate_classifier(config: ConfigType) -> None:
@@ -214,12 +283,9 @@ def build_pipeline(config: ConfigType, model_path: Path) -> cg.MockObj:
                 values[CONF_FRAME_WIDTH], values[CONF_FRAME_HEIGHT]
             )
         )
-    if config.get(CONF_USE_LUT, True):
-        cg.add_define("USE_TFLITE_IMAGE_LUT")
-    # Set whatever this entry's use_lut is: another entry may compile the lookup tables in.
     if values[CONF_INPUT_TYPE] == "float32":
         cg.add_define("USE_TFLITE_IMAGE_FLOAT32")
-    cg.add(pipeline.set_normalize(values[CONF_NORMALIZE]))
+    cg.add(pipeline.set_normalization(values[CONF_MEAN], values[CONF_STD]))
     cg.add(pipeline.set_invert(values[CONF_INVERT]))
     return pipeline
 

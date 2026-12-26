@@ -65,23 +65,56 @@ def test_a_classifier_output_without_scores_is_rejected(
         tflite_image.FINAL_VALIDATE_SCHEMA({})
 
 
-def test_the_lookup_table_fill_is_on_unless_disabled() -> None:
-    assert tflite_image.FRAME_SCHEMA({})["use_lut"] is True
-    assert tflite_image.FRAME_SCHEMA({"use_lut": False})["use_lut"] is False
+@pytest.mark.parametrize(
+    ("kind", "scale", "zero_point", "expected"),
+    [
+        ("uint8", 1 / 255, 0, (0.0, 255.0)),
+        ("int8", 1 / 255, -128, (0.0, 255.0)),
+        ("uint8", 1 / 128, 128, (127.5, 127.5)),
+        ("int8", 1 / 127.5, -1, (127.5, 127.5)),
+        ("uint8", 1.0, 0, (0.0, 1.0)),
+        ("int8", 1.0, -128, (0.0, 1.0)),
+        ("int8", 0.0186, -14, (0.0, 1.0)),
+        ("float32", 1.0, 0, (0.0, 1.0)),
+    ],
+)
+def test_the_default_normalization_follows_the_quantization(
+    kind: str, scale: float, zero_point: int, expected: tuple[float, float]
+) -> None:
+    tensor = TensorSpec((1, 96, 96, 3), kind, scale, zero_point)
+    assert tflite_image._normalization({}, tensor) == expected
+
+
+@pytest.mark.parametrize(
+    ("entry", "expected"),
+    [
+        ({"normalize": False}, (0.0, 1.0)),
+        ({"normalize": True}, (0.0, 255.0)),
+        ({"mean": 127.5}, (127.5, 1.0)),
+        ({"std": 58.0}, (0.0, 58.0)),
+    ],
+)
+def test_the_yaml_normalization_overrides_the_model(
+    entry: dict, expected: tuple[float, float]
+) -> None:
+    tensor = TensorSpec((1, 96, 96, 3), "uint8", 1 / 255, 0)
+    assert tflite_image._normalization(entry, tensor) == expected
+
+
+def test_normalize_with_mean_is_rejected() -> None:
+    with pytest.raises(cv.Invalid, match="either normalize or mean and std"):
+        resolve({"normalize": True, "mean": 1.0}, (1, 96, 96, 3))
 
 
 @pytest.mark.parametrize(("kind", "expected"), [("float32", True), ("int8", False)])
-@pytest.mark.parametrize("use_lut", [True, False])
 def test_the_float_table_is_compiled_for_a_float_input(
-    kind: str, expected: bool, use_lut: bool
+    kind: str, expected: bool
 ) -> None:
     model_io = ModelIo(inputs=(TensorSpec((1, 96, 96, 3), kind),), outputs=(SCORES,))
     with (
         patch.object(tflite_image, "read_model_io", return_value=model_io),
         patch.object(tflite_image, "cg") as codegen,
     ):
-        tflite_image.build_pipeline(
-            {"pipeline_id": "pipeline", "use_lut": use_lut}, Path("model.tflite")
-        )
+        tflite_image.build_pipeline({"pipeline_id": "pipeline"}, Path("model.tflite"))
     defines = [call.args[0] for call in codegen.add_define.call_args_list]
     assert ("USE_TFLITE_IMAGE_FLOAT32" in defines) is expected
