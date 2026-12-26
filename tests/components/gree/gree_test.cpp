@@ -1431,4 +1431,55 @@ TEST(GreeYAA1FB8, AdvertisesFiveFanSpeedsAndVerticalSwingOnly) {
   EXPECT_FALSE(traits.supports_swing_mode(climate::CLIMATE_SWING_BOTH));
 }
 
+TEST(GreeYAA1FB8, IFeelSendsImmediateReportOnRoundedTemperatureChange) {
+  sensor::Sensor room_temp;
+  CapturingTransmitter transmitter;
+  GreeClimate device;
+  device.set_transmitter(&transmitter);
+  device.set_model(GREE_YAA1FB8);
+  device.set_sensor(&room_temp);
+  device.set_ifeel_interval(120);
+  device.setup();
+  device.mode = climate::CLIMATE_MODE_HEAT;
+  device.target_temperature = 21;
+
+  // First valid reading triggers an immediate iFeel report
+  room_temp.publish_state(21.1f);
+  EXPECT_EQ(transmitter.send_count, 1U);
+  RawTimings expected_21;
+  append_report(expected_21, 21);
+  expected_21.push_back(0);
+  EXPECT_EQ(transmitter.last_raw, expected_21);
+
+  // Fractional change that rounds to the same integer does not re-send
+  room_temp.publish_state(21.2f);
+  EXPECT_EQ(transmitter.send_count, 1U);
+
+  // Rounded integer change triggers an immediate report
+  room_temp.publish_state(22.0f);
+  EXPECT_EQ(transmitter.send_count, 2U);
+  RawTimings expected_22;
+  append_report(expected_22, 22);
+  expected_22.push_back(0);
+  EXPECT_EQ(transmitter.last_raw, expected_22);
+
+  // NAN does not transmit and sets warning
+  room_temp.publish_state(NAN);
+  EXPECT_EQ(transmitter.send_count, 2U);
+  EXPECT_TRUE(device.status_has_warning());
+
+  // Command carrying a new temperature (23 C) updates last_ifeel_temp_, suppressing duplicate sensor ping
+  device.current_temperature = 23.0f;
+  device.make_call().perform();
+  EXPECT_EQ(transmitter.send_count, 3U);
+  room_temp.publish_state(23.1f);
+  EXPECT_EQ(transmitter.send_count, 3U);
+  EXPECT_FALSE(device.status_has_warning());
+
+  // While OFF, sensor changes do not transmit
+  device.mode = climate::CLIMATE_MODE_OFF;
+  room_temp.publish_state(25.0f);
+  EXPECT_EQ(transmitter.send_count, 3U);
+}
+
 }  // namespace esphome::gree::testing
