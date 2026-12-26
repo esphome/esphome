@@ -89,7 +89,7 @@ const char *WiFiComponent::wifi_ssid_to(std::span<char, SSID_BUFFER_SIZE> buffer
   return buffer.data();
 }
 bssid_t WiFiComponent::wifi_bssid() { return host_hooks.bssid; }
-int8_t WiFiComponent::wifi_rssi() { return WIFI_RSSI_DISCONNECTED; }
+int8_t WiFiComponent::wifi_rssi() { return host_hooks.rssi; }
 int32_t WiFiComponent::get_wifi_channel() { return 0; }
 network::IPAddress WiFiComponent::wifi_subnet_mask_() { return {}; }
 network::IPAddress WiFiComponent::wifi_gateway_ip_() { return {}; }
