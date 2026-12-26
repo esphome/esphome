@@ -16,9 +16,11 @@
 #endif
 
 #include <array>
+#include <cstddef>
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace esphome::espnow {
@@ -140,12 +142,24 @@ class ESPNowComponent final : public Component {
   /// the previous one has been acknowledged or failed.
   /// @param peer_address MAC address of the peer to send the packet to
   /// @param payload Data payload to send
-  /// @param callback Callback to call when the send operation is complete
+  /// @param size Size of the payload in bytes
+  /// @param callback Callback to call when the send operation is complete. It is stored only if the packet is
+  ///        queued; nullptr, a null pointer or an empty std::function sets none.
   /// @return ESP_OK on success, or an error code on failure
-  esp_err_t send(const uint8_t *peer_address, const std::vector<uint8_t> &payload, send_callback_t callback = nullptr) {
-    return this->send(peer_address, payload.data(), payload.size(), std::move(callback));
+  template<typename F = std::nullptr_t>
+  esp_err_t send(const uint8_t *peer_address, const uint8_t *payload, size_t size, F &&callback = nullptr) {
+    ESPNowSendPacket *packet;
+    esp_err_t err = this->prepare_send_(peer_address, payload, size, packet);
+    if (err != ESP_OK)
+      return err;
+    packet->set_callback(std::forward<F>(callback));
+    this->queue_send_(packet);
+    return ESP_OK;
   }
-  esp_err_t send(const uint8_t *peer_address, const uint8_t *payload, size_t size, send_callback_t callback = nullptr);
+  template<typename F = std::nullptr_t>
+  esp_err_t send(const uint8_t *peer_address, const std::vector<uint8_t> &payload, F &&callback = nullptr) {
+    return this->send(peer_address, payload.data(), payload.size(), std::forward<F>(callback));
+  }
   /// How many more packets send() can queue now; they share one pool.
   size_t get_send_queue_free() const {
     return MAX_ESP_NOW_SEND_QUEUE_SIZE - 1 - this->send_packet_queue_.size() - (this->current_send_packet_ != nullptr);
@@ -170,6 +184,9 @@ class ESPNowComponent final : public Component {
 #endif
   void enable_();
   void send_();
+  /// Check the send and load a pool packet with the data; packet is set only on ESP_OK
+  esp_err_t prepare_send_(const uint8_t *peer_address, const uint8_t *payload, size_t size, ESPNowSendPacket *&packet);
+  void queue_send_(ESPNowSendPacket *packet);
 
   std::vector<ESPNowUnknownPeerHandler *> unknown_peer_handlers_;
   std::vector<ESPNowReceivedPacketHandler *> receive_handlers_;

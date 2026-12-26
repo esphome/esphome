@@ -5,12 +5,14 @@
 #include "espnow_err.h"
 #include "espnow_types.h"
 
+#include "esphome/core/helpers.h"
+
 #include <cstdint>
 #include <cstring>
 #include <functional>
-#include <memory>
+#include <new>
+#include <type_traits>
 #include <utility>
-#include <vector>
 
 namespace esphome::espnow {
 
@@ -40,7 +42,15 @@ struct ESPNowRecvInfo {
   rx_ctrl_t *rx_ctrl;                 /**< Rx control info of ESPNOW packet */
 };
 
-using send_callback_t = std::function<void(esp_err_t)>;
+template<typename T> struct IsStdFunction : std::false_type {};
+template<typename S> struct IsStdFunction<std::function<S>> : std::true_type {};
+// Still works; the warnings only point at the allocation on every send
+using send_callback_t ESPDEPRECATED("send() takes any callable; pass the lambda directly",
+                                    "2027.1.0") = std::function<void(esp_err_t)>;
+// Templated on a bool, not the callable: GCC drops the warning when the callable is a std:: type
+template<bool B>
+ESPDEPRECATED("A std::function send callback allocates on every send; pass the lambda directly", "2027.1.0")
+void std_function_send_callback() {}
 
 class ESPNowPacket {
  public:
@@ -102,10 +112,6 @@ class ESPNowPacket {
 
 class ESPNowSendPacket {
  public:
-  ESPNowSendPacket(const uint8_t *peer_address, const uint8_t *payload, size_t size, const send_callback_t &&callback)
-      : callback_(callback) {
-    this->init_data_(peer_address, payload, size);
-  }
   ESPNowSendPacket(const uint8_t *peer_address, const uint8_t *payload, size_t size) {
     this->init_data_(peer_address, payload, size);
   }
@@ -113,28 +119,69 @@ class ESPNowSendPacket {
   // Default constructor for pre-allocation in pool
   ESPNowSendPacket() {}
 
-  void release() {}
+  /// Called by the pool when the packet is returned; frees a boxed callback exactly once
+  void release() {
+    if (this->callback_op_ != nullptr)
+      this->callback_op_(this->callback_storage_, ESP_OK, true);
+    this->callback_op_ = nullptr;
+  }
 
   // Disable copy to prevent double-delete
   ESPNowSendPacket(const ESPNowSendPacket &) = delete;
   ESPNowSendPacket &operator=(const ESPNowSendPacket &) = delete;
 
-  void load_data(const uint8_t *peer_address, const uint8_t *payload, size_t size, send_callback_t &&callback) {
-    this->init_data_(peer_address, payload, size);
-    this->callback_ = std::move(callback);
-  }
-
   void load_data(const uint8_t *peer_address, const uint8_t *payload, size_t size) {
     this->init_data_(peer_address, payload, size);
-    this->callback_ = nullptr;  // Reset callback
+  }
+
+  /// Store the callback for this send. A trivially copyable callable of up to 8 bytes, such as [this, x], is kept
+  /// in the packet; a larger one is boxed and freed by release().
+  /// nullptr, a null pointer or an empty std::function sets none.
+  template<typename F> void set_callback(F &&callback) {
+    using DecayF = std::decay_t<F>;
+    if constexpr (!std::is_null_pointer_v<DecayF>) {
+      if constexpr (std::is_pointer_v<std::remove_reference_t<F>> || IsStdFunction<DecayF>::value) {
+        if (!callback)
+          return;
+      }
+      if constexpr (IsStdFunction<DecayF>::value)
+        std_function_send_callback<IsStdFunction<DecayF>::value>();
+      if constexpr (sizeof(DecayF) <= sizeof(this->callback_storage_) && alignof(DecayF) <= alignof(void *) &&
+                    std::is_trivially_copyable_v<DecayF>) {
+        new (this->callback_storage_) DecayF(std::forward<F>(callback));
+        this->callback_op_ = [](void *storage, esp_err_t status, bool destroy) {
+          if (!destroy)
+            (*std::launder(static_cast<DecayF *>(storage)))(status);
+        };
+      } else {
+        // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
+        new (this->callback_storage_) DecayF *(new DecayF(std::forward<F>(callback)));
+        this->callback_op_ = [](void *storage, esp_err_t status, bool destroy) {
+          DecayF *box = *std::launder(static_cast<DecayF **>(storage));
+          if (destroy) {
+            delete box;  // NOLINT(cppcoreguidelines-owning-memory)
+          } else {
+            (*box)(status);
+          }
+        };
+      }
+    }
+  }
+
+  void call_callback(esp_err_t status) {
+    if (this->callback_op_ != nullptr)
+      this->callback_op_(this->callback_storage_, status, false);
   }
 
   uint8_t address_[ESP_NOW_ETH_ALEN]{0};  // MAC address of the peer to send the packet to
   uint8_t data_[ESPNOW_MAX_DATA_LEN]{0};  // Data to send
   uint16_t size_{0};                      // Size of the data to send, must be <= ESPNOW_MAX_DATA_LEN
-  send_callback_t callback_{nullptr};     // Callback to call when the send operation is complete
 
  private:
+  // Called when the send operation is complete; runs or frees the callable in callback_storage_
+  void (*callback_op_)(void *storage, esp_err_t status, bool destroy){nullptr};
+  alignas(void *) uint8_t callback_storage_[8];  // The callable itself, or a pointer to its box
+
   void init_data_(const uint8_t *peer_address, const uint8_t *payload, size_t size) {
     memcpy(this->address_, peer_address, ESP_NOW_ETH_ALEN);
     if (size > ESPNOW_MAX_DATA_LEN) {
