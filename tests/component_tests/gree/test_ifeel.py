@@ -24,7 +24,7 @@ INTERVAL = {CONF_IFEEL_INTERVAL: TimePeriod(minutes=3)}
     [
         (
             {CONF_MODEL: "yac1fb9", CONF_IFEEL: True, **SENSOR},
-            "iFeel is only supported for model yaa1fb8",
+            "iFeel is only supported for models yaa1fb8 and yag1fb3",
         ),
         (
             {CONF_MODEL: "yaa1fb8", CONF_IFEEL: True},
@@ -45,7 +45,9 @@ def test_invalid_ifeel_config_is_rejected(config: ConfigType, message: str) -> N
     "config",
     [
         {CONF_MODEL: "yaa1fb8", CONF_IFEEL: True, **SENSOR, **INTERVAL},
+        {CONF_MODEL: "yag1fb3", CONF_IFEEL: True, **SENSOR, **INTERVAL},
         {CONF_MODEL: "yaa1fb8", CONF_IFEEL: False},
+        {CONF_MODEL: "yag1fb3", CONF_IFEEL: False},
         {CONF_MODEL: "yan", CONF_IFEEL: False},
     ],
 )
