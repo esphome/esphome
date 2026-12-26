@@ -239,6 +239,78 @@ wifi:
         assert actual["wifi"]["password"] == "main_secret_value"
 
 
+@pytest.mark.parametrize(
+    ("document", "own_secrets", "expected"),
+    [
+        pytest.param("main.yaml", False, "env_value", id="main"),
+        pytest.param("subdir/test.yaml", False, "env_value", id="include_fallback"),
+        pytest.param("subdir/test.yaml", True, "beside_value", id="include_own"),
+    ],
+)
+def test_construct_secret_secrets_file_env_replaces_main_secrets(
+    tmp_path: Path,
+    yaml_util_module: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    document: str,
+    own_secrets: bool,
+    expected: str,
+) -> None:
+    """$ESPHOME_SECRETS_FILE replaces the main config's secrets.yaml, also as the fallback."""
+    config_dir = tmp_path / "config"
+    test_yaml = _write(config_dir, document, "password: !secret test_secret\n")
+    _write(config_dir, "secrets.yaml", "test_secret: config_dir_value\n")
+    if own_secrets:
+        _write(test_yaml.parent, "secrets.yaml", "test_secret: beside_value\n")
+    override = _write(tmp_path, "private/esphome.yaml", "test_secret: env_value\n")
+    monkeypatch.setenv("ESPHOME_SECRETS_FILE", str(override))
+
+    with patch.object(core.CORE, "config_path", config_dir / "main.yaml"):
+        actual = yaml_util_module.load_yaml(test_yaml)
+
+    assert actual["password"] == expected
+
+
+def test_construct_secret_secrets_file_env_missing(
+    tmp_path: Path, yaml_util_module: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missing $ESPHOME_SECRETS_FILE is an error, with no fallback to secrets.yaml."""
+    test_yaml = _write(tmp_path, "subdir/test.yaml", "password: !secret test_secret\n")
+    _write(tmp_path, "secrets.yaml", "test_secret: config_dir_value\n")
+    monkeypatch.setenv("ESPHOME_SECRETS_FILE", str(tmp_path / "missing.yaml"))
+
+    with (
+        patch.object(core.CORE, "config_path", tmp_path / "main.yaml"),
+        pytest.raises(EsphomeError, match="missing.yaml"),
+    ):
+        yaml_util_module.load_yaml(test_yaml)
+
+
+def test_secrets_file_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unset or empty means no override; a relative path is made absolute."""
+    monkeypatch.delenv("ESPHOME_SECRETS_FILE", raising=False)
+    assert yaml_util.secrets_file_override() is None
+    monkeypatch.setenv("ESPHOME_SECRETS_FILE", "")
+    assert yaml_util.secrets_file_override() is None
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ESPHOME_SECRETS_FILE", "private/esphome.yaml")
+    assert yaml_util.secrets_file_override() == tmp_path / "private/esphome.yaml"
+
+
+def test_secrets_path_for_secrets_file_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """secrets_path_for names $ESPHOME_SECRETS_FILE where the main secrets.yaml was."""
+    _write(tmp_path, "secrets.yaml", "key: value\n")
+    own = _write(tmp_path, "own/secrets.yaml", "key: value\n")
+    override = _write(tmp_path, "private/esphome.yaml", "key: value\n")
+    monkeypatch.setenv("ESPHOME_SECRETS_FILE", str(override))
+
+    with patch.object(core.CORE, "config_path", tmp_path / "main.yaml"):
+        assert yaml_util.secrets_path_for(tmp_path / "main.yaml") == override
+        assert yaml_util.secrets_path_for(tmp_path / "none" / "x.yaml") == override
+        assert yaml_util.secrets_path_for(tmp_path / "own" / "x.yaml") == own
+
+
 def test_construct_include_dir_named(
     fixture_path: Path, tmp_path: Path, yaml_util_module: ModuleType
 ) -> None:
@@ -1540,6 +1612,22 @@ def test_discover_user_yaml_files_flags_secrets_filename(
     _write(tmp_path, secret_name, "key: value\n")
     discovered = discover_user_yaml_files(_write_entry_including(tmp_path, secret_name))
     assert (tmp_path / secret_name).resolve() in discovered.secrets
+
+
+def test_discover_user_yaml_files_flags_secrets_file_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The $ESPHOME_SECRETS_FILE file is flagged whatever its name."""
+    override = _write(tmp_path, "private/esphome.yaml", "ssid: my_ssid\n")
+    monkeypatch.setenv("ESPHOME_SECRETS_FILE", str(override))
+    entry = _write(
+        tmp_path / "config",
+        "entry.yaml",
+        "esphome:\n  name: test\nwifi:\n  ssid: !secret ssid\n",
+    )
+    with patch.object(core.CORE, "config_path", entry):
+        discovered = discover_user_yaml_files(entry)
+    assert discovered.secrets == {override.resolve()}
 
 
 def test_discover_user_yaml_files_flags_secrets_symlink(tmp_path: Path) -> None:

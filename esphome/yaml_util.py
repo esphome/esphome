@@ -47,6 +47,7 @@ _LOGGER = logging.getLogger(__name__)
 # let's not reinvent the wheel here
 
 SECRET_YAML = "secrets.yaml"
+SECRETS_FILE_ENV = "ESPHOME_SECRETS_FILE"
 _SECRET_CACHE = {}
 _SECRET_VALUES = {}
 # Every !secret name the loader resolved; _SECRET_VALUES is keyed by value, so
@@ -666,7 +667,8 @@ def discover_user_yaml_files(
     config_path: Path, clear_secrets: bool = True
 ) -> DiscoveredYamlFiles:
     """Fresh-re-parse ``config_path`` and report every file the YAML loader
-    pulled in, plus which of them came in under a secrets filename.
+    pulled in, plus which of them came in under a secrets filename or as
+    ``$ESPHOME_SECRETS_FILE``.
     ``clear_secrets`` is passed to the load; False keeps the redaction
     registry of a configuration loaded earlier in the run.
 
@@ -683,6 +685,8 @@ def discover_user_yaml_files(
     from esphome.const import SECRETS_FILES
 
     root = Path(config_path).absolute().parent
+    override = secrets_file_override()
+    secrets_override = override.resolve() if override is not None else None
     secrets: set[Path] = set()
     # Insertion ordered, so its keys are the loaded files in first-seen order.
     aliases: dict[Path, list[Path]] = {}
@@ -691,7 +695,7 @@ def discover_user_yaml_files(
     def _on_load(fname: Path) -> None:
         fname = Path(fname).absolute()
         resolved = fname.resolve()
-        if fname.name in SECRETS_FILES:
+        if fname.name in SECRETS_FILES or resolved == secrets_override:
             secrets.add(resolved)
         names = aliases.setdefault(resolved, [])
         if (alias := named_path(fname)) not in names:
@@ -971,12 +975,15 @@ class ESPHomeLoaderMixin:
     @_add_data_ref
     def construct_secret(self, node: yaml.Node) -> str:
         try:
-            secrets = self.yaml_loader(self._rel_path(SECRET_YAML))
+            if self.name == CORE.config_path:
+                secrets = self.yaml_loader(main_secrets_path())
+            else:
+                secrets = self.yaml_loader(self._rel_path(SECRET_YAML))
         except EsphomeError as e:
             if self.name == CORE.config_path:
                 raise e
             try:
-                secrets = self.yaml_loader(CORE.config_path.parent / SECRET_YAML)
+                secrets = self.yaml_loader(main_secrets_path())
             except EsphomeError as er:
                 raise EsphomeError(f"{e}\n{er}") from er
 
@@ -1372,17 +1379,31 @@ def find_files(directory: Path, pattern: str) -> Iterator[Path]:
                 yield filename
 
 
+def secrets_file_override() -> Path | None:
+    """The file ``$ESPHOME_SECRETS_FILE`` names, or None when it is unset.
+    A relative path is taken from the working directory."""
+    if value := os.environ.get(SECRETS_FILE_ENV):
+        return Path(value).absolute()
+    return None
+
+
+def main_secrets_path() -> Path:
+    """The main configuration's secrets file: ``$ESPHOME_SECRETS_FILE`` when
+    set, else the secrets.yaml in the main configuration's folder."""
+    return secrets_file_override() or CORE.config_path.parent / SECRET_YAML
+
+
 def secrets_path_for(document: Path) -> Path:
-    """The secrets.yaml a ``!secret`` in ``document`` resolves against: the
-    one beside the document when it loads, else the main config's, the
-    way construct_secret falls back."""
+    """The secrets file a ``!secret`` in ``document`` resolves against: the
+    main one for the main config, else the secrets.yaml beside the document
+    when it loads, else the main one, the way construct_secret falls back."""
     beside = document.parent / SECRET_YAML
     if document == CORE.config_path:
-        return beside
+        return main_secrets_path()
     try:
         load_yaml(beside, clear_secrets=False, track_document_range=False)
     except EsphomeError:
-        return CORE.config_path.parent / SECRET_YAML
+        return main_secrets_path()
     return beside
 
 
