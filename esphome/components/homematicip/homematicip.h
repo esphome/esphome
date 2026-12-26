@@ -9,10 +9,10 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/preferences.h"
 #include "frame.h"
+#include "pairing.h"
+#include "status.h"
 
 namespace esphome::homematicip {
-
-using Sgtin = std::array<uint8_t, 12>;  // The unique number of a device
 
 /// What the access point sends to a device, the most urgent first. Also used as bits.
 enum class Task : uint8_t {
@@ -28,7 +28,9 @@ using Command = StaticVector<uint8_t, 6>;
 /// What a device reports: values, each of a type and from a channel.
 struct Status {
   /// The bytes of a value. Empty if it is not included.
-  std::span<const uint8_t> find(uint8_t type, uint8_t channel) const;
+  std::span<const uint8_t> find(uint8_t type, uint8_t channel) const {
+    return find_value(this->message, type, channel);
+  }
   std::span<const uint8_t> message;
   /// The last one, if the device did not confirm it yet
   Command command;
@@ -107,8 +109,7 @@ class HomematicIP final : public Component {
 
   struct Pairing {
     Device *device{nullptr};
-    Sgtin sgtin;
-    Key key;
+    Label label;
     uint32_t deadline{0};          // When it cannot join any more
     uint32_t counter{UINT32_MAX};  // The device counts from this one if it accepts the key
   };
@@ -119,7 +120,7 @@ class HomematicIP final : public Component {
   void receive_application_(Device &device, std::span<const uint8_t> message);
   void receive_acknowledgement_(const Device &device, uint32_t now);
 
-  void accept_pairing_(const Frame &frame, uint32_t now);
+  void accept_pairing_(const Frame &frame, const PairingRequest &request, uint32_t now);
   bool start_exchange_(uint32_t now);
   void continue_exchange_(uint32_t now);
   void finish_exchange_(bool accepted);

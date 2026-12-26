@@ -12,19 +12,6 @@ namespace esphome::homematicip {
 
 ESPHOME_LOG_TAG(TAG, "homematicip");
 
-// The first payload byte of network management frames
-static constexpr uint8_t PAIRING_REQUEST = 0x10;
-static constexpr uint8_t PAIRING_ACCEPT = 0x20;
-static constexpr uint8_t PAIRING_CONFIRMATION = 0x30;
-static constexpr uint8_t VIA_LABEL_KEY = 2;
-
-// Where the parts of a request start
-static constexpr size_t REQUEST_SGTIN = 1;
-static constexpr size_t REQUEST_TYPE = 15;
-static constexpr size_t REQUEST_NONCE = 24;
-static constexpr size_t REQUEST_KEY_PART = 32;
-static constexpr size_t REQUEST_SIZE = 40;
-
 // The second payload byte of counter frames; the last counter of the other side follows
 static constexpr uint8_t COUNTER_REPLY = 1;
 static constexpr uint8_t COUNTER_REQUEST = 3;
@@ -40,14 +27,7 @@ static constexpr uint8_t TYPE_STATUS_REQUEST = 33;
 static constexpr uint8_t ANSWER_ERROR = 0x80;
 static constexpr uint8_t ANSWER_OK = 0;
 
-// A status goes on with flags, the signal strength and values. A type or channel that all of them share is given once.
-static constexpr size_t STATUS_HEADER_SIZE = 4;
 static constexpr uint8_t STATUS_IS_ANSWER = 0x20;  // To the message with the same sequence number
-static constexpr uint8_t STATUS_FORMAT_MASK = 0x03;
-static constexpr uint8_t STATUS_FORMAT_ONE_CHANNEL = 1;
-static constexpr uint8_t STATUS_FORMAT_ONE_TYPE = 2;
-// Bytes of a value by its type, 0 if not known
-static constexpr uint8_t VALUE_SIZES[]{2, 3, 1, 0, 3, 0, 0, 0, 1, 10, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 3};
 
 static constexpr uint32_t REPLY_DELAY_MS = 6;  // Devices expect the reply to a frame 7 to 13 ms after it
 static constexpr uint32_t REPLY_WINDOW_MS = 8;
@@ -73,25 +53,6 @@ static constexpr uint32_t AIRTIME_SLOT_MS = 5 * 60 * 1000;
 static constexpr uint32_t COUNTER_BLOCK = 50;
 
 static bool reached(uint32_t now, uint32_t time) { return static_cast<int32_t>(now - time) >= 0; }
-
-std::span<const uint8_t> Status::find(uint8_t type, uint8_t channel) const {
-  if (this->message.size() <= STATUS_HEADER_SIZE)
-    return {};
-  const uint8_t format = this->message[2] & STATUS_FORMAT_MASK;
-  const bool is_one_type = format == STATUS_FORMAT_ONE_TYPE, is_one_channel = format == STATUS_FORMAT_ONE_CHANNEL;
-  size_t i = is_one_type || is_one_channel ? STATUS_HEADER_SIZE + 1 : STATUS_HEADER_SIZE;
-  while (i + 1 < this->message.size()) {
-    const uint8_t value_type = this->message[is_one_type ? STATUS_HEADER_SIZE : i++];
-    const uint8_t value_channel = this->message[is_one_channel ? STATUS_HEADER_SIZE : i++];
-    const size_t size = value_type < std::size(VALUE_SIZES) ? VALUE_SIZES[value_type] : 0;
-    if (size == 0 || i + size > this->message.size())
-      break;
-    if (value_type == type && value_channel == channel)
-      return this->message.subspan(i, size);
-    i += size;
-  }
-  return {};
-}
 
 bool Device::publish_(std::span<const uint8_t> message, bool is_answer) {
   const Status status{message, this->command_, is_answer};
@@ -142,10 +103,6 @@ bool HomematicIP::prepare_counter_() {
 static bool is_counter(const Frame &frame, uint8_t kind) {
   const auto payload = frame.payload();
   return frame.content() == Content::CONTENT_COUNTER && payload.size() == COUNTER_SIZE && payload[1] == kind;
-}
-
-static bool confirms_pairing(const Frame &frame) {
-  return frame.content() == Content::CONTENT_NETWORK_MANAGEMENT && frame.payload()[0] == PAIRING_CONFIRMATION;
 }
 
 Frame HomematicIP::make_counter_(Device &device, uint8_t kind, uint32_t last_counter) {
@@ -228,69 +185,46 @@ void HomematicIP::receive_(std::span<const uint8_t> packet) {
 }
 
 void HomematicIP::receive_pairing_request_(const Frame &frame, uint32_t now) {
-  const auto request = frame.payload();
-  if (frame.content() != Content::CONTENT_NETWORK_MANAGEMENT || request.size() < REQUEST_SIZE ||
-      request[0] != PAIRING_REQUEST)
+  const auto request = PairingRequest::parse(frame);
+  if (!request.has_value())
     return;
-  const auto sgtin = request.subspan(REQUEST_SGTIN, sizeof(Sgtin));
-  const uint32_t type = encode_value<uint32_t>(&request[REQUEST_TYPE]);
-  if (this->pairing_.device != nullptr && type == this->pairing_.device->type_ &&
-      std::ranges::equal(sgtin, this->pairing_.sgtin)) {
-    this->accept_pairing_(frame, now);
+  const Pairing &pairing = this->pairing_;
+  const bool has_code = pairing.device != nullptr && std::ranges::equal(request->sgtin, pairing.label.sgtin);
+  if (has_code && request->type == pairing.device->type_) {
+    this->accept_pairing_(frame, *request, now);
   } else if (this->request_log_.allow(now)) {
     char sgtin_hex[2 * sizeof(Sgtin) + 1];
-    ESP_LOGI(TAG, "Device %s wants to be paired, which needs its code and a model of type %" PRIu32,
-             format_hex_to(sgtin_hex, sgtin.data(), sgtin.size()), type);
+    ESP_LOGI(TAG, "Device %s of type %" PRIu32 " wants to be paired, which needs %s",
+             format_hex_to(sgtin_hex, request->sgtin.data(), request->sgtin.size()), request->type,
+             has_code ? LOG_STR_LITERAL("another model in the configuration") : LOG_STR_LITERAL("its code"));
   }
 }
 
 void HomematicIP::pair(uint32_t number, const std::string &code) {
   auto *const device = std::ranges::find(this->devices_, this->address_ + number, &Device::address_);
-  // 4 characters, "SG", 24 hexadecimal digits, "DLK" and 32 of them
-  Sgtin sgtin;
-  Key key;
-  if (device == this->devices_.end() || code.size() < 65 ||
-      parse_hex(&code[6], 24, sgtin.data(), sizeof(Sgtin)) != 24 ||
-      parse_hex(&code[33], 32, key.data(), sizeof(Key)) != 32) {
+  const auto label = Label::parse(code);
+  if (device == this->devices_.end() || !label.has_value()) {
     ESP_LOGE(TAG, "Device %" PRIu32 " is not in the configuration, or this is not the text of its QR code", number);
     return;
   }
   ESP_LOGI(TAG, "Device %" PRIu32 ": waiting for it to ask to be paired", number);
-  this->pairing_ = {.device = *device, .sgtin = sgtin, .key = key, .deadline = millis() + PAIRING_TIME_MS};
+  this->pairing_ = {.device = *device, .label = *label, .deadline = millis() + PAIRING_TIME_MS};
 }
 
-static Nonce pairing_nonce(const Sgtin &sgtin, std::span<const uint8_t, 4> value) {
-  Nonce nonce;
-  std::copy(value.begin(), value.end(), std::copy(sgtin.begin() + 3, sgtin.end(), nonce.begin()));
-  return nonce;
-}
-
-void HomematicIP::accept_pairing_(const Frame &frame, uint32_t now) {
-  const Device &device = *this->pairing_.device;
-  // From byte 2: nonce, inner integrity code, own part of the one-time key, network key, address, counter, outer code
-  std::array<uint8_t, 45> accept{PAIRING_ACCEPT, VIA_LABEL_KEY};
-  const auto nonce = std::span(accept).subspan<2, 4>();
-  const auto own_part = std::span(accept).subspan<10, 8>();
-  const auto key = std::span(accept).subspan<18, 16>();
+void HomematicIP::accept_pairing_(const Frame &frame, const PairingRequest &request, uint32_t now) {
+  Pairing &pairing = this->pairing_;
   // The device will count from the own counter, which is set to the time first. Saving it takes too long for a reply.
   this->clock_used_ = false;
-  if (!this->clock_->utcnow().is_valid() || !random_bytes(nonce.data(), nonce.size()) ||
-      !random_bytes(own_part.data(), own_part.size()) || !this->prepare_counter_()) {
+  std::array<uint8_t, 12> random;
+  if (!this->clock_->utcnow().is_valid() || !random_bytes(random.data(), random.size()) || !this->prepare_counter_()) {
     ESP_LOGW(TAG, "Cannot pair a device without the time, random numbers and a saved counter");
     return;
   }
-
-  // The network key is encrypted with a one-time key, of which each side made up one half, and then with the label's
-  const auto request = frame.payload();
-  Key one_time_key;
-  std::ranges::copy(own_part, std::copy_n(&request[REQUEST_KEY_PART], 8, one_time_key.begin()));
-  std::ranges::copy(this->network_key_, key.begin());
-  const Nonce device_nonce = pairing_nonce(this->pairing_.sgtin, request.subspan<REQUEST_NONCE, 4>());
-  std::ranges::copy(encrypt(one_time_key, device_nonce, key), &accept[6]);
   // Ahead of what the device used when it was paired before
-  this->pairing_.counter = std::max(this->counter_, device.counter_ + 1);
-  put_be32(put_be24(&accept[34], device.address_), this->pairing_.counter);
-  std::ranges::copy(encrypt(this->pairing_.key, pairing_nonce(this->pairing_.sgtin, nonce), key), &accept[41]);
+  pairing.counter = std::max(this->counter_, pairing.device->counter_ + 1);
+  const auto accept = make_pairing_accept(pairing.label, request, this->network_key_, pairing.device->address_,
+                                          pairing.counter, random);
+  // If it cannot be sent, the device asks again
   this->schedule_reply_(Frame::plain(this->address_, frame.source(), Content::CONTENT_NETWORK_MANAGEMENT, accept),
                         now + PAIRING_DELAY_MS);
 }
@@ -390,7 +324,10 @@ void HomematicIP::fail_exchange_() {
     if (++device.failures_ == MAX_FAILURES) {
       // Contact starts again when the device sends something, or with the next command
       device.failures_ = 0;
-      this->report_failure_(device, LOG_STR_LITERAL("it does not reply as it should"));
+      // It acknowledged the last request, but its answer did not come, or showed that nothing had changed
+      const bool has_received = this->exchange_.step == Step::STEP_ANSWER;
+      this->report_failure_(
+          device, has_received ? LOG_STR_LITERAL("it did not carry out a request") : LOG_STR_LITERAL("no reply"));
       return;
     }
     device.request_(this->exchange_.task);
@@ -417,7 +354,9 @@ bool HomematicIP::start_exchange_(uint32_t now) {
     if (!this->has_airtime_(is_command ? MAX_AIRTIME_MS - 200 : MAX_AIRTIME_MS / 2) || !this->prepare_counter_()) {
       device->requested_ = static_cast<uint8_t>(Task::TASK_STATUS);  // The rest would come too late
       if (is_command)
-        this->report_failure_(*device, LOG_STR_LITERAL("command dropped without the time, a saved counter or airtime"));
+        this->report_failure_(
+            *device,
+            LOG_STR_LITERAL("command dropped, as the time or a saved counter is missing, or the airtime used up"));
       continue;
     }
     this->exchange_ = {.device = device, .frame = this->make_task_(*device, task), .at = now, .task = task};
@@ -457,7 +396,8 @@ void HomematicIP::loop() {
     this->continue_exchange_(now);
   }
   if (this->pairing_.device != nullptr && reached(now, this->pairing_.deadline)) {
-    ESP_LOGW(TAG, "Device %" PRIu32 ": not paired, check code and radio", this->number_(*this->pairing_.device));
+    ESP_LOGW(TAG, "Device %" PRIu32 ": not paired in time, check its code and the radio settings",
+             this->number_(*this->pairing_.device));
     this->pairing_ = {};
   }
   this->high_freq_.set(this->reply_.has_value() || this->exchange_.device != nullptr);  // Replies are due within ms

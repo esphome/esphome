@@ -1,7 +1,7 @@
 #pragma once
 
 #ifdef USE_HOST
-#include <gtest/gtest.h>
+#include "common.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -22,11 +22,7 @@
 
 namespace esphome::homematicip::testing {
 
-using Bytes = std::vector<uint8_t>;
-
 // Made up
-static constexpr Key NETWORK_KEY{0x7E, 0x1C, 0x93, 0xA0, 0x5B, 0xD2, 0x46, 0x8F,
-                                 0x0E, 0x39, 0xC7, 0x61, 0x4D, 0xB8, 0xF2, 0x25};
 static constexpr Key LABEL_KEY{0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
                                0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
 static const char *const QR_CODE = "XX01SG3014F711A000000000000001DLK00112233445566778899AABBCCDDEEFF";
@@ -36,16 +32,8 @@ static constexpr Key LABEL_KEY_2{0xFF, 0xEE, 0xDD, 0xCC, 0xBB, 0xAA, 0x99, 0x88,
                                  0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x00};
 static const char *const QR_CODE_2 = "XX01SG3014F711A000000000000002DLKFFEEDDCCBBAA99887766554433221100";
 static constexpr Sgtin SGTIN_2{0x30, 0x14, 0xF7, 0x11, 0xA0, 0, 0, 0, 0, 0, 0, 2};
-static constexpr uint32_t ACCESS_POINT = 0x123456;
-static constexpr uint32_t DEVICE = ACCESS_POINT + 1;
 static constexpr uint32_t DEVICE_2 = ACCESS_POINT + 255;
 static constexpr uint32_t UNPAIRED_ADDRESS = 0x1ED165;
-
-inline Bytes to_packet(const Frame &frame) {
-  uint8_t buffer[Frame::MAX_SIZE];
-  const auto packet = frame.encode(buffer);
-  return {packet.begin(), packet.end()};
-}
 
 /// A frame that also acknowledges the one before it.
 struct AcknowledgingFrame : public Frame {
