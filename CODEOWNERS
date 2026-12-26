@@ -233,6 +233,7 @@ esphome/components/esp32_ulp/* @swoboda1337
 esphome/components/esp32_wifi/* @esphome/core
 esphome/components/esp8266/* @esphome/core
 esphome/components/esp_ldo/* @clydebarrow
+esphome/components/espdl_image/* @nliaudat
 esphome/components/espectre/* @francescopace
 esphome/components/esphome/ota/* @esphome/core
 esphome/components/espnow/* @jesserockz
@@ -334,6 +335,7 @@ esphome/components/iaqcore/* @yozik04
 esphome/components/icm20689/* @lboue
 esphome/components/icnt86/* @danepowell
 esphome/components/ili9xxx/* @clydebarrow @nielsnl68
+esphome/components/image_fill/* @nliaudat
 esphome/components/improv_base/* @esphome/core
 esphome/components/improv_ble/* @jesserockz
 esphome/components/improv_serial/* @esphome/core
