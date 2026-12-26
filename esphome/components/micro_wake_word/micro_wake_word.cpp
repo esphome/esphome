@@ -1,4 +1,7 @@
 #include "micro_wake_word.h"
+#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
+#include <esp_timer.h>
+#endif
 
 #ifdef USE_ESP32
 
@@ -28,9 +31,8 @@ static const ssize_t DETECTION_QUEUE_LENGTH = 5;
 
 static const size_t DATA_TIMEOUT_MS = 50;
 
-#ifdef CONFIG_IDF_TARGET_ESP32P4
-// ESP32-P4 PIE-optimized esp-nn kernels (e.g. depthwise_conv_s8_ch1_pie) require
-// significantly more stack than other variants, causing stack protection faults at 3072.
+#if defined(CONFIG_IDF_TARGET_ESP32P4) || defined(USE_MICRO_WAKE_WORD_PLAYBACK)
+// Allow for the P4 optimized kernels or the additional playback inference call frames.
 static const uint32_t INFERENCE_TASK_STACK_SIZE = 8192;
 #elif defined(CONFIG_IDF_TARGET_ESP32S3)
 // esp-nn 1.6.0 kernels peak at about 2.9 KB of stack on ESP32-S3 with five models, too close to 3072.
@@ -124,6 +126,22 @@ void MicroWakeWord::setup() {
     return;
   }
 
+#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
+  if (this->playback_source_ != nullptr) {
+    this->playback_queue_ = xQueueCreate(8, sizeof(PlaybackBlock));
+    if (this->playback_queue_ != nullptr &&
+        FrontendPopulateState(&this->frontend_config_, &this->playback_frontend_, 16000)) {
+      this->playback_source_->add_data_callback(
+          [this](const microphone::AudioCapture &capture) { this->receive_playback_(capture); });
+    } else {
+      ESP_LOGE(TAG, "Playback detection unavailable");
+      if (this->playback_queue_ != nullptr)
+        vQueueDelete(this->playback_queue_);
+      this->playback_queue_ = nullptr;
+    }
+  }
+#endif
+
   this->microphone_source_->add_data_callback([this](const microphone::AudioCapture &capture) {
     if (this->state_ == State::STOPPED) {
       return;
@@ -133,9 +151,19 @@ void MicroWakeWord::setup() {
       // Producer-only write: never touches consumer state. If the buffer is full, ask the inference task
       // to drain it - reset() is a consumer operation and must run on the inference task's thread.
       // Disable partial writes so audio chunks are either fully accepted or rejected and handled below.
+#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
+      LockGuard lock(this->capture_mutex_);
+#endif
       if (temp_ring_buffer->write_without_replacement(capture.data.data(), capture.data.size(), 0, false) == 0) {
         xEventGroupSetBits(this->event_group_,
                            EventGroupBits::WARNING_FULL_RING_BUFFER | EventGroupBits::COMMAND_RESET_RING_BUFFER);
+#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
+      } else {
+        this->microphone_end_us_ =
+            capture.capture_time_us
+                ? capture.capture_time_us + static_cast<int64_t>(capture.data.size() / 2) * 1000000 / 16000
+                : esp_timer_get_time();
+#endif
       }
     }
   });
@@ -212,6 +240,21 @@ void MicroWakeWord::inference_task(void *params) {
         }
 
         audio_source->fill(pdMS_TO_TICKS(DATA_TIMEOUT_MS));
+#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
+        int64_t chunk_end_us = 0;
+        const bool run_playback = this_mww->playback_enabled_();
+        if (run_playback) {
+          if (!this_mww->playback_model_->is_enabled())
+            this_mww->playback_model_->enable();
+          // Snapshot the producer timestamp and ring occupancy together. The local transfer buffer
+          // already holds this chunk, so only the frames still in the ring follow it.
+          LockGuard lock(this_mww->capture_mutex_);
+          if (auto ring = this_mww->ring_buffer_.lock())
+            chunk_end_us = this_mww->microphone_end_us_ - static_cast<int64_t>(ring->available() / 2) * 1000000 / 16000;
+        } else if (this_mww->playback_queue_) {
+          this_mww->stop_playback_();
+        }
+#endif
 
         // The frontend buffers samples internally and only emits a feature once it has a full window, so we can
         // hand it whatever the source exposes. The frontend consumes at least one sample per call, so available()
@@ -221,8 +264,8 @@ void MicroWakeWord::inference_task(void *params) {
           const int16_t *audio_data = reinterpret_cast<const int16_t *>(audio_source->data());
 
           size_t processed_samples = 0;
-          const bool feature_generated =
-              this_mww->generate_features_(audio_data, samples_available, features_buffer, &processed_samples);
+          const bool feature_generated = this_mww->generate_features_(
+              this_mww->frontend_state_, audio_data, samples_available, features_buffer, &processed_samples);
           audio_source->consume(processed_samples * sizeof(int16_t));
 
           if (feature_generated) {
@@ -232,6 +275,13 @@ void MicroWakeWord::inference_task(void *params) {
             }
 
             // Process each model's probabilities and possibly send a Detection Event to the queue
+#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
+            if (run_playback) {
+              this_mww->microphone_ms_ =
+                  (chunk_end_us - static_cast<int64_t>(audio_source->available() / 2) * 1000000 / 16000) / 1000;
+              this_mww->process_playback_(this_mww->microphone_ms_);
+            }
+#endif
             this_mww->process_probabilities_();
           }
         }
@@ -242,6 +292,10 @@ void MicroWakeWord::inference_task(void *params) {
   xEventGroupSetBits(this_mww->event_group_, EventGroupBits::TASK_STOPPING);
 
   this_mww->unload_models_();
+#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
+  if (this_mww->playback_queue_)
+    this_mww->stop_playback_();
+#endif
   this_mww->microphone_source_->stop();
   FrontendFreeStateContents(&this_mww->frontend_state_);
 
@@ -406,6 +460,20 @@ void MicroWakeWord::resume_task_() {
 }
 
 void MicroWakeWord::loop() {
+#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
+  const bool run_reference = this->state_ == State::DETECTING_WAKE_WORD && this->playback_enabled_();
+  if (run_reference != this->playback_source_started_) {
+    if (run_reference) {
+      this->playback_source_->start();
+    } else {
+      this->playback_source_->stop();
+    }
+    this->playback_source_started_ = run_reference;
+  }
+  if (const uint32_t dropped = this->playback_dropped_.exchange(0)) {
+    ESP_LOGW(TAG, "Dropped %" PRIu32 " playback reference blocks", dropped);
+  }
+#endif
   uint32_t event_group_bits = xEventGroupGetBits(this->event_group_);
 
   if (event_group_bits & EventGroupBits::ERROR_MEMORY) {
@@ -548,11 +616,11 @@ void MicroWakeWord::set_state_(State state) {
   }
 }
 
-bool MicroWakeWord::generate_features_(const int16_t *audio_buffer, size_t samples_available,
+bool MicroWakeWord::generate_features_(FrontendState &frontend, const int16_t *audio_buffer, size_t samples_available,
                                        int8_t features_buffer[PREPROCESSOR_FEATURE_SIZE], size_t *processed_samples) {
   *processed_samples = 0;
   struct FrontendOutput frontend_output =
-      FrontendProcessSamples(&this->frontend_state_, audio_buffer, samples_available, processed_samples);
+      FrontendProcessSamples(&frontend, audio_buffer, samples_available, processed_samples);
 
   if (frontend_output.size == 0) {
     return false;
@@ -595,9 +663,31 @@ void MicroWakeWord::process_probabilities_() {
     if (model->get_unprocessed_probability_status()) {
       // Only detect wake words if there is a new probability since the last check
       DetectionEvent wake_word_state = model->determine_detected();
+#ifdef USE_MICRO_WAKE_WORD_VAD
+      wake_word_state.blocked_by_vad = !vad_state.detected;
+#endif
+#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
+      if (model == this->playback_target_ && this->playback_queue_ != nullptr) {
+        const uint32_t age_ms = this->microphone_ms_ - this->matched_ms_;
+        const bool matched = this->playback_matched_ && age_ms <= this->playback_window_ms_;
+        switch (this->playback_detection_.process(wake_word_state, this->microphone_ms_, matched,
+                                                  this->playback_current_)) {
+          case PlaybackDetection::Result::SKIP:
+            continue;
+          case PlaybackDetection::Result::REJECT:
+            ESP_LOGD(TAG, "Ignoring '%s' from playback (%" PRIu32 " ms)", wake_word_state.wake_word->c_str(), age_ms);
+            continue;
+          case PlaybackDetection::Result::TIMEOUT:
+            ESP_LOGD(TAG, "Playback reference is late, accepting '%s'", wake_word_state.wake_word->c_str());
+            break;
+          case PlaybackDetection::Result::ACCEPT:
+            break;
+        }
+      }
+#endif
       if (wake_word_state.detected) {
 #ifdef USE_MICRO_WAKE_WORD_VAD
-        if (vad_state.detected) {
+        if (!wake_word_state.blocked_by_vad) {
 #endif
           xQueueSend(this->detection_queue_, &wake_word_state, portMAX_DELAY);
 
@@ -607,7 +697,6 @@ void MicroWakeWord::process_probabilities_() {
           model->reset_probabilities();
 #ifdef USE_MICRO_WAKE_WORD_VAD
         } else {
-          wake_word_state.blocked_by_vad = true;
           xQueueSend(this->detection_queue_, &wake_word_state, portMAX_DELAY);
         }
 #endif
