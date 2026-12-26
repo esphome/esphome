@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 
 #include "esphome/components/ds248x/ds248x.h"
 #include "esphome/components/ds248x/ds248x_one_wire_bus.h"
@@ -54,6 +55,9 @@ class FakeDS2482 final : public i2c::I2CBus {
   uint8_t config() const { return this->config_; }
   // The next 1-Wire command keeps 1WB set until a device reset; cleared once used
   bool stick_busy{false};
+  // The first status read after the next 1-Wire command shows 1WB and returns this much later, as if another task ran
+  // in between; cleared once used
+  uint32_t hold_up_ms{0};
 
  protected:
   void command_(const uint8_t *data, size_t size) {
@@ -91,6 +95,7 @@ class FakeDS2482 final : public i2c::I2CBus {
           this->data_ = this->wire_bytes[this->byte_reads++ % 8];
         // No devices on the wire: no presence pulse, and a triplet reads both bits as 1
         this->status_ = data[0] == DS248X_COMMAND_TRIPLET ? DS248X_STATUS_SBR | DS248X_STATUS_TSB : 0;
+        this->pending_hold_up_ms_ = std::exchange(this->hold_up_ms, 0);
         if (this->stick_busy) {
           this->busy_ = true;
           this->stick_busy = false;
@@ -102,9 +107,13 @@ class FakeDS2482 final : public i2c::I2CBus {
     }
   }
 
-  uint8_t read_register_() const {
+  uint8_t read_register_() {
     switch (this->pointer_) {
       case DS248X_POINTER_STATUS:
+        if (this->pending_hold_up_ms_ != 0) {
+          delay(std::exchange(this->pending_hold_up_ms_, 0));
+          return this->status_ | DS248X_STATUS_BUSY;
+        }
         return this->status_ | (this->busy_ ? DS248X_STATUS_BUSY : 0);
       case DS248X_POINTER_CONFIG:
         return this->config_;
@@ -122,6 +131,7 @@ class FakeDS2482 final : public i2c::I2CBus {
   uint8_t config_{0};
   uint8_t data_{0};
   bool busy_{false};
+  uint32_t pending_hold_up_ms_{0};
 };
 
 class TestHub : public DS248xComponent {
