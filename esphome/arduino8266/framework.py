@@ -58,31 +58,31 @@ FRAMEWORK_RELEASES: dict[Version, FrameworkRelease] = {
 TOOLCHAIN_PACKAGE = "toolchain-xtensa-lx106-elf"
 # gcc 10.3, the toolchain Arduino core 3.x builds with; the build
 # generator's compile flags are tuned to it.
-TOOLCHAIN_VERSION = "10.3.0-esphome.4"
+TOOLCHAIN_VERSION = "10.3.0-esphome.5"
 _TOOLCHAIN_RELEASES = (
     "https://github.com/esphome-libs/xtensa-lx106-elf-toolchain/releases/"
 )
 # Registry system tag -> (sha256, size) of that host's archive
 TOOLCHAIN_BUILDS: dict[str, tuple[str, int]] = {
     "darwin_arm64": (
-        "b6e142375368b75cffaf2002f395442dacc7e34d6a6e9fd9836f69f8292dc432",
-        60852799,
+        "4b85bfe6eb415c8a7ec7cae01eee23ec04616c6dc709ef698bd427f81547682c",
+        60838372,
     ),
     "darwin_x86_64": (
-        "4bd1b9eab97f8318ef44c747e58cb4cca7a1f3dd209029759292ccbed8c6304a",
-        64179987,
+        "0dae50e66cda21ef0e017748c0f91e6c33595e6944cb26355d3a0c36f3380556",
+        64170579,
     ),
     "linux_aarch64": (
-        "ca08e62021fb5d45806951c50c261e59ee2f7473cd092d6338511bfadaccd50f",
-        67597696,
+        "0854eb16a28d8eefa0fd52f87b90c11b48c72147d3ffa27c010c586bfa1154ec",
+        67588705,
     ),
     "linux_x86_64": (
-        "121d70121ccd9c06f482397a4bd3af98a8882c1af6fbafb233b657507fa26b5e",
-        68450939,
+        "ef05009e631a2636abbad4c4fe76b9f1096141c266a5c7d0d27803dd245015de",
+        68444688,
     ),
     "windows_amd64": (
-        "b62e3578d81bc8e5fad2bb84d8196d48fafa05d810aa18a0641835b3459f35d4",
-        67724987,
+        "c1c70b59712946affe00ac7ae4a7795538d17885b0a899cd978ac282976a14d7",
+        67711808,
     ),
 }
 
