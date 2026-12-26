@@ -104,7 +104,7 @@ class HaierClimateBase : public esphome::Component,
   virtual void initialization();
   virtual bool prepare_pending_action();
   virtual void process_protocol_reset();
-  virtual void request_timeout_cleanup();
+  virtual void failed_request_cleanup();
   esphome::climate::ClimateTraits traits() override;
   // Answer handlers
   haier_protocol::HandlerError answer_preprocess_(haier_protocol::FrameType request_message_type,

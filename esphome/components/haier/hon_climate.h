@@ -199,7 +199,7 @@ class HonClimate final : public HaierClimateBase {
   void publish_alarm_entities_();
   bool update_hvac_action_(const hon_protocol::HaierPacketBigData *bd_packet);
   void fill_control_messages_queue_();
-  void request_timeout_cleanup() override;
+  void failed_request_cleanup() override;
   // Applies an ECO preset request to quiet mode when ECO is supported; returns the quiet mode to send
   bool update_quiet_mode_from_preset_(const optional<climate::ClimatePreset> &preset, bool quiet_mode);
   void clear_control_messages_queue_();

@@ -66,6 +66,8 @@ haier_protocol::HandlerError Smartair2Climate::status_handler_(haier_protocol::F
     if (result != haier_protocol::HandlerError::INVALID_ANSWER)
       return result;
     // A completed negative response consumes the pending request, so component state must advance too.
+    // The settings that belong to the rejected control are dropped with it.
+    this->failed_request_cleanup();
     this->action_request_.reset();
     this->force_send_control_ = false;
     this->reset_phase_();

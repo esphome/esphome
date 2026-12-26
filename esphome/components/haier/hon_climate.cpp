@@ -365,6 +365,8 @@ haier_protocol::HandlerError HonClimate::status_handler_(haier_protocol::FrameTy
     if (result != haier_protocol::HandlerError::INVALID_ANSWER)
       return result;
     // A completed negative response consumes the pending request, so component state must advance too.
+    // Drop the rejected control as well, otherwise it would be sent again in place of the next one.
+    this->failed_request_cleanup();
     this->action_request_.reset();
     this->force_send_control_ = false;
     this->reset_phase_();
@@ -1584,12 +1586,12 @@ void HonClimate::clear_control_messages_queue_() {
     this->control_messages_queue_.pop();
 }
 
-void HonClimate::request_timeout_cleanup() {
+void HonClimate::failed_request_cleanup() {
   if (this->protocol_phase_ == ProtocolPhases::SENDING_CONTROL) {
     this->clear_control_messages_queue_();
     this->clear_quiet_mode_pending_();
   }
-  HaierClimateBase::request_timeout_cleanup();
+  HaierClimateBase::failed_request_cleanup();
 }
 
 bool HonClimate::prepare_pending_action() {
