@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include "common.h"
+#include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 
 namespace esphome::gree::testing {
@@ -1431,7 +1432,39 @@ TEST(GreeYAA1FB8, AdvertisesFiveFanSpeedsAndVerticalSwingOnly) {
   EXPECT_FALSE(traits.supports_swing_mode(climate::CLIMATE_SWING_BOTH));
 }
 
-TEST(GreeYAA1FB8, IFeelSendsImmediateReportOnRoundedTemperatureChange) {
+class GreeIFeelSchedulerTest : public ::testing::Test {
+ protected:
+  void TearDown() override {
+    App.~Application();
+    new (&App) Application();
+  }
+};
+
+class ReentrantTransmitter final : public remote_base::RemoteTransmitterBase {
+ public:
+  ReentrantTransmitter() : RemoteTransmitterBase(nullptr) {}
+
+  sensor::Sensor *sensor_to_publish{nullptr};
+  float value_to_publish{NAN};
+  uint32_t send_count{0};
+  RawTimings first_raw;
+  RawTimings last_raw;
+
+ protected:
+  void send_internal(uint32_t send_times, uint32_t /*send_wait*/) override {
+    if (this->sensor_to_publish != nullptr) {
+      sensor::Sensor *target = this->sensor_to_publish;
+      this->sensor_to_publish = nullptr;
+      target->publish_state(this->value_to_publish);
+    }
+    this->send_count += send_times;
+    this->last_raw = this->temp_.get_data();
+    if (this->send_count == 1U)
+      this->first_raw = this->last_raw;
+  }
+};
+
+TEST_F(GreeIFeelSchedulerTest, IFeelSendsImmediateReportOnRoundedTemperatureChange) {
   sensor::Sensor room_temp;
   CapturingTransmitter transmitter;
   GreeClimate device;
@@ -1443,8 +1476,10 @@ TEST(GreeYAA1FB8, IFeelSendsImmediateReportOnRoundedTemperatureChange) {
   device.mode = climate::CLIMATE_MODE_HEAT;
   device.target_temperature = 21;
 
-  // First valid reading triggers an immediate iFeel report
+  // First valid reading triggers a deferred immediate iFeel report
   room_temp.publish_state(21.1f);
+  EXPECT_EQ(transmitter.send_count, 0U);
+  App.scheduler.call(millis());
   EXPECT_EQ(transmitter.send_count, 1U);
   RawTimings expected_21;
   append_report(expected_21, 21);
@@ -1453,10 +1488,12 @@ TEST(GreeYAA1FB8, IFeelSendsImmediateReportOnRoundedTemperatureChange) {
 
   // Fractional change that rounds to the same integer does not re-send
   room_temp.publish_state(21.2f);
+  App.scheduler.call(millis());
   EXPECT_EQ(transmitter.send_count, 1U);
 
   // Rounded integer change triggers an immediate report
   room_temp.publish_state(22.0f);
+  App.scheduler.call(millis());
   EXPECT_EQ(transmitter.send_count, 2U);
   RawTimings expected_22;
   append_report(expected_22, 22);
@@ -1465,21 +1502,68 @@ TEST(GreeYAA1FB8, IFeelSendsImmediateReportOnRoundedTemperatureChange) {
 
   // NAN does not transmit and sets warning
   room_temp.publish_state(NAN);
+  App.scheduler.call(millis());
   EXPECT_EQ(transmitter.send_count, 2U);
   EXPECT_TRUE(device.status_has_warning());
 
-  // Command carrying a new temperature (23 C) updates last_ifeel_temp_, suppressing duplicate sensor ping
-  device.current_temperature = 23.0f;
-  device.make_call().perform();
-  EXPECT_EQ(transmitter.send_count, 3U);
-  room_temp.publish_state(23.1f);
+  // Turning OFF via climate call clears the warning and resets last_ifeel_temp_
+  device.make_call().set_mode(climate::CLIMATE_MODE_OFF).perform();
   EXPECT_EQ(transmitter.send_count, 3U);
   EXPECT_FALSE(device.status_has_warning());
-
-  // While OFF, sensor changes do not transmit
-  device.mode = climate::CLIMATE_MODE_OFF;
   room_temp.publish_state(25.0f);
+  App.scheduler.call(millis());
   EXPECT_EQ(transmitter.send_count, 3U);
+
+  // Command carrying a new temperature (23 C) updates last_ifeel_temp_, suppressing duplicate sensor ping
+  device.mode = climate::CLIMATE_MODE_HEAT;
+  device.current_temperature = 23.0f;
+  device.make_call().perform();
+  EXPECT_EQ(transmitter.send_count, 4U);
+  room_temp.publish_state(23.1f);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 4U);
+  EXPECT_FALSE(device.status_has_warning());
+
+  // Receiving an OFF frame clears warning and resets cache so turning back ON sends the same temp again
+  room_temp.publish_state(NAN);
+  App.scheduler.call(millis());
+  EXPECT_TRUE(device.status_has_warning());
+  const GreeState off_frame = with_checksum({0x00, 0x05, 0x20, 0x50, 0x00, 0xC4, 0x00, 0x00});
+  ASSERT_TRUE(receive(device, GREE_YAA1FB8, off_frame));
+  EXPECT_EQ(device.mode, climate::CLIMATE_MODE_OFF);
+  EXPECT_FALSE(device.status_has_warning());
+  device.mode = climate::CLIMATE_MODE_HEAT;
+  room_temp.publish_state(23.0f);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 5U);
+}
+
+TEST_F(GreeIFeelSchedulerTest, ReentrantSensorUpdateDuringTransmitIsDeferred) {
+  sensor::Sensor room_temp;
+  ReentrantTransmitter transmitter;
+  GreeClimate device;
+  device.set_transmitter(&transmitter);
+  device.set_model(GREE_YAA1FB8);
+  device.set_sensor(&room_temp);
+  device.set_ifeel_interval(120);
+  device.setup();
+  device.mode = climate::CLIMATE_MODE_HEAT;
+  device.target_temperature = 21;
+  device.current_temperature = 21.0f;
+
+  // Sensor publishes a new temperature mid-transmit; report must wait until the next scheduler tick
+  transmitter.sensor_to_publish = &room_temp;
+  transmitter.value_to_publish = 24.0f;
+  device.make_call().perform();
+  EXPECT_EQ(transmitter.send_count, 1U);
+  EXPECT_GT(transmitter.first_raw.size(), 100U);
+
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 2U);
+  RawTimings expected_24;
+  append_report(expected_24, 24);
+  expected_24.push_back(0);
+  EXPECT_EQ(transmitter.last_raw, expected_24);
 }
 
 }  // namespace esphome::gree::testing

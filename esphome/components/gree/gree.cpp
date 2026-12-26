@@ -17,6 +17,10 @@ static constexpr remote_base::BitTimings GREE_BIT_TIMINGS{
 static constexpr uint16_t GREE_FRAME_TIMINGS = 139;
 static constexpr uint16_t GREE_REPORT_TIMINGS = 35;
 
+#ifdef USE_GREE_IFEEL
+static constexpr uint32_t IFEEL_REPORT_DEFER_ID = 1;
+#endif
+
 static constexpr uint8_t GREE_SWING_AUTO_MASK = 0x40;
 #if defined(USE_GREE_YAW1F) || defined(USE_GREE_YAA1FB8)
 // The fixed message YAW1F sends second and YAA1FB8 third: 00 00 00 A0 | 00 00 00 A0.
@@ -666,7 +670,9 @@ void GreeClimate::setup() {
   if (this->ifeel_interval_s_ != 0) {
     this->set_interval(this->ifeel_interval_s_ * 1000U, [this]() { this->transmit_ifeel_report_(true); });
     if (this->sensor_ != nullptr) {
-      this->sensor_->add_on_state_callback([this](float /*value*/) { this->transmit_ifeel_report_(false); });
+      this->sensor_->add_on_state_callback([this](float /*value*/) {
+        this->defer(IFEEL_REPORT_DEFER_ID, [this]() { this->transmit_ifeel_report_(false); });
+      });
     }
   }
 #endif
@@ -799,6 +805,7 @@ void GreeClimate::transmit_state() {
   // Before transmit(), which clears the transmitter's buffer: the log line could run an automation that sends IR
   if (this->mode == climate::CLIMATE_MODE_OFF) {
     this->last_ifeel_temp_ = 0;
+    this->status_clear_warning();
   } else if (climate_data.ifeel) {
     ifeel_temperature = GreeClimateCodec::ifeel_report_temperature(this->mode, this->current_temperature);
     if (ifeel_temperature != 0)
@@ -840,6 +847,12 @@ bool GreeClimate::on_receive(remote_base::RemoteReceiveData data) {
   }
 
   this->mode = decoded->mode;
+#ifdef USE_GREE_IFEEL
+  if (this->mode == climate::CLIMATE_MODE_OFF) {
+    this->last_ifeel_temp_ = 0;
+    this->status_clear_warning();
+  }
+#endif
   const int half_steps = 2 * (decoded->target_temperature - GREE_TEMP_MIN) + decoded->half_degree;
   float target = GREE_TEMP_MIN + 0.5f * half_steps;
   // The panel shows (10 * 32 + 18 * GREE_TEMP_MIN + 9 * k) / 10 F; store that degree so it is sent back unchanged
