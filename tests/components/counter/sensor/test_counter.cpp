@@ -49,22 +49,16 @@ TEST_F(CounterTest, IncrementWrapsAtInt64Limits) {
 }
 
 TEST_F(CounterTest, CountsEachPublishFromSource) {
-  sensor::Sensor source;
-  this->counter_.count_updates_from(&source);
-
   // The counted value is unrelated to what the source publishes.
-  source.publish_state(10.0f);
-  source.publish_state(10.0f);
-  source.publish_state(-3.5f);
+  this->counter_.on_source_update(10.0f);
+  this->counter_.on_source_update(10.0f);
+  this->counter_.on_source_update(-3.5f);
   EXPECT_EQ(this->counter_.state, 3.0f);
 }
 
 TEST_F(CounterTest, SourceUpdatesAddToCurrentValue) {
-  sensor::Sensor source;
-  this->counter_.count_updates_from(&source);
-
   this->counter_.set_value(100);
-  source.publish_state(1.0f);
+  this->counter_.on_source_update(1.0f);
   EXPECT_EQ(this->counter_.state, 101.0f);
 }
 

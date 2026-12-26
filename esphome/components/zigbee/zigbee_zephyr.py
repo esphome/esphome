@@ -34,6 +34,7 @@ from .const import (
     AnalogAttrs,
     AnalogAttrsOutput,
     BinaryAttrs,
+    ZigbeeSensor,
     ZigbeeSwitch,
 )
 from .const_zephyr import (
@@ -391,7 +392,7 @@ async def add_sensor(entity: cg.MockObj, config: ConfigType) -> None:
     unit = config.get(CONF_UNIT_OF_MEASUREMENT, "")
     bacnet_unit = BACNET_UNITS.get(unit, BACNET_UNIT_NO_UNITS)
 
-    await _add_zigbee_ep(
+    var, _ = await _add_zigbee_ep(
         entity,
         config,
         CONF_ZIGBEE_SENSOR,
@@ -400,6 +401,11 @@ async def add_sensor(entity: cg.MockObj, config: ConfigType) -> None:
         ZB_ZCL_CLUSTER_ID_ANALOG_INPUT,
         "ZB_HA_CUSTOM_ATTR_DEVICE_ID",
         extra_field_values={"engineering_units": bacnet_unit},
+    )
+    from esphome.components import sensor
+
+    sensor.register_value_listener(
+        entity, method=(var, ZigbeeSensor, "on_sensor_state"), follower=True
     )
 
 

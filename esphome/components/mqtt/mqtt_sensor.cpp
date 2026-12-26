@@ -20,10 +20,6 @@ using namespace esphome::sensor;
 
 MQTTSensorComponent::MQTTSensorComponent(Sensor *sensor) : sensor_(sensor) {}
 
-void MQTTSensorComponent::setup() {
-  this->sensor_->add_on_state_callback([this](float state) { this->publish_state(state); });
-}
-
 void MQTTSensorComponent::dump_config() {
   LOG_MQTT_COMPONENT(true, false);
   if (this->get_expire_after() > 0) {
