@@ -482,7 +482,7 @@ bool INA2XX::read_energy_(double &joules_out, double &watt_hours_out) {
   ESP_LOGV(TAG, "read_energy_j_ ret=%s, reading_lsb=0x%" PRIX64 ", current_lsb=%f, overflow_cnt=%" PRIu32,
            OKFAILED(ret), joules_reading, this->current_lsb_, this->energy_overflows_count_);
   if (ret) {
-    joules_out = this->cfg_.energy_coeff * this->current_lsb_ * (double) joules_reading + (double) previous_energy;
+    joules_out = this->cfg_.energy_coeff * this->current_lsb_ * ((double) joules_reading + (double) previous_energy);
     watt_hours_out = joules_out / 3600.0;
   }
   return ret;
@@ -507,7 +507,7 @@ bool INA2XX::read_charge_(double &coulombs_out, double &amp_hours_out) {
   ESP_LOGV(TAG, "read_charge_c_ ret=%d, curr_charge=%f + 39-bit overflow_cnt=%" PRIu32, ret, coulombs_reading,
            this->charge_overflows_count_);
   if (ret) {
-    coulombs_out = this->current_lsb_ * (double) coulombs_reading + (double) previous_charge;
+    coulombs_out = this->current_lsb_ * ((double) coulombs_reading + (double) previous_charge);
     amp_hours_out = coulombs_out / 3600.0;
   }
   return ret;
