@@ -1,0 +1,15 @@
+storage:
+  - platform: usb_storage
+    id: usb_stick
+  - platform: usb_storage
+    id: usb_card_reader
+    vid: 0x1234
+    pid: 0x5678
+    manufacturer: Example Corp
+    product: Card Reader
+
+filesystem:
+  - platform: fatfs
+    id: usb_stick_fs
+    storage_id: usb_stick
+    vfs_path: /usb
