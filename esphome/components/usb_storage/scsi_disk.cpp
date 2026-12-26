@@ -63,11 +63,14 @@ static constexpr uint8_t CMD_SYNCHRONIZE_CACHE = 0x35;
 static constexpr uint8_t INQUIRY_LENGTH = 36;
 static constexpr uint8_t CAPACITY_LENGTH = 8;
 static constexpr uint8_t SENSE_LENGTH = 18;
+static constexpr uint8_t MIN_SENSE_LENGTH = 13;  // Up to and including the code
 static constexpr uint8_t DEVICE_TYPE_MASK = 0x1F;
 static constexpr uint8_t DEVICE_TYPE_DISK = 0x00;
 static constexpr uint8_t SENSE_RESPONSE_DEFERRED = 0x71;
 static constexpr uint8_t SENSE_ILLEGAL_REQUEST = 0x05;
 static constexpr uint8_t SENSE_DATA_PROTECT = 0x07;
+static constexpr uint8_t SENSE_CODE_INVALID_COMMAND = 0x20;
+static constexpr uint8_t SENSE_CODE_INVALID_FIELD = 0x24;
 static constexpr uint8_t SENSE_CODE_MEDIA_CHANGED = 0x28;
 static constexpr uint8_t SENSE_CODE_NO_MEDIA = 0x3A;
 
@@ -218,9 +221,9 @@ CommandResult ScsiDisk::command_(std::span<const uint8_t> command, uint8_t *in, 
   const CommandResult result = this->read_status_(time_left(start, timeout_ms), residue);
   if (result != CommandResult::COMMAND_RESULT_OK)
     return result;
-  // Some devices report a length of missing data that makes no sense. It shows with a reply that has a fixed length
-  if (residue != 0 && done == len &&
-      ((command[0] == CMD_INQUIRY && len == INQUIRY_LENGTH) || command[0] == CMD_READ_CAPACITY))
+  // Some devices report a length of missing data that makes no sense. It shows with this reply, which is always
+  // complete
+  if (residue != 0 && done == len && command[0] == CMD_READ_CAPACITY)
     this->ignore_residue_ = true;
   // A device can fill up its data to the full length; the residue tells how much of it is good
   received = this->ignore_residue_ ? done : std::min(done, len - std::min(residue, len));
@@ -228,11 +231,14 @@ CommandResult ScsiDisk::command_(std::span<const uint8_t> command, uint8_t *in, 
 }
 
 CommandResult ScsiDisk::read_status_(uint32_t timeout_ms, uint32_t &residue) {
+  const uint32_t start = millis();
   // One packet: the status is shorter than any packet, or than two of the smallest
   const uint32_t size = std::max<uint32_t>(this->in_packet_size_, 2 * sizeof(uint64_t));
   TransferResult result = this->transfer(true, size, timeout_ms);
-  if (result == TransferResult::TRANSFER_RESULT_STALL && this->clear_halt(true))
-    result = this->transfer(true, size, timeout_ms);
+  // A stall, or an empty packet that ends the data, can come before the status
+  if ((result == TransferResult::TRANSFER_RESULT_STALL && this->clear_halt(true)) ||
+      (result == TransferResult::TRANSFER_RESULT_OK && this->transferred_ == 0))
+    result = this->transfer(true, size, time_left(start, timeout_ms));
   CommandStatus status{};
   if (result == TransferResult::TRANSFER_RESULT_OK && this->transferred_ == sizeof(status))
     memcpy(&status, this->buffer_, sizeof(status));
@@ -249,7 +255,8 @@ bool ScsiDisk::request_sense_(Sense &sense, uint32_t timeout_ms) {
   const uint8_t sense_command[6] = {CMD_REQUEST_SENSE, 0, 0, 0, sizeof(data), 0};
   uint32_t received = 0;
   if (this->command_(sense_command, data, nullptr, sizeof(data), timeout_ms, received) !=
-      CommandResult::COMMAND_RESULT_OK)
+          CommandResult::COMMAND_RESULT_OK ||
+      received < MIN_SENSE_LENGTH)
     return false;
   sense = {.key = static_cast<uint8_t>(data[2] & 0x0F),
            .code = data[12],
@@ -270,7 +277,14 @@ StorageError ScsiDisk::run_(std::span<const uint8_t> command, uint8_t *in, const
     if (!this->is_usable())
       return StorageError::STORAGE_ERROR_NO_MEDIA;
     Sense sense{};
-    if (result == CommandResult::COMMAND_RESULT_CHECK && this->request_sense_(sense, PROBE_TIMEOUT_MS)) {
+    if (result == CommandResult::COMMAND_RESULT_CHECK) {
+      if (!this->request_sense_(sense, PROBE_TIMEOUT_MS)) {
+        // It can be other media, which a retry of a write would damage
+        ESP_LOGW(TAG, "Command 0x%02X failed, reason unknown", command[0]);
+        this->set_warning(true);
+        this->lose_media_();
+        return StorageError::STORAGE_ERROR_IO;
+      }
       if (sense.code == SENSE_CODE_NO_MEDIA || sense.code == SENSE_CODE_MEDIA_CHANGED) {
         ESP_LOGI(TAG, "Media removed");
         this->lose_media_();
@@ -278,7 +292,8 @@ StorageError ScsiDisk::run_(std::span<const uint8_t> command, uint8_t *in, const
       }
       if (sense.key == SENSE_DATA_PROTECT)
         return StorageError::STORAGE_ERROR_READ_ONLY;
-      if (sense.key == SENSE_ILLEGAL_REQUEST && command[0] == CMD_SYNCHRONIZE_CACHE)
+      if (command[0] == CMD_SYNCHRONIZE_CACHE && sense.key == SENSE_ILLEGAL_REQUEST && !sense.deferred &&
+          (sense.code == SENSE_CODE_INVALID_COMMAND || sense.code == SENSE_CODE_INVALID_FIELD))
         return StorageError::STORAGE_ERROR_INVALID;
     }
     ESP_LOGW(TAG, "Command 0x%02X for %" PRIu32 " bytes failed (attempt %u, sense key 0x%02X, code 0x%02X)", command[0],

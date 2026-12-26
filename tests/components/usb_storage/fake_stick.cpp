@@ -87,6 +87,7 @@ void FakeStick::start_command_() {
       return;
     case 0x12:  // INQUIRY
       this->data_[0] = this->type;
+      this->residue_ = this->padded_inquiry ? 8 : 0;
       return;
     default:
       break;
@@ -118,7 +119,9 @@ void FakeStick::start_command_() {
       put_be32(&this->data_[4], this->block_size);
       return;
     case 0x35:  // SYNCHRONIZE CACHE
-      if (this->has_sync) {
+      if (this->sync_error != 0) {
+        this->refuse_(5, this->sync_error);
+      } else if (this->has_sync) {
         this->syncs++;
       } else {
         this->refuse_(5, 0x20);
@@ -198,6 +201,11 @@ TransferResult FakeStick::move_data_(bool in, uint32_t len) {
     return this->stall_(in);
   }
   uint32_t part = std::min(len, left);
+  if (this->command_block_[0] == 0x03 && this->sense_length < part) {
+    part = this->sense_length;
+    this->phase_ = Phase::PHASE_STATUS;
+    this->residue_ = left - part;
+  }
   if (in && this->take_(Fault::FAULT_SHORT_DATA)) {
     part = part / 2 + 1;
     this->phase_ = Phase::PHASE_STATUS;
@@ -232,6 +240,8 @@ TransferResult FakeStick::move_data_(bool in, uint32_t len) {
 TransferResult FakeStick::send_status_() {
   if (this->take_(Fault::FAULT_STALL_STATUS))
     return this->stall_(true);
+  if (this->take_(Fault::FAULT_EMPTY_PACKET))
+    return TransferResult::TRANSFER_RESULT_OK;
   uint32_t signature = 0x53425355;
   uint32_t tag = this->tag_;
   if (this->take_(Fault::FAULT_BAD_SIGNATURE))

@@ -17,6 +17,7 @@ enum class Fault : uint8_t {
   FAULT_BAD_SIGNATURE,
   FAULT_OLD_TAG,
   FAULT_SHORT_DATA,
+  FAULT_EMPTY_PACKET,  // An empty packet between the data and the status
   FAULT_PADDED_DATA,   // Data of the full length, but the residue says that the end of it is not good
   FAULT_MEDIUM_ERROR,  // Refused before the data
   FAULT_WRITE_FAILED,  // All data taken, but the status says that it was not stored
@@ -53,8 +54,11 @@ class FakeStick : public ScsiDisk {
   bool has_card{true};
   bool attention{false};  // The next command is refused with "media changed"
   bool has_sync{true};
+  uint8_t sync_error{0};       // The code that refuses a sync
+  uint8_t sense_length{18};    // How much of the sense data the device sends
   bool deferred_error{false};  // The next command is refused for a write that seemed fine
   bool bogus_residue{false};   // Always reports missing data
+  bool padded_inquiry{false};  // Reports missing data in its INQUIRY reply
   uint8_t type{0};
   int not_ready{0};  // This many commands are refused while the device starts up
   int syncs{0};

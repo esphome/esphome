@@ -90,7 +90,8 @@ TEST(ScsiDisk, NeverReportsSuccessForWrongData) {
   FakeStick stick;
   stick.plug_in();
   stick.run_probe();
-  std::minstd_rand random(3);  // NOLINT(bugprone-random-generator-seed,cert-msc51-cpp) - the same run each time
+  // NOLINTNEXTLINE(cert-msc32-c,cert-msc51-cpp,bugprone-random-generator-seed) -- the same run each time
+  std::minstd_rand random(3);
   std::vector<uint8_t> back(256 * 512);
   int good = 0;
   for (uint32_t i = 0; i != 4000; i++) {
@@ -199,6 +200,35 @@ TEST(ScsiDisk, SyncIsOptional) {
   EXPECT_FALSE(stick.warning);
 }
 
+TEST(ScsiDisk, SyncReportsOtherRefusals) {
+  FakeStick stick;
+  stick.plug_in();
+  stick.run_probe();
+  stick.sync_error = 0x21;
+  EXPECT_EQ(stick.sync(), StorageError::STORAGE_ERROR_IO);
+  // It is not left out from then on
+  stick.sync_error = 0;
+  EXPECT_EQ(stick.sync(), StorageError::STORAGE_ERROR_NONE);
+  EXPECT_EQ(stick.syncs, 1);
+}
+
+// Without the reason, a refused command can mean that there is another card
+TEST(ScsiDisk, DoesNotRetryWithoutAReason) {
+  FakeStick stick;
+  stick.plug_in();
+  stick.run_probe();
+  stick.sense_length = 8;
+  stick.swap_media();
+  const auto before = stick.disk;
+  uint8_t data[512]{};
+  EXPECT_EQ(stick.program(1, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_IO);
+  EXPECT_FALSE(stick.has_media());
+  EXPECT_EQ(stick.media_lost, 1);
+  EXPECT_EQ(stick.disk, before);
+  EXPECT_EQ(stick.run_probe(), 0u);
+  EXPECT_TRUE(stick.has_media());
+}
+
 TEST(ScsiDisk, ReportsDataThatWasLostLater) {
   FakeStick stick;
   stick.plug_in();
@@ -256,6 +286,18 @@ TEST(ScsiDisk, AcceptsADeviceThatAlwaysReportsMissingData) {
   stick.plug_in();
   EXPECT_EQ(stick.run_probe(), 0u);
   std::vector<uint8_t> data(4096);
+  EXPECT_EQ(stick.read(8, 0, data.data(), data.size()), StorageError::STORAGE_ERROR_NONE);
+  EXPECT_EQ(memcmp(stick.block(8), data.data(), data.size()), 0);
+}
+
+// A short name filled up to the full length is no reason to trust the rest of the replies less
+TEST(ScsiDisk, ChecksMissingDataAfterAPaddedInquiry) {
+  FakeStick stick;
+  stick.padded_inquiry = true;
+  stick.plug_in();
+  stick.run_probe();
+  std::vector<uint8_t> data(4096);
+  stick.fault = Fault::FAULT_PADDED_DATA;
   EXPECT_EQ(stick.read(8, 0, data.data(), data.size()), StorageError::STORAGE_ERROR_NONE);
   EXPECT_EQ(memcmp(stick.block(8), data.data(), data.size()), 0);
 }
