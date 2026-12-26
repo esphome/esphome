@@ -187,6 +187,23 @@ MTD_POLL_PERIOD_OPTIONS: dict[str, tuple[str, int]] = {
     ),
 }
 
+_response_quick_fetch_slot = cg.slot_counter(
+    "ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT"
+)
+
+
+def reserve_response_quick_fetch() -> bool:
+    """Reserve one slot for an instance that calls register_response_quick_fetch() in C++.
+
+    Call once per instance from to_code. Returns False, and reserves nothing, unless
+    openthread is configured with device_type: MTD, the only type that polls its parent.
+    """
+    config = CORE.config.get(DOMAIN)
+    if config is None or config[CONF_DEVICE_TYPE] != "MTD":
+        return False
+    _response_quick_fetch_slot()
+    return True
+
 
 def _validate_txpower(value: Any) -> int | float:
     if CORE.is_esp32:
