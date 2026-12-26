@@ -850,14 +850,14 @@ TEST_F(HomematicIPTest, ReplaysDoNotUseUpCounters) {
     }
   }
   EXPECT_GT(last, first);
-  EXPECT_LT(last - first, 500u);  // In 10 minutes, for 15000 replays
+  EXPECT_LT(last - first, 1100u);  // In an hour, however many are replayed
 }
 
 TEST_F(HomematicIPTest, ACommandDuringTheLastTryOfAnotherIsCarriedOut) {
   this->pair_();
   for (int after = 0; after < 3000; after += 100) {
     this->device_->set_level(level(false));
-    this->run_(20000);  // Also regains the airtime
+    this->run_(20000);
     ASSERT_FALSE(this->switch_.relay);
     this->radio_.loss = 1;
     this->device_->set_level(level(false));
@@ -883,25 +883,51 @@ TEST_F(HomematicIPTest, KnowsTheStateAfterAllRepliesWereLost) {
   EXPECT_TRUE(this->relay_.state);
 }
 
-TEST_F(HomematicIPTest, KeepsToTheDutyCycle) {
+TEST_F(HomematicIPTest, KeepsToTheDutyCycleInAnyHour) {
   this->pair_();
   this->radio_.sent.clear();
-  for (const uint32_t start = this->radio_.now; this->radio_.now - start < 3600000;) {
+  this->radio_.sent_at.clear();
+  const uint32_t start = this->radio_.now;
+  while (this->radio_.now - start < 9000000) {
     this->device_->set_level(level(!this->switch_.relay));
     this->run_(200);
   }
-  uint32_t airtime_us = 0;
-  for (const Bytes &packet : this->radio_.sent)
-    airtime_us += (packet.size() + 15) * 800;
-  EXPECT_LE(airtime_us, 36000000u);
-  EXPECT_GE(airtime_us, 25000000u);
+  const auto airtime_us = [this](size_t i) { return (this->radio_.sent[i].size() + 15) * 800; };
+  uint32_t in_hour = 0, most = 0, at_once = 0;
+  for (size_t first = 0, last = 0; last < this->radio_.sent.size(); last++) {
+    in_hour += airtime_us(last);
+    while (this->radio_.sent_at[last] - this->radio_.sent_at[first] >= 3600000)
+      in_hour -= airtime_us(first++);
+    most = std::max(most, in_hour);
+    if (this->radio_.sent_at[last] - start < 600000)
+      at_once += airtime_us(last);
+  }
+  EXPECT_LE(most, 36000000u);
+  EXPECT_GE(at_once, 30000000u);  // Many devices can need it at the same time
   // When there is airtime again, everything is as before
   this->switch_.plan.clear();
-  this->run_(60000);
+  this->run_(3600000);
   EXPECT_EQ(this->relay_.state, this->switch_.relay);
-  this->device_->set_level(level(!this->switch_.relay));
+  const bool on = !this->switch_.relay;
+  this->device_->set_level(level(on));
   this->run_(1000);
-  EXPECT_EQ(this->relay_.state, this->switch_.relay);
+  EXPECT_EQ(this->switch_.relay, on);
+  EXPECT_EQ(this->relay_.state, on);
+}
+
+TEST_F(HomematicIPTest, RepliesLeaveAirtimeForCommands) {
+  this->pair_();
+  const Bytes recorded = this->switch_.switch_by_hand(false);
+  this->run_(500);
+  this->radio_.sent.clear();
+  for (int i = 0; i < 5000; i++) {  // Each is acknowledged again, until 30 s are used up
+    this->radio_.waiting.emplace_back(0, recorded);
+    this->run_(60);
+  }
+  EXPECT_LT(this->radio_.sent.size(), 2000u);
+  this->device_->set_level(level(true));
+  this->run_(500);
+  EXPECT_TRUE(this->relay_.state);
 }
 
 TEST_F(HomematicIPTest, CannotPairADeviceWithAnotherLabelKey) {

@@ -119,7 +119,7 @@ class HomematicIP final : public Component {
   uint32_t number_(const Device &device) const { return device.address_ - this->address_; }
 
   void schedule_reply_(const Frame &frame, uint32_t at);
-  /// Whether less than that was used lately.
+  /// Whether less than that was used in the last hour.
   bool has_airtime_(uint32_t limit_ms);
   bool send_(const Frame &frame);
   /// These encrypt, so they require prepare_counter_().
@@ -140,8 +140,10 @@ class HomematicIP final : public Component {
   uint32_t save_failed_at_{0};
   uint32_t reply_at_{0};
   uint32_t last_received_{0};
-  uint32_t airtime_ms_{0};
-  uint32_t airtime_updated_{0};
+  uint32_t airtime_slot_started_{0};
+  /// The current slot and all that are partly in the last hour
+  std::array<uint16_t, 13> airtime_ms_{};
+  uint8_t airtime_slot_{0};
   const Key network_key_;
   Frame reply_;
   Exchange exchange_;

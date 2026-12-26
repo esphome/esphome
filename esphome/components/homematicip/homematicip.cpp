@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cinttypes>
+#include <numeric>
 #include <utility>
 
 #include "esphome/core/application.h"
@@ -65,10 +66,12 @@ static constexpr uint8_t MAX_FAILURES = 2;
 
 // A frame takes 0.8 ms per byte, with 15 more bytes for preamble, sync word, length and CRC
 static constexpr uint32_t FRAME_OVERHEAD = 15;
-// The 868 MHz band may be used for 1 % of the time, that is 36 s in an hour: 30 s regained and 6 s at once, of which
-// the last frame may need more than was left
-static constexpr uint32_t MAX_AIRTIME_MS = 5900;
-static constexpr uint32_t AIRTIME_DIVISOR = 120;
+// The 868 MHz band may be used for 1 % of any hour, that is 36 s, and the last frame may need more than was left. All
+// of it can be used at once, as all devices report again after a power failure.
+static constexpr uint32_t MAX_AIRTIME_MS = 35900;
+// Many devices, or recorded frames, can cause that many replies. The rest is for commands.
+static constexpr uint32_t MAX_REPLY_AIRTIME_MS = 30000;
+static constexpr uint32_t AIRTIME_SLOT_MS = 5 * 60 * 1000;
 
 // The counter limit is written to flash once for so many frames. A restart skips the rest of them.
 static constexpr uint32_t COUNTER_BLOCK = 50;
@@ -187,10 +190,12 @@ void HomematicIP::schedule_reply_(const Frame &frame, uint32_t at) {
 
 bool HomematicIP::has_airtime_(uint32_t limit_ms) {
   const uint32_t now = App.get_loop_component_start_time();
-  this->airtime_ms_ -= std::min(this->airtime_ms_, (now - this->airtime_updated_) / AIRTIME_DIVISOR);
-  if (now - this->airtime_updated_ >= AIRTIME_DIVISOR)
-    this->airtime_updated_ = now;
-  return this->airtime_ms_ < limit_ms;
+  while (now - this->airtime_slot_started_ >= AIRTIME_SLOT_MS) {
+    this->airtime_slot_started_ += AIRTIME_SLOT_MS;
+    this->airtime_slot_ = (this->airtime_slot_ + 1) % this->airtime_ms_.size();
+    this->airtime_ms_[this->airtime_slot_] = 0;
+  }
+  return std::accumulate(this->airtime_ms_.begin(), this->airtime_ms_.end(), 0u) < limit_ms;
 }
 
 bool HomematicIP::send_(const Frame &frame) {
@@ -200,7 +205,7 @@ bool HomematicIP::send_(const Frame &frame) {
   const auto packet = frame.encode(buffer);
   if (!this->interface_->send_to_interface(packet_interface::PacketBuffer(packet.data(), packet.size()), {}))
     return false;
-  this->airtime_ms_ += ((packet.size() + FRAME_OVERHEAD) * 8 + 9) / 10;
+  this->airtime_ms_[this->airtime_slot_] += ((packet.size() + FRAME_OVERHEAD) * 8 + 9) / 10;
   return true;
 }
 
@@ -309,7 +314,7 @@ void HomematicIP::receive_from_device_(Device &device, Frame &frame, uint32_t no
   this->last_received_ = now;
   // A repeated frame is replied to again, as the device missed the first reply. A reply that cannot be sent would use
   // up a counter.
-  if (this->has_airtime_(MAX_AIRTIME_MS))
+  if (this->has_airtime_(MAX_REPLY_AIRTIME_MS))
     this->schedule_reply_(this->make_reply_(device, frame), now + REPLY_DELAY_MS);
   if (repeated)
     return;
@@ -429,7 +434,7 @@ bool HomematicIP::start_exchange_(uint32_t now) {
     if (task == Task::TASK_NONE)
       continue;
     const bool is_command = (device->requested_ & static_cast<uint8_t>(Task::TASK_LEVEL)) != 0;
-    // A command needs up to 200 ms for all its tries. Recorded frames can cause the rest, so that leaves some for it.
+    // A command needs up to 200 ms for all its tries
     if (!this->has_airtime_(is_command ? MAX_AIRTIME_MS - 200 : MAX_AIRTIME_MS / 2) || !this->prepare_counter_()) {
       if (is_command) {
         ESP_LOGW(TAG,
