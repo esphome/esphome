@@ -452,16 +452,22 @@ void I2SAudioMicrophone::loop() {
     this->state_ = microphone::STATE_STOPPED;
   }
 
+  // Read once, as other tasks start() and stop() the microphone
+  const bool has_listeners = uxSemaphoreGetCount(this->active_listeners_semaphore_) < MAX_LISTENERS;
+
   // Start the microphone if any semaphores are taken
-  if ((uxSemaphoreGetCount(this->active_listeners_semaphore_) < MAX_LISTENERS) &&
-      (this->state_ == microphone::STATE_STOPPED)) {
+  if (has_listeners && (this->state_ == microphone::STATE_STOPPED)) {
     this->state_ = microphone::STATE_STARTING;
   }
 
   // Stop the microphone if all semaphores are returned
-  if ((uxSemaphoreGetCount(this->active_listeners_semaphore_) == MAX_LISTENERS) &&
-      (this->state_ == microphone::STATE_RUNNING)) {
-    this->state_ = microphone::STATE_STOPPING;
+  if (!has_listeners) {
+    if (this->state_ == microphone::STATE_RUNNING) {
+      this->state_ = microphone::STATE_STOPPING;
+    } else if (this->state_ == microphone::STATE_STARTING && this->task_handle_ == nullptr) {
+      // A start waiting to retry after a failure; the failed attempt already stopped the driver
+      this->state_ = microphone::STATE_STOPPED;
+    }
   }
 
   switch (this->state_) {
