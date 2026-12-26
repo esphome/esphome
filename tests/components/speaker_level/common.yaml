@@ -1,0 +1,21 @@
+speaker:
+  - platform: i2s_audio
+    id: speaker_level_i2s_speaker_id
+    i2s_audio_id: i2s_audio_bus
+    dac_type: external
+    i2s_dout_pin: ${dout_pin}
+  - platform: speaker_level
+    id: speaker_level_id
+    output_speaker: speaker_level_i2s_speaker_id
+    measurement_duration: 50ms
+  - platform: speaker_level
+    id: speaker_level_passthrough_id
+    output_speaker: speaker_level_id
+
+sensor:
+  - platform: speaker_level
+    speaker_level_id: speaker_level_id
+    peak:
+      name: Speaker peak level
+    rms:
+      name: Speaker RMS level

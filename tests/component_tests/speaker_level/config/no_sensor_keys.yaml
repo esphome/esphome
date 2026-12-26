@@ -1,0 +1,6 @@
+packages:
+  base: !include base.yaml
+
+sensor:
+  - platform: speaker_level
+    speaker_level_id: meter
