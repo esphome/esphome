@@ -345,3 +345,81 @@ CO5300.extend(
     enable_pin=1,
     requires={"psram"},
 )
+
+WAVESHARE_2_INCH_INIT = (
+    (0xB2, 0x0C, 0x0C, 0x00, 0x33, 0x33),  # PORCTRL
+    (0xB7, 0x35),  # GCTRL
+    (0xBB, 0x1F),  # VCOMS
+    (0xC0, 0x2C),  # LCMCTRL
+    (0xC2, 0x01),  # VDVVRF
+    (0xC3, 0x12),  # VRHS
+    (0xC4, 0x20),  # VDVS
+    (0xC6, 0x0F),  # FRCTRL2 (60Hz)
+    (0xD0, 0xA4, 0xA1),  # PWCTRL1
+    (
+        0xE0,
+        0xD0,
+        0x08,
+        0x11,
+        0x08,
+        0x0C,
+        0x15,
+        0x39,
+        0x33,
+        0x50,
+        0x36,
+        0x13,
+        0x14,
+        0x29,
+        0x2D,
+    ),
+    (
+        0xE1,
+        0xD0,
+        0x08,
+        0x10,
+        0x08,
+        0x06,
+        0x06,
+        0x39,
+        0x44,
+        0x51,
+        0x0B,
+        0x16,
+        0x14,
+        0x2F,
+        0x31,
+    ),
+)
+
+ST7789V.extend(
+    "WAVESHARE-ESP32-S3-LCD-2",
+    width=240,
+    height=320,
+    cs_pin={"number": 45, "ignore_strapping_warning": True},
+    dc_pin=42,
+    enable_pin=1,
+    spi_mode="MODE3",
+    data_rate="20MHz",
+    color_order=MODE_RGB,
+    invert_colors=True,
+    reset_delay=150,
+    requires={"psram"},
+    initsequence=WAVESHARE_2_INCH_INIT,
+)
+
+ST7789V.extend(
+    "WAVESHARE-ESP32-S3-TOUCH-LCD-2",
+    width=240,
+    height=320,
+    cs_pin={"number": 45, "ignore_strapping_warning": True},
+    dc_pin=42,
+    enable_pin=1,
+    spi_mode="MODE3",
+    data_rate="20MHz",
+    color_order=MODE_RGB,
+    invert_colors=True,
+    reset_delay=150,
+    requires={"psram"},
+    initsequence=WAVESHARE_2_INCH_INIT,
+)
