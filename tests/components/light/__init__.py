@@ -1,4 +1,5 @@
 import esphome.codegen as cg
+from esphome.components.light import enable_caller_id
 from tests.testing_helpers import ComponentManifestOverride
 
 
@@ -18,6 +19,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_LIGHT_EFFECTS")
         # Color modes and transitions, compiled in unless every light is on/off only
         cg.add_define("USE_LIGHT_BRIGHTNESS")
+        enable_caller_id()
 
     manifest.to_code = to_code_testing
     manifest.dependencies = manifest.dependencies + ["json"]
