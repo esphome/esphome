@@ -265,11 +265,24 @@ void SerialProxy::configure(api::APIConnection *api_connection, uint32_t baudrat
   if (this->usb_channel_ != nullptr && !this->usb_channel_->settings_applied())
     unchanged = false;
 #endif
+#ifdef USE_HOST
+  // The stored settings may never have reached the port, for example because it couldn't be opened
+  if (!uart_comp->settings_applied())
+    unchanged = false;
+#endif
   if (unchanged) {
     ESP_LOGV(TAG, "Settings unchanged, skipping reconfigure [%" PRIu32 "]", this->instance_index_);
     this->send_configure_result_(api_connection, SerialProxyResult::SERIAL_PROXY_RESULT_OK);
     return;
   }
+
+#ifdef USE_HOST
+  const uint32_t old_baud_rate = uart_comp->get_baud_rate();
+  const uint8_t old_stop_bits = uart_comp->get_stop_bits();
+  const uint8_t old_data_bits = uart_comp->get_data_bits();
+  const uart::UARTParityOptions old_parity = uart_comp->get_parity();
+  const uart::UARTFlowControl old_flow_control = uart_comp->get_flow_control();
+#endif
 
   // Apply validated parameters
   uart_comp->set_baud_rate(baudrate);
@@ -290,6 +303,18 @@ void SerialProxy::configure(api::APIConnection *api_connection, uint32_t baudrat
 #endif
 #ifdef USE_UART_LOAD_SETTINGS
   uart_comp->load_settings(true);
+#endif
+#ifdef USE_HOST
+  if (!uart_comp->settings_applied()) {
+    // The port still has the old settings. Keep them here too, or a retry would look unchanged and get OK
+    uart_comp->set_baud_rate(old_baud_rate);
+    uart_comp->set_stop_bits(old_stop_bits);
+    uart_comp->set_data_bits(old_data_bits);
+    uart_comp->set_parity(old_parity);
+    uart_comp->set_flow_control(old_flow_control);
+    this->send_configure_result_(api_connection, SerialProxyResult::SERIAL_PROXY_RESULT_ERROR);
+    return;
+  }
 #endif
   this->send_configure_result_(api_connection, SerialProxyResult::SERIAL_PROXY_RESULT_OK);
 }
