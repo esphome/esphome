@@ -1,0 +1,16 @@
+# Build test for the espdl_image component, with the models of espdl_runtime.
+espdl_image:
+  - id: test_espdl_image
+    model: "../../components/espdl_runtime/${espdl_model}"
+    input_order: BGR
+    mean: 127.5
+    std: 127.5
+    invert: true
+    frame_width: 32
+    frame_height: 24
+
+esphome:
+  on_boot:
+    - lambda: |-
+        static uint8_t frame[32 * 24 * 3] = {};
+        id(test_espdl_image).run_inference(frame, sizeof(frame));
