@@ -117,7 +117,7 @@ struct Radio : public packet_interface::PacketInterface {
   Radio() : PacketInterface(Frame::MAX_SIZE) {}
   bool send_to_interface(const packet_interface::PacketBuffer &data,
                          const packet_interface::PacketMetaData & /*meta_data*/) override {
-    if (this->jammed || this->now < this->busy_until)
+    if (this->jammed || this->is_busy())
       return false;
     Bytes packet(data.size());
     data.copy_to(packet.data(), packet.size());
@@ -126,8 +126,13 @@ struct Radio : public packet_interface::PacketInterface {
     this->transmit(true, packet);
     return true;
   }
+  // Also after weeks, and when the milliseconds overflow
+  bool is_over(uint32_t end) const { return static_cast<int32_t>(this->now - end) >= 0; }
+  bool is_busy() const {
+    return std::ranges::any_of(this->on_air, [this](const OnAir &frame) { return !this->is_over(frame.end); });
+  }
   void transmit(bool from_access_point, const Bytes &packet) {
-    const bool collision = this->now < this->busy_until;
+    const bool collision = this->is_busy();
     if (collision) {
       for (auto &frame : this->on_air)
         frame.lost = true;
@@ -137,7 +142,8 @@ struct Radio : public packet_interface::PacketInterface {
     const bool lost = collision || lose > 0 || std::uniform_real_distribution<>(0, 1)(this->random) < this->loss;
     lose -= lose > 0;
     this->on_air.push_back({end, packet, from_access_point, lost});
-    this->busy_until = std::max(this->busy_until, end);
+    if (!collision || static_cast<int32_t>(end - this->busy_until) > 0)
+      this->busy_until = end;
   }
   void step() {
     for (size_t i = 0; i < this->waiting.size();) {
@@ -148,7 +154,7 @@ struct Radio : public packet_interface::PacketInterface {
         i++;
       }
     }
-    while (!this->on_air.empty() && this->on_air.front().end <= this->now) {
+    while (!this->on_air.empty() && this->is_over(this->on_air.front().end)) {
       const auto frame = this->on_air.front();
       this->on_air.pop_front();
       if (frame.lost)

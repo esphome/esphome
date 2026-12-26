@@ -32,7 +32,7 @@ struct Status {
   std::span<const uint8_t> message;
   /// The last one, if the device did not confirm it yet
   Command command;
-  /// It was sent after the command, so it shows whether that was carried out. Without values, the command was lost.
+  /// It was sent after the command, so it shows whether that was carried out. Without a message, the command was lost.
   bool is_answer;
 };
 
@@ -46,7 +46,6 @@ class Device final {
   /// Sent as soon as possible. Replaces a command that was not sent yet, as a device has only one thing to control.
   template<size_t N> void send_command(const uint8_t (&command)[N]) {
     this->command_ = StaticVector<uint8_t, N>(std::begin(command), std::end(command));  // It has to fit
-    this->is_command_open_ = true;
     this->request_(Task::TASK_COMMAND);
   }
   /// An entity returns true if an answer shows that the command was not carried out. The request is then repeated.
@@ -65,9 +64,8 @@ class Device final {
   const uint32_t address_;  // The device gets it when it is paired
   const uint32_t type_;     // Of the model, which the device sends when it asks to be paired
   const uint8_t channel_;
-  Command command_;
-  bool is_command_open_{false};  // Not confirmed yet
-  uint32_t counter_{0};          // Of the last frame that is certain to be from the device
+  Command command_;      // Until the device confirms it
+  uint32_t counter_{0};  // Of the last frame that is certain to be from the device
   /// The own counter that the device has to send back, which a recorded frame cannot contain. 0 if not asked.
   uint32_t challenge_{0};
   uint8_t requested_{0};

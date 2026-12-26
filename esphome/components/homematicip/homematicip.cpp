@@ -94,10 +94,12 @@ std::span<const uint8_t> Status::find(uint8_t type, uint8_t channel) const {
 }
 
 bool Device::publish_(std::span<const uint8_t> message, bool is_answer) {
-  const Status status{message, this->is_command_open_ ? this->command_ : Command{}, is_answer};
-  this->is_command_open_ &= !is_answer;  // Before the entities get it, as they can send another command
+  const Status status{message, this->command_, is_answer};
+  if (is_answer)
+    this->command_.clear();  // Before the entities get it, as they can send another one
   const bool is_ignored = this->status_publisher_ != nullptr && this->status_publisher_(status) && is_answer;
-  this->is_command_open_ |= is_ignored;
+  if (is_ignored && this->command_.empty())
+    this->command_ = status.command;
   return is_ignored;
 }
 
@@ -372,10 +374,10 @@ void HomematicIP::receive_acknowledgement_(const Device &device, uint32_t now) {
 
 void HomematicIP::finish_exchange_(bool accepted) {
   Device &device = *std::exchange(this->exchange_.device, nullptr);
-  // A device that replies to this, but never does what it is told, must not get the command forever
-  if (this->exchange_.task != Task::TASK_COUNTER)
-    device.failures_ = 0;
   device.requested_ |= this->exchange_.others;
+  // Only after everything. A device that replies, but never does what it is told, must not get the command forever.
+  if (device.requested_ == 0)
+    device.failures_ = 0;
   if (!accepted)
     this->report_failure_(device, LOG_STR_LITERAL("it refused a request"));
 }

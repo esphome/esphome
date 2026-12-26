@@ -201,6 +201,25 @@ TEST_F(HomematicIPTest, GivesUpIfADeviceIgnoresEveryCommand) {
   EXPECT_EQ(this->switch_.commands, 2);
 }
 
+// The answers to its reports are successes, but not of the command
+TEST_F(HomematicIPTest, GivesUpAlthoughTheDeviceReportsInBetween) {
+  this->pair_();
+  this->switch_.ignored = 100000;
+  for (const uint32_t pause : {50, 100, 200, 400, 500, 1000}) {
+    const int before = this->switch_.commands;
+    this->relay_->control(true);
+    for (int i = 0; i < 100; i++) {
+      const int commands = this->switch_.commands;
+      this->run_(500);
+      if (this->switch_.commands == commands)
+        continue;
+      this->run_(pause);
+      this->switch_.send(Content::CONTENT_APPLICATION, {0x85, this->switch_.sequence++, 0x02, 0x80, 8, 3, 0, 4, 0}, 0);
+    }
+    EXPECT_LE(this->switch_.commands - before, 2) << pause;
+  }
+}
+
 // A shutter does this when it is told to measure how long it takes to move
 TEST_F(HomematicIPTest, AsksForTheStateAfterAPlainConfirmation) {
   this->pair_();
