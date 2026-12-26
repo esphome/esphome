@@ -215,6 +215,10 @@ class ESP32Camera final : public camera::Camera {
     this->capture_callback_.add(std::forward<F>(callback));
   }
 #endif  // USE_ESP32_CAMERA_CAPTURE
+#ifdef USE_ESP32_CAMERA_FORMAT_CONVERSION
+  /// Let the ESP32-S3 camera hardware convert the YUV422 the sensor sends
+  void set_format_conversion(camera_conv_mode_t conversion) { this->config_.conv_mode = conversion; }
+#endif
 
   /* public API (derivated) */
   void setup() override;

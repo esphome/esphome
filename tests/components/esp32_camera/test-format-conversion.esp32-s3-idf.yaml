@@ -1,0 +1,8 @@
+# Hardware YUV422 to RGB565 conversion of the ESP32-S3 camera interface
+packages:
+  i2c_camera: !include ../../test_build_components/common/i2c_camera/esp32-s3-idf.yaml
+  esp32_camera: !include common.yaml
+
+esp32_camera:
+  pixel_format: YUV422
+  format_conversion: YUV422_TO_RGB565
