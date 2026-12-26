@@ -152,6 +152,7 @@
 #define USE_ESP32_BLE_PSRAM
 #define USE_ESP32_CAMERA_CAPTURE
 #define USE_ESP32_CAMERA_JPEG_CONVERSION
+#define USE_ESP32_CAMERA_SENSOR_OPTIONS
 #define USE_ESP32_CAMERA_WINDOW
 #define USE_ESP32_HOSTED
 #define USE_ESP32_HOSTED_HTTP_UPDATE
@@ -941,6 +942,7 @@
 // The high-speed USB port only exists on the ESP32-P4
 #ifdef USE_ESP32_VARIANT_ESP32P4
 #define USE_USB_HOST_FULL_SPEED_ONLY
+#define USE_USB_HOST_JTAG_PORT
 #endif
 // usb_host_uac supports only these variants
 #if defined(USE_ESP32_VARIANT_ESP32P4) || defined(USE_ESP32_VARIANT_ESP32S2) || defined(USE_ESP32_VARIANT_ESP32S3) || \
