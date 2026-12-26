@@ -51,6 +51,12 @@ class EmonTx final : public Component, public uart::UARTDevice {
 
   template<typename F> void add_on_data_callback(F &&callback) { this->data_callbacks_.add(std::forward<F>(callback)); }
 
+#ifdef USE_EMONTX_VERSION_CALLBACK
+  template<typename F> void add_on_version_callback(F &&callback) {
+    this->version_callbacks_.add(std::forward<F>(callback));
+  }
+#endif
+
   // Send command to emonTx via UART
   void send_command(const char *command);
   void send_command(const std::string &command) { this->send_command(command.c_str()); }
@@ -59,7 +65,26 @@ class EmonTx final : public Component, public uart::UARTDevice {
   /// Atomic, so it can be called from any task. Hold the pause for at least one loop() pass.
   void set_paused(bool paused) { this->paused_.store(paused, std::memory_order_relaxed); }
 
+#ifdef USE_EMONTX_VERSION_CALLBACK
+  /// True while paused by set_paused() or while the UART is claimed.
+  bool is_paused() const {
+    return this->paused_.load(std::memory_order_relaxed) || this->uart_claimed_.load(std::memory_order_relaxed);
+  }
+
+  /// Takes the UART for exclusive use: false when the hub is paused. Unlike set_paused(), the claim is not
+  /// released by set_paused(false), only by release_uart(). Main loop only, for a single claiming component:
+  /// nothing of the hub is under way then, and a pause set after this check is a pause during the claim.
+  bool try_claim_uart() {
+    if (this->paused_.load(std::memory_order_relaxed)) {
+      return false;
+    }
+    this->uart_claimed_.store(true, std::memory_order_relaxed);
+    return true;
+  }
+  void release_uart() { this->uart_claimed_.store(false, std::memory_order_relaxed); }
+#else
   bool is_paused() const { return this->paused_.load(std::memory_order_relaxed); }
+#endif
 
   /// Lock the emonTx ('emonlock') before a reboot, so serial garbage during the reboot is not taken
   /// as a command, and unlock it after boot. Needs emonTx firmware v1.2.0 or later, which AUTO checks.
@@ -80,6 +105,10 @@ class EmonTx final : public Component, public uart::UARTDevice {
     if (this->version_text_sensor_ != nullptr)
       return true;
 #endif
+#ifdef USE_EMONTX_VERSION_CALLBACK
+    if (!this->version_callbacks_.empty())
+      return true;
+#endif
     return this->lock_on_reboot_ == LockOnReboot::LOCK_ON_REBOOT_AUTO;
   }
   void request_version_();
@@ -90,7 +119,13 @@ class EmonTx final : public Component, public uart::UARTDevice {
 
   LazyCallbackManager<void(JsonObject, StringRef)> json_callbacks_;
   LazyCallbackManager<void(StringRef)> data_callbacks_;
+#ifdef USE_EMONTX_VERSION_CALLBACK
+  LazyCallbackManager<void(StringRef)> version_callbacks_;
+#endif
   std::atomic<bool> paused_{false};
+#ifdef USE_EMONTX_VERSION_CALLBACK
+  std::atomic<bool> uart_claimed_{false};
+#endif
   bool was_paused_{false};
   LockOnReboot lock_on_reboot_{LockOnReboot::LOCK_ON_REBOOT_NEVER};
 #ifdef USE_EMONTX_VERSION

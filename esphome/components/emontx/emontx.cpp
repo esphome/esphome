@@ -218,12 +218,17 @@ void EmonTx::parse_version_line_(const char *line, size_t len) {
   const char *end = line + len;
   while (version < end && *version == ' ')
     version++;
+  while (end > version && end[-1] == ' ')
+    end--;
   if (version == end)
     return;
   ESP_LOGI(TAG, "emonTx firmware version: %.*s", static_cast<int>(end - version), version);
   this->version_frames_left_ = 0;
 #ifdef USE_EMONTX_VERSION_TEXT_SENSOR
   PUBLISH_STATE(this->version_text_sensor_, version, end - version);
+#endif
+#ifdef USE_EMONTX_VERSION_CALLBACK
+  this->version_callbacks_.call(StringRef(version, end - version));
 #endif
 
   bool supported = supports_lock(version, end);
