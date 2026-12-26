@@ -1,7 +1,10 @@
-# Non-JPEG sensor output converted to JPEG, so the conversion code builds too
+# Non-JPEG sensor output converted to JPEG, so the conversion and encoder option code builds too
 packages:
   i2c_camera: !include ../../test_build_components/common/i2c_camera/esp32-idf.yaml
   esp32_camera: !include common.yaml
 
 esp32_camera:
   pixel_format: RGB565
+  jpeg_quality: 20
+  jpeg_chroma_subsampling: "4:2:2"
+  rgb565_byte_order: LITTLE_ENDIAN
