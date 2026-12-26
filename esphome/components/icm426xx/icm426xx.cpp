@@ -26,6 +26,9 @@ static constexpr uint8_t FS_SEL_SHIFT = 5;
 // Every axis reads this from power-on until its first sample
 static constexpr int16_t NO_SAMPLE = INT16_MIN;
 
+// Ample for the sensors to start and take a sample at the lowest data rate
+static constexpr uint32_t STARTUP_TIME_MS = 500;
+
 // Temperature, then accelerometer X, Y, Z, then gyroscope X, Y, Z: big-endian 16-bit values
 static constexpr uint8_t DATA_LEN = 14;
 static constexpr uint8_t ACCEL_OFFSET = 2;
@@ -74,6 +77,7 @@ void ICM426xxComponent::setup() {
   this->setup_check(this->write_byte(REG_GYRO_CONFIG0, (this->gyro_range_ << FS_SEL_SHIFT) | this->gyro_odr_) &&
                     this->write_byte(REG_ACCEL_CONFIG0, (this->accel_range_ << FS_SEL_SHIFT) | this->accel_odr_) &&
                     this->write_byte(REG_PWR_MGMT0, PWR_MGMT0_LOW_NOISE));
+  this->started_at_ = millis();
 }
 
 void ICM426xxComponent::dump_config() {
@@ -102,7 +106,7 @@ bool ICM426xxComponent::update_data(motion::MotionData &data) {
     return false;
 
   uint8_t raw[DATA_LEN];
-  if (!this->status_comm_result(this->read_bytes(REG_TEMP_DATA1, raw, sizeof(raw))))
+  if (!this->status_comm_check(this->read_bytes(REG_TEMP_DATA1, raw, sizeof(raw))))
     return false;
 
   int16_t accel[3];
@@ -111,9 +115,13 @@ bool ICM426xxComponent::update_data(motion::MotionData &data) {
     accel[axis] = encode_value<int16_t>(&raw[ACCEL_OFFSET + axis * 2]);
     gyro[axis] = encode_value<int16_t>(&raw[GYRO_OFFSET + axis * 2]);
   }
-  // The first update can come before the sensors have started
-  if (!has_sample(accel) || !has_sample(gyro))
+  if (!has_sample(accel) || !has_sample(gyro)) {
+    // Later than this the sensors are off, as after a loss of power that did not restart the ESP
+    if (millis() - this->started_at_ > STARTUP_TIME_MS)
+      this->status_set_warning(LOG_STR("No samples"));
     return false;
+  }
+  this->status_clear_warning();
 
   const float accel_scale = static_cast<float>(16u >> this->accel_range_) / 32768.0f;
   const float gyro_scale = static_cast<float>(2000u >> this->gyro_range_) / 32768.0f;

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "esphome/components/icm426xx/icm426xx.h"
+#include "esphome/core/hal.h"
 
 namespace esphome::icm426xx::testing {
 
@@ -192,7 +193,6 @@ TEST_F(ICM426xxTest, PublishesNothingBeforeTheFirstSample) {
   FakeBus bus(ICM42627);
   ICM426xxComponent imu;
   start(imu, bus);
-  imu.update();
   // The accelerometer starts before the gyroscope
   bus.set_sample({100, 0, 0, 8192, INT16_MIN, INT16_MIN, INT16_MIN});
   imu.update();
@@ -204,6 +204,27 @@ TEST_F(ICM426xxTest, PublishesNothingBeforeTheFirstSample) {
   bus.set_sample({100, 0, 0, 8192, 0, 0, 0});
   imu.update();
   EXPECT_EQ(s_data_calls, 1u);
+}
+
+// A chip that lost power still answers, with its sensors off
+TEST_F(ICM426xxTest, WarnsWhenTheSamplesStop) {
+  FakeBus bus(ICM42627);
+  ICM426xxComponent imu;
+  start(imu, bus);
+  bus.set_sample({0, 0, 0, 8192, 0, 0, 0});
+  imu.update();
+  bus.set_sample({INT16_MIN, INT16_MIN, INT16_MIN, INT16_MIN, INT16_MIN, INT16_MIN, INT16_MIN});
+  delay(510);  // NOLINT: past the time the sensors get to start
+  for (int i = 0; i < 3; i++) {
+    imu.update();
+    EXPECT_TRUE(imu.status_has_warning());
+  }
+  EXPECT_EQ(s_data_calls, 1u);
+
+  bus.set_sample({0, 0, 0, 8192, 0, 0, 0});
+  imu.update();
+  EXPECT_EQ(s_data_calls, 2u);
+  EXPECT_FALSE(imu.status_has_warning());
 }
 
 // One axis at the end of its range is a reading, not a missing sample

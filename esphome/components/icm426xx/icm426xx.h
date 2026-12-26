@@ -61,6 +61,7 @@ class ICM426xxComponent final : public motion::MotionComponent, public i2c::I2CD
   bool update_data(motion::MotionData &data) override;
 
   const LogString *chip_name_{nullptr};
+  uint32_t started_at_{0};
   ICM426xxAccelRange accel_range_{ICM426XX_ACCEL_RANGE_4G};
   ICM426xxODR accel_odr_{ICM426XX_ODR_100};
   ICM426xxGyroRange gyro_range_{ICM426XX_GYRO_RANGE_2000};
