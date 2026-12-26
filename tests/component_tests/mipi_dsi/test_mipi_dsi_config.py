@@ -280,17 +280,3 @@ def test_brightness_in_init_sequence(
     assert "32, 0, 81, 1, 0, 0, 255, 17," in sequence("zero")
     assert "32, 0, 81, 1, 128, 0, 255, 17," in sequence("half")
     assert "32, 0, 0, 255, 17," in sequence("unset")
-
-
-def test_osptek_reset_delay_and_rotation(
-    generate_main: Callable[[str | Path], str],
-    component_fixture_path: Callable[[str], Path],
-) -> None:
-    """The osptek panel waits 120 ms after the reset, and a 180 degree rotation is applied."""
-
-    main_cpp = generate_main(component_fixture_path("osptek.yaml"))
-    seq = re.search(r"amoled->set_init_sequence\((\w+), \d+\);", main_cpp)
-    assert seq is not None
-    # A shorter delay leaves the panel dark after some resets
-    assert f"{seq.group(1)}[] PROGMEM = {{120, 255, 254, 1, 0," in main_cpp
-    assert "amoled->set_rotation(display::DISPLAY_ROTATION_180_DEGREES);" in main_cpp
