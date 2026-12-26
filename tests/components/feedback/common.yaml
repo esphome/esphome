@@ -23,6 +23,9 @@ cover:
     direction_change_wait_time: 300ms
     acceleration_wait_time: 150ms
     obstacle_rollback: 10%
+    position_calibration:
+      - 10% -> 2%
+      - 50% -> 30%
     open_duration: 22.1s
     open_endstop: open_endstop_sensor
     open_sensor: open_sensor
