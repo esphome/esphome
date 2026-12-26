@@ -3,9 +3,11 @@ from __future__ import annotations
 import base64
 from dataclasses import dataclass, field
 import gzip
+import importlib
 import logging
 from pathlib import Path
 import re
+import sys
 from typing import Any, Literal
 
 import esphome.codegen as cg
@@ -570,11 +572,10 @@ def add_resource_as_progmem(
     """Add a resource to progmem."""
     content_encoded = content.encode("utf-8")
     if compression == "br":
-        try:
-            import brotlicffi as brotli
-        except ImportError:
-            import brotli
-
+        # Match the interpreter-specific dependencies in requirements.txt.
+        brotli = importlib.import_module(
+            "brotli" if sys.implementation.name == "cpython" else "brotlicffi"
+        )
         content_encoded = brotli.compress(content_encoded)
     elif compression == "gzip":
         content_encoded = gzip.compress(content_encoded, mtime=0)
