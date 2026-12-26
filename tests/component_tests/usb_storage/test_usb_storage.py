@@ -72,10 +72,8 @@ def test_entries_must_not_match_the_same_device(
 def test_needs_esp_idf_6(set_core_config: SetCoreConfigCallable) -> None:
     set_core_config(
         PlatformFramework.ESP32_IDF,
-        platform_data={
-            KEY_VARIANT: VARIANT_ESP32P4,
-            KEY_FRAMEWORK_VERSION: cv.Version(5, 5, 6),
-        },
+        core_data={KEY_FRAMEWORK_VERSION: cv.Version(5, 5, 6)},
+        platform_data={KEY_VARIANT: VARIANT_ESP32P4},
     )
     with pytest.raises(cv.Invalid, match="6.0.0"):
         CONFIG_SCHEMA({CONF_ID: "stick"})
