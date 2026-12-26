@@ -73,6 +73,9 @@ class SX126x final : public Component {
   void set_pa_power(int8_t power) { this->requested_profile_.pa_power = power; }
   void set_pa_ramp(uint8_t ramp) { this->requested_profile_.pa_ramp = ramp; }
   void set_payload_length(uint8_t payload_length) { this->requested_profile_.payload_length = payload_length; }
+#ifdef USE_SX126X_CC1101_FRAMING
+  void set_cc1101_framing(bool cc1101_framing) { this->requested_profile_.cc1101_framing = cc1101_framing; }
+#endif
   void set_preamble_detect(uint16_t preamble_detect) { this->requested_profile_.preamble_detect = preamble_detect; }
   void set_preamble_size(uint16_t preamble_size) { this->requested_profile_.preamble_size = preamble_size; }
   void set_rst_pin(GPIOPin *rst_pin) { this->radio_.set_rst_pin(rst_pin); }

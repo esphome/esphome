@@ -52,9 +52,12 @@ void SX126xCommands::write_register_(uint16_t reg, const uint8_t *data, uint8_t 
 ConfigurationResult SX126xCommands::configure(const RadioProfile &profile, std::span<char, 16> version,
                                               AppliedProfile &applied) {
   applied.frequency = profile.frequency;
-  applied.payload_length = profile.payload_length;
   applied.modulation = profile.modulation;
   applied.rx_start = profile.rx_start;
+  applied.cc1101_framing = profile.cc1101_framing && profile.modulation != PACKET_TYPE_LORA;
+  applied.payload_length = applied.uses_cc1101_framing() ? 0 : profile.payload_length;
+  if (applied.uses_cc1101_framing())
+    applied.byte_time_us = 8000000 / profile.bitrate;
   applied.preamble_hold_ms = preamble_hold_ms(profile);
   this->receiving_ = false;
   this->rx_boosted_gain_ = profile.rx_boosted_gain;
@@ -183,7 +186,7 @@ ConfigurationResult SX126xCommands::configure(const RadioProfile &profile, std::
 
   // switch to rx or sleep
   if (profile.rx_start) {
-    this->receive();
+    this->receive(applied.uses_cc1101_framing());
   } else {
     this->sleep();
   }
@@ -193,7 +196,7 @@ ConfigurationResult SX126xCommands::configure(const RadioProfile &profile, std::
 
 void SX126xCommands::encode_packet_params(const RadioProfile &profile, AppliedProfile &applied) {
   auto &buf = applied.packet_params;
-  const uint8_t payload_length = profile.max_packet_size();
+  const uint8_t payload_length = applied.receive_length();
   if (profile.modulation == PACKET_TYPE_LORA) {
     put_be16(buf.data(), profile.preamble_size);
     buf[2] = (profile.payload_length > 0) ? 0x01 : 0x00;
@@ -207,14 +210,15 @@ void SX126xCommands::encode_packet_params(const RadioProfile &profile, AppliedPr
     buf[2] = (profile.preamble_detect > 0) ? ((profile.preamble_detect - 1) | 0x04) : 0x00;
     buf[3] = profile.sync_size * 8;
     buf[4] = 0x00;
-    buf[5] = (profile.payload_length > 0) ? 0x00 : 0x01;
+    const bool cc1101 = applied.uses_cc1101_framing();
+    buf[5] = (profile.payload_length > 0 || cc1101) ? 0x00 : 0x01;
     buf[6] = payload_length;
-    if (profile.crc_enable) {
+    if (profile.crc_enable && !cc1101) {
       buf[7] = (profile.crc_inverted ? 0x04 : 0x00) + (profile.crc_size & 0x02);
     } else {
       buf[7] = 0x01;
     }
-    buf[8] = (profile.whitening_enable) ? 0x01 : 0x00;
+    buf[8] = (profile.whitening_enable && !cc1101) ? 0x01 : 0x00;
     applied.packet_params_size = 9;
   }
 }
@@ -260,10 +264,29 @@ void SX126xCommands::set_dio_irq_params_(uint16_t flags, uint16_t dio1) {
   this->write_opcode_(RADIO_SET_DIOIRQPARAMS, buf, 8);
 }
 
-void SX126xCommands::receive() {
-  // A detected preamble, valid header or sync word is flagged for SX126xRadio, but not signalled on DIO1
+void SX126xCommands::set_receiving_length(uint8_t length) {
+  this->write_register_(REG_RXTX_PAYLOAD_LENGTH, &length, 1);
+}
+
+uint8_t SX126xCommands::received_bytes() {
+  uint8_t count = 0;
+  this->read_register_(REG_RX_ADDRESS_POINTER, &count, 1);
+  return count;
+}
+
+uint8_t SX126xCommands::read_first_byte() {
+  uint8_t value = 0;
+  const uint8_t header[] = {RADIO_READ_BUFFER, 0, 0};
+  this->spi_device_.read(header, {&value, 1});
+  return value;
+}
+
+void SX126xCommands::receive(bool signal_sync_word) {
+  // A detected preamble, valid header or sync word is flagged for SX126xRadio. Only the sync word also raises DIO1, if
+  // asked.
   const uint16_t irq = IRQ_RX_DONE | IRQ_RX_TX_TIMEOUT | IRQ_CRC_ERROR;
-  this->set_dio_irq_params_(irq | IRQ_PREAMBLE_DETECTED | IRQ_HEADER_VALID | IRQ_SYNCWORD_VALID, irq);
+  this->set_dio_irq_params_(irq | IRQ_PREAMBLE_DETECTED | IRQ_HEADER_VALID | IRQ_SYNCWORD_VALID,
+                            signal_sync_word ? irq | IRQ_SYNCWORD_VALID : irq);
 
   uint8_t buf[3];
 
@@ -365,14 +388,26 @@ void SX126xCommands::write_fifo(const uint8_t *data, size_t size) {
   this->spi_device_.write(header, {data, size});
 }
 
-void SX126xCommands::read_packet(uint8_t modulation, std::span<uint8_t, SX126X_MAX_PACKET_SIZE> packet, uint8_t &length,
-                                 float &rssi, float &snr) {
+void SX126xCommands::read_packet(const AppliedProfile &applied, bool ended_by_chip,
+                                 std::span<uint8_t, SX126X_MAX_PACKET_SIZE> packet, uint8_t &length, float &rssi,
+                                 float &snr) {
   uint8_t data[3]{};
   this->read_opcode_(RADIO_GET_PACKETSTATUS, data, 3);
-  rssi = (modulation == PACKET_TYPE_LORA ? data[0] : data[2]) / -2.0f;
-  // FSK packets report no SNR
-  snr = modulation == PACKET_TYPE_LORA ? static_cast<int8_t>(data[1]) / 4.0f : NAN;
-  this->read_opcode_(RADIO_GET_RXBUFFERSTATUS, data, 2);
+  if (applied.modulation == PACKET_TYPE_LORA) {
+    rssi = data[0] / -2.0f;
+    snr = static_cast<int8_t>(data[1]) / 4.0f;
+  } else {
+    // The average also covers the noise after a short CC1101 packet, so take the level at the sync word
+    rssi = (applied.uses_cc1101_framing() ? data[1] : data[2]) / -2.0f;
+    snr = NAN;  // FSK packets report no SNR
+  }
+  if (applied.uses_cc1101_framing() && !ended_by_chip) {
+    // The chip does not know its size, but it is the first one since the reception began
+    data[0] = CC1101_RAW_SIZE;
+    data[1] = 0;
+  } else {
+    this->read_opcode_(RADIO_GET_RXBUFFERSTATUS, data, 2);
+  }
   if (!this->spi_device_.ok()) {
     return;  // The length and offset were not read.
   }

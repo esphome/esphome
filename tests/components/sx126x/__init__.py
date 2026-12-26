@@ -13,6 +13,8 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_SPI_SOFTWARE")
         # Compiles the on_packet slot, which only a config with on_packet asks for
         cg.add_define("USE_SX126X_PACKET_TRIGGER")
+        # Compiles the framing, which only a config with cc1101_framing asks for
+        cg.add_define("USE_SX126X_CC1101_FRAMING")
 
     manifest.multi_conf = False
     manifest.to_code = to_code

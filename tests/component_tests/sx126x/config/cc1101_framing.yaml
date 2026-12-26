@@ -1,0 +1,23 @@
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+
+spi:
+  clk_pin: 18
+  mosi_pin: 23
+  miso_pin: 19
+
+sx126x:
+  cs_pin: 12
+  rst_pin: 13
+  busy_pin: 25
+  dio1_pin: 26
+  frequency: 868300000
+  hw_version: sx1262
+  modulation: FSK
+  bandwidth: 117_3kHz
+  rf_switch: true
+  sync_value: [0xE9, 0xCA]
+  cc1101_framing: true

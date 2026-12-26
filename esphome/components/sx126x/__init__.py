@@ -35,6 +35,7 @@ DEPENDENCIES = ["spi"]
 
 CONF_SX126X_ID = "sx126x_id"
 
+CONF_CC1101_FRAMING = "cc1101_framing"
 CONF_COLD = "cold"
 CONF_CRC_INVERTED = "crc_inverted"
 CONF_CRC_SIZE = "crc_size"
@@ -144,6 +145,8 @@ def validate_raw_data(value: Any) -> bytes | list[int]:
 
 
 MAX_PACKET_SIZE = 255
+# The 64 byte FIFO of a CC1101 without the length byte
+CC1101_MAX_PACKET_SIZE = 63
 # The radio sends packets of 1 to MAX_PACKET_SIZE bytes.
 validate_packet_data = cv.All(validate_raw_data, cv.Length(min=1, max=MAX_PACKET_SIZE))
 
@@ -173,6 +176,23 @@ def validate_config(config: ConfigType) -> ConfigType:
             raise cv.Invalid(f"{config[CONF_BANDWIDTH]} is not available with FSK")
         if config[CONF_PREAMBLE_DETECT] > len(config[CONF_SYNC_VALUE]):
             raise cv.Invalid("Preamble detection length must be <= sync value length")
+    if config[CONF_CC1101_FRAMING]:
+        if config[CONF_MODULATION] != "FSK":
+            raise cv.Invalid(
+                f"'{CONF_CC1101_FRAMING}' needs FSK modulation",
+                path=[CONF_CC1101_FRAMING],
+            )
+        if not config[CONF_SYNC_VALUE]:
+            raise cv.Invalid(
+                f"'{CONF_CC1101_FRAMING}' needs a '{CONF_SYNC_VALUE}', which tells where a packet starts",
+                path=[CONF_SYNC_VALUE],
+            )
+        for key in (CONF_CRC_ENABLE, CONF_PAYLOAD_LENGTH, CONF_WHITENING_ENABLE):
+            if config[key]:
+                raise cv.Invalid(
+                    f"'{CONF_CC1101_FRAMING}' includes the length, CRC and whitening, so '{key}' cannot be set",
+                    path=[key],
+                )
     return config
 
 
@@ -186,6 +206,7 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_BANDWIDTH, default="125_0kHz"): cv.enum(BW),
             cv.Optional(CONF_BITRATE, default=4800): cv.int_range(min=600, max=300000),
             cv.Required(CONF_BUSY_PIN): pins.gpio_input_pin_schema,
+            cv.Optional(CONF_CC1101_FRAMING, default=False): cv.boolean,
             cv.Optional(CONF_CODING_RATE, default="CR_4_5"): cv.enum(CODING_RATE),
             cv.Optional(CONF_CRC_ENABLE, default=False): cv.boolean,
             cv.Optional(CONF_CRC_INVERTED, default=True): cv.boolean,
@@ -271,6 +292,9 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_crc_polynomial(config[CONF_CRC_POLYNOMIAL]))
     cg.add(var.set_crc_initial(config[CONF_CRC_INITIAL]))
     cg.add(var.set_payload_length(config[CONF_PAYLOAD_LENGTH]))
+    if config[CONF_CC1101_FRAMING]:
+        cg.add_define("USE_SX126X_CC1101_FRAMING")
+        cg.add(var.set_cc1101_framing(True))
     cg.add(var.set_preamble_size(config[CONF_PREAMBLE_SIZE]))
     cg.add(var.set_preamble_detect(config[CONF_PREAMBLE_DETECT]))
     cg.add(var.set_coding_rate(config[CONF_CODING_RATE]))
