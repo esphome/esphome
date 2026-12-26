@@ -109,6 +109,8 @@ struct VoiceAssistantAnnounceFinished {
 class VoiceAssistantTestConnection {
  public:
   bool send_message(const VoiceAssistantRequest &msg) {
+    if (msg.start && this->reject_start)
+      return false;
     this->requests.push_back({msg.start, msg.flags});
     return true;
   }
@@ -128,6 +130,7 @@ class VoiceAssistantTestConnection {
     uint32_t flags;
   };
   std::vector<Request> requests;
+  bool reject_start{false};
   size_t audio_bytes{0};
   int announcements_finished{0};
 };
@@ -139,16 +142,21 @@ namespace esphome::microphone {
 class VoiceAssistantTestMicrophoneSource {
  public:
   template<typename F> void add_data_callback(F &&callback) { this->callback_ = std::forward<F>(callback); }
-  void start() { this->running_ = true; }
-  void stop() { this->running_ = false; }
-  bool is_running() const { return this->running_; }
-  bool is_stopped() const { return !this->running_; }
+  void start() { this->enabled_ = true; }
+  void stop() { this->enabled_ = false; }
+  bool is_running() const { return this->enabled_ && this->microphone_up_; }
+  bool is_stopped() const { return !this->is_running(); }
+  /// Whether the source wants audio, even while its microphone is still starting.
+  bool is_enabled() const { return this->enabled_; }
+  /// Holds the microphone in its start, as when the driver fails and retries, until set back to true.
+  void set_microphone_up(bool up) { this->microphone_up_ = up; }
 
   void capture(const std::vector<uint8_t> &samples) { this->callback_(AudioCapture{samples, {}}); }
 
  protected:
   std::function<void(const AudioCapture &)> callback_;
-  bool running_{false};
+  bool enabled_{false};
+  bool microphone_up_{true};
 };
 
 }  // namespace esphome::microphone
@@ -883,6 +891,39 @@ TEST_F(VoiceAssistantStateMachine, RepeatedSubscriptionKeepsTheRun) {
   EXPECT_TRUE(this->va_.is_running());
   EXPECT_TRUE(this->streams_microphone());
   EXPECT_EQ(this->va_.get_api_connection(), &this->connection_);
+}
+
+class StopWhileTheMicrophoneStarts : public VoiceAssistantStateMachine, public ::testing::WithParamInterface<bool> {};
+
+TEST_P(StopWhileTheMicrophoneStarts, StopsBothSources) {
+  microphone::VoiceAssistantTestMicrophoneSource mic2;
+  this->va_.set_microphone_source2(&mic2);
+  // Only one source still starting is enough to keep the assistant in STARTING_MICROPHONE
+  (GetParam() ? mic2 : this->mic_).set_microphone_up(false);
+  this->va_.request_start(false, true);
+  this->run_loop();
+  ASSERT_TRUE(this->mic_.is_enabled());
+  ASSERT_TRUE(mic2.is_enabled());
+
+  this->va_.request_stop();
+  this->run_loop();
+  this->mic_.set_microphone_up(true);
+  mic2.set_microphone_up(true);
+  this->run_loop();
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_FALSE(this->mic_.is_running());
+  EXPECT_FALSE(mic2.is_running());
+}
+
+INSTANTIATE_TEST_SUITE_P(VoiceAssistantStateMachine, StopWhileTheMicrophoneStarts, ::testing::Bool());
+
+TEST_F(VoiceAssistantStateMachine, RejectedStartRequestStopsTheMicrophone) {
+  this->connection_.reject_start = true;
+  this->va_.request_start(false, false);
+  this->run_loop();
+  EXPECT_EQ(this->pipelines(), 0);
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_FALSE(this->mic_.is_running());
 }
 
 }  // namespace esphome::voice_assistant::testing
