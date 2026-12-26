@@ -26,13 +26,12 @@ haier_protocol::HandlerError Smartair2Climate::status_handler_(haier_protocol::F
   haier_protocol::HandlerError result =
       this->answer_preprocess_(request_type, haier_protocol::FrameType::CONTROL, message_type,
                                haier_protocol::FrameType::STATUS, ProtocolPhases::UNKNOWN);
+  if (result == haier_protocol::HandlerError::NOT_AN_ANSWER)
+    return result;
   if (result == haier_protocol::HandlerError::HANDLER_OK) {
     result = this->process_status_message_(data, data_size);
     if (result != haier_protocol::HandlerError::HANDLER_OK) {
       ESP_LOGW(TAG, "Error %d while parsing Status packet", (int) result);
-      this->reset_phase_();
-      this->action_request_.reset();
-      this->force_send_control_ = false;
     } else {
       if (data_size >= sizeof(smartair2_protocol::HaierPacketControl) + 2) {
         memcpy(this->last_status_message_.get(), data + 2, sizeof(smartair2_protocol::HaierPacketControl));
@@ -64,10 +63,15 @@ haier_protocol::HandlerError Smartair2Climate::status_handler_(haier_protocol::F
     }
     return result;
   } else {
+    if (result != haier_protocol::HandlerError::INVALID_ANSWER)
+      return result;
+    // A completed negative response consumes the pending request, so component state must advance too.
+    // The settings that belong to the rejected control are dropped with it.
+    this->failed_request_cleanup();
     this->action_request_.reset();
     this->force_send_control_ = false;
     this->reset_phase_();
-    return result;
+    return haier_protocol::HandlerError::HANDLER_OK;
   }
 }
 
@@ -76,6 +80,9 @@ haier_protocol::HandlerError Smartair2Climate::get_device_version_answer_handler
     size_t data_size) {
   if (request_type != haier_protocol::FrameType::GET_DEVICE_VERSION)
     return haier_protocol::HandlerError::UNSUPPORTED_MESSAGE;
+  if ((message_type != haier_protocol::FrameType::INVALID) &&
+      (message_type != haier_protocol::FrameType::GET_DEVICE_VERSION_RESPONSE))
+    return haier_protocol::HandlerError::NOT_AN_ANSWER;
   if (ProtocolPhases::SENDING_INIT_1 != this->protocol_phase_)
     return haier_protocol::HandlerError::UNEXPECTED_MESSAGE;
   // Invalid packet is expected answer
