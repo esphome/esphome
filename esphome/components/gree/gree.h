@@ -246,6 +246,7 @@ class GreeClimate final : public climate_ir::ClimateIR {
   void transmit_state() override;
 #ifdef USE_GREE_RECEIVER
   bool on_receive(remote_base::RemoteReceiveData data) override;
+  void record_transmission_(uint32_t start_ms, uint32_t duration_us);
 #endif
 
 #ifdef USE_GREE_FEATURE_SWITCH
@@ -261,14 +262,23 @@ class GreeClimate final : public climate_ir::ClimateIR {
   void transmit_ifeel_report_();
 #endif
 
-  Model model_{};
-  uint8_t feature_bits_{0};
+#ifdef USE_GREE_RECEIVER
+  uint32_t last_transmission_{0};
+#endif
 #ifdef USE_GREE_IFEEL
   // 0 when this climate does not use iFeel
   uint16_t ifeel_interval_s_{0};
 #endif
+#ifdef USE_GREE_RECEIVER
+  uint16_t self_receive_ignore_ms_{0};
+#endif
+  Model model_{};
+  uint8_t feature_bits_{0};
 #ifdef USE_GREE_FAHRENHEIT
   bool use_fahrenheit_{false};
+#endif
+#ifdef USE_GREE_RECEIVER
+  bool has_transmitted_{false};
 #endif
 };
 

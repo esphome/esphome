@@ -17,6 +17,18 @@ static constexpr remote_base::BitTimings GREE_BIT_TIMINGS{
 static constexpr uint16_t GREE_FRAME_TIMINGS = 139;
 static constexpr uint16_t GREE_REPORT_TIMINGS = 35;
 
+#ifdef USE_GREE_RECEIVER
+static constexpr uint16_t SELF_RECEIVE_MARGIN_MS = 100;
+
+static uint32_t transmit_duration_us(const remote_base::RemoteTransmitData &data) {
+  uint32_t total_us = 0;
+  for (int32_t timing : data.get_data()) {
+    total_us += timing >= 0 ? static_cast<uint32_t>(timing) : static_cast<uint32_t>(-timing);
+  }
+  return total_us;
+}
+#endif
+
 static constexpr uint8_t GREE_SWING_AUTO_MASK = 0x40;
 #if defined(USE_GREE_YAW1F) || defined(USE_GREE_YAA1FB8)
 // The fixed message YAW1F sends second and YAA1FB8 third: 00 00 00 A0 | 00 00 00 A0.
@@ -722,7 +734,14 @@ void GreeClimate::transmit_ifeel_report_() {
     return;
   auto transmit = this->transmitter_->transmit();
   GreeProtocol::encode_ifeel_report(transmit.get_data(), temperature);
+#ifdef USE_GREE_RECEIVER
+  const uint32_t duration_us = transmit_duration_us(*transmit.get_data());
+  const uint32_t start_ms = millis();
+#endif
   transmit.perform();
+#ifdef USE_GREE_RECEIVER
+  this->record_transmission_(start_ms, duration_us);
+#endif
 }
 #endif
 
@@ -792,11 +811,32 @@ void GreeClimate::transmit_state() {
 #endif
   auto transmit = this->transmitter_->transmit();
   GreeProtocol(this->model_).encode(transmit.get_data(), state, second, ifeel_temperature);
+#ifdef USE_GREE_RECEIVER
+  const uint32_t duration_us = transmit_duration_us(*transmit.get_data());
+  const uint32_t start_ms = millis();
+#endif
   transmit.perform();
+#ifdef USE_GREE_RECEIVER
+  this->record_transmission_(start_ms, duration_us);
+#endif
 }
 
 #ifdef USE_GREE_RECEIVER
+void GreeClimate::record_transmission_(uint32_t start_ms, uint32_t duration_us) {
+  const uint32_t now = millis();
+  const uint32_t duration_ms = (duration_us + 999U) / 1000U;
+  const uint32_t elapsed_ms = now - start_ms;
+  const uint32_t remaining_ms = duration_ms > elapsed_ms ? duration_ms - elapsed_ms : 0;
+  this->self_receive_ignore_ms_ = static_cast<uint16_t>(remaining_ms + SELF_RECEIVE_MARGIN_MS);
+  this->last_transmission_ = now;
+  this->has_transmitted_ = true;
+}
+
 bool GreeClimate::on_receive(remote_base::RemoteReceiveData data) {
+  if (this->has_transmitted_ && (millis() - this->last_transmission_ < this->self_receive_ignore_ms_)) {
+    ESP_LOGV(TAG, "Ignoring IR frame received during self-transmission window");
+    return false;
+  }
   // Filled in when a YAA1FB8 capture holds all three messages
   optional<climate::ClimateFanMode> exact_fan;
   auto state = GreeProtocol(this->model_).decode(data, &exact_fan);
