@@ -4,7 +4,6 @@
     defined(USE_ESP32_VARIANT_ESP32S31) || defined(USE_ESP32_VARIANT_ESP32H4)
 
 #include <algorithm>
-#include <span>
 
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
@@ -20,39 +19,9 @@ static constexpr UBaseType_t REQUEST_QUEUE_SIZE = 16;
 static constexpr uint32_t FAST_LOOP_MS = 1000;
 static constexpr uint32_t RESTART_DELAY_MS = 500;
 
-// Key codes of the HID usage page "Keyboard"
-static constexpr uint8_t KEY_A = 0x04;
-static constexpr uint8_t KEY_1 = 0x1E;
-static constexpr uint8_t KEY_ENTER = 0x28;
-static constexpr uint8_t KEY_KEYPAD_SLASH = 0x54;
-static constexpr uint8_t KEY_LEFT_CONTROL = 0xE0;
-static constexpr uint8_t MODIFIERS_SHIFT = 0x22;
-static constexpr uint8_t MODIFIERS_NO_CHARACTER = 0xDD;  // Control, Alt and GUI
-static constexpr size_t FIRST_KEY = 2;
-
-// US layout, from KEY_1, KEY_ENTER and KEY_KEYPAD_SLASH
-static constexpr char DIGITS_SHIFTED[] = "!@#$%^&*()";
-static constexpr char SYMBOLS[] = "\r\x1B\b\t -=[]\\\\;'`,./";
-static constexpr char SYMBOLS_SHIFTED[] = "\r\x1B\b\t _+{}||:\"~<>?";
-static constexpr char KEYPAD[] = "/*-+\r1234567890.";
-
-/// The ASCII character of a key on a US keyboard, 0 when it has none
-static uint8_t key_to_ascii(uint8_t key, uint8_t modifiers) {
-  if ((modifiers & MODIFIERS_NO_CHARACTER) != 0)
-    return 0;
-  const bool shift = (modifiers & MODIFIERS_SHIFT) != 0;
-  if (key >= KEY_A && key < KEY_1)
-    return (shift ? 'A' : 'a') + (key - KEY_A);
-  if (key >= KEY_1 && key < KEY_ENTER) {
-    const uint8_t index = key - KEY_1;
-    return shift ? DIGITS_SHIFTED[index] : '0' + (index + 1) % 10;
-  }
-  if (key >= KEY_ENTER && key < KEY_ENTER + sizeof(SYMBOLS) - 1)
-    return (shift ? SYMBOLS_SHIFTED : SYMBOLS)[key - KEY_ENTER];
-  if (key >= KEY_KEYPAD_SLASH && key < KEY_KEYPAD_SLASH + sizeof(KEYPAD) - 1)
-    return KEYPAD[key - KEY_KEYPAD_SLASH];
-  return 0;
-}
+static constexpr uint8_t SETUP_ATTEMPTS = 3;
+/// Read errors in a row after which a device is given up
+static constexpr uint8_t MAX_RESTARTS = 5;
 
 static const LogString *protocol_name(hid_protocol_t protocol) {
   return protocol == HID_PROTOCOL_KEYBOARD ? LOG_STR("Keyboard") : LOG_STR("Mouse");
@@ -110,14 +79,23 @@ void USBHID::interface_event_cb(hid_host_device_handle_t handle, hid_host_interf
   USBHID *self = interface->parent;
   switch (event) {
     case HID_HOST_INTERFACE_EVENT_INPUT_REPORT: {
-      std::array<uint8_t, REPORT_SIZE> report{};
+      Report report{};
       size_t length = 0;
-      if (hid_host_device_get_raw_input_report_data(handle, report.data(), report.size(), &length) == ESP_OK &&
-          length > 0) {
-        self->last_report_ = App.get_loop_component_start_time();
-        self->high_freq_.start();
-        self->handle_report_(*interface, report);
+      if (hid_host_device_get_raw_input_report_data(handle, report.data(), report.size(), &length) != ESP_OK)
+        break;
+      interface->restarts.store(0);
+      if (length < (interface->protocol == HID_PROTOCOL_KEYBOARD ? REPORT_SIZE : MIN_MOUSE_REPORT_SIZE)) {
+        // The device did not switch to the boot protocol. Another format would read as random keys
+        if (!interface->format_warned) {
+          ESP_LOGW(TAG, "%s ignored: it does not use the boot protocol (report of %u bytes)",
+                   LOG_STR_ARG(protocol_name(interface->protocol)), static_cast<unsigned>(length));
+        }
+        interface->format_warned = true;
+        break;
       }
+      self->last_report_ = App.get_loop_component_start_time();
+      self->high_freq_.set(true);
+      self->handle_report_(*interface, report);
       break;
     }
     case HID_HOST_INTERFACE_EVENT_TRANSFER_ERROR: {
@@ -142,6 +120,7 @@ void USBHID::disconnected_(HIDInterface &interface) {
     vTaskDelay(1);
   // Frees the interface in the driver
   hid_host_device_close(interface.handle);
+  interface.format_warned = false;
   // An empty report releases what is still pressed
   this->handle_report_(interface, {});
   ESP_LOGI(TAG, "%s disconnected", LOG_STR_ARG(protocol_name(interface.protocol)));
@@ -194,14 +173,18 @@ void USBHID::open_(hid_host_device_handle_t handle) {
     }
     interface->handle = handle;
     interface->protocol = protocol;
+    interface->restarts.store(0);
     interface->busy.store(true);
     interface->in_use.store(true);
   }
-  const esp_err_t err = start_(*interface);
+  esp_err_t err = ESP_FAIL;
+  for (uint8_t attempt = 0; attempt != SETUP_ATTEMPTS && err != ESP_OK; attempt++)
+    err = start_(*interface);
   if (err == ESP_OK) {
     ESP_LOGI(TAG, "%s %04X:%04X connected", LOG_STR_ARG(protocol_name(interface->protocol)), info.VID, info.PID);
   } else {
-    ESP_LOGW(TAG, "Setting up %04X:%04X failed: %s", info.VID, info.PID, esp_err_to_name(err));
+    ESP_LOGW(TAG, "Setting up %04X:%04X failed: %s. Plug it in again to retry", info.VID, info.PID,
+             esp_err_to_name(err));
     interface->failed.store(true);
   }
   // The main loop can free the interface from here on
@@ -213,12 +196,6 @@ esp_err_t USBHID::start_(const HIDInterface &interface) {
   esp_err_t err = hid_class_request_set_protocol(interface.handle, HID_REPORT_PROTOCOL_BOOT);
   if (err != ESP_OK)
     return err;
-  // Some devices accept the request and keep sending reports of their own format, which would read as random keys
-  hid_report_protocol_t protocol = HID_REPORT_PROTOCOL_BOOT;
-  if (hid_class_request_get_protocol(interface.handle, &protocol) == ESP_OK && protocol != HID_REPORT_PROTOCOL_BOOT) {
-    ESP_LOGW(TAG, "The device does not switch to the boot protocol");
-    return ESP_ERR_NOT_SUPPORTED;
-  }
   // Report changes only; optional for a device, so an error does not matter
   if (interface.protocol == HID_PROTOCOL_KEYBOARD)
     hid_class_request_set_idle(interface.handle, 0, 0);
@@ -233,6 +210,12 @@ void USBHID::restart_(HIDInterface &interface) {
   LockGuard lock(this->driver_mutex_);
   if (!interface.in_use.load())
     return;
+  if (interface.restarts.fetch_add(1) == MAX_RESTARTS) {
+    ESP_LOGW(TAG, "%s: too many read errors. Plug it in again to use it",
+             LOG_STR_ARG(protocol_name(interface.protocol)));
+    interface.failed.store(true);
+    return;
+  }
   esp_err_t err = hid_host_device_stop(interface.handle);
   if (err == ESP_OK)
     err = hid_host_device_start(interface.handle);
@@ -255,41 +238,20 @@ void USBHID::loop() {
   }
   this->flush_motion_();
   if (App.get_loop_component_start_time() - this->last_report_ > FAST_LOOP_MS)
-    this->high_freq_.stop();
+    this->high_freq_.set(false);
 }
 
-void USBHID::handle_report_(HIDInterface &interface, const std::array<uint8_t, REPORT_SIZE> &report) {
-  if (interface.protocol == HID_PROTOCOL_KEYBOARD) {
-    // Too many keys at once: every key code is an error code from 1 to 3
-    if (report[FIRST_KEY] > 0 && report[FIRST_KEY] < KEY_A)
-      return;
-    const auto last = interface.report;
-    interface.report = report;
-    this->handle_keyboard_(last, report);
+void USBHID::handle_report_(HIDInterface &interface, const Report &report) {
+  const bool keyboard = interface.protocol == HID_PROTOCOL_KEYBOARD;
+  if (keyboard && is_rollover_error(report))
+    return;
+  const Report last = interface.report;
+  interface.report = report;
+  if (keyboard) {
+    compare_keyboard_reports(
+        last, report, [this, &report](uint8_t key, bool pressed) { this->key_changed_(key, report[0], pressed); });
   } else {
-    const auto last = interface.report;
-    interface.report = report;
     this->handle_mouse_(last, report);
-  }
-}
-
-void USBHID::handle_keyboard_(const std::array<uint8_t, REPORT_SIZE> &last,
-                              const std::array<uint8_t, REPORT_SIZE> &report) {
-  const uint8_t modifiers = report[0];
-  const auto last_keys = std::span(last).subspan<FIRST_KEY>();
-  const auto keys = std::span(report).subspan<FIRST_KEY>();
-  for (uint8_t key : last_keys) {
-    if (key != 0 && std::find(keys.begin(), keys.end(), key) == keys.end())
-      this->key_changed_(key, modifiers, false);
-  }
-  const uint8_t changed = last[0] ^ modifiers;
-  for (uint8_t bit = 0; bit < 8; bit++) {
-    if ((changed & (1U << bit)) != 0)
-      this->key_changed_(KEY_LEFT_CONTROL + bit, modifiers, (modifiers & (1U << bit)) != 0);
-  }
-  for (uint8_t key : keys) {
-    if (key != 0 && std::find(last_keys.begin(), last_keys.end(), key) == last_keys.end())
-      this->key_changed_(key, modifiers, true);
   }
 }
 
@@ -310,8 +272,7 @@ void USBHID::key_changed_(uint8_t key, uint8_t modifiers, bool pressed) {
     this->send_key_(character);
 }
 
-void USBHID::handle_mouse_(const std::array<uint8_t, REPORT_SIZE> &last,
-                           const std::array<uint8_t, REPORT_SIZE> &report) {
+void USBHID::handle_mouse_(const Report &last, const Report &report) {
   const uint8_t changed = last[0] ^ report[0];
   // A button acts where the pointer was before this report
   if (changed != 0)

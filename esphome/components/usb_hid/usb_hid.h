@@ -7,6 +7,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 
 #include <freertos/FreeRTOS.h>
@@ -18,14 +19,13 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/static_task.h"
 
+#include "boot_protocol.h"
 #include "usb/hid_host.h"
 
 namespace esphome::usb_hid {
 
 /// A combo receiver takes one for its keyboard and one for its mouse.
 static constexpr size_t MAX_INTERFACES = 8;
-/// Boot keyboard report: modifiers, a reserved byte and six key codes. A boot mouse report is shorter.
-static constexpr size_t REPORT_SIZE = 8;
 
 class USBHID;
 
@@ -39,8 +39,11 @@ struct HIDInterface {
   /// The worker could not set the device up
   std::atomic<bool> failed{false};
   hid_protocol_t protocol{HID_PROTOCOL_NONE};
-  /// The last report, main loop only
-  std::array<uint8_t, REPORT_SIZE> report{};
+  /// Restarts since the last report
+  std::atomic<uint8_t> restarts{0};
+  // Main loop only
+  bool format_warned{false};
+  Report report{};  ///< The last one
 };
 
 struct HIDRequest {
@@ -90,9 +93,8 @@ class USBHID final : public Component, public key_provider::KeyProvider {
   void restart_(HIDInterface &interface);
   void disconnected_(HIDInterface &interface);
 
-  void handle_report_(HIDInterface &interface, const std::array<uint8_t, REPORT_SIZE> &report);
-  void handle_keyboard_(const std::array<uint8_t, REPORT_SIZE> &last, const std::array<uint8_t, REPORT_SIZE> &report);
-  void handle_mouse_(const std::array<uint8_t, REPORT_SIZE> &last, const std::array<uint8_t, REPORT_SIZE> &report);
+  void handle_report_(HIDInterface &interface, const Report &report);
+  void handle_mouse_(const Report &last, const Report &report);
   void key_changed_(uint8_t key, uint8_t modifiers, bool pressed);
   void flush_motion_();
 
