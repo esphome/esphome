@@ -2,9 +2,9 @@
 
 #include <memory>
 
-#include "esphome/components/modbus/modbus_helpers.h"
+#include "esphome/components/modbus_base/modbus_helpers.h"
 
-namespace esphome::modbus::helpers {
+namespace esphome::modbus_base::helpers {
 
 using FC = FunctionCode;
 
@@ -860,4 +860,95 @@ TEST(ModbusServerPduPayload, ExceptionOfWriteYieldsExceptionCode) {
   EXPECT_EQ(payload[0], 0x03);
 }
 
-}  // namespace esphome::modbus::helpers
+// --- find_frame_end_by_crc ------------------------------------------------
+
+TEST(ModbusFindFrameEndByCrc, FirstOrLastMatch) {
+  // 02 49 02 AA BB with CRC D4 8F, then two 0x00 that keep the CRC at 0: it checks after 7, 8 and 9 bytes.
+  const uint8_t frame[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00, 0x00};
+  struct Row {
+    size_t size;
+    CrcMatch match;
+    uint16_t length;
+  };
+  const Row rows[] = {
+      {sizeof(frame), CrcMatch::CRC_MATCH_FIRST, 7},
+      {sizeof(frame), CrcMatch::CRC_MATCH_LAST, 9},
+      {6, CrcMatch::CRC_MATCH_FIRST, 0},  // the CRC is not in yet
+      {6, CrcMatch::CRC_MATCH_LAST, 0},
+      {3, CrcMatch::CRC_MATCH_FIRST, 0},  // shorter than the shortest frame
+  };
+  for (const Row &row : rows) {
+    EXPECT_EQ(find_frame_end_by_crc(frame, row.size, row.match), row.length)
+        << "size " << row.size << " last " << (row.match == CrcMatch::CRC_MATCH_LAST);
+  }
+}
+
+// --- take_rtu_frame ---------------------------------------------------------
+
+TEST(ModbusTakeRtuFrame, KnownLengthOrCrcScan) {
+  // 01 03 02 12 34 B5 33: a reply to a one-register read; as a request, function 3 asks for 8 bytes.
+  const uint8_t read_reply[] = {0x01, 0x03, 0x02, 0x12, 0x34, 0xB5, 0x33, 0x01, 0x03};
+  const uint8_t bad_crc[] = {0x01, 0x03, 0x02, 0x12, 0x34, 0xB5, 0x34};
+  // Exception reply 04 83 02 with CRC D0 F0.
+  const uint8_t exception[] = {0x04, 0x83, 0x02, 0xD0, 0xF0};
+  // Function 0x49 has no known length: 02 49 02 AA BB with CRC D4 8F, then two 0x00 that keep the CRC at 0.
+  const uint8_t unknown[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00, 0x00};
+  // 01 41 AA BB with CRC 6F 1F, then a byte of the next frame.
+  const uint8_t unknown_then_next[] = {0x01, 0x41, 0xAA, 0xBB, 0x6F, 0x1F, 0x99};
+  // With the data 00 10 the CRC is 50 00: it ends in 0x00, so it already checks one byte before the end.
+  const uint8_t zero_crc[] = {0x01, 0x41, 0x00, 0x10, 0x50, 0x00};
+  // The unknown frame and its two 0x00, then 03 49 01 CC with CRC D0 73, whose address moves the CRC off 0.
+  const uint8_t two[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00, 0x00, 0x03, 0x49, 0x01, 0xCC, 0xD0, 0x73};
+  // 02 49 C1 with CRC 26 00 checks after 4 bytes, the first length the scan tries, and again after 5 and 6.
+  const uint8_t four[] = {0x02, 0x49, 0xC1, 0x26, 0x00, 0x00};
+  // Function 0x41 followed by zeros: the CRC checks at no length up to MAX_FRAME_SIZE.
+  uint8_t no_crc[MAX_FRAME_SIZE] = {0x01, 0x41};
+  static constexpr auto FIRST = CrcMatch::CRC_MATCH_FIRST;
+  static constexpr auto LAST = CrcMatch::CRC_MATCH_LAST;
+  struct Row {
+    const uint8_t *bytes;
+    size_t size;
+    bool replies;
+    CrcMatch match;
+    Take take;
+    uint16_t frame_length;
+  };
+  const Row rows[] = {
+      {read_reply, 1, true, FIRST, Take::TAKE_NEED_MORE, 0},  // no function code yet
+      {read_reply, 1, false, LAST, Take::TAKE_NEED_MORE, 0},
+      {read_reply, 1, true, LAST, Take::TAKE_NEED_MORE, 0},
+      {read_reply, 6, true, FIRST, Take::TAKE_NEED_MORE, 0},
+      {read_reply, 6, true, LAST, Take::TAKE_NEED_MORE, 0},
+      {read_reply, 7, true, FIRST, Take::TAKE_FRAME, 7},
+      {read_reply, sizeof(read_reply), true, LAST, Take::TAKE_FRAME, 7},  // a known length ignores the match
+      {read_reply, 7, false, FIRST, Take::TAKE_NEED_MORE, 0},
+      {read_reply, sizeof(read_reply), false, FIRST, Take::TAKE_BAD, 0},  // the CRC fails at 8
+      {read_reply, sizeof(read_reply), false, LAST, Take::TAKE_BAD, 0},
+      {bad_crc, sizeof(bad_crc), true, FIRST, Take::TAKE_BAD, 0},
+      {exception, sizeof(exception), true, FIRST, Take::TAKE_FRAME, 5},
+      {exception, sizeof(exception), true, LAST, Take::TAKE_FRAME, 5},
+      {unknown, 3, false, FIRST, Take::TAKE_NEED_MORE, 0},  // shorter than the shortest frame
+      {unknown, 6, false, FIRST, Take::TAKE_NEED_MORE, 0},  // the CRC is not in yet
+      {unknown, sizeof(unknown), true, FIRST, Take::TAKE_FRAME, 7},
+      {unknown, sizeof(unknown), false, LAST, Take::TAKE_FRAME, 9},
+      {unknown, sizeof(unknown), true, LAST, Take::TAKE_FRAME, 9},
+      {unknown_then_next, 5, false, LAST, Take::TAKE_NEED_MORE, 0},
+      {unknown_then_next, sizeof(unknown_then_next), false, LAST, Take::TAKE_FRAME, 6},
+      {zero_crc, sizeof(zero_crc), true, LAST, Take::TAKE_FRAME, 6},
+      {zero_crc, sizeof(zero_crc), false, LAST, Take::TAKE_FRAME, 6},
+      {two, sizeof(two), true, LAST, Take::TAKE_FRAME, 9},  // the last match before the next frame
+      {two + 9, sizeof(two) - 9, true, LAST, Take::TAKE_FRAME, 6},
+      {four, sizeof(four), true, LAST, Take::TAKE_FRAME, 6},
+      {no_crc, MAX_FRAME_SIZE - 1, false, FIRST, Take::TAKE_NEED_MORE, 0},
+      {no_crc, MAX_FRAME_SIZE, false, FIRST, Take::TAKE_BAD, 0},
+      {no_crc, MAX_FRAME_SIZE, true, LAST, Take::TAKE_BAD, 0},
+  };
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    const Row &row = rows[i];
+    uint16_t frame_length = 0xFFFF;
+    EXPECT_EQ(take_rtu_frame(row.bytes, row.size, row.replies, row.match, &frame_length), row.take) << "row " << i;
+    EXPECT_EQ(frame_length, row.frame_length) << "row " << i;
+  }
+}
+
+}  // namespace esphome::modbus_base::helpers

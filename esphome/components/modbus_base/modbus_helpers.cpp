@@ -4,7 +4,7 @@
 
 #include <algorithm>
 
-namespace esphome::modbus::helpers {
+namespace esphome::modbus_base::helpers {
 
 ESPHOME_LOG_TAG(TAG, "modbus_helpers");
 
@@ -98,6 +98,42 @@ uint16_t client_pdu_length(const uint8_t *frame, size_t size) {
     default:
       return MIN_PDU_SIZE;  // unknown length
   }
+}
+
+uint16_t find_frame_end_by_crc(const uint8_t *frame, size_t size, CrcMatch match) {
+  const auto max_len = static_cast<uint16_t>(std::min(size, size_t(MAX_FRAME_SIZE)));
+  if (max_len < MIN_FRAME_SIZE)
+    return 0;
+  // The Modbus CRC keeps its running state in the returned value, so seed once over the first MIN_FRAME_SIZE bytes
+  // and extend one byte at a time instead of recomputing the whole prefix for every candidate length.
+  uint16_t crc = crc16(frame, MIN_FRAME_SIZE);
+  uint16_t found = crc == 0 ? MIN_FRAME_SIZE : 0;
+  const bool last_match = match == CrcMatch::CRC_MATCH_LAST;
+  for (uint16_t len = MIN_FRAME_SIZE; len < max_len && (found == 0 || last_match); len++) {
+    crc = crc16(&frame[len], 1, crc);
+    if (crc == 0)
+      found = len + 1;
+  }
+  return found;
+}
+
+Take take_rtu_frame(const uint8_t *frame, size_t size, bool replies, CrcMatch match, uint16_t *frame_length) {
+  *frame_length = 0;
+  if (size < 2)
+    return Take::TAKE_NEED_MORE;
+  if (is_function_code_unknown_length(frame[1])) {
+    *frame_length = find_frame_end_by_crc(frame, size, match);
+    if (*frame_length != 0)
+      return Take::TAKE_FRAME;
+    return size < MAX_FRAME_SIZE ? Take::TAKE_NEED_MORE : Take::TAKE_BAD;
+  }
+  const uint16_t length = replies ? server_frame_length(frame, size) : client_frame_length(frame, size);
+  if (size < length)
+    return Take::TAKE_NEED_MORE;
+  if (crc16(frame, length) != 0)
+    return Take::TAKE_BAD;
+  *frame_length = length;
+  return Take::TAKE_FRAME;
 }
 
 bool is_server_pdu_standard(const uint8_t *pdu, size_t size) {
@@ -640,4 +676,4 @@ PduBuffer create_write_coils_pdu(uint16_t start_address, std::span<const bool> v
 PduBuffer create_write_coils_pdu(uint16_t start_address, const std::vector<bool> &values) {
   return create_write_coils_pdu_from_bools(start_address, values);
 }
-}  // namespace esphome::modbus::helpers
+}  // namespace esphome::modbus_base::helpers

@@ -28,9 +28,9 @@ DEPENDENCIES = ["uart"]
 DOMAIN = "modbus"
 # Loading the hub makes the modbus_client.* actions available (they are registry entries only; no code is
 # generated unless a config uses one).
-AUTO_LOAD = ["modbus_client"]
+AUTO_LOAD = ["modbus_base", "modbus_client"]
 
-# Mirrors modbus::MAX_PDU_SIZE in modbus_definitions.h: 256-byte RTU frame minus address and CRC.
+# Mirrors modbus_base::MAX_PDU_SIZE in modbus_base/modbus_definitions.h: 256-byte RTU frame minus address and CRC.
 MAX_PDU_SIZE = 253
 
 # Mirror the per-function entity count limits from modbus_definitions.h. Keep these in step with the
