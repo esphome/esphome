@@ -862,11 +862,11 @@ bool GreeClimate::on_receive(remote_base::RemoteReceiveData data) {
   this->swing_mode = decoded->swing_mode;
   this->preset = decoded->preset;
   this->feature_bits_ = decoded->feature_bits;
-#ifdef USE_GREE_FEATURE_SWITCH
-  this->publish_feature_states_();
-#endif
 #ifdef USE_GREE_TRANSMIT_DEBOUNCE
   this->cancel_timeout(TRANSMIT_DEBOUNCE_TIMEOUT_ID);
+#endif
+#ifdef USE_GREE_FEATURE_SWITCH
+  this->publish_feature_states_();
 #endif
   this->publish_state();
   return true;

@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include "common.h"
+#include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 
 namespace esphome::gree::testing {
@@ -1431,7 +1432,15 @@ TEST(GreeYAA1FB8, AdvertisesFiveFanSpeedsAndVerticalSwingOnly) {
   EXPECT_FALSE(traits.supports_swing_mode(climate::CLIMATE_SWING_BOTH));
 }
 
-TEST(GreeClimateTest, TransmitDebounceDefersTransmitWhenEnabled) {
+class GreeDebounceSchedulerTest : public ::testing::Test {
+ protected:
+  void TearDown() override {
+    App.~Application();
+    new (&App) Application();
+  }
+};
+
+TEST_F(GreeDebounceSchedulerTest, TransmitDebounceCoalescesAndCancelsOnReceive) {
   CapturingTransmitter transmitter;
   GreeClimate device;
   device.set_transmitter(&transmitter);
@@ -1443,22 +1452,61 @@ TEST(GreeClimateTest, TransmitDebounceDefersTransmitWhenEnabled) {
   device.make_call().perform();
   EXPECT_EQ(transmitter.send_count, 1U);
 
-  // Enabled: defers transmission to scheduler timeout
+  // Enabled: rapid updates restart the 100 ms timer and produce one transmission with the latest state
   device.set_transmit_debounce(true);
-  device.make_call().perform();
+  device.make_call().set_target_temperature(23.0f).perform();
   EXPECT_EQ(transmitter.send_count, 1U);
+  delay(60);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 1U);
+  device.make_call().set_target_temperature(25.0f).perform();
+  delay(60);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 1U);
+  delay(50);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 2U);
+  EXPECT_EQ(transmitter.frame(GREE_YAA1FB8)[1], 25 - GREE_TEMP_MIN);
 
-  // Receiving a valid frame cancels any pending debounced transmit
-  GreeClimate rx_device;
-  rx_device.set_transmitter(&transmitter);
-  rx_device.set_model(GREE_YAA1FB8);
-  rx_device.set_transmit_debounce(true);
-  rx_device.mode = climate::CLIMATE_MODE_COOL;
-  rx_device.target_temperature = 22.0f;
-  rx_device.make_call().perform();
+  // Receiving a valid frame cancels a pending debounced transmit
+  device.make_call().set_target_temperature(26.0f).perform();
   const GreeState rx_frame = with_checksum({0x1C, 0x04, 0x20, 0x50, 0x00, 0xC0, 0x00, 0x00});
-  ASSERT_TRUE(receive(rx_device, GREE_YAA1FB8, rx_frame));
-  EXPECT_FALSE(App.scheduler.cancel_timeout(&rx_device, uint32_t{0}));
+  ASSERT_TRUE(receive(device, GREE_YAA1FB8, rx_frame));
+  delay(150);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 2U);
+}
+
+TEST_F(GreeDebounceSchedulerTest, ReceiveCancelsOldTimeoutBeforeFeatureSwitchAutomation) {
+  CapturingTransmitter transmitter;
+  GreeClimate device;
+  device.set_transmitter(&transmitter);
+  device.set_model(GREE_YAA1FB8);
+  device.set_transmit_debounce(true);
+  device.mode = climate::CLIMATE_MODE_COOL;
+  device.target_temperature = 22.0f;
+  TestFeatureSwitch light;
+  device.register_feature_switch(GreeFeature::GREE_FEATURE_LIGHT, &light);
+  bool triggered = false;
+  light.add_on_state_callback([&](bool state) {
+    if (state && !triggered) {
+      triggered = true;
+      device.make_call().set_target_temperature(24.0f).perform();
+    }
+  });
+
+  // Schedule an old debounced command, then receive a frame with light enabled (0x20)
+  device.make_call().set_target_temperature(26.0f).perform();
+  const GreeState rx_light_on = with_checksum({0x1C, 0x04, 0x20, 0x50, 0x00, 0xC0, 0x00, 0x00});
+  ASSERT_TRUE(receive(device, GREE_YAA1FB8, rx_light_on));
+  EXPECT_TRUE(triggered);
+  EXPECT_EQ(transmitter.send_count, 0U);
+
+  // The newly scheduled command from the switch callback must not have been cancelled
+  delay(110);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 1U);
+  EXPECT_EQ(transmitter.frame(GREE_YAA1FB8)[1], 24 - GREE_TEMP_MIN);
 }
 
 }  // namespace esphome::gree::testing
