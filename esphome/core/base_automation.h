@@ -605,49 +605,13 @@ template<typename... Ts> void RepeatLoopContinuation<Ts...>::play(const uint32_t
  * (e.g., rapid button presses, high-frequency sensor updates), so we use
  * queue-based storage for correctness.
  */
-template<typename... Ts> class WaitUntilAction : public Action<Ts...>, public Component {
+template<typename... Ts> class WaitUntilActionBase : public QueuedAsyncAction<Ts...> {
  public:
-  WaitUntilAction(Condition<Ts...> *condition) : condition_(condition) {}
-
-  TEMPLATABLE_VALUE(uint32_t, timeout_value)
-
-  void setup() override {
-    // Start with loop disabled - only enable when there's work to do
-    // IMPORTANT: Only disable if num_running_ is 0, otherwise play_complex() was already
-    // called before our setup() (e.g., from on_boot trigger at same priority level)
-    // and we must not undo its enable_loop() call
-    if (this->num_running_ == 0) {
-      this->disable_loop();
-    }
-  }
-
-  void play_complex(const Ts &...x) override {
-    this->num_running_++;
-    // Check if we can continue immediately.
-    if (this->condition_->check(x...)) {
-      if (this->num_running_ > 0) {
-        this->play_next_(x...);
-      }
-      return;
-    }
-
-    // Store for later processing
-    auto now = millis();
-    auto timeout = this->timeout_value_.value_or(x..., NO_TIMEOUT);
-    this->var_queue_.emplace_back(now, timeout, x...);
-
-    // Do immediate check with fresh timestamp - don't call loop() synchronously!
-    // Let the event loop call it to avoid reentrancy issues
-    if (this->process_queue_(now)) {
-      // Only enable loop if we still have pending items
-      this->enable_loop();
-    }
-  }
+  explicit WaitUntilActionBase(Condition<Ts...> *condition) : condition_(condition) {}
 
   void loop() override {
-    // Safe to use cached time - only called from Application::loop()
-    if (this->num_running_ > 0 && !this->process_queue_(App.get_loop_component_start_time())) {
-      // If queue is now empty, disable loop until next play_complex
+    // Cached time is safe here. The first pass turns an idle loop off, so no setup() is needed.
+    if (this->num_running_ == 0 || !this->process_queue_(App.get_loop_component_start_time())) {
       this->disable_loop();
     }
   }
@@ -660,11 +624,41 @@ template<typename... Ts> class WaitUntilAction : public Action<Ts...>, public Co
     this->disable_loop();
   }
 
-  void play(const Ts &...x) override { /* ignore - see play_complex */ }
-
- protected:
   // Plain sentinel instead of optional<uint32_t> keeps each queued wait 4 bytes smaller
   static constexpr uint32_t NO_TIMEOUT = UINT32_MAX;
+
+ protected:
+  /// Continues at once if the condition holds, else queues the wait. The timeout is evaluated only then, after `now`.
+  template<class Self> void ESPHOME_ALWAYS_INLINE wait_(Self *self, const Ts &...x) {
+    if (this->continue_if_ready_(x...))
+      return;
+    const uint32_t now = millis();
+    const uint32_t timeout = self->wait_value_(x...);
+    this->queue_wait_(now, timeout, x...);
+  }
+
+  /// Continues the run through resume() if the condition already holds; returns whether it did.
+  bool continue_if_ready_(const Ts &...x) {
+    if (!this->condition_->check(x...))
+      return false;
+    if (this->num_running_ > 0) {
+      this->resume(x...);
+    }
+    return true;
+  }
+
+  /// Queues the wait, started at `now`; the run continues through resume() from loop().
+  void queue_wait_(uint32_t now, uint32_t timeout, const Ts &...x) {
+    // Store for later processing
+    this->var_queue_.emplace_back(now, timeout, x...);
+
+    // Do immediate check with fresh timestamp - don't call loop() synchronously!
+    // Let the event loop call it to avoid reentrancy issues
+    if (this->process_queue_(now)) {
+      // Only enable loop if we still have pending items
+      this->enable_loop();
+    }
+  }
 
   struct QueueItem {
     QueueItem(uint32_t start, uint32_t timeout, const Ts &...x) : start(start), timeout(timeout), args(x...) {}
@@ -703,7 +697,7 @@ template<typename... Ts> class WaitUntilAction : public Action<Ts...>, public Co
       std::list<QueueItem> completed;
       completed.splice(completed.begin(), queue, it);
       uint8_t generation = this->stop_generation_;
-      std::apply([this](auto &...args) { this->play_next_(args...); }, completed.front().args);
+      std::apply([this](auto &...args) { this->resume(args...); }, completed.front().args);
       if (generation != this->stop_generation_) {
         // stop() ran inside the chain - the items still held locally were cancelled
         pending.clear();
@@ -723,5 +717,34 @@ template<typename... Ts> class WaitUntilAction : public Action<Ts...>, public Co
   // Bumped by stop() so process_queue_() can detect a stop from inside play_next_()
   uint8_t stop_generation_{0};
 };
+
+template<typename... Ts> class WaitUntilAction : public WaitUntilActionBase<Ts...> {
+ public:
+  WaitUntilAction(Condition<Ts...> *condition) : WaitUntilActionBase<Ts...>(condition) {}
+
+  TEMPLATABLE_VALUE(uint32_t, timeout_value)
+
+  void play_complex(const Ts &...x) override {
+    this->num_running_++;
+    this->wait_(this, x...);
+  }
+
+ protected:
+  friend WaitUntilActionBase<Ts...>;
+  void resume(const Ts &...x) override { this->play_next_(x...); }
+  uint32_t wait_value_(const Ts &...x) const { return this->timeout_value_.value_or(x..., this->NO_TIMEOUT); }
+};
+
+/// A fold's runs and its timeout (nullptr for none), in flash.
+template<typename... Ts> struct ApplyWaitUntilEntry : ApplyAsyncFns<Ts...> {
+  uint32_t (*timeout)(Ts...);
+  uint32_t value(const Ts &...x) const {
+    return this->timeout != nullptr ? this->timeout(x...) : WaitUntilActionBase<Ts...>::NO_TIMEOUT;
+  }
+};
+
+/// A wait_until with the merged runs before and after it.
+template<typename... Ts>
+using ApplyWaitUntilAction = ApplyQueuedAsyncAction<WaitUntilActionBase<Ts...>, ApplyWaitUntilEntry<Ts...>, Ts...>;
 
 }  // namespace esphome

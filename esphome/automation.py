@@ -270,6 +270,10 @@ ApplyAction = cg.esphome_ns.class_("ApplyAction", Action)
 ApplyRunAction = cg.esphome_ns.class_("ApplyRunAction", Action)
 ApplyDelayAction = cg.esphome_ns.class_("ApplyDelayAction", Action)
 ApplyDelayEntry = cg.esphome_ns.struct("ApplyDelayEntry")
+ApplyWaitUntilAction = cg.esphome_ns.class_(
+    "ApplyWaitUntilAction", Action, cg.Component
+)
+ApplyWaitUntilEntry = cg.esphome_ns.struct("ApplyWaitUntilEntry")
 ApplyCondition = cg.esphome_ns.class_("ApplyCondition", Condition)
 # A component whose logic calls fire(); FireCallback<fn, Base> implements it, so pass the base in template_args
 FiringComponent = cg.esphome_ns.class_("FiringComponent", cg.Component)
@@ -1884,12 +1888,38 @@ async def wait_until_action_to_code(
     args: TemplateArgsType,
 ) -> MockObj:
     condition = await build_condition(config[CONF_CONDITION], template_arg, args)
-    var = cg.new_Pvariable(action_id, template_arg, condition)
-    if CONF_TIMEOUT in config:
-        template_ = await cg.templatable(config[CONF_TIMEOUT], args, cg.uint32)
-        cg.add(var.set_timeout_value(template_))
-    await cg.register_component(var, {})
-    return var
+    if not _is_collecting(action_id):
+        # Declared before the timeout is built, so a lambda can refer to it by its type_id
+        var = cg.new_Pvariable(action_id, template_arg, condition)
+        if (timeout := config.get(CONF_TIMEOUT)) is not None:
+            cg.add(
+                var.set_timeout_value(await cg.templatable(timeout, args, cg.uint32))
+            )
+        await cg.register_component(var, {})
+        return var
+    timeout = None
+    if (timeout_conf := config.get(CONF_TIMEOUT)) is not None:
+        timeout = await cg.templatable(timeout_conf, args, cg.uint32)
+    # Declared when the plan is emitted, but registered where it is in the YAML, as a plain wait_until is
+    registration = cg.reserve_component_registration()
+
+    def emit() -> MockObj:
+        var = cg.new_Pvariable(action_id, template_arg, condition)
+        cg.add_optional(var.set_timeout_value, timeout)
+        registration.register(var)
+        return var
+
+    def emit_folded(id_: ID, fns: list[SafeExpType]) -> MockObj:
+        id_.type = ApplyWaitUntilAction
+        entry_type = ApplyWaitUntilEntry.template(template_arg)
+        entry = async_fold_entry(
+            entry_type, fns, cg.nullptr if timeout is None else timeout
+        )
+        var = cg.new_Pvariable(id_, template_arg, entry, condition)
+        registration.register(var)
+        return var
+
+    return collect_async_action(action_id, emit, emit_folded)
 
 
 # Lambda executes user C++ inline and returns — synchronous by execution model.

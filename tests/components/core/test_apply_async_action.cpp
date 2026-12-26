@@ -18,6 +18,8 @@ struct RunState {
   // Restarted once from inside the run, like a script in restart mode executing itself
   ActionList<RunState *> *restart_in_before{nullptr};
   ActionList<RunState *> *restart_in_after{nullptr};
+  // How often a wait_until's timeout was evaluated (counted_timeout)
+  int timeout_calls{0};
 };
 
 void restart(ActionList<RunState *> *&list, RunState *state) {
@@ -64,8 +66,6 @@ void run_scheduler() {
 /// wait end and stay open for later runs.
 struct DelayKind {
   using Plain = DelayAction<RunState *>;
-  // The entry pointer replaces the duration
-  static constexpr size_t EXTRA_SIZE = 0;
   template<auto Before, auto After> struct Wait {
     void end_wait() { run_scheduler(); }
     using Folded = ApplyDelayAction<RunState *>;
@@ -74,38 +74,29 @@ struct DelayKind {
   };
 };
 
-/// A minimal queued wait, standing in for wait_until and script.wait: loop() continues every queued run.
-class QueuedTestAction : public QueuedAsyncAction<RunState *> {
+class ReadyCondition : public Condition<RunState *> {
  public:
-  void play_complex(RunState *const &state) override {
-    this->num_running_++;
-    this->wait_(this, state);
-  }
-  void loop() override {
-    // Moved out first, as a continued run can queue again or stop this action
-    std::vector<RunState *> queue = std::move(this->queue_);
-    this->queue_.clear();
-    for (RunState *state : queue)
-      this->resume(state);
-  }
-  void stop() override { this->queue_.clear(); }
-
- protected:
-  void resume(RunState *const &state) override { this->play_next_(state); }
-  void wait_(const void * /*self*/, RunState *const &state) { this->queue_.push_back(state); }
-
-  std::vector<RunState *> queue_;
+  bool check(RunState *const & /*state*/) override { return this->ready; }
+  bool ready{false};
 };
 
-struct QueuedKind {
-  using Plain = QueuedTestAction;
-  // The test action has no constant member for the entry pointer to replace
-  static constexpr size_t EXTRA_SIZE = sizeof(void *);
-  template<auto Before, auto After> struct Wait {
-    void end_wait() { this->action.loop(); }
-    using Folded = ApplyQueuedAsyncAction<Plain, ApplyAsyncFns<RunState *>, RunState *>;
-    static constexpr ApplyAsyncFns<RunState *> ENTRY{Before, After};
-    Folded action{&ENTRY};
+uint32_t counted_timeout(RunState *state) {
+  state->timeout_calls++;
+  return 1000000;
+}
+
+struct WaitUntilKind {
+  using Plain = WaitUntilAction<RunState *>;
+  template<auto Before, auto After, auto Timeout = nullptr> struct Wait {
+    // The queued resume: loop() continues the waits whose condition now holds
+    void end_wait() {
+      this->condition.ready = true;
+      this->action.loop();
+    }
+    using Folded = ApplyWaitUntilAction<RunState *>;
+    static constexpr ApplyWaitUntilEntry<RunState *> ENTRY{{Before, After}, Timeout};
+    ReadyCondition condition;
+    Folded action{&ENTRY, &this->condition};
   };
 };
 
@@ -130,7 +121,7 @@ template<class Kind, auto Before, auto After, auto... Options> class Fixture {
 }  // namespace
 
 template<class Kind> class ApplyAsyncActionTest : public ::testing::Test {};
-using AsyncKinds = ::testing::Types<DelayKind, QueuedKind>;
+using AsyncKinds = ::testing::Types<DelayKind, WaitUntilKind>;
 TYPED_TEST_SUITE(ApplyAsyncActionTest, AsyncKinds);
 
 TYPED_TEST(ApplyAsyncActionTest, RunsBeforeThenWaitsThenAfterThenTheChain) {
@@ -240,7 +231,54 @@ TYPED_TEST(ApplyAsyncActionTest, OnlyAfter) {
 
 TYPED_TEST(ApplyAsyncActionTest, SameSizeAsThePlainAction) {
   EXPECT_EQ(sizeof(typename TypeParam::template Wait<before_run, after_run>::Folded),
-            sizeof(typename TypeParam::Plain) + TypeParam::EXTRA_SIZE);
+            sizeof(typename TypeParam::Plain));
+}
+
+uint32_t timed_out(RunState * /*state*/) { return 0; }
+
+TEST(ApplyAsyncWaitUntilAction, ElapsedTimeoutRunsAfter) {
+  Fixture<WaitUntilKind, before_run, after_run, timed_out> f;
+
+  f.list_.play(&f.state_);
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 3, 4, 5}));
+  EXPECT_FALSE(f.list_.is_running());
+}
+
+TEST(ApplyAsyncWaitUntilAction, PendingTimeoutKeepsWaiting) {
+  Fixture<WaitUntilKind, before_run, after_run, counted_timeout> f;
+
+  // play() checks the queue at once with a fresh timestamp
+  f.list_.play(&f.state_);
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2}));
+  EXPECT_TRUE(f.list_.is_running());
+  EXPECT_EQ(f.state_.timeout_calls, 1);
+}
+
+// A condition that already holds continues at once; the timeout is only evaluated for a wait that is queued
+TEST(ApplyAsyncWaitUntilAction, ConditionAlreadyTrueContinuesAtOnce) {
+  Fixture<WaitUntilKind, before_run, after_run, counted_timeout> f;
+  f.wait_.condition.ready = true;
+
+  f.list_.play(&f.state_);
+  EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 3, 4, 5}));
+  EXPECT_FALSE(f.list_.is_running());
+  EXPECT_EQ(f.state_.timeout_calls, 0);
+}
+
+TEST(ApplyAsyncWaitUntilAction, PlainConditionAlreadyTrueContinuesAtOnce) {
+  ReadyCondition condition;
+  condition.ready = true;
+  WaitUntilAction<RunState *> wait(&condition);
+  wait.set_timeout_value(counted_timeout);
+  RecordAction next;
+  ActionList<RunState *> list;
+  list.add_actions({&wait, &next});
+  RunState state;
+
+  list.play(&state);
+  EXPECT_EQ(state.log, (std::vector<int>{5}));
+  EXPECT_FALSE(list.is_running());
+  EXPECT_EQ(state.timeout_calls, 0);
 }
 
 namespace {
