@@ -240,7 +240,7 @@ class ESP32Camera final : public camera::Camera {
 
   /// Read out the given rectangle of the frame, replacing any previous window.
   ///
-  /// Only the OV2640, OV3660, OV5640, SC101IOT and SC030IOT take a window. The window is clamped
+  /// Only the OV2640, OV3640, OV3660, OV5640, SC101IOT and SC030IOT take a window. The window is clamped
   /// to the frame. Returns false when the sensor takes no window or rejects the settings.
   bool set_window(int offset_x, int offset_y, int width, int height);
 
@@ -280,11 +280,23 @@ class ESP32Camera final : public camera::Camera {
 
 #ifdef USE_ESP32_CAMERA_WINDOW
   void apply_window_();
+  /// False when the OV3640 crop could not be read or written back; true for every other sensor.
+  bool restore_ov3640_crop_(sensor_t *sensor);
+  /// Put the sensor back to the whole readout, the saved OV3640 crop included.
+  bool full_readout_(sensor_t *sensor);
   void dump_window_config_(sensor_t *sensor);
   sensor_t *window_sensor_() const;
 
   // The window in effect (before setup() the configured one); a width of 0 means none
   Window window_{};
+  // The OV3640 crop from before the first window, as its 16-bit registers hold it (a width of 0 means not read yet)
+  struct Ov3640Crop {
+    uint16_t x{0};
+    uint16_t y{0};
+    uint16_t width{0};
+    uint16_t height{0};
+  };
+  Ov3640Crop ov3640_crop_{};
 #endif  // USE_ESP32_CAMERA_WINDOW
 
   /* attributes */
