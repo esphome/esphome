@@ -1,0 +1,42 @@
+# ESPHome build test: the wake word models are resolved from the official model
+# repository by name, and the default voice activity model gates them.
+psram:
+  mode: quad
+
+microphone:
+  - platform: i2s_audio
+    id: test_mic
+    i2s_audio_id: i2s_audio_bus
+    i2s_din_pin: ${mic_din_pin}
+    adc_type: external
+    pdm: false
+    bits_per_sample: 16bit
+
+tflite_wake_word:
+  id: test_tww
+  microphone: test_mic
+  task_stack_in_psram: true
+  models:
+    - model: okay_nabu
+      id: test_okay_nabu
+      probability_cutoff: 0.5
+      sliding_window_size: 10
+    - model: hey_jarvis
+      id: test_hey_jarvis
+  vad:
+  on_wake_word_detected:
+    - logger.log: "Wake word detected"
+    - tflite_wake_word.stop:
+    - if:
+        condition:
+          - tflite_wake_word.model_is_enabled: test_hey_jarvis
+        then:
+          - tflite_wake_word.disable_model: test_hey_jarvis
+        else:
+          - tflite_wake_word.enable_model: test_hey_jarvis
+    - if:
+        condition:
+          - not:
+              - tflite_wake_word.is_running:
+        then:
+          - tflite_wake_word.start:
