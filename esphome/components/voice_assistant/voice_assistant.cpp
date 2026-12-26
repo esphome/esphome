@@ -417,7 +417,12 @@ void VoiceAssistant::loop() {
     case State::IDLE: {
       if (this->continuous_ && this->desired_state_ == State::IDLE) {
         this->fire_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_IDLE);
-        this->set_state_(State::START_MICROPHONE, State::START_PIPELINE);
+        // A disconnect during microphone shutdown skips the cleanup above. on_idle can also stop the cycle.
+        if (this->api_client_ == nullptr) {
+          this->continuous_ = false;
+        } else if (this->continuous_) {
+          this->set_state_(State::START_MICROPHONE, State::START_PIPELINE);
+        }
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
       } else if (this->wake_word_audio_buffering_) {
         // Only microWakeWord detections use the buffered audio, so the microphone idles while it is stopped
@@ -772,6 +777,9 @@ void VoiceAssistant::client_subscription(api::APIConnection *client, bool subscr
     // on_client_connected re-arms the wake word, so a pipeline cut off by the disconnect fires no on_end
     this->end_pending_ = false;
     this->end_run_();
+#ifdef USE_VOICE_ASSISTANT_EVENT_CALLBACK
+    this->release_pending_idle_();
+#endif
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
     this->wake_word_audio_requested_ = false;
 #endif
@@ -843,7 +851,41 @@ void VoiceAssistant::set_state_(State state) {
       this->end_session_();
     }
   }
+#ifdef USE_VOICE_ASSISTANT_EVENT_CALLBACK
+  // A new request replaces the one whose on_idle was waiting
+  if (old_state == State::IDLE && state != State::IDLE)
+    this->idle_pending_ = false;
+  if (old_state != State::IDLE && state == State::IDLE && !this->continuous_) {
+    // A start before Home Assistant's run ends would be stopped by its late RUN_END, so wait for it
+    if (this->end_pending_ && this->run_active_) {
+      this->idle_pending_ = true;
+    } else {
+      this->defer_idle_event_();
+    }
+  }
+#endif
 }
+
+#ifdef USE_VOICE_ASSISTANT_EVENT_CALLBACK
+void VoiceAssistant::release_pending_idle_() {
+  if (!this->idle_pending_)
+    return;
+  this->idle_pending_ = false;
+  this->defer_idle_event_();
+}
+
+void VoiceAssistant::defer_idle_event_() {
+  // The microphone is finishing the old client's run while the new subscriber waits for on_client_connected.
+  if (this->client_connected_pending_)
+    return;
+  // Queue after on_end. Allow a disconnect on its own, but never pass the old event to a new subscriber.
+  this->defer([this, generation = this->client_generation_]() {
+    const uint8_t changes = this->client_generation_ - generation;
+    if (this->state_ == State::IDLE && (changes == 0 || (changes == 1 && this->api_client_ == nullptr)))
+      this->event_callback_.call(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_IDLE);
+  });
+}
+#endif
 
 void VoiceAssistant::end_run_() {
   this->run_active_ = false;
@@ -860,6 +902,7 @@ void VoiceAssistant::end_session_() {
     if (this->is_current_client_(generation))
       this->event_callback_.call(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_END);
   });
+  this->release_pending_idle_();
 #endif
 }
 
