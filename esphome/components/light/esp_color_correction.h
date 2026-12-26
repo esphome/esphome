@@ -32,6 +32,7 @@ inline uint8_t gamma_table_reverse_search(const uint16_t *table, uint16_t target
 class ESPColorCorrection {
  public:
   void set_max_brightness(const Color &max_brightness) { this->max_brightness_ = max_brightness; }
+  const Color &get_max_brightness() const { return this->max_brightness_; }
   void set_local_brightness(uint8_t local_brightness) { this->local_brightness_ = local_brightness; }
 #ifdef USE_LIGHT_POWER_ESTIMATION
   // The current limit's factor, applied after gamma
@@ -64,6 +65,12 @@ class ESPColorCorrection {
     return this->limit_(
         this->gamma_correct_(esp_scale8_twice(value, this->max_brightness_[channel], this->local_brightness_)));
   }
+  /// The corrected level of one channel at the 16 bits of the gamma table, for an output that shows more than
+  /// the 8 bits color_correct_channel() rounds it to. 0 only for a channel that is off. It does not apply the
+  /// power estimation current limit, so an output that uses it must not set max_current_ma.
+  inline uint16_t color_correct_channel_16(uint8_t channel, uint8_t value) const ESPHOME_ALWAYS_INLINE {
+    return this->gamma_level_(esp_scale8_twice(value, this->max_brightness_[channel], this->local_brightness_));
+  }
 
   inline Color color_uncorrect(Color raw_color) const {
     // uncorrected = corrected^(1/gamma) / (max_brightness * local_brightness)
@@ -83,6 +90,8 @@ class ESPColorCorrection {
     return this->color_uncorrect_channel(COLOR_CHANNEL_W, raw_white);
   }
   uint8_t color_uncorrect_channel(uint8_t channel, uint8_t raw_value) const;
+  /// The uncorrected value of a 16-bit level from color_correct_channel_16()
+  uint8_t color_uncorrect_channel_16(uint8_t channel, uint16_t level) const;
 
  protected:
   // The limit on a gamma-corrected level; rounded up, so a lit channel stays lit
@@ -108,6 +117,8 @@ class ESPColorCorrection {
   uint8_t uncorrect_level_(uint8_t value) const;
   /// Reverse gamma: binary search the forward PROGMEM table
   uint8_t gamma_uncorrect_(uint8_t value) const;
+  /// Reverse gamma of a 16-bit level: the nearest entry of the forward table
+  uint8_t gamma_uncorrect_16_(uint16_t target) const;
 
   const uint16_t *gamma_table_{nullptr};
   Color max_brightness_{255, 255, 255, 255};
