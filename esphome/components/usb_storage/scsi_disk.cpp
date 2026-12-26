@@ -151,7 +151,7 @@ CommandResult ScsiDisk::read_geometry_() {
   this->geometry_.program_size = block_size;
   this->geometry_.block_count = last_block + 1;
   this->media_changed_();
-  this->set_warning_(false);
+  this->set_warning(false);
   ESP_LOGI(TAG, "Ready, %" PRIu32 " MiB", static_cast<uint32_t>(this->get_capacity() >> 20));
   return result;
 }
@@ -165,7 +165,7 @@ void ScsiDisk::drop_media_() {
 
 void ScsiDisk::lose_media_() {
   this->drop_media_();
-  this->on_media_lost_();
+  this->on_media_lost();
 }
 
 // Commands
@@ -183,8 +183,8 @@ CommandResult ScsiDisk::command_(std::span<const uint8_t> command, uint8_t *in, 
                      .command = {}};
   memcpy(block.command, command.data(), command.size());
   memcpy(this->buffer_, &block, sizeof(block));
-  if (this->transfer_(false, sizeof(block), timeout_ms) != TransferResult::TRANSFER_RESULT_OK) {
-    this->reset_transport_();
+  if (this->transfer(false, sizeof(block), timeout_ms) != TransferResult::TRANSFER_RESULT_OK) {
+    this->reset_transport();
     return CommandResult::COMMAND_RESULT_FAILED;
   }
 
@@ -198,12 +198,12 @@ CommandResult ScsiDisk::command_(std::span<const uint8_t> command, uint8_t *in, 
     } else {
       memcpy(this->buffer_, out + done, part);
     }
-    const TransferResult result = this->transfer_(in != nullptr, size, time_left(start, timeout_ms));
+    const TransferResult result = this->transfer(in != nullptr, size, time_left(start, timeout_ms));
     // The device ends the data early with a stall; its status follows
-    if (result == TransferResult::TRANSFER_RESULT_STALL && this->clear_halt_(in != nullptr))
+    if (result == TransferResult::TRANSFER_RESULT_STALL && this->clear_halt(in != nullptr))
       break;
     if (result != TransferResult::TRANSFER_RESULT_OK) {
-      this->reset_transport_();
+      this->reset_transport();
       return CommandResult::COMMAND_RESULT_FAILED;
     }
     const uint32_t actual = std::min(this->transferred_, part);
@@ -230,14 +230,14 @@ CommandResult ScsiDisk::command_(std::span<const uint8_t> command, uint8_t *in, 
 CommandResult ScsiDisk::read_status_(uint32_t timeout_ms, uint32_t &residue) {
   // One packet: the status is shorter than any packet, or than two of the smallest
   const uint32_t size = std::max<uint32_t>(this->in_packet_size_, 2 * sizeof(uint64_t));
-  TransferResult result = this->transfer_(true, size, timeout_ms);
-  if (result == TransferResult::TRANSFER_RESULT_STALL && this->clear_halt_(true))
-    result = this->transfer_(true, size, timeout_ms);
+  TransferResult result = this->transfer(true, size, timeout_ms);
+  if (result == TransferResult::TRANSFER_RESULT_STALL && this->clear_halt(true))
+    result = this->transfer(true, size, timeout_ms);
   CommandStatus status{};
   if (result == TransferResult::TRANSFER_RESULT_OK && this->transferred_ == sizeof(status))
     memcpy(&status, this->buffer_, sizeof(status));
   if (status.signature != STATUS_SIGNATURE || status.tag != this->tag_ || status.status > STATUS_FAILED) {
-    this->reset_transport_();
+    this->reset_transport();
     return CommandResult::COMMAND_RESULT_FAILED;
   }
   residue = status.residue;
@@ -264,10 +264,10 @@ StorageError ScsiDisk::run_(std::span<const uint8_t> command, uint8_t *in, const
     uint32_t received = 0;
     const CommandResult result = this->command_(command, in, out, len, time_left(start, COMMAND_TIMEOUT_MS), received);
     if (result == CommandResult::COMMAND_RESULT_OK && received == len) {
-      this->set_warning_(false);
+      this->set_warning(false);
       return StorageError::STORAGE_ERROR_NONE;
     }
-    if (!this->is_usable_())
+    if (!this->is_usable())
       return StorageError::STORAGE_ERROR_NO_MEDIA;
     Sense sense{};
     if (result == CommandResult::COMMAND_RESULT_CHECK && this->request_sense_(sense, PROBE_TIMEOUT_MS)) {
@@ -287,7 +287,7 @@ StorageError ScsiDisk::run_(std::span<const uint8_t> command, uint8_t *in, const
     // A deferred error is about data that an earlier write reported as stored, so a retry would hide it
     if (attempt != attempts && !sense.deferred && !time_is_up)
       continue;
-    this->set_warning_(true);
+    this->set_warning(true);
     if (!time_is_up || result == CommandResult::COMMAND_RESULT_CHECK)
       return StorageError::STORAGE_ERROR_IO;
     // Set it up again, so that further calls fail at once until it answers

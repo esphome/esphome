@@ -65,12 +65,12 @@ class FakeStick : public ScsiDisk {
  protected:
   enum class Phase : uint8_t { PHASE_COMMAND, PHASE_DATA, PHASE_STATUS };
 
-  TransferResult transfer_(bool in, uint32_t len, uint32_t timeout_ms) override;
-  bool clear_halt_(bool in) override;
-  void reset_transport_() override;
-  bool is_usable_() const override { return this->present; }
-  void on_media_lost_() override { this->media_lost++; }
-  void set_warning_(bool warning) override { this->warning = warning; }
+  TransferResult transfer(bool in, uint32_t len, uint32_t timeout_ms) override;
+  bool clear_halt(bool in) override;
+  void reset_transport() override;
+  bool is_usable() const override { return this->present; }
+  void on_media_lost() override { this->media_lost++; }
+  void set_warning(bool warning) override { this->warning = warning; }
 
   void start_command_();
   void refuse_(uint8_t key, uint8_t code, bool deferred = false);

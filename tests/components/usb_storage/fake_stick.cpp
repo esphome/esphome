@@ -145,7 +145,7 @@ void FakeStick::start_command_() {
   }
 }
 
-TransferResult FakeStick::transfer_(bool in, uint32_t len, uint32_t timeout_ms) {
+TransferResult FakeStick::transfer(bool in, uint32_t len, uint32_t timeout_ms) {
   EXPECT_GT(len, 0u);
   EXPECT_LE(len, MAX_BULK);
   EXPECT_FALSE(this->halted_[in]);
@@ -248,16 +248,16 @@ TransferResult FakeStick::send_status_() {
   return TransferResult::TRANSFER_RESULT_OK;
 }
 
-bool FakeStick::clear_halt_(bool in) {
+bool FakeStick::clear_halt(bool in) {
   this->halted_[in] = false;
   return this->present && !this->silent;
 }
 
-void FakeStick::reset_transport_() {
+void FakeStick::reset_transport() {
   this->resets++;
   this->phase_ = Phase::PHASE_COMMAND;
-  this->clear_halt_(true);
-  this->clear_halt_(false);
+  this->clear_halt(true);
+  this->clear_halt(false);
 }
 
 }  // namespace esphome::usb_storage::testing

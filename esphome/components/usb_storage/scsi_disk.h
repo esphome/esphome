@@ -36,16 +36,16 @@ class ScsiDisk : public storage::BlockDevice {
 
  protected:
   /// Move len bytes between buffer_ and the device, and set transferred_.
-  virtual TransferResult transfer_(bool in, uint32_t len, uint32_t timeout_ms) = 0;
-  virtual bool clear_halt_(bool in) = 0;
+  virtual TransferResult transfer(bool in, uint32_t len, uint32_t timeout_ms) = 0;
+  virtual bool clear_halt(bool in) = 0;
   /// Bring the device back to the point where it waits for a command.
-  virtual void reset_transport_() = 0;
+  virtual void reset_transport() = 0;
   /// False once the device is gone. Another task can change it at any time.
-  virtual bool is_usable_() const = 0;
+  virtual bool is_usable() const = 0;
   /// The media went away, or the device stopped answering, during a transfer, so the subclass has to start calling
   /// probe_() again.
-  virtual void on_media_lost_() = 0;
-  virtual void set_warning_(bool warning) = 0;
+  virtual void on_media_lost() = 0;
+  virtual void set_warning(bool warning) = 0;
 
   storage::StorageError device_read(uint32_t block, uint32_t offset, void *buf, uint32_t len) override;
   storage::StorageError device_program(uint32_t block, uint32_t offset, const void *buf, uint32_t len) override;

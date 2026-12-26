@@ -49,7 +49,7 @@ void USBStorage::dump_config() {
 
 void USBStorage::loop() {
   if (this->warning_changed_.exchange(false))
-    this->set_warning_(this->warning_.load());
+    this->set_warning(this->warning_.load());
   if (this->media_lost_.exchange(false) && this->usable_.load())
     this->probe_in_(0);
   USBClient::loop();
@@ -137,7 +137,7 @@ void USBStorage::on_disconnected() {
     }
     this->claimed_ = false;
   }
-  this->set_warning_(false);
+  this->set_warning(false);
   USBClient::on_disconnected();
 }
 
@@ -156,12 +156,12 @@ void USBStorage::probe_step_() {
     this->probe_in_(next);
 }
 
-void USBStorage::on_media_lost_() {
+void USBStorage::on_media_lost() {
   this->media_lost_.store(true);
   this->enable_loop_soon_any_context();
 }
 
-void USBStorage::set_warning_(bool warning) {
+void USBStorage::set_warning(bool warning) {
   const bool changed = this->warning_.exchange(warning) != warning;
   // The status flags share a field with the loop state, which only the main loop may change
   if (!is_main_loop_thread()) {
@@ -196,12 +196,12 @@ bool USBStorage::wait_done_(SemaphoreHandle_t done, uint32_t timeout_ms) {
   return true;
 }
 
-TransferResult USBStorage::transfer_(bool in, uint32_t len, uint32_t timeout_ms) {
+TransferResult USBStorage::transfer(bool in, uint32_t len, uint32_t timeout_ms) {
   if (!this->usable_.load() || !this->control_ready_())
     return TransferResult::TRANSFER_RESULT_FAILED;
   // Not during the recovery itself, which sends no bulk transfers
   if (this->reset_needed_) {
-    this->reset_transport_();
+    this->reset_transport();
     if (this->reset_needed_)
       return TransferResult::TRANSFER_RESULT_FAILED;
   }
@@ -282,7 +282,7 @@ bool USBStorage::control_request_(uint8_t type, uint8_t request, uint16_t index)
   return transfer->status == USB_TRANSFER_STATUS_COMPLETED;
 }
 
-bool USBStorage::clear_halt_(bool in) {
+bool USBStorage::clear_halt(bool in) {
   const uint8_t endpoint = in ? this->in_endpoint_ : this->out_endpoint_;
   usb_host_endpoint_halt(this->device_handle_, endpoint);
   usb_host_endpoint_flush(this->device_handle_, endpoint);
@@ -294,14 +294,14 @@ bool USBStorage::clear_halt_(bool in) {
                                 USB_B_REQUEST_CLEAR_FEATURE, endpoint);
 }
 
-void USBStorage::reset_transport_() {
+void USBStorage::reset_transport() {
   if (!this->usable_.load())
     return;
   this->reset_needed_ = false;
   this->control_request_(usb_host::USB_DIR_OUT | usb_host::USB_TYPE_CLASS | usb_host::USB_RECIP_INTERFACE,
                          REQUEST_RESET, this->interface_);
-  this->clear_halt_(true);
-  this->clear_halt_(false);
+  this->clear_halt(true);
+  this->clear_halt(false);
 }
 
 }  // namespace esphome::usb_storage

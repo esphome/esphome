@@ -39,12 +39,12 @@ class USBStorage final : public ScsiDisk, public usb_host::USBClient {
   void on_connected() override;
   void on_disconnected() override;
 
-  TransferResult transfer_(bool in, uint32_t len, uint32_t timeout_ms) override;
-  bool clear_halt_(bool in) override;
-  void reset_transport_() override;
-  bool is_usable_() const override { return this->usable_.load(); }
-  void on_media_lost_() override;
-  void set_warning_(bool warning) override;
+  TransferResult transfer(bool in, uint32_t len, uint32_t timeout_ms) override;
+  bool clear_halt(bool in) override;
+  void reset_transport() override;
+  bool is_usable() const override { return this->usable_.load(); }
+  void on_media_lost() override;
+  void set_warning(bool warning) override;
 
   bool find_interface_();
   void probe_in_(uint32_t delay_ms);
