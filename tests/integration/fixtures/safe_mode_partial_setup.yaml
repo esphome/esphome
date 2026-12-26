@@ -1,0 +1,21 @@
+esphome:
+  name: safe-mode-partial
+
+host:
+
+logger:
+
+safe_mode:
+  num_attempts: 10
+
+# Registered after safe_mode, so never constructed when safe mode is entered
+sensor:
+  - platform: template
+    name: Late sensor
+    lambda: return 1.0;
+    update_interval: 1s
+
+interval:
+  - interval: 1s
+    then:
+      - logger.log: late interval ran

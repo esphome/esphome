@@ -2,7 +2,6 @@
 
 from collections.abc import Callable
 from pathlib import Path
-import re
 
 import pytest
 
@@ -11,6 +10,7 @@ from tests.component_tests.helpers import (
     constructed,
     delayed_automation,
     function_body,
+    registered_components,
 )
 
 CONFIG = "core_automations.yaml"
@@ -24,13 +24,9 @@ def main_cpp(
     return generate_main(component_config_path(CONFIG))
 
 
-def _registered(main_cpp: str) -> list[str]:
-    return re.findall(r"App\.register_component_\((\w+), \d+\);", main_cpp)
-
-
 def test_core_automations_registration_order(main_cpp: str) -> None:
     """Each block is one component, registered in config order after the core ones."""
-    assert _registered(main_cpp)[-8:] == [
+    assert registered_components(main_cpp)[-8:] == [
         "startupcallback_id",
         "startupcallback_id_2",
         "startupcallback_id_3",
@@ -115,7 +111,7 @@ def test_on_boot_registered_before_its_actions_are_built(
     """The block keeps its place among components with the same priority while it waits."""
     main_cpp = generate_main(component_config_path("on_boot_waits_for_ids.yaml"))
 
-    assert _registered(main_cpp)[-3:] == [
+    assert registered_components(main_cpp)[-3:] == [
         "startupcallback_id",
         "interval_intervalcallback_id",
         "some_sensor",

@@ -2,7 +2,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable, Hashable, Mapping
 from dataclasses import dataclass, field
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from esphome.const import (
     CONF_ID,
@@ -23,22 +23,31 @@ from esphome.core import (
 from esphome.coroutine import FakeAwaitable
 from esphome.cpp_generator import (
     AFTER_ALL_JOBS,
+    ArrayInitializer,
     AssignmentExpression,
     BinOpExpression,
+    ExternTableDefinitionExpression,
     HexIntLiteral,
     MockObj,
+    RawExpression,
     RawStatement,
     Statement,
+    StaticPointer,
     add,
     add_define,
     add_global,
     define_function,
+    extern_progmem_table,
     get_variable,
+    is_static_pointer,
     new_Pvariable,
+    no_static_address_error,
     progmem_lookup_table,
     register_indexed_string,
+    require_static_pointer,
     statement,
     static_function,
+    static_pointer,
 )
 from esphome.cpp_types import App
 from esphome.types import (
@@ -80,13 +89,23 @@ _get_source_pool = core_data_accessor(_COMPONENT_SOURCE_DOMAIN, ComponentSourceP
 _REGISTERED_COMPONENTS_DOMAIN = "registered_components"
 
 
+class _Registration(NamedTuple):
+    var: MockObj
+    source: int
+
+
 @dataclass
 class _RegisteredComponents:
-    """The id of each register_component() call, which sizes App.components_ and
-    App.looping_components_; its type is read when the counts are emitted, after any
-    LatePvariable.define()."""
+    """Each register_component() call, in call order.
 
-    ids: list[ID] = field(default_factory=list)
+    They become app_lists::APP_COMPONENT_LIST and APP_COMPONENT_REGISTRATIONS; the types also
+    size App.looping_components_. Address and type are read when the table is emitted, after any
+    LatePvariable.define(). ``applied`` is how many an App.register_components_() call already
+    covers.
+    """
+
+    components: list[_Registration] = field(default_factory=list)
+    applied: int = 0
     emitted: bool = False
 
 
@@ -97,16 +116,41 @@ _get_registered_components = core_data_accessor(
 
 @coroutine_with_priority(AFTER_ALL_JOBS)
 async def add_component_counts() -> None:
-    """Emit ESPHOME_COMPONENT_COUNT and ESPHOME_LOOPING_COMPONENT_COUNT from the
-    components actually registered; declared but unregistered ids take no slot."""
+    """Emit APP_COMPONENT_LIST, ESPHOME_COMPONENT_COUNT and ESPHOME_LOOPING_COMPONENT_COUNT
+    from the components actually registered; declared but unregistered ids take no slot."""
     registered = _get_registered_components()
     registered.emitted = True
-    add_define("ESPHOME_COMPONENT_COUNT", len(registered.ids))
+    pointers: list[StaticPointer] = []
+    for reg in registered.components:
+        if (pointer := static_pointer(reg.var)) is None:
+            raise no_static_address_error(reg.var)
+        pointers.append(pointer)
+    extern_progmem_table(
+        "esphome::app_lists::APP_COMPONENT_LIST",
+        [RawExpression(pointer.address) for pointer in pointers],
+        count_define="ESPHOME_COMPONENT_COUNT",
+        reason="components cannot be registered at run time",
+    )
+    registrations = [
+        RawExpression(
+            f"esphome::app_lists::component_registration<{pointer.cpp_type}>({reg.source})"
+        )
+        for reg, pointer in zip(registered.components, pointers, strict=True)
+    ]
+    add_global(
+        ExternTableDefinitionExpression(
+            "esphome::app_lists::APP_COMPONENT_REGISTRATIONS",
+            # Never read when empty, but an unsized array needs an element
+            ArrayInitializer(*(registrations or [0])),
+            False,
+        )
+    )
+    register_components_so_far()
     # Exact looping count, summed per type at C++ compile time. HasLoopOverride<T>
     # handles an ambiguous &T::loop from multiple inheritance.
     terms = [
         f"({count} * HasLoopOverride<{cpp_type}>::value)"
-        for cpp_type, count in Counter(str(id_.type) for id_ in registered.ids).items()
+        for cpp_type, count in Counter(pointer.cpp_type for pointer in pointers).items()
     ] or ["0"]
     constexpr_expr = " + \\\n  ".join(terms)
     add_global(
@@ -123,6 +167,18 @@ async def add_component_counts() -> None:
             "}  // namespace esphome"
         )
     )
+
+
+def register_components_so_far() -> None:
+    """Emit App.register_components_() for the components registered so far.
+
+    App.setup() and the shutdown hooks only see registered components, so code that can
+    call them before the rest of setup() runs (the safe_mode check) calls this first.
+    """
+    registered = _get_registered_components()
+    if (count := len(registered.components)) > registered.applied:
+        registered.applied = count
+        add(App.register_components_(count))
 
 
 def _ensure_source_table_registered() -> None:
@@ -568,6 +624,11 @@ async def register_component(var, config):
         raise ValueError(
             f"Component ID {id_} was registered after ESPHOME_COMPONENT_COUNT was emitted. Please create a bug report with your configuration."
         )
+    # A LatePvariable has no address until it is defined
+    if not is_static_pointer(var):
+        require_static_pointer(
+            var, "to be registered; components cannot be registered at run time"
+        )
     CORE.component_ids.remove(id_)
     if CONF_SETUP_PRIORITY in config:
         set_setup_priority(var, config[CONF_SETUP_PRIORITY])
@@ -596,13 +657,9 @@ async def register_component(var, config):
         _LOGGER.warning(
             "Error while finding name of component, please report this", exc_info=e
         )
-    if name is not None:
-        idx = register_component_source(name)
-        add(App.register_component_(var, idx))
-    else:
-        add(App.register_component_(var))
-
-    registered.ids.append(var.base)
+    registered.components.append(
+        _Registration(var, register_component_source(name) if name is not None else 0)
+    )
 
     return var
 

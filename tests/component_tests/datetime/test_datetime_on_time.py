@@ -2,11 +2,14 @@
 
 from collections.abc import Callable
 from pathlib import Path
-import re
 
 import pytest
 
-from tests.component_tests.helpers import callback_function, constructed
+from tests.component_tests.helpers import (
+    callback_function,
+    constructed,
+    registered_components,
+)
 
 
 @pytest.fixture
@@ -31,5 +34,5 @@ def test_on_time_constructed(main_cpp: str, var: str, base: str, parent: str) ->
         constructed(main_cpp, var)
         == f"FireCallback<{function}, datetime::{base}>({parent})"
     )
-    assert re.search(rf"App\.register_component_\({var}, \d+\);", main_cpp)
+    assert var in registered_components(main_cpp)
     assert f"{var}->set_parent(" not in main_cpp

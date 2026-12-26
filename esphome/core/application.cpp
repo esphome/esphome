@@ -14,7 +14,6 @@
 #include "esphome/core/hal.h"
 #include <algorithm>
 #include <bitset>
-#include <ranges>
 
 #ifdef USE_STATUS_LED
 #include "esphome/components/status_led/status_led.h"
@@ -31,40 +30,41 @@ ESPHOME_LOG_TAG(TAG, "app");
 // 10 s is well past the bulk of post-setup async work (Wi-Fi/MQTT connects, first-read latency).
 static constexpr uint32_t SCHEDULER_FREELIST_TRIM_DELAY_MS = 10000;
 
-// Helper function for insertion sort of components by priority
-// Using insertion sort instead of std::stable_sort saves ~1.3KB of flash
-// by avoiding template instantiations (std::rotate, std::stable_sort, lambdas)
-// IMPORTANT: This sort is stable (preserves relative order of equal elements),
-// which is necessary to maintain user-defined component order for same priority
-template<typename Iterator, float (Component::*GetPriority)() const>
-static void insertion_sort_by_priority(Iterator first, Iterator last) {
-  for (auto it = first + 1; it != last; ++it) {
-    auto key = *it;
-    float key_priority = (key->*GetPriority)();
-    auto j = it - 1;
+void Application::register_components_(size_t count) {
+  for (size_t i = this->component_count_; i < count; i++) {
+    Component *comp = app_lists::APP_COMPONENT_LIST[i];
+    const uint16_t registration = progmem_read_uint16(&app_lists::APP_COMPONENT_REGISTRATIONS[i]);
+    comp->component_source_index_ = registration & 0xFF;
+    comp->component_state_ |= registration >> 8;
+    this->component_order_[i] = static_cast<app_lists::ComponentIndex>(i);
+  }
+  this->component_count_ = static_cast<app_lists::ComponentIndex>(count);
+}
 
-    // Using '<' (not '<=') ensures stability - equal priority components keep their order
-    while (j >= first && ((*j)->*GetPriority)() < key_priority) {
-      *(j + 1) = *j;
-      j--;
-    }
-    *(j + 1) = key;
+void Application::call_reverse_(void (Component::*fn)()) {
+  for (size_t i = this->component_count_; i-- > 0;) {
+    (this->component_at_(i)->*fn)();
   }
 }
 
-void Application::register_component_impl_(Component *comp, bool has_loop) {
-  if (has_loop) {
-    comp->component_state_ |= COMPONENT_HAS_LOOP;
-  }
-  this->components_.push_back(comp);
-}
 void Application::setup() {
   ESP_LOGI(TAG, "Running through setup()");
   ESP_LOGV(TAG, "Sorting components by setup priority");
 
-  // Sort by setup priority using our helper function
-  insertion_sort_by_priority<decltype(this->components_.begin()), &Component::get_actual_setup_priority>(
-      this->components_.begin(), this->components_.end());
+  // Insertion sort by descending priority, instead of std::stable_sort, saves ~1.3KB of flash.
+  // It is stable, which keeps the user's order for components of the same priority.
+  auto &order = this->component_order_;
+  for (size_t i = 1; i < this->component_count_; i++) {
+    const app_lists::ComponentIndex key = order[i];
+    const float key_priority = app_lists::APP_COMPONENT_LIST[key]->get_actual_setup_priority();
+    size_t j = i;
+    // Using '<' (not '<=') ensures stability - equal priority components keep their order
+    while (j > 0 && app_lists::APP_COMPONENT_LIST[order[j - 1]]->get_actual_setup_priority() < key_priority) {
+      order[j] = order[j - 1];
+      j--;
+    }
+    order[j] = key;
+  }
 
   // Due at once, so the first loop scans every poller armed below whatever the clock reads (host starts anywhere)
   this->next_poll_due_ = millis();
@@ -72,8 +72,8 @@ void Application::setup() {
   // Initialize looping_components_ early so enable_pending_loops_() works during setup
   this->calculate_looping_components_();
 
-  for (uint32_t i = 0; i < this->components_.size(); i++) {
-    Component *component = this->components_[i];
+  for (uint32_t i = 0; i < this->component_count_; i++) {
+    Component *component = this->component_at_(i);
 
     // Update loop_component_start_time_ before calling each component during setup
     this->loop_component_start_time_ = MillisInternal::get();
@@ -99,7 +99,7 @@ void Application::setup() {
         for (uint32_t j = 0; j <= i; j++) {
           // Update loop_component_start_time_ right before calling each component
           this->loop_component_start_time_ = MillisInternal::get();
-          this->components_[j]->call();
+          this->component_at_(j)->call();
           this->feed_wdt();
         }
       }
@@ -157,13 +157,14 @@ void Application::process_dump_config_() {
 #endif
   }
 
-  this->components_[this->dump_config_at_]->call_dump_config_();
+  this->component_at_(this->dump_config_at_)->call_dump_config_();
   this->dump_config_at_++;
 }
 
 uint32_t Application::run_due_polls_(uint32_t now) {
-  now = PollingComponent::run_due_polls(this->components_.data(), this->components_.data() + this->components_.size(),
-                                        now);
+  // Registration order, not setup priority: pollers due in the same tick never had a defined order
+  now = PollingComponent::run_due_polls(app_lists::APP_COMPONENT_LIST,
+                                        app_lists::APP_COMPONENT_LIST + this->component_count_, now);
 #ifndef ESPHOME_THREAD_SINGLE
   // Timers set in update() wait in to_add_, where next_schedule_in() cannot see them
   this->scheduler.process_to_add();
@@ -234,8 +235,8 @@ bool Application::any_component_has_status_flag_(uint8_t flag) const {
   // (status_clear_warning_slow_path_ / status_clear_error_slow_path_) on an
   // actual set→clear transition, so walking O(N) here is paid once per
   // transition — not once per loop iteration.
-  for (auto *component : this->components_) {
-    if ((component->component_state_ & flag) != 0)
+  for (size_t i = 0; i < this->component_count_; i++) {
+    if ((app_lists::APP_COMPONENT_LIST[i]->component_state_ & flag) != 0)
       return true;
   }
   return false;
@@ -243,9 +244,7 @@ bool Application::any_component_has_status_flag_(uint8_t flag) const {
 
 void Application::reboot() {
   ESP_LOGI(TAG, "Forcing a reboot");
-  for (auto &component : std::ranges::reverse_view(this->components_)) {
-    component->on_shutdown();
-  }
+  this->call_reverse_(&Component::on_shutdown);
   // No teardown on a forced reboot, but still power hardware down (Wi-Fi leaves the AP)
   this->run_powerdown_hooks();
   arch_restart();
@@ -263,23 +262,15 @@ void Application::safe_shutdown(uint32_t timeout_ms) {
 }
 
 void Application::run_safe_shutdown_hooks() {
-  for (auto &component : std::ranges::reverse_view(this->components_)) {
-    component->on_safe_shutdown();
-  }
-  for (auto &component : std::ranges::reverse_view(this->components_)) {
-    component->on_shutdown();
-  }
+  this->call_reverse_(&Component::on_safe_shutdown);
+  this->call_reverse_(&Component::on_shutdown);
 }
 
-void Application::run_powerdown_hooks() {
-  for (auto &component : std::ranges::reverse_view(this->components_)) {
-    component->on_powerdown();
-  }
-}
+void Application::run_powerdown_hooks() { this->call_reverse_(&Component::on_powerdown); }
 
 void Application::teardown_components(uint32_t timeout_ms) {
   const uint32_t start_time = MillisInternal::get();
-  const size_t num_components = this->components_.size();
+  const size_t num_components = this->component_count_;
 
   // Teardown algorithm
   // ==================
@@ -289,7 +280,7 @@ void Application::teardown_components(uint32_t timeout_ms) {
   // false is called again on the next pass, after a 1 ms delay for its I/O. Passes repeat until every
   // component is done or timeout_ms runs out.
   //
-  // components_ does not change after setup, so one bit per component index tracks what is pending. This
+  // component_order_ does not change after setup, so one bit per component index tracks what is pending. This
   // keeps the stack small while the teardown() callbacks run on top of it: a copy of the pointer list
   // would cost 4 bytes per component.
   //
@@ -306,7 +297,7 @@ void Application::teardown_components(uint32_t timeout_ms) {
     this->feed_wdt_with_time(now);
 
     for (size_t i = num_components; i-- > 0;) {
-      if (pending[i] && this->components_[i]->teardown()) {
+      if (pending[i] && this->component_at_(i)->teardown()) {
         pending[i] = false;
         --pending_count;
       }
@@ -322,13 +313,14 @@ void Application::teardown_components(uint32_t timeout_ms) {
   for (size_t i = num_components; i-- > 0;) {
     if (pending[i]) {
       ESP_LOGW(TAG, "%s did not complete teardown within %" PRIu32 " ms",
-               LOG_STR_ARG(this->components_[i]->get_component_log_str()), timeout_ms);
+               LOG_STR_ARG(this->component_at_(i)->get_component_log_str()), timeout_ms);
     }
   }
 }
 
 void Application::add_looping_components_by_state_(bool inactive) {
-  for (auto *obj : this->components_) {
+  for (size_t i = 0; i < this->component_count_; i++) {
+    Component *obj = this->component_at_(i);
     if (!obj->has_overridden_loop()) {
       continue;
     }
