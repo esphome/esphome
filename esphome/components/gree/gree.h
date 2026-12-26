@@ -246,7 +246,7 @@ class GreeClimate final : public climate_ir::ClimateIR {
   void transmit_state() override;
 #ifdef USE_GREE_RECEIVER
   bool on_receive(remote_base::RemoteReceiveData data) override;
-  void record_transmission_(uint32_t duration_us);
+  void record_transmission_(uint32_t start_ms, uint32_t duration_us);
 #endif
 
 #ifdef USE_GREE_FEATURE_SWITCH

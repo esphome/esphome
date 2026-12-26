@@ -1431,6 +1431,21 @@ TEST(GreeYAA1FB8, AdvertisesFiveFanSpeedsAndVerticalSwingOnly) {
   EXPECT_FALSE(traits.supports_swing_mode(climate::CLIMATE_SWING_BOTH));
 }
 
+class BlockingTransmitter final : public remote_base::RemoteTransmitterBase {
+ public:
+  explicit BlockingTransmitter(uint32_t block_ms) : RemoteTransmitterBase(nullptr), block_ms_(block_ms) {}
+
+  uint32_t send_count{0};
+
+ protected:
+  void send_internal(uint32_t send_times, uint32_t /*send_wait*/) override {
+    delay(this->block_ms_);
+    this->send_count += send_times;
+  }
+
+  uint32_t block_ms_;
+};
+
 TEST(GreeClimateTest, ReceiverIgnoresFramesImmediatelyAfterTransmit) {
   CapturingTransmitter transmitter;
   GreeClimate device;
@@ -1445,11 +1460,35 @@ TEST(GreeClimateTest, ReceiverIgnoresFramesImmediatelyAfterTransmit) {
   EXPECT_EQ(device.mode, climate::CLIMATE_MODE_HEAT);
   EXPECT_FLOAT_EQ(device.target_temperature, 20.0f);
 
-  // Immediately after transmitting, incoming IR is ignored so self-echoes cannot overwrite state
+  // Immediately after transmitting a 3-message frame, incoming IR is ignored
   device.make_call().perform();
   EXPECT_EQ(transmitter.send_count, 1U);
   const GreeState cool_frame = with_checksum({0x19, 0x08, 0x20, 0x50, 0x00, 0xC0, 0x00, 0x00});
   EXPECT_FALSE(receive(device, GREE_YAA1FB8, cool_frame));
+  EXPECT_EQ(device.mode, climate::CLIMATE_MODE_HEAT);
+  EXPECT_FLOAT_EQ(device.target_temperature, 20.0f);
+
+  // Still ignored after 150 ms (> 100 ms margin, within the full 3-message window)
+  delay(150);
+  EXPECT_FALSE(receive(device, GREE_YAA1FB8, cool_frame));
+  EXPECT_EQ(device.mode, climate::CLIMATE_MODE_HEAT);
+
+  // Accepted once the full calculated window expires
+  delay(400);
+  ASSERT_TRUE(receive(device, GREE_YAA1FB8, cool_frame));
+  EXPECT_EQ(device.mode, climate::CLIMATE_MODE_COOL);
+  EXPECT_FLOAT_EQ(device.target_temperature, 24.0f);
+
+  // Blocking transmitter: perform() already spent the burst time, so only the 100 ms post-send margin remains
+  BlockingTransmitter blocking_tx(600);
+  device.set_transmitter(&blocking_tx);
+  device.make_call().perform();
+  EXPECT_EQ(blocking_tx.send_count, 1U);
+  EXPECT_FALSE(receive(device, GREE_YAA1FB8, heat_frame));
+  delay(50);
+  EXPECT_FALSE(receive(device, GREE_YAA1FB8, heat_frame));
+  delay(60);
+  ASSERT_TRUE(receive(device, GREE_YAA1FB8, heat_frame));
   EXPECT_EQ(device.mode, climate::CLIMATE_MODE_HEAT);
   EXPECT_FLOAT_EQ(device.target_temperature, 20.0f);
 }

@@ -736,10 +736,11 @@ void GreeClimate::transmit_ifeel_report_() {
   GreeProtocol::encode_ifeel_report(transmit.get_data(), temperature);
 #ifdef USE_GREE_RECEIVER
   const uint32_t duration_us = transmit_duration_us(*transmit.get_data());
+  const uint32_t start_ms = millis();
 #endif
   transmit.perform();
 #ifdef USE_GREE_RECEIVER
-  this->record_transmission_(duration_us);
+  this->record_transmission_(start_ms, duration_us);
 #endif
 }
 #endif
@@ -812,17 +813,22 @@ void GreeClimate::transmit_state() {
   GreeProtocol(this->model_).encode(transmit.get_data(), state, second, ifeel_temperature);
 #ifdef USE_GREE_RECEIVER
   const uint32_t duration_us = transmit_duration_us(*transmit.get_data());
+  const uint32_t start_ms = millis();
 #endif
   transmit.perform();
 #ifdef USE_GREE_RECEIVER
-  this->record_transmission_(duration_us);
+  this->record_transmission_(start_ms, duration_us);
 #endif
 }
 
 #ifdef USE_GREE_RECEIVER
-void GreeClimate::record_transmission_(uint32_t duration_us) {
-  this->self_receive_ignore_ms_ = static_cast<uint16_t>(duration_us / 1000U + SELF_RECEIVE_MARGIN_MS);
-  this->last_transmission_ = millis();
+void GreeClimate::record_transmission_(uint32_t start_ms, uint32_t duration_us) {
+  const uint32_t now = millis();
+  const uint32_t duration_ms = (duration_us + 999U) / 1000U;
+  const uint32_t elapsed_ms = now - start_ms;
+  const uint32_t remaining_ms = duration_ms > elapsed_ms ? duration_ms - elapsed_ms : 0;
+  this->self_receive_ignore_ms_ = static_cast<uint16_t>(remaining_ms + SELF_RECEIVE_MARGIN_MS);
+  this->last_transmission_ = now;
   this->has_transmitted_ = true;
 }
 
