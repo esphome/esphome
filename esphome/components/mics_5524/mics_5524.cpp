@@ -112,7 +112,7 @@ void MiCS5524Component::dump_config() {
                 this->sample_interval_);
   LOG_UPDATE_INTERVAL(this);
   LOG_PIN("  Enable pin: ", this->enable_pin_);
-  if (!this->is_vendor_model_()) {
+  if (!this->is_vendor_model_() || this->rl_configured_) {
     ESP_LOGCONFIG(TAG, "  Load resistor: %.1f kOhm", this->rl_);
   }
   if (this->has_reference_()) {
@@ -140,7 +140,8 @@ float MiCS5524Component::sample_voltage_() {
 }
 
 float MiCS5524Component::model_value_(float voltage) {
-  float value = micsmath::air_value_from_voltage(voltage, this->vcc_);
+  float value = this->rl_configured_ ? micsmath::air_value_for_load(voltage, this->vcc_, this->rl_)
+                                     : micsmath::air_value_from_voltage(voltage, this->vcc_);
 #ifdef USE_MICS_5524_DATASHEET
   if (!this->is_vendor_model_())
     value = micsmath::rs_from_voltage(voltage, this->vcc_, this->rl_);

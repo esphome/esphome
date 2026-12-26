@@ -51,13 +51,24 @@ TEST(MicsMath, AirValueIsTheVoltageBelowVcc) {
   // A pin at or below 0 V is disconnected, not a reading of VCC.
   EXPECT_TRUE(std::isnan(air_value_from_voltage(0.0f, 5.0f)));
   EXPECT_TRUE(std::isnan(air_value_from_voltage(-0.1f, 5.0f)));
-  // So is one at or below 5 % of VCC: clean air sits volts above that.
-  EXPECT_TRUE(std::isnan(air_value_from_voltage(0.25f, 5.0f)));
+  // So is one at or below the output of RS = 200 x RL, 25 mV at 5 V: an open input.
+  EXPECT_TRUE(std::isnan(air_value_from_voltage(0.0248f, 5.0f)));
+  // A 10k-load module in clean air sits at 30 - 460 mV (R0 100 kOhm - 1.5 MOhm), so a reading
+  // there is a real measurement - 0.213 V is RS = 225 kOhm - and not a wiring fault.
+  EXPECT_FLOAT_EQ(4.97f, air_value_from_voltage(0.03f, 5.0f));
+  EXPECT_FLOAT_EQ(4.787f, air_value_from_voltage(0.213f, 5.0f));
   EXPECT_FLOAT_EQ(4.74f, air_value_from_voltage(0.26f, 5.0f));
   // The two ends of the vendor range, and the unusable case, one by one.
   EXPECT_FLOAT_EQ(1.0f, ratio_from_air_value(air_value_from_voltage(4.0f, 5.0f), 1.0f));
   EXPECT_FLOAT_EQ(0.0f, ratio_from_air_value(air_value_from_voltage(5.0f, 5.0f), 1.0f));
   EXPECT_TRUE(std::isnan(ratio_from_air_value(air_value_from_voltage(6.0f, 5.0f), 1.0f)));
+}
+
+TEST(MicsMath, BothModelsShareTheWiringFloor) {
+  // The vendor model has no RL, so it uses the datasheet floor: the output of RS = 200 x RL.
+  const float floor = micsmath::datasheet_dead_input_voltage(5.0f);
+  EXPECT_TRUE(std::isnan(air_value_from_voltage(floor, 5.0f)));
+  EXPECT_FALSE(std::isnan(air_value_from_voltage(floor + 0.001f, 5.0f)));
 }
 
 TEST(MicsMath, CalibrationSamplesMustAgree) {
@@ -175,6 +186,21 @@ TEST(MicsMath, DatasheetModelEndToEnd) {
   EXPECT_FLOAT_EQ(0.0f, clamp_ppm(ppm_from_power_law(1.0f, -1.2f, ratio_from_rs(20.0f, 10.0f)), 1.0f, 1000.0f));
   // Half the resistance is ratio 0.5: 2^1.2 = 2.3 ppm.
   EXPECT_NEAR(2.30f, ppm_from_power_law(1.0f, -1.2f, ratio_from_rs(5.0f, 10.0f)), 0.01f);
+}
+
+TEST(MicsMath, TheVendorBoardLoadLeavesTheReadingAsItIs) {
+  // With the DFRobot board's own 91k load the conversion is the plain x = VCC - V_ao.
+  for (float voltage : {0.3f, 1.0f, 2.5f, 4.0f})
+    EXPECT_NEAR(air_value_from_voltage(voltage, 5.0f), air_value_for_load(voltage, 5.0f, VENDOR_LOAD_KOHM), 1e-4f);
+}
+
+TEST(MicsMath, ASmallLoadIsConvertedToTheVendorBoard) {
+  // 6.7k load at 1.2 V: RS = 5 * 6.7 / 1.2 - 6.7 = 21.217k, x = 5 * RS / (RS + 91).
+  EXPECT_NEAR(0.94532f, air_value_for_load(1.2f, 5.0f, 6.7f), 1e-4f);
+  EXPECT_FLOAT_EQ(0.0f, air_value_for_load(5.0f, 5.0f, 6.7f));
+  EXPECT_TRUE(std::isnan(air_value_for_load(0.02f, 5.0f, 6.7f)));
+  EXPECT_TRUE(std::isnan(air_value_for_load(5.1f, 5.0f, 6.7f)));
+  EXPECT_TRUE(std::isnan(air_value_for_load(1.2f, 5.0f, 0.0f)));
 }
 
 }  // namespace esphome::mics_5524::testing
