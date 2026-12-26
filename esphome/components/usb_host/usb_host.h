@@ -287,6 +287,9 @@ class USBHost final : public Component {
   float get_setup_priority() const override { return setup_priority::BUS; }
   void loop() override;
   void setup() override;
+#ifdef USE_USB_HOST_JTAG_PORT
+  void on_powerdown() override;
+#endif
 #ifdef USE_USB_HOST_FULL_SPEED_ONLY
   void dump_config() override;
 #endif
