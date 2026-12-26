@@ -83,7 +83,7 @@ class DeferredOneParameterComponent : public CombinationOneParameterComponent {
 
 class KalmanCombinationComponent final : public CombinationOneParameterComponent {
   // Optional sensor for publishing the current error
-  SUB_SENSOR(std_dev)
+  SUB_SENSORS((std_dev, "Standard Deviation Sensor:"))
 
  public:
   void dump_config() override;

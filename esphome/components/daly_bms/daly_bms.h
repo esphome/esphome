@@ -23,39 +23,22 @@ class DalyBmsComponent final : public PollingComponent, public uart::UARTDevice 
   DalyBmsComponent() = default;
 
 #ifdef USE_SENSOR
-  SUB_SENSOR(voltage)
-  SUB_SENSOR(current)
-  SUB_SENSOR(battery_level)
-  SUB_SENSOR(max_cell_voltage)
-  SUB_SENSOR(max_cell_voltage_number)
-  SUB_SENSOR(min_cell_voltage)
-  SUB_SENSOR(min_cell_voltage_number)
-  SUB_SENSOR(max_temperature)
-  SUB_SENSOR(max_temperature_probe_number)
-  SUB_SENSOR(min_temperature)
-  SUB_SENSOR(min_temperature_probe_number)
-  SUB_SENSOR(remaining_capacity)
-  SUB_SENSOR(cells_number)
-  SUB_SENSOR(temperature_1)
-  SUB_SENSOR(temperature_2)
-  SUB_SENSOR(cell_1_voltage)
-  SUB_SENSOR(cell_2_voltage)
-  SUB_SENSOR(cell_3_voltage)
-  SUB_SENSOR(cell_4_voltage)
-  SUB_SENSOR(cell_5_voltage)
-  SUB_SENSOR(cell_6_voltage)
-  SUB_SENSOR(cell_7_voltage)
-  SUB_SENSOR(cell_8_voltage)
-  SUB_SENSOR(cell_9_voltage)
-  SUB_SENSOR(cell_10_voltage)
-  SUB_SENSOR(cell_11_voltage)
-  SUB_SENSOR(cell_12_voltage)
-  SUB_SENSOR(cell_13_voltage)
-  SUB_SENSOR(cell_14_voltage)
-  SUB_SENSOR(cell_15_voltage)
-  SUB_SENSOR(cell_16_voltage)
-  SUB_SENSOR(cell_17_voltage)
-  SUB_SENSOR(cell_18_voltage)
+  SUB_SENSORS((voltage, "Voltage"), (current, "Current"), (battery_level, "Battery Level"),
+              (max_cell_voltage, "Max Cell Voltage"), (max_cell_voltage_number, "Max Cell Voltage Number"),
+              (min_cell_voltage, "Min Cell Voltage"), (min_cell_voltage_number, "Min Cell Voltage Number"),
+              (max_temperature, "Max Temperature"), (max_temperature_probe_number, "Max Temperature Probe Number"),
+              (min_temperature, "Min Temperature"), (min_temperature_probe_number, "Min Temperature Probe Number"),
+              (remaining_capacity, "Remaining Capacity"), (cells_number, "Cells Number"),
+              (temperature_1, "Temperature 1"), (temperature_2, "Temperature 2"), (cell_1_voltage, "Cell 1 Voltage"),
+              (cell_2_voltage, "Cell 2 Voltage"), (cell_3_voltage, "Cell 3 Voltage"),
+              (cell_4_voltage, "Cell 4 Voltage"), (cell_5_voltage, "Cell 5 Voltage"),
+              (cell_6_voltage, "Cell 6 Voltage"), (cell_7_voltage, "Cell 7 Voltage"),
+              (cell_8_voltage, "Cell 8 Voltage"), (cell_9_voltage, "Cell 9 Voltage"),
+              (cell_10_voltage, "Cell 10 Voltage"), (cell_11_voltage, "Cell 11 Voltage"),
+              (cell_12_voltage, "Cell 12 Voltage"), (cell_13_voltage, "Cell 13 Voltage"),
+              (cell_14_voltage, "Cell 14 Voltage"), (cell_15_voltage, "Cell 15 Voltage"),
+              (cell_16_voltage, "Cell 16 Voltage"), (cell_17_voltage, "Cell 17 Voltage"),
+              (cell_18_voltage, "Cell 18 Voltage"))
 #endif
 
 #ifdef USE_TEXT_SENSOR

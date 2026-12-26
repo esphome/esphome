@@ -9,8 +9,7 @@
 namespace esphome::current_based {
 
 class CurrentBasedCover final : public cover::Cover, public Component {
-  SUB_SENSOR(open)
-  SUB_SENSOR(close)
+  SUB_SENSORS((open, "Open Sensor"), (close, "Close Sensor"))
 
  public:
   void setup() override;

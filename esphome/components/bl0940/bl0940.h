@@ -42,15 +42,9 @@ class BL0940RecalibrateTest;
 
 class BL0940 final : public PollingComponent, public uart::UARTDevice {
  public:
-  // Sensor setters
-  SUB_SENSOR(voltage)
-  SUB_SENSOR(current)
-  SUB_SENSOR(power)  // Power sensor (can be negative for bidirectional)
-  SUB_SENSOR(energy)
-
-  // Temperature sensor setters
-  SUB_SENSOR(internal_temperature)
-  SUB_SENSOR(external_temperature)
+  // Power can be negative (bidirectional)
+  SUB_SENSORS((voltage, "Voltage"), (current, "Current"), (power, "Power"), (energy, "Energy"),
+              (internal_temperature, "Internal temperature"), (external_temperature, "External temperature"))
 
   // Configuration setters
   void set_legacy_mode(bool enable) { this->legacy_mode_enabled_ = enable; }

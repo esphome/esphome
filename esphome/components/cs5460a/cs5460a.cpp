@@ -338,9 +338,7 @@ void CS5460AComponent::dump_config() {
                 pga_gain_ == CS5460A_PGA_GAIN_50X ? LOG_STR_LITERAL("50x") : LOG_STR_LITERAL("10x"), current_gain_,
                 voltage_gain_, current_hpf_ ? LOG_STR_LITERAL("enabled") : LOG_STR_LITERAL("disabled"),
                 voltage_hpf_ ? LOG_STR_LITERAL("enabled") : LOG_STR_LITERAL("disabled"), pulse_energy_wh_);
-  LOG_SENSOR("  ", "Voltage", voltage_sensor_);
-  LOG_SENSOR("  ", "Current", current_sensor_);
-  LOG_SENSOR("  ", "Power", power_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::cs5460a

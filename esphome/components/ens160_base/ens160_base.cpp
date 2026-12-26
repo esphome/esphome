@@ -244,14 +244,8 @@ void ENS160Component::dump_config() {
            this->firmware_ver_build_);
 
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "CO2 Sensor:", this->eco2_sensor_);
-  LOG_SENSOR("  ", "TVOC Sensor:", this->tvoc_sensor_);
-  LOG_SENSOR("  ", "AQI Sensor:", this->aqi_sensor_);
-
-  if (this->temperature_sensor_ != nullptr && this->humidity_sensor_ != nullptr) {
-    LOG_SENSOR("  ", "  Temperature Compensation:", this->temperature_sensor_);
-    LOG_SENSOR("  ", "  Humidity Compensation:", this->humidity_sensor_);
-  } else {
+  LOG_SUB_SENSORS(this);
+  if (this->temperature_sensor_ == nullptr) {
     ESP_LOGCONFIG(TAG, "  Compensation: Not configured");
   }
 }

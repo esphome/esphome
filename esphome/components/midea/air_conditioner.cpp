@@ -155,6 +155,7 @@ void AirConditioner::dump_config() {
              "appliance options.");
   }
   this->dump_traits_(Constants::TAG);
+  this->dump_sub_sensors_(Constants::TAG);
 }
 
 /* ACTIONS */

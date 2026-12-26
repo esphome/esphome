@@ -20,8 +20,7 @@ enum HDC302XPowerMode : uint8_t {
  https://www.ti.com/lit/ds/symlink/hdc3020.pdf
  */
 class HDC302XComponent final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(humidity)
+  SUB_SENSORS((temperature, "Temperature"), (humidity, "Humidity"))
 
  public:
   void setup() override;

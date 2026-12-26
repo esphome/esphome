@@ -35,8 +35,7 @@ void AS3935Component::dump_config() {
   LOG_BINARY_SENSOR("  ", "Thunder alert", this->thunder_alert_binary_sensor_);
 #endif
 #ifdef USE_SENSOR
-  LOG_SENSOR("  ", "Distance", this->distance_sensor_);
-  LOG_SENSOR("  ", "Lightning energy", this->lightning_energy_sensor_);
+  LOG_SUB_SENSORS(this);
 #endif
 }
 

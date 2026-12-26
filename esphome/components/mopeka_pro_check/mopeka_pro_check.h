@@ -25,12 +25,8 @@ enum SensorType {
 enum SensorReadQuality { QUALITY_HIGH = 0x3, QUALITY_MED = 0x2, QUALITY_LOW = 0x1, QUALITY_ZERO = 0x0 };
 
 class MopekaProCheck final : public ble_device_base::ESPBTDeviceListener {
-  SUB_SENSOR(level)
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(battery_level)
-  SUB_SENSOR(distance)
-  SUB_SENSOR(signal_quality)
-  SUB_SENSOR(ignored_reads)
+  SUB_SENSORS((level, "Level"), (temperature, "Temperature"), (battery_level, "Battery Level"),
+              (distance, "Reading Distance"), (signal_quality, "Read Quality"), (ignored_reads, "Ignored Reads"))
 
  public:
   void set_address(uint64_t address) { address_ = address; };

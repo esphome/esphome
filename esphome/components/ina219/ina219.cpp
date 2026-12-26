@@ -136,10 +136,7 @@ void INA219Component::dump_config() {
     return;
   LOG_UPDATE_INTERVAL(this);
 
-  LOG_SENSOR("  ", "Bus Voltage", this->bus_voltage_sensor_);
-  LOG_SENSOR("  ", "Shunt Voltage", this->shunt_voltage_sensor_);
-  LOG_SENSOR("  ", "Current", this->current_sensor_);
-  LOG_SENSOR("  ", "Power", this->power_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void INA219Component::update() {

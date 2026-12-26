@@ -73,4 +73,11 @@ void KMeterISOComponent::update() {
   }
 }
 
+void KMeterISOComponent::dump_config() {
+  ESP_LOGCONFIG(TAG, "KMeterISO:");
+  LOG_I2C_DEVICE(this);
+  LOG_UPDATE_INTERVAL(this);
+  LOG_SUB_SENSORS(this);
+}
+
 }  // namespace esphome::kmeteriso

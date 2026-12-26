@@ -12,8 +12,7 @@
 namespace esphome::sound_level {
 
 class SoundLevelComponent final : public Component {
-  SUB_SENSOR(peak)
-  SUB_SENSOR(rms)
+  SUB_SENSORS((peak, "Peak:"), (rms, "RMS:"))
 
  public:
   void dump_config() override;

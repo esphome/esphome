@@ -54,9 +54,7 @@ enum CS5460APGAGain {
 class CS5460AComponent final : public Component,
                                public spi::SPIDevice<spi::BIT_ORDER_MSB_FIRST, spi::CLOCK_POLARITY_LOW,
                                                      spi::CLOCK_PHASE_LEADING, spi::DATA_RATE_1MHZ> {
-  SUB_SENSOR(current)
-  SUB_SENSOR(voltage)
-  SUB_SENSOR(power)
+  SUB_SENSORS((current, "Current"), (voltage, "Voltage"), (power, "Power"))
 
  public:
   void set_samples(uint32_t samples) { samples_ = samples; }

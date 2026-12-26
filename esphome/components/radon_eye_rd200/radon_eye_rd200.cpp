@@ -171,10 +171,7 @@ void RadonEyeRD200::update() {
   }
 }
 
-void RadonEyeRD200::dump_config() {
-  LOG_SENSOR("  ", "Radon", this->radon_sensor_);
-  LOG_SENSOR("  ", "Radon Long Term", this->radon_long_term_sensor_);
-}
+void RadonEyeRD200::dump_config() { LOG_SUB_SENSORS(this); }
 
 RadonEyeRD200::RadonEyeRD200() : PollingComponent(10000) {}
 

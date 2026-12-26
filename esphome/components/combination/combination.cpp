@@ -58,9 +58,7 @@ void KalmanCombinationComponent::dump_config() {
   this->log_config_(LOG_STR("kalman"));
   ESP_LOGCONFIG(TAG, "  Update variance: %f per ms", this->update_variance_value_);
 
-  if (this->std_dev_sensor_ != nullptr) {
-    LOG_SENSOR("  ", "Standard Deviation Sensor:", this->std_dev_sensor_);
-  }
+  LOG_SUB_SENSORS(this);
 }
 
 void KalmanCombinationComponent::setup() {

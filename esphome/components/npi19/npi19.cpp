@@ -24,8 +24,7 @@ void NPI19Component::dump_config() {
   ESP_LOGCONFIG(TAG, "NPI19:");
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Raw Pressure", this->raw_pressure_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 i2c::ErrorCode NPI19Component::read_(uint16_t &raw_temperature, uint16_t &raw_pressure) {

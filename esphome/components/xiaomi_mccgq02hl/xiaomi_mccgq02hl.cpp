@@ -40,7 +40,7 @@ void XiaomiMCCGQ02HL::dump_child_config() {
                 ble_device_base::format_address_to(mac_buf, this->address_));
   LOG_BINARY_SENSOR("  ", "Opening", this);
   LOG_BINARY_SENSOR("  ", "Light", this->light_binary_sensor_);
-  LOG_SENSOR("  ", "Battery Level", this->battery_level_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void XiaomiMCCGQ02HL::set_bindkey(const char *bindkey) { parse_hex(bindkey, this->bindkey_, sizeof(this->bindkey_)); }

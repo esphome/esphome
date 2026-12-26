@@ -19,26 +19,7 @@ void PMSX003Component::setup() {}
 
 void PMSX003Component::dump_config() {
   ESP_LOGCONFIG(TAG, "PMSX003:");
-  LOG_SENSOR("  ", "PM1.0STD", this->pm_1_0_std_sensor_);
-  LOG_SENSOR("  ", "PM2.5STD", this->pm_2_5_std_sensor_);
-  LOG_SENSOR("  ", "PM10.0STD", this->pm_10_0_std_sensor_);
-
-  LOG_SENSOR("  ", "PM1.0", this->pm_1_0_sensor_);
-  LOG_SENSOR("  ", "PM2.5", this->pm_2_5_sensor_);
-  LOG_SENSOR("  ", "PM10.0", this->pm_10_0_sensor_);
-
-  LOG_SENSOR("  ", "PM0.3um", this->pm_0_3um_sensor_);
-  LOG_SENSOR("  ", "PM0.5um", this->pm_0_5um_sensor_);
-  LOG_SENSOR("  ", "PM1.0um", this->pm_1_0um_sensor_);
-  LOG_SENSOR("  ", "PM2.5um", this->pm_2_5um_sensor_);
-  LOG_SENSOR("  ", "PM5.0um", this->pm_5_0um_sensor_);
-  LOG_SENSOR("  ", "PM10.0um", this->pm_10_0um_sensor_);
-
-  LOG_SENSOR("  ", "Formaldehyde", this->formaldehyde_sensor_);
-
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
-
+  LOG_SUB_SENSORS(this);
   if (this->update_interval_ <= STABILISING_MS) {
     ESP_LOGCONFIG(TAG, "  Mode: active continuous (sensor default)");
   } else {

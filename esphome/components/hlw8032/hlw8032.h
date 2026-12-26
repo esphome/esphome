@@ -14,11 +14,8 @@ static constexpr uint8_t FRAME_SIZE = 23;
 static constexpr uint32_t NO_CURRENT_REG = UINT32_MAX;
 
 class HLW8032Component final : public Component, public uart::UARTDevice {
-  SUB_SENSOR(voltage)
-  SUB_SENSOR(current)
-  SUB_SENSOR(power)
-  SUB_SENSOR(apparent_power)
-  SUB_SENSOR(power_factor)
+  SUB_SENSORS((voltage, "Voltage"), (current, "Current"), (power, "Power"), (apparent_power, "Apparent Power"),
+              (power_factor, "Power Factor"))
 
  public:
   HLW8032Component(float voltage_divider, float current_multiplier)

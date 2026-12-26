@@ -7,13 +7,8 @@
 namespace esphome::sm300d2 {
 
 class SM300D2Sensor final : public PollingComponent, public uart::UARTDevice {
-  SUB_SENSOR(co2)
-  SUB_SENSOR(formaldehyde)
-  SUB_SENSOR(tvoc)
-  SUB_SENSOR(pm_2_5)
-  SUB_SENSOR(pm_10_0)
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(humidity)
+  SUB_SENSORS((co2, "CO2"), (formaldehyde, "Formaldehyde"), (tvoc, "TVOC"), (pm_2_5, "PM2.5"), (pm_10_0, "PM10"),
+              (temperature, "Temperature"), (humidity, "Humidity"))
 
  public:
   void update() override;

@@ -17,7 +17,7 @@ void XiaomiRTCGQ02LM::dump_config() {
   LOG_BINARY_SENSOR("  ", "Button", this->button_binary_sensor_);
 #endif
 #ifdef USE_SENSOR
-  LOG_SENSOR("  ", "Battery Level", this->battery_level_sensor_);
+  LOG_SUB_SENSORS(this);
 #endif
 }
 

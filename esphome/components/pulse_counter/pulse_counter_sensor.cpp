@@ -238,6 +238,7 @@ void PulseCounterSensor::dump_config() {
                 LOG_STR_ARG(EdgeModeStrings::get_log_str(this->storage_.falling_edge_mode, 0)),
                 this->storage_.filter_us);
   LOG_UPDATE_INTERVAL(this);
+  LOG_SUB_SENSORS(this);
 }
 
 void PulseCounterSensor::update() {

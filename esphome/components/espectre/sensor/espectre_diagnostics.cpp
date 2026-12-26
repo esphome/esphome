@@ -30,14 +30,7 @@ void DiagnosticsUpdater::update() {
 void DiagnosticsUpdater::dump_config() {
   ESP_LOGCONFIG(TAG, "ESPectre diagnostics:");
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Generator rate", this->generator_rate_sensor_);
-  LOG_SENSOR("  ", "Traffic TX rate", this->traffic_tx_rate_sensor_);
-  LOG_SENSOR("  ", "Traffic RX rate", this->traffic_rx_rate_sensor_);
-  LOG_SENSOR("  ", "CSI callback rate", this->csi_callback_rate_sensor_);
-  LOG_SENSOR("  ", "CSI accepted rate", this->csi_accepted_rate_sensor_);
-  LOG_SENSOR("  ", "CSI missing slot rate", this->csi_missing_slot_rate_sensor_);
-  LOG_SENSOR("  ", "CSI excess rate", this->csi_excess_rate_sensor_);
-  LOG_SENSOR("  ", "CSI occupancy", this->csi_occupancy_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::espectre

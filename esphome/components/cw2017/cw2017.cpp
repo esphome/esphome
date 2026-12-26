@@ -184,8 +184,7 @@ void CW2017::dump_config() {
   ESP_LOGCONFIG(TAG, "CW2017:");
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Battery Level", this->battery_level_sensor_);
-  LOG_SENSOR("  ", "Battery Voltage", this->battery_voltage_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::cw2017
