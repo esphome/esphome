@@ -145,6 +145,16 @@ def _has_ipv4_address(config: ConfigType) -> bool:
     return any(addr.version == 4 for addr in config[CONF_ADDRESSES])
 
 
+def _require_ipv4_for_ipv4_addresses(config: ConfigType) -> ConfigType:
+    # The default listen address means "any", and needs no IPv4 when IPv4 is off
+    listen = config[CONF_LISTEN_ADDRESS]
+    if _has_ipv4_address(config) or (
+        listen.version == 4 and str(listen) != "255.255.255.255"
+    ):
+        network.require_ipv4("udp")(config)
+    return config
+
+
 def _consume_udp_sockets(config: ConfigType) -> ConfigType:
     """Reserve the listen socket plus one send socket per address family in use."""
     from esphome.components import socket
@@ -183,7 +193,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(RELOCATED),
     _consume_udp_sockets,
-    network.require_ipv4("udp"),
+    _require_ipv4_for_ipv4_addresses,
     _require_ipv6_for_ipv6_addresses,
 )
 

@@ -28,6 +28,7 @@ void UDPComponent::setup() {
   }
   // set up broadcast socket
   if (this->should_broadcast_) {
+#if USE_NETWORK_IPV4
 #ifdef USE_UDP_IPV6_SEND
     if (this->ipv4_send_)
 #endif
@@ -49,6 +50,7 @@ void UDPComponent::setup() {
         this->status_set_warning(LOG_STR("Socket unable to set broadcast"));
       }
     }
+#endif  // USE_NETWORK_IPV4
 #ifdef USE_UDP_IPV6_SEND
     if (this->ipv6_send_) {
       this->send_socket_v6_ = socket::socket_udp_send(AF_INET6, IPPROTO_IP);
@@ -95,10 +97,13 @@ void UDPComponent::setup() {
         ESP_LOGW(TAG, "Failed to clear IPV6_V6ONLY: errno %d", errno);
         this->status_set_warning(LOG_STR("IPv4 datagrams may not be received"));
       }
-#else
+#elif USE_NETWORK_IPV4
       // Must stay IPv4: raw lwIP can have USE_NETWORK_IPV6 without IPv6 sockets
       server_len = socket::set_sockaddr((struct sockaddr *) &server, sizeof(server), "0.0.0.0", this->listen_port_);
       this->listen_socket_ = socket::socket_udp_loop_monitored(AF_INET, IPPROTO_IP);
+#else
+      // Python validation rejects IPv4 off without IPv6 sockets; keep the compiler's flow analysis happy
+      server_len = 0;
 #endif
     }
     if (this->listen_socket_ == nullptr) {
@@ -312,11 +317,20 @@ bool UDPComponent::send_packet(const uint8_t *data, size_t size) {
       continue;
     }
 #endif
+#if USE_NETWORK_IPV4
     socket::UDPSendSocket *sock = v6 ? this->send_socket_v6_.get() : this->broadcast_socket_.get();
     socklen_t sockaddr_size = v6 ? sizeof(sockaddr_in6) : sizeof(sockaddr_in);
 #else
+    socket::UDPSendSocket *sock = this->send_socket_v6_.get();
+    socklen_t sockaddr_size = sizeof(sockaddr_in6);
+#endif
+#elif USE_NETWORK_IPV4
     socket::UDPSendSocket *sock = this->broadcast_socket_.get();
     socklen_t sockaddr_size = sizeof(sockaddr_in);
+#else
+    // IPv4 off without IPv6 sending: validation leaves no address to send to
+    socket::UDPSendSocket *sock = nullptr;
+    socklen_t sockaddr_size = 0;
 #endif
     if (sock == nullptr) {
       ESP_LOGW(TAG, "Broadcast socket not initialized");
