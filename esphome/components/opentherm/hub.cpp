@@ -154,7 +154,7 @@ void OpenthermHub::restore_switches() { OPENTHERM_SWITCH_LIST(OPENTHERM_RESTORE_
 #endif
 
 void OpenthermHub::setup() {
-  this->opentherm_ = make_unique<OpenTherm>(this->in_pin_, this->out_pin_);
+  this->opentherm_ = make_unique<OpenThermPolling>(this->in_pin_, this->out_pin_);
   if (!this->opentherm_->initialize()) {
     ESP_LOGE(TAG, "Failed to initialize OpenTherm protocol. See previous log messages for details.");
     this->mark_failed();
