@@ -42,6 +42,8 @@ TYPE_FILESYSTEM = "filesystem"
 # Local file paths, git shorthands and http(s):// URLs that point at a model
 # file share this suffix; every other remote source is a JSON manifest.
 MODEL_SUFFIX = ".tflite"
+# A URL with one of these is the model itself: TFLite or ESP-DL
+MODEL_URL_SUFFIXES = (MODEL_SUFFIX, ".espdl")
 
 # Shorthand schemes understood by esphome.git.GitFile.from_shorthand.
 GIT_SHORTHANDS = ("codeberg://", "github://", "gitlab://")
@@ -75,7 +77,7 @@ def _cache_dir(url: str) -> Path:
 
 def _is_model_url(url: str) -> bool:
     """Whether the URL path (ignoring any query string) points at a model file."""
-    return urlparse(url).path.lower().endswith(MODEL_SUFFIX)
+    return urlparse(url).path.lower().endswith(MODEL_URL_SUFFIXES)
 
 
 def _git_model_path(config: ConfigType) -> Path:
@@ -125,7 +127,8 @@ def _http_model_path(url: str) -> Path:
             manifest = json.loads(manifest_contents)
         except ValueError as err:
             raise cv.Invalid(
-                f"{url} is neither a {MODEL_SUFFIX} file nor a JSON manifest: {err}"
+                f"{url} is neither a model file ({', '.join(MODEL_URL_SUFFIXES)}) "
+                f"nor a JSON manifest: {err}"
             ) from err
         if not isinstance(manifest, dict):
             raise cv.Invalid(f"Manifest at {url} must be a JSON object")

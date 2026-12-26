@@ -212,7 +212,7 @@ def test_http_manifest_with_invalid_json_is_reported(tmp_path, monkeypatch):
         _fake_download({"manifest.json": b"<html>not a manifest</html>"}),
     )
 
-    with pytest.raises(cv.Invalid, match="neither a .tflite file nor a JSON manifest"):
+    with pytest.raises(cv.Invalid, match="nor a JSON manifest"):
         model_source.MODEL_SOURCE_SCHEMA("https://example.com/model")
 
 
@@ -379,3 +379,18 @@ def test_resolved_model_cache_is_dropped_by_core_reset(tmp_path, monkeypatch):
     assert model_source.resolve_model_source(config)[1] == b"MODEL"
 
     assert len(calls) == 2
+
+
+def test_espdl_url_is_downloaded_as_a_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An ESP-DL model URL is the model itself, not a manifest."""
+    url = "https://example.com/models/digit.espdl"
+    download = _fake_download({"digit.espdl": b"EDL2"})
+    monkeypatch.setattr(model_source, "_cache_dir", lambda _: tmp_path)
+    monkeypatch.setattr("esphome.external_files.download_content", download)
+
+    config = {CONF_MODEL: model_source.MODEL_SOURCE_SCHEMA(url)}
+
+    assert model_source.resolve_model_source(config)[1] == b"EDL2"
+    assert model_source.resolve_model_manifest(config) is None
