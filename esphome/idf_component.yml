@@ -157,6 +157,12 @@ dependencies:
     version: 0.4.9
   esphome/libsodium:
     version: 1.10021.12
+  # For tsdb's headers in clang-tidy, which never runs the to_code() that adds
+  # it. Keep in sync with esphome/components/tsdb/__init__.py
+  zakery292/esp_tsdb:
+    version: 2.4.4
+    rules:
+      - if: "$ESPHOME_ARDUINO_COMPONENT == 0"
 # arduino-esp32 declares espressif/libsodium, which cannot share a build with
 # esphome/libsodium
 overrides:
