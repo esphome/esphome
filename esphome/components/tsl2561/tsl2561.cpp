@@ -83,7 +83,7 @@ float TSL2561Sensor::calculate_lx_(uint16_t ch0, uint16_t ch1) {
     } else if (ratio < 0.65f) {
       return 0.0229f * d0 - 0.0291f * d1;
     } else if (ratio < 0.80f) {
-      return 0.0157f * d0 - 0.0153f * d1;
+      return 0.0157f * d0 - 0.0180f * d1;
     } else if (ratio < 1.30f) {
       return 0.00338f * d0 - 0.00260f * d1;
     }
