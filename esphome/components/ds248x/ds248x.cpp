@@ -240,6 +240,20 @@ bool DS248xComponent::ow_reset(bool &presence) {
   if (!this->set_read_pointer_(DS248X_POINTER_STATUS))
     return false;
 
+  uint8_t status;
+  if (this->read(&status, 1) != i2c::ERROR_OK) {
+    ESP_LOGW(TAG, "ow_reset: read status failed");
+    return false;
+  }
+
+  // Only Write Configuration clears RST, so the chip lost its configuration and channel, e.g. in a supply dip
+  if (status & DS248X_STATUS_RST) {
+    ESP_LOGW(TAG, "Chip was reset unexpectedly, configuring it again");
+    const uint8_t channel = this->current_channel_;
+    if (!this->recover_() || !this->select_channel(channel))
+      return false;
+  }
+
   uint8_t cmd = DS248X_COMMAND_RESETWIRE;
   if (this->write(&cmd, 1) != i2c::ERROR_OK)
     return false;
@@ -249,7 +263,6 @@ bool DS248xComponent::ow_reset(bool &presence) {
     return false;
   }
 
-  uint8_t status;
   if (this->read(&status, 1) != i2c::ERROR_OK) {
     ESP_LOGW(TAG, "ow_reset: read status failed");
     return false;
