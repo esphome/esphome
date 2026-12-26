@@ -54,20 +54,58 @@ __attribute__((noinline, cold)) void *callback_manager_grow(void *data, uint16_t
   return new_data;
 }
 
-__attribute__((noinline, cold)) void callback_block_append(CallbackBlockHeader *&block, const void *entry,
-                                                           size_t elem_size) {
-  const uint16_t size = block ? block->size : 0;
-  ESPHOME_DEBUG_ASSERT(size < UINT16_MAX);
-  auto *grown =
-      static_cast<CallbackBlockHeader *>(::operator new(sizeof(CallbackBlockHeader) + (size + 1) * elem_size));
-  auto *entries = reinterpret_cast<uint8_t *>(grown + 1);
-  if (block) {
-    __builtin_memcpy(entries, block + 1, size * elem_size);
-    ::operator delete(block);
+// One Callback: its function and context. LazyCallbackManager asserts the size.
+static constexpr size_t CALLBACK_SIZE = 2 * sizeof(void *);
+
+/// A new heap block: the callbacks of `block` (may be null), then `count` more. Frees neither source.
+__attribute__((noinline, cold)) static CallbackBlockHeader *copy_callback_block(const CallbackBlockHeader *block,
+                                                                                const void *callbacks, size_t count) {
+  const uint32_t size = block ? block->size() : 0;
+  ESPHOME_DEBUG_ASSERT(size + count < CallbackBlockHeader::FLASH);
+  auto *copy =
+      static_cast<CallbackBlockHeader *>(::operator new(sizeof(CallbackBlockHeader) + (size + count) * CALLBACK_SIZE));
+  auto *dest = reinterpret_cast<uint8_t *>(copy + 1);
+  if (block)
+    progmem_memcpy(dest, block + 1, size * CALLBACK_SIZE);
+  progmem_memcpy(dest + size * CALLBACK_SIZE, callbacks, count * CALLBACK_SIZE);
+  copy->size_and_flag = size + count;
+  return copy;
+}
+
+__attribute__((noinline, cold)) void callback_block_append(CallbackBlockHeader *&block, const void *callbacks,
+                                                           size_t count) {
+  CallbackBlockHeader *old = block;
+  block = copy_callback_block(old, callbacks, count);
+  if (old && !old->is_flash())
+    ::operator delete(old);
+}
+
+/// Install `flash_block`, keeping callbacks the manager already has after it.
+static void install_flash_block(CallbackBlockHeader *&manager_block, const CallbackBlockHeader *flash_block) {
+  CallbackBlockHeader *heap_block = manager_block;
+  if (heap_block == nullptr) {
+    manager_block = const_cast<CallbackBlockHeader *>(flash_block);  // FLASH marks it as never written or freed
+    return;
   }
-  __builtin_memcpy(entries + size * elem_size, entry, elem_size);
-  grown->size = size + 1;
-  block = grown;
+  // Added by an external component's generated code; each manager has only one flash block
+  ESPHOME_DEBUG_ASSERT(!heap_block->is_flash());
+  manager_block = copy_callback_block(flash_block, heap_block + 1, heap_block->size());
+  ::operator delete(heap_block);
+}
+
+/// The record after `record`, which follows its callbacks.
+static const FlashCallbackRecordHead *next_record(const FlashCallbackRecordHead *record) {
+  const auto *callbacks = reinterpret_cast<const uint8_t *>(record + 1);
+  return reinterpret_cast<const FlashCallbackRecordHead *>(callbacks + record->header.size() * CALLBACK_SIZE);
+}
+
+__attribute__((cold)) void install_flash_callbacks(const void *records, size_t count) {
+  const auto *record = static_cast<const FlashCallbackRecordHead *>(records);
+  for (size_t i = 0; i < count; i++) {
+    // A LazyCallbackManager is only its block pointer
+    install_flash_block(*static_cast<CallbackBlockHeader **>(record->manager), &record->header);
+    record = next_record(record);
+  }
 }
 
 static const uint16_t CRC16_A001_LE_LUT_L[] PROGMEM = {0x0000, 0xc0c1, 0xc181, 0x0140, 0xc301, 0x03c0, 0x0280, 0xc241,

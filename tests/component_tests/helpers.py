@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import re
 
+from esphome import codegen as cg
 from esphome.config import Config
 from esphome.const import CONF_ID
 from esphome.core import ID
-from esphome.types import ConfigType
+from esphome.types import ConfigType, TemplateArgsType
 from tests.testing_helpers import get_define_value  # noqa: F401  # re-exported for the component tests
 
 INTERNAL_BIT = 1 << 24
@@ -126,3 +127,35 @@ def uart_full_config(
         full.declare_ids.append((uart_conf[CONF_ID], ["uart", index, CONF_ID]))
     full.update(domains)
     return full
+
+
+def listener_blocks(main_cpp: str) -> str:
+    """The flash listener blocks of ``main_cpp`` with whitespace collapsed; they must exist."""
+    text = " ".join(main_cpp.split())
+    # The table's name gets a numbered suffix when a config id takes it, so find it by its declaration
+    marker = "ESPHOME_FLASH_CONSTINIT static const struct {"
+    assert marker in text, "no flash listener blocks"
+    start = text.index(marker)
+    return text[start : text.index("esphome::install_flash_callbacks(", start)]
+
+
+def listener_record(blocks: str, entity: str, member: str) -> str:
+    """The entries of ``entity``'s ``member`` record in ``blocks`` from ``listener_blocks``."""
+    marker = f"__{entity}__pstorage))->{member}"
+    assert marker in blocks, f"no {member} record for {entity}"
+    start = blocks.index(marker)
+    # A record ends its last entry, its entry list and itself together
+    return blocks[start : blocks.index("}}}", start) + 3]
+
+
+KEY_ENTITY = cg.esphome_ns.namespace("keys").class_("Key")
+
+
+def static_key(name: str) -> cg.MockObj:
+    """A test entity made with ``cg.new_Pvariable``, as an entity with listeners must be."""
+    return cg.new_Pvariable(ID(name, is_declaration=True, type=KEY_ENTITY))
+
+
+def key_listeners(params: TemplateArgsType | None = None) -> cg.EntityListeners:
+    """Listeners on the ``press_callback_`` of a test entity type."""
+    return cg.EntityListeners(KEY_ENTITY, "press_callback_", params or [])

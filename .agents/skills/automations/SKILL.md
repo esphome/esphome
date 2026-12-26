@@ -85,6 +85,15 @@ automation.CallbackAutomation(
 )
 ```
 
+To keep an entity's listeners in flash, pass a `cg.EntityListeners` for its `LazyCallbackManager` member in place of
+the method name, and declare `ESPHOME_FRIEND_GENERATED_SETUP;` in the entity class:
+```python
+PRESS_LISTENERS = cg.EntityListeners(Button, "press_callback_", [])
+CALLBACKS = (automation.CallbackAutomation(CONF_ON_PRESS, PRESS_LISTENERS),)
+# May run before the listening component's setup(), so the method checks is_ready()
+PRESS_LISTENERS.register(button, method=(var, MyComponent, "on_press_"), follower=True)
+```
+
 **C++: no trigger class needed.** The registration method must be a template, so a lambda or forwarder
 struct is stored without the heap:
 ```cpp

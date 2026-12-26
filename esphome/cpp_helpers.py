@@ -2,7 +2,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable, Hashable, Mapping
 from dataclasses import dataclass, field
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from esphome.const import (
     CONF_ID,
@@ -23,24 +23,37 @@ from esphome.core import (
 from esphome.coroutine import FakeAwaitable
 from esphome.cpp_generator import (
     AFTER_ALL_JOBS,
+    ArrayInitializer,
     AssignmentExpression,
     BinOpExpression,
     HexIntLiteral,
     MockObj,
+    MockObjClass,
+    RawExpression,
     RawStatement,
     Statement,
+    StaticCastExpression,
+    UnaryOpExpression,
     add,
     add_define,
     add_global,
     define_function,
+    defined_values,
     get_variable,
+    is_static_pointer,
     new_Pvariable,
+    new_static_function,
+    no_static_address_error,
     progmem_lookup_table,
     register_indexed_string,
+    require_static_address,
+    safe_exp,
     statement,
     static_function,
+    static_pointer_address,
+    unique_global_id,
 )
-from esphome.cpp_types import App
+from esphome.cpp_types import App, void
 from esphome.types import (
     ConfigFragmentType,
     ConfigType,
@@ -451,6 +464,215 @@ class HubFunction:
         for key, state in states.items():
             if (var := await sub_entities(key, None)) is not None:
                 self.add(hub, parent_ref(var).publish_state(state))
+
+
+_ENTITY_LISTENERS_DOMAIN = "entity_listeners"
+
+
+class _ListenerEntry(NamedTuple):
+    listeners: "EntityListeners"
+    entity: MockObj
+    entry: ArrayInitializer
+    # Runs after the entries without this flag
+    follower: bool
+
+
+@dataclass
+class _EntityListenersData:
+    entries: list[_ListenerEntry] = field(default_factory=list)
+    # Generated statements that must run once the blocks are installed
+    after_install: list[Statement] = field(default_factory=list)
+    emitted: bool = False
+
+
+_entity_listeners_data = core_data_accessor(
+    _ENTITY_LISTENERS_DOMAIN, _EntityListenersData
+)
+
+
+def _open_listeners_data(what: str) -> _EntityListenersData:
+    data = _entity_listeners_data()
+    if data.emitted:
+        raise ValueError(
+            f"{what} added after the blocks were emitted; add it from to_code"
+        )
+    if not data.entries and not data.after_install:
+        CORE.add_job(_emit_entity_listeners)
+    return data
+
+
+def add_after_listener_install(expression: Expression | Statement) -> None:
+    """Emit ``expression``, such as an initial publish the listeners must see, after the listeners are installed."""
+    _open_listeners_data(str(expression)).after_install.append(statement(expression))
+
+
+_FLASH_FLAG = MockObj("esphome::CallbackBlockHeader::FLASH")
+_FLASH_RECORD = MockObj("esphome::FlashCallbackRecord")
+
+
+class EntityListeners:
+    """The compile-time listeners of one ``LazyCallbackManager`` member, one flash block per entity.
+
+    With ``member_without=(define, member)`` they go to ``member`` when ``define`` is not set.
+    """
+
+    def __init__(
+        self,
+        entity_type: MockObjClass,
+        member: str,
+        parameters: TemplateArgsType,
+        *,
+        member_without: tuple[str, str] | None = None,
+    ) -> None:
+        self.entity_type = entity_type
+        self._member = member
+        self._member_without = member_without
+        # Every parameter in order as (type, name)
+        self.parameters: TemplateArgsType = [
+            (type_, _arg(arg)) for type_, arg in parameters
+        ]
+
+    def __repr__(self) -> str:
+        return f"EntityListeners '{self.entity_type}::{self._member}'"
+
+    def resolve_member(self) -> str:
+        """The member the listeners go to with the defines set so far."""
+        if self._member_without is None:
+            return self._member
+        define, member = self._member_without
+        return self._member if define in defined_values() else member
+
+    def param(self, name: str) -> MockObj:
+        """The parameter ``name``, for use in a call passed to ``register``."""
+        arg = _arg(name)
+        if arg not in (param for _, param in self.parameters):
+            raise ValueError(f"{self!r} has no parameter '{name}'")
+        return MockObj(arg)
+
+    def register(
+        self,
+        entity: MockObj,
+        call: Expression | Statement | None = None,
+        *,
+        method: tuple[MockObj, MockObjClass, str] | None = None,
+        follower: bool = False,
+    ) -> None:
+        """Run ``call`` (built with ``parent_ref`` and ``param()``) or ``method=(obj, Class, "name")``.
+
+        A ``follower`` runs after every other listener of the entity, as one added in ``setup()`` would.
+        """
+        if (call is None) == (method is None):
+            raise ValueError(f"{self!r}: give one of call and method")
+        entry = (
+            self._call_entry(entity, call)
+            if method is None
+            else self._method_entry(*method)
+        )
+        self._add_entry(entity, entry, follower)
+
+    def add_callback(self, entity: MockObj, function: Expression) -> None:
+        """Call the static ``function``, whose parameters are as ``_apply_params`` gives them."""
+        self._add_entry(entity, self._function_entry(function), False)
+
+    def _method_entry(
+        self, obj: MockObj, class_: MockObjClass, method: str
+    ) -> ArrayInitializer:
+        """Call ``class_::method`` of ``obj``; every ``obj`` shares one function."""
+        address = require_static_address(obj, "to be a listener; pass a call instead")
+        member = UnaryOpExpression("&", getattr(MockObj(class_, "::"), method))
+        thunk = MockObj("esphome::callback_method_thunk").template(
+            class_, member, *self._types
+        )
+        ctx = StaticCastExpression(class_.operator("ptr"), RawExpression(address))
+        return ArrayInitializer(UnaryOpExpression("&", thunk), ctx)
+
+    @property
+    def _types(self) -> list[SafeExpType]:
+        return [type_ for type_, _ in self.parameters]
+
+    def _function_entry(self, function: Expression) -> ArrayInitializer:
+        thunk = MockObj("esphome::callback_function_thunk").template(*self._types)
+        typed = StaticCastExpression(
+            MockObj("esphome::callback_function_t").template(*self._types),
+            UnaryOpExpression("&", function),
+        )
+        ctx = MockObj("reinterpret_cast").template(void.operator("ptr"))(typed)
+        return ArrayInitializer(UnaryOpExpression("&", thunk), ctx)
+
+    def _call_entry(
+        self, entity: MockObj, call: Expression | Statement
+    ) -> ArrayInitializer:
+        from esphome.automation import _apply_params
+
+        # Never shared: a lambda in the call may keep static state
+        function = new_static_function(
+            f"esphome__{entity}__listener",
+            void,
+            _apply_params(self.parameters),
+            [statement(call)],
+        )
+        return self._function_entry(function)
+
+    def _add_entry(
+        self, entity: MockObj, entry: ArrayInitializer, follower: bool
+    ) -> None:
+        # A LatePvariable has no address until it is defined
+        if not is_static_pointer(entity):
+            require_static_address(entity, "to have listeners")
+        _open_listeners_data(f"{self!r}: listener for {entity}").entries.append(
+            _ListenerEntry(self, entity, entry, follower)
+        )
+
+
+@coroutine_with_priority(AFTER_ALL_JOBS)
+async def _emit_entity_listeners() -> None:
+    """Emit and install the listener blocks, then the statements that must run after."""
+    data = _entity_listeners_data()
+    data.emitted = True
+    if data.entries:
+        _emit_blocks(data)
+    for after in data.after_install:
+        add(after)
+
+
+def _emit_blocks(data: _EntityListenersData) -> None:
+    blocks: dict[tuple[str, str], tuple[EntityListeners, list[ArrayInitializer]]] = {}
+    # Stable, so each group keeps the order added
+    for entry in sorted(data.entries, key=lambda entry: entry.follower):
+        member = entry.listeners.resolve_member()
+        # A cg.Pvariable alias has the address of the object it names
+        if (address := static_pointer_address(entry.entity)) is None:
+            raise no_static_address_error(entry.entity)
+        _, entries = blocks.setdefault((address, member), (entry.listeners, []))
+        entries.append(entry.entry)
+    records: list[tuple[MockObj, ArrayInitializer]] = []
+    for (address, member), (listeners, entries) in blocks.items():
+        owner = StaticCastExpression(
+            listeners.entity_type.operator("ptr"), RawExpression(address)
+        )
+        manager = UnaryOpExpression("&", getattr(MockObj(owner, "->"), member))
+        record = ArrayInitializer(
+            manager,
+            ArrayInitializer(BinOpExpression(_FLASH_FLAG, "|", len(entries))),
+            ArrayInitializer(*entries),
+        )
+        types = ", ".join(str(safe_exp(type_)) for type_, _ in listeners.parameters)
+        type_ = _FLASH_RECORD.template(RawExpression(f"void({types})"), len(entries))
+        records.append((type_, record))
+    # Local to setup(), a friend of the entity types. A config id can already have the plain name
+    name = unique_global_id("esphome__listener_blocks", None).id
+    members = " ".join(f"{t} r{i};" for i, (t, _) in enumerate(records))
+    initializer = ArrayInitializer(*(r for _, r in records))
+    add(
+        RawStatement(
+            f"ESPHOME_FLASH_CONSTINIT static const struct {{ {members} }} {name} PROGMEM = {initializer};"
+        )
+    )
+    add(
+        MockObj("esphome::install_flash_callbacks")(
+            UnaryOpExpression("&", MockObj(name)), len(records)
+        )
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
