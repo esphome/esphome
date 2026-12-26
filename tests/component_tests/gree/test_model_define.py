@@ -16,8 +16,17 @@ def test_yaw1f_model_emits_its_define(
     assert "USE_GREE_YAW1F" in {define.name for define in CORE.defines}
 
 
+def test_yag1fb3_model_emits_its_define(
+    generate_main: Callable[[Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    generate_main(component_config_path("yag1fb3.yaml"))
+    assert "USE_GREE_YAG1FB3" in {define.name for define in CORE.defines}
+
+
 @pytest.mark.parametrize(
-    "define", ["USE_GREE_YAW1F", "USE_GREE_YAA1FB8", "USE_GREE_IFEEL"]
+    "define",
+    ["USE_GREE_YAW1F", "USE_GREE_YAA1FB8", "USE_GREE_YAG1FB3", "USE_GREE_IFEEL"],
 )
 def test_other_models_leave_the_define_out(
     generate_main: Callable[[Path], str],

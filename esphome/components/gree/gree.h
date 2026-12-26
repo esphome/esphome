@@ -12,8 +12,9 @@ namespace esphome::gree {
 
 // Values for GREE IR Controllers
 // Temperature
-static constexpr uint8_t GREE_TEMP_MIN = 16;  // Celsius
-static constexpr uint8_t GREE_TEMP_MAX = 30;  // Celsius
+static constexpr uint8_t GREE_TEMP_MIN = 16;     // Celsius
+static constexpr uint8_t GREE_TEMP_MAX = 30;     // Celsius
+static constexpr uint8_t GREE_LOW_TEMP_MIN = 8;  // Celsius (YAG1FB3 burst 3)
 
 // Modes
 static constexpr uint8_t GREE_MODE_AUTO = 0x00;
@@ -115,6 +116,9 @@ static constexpr uint8_t GREE_PRESET_NONE = 0x00;
 static constexpr uint8_t GREE_PRESET_SLEEP = 0x01;
 static constexpr uint8_t GREE_PRESET_SLEEP_BIT = 0x80;
 
+// ECO preset bit in byte 7 bit 2 when in COOL mode on YAG1FB3
+static constexpr uint8_t GREE_ECO_BIT = 0x04;
+
 // Model codes
 enum Model : uint8_t {
   GREE_GENERIC,
@@ -126,7 +130,8 @@ enum Model : uint8_t {
   GREE_YX1FF,
   GREE_YAG,
   GREE_YAW1F,
-  GREE_YAA1FB8
+  GREE_YAA1FB8,
+  GREE_YAG1FB3,
 };
 
 enum GreeFeature : uint8_t {
@@ -150,7 +155,7 @@ struct GreeClimateData {
   // The unit's panel shows Fahrenheit; half_degree adds half a degree Celsius to target_temperature
   bool fahrenheit{false};
   bool half_degree{false};
-  // YAA1FB8 only: the unit uses the reported room temperature instead of its own sensor
+  // YAA1FB8/YAG1FB3 only: the unit uses the reported room temperature instead of its own sensor
   bool ifeel{false};
 };
 
@@ -158,19 +163,21 @@ class GreeProtocol {
  public:
   explicit GreeProtocol(Model model) : model_(model) {}
 
-  /// Write a command and the messages the model sends after it. YAA1FB8 only: second is its second message, and
-  /// an iFeel report follows when ifeel_temperature is not 0.
+  /// Write a command and the messages the model sends after it. YAA1FB8/YAG1FB3 only: second is the second message,
+  /// an iFeel report follows when ifeel_temperature is not 0, and low_temp_byte sets byte 2 of the YAG1FB3 third
+  /// message for 8..15 C targets.
   void encode(remote_base::RemoteTransmitData *data, const GreeState &state, const GreeState &second = {},
-              uint8_t ifeel_temperature = 0) const;
-#ifdef USE_GREE_YAA1FB8
+              uint8_t ifeel_temperature = 0, uint8_t low_temp_byte = 0) const;
+#if defined(USE_GREE_YAA1FB8) || defined(USE_GREE_YAG1FB3)
   /// Write an iFeel report on its own, as the remote sends it between commands.
   static void encode_ifeel_report(remote_base::RemoteTransmitData *data, uint8_t temperature);
 #endif
 #ifdef USE_GREE_RECEIVER
-  /// Read a command. A YAA1FB8 capture can also hold the second and third messages; the exact fan speed from the
-  /// second is then stored in exact_fan when it is not null.
+  /// Read a command. A YAA1FB8/YAG1FB3 capture can also hold the second and third messages; the exact fan speed from
+  /// the second is stored in exact_fan and any YAG1FB3 low target temperature (8..15 C) from the third in low_temp.
   optional<GreeState> decode(remote_base::RemoteReceiveData data,
-                             optional<climate::ClimateFanMode> *exact_fan = nullptr) const;
+                             optional<climate::ClimateFanMode> *exact_fan = nullptr,
+                             optional<uint8_t> *low_temp = nullptr) const;
 #endif
 
   static uint8_t calculate_checksum(const GreeState &state);
@@ -185,9 +192,13 @@ class GreeProtocol {
 class GreeClimateCodec {
  public:
   static GreeState encode(Model model, const GreeClimateData &data);
-#ifdef USE_GREE_YAA1FB8
-  /// The YAA1FB8 second message: bytes 0 to 2 of the command, and the fan speed in all five steps.
+#if defined(USE_GREE_YAA1FB8) || defined(USE_GREE_YAG1FB3)
+  /// The YAA1FB8/YAG1FB3 second message: bytes 0 to 2 of the command, and the fan speed in all five steps.
   static GreeState encode_yaa1fb8_second(const GreeState &state, climate::ClimateFanMode fan_mode);
+#endif
+#ifdef USE_GREE_YAG1FB3
+  /// Byte 2 of the YAG1FB3 third message for targets 8..15 C, or 0 for 16 C and above.
+  static uint8_t encode_yag1fb3_low_temp(uint8_t target_temperature);
 #endif
 #ifdef USE_GREE_IFEEL
   /// The room temperature for an iFeel report, or 0 when there is nothing to send: the unit is off or the
@@ -197,9 +208,14 @@ class GreeClimateCodec {
 #ifdef USE_GREE_RECEIVER
   /// Decode a frame whose checksum the protocol layer already checked.
   static optional<GreeClimateData> decode(Model model, const GreeState &state);
-#ifdef USE_GREE_YAA1FB8
-  /// The fan mode from a YAA1FB8 second message, or nothing when it is not one.
+#if defined(USE_GREE_YAA1FB8) || defined(USE_GREE_YAG1FB3)
+  /// The fan mode from a YAA1FB8/YAG1FB3 second message, or nothing when it is not one.
   static optional<climate::ClimateFanMode> decode_yaa1fb8_second(const GreeState &state);
+#endif
+#ifdef USE_GREE_YAG1FB3
+  /// Validate a YAG1FB3 third message; returns 0 for the normal fixed frame, 8..15 for a low target temperature, or
+  /// nothing when invalid.
+  static optional<uint8_t> decode_yag1fb3_third(const GreeState &state);
 #endif
 #endif
 
@@ -261,11 +277,14 @@ class GreeClimate final : public climate_ir::ClimateIR {
   void transmit_ifeel_report_();
 #endif
 
-  Model model_{};
-  uint8_t feature_bits_{0};
 #ifdef USE_GREE_IFEEL
   // 0 when this climate does not use iFeel
   uint16_t ifeel_interval_s_{0};
+#endif
+  Model model_{};
+  uint8_t feature_bits_{0};
+#ifdef USE_GREE_YAG1FB3
+  bool eco_remembered_{false};
 #endif
 #ifdef USE_GREE_FAHRENHEIT
   bool use_fahrenheit_{false};
