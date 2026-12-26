@@ -23,6 +23,7 @@ from esphome.components.network import (
     add_use_address,
     get_network_priority,
     has_high_performance_wifi,
+    report_lwip_psram,
     require_high_performance_wifi,
     require_ipv4,
 )
@@ -677,6 +678,13 @@ def _validate(config: ConfigType) -> ConfigType:
     return config
 
 
+def _report_lwip_psram(config: ConfigType) -> ConfigType:
+    """Tell network that lwip may use PSRAM, so its PSRAM tier can apply."""
+    if config.get(CONF_USE_PSRAM):
+        report_lwip_psram()
+    return config
+
+
 def _report_provisioning_credentials(config):
     """Report baked-in STA credentials to the provisioning component (if used).
 
@@ -826,6 +834,7 @@ CONFIG_SCHEMA = cv.All(
     _validate,
     _match_dpp_and_ap_channels,
     _report_provisioning_credentials,
+    _report_lwip_psram,
 )
 
 

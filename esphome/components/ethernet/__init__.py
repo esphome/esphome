@@ -9,6 +9,7 @@ from esphome.components.network import (
     get_network_priority,
     get_priority_interfaces_from_full_config,
     ipv4_enabled,
+    limit_tcp_window_to_receive_buffer,
     require_ipv4,
 )
 from esphome.config_helpers import (
@@ -227,6 +228,15 @@ _ALWAYS_EXTERNAL_IDF_COMPONENTS = {"LAN8670", "ENC28J60", "CH390"}
 
 # ESP32-only SPI ethernet types (W5100 is RP2040-only, no ESP-IDF driver)
 SPI_ETHERNET_TYPES = {"W5500", "DM9051", "ENC28J60", "CH390", "KSZ8851SNL"}
+# Bytes of received frames each of those chips holds, as its ESP-IDF driver sets
+# it up. Flow control is never enabled, so a burst that does not fit is dropped.
+SPI_RX_BUFFER_SIZES = {
+    "W5500": 16384,
+    "DM9051": 13312,
+    "CH390": 13312,
+    "KSZ8851SNL": 12288,
+    "ENC28J60": 6144,
+}
 # RP2 SPI and PIO QSPI ethernet types. Applies to the whole RP2 family
 # (RP2040 and RP2350); the chip-specific W5100 caveat in the comment above
 # is about ESP-IDF driver coverage, not the RP2 platform.
@@ -373,6 +383,7 @@ def _validate(config: ConfigType) -> ConfigType:
 
     if CORE.is_esp32:
         if config[CONF_TYPE] in SPI_ETHERNET_TYPES:
+            limit_tcp_window_to_receive_buffer(SPI_RX_BUFFER_SIZES[config[CONF_TYPE]])
             # ENC28J60 driver does not support polling mode - interrupt is required
             if config[CONF_TYPE] == "ENC28J60":
                 if CONF_POLLING_INTERVAL in config:
