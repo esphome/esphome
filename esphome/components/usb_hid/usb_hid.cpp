@@ -177,9 +177,12 @@ void USBHID::open_(hid_host_device_handle_t handle) {
     interface->busy.store(true);
     interface->in_use.store(true);
   }
-  esp_err_t err = ESP_FAIL;
-  for (uint8_t attempt = 0; attempt != SETUP_ATTEMPTS && err != ESP_OK; attempt++)
+  esp_err_t err = start_(*interface);
+  for (uint8_t attempt = 1; attempt != SETUP_ATTEMPTS && err != ESP_OK; attempt++) {
+    // After a timeout, the driver refuses a new request until the answer to the last one is in
+    vTaskDelay(pdMS_TO_TICKS(RESTART_DELAY_MS));
     err = start_(*interface);
+  }
   if (err == ESP_OK) {
     ESP_LOGI(TAG, "%s %04X:%04X connected", LOG_STR_ARG(protocol_name(interface->protocol)), info.VID, info.PID);
   } else {
@@ -199,7 +202,11 @@ esp_err_t USBHID::start_(const HIDInterface &interface) {
   // Report changes only; optional for a device, so an error does not matter
   if (interface.protocol == HID_PROTOCOL_KEYBOARD)
     hid_class_request_set_idle(interface.handle, 0, 0);
-  return hid_host_device_start(interface.handle);
+  err = hid_host_device_start(interface.handle);
+  // The driver counts the device as started even when this fails, and would refuse the next attempt
+  if (err != ESP_OK)
+    hid_host_device_stop(interface.handle);
+  return err;
 }
 
 // Worker task
@@ -222,7 +229,9 @@ void USBHID::restart_(HIDInterface &interface) {
   if (err == ESP_OK) {
     ESP_LOGW(TAG, "%s: reading again after an error", LOG_STR_ARG(protocol_name(interface.protocol)));
   } else {
-    ESP_LOGW(TAG, "%s: restart failed: %s", LOG_STR_ARG(protocol_name(interface.protocol)), esp_err_to_name(err));
+    ESP_LOGW(TAG, "%s: restart failed: %s. Plug it in again to use it", LOG_STR_ARG(protocol_name(interface.protocol)),
+             esp_err_to_name(err));
+    interface.failed.store(true);
   }
 }
 
