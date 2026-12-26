@@ -1,0 +1,21 @@
+#include <gtest/gtest.h>
+
+#include "../common.h"
+
+namespace esphome::sen5x::testing {
+
+// SEN5x datasheet 6.1.13: the interval [s] is a big-endian unsigned 32-bit value, two words with a CRC each
+TEST(SEN5XAutoCleaningIntervalTest, WritesSecondsAsTwoWords) {
+  Fixture f;
+  f.chip.set_auto_cleaning_interval(604800);  // 0x00093A80, one week
+  f.run_setup();
+  EXPECT_EQ(f.bus.last_write(0x8004), frame(0x8004, {0x0009, 0x3A80}));
+}
+
+TEST(SEN5XAutoCleaningIntervalTest, ReadsIntervalWhenNotConfigured) {
+  Fixture f;
+  f.run_setup();
+  EXPECT_EQ(f.bus.last_write(0x8004), frame(0x8004, {}));
+}
+
+}  // namespace esphome::sen5x::testing
