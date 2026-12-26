@@ -580,6 +580,19 @@ void ESP32Camera::update_camera_parameters() {
 #endif
   /* update test pattern */
   s->set_colorbar(s, this->test_pattern_);
+#ifdef USE_ESP32_CAMERA_SENSOR_REGISTERS
+  // Written on every pass, as the setters above may change the same registers
+  if (s->set_reg == nullptr) {
+    ESP_LOGW(TAG, "The sensor has no register access");
+  } else {
+    for (uint8_t i = 0; i < this->sensor_register_count_; i++) {
+      const SensorRegister &reg = this->sensor_registers_[i];
+      if (s->set_reg(s, reg.address, reg.mask, reg.value) < 0) {
+        ESP_LOGW(TAG, "Writing sensor register 0x%04X failed", reg.address);
+      }
+    }
+  }
+#endif
 #ifdef USE_ESP32_CAMERA_WINDOW
   // The window's readout address depends on mirror and flip
   this->apply_window_();
@@ -603,6 +616,29 @@ bool ESP32Camera::start_driver_(bool restart) {
     this->config_.frame_size = s->status.framesize;
   return true;
 }
+#ifdef USE_ESP32_CAMERA_SET_SENSOR_REGISTER
+bool ESP32Camera::set_sensor_register(int address, int mask, int value) {
+  // Lambda values skip the schema's range checks
+  if (address < 0 || address > 0xFFFF || mask < 0 || mask > 0xFF || value < 0 || value > 0xFF) {
+    ESP_LOGE(TAG, "Sensor register %d, mask %d, value %d is out of range", address, mask, value);
+    return false;
+  }
+  if (this->driver_restart_pending_) {
+    ESP_LOGE(TAG, "The camera is restarting for a new frame size; write the register afterwards");
+    return false;
+  }
+  sensor_t *s = esp_camera_sensor_get();
+  if (s == nullptr || s->set_reg == nullptr) {
+    ESP_LOGE(TAG, "No sensor to write a register to");
+    return false;
+  }
+  if (s->set_reg(s, address, mask, value) < 0) {
+    ESP_LOGW(TAG, "Writing sensor register 0x%04X failed", address);
+    return false;
+  }
+  return true;
+}
+#endif
 bool ESP32Camera::start_framebuffer_task_() {
   this->task_state_.store(FramebufferTaskState::FRAMEBUFFER_TASK_STATE_RUNNING);
   if (xTaskCreatePinnedToCore(&ESP32Camera::framebuffer_task,
