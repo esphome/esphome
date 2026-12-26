@@ -1,6 +1,10 @@
 #pragma once
 
 #ifdef USE_ESP32
+#include <sdkconfig.h>
+#endif
+
+#ifdef CONFIG_BT_BLE_ENABLED
 
 #include <algorithm>
 #include <cstddef>  // for offsetof
