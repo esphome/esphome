@@ -262,7 +262,13 @@ bool USBStorage::control_request_(uint8_t type, uint8_t request, uint16_t index)
   transfer->bEndpointAddress = 0;
   transfer->num_bytes = usb_host::SETUP_PACKET_SIZE;
   xSemaphoreTake(this->control_done_, 0);
-  if (usb_host_transfer_submit_control(this->handle_, transfer) != ESP_OK) {
+  esp_err_t err = usb_host_transfer_submit_control(this->handle_, transfer);
+  if (err != ESP_OK) {
+    // After a refused request, the library needs a moment before it takes the next one
+    delay(2);
+    err = usb_host_transfer_submit_control(this->handle_, transfer);
+  }
+  if (err != ESP_OK) {
     this->reset_needed_ = true;
     return false;
   }
