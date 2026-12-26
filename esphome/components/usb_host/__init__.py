@@ -38,6 +38,7 @@ USBHost = usb_host_ns.class_("USBHost", Component)
 USBClient = usb_host_ns.class_("USBClient", Component)
 DOMAIN = "usb_host"
 CONF_JTAG_PORT = "jtag_port"
+CONF_DUAL_PORT = "dual_port"
 CONF_VID = "vid"
 CONF_PRODUCT = "product"
 CONF_INTERFACE_DESCRIPTION = "interface_description"
@@ -212,17 +213,10 @@ def _bias_option() -> str | None:
     return next((o for o in FIFO_BIAS_OPTIONS if user_sdkconfig_bool(o)), None)
 
 
-def fifo_split() -> tuple[int, int, int] | None:
-    """(RX, NPTX, PTX) lines for the requests, or None when the default split fits them."""
-    data = CORE.data.get(DOMAIN, {})
-    if (requested := data.get(KEY_PERIODIC_FIFO)) is None:
-        return None
-    controller = f"the {get_esp32_variant()}"
-    if data.get(CONF_JTAG_PORT):
-        geometry = FIFO_GEOMETRY_FULL_SPEED
-        controller += "'s full-speed controller"
-    elif (geometry := FIFO_GEOMETRY.get(get_esp32_variant())) is None:
-        return None
+def _split_for(
+    geometry: FifoGeometry, controller: str, requested: list[int], hint: str = ""
+) -> tuple[int, int, int] | None:
+    """(RX, NPTX, PTX) lines on one controller for the requests, or None when its default split fits them."""
     in_bytes, out_bytes = requested
     rx = _fifo_lines(in_bytes) + FIFO_RX_STATUS_LINES
     ptx = _fifo_lines(out_bytes)
@@ -241,7 +235,7 @@ def fifo_split() -> tuple[int, int, int] | None:
     if spare < 0:
         raise cv.Invalid(
             f"The requested USB packets need {(rx + ptx + geometry.nptx) * FIFO_LINE_BYTES} bytes of USB FIFO, "
-            f"but {controller} has {geometry.usable * FIFO_LINE_BYTES} usable"
+            f"but {controller} has {geometry.usable * FIFO_LINE_BYTES} usable{hint}"
         )
     # Devices may declare a larger max packet size, so the requested directions share the rest
     if in_bytes and out_bytes:
@@ -254,7 +248,55 @@ def fifo_split() -> tuple[int, int, int] | None:
     return rx, geometry.nptx, ptx
 
 
+def fifo_split() -> tuple[int, int, int] | None:
+    """(RX, NPTX, PTX) lines for the requests with one root port, or None when the default split fits them."""
+    data = CORE.data.get(DOMAIN, {})
+    if (requested := data.get(KEY_PERIODIC_FIFO)) is None or data.get(CONF_DUAL_PORT):
+        return None
+    controller = f"the {get_esp32_variant()}"
+    if data.get(CONF_JTAG_PORT):
+        geometry = FIFO_GEOMETRY_FULL_SPEED
+        controller += "'s full-speed controller"
+    elif (geometry := FIFO_GEOMETRY.get(get_esp32_variant())) is None:
+        return None
+    return _split_for(geometry, controller, requested)
+
+
+def port_fifo_splits() -> tuple[tuple[int, int, int] | None, ...]:
+    """With dual_port, the split of root port 0 (high-speed) and 1 (full-speed), each None when its default fits.
+
+    A device can be plugged into either port, so every request is sized for both.
+    """
+    data = CORE.data.get(DOMAIN, {})
+    if (requested := data.get(KEY_PERIODIC_FIFO)) is None or not data.get(
+        CONF_DUAL_PORT
+    ):
+        return (None, None)
+    return (
+        _split_for(
+            FIFO_GEOMETRY[VARIANT_ESP32P4],
+            "the ESP32-P4's high-speed controller",
+            requested,
+        ),
+        _split_for(
+            FIFO_GEOMETRY_FULL_SPEED,
+            "the ESP32-P4's full-speed controller",
+            requested,
+            f". With '{CONF_DUAL_PORT}' a device can be on either port: use a smaller audio format, or remove "
+            f"'{CONF_DUAL_PORT}' to use only the high-speed port",
+        ),
+    )
+
+
 def _reconcile_fifo() -> None:
+    for port, split in enumerate(port_fifo_splits()):
+        if split is None:
+            continue
+        rx, nptx, ptx = split
+        cg.add_define(f"USE_USB_HOST_FIFO_PORT{port}_CONFIG")
+        cg.add_define(f"USB_HOST_FIFO_PORT{port}_RX_LINES", rx)
+        cg.add_define(f"USB_HOST_FIFO_PORT{port}_NPTX_LINES", nptx)
+        cg.add_define(f"USB_HOST_FIFO_PORT{port}_PTX_LINES", ptx)
     if (split := fifo_split()) is None:
         return
     require_idf_version(
@@ -282,14 +324,29 @@ def _validate_jtag_port(value: bool) -> bool:
     return require_idf_version(cv.Version(5, 5, 1), CONF_JTAG_PORT)(value)
 
 
+def _validate_dual_port(value: bool) -> bool:
+    if not value:
+        return value
+    only_on_variant(supported=VARIANT_ESP32P4, msg_prefix=CONF_DUAL_PORT)(value)
+    # The USB Host Library in ESP-IDF 5.5 installs one controller only; espressif/usb (IDF 6.0) runs both
+    return require_idf_version(cv.Version(6, 0, 0), CONF_DUAL_PORT)(value)
+
+
 def _validate_ports(config: ConfigType) -> ConfigType:
-    # full_speed_only sets up the high-speed controller, which jtag_port leaves unused
-    if config[CONF_JTAG_PORT] and config.get(CONF_FULL_SPEED_ONLY):
+    # full_speed_only sets up the high-speed controller, which jtag_port alone leaves unused
+    if (
+        config[CONF_JTAG_PORT]
+        and not config[CONF_DUAL_PORT]
+        and config.get(CONF_FULL_SPEED_ONLY)
+    ):
         raise cv.Invalid(
-            f"'{CONF_FULL_SPEED_ONLY}' applies to the high-speed port, not to '{CONF_JTAG_PORT}'"
+            f"'{CONF_FULL_SPEED_ONLY}' applies to the high-speed port, not to '{CONF_JTAG_PORT}'; "
+            f"add '{CONF_DUAL_PORT}: true' to run both ports"
         )
-    # The FIFO is sized for the controller jtag_port selects
-    CORE.data.setdefault(DOMAIN, {})[CONF_JTAG_PORT] = config[CONF_JTAG_PORT]
+    # The FIFO is sized for the controller jtag_port selects, or for each controller with dual_port
+    data = CORE.data.setdefault(DOMAIN, {})
+    data[CONF_JTAG_PORT] = config[CONF_JTAG_PORT]
+    data[CONF_DUAL_PORT] = config[CONF_DUAL_PORT]
     return config
 
 
@@ -322,6 +379,11 @@ CONFIG_SCHEMA = cv.All(
             # ESP32-P4: host on the full-speed controller, through the pins of the USB JTAG unit (GPIO24/25)
             cv.Optional(CONF_JTAG_PORT, default=False): cv.All(
                 cv.boolean, _validate_jtag_port
+            ),
+            # ESP32-P4: host on both controllers, the high-speed one and the full-speed one (GPIO26/27, or
+            # GPIO24/25 with jtag_port)
+            cv.Optional(CONF_DUAL_PORT, default=False): cv.All(
+                cv.boolean, _validate_dual_port
             ),
         }
     ),
@@ -382,6 +444,8 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("USB_HOST_MAX_PACKET_SIZE", config[CONF_MAX_PACKET_SIZE])
     if config[CONF_JTAG_PORT]:
         cg.add_define("USE_USB_HOST_JTAG_PORT")
+    if config[CONF_DUAL_PORT]:
+        cg.add_define("USE_USB_HOST_DUAL_PORT")
 
     await cg.new_component(config)
     for device in config.get(CONF_DEVICES) or ():

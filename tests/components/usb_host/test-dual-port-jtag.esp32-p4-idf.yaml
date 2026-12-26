@@ -1,0 +1,9 @@
+usb_host:
+  # Both controllers, with the full-speed one on the USB-C connector (GPIO24/25) instead of the USB JTAG unit
+  dual_port: true
+  jtag_port: true
+  full_speed_only: true
+  devices:
+    - id: device_1
+      vid: 0x1234
+      pid: 0x1234

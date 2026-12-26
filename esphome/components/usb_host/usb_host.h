@@ -290,7 +290,7 @@ class USBHost final : public Component {
 #ifdef USE_USB_HOST_JTAG_PORT
   void on_powerdown() override;
 #endif
-#ifdef USE_USB_HOST_FULL_SPEED_ONLY
+#if defined(USE_USB_HOST_FULL_SPEED_ONLY) || defined(USE_USB_HOST_DUAL_PORT)
   void dump_config() override;
 #endif
 

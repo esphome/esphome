@@ -939,9 +939,10 @@
     defined(USE_ESP32_VARIANT_ESP32S31) || defined(USE_ESP32_VARIANT_ESP32H4)
 #define USE_SERIAL_PROXY_USB_IDENTITY
 #endif
-// The high-speed USB port only exists on the ESP32-P4
+// The high-speed USB port only exists on the ESP32-P4, and only the ESP32-P4 has two USB controllers
 #ifdef USE_ESP32_VARIANT_ESP32P4
 #define USE_USB_HOST_FULL_SPEED_ONLY
+#define USE_USB_HOST_DUAL_PORT
 #define USE_USB_HOST_JTAG_PORT
 #endif
 // usb_host_uac supports only these variants
