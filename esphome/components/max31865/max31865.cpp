@@ -1,5 +1,6 @@
 #include "max31865.h"
 
+#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "esphome/core/helpers.h"
 #include <cmath>
@@ -39,24 +40,34 @@ void MAX31865Sensor::update() {
     }
   }
 
-  // Run fault detection
-  this->write_config_(0b11101110, 0b10000110);
-  const uint32_t start_time = micros();
-  uint8_t config;
-  uint32_t fault_detect_time;
-  do {
-    config = this->read_register_(CONFIGURATION_REG);
-    fault_detect_time = micros() - start_time;
-    if ((fault_detect_time >= 6000) && (config & 0b00001100)) {
-      ESP_LOGE(TAG,
-               "Fault detection incomplete (0x%02X) after %" PRIu32 "μs (datasheet spec is 600μs max)! Aborting read.",
-               config, fault_detect_time);
-      this->publish_state(NAN);
-      this->status_set_error();
-      return;
-    }
-  } while (config & 0b00001100);
-  ESP_LOGV(TAG, "Fault detection completed in %" PRIu32 "μs.", fault_detect_time);
+  // Enable VBIAS and clear any latched fault status before the measurement.
+  // Fault flags are latched, so they must be cleared every cycle even when fault detection is skipped.
+  this->write_config_(0b11101110, 0b10000010);
+
+  if (this->fault_detection_) {
+    // Run fault detection
+    this->write_config_(0b11101110, 0b10000110);
+    const uint32_t start_time = micros();
+    uint8_t config;
+    uint32_t fault_detect_time;
+    do {
+      config = this->read_register_(CONFIGURATION_REG);
+      fault_detect_time = micros() - start_time;
+      if ((fault_detect_time >= 6000) && (config & 0b00001100)) {
+        ESP_LOGE(TAG,
+                 "Fault detection incomplete (0x%02X) after %" PRIu32
+                 "μs (datasheet spec is 600μs max)! Aborting read.",
+                 config, fault_detect_time);
+        this->publish_state(NAN);
+        this->status_set_error();
+        return;
+      }
+    } while (config & 0b00001100);
+    ESP_LOGV(TAG, "Fault detection completed in %" PRIu32 "μs.", fault_detect_time);
+  } else {
+    // Let the input filter settle before starting the 1-shot conversion
+    delay(10);
+  }
 
   // Start 1-shot conversion
   this->write_config_(0b11100000, 0b10100000);
@@ -87,10 +98,12 @@ void MAX31865Sensor::dump_config() {
       TAG,
       "  Reference Resistance: %.2fΩ\n"
       "  RTD: %u-wire %.2fΩ\n"
-      "  Mains Filter: %s",
+      "  Mains Filter: %s\n"
+      "  Fault Detection: %s",
       reference_resistance_, rtd_wires_, rtd_nominal_resistance_,
       (filter_ == FILTER_60HZ ? LOG_STR_LITERAL("60 Hz")
-                              : (filter_ == FILTER_50HZ ? LOG_STR_LITERAL("50 Hz") : LOG_STR_LITERAL("Unknown!"))));
+                              : (filter_ == FILTER_50HZ ? LOG_STR_LITERAL("50 Hz") : LOG_STR_LITERAL("Unknown!"))),
+      YESNO(this->fault_detection_));
 }
 
 void MAX31865Sensor::read_data_() {
