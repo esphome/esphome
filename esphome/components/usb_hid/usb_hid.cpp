@@ -177,11 +177,11 @@ void USBHID::open_(hid_host_device_handle_t handle) {
     interface->busy.store(true);
     interface->in_use.store(true);
   }
-  esp_err_t err = start_(*interface);
+  esp_err_t err = start_reading(*interface);
   for (uint8_t attempt = 1; attempt != SETUP_ATTEMPTS && err != ESP_OK; attempt++) {
     // After a timeout, the driver refuses a new request until the answer to the last one is in
     vTaskDelay(pdMS_TO_TICKS(RESTART_DELAY_MS));
-    err = start_(*interface);
+    err = start_reading(*interface);
   }
   if (err == ESP_OK) {
     ESP_LOGI(TAG, "%s %04X:%04X connected", LOG_STR_ARG(protocol_name(interface->protocol)), info.VID, info.PID);
@@ -195,7 +195,7 @@ void USBHID::open_(hid_host_device_handle_t handle) {
 }
 
 // Worker task
-esp_err_t USBHID::start_(const HIDInterface &interface) {
+esp_err_t USBHID::start_reading(const HIDInterface &interface) {
   esp_err_t err = hid_class_request_set_protocol(interface.handle, HID_REPORT_PROTOCOL_BOOT);
   if (err != ESP_OK)
     return err;

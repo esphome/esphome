@@ -89,7 +89,7 @@ class USBHID final : public Component, public key_provider::KeyProvider {
 
   void open_(hid_host_device_handle_t handle);
   /// Set the device up for the boot protocol and start reading
-  static esp_err_t start_(const HIDInterface &interface);
+  static esp_err_t start_reading(const HIDInterface &interface);
   void restart_(HIDInterface &interface);
   void disconnected_(HIDInterface &interface);
 

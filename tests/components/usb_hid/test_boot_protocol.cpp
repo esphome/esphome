@@ -61,7 +61,7 @@ TEST(BootProtocol, KeyToAscii) {
 static std::string changes(const Report &last, const Report &report) {
   std::string result;
   compare_keyboard_reports(last, report, [&result](uint8_t key, bool pressed) {
-    result += (pressed ? "+" : "-") + std::to_string(key) + " ";
+    result += (pressed ? "+" : "-") + std::to_string(key) + " ";  // NOLINT
   });
   return result;
 }
