@@ -1,0 +1,47 @@
+sensor:
+  - platform: template
+    id: adrc_measurement
+    lambda: return 60.0;
+    unit_of_measurement: °C
+    update_interval: 5s
+
+output:
+  - platform: template
+    id: adrc_pump
+    type: float
+    write_action:
+      - logger.log:
+          format: "pump %.2f"
+          args: [state]
+  - platform: template
+    id: adrc_heater
+    type: float
+    write_action:
+      - logger.log:
+          format: "heater %.2f"
+          args: [state]
+
+control_loop:
+  # ADRC with a dead time and a non-default observer factor.
+  - platform: adrc_loop
+    id: adrc_stove
+    sensor: adrc_measurement
+    setpoint: 65.0
+    update_interval: 5s
+    output_effect: lowers
+    output: adrc_pump
+    failure_output: 100%
+    gain: 0.05
+    response_time: 300s
+    observer_factor: 5
+    delay: 60s
+  # Defaults: no dead time.
+  - platform: adrc_loop
+    id: adrc_room
+    sensor: adrc_measurement
+    setpoint: 21.0
+    output_effect: raises
+    output: adrc_heater
+    failure_output: hold
+    gain: 0.01
+    response_time: 600s
