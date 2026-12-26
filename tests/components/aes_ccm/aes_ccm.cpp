@@ -65,15 +65,16 @@ const uint8_t NIST_TAG[4] = {0x4d, 0xac, 0x25, 0x5d};
 const uint8_t NIST_PLAINTEXT[4] = {0x20, 0x21, 0x22, 0x23};
 }  // namespace
 
+static const KnownVector VECTORS[] = {
+    {"bthome", KEY, NONCE, sizeof(NONCE), nullptr, 0, CIPHERTEXT, sizeof(CIPHERTEXT), TAG, sizeof(TAG), PLAINTEXT},
+    {"xiaomi", KEY, NONCE_XIAOMI, sizeof(NONCE_XIAOMI), AAD_XIAOMI, sizeof(AAD_XIAOMI), CIPHERTEXT_XIAOMI,
+     sizeof(CIPHERTEXT_XIAOMI), TAG_XIAOMI, sizeof(TAG_XIAOMI), PLAINTEXT_XIAOMI},
+    {"shortest nonce", NIST_KEY, NIST_NONCE, sizeof(NIST_NONCE), NIST_AAD, sizeof(NIST_AAD), NIST_CIPHERTEXT,
+     sizeof(NIST_CIPHERTEXT), NIST_TAG, sizeof(NIST_TAG), NIST_PLAINTEXT},
+};
+
 TEST(AesCcm, DecryptsKnownVectors) {
-  const KnownVector vectors[] = {
-      {"bthome", KEY, NONCE, sizeof(NONCE), nullptr, 0, CIPHERTEXT, sizeof(CIPHERTEXT), TAG, sizeof(TAG), PLAINTEXT},
-      {"xiaomi", KEY, NONCE_XIAOMI, sizeof(NONCE_XIAOMI), AAD_XIAOMI, sizeof(AAD_XIAOMI), CIPHERTEXT_XIAOMI,
-       sizeof(CIPHERTEXT_XIAOMI), TAG_XIAOMI, sizeof(TAG_XIAOMI), PLAINTEXT_XIAOMI},
-      {"shortest nonce", NIST_KEY, NIST_NONCE, sizeof(NIST_NONCE), NIST_AAD, sizeof(NIST_AAD), NIST_CIPHERTEXT,
-       sizeof(NIST_CIPHERTEXT), NIST_TAG, sizeof(NIST_TAG), NIST_PLAINTEXT},
-  };
-  for (const KnownVector &v : vectors) {
+  for (const KnownVector &v : VECTORS) {
     SCOPED_TRACE(v.name);
     uint8_t out[16] = {};
     EXPECT_TRUE(
@@ -120,6 +121,35 @@ TEST(AesCcm, DecryptsSeveralBlocksInPlace) {
     EXPECT_EQ(buf[i], 0x08 + i);
 }
 
+TEST(AesCcm, EncryptsKnownVectors) {
+  for (const KnownVector &v : VECTORS) {
+    SCOPED_TRACE(v.name);
+    uint8_t out[16] = {};
+    uint8_t tag[16] = {};
+    EXPECT_TRUE(
+        encrypt_and_tag(v.key, v.nonce, v.nonce_len, v.aad, v.aad_len, v.plaintext, v.ct_len, out, tag, v.tag_len));
+    EXPECT_EQ(0, memcmp(out, v.ciphertext, v.ct_len));
+    EXPECT_EQ(0, memcmp(tag, v.tag, v.tag_len));
+  }
+}
+
+TEST(AesCcm, DecryptsWhatItEncryptedInPlace) {
+  // Lengths and AAD around the block borders
+  for (size_t aad_len : {0, 1, 14, 15, 30, 31}) {
+    for (size_t len : {0, 1, 15, 16, 17, 40}) {
+      uint8_t aad[31], buf[40], tag[8];
+      for (size_t i = 0; i < sizeof(aad); i++)
+        aad[i] = i * 3;
+      for (size_t i = 0; i < sizeof(buf); i++)
+        buf[i] = i;
+      ASSERT_TRUE(encrypt_and_tag(KEY, NONCE, sizeof(NONCE), aad, aad_len, buf, len, buf, tag, sizeof(tag)));
+      ASSERT_TRUE(auth_decrypt(KEY, NONCE, sizeof(NONCE), aad, aad_len, buf, len, buf, tag, sizeof(tag)));
+      for (size_t i = 0; i < sizeof(buf); i++)
+        ASSERT_EQ(buf[i], i);
+    }
+  }
+}
+
 TEST(AesCcm, RejectsSizesOutOfRange) {
   struct Sizes {
     size_t nonce;
@@ -127,11 +157,18 @@ TEST(AesCcm, RejectsSizesOutOfRange) {
   };
   const uint8_t zeros[18] = {};
   uint8_t out[sizeof(PLAINTEXT)] = {};
+  uint8_t tag[18];
   for (const Sizes &sizes : {Sizes{6, 4}, Sizes{14, 4}, Sizes{13, 2}, Sizes{13, 5}, Sizes{13, 18}}) {
     memset(out, 0xEE, sizeof(out));
     EXPECT_FALSE(
         auth_decrypt(KEY, zeros, sizes.nonce, nullptr, 0, CIPHERTEXT, sizeof(CIPHERTEXT), out, zeros, sizes.tag));
     EXPECT_EQ(out[0], 0xEE) << "nonce " << sizes.nonce << " tag " << sizes.tag;
+
+    memset(tag, 0xEE, sizeof(tag));
+    EXPECT_FALSE(
+        encrypt_and_tag(KEY, zeros, sizes.nonce, nullptr, 0, PLAINTEXT, sizeof(PLAINTEXT), out, tag, sizes.tag));
+    EXPECT_EQ(out[0], 0xEE) << "nonce " << sizes.nonce << " tag " << sizes.tag;
+    EXPECT_EQ(tag[0], 0xEE) << "nonce " << sizes.nonce << " tag " << sizes.tag;
   }
 }
 

@@ -116,90 +116,106 @@ void aes128_encrypt_block(const uint8_t key[16], const uint8_t in[16], uint8_t o
   aes.encrypt(in, out);
 }
 
-bool auth_decrypt(const uint8_t key[16], const uint8_t *nonce, size_t nonce_len, const uint8_t *aad, size_t aad_len,
-                  const uint8_t *ciphertext, size_t ct_len, uint8_t *plaintext, const uint8_t *tag, size_t tag_len) {
-  // CCM length field width L and tag width M (RFC 3610 §2.2). For a 13-byte
-  // nonce L = 2.
-  if (nonce_len < 7 || nonce_len > 13 || tag_len < 4 || tag_len > 16 || tag_len % 2 != 0)
-    return false;
-  const size_t l = 15 - nonce_len;
-  // Shifting a 32-bit value by 32 or more is undefined
-  const size_t l_used = std::min(l, sizeof(uint32_t));
-  const size_t m = tag_len;
+namespace {
 
-  const Aes128 aes(key);
+// CCM (RFC 3610) for one message
+class Ccm {
+ public:
+  Ccm(const uint8_t key[16], const uint8_t *nonce, size_t nonce_len, size_t tag_len)
+      : aes_(key), nonce_(nonce), nonce_len_(nonce_len), tag_len_(tag_len) {}
 
-  // Build CTR block A_i = [L-1] | nonce | counter(L bytes, big-endian).
-  uint8_t a[16];
-  auto build_ctr = [&](uint32_t counter) {
-    a[0] = static_cast<uint8_t>(l - 1);
-    memcpy(a + 1, nonce, nonce_len);
-    memset(a + 1 + nonce_len, 0, l);
-    for (size_t i = 0; i < l_used; i++)
-      a[15 - i] = static_cast<uint8_t>((counter >> (8 * i)) & 0xff);
-  };
-
-  // S_0 = E(A_0); its first m bytes mask the transmitted tag.
-  uint8_t s0[16];
-  build_ctr(0);
-  aes.encrypt(a, s0);
-
-  // CTR-decrypt ciphertext into plaintext using S_1, S_2, ...
-  uint8_t ks[16];
-  for (size_t off = 0; off < ct_len; off += 16) {
-    build_ctr(static_cast<uint32_t>(off / 16) + 1);
-    aes.encrypt(a, ks);
-    const size_t n = std::min(static_cast<size_t>(16), ct_len - off);
-    for (size_t i = 0; i < n; i++)
-      plaintext[off + i] = static_cast<uint8_t>(ciphertext[off + i] ^ ks[i]);
+  static bool sizes_allowed(size_t nonce_len, size_t tag_len) {
+    return nonce_len >= 7 && nonce_len <= 13 && tag_len >= 4 && tag_len <= 16 && tag_len % 2 == 0;
   }
 
-  // CBC-MAC over B_0 | (formatted AAD) | plaintext.
-  uint8_t x[16];
-  uint8_t b0[16];
-  const uint8_t flags = static_cast<uint8_t>((aad_len > 0 ? 0x40 : 0x00) | (((m - 2) / 2) << 3) | (l - 1));
-  b0[0] = flags;
-  memcpy(b0 + 1, nonce, nonce_len);
-  memset(b0 + 1 + nonce_len, 0, l);
-  for (size_t i = 0; i < l_used; i++)
-    b0[15 - i] = static_cast<uint8_t>((ct_len >> (8 * i)) & 0xff);
-  aes.encrypt(b0, x);  // X_1 = E(B_0)
-
-  if (aad_len > 0) {
-    // Only the < 2^16-2^8 encoding is needed for short AAD.
-    uint8_t blk[16] = {0};
-    put_be16(blk, aad_len);
-    size_t ai = 0;
-    size_t pos = 2;
-    while (pos < 16 && ai < aad_len)
-      blk[pos++] = aad[ai++];
-    for (size_t i = 0; i < 16; i++)
-      x[i] ^= blk[i];
-    aes.encrypt(x, x);
-    while (ai < aad_len) {
-      memset(blk, 0, 16);
-      const size_t n = std::min(static_cast<size_t>(16), aad_len - ai);
-      memcpy(blk, aad + ai, n);
-      ai += n;
-      for (size_t i = 0; i < 16; i++)
-        x[i] ^= blk[i];
-      aes.encrypt(x, x);
+  // Encrypts or decrypts with the key stream S_1, S_2, ...
+  void crypt(const uint8_t *in, size_t len, uint8_t *out) const {
+    uint8_t stream[16];
+    for (size_t off = 0; off < len; off += 16) {
+      this->encrypt_block_(this->length_size_() - 1, off / 16 + 1, stream);
+      const size_t n = std::min(static_cast<size_t>(16), len - off);
+      for (size_t i = 0; i < n; i++)
+        out[off + i] = static_cast<uint8_t>(in[off + i] ^ stream[i]);
     }
   }
 
-  for (size_t off = 0; off < ct_len; off += 16) {
-    uint8_t blk[16] = {0};
-    const size_t n = std::min(static_cast<size_t>(16), ct_len - off);
-    memcpy(blk, plaintext + off, n);
+  // The tag as it is transmitted; only its first tag_len bytes are meant to be used
+  void make_tag(const uint8_t *aad, size_t aad_len, const uint8_t *plaintext, size_t len, uint8_t tag[16]) const {
+    // CBC-MAC over B_0 | (formatted AAD) | plaintext
+    this->encrypt_block_((aad_len > 0 ? 0x40 : 0x00) | (((this->tag_len_ - 2) / 2) << 3) | (this->length_size_() - 1),
+                         len, tag);
+    if (aad_len > 0) {
+      // Only the < 2^16-2^8 encoding is needed for short AAD.
+      uint8_t blk[16] = {0};
+      put_be16(blk, aad_len);
+      size_t n = std::min(sizeof(blk) - 2, aad_len);
+      memcpy(blk + 2, aad, n);
+      this->add_block_(tag, blk, sizeof(blk));
+      for (size_t off = n; off < aad_len; off += n) {
+        n = std::min(sizeof(blk), aad_len - off);
+        this->add_block_(tag, aad + off, n);
+      }
+    }
+    for (size_t off = 0; off < len; off += 16)
+      this->add_block_(tag, plaintext + off, std::min(static_cast<size_t>(16), len - off));
+
+    // S_0 masks the tag
+    uint8_t s0[16];
+    this->encrypt_block_(this->length_size_() - 1, 0, s0);
     for (size_t i = 0; i < 16; i++)
-      x[i] ^= blk[i];
-    aes.encrypt(x, x);
+      tag[i] ^= s0[i];
   }
 
-  // Expected tag U = T XOR S_0[0..m)
-  for (size_t i = 0; i < m; i++)
-    x[i] ^= s0[i];
-  return constant_time_equals(x, tag, m);
+ private:
+  // L in the RFC: the width of the length and of the block counter
+  size_t length_size_() const { return 15 - this->nonce_len_; }
+
+  // The blocks B_0 and A_i: flags | nonce | number (big-endian)
+  void encrypt_block_(uint8_t flags, uint32_t number, uint8_t out[16]) const {
+    uint8_t block[16] = {flags};
+    memcpy(block + 1, this->nonce_, this->nonce_len_);
+    // Shifting a 32-bit value by 32 or more is undefined
+    const size_t used = std::min(this->length_size_(), sizeof(number));
+    for (size_t i = 0; i < used; i++)
+      block[15 - i] = static_cast<uint8_t>(number >> (8 * i));
+    this->aes_.encrypt(block, out);
+  }
+
+  void add_block_(uint8_t mac[16], const uint8_t *data, size_t len) const {
+    for (size_t i = 0; i < len; i++)
+      mac[i] ^= data[i];
+    this->aes_.encrypt(mac, mac);
+  }
+
+  const Aes128 aes_;
+  const uint8_t *nonce_;
+  size_t nonce_len_;
+  size_t tag_len_;
+};
+
+}  // namespace
+
+bool encrypt_and_tag(const uint8_t key[16], const uint8_t *nonce, size_t nonce_len, const uint8_t *aad, size_t aad_len,
+                     const uint8_t *plaintext, size_t len, uint8_t *ciphertext, uint8_t *tag, size_t tag_len) {
+  if (!Ccm::sizes_allowed(nonce_len, tag_len))
+    return false;
+  const Ccm ccm(key, nonce, nonce_len, tag_len);
+  uint8_t full_tag[16];
+  ccm.make_tag(aad, aad_len, plaintext, len, full_tag);
+  memcpy(tag, full_tag, tag_len);
+  ccm.crypt(plaintext, len, ciphertext);
+  return true;
+}
+
+bool auth_decrypt(const uint8_t key[16], const uint8_t *nonce, size_t nonce_len, const uint8_t *aad, size_t aad_len,
+                  const uint8_t *ciphertext, size_t ct_len, uint8_t *plaintext, const uint8_t *tag, size_t tag_len) {
+  if (!Ccm::sizes_allowed(nonce_len, tag_len))
+    return false;
+  const Ccm ccm(key, nonce, nonce_len, tag_len);
+  ccm.crypt(ciphertext, ct_len, plaintext);
+  uint8_t expected[16];
+  ccm.make_tag(aad, aad_len, plaintext, ct_len, expected);
+  return constant_time_equals(expected, tag, tag_len);
 }
 
 }  // namespace esphome::aes_ccm
