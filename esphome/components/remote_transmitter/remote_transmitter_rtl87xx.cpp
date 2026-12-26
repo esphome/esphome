@@ -43,7 +43,7 @@ void RemoteTransmitterComponent::setup() {
   // owning the pad
   PinInfo *info = pinInfo(this->pin_->get_pin());
   if (info == nullptr || !pinSupported(info, PIN_PWM)) {
-    // checked here because the AmebaZ (RTL8710B) SDK does not report PWM init failure
+    // checked here because the AmebaZ (RTL8710B) and AmebaD (RTL8720D) SDKs do not report PWM init failure
     ESP_LOGE(TAG, "Pin %u is not PWM-capable", this->pin_->get_pin());
     this->mark_failed();
     return;
@@ -131,7 +131,7 @@ void IRAM_ATTR RemoteTransmitterComponent::arm_one_shot_(uint32_t duration_us) {
 
 void IRAM_ATTR RemoteTransmitterComponent::stop_envelope_timer_() { gtimer_stop(&s_envelope_timer); }
 
-#else  // !USE_LIBRETINY_VARIANT_RTL8720C -- AmebaZ (RTL8710B): spin-based envelope, per-frame priority boost
+#else  // !USE_LIBRETINY_VARIANT_RTL8720C -- AmebaZ, AmebaD: spin-based envelope, per-frame priority boost
 
 void RemoteTransmitterComponent::await_target_time_() {
   const uint32_t current_time = micros();
