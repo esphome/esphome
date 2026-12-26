@@ -58,18 +58,55 @@ void CM1106Component::update() {
 
   const uint16_t ppm = encode_uint16(response[3], response[4]);
   const uint8_t status = response[5];
-  if (status & 0x1) {
-    ESP_LOGW(TAG, "Preheating; CO₂=%uppm", ppm);
+  ESP_LOGD(TAG, "CO₂=%uppm Status=%02X DF4=%02X", ppm, status, response[6]);
+
+  const uint8_t flags = this->decode_status_(status);
+  if (flags & (CM1106_STATUS_PREHEATING | CM1106_STATUS_SENSOR_ERROR)) {
+    ESP_LOGW(TAG, "%s (status %02X); dropping CO₂=%uppm",
+             flags & CM1106_STATUS_PREHEATING ? LOG_STR_LITERAL("Preheating") : LOG_STR_LITERAL("Sensor error"), status,
+             ppm);
     this->status_set_warning();
     return;
   }
-  if (status) {
-    ESP_LOGW(TAG, "Status: %02X", status);
+  if (flags) {
+    ESP_LOGW(TAG, "Abnormal status %02X", status);
+    this->status_set_warning();
+  } else {
+    this->status_clear_warning();
   }
-  this->status_clear_warning();
 
-  ESP_LOGD(TAG, "CO₂=%uppm DF4=%02X", ppm, response[6]);
   PUBLISH_STATE(this->co2_sensor_, ppm);
+}
+
+uint8_t CM1106Component::decode_status_(uint8_t status) const {
+  switch (this->status_format_) {
+    case CM1106_STATUS_FORMAT_CODE:
+      switch (status) {
+        case 0:
+          return CM1106_STATUS_PREHEATING;
+        case 1:
+          return 0;
+        case 2:
+          return CM1106_STATUS_SENSOR_ERROR;
+        default:
+          return CM1106_STATUS_ABNORMAL;
+      }
+    case CM1106_STATUS_FORMAT_BITFIELD:
+      return status;
+    default:
+      return 0;
+  }
+}
+
+static const LogString *status_format_to_str(CM1106StatusFormat format) {
+  switch (format) {
+    case CM1106_STATUS_FORMAT_CODE:
+      return LOG_STR("code");
+    case CM1106_STATUS_FORMAT_BITFIELD:
+      return LOG_STR("bitfield");
+    default:
+      return LOG_STR("none");
+  }
 }
 
 void CM1106Component::calibrate_zero(uint16_t ppm) {
@@ -126,6 +163,7 @@ bool CM1106Component::cm1106_write_command_(const uint8_t *command, size_t comma
 void CM1106Component::dump_config() {
   ESP_LOGCONFIG(TAG, "CM1106:");
   LOG_SENSOR("  ", "CO2", this->co2_sensor_);
+  ESP_LOGCONFIG(TAG, "  Status format: %s", LOG_STR_ARG(status_format_to_str(this->status_format_)));
   if (this->abc_boot_logic_ != CM1106_ABC_NONE) {
     ESP_LOGCONFIG(TAG,
                   "  Automatic baseline calibration on boot: %s\n"
