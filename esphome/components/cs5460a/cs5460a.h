@@ -58,6 +58,8 @@ class CS5460AComponent final : public Component,
   SUB_SENSOR(voltage)
   SUB_SENSOR(power)
 
+  friend class CS5460ATestAccess;
+
  public:
   void set_samples(uint32_t samples) { samples_ = samples; }
   void set_phase_offset(int8_t phase_offset) { phase_offset_ = phase_offset; }
