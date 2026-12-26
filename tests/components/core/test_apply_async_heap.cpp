@@ -29,23 +29,24 @@ struct DelayKind {
 
 template<typename... Ts> class ReadyCondition : public Condition<Ts...> {
  public:
-  bool check(const Ts &...x) override { return this->ready; }
-  bool ready{false};
+  bool check(const Ts &...x) override { return ready; }
+  static inline bool ready{false};
 };
 
 struct WaitUntilKind {
   // Each queued wait is a list node
   static constexpr size_t SCALAR_ALLOCATIONS = 1;
   template<typename... Ts> struct Waits {
-    template<class A> void start_wait(A & /*action*/) { this->condition.ready = false; }
+    template<class A> void start_wait(A & /*action*/) { ReadyCondition<Ts...>::ready = false; }
     template<class A> void end_wait(A &action) {
-      this->condition.ready = true;
+      ReadyCondition<Ts...>::ready = true;
       action.loop();
     }
-    static constexpr ApplyWaitUntilEntry<Ts...> ENTRY{{count_run<Ts...>, count_run<Ts...>}, nullptr};
+    static constexpr ApplyWaitUntilEntry<Ts...> ENTRY{
+        {count_run<Ts...>, count_run<Ts...>}, [](const Ts &.../*x*/) { return ReadyCondition<Ts...>::ready; }, nullptr};
     ReadyCondition<Ts...> condition;
     WaitUntilAction<Ts...> plain{&this->condition};
-    ApplyWaitUntilAction<Ts...> merged{&ENTRY, &this->condition};
+    ApplyWaitUntilAction<Ts...> merged{&ENTRY};
   };
 };
 

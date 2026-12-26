@@ -607,8 +607,6 @@ template<typename... Ts> void RepeatLoopContinuation<Ts...>::play(const uint32_t
  */
 template<typename... Ts> class WaitUntilActionBase : public QueuedAsyncAction<Ts...> {
  public:
-  explicit WaitUntilActionBase(Condition<Ts...> *condition) : condition_(condition) {}
-
   void loop() override {
     // Cached time is safe here. The first pass turns an idle loop off, so no setup() is needed.
     if (this->num_running_ == 0 || !this->process_queue_(App.get_loop_component_start_time())) {
@@ -628,6 +626,8 @@ template<typename... Ts> class WaitUntilActionBase : public QueuedAsyncAction<Ts
   static constexpr uint32_t NO_TIMEOUT = UINT32_MAX;
 
  protected:
+  virtual bool condition_holds(const Ts &...x) = 0;
+
   /// Continues at once if the condition holds, else queues the wait. The timeout is evaluated only then, after `now`.
   template<class Self> void ESPHOME_ALWAYS_INLINE wait_(Self *self, const Ts &...x) {
     if (this->continue_if_ready_(x...))
@@ -639,7 +639,7 @@ template<typename... Ts> class WaitUntilActionBase : public QueuedAsyncAction<Ts
 
   /// Continues the run through resume() if the condition already holds; returns whether it did.
   bool continue_if_ready_(const Ts &...x) {
-    if (!this->condition_->check(x...))
+    if (!this->condition_holds(x...))
       return false;
     if (this->num_running_ > 0) {
       this->resume(x...);
@@ -686,7 +686,7 @@ template<typename... Ts> class WaitUntilActionBase : public QueuedAsyncAction<Ts
       auto expired = timeout != NO_TIMEOUT && (now - start) >= timeout;
 
       // Keep waiting if not expired and condition not met
-      if (!expired && !std::apply([this](auto &...args) { return this->condition_->check(args...); }, it->args)) {
+      if (!expired && !std::apply([this](auto &...args) { return this->condition_holds(args...); }, it->args)) {
         pending.splice(pending.end(), queue, it);
         continue;
       }
@@ -712,7 +712,6 @@ template<typename... Ts> class WaitUntilActionBase : public QueuedAsyncAction<Ts
     return !this->var_queue_.empty();
   }
 
-  Condition<Ts...> *condition_;
   std::list<QueueItem> var_queue_{};
   // Bumped by stop() so process_queue_() can detect a stop from inside play_next_()
   uint8_t stop_generation_{0};
@@ -720,7 +719,7 @@ template<typename... Ts> class WaitUntilActionBase : public QueuedAsyncAction<Ts
 
 template<typename... Ts> class WaitUntilAction : public WaitUntilActionBase<Ts...> {
  public:
-  WaitUntilAction(Condition<Ts...> *condition) : WaitUntilActionBase<Ts...>(condition) {}
+  WaitUntilAction(Condition<Ts...> *condition) : condition_(condition) {}
 
   TEMPLATABLE_VALUE(uint32_t, timeout_value)
 
@@ -732,19 +731,30 @@ template<typename... Ts> class WaitUntilAction : public WaitUntilActionBase<Ts..
  protected:
   friend WaitUntilActionBase<Ts...>;
   void resume(const Ts &...x) override { this->play_next_(x...); }
+  bool condition_holds(const Ts &...x) override { return this->condition_->check(x...); }
   uint32_t wait_value_(const Ts &...x) const { return this->timeout_value_.value_or(x..., this->NO_TIMEOUT); }
+
+  Condition<Ts...> *condition_;
 };
 
-/// A fold's runs and its timeout (nullptr for none), in flash.
+/// A fold's runs, its condition and its timeout (nullptr for none), in flash.
 template<typename... Ts> struct ApplyWaitUntilEntry : ApplyAsyncFns<Ts...> {
+  bool (*condition)(const Ts &...);
   uint32_t (*timeout)(Ts...);
   uint32_t value(const Ts &...x) const {
     return this->timeout != nullptr ? this->timeout(x...) : WaitUntilActionBase<Ts...>::NO_TIMEOUT;
   }
 };
 
-/// A wait_until with the merged runs before and after it.
+/// A wait_until with the merged runs before and after it; its condition is in the flash entry, not in RAM.
 template<typename... Ts>
-using ApplyWaitUntilAction = ApplyQueuedAsyncAction<WaitUntilActionBase<Ts...>, ApplyWaitUntilEntry<Ts...>, Ts...>;
+class ApplyWaitUntilAction final
+    : public ApplyQueuedAsyncAction<WaitUntilActionBase<Ts...>, ApplyWaitUntilEntry<Ts...>, Ts...> {
+ public:
+  using ApplyQueuedAsyncAction<WaitUntilActionBase<Ts...>, ApplyWaitUntilEntry<Ts...>, Ts...>::ApplyQueuedAsyncAction;
+
+ protected:
+  bool condition_holds(const Ts &...x) override { return this->entry_->condition(x...); }
+};
 
 }  // namespace esphome

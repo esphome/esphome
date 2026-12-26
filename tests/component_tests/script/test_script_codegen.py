@@ -282,6 +282,31 @@ def test_wait_takes_runs_on_both_sides(
     assert main_cpp.index(f"new({wait})") < _registration(main_cpp, wait)
 
 
+@pytest.mark.parametrize(
+    ("script", "check"),
+    [
+        pytest.param("wait_both", r"\(\[\]\(\) -> bool \{", id="inline"),
+        # A condition with state of its own stays an object
+        pytest.param(
+            "wait_for_object", r"::forcondition_id->check\(level\);", id="object"
+        ),
+    ],
+)
+def test_wait_until_condition_is_in_the_fold_entry(
+    generate_main: Callable[[str | Path], str], script: str, check: str
+) -> None:
+    """A folded wait_until checks its condition through a function in its flash entry."""
+    main_cpp = generate_main(CONFIG)
+    (wait,) = _actions_of(main_cpp, _automation(main_cpp, script))
+    entry = fold_entry(main_cpp, wait, "ApplyWaitUntilAction")
+    condition = re.match(r"\{\{\{\w+, \w+\}, (\w+), ", entry)[1]
+    assert re.search(rf"\bbool {condition}\([^)]*\) \{{\n  return {check}", main_cpp)
+    # The entry is its only argument
+    assert re.fullmatch(
+        r"ApplyWaitUntilAction<\w*>\(\w+\)", constructed(main_cpp, wait)
+    )
+
+
 def test_wait_until_timeout_is_in_the_fold_entry(
     generate_main: Callable[[str | Path], str],
 ) -> None:
@@ -345,7 +370,9 @@ def test_wait_until_takes_only_the_run_after(
     assert none == "nullptr"
     assert '"WAIT_UNTIL only after"' in function_body(main_cpp, after)
     # No timeout: the entry's last field is nullptr
-    assert fold_entry(main_cpp, wait, "ApplyWaitUntilAction").endswith("}, nullptr}}")
+    assert fold_entry(main_cpp, wait, "ApplyWaitUntilAction").endswith(
+        "__fn, nullptr}}"
+    )
 
 
 def test_manual_automation_id(generate_main) -> None:
