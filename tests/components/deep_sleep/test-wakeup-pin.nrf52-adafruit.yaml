@@ -1,0 +1,14 @@
+# Without sleep_duration the nRF52 powers off and only the pin, USB power or a reset wakes it
+packages:
+  deep_sleep: !include common.yaml
+
+deep_sleep:
+  id: deep_sleep_1
+  run_duration: 10s
+  wakeup_pin:
+    number: P0.6
+    inverted: true
+    mode:
+      input: true
+      pullup: true
+  wakeup_pin_mode: KEEP_AWAKE
