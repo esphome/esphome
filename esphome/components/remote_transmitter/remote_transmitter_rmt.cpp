@@ -17,16 +17,37 @@ static constexpr uint32_t COMPLETE_TIMEOUT_ID = 0;
 static constexpr uint32_t RMT_SYMBOL_DURATION_MAX = 0x7FFF;
 
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 1)
+#ifdef USE_REMOTE_TRANSMITTER_WORD_BUFFER
+// The buffer may be in 32-bit-only IRAM: halves come out of whole-word loads, each word loaded once
+using HalfReader = RmtHalfReader;
+#else
+struct HalfReader {
+  // Forced inline like RmtHalfReader, so nothing the IRAM encoder calls lands in flash
+  ESPHOME_ALWAYS_INLINE explicit HalfReader(const void *data) : halves_(static_cast<const rmt_symbol_half_t *>(data)) {}
+  ESPHOME_ALWAYS_INLINE uint16_t at(size_t index) { return this->halves_[index].val; }
+  const rmt_symbol_half_t *halves_;
+};
+#endif
+
 static size_t IRAM_ATTR HOT encoder_callback(const void *data, size_t size, size_t written, size_t free,
                                              rmt_symbol_word_t *symbols, bool *done, void *arg) {
   auto *store = static_cast<RemoteTransmitterComponentStore *>(arg);
-  const auto *encoded = static_cast<const rmt_symbol_half_t *>(data);
   size_t length = size / sizeof(rmt_symbol_half_t);
   size_t count = 0;
+  HalfReader reader(data);
 
   // copy symbols
   for (size_t i = 0; i < free; i++) {
-    uint16_t sym_0 = encoded[store->index++].val;
+#ifdef USE_REMOTE_TRANSMITTER_WORD_BUFFER
+    // Both halves of one stored word before the frame's end: emit it as is. The last pair takes the path below,
+    // which handles the frame wrap; at() still loads its word once.
+    if (store->index % 2 == 0 && store->index + 2 < length) {
+      symbols[count++].val = reader.pair(store->index);
+      store->index += 2;
+      continue;
+    }
+#endif
+    uint16_t sym_0 = reader.at(store->index++);
     if (store->index >= length) {
       store->index = 0;
       store->times--;
@@ -36,7 +57,7 @@ static size_t IRAM_ATTR HOT encoder_callback(const void *data, size_t size, size
         return count;
       }
     }
-    uint16_t sym_1 = encoded[store->index++].val;
+    uint16_t sym_1 = reader.at(store->index++);
     if (store->index >= length) {
       store->index = 0;
       store->times--;
@@ -95,11 +116,19 @@ void RemoteTransmitterComponent::digital_write(bool value) {
       .duration = 1,
       .level = value,
   };
+#ifdef USE_REMOTE_TRANSMITTER_WORD_BUFFER
+  // A whole aligned word: the word reader loads the payload a word at a time
+  const uint32_t payload = symbol.val;
+#else
+  // The half symbol itself, which the vector reader reads through its own type
+  const rmt_symbol_half_t payload = symbol;
+#endif
   rmt_transmit_config_t config;
   memset(&config, 0, sizeof(config));
   config.flags.eot_level = value;
   this->store_.times = 1;
   this->store_.index = 0;
+  esp_err_t error = rmt_transmit(this->channel_, this->encoder_, &payload, sizeof(symbol), &config);
 #else
   rmt_symbol_word_t symbol = {
       .duration0 = 1,
@@ -110,8 +139,8 @@ void RemoteTransmitterComponent::digital_write(bool value) {
   rmt_transmit_config_t config;
   memset(&config, 0, sizeof(config));
   config.flags.eot_level = value;
-#endif
   esp_err_t error = rmt_transmit(this->channel_, this->encoder_, &symbol, sizeof(symbol), &config);
+#endif
   if (error != ESP_OK) {
     ESP_LOGW(TAG, "rmt_transmit failed: %s", esp_err_to_name(error));
     this->status_set_warning();
@@ -279,7 +308,15 @@ void RemoteTransmitterComponent::send_internal(uint32_t send_times, uint32_t sen
   }
 
   if ((this->rmt_temp_.data() == nullptr) || this->rmt_temp_.size() <= offset) {
-    ESP_LOGE(TAG, "Empty data");
+    const LogString *reason = LOG_STR("Empty data");
+#ifdef USE_REMOTE_TRANSMITTER_WORD_BUFFER
+    if (this->rmt_temp_.failed()) {
+      reason = LOG_STR("Out of memory for RMT symbols");
+      // Cleared by status_comm_result() once a later frame is queued
+      this->status_set_warning();
+    }
+#endif
+    ESP_LOGE(TAG, "%s", LOG_STR_ARG(reason));
     this->fire_transmit_();
     this->fire_complete_(false);
     return;
