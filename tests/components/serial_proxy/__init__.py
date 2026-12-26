@@ -11,5 +11,8 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
 
     async def to_code_testing(config):
         cg.add_define("USE_SERIAL_PROXY")
+        # The port hold and the tap it silences, for the hold tests
+        cg.add_define("USE_SERIAL_PROXY_HOLD")
+        cg.add_define("USE_SERIAL_PROXY_TAP")
 
     manifest.to_code = to_code_testing

@@ -8,6 +8,8 @@
 
 #ifdef USE_SERIAL_PROXY
 
+#include <utility>
+
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
 #include "esphome/components/uart/uart.h"
@@ -58,7 +60,7 @@ enum SerialProxyLineStateFlag : uint32_t {
 enum class SerialProxyResult : uint8_t {
   SERIAL_PROXY_RESULT_OK,                ///< Operation completed or request accepted
   SERIAL_PROXY_RESULT_ASSUMED_SUCCESS,   ///< Platform cannot confirm TX drain; success assumed
-  SERIAL_PROXY_RESULT_PORT_IN_USE,       ///< Denied: another live client holds the port
+  SERIAL_PROXY_RESULT_PORT_IN_USE,       ///< Denied: a live client or a component on the device holds the port
   SERIAL_PROXY_RESULT_INVALID_ARGUMENT,  ///< A parameter value is out of range
   SERIAL_PROXY_RESULT_ERROR,             ///< Driver or hardware error
   SERIAL_PROXY_RESULT_TIMEOUT,           ///< Timed out before TX completed
@@ -109,6 +111,44 @@ class SerialProxyTap {
   /// session the tap had observed ended with it; the device that appears next starts from
   /// scratch and may not even be the same one. Only a USB UART can report this.
   virtual void on_device_disconnected() = 0;
+};
+#endif
+
+#ifdef USE_SERIAL_PROXY_HOLD
+class SerialProxy;
+
+/// A component's exclusive hold on a serial proxy port, from SerialProxy::try_hold().
+///
+/// While it lasts, no API client can subscribe, the proxy does not read the UART and the
+/// tap is not served, so the holder has the wire to itself. The hold ends when this object
+/// is released or destroyed, so a holder that fails or returns early still frees the port.
+/// Empty when the hold was refused. Main loop only, like everything about the port.
+/// [[nodiscard]]: a hold nobody keeps ends at the end of the statement that made it.
+class [[nodiscard]] SerialProxyHold {
+ public:
+  SerialProxyHold() = default;
+  SerialProxyHold(const SerialProxyHold &) = delete;
+  SerialProxyHold &operator=(const SerialProxyHold &) = delete;
+  SerialProxyHold(SerialProxyHold &&other) noexcept : proxy_(std::exchange(other.proxy_, nullptr)) {}
+  SerialProxyHold &operator=(SerialProxyHold &&other) noexcept {
+    if (this != &other) {
+      this->release();
+      this->proxy_ = std::exchange(other.proxy_, nullptr);
+    }
+    return *this;
+  }
+  ~SerialProxyHold() { this->release(); }
+
+  explicit operator bool() const { return this->proxy_ != nullptr; }
+
+  /// End the hold now. Idempotent. Flush and restore any UART settings changed while holding first.
+  void release();
+
+ protected:
+  friend class SerialProxy;
+  explicit SerialProxyHold(SerialProxy *proxy) : proxy_(proxy) {}
+
+  SerialProxy *proxy_{nullptr};
 };
 #endif
 
@@ -221,8 +261,8 @@ class SerialProxy final : public uart::UARTDevice, public Component {
   }
 
   /// Whether the tap is currently being served bytes. Can flip false with no callback
-  /// (a subscriber attaching in RAW mode, say), so a tap should check before starting
-  /// protocol work and when a reply seems overdue.
+  /// (a subscriber attaching in RAW mode, or a component on the device holding the port,
+  /// say), so a tap should check before starting protocol work and when a reply seems overdue.
   bool tap_is_observed() const { return this->tap_observing_(); }
 
   /// Resume reading after a tap's needs change. loop() disables itself when there is
@@ -239,6 +279,28 @@ class SerialProxy final : public uart::UARTDevice, public Component {
   /// blocking on can_proceed(). Must not be called from on_device_rx() or
   /// on_client_tx(): each nested cycle costs a 256-byte stack frame.
   void tap_pump();
+#endif
+
+#ifdef USE_SERIAL_PROXY_HOLD
+  /// Take the port for a component on the device, so no API client and no tap use it until
+  /// the returned hold ends. Refused (empty hold) before this proxy's setup(), while another
+  /// hold lasts or while a live client is subscribed; a client whose connection is already
+  /// dead is dropped first.
+  ///
+  /// Main loop only. A holder that works on the port from a task takes the hold here before
+  /// starting the task and drops it from the main loop after the task ends. The previous user's
+  /// bytes may still be in the TX buffer: flush() before changing a UART setting. Before
+  /// releasing, the holder flushes and restores any UART setting it changed (baud rate,
+  /// framing, modem lines): the next client would inherit it.
+  /// @param holder Names the holder in the log and in dump_config(). Not null; the pointer is
+  ///        kept for the whole hold, so pass a string literal
+  SerialProxyHold try_hold(const char *holder);
+
+  /// Whether a component on the device holds the port
+  bool is_held() const { return this->holder_ != nullptr; }
+
+  /// Name of the component holding the port, nullptr when it is not held
+  const char *holder() const { return this->holder_; }
 #endif
 
  protected:
@@ -276,6 +338,19 @@ class SerialProxy final : public uart::UARTDevice, public Component {
 
   /// Forget the subscriber and everything that belongs to its session
   void end_session_();
+
+  /// Ends the session of a subscriber whose connection is dead. False when a live
+  /// subscriber holds the port; true when the port has no subscriber (any more).
+  bool drop_dead_subscriber_();
+#ifdef USE_API
+  /// The subscriber's connection is still usable: not closing, authenticated, and the API up
+  bool subscriber_alive_() const;
+#endif
+
+#ifdef USE_SERIAL_PROXY_HOLD
+  friend class SerialProxyHold;
+  void release_hold_();
+#endif
 
   /// Time the wire needs for the given number of bytes at the current framing
   uint32_t wire_time_ms_(size_t bytes) const;
@@ -326,6 +401,11 @@ class SerialProxy final : public uart::UARTDevice, public Component {
 
   /// Subscribed API client (only one allowed at a time)
   api::APIConnection *api_connection_{nullptr};
+
+#ifdef USE_SERIAL_PROXY_HOLD
+  /// Name of the component holding the port, nullptr while it is not held
+  const char *holder_{nullptr};
+#endif
 
 #ifdef USE_API
   /// Pre-allocated outgoing message; instance field is set once in setup()

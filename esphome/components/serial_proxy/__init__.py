@@ -18,8 +18,8 @@ from esphome.components import uart
 from esphome.components.const import CONF_DTR_PIN, CONF_RTS_PIN
 from esphome.components.usb_uart import is_usb_uart_channel
 import esphome.config_validation as cv
-from esphome.const import CONF_NAME, CONF_UART_ID
-from esphome.core import CORE, app_lists
+from esphome.const import CONF_ID, CONF_NAME, CONF_UART_ID
+from esphome.core import CORE, ID, app_lists
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -59,6 +59,17 @@ CONFIG_SCHEMA = (
 
 
 def _final_validate(config: ConfigType) -> None:
+    same_uart = [
+        proxy
+        for proxy in fv.full_config.get()[DOMAIN]
+        if proxy[CONF_UART_ID] == config[CONF_UART_ID]
+    ]
+    if len(same_uart) > 1:
+        # A component holding the port (SerialProxy::try_hold) must find exactly one proxy
+        raise cv.Invalid(
+            f"{CONF_UART_ID} {config[CONF_UART_ID]} is used by more than one serial_proxy",
+            path=[CONF_UART_ID],
+        )
     is_usb = is_usb_uart_channel(config[CONF_UART_ID], fv.full_config.get())
     if config[CONF_PORT_TYPE] == "USB_SERIAL" and not is_usb:
         raise cv.Invalid(
@@ -67,6 +78,28 @@ def _final_validate(config: ConfigType) -> None:
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
+
+
+def proxy_on_uart(uart_id: ID, full_config: ConfigType) -> ID | None:
+    """The id of the serial proxy configured on `uart_id`, or None.
+
+    For a component that needs to hold that proxy's port: call it from to_code with
+    CORE.config, together with request_hold(). There is at most one, as the final
+    validation of serial_proxy refuses two proxies on one UART.
+    """
+    return next(
+        (
+            proxy[CONF_ID]
+            for proxy in full_config.get(DOMAIN) or []
+            if proxy[CONF_UART_ID] == uart_id
+        ),
+        None,
+    )
+
+
+def request_hold() -> None:
+    """Compile in the port hold (SerialProxy::try_hold), for a component that uses it."""
+    cg.add_define("USE_SERIAL_PROXY_HOLD")
 
 
 async def to_code(config: ConfigType) -> None:
