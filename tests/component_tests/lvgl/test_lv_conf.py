@@ -78,3 +78,23 @@ def test_widget_uses_satisfy_lvgl_selects(widget_name: str) -> None:
             assert required in enabled, (
                 f"'{widget_name}' enables LV_USE_{option}, which needs LV_USE_{required}"
             )
+
+
+def test_ortho_native_optimized_defines(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    generate_main(component_config_path("lv_conf_ortho_native.yaml"))
+    defines = df.get_defines()
+    expected = {
+        "LV_USE_PPA": "0",
+        "LV_USE_PPA_IMG": "0",
+        "LV_USE_FLOAT": "1",
+        "LV_USE_MATRIX": "1",
+        "LV_DRAW_TRANSFORM_USE_MATRIX": "1",
+        "LV_USE_OS": "LV_OS_NONE",
+        "LV_DRAW_SW_SHADOW_CACHE_SIZE": "48",
+        "LV_DRAW_ORTHO_COMPACT_JOBS": "1",
+        "LV_DRAW_ORTHO_COMPACT_GRADIENT": "1",
+    }
+    assert {key: defines[key] for key in expected} == expected

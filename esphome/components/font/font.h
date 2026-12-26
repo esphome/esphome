@@ -1,6 +1,7 @@
 #pragma once
 
 #include <type_traits>
+#include <atomic>
 
 #include "esphome/core/color.h"
 #include "esphome/core/datatypes.h"
@@ -106,8 +107,7 @@ class Font final
   static const void *get_glyph_bitmap(lv_font_glyph_dsc_t *dsc, lv_draw_buf_t *draw_buf);
   static bool get_glyph_dsc_cb(const lv_font_t *font, lv_font_glyph_dsc_t *dsc, uint32_t unicode_letter, uint32_t next);
   const Glyph *get_glyph_data_(uint32_t unicode_letter);
-  uint32_t last_letter_{};
-  const Glyph *last_data_{};
+  std::atomic<const Glyph *> last_data_{nullptr};
 #endif
 };
 
