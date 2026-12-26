@@ -1,3 +1,4 @@
+from dataclasses import dataclass, field
 import logging
 
 import esphome.codegen as cg
@@ -41,7 +42,7 @@ from esphome.const import (
     PLATFORM_RP2,
     PLATFORM_RTL87XX,
 )
-from esphome.core import CORE, coroutine_with_priority
+from esphome.core import CORE, core_data_accessor, coroutine_with_priority
 from esphome.coroutine import CoroPriority
 from esphome.espota2 import CONF_ALLOW_PLAINTEXT_UPLOAD, CONF_OLD_KEY, DEFAULT_OTA_PORTS
 import esphome.final_validate as fv
@@ -73,6 +74,14 @@ def AUTO_LOAD(config: ConfigType) -> list[str]:
         base.append("noise")
     return base
 
+
+@dataclass
+class _OTAWarnings:
+    # Final validation runs once per original entry, after same-port entries were merged into one
+    password_ports: set[int] = field(default_factory=set)
+
+
+_get_warnings = core_data_accessor("esphome_ota", _OTAWarnings)
 
 esphome = cg.esphome_ns.namespace("esphome")
 ESPHomeOTAComponent = esphome.class_("ESPHomeOTAComponent", OTAComponent)
@@ -146,27 +155,43 @@ def ota_esphome_final_validate(config: ConfigType) -> None:
         _validate_no_password_with_encryption(ota_conf)
         if (encryption_conf := ota_conf.get(CONF_ENCRYPTION)) is not None:
             _resolve_encryption_key(encryption_conf, api_conf)
-        elif CONF_PASSWORD in ota_conf and static_encryption_key(api_conf) is not None:
-            _LOGGER.warning(
-                "'%s' %s wastes significant flash and RAM; "
-                "using '%s' instead is recommended - "
-                "see https://esphome.io/components/ota/esphome/#configuration-variables",
-                CONF_OTA,
-                CONF_PASSWORD,
-                CONF_ENCRYPTION,
+            continue
+        # An empty password still compiles the check, for set_auth_password() in a lambda
+        if CONF_PASSWORD not in ota_conf:
+            continue
+        warned = _get_warnings().password_ports
+        if ota_conf[CONF_PORT] in warned:
+            continue
+        warned.add(ota_conf[CONF_PORT])
+        # Remove before 2027.7.0: the password becomes an error, except next to allow_plaintext_upload
+        if static_encryption_key(api_conf) is not None:
+            hint = f" (a bare '{CONF_ENCRYPTION}:' block reuses the '{CONF_API}' key)"
+        elif CONF_ENCRYPTION in api_conf:
+            hint = (
+                f" with its own '{CONF_KEY}:' (the '{CONF_API}' key is provisioned "
+                f"at runtime and cannot be reused; for the first upload to a device "
+                f"that runs a provisioned key, set that key as '{CONF_OLD_KEY}' or "
+                "flash over serial)"
             )
-        elif (
-            CONF_PASSWORD in ota_conf
-            and CONF_ENCRYPTION in api_conf
-            and not api_conf[CONF_ENCRYPTION].get(CONF_KEY)
-        ):
-            # The CLI still needs the password; whoever provisions the key skips it
+        else:
+            hint = ""
+        _LOGGER.warning(
+            "'%s' %s is deprecated and will be removed in ESPHome 2027.7.0. "
+            "It authenticates the uploader but does not encrypt the upload, so "
+            "the firmware image and the secrets in it can cross the network in "
+            "plaintext. Use '%s' instead%s - "
+            "see https://esphome.io/components/ota/esphome/#configuration-variables",
+            CONF_OTA,
+            CONF_PASSWORD,
+            CONF_ENCRYPTION,
+            hint,
+        )
+        if CONF_ENCRYPTION in api_conf and not api_conf[CONF_ENCRYPTION].get(CONF_KEY):
+            # Holds until the password is replaced by an ota key
             _LOGGER.warning(
-                "The '%s' %s %s provisioned at runtime also authenticates OTA "
-                "uploads once provisioned; '%s' %s then only guards plaintext "
-                "uploads. Whoever provisions the key can upload firmware "
-                "without the password, so add a 'provisioning:' block to limit "
-                "when that is possible",
+                "Whoever provisions the '%s' %s %s can upload firmware without the "
+                "'%s' %s; add a 'provisioning:' block to limit when a key can be "
+                "provisioned",
                 CONF_API,
                 CONF_ENCRYPTION,
                 CONF_KEY,
