@@ -9,6 +9,7 @@ esp32:
 storage:
   - platform: usb_storage
     id: any_stick
+    vid: 0x4321
   - platform: usb_storage
     id: my_stick
     vid: 0x1234

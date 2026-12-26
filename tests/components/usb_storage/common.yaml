@@ -1,10 +1,12 @@
 storage:
   - platform: usb_storage
     id: usb_stick
+    vid: 0x1234
+    pid: 0x5678
   - platform: usb_storage
     id: usb_card_reader
     vid: 0x1234
-    pid: 0x5678
+    pid: 0x5679
     manufacturer: Example Corp
     product: Card Reader
 
