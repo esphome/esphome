@@ -1,0 +1,29 @@
+esphome:
+  name: test
+
+esp8266:
+  board: d1_mini
+
+wifi:
+  ssid: test
+  password: password1
+
+udp:
+
+packet_transport:
+  - platform: udp
+    id: transport_udp
+    encryption: "one key"
+    sensors:
+      - local_value
+    providers:
+      - name: first-device
+        encryption: "one key"
+      - name: second-device
+        encryption: "one key"
+      - name: third-device
+        encryption: "another key"
+
+sensor:
+  - platform: template
+    id: local_value
