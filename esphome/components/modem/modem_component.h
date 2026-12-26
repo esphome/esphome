@@ -97,6 +97,10 @@ class ModemComponent : public Component {
   void setup() override;
   void loop() override;
   void dump_config() override;
+#ifdef USE_MODEM_POWER_KEY
+  // A restart in the middle of a press or hold must not leave the key held through the next boot
+  void on_shutdown() override { this->power_key_pin_->digital_write(false); }
+#endif
   float get_setup_priority() const override { return setup_priority::WIFI + 1; }  // Just before Wi-Fi
 
   void set_reboot_timeout(uint32_t timeout) { this->timeout_ = timeout; }
@@ -114,6 +118,16 @@ class ModemComponent : public Component {
     this->init_at_commands_ = cmds;
     this->init_at_count_ = count;
   }
+#ifdef USE_MODEM_POWER_KEY
+  /// The pin is active while the key is held; the times are how long it is held to switch the modem on and off, and
+  /// how long nothing is sent after switching it on
+  void set_power_key(InternalGPIOPin *pin, uint16_t on_ms, uint16_t off_ms, uint16_t boot_ms) {
+    this->power_key_pin_ = pin;
+    this->power_key_on_ms_ = on_ms;
+    this->power_key_off_ms_ = off_ms;
+    this->power_key_boot_ms_ = boot_ms;
+  }
+#endif
   template<typename F> void add_on_state_callback(F &&callback) {
     this->on_state_callback_.add(std::forward<F>(callback));
   }
@@ -223,6 +237,16 @@ class ModemComponent : public Component {
     this->sim_wait_started_ms_ = 0;
     this->sim_restarts_ = 0;
   }
+  /// Send nothing, not even send_at(), for the next ms: the modem is restarting or booting
+  void keep_quiet_(uint16_t ms) {
+    this->quiet_started_ms_ = millis();
+    this->quiet_ms_ = ms;
+  }
+#ifdef USE_MODEM_POWER_KEY
+  void hold_power_key_(uint32_t ms);
+  /// Press the key to switch the modem on, after a hold that switches it off every POWER_KEY_OFF_EVERY presses
+  void press_power_key_();
+#endif
   void dump_connect_params_();
   SimResult prepare_sim_();
 #ifdef USE_MODEM_PIN_CODE
@@ -234,6 +258,9 @@ class ModemComponent : public Component {
   InternalGPIOPin *rx_pin_;
   InternalGPIOPin *rts_pin_{nullptr};
   InternalGPIOPin *cts_pin_{nullptr};
+#ifdef USE_MODEM_POWER_KEY
+  InternalGPIOPin *power_key_pin_{nullptr};
+#endif
   const char *model_;
   DceFactory dce_factory_;
   const char *apn_;
@@ -258,6 +285,7 @@ class ModemComponent : public Component {
   uint32_t state_started_ms_{0};  // when the IP wait or the PIN unlock wait began
   // The first failed SIM check since READY or the last restart for the SIM; 0 while the SIM is not being waited for
   uint32_t sim_wait_started_ms_{0};
+  uint32_t quiet_started_ms_{0};  // task only; when keep_quiet_() began the wait
   std::atomic<uint32_t> pending_{0};
 #ifdef USE_MODEM_PIN_CODE
   const char *pin_code_{nullptr};
@@ -281,6 +309,12 @@ class ModemComponent : public Component {
   uint16_t tx_buffer_size_{1024};
   uint16_t rx_buffer_size_{1024};
   uint16_t dte_buffer_size_{1024};
+  uint16_t quiet_ms_{0};  // task only; 0 = nothing to wait for
+#ifdef USE_MODEM_POWER_KEY
+  uint16_t power_key_on_ms_{0};
+  uint16_t power_key_off_ms_{0};
+  uint16_t power_key_boot_ms_{0};
+#endif
   // The task owns component_state_; the main loop sets target_state_ and reads both
   std::atomic<ModemState> component_state_{ModemState::MODEM_STATE_DISABLED};
   std::atomic<ModemState> target_state_{ModemState::MODEM_STATE_DISABLED};
@@ -321,6 +355,10 @@ class ModemComponent : public Component {
   uint8_t unknown_polls_{0};  // polls in a row with no usable registration state
   uint8_t sim_polls_{0};      // failed SIM status reads in this attempt
   uint8_t sim_restarts_{0};   // restarts since the SIM was last READY
+#ifdef USE_MODEM_POWER_KEY
+  uint8_t power_key_presses_{0};     // task only; presses since the modem last answered, 1 to POWER_KEY_OFF_EVERY
+  bool power_key_press_due_{false};  // task only; ENABLING presses the key before its next probe
+#endif
 #ifdef USE_MODEM_POLL
   uint8_t poll_rssi_{CSQ_UNKNOWN};  // raw AT+CSQ answers
   uint8_t poll_ber_{CSQ_UNKNOWN};
@@ -331,8 +369,7 @@ class ModemComponent : public Component {
   bool answered_{false};      // the modem synced since boot, so its wiring and power are fine
   bool resync_{false};        // a command timed out, so CONNECTING syncs again first
   bool apn_pending_{false};   // ENABLING could not set the APN at CFUN=0, so CONNECTING sets it after the SIM check
-  bool sim_restart_pending_{false};  // restarted for its SIM; run_task_() waits MODEM_RESTART_WAIT_MS
-  bool sim_rf_off_{false};           // ENABLING left the modem at CFUN=4, so a SIM that stays unready may need CFUN=1
+  bool sim_rf_off_{false};    // ENABLING left the modem at CFUN=4, so a SIM that stays unready may need CFUN=1
 #ifdef USE_MODEM_SEND_AT
   char at_command_[AT_COMMAND_SIZE];
 #endif
