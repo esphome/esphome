@@ -1,7 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
+#include <memory>
 #include <string>
+#include <vector>
 
 #include "esphome/components/cover/cover.h"
 #include "esphome/core/automation.h"
@@ -65,43 +68,77 @@ struct Fired {
   int idle{0};
 };
 
-using InState = bool (*)(const Cover &);
-static bool is_opened(const Cover &cover) { return cover.position == COVER_OPEN; }
-static bool is_closed(const Cover &cover) { return cover.position == COVER_CLOSED; }
-template<CoverOperation OP> static bool is_in(const Cover &cover) { return cover.current_operation == OP; }
+// The states in the order codegen runs their automations: on_opened, on_closed, on_closing, on_opening, on_idle
+enum CoverStateIndex : uint8_t { STATE_OPENED, STATE_CLOSED, STATE_CLOSING, STATE_OPENING, STATE_IDLE, STATE_COUNT };
 
-// The check codegen emits for each on_opened, on_closed, on_opening, on_closing and on_idle automation.
-// Codegen keeps the flag in a static; one context per test automation keeps the callback capture inline.
-struct StateAutomation {
-  Cover *cover;
-  Automation<> automation;
-  bool seen{false};
+static bool in_state(const Cover &cover, uint8_t state) {
+  switch (state) {
+    case STATE_OPENED:
+      return cover.position == COVER_OPEN;
+    case STATE_CLOSED:
+      return cover.position == COVER_CLOSED;
+    case STATE_CLOSING:
+      return cover.current_operation == COVER_OPERATION_CLOSING;
+    case STATE_OPENING:
+      return cover.current_operation == COVER_OPERATION_OPENING;
+    default:
+      return cover.current_operation == COVER_OPERATION_IDLE;
+  }
+}
+
+// The callback codegen emits for a cover's state automations. Each state's watched value keeps one previous
+// value, zero-initialized and stored before any automation runs; an automation runs on entering its state.
+class StateAutomations {
+ public:
+  explicit StateAutomations(Cover *cover) : cover_(cover) {
+    cover->add_on_state_callback([this]() { this->run_(); });
+  }
+  StateAutomations(const StateAutomations &) = delete;
+  StateAutomations &operator=(const StateAutomations &) = delete;
+
+  void attach(uint8_t state, Action<> *action) {
+    auto &automation = this->automations_[state].emplace_back(std::make_unique<Automation<>>());
+    automation->add_action(action);
+  }
+  void count(uint8_t state, int *counter) {
+    this->attach(state, new CountAction(counter));  // NOLINT(cppcoreguidelines-owning-memory)
+  }
+
+ protected:
+  void run_() {
+    std::array<bool, STATE_COUNT> was{};
+    std::array<bool, STATE_COUNT> now{};
+    for (uint8_t state = 0; state < STATE_COUNT; state++) {
+      was[state] = this->last_[state];
+      now[state] = in_state(*this->cover_, state);
+      this->last_[state] = now[state];
+    }
+    for (uint8_t state = 0; state < STATE_COUNT; state++) {
+      for (auto &automation : this->automations_[state]) {
+        // A publish from an earlier automation already ran this edge in its own call
+        if (this->last_[state] == now[state] && now[state] && !was[state])
+          automation->trigger();
+      }
+    }
+  }
+
+  Cover *cover_;
+  std::array<std::vector<std::unique_ptr<Automation<>>>, STATE_COUNT> automations_;
+  std::array<bool, STATE_COUNT> last_{};
 };
-
-template<InState T> static void attach(Cover *cover, Action<> *action) {
-  auto *ctx = new StateAutomation{cover, {}, false};  // NOLINT(cppcoreguidelines-owning-memory)
-  ctx->automation.add_action(action);
-  cover->add_on_state_callback([ctx]() {
-    if (internal::change_trigger::entered(ctx->seen, T(*ctx->cover)))
-      ctx->automation.trigger();
-  });
-}
-
-template<InState T> static void count(Cover *cover, int *counter) {
-  attach<T>(cover, new CountAction(counter));  // NOLINT(cppcoreguidelines-owning-memory)
-}
 
 class CoverTriggersTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    count<is_opened>(&this->cover_, &this->fired_.opened);
-    count<is_closed>(&this->cover_, &this->fired_.closed);
-    count<is_in<COVER_OPERATION_OPENING>>(&this->cover_, &this->fired_.opening);
-    count<is_in<COVER_OPERATION_CLOSING>>(&this->cover_, &this->fired_.closing);
-    count<is_in<COVER_OPERATION_IDLE>>(&this->cover_, &this->fired_.idle);
+    this->automations_.count(STATE_OPENED, &this->fired_.opened);
+    this->automations_.count(STATE_CLOSED, &this->fired_.closed);
+    this->automations_.count(STATE_OPENING, &this->fired_.opening);
+    this->automations_.count(STATE_CLOSING, &this->fired_.closing);
+    this->automations_.count(STATE_IDLE, &this->fired_.idle);
   }
 
   TestCover cover_;
+  StateAutomations automations_{&this->cover_};
   Fired fired_;
 };
 
@@ -212,8 +249,8 @@ TEST_F(CoverTriggersTest, UnknownPositionDoesNotFire) {
 }
 
 TEST_F(CoverTriggersTest, PublishFromTriggerDoesNotRefire) {
-  attach<is_opened>(&this->cover_,
-                    new RepublishAction(&this->cover_));  // NOLINT(cppcoreguidelines-owning-memory)
+  this->automations_.attach(STATE_OPENED,
+                            new RepublishAction(&this->cover_));  // NOLINT(cppcoreguidelines-owning-memory)
   this->cover_.publish(COVER_OPEN, COVER_OPERATION_IDLE);
   EXPECT_EQ(this->fired_.opened, 1);
   EXPECT_EQ(this->fired_.idle, 1);
@@ -222,9 +259,8 @@ TEST_F(CoverTriggersTest, PublishFromTriggerDoesNotRefire) {
 
 // An operation republished from its own trigger fires that trigger once.
 TEST_F(CoverTriggersTest, OperationPublishFromTriggerDoesNotRefire) {
-  attach<is_in<COVER_OPERATION_OPENING>>(
-      &this->cover_,
-      new RepublishAction(&this->cover_));  // NOLINT(cppcoreguidelines-owning-memory)
+  this->automations_.attach(STATE_OPENING,
+                            new RepublishAction(&this->cover_));  // NOLINT(cppcoreguidelines-owning-memory)
   this->cover_.publish(0.5f, COVER_OPERATION_OPENING);
   EXPECT_EQ(this->fired_.opening, 1);
   EXPECT_EQ(this->cover_.tilt, 0.5f);
@@ -240,43 +276,44 @@ class RecordAction final : public Action<> {
   char name_;
 };
 
-// Codegen checks the triggers in this order: on_opened, on_closed, on_closing, on_opening, on_idle.
-TEST(CoverTriggerOrderTest, FiresInRegistrationOrder) {
+// Codegen runs the automations in this order: on_opened, on_closed, on_closing, on_opening, on_idle.
+TEST(CoverTriggerOrderTest, FiresInStateOrder) {
   TestCover cover;
+  StateAutomations automations(&cover);
   std::string log;
-  attach<is_opened>(&cover, new RecordAction(&log, 'o'));  // NOLINT(cppcoreguidelines-owning-memory)
-  attach<is_closed>(&cover, new RecordAction(&log, 'c'));  // NOLINT(cppcoreguidelines-owning-memory)
-  attach<is_in<COVER_OPERATION_CLOSING>>(&cover,
-                                         new RecordAction(&log, 'C'));  // NOLINT(cppcoreguidelines-owning-memory)
-  attach<is_in<COVER_OPERATION_OPENING>>(&cover,
-                                         new RecordAction(&log, 'O'));       // NOLINT(cppcoreguidelines-owning-memory)
-  attach<is_in<COVER_OPERATION_IDLE>>(&cover, new RecordAction(&log, 'i'));  // NOLINT(cppcoreguidelines-owning-memory)
+  automations.attach(STATE_IDLE, new RecordAction(&log, 'i'));     // NOLINT(cppcoreguidelines-owning-memory)
+  automations.attach(STATE_OPENING, new RecordAction(&log, 'O'));  // NOLINT(cppcoreguidelines-owning-memory)
+  automations.attach(STATE_CLOSING, new RecordAction(&log, 'C'));  // NOLINT(cppcoreguidelines-owning-memory)
+  automations.attach(STATE_CLOSED, new RecordAction(&log, 'c'));   // NOLINT(cppcoreguidelines-owning-memory)
+  automations.attach(STATE_OPENED, new RecordAction(&log, 'o'));   // NOLINT(cppcoreguidelines-owning-memory)
   cover.publish(COVER_OPEN, COVER_OPERATION_OPENING);
   cover.publish(COVER_CLOSED, COVER_OPERATION_IDLE);
   cover.publish(0.5f, COVER_OPERATION_CLOSING);
   EXPECT_EQ(log, "oOciC");
 }
 
-// A publish from an action runs the triggers not yet run, then later callbacks such as a copy cover's.
-TEST(CoverTriggerOrderTest, PublishFromTriggerRunsPendingTriggersFirst) {
+// A publish from an action runs only the edges it makes; the outer publish's on_idle runs after it returns.
+TEST(CoverTriggerOrderTest, PublishFromTriggerLeavesOuterEdgesToTheOuterCall) {
   TestCover cover;
+  StateAutomations automations(&cover);
   std::string log;
-  attach<is_opened>(&cover, new RecordAction(&log, 'o'));                    // NOLINT(cppcoreguidelines-owning-memory)
-  attach<is_opened>(&cover, new RepublishAction(&cover));                    // NOLINT(cppcoreguidelines-owning-memory)
-  attach<is_in<COVER_OPERATION_IDLE>>(&cover, new RecordAction(&log, 'i'));  // NOLINT(cppcoreguidelines-owning-memory)
+  automations.attach(STATE_OPENED, new RecordAction(&log, 'o'));  // NOLINT(cppcoreguidelines-owning-memory)
+  automations.attach(STATE_OPENED, new RepublishAction(&cover));  // NOLINT(cppcoreguidelines-owning-memory)
+  automations.attach(STATE_IDLE, new RecordAction(&log, 'i'));    // NOLINT(cppcoreguidelines-owning-memory)
   cover.add_on_state_callback([&log]() { log.push_back('x'); });
   cover.publish(COVER_OPEN, COVER_OPERATION_IDLE);
-  EXPECT_EQ(log, "oixx");
+  EXPECT_EQ(log, "oxix");
 }
 
-// Each trigger reads the live operation, so on_idle never sees the IDLE that an on_opened action replaced.
+// on_idle never runs for the IDLE that an on_opened action replaced.
 TEST(CoverNestedPublishTest, OperationPublishedFromTriggerReplacesOuterOperation) {
   TestCover cover;
+  StateAutomations automations(&cover);
   Fired fired;
-  attach<is_opened>(
-      &cover, new PublishOperationAction(&cover, COVER_OPERATION_CLOSING));  // NOLINT(cppcoreguidelines-owning-memory)
-  count<is_in<COVER_OPERATION_CLOSING>>(&cover, &fired.closing);
-  count<is_in<COVER_OPERATION_IDLE>>(&cover, &fired.idle);
+  automations.attach(STATE_OPENED, new PublishOperationAction(
+                                       &cover, COVER_OPERATION_CLOSING));  // NOLINT(cppcoreguidelines-owning-memory)
+  automations.count(STATE_CLOSING, &fired.closing);
+  automations.count(STATE_IDLE, &fired.idle);
   cover.publish(COVER_OPEN, COVER_OPERATION_IDLE);
   EXPECT_EQ(fired.closing, 1);
   EXPECT_EQ(fired.idle, 0);
