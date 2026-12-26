@@ -221,6 +221,9 @@ static constexpr uint8_t SERVER_FEATURE_SUPPORTS_DEFLATE = 0x08;
 static constexpr uint8_t SERVER_FEATURE_SUPPORTS_UDP = 0x10;
 static constexpr uint8_t UDP_REQUEST_V1 = 0x01;  // espota2.UDP_REQUEST
 #endif
+#ifdef USE_OTA_DELTA
+static constexpr uint8_t SERVER_FEATURE_SUPPORTS_DELTA = 0x20;
+#endif
 
 #ifdef USE_OTA_ENCRYPTION
 inline bool ESPHomeOTAComponent::noise_offered_() const {
@@ -358,6 +361,9 @@ void ESPHomeOTAComponent::handle_handshake_() {
 #endif
 #ifdef USE_OTA_PARTITIONS
         this->handshake_buf_[1] |= SERVER_FEATURE_SUPPORTS_PARTITION_ACCESS;
+#endif
+#ifdef USE_OTA_DELTA
+        this->handshake_buf_[1] |= SERVER_FEATURE_SUPPORTS_DELTA;
 #endif
 #ifdef USE_OTA_ENCRYPTION_PROVISIONED
         // A runtime provisioned key may not exist yet
@@ -595,7 +601,11 @@ void ESPHomeOTAComponent::handle_data_() {
 #endif
 
 #ifndef USE_OTA_PARTITIONS
-  if (ota_type != ota::OTA_TYPE_UPDATE_APP) {
+  if (ota_type != ota::OTA_TYPE_UPDATE_APP
+#ifdef USE_OTA_DELTA
+      && ota_type != ota::OTA_TYPE_UPDATE_APP_DELTA
+#endif
+  ) {
     error_code = ota::OTA_RESPONSE_ERROR_UNSUPPORTED_OTA_TYPE;
     goto error;  // NOLINT(cppcoreguidelines-avoid-goto)
   }

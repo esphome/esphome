@@ -43,7 +43,13 @@ from esphome.const import (
 )
 from esphome.core import CORE, coroutine_with_priority
 from esphome.coroutine import CoroPriority
-from esphome.espota2 import CONF_ALLOW_PLAINTEXT_UPLOAD, CONF_OLD_KEY, DEFAULT_OTA_PORTS
+from esphome.espota2 import (
+    CONF_ALLOW_DELTA,
+    CONF_ALLOW_PLAINTEXT_UPLOAD,
+    CONF_DELTA_BASE,
+    CONF_OLD_KEY,
+    DEFAULT_OTA_PORTS,
+)
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -112,14 +118,11 @@ def ota_esphome_final_validate(config: ConfigType) -> None:
     full_conf = fv.full_config.get()
     full_ota_conf = full_conf[OTA_DOMAIN]
     for ota_conf in full_ota_conf:
-        if (
-            ota_conf.get(CONF_PLATFORM) == DOMAIN
-            and ota_conf.get(CONF_ALLOW_PARTITION_ACCESS)
-            and not CORE.is_esp32
-        ):
-            raise cv.Invalid(
-                f"{CONF_ALLOW_PARTITION_ACCESS} is only supported on the esp32"
-            )
+        if ota_conf.get(CONF_PLATFORM) != DOMAIN:
+            continue
+        for option in (CONF_ALLOW_DELTA, CONF_ALLOW_PARTITION_ACCESS):
+            if ota_conf.get(option) and not CORE.is_esp32:
+                raise cv.Invalid(f"{option} is only supported on the esp32")
     result = merge_platform_entries(
         full_ota_conf,
         DOMAIN,
@@ -144,6 +147,8 @@ def ota_esphome_final_validate(config: ConfigType) -> None:
         # Merging same-port blocks can combine a password from one block with
         # encryption from another; re-check the exclusion on the merged result.
         _validate_no_password_with_encryption(ota_conf)
+        if CONF_DELTA_BASE in ota_conf and not ota_conf.get(CONF_ALLOW_DELTA):
+            raise cv.Invalid(f"{CONF_DELTA_BASE} needs '{CONF_ALLOW_DELTA}: true'")
         if (encryption_conf := ota_conf.get(CONF_ENCRYPTION)) is not None:
             _resolve_encryption_key(encryption_conf, api_conf)
         elif CONF_PASSWORD in ota_conf and static_encryption_key(api_conf) is not None:
@@ -324,6 +329,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_VERSION, default=2): cv.one_of(1, 2, int=True),
             cv.SplitDefault(CONF_PORT, **DEFAULT_OTA_PORTS): cv.port,
             cv.Optional(CONF_ALLOW_PARTITION_ACCESS, default=False): cv.boolean,
+            cv.Optional(CONF_ALLOW_DELTA): cv.boolean,
+            cv.Optional(CONF_DELTA_BASE): cv.string,
             cv.Optional(CONF_PASSWORD): cv.sensitive(),
             cv.Optional(CONF_ENCRYPTION): _encryption_schema,
             cv.Optional(CONF_NUM_ATTEMPTS): cv.invalid(
@@ -380,6 +387,12 @@ async def to_code(config: ConfigType) -> None:
 
     if config.get(CONF_ALLOW_PARTITION_ACCESS):
         cg.add_define("USE_OTA_PARTITIONS")
+
+    if config.get(CONF_ALLOW_DELTA):
+        from esphome.components import esp32
+
+        cg.add_define("USE_OTA_DELTA")
+        esp32.add_idf_component(name="espressif/esp_delta_ota", ref="1.1.4")
 
     # ESP8266 and RP2040 inflate gzip at reboot; the rest inflate on the fly
     if not (CORE.is_esp8266 or CORE.is_rp2):

@@ -44,6 +44,10 @@ class HttpRequestUpdateTest : public ::testing::Test {
  protected:
   static void begin_check(HttpRequestUpdate &update, TaskResult &result) { update.begin_check_(&result); }
   static void end_check(HttpRequestUpdate &update, TaskResult &result) { update.end_check_(&result); }
+  static std::string merge_url(std::string path, const char *source) {
+    HttpRequestUpdate::merge_url(path, source);
+    return path;
+  }
   // How long after `from` the first poll is armed for
   static uint32_t first_poll_in(HttpRequestUpdate &update, uint32_t from) {
     EXPECT_TRUE(update.is_poller_armed_());
@@ -171,6 +175,50 @@ TEST_F(HttpRequestUpdateTest, ConfigLiteralDuringACheckIsNeverFreed) {
   end_check(update, result);
   EXPECT_STREQ(LITERAL, "http://example.invalid/manifest.json");
   EXPECT_STREQ(update.get_source_url(), "http://example.invalid/runtime-manifest.json");
+}
+
+TEST_F(HttpRequestUpdateTest, MergeUrl) {
+  struct Case {
+    const char *path;
+    const char *source;
+    const char *expected;
+  };
+  static constexpr Case CASES[] = {
+      // Absolute URLs are kept; validate_url_() accepts only a lower-case scheme
+      {"https://cdn.example.com/fw.bin", "https://example.com/dir/manifest.json", "https://cdn.example.com/fw.bin"},
+      {"HTTP://cdn.example.com/fw.bin", "https://example.com/dir/manifest.json", "http://cdn.example.com/fw.bin"},
+      {"HTTPS://cdn.example.com/Fw.bin", "https://example.com/dir/manifest.json", "https://cdn.example.com/Fw.bin"},
+      {"fw.bin", "HTTPS://Example.com/dir/manifest.json", "https://Example.com/dir/fw.bin"},
+      // The manifest's query and fragment are ignored
+      {"fw.bin", "https://example.com/dir/manifest.json?token=a/b", "https://example.com/dir/fw.bin"},
+      {"fw.bin", "https://example.com/dir/manifest.json#x/y", "https://example.com/dir/fw.bin"},
+      {"/fw.bin", "https://example.com?token=a/b", "https://example.com/fw.bin"},
+      {"fw.bin", "https://example.com?token=a/b", "https://example.com/fw.bin"},
+      // Host-relative paths
+      {"/fw.bin", "https://example.com/dir/manifest.json", "https://example.com/fw.bin"},
+      {"/fw.bin", "https://example.com", "https://example.com/fw.bin"},
+      // Manifest-relative paths
+      {"fw.bin", "https://example.com/dir/manifest.json", "https://example.com/dir/fw.bin"},
+      {"patches/http-update.delta.bin", "http://example.com/dir/manifest.json",
+       "http://example.com/dir/patches/http-update.delta.bin"},
+      {"updates/patch.bin", "https://example.com", "https://example.com/updates/patch.bin"},
+      {"http-fw.bin", "https://example.com/dir/manifest.json", "https://example.com/dir/http-fw.bin"},
+      // An empty path stays empty
+      {"", "https://example.com/m.json", ""},
+  };
+  for (const auto &c : CASES)
+    EXPECT_EQ(merge_url(c.path, c.source), c.expected) << c.path << " from " << c.source;
+}
+
+// A patch fetched with the full image's credentials must come from the same scheme, host and port
+TEST(HttpRequestOtaSameOrigin, ComparesSchemeHostAndPort) {
+  EXPECT_TRUE(same_origin("https://example.com/p.bin", "https://example.com/dir/fw.bin"));
+  EXPECT_TRUE(same_origin("HTTPS://Example.com:8443/p.bin", "https://example.com:8443/fw.bin"));
+  EXPECT_TRUE(same_origin("https://example.com?x=1", "https://example.com/fw.bin"));
+  EXPECT_FALSE(same_origin("http://example.com/p.bin", "https://example.com/fw.bin"));
+  EXPECT_FALSE(same_origin("https://cdn.example.com/p.bin", "https://example.com/fw.bin"));
+  EXPECT_FALSE(same_origin("https://example.com:8443/p.bin", "https://example.com/fw.bin"));
+  EXPECT_FALSE(same_origin("https://example.com.evil.net/p.bin", "https://example.com/fw.bin"));
 }
 
 // The boot check is armed the way call_setup() does, without setup()'s OTA registration, which would take

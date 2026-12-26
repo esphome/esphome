@@ -8,6 +8,11 @@
 #include "esphome/components/json/json_util.h"
 #include "esphome/components/network/util.h"
 
+#ifdef USE_OTA_DELTA
+#include <esp_ota_ops.h>
+#include <esp_partition.h>
+#endif
+
 namespace esphome::http_request {
 
 // The update function runs in a task only on ESP32s.
@@ -25,6 +30,7 @@ namespace esphome::http_request {
 ESPHOME_LOG_TAG(TAG, "http_request.update");
 
 static const size_t MAX_READ_SIZE = 256;
+
 static constexpr uint32_t INITIAL_CHECK_INTERVAL_ID = 0;
 static constexpr uint32_t INITIAL_CHECK_INTERVAL_MS = 10000;
 static constexpr uint8_t INITIAL_CHECK_MAX_ATTEMPTS = 6;
@@ -177,7 +183,12 @@ void HttpRequestUpdate::update_task(void *params) {
 
     bool valid = false;
     {  // Scope to ensure JsonDocument is destroyed before deallocating buffer
+#ifdef USE_OTA_DELTA
+      valid = json::parse_json(data, read_index, [result](JsonObject root) -> bool {
+        auto *info = &result->info;
+#else
       valid = json::parse_json(data, read_index, [info](JsonObject root) -> bool {
+#endif
         if (!root[ESPHOME_F("name")].is<const char *>() || !root[ESPHOME_F("version")].is<const char *>() ||
             !root[ESPHOME_F("builds")].is<JsonArray>()) {
           ESP_LOGE(TAG, "Manifest does not contain required fields");
@@ -209,6 +220,34 @@ void HttpRequestUpdate::update_task(void *params) {
               info->summary = ota[ESPHOME_F("summary")].as<std::string>();
             if (ota[ESPHOME_F("release_url")].is<const char *>())
               info->release_url = ota[ESPHOME_F("release_url")].as<std::string>();
+#ifdef USE_OTA_DELTA
+            // Null when missing or not an array; a named local, so the loop does not iterate a temporary
+            JsonArray deltas = ota[ESPHOME_F("delta")].as<JsonArray>();
+            if (!deltas.isNull()) {
+              uint8_t running[32];
+              esp_err_t err = esp_partition_get_sha256(esp_ota_get_running_partition(), running);
+              if (err != ESP_OK) {
+                ESP_LOGW(TAG, "Delta patches skipped: cannot read the running firmware's hash (%s)",
+                         esp_err_to_name(err));
+              } else {
+                for (JsonObject d : deltas) {
+                  const char *from_hex = d[ESPHOME_F("from_sha256")].as<const char *>();
+                  uint8_t from[sizeof(running)];
+                  if (from_hex == nullptr || !d[ESPHOME_F("path")].is<const char *>() ||
+                      !d[ESPHOME_F("md5")].is<const char *>() || strlen(from_hex) != 2 * sizeof(from) ||
+                      !parse_hex(from_hex, from, sizeof(from))) {
+                    ESP_LOGW(TAG, "Skipping a malformed delta entry");
+                    continue;
+                  }
+                  if (memcmp(from, running, sizeof(running)) == 0) {
+                    result->delta_url = d[ESPHOME_F("path")].as<std::string>();
+                    result->delta_md5 = d[ESPHOME_F("md5")].as<std::string>();
+                    break;
+                  }
+                }
+              }
+            }
+#endif
 
             return true;
           }
@@ -224,6 +263,10 @@ void HttpRequestUpdate::update_task(void *params) {
       goto defer;  // NOLINT(cppcoreguidelines-avoid-goto)
     }
 
+#ifdef USE_OTA_DELTA
+    merge_url(info->firmware_url, source_url);
+    merge_url(result->delta_url, source_url);
+#else
     // Merge source_url_ and firmware_url
     if (!info->firmware_url.empty() && info->firmware_url.find("http") == std::string::npos) {
       const char *source = source_url;
@@ -240,6 +283,7 @@ void HttpRequestUpdate::update_task(void *params) {
       }
       info->firmware_url.insert(0, source, prefix_len);
     }
+#endif
 
 #ifdef ESPHOME_PROJECT_VERSION
     info->current_version = ESPHOME_PROJECT_VERSION;
@@ -280,6 +324,11 @@ defer:
     }
 
     this_update->update_info_ = std::move(result->info);
+#ifdef USE_OTA_DELTA
+    // Swapped, not moved: the old strings, and their capacity, are freed with result
+    this_update->delta_url_.swap(result->delta_url);
+    this_update->delta_md5_.swap(result->delta_md5);
+#endif
     this_update->state_ = new_state;
     delete result;  // Safe: moved-from state is valid for destruction
 
@@ -304,6 +353,12 @@ void HttpRequestUpdate::perform(bool force) {
 
   this->ota_parent_->set_md5(this->update_info.md5);
   this->ota_parent_->set_url(this->update_info.firmware_url);
+#ifdef USE_OTA_DELTA
+  this->ota_parent_->set_delta(this->delta_url_, this->delta_md5_);
+  if (!this->delta_url_.empty()) {
+    ESP_LOGI(TAG, "A patch for the running firmware is available: %s", this->delta_url_.c_str());
+  }
+#endif
   // Flash in the next loop
   this->defer([this]() { this->ota_parent_->flash(); });
 }

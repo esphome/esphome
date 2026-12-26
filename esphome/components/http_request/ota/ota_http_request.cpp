@@ -53,7 +53,22 @@ void OtaHttpRequestComponent::flash() {
   this->notify_state_(ota::OTA_STARTED, 0.0f, 0);
 #endif
 
+#ifdef USE_OTA_DELTA
+  uint8_t ota_status = ota::OTA_RESPONSE_ERROR_UNKNOWN;
+  if (!this->request_->delta_url.empty() && this->validate_url_(this->request_->delta_url)) {
+    ota_status = this->do_ota_(true);
+    if (ota_status != ota::OTA_RESPONSE_OK) {
+      ESP_LOGW(TAG, "Delta update failed (%u): downloading the full image", ota_status);
+    }
+  }
+  // Swapped with empty strings so their buffers are freed, not kept until the next update
+  std::string().swap(this->request_->delta_url);
+  std::string().swap(this->request_->delta_md5);
+  if (ota_status != ota::OTA_RESPONSE_OK)
+    ota_status = this->do_ota_();
+#else
   auto ota_status = this->do_ota_();
+#endif
 
   switch (ota_status) {
     case ota::OTA_RESPONSE_OK:
@@ -83,7 +98,11 @@ void OtaHttpRequestComponent::cleanup_(ota::OTABackendPtr backend, const std::sh
   container->end();
 };
 
+#ifdef USE_OTA_DELTA
+uint8_t OtaHttpRequestComponent::do_ota_(bool delta) {
+#else
 uint8_t OtaHttpRequestComponent::do_ota_() {
+#endif
   uint8_t buf[OtaHttpRequestComponent::HTTP_RECV_BUFFER + 1];
   static constexpr uint32_t PROGRESS_LOG_INTERVAL_MS = 1000;
   RateLimiter<PROGRESS_LOG_INTERVAL_MS> progress_log;
@@ -97,12 +116,26 @@ uint8_t OtaHttpRequestComponent::do_ota_() {
 
   ESP_LOGD(TAG, "MD5 expected: %s", this->request_->md5_expected.c_str());
 
+#ifdef USE_OTA_DELTA
+  const std::string &url = delta ? this->request_->delta_url : this->request_->url;
+  const std::string &download_md5 = delta ? this->request_->delta_md5 : this->request_->md5_expected;
+  if (delta && (download_md5.size() != MD5_SIZE || this->request_->md5_expected.size() != MD5_SIZE)) {
+    return OTA_MD5_INVALID;
+  }
+  // The stored credentials go only to the full image's own origin
+  auto url_with_auth = !delta || same_origin(url, this->request_->url) ? this->get_url_with_auth_(url) : url;
+#else
   auto url_with_auth = this->get_url_with_auth_(this->request_->url);
+#endif
   if (url_with_auth.empty()) {
     return OTA_BAD_URL;
   }
   ESP_LOGVV(TAG, "url_with_auth: %s", url_with_auth.c_str());
+#ifdef USE_OTA_DELTA
+  ESP_LOGI(TAG, "Connecting to: %s", url.c_str());
+#else
   ESP_LOGI(TAG, "Connecting to: %s", this->request_->url.c_str());
+#endif
 
   auto container = this->parent_->get(url_with_auth);
 
@@ -116,7 +149,12 @@ uint8_t OtaHttpRequestComponent::do_ota_() {
   md5_receive.init();
   ESP_LOGV(TAG, "MD5Digest initialized, OTA backend begin");
   auto backend = ota::make_ota_backend();
+#ifdef USE_OTA_DELTA
+  auto error_code =
+      backend->begin(container->content_length, delta ? ota::OTA_TYPE_UPDATE_APP_DELTA : ota::OTA_TYPE_UPDATE_APP);
+#else
   auto error_code = backend->begin(container->content_length);
+#endif
   if (error_code != ota::OTA_RESPONSE_OK) {
     ESP_LOGW(TAG, "backend->begin error: %d", error_code);
     // Nothing to abort: begin() failed, so no OTA handle was opened
@@ -190,12 +228,20 @@ uint8_t OtaHttpRequestComponent::do_ota_() {
   md5_receive.calculate();
   md5_receive.get_hex(md5_receive_str);
   this->request_->md5_computed = md5_receive_str;
+#ifdef USE_OTA_DELTA
+  if (strncmp(this->request_->md5_computed.c_str(), download_md5.c_str(), MD5_SIZE) != 0) {
+#else
   if (strncmp(this->request_->md5_computed.c_str(), this->request_->md5_expected.c_str(), MD5_SIZE) != 0) {
+#endif
     ESP_LOGE(TAG, "MD5 computed: %s - Aborting due to MD5 mismatch", this->request_->md5_computed.c_str());
     this->cleanup_(std::move(backend), container, /*abort_backend=*/true);
     return ota::OTA_RESPONSE_ERROR_MD5_MISMATCH;
   } else {
+#ifdef USE_OTA_DELTA
+    backend->set_update_md5(delta ? this->request_->md5_expected.c_str() : md5_receive_str);
+#else
     backend->set_update_md5(md5_receive_str);
+#endif
   }
 
   container->end();
@@ -211,6 +257,14 @@ uint8_t OtaHttpRequestComponent::do_ota_() {
     this->cleanup_(std::move(backend), container, /*abort_backend=*/true);
     return error_code;
   }
+
+#ifdef USE_OTA_DELTA
+  // end() has verified the rebuilt image against md5_expected; report that image,
+  // not the patch, so md5_computed() and md5_expected() agree for on_end.
+  if (delta) {
+    this->request_->md5_computed = this->request_->md5_expected;
+  }
+#endif
 
   ESP_LOGI(TAG, "Update complete");
   return ota::OTA_RESPONSE_OK;

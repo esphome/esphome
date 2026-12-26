@@ -1254,6 +1254,9 @@ def upload_program(
             host,
         )
 
+    if delta_from := getattr(args, "delta_from", None):
+        _check_delta_from(config, args, port_type)
+
     platform_upload = platform_hooks.get_platform_hook(
         CORE.target_platform, "upload_program"
     )
@@ -1312,12 +1315,24 @@ def upload_program(
     if chosen_platform == CONF_WEB_SERVER:
         if ota_key:
             raise EsphomeError(OTA_KEY_PLATFORM_ERROR)
+        if delta_from:
+            raise EsphomeError(DELTA_FROM_ROUTE_ERROR)
         if is_partition_table or is_bootloader:
             raise EsphomeError(
                 f"{option_string} is only supported with the esphome OTA platform; "
                 "the web_server OTA path can only update the firmware image."
             )
-        return _upload_via_web_server(config, network_devices, _app_ota_image(args))
+        binary = _app_ota_image(args)
+        result = _upload_via_web_server(config, network_devices, binary)
+        from esphome.espota2 import CONF_ALLOW_DELTA
+
+        # The device now runs this image, so the next native upload patches from it
+        ota_conf = _esphome_ota_conf(config) or {}
+        if result[0] == 0 and ota_conf.get(CONF_ALLOW_DELTA):
+            from esphome.delta_upload import keep_base
+
+            keep_base(binary, ota_conf)
+        return result
 
     return _upload_via_native_api(config, network_devices, args)
 
@@ -1371,6 +1386,23 @@ def _esphome_ota_conf(config: ConfigType) -> ConfigType | None:
     from esphome.espota2 import esphome_ota_items
 
     return next(iter(esphome_ota_items(config)), None)
+
+
+def _check_delta_from(
+    config: ConfigType, args: ArgsProtocol, port_type: PortType
+) -> None:
+    """Refuse --delta-from where no patch can be sent, before anything is uploaded."""
+    from esphome.espota2 import CONF_ALLOW_DELTA
+
+    if port_type in (PortType.SERIAL, PortType.BOOTSEL):
+        raise EsphomeError(DELTA_FROM_ROUTE_ERROR)
+    # Final validation allows allow_delta only on the esp32
+    if not (_esphome_ota_conf(config) or {}).get(CONF_ALLOW_DELTA):
+        raise EsphomeError(
+            f"--delta-from needs '{CONF_ALLOW_DELTA}: true' on the esphome OTA platform"
+        )
+    if getattr(args, "partition_table", False) or getattr(args, "bootloader", False):
+        raise EsphomeError("--delta-from is for app updates only")
 
 
 def _app_ota_image(args: ArgsProtocol) -> Path:
@@ -1453,17 +1485,26 @@ def _upload_via_native_api(
 
     ota_type = _esphome_ota_type(args, binary)
 
-    return espota2.run_ota(
-        network_devices,
-        remote_port,
-        password,
-        binary,
-        ota_type,
-        noise_psk,
-        plaintext_fallback=plaintext_fallback,
-        allow_plaintext_upload=allow_plaintext_upload,
-        old_noise_psk=old_noise_psk,
-    )
+    def upload(image: Path, image_type: int) -> tuple[int, str | None]:
+        return espota2.run_ota(
+            network_devices,
+            remote_port,
+            password,
+            image,
+            image_type,
+            noise_psk,
+            plaintext_fallback=plaintext_fallback,
+            allow_plaintext_upload=allow_plaintext_upload,
+            old_noise_psk=old_noise_psk,
+        )
+
+    if ota_conf.get(espota2.CONF_ALLOW_DELTA):
+        from esphome.delta_upload import upload_app
+
+        return upload_app(
+            upload, binary, ota_type, ota_conf, getattr(args, "delta_from", None)
+        )
+    return upload(binary, ota_type)
 
 
 def _old_key_notice(config: ConfigType) -> None:
@@ -1777,6 +1818,10 @@ def command_compile(args: ArgsProtocol, config: ConfigType) -> int | None:
 ENV_OTA_KEY = "ESPHOME_OTA_KEY"
 ENV_OTA_PASSWORD = "ESPHOME_OTA_PASSWORD"
 ENV_API_KEY = "ESPHOME_API_KEY"
+DELTA_FROM_ROUTE_ERROR = (
+    "--delta-from works only for network uploads of an esp32 app over the "
+    f"{CONF_ESPHOME} OTA platform"
+)
 OTA_KEY_PLATFORM_ERROR = (
     f"--prompt-ota-key and {ENV_OTA_KEY} only apply to the {CONF_ESPHOME} OTA "
     "platform; to flash by serial instead, name the port with --device"
@@ -1876,6 +1921,10 @@ def command_upload_without_config(args: ArgsProtocol) -> int:
     if args.ota_platform == CONF_WEB_SERVER:
         raise EsphomeError(
             f"Without a configuration, only the {CONF_ESPHOME} OTA platform can be used"
+        )
+    if getattr(args, "delta_from", None):
+        raise EsphomeError(
+            "--delta-from needs the device's YAML configuration (allow_delta: true)"
         )
     if args.partition_table and args.bootloader:
         raise EsphomeError(
@@ -2656,6 +2705,11 @@ def parse_args(argv):
             f"cleartext on the wire. Falls back to '{CONF_WEB_SERVER}' "
             "(HTTP Basic auth) when that is the only configured platform."
         ),
+    )
+    parser_upload.add_argument(
+        "--delta-from",
+        metavar="BASE_BIN",
+        help="Send only a patch against BASE_BIN, the firmware the device runs (needs allow_delta: true).",
     )
     parser_upload.add_argument(
         "--partition-table",

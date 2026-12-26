@@ -1,5 +1,10 @@
 #pragma once
 
+#include <cctype>
+#include <cstring>
+#include <string>
+#include <strings.h>
+
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 
@@ -25,7 +30,11 @@ struct TaskResult {
   const char *source_url{nullptr};  // the URL this check reads, fixed before it starts
   update::UpdateInfo info;
   const LogString *error_str{nullptr};  // set on failure, nullptr on success
-  bool owns_source_url{false};          // the check holds the buffer until it ends, see begin_check_()
+#ifdef USE_OTA_DELTA
+  std::string delta_url;
+  std::string delta_md5;
+#endif
+  bool owns_source_url{false};  // the check holds the buffer until it ends, see begin_check_()
 };
 
 class HttpRequestUpdate final : public update::UpdateEntity,
@@ -63,6 +72,40 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   OtaHttpRequestComponent *ota_parent_;
 
   static void update_task(void *params);
+  // Inline: emitted only where it is called (delta builds and the unit tests), so builds without delta keep dev's
+  // own URL resolution and its size.
+  static void merge_url(std::string &path, const char *source) {
+    if (path.empty())
+      return;
+    if (strncasecmp(path.c_str(), "http://", 7) != 0 && strncasecmp(path.c_str(), "https://", 8) != 0) {
+      // The manifest's query and fragment are not part of its host or directory
+      const size_t source_len = strcspn(source, "?#");
+      const char *host_end =
+          source_len > 8 ? static_cast<const char *>(memchr(source + 8, '/', source_len - 8)) : nullptr;
+      if (path[0] == '/') {
+        // scheme and host, up to the first slash after "https://"
+        path.insert(0, source, host_end != nullptr ? host_end - source : source_len);
+      } else if (host_end == nullptr) {
+        path.insert(0, 1, '/');
+        path.insert(0, source, source_len);
+      } else {
+        // directory of the manifest, up to and including its last slash (host_end at the latest)
+        const char *dir_end = source + source_len - 1;
+        while (*dir_end != '/')
+          dir_end--;
+        path.insert(0, source, dir_end - source + 1);
+      }
+    }
+    // validate_url_() accepts only a lower-case scheme
+    if (strncasecmp(path.c_str(), "http", 4) == 0) {
+      for (size_t i = 0; i < path.size() && path[i] != ':'; i++)
+        path[i] = static_cast<char>(tolower(static_cast<unsigned char>(path[i])));
+    }
+  }
+#ifdef USE_OTA_DELTA
+  std::string delta_url_;
+  std::string delta_md5_;
+#endif
 #ifdef USE_ESP32
   TaskResult *task_result_{nullptr};  // set while a check runs on the update task
 #endif

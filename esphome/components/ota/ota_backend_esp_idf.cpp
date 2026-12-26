@@ -23,6 +23,13 @@ std::unique_ptr<IDFOTABackend> make_ota_backend() { return make_unique<IDFOTABac
 OTAResponseTypes IDFOTABackend::begin(size_t image_size, ota::OTAType ota_type) {
   if (!this->lock_.try_acquire())
     return OTA_RESPONSE_ERROR_UPDATE_BUSY;
+#ifdef USE_OTA_DELTA
+  // delta_base_ is set only for a delta update; the backend is made new for each update
+  if (ota_type == ota::OTA_TYPE_UPDATE_APP_DELTA) {
+    this->delta_base_ = esp_ota_get_running_partition();
+    ota_type = ota::OTA_TYPE_UPDATE_APP;
+  }
+#endif
 #ifdef USE_OTA_PARTITIONS
   this->ota_type_ = ota_type;
   if (this->ota_type_ == ota::OTA_TYPE_UPDATE_PARTITION_TABLE) {
@@ -50,6 +57,16 @@ OTAResponseTypes IDFOTABackend::begin(size_t image_size, ota::OTAType ota_type) 
   if (ota_type != ota::OTA_TYPE_UPDATE_APP) {
     return OTA_RESPONSE_ERROR_UNSUPPORTED_OTA_TYPE;
   }
+#endif
+#ifdef USE_OTA_DELTA
+  if (this->delta_base_ != nullptr)
+    return this->begin_delta_(image_size);
+  return this->begin_app_(image_size);
+}
+
+// Without delta there is no begin_app_(): its body below is the rest of begin(), as on dev, so a build without
+// allow_delta is the same size as one without the delta feature.
+OTAResponseTypes IDFOTABackend::begin_app_(size_t image_size) {
 #endif
 #ifdef USE_OTA_ROLLBACK
   // If we're starting an OTA, the current boot is good enough - mark it valid
@@ -130,6 +147,15 @@ OTAResponseTypes IDFOTABackend::write(uint8_t *data, size_t len) {
     return OTA_RESPONSE_ERROR_UNSUPPORTED_OTA_TYPE;
   }
 #endif
+#ifdef USE_OTA_DELTA
+  if (this->delta_base_ != nullptr)
+    return this->delta_write_(data, len);
+  return this->write_app_(data, len);
+}
+
+// Without delta, the rest of write() (see begin_app_()).
+OTAResponseTypes IDFOTABackend::write_app_(const uint8_t *data, size_t len) {
+#endif
   // Overflow can only happen on unknown-size uploads (web_server); known
   // sizes were rejected in begin().
   if (this->written_ + len > this->partition_->size) {
@@ -178,10 +204,22 @@ OTAResponseTypes IDFOTABackend::erase_ahead_(size_t len) {
 }
 
 OTAResponseTypes IDFOTABackend::end() {
+#ifdef USE_OTA_DELTA
+  if (this->delta_base_ != nullptr) {
+    OTAResponseTypes result = this->delta_end_();
+    if (result != OTA_RESPONSE_OK)
+      return result;
+  }
+#endif
   if (this->md5_set_) {
     this->md5_.calculate();
     if (!this->md5_.equals_hex(this->expected_bin_md5_)) {
       this->abort();
+#ifdef USE_OTA_DELTA
+      // The patch applied but rebuilt other bytes: a patch error, so the uploader sends the full image
+      if (this->delta_base_ != nullptr)
+        return OTA_RESPONSE_ERROR_DELTA_PATCH;
+#endif
       return OTA_RESPONSE_ERROR_MD5_MISMATCH;
     }
   }
@@ -256,6 +294,9 @@ OTAResponseTypes IDFOTABackend::end() {
 void IDFOTABackend::abort() {
   if (!this->lock_.is_held())  // refused in begin()
     return;
+#ifdef USE_OTA_DELTA
+  this->delta_deinit_();
+#endif
 #ifdef USE_OTA_PARTITIONS
   if (this->partition_table_part_ != nullptr) {
     esp_partition_deregister_external(this->partition_table_part_);
