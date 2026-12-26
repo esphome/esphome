@@ -16,6 +16,7 @@ from esphome.core import (
     CORE,
     ID,
     CoroPriority,
+    EsphomeError,
     core_data_accessor,
     coroutine,
     coroutine_with_priority,
@@ -81,6 +82,32 @@ _REGISTERED_COMPONENTS_DOMAIN = "registered_components"
 
 
 @dataclass
+class ComponentRegistration:
+    """A place in the registration order; later registrations wait until ``register(var)`` fills it."""
+
+    source: int | None
+    var: MockObj | None = None
+
+    def register(self, var: MockObj) -> None:
+        if self.var is not None:
+            raise ValueError(
+                f"Component ID {var.base} was given a registration place already filled by {self.var.base}. Please create a bug report with your configuration."
+            )
+        id_ = str(var.base)
+        if id_ not in CORE.component_ids:
+            raise ValueError(
+                f"Component ID {id_} was not declared to inherit from Component, or was registered twice. Please create a bug report with your configuration."
+            )
+        if _get_registered_components().emitted:
+            raise ValueError(
+                f"Component ID {id_} was registered after ESPHOME_COMPONENT_COUNT was emitted. Please create a bug report with your configuration."
+            )
+        CORE.component_ids.remove(id_)
+        self.var = var
+        _emit_registrations()
+
+
+@dataclass
 class _RegisteredComponents:
     """The id of each register_component() call, which sizes App.components_ and
     App.looping_components_; its type is read when the counts are emitted, after any
@@ -88,6 +115,8 @@ class _RegisteredComponents:
 
     ids: list[ID] = field(default_factory=list)
     emitted: bool = False
+    # Registrations in call order, emitted once every one before them has its object
+    pending: list[ComponentRegistration] = field(default_factory=list)
 
 
 _get_registered_components = core_data_accessor(
@@ -100,6 +129,10 @@ async def add_component_counts() -> None:
     """Emit ESPHOME_COMPONENT_COUNT and ESPHOME_LOOPING_COMPONENT_COUNT from the
     components actually registered; declared but unregistered ids take no slot."""
     registered = _get_registered_components()
+    if unfilled := sum(place.var is None for place in registered.pending):
+        raise EsphomeError(
+            f"{unfilled} reserved component registrations never got their object. Please create a bug report with your configuration."
+        )
     registered.emitted = True
     add_define("ESPHOME_COMPONENT_COUNT", len(registered.ids))
     # Exact looping count, summed per type at C++ compile time. HasLoopOverride<T>
@@ -556,23 +589,17 @@ async def register_component(var, config):
     :param var: The variable representing the component.
     :param config: The configuration for the component.
     """
-    import inspect
-
-    id_ = str(var.base)
-    if id_ not in CORE.component_ids:
-        raise ValueError(
-            f"Component ID {id_} was not declared to inherit from Component, or was registered twice. Please create a bug report with your configuration."
-        )
-    registered = _get_registered_components()
-    if registered.emitted:
-        raise ValueError(
-            f"Component ID {id_} was registered after ESPHOME_COMPONENT_COUNT was emitted. Please create a bug report with your configuration."
-        )
-    CORE.component_ids.remove(id_)
     if CONF_SETUP_PRIORITY in config:
         set_setup_priority(var, config[CONF_SETUP_PRIORITY])
     if CONF_UPDATE_INTERVAL in config:
         add(var.set_update_interval(config[CONF_UPDATE_INTERVAL]))
+    reserve_component_registration().register(var)
+    return var
+
+
+def _component_source() -> str | None:
+    """The module that registers a component: the first component module up the stack, else automation."""
+    import inspect
 
     # Set component source by inspecting the stack and getting the callee module
     # https://stackoverflow.com/a/1095621
@@ -596,15 +623,29 @@ async def register_component(var, config):
         _LOGGER.warning(
             "Error while finding name of component, please report this", exc_info=e
         )
-    if name is not None:
-        idx = register_component_source(name)
-        add(App.register_component_(var, idx))
-    else:
-        add(App.register_component_(var))
+    return name
 
-    registered.ids.append(var.base)
 
-    return var
+def _emit_registrations() -> None:
+    """Emit the pending registrations, in order, up to the first that still waits for its object."""
+    registered = _get_registered_components()
+    while registered.pending and (var := registered.pending[0].var) is not None:
+        source = registered.pending.pop(0).source
+        if source is not None:
+            add(App.register_component_(var, source))
+        else:
+            add(App.register_component_(var))
+        registered.ids.append(var.base)
+
+
+def reserve_component_registration() -> ComponentRegistration:
+    """Keep the current registration place for a component declared later."""
+    name = _component_source()
+    # Now, not when the place is filled: the source table may be out by then
+    source = None if name is None else register_component_source(name)
+    registration = ComponentRegistration(source)
+    _get_registered_components().pending.append(registration)
+    return registration
 
 
 async def new_component(

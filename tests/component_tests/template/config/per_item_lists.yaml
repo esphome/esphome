@@ -41,7 +41,8 @@ text_sensor:
 interval:
   - interval: 10s
     then:
-      # The delays keep these actions as objects with lists
+      # The delays keep these actions as objects with lists; a delay takes the inline
+      # actions before it, so a second delay keeps two objects in each branch
       - if:
           condition:
             and:
@@ -51,17 +52,21 @@ interval:
             - lambda: id(counter) += 1;
             - logger.log: even
             - delay: 1ms
+            - delay: 1ms
           else:
             - logger.log: odd
+            - delay: 1ms
             - delay: 1ms
       - repeat:
           count: 2
           then:
             - logger.log: again
             - delay: 1ms
+            - delay: 1ms
       - while:
           condition:
             lambda: return id(counter) < 3;
           then:
             - lambda: id(counter) += 1;
+            - delay: 1ms
             - delay: 1ms

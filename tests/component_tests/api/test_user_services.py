@@ -12,7 +12,11 @@ import pytest
 from esphome.components.api import ACTIONS_SCHEMA
 from esphome.config_validation import Invalid
 from esphome.helpers import fnv1_hash
-from tests.component_tests.helpers import constructed, function_body
+from tests.component_tests.helpers import (
+    async_functions,
+    delayed_automation,
+    function_body,
+)
 
 CONFIG = "tests/component_tests/api/test_user_services.yaml"
 LEGACY_CONFIG = "tests/component_tests/api/test_user_services_legacy.yaml"
@@ -77,18 +81,6 @@ def _triggered_automation(main_cpp: str, function: str, args: str) -> str:
     return match.group(1)
 
 
-def _action_code(main_cpp: str, action: str) -> str:
-    """Return the code an action runs: its generated function, or its constructor."""
-    code = constructed(main_cpp, action)
-    if match := re.match(r"Apply(?:Run)?Action<(\w+)[,>]", code):
-        return function_body(main_cpp, match.group(1))
-    return code
-
-
-def _action_class(main_cpp: str, action: str) -> str:
-    return re.match(r"[\w:]+", constructed(main_cpp, action)).group(0)
-
-
 def test_no_args_service(generate_main) -> None:
     """Inline actions run in one function the service calls, with no Automation."""
     main_cpp = generate_main(CONFIG)
@@ -135,18 +127,17 @@ def test_lambda_action_gets_args_by_value(generate_main) -> None:
 
 
 def test_delay_uses_owning_args(generate_main) -> None:
-    """A delay keeps an Automation of separate actions, which the function triggers."""
+    """A delay keeps an Automation the function triggers, with owning argument types."""
     main_cpp = generate_main(CONFIG)
     types = "std::string, std::vector<int32_t>"
     function = _service_function(main_cpp, "with_delay", NONE, types)
-    automation = _triggered_automation(main_cpp, function, "name, int_arr")
-    assert constructed(main_cpp, automation) == f"Automation<{types}>()"
-    before, delay, after = _actions_of(main_cpp, automation)
-    assert _action_class(main_cpp, delay) == "DelayAction"
-    assert "WITH_DELAY before" in _action_code(main_cpp, before)
-    after_code = _action_code(main_cpp, after)
-    assert "WITH_DELAY %s %zu" in after_code
-    assert "[](std::string name, std::vector<int32_t> int_arr) -> void" in after_code
+    automation = delayed_automation(main_cpp, function, "name, int_arr", types)
+    (delay,) = _actions_of(main_cpp, automation)
+    _, after = async_functions(main_cpp, delay, "ApplyDelayAction")
+    assert (
+        "[](std::string name, std::vector<int32_t> int_arr) -> void"
+        in function_body(main_cpp, after)
+    )
 
 
 SEND_JSON = (
@@ -267,13 +258,13 @@ def test_unregister_merges_with_trailing_inline_actions(generate_main) -> None:
     main_cpp = generate_main(CONFIG)
     function = _service_function(main_cpp, "respond_then_log", STATUS)
     automation = _triggered_automation(main_cpp, function, "call_id")
-    respond, delay, log = _actions_of(main_cpp, automation)
+    (delay,) = _actions_of(main_cpp, automation)
+    respond, log = async_functions(main_cpp, delay, "ApplyDelayAction")
     assert (
         'send_action_response(call_id, true, ::esphome::StringRef::from_lit(""));'
-        in _action_code(main_cpp, respond)
+        in function_body(main_cpp, respond)
     )
-    assert _action_class(main_cpp, delay) == "DelayAction"
-    body = _action_code(main_cpp, log)
+    body = function_body(main_cpp, log)
     assert body.index("RESPONDED") < body.index("if (!esphome__running)")
     assert body.endswith(f"{UNREGISTER}\n  }}")
 
@@ -376,7 +367,8 @@ def test_legacy_services_key(generate_main) -> None:
 def test_cleanup_action_id_avoids_config_ids(generate_main) -> None:
     """The response cleanup action does not take an id the config already uses."""
     main_cpp = generate_main(CONFIG)
-    last = _actions_of(main_cpp, "worker")[-1]
-    assert last.startswith("worker__after")
-    assert last != "worker__after"
-    assert _action_code(main_cpp, last) == f"\n  {UNREGISTER}"
+    (delay,) = _actions_of(main_cpp, "worker")
+    _, after = async_functions(main_cpp, delay, "ApplyDelayAction")
+    assert after.startswith("esphome__worker__after")
+    assert after != "esphome__worker__after__fn"
+    assert function_body(main_cpp, after).endswith(f"\n  {UNREGISTER}\n  }}")
