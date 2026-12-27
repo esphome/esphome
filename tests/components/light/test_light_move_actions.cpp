@@ -148,6 +148,47 @@ TEST(LightMoveActions, UpFromOffTurnsOnAtMinimumAndPublishesOnce) {
   EXPECT_FLOAT_EQ(brightness(state), 0.8f);
 }
 
+TEST(LightMoveActions, UpFromBelowTheMinimumStartsAtTheMinimum) {
+  BrightnessOutput output;
+  LightState state(&output);
+  turn_on_at(state, 0.05f);
+
+  move_brightness(&state, true, 1000, 0.2f, 1.0f);
+  EXPECT_FLOAT_EQ(brightness(state), 0.2f);
+  state.stop_move();
+  EXPECT_FLOAT_EQ(state.remote_values.get_brightness(), 0.2f);
+}
+
+TEST(LightMoveActions, DownFromBelowTheMinimumDoesNothing) {
+  BrightnessOutput output;
+  LightState state(&output);
+  turn_on_at(state, 0.05f);
+  state.clear_called();
+
+  move_brightness(&state, false, 1000, 0.2f, 1.0f);
+  EXPECT_FALSE(state.called_since_clear());
+  EXPECT_FLOAT_EQ(brightness(state), 0.05f);
+}
+
+// Stopped at once, the light must not stay on but dark
+TEST(LightMoveActions, MoveAtTheStartOfATurnOnStartsAtTheMinimum) {
+  for (bool up : {true, false}) {
+    SCOPED_TRACE(up);
+    BrightnessOutput output;
+    LightState state(&output);
+    state.loop();
+    state.make_call().set_state(true).set_brightness(1.0f).set_transition_length(1000).perform();
+    wait_a_little(state);
+    ASSERT_TRUE(state.get_shown_values().is_on());
+    ASSERT_LT(state.get_shown_values().get_brightness(), 0.1f);
+
+    move_brightness(&state, up, 1000, 0.1f, 1.0f);
+    state.stop_move();
+    EXPECT_TRUE(state.remote_values.is_on());
+    EXPECT_NEAR(state.remote_values.get_brightness(), 0.1f, 0.01f);
+  }
+}
+
 TEST(LightMoveActions, DownFromOffDoesNothing) {
   BrightnessOutput output;
   LightState state(&output);
