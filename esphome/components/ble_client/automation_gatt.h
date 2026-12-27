@@ -63,15 +63,15 @@ template<typename... Ts> class BLEClientDisconnectAction final : public Action<T
  public:
   BLEClientDisconnectAction(BLEClient *ble_client) {
     ble_client_ = ble_client;
-    // Both terminal outcomes resolve the wait: a completed teardown and a
-    // connect attempt that died on the way down.
-    ble_client->add_on_disconnect_callback([this]() {
-      if (this->num_running_ != 0)
-        this->play_next_tuple_(this->var_);
-    });
-    ble_client->add_on_connect_failed_callback([this]() {
-      if (this->num_running_ != 0)
-        this->play_next_tuple_(this->var_);
+    // A completed teardown and a cancelled connect attempt both end the wait. Scheduled only for a wait of this
+    // link, so one started by an on_disconnect automation is left for its own teardown.
+    ble_client->add_on_idle_callback([this]() {
+      if (this->num_running_ != 0) {
+        this->ble_client_->run_later([this]() {
+          if (this->num_running_ != 0)
+            this->play_next_tuple_(this->var_);
+        });
+      }
     });
   }
 

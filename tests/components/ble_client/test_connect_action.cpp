@@ -58,17 +58,23 @@ class ConnectActionTest : public ::testing::Test {
 
   ConnectBackend backend_;
   BLEClient client_;
-  // Declared before the actions, like the on_disconnect trigger that setup() registers first.
+  // Registered before the actions, as an on_disconnect trigger can be with more than one ble_client.
   bool registered_ = [this] {
     this->client_.add_on_disconnect_callback([this]() {
       if (this->reconnect_ != nullptr)
         this->reconnect_->play();
+      if (this->disconnect_again_)
+        this->disconnect_actions_.play();
     });
     return true;
   }();
   ConnectChain *reconnect_{nullptr};
   ConnectChain first_{&this->client_};
   ConnectChain second_{&this->client_};
+  BLEClientDisconnectAction<> disconnect_{&this->client_};
+  CountAction after_disconnect_;
+  ActionList<> disconnect_actions_;
+  bool disconnect_again_{false};  // on_disconnect also cancels its own reconnect
 };
 
 TEST_F(ConnectActionTest, WaitEndsWithItsLinkWhenOnDisconnectReconnectsWithAnotherAction) {
@@ -115,6 +121,47 @@ TEST_F(ConnectActionTest, FailedOrRefusedConnectEndsTheWait) {
   this->link_up();
   this->loop();
   EXPECT_EQ(this->first_.after.runs, 1);
+}
+
+TEST_F(ConnectActionTest, DisconnectContinuesAfterATeardownAndACancelledAttempt) {
+  this->disconnect_actions_.add_actions({&this->disconnect_, &this->after_disconnect_});
+
+  this->client_.connect();
+  this->link_up();
+  this->loop();
+  this->disconnect_actions_.play();
+  this->loop();
+  EXPECT_EQ(this->after_disconnect_.runs, 0);
+  this->link_down();
+  this->loop();
+  EXPECT_EQ(this->after_disconnect_.runs, 1);
+
+  this->client_.connect();
+  this->disconnect_actions_.play();
+  this->link_down();
+  this->loop();
+  EXPECT_EQ(this->after_disconnect_.runs, 2);
+
+  this->disconnect_actions_.play();  // already idle
+  EXPECT_EQ(this->after_disconnect_.runs, 3);
+}
+
+TEST_F(ConnectActionTest, DisconnectStartedFromOnDisconnectWaitsForItsOwnTeardown) {
+  this->disconnect_actions_.add_actions({&this->disconnect_, &this->after_disconnect_});
+  this->client_.connect();
+  this->link_up();
+  this->loop();
+  this->reconnect_ = &this->first_;
+  this->disconnect_again_ = true;
+  this->disconnect_actions_.play();
+  this->link_down();
+  this->loop();
+  EXPECT_EQ(this->after_disconnect_.runs, 1);
+  EXPECT_FALSE(this->client_.idle());
+
+  this->link_down();
+  this->loop();
+  EXPECT_EQ(this->after_disconnect_.runs, 2);
 }
 
 }  // namespace esphome::ble_client::testing
