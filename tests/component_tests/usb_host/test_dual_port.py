@@ -66,21 +66,14 @@ def test_dual_port_allows_full_speed_only_with_jtag_port(
 
 
 def test_dual_port_leaves_the_fifo_to_the_library(
-    set_core_config: SetCoreConfigCallable,
-) -> None:
-    # espressif/usb ignores fifo_settings_custom with two root ports
-    set_variant(set_core_config, VARIANT_ESP32P4, IDF_6_0)
-    usb_host.CONFIG_SCHEMA({usb_host.CONF_DUAL_PORT: True})
-    usb_host.request_periodic_fifo(in_bytes=1024)
-    assert usb_host.fifo_split() is None
-
-
-def test_dual_port_warns_about_a_dropped_fifo_request(
     set_core_config: SetCoreConfigCallable, caplog: pytest.LogCaptureFixture
 ) -> None:
+    # espressif/usb ignores fifo_settings_custom with two root ports. 1024 bytes is more than the
+    # high-speed controller's default 512 bytes of periodic TX, so one port alone would get a custom split.
     set_variant(set_core_config, VARIANT_ESP32P4, IDF_6_0)
     usb_host.CONFIG_SCHEMA({usb_host.CONF_DUAL_PORT: True})
-    usb_host.request_periodic_fifo(in_bytes=1024)
+    usb_host.request_periodic_fifo(out_bytes=1024)
     usb_host._reconcile_fifo()
+    assert usb_host.fifo_split() is None
     assert "not reserved" in caplog.text
     assert "USE_USB_HOST_FIFO_CONFIG" not in {d.name for d in CORE.defines}
