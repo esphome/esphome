@@ -465,6 +465,30 @@ TEST(LightMove, MoveDuringAnAddressableBrightnessModeTransitionKeepsTheLedsLit) 
   EXPECT_NEAR(strip.drawn() * state.current_values.get_brightness(), drawn, 0.03f);
 }
 
+// Each takeover must not lower the color brightness further, or a later turn-on stays dim at 100%
+TEST(LightMove, RepeatedMovesOverAnAddressableColorTransitionKeepFullColorBrightness) {
+  BufferedStrip strip;
+  LightState state(&strip);
+  strip.setup_state(&state);
+  state.make_call().set_state(true).set_brightness(1.0f).set_rgb(1.0f, 0.0f, 0.0f).set_transition_length(0).perform();
+  state.loop();
+  for (int i = 0; i < 5; i++) {
+    SCOPED_TRACE(i);
+    const float red = i % 2;
+    state.make_call().set_brightness(0.5f).set_rgb(red, 0.0f, 1.0f - red).set_transition_length(1000).perform();
+    for (int j = 0; j < 12; j++)
+      wait_a_little(state);
+    ASSERT_TRUE(state.is_transitioning());
+    move_brightness(&state, true, 100, 0.01f, 1.0f);
+    finish(state);
+  }
+
+  state.make_call().set_state(true).set_transition_length(0).perform();
+  state.loop();
+  EXPECT_NEAR(state.remote_values.get_color_brightness(), 1.0f, 0.001f);
+  EXPECT_NEAR(strip.drawn_color().blue, 255.0f, 3.0f);
+}
+
 TEST(LightMove, MoveToZeroTurnsTheLightOffAtTheEnd) {
   BrightnessOutput output;
   LightState state(&output);
