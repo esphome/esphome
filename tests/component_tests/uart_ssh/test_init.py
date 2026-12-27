@@ -3,6 +3,7 @@
 import base64
 from collections.abc import Callable
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -10,7 +11,9 @@ from esphome import config_validation as cv
 from esphome.components import uart_ssh
 from esphome.components.esp32 import (
     KEY_BOARD,
+    KEY_COMPONENTS,
     KEY_ESP32,
+    KEY_PATH,
     KEY_SRC_CMAKE,
     KEY_VARIANT,
     VARIANT_ESP32C2,
@@ -189,7 +192,32 @@ def test_rejects_two_entries_on_one_uart(
         uart_ssh._final_validate(_entry("uart_0", 2222))
 
 
-def test_generates_setup_code(generate_main: Callable[[str | Path], str]) -> None:
+def _fake_checkout(root: Path, stub: str) -> Path:
+    """A library checkout holding only its ESP-IDF component."""
+    component = root / stub
+    (component / "include").mkdir(parents=True)
+    (component / "CMakeLists.txt").write_text("idf_component_register()\n")
+    (component / "include" / "user_settings.h").write_text("/* settings */\n")
+    return root
+
+
+@pytest.fixture
+def wolf_checkouts(tmp_path: Path, mock_clone_or_update: MagicMock) -> MagicMock:
+    checkouts = {
+        uart_ssh.WOLFSSL_URL: _fake_checkout(
+            tmp_path / "wolfssl", uart_ssh.WOLFSSL_STUB
+        ),
+        uart_ssh.WOLFSSH_URL: _fake_checkout(
+            tmp_path / "wolfssh", uart_ssh.WOLFSSH_STUB
+        ),
+    }
+    mock_clone_or_update.side_effect = lambda **kwargs: (checkouts[kwargs["url"]], None)
+    return mock_clone_or_update
+
+
+def test_generates_setup_code(
+    generate_main: Callable[[str | Path], str], wolf_checkouts: MagicMock
+) -> None:
     main_cpp = generate_main(FIXTURE)
     keys = uart_ssh._encode_authorized_keys([ED25519_KEY, NISTP384_KEY])
     assert "uart_ssh::UartSsh" in main_cpp
@@ -208,6 +236,26 @@ def test_generates_setup_code(generate_main: Callable[[str | Path], str]) -> Non
     assert "console_ssh->set_host_key_text_sensor(ssh_host_key);" in main_cpp
     # The library is set up once, for both entries.
     assert len(CORE.data[KEY_ESP32][KEY_SRC_CMAKE]) == 1
+    # Each library builds from its release tag, through its own component set to that checkout.
+    refs = {
+        call.kwargs["url"]: call.kwargs["ref"] for call in wolf_checkouts.call_args_list
+    }
+    assert refs == {
+        uart_ssh.WOLFSSL_URL: uart_ssh.WOLFSSL_REF,
+        uart_ssh.WOLFSSH_URL: uart_ssh.WOLFSSH_REF,
+    }
+    components = CORE.data[KEY_ESP32][KEY_COMPONENTS]
+    for name in ("wolfssl", "wolfssh"):
+        component = Path(components[name][KEY_PATH])
+        root = wolf_checkouts.side_effect(url=getattr(uart_ssh, f"{name.upper()}_URL"))[
+            0
+        ]
+        cmake = (component / "CMakeLists.txt").read_text(encoding="utf-8")
+        assert (
+            cmake
+            == f'set({name.upper()}_ROOT "{root.as_posix()}")\nidf_component_register()\n'
+        )
+        assert (component / "include" / "user_settings.h").is_file()
 
 
 def _variant_config(set_core_config: SetCoreConfigCallable, variant: str) -> ConfigType:
