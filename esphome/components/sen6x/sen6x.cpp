@@ -3,6 +3,7 @@
 #include "esphome/core/application.h"
 #endif
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
 #include <cinttypes>
