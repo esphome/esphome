@@ -108,7 +108,7 @@ class LightState : public EntityBase, public Component {
   LightCallerId get_caller_id() const {
     if (this->call_caller_id_ != NO_ACTIVE_CALL)
       return this->call_caller_id_;
-    return this->transformer_ != nullptr ? this->transformer_caller_id_ : LightCallerId::LIGHT_CALLER_ID_NONE;
+    return this->is_transitioning() ? this->transformer_caller_id_ : LightCallerId::LIGHT_CALLER_ID_NONE;
   }
 #endif
 
