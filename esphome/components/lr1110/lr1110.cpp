@@ -4,6 +4,7 @@
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
 #include <cinttypes>
+#include <cstring>
 
 namespace esphome::lr1110 {
 
@@ -48,6 +49,7 @@ static constexpr uint32_t IRQ_ERROR = 1UL << 23;
 static constexpr uint32_t IRQ_USED =
     IRQ_TX_DONE | IRQ_RX_DONE | IRQ_HEADER_ERROR | IRQ_CRC_ERROR | IRQ_TIMEOUT | IRQ_COMMAND_ERROR | IRQ_ERROR;
 static constexpr uint32_t IRQ_ALL = 0x1BF80FFC;
+static constexpr uint32_t IRQ_FAILED = IRQ_COMMAND_ERROR | IRQ_ERROR;
 
 static constexpr uint16_t ERROR_IMAGE_CALIBRATION = 1U << 4;
 
@@ -135,8 +137,8 @@ void LR1110::query_(uint16_t opcode, std::span<const uint8_t> params, std::span<
 
 void LR1110::read_zeros_(std::span<uint8_t> response) {
   // The radio takes anything but zeros sent during a read as a command
-  for (uint8_t &byte : response)
-    byte = this->transfer_byte(0);
+  std::memset(response.data(), 0, response.size());
+  this->transfer_array(response.data(), response.size());
   this->deselect_();
 }
 
@@ -155,12 +157,11 @@ void LR1110::clear_irq_(uint32_t irq) {
 }
 
 void LR1110::write_packet_params_(uint8_t length) {
-  const std::array<uint8_t, 6> params{static_cast<uint8_t>(this->preamble_size_ >> 8),
-                                      static_cast<uint8_t>(this->preamble_size_),
-                                      0,  // explicit header
-                                      length,
-                                      static_cast<uint8_t>(this->crc_enable_),
-                                      0};  // standard IQ
+  // Bytes 2 and 5 stay 0: explicit header, standard IQ
+  std::array<uint8_t, 6> params{};
+  put_be16(params.data(), this->preamble_size_);
+  params[3] = length;
+  params[4] = static_cast<uint8_t>(this->crc_enable_);
   this->command_(CMD_SET_PACKET_PARAMS, params);
 }
 
@@ -195,10 +196,9 @@ const LogString *LR1110::configure_() {
 
   this->command_(CMD_SET_STANDBY, std::array{STANDBY_RC});
   if (this->tcxo_delay_steps_ != 0) {
-    this->command_(CMD_SET_TCXO_MODE,
-                   std::array<uint8_t, 4>{this->tcxo_voltage_, static_cast<uint8_t>(this->tcxo_delay_steps_ >> 16),
-                                          static_cast<uint8_t>(this->tcxo_delay_steps_ >> 8),
-                                          static_cast<uint8_t>(this->tcxo_delay_steps_)});
+    std::array<uint8_t, 4> tcxo{this->tcxo_voltage_};
+    put_be24(tcxo.data() + 1, this->tcxo_delay_steps_);
+    this->command_(CMD_SET_TCXO_MODE, tcxo);
   }
   // Holds the interrupt and antenna switch outputs during sleep; otherwise they float
   if (this->firmware_version_ >= MIN_FIRMWARE_DRIVE_DIO)
@@ -207,13 +207,9 @@ const LogString *LR1110::configure_() {
   this->command_(CMD_CLEAR_ERRORS);
   this->command_(CMD_CALIBRATE, std::array{CALIBRATE_ALL});
 
-  if (this->rf_switch_.enable != 0) {
-    this->command_(CMD_SET_DIO_AS_RF_SWITCH,
-                   std::array<uint8_t, 8>{this->rf_switch_.enable, this->rf_switch_.standby, this->rf_switch_.rx,
-                                          this->rf_switch_.tx, this->rf_switch_.tx_hp,
-                                          0,  // 2.4 GHz transmitter, not on the LR1110
-                                          this->rf_switch_.gnss, this->rf_switch_.wifi});
-  }
+  // The first byte enables the outputs used as a switch
+  if (this->rf_switch_[0] != 0)
+    this->command_(CMD_SET_DIO_AS_RF_SWITCH, this->rf_switch_);
 
   this->command_(CMD_SET_PACKET_TYPE, std::array{PACKET_TYPE_LORA});
   std::array<uint8_t, 4> frequency;
@@ -234,7 +230,7 @@ const LogString *LR1110::configure_() {
   put_be32(irq_params.data(), IRQ_USED);
   this->command_(CMD_SET_DIO_IRQ_PARAMS, irq_params);
 
-  if (const LogString *error = this->check_errors_(0); error != nullptr)
+  if (const LogString *error = this->check_errors_(false); error != nullptr)
     return error;
   // Last, so that its command error cannot be taken for that of another command.
   // 4 MHz around the frequency, rounded outwards
@@ -242,10 +238,11 @@ const LogString *LR1110::configure_() {
                  std::array<uint8_t, 2>{static_cast<uint8_t>(this->frequency_ / IMAGE_CALIBRATION_STEP - 1),
                                         static_cast<uint8_t>(this->frequency_ / IMAGE_CALIBRATION_STEP + 2)});
   // Some radios always fail this in some bands, and work without it
-  return this->check_errors_(ERROR_IMAGE_CALIBRATION);
+  return this->check_errors_(true);
 }
 
-const LogString *LR1110::check_errors_(uint16_t tolerated) {
+const LogString *LR1110::check_errors_(bool after_image_calibration) {
+  const uint16_t tolerated = after_image_calibration ? ERROR_IMAGE_CALIBRATION : 0;
   std::array<uint8_t, 2> errors{};
   this->query_(CMD_GET_ERRORS, {}, errors);
   const uint32_t irq = this->read_irq_();
@@ -265,18 +262,14 @@ const LogString *LR1110::check_errors_(uint16_t tolerated) {
   return nullptr;
 }
 
-void LR1110::start_receive_() {
-  this->write_packet_params_(LR1110_MAX_PACKET_SIZE);
-  this->clear_irq_(IRQ_ALL);
-  // No timeout, and keep listening after a packet
-  this->command_(CMD_SET_RX, std::array<uint8_t, 3>{0xFF, 0xFF, 0xFF});
-}
-
 void LR1110::resume_() {
+  this->command_(CMD_SET_STANDBY, std::array{STANDBY_RC});
+  // Left set, an interrupt would make the next send report a busy radio
+  this->clear_irq_(IRQ_ALL);
   if (this->rx_start_) {
-    this->start_receive_();
-  } else {
-    this->command_(CMD_SET_STANDBY, std::array{STANDBY_RC});
+    this->write_packet_params_(LR1110_MAX_PACKET_SIZE);
+    // No timeout, and keep listening after a packet
+    this->command_(CMD_SET_RX, std::array<uint8_t, 3>{0xFF, 0xFF, 0xFF});
   }
   if (this->status_comm_result(this->command_ok_)) {
     this->cancel_interval(RECONFIGURE_INTERVAL_ID);
@@ -298,24 +291,21 @@ void LR1110::loop() {
     return;
   }
   const uint32_t irq = this->read_irq_();
-  if ((irq & IRQ_RX_DONE) != 0 && (irq & (IRQ_CRC_ERROR | IRQ_HEADER_ERROR)) == 0) {
+  const bool damaged = (irq & (IRQ_CRC_ERROR | IRQ_HEADER_ERROR)) != 0;
+  if ((irq & IRQ_RX_DONE) != 0 && !damaged) {
     this->read_packet_();
     return;
   }
-  if ((irq & (IRQ_CRC_ERROR | IRQ_HEADER_ERROR)) != 0) {
+  if (damaged) {
     ESP_LOGD(TAG, "Damaged packet dropped");
   }
   this->clear_irq_(irq);
-  if ((irq & (IRQ_COMMAND_ERROR | IRQ_ERROR)) != 0) {
+  if ((irq & IRQ_FAILED) != 0) {
     ESP_LOGW(TAG, "Radio error, interrupts 0x%08" PRIX32, irq);
     this->command_ok_ = false;
   }
-  const bool header_error = (irq & IRQ_HEADER_ERROR) != 0;
-  if (header_error) {
-    // MeshCore's driver does this too: the next packets may otherwise be read from the wrong place
-    this->command_(CMD_SET_STANDBY, std::array{STANDBY_RC});
-  }
-  if (header_error || !this->command_ok_)
+  // After a header error MeshCore's driver restarts too: the next packets may otherwise be read from the wrong place
+  if ((irq & IRQ_HEADER_ERROR) != 0 || !this->command_ok_)
     this->resume_();
 }
 
@@ -325,8 +315,10 @@ void LR1110::read_packet_() {
   this->query_(CMD_GET_RX_BUFFER_STATUS, {}, buffer_status);
   this->query_(CMD_GET_PACKET_STATUS, {}, packet_status);
   const uint8_t length = buffer_status[0];
+  // Trigger arguments are only valid during the call, so the packet can stay on the stack
+  alignas(4) std::array<uint8_t, LR1110_MAX_PACKET_SIZE> packet;
   // The start of the packet moves on with every packet received
-  this->query_(CMD_READ_BUFFER, std::array{buffer_status[1], length}, std::span(this->packet_).first(length));
+  this->query_(CMD_READ_BUFFER, std::array{buffer_status[1], length}, std::span(packet).first(length));
   this->clear_irq_(IRQ_ALL);
   if (!this->command_ok_) {
     this->resume_();
@@ -338,9 +330,8 @@ void LR1110::read_packet_() {
   const float snr = static_cast<int8_t>(packet_status[1]) / 4.0f;
   ESP_LOGV(TAG, "Received %u bytes, RSSI %.1f dBm, SNR %.1f dB", length, rssi, snr);
 #ifdef USE_LR1110_PACKET_TRIGGER
-  // The automation may send: that leaves the buffer alone, so the packet stays valid
   if (this->on_packet_ != nullptr)
-    this->on_packet_(ByteView(this->packet_.data(), length), rssi, snr);
+    this->on_packet_(ByteView(packet.data(), length), rssi, snr);
 #endif
 }
 
@@ -348,7 +339,7 @@ LR1110Error LR1110::transmit_packet(const uint8_t *data, size_t len) {
   LR1110Error result = LR1110Error::LR1110_ERROR_NONE;
   if (len == 0 || len > LR1110_MAX_PACKET_SIZE) {
     result = LR1110Error::LR1110_ERROR_INVALID_LENGTH;
-  } else if (!this->is_ready() || !this->command_ok_) {
+  } else if (!this->usable_()) {
     result = LR1110Error::LR1110_ERROR_NOT_READY;
   } else if (!this->asleep_ && this->irq_pin_->digital_read()) {
     // A received packet waits for loop(), and sending would overwrite it
@@ -366,19 +357,21 @@ LR1110Error LR1110::transmit_packet(const uint8_t *data, size_t len) {
   // Semtech's fix for too much power in the neighbouring channels: clear bit 30 of 0x00F30054 before each send
   this->command_(CMD_WRITE_REGISTER_MASK,
                  std::array<uint8_t, 12>{0x00, 0xF3, 0x00, 0x54, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00});
-  // The radio stops by itself after this time, in steps of 1/32768 s
-  const uint32_t steps = static_cast<uint32_t>(static_cast<uint64_t>(this->transmit_timeout_ms_) * 32768 / 1000);
-  this->command_(CMD_SET_TX, std::array<uint8_t, 3>{static_cast<uint8_t>(steps >> 16), static_cast<uint8_t>(steps >> 8),
-                                                    static_cast<uint8_t>(steps)});
+  // The radio stops by itself after this time
+  std::array<uint8_t, 3> timeout;
+  put_be24(timeout.data(), this->transmit_timeout_steps_);
+  this->command_(CMD_SET_TX, timeout);
 
   const uint32_t start = millis();
+  const uint32_t wait_ms = this->transmit_timeout_ms_() + this->busy_timeout_ms_();
   while (this->command_ok_ && !this->irq_pin_->digital_read()) {
-    if (millis() - start > this->transmit_timeout_ms_ + this->busy_timeout_ms_())
+    if (millis() - start > wait_ms)
       break;
     App.feed_wdt();
+    delay(1);
   }
   const uint32_t irq = this->read_irq_();
-  if (!this->command_ok_ || (irq & (IRQ_COMMAND_ERROR | IRQ_ERROR)) != 0) {
+  if (!this->command_ok_ || (irq & IRQ_FAILED) != 0) {
     result = LR1110Error::LR1110_ERROR_COMMAND;
     this->command_ok_ = false;
   } else if ((irq & IRQ_TX_DONE) == 0) {
@@ -391,14 +384,12 @@ LR1110Error LR1110::transmit_packet(const uint8_t *data, size_t len) {
   } else {
     ESP_LOGV(TAG, "Sent %zu bytes in %" PRIu32 " ms", len, millis() - start);
   }
-  // Left set, it would make the next send report a busy radio
-  this->clear_irq_(IRQ_ALL);
   this->resume_();
   return result;
 }
 
 bool LR1110::mode_change_allowed_() {
-  if (this->is_ready() && this->command_ok_)
+  if (this->usable_())
     return true;
   ESP_LOGW(TAG, "Radio not ready, mode change ignored");
   return false;
@@ -408,7 +399,6 @@ void LR1110::set_mode_rx() {
   if (!this->mode_change_allowed_())
     return;
   this->rx_start_ = true;
-  this->command_(CMD_SET_STANDBY, std::array{STANDBY_RC});
   this->resume_();
 }
 
@@ -435,7 +425,7 @@ void LR1110::set_mode_sleep() {
 
 void LR1110::on_powerdown() {
   // The radio keeps its supply when the microcontroller switches off
-  if (this->is_ready() && this->command_ok_ && !this->asleep_)
+  if (this->usable_() && !this->asleep_)
     this->set_mode_sleep();
 }
 
@@ -453,7 +443,7 @@ void LR1110::dump_config() {
                 "  Longest send time: %" PRIu32 " ms",
                 this->hardware_version_, this->firmware_version_, this->frequency_, this->modulation_[0],
                 this->sync_word_, this->pa_power_, ONOFF(this->crc_enable_), ONOFF(this->rx_boosted_gain_),
-                this->transmit_timeout_ms_);
+                this->transmit_timeout_ms_());
   LOG_PIN("  CS Pin: ", this->cs_);
   LOG_PIN("  BUSY Pin: ", this->busy_pin_);
   LOG_PIN("  IRQ Pin: ", this->irq_pin_);

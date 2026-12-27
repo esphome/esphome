@@ -16,6 +16,8 @@ from esphome.components.lr1110 import (
     CONF_TX_HP,
     airtime_ms,
     low_data_rate,
+    rf_switch_params,
+    transmit_timeout_steps,
     validate_rf_switch,
     validate_transmit_timeout,
 )
@@ -50,6 +52,12 @@ def test_airtime(spreading_factor: int, length: int, expected: float) -> None:
     assert airtime_ms(_config(spreading_factor), length) == pytest.approx(expected)
 
 
+def test_transmit_timeout_steps() -> None:
+    """A fifth more than the longest packet, plus 50 ms, in steps of 1/32768 s."""
+    # ceil(399.616 * 1.2) + 50 = 530 ms
+    assert transmit_timeout_steps(_config(7)) == 530 * 32768 // 1000
+
+
 def test_transmit_timeout_fits_the_radio() -> None:
     """The radio cannot count longer than 512 s."""
     slow = _config(12, bandwidth="62_5kHz")
@@ -73,3 +81,25 @@ def test_rf_switch_needs_the_mode_for_sending(
     config[CONF_RF_SWITCH] = {other: ["DIO5"]}
     with pytest.raises(cv.Invalid, match=f"'{used}' is required"):
         validate_rf_switch(config)
+
+
+@pytest.mark.parametrize(
+    ("rf_switch", "expected"),
+    [
+        ({}, [0, 0, 0, 0, 0, 0, 0, 0]),
+        ({CONF_TX: []}, [0, 0, 0, 0, 0, 0, 0, 0]),
+        (
+            {
+                "rx": ["DIO5", "DIO8"],
+                CONF_TX: ["DIO5", "DIO6", "DIO8"],
+                CONF_TX_HP: ["DIO6", "DIO8"],
+                "gnss": ["DIO7"],
+                "wifi_scan": ["DIO10", "DIO10"],
+            },
+            [0x1F, 0x00, 0x09, 0x0B, 0x0A, 0x00, 0x04, 0x10],
+        ),
+    ],
+)
+def test_rf_switch_params(rf_switch: ConfigType, expected: list[int]) -> None:
+    """The outputs used, then the levels per mode with an empty 2.4 GHz slot."""
+    assert rf_switch_params(rf_switch) == expected

@@ -43,7 +43,7 @@ MAX_PACKET_SIZE = 255
 # In dBm; more needs the high power amplifier
 LOW_POWER_PA_MAX = 14
 # The radio counts 24 bits of 1/32768 s
-MAX_TRANSMIT_TIMEOUT_MS = 0xFFFFFF * 1000 // 32768
+MAX_TRANSMIT_TIMEOUT_STEPS = 0xFFFFFF
 
 # Name: (register value, Hz)
 BANDWIDTHS = {
@@ -98,13 +98,14 @@ def airtime_ms(config: ConfigType, length: int) -> float:
     return symbols * 2**sf / bandwidth * 1000
 
 
-def transmit_timeout_ms(config: ConfigType) -> int:
-    """A fifth more than the longest packet takes."""
-    return math.ceil(airtime_ms(config, MAX_PACKET_SIZE) * 1.2) + 50
+def transmit_timeout_steps(config: ConfigType) -> int:
+    """A fifth more than the longest packet takes, in steps of 1/32768 s."""
+    timeout_ms = math.ceil(airtime_ms(config, MAX_PACKET_SIZE) * 1.2) + 50
+    return timeout_ms * 32768 // 1000
 
 
 def validate_transmit_timeout(config: ConfigType) -> ConfigType:
-    if transmit_timeout_ms(config) > MAX_TRANSMIT_TIMEOUT_MS:
+    if transmit_timeout_steps(config) > MAX_TRANSMIT_TIMEOUT_STEPS:
         raise cv.Invalid(
             "Sending the longest packet would take longer than the radio allows; use a shorter preamble, "
             "a lower spreading factor or a higher bandwidth",
@@ -123,6 +124,20 @@ def validate_rf_switch(config: ConfigType) -> ConfigType:
             path=[CONF_RF_SWITCH],
         )
     return config
+
+
+def rf_switch_params(rf_switch: ConfigType) -> list[int]:
+    """Parameters of the command that makes the radio's outputs an antenna switch.
+
+    The outputs used, then their levels in each mode, one bit per output, lowest bit DIO5.
+    """
+    levels = [
+        sum(RF_SWITCH_OUTPUTS[output] for output in set(rf_switch.get(mode, [])))
+        for mode in RF_SWITCH_MODES
+    ]
+    used = sum(RF_SWITCH_OUTPUTS[o] for o in set().union(*rf_switch.values()))
+    # The slot of the 2.4 GHz transmitter, which the LR1110 does not have
+    return [used, *levels[:4], 0, *levels[4:]]
 
 
 def validate_raw_data(value: Any) -> bytes | list[int]:
@@ -208,19 +223,12 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_pa_power(config[CONF_PA_POWER]))
     cg.add(var.set_rx_start(config[CONF_RX_START]))
     cg.add(var.set_rx_boosted_gain(config[CONF_RX_BOOSTED_GAIN]))
-    cg.add(var.set_transmit_timeout(transmit_timeout_ms(config)))
+    cg.add(var.set_transmit_timeout(transmit_timeout_steps(config)))
     if (voltage := config[CONF_TCXO_VOLTAGE]) != TCXO_NONE:
         steps = config[CONF_TCXO_DELAY].total_microseconds * 32768 // 1000000
         cg.add(var.set_tcxo(TCXO_VOLTAGES[voltage], steps))
     if (rf_switch := config.get(CONF_RF_SWITCH)) is not None:
-        levels = [
-            sum(RF_SWITCH_OUTPUTS[output] for output in set(rf_switch.get(mode, [])))
-            for mode in RF_SWITCH_MODES
-        ]
-        used = 0
-        for level in levels:
-            used |= level
-        cg.add(var.set_rf_switch(cg.ArrayInitializer(used, *levels)))
+        cg.add(var.set_rf_switch(cg.ArrayInitializer(*rf_switch_params(rf_switch))))
     if (on_packet := config.get(CONF_ON_PACKET)) is not None:
         cg.add_define("USE_LR1110_PACKET_TRIGGER")
         args = [(cg.ByteView, "x"), (cg.float_, "rssi"), (cg.float_, "snr")]

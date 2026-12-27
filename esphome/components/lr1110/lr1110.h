@@ -7,7 +7,6 @@
 #include "esphome/core/helpers.h"
 #include <array>
 #include <span>
-#include <vector>
 
 namespace esphome::lr1110 {
 
@@ -20,17 +19,6 @@ enum class LR1110Error : uint8_t {
   LR1110_ERROR_BUSY,
   LR1110_ERROR_TIMEOUT,
   LR1110_ERROR_COMMAND,
-};
-
-// Levels of the radio's own switch outputs in each mode, one bit per output, lowest bit DIO5.
-struct RfSwitchConfig {
-  uint8_t enable;
-  uint8_t standby;
-  uint8_t rx;
-  uint8_t tx;
-  uint8_t tx_hp;
-  uint8_t gnss;
-  uint8_t wifi;
 };
 
 class LR1110 final : public Component,
@@ -61,14 +49,13 @@ class LR1110 final : public Component,
     this->tcxo_voltage_ = voltage;
     this->tcxo_delay_steps_ = delay_steps;
   }
-  void set_rf_switch(const RfSwitchConfig &config) { this->rf_switch_ = config; }
-  void set_transmit_timeout(uint32_t timeout_ms) { this->transmit_timeout_ms_ = timeout_ms; }
+  // The parameters of the command that makes the radio's outputs an antenna switch
+  void set_rf_switch(const std::array<uint8_t, 8> &params) { this->rf_switch_ = params; }
+  // In steps of 1/32768 s
+  void set_transmit_timeout(uint32_t steps) { this->transmit_timeout_steps_ = steps; }
 
   /// Send one packet and wait until it is on the air. The radio then listens again if rx_start is set.
   LR1110Error transmit_packet(const uint8_t *data, size_t len);
-  LR1110Error transmit_packet(const std::vector<uint8_t> &packet) {
-    return this->transmit_packet(packet.data(), packet.size());
-  }
   void set_mode_rx();
   void set_mode_standby();
   /// Keeps the settings; any later mode change or transmit wakes the radio
@@ -90,13 +77,15 @@ class LR1110 final : public Component,
   void read_zeros_(std::span<uint8_t> response);
   bool wait_while_busy_(uint32_t timeout_ms);
   uint32_t busy_timeout_ms_() const;
+  // The transmit timeout rounded up to whole milliseconds
+  uint32_t transmit_timeout_ms_() const { return (this->transmit_timeout_steps_ * 125 + 4095) / 4096; }
+  bool usable_() const { return this->is_ready() && this->command_ok_; }
   const LogString *configure_();
-  // Reads and clears the errors; returns the reason if there are others than the tolerated ones
-  const LogString *check_errors_(uint16_t tolerated);
+  // Reads and clears the errors; returns the reason if there are any, besides a failed image calibration after one
+  const LogString *check_errors_(bool after_image_calibration);
   uint32_t read_irq_();
   void clear_irq_(uint32_t irq);
   void write_packet_params_(uint8_t length);
-  void start_receive_();
   void resume_();
   void read_packet_();
   bool mode_change_allowed_();
@@ -109,11 +98,11 @@ class LR1110 final : public Component,
 #endif
   uint32_t frequency_{0};
   uint32_t tcxo_delay_steps_{0};
-  uint32_t transmit_timeout_ms_{0};
+  uint32_t transmit_timeout_steps_{0};
   uint16_t preamble_size_{8};
   uint16_t firmware_version_{0};
   std::array<uint8_t, 4> modulation_{};
-  RfSwitchConfig rf_switch_{};
+  std::array<uint8_t, 8> rf_switch_{};
   uint8_t hardware_version_{0};
   uint8_t sync_word_{0};
   uint8_t tcxo_voltage_{0};
@@ -123,7 +112,6 @@ class LR1110 final : public Component,
   bool rx_start_{true};
   bool command_ok_{true};
   bool asleep_{false};
-  std::array<uint8_t, LR1110_MAX_PACKET_SIZE> packet_;
 };
 
 }  // namespace esphome::lr1110
