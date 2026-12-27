@@ -546,6 +546,19 @@ TEST(SX126xCC1101Framing, RetuningOrReceivingAgainUndoesTheShorterLength) {
   }
 }
 
+TEST(SX126xCC1101Framing, RetuningKeepsACompletePacket) {
+  RadioHardware hw;
+  PacketListener listener;
+  hw.radio.register_listener(&listener);
+  use_cc1101_framing(hw);
+  arrive(hw, received(on_air()), 6);
+  hw.radio.retune(868500000);
+  hw.radio.loop();
+  ASSERT_EQ(listener.packets.size(), 1u);
+  EXPECT_EQ(listener.packets[0], PAYLOAD);
+  EXPECT_TRUE(hw.receiving);
+}
+
 TEST(SX126xCC1101Framing, ConfiguringForgetsAnArrivingPacket) {
   RadioHardware hw;
   use_cc1101_framing(hw);

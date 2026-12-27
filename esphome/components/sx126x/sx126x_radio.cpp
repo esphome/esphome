@@ -59,16 +59,20 @@ const LogString *SX126xRadio::apply_configuration_(const RadioProfile &requested
 RadioEffects SX126xRadio::retune(uint32_t frequency) {
   ESPHOME_DEBUG_ASSERT(this->can_change_mode());
   this->busy_ = true;
-  this->arriving_ = false;
   this->bus().begin();
   this->commands_.standby(STDBY_XOSC);
+  // A complete CC1101 packet is held, as receiving again would overwrite it. It may have no RX_DONE yet, so it is found
+  // before its sync word flag and arriving_ are cleared.
+  const bool cc1101_hold = this->applied_.uses_cc1101_framing() && this->packet_waiting_();
+  this->arriving_ = false;
   // A packet begun on the old frequency is abandoned, and its header or sync word flag would keep is_receiving() true.
   // A packet already received stays flagged for loop().
   this->commands_.clear_irqs(IRQ_HEADER_VALID | IRQ_SYNCWORD_VALID);
   this->commands_.set_frequency(frequency);
   // A radio that sleeps keeps a received packet in standby, held, so that reading it puts the radio back to sleep
-  const bool hold = !this->applied_.rx_start && this->packet_waiting_();
-  if (this->applied_.rx_start) {
+  const bool hold = cc1101_hold || (!this->applied_.rx_start && this->packet_waiting_());
+  // A held packet is read by loop(), which then receives on the new frequency
+  if (this->applied_.rx_start && !hold) {
     this->receive_any_length_();
   } else if (!hold) {
     // A CRC error or timeout left flagged would keep DIO1 high, and reading it would wake the radio
