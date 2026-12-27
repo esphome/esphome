@@ -55,6 +55,7 @@ async def to_code(config: ConfigType) -> None:
         )
         if var is None:
             continue
-        # Without a restored state, the camera keeps its configured value
+        # Without a restored state, the camera keeps its configured value. A state an on_boot action set
+        # first is kept; get_initial_state() still opens the saved state, so a RESTORE_* mode saves changes.
         initial = camera[key] != config[key].get(CONF_INVERTED, False)
-        set_initial_state(hub, var, "restore", initial)
+        set_initial_state(hub, var, "restore", initial, otherwise="get_initial_state")

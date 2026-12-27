@@ -56,12 +56,18 @@ INITIAL_STATE_PUBLISHER = cg.HubFunction(
 )
 
 
-def set_initial_state(hub: MockObj, var: MockObj, setter: str, value: Any) -> None:
-    """Give ``var`` its start state with ``setter(value)``, unless an earlier on_boot action already set one."""
+def set_initial_state(
+    hub: MockObj, var: MockObj, setter: str, value: Any, otherwise: str | None = None
+) -> None:
+    """Give ``var`` its start state with ``setter(value)``, unless an earlier on_boot action already set one.
+
+    In that case ``otherwise()`` is called instead, when given.
+    """
     ref = automation.parent_ref(var)
-    INITIAL_STATE_PUBLISHER.add(
-        hub, cg.RawStatement(f"if (!{ref}->has_state()) {getattr(ref, setter)(value)};")
-    )
+    statement = f"if (!{ref}->has_state()) {getattr(ref, setter)(value)};"
+    if otherwise is not None:
+        statement += f" else {getattr(ref, otherwise)()};"
+    INITIAL_STATE_PUBLISHER.add(hub, cg.RawStatement(statement))
 
 
 # Triggers

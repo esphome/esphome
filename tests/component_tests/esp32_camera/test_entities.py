@@ -155,8 +155,8 @@ def test_entities_codegen(
     # The start states come from the camera configuration, inverted switches included; a state an
     # earlier on_boot action set is kept, also for a switch
     for line in (
-        "if (!::flip->has_state()) ::flip->restore(false);",
-        "if (!::mirror->has_state()) ::mirror->restore(false);",
+        "if (!::flip->has_state()) ::flip->restore(false); else ::flip->get_initial_state();",
+        "if (!::mirror->has_state()) ::mirror->restore(false); else ::mirror->get_initial_state();",
         "if (!::contrast->has_state()) ::contrast->publish_state(1);",
         "if (!::quality->has_state()) ::quality->publish_state(10);",
         "if (!::wb->has_state()) ::wb->publish_state(size_t{2});",
