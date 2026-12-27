@@ -113,7 +113,7 @@ TAP_REGS = (
 # TAP_3 and TAP_4 in 5 ms steps
 TAP_THRESHOLD_STEP_G = 0.078125
 TAP_THRESHOLD_RECOMMENDED_MAX_STEPS = 15
-TAP_THRESHOLD_MAX_STEPS = 205  # 16g
+TAP_THRESHOLD_MAX_STEPS = 205  # about 16g, the accelerometer's limit
 TAP_DELAY_STEP_MS = 5
 
 
@@ -131,15 +131,13 @@ def _tap_threshold_steps(threshold_g: float) -> int:
 
 
 def _validate_tap(config: ConfigType) -> ConfigType:
-    if _tap_threshold_steps(config[CONF_THRESHOLD]) > TAP_THRESHOLD_MAX_STEPS:
+    steps = _tap_threshold_steps(config[CONF_THRESHOLD])
+    if steps > TAP_THRESHOLD_MAX_STEPS:
         raise cv.Invalid(
             f"Can be at most {TAP_THRESHOLD_MAX_STEPS * TAP_THRESHOLD_STEP_G:g}g",
             path=[CONF_THRESHOLD],
         )
-    if (
-        _tap_threshold_steps(config[CONF_THRESHOLD])
-        > TAP_THRESHOLD_RECOMMENDED_MAX_STEPS
-    ):
+    if steps > TAP_THRESHOLD_RECOMMENDED_MAX_STEPS:
         _LOGGER.warning(
             "bmi270: %s is outside Bosch's recommended range of 0g to %sg",
             CONF_THRESHOLD,

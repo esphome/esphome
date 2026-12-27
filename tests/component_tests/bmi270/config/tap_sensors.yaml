@@ -22,6 +22,7 @@ binary_sensor:
   - platform: bmi270
     type: any_motion
     name: Moving
+    axes: x
   - platform: bmi270
     type: significant_motion
     name: Significant motion

@@ -224,7 +224,7 @@ TEST(BMI270Update, SetsTheTapThresholdAndRestoresPowerSave) {
   EXPECT_EQ(bus.regs[BMI270_REG_PWR_CONF], 0x03);
   EXPECT_FALSE(imu.status_has_warning());
 
-  // Clamped to Bosch's recommended maximum
+  // 18 g is above the 205-step maximum, so it is clamped
   imu.set_tap_threshold(18.0f);
   EXPECT_EQ(bus.feature_word(BMI270_TAP_2_PAGE, BMI270_REG_TAP_2), BMI270_TAP_THRESHOLD_MAX);
 

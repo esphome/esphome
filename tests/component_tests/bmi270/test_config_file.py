@@ -113,11 +113,12 @@ def test_tap_sensors_load_the_legacy_file(
     component_config_path: Callable[[str], Path],
 ) -> None:
     main_cpp = generate_main(component_config_path("tap_sensors.yaml"))
-    # The legacy file places any motion on page 1 and significant motion on page 3.
-    # Single and double tap with the tap block defaults: 9 steps of 78.125 mg, 650 ms and
-    # 400 ms in 5 ms steps, no debounce, z axis. Nothing listed, so all go to pin 2.
+    # The legacy file places any motion on page 1 and significant motion on page 3; any
+    # motion watches the x axis only. Single and double tap with the tap block defaults:
+    # 9 steps of 78.125 mg, 650 ms and 400 ms in 5 ms steps, no wait for the gesture end,
+    # z axis. Nothing listed, so all go to pin 2.
     rows = (
-        (0x01, 0x36, 0xE005),
+        (0x01, 0x36, 0x2005),
         (0x01, 0x38, 0xB8AA),
         (0x03, 0x34, 0x00FA),
         (0x03, 0x3E, 0x0003),
@@ -139,7 +140,7 @@ def test_tap_block(
 ) -> None:
     main_cpp = generate_main(component_config_path("tap_block.yaml"))
     # on_tap and on_triple_tap: 1 g is 13 steps, 500 ms and 300 ms in 5 ms steps,
-    # debounce on, x axis; the tap interrupt on pin 2 only
+    # wait for the gesture end, x axis; the tap interrupt on pin 2 only
     rows = (
         (0x05, 0x30, 0x0045),
         (0x05, 0x34, 0x000D),
