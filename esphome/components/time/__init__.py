@@ -116,7 +116,9 @@ def detect_tz() -> str | None:
     return ret
 
 
-def _parse_cron_int(value, special_mapping, message):
+def _parse_cron_int(
+    value: str, special_mapping: dict[str, int] | None, message: str
+) -> int:
     special_mapping = special_mapping or {}
     if isinstance(value, str) and value in special_mapping:
         return special_mapping[value]
@@ -152,7 +154,9 @@ def _parse_cron_range(
     return list(range(begin_n, end_n + 1))
 
 
-def _parse_cron_part(part, min_value, max_value, special_mapping):
+def _parse_cron_part(
+    part: str, min_value: int, max_value: int, special_mapping: dict[str, int] | None
+) -> set[int]:
     if part in ("*", "?"):
         return set(range(min_value, max_value + 1))
     if "/" in part:
