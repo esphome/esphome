@@ -223,8 +223,11 @@ void ESP32Camera::dump_config() {
 #endif
   ESP_LOGCONFIG(TAG, "  Test Pattern: %s", YESNO(st.colorbar));
 #ifdef USE_ESP32_CAMERA_AUTOFOCUS
+  // Auto mode loads the firmware at start, so "not loaded" there means the load failed
   ESP_LOGCONFIG(TAG, "  Autofocus: %s (%s)",
-                this->supports_autofocus() ? LOG_STR_LITERAL("available") : LOG_STR_LITERAL("not available"),
+                !this->supports_autofocus()                                 ? LOG_STR_LITERAL("not available")
+                : this->af_state_ == AutofocusState::AUTOFOCUS_STATE_LOADED ? LOG_STR_LITERAL("loaded")
+                                                                            : LOG_STR_LITERAL("not loaded"),
                 AF_CONTINUOUS ? LOG_STR_LITERAL("auto") : LOG_STR_LITERAL("manual"));
 #endif
 #ifdef USE_ESP32_CAMERA_WINDOW
