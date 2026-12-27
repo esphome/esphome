@@ -2,6 +2,7 @@
 
 #ifdef USE_HOST
 
+#include <filesystem>
 #include <string>
 #include <utility>
 
@@ -27,7 +28,7 @@ struct HostUsbInfo {
 
 /// Read the USB device that the sysfs device directory of a serial port belongs to.
 /// Returns false, leaving info unchanged, for a port that is not on USB.
-bool read_usb_info(const std::string &port_directory, HostUsbInfo &info);
+bool read_usb_info(const std::filesystem::path &port, HostUsbInfo &info);
 
 class HostUartComponent final : public UARTComponent, public Component {
  public:

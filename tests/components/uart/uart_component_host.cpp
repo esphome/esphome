@@ -50,7 +50,7 @@ TEST_F(HostUsbInfoTest, UsbSerialPortIsBelowTheInterface) {
   write(port / "port_number", "1");
 
   HostUsbInfo info;
-  ASSERT_TRUE(read_usb_info(port.string(), info));
+  ASSERT_TRUE(read_usb_info(port, info));
   EXPECT_EQ(info.vendor_id, 0x10C4);
   EXPECT_EQ(info.product_id, 0xEA60);
   EXPECT_EQ(info.bcd_device, 0x0100);
@@ -65,7 +65,7 @@ TEST_F(HostUsbInfoTest, UsbSerialPortIsBelowTheInterface) {
 
 TEST_F(HostUsbInfoTest, CdcPortIsTheInterfaceAndMissingStringsAreEmpty) {
   HostUsbInfo info;
-  ASSERT_TRUE(read_usb_info(this->interface_.string(), info));
+  ASSERT_TRUE(read_usb_info(this->interface_, info));
   EXPECT_EQ(info.vendor_id, 0x10C4);
   EXPECT_EQ(info.interface_number, 2);
   EXPECT_EQ(info.port_number, 0);
@@ -77,7 +77,7 @@ TEST_F(HostUsbInfoTest, PortOutsideUsbHasNoInfo) {
   const fs::path port = this->root_ / "platform/serial8250";
   fs::create_directories(port);
   HostUsbInfo info;
-  EXPECT_FALSE(read_usb_info(port.string(), info));
+  EXPECT_FALSE(read_usb_info(port, info));
   EXPECT_EQ(info.vendor_id, 0);
 }
 

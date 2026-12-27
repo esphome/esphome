@@ -32,6 +32,9 @@ async def _read_identities(client: APIClient) -> dict[int, SerialProxyIdentity]:
     return identities
 
 
+@pytest.mark.skipif(
+    sys.platform != "linux", reason="macOS keeps answering for a hung-up pty"
+)
 @pytest.mark.asyncio
 async def test_serial_proxy_host_identity(
     yaml_config: str,
@@ -54,14 +57,12 @@ async def test_serial_proxy_host_identity(
             assert identities[1].flags == 0
 
             # Closing the controller hangs up the pty, as unplugging does to a USB port.
-            # macOS keeps answering for the pty, so only Linux can show this.
-            if sys.platform == "linux":
-                os.close(controller_fd)
-                controller_fd = -1
-                async with api_client_connected() as client:
-                    identities = await _read_identities(client)
-                assert identities[0].source == SerialProxyIdentitySource.USB
-                assert identities[0].flags == 0
+            os.close(controller_fd)
+            controller_fd = -1
+            async with api_client_connected() as client:
+                identities = await _read_identities(client)
+            assert identities[0].source == SerialProxyIdentitySource.USB
+            assert identities[0].flags == 0
     finally:
         pty_link.unlink()
         if controller_fd != -1:

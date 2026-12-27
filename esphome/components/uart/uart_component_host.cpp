@@ -352,15 +352,14 @@ bool HostUartComponent::get_usb_info(HostUsbInfo &info) const {
   snprintf(link, sizeof(link), "/sys/dev/char/%u:%u/device", major(status.st_rdev), minor(status.st_rdev));
   std::error_code ec;
   const std::filesystem::path directory = std::filesystem::canonical(link, ec);
-  return !ec && read_usb_info(directory.string(), info);
+  return !ec && read_usb_info(directory, info);
 #else
   return false;
 #endif
 }
 
-bool read_usb_info(const std::string &port_directory, HostUsbInfo &info) {
+bool read_usb_info(const std::filesystem::path &port, HostUsbInfo &info) {
   namespace fs = std::filesystem;
-  const fs::path port(port_directory);
   std::error_code ec;
   // A CDC ACM port belongs directly to its USB interface; the USB serial drivers put a
   // port device in between
