@@ -62,10 +62,11 @@ class BufferedStrip : public AddressableLight {
   void clear_effect_data() override {}
   LightTraits get_traits() override {
     LightTraits traits;
-    traits.set_supported_color_modes({ColorMode::RGB});
+    traits.set_supported_color_modes({this->mode});
     return traits;
   }
   void write_state(LightState *state) override {}
+  ColorMode mode{ColorMode::RGB};
   float drawn() { return (*this)[0].get().red / 255.0f; }
   Color drawn_color() { return (*this)[0].get(); }
 
@@ -494,6 +495,26 @@ TEST(LightMove, MoveDuringAnAddressableColorTransitionKeepsTheColorBrightness) {
       EXPECT_NEAR(strip.drawn_color().blue, color_brightness * 255.0f, 3.0f);
     }
   }
+}
+
+// A partition that starts with a monochromatic light reports BRIGHTNESS, but draws color on its RGB LEDs
+TEST(LightMove, MoveDuringAnAddressableBrightnessModeTransitionKeepsTheLedsLit) {
+  BufferedStrip strip;
+  strip.mode = ColorMode::BRIGHTNESS;
+  LightState state(&strip);
+  strip.setup_state(&state);
+  turn_on_at(state, 0.4f);
+  state.make_call().set_brightness(0.9f).set_transition_length(1000).perform();
+  for (int i = 0; i < 12; i++)
+    wait_a_little(state);
+  ASSERT_TRUE(state.is_transitioning());
+  const float drawn = strip.drawn();
+  ASSERT_GT(drawn, 0.4f);
+
+  move_to(state, 1.0f, 10000);
+  state.loop();
+  state.loop();
+  EXPECT_NEAR(strip.drawn() * state.current_values.get_brightness(), drawn, 0.03f);
 }
 
 TEST(LightMove, MoveToZeroTurnsTheLightOffAtTheEnd) {

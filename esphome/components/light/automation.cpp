@@ -70,6 +70,19 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
   LightColorValues start = state->get_shown_values();
   const bool shown_on = start.is_on();
   if (shown_on) {
+    // Halfway between two color temperatures both channels are dim: fold that into the brightness too, or the move
+    // holds it and the light never gets back to full
+    const LightColorValues &settled = state->remote_values;
+    if ((start.get_color_mode() & ColorCapability::COLD_WARM_WHITE) &&
+        start.get_color_mode() == settled.get_color_mode()) {
+      const float level = std::max(start.get_cold_white(), start.get_warm_white());
+      const float full = std::max(settled.get_cold_white(), settled.get_warm_white());
+      if (level > 0.0f && level < full) {
+        start.set_brightness(start.get_brightness() * level / full);
+        start.set_cold_white(start.get_cold_white() * full / level);
+        start.set_warm_white(start.get_warm_white() * full / level);
+      }
+    }
     // A fading-in state (interlocked RGB to white) is a fraction: fold it into the brightness. From below the minimum
     // the move starts at it, as dim_relative() does, or a stop early in a turn-on leaves the light on but dark
     start.set_brightness(std::max(start.get_brightness() * start.get_state(), min_brightness));

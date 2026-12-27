@@ -220,25 +220,24 @@ LightColorValues AddressableLightTransformer::get_reached_values(const LightColo
   const float brightness = reached.get_brightness();
   if (brightness <= 0.0f)
     return reached;
-  // apply() fades the levels drawn, brightness included; lerp() fades each factor, and their product is another level
-  float from[4], to[4], level[4];
-  start.as_rgbw(&from[0], &from[1], &from[2], &from[3]);
-  end.as_rgbw(&to[0], &to[1], &to[2], &to[3]);
-  for (uint8_t i = 0; i < 4; i++)
-    level[i] = std::lerp(from[i], to[i], progress) / brightness;
+  // apply() fades the levels drawn, brightness included; lerp() fades each factor, and their product is another level.
+  // Whatever the color mode, as color_from_light_color_values() draws them
+  const float from = start.get_state() * start.get_brightness();
+  const float to = end.get_state() * end.get_brightness();
+  auto fade = [&](float a, float b) { return std::lerp(from * a, to * b, progress) / brightness; };
   // Averaged by brightness, so halfway between two colors the dip stays in RGB: a move holds the color brightness
-  const float color_brightness =
-      std::lerp(start.get_state() * start.get_brightness() * start.get_color_brightness(),
-                end.get_state() * end.get_brightness() * end.get_color_brightness(), progress) /
-      brightness;
+  const float start_color = start.get_color_brightness();
+  const float end_color = end.get_color_brightness();
+  const float color_brightness = fade(start_color, end_color);
   reached.set_color_brightness(color_brightness);
   if (color_brightness > 0.0f) {
-    reached.set_red(level[0] / color_brightness);
-    reached.set_green(level[1] / color_brightness);
-    reached.set_blue(level[2] / color_brightness);
+    reached.set_red(fade(start_color * start.get_red(), end_color * end.get_red()) / color_brightness);
+    reached.set_green(fade(start_color * start.get_green(), end_color * end.get_green()) / color_brightness);
+    reached.set_blue(fade(start_color * start.get_blue(), end_color * end.get_blue()) / color_brightness);
   }
-  if (reached.get_color_mode() & ColorCapability::WHITE)
-    reached.set_white(level[3]);
+  if (reached.get_color_mode() != ColorMode::RGB) {
+    reached.set_white(fade(start.get_color_mode() == ColorMode::RGB ? 0.0f : start.get_white(), end.get_white()));
+  }
   return reached;
 }
 #endif
