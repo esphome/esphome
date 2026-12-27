@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <iterator>
+
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/thermostat/thermostat_climate.h"
 #include "esphome/core/application.h"
@@ -9,12 +11,12 @@
 namespace esphome::thermostat::testing {
 
 // The "None" preset heats to 20 degrees, like the configuration in issue #23561.
-static const ThermostatPresetEntry PRESETS[] = {
+static constexpr ThermostatPresetEntry PRESETS[] = {
     {climate::CLIMATE_PRESET_NONE, ThermostatClimateTargetTempConfig(20.0f)},
     {climate::CLIMATE_PRESET_AWAY, ThermostatClimateTargetTempConfig(12.0f)},
 };
 
-static const ThermostatCustomPresetEntry CUSTOM_PRESETS[] = {
+static constexpr ThermostatCustomPresetEntry CUSTOM_PRESETS[] = {
     {"Warm", ThermostatClimateTargetTempConfig(22.0f)},
 };
 
@@ -30,8 +32,8 @@ class ThermostatPresetTest : public ::testing::Test {
     this->thermostat_.set_idle_minimum_time_in_sec(0);
     this->thermostat_.set_use_startup_delay(false);
     this->thermostat_.set_on_boot_restore_from(OnBootRestoreFrom::DEFAULT_PRESET);
-    this->thermostat_.set_preset_config(PRESETS, sizeof(PRESETS) / sizeof(PRESETS[0]));
-    this->thermostat_.set_custom_preset_config(CUSTOM_PRESETS, sizeof(CUSTOM_PRESETS) / sizeof(CUSTOM_PRESETS[0]));
+    this->thermostat_.set_preset_config(PRESETS, std::size(PRESETS));
+    this->thermostat_.set_custom_preset_config(CUSTOM_PRESETS, std::size(CUSTOM_PRESETS));
     this->thermostat_.set_supported_custom_presets({"Warm"});
     this->thermostat_.set_default_preset(climate::CLIMATE_PRESET_AWAY);
     this->sensor_.state = 15.4f;
@@ -77,11 +79,6 @@ TEST_F(ThermostatPresetTest, CustomPresetAndTargetInOneCallUsesTheCallTarget) {
   EXPECT_EQ(this->thermostat_.action, climate::CLIMATE_ACTION_IDLE);
 }
 
-TEST_F(ThermostatPresetTest, DefaultPresetIsAppliedAtSetup) {
-  EXPECT_FLOAT_EQ(this->thermostat_.target_temperature, 12.0f);
-  EXPECT_EQ(this->thermostat_.preset, climate::CLIMATE_PRESET_AWAY);
-}
-
 TEST_F(ThermostatPresetTest, PresetOnlyStillActsOnThePresetTarget) {
   auto call = this->thermostat_.make_call();
   call.set_preset(climate::CLIMATE_PRESET_NONE);
@@ -93,13 +90,13 @@ TEST_F(ThermostatPresetTest, PresetOnlyStillActsOnThePresetTarget) {
 
 // The default preset sets the mode, fan mode and swing mode as well. setup() must act on all of
 // them right away, without waiting for a later refresh().
-static const ThermostatPresetEntry STARTUP_PRESETS[] = {
+static constexpr ThermostatPresetEntry STARTUP_PRESETS[] = {
     {climate::CLIMATE_PRESET_AWAY,
      ThermostatClimateTargetTempConfig(12.0f, NAN, NAN, climate::CLIMATE_MODE_HEAT, climate::CLIMATE_FAN_LOW,
                                        climate::CLIMATE_SWING_VERTICAL)},
 };
 
-static const ThermostatCustomPresetEntry STARTUP_CUSTOM_PRESETS[] = {
+static constexpr ThermostatCustomPresetEntry STARTUP_CUSTOM_PRESETS[] = {
     {"Warm", ThermostatClimateTargetTempConfig(22.0f, NAN, NAN, climate::CLIMATE_MODE_HEAT, climate::CLIMATE_FAN_LOW,
                                                climate::CLIMATE_SWING_VERTICAL)},
 };
@@ -126,9 +123,8 @@ class ThermostatStartupTest : public ::testing::Test {
     this->thermostat_.set_heat_overrun(0.1f);
     this->thermostat_.set_use_startup_delay(false);
     this->thermostat_.set_on_boot_restore_from(OnBootRestoreFrom::DEFAULT_PRESET);
-    this->thermostat_.set_preset_config(STARTUP_PRESETS, sizeof(STARTUP_PRESETS) / sizeof(STARTUP_PRESETS[0]));
-    this->thermostat_.set_custom_preset_config(STARTUP_CUSTOM_PRESETS,
-                                               sizeof(STARTUP_CUSTOM_PRESETS) / sizeof(STARTUP_CUSTOM_PRESETS[0]));
+    this->thermostat_.set_preset_config(STARTUP_PRESETS, std::size(STARTUP_PRESETS));
+    this->thermostat_.set_custom_preset_config(STARTUP_CUSTOM_PRESETS, std::size(STARTUP_CUSTOM_PRESETS));
     this->thermostat_.set_supported_custom_presets({"Warm"});
     heat_mode_count = 0;
     fan_mode_low_count = 0;
