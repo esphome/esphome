@@ -5,7 +5,6 @@ import esphome.codegen as cg
 from esphome.components.const import CONF_STATE_SAVE_INTERVAL
 import esphome.config_validation as cv
 from esphome.const import (
-    CONF_ID,
     CONF_MODEL,
     CONF_RAW_DATA_ID,
     CONF_SAMPLE_RATE,
@@ -170,8 +169,7 @@ CONFIG_SCHEMA_BASE = (
 
 
 async def to_code_base(config: ConfigType) -> MockObj:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     if algo_output := config.get(CONF_ALGORITHM_OUTPUT):
         cg.add(var.set_algorithm_output(algo_output))

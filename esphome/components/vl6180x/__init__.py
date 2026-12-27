@@ -47,7 +47,7 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     # With several sensors on one bus each needs its own enable_pin so it can be held in reset
     # while the others are re-addressed, and none may stay at 0x29, or a later sibling boots at
     # the same address and the re-address write reaches both chips.
@@ -57,7 +57,7 @@ def _final_validate(config: ConfigType) -> ConfigType:
         if conf[CONF_I2C_ID] == config[CONF_I2C_ID]
     ]
     if len(addresses) < 2:
-        return config
+        return
     if CONF_ENABLE_PIN not in config:
         raise cv.Invalid(
             "Every VL6180X on a shared I2C bus needs an enable_pin",
@@ -75,7 +75,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
             f"Address 0x{address:02X} is used by more than one VL6180X on this bus",
             path=[CONF_ADDRESS],
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

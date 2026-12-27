@@ -2,6 +2,7 @@
 
 #ifdef USE_ESP32
 
+#include <array>
 #include <atomic>
 #include <esp_camera.h>
 #include <freertos/FreeRTOS.h>
@@ -75,6 +76,20 @@ enum ESP32WhiteBalanceMode {
   ESP32_WB_MODE_CLOUDY = 2U,
   ESP32_WB_MODE_OFFICE = 3U,
   ESP32_WB_MODE_HOME = 4U,
+};
+
+/// Sensor settings that are left to the sensor default unless configured, in the order of the setter table.
+enum ESP32SensorOption : uint8_t {
+  ESP32_SENSOR_OPTION_AWB,
+  ESP32_SENSOR_OPTION_AWB_GAIN,
+  ESP32_SENSOR_OPTION_SHARPNESS,
+  ESP32_SENSOR_OPTION_DENOISE,
+  ESP32_SENSOR_OPTION_LENC,
+  ESP32_SENSOR_OPTION_BPC,
+  ESP32_SENSOR_OPTION_WPC,
+  ESP32_SENSOR_OPTION_DCW,
+  ESP32_SENSOR_OPTION_RAW_GAMMA,
+  ESP32_SENSOR_OPTION_COUNT,
 };
 
 enum ESP32SpecialEffect {
@@ -163,6 +178,8 @@ class ESP32Camera final : public camera::Camera {
   /// After setup(), JPEG output takes a new value on update_camera_parameters(), and frames converted from
   /// another format use it from the next frame on.
   bool set_jpeg_quality(int quality);
+  /// Size of the JPEG frame buffers in bytes, 0 for the driver default (derived from the resolution)
+  void set_jpeg_buffer_size(size_t size) { this->config_.jpeg_buffer_size = size; }
   void set_vertical_flip(bool vertical_flip) { this->vertical_flip_ = vertical_flip; }
   void set_horizontal_mirror(bool horizontal_mirror) { this->horizontal_mirror_ = horizontal_mirror; }
   void set_contrast(int contrast) { this->contrast_ = contrast; }
@@ -180,6 +197,9 @@ class ESP32Camera final : public camera::Camera {
   void set_agc_gain_ceiling(ESP32AgcGainCeiling gain_ceiling) { this->agc_gain_ceiling_ = gain_ceiling; }
   /* -- white balance */
   void set_wb_mode(ESP32WhiteBalanceMode mode) { this->wb_mode_ = mode; }
+#ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
+  void set_sensor_option(ESP32SensorOption option, int8_t value) { this->sensor_options_[option] = value; }
+#endif
   /* -- test */
   void set_test_pattern(bool test_pattern) { this->test_pattern_ = test_pattern; }
   /* -- framerates */
@@ -290,6 +310,10 @@ class ESP32Camera final : public camera::Camera {
   ESP32AgcGainCeiling agc_gain_ceiling_{ESP32_GAINCEILING_2X};
   /* -- white balance */
   ESP32WhiteBalanceMode wb_mode_{ESP32_WB_MODE_AUTO};
+#ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
+  /* -- sensor options, SENSOR_OPTION_UNSET when not configured */
+  std::array<int8_t, ESP32_SENSOR_OPTION_COUNT> sensor_options_;
+#endif
   /* -- Test */
   bool test_pattern_{false};
   /* -- framerates */

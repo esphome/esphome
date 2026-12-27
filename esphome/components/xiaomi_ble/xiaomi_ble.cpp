@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cstring>
 
-#include "esphome/components/ble_device_base/ble_aes_ccm.h"
+#include "esphome/components/aes_ccm/aes_ccm.h"
 
 namespace esphome::xiaomi_ble {
 
@@ -263,13 +263,8 @@ bool decrypt_xiaomi_payload(uint8_t *raw, size_t size, const uint8_t *bindkey, u
     return false;
   }
 
-  uint8_t mac_reverse[MAC_ADDRESS_SIZE] = {0};
-  mac_reverse[5] = (uint8_t) (address >> 40);
-  mac_reverse[4] = (uint8_t) (address >> 32);
-  mac_reverse[3] = (uint8_t) (address >> 24);
-  mac_reverse[2] = (uint8_t) (address >> 16);
-  mac_reverse[1] = (uint8_t) (address >> 8);
-  mac_reverse[0] = (uint8_t) (address >> 0);
+  uint8_t mac_reverse[MAC_ADDRESS_SIZE];
+  put_le16(put_le32(mac_reverse, static_cast<uint32_t>(address)), static_cast<uint16_t>(address >> 32));
 
   XiaomiAESVector vector{.key = {0},
                          .plaintext = {0},
@@ -295,22 +290,15 @@ bool decrypt_xiaomi_payload(uint8_t *raw, size_t size, const uint8_t *bindkey, u
   memcpy(vector.iv + 6, v + 2, 3);         // sensor type (2) + packet id (1)
   memcpy(vector.iv + 9, v + size - 7, 3);  // payload counter
 
-  bool decrypt_ok = ble_device_base::aes_ccm_auth_decrypt(vector.key, vector.iv, vector.ivsize, vector.authdata,
-                                                          vector.authsize, vector.ciphertext, vector.datasize,
-                                                          vector.plaintext, vector.tag, vector.tagsize);
+  bool decrypt_ok =
+      aes_ccm::auth_decrypt(vector.key, vector.iv, vector.ivsize, vector.authdata, vector.authsize, vector.ciphertext,
+                            vector.datasize, vector.plaintext, vector.tag, vector.tagsize);
 
   if (!decrypt_ok) {
-    uint8_t mac_address[MAC_ADDRESS_SIZE] = {0};
-    memcpy(mac_address, mac_reverse + 5, 1);
-    memcpy(mac_address + 1, mac_reverse + 4, 1);
-    memcpy(mac_address + 2, mac_reverse + 3, 1);
-    memcpy(mac_address + 3, mac_reverse + 2, 1);
-    memcpy(mac_address + 4, mac_reverse + 1, 1);
-    memcpy(mac_address + 5, mac_reverse, 1);
     ESP_LOGVV(TAG, "decrypt_xiaomi_payload(): authenticated decryption failed.");
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERY_VERBOSE
     char mac_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
-    format_mac_addr_upper(mac_address, mac_buf);
+    ble_device_base::format_address_to(mac_buf, address);
     char hex_buf[format_hex_pretty_size(XIAOMI_MAX_LOG_BYTES)];
 #endif
     ESP_LOGVV(TAG, "  MAC address : %s", mac_buf);

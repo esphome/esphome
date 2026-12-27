@@ -1,7 +1,7 @@
 from esphome import pins
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.const import CONF_CLOCK_PIN, CONF_DATA_PIN, CONF_ID
+from esphome.const import CONF_CLOCK_PIN, CONF_DATA_PIN
 from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
 
@@ -30,12 +30,10 @@ SM10BIT_BASE_CONFIG_SCHEMA = cv.Schema(
 
 
 async def register_sm10bit_base(config: ConfigType) -> MockObj:
-    var = cg.new_Pvariable(
-        config[CONF_ID],
+    return await cg.new_component(
+        config,
         await cg.gpio_pin_expression(config[CONF_DATA_PIN]),
         await cg.gpio_pin_expression(config[CONF_CLOCK_PIN]),
         config[CONF_MAX_POWER_COLOR_CHANNELS],
         config[CONF_MAX_POWER_WHITE_CHANNELS],
     )
-    await cg.register_component(var, config)
-    return var

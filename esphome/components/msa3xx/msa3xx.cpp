@@ -1,5 +1,5 @@
 #include "msa3xx.h"
-#include "esphome/core/hal.h"
+#include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
@@ -19,6 +19,7 @@ const uint8_t RESOLUTION[] = {14, 12, 10, 8};
 const uint32_t TAP_COOLDOWN_MS = 500;
 const uint32_t DOUBLE_TAP_COOLDOWN_MS = 500;
 const uint32_t ACTIVITY_COOLDOWN_MS = 500;
+const uint32_t FREEFALL_COOLDOWN_MS = 500;
 
 const char *model_to_string(Model model) {
   switch (model) {
@@ -144,7 +145,7 @@ void MSA3xxComponent::setup() {
   this->write_byte(static_cast<uint8_t>(RegisterMap::TAP_DURATION), 0b11000100);        // set tap duration 250ms
   this->write_byte(static_cast<uint8_t>(RegisterMap::SWAP_POLARITY), this->swap_.raw);  // set axes polarity
   this->write_byte(static_cast<uint8_t>(RegisterMap::INT_SET_0), 0b01110111);           // enable all interrupts
-  this->write_byte(static_cast<uint8_t>(RegisterMap::INT_SET_1), 0b00011000);           // including orientation
+  this->write_byte(static_cast<uint8_t>(RegisterMap::INT_SET_1), 0b00011000);           // freefall and new data
 }
 
 void MSA3xxComponent::dump_config() {
@@ -230,12 +231,10 @@ void MSA3xxComponent::loop() {
     return;
   }
 
-  RegMotionInterrupt old_motion_int = this->status_.motion_int;
-
   if (!this->status_comm_check(this->read_data_() && this->read_motion_status_()))
     return;
 
-  this->process_motions_(old_motion_int);
+  this->process_motions_();
 }
 
 void MSA3xxComponent::update() {
@@ -345,11 +344,13 @@ int64_t MSA3xxComponent::twos_complement_(uint64_t value, uint8_t bits) {
   return (int64_t) (value << (64 - bits)) >> (64 - bits);
 }
 
-void binary_event_debounce(bool state, bool old_state, uint32_t now, uint32_t &last_ms, Trigger<> &trigger,
-                           uint32_t cooldown_ms, void *bs, const char *desc) {
+void MSA3xxComponent::binary_event_debounce_(bool state, uint32_t now, uint32_t &last_ms, MotionEvent event,
+                                             uint32_t cooldown_ms, void *bs, const char *desc) {
   if (state && now - last_ms > cooldown_ms) {
     ESP_LOGV(TAG, "%s detected", desc);
-    trigger.trigger();
+#ifdef USE_MSA3XX_MOTION_CALLBACK
+    this->motion_callback_.call(event);
+#endif
     last_ms = now;
 #ifdef USE_BINARY_SENSOR
     if (bs != nullptr) {
@@ -369,22 +370,26 @@ void binary_event_debounce(bool state, bool old_state, uint32_t now, uint32_t &l
 #define BS_OPTIONAL_PTR(x) (nullptr)
 #endif
 
-void MSA3xxComponent::process_motions_(RegMotionInterrupt old) {
-  uint32_t now = millis();
+void MSA3xxComponent::process_motions_() {
+  const uint32_t now = App.get_loop_component_start_time();
 
-  binary_event_debounce(this->status_.motion_int.single_tap_interrupt, old.single_tap_interrupt, now,
-                        this->status_.last_tap_ms, this->tap_trigger_, TAP_COOLDOWN_MS,
-                        BS_OPTIONAL_PTR(this->tap_binary_sensor_), "Tap");
-  binary_event_debounce(this->status_.motion_int.double_tap_interrupt, old.double_tap_interrupt, now,
-                        this->status_.last_double_tap_ms, this->double_tap_trigger_, DOUBLE_TAP_COOLDOWN_MS,
-                        BS_OPTIONAL_PTR(this->double_tap_binary_sensor_), "Double Tap");
-  binary_event_debounce(this->status_.motion_int.active_interrupt, old.active_interrupt, now,
-                        this->status_.last_action_ms, this->active_trigger_, ACTIVITY_COOLDOWN_MS,
-                        BS_OPTIONAL_PTR(this->active_binary_sensor_), "Activity");
+  this->binary_event_debounce_(this->status_.motion_int.single_tap_interrupt, now, this->status_.last_tap_ms,
+                               MotionEvent::MOTION_EVENT_TAP, TAP_COOLDOWN_MS,
+                               BS_OPTIONAL_PTR(this->tap_binary_sensor_), "Tap");
+  this->binary_event_debounce_(this->status_.motion_int.double_tap_interrupt, now, this->status_.last_double_tap_ms,
+                               MotionEvent::MOTION_EVENT_DOUBLE_TAP, DOUBLE_TAP_COOLDOWN_MS,
+                               BS_OPTIONAL_PTR(this->double_tap_binary_sensor_), "Double Tap");
+  this->binary_event_debounce_(this->status_.motion_int.active_interrupt, now, this->status_.last_action_ms,
+                               MotionEvent::MOTION_EVENT_ACTIVE, ACTIVITY_COOLDOWN_MS,
+                               BS_OPTIONAL_PTR(this->active_binary_sensor_), "Activity");
+  this->binary_event_debounce_(this->status_.motion_int.freefall_interrupt, now, this->status_.last_freefall_ms,
+                               MotionEvent::MOTION_EVENT_FREEFALL, FREEFALL_COOLDOWN_MS, nullptr, "Freefall");
 
   if (this->status_.motion_int.orientation_interrupt) {
     ESP_LOGVV(TAG, "Orientation changed");
-    this->orientation_trigger_.trigger();
+#ifdef USE_MSA3XX_MOTION_CALLBACK
+    this->motion_callback_.call(MotionEvent::MOTION_EVENT_ORIENTATION);
+#endif
   }
 }
 

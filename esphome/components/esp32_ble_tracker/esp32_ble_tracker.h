@@ -374,9 +374,10 @@ class ESP32BLETracker final : public Component,
   enum class ScanTimeoutState : uint8_t {
     INACTIVE,       // No timeout monitoring
     MONITORING,     // Actively monitoring for timeout
-    EXCEEDED_WAIT,  // Timeout exceeded, waiting one loop before reboot
+    EXCEEDED_WAIT,  // Timeout exceeded, waiting for esp32_ble to drain its queue before reboot
   };
   ScanTimeoutState scan_timeout_state_{ScanTimeoutState::INACTIVE};
+  uint8_t scan_timeout_grace_passes_{0};
   uint32_t scan_start_time_{0};
   /// Precomputed timeout value: scan_duration_ * 2000
   uint32_t scan_timeout_ms_{0};

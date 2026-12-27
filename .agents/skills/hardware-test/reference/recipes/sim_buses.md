@@ -266,3 +266,46 @@ any of the chips. On a software bus the fake pins feed the models; with `-DSPIRE
 real ESP-IDF hardware delegate feeds them and SPI3 as a slave sniffer records what really went over the wire (a tee
 only on ESP-IDF targets without SPI3, ESP8266 and RP2040). On #23539 this showed that an ESP-IDF `read_array` clocks stale bytes out on MOSI where
 a per-byte `transfer(0)` sends zeros.
+
+## Serial NOR flash fake chip (#24205)
+
+`scripts/sim_buses/nor_flash_sim/`: `norsim.hpp` is a GD25Q64/W25Q64-style chip written from the datasheets (not from
+the PR's gtest fake), `norrun.hpp` and `norcases.hpp` the boot-case runner, `norsim.yaml` the ESP32-S3-BOX-3 config
+(16 MB octal PSRAM, ESP-IDF, no Wi-Fi) and `norreplay.py LOG` the host-side replay of the raw writes, which exits 1
+when a region CRC does not match, the log has no `ALLDONE` line, `ALLDONE` reports a crash or a failed check, the
+log has a `RES ... FAIL` line, the `CASE <n> start` lines are not 0, 1, 2, ... in order (a second case 0 means a
+reset restarted the run), or an `OP` line runs past the image or lacks its seed. It needs the `nor_flash` component,
+which is not on `dev` until #24205 merges: build on that PR's tree (or add it with `external_components`).
+
+- Hook: a software SPI bus whose CLK, MOSI and MISO and the driver's CS are swapped for fake pins at `on_boot`
+  priority 1001 (before the bus at 1000; the driver is at 800); WP and HOLD are recording pins given through
+  `set_wp_pin` and `set_hold_pin`. MISO is read once per bit and drives the bit engine; a frame runs on the CS rise
+  (program, erase, WREN and B9 only at a byte boundary, erase only with exactly 4 bytes, WREN, WRDI and B9 only with
+  exactly 1, program with at least one data byte; other lengths count as `bad_len`).
+- Model: 9F, 03, 0B (one dummy byte), 06/04, 05, 02 (ANDs into the array, wraps in its 256 B page, `page_wrap`
+  counter), 20 (4 KiB), B9/AB with tRES1 20 us (`too_early`), WEL needed and cleared (`wel_missing`), WIP from
+  `esp_timer_get_time()` (page 0.7 ms, erase 45 ms; `time_scale_pct`, `override_page_us`/`override_erase_us`,
+  `stuck_next`). While busy every command but 05 is ignored and counted (`busy_viol`; AB separately as
+  `busy_viol_ab`); in deep power-down everything but AB is ignored (`dpd_ign`, MISO 0xFF). `status_bits` 0x1C is
+  block protect (writes refused); `absent` with `fill` 0x00 or 0xFF is no chip. A write window (`set_window`)
+  counts program and erase outside a partition (`oob`). A 32-entry command ring, a count of every B9 sent and the deep
+  power-down flag live in RTC_NOINIT, so the next boot shows what the last shutdown sent (snapshot the ring at boot,
+  before the driver's setup traffic wraps it; case 3 checks the B9 count, which cannot wrap).
+- Storage: 8 MiB in `EXT_RAM_NOINIT_ATTR` PSRAM (`CONFIG_SPIRAM_ALLOW_NOINIT_SEG_EXTERNAL_MEMORY: y`,
+  `CONFIG_SPIRAM_MEMTEST: n`), kept across a software restart. Two traps: octal PSRAM timing calibration rewrites the
+  first bytes of PSRAM at every boot, so the array sits after a 64 KiB guard; and dirty PSRAM cache lines are lost at
+  `esp_restart()`, so a shutdown handler calls `Cache_WriteBack_All()` (checked as
+  `shutdown_handler_registered`). Without either, the first 64 KiB of the image changed across a reboot.
+- Cases, one per software restart (`R.next_case` in RTC_NOINIT; a flash, EN, USB or power-on reset is case 0 with an
+  erased chip, and any other reset that starts over logs `RES c0 unexpected_reset FAIL`):
+  0 detection, raw chip and partition I/O (first, middle and last block, page and block crossing, unaligned, AND,
+  out of range, a read over 4 KiB), littlefs files and region CRCs through the driver; 1 data kept over the reboot,
+  3x slow, a 1.2 s erase, a 9 ms program, a 30 ms program (timeout, then recovery), then stuck for 10 s of normal
+  loop with the file log writing; 2 erase stuck at shutdown (no B9 expected); 3 erase still running for 300 ms at
+  boot; 4 block protect; 5 and 6 1 MiB and 512 KiB IDs (partitions that do not fit); 7 a 32 MiB ID (capped at
+  16 MiB); 8 and 9 IDs 00 and FF; 10 littlefs soak (`NORRUN_SOAK_MS`, 15 min) with the file log; 11 verify after the
+  reboot and `ALLDONE`. One `serial_capture.py --reset` capture of about 25 min covers it; judge with
+  `grep "RES .* FAIL"` and `norreplay.py`.
+- The bit-banged bus reads about 170 KiB/s, so a CRC of 7 MiB through the driver takes 43 s.
+- On #24205 all 144 checks passed with no busy violations, the replay CRCs matched and the 15 min soak ran 7562
+  clean operations.

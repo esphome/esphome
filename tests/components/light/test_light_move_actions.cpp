@@ -111,7 +111,7 @@ class Recorder {
  public:
   explicit Recorder(LightState *state) {
     state->add_remote_values_callback([this, state]() {
-      if (update_turned_on(this->last_on_, state->remote_values.is_on()))
+      if (internal::change_trigger::entered(this->last_on_, state->remote_values.is_on()))
         this->events += 'N';
       this->events += 'S';
     });

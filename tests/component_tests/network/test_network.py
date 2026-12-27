@@ -117,6 +117,7 @@ def test_ip_family_defines(
         "uart_tcp_ipv4_disabled_rejected.yaml",
         "esp8266_ipv4_disabled_rejected.yaml",
         "esp32_arduino_ipv4_disabled_rejected.yaml",
+        "captive_portal_ipv4_disabled_rejected.yaml",
     ],
 )
 def test_require_ipv4_registration_rejects_explicit_disable(
@@ -138,6 +139,7 @@ def test_require_ipv4_registration_rejects_explicit_disable(
         ("wifi_ap_ipv4_disabled_rejected.yaml", "wifi: ap"),
         ("wifi_lease_cache_ipv4_disabled_rejected.yaml", "wifi: lease_cache"),
         ("ethernet_manual_ip_ipv4_disabled_rejected.yaml", "ethernet: manual_ip"),
+        ("captive_portal_ipv4_disabled_rejected.yaml", "captive_portal"),
     ],
 )
 def test_ipv4_error_names_the_requirer(

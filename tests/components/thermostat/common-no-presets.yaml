@@ -1,0 +1,24 @@
+sensor:
+  - platform: template
+    id: thermostat_sensor
+    lambda: "return 21;"
+
+# A thermostat without presets builds without USE_THERMOSTAT_PRESETS
+climate:
+  - platform: thermostat
+    id: test_thermostat
+    name: Test Thermostat
+    sensor: thermostat_sensor
+    min_heating_off_time: 300s
+    min_heating_run_time: 300s
+    min_cooling_off_time: 300s
+    min_cooling_run_time: 300s
+    min_idle_time: 30s
+    heat_action:
+      - logger.log: heat_action
+    cool_action:
+      - logger.log: cool_action
+    idle_action:
+      - logger.log: idle_action
+    preset_change:
+      - logger.log: preset_change
