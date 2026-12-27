@@ -118,17 +118,17 @@ static void read_classes(USBDeviceEntry &entry, const usb_device_desc_t *dev, co
     add_class(entry, dev->bDeviceClass, dev->bDeviceSubClass, dev->bDeviceProtocol);
 }
 
-// Appends a UTF-16 string descriptor as ASCII. Control characters (some devices pad with NULs) and the no-break
+// Copies a UTF-16 string descriptor as ASCII. Control characters (some devices pad with NULs) and the no-break
 // space become one space, without leading or trailing spaces; other characters become '?'.
-static size_t append_string(char *buf, size_t size, size_t pos, const usb_str_desc_t *desc) {
+static size_t copy_string(char *buf, size_t size, const usb_str_desc_t *desc) {
+  size_t pos = 0;
   if (desc == nullptr || desc->bLength <= 2)
     return pos;
-  const size_t start = pos;
   const size_t chars = (desc->bLength - 2) / 2;
   for (size_t i = 0; i < chars && pos + 1 < size; i++) {
     const uint16_t c = desc->wData[i];
     if (c <= ' ' || c == 0x00A0) {
-      if (pos > start && buf[pos - 1] != ' ')
+      if (pos > 0 && buf[pos - 1] != ' ')
         buf[pos++] = ' ';
     } else {
       buf[pos++] = c < 127 ? static_cast<char>(c) : '?';
@@ -143,8 +143,8 @@ static size_t append_string(char *buf, size_t size, size_t pos, const usb_str_de
 // The product string, with the manufacturer in front when the product does not contain it
 static void read_name(USBDeviceEntry &entry, const usb_device_info_t &info) {
   char product[USB_DEVICES_NAME_SIZE] = "";
-  append_string(product, sizeof(product), 0, info.str_desc_product);
-  size_t pos = append_string(entry.name, sizeof(entry.name), 0, info.str_desc_manufacturer);
+  copy_string(product, sizeof(product), info.str_desc_product);
+  size_t pos = copy_string(entry.name, sizeof(entry.name), info.str_desc_manufacturer);
   if (pos > 0 && strstr(product, entry.name) != nullptr)
     pos = 0;
   if (pos > 0 && product[0] != '\0' && pos + 1 < sizeof(entry.name))
