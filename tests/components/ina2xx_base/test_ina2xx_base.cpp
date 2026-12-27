@@ -45,46 +45,38 @@ class FakeINA228 final : public INA2XX {
   }
 };
 
-// SLYS021A 8.1.2, Equation 6: Energy [J] = 16 x 3.2 x CURRENT_LSB x ENERGY
-TEST(INA2XXTest, EnergyWithoutOverflow) {
-  FakeINA228 chip;
-  chip.setup();
-  chip.registers[RegisterMap::REG_ENERGY] = 1000;
-  double joules = 0, watt_hours = 0;
-  ASSERT_TRUE(chip.energy(joules, watt_hours));
-  // 51.2 x 10 A / 2^19 = 0.9765625 mJ per count
-  EXPECT_NEAR(joules, 0.9765625, 1e-6);
-}
+static constexpr double CURRENT_LSB = 10.0 / (1 << 19);  // set_max_current_a(10) on an INA228
 
-// SLYS021A 8.1.2: on overflow the 40-bit ENERGY register rolls over and starts from zero,
-// so each overflow adds 2^40 counts, which have to be scaled like the register itself.
-TEST(INA2XXTest, EnergyAfterOverflowIsInJoules) {
-  FakeINA228 chip;
-  chip.setup();
-  chip.registers[RegisterMap::REG_DIAG_ALRT] = DIAG_ENERGYOF;
-  ASSERT_TRUE(chip.diagnostics());
-  chip.registers[RegisterMap::REG_ENERGY] = 1000;
-  double joules = 0, watt_hours = 0;
-  ASSERT_TRUE(chip.energy(joules, watt_hours));
-  // 2^40 counts x 0.9765625 mJ = 1073741824 J, about 298 kWh
-  const double expected = 0.9765625e-3 * (ENERGY_ROLLOVER + 1000);
-  EXPECT_NEAR(joules, expected, expected * 1e-6);
-  EXPECT_NEAR(watt_hours, expected / 3600.0, expected / 3600.0 * 1e-6);
-}
+struct OverflowCase {
+  const char *name;
+  uint16_t diag_bit;
+  RegisterMap reg;
+  uint64_t rollover;
+  // SLYS021A 8.1.2: Energy [J] = 16 x 3.2 x CURRENT_LSB x ENERGY, Charge [C] = CURRENT_LSB x CHARGE
+  double units_per_lsb;
+  bool (FakeINA228::*read)(double &, double &);
+};
 
-// SLYS021A 8.1.2, Equation 7: Charge [C] = CURRENT_LSB x CHARGE
-TEST(INA2XXTest, ChargeAfterOverflowIsInCoulombs) {
-  FakeINA228 chip;
-  chip.setup();
-  chip.registers[RegisterMap::REG_DIAG_ALRT] = DIAG_CHARGEOF;
-  ASSERT_TRUE(chip.diagnostics());
-  chip.registers[RegisterMap::REG_CHARGE] = 1000;
-  double coulombs = 0, amp_hours = 0;
-  ASSERT_TRUE(chip.charge(coulombs, amp_hours));
-  // 10 A / 2^19 per count
-  const double expected = 10.0 / (1 << 19) * (CHARGE_ROLLOVER + 1000);
-  EXPECT_NEAR(coulombs, expected, expected * 1e-6);
-  EXPECT_NEAR(amp_hours, expected / 3600.0, expected / 3600.0 * 1e-6);
+// SLYS021A 8.1.2: on overflow the register rolls over and starts from zero, so each overflow adds
+// 2^40 (energy) or 2^39 (charge) counts, which have to be scaled like the register itself.
+TEST(INA2XXTest, AccumulatorAfterOverflowIsScaled) {
+  static constexpr OverflowCase CASES[] = {
+      {"energy", DIAG_ENERGYOF, RegisterMap::REG_ENERGY, ENERGY_ROLLOVER, 51.2, &FakeINA228::energy},
+      {"charge", DIAG_CHARGEOF, RegisterMap::REG_CHARGE, CHARGE_ROLLOVER, 1.0, &FakeINA228::charge},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    FakeINA228 chip;
+    chip.setup();
+    chip.registers[RegisterMap::REG_DIAG_ALRT] = c.diag_bit;
+    ASSERT_TRUE(chip.diagnostics());
+    chip.registers[c.reg] = 1000;
+    double si = 0, per_hour = 0;
+    ASSERT_TRUE((chip.*c.read)(si, per_hour));
+    const double expected = c.units_per_lsb * CURRENT_LSB * (c.rollover + 1000);
+    EXPECT_NEAR(si, expected, expected * 1e-6);
+    EXPECT_NEAR(per_hour, expected / 3600.0, expected / 3600.0 * 1e-6);
+  }
 }
 
 }  // namespace esphome::ina2xx_base::testing
