@@ -154,3 +154,28 @@ def test_formats_set_for_a_fixed_rate_speaker_accepted(tmp_path: Path) -> None:
     _write_config(tmp_path, "esp32s3", _SECONDARY_44100, _formats(44100, 16))
 
     assert read_config({}) is not None
+
+
+_SPDIF = "    spdif_mode: true\n    use_apll: true\n    channel: stereo\n    sample_rate: 48000"
+
+
+@pytest.mark.parametrize(
+    ("channels", "accepted"),
+    [
+        pytest.param("[1]", False, id="mono"),
+        pytest.param("[2, 1]", False, id="default"),
+        pytest.param("[2]", True, id="stereo"),
+    ],
+)
+def test_channels_checked_against_the_speaker(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], channels: str, accepted: bool
+) -> None:
+    """An SPDIF speaker plays only stereo, so a source that may send mono is rejected."""
+    _write_config(
+        tmp_path, "esp32s2", _SPDIF, f"{_formats(48000, 16)}\n    channels: {channels}"
+    )
+
+    assert (read_config({}) is not None) is accepted
+    assert (
+        "media source sendspin_source (1-channel format)" in capsys.readouterr().out
+    ) is not accepted

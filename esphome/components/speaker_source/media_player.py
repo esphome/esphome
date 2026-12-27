@@ -65,23 +65,40 @@ _validate_pipeline = media_player.validate_preferred_format(
 )
 
 
+def _check_source(
+    config: ConfigType, name: str, hint: str | None, **stream: int
+) -> None:
+    """Check one stream property a source may send against the pipeline's speaker, adding the source's hint."""
+    try:
+        audio.final_validate_audio_schema(name, audio_device=CONF_SPEAKER, **stream)(
+            config
+        )
+    except cv.Invalid as exc:
+        if hint is None:
+            raise
+        raise cv.Invalid(f"{exc.msg.rstrip('.')}. {hint}") from exc
+
+
 def _validate_source_formats(config: ConfigType) -> ConfigType:
-    """Check the formats each source may send against the pipeline's speaker."""
+    """Check the formats and channel counts each source may send against the pipeline's speaker."""
     for source in config[CONF_SOURCES]:
         if (advertised := media_source.get_advertised_formats(source)) is None:
             continue
         for sample_rate, bits_per_sample in advertised.formats:
-            try:
-                audio.final_validate_audio_schema(
-                    f"media source {source} ({sample_rate} Hz, {bits_per_sample}-bit format)",
-                    audio_device=CONF_SPEAKER,
-                    bits_per_sample=bits_per_sample,
-                    sample_rate=sample_rate,
-                )(config)
-            except cv.Invalid as exc:
-                if advertised.hint is None:
-                    raise
-                raise cv.Invalid(f"{exc.msg.rstrip('.')}. {advertised.hint}") from exc
+            _check_source(
+                config,
+                f"media source {source} ({sample_rate} Hz, {bits_per_sample}-bit format)",
+                advertised.hint,
+                bits_per_sample=bits_per_sample,
+                sample_rate=sample_rate,
+            )
+        for channels in advertised.channels:
+            _check_source(
+                config,
+                f"media source {source} ({channels}-channel format)",
+                advertised.channels_hint,
+                channels=channels,
+            )
     return config
 
 

@@ -1,9 +1,11 @@
 """Tests for the per-variant limits of i2s_audio: port count, PDM support and the highest sample rate."""
 
+from pathlib import Path
+
 import pytest
 
 from esphome import config_validation as cv
-from esphome.components import audio, i2s_audio
+from esphome.components import i2s_audio
 from esphome.components.esp32 import KEY_ENGINEERING_SAMPLE, KEY_VARIANT
 from esphome.components.esp32.const import (
     VARIANT_ESP32,
@@ -15,15 +17,14 @@ from esphome.components.esp32.const import (
     VARIANT_ESP32S31,
 )
 from esphome.components.i2s_audio import (
-    CONF_I2S_MODE,
     CONF_MCLK_MULTIPLE,
-    CONF_PRIMARY,
     CONF_USE_APLL,
     microphone,
     speaker,
 )
-from esphome.const import CONF_ID, CONF_SAMPLE_RATE, PlatformFramework
-from esphome.core import ID
+from esphome.config import read_config
+from esphome.const import CONF_ID, PlatformFramework
+from esphome.core import CORE, ID
 from esphome.types import ConfigType
 from tests.component_tests.types import SetCoreConfigCallable
 
@@ -121,32 +122,76 @@ def test_primary_max_sample_rate_follows_the_clock(
     assert speaker._max_primary_sample_rate(config) == max_sample_rate
 
 
-def test_primary_speaker_rejects_a_rate_above_the_clock_limit(
-    set_core_config: SetCoreConfigCallable,
-) -> None:
-    _set_variant(set_core_config, VARIANT_ESP32S31, buses=1)
-    config = {
-        CONF_I2S_MODE: CONF_PRIMARY,
-        CONF_USE_APLL: False,
-        CONF_MCLK_MULTIPLE: 512,
-        CONF_SAMPLE_RATE: 48000,
-    }
-    with pytest.raises(cv.Invalid, match="at most 39258 Hz"):
-        speaker._set_stream_limits(config)
+_FULL_DUPLEX_CONFIG = """
+esphome:
+  name: test
+
+esp32:
+  variant: esp32s3
+  framework:
+    type: esp-idf
+
+i2s_audio:
+  i2s_lrclk_pin: 4
+  i2s_bclk_pin: 5
+  full_duplex: {full_duplex}
+
+speaker:
+  - platform: i2s_audio
+    i2s_dout_pin: 6
+    dac_type: external
+    channel: stereo
+    bits_per_sample: 32bit
+    mclk_multiple: 512
+    sample_rate: {sample_rate}
+
+microphone:
+  - platform: i2s_audio
+    i2s_din_pin: 7
+    adc_type: external
+    channel: stereo
+    bits_per_sample: 32bit
+    mclk_multiple: 512
+    sample_rate: {sample_rate}
+"""
 
 
-def test_primary_speaker_accepts_a_rate_at_the_clock_limit(
-    set_core_config: SetCoreConfigCallable,
+def _read_full_duplex_config(
+    tmp_path: Path, full_duplex: bool, sample_rate: int
+) -> ConfigType | None:
+    path = tmp_path / "test.yaml"
+    path.write_text(
+        _FULL_DUPLEX_CONFIG.format(
+            full_duplex=str(full_duplex).lower(), sample_rate=sample_rate
+        )
+    )
+    CORE.config_path = path
+    return read_config({})
+
+
+@pytest.mark.parametrize(
+    ("full_duplex", "sample_rate"),
+    [
+        # Without full duplex the bus runs at the stream's rate, so the configured rate is not clocked
+        pytest.param(False, 192000, id="not-full-duplex"),
+        pytest.param(True, 157035, id="full-duplex-at-the-limit"),
+    ],
+)
+def test_configured_rate_accepted(
+    tmp_path: Path, full_duplex: bool, sample_rate: int
 ) -> None:
-    _set_variant(set_core_config, VARIANT_ESP32S31, buses=1)
-    config = {
-        CONF_I2S_MODE: CONF_PRIMARY,
-        CONF_USE_APLL: False,
-        CONF_MCLK_MULTIPLE: 512,
-        CONF_SAMPLE_RATE: 39258,
-    }
-    speaker._set_stream_limits(config)
-    assert config[audio.CONF_MAX_SAMPLE_RATE] == 39258
+    assert _read_full_duplex_config(tmp_path, full_duplex, sample_rate) is not None
+
+
+def test_full_duplex_rate_above_the_clock_limit_rejected(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """192 kHz x 512 is 98.3 MHz, above what the ESP32-S3's 160 MHz source can divide down to."""
+    assert _read_full_duplex_config(tmp_path, True, 192000) is None
+    assert (
+        "On a 'full_duplex' bus the I2S clock runs at the configured sample rate, which can be at most "
+        "157035 Hz with mclk_multiple 512 on this chip"
+    ) in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

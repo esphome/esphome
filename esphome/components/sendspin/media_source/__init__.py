@@ -47,6 +47,12 @@ _DEFAULT_FORMATS_HINT = (
     f"'{CONF_FORMATS}: [{{{CONF_SAMPLE_RATE}: 44100, {CONF_BITS_PER_SAMPLE}: 16}}]'."
 )
 
+# Added to the speaker_source error when a channel count does not fit the pipeline speaker
+_CHANNELS_HINT = (
+    f"'{CONF_CHANNELS}' lists the channel counts sendspin may send; set it to the ones the speaker "
+    f"supports, for example '{CONF_CHANNELS}: [2]'."
+)
+
 # Shared by the formats entries and the deprecated top-level keys
 _SAMPLE_RATE = cv.int_range(min=16000, max=192000)
 _BITS_PER_SAMPLE = cv.one_of(16, 24, int=True)
@@ -94,8 +100,12 @@ def _migrate_formats(config: ConfigType) -> ConfigType:
         raise cv.Invalid(f"Duplicate entry in '{CONF_FORMATS}'", path=[CONF_FORMATS])
     media_source.register_advertised_formats(
         config[CONF_ID],
-        [(f[CONF_SAMPLE_RATE], f[CONF_BITS_PER_SAMPLE]) for f in formats],
-        _DEFAULT_FORMATS_HINT if default_rate else None,
+        media_source.AdvertisedFormats(
+            formats=[(f[CONF_SAMPLE_RATE], f[CONF_BITS_PER_SAMPLE]) for f in formats],
+            channels=config[CONF_CHANNELS],
+            hint=_DEFAULT_FORMATS_HINT if default_rate else None,
+            channels_hint=_CHANNELS_HINT,
+        ),
     )
     return config
 

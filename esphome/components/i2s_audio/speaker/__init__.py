@@ -31,6 +31,7 @@ import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 from .. import (
+    CONF_FULL_DUPLEX,
     CONF_I2S_AUDIO_ID,
     CONF_I2S_COMM_FMT,
     CONF_I2S_DOUT_PIN,
@@ -120,8 +121,8 @@ _DEFAULT_SOURCE_HZ = {
 _APLL_MAX_HZ = 125_000_000
 
 
-def _max_primary_sample_rate(config: ConfigType) -> int:
-    """The highest sample rate up to 192 kHz that ESP-IDF can clock with the configured mclk_multiple.
+def _primary_clock_limit(config: ConfigType) -> int:
+    """The highest sample rate ESP-IDF can clock with the configured mclk_multiple.
 
     MCLK is the sample rate times mclk_multiple. ESP-IDF needs the source clock above 1.99 times MCLK, and runs the
     APLL at twice MCLK, up to 125 MHz. ESP32-P4 engineering samples (pre-rev3) have no 160 MHz PLL for I2S, so
@@ -130,15 +131,18 @@ def _max_primary_sample_rate(config: ConfigType) -> int:
     variant = esp32.get_esp32_variant()
     multiple = config[CONF_MCLK_MULTIPLE]
     if config[CONF_USE_APLL] and variant in _APLL_VARIANTS:
-        limit = _APLL_MAX_HZ // (2 * multiple)
-    else:
-        source_hz = (
-            _XTAL_HZ
-            if variant == VARIANT_ESP32P4 and esp32.is_engineering_sample()
-            else _DEFAULT_SOURCE_HZ.get(variant, 160_000_000)
-        )
-        limit = math.ceil(source_hz / (1.99 * multiple)) - 1
-    return min(192000, limit)
+        return _APLL_MAX_HZ // (2 * multiple)
+    source_hz = (
+        _XTAL_HZ
+        if variant == VARIANT_ESP32P4 and esp32.is_engineering_sample()
+        else _DEFAULT_SOURCE_HZ.get(variant, 160_000_000)
+    )
+    return math.ceil(source_hz / (1.99 * multiple)) - 1
+
+
+def _max_primary_sample_rate(config: ConfigType) -> int:
+    """The highest stream sample rate a primary speaker accepts: the clock limit, capped at 192 kHz."""
+    return min(192000, _primary_clock_limit(config))
 
 
 def _set_stream_limits(config: ConfigType) -> ConfigType:
@@ -161,14 +165,6 @@ def _set_stream_limits(config: ConfigType) -> ConfigType:
     max_bits_per_sample = 32
 
     if config[CONF_I2S_MODE] == CONF_PRIMARY:
-        max_sample_rate = _max_primary_sample_rate(config)
-        # The configured rate still clocks the bus in full duplex mode
-        if config[CONF_SAMPLE_RATE] > max_sample_rate:
-            raise cv.Invalid(
-                f"The I2S clock reaches at most {max_sample_rate} Hz with mclk_multiple "
-                f"{config[CONF_MCLK_MULTIPLE]} on this chip",
-                path=[CONF_SAMPLE_RATE],
-            )
         # Primary mode can reconfigure the bus to the incoming sample rate and channel count.
         audio.set_stream_limits(
             min_bits_per_sample=min_bits_per_sample,
@@ -176,7 +172,7 @@ def _set_stream_limits(config: ConfigType) -> ConfigType:
             min_channels=1,
             max_channels=2,
             min_sample_rate=16000,
-            max_sample_rate=max_sample_rate,
+            max_sample_rate=_max_primary_sample_rate(config),
         )(config)
     else:
         # Secondary mode has unmodifiable min/max sample rates
@@ -297,6 +293,18 @@ def _final_validate(config: ConfigType) -> None:
             raise cv.Invalid("SPDIF mode requires 'mclk_multiple: 256'")
         if config[CONF_KEEP_ALIVE]:
             raise cv.Invalid("SPDIF mode does not support 'keep_alive'")
+
+    if (
+        config[CONF_I2S_MODE] == CONF_PRIMARY
+        and fv.get_declaring_config(config[CONF_I2S_AUDIO_ID])[CONF_FULL_DUPLEX]
+        and config[CONF_SAMPLE_RATE] > (limit := _primary_clock_limit(config))
+    ):
+        # A full duplex bus is clocked at the configured rate; elsewhere the stream's rate is used
+        raise cv.Invalid(
+            f"On a '{CONF_FULL_DUPLEX}' bus the I2S clock runs at the configured sample rate, which can be "
+            f"at most {limit} Hz with mclk_multiple {config[CONF_MCLK_MULTIPLE]} on this chip",
+            path=[CONF_SAMPLE_RATE],
+        )
 
     if config[CONF_KEEP_ALIVE]:
         # A kept channel holds the port between sessions, so nothing else may share the bus
