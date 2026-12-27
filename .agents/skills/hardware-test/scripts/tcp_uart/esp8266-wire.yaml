@@ -1,0 +1,20 @@
+# ESP8266: jumpers GPIO12 -> GPIO14 and GPIO13 -> GPIO4, a software serial each way at 9600.
+substitutions: {name: tu66, turns: "true"}
+packages: {base: !include base.yaml}
+tcp_uart:
+  - id: !extend tcpu
+    max_connections: 4
+esp8266:
+  board: nodemcuv2
+uart:
+  - id: dev_uart
+    baud_rate: 9600
+    tx_pin: GPIO12
+    rx_pin: GPIO4
+  - id: resp_uart
+    baud_rate: 9600
+    tx_pin: GPIO13
+    rx_pin: GPIO14
+tcpbridge:
+  dev_uart: dev_uart
+  resp_uart: resp_uart

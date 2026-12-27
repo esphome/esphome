@@ -9,6 +9,7 @@
 
 #include <esp_attr.h>
 #include <esp_clk_tree.h>
+#include <esp_idf_version.h>
 
 namespace esphome::esp32_rmt_led_strip {
 
@@ -30,7 +31,6 @@ static uint32_t rmt_resolution_hz() {
   return freq;
 }
 
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0)
 static size_t IRAM_ATTR HOT encoder_callback(const void *data, size_t size, size_t symbols_written, size_t symbols_free,
                                              rmt_symbol_word_t *symbols, bool *done, void *arg) {
   auto *params = static_cast<LedParams *>(arg);
@@ -65,9 +65,8 @@ static size_t IRAM_ATTR HOT encoder_callback(const void *data, size_t size, size
   *done = true;
   return 1;
 }
-#endif
 
-void ESP32RMTLEDStripLightOutput::set_buffers(uint8_t *led_data, RmtBuffer *rmt_buf) {
+void ESP32RMTLEDStripLightOutput::set_buffers(uint8_t *led_data, uint8_t *rmt_buf) {
   this->rmt_buf_ = rmt_buf;
   if (led_data != nullptr)
     this->internal_accessor_.set_buffer(led_data, this->num_leds_);
@@ -103,7 +102,6 @@ void ESP32RMTLEDStripLightOutput::setup() {
   if (!this->setup_check(rmt_new_tx_channel(&channel, &this->channel_) == ESP_OK, LOG_STR("Channel creation failed")))
     return;
 
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0)
   rmt_simple_encoder_config_t encoder;
   memset(&encoder, 0, sizeof(encoder));
   encoder.callback = encoder_callback;
@@ -112,12 +110,6 @@ void ESP32RMTLEDStripLightOutput::setup() {
   if (!this->setup_check(rmt_new_simple_encoder(&encoder, &this->encoder_) == ESP_OK,
                          LOG_STR("Encoder creation failed")))
     return;
-#else
-  rmt_copy_encoder_config_t encoder;
-  memset(&encoder, 0, sizeof(encoder));
-  if (!this->setup_check(rmt_new_copy_encoder(&encoder, &this->encoder_) == ESP_OK, LOG_STR("Encoder creation failed")))
-    return;
-#endif
 
   this->accessor_ = &this->internal_accessor_;
 }
@@ -181,41 +173,11 @@ void ESP32RMTLEDStripLightOutput::write_state(light::LightState *state) {
 
   ESP_LOGVV(TAG, "Writing RGB values to bus");
 
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0)
   memcpy(this->rmt_buf_, this->internal_accessor_.color_data, this->get_buffer_size_());
-#else
-  size_t buffer_size = this->get_buffer_size_();
-
-  size_t size = 0;
-  size_t len = 0;
-  uint8_t *psrc = this->internal_accessor_.color_data;
-  rmt_symbol_word_t *pdest = this->rmt_buf_;
-  while (size < buffer_size) {
-    uint8_t b = *psrc;
-    for (int i = 0; i < 8; i++) {
-      pdest->val = b & (1 << (7 - i)) ? this->params_.bit1.val : this->params_.bit0.val;
-      pdest++;
-      len++;
-    }
-    size++;
-    psrc++;
-  }
-
-  if (this->params_.reset.duration0 > 0 || this->params_.reset.duration1 > 0) {
-    pdest->val = this->params_.reset.val;
-    pdest++;
-    len++;
-  }
-#endif
 
   rmt_transmit_config_t config;
   memset(&config, 0, sizeof(config));
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0)
   esp_err_t error = rmt_transmit(this->channel_, this->encoder_, this->rmt_buf_, this->get_buffer_size_(), &config);
-#else
-  esp_err_t error =
-      rmt_transmit(this->channel_, this->encoder_, this->rmt_buf_, len * sizeof(rmt_symbol_word_t), &config);
-#endif
   if (!this->status_comm_result(error == ESP_OK, nullptr)) {
     ESP_LOGE(TAG, "RMT TX error");
     // retry next loop iteration so the frame is not lost

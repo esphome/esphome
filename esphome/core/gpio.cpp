@@ -1,4 +1,5 @@
 #include "esphome/core/gpio.h"
+#include "esphome/core/component.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
@@ -46,5 +47,9 @@ void setup_output_pin(GPIOPin *pin, bool level) {
   pin->setup();
   pin->digital_write(level);
 }
+
+namespace internal {
+void IRAM_ATTR wake_loop_isr(Component *component) { component->enable_loop_soon_any_context(); }
+}  // namespace internal
 
 }  // namespace esphome

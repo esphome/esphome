@@ -1,0 +1,33 @@
+# Far node B for mtp.yaml: acks everything, sends 0x321 every 100 ms and logs its receive count every 2 s.
+substitutions:
+  name: mcp-txbuf-b
+packages:
+  c3: !include c3.yaml
+logger:
+  level: DEBUG
+  logs:
+    canbus: INFO
+globals:
+  - id: rxn
+    type: uint32_t
+    initial_value: "0"
+  - id: txseq
+    type: uint8_t
+    initial_value: "0"
+canbus:
+  - id: !extend can_bus
+    rx_queue_len: 64
+    on_frame:
+      - can_id: 0
+        can_id_mask: 0
+        then:
+          - lambda: id(rxn)++;
+interval:
+  - interval: 100ms
+    then:
+      - lambda: |-
+          uint8_t d[1] = {id(txseq)++};
+          id(can_bus)->send_data(0x321, false, false, d, 1);
+  - interval: 2s
+    then:
+      - lambda: ESP_LOGI("mtc", "RX %u t=%u", (unsigned) id(rxn), (unsigned) millis());

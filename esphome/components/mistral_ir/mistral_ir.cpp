@@ -43,15 +43,9 @@ static const FanCode FANS[] PROGMEM = {
     {climate::CLIMATE_FAN_HIGH, 0xA4, 0xA0},
 };
 
-template<typename T> static T load_entry(const T &slot) {
-  T entry;
-  progmem_memcpy(&entry, &slot, sizeof(T));
-  return entry;
-}
-
 template<typename T, size_t N, typename Pred> static optional<T> find_entry(const T (&table)[N], Pred pred) {
   for (const T &slot : table) {
-    T entry = load_entry(slot);
+    const T entry = progmem_load(&slot);
     if (pred(entry))
       return entry;
   }
@@ -77,7 +71,7 @@ static bool is_valid_frame(const uint8_t *frame) {
 void MistralIR::transmit_state() {
   const climate::ClimateFanMode fan_mode = this->fan_mode.value_or(climate::CLIMATE_FAN_AUTO);
   const FanCode fan =
-      find_entry(FANS, [fan_mode](const FanCode &f) { return f.fan == fan_mode; }).value_or(load_entry(FANS[0]));
+      find_entry(FANS, [fan_mode](const FanCode &f) { return f.fan == fan_mode; }).value_or(progmem_load(&FANS[0]));
   const uint8_t temp = lroundf(clamp<float>(this->target_temperature, MISTRAL_TEMP_MIN, MISTRAL_TEMP_MAX));
 
   uint8_t frame[MISTRAL_FRAME_SIZE];

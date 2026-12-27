@@ -1,4 +1,6 @@
 #pragma once
+#include "cc1101_framing.h"
+#include "esphome/core/defines.h"
 #include "sx126x_reg.h"
 #include <array>
 #include <span>
@@ -68,7 +70,10 @@ struct RadioProfile {
   bool crc_inverted{false};
   bool whitening_enable{false};
   bool rx_start{false};
+  bool rx_boosted_gain{false};
   bool rf_switch{false};
+  // FSK packets as a CC1101 sends them. This replaces payload_length, CRC and whitening.
+  bool cc1101_framing{false};
   std::array<uint8_t, 8> sync_value{};
   uint8_t sync_size{0};
   bool sync_valid{true};
@@ -80,18 +85,35 @@ struct RadioProfile {
     std::copy(bytes.begin(), bytes.end(), this->sync_value.begin());
     this->sync_size = bytes.size();
   }
-  size_t max_packet_size() const { return this->payload_length > 0 ? this->payload_length : 255; }
 };
 
 // The parts of the last successfully applied profile that runtime operations read.
 // SetPacketParams is encoded once; sends only change its payload length byte.
 struct AppliedProfile {
   uint32_t frequency{0};
+  // How long a detected preamble is taken as the start of a packet, while no valid header or sync word has followed
+  uint32_t preamble_hold_ms{0};
+  uint16_t first_byte_wait_us{0};  // Two byte times, CC1101 framing only
   std::array<uint8_t, 9> packet_params{};
   uint8_t packet_params_size{0};
   uint8_t payload_length{0};
   uint8_t modulation{PACKET_TYPE_LORA};
   bool rx_start{false};
-  size_t max_packet_size() const { return this->payload_length > 0 ? this->payload_length : 255; }
+  bool cc1101_framing{false};
+  // Always false without the option, so that the compiler leaves its code out
+  bool uses_cc1101_framing() const {
+#ifdef USE_SX126X_CC1101_FRAMING
+    return this->cc1101_framing;
+#else
+    return false;
+#endif
+  }
+  size_t max_packet_size() const {
+    if (this->uses_cc1101_framing())
+      return CC1101_MAX_PAYLOAD_SIZE;
+    return this->payload_length > 0 ? this->payload_length : 255;
+  }
+  // The payload length the chip is set to while it receives
+  uint8_t receive_length() const { return this->uses_cc1101_framing() ? CC1101_RAW_SIZE : this->max_packet_size(); }
 };
 }  // namespace esphome::sx126x

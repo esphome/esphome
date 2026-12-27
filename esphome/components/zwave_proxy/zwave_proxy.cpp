@@ -95,7 +95,7 @@ void ZWaveProxy::loop() {
   if (this->response_handler_()) {
     ESP_LOGV(TAG, "Handled late response");
   }
-  if (this->api_connection_ != nullptr && (!this->api_connection_->is_connection_setup() || !api_is_connected())) {
+  if (this->api_connection_ != nullptr && (!this->api_connection_->is_authenticated() || !api_is_connected())) {
     ESP_LOGW(TAG, "Subscriber disconnected");
     this->api_connection_ = nullptr;  // Unsubscribe if disconnected
   }
@@ -209,7 +209,7 @@ api::enums::ZWaveProxyStatus ZWaveProxy::zwave_proxy_request(api::APIConnection 
         // A living subscriber keeps exclusive access. Its connection may be dead without
         // loop() having noticed yet (e.g. the client crashed and reconnected quickly);
         // in that case let the new client take over instead of locking it out.
-        if (this->api_connection_->is_connection_setup()) {
+        if (this->api_connection_->is_authenticated()) {
           ESP_LOGE(TAG, "Only one API subscription is allowed at a time");
           return api::enums::ZWAVE_PROXY_STATUS_IN_USE;
         }

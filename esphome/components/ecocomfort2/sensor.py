@@ -35,8 +35,6 @@ CONFIG_SCHEMA = cv.All(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_ECOCOMFORT2_ID])
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TEMPERATURE, hub.set_temperature_sensor)
-    await sensors(CONF_HUMIDITY, hub.set_humidity_sensor)
-    await sensors(CONF_VOC, hub.set_voc_sensor)
-    await sensors(CONF_DIRECTION, hub.set_direction_sensor)
+    await sensor.sub_sensors(config, hub=hub).each(
+        CONF_TEMPERATURE, CONF_HUMIDITY, CONF_VOC, CONF_DIRECTION
+    )

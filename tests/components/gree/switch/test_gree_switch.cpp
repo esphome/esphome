@@ -33,9 +33,6 @@ void initialize_climate(GreeClimate &device, Model model, CapturingTransmitter &
 void setup_climate(GreeClimate &device, Model model, CapturingTransmitter &transmitter) {
   if (global_preferences != nullptr)
     global_preferences->reset();
-  static char name[] = "test_gree";
-  static char friendly_name[] = "";
-  App.pre_setup(name, sizeof(name) - 1, friendly_name, 0);
   hub = &device;
   device.set_model(model);
   device.set_transmitter(&transmitter);

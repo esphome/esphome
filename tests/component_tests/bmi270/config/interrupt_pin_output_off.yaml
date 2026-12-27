@@ -1,0 +1,20 @@
+esphome:
+  name: test
+
+esp8266:
+  board: d1_mini
+
+i2c:
+  sda: GPIO4
+  scl: GPIO5
+
+motion:
+  - platform: bmi270
+    id: imu
+    interrupts:
+      any_motion: pin1
+
+binary_sensor:
+  - platform: bmi270
+    type: any_motion
+    name: Moving

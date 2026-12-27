@@ -18,7 +18,7 @@ namespace fs = std::filesystem;
 class TestNumber : public Number {
  public:
   void control(float value) override {}
-  void set_test_id(uint32_t hash) { this->object_id_hash_ = hash; }
+  void set_test_id(uint32_t hash) { this->entity_key_ = hash; }
 };
 
 /// The values the on_value_range callback fired with
@@ -48,7 +48,6 @@ class NumberValueRangeTest : public ::testing::Test {
     fs::remove_all(this->temp_dir_);
     fs::create_directories(this->temp_dir_);
     setenv("ESPHOME_PREFDIR", this->temp_dir_.c_str(), 1);
-    App.pre_setup("test_number_value_range", strlen("test_number_value_range"), "", 0);
     host::setup_preferences();
     host::host_preferences->reset();
   }

@@ -1,0 +1,46 @@
+# tcp_uart server, tcpbridge harness and sensors. Per board: name, turns, platform, optional wire, and max_connections
+# on a multi-client build (a pre-multiclient baseline does not accept it).
+esphome:
+  name: ${name}
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+api:
+  reboot_timeout: 0s
+logger:
+  level: DEBUG
+  logs:
+    sensor: INFO
+    binary_sensor: INFO
+external_components:
+  - source:
+      type: local
+      path: ext
+tcp_uart:
+  - id: tcpu
+    role: server
+    port: 8899
+tcpbridge:
+  tcp_id: tcpu
+  turns: ${turns}
+  self_port: 8899
+binary_sensor:
+  - platform: tcp_uart
+    tcp_uart_id: tcpu
+    connected:
+      name: Connected
+      trigger_on_initial_state: true
+      on_state:
+        - logger.log:
+            format: "SENS connected=%d"
+            args: [x]
+sensor:
+  - platform: tcp_uart
+    tcp_uart_id: tcpu
+    disconnects:
+      name: Disconnects
+      on_value:
+        - logger.log:
+            format: "SENS disconnects=%.0f"
+            args: [x]

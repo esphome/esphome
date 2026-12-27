@@ -1,0 +1,9 @@
+# Copy and set the name. A D1 mini drops almost no 10 Hz input; a NodeMCU's UART0 input loses epochs under load.
+substitutions:
+  name: gps-esp8266
+esphome:
+  name: ${name}
+esp8266:
+  board: d1_mini
+packages:
+  common: !include common.yaml

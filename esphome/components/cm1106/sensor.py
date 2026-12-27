@@ -47,17 +47,14 @@ CONFIG_SCHEMA = (
 FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
     "cm1106",
     baud_rate=9600,
-    data_bits=8,
-    parity="NONE",
-    stop_bits=1,
+    framing=uart.Framing.F_8N1,
 )
 
 
 async def to_code(config: ConfigType) -> None:
     """Code generation entry point."""
     var = await uart.new_uart_component(config)
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_CO2, var.set_co2_sensor)
+    await sensor.sub_sensors(config, hub=var)(CONF_CO2)
 
     if (abc := config.get(CONF_AUTOMATIC_BASELINE_CALIBRATION)) is not None:
         enabled = abc if isinstance(abc, bool) else True

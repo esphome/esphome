@@ -5,7 +5,6 @@ import esphome.codegen as cg
 from esphome.components import sensor
 import esphome.config_validation as cv
 from esphome.const import (
-    CONF_ID,
     CONF_MODEL,
     CONF_TEMPERATURE,
     CONF_TEMPERATURE_COMPENSATION,
@@ -214,8 +213,7 @@ def dfrobot_sen0465_schema(
 
 async def to_code_base(config: ConfigType) -> MockObj:
     model = MODELS[config[CONF_MODEL]]
-    var = cg.new_Pvariable(config[CONF_ID], model.gas_type, model.gas)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, model.gas_type, model.gas)
 
     if config.get(CONF_TEMPERATURE_COMPENSATION):
         cg.add_define("USE_DFROBOT_SEN0465_TEMPERATURE_COMPENSATION")
@@ -228,7 +226,5 @@ async def to_code_base(config: ConfigType) -> MockObj:
         threshold = round(alarm[CONF_THRESHOLD] * 10**decimals)
         cg.add(var.set_alarm(alarm[CONF_TYPE], threshold, decimals))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_CONCENTRATION, var.set_concentration_sensor)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
+    await sensor.sub_sensors(config, hub=var).each(CONF_CONCENTRATION, CONF_TEMPERATURE)
     return var

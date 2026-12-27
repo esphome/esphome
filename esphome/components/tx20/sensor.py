@@ -3,7 +3,6 @@ import esphome.codegen as cg
 from esphome.components import sensor
 import esphome.config_validation as cv
 from esphome.const import (
-    CONF_ID,
     CONF_PIN,
     CONF_WIND_DIRECTION_DEGREES,
     CONF_WIND_SPEED,
@@ -44,11 +43,10 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_WIND_SPEED, var.set_wind_speed_sensor)
-    await sensors(CONF_WIND_DIRECTION_DEGREES, var.set_wind_direction_degrees_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_WIND_SPEED, CONF_WIND_DIRECTION_DEGREES
+    )
 
     await cg.add_pin(var.set_pin, config[CONF_PIN])

@@ -86,9 +86,7 @@ def final_validate(config: ConfigType) -> None:
         baud_rate=115200,
         require_tx=False,
         require_rx=True,
-        data_bits=8,
-        parity="NONE",
-        stop_bits=1,
+        framing=uart.Framing.F_8N1,
     )
     schema(config)
 
@@ -109,11 +107,9 @@ _CALLBACK_AUTOMATIONS = (
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
+    var = await uart.new_uart_component(config)
     cg.add_define("USE_LINE_READER")
 
-    await cg.register_component(var, config)
-    await uart.register_uart_device(var, config)
     await automation.build_callback_automations(var, config, _CALLBACK_AUTOMATIONS)
 
     lock = config[CONF_LOCK_ON_REBOOT]
