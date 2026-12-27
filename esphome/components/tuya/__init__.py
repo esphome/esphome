@@ -116,6 +116,7 @@ def _validate_send_only(config: ConfigType) -> ConfigType:
         )
     return config
 
+
 def hub_is_send_only(hub_id) -> bool:
     """Whether the hub with this id is configured send_only (UART hubs only)."""
     hubs = CORE.config.get(DOMAIN)

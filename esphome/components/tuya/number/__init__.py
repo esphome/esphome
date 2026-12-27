@@ -72,6 +72,7 @@ CONFIG_SCHEMA = cv.All(
     validate_min_max,
 )
 
+
 def _final_validate(config):
     hub = fv.get_declaring_config(config[CONF_TUYA_ID])
     if (
