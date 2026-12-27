@@ -1115,13 +1115,6 @@ TEST(FUSB302BPd, PpsKeepaliveNamesObjectInNewestCapabilities) {
       {"moved", {fixed_pdo(5000, 3000), fixed_pdo(9000, 3000), fixed_pdo(15000, 3000), PPS_3V3_11V}, 4},
       // The object of the contract keeps its place, although an earlier one also covers it
       {"kept", {fixed_pdo(5000, 3000), PPS_3V3_11V, PPS_3V3_11V}, 3},
-      // No object covers 7.4 V at 3 A any more, so the keepalive stays as it was
-      {"too little current",
-       {fixed_pdo(5000, 3000), fixed_pdo(9000, 3000), fixed_pdo(15000, 3000), pps_apdo(33, 110, 40)},
-       3},
-      {"voltage outside",
-       {fixed_pdo(5000, 3000), fixed_pdo(9000, 3000), fixed_pdo(15000, 3000), pps_apdo(33, 59, 60)},
-       3},
   };
   for (const auto &c : cases) {
     SCOPED_TRACE(c.name);
@@ -1140,6 +1133,34 @@ TEST(FUSB302BPd, PpsKeepaliveNamesObjectInNewestCapabilities) {
     pd.check_pps_keepalive_();
     ASSERT_EQ(pd.sent.size(), 3u);
     EXPECT_EQ(pd.sent[2].data_objects[0], (rdo & 0x0FFFFFFF) | (c.position << 28));
+  }
+}
+
+TEST(FUSB302BPd, NoPpsKeepaliveOnceCapabilitiesNoLongerCoverContract) {
+  struct Case {
+    const char *name;
+    std::vector<uint32_t> caps;
+  };
+  // Object 3 of the old contract is now the 15 V fixed supply, which a keepalive must not name
+  const Case cases[] = {
+      {"too little current",
+       {fixed_pdo(5000, 3000), fixed_pdo(9000, 3000), fixed_pdo(15000, 3000), pps_apdo(33, 110, 40)}},
+      {"voltage outside", {fixed_pdo(5000, 3000), fixed_pdo(9000, 3000), fixed_pdo(15000, 3000), pps_apdo(33, 59, 60)}},
+  };
+  for (const auto &c : cases) {
+    SCOPED_TRACE(c.name);
+    FakePhy pd;
+    pd.negotiate_pps(7.4f);
+    pd.set_request_voltage(8.2f);
+    pd.receive(PD_DATA_SOURCE_CAP, 3, c.caps, PD_SPEC_REV_3);
+    ASSERT_EQ(pd.sent.size(), 2u);
+    pd.receive(PD_CNTRL_REJECT, 4);
+    EXPECT_FLOAT_EQ(pd.contract().voltage(), 7.4f);
+
+    EXPECT_EQ(pd.pps_keepalive_due_in_(), UINT32_MAX);
+    pd.advance_ms(15000);
+    pd.check_pps_keepalive_();
+    EXPECT_EQ(pd.sent.size(), 2u);
   }
 }
 
@@ -1553,6 +1574,25 @@ TEST(FUSB302BPd, PpsKeepaliveWaitsForSinkTxOk) {
 
   pd.tx_ok = true;
   pd.advance_ms(1000);
+  pd.check_pps_keepalive_();
+  ASSERT_EQ(pd.sent.size(), 2u);
+  EXPECT_EQ(pd.sent[1].data_objects[0], pd.sent[0].data_objects[0]);
+}
+
+TEST(FUSB302BPd, HeldBackPpsKeepaliveGoesOutAsSoonAsAllowed) {
+  FakePhy pd;
+  pd.negotiate_pps(7.4f);
+  pd.tx_ok = false;
+  pd.advance_ms(8000);
+  pd.check_pps_keepalive_();
+  pd.advance_ms(2001);
+  pd.check_pps_keepalive_();
+  EXPECT_EQ(pd.request_failures, 1);
+  ASSERT_EQ(pd.sent.size(), 1u);
+
+  // Nothing was sent, so it stays due
+  pd.tx_ok = true;
+  pd.advance_ms(100);
   pd.check_pps_keepalive_();
   ASSERT_EQ(pd.sent.size(), 2u);
   EXPECT_EQ(pd.sent[1].data_objects[0], pd.sent[0].data_objects[0]);

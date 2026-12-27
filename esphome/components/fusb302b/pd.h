@@ -204,6 +204,8 @@ class PowerDelivery {
   void request_failed_();
   /// A keepalive was not sent or not answered: repeats it soon and reports the first failure since the last PS_RDY.
   void keepalive_failed_();
+  /// Fires the request failed trigger for the first keepalive failure since the last PS_RDY.
+  void report_keepalive_failure_();
   /// Repeats after Wait came to nothing: handled as a lost keepalive if the request was one, else as a failed request.
   void repeat_failed_();
 

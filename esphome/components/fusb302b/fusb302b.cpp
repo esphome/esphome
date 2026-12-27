@@ -197,6 +197,10 @@ void FUSB302B::request_voltage(float voltage) {
     ESP_LOGW(TAG, "Requested %.1f V is outside %u-%u V, clamping", voltage, MIN_REQUEST_VOLTAGE, MAX_REQUEST_VOLTAGE);
   }
   this->set_request_voltage(voltage);
+  // Validation only rejects this in the main config; the action and lambdas cannot see the pps option
+  if (!this->pps_ && this->request_voltage_ % 10 != 0) {
+    ESP_LOGW(TAG, "%.1f V needs pps: true, a fixed supply below it is requested", this->get_request_voltage());
+  }
   if (this->is_failed()) {
     ESP_LOGW(TAG, "Cannot request %.1f V, the component failed", this->get_request_voltage());
     // loop() no longer runs, so fire the trigger from the scheduler. Calling it here directly would recurse if the

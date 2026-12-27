@@ -192,7 +192,9 @@ void PowerDelivery::check_request_retry_() {
 }
 
 uint32_t PowerDelivery::pps_keepalive_due_in_() const {
-  if (this->state_ != PdState::PD_STATE_EXPLICIT_CONTRACT || this->accepted_contract_.type != PD_PDO_TYPE_AUGMENTED)
+  // No keepalive without an object that still names the contract in the newest capabilities
+  if (this->state_ != PdState::PD_STATE_EXPLICIT_CONTRACT || this->accepted_contract_.type != PD_PDO_TYPE_AUGMENTED ||
+      (this->contract_rdo_ >> 28) == 0)
     return UINT32_MAX;
   const uint32_t elapsed = millis() - this->request_sent_ms_;
   return elapsed >= PPS_KEEPALIVE_MS ? 0 : PPS_KEEPALIVE_MS - elapsed;
@@ -207,9 +209,9 @@ void PowerDelivery::check_pps_keepalive_(uint32_t lead_ms) {
   if (this->retry_request_pending_ || this->check_ams_() || !this->pps_keepalive_due_within_(lead_ms))
     return;
   if (!this->can_start_ams_()) {
-    // A source that keeps SinkTxNG would otherwise hold the keepalive back until it drops the contract
+    // Reported, but nothing was sent, so the keepalive stays due and goes out as soon as the source allows it
     if (millis() - this->request_sent_ms_ > PPS_KEEPALIVE_MS + AMS_TIMEOUT_MS)
-      this->keepalive_failed_();
+      this->report_keepalive_failure_();
     return;
   }
   ESP_LOGV(TAG, "Repeating the PPS request");
@@ -226,6 +228,10 @@ void PowerDelivery::keepalive_failed_() {
   ESP_LOGW(TAG, "PPS request not completed, repeating it");
   // Due again in PPS_KEEPALIVE_RETRY_MS, well before the source drops the contract
   this->request_sent_ms_ = millis() - (PPS_KEEPALIVE_MS - PPS_KEEPALIVE_RETRY_MS);
+  this->report_keepalive_failure_();
+}
+
+void PowerDelivery::report_keepalive_failure_() {
   // Once until the next PS_RDY, so a source that stays silent does not fire the trigger every second
   if (!this->keepalive_failure_reported_) {
     this->keepalive_failure_reported_ = true;
@@ -486,9 +492,14 @@ void PowerDelivery::respond_to_source_caps_(const PdMsg &msg) {
   rdo |= static_cast<uint32_t>(position) << 28;
   ESP_LOGD(TAG, "Requesting PDO %u: %.2f V%s", position, selected.max_v * 0.05f,
            selected.type == PD_PDO_TYPE_AUGMENTED ? LOG_STR_LITERAL(" (PPS)") : LOG_STR_LITERAL(""));
-  // Without such an object the source no longer offers the contract, and the keepalive stays as it was
-  if (keepalive_position != 0)
+  if (keepalive_position != 0) {
     this->contract_rdo_ = (this->contract_rdo_ & 0x0FFFFFFF) | (static_cast<uint32_t>(keepalive_position) << 28);
+  } else if (pps_contract) {
+    // The source no longer offers the contract. Its old position may now name another supply, so position 0 (none)
+    // stops the keepalive; unless the new request succeeds, the source drops the contract and returns to 5 V.
+    ESP_LOGW(TAG, "Source no longer offers the PPS contract");
+    this->contract_rdo_ &= 0x0FFFFFFF;
+  }
   this->requested_contract_ = selected;
   this->last_rdo_ = rdo;
   this->keepalive_active_ = false;
