@@ -1,18 +1,15 @@
-import esphome.codegen as cg
 from esphome.components import switch
-import esphome.config_validation as cv
-from esphome.const import CONF_INVERTED, ENTITY_CATEGORY_CONFIG
-from esphome.core import CORE
-import esphome.final_validate as fv
+from esphome.const import CONF_INVERTED
 from esphome.types import ConfigType
 
 from .. import (
     CONF_AEC2,
-    CONF_ESP32_CAMERA_ID,
     CONF_HORIZONTAL_MIRROR,
     CONF_TEST_PATTERN,
     CONF_VERTICAL_FLIP,
     ESP32Camera,
+    entities_schema,
+    get_camera,
     set_initial_state,
 )
 
@@ -26,25 +23,13 @@ ICONS = {
     CONF_TEST_PATTERN: "mdi:test-tube",
 }
 
-CONFIG_SCHEMA = cv.Schema(
-    {
-        cv.GenerateID(CONF_ESP32_CAMERA_ID): cv.use_id(ESP32Camera),
-        **{
-            cv.Optional(key): switch.switch_schema(
-                switch.ApplySwitch,
-                entity_category=ENTITY_CATEGORY_CONFIG,
-                icon=icon,
-                default_restore_mode="DISABLED",
-            )
-            for key, icon in ICONS.items()
-        },
-    }
+CONFIG_SCHEMA = entities_schema(
+    switch.switch_schema, switch.ApplySwitch, ICONS, default_restore_mode="DISABLED"
 )
 
 
 async def to_code(config: ConfigType) -> None:
-    hub = await cg.get_variable(config[CONF_ESP32_CAMERA_ID])
-    camera = fv.get_declaring_config(config[CONF_ESP32_CAMERA_ID], CORE.config)
+    hub, camera = await get_camera(config)
     switches = switch.sub_switches(config, parent=hub)
     for key in ICONS:
         var = await switches(

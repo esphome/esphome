@@ -24,33 +24,38 @@ namespace esphome::esp32_camera {
 
 class ESP32Camera;
 
+#ifdef USE_ESP32_CAMERA_INITIAL_STATE
+/// Gives the switch, number and select entities their start states; generated from their configuration
+void publish_initial_states();
+#endif
+
+// Each value is the driver's framesize_t, so set_frame_size() only casts it.
 enum ESP32CameraFrameSize {
-  ESP32_CAMERA_SIZE_160X120,    // QQVGA
-  ESP32_CAMERA_SIZE_176X144,    // QCIF
-  ESP32_CAMERA_SIZE_240X176,    // HQVGA
-  ESP32_CAMERA_SIZE_320X240,    // QVGA
-  ESP32_CAMERA_SIZE_400X296,    // CIF
-  ESP32_CAMERA_SIZE_640X480,    // VGA
-  ESP32_CAMERA_SIZE_800X600,    // SVGA
-  ESP32_CAMERA_SIZE_1024X768,   // XGA
-  ESP32_CAMERA_SIZE_1280X1024,  // SXGA
-  ESP32_CAMERA_SIZE_1600X1200,  // UXGA
-  ESP32_CAMERA_SIZE_1920X1080,  // FHD
-  ESP32_CAMERA_SIZE_720X1280,   // PHD
-  ESP32_CAMERA_SIZE_864X1536,   // P3MP
-  ESP32_CAMERA_SIZE_2048X1536,  // QXGA
-  ESP32_CAMERA_SIZE_2560X1440,  // QHD
-  ESP32_CAMERA_SIZE_2560X1600,  // WQXGA
-  ESP32_CAMERA_SIZE_1080X1920,  // PFHD
-  ESP32_CAMERA_SIZE_2560X1920,  // QSXGA
-  ESP32_CAMERA_SIZE_1280X720,   // HD
-  ESP32_CAMERA_SIZE_2592X1944,  // 5MP
-  ESP32_CAMERA_SIZE_96X96,
-  ESP32_CAMERA_SIZE_128X128,
-  ESP32_CAMERA_SIZE_240X240,
-  ESP32_CAMERA_SIZE_320X320,
-  ESP32_CAMERA_SIZE_480X320,  // HVGA
-  ESP32_CAMERA_SIZE_COUNT,
+  ESP32_CAMERA_SIZE_160X120 = FRAMESIZE_QQVGA,
+  ESP32_CAMERA_SIZE_176X144 = FRAMESIZE_QCIF,
+  ESP32_CAMERA_SIZE_240X176 = FRAMESIZE_HQVGA,
+  ESP32_CAMERA_SIZE_320X240 = FRAMESIZE_QVGA,
+  ESP32_CAMERA_SIZE_400X296 = FRAMESIZE_CIF,
+  ESP32_CAMERA_SIZE_640X480 = FRAMESIZE_VGA,
+  ESP32_CAMERA_SIZE_800X600 = FRAMESIZE_SVGA,
+  ESP32_CAMERA_SIZE_1024X768 = FRAMESIZE_XGA,
+  ESP32_CAMERA_SIZE_1280X1024 = FRAMESIZE_SXGA,
+  ESP32_CAMERA_SIZE_1600X1200 = FRAMESIZE_UXGA,
+  ESP32_CAMERA_SIZE_1920X1080 = FRAMESIZE_FHD,
+  ESP32_CAMERA_SIZE_720X1280 = FRAMESIZE_P_HD,
+  ESP32_CAMERA_SIZE_864X1536 = FRAMESIZE_P_3MP,
+  ESP32_CAMERA_SIZE_2048X1536 = FRAMESIZE_QXGA,
+  ESP32_CAMERA_SIZE_2560X1440 = FRAMESIZE_QHD,
+  ESP32_CAMERA_SIZE_2560X1600 = FRAMESIZE_WQXGA,
+  ESP32_CAMERA_SIZE_1080X1920 = FRAMESIZE_P_FHD,
+  ESP32_CAMERA_SIZE_2560X1920 = FRAMESIZE_QSXGA,
+  ESP32_CAMERA_SIZE_1280X720 = FRAMESIZE_HD,
+  ESP32_CAMERA_SIZE_2592X1944 = FRAMESIZE_5MP,
+  ESP32_CAMERA_SIZE_96X96 = FRAMESIZE_96X96,
+  ESP32_CAMERA_SIZE_128X128 = FRAMESIZE_128X128,
+  ESP32_CAMERA_SIZE_240X240 = FRAMESIZE_240X240,
+  ESP32_CAMERA_SIZE_320X320 = FRAMESIZE_320X320,
+  ESP32_CAMERA_SIZE_480X320 = FRAMESIZE_HVGA,
 };
 
 enum ESP32CameraPixelFormat {
@@ -227,24 +232,15 @@ class ESP32Camera final : public camera::Camera {
     this->capture_callback_.add(std::forward<F>(callback));
   }
 #endif  // USE_ESP32_CAMERA_CAPTURE
-#ifdef USE_ESP32_CAMERA_INITIAL_STATE
-  HUB_PUBLISHER(initial_state)
-#endif
 #ifdef USE_ESP32_CAMERA_RESOLUTION_SELECT
   /// Shows the resolution the driver runs at after each start, which can be smaller than the one asked for
   SUB_SELECT(resolution)
 #endif
   /// Call a setter, then send the settings to the sensor: what the switch, number and select entities do.
-  template<typename T> void apply_setting(void (ESP32Camera::*setter)(T), std::type_identity_t<T> value) {
+  /// Their ranges and options only hold values the setters accept.
+  template<typename R, typename T> void apply_setting(R (ESP32Camera::*setter)(T), std::type_identity_t<T> value) {
     (this->*setter)(value);
     this->update_camera_parameters();
-  }
-  /// As above, for a setter that refuses a value by returning false; nothing is sent then.
-  template<typename T> bool apply_setting(bool (ESP32Camera::*setter)(T), std::type_identity_t<T> value) {
-    if (!(this->*setter)(value))
-      return false;
-    this->update_camera_parameters();
-    return true;
   }
 
   /* public API (derivated) */

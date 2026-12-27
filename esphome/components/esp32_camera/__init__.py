@@ -1,3 +1,4 @@
+from collections.abc import Callable
 import logging
 from typing import Any
 
@@ -34,10 +35,11 @@ from esphome.const import (
     CONF_TRIGGER_ID,
     CONF_VSYNC_PIN,
     CONF_WIDTH,
+    ENTITY_CATEGORY_CONFIG,
 )
 from esphome.core import CORE, ID
 from esphome.core.entity_helpers import setup_entity
-from esphome.cpp_generator import MockObj
+from esphome.cpp_generator import MockObj, MockObjClass
 import esphome.final_validate as fv
 from esphome.types import ConfigType, TemplateArgsType
 
@@ -52,7 +54,11 @@ ESP32Camera = esp32_camera_ns.class_("ESP32Camera", cg.Component, cg.EntityBase)
 ESP32CameraImageData = esp32_camera_ns.struct("CameraImageData")
 # The start states of the switch, number and select entities, applied at the start of setup()
 INITIAL_STATE_PUBLISHER = cg.HubFunction(
-    "initial_state", cg.void, [], define="USE_ESP32_CAMERA_INITIAL_STATE"
+    "initial_state",
+    cg.void,
+    [],
+    define="USE_ESP32_CAMERA_INITIAL_STATE",
+    direct=esp32_camera_ns.publish_initial_states,
 )
 
 
@@ -83,23 +89,32 @@ ESP32CameraStreamStopTrigger = esp32_camera_ns.class_(
     automation.Trigger.template(),
 )
 ESP32CameraFrameSize = esp32_camera_ns.enum("ESP32CameraFrameSize")
+# In the order of the driver's framesize_t, which the resolution select's option index is
 FRAME_SIZES = {
+    "96X96": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_96X96,
     "160X120": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_160X120,
     "QQVGA": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_160X120,
+    "128X128": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_128X128,
     "176X144": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_176X144,
     "QCIF": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_176X144,
     "240X176": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_240X176,
     "HQVGA": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_240X176,
+    "240X240": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_240X240,
     "320X240": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_320X240,
     "QVGA": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_320X240,
+    "320X320": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_320X320,
     "400X296": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_400X296,
     "CIF": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_400X296,
+    "480X320": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_480X320,
+    "HVGA": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_480X320,
     "640X480": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_640X480,
     "VGA": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_640X480,
     "800X600": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_800X600,
     "SVGA": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_800X600,
     "1024X768": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_1024X768,
     "XGA": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_1024X768,
+    "1280X720": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_1280X720,
+    "HD": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_1280X720,
     "1280X1024": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_1280X1024,
     "SXGA": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_1280X1024,
     "1600X1200": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_1600X1200,
@@ -120,16 +135,8 @@ FRAME_SIZES = {
     "PFHD": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_1080X1920,
     "2560X1920": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_2560X1920,
     "QSXGA": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_2560X1920,
-    "1280X720": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_1280X720,
-    "HD": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_1280X720,
     "2592X1944": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_2592X1944,
     "5MP": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_2592X1944,
-    "96X96": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_96X96,
-    "128X128": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_128X128,
-    "240X240": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_240X240,
-    "320X320": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_320X320,
-    "480X320": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_480X320,
-    "HVGA": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_480X320,
 }
 ESP32CameraPixelFormat = esp32_camera_ns.enum("ESP32CameraPixelFormat")
 PIXEL_FORMATS = ESP32CameraPixelFormat.options(
@@ -246,9 +253,35 @@ WINDOW_SCHEMA = cv.Schema(
 )
 
 
-def converts_to_jpeg(config: ConfigType) -> bool:
-    """Whether frames of another pixel format are converted to JPEG, with the camera's jpeg_quality."""
-    return config[CONF_PIXEL_FORMAT] != "JPEG" and config[CONF_JPEG_QUALITY] != 0
+def entities_schema(
+    entity_schema: Callable[..., cv.Schema],
+    entity_class: MockObjClass,
+    icons: dict[str, str],
+    **kwargs: Any,
+) -> cv.Schema:
+    """The schema of a switch, number or select platform: an optional entity per camera setting in ``icons``."""
+    return cv.Schema(
+        {
+            cv.GenerateID(CONF_ESP32_CAMERA_ID): cv.use_id(ESP32Camera),
+            **{
+                cv.Optional(key): entity_schema(
+                    entity_class,
+                    entity_category=ENTITY_CATEGORY_CONFIG,
+                    icon=icon,
+                    **kwargs,
+                )
+                for key, icon in icons.items()
+            },
+        }
+    )
+
+
+async def get_camera(config: ConfigType) -> tuple[MockObj, ConfigType]:
+    """The camera of a platform configuration, and the camera's configuration."""
+    camera_id = config[CONF_ESP32_CAMERA_ID]
+    return await cg.get_variable(camera_id), fv.get_declaring_config(
+        camera_id, CORE.config
+    )
 
 
 def validate_fb_location_(value: Any) -> MockObj:
@@ -595,7 +628,7 @@ async def to_code(config: ConfigType) -> None:
         )
 
     cg.add_define("USE_CAMERA")
-    if converts_to_jpeg(config):
+    if config[CONF_JPEG_QUALITY] != 0 and config[CONF_PIXEL_FORMAT] != "JPEG":
         cg.add_define("USE_ESP32_CAMERA_JPEG_CONVERSION")
     if (window := config.get(CONF_WINDOW)) is not None:
         cg.add_define("USE_ESP32_CAMERA_WINDOW")

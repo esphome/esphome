@@ -23,15 +23,8 @@ static constexpr uint8_t JPEG_QUALITY_MAX = 63;
 static constexpr uint32_t CAPTURE_TIMEOUT_MS = 4000;
 #endif
 
-// The driver's frame size for each ESP32CameraFrameSize, in its order
-static constexpr uint8_t DRIVER_FRAME_SIZES[] = {
-    FRAMESIZE_QQVGA, FRAMESIZE_QCIF,    FRAMESIZE_HQVGA,   FRAMESIZE_QVGA,    FRAMESIZE_CIF,
-    FRAMESIZE_VGA,   FRAMESIZE_SVGA,    FRAMESIZE_XGA,     FRAMESIZE_SXGA,    FRAMESIZE_UXGA,
-    FRAMESIZE_FHD,   FRAMESIZE_P_HD,    FRAMESIZE_P_3MP,   FRAMESIZE_QXGA,    FRAMESIZE_QHD,
-    FRAMESIZE_WQXGA, FRAMESIZE_P_FHD,   FRAMESIZE_QSXGA,   FRAMESIZE_HD,      FRAMESIZE_5MP,
-    FRAMESIZE_96X96, FRAMESIZE_128X128, FRAMESIZE_240X240, FRAMESIZE_320X320, FRAMESIZE_HVGA,
-};
-static_assert(std::size(DRIVER_FRAME_SIZES) == ESP32_CAMERA_SIZE_COUNT);
+// The resolution select's options are the driver's sizes in this order, the option index is the framesize_t
+static_assert(FRAMESIZE_INVALID == 25);
 
 #ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
 static constexpr int8_t SENSOR_OPTION_UNSET = INT8_MIN;
@@ -86,8 +79,7 @@ void ESP32Camera::setup() {
 
 #ifdef USE_ESP32_CAMERA_INITIAL_STATE
   // The entities' start states, restored switch states included, are sent to the sensor below
-  if (this->initial_state_publisher_ != nullptr)
-    this->initial_state_publisher_();
+  publish_initial_states();
 #endif
 
   /* initialize camera */
@@ -368,7 +360,7 @@ void ESP32Camera::set_i2c_id(i2c::InternalI2CBus *i2c_bus) {
 
 /* set image parameters */
 void ESP32Camera::set_frame_size(ESP32CameraFrameSize size) {
-  this->config_.frame_size = static_cast<framesize_t>(DRIVER_FRAME_SIZES[size]);
+  this->config_.frame_size = static_cast<framesize_t>(size);
 }
 bool ESP32Camera::set_jpeg_quality(int quality) {
   // 0 is only the configuration value for "no conversion", it is no quality to apply
@@ -532,13 +524,8 @@ bool ESP32Camera::start_driver_(bool restart) {
   if (sensor_t *s = esp_camera_sensor_get(); s != nullptr) {
     this->config_.frame_size = s->status.framesize;
 #ifdef USE_ESP32_CAMERA_RESOLUTION_SELECT
-    // A size the select does not offer leaves it as it was
-    for (size_t i = 0; i < std::size(DRIVER_FRAME_SIZES); i++) {
-      if (DRIVER_FRAME_SIZES[i] == s->status.framesize) {
-        this->resolution_select_->publish_state(i);
-        break;
-      }
-    }
+    if (s->status.framesize < FRAMESIZE_INVALID)
+      this->resolution_select_->publish_state(s->status.framesize);
 #endif
   }
   return true;

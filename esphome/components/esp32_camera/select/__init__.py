@@ -3,17 +3,13 @@ import re
 
 import esphome.codegen as cg
 from esphome.components import select
-import esphome.config_validation as cv
-from esphome.const import CONF_RESOLUTION, ENTITY_CATEGORY_CONFIG
-from esphome.core import CORE
-import esphome.final_validate as fv
+from esphome.const import CONF_RESOLUTION
 from esphome.types import ConfigType
 
 from .. import (
     CONF_AEC_MODE,
     CONF_AGC_GAIN_CEILING,
     CONF_AGC_MODE,
-    CONF_ESP32_CAMERA_ID,
     CONF_SPECIAL_EFFECT,
     CONF_WB_MODE,
     ENUM_GAIN_CEILING,
@@ -27,6 +23,8 @@ from .. import (
     ESP32GainControlMode,
     ESP32SpecialEffect,
     ESP32WhiteBalanceMode,
+    entities_schema,
+    get_camera,
     set_initial_state,
 )
 
@@ -71,32 +69,22 @@ ENTITIES: dict[str, tuple[str, dict, Callable[[str], str], cg.MockObj]] = {
         ESP32AgcGainCeiling,
     ),
 }
-# The WIDTHxHEIGHT names, one per ESP32CameraFrameSize in its order; the others are aliases
+# The WIDTHxHEIGHT names in the driver's framesize_t order, so the option index is the size; the others
+# are aliases
 RESOLUTION_OPTIONS = [
     size.lower() for size in FRAME_SIZES if re.fullmatch(r"\d+X\d+", size)
 ]
 
-CONFIG_SCHEMA = cv.Schema(
-    {
-        cv.GenerateID(CONF_ESP32_CAMERA_ID): cv.use_id(ESP32Camera),
-        **{
-            cv.Optional(key): select.select_schema(
-                select.ApplySelect,
-                entity_category=ENTITY_CATEGORY_CONFIG,
-                icon=icon,
-            )
-            for key, icon in (
-                {key: icon for key, (icon, *_) in ENTITIES.items()}
-                | {CONF_RESOLUTION: "mdi:image-size-select-large"}
-            ).items()
-        },
-    }
+CONFIG_SCHEMA = entities_schema(
+    select.select_schema,
+    select.ApplySelect,
+    {key: icon for key, (icon, *_) in ENTITIES.items()}
+    | {CONF_RESOLUTION: "mdi:image-size-select-large"},
 )
 
 
 async def to_code(config: ConfigType) -> None:
-    hub = await cg.get_variable(config[CONF_ESP32_CAMERA_ID])
-    camera = fv.get_declaring_config(config[CONF_ESP32_CAMERA_ID], CORE.config)
+    hub, camera = await get_camera(config)
     selects = select.sub_selects(config, parent=hub)
     for key, (_, table, label, enum) in ENTITIES.items():
         var = await selects(

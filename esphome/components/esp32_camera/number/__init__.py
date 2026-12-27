@@ -1,9 +1,7 @@
-import esphome.codegen as cg
 from esphome.components import number
-from esphome.components.const import CONF_JPEG_QUALITY, CONF_PIXEL_FORMAT
+from esphome.components.const import CONF_JPEG_QUALITY
 import esphome.config_validation as cv
-from esphome.const import CONF_BRIGHTNESS, CONF_CONTRAST, ENTITY_CATEGORY_CONFIG
-from esphome.core import CORE
+from esphome.const import CONF_BRIGHTNESS, CONF_CONTRAST
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -19,7 +17,8 @@ from .. import (
     DOMAIN,
     JPEG_QUALITY_RANGE,
     ESP32Camera,
-    converts_to_jpeg,
+    entities_schema,
+    get_camera,
     set_initial_state,
 )
 
@@ -36,26 +35,19 @@ ENTITIES = {
     CONF_JPEG_QUALITY: ("mdi:image-filter-hdr", JPEG_QUALITY_RANGE),
 }
 
-CONFIG_SCHEMA = cv.Schema(
-    {
-        cv.GenerateID(CONF_ESP32_CAMERA_ID): cv.use_id(ESP32Camera),
-        **{
-            cv.Optional(key): number.number_schema(
-                number.ApplyNumber,
-                entity_category=ENTITY_CATEGORY_CONFIG,
-                icon=icon,
-            )
-            for key, (icon, _) in ENTITIES.items()
-        },
-    }
+CONFIG_SCHEMA = entities_schema(
+    number.number_schema,
+    number.ApplyNumber,
+    {key: icon for key, (icon, _) in ENTITIES.items()},
 )
 
 
 def _final_validate(config: ConfigType) -> None:
     if CONF_JPEG_QUALITY not in config:
         return
+    # A JPEG camera always has a quality; 0 is left only for a format that is not converted
     camera = fv.get_declaring_config(config[CONF_ESP32_CAMERA_ID])
-    if camera[CONF_PIXEL_FORMAT] != "JPEG" and not converts_to_jpeg(camera):
+    if camera[CONF_JPEG_QUALITY] == 0:
         raise cv.Invalid(
             f"'{CONF_JPEG_QUALITY}' has no effect on a pixel format that is not converted to JPEG, "
             f"set '{CONF_JPEG_QUALITY}' on '{DOMAIN}'",
@@ -67,8 +59,7 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config: ConfigType) -> None:
-    hub = await cg.get_variable(config[CONF_ESP32_CAMERA_ID])
-    camera = fv.get_declaring_config(config[CONF_ESP32_CAMERA_ID], CORE.config)
+    hub, camera = await get_camera(config)
     numbers = number.sub_numbers(config, parent=hub)
     for key, (_, (minimum, maximum)) in ENTITIES.items():
         var = await numbers(
@@ -82,8 +73,7 @@ async def to_code(config: ConfigType) -> None:
                 f"apply_setting(&{ESP32Camera}::set_{key}, "
                 "static_cast<int>(value = std::round(value)))"
             ),
-            # The camera refuses a JPEG quality it cannot use
-            publish="on_success" if key == CONF_JPEG_QUALITY else "after",
+            publish="after",
         )
         if var is not None:
             set_initial_state(hub, var, "publish_state", camera[key])

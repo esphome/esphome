@@ -81,15 +81,22 @@ def test_option_labels() -> None:
         "agc_mode": ["Manual", "Auto"],
         "agc_gain_ceiling": ["2x", "4x", "8x", "16x", "32x", "64x", "128x"],
     }
+    # The option index is the driver's framesize_t, FRAMESIZE_96X96 = 0 to FRAMESIZE_5MP = 24
     assert RESOLUTION_OPTIONS == [
+        "96x96",
         "160x120",
+        "128x128",
         "176x144",
         "240x176",
+        "240x240",
         "320x240",
+        "320x320",
         "400x296",
+        "480x320",
         "640x480",
         "800x600",
         "1024x768",
+        "1280x720",
         "1280x1024",
         "1600x1200",
         "1920x1080",
@@ -100,13 +107,7 @@ def test_option_labels() -> None:
         "2560x1600",
         "1080x1920",
         "2560x1920",
-        "1280x720",
         "2592x1944",
-        "96x96",
-        "128x128",
-        "240x240",
-        "320x320",
-        "480x320",
     ]
 
 
@@ -166,12 +167,12 @@ def test_entities_codegen(
         "if (!::quality->has_state()) ::quality->publish_state(10);",
         "if (!::wb->has_state()) ::wb->publish_state(size_t{2});",
         "if (!::ceiling->has_state()) ::ceiling->publish_state(size_t{2});",
-        "cam->set_initial_state_publisher(",
+        "void esp32_camera::publish_initial_states() {",
         "::cam->apply_setting(&esp32_camera::ESP32Camera::set_vertical_flip, state);",
         "::cam->apply_setting(&esp32_camera::ESP32Camera::set_contrast, static_cast<int>(value = std::round(value)));",
         (
-            "if (::cam->apply_setting(&esp32_camera::ESP32Camera::set_jpeg_quality, "
-            "static_cast<int>(value = std::round(value))))"
+            "::cam->apply_setting(&esp32_camera::ESP32Camera::set_jpeg_quality, "
+            "static_cast<int>(value = std::round(value)));"
         ),
         (
             "::cam->apply_setting(&esp32_camera::ESP32Camera::set_wb_mode, "
@@ -192,7 +193,7 @@ def test_no_entities_no_defines(
     path.write_text(BASE)
     main_cpp = generate_main(path)
 
-    assert "initial_state_publisher" not in main_cpp
+    assert "publish_initial_states" not in main_cpp
     defines = {d.name for d in CORE.defines}
     assert "USE_ESP32_CAMERA_INITIAL_STATE" not in defines
     assert "USE_ESP32_CAMERA_RESOLUTION_SELECT" not in defines
