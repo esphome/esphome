@@ -74,6 +74,8 @@ class BluedroidServiceTable {
   uint16_t desc_total_{0};
   // Walk context, set by build().
   uint16_t conn_id_{0};
+  // Handle of the characteristic after which the stack dropped others; 0 = none.
+  uint16_t dropped_after_{0};
   esp_gatt_if_t gattc_if_{};  // uint8_t width
   uint8_t log_index_{0};
 };
