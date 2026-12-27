@@ -1,6 +1,5 @@
 from collections.abc import Callable
 import dataclasses
-import importlib
 from ipaddress import IPv4Address, IPv6Address
 import logging
 import math
@@ -806,12 +805,16 @@ async def to_code(config: ConfigType) -> None:
         and "modem" not in CORE.loaded_integrations
     ):
         cg.add_build_flag("-DUSE_API_IDLE_LOOP_OFF")
+        from esphome.components import ethernet, openthread, wifi
+
         # Matches the USE_WIFI, USE_ETHERNET and USE_OPENTHREAD subscriptions in setup()
-        for name in ("wifi", "ethernet", "openthread"):
+        for name, interface in (
+            ("wifi", wifi),
+            ("ethernet", ethernet),
+            ("openthread", openthread),
+        ):
             if name in CORE.loaded_integrations:
-                importlib.import_module(
-                    f"esphome.components.{name}"
-                ).request_connect_state_listener()
+                interface.request_connect_state_listener()
 
     if (outgoing := config.get(CONF_OUTGOING_CONNECTION)) is not None:
         cg.add_define("USE_API_OUTGOING_CONNECTION")
