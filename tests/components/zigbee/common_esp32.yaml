@@ -110,3 +110,7 @@ zigbee:
             value: 3
             access: READ_WRITE
             report: enable
+          - attribute_id: 2
+            type: double
+            value: 0.1
+            access: READ_WRITE

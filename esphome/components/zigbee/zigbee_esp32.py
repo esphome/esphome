@@ -1,5 +1,6 @@
 import copy
 import logging
+import math
 import re
 from typing import Any
 
@@ -552,6 +553,14 @@ def add_zigbee_defines(ep_dict: dict[int, dict]) -> None:
                 cg.add_define(f"USE_ZB_CLUSTER_{cluster_id}")
 
 
+def _initial_value(attr: ConfigType) -> Any:
+    """The attribute's initial value; a finite DOUBLE skips the f suffix of a float literal."""
+    value = attr[CONF_VALUE]
+    if attr[CONF_TYPE] == "DOUBLE" and math.isfinite(value):
+        return cg.RawExpression(repr(value))
+    return value
+
+
 async def attributes_to_code(
     var: cg.Pvariable, ep_num: int, cl: dict[str, Any]
 ) -> None:
@@ -570,7 +579,7 @@ async def attributes_to_code(
                     attr.get(CONF_MAX_LENGTH, 0),
                     ATTR_TYPE[attr[CONF_TYPE]],
                     attr.get(CONF_ACCESS, 0),
-                    attr[CONF_VALUE],
+                    _initial_value(attr),
                 )
             )
             continue
@@ -587,7 +596,9 @@ async def attributes_to_code(
         )
 
         cg.add(
-            attr_var.add_attr(template_arg, attr.get(CONF_ACCESS, 0), attr[CONF_VALUE])
+            attr_var.add_attr(
+                template_arg, attr.get(CONF_ACCESS, 0), _initial_value(attr)
+            )
         )
         if CONF_REPORT in attr:
             cg.add(attr_var.set_report(attr[CONF_REPORT]))

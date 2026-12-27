@@ -21,11 +21,13 @@ from esphome.components.zigbee.zigbee_ep_esp32 import (
 )
 from esphome.components.zigbee.zigbee_esp32 import (
     ESP32_ENDPOINT_SCHEMA,
+    _initial_value,
     add_zigbee_defines,
 )
 import esphome.config_validation as cv
 from esphome.const import CONF_NUMBER, CONF_TYPE, CONF_VALUE
 from esphome.core import CORE
+from esphome.cpp_generator import safe_exp
 
 
 def test_add_zigbee_defines() -> None:
@@ -196,3 +198,17 @@ def test_endpoint_schema_accepts_numeric_device_type() -> None:
         validated = ESP32_ENDPOINT_SCHEMA(endpoint)
 
     assert validated[CONF_DEVICE_TYPE] == 0xFFF0
+
+
+@pytest.mark.parametrize(
+    ("attr_type", "value", "expected"),
+    [
+        ("DOUBLE", 0.1, "0.1"),
+        ("DOUBLE", 16777217.0, "16777217.0"),
+        ("DOUBLE", float("nan"), "NAN"),
+        ("SINGLE", 0.5, "0.5f"),
+    ],
+)
+def test_initial_value_literal(attr_type: str, value: float, expected: str) -> None:
+    attr = {CONF_TYPE: attr_type, CONF_VALUE: value}
+    assert str(safe_exp(_initial_value(attr))) == expected
