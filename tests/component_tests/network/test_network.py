@@ -116,6 +116,7 @@ def test_ip_family_defines(
         "udp_ipv4_disabled_rejected.yaml",
         "udp_default_addresses_ipv4_disabled_rejected.yaml",
         "udp_ipv6_only_ipv4_listen_rejected.yaml",
+        "udp_ipv4_mapped_ipv4_disabled_rejected.yaml",
         "tcp_uart_ipv4_disabled_rejected.yaml",
         "uart_tcp_ipv4_disabled_rejected.yaml",
         "esp8266_ipv4_disabled_rejected.yaml",

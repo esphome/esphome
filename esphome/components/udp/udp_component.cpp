@@ -102,7 +102,7 @@ void UDPComponent::setup() {
       server_len = socket::set_sockaddr((struct sockaddr *) &server, sizeof(server), "0.0.0.0", this->listen_port_);
       this->listen_socket_ = socket::socket_udp_loop_monitored(AF_INET, IPPROTO_IP);
 #else
-      // Python validation rejects IPv4 off without IPv6 sockets; keep the compiler's flow analysis happy
+      // IPv4 off without IPv6 sockets leaves nothing to listen on; keep the compiler's flow analysis happy
       server_len = 0;
 #endif
     }

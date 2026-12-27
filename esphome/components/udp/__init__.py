@@ -149,9 +149,15 @@ def _has_ipv4_address(config: ConfigType) -> bool:
 
 def _require_ipv4_for_ipv4_addresses(config: ConfigType) -> ConfigType:
     listen = config[CONF_LISTEN_ADDRESS]
-    # Listening on any address needs no IPv4 when IPv4 is off
-    if _has_ipv4_address(config) or (
-        listen.version == 4 and str(listen) != _LISTEN_ANY
+    # Listening on any address needs no IPv4 when IPv4 is off; an IPv4-mapped
+    # destination is sent as IPv4, so it does
+    if (
+        _has_ipv4_address(config)
+        or any(
+            addr.version == 6 and addr.ipv4_mapped is not None
+            for addr in config[CONF_ADDRESSES]
+        )
+        or (listen.version == 4 and str(listen) != _LISTEN_ANY)
     ):
         network.require_ipv4("udp")(config)
     return config
