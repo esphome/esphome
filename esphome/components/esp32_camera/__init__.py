@@ -26,6 +26,7 @@ from esphome.const import (
     CONF_I2C,
     CONF_I2C_ID,
     CONF_ID,
+    CONF_MODE,
     CONF_OFFSET_X,
     CONF_OFFSET_Y,
     CONF_PIN,
@@ -33,11 +34,12 @@ from esphome.const import (
     CONF_RESOLUTION,
     CONF_SCL,
     CONF_SDA,
+    CONF_TIMEOUT,
     CONF_TRIGGER_ID,
     CONF_VSYNC_PIN,
     CONF_WIDTH,
 )
-from esphome.core import CORE, ID
+from esphome.core import CORE, ID, TimePeriod
 from esphome.core.entity_helpers import setup_entity
 from esphome.cpp_generator import MockObj
 import esphome.final_validate as fv
@@ -45,7 +47,7 @@ from esphome.types import ConfigType, TemplateArgsType
 
 _LOGGER = logging.getLogger(__name__)
 
-AUTO_LOAD = ["camera"]
+AUTO_LOAD = ["camera", "watchdog"]
 DEPENDENCIES = ["esp32"]
 DOMAIN = "esp32_camera"
 
@@ -106,6 +108,12 @@ FRAME_SIZES = {
     "HD": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_1280X720,
     "2592X1944": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_2592X1944,
     "5MP": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_2592X1944,
+    "96X96": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_96X96,
+    "128X128": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_128X128,
+    "240X240": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_240X240,
+    "320X320": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_320X320,
+    "480X320": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_480X320,
+    "HVGA": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_480X320,
 }
 ESP32CameraPixelFormat = esp32_camera_ns.enum("ESP32CameraPixelFormat")
 PIXEL_FORMATS = ESP32CameraPixelFormat.options(
@@ -174,6 +182,18 @@ ENUM_RGB565_BYTE_ORDER = {
     BYTE_ORDER_LITTLE: False,
 }
 
+AF_DEFAULT_TIMEOUT_MS = 2000
+AUTOFOCUS_SCHEMA = cv.Schema(
+    {
+        cv.Optional(CONF_MODE, default="AUTO"): cv.one_of("AUTO", "MANUAL", upper=True),
+        cv.Optional(CONF_TIMEOUT, default=f"{AF_DEFAULT_TIMEOUT_MS}ms"): cv.All(
+            cv.positive_time_period_milliseconds,
+            # Bounds the waits for the firmware and for a focus; the task watchdog is raised for the call
+            cv.Range(min=TimePeriod(milliseconds=100), max=TimePeriod(seconds=2)),
+        ),
+    }
+)
+
 ENUM_FB_LOCATION = {
     "PSRAM": cg.global_ns.CAMERA_FB_IN_PSRAM,
     "DRAM": cg.global_ns.CAMERA_FB_IN_DRAM,
@@ -227,6 +247,9 @@ CONF_ON_CAPTURE_END = "on_capture_end"
 # JPEG conversion of non-JPEG pixel formats
 CONF_JPEG_CHROMA_SUBSAMPLING = "jpeg_chroma_subsampling"
 CONF_RGB565_BYTE_ORDER = "rgb565_byte_order"
+
+# autofocus (OV5640)
+CONF_AUTOFOCUS = "autofocus"
 
 # stream trigger
 CONF_ON_STREAM_START = "on_stream_start"
@@ -422,6 +445,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_ON_CAPTURE_START): automation.validate_automation({}),
             cv.Optional(CONF_ON_CAPTURE_END): automation.validate_automation({}),
             cv.Optional(CONF_WINDOW): WINDOW_SCHEMA,
+            cv.Optional(CONF_AUTOFOCUS): AUTOFOCUS_SCHEMA,
             cv.Optional(CONF_ON_STREAM_START): automation.validate_automation(
                 {
                     cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(
@@ -458,7 +482,51 @@ def configured_jpeg_chroma_subsampling() -> str | None:
     return fv.full_config.get().get(DOMAIN, {}).get(CONF_JPEG_CHROMA_SUBSAMPLING)
 
 
+# Frame sizes where the camera driver differs from the name of the size
+_DRIVER_FRAME_SIZES = {
+    "ESP32_CAMERA_SIZE_1080X1920": (1088, 1920),
+}
+
+
+def frame_size_dimensions(resolution: str) -> tuple[int, int]:
+    """Return the width and height of a `resolution` value, aliases included."""
+    name = str(FRAME_SIZES[resolution]).rsplit("::", 1)[-1]
+    if (size := _DRIVER_FRAME_SIZES.get(name)) is not None:
+        return size
+    # The enum names end in the frame size, e.g. ESP32_CAMERA_SIZE_2560X1440
+    width, height = name.rsplit("_", 1)[1].split("X")
+    return int(width), int(height)
+
+
+def _check_window_fits(config: ConfigType) -> None:
+    """Warn about a window that reaches past the configured resolution."""
+    if (window := config.get(CONF_WINDOW)) is None:
+        return
+
+    frame_width, frame_height = frame_size_dimensions(config[CONF_RESOLUTION])
+
+    offset_x = window[CONF_OFFSET_X]
+    offset_y = window[CONF_OFFSET_Y]
+    right = offset_x + window[CONF_WIDTH]
+    bottom = offset_y + window[CONF_HEIGHT]
+    if right <= frame_width and bottom <= frame_height:
+        return
+    _LOGGER.warning(
+        "The camera window from (%d,%d) to (%d,%d) reaches past the %dx%d "
+        "resolution; depending on the sensor it may be used as is, moved, shrunk "
+        "or rejected.",
+        offset_x,
+        offset_y,
+        right,
+        bottom,
+        frame_width,
+        frame_height,
+    )
+
+
 def _final_validate(config: ConfigType) -> None:
+    _check_window_fits(config)
+
     # Check psram requirement for non-JPEG formats
     if (
         config.get(CONF_PIXEL_FORMAT, "JPEG") != "JPEG"
@@ -602,6 +670,15 @@ async def to_code(config: ConfigType) -> None:
             )
         )
 
+    # Set without an autofocus: block too, for a trigger_focus action alone
+    af_timeout_ms = AF_DEFAULT_TIMEOUT_MS
+    if (autofocus := config.get(CONF_AUTOFOCUS)) is not None:
+        if autofocus[CONF_MODE] == "AUTO":
+            cg.add_define("USE_ESP32_CAMERA_AUTOFOCUS_CONTINUOUS")
+        af_timeout_ms = autofocus[CONF_TIMEOUT].total_milliseconds
+        _enable_autofocus()
+    cg.add_define("ESP32_CAMERA_AF_TIMEOUT_MS", af_timeout_ms)
+
     add_idf_component(name="espressif/esp32-camera", ref="2.2.0")
     add_idf_sdkconfig_option("CONFIG_SCCB_HARDWARE_I2C_DRIVER_NEW", True)
     add_idf_sdkconfig_option("CONFIG_SCCB_HARDWARE_I2C_DRIVER_LEGACY", False)
@@ -683,6 +760,46 @@ async def reset_window_to_code(
 ) -> MockObj:
     cg.add_define("USE_ESP32_CAMERA_WINDOW")
     return await _reset_window_builder(config, action_id, template_arg, args)
+
+
+# The watchdog is fed between the driver calls. The longest call is the firmware upload (about 4.2 s) plus up
+# to the longest allowed timeout (2 s), 6.2 s. The budget adds the trigger call's two 2 s acknowledgement
+# waits and 1 s on top, as headroom for driver delays past these figures: 11.2 s in all.
+# WatchdogManager never lowers a longer configured timeout and leaves a disabled one off.
+AF_WATCHDOG_MS = 4200 + 2000 + 4000 + 1000
+
+
+def _enable_autofocus() -> None:
+    cg.add_define("USE_ESP32_CAMERA_AUTOFOCUS")
+    cg.add_define("ESP32_CAMERA_AF_WATCHDOG_MS", AF_WATCHDOG_MS)
+    # Builds the OV5640 autofocus firmware into the driver
+    add_idf_sdkconfig_option("CONFIG_CAMERA_AF_SUPPORT", True)
+
+
+FOCUS_ID_SCHEMA = automation.maybe_simple_id(
+    {cv.Required(CONF_ID): cv.use_id(ESP32Camera)}
+)
+_trigger_focus_builder = automation.apply_action_builder(
+    f"{DOMAIN}.trigger_focus",
+    FOCUS_ID_SCHEMA,
+    automation.ApplyCall("trigger_focus()"),
+)
+
+
+@automation.register_action(
+    f"{DOMAIN}.trigger_focus",
+    automation.ApplyAction,
+    FOCUS_ID_SCHEMA,
+    synchronous=True,
+)
+async def trigger_focus_to_code(
+    config: ConfigType,
+    action_id: ID,
+    template_arg: cg.TemplateArguments,
+    args: TemplateArgsType,
+) -> MockObj:
+    _enable_autofocus()
+    return await _trigger_focus_builder(config, action_id, template_arg, args)
 
 
 FILTER_SOURCE_FILES = filter_source_files_from_defines(

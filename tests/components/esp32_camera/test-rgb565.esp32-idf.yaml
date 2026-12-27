@@ -8,3 +8,6 @@ esp32_camera:
   jpeg_quality: 20
   jpeg_chroma_subsampling: "4:2:2"
   rgb565_byte_order: little_endian
+  # The other variant builds continuous autofocus
+  autofocus:
+    mode: MANUAL
