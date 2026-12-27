@@ -175,28 +175,22 @@ void LightState::apply_effect_and_transformer_() {
 #endif
 
     if (finished) {
-      {
 #ifdef USE_LIGHT_CALLER_ID
-        CallerIdScope caller_id_scope(*this, this->transformer_caller_id_);
+      CallerIdScope caller_id_scope(*this, this->transformer_caller_id_);
 #endif
-        // if the transition has written directly to the output, current_values is outdated, so update it
-        this->current_values = this->transformer_->get_target_values();
-        this->transformer_->stop();
-        this->is_transformer_active_ = false;
-        this->transformer_ = nullptr;
+      // if the transition has written directly to the output, current_values is outdated, so update it
+      this->current_values = this->transformer_->get_target_values();
+      this->transformer_->stop();
+      this->is_transformer_active_ = false;
+      this->transformer_ = nullptr;
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
-        if (this->transition_publish_enabled_) {
-          // Report the end state from remote_values; a flash's stop() left publishing to us
-          this->transition_publish_enabled_ = false;
-          this->publish_state();
-        }
-#endif
-        this->target_state_reached_callback_.call();
+      if (this->transition_publish_enabled_) {
+        // Report the end state from remote_values; a flash's stop() left publishing to us
+        this->transition_publish_enabled_ = false;
+        this->publish_state();
       }
-#ifdef USE_LIGHT_CALLER_ID
-      if (this->transformer_ == nullptr)
-        this->transformer_caller_id_ = LightCallerId::LIGHT_CALLER_ID_NONE;
 #endif
+      this->target_state_reached_callback_.call();
 
       // Disable loop if idle (no transformer and no effect)
       this->disable_loop_if_idle_();

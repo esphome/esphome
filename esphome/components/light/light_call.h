@@ -252,9 +252,6 @@ class LightCall {
   uint32_t transition_length_;
   uint32_t flash_length_;
   uint32_t effect_;
-#ifdef USE_LIGHT_CALLER_ID
-  LightCallerId caller_id_{LightCallerId::LIGHT_CALLER_ID_NONE};
-#endif
   ESPHOME_LIGHT_UNIT_FIELDS_UNION();
   float color_temperature_;
 
@@ -262,6 +259,9 @@ class LightCall {
   uint16_t flags_{FLAG_PUBLISH | FLAG_SAVE};  // Tracks which values are set
   ColorMode color_mode_;
   bool state_;
+#ifdef USE_LIGHT_CALLER_ID
+  LightCallerId caller_id_{LightCallerId::LIGHT_CALLER_ID_NONE};
+#endif
 };
 
 }  // namespace light
