@@ -70,8 +70,9 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
   LightColorValues start = state->get_shown_values();
   const bool shown_on = start.is_on();
   if (shown_on) {
-    // A fading-in state (interlocked RGB to white) is a fraction: fold it into the brightness
-    start.set_brightness(start.get_brightness() * start.get_state());
+    // A fading-in state (interlocked RGB to white) is a fraction: fold it into the brightness. From below the minimum
+    // the move starts at it, as dim_relative() does, or a stop early in a turn-on leaves the light on but dark
+    start.set_brightness(std::max(start.get_brightness() * start.get_state(), min_brightness));
   } else {
     start = state->remote_values;
     start.set_brightness(min_brightness);
