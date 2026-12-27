@@ -42,11 +42,11 @@ class DebugComponent final : public PollingComponent {
   SUB_SENSOR(min_free)
 #endif
   SUB_SENSOR(loop_time)
-#ifdef USE_ESP32
+#ifdef USE_PSRAM
   SUB_SENSOR(psram)
   SUB_SENSOR(psram_block)
   SUB_SENSOR(psram_min_free)
-#endif  // USE_ESP32
+#endif  // USE_PSRAM
   SUB_SENSOR(cpu_frequency)
 #endif  // USE_SENSOR
 #ifdef USE_ESP32
