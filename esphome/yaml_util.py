@@ -1688,8 +1688,9 @@ class ESPHomeDumper(yaml.SafeDumper):
         return self.represent_scalar(tag="tag:yaml.org,2002:float", value=value)
 
     def represent_lambda(self, value):
-        if self._is_secret(value.value):
-            return self.represent_secret(value.value)
+        # The wrapper carries the per-field secret name; its str() is the lambda body
+        if self._is_secret(value):
+            return self.represent_secret(value)
         return self.represent_scalar(tag="!lambda", value=value.value, style="|")
 
     def represent_data(self, data):

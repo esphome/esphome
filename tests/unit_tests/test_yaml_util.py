@@ -3013,3 +3013,23 @@ def test_dump_tagged_value_uses_per_field_secret_name() -> None:
         dumped = yaml_util.dump({"id": Extend(value)})
 
     assert "id: !secret 'ap_password'" in dumped
+
+
+def test_dump_distinct_secret_names_for_shared_lambda(
+    tmp_path: Path, yaml_util_module: ModuleType
+) -> None:
+    """Two !lambda secrets with the same body keep their own names when dumped."""
+    (tmp_path / "secrets.yaml").write_text(
+        "first_lambda: !lambda 'return 42;'\nsecond_lambda: !lambda 'return 42;'\n"
+    )
+    config = tmp_path / "device.yaml"
+    config.write_text(
+        "first:\n  value: !secret first_lambda\nsecond:\n  value: !secret second_lambda\n"
+    )
+
+    with patch.object(core.CORE, "config_path", config):
+        data = yaml_util_module.load_yaml(config)
+        dumped = yaml_util_module.dump(data)
+
+    assert "value: !secret 'first_lambda'" in dumped
+    assert "value: !secret 'second_lambda'" in dumped
