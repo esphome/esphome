@@ -1,3 +1,6 @@
+#include "esphome/core/defines.h"
+#ifdef USE_BLE_GATT_CLIENT_STUB_BACKEND
+
 #include <gtest/gtest.h>
 
 #include <string>
@@ -5,6 +8,8 @@
 #include <vector>
 
 #include "esphome/components/ble_client/ble_client_gatt.h"
+#include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 
 namespace esphome::ble_client::testing {
 
@@ -96,7 +101,11 @@ class WriteQueueTest : public ::testing::Test {
     this->client_.register_gatt_node(&this->second_);
     this->link_up();
   }
-  void TearDown() override { this->link_down(); }
+  void TearDown() override {
+    this->link_down();
+    // Run the client's deferred callbacks while it still exists; the scheduler is shared by the whole test binary.
+    App.scheduler.call(millis());
+  }
   void link_up() {
     this->client_.connect();
     this->client_.on_connection_state(true, 23, 0);
@@ -196,7 +205,7 @@ TEST_F(WriteQueueTest, RefusedWriteReportsItsErrorAndTheNextOneGoesOut) {
 
 TEST_F(WriteQueueTest, FullQueueRefusesTheNewWriteOnly) {
   for (int i = 0; i < 9; i++)
-    EXPECT_EQ(this->first_.write(HANDLE_A, std::to_string(i)), 0);
+    EXPECT_EQ(this->first_.write(HANDLE_A, std::string(1, static_cast<char>('0' + i))), 0);
   EXPECT_EQ(this->second_.write(HANDLE_A, "x"), ble_device_base::GATT_ERR_NO_MEMORY);
   for (int i = 0; i < 9; i++)
     this->backend_.finish_write(0);
@@ -230,3 +239,5 @@ TEST_F(WriteQueueTest, RequestedDisconnectHoldsWaitingWritesBack) {
 }
 
 }  // namespace esphome::ble_client::testing
+
+#endif  // USE_BLE_GATT_CLIENT_STUB_BACKEND
