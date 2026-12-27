@@ -2,6 +2,7 @@
 
 #if defined(USE_ARDUINO) && !defined(USE_ESP32)
 
+#include <algorithm>
 #include <cstring>
 
 #include "esphome/components/network/util.h"
@@ -101,7 +102,8 @@ std::shared_ptr<HttpContainer> HttpRequestArduino::perform(const char *url, cons
   }
 
   container->client_.setReuse(true);
-  container->client_.setTimeout(timeout_ms);
+  // HTTPClient keeps the read timeout in 16 bits, so a longer one would wrap to a much shorter one
+  container->client_.setTimeout(std::min<uint32_t>(timeout_ms, UINT16_MAX));
 #ifdef USE_LIBRETINY
   container->client_.setConnectTimeout(timeout_ms);  // setTimeout() only covers reads here
 #endif
