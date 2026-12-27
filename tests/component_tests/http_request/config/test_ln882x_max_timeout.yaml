@@ -9,4 +9,4 @@ wifi:
   password: testtest
 
 http_request:
-  timeout: 16511ms
+  timeout: 13178ms

@@ -25,14 +25,14 @@ from esphome.core import CORE, TimePeriodMilliseconds
         ("test_esp32_sdkconfig_override.yaml", 30000),
         # explicit value is kept as is
         ("test_esp32_explicit.yaml", 20000),
-        # LibreTiny: stock 4.5s timeout, 3 x 4.5s plus 1s margin plus 15s for DNS
-        ("test_bk72xx_stock.yaml", 29500),
-        # LibreTiny: a short timeout still covers the 15s DNS worst case
-        ("test_rtl87xx_short.yaml", 22000),
+        # LibreTiny: stock 4.5s timeout, 3 x 4.5s plus 1s margin, 15s for DNS and 10s for a stalled send
+        ("test_bk72xx_stock.yaml", 39500),
+        # LibreTiny: a short timeout still covers the DNS and send worst cases
+        ("test_rtl87xx_short.yaml", 32000),
         ("test_ln882x_explicit.yaml", 30000),
-        # BK72xx and LN882x: the longest timeout, 3 x 16511ms plus 16s fits in 65535ms
-        ("test_bk72xx_max_timeout.yaml", 65533),
-        ("test_ln882x_max_timeout.yaml", 65533),
+        # BK72xx and LN882x: the longest timeout, 3 x 13178ms plus 26s fits in 65535ms
+        ("test_bk72xx_max_timeout.yaml", 65534),
+        ("test_ln882x_max_timeout.yaml", 65534),
     ],
 )
 def test_watchdog_timeout_default(
@@ -77,12 +77,12 @@ def test_explicit_watchdog_rejected_when_platform_disabled(
     ("yaml_file", "message"),
     [
         ("test_bk72xx_explicit_too_long.yaml", "Must be at most 65535ms on bk72xx"),
-        # the watchdog could not cover 3 x 30s plus 16s
-        ("test_bk72xx_long_timeout.yaml", "Must be at most 16511ms on bk72xx"),
-        ("test_ln882x_long_timeout.yaml", "Must be at most 16511ms on ln882x"),
+        # the watchdog could not cover 3 x 30s plus 26s
+        ("test_bk72xx_long_timeout.yaml", "Must be at most 13178ms on bk72xx"),
+        ("test_ln882x_long_timeout.yaml", "Must be at most 13178ms on ln882x"),
         (
             "test_bk72xx_action_timeout_too_long.yaml",
-            "Must be at most 16511ms on bk72xx",
+            "Must be at most 13178ms on bk72xx",
         ),
     ],
 )
@@ -104,17 +104,20 @@ def test_lambda_timeout_cap_matches_config_limit() -> None:
     source = (components / "http_request" / "http_request_arduino.cpp").read_text()
     wdt_max_ms = int(re.search(r"WDT_MAX_MS = (0x[0-9A-Fa-f]+|\d+);", hal)[1], 0)
     dns_ms = int(re.search(r"DNS_WORST_CASE_MS = (\d+);", source)[1])
+    write_ms = int(re.search(r"WRITE_WORST_CASE_MS = (\d+);", source)[1])
     margin_ms, multiplier = map(
         int,
         re.search(
-            r"MAX_TIMEOUT_MS = \(libretiny::WDT_MAX_MS - (\d+) - DNS_WORST_CASE_MS\) / (\d+);",
+            r"MAX_TIMEOUT_MS =\s*\(libretiny::WDT_MAX_MS - (\d+) - DNS_WORST_CASE_MS"
+            r" - WRITE_WORST_CASE_MS\) / (\d+);",
             source,
         ).groups(),
     )
     assert wdt_max_ms == http_request.LIBRETINY_WDT_MAX_MS
     assert dns_ms == http_request.LIBRETINY_DNS_WORST_CASE_MS
+    assert write_ms == http_request.LIBRETINY_WRITE_WORST_CASE_MS
     assert margin_ms == http_request.WATCHDOG_TIMEOUT_MARGIN_MS
     assert multiplier == http_request.WATCHDOG_TIMEOUT_MULTIPLIER
-    assert (wdt_max_ms - margin_ms - dns_ms) // multiplier == (
+    assert (wdt_max_ms - margin_ms - dns_ms - write_ms) // multiplier == (
         http_request.LIBRETINY_MAX_TIMEOUT_MS
     )

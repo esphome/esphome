@@ -108,9 +108,14 @@ LIBRETINY_WDT_MAX_MS = 0xFFFF
 # LibreTiny resolves the host name before the connect timeout applies, blocking
 # until lwIP gives up: 7s of retries for each of its 2 DNS servers, plus a timer tick
 LIBRETINY_DNS_WORST_CASE_MS = 15000
+# LibreTiny's WiFiClient write() waits for a stalled send in 10 tries of 1s,
+# whatever the timeout, so a request body can hold the loop this long
+LIBRETINY_WRITE_WORST_CASE_MS = 10000
+# Time a LibreTiny request can block beyond 3 x timeout
+LIBRETINY_EXTRA_MS = LIBRETINY_DNS_WORST_CASE_MS + LIBRETINY_WRITE_WORST_CASE_MS
 # The longest timeout whose derived watchdog still fits in that period
 LIBRETINY_MAX_TIMEOUT_MS = (
-    LIBRETINY_WDT_MAX_MS - WATCHDOG_TIMEOUT_MARGIN_MS - LIBRETINY_DNS_WORST_CASE_MS
+    LIBRETINY_WDT_MAX_MS - WATCHDOG_TIMEOUT_MARGIN_MS - LIBRETINY_EXTRA_MS
 ) // WATCHDOG_TIMEOUT_MULTIPLIER
 
 
@@ -121,7 +126,7 @@ def _check_watchdog_covers(value: TimePeriodMilliseconds) -> TimePeriodMilliseco
     ) and value.total_milliseconds > LIBRETINY_MAX_TIMEOUT_MS:
         raise cv.Invalid(
             f"Must be at most {LIBRETINY_MAX_TIMEOUT_MS}ms on {CORE.target_platform}, "
-            "the longest request its watchdog can cover with time for DNS"
+            "the longest request its watchdog can cover with time for DNS and a stalled send"
         )
     return value
 
@@ -139,10 +144,10 @@ def default_watchdog_timeout(config: ConfigType) -> None:
     On BK72xx and LN882x `validate_timeout` keeps it within the longest period
     they can hold.
     """
-    dns_ms = 0
+    extra_ms = 0
     if CORE.is_libretiny:
         platform_ms = LIBRETINY_WDT_TIMEOUT_MS
-        dns_ms = LIBRETINY_DNS_WORST_CASE_MS
+        extra_ms = LIBRETINY_EXTRA_MS
     elif CORE.is_esp32:
         esp32.validate_task_wdt_enabled(config, CONF_WATCHDOG_TIMEOUT)
         platform_ms = esp32.effective_task_wdt_timeout_ms()
@@ -161,7 +166,7 @@ def default_watchdog_timeout(config: ConfigType) -> None:
     derived_ms = max(
         config[CONF_TIMEOUT].total_milliseconds * WATCHDOG_TIMEOUT_MULTIPLIER
         + WATCHDOG_TIMEOUT_MARGIN_MS
-        + dns_ms,
+        + extra_ms,
         platform_ms,
     )
     config[CONF_WATCHDOG_TIMEOUT] = TimePeriodMilliseconds(milliseconds=derived_ms)
