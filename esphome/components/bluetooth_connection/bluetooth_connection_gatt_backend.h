@@ -22,8 +22,7 @@
 #define ESPHOME_BLE_GATT_CONNECTION_TYPE bluetooth_connection::BluedroidGattClient
 #elif defined(USE_BLE_GATT_CLIENT_STUB_BACKEND)
 // Emitted only by the host unit-test manifest: the tests compile the hub
-// wrapper standalone, so bind a do-nothing backend. Every other backend-less
-// build hits the #error below.
+// wrapper standalone, so bind a do-nothing backend.
 namespace esphome::bluetooth_connection {
 
 class StubGattBackend {
@@ -54,9 +53,12 @@ class StubGattBackend {
 
 }  // namespace esphome::bluetooth_connection
 #define ESPHOME_BLE_GATT_CONNECTION_TYPE bluetooth_connection::StubGattBackend
-#else
+#elif defined(ESPHOME_BLE_GATT_CLIENT_COUNT)
 #error "USE_BLE_GATT_CLIENT is set but this build has no GATT backend; add an alias arm here"
 #endif
+
+// Unset on esp32 when only ble_client nodes use the contract: no backend instance exists.
+#ifdef ESPHOME_BLE_GATT_CONNECTION_TYPE
 
 namespace esphome::ble_device_base {
 
@@ -66,5 +68,7 @@ static_assert(BLEGattConnectionContract<BLEGattConnection>,
 #undef ESPHOME_BLE_GATT_CONNECTION_TYPE
 
 }  // namespace esphome::ble_device_base
+
+#endif  // ESPHOME_BLE_GATT_CONNECTION_TYPE
 
 #endif  // USE_BLE_GATT_CLIENT
