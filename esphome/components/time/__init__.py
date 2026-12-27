@@ -128,6 +128,10 @@ def _parse_cron_int(
         raise cv.Invalid(message.format(value)) from None
 
 
+# Second 60 exists only for a leap second
+LEAP_SECOND = 60
+
+
 def _parse_cron_range(
     part: str, min_value: int, max_value: int, special_mapping: dict[str, int] | None
 ) -> list[int]:
@@ -169,6 +173,9 @@ def _parse_cron_part(
         if "-" in offset:
             # A range with a step, like 0-30/5
             values = _parse_cron_range(offset, min_value, max_value, special_mapping)
+            if values[0] > values[-1] and LEAP_SECOND in values[1:]:
+                # The leap second is not counted, so 50-10/5 gives 0, 5 and 10
+                values.remove(LEAP_SECOND)
         else:
             offset_n = min_value
             if offset and offset not in ("*", "?"):
@@ -241,7 +248,7 @@ class CronField(NamedTuple):
         )
 
 
-SECONDS_FIELD = CronField(CONF_SECONDS, "second", 0, 60)
+SECONDS_FIELD = CronField(CONF_SECONDS, "second", 0, LEAP_SECOND)
 MINUTES_FIELD = CronField(CONF_MINUTES, "minute", 0, 59)
 HOURS_FIELD = CronField(CONF_HOURS, "hour", 0, 23)
 DAYS_OF_MONTH_FIELD = CronField(CONF_DAYS_OF_MONTH, "day_of_month", 1, 31)

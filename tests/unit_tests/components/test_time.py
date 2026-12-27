@@ -11,6 +11,7 @@ import pytest
 from esphome.components.time import (
     DAYS_OF_WEEK_FIELD,
     HOURS_FIELD,
+    SECONDS_FIELD,
     _load_tzdata,
     _parse_cron_part,
     validate_tz,
@@ -18,6 +19,7 @@ from esphome.components.time import (
 import esphome.config_validation as cv
 
 validate_cron_hours = HOURS_FIELD.validator()
+validate_cron_seconds = SECONDS_FIELD.validator()
 validate_cron_days_of_week = DAYS_OF_WEEK_FIELD.validator()
 
 
@@ -138,6 +140,10 @@ def test_single_value() -> None:
         (validate_cron_hours, "8-17/3", [8, 11, 14, 17]),
         (validate_cron_hours, "22-4/2", [0, 2, 4, 22]),
         (validate_cron_days_of_week, "MON-FRI/2", [2, 4, 6]),
+        # A wrapped range of seconds skips the leap second
+        (validate_cron_seconds, "50-10/5", [0, 5, 10, 50, 55]),
+        (validate_cron_seconds, "58-2/2", [0, 2, 58]),
+        (validate_cron_seconds, "55-60/5", [55, 60]),
     ],
 )
 def test_step_valid(
