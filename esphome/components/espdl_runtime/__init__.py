@@ -5,8 +5,11 @@ exported with esp-ppq. It shares the model sources, the output processing and
 the invoke lock of the TFLite components.
 """
 
+from collections.abc import Iterator
 import logging
+from pathlib import Path
 import re
+import struct
 
 from esphome import automation
 import esphome.codegen as cg
@@ -47,6 +50,8 @@ MODEL_SUFFIX = ".espdl"
 # is nonzero for an encrypted model.
 MODEL_MAGICS = (b"EDL1", b"EDL2")
 HEADER_SIZE = 16
+# The first format version has no padding word after the payload length
+EDL1_HEADER_SIZE = 12
 # esp-ppq stores the weights in the order the target chip's kernels read them and
 # tags each with its layout: blocks of channels for the chips with SIMD kernels,
 # plain for the others.
@@ -61,6 +66,14 @@ PLAIN_LAYOUT_VARIANTS = (
     "ESP32C3",
     "ESP32C5",
     "ESP32C6",
+)
+
+# Optional entry of the model's metadata_props: the target given to esp-ppq,
+# which the file does not record by itself
+TARGET_PROPERTY = "espdl_target"
+# Without that entry, the target a file name ends with: digit_v4_esp32p4.espdl
+TARGET_IN_NAME = re.compile(
+    rf"(?:^|[_.-])(esp32(?:[chps]\d{{1,2}})?){re.escape(MODEL_SUFFIX)}$", re.IGNORECASE
 )
 
 CONF_MAX_INTERNAL_SIZE = "max_internal_size"
@@ -104,7 +117,113 @@ def _check_header(data: bytes) -> None:
         raise cv.Invalid("Encrypted ESP-DL models are not supported", path=[CONF_MODEL])
 
 
-def _check_chip(data: bytes, variant: str) -> None:
+def _payload(data: bytes) -> bytes:
+    """Return the flatbuffer of a model, of the length its header declares.
+
+    ESP-DL trusts that length and would read past the end of a truncated file.
+    """
+    start = EDL1_HEADER_SIZE if data[:4] == b"EDL1" else HEADER_SIZE
+    size = int.from_bytes(data[8:12], "little")
+    if not 0 < size <= len(data) - start:
+        raise cv.Invalid(
+            f"The ESP-DL model is empty or truncated: {max(len(data) - start, 0)} "
+            f"bytes follow the header, which declares {size}",
+            path=[CONF_MODEL],
+        )
+    return data[start : start + size]
+
+
+class _Flatbuffer:
+    """Reads what the checks need from a model, after ESP-DL's espdl.fbs.
+
+    Raises struct.error for a payload that is not a flatbuffer.
+    """
+
+    def __init__(self, payload: bytes) -> None:
+        self._payload = payload
+
+    def _read(self, fmt: str, pos: int) -> int:
+        return struct.unpack_from(fmt, self._payload, pos)[0]
+
+    def _follow(self, pos: int) -> int:
+        return pos + self._read("<I", pos)
+
+    def root(self) -> int:
+        return self._follow(0)
+
+    def field(self, table: int, index: int) -> int | None:
+        """Position of what a field of a table points at, None when it is absent."""
+        vtable = table - self._read("<i", table)
+        slot = 4 + 2 * index
+        if slot >= self._read("<H", vtable):
+            return None
+        offset = self._read("<H", vtable + slot)
+        return self._follow(table + offset) if offset else None
+
+    def length(self, vector: int) -> int:
+        return self._read("<I", vector)
+
+    def tables(self, table: int, index: int) -> Iterator[int]:
+        """The tables of a vector field."""
+        if (vector := self.field(table, index)) is None:
+            return
+        for i in range(self.length(vector)):
+            yield self._follow(vector + 4 + 4 * i)
+
+    def string(self, table: int, index: int) -> str:
+        if (pos := self.field(table, index)) is None:
+            return ""
+        start = pos + 4
+        return self._payload[start : start + self.length(pos)].decode(errors="replace")
+
+
+def _has_per_channel_weights(payload: bytes) -> bool:
+    """Whether any weight of the model has an exponent per channel."""
+    model = _Flatbuffer(payload)
+    try:
+        # Model.graph.initializer[].exponents
+        if (graph := model.field(model.root(), 7)) is None:
+            return False
+        return any(
+            (exponents := model.field(tensor, 13)) is not None
+            and model.length(exponents) > 1
+            for tensor in model.tables(graph, 2)
+        )
+    except struct.error:
+        # Not a flatbuffer this can read, so there is nothing to tell from it
+        return False
+
+
+def _export_target(payload: bytes) -> str | None:
+    """The target in the model's metadata, None for a model that records none."""
+    model = _Flatbuffer(payload)
+    try:
+        # Model.metadata_props[], each a key and a value
+        for entry in model.tables(model.root(), 8):
+            if model.string(entry, 0) == TARGET_PROPERTY:
+                return model.string(entry, 1).lower()
+    except struct.error:
+        pass
+    return None
+
+
+def _target_in_name(name: str) -> str | None:
+    match = TARGET_IN_NAME.search(name)
+    return match[1].lower() if match else None
+
+
+def _targets_of(variant: str) -> tuple[str, ...]:
+    """The targets, recorded or in a file name, whose exports suit a chip."""
+    if variant == "ESP32S3":
+        return ("esp32s3",)
+    # ESP-DL quantizes these two the same way
+    if variant in ("ESP32P4", "ESP32S31"):
+        return ("esp32p4", "esp32s31")
+    # The chips without SIMD kernels share one export, of the esp-ppq target "c"
+    return ("c", *(plain.lower() for plain in PLAIN_LAYOUT_VARIANTS))
+
+
+def _check_chip(data: bytes, variant: str, name: str = "") -> None:
     """Reject a model exported for another kind of chip.
 
     ESP-DL does not notice: it reads the weights in the wrong order and returns
@@ -112,11 +231,38 @@ def _check_chip(data: bytes, variant: str) -> None:
     """
     if variant not in BLOCK_LAYOUT_VARIANTS + PLAIN_LAYOUT_VARIANTS:
         raise cv.Invalid(f"ESP-DL does not support the {variant}")
-    if variant in BLOCK_LAYOUT_VARIANTS and PLAIN_LAYOUT.search(data):
+    payload = _payload(data)
+    # What the model records wins over what its file is called
+    if (target := _export_target(payload)) is not None:
+        source = "esp-ppq target"
+    else:
+        target, source = _target_in_name(name), "file name target"
+    if target is not None and target not in _targets_of(variant):
+        exported_for = f"the {source} '{target}'"
+    elif variant in BLOCK_LAYOUT_VARIANTS and PLAIN_LAYOUT.search(data):
         exported_for = "a chip such as the ESP32"
     elif variant in PLAIN_LAYOUT_VARIANTS and BLOCK_LAYOUT.search(data):
         exported_for = "the ESP32-S3 or ESP32-P4"
+    # The ESP32-S3 reads blocks like the ESP32-P4, but its kernels refuse an
+    # exponent per channel, which newer esp-ppq writes for the ESP32-P4
+    elif variant == "ESP32S3" and _has_per_channel_weights(payload):
+        exported_for = "a chip such as the ESP32-P4"
     else:
+        # An ESP32-S3 export loads on these too and only rounds differently.
+        # Not an error: older esp-ppq writes one exponent per tensor for them.
+        if (
+            target is None
+            and variant in ("ESP32P4", "ESP32S31")
+            and not _has_per_channel_weights(payload)
+        ):
+            _LOGGER.warning(
+                "The weights of this ESP-DL model have one exponent per tensor. If "
+                "it was exported for the ESP32-S3, export it for the %s. To record "
+                "the target in the model, pass metadata_props={'%s': '%s'} to esp-ppq",
+                variant,
+                TARGET_PROPERTY,
+                variant.lower(),
+            )
         return
     raise cv.Invalid(
         f"This model was exported for {exported_for}, not for the {variant}. "
@@ -138,9 +284,10 @@ def final_validate(config: ConfigType) -> None:
     # The minimum of the ESP-DL library
     if esp32.idf_version() < cv.Version(5, 4, 0):
         raise cv.Invalid("ESP-DL requires ESP-IDF 5.4 or newer")
-    _, data = resolve_model_source(config)
+    path, data = resolve_model_source(config)
     _check_header(data)
-    _check_chip(data, esp32.get_esp32_variant())
+    _payload(data)
+    _check_chip(data, esp32.get_esp32_variant(), Path(path).name)
 
 
 FINAL_VALIDATE_SCHEMA = final_validate

@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <utility>
 
 namespace dl {
@@ -48,6 +49,7 @@ class InputPipeline {
 /// @brief Loads an ESP-DL model from flash and runs it. One input and one output.
 ///
 /// Load, unload and inference are serialized, so they may be called from any task.
+/// The main task never waits for them: the call fails while another task is in one.
 class EspdlRuntime final : public Component {
  public:
   /// @param data 16-byte aligned .espdl file in flash.
@@ -64,13 +66,16 @@ class EspdlRuntime final : public Component {
   void set_param_copy(bool copy) { this->param_copy_ = copy; }
   void set_debug(bool debug) { this->debug_ = debug; }
 
+  /// @return false (logged) when the model did not load, or is busy on the main task.
   bool load_model();
-  void unload_model();
+  /// @return false (logged) when the model is busy on the main task, which leaves it loaded.
+  bool unload_model();
   bool is_model_loaded() const { return this->loaded_.load(std::memory_order_acquire) != 0; }
 
   /// Fill the input through the pipeline, or copy the bytes of the tensor when there
   /// is none, run the model and process its output.
-  /// @return nullopt (logged) on failure. A result also reaches the on_result callbacks.
+  /// On the main task it does not wait while another task runs a model.
+  /// @return nullopt (logged) on failure or when busy. A result also reaches the on_result callbacks.
   optional<ProcessedOutput> run_inference(const uint8_t *src_data, size_t src_size);
 
   ModelSpec get_model_spec();
@@ -83,6 +88,9 @@ class EspdlRuntime final : public Component {
  protected:
   bool fill_input_(const uint8_t *src_data, size_t src_size);
   bool prepare_tensors_();
+  /// Takes mutex_, waiting for it only off the main task.
+  bool lock_(std::unique_lock<Mutex> &lock);
+  bool load_locked_();
   void release_();
 
   const uint8_t *model_data_;
@@ -92,7 +100,7 @@ class EspdlRuntime final : public Component {
   dl::TensorBase *output_{nullptr};  // owned by model_
   InputPipeline *input_pipeline_{nullptr};
   /// The dequantized output; unused for a float output, which is read in place.
-  std::unique_ptr<float[]> scores_;
+  RAMUniquePtr<float[]> scores_;
   size_t heap_used_{0};
   LazyCallbackManager<void(float, float)> result_callback_;
   int output_count_{0};
@@ -101,6 +109,8 @@ class EspdlRuntime final : public Component {
   /// Set on the main task, which constructs the component.
   const TaskHandle_t main_task_{xTaskGetCurrentTaskHandle()};
   Mutex mutex_;
+  Mutex spec_mutex_;  // guards spec_ only
+  ModelSpec spec_;
   OutputProcessing output_processing_{OutputProcessing::OUTPUT_PROCESSING_ARGMAX};
   std::atomic<uint8_t> loaded_{0};
   bool param_copy_{true};

@@ -24,12 +24,33 @@ EspdlRuntime::EspdlRuntime(const uint8_t *data, size_t size) : model_data_(data)
 EspdlRuntime::~EspdlRuntime() = default;
 
 void EspdlRuntime::setup() {
-  if (!this->load_model())
+  // Waits even on the main task: before the first load no inference holds the lock for long.
+  LockGuard lock(this->mutex_);
+  if (!this->load_locked_())
     this->mark_failed(LOG_STR("Model did not load"));
 }
 
+bool EspdlRuntime::lock_(std::unique_lock<Mutex> &lock) {
+  if (xTaskGetCurrentTaskHandle() != this->main_task_) {
+    lock.lock();
+    return true;
+  }
+  return lock.try_lock();
+}
+
 bool EspdlRuntime::load_model() {
-  LockGuard lock(this->mutex_);
+  // Nothing to do, also while another task runs the model.
+  if (this->is_model_loaded())
+    return true;
+  std::unique_lock<Mutex> lock(this->mutex_, std::defer_lock);
+  if (!this->lock_(lock)) {
+    ESP_LOGW(TAG, "Model is busy, not loaded");
+    return false;
+  }
+  return this->load_locked_();
+}
+
+bool EspdlRuntime::load_locked_() {
   if (this->model_ != nullptr)
     return true;
 
@@ -45,8 +66,15 @@ bool EspdlRuntime::load_model() {
   this->heap_used_ = free_before > free_after ? free_before - free_after : 0;
   this->loaded_.store(1, std::memory_order_release);
 #ifdef USE_ESPDL_RUNTIME_DEBUG
-  if (this->debug_)
-    this->model_->profile();
+  if (this->debug_) {
+    // Profiling runs every layer, so it needs the lock of an inference.
+    tflite_invoke_lock::InvokeLock invoke_lock(xTaskGetCurrentTaskHandle() != this->main_task_);
+    if (invoke_lock.acquired()) {
+      this->model_->profile();
+    } else {
+      ESP_LOGW(TAG, "Another model is running, not profiled");
+    }
+  }
 #endif
   return true;
 }
@@ -74,13 +102,27 @@ bool EspdlRuntime::prepare_tensors_() {
     return false;
 
   this->output_count_ = classes;
-  if (out_type != dl::DATA_TYPE_FLOAT)
-    this->scores_ = std::make_unique<float[]>(classes);
+  if (out_type != dl::DATA_TYPE_FLOAT) {
+    this->scores_ = RAMAllocator<float>().make_unique_array_for_overwrite(classes);
+    if (!this->scores_) {
+      ESP_LOGE(TAG, "No memory for %d scores", classes);
+      return false;
+    }
+  }
+  const auto &shape = this->input_->shape;
+  if (shape.size() == 4 && shape[0] == 1) {
+    LockGuard lock(this->spec_mutex_);
+    this->spec_ = {shape[2], shape[1], shape[3]};
+  }
   return true;
 }
 
 void EspdlRuntime::release_() {
   this->loaded_.store(0, std::memory_order_release);
+  {
+    LockGuard lock(this->spec_mutex_);
+    this->spec_ = {};
+  }
   this->input_ = nullptr;
   this->output_ = nullptr;
   this->model_.reset();
@@ -89,16 +131,20 @@ void EspdlRuntime::release_() {
   this->heap_used_ = 0;
 }
 
-void EspdlRuntime::unload_model() {
-  LockGuard lock(this->mutex_);
+bool EspdlRuntime::unload_model() {
+  std::unique_lock<Mutex> lock(this->mutex_, std::defer_lock);
+  if (!this->lock_(lock)) {
+    ESP_LOGW(TAG, "Model is busy, not unloaded");
+    return false;
+  }
   this->release_();
+  return true;
 }
 
 ModelSpec EspdlRuntime::get_model_spec() {
-  LockGuard lock(this->mutex_);
-  if (this->input_ == nullptr || this->input_->shape.size() != 4)
-    return {};
-  return {this->input_->shape[2], this->input_->shape[1], this->input_->shape[3]};
+  // A lock of its own, never held during an inference
+  LockGuard lock(this->spec_mutex_);
+  return this->spec_;
 }
 
 bool EspdlRuntime::fill_input_(const uint8_t *src_data, size_t src_size) {
@@ -116,7 +162,12 @@ bool EspdlRuntime::fill_input_(const uint8_t *src_data, size_t src_size) {
 optional<ProcessedOutput> EspdlRuntime::run_inference(const uint8_t *src_data, size_t src_size) {
   ProcessedOutput result{0.0f, 0.0f, false};
   {
-    LockGuard lock(this->mutex_);
+    // The main loop does not wait out another task's inference, of this model or of another.
+    std::unique_lock<Mutex> lock(this->mutex_, std::defer_lock);
+    if (!this->lock_(lock)) {
+      ESP_LOGD(TAG, "Model is busy");
+      return {};
+    }
     if (this->model_ == nullptr) {
       ESP_LOGE(TAG, "Model not loaded");
       return {};
@@ -129,7 +180,6 @@ optional<ProcessedOutput> EspdlRuntime::run_inference(const uint8_t *src_data, s
     if (!this->fill_input_(src_data, src_size))
       return {};
     {
-      // The main loop does not wait out another task's inference.
       tflite_invoke_lock::InvokeLock invoke_lock(xTaskGetCurrentTaskHandle() != this->main_task_);
       if (!invoke_lock.acquired()) {
         ESP_LOGD(TAG, "Another model is running");
