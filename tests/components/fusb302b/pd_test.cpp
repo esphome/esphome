@@ -1179,6 +1179,21 @@ TEST(FUSB302BPd, CapabilitiesThatNoLongerCoverPpsContractFallBackTo5V) {
          pd.check_ams_();
        },
        {REQUEST_5V_3A}},
+      // The 5 V request stays due while the source holds SinkTxNG and goes out once it allows it
+      {"too little current, rejected, SinkTxNG held for 3 s",
+       too_little_current,
+       7.4f,
+       [](FakePhy &pd, uint8_t &id) {
+         pd.receive(PD_CNTRL_REJECT, id++ % 8);
+         pd.tx_ok = false;
+         for (int i = 0; i < 30; i++) {
+           pd.advance_ms(100);
+           pd.check_request_retry_();
+         }
+         EXPECT_TRUE(pd.retry_request_pending_);
+         pd.tx_ok = true;
+       },
+       {REQUEST_5V_3A}},
       {"voltage outside, 9 V request rejected", voltage_outside, 9.0f, reject, {REQUEST_5V_3A}},
       // That request was already for vSafe5V, so it is not repeated
       {"voltage outside, 5 V request rejected", voltage_outside, 7.4f, reject, {}},

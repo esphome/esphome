@@ -14,12 +14,14 @@ static constexpr uint32_t AMS_TIMEOUT_MS = 2000;
 // tSinkRequest: delay before repeating a request that the source answered with Wait
 static constexpr uint32_t SINK_REQUEST_MS = 100;
 static constexpr uint8_t MAX_WAIT_RETRIES = 10;
+#ifdef USE_FUSB302B_PPS
 // A PPS source drops the contract after tPPSTimeout (12-15 s) without a request; the sink must send one at least every
 // tPPSRequest (10 s). The idle PHY task wakes up when it is due, so it goes out after 8 s, leaving 2 s for a source
 // that is not ready to receive it.
 static constexpr uint32_t PPS_KEEPALIVE_MS = 8000;
 // Delay before repeating a keepalive that the source did not answer
 static constexpr uint32_t PPS_KEEPALIVE_RETRY_MS = 1000;
+#endif
 
 // USB PD 6.4.1.3.1 Sink Fixed Supply Power Data Object flags; only the first (5 V) object carries them
 static constexpr uint32_t SINK_PDO_HIGHER_CAPABILITY = 1u << 28;
@@ -28,8 +30,10 @@ static constexpr uint32_t SINK_PDO_USB_COMMS_CAPABLE = 1u << 26;
 static constexpr uint16_t SINK_PDO_CURRENT = 300;
 // USB PD 6.4.2 Request Data Object: no USB suspend (bit 24), USB communications capable (bit 25)
 static constexpr uint32_t RDO_FLAGS = (1u << 24) | (1u << 25);
+#ifdef USE_FUSB302B_PPS
 // Fixed supply voltages that sources offer, in 100 mV units
 static constexpr uint16_t FIXED_SUPPLY_VOLTAGES[] = {50, 90, 120, 150, 200};
+#endif
 
 // USB PD 6.4.1.2.3 Source Fixed Supply Power Data Object; other PDO types only report their type
 static PdContract parse_pdo(uint32_t pdo) {
@@ -48,6 +52,7 @@ static constexpr uint32_t sink_fixed_pdo(uint16_t voltage, uint16_t current) {
          (current & 0x3FF);
 }
 
+#ifdef USE_FUSB302B_PPS
 // USB PD 6.4.1.3.4.1 Sink SPR Programmable Power Supply APDO; voltages in 100 mV units, current in 50 mA units
 static constexpr uint32_t sink_pps_apdo(uint16_t min_v, uint16_t max_v, uint16_t current) {
   return (static_cast<uint32_t>(PD_PDO_TYPE_AUGMENTED) << 30) | (static_cast<uint32_t>(max_v & 0xFF) << 17) |
@@ -68,6 +73,7 @@ static bool is_fixed_supply_voltage(uint16_t voltage) {
   }
   return false;
 }
+#endif
 
 void PdMsg::set_header(uint16_t header) {
   this->type = header & 0x1F;
@@ -110,12 +116,14 @@ void PowerDelivery::reset_protocol_(bool reset_revision) {
   this->last_received_msg_id_ = 255;
   this->msg_counter_ = 0;
   this->active_ams_ = false;
-  this->keepalive_active_ = false;
-  this->keepalive_failure_reported_ = false;
   this->ps_rdy_expected_ = false;
   this->retry_request_pending_ = false;
   this->wait_retries_ = 0;
+#ifdef USE_FUSB302B_PPS
+  this->keepalive_active_ = false;
+  this->keepalive_failure_reported_ = false;
   this->fallback_rdo_ = 0;
+#endif
 }
 
 void PowerDelivery::set_state_(PdState state) {
@@ -156,12 +164,15 @@ void PowerDelivery::set_ams_(bool active) {
 
 bool PowerDelivery::check_ams_() {
   if (this->active_ams_ && millis() - this->ams_start_ > AMS_TIMEOUT_MS) {
-    const bool keepalive = this->keepalive_active_;
     this->set_ams_(false);
-    // Every sequence carries a request. In TRANSITION, check_transition_timeout_() handles the missing PS_RDY.
-    if (keepalive) {
+#ifdef USE_FUSB302B_PPS
+    if (this->keepalive_active_) {
       this->keepalive_failed_();
-    } else if (this->state_ != PdState::PD_STATE_TRANSITION) {
+      return false;
+    }
+#endif
+    // Every sequence carries a request. In TRANSITION, check_transition_timeout_() handles the missing PS_RDY.
+    if (this->state_ != PdState::PD_STATE_TRANSITION) {
       ESP_LOGW(TAG, "Source did not complete the request in time");
       this->request_failed_();
     }
@@ -172,8 +183,9 @@ bool PowerDelivery::check_ams_() {
 void PowerDelivery::check_request_retry_() {
   if (!this->retry_request_pending_ || millis() - this->wait_received_ms_ < SINK_REQUEST_MS)
     return;
-  // Checked first, since sink_tx_ok() may end the protocol on a chip error
-  if (this->uses_sink_tx_ok_() && millis() - this->wait_received_ms_ > AMS_TIMEOUT_MS) {
+  // Checked first, since sink_tx_ok() may end the protocol on a chip error. The 5 V request that replaces a dropped PPS
+  // contract is never given up this way: the source would otherwise have to end the contract on its own.
+  if (this->uses_sink_tx_ok_() && millis() - this->wait_received_ms_ > AMS_TIMEOUT_MS && !this->fallback_pending_()) {
     ESP_LOGW(TAG, "Source did not allow repeating the request in time");
     this->retry_request_pending_ = false;
     this->repeat_failed_();
@@ -194,6 +206,17 @@ void PowerDelivery::check_request_retry_() {
   }
 }
 
+void PowerDelivery::repeat_failed_() {
+#ifdef USE_FUSB302B_PPS
+  if (this->keepalive_active_) {
+    this->keepalive_failed_();
+    return;
+  }
+#endif
+  this->request_failed_();
+}
+
+#ifdef USE_FUSB302B_PPS
 uint32_t PowerDelivery::pps_keepalive_due_in_() const {
   // No keepalive without an object that still names the contract in the newest capabilities
   if (this->state_ != PdState::PD_STATE_EXPLICIT_CONTRACT || this->accepted_contract_.type != PD_PDO_TYPE_AUGMENTED ||
@@ -241,21 +264,16 @@ void PowerDelivery::report_keepalive_failure_() {
     this->on_request_failed();
   }
 }
-
-void PowerDelivery::repeat_failed_() {
-  if (this->keepalive_active_) {
-    this->keepalive_failed_();
-  } else {
-    this->request_failed_();
-  }
-}
+#endif
 
 bool PowerDelivery::send_request_() {
   this->set_ams_(true);
   if (this->send_message(this->make_data_msg_(PD_DATA_REQUEST, &this->last_rdo_, 1))) {
+#ifdef USE_FUSB302B_PPS
     // Another request keeps the deadline of the contract in place until the source accepts it
     if (this->keepalive_active_)
       this->request_sent_ms_ = millis();
+#endif
     return true;
   }
   ESP_LOGW(TAG, "Sending the request failed");
@@ -268,17 +286,23 @@ void PowerDelivery::request_failed_() {
   if (this->state_ == PdState::PD_STATE_DEFAULT_CONTRACT)
     this->set_state_(PdState::PD_STATE_PD_TIMEOUT);
   this->on_request_failed();
+#ifdef USE_FUSB302B_PPS
   if (this->fallback_rdo_ == 0)
     return;
+  // The 5 V request itself ended without a contract; the source returns to default power on its own
+  if (this->last_rdo_ == this->fallback_rdo_) {
+    this->fallback_rdo_ = 0;
+    return;
+  }
   // USB PD 8.3.3.2.8: a contract that is not in the newest capabilities is invalid and the source returns to default
   // power. vSafe5V is requested instead, through the repeat after Wait, so it waits for SinkTxOk and send failures.
   ESP_LOGW(TAG, "Requesting 5 V instead");
   this->last_rdo_ = this->fallback_rdo_;
   this->requested_contract_ = PdContract{PD_PDO_TYPE_FIXED_SUPPLY, 100, static_cast<uint16_t>(this->last_rdo_ & 0x3FF)};
-  this->fallback_rdo_ = 0;
   this->wait_retries_ = 0;
   this->retry_request_pending_ = true;
   this->wait_received_ms_ = millis();
+#endif
 }
 
 void PowerDelivery::check_transition_timeout_() {
@@ -295,11 +319,13 @@ void PowerDelivery::handle_transmit_failed_() {
   // message and only its GoodCRC was lost, so reusing the MessageID would make it drop the next one as a repeat.
   ESP_LOGD(TAG, "Message %u not acknowledged", this->msg_counter_ % 8);
   this->msg_counter_++;
+#ifdef USE_FUSB302B_PPS
   // No answer can follow, so repeat the keepalive without waiting for the sequence to time out
   if (this->active_ams_ && this->keepalive_active_) {
     this->set_ams_(false);
     this->keepalive_failed_();
   }
+#endif
 }
 
 void PowerDelivery::handle_message_(const PdMsg &msg) {
@@ -363,8 +389,10 @@ void PowerDelivery::handle_control_message_(const PdMsg &msg) {
         break;
       }
       this->ps_rdy_expected_ = true;
+#ifdef USE_FUSB302B_PPS
       this->fallback_rdo_ = 0;
       this->request_sent_ms_ = millis();
+#endif
       if (this->requested_contract_ != this->accepted_contract_)
         this->set_state_and_contract_(PdState::PD_STATE_TRANSITION, this->requested_contract_);
       break;
@@ -375,8 +403,10 @@ void PowerDelivery::handle_control_message_(const PdMsg &msg) {
         break;
       }
       this->set_ams_(false);
+#ifdef USE_FUSB302B_PPS
       this->contract_rdo_ = this->last_rdo_;
       this->keepalive_failure_reported_ = false;
+#endif
       this->set_state_(PdState::PD_STATE_EXPLICIT_CONTRACT);
       break;
     case PD_CNTRL_REJECT:
@@ -416,12 +446,14 @@ void PowerDelivery::handle_control_message_(const PdMsg &msg) {
       uint8_t count = 0;
       pdos[count++] = sink_fixed_pdo(100, SINK_PDO_CURRENT) | SINK_PDO_USB_COMMS_CAPABLE |
                       (request_v > 100 ? SINK_PDO_HIGHER_CAPABILITY : 0);
-      // A voltage no fixed supply offers can only come from PPS, which needs PD 3.0
-      if (this->pps_ && this->spec_revision_ == PD_SPEC_REV_3 && !is_fixed_supply_voltage(request)) {
-        pdos[count++] = sink_pps_apdo(request, request, SINK_PDO_CURRENT / 5);
-      } else if (request_v > 100) {
+      if (request_v > 100)
         pdos[count++] = sink_fixed_pdo(request_v, SINK_PDO_CURRENT);
-      }
+#ifdef USE_FUSB302B_PPS
+      // A voltage no fixed supply offers can only come from PPS, which needs PD 3.0. Such a voltage is above 5 V, so
+      // it replaces the second object.
+      if (this->pps_ && this->spec_revision_ == PD_SPEC_REV_3 && !is_fixed_supply_voltage(request))
+        pdos[1] = sink_pps_apdo(request, request, SINK_PDO_CURRENT / 5);
+#endif
       this->send_message(this->make_data_msg_(PD_DATA_SINK_CAP, pdos, count));
       break;
     }
@@ -448,12 +480,13 @@ void PowerDelivery::handle_soft_reset_(const PdMsg &msg) {
 }
 
 void PowerDelivery::respond_to_source_caps_(const PdMsg &msg) {
-  // A fixed supply at exactly the requested voltage, else a PPS range that covers it, else the highest fixed supply
-  // below it. The first PDO is always the 5 V fixed supply.
+  // A fixed supply at exactly the requested voltage, else (with PPS) a PPS range that covers it, else the highest fixed
+  // supply below it. The first PDO is always the 5 V fixed supply.
   const uint16_t request = this->request_voltage_;  // 100 mV units
   const uint16_t request_v = request * 2;           // 50 mV units
   PdContract selected{};
-  uint8_t position = 0;      // 1-based object position, 0 = none
+  uint8_t position = 0;  // 1-based object position, 0 = none
+#ifdef USE_FUSB302B_PPS
   uint8_t pps_position = 0;  // first PPS object that covers the request
   uint8_t pps_current = 0;   // 50 mA units
   // Object positions refer to the newest capabilities. If the request below ends without a new contract, a PPS contract
@@ -464,9 +497,11 @@ void PowerDelivery::respond_to_source_caps_(const PdMsg &msg) {
   const uint16_t contract_i = this->accepted_contract_.max_i / 5;  // 50 mA units
   const uint8_t contract_position = this->contract_rdo_ >> 28;
   uint8_t keepalive_position = 0;
+#endif
   for (uint8_t idx = 0; idx < msg.num_of_obj; idx++) {
     const uint32_t pdo = msg.data_objects[idx];
     PdContract info = parse_pdo(pdo);
+#ifdef USE_FUSB302B_PPS
     // The first PPS range that covers the request; current in 50 mA units
     if (pps_position == 0 && pps_apdo_covers(pdo, request)) {
       pps_position = idx + 1;
@@ -476,6 +511,7 @@ void PowerDelivery::respond_to_source_caps_(const PdMsg &msg) {
     if (pps_contract && pps_apdo_covers(pdo, contract_v) && (pdo & 0x7F) >= contract_i &&
         (keepalive_position == 0 || idx + 1 == contract_position))
       keepalive_position = idx + 1;
+#endif
     if (info.type != PD_PDO_TYPE_FIXED_SUPPLY)
       continue;
     if (position == 0 || (info.max_v <= request_v && info.max_v > selected.max_v)) {
@@ -485,14 +521,7 @@ void PowerDelivery::respond_to_source_caps_(const PdMsg &msg) {
   }
 
   uint32_t rdo = RDO_FLAGS;
-  // A fixed supply with exactly the requested voltage is preferred; PPS needs PD 3.0
-  if (this->pps_ && this->spec_revision_ == PD_SPEC_REV_3 && pps_position != 0 &&
-      (position == 0 || selected.max_v != request_v)) {
-    // Programmable Request Data Object: output voltage in 20 mV units, operating current in 50 mA units
-    selected = PdContract{PD_PDO_TYPE_AUGMENTED, request_v, static_cast<uint16_t>(pps_current * 5)};
-    position = pps_position;
-    rdo |= (static_cast<uint32_t>(request * 5) << 9) | pps_current;
-  } else if (position == 0) {
+  if (position == 0) {
     ESP_LOGW(TAG, "No usable PDO in source capabilities, requesting 5 V");
     // Object 1 (5 V fixed supply), 300 mA maximum, 100 mA operating current
     selected = PdContract{PD_PDO_TYPE_FIXED_SUPPLY, 100, 30};
@@ -503,7 +532,17 @@ void PowerDelivery::respond_to_source_caps_(const PdMsg &msg) {
     const uint32_t current = selected.max_i;
     rdo |= (current << 0) | (current << 10);
   }
+#ifdef USE_FUSB302B_PPS
+  // A fixed supply with exactly the requested voltage is preferred; PPS needs PD 3.0
+  if (this->pps_ && this->spec_revision_ == PD_SPEC_REV_3 && pps_position != 0 && selected.max_v != request_v) {
+    // Programmable Request Data Object: output voltage in 20 mV units, operating current in 50 mA units
+    selected = PdContract{PD_PDO_TYPE_AUGMENTED, request_v, static_cast<uint16_t>(pps_current * 5)};
+    position = pps_position;
+    rdo = RDO_FLAGS | (static_cast<uint32_t>(request * 5) << 9) | pps_current;
+  }
+#endif
   rdo |= static_cast<uint32_t>(position) << 28;
+#ifdef USE_FUSB302B_PPS
   ESP_LOGD(TAG, "Requesting PDO %u: %.2f V%s", position, selected.max_v * 0.05f,
            selected.type == PD_PDO_TYPE_AUGMENTED ? LOG_STR_LITERAL(" (PPS)") : LOG_STR_LITERAL(""));
   this->fallback_rdo_ = 0;
@@ -520,9 +559,12 @@ void PowerDelivery::respond_to_source_caps_(const PdMsg &msg) {
       this->fallback_rdo_ = RDO_FLAGS | (1u << 28) | (current << 10) | current;
     }
   }
+  this->keepalive_active_ = false;
+#else
+  ESP_LOGD(TAG, "Requesting PDO %u: %.2f V", position, selected.max_v * 0.05f);
+#endif
   this->requested_contract_ = selected;
   this->last_rdo_ = rdo;
-  this->keepalive_active_ = false;
   this->retry_request_pending_ = false;
   this->wait_retries_ = 0;
   // A repeat would come too late: the source resets if it gets no Request within tSenderResponse (24-30 ms)

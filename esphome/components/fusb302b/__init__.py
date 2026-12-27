@@ -123,6 +123,8 @@ async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config, interrupt_pin)
     cg.add(var.set_request_voltage(config[CONF_REQUEST_VOLTAGE]))
     if config[CONF_PPS]:
+        # The PPS code is only compiled in for configs that use it
+        cg.add_define("USE_FUSB302B_PPS")
         cg.add(var.set_pps(True))
 
     await automation.build_callback_automations(var, config, _CALLBACK_AUTOMATIONS)
