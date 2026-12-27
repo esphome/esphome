@@ -151,6 +151,7 @@ class SX126xRadio {
   bool restore_(bool listen);
   // A received packet that passed its CRC is in the FIFO
   bool packet_waiting_();
+  size_t cc1101_raw_size_(uint8_t received);
   RadioEffects finish_transmit_(SX126xError result);
   RadioEffects receive_(bool holding, uint32_t now, std::span<uint8_t, SX126X_MAX_PACKET_SIZE> packet);
   SX126xCommands commands_;

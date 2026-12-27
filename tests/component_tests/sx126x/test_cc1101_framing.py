@@ -43,7 +43,7 @@ def test_replaces_length_crc_and_whitening() -> None:
         ({"crc_enable": True}, "crc_enable"),
         ({"payload_length": 64}, "payload_length"),
         ({"whitening_enable": True}, "whitening_enable"),
-        ({"sync_value": [], "preamble_detect": 0}, "sync_value"),
+        ({"sync_value": []}, "sync_value"),
     ],
 )
 def test_rejects_settings_that_do_not_fit(options: dict, match: str) -> None:

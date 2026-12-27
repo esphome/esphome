@@ -93,7 +93,7 @@ struct AppliedProfile {
   uint32_t frequency{0};
   // How long a detected preamble is taken as the start of a packet, while no valid header or sync word has followed
   uint32_t preamble_hold_ms{0};
-  uint16_t byte_time_us{0};  // FSK only
+  uint16_t first_byte_wait_us{0};  // Two byte times, CC1101 framing only
   std::array<uint8_t, 9> packet_params{};
   uint8_t packet_params_size{0};
   uint8_t payload_length{0};

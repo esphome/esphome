@@ -164,18 +164,7 @@ def validate_config(config: ConfigType) -> ConfigType:
         "250_0kHz",
         "500_0kHz",
     ]
-    if config[CONF_MODULATION] == "LORA":
-        if config[CONF_BANDWIDTH] not in lora_bws:
-            raise cv.Invalid(f"{config[CONF_BANDWIDTH]} is not available with LORA")
-        if config[CONF_PREAMBLE_SIZE] < 6:
-            raise cv.Invalid("Minimum 'preamble_size' is 6 with LORA")
-        if config[CONF_SPREADING_FACTOR] == 6 and config[CONF_PAYLOAD_LENGTH] == 0:
-            raise cv.Invalid("Payload length must be set when spreading factor is 6")
-    else:
-        if config[CONF_BANDWIDTH] in lora_bws:
-            raise cv.Invalid(f"{config[CONF_BANDWIDTH]} is not available with FSK")
-        if config[CONF_PREAMBLE_DETECT] > len(config[CONF_SYNC_VALUE]):
-            raise cv.Invalid("Preamble detection length must be <= sync value length")
+    # Checked first, so that a missing sync value gets the message that names this option
     if config[CONF_CC1101_FRAMING]:
         if config[CONF_MODULATION] != "FSK":
             raise cv.Invalid(
@@ -193,6 +182,18 @@ def validate_config(config: ConfigType) -> ConfigType:
                     f"'{CONF_CC1101_FRAMING}' includes the length, CRC and whitening, so '{key}' cannot be set",
                     path=[key],
                 )
+    if config[CONF_MODULATION] == "LORA":
+        if config[CONF_BANDWIDTH] not in lora_bws:
+            raise cv.Invalid(f"{config[CONF_BANDWIDTH]} is not available with LORA")
+        if config[CONF_PREAMBLE_SIZE] < 6:
+            raise cv.Invalid("Minimum 'preamble_size' is 6 with LORA")
+        if config[CONF_SPREADING_FACTOR] == 6 and config[CONF_PAYLOAD_LENGTH] == 0:
+            raise cv.Invalid("Payload length must be set when spreading factor is 6")
+    else:
+        if config[CONF_BANDWIDTH] in lora_bws:
+            raise cv.Invalid(f"{config[CONF_BANDWIDTH]} is not available with FSK")
+        if config[CONF_PREAMBLE_DETECT] > len(config[CONF_SYNC_VALUE]):
+            raise cv.Invalid("Preamble detection length must be <= sync value length")
     return config
 
 

@@ -162,14 +162,14 @@ TEST(SX126xCC1101Framing, SendsOnlyThePacketThenReceivesTheFixedLengthAgain) {
   RadioHardware hw;
   use_cc1101_framing(hw);
   hw.clear_trace();
-  std::vector<uint8_t> lengths;
+  Bytes lengths;
   hw.on_command = [&](uint8_t command) {
     if (command == RADIO_SET_PACKETPARAMS)
       lengths.push_back(hw.packet_params[7]);
   };
   EXPECT_EQ(hw.radio.transmit_packet(PAYLOAD.data(), PAYLOAD.size()), SX126xError::SX126X_ERROR_NONE);
   const Bytes packet = on_air();
-  EXPECT_EQ(lengths, (std::vector<uint8_t>{static_cast<uint8_t>(packet.size()), CC1101_RAW_SIZE}));
+  EXPECT_EQ(lengths, (Bytes{static_cast<uint8_t>(packet.size()), CC1101_RAW_SIZE}));
   Bytes expected{RADIO_WRITE_BUFFER, 0};
   expected.insert(expected.end(), packet.begin(), packet.end());
   EXPECT_NE(std::find(hw.transactions.begin(), hw.transactions.end(), expected), hw.transactions.end());
@@ -396,6 +396,20 @@ TEST(SX126xCC1101Framing, DeliversAPacketThatASendFound) {
   EXPECT_EQ(hw.radio.transmit_packet(PAYLOAD.data(), PAYLOAD.size()), SX126xError::SX126X_ERROR_NONE);
 }
 
+// A short packet can end within one loop pass, while the chip still waits for the longest one
+TEST(SX126xCC1101Framing, DeliversACompletePacketThatASendFoundBeforeTheLoop) {
+  RadioHardware hw;
+  PacketListener listener;
+  hw.radio.register_listener(&listener);
+  use_cc1101_framing(hw);
+  arrive(hw, received(on_air()), 6);
+  EXPECT_EQ(hw.radio.transmit_packet(PAYLOAD.data(), PAYLOAD.size()), SX126xError::SX126X_ERROR_BUSY);
+  hw.radio.loop();
+  ASSERT_EQ(listener.packets.size(), 1u);
+  EXPECT_EQ(listener.packets[0], PAYLOAD);
+  EXPECT_TRUE(hw.receiving);
+}
+
 TEST(SX126xCC1101Framing, ASendEndsTheArrivingPacket) {
   RadioHardware hw;
   use_cc1101_framing(hw);
@@ -406,23 +420,25 @@ TEST(SX126xCC1101Framing, ASendEndsTheArrivingPacket) {
   EXPECT_FALSE(hw.radio.is_receiving());
 }
 
+static void use_plain_fsk(RadioHardware &hw) { hw.configure(false, true); }
+
 TEST(SX126xCC1101Framing, SetsPacketParametersOutsideOfReceiveMode) {
-  for (const bool cc1101 : {true, false}) {
+  const struct {
+    void (*setup)(RadioHardware &);
+    Bytes expected;
+  } cases[] = {
+      {[](RadioHardware &hw) { use_cc1101_framing(hw); },
+       {RADIO_SET_STANDBY, RADIO_CLR_IRQSTATUS, RADIO_SET_PACKETPARAMS, RADIO_SET_DIOIRQPARAMS,
+        RADIO_SET_LORASYMBTIMEOUT, RADIO_SET_RX}},
+      {use_plain_fsk, {RADIO_SET_DIOIRQPARAMS, RADIO_SET_LORASYMBTIMEOUT, RADIO_SET_RX}},
+  };
+  for (const auto &c : cases) {
     RadioHardware hw;
-    if (cc1101) {
-      use_cc1101_framing(hw);
-    } else {
-      hw.configure(false, true);
-    }
+    c.setup(hw);
     Bytes commands;
     hw.on_command = [&](uint8_t command) { commands.push_back(command); };
     hw.radio.set_mode_rx();
-    const Bytes receive{RADIO_SET_DIOIRQPARAMS, RADIO_SET_LORASYMBTIMEOUT, RADIO_SET_RX};
-    Bytes expected;
-    if (cc1101)
-      expected = {RADIO_SET_STANDBY, RADIO_CLR_IRQSTATUS, RADIO_SET_PACKETPARAMS};
-    expected.insert(expected.end(), receive.begin(), receive.end());
-    EXPECT_EQ(commands, expected);
+    EXPECT_EQ(commands, c.expected);
   }
 }
 
@@ -477,17 +493,17 @@ TEST(SX126xCC1101Framing, StaysInTheModeOfAnAction) {
 }
 
 TEST(SX126xCC1101Framing, RetuningOrReceivingAgainUndoesTheShorterLength) {
-  for (const bool retune : {true, false}) {
+  void (*const actions[])(SX126x &) = {
+      [](SX126x &radio) { radio.retune(868300000); },
+      [](SX126x &radio) { radio.set_mode_rx(); },
+  };
+  for (const auto action : actions) {
     RadioHardware hw;
     use_cc1101_framing(hw);
     arrive(hw, on_air());
     hw.radio.loop();
     hw.packet_params.clear();
-    if (retune) {
-      hw.radio.retune(868300000);
-    } else {
-      hw.radio.set_mode_rx();
-    }
+    action(hw.radio);
     ASSERT_EQ(hw.packet_params.size(), 10u);
     EXPECT_EQ(hw.packet_params[7], CC1101_RAW_SIZE);
     EXPECT_FALSE(hw.radio.is_receiving());

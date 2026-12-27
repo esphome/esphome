@@ -57,7 +57,7 @@ ConfigurationResult SX126xCommands::configure(const RadioProfile &profile, std::
   applied.cc1101_framing = profile.cc1101_framing && profile.modulation != PACKET_TYPE_LORA;
   applied.payload_length = applied.uses_cc1101_framing() ? 0 : profile.payload_length;
   if (applied.uses_cc1101_framing())
-    applied.byte_time_us = 8000000 / profile.bitrate;
+    applied.first_byte_wait_us = 16000000 / profile.bitrate;
   applied.preamble_hold_ms = preamble_hold_ms(profile);
   this->receiving_ = false;
   this->rx_boosted_gain_ = profile.rx_boosted_gain;
@@ -276,9 +276,13 @@ uint8_t SX126xCommands::received_bytes() {
 
 uint8_t SX126xCommands::read_first_byte() {
   uint8_t value = 0;
-  const uint8_t header[] = {RADIO_READ_BUFFER, 0, 0};
-  this->spi_device_.read(header, {&value, 1});
+  this->read_buffer_(0, {&value, 1});
   return value;
+}
+
+void SX126xCommands::read_buffer_(uint8_t offset, std::span<uint8_t> data) {
+  const uint8_t header[] = {RADIO_READ_BUFFER, offset, 0};
+  this->spi_device_.read(header, data);
 }
 
 void SX126xCommands::receive(bool signal_sync_word) {
@@ -412,8 +416,7 @@ void SX126xCommands::read_packet(const AppliedProfile &applied, bool ended_by_ch
     return;  // The length and offset were not read.
   }
   length = data[0];
-  const uint8_t header[] = {RADIO_READ_BUFFER, data[1], 0};
-  this->spi_device_.read(header, packet.first(length));
+  this->read_buffer_(data[1], packet.first(length));
 }
 
 }  // namespace esphome::sx126x

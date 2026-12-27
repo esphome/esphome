@@ -83,9 +83,27 @@ RadioEffects SX126xRadio::retune(uint32_t frequency) {
   return comm_report(ok);
 }
 
+// 0 until the first byte is in, or when it is no CC1101 length
+size_t SX126xRadio::cc1101_raw_size_(uint8_t received) {
+  return received == 0 ? 0 : cc1101_raw_size(this->commands_.read_first_byte());
+}
+
 bool SX126xRadio::packet_waiting_() {
   const uint16_t irq = this->commands_.read_irq() | this->pending_irq_;
-  return (irq & IRQ_RX_DONE) && !(irq & IRQ_CRC_ERROR);
+  if (irq & IRQ_RX_DONE) {
+    return !(irq & IRQ_CRC_ERROR);
+  }
+  // The chip goes on for the longest CC1101 packet, so a shorter one can be complete before RX_DONE
+  if (!this->applied_.uses_cc1101_framing() || !(irq & IRQ_SYNCWORD_VALID)) {
+    return false;
+  }
+  const uint8_t received = this->commands_.received_bytes();
+  const size_t length = this->cc1101_raw_size_(received);
+  if (length == 0 || received < length) {
+    return false;
+  }
+  this->pending_irq_ |= IRQ_RX_DONE;
+  return true;
 }
 
 RadioEffects SX126xRadio::change_mode(ModeCommand command, uint8_t arg) {
@@ -340,10 +358,10 @@ bool SX126xRadio::read_packet_start_(uint32_t now) {
   uint8_t received;
   do {
     // Checked before the read, as another task may run in between for longer than that
-    in_time = micros() - start < 2 * this->applied_.byte_time_us;
+    in_time = micros() - start < this->applied_.first_byte_wait_us;
     received = this->commands_.received_bytes();
   } while (received == 0 && in_time && this->bus().ok());
-  const size_t length = received == 0 ? 0 : cc1101_raw_size(this->commands_.read_first_byte());
+  const size_t length = this->cc1101_raw_size_(received);
   if (length == 0 && this->bus().ok()) {
     // Noise
     this->commit_(this->restore_(true) ? RadioState::RADIO_STATE_IDLE : RadioState::RADIO_STATE_NEEDS_CONFIGURATION);
