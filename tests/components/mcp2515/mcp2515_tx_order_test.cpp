@@ -3,9 +3,11 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <utility>
 #include <vector>
 
 #include "esphome/components/mcp2515/mcp2515.h"
+#include "esphome/core/application.h"
 
 namespace esphome::mcp2515::testing {
 
@@ -25,11 +27,6 @@ class TestPin : public GPIOPin {
   std::function<bool()> on_read;
   std::function<void(bool)> on_write;
 };
-
-// Backdate the last frame time past the idle hold so the next empty poll stops the loop request.
-// last_rx_time_ is protected; the gtest fixture reaches it through the public drain_idle_expired()
-// seam below instead of a subclass, which final forbids.
-void expire_idle_hold(MCP2515 &chip, uint32_t delta) { chip.test_backdate_last_rx(delta); }
 
 // An MCP2515 behind the real software SPI bus: a register file with the instructions the driver uses (RESET, READ,
 // WRITE, BIT MODIFY, READ STATUS), CANSTAT following the mode requested in CANCTRL, and the transmit priority of the
@@ -113,13 +110,13 @@ class ChipHardware {
     this->regs[base + MCP_EID0] = 0;
     this->regs[base + MCP_DLC] = 1;
     this->regs[base + MCP_DATA] = can_id & 0xFF;  // payload echoes the low id bits
-    this->set_intf(rxb->CANINTF_RXnIF);
+    this->regs[MCP_CANINTF] |= rxb->CANINTF_RXnIF;
   }
-  void set_intf(uint8_t bits) { this->intf_ |= bits; }
-  uint8_t intf() const { return this->intf_; }
-  // Backdate the driver's last frame time past the idle hold, so its next empty poll stops the
-  // continuous loop request.
-  void expire_idle_hold() { testing::expire_idle_hold(this->chip, RX_DRAIN_IDLE_MS + 1); }
+  // One main loop pass at the given loop time
+  void loop_at(uint32_t now) {
+    LoopBlockingGuard{nullptr, nullptr, now};  // sets the loop's cached time
+    this->chip.loop();
+  }
 
   MCP2515 chip;
   spi::SPIComponent spi;
@@ -133,14 +130,12 @@ class ChipHardware {
     if (this->instruction_ == INSTRUCTION_READ && this->pos_ >= 2)
       return this->regs[this->addr_++ & 0x7F];  // the address advances with each byte read
     if (this->instruction_ == INSTRUCTION_READ_STATUS && this->pos_ >= 1) {
-      this->read_status_count++;  // the driver must read status once per drained buffer batch
-      uint8_t status = 0;         // TXnREQ in bits 2, 4 and 6 ...
+      this->read_status_count++;
+      uint8_t status = this->regs[MCP_CANINTF] & (CANINTF_RX0IF | CANINTF_RX1IF);  // RXnIF in bits 0 and 1
       for (int i = 0; i < N_TXBUFFERS; i++) {
         if (this->regs[MCP2515::TXB[i].CTRL] & TXB_TXREQ)
           status |= 1 << (2 + 2 * i);
       }
-      // ... and RX0IF/RX1IF in bits 0 and 1: the receive flags the driver drains on
-      status |= this->intf_ & (CANINTF_RX0IF | CANINTF_RX1IF);
       return status;
     }
     return 0;
@@ -168,10 +163,9 @@ class ChipHardware {
         if (this->pos_ == 1) {
           this->addr_ = value;
         } else if (this->pos_ == 2) {
-          this->bitmod_mask_ = value;
+          this->mask_ = value;
         } else if (this->pos_ == 3) {
-          this->write_(this->addr_,
-                       (this->regs[this->addr_ & 0x7F] & ~this->bitmod_mask_) | (value & this->bitmod_mask_));
+          this->write_(this->addr_, (this->regs[this->addr_ & 0x7F] & ~this->mask_) | (value & this->mask_));
         }
         break;
       default:
@@ -180,8 +174,6 @@ class ChipHardware {
   }
   void write_(uint8_t addr, uint8_t value) {
     addr &= 0x7F;
-    if (addr == MCP_CANINTF)
-      this->intf_ = value;  // the BIT MODIFY handler already applied the mask
     this->regs[addr] = value;
     if (addr == MCP_CANCTRL)
       this->regs[MCP_CANSTAT] = (this->regs[MCP_CANSTAT] & ~CANSTAT_OPMOD) | (value & CANCTRL_REQOP);
@@ -190,18 +182,15 @@ class ChipHardware {
     this->regs.fill(0);
     this->regs[MCP_CANCTRL] = 0x87;  // configuration mode
     this->regs[MCP_CANSTAT] = 0x80;
-    this->intf_ = 0;
   }
 
   size_t pos_{0};
   uint8_t instruction_{0};
   uint8_t addr_{0};
   uint8_t mask_{0};
-  uint8_t bitmod_mask_{0};
   uint8_t bit_{0};
   uint8_t byte_{0};
   uint8_t reply_{0};
-  uint8_t intf_{0};  // shadow of MCP_CANINTF, for the READ STATUS reply
   bool selected_{false};
 };
 
@@ -259,70 +248,47 @@ TEST_F(MCP2515TxOrder, InterleavedSendsKeepTheOrder) {
   EXPECT_EQ(this->hw_.sent, accepted);
 }
 
-// One received frame per hardware buffer: the loop drains both in one pass and delivers them in
-// buffer order (RXB0 first), instead of leaving RXB1 waiting behind another 16 ms loop pass.
+// A frame in each hardware buffer: one READ STATUS finds both, both are read before the callbacks run, and they
+// are delivered in buffer order.
 TEST_F(MCP2515TxOrder, DrainsBothRxBuffersInOnePass) {
-  std::vector<uint32_t> received;
-  std::vector<uint8_t> received_data;
-  const auto collect = [&](const canbus::CanFrame &frame) {
-    received.push_back(frame.can_id);
-    received_data.push_back(frame.data[0]);
-  };
-  this->hw_.chip.add_frame_callback(collect);
+  std::vector<std::pair<uint32_t, uint8_t>> received;
+  this->hw_.chip.add_frame_callback(
+      [&](const canbus::CanFrame &frame) { received.emplace_back(frame.can_id, frame.data[0]); });
 
   this->hw_.receive(0x201, RXB0);
   this->hw_.receive(0x202, RXB1);
   const int status_reads_before = this->hw_.read_status_count;
-  this->hw_.chip.loop();  // a single pass must empty both hardware buffers
-  EXPECT_EQ(received, (std::vector<uint32_t>{0x201, 0x202}));
-  ASSERT_EQ(received_data.size(), 2u);
-  EXPECT_EQ(received_data[0], 0x01);  // payload echoed the low id bits
-  EXPECT_EQ(received_data[1], 0x02);
-  // the receive flags were cleared as each frame was read
+  this->hw_.loop_at(1000);
+  EXPECT_EQ(received, (std::vector<std::pair<uint32_t, uint8_t>>{{0x201, 0x01}, {0x202, 0x02}}));
   EXPECT_EQ(this->hw_.regs[MCP_CANINTF] & (CANINTF_RX0IF | CANINTF_RX1IF), 0);
-  // One status read per drained frame: the batch is discovered by one read and the second frame
-  // comes from the staging buffer, not from another status read per read_message() call.
-  EXPECT_EQ(this->hw_.read_status_count, status_reads_before + static_cast<int>(received.size()));
-  // the idle hold keeps the requester started after this pass; end the test with it stopped
-  this->hw_.expire_idle_hold();
-  this->hw_.chip.loop();
+  // one for the batch and one for the empty poll that ends the pass
+  EXPECT_EQ(this->hw_.read_status_count, status_reads_before + 2);
+  this->hw_.loop_at(1000 + RX_DRAIN_IDLE_MS);  // leave the fast loop stopped
 }
 
-// After both buffers are drained, a further loop pass reports no message and the loop is back to
-// its normal cadence.
-TEST_F(MCP2515TxOrder, EmptyAfterDrain) {
-  std::vector<uint32_t> received;
-  const auto collect = [&](const canbus::CanFrame &frame) { received.push_back(frame.can_id); };
-  this->hw_.chip.add_frame_callback(collect);
-
+// The loop runs continuously from the first frame until RX_DRAIN_IDLE_MS after the last one.
+TEST_F(MCP2515TxOrder, FastLoopHeldAfterTheLastFrame) {
   this->hw_.receive(0x301, RXB0);
-  this->hw_.chip.loop();
-  ASSERT_EQ(received.size(), 1u);
-
-  received.clear();
-  this->hw_.expire_idle_hold();
-  this->hw_.chip.loop();
-  EXPECT_TRUE(received.empty());
+  this->hw_.loop_at(1000);
+  EXPECT_TRUE(HighFrequencyLoopRequester::is_high_frequency());
+  this->hw_.loop_at(1000 + RX_DRAIN_IDLE_MS - 1);
+  EXPECT_TRUE(HighFrequencyLoopRequester::is_high_frequency());
+  this->hw_.loop_at(1000 + RX_DRAIN_IDLE_MS);
+  EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());
 }
 
-// A frame whose DLC is over 8 is rejected without clearing its receive flag: read_message() must
-// signal the failure and stop the continuous loop request, or a stuck flag would keep the whole
-// application polling forever. Driven through loop(): no frame is delivered and the next pass
-// still reports the empty poll (no repeat of the ERROR_FAIL path once the requester is released).
-TEST_F(MCP2515TxOrder, BadDlcFrameFailsAndReleasesTheLoop) {
+// A frame whose DLC is over 8 is rejected without clearing its receive flag: no frame is delivered and the loop is
+// not left running to retry it.
+TEST_F(MCP2515TxOrder, BadDlcFrameReleasesTheFastLoop) {
   std::vector<uint32_t> received;
-  const auto collect = [&](const canbus::CanFrame &frame) { received.push_back(frame.can_id); };
-  this->hw_.chip.add_frame_callback(collect);
+  this->hw_.chip.add_frame_callback([&](const canbus::CanFrame &frame) { received.push_back(frame.can_id); });
 
-  const uint16_t base = MCP2515::RXB[RXB0].SIDH;
-  this->hw_.regs[base + MCP_SIDH] = 0x40;  // id 0x401
-  this->hw_.regs[base + MCP_DLC] = 9;      // over CAN_MAX_DATA_LENGTH, rejected before RXnIF clears
-  this->hw_.set_intf(CANINTF_RX0IF);
-
-  this->hw_.chip.loop();  // the first read_message() returns ERROR_FAIL
+  this->hw_.receive(0x401, RXB0);
+  this->hw_.regs[MCP2515::RXB[RXB0].SIDH + MCP_DLC] = 9;
+  this->hw_.loop_at(1000);
   EXPECT_TRUE(received.empty());
-  // the receive flag was not cleared and the requester was released (no repeat ERROR_FAIL pass)
-  EXPECT_EQ(this->hw_.intf() & CANINTF_RX0IF, CANINTF_RX0IF);
+  EXPECT_EQ(this->hw_.regs[MCP_CANINTF] & CANINTF_RX0IF, CANINTF_RX0IF);
+  EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());
 }
 
 }  // namespace esphome::mcp2515::testing
