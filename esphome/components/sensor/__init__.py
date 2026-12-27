@@ -1060,10 +1060,12 @@ async def calibrate_linear_filter_to_code(config, filter_id):
 CONF_DEGREE = "degree"
 
 
-def validate_calibrate_polynomial(config):
-    if config[CONF_DEGREE] >= len(config[CONF_DATAPOINTS]):
+def validate_calibrate_polynomial(config: ConfigType) -> ConfigType:
+    inputs = {point[CONF_FROM] for point in config[CONF_DATAPOINTS]}
+    if config[CONF_DEGREE] >= len(inputs):
         raise cv.Invalid(
-            f"Degree is too high! Maximum possible degree with given datapoints is {len(config[CONF_DATAPOINTS]) - 1}",
+            f"Degree must be less than the number of distinct 'from' values "
+            f"({len(inputs)}). Maximum degree is {len(inputs) - 1}.",
             [CONF_DEGREE],
         )
     return config

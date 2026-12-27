@@ -3,7 +3,10 @@
 from collections.abc import Callable
 import re
 
-from esphome.components.sensor import DELTA_VALUE
+import pytest
+
+from esphome.components.sensor import DELTA_VALUE, validate_filters
+import esphome.config_validation as cv
 from tests.component_tests.helpers import extract_packed_value
 
 
@@ -19,6 +22,21 @@ def test_sensor_device_class_set(generate_main):
     # Then: device_class: voltage means packed value must be non-zero
     packed = extract_packed_value(main_cpp, "s_1")
     assert packed != 0
+
+
+def test_calibrate_polynomial_repeated_inputs() -> None:
+    """Two distinct readings support a line but cannot determine a quadratic."""
+    points = ["0 -> 1", "1 -> 3", "0.0 -> 2"]
+    with pytest.raises(cv.Invalid, match="distinct") as exc:
+        validate_filters(
+            [{"calibrate_polynomial": {"degree": 2, "datapoints": points}}]
+        )
+    assert exc.value.path[-1] == "degree"
+
+    filters = validate_filters(
+        [{"calibrate_polynomial": {"degree": 1, "datapoints": points}}]
+    )
+    assert len(filters[0]["calibrate_polynomial"]["datapoints"]) == 3
 
 
 def test_calibration_tables_are_shared_progmem(
