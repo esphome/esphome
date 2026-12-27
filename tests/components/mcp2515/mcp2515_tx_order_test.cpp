@@ -252,15 +252,16 @@ TEST_F(MCP2515TxOrder, InterleavedSendsKeepTheOrder) {
 // are delivered in buffer order.
 TEST_F(MCP2515TxOrder, DrainsBothRxBuffersInOnePass) {
   std::vector<std::pair<uint32_t, uint8_t>> received;
-  this->hw_.chip.add_frame_callback(
-      [&](const canbus::CanFrame &frame) { received.emplace_back(frame.can_id, frame.data[0]); });
+  this->hw_.chip.add_frame_callback([&](const canbus::CanFrame &frame) {
+    EXPECT_EQ(this->hw_.regs[MCP_CANINTF] & (CANINTF_RX0IF | CANINTF_RX1IF), 0);
+    received.emplace_back(frame.can_id, frame.data[0]);
+  });
 
   this->hw_.receive(0x201, RXB0);
   this->hw_.receive(0x202, RXB1);
   const int status_reads_before = this->hw_.read_status_count;
   this->hw_.loop_at(1000);
   EXPECT_EQ(received, (std::vector<std::pair<uint32_t, uint8_t>>{{0x201, 0x01}, {0x202, 0x02}}));
-  EXPECT_EQ(this->hw_.regs[MCP_CANINTF] & (CANINTF_RX0IF | CANINTF_RX1IF), 0);
   // one for the batch and one for the empty poll that ends the pass
   EXPECT_EQ(this->hw_.read_status_count, status_reads_before + 2);
   this->hw_.loop_at(1000 + RX_DRAIN_IDLE_MS);  // leave the fast loop stopped
