@@ -43,6 +43,8 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
             # test_entity_iterator.cpp lists user services and these entities; the test
             # constructs the entities in place, since main.cpp's setup() never runs
             cg.add_define("USE_API_USER_DEFINED_ACTIONS")
+            # Its state is the message above the packet limit; the test holds the entity itself
+            cg.add_define("USE_TEXT_SENSOR")
             for platform, entity_type, count in (
                 ("binary_sensor", binary_sensor.BinarySensor, 1),
                 ("sensor", sensor.Sensor, 2),
@@ -59,4 +61,9 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_SOCKET_IMPL_BSD_SOCKETS")
 
     manifest.to_code = to_code_testing
-    manifest.dependencies = [*manifest.dependencies, "binary_sensor", "sensor"]
+    manifest.dependencies = [
+        *manifest.dependencies,
+        "binary_sensor",
+        "sensor",
+        "text_sensor",
+    ]

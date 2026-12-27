@@ -10,6 +10,8 @@
 namespace esphome::esp32_camera {
 
 ESPHOME_LOG_TAG(TAG, "esp32_camera");
+
+static constexpr size_t MIN_JPEG_BUFFER_SIZE = 8 * 1024;
 static constexpr size_t FRAMEBUFFER_TASK_STACK_SIZE = 1792;
 #if ESPHOME_LOG_LEVEL < ESPHOME_LOG_LEVEL_VERBOSE
 static constexpr uint32_t FRAME_LOG_INTERVAL_MS = 60000;
@@ -21,52 +23,20 @@ static constexpr uint8_t JPEG_QUALITY_MAX = 63;
 static constexpr uint32_t CAPTURE_TIMEOUT_MS = 4000;
 #endif
 
-static const char *frame_size_to_str(framesize_t size) {
-  switch (size) {
-    case FRAMESIZE_QQVGA:
-      return "160x120 (QQVGA)";
-    case FRAMESIZE_QCIF:
-      return "176x155 (QCIF)";
-    case FRAMESIZE_HQVGA:
-      return "240x176 (HQVGA)";
-    case FRAMESIZE_QVGA:
-      return "320x240 (QVGA)";
-    case FRAMESIZE_CIF:
-      return "400x296 (CIF)";
-    case FRAMESIZE_VGA:
-      return "640x480 (VGA)";
-    case FRAMESIZE_SVGA:
-      return "800x600 (SVGA)";
-    case FRAMESIZE_XGA:
-      return "1024x768 (XGA)";
-    case FRAMESIZE_SXGA:
-      return "1280x1024 (SXGA)";
-    case FRAMESIZE_UXGA:
-      return "1600x1200 (UXGA)";
-    case FRAMESIZE_FHD:
-      return "1920x1080 (FHD)";
-    case FRAMESIZE_P_HD:
-      return "720x1280 (P_HD)";
-    case FRAMESIZE_P_3MP:
-      return "864x1536 (P_3MP)";
-    case FRAMESIZE_QXGA:
-      return "2048x1536 (QXGA)";
-    case FRAMESIZE_QHD:
-      return "2560x1440 (QHD)";
-    case FRAMESIZE_WQXGA:
-      return "2560x1600 (WQXGA)";
-    case FRAMESIZE_P_FHD:
-      return "1080x1920 (P_FHD)";
-    case FRAMESIZE_QSXGA:
-      return "2560x1920 (QSXGA)";
-    case FRAMESIZE_HD:
-      return "1280x720 (HD)";
-    case FRAMESIZE_5MP:
-      return "2592x1944 (5MP)";
-    default:
-      return "UNKNOWN";
-  }
-}
+#ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
+static constexpr int8_t SENSOR_OPTION_UNSET = INT8_MIN;
+
+struct SensorOptionSetter {
+  int (*sensor_t::*setter)(sensor_t *, int);
+  const char *name;
+};
+// Indexed by ESP32SensorOption; a sensor that lacks a feature leaves its function pointer unset
+static constexpr SensorOptionSetter SENSOR_OPTION_SETTERS[ESP32_SENSOR_OPTION_COUNT] = {
+    {&sensor_t::set_whitebal, "awb"},    {&sensor_t::set_awb_gain, "awb_gain"}, {&sensor_t::set_sharpness, "sharpness"},
+    {&sensor_t::set_denoise, "denoise"}, {&sensor_t::set_lenc, "lenc"},         {&sensor_t::set_bpc, "bpc"},
+    {&sensor_t::set_wpc, "wpc"},         {&sensor_t::set_dcw, "dcw"},           {&sensor_t::set_raw_gma, "raw_gamma"},
+};
+#endif
 
 static const char *pixel_format_to_str(pixformat_t format) {
   switch (format) {
@@ -139,7 +109,8 @@ void ESP32Camera::dump_config() {
                 conf.pin_d3, conf.pin_d4, conf.pin_d5, conf.pin_d6, conf.pin_d7, conf.pin_vsync, conf.pin_href,
                 conf.pin_pclk, conf.pin_xclk, conf.xclk_freq_hz, conf.pin_sccb_sda, conf.pin_sccb_scl, conf.pin_reset);
 
-  ESP_LOGCONFIG(TAG, "  Resolution: %s", frame_size_to_str(this->config_.frame_size));
+  const resolution_info_t &res = resolution[this->config_.frame_size];
+  ESP_LOGCONFIG(TAG, "  Resolution: %ux%u", res.width, res.height);
   ESP_LOGCONFIG(TAG, "  Pixel Format: %s", pixel_format_to_str(this->config_.pixel_format));
 #ifdef USE_ESP32_CAMERA_CAPTURE
   ESP_LOGCONFIG(TAG, "  Capture Delay: %u ms", this->capture_delay_);
@@ -171,8 +142,9 @@ void ESP32Camera::dump_config() {
                 "  White Balance Mode: %u",
                 quality, conf.fb_count, this->config_.fb_location == CAMERA_FB_IN_PSRAM ? "PSRAM" : "DRAM", st.contrast,
                 st.brightness, st.saturation, ONOFF(st.vflip), ONOFF(st.hmirror), st.special_effect, st.wb_mode);
-  // ESP_LOGCONFIG(TAG, "  Auto White Balance: %u", st.awb);
-  // ESP_LOGCONFIG(TAG, "  Auto White Balance Gain: %u", st.awb_gain);
+  if (conf.jpeg_buffer_size != 0) {
+    ESP_LOGCONFIG(TAG, "  JPEG Buffer Size: %u bytes", (unsigned) conf.jpeg_buffer_size);
+  }
   ESP_LOGCONFIG(TAG,
                 "  Auto Exposure Control: %u\n"
                 "  Auto Exposure Control 2: %u\n"
@@ -182,11 +154,18 @@ void ESP32Camera::dump_config() {
                 "  AGC Gain: %u\n"
                 "  Gain Ceiling: %u",
                 st.aec, st.aec2, st.ae_level, st.aec_value, st.agc, st.agc_gain, st.gainceiling);
-  // ESP_LOGCONFIG(TAG, "  BPC: %u", st.bpc);
-  // ESP_LOGCONFIG(TAG, "  WPC: %u", st.wpc);
-  // ESP_LOGCONFIG(TAG, "  RAW_GMA: %u", st.raw_gma);
-  // ESP_LOGCONFIG(TAG, "  Lens Correction: %u", st.lenc);
-  // ESP_LOGCONFIG(TAG, "  DCW: %u", st.dcw);
+#ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
+  // Only the configured ones: the driver's status does not track settings the sensor runs automatically
+  for (uint8_t i = 0; i < ESP32_SENSOR_OPTION_COUNT; i++) {
+    if (this->sensor_options_[i] == SENSOR_OPTION_UNSET)
+      continue;
+    if (s->*SENSOR_OPTION_SETTERS[i].setter == nullptr) {
+      ESP_LOGCONFIG(TAG, "  %s: not supported by this sensor", SENSOR_OPTION_SETTERS[i].name);
+    } else {
+      ESP_LOGCONFIG(TAG, "  %s: %d", SENSOR_OPTION_SETTERS[i].name, this->sensor_options_[i]);
+    }
+  }
+#endif
   ESP_LOGCONFIG(TAG, "  Test Pattern: %s", YESNO(st.colorbar));
 #ifdef USE_ESP32_CAMERA_WINDOW
   this->dump_window_config_(s);
@@ -327,6 +306,9 @@ void ESP32Camera::loop() {
 
 /* ---------------- constructors ---------------- */
 ESP32Camera::ESP32Camera() {
+#ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
+  this->sensor_options_.fill(SENSOR_OPTION_UNSET);
+#endif
   this->config_.pin_pwdn = -1;
   this->config_.pin_reset = -1;
   this->config_.pin_xclk = -1;
@@ -370,68 +352,7 @@ void ESP32Camera::set_i2c_id(i2c::InternalI2CBus *i2c_bus) {
 
 /* set image parameters */
 void ESP32Camera::set_frame_size(ESP32CameraFrameSize size) {
-  switch (size) {
-    case ESP32_CAMERA_SIZE_160X120:
-      this->config_.frame_size = FRAMESIZE_QQVGA;
-      break;
-    case ESP32_CAMERA_SIZE_176X144:
-      this->config_.frame_size = FRAMESIZE_QCIF;
-      break;
-    case ESP32_CAMERA_SIZE_240X176:
-      this->config_.frame_size = FRAMESIZE_HQVGA;
-      break;
-    case ESP32_CAMERA_SIZE_320X240:
-      this->config_.frame_size = FRAMESIZE_QVGA;
-      break;
-    case ESP32_CAMERA_SIZE_400X296:
-      this->config_.frame_size = FRAMESIZE_CIF;
-      break;
-    case ESP32_CAMERA_SIZE_640X480:
-      this->config_.frame_size = FRAMESIZE_VGA;
-      break;
-    case ESP32_CAMERA_SIZE_800X600:
-      this->config_.frame_size = FRAMESIZE_SVGA;
-      break;
-    case ESP32_CAMERA_SIZE_1024X768:
-      this->config_.frame_size = FRAMESIZE_XGA;
-      break;
-    case ESP32_CAMERA_SIZE_1280X1024:
-      this->config_.frame_size = FRAMESIZE_SXGA;
-      break;
-    case ESP32_CAMERA_SIZE_1600X1200:
-      this->config_.frame_size = FRAMESIZE_UXGA;
-      break;
-    case ESP32_CAMERA_SIZE_1920X1080:
-      this->config_.frame_size = FRAMESIZE_FHD;
-      break;
-    case ESP32_CAMERA_SIZE_720X1280:
-      this->config_.frame_size = FRAMESIZE_P_HD;
-      break;
-    case ESP32_CAMERA_SIZE_864X1536:
-      this->config_.frame_size = FRAMESIZE_P_3MP;
-      break;
-    case ESP32_CAMERA_SIZE_2048X1536:
-      this->config_.frame_size = FRAMESIZE_QXGA;
-      break;
-    case ESP32_CAMERA_SIZE_2560X1440:
-      this->config_.frame_size = FRAMESIZE_QHD;
-      break;
-    case ESP32_CAMERA_SIZE_2560X1600:
-      this->config_.frame_size = FRAMESIZE_WQXGA;
-      break;
-    case ESP32_CAMERA_SIZE_1080X1920:
-      this->config_.frame_size = FRAMESIZE_P_FHD;
-      break;
-    case ESP32_CAMERA_SIZE_2560X1920:
-      this->config_.frame_size = FRAMESIZE_QSXGA;
-      break;
-    case ESP32_CAMERA_SIZE_1280X720:
-      this->config_.frame_size = FRAMESIZE_HD;
-      break;
-    case ESP32_CAMERA_SIZE_2592X1944:
-      this->config_.frame_size = FRAMESIZE_5MP;
-      break;
-  }
+  this->config_.frame_size = static_cast<framesize_t>(size);
 }
 bool ESP32Camera::set_jpeg_quality(int quality) {
   // 0 is only the configuration value for "no conversion", it is no quality to apply
@@ -539,6 +460,22 @@ void ESP32Camera::update_camera_parameters() {
   s->set_gainceiling(s, (gainceiling_t) this->agc_gain_ceiling_);
   /* update white balance mode */
   s->set_wb_mode(s, (int) this->wb_mode_);  // 0 to 4
+#ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
+  /* update the configured sensor options */
+  for (uint8_t i = 0; i < ESP32_SENSOR_OPTION_COUNT; i++) {
+    const int8_t value = this->sensor_options_[i];
+    if (value == SENSOR_OPTION_UNSET)
+      continue;
+    const auto setter = s->*SENSOR_OPTION_SETTERS[i].setter;
+    if (setter == nullptr) {
+      ESP_LOGW(TAG, "The sensor has no '%s' setting", SENSOR_OPTION_SETTERS[i].name);
+    } else if (const int ret = setter(s, value);
+               // The OV7725 returns its new AWB state, so only a negative AWB result is a failure
+               i == ESP32_SENSOR_OPTION_AWB ? ret < 0 : ret != 0) {
+      ESP_LOGW(TAG, "The sensor rejected '%s'", SENSOR_OPTION_SETTERS[i].name);
+    }
+  }
+#endif
   /* update test pattern */
   s->set_colorbar(s, this->test_pattern_);
 #ifdef USE_ESP32_CAMERA_WINDOW
@@ -553,6 +490,18 @@ bool ESP32Camera::can_return_image_() const { return this->current_image_.use_co
 // Starts the driver with config_, or stops and starts it again when restart is set. The driver lowers a frame size
 // the sensor does not take, config_ follows it.
 bool ESP32Camera::start_driver_(bool restart) {
+  if (this->config_.pixel_format == PIXFORMAT_JPEG) {
+    // A configured size is used as given, and so is a custom size set in the driver's sdkconfig. Otherwise the
+    // driver sizes the JPEG buffer as width * height / 5, which cuts off frames at the smallest sizes. Worked out
+    // at every start, as the resolution can change at run time.
+    uint32_t size = this->jpeg_buffer_size_;
+#ifdef CONFIG_CAMERA_JPEG_MODE_FRAME_SIZE_AUTO
+    const resolution_info_t &res = resolution[this->config_.frame_size];
+    if (size == 0 && res.width * res.height / 5 < MIN_JPEG_BUFFER_SIZE)
+      size = MIN_JPEG_BUFFER_SIZE;
+#endif
+    this->config_.jpeg_buffer_size = size;
+  }
   const esp_err_t err = restart ? esp_camera_reconfigure(&this->config_) : esp_camera_init(&this->config_);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "esp_camera_init failed: %s", esp_err_to_name(err));

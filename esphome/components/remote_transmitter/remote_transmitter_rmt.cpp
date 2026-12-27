@@ -58,6 +58,19 @@ void RemoteTransmitterComponent::fail_(esp_err_t error, const LogString *reason)
   this->mark_failed(reason);
 }
 
+bool RemoteTransmitterComponent::can_send_() {
+  if (!this->is_failed()) {
+    if (this->initialized_) {
+      return true;
+    }
+    ESP_LOGW(TAG, "Transmit ignored: not set up yet");
+  }
+  // both triggers still fire, so a paced API client or on_complete automation is not left waiting
+  this->fire_transmit_();
+  this->fire_complete_(false);
+  return false;
+}
+
 void RemoteTransmitterComponent::setup() {
   this->inverted_ = this->pin_->is_inverted();
   this->configure_rmt_();
@@ -216,10 +229,7 @@ void RemoteTransmitterComponent::flush_pending_completion() {
 void RemoteTransmitterComponent::send_internal(uint32_t send_times, uint32_t send_wait) {
   uint64_t total_duration = 0;
 
-  if (this->is_failed()) {
-    // both triggers still fire, so a paced API client or on_complete automation is not left waiting
-    this->fire_transmit_();
-    this->fire_complete_(false);
+  if (!this->can_send_()) {
     return;
   }
 
@@ -301,9 +311,7 @@ void RemoteTransmitterComponent::send_internal(uint32_t send_times, uint32_t sen
 void RemoteTransmitterComponent::flush_pending_completion() {}
 
 void RemoteTransmitterComponent::send_internal(uint32_t send_times, uint32_t send_wait) {
-  if (this->is_failed()) {
-    this->fire_transmit_();
-    this->fire_complete_(false);
+  if (!this->can_send_()) {
     return;
   }
 

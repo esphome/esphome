@@ -1,0 +1,2 @@
+usb_host:
+  jtag_port: true

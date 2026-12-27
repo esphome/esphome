@@ -1,6 +1,15 @@
 # ESP32 camera hardware configuration comes from the camera package
 esp32_camera:
   capture_delay: 500ms
+  awb: true
+  awb_gain: true
+  sharpness: 1
+  denoise: 2
+  lenc: true
+  bpc: true
+  wpc: true
+  dcw: false
+  raw_gamma: false
   on_capture_start:
     - logger.log: Capture start
   on_capture_end:
