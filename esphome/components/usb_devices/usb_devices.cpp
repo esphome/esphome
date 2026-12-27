@@ -18,8 +18,10 @@ ESPHOME_LOG_TAG(TAG, "usb_devices");
 // Home Assistant does not accept states longer than 255 characters
 static constexpr size_t LINE_SIZE = 256;
 static constexpr size_t CLASSES_SIZE = 128;
-// Room for a connect and a disconnect of every tracked device between two loop() calls
-static constexpr int EVENT_QUEUE_SIZE = 2 * USB_DEVICES_MAX_DEVICES;
+// Arrivals are reported for every device, tracked or not, so room for a connect and a disconnect of every device
+// the bus can hold (one host channel each, 16 on the ESP32-P4) between two loop() calls
+static constexpr int BUS_MAX_DEVICES = 16;
+static constexpr int EVENT_QUEUE_SIZE = 2 * BUS_MAX_DEVICES;
 // USB device addresses are 1 to 127
 static constexpr size_t USB_MAX_ADDRESSES = 127;
 static constexpr uint32_t RESCAN_TIMEOUT_ID = 0;
