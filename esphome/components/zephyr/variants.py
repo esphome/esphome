@@ -59,8 +59,8 @@ class ZephyrVariant:
     manifest: ZephyrManifest
     # Other manifests `framework: type:` may select
     alt_manifests: tuple[ZephyrManifest, ...] = ()
-    # By `framework: type:`; ignored once the manifest's own is later
-    default_versions: Mapping[str, cv.Version] = field(default_factory=dict, hash=False)
+    # Minimum version by `framework: type:`, also raising the default; ignored once
+    # the manifest's own is later
     min_versions: Mapping[str, cv.Version] = field(default_factory=dict, hash=False)
     # Zephyr SDK toolchain, e.g. "arm-zephyr-eabi"
     toolchain: str
@@ -146,27 +146,16 @@ def _release_order(version: cv.Version) -> tuple[int, int, int, bool, str, int]:
 def _default_and_min_version(
     variant: ZephyrVariant, manifest: ZephyrManifest
 ) -> tuple[cv.Version, cv.Version]:
-    """The latest of the manifest's, the family's and the variant's; the default is
-    never below the minimum."""
-
-    def latest(version: cv.Version, *overrides: Mapping[str, cv.Version]) -> cv.Version:
-        later = [
-            o[manifest.framework_type]
-            for o in overrides
-            if manifest.framework_type in o
-        ]
-        return max([version, *later], key=_release_order)
-
-    family = variant.family_module
-    minimum = latest(
-        manifest.min_version, getattr(family, "MIN_VERSIONS", {}), variant.min_versions
+    """The variant's minimum raises the manifest's minimum and default."""
+    minimum = max(
+        manifest.min_version,
+        variant.min_versions.get(manifest.framework_type, manifest.min_version),
+        key=_release_order,
     )
-    default = latest(
-        cv.Version.parse(manifest.default_version),
-        getattr(family, "DEFAULT_VERSIONS", {}),
-        variant.default_versions,
+    default = max(
+        cv.Version.parse(manifest.default_version), minimum, key=_release_order
     )
-    return max(default, minimum, key=_release_order), minimum
+    return default, minimum
 
 
 def resolve_variant(
