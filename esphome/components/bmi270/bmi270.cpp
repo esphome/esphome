@@ -350,9 +350,11 @@ void BMI270Component::set_tap_threshold(float threshold_g) {
   // Before setup() the settings already hold the configured threshold
   if (!this->is_ready())
     return;
-  const auto requested = static_cast<int32_t>(std::lround(threshold_g * BMI270_TAP_STEPS_PER_G));
-  const auto steps = static_cast<uint16_t>(std::clamp<int32_t>(requested, 0, BMI270_TAP_THRESHOLD_MAX));
-  if (requested != steps) {
+  // Clamped as a float, since a large value would overflow an integer first; fmax turns NaN into 0
+  const float requested = std::round(threshold_g * BMI270_TAP_STEPS_PER_G);
+  const float clamped = std::fmin(std::fmax(requested, 0.0f), static_cast<float>(BMI270_TAP_THRESHOLD_MAX));
+  const auto steps = static_cast<uint16_t>(clamped);
+  if (requested != clamped) {
     ESP_LOGW(TAG, "Tap threshold %.3fg is out of range, using %u steps", threshold_g, steps);
   }
   const uint8_t pwr_conf = progmem_read_byte(&this->settings_->pwr_conf);

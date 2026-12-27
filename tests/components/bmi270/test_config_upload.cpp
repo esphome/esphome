@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include "esphome/components/bmi270/bmi270.h"
 #include "esphome/components/bmi270/bmi270_config.h"
@@ -227,6 +228,17 @@ TEST(BMI270Update, SetsTheTapThresholdAndRestoresPowerSave) {
   // 18 g is above the 205-step maximum, so it is clamped
   imu.set_tap_threshold(18.0f);
   EXPECT_EQ(bus.feature_word(BMI270_TAP_2_PAGE, BMI270_REG_TAP_2), BMI270_TAP_THRESHOLD_MAX);
+
+  // A value beyond the integer range is still clamped to the maximum, not wrapped
+  imu.set_tap_threshold(1e10f);
+  EXPECT_EQ(bus.feature_word(BMI270_TAP_2_PAGE, BMI270_REG_TAP_2), BMI270_TAP_THRESHOLD_MAX);
+
+  // Negative and NaN values become 0 steps
+  imu.set_tap_threshold(-1e10f);
+  EXPECT_EQ(bus.feature_word(BMI270_TAP_2_PAGE, BMI270_REG_TAP_2), 0);
+  imu.set_tap_threshold(NAN);
+  EXPECT_EQ(bus.feature_word(BMI270_TAP_2_PAGE, BMI270_REG_TAP_2), 0);
+  imu.set_tap_threshold(18.0f);
 
   // A failed write keeps the old threshold, restores power save and sets a warning
   bus.fail_write_reg = BMI270_REG_TAP_2;
