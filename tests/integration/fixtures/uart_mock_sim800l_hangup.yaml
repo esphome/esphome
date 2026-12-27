@@ -32,7 +32,7 @@ globals:
     type: std::string
 
 # A model of a SIM800L without echo. During a call, ATH is answered with "NO CARRIER" before "OK",
-# as the module does, and about 200 ms late; anything sent before that reply is logged.
+# as the module does, and 200 ms late; anything sent before that reply is logged.
 # ring_pending rings after the reply to AT+CLCC, the last command of a poll, so the call arrives
 # while no reply is outstanding. drop_next_cmgf leaves the next AT+CMGF=1 unanswered.
 uart_mock:
@@ -69,6 +69,7 @@ uart_mock:
               } else if (cmd == "ATH" && id(call_active)) {
                 id(call_active) = false;
                 id(delayed_reply) = "NO CARRIER\r\nOK\r\n";
+                id(send_ath_reply).execute();
                 continue;
               } else if (cmd == "AT+CMGF=1" && id(drop_next_cmgf)) {
                 id(drop_next_cmgf) = false;
@@ -80,15 +81,14 @@ uart_mock:
               id(mock_uart).inject_to_rx_buffer(std::vector<uint8_t>(reply.begin(), reply.end()));
             }
 
-interval:
-  - interval: 200ms
+script:
+  - id: send_ath_reply
     then:
+      - delay: 200ms
       - lambda: |-
-          if (!id(delayed_reply).empty()) {
-            std::string reply = id(delayed_reply);
-            id(delayed_reply).clear();
-            id(mock_uart).inject_to_rx_buffer(std::vector<uint8_t>(reply.begin(), reply.end()));
-          }
+          std::string reply = id(delayed_reply);
+          id(delayed_reply).clear();
+          id(mock_uart).inject_to_rx_buffer(std::vector<uint8_t>(reply.begin(), reply.end()));
 
 sim800l:
   id: modem
