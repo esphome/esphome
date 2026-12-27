@@ -25,6 +25,8 @@ static constexpr uint16_t SCD4X_CMD_STOP_MEASUREMENTS = 0x3f86;
 static constexpr uint16_t SCD4X_CMD_FACTORY_RESET = 0x3632;
 static constexpr uint16_t SCD4X_CMD_GET_FEATURESET = 0x202f;
 static constexpr float SCD4X_TEMPERATURE_OFFSET_MULTIPLIER = (1 << 16) / 175.0f;
+// Only the low 11 bits of the data ready status carry the flag; the sensor answers 0x8000 when not ready
+static constexpr uint16_t SCD4X_DATA_READY_MASK = 0x07FF;
 
 void SCD4XComponent::setup() {
   // the sensor needs 1000 ms to enter the idle state
@@ -156,7 +158,7 @@ void SCD4XComponent::update() {
 
     uint16_t raw_read_status;
 
-    if (!this->read_data(raw_read_status) || raw_read_status == 0x00) {
+    if (!this->read_data(raw_read_status) || (raw_read_status & SCD4X_DATA_READY_MASK) == 0) {
       this->status_set_warning();
       ESP_LOGW(TAG, "Data not ready");
       return;
