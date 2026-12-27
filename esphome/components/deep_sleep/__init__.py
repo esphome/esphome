@@ -23,7 +23,6 @@ import esphome.config_validation as cv
 from esphome.const import (
     CONF_DEFAULT,
     CONF_HOUR,
-    CONF_ID,
     CONF_MINUTE,
     CONF_MODE,
     CONF_NUMBER,
@@ -391,8 +390,7 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     cg.add_optional(var.set_sleep_duration, config.get(CONF_SLEEP_DURATION))
     if CORE.is_bk72xx:

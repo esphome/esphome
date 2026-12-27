@@ -24,6 +24,10 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
             cg.add_define("USE_WIFI_DISCONNECT_TRIGGER")
             cg.add_define("USE_WIFI_AP_START_TRIGGER")
             cg.add_define("USE_WIFI_AP_STOP_TRIGGER")
+            # Two subscribers per list: one callback, one deprecated listener
+            for name in ("IP_STATE", "SCAN_RESULTS", "CONNECT_STATE", "POWER_SAVE"):
+                cg.add_define(f"USE_WIFI_{name}_LISTENERS")
+                cg.add_define(f"ESPHOME_WIFI_{name}_LISTENERS", 2)
 
     manifest.to_code = to_code_testing
     # UpdateLock lives in ota_backend.cpp

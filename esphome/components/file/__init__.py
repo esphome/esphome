@@ -318,14 +318,13 @@ async def to_code(config: ConfigType) -> None:
     )
     if (log := config.get(CONF_LOGGER)) is not None:
         cg.add_define("USE_FILE_LOG")
-        log_var = cg.new_Pvariable(
-            log[CONF_ID],
+        log_var = await cg.new_component(
+            log,
             var,
             logger.LOG_LEVELS[log[CONF_LEVEL]],
             log.get(CONF_MAX_SIZE, 0),
             log[CONF_SYNC_INTERVAL].total_milliseconds,
         )
-        await cg.register_component(log_var, log)
         logger.request_log_listener()
         # The log file stays open
         filesystem.request_open_handles(config[filesystem.CONF_FILESYSTEM_ID])
