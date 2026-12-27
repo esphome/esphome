@@ -409,12 +409,8 @@ void LightState::stop_effect_() {
 
 void LightState::start_transition_(const LightColorValues &target, uint32_t length, bool set_remote_values) {
   if (this->transformer_ == nullptr || !this->transformer_->can_reuse()) {
-    this->cache_transformer_();
-    if (this->cached_transformer_ != nullptr) {
-      this->transformer_ = std::move(this->cached_transformer_);
-    } else {
-      this->transformer_ = this->output_->create_default_transition();
-    }
+    this->transformer_ = this->cached_transformer_ != nullptr ? std::move(this->cached_transformer_)
+                                                              : this->output_->create_default_transition();
   }
   this->transformer_->setup(this->current_values, target, length);
   this->set_transformer_remote_values_(target, set_remote_values);

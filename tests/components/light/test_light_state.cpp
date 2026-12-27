@@ -19,13 +19,26 @@ class BrightnessOutput : public LightOutput {
   void write_state(LightState *state) override {}
 };
 
-class CountingTransitionOutput : public BrightnessOutput {
+class FlaggedTransition final : public LightTransitionTransformer {
  public:
+  explicit FlaggedTransition(bool reusable) : reusable_(reusable) {}
+  bool can_reuse() const override { return this->reusable_; }
+
+ protected:
+  bool reusable_;
+};
+
+class CountingTransitionOutput final : public BrightnessOutput {
+ public:
+  explicit CountingTransitionOutput(bool reusable = true) : reusable_(reusable) {}
   std::unique_ptr<LightTransformer> create_default_transition() override {
     this->transition_creations++;
-    return make_unique<LightTransitionTransformer>();
+    return make_unique<FlaggedTransition>(this->reusable_);
   }
   uint32_t transition_creations{0};
+
+ protected:
+  bool reusable_;
 };
 
 class InspectableTransition : public LightTransitionTransformer {
@@ -52,8 +65,18 @@ TEST(LightStateGamma, IsZeroWithoutATable) {
   EXPECT_EQ(state.get_gamma_table(), nullptr);
 }
 
-TEST(LightStateTransitions, ReusesDefaultTransformerAcrossRetargetsAndTransitions) {
-  CountingTransitionOutput output;
+struct ReuseCase {
+  const char *name;
+  bool reusable;
+  uint32_t creations_after_retarget;
+  uint32_t creations_after_restart;
+};
+
+class LightStateTransitionReuse : public ::testing::TestWithParam<ReuseCase> {};
+
+TEST_P(LightStateTransitionReuse, CreatesTransformersOnlyWhenNotReusable) {
+  const auto &param = GetParam();
+  CountingTransitionOutput output(param.reusable);
   LightState state(&output);
   state.setup();
   state.loop();
@@ -61,7 +84,7 @@ TEST(LightStateTransitions, ReusesDefaultTransformerAcrossRetargetsAndTransition
   state.turn_on().set_brightness(0.5f).set_transition_length(100).perform();
   ASSERT_EQ(output.transition_creations, 1u);
   state.turn_on().set_brightness(0.75f).set_transition_length(100).perform();
-  EXPECT_EQ(output.transition_creations, 1u);
+  EXPECT_EQ(output.transition_creations, param.creations_after_retarget);
 
   for (int i = 0; i < 30 && state.is_transitioning(); i++) {
     delay(5);
@@ -70,42 +93,14 @@ TEST(LightStateTransitions, ReusesDefaultTransformerAcrossRetargetsAndTransition
   ASSERT_FALSE(state.is_transitioning());
 
   state.turn_on().set_brightness(0.25f).set_transition_length(100).perform();
-  EXPECT_EQ(output.transition_creations, 1u);
+  EXPECT_EQ(output.transition_creations, param.creations_after_restart);
 }
 
-TEST(LightStateTransitions, RecreatesNonReusableTransformerAcrossRetargetsAndTransitions) {
-  class NonReusableTransition final : public LightTransitionTransformer {
-   public:
-    bool can_reuse() const override { return false; }
-    // Complete on the first loop call without waiting for wall-clock time.
-    bool is_finished() override { return true; }
-  };
-  class NonReusableOutput final : public CountingTransitionOutput {
-   public:
-    std::unique_ptr<LightTransformer> create_default_transition() override {
-      this->transition_creations++;
-      return make_unique<NonReusableTransition>();
-    }
-  };
+INSTANTIATE_TEST_SUITE_P(LightStateTransitions, LightStateTransitionReuse,
+                         ::testing::Values(ReuseCase{"Reusable", true, 1, 1}, ReuseCase{"NotReusable", false, 2, 3}),
+                         [](const ::testing::TestParamInfo<ReuseCase> &info) { return info.param.name; });
 
-  NonReusableOutput output;
-  LightState state(&output);
-  state.setup();
-  state.loop();
-
-  state.turn_on().set_brightness(0.5f).set_transition_length(100).perform();
-  ASSERT_EQ(output.transition_creations, 1u);
-  state.turn_on().set_brightness(0.75f).set_transition_length(100).perform();
-  EXPECT_EQ(output.transition_creations, 2u);
-
-  state.loop();
-  ASSERT_FALSE(state.is_transitioning());
-
-  state.turn_on().set_brightness(0.25f).set_transition_length(100).perform();
-  EXPECT_EQ(output.transition_creations, 3u);
-}
-
-TEST(LightStateTransitions, FlashDoesNotReuseDefaultTransformer) {
+TEST(LightStateTransitions, KeepsCachedTransformerAcrossFlash) {
   CountingTransitionOutput output;
   LightState state(&output);
   state.setup();
