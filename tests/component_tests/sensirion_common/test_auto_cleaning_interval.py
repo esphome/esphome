@@ -16,6 +16,10 @@ HERE = Path(__file__).parent
     [
         ("7d", 604800),
         ("604800s", 604800),
+        ("604800000ms", 604800),
+        ("60000ms", 60),
+        ("1000ms", 1),
+        ("1000000us", 1),
         ("90min", 5400),
         ("0s", 0),
         ("never", 0),
@@ -26,7 +30,7 @@ def test_auto_cleaning_interval_in_seconds(value: str, expected: int) -> None:
     assert auto_cleaning_interval(value) == expected
 
 
-@pytest.mark.parametrize("value", ["500ms", "1500ms", "-1s"])
+@pytest.mark.parametrize("value", ["500ms", "1500ms", "1.5s", "1000001us", "-1s"])
 def test_auto_cleaning_interval_rejects_invalid(value: str) -> None:
     with pytest.raises(cv.Invalid):
         auto_cleaning_interval(value)

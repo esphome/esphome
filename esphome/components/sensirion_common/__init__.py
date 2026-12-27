@@ -19,4 +19,10 @@ def auto_cleaning_interval(value: Any) -> int:
     """
     if isinstance(value, str) and value.lower() == "never":
         return 0
-    return cv.positive_time_period_seconds(value).total_seconds
+    # Normalized first, so whole seconds written in ms or us are accepted
+    seconds, rest = divmod(
+        cv.positive_time_period(value).total_nanoseconds, 1_000_000_000
+    )
+    if rest:
+        raise cv.Invalid("Maximum precision is seconds")
+    return seconds
