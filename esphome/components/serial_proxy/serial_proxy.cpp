@@ -244,6 +244,15 @@ SerialProxyResult SerialProxy::configure(api::APIConnection *api_connection, uin
     return SerialProxyResult::SERIAL_PROXY_RESULT_OK;
   }
 
+#if defined(USE_UART_LOAD_SETTINGS) && defined(USE_LIBRETINY)
+  // Put back if the core cannot use the requested framing, so a refused request changes nothing
+  const uint32_t old_baudrate = uart_comp->get_baud_rate();
+  const uint8_t old_stop_bits = uart_comp->get_stop_bits();
+  const uint8_t old_data_size = uart_comp->get_data_bits();
+  const uart::UARTParityOptions old_parity = uart_comp->get_parity();
+  const uart::UARTFlowControl old_flow_control = uart_comp->get_flow_control();
+#endif
+
   // Apply validated parameters
   uart_comp->set_baud_rate(baudrate);
   uart_comp->set_stop_bits(stop_bits);
@@ -258,6 +267,12 @@ SerialProxyResult SerialProxy::configure(api::APIConnection *api_connection, uin
   // A LibreTiny UART puts back the framing it cannot use (LN882x runs only 8N1)
   if (uart_comp->get_data_bits() != data_size || uart_comp->get_parity() != PARITY_MAP[parity] ||
       uart_comp->get_stop_bits() != stop_bits) {
+    uart_comp->set_baud_rate(old_baudrate);
+    uart_comp->set_stop_bits(old_stop_bits);
+    uart_comp->set_data_bits(old_data_size);
+    uart_comp->set_parity(old_parity);
+    uart_comp->set_flow_control(old_flow_control);
+    uart_comp->load_settings(false);
     return SerialProxyResult::SERIAL_PROXY_RESULT_NOT_SUPPORTED;
   }
 #endif
