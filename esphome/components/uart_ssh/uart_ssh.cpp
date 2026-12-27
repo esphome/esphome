@@ -30,6 +30,7 @@
 #include <wolfssh/version.h>
 #include <wolfssl/wolfcrypt/asn_public.h>
 #include <wolfssl/wolfcrypt/ecc.h>
+#include <wolfssl/wolfcrypt/error-crypt.h>
 #include <wolfssl/wolfcrypt/random.h>
 
 #include <mbedtls/platform_util.h>
@@ -127,7 +128,9 @@ void UartSsh::setup() {
   }
   this->ctx_ = wolfSSH_CTX_new(WOLFSSH_ENDPOINT_SERVER, nullptr);
   if (this->ctx_ == nullptr) {
-    this->mark_failed(LOG_STR("Out of memory"));
+    // The message form of mark_failed() allocates.
+    ESP_LOGE(TAG, "Out of memory");
+    this->mark_failed();
     return;
   }
   if (!this->init_host_key_()) {
@@ -154,12 +157,22 @@ bool UartSsh::init_host_key_() {
   }
   wc_ecc_init(&key);  // Only fails for a null key.
   word32 idx = 0;
+  // A failed read and no record look the same here; either way there is no key to keep.
   bool stored = pref.load(&record) && record.der_len != 0;
-  bool ok = stored && record.der_len <= sizeof(record.der) &&
-            wc_EccPrivateKeyDecode(record.der, &idx, &key, record.der_len) == 0;
+  int decoded = !stored                               ? ASN_PARSE_E
+                : record.der_len > sizeof(record.der) ? BUFFER_E
+                                                      : wc_EccPrivateKeyDecode(record.der, &idx, &key, record.der_len);
+  if (decoded == MEMORY_E) {
+    // Not the key's fault: keep it for the next boot.
+    ESP_LOGE(TAG, "Out of memory reading the host key");
+    wc_ecc_free(&key);
+    wc_FreeRng(&rng);
+    return false;
+  }
+  bool ok = decoded == 0;
   if (!ok) {
     if (stored) {
-      ESP_LOGW(TAG, "Stored host key is unreadable");
+      ESP_LOGW(TAG, "Stored host key is unreadable (%d): clients will see a new host key", decoded);
     }
     ESP_LOGI(TAG, "Generating host key");
     wc_ecc_free(&key);

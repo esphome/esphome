@@ -192,6 +192,15 @@ def test_rejects_two_entries_on_one_uart(
         uart_ssh._final_validate(_entry("uart_0", 2222))
 
 
+def test_rejects_two_entries_on_one_port(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    _set(set_core_config, uart_full_config())
+    uart_ssh._final_validate(_entry("uart_0", 22))
+    with pytest.raises(cv.Invalid, match="Port 22 is already the port of another"):
+        uart_ssh._final_validate(_entry("uart_1", 22))
+
+
 def _fake_checkout(root: Path, stub: str) -> Path:
     """A library checkout holding only its ESP-IDF component."""
     component = root / stub
@@ -312,6 +321,27 @@ def test_rejects_platformio(
     monkeypatch.setattr(CORE, "toolchain", Toolchain.PLATFORMIO)
     with pytest.raises(cv.Invalid, match="requires the native ESP-IDF build"):
         uart_ssh._final_validate(_entry("uart_0"))
+
+
+@pytest.mark.parametrize(
+    ("implementation", "error"),
+    [
+        ("bsd_sockets", None),
+        ("lwip_sockets", None),
+        ("lwip_tcp", "requires the bsd_sockets or lwip_sockets socket implementation"),
+    ],
+)
+def test_socket_implementation(
+    set_core_config: SetCoreConfigCallable, implementation: str, error: str | None
+) -> None:
+    full = uart_full_config()
+    full["socket"] = {"implementation": implementation}
+    _set(set_core_config, full)
+    if error is None:
+        uart_ssh._final_validate(_entry("uart_0"))
+    else:
+        with pytest.raises(cv.Invalid, match=error):
+            uart_ssh._final_validate(_entry("uart_0"))
 
 
 def test_rejects_arduino(set_core_config: SetCoreConfigCallable) -> None:

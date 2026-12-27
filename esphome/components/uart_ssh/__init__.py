@@ -19,6 +19,7 @@ from esphome.components.socket import SocketType
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_PORT, CONF_UART_ID
 from esphome.core import CORE, core_data_accessor
+import esphome.final_validate as fv
 from esphome.helpers import copy_file_if_changed, fnv1_hash, write_file_if_changed
 from esphome.types import ConfigType
 
@@ -144,7 +145,24 @@ def _final_validate(config: ConfigType) -> None:
     # The C17 build of wolfSSL below needs add_src_cmake(), which only it emits.
     if not CORE.using_toolchain_esp_idf:
         raise cv.Invalid(f"{DOMAIN} requires the native ESP-IDF build")
+    # The session task waits on its socket, which the raw lwIP implementation cannot do.
+    full_config = fv.full_config.get()
+    if (
+        full_config.get(socket.DOMAIN, {}).get(socket.CONF_IMPLEMENTATION)
+        == socket.IMPLEMENTATION_LWIP_TCP
+    ):
+        raise cv.Invalid(
+            f"{DOMAIN} requires the bsd_sockets or lwip_sockets socket implementation"
+        )
     uart.claim_exclusive(config, DOMAIN)
+    # Two entries on one port cannot both serve it.
+    data = full_config.data.setdefault(DOMAIN, {})
+    ports = data.setdefault(CONF_PORT, set())
+    if (port := config[CONF_PORT]) in ports:
+        raise cv.Invalid(
+            f"Port {port} is already the port of another {DOMAIN} entry", [CONF_PORT]
+        )
+    ports.add(port)
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
