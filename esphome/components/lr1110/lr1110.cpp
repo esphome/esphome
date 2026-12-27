@@ -395,8 +395,12 @@ LR1110Error LR1110::transmit_packet(const uint8_t *data, size_t len) {
 
 bool LR1110::mode_change_allowed_() {
   // A received packet that still waits for loop() would be lost when the interrupts are cleared
-  if (this->usable_() && !this->asleep_ && this->irq_pin_->digital_read())
+  if (this->usable_() && !this->asleep_ && this->irq_pin_->digital_read()) {
     this->deliver_packet_(this->read_irq_());
+    // A failed interrupt read must start the recovery, as in loop()
+    if (!this->command_ok_)
+      this->resume_();
+  }
   if (this->usable_())
     return true;
   ESP_LOGW(TAG, "Radio not ready, mode change ignored");
