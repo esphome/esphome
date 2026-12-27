@@ -67,18 +67,19 @@ void SerialProxy::reset_mode_() {
   if (this->mode_ == api::enums::SERIAL_PROXY_MODE_RAW) {
     return;
   }
-  ESP_LOGD(TAG, "Session ended, returning serial proxy [%" PRIu32 "] to RAW mode", this->instance_index_);
   this->mode_ = api::enums::SERIAL_PROXY_MODE_RAW;
+  ESP_LOGD(TAG, "Session ended, returned serial proxy [%" PRIu32 "] to RAW mode", this->instance_index_);
 }
 #endif
 
 void SerialProxy::end_session_() {
   this->api_connection_ = nullptr;
-  this->reset_mode_();
 #ifdef USE_SERIAL_PROXY_USB_IDENTITY
   // Answers owed to the departed client must not reach the next one
   this->configure_acks_pending_ = 0;
 #endif
+  // Last: it logs, and a log callback can start the next session
+  this->reset_mode_();
 }
 
 bool SerialProxy::drop_dead_subscriber_() {

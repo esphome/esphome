@@ -292,7 +292,8 @@ class SerialProxy final : public uart::UARTDevice, public Component {
   /// bytes may still be in the TX buffer: flush() before changing a UART setting. Its unread
   /// replies may still be waiting too: discard what is available before the first exchange. Before
   /// releasing, the holder flushes and restores any UART setting it changed (baud rate,
-  /// framing, modem lines): the next client would inherit it.
+  /// framing, modem lines): the next client would inherit it. It also waits until the device has
+  /// stopped answering: the release drops only the bytes available then, not those on their way.
   /// @param holder Names the holder in the log and in dump_config(). Not null; the pointer is
   ///        kept for the whole hold, so pass a string literal
   SerialProxyHold try_hold(const char *holder);
@@ -341,8 +342,8 @@ class SerialProxy final : public uart::UARTDevice, public Component {
   void end_session_();
 
   /// Ends the session of a subscriber whose connection is dead (closing, not authenticated,
-  /// or the API down). False when a live subscriber holds the port; true when the port has
-  /// no subscriber (any more).
+  /// or the API down). False when a subscriber holds the port, also one that subscribed from a
+  /// log callback meanwhile; true when the port has no subscriber (any more).
   bool drop_dead_subscriber_();
 
 #ifdef USE_SERIAL_PROXY_HOLD
