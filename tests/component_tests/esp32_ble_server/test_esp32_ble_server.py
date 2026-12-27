@@ -303,20 +303,13 @@ def test_numeric_comparison_reply_language_schema_has_both_platforms_keys() -> N
     assert isinstance(markers["id"], cv.GenerateID)
 
 
-def test_client_mtu_not_compiled_in_by_default(
-    generate_main: Callable[[str | Path], str],
-    component_config_path: Callable[[str], Path],
-) -> None:
-    generate_main(component_config_path("own_service.yaml"))
-
-    assert "USE_ESP32_BLE_SERVER_CLIENT_MTU" not in {d.name for d in CORE.defines}
-
-
 def test_request_client_mtu_adds_define(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
     generate_main(component_config_path("own_service.yaml"))
+    assert "USE_ESP32_BLE_SERVER_CLIENT_MTU" not in {d.name for d in CORE.defines}
+
     request_client_mtu()
 
     assert "USE_ESP32_BLE_SERVER_CLIENT_MTU" in {d.name for d in CORE.defines}
