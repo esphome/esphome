@@ -155,28 +155,72 @@ def test_successful_build_writes_idedata(build_dir: Path, run_cmd: Mock) -> None
     get_idedata.assert_called_once_with()
 
 
+_NEW_IMAGES = ["zephyr/zephyr/zephyr.signed.bin", "zephyr/zephyr/zephyr.bin"]
+_OLD_IMAGES = ["zephyr/app_update.bin", "zephyr/zephyr.bin"]
+
+
 @pytest.mark.parametrize(
-    ("data", "image"),
+    ("version", "data", "integrations", "outputs", "image"),
     [
         pytest.param(
+            cv.Version(3, 4, 0),
             {KEY_BOOTLOADER: BOOTLOADER_MCUBOOT, KEY_SYSBUILD: True},
+            set(),
+            _NEW_IMAGES,
             "zephyr/zephyr/zephyr.signed.bin",
             id="sysbuild_signed_image",
         ),
         pytest.param(
+            cv.Version(3, 4, 0),
             {KEY_BOOTLOADER: BOOTLOADER_ADAFRUIT_NRF52_SD140_V7},
+            set(),
+            _NEW_IMAGES,
             "zephyr/zephyr/zephyr.bin",
             id="no_sysbuild_app_binary",
+        ),
+        pytest.param(
+            cv.Version(2, 6, 1),
+            {KEY_BOOTLOADER: BOOTLOADER_ADAFRUIT_NRF52_SD140_V7},
+            {"zephyr_mcumgr"},
+            _OLD_IMAGES,
+            "zephyr/app_update.bin",
+            id="old_sdk_ota_signed_image",
+        ),
+        pytest.param(
+            cv.Version(2, 6, 1),
+            {KEY_BOOTLOADER: BOOTLOADER_ADAFRUIT_NRF52_SD140_V7},
+            set(),
+            _OLD_IMAGES,
+            "zephyr/zephyr.bin",
+            id="old_sdk_app_binary",
         ),
     ],
 )
 def test_firmware_bin_is_the_app_image(
-    build_dir: Path, run_cmd: Mock, data: dict[str, object], image: str
+    build_dir: Path,
+    run_cmd: Mock,
+    version: cv.Version,
+    data: dict[str, object],
+    integrations: set[str],
+    outputs: list[str],
+    image: str,
 ) -> None:
-    """The packager's firmware.bin is the signed image with sysbuild, else zephyr.bin."""
+    """The packager's firmware.bin is the signed image with OTA, else zephyr.bin."""
+    CORE.loaded_integrations = integrations
     with (
         patch.object(nrf52, "zephyr_data", return_value={KEY_BOARD: "board", **data}),
         patch.object(nrf52, "_check_mcuboot_swap_limit"),
     ):
-        _build(build_dir, cv.Version(3, 4, 0), [image], run_cmd)
+        _build(build_dir, version, outputs, run_cmd)
     assert (build_dir / "firmware.bin").read_text() == image
+
+
+@pytest.mark.parametrize(
+    "version", [cv.Version(2, 6, 1), cv.Version(3, 4, 0)], ids=["old_sdk", "new_sdk"]
+)
+def test_stale_firmware_bin_is_removed_before_building(
+    build_dir: Path, run_cmd: Mock, version: cv.Version
+) -> None:
+    """A build that produces no app image must not leave the last firmware.bin behind."""
+    _build(build_dir, version, [], run_cmd, leftovers=("firmware.bin",))
+    assert not (build_dir / "firmware.bin").exists()
