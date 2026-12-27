@@ -2,6 +2,7 @@
 
 #include "esphome/core/defines.h"
 #ifdef USE_NETWORK
+#include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 #include "esphome/components/socket/socket.h"
 #include <array>
