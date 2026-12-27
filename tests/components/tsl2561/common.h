@@ -6,7 +6,6 @@
 #include <cstdint>
 
 #include "esphome/components/i2c/i2c_bus.h"
-#include "esphome/components/sensor/sensor.h"
 #include "esphome/components/tsl2561/tsl2561.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
@@ -44,10 +43,9 @@ class RegisterBus final : public i2c::I2CBus {
 
 struct Fixture {
   RegisterBus bus;
-  sensor::Sensor *illuminance;
   TSL2561Sensor chip;
 
-  Fixture() : illuminance(&this->chip) {
+  Fixture() {
     this->chip.set_i2c_bus(&this->bus);
     this->chip.set_i2c_address(ADDRESS);
     // 402 ms and 16x gain need no scaling, so the counts go into the datasheet formulas as they are
