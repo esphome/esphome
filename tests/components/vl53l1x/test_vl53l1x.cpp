@@ -1,0 +1,134 @@
+#include <gtest/gtest.h>
+
+#include <array>
+#include <cmath>
+
+#include "esphome/components/vl53l1x/vl53l1x.h"
+#include "esphome/core/helpers.h"
+
+namespace esphome::vl53l1x::testing {
+
+static constexpr uint8_t DEFAULT_ADDRESS = 0x29;
+static constexpr uint8_t ADDRESS = 0x31;
+static constexpr uint16_t I2C_DEVICE_ADDRESS = 0x0001;
+static constexpr uint16_t PHASECAL_CONFIG_TIMEOUT_MACROP = 0x004B;
+static constexpr uint8_t LONG_MODE_PHASECAL_TIMEOUT = 0x0A;
+
+// One chip whose power comes from its enable pin. A power-off moves it back to the default
+// address and clears a hang; a dead chip never answers.
+class Chip final : public GPIOPin {
+ public:
+  void setup() override {}
+  void pin_mode(gpio::Flags /*flags*/) override {}
+  gpio::Flags get_flags() const override { return gpio::FLAG_OUTPUT; }
+  bool digital_read() override { return this->powered; }
+  void digital_write(bool value) override {
+    if (this->powered && !value) {
+      this->address = DEFAULT_ADDRESS;
+      this->hung = false;
+      this->power_offs++;
+    }
+    this->powered = value;
+  }
+
+  std::array<uint8_t, 0x200> registers{};
+  uint32_t power_offs{0};
+  uint8_t address{DEFAULT_ADDRESS};
+  bool powered{true};
+  bool hung{false};
+  bool dead{false};
+};
+
+class ChipBus final : public i2c::I2CBus {
+ public:
+  i2c::ErrorCode write_readv(uint8_t address, const uint8_t *data, size_t size, uint8_t *out,
+                             size_t out_size) override {
+    Chip &chip = this->chip;
+    if (!chip.powered || chip.hung || chip.dead || address != chip.address)
+      return i2c::ERROR_NOT_ACKNOWLEDGED;
+    uint16_t reg = encode_uint16(data[0], data[1]);
+    if (reg == I2C_DEVICE_ADDRESS && size == 3)
+      chip.address = data[2];
+    for (size_t i = 2; i < size; i++)
+      chip.registers[reg++] = data[i];
+    for (size_t i = 0; i < out_size; i++)
+      out[i] = chip.registers[reg++];
+    return i2c::ERROR_OK;
+  }
+
+  Chip chip;
+};
+
+struct RecoveryCase {
+  const char *name;
+  uint16_t max_timeouts;
+};
+
+class VL53L1XRecoveryTest : public ::testing::TestWithParam<RecoveryCase> {
+ protected:
+  void SetUp() override {
+    this->bus_.chip.registers[0x00E5] = 0x01;  // booted
+    this->bus_.chip.registers[0x010F] = 0xEA;  // model ID
+    this->bus_.chip.registers[0x0110] = 0xCC;
+    this->sensor_.set_i2c_bus(&this->bus_);
+    this->sensor_.set_i2c_address(ADDRESS);
+    this->sensor_.set_enable_pin(&this->bus_.chip);
+    this->sensor_.set_max_timeouts(GetParam().max_timeouts);
+    this->sensor_.setup();
+    ASSERT_FALSE(this->sensor_.is_failed());
+    ASSERT_EQ(this->bus_.chip.address, ADDRESS);
+    this->power_offs_after_setup_ = this->bus_.chip.power_offs;
+  }
+
+  // Polls until one measurement short of a recovery, then once more.
+  void fail_until_recovery_() {
+    const uint32_t power_offs = this->bus_.chip.power_offs;
+    for (uint16_t i = 1; i < GetParam().max_timeouts; i++)
+      this->sensor_.update();
+    EXPECT_EQ(this->bus_.chip.power_offs, power_offs);
+    this->sensor_.update();
+  }
+
+  ChipBus bus_;
+  VL53L1XSensor sensor_;
+  uint32_t power_offs_after_setup_{0};
+};
+
+TEST_P(VL53L1XRecoveryTest, HungSensorIsPowerCycledAndMovedBackToItsAddress) {
+  this->bus_.chip.hung = true;
+  this->bus_.chip.registers[PHASECAL_CONFIG_TIMEOUT_MACROP] = 0x00;
+  this->fail_until_recovery_();
+  EXPECT_TRUE(std::isnan(this->sensor_.state));
+  EXPECT_EQ(this->bus_.chip.power_offs, this->power_offs_after_setup_ + 1);
+  EXPECT_TRUE(this->bus_.chip.powered);
+  EXPECT_EQ(this->bus_.chip.address, ADDRESS);
+  EXPECT_EQ(this->sensor_.get_i2c_address(), ADDRESS);
+  EXPECT_EQ(this->bus_.chip.registers[PHASECAL_CONFIG_TIMEOUT_MACROP], LONG_MODE_PHASECAL_TIMEOUT);
+  EXPECT_FALSE(this->sensor_.is_failed());
+}
+
+TEST_P(VL53L1XRecoveryTest, FailedRecoveryHoldsTheSensorInResetAndKeepsItsAddress) {
+  this->bus_.chip.dead = true;
+  this->fail_until_recovery_();
+  EXPECT_FALSE(this->bus_.chip.powered);
+  EXPECT_EQ(this->sensor_.get_i2c_address(), ADDRESS);
+  EXPECT_FALSE(this->sensor_.is_failed());
+}
+
+TEST_P(VL53L1XRecoveryTest, SensorThatComesBackLaterIsReconfiguredBeforeMeasuring) {
+  this->bus_.chip.dead = true;
+  this->fail_until_recovery_();
+  this->bus_.chip.dead = false;
+  this->bus_.chip.registers[PHASECAL_CONFIG_TIMEOUT_MACROP] = 0x00;
+  // Still held in reset, so the next round of failures power-cycles it again.
+  this->fail_until_recovery_();
+  EXPECT_TRUE(this->bus_.chip.powered);
+  EXPECT_EQ(this->bus_.chip.address, ADDRESS);
+  EXPECT_EQ(this->bus_.chip.registers[PHASECAL_CONFIG_TIMEOUT_MACROP], LONG_MODE_PHASECAL_TIMEOUT);
+}
+
+INSTANTIATE_TEST_SUITE_P(MaxTimeouts, VL53L1XRecoveryTest,
+                         ::testing::Values(RecoveryCase{"first_failure", 1}, RecoveryCase{"third_failure", 3}),
+                         [](const ::testing::TestParamInfo<RecoveryCase> &info) { return info.param.name; });
+
+}  // namespace esphome::vl53l1x::testing

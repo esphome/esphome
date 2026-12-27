@@ -73,3 +73,9 @@ sensor:
     address: 0x38
     enable_pin: GPIO18
     offset: -5
+  - platform: vl53l1x
+    id: vl_max_timeouts
+    name: vl_max_timeouts
+    address: 0x3A
+    enable_pin: GPIO23
+    max_timeouts: 3

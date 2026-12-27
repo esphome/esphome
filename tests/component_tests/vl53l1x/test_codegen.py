@@ -13,6 +13,7 @@ SETTERS = (
     "set_roi",
     "set_roi_center",
     "set_offset",
+    "set_max_timeouts",
 )
 
 
@@ -47,6 +48,7 @@ def test_defaults_emit_no_setters(
         ("vl_height", ["set_roi(16, 8)"]),
         ("vl_center", ["set_roi(8, 8)", "set_roi_center(167)"]),
         ("vl_offset", ["set_offset(-5)"]),
+        ("vl_max_timeouts", ["set_max_timeouts(3)"]),
     ],
 )
 def test_non_defaults_emit_only_their_setter(
