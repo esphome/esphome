@@ -166,4 +166,71 @@ TEST_F(ThermostatStartupTest, DefaultCustomPresetIsActedOnAtSetup) {
   this->expect_default_preset_acted_on_(22.0f);
 }
 
+// Two-point thermostat that starts in cool mode. Each row is one call; the call's targets must win
+// over the high target the cool mode was using.
+static constexpr ThermostatPresetEntry TWO_POINT_PRESETS[] = {
+    {climate::CLIMATE_PRESET_HOME,
+     ThermostatClimateTargetTempConfig(NAN, 20.0f, 24.0f, climate::CLIMATE_MODE_HEAT_COOL, nullopt, nullopt)},
+};
+
+struct TwoPointCase {
+  const char *name;
+  float start_low;
+  float start_high;
+  optional<climate::ClimatePreset> preset;
+  optional<climate::ClimateMode> mode;
+  optional<float> low;
+  float expected_low;
+  float expected_high;
+};
+
+static constexpr TwoPointCase TWO_POINT_CASES[] = {
+    // The requested low target is kept and the high target moves up by the minimum differential.
+    {"PresetAndLowTarget", 20.0f, 24.0f, climate::CLIMATE_PRESET_HOME, nullopt, 25.0f, 25.0f, 25.5f},
+    {"HeatCoolAndLowTarget", 20.0f, 24.0f, nullopt, climate::CLIMATE_MODE_HEAT_COOL, 25.0f, 25.0f, 25.5f},
+    // Without a requested target, leaving cool mode keeps the high target cool mode was using.
+    {"HeatCoolOnlyKeepsHighTarget", 25.0f, 24.0f, nullopt, climate::CLIMATE_MODE_HEAT_COOL, nullopt, 23.5f, 24.0f},
+    // Cool mode does not tie the two targets together.
+    {"StayCoolLowTarget", 20.0f, 24.0f, nullopt, nullopt, 25.0f, 25.0f, 24.0f},
+};
+
+class ThermostatTwoPointTest : public ::testing::TestWithParam<TwoPointCase> {
+ protected:
+  void SetUp() override {
+    this->thermostat_.set_sensor(&this->sensor_);
+    this->thermostat_.set_supports_two_points(true);
+    this->thermostat_.set_supports_cool(true);
+    this->thermostat_.set_supports_heat(true);
+    this->thermostat_.set_supports_heat_cool(true);
+    this->thermostat_.set_cool_deadband(0.3f);
+    this->thermostat_.set_cool_overrun(0.1f);
+    this->thermostat_.set_heat_deadband(0.3f);
+    this->thermostat_.set_heat_overrun(0.1f);
+    this->thermostat_.set_set_point_minimum_differential(0.5f);
+    this->thermostat_.set_use_startup_delay(false);
+    this->thermostat_.set_on_boot_restore_from(OnBootRestoreFrom::DEFAULT_PRESET);
+    this->thermostat_.set_preset_config(TWO_POINT_PRESETS, std::size(TWO_POINT_PRESETS));
+    this->sensor_.state = 22.0f;
+    this->thermostat_.setup();
+    this->thermostat_.mode = climate::CLIMATE_MODE_COOL;
+    this->thermostat_.target_temperature_low = GetParam().start_low;
+    this->thermostat_.target_temperature_high = GetParam().start_high;
+    this->thermostat_.refresh();
+  }
+
+  sensor::Sensor sensor_;
+  ThermostatClimate thermostat_;
+};
+
+TEST_P(ThermostatTwoPointTest, CallTargetsWin) {
+  const TwoPointCase &c = GetParam();
+  this->thermostat_.make_call().set_preset(c.preset).set_mode(c.mode).set_target_temperature_low(c.low).perform();
+
+  EXPECT_FLOAT_EQ(this->thermostat_.target_temperature_low, c.expected_low);
+  EXPECT_FLOAT_EQ(this->thermostat_.target_temperature_high, c.expected_high);
+}
+
+INSTANTIATE_TEST_SUITE_P(Thermostat, ThermostatTwoPointTest, ::testing::ValuesIn(TWO_POINT_CASES),
+                         [](const ::testing::TestParamInfo<TwoPointCase> &info) { return info.param.name; });
+
 }  // namespace esphome::thermostat::testing

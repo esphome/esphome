@@ -265,9 +265,11 @@ void ThermostatClimate::control(const climate::ClimateCall &call) {
       target_temperature_high_changed = this->target_temperature_high != *target_temp_high;
       this->target_temperature_high = *target_temp_high;
     }
-    // ensure the two set points are valid and adjust one of them if necessary
-    this->validate_target_temperatures(target_temperature_high_changed ||
-                                       (this->prev_mode_ == climate::CLIMATE_MODE_COOL));
+    // ensure the two set points are valid and adjust one of them if necessary; a requested low target
+    // wins over keeping the high target that cool mode was using
+    this->validate_target_temperatures(
+        target_temperature_high_changed ||
+        (!target_temp_low.has_value() && this->prev_mode_ == climate::CLIMATE_MODE_COOL));
   } else {
     auto target_temp = call.get_target_temperature();
     if (target_temp.has_value()) {
