@@ -4,7 +4,13 @@ from typing import Any
 from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import i2c
-from esphome.components.const import CONF_JPEG_QUALITY, CONF_PIXEL_FORMAT, CONF_WINDOW
+from esphome.components.const import (
+    CONF_FRAME_BUFFER_COUNT,
+    CONF_IDLE_FRAMERATE,
+    CONF_JPEG_QUALITY,
+    CONF_PIXEL_FORMAT,
+    CONF_WINDOW,
+)
 from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
 from esphome.components.psram import DOMAIN as psram_domain
 from esphome.config_helpers import filter_source_files_from_defines
@@ -126,6 +132,7 @@ ENUM_WB_MODE = ESP32WhiteBalanceMode.options(
     "AUTO", "SUNNY", "CLOUDY", "OFFICE", "HOME", prefix="ESP32_WB_MODE_"
 )
 ESP32SpecialEffect = esp32_camera_ns.enum("ESP32SpecialEffect")
+ESP32SensorOption = esp32_camera_ns.enum("ESP32SensorOption")
 ENUM_SPECIAL_EFFECT = ESP32SpecialEffect.options(
     "NONE",
     "NEGATIVE",
@@ -165,13 +172,21 @@ CONF_AGC_VALUE = "agc_value"
 CONF_AGC_GAIN_CEILING = "agc_gain_ceiling"
 # white balance
 CONF_WB_MODE = "wb_mode"
+CONF_AWB = "awb"
+CONF_AWB_GAIN = "awb_gain"
+# image processing
+CONF_SHARPNESS = "sharpness"
+CONF_DENOISE = "denoise"
+CONF_LENC = "lenc"
+CONF_BPC = "bpc"
+CONF_WPC = "wpc"
+CONF_DCW = "dcw"
+CONF_RAW_GAMMA = "raw_gamma"
 # test pattern
 CONF_TEST_PATTERN = "test_pattern"
 # framerates
 CONF_MAX_FRAMERATE = "max_framerate"
-CONF_IDLE_FRAMERATE = "idle_framerate"
 # frame buffer
-CONF_FRAME_BUFFER_COUNT = "frame_buffer_count"
 CONF_FRAME_BUFFER_LOCATION = "frame_buffer_location"
 
 # single image capture
@@ -198,10 +213,22 @@ WINDOW_SCHEMA = cv.Schema(
 
 
 def validate_fb_location_(value: Any) -> MockObj:
+    value = cv.string_strict(value)
     validator = cv.enum(ENUM_FB_LOCATION, upper=True)
     if value.lower() == psram_domain:
         validator = cv.All(validator, cv.requires_component(psram_domain))
     return validator(value)
+
+
+def validate_awb_wb_mode(config: ConfigType) -> ConfigType:
+    # A preset white balance turns the automatic one off, so both cannot be requested
+    if config.get(CONF_AWB) and config[CONF_WB_MODE] != "AUTO":
+        raise cv.Invalid(
+            f"'{CONF_AWB}: true' cannot be combined with a '{CONF_WB_MODE}' preset, "
+            f"use '{CONF_WB_MODE}: AUTO' or turn '{CONF_AWB}' off",
+            path=[CONF_AWB],
+        )
+    return config
 
 
 def validate_jpeg_quality(config: ConfigType) -> ConfigType:
@@ -287,6 +314,15 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_WB_MODE, default="AUTO"): cv.enum(
                 ENUM_WB_MODE, upper=True
             ),
+            cv.Optional(CONF_AWB): cv.boolean,
+            cv.Optional(CONF_AWB_GAIN): cv.boolean,
+            cv.Optional(CONF_SHARPNESS): cv.int_range(min=-3, max=3),
+            cv.Optional(CONF_DENOISE): cv.int_range(min=0, max=8),
+            cv.Optional(CONF_LENC): cv.boolean,
+            cv.Optional(CONF_BPC): cv.boolean,
+            cv.Optional(CONF_WPC): cv.boolean,
+            cv.Optional(CONF_DCW): cv.boolean,
+            cv.Optional(CONF_RAW_GAMMA): cv.boolean,
             # test pattern
             cv.Optional(CONF_TEST_PATTERN, default=False): cv.boolean,
             # framerates
@@ -330,6 +366,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(cv.COMPONENT_SCHEMA),
     validate_jpeg_quality,
+    validate_awb_wb_mode,
     cv.has_exactly_one_key(CONF_I2C_PINS, CONF_I2C_ID),
 )
 
@@ -357,6 +394,19 @@ def _final_validate(config: ConfigType) -> None:
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
+
+# Left to the sensor default unless set, in the order of ESP32SensorOption
+SENSOR_OPTIONS = {
+    CONF_AWB: ESP32SensorOption.ESP32_SENSOR_OPTION_AWB,
+    CONF_AWB_GAIN: ESP32SensorOption.ESP32_SENSOR_OPTION_AWB_GAIN,
+    CONF_SHARPNESS: ESP32SensorOption.ESP32_SENSOR_OPTION_SHARPNESS,
+    CONF_DENOISE: ESP32SensorOption.ESP32_SENSOR_OPTION_DENOISE,
+    CONF_LENC: ESP32SensorOption.ESP32_SENSOR_OPTION_LENC,
+    CONF_BPC: ESP32SensorOption.ESP32_SENSOR_OPTION_BPC,
+    CONF_WPC: ESP32SensorOption.ESP32_SENSOR_OPTION_WPC,
+    CONF_DCW: ESP32SensorOption.ESP32_SENSOR_OPTION_DCW,
+    CONF_RAW_GAMMA: ESP32SensorOption.ESP32_SENSOR_OPTION_RAW_GAMMA,
+}
 
 SETTERS = {
     # pin assignment
@@ -414,6 +464,10 @@ async def to_code(config: ConfigType) -> None:
 
     for key, setter in SETTERS.items():
         cg.add_optional(getattr(var, setter), config.get(key))
+    for key, option in SENSOR_OPTIONS.items():
+        if (value := config.get(key)) is not None:
+            cg.add_define("USE_ESP32_CAMERA_SENSOR_OPTIONS")
+            cg.add(var.set_sensor_option(option, int(value)))
 
     extclk = config[CONF_EXTERNAL_CLOCK]
     cg.add(var.set_external_clock(extclk[CONF_PIN], extclk[CONF_FREQUENCY]))
@@ -454,7 +508,7 @@ async def to_code(config: ConfigType) -> None:
             )
         )
 
-    add_idf_component(name="espressif/esp32-camera", ref="2.1.7")
+    add_idf_component(name="espressif/esp32-camera", ref="2.2.0")
     add_idf_sdkconfig_option("CONFIG_SCCB_HARDWARE_I2C_DRIVER_NEW", True)
     add_idf_sdkconfig_option("CONFIG_SCCB_HARDWARE_I2C_DRIVER_LEGACY", False)
 

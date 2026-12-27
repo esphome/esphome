@@ -2811,33 +2811,23 @@ void WiFiComponent::notify_connect_state_listeners_() {
   char ssid_buf[SSID_BUFFER_SIZE];
   const char *ssid = this->wifi_ssid_to(ssid_buf);
   bssid_t bssid = this->wifi_bssid();
-  for (auto *listener : this->connect_state_listeners_) {
-    listener->on_wifi_connect_state(StringRef(ssid, strlen(ssid)), bssid);
-  }
+  this->connect_state_callbacks_.call(StringRef(ssid, strlen(ssid)), bssid);
 }
 
 void WiFiComponent::notify_disconnect_state_listeners_() {
   constexpr uint8_t empty_bssid[6] = {};
-  for (auto *listener : this->connect_state_listeners_) {
-    listener->on_wifi_connect_state(StringRef(), empty_bssid);
-  }
+  this->connect_state_callbacks_.call(StringRef(), empty_bssid);
 }
 #endif  // USE_WIFI_CONNECT_STATE_LISTENERS
 
 #ifdef USE_WIFI_IP_STATE_LISTENERS
 void WiFiComponent::notify_ip_state_listeners_() {
-  for (auto *listener : this->ip_state_listeners_) {
-    listener->on_ip_state(this->wifi_sta_ip_addresses(), this->get_dns_address(0), this->get_dns_address(1));
-  }
+  this->ip_state_callbacks_.call(this->wifi_sta_ip_addresses(), this->get_dns_address(0), this->get_dns_address(1));
 }
 #endif  // USE_WIFI_IP_STATE_LISTENERS
 
 #ifdef USE_WIFI_SCAN_RESULTS_LISTENERS
-void WiFiComponent::notify_scan_results_listeners_() {
-  for (auto *listener : this->scan_results_listeners_) {
-    listener->on_wifi_scan_results(this->scan_result_);
-  }
-}
+void WiFiComponent::notify_scan_results_listeners_() { this->scan_results_callbacks_.call(this->scan_result_); }
 #endif  // USE_WIFI_SCAN_RESULTS_LISTENERS
 
 void WiFiComponent::force_roam_check() {
