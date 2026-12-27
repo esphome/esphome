@@ -1819,6 +1819,24 @@ Samsung36Data, Samsung36BinarySensor, Samsung36Trigger, _, Samsung36Dumper = (
 )
 
 
+# Sofucor
+SOFUCOR_SCHEMA = cv.Schema(
+    {
+        cv.Required(CONF_ADDRESS): cv.hex_uint16_t,
+        cv.Required(CONF_COMMAND): cv.hex_uint8_t,
+    }
+)
+SofucorData, SofucorBinarySensor, SofucorTrigger, _, SofucorDumper = (
+    register_simple_protocol(
+        "sofucor",
+        "Sofucor",
+        SOFUCOR_SCHEMA,
+        (CONF_ADDRESS, "address", cg.uint16),
+        (CONF_COMMAND, "command", cg.uint8),
+    )
+)
+
+
 # Toshiba AC
 TOSHIBAAC_SCHEMA = cv.Schema(
     {
