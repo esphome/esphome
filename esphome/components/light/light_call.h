@@ -15,6 +15,15 @@ namespace light {
 class LightState;
 class LightTraits;
 
+#ifdef USE_LIGHT_MOVE
+/// What a light.move changes
+enum class LightMoveKind : uint8_t {
+  LIGHT_MOVE_KIND_NONE,
+  LIGHT_MOVE_KIND_BRIGHTNESS,
+  LIGHT_MOVE_KIND_COLOR_TEMPERATURE,
+};
+#endif
+
 /** This class represents a requested change in a light state.
  *
  * Light state changes are tracked using a bitfield flags_ to minimize memory usage.
@@ -189,8 +198,6 @@ class LightCall {
  protected:
 #ifdef USE_LIGHT_MOVE
   friend class LightState;
-  /// On the call, not LightState, so a nested call (a log callback) cannot take it
-  enum MoveKind : uint8_t { MOVE_NONE, MOVE_BRIGHTNESS, MOVE_COLOR_TEMPERATURE };
 #endif
   /// Get the currently targeted, or active if none set, color mode.
   ColorMode get_active_color_mode_();
@@ -258,7 +265,8 @@ class LightCall {
   ColorMode color_mode_;
   bool state_;
 #ifdef USE_LIGHT_MOVE
-  uint8_t move_ : 2 {MOVE_NONE};  // a MoveKind
+  /// On the call, not LightState, so a nested call (a log callback) cannot take it
+  LightMoveKind move_{LightMoveKind::LIGHT_MOVE_KIND_NONE};
 #endif
 };
 

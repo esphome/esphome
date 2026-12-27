@@ -131,7 +131,7 @@ float brightness_after_quarter(bool linear) {
 void move_to(LightState &state, float target, uint32_t length) {
   auto call = state.make_call();
   call.set_state(true).set_brightness(target).set_transition_length(length);
-  state.perform_move(call, state.get_shown_values(), true);
+  state.perform_move(call, state.get_shown_values(), LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS);
 }
 
 }  // namespace
@@ -289,7 +289,7 @@ TEST(LightMove, MoveFromAnAddressableTurnOnStartsWhereItGot) {
 
   auto call = state.make_call();
   call.set_state(true).set_brightness(0.0f).set_transition_length(10000);
-  state.perform_move(call, shown, true);
+  state.perform_move(call, shown, LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS);
   EXPECT_EQ(state.current_values, shown);
   wait_a_little(state);
   EXPECT_TRUE(state.current_values.is_on());
@@ -381,7 +381,7 @@ TEST(LightMove, ColorTemperatureMoveKeepsColdWarmWhiteBright) {
 
     auto call = state.make_call();
     call.set_color_temperature(500.0f).set_transition_length(1000);
-    state.perform_move(call, state.get_shown_values(), false);
+    state.perform_move(call, state.get_shown_values(), LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE);
     wait_a_little(state);
     const float mireds = state.current_values.get_color_temperature();
     EXPECT_GT(mireds, 153.0f);
@@ -574,7 +574,7 @@ TEST(LightMove, ColorTemperatureMoveOfALightOnAtZeroLeavesItOn) {
 
   auto call = state.make_call();
   call.set_color_temperature(500.0f).set_transition_length(20);
-  state.perform_move(call, state.get_shown_values(), false);
+  state.perform_move(call, state.get_shown_values(), LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE);
   finish(state);
   EXPECT_TRUE(state.current_values.is_on());
   EXPECT_TRUE(state.remote_values.is_on());
@@ -588,7 +588,7 @@ TEST(LightMove, CallAfterAMoveWithoutTransitionIsNotAMove) {
 
   auto instant = state.make_call();
   instant.set_brightness(0.4f).set_transition_length(0);
-  state.perform_move(instant, state.get_shown_values(), true);
+  state.perform_move(instant, state.get_shown_values(), LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS);
   // A move would turn the light off at the end
   state.make_call().set_state(true).set_brightness(0.0f).set_transition_length(20).perform();
   finish(state);
@@ -616,7 +616,7 @@ TEST(LightMove, CallMadeWhileTheMoveCallPerformsDoesNotTakeTheMove) {
   output.state = &state;
   move_to(state, 1.0f, 10000);
   output.state = nullptr;
-  ASSERT_TRUE(state.is_moving(true));
+  ASSERT_TRUE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS));
   EXPECT_FLOAT_EQ(state.remote_values.get_brightness(), 1.0f);
   wait_a_little(state);
   state.stop_move();
@@ -667,7 +667,7 @@ TEST(LightMove, ColorTemperatureMoveEndsOnEvenIfBrightnessMoveWasHeadedForZero) 
   // What light.move on color temperature does: hold the brightness, change the color temperature
   auto call = state.make_call();
   call.set_state(true).set_brightness(shown).set_color_temperature(500.0f).set_transition_length(20);
-  state.perform_move(call, state.get_shown_values(), false);
+  state.perform_move(call, state.get_shown_values(), LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE);
   finish(state);
   EXPECT_TRUE(state.current_values.is_on());
   EXPECT_TRUE(state.remote_values.is_on());
@@ -699,13 +699,13 @@ TEST(LightMove, IsMovingTellsTheAttribute) {
       .set_transition_length(0)
       .perform();
   state.loop();
-  EXPECT_FALSE(state.is_moving(true));
-  EXPECT_FALSE(state.is_moving(false));
+  EXPECT_FALSE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS));
+  EXPECT_FALSE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE));
   move_to(state, 1.0f, 1000);
-  EXPECT_TRUE(state.is_moving(true));
-  EXPECT_FALSE(state.is_moving(false));
+  EXPECT_TRUE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS));
+  EXPECT_FALSE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE));
   state.stop_move();
-  EXPECT_FALSE(state.is_moving(true));
+  EXPECT_FALSE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS));
 }
 
 // The color temperature of channels is derived from them when the stored one is not a number: no conversion of it

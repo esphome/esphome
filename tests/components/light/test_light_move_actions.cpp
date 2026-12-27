@@ -411,7 +411,7 @@ TEST(LightMoveActions, BrightnessMoveDuringTheFadeInOfAnInterlockedTransitionHol
   const float effective = shown.get_brightness() * shown.get_state();
 
   move_brightness(&state, false, 1000, 0.0f, 1.0f);
-  ASSERT_TRUE(state.is_moving(true));
+  ASSERT_TRUE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS));
   EXPECT_FLOAT_EQ(state.current_values.get_state(), 1.0f);
   EXPECT_FLOAT_EQ(state.current_values.get_brightness(), effective);
   wait_a_little(state);
@@ -443,7 +443,7 @@ TEST(LightMoveActions, BrightnessMoveDuringAWhiteChangeHoldsTheShownWhite) {
   ASSERT_LT(white, 1.0f);
 
   move_brightness(&state, false, 1000, 0.0f, 1.0f);
-  ASSERT_TRUE(state.is_moving(true));
+  ASSERT_TRUE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS));
   EXPECT_FLOAT_EQ(state.remote_values.get_white(), white);
   state.stop_move();
   EXPECT_FLOAT_EQ(state.remote_values.get_white(), white);
@@ -468,7 +468,7 @@ TEST(LightMoveActions, BrightnessMoveDuringAColorBrightnessChangeHoldsTheShownCo
   ASSERT_LT(color_brightness, 1.0f);
 
   move_brightness(&state, false, 1000, 0.0f, 1.0f);
-  ASSERT_TRUE(state.is_moving(true));
+  ASSERT_TRUE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS));
   EXPECT_FLOAT_EQ(state.remote_values.get_color_brightness(), color_brightness);
   state.stop_move();
   EXPECT_FLOAT_EQ(state.remote_values.get_color_brightness(), color_brightness);
@@ -491,7 +491,7 @@ TEST(LightMoveActions, BrightnessMoveDuringTheFadeOutOfAnInterlockedTransitionSt
   const float effective = shown.get_brightness() * shown.get_state();
 
   move_brightness(&state, false, 1000, 0.0f, 1.0f);
-  ASSERT_TRUE(state.is_moving(true));
+  ASSERT_TRUE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS));
   EXPECT_EQ(state.remote_values.get_color_mode(), ColorMode::RGB);
   EXPECT_FLOAT_EQ(state.current_values.get_state(), 1.0f);
   EXPECT_FLOAT_EQ(state.current_values.get_brightness(), effective);
@@ -519,11 +519,11 @@ TEST(LightMoveActions, BrightnessMoveDuringAChangeToACompatibleModeStaysInTheSho
   ASSERT_EQ(state.get_shown_values().get_color_mode(), ColorMode::COLOR_TEMPERATURE);
 
   move_brightness(&state, false, 1000, 0.0f, 1.0f);
-  ASSERT_TRUE(state.is_moving(true));
+  ASSERT_TRUE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS));
   EXPECT_EQ(state.remote_values.get_color_mode(), ColorMode::COLOR_TEMPERATURE);
 }
 
-// ---- Taking over and timing ----
+// ---- Color temperature ----
 
 TEST(LightMoveActions, ColorTemperatureUpIsWarmerAndDownIsColder) {
   ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
@@ -713,6 +713,8 @@ TEST(LightMoveActions, ColdWarmWhiteChannelsFollowTheColorTemperatureAndStop) {
     EXPECT_FLOAT_EQ(output.warm, warm);
   }
 }
+
+// ---- Taking over and timing ----
 
 // The move of 1 ms is over before loop() applies its end; a move the other way at once must not go on to the end
 TEST(LightMoveActions, MoveBackAfterTheTimeIsUpBeforeTheNextLoopDoesNotDim) {
@@ -919,7 +921,7 @@ TEST(LightMoveActions, MovesDuringAPendingTurnOnDoNotRampTheTurnOn) {
   EXPECT_FALSE(state.called_since_clear());
   EXPECT_FLOAT_EQ(state.remote_values.get_brightness(), 0.2f);
   EXPECT_FLOAT_EQ(state.remote_values.get_color_temperature(), 200.0f);
-  EXPECT_FALSE(state.is_moving(false));
+  EXPECT_FALSE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE));
 
   move_brightness(&state, true, 1000, 0.01f, 1.0f);
   EXPECT_FLOAT_EQ(state.remote_values.get_color_temperature(), 200.0f);
@@ -948,7 +950,7 @@ TEST(LightMoveActions, BrightnessMoveOverAColorTemperatureTransitionDoesNotJumpA
   ASSERT_GT(shown.get_cold_white(), 0.0f);
 
   move_brightness(&state, true, 2000, 0.01f, 1.0f);
-  ASSERT_TRUE(state.is_moving(true));
+  ASSERT_TRUE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS));
   // The dip of both channels halfway goes into the brightness: the output is the same, and the light can get to full
   const LightColorValues held = state.current_values;
   EXPECT_FLOAT_EQ(std::max(held.get_cold_white(), held.get_warm_white()), 1.0f);
@@ -977,6 +979,25 @@ TEST(LightMoveActions, BrightnessMoveOverAColorTemperatureTransitionDoesNotJumpA
   EXPECT_FLOAT_EQ(std::max(output.cold, output.warm), 1.0f);
 }
 
+// Between two color temperatures the stored one is not what the channels show, with a gamma table
+TEST(LightMoveActions, BrightnessMoveOverAColorTemperatureTransitionKeepsTheColorTemperatureShown) {
+  ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
+  LightState state(&output);
+  state.set_gamma_table(&production_gamma_table());
+  state.make_call().set_state(true).set_color_temperature(153.0f).set_transition_length(0).perform();
+  state.loop();
+  state.make_call().set_color_temperature(500.0f).set_transition_length(1000).perform();
+  for (int i = 0; i < 8; i++)
+    delay(40);
+  state.loop();
+  const LightColorValues shown = state.get_shown_values();
+  const float mireds = state.get_shown_color_temperature(shown, 153.0f, 500.0f);
+  ASSERT_GT(std::fabs(mireds - shown.get_color_temperature()), 5.0f);
+
+  move_brightness(&state, false, 2000, 0.01f, 1.0f);
+  EXPECT_NEAR(state.remote_values.get_color_temperature(), mireds, 0.5f);
+}
+
 // An interlocked light that still shows its color, on its way to white, is not a light with a color temperature yet
 TEST(LightMoveActions, ColorTemperatureMoveDuringAnRgbToWhiteTransitionDoesNothing) {
   InterlockedRgbwwOutput output;
@@ -991,13 +1012,13 @@ TEST(LightMoveActions, ColorTemperatureMoveDuringAnRgbToWhiteTransitionDoesNothi
   state.clear_called();
   move_color_temperature(&state, true, 1000);
   EXPECT_FALSE(state.called_since_clear());
-  EXPECT_FALSE(state.is_moving(false));
+  EXPECT_FALSE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE));
   EXPECT_FLOAT_EQ(state.remote_values.get_color_temperature(), 300.0f);
 
   state.make_call().set_color_temperature(300.0f).set_transition_length(20).perform();
   finish(state);
   move_color_temperature(&state, true, 1000);
-  EXPECT_TRUE(state.is_moving(false));
+  EXPECT_TRUE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE));
   EXPECT_FLOAT_EQ(state.remote_values.get_color_temperature(), 500.0f);
 }
 
@@ -1018,7 +1039,7 @@ TEST(LightMoveActions, ColorTemperatureMoveDuringTheFadeInOfAnInterlockedTransit
   ASSERT_LT(shown.get_state(), 1.0f);
 
   move_color_temperature(&state, true, 1000);
-  ASSERT_TRUE(state.is_moving(false));
+  ASSERT_TRUE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE));
   EXPECT_FLOAT_EQ(state.current_values.get_state(), 1.0f);
   EXPECT_FLOAT_EQ(state.current_values.get_brightness(), shown.get_brightness() * shown.get_state());
   EXPECT_FLOAT_EQ(state.remote_values.get_brightness(), shown.get_brightness() * shown.get_state());
@@ -1027,8 +1048,6 @@ TEST(LightMoveActions, ColorTemperatureMoveDuringTheFadeInOfAnInterlockedTransit
   EXPECT_FLOAT_EQ(state.remote_values.get_brightness(), shown.get_brightness() * shown.get_state());
 }
 
-// A change of white or of color brightness that runs when the move starts does not go on through the move's call,
-// which inherits the target
 // The mode shown still has color temperature while it fades out, so the move takes over and stays in it
 TEST(LightMoveActions, ColorTemperatureMoveDuringTheFadeOutOfAModeChangeStaysInTheShownMode) {
   for (float level : {1.0f, 0.5f}) {
@@ -1053,7 +1072,7 @@ TEST(LightMoveActions, ColorTemperatureMoveDuringTheFadeOutOfAModeChangeStaysInT
     ASSERT_LT(shown.get_state(), 1.0f);
 
     move_color_temperature(&state, true, 1000);
-    ASSERT_TRUE(state.is_moving(false));
+    ASSERT_TRUE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE));
     EXPECT_EQ(state.remote_values.get_color_mode(), ColorMode::COLD_WARM_WHITE);
     EXPECT_FLOAT_EQ(state.remote_values.get_warm_white(), level);
     EXPECT_FLOAT_EQ(state.current_values.get_state(), 1.0f);
@@ -1085,11 +1104,13 @@ TEST(LightMoveActions, ColorTemperatureMoveDuringAChangeToACompatibleModeStaysIn
   ASSERT_EQ(state.get_shown_values().get_color_mode(), ColorMode::COLOR_TEMPERATURE);
 
   move_color_temperature(&state, true, 1000);
-  ASSERT_TRUE(state.is_moving(false));
+  ASSERT_TRUE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE));
   EXPECT_EQ(state.remote_values.get_color_mode(), ColorMode::COLOR_TEMPERATURE);
   EXPECT_FLOAT_EQ(state.remote_values.get_color_temperature(), 500.0f);
 }
 
+// A change of white or of color brightness that runs when the move starts does not go on through the move's call,
+// which inherits the target
 TEST(LightMoveActions, ColorTemperatureMoveDuringALevelChangeHoldsTheShownLevel) {
   struct Level {
     const char *name;
@@ -1117,7 +1138,7 @@ TEST(LightMoveActions, ColorTemperatureMoveDuringALevelChangeHoldsTheShownLevel)
     ASSERT_LT(shown, 1.0f);
 
     move_color_temperature(&state, true, 1000);
-    ASSERT_TRUE(state.is_moving(false));
+    ASSERT_TRUE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE));
     EXPECT_FLOAT_EQ((state.remote_values.*level.get)(), shown);
     state.stop_move();
     EXPECT_FLOAT_EQ((state.remote_values.*level.get)(), shown);
@@ -1144,7 +1165,7 @@ TEST(LightMoveActions, BrightnessMoveDuringAColorTemperatureMoveHoldsTheColorTem
 
   move_brightness(&state, true, 1000, 0.01f, 1.0f);
   EXPECT_FLOAT_EQ(state.remote_values.get_color_temperature(), shown);
-  EXPECT_FALSE(state.is_moving(false));
+  EXPECT_FALSE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE));
   wait_a_little(state);
   EXPECT_FLOAT_EQ(mireds(state), shown);
   state.stop_move();
@@ -1402,11 +1423,11 @@ TEST(LightMoveActions, ColorTemperatureMoveDuringANormalTransitionEndsAtFullChan
   ASSERT_LT(std::max(state.get_shown_values().get_cold_white(), state.get_shown_values().get_warm_white()), 0.7f);
 
   move_color_temperature(&state, false, 100);  // back toward cold
-  ASSERT_TRUE(state.is_moving(false));
+  ASSERT_TRUE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE));
   EXPECT_FLOAT_EQ(std::max(state.remote_values.get_cold_white(), state.remote_values.get_warm_white()), 1.0f);
   // The channels follow the color temperature at full level on the way, not at the level of the dip
   wait_a_little(state);
-  ASSERT_TRUE(state.is_moving(false));
+  ASSERT_TRUE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE));
   EXPECT_FLOAT_EQ(std::max(output.cold, output.warm), 1.0f);
   finish(state);
   EXPECT_FLOAT_EQ(std::max(output.cold, output.warm), 1.0f);

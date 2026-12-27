@@ -163,7 +163,7 @@ void LightState::apply_effect_and_transformer_() {
 #ifdef USE_LIGHT_MOVE
       // The channels follow the color temperature; a straight line between their levels is dim halfway. A move of
       // brightness leaves the channels to the transition, which lerps them to the target.
-      if (this->move_ == LightCall::MOVE_COLOR_TEMPERATURE)
+      if (this->move_ == LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE)
         this->follow_color_temperature_();
 #endif
       this->output_->update_state(this);
@@ -187,14 +187,14 @@ void LightState::apply_effect_and_transformer_() {
 #ifdef USE_LIGHT_MOVE
       // Like Matter's MoveWithOnOff: a brightness move to 0% turns the light off at the end. A color temperature move
       // holds the brightness, so it never ends dark.
-      const bool move_ended_dark = this->move_ == LightCall::MOVE_BRIGHTNESS && this->current_values.is_on() &&
-                                   this->current_values.get_brightness() == 0.0f;
+      const bool move_ended_dark = this->move_ == LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS &&
+                                   this->current_values.is_on() && this->current_values.get_brightness() == 0.0f;
 #endif
       this->transformer_->stop();
       this->is_transformer_active_ = false;
       this->transformer_ = nullptr;
 #ifdef USE_LIGHT_MOVE
-      this->move_ = LightCall::MOVE_NONE;
+      this->move_ = LightMoveKind::LIGHT_MOVE_KIND_NONE;
       if (move_ended_dark) {
         // Before the listeners run, so a command of theirs is not overwritten
         this->make_call().set_state(false).set_transition_length(0).perform();
@@ -252,20 +252,20 @@ LightColorValues LightState::get_shown_values() {
   return this->transformer_->get_reached_values(this->current_values);
 }
 
-void LightState::perform_move(LightCall &call, const LightColorValues &start, bool brightness) {
+void LightState::perform_move(LightCall &call, const LightColorValues &start, LightMoveKind kind) {
   this->current_values = start;
-  call.move_ = brightness ? LightCall::MOVE_BRIGHTNESS : LightCall::MOVE_COLOR_TEMPERATURE;
+  call.move_ = kind;
   call.perform();
 }
 
 void LightState::stop_move() {
-  if (this->move_ == LightCall::MOVE_NONE)
+  if (this->move_ == LightMoveKind::LIGHT_MOVE_KIND_NONE)
     return;
   // Only the moved attribute is replayed: a call would renormalise mid-transition RGB
   const LightColorValues shown = this->get_shown_values();
   auto call = this->make_call();
   call.set_transition_length(0);
-  if (this->move_ == LightCall::MOVE_BRIGHTNESS) {
+  if (this->move_ == LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS) {
     // Brightness 0 is set too, or the light turns on later at the move's target
     if (shown.get_brightness() > 0.0f) {
       call.set_state(true).set_brightness(shown.get_brightness());
@@ -522,8 +522,8 @@ void LightState::stop_effect_() {
 
 #ifdef USE_LIGHT_MOVE
 void LightState::start_transition_(const LightColorValues &target, uint32_t length, bool set_remote_values,
-                                   uint8_t move) {
-  const bool moving = move != LightCall::MOVE_NONE;
+                                   LightMoveKind move) {
+  const bool moving = move != LightMoveKind::LIGHT_MOVE_KIND_NONE;
   this->move_ = move;
   // A light that was never on has no mode yet; a change from UNKNOWN would fade through off, and be published
   if (moving && this->current_values.get_color_mode() == ColorMode::UNKNOWN)
@@ -553,7 +553,7 @@ void LightState::start_flash_(const LightColorValues &target, uint32_t length, b
 
   this->transformer_ = make_unique<LightFlashTransformer>(*this);
 #ifdef USE_LIGHT_MOVE
-  this->move_ = LightCall::MOVE_NONE;
+  this->move_ = LightMoveKind::LIGHT_MOVE_KIND_NONE;
 #endif
   this->transformer_->setup(end_colors, target, length);
   this->set_transformer_remote_values_(target, set_remote_values);
@@ -565,7 +565,7 @@ void LightState::set_immediately_(const LightColorValues &target, bool set_remot
   this->is_transformer_active_ = false;
   this->transformer_ = nullptr;
 #ifdef USE_LIGHT_MOVE
-  this->move_ = LightCall::MOVE_NONE;
+  this->move_ = LightMoveKind::LIGHT_MOVE_KIND_NONE;
 #endif
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
   this->transition_publish_enabled_ = false;

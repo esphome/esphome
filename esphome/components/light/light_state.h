@@ -111,9 +111,9 @@ class LightState : public EntityBase, public Component {
 #ifdef USE_LIGHT_MOVE
   /// The values shown now; differs from current_values during an addressable light's own transition.
   LightColorValues get_shown_values();
-  /// Perform `call` (a transition) as a linear move from `start`, usually get_shown_values(). `brightness` says which
-  /// attribute it moves, brightness or color temperature; stop_move() freezes only that one.
-  void perform_move(LightCall &call, const LightColorValues &start, bool brightness);
+  /// Perform `call` (a transition) as a linear move from `start`, usually get_shown_values(). `kind` is the
+  /// attribute it moves; stop_move() freezes only that one.
+  void perform_move(LightCall &call, const LightColorValues &start, LightMoveKind kind);
   /// The color temperature `values` show. A light on cold/warm white channels without native color temperature can have
   /// its channels set directly, and then they carry the color temperature, not values.get_color_temperature(): it is
   /// derived from their (gamma-corrected) mix, the inverse of the color temperature to channels formula. Falls back to
@@ -128,10 +128,8 @@ class LightState : public EntityBase, public Component {
   }
   /// Freeze a running move's attribute where it is; does nothing when no move runs.
   void stop_move();
-  /// Whether a move of brightness (true) or of color temperature (false) is running.
-  bool is_moving(bool brightness) const {
-    return this->move_ == (brightness ? LightCall::MOVE_BRIGHTNESS : LightCall::MOVE_COLOR_TEMPERATURE);
-  }
+  /// Whether a move of this kind is running.
+  bool is_moving(LightMoveKind kind) const { return this->move_ == kind; }
 #endif
 
   /// The cold and warm white levels for a color temperature: the stronger one at full level, gamma-uncorrected like
@@ -398,8 +396,7 @@ class LightState : public EntityBase, public Component {
   void stop_effect_();
   /// Internal method to start a transition to the target color with the given length.
 #ifdef USE_LIGHT_MOVE
-  /// `move` is a LightCall::MoveKind.
-  void start_transition_(const LightColorValues &target, uint32_t length, bool set_remote_values, uint8_t move);
+  void start_transition_(const LightColorValues &target, uint32_t length, bool set_remote_values, LightMoveKind move);
 #else
   void start_transition_(const LightColorValues &target, uint32_t length, bool set_remote_values);
 #endif
@@ -513,8 +510,8 @@ class LightState : public EntityBase, public Component {
   bool is_transformer_active_ : 1 {false};
   bool called_ : 1 {false};  // see called_since_clear()
 #ifdef USE_LIGHT_MOVE
-  /// The running move, a LightCall::MoveKind
-  uint8_t move_ : 2 {LightCall::MOVE_NONE};
+  /// The running move
+  LightMoveKind move_ : 2 {LightMoveKind::LIGHT_MOVE_KIND_NONE};
 #endif
   /// Whether this light persists its state to preferences at all.
   bool save_enabled_ : 1 {false};

@@ -45,7 +45,7 @@ ESPHOME_LOG_TAG(TAG, "light");
 
 // `start` is what is shown now; remote_values already holds a running transition's target. `from` and `target` are
 // on a scale of `full_range` that takes full_range_ms to cross.
-static void move_to(LightState *state, LightCall &call, const LightColorValues &start, bool brightness, float from,
+static void move_to(LightState *state, LightCall &call, const LightColorValues &start, LightMoveKind kind, float from,
                     float target, float full_range, int32_t full_range_ms) {
   if (full_range_ms <= 0) {
     ESP_LOGD(TAG, "'%s': light.move with a duration of %d ms changes at once", LOG_STR_ARG(state->get_log_name()),
@@ -56,7 +56,7 @@ static void move_to(LightState *state, LightCall &call, const LightColorValues &
   // At least 1 ms, so the call makes a transition that stop_move() can freeze
   const auto length = static_cast<uint32_t>(std::fabs(target - from) / full_range * static_cast<float>(full_range_ms));
   call.set_transition_length(std::max<uint32_t>(length, 1));
-  state->perform_move(call, start, brightness);
+  state->perform_move(call, start, kind);
 }
 
 void move_brightness(LightState *state, bool up, int32_t full_range_ms, float min_brightness, float max_brightness) {
@@ -95,12 +95,12 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
   float target = up ? max_brightness : min_brightness;
   if (up ? from >= target : from <= target) {
     // Already at this limit: a move the other way must not go on
-    if (state->is_moving(true)) {
+    if (state->is_moving(LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS)) {
       state->stop_move();
       return;
     }
     // A color temperature move holds the brightness: nothing fades, and it runs on
-    if (!state->is_transitioning() || state->is_moving(false))
+    if (!state->is_transitioning() || state->is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE))
       return;
     // Hold a fade the other way where it is, as a move light.stop can end
     target = from;
@@ -116,7 +116,10 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
     // The shown mode, or a hint of 0 or a compatible mode lets the call keep the transition's target mode
     call.set_color_mode(mode);
     if ((mode & ColorCapability::COLOR_TEMPERATURE) || (mode & ColorCapability::COLD_WARM_WHITE)) {
-      call.set_color_temperature(start.get_color_temperature());
+      // The one the channels show: between two color temperatures the stored one is another
+      auto traits = state->get_traits();
+      call.set_color_temperature(
+          state->get_shown_color_temperature(start, traits.get_min_mireds(), traits.get_max_mireds()));
       if (!(mode & ColorCapability::COLOR_TEMPERATURE))
         call.set_cold_white(start.get_cold_white()).set_warm_white(start.get_warm_white());
     }
@@ -128,7 +131,7 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
   // Saved when it ends or stops, so a reset on the way does not restore on at 0%
   if (target == 0.0f && full_range_ms > 0)
     call.set_save(false);
-  move_to(state, call, start, true, from, target, 1.0f, full_range_ms);
+  move_to(state, call, start, LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS, from, target, 1.0f, full_range_ms);
 }
 
 void move_color_temperature(LightState *state, bool up, int32_t full_range_ms) {
@@ -162,7 +165,7 @@ void move_color_temperature(LightState *state, bool up, int32_t full_range_ms) {
   start.set_brightness(start.get_brightness() * start.get_state());
   start.set_state(true);
   if (up ? from >= target : from <= target) {
-    if (state->is_moving(false))
+    if (state->is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE))
       state->stop_move();
     return;
   }
@@ -195,7 +198,8 @@ void move_color_temperature(LightState *state, bool up, int32_t full_range_ms) {
       call.set_color_mode(mode).set_cold_white(cold_white * scale).set_warm_white(warm_white * scale);
     }
   }
-  move_to(state, call, start, false, from, target, max_mireds - min_mireds, full_range_ms);
+  move_to(state, call, start, LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE, from, target, max_mireds - min_mireds,
+          full_range_ms);
 }
 #endif
 
