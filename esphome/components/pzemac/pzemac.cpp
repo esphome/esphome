@@ -83,9 +83,8 @@ void PZEMAC::on_read_input_registers(uint16_t start_address, std::span<const uin
   // The frequency check follows section 1.5.1; a 0 Hz frame is outside that specified range.
   // The manual does not specify an all-zero measurement frame as a power-loss indication.
   if (raw_voltage > PZEM_MAX_VOLTAGE || raw_current > PZEM_MAX_CURRENT || raw_active_power > PZEM_MAX_ACTIVE_POWER ||
-      raw_active_energy > PZEM_MAX_ACTIVE_ENERGY || raw_frequency < PZEM_MIN_FREQUENCY ||
-      raw_frequency > PZEM_MAX_FREQUENCY || raw_power_factor > PZEM_MAX_POWER_FACTOR ||
-      (raw_alarm != 0 && raw_alarm != 0xFFFF)) {
+      raw_frequency < PZEM_MIN_FREQUENCY || raw_frequency > PZEM_MAX_FREQUENCY ||
+      raw_power_factor > PZEM_MAX_POWER_FACTOR || (raw_alarm != 0 && raw_alarm != 0xFFFF)) {
     if (this->warn_read_failure_(LOG_STR("Ignoring implausible measurement response"))) {
       ESP_LOGD(TAG, "PZEM AC Addr 0x%02X: Raw V=%u I=%" PRIu32 " P=%" PRIu32 " E=%" PRIu32 " F=%u PF=%u alarm=0x%04X",
                this->address_, raw_voltage, raw_current, raw_active_power, raw_active_energy, raw_frequency,
@@ -94,7 +93,13 @@ void PZEMAC::on_read_input_registers(uint16_t start_address, std::span<const uin
     return;
   }
 
-  this->status_clear_warning();
+  // The manual does not say the counter stops at its range, so energy past it drops only the energy reading
+  const bool energy_plausible = raw_active_energy <= PZEM_MAX_ACTIVE_ENERGY;
+  if (energy_plausible) {
+    this->status_clear_warning();
+  } else if (this->warn_read_failure_(LOG_STR("Ignoring implausible energy reading"))) {
+    ESP_LOGD(TAG, "PZEM AC Addr 0x%02X: Raw E=%" PRIu32, this->address_, raw_active_energy);
+  }
 
   float voltage = raw_voltage / 10.0f;
   float current = raw_current / 1000.0f;
@@ -108,7 +113,8 @@ void PZEMAC::on_read_input_registers(uint16_t start_address, std::span<const uin
   PUBLISH_STATE(this->voltage_sensor_, voltage);
   PUBLISH_STATE(this->current_sensor_, current);
   PUBLISH_STATE(this->power_sensor_, active_power);
-  PUBLISH_STATE(this->energy_sensor_, active_energy);
+  if (energy_plausible)
+    PUBLISH_STATE(this->energy_sensor_, active_energy);
   PUBLISH_STATE(this->frequency_sensor_, frequency);
   PUBLISH_STATE(this->power_factor_sensor_, power_factor);
 }

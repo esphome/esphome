@@ -53,8 +53,7 @@ TEST(PZEMACTest, AcceptsReadingsAtPlausibilityLimits) {
 
 TEST(PZEMACTest, RejectsReadingsPastPlausibilityLimits) {
   const BoundaryCase cases[] = {
-      {0, 4501, 1}, {1, 100001, 2}, {3, 450001, 2}, {5, 9999991, 2}, {5, 0xFFFFFFFF, 2},
-      {7, 449, 1},  {7, 651, 1},    {8, 101, 1},    {9, 1, 1},
+      {0, 4501, 1}, {1, 100001, 2}, {3, 450001, 2}, {7, 449, 1}, {7, 651, 1}, {8, 101, 1}, {9, 1, 1},
   };
   for (const auto &test_case : cases) {
     SCOPED_TRACE(::testing::Message() << "register " << test_case.reg << ", raw value " << test_case.raw_value);
@@ -62,6 +61,20 @@ TEST(PZEMACTest, RejectsReadingsPastPlausibilityLimits) {
     h.poll_ok();
     h.meter.on_read_input_registers(0, frame_with(test_case), std::nullopt);
     h.expect_updates(1, 1);
+    EXPECT_TRUE(h.meter.status_has_warning());
+    h.expect_valid_readings();
+  }
+}
+
+// Energy past the meter's range drops only the energy reading; the counter may run on past it
+TEST(PZEMACTest, ImplausibleEnergyKeepsOtherReadings) {
+  const BoundaryCase cases[] = {{5, 9999991, 2}, {5, 9999999, 2}, {5, 0xFFFFFFFF, 2}};
+  for (const auto &test_case : cases) {
+    SCOPED_TRACE(::testing::Message() << "raw energy " << test_case.raw_value);
+    Harness h;
+    h.poll_ok();
+    h.meter.on_read_input_registers(0, frame_with(test_case), std::nullopt);
+    h.expect_updates(2, 1);
     EXPECT_TRUE(h.meter.status_has_warning());
     h.expect_valid_readings();
   }
