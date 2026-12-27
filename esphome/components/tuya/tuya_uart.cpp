@@ -970,6 +970,14 @@ void TuyaUART::process_command_queue_() {
   }
   if (!this->command_queue_.empty()) {
     this->reader_.drop_kept();
+    if (this->send_only_) {
+      // No reply is waited for: the command leaves the queue before it is written, so a write made while it is
+      // written (a UART debug action, for instance) can neither merge into its payload nor reach the queue head
+      TuyaCommand command = std::move(this->command_queue_.front());
+      this->command_queue_.erase(this->command_queue_.begin());
+      this->send_raw_command_(command);
+      return;
+    }
     this->send_raw_command_(command_queue_.front());
     if (!this->expected_response_.has_value())
       this->command_queue_.erase(command_queue_.begin());
