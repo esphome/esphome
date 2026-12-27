@@ -273,6 +273,7 @@ class LightTransitionOutput : public ::testing::TestWithParam<TransitionCase> {}
 TEST_P(LightTransitionOutput, MatchesTheReferenceValues) {
   const auto &param = GetParam();
   SteppedTransition transformer;
+  ASSERT_TRUE(transformer.can_reuse());
   transformer.setup(make_values({ColorMode::RGB, 1.0f, 1.0f, 0.5f, 200.0f}),
                     make_values({ColorMode::COLOR_TEMPERATURE, 1.0f, 0.6f, 1.0f, 300.0f}), 1000);
   transformer.apply_at(750);
