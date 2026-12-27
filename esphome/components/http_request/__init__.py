@@ -103,8 +103,7 @@ WATCHDOG_TIMEOUT_MULTIPLIER = 3
 WATCHDOG_TIMEOUT_MARGIN_MS = 1000
 # libretiny::WDT_TIMEOUT_MS, the hardware watchdog arch_init() arms
 LIBRETINY_WDT_TIMEOUT_MS = 10000
-# The longest watchdog period that BK72xx (16-bit register) and LN882x (LibreTiny's
-# conversion overflows above twice this) can hold
+# libretiny::WDT_MAX_MS, the longest watchdog period BK72xx and LN882x can hold
 LIBRETINY_WDT_MAX_MS = 0xFFFF
 
 
