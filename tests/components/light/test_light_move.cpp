@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "esphome/components/light/addressable_light.h"
+#include "esphome/components/light/automation.h"
 #include "esphome/components/light/base_light_effects.h"
 #include "esphome/components/light/light_output.h"
 #include "esphome/components/light/light_state.h"
@@ -461,6 +462,37 @@ TEST(LightMove, ShownValuesOfAnAddressableColorTransitionFollowTheLeds) {
     state.loop();
     state.loop();
     EXPECT_NEAR(strip.drawn_color().red * state.current_values.get_brightness(), drawn.red, 6.0f);
+  }
+}
+
+// Halfway between two colors both are dim; the move must not keep that dip as the color brightness
+TEST(LightMove, MoveDuringAnAddressableColorTransitionKeepsTheColorBrightness) {
+  for (float color_brightness : {1.0f, 0.5f}) {
+    for (float from_brightness : {0.3f, 0.9f}) {
+      SCOPED_TRACE(::testing::Message() << color_brightness << " from " << from_brightness);
+      BufferedStrip strip;
+      LightState state(&strip);
+      strip.setup_state(&state);
+      state.make_call()
+          .set_state(true)
+          .set_brightness(from_brightness)
+          .set_color_brightness(color_brightness)
+          .set_rgb(1.0f, 0.0f, 0.0f)
+          .set_transition_length(0)
+          .perform();
+      state.loop();
+      state.make_call().set_brightness(0.9f).set_rgb(0.0f, 0.0f, 1.0f).set_transition_length(1000).perform();
+      for (int i = 0; i < 12; i++)
+        wait_a_little(state);
+      ASSERT_TRUE(state.is_transitioning());
+      ASSERT_GT(strip.drawn_color().red, 10);
+      ASSERT_GT(strip.drawn_color().blue, 10);
+
+      move_brightness(&state, true, 100, 0.01f, 1.0f);
+      EXPECT_NEAR(state.remote_values.get_color_brightness(), color_brightness, 0.001f);
+      finish(state);
+      EXPECT_NEAR(strip.drawn_color().blue, color_brightness * 255.0f, 3.0f);
+    }
   }
 }
 

@@ -226,7 +226,11 @@ LightColorValues AddressableLightTransformer::get_reached_values(const LightColo
   end.as_rgbw(&to[0], &to[1], &to[2], &to[3]);
   for (uint8_t i = 0; i < 4; i++)
     level[i] = std::lerp(from[i], to[i], progress) / brightness;
-  const float color_brightness = std::max({level[0], level[1], level[2]});
+  // Averaged by brightness, so halfway between two colors the dip stays in RGB: a move holds the color brightness
+  const float color_brightness =
+      std::lerp(start.get_state() * start.get_brightness() * start.get_color_brightness(),
+                end.get_state() * end.get_brightness() * end.get_color_brightness(), progress) /
+      brightness;
   reached.set_color_brightness(color_brightness);
   if (color_brightness > 0.0f) {
     reached.set_red(level[0] / color_brightness);
