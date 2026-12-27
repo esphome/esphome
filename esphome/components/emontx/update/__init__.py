@@ -6,28 +6,18 @@ import esphome.codegen as cg
 from esphome.components import uart, update
 from esphome.components.const import CONF_SHA256
 from esphome.components.http_request import (
-    CONF_BUFFER_SIZE_TX,
-    CONF_FOLLOW_REDIRECTS,
     CONF_HTTP_REQUEST_ID,
-    CONF_REDIRECT_LIMIT,
-    DOMAIN as HTTP_REQUEST_DOMAIN,
     HttpRequestComponent,
+    http_request_settings,
 )
 import esphome.config_validation as cv
-from esphome.const import (
-    CONF_DEBUG,
-    CONF_ID,
-    CONF_SOURCE,
-    CONF_TX_PIN,
-    CONF_UART_ID,
-    CONF_URL,
-)
+from esphome.const import CONF_ID, CONF_SOURCE, CONF_UART_ID, CONF_URL
 from esphome.core import ID
 from esphome.cpp_generator import MockObj, TemplateArgsType
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
-from .. import CONF_EMONTX_ID, DOMAIN as EMONTX_DOMAIN, EmonTx, emontx_ns
+from .. import CONF_EMONTX_ID, EmonTx, emontx_ns
 
 AUTO_LOAD = ["sha256"]
 DEPENDENCIES = ["emontx", "http_request"]
@@ -63,35 +53,32 @@ CONFIG_SCHEMA = cv.All(
 
 
 def final_validate(config: ConfigType) -> None:
-    full_config = fv.full_config.get()
-    emontx_conf = full_config[EMONTX_DOMAIN]
-    for uart_conf in full_config[uart.DOMAIN]:
-        if uart_conf[CONF_ID] != emontx_conf[CONF_UART_ID]:
-            continue
-        # The hub only needs RX; entering the bootloader and every SAM-BA command need TX
-        if CONF_TX_PIN not in uart_conf:
-            raise cv.Invalid(
-                "Platform emontx of update requires 'tx_pin' on the UART of the emonTx.",
-                path=[CONF_EMONTX_ID],
-            )
-        # The flash runs on a task, and the UART debugger is only safe on the main loop
-        if CONF_DEBUG in uart_conf:
-            raise cv.Invalid(
-                "Platform emontx of update cannot be used with 'debug' on the UART of the emonTx: "
-                "the firmware is flashed from a task, where the UART debugger must not run. "
-                "Please remove 'debug' from that uart configuration.",
-                path=[CONF_EMONTX_ID],
-            )
-        break
-    else:
+    emontx_conf = fv.get_declaring_config(config[CONF_EMONTX_ID])
+    uart_settings = uart.hardware_uart_settings(emontx_conf[CONF_UART_ID])
+    if uart_settings is None:
         # A USB UART keeps its buffers for the main loop alone
         raise cv.Invalid(
             "Platform emontx of update requires the emonTx on a hardware UART.",
             path=[CONF_EMONTX_ID],
         )
+    # The hub only needs RX; entering the bootloader and every SAM-BA command need TX
+    if not uart_settings.has_tx_pin:
+        raise cv.Invalid(
+            "Platform emontx of update requires 'tx_pin' on the UART of the emonTx.",
+            path=[CONF_EMONTX_ID],
+        )
+    # The flash runs on a task, and the UART debugger is only safe on the main loop
+    if uart_settings.has_debug:
+        raise cv.Invalid(
+            "Platform emontx of update cannot be used with 'debug' on the UART of the emonTx: "
+            "the firmware is flashed from a task, where the UART debugger must not run. "
+            "Please remove 'debug' from that uart configuration.",
+            path=[CONF_EMONTX_ID],
+        )
 
-    http_request_conf = full_config[HTTP_REQUEST_DOMAIN]
-    current_buffer_size = http_request_conf[CONF_BUFFER_SIZE_TX]
+    # http_request is a dependency, and buffer_size_tx is always set on ESP32
+    http_settings = http_request_settings()
+    current_buffer_size = http_settings.buffer_size_tx
     if current_buffer_size < MINIMUM_HTTP_BUFFER_SIZE_TX:
         raise cv.Invalid(
             f"Platform emontx of update requires http_request to have "
@@ -101,14 +88,14 @@ def final_validate(config: ConfigType) -> None:
             f"Please add 'buffer_size_tx: {MINIMUM_HTTP_BUFFER_SIZE_TX}' to your http_request configuration.",
             path=[CONF_HTTP_REQUEST_ID],
         )
-    if not http_request_conf[CONF_FOLLOW_REDIRECTS]:
+    if not http_settings.follow_redirects:
         raise cv.Invalid(
             "Platform emontx of update requires http_request to have "
             "follow_redirects enabled: a GitHub release download redirects twice. "
             "Please add 'follow_redirects: true' to your http_request configuration.",
             path=[CONF_HTTP_REQUEST_ID],
         )
-    current_redirect_limit = http_request_conf[CONF_REDIRECT_LIMIT]
+    current_redirect_limit = http_settings.redirect_limit
     if current_redirect_limit < MINIMUM_HTTP_REDIRECT_LIMIT:
         raise cv.Invalid(
             f"Platform emontx of update requires http_request to have "

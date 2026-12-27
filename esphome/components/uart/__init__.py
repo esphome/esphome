@@ -945,6 +945,30 @@ def is_multi_client(uart_id: ID) -> bool:
     return any(str(uart) == str(uart_id) for uart in _get_data().multi_client)
 
 
+@dataclass(frozen=True)
+class HardwareUARTSettings:
+    """Settings of a UART declared under uart:, as hardware_uart_settings() returns them."""
+
+    rx_buffer_size: int
+    has_tx_pin: bool
+    has_debug: bool
+
+
+def hardware_uart_settings(uart_id: ID) -> HardwareUARTSettings | None:
+    """Return the settings of the UART declared under uart: as uart_id, for final validation.
+
+    None when uart_id is declared elsewhere, such as a USB UART channel.
+    """
+    for conf in fv.full_config.get().get(DOMAIN) or []:
+        if conf[CONF_ID] == uart_id:
+            return HardwareUARTSettings(
+                rx_buffer_size=conf[CONF_RX_BUFFER_SIZE],
+                has_tx_pin=CONF_TX_PIN in conf,
+                has_debug=CONF_DEBUG in conf,
+            )
+    return None
+
+
 class Framing(Enum):
     """Data bits, parity and stop bits of a UART, for final_validate_device_schema(framing=...)."""
 
