@@ -2,6 +2,7 @@
 #include "../fake_device.h"
 
 #include "esphome/components/homematicip/switch/homematicip_switch.h"
+#include "esphome/components/logger/logger.h"
 
 namespace esphome::homematicip::testing {
 
@@ -413,6 +414,20 @@ TEST_F(HomematicIPTest, DoesNotReplyTooLate) {
   this->run_(10);
   for (const Bytes &packet : this->radio_.sent)
     EXPECT_NE(packet.size(), 6u);
+}
+
+TEST_F(HomematicIPTest, WarnsWhenTheMainLoopIsTooSlowToReply) {
+  this->pair_();
+  this->switch_.switch_by_hand(true);
+  while (!HighFrequencyLoopRequester::is_high_frequency())  // Until a reply is due
+    this->run_(1);
+  delay(20);
+  const uint32_t baud_rate = logger::global_logger->get_baud_rate();
+  logger::global_logger->set_baud_rate(115200);
+  ::testing::internal::CaptureStdout();
+  this->run_(1);
+  EXPECT_NE(::testing::internal::GetCapturedStdout().find("No reply sent in time"), std::string::npos);
+  logger::global_logger->set_baud_rate(baud_rate);
 }
 
 TEST_F(HomematicIPTest, RecordedFramesSentAgainAreIgnored) {

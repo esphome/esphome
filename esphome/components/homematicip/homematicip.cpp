@@ -389,9 +389,12 @@ void HomematicIP::continue_exchange_(uint32_t now) {
 void HomematicIP::loop() {
   const uint32_t now = App.get_loop_component_start_time();
   if (this->reply_.has_value()) {
-    if (reached(now, this->reply_at_ + REPLY_WINDOW_MS) ||
-        (reached(now, this->reply_at_) && this->send_(*this->reply_)))
+    if (reached(now, this->reply_at_ + REPLY_WINDOW_MS)) {
+      ESP_LOGW(TAG, "No reply sent in time, as the main loop or the radio was busy, or the airtime used up");
       this->reply_.reset();
+    } else if (reached(now, this->reply_at_) && this->send_(*this->reply_)) {
+      this->reply_.reset();
+    }
   } else {
     this->continue_exchange_(now);
   }
