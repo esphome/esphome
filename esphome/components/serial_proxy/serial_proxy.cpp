@@ -685,8 +685,9 @@ SerialProxyResult SerialProxy::serial_proxy_request(api::APIConnection *api_conn
         return SerialProxyResult::SERIAL_PROXY_RESULT_OK;
       }
       this->end_session_();
-      // Before setup(), disable_loop() would mark this component done and setup() would never run
-      if (!this->is_ready()) {
+      // Before setup(), disable_loop() would mark this component done and setup() would never run.
+      // end_session_() logs, and a log callback may have subscribed the next client, which needs the loop.
+      if (!this->is_ready() || this->api_connection_ != nullptr) {
         return SerialProxyResult::SERIAL_PROXY_RESULT_OK;
       }
 #ifdef USE_SERIAL_PROXY_TAP

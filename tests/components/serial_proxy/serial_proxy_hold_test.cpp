@@ -4,9 +4,11 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <utility>
 #include <vector>
 
+#include "esphome/components/logger/logger.h"
 #include "esphome/components/serial_proxy/serial_proxy.h"
 #include "esphome/components/uart/uart_component.h"
 #include "esphome/core/application.h"
@@ -63,7 +65,8 @@ class TestTap : public SerialProxyTap {
 };
 
 // Only compared, never dereferenced on the paths tested here
-api::APIConnection *const FAKE_CLIENT = reinterpret_cast<api::APIConnection *>(0x1);  // NOLINT
+api::APIConnection *const FAKE_CLIENT = reinterpret_cast<api::APIConnection *>(0x1);   // NOLINT
+api::APIConnection *const OTHER_CLIENT = reinterpret_cast<api::APIConnection *>(0x2);  // NOLINT
 
 class SerialProxyHoldTest : public ::testing::Test {
  protected:
@@ -233,6 +236,31 @@ TEST_F(SerialProxyHoldTest, UnsubscribeBeforeSetupKeepsSetupPending) {
   EXPECT_FALSE(fresh.try_hold("test"));
   fresh.call();  // setup() still runs
   EXPECT_TRUE(fresh.try_hold("test"));
+}
+
+TEST_F(SerialProxyHoldTest, ClientSubscribedWhileSessionEndsKeepsTheLoop) {
+  TestTap tap;
+  tap.needs_port = false;  // only the subscriber can keep the loop running
+  this->proxy_.set_tap(&tap);
+  ASSERT_EQ(this->proxy_.serial_proxy_request(FAKE_CLIENT, api::enums::SERIAL_PROXY_REQUEST_TYPE_SUBSCRIBE),
+            SerialProxyResult::SERIAL_PROXY_RESULT_OK);
+  // A mode other than RAW makes the end of the session log
+  ASSERT_EQ(this->proxy_.set_mode_from_client(FAKE_CLIENT, api::enums::SERIAL_PROXY_MODE_PROTOCOL),
+            SerialProxyResult::SERIAL_PROXY_RESULT_OK);
+  logger::Logger *previous = logger::global_logger;
+  logger::Logger logger{0};
+  logger.pre_setup();
+  logger.set_log_level(ESPHOME_LOG_LEVEL_DEBUG);
+  // A log callback subscribes the next client while the session ends
+  logger.add_log_callback([this](uint8_t, const char *, const char *message, size_t len) {
+    if (std::string(message, len).find("Session ended") != std::string::npos) {
+      this->proxy_.serial_proxy_request(OTHER_CLIENT, api::enums::SERIAL_PROXY_REQUEST_TYPE_SUBSCRIBE);
+    }
+  });
+  this->proxy_.serial_proxy_request(FAKE_CLIENT, api::enums::SERIAL_PROXY_REQUEST_TYPE_UNSUBSCRIBE);
+  logger::global_logger = previous;
+  EXPECT_EQ(this->proxy_.get_api_connection(), OTHER_CLIENT);
+  EXPECT_TRUE(this->proxy_.is_in_loop_state());
 }
 
 }  // namespace esphome::serial_proxy::testing
