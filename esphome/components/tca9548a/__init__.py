@@ -58,7 +58,16 @@ async def _add_frequency(root_bus_id: ID, frequency: int) -> None:
 
 _FREQUENCY = cv.All(cv.frequency, cv.Range(min=0, min_included=False))
 
-CONFIG_SCHEMA = (
+
+def _inherit_bus_settings(config: ConfigType) -> ConfigType:
+    """A port without a frequency runs at the multiplexer's, else at that of the bus the multiplexer is on."""
+    for channel in config[CONF_CHANNELS]:
+        i2c.inherit_settings(channel[CONF_BUS_ID], config[CONF_ID])
+    i2c.inherit_settings(config[CONF_ID], config[CONF_I2C_ID])
+    return config
+
+
+CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(TCA9548AComponent),
@@ -73,7 +82,8 @@ CONFIG_SCHEMA = (
         }
     )
     .extend(i2c.i2c_device_schema(0x70))
-    .extend(cv.COMPONENT_SCHEMA)
+    .extend(cv.COMPONENT_SCHEMA),
+    _inherit_bus_settings,
 )
 
 

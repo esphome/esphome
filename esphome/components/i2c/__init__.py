@@ -1,4 +1,5 @@
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
+from dataclasses import dataclass, field
 import logging
 import re
 import sys
@@ -54,7 +55,13 @@ from esphome.const import (
     PLATFORM_RP2,
     PlatformFramework,
 )
-from esphome.core import CORE, ID, CoroPriority, coroutine_with_priority
+from esphome.core import (
+    CORE,
+    ID,
+    CoroPriority,
+    core_data_accessor,
+    coroutine_with_priority,
+)
 from esphome.cpp_generator import MockObj
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -476,6 +483,54 @@ def new_i2c_component(
     return cg.new_bus_component(register_i2c_device, config, *args)
 
 
+@dataclass
+class I2CData:
+    # (ID, the ID whose bus settings apply when the first one sets none), in the order they were declared.
+    settings_sources: list[tuple[ID, ID]] = field(default_factory=list)
+
+
+_get_data = core_data_accessor(DOMAIN, I2CData)
+
+
+def inherit_settings(bus_id: ID, source_id: ID) -> None:
+    """Check the devices on a bus against the settings of source_id where the bus has none of its own.
+
+    For a bus behind another one, such as a multiplexer port. source_id is a bus, or a component
+    that sets a default for its buses and inherits in turn. Call it from CONFIG_SCHEMA: the
+    devices' final validation can run before that of the caller.
+    """
+    _get_data().settings_sources.append((bus_id, source_id))
+
+
+def _setting_owner(bus_id: ID, key: str) -> ID:
+    """Return the first ID that sets key, from bus_id through the ones it inherits from, or the last of them."""
+    # By name: a generated id is named only after the schemas ran.
+    sources = {str(bus): source for bus, source in _get_data().settings_sources}
+    full_config = fv.full_config.get()
+    # pop() ends the walk on a loop.
+    while (source := sources.pop(str(bus_id), None)) is not None:
+        path = full_config.get_path_for_id(bus_id)[:-1]
+        if key in full_config.get_config_for_path(path):
+            break
+        bus_id = source
+    return bus_id
+
+
+def _bus_settings_schema(
+    limits: dict[str, Callable[[Any], Any]],
+) -> Callable[[ID], ID]:
+    """Check each limit where the setting that applies to the bus is written."""
+
+    def validator(bus_id: ID) -> ID:
+        for key, limit in limits.items():
+            fv.id_declaration_match_schema({cv.Required(key): limit})(
+                _setting_owner(bus_id, key)
+            )
+        return bus_id
+
+    return validator
+
+
 def final_validate_device_schema(
     name: str,
     *,
@@ -484,9 +539,9 @@ def final_validate_device_schema(
     min_timeout: Any = None,
     max_timeout: Any = None,
 ) -> cv.Schema:
-    hub_schema = {}
+    limits: dict[str, Callable[[Any], Any]] = {}
     if (min_frequency is not None) and (max_frequency is not None):
-        hub_schema[cv.Required(CONF_FREQUENCY)] = cv.Range(
+        limits[CONF_FREQUENCY] = cv.Range(
             min=cv.frequency(min_frequency),
             min_included=True,
             max=cv.frequency(max_frequency),
@@ -494,20 +549,20 @@ def final_validate_device_schema(
             msg=f"Component {name} requires a frequency between {min_frequency} and {max_frequency} for the I2C bus",
         )
     elif min_frequency is not None:
-        hub_schema[cv.Required(CONF_FREQUENCY)] = cv.Range(
+        limits[CONF_FREQUENCY] = cv.Range(
             min=cv.frequency(min_frequency),
             min_included=True,
             msg=f"Component {name} requires a minimum frequency of {min_frequency} for the I2C bus",
         )
     elif max_frequency is not None:
-        hub_schema[cv.Required(CONF_FREQUENCY)] = cv.Range(
+        limits[CONF_FREQUENCY] = cv.Range(
             max=cv.frequency(max_frequency),
             max_included=True,
             msg=f"Component {name} cannot be used with a frequency of over {max_frequency} for the I2C bus",
         )
 
     if (min_timeout is not None) and (max_timeout is not None):
-        hub_schema[cv.Required(CONF_TIMEOUT)] = cv.Range(
+        limits[CONF_TIMEOUT] = cv.Range(
             min=cv.time_period(min_timeout),
             min_included=True,
             max=cv.time_period(max_timeout),
@@ -515,20 +570,20 @@ def final_validate_device_schema(
             msg=f"Component {name} requires a timeout between {min_timeout} and {max_timeout} for the I2C bus",
         )
     elif min_timeout is not None:
-        hub_schema[cv.Required(CONF_TIMEOUT)] = cv.Range(
+        limits[CONF_TIMEOUT] = cv.Range(
             min=cv.time_period(min_timeout),
             min_included=True,
             msg=f"Component {name} requires a minimum timeout of {min_timeout} for the I2C bus",
         )
     elif max_timeout is not None:
-        hub_schema[cv.Required(CONF_TIMEOUT)] = cv.Range(
+        limits[CONF_TIMEOUT] = cv.Range(
             max=cv.time_period(max_timeout),
             max_included=True,
             msg=f"Component {name} cannot be used with a timeout of over {max_timeout} for the I2C bus",
         )
 
     return cv.Schema(
-        {cv.Required(CONF_I2C_ID): fv.id_declaration_match_schema(hub_schema)},
+        {cv.Required(CONF_I2C_ID): _bus_settings_schema(limits)},
         extra=cv.ALLOW_EXTRA,
     )
 
