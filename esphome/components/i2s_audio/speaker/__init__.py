@@ -124,7 +124,7 @@ def _max_primary_sample_rate(config: ConfigType) -> int:
 
     MCLK is the sample rate times mclk_multiple. ESP-IDF needs the source clock above 1.99 times MCLK, and runs the
     APLL at twice MCLK, up to 125 MHz. ESP32-P4 is taken to be production silicon (rev3), whose source clock
-    is 160 MHz.
+    is 160 MHz; engineering samples (pre-rev3) default to the 40 MHz crystal, so their real limit is lower.
     """
     variant = esp32.get_esp32_variant()
     multiple = config[CONF_MCLK_MULTIPLE]
