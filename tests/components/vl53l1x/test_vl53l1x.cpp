@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "esphome/components/vl53l1x/vl53l1x.h"
+#include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 
 namespace esphome::vl53l1x::testing {
@@ -13,6 +14,14 @@ static constexpr uint8_t ADDRESS = 0x31;
 static constexpr uint16_t I2C_DEVICE_ADDRESS = 0x0001;
 static constexpr uint16_t PHASECAL_CONFIG_TIMEOUT_MACROP = 0x004B;
 static constexpr uint8_t LONG_MODE_PHASECAL_TIMEOUT = 0x0A;
+static constexpr uint16_t GPIO_TIO_HV_STATUS = 0x0031;
+static constexpr uint16_t RESULT_RANGE_STATUS = 0x0089;
+static constexpr uint8_t RANGE_STATUS_VALID = 9;
+static constexpr uint32_t BUDGET_MS = 50;
+static constexpr uint32_t TIMED_OUT_MS = BUDGET_MS * 2 + 101;
+
+// Sets App.get_loop_component_start_time(); the guard leaves it set when it goes out of scope.
+void set_loop_time(uint32_t now) { LoopBlockingGuard clock(nullptr, LOG_STR("test"), now); }
 
 // One chip whose power comes from its enable pin. A power-off moves it back to the default
 // address and clears a hang; a dead chip never answers.
@@ -153,6 +162,63 @@ TEST(VL53L1XSoftRecoveryTest, FailedReInitIsRetriedBeforeTheNextMeasurement) {
   sensor.update();
   EXPECT_EQ(bus.chip.registers[PHASECAL_CONFIG_TIMEOUT_MACROP], LONG_MODE_PHASECAL_TIMEOUT);
   EXPECT_EQ(bus.chip.power_offs, 0u);
+}
+
+// Measurements that finish in loop(), with an enable pin and max_timeouts: 3.
+class VL53L1XLoopTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    this->bus_.chip.registers[0x00E5] = 0x01;  // booted
+    this->bus_.chip.registers[0x010F] = 0xEA;  // model ID
+    this->bus_.chip.registers[0x0110] = 0xCC;
+    this->sensor_.set_i2c_bus(&this->bus_);
+    this->sensor_.set_i2c_address(ADDRESS);
+    this->sensor_.set_enable_pin(&this->bus_.chip);
+    this->sensor_.set_max_timeouts(3);
+    this->sensor_.setup();
+    ASSERT_FALSE(this->sensor_.is_failed());
+    this->bus_.chip.registers[RESULT_RANGE_STATUS] = RANGE_STATUS_VALID;
+    this->power_offs_after_setup_ = this->bus_.chip.power_offs;
+  }
+
+  // Starts a measurement and runs loop() once, `after_ms` later.
+  void measure_(uint32_t after_ms) {
+    set_loop_time(this->now_);
+    this->sensor_.update();
+    this->now_ += after_ms;
+    set_loop_time(this->now_);
+    this->sensor_.loop();
+    this->now_ += 1000;
+  }
+
+  ChipBus bus_;
+  VL53L1XSensor sensor_;
+  uint32_t power_offs_after_setup_{0};
+  uint32_t now_{1000};
+};
+
+TEST_F(VL53L1XLoopTest, RangingTimeoutsCountAsFailures) {
+  this->bus_.chip.registers[GPIO_TIO_HV_STATUS] = 0x00;  // never ready
+  this->measure_(TIMED_OUT_MS);
+  this->measure_(TIMED_OUT_MS);
+  EXPECT_EQ(this->bus_.chip.power_offs, this->power_offs_after_setup_);
+  this->measure_(TIMED_OUT_MS);
+  EXPECT_EQ(this->bus_.chip.power_offs, this->power_offs_after_setup_ + 1);
+}
+
+TEST_F(VL53L1XLoopTest, GoodReadResetsTheFailureCount) {
+  this->bus_.chip.dead = true;
+  this->sensor_.update();
+  this->sensor_.update();
+  this->bus_.chip.dead = false;
+  this->bus_.chip.registers[GPIO_TIO_HV_STATUS] = 0x01;  // ready
+  this->measure_(BUDGET_MS);
+  this->bus_.chip.dead = true;
+  this->sensor_.update();
+  this->sensor_.update();
+  EXPECT_EQ(this->bus_.chip.power_offs, this->power_offs_after_setup_);
+  this->sensor_.update();
+  EXPECT_GT(this->bus_.chip.power_offs, this->power_offs_after_setup_);
 }
 
 }  // namespace esphome::vl53l1x::testing
