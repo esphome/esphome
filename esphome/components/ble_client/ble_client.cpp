@@ -234,9 +234,11 @@ void BLEClient::dispatch_gatt_event_(esp_gattc_cb_event_t event, esp_ble_gattc_c
 bool BLEClient::handle_gatt_search_cmpl_(esp_gatt_status_t status) {
   // The base ignores the search status; the neutral contract must not.
   uint16_t service_total = 0;
-  bool counted = status == ESP_GATT_OK && bluetooth_connection::BluedroidServiceTable::count_services(
-                                              this->gattc_if_, this->conn_id_, &service_total);
-  if (!counted || service_total == 0) {
+  if (status == ESP_GATT_OK) {
+    status =
+        bluetooth_connection::BluedroidServiceTable::count_services(this->gattc_if_, this->conn_id_, &service_total);
+  }
+  if (status != ESP_GATT_OK || service_total == 0) {
     // A failed search poisons the whole discovery, legacy nodes included.
     ESP_LOGW(TAG, "[%s] Discovery failed (status=%d, services=%u)", this->address_str(), status, service_total);
     this->gatt_backoff_.register_failure(this->address_str());

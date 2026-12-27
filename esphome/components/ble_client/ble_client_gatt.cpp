@@ -194,7 +194,11 @@ void BLEClient::on_service_discovery_done(int error) {
   this->backend_->release_services();
   this->backoff_.reset();
   ESP_LOGI(TAG, "[%s] Connected", this->address_str_);
-  this->defer([this]() { this->connect_callbacks_.call(); });
+  this->defer([this]() {
+    // The link can drop in the same event drain; the disconnect callbacks settle the waiters then
+    if (this->connected())
+      this->connect_callbacks_.call();
+  });
 }
 
 void BLEClient::on_write_result(uint16_t handle, int error) {

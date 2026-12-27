@@ -8,8 +8,9 @@ namespace esphome::bluetooth_connection {
 
 ESPHOME_LOG_TAG(TAG, "bluetooth_connection");
 
-// A stack that never reports end-of-range would otherwise walk forever.
-static constexpr uint16_t MAX_DESCRIPTORS_PER_CHARACTERISTIC = 64;
+// A stack that never reports end-of-range would otherwise walk forever. Well above what a peer has, because
+// Bluedroid files characteristics past CONFIG_BT_GATTC_MAX_CACHE_CHAR as descriptors of the last one kept.
+static constexpr uint16_t MAX_DESCRIPTORS_PER_CHARACTERISTIC = 512;
 
 // Shared enumeration for both build passes: an identical walk order is what
 // lets the counting pass size the block the filling pass fills.
@@ -76,18 +77,17 @@ bool BluedroidServiceTable::walk_(ServiceFn &&on_service, CharFn &&on_char, Desc
   return true;
 }
 
-bool BluedroidServiceTable::count_services(esp_gatt_if_t gattc_if, uint16_t conn_id, uint16_t *total) {
+esp_gatt_status_t BluedroidServiceTable::count_services(esp_gatt_if_t gattc_if, uint16_t conn_id, uint16_t *total) {
   uint16_t primary = 0;
   uint16_t secondary = 0;
-  if (esp_ble_gattc_get_attr_count(gattc_if, conn_id, ESP_GATT_DB_PRIMARY_SERVICE, 0x0001, 0xFFFF, 0, &primary) !=
-          ESP_GATT_OK ||
-      esp_ble_gattc_get_attr_count(gattc_if, conn_id, ESP_GATT_DB_SECONDARY_SERVICE, 0x0001, 0xFFFF, 0, &secondary) !=
-          ESP_GATT_OK) {
-    // A failed count must not read as an authoritative empty database.
-    return false;
-  }
-  *total = primary + secondary;
-  return true;
+  auto status =
+      esp_ble_gattc_get_attr_count(gattc_if, conn_id, ESP_GATT_DB_PRIMARY_SERVICE, 0x0001, 0xFFFF, 0, &primary);
+  if (status == ESP_GATT_OK)
+    status =
+        esp_ble_gattc_get_attr_count(gattc_if, conn_id, ESP_GATT_DB_SECONDARY_SERVICE, 0x0001, 0xFFFF, 0, &secondary);
+  if (status == ESP_GATT_OK)
+    *total = primary + secondary;
+  return status;
 }
 
 bool BluedroidServiceTable::build(esp_gatt_if_t gattc_if, uint16_t conn_id, uint16_t service_total, uint8_t log_index) {
@@ -100,15 +100,26 @@ bool BluedroidServiceTable::build(esp_gatt_if_t gattc_if, uint16_t conn_id, uint
   // Pass 1: count, so one exact-size block holds the whole table.
   uint16_t char_total = 0;
   uint16_t desc_total = 0;
-  bool counted = this->walk_([](uint16_t, const esp_gattc_service_elem_t &) { return true; },
-                             [&](const esp_gattc_service_elem_t &, const esp_gattc_char_elem_t &) {
-                               char_total++;
-                               return true;
-                             },
-                             [&](const esp_gattc_char_elem_t &, const esp_gattc_descr_elem_t &) {
-                               desc_total++;
-                               return true;
-                             });
+  uint16_t dropped = 0;
+  uint16_t dropped_after = 0;
+  bool counted = this->walk_(
+      [](uint16_t, const esp_gattc_service_elem_t &) { return true; },
+      [&](const esp_gattc_service_elem_t &, const esp_gattc_char_elem_t &) {
+        char_total++;
+        return true;
+      },
+      [&](const esp_gattc_char_elem_t &chr, const esp_gattc_descr_elem_t &desc) {
+        desc_total++;
+        if (desc.uuid.len == ESP_UUID_LEN_16 && desc.uuid.uuid.uuid16 == ESP_GATT_UUID_CHAR_DECLARE && dropped++ == 0)
+          dropped_after = chr.char_handle;
+        return true;
+      });
+  if (dropped > 0) {
+    ESP_LOGW(TAG,
+             "[%d] %u characteristics after handle 0x%x were dropped during discovery; raise esp32_ble "
+             "max_discovered_characteristics",
+             this->log_index_, dropped, dropped_after);
+  }
   if (!counted) {
     ESP_LOGW(TAG, "[%d] Service table walk failed during count", this->log_index_);
     this->free();

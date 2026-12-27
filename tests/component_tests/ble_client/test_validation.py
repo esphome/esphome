@@ -165,3 +165,17 @@ def test_feature_error_names_the_available_features(
     set_core_config(PlatformFramework.RP2_ARDUINO)
     with pytest.raises(cv.Invalid, match="provides: gatt_node"):
         ble_client._legacy_engine_only(ID("x"))
+
+
+def test_schema_extract_covers_every_platform() -> None:
+    """The language schema gets the esp32 keys and the neutral engine's keys."""
+    from esphome.components import ble_client
+    from esphome.schema_extractors import SCHEMA_EXTRACT
+
+    extracted = ble_client.CONFIG_SCHEMA(SCHEMA_EXTRACT)
+    keys = {
+        str(key)
+        for platform in extracted.validators
+        for key in platform.validators[0].schema
+    }
+    assert {"on_passkey_request", "esp32_ble_id", "ble_hub_id", "rp2040_ble_id"} <= keys

@@ -25,7 +25,7 @@
 #include "esphome/core/helpers.h"
 
 #include <cstdint>
-#include <functional>
+#include <utility>
 
 namespace esphome::ble_client {
 
@@ -64,7 +64,7 @@ class BLEClient : public Component,
   /// Legacy-named deferral used by the automation twins: neutral listener
   /// callbacks run inside the backend's event drain, so automation chain
   /// continuations must leave that stack first.
-  void run_later(std::function<void()> &&f) { this->defer(std::move(f)); }  // NOLINT
+  template<typename F> void run_later(F &&f) { this->defer(std::forward<F>(f)); }  // NOLINT
 
   // Backend ops for nodes and actions - the frozen node-facing surface.
   // Only write_characteristic has an in-tree caller; subscribing means

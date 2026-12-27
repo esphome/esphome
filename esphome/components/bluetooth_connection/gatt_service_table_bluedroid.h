@@ -26,8 +26,9 @@ class BluedroidServiceTable {
   BluedroidServiceTable &operator=(const BluedroidServiceTable &) = delete;
 
   /// The service count build() requires: the stack's PRIMARY+SECONDARY
-  /// attribute totals, never the SEARCH_RES event count.
-  static bool count_services(esp_gatt_if_t gattc_if, uint16_t conn_id, uint16_t *total);
+  /// attribute totals, never the SEARCH_RES event count. *total is only set
+  /// on ESP_GATT_OK, so a failed count never reads as an empty database.
+  static esp_gatt_status_t count_services(esp_gatt_if_t gattc_if, uint16_t conn_id, uint16_t *total);
 
   /// Two-pass build from the stack's cached database (service_total from
   /// count_services()). log_index labels warnings. Frees any previous table
