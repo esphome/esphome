@@ -343,7 +343,10 @@ bool EmonTxUpdate::stage_firmware_(http_request::HttpContainer *container, size_
   const esp_partition_pos_t pos = {.offset = part->address, .size = part->size};
   if (esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &pos, &meta) == ESP_OK) {
     image_end = meta.image_len;
-#ifdef USE_OTA_SIGNED_VERIFICATION
+#if defined(USE_OTA_SIGNED_VERIFICATION_MULTI_KEY)
+    // The signature sector follows the image, padded to 4 KB, and is not part of image_len
+    image_end = (image_end + 0xFFF) / 0x1000 * 0x1000 + sector;
+#elif defined(USE_OTA_SIGNED_VERIFICATION)
     // The signature sector follows the image, padded to 64 KB, and is not part of image_len
     image_end = (image_end + 0xFFFF) / 0x10000 * 0x10000 + sector;
 #endif

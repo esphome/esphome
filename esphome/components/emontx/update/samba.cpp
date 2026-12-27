@@ -55,7 +55,7 @@ bool EmonTxUpdate::validate_firmware_() {
   }
   const uint32_t image_end = SAMD21_APP_ADDR + static_cast<uint32_t>(fw_size);
   // The handler lies after the two words read here, with at least one instruction inside the image
-  if (reset_addr < SAMD21_APP_ADDR + FW_MIN_SIZE || reset_addr + 2 > image_end) {
+  if (reset_addr < SAMD21_APP_ADDR + FW_MIN_SIZE || reset_addr > image_end - 2u) {
     ESP_LOGE(TAG,
              "Invalid vector table: reset vector 0x%08" PRIX32 " outside the image (0x%08" PRIX32 "-0x%08" PRIX32 ")",
              reset_vec, SAMD21_APP_ADDR, image_end);
@@ -246,7 +246,8 @@ bool EmonTxUpdate::samba_version_(char *ver_out, size_t ver_size) {
       ver_out[len++] = static_cast<char>(b);
   }
   ver_out[len] = '\0';
-  return len > 0;
+  // The bootloader's version starts with 'v'; anything else comes from the application
+  return ver_out[0] == 'v';
 }
 
 void EmonTxUpdate::samba_write_word_(uint32_t addr, uint32_t value) {

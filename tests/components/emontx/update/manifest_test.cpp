@@ -139,6 +139,24 @@ TEST(EmonTxManifest, ResolveFirmwareUrl) {
   EXPECT_EQ(url, "https://example.com/emon32.bin");  // source without a path
 }
 
+TEST(EmonTxManifest, ResolveFirmwareUrlIgnoresQueryAndFragment) {
+  std::string url = "emon32.bin";
+  resolve_firmware_url("https://example.com/fw/manifest.json?token=a/b", url);
+  EXPECT_EQ(url, "https://example.com/fw/emon32.bin");
+
+  url = "emon32.bin";
+  resolve_firmware_url("https://example.com/fw/manifest.json#a/b", url);
+  EXPECT_EQ(url, "https://example.com/fw/emon32.bin");
+
+  url = "emon32.bin";
+  resolve_firmware_url("https://example.com?token=a/b", url);
+  EXPECT_EQ(url, "https://example.com/emon32.bin");
+
+  url = "/releases/emon32.bin";
+  resolve_firmware_url("https://example.com?token=a/b", url);
+  EXPECT_EQ(url, "https://example.com/releases/emon32.bin");
+}
+
 TEST(EmonTxManifest, OfferState) {
   EXPECT_EQ(offer_state("v1.2.0", "v1.1.1"), update::UPDATE_STATE_AVAILABLE);
   EXPECT_EQ(offer_state("v1.2.0", "v1.2.0"), update::UPDATE_STATE_NO_UPDATE);

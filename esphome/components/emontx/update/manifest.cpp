@@ -55,18 +55,24 @@ void resolve_firmware_url(const char *source_url, std::string &firmware_url) {
   }
   const char *scheme_end = strstr(source_url, "://");
   const char *host = scheme_end != nullptr ? scheme_end + 3 : source_url;
-  const char *path = strchr(host, '/');
+  // A slash in the query or fragment is not part of the path
+  const char *path_end = host + strcspn(host, "?#");
+  const char *path = static_cast<const char *>(memchr(host, '/', path_end - host));
   size_t prefix_len;
   if (path == nullptr) {
     // A source without a path: the firmware is at the root of the host
-    prefix_len = strlen(source_url);
+    prefix_len = path_end - source_url;
     if (firmware_url[0] != '/') {
       firmware_url.insert(0, 1, '/');
     }
   } else if (firmware_url[0] == '/') {
     prefix_len = path - source_url;  // scheme and host
   } else {
-    prefix_len = strrchr(path, '/') - source_url + 1;  // directory of the manifest
+    const char *dir_end = path_end;
+    while (dir_end[-1] != '/') {
+      dir_end--;
+    }
+    prefix_len = dir_end - source_url;  // directory of the manifest
   }
   firmware_url.insert(0, source_url, prefix_len);
 }
