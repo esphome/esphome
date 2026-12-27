@@ -498,7 +498,7 @@ bool INA2XX::read_charge_(double &coulombs_out, double &amp_hours_out) {
   }
 
   // and what to do with this? datasheet doesn't tell us what if charge is negative
-  int64_t previous_charge = (int64_t) this->charge_overflows_count_ << 39;
+  uint64_t previous_charge = (uint64_t) this->charge_overflows_count_ << 39;
   uint64_t raw{0};
   auto ret = this->read_unsigned_((uint8_t) RegisterMap::REG_CHARGE, 5, raw);
   int64_t coulombs_reading = this->two_complement_(raw, 40);
@@ -506,7 +506,7 @@ bool INA2XX::read_charge_(double &coulombs_out, double &amp_hours_out) {
   ESP_LOGV(TAG, "read_charge_c_ ret=%d, curr_charge=%" PRId64 " + 39-bit overflow_cnt=%" PRIu32, ret, coulombs_reading,
            this->charge_overflows_count_);
   if (ret) {
-    coulombs_out = this->current_lsb_ * (double) (coulombs_reading + previous_charge);
+    coulombs_out = this->current_lsb_ * ((double) coulombs_reading + (double) previous_charge);
     amp_hours_out = coulombs_out / 3600.0;
   }
   return ret;

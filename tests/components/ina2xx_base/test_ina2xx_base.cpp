@@ -48,6 +48,8 @@ class FakeINA228 final : public INA2XX {
 };
 
 static constexpr double CURRENT_LSB = 10.0 / (1 << 19);  // set_max_current_a(10) on an INA228
+// The driver multiplies float scale factors, so results match to float precision only
+static constexpr double FLOAT_TOLERANCE = 1e-6;
 
 struct OverflowCase {
   const char *name;
@@ -75,15 +77,15 @@ TEST(INA2XXTest, AccumulatorAfterOverflowIsScaled) {
     double si = 0, per_hour = 0;
     ASSERT_TRUE((chip.*c.read)(si, per_hour));
     const double before = c.units_per_lsb * CURRENT_LSB * REGISTER_COUNTS;
-    EXPECT_NEAR(si, before, before * 1e-9);
-    EXPECT_NEAR(per_hour, before / 3600.0, before / 3600.0 * 1e-9);
+    EXPECT_NEAR(si, before, before * FLOAT_TOLERANCE);
+    EXPECT_NEAR(per_hour, before / 3600.0, before / 3600.0 * FLOAT_TOLERANCE);
 
     chip.registers[RegisterMap::REG_DIAG_ALRT] = c.diag_bit;
     ASSERT_TRUE(chip.diagnostics());
     ASSERT_TRUE((chip.*c.read)(si, per_hour));
     const double after = c.units_per_lsb * CURRENT_LSB * (c.rollover + REGISTER_COUNTS);
-    EXPECT_NEAR(si, after, after * 1e-9);
-    EXPECT_NEAR(per_hour, after / 3600.0, after / 3600.0 * 1e-9);
+    EXPECT_NEAR(si, after, after * FLOAT_TOLERANCE);
+    EXPECT_NEAR(per_hour, after / 3600.0, after / 3600.0 * FLOAT_TOLERANCE);
   }
 }
 
