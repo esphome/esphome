@@ -94,12 +94,20 @@ static void read_classes(USBDeviceEntry &entry, const usb_device_desc_t *dev, co
   if (dev->bDeviceClass == USB_CLASS_HUB)
     add_class(entry, USB_CLASS_HUB, 0, 0);
   if (cfg != nullptr) {
-    int offset = 0;
-    const auto *desc = reinterpret_cast<const usb_standard_desc_t *>(cfg);
-    while ((desc = usb_parse_next_descriptor_of_type(desc, cfg->wTotalLength, USB_B_DESCRIPTOR_TYPE_INTERFACE,
-                                                     &offset)) != nullptr) {
-      const auto *intf = reinterpret_cast<const usb_intf_desc_t *>(desc);
-      add_class(entry, intf->bInterfaceClass, intf->bInterfaceSubClass, intf->bInterfaceProtocol);
+    // Walked by hand: the esp-usb helper does not check that a descriptor's bLength fits in the bytes left
+    const auto *buf = reinterpret_cast<const uint8_t *>(cfg);
+    const size_t total = cfg->wTotalLength;
+    for (size_t offset = 0; offset + sizeof(usb_standard_desc_t) <= total;) {
+      const auto *desc = reinterpret_cast<const usb_standard_desc_t *>(buf + offset);
+      if (desc->bLength < sizeof(usb_standard_desc_t) || desc->bLength > total - offset)
+        break;
+      if (desc->bDescriptorType == USB_B_DESCRIPTOR_TYPE_INTERFACE) {
+        if (desc->bLength < sizeof(usb_intf_desc_t))
+          break;
+        const auto *intf = reinterpret_cast<const usb_intf_desc_t *>(desc);
+        add_class(entry, intf->bInterfaceClass, intf->bInterfaceSubClass, intf->bInterfaceProtocol);
+      }
+      offset += desc->bLength;
     }
   }
   if (entry.class_bits == 0 && entry.other_class == 0 && dev->bDeviceClass != USB_CLASS_PER_INTERFACE)
