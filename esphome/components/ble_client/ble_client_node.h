@@ -22,15 +22,23 @@ namespace esphome::ble_client {
 
 class BLEClient;
 
+#ifdef USE_BLE_CLIENT_GATT_NODES
+/// What a node needs to use one characteristic; handle 0 = not found.
+struct GattCharacteristicRef {
+  uint16_t handle{0};
+  uint8_t properties{0};
+};
+#endif
+
 class BLEClientNode {
  public:
 #ifdef USE_BLE_CLIENT_GATT_NODES
-  // Neutral surface, delivered by both engines. The table is borrowed: copy
-  // handles during on_connected(). All nodes see all completions; filter by
-  // handle.
+  // Neutral surface, delivered by both engines. Resolve handles with the
+  // client's find_gatt_characteristic() during on_connected(). All nodes see
+  // all completions; filter by handle.
   // A node that disconnects from inside on_connected() aborts the fan-out;
   // the user's on_disconnect may then fire without a preceding on_connect.
-  virtual void on_connected(const ble_device_base::GattServiceTable &table) {}
+  virtual void on_connected() {}
   virtual void on_disconnected() {}
   virtual void on_notify(uint16_t handle, const uint8_t *data, uint16_t len) {}
   // One in-flight registration per handle; its completion fans out to every

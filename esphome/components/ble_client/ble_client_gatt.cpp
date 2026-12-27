@@ -161,28 +161,21 @@ void BLEClient::on_service_discovery_done(int error) {
     this->disconnect();
     return;
   }
-  ble_device_base::GattServiceTable table{};
-  if (!this->nodes_.empty()) {
-    // Materialize only when a node will read it: a client with no nodes
-    // would pay the build/free cycle on every (re)connect for nothing.
-    table = this->backend_->get_service_table();
-    if (table.service_count == 0) {
-      // A failed materialization is indistinguishable from a service-less
-      // peer, and a real GATT peer always exposes at least GAP/GATT: fail
-      // the discovery before CONNECTED so the teardown resolves through
-      // connect_failed, never a spurious on_disconnect.
-      ESP_LOGW(TAG, "[%s] Service table is empty; treating as failed discovery", this->address_str_);
-      this->backend_->release_services();
-      this->backoff_.register_failure(this->address_str_);
-      this->disconnect();
-      return;
-    }
+  if (!this->nodes_.empty() && this->backend_->get_service_table().service_count == 0) {
+    // A real GATT peer always exposes at least GAP/GATT: fail the discovery
+    // before CONNECTED so the teardown resolves through connect_failed,
+    // never a spurious on_disconnect.
+    ESP_LOGW(TAG, "[%s] Service table is empty; treating as failed discovery", this->address_str_);
+    this->backend_->release_services();
+    this->backoff_.register_failure(this->address_str_);
+    this->disconnect();
+    return;
   }
   // CONNECTED before the fan-out so nodes may consult connected() from
   // their own on_connected().
   this->state_ = State::STATE_CONNECTED;
   for (auto *node : this->nodes_) {
-    node->on_connected(table);
+    node->on_connected();
     if (this->state_ != State::STATE_CONNECTED || this->cancel_requested_) {
       // A node tore the link down mid-fan-out: on_disconnect fires with no
       // preceding on_connect, so leave a trace of why.
@@ -199,6 +192,16 @@ void BLEClient::on_service_discovery_done(int error) {
     if (this->connected())
       this->connect_callbacks_.call();
   });
+}
+
+GattCharacteristicRef BLEClient::find_gatt_characteristic(const ble_device_base::ESPBTUUID &service,
+                                                          const ble_device_base::ESPBTUUID &chr) {
+  const auto table = this->backend_->get_service_table();
+  const auto *svc = ble_device_base::find_service(table, service);
+  const auto *found = svc == nullptr ? nullptr : ble_device_base::find_characteristic(table, *svc, chr);
+  if (found == nullptr)
+    return {};
+  return {found->value_handle, found->properties};
 }
 
 void BLEClient::on_write_result(uint16_t handle, int error) {

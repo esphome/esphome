@@ -57,6 +57,10 @@ class BLEClient : public Component,
   bool connected() const { return this->state_ == State::STATE_CONNECTED && !this->cancel_requested_; }
   bool idle() const { return this->state_ == State::STATE_IDLE; }
 
+  /// Valid only during on_connected().
+  GattCharacteristicRef find_gatt_characteristic(const ble_device_base::ESPBTUUID &service,
+                                                 const ble_device_base::ESPBTUUID &chr);
+
   /// Action-initiated connect (no sighting needed; uses the last captured
   /// address type, public until a sighting arrives). No-op unless idle.
   void connect();

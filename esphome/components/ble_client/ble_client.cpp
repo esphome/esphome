@@ -8,11 +8,6 @@
 
 #ifdef USE_BLE_CLIENT_LEGACY_ENGINE
 
-#ifdef USE_BLE_CLIENT_GATT_NODES
-#include "esphome/components/bluetooth_connection/bluetooth_connection.h"
-#include "esphome/components/bluetooth_connection/gatt_service_table_bluedroid.h"
-#endif
-
 namespace esphome::ble_client {
 
 ESPHOME_LOG_TAG(TAG, "ble_client");
@@ -231,51 +226,34 @@ void BLEClient::dispatch_gatt_event_(esp_gattc_cb_event_t event, esp_ble_gattc_c
   }
 }
 
+GattCharacteristicRef BLEClient::find_gatt_characteristic(const ble_device_base::ESPBTUUID &service,
+                                                          const ble_device_base::ESPBTUUID &chr) {
+  const auto *found = this->get_characteristic(service, chr);
+  if (found == nullptr)
+    return {};
+  return {found->handle, found->properties};
+}
+
 bool BLEClient::handle_gatt_search_cmpl_(esp_gatt_status_t status) {
   // The base ignores the search status; the neutral contract must not.
-  uint16_t service_total = 0;
-  if (status == ESP_GATT_OK) {
-    status =
-        bluetooth_connection::BluedroidServiceTable::count_services(this->gattc_if_, this->conn_id_, &service_total);
-  }
-  if (status != ESP_GATT_OK || service_total == 0) {
+  if (status != ESP_GATT_OK || this->services_.empty()) {
     // A failed search poisons the whole discovery, legacy nodes included.
-    ESP_LOGW(TAG, "[%s] Discovery failed (status=%d, services=%u)", this->address_str(), status, service_total);
+    ESP_LOGW(TAG, "[%s] Discovery failed, status=%d", this->address_str(), status);
     this->gatt_backoff_.register_failure(this->address_str());
     this->disconnect();
     return false;
   }
-  // Stack-owned; nodes copy their handles during on_connected().
-  bluetooth_connection::BluedroidServiceTable table;
-  if (!table.build(this->gattc_if_, this->conn_id_, service_total, this->connection_index_)) {
-    if (!this->has_legacy_nodes_()) {
-      ESP_LOGW(TAG, "[%s] Service table build failed; treating as failed discovery", this->address_str());
-      this->gatt_backoff_.register_failure(this->address_str());
-      this->disconnect();
+  this->gatt_connected_ = true;
+  for (auto *node : this->gatt_nodes_) {
+    node->on_connected();
+    if (this->state() != espbt::ClientState::ESTABLISHED) {
+      // The node tore the link down; remaining nodes get on_disconnected
+      // with no preceding on_connected, so leave a trace of why.
+      ESP_LOGW(TAG, "[%s] A node aborted the connection during setup", this->address_str());
       return false;
     }
-    // Only the table build failed; legacy nodes read the base's services_
-    // and keep the link. Gatt nodes catch the next connection.
-    ESP_LOGW(TAG, "[%s] Service table build failed; gatt nodes skip this connection", this->address_str());
-    this->status_set_warning(LOG_STR("gatt nodes inactive: service table build failed"));
-    // A peer whose database never walks must not retry the build at
-    // advertisement cadence once the legacy nodes drop the link.
-    this->gatt_backoff_.register_failure(this->address_str());
-  } else {
-    this->gatt_connected_ = true;
-    auto view = table.view();
-    for (auto *node : this->gatt_nodes_) {
-      node->on_connected(view);
-      if (this->state() != espbt::ClientState::ESTABLISHED) {
-        // The node tore the link down; remaining nodes get on_disconnected
-        // with no preceding on_connected, so leave a trace of why.
-        ESP_LOGW(TAG, "[%s] A node aborted the connection during setup", this->address_str());
-        return false;
-      }
-    }
-    this->gatt_backoff_.reset();
-    this->status_clear_warning();
   }
+  this->gatt_backoff_.reset();
   // Promote so the legacy release condition can fire.
   for (auto *node : this->gatt_nodes_)
     node->node_state = espbt::ClientState::ESTABLISHED;
@@ -356,7 +334,7 @@ int BLEClient::notify_characteristic(uint16_t handle, bool enable) {
                                     esp_ble_gattc_unregister_for_notify(this->gattc_if_, this->remote_bda_, handle));
 }
 
-int BLEClient::unpair() { return bluetooth_connection::unpair_device(this->get_address()); }
+int BLEClient::unpair() { return esp_ble_remove_bond_device(this->remote_bda_); }
 
 #endif  // USE_BLE_CLIENT_GATT_NODES
 

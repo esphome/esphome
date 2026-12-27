@@ -134,8 +134,7 @@ class GattClientListener {
 //   released after streaming (release is idempotent). A backend may
 //   additionally provide its own service streamer (stream_service_batch on
 //   the concrete type, detected by the consumer at compile time) for
-//   arbitrary-size databases; the table then materializes only for consumers
-//   that ask for it.
+//   arbitrary-size databases; get_service_table() may then always be empty.
 // - completions: connect and gatt_disconnect land in on_connection_state,
 //   discover_services in on_service_discovery_done, pair in
 //   on_pairing_result, reads in on_read_result, notify_characteristic in

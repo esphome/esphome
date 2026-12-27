@@ -60,13 +60,13 @@ def _legacy_engine() -> bool:
 
 
 def AUTO_LOAD() -> list[str]:
-    """The engine's closure per platform: the legacy esp32 engine builds on
-    esp32_ble_client plus bluetooth_connection (the shared service-table
-    materializer; its sources compile empty in builds without a neutral
-    node), the neutral engine on the bluetooth_connection backend. The
-    platform-less arm is the union for manifest-resolving tooling."""
-    if _legacy_engine() or CORE.target_platform is None:
+    """The legacy esp32 engine builds on esp32_ble_client, the neutral engine
+    on the bluetooth_connection backend. The platform-less arm is the union
+    for manifest-resolving tooling."""
+    if CORE.target_platform is None:
         return ["bluetooth_connection", "esp32_ble_client"]
+    if _legacy_engine():
+        return ["esp32_ble_client"]
     return ["bluetooth_connection"]
 
 
@@ -262,8 +262,8 @@ CONF_BLE_CLIENT_ID = "ble_client_id"
 class BLEClientFeatures(StrEnum):
     """Per-platform engine capabilities consumers declare against."""
 
-    # The platform-neutral node interface (on_connected/table + completion
-    # callbacks) - every platform with a ble_client engine.
+    # The platform-neutral node interface (on_connected, characteristic
+    # lookup, completion callbacks) - every platform with a ble_client engine.
     GATT_NODE = "gatt_node"
     # The raw esp32 GATT client event stream (gattc/gap handlers,
     # node_state) - the legacy engine only.
@@ -344,15 +344,13 @@ async def register_ble_node(var, config):
 
 def _request_gatt_node_build(client: cg.MockObj) -> None:
     """Node storage and the one define meaning "the neutral node surface is
-    compiled in", plus the esp32 bridge/materializer defines."""
+    compiled in", plus the esp32 bridge defines."""
     _request_node_slot(str(client))
     cg.add_define("USE_BLE_CLIENT_GATT_NODES")
     if _legacy_engine():
         # Deliberately not ble_device_base.request_gatt_client(): that would
         # claim a phantom backend slot on combined proxy builds.
         cg.add_define("USE_BLE_GATT_CLIENT")
-        cg.add_define("USE_BLE_GATT_BACKEND_BLUEDROID")
-        cg.add_define("USE_BLUEDROID_GATT_SERVICE_TABLE")
 
 
 async def register_gatt_node(var, config):

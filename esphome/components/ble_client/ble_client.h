@@ -59,6 +59,10 @@ class BLEClient final : public BLEClientBase {
   // engine, so nodes on the neutral interface compile against either) ----
   void register_gatt_node(BLEClientNode *node);
 
+  /// Valid only during on_connected().
+  GattCharacteristicRef find_gatt_characteristic(const ble_device_base::ESPBTUUID &service,
+                                                 const ble_device_base::ESPBTUUID &chr);
+
   bool idle() const { return this->state() == espbt::ClientState::IDLE; }
 
   int write_characteristic(uint16_t handle, const uint8_t *data, uint16_t len, bool response);
@@ -98,8 +102,7 @@ class BLEClient final : public BLEClientBase {
   // auto-established after the on_connected fan-out. Every gatt node is
   // also in nodes_ (registration pushes into both).
   StaticVector<BLEClientNode *, ESPHOME_BLE_CLIENT_MAX_NODES> gatt_nodes_;
-  bool has_legacy_nodes_() const { return this->nodes_.size() > this->gatt_nodes_.size(); }
-  // Reconnect backoff after materializer failures.
+  // Reconnect backoff after failed discoveries.
   ConnectBackoff gatt_backoff_;
   // Bridge-initiated notify registrations awaiting REG_FOR_NOTIFY_EVT.
   uint16_t pending_gatt_regs_[MAX_PENDING_NOTIFY_REGS];
