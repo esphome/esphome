@@ -186,7 +186,8 @@ void Tuya::set_string_datapoint_value_(uint8_t datapoint_id, const char *value, 
     ESP_LOGV(TAG, "Not sending unchanged value");
     return;
   }
-  this->send_datapoint_write(datapoint_id, TuyaDatapointType::STRING, reinterpret_cast<const uint8_t *>(value), len, forced);
+  this->send_datapoint_write(datapoint_id, TuyaDatapointType::STRING, reinterpret_cast<const uint8_t *>(value), len,
+                             forced);
   this->log_unknown_datapoint_(datapoint_id);
 }
 

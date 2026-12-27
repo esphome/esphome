@@ -106,7 +106,7 @@ class Tuya : public Component {
                                     uint8_t length, bool forced);
   void set_string_datapoint_value_(uint8_t datapoint_id, const char *value, size_t len, bool forced);
   void set_raw_datapoint_value_(uint8_t datapoint_id, const std::vector<uint8_t> &value, bool forced);
-  
+
   void log_unknown_datapoint_(uint8_t datapoint_id) const;
 
   /// Deliver a datapoint value to the MCU over the subclass's transport.
