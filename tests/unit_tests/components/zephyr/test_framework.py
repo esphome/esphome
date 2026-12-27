@@ -480,29 +480,26 @@ def test_build_env_keeps_a_configured_tool_root(
     assert env["GIT_ROOT"] == str(Path("/usr/bin"))
 
 
-@pytest.mark.parametrize(
-    ("env_vars", "banned"),
-    [
-        ({"APPLICATION_CONFIG_DIR": "mine"}, "APPLICATION_CONFIG_DIR"),
-        ({"CONF_FILE": "mine"}, "CONF_FILE"),
-        ({"DTC_OVERLAY_FILE": "mine"}, "DTC_OVERLAY_FILE"),
-        ({"conf_file": "mine"}, "conf_file"),
-        ({"EXTRA_DTC_OVERLAY_FILE": "mine"}, None),
-    ],
-)
-def test_validate_environment_variables(
-    env_vars: dict[str, str], banned: str | None
-) -> None:
-    """Each banned name would make Zephyr skip the prj.conf or app.overlay ESPHome writes."""
+def _validate_environment_variables(env_vars: dict[str, str]) -> None:
     token = fv.full_config.set({CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: env_vars}})
     try:
-        if banned is None:
-            framework.validate_environment_variables({})
-        else:
-            with pytest.raises(cv.Invalid, match=f"must not set {banned}$"):
-                framework.validate_environment_variables({})
+        framework.validate_environment_variables({})
     finally:
         fv.full_config.reset(token)
+
+
+@pytest.mark.parametrize(
+    "name", ["APPLICATION_CONFIG_DIR", "CONF_FILE", "DTC_OVERLAY_FILE", "conf_file"]
+)
+def test_validate_environment_variables_rejects(name: str) -> None:
+    """Each of these would make Zephyr skip the prj.conf or app.overlay ESPHome writes."""
+    with pytest.raises(cv.Invalid, match=f"must not set {name}$"):
+        _validate_environment_variables({name: "mine"})
+
+
+def test_validate_environment_variables_accepts_additive() -> None:
+    """EXTRA_* variables add to ESPHome's files instead of replacing them."""
+    _validate_environment_variables({"EXTRA_DTC_OVERLAY_FILE": "mine"})
 
 
 def test_build_env_searches_the_configured_path_first(
