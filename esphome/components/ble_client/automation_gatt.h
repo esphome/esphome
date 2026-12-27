@@ -66,12 +66,15 @@ template<typename... Ts> class BLEClientDisconnectAction final : public Action<T
     // A completed teardown and a cancelled connect attempt both end the wait. Scheduled only for a wait of this
     // link, so one started by an on_disconnect automation is left for its own teardown.
     ble_client->add_on_idle_callback([this]() {
-      if (this->num_running_ != 0) {
+      if (this->num_running_ == 0)
+        return;
+      // Deferred twice to continue after on_disconnect, as on ESP32: callbacks deferred together have no fixed order.
+      this->ble_client_->run_later([this]() {
         this->ble_client_->run_later([this]() {
           if (this->num_running_ != 0)
             this->play_next_tuple_(this->var_);
         });
-      }
+      });
     });
   }
 
