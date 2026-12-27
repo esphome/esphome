@@ -11,6 +11,8 @@ static constexpr uint16_t DIAG_CHARGEOF = 1 << 10;
 static constexpr uint16_t DIAG_ENERGYOF = 1 << 11;
 static constexpr uint64_t ENERGY_ROLLOVER = uint64_t{1} << 40;
 static constexpr uint64_t CHARGE_ROLLOVER = uint64_t{1} << 39;
+// Positive in the 40-bit signed charge register too
+static constexpr uint64_t REGISTER_COUNTS = uint64_t{1} << 38;
 
 // An INA228 whose registers hold fixed values, sent most significant byte first.
 class FakeINA228 final : public INA2XX {
@@ -68,14 +70,20 @@ TEST(INA2XXTest, AccumulatorAfterOverflowIsScaled) {
     SCOPED_TRACE(c.name);
     FakeINA228 chip;
     chip.setup();
-    chip.registers[RegisterMap::REG_DIAG_ALRT] = c.diag_bit;
-    ASSERT_TRUE(chip.diagnostics());
-    chip.registers[c.reg] = 1000;
+    // Large enough that dropping the register reading would fail the overflow check
+    chip.registers[c.reg] = REGISTER_COUNTS;
     double si = 0, per_hour = 0;
     ASSERT_TRUE((chip.*c.read)(si, per_hour));
-    const double expected = c.units_per_lsb * CURRENT_LSB * (c.rollover + 1000);
-    EXPECT_NEAR(si, expected, expected * 1e-6);
-    EXPECT_NEAR(per_hour, expected / 3600.0, expected / 3600.0 * 1e-6);
+    const double before = c.units_per_lsb * CURRENT_LSB * REGISTER_COUNTS;
+    EXPECT_NEAR(si, before, before * 1e-9);
+    EXPECT_NEAR(per_hour, before / 3600.0, before / 3600.0 * 1e-9);
+
+    chip.registers[RegisterMap::REG_DIAG_ALRT] = c.diag_bit;
+    ASSERT_TRUE(chip.diagnostics());
+    ASSERT_TRUE((chip.*c.read)(si, per_hour));
+    const double after = c.units_per_lsb * CURRENT_LSB * (c.rollover + REGISTER_COUNTS);
+    EXPECT_NEAR(si, after, after * 1e-9);
+    EXPECT_NEAR(per_hour, after / 3600.0, after / 3600.0 * 1e-9);
   }
 }
 
