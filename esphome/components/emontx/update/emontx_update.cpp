@@ -502,10 +502,11 @@ const LogString *EmonTxUpdate::fetch_manifest_(ManifestOffer &offer) {
   std::string body;
   uint8_t buf[256];
   uint32_t last_data_time = millis();
+  auto result = http_request::HttpReadLoopResult::COMPLETE;
   while (body.size() <= MAX_MANIFEST_SIZE) {
     int read_or_error = container->read(buf, sizeof(buf));
-    auto result = http_request::http_read_loop_result(read_or_error, last_data_time, HTTP_TIMEOUT_MS,
-                                                      container->is_read_complete());
+    result = http_request::http_read_loop_result(read_or_error, last_data_time, HTTP_TIMEOUT_MS,
+                                                 container->is_read_complete());
     if (result == http_request::HttpReadLoopResult::RETRY)
       continue;
     if (result != http_request::HttpReadLoopResult::DATA)
@@ -513,6 +514,14 @@ const LogString *EmonTxUpdate::fetch_manifest_(ManifestOffer &offer) {
     body.append(reinterpret_cast<char *>(buf), read_or_error);
   }
   container->end();
+
+  if (result == http_request::HttpReadLoopResult::ERROR || result == http_request::HttpReadLoopResult::TIMEOUT) {
+    ESP_LOGE(
+        TAG, "Failed to read manifest (%s after %zu bytes)",
+        result == http_request::HttpReadLoopResult::TIMEOUT ? LOG_STR_LITERAL("timeout") : LOG_STR_LITERAL("error"),
+        body.size());
+    return LOG_STR("Failed to read manifest");
+  }
 
   if (body.size() > MAX_MANIFEST_SIZE) {
     ESP_LOGE(TAG, "Manifest larger than %zu bytes", MAX_MANIFEST_SIZE);
