@@ -22,7 +22,13 @@ ezb_err_t esphome_zb_cluster_add_or_update_attr(uint16_t cluster_id, ezb_zcl_clu
   if (attr_access > 0)
     return ezb_zcl_cluster_desc_add_manuf_attr(cluster_desc, attr_id, attr_type, attr_access, EZB_ZCL_STD_MANUF_CODE,
                                                value_p);
-  return esphome_zb_cluster_add_attr(cluster_id, cluster_desc, attr_id, value_p);
+  ezb_err_t ret = esphome_zb_cluster_add_attr(cluster_id, cluster_desc, attr_id, value_p);
+  if (ret != EZB_ERR_NONE) {
+    // the cluster helpers only add attributes from the ZCL definition of the cluster
+    ESP_LOGE(TAG, "Attribute 0x%04X not added to cluster 0x%04X (error %d); a custom attribute needs 'access'", attr_id,
+             cluster_id, ret);
+  }
+  return ret;
 }
 
 ezb_err_t esphome_zb_add_or_update_cluster(uint16_t cluster_id, ezb_af_ep_desc_t ep_desc, uint8_t role_mask) {
