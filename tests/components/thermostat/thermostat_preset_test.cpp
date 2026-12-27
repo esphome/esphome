@@ -249,16 +249,20 @@ INSTANTIATE_TEST_SUITE_P(Thermostat, ThermostatTwoPointTest, ::testing::ValuesIn
 
 // A preset that switches from cool to heat-cool mode: its targets are checked against the
 // heat-cool mode it selects, so the high target moves up and the preset's low target is kept.
+// A high target asked for in the same call is kept, even when it equals the preset's, and the low one moves.
 struct TwoPointPresetCase {
   const char *name;
   const char *preset;
+  optional<float> high;
   float expected_low;
   float expected_high;
 };
 
 static constexpr TwoPointPresetCase TWO_POINT_PRESET_CASES[] = {
-    {"StandardPreset", "Eco", 20.0f, 20.5f},
-    {"CustomPreset", "Snug", 20.0f, 20.5f},
+    {"StandardPreset", "Eco", nullopt, 20.0f, 20.5f},
+    {"CustomPreset", "Snug", nullopt, 20.0f, 20.5f},
+    {"StandardPresetAndHighTarget", "Eco", 20.2f, 19.7f, 20.2f},
+    {"CustomPresetAndHighTarget", "Snug", 20.2f, 19.7f, 20.2f},
 };
 
 class ThermostatTwoPointPresetTest : public ThermostatTwoPointBase,
@@ -269,7 +273,7 @@ class ThermostatTwoPointPresetTest : public ThermostatTwoPointBase,
 
 TEST_P(ThermostatTwoPointPresetTest, PresetTargetsCheckedForPresetMode) {
   const TwoPointPresetCase &c = GetParam();
-  this->thermostat_.make_call().set_preset(c.preset).perform();
+  this->thermostat_.make_call().set_preset(c.preset).set_target_temperature_high(c.high).perform();
 
   EXPECT_EQ(this->thermostat_.mode, climate::CLIMATE_MODE_HEAT_COOL);
   EXPECT_FLOAT_EQ(this->thermostat_.target_temperature_low, c.expected_low);

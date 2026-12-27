@@ -266,7 +266,9 @@ void ThermostatClimate::control(const climate::ClimateCall &call) {
     }
     auto target_temp_high = call.get_target_temperature_high();
     if (target_temp_high.has_value()) {
-      target_temperature_high_changed = this->target_temperature_high != *target_temp_high;
+      // a high target asked for alone is kept, even when it equals the unchecked one a preset just set
+      target_temperature_high_changed =
+          !target_temp_low.has_value() || this->target_temperature_high != *target_temp_high;
       this->target_temperature_high = *target_temp_high;
     }
     // ensure the two set points are valid and adjust one of them if necessary; a requested low target
