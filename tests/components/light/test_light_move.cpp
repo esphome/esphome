@@ -66,6 +66,7 @@ class BufferedStrip : public AddressableLight {
   }
   void write_state(LightState *state) override {}
   float drawn() { return (*this)[0].get().red / 255.0f; }
+  Color drawn_color() { return (*this)[0].get(); }
 
  protected:
   uint8_t buffer_[5]{};
@@ -417,6 +418,50 @@ TEST(LightMove, StopKeepsChannelsSetDirectly) {
   state.stop_move();
   EXPECT_FLOAT_EQ(state.remote_values.get_cold_white(), 1.0f);
   EXPECT_FLOAT_EQ(state.remote_values.get_warm_white(), 0.3f);
+}
+
+// The LEDs fade brightness times color, so the values shown must multiply to what is drawn when both change
+TEST(LightMove, ShownValuesOfAnAddressableColorTransitionFollowTheLeds) {
+  struct Case {
+    float brightness, color_brightness, red, blue;
+  };
+  const Case cases[][2] = {
+      {{0.2f, 1.0f, 1.0f, 0.0f}, {1.0f, 0.2f, 1.0f, 0.0f}},  // opposing levels, the same red throughout
+      {{0.3f, 1.0f, 1.0f, 0.0f}, {0.9f, 1.0f, 0.0f, 1.0f}},  // red to blue
+  };
+  for (const auto &[from, to] : cases) {
+    BufferedStrip strip;
+    LightState state(&strip);
+    strip.setup_state(&state);
+    auto call = [&state](const Case &c, uint32_t length) {
+      state.make_call()
+          .set_state(true)
+          .set_brightness(c.brightness)
+          .set_color_brightness(c.color_brightness)
+          .set_rgb(c.red, 0.0f, c.blue)
+          .set_transition_length(length)
+          .perform();
+      state.loop();
+    };
+    call(from, 0);
+    call(to, 1000);
+    for (int i = 0; i < 12; i++)
+      wait_a_little(state);
+    ASSERT_TRUE(state.is_transitioning());
+
+    const Color drawn = strip.drawn_color();
+    const LightColorValues shown = state.get_shown_values();
+    float red, green, blue;
+    shown.as_rgb(&red, &green, &blue);
+    EXPECT_NEAR(red, drawn.red / 255.0f, 0.02f);
+    EXPECT_NEAR(blue, drawn.blue / 255.0f, 0.02f);
+
+    // Taking over does not jump
+    move_to(state, shown.get_brightness(), 10000);
+    state.loop();
+    state.loop();
+    EXPECT_NEAR(strip.drawn_color().red * state.current_values.get_brightness(), drawn.red, 6.0f);
+  }
 }
 
 TEST(LightMove, MoveToZeroTurnsTheLightOffAtTheEnd) {
