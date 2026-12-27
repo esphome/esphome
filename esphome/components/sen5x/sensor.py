@@ -5,6 +5,7 @@ from esphome.automation import maybe_simple_id
 import esphome.codegen as cg
 from esphome.components import i2c, sensirion_common, sensor
 from esphome.components.const import CONF_NOX_INDEX, CONF_VOC_INDEX
+from esphome.components.sensirion_common import auto_cleaning_interval
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ALGORITHM_TUNING,
@@ -49,16 +50,6 @@ Sen5xType = sen5x_ns.enum("Sen5xType", is_class=True)
 
 CONF_ACCELERATION_MODE = "acceleration_mode"
 CONF_AUTO_CLEANING_INTERVAL = "auto_cleaning_interval"
-
-
-def auto_cleaning_interval(value):
-    """Validate the auto cleaning interval, in whole seconds.
-
-    `never` (or 0s) sets the interval to 0, which disables auto cleaning.
-    """
-    if isinstance(value, str) and value.lower() == "never":
-        return cv.TimePeriodSeconds(seconds=0)
-    return cv.positive_time_period_seconds(value)
 
 
 ACCELERATION_MODES = {
@@ -193,8 +184,9 @@ async def to_code(config: ConfigType) -> None:
         if cfg := config.get(key):
             cg.add(getattr(var, funcName)(cfg))
 
-    if (interval := config.get(CONF_AUTO_CLEANING_INTERVAL)) is not None:
-        cg.add(var.set_auto_cleaning_interval(interval.total_seconds))
+    cg.add_optional(
+        var.set_auto_cleaning_interval, config.get(CONF_AUTO_CLEANING_INTERVAL)
+    )
     cg.add_optional(var.set_model, config.get(CONF_MODEL))
     if config[CONF_STORE_BASELINE] and CONF_VOC_INDEX in config:
         cg.add_define("USE_SEN5X_PREFERENCES")

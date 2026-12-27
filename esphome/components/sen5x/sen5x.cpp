@@ -158,10 +158,9 @@ void SEN5XComponent::setup() {
 #endif
       bool result;
       if (this->auto_cleaning_interval_.has_value()) {
-        // override default value
-        // the interval is a 32-bit value in seconds, sent as two words
-        uint32_t interval = this->auto_cleaning_interval_.value();
-        const uint16_t data[2] = {static_cast<uint16_t>(interval >> 16), static_cast<uint16_t>(interval & 0xFFFF)};
+        // override the default: a 32-bit value in seconds, sent as two words
+        const uint32_t interval = this->auto_cleaning_interval_.value();
+        const uint16_t data[2] = {static_cast<uint16_t>(interval >> 16), static_cast<uint16_t>(interval)};
         result = this->write_command(SEN5X_CMD_AUTO_CLEANING_INTERVAL, data, 2);
       } else {
         result = this->write_command(SEN5X_CMD_AUTO_CLEANING_INTERVAL);

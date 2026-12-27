@@ -2,6 +2,7 @@ from esphome import automation
 from esphome.automation import maybe_simple_id
 import esphome.codegen as cg
 from esphome.components import i2c, sensirion_common, sensor
+from esphome.components.sensirion_common import auto_cleaning_interval
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
@@ -35,17 +36,6 @@ SPS30Component = sps30_ns.class_(
 
 CONF_AUTO_CLEANING_INTERVAL = "auto_cleaning_interval"
 CONF_IDLE_INTERVAL = "idle_interval"
-
-
-def auto_cleaning_interval(value):
-    """Validate the auto cleaning interval, in whole seconds.
-
-    `never` (or 0s) sets the interval to 0, which disables auto cleaning.
-    """
-    if isinstance(value, str) and value.lower() == "never":
-        return cv.TimePeriodSeconds(seconds=0)
-    return cv.positive_time_period_seconds(value)
-
 
 CONFIG_SCHEMA = (
     cv.Schema(
@@ -126,8 +116,9 @@ async def to_code(config: ConfigType) -> None:
         CONF_PM_SIZE,
     )
 
-    if (interval := config.get(CONF_AUTO_CLEANING_INTERVAL)) is not None:
-        cg.add(var.set_auto_cleaning_interval(interval.total_seconds))
+    cg.add_optional(
+        var.set_auto_cleaning_interval, config.get(CONF_AUTO_CLEANING_INTERVAL)
+    )
 
     cg.add_optional(var.set_idle_interval, config.get(CONF_IDLE_INTERVAL))
 

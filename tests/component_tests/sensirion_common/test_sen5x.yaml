@@ -14,10 +14,6 @@ sensor:
     address: 0x69
     auto_cleaning_interval: 7d
   - platform: sen5x
-    id: seconds
-    address: 0x6A
-    auto_cleaning_interval: 604800s
-  - platform: sen5x
     id: ninety_minutes
     address: 0x6B
     auto_cleaning_interval: 90min

@@ -25,12 +25,10 @@ class SensirionBus final : public i2c::I2CBus {
     if (size >= 2) {
       this->writes.emplace_back(data, data + size);
     }
-    if (out_size > 0) {
-      for (size_t i = 0; i + 3 <= out_size; i += 3) {
-        out[i] = 0;
-        out[i + 1] = 0;
-        out[i + 2] = crc8(&out[i], 2, 0xFF, 0x31, true);
-      }
+    for (size_t i = 0; i + 3 <= out_size; i += 3) {
+      out[i] = 0;
+      out[i + 1] = 0;
+      out[i + 2] = crc8(&out[i], 2, 0xFF, 0x31, true);
     }
     return i2c::ERROR_OK;
   }
@@ -67,13 +65,13 @@ struct Fixture {
     this->chip.set_i2c_address(ADDRESS);
   }
 
-  // setup() runs in two timeouts, the first one after 500 ms
+  // setup() writes the interval after 500 ms and reads it back 20 ms later
   void run_setup() {
     this->chip.setup();
-    for (int i = 0; i < 3; i++) {
-      delay(600);
-      App.scheduler.call(millis());
-    }
+    delay(500);
+    App.scheduler.call(millis());
+    delay(20);
+    App.scheduler.call(millis());
   }
 };
 

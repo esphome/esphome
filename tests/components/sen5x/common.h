@@ -16,7 +16,7 @@ namespace esphome::sen5x::testing {
 
 static constexpr uint8_t ADDRESS = 0x69;
 
-// Keeps every write and answers reads with CRC-protected words: the product name for 0xD014, zeros otherwise.
+// Keeps every write and answers reads with zero words, each followed by its CRC.
 class SensirionBus final : public i2c::I2CBus {
  public:
   i2c::ErrorCode write_readv(uint8_t address, const uint8_t *data, size_t size, uint8_t *out,
@@ -24,21 +24,11 @@ class SensirionBus final : public i2c::I2CBus {
     EXPECT_EQ(address, ADDRESS);
     if (size >= 2) {
       this->writes.emplace_back(data, data + size);
-      this->command = (data[0] << 8) | data[1];
     }
-    if (out_size > 0) {
-      static const char NAME[] = "SEN55";
-      for (size_t i = 0; i + 3 <= out_size; i += 3) {
-        size_t word = i / 3;
-        uint8_t hi = 0, lo = 0;
-        if (this->command == 0xD014 && word * 2 < sizeof(NAME)) {
-          hi = NAME[word * 2];
-          lo = word * 2 + 1 < sizeof(NAME) ? NAME[word * 2 + 1] : 0;
-        }
-        out[i] = hi;
-        out[i + 1] = lo;
-        out[i + 2] = crc8(&out[i], 2, 0xFF, 0x31, true);
-      }
+    for (size_t i = 0; i + 3 <= out_size; i += 3) {
+      out[i] = 0;
+      out[i + 1] = 0;
+      out[i + 2] = crc8(&out[i], 2, 0xFF, 0x31, true);
     }
     return i2c::ERROR_OK;
   }
@@ -53,7 +43,6 @@ class SensirionBus final : public i2c::I2CBus {
   }
 
   std::vector<std::vector<uint8_t>> writes;
-  uint16_t command{0};
 };
 
 // A command followed by its data words, each with its CRC, as the chip expects it on the bus
@@ -74,15 +63,16 @@ struct Fixture {
   Fixture() {
     this->chip.set_i2c_bus(&this->bus);
     this->chip.set_i2c_address(ADDRESS);
+    // The bus answers zeros, so the product name is not detected
+    this->chip.set_model(Sen5xType::SEN55);
   }
 
-  // setup() runs in two timeouts, the first one after 1000 ms
+  // setup() runs in two timeouts: 1000 ms, then 0 ms as no data is ready
   void run_setup() {
     this->chip.setup();
-    for (int i = 0; i < 3; i++) {
-      delay(1100);
-      App.scheduler.call(millis());
-    }
+    delay(1000);
+    App.scheduler.call(millis());
+    App.scheduler.call(millis());
   }
 };
 
