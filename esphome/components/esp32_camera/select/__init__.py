@@ -27,7 +27,7 @@ from .. import (
     ESP32GainControlMode,
     ESP32SpecialEffect,
     ESP32WhiteBalanceMode,
-    publish_initial_state,
+    set_initial_state,
 )
 
 DEPENDENCIES = ["esp32_camera"]
@@ -109,7 +109,7 @@ async def to_code(config: ConfigType) -> None:
         if var is not None:
             # size_t{} picks the index overload; a bare 0 could also be a null option name
             index = cg.RawExpression(f"size_t{{{list(table).index(camera[key])}}}")
-            publish_initial_state(hub, var, index)
+            set_initial_state(hub, var, "publish_state", index)
     if CONF_RESOLUTION in config:
         cg.add_define("USE_ESP32_CAMERA_RESOLUTION_SELECT")
         # The camera publishes the size the driver runs at after each start, which can be a smaller one

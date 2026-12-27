@@ -20,7 +20,7 @@ from .. import (
     JPEG_QUALITY_RANGE,
     ESP32Camera,
     converts_to_jpeg,
-    publish_initial_state,
+    set_initial_state,
 )
 
 DEPENDENCIES = ["esp32_camera"]
@@ -86,4 +86,4 @@ async def to_code(config: ConfigType) -> None:
             publish="on_success" if key == CONF_JPEG_QUALITY else "after",
         )
         if var is not None:
-            publish_initial_state(hub, var, camera[key])
+            set_initial_state(hub, var, "publish_state", camera[key])
