@@ -10,6 +10,9 @@ namespace esphome::sx126x {
 static constexpr uint32_t RESET_DELAY_HIGH_US = 5000;
 static constexpr uint32_t RESET_DELAY_LOW_US = 2000;
 static constexpr uint32_t RECEIVE_RETRY_INTERVAL_MS = 200;
+// Not a chip flag: in pending_irq_, a CC1101 packet found complete by its length byte, which the chip has no buffer
+// status for
+static constexpr uint16_t PENDING_BY_LENGTH = 0x8000;
 
 RadioEffects SX126xRadio::comm_report(bool ok) {
   RadioEffects effects;
@@ -94,7 +97,8 @@ bool SX126xRadio::packet_waiting_() {
     return !(irq & IRQ_CRC_ERROR);
   }
   // The chip goes on for the longest CC1101 packet, so a shorter one can be complete before RX_DONE
-  if (!this->applied_.uses_cc1101_framing() || !(irq & IRQ_SYNCWORD_VALID)) {
+  // After a failed length write, arriving_ is the only record of the packet
+  if (!this->applied_.uses_cc1101_framing() || ((irq & IRQ_SYNCWORD_VALID) == 0 && !this->arriving_)) {
     return false;
   }
   const uint8_t received = this->commands_.received_bytes();
@@ -102,7 +106,7 @@ bool SX126xRadio::packet_waiting_() {
   if (length == 0 || received < length) {
     return false;
   }
-  this->pending_irq_ |= IRQ_RX_DONE;
+  this->pending_irq_ |= IRQ_RX_DONE | PENDING_BY_LENGTH;
   return true;
 }
 
@@ -374,7 +378,7 @@ bool SX126xRadio::read_packet_start_(uint32_t now) {
   const bool ok = this->bus().ok();
   // If the last byte arrived before the new length was set, the chip goes on, but the packet is complete
   if (ok && received >= length) {
-    this->pending_irq_ = IRQ_RX_DONE;
+    this->pending_irq_ = IRQ_RX_DONE | PENDING_BY_LENGTH;
     this->busy_ = false;
     return false;
   }
@@ -396,12 +400,14 @@ RadioEffects SX126xRadio::receive_(bool holding, uint32_t now, std::span<uint8_t
   if (!holding) {
     // Cleared before the read, so a packet that completes during the read raises DIO1 again.
     // A held packet keeps its IRQ until restoration.
-    this->commands_.clear_irqs(status);
+    this->commands_.clear_irqs(status & ~PENDING_BY_LENGTH);
   }
   float rssi = 0, snr = 0;
   uint8_t length = 0;
   if (received) {
-    this->commands_.read_packet(this->applied_, (irq & IRQ_RX_DONE) != 0, packet, length, rssi, snr);
+    // A retry keeps the chip's buffer status: the chip's flag was cleared before the failed read
+    const bool ended_by_chip = (irq & IRQ_RX_DONE) != 0 || (status & PENDING_BY_LENGTH) == 0;
+    this->commands_.read_packet(this->applied_, ended_by_chip, packet, length, rssi, snr);
   }
   const bool read = this->bus().ok();
   if (read && received && this->applied_.uses_cc1101_framing()) {

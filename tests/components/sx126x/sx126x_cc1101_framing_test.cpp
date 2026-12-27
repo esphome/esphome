@@ -344,6 +344,42 @@ TEST(SX126xCC1101Framing, TriesAgainToReadACompletePacket) {
   EXPECT_FALSE(hw.radio.is_receiving());
 }
 
+// The second packet is at offset 66, which only the chip's buffer status gives
+TEST(SX126xCC1101Framing, TriesAgainToReadAPacketThatTheChipEnded) {
+  RadioHardware hw;
+  PacketListener listener;
+  hw.radio.register_listener(&listener);
+  use_cc1101_framing(hw);
+  hw.clear_trace();
+  hw.packet = received(on_air());
+  hw.fifo_start = CC1101_RAW_SIZE;
+  hw.irq = IRQ_SYNCWORD_VALID | IRQ_RX_DONE;
+  hw.fail_at = 4;  // The first command of the read, after the IRQ was read twice and cleared
+  run_loop(hw, 1000);
+  EXPECT_TRUE(hw.radio.status_has_warning());
+  hw.clear_trace();
+  run_loop(hw, 1300);
+  ASSERT_EQ(listener.packets.size(), 1u);
+  EXPECT_EQ(listener.packets[0], PAYLOAD);
+}
+
+// The length write failed, so the chip goes on for the longest packet and the sync word flag is already cleared
+TEST(SX126xCC1101Framing, ASendKeepsAPacketWhoseLengthWasNotSet) {
+  RadioHardware hw;
+  PacketListener listener;
+  hw.radio.register_listener(&listener);
+  use_cc1101_framing(hw);
+  hw.clear_trace();
+  arrive(hw, received(on_air()));
+  hw.fail_at = 5;  // Setting the length, after the IRQ, its clearing, the byte count and the first byte
+  run_loop(hw, 1000);
+  hw.received_bytes = 6;
+  EXPECT_EQ(hw.radio.transmit_packet(PAYLOAD.data(), PAYLOAD.size()), SX126xError::SX126X_ERROR_BUSY);
+  run_loop(hw, 1300);
+  ASSERT_EQ(listener.packets.size(), 1u);
+  EXPECT_EQ(listener.packets[0], PAYLOAD);
+}
+
 TEST(SX126xCC1101Framing, ConfiguresAgainIfTheRadioDoesNotStartAgain) {
   RadioHardware hw;
   use_cc1101_framing(hw);
