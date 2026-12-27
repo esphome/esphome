@@ -33,6 +33,13 @@ TEST(ImageFill, SaturatesAtTheLimitsOfTheTensorType) {
   EXPECT_EQ(quantized_value(7.0f, 0.0f, 0, 0, 255), 7);
 }
 
+TEST(ImageFill, LeavesHalvesForTheRuntimeToRound) {
+  // Pixels 127 and 128 with mean 127.5, std 128 and exponent -7 sit exactly between two steps
+  const float scale = 1.0f / 128.0f;
+  EXPECT_EQ(scaled_value(normalized_value(128, false, 127.5f, 128.0f), scale, 0, -128, 127), 0.5f);
+  EXPECT_EQ(scaled_value(normalized_value(127, false, 127.5f, 128.0f), scale, 0, -128, 127), -0.5f);
+}
+
 TEST(ImageFill, CopiesAFrameOfTheTensorSizeAndSwapsForBgr) {
   const uint8_t src[6] = {1, 2, 3, 4, 5, 6};
   std::array<uint8_t, 6> dst{};

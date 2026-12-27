@@ -6,6 +6,7 @@
 #include "esphome/core/log.h"
 
 #include "dl_tensor_base.hpp"
+#include "dl_tool.hpp"
 
 #include <cmath>
 
@@ -57,7 +58,8 @@ bool ImageInputPipeline::fill(dl::TensorBase *input, const uint8_t *src, size_t 
     for (int value = 0; value < 256; value++) {
       const float normalized =
           image_fill::normalized_value(static_cast<uint8_t>(value), this->invert_, this->mean_, this->std_);
-      lut[value] = image_fill::quantized_value(normalized, scale, 0, min_value, max_value);
+      // Rounded as ESP-DL does on this chip, which differs from TFLite at halves.
+      lut[value] = dl::tool::round(image_fill::scaled_value(normalized, scale, 0, min_value, max_value));
     }
     image_fill::fill_from_frame(dst, lut, src, frame_width, frame_height, width, height, gray, this->swap_red_blue_);
   };

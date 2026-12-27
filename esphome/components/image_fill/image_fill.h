@@ -16,13 +16,18 @@ inline float normalized_value(uint8_t value, bool invert, float mean, float std_
   return (pixel - mean) / std_dev;
 }
 
-/// The quantized form of `value`, clamped to the range of the tensor's integer type.
+/// `value` in the units of the tensor, clamped to the range of its integer type and not yet rounded,
+/// for a runtime that rounds its own way.
+inline float scaled_value(float value, float scale, int zero_point, int min_value, int max_value) {
+  // Saturate before rounding, as a very small scale gives a value that does not fit an integer.
+  return std::clamp(value / (scale != 0.0f ? scale : 1.0f), static_cast<float>(min_value - zero_point),
+                    static_cast<float>(max_value - zero_point));
+}
+
+/// The quantized form of `value`, rounded and clamped as TFLite's quantize kernel does.
 inline int quantized_value(float value, float scale, int zero_point, int min_value, int max_value) {
-  // Saturate before rounding, as a very small scale gives a value that does not fit an integer. The zero point is
-  // added after rounding, as TFLite's quantize kernel does.
-  const float quantized = std::clamp(value / (scale != 0.0f ? scale : 1.0f), static_cast<float>(min_value - zero_point),
-                                     static_cast<float>(max_value - zero_point));
-  return static_cast<int>(std::lround(quantized)) + zero_point;
+  // The zero point is added after rounding.
+  return static_cast<int>(std::lround(scaled_value(value, scale, zero_point, min_value, max_value))) + zero_point;
 }
 
 /// Gray level of an RGB888 pixel (Rec. 601 weights, integer arithmetic).
