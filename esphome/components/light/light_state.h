@@ -129,20 +129,15 @@ class LightState : public EntityBase, public Component {
   /// Freeze a running move's attribute where it is; does nothing when no move runs.
   void stop_move();
   /// Whether a move of brightness (true) or of color temperature (false) is running.
-  bool is_moving(bool brightness) const { return this->moving_ && this->move_is_brightness_ == brightness; }
+  bool is_moving(bool brightness) const {
+    return this->move_ == (brightness ? LightCall::MOVE_BRIGHTNESS : LightCall::MOVE_COLOR_TEMPERATURE);
+  }
 #endif
 
   /// The cold and warm white levels for a color temperature: the stronger one at full level, gamma-uncorrected like
   /// every other channel value.
   void color_temperature_to_cwww(float color_temperature, float min_mireds, float max_mireds, float *cold_white,
-                                 float *warm_white) const {
-    const float ww_fraction =
-        (clamp(color_temperature, min_mireds, max_mireds) - min_mireds) / (max_mireds - min_mireds);
-    const float cw_fraction = 1.0f - ww_fraction;
-    const float max_cw_ww = std::max(ww_fraction, cw_fraction);
-    *cold_white = this->gamma_uncorrect_lut(cw_fraction / max_cw_ww);
-    *warm_white = this->gamma_uncorrect_lut(ww_fraction / max_cw_ww);
-  }
+                                 float *warm_white) const;
 
   // ========== INTERNAL METHODS ==========
   // (In most use cases you won't need these)
@@ -518,9 +513,8 @@ class LightState : public EntityBase, public Component {
   bool is_transformer_active_ : 1 {false};
   bool called_ : 1 {false};  // see called_since_clear()
 #ifdef USE_LIGHT_MOVE
-  bool moving_ : 1 {false};
-  /// What the running move changes: brightness, or else color temperature. Meaningful while moving_.
-  bool move_is_brightness_ : 1 {false};
+  /// The running move, a LightCall::MoveKind
+  uint8_t move_ : 2 {LightCall::MOVE_NONE};
 #endif
   /// Whether this light persists its state to preferences at all.
   bool save_enabled_ : 1 {false};

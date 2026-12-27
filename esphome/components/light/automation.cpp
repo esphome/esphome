@@ -169,7 +169,7 @@ void move_color_temperature(LightState *state, bool up, int32_t full_range_ms) {
   // Channels set directly, below full, keep their scale (LightState::follow_color_temperature_() does on the way), so
   // the target has it too: the settled one of remote_values, not the shown, which dips halfway through a transition.
   // Dark channels stay dark. Channels of a color temperature are at full: nothing to set.
-  if ((mode & ColorCapability::COLD_WARM_WHITE) && !(mode & ColorCapability::COLOR_TEMPERATURE)) {
+  if (mode & ColorCapability::COLD_WARM_WHITE) {
     const float scale = state->get_channel_scale();
     if (scale < 1.0f) {
       float cold_white;

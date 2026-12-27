@@ -30,13 +30,6 @@ class OnOffOutput : public LightOutput {
   void write_state(LightState *state) override {}
 };
 
-protected:
-ColorMode mode_;
-float min_mireds_;
-float max_mireds_;
-bool constant_brightness_;
-};
-
 // An interlocked RGBWW light: color or white, not both
 class InterlockedRgbwwOutput : public LightOutput {
  public:
@@ -762,14 +755,22 @@ TEST(LightMoveActions, ColorTemperatureMoveDuringABrightnessMoveToZeroHoldsTheBr
 // Channels set directly, below full, keep their scale through the move: the output of the first frame is the output
 // before it, with a real gamma table too, and the end is at that scale as well
 TEST(LightMoveActions, ColorTemperatureMoveFromDimChannelsKeepsTheOutputOnTheFirstFrame) {
-  for (int variant = 0; variant < 4; variant++) {
-    const bool gamma = variant & 1;
-    const bool constant_brightness = variant & 2;
-    SCOPED_TRACE(variant);
-    ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE, 153.0f, 500.0f, constant_brightness);
+  struct Variant {
+    const char *name;
+    const GammaTable *gamma_table;
+    bool constant_brightness;
+  };
+  const Variant variants[] = {
+      {"linear", nullptr, false},
+      {"gamma", &production_gamma_table(), false},
+      {"linear, constant brightness", nullptr, true},
+      {"gamma, constant brightness", &production_gamma_table(), true},
+  };
+  for (const Variant &variant : variants) {
+    SCOPED_TRACE(variant.name);
+    ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE, 153.0f, 500.0f, variant.constant_brightness);
     LightState state(&output);
-    if (gamma)
-      state.set_gamma_table(&production_gamma_table());
+    state.set_gamma_table(variant.gamma_table);
     state.make_call()
         .set_state(true)
         .set_brightness(0.1f)
@@ -973,56 +974,40 @@ TEST(LightMoveActions, ColorTemperatureMoveDuringTheFadeInOfAnInterlockedTransit
   EXPECT_FLOAT_EQ(state.remote_values.get_brightness(), shown.get_brightness() * shown.get_state());
 }
 
-// A change of white that runs when the move starts does not go on through the move's call, which inherits the target
-TEST(LightMoveActions, ColorTemperatureMoveDuringAWhiteChangeHoldsTheShownWhite) {
-  ColdWarmWhiteOutput output(ColorMode::RGB_COLOR_TEMPERATURE);
-  LightState state(&output);
-  state.make_call()
-      .set_state(true)
-      .set_brightness(1.0f)
-      .set_white(0.2f)
-      .set_color_temperature(300.0f)
-      .set_transition_length(0)
-      .perform();
-  state.loop();
-  state.make_call().set_white(1.0f).set_transition_length(1000).perform();
-  wait_a_little(state);
-  wait_a_little(state);
-  const float white = state.get_shown_values().get_white();
-  ASSERT_GT(white, 0.2f);
-  ASSERT_LT(white, 1.0f);
+// A change of white or of color brightness that runs when the move starts does not go on through the move's call,
+// which inherits the target
+TEST(LightMoveActions, ColorTemperatureMoveDuringALevelChangeHoldsTheShownLevel) {
+  struct Level {
+    const char *name;
+    LightCall &(LightCall::*set)(float);
+    float (LightColorValues::*get)() const;
+  };
+  static constexpr Level LEVELS[] = {
+      {"white", &LightCall::set_white, &LightColorValues::get_white},
+      {"color brightness", &LightCall::set_color_brightness, &LightColorValues::get_color_brightness},
+  };
+  for (const Level &level : LEVELS) {
+    SCOPED_TRACE(level.name);
+    ColdWarmWhiteOutput output(ColorMode::RGB_COLOR_TEMPERATURE);
+    LightState state(&output);
+    auto call = state.make_call();
+    call.set_state(true).set_brightness(1.0f).set_rgb(1.0f, 0.0f, 0.0f).set_color_temperature(300.0f);
+    (call.*level.set)(0.2f).set_transition_length(0).perform();
+    state.loop();
+    auto change = state.make_call();
+    (change.*level.set)(1.0f).set_transition_length(1000).perform();
+    wait_a_little(state);
+    wait_a_little(state);
+    const float shown = (state.get_shown_values().*level.get)();
+    ASSERT_GT(shown, 0.2f);
+    ASSERT_LT(shown, 1.0f);
 
-  move_color_temperature(&state, true, 1000);
-  ASSERT_TRUE(state.is_moving(false));
-  EXPECT_FLOAT_EQ(state.remote_values.get_white(), white);
-  state.stop_move();
-  EXPECT_FLOAT_EQ(state.remote_values.get_white(), white);
-}
-
-TEST(LightMoveActions, ColorTemperatureMoveDuringAColorBrightnessChangeHoldsTheShownColorBrightness) {
-  ColdWarmWhiteOutput output(ColorMode::RGB_COLOR_TEMPERATURE);
-  LightState state(&output);
-  state.make_call()
-      .set_state(true)
-      .set_brightness(1.0f)
-      .set_color_brightness(0.2f)
-      .set_rgb(1.0f, 0.0f, 0.0f)
-      .set_color_temperature(300.0f)
-      .set_transition_length(0)
-      .perform();
-  state.loop();
-  state.make_call().set_color_brightness(1.0f).set_transition_length(1000).perform();
-  wait_a_little(state);
-  wait_a_little(state);
-  const float color_brightness = state.get_shown_values().get_color_brightness();
-  ASSERT_GT(color_brightness, 0.2f);
-  ASSERT_LT(color_brightness, 1.0f);
-
-  move_color_temperature(&state, true, 1000);
-  ASSERT_TRUE(state.is_moving(false));
-  EXPECT_FLOAT_EQ(state.remote_values.get_color_brightness(), color_brightness);
-  state.stop_move();
-  EXPECT_FLOAT_EQ(state.remote_values.get_color_brightness(), color_brightness);
+    move_color_temperature(&state, true, 1000);
+    ASSERT_TRUE(state.is_moving(false));
+    EXPECT_FLOAT_EQ((state.remote_values.*level.get)(), shown);
+    state.stop_move();
+    EXPECT_FLOAT_EQ((state.remote_values.*level.get)(), shown);
+  }
 }
 
 // A brightness move that starts during a color temperature move holds the color temperature where it is shown

@@ -54,31 +54,38 @@ class ColdWarmWhiteOutput : public LightOutput {
   float cold{NAN};
   float warm{NAN};
 
-  class PublishListener : public LightRemoteValuesListener {
-   public:
-    void on_light_remote_values_update() override { this->published++; }
-    int published{0};
-  };
+ protected:
+  ColorMode mode_;
+  float min_mireds_;
+  float max_mireds_;
+  bool constant_brightness_;
+};
 
-  // Turn the light on at `brightness` and write it, so no change is pending
-  inline void turn_on_at(LightState &state, float brightness) {
-    state.make_call().set_state(true).set_brightness(brightness).set_transition_length(0).perform();
+class PublishListener : public LightRemoteValuesListener {
+ public:
+  void on_light_remote_values_update() override { this->published++; }
+  int published{0};
+};
+
+// Turn the light on at `brightness` and write it, so no change is pending
+inline void turn_on_at(LightState &state, float brightness) {
+  state.make_call().set_state(true).set_brightness(brightness).set_transition_length(0).perform();
+  state.loop();
+}
+
+// Run loop() until the running transition ends
+inline void finish(LightState &state) {
+  for (int i = 0; i < 400 && state.is_transitioning(); i++) {
+    delay(5);
     state.loop();
   }
+  ASSERT_FALSE(state.is_transitioning());
+}
 
-  // Run loop() until the running transition ends
-  inline void finish(LightState &state) {
-    for (int i = 0; i < 400 && state.is_transitioning(); i++) {
-      delay(5);
-      state.loop();
-    }
-    ASSERT_FALSE(state.is_transitioning());
-  }
-
-  // Let a transition of 1 s make some progress
-  inline void wait_a_little(LightState &state) {
-    delay(40);
-    state.loop();
-  }
+// Let a transition of 1 s make some progress
+inline void wait_a_little(LightState &state) {
+  delay(40);
+  state.loop();
+}
 
 }  // namespace esphome::light::testing
