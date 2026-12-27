@@ -48,7 +48,7 @@ bool BLEClient::parse_device(const ble_device_base::ESPBTDevice &device) {
   // The sighting is the source of truth for the address type.
   this->address_type_ = device.get_address_type();
   this->address_type_known_ = true;
-  if (!this->enabled || !this->auto_connect_ || this->state_ != State::IDLE)
+  if (!this->enabled || !this->auto_connect_ || this->state_ != State::STATE_IDLE)
     return true;
   if (this->backoff_.holding_off())
     return true;
@@ -57,7 +57,7 @@ bool BLEClient::parse_device(const ble_device_base::ESPBTDevice &device) {
 }
 
 void BLEClient::connect() {
-  if (this->state_ != State::IDLE) {
+  if (this->state_ != State::STATE_IDLE) {
     ESP_LOGD(TAG, "[%s] Connect requested while busy, ignoring", this->address_str_);
     return;
   }
@@ -84,11 +84,11 @@ void BLEClient::attempt_connect_() {
     return;
   }
   ESP_LOGD(TAG, "[%s] Connecting", this->address_str_);
-  this->state_ = State::CONNECTING;
+  this->state_ = State::STATE_CONNECTING;
 }
 
 void BLEClient::disconnect() {
-  if (this->state_ == State::IDLE) {
+  if (this->state_ == State::STATE_IDLE) {
     ESP_LOGD(TAG, "[%s] Disconnect requested while idle, ignoring", this->address_str_);
     return;
   }
@@ -111,7 +111,7 @@ void BLEClient::disconnect() {
 
 void BLEClient::on_connection_state(bool connected, uint16_t mtu, int error) {
   if (connected) {
-    this->state_ = State::DISCOVERING;
+    this->state_ = State::STATE_DISCOVERING;
     int discover_err = this->backend_->discover_services();
     if (discover_err != 0) {
       // Synchronous refusal: no discovery completion will follow.
@@ -122,10 +122,10 @@ void BLEClient::on_connection_state(bool connected, uint16_t mtu, int error) {
     }
     return;
   }
-  bool was_connected = this->state_ == State::CONNECTED;
+  bool was_connected = this->state_ == State::STATE_CONNECTED;
   bool cancelled = this->cancel_requested_;
   this->cancel_requested_ = false;
-  this->state_ = State::IDLE;
+  this->state_ = State::STATE_IDLE;
   if (was_connected) {
     ESP_LOGI(TAG, "[%s] Disconnected, status=%d", this->address_str_, error);
     for (auto *node : this->nodes_) {
@@ -147,7 +147,7 @@ void BLEClient::on_connection_state(bool connected, uint16_t mtu, int error) {
 }
 
 void BLEClient::on_service_discovery_done(int error) {
-  if (this->state_ != State::DISCOVERING || this->cancel_requested_) {
+  if (this->state_ != State::STATE_DISCOVERING || this->cancel_requested_) {
     // Raced a teardown; the terminal report settles the link.
     ESP_LOGD(TAG, "[%s] Discovery completed during teardown, ignoring", this->address_str_);
     this->backend_->release_services();
@@ -180,10 +180,10 @@ void BLEClient::on_service_discovery_done(int error) {
   }
   // CONNECTED before the fan-out so nodes may consult connected() from
   // their own on_connected().
-  this->state_ = State::CONNECTED;
+  this->state_ = State::STATE_CONNECTED;
   for (auto *node : this->nodes_) {
     node->on_connected(table);
-    if (this->state_ != State::CONNECTED || this->cancel_requested_) {
+    if (this->state_ != State::STATE_CONNECTED || this->cancel_requested_) {
       // A node tore the link down mid-fan-out: on_disconnect fires with no
       // preceding on_connect, so leave a trace of why.
       ESP_LOGW(TAG, "[%s] A node aborted the connection during setup", this->address_str_);
@@ -255,7 +255,7 @@ void BLEClient::dump_config() {
                 "  Address: %s\n"
                 "  Auto connect: %s",
                 this->address_str_, YESNO(this->auto_connect_));
-  if (this->enabled && this->state_ == State::IDLE) {
+  if (this->enabled && this->state_ == State::STATE_IDLE) {
     ESP_LOGCONFIG(TAG, "  Waiting for an advertisement from the device");
   }
 }

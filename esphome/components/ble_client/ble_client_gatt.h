@@ -54,8 +54,8 @@ class BLEClient : public Component,
 
   // An accepted teardown already owns the link: the pending report cannot be
   // a connect. state_ stays put so that report still fires on_disconnect.
-  bool connected() const { return this->state_ == State::CONNECTED && !this->cancel_requested_; }
-  bool idle() const { return this->state_ == State::IDLE; }
+  bool connected() const { return this->state_ == State::STATE_CONNECTED && !this->cancel_requested_; }
+  bool idle() const { return this->state_ == State::STATE_IDLE; }
 
   /// Action-initiated connect (no sighting needed; uses the last captured
   /// address type, public until a sighting arrives). No-op unless idle.
@@ -111,7 +111,7 @@ class BLEClient : public Component,
   void on_pairing_result(int status) override;
 
  protected:
-  enum class State : uint8_t { IDLE, CONNECTING, DISCOVERING, CONNECTED };
+  enum class State : uint8_t { STATE_IDLE, STATE_CONNECTING, STATE_DISCOVERING, STATE_CONNECTED };
 
   void attempt_connect_();
 
@@ -137,7 +137,7 @@ class BLEClient : public Component,
   char address_str_[MAC_ADDRESS_PRETTY_BUFFER_SIZE]{};
 
   // Group 6: 1-byte types
-  State state_{State::IDLE};
+  State state_{State::STATE_IDLE};
   uint8_t address_type_{0};  // BLE_ADDR_TYPE_*, captured from the sighting
   // Distinguishes a captured public type from the never-sighted default.
   bool address_type_known_{false};
