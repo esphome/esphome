@@ -72,10 +72,9 @@ __attribute__((noinline, cold)) static CallbackBlockHeader *copy_callback_block(
   return copy;
 }
 
-__attribute__((noinline, cold)) void callback_block_append(CallbackBlockHeader *&block, const void *callbacks,
-                                                           size_t count) {
+__attribute__((noinline, cold)) void callback_block_append(CallbackBlockHeader *&block, const void *callback) {
   CallbackBlockHeader *old = block;
-  block = copy_callback_block(old, callbacks, count);
+  block = copy_callback_block(old, callback, 1);
   if (old && !old->is_flash())
     ::operator delete(old);
 }
