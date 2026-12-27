@@ -202,8 +202,8 @@ bool encrypt_and_tag(const uint8_t key[16], const uint8_t *nonce, size_t nonce_l
   const Ccm ccm(key, nonce, nonce_len, tag_len);
   uint8_t full_tag[16];
   ccm.make_tag(aad, aad_len, plaintext, len, full_tag);
-  memcpy(tag, full_tag, tag_len);
   ccm.crypt(plaintext, len, ciphertext);
+  memcpy(tag, full_tag, tag_len);
   return true;
 }
 
