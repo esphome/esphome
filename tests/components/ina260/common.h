@@ -30,12 +30,14 @@ class RegisterBus final : public i2c::I2CBus {
 
 struct Fixture {
   RegisterBus bus;
+  sensor::Sensor current;
   sensor::Sensor power;
   INA260Component chip;
 
   Fixture() {
     this->chip.set_i2c_bus(&this->bus);
     this->chip.set_i2c_address(ADDRESS);
+    this->chip.set_current_sensor(&this->current);
     this->chip.set_power_sensor(&this->power);
   }
 };
