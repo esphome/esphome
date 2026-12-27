@@ -116,6 +116,20 @@ def _validate_send_only(config: ConfigType) -> ConfigType:
         )
     return config
 
+def hub_is_send_only(hub_id) -> bool:
+    """Whether the hub with this id is configured send_only (UART hubs only)."""
+    hubs = CORE.config.get(DOMAIN)
+    if isinstance(hubs, dict):
+        hubs = [hubs]
+    elif not isinstance(hubs, list):
+        return False
+    return any(
+        isinstance(hub, dict)
+        and hub.get(CONF_SEND_ONLY)
+        and hub[CONF_ID].id == hub_id.id
+        for hub in hubs
+    )
+
 
 _MISSED_HEARTBEATS_SCHEMA = cv.Schema(
     {
