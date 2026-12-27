@@ -116,7 +116,7 @@ void APDS9306::update() {
   uint32_t light_level = 0x00 | encode_uint24(als_data[2], als_data[1], als_data[0]);
 
   float lux = ((float) light_level / AMBIENT_LIGHT_GAIN_VALUES[this->gain_]) *
-              (100.0f / MEASUREMENT_RATE_VALUES[this->measurement_rate_]);
+              (100.0f / MEASUREMENT_INTEGRATION_TIME_VALUES[this->bit_width_]);
 
   ESP_LOGD(TAG, "Got illuminance=%.1flx from", lux);
   this->publish_state(lux);
