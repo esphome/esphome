@@ -281,17 +281,24 @@ void LR1110::resume_() {
   } else if (this->mode_ == LR1110Mode::LR1110_MODE_SLEEP) {
     this->command_(CMD_SET_SLEEP, std::array<uint8_t, 5>{SLEEP_KEEP_CONFIGURATION, 0, 0, 0, 0});
   }
-  if (this->status_comm_result(this->command_ok_)) {
+  if (this->command_ok_) {
+    // Before the warning clears: a logger callback may send, and schedule a new recovery
     this->asleep_ = this->mode_ == LR1110Mode::LR1110_MODE_SLEEP;
     this->cancel_interval(RECONFIGURE_INTERVAL_ID);
+    this->status_comm_result(true);
     return;
   }
+  this->status_comm_result(false);
   // Nothing else would bring a node back that only listens
   this->set_interval(RECONFIGURE_INTERVAL_ID, RECONFIGURE_INTERVAL_MS, [this]() {
+    const LogString *error = this->configure_();
     // Kept false after a failure, so that no action takes the radio for a working one
-    this->command_ok_ = this->configure_() == nullptr;
-    if (this->command_ok_)
-      this->resume_();
+    this->command_ok_ = error == nullptr;
+    if (error != nullptr) {
+      ESP_LOGD(TAG, "Recovery failed: %s", LOG_STR_ARG(error));
+      return;
+    }
+    this->resume_();
   });
 }
 
