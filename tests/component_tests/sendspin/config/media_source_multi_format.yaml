@@ -14,7 +14,7 @@ sendspin:
 media_source:
   - platform: sendspin
     formats:
-      - sample_rate: 96000
+      - sample_rate: 192000
         bits_per_sample: 24
       - sample_rate: 48000
         bits_per_sample: 24

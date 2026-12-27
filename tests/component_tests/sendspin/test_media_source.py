@@ -144,8 +144,8 @@ def test_opus_only_codec_list_rejected(
         pytest.param(
             "media_source_multi_format.yaml",
             [
-                ("FLAC", 2, 96000, 24),
-                ("PCM", 2, 96000, 24),
+                ("FLAC", 2, 192000, 24),
+                ("PCM", 2, 192000, 24),
                 ("FLAC", 2, 48000, 24),
                 ("OPUS", 2, 48000, 16),
                 ("PCM", 2, 48000, 24),
@@ -264,3 +264,22 @@ def test_duplicate_channels_rejected(set_core_config: SetCoreConfigCallable) -> 
 
     with pytest.raises(cv.Invalid, match="contains duplicate items"):
         CONFIG_SCHEMA(_media_source_config(channels=[2, 2]))
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        pytest.param(_media_source_config(sample_rate=192001), id="formats"),
+        pytest.param(
+            {"sendspin_id": "sendspin_hub", "sample_rate": 192001}, id="deprecated_key"
+        ),
+    ],
+)
+def test_sample_rate_above_192_khz_rejected(
+    set_core_config: SetCoreConfigCallable, config: ConfigType
+) -> None:
+    """192 kHz is the highest sample rate the media source accepts."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+
+    with pytest.raises(cv.Invalid, match="must be at most 192000"):
+        CONFIG_SCHEMA(config)
