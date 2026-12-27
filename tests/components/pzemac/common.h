@@ -37,8 +37,6 @@ struct Harness {
     this->meter.set_frequency_sensor(&this->frequency.value);
     this->meter.set_power_factor_sensor(&this->power_factor.value);
     this->meter.set_address(1);
-    this->meter.set_update_interval(60000);
-    this->meter.setup();
   }
 
   void poll_ok() { this->meter.on_read_input_registers(0, VALID_FRAME, std::nullopt); }
@@ -57,12 +55,6 @@ struct Harness {
     EXPECT_FLOAT_EQ(this->energy.value.state, 77881.0f);
     EXPECT_FLOAT_EQ(this->frequency.value.state, 50.1f);
     EXPECT_FLOAT_EQ(this->power_factor.value.state, 0.97f);
-  }
-
-  void expect_zeros() const {
-    for (const auto *sensor : {&this->voltage, &this->current, &this->power, &this->frequency, &this->power_factor}) {
-      EXPECT_FLOAT_EQ(sensor->value.state, 0.0f);
-    }
   }
 };
 

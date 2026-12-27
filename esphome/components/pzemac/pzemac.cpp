@@ -36,13 +36,6 @@ static constexpr uint16_t PZEM_MIN_FREQUENCY = 450;        // 45.0 Hz
 static constexpr uint16_t PZEM_MAX_FREQUENCY = 650;        // 65.0 Hz
 static constexpr uint16_t PZEM_MAX_POWER_FACTOR = 100;     // 1.00
 
-void PZEMAC::setup() { this->last_reply_time_ = millis(); }
-
-void PZEMAC::note_measurement_reply_() {
-  this->last_reply_time_ = millis();
-  this->timeout_published_ = false;
-}
-
 bool PZEMAC::warn_read_failure_(const LogString *message) {
   const uint32_t now = App.get_loop_component_start_time();
   const bool warning_active = this->status_has_warning();
@@ -61,7 +54,6 @@ bool PZEMAC::warn_read_failure_(const LogString *message) {
 
 void PZEMAC::on_read_input_registers(uint16_t start_address, std::span<const uint16_t> registers,
                                      modbus::ResponseStatus status) {
-  this->note_measurement_reply_();
   if (!modbus::succeeded(status)) {
     this->warn_read_failure_(LOG_STR("Measurement request failed"));
     return;
@@ -122,7 +114,6 @@ void PZEMAC::on_custom_response(std::span<const uint8_t> request_pdu, std::span<
                                 modbus::ResponseStatus status) {
   // Modbus routes non-standard replies, including a mismatched register count, here.
   if (!request_pdu.empty() && request_pdu[0] == static_cast<uint8_t>(modbus::FunctionCode::READ_INPUT_REGISTERS)) {
-    this->note_measurement_reply_();
     this->warn_read_failure_(LOG_STR("Ignoring malformed measurement response"));
     return;
   }
@@ -147,35 +138,14 @@ bool PZEMAC::on_no_response(std::span<const uint8_t> request_pdu) {
     return false;
 
   this->warn_read_failure_(LOG_STR("Measurement response timeout"));
-  if (!this->zero_on_timeout_)
-    return false;
-
-  // Measure silence from the last reply, even if it was rejected, or from setup before the first reply.
-  // A missing reply cannot distinguish loss of mains from a communication fault.
-  const uint32_t interval = this->get_update_interval();
-  const uint32_t elapsed = millis() - this->last_reply_time_;
-  if (interval == SCHEDULER_DONT_RUN || elapsed <= 2ULL * interval)
-    return false;
-
-  if (!this->timeout_published_) {
-    this->timeout_published_ = true;
-    ESP_LOGW(TAG, "PZEM AC Addr 0x%02X: No measurement response, publishing zeros", this->address_);
-  }
-  // Keep feeding zeros to the sensor filters, which may discard the first zero (e.g. throttle).
-  PUBLISH_STATE(this->voltage_sensor_, 0.0f);
-  PUBLISH_STATE(this->current_sensor_, 0.0f);
-  PUBLISH_STATE(this->power_sensor_, 0.0f);
-  PUBLISH_STATE(this->frequency_sensor_, 0.0f);
-  PUBLISH_STATE(this->power_factor_sensor_, 0.0f);
   return false;
 }
 
 void PZEMAC::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "PZEMAC:\n"
-                "  Address: 0x%02X\n"
-                "  Zero on timeout: %s",
-                this->address_, YESNO(this->zero_on_timeout_));
+                "  Address: 0x%02X",
+                this->address_);
   LOG_SENSOR("", "Voltage", this->voltage_sensor_);
   LOG_SENSOR("", "Current", this->current_sensor_);
   LOG_SENSOR("", "Power", this->power_sensor_);

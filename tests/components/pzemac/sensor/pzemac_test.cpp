@@ -1,12 +1,12 @@
 #include "../common.h"
 
-#include <chrono>
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
-#include <thread>
 
 #include "esphome/components/logger/logger.h"
 #include "esphome/core/application.h"
@@ -21,34 +21,47 @@ TEST(PZEMACTest, DecodesValidFrame) {
   EXPECT_FALSE(h.meter.status_has_warning());
 }
 
-TEST(PZEMACTest, ChecksPlausibilityBoundaries) {
-  struct BoundaryCase {
-    size_t reg;
-    uint32_t raw_value;
-    bool two_words;
-    bool accepted;
-  };
+struct BoundaryCase {
+  size_t reg;
+  uint32_t raw_value;
+  size_t words;
+};
+
+// Writes the low word, and for two-register readings the high word after it.
+static std::array<uint16_t, 10> frame_with(const BoundaryCase &test_case) {
+  auto frame = VALID_FRAME;
+  const uint16_t words[] = {static_cast<uint16_t>(test_case.raw_value),
+                            static_cast<uint16_t>(test_case.raw_value >> 16)};
+  std::copy_n(words, test_case.words, frame.begin() + test_case.reg);
+  return frame;
+}
+
+TEST(PZEMACTest, AcceptsReadingsAtPlausibilityLimits) {
   const BoundaryCase cases[] = {
-      {0, 4500, false, true},  {0, 4501, false, false},  {1, 100000, true, true}, {1, 100001, true, false},
-      {3, 450000, true, true}, {3, 450001, true, false}, {7, 449, false, false},  {7, 450, false, true},
-      {7, 650, false, true},   {7, 651, false, false},   {8, 100, false, true},   {8, 101, false, false},
-      {9, 0, false, true},     {9, 0xFFFF, false, true}, {9, 1, false, false},
+      {0, 4500, 1}, {1, 100000, 2}, {3, 450000, 2}, {7, 450, 1}, {7, 650, 1}, {8, 100, 1}, {9, 0, 1}, {9, 0xFFFF, 1},
   };
   for (const auto &test_case : cases) {
     SCOPED_TRACE(::testing::Message() << "register " << test_case.reg << ", raw value " << test_case.raw_value);
     Harness h;
     h.poll_ok();
-    auto frame = VALID_FRAME;
-    frame[test_case.reg] = static_cast<uint16_t>(test_case.raw_value);
-    if (test_case.two_words) {
-      frame[test_case.reg + 1] = static_cast<uint16_t>(test_case.raw_value >> 16);
-    }
-    h.meter.on_read_input_registers(0, frame, std::nullopt);
-    h.expect_updates(test_case.accepted ? 2 : 1, test_case.accepted ? 2 : 1);
-    EXPECT_EQ(h.meter.status_has_warning(), !test_case.accepted);
-    if (!test_case.accepted) {
-      h.expect_valid_readings();
-    }
+    h.meter.on_read_input_registers(0, frame_with(test_case), std::nullopt);
+    h.expect_updates(2, 2);
+    EXPECT_FALSE(h.meter.status_has_warning());
+  }
+}
+
+TEST(PZEMACTest, RejectsReadingsPastPlausibilityLimits) {
+  const BoundaryCase cases[] = {
+      {0, 4501, 1}, {1, 100001, 2}, {3, 450001, 2}, {7, 449, 1}, {7, 651, 1}, {8, 101, 1}, {9, 1, 1},
+  };
+  for (const auto &test_case : cases) {
+    SCOPED_TRACE(::testing::Message() << "register " << test_case.reg << ", raw value " << test_case.raw_value);
+    Harness h;
+    h.poll_ok();
+    h.meter.on_read_input_registers(0, frame_with(test_case), std::nullopt);
+    h.expect_updates(1, 1);
+    EXPECT_TRUE(h.meter.status_has_warning());
+    h.expect_valid_readings();
   }
 }
 
@@ -65,14 +78,10 @@ TEST(PZEMACTest, RejectsIncompleteFramesWithoutPublishing) {
   h.expect_valid_readings();
 }
 
-TEST(PZEMACTest, DefaultTimeoutBehaviorDoesNotRepublishReadings) {
+TEST(PZEMACTest, TimeoutWarnsWithoutRepublishingReadings) {
   Harness h;
-  h.meter.set_update_interval(1);
   h.poll_ok();
-  std::this_thread::sleep_for(std::chrono::milliseconds(10));
   EXPECT_FALSE(h.meter.on_no_response(READ_REQUEST));
-  h.meter.on_error(READ_REQUEST, modbus::ExceptionCode::ILLEGAL_DATA_ADDRESS);
-  h.meter.on_response(READ_REQUEST, SHORT_RESPONSE);
   h.expect_updates(1, 1);
   h.expect_valid_readings();
   EXPECT_TRUE(h.meter.status_has_warning());
@@ -81,46 +90,7 @@ TEST(PZEMACTest, DefaultTimeoutBehaviorDoesNotRepublishReadings) {
   h.expect_updates(2, 2);
 }
 
-TEST(PZEMACTest, EnabledTimeoutRepeatsZerosAndRecovers) {
-  Harness h;
-  h.meter.set_zero_on_timeout(true);
-  h.poll_ok();
-
-  // The host's millis() uses real time, so move the two-interval deadline instead of waiting for it.
-  EXPECT_FALSE(h.meter.on_no_response(READ_REQUEST));
-  h.expect_updates(1, 1);
-  h.expect_valid_readings();
-  EXPECT_TRUE(h.meter.status_has_warning());
-
-  h.meter.set_update_interval(1);
-  std::this_thread::sleep_for(std::chrono::milliseconds(10));
-  EXPECT_FALSE(h.meter.on_no_response(READ_REQUEST));
-  h.expect_updates(2, 1);
-  h.expect_zeros();
-
-  // Count publications, not just the stored state: filters may discard the first zero.
-  EXPECT_FALSE(h.meter.on_no_response(READ_REQUEST));
-  h.expect_updates(3, 1);
-  h.expect_zeros();
-  EXPECT_FLOAT_EQ(h.energy.value.state, 77881.0f);
-
-  // A rejected reply restarts the silence timer without updating any sensor.
-  h.meter.set_update_interval(60000);
-  h.meter.on_response(READ_REQUEST, SHORT_RESPONSE);
-  h.expect_updates(3, 1);
-  EXPECT_TRUE(h.meter.status_has_warning());
-  EXPECT_FALSE(h.meter.on_no_response(READ_REQUEST));
-  h.expect_updates(3, 1);
-
-  h.poll_ok();
-  EXPECT_FALSE(h.meter.status_has_warning());
-  h.expect_updates(4, 2);
-  h.expect_valid_readings();
-  EXPECT_FALSE(h.meter.on_no_response(READ_REQUEST));
-  h.expect_updates(4, 2);
-}
-
-TEST(PZEMACTest, RejectedRepliesDoNotPublishFallback) {
+TEST(PZEMACTest, RejectedRepliesWarnWithoutPublishing) {
   struct ReplyCase {
     const char *name;
     void (*send)(PZEMAC &meter);
@@ -139,29 +109,13 @@ TEST(PZEMACTest, RejectedRepliesDoNotPublishFallback) {
   for (const auto &test_case : cases) {
     SCOPED_TRACE(test_case.name);
     Harness h;
-    h.meter.set_update_interval(1);
-    h.meter.set_zero_on_timeout(true);
     h.poll_ok();
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
 
     test_case.send(h.meter);
     EXPECT_TRUE(h.meter.status_has_warning());
     h.expect_updates(1, 1);
     h.expect_valid_readings();
   }
-}
-
-TEST(PZEMACTest, TimeoutBeforeFirstValidMeasurement) {
-  Harness h;
-  h.meter.set_zero_on_timeout(true);
-  EXPECT_FALSE(h.meter.on_no_response(READ_REQUEST));
-  h.expect_updates(0, 0);
-  h.meter.set_update_interval(1);
-  std::this_thread::sleep_for(std::chrono::milliseconds(10));
-  EXPECT_FALSE(h.meter.on_no_response(READ_REQUEST));
-  h.expect_updates(1, 0);
-  h.expect_zeros();
-  EXPECT_FALSE(h.energy.value.has_state());
 }
 
 TEST(PZEMACTest, LogsFirstFailureChangesAndFiveSecondRepeats) {
@@ -189,22 +143,9 @@ TEST(PZEMACTest, LogsFirstFailureChangesAndFiveSecondRepeats) {
   EXPECT_NE(capture(6500, malformed).find(malformed_message), std::string::npos);
 }
 
-TEST(PZEMACTest, DisabledPollerDoesNotPublishFallback) {
-  Harness h;
-  h.meter.set_zero_on_timeout(true);
-  h.meter.set_update_interval(SCHEDULER_DONT_RUN);
-  h.poll_ok();
-  EXPECT_FALSE(h.meter.on_no_response(READ_REQUEST));
-  h.expect_updates(1, 1);
-  h.expect_valid_readings();
-}
-
 TEST(PZEMACTest, EnergyResetFailuresDoNotInvalidateMeasurements) {
   Harness h;
-  h.meter.set_zero_on_timeout(true);
-  h.meter.set_update_interval(1);
   h.poll_ok();
-  std::this_thread::sleep_for(std::chrono::milliseconds(10));
   EXPECT_FALSE(h.meter.on_no_response(RESET_REQUEST));
   h.meter.on_error(RESET_REQUEST, modbus::ExceptionCode::ILLEGAL_FUNCTION);
   h.expect_updates(1, 1);

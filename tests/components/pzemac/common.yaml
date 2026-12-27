@@ -7,7 +7,6 @@ sensor:
   - platform: pzemac
     modbus_id: modbus_bus
     id: pzemac1
-    zero_on_timeout: true
     voltage:
       name: PZEMAC Voltage
     current:
