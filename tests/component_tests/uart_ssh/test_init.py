@@ -210,27 +210,22 @@ def test_generates_setup_code(generate_main: Callable[[str | Path], str]) -> Non
     assert len(CORE.data[KEY_ESP32][KEY_SRC_CMAKE]) == 1
 
 
-@pytest.mark.parametrize(
-    ("variant", "error"),
-    [
-        (VARIANT_ESP32S3, None),
-        (VARIANT_ESP32C2, "not available on ESP32C2"),
-    ],
-    ids=["esp32-s3", "esp32-c2"],
-)
-def test_variant_support(
-    set_core_config: SetCoreConfigCallable, variant: str, error: str | None
-) -> None:
+def _variant_config(set_core_config: SetCoreConfigCallable, variant: str) -> ConfigType:
     set_core_config(
         PlatformFramework.ESP32_IDF,
         platform_data={KEY_BOARD: "esp32dev", KEY_VARIANT: variant},
     )
-    config = {CONF_UART_ID: "uart_0", uart_ssh.CONF_AUTHORIZED_KEYS: [ED25519_KEY]}
-    if error is None:
+    return {CONF_UART_ID: "uart_0", uart_ssh.CONF_AUTHORIZED_KEYS: [ED25519_KEY]}
+
+
+def test_accepts_esp32s3(set_core_config: SetCoreConfigCallable) -> None:
+    uart_ssh.CONFIG_SCHEMA(_variant_config(set_core_config, VARIANT_ESP32S3))
+
+
+def test_rejects_esp32c2(set_core_config: SetCoreConfigCallable) -> None:
+    config = _variant_config(set_core_config, VARIANT_ESP32C2)
+    with pytest.raises(cv.Invalid, match="not available on ESP32C2"):
         uart_ssh.CONFIG_SCHEMA(config)
-    else:
-        with pytest.raises(cv.Invalid, match=error):
-            uart_ssh.CONFIG_SCHEMA(config)
 
 
 _ALWAYS = {

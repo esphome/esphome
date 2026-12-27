@@ -235,7 +235,7 @@ void UartSsh::dump_config() {
 void UartSsh::on_shutdown() {
   this->listener_.close();
   if (this->state_ == SessionState::SESSION_STATE_HANDSHAKE) {
-    this->handshake_abort_.store(true, std::memory_order_relaxed);  // The task owns the session until it stops.
+    this->handshake_abort_.store(1, std::memory_order_relaxed);  // The task owns the session until it stops.
     return;
   }
   if (this->ssh_ != nullptr) {
@@ -278,8 +278,8 @@ void UartSsh::start_handshake_(std::unique_ptr<socket::Socket> client) {
   wolfSSH_SetChannelReqCtx(this->ssh_, this);
   this->request_refused_ = false;
   this->handshake_timed_out_ = false;
-  this->handshake_abort_.store(false, std::memory_order_relaxed);
-  this->handshake_done_.store(false, std::memory_order_relaxed);
+  this->handshake_abort_.store(0, std::memory_order_relaxed);
+  this->handshake_done_.store(0, std::memory_order_relaxed);
   this->handshake_start_ms_ = App.get_loop_component_start_time();
   this->handshake_deadline_ms_ = this->handshake_start_ms_ + PREAUTH_TIMEOUT_MS;
   // The software crypto takes hundreds of milliseconds; keep it off the main loop.
@@ -294,7 +294,7 @@ void UartSsh::handshake_task(void *arg) {
   int ret = wolfSSH_accept(self->ssh_);
   self->handshake_result_ = ret == WS_SUCCESS ? WS_SUCCESS : error_code(self->ssh_, ret);  // Decided by ret alone.
   // Everything above is visible to the main loop once it sees the flag.
-  self->handshake_done_.store(true, std::memory_order_release);
+  self->handshake_done_.store(1, std::memory_order_release);
   App.wake_loop_threadsafe();
   vTaskDelete(nullptr);
 }
@@ -525,9 +525,6 @@ void UartSsh::pump_() {
 }
 
 void UartSsh::loop() {
-  if (this->ctx_ == nullptr) {
-    return;
-  }
   switch (this->state_) {
     case SessionState::SESSION_STATE_IDLE:
       // A client that arrives while a session is open waits in the listen backlog.

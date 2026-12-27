@@ -117,8 +117,9 @@ class UartSsh final : public Component, public uart::UARTDevice {
   // Written by the handshake task, read after handshake_done_. The client asked for a command or subsystem.
   bool request_refused_{false};
   bool handshake_timed_out_{false};
-  std::atomic<bool> handshake_done_{false};
-  std::atomic<bool> handshake_abort_{false};
+  // uint8_t: std::atomic<bool> is an out-of-line call on Xtensa.
+  std::atomic<uint8_t> handshake_done_{0};
+  std::atomic<uint8_t> handshake_abort_{0};
 };
 
 }  // namespace esphome::uart_ssh

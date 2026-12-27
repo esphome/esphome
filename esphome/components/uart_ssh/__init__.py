@@ -1,4 +1,5 @@
 import binascii
+from dataclasses import dataclass
 
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
 
@@ -15,7 +16,7 @@ from esphome.components.esp32 import (
 from esphome.components.socket import SocketType
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_PORT, CONF_UART_ID
-from esphome.core import CORE
+from esphome.core import CORE, core_data_accessor
 from esphome.helpers import fnv1_hash
 from esphome.types import ConfigType
 
@@ -39,6 +40,15 @@ KEY_TYPES: dict[str, tuple[str, ec.EllipticCurve] | None] = {
     "ecdsa-sha2-nistp384": ("nistp384", ec.SECP384R1()),
     "ecdsa-sha2-nistp521": ("nistp521", ec.SECP521R1()),
 }
+
+
+@dataclass
+class UartSshData:
+    # The library setup covers the keys of every entry, so it runs once.
+    wolfssh_added: bool = False
+
+
+_get_data = core_data_accessor(DOMAIN, UartSshData)
 
 
 def _read_ssh_string(blob: bytes, offset: int) -> tuple[bytes, int]:
@@ -217,6 +227,6 @@ async def to_code(config: ConfigType) -> None:
         var.set_host_key_hash(fnv1_hash(f"{DOMAIN}_host_key_{config[CONF_UART_ID]}"))
     )
 
-    if not CORE.data.get(DOMAIN):  # Once: it covers the keys of every entry.
-        CORE.data[DOMAIN] = True
+    if not (data := _get_data()).wolfssh_added:
+        data.wolfssh_added = True
         _add_wolfssh()
