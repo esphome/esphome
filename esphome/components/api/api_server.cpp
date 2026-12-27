@@ -9,6 +9,7 @@
 #include "esphome/core/application.h"
 #include "esphome/core/defines.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/util.h"
 #include "esphome/core/version.h"
@@ -68,8 +69,7 @@ void APIServer::socket_failed_(const LogString *msg) {
 
 void APIServer::setup() {
 #ifdef USE_API_HOMEASSISTANT_IMPORTS
-  if (this->homeassistant_subscribe_publisher_ != nullptr)
-    this->homeassistant_subscribe_publisher_();
+  subscribe_homeassistant_imports();
 #endif
 #ifdef USE_API_NOISE
   // Always reserve the slot: flash preferences are positional on esp8266, so
@@ -85,10 +85,7 @@ void APIServer::setup() {
 
 #ifdef USE_LOGGER
   if (logger::global_logger != nullptr) {
-    logger::global_logger->add_log_callback(
-        this, [](void *self, uint8_t level, const char *tag, const char *message, size_t message_len) {
-          static_cast<APIServer *>(self)->on_log(level, tag, message, message_len);
-        });
+    logger::global_logger->add_log_callback(bind_method<&APIServer::on_log>(this));
   }
 #endif
 
@@ -424,8 +421,7 @@ void APIServer::dump_config() {
   this->outgoing_conn_.dump_config();
 #endif
 #ifdef USE_API_HOMEASSISTANT_IMPORTS
-  if (this->homeassistant_dump_publisher_ != nullptr)
-    this->homeassistant_dump_publisher_();
+  dump_homeassistant_imports();
 #endif
 }
 

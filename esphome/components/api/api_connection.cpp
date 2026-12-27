@@ -360,6 +360,20 @@ void APIConnection::check_keepalive_(uint32_t now) {
   }
 }
 
+void APIConnection::on_ping_request() {
+  PingResponse resp;
+  if (this->send_message(resp))
+    return;
+  // A socket or allocation error, not a full buffer, closes the connection; any frame tells the client the link is
+  // alive, so one queued answer covers every ping still waiting
+  if (this->flags_.remove || this->deferred_batch_.contains(nullptr, PingResponse::MESSAGE_TYPE))
+    return;
+  // Buffer full: queue the answer first and make the batch due, so only the buffer delays it, not batch_delay
+  ESP_LOGV(TAG, "Buffer full, ping response queued");
+  this->schedule_message_front_(nullptr, PingResponse::MESSAGE_TYPE, PingResponse::ESTIMATED_SIZE);
+  this->make_batch_due_now_();
+}
+
 void APIConnection::process_active_iterator_() {
   // Caller ensures active_iterator_ != NONE
   if (this->active_iterator_ == ActiveIterator::LIST_ENTITIES) {
@@ -2505,6 +2519,7 @@ uint16_t APIConnection::dispatch_message_(const DeferredBatch::BatchItem &item, 
     case ListEntitiesDoneResponse::MESSAGE_TYPE:
     case DisconnectRequest::MESSAGE_TYPE:
     case PingRequest::MESSAGE_TYPE:
+    case PingResponse::MESSAGE_TYPE:
       func = &try_send_empty_message;
       break;
     default:
@@ -2520,11 +2535,20 @@ uint16_t APIConnection::try_send_empty_message(EntityBase *entity, APIConnection
   ListEntitiesDoneResponse done;
   DisconnectRequest disconnect;
   PingRequest ping;
+  PingResponse pong;
   const ProtoMessage *msg = &done;
-  if (conn->batch_message_type_ == DisconnectRequest::MESSAGE_TYPE) {
-    msg = &disconnect;
-  } else if (conn->batch_message_type_ == PingRequest::MESSAGE_TYPE) {
-    msg = &ping;
+  switch (conn->batch_message_type_) {
+    case DisconnectRequest::MESSAGE_TYPE:
+      msg = &disconnect;
+      break;
+    case PingRequest::MESSAGE_TYPE:
+      msg = &ping;
+      break;
+    case PingResponse::MESSAGE_TYPE:
+      msg = &pong;
+      break;
+    default:
+      break;
   }
 #else
   const void *msg = nullptr;

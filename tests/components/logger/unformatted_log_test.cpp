@@ -67,18 +67,18 @@ class UnformattedLoggerTest : public ::testing::Test {
     this->previous_ = global_logger;
     this->logger_.pre_setup();
     this->logger_.set_log_level(ESPHOME_LOG_LEVEL_DEBUG);
-    this->logger_.add_log_callback(this, capture);
+    this->logger_.add_log_callback(
+        [this](uint8_t level, const char *, const char *message, size_t len) { this->capture_(level, message, len); });
   }
   void TearDown() override { global_logger = this->previous_; }
 
-  static void capture(void *instance, uint8_t level, const char *tag, const char *message, size_t len) {
-    auto *test = static_cast<UnformattedLoggerTest *>(instance);
-    test->lines_.push_back({level, std::string(message, len)});
+  void capture_(uint8_t level, const char *message, size_t len) {
+    this->lines_.push_back({level, std::string(message, len)});
 #ifdef USE_ESPHOME_TASK_LOG_BUFFER
     // As an on_message automation that restarts the device does
-    if (test->power_down_from_listener_) {
-      test->power_down_from_listener_ = false;
-      test->logger_.on_powerdown();
+    if (this->power_down_from_listener_) {
+      this->power_down_from_listener_ = false;
+      this->logger_.on_powerdown();
     }
 #endif
   }

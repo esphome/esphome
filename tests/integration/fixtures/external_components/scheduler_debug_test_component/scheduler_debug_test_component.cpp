@@ -22,10 +22,8 @@ static constexpr uint32_t MAX_REACTIONS_PER_KIND = 5;
 static constexpr uint32_t REENTRY_STEP_MS = 100;
 
 void SchedulerDebugTestComponent::setup() {
-  logger::global_logger->add_log_callback(
-      this, [](void *self, uint8_t /*level*/, const char *tag, const char *message, size_t /*message_len*/) {
-        static_cast<SchedulerDebugTestComponent *>(self)->on_log_(tag, message);
-      });
+  logger::global_logger->add_log_callback([this](uint8_t /*level*/, const char *tag, const char *message,
+                                                 size_t /*message_len*/) { this->on_log_(tag, message); });
 }
 
 void SchedulerDebugTestComponent::run_dump_cancel() {

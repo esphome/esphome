@@ -1,8 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <chrono>
-#include <thread>
-
+#include "esphome/core/hal.h"
 #include "common.h"
 
 namespace esphome::hoermann_hcp::testing {
@@ -201,7 +199,7 @@ TEST(HoermannHcpReadWrite, StartWindowClosesWhenTheDoorNeverMoves) {
   door.on_write_registers(BROADCAST_REG, make_registers({0x0000, 0x0000, 0x4000}));
   ASSERT_TRUE(door.open_door());
   EXPECT_EQ(poll_command(door).first, 0x0110);  // COMMAND_OPEN
-  std::this_thread::sleep_for(std::chrono::milliseconds(30));
+  delay(30);
   connect_controller(door);
   door.update();
 
@@ -294,7 +292,7 @@ TEST(HoermannHcpReadWrite, HeldStopSurvivesALateStart) {
   ASSERT_TRUE(door.open_door());
   EXPECT_EQ(poll_command(door).first, 0x0110);  // COMMAND_OPEN
   ASSERT_TRUE(door.stop_door());
-  std::this_thread::sleep_for(std::chrono::milliseconds(30));
+  delay(30);
   connect_controller(door);
   door.update();
 
@@ -313,7 +311,7 @@ TEST(HoermannHcpReadWrite, HeldStopIsDroppedWhenTheDoorNeverStarts) {
   ASSERT_TRUE(door.open_door());
   EXPECT_EQ(poll_command(door).first, 0x0110);  // COMMAND_OPEN
   ASSERT_TRUE(door.stop_door());
-  std::this_thread::sleep_for(std::chrono::milliseconds(30));
+  delay(30);
   connect_controller(door);
   door.update();
   EXPECT_EQ(poll_command(door).first, 0x0000);
@@ -349,7 +347,7 @@ TEST(HoermannHcpReadWrite, StopWhileDisconnectedIsNotQueued) {
   door.connection_timeout_ms_ = 20;
   connect_controller(door);
   door.on_write_registers(BROADCAST_REG, make_registers({0x0000, 0x003C, 0x0100}));
-  std::this_thread::sleep_for(std::chrono::milliseconds(30));
+  delay(30);
   door.update();
   ASSERT_FALSE(door.is_valid());
   ASSERT_EQ(door.get_door_state(), DoorState::OPENING);  // the stale report the stop would be judged by
@@ -442,7 +440,7 @@ TEST(HoermannHcpReadWrite, DroppedHeldStopDoesNotFireLater) {
   ASSERT_TRUE(door.open_door());
   EXPECT_EQ(poll_command(door).first, 0x0110);  // COMMAND_OPEN
   ASSERT_TRUE(door.stop_door());
-  std::this_thread::sleep_for(std::chrono::milliseconds(30));
+  delay(30);
   connect_controller(door);
   door.update();
   door.on_write_registers(BROADCAST_REG, make_registers({0x0000, 0x0004, 0x0100}));
@@ -516,9 +514,9 @@ TEST(HoermannHcpReadWrite, PollingTimeoutDropsTheConnection) {
   door.update();
   ASSERT_TRUE(door.is_valid());
 
-  // Shrink the window so the expiry needs only a short sleep; overshooting it only makes it surer.
+  // Shrink the window so a short delay expires it; overshooting it only makes it surer.
   door.connection_timeout_ms_ = 20;
-  std::this_thread::sleep_for(std::chrono::milliseconds(30));
+  delay(30);
   door.update();
   EXPECT_FALSE(door.is_valid());
   // The pending command went with the connection instead of firing on the reconnecting poll.
@@ -533,7 +531,7 @@ TEST(HoermannHcpReadWrite, UnfetchedCommandExpiresWhileConnected) {
   connect_controller(door);
   door.open_door();
 
-  std::this_thread::sleep_for(std::chrono::milliseconds(220));
+  delay(220);
   // A status broadcast refreshes the connection without ever fetching the command.
   door.on_write_registers(BROADCAST_REG, make_registers({0x0000, 0x0064, 0x0000}));
   door.update();
@@ -710,7 +708,7 @@ TEST(HoermannHcpPosition, TargetSurvivesALateStart) {
   door.on_write_registers(BROADCAST_REG, make_registers({0x0000, 0x003C, 0x0000}));
   ASSERT_TRUE(door.set_position(0.5f));
   EXPECT_EQ(poll_command(door).first, 0x0110);  // COMMAND_OPEN
-  std::this_thread::sleep_for(std::chrono::milliseconds(30));
+  delay(30);
   connect_controller(door);
   door.update();
   door.on_write_registers(BROADCAST_REG, make_registers({0x0000, 0x003E, 0x0100}));
@@ -730,7 +728,7 @@ TEST(HoermannHcpPosition, TargetIsDroppedWhenTheDoorNeverStarts) {
   door.set_position(0.5f);
   EXPECT_EQ(poll_command(door).first, 0x0110);
 
-  std::this_thread::sleep_for(std::chrono::milliseconds(220));
+  delay(220);
   // The door ignored the command. Its broadcast keeps the connection alive, so the target is the only thing
   // that may expire here.
   door.on_write_registers(BROADCAST_REG, make_registers({0x0000, 0x003C, 0x0000}));
