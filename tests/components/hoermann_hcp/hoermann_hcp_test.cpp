@@ -554,34 +554,17 @@ TEST(HoermannHcpWrite, VentIsDecodedFromTheStateLowByte) {
   EXPECT_EQ(door.get_door_state(), DoorState::VENT);
 }
 
-// Movement states for half-open and vent positions are decoded
-// correctly from all four observed movement codes.
+// Moves to half open and vent are decoded from both start positions, and the resting codes stay apart from them.
 TEST(HoermannHcpWrite, HalfOpenAndVentMovementStatesAreDecoded) {
+  const std::pair<uint16_t, DoorState> states[] = {
+      {0x0560, DoorState::MOVE_HALF},    {0x0660, DoorState::MOVE_HALF}, {0x0960, DoorState::MOVE_VENTING},
+      {0x0A60, DoorState::MOVE_VENTING}, {0x8060, DoorState::HALF_OPEN}, {0x0061, DoorState::VENT},
+  };
   HoermannHcp door;
-
-  // Closed -> half open
-  door.on_write_registers(BROADCAST_REG, make_registers({0x0000, 0x0010, 0x0560}));
-  EXPECT_EQ(door.get_door_state(), DoorState::MOVE_HALF);
-
-  // Open -> half open
-  door.on_write_registers(BROADCAST_REG, make_registers({0x0000, 0x0010, 0x0660}));
-  EXPECT_EQ(door.get_door_state(), DoorState::MOVE_HALF);
-
-  // Closed -> vent
-  door.on_write_registers(BROADCAST_REG, make_registers({0x0000, 0x0010, 0x0960}));
-  EXPECT_EQ(door.get_door_state(), DoorState::MOVE_VENTING);
-
-  // Open -> vent
-  door.on_write_registers(BROADCAST_REG, make_registers({0x0000, 0x0010, 0x0A60}));
-  EXPECT_EQ(door.get_door_state(), DoorState::MOVE_VENTING);
-
-  // Half-open resting position
-  door.on_write_registers(BROADCAST_REG, make_registers({0x0000, 0x0010, 0x8060}));
-  EXPECT_EQ(door.get_door_state(), DoorState::HALF_OPEN);
-
-  // Vent resting position
-  door.on_write_registers(BROADCAST_REG, make_registers({0x0000, 0x0010, 0x0061}));
-  EXPECT_EQ(door.get_door_state(), DoorState::VENT);
+  for (const auto &[reg, state] : states) {
+    door.on_write_registers(BROADCAST_REG, make_registers({0x0000, 0x0010, reg}));
+    EXPECT_EQ(door.get_door_state(), state) << "state register 0x" << std::hex << reg;
+  }
 }
 
 // A door parking a count short of its end stop must still report exactly closed or open, because
