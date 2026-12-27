@@ -108,6 +108,8 @@ class BLEClient : public Component,
   template<typename F> void add_on_connect_failed_callback(F &&callback) {
     this->connect_failed_callbacks_.add(std::forward<F>(callback));
   }
+  // Fired at once when a link or connect attempt ends, before the deferred callbacks above; must not run user code.
+  template<typename F> void add_on_idle_callback(F &&callback) { this->idle_callbacks_.add(std::forward<F>(callback)); }
 
   // ---- ble_device_base::ESPBTDeviceListener ----
   bool parse_device(const ble_device_base::ESPBTDevice &device) override;
@@ -157,6 +159,7 @@ class BLEClient : public Component,
   LazyCallbackManager<void()> connect_callbacks_;
   LazyCallbackManager<void()> disconnect_callbacks_;
   LazyCallbackManager<void()> connect_failed_callbacks_;
+  LazyCallbackManager<void()> idle_callbacks_;
 
   // Group 4: 4-byte types
   // Backoff so an undiscoverable database or a dead peer cannot produce a

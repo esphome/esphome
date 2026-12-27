@@ -84,6 +84,7 @@ void BLEClient::attempt_connect_() {
     // path so its chain terminates.
     ESP_LOGW(TAG, "[%s] Connect refused, err=%d", this->address_str_, err);
     this->backoff_.register_failure(this->address_str_);
+    this->idle_callbacks_.call();
     this->defer([this]() { this->connect_failed_callbacks_.call(); });
     return;
   }
@@ -133,6 +134,7 @@ void BLEClient::on_connection_state(bool connected, uint16_t mtu, int error) {
   // Waiting writes die with the link; on_disconnected() stops their owners.
   while (this->pop_write_()) {
   }
+  this->idle_callbacks_.call();
   if (was_connected) {
     ESP_LOGI(TAG, "[%s] Disconnected, status=%d", this->address_str_, error);
     for (auto *node : this->nodes_) {
