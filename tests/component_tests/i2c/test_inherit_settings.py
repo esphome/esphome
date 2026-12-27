@@ -104,3 +104,22 @@ def test_a_setting_nothing_provides_is_still_required(
     _set_up_buses(set_core_config, {"pins": {CONF_FREQUENCY: 50e3}})
     with pytest.raises(cv.Invalid, match="required key not provided"):
         _check_device("inner_port", min_timeout="10ms")
+
+
+def test_a_multiplexer_on_its_own_port_ends_the_lookup(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    full = Config()
+    full["mux"] = [
+        {
+            CONF_ID: ID("mux"),
+            CONF_FREQUENCY: 100e3,
+            CONF_CHANNELS: [{CONF_ID: ID("port")}],
+        }
+    ]
+    full.declare_ids.append((ID("mux"), ["mux", 0, CONF_ID]))
+    full.declare_ids.append((ID("port"), ["mux", 0, CONF_CHANNELS, 0, CONF_ID]))
+    set_core_config(PlatformFramework.ESP32_IDF, full_config=full)
+    i2c.inherit_settings(ID("port"), ID("mux"), ID("port"))
+    with pytest.raises(cv.Invalid, match="required key not provided"):
+        _check_device("port", min_timeout="10ms")

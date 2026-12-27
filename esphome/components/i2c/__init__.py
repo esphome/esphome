@@ -511,6 +511,7 @@ def _setting_owner(bus_id: ID, key: str) -> ID:
     # By name: a generated id is named only after the schemas ran.
     ports = {str(port): (hub, bus) for port, hub, bus in _get_data().ports}
     owner = None
+    # pop() ends the walk on a loop.
     while (parents := ports.pop(str(bus_id), None)) is not None:
         hub_id, upstream_id = parents
         # The multiplexer nearest to the hardware bus sets the speed of the transfer
