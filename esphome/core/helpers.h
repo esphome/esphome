@@ -2326,8 +2326,8 @@ struct alignas(void *) CallbackBlockHeader {
   uint32_t size() const { return this->size_and_flag & ~FLASH; }
   bool is_flash() const { return this->size_and_flag & FLASH; }
 };
-/// Append `count` callbacks to a LazyCallbackManager block (may be null), reallocating it.
-void callback_block_append(CallbackBlockHeader *&block, const void *callbacks, size_t count);
+/// Append a callback to a LazyCallbackManager block (may be null), reallocating it.
+void callback_block_append(CallbackBlockHeader *&block, const void *callback);
 
 template<typename... X> class LazyCallbackManager;
 /// A LazyCallbackManager and its flash block, laid out like a heap block.
@@ -2533,7 +2533,7 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
 
  protected:
   /// Non-template core to avoid code duplication per lambda type.
-  void add_(CbType cb) { callback_block_append(this->block_, &cb, 1); }
+  void add_(CbType cb) { callback_block_append(this->block_, &cb); }
   /// Callbacks are never removed, so a set block is never empty.
   CallbackBlockHeader *block_{nullptr};
 
