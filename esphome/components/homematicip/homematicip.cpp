@@ -148,7 +148,7 @@ bool HomematicIP::has_airtime_(uint32_t limit_ms) {
   const uint32_t now = App.get_loop_component_start_time();
   while (now - this->airtime_slot_started_ >= AIRTIME_SLOT_MS) {
     this->airtime_slot_started_ += AIRTIME_SLOT_MS;
-    std::shift_right(this->airtime_ms_.begin(), this->airtime_ms_.end(), 1);
+    std::copy_backward(this->airtime_ms_.begin(), this->airtime_ms_.end() - 1, this->airtime_ms_.end());
     this->airtime_ms_[0] = 0;
   }
   return std::accumulate(this->airtime_ms_.begin(), this->airtime_ms_.end(), 0u) < limit_ms;
