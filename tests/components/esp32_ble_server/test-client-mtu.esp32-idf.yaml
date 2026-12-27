@@ -1,0 +1,10 @@
+# Compile the opt-in client MTU tracking path and call get_client_mtu().
+esphome:
+  build_flags:
+    - "-DUSE_ESP32_BLE_SERVER_CLIENT_MTU"
+
+esp32_ble_server:
+  on_connect:
+    - lambda: |-
+        ESP_LOGD("BLE", "Connection from %d, MTU %u", id,
+                 esphome::esp32_ble_server::global_ble_server->get_client_mtu(id));

@@ -1,16 +1,17 @@
-#include "ble_aes_ccm.h"
+#include "aes_ccm.h"
 
 #include <algorithm>
 #include <cstring>
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 
-namespace esphome::ble_device_base {
+namespace esphome::aes_ccm {
 
 namespace {
 
 // AES-128 forward cipher only — CCM uses the block cipher in the encrypt
 // direction for both the CTR keystream and the CBC-MAC.
-const uint8_t SBOX[256] = {
+constexpr uint8_t SBOX[256] PROGMEM = {
     0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,  //
     0xca, 0x82, 0xc9, 0x7d, 0xfa, 0x59, 0x47, 0xf0, 0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0,  //
     0xb7, 0xfd, 0x93, 0x26, 0x36, 0x3f, 0xf7, 0xcc, 0x34, 0xa5, 0xe5, 0xf1, 0x71, 0xd8, 0x31, 0x15,  //
@@ -29,7 +30,9 @@ const uint8_t SBOX[256] = {
     0x8c, 0xa1, 0x89, 0x0d, 0xbf, 0xe6, 0x42, 0x68, 0x41, 0x99, 0x2d, 0x0f, 0xb0, 0x54, 0xbb, 0x16,  //
 };
 
-const uint8_t RCON[11] = {0x00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36};
+inline uint8_t sub_byte(uint8_t x) { return progmem_read_byte(&SBOX[x]); }
+
+constexpr uint8_t RCON[11] PROGMEM = {0x00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36};
 
 inline uint8_t xtime(uint8_t x) { return static_cast<uint8_t>((x << 1) ^ ((x & 0x80) ? 0x1b : 0x00)); }
 
@@ -42,10 +45,10 @@ class Aes128 {
       uint8_t t[4] = {this->rk_[i - 4], this->rk_[i - 3], this->rk_[i - 2], this->rk_[i - 1]};
       if (i % 16 == 0) {
         const uint8_t tmp = t[0];
-        t[0] = static_cast<uint8_t>(SBOX[t[1]] ^ RCON[i / 16]);
-        t[1] = SBOX[t[2]];
-        t[2] = SBOX[t[3]];
-        t[3] = SBOX[tmp];
+        t[0] = static_cast<uint8_t>(sub_byte(t[1]) ^ progmem_read_byte(&RCON[i / 16]));
+        t[1] = sub_byte(t[2]);
+        t[2] = sub_byte(t[3]);
+        t[3] = sub_byte(tmp);
       }
       for (size_t j = 0; j < 4; j++)
         this->rk_[i + j] = static_cast<uint8_t>(this->rk_[i - 16 + j] ^ t[j]);
@@ -60,7 +63,7 @@ class Aes128 {
 
     for (size_t round = 1; round < 10; round++) {
       for (uint8_t &b : s)
-        b = SBOX[b];
+        b = sub_byte(b);
       shift_rows(s);
       for (size_t c = 0; c < 4; c++) {
         uint8_t *col = s + c * 4;
@@ -76,7 +79,7 @@ class Aes128 {
     }
 
     for (uint8_t &b : s)
-      b = SBOX[b];
+      b = sub_byte(b);
     shift_rows(s);
     for (size_t i = 0; i < 16; i++)
       s[i] ^= this->rk_[160 + i];
@@ -113,14 +116,15 @@ void aes128_encrypt_block(const uint8_t key[16], const uint8_t in[16], uint8_t o
   aes.encrypt(in, out);
 }
 
-bool aes_ccm_auth_decrypt(const uint8_t key[16], const uint8_t *nonce, size_t nonce_len, const uint8_t *aad,
-                          size_t aad_len, const uint8_t *ciphertext, size_t ct_len, uint8_t *plaintext,
-                          const uint8_t *tag, size_t tag_len) {
+bool auth_decrypt(const uint8_t key[16], const uint8_t *nonce, size_t nonce_len, const uint8_t *aad, size_t aad_len,
+                  const uint8_t *ciphertext, size_t ct_len, uint8_t *plaintext, const uint8_t *tag, size_t tag_len) {
   // CCM length field width L and tag width M (RFC 3610 §2.2). For a 13-byte
-  // nonce L = 2; BTHome uses M = 4.
-  if (nonce_len < 7 || nonce_len > 13 || tag_len < 4 || tag_len > 16)
+  // nonce L = 2.
+  if (nonce_len < 7 || nonce_len > 13 || tag_len < 4 || tag_len > 16 || tag_len % 2 != 0)
     return false;
   const size_t l = 15 - nonce_len;
+  // Shifting a 32-bit value by 32 or more is undefined
+  const size_t l_used = std::min(l, sizeof(uint32_t));
   const size_t m = tag_len;
 
   const Aes128 aes(key);
@@ -131,7 +135,7 @@ bool aes_ccm_auth_decrypt(const uint8_t key[16], const uint8_t *nonce, size_t no
     a[0] = static_cast<uint8_t>(l - 1);
     memcpy(a + 1, nonce, nonce_len);
     memset(a + 1 + nonce_len, 0, l);
-    for (size_t i = 0; i < l; i++)
+    for (size_t i = 0; i < l_used; i++)
       a[15 - i] = static_cast<uint8_t>((counter >> (8 * i)) & 0xff);
   };
 
@@ -157,12 +161,12 @@ bool aes_ccm_auth_decrypt(const uint8_t key[16], const uint8_t *nonce, size_t no
   b0[0] = flags;
   memcpy(b0 + 1, nonce, nonce_len);
   memset(b0 + 1 + nonce_len, 0, l);
-  for (size_t i = 0; i < l; i++)
+  for (size_t i = 0; i < l_used; i++)
     b0[15 - i] = static_cast<uint8_t>((ct_len >> (8 * i)) & 0xff);
   aes.encrypt(b0, x);  // X_1 = E(B_0)
 
   if (aad_len > 0) {
-    // Only the < 2^16-2^8 encoding is needed for BLE-sized AAD.
+    // Only the < 2^16-2^8 encoding is needed for short AAD.
     uint8_t blk[16] = {0};
     put_be16(blk, aad_len);
     size_t ai = 0;
@@ -192,11 +196,10 @@ bool aes_ccm_auth_decrypt(const uint8_t key[16], const uint8_t *nonce, size_t no
     aes.encrypt(x, x);
   }
 
-  // Expected tag U = T XOR S_0[0..m). Constant-time compare with the received tag.
-  uint8_t diff = 0;
+  // Expected tag U = T XOR S_0[0..m)
   for (size_t i = 0; i < m; i++)
-    diff |= static_cast<uint8_t>((x[i] ^ s0[i]) ^ tag[i]);
-  return diff == 0;
+    x[i] ^= s0[i];
+  return constant_time_equals(x, tag, m);
 }
 
-}  // namespace esphome::ble_device_base
+}  // namespace esphome::aes_ccm
