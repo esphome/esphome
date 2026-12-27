@@ -1559,6 +1559,11 @@ def test_count_changed_cpp_files_with_branch() -> None:
         (["esphome/core/helpers.cpp"], (True, [])),
         # Core Python change runs everything too
         (["esphome/core/config.py"], (True, [])),
+        # Shared by every C++ test build
+        (["script/build_helpers.py"], (True, [])),
+        (["script/cpp_unit_test.py"], (True, [])),
+        (["tests/components/main.cpp"], (True, [])),
+        (["tests/testing_helpers.py", "README.md"], (True, [])),
         # Component C++ change: component plus dependents with C++ tests
         (["esphome/components/time/posix_tz.cpp"], (False, ["sntp", "time"])),
         # Component Python change shapes the host build (defines, source

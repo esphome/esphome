@@ -27,8 +27,7 @@ CONFIG_SCHEMA = cv.All(
 
 async def to_code(config: ConfigType) -> None:
     gpio = await cg.gpio_pin_expression(config[CONF_PIN])
-    var = cg.new_Pvariable(config[CONF_ID], gpio)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, gpio)
     await output.register_output(var, config)
     cg.add(var.set_frequency(config[CONF_FREQUENCY]))
 

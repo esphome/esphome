@@ -112,6 +112,46 @@ def _s3_size_data() -> dict:
     }
 
 
+def _c5_size_data() -> dict:
+    """Synthetic json2 for ESP32-C5, whose RAM region is named HP SRAM."""
+    return {
+        "version": "1.2",
+        "total_size": 1584936,
+        "layout": [
+            {
+                "name": "Flash",
+                "total": 0,
+                "used": 1584936,
+                "free": 0,
+                "parts": {
+                    ".text": {"size": 1203408},
+                    ".rodata": {"size": 381528},
+                },
+            },
+            {
+                "name": "HP SRAM",
+                "total": 320928,
+                "used": 184133,
+                "free": 136795,
+                "parts": {
+                    ".text": {"size": 118420},
+                    ".bss": {"size": 41309},
+                    ".data": {"size": 24404},
+                },
+            },
+            {
+                "name": "LP SRAM",
+                "total": 16384,
+                "used": 24,
+                "free": 16360,
+                "parts": {
+                    ".rtc_reserved": {"size": 24},
+                },
+            },
+        ],
+    }
+
+
 def _print_summary_ram_only(tmp_path: Path, size_json: Path) -> None:
     """Call print_summary with no partitions.csv or ELF on disk."""
     print_summary(size_json, tmp_path / "partitions.csv", tmp_path / "firmware.elf")
@@ -136,6 +176,20 @@ def test_print_summary_s3_falls_back_to_diram(
     _print_summary_ram_only(tmp_path, size_json)
     out = capsys.readouterr().out
     assert "used 104999 bytes from 341760 bytes" in out
+
+
+def test_print_summary_c5_uses_hp_sram(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """ESP32-C5 names its RAM region HP SRAM rather than DRAM or DIRAM."""
+    size_json = _write_size_json(tmp_path, _c5_size_data())
+    _print_summary_ram_only(tmp_path, size_json)
+    out = capsys.readouterr().out
+    assert "RAM:" in out
+    assert "57.4% (used 184133 bytes from 320928 bytes)" in out
+    assert "Skipping RAM summary" not in caplog.text
 
 
 def test_print_summary_skips_when_diram_total_collapses(
@@ -175,7 +229,7 @@ def test_print_summary_handles_no_layout(
     _print_summary_ram_only(tmp_path, size_json)
     assert capsys.readouterr().out == ""
     assert any(
-        r.levelname == "WARNING" and "no DRAM/DIRAM region" in r.message
+        r.levelname == "WARNING" and "no DRAM/DIRAM/HP SRAM region" in r.message
         for r in caplog.records
     )
 

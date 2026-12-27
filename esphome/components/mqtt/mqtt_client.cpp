@@ -61,8 +61,8 @@ static void load_session_fingerprint([[maybe_unused]] uint32_t *fingerprint) {
   s_session_fingerprint_pref = global_preferences->make_preference<uint32_t>(SESSION_FINGERPRINT_HASH, false);
   s_session_fingerprint_pref.load(fingerprint);
 #elif defined(USE_MQTT_SESSION_FINGERPRINT_RTC_NOINIT)
-  rtc_pref_decode(s_session_fingerprint, SESSION_FINGERPRINT_HASH, 1, reinterpret_cast<uint8_t *>(fingerprint),
-                  sizeof(*fingerprint));
+  rtc_pref_decode_record(reinterpret_cast<const uint8_t *>(s_session_fingerprint), SESSION_FINGERPRINT_HASH,
+                         sizeof(*fingerprint), reinterpret_cast<uint8_t *>(fingerprint), sizeof(*fingerprint));
 #endif
 }
 
@@ -70,8 +70,8 @@ static void store_session_fingerprint([[maybe_unused]] const uint32_t *fingerpri
 #ifdef USE_ESP8266
   s_session_fingerprint_pref.save(fingerprint);
 #elif defined(USE_MQTT_SESSION_FINGERPRINT_RTC_NOINIT)
-  rtc_pref_encode(s_session_fingerprint, SESSION_FINGERPRINT_HASH, 1, reinterpret_cast<const uint8_t *>(fingerprint),
-                  sizeof(*fingerprint));
+  rtc_pref_encode_record(reinterpret_cast<uint8_t *>(s_session_fingerprint), SESSION_FINGERPRINT_HASH,
+                         sizeof(*fingerprint), reinterpret_cast<const uint8_t *>(fingerprint), sizeof(*fingerprint));
 #endif
 }
 #endif
@@ -179,10 +179,7 @@ void MQTTClientComponent::setup() {
 #endif
 #ifdef USE_LOGGER
   if (this->is_log_message_enabled() && logger::global_logger != nullptr) {
-    logger::global_logger->add_log_callback(
-        this, [](void *self, uint8_t level, const char *tag, const char *message, size_t message_len) {
-          static_cast<MQTTClientComponent *>(self)->on_log(level, tag, message, message_len);
-        });
+    logger::global_logger->add_log_callback(bind_method<&MQTTClientComponent::on_log>(this));
 #ifdef USE_MQTT_CRASH_LOG
     // `esphome logs` announces itself here, like an API client's log subscription, and the record stays
     // loggable until the next boot, so the offer does too. A log topic that drops errors would swallow the
@@ -428,11 +425,7 @@ void MQTTClientComponent::check_dnslookup_() {
   ESP_LOGD(TAG, "Resolved broker IP address to %s", this->ip_.str_to(ip_buf));
   this->start_connect_();
 }
-#if defined(USE_ESP8266) && LWIP_VERSION_MAJOR == 1
-void MQTTClientComponent::dns_found_callback(const char *name, ip_addr_t *ipaddr, void *callback_arg) {
-#else
 void MQTTClientComponent::dns_found_callback(const char *name, const ip_addr_t *ipaddr, void *callback_arg) {
-#endif
   auto *a_this = (MQTTClientComponent *) callback_arg;
   if (ipaddr == nullptr) {
     a_this->dns_resolve_error_ = true;

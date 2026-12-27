@@ -340,8 +340,7 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def register_usb_client(config: ConfigType) -> MockObj:
-    var = cg.new_Pvariable(config[CONF_ID], config[CONF_VID], config[CONF_PID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, config[CONF_VID], config[CONF_PID])
     # UTF-16 literals, the encoding the descriptors use, so the device compares code units
     if (manufacturer := config.get(CONF_MANUFACTURER)) is not None:
         cg.add(
@@ -361,14 +360,15 @@ async def register_usb_client(config: ConfigType) -> MockObj:
 async def to_code(config: ConfigType) -> None:
     # IDF 6.0 moved USB host to an external component
     if idf_version() >= cv.Version(6, 0, 0):
-        add_idf_component(name="espressif/usb", ref="1.6.1")
+        add_idf_component(name="espressif/usb", ref="1.7.0")
     set_idf_sdkconfig_default("CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE", 1024)
     if config.get(CONF_ENABLE_HUBS):
         add_idf_sdkconfig_option("CONFIG_USB_HOST_HUBS_SUPPORTED", True)
-        # ESP-IDF resets a hub port once and starts its 30 ms wait when it sends the reset request,
-        # not when the reset ends. A device that is not ready fails its first request and is never
-        # enumerated (espressif/esp-usb#687; seen with the second hub chip inside a 7-port Genesys
-        # Logic hub, 05E3:0610, which works with 50 ms or more).
+        # The USB driver in ESP-IDF 5.x resets a hub port once and starts its 30 ms wait when it sends
+        # the reset request, not when the reset ends. A device that is not ready fails its first
+        # request and is never enumerated (espressif/esp-usb#687; seen with the second hub chip
+        # inside a 7-port Genesys Logic hub, 05E3:0610, which works with 50 ms or more).
+        # espressif/usb 1.7.0 (IDF 6) starts the wait when the reset ends.
         set_idf_sdkconfig_default(
             "CONFIG_USB_HOST_EXT_PORT_RESET_RECOVERY_DELAY_MS", 100
         )
@@ -383,7 +383,6 @@ async def to_code(config: ConfigType) -> None:
     if config[CONF_JTAG_PORT]:
         cg.add_define("USE_USB_HOST_JTAG_PORT")
 
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    await cg.new_component(config)
     for device in config.get(CONF_DEVICES) or ():
         await register_usb_client(device)
