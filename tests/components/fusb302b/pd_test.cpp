@@ -1128,6 +1128,8 @@ TEST(FUSB302BPd, PpsKeepaliveNamesObjectInNewestCapabilities) {
     ASSERT_EQ(pd.sent.size(), 2u);
     pd.receive(PD_CNTRL_REJECT, 4);
     EXPECT_FLOAT_EQ(pd.contract().voltage(), 7.4f);
+    // The contract is still offered, so it stays without a 5 V fallback
+    EXPECT_FALSE(pd.retry_request_pending_);
 
     pd.advance_ms(8000);
     pd.check_pps_keepalive_();
@@ -1136,31 +1138,120 @@ TEST(FUSB302BPd, PpsKeepaliveNamesObjectInNewestCapabilities) {
   }
 }
 
-TEST(FUSB302BPd, NoPpsKeepaliveOnceCapabilitiesNoLongerCoverContract) {
+// vSafe5V from object 1 at its full 3 A
+static constexpr uint32_t REQUEST_5V_3A = (1u << 28) | (1u << 25) | (1u << 24) | (300u << 10) | 300u;
+
+TEST(FUSB302BPd, CapabilitiesThatNoLongerCoverPpsContractFallBackTo5V) {
   struct Case {
     const char *name;
     std::vector<uint32_t> caps;
+    float request_voltage;
+    // Ends the request for the new capabilities without a contract; id is the next MessageID from the source
+    void (*end)(FakePhy &pd, uint8_t &id);
+    // Requests sent after the one for the new capabilities, other than repeats of it
+    std::vector<uint32_t> then_sent;
   };
-  // Object 3 of the old contract is now the 15 V fixed supply, which a keepalive must not name
+  // Object 3 of the old contract is now the 15 V fixed supply, which no request may name
+  const std::vector<uint32_t> too_little_current = {fixed_pdo(5000, 3000), fixed_pdo(9000, 3000),
+                                                    fixed_pdo(15000, 3000), pps_apdo(33, 110, 40)};
+  const std::vector<uint32_t> voltage_outside = {fixed_pdo(5000, 3000), fixed_pdo(9000, 3000), fixed_pdo(15000, 3000),
+                                                 pps_apdo(33, 59, 60)};
+  const auto reject = [](FakePhy &pd, uint8_t &id) { pd.receive(PD_CNTRL_REJECT, id++ % 8); };
   const Case cases[] = {
-      {"too little current",
-       {fixed_pdo(5000, 3000), fixed_pdo(9000, 3000), fixed_pdo(15000, 3000), pps_apdo(33, 110, 40)}},
-      {"voltage outside", {fixed_pdo(5000, 3000), fixed_pdo(9000, 3000), fixed_pdo(15000, 3000), pps_apdo(33, 59, 60)}},
+      {"too little current, rejected", too_little_current, 7.4f, reject, {REQUEST_5V_3A}},
+      {"too little current, Wait until giving up",
+       too_little_current,
+       7.4f,
+       [](FakePhy &pd, uint8_t &id) {
+         pd.receive(PD_CNTRL_WAIT, id++ % 8);
+         for (int i = 0; i < 20 && pd.request_failures == 0; i++) {
+           pd.advance_ms(101);
+           pd.check_request_retry_();
+           pd.receive(PD_CNTRL_WAIT, id++ % 8);
+         }
+       },
+       {REQUEST_5V_3A}},
+      {"too little current, no answer",
+       too_little_current,
+       7.4f,
+       [](FakePhy &pd, uint8_t &) {
+         pd.advance_ms(2001);
+         pd.check_ams_();
+       },
+       {REQUEST_5V_3A}},
+      {"voltage outside, 9 V request rejected", voltage_outside, 9.0f, reject, {REQUEST_5V_3A}},
+      // That request was already for vSafe5V, so it is not repeated
+      {"voltage outside, 5 V request rejected", voltage_outside, 7.4f, reject, {}},
   };
   for (const auto &c : cases) {
     SCOPED_TRACE(c.name);
     FakePhy pd;
     pd.negotiate_pps(7.4f);
-    pd.set_request_voltage(8.2f);
-    pd.receive(PD_DATA_SOURCE_CAP, 3, c.caps, PD_SPEC_REV_3);
+    pd.set_request_voltage(c.request_voltage);
+    uint8_t id = 3;
+    pd.receive(PD_DATA_SOURCE_CAP, id++, c.caps, PD_SPEC_REV_3);
     ASSERT_EQ(pd.sent.size(), 2u);
-    pd.receive(PD_CNTRL_REJECT, 4);
-    EXPECT_FLOAT_EQ(pd.contract().voltage(), 7.4f);
-
+    const size_t caps_request_sent = pd.sent.size();
+    c.end(pd, id);
+    EXPECT_EQ(pd.request_failures, 1);
     EXPECT_EQ(pd.pps_keepalive_due_in_(), UINT32_MAX);
+    pd.advance_ms(100);
+    pd.check_request_retry_();
     pd.advance_ms(15000);
     pd.check_pps_keepalive_();
-    EXPECT_EQ(pd.sent.size(), 2u);
+    pd.check_request_retry_();
+
+    std::vector<uint32_t> then_sent;
+    for (size_t i = caps_request_sent; i < pd.sent.size(); i++)
+      then_sent.push_back(pd.sent[i].data_objects[0]);
+    std::erase(then_sent, pd.sent[1].data_objects[0]);
+    EXPECT_EQ(then_sent, c.then_sent);
+    // Every request after the new capabilities, the one for them included
+    for (size_t i = 1; i < pd.sent.size(); i++)
+      EXPECT_NE(pd.sent[i].data_objects[0] >> 28, 3u);
+  }
+}
+
+TEST(FUSB302BPd, FallbackTo5VIsAnsweredLikeAnyRequest) {
+  struct Case {
+    const char *name;
+    void (*answer)(FakePhy &pd);
+    bool pps;
+    float voltage;
+    int request_failures;
+  };
+  static constexpr Case CASES[] = {
+      {"accepted",
+       [](FakePhy &pd) {
+         pd.receive(PD_CNTRL_ACCEPT, 5);
+         pd.receive(PD_CNTRL_PS_RDY, 6);
+       },
+       false, 5.0f, 1},
+      // Not followed by another one; the source returns to default power on its own
+      {"rejected", [](FakePhy &pd) { pd.receive(PD_CNTRL_REJECT, 5); }, true, 7.4f, 2},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    FakePhy pd;
+    pd.negotiate_pps(7.4f);
+    pd.receive(PD_DATA_SOURCE_CAP, 3,
+               {fixed_pdo(5000, 3000), fixed_pdo(9000, 3000), fixed_pdo(15000, 3000), pps_apdo(33, 110, 40)},
+               PD_SPEC_REV_3);
+    pd.receive(PD_CNTRL_REJECT, 4);
+    pd.advance_ms(100);
+    pd.check_request_retry_();
+    ASSERT_EQ(pd.sent.size(), 3u);
+    EXPECT_EQ(pd.sent[2].data_objects[0], REQUEST_5V_3A);
+    c.answer(pd);
+    EXPECT_EQ(pd.get_state(), PdState::PD_STATE_EXPLICIT_CONTRACT);
+    EXPECT_EQ(pd.contract().is_pps(), c.pps);
+    EXPECT_FLOAT_EQ(pd.contract().voltage(), c.voltage);
+    EXPECT_EQ(pd.request_failures, c.request_failures);
+    EXPECT_FALSE(pd.retry_request_pending_);
+    pd.advance_ms(15000);
+    pd.check_request_retry_();
+    pd.check_pps_keepalive_();
+    EXPECT_EQ(pd.sent.size(), 3u);
   }
 }
 

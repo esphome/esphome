@@ -217,6 +217,9 @@ class PowerDelivery {
   uint32_t request_sent_ms_{0};
   // Request that led to the contract in place, repeated to keep a PPS contract alive
   uint32_t contract_rdo_{0};
+  // vSafe5V request sent if the request for new capabilities that no longer cover the PPS contract ends without a
+  // contract; 0 = none
+  uint32_t fallback_rdo_{0};
   // Before source capabilities, follows each received message (at most revision 3), so answers use its revision
   PdSpecRevision spec_revision_{PD_SPEC_REV_3};
   // Set when source capabilities set spec_revision_; kept over a soft reset like the revision

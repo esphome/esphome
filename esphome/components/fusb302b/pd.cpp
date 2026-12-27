@@ -26,6 +26,8 @@ static constexpr uint32_t SINK_PDO_HIGHER_CAPABILITY = 1u << 28;
 static constexpr uint32_t SINK_PDO_USB_COMMS_CAPABLE = 1u << 26;
 // Operational current advertised for every sink object: 3 A (300 x 10 mA)
 static constexpr uint16_t SINK_PDO_CURRENT = 300;
+// USB PD 6.4.2 Request Data Object: no USB suspend (bit 24), USB communications capable (bit 25)
+static constexpr uint32_t RDO_FLAGS = (1u << 24) | (1u << 25);
 // Fixed supply voltages that sources offer, in 100 mV units
 static constexpr uint16_t FIXED_SUPPLY_VOLTAGES[] = {50, 90, 120, 150, 200};
 
@@ -113,6 +115,7 @@ void PowerDelivery::reset_protocol_(bool reset_revision) {
   this->ps_rdy_expected_ = false;
   this->retry_request_pending_ = false;
   this->wait_retries_ = 0;
+  this->fallback_rdo_ = 0;
 }
 
 void PowerDelivery::set_state_(PdState state) {
@@ -265,6 +268,17 @@ void PowerDelivery::request_failed_() {
   if (this->state_ == PdState::PD_STATE_DEFAULT_CONTRACT)
     this->set_state_(PdState::PD_STATE_PD_TIMEOUT);
   this->on_request_failed();
+  if (this->fallback_rdo_ == 0)
+    return;
+  // USB PD 8.3.3.2.8: a contract that is not in the newest capabilities is invalid and the source returns to default
+  // power. vSafe5V is requested instead, through the repeat after Wait, so it waits for SinkTxOk and send failures.
+  ESP_LOGW(TAG, "Requesting 5 V instead");
+  this->last_rdo_ = this->fallback_rdo_;
+  this->requested_contract_ = PdContract{PD_PDO_TYPE_FIXED_SUPPLY, 100, static_cast<uint16_t>(this->last_rdo_ & 0x3FF)};
+  this->fallback_rdo_ = 0;
+  this->wait_retries_ = 0;
+  this->retry_request_pending_ = true;
+  this->wait_received_ms_ = millis();
 }
 
 void PowerDelivery::check_transition_timeout_() {
@@ -349,6 +363,7 @@ void PowerDelivery::handle_control_message_(const PdMsg &msg) {
         break;
       }
       this->ps_rdy_expected_ = true;
+      this->fallback_rdo_ = 0;
       this->request_sent_ms_ = millis();
       if (this->requested_contract_ != this->accepted_contract_)
         this->set_state_and_contract_(PdState::PD_STATE_TRANSITION, this->requested_contract_);
@@ -469,8 +484,7 @@ void PowerDelivery::respond_to_source_caps_(const PdMsg &msg) {
     }
   }
 
-  // USB PD 6.4.2 Request Data Object: no USB suspend (bit 24), USB communications capable (bit 25)
-  uint32_t rdo = (1u << 24) | (1u << 25);
+  uint32_t rdo = RDO_FLAGS;
   // A fixed supply with exactly the requested voltage is preferred; PPS needs PD 3.0
   if (this->pps_ && this->spec_revision_ == PD_SPEC_REV_3 && pps_position != 0 &&
       (position == 0 || selected.max_v != request_v)) {
@@ -492,13 +506,19 @@ void PowerDelivery::respond_to_source_caps_(const PdMsg &msg) {
   rdo |= static_cast<uint32_t>(position) << 28;
   ESP_LOGD(TAG, "Requesting PDO %u: %.2f V%s", position, selected.max_v * 0.05f,
            selected.type == PD_PDO_TYPE_AUGMENTED ? LOG_STR_LITERAL(" (PPS)") : LOG_STR_LITERAL(""));
+  this->fallback_rdo_ = 0;
   if (keepalive_position != 0) {
     this->contract_rdo_ = (this->contract_rdo_ & 0x0FFFFFFF) | (static_cast<uint32_t>(keepalive_position) << 28);
   } else if (pps_contract) {
     // The source no longer offers the contract. Its old position may now name another supply, so position 0 (none)
-    // stops the keepalive; unless the new request succeeds, the source drops the contract and returns to 5 V.
+    // stops the keepalive. Unless this request is already for vSafe5V, 5 V follows if it ends without a contract.
     ESP_LOGW(TAG, "Source no longer offers the PPS contract");
     this->contract_rdo_ &= 0x0FFFFFFF;
+    if (position != 1 || selected.type != PD_PDO_TYPE_FIXED_SUPPLY) {
+      // Object 1 is always the 5 V fixed supply; its full current, like any fixed request
+      const uint32_t current = parse_pdo(msg.data_objects[0]).max_i;
+      this->fallback_rdo_ = RDO_FLAGS | (1u << 28) | (current << 10) | current;
+    }
   }
   this->requested_contract_ = selected;
   this->last_rdo_ = rdo;
