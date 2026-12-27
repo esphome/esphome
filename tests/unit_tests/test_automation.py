@@ -2440,6 +2440,25 @@ def test_validate_automation_list_with_then_and_extra_key_reports_extra_key() ->
     assert "Unable to find action" not in message
 
 
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"lambda": "x = 1;", CONF_THEN: [{"delay": "1s"}]},
+        {CONF_THEN: [{"delay": "1s"}], "lambda": "x = 1;"},
+    ],
+)
+def test_validate_automation_single_item_then_and_action_key_reports_extra_key(
+    item: ConfigType,
+) -> None:
+    with pytest.raises(cv.Invalid) as exc_info:
+        validate_automation()([item])
+    message = str(exc_info.value)
+    assert "extra keys not allowed" in message
+    assert exc_info.value.path == [0, "lambda"]
+    assert "Cannot have two actions" not in message
+    assert "Unable to find action" not in message
+
+
 _IF_ACTION = {"if": {"condition": {"lambda": "return true;"}}}
 
 

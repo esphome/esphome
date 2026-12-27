@@ -1274,6 +1274,10 @@ def immediate_lambda_call(lambda_expr: LambdaExpression) -> CallExpression:
     return CallExpression(lambda_expr, *names)
 
 
+# Actions with their own then: block, which a mis-indented then: may belong to
+_NESTED_THEN_ACTIONS = frozenset({CONF_IF, "while", "repeat"})
+
+
 def validate_automation(extra_schema=None, extra_validators=None, single=False):
     if extra_schema is None:
         extra_schema = {}
@@ -1289,12 +1293,12 @@ def validate_automation(extra_schema=None, extra_validators=None, single=False):
         if isinstance(value, list):
             # List of items: either a sequence of actions (no then:) or a list of automations.
             # If the schema requires extra keys beyond then: (e.g. script's id:) or an item has
-            # then: and no action key, it can only be a list of automations. An item such as
-            # {if: ..., then: ...} is more likely a then: mis-indented under its action.
+            # then: and no action that takes its own then:, it can only be a list of automations.
+            # An item such as {if: ..., then: ...} is more likely a then: mis-indented under its action.
             if has_required_extra or any(
                 isinstance(item, dict)
                 and CONF_THEN in item
-                and not any(key in ACTION_REGISTRY for key in item)
+                and not any(key in _NESTED_THEN_ACTIONS for key in item)
                 for item in value
             ):
                 return cv.Schema([schema])(value)
