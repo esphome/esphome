@@ -2478,6 +2478,15 @@ def test_validate_automation_misindented_then_under_action_keeps_hint(
     assert exc_info.value.path == expected_path
 
 
+def test_validate_automation_then_before_action_reports_extra_key() -> None:
+    with pytest.raises(cv.Invalid) as exc_info:
+        validate_automation()([{CONF_THEN: [{"delay": "1s"}], **_IF_ACTION}])
+    message = str(exc_info.value)
+    assert "extra keys not allowed" in message
+    assert exc_info.value.path == [0, "if"]
+    assert "Unable to find action" not in message
+
+
 def test_validate_automation_required_extra_dict_without_then() -> None:
     validator = validate_automation({cv.Required(CONF_ID): cv.string_strict})
     with pytest.raises(cv.MultipleInvalid) as exc_info:

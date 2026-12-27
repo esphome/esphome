@@ -1293,12 +1293,13 @@ def validate_automation(extra_schema=None, extra_validators=None, single=False):
         if isinstance(value, list):
             # List of items: either a sequence of actions (no then:) or a list of automations.
             # If the schema requires extra keys beyond then: (e.g. script's id:) or an item has
-            # then: and no action that takes its own then:, it can only be a list of automations.
-            # An item such as {if: ..., then: ...} is more likely a then: mis-indented under its action.
+            # then: and does not start with an action that takes its own then:, it can only be a list
+            # of automations. An item such as {if: ..., then: ...} is more likely a then: mis-indented
+            # under its action; a then: listed before the action is not.
             if has_required_extra or any(
                 isinstance(item, dict)
                 and CONF_THEN in item
-                and not any(key in _NESTED_THEN_ACTIONS for key in item)
+                and next(iter(item)) not in _NESTED_THEN_ACTIONS
                 for item in value
             ):
                 return cv.Schema([schema])(value)
