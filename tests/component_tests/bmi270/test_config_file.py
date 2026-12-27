@@ -165,6 +165,28 @@ def test_tap_block(
     assert "imu->add_on_triple_tap_callback(" in main_cpp
 
 
+def test_tap_outside_recommended_range(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    main_cpp = generate_main(component_config_path("tap_outside_recommended.yaml"))
+    # 2 g is 26 steps (0x1A), above the recommended 15 but within the 205-step limit
+    assert "  .reg = 0x34,\n  .word = 0x1A,\n" in main_cpp
+    assert (
+        "threshold is outside Bosch's recommended range of 0g to 1.171875g"
+        in caplog.text
+    )
+    assert (
+        "max_gesture_duration is outside Bosch's recommended range of 250ms to 1000ms"
+        in caplog.text
+    )
+    assert (
+        "quiet_time_after_gesture is outside Bosch's recommended range of 250ms to 500ms"
+        in caplog.text
+    )
+
+
 def test_unlisted_feature_avoids_an_output_pin(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],

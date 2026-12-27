@@ -210,13 +210,12 @@ PWR_CONF_ADV_POWER_SAVE = 0x01
 PWR_CONF_FIFO_SELF_WAKEUP = 0x02
 
 
-# The two words of each motion feature: word 1 holds the duration in 20 ms steps and these
-# flags; word 2 holds the threshold, the enable bit and, at the shift, which bit of
+# The two words of each motion feature: word 1 holds the duration in 20 ms steps and the
+# axis select bits; word 2 holds the threshold, the enable bit and, at the shift, which bit of
 # INT_STATUS_0 the output goes to. Significant motion has no threshold. standard and legacy
 # are where each config file places the two words: (page, word 1 register, word 2 register).
 @dataclass(frozen=True)
 class MotionFeature:
-    word1_flags: int
     enable: int
     output_shift: int
     standard: tuple[int, int, int]
@@ -224,14 +223,10 @@ class MotionFeature:
 
 
 MOTION_FEATURES = {
-    CONF_ANY_MOTION: MotionFeature(
-        0x0000, 0x8000, 11, (0x01, 0x3C, 0x3E), (0x01, 0x36, 0x38)
-    ),
-    CONF_NO_MOTION: MotionFeature(
-        0x0000, 0x8000, 11, (0x02, 0x30, 0x32), (0x01, 0x3A, 0x3C)
-    ),
+    CONF_ANY_MOTION: MotionFeature(0x8000, 11, (0x01, 0x3C, 0x3E), (0x01, 0x36, 0x38)),
+    CONF_NO_MOTION: MotionFeature(0x8000, 11, (0x02, 0x30, 0x32), (0x01, 0x3A, 0x3C)),
     CONF_SIGNIFICANT_MOTION: MotionFeature(
-        0x0000, 0x0001, 1, (0x02, 0x34, 0x3E), (0x03, 0x34, 0x3E)
+        0x0001, 1, (0x02, 0x34, 0x3E), (0x03, 0x34, 0x3E)
     ),
 }
 
@@ -259,9 +254,7 @@ def _feature_rows(sensor: ConfigType, legacy: bool) -> list[tuple[int, int, int]
         (
             page,
             word1_reg,
-            sensor[CONF_DURATION].total_milliseconds // MOTION_DURATION_STEP_MS
-            | axes
-            | feature.word1_flags,
+            sensor[CONF_DURATION].total_milliseconds // MOTION_DURATION_STEP_MS | axes,
         ),
         (
             page,
