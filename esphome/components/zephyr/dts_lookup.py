@@ -383,16 +383,16 @@ def _find_node_ref_by_compat(board: str, compat: str) -> str | None:
     once per board."""
 
     def build() -> str | None:
-        path = None
-        for node in _get_edt(board).nodes:
-            if compat not in node.compats:
-                continue
-            if node.labels:
-                return node.labels[0]
-            path = path or f"{{{node.path}}}"
-        return path
+        nodes = [n for n in _get_edt(board).nodes if compat in n.compats]
+        node = next((n for n in nodes if n.labels), nodes[0] if nodes else None)
+        return None if node is None else _node_ref(node)
 
     return _cached_for_board(board, ("compat", compat), build)
+
+
+def _node_ref(node: Any) -> str:
+    """``node`` as ``&`` takes it: its first label, else ``{path}``."""
+    return node.labels[0] if node.labels else f"{{{node.path}}}"
 
 
 def get_rng_node_ref(board: str, compat: str) -> str | None:
@@ -403,7 +403,7 @@ def get_rng_node_ref(board: str, compat: str) -> str | None:
     def build() -> str | None:
         node = _get_edt(board).chosen_node("zephyr,entropy")
         if node is not None:
-            return node.labels[0] if node.labels else f"{{{node.path}}}"
+            return _node_ref(node)
         return _find_node_ref_by_compat(board, compat)
 
     return _cached_for_board(board, ("rng", compat), build)

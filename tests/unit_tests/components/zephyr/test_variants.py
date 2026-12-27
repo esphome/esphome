@@ -148,37 +148,18 @@ def test_version_below_the_minimum_is_rejected(version: str) -> None:
 
 # _MANIFEST has default 4.5.0 and minimum 4.4.0
 @pytest.mark.parametrize(
-    ("family", "variant", "default", "minimum"),
+    ("min_versions", "default", "minimum"),
     [
-        ({}, {"min_versions": {"zephyr": cv.Version(4, 5, 1)}}, "4.5.1", "4.5.1"),
-        ({}, {"min_versions": {"zephyr": cv.Version(4, 4, 1)}}, "4.5.0", "4.4.1"),
-        ({}, {"default_versions": {"zephyr": cv.Version(4, 6, 0)}}, "4.6.0", "4.4.0"),
-        ({"MIN_VERSIONS": {"zephyr": cv.Version(4, 5, 1)}}, {}, "4.5.1", "4.5.1"),
-        ({"DEFAULT_VERSIONS": {"zephyr": cv.Version(4, 6, 0)}}, {}, "4.6.0", "4.4.0"),
-        (
-            {"MIN_VERSIONS": {"zephyr": cv.Version(4, 5, 2)}},
-            {"min_versions": {"zephyr": cv.Version(4, 5, 1)}},
-            "4.5.2",
-            "4.5.2",
-        ),
-        (
-            {"DEFAULT_VERSIONS": {"zephyr": cv.Version(4, 3, 0)}},
-            {"min_versions": {"zephyr": cv.Version(4, 3, 0)}},
-            "4.5.0",
-            "4.4.0",
-        ),
-        ({}, {"min_versions": {"vendor": cv.Version(9, 0, 0)}}, "4.5.0", "4.4.0"),
+        ({"zephyr": cv.Version(4, 5, 1)}, "4.5.1", "4.5.1"),
+        ({"zephyr": cv.Version(4, 4, 1)}, "4.5.0", "4.4.1"),
+        ({"zephyr": cv.Version(4, 3, 0)}, "4.5.0", "4.4.0"),
+        ({"vendor": cv.Version(9, 0, 0)}, "4.5.0", "4.4.0"),
     ],
 )
-def test_family_and_variant_can_only_raise_the_versions(
-    family: dict[str, dict[str, cv.Version]],
-    variant: dict[str, dict[str, cv.Version]],
-    default: str,
-    minimum: str,
+def test_variant_minimum_can_only_raise_the_versions(
+    min_versions: dict[str, cv.Version], default: str, minimum: str
 ) -> None:
-    family_module = ModuleType("chipfam_family")
-    vars(family_module).update(family)
-    chip = replace(_VARIANT, family_module=family_module, **variant)
+    chip = replace(_VARIANT, min_versions=min_versions)
 
     for version in (None, "recommended"):
         resolved = resolve_variant(chip, _config(version))
@@ -189,9 +170,9 @@ def test_family_and_variant_can_only_raise_the_versions(
 
 
 def test_warning_names_the_raised_default(caplog: pytest.LogCaptureFixture) -> None:
-    chip = replace(_VARIANT, default_versions={"zephyr": cv.Version(4, 6, 0)})
+    chip = replace(_VARIANT, min_versions={"zephyr": cv.Version(4, 6, 0)})
     with caplog.at_level(logging.WARNING):
-        resolve_variant(chip, _config("4.5.0"))
+        resolve_variant(chip, _config("4.6.1"))
     assert "not the recommended one (4.6.0)" in caplog.text
 
 
@@ -333,16 +314,10 @@ def test_variant_names_are_unique_and_listed_within_a_platform(platform: str) ->
 
 
 @pytest.mark.parametrize("platform", ["stm32"])
-def test_version_overrides_name_a_framework_type(platform: str) -> None:
+def test_min_versions_name_a_framework_type(platform: str) -> None:
     """Another key would be ignored silently."""
     package = import_module(f"esphome.components.{platform}.zephyr_variants")
     variants = [mod.VARIANT for mod in package.VARIANT_MODULES.values()]
     framework_types = {m.framework_type for v in variants for m in v.manifests}
     for variant in variants:
-        for overrides in (
-            variant.default_versions,
-            variant.min_versions,
-            getattr(variant.family_module, "DEFAULT_VERSIONS", {}),
-            getattr(variant.family_module, "MIN_VERSIONS", {}),
-        ):
-            assert set(overrides) <= framework_types
+        assert set(variant.min_versions) <= framework_types

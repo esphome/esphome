@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -31,19 +31,21 @@ def _generators() -> set[str]:
     return {k for k in zephyr_data()[KEY_PRJ_CONF][""] if k.endswith("_GENERATOR")}
 
 
-def test_no_hardware_source_skips_the_lookup(rng: MagicMock) -> None:
-    """A chip whose RNG is unusable never reads it."""
-    zephyr_entropy_to_code(None, allow_insecure=True)
+@pytest.mark.parametrize(
+    ("rng_compat", "lookups"),
+    [
+        # A chip whose RNG is unusable never reads it
+        (None, []),
+        # In some variants only part of the chips have an RNG
+        ("st,stm32-rng", [call(BOARD, "st,stm32-rng")]),
+    ],
+)
+def test_allow_insecure_without_an_rng(
+    rng: MagicMock, rng_compat: str | None, lookups: list[object]
+) -> None:
+    zephyr_entropy_to_code(rng_compat, allow_insecure=True)
 
-    rng.assert_not_called()
-    assert _generators() == {"CONFIG_TEST_RANDOM_GENERATOR"}
-
-
-def test_allow_insecure_when_the_board_has_no_rng(rng: MagicMock) -> None:
-    """In some variants only part of the chips have an RNG."""
-    zephyr_entropy_to_code("st,stm32-rng", allow_insecure=True)
-
-    rng.assert_called_once_with(BOARD, "st,stm32-rng")
+    assert rng.call_args_list == lookups
     assert _generators() == {"CONFIG_TEST_RANDOM_GENERATOR"}
 
 
