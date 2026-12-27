@@ -11,6 +11,24 @@ from esphome.const import KEY_IDF_VERSION, KEY_VARIANT, PlatformFramework
 from esphome.core import CORE
 from tests.component_tests.types import SetCoreConfigCallable
 
+SUPPORTED_IDF_VERSION = cv.Version(6, 1, 1)
+
+
+def _set_esp32p4(
+    set_core_config: SetCoreConfigCallable,
+    version: cv.Version = SUPPORTED_IDF_VERSION,
+) -> None:
+    """Set up an ESP32-P4 with PSRAM, which the hardware encoder needs."""
+    set_core_config(
+        PlatformFramework.ESP32_IDF,
+        platform_data={
+            KEY_BOARD: "esp32-p4-evboard",
+            KEY_VARIANT: VARIANT_ESP32P4,
+            KEY_IDF_VERSION: version,
+        },
+    )
+    CORE.loaded_integrations.add("psram")
+
 
 def test_hardware_encoder_rejected_without_codec(
     set_core_config: SetCoreConfigCallable,
@@ -30,15 +48,7 @@ def test_hardware_encoder_rejected_without_codec(
 
 def test_hardware_encoder_defaults(set_core_config: SetCoreConfigCallable) -> None:
     """The hardware type fills in its own defaults on the ESP32-P4."""
-    set_core_config(
-        PlatformFramework.ESP32_IDF,
-        platform_data={
-            KEY_BOARD: "esp32-p4-evboard",
-            KEY_VARIANT: VARIANT_ESP32P4,
-            KEY_IDF_VERSION: cv.Version(6, 1, 1),
-        },
-    )
-    CORE.loaded_integrations.add("psram")
+    _set_esp32p4(set_core_config)
     from esphome.components.camera_encoder import CONFIG_SCHEMA
 
     config = CONFIG_SCHEMA({"type": "hardware"})
@@ -63,33 +73,27 @@ def test_hardware_encoder_requires_psram(
 
 
 @pytest.mark.parametrize(
-    ("version", "accepted"),
-    [
-        (cv.Version(5, 5, 4), False),
-        (cv.Version(5, 5, 5), True),
-        (cv.Version(6, 0, 0), False),
-        (cv.Version(6, 0, 1), True),
-        (cv.Version(6, 1, 1), True),
-    ],
+    "version",
+    [cv.Version(5, 5, 5), cv.Version(6, 0, 1), cv.Version(6, 1, 1)],
 )
-def test_hardware_encoder_needs_the_fixed_driver(
-    set_core_config: SetCoreConfigCallable, version: cv.Version, accepted: bool
+def test_hardware_encoder_accepts_fixed_driver(
+    set_core_config: SetCoreConfigCallable, version: cv.Version
 ) -> None:
-    """Older drivers write past the end of an output buffer that is too small."""
-    set_core_config(
-        PlatformFramework.ESP32_IDF,
-        platform_data={
-            KEY_BOARD: "esp32-p4-evboard",
-            KEY_VARIANT: VARIANT_ESP32P4,
-            KEY_IDF_VERSION: version,
-        },
-    )
-    CORE.loaded_integrations.add("psram")
+    """ESP-IDF releases whose driver checks the output buffer size are accepted."""
+    _set_esp32p4(set_core_config, version)
     from esphome.components.camera_encoder import CONFIG_SCHEMA
 
-    if accepted:
-        CONFIG_SCHEMA({"type": "hardware"})
-        return
+    CONFIG_SCHEMA({"type": "hardware"})
+
+
+@pytest.mark.parametrize("version", [cv.Version(5, 5, 4), cv.Version(6, 0, 0)])
+def test_hardware_encoder_refuses_faulty_driver(
+    set_core_config: SetCoreConfigCallable, version: cv.Version
+) -> None:
+    """Older drivers write past the end of an output buffer that is too small."""
+    _set_esp32p4(set_core_config, version)
+    from esphome.components.camera_encoder import CONFIG_SCHEMA
+
     with pytest.raises(cv.Invalid, match="requires ESP-IDF"):
         CONFIG_SCHEMA({"type": "hardware"})
 
@@ -107,10 +111,7 @@ def test_chroma_subsampling_rejected(
     set_core_config: SetCoreConfigCallable, value: int | str, message: str
 ) -> None:
     """A value YAML has read as a number, and an unknown one, are refused."""
-    set_core_config(
-        PlatformFramework.ESP32_IDF,
-        platform_data={KEY_BOARD: "esp32-p4-evboard", KEY_VARIANT: VARIANT_ESP32P4},
-    )
+    _set_esp32p4(set_core_config)
     from esphome.components.camera_encoder import CONFIG_SCHEMA
 
     with pytest.raises(cv.Invalid, match=message):
