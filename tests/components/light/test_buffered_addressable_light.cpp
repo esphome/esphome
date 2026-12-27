@@ -96,6 +96,7 @@ TEST(BufferedAddressableLight, ReservedWhiteCorrectedBuffer) {
 TEST(AddressableLightTransformer, ResetsProgressOnReuse) {
   BufferedStrip strip(ChannelColors{0, 1, 2}, 1);
   InspectableAddressableTransformer transformer(strip);
+  EXPECT_TRUE(transformer.can_reuse());
   LightColorValues values;
   transformer.setup(values, values, 100);
   transformer.set_last_transition_progress(0.9f);

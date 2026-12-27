@@ -118,6 +118,7 @@ TEST(LightStateTransitions, KeepsCachedTransformerAcrossFlash) {
 
 TEST(LightTransitionTransformer, ResetsColorModeChangeStateOnReuse) {
   InspectableTransition transformer;
+  EXPECT_TRUE(transformer.can_reuse());
   LightColorValues start;
   LightColorValues target;
   start.set_color_mode(ColorMode::RGB);
