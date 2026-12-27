@@ -152,14 +152,15 @@ def test_entities_codegen(
     path.write_text(BASE + ENTITIES_YAML + resolution)
     main_cpp = generate_main(path)
 
-    # The start states come from the camera configuration, inverted switches included
+    # The start states come from the camera configuration, inverted switches included; a state an
+    # earlier on_boot action set is kept
     for line in (
         "::flip->restore(false);",
         "::mirror->restore(false);",
-        "::contrast->publish_state(1);",
-        "::quality->publish_state(10);",
-        "::wb->publish_state(size_t{2});",
-        "::ceiling->publish_state(size_t{2});",
+        "if (!::contrast->has_state()) ::contrast->publish_state(1);",
+        "if (!::quality->has_state()) ::quality->publish_state(10);",
+        "if (!::wb->has_state()) ::wb->publish_state(size_t{2});",
+        "if (!::ceiling->has_state()) ::ceiling->publish_state(size_t{2});",
         "cam->set_initial_state_publisher(",
         "::cam->apply_setting(&esp32_camera::ESP32Camera::set_vertical_flip, state);",
         "::cam->apply_setting(&esp32_camera::ESP32Camera::set_contrast, static_cast<int>(value = std::round(value)));",

@@ -54,6 +54,16 @@ ESP32CameraImageData = esp32_camera_ns.struct("CameraImageData")
 INITIAL_STATE_PUBLISHER = cg.HubFunction(
     "initial_state", cg.void, [], define="USE_ESP32_CAMERA_INITIAL_STATE"
 )
+
+
+def publish_initial_state(hub: MockObj, var: MockObj, value: Any) -> None:
+    """Publish ``value`` as the start state of ``var``, unless an earlier on_boot action already set one."""
+    ref = automation.parent_ref(var)
+    INITIAL_STATE_PUBLISHER.add(
+        hub, cg.RawStatement(f"if (!{ref}->has_state()) {ref.publish_state(value)};")
+    )
+
+
 # Triggers
 ESP32CameraImageTrigger = esp32_camera_ns.class_(
     "ESP32CameraImageTrigger", automation.Trigger.template()
