@@ -64,7 +64,8 @@ def _final_validate(config: ConfigType) -> None:
         for proxy in fv.full_config.get()[DOMAIN]
         if proxy[CONF_UART_ID] == config[CONF_UART_ID]
     ]
-    if len(same_uart) > 1:
+    # Grouped CI builds share buses, like the pin check in uart's final validation
+    if len(same_uart) > 1 and not CORE.testing_mode:
         # A component holding the port (SerialProxy::try_hold) must find exactly one proxy
         raise cv.Invalid(
             f"{CONF_UART_ID} {config[CONF_UART_ID]} is used by more than one serial_proxy",

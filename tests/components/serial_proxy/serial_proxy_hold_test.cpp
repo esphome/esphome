@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <utility>
 #include <vector>
 
@@ -20,6 +21,8 @@ class MockUARTComponent : public uart::UARTComponent {
   std::vector<uint8_t> rx;
   // Bytes still to arrive, one after each successful read, as from a device that keeps sending
   size_t replenish_left{0};
+  // Runs after each successful read, as a uart.debug automation would
+  std::function<void()> on_read;
 
   void push_rx(size_t count, uint8_t byte) { this->rx.insert(this->rx.end(), count, byte); }
 
@@ -33,6 +36,8 @@ class MockUARTComponent : public uart::UARTComponent {
       this->replenish_left--;
       this->rx.push_back(0xAA);
     }
+    if (this->on_read)
+      this->on_read();
     return true;
   }
   size_t available() override { return this->rx.size(); }
@@ -147,6 +152,19 @@ TEST_F(SerialProxyHoldTest, ReleaseDrainsOnlyWhatWasWaiting) {
   EXPECT_EQ(std::count(this->uart_.rx.begin(), this->uart_.rx.end(), 0x55), 0);
   EXPECT_EQ(this->uart_.rx.size(), replenish - this->uart_.replenish_left);
   EXPECT_GT(this->uart_.rx.size(), 0u);
+}
+
+TEST_F(SerialProxyHoldTest, PortStaysHeldWhileReleaseDrains) {
+  auto hold = this->proxy_.try_hold("test");
+  this->uart_.push_rx(300, 0x55);  // more than one chunk, so a read runs before the last one
+  size_t refused = 0;
+  this->uart_.on_read = [this, &refused]() {
+    auto other = this->proxy_.try_hold("other");
+    refused += other ? 0 : 1;
+  };
+  hold.release();
+  EXPECT_GT(refused, 0u);
+  EXPECT_FALSE(this->proxy_.is_held());
 }
 
 TEST_F(SerialProxyHoldTest, TapIsNotObservedWhileHeld) {

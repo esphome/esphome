@@ -93,11 +93,14 @@ bool SerialProxy::drop_dead_subscriber_() {
       api_is_connected()) {
     return false;
   }
-  ESP_LOGW(TAG, "Subscriber of serial proxy [%" PRIu32 "] disconnected; ending its session", this->instance_index_);
-  // End the dead client's session first, so its mode cannot leak into what comes next
+  // End the dead client's session before the warning: its callbacks may subscribe a new client
+  // or take a hold, and that must survive
   this->end_session_();
-#endif
+  ESP_LOGW(TAG, "Subscriber of serial proxy [%" PRIu32 "] disconnected; ended its session", this->instance_index_);
+  return this->api_connection_ == nullptr;
+#else
   return true;
+#endif
 }
 
 #ifdef USE_SERIAL_PROXY_HOLD
@@ -135,14 +138,15 @@ SerialProxyHold SerialProxy::try_hold(const char *holder) {
 
 void SerialProxy::release_hold_() {
   ESP_LOGD(TAG, "Serial proxy [%" PRIu32 "] released by %s", this->instance_index_, this->holder_);
-  this->holder_ = nullptr;
   this->cancel_interval(HOLD_WARNING_INTERVAL_ID);
   // Whatever the holder's exchange left behind must not reach the next client. Only what is
   // waiting now: chasing bytes that keep arriving could hold the main loop forever.
+  // Still held while draining: a UART read can run automations, which could take a hold.
   if (!this->read_available_chunks<SERIAL_PROXY_MAX_READ_SIZE>([](const uint8_t *, size_t) {})) {
     ESP_LOGW(TAG, "Serial proxy [%" PRIu32 "] could not drain the port; the next client may see stale bytes",
              this->instance_index_);
   }
+  this->holder_ = nullptr;
 #ifdef USE_SERIAL_PROXY_TAP
   if (this->tap_ != nullptr && this->tap_->tap_needs_port()) {
     this->enable_loop();

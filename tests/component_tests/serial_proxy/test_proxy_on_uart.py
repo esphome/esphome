@@ -55,12 +55,26 @@ serial_proxy:
 """
 
 
-def test_config_with_two_proxies_on_one_uart_is_refused(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("testing_mode", "refused"),
+    [(False, True), (True, False)],
+    ids=["normal_build", "grouped_test_build"],
+)
+def test_config_with_two_proxies_on_one_uart(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    testing_mode: bool,
+    refused: bool,
+) -> None:
     path = tmp_path / "two_proxies.yaml"
     path.write_text(TWO_PROXIES_ON_ONE_UART, encoding="utf-8")
     CORE.config_path = path
+    monkeypatch.setattr(CORE, "testing_mode", testing_mode)
     result = config.validate_config(yaml_util.load_yaml(path), {})
-    assert any(
-        "uart_id uart_bus is used by more than one serial_proxy" in str(err)
-        for err in result.errors
+    assert (
+        any(
+            "uart_id uart_bus is used by more than one serial_proxy" in str(err)
+            for err in result.errors
+        )
+        is refused
     ), result.errors

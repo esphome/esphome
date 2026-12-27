@@ -289,7 +289,8 @@ class SerialProxy final : public uart::UARTDevice, public Component {
   ///
   /// Main loop only. A holder that works on the port from a task takes the hold here before
   /// starting the task and drops it from the main loop after the task ends. The previous user's
-  /// bytes may still be in the TX buffer: flush() before changing a UART setting. Before
+  /// bytes may still be in the TX buffer: flush() before changing a UART setting. Its unread
+  /// replies may still be waiting too: discard what is available before the first exchange. Before
   /// releasing, the holder flushes and restores any UART setting it changed (baud rate,
   /// framing, modem lines): the next client would inherit it.
   /// @param holder Names the holder in the log and in dump_config(). Not null; the pointer is
