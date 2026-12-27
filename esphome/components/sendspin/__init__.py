@@ -160,9 +160,8 @@ MEMORY_LOCATION_ENUM = {
     MEMORY_INTERNAL: SendspinMemoryLocation.PREFER_INTERNAL,
 }
 
-CODEC_RATE_CONSTRAINTS: dict[str, set[int] | None] = {
-    CODEC_FLAC: None,
-    CODEC_PCM: None,
+# Sample rates a codec is limited to; codecs not listed accept every configured rate.
+CODEC_RATE_CONSTRAINTS: dict[str, set[int]] = {
     CODEC_OPUS: {OPUS_SAMPLE_RATE},
 }
 
@@ -643,49 +642,32 @@ async def to_code(config: ConfigType) -> None:
     if data.player_support:
         cg.add_define("USE_SENDSPIN_PLAYER", True)
 
-        # One entry per combination (format, codec, channel), in preference order.
-        # Codecs with rate constraints are only advertised
-        # for formats whose rate they support (see CODEC_RATE_CONSTRAINTS). Duplicates are removed.
+        # One entry per combination (format, codec, channel), in preference order. A codec is
+        # skipped for formats whose rate it does not support (see CODEC_RATE_CONSTRAINTS), and Opus is
+        # only decoded to 16 bits per sample, so its entries can repeat across formats and are dropped.
         player_cfg = data.player_config
+        audio_formats: dict[tuple[str, int, int, int], None] = {}
+        for fmt in player_cfg[CONF_FORMATS]:
+            sample_rate = fmt[CONF_SAMPLE_RATE]
+            for codec in player_cfg[CONF_CODECS]:
+                if (
+                    allowed := CODEC_RATE_CONSTRAINTS.get(codec)
+                ) is not None and sample_rate not in allowed:
+                    continue
+                bit_depth = 16 if codec == CODEC_OPUS else fmt[CONF_BITS_PER_SAMPLE]
+                for channels in player_cfg[CONF_CHANNELS]:
+                    audio_formats[(codec, channels, sample_rate, bit_depth)] = None
 
-        def _audio_format(
-            codec: str, channels: int, sample_rate: int, bits_per_sample: int
-        ) -> cg.StructInitializer:
-            return cg.StructInitializer(
+        audio_format_structs = [
+            cg.StructInitializer(
                 AudioSupportedFormatObject,
                 ("codec", CODECS[codec]),
                 ("channels", channels),
                 ("sample_rate", sample_rate),
-                ("bit_depth", 16 if codec == CODEC_OPUS else bits_per_sample),
+                ("bit_depth", bit_depth),
             )
-
-        seen = set()
-        audio_format_structs = []
-        for fmt in player_cfg[CONF_FORMATS]:
-            for codec in player_cfg[CONF_CODECS]:
-                allowed_rates = CODEC_RATE_CONSTRAINTS.get(codec)
-                if (
-                    allowed_rates is not None
-                    and fmt[CONF_SAMPLE_RATE] not in allowed_rates
-                ):
-                    continue
-                for channels in player_cfg[CONF_CHANNELS]:
-                    key = (
-                        codec,
-                        fmt[CONF_SAMPLE_RATE],
-                        16 if codec == CODEC_OPUS else fmt[CONF_BITS_PER_SAMPLE],
-                        channels,
-                    )
-                    if key not in seen:
-                        seen.add(key)
-                        audio_format_structs.append(
-                            _audio_format(
-                                codec,
-                                channels,
-                                fmt[CONF_SAMPLE_RATE],
-                                fmt[CONF_BITS_PER_SAMPLE],
-                            )
-                        )
+            for codec, channels, sample_rate, bit_depth in audio_formats
+        ]
 
         psram_stack = player_cfg.get(CONF_TASK_STACK_IN_PSRAM, False)
         if psram_stack:

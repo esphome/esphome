@@ -8,6 +8,7 @@ check: a `test*.yaml` can only assert that a configuration is accepted.
 from collections.abc import Callable
 from pathlib import Path
 import re
+from typing import Any
 
 import pytest
 
@@ -15,17 +16,21 @@ from esphome import config_validation as cv
 from esphome.components.sendspin import CONF_CODECS, _get_data
 from esphome.components.sendspin.media_source import CONFIG_SCHEMA
 from esphome.const import PlatformFramework
+from esphome.types import ConfigType
 from tests.component_tests.types import SetCoreConfigCallable
 
 AUDIO_FORMAT_RE = re.compile(
     r"\.codec = sendspin::SendspinCodecFormat::(\w+),\s*"
     r"\.channels = (\d+),\s*"
-    r"\.sample_rate = \d+,\s*"
+    r"\.sample_rate = (\d+),\s*"
     r"\.bit_depth = (\d+)"
 )
 
 
-def _media_source_config(sample_rate=48000, bits_per_sample=16, **kwargs):
+def _media_source_config(
+    sample_rate: int = 48000, bits_per_sample: int = 16, **kwargs: Any
+) -> ConfigType:
+    """Build a minimal valid media source config with one format."""
     return {
         "sendspin_id": "sendspin_hub",
         "formats": [{"sample_rate": sample_rate, "bits_per_sample": bits_per_sample}],
@@ -93,7 +98,9 @@ def test_opus_at_wrong_sample_rate_rejected(
     dropping the stated preference."""
     set_core_config(PlatformFramework.ESP32_IDF)
 
-    with pytest.raises(cv.Invalid, match="requires a sample_rate of 48000"):
+    with pytest.raises(
+        cv.Invalid, match="requires an entry in 'formats' with a sample_rate of 48000"
+    ):
         CONFIG_SCHEMA(_media_source_config(codecs=["opus"], sample_rate=44100))
 
 
@@ -108,33 +115,62 @@ def test_opus_only_codec_list_rejected(
 
 
 @pytest.mark.parametrize(
-    ("config_file", "bits_per_sample"),
+    ("config_file", "expected"),
     [
-        ("media_source_defaults.yaml", 16),
-        ("media_source_bits_per_sample_24.yaml", 24),
+        pytest.param(
+            "media_source_defaults.yaml",
+            [
+                ("FLAC", 2, 48000, 16),
+                ("FLAC", 1, 48000, 16),
+                ("OPUS", 2, 48000, 16),
+                ("OPUS", 1, 48000, 16),
+                ("PCM", 2, 48000, 16),
+                ("PCM", 1, 48000, 16),
+            ],
+            id="defaults",
+        ),
+        pytest.param(
+            "media_source_bits_per_sample_24.yaml",
+            [
+                ("FLAC", 2, 48000, 24),
+                ("FLAC", 1, 48000, 24),
+                ("OPUS", 2, 48000, 16),
+                ("OPUS", 1, 48000, 16),
+                ("PCM", 2, 48000, 24),
+                ("PCM", 1, 48000, 24),
+            ],
+            id="24_bit",
+        ),
+        pytest.param(
+            "media_source_multi_format.yaml",
+            [
+                ("FLAC", 2, 96000, 24),
+                ("PCM", 2, 96000, 24),
+                ("FLAC", 2, 48000, 24),
+                ("OPUS", 2, 48000, 16),
+                ("PCM", 2, 48000, 24),
+                ("FLAC", 2, 48000, 16),
+                ("PCM", 2, 48000, 16),
+            ],
+            id="multi_format_stereo_only",
+        ),
     ],
 )
-def test_advertised_bit_depths(
+def test_advertised_formats(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
     config_file: str,
-    bits_per_sample: int,
+    expected: list[tuple[str, int, int, int]],
 ) -> None:
-    """FLAC and PCM use the configured depth; Opus is only decoded to 16 bits."""
+    """Formats come out in format, codec, channel order. Opus is only advertised at 48 kHz
+    and only decoded to 16 bits, so it is listed once per channel count."""
     main_cpp = generate_main(component_config_path(config_file))
 
     formats = [
-        (codec, int(channels), int(bit_depth))
-        for codec, channels, bit_depth in AUDIO_FORMAT_RE.findall(main_cpp)
+        (codec, int(channels), int(sample_rate), int(bit_depth))
+        for codec, channels, sample_rate, bit_depth in AUDIO_FORMAT_RE.findall(main_cpp)
     ]
-    assert formats == [
-        ("FLAC", 2, bits_per_sample),
-        ("FLAC", 1, bits_per_sample),
-        ("OPUS", 2, 16),
-        ("OPUS", 1, 16),
-        ("PCM", 2, bits_per_sample),
-        ("PCM", 1, bits_per_sample),
-    ]
+    assert formats == expected
 
 
 def test_multi_format_opus_in_codec_list(
@@ -222,21 +258,9 @@ def test_both_formats_and_old_keys_rejected(
         )
 
 
-def test_channels_stereo_only(set_core_config: SetCoreConfigCallable) -> None:
-    """channels: [2] produces no mono entries."""
+def test_duplicate_channels_rejected(set_core_config: SetCoreConfigCallable) -> None:
+    """A repeated channel count has no meaning in a preference order."""
     set_core_config(PlatformFramework.ESP32_IDF)
 
-    CONFIG_SCHEMA(_media_source_config(channels=[2]))
-
-    # Verify via generated code in a separate generate_main test,
-    # or assert the player_config carries the value:
-    assert _get_data().player_config["channels"] == [2]
-
-
-def test_channels_mono_only(set_core_config: SetCoreConfigCallable) -> None:
-    """channels: [1] produces no stereo entries."""
-    set_core_config(PlatformFramework.ESP32_IDF)
-
-    CONFIG_SCHEMA(_media_source_config(channels=[1]))
-
-    assert _get_data().player_config["channels"] == [1]
+    with pytest.raises(cv.Invalid, match="contains duplicate items"):
+        CONFIG_SCHEMA(_media_source_config(channels=[2, 2]))

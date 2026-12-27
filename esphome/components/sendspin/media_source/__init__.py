@@ -48,44 +48,36 @@ SendspinMediaSource = sendspin_ns.class_(
 
 
 def _migrate_formats(config: ConfigType) -> ConfigType:
-    """Convert deprecated top-level sample_rate/bits_per_sample to formats list."""
-    has_formats = CONF_FORMATS in config
+    """Convert the deprecated top-level sample_rate/bits_per_sample to a formats list."""
     has_old = CONF_SAMPLE_RATE in config or CONF_BITS_PER_SAMPLE in config
-
-    if has_formats and has_old:
-        raise cv.Invalid(
-            "Cannot use both 'formats' and the old 'sample_rate'/'bits_per_sample' keys",
-            path=[CONF_FORMATS],
-        )
-
-    if has_old:
-        _LOGGER.warning(
-            "'sample_rate' and 'bits_per_sample' are deprecated. Use 'formats' instead."
-        )
+    if CONF_FORMATS in config:
+        if has_old:
+            raise cv.Invalid(
+                f"Cannot use both '{CONF_FORMATS}' and the old '{CONF_SAMPLE_RATE}'/"
+                f"'{CONF_BITS_PER_SAMPLE}' keys",
+                path=[CONF_FORMATS],
+            )
+    else:
+        # Remove before 2027.7.0
+        if has_old:
+            _LOGGER.warning(
+                "'%s' and '%s' are deprecated, use '%s' instead. Removed in 2027.7.0",
+                CONF_SAMPLE_RATE,
+                CONF_BITS_PER_SAMPLE,
+                CONF_FORMATS,
+            )
         config[CONF_FORMATS] = [
             {
                 CONF_SAMPLE_RATE: config.pop(CONF_SAMPLE_RATE, 48000),
                 CONF_BITS_PER_SAMPLE: config.pop(CONF_BITS_PER_SAMPLE, 16),
             }
         ]
-    elif not has_formats:
-        config[CONF_FORMATS] = [
-            {
-                CONF_SAMPLE_RATE: 48000,
-                CONF_BITS_PER_SAMPLE: 16,
-            }
-        ]
 
-    seen_rates = set()
-    for fmt in config[CONF_FORMATS]:
-        key = (fmt[CONF_SAMPLE_RATE], fmt[CONF_BITS_PER_SAMPLE])
-        if key in seen_rates:
-            raise cv.Invalid(
-                "Duplicate entry in 'formats'",
-                path=[CONF_FORMATS],
-            )
-        seen_rates.add(key)
-
+    formats = config[CONF_FORMATS]
+    if len({(f[CONF_SAMPLE_RATE], f[CONF_BITS_PER_SAMPLE]) for f in formats}) != len(
+        formats
+    ):
+        raise cv.Invalid(f"Duplicate entry in '{CONF_FORMATS}'", path=[CONF_FORMATS])
     return config
 
 
@@ -104,7 +96,8 @@ def _resolve_codecs(config: ConfigType) -> ConfigType:
         raise cv.Invalid("Each codec may only be listed once", path=[CONF_CODECS])
     if CODEC_OPUS in codecs and OPUS_SAMPLE_RATE not in sample_rates:
         raise cv.Invalid(
-            f"Codec '{CODEC_OPUS}' requires a {CONF_SAMPLE_RATE} of {OPUS_SAMPLE_RATE}",
+            f"Codec '{CODEC_OPUS}' requires an entry in '{CONF_FORMATS}' with a "
+            f"{CONF_SAMPLE_RATE} of {OPUS_SAMPLE_RATE}",
             path=[CONF_CODECS],
         )
     if CODEC_FLAC not in codecs and CODEC_PCM not in codecs:
@@ -121,7 +114,7 @@ def _register(config: ConfigType) -> ConfigType:
         {
             CONF_CODECS: config[CONF_CODECS],
             CONF_FORMATS: config[CONF_FORMATS],
-            CONF_CHANNELS: config.get(CONF_CHANNELS, [2, 1]),
+            CONF_CHANNELS: config[CONF_CHANNELS],
             CONF_BUFFER_SIZE: config[CONF_BUFFER_SIZE],
             CONF_INITIAL_STATIC_DELAY: config[CONF_INITIAL_STATIC_DELAY],
             CONF_FIXED_DELAY: config[CONF_FIXED_DELAY],
@@ -171,6 +164,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_CHANNELS, default=[2, 1]): cv.All(
                 cv.ensure_list(cv.one_of(1, 2, int=True)),
                 cv.Length(min=1),
+                cv.Unique(),
             ),
         }
     ),
