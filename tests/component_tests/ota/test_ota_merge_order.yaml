@@ -1,0 +1,25 @@
+esphome:
+  name: test_ota_merge_order
+
+esp32:
+  variant: esp32
+
+wifi:
+  ssid: MySSID
+  password: password1
+
+web_server:
+  port: 80
+
+http_request:
+  verify_ssl: false
+
+# Duplicates as a package and the device file would leave them:
+# each pair merges into the place of its first entry
+ota:
+  - platform: esphome
+    password: "test_password"
+  - platform: web_server
+  - platform: esphome
+  - platform: web_server
+  - platform: http_request

@@ -10,5 +10,5 @@ audio:
       pseudostack:
         threadsafe: false
         buffer_memory: internal
-        size: 80000
+        size: 16384
     wav:

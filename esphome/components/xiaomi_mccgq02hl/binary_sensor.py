@@ -12,7 +12,7 @@ from esphome.const import (
 )
 from esphome.types import ConfigType
 
-AUTO_LOAD = ["ble_device_base", "sensor"]
+AUTO_LOAD = ["aes_ccm", "ble_device_base", "sensor"]
 
 xiaomi_mccgq02hl_ns = cg.esphome_ns.namespace("xiaomi_mccgq02hl")
 XiaomiMCCGQ02HL = xiaomi_mccgq02hl_ns.class_(
@@ -49,7 +49,5 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_address(config[CONF_MAC_ADDRESS].as_hex))
     cg.add(var.set_bindkey(config[CONF_BINDKEY]))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_BATTERY_LEVEL, var.set_battery_level_sensor)
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
-    await binary_sensors(CONF_LIGHT, var.set_light_binary_sensor)
+    await sensor.sub_sensors(config, hub=var)(CONF_BATTERY_LEVEL)
+    await binary_sensor.sub_binary_sensors(config, hub=var)(CONF_LIGHT)

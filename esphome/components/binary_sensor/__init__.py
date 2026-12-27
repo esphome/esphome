@@ -78,9 +78,7 @@ from esphome.util import Registry
 
 CODEOWNERS = ["@esphome/core"]
 
-DEFAULT_INVALID_COOLDOWN_MS = (
-    1000  # Keep in sync with invalid_cooldown_ in automation.h
-)
+NO_MAX_LENGTH = 4294967294  # Matches NO_MAX_LENGTH in automation.cpp
 DEVICE_CLASSES = [
     DEVICE_CLASS_BATTERY,
     DEVICE_CLASS_BATTERY_CHARGING,
@@ -120,6 +118,9 @@ IS_PLATFORM_COMPONENT = True
 CONF_TIME_OFF = "time_off"
 CONF_TIME_ON = "time_on"
 CONF_TRIGGER_ON_INITIAL_STATE = "trigger_on_initial_state"
+CONF_PRESS_TRACKER_ID = "press_tracker_id"
+CONF_ON_LONG_PRESS = "on_long_press"
+CONF_ON_SHORT_CLICK = "on_short_click"
 
 DEFAULT_DELAY = "1s"
 DEFAULT_TIME_OFF = "100ms"
@@ -136,7 +137,10 @@ BinarySensorPtr = BinarySensor.operator("ptr")
 # Triggers
 ClickDetector = binary_sensor_ns.class_("ClickDetector")
 DoubleClickDetector = binary_sensor_ns.class_("DoubleClickDetector")
-MultiClickBase = binary_sensor_ns.class_("MultiClickBase", automation.FiringComponent)
+PressTracker = binary_sensor_ns.class_("PressTracker", cg.Component)
+LongPressAutomation = binary_sensor_ns.struct("LongPressAutomation")
+MultiClickAutomation = binary_sensor_ns.struct("MultiClickAutomation")
+MultiClickState = binary_sensor_ns.struct("MultiClickState")
 MultiClickTriggerEvent = binary_sensor_ns.struct("MultiClickTriggerEvent")
 
 
@@ -486,7 +490,6 @@ _BINARY_SENSOR_SCHEMA = (
             ),
             cv.Optional(CONF_ON_MULTI_CLICK): automation.validate_automation(
                 {
-                    cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(MultiClickBase),
                     cv.Required(CONF_TIMING): cv.All(
                         [parse_multi_click_timing_str],
                         validate_multi_click_timing,
@@ -494,9 +497,30 @@ _BINARY_SENSOR_SCHEMA = (
                     ),
                     cv.Optional(
                         CONF_INVALID_COOLDOWN,
-                        default=f"{DEFAULT_INVALID_COOLDOWN_MS}ms",
+                        default="1s",
                     ): cv.positive_time_period_milliseconds,
                 }
+            ),
+            # Fires once the press has lasted min_length, while still held. One per sensor: a
+            # second, longer one would always fire after the first, so they could not be exclusive
+            cv.Optional(CONF_ON_LONG_PRESS): automation.validate_automation(
+                {
+                    cv.Optional(CONF_MIN_LENGTH, default="1s"): cv.All(
+                        cv.positive_not_null_time_period,
+                        cv.positive_time_period_milliseconds,
+                    ),
+                },
+                single=True,
+            ),
+            # On release, only if on_long_press did not fire during that press.
+            # Names match LVGL's on_long_press / on_short_click
+            cv.Optional(CONF_ON_SHORT_CLICK): automation.validate_automation(
+                {
+                    cv.Optional(
+                        CONF_MIN_LENGTH, default="50ms"
+                    ): cv.positive_time_period_milliseconds,
+                },
+                single=True,
             ),
             cv.Optional(CONF_ON_STATE): automation.validate_automation({}),
             cv.Optional(CONF_ON_RAW_VALUE): automation.validate_automation({}),
@@ -506,7 +530,28 @@ _BINARY_SENSOR_SCHEMA = (
 )
 
 
+def _validate_short_click(config: ConfigType) -> ConfigType:
+    """on_short_click fires only when no long press did, so it needs on_long_press."""
+    if CONF_ON_SHORT_CLICK in config and CONF_ON_LONG_PRESS not in config:
+        raise cv.Invalid(
+            "on_short_click needs on_long_press, as it fires only when no long press did. "
+            "For a press on its own, use on_click",
+            path=[CONF_ON_SHORT_CLICK],
+        )
+    return config
+
+
+def _declare_press_tracker(config: ConfigType) -> ConfigType:
+    """Give a sensor with timed press triggers the id of its PressTracker, which register_component needs."""
+    # `on_multi_click: []` is valid, and a tracker with nothing to run would be compiled out
+    if config.get(CONF_ON_MULTI_CLICK) or CONF_ON_LONG_PRESS in config:
+        config[CONF_PRESS_TRACKER_ID] = cv.declare_id(PressTracker)(None)
+    return config
+
+
 _BINARY_SENSOR_SCHEMA.add_extra(entity_duplicate_validator("binary_sensor"))
+_BINARY_SENSOR_SCHEMA.add_extra(_validate_short_click)
+_BINARY_SENSOR_SCHEMA.add_extra(_declare_press_tracker)
 _BINARY_SENSOR_SCHEMA.add_extra(lazy_load_validator("zigbee", "validate_binary_sensor"))
 
 
@@ -592,34 +637,95 @@ async def _build_binary_sensor_automations(var, config):
         cg.new_Pvariable(conf[CONF_TRIGGER_ID])
     await automation.build_callback_automations(var, config, _CALLBACK_AUTOMATIONS)
 
-    if config.get(CONF_ON_MULTI_CLICK):
-        cg.add_define("USE_BINARY_SENSOR_MULTI_CLICK_TRIGGER")
     if config.get(CONF_ON_RAW_VALUE):
         cg.add_define("USE_BINARY_SENSOR_RAW_CALLBACK")
+    if CONF_PRESS_TRACKER_ID in config:
+        await _build_press_tracker(var, config)
 
-    for conf in config.get(CONF_ON_MULTI_CLICK, []):
+
+async def _build_press_tracker(var: MockObj, config: ConfigType) -> None:
+    """One PressTracker per sensor, for its on_multi_click, on_long_press and on_short_click."""
+    sensor_id: ID = config[CONF_ID]
+    tracker_id: ID = config[CONF_PRESS_TRACKER_ID]
+    builds = []
+    if multi_clicks := config.get(CONF_ON_MULTI_CLICK):
+        cg.add_define("USE_BINARY_SENSOR_MULTI_CLICK_TRIGGER")
+        table, states, count = _multi_click_table(
+            sensor_id, tracker_id, multi_clicks, builds
+        )
+        tracker = cg.new_Pvariable(tracker_id, var, table, states, count)
+    else:
+        tracker = cg.new_Pvariable(tracker_id, var)
+    if (long_conf := config.get(CONF_ON_LONG_PRESS)) is not None:
+        cg.add_define("USE_BINARY_SENSOR_LONG_PRESS_TRIGGER")
+        long_fire, build = automation.declare_automation_function([], long_conf)
+        builds.append(build)
+        short_fire, short_length = cg.nullptr, 0
+        if (short_conf := config.get(CONF_ON_SHORT_CLICK)) is not None:
+            short_fire, build = automation.declare_automation_function([], short_conf)
+            builds.append(build)
+            short_length = short_conf[CONF_MIN_LENGTH].total_milliseconds
+        entry = cg.shared_progmem_array(
+            f"{sensor_id.id}_long_press",
+            LongPressAutomation,
+            cg.ArrayInitializer(
+                cg.StructInitializer(
+                    LongPressAutomation,
+                    ("long_press", long_fire),
+                    ("short_click", short_fire),
+                    (
+                        "long_press_length",
+                        long_conf[CONF_MIN_LENGTH].total_milliseconds,
+                    ),
+                    ("short_click_length", short_length),
+                )
+            ),
+            share=False,
+        )
+        cg.add(tracker.set_long_press(entry))
+    await cg.register_component(tracker, {})
+    for build in builds:
+        await build()
+
+
+def _multi_click_table(
+    sensor_id: ID, tracker_id: ID, multi_clicks: list[ConfigType], builds: list
+) -> tuple[MockObj, MockObj, int]:
+    """A PROGMEM entry and a state slot per on_multi_click automation."""
+    entries = []
+    for conf in multi_clicks:
         timings = [
             cg.StructInitializer(
                 MultiClickTriggerEvent,
                 ("state", tim[CONF_STATE]),
                 ("min_length", tim[CONF_MIN_LENGTH]),
-                ("max_length", tim.get(CONF_MAX_LENGTH, 4294967294)),
+                ("max_length", tim.get(CONF_MAX_LENGTH, NO_MAX_LENGTH)),
             )
             for tim in conf[CONF_TIMING]
         ]
-        table = cg.shared_progmem_array(
+        timing = cg.shared_progmem_array(
             "multi_click_timing", MultiClickTriggerEvent, cg.ArrayInitializer(*timings)
         )
-        callback = await automation.build_component_automation(
-            conf,
-            automation.FireCallback,
-            template_args=[MultiClickBase],
-            ctor_args=(var, table, len(timings)),
+        fire, build = automation.declare_automation_function([], conf)
+        builds.append(build)
+        entries.append(
+            cg.StructInitializer(
+                MultiClickAutomation,
+                ("timing", timing),
+                ("fire", fire),
+                ("invalid_cooldown", conf[CONF_INVALID_COOLDOWN].total_milliseconds),
+                ("timing_count", len(timings)),
+            )
         )
-        if (
-            cooldown := conf[CONF_INVALID_COOLDOWN]
-        ).total_milliseconds != DEFAULT_INVALID_COOLDOWN_MS:
-            cg.add(callback.set_invalid_cooldown(cooldown))
+    count = len(entries)
+    table = cg.shared_progmem_array(
+        f"{sensor_id.id}_multi_clicks",
+        MultiClickAutomation,
+        cg.ArrayInitializer(*entries),
+        share=False,
+    )
+    states = cg.static_buffer(tracker_id, MultiClickState, count)
+    return table, states, count
 
 
 @setup_entity("binary_sensor")
@@ -659,10 +765,15 @@ async def new_binary_sensor(config, *args):
 
 
 def sub_binary_sensors(
-    config: ConfigType, *, parent: MockObj | ID | None = None
+    config: ConfigType,
+    *,
+    parent: MockObj | ID | None = None,
+    hub: MockObj | ID | None = None,
 ) -> SubEntities:
     """Return a SubEntities bound to new_binary_sensor."""
-    return SubEntities(new_binary_sensor, config, parent)
+    return SubEntities(
+        new_binary_sensor, config, parent, hub=hub, domain="binary_sensor"
+    )
 
 
 BINARY_SENSOR_CONDITION_SCHEMA = maybe_simple_id(
@@ -697,12 +808,13 @@ automation.register_apply_action(
 )
 
 
-# automation.cpp only implements the click/double_click/multi_click triggers
+# automation.cpp only implements the click/double_click/multi_click/long_press triggers
 FILTER_SOURCE_FILES = filter_source_files_from_defines(
     {
         "automation.cpp": (
             "USE_BINARY_SENSOR_CLICK_TRIGGER",
             "USE_BINARY_SENSOR_MULTI_CLICK_TRIGGER",
+            "USE_BINARY_SENSOR_LONG_PRESS_TRIGGER",
         ),
         "filter.cpp": "USE_BINARY_SENSOR_FILTER",
     }

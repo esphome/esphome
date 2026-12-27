@@ -1,0 +1,11 @@
+storage:
+  - platform: ram_disk
+    id: littlefs_disk
+    size: 64KB
+    block_size: 4096
+
+filesystem:
+  - platform: littlefs
+    id: littlefs_fs
+    storage_id: littlefs_disk
+    format_if_mount_failed: true

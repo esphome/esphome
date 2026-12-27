@@ -2,7 +2,6 @@ import esphome.codegen as cg
 from esphome.components import sensor
 import esphome.config_validation as cv
 from esphome.const import (
-    CONF_ID,
     ENTITY_CATEGORY_DIAGNOSTIC,
     STATE_CLASS_MEASUREMENT,
     UNIT_PERCENT,
@@ -76,10 +75,8 @@ CONFIG_SCHEMA = cv.All(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_ESPECTRE_ID])
-    await sensor.sub_sensors(config)(CONF_MOVEMENT, hub.set_movement_sensor)
+    await sensor.sub_sensors(config, hub=hub)(CONF_MOVEMENT)
     if (diagnostics_config := config.get(CONF_DIAGNOSTICS)) is not None:
-        updater = cg.new_Pvariable(diagnostics_config[CONF_ID], hub)
-        await cg.register_component(updater, diagnostics_config)
-        diagnostic_sensors = sensor.sub_sensors(diagnostics_config)
-        for key in DIAGNOSTIC_SENSORS:
-            await diagnostic_sensors(key, getattr(updater, f"set_{key}_sensor"))
+        updater = await cg.new_component(diagnostics_config, hub)
+        diagnostic_sensors = sensor.sub_sensors(diagnostics_config, hub=updater)
+        await diagnostic_sensors.each(*DIAGNOSTIC_SENSORS)

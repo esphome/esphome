@@ -51,12 +51,8 @@ CONFIG_SCHEMA = (
             cv.GenerateID(): cv.declare_id(MPR121Component),
             cv.Optional(CONF_RELEASE_DEBOUNCE, default=0): cv.int_range(min=0, max=7),
             cv.Optional(CONF_TOUCH_DEBOUNCE, default=0): cv.int_range(min=0, max=7),
-            cv.Optional(CONF_TOUCH_THRESHOLD, default=0x0B): cv.int_range(
-                min=0x05, max=0x30
-            ),
-            cv.Optional(CONF_RELEASE_THRESHOLD, default=0x06): cv.int_range(
-                min=0x05, max=0x30
-            ),
+            cv.Optional(CONF_TOUCH_THRESHOLD, default=0x0B): cv.uint8_t,
+            cv.Optional(CONF_RELEASE_THRESHOLD, default=0x06): cv.uint8_t,
             cv.Optional(CONF_MAX_TOUCH_CHANNEL): cv.int_range(min=3, max=11),
         }
     )

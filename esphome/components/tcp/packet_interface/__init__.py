@@ -4,6 +4,7 @@ from esphome.components.const import (
     CONF_ALLOWED_IPS,
     CONF_CONNECTED,
     CONF_HOST,
+    CONF_KEEP_ALIVE,
     CONF_RECONNECT_INTERVAL,
     CONF_ROLE,
 )
@@ -17,7 +18,6 @@ from esphome.components.packet_interface.layers import (
     CONF_RELIABILITY,
     CONF_SESSION,
 )
-from esphome.components.packet_interface.layers.basic_session import CONF_KEEP_ALIVE
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
@@ -72,14 +72,12 @@ BASE_SCHEMA = packet_interface_schema(
         cv.Optional(
             CONF_RECONNECT_INTERVAL, default="5s"
         ): cv.positive_time_period_milliseconds,
-        cv.Optional(CONF_KEEP_ALIVE, default="10s"): cv.All(
-            cv.positive_time_period_milliseconds,
-            cv.Range(min=cv.TimePeriod(seconds=1), max=cv.TimePeriod(hours=1)),
+        cv.Optional(CONF_KEEP_ALIVE, default="10s"): cv.time_period_range(
+            cv.positive_time_period_milliseconds, min="1s", max="1h"
         ),
         # Nothing received for this long closes the connection; it must be longer than the peer's keep_alive
-        cv.Optional(CONF_TIMEOUT): cv.All(
-            cv.positive_time_period_milliseconds,
-            cv.Range(max=cv.TimePeriod(hours=3)),
+        cv.Optional(CONF_TIMEOUT): cv.time_period_range(
+            cv.positive_time_period_milliseconds, max="3h"
         ),
         cv.Optional(CONF_CONNECTED): binary_sensor.binary_sensor_schema(
             device_class=DEVICE_CLASS_CONNECTIVITY,
@@ -128,5 +126,4 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_reconnect_interval(config[CONF_RECONNECT_INTERVAL]))
     cg.add(var.set_keep_alive(config[CONF_KEEP_ALIVE]))
     cg.add(var.set_receive_timeout(config[CONF_TIMEOUT]))
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
-    await binary_sensors(CONF_CONNECTED, var.set_connected_binary_sensor)
+    await binary_sensor.sub_binary_sensors(config, hub=var)(CONF_CONNECTED)

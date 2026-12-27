@@ -63,7 +63,7 @@ void EntityBase::configure_entity_(const char *name, uint32_t entity_key, uint32
       // - With MAC suffix: OLD code used App.get_friendly_name() directly (no fallback)
       // - Without MAC suffix: OLD code used pre-computed object_id with fallback to device name
       const auto &friendly = App.get_friendly_name();
-      if (App.is_name_add_mac_suffix_enabled()) {
+      if constexpr (Application::is_name_add_mac_suffix_enabled()) {
         // MAC suffix enabled - use friendly_name directly (even if empty) for compatibility
         fallback = friendly;
       } else {

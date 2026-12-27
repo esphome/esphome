@@ -22,25 +22,20 @@ struct LedParams {
   rmt_symbol_word_t reset;
 };
 
-class ESP32RMTLEDStripLightOutput final : public light::AddressableLight {
+class ESP32RMTLEDStripLightOutput final : public light::BufferedAddressableLight {
  public:
+  ESP32RMTLEDStripLightOutput(uint16_t num_leds, light::ChannelColors channel_colors)
+      : BufferedAddressableLight(channel_colors, num_leds) {}
+
   void setup() override;
   void loop() override;
   void write_state(light::LightState *state) override;
   float get_setup_priority() const override;
 
-  int32_t size() const override { return this->num_leds_; }
-  light::LightTraits get_traits() override { return this->internal_accessor_.channel_colors.traits(); }
-
   void set_pin(uint8_t pin) { this->pin_ = pin; }
   void set_inverted(bool inverted) { this->invert_out_ = inverted; }
-  void set_num_leds(uint16_t num_leds) { this->num_leds_ = num_leds; }
-  void set_channel_colors(light::ChannelColors channel_colors) {
-    this->internal_accessor_.channel_colors = channel_colors;
-  }
   void set_use_dma(bool use_dma) { this->use_dma_ = use_dma; }
-  /// Buffers from cg.static_buffer(..., psram=...), nullptr if a PSRAM allocation failed. Call after
-  /// set_num_leds() and set_channel_colors().
+  /// Buffers from cg.static_buffer(..., psram=...), nullptr if a PSRAM allocation failed.
   void set_buffers(uint8_t *led_data, uint8_t *rmt_buf);
 
   /// Set a maximum refresh rate in µs as some lights do not like being updated too often.
@@ -51,21 +46,14 @@ class ESP32RMTLEDStripLightOutput final : public light::AddressableLight {
 
   void set_rmt_symbols(uint32_t rmt_symbols) { this->rmt_symbols_ = rmt_symbols; }
 
-  void clear_effect_data() override { this->internal_accessor_.clear_effect_data(this->num_leds_); }
-
   void dump_config() override;
 
  protected:
-  size_t get_buffer_size_() const { return this->num_leds_ * this->internal_accessor_.channel_colors.bytes_per_led(); }
-
-  // Small members first so they fill the tail padding of AddressableLight
-  uint16_t num_leds_;
   uint8_t pin_;
   bool use_dma_{false};
   bool invert_out_{false};
   // An enabled channel holds a power management lock, so it is disabled while the strip is idle
   bool channel_enabled_{false};
-  light::CorrectedBufferColorAccessor internal_accessor_{nullptr, nullptr, {0, 1, 2}, &this->correction_};
   rmt_channel_handle_t channel_{nullptr};
   rmt_encoder_handle_t encoder_{nullptr};
   uint8_t *rmt_buf_{nullptr};
