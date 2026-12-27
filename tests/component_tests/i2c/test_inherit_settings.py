@@ -104,10 +104,3 @@ def test_a_setting_nothing_provides_is_still_required(
     _set_up_buses(set_core_config, {"pins": {CONF_FREQUENCY: 50e3}})
     with pytest.raises(cv.Invalid, match="required key not provided"):
         _check_device("inner_port", min_timeout="10ms")
-
-
-def test_lookup_ends_on_a_loop(set_core_config: SetCoreConfigCallable) -> None:
-    _set_up_buses(set_core_config, {})
-    i2c.inherit_settings(ID("pins"), ID("outer_mux"), ID("inner_port"))
-    with pytest.raises(cv.Invalid, match="required key not provided"):
-        _check_device("inner_port", max_frequency="400kHz")

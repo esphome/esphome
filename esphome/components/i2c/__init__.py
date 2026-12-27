@@ -504,16 +504,13 @@ def inherit_settings(port_id: ID, hub_id: ID, bus_id: ID) -> None:
 
 def _setting_owner(bus_id: ID, key: str) -> ID:
     """Return the ID whose configuration holds the value of key that applies on bus_id."""
-    full_config = fv.full_config.get()
 
     def is_set(owner_id: ID) -> bool:
-        path = full_config.get_path_for_id(owner_id)[:-1]
-        return key in full_config.get_config_for_path(path)
+        return key in fv.get_declaring_config(owner_id)
 
     # By name: a generated id is named only after the schemas ran.
     ports = {str(port): (hub, bus) for port, hub, bus in _get_data().ports}
     owner = None
-    # pop() ends the walk on a loop.
     while (parents := ports.pop(str(bus_id), None)) is not None:
         hub_id, upstream_id = parents
         # The multiplexer nearest to the hardware bus sets the speed of the transfer
@@ -526,12 +523,14 @@ def _bus_settings_schema(
     limits: dict[str, Callable[[Any], Any]],
 ) -> Callable[[ID], ID]:
     """Check each limit where the setting that applies to the bus is written."""
+    checks = {
+        key: fv.id_declaration_match_schema({cv.Required(key): limit})
+        for key, limit in limits.items()
+    }
 
     def validator(bus_id: ID) -> ID:
-        for key, limit in limits.items():
-            fv.id_declaration_match_schema({cv.Required(key): limit})(
-                _setting_owner(bus_id, key)
-            )
+        for key, check in checks.items():
+            check(_setting_owner(bus_id, key))
         return bus_id
 
     return validator
