@@ -1051,6 +1051,16 @@ def request_tx_break() -> None:
     cg.add_define("USE_UART_TX_BREAK")
 
 
+def request_load_settings() -> None:
+    """Compile in UARTComponent::load_settings() on LibreTiny for a component that calls it.
+
+    ESP8266, ESP32 and nRF52 always have it. On LibreTiny it costs flash on every
+    UART, so only the configs with a caller get it.
+    """
+    if CORE.is_libretiny:
+        cg.add_define("USE_UART_LOAD_SETTINGS")
+
+
 @coroutine_with_priority(CoroPriority.FINAL)
 async def final_step():
     """Final code generation step to configure optional UART features."""

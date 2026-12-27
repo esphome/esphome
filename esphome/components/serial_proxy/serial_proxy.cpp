@@ -254,6 +254,13 @@ SerialProxyResult SerialProxy::configure(api::APIConnection *api_connection, uin
 
 #ifdef USE_UART_LOAD_SETTINGS
   uart_comp->load_settings(true);
+#ifdef USE_LIBRETINY
+  // A LibreTiny UART puts back the framing it cannot use (LN882x runs only 8N1)
+  if (uart_comp->get_data_bits() != data_size || uart_comp->get_parity() != PARITY_MAP[parity] ||
+      uart_comp->get_stop_bits() != stop_bits) {
+    return SerialProxyResult::SERIAL_PROXY_RESULT_NOT_SUPPORTED;
+  }
+#endif
 #endif
   return SerialProxyResult::SERIAL_PROXY_RESULT_OK;
 }

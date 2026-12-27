@@ -91,6 +91,7 @@ async def _add_serial_proxy_count_define() -> None:
 
 async def to_code(config: ConfigType) -> None:
     var = await uart.new_uart_component(config)
+    uart.request_load_settings()
     cg.add(cg.App.register_serial_proxy(var))
     cg.add(var.set_name(config[CONF_NAME]))
     cg.add(var.set_port_type(config[CONF_PORT_TYPE]))

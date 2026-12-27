@@ -12,8 +12,9 @@
 #include "esphome/core/automation.h"
 #endif
 
-// Platforms whose UARTs apply changed settings with load_settings()
-#if defined(USE_ESP8266) || defined(USE_ESP32) || defined(USE_ZEPHYR) || defined(USE_LIBRETINY)
+// Platforms whose UARTs apply changed settings with load_settings(). On LibreTiny it is compiled in only when a
+// component asks for it in codegen with uart.request_load_settings().
+#if defined(USE_ESP8266) || defined(USE_ESP32) || defined(USE_ZEPHYR)
 #define USE_UART_LOAD_SETTINGS
 #endif
 
@@ -227,7 +228,13 @@ class UARTComponent {
    *
    * This will load the current UART interface with the latest settings (baud_rate, parity, etc).
    */
+#ifdef USE_LIBRETINY
+  // Not pure on LibreTiny so UART implementations without it still build. Without an override the settings are
+  // not changed, and a warning says so once.
+  virtual void load_settings(bool dump_config);
+#else
   virtual void load_settings(bool dump_config) = 0;
+#endif
 
   /**
    * Load the UART settings.
