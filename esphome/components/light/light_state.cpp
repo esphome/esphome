@@ -56,10 +56,12 @@ void LightState::setup() {
   auto call = this->make_call();
   LightStateRTCState recovered{};
   bool restored = false;
+#ifdef USE_LIGHT_PREFERENCES
   if (this->save_enabled_) {
     this->rtc_ = this->make_entity_preference<LightStateRTCState>();
     restored = this->rtc_.load(&recovered);
   }
+#endif
   if (this->state_callback_) {
     this->state_callback_(recovered, restored);
     this->state_callback_ = nullptr;  // One-shot — no longer needed
@@ -257,7 +259,7 @@ void LightState::perform_move(LightCall &call, const LightColorValues &start, bo
 }
 
 void LightState::stop_move() {
-  if (!this->moving_ || this->transformer_ == nullptr)
+  if (!this->moving_)
     return;
   // Only the moved attribute is replayed: a call would renormalise mid-transition RGB
   const LightColorValues shown = this->get_shown_values();
@@ -589,6 +591,7 @@ void LightState::set_transformer_remote_values_(const LightColorValues &target, 
 }
 #endif
 
+#ifdef USE_LIGHT_PREFERENCES
 void LightState::save_remote_values_() {
   if (!this->save_enabled_)
     return;
@@ -610,5 +613,6 @@ void LightState::save_remote_values_() {
   saved.effect = static_cast<uint32_t>(this->active_effect_index_);  // the saved layout stays uint32_t
   this->rtc_.save(&saved);
 }
+#endif
 
 }  // namespace esphome::light

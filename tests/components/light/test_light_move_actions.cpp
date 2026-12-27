@@ -10,6 +10,7 @@
 #include "esphome/components/light/light_state.h"
 #include "esphome/core/hal.h"
 #include "gamma_table_fixture.h"
+#include "light_move_test_helpers.h"
 
 // move_brightness() and move_color_temperature(), which light.move calls, and stop_move(), which light.stop
 // calls. The trigger tests record N for on_turn_on, F for on_turn_off and S for on_state, as test_light_triggers.cpp
@@ -18,16 +19,6 @@
 namespace esphome::light::testing {
 
 namespace {
-
-class BrightnessOutput : public LightOutput {
- public:
-  LightTraits get_traits() override {
-    LightTraits traits;
-    traits.set_supported_color_modes({ColorMode::BRIGHTNESS});
-    return traits;
-  }
-  void write_state(LightState *state) override {}
-};
 
 class OnOffOutput : public LightOutput {
  public:
@@ -39,40 +30,11 @@ class OnOffOutput : public LightOutput {
   void write_state(LightState *state) override {}
 };
 
-class RgbOutput : public LightOutput {
- public:
-  LightTraits get_traits() override {
-    LightTraits traits;
-    traits.set_supported_color_modes({ColorMode::RGB});
-    return traits;
-  }
-  void write_state(LightState *state) override {}
-};
-
-// Records the cold and warm white levels of each write
-class ColdWarmWhiteOutput : public LightOutput {
- public:
-  explicit ColdWarmWhiteOutput(ColorMode mode, float min_mireds = 153.0f, float max_mireds = 500.0f,
-                               bool constant_brightness = false)
-      : mode_(mode), min_mireds_(min_mireds), max_mireds_(max_mireds), constant_brightness_(constant_brightness) {}
-  LightTraits get_traits() override {
-    LightTraits traits;
-    traits.set_supported_color_modes({this->mode_});
-    traits.set_min_mireds(this->min_mireds_);
-    traits.set_max_mireds(this->max_mireds_);
-    return traits;
-  }
-  void write_state(LightState *state) override {
-    state->current_values_as_cwww(&this->cold, &this->warm, this->constant_brightness_);
-  }
-  float cold{NAN};
-  float warm{NAN};
-
- protected:
-  ColorMode mode_;
-  float min_mireds_;
-  float max_mireds_;
-  bool constant_brightness_;
+protected:
+ColorMode mode_;
+float min_mireds_;
+float max_mireds_;
+bool constant_brightness_;
 };
 
 // An interlocked RGBWW light: color or white, not both
@@ -100,19 +62,13 @@ class CtAndRgbCtOutput : public LightOutput {
   void write_state(LightState *state) override {}
 };
 
-class PublishListener : public LightRemoteValuesListener {
- public:
-  void on_light_remote_values_update() override { this->published++; }
-  int published{0};
-};
-
 // Attaches an on_turn_on, an on_turn_off and an on_state callback that each add their letter to `events`, built like
 // the functions codegen generates for each light
 class Recorder {
  public:
   explicit Recorder(LightState *state) {
     state->add_remote_values_callback([this, state]() {
-      if (update_turned_on(this->last_on_, state->remote_values.is_on()))
+      if (internal::change_trigger::entered(this->last_on_, state->remote_values.is_on()))
         this->events += 'N';
       this->events += 'S';
     });
@@ -131,26 +87,6 @@ class Recorder {
  protected:
   bool last_on_{false};
 };
-
-void turn_on_at(LightState &state, float brightness) {
-  state.make_call().set_state(true).set_brightness(brightness).set_transition_length(0).perform();
-  state.loop();
-}
-
-// Run loop() until the running transition ends
-void finish(LightState &state) {
-  for (int i = 0; i < 400 && state.is_transitioning(); i++) {
-    delay(5);
-    state.loop();
-  }
-  ASSERT_FALSE(state.is_transitioning());
-}
-
-// Let a transition of 1 s make some progress
-void wait_a_little(LightState &state) {
-  delay(40);
-  state.loop();
-}
 
 // How fast the value changes per ms over a short while
 float rate(LightState &state, const std::function<float()> &value) {

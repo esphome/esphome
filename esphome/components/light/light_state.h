@@ -427,8 +427,10 @@ class LightState : public EntityBase, public Component {
   }
 #endif
 
+#ifdef USE_LIGHT_PREFERENCES
   /// Internal method to save the current remote_values to the preferences
   void save_remote_values_();
+#endif
 
 #ifdef USE_LIGHT_MOVE
   /// During a move of color temperature on cold/warm white channels, set the channels from the color temperature, at
@@ -456,8 +458,10 @@ class LightState : public EntityBase, public Component {
   // No light has effects; the effect paths fold away
   static constexpr ConstVector<LightEffect *> effects_ PROGMEM{};
 #endif
+#ifdef USE_LIGHT_PREFERENCES
   /// Object used to store the persisted values of the light.
   ESPPreferenceObject rtc_;
+#endif
 
   /** Listeners for remote values changes.
    *

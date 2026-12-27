@@ -10,42 +10,14 @@
 #include "esphome/core/hal.h"
 #include "gamma_table_fixture.h"
 
+#include "light_move_test_helpers.h"
+
 // LightState::perform_move() and stop_move()
 
 namespace esphome::light::testing {
 
 namespace {
 
-class BrightnessOutput : public LightOutput {
- public:
-  LightTraits get_traits() override {
-    LightTraits traits;
-    traits.set_supported_color_modes({ColorMode::BRIGHTNESS});
-    return traits;
-  }
-  void write_state(LightState *state) override {}
-};
-
-// Records the cold and warm white levels of each write
-class ColdWarmWhiteOutput : public LightOutput {
- public:
-  explicit ColdWarmWhiteOutput(ColorMode mode) : mode_(mode) {}
-  LightTraits get_traits() override {
-    LightTraits traits;
-    traits.set_supported_color_modes({this->mode_});
-    traits.set_min_mireds(153.0f);
-    traits.set_max_mireds(500.0f);
-    return traits;
-  }
-  void write_state(LightState *state) override { state->current_values_as_cwww(&this->cold, &this->warm, false); }
-  float cold{NAN};
-  float warm{NAN};
-
- protected:
-  ColorMode mode_;
-};
-
-// Records the RGB levels of each write
 // Makes a call of its own while a call is validated, as a log callback of a VERBOSE perform() would: before the call
 // starts its transition
 class CallingOutput : public LightOutput {
@@ -63,19 +35,6 @@ class CallingOutput : public LightOutput {
   void write_state(LightState *state) override {}
   LightState *state{nullptr};
   bool calling{false};
-};
-
-class RgbOutput : public LightOutput {
- public:
-  LightTraits get_traits() override {
-    LightTraits traits;
-    traits.set_supported_color_modes({ColorMode::RGB});
-    return traits;
-  }
-  void write_state(LightState *state) override { state->current_values_as_rgb(&this->red, &this->green, &this->blue); }
-  float red{NAN};
-  float green{NAN};
-  float blue{NAN};
 };
 
 // An RGB strip without a buffer: only the values the light state keeps matter here
@@ -111,12 +70,6 @@ class BufferedStrip : public AddressableLight {
  protected:
   uint8_t buffer_[5]{};
   light::CorrectedBufferColorAccessor internal_accessor_;
-};
-
-class PublishListener : public LightRemoteValuesListener {
- public:
-  void on_light_remote_values_update() override { this->published++; }
-  int published{0};
 };
 
 // Starts a transition to on at 0% from the first publish it sees
@@ -172,31 +125,10 @@ float brightness_after_quarter(bool linear) {
   return values.has_value() ? values->get_brightness() : NAN;
 }
 
-// Turn the light on at `brightness` and write it, so no change is pending
-void turn_on_at(LightState &state, float brightness) {
-  state.make_call().set_state(true).set_brightness(brightness).set_transition_length(0).perform();
-  state.loop();
-}
-
 void move_to(LightState &state, float target, uint32_t length) {
   auto call = state.make_call();
   call.set_state(true).set_brightness(target).set_transition_length(length);
   state.perform_move(call, state.get_shown_values(), true);
-}
-
-// Run loop() until the running transition ends
-void finish(LightState &state) {
-  for (int i = 0; i < 200 && state.is_transitioning(); i++) {
-    delay(5);
-    state.loop();
-  }
-  ASSERT_FALSE(state.is_transitioning());
-}
-
-// Let a transition of 1 s make some progress
-void wait_a_little(LightState &state) {
-  delay(40);
-  state.loop();
 }
 
 }  // namespace
