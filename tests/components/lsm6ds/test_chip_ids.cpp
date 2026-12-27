@@ -14,30 +14,32 @@ static const char *name_of(uint8_t who_am_i) {
   return name == nullptr ? nullptr : LOG_STR_ARG(name);
 }
 
-TEST(LSM6DSChipIds, Lsm6ds3) {
-  EXPECT_STREQ(name_of(0x69), "LSM6DS3");
-  EXPECT_EQ(temperature_sensitivity_from_who_am_i(0x69), 16);
-}
+struct ChipCase {
+  uint8_t who_am_i;
+  const char *name;
+  uint16_t temperature_sensitivity;
+};
 
-TEST(LSM6DSChipIds, Lsm6ds3trC) {
-  EXPECT_STREQ(name_of(0x6A), "LSM6DS3TR-C");
-  EXPECT_EQ(temperature_sensitivity_from_who_am_i(0x6A), 256);
-}
+static constexpr ChipCase CHIPS[] = {
+    {0x69, "LSM6DS3", 16},
+    {0x6A, "LSM6DS3TR-C", 256},
+    {0x6B, "LSM6DSR", 256},
+    {0x6C, "LSM6DSO", 256},
+};
 
-TEST(LSM6DSChipIds, Lsm6dsr) {
-  EXPECT_STREQ(name_of(0x6B), "LSM6DSR");
-  EXPECT_EQ(temperature_sensitivity_from_who_am_i(0x6B), 256);
-}
-
-TEST(LSM6DSChipIds, Lsm6dso) {
-  EXPECT_STREQ(name_of(0x6C), "LSM6DSO");
-  EXPECT_EQ(temperature_sensitivity_from_who_am_i(0x6C), 256);
+TEST(LSM6DSChipIds, KnownChips) {
+  for (const auto &chip : CHIPS) {
+    SCOPED_TRACE(chip.name);
+    EXPECT_STREQ(name_of(chip.who_am_i), chip.name);
+    EXPECT_EQ(temperature_sensitivity_from_who_am_i(chip.who_am_i), chip.temperature_sensitivity);
+  }
 }
 
 TEST(LSM6DSChipIds, UnknownIsRejected) {
-  EXPECT_EQ(name_of(0x00), nullptr);
-  EXPECT_EQ(name_of(0x6D), nullptr);
-  EXPECT_EQ(name_of(0xFF), nullptr);
+  for (uint8_t who_am_i : {0x00, 0x68, 0x6D, 0xFF}) {
+    SCOPED_TRACE(who_am_i);
+    EXPECT_EQ(name_of(who_am_i), nullptr);
+  }
 }
 
 }  // namespace esphome::lsm6ds::testing
