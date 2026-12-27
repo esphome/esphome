@@ -3,6 +3,7 @@ wifi:
   password: password1
 
 tuya:
+  send_only: true
   status_pin:
     number: ${status_pin}
     inverted: true
