@@ -1,0 +1,47 @@
+esphome:
+  name: api-ping-backpressure
+
+host:
+
+api:
+  actions:
+    - action: fill_pipe
+      then:
+        - lambda: |-
+            // The client is not reading: log lines fill the TCP pipe, then the overflow buffer. Until the
+            // client's receive window is closed, a late acknowledgement can still free send buffer space
+            // and let the overflow buffer drain, so keep going until it holds data with the window closed
+            auto *client = sndbuf_pin::api_log_client();
+            const std::string padding(250, 'x');
+            const uint32_t start = millis();
+            bool full = false;
+            while (client != nullptr && millis() - start < 5000) {
+              const bool window_closed = sndbuf_pin::api_peer_window_closed();
+              if (client->try_to_clear_buffer(false)) {
+                ESP_LOGD("fill", "fill line %s", padding.c_str());
+              } else if (window_closed) {
+                full = true;
+                break;
+              } else {
+                delay(1);
+              }
+            }
+            // The test reads these from the console, as the api cannot send them while the pipe is blocked
+            if (full) {
+              ESP_LOGD("fill", "pipe full");
+            } else {
+              ESP_LOGE("fill", "fill timed out");
+            }
+
+external_components:
+  - source:
+      type: local
+      path: EXTERNAL_COMPONENT_PATH
+    components: [sndbuf_pin_component]
+
+# Pins the device's socket send buffers for deterministic TCP backpressure
+sndbuf_pin_component:
+  buffer_size: SERVER_SNDBUF
+
+logger:
+  level: DEBUG

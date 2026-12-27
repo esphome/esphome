@@ -37,7 +37,7 @@ CONF_LOWPASS_FILTER = "lowpass_filter"
 CONF_HAMPEL_FILTER = "hampel_filter"
 CONF_CUTOFF = "cutoff"
 MOTION_HITS_MIN = 1
-MOTION_HITS_MAX = 20
+MOTION_HITS_MAX = 255
 
 # Fully qualified: a bare espectre:: in main.cpp would clash with the SDK namespace.
 espectre_ns = cg.global_ns.namespace("esphome").namespace("espectre")
@@ -203,7 +203,7 @@ FINAL_VALIDATE_SCHEMA = final_validate
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await cg.new_component(config)
+    var = await cg.new_component(config, MOTION_HITS_MAX)
     cg.add_define("USE_ESPECTRE")
     cg.add(var.set_detection_algorithm(config[CONF_DETECTION_ALGORITHM]))
     cg.add(var.set_csi_capture_profile(config[CONF_CSI_CAPTURE_PROFILE]))
@@ -242,7 +242,7 @@ async def to_code(config: ConfigType) -> None:
         )
 
     wifi.enable_runtime_roaming_suppression()
-    esp32.add_idf_component(name="francescopace/espectre", ref="3.2.2")
+    esp32.add_idf_component(name="francescopace/espectre", ref="3.2.3")
     esp32.add_idf_sdkconfig_option("CONFIG_ESP_WIFI_CSI_ENABLED", True)
     # CSI is reported once per received transmission, so aggregation hides frames from sensing.
     # Disabling TX aggregation also lets the SDK fix the station TX rate (6.5 Mbps on ESP32).

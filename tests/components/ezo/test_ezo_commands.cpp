@@ -45,7 +45,7 @@ class EzoCommandTest : public ::testing::Test {
     this->ezo_.set_i2c_address(ADDRESS);
   }
 
-  // Runs the loop on the real clock until `count` commands were written and answered.
+  // Runs the loop until `count` commands were written and answered.
   void run_until_written_(size_t count) {
     // Longer than the slowest reply wait (900 ms), so the last reply has arrived.
     static constexpr uint32_t SETTLE_MS = 1000;

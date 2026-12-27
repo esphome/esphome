@@ -2895,11 +2895,8 @@ REPLY_OR_CLOSE_REQUESTS: frozenset[str] = frozenset(
         "DeviceWizardRequest",
         "DisconnectRequest",
         "NoiseEncryptionSetKeyRequest",
-        "PingRequest",
     }
 )
-# Of those, the ones answered with an empty reply and no handler at all.
-REPLY_ONLY_REQUESTS: frozenset[str] = frozenset({"PingRequest"})
 
 # Received messages whose handling needs another define as well. The host test binary
 # builds the bluetooth proxy connection messages without the proxy (#19271), but their
@@ -3186,7 +3183,7 @@ def build_service_message_type(
     hout = ""
     if (target := FORWARDED_REQUESTS.get(mt.name)) is not None:
         case += f"bluetooth_proxy::global_bluetooth_proxy->{target}(msg);\n"
-    elif mt.name not in REPLY_ONLY_REQUESTS:
+    else:
         case += f"this->{func}({', '.join(args)});\n"
         hout = f"void {func}({', '.join(params)});"
     if reply is not None:
@@ -3696,7 +3693,7 @@ ESPHOME_LOG_TAG(TAG, "api.service");
         for m in serv.method
         if (request := m.input_type[1:]) in REPLY_OR_CLOSE_REQUESTS
     }
-    if missing := (REPLY_OR_CLOSE_REQUESTS | REPLY_ONLY_REQUESTS) - replies.keys():
+    if missing := REPLY_OR_CLOSE_REQUESTS - replies.keys():
         raise ValueError(f"No rpc reply for {sorted(missing)}")
 
     # APIConnection declares the handlers by including this file inside its class body,
