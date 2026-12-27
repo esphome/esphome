@@ -324,7 +324,7 @@ def zephyr_entropy_to_code(
     board = zephyr_data()[KEY_BOARD]
     if rng_compat is not None and (ref := get_rng_node_ref(board, rng_compat)):
         zephyr_add_prj_conf("ENTROPY_GENERATOR", True)
-        # Zephyr reads only the chosen node; without it sys_rand_get() uses the cycle counter
+        # Zephyr reads only the chosen node; random_bytes() needs its driver for sys_csrand_get()
         zephyr_add_overlay(
             f'&{ref} {{ status = "okay"; }};\n'
             f"/ {{ chosen {{ zephyr,entropy = &{ref}; }}; }};"
