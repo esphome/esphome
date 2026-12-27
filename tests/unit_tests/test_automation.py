@@ -2426,32 +2426,37 @@ def test_validate_automation_required_extra_list_extra_key_reports_extra_key() -
     assert "Unable to find action" not in message
 
 
-@pytest.mark.parametrize(
-    ("config", "expected_path"),
-    [
-        (
+def test_validate_automation_list_with_then_and_extra_key_reports_extra_key() -> None:
+    with pytest.raises(cv.Invalid) as exc_info:
+        validate_automation()(
             [
                 {CONF_THEN: [{"delay": "1s"}]},
                 {"lambda": "x = 1;", CONF_THEN: [{"delay": "1s"}]},
-            ],
-            [1, "lambda"],
-        ),
-        (
-            [{"lambda": "x = 1;", CONF_THEN: [{"delay": "1s"}]}],
-            [0, "lambda"],
-        ),
+            ]
+        )
+    message = str(exc_info.value)
+    assert "extra keys not allowed" in message
+    assert exc_info.value.path == [1, "lambda"]
+    assert "Unable to find action" not in message
+
+
+_IF_ACTION = {"if": {"condition": {"lambda": "return true;"}}}
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_path"),
+    [
+        ([{**_IF_ACTION, CONF_THEN: [{"delay": "1s"}]}], [0]),
+        ([{"delay": "1s"}, {**_IF_ACTION, CONF_THEN: [{"delay": "1s"}]}], [1]),
     ],
 )
-def test_validate_automation_list_with_then_and_extra_key_reports_extra_key(
-    config: list[ConfigType], expected_path: list[int | str]
+def test_validate_automation_misindented_then_under_action_keeps_hint(
+    config: list[ConfigType], expected_path: list[int]
 ) -> None:
     with pytest.raises(cv.Invalid) as exc_info:
         validate_automation()(config)
-    message = str(exc_info.value)
-    assert "extra keys not allowed" in message
+    assert "Did you forget to indent the block inside the if?" in str(exc_info.value)
     assert exc_info.value.path == expected_path
-    assert "Unable to find action" not in message
-    assert "Cannot have two actions" not in message
 
 
 def test_validate_automation_required_extra_dict_without_then() -> None:

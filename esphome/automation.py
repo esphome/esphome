@@ -1288,10 +1288,14 @@ def validate_automation(extra_schema=None, extra_validators=None, single=False):
     def validator_(value):
         if isinstance(value, list):
             # List of items: either a sequence of actions (no then:) or a list of automations.
-            # If the schema requires extra keys beyond then: (e.g. script's id:) or any item
-            # defines then:, it can only be a list of automations, not a shorthand action list.
+            # If the schema requires extra keys beyond then: (e.g. script's id:) or an item has
+            # then: and no action key, it can only be a list of automations. An item such as
+            # {if: ..., then: ...} is more likely a then: mis-indented under its action.
             if has_required_extra or any(
-                isinstance(item, dict) and CONF_THEN in item for item in value
+                isinstance(item, dict)
+                and CONF_THEN in item
+                and not any(key in ACTION_REGISTRY for key in item)
+                for item in value
             ):
                 return cv.Schema([schema])(value)
             try:
