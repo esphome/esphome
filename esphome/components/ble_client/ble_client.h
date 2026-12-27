@@ -68,6 +68,12 @@ class BLEClient final : public BLEClientBase {
   bool idle() const { return this->state() == espbt::ClientState::IDLE; }
 
   int write_characteristic(uint16_t handle, const uint8_t *data, uint16_t len, bool response);
+  // Neutral-engine parity; Bluedroid queues writes itself and does not say whose result it reports.
+  int write_characteristic(uint16_t handle, const uint8_t *data, uint16_t len, bool response,
+                           const BLEClientNode *writer) {
+    return this->write_characteristic(handle, data, len, response);
+  }
+  bool is_result_for(const BLEClientNode *node) const { return true; }
   int read_characteristic(uint16_t handle);
   int read_descriptor(uint16_t handle);
   int write_descriptor(uint16_t handle, const uint8_t *data, uint16_t len);

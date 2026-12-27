@@ -5,9 +5,13 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
+#include <cstring>
+
 namespace esphome::ble_client {
 
 ESPHOME_LOG_TAG(TAG, "ble_client");
+
+static constexpr uint8_t MAX_PENDING_WRITES = 8;
 
 void BLEClient::register_ble_node(BLEClientNode *node) {
   node->set_ble_client_parent(this);
@@ -126,6 +130,9 @@ void BLEClient::on_connection_state(bool connected, uint16_t mtu, int error) {
   bool cancelled = this->cancel_requested_;
   this->cancel_requested_ = false;
   this->state_ = State::STATE_IDLE;
+  // Waiting writes die with the link; on_disconnected() stops their owners.
+  while (this->pop_write_()) {
+  }
   if (was_connected) {
     ESP_LOGI(TAG, "[%s] Disconnected, status=%d", this->address_str_, error);
     for (auto *node : this->nodes_) {
@@ -213,14 +220,73 @@ uint16_t BLEClient::find_gatt_cccd(uint16_t handle) {
   return 0;
 }
 
+int BLEClient::submit_write_(WriteType type, uint16_t handle, const uint8_t *data, uint16_t len,
+                             const BLEClientNode *writer) {
+  if (!this->connected())
+    return ble_device_base::GATT_ERR_NOT_CONNECTED;
+  if (!this->settling_ && this->pending_writes_ == nullptr && !this->backend_->op_in_flight())
+    return this->start_write_(type, handle, data, len, writer);
+  uint8_t count = 0;
+  PendingWrite **tail = &this->pending_writes_;
+  for (; *tail != nullptr; tail = &(*tail)->next)
+    count++;
+  if (count == MAX_PENDING_WRITES) {
+    ESP_LOGW(TAG, "[%s] %u writes already waiting, dropping one for handle 0x%04x", this->address_str_, count, handle);
+    return ble_device_base::GATT_ERR_NO_MEMORY;
+  }
+  auto *write = RAMAllocator<PendingWrite>().allocate(1, sizeof(PendingWrite) + len);
+  if (write == nullptr)
+    return ble_device_base::GATT_ERR_NO_MEMORY;
+  *write = {nullptr, writer, handle, len, type};
+  memcpy(write->data(), data, len);
+  *tail = write;
+  return 0;
+}
+
+int BLEClient::start_write_(WriteType type, uint16_t handle, const uint8_t *data, uint16_t len,
+                            const BLEClientNode *writer) {
+  // Set first: a write without response can complete inside the call.
+  this->op_writer_ = writer;
+  if (type == WriteType::WRITE_TYPE_DESCRIPTOR)
+    return this->backend_->write_descriptor(handle, data, len);
+  return this->backend_->write_characteristic(handle, data, len, type == WriteType::WRITE_TYPE_REQUEST);
+}
+
+RAMUniquePtr<BLEClient::PendingWrite> BLEClient::pop_write_() {
+  RAMUniquePtr<PendingWrite> write(this->pending_writes_);
+  if (write)
+    this->pending_writes_ = write->next;
+  return write;
+}
+
+void BLEClient::start_next_write_() {
+  // A result delivered from inside this loop ends up here again; the outer loop goes on.
+  if (this->settling_)
+    return;
+  this->settling_ = true;
+  while (this->connected() && !this->backend_->op_in_flight()) {
+    auto write = this->pop_write_();
+    if (!write)
+      break;
+    int error = this->start_write_(write->type, write->handle, write->data(), write->len, write->writer);
+    if (error != 0)
+      this->on_write_result(write->handle, error);
+  }
+  this->settling_ = false;
+}
+
 void BLEClient::on_write_result(uint16_t handle, int error) {
   if (error != 0) {
     // Breadcrumb even when no node claims the handle.
     ESP_LOGD(TAG, "[%s] Write on handle 0x%04x completed with status %d", this->address_str_, handle, error);
   }
+  // Writes made from the callbacks wait, so op_writer_ stays valid for every node.
+  const bool nested = std::exchange(this->settling_, true);
   for (auto *node : this->nodes_) {
     node->on_write_result(handle, error);
   }
+  this->settling_ = nested;
+  this->start_next_write_();
 }
 
 void BLEClient::on_read_result(uint16_t handle, const uint8_t *data, uint16_t len, int error) {
@@ -228,9 +294,13 @@ void BLEClient::on_read_result(uint16_t handle, const uint8_t *data, uint16_t le
     // Breadcrumb even when no node claims the handle.
     ESP_LOGD(TAG, "[%s] Read on handle 0x%04x completed with status %d", this->address_str_, handle, error);
   }
+  // data can be the backend's write buffer too, so writes made from the callbacks wait.
+  const bool nested = std::exchange(this->settling_, true);
   for (auto *node : this->nodes_) {
     node->on_read_result(handle, data, len, error);
   }
+  this->settling_ = nested;
+  this->start_next_write_();
 }
 
 void BLEClient::on_notify_data(uint16_t handle, const uint8_t *data, uint16_t len) {

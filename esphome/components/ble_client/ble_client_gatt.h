@@ -74,17 +74,22 @@ class BLEClient : public Component,
   template<typename F> void run_later(F &&f) { this->defer(std::forward<F>(f)); }  // NOLINT
 
   // Backend ops for nodes and actions - the frozen node-facing surface.
-  // Only write_characteristic has an in-tree caller; subscribing means
-  // notify_characteristic plus a CCCD write_descriptor (the caller's job
-  // per the contract).
-  int write_characteristic(uint16_t handle, const uint8_t *data, uint16_t len, bool response) {
-    return this->backend_->write_characteristic(handle, data, len, response);
+  // Subscribing means notify_characteristic plus a CCCD write_descriptor
+  // (the caller's job per the contract).
+  // The backend runs one operation at a time: a write waits its turn, a read
+  // is refused while another operation runs.
+  int write_characteristic(uint16_t handle, const uint8_t *data, uint16_t len, bool response,
+                           const BLEClientNode *writer = nullptr) {
+    return this->submit_write_(response ? WriteType::WRITE_TYPE_REQUEST : WriteType::WRITE_TYPE_COMMAND, handle, data,
+                               len, writer);
   }
   int read_characteristic(uint16_t handle) { return this->backend_->read_characteristic(handle); }
   int read_descriptor(uint16_t handle) { return this->backend_->read_descriptor(handle); }
   int write_descriptor(uint16_t handle, const uint8_t *data, uint16_t len) {
-    return this->backend_->write_descriptor(handle, data, len);
+    return this->submit_write_(WriteType::WRITE_TYPE_DESCRIPTOR, handle, data, len, nullptr);
   }
+  /// During on_write_result(): whether the result belongs to a write this node passed itself as writer for.
+  bool is_result_for(const BLEClientNode *node) const { return this->op_writer_ == node; }
   int notify_characteristic(uint16_t handle, bool enable) {
     return this->backend_->notify_characteristic(handle, enable);
   }
@@ -119,12 +124,31 @@ class BLEClient : public Component,
  protected:
   enum class State : uint8_t { STATE_IDLE, STATE_CONNECTING, STATE_DISCOVERING, STATE_CONNECTED };
 
+  enum class WriteType : uint8_t { WRITE_TYPE_REQUEST, WRITE_TYPE_COMMAND, WRITE_TYPE_DESCRIPTOR };
+  // One heap block per waiting write; the payload follows the header.
+  struct PendingWrite {
+    PendingWrite *next;
+    const BLEClientNode *writer;
+    uint16_t handle;
+    uint16_t len;
+    WriteType type;
+    uint8_t *data() { return reinterpret_cast<uint8_t *>(this + 1); }
+  };
+
   void attempt_connect_();
+  int submit_write_(WriteType type, uint16_t handle, const uint8_t *data, uint16_t len, const BLEClientNode *writer);
+  int start_write_(WriteType type, uint16_t handle, const uint8_t *data, uint16_t len, const BLEClientNode *writer);
+  /// Unlink and return the oldest waiting write, or nullptr.
+  RAMUniquePtr<PendingWrite> pop_write_();
+  void start_next_write_();
 
   // Group 1: pointers / containers
   ble_device_base::BLEGattConnection *backend_{nullptr};
   // Codegen-sized (ESPHOME_BLE_CLIENT_MAX_NODES); filled during setup.
   StaticVector<BLEClientNode *, ESPHOME_BLE_CLIENT_MAX_NODES> nodes_;
+
+  PendingWrite *pending_writes_{nullptr};
+  const BLEClientNode *op_writer_{nullptr};  // sender of the write in flight or being reported
 
   // Group 2: 8-byte types
   uint64_t address_{0};
@@ -151,6 +175,8 @@ class BLEClient : public Component,
   // A user-initiated teardown in flight; its failure report is not a
   // connect failure and must not feed the backoff.
   bool cancel_requested_{false};
+  // Results are being delivered or waiting writes started; a write made now joins the queue.
+  bool settling_{false};
 };
 
 }  // namespace esphome::ble_client
