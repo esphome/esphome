@@ -420,6 +420,10 @@ bool ESP32Camera::reset_window() {
   sensor_t *sensor = this->window_sensor_();
   if (sensor == nullptr)
     return false;
+  // An OV2640 without JPEG output takes no window, so there is none to clear. With hardware conversion its
+  // set_framesize() would also switch the sensor to the converted format, which the converter cannot take.
+  if (!window_output_supported(sensor))
+    return true;
 
   // set_framesize() programs the full readout again; the next captures drain stale frames on their own.
   if (!restore_full_readout(sensor))
