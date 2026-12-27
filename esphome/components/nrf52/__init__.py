@@ -251,8 +251,9 @@ def set_framework(config: ConfigType) -> ConfigType:
     if minimum is not None:
         _check_min_sdk_version(config, minimum)
     # The PlatformIO build looks the board up by its ESPHome name
-    if CORE.using_toolchain_platformio and KEY_BOARD in BOARDS_ZEPHYR.get(
-        config[CONF_BOARD], {}
+    if (
+        CORE.using_toolchain_platformio
+        and zephyr_data()[KEY_BOARD] != config[CONF_BOARD]
     ):
         raise cv.Invalid(
             f"Board {config[CONF_BOARD]} is not supported by PlatformIO",
