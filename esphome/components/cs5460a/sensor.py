@@ -101,7 +101,9 @@ def _scaling(config: ConfigType) -> tuple[float, float, float, int]:
     """Current, voltage and power per raw register count, and the PULSE_RATE register value.
 
     Power is read from the Energy register, accumulated over the cycle of `samples`
-    conversions, and keeps the sign of the current gain.
+    conversions, and keeps the sign of the current gain. The Power register holds instantaneous
+    power, which swings within each AC cycle; the Energy register averages over the cycle, so
+    `samples` should cover a whole number of AC cycles.
     """
     current_gain = config[CONF_CURRENT_GAIN]
     voltage_gain = config[CONF_VOLTAGE_GAIN]
