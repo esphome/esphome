@@ -8,6 +8,7 @@ from . import (
     CONF_DATAPOINT,
     CONF_FUNCTION_GROUP,
     CONF_FUNCTION_NUMBER,
+    CONF_IGNORE_EXTENDED,
     CONF_TOPTRONIC_ID,
     CONF_VALUES,
     TopTronicComponent,
@@ -52,6 +53,8 @@ async def to_code(config: ConfigType) -> None:
     cg.add(sens.set_function_group(config[CONF_FUNCTION_GROUP]))
     cg.add(sens.set_function_number(config[CONF_FUNCTION_NUMBER]))
     cg.add(sens.set_datapoint(config[CONF_DATAPOINT]))
+    if config[CONF_IGNORE_EXTENDED]:
+        cg.add(sens.set_ignore_extended(True))
 
     for value, text in zip(
         config.get(CONF_VALUES, []), config.get(CONF_OPTIONS, []), strict=True

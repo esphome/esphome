@@ -121,6 +121,9 @@ class TopTronicPolled : public TopTronicBase, public PollingComponent {
   void update() override;
   const GetRequest &get_request_data() const { return this->request_data_; }
   void cache_request_data();
+  // Use only 0x42 records: on some datapoints the 0x56 record carries the limits, not the value
+  void set_ignore_extended(bool ignore) { this->ignore_extended_ = ignore; }
+  bool ignores_extended() const { return this->ignore_extended_; }
   template<typename F> void add_on_update_callback(F &&callback) {
     this->update_callback_.add(std::forward<F>(callback));
   }
@@ -128,6 +131,7 @@ class TopTronicPolled : public TopTronicBase, public PollingComponent {
  protected:
   GetRequest request_data_{};  // GET payload, built once at setup
   CallbackManager<void()> update_callback_;
+  bool ignore_extended_{false};
 };
 
 class TopTronicSensor final : public sensor::Sensor, public TopTronicPolled {

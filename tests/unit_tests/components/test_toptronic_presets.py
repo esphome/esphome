@@ -222,3 +222,15 @@ def test_temperature_differences_use_temperature_delta() -> None:
                 assert entry["device_class"] == "temperature_delta", (
                     f"{path.name}: {entry['name']!r} is a temperature difference"
                 )
+
+
+@pytest.mark.parametrize("language", LANGS)
+def test_hv_week_counters_ignore_extended_records(language) -> None:
+    """Their 0x56 record carries the maximum of the counter, not its value."""
+    path = PRESETS / "HV" / f"sensors_{language}.yaml"
+    flagged = {
+        entry["datapoint"]
+        for _, entry in _entries(path)
+        if entry.get("ignore_extended")
+    }
+    assert flagged == {20037, 41613}

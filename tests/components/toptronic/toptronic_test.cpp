@@ -753,6 +753,23 @@ TEST_F(TopTronicTest, ZeroFilledExtendedRecordKeepsTheLastValue) {
   EXPECT_FLOAT_EQ(sensor.state, 0.0f);
 }
 
+TEST_F(TopTronicTest, IgnoreExtendedKeepsTheValueOfThePlainRecord) {
+  TopTronicSensor sensor;
+  sensor.set_function_group(0);
+  sensor.set_function_number(0);
+  sensor.set_datapoint(20037);
+  sensor.set_type(TypeName::TYPE_NAME_U32);
+  sensor.set_ignore_extended(true);
+  this->hub_.add_sensor(&sensor);
+  // A 0x56 record alone publishes nothing and does not count as a read
+  this->hub_.interpret({0x56, 0, 0, 20037 >> 8, 20037 & 0xFF, 0x80, 0x00, 0, 0, 0, 52});
+  EXPECT_FALSE(sensor.has_state());
+  EXPECT_FALSE(sensor.was_read());
+  this->hub_.interpret({0x42, 0, 0, 20037 >> 8, 20037 & 0xFF, 0, 0, 0, 26});
+  this->hub_.interpret({0x56, 0, 0, 20037 >> 8, 20037 & 0xFF, 0x80, 0x00, 0, 0, 0, 52});
+  EXPECT_FLOAT_EQ(sensor.state, 26.0f);
+}
+
 TEST_F(TopTronicTest, UnknownTextValueKeepsTheLastState) {
   TopTronicTextSensor sensor;
   sensor.set_function_group(0x01);

@@ -54,6 +54,7 @@ CONF_FUNCTION_GROUP = "function_group"
 CONF_FUNCTION_NUMBER = "function_number"
 CONF_DATAPOINT = "datapoint"
 CONF_DECIMAL = "decimal"
+CONF_IGNORE_EXTENDED = "ignore_extended"
 CONF_VALUES = "values"
 CONF_LANGUAGE = "language"
 CONF_MAX_PENDING_MESSAGES = "max_pending_messages"
@@ -200,7 +201,9 @@ def config_schema_polling(update_interval: str = "30s") -> cv.Schema:
 
     Write entities use CONFIG_SCHEMA_BASE: they never poll.
     """
-    return CONFIG_SCHEMA_BASE.extend(cv.polling_component_schema(update_interval))
+    return CONFIG_SCHEMA_BASE.extend(
+        cv.polling_component_schema(update_interval)
+    ).extend({cv.Optional(CONF_IGNORE_EXTENDED, default=False): cv.boolean})
 
 
 # Presets are optional: a device type without a preset directory can still be

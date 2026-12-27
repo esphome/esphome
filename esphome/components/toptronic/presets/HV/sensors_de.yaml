@@ -102,6 +102,7 @@ sensor:
     function_group: 0
     function_number: 0
     datapoint: 20037
+    ignore_extended: true
     type: U32
   - platform: toptronic
     name: "Reinigungsz\xE4hlwert Meldung Reinigung (Betriebswochen)"
@@ -109,6 +110,7 @@ sensor:
     function_group: 0
     function_number: 0
     datapoint: 41613
+    ignore_extended: true
     type: U32
 text_sensor:
   - platform: toptronic
