@@ -1299,7 +1299,8 @@ def validate_automation(extra_schema=None, extra_validators=None, single=False):
             if has_required_extra or any(
                 isinstance(item, dict)
                 and CONF_THEN in item
-                and next(iter(item)) not in _NESTED_THEN_ACTIONS
+                and next((k for k in item if k != CONF_TYPE_ID), None)
+                not in _NESTED_THEN_ACTIONS
                 for item in value
             ):
                 return cv.Schema([schema])(value)

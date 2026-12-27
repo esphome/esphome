@@ -2467,6 +2467,8 @@ _IF_ACTION = {"if": {"condition": {"lambda": "return true;"}}}
     [
         ([{**_IF_ACTION, CONF_THEN: [{"delay": "1s"}]}], [0]),
         ([{"delay": "1s"}, {**_IF_ACTION, CONF_THEN: [{"delay": "1s"}]}], [1]),
+        # a type_id listed first is metadata, not the action
+        ([{CONF_TYPE_ID: "named_if", **_IF_ACTION, CONF_THEN: [{"delay": "1s"}]}], [0]),
     ],
 )
 def test_validate_automation_misindented_then_under_action_keeps_hint(
