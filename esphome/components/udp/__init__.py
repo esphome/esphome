@@ -217,11 +217,10 @@ async def to_code(config: ConfigType) -> None:
     var = await cg.new_component(config)
     if not (data := _get_data()).max_packet_size_define_added:
         data.max_packet_size_define_added = True
-        # All instances share one receive buffer
-        cg.add_define(
-            "UDP_MAX_PACKET_SIZE",
-            max(c[CONF_MAX_PACKET_SIZE] for c in CORE.config[DOMAIN]),
-        )
+        # All instances share one receive buffer; without the define it is MAX_PACKET_SIZE
+        largest = max(c[CONF_MAX_PACKET_SIZE] for c in CORE.config[DOMAIN])
+        if largest > DEFAULT_MAX_PACKET_SIZE:
+            cg.add_define("UDP_MAX_PACKET_SIZE", largest)
     if (max_packet_size := config[CONF_MAX_PACKET_SIZE]) != DEFAULT_MAX_PACKET_SIZE:
         cg.add(var.set_max_packet_size(max_packet_size))
     conf_port = config[CONF_PORT]

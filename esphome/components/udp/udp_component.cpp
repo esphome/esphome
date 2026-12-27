@@ -241,11 +241,11 @@ void UDPComponent::loop() {
     return;
   }
   // One byte more than the largest packet, as a read cuts a longer datagram to fit and so cannot report it
-#if UDP_MAX_PACKET_SIZE > 508
+#ifdef UDP_MAX_PACKET_SIZE
   // Too large for the 4 kB ESP8266 loop stack; loop() calls never overlap, so all instances share it
   static std::array<uint8_t, UDP_MAX_PACKET_SIZE + 1> buf;
 #else
-  std::array<uint8_t, UDP_MAX_PACKET_SIZE + 1> buf;
+  std::array<uint8_t, MAX_PACKET_SIZE + 1> buf;
 #endif
   struct sockaddr_storage source;
   for (;;) {

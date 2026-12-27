@@ -34,7 +34,7 @@ class UDPComponent final : public Component {
   void set_broadcast_port(uint16_t port) { this->broadcast_port_ = port; }
   void set_should_broadcast() { this->should_broadcast_ = true; }
   void set_should_listen() { this->should_listen_ = true; }
-  /// Longer received packets are dropped; at most UDP_MAX_PACKET_SIZE.
+  /// Longer received packets are dropped; at most UDP_MAX_PACKET_SIZE when that is defined.
   void set_max_packet_size(uint16_t size) { this->max_packet_size_ = size; }
 #ifdef USE_UDP_IPV6_SEND
   /// This instance has IPv6 destinations; multicast ones also need an egress interface.
