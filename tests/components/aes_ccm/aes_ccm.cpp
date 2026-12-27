@@ -65,18 +65,33 @@ const uint8_t NIST_TAG[4] = {0x4d, 0xac, 0x25, 0x5d};
 const uint8_t NIST_PLAINTEXT[4] = {0x20, 0x21, 0x22, 0x23};
 }  // namespace
 
-static const KnownVector VECTORS[] = {
+// RFC 3610 packet vector 1: several blocks and an 8-byte tag
+namespace {
+const uint8_t RFC_KEY[16] = {0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7,
+                             0xc8, 0xc9, 0xca, 0xcb, 0xcc, 0xcd, 0xce, 0xcf};
+const uint8_t RFC_NONCE[13] = {0x00, 0x00, 0x00, 0x03, 0x02, 0x01, 0x00, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5};
+const uint8_t RFC_AAD[8] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07};
+const uint8_t RFC_CIPHERTEXT[23] = {0x58, 0x8c, 0x97, 0x9a, 0x61, 0xc6, 0x63, 0xd2, 0xf0, 0x66, 0xd0, 0xc2,
+                                    0xc0, 0xf9, 0x89, 0x80, 0x6d, 0x5f, 0x6b, 0x61, 0xda, 0xc3, 0x84};
+const uint8_t RFC_TAG[8] = {0x17, 0xe8, 0xd1, 0x2c, 0xfd, 0xf9, 0x26, 0xe0};
+const uint8_t RFC_PLAINTEXT[23] = {0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13,
+                                   0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e};
+}  // namespace
+
+constexpr KnownVector VECTORS[] = {
     {"bthome", KEY, NONCE, sizeof(NONCE), nullptr, 0, CIPHERTEXT, sizeof(CIPHERTEXT), TAG, sizeof(TAG), PLAINTEXT},
     {"xiaomi", KEY, NONCE_XIAOMI, sizeof(NONCE_XIAOMI), AAD_XIAOMI, sizeof(AAD_XIAOMI), CIPHERTEXT_XIAOMI,
      sizeof(CIPHERTEXT_XIAOMI), TAG_XIAOMI, sizeof(TAG_XIAOMI), PLAINTEXT_XIAOMI},
     {"shortest nonce", NIST_KEY, NIST_NONCE, sizeof(NIST_NONCE), NIST_AAD, sizeof(NIST_AAD), NIST_CIPHERTEXT,
      sizeof(NIST_CIPHERTEXT), NIST_TAG, sizeof(NIST_TAG), NIST_PLAINTEXT},
+    {"several blocks", RFC_KEY, RFC_NONCE, sizeof(RFC_NONCE), RFC_AAD, sizeof(RFC_AAD), RFC_CIPHERTEXT,
+     sizeof(RFC_CIPHERTEXT), RFC_TAG, sizeof(RFC_TAG), RFC_PLAINTEXT},
 };
 
 TEST(AesCcm, DecryptsKnownVectors) {
   for (const KnownVector &v : VECTORS) {
     SCOPED_TRACE(v.name);
-    uint8_t out[16] = {};
+    uint8_t out[32] = {};
     EXPECT_TRUE(
         auth_decrypt(v.key, v.nonce, v.nonce_len, v.aad, v.aad_len, v.ciphertext, v.ct_len, out, v.tag, v.tag_len));
     EXPECT_EQ(0, memcmp(out, v.plaintext, v.ct_len));
@@ -107,24 +122,18 @@ TEST(AesCcm, RejectsAChangedInput) {
   }
 }
 
-// RFC 3610 packet vector 1
 TEST(AesCcm, DecryptsSeveralBlocksInPlace) {
-  const uint8_t key[16] = {0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7,
-                           0xc8, 0xc9, 0xca, 0xcb, 0xcc, 0xcd, 0xce, 0xcf};
-  const uint8_t nonce[13] = {0x00, 0x00, 0x00, 0x03, 0x02, 0x01, 0x00, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5};
-  const uint8_t aad[8] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07};
-  const uint8_t tag[8] = {0x17, 0xe8, 0xd1, 0x2c, 0xfd, 0xf9, 0x26, 0xe0};
-  uint8_t buf[23] = {0x58, 0x8c, 0x97, 0x9a, 0x61, 0xc6, 0x63, 0xd2, 0xf0, 0x66, 0xd0, 0xc2,
-                     0xc0, 0xf9, 0x89, 0x80, 0x6d, 0x5f, 0x6b, 0x61, 0xda, 0xc3, 0x84};
-  ASSERT_TRUE(auth_decrypt(key, nonce, sizeof(nonce), aad, sizeof(aad), buf, sizeof(buf), buf, tag, sizeof(tag)));
-  for (size_t i = 0; i < sizeof(buf); i++)
-    EXPECT_EQ(buf[i], 0x08 + i);
+  uint8_t buf[sizeof(RFC_CIPHERTEXT)];
+  memcpy(buf, RFC_CIPHERTEXT, sizeof(buf));
+  ASSERT_TRUE(auth_decrypt(RFC_KEY, RFC_NONCE, sizeof(RFC_NONCE), RFC_AAD, sizeof(RFC_AAD), buf, sizeof(buf), buf,
+                           RFC_TAG, sizeof(RFC_TAG)));
+  EXPECT_EQ(0, memcmp(buf, RFC_PLAINTEXT, sizeof(buf)));
 }
 
 TEST(AesCcm, EncryptsKnownVectors) {
   for (const KnownVector &v : VECTORS) {
     SCOPED_TRACE(v.name);
-    uint8_t out[16] = {};
+    uint8_t out[32] = {};
     uint8_t tag[16] = {};
     EXPECT_TRUE(
         encrypt_and_tag(v.key, v.nonce, v.nonce_len, v.aad, v.aad_len, v.plaintext, v.ct_len, out, tag, v.tag_len));
