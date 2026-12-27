@@ -1,6 +1,6 @@
 import esphome.codegen as cg
 from esphome.components import sensor
-from esphome.components.const import CONF_SOURCES
+from esphome.components.const import CONF_MEAN, CONF_SOURCES
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ACCURACY_DECIMALS,
@@ -59,7 +59,6 @@ CONF_ERROR = "error"
 CONF_KALMAN = "kalman"
 CONF_LINEAR = "linear"
 CONF_MAX = "max"
-CONF_MEAN = "mean"
 CONF_MEDIAN = "median"
 CONF_MIN = "min"
 CONF_MOST_RECENTLY_UPDATED = "most_recently_updated"
