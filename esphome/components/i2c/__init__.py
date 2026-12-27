@@ -485,35 +485,41 @@ def new_i2c_component(
 
 @dataclass
 class I2CData:
-    # (ID, the ID whose bus settings apply when the first one sets none), in the order they were declared.
-    settings_sources: list[tuple[ID, ID]] = field(default_factory=list)
+    # (port, the hub it belongs to, the bus the hub is on), in the order they were declared.
+    ports: list[tuple[ID, ID, ID]] = field(default_factory=list)
 
 
 _get_data = core_data_accessor(DOMAIN, I2CData)
 
 
-def inherit_settings(bus_id: ID, source_id: ID) -> None:
-    """Check the devices on a bus against the settings of source_id where the bus has none of its own.
+def inherit_settings(port_id: ID, hub_id: ID, bus_id: ID) -> None:
+    """Check the devices on port_id, a bus of the multiplexer hub_id on bus_id, against the settings it runs with.
 
-    For a bus behind another one, such as a multiplexer port. source_id is a bus, or a component
-    that sets a default for its buses and inherits in turn. Call it from CONFIG_SCHEMA: the
-    devices' final validation can run before that of the caller.
+    A port uses its own setting, else the multiplexer's, else that of bus_id. When bus_id is itself a
+    port, a setting there or on its multiplexer wins. Call it from CONFIG_SCHEMA: the devices' final
+    validation can run before that of the caller.
     """
-    _get_data().settings_sources.append((bus_id, source_id))
+    _get_data().ports.append((port_id, hub_id, bus_id))
 
 
 def _setting_owner(bus_id: ID, key: str) -> ID:
-    """Return the first ID that sets key, from bus_id through the ones it inherits from, or the last of them."""
-    # By name: a generated id is named only after the schemas ran.
-    sources = {str(bus): source for bus, source in _get_data().settings_sources}
+    """Return the ID whose configuration holds the value of key that applies on bus_id."""
     full_config = fv.full_config.get()
+
+    def is_set(owner_id: ID) -> bool:
+        path = full_config.get_path_for_id(owner_id)[:-1]
+        return key in full_config.get_config_for_path(path)
+
+    # By name: a generated id is named only after the schemas ran.
+    ports = {str(port): (hub, bus) for port, hub, bus in _get_data().ports}
+    owner = None
     # pop() ends the walk on a loop.
-    while (source := sources.pop(str(bus_id), None)) is not None:
-        path = full_config.get_path_for_id(bus_id)[:-1]
-        if key in full_config.get_config_for_path(path):
-            break
-        bus_id = source
-    return bus_id
+    while (parents := ports.pop(str(bus_id), None)) is not None:
+        hub_id, upstream_id = parents
+        # The multiplexer nearest to the hardware bus sets the speed of the transfer
+        owner = next(filter(is_set, (bus_id, hub_id)), owner)
+        bus_id = upstream_id
+    return bus_id if owner is None else owner
 
 
 def _bus_settings_schema(

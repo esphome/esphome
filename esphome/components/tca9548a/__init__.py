@@ -60,10 +60,8 @@ _FREQUENCY = cv.All(cv.frequency, cv.Range(min=0, min_included=False))
 
 
 def _inherit_bus_settings(config: ConfigType) -> ConfigType:
-    """A port without a frequency runs at the multiplexer's, else at that of the bus the multiplexer is on."""
     for channel in config[CONF_CHANNELS]:
-        i2c.inherit_settings(channel[CONF_BUS_ID], config[CONF_ID])
-    i2c.inherit_settings(config[CONF_ID], config[CONF_I2C_ID])
+        i2c.inherit_settings(channel[CONF_BUS_ID], config[CONF_ID], config[CONF_I2C_ID])
     return config
 
 
