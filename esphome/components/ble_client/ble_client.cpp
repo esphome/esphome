@@ -234,6 +234,11 @@ GattCharacteristicRef BLEClient::find_gatt_characteristic(const ble_device_base:
   return {found->handle, found->properties};
 }
 
+uint16_t BLEClient::find_gatt_cccd(uint16_t handle) {
+  const auto *desc = this->get_config_descriptor(handle);
+  return desc == nullptr ? 0 : desc->handle;
+}
+
 bool BLEClient::handle_gatt_search_cmpl_(esp_gatt_status_t status) {
   // The base ignores the search status; the neutral contract must not.
   if (status != ESP_GATT_OK || this->services_.empty()) {

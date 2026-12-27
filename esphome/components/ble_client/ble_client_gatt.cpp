@@ -204,6 +204,15 @@ GattCharacteristicRef BLEClient::find_gatt_characteristic(const ble_device_base:
   return {found->value_handle, found->properties};
 }
 
+uint16_t BLEClient::find_gatt_cccd(uint16_t handle) {
+  const auto table = this->backend_->get_service_table();
+  for (uint16_t i = 0; i < table.characteristic_count; i++) {
+    if (table.characteristics[i].value_handle == handle)
+      return ble_device_base::find_cccd(table, table.characteristics[i]);
+  }
+  return 0;
+}
+
 void BLEClient::on_write_result(uint16_t handle, int error) {
   if (error != 0) {
     // Breadcrumb even when no node claims the handle.

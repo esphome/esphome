@@ -3,7 +3,7 @@
 // and rp2 / Pico W today).
 //
 // Poll cycle: enable the client (it connects on the peer's next sighting) →
-// resolve the V1/V2 variant and handles from the service table during
+// resolve the V1/V2 variant and handles with the client's lookups during
 // on_connected() → local notify registration → explicit CCCD write (the
 // contract makes the CCCD the node's job) → write the read command → parse
 // the notification → disable. The link is dropped after every reading so the
@@ -38,13 +38,13 @@ class RadonEyeRD200 final : public PollingComponent, public ble_client::BLEClien
   void update() override;
 
   // ---- ble_client::BLEClientNode (unused events keep the no-op defaults) ----
-  void on_connected(const ble_device_base::GattServiceTable &table) override;
+  void on_connected() override;
   void on_notify(uint16_t handle, const uint8_t *data, uint16_t len) override;
   void on_notify_state(uint16_t handle, bool enabled, int error) override;
   void on_write_result(uint16_t handle, int error) override;
 
  protected:
-  bool resolve_handles_(const ble_device_base::GattServiceTable &table);
+  bool resolve_handles_();
   void read_sensors_(const uint8_t *value, uint16_t value_len);
 
   uint16_t read_handle_{0};

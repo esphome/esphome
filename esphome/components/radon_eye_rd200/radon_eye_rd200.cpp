@@ -43,8 +43,8 @@ void RadonEyeRD200::update() {
   }
 }
 
-void RadonEyeRD200::on_connected(const ble_device_base::GattServiceTable &table) {
-  if (!this->resolve_handles_(table)) {
+void RadonEyeRD200::on_connected() {
+  if (!this->resolve_handles_()) {
     // Retried on the next poll (update() re-enables the client).
     this->parent()->set_enabled(false);
     return;
@@ -56,7 +56,7 @@ void RadonEyeRD200::on_connected(const ble_device_base::GattServiceTable &table)
   }
 }
 
-bool RadonEyeRD200::resolve_handles_(const ble_device_base::GattServiceTable &table) {
+bool RadonEyeRD200::resolve_handles_() {
   struct Variant {
     ESPBTUUID service;
     ESPBTUUID write_chr;
@@ -72,23 +72,16 @@ bool RadonEyeRD200::resolve_handles_(const ble_device_base::GattServiceTable &ta
        ESPBTUUID::from_uint16(READ_CHARACTERISTIC_UUID_V2), WRITE_COMMAND_V2},
   };
   for (const auto &variant : variants) {
-    const auto *service = ble_device_base::find_service(table, variant.service);
-    if (service == nullptr) {
+    this->read_handle_ = this->parent()->find_gatt_characteristic(variant.service, variant.read_chr).handle;
+    this->write_handle_ = this->parent()->find_gatt_characteristic(variant.service, variant.write_chr).handle;
+    if (this->read_handle_ == 0 || this->write_handle_ == 0) {
       continue;
     }
-    const auto *read_chr = ble_device_base::find_characteristic(table, *service, variant.read_chr);
-    const auto *write_chr = ble_device_base::find_characteristic(table, *service, variant.write_chr);
-    if (read_chr == nullptr || write_chr == nullptr) {
-      ESP_LOGW(TAG, "Service found but a sensor characteristic is missing");
-      return false;
-    }
-    this->cccd_handle_ = ble_device_base::find_cccd(table, *read_chr);
+    this->cccd_handle_ = this->parent()->find_gatt_cccd(this->read_handle_);
     if (this->cccd_handle_ == 0) {
       ESP_LOGW(TAG, "Sensor read characteristic has no CCCD");
       return false;
     }
-    this->read_handle_ = read_chr->value_handle;
-    this->write_handle_ = write_chr->value_handle;
     this->write_command_ = variant.command;
     return true;
   }

@@ -60,6 +60,8 @@ class BLEClient : public Component,
   /// Valid only during on_connected().
   GattCharacteristicRef find_gatt_characteristic(const ble_device_base::ESPBTUUID &service,
                                                  const ble_device_base::ESPBTUUID &chr);
+  /// Handle of a characteristic's CCCD, 0 = none. Valid only during on_connected().
+  uint16_t find_gatt_cccd(uint16_t handle);
 
   /// Action-initiated connect (no sighting needed; uses the last captured
   /// address type, public until a sighting arrives). No-op unless idle.
