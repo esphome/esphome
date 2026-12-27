@@ -12,6 +12,7 @@ from esphome.components.const import (
 )
 from esphome.components.lr1110 import (
     CONF_RF_SWITCH,
+    CONF_RX,
     CONF_TX,
     CONF_TX_HP,
     airtime_ms,
@@ -79,10 +80,21 @@ def test_rf_switch_needs_the_mode_for_sending(
     """Which amplifier sends depends on the power; an empty list is a valid setting."""
     config: ConfigType = {CONF_PA_POWER: pa_power}
     assert validate_rf_switch(config) is config
-    config[CONF_RF_SWITCH] = {used: []}
+    config[CONF_RF_SWITCH] = {CONF_RX: [], used: []}
     assert validate_rf_switch(config) is config
-    config[CONF_RF_SWITCH] = {other: ["DIO5"]}
+    config[CONF_RF_SWITCH] = {CONF_RX: [], other: ["DIO5"]}
     with pytest.raises(cv.Invalid, match=f"'{used}' is required"):
+        validate_rf_switch(config)
+
+
+@pytest.mark.parametrize("pa_power", [14, 15])
+def test_rf_switch_needs_the_mode_for_receiving(pa_power: int) -> None:
+    """A receiving node with no levels for rx could be deaf without a warning."""
+    config: ConfigType = {
+        CONF_PA_POWER: pa_power,
+        CONF_RF_SWITCH: {CONF_TX: [], CONF_TX_HP: []},
+    }
+    with pytest.raises(cv.Invalid, match=f"'{CONF_RX}' is required"):
         validate_rf_switch(config)
 
 

@@ -132,9 +132,16 @@ def validate_irq_pin(config: ConfigType) -> ConfigType:
 
 
 def validate_rf_switch(config: ConfigType) -> ConfigType:
-    """The switch levels for sending must be given, even if all are low."""
+    """The switch levels for receiving and sending must be given, even if all are low."""
+    if (rf_switch := config.get(CONF_RF_SWITCH)) is None:
+        return config
+    if CONF_RX not in rf_switch:
+        raise cv.Invalid(
+            f"'{CONF_RX}' is required; use an empty list if all outputs are low",
+            path=[CONF_RF_SWITCH],
+        )
     mode = CONF_TX_HP if config[CONF_PA_POWER] > LOW_POWER_PA_MAX else CONF_TX
-    if (rf_switch := config.get(CONF_RF_SWITCH)) is not None and mode not in rf_switch:
+    if mode not in rf_switch:
         raise cv.Invalid(
             f"'{mode}' is required with a pa_power of {config[CONF_PA_POWER]} dBm; "
             "use an empty list if all outputs are low",
