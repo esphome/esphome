@@ -121,7 +121,7 @@ def _check_watchdog_covers(value: TimePeriodMilliseconds) -> TimePeriodMilliseco
     ) and value.total_milliseconds > LIBRETINY_MAX_TIMEOUT_MS:
         raise cv.Invalid(
             f"Must be at most {LIBRETINY_MAX_TIMEOUT_MS}ms on {CORE.target_platform}, "
-            "the longest request its watchdog can cover"
+            "the longest request its watchdog can cover with time for DNS"
         )
     return value
 

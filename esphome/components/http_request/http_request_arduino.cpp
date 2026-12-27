@@ -46,11 +46,13 @@ std::shared_ptr<HttpContainer> HttpRequestArduino::perform(const char *url, cons
   bool secure = ESPHOME_strncasecmp_P(url, ESPHOME_PSTR("https:"), 6) == 0;
   container->set_secure(secure);
 #if defined(USE_BK72XX) || defined(USE_LN882X)
-  // The config check cannot see a timeout from a lambda; 3 x timeout + 1 s must fit in the watchdog
-  static constexpr uint32_t MAX_TIMEOUT_MS = (libretiny::WDT_MAX_MS - 1000) / 3;
+  // The config check cannot see a timeout from a lambda; 3 x timeout + 1 s plus the DNS lookup must fit in the
+  // watchdog. Kept equal to LIBRETINY_MAX_TIMEOUT_MS in __init__.py by a test.
+  static constexpr uint32_t DNS_WORST_CASE_MS = 15000;
+  static constexpr uint32_t MAX_TIMEOUT_MS = (libretiny::WDT_MAX_MS - 1000 - DNS_WORST_CASE_MS) / 3;
   if (timeout_ms > MAX_TIMEOUT_MS) {
-    ESP_LOGW(TAG, "Timeout %" PRIu32 "ms cut to %" PRIu32 "ms, the longest the watchdog covers", timeout_ms,
-             MAX_TIMEOUT_MS);
+    ESP_LOGW(TAG, "Timeout %" PRIu32 "ms cut to %" PRIu32 "ms, the longest the watchdog covers with time for DNS",
+             timeout_ms, MAX_TIMEOUT_MS);
     timeout_ms = MAX_TIMEOUT_MS;
   }
 #endif

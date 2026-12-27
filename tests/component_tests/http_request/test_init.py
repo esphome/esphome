@@ -2,9 +2,11 @@
 
 from collections.abc import Callable
 from pathlib import Path
+import re
 
 import pytest
 
+from esphome.components import http_request
 from esphome.config import read_config
 from esphome.const import CONF_WATCHDOG_TIMEOUT
 from esphome.core import CORE, TimePeriodMilliseconds
@@ -93,3 +95,26 @@ def test_rejected_above_libretiny_watchdog_limit(
     CORE.config_path = component_config_path(yaml_file)
     assert read_config({}) is None
     assert message in capsys.readouterr().out
+
+
+def test_lambda_timeout_cap_matches_config_limit() -> None:
+    """The C++ cap on a lambda timeout uses the same numbers as the config check."""
+    components = Path(http_request.__file__).parent.parent
+    hal = (components / "libretiny" / "hal.h").read_text()
+    source = (components / "http_request" / "http_request_arduino.cpp").read_text()
+    wdt_max_ms = int(re.search(r"WDT_MAX_MS = (0x[0-9A-Fa-f]+|\d+);", hal)[1], 0)
+    dns_ms = int(re.search(r"DNS_WORST_CASE_MS = (\d+);", source)[1])
+    margin_ms, multiplier = map(
+        int,
+        re.search(
+            r"MAX_TIMEOUT_MS = \(libretiny::WDT_MAX_MS - (\d+) - DNS_WORST_CASE_MS\) / (\d+);",
+            source,
+        ).groups(),
+    )
+    assert wdt_max_ms == http_request.LIBRETINY_WDT_MAX_MS
+    assert dns_ms == http_request.LIBRETINY_DNS_WORST_CASE_MS
+    assert margin_ms == http_request.WATCHDOG_TIMEOUT_MARGIN_MS
+    assert multiplier == http_request.WATCHDOG_TIMEOUT_MULTIPLIER
+    assert (wdt_max_ms - margin_ms - dns_ms) // multiplier == (
+        http_request.LIBRETINY_MAX_TIMEOUT_MS
+    )
