@@ -1,5 +1,5 @@
 #include "sen6x.h"
-#ifdef USE_SEN6X_STORE_BASELINE
+#ifdef USE_SEN6X_PREFERENCES
 #include "esphome/core/application.h"
 #endif
 #include "esphome/core/hal.h"
@@ -99,7 +99,7 @@ static constexpr uint16_t SEN6X_CMD_CO2_AUTOMATIC_SELF_CAL = 0x6711;
 static constexpr uint16_t SEN6X_CMD_CO2_FORCED_RECALIBRATION = 0x6707;
 static constexpr uint16_t SEN6X_CMD_AMBIENT_PRESSURE = 0x6720;
 static constexpr uint16_t SEN6X_CMD_SENSOR_ALTITUDE = 0x6736;
-#ifdef USE_SEN6X_STORE_BASELINE
+#ifdef USE_SEN6X_PREFERENCES
 static constexpr uint16_t SEN6X_CMD_VOC_ALGORITHM_STATE = 0x6181;
 // The state changes all the time; saving it every 2 hours, as sen5x does, keeps flash wear low
 static constexpr uint32_t VOC_STATE_STORE_INTERVAL = 2 * 60 * 60 * 1000;
@@ -301,7 +301,7 @@ bool SEN6XComponent::write_setup_step_(SetupStep step) {
       this->write_ambient_pressure_(this->ambient_pressure_);
       return true;
     case SETUP_STEP_VOC_STATE:
-#ifdef USE_SEN6X_STORE_BASELINE
+#ifdef USE_SEN6X_PREFERENCES
       // The reset in setup() cleared the learned VOC baseline; the device takes a saved state only while
       // idle and applies it when the next measurement starts, so this is the last step before the start
       if (this->voc_index_sensor_ == nullptr || !this->store_baseline_)
@@ -384,7 +384,7 @@ void SEN6XComponent::dump_config() {
                 LOG_STR_ARG(TypeStrings::get_log_str(this->sen6x_type_)), this->serial_number_,
                 this->firmware_version_major_, this->firmware_version_minor_, this->address_, this->startup_delay_ms_);
   LOG_UPDATE_INTERVAL(this);
-#ifdef USE_SEN6X_STORE_BASELINE
+#ifdef USE_SEN6X_PREFERENCES
   // setup() clears voc_index_sensor_ once it detects a variant without VOC
   if (this->voc_index_sensor_ != nullptr) {
     ESP_LOGCONFIG(TAG, "  Store VOC baseline: %s", YESNO(this->store_baseline_));
@@ -669,7 +669,7 @@ void SEN6XComponent::parse_and_publish_measurements_() {
   }
 #endif
   this->status_clear_warning();
-#ifdef USE_SEN6X_STORE_BASELINE
+#ifdef USE_SEN6X_PREFERENCES
   this->store_voc_state_if_due_();
 #endif
 }
@@ -738,21 +738,19 @@ void SEN6XComponent::parse_and_publish_number_concentration_() {
   for (size_t i = 0; i < std::size(sensors); i++) {
     PUBLISH_STATE(sensors[i], measurements[i] == 0xFFFF ? NAN : measurements[i] / 10.0f);
   }
-#ifdef USE_SEN6X_STORE_BASELINE
+#ifdef USE_SEN6X_PREFERENCES
   this->store_voc_state_if_due_();
 #endif
 }
 #endif
 
-#ifdef USE_SEN6X_STORE_BASELINE
+#ifdef USE_SEN6X_PREFERENCES
 // Last step of the poll chain, so its two transfers never interleave with another command. A failed or skipped
 // read is retried on the next update; only a state that was read is saved.
 void SEN6XComponent::store_voc_state_if_due_() {
-  if (this->voc_index_sensor_ == nullptr || !this->store_baseline_ ||
-      App.get_loop_component_start_time() - this->voc_state_stored_at_ < VOC_STATE_STORE_INTERVAL)
-    return;
   // A callback of the sensors published just before may have stopped the measurement or started another command
-  if (!this->measuring_ || this->command_blocked_())
+  if (!this->can_read_voc_state_() ||
+      App.get_loop_component_start_time() - this->voc_state_stored_at_ < VOC_STATE_STORE_INTERVAL)
     return;
   if (!this->write_command(SEN6X_CMD_VOC_ALGORITHM_STATE)) {
     this->status_set_warning();
@@ -773,7 +771,7 @@ void SEN6XComponent::store_voc_state_if_due_() {
 // last 2 hour save. The preferences syncer writes it to flash in on_shutdown(), which runs after every
 // on_safe_shutdown().
 void SEN6XComponent::on_safe_shutdown() {
-  if (this->voc_index_sensor_ == nullptr || !this->store_baseline_ || !this->measuring_ || this->command_blocked_())
+  if (!this->can_read_voc_state_())
     return;
   // Drop the poll chain, and give a command it may have just sent time to finish
   this->cancel_timeout(TIMEOUT_POLL);
@@ -788,6 +786,10 @@ void SEN6XComponent::on_safe_shutdown() {
     return;
   }
   this->save_voc_state_();
+}
+
+bool SEN6XComponent::can_read_voc_state_() const {
+  return this->voc_index_sensor_ != nullptr && this->store_baseline_ && this->measuring_ && !this->command_blocked_();
 }
 
 void SEN6XComponent::save_voc_state_() {

@@ -8,7 +8,7 @@
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/core/helpers.h"
 #endif
-#ifdef USE_SEN6X_STORE_BASELINE
+#ifdef USE_SEN6X_PREFERENCES
 #include "esphome/core/preferences.h"
 #endif
 
@@ -90,7 +90,7 @@ class SEN6XComponent final : public PollingComponent, public sensirion_common::S
   void setup() override;
   void dump_config() override;
   void update() override;
-#ifdef USE_SEN6X_STORE_BASELINE
+#ifdef USE_SEN6X_PREFERENCES
   void on_safe_shutdown() override;
 #endif
 
@@ -115,7 +115,7 @@ class SEN6XComponent final : public PollingComponent, public sensirion_common::S
                                          gain_factor};
   }
   void set_startup_delay(uint32_t delay_ms) { this->startup_delay_ms_ = delay_ms; }
-#ifdef USE_SEN6X_STORE_BASELINE
+#ifdef USE_SEN6X_PREFERENCES
   void set_store_baseline(bool store_baseline) { this->store_baseline_ = store_baseline; }
 #endif
   void set_temperature_compensation(int16_t offset, int16_t normalized_offset_slope, uint16_t time_constant) {
@@ -172,7 +172,8 @@ class SEN6XComponent final : public PollingComponent, public sensirion_common::S
 #ifdef SEN6X_STATUS_SENSOR_COUNT
   void parse_and_publish_device_status_();
 #endif
-#ifdef USE_SEN6X_STORE_BASELINE
+#ifdef USE_SEN6X_PREFERENCES
+  bool can_read_voc_state_() const;
   void store_voc_state_if_due_();
   void save_voc_state_();
 #endif
@@ -198,7 +199,7 @@ class SEN6XComponent final : public PollingComponent, public sensirion_common::S
   uint32_t command_wait_{0};
   uint32_t co2_started_at_{0};
   uint32_t co2_wait_{0};
-#ifdef USE_SEN6X_STORE_BASELINE
+#ifdef USE_SEN6X_PREFERENCES
   ESPPreferenceObject voc_state_pref_;
   uint32_t voc_state_stored_at_{0};
   uint16_t voc_state_[4]{};
@@ -217,7 +218,7 @@ class SEN6XComponent final : public PollingComponent, public sensirion_common::S
   bool pressure_range_warned_{false};
   bool measuring_{false};
   bool startup_complete_{false};
-#ifdef USE_SEN6X_STORE_BASELINE
+#ifdef USE_SEN6X_PREFERENCES
   bool store_baseline_{false};
 #endif
 };
