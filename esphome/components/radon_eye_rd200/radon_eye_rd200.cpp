@@ -106,15 +106,16 @@ void RadonEyeRD200::on_notify_state(uint16_t handle, bool enabled, int error) {
 }
 
 void RadonEyeRD200::on_write_result(uint16_t handle, int error) {
-  // The command write (no response) also lands here; only the CCCD
-  // completion advances the sequence.
-  if (handle != this->cccd_handle_) {
+  if (handle != this->cccd_handle_ && handle != this->write_handle_) {
     return;
   }
   if (error != 0) {
-    ESP_LOGE(TAG, "CCCD write on handle 0x%04x failed, status=%d", handle, error);
+    ESP_LOGE(TAG, "Write on handle 0x%04x failed, status=%d", handle, error);
     this->parent()->set_enabled(false);
     return;
+  }
+  if (handle == this->write_handle_) {
+    return;  // command sent; the reading arrives as a notification
   }
   ESP_LOGV(TAG, "Write descr success, writing 0x%02X at write_handle=%d", this->write_command_, this->write_handle_);
   if (this->parent()->write_characteristic(this->write_handle_, &this->write_command_, sizeof(this->write_command_),
