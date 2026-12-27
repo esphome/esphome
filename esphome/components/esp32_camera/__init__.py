@@ -5,6 +5,8 @@ from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import i2c
 from esphome.components.const import (
+    BYTE_ORDER_BIG,
+    BYTE_ORDER_LITTLE,
     CONF_FRAME_BUFFER_COUNT,
     CONF_IDLE_FRAMERATE,
     CONF_JPEG_QUALITY,
@@ -168,8 +170,8 @@ validate_jpeg_chroma_subsampling = cv.All(
 )
 
 ENUM_RGB565_BYTE_ORDER = {
-    "BIG_ENDIAN": True,
-    "LITTLE_ENDIAN": False,
+    BYTE_ORDER_BIG: True,
+    BYTE_ORDER_LITTLE: False,
 }
 
 ENUM_FB_LOCATION = {
@@ -399,7 +401,7 @@ CONFIG_SCHEMA = cv.All(
             ): validate_fb_location_,
             cv.Optional(CONF_JPEG_CHROMA_SUBSAMPLING): validate_jpeg_chroma_subsampling,
             cv.Optional(CONF_RGB565_BYTE_ORDER): cv.enum(
-                ENUM_RGB565_BYTE_ORDER, upper=True
+                ENUM_RGB565_BYTE_ORDER, lower=True
             ),
             cv.Optional(CONF_CAPTURE_DELAY, default="0s"): cv.time_period_range(
                 cv.positive_time_period_milliseconds, max="3s"
@@ -568,12 +570,12 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_CAMERA")
     if _converts_to_jpeg(config):
         cg.add_define("USE_ESP32_CAMERA_JPEG_CONVERSION")
-    if (chroma := config.get(CONF_JPEG_CHROMA_SUBSAMPLING)) is not None:
+    if CONF_JPEG_CHROMA_SUBSAMPLING in config or CONF_RGB565_BYTE_ORDER in config:
         cg.add_define("USE_ESP32_CAMERA_JPEG_ENCODER_OPTIONS")
-        cg.add(var.set_jpeg_chroma_subsampling(chroma))
-    if (rgb565_be := config.get(CONF_RGB565_BYTE_ORDER)) is not None:
-        cg.add_define("USE_ESP32_CAMERA_JPEG_ENCODER_OPTIONS")
-        cg.add(var.set_rgb565_big_endian(rgb565_be))
+    cg.add_optional(
+        var.set_jpeg_chroma_subsampling, config.get(CONF_JPEG_CHROMA_SUBSAMPLING)
+    )
+    cg.add_optional(var.set_rgb565_big_endian, config.get(CONF_RGB565_BYTE_ORDER))
     if (window := config.get(CONF_WINDOW)) is not None:
         cg.add_define("USE_ESP32_CAMERA_WINDOW")
         cg.add(
