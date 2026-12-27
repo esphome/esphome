@@ -11,6 +11,7 @@
 
 namespace esphome::udp {
 
+/// The largest packet ESPHome nodes send each other, and the default receive limit.
 static const size_t MAX_PACKET_SIZE = 508;
 class UDPComponent final : public Component {
  public:
@@ -32,6 +33,8 @@ class UDPComponent final : public Component {
   void set_broadcast_port(uint16_t port) { this->broadcast_port_ = port; }
   void set_should_broadcast() { this->should_broadcast_ = true; }
   void set_should_listen() { this->should_listen_ = true; }
+  /// Longer received packets are dropped; at most UDP_MAX_PACKET_SIZE.
+  void set_max_packet_size(uint16_t size) { this->max_packet_size_ = size; }
 #ifdef USE_UDP_IPV6_SEND
   /// This instance has IPv6 destinations; multicast ones also need an egress interface.
   void set_ipv6_send(bool multicast) {
@@ -70,6 +73,9 @@ class UDPComponent final : public Component {
   bool network_poll_();
   /// err is the errno of the failed call, or 0 when no call failed.
   void set_poll_warning_(PollStep step, const LogString *what, int err);
+  void warn_oversized_(const sockaddr *source, socklen_t source_len);
+
+  static constexpr uint32_t OVERSIZED_WARNING_INTERVAL_MS = 60000;
 
   LazyCallbackManager<void(std::span<const uint8_t>)> packet_listeners_{};
   std::unique_ptr<socket::UDPSendSocket> broadcast_socket_ = nullptr;
@@ -81,11 +87,13 @@ class UDPComponent final : public Component {
   const char *const *addresses_{nullptr};
   const char *listen_address_{nullptr};
   const sockaddr *rx_source_{nullptr};
+  RateLimiter<OVERSIZED_WARNING_INTERVAL_MS> oversized_warning_;
 #ifdef USE_SOCKET_IPV6
   uint32_t mcast_ifindex_{0};
 #endif
   uint16_t listen_port_{};
   uint16_t broadcast_port_{};
+  uint16_t max_packet_size_{MAX_PACKET_SIZE};
   bool should_broadcast_{};
   bool should_listen_{};
   uint8_t poll_pending_{};  // PollStep bits
