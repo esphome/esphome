@@ -155,34 +155,28 @@ def test_successful_build_writes_idedata(build_dir: Path, run_cmd: Mock) -> None
     get_idedata.assert_called_once_with()
 
 
-def test_sysbuild_firmware_bin_is_the_signed_image(
-    build_dir: Path, run_cmd: Mock
-) -> None:
-    """With sysbuild the packager gets the MCUboot-signed app image."""
-    with (
-        patch.object(
-            nrf52,
-            "zephyr_data",
-            return_value={
-                KEY_BOARD: "board",
-                KEY_BOOTLOADER: BOOTLOADER_MCUBOOT,
-                KEY_SYSBUILD: True,
-            },
+@pytest.mark.parametrize(
+    ("data", "image"),
+    [
+        pytest.param(
+            {KEY_BOOTLOADER: BOOTLOADER_MCUBOOT, KEY_SYSBUILD: True},
+            "zephyr/zephyr/zephyr.signed.bin",
+            id="sysbuild_signed_image",
         ),
+        pytest.param(
+            {KEY_BOOTLOADER: BOOTLOADER_ADAFRUIT_NRF52_SD140_V7},
+            "zephyr/zephyr/zephyr.bin",
+            id="no_sysbuild_app_binary",
+        ),
+    ],
+)
+def test_firmware_bin_is_the_app_image(
+    build_dir: Path, run_cmd: Mock, data: dict[str, object], image: str
+) -> None:
+    """The packager's firmware.bin is the signed image with sysbuild, else zephyr.bin."""
+    with (
+        patch.object(nrf52, "zephyr_data", return_value={KEY_BOARD: "board", **data}),
         patch.object(nrf52, "_check_mcuboot_swap_limit"),
     ):
-        _build(
-            build_dir,
-            cv.Version(3, 4, 0),
-            ["zephyr/zephyr/zephyr.signed.bin", "zephyr/zephyr/zephyr.hex"],
-            run_cmd,
-        )
-    assert (build_dir / "firmware.bin").read_text() == "zephyr/zephyr/zephyr.signed.bin"
-
-
-def test_non_sysbuild_firmware_bin_is_the_app_binary(
-    build_dir: Path, run_cmd: Mock
-) -> None:
-    """Without sysbuild there is no signed image, so the packager gets zephyr.bin."""
-    _build(build_dir, cv.Version(3, 4, 0), ["zephyr/zephyr/zephyr.bin"], run_cmd)
-    assert (build_dir / "firmware.bin").read_text() == "zephyr/zephyr/zephyr.bin"
+        _build(build_dir, cv.Version(3, 4, 0), [image], run_cmd)
+    assert (build_dir / "firmware.bin").read_text() == image
