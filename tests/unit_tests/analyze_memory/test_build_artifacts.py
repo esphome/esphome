@@ -78,6 +78,14 @@ def test_find_elf_path_zephyr(tmp_path: Path, relative_elf: str) -> None:
     assert find_elf_path(build_path) == elf
 
 
+def test_find_elf_path_zephyr_toolchain(tmp_path: Path) -> None:
+    """The Zephyr toolchain (stm32) builds with sysbuild under .west_build/."""
+    build_path = _make_build_dir(tmp_path)
+    elf = _touch(build_path / ".west_build" / "zephyr" / "zephyr" / "zephyr.elf")
+
+    assert find_elf_path(build_path) == elf
+
+
 def test_find_elf_path_missing(tmp_path: Path) -> None:
     """An unknown layout resolves to None rather than a bogus path."""
     assert find_elf_path(_make_build_dir(tmp_path)) is None

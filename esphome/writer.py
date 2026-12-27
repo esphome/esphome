@@ -623,8 +623,9 @@ def clean_build(clear_pio_cache: bool = True, *, full: bool = False):
             dependencies_lock.unlink()
         # Native ESP-IDF toolchain artifacts: the IDF CMake/ninja build dir
         # and the Component Manager's fetched managed components live under
-        # the project's build path, not under .pioenvs / .piolibdeps.
-        for name in ("build", "managed_components"):
+        # the project's build path, not under .pioenvs / .piolibdeps; the
+        # Zephyr toolchain's west build dir too.
+        for name in ("build", "managed_components", ".west_build"):
             idf_path = CORE.relative_build_path(name)
             if idf_path.is_dir():
                 _LOGGER.info("Deleting %s", idf_path)

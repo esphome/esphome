@@ -48,6 +48,8 @@ def find_elf_path(build_path: Path) -> Path | None:
         # Zephyr (nRF52); the SDK nests the artifacts one level deeper from 2.9.2
         build_path / ".pioenvs" / name / "zephyr" / "zephyr" / "zephyr.elf",
         build_path / ".pioenvs" / name / "zephyr" / "zephyr.elf",
+        # Zephyr toolchain (stm32): sysbuild nests the app in its own zephyr/ folder
+        build_path / ".west_build" / "zephyr" / "zephyr" / "zephyr.elf",
     ):
         if candidate.is_file():
             return candidate
