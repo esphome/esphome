@@ -60,6 +60,11 @@ class LibreTinyUARTComponent final : public UARTComponent, public Component {
     return this->is_failed();
   }
 
+#if defined(USE_UART_LOAD_SETTINGS) && defined(USE_LN882X)
+  /// The LN882x core runs only 8N1: puts other framing back to it, so the getters match the port
+  void keep_8n1_();
+#endif
+
   HardwareSerial *serial_{nullptr};
 #ifdef USE_UART_LOAD_SETTINGS
   uint32_t port_baud_rate_{0};  // the rate the hardware port runs at, for the wait before a change
