@@ -1,4 +1,4 @@
-"""Tests for the per-variant limits of i2s_audio: port count and PDM support."""
+"""Tests for the per-variant limits of i2s_audio: port count, PDM support and the highest sample rate."""
 
 import pytest
 
@@ -6,11 +6,19 @@ from esphome import config_validation as cv
 from esphome.components import i2s_audio
 from esphome.components.esp32 import KEY_VARIANT
 from esphome.components.esp32.const import (
+    VARIANT_ESP32,
     VARIANT_ESP32C3,
+    VARIANT_ESP32H2,
     VARIANT_ESP32S2,
+    VARIANT_ESP32S3,
     VARIANT_ESP32S31,
 )
-from esphome.components.i2s_audio import microphone
+from esphome.components.i2s_audio import (
+    CONF_MCLK_MULTIPLE,
+    CONF_USE_APLL,
+    microphone,
+    speaker,
+)
 from esphome.const import CONF_ID, PlatformFramework
 from esphome.core import ID
 from esphome.types import ConfigType
@@ -66,3 +74,30 @@ def test_pdm_rejected_where_the_soc_has_none(
     with pytest.raises(cv.Invalid, match="does not support PDM"):
         microphone._validate_esp32_variant(_pdm_microphone(True))
     microphone._validate_esp32_variant(_pdm_microphone(False))
+
+
+@pytest.mark.parametrize(
+    ("variant", "use_apll", "mclk_multiple", "max_sample_rate"),
+    [
+        pytest.param(VARIANT_ESP32S3, False, 256, 192000, id="s3-256"),
+        # 192 kHz x 512 is 98.3 MHz, above 160 MHz / 1.99
+        pytest.param(VARIANT_ESP32S3, False, 512, 157035, id="s3-512"),
+        # use_apll does nothing on the ESP32-S3
+        pytest.param(VARIANT_ESP32S3, True, 512, 157035, id="s3-512-apll-ignored"),
+        pytest.param(VARIANT_ESP32, True, 256, 192000, id="esp32-apll-256"),
+        # The APLL runs at twice MCLK, up to 125 MHz
+        pytest.param(VARIANT_ESP32, True, 384, 162760, id="esp32-apll-384"),
+        # 96 MHz source clock
+        pytest.param(VARIANT_ESP32H2, False, 256, 188442, id="h2-256"),
+    ],
+)
+def test_primary_max_sample_rate_follows_the_clock(
+    set_core_config: SetCoreConfigCallable,
+    variant: str,
+    use_apll: bool,
+    mclk_multiple: int,
+    max_sample_rate: int,
+) -> None:
+    _set_variant(set_core_config, variant, buses=1)
+    config = {CONF_USE_APLL: use_apll, CONF_MCLK_MULTIPLE: mclk_multiple}
+    assert speaker._max_primary_sample_rate(config) == max_sample_rate

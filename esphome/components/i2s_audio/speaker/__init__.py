@@ -1,7 +1,18 @@
+import math
+
 from esphome import pins
 import esphome.codegen as cg
 from esphome.components import audio, esp32, speaker
 from esphome.components.const import CONF_KEEP_ALIVE
+from esphome.components.esp32.const import (
+    VARIANT_ESP32,
+    VARIANT_ESP32H2,
+    VARIANT_ESP32H4,
+    VARIANT_ESP32H21,
+    VARIANT_ESP32P4,
+    VARIANT_ESP32S2,
+    VARIANT_ESP32S31,
+)
 from esphome.components.microphone import DOMAIN as MICROPHONE_DOMAIN
 from esphome.config_helpers import filter_source_files_from_defines
 import esphome.config_validation as cv
@@ -96,6 +107,30 @@ def _set_num_channels_from_config(config: ConfigType) -> ConfigType:
     return config
 
 
+# The variants whose I2S can run from the APLL; elsewhere use_apll is ignored (see get_clock_source_)
+_APLL_VARIANTS = (VARIANT_ESP32, VARIANT_ESP32S2, VARIANT_ESP32P4, VARIANT_ESP32S31)
+# The variants whose default I2S source clock is 96 MHz instead of 160 MHz
+_SOURCE_96MHZ_VARIANTS = (VARIANT_ESP32H2, VARIANT_ESP32H4, VARIANT_ESP32H21)
+_APLL_MAX_HZ = 125_000_000
+
+
+def _max_primary_sample_rate(config: ConfigType) -> int:
+    """The highest sample rate up to 192 kHz that ESP-IDF can clock with the configured mclk_multiple.
+
+    MCLK is the sample rate times mclk_multiple. ESP-IDF needs the source clock above 1.99 times MCLK, and runs the
+    APLL at twice MCLK, up to 125 MHz. ESP32-P4 is taken to be production silicon (rev3), whose source clock
+    is 160 MHz.
+    """
+    variant = esp32.get_esp32_variant()
+    multiple = config[CONF_MCLK_MULTIPLE]
+    if config[CONF_USE_APLL] and variant in _APLL_VARIANTS:
+        limit = _APLL_MAX_HZ // (2 * multiple)
+    else:
+        source_hz = 96_000_000 if variant in _SOURCE_96MHZ_VARIANTS else 160_000_000
+        limit = math.ceil(source_hz / (1.99 * multiple)) - 1
+    return min(192000, limit)
+
+
 def _set_stream_limits(config: ConfigType) -> ConfigType:
     if config.get(CONF_SPDIF_MODE, False):
         # SPDIF mode: 16/24/32-bit audio and stereo at configured sample rate
@@ -123,7 +158,7 @@ def _set_stream_limits(config: ConfigType) -> ConfigType:
             min_channels=1,
             max_channels=2,
             min_sample_rate=16000,
-            max_sample_rate=192000,
+            max_sample_rate=_max_primary_sample_rate(config),
         )(config)
     else:
         # Secondary mode has unmodifiable min/max sample rates
