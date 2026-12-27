@@ -3,6 +3,13 @@ st25r_spi:
   cs_pin: ${cs_pin}
   irq_pin: ${irq_pin}
   reset_pin: ${reset_pin}
+  on_iso_dep_tag:
+    then:
+      - lambda: |-
+          static constexpr uint8_t SELECT[] = {0x00, 0xA4, 0x04, 0x00, 0x07, 0xD2, 0x76, 0x00, 0x00, 0x85, 0x01, 0x01, 0x00};
+          uint8_t response[64];
+          size_t len = id(st25r_nfcc_spi).send_apdu(SELECT, response);
+          ESP_LOGI("test", "Tag %s answered %u bytes", x.c_str(), static_cast<unsigned>(len));
   on_tag:
     then:
       - logger.log:

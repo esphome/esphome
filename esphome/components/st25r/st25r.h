@@ -5,7 +5,9 @@
 #include "esphome/core/helpers.h"
 #include "esphome/components/nfc/nfc.h"
 #include "esphome/components/nfc/nfc_tag.h"
+#include "iso_dep.h"
 #include <memory>
+#include <span>
 #include <string>
 
 namespace esphome::st25r {
@@ -64,7 +66,7 @@ enum ST25RCommand : uint8_t {
   ST25R_CMD_MEASURE_VDD = 0xDF,
 };
 
-class ST25R : public PollingComponent, public nfc::Nfcc {
+class ST25R : public PollingComponent, public nfc::Nfcc, protected IsoDep {
  public:
   enum State : uint8_t {
     STATE_IDLE,
@@ -87,7 +89,20 @@ class ST25R : public PollingComponent, public nfc::Nfcc {
     this->on_tag_removed_callback_.add(std::forward<F>(callback));
   }
 
+  template<typename F> void add_on_iso_dep_tag_callback(F &&callback) {
+    this->on_iso_dep_tag_callback_.add(std::forward<F>(callback));
+  }
+
+  /// Exchange one APDU with an ISO 14443-4 tag. Only valid inside `on_iso_dep_tag`, while the field is on.
+  /// Blocks until the tag answers. Long commands and responses are chained.
+  /// @param response buffer for the answer, including the status word
+  /// @return the length of the answer, or 0 if the exchange failed or the answer does not fit
+  size_t send_apdu(std::span<const uint8_t> apdu, std::span<uint8_t> response);
+
  protected:
+  bool iso_dep_transceive(std::span<const uint8_t> frame, std::span<uint8_t> response, size_t &response_len,
+                          uint32_t timeout_ms) override;
+  void handle_iso_dep_tag_();
   virtual uint8_t read_register(uint8_t reg) = 0;
   virtual void write_register(uint8_t reg, uint8_t value) = 0;
   virtual void write_command(uint8_t command) = 0;
@@ -101,7 +116,7 @@ class ST25R : public PollingComponent, public nfc::Nfcc {
   void field_on_();
   void send_anticol_frame_();
   bool transceive_ex_(const uint8_t *data, size_t len, uint8_t *resp, uint8_t resp_cap, uint8_t &resp_len,
-                      uint32_t timeout_ms);
+                      uint32_t timeout_ms, bool whole_frame = false);
   void process_state_();
   void finish_scan_();
   void finalize_scan_();
@@ -129,8 +144,10 @@ class ST25R : public PollingComponent, public nfc::Nfcc {
   uint8_t irq_status_{0};
   uint8_t cascade_level_{0};
   bool tag_found_this_scan_{false};
+  bool iso_dep_active_{false};
   volatile bool irq_fired_{false};
 
+  LazyCallbackManager<void(const std::string &, const nfc::NfcTag &)> on_iso_dep_tag_callback_;
   LazyCallbackManager<void(const std::string &, const nfc::NfcTag &)> on_tag_callback_;
   LazyCallbackManager<void(const std::string &, const nfc::NfcTag &)> on_tag_removed_callback_;
 };
