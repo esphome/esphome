@@ -67,7 +67,10 @@ class RadioHardware {
     this->radio.set_packet_length(0);
     this->radio.set_packet_mode(true);
   }
-  ~RadioHardware() { this->radio.spi_teardown(); }
+  ~RadioHardware() {
+    App.scheduler.call(millis());  // What setup() deferred needs the radio
+    this->radio.spi_teardown();
+  }
 
   /// The sync word of a packet arrives.
   void start_packet() {
