@@ -5,6 +5,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #ifdef USE_ESP32_CAMERA_AUTOFOCUS
+#include <esp_camera_af.h>
 #include "esphome/components/watchdog/watchdog.h"
 #endif
 

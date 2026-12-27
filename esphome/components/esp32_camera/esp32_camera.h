@@ -5,7 +5,6 @@
 #include <array>
 #include <atomic>
 #include <esp_camera.h>
-#include <esp_camera_af.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include "esphome/core/automation.h"
