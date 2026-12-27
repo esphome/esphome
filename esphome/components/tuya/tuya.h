@@ -106,6 +106,9 @@ class Tuya : public Component {
                                     uint8_t length, bool forced);
   void set_string_datapoint_value_(uint8_t datapoint_id, const char *value, size_t len, bool forced);
   void set_raw_datapoint_value_(uint8_t datapoint_id, const std::vector<uint8_t> &value, bool forced);
+  
+  void log_unknown_datapoint_(uint8_t datapoint_id) const;
+
   /// Deliver a datapoint value to the MCU over the subclass's transport.
   /// The payload is borrowed for the duration of the call only.
   virtual void send_datapoint_command(uint8_t datapoint_id, TuyaDatapointType datapoint_type, const uint8_t *data,
@@ -119,6 +122,8 @@ class Tuya : public Component {
   /// Whether a write of the datapoint is not answered yet: the value the MCU reported last is then not the
   /// value it is going to have, and a write of that value is not an unchanged one.
   virtual bool datapoint_write_waits(uint8_t datapoint_id) const { return false; }
+
+  virtual bool expects_mcu_reports() const { return true; }
 
   std::vector<TuyaDatapointListener> listeners_;
   std::vector<TuyaDatapoint> datapoints_;
