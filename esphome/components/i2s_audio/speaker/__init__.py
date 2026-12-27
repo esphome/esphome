@@ -109,8 +109,13 @@ def _set_num_channels_from_config(config: ConfigType) -> ConfigType:
 
 # The variants whose I2S can run from the APLL; elsewhere use_apll is ignored (see get_clock_source_)
 _APLL_VARIANTS = (VARIANT_ESP32, VARIANT_ESP32S2, VARIANT_ESP32P4, VARIANT_ESP32S31)
-# The variants whose default I2S source clock is 96 MHz instead of 160 MHz
-_SOURCE_96MHZ_VARIANTS = (VARIANT_ESP32H2, VARIANT_ESP32H4, VARIANT_ESP32H21)
+# The default I2S source clock where it is not 160 MHz: the 96 MHz PLL, or the 40 MHz crystal on the ESP32-S31
+_DEFAULT_SOURCE_HZ = {
+    VARIANT_ESP32H2: 96_000_000,
+    VARIANT_ESP32H4: 96_000_000,
+    VARIANT_ESP32H21: 96_000_000,
+    VARIANT_ESP32S31: 40_000_000,
+}
 _APLL_MAX_HZ = 125_000_000
 
 
@@ -126,7 +131,7 @@ def _max_primary_sample_rate(config: ConfigType) -> int:
     if config[CONF_USE_APLL] and variant in _APLL_VARIANTS:
         limit = _APLL_MAX_HZ // (2 * multiple)
     else:
-        source_hz = 96_000_000 if variant in _SOURCE_96MHZ_VARIANTS else 160_000_000
+        source_hz = _DEFAULT_SOURCE_HZ.get(variant, 160_000_000)
         limit = math.ceil(source_hz / (1.99 * multiple)) - 1
     return min(192000, limit)
 

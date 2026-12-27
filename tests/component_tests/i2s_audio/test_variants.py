@@ -89,6 +89,15 @@ def test_pdm_rejected_where_the_soc_has_none(
         pytest.param(VARIANT_ESP32, True, 384, 162760, id="esp32-apll-384"),
         # 96 MHz source clock
         pytest.param(VARIANT_ESP32H2, False, 256, 188442, id="h2-256"),
+        # 40 MHz crystal without the APLL
+        pytest.param(VARIANT_ESP32S31, False, 128, 157035, id="s31-128"),
+        pytest.param(VARIANT_ESP32S31, False, 256, 78517, id="s31-256"),
+        pytest.param(VARIANT_ESP32S31, False, 384, 52345, id="s31-384"),
+        pytest.param(VARIANT_ESP32S31, False, 512, 39258, id="s31-512"),
+        pytest.param(VARIANT_ESP32S31, True, 128, 192000, id="s31-apll-128"),
+        pytest.param(VARIANT_ESP32S31, True, 256, 192000, id="s31-apll-256"),
+        pytest.param(VARIANT_ESP32S31, True, 384, 162760, id="s31-apll-384"),
+        pytest.param(VARIANT_ESP32S31, True, 512, 122070, id="s31-apll-512"),
     ],
 )
 def test_primary_max_sample_rate_follows_the_clock(
