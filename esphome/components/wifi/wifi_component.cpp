@@ -2335,6 +2335,10 @@ void WiFiComponent::log_and_adjust_priority_for_failed_connect_() {
 
   // Decrease priority only on last attempt to avoid false positives from transient failures
   int8_t old_priority = this->get_sta_priority(failed_bssid.value());
+  if (const WiFiAP *config = this->get_selected_sta_(); config && !this->has_sta_priority(failed_bssid.value())) {
+    // A successful connection clears the list, so start from the configured priority again
+    old_priority = config->get_priority();
+  }
   int8_t new_priority = old_priority;
 
   if (is_last_attempt) {

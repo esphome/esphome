@@ -129,6 +129,26 @@ TEST_F(WiFiRetryPhaseTest, NewNetworkIsNotRetriedWithResultsThatMatchedTheOldOne
   EXPECT_FALSE(host_hooks.last_connect.has_bssid());
 }
 
+TEST_F(WiFiRetryPhaseTest, ConfiguredPriorityStillAppliesAfterTheConnectionIsLost) {
+  WiFiAP pinned = make_ap("home");
+  pinned.set_bssid(BSSID_A);
+  pinned.set_priority(100);
+  this->add_network_(pinned);
+  this->add_network_(make_ap("home"));
+  this->scan_({make_result("home", BSSID_A), make_result("home", BSSID_B)});
+  ASSERT_EQ(host_hooks.last_connect.get_bssid(), BSSID_A);
+  host_hooks.connect_status = WiFiSTAConnectStatus::CONNECTED;
+  this->wifi_.check_connecting_finished(millis());
+  ASSERT_FALSE(this->wifi_.has_sta_priority(BSSID_A));
+
+  host_hooks.connect_status = WiFiSTAConnectStatus::IDLE;
+  this->wifi_.retry_connect();
+
+  EXPECT_EQ(this->wifi_.get_sta_priority(BSSID_A), 99);
+  this->scan_({make_result("home", BSSID_B), make_result("home", BSSID_A)});
+  EXPECT_EQ(host_hooks.last_connect.get_bssid(), BSSID_A);
+}
+
 TEST_F(WiFiRetryPhaseTest, ConnectAttemptsCountJoinsThatStart) {
   const WiFiAP home = make_ap("home");
   this->wifi_.set_sta(home);
