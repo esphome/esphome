@@ -11,13 +11,16 @@ TEST(CC1101Transmit, WaitsForTheLongestPacket) {
   EXPECT_EQ(hw.state, State::RX);
 }
 
-TEST(CC1101Transmit, RefusesAPacketShorterThanTheFixedLength) {
-  RadioHardware hw;
-  hw.radio.call();
-  hw.radio.set_packet_length(8);
-  EXPECT_EQ(hw.radio.transmit_packet({1, 2, 3, 4}), CC1101Error::PARAMS);
-  EXPECT_TRUE(hw.sent.empty());
-  EXPECT_EQ(hw.state, State::RX);
+TEST(CC1101Transmit, RefusesAPacketThatDoesNotMatchTheFixedLength) {
+  for (size_t len : {4, 12}) {
+    SCOPED_TRACE(len);
+    RadioHardware hw;
+    hw.radio.call();
+    hw.radio.set_packet_length(8);
+    EXPECT_EQ(hw.radio.transmit_packet(Bytes(len)), CC1101Error::PARAMS);
+    EXPECT_TRUE(hw.sent.empty());
+    EXPECT_EQ(hw.state, State::RX);
+  }
 }
 
 }  // namespace esphome::cc1101::testing

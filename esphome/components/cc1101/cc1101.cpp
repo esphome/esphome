@@ -739,10 +739,10 @@ CC1101Error CC1101Component::transmit_packet(const uint8_t *data, size_t len) {
              static_cast<unsigned>(len), static_cast<unsigned>(TX_FIFO_SIZE));
     return CC1101Error::PARAMS;
   }
-  // The chip would run out of bytes and stop in TX FIFO underflow, which only a flush ends
-  if (!variable && len < this->state_.PKTLEN) {
-    ESP_LOGW(TAG, "Cannot transmit packet: payload length %u is shorter than packet_length %u",
-             static_cast<unsigned>(len), static_cast<unsigned>(this->state_.PKTLEN));
+  // A shorter payload stops the chip in TX FIFO underflow, a longer one would be cut to packet_length
+  if (!variable && len != this->state_.PKTLEN) {
+    ESP_LOGW(TAG, "Cannot transmit packet: payload length %u must equal packet_length %u", static_cast<unsigned>(len),
+             static_cast<unsigned>(this->state_.PKTLEN));
     return CC1101Error::PARAMS;
   }
 
