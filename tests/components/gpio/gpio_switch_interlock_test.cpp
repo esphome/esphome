@@ -1,7 +1,5 @@
 #include <gtest/gtest.h>
 
-#include <vector>
-
 #include "esphome/components/gpio/switch/gpio_switch.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
@@ -18,11 +16,11 @@ class RecordingPin : public GPIOPin {
   bool digital_read() override { return this->level; }
   void digital_write(bool value) override {
     this->level = value;
-    this->written.push_back(value);
+    this->written = true;
   }
 
   bool level{false};
-  std::vector<bool> written;
+  bool written{false};
 };
 
 static void run_scheduler_after(uint32_t ms) {
@@ -73,7 +71,7 @@ TEST_F(GPIOSwitchInterlock, SwitchTurnedOnAgainDuringTheWaitStaysOn) {
     EXPECT_TRUE(this->a_.state);
     EXPECT_TRUE(this->pin_a_.level);
   }
-  EXPECT_TRUE(this->pin_b_.written.empty());
+  EXPECT_FALSE(this->pin_b_.written);
 }
 
 TEST_F(GPIOSwitchInterlock, SwitchWithoutAWaitCancelsTheWaitOfAnother) {
@@ -86,7 +84,7 @@ TEST_F(GPIOSwitchInterlock, SwitchWithoutAWaitCancelsTheWaitOfAnother) {
     run_scheduler_after(WAIT_MS);
     EXPECT_TRUE(this->pin_c_.level);
   }
-  EXPECT_TRUE(this->pin_b_.written.empty());
+  EXPECT_FALSE(this->pin_b_.written);
 }
 
 // The wait must end for good, not come back once the switch that ended it is off
@@ -97,7 +95,7 @@ TEST_F(GPIOSwitchInterlock, CancelledSwitchStaysOffAfterTheLastIsTurnedOff) {
   this->a_.turn_off();
   run_scheduler_after(2 * WAIT_MS);
   EXPECT_FALSE(this->pin_a_.level);
-  EXPECT_TRUE(this->pin_b_.written.empty());
+  EXPECT_FALSE(this->pin_b_.written);
 }
 
 TEST_F(GPIOSwitchInterlock, InvertedSwitchesKeepTheLastCommand) {
@@ -110,7 +108,7 @@ TEST_F(GPIOSwitchInterlock, InvertedSwitchesKeepTheLastCommand) {
   run_scheduler_after(2 * WAIT_MS);
   EXPECT_TRUE(this->a_.state);
   EXPECT_FALSE(this->pin_a_.level);
-  EXPECT_TRUE(this->pin_b_.written.empty());
+  EXPECT_FALSE(this->pin_b_.written);
 }
 
 TEST_F(GPIOSwitchInterlock, SwitchThatFailedDuringTheWaitStaysOff) {
