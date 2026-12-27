@@ -347,6 +347,9 @@ TEST(LightMoveActions, UpFromAFreshMultiModeLightStartsAtTheMinimum) {
   ASSERT_EQ(state.remote_values.get_color_mode(), ColorMode::UNKNOWN);
 
   move_brightness(&state, true, 1000, 0.1f, 1.0f);
+  // transition_state_publish_interval publishes current_values before the first frame
+  EXPECT_NE(state.current_values.get_color_mode(), ColorMode::UNKNOWN);
+  EXPECT_EQ(state.current_values.get_color_mode(), state.remote_values.get_color_mode());
   wait_a_little(state);
   EXPECT_TRUE(state.current_values.is_on());
   EXPECT_GT(brightness(state) * state.current_values.get_state(), 0.1f);

@@ -454,12 +454,12 @@ void LightState::stop_effect_() {
 #ifdef USE_LIGHT_MOVE
 void LightState::start_transition_(const LightColorValues &target, uint32_t length, bool set_remote_values,
                                    uint8_t move) {
-  // A strip's own transition leaves current_values at its start; a move call sets current_values itself
-  LightColorValues start = move != LightCall::MOVE_NONE ? this->current_values : this->get_shown_values();
   this->moving_ = move != LightCall::MOVE_NONE;
-  // A light that was never on has no mode yet; a change from UNKNOWN would fade through off
-  if (this->moving_ && start.get_color_mode() == ColorMode::UNKNOWN)
-    start.set_color_mode(target.get_color_mode());
+  // A light that was never on has no mode yet; a change from UNKNOWN would fade through off, and be published
+  if (this->moving_ && this->current_values.get_color_mode() == ColorMode::UNKNOWN)
+    this->current_values.set_color_mode(target.get_color_mode());
+  // A strip's own transition leaves current_values at its start; a move call sets current_values itself
+  const LightColorValues start = this->moving_ ? this->current_values : this->get_shown_values();
   // Not the output's default, which eases and on a strip leaves current_values behind
   this->transformer_ =
       this->moving_ ? make_unique<LightTransitionTransformer>(true) : this->output_->create_default_transition();

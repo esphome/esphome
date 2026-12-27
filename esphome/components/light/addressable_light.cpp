@@ -2,6 +2,7 @@
 #include "esphome/core/log.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 
 namespace esphome::light {
@@ -214,7 +215,27 @@ LightColorValues AddressableLightTransformer::get_reached_values(const LightColo
     end.set_brightness(0.0f);
   }
   // The last frame written, not the clock: a delayed strip update shows less
-  return LightColorValues::lerp(start, end, this->last_transition_progress_);
+  const float progress = this->last_transition_progress_;
+  LightColorValues reached = LightColorValues::lerp(start, end, progress);
+  const float brightness = reached.get_brightness();
+  if (brightness <= 0.0f)
+    return reached;
+  // apply() fades the levels drawn, brightness included; lerp() fades each factor, and their product is another level
+  float from[4], to[4], level[4];
+  start.as_rgbw(&from[0], &from[1], &from[2], &from[3]);
+  end.as_rgbw(&to[0], &to[1], &to[2], &to[3]);
+  for (uint8_t i = 0; i < 4; i++)
+    level[i] = std::lerp(from[i], to[i], progress) / brightness;
+  const float color_brightness = std::max({level[0], level[1], level[2]});
+  reached.set_color_brightness(color_brightness);
+  if (color_brightness > 0.0f) {
+    reached.set_red(level[0] / color_brightness);
+    reached.set_green(level[1] / color_brightness);
+    reached.set_blue(level[2] / color_brightness);
+  }
+  if (reached.get_color_mode() & ColorCapability::WHITE)
+    reached.set_white(level[3]);
+  return reached;
 }
 #endif
 

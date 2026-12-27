@@ -466,7 +466,7 @@ LIGHT_MOVE_ACTION_SCHEMA = cv.Schema(
         cv.Required(CONF_DIRECTION): cv.templatable(
             cv.enum(_MOVE_DIRECTIONS, upper=True)
         ),
-        # The time to cross the whole range, so a speed; a lambda returns ms, 0 or less changes at once
+        # The time to cross 0-100%, whatever the limits, so a speed; a lambda returns ms, 0 or less changes at once
         cv.Optional(CONF_DURATION, default="5s"): cv.templatable(
             cv.All(
                 cv.positive_not_null_time_period,
