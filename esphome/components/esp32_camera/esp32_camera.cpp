@@ -10,6 +10,8 @@
 namespace esphome::esp32_camera {
 
 ESPHOME_LOG_TAG(TAG, "esp32_camera");
+
+static constexpr size_t MIN_JPEG_BUFFER_SIZE = 8 * 1024;
 static constexpr size_t FRAMEBUFFER_TASK_STACK_SIZE = 1792;
 #if ESPHOME_LOG_LEVEL < ESPHOME_LOG_LEVEL_VERBOSE
 static constexpr uint32_t FRAME_LOG_INTERVAL_MS = 60000;
@@ -21,58 +23,13 @@ static constexpr uint8_t JPEG_QUALITY_MAX = 63;
 static constexpr uint32_t CAPTURE_TIMEOUT_MS = 4000;
 #endif
 
-static const char *frame_size_to_str(framesize_t size) {
-  switch (size) {
-    case FRAMESIZE_QQVGA:
-      return "160x120 (QQVGA)";
-    case FRAMESIZE_QCIF:
-      return "176x155 (QCIF)";
-    case FRAMESIZE_HQVGA:
-      return "240x176 (HQVGA)";
-    case FRAMESIZE_QVGA:
-      return "320x240 (QVGA)";
-    case FRAMESIZE_CIF:
-      return "400x296 (CIF)";
-    case FRAMESIZE_VGA:
-      return "640x480 (VGA)";
-    case FRAMESIZE_SVGA:
-      return "800x600 (SVGA)";
-    case FRAMESIZE_XGA:
-      return "1024x768 (XGA)";
-    case FRAMESIZE_SXGA:
-      return "1280x1024 (SXGA)";
-    case FRAMESIZE_UXGA:
-      return "1600x1200 (UXGA)";
-    case FRAMESIZE_FHD:
-      return "1920x1080 (FHD)";
-    case FRAMESIZE_P_HD:
-      return "720x1280 (P_HD)";
-    case FRAMESIZE_P_3MP:
-      return "864x1536 (P_3MP)";
-    case FRAMESIZE_QXGA:
-      return "2048x1536 (QXGA)";
-    case FRAMESIZE_QHD:
-      return "2560x1440 (QHD)";
-    case FRAMESIZE_WQXGA:
-      return "2560x1600 (WQXGA)";
-    case FRAMESIZE_P_FHD:
-      return "1080x1920 (P_FHD)";
-    case FRAMESIZE_QSXGA:
-      return "2560x1920 (QSXGA)";
-    case FRAMESIZE_HD:
-      return "1280x720 (HD)";
-    case FRAMESIZE_5MP:
-      return "2592x1944 (5MP)";
-    default:
-      return "UNKNOWN";
-  }
-}
-
 // The driver's frame size for each ESP32CameraFrameSize, in its order
 static constexpr uint8_t DRIVER_FRAME_SIZES[] = {
-    FRAMESIZE_QQVGA, FRAMESIZE_QCIF,  FRAMESIZE_HQVGA, FRAMESIZE_QVGA,  FRAMESIZE_CIF,  FRAMESIZE_VGA,   FRAMESIZE_SVGA,
-    FRAMESIZE_XGA,   FRAMESIZE_SXGA,  FRAMESIZE_UXGA,  FRAMESIZE_FHD,   FRAMESIZE_P_HD, FRAMESIZE_P_3MP, FRAMESIZE_QXGA,
-    FRAMESIZE_QHD,   FRAMESIZE_WQXGA, FRAMESIZE_P_FHD, FRAMESIZE_QSXGA, FRAMESIZE_HD,   FRAMESIZE_5MP,
+    FRAMESIZE_QQVGA, FRAMESIZE_QCIF,    FRAMESIZE_HQVGA,   FRAMESIZE_QVGA,    FRAMESIZE_CIF,
+    FRAMESIZE_VGA,   FRAMESIZE_SVGA,    FRAMESIZE_XGA,     FRAMESIZE_SXGA,    FRAMESIZE_UXGA,
+    FRAMESIZE_FHD,   FRAMESIZE_P_HD,    FRAMESIZE_P_3MP,   FRAMESIZE_QXGA,    FRAMESIZE_QHD,
+    FRAMESIZE_WQXGA, FRAMESIZE_P_FHD,   FRAMESIZE_QSXGA,   FRAMESIZE_HD,      FRAMESIZE_5MP,
+    FRAMESIZE_96X96, FRAMESIZE_128X128, FRAMESIZE_240X240, FRAMESIZE_320X320, FRAMESIZE_HVGA,
 };
 static_assert(std::size(DRIVER_FRAME_SIZES) == ESP32_CAMERA_SIZE_COUNT);
 
@@ -168,7 +125,8 @@ void ESP32Camera::dump_config() {
                 conf.pin_d3, conf.pin_d4, conf.pin_d5, conf.pin_d6, conf.pin_d7, conf.pin_vsync, conf.pin_href,
                 conf.pin_pclk, conf.pin_xclk, conf.xclk_freq_hz, conf.pin_sccb_sda, conf.pin_sccb_scl, conf.pin_reset);
 
-  ESP_LOGCONFIG(TAG, "  Resolution: %s", frame_size_to_str(this->config_.frame_size));
+  const resolution_info_t &res = resolution[this->config_.frame_size];
+  ESP_LOGCONFIG(TAG, "  Resolution: %ux%u", res.width, res.height);
   ESP_LOGCONFIG(TAG, "  Pixel Format: %s", pixel_format_to_str(this->config_.pixel_format));
 #ifdef USE_ESP32_CAMERA_CAPTURE
   ESP_LOGCONFIG(TAG, "  Capture Delay: %u ms", this->capture_delay_);
@@ -552,6 +510,18 @@ bool ESP32Camera::can_return_image_() const { return this->current_image_.use_co
 // Starts the driver with config_, or stops and starts it again when restart is set. The driver lowers a frame size
 // the sensor does not take, config_ follows it.
 bool ESP32Camera::start_driver_(bool restart) {
+  if (this->config_.pixel_format == PIXFORMAT_JPEG) {
+    // A configured size is used as given, and so is a custom size set in the driver's sdkconfig. Otherwise the
+    // driver sizes the JPEG buffer as width * height / 5, which cuts off frames at the smallest sizes. Worked out
+    // at every start, as the resolution can change at run time.
+    uint32_t size = this->jpeg_buffer_size_;
+#ifdef CONFIG_CAMERA_JPEG_MODE_FRAME_SIZE_AUTO
+    const resolution_info_t &res = resolution[this->config_.frame_size];
+    if (size == 0 && res.width * res.height / 5 < MIN_JPEG_BUFFER_SIZE)
+      size = MIN_JPEG_BUFFER_SIZE;
+#endif
+    this->config_.jpeg_buffer_size = size;
+  }
   const esp_err_t err = restart ? esp_camera_reconfigure(&this->config_) : esp_camera_init(&this->config_);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "esp_camera_init failed: %s", esp_err_to_name(err));
