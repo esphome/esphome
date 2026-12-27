@@ -44,7 +44,8 @@ bool EmonTxUpdate::validate_firmware_() {
   const uint32_t reset_vec = read_le32(vectors + 4);
   const uint32_t reset_addr = reset_vec & ~0x1u;
 
-  if (sp < SRAM_BASE || sp > SRAM_TOP) {
+  // The first push writes below SP, so SP must lie above the start of SRAM
+  if (sp <= SRAM_BASE || sp > SRAM_TOP) {
     ESP_LOGE(TAG, "Invalid vector table: SP=0x%08" PRIX32 " is outside SRAM (0x%08" PRIX32 "-0x%08" PRIX32 ")", sp,
              SRAM_BASE, SRAM_TOP);
     return false;
