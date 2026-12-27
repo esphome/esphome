@@ -591,23 +591,32 @@ TEST(LightMoveActions, BrightnessMoveOverAColorTemperatureTransitionDoesNotJumpA
 
   move_brightness(&state, true, 2000, 0.01f, 1.0f);
   ASSERT_TRUE(state.is_moving());
+  // The dip of both channels halfway goes into the brightness: the output is the same, and the light can get to full
+  const LightColorValues held = state.current_values;
+  EXPECT_FLOAT_EQ(std::max(held.get_cold_white(), held.get_warm_white()), 1.0f);
+  EXPECT_FLOAT_EQ(held.get_brightness() * held.get_cold_white(), shown.get_brightness() * shown.get_cold_white());
+  EXPECT_FLOAT_EQ(held.get_brightness() * held.get_warm_white(), shown.get_brightness() * shown.get_warm_white());
   // Held where shown: remote_values is no longer the target of the transition
-  EXPECT_FLOAT_EQ(state.remote_values.get_cold_white(), shown.get_cold_white());
-  EXPECT_FLOAT_EQ(state.remote_values.get_warm_white(), shown.get_warm_white());
+  EXPECT_FLOAT_EQ(state.remote_values.get_cold_white(), held.get_cold_white());
+  EXPECT_FLOAT_EQ(state.remote_values.get_warm_white(), held.get_warm_white());
   for (int i = 0; i < 5; i++)
     wait_a_little(state);
   ASSERT_TRUE(state.is_transitioning());
   // The channels stay, and only the brightness changes the output
-  EXPECT_NEAR(output.warm / output.cold, shown.get_warm_white() / shown.get_cold_white(), 0.01f);
-  EXPECT_FLOAT_EQ(state.current_values.get_cold_white(), shown.get_cold_white());
-  EXPECT_FLOAT_EQ(state.current_values.get_warm_white(), shown.get_warm_white());
+  EXPECT_NEAR(output.warm / output.cold, held.get_warm_white() / held.get_cold_white(), 0.01f);
+  EXPECT_FLOAT_EQ(state.current_values.get_cold_white(), held.get_cold_white());
+  EXPECT_FLOAT_EQ(state.current_values.get_warm_white(), held.get_warm_white());
 
   state.stop_move();
   state.loop();
-  EXPECT_FLOAT_EQ(state.current_values.get_cold_white(), shown.get_cold_white());
-  EXPECT_FLOAT_EQ(state.current_values.get_warm_white(), shown.get_warm_white());
-  EXPECT_FLOAT_EQ(state.remote_values.get_cold_white(), shown.get_cold_white());
-  EXPECT_FLOAT_EQ(state.remote_values.get_warm_white(), shown.get_warm_white());
+  EXPECT_FLOAT_EQ(state.current_values.get_cold_white(), held.get_cold_white());
+  EXPECT_FLOAT_EQ(state.current_values.get_warm_white(), held.get_warm_white());
+  EXPECT_FLOAT_EQ(state.remote_values.get_cold_white(), held.get_cold_white());
+  EXPECT_FLOAT_EQ(state.remote_values.get_warm_white(), held.get_warm_white());
+
+  move_brightness(&state, true, 100, 0.01f, 1.0f);
+  finish(state);
+  EXPECT_FLOAT_EQ(std::max(output.cold, output.warm), 1.0f);
 }
 
 // ---- Triggers ----
