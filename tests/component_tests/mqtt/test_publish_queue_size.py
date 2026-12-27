@@ -19,36 +19,32 @@ from esphome.core import CORE
 from ..types import SetCoreConfigCallable
 
 
-@pytest.mark.parametrize("value", [8, 128, 254])
-def test_range_accepted(set_core_config: SetCoreConfigCallable, value: int) -> None:
+@pytest.fixture
+def esp32_idf(set_core_config: SetCoreConfigCallable) -> None:
     set_core_config(
         PlatformFramework.ESP32_IDF, platform_data={KEY_VARIANT: VARIANT_ESP32S3}
     )
-    config = CONFIG_SCHEMA(
-        {
-            CONF_BROKER: "192.168.1.2",
-            CONF_IDF_SEND_ASYNC: True,
-            CONF_PUBLISH_QUEUE_SIZE: value,
-        }
-    )
-    assert config[CONF_PUBLISH_QUEUE_SIZE] == value
 
 
-@pytest.mark.parametrize("value", [0, 7, 255])
-def test_out_of_range_rejected(
-    set_core_config: SetCoreConfigCallable, value: int
-) -> None:
-    set_core_config(
-        PlatformFramework.ESP32_IDF, platform_data={KEY_VARIANT: VARIANT_ESP32S3}
-    )
+def _async_config(value: int) -> dict:
+    return {
+        CONF_BROKER: "192.168.1.2",
+        CONF_IDF_SEND_ASYNC: True,
+        CONF_PUBLISH_QUEUE_SIZE: value,
+    }
+
+
+@pytest.mark.usefixtures("esp32_idf")
+@pytest.mark.parametrize("value", [8, 254])
+def test_range_limits_accepted(value: int) -> None:
+    assert CONFIG_SCHEMA(_async_config(value))[CONF_PUBLISH_QUEUE_SIZE] == value
+
+
+@pytest.mark.usefixtures("esp32_idf")
+@pytest.mark.parametrize("value", [7, 255])
+def test_out_of_range_rejected(value: int) -> None:
     with pytest.raises(cv.Invalid, match=CONF_PUBLISH_QUEUE_SIZE):
-        CONFIG_SCHEMA(
-            {
-                CONF_BROKER: "192.168.1.2",
-                CONF_IDF_SEND_ASYNC: True,
-                CONF_PUBLISH_QUEUE_SIZE: value,
-            }
-        )
+        CONFIG_SCHEMA(_async_config(value))
 
 
 def test_rejected_on_esp8266(set_core_config: SetCoreConfigCallable) -> None:
@@ -96,7 +92,7 @@ def test_define(
     queue: str,
     expected: str | None,
 ) -> None:
-    """The size reaches the C++ define; without the option there is none, and the backend keeps 30."""
+    """The size reaches the C++ define, and without the option there is none."""
     path = tmp_path / "test.yaml"
     path.write_text(CONFIG.format(queue=queue))
     generate_main(path)

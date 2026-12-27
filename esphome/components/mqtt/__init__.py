@@ -1046,8 +1046,8 @@ async def to_code(config):
 
     if CONF_IDF_SEND_ASYNC in config and config[CONF_IDF_SEND_ASYNC]:
         cg.add_define("USE_MQTT_IDF_ENQUEUE")
-        if CONF_PUBLISH_QUEUE_SIZE in config:
-            cg.add_define("MQTT_PUBLISH_QUEUE_SIZE", config[CONF_PUBLISH_QUEUE_SIZE])
+        if (queue_size := config.get(CONF_PUBLISH_QUEUE_SIZE)) is not None:
+            cg.add_define("MQTT_PUBLISH_QUEUE_SIZE", queue_size)
     # end esp-idf
 
     if fingerprints := config.get(CONF_SSL_FINGERPRINTS):
