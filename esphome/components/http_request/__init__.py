@@ -111,9 +111,8 @@ LIBRETINY_MAX_TIMEOUT_MS = (
 ) // WATCHDOG_TIMEOUT_MULTIPLIER
 
 
-def validate_timeout(value: Any) -> TimePeriodMilliseconds:
+def _check_watchdog_covers(value: TimePeriodMilliseconds) -> TimePeriodMilliseconds:
     """Refuse a timeout on BK72xx and LN882x that the watchdog could not cover."""
-    value = cv.positive_time_period_milliseconds(value)
     if (
         CORE.is_bk72xx or CORE.is_ln882x
     ) and value.total_milliseconds > LIBRETINY_MAX_TIMEOUT_MS:
@@ -122,6 +121,9 @@ def validate_timeout(value: Any) -> TimePeriodMilliseconds:
             "the longest request its watchdog can cover"
         )
     return value
+
+
+validate_timeout = cv.All(cv.positive_time_period_milliseconds, _check_watchdog_covers)
 
 
 def default_watchdog_timeout(config: ConfigType) -> None:
