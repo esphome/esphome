@@ -1,10 +1,10 @@
 """Integration test for the SIM800L recovering after a hang-up and after a missing reply.
 
 A model of the module answers ATH during a call with "NO CARRIER" before "OK", as the
-real module does, and late; nothing may be sent before that reply. The incoming call is hung up and a dial is queued when the call ends;
-the dial must go out at once instead of waiting for the watchdog. Then one AT+CMGF=1 is
-left unanswered; the watchdog must restart the polling instead of waiting for a reply
-forever.
+real module does, and late; nothing may be sent before that reply. The incoming call is
+hung up and a dial is queued when the call ends; the dial must go out at once instead of
+waiting for the watchdog. Then one AT+CMGF=1 is left unanswered; the watchdog must
+restart the polling instead of waiting for a reply forever.
 """
 
 from __future__ import annotations

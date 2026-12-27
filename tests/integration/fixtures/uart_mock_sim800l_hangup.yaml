@@ -32,9 +32,9 @@ globals:
     type: std::string
 
 # A model of a SIM800L without echo. During a call, ATH is answered with "NO CARRIER" before "OK",
-# as the module does, and about 200 ms late; anything sent before that reply is logged. ring_pending rings after the reply to AT+CLCC, the last command of a poll,
-# so the call arrives while no reply is outstanding. drop_next_cmgf leaves the next AT+CMGF=1
-# unanswered.
+# as the module does, and about 200 ms late; anything sent before that reply is logged.
+# ring_pending rings after the reply to AT+CLCC, the last command of a poll, so the call arrives
+# while no reply is outstanding. drop_next_cmgf leaves the next AT+CMGF=1 unanswered.
 uart_mock:
   id: mock_uart
   baud_rate: 9600
