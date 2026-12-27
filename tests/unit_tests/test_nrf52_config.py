@@ -14,14 +14,17 @@ from esphome.components.nrf52 import (
     _validate_open_dfu_toolchain,
     _warn_without_antenna,
     set_core_data,
+    set_framework,
 )
 from esphome.components.nrf52.boards import BOARDS_ZEPHYR, BOOTLOADER_CONFIG
 from esphome.components.nrf52.const import (
     BOOTLOADER_ADAFRUIT_NRF52_SD132_V2,
     BOOTLOADER_ADAFRUIT_NRF52_SD132_V6,
+    BOOTLOADER_ADAFRUIT_NRF52_SD140_V7,
     BOOTLOADER_NRF,
     VARIANT_NRF54LM20,
     VARIANT_NRF52832,
+    VARIANT_NRF52840,
 )
 from esphome.components.nrf52.framework import get_nrf52_board, get_nrf52_variant
 from esphome.components.zephyr import Section
@@ -158,11 +161,42 @@ def test_feather_nrf52832_rejects_an_nrf52840_bootloader() -> None:
         )
 
 
-def test_feather_nrf52832_builds_on_the_nrf52_dk() -> None:
-    """Zephyr has no Feather nRF52832 board; the nRF52 DK has its console UART on the same pins."""
-    _core_data(FEATHER_NRF52832, BOOTLOADER_ADAFRUIT_NRF52_SD132_V6)
-    assert CORE.data[KEY_ZEPHYR][KEY_BOARD] == "nrf52dk/nrf52832"
-    assert get_nrf52_variant() == VARIANT_NRF52832
+@pytest.mark.parametrize(
+    ("board", "bootloader", "zephyr_board", "variant"),
+    [
+        # The nRF52 DK has its console UART on the same pins
+        (
+            FEATHER_NRF52832,
+            BOOTLOADER_ADAFRUIT_NRF52_SD132_V6,
+            "nrf52dk/nrf52832",
+            VARIANT_NRF52832,
+        ),
+        # Same bootloader and flash layout as the XIAO BLE
+        (
+            "seeed_t1000_e",
+            BOOTLOADER_ADAFRUIT_NRF52_SD140_V7,
+            "xiao_ble",
+            VARIANT_NRF52840,
+        ),
+        # sdk-nrf 3.4.1 has no XIAO nRF54LM20A board; the DK builds with MCUboot
+        (
+            "xiao_nrf54lm20a",
+            BOOTLOADER_MCUBOOT,
+            "nrf54lm20dk/nrf54lm20a/cpuapp",
+            VARIANT_NRF54LM20,
+        ),
+    ],
+)
+def test_board_builds_on_another_zephyr_board(
+    board: str, bootloader: str, zephyr_board: str, variant: str
+) -> None:
+    """A board Zephyr has no definition for builds on a close one with its default bootloader."""
+    assert _detect_bootloader({"board": board})["bootloader"] == bootloader
+    _core_data(board, bootloader)
+    assert CORE.data[KEY_ZEPHYR][KEY_BOARD] == zephyr_board
+    assert get_nrf52_variant() == variant
+    # The logger default follows the board, not the one it builds on
+    assert get_nrf52_board() == board
 
 
 def test_feather_nrf52832_current_bootloader_layout() -> None:
@@ -205,16 +239,12 @@ def test_board_dcdc_default(given: dict[str, str | bool], dcdc: bool | None) -> 
     assert _default_dcdc(given).get("dcdc") is dcdc
 
 
-def test_xiao_nrf54lm20a_builds_on_the_nrf54lm20_dk() -> None:
-    """sdk-nrf 3.4.1 has no XIAO nRF54LM20A board; it builds on the nRF54LM20 DK with MCUboot."""
-    assert _detect_bootloader({"board": "xiao_nrf54lm20a"})["bootloader"] == (
-        BOOTLOADER_MCUBOOT
-    )
-    _core_data("xiao_nrf54lm20a", BOOTLOADER_MCUBOOT)
-    assert CORE.data[KEY_ZEPHYR][KEY_BOARD] == "nrf54lm20dk/nrf54lm20a/cpuapp"
-    assert get_nrf52_variant() == VARIANT_NRF54LM20
-    # The logger default follows the board, not the DK it builds on
-    assert get_nrf52_board() == "xiao_nrf54lm20a"
+def test_seeed_t1000_e_rejects_the_platformio_toolchain() -> None:
+    """PlatformIO would look for a board named seeed_t1000_e, which it does not have."""
+    _core_data("seeed_t1000_e", BOOTLOADER_ADAFRUIT_NRF52_SD140_V7)
+    CORE.toolchain = Toolchain.PLATFORMIO
+    with pytest.raises(cv.Invalid, match="seeed_t1000_e is not supported by"):
+        set_framework({"board": "seeed_t1000_e", "framework": {}})
 
 
 def test_xiao_nrf54lm20a_console_uart_on_the_debugger_pins() -> None:
