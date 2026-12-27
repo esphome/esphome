@@ -223,4 +223,16 @@ TEST_F(SerialProxyHoldTest, HoldBeforeSetupIsRefused) {
   EXPECT_EQ(fresh.get_component_state() & COMPONENT_STATE_MASK, COMPONENT_STATE_CONSTRUCTION);
 }
 
+TEST_F(SerialProxyHoldTest, UnsubscribeBeforeSetupKeepsSetupPending) {
+  // The API can already serve clients while an earlier component blocks setup
+  SerialProxy fresh;
+  fresh.set_uart_parent(&this->uart_);
+  fresh.serial_proxy_request(FAKE_CLIENT, api::enums::SERIAL_PROXY_REQUEST_TYPE_SUBSCRIBE);
+  fresh.serial_proxy_request(FAKE_CLIENT, api::enums::SERIAL_PROXY_REQUEST_TYPE_UNSUBSCRIBE);
+  EXPECT_EQ(fresh.get_component_state() & COMPONENT_STATE_MASK, COMPONENT_STATE_CONSTRUCTION);
+  EXPECT_FALSE(fresh.try_hold("test"));
+  fresh.call();  // setup() still runs
+  EXPECT_TRUE(fresh.try_hold("test"));
+}
+
 }  // namespace esphome::serial_proxy::testing
