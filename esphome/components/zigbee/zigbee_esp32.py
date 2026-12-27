@@ -421,7 +421,7 @@ def validate_light_esp32(config: ConfigType) -> ConfigType:
 
 
 def _validate_endpoint(config: ConfigType) -> ConfigType:
-    add_ep(config, config.get(CONF_NUMBER), CONF_DEVICE_TYPE in config)
+    add_ep(config, config[CONF_NUMBER], CONF_DEVICE_TYPE in config)
     clusters = [
         (cl[CONF_CLUSTER_ID], cl[CONF_ROLE]) for cl in config.get(CONF_CLUSTERS, [])
     ]
@@ -431,7 +431,7 @@ def _validate_endpoint(config: ConfigType) -> ConfigType:
     return config
 
 
-def _validate_cluster(config):
+def _validate_cluster(config: ConfigType) -> ConfigType:
     cluster_id = config[CONF_CLUSTER_ID]
     if isinstance(cluster_id, int) and cluster_id >= 0xFC00:
         for attr in config.get(CONF_ATTRIBUTES, []):
@@ -446,7 +446,7 @@ def _validate_cluster(config):
     return config
 
 
-def _validate_custom_attribute(config):
+def _validate_custom_attribute(config: ConfigType) -> ConfigType:
     validate_attributes(config)
     if config.get(CONF_REPORT) in ["enable", "force"]:
         if CONF_ACCESS in config:
@@ -555,14 +555,17 @@ def add_zigbee_defines(ep_dict: dict[int, dict]) -> None:
 async def attributes_to_code(
     var: cg.Pvariable, ep_num: int, cl: dict[str, Any]
 ) -> None:
+    cluster_id = CLUSTER_ID.get(cl[CONF_CLUSTER_ID], cl[CONF_CLUSTER_ID])
+    role = CLUSTER_ROLE[cl[CONF_ROLE]]
     for attr in cl.get(CONF_ATTRIBUTES, []):
+        template_arg = cg.TemplateArguments(get_c_type(attr[CONF_TYPE]))
         if attr.get(CONF_ID) is None:
             cg.add(
                 var.add_attr(
-                    cg.TemplateArguments(get_c_type(attr[CONF_TYPE])),
+                    template_arg,
                     ep_num,
-                    CLUSTER_ID.get(cl[CONF_CLUSTER_ID], cl[CONF_CLUSTER_ID]),
-                    CLUSTER_ROLE[cl[CONF_ROLE]],
+                    cluster_id,
+                    role,
                     attr[CONF_ATTRIBUTE_ID],
                     attr.get(CONF_MAX_LENGTH, 0),
                     ATTR_TYPE[attr[CONF_TYPE]],
@@ -575,15 +578,14 @@ async def attributes_to_code(
             attr,
             var,
             ep_num,
-            CLUSTER_ID.get(cl[CONF_CLUSTER_ID], cl[CONF_CLUSTER_ID]),
-            CLUSTER_ROLE[cl[CONF_ROLE]],
+            cluster_id,
+            role,
             attr[CONF_ATTRIBUTE_ID],
             ATTR_TYPE[attr[CONF_TYPE]],
             attr.get(CONF_SCALE, 1),
             attr.get(CONF_MAX_LENGTH, 0),
         )
 
-        template_arg = cg.TemplateArguments(get_c_type(attr[CONF_TYPE]))
         cg.add(
             attr_var.add_attr(template_arg, attr.get(CONF_ACCESS, 0), attr[CONF_VALUE])
         )
