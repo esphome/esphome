@@ -161,6 +161,14 @@ def _set_stream_limits(config: ConfigType) -> ConfigType:
     max_bits_per_sample = 32
 
     if config[CONF_I2S_MODE] == CONF_PRIMARY:
+        max_sample_rate = _max_primary_sample_rate(config)
+        # The configured rate still clocks the bus in full duplex mode
+        if config[CONF_SAMPLE_RATE] > max_sample_rate:
+            raise cv.Invalid(
+                f"The I2S clock reaches at most {max_sample_rate} Hz with mclk_multiple "
+                f"{config[CONF_MCLK_MULTIPLE]} on this chip",
+                path=[CONF_SAMPLE_RATE],
+            )
         # Primary mode can reconfigure the bus to the incoming sample rate and channel count.
         audio.set_stream_limits(
             min_bits_per_sample=min_bits_per_sample,
@@ -168,7 +176,7 @@ def _set_stream_limits(config: ConfigType) -> ConfigType:
             min_channels=1,
             max_channels=2,
             min_sample_rate=16000,
-            max_sample_rate=_max_primary_sample_rate(config),
+            max_sample_rate=max_sample_rate,
         )(config)
     else:
         # Secondary mode has unmodifiable min/max sample rates

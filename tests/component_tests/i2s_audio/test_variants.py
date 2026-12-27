@@ -3,7 +3,7 @@
 import pytest
 
 from esphome import config_validation as cv
-from esphome.components import i2s_audio
+from esphome.components import audio, i2s_audio
 from esphome.components.esp32 import KEY_ENGINEERING_SAMPLE, KEY_VARIANT
 from esphome.components.esp32.const import (
     VARIANT_ESP32,
@@ -15,12 +15,14 @@ from esphome.components.esp32.const import (
     VARIANT_ESP32S31,
 )
 from esphome.components.i2s_audio import (
+    CONF_I2S_MODE,
     CONF_MCLK_MULTIPLE,
+    CONF_PRIMARY,
     CONF_USE_APLL,
     microphone,
     speaker,
 )
-from esphome.const import CONF_ID, PlatformFramework
+from esphome.const import CONF_ID, CONF_SAMPLE_RATE, PlatformFramework
 from esphome.core import ID
 from esphome.types import ConfigType
 from tests.component_tests.types import SetCoreConfigCallable
@@ -117,6 +119,34 @@ def test_primary_max_sample_rate_follows_the_clock(
     _set_variant(set_core_config, variant, buses=1)
     config = {CONF_USE_APLL: use_apll, CONF_MCLK_MULTIPLE: mclk_multiple}
     assert speaker._max_primary_sample_rate(config) == max_sample_rate
+
+
+def test_primary_speaker_rejects_a_rate_above_the_clock_limit(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    _set_variant(set_core_config, VARIANT_ESP32S31, buses=1)
+    config = {
+        CONF_I2S_MODE: CONF_PRIMARY,
+        CONF_USE_APLL: False,
+        CONF_MCLK_MULTIPLE: 512,
+        CONF_SAMPLE_RATE: 48000,
+    }
+    with pytest.raises(cv.Invalid, match="at most 39258 Hz"):
+        speaker._set_stream_limits(config)
+
+
+def test_primary_speaker_accepts_a_rate_at_the_clock_limit(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    _set_variant(set_core_config, VARIANT_ESP32S31, buses=1)
+    config = {
+        CONF_I2S_MODE: CONF_PRIMARY,
+        CONF_USE_APLL: False,
+        CONF_MCLK_MULTIPLE: 512,
+        CONF_SAMPLE_RATE: 39258,
+    }
+    speaker._set_stream_limits(config)
+    assert config[audio.CONF_MAX_SAMPLE_RATE] == 39258
 
 
 @pytest.mark.parametrize(
