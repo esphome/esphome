@@ -5,6 +5,7 @@ Supported models:
 - weact-2.9in-3c: 128x296 pixels (2.9" display)
 - weact-4.2in-3c: 400x300 pixels (4.2" display)
 - goodisplay-gdey029z95-2.9: 128x296 pixels (Good Display GDEY029Z95 2.9" display)
+- lolin-epd-2.13in-3c: 122x250 pixels (Wemos/LOLIN 2.13" Tri-Color display)
 
 These displays use SSD1680 or SSD1683 controller and require a specific initialization
 sequence. The DRV_OUT_CTL command is calculated from the display height.
@@ -104,4 +105,13 @@ GoodDisplayBWR(
     width=128,
     height=296,
     minimum_update_interval="10s",
+)
+
+# Model: Wemos/LOLIN 2.13" Tri-Color ePaper - 122x250 pixels, SSD1680 controller
+GoodDisplayBWR(
+    "lolin-epd-2.13in-3c",
+    width=122,
+    height=250,
+    data_rate="4MHz",
+    minimum_update_interval="20s",
 )
