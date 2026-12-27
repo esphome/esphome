@@ -318,6 +318,7 @@ def test_min_versions_name_a_framework_type(platform: str) -> None:
     """Another key would be ignored silently."""
     package = import_module(f"esphome.components.{platform}.zephyr_variants")
     variants = [mod.VARIANT for mod in package.VARIANT_MODULES.values()]
-    framework_types = {m.framework_type for v in variants for m in v.manifests}
     for variant in variants:
-        assert set(variant.min_versions) <= framework_types
+        assert set(variant.min_versions) <= {
+            m.framework_type for m in variant.manifests
+        }
