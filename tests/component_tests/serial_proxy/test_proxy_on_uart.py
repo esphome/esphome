@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from esphome import config, yaml_util
 from esphome.components import serial_proxy
 from esphome.const import CONF_ID, CONF_UART_ID
@@ -12,17 +14,17 @@ def _proxy(proxy_id: str, uart_id: str) -> dict:
     return {CONF_ID: ID(proxy_id), CONF_UART_ID: ID(uart_id)}
 
 
-def test_returns_the_proxy_on_that_uart() -> None:
-    full_config = {"serial_proxy": [_proxy("p0", "u0"), _proxy("p1", "u1")]}
-    assert serial_proxy.proxy_on_uart(ID("u1"), full_config) == ID("p1")
-
-
-def test_returns_none_without_a_proxy_on_that_uart() -> None:
-    assert (
-        serial_proxy.proxy_on_uart(ID("u1"), {"serial_proxy": [_proxy("p1", "u2")]})
-        is None
-    )
-    assert serial_proxy.proxy_on_uart(ID("u1"), {}) is None
+@pytest.mark.parametrize(
+    ("full_config", "expected"),
+    [
+        ({"serial_proxy": [_proxy("p0", "u0"), _proxy("p1", "u1")]}, ID("p1")),
+        ({"serial_proxy": [_proxy("p1", "u2")]}, None),
+        ({}, None),
+    ],
+    ids=["proxy_on_that_uart", "proxy_on_another_uart", "no_proxy"],
+)
+def test_proxy_on_uart(full_config: dict, expected: ID | None) -> None:
+    assert serial_proxy.proxy_on_uart(ID("u1"), full_config) == expected
 
 
 TWO_PROXIES_ON_ONE_UART = """

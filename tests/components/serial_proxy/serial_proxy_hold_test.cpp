@@ -170,6 +170,18 @@ TEST_F(SerialProxyHoldTest, TapPumpReadsNothingWhileHeld) {
   EXPECT_EQ(this->uart_.available(), 10u);
 }
 
+TEST_F(SerialProxyHoldTest, LoopLeavesThePortAloneWhileHeld) {
+  TestTap tap;
+  this->proxy_.set_tap(&tap);
+  auto hold = this->proxy_.try_hold("test");
+  this->proxy_.tap_request_port();  // a tap can wake the loop during a hold
+  this->uart_.push_rx(10, 0x55);
+  this->proxy_.loop();
+  EXPECT_EQ(tap.rx_calls, 0u);
+  EXPECT_EQ(this->uart_.available(), 10u);
+  EXPECT_FALSE(this->proxy_.is_in_loop_state());
+}
+
 TEST_F(SerialProxyHoldTest, ReleaseResumesATapThatNeedsThePort) {
   TestTap tap;
   tap.needs_port = false;

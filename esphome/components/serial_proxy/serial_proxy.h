@@ -339,13 +339,10 @@ class SerialProxy final : public uart::UARTDevice, public Component {
   /// Forget the subscriber and everything that belongs to its session
   void end_session_();
 
-  /// Ends the session of a subscriber whose connection is dead. False when a live
-  /// subscriber holds the port; true when the port has no subscriber (any more).
+  /// Ends the session of a subscriber whose connection is dead (closing, not authenticated,
+  /// or the API down). False when a live subscriber holds the port; true when the port has
+  /// no subscriber (any more).
   bool drop_dead_subscriber_();
-#ifdef USE_API
-  /// The subscriber's connection is still usable: not closing, authenticated, and the API up
-  bool subscriber_alive_() const;
-#endif
 
 #ifdef USE_SERIAL_PROXY_HOLD
   friend class SerialProxyHold;

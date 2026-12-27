@@ -81,26 +81,19 @@ void SerialProxy::end_session_() {
 #endif
 }
 
-#ifdef USE_API
-bool SerialProxy::subscriber_alive_() const {
-  return !this->api_connection_->is_marked_for_removal() && this->api_connection_->is_authenticated() &&
-         api_is_connected();
-}
-#endif
-
 bool SerialProxy::drop_dead_subscriber_() {
 #ifdef USE_API
   if (this->api_connection_ == nullptr) {
     return true;
   }
-  // A living subscriber keeps exclusive access. Its connection may be dead without
-  // loop() having noticed yet (e.g. the client crashed and reconnected quickly);
-  // in that case let the newcomer take over instead of locking it out.
-  if (this->subscriber_alive_()) {
+  // A living subscriber keeps exclusive access. A request can come before loop() noticed
+  // the connection died (e.g. the client crashed and reconnected quickly); the newcomer
+  // then takes over instead of being locked out.
+  if (!this->api_connection_->is_marked_for_removal() && this->api_connection_->is_authenticated() &&
+      api_is_connected()) {
     return false;
   }
-  ESP_LOGW(TAG, "Previous subscriber of serial proxy [%" PRIu32 "] disconnected; ending its session",
-           this->instance_index_);
+  ESP_LOGW(TAG, "Subscriber of serial proxy [%" PRIu32 "] disconnected; ending its session", this->instance_index_);
   // End the dead client's session first, so its mode cannot leak into what comes next
   this->end_session_();
 #endif
@@ -160,25 +153,18 @@ void SerialProxy::release_hold_() {
 
 void SerialProxy::loop() {
 #ifdef USE_API
-  // Detect subscriber disconnect
-  if (this->api_connection_ != nullptr && !this->subscriber_alive_()) {
-    ESP_LOGW(TAG, "Subscriber disconnected");
-    this->end_session_();
-  }
-#endif
-#ifdef USE_SERIAL_PROXY_HOLD
-  // After the disconnect warning: it can run callbacks, which could take a hold meanwhile
-  if (this->is_held()) {
-    this->disable_loop();
-    return;
-  }
-#endif
-#ifdef USE_API
+  this->drop_dead_subscriber_();
   // With no subscriber there is normally nothing to do, but a tap may still need the port
   // read -- it does its protocol work precisely while nobody else is listening.
+  // A hold implies no subscriber, so it is checked here, after the disconnect warning:
+  // that can run callbacks, which could take a hold meanwhile.
   if (this->api_connection_ == nullptr) [[unlikely]] {
 #ifdef USE_SERIAL_PROXY_TAP
-    if (this->tap_ == nullptr || !this->tap_->tap_needs_port()) {
+    if (this->tap_ == nullptr || !this->tap_->tap_needs_port()
+#ifdef USE_SERIAL_PROXY_HOLD
+        || this->is_held()
+#endif
+    ) {
       this->disable_loop();
       return;
     }
@@ -257,13 +243,9 @@ bool SerialProxy::tap_observing_() const {
 }
 
 void SerialProxy::tap_pump() {
-#ifdef USE_SERIAL_PROXY_HOLD
-  if (this->is_held()) {
-    return;
-  }
-#endif
 #ifdef USE_API
-  // Nothing would consume the bytes; leave them in the FIFO
+  // Nothing would consume the bytes; leave them in the FIFO. This includes a hold: it
+  // implies no subscriber, and the tap is not observing then.
   if (!this->tap_observing_() && this->api_connection_ == nullptr) {
     return;
   }
