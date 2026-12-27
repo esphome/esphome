@@ -60,9 +60,10 @@ class LibreTinyUARTComponent final : public UARTComponent, public Component {
     return this->is_failed();
   }
 
-#if defined(USE_UART_LOAD_SETTINGS) && defined(USE_LN882X)
-  /// The LN882x core runs only 8N1: puts other framing back to it, so the getters match the port
-  void keep_8n1_();
+#if defined(USE_UART_LOAD_SETTINGS) && (defined(USE_LN882X) || defined(USE_RTL87XX))
+  /// Puts framing the core does not apply back to what the port runs (LN882x: 8N1; Realtek: 7 or 8 data bits),
+  /// so the getters match the port
+  void keep_supported_framing_();
 #endif
 
   HardwareSerial *serial_{nullptr};

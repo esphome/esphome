@@ -112,9 +112,9 @@ bool LibreTinyUARTComponent::open_hardware_port_([[maybe_unused]] pin_size_t tx_
 #else
   hardware->begin(this->baud_rate_, this->get_config());
 #endif
-#if defined(USE_UART_LOAD_SETTINGS) && defined(USE_LN882X)
+#if defined(USE_UART_LOAD_SETTINGS) && (defined(USE_LN882X) || defined(USE_RTL87XX))
   // Framing from the YAML or from a change made while a break held the port is not applied either
-  this->keep_8n1_();
+  this->keep_supported_framing_();
 #endif
   // begin() returns nothing: pins it rejects leave the port without its buffer, which operator bool
   // reports (LibreTiny cores/common/arduino/libraries/api/Serial/Serial.h)
@@ -317,15 +317,28 @@ static bool rtl8710b_tx_empty(int8_t port) {
 }
 #endif
 
-#if defined(USE_UART_LOAD_SETTINGS) && defined(USE_LN882X)
-void LibreTinyUARTComponent::keep_8n1_() {
+#if defined(USE_UART_LOAD_SETTINGS) && (defined(USE_LN882X) || defined(USE_RTL87XX))
+void LibreTinyUARTComponent::keep_supported_framing_() {
   // Put back so a caller such as serial_proxy sees the framing was not applied
+#ifdef USE_LN882X
   if (this->get_config() == SERIAL_8N1)
     return;
   this->data_bits_ = 8;
   this->parity_ = UART_CONFIG_PARITY_NONE;
   this->stop_bits_ = 1;
   ESP_LOGW(TAG, "LN882x supports only 8N1; other framing is not applied");
+#else
+  // The Realtek cores send 5 or 6 data bits as 7 (RTL8710B) or 8 (RTL8720C)
+  if (this->data_bits_ >= 7)
+    return;
+  const uint8_t requested = this->data_bits_;
+#ifdef USE_LIBRETINY_VARIANT_RTL8720C
+  this->data_bits_ = 8;
+#else
+  this->data_bits_ = 7;
+#endif
+  ESP_LOGW(TAG, "%u data bits are not supported; the port uses %u", requested, this->data_bits_);
+#endif
 }
 #endif
 
@@ -334,8 +347,8 @@ void LibreTinyUARTComponent::load_settings(bool dump_config) {
 #ifdef USE_UART_TX_BREAK
   // A held break has closed the port; releasing it opens the port with the new settings
   if (this->tx_break_) {
-#ifdef USE_LN882X
-    this->keep_8n1_();
+#if defined(USE_LN882X) || defined(USE_RTL87XX)
+    this->keep_supported_framing_();
 #endif
     return;
   }
@@ -388,10 +401,8 @@ void LibreTinyUARTComponent::load_settings(bool dump_config) {
   this->port_baud_rate_ = this->baud_rate_;
 #if defined(USE_LN882X)
   // The LN882x core keeps 8N1. Its configure() zeroes the port while its RX interrupt is live, which a byte arriving
-  // then turns into an endless interrupt loop, so only the baud rate is set. The framing is put back after the
-  // change: its warning could run a log automation that closes the port.
+  // then turns into an endless interrupt loop, so only the baud rate is set.
   serial_setbaudrate(serial_handles[this->hardware_idx_], this->baud_rate_);
-  this->keep_8n1_();
 #elif defined(USE_BK72XX)
   // BK72xx configure() registers the port with the SDK again on every call, growing its device table on the heap;
   // uart_hw_set_change() only rewrites the port's registers, the way configure() ends.
@@ -408,6 +419,10 @@ void LibreTinyUARTComponent::load_settings(bool dump_config) {
 #else
   // Changes the settings in place, on the pins setup() chose
   hardware->configure(this->baud_rate_, this->get_config());
+#endif
+#if defined(USE_LN882X) || defined(USE_RTL87XX)
+  // After the change: the warning could run a log automation that closes the port
+  this->keep_supported_framing_();
 #endif
   if (dump_config) {
     ESP_LOGCONFIG(TAG, "UART bus was reloaded.");
