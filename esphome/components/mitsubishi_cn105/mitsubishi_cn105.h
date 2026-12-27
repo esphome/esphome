@@ -256,14 +256,20 @@ class MitsubishiCN105 {
   bool prepare_installer_write_();
   void finish_installer_operation_(bool pages_valid);
   void restore_installer_status_();
+  bool has_pending_climate_settings_() const {
+    return this->pending_updates_.any() && !this->pending_updates_.contains_only(PropertyId::REMOTE_TEMPERATURE);
+  }
   Status installer_saved_status_{};
   std::array<std::array<uint8_t, 16>, 2> installer_pages_{};
   std::array<std::array<uint8_t, 16>, 2> installer_expected_pages_{};
+  std::array<uint8_t, 16> installer_restore_payload_{};
   InstallerResult installer_result_{InstallerResult::INSTALLER_RESULT_IDLE};
   uint8_t installer_function_{0};  // Zero selects a read-only transaction.
   uint8_t installer_new_value_{0};
   uint8_t installer_write_code_{0};
   uint8_t installer_read_code_{0};
+  // Nonzero after a restore has been queued and until the write ends or the connection resets.
+  uint8_t installer_restore_attempt_{0};
   bool installer_restore_pending_ : 1 {false};
   bool installer_read_received_ : 1 {false};  // Also used for the write acknowledgement.
   bool installer_verify_ : 1 {false};

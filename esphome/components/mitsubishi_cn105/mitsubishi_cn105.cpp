@@ -50,6 +50,8 @@ static constexpr auto make_packet(uint8_t type, const std::array<uint8_t, Payloa
 
 static constexpr auto CONNECT_PACKET = make_packet(PACKET_TYPE_CONNECT_REQUEST, CONNECT_REQUEST_PAYLOAD);
 #ifdef USE_MITSUBISHI_CN105_INSTALLER_NUMBER
+static constexpr uint8_t INSTALLER_RESTORE_MAX_ATTEMPTS = 3;
+
 // Function pages: a command byte followed by 15 encoded settings. Support varies by indoor unit.
 // https://github.com/SwiCago/HeatPump/blob/master/src/HeatPump.cpp (getFunctions/setFunctions).
 static constexpr uint8_t FUNCTION_SETTINGS_PART1 = 0x20;
@@ -76,7 +78,7 @@ bool MitsubishiCN105::request_installer_operation_() {
   // Accept one outstanding installer operation. update() starts it only between
   // UART transactions, after pending climate commands have been applied.
   if (!this->is_status_initialized() || this->installer_result_ == InstallerResult::INSTALLER_RESULT_PENDING ||
-      this->installer_restore_pending_)
+      this->installer_restore_pending_ || this->installer_restore_attempt_ != 0)
     return false;
   this->installer_function_ = 0;
   this->installer_result_ = InstallerResult::INSTALLER_RESULT_PENDING;
@@ -172,8 +174,7 @@ bool MitsubishiCN105::update() {
       }
 
       // Remote room temperature uses a separate packet and can wait until the installer operation finishes.
-      const bool climate_command_pending =
-          this->pending_updates_.any() && !this->pending_updates_.contains_only(PropertyId::REMOTE_TEMPERATURE);
+      const bool climate_command_pending = this->has_pending_climate_settings_();
       if (this->installer_read_code_ == FUNCTION_SETTINGS_PART1) {
         this->installer_page1_valid_ = received;
         if (!this->installer_verify_ && climate_command_pending) {
@@ -238,6 +239,18 @@ bool MitsubishiCN105::update() {
     case State::UPDATING_STATUS:
     case State::APPLYING_SETTINGS:
       if (this->has_timed_out_(RESPONSE_TIMEOUT_MS)) {
+#ifdef USE_MITSUBISHI_CN105_INSTALLER_NUMBER
+        if (this->state_ == State::APPLYING_SETTINGS && this->installer_restore_attempt_ != 0 &&
+            this->installer_restore_attempt_ < INSTALLER_RESTORE_MAX_ATTEMPTS &&
+            !this->has_pending_climate_settings_()) {
+          this->installer_restore_attempt_++;
+          ESP_LOGW(TAG, "Climate restore ACK missing; retrying (%u/%u)", this->installer_restore_attempt_,
+                   INSTALLER_RESTORE_MAX_ATTEMPTS);
+          this->reader_.reset();
+          this->send_packet_(make_packet(PACKET_TYPE_WRITE_SETTINGS_REQUEST, this->installer_restore_payload_));
+          return false;
+        }
+#endif
         // Some units never answer 0x06: end the chain without reconnecting, and stop asking after a few misses.
         // A dead link is still caught by the next 0x02 timeout.
         if (this->state_ == State::UPDATING_STATUS && this->current_status_msg_type_ == STATUS_MSG_OPERATING_STATUS) {
@@ -411,10 +424,21 @@ void MitsubishiCN105::did_transition_(State to) {
       break;
 
     case State::SETTINGS_APPLIED:
+#ifdef USE_MITSUBISHI_CN105_INSTALLER_NUMBER
+      this->installer_restore_attempt_ = 0;
+#endif
       this->set_state_(State::SCHEDULE_NEXT_STATUS_UPDATE);
       break;
 
     case State::READ_TIMEOUT:
+#ifdef USE_MITSUBISHI_CN105_INSTALLER_NUMBER
+      if (this->installer_restore_pending_ || this->installer_restore_attempt_ != 0) {
+        // A controller at the unit may change its settings while we're disconnected.
+        ESP_LOGW(TAG, "Discarding unconfirmed climate restoration on reconnect");
+        this->installer_restore_pending_ = false;
+        this->installer_restore_attempt_ = 0;
+      }
+#endif
       this->reader_.reset();
       this->status_update_wait_credit_ms_ = 0;
       this->set_state_(State::CONNECTING);
@@ -589,6 +613,14 @@ bool MitsubishiCN105::process_rx_packet_(uint8_t type, const uint8_t *payload, s
       return this->process_status_packet_(payload, len);
 
     case PACKET_TYPE_WRITE_SETTINGS_RESPONSE:
+#ifdef USE_MITSUBISHI_CN105_INSTALLER_NUMBER
+      if (this->state_ == State::APPLYING_SETTINGS && this->installer_restore_attempt_ != 0) {
+        if (len != REQUEST_PAYLOAD_LEN)
+          return false;
+        if (payload[0] != 0)
+          ESP_LOGW(TAG, "Climate restore rejected (status 0x%02X)", payload[0]);
+      }
+#endif
       this->set_state_(State::SETTINGS_APPLIED);
       return false;
 
@@ -645,13 +677,14 @@ bool MitsubishiCN105::process_status_packet_(const uint8_t *payload, size_t len)
 void MitsubishiCN105::restore_installer_status_() {
   // The first normal settings response after an installer transaction may report reset settings.
   // Pending climate commands are newer than the snapshot and must not be overwritten.
-  // Consume the snapshot once, even if restoration is rejected by the equipment.
+  // Use the snapshot once. Any resulting write is tracked separately until its reply or a reconnect.
   this->installer_restore_pending_ = false;
   const auto &saved = this->installer_saved_status_;
   const auto restore = [this](PropertyId id, auto before, auto after, auto setter) {
     if (!this->pending_updates_.contains(id) && before != after) {
       (this->*setter)(before);
       if (this->pending_updates_.contains(id)) {
+        this->installer_restore_attempt_ = 1;
         ESP_LOGI(TAG, "Restoring climate property %u after installer transaction", static_cast<unsigned>(id));
       }
     }
@@ -794,6 +827,10 @@ void MitsubishiCN105::apply_settings_() {
     encoder.encode_remote_temperature(this->remote_temperature_half_deg_);
   } else {
     encoder.encode_settings(this->status_);
+#ifdef USE_MITSUBISHI_CN105_INSTALLER_NUMBER
+    if (this->installer_restore_attempt_ != 0)
+      this->installer_restore_payload_ = payload;
+#endif
   }
 
   this->send_packet_(make_packet(PACKET_TYPE_WRITE_SETTINGS_REQUEST, payload));
