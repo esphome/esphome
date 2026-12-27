@@ -251,7 +251,7 @@ void LightState::perform_move(LightCall &call, const LightColorValues &start) {
 }
 
 void LightState::stop_move() {
-  if (!this->moving_ || this->transformer_ == nullptr)
+  if (!this->moving_)
     return;
   // Only the brightness is replayed: a call would renormalise mid-transition RGB
   const LightColorValues shown = this->get_shown_values();

@@ -10,6 +10,8 @@
 #include "esphome/components/light/light_state.h"
 #include "esphome/core/hal.h"
 
+#include "light_move_test_helpers.h"
+
 // move_brightness(), which light.move calls, and stop_move(), which light.stop
 // calls. The trigger tests record N for on_turn_on, F for on_turn_off and S for on_state, as test_light_triggers.cpp
 // does.
@@ -18,31 +20,11 @@ namespace esphome::light::testing {
 
 namespace {
 
-class BrightnessOutput : public LightOutput {
- public:
-  LightTraits get_traits() override {
-    LightTraits traits;
-    traits.set_supported_color_modes({ColorMode::BRIGHTNESS});
-    return traits;
-  }
-  void write_state(LightState *state) override {}
-};
-
 class OnOffOutput : public LightOutput {
  public:
   LightTraits get_traits() override {
     LightTraits traits;
     traits.set_supported_color_modes({ColorMode::ON_OFF});
-    return traits;
-  }
-  void write_state(LightState *state) override {}
-};
-
-class RgbOutput : public LightOutput {
- public:
-  LightTraits get_traits() override {
-    LightTraits traits;
-    traits.set_supported_color_modes({ColorMode::RGB});
     return traits;
   }
   void write_state(LightState *state) override {}
@@ -99,12 +81,6 @@ class CtAndRgbCtOutput : public LightOutput {
   void write_state(LightState *state) override {}
 };
 
-class PublishListener : public LightRemoteValuesListener {
- public:
-  void on_light_remote_values_update() override { this->published++; }
-  int published{0};
-};
-
 // Attaches an on_turn_on, an on_turn_off and an on_state callback that each add their letter to `events`, built like
 // the functions codegen generates for each light
 class Recorder {
@@ -130,26 +106,6 @@ class Recorder {
  protected:
   bool last_on_{false};
 };
-
-void turn_on_at(LightState &state, float brightness) {
-  state.make_call().set_state(true).set_brightness(brightness).set_transition_length(0).perform();
-  state.loop();
-}
-
-// Run loop() until the running transition ends
-void finish(LightState &state) {
-  for (int i = 0; i < 400 && state.is_transitioning(); i++) {
-    delay(5);
-    state.loop();
-  }
-  ASSERT_FALSE(state.is_transitioning());
-}
-
-// Let a transition of 1 s make some progress
-void wait_a_little(LightState &state) {
-  delay(40);
-  state.loop();
-}
 
 // How fast the value changes per ms over a short while
 float rate(LightState &state, const std::function<float()> &value) {
