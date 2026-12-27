@@ -21,6 +21,12 @@ enum class LR1110Error : uint8_t {
   LR1110_ERROR_COMMAND,
 };
 
+enum class LR1110Mode : uint8_t {
+  LR1110_MODE_STANDBY,
+  LR1110_MODE_RX,
+  LR1110_MODE_SLEEP,
+};
+
 class LR1110 final : public Component,
                      public spi::SPIDevice<spi::BIT_ORDER_MSB_FIRST, spi::CLOCK_POLARITY_LOW, spi::CLOCK_PHASE_LEADING,
                                            spi::DATA_RATE_8MHZ> {
@@ -44,7 +50,9 @@ class LR1110 final : public Component,
   void set_sync_word(uint8_t sync_word) { this->sync_word_ = sync_word; }
   void set_pa_power(int8_t power) { this->pa_power_ = power; }
   void set_rx_boosted_gain(bool boosted) { this->rx_boosted_gain_ = boosted; }
-  void set_rx_start(bool rx_start) { this->rx_start_ = rx_start; }
+  void set_rx_start(bool rx_start) {
+    this->mode_ = rx_start ? LR1110Mode::LR1110_MODE_RX : LR1110Mode::LR1110_MODE_STANDBY;
+  }
   void set_tcxo(uint8_t voltage, uint32_t delay_steps) {
     this->tcxo_voltage_ = voltage;
     this->tcxo_delay_steps_ = delay_steps;
@@ -54,12 +62,14 @@ class LR1110 final : public Component,
   // In steps of 1/32768 s
   void set_transmit_timeout(uint32_t steps) { this->transmit_timeout_steps_ = steps; }
 
-  /// Send one packet and wait until it is on the air. The radio then listens again if rx_start is set.
+  /// Send one packet and wait until it is on the air. The radio then listens again if it was receiving,
+  /// and stays in standby if it was asleep.
   LR1110Error transmit_packet(const uint8_t *data, size_t len);
-  void set_mode_rx();
-  void set_mode_standby();
+  // A mode asked for while the radio recovers from an error is set once it works again
+  void set_mode_rx() { this->set_mode_(LR1110Mode::LR1110_MODE_RX); }
+  void set_mode_standby() { this->set_mode_(LR1110Mode::LR1110_MODE_STANDBY); }
   /// Keeps the settings; any later mode change or transmit wakes the radio
-  void set_mode_sleep();
+  void set_mode_sleep() { this->set_mode_(LR1110Mode::LR1110_MODE_SLEEP); }
 
   using PacketCallback = void (*)(const ByteView &, const float &, const float &);
 #ifdef USE_LR1110_PACKET_TRIGGER
@@ -86,11 +96,12 @@ class LR1110 final : public Component,
   uint32_t read_irq_();
   void clear_irq_(uint32_t irq);
   void write_packet_params_(uint8_t length);
+  // Brings the radio into mode_, or starts the recovery if a command fails
   void resume_();
-  // Reads the packet if the interrupts report an intact one
-  bool deliver_packet_(uint32_t irq);
+  // Reads the interrupts and handles them: delivers an intact packet, or restarts after an error
+  void service_irq_();
   void read_packet_();
-  bool mode_change_allowed_();
+  void set_mode_(LR1110Mode mode);
 
   GPIOPin *busy_pin_{nullptr};
   GPIOPin *irq_pin_{nullptr};
@@ -109,9 +120,10 @@ class LR1110 final : public Component,
   uint8_t sync_word_{0};
   uint8_t tcxo_voltage_{0};
   int8_t pa_power_{0};
+  // The mode last asked for
+  LR1110Mode mode_{LR1110Mode::LR1110_MODE_RX};
   bool crc_enable_{false};
   bool rx_boosted_gain_{false};
-  bool rx_start_{true};
   bool command_ok_{true};
   bool asleep_{false};
 };

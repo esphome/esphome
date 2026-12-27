@@ -18,11 +18,14 @@ from esphome.components.lr1110 import (
     low_data_rate,
     rf_switch_params,
     transmit_timeout_steps,
+    validate_irq_pin,
     validate_rf_switch,
     validate_transmit_timeout,
 )
 import esphome.config_validation as cv
+from esphome.const import CONF_IRQ_PIN, CONF_NUMBER, PlatformFramework
 from esphome.types import ConfigType
+from tests.component_tests.types import SetCoreConfigCallable
 
 
 def _config(spreading_factor: int, **changes: int | str) -> ConfigType:
@@ -103,3 +106,24 @@ def test_rf_switch_needs_the_mode_for_sending(
 def test_rf_switch_params(rf_switch: ConfigType, expected: list[int]) -> None:
     """The outputs used, then the levels per mode with an empty 2.4 GHz slot."""
     assert rf_switch_params(rf_switch) == expected
+
+
+def test_irq_pin_gpio16_refused_on_esp8266(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """GPIO16 of the ESP8266 has no interrupt."""
+    set_core_config(PlatformFramework.ESP8266_ARDUINO)
+    with pytest.raises(cv.Invalid, match="GPIO16 has no interrupt"):
+        validate_irq_pin({CONF_IRQ_PIN: {CONF_NUMBER: 16}})
+
+
+@pytest.mark.parametrize(
+    ("platform", "pin"),
+    [(PlatformFramework.ESP8266_ARDUINO, 5), (PlatformFramework.ESP32_IDF, 16)],
+)
+def test_irq_pin_with_an_interrupt_accepted(
+    set_core_config: SetCoreConfigCallable, platform: PlatformFramework, pin: int
+) -> None:
+    set_core_config(platform)
+    config: ConfigType = {CONF_IRQ_PIN: {CONF_NUMBER: pin}}
+    assert validate_irq_pin(config) is config

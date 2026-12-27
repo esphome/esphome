@@ -18,7 +18,14 @@ from esphome.components.const import (
     CONF_TCXO_VOLTAGE,
 )
 import esphome.config_validation as cv
-from esphome.const import CONF_BUSY_PIN, CONF_DATA, CONF_FREQUENCY, CONF_IRQ_PIN
+from esphome.const import (
+    CONF_BUSY_PIN,
+    CONF_DATA,
+    CONF_FREQUENCY,
+    CONF_IRQ_PIN,
+    CONF_NUMBER,
+)
+from esphome.core import CORE
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@venglin"]
@@ -114,6 +121,16 @@ def validate_transmit_timeout(config: ConfigType) -> ConfigType:
     return config
 
 
+def validate_irq_pin(config: ConfigType) -> ConfigType:
+    """The interrupt wakes the loop when a packet has arrived."""
+    if CORE.is_esp8266 and config[CONF_IRQ_PIN][CONF_NUMBER] == 16:
+        raise cv.Invalid(
+            "GPIO16 has no interrupt, which the radio needs on this pin",
+            path=[CONF_IRQ_PIN],
+        )
+    return config
+
+
 def validate_rf_switch(config: ConfigType) -> ConfigType:
     """The switch levels for sending must be given, even if all are low."""
     mode = CONF_TX_HP if config[CONF_PA_POWER] > LOW_POWER_PA_MAX else CONF_TX
@@ -193,6 +210,7 @@ CONFIG_SCHEMA = (
     .extend(spi.spi_device_schema(True, 8e6, "mode0"))
     .add_extra(validate_transmit_timeout)
     .add_extra(validate_rf_switch)
+    .add_extra(validate_irq_pin)
 )
 
 FINAL_VALIDATE_SCHEMA = spi.final_validate_device_schema(

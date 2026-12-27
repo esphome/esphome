@@ -121,10 +121,10 @@ void LR1110::command_(uint16_t opcode, std::span<const uint8_t> params, std::spa
     return;
   this->transfer_byte(opcode >> 8);
   this->transfer_byte(opcode & 0xFF);
-  for (uint8_t byte : params)
-    this->transfer_byte(byte);
-  for (uint8_t byte : data)
-    this->transfer_byte(byte);
+  if (!params.empty())
+    this->write_array(params.data(), params.size());
+  if (!data.empty())
+    this->write_array(data.data(), data.size());
   this->deselect_();
 }
 
@@ -267,12 +267,15 @@ void LR1110::resume_() {
   this->command_(CMD_SET_STANDBY, std::array{STANDBY_RC});
   // Left set, an interrupt would make the next send report a busy radio
   this->clear_irq_(IRQ_ALL);
-  if (this->rx_start_) {
+  if (this->mode_ == LR1110Mode::LR1110_MODE_RX) {
     this->write_packet_params_(LR1110_MAX_PACKET_SIZE);
     // No timeout, and keep listening after a packet
     this->command_(CMD_SET_RX, std::array<uint8_t, 3>{0xFF, 0xFF, 0xFF});
+  } else if (this->mode_ == LR1110Mode::LR1110_MODE_SLEEP) {
+    this->command_(CMD_SET_SLEEP, std::array<uint8_t, 5>{SLEEP_KEEP_CONFIGURATION, 0, 0, 0, 0});
   }
   if (this->status_comm_result(this->command_ok_)) {
+    this->asleep_ = this->mode_ == LR1110Mode::LR1110_MODE_SLEEP;
     this->cancel_interval(RECONFIGURE_INTERVAL_ID);
     return;
   }
@@ -291,9 +294,17 @@ void LR1110::loop() {
     this->disable_loop();
     return;
   }
+  this->service_irq_();
+}
+
+void LR1110::service_irq_() {
+  // A failed read gives no flags and starts the recovery below
   const uint32_t irq = this->read_irq_();
-  if (this->deliver_packet_(irq))
+  // An error that came with the packet is left to the recovery
+  if ((irq & IRQ_RX_DONE) != 0 && (irq & (IRQ_DAMAGED | IRQ_FAILED)) == 0) {
+    this->read_packet_();
     return;
+  }
   if ((irq & IRQ_DAMAGED) != 0) {
     ESP_LOGD(TAG, "Damaged packet dropped");
   }
@@ -305,13 +316,6 @@ void LR1110::loop() {
   // After a header error MeshCore's driver restarts too: the next packets may otherwise be read from the wrong place
   if ((irq & IRQ_HEADER_ERROR) != 0 || !this->command_ok_)
     this->resume_();
-}
-
-bool LR1110::deliver_packet_(uint32_t irq) {
-  if ((irq & IRQ_RX_DONE) == 0 || (irq & IRQ_DAMAGED) != 0)
-    return false;
-  this->read_packet_();
-  return true;
 }
 
 void LR1110::read_packet_() {
@@ -346,8 +350,9 @@ LR1110Error LR1110::transmit_packet(const uint8_t *data, size_t len) {
     result = LR1110Error::LR1110_ERROR_INVALID_LENGTH;
   } else if (!this->usable_()) {
     result = LR1110Error::LR1110_ERROR_NOT_READY;
-  } else if (!this->asleep_ && this->irq_pin_->digital_read()) {
-    // A received packet waits for loop(), and sending would overwrite it
+  } else if (!this->asleep_ && this->wait_while_busy_(this->busy_timeout_ms_()) && this->irq_pin_->digital_read()) {
+    // A received packet waits for loop(), and sending would overwrite it. BUSY first: the radio may still
+    // be lowering the pin after the last clear. If BUSY stays high, the first command reports it.
     result = LR1110Error::LR1110_ERROR_BUSY;
   }
   if (result != LR1110Error::LR1110_ERROR_NONE) {
@@ -355,6 +360,9 @@ LR1110Error LR1110::transmit_packet(const uint8_t *data, size_t len) {
     return result;
   }
 
+  // Sending wakes a sleeping radio, which then stays in standby
+  if (this->mode_ == LR1110Mode::LR1110_MODE_SLEEP)
+    this->mode_ = LR1110Mode::LR1110_MODE_STANDBY;
   this->command_(CMD_SET_STANDBY, std::array{STANDBY_RC});
   this->write_packet_params_(len);
   this->command_(CMD_WRITE_BUFFER, {}, {data, len});
@@ -393,46 +401,17 @@ LR1110Error LR1110::transmit_packet(const uint8_t *data, size_t len) {
   return result;
 }
 
-bool LR1110::mode_change_allowed_() {
+void LR1110::set_mode_(LR1110Mode mode) {
+  // Kept before any check, so that the recovery brings the radio into this mode
+  this->mode_ = mode;
   // A received packet that still waits for loop() would be lost when the interrupts are cleared
-  if (this->usable_() && !this->asleep_ && this->irq_pin_->digital_read()) {
-    this->deliver_packet_(this->read_irq_());
-    // A failed interrupt read must start the recovery, as in loop()
-    if (!this->command_ok_)
-      this->resume_();
-  }
-  if (this->usable_())
-    return true;
-  ESP_LOGW(TAG, "Radio not ready, mode change ignored");
-  return false;
-}
-
-void LR1110::set_mode_rx() {
-  if (!this->mode_change_allowed_())
-    return;
-  this->rx_start_ = true;
-  this->resume_();
-}
-
-void LR1110::set_mode_standby() {
-  if (!this->mode_change_allowed_())
-    return;
-  this->rx_start_ = false;
-  this->resume_();
-}
-
-void LR1110::set_mode_sleep() {
-  if (!this->mode_change_allowed_())
-    return;
-  this->rx_start_ = false;
-  this->command_(CMD_SET_STANDBY, std::array{STANDBY_RC});
-  this->clear_irq_(IRQ_ALL);
-  this->command_(CMD_SET_SLEEP, std::array<uint8_t, 5>{SLEEP_KEEP_CONFIGURATION, 0, 0, 0, 0});
-  if (!this->command_ok_) {
-    this->resume_();
+  if (this->usable_() && !this->asleep_ && this->irq_pin_->digital_read())
+    this->service_irq_();
+  if (!this->usable_()) {
+    ESP_LOGW(TAG, "Radio not ready, mode set once it recovers");
     return;
   }
-  this->asleep_ = true;
+  this->resume_();
 }
 
 void LR1110::on_powerdown() {

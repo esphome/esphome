@@ -13,7 +13,12 @@ static constexpr uint16_t SET_DIO_IRQ_PARAMS = 0x0113;
 static constexpr uint16_t CLEAR_IRQ = 0x0114;
 static constexpr uint16_t GET_RX_BUFFER_STATUS = 0x0203;
 static constexpr uint16_t GET_PACKET_STATUS = 0x0204;
+static constexpr uint16_t SET_SLEEP = 0x011B;
+static constexpr uint16_t SET_STANDBY = 0x011C;
+static constexpr uint16_t SET_RX = 0x0209;
+static constexpr uint32_t RECONFIGURE_INTERVAL_MS = 5000;
 static constexpr uint32_t IRQ_RX_DONE = 1UL << 3;
+static constexpr uint32_t IRQ_COMMAND_ERROR = 1UL << 22;
 static constexpr uint8_t RX_BUFFER_START = 7;
 
 class TestPin : public GPIOPin {
@@ -98,6 +103,8 @@ class RadioHardware {
   std::vector<uint8_t> packet{0x11, 0x22, 0x33};
   uint32_t irq{0};
   uint32_t irq_mask{0};
+  // The last command that set the radio's mode
+  uint16_t last_mode{0};
 
  protected:
   void end_window_() {
@@ -120,6 +127,11 @@ class RadioHardware {
         break;
       case CLEAR_IRQ:
         this->irq &= ~be32(this->window_, 2);
+        break;
+      case SET_SLEEP:
+      case SET_STANDBY:
+      case SET_RX:
+        this->last_mode = opcode;
         break;
       default:
         break;
@@ -186,5 +198,45 @@ TEST_P(LR1110ModeChange, DeliversWaitingPacket) {
 
 INSTANTIATE_TEST_SUITE_P(RxStandbySleep, LR1110ModeChange,
                          ::testing::Values(&LR1110::set_mode_rx, &LR1110::set_mode_standby, &LR1110::set_mode_sleep));
+
+// An error that comes with a packet is not hidden by delivering the packet: the recovery starts
+TEST(LR1110Errors, ErrorWithAPacketStartsTheRecovery) {
+  received.clear();
+  RadioHardware hw;
+  hw.radio.set_on_packet(on_packet);
+  hw.radio.call();
+  ASSERT_FALSE(hw.radio.is_failed());
+  hw.irq = IRQ_RX_DONE | IRQ_COMMAND_ERROR;
+  hw.radio.loop();
+  EXPECT_TRUE(received.empty());
+  EXPECT_TRUE(hw.radio.status_has_warning());
+}
+
+struct RecoveryCase {
+  ModeChange change;
+  uint16_t mode_command;
+};
+
+class LR1110ModeAfterRecovery : public ::testing::TestWithParam<RecoveryCase> {};
+
+// A mode change that finds BUSY stuck is not lost: the recovery sets the mode asked for
+TEST_P(LR1110ModeAfterRecovery, SetsTheRequestedMode) {
+  RadioHardware hw;
+  hw.radio.call();
+  ASSERT_FALSE(hw.radio.is_failed());
+  hw.irq = IRQ_RX_DONE;
+  hw.busy.level = true;
+  (hw.radio.*GetParam().change)();
+  hw.busy.level = false;
+  hw.last_mode = 0;
+  delay(RECONFIGURE_INTERVAL_MS);
+  App.scheduler.call(millis());
+  EXPECT_EQ(hw.last_mode, GetParam().mode_command);
+}
+
+INSTANTIATE_TEST_SUITE_P(RxStandbySleep, LR1110ModeAfterRecovery,
+                         ::testing::Values(RecoveryCase{&LR1110::set_mode_rx, SET_RX},
+                                           RecoveryCase{&LR1110::set_mode_standby, SET_STANDBY},
+                                           RecoveryCase{&LR1110::set_mode_sleep, SET_SLEEP}));
 
 }  // namespace esphome::lr1110::testing
