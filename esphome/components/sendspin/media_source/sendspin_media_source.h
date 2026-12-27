@@ -58,6 +58,8 @@ class SendspinMediaSource final : public SendspinChild,
   /// @brief Called when mute state changes (main loop thread).
   void on_mute_changed(bool muted) override;
 
+  void check_buffer_size_();
+
   sendspin::PlayerRole *player_role_{nullptr};
 
   float cached_volume_{0.0f};
