@@ -168,9 +168,16 @@ TEST_F(ThermostatStartupTest, DefaultCustomPresetIsActedOnAtSetup) {
 
 // Two-point thermostat that starts in cool mode. Each row is one call; the call's targets must win
 // over the high target the cool mode was using.
+// The Eco and Snug targets are closer together than the minimum differential.
 static constexpr ThermostatPresetEntry TWO_POINT_PRESETS[] = {
     {climate::CLIMATE_PRESET_HOME,
      ThermostatClimateTargetTempConfig(NAN, 20.0f, 24.0f, climate::CLIMATE_MODE_HEAT_COOL, nullopt, nullopt)},
+    {climate::CLIMATE_PRESET_ECO,
+     ThermostatClimateTargetTempConfig(NAN, 20.0f, 20.2f, climate::CLIMATE_MODE_HEAT_COOL, nullopt, nullopt)},
+};
+
+static constexpr ThermostatCustomPresetEntry TWO_POINT_CUSTOM_PRESETS[] = {
+    {"Snug", ThermostatClimateTargetTempConfig(NAN, 20.0f, 20.2f, climate::CLIMATE_MODE_HEAT_COOL, nullopt, nullopt)},
 };
 
 struct TwoPointCase {
@@ -194,9 +201,9 @@ static constexpr TwoPointCase TWO_POINT_CASES[] = {
     {"StayCoolLowTarget", 20.0f, 24.0f, nullopt, nullopt, 25.0f, 25.0f, 24.0f},
 };
 
-class ThermostatTwoPointTest : public ::testing::TestWithParam<TwoPointCase> {
+class ThermostatTwoPointBase : public ::testing::Test {
  protected:
-  void SetUp() override {
+  void start_in_cool_(float low, float high) {
     this->thermostat_.set_sensor(&this->sensor_);
     this->thermostat_.set_supports_two_points(true);
     this->thermostat_.set_supports_cool(true);
@@ -210,16 +217,23 @@ class ThermostatTwoPointTest : public ::testing::TestWithParam<TwoPointCase> {
     this->thermostat_.set_use_startup_delay(false);
     this->thermostat_.set_on_boot_restore_from(OnBootRestoreFrom::DEFAULT_PRESET);
     this->thermostat_.set_preset_config(TWO_POINT_PRESETS, std::size(TWO_POINT_PRESETS));
+    this->thermostat_.set_custom_preset_config(TWO_POINT_CUSTOM_PRESETS, std::size(TWO_POINT_CUSTOM_PRESETS));
+    this->thermostat_.set_supported_custom_presets({"Snug"});
     this->sensor_.state = 22.0f;
     this->thermostat_.setup();
     this->thermostat_.mode = climate::CLIMATE_MODE_COOL;
-    this->thermostat_.target_temperature_low = GetParam().start_low;
-    this->thermostat_.target_temperature_high = GetParam().start_high;
+    this->thermostat_.target_temperature_low = low;
+    this->thermostat_.target_temperature_high = high;
     this->thermostat_.refresh();
   }
 
   sensor::Sensor sensor_;
   ThermostatClimate thermostat_;
+};
+
+class ThermostatTwoPointTest : public ThermostatTwoPointBase, public ::testing::WithParamInterface<TwoPointCase> {
+ protected:
+  void SetUp() override { this->start_in_cool_(GetParam().start_low, GetParam().start_high); }
 };
 
 TEST_P(ThermostatTwoPointTest, CallTargetsWin) {
@@ -232,5 +246,37 @@ TEST_P(ThermostatTwoPointTest, CallTargetsWin) {
 
 INSTANTIATE_TEST_SUITE_P(Thermostat, ThermostatTwoPointTest, ::testing::ValuesIn(TWO_POINT_CASES),
                          [](const ::testing::TestParamInfo<TwoPointCase> &info) { return info.param.name; });
+
+// A preset that switches from cool to heat-cool mode: its targets are checked against the
+// heat-cool mode it selects, so the high target moves up and the preset's low target is kept.
+struct TwoPointPresetCase {
+  const char *name;
+  const char *preset;
+  float expected_low;
+  float expected_high;
+};
+
+static constexpr TwoPointPresetCase TWO_POINT_PRESET_CASES[] = {
+    {"StandardPreset", "Eco", 20.0f, 20.5f},
+    {"CustomPreset", "Snug", 20.0f, 20.5f},
+};
+
+class ThermostatTwoPointPresetTest : public ThermostatTwoPointBase,
+                                     public ::testing::WithParamInterface<TwoPointPresetCase> {
+ protected:
+  void SetUp() override { this->start_in_cool_(20.0f, 24.0f); }
+};
+
+TEST_P(ThermostatTwoPointPresetTest, PresetTargetsCheckedForPresetMode) {
+  const TwoPointPresetCase &c = GetParam();
+  this->thermostat_.make_call().set_preset(c.preset).perform();
+
+  EXPECT_EQ(this->thermostat_.mode, climate::CLIMATE_MODE_HEAT_COOL);
+  EXPECT_FLOAT_EQ(this->thermostat_.target_temperature_low, c.expected_low);
+  EXPECT_FLOAT_EQ(this->thermostat_.target_temperature_high, c.expected_high);
+}
+
+INSTANTIATE_TEST_SUITE_P(Thermostat, ThermostatTwoPointPresetTest, ::testing::ValuesIn(TWO_POINT_PRESET_CASES),
+                         [](const ::testing::TestParamInfo<TwoPointPresetCase> &info) { return info.param.name; });
 
 }  // namespace esphome::thermostat::testing

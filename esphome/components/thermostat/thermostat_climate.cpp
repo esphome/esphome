@@ -221,13 +221,16 @@ void ThermostatClimate::validate_target_humidity() {
 
 void ThermostatClimate::control(const climate::ClimateCall &call) {
   bool target_temperature_high_changed = false;
+  // the mode the current targets were set for; a preset applied by this call sets them for its own mode
+  climate::ClimateMode targets_mode = this->prev_mode_;
 
 #ifdef USE_THERMOSTAT_PRESETS
   auto preset = call.get_preset();
   if (preset.has_value()) {
     // setup_complete_ blocks modifying/resetting the temps immediately after boot
     if (this->setup_complete_) {
-      this->change_preset_(*preset);
+      if (this->change_preset_(*preset))
+        targets_mode = this->mode;
     } else {
       this->preset = preset;
     }
@@ -235,7 +238,8 @@ void ThermostatClimate::control(const climate::ClimateCall &call) {
   if (call.has_custom_preset()) {
     // setup_complete_ blocks modifying/resetting the temps immediately after boot
     if (this->setup_complete_) {
-      this->change_custom_preset_(call.get_custom_preset());
+      if (this->change_custom_preset_(call.get_custom_preset()))
+        targets_mode = this->mode;
     } else {
       // Use the base class method which handles pointer lookup internally
       this->set_custom_preset_(call.get_custom_preset());
@@ -267,9 +271,8 @@ void ThermostatClimate::control(const climate::ClimateCall &call) {
     }
     // ensure the two set points are valid and adjust one of them if necessary; a requested low target
     // wins over keeping the high target that cool mode was using
-    this->validate_target_temperatures(
-        target_temperature_high_changed ||
-        (!target_temp_low.has_value() && this->prev_mode_ == climate::CLIMATE_MODE_COOL));
+    this->validate_target_temperatures(target_temperature_high_changed ||
+                                       (!target_temp_low.has_value() && targets_mode == climate::CLIMATE_MODE_COOL));
   } else {
     auto target_temp = call.get_target_temperature();
     if (target_temp.has_value()) {
