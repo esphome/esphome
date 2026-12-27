@@ -4,11 +4,12 @@ import pytest
 
 from esphome import config_validation as cv
 from esphome.components import i2s_audio
-from esphome.components.esp32 import KEY_VARIANT
+from esphome.components.esp32 import KEY_ENGINEERING_SAMPLE, KEY_VARIANT
 from esphome.components.esp32.const import (
     VARIANT_ESP32,
     VARIANT_ESP32C3,
     VARIANT_ESP32H2,
+    VARIANT_ESP32P4,
     VARIANT_ESP32S2,
     VARIANT_ESP32S3,
     VARIANT_ESP32S31,
@@ -28,11 +29,17 @@ CONF_FULL_DUPLEX = i2s_audio.CONF_FULL_DUPLEX
 
 
 def _set_variant(
-    set_core_config: SetCoreConfigCallable, variant: str, buses: int
+    set_core_config: SetCoreConfigCallable,
+    variant: str,
+    buses: int,
+    engineering_sample: bool = False,
 ) -> None:
     set_core_config(
         PlatformFramework.ESP32_IDF,
-        platform_data={KEY_VARIANT: variant},
+        platform_data={
+            KEY_VARIANT: variant,
+            KEY_ENGINEERING_SAMPLE: engineering_sample,
+        },
         full_config={
             i2s_audio.DOMAIN: [
                 {CONF_ID: ID(f"bus_{n}"), CONF_FULL_DUPLEX: False} for n in range(buses)
@@ -108,5 +115,31 @@ def test_primary_max_sample_rate_follows_the_clock(
     max_sample_rate: int,
 ) -> None:
     _set_variant(set_core_config, variant, buses=1)
+    config = {CONF_USE_APLL: use_apll, CONF_MCLK_MULTIPLE: mclk_multiple}
+    assert speaker._max_primary_sample_rate(config) == max_sample_rate
+
+
+@pytest.mark.parametrize(
+    ("engineering_sample", "use_apll", "mclk_multiple", "max_sample_rate"),
+    [
+        # Production silicon (rev3) clocks I2S from the 160 MHz PLL
+        pytest.param(False, False, 256, 192000, id="rev3-256"),
+        pytest.param(False, False, 512, 157035, id="rev3-512"),
+        # Engineering samples (pre-rev3) fall back to the 40 MHz crystal
+        pytest.param(True, False, 256, 78517, id="es-256"),
+        pytest.param(True, False, 512, 39258, id="es-512"),
+        # The APLL is there on both
+        pytest.param(True, True, 256, 192000, id="es-apll-256"),
+        pytest.param(True, True, 512, 122070, id="es-apll-512"),
+    ],
+)
+def test_esp32p4_max_sample_rate_follows_the_silicon(
+    set_core_config: SetCoreConfigCallable,
+    engineering_sample: bool,
+    use_apll: bool,
+    mclk_multiple: int,
+    max_sample_rate: int,
+) -> None:
+    _set_variant(set_core_config, VARIANT_ESP32P4, 1, engineering_sample)
     config = {CONF_USE_APLL: use_apll, CONF_MCLK_MULTIPLE: mclk_multiple}
     assert speaker._max_primary_sample_rate(config) == max_sample_rate

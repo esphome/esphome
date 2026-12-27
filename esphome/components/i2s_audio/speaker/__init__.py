@@ -109,12 +109,13 @@ def _set_num_channels_from_config(config: ConfigType) -> ConfigType:
 
 # The variants whose I2S can run from the APLL; elsewhere use_apll is ignored (see get_clock_source_)
 _APLL_VARIANTS = (VARIANT_ESP32, VARIANT_ESP32S2, VARIANT_ESP32P4, VARIANT_ESP32S31)
+_XTAL_HZ = 40_000_000
 # The default I2S source clock where it is not 160 MHz: the 96 MHz PLL, or the 40 MHz crystal on the ESP32-S31
 _DEFAULT_SOURCE_HZ = {
     VARIANT_ESP32H2: 96_000_000,
     VARIANT_ESP32H4: 96_000_000,
     VARIANT_ESP32H21: 96_000_000,
-    VARIANT_ESP32S31: 40_000_000,
+    VARIANT_ESP32S31: _XTAL_HZ,
 }
 _APLL_MAX_HZ = 125_000_000
 
@@ -123,15 +124,19 @@ def _max_primary_sample_rate(config: ConfigType) -> int:
     """The highest sample rate up to 192 kHz that ESP-IDF can clock with the configured mclk_multiple.
 
     MCLK is the sample rate times mclk_multiple. ESP-IDF needs the source clock above 1.99 times MCLK, and runs the
-    APLL at twice MCLK, up to 125 MHz. ESP32-P4 is taken to be production silicon (rev3), whose source clock
-    is 160 MHz; engineering samples (pre-rev3) default to the 40 MHz crystal, so their real limit is lower.
+    APLL at twice MCLK, up to 125 MHz. ESP32-P4 engineering samples (pre-rev3) have no 160 MHz PLL for I2S, so
+    without the APLL they run from the 40 MHz crystal.
     """
     variant = esp32.get_esp32_variant()
     multiple = config[CONF_MCLK_MULTIPLE]
     if config[CONF_USE_APLL] and variant in _APLL_VARIANTS:
         limit = _APLL_MAX_HZ // (2 * multiple)
     else:
-        source_hz = _DEFAULT_SOURCE_HZ.get(variant, 160_000_000)
+        source_hz = (
+            _XTAL_HZ
+            if variant == VARIANT_ESP32P4 and esp32.is_engineering_sample()
+            else _DEFAULT_SOURCE_HZ.get(variant, 160_000_000)
+        )
         limit = math.ceil(source_hz / (1.99 * multiple)) - 1
     return min(192000, limit)
 

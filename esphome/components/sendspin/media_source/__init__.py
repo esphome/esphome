@@ -7,6 +7,7 @@ import esphome.config_validation as cv
 from esphome.const import (
     CONF_BITS_PER_SAMPLE,
     CONF_BUFFER_SIZE,
+    CONF_ID,
     CONF_SAMPLE_RATE,
     CONF_TASK_STACK_IN_PSRAM,
 )
@@ -114,6 +115,10 @@ def _resolve_codecs(config: ConfigType) -> ConfigType:
 
 def _register(config: ConfigType) -> ConfigType:
     request_controller_support()
+    media_source.register_advertised_formats(
+        config[CONF_ID],
+        [(f[CONF_SAMPLE_RATE], f[CONF_BITS_PER_SAMPLE]) for f in config[CONF_FORMATS]],
+    )
     register_player_config(
         {
             CONF_CODECS: config[CONF_CODECS],
