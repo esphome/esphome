@@ -63,6 +63,7 @@ void ST25R::update() {
     return;
 
   this->enable_loop();
+  this->transfers_ok_ = true;
   // The field was off between scans, so every tag in range restarts in the IDLE state and
   // answers the WUPA; a tag left on the reader is found again without needing a HLTA first.
   this->write_register(ST25R_REG_OP_CONTROL, 0xC8);  // en=1, rx_en=1, tx_en=1
@@ -86,6 +87,10 @@ void ST25R::loop() {
     this->read_register(ST25R_REG_IRQ_ERROR);
   } else {
     this->irq_status_ = 0;
+  }
+  if (!this->transfers_ok_) {
+    this->finish_scan_();
+    return;
   }
   this->process_state_();
 }
@@ -125,7 +130,7 @@ bool ST25R::transceive_ex_(const uint8_t *data, size_t len, uint8_t *resp, uint8
   resp_len = 0;
   bool tx_done = false;
 
-  while (millis() - start < timeout_ms) {
+  while (this->transfers_ok_ && millis() - start < timeout_ms) {
     uint8_t irq = this->read_register(ST25R_REG_IRQ_MAIN);
     this->irq_status_ = irq;
 
@@ -139,15 +144,15 @@ bool ST25R::transceive_ex_(const uint8_t *data, size_t len, uint8_t *resp, uint8
         this->read_fifo(resp + resp_len, to_read);
         resp_len += to_read;
         if (resp_len >= resp_cap)
-          return true;
+          break;
         start = millis();
       }
       if (irq & IRQ_RXE)
-        return resp_len > 0;
+        break;
     }
     delay(1);
   }
-  return resp_len > 0;
+  return this->transfers_ok_ && resp_len > 0;
 }
 
 void ST25R::process_state_() {
@@ -267,6 +272,7 @@ void ST25R::finish_scan_() {
   this->write_register(ST25R_REG_OP_CONTROL, 0x80);  // en=1: field off until the next scan
   this->state_ = STATE_IDLE;
   this->irq_status_ = 0;
+  this->status_comm_result(this->transfers_ok_);
   this->finalize_scan_();
   this->disable_loop();
 }
@@ -356,7 +362,7 @@ bool ST25R::reset_chip_() {
 
   this->field_on_();
   delay(10);
-  return true;
+  return this->transfers_ok_;
 }
 
 void ST25R::send_anticol_frame_() {

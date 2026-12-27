@@ -101,6 +101,14 @@ class ST25R : public PollingComponent, public nfc::Nfcc {
   virtual void write_fifo(const uint8_t *data, size_t len) = 0;
   virtual void read_fifo(uint8_t *data, size_t len) = 0;
 
+  /// A transport that can detect failed transfers reports each result here; returns `ok`.
+  /// One failure ends the current scan without a tag, or fails setup().
+  bool check_transfer_(bool ok) {
+    if (!ok)
+      this->transfers_ok_ = false;
+    return this->status_comm_check(ok);
+  }
+
   bool reset_chip_();
   void pulse_reset_();
   void clear_irqs_();
@@ -137,6 +145,7 @@ class ST25R : public PollingComponent, public nfc::Nfcc {
   uint8_t irq_status_{0};
   uint8_t cascade_level_{0};
   bool tag_found_this_scan_{false};
+  bool transfers_ok_{true};
   volatile bool irq_fired_{false};
 
   LazyCallbackManager<void(const std::string &, const nfc::NfcTag &)> on_tag_callback_;
