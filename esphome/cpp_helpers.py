@@ -559,7 +559,8 @@ class EntityListeners:
     ) -> None:
         """Run ``call`` (built with ``parent_ref`` and ``param()``) or ``method=(obj, Class, "name")``.
 
-        A ``follower`` runs after every other listener of the entity, as one added in ``setup()`` would.
+        ``method`` must be public. A ``follower`` runs after the non-followers, in registration order; callbacks
+        added at run time come after all of these.
         """
         if (call is None) == (method is None):
             raise ValueError(f"{self!r}: give one of call and method")
