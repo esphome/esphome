@@ -29,6 +29,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
             "toto",
             "pronto",
             "denon",
+            "dish",
             "byronsx",
         ):
             request_protocol(protocol)
