@@ -97,7 +97,7 @@ async def _rp2_register(backend: cg.MockObj, config: ConfigType) -> None:
     from esphome.components import ota
 
     # The backend drops its link when an OTA starts (esp32 tracker parity).
-    ota.request_ota_state_listeners()
+    ota.request_ota_global_state_listener()
     # More than one backend outgrows the prebuilt BTstack pools: swap them for
     # the ESPHOME_BLE_GATT_CLIENT_COUNT-sized ones in rp2040_ble's
     # btstack_memory.cpp. Keyed to backend registrations (the same event that
@@ -123,8 +123,6 @@ class _PlatformBackend:
     register: Callable[[cg.MockObj, ConfigType], Awaitable[None]]
     # Selects the backend's alias-ladder arm (order-independent arms).
     define: str
-    # The backend's on-demand materializer gate, when it has one.
-    materializer_define: str | None = None
 
 
 # The single registry of platforms with a GATT client backend; a platform
@@ -136,7 +134,6 @@ _PLATFORM_BACKENDS: dict[str, _PlatformBackend] = {
         _esp32_schema_fragment,
         _esp32_register,
         "USE_BLE_GATT_BACKEND_BLUEDROID",
-        materializer_define="USE_BLUEDROID_GATT_SERVICE_TABLE",
     ),
     PLATFORM_RP2: _PlatformBackend(
         RP2GattClient, _rp2_schema_fragment, _rp2_register, "USE_BLE_GATT_BACKEND_RP2"
@@ -216,13 +213,13 @@ def consume_gatt_slot(
     return validator
 
 
-def _validate_slot_totals(config: ConfigType) -> ConfigType:
+def _validate_slot_totals(config: ConfigType) -> None:
     # Skipped in testing mode so grouped component builds can co-exist
     # (mirrors esp32_ble.validate_connection_slots).
     if CORE.testing_mode:
-        return config
+        return
     if CORE.target_platform in _STACK_BUDGETS:
-        return config
+        return
     if (cap := HUB_MAX_CONNECTIONS.get(CORE.target_platform)) is None:
         # Any backend platform without a stack budget must carry a cap here
         # or fail loudly, never fail open.
@@ -231,45 +228,33 @@ def _validate_slot_totals(config: ConfigType) -> ConfigType:
                 f"{CORE.target_platform} has a GATT backend but no slot cap "
                 "in HUB_MAX_CONNECTIONS"
             )
-        return config
+        return
     claimed = _get_data().slot_consumers
     if len(claimed) > cap:
         raise cv.Invalid(
             f"{CORE.target_platform} supports at most {cap} GATT client "
             f"connection(s); {len(claimed)} requested by: {', '.join(claimed)}"
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _validate_slot_totals
 
 
-async def new_gatt_backend(
-    config: ConfigType, *, service_table: bool = True
-) -> cg.MockObj:
+async def new_gatt_backend(config: ConfigType) -> cg.MockObj:
     """Instantiate the backend declared by gatt_client_schema() and register
     it with its platform stack. The connection slot is claimed at validation
     (the consume_gatt_slot validators), not here.
-
-    service_table is honored by the Bluedroid backend only: forward
-    scaffolding for the first esp32 direct consumer, load-bearing on no
-    current build (rp2 ignores the define and always materializes - its
-    proxy hub streams through get_service_table(), so it must keep the
-    materializer regardless of the flag).
     """
     from esphome.components import ble_device_base
 
     entry = _backend_entry()
     ble_device_base.request_gatt_client()
     cg.add_define(entry.define)
-    if service_table and entry.materializer_define is not None:
-        cg.add_define(entry.materializer_define)
-    backend = cg.new_Pvariable(config[CONF_BACKEND_ID])
     # The backend is the slot's real Component: component keys from the
     # connection entry (setup_priority, ...) apply to it. Consumers whose own
     # schema carries keys that register_component would misapply to the
     # backend (e.g. a polling interval) must not put them in this config.
-    await cg.register_component(backend, config)
+    backend = await cg.new_component(config, id_key=CONF_BACKEND_ID)
     await entry.register(backend, config)
     return backend
 
@@ -278,7 +263,6 @@ async def new_gatt_backend(
 # list (this module cannot import bluetooth_proxy to derive it).
 SOURCE_FILE_FRAMEWORKS: dict[str, set[PlatformFramework]] = {
     "bluetooth_connection_bluedroid.cpp": frameworks_for_platforms([PLATFORM_ESP32]),
-    "gatt_service_table_bluedroid.cpp": frameworks_for_platforms([PLATFORM_ESP32]),
     # Every hub platform the proxy admits (the file compiles empty where
     # USE_BLE_GATT_CLIENT is not defined), so a platform gaining a backend
     # cannot hit a missing-symbol trap here.

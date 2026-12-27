@@ -26,7 +26,8 @@ namespace esphome {
  *
  * A StringRef may carry a null pointer while its length is zero (the generated api messages start their encode only
  * string fields that way). Every member treats that as the empty string: the iterators form an empty range, and
- * c_str() and byte() return the null pointer, so callers that print or copy through those must check empty() first.
+ * c_str(), data() and byte() return the null pointer, so callers that print or copy through those must check empty()
+ * first.
  */
 class StringRef {
  public:
@@ -76,10 +77,14 @@ class StringRef {
   const_reverse_iterator crend() const { return const_reverse_iterator{base_}; }
 
   constexpr const char *c_str() const { return base_; }
+  constexpr const char *data() const { return base_; }
   constexpr size_type size() const { return len_; }
   constexpr size_type length() const { return len_; }
   constexpr bool empty() const { return len_ == 0; }
   constexpr const_reference operator[](size_type pos) const { return *(base_ + pos); }
+  /// Undefined on an empty view, as for std::string
+  constexpr const_reference front() const { return *base_; }
+  constexpr const_reference back() const { return *(base_ + len_ - 1); }
 
   /// True if the view begins with the given prefix (std::string::starts_with-like)
   bool starts_with(const StringRef &prefix) const {

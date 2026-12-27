@@ -157,10 +157,15 @@ APPLY_ENTITY = ApplyEntity(ApplyButton, ((ButtonPtr, "entity"),))
 
 
 def sub_buttons(
-    config: ConfigType, *, parent: MockObj | ID | None = None
+    config: ConfigType,
+    *,
+    parent: MockObj | ID | None = None,
+    hub: MockObj | ID | None = None,
 ) -> SubEntities:
     """Return a SubEntities bound to new_button; ``apply`` statements can use ``entity``."""
-    return SubEntities(new_button, config, parent, APPLY_ENTITY)
+    return SubEntities(
+        new_button, config, parent, APPLY_ENTITY, hub=hub, domain="button"
+    )
 
 
 BUTTON_PRESS_SCHEMA = maybe_simple_id(

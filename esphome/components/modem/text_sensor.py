@@ -36,12 +36,11 @@ def _validate_network_type_model(hub: ConfigType) -> ConfigType:
     return hub
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     if CONF_NETWORK_TYPE in config:
         fv.id_declaration_match_schema(_validate_network_type_model)(
             config[CONF_MODEM_ID]
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
@@ -49,11 +48,11 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_MODEM_ID])
-    texts = text_sensor.sub_text_sensors(config)
-    if await texts(CONF_URC, hub.set_urc_text_sensor) is not None:
+    texts = text_sensor.sub_text_sensors(config, hub=hub)
+    if await texts(CONF_URC) is not None:
         cg.add_define("USE_MODEM_URC")
         cg.add_define("USE_LINE_READER")
         add_idf_sdkconfig_option("CONFIG_ESP_MODEM_URC_HANDLER", True)
-    if await texts(CONF_NETWORK_TYPE, hub.set_network_type_text_sensor) is not None:
+    if await texts(CONF_NETWORK_TYPE) is not None:
         cg.add_define("USE_MODEM_NETWORK_TYPE")
         request_polling(hub)

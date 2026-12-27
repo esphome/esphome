@@ -25,7 +25,7 @@
 #include "esphome/core/helpers.h"
 
 #include <cstdint>
-#include <functional>
+#include <utility>
 
 namespace esphome::ble_client {
 
@@ -43,6 +43,7 @@ class BLEClient : public Component,
     backend->set_listener(this);
   }
   void set_address(uint64_t address);
+  uint64_t get_address() const { return this->address_; }
   void set_auto_connect(bool auto_connect) { this->auto_connect_ = auto_connect; }
   void set_enabled(bool enabled);
   const char *address_str() const { return this->address_str_; }
@@ -53,8 +54,12 @@ class BLEClient : public Component,
 
   // An accepted teardown already owns the link: the pending report cannot be
   // a connect. state_ stays put so that report still fires on_disconnect.
-  bool connected() const { return this->state_ == State::CONNECTED && !this->cancel_requested_; }
-  bool idle() const { return this->state_ == State::IDLE; }
+  bool connected() const { return this->state_ == State::STATE_CONNECTED && !this->cancel_requested_; }
+  bool idle() const { return this->state_ == State::STATE_IDLE; }
+
+  /// Valid only during on_connected().
+  GattCharacteristicRef find_gatt_characteristic(const ble_device_base::ESPBTUUID &service,
+                                                 const ble_device_base::ESPBTUUID &chr);
 
   /// Action-initiated connect (no sighting needed; uses the last captured
   /// address type, public until a sighting arrives). No-op unless idle.
@@ -64,7 +69,7 @@ class BLEClient : public Component,
   /// Legacy-named deferral used by the automation twins: neutral listener
   /// callbacks run inside the backend's event drain, so automation chain
   /// continuations must leave that stack first.
-  void run_later(std::function<void()> &&f) { this->defer(std::move(f)); }  // NOLINT
+  template<typename F> void run_later(F &&f) { this->defer(std::forward<F>(f)); }  // NOLINT
 
   // Backend ops for nodes and actions - the frozen node-facing surface.
   // Only write_characteristic has an in-tree caller; subscribing means
@@ -110,7 +115,7 @@ class BLEClient : public Component,
   void on_pairing_result(int status) override;
 
  protected:
-  enum class State : uint8_t { IDLE, CONNECTING, DISCOVERING, CONNECTED };
+  enum class State : uint8_t { STATE_IDLE, STATE_CONNECTING, STATE_DISCOVERING, STATE_CONNECTED };
 
   void attempt_connect_();
 
@@ -136,7 +141,7 @@ class BLEClient : public Component,
   char address_str_[MAC_ADDRESS_PRETTY_BUFFER_SIZE]{};
 
   // Group 6: 1-byte types
-  State state_{State::IDLE};
+  State state_{State::STATE_IDLE};
   uint8_t address_type_{0};  // BLE_ADDR_TYPE_*, captured from the sighting
   // Distinguishes a captured public type from the never-sighted default.
   bool address_type_known_{false};

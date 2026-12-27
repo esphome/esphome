@@ -4,7 +4,8 @@ import esphome.config_validation as cv
 from esphome.const import CONF_MODEL, ICON_ARROW_EXPAND_VERTICAL
 from esphome.types import ConfigType
 
-CODEOWNERS = ["@Mafus1"]
+from . import DOMAIN
+
 DEPENDENCIES = ["uart"]
 
 jsn_sr04t_ns = cg.esphome_ns.namespace("jsn_sr04t")
@@ -31,7 +32,7 @@ CONFIG_SCHEMA = (
 )
 
 FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
-    "jsn_sr04t",
+    DOMAIN,
     baud_rate=9600,
     require_tx=True,
     require_rx=True,

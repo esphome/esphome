@@ -10,7 +10,7 @@ ESPHOME_LOG_TAG(TAG, "am43");
 
 void Am43::dump_config() {
   ESP_LOGCONFIG(TAG, "AM43");
-  LOG_SENSOR(" ", "Battery", this->battery_sensor_);
+  LOG_SENSOR(" ", "Battery", this->battery_level_sensor_);
   LOG_SENSOR(" ", "Illuminance", this->illuminance_sensor_);
 }
 
@@ -18,7 +18,7 @@ void Am43::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_i
   switch (event) {
     case ESP_GATTC_DISCONNECT_EVT: {
       this->node_state = espbt::ClientState::IDLE;
-      PUBLISH_STATE(this->battery_sensor_, NAN);
+      PUBLISH_STATE(this->battery_level_sensor_, NAN);
       PUBLISH_STATE(this->illuminance_sensor_, NAN);
       break;
     }
@@ -44,8 +44,9 @@ void Am43::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_i
       Am43Decoder decoder;
       decoder.decode(param->notify.value, param->notify.value_len);
 
-      if (this->battery_sensor_ != nullptr && decoder.has_battery_level() && this->battery_update_.allow(millis())) {
-        this->battery_sensor_->publish_state(decoder.battery_level_);
+      if (this->battery_level_sensor_ != nullptr && decoder.has_battery_level() &&
+          this->battery_update_.allow(millis())) {
+        this->battery_level_sensor_->publish_state(decoder.battery_level_);
       }
 
       if (this->illuminance_sensor_ != nullptr && decoder.has_light_level()) {
@@ -70,7 +71,7 @@ void Am43::update() {
     return;
   }
   if (this->current_sensor_ == 0) {
-    if (this->battery_sensor_ != nullptr)
+    if (this->battery_level_sensor_ != nullptr)
       this->write_packet_(Am43Encoder::get_battery_level_request());
     this->current_sensor_++;
   }

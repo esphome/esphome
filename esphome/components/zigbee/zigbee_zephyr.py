@@ -5,13 +5,7 @@ import esphome.codegen as cg
 from esphome.components.const import CONF_MANUFACTURER
 from esphome.components.zephyr import zephyr_add_prj_conf
 import esphome.config_validation as cv
-from esphome.const import (
-    CONF_ID,
-    CONF_MODEL,
-    CONF_NAME,
-    CONF_UNIT_OF_MEASUREMENT,
-    CONF_VERSION,
-)
+from esphome.const import CONF_MODEL, CONF_NAME, CONF_UNIT_OF_MEASUREMENT, CONF_VERSION
 from esphome.core import CORE, CoroPriority, coroutine_with_priority
 from esphome.cpp_generator import (
     AssignmentExpression,
@@ -132,9 +126,7 @@ async def zephyr_to_code(config: ConfigType) -> "MockObj":
     # attribute lists before they're declared.
     await _attr_to_code(config)
 
-    var = cg.new_Pvariable(config[CONF_ID])
-
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     CORE.add_job(_ctx_to_code, config)
 

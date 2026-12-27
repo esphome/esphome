@@ -51,7 +51,6 @@ async def to_code(config: ConfigType) -> None:
     # Option lists follow the order of the C++ enums and tables; the hub maps by index
     await selects(
         CONF_BAUD_RATE,
-        hub.set_baud_rate_select,
         options=[
             "9600",
             "19200",
@@ -67,7 +66,6 @@ async def to_code(config: ConfigType) -> None:
     )
     await selects(
         CONF_DISTANCE_RESOLUTION,
-        hub.set_distance_resolution_select,
         options=["0.2m", "0.5m", "0.75m"],
         apply=(
             "set_distance_resolution(static_cast<ld2412::DistanceResolution>("
@@ -77,7 +75,6 @@ async def to_code(config: ConfigType) -> None:
     )
     await selects(
         CONF_LIGHT_FUNCTION,
-        hub.set_light_function_select,
         options=["off", "below", "above"],
         apply="set_light_out_control()",
         publish="before",
@@ -85,7 +82,6 @@ async def to_code(config: ConfigType) -> None:
     # The pin level travels in the basic configuration command, not the light control one
     await selects(
         CONF_OUT_PIN_LEVEL,
-        hub.set_out_pin_level_select,
         options=["low", "high"],
         apply="set_basic_config()",
         publish="before",

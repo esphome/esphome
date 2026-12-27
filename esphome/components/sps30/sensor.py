@@ -102,17 +102,18 @@ CONFIG_SCHEMA = (
 async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_PM_1_0, var.set_pm_1_0_sensor)
-    await sensors(CONF_PM_2_5, var.set_pm_2_5_sensor)
-    await sensors(CONF_PM_4_0, var.set_pm_4_0_sensor)
-    await sensors(CONF_PM_10_0, var.set_pm_10_0_sensor)
-    await sensors(CONF_PMC_0_5, var.set_pmc_0_5_sensor)
-    await sensors(CONF_PMC_1_0, var.set_pmc_1_0_sensor)
-    await sensors(CONF_PMC_2_5, var.set_pmc_2_5_sensor)
-    await sensors(CONF_PMC_4_0, var.set_pmc_4_0_sensor)
-    await sensors(CONF_PMC_10_0, var.set_pmc_10_0_sensor)
-    await sensors(CONF_PM_SIZE, var.set_pm_size_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_PM_1_0,
+        CONF_PM_2_5,
+        CONF_PM_4_0,
+        CONF_PM_10_0,
+        CONF_PMC_0_5,
+        CONF_PMC_1_0,
+        CONF_PMC_2_5,
+        CONF_PMC_4_0,
+        CONF_PMC_10_0,
+        CONF_PM_SIZE,
+    )
 
     cg.add_optional(
         var.set_auto_cleaning_interval, config.get(CONF_AUTO_CLEANING_INTERVAL)

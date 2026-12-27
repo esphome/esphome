@@ -92,7 +92,7 @@ def _validate_alarm_config(config: ConfigType) -> ConfigType:
     return config
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     if (
         any(k in config for k in _EVIN_KEYS)
         and not config.get(CONF_EVENT_ENABLED)
@@ -105,7 +105,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
         raise cv.Invalid(
             "EVIN settings require event_enabled: true or an RX8111 text sensor"
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
@@ -144,9 +143,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_ON_EVENT): automation.validate_automation({}),
             cv.Optional(CONF_ON_TIMER): automation.validate_automation({}),
             # Below 500 ms a scheduler interval costs more than it saves
-            cv.Optional(CONF_EVENT_POLL_INTERVAL, default="1s"): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(min=cv.TimePeriod(milliseconds=500)),
+            cv.Optional(CONF_EVENT_POLL_INTERVAL, default="1s"): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="500ms"
             ),
         }
     ).extend(i2c.i2c_device_schema(0x32)),

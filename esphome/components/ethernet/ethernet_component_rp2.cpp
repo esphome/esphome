@@ -9,6 +9,8 @@
 #include "esphome/components/rp2/gpio.h"
 
 #include <SPI.h>
+#include <memory>
+#include <new>
 #include <lwip/dns.h>
 #include <lwip/netif.h>
 
@@ -42,28 +44,22 @@ void EthernetComponent::setup() {
   }
 #endif
 
-  // Create the Ethernet device instance
-#if defined(USE_ETHERNET_W5500)
-  this->eth_ = new Wiznet5500lwIP(this->cs_pin_, SPI, this->interrupt_pin_);  // NOLINT
-#elif defined(USE_ETHERNET_W5100)
-  this->eth_ = new Wiznet5100lwIP(this->cs_pin_, SPI, this->interrupt_pin_);  // NOLINT
-#elif defined(USE_ETHERNET_W6100)
-  this->eth_ = new Wiznet6100lwIP(this->cs_pin_, SPI, this->interrupt_pin_);  // NOLINT
-#elif defined(USE_ETHERNET_W6300)
-  this->eth_ = new Wiznet6300lwIPFixed(this->cs_pin_, SPI, this->interrupt_pin_);  // NOLINT
-#elif defined(USE_ETHERNET_ENC28J60)
-  this->eth_ = new ENC28J60lwIP(this->cs_pin_, SPI, this->interrupt_pin_);  // NOLINT
-#elif defined(USE_ETHERNET_USB)
-  this->eth_ = new NCMEthernetlwIP();  // NOLINT
+  // arduino-pico 6.5.0 deletes LwipIntfDev's operator new, so the device lives in static storage
+  alignas(Device) static uint8_t storage[sizeof(Device)];
+#ifdef USE_ETHERNET_USB
+  this->eth_ = ::new (storage) Device();
+#else
+  this->eth_ = ::new (storage) Device(this->cs_pin_, SPI, this->interrupt_pin_);
 #endif
 
   // Set hostname before begin() so the LWIP netif gets it
   this->eth_->hostname(App.get_name().c_str());
 
   // Configure static IP (must be done before begin())
-#ifdef USE_ETHERNET_MANUAL_IP
-  {
-    const ManualIP manual_ip = load_manual_ip();
+#if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_MANUAL_IP_SETTER)
+  bool use_manual_ip;
+  const ManualIP manual_ip = this->get_manual_ip_(use_manual_ip);
+  if (use_manual_ip) {
     this->eth_->config(IPAddress(manual_ip.static_ip), IPAddress(manual_ip.gateway), IPAddress(manual_ip.subnet),
                        IPAddress(manual_ip.dns1), IPAddress(manual_ip.dns2));
   }
@@ -79,7 +75,7 @@ void EthernetComponent::setup() {
 
   if (!success) {
     ESP_LOGE(TAG, "Failed to initialize Ethernet");
-    delete this->eth_;  // NOLINT(cppcoreguidelines-owning-memory)
+    std::destroy_at(this->eth_);
     this->eth_ = nullptr;
     this->mark_failed();
     return;
@@ -159,7 +155,9 @@ void EthernetComponent::loop() {
         this->dump_connect_params_();
         this->status_clear_warning();
 #ifdef USE_ETHERNET_CONNECT_TRIGGER
-        this->connect_trigger_.trigger();
+        // Safe mode skips the setters, so the slots can be null
+        if (this->on_connect_ != nullptr)
+          this->on_connect_();
 #endif
         this->notify_connect_state_listeners_(true);
       } else if (now - this->connect_begin_ > 15000) {
@@ -172,7 +170,8 @@ void EthernetComponent::loop() {
         ESP_LOGI(TAG, "Stopped connection");
         this->state_ = EthernetComponentState::STOPPED;
 #ifdef USE_ETHERNET_DISCONNECT_TRIGGER
-        this->disconnect_trigger_.trigger();
+        if (this->on_disconnect_ != nullptr)
+          this->on_disconnect_();
 #endif
         this->notify_connect_state_listeners_(false);
       } else if (!this->connected_) {
@@ -180,7 +179,8 @@ void EthernetComponent::loop() {
         this->state_ = EthernetComponentState::CONNECTING;
         this->start_connect_();
 #ifdef USE_ETHERNET_DISCONNECT_TRIGGER
-        this->disconnect_trigger_.trigger();
+        if (this->on_disconnect_ != nullptr)
+          this->on_disconnect_();
 #endif
         this->notify_connect_state_listeners_(false);
       } else {
@@ -304,18 +304,20 @@ void EthernetComponent::start_connect_() {
 
   // Hostname is already set in setup() via LwipIntf::setHostname()
 
-#ifdef USE_ETHERNET_MANUAL_IP
-  // Static IP was already configured before begin() in setup()
-  // Set DNS servers
-  const ManualIP manual_ip = load_manual_ip();
-  LwIPLock lock;
-  if (manual_ip.dns1.is_set()) {
-    ip_addr_t d = manual_ip.dns1;
-    dns_setserver(0, &d);
-  }
-  if (manual_ip.dns2.is_set()) {
-    ip_addr_t d = manual_ip.dns2;
-    dns_setserver(1, &d);
+#if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_MANUAL_IP_SETTER)
+  // Static IP was already configured before begin() in setup().
+  bool use_manual_ip;
+  const ManualIP manual_ip = this->get_manual_ip_(use_manual_ip);
+  if (use_manual_ip) {
+    LwIPLock lock;
+    if (manual_ip.dns1.is_set()) {
+      ip_addr_t d = manual_ip.dns1;
+      dns_setserver(0, &d);
+    }
+    if (manual_ip.dns2.is_set()) {
+      ip_addr_t d = manual_ip.dns2;
+      dns_setserver(1, &d);
+    }
   }
 #endif
 }

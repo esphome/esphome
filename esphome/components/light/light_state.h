@@ -386,8 +386,10 @@ class LightState : public EntityBase, public Component {
   }
 #endif
 
+#ifdef USE_LIGHT_PREFERENCES
   /// Internal method to save the current remote_values to the preferences
   void save_remote_values_();
+#endif
 
   /// Disable loop if neither transformer nor effect is active
   void disable_loop_if_idle_();
@@ -409,8 +411,10 @@ class LightState : public EntityBase, public Component {
   // No light has effects; the effect paths fold away
   static constexpr ConstVector<LightEffect *> effects_ PROGMEM{};
 #endif
+#ifdef USE_LIGHT_PREFERENCES
   /// Object used to store the persisted values of the light.
   ESPPreferenceObject rtc_;
+#endif
 
   /** Listeners for remote values changes.
    *

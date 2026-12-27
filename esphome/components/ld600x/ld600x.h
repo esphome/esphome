@@ -133,7 +133,7 @@ class LD600XComponent : public Component, public uart::UARTDevice {
       return;
     this->targets_[target].z = sensor;
   }
-  void set_target_dop_idx_sensor(uint8_t target, sensor::Sensor *sensor) {
+  void set_target_doppler_index_sensor(uint8_t target, sensor::Sensor *sensor) {
     if (target >= LD600X_MAX_TARGETS)
       return;
     this->targets_[target].dop_idx = sensor;
@@ -150,7 +150,7 @@ class LD600XComponent : public Component, public uart::UARTDevice {
 #endif
 
 #ifdef USE_BINARY_SENSOR
-  SUB_BINARY_SENSOR(presence)
+  SUB_BINARY_SENSOR(target)
   void set_target_presence_binary_sensor(uint8_t target, binary_sensor::BinarySensor *sensor) {
     if (target >= LD600X_MAX_TARGETS)
       return;
@@ -172,7 +172,7 @@ class LD600XComponent : public Component, public uart::UARTDevice {
   SUB_NUMBER(hold_delay)
   SUB_NUMBER(z_min)
   SUB_NUMBER(z_max)
-  SUB_NUMBER(low_power_sleep)
+  SUB_NUMBER(low_power_sleep_time)
 
   SUB_NUMBER(area_x_min)
   SUB_NUMBER(area_x_max)
@@ -185,7 +185,7 @@ class LD600XComponent : public Component, public uart::UARTDevice {
 #ifdef USE_SELECT
   SUB_SELECT(sensitivity)
   SUB_SELECT(trigger_speed)
-  SUB_SELECT(installation)
+  SUB_SELECT(installation_mode)
   SUB_SELECT(area_id)
 #endif
 
@@ -290,11 +290,11 @@ class LD600XComponent : public Component, public uart::UARTDevice {
   std::array<binary_sensor::BinarySensor *, LD600X_MAX_TARGETS> target_presence_{};
   std::array<binary_sensor::BinarySensor *, AREA_COUNT> area_presence_{};
 #endif
-#ifdef USE_TEXT_SENSOR
+#ifdef USE_LD600X_VERSION_PREFERENCES
   ESPPreferenceObject version_pref_{};
   bool version_pref_initialized_{false};
 #endif
-#ifdef USE_SELECT
+#ifdef USE_LD600X_AREA_ID_PREFERENCES
   ESPPreferenceObject area_id_pref_{};
   bool area_id_pref_initialized_{false};
 #endif

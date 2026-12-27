@@ -105,7 +105,7 @@ def test_outgoing_connection_accepts_raw_lwip(
     """The raw lwip_tcp socket these platforms default to can dial out."""
     set_core_config(platform_framework)
     config = CONFIG_SCHEMA(_api_config({"host": "192.168.1.2"}))
-    assert FINAL_VALIDATE_SCHEMA(config) is not None
+    FINAL_VALIDATE_SCHEMA(config)
 
 
 def test_outgoing_connection_rejects_hostnames(
@@ -132,7 +132,7 @@ def test_outgoing_connection_folds_v4_mapped_host(
     set_core_config(PlatformFramework.ESP32_IDF, platform_data=ESP32_PLATFORM_DATA)
     config = CONFIG_SCHEMA(_api_config({"host": "::ffff:192.168.1.2"}))
     assert config["outgoing_connection"]["host"] == IPv4Address("192.168.1.2")
-    assert FINAL_VALIDATE_SCHEMA(config) is not None
+    FINAL_VALIDATE_SCHEMA(config)
 
 
 @pytest.mark.parametrize(

@@ -60,13 +60,13 @@ def _legacy_engine() -> bool:
 
 
 def AUTO_LOAD() -> list[str]:
-    """The engine's closure per platform: the legacy esp32 engine builds on
-    esp32_ble_client plus bluetooth_connection (the shared service-table
-    materializer; its sources compile empty in builds without a neutral
-    node), the neutral engine on the bluetooth_connection backend. The
-    platform-less arm is the union for manifest-resolving tooling."""
-    if _legacy_engine() or CORE.target_platform is None:
+    """The legacy esp32 engine builds on esp32_ble_client, the neutral engine
+    on the bluetooth_connection backend. The platform-less arm is the union
+    for manifest-resolving tooling."""
+    if CORE.target_platform is None:
         return ["bluetooth_connection", "esp32_ble_client"]
+    if _legacy_engine():
+        return ["esp32_ble_client"]
     return ["bluetooth_connection"]
 
 
@@ -237,12 +237,16 @@ def _gatt_config_schema(platform: str) -> cv.All:
 @schema_extractor("schema")
 def _validate_platform(config: ConfigType) -> ConfigType:
     if config is SCHEMA_EXTRACT:
-        # Deliberate gap (the bluetooth_proxy pattern): the dumper gets only
-        # this shape, so the neutral arm's ble_hub_id is absent from editor
-        # schemas and the esp32-only keys are advertised on every platform.
-        # The language-schema dumper runs without a platform; expose the
-        # esp32 (legacy-engine) shape.
-        return _esp32_config_schema()
+        # The language-schema dumper runs without a platform and merges cv.All
+        # members, so it sees the keys of every platform.
+        return cv.All(
+            _esp32_config_schema(),
+            *(
+                _gatt_config_schema(platform)
+                for platform in bluetooth_connection.GATT_CLIENT_PLATFORMS
+                if platform != PLATFORM_ESP32
+            ),
+        )
     if _legacy_engine():
         return _esp32_config_schema()(config)
     if CORE.target_platform in bluetooth_connection.GATT_CLIENT_PLATFORMS:
@@ -258,8 +262,8 @@ CONF_BLE_CLIENT_ID = "ble_client_id"
 class BLEClientFeatures(StrEnum):
     """Per-platform engine capabilities consumers declare against."""
 
-    # The platform-neutral node interface (on_connected/table + completion
-    # callbacks) - every platform with a ble_client engine.
+    # The platform-neutral node interface (on_connected, characteristic
+    # lookup, completion callbacks) - every platform with a ble_client engine.
     GATT_NODE = "gatt_node"
     # The raw esp32 GATT client event stream (gattc/gap handlers,
     # node_state) - the legacy engine only.
@@ -338,23 +342,21 @@ async def register_ble_node(var, config):
     cg.add(parent.register_ble_node(var))
 
 
-def _request_gatt_node_build() -> None:
+def _request_gatt_node_build(client: cg.MockObj) -> None:
     """Node storage and the one define meaning "the neutral node surface is
-    compiled in", plus the esp32 bridge/materializer defines."""
-    _request_node_slot()
+    compiled in", plus the esp32 bridge defines."""
+    _request_node_slot(str(client))
     cg.add_define("USE_BLE_CLIENT_GATT_NODES")
     if _legacy_engine():
         # Deliberately not ble_device_base.request_gatt_client(): that would
         # claim a phantom backend slot on combined proxy builds.
         cg.add_define("USE_BLE_GATT_CLIENT")
-        cg.add_define("USE_BLE_GATT_BACKEND_BLUEDROID")
-        cg.add_define("USE_BLUEDROID_GATT_SERVICE_TABLE")
 
 
 async def register_gatt_node(var, config):
     """Register a node on the platform-neutral interface (both engines)."""
     parent = await cg.get_variable(config[CONF_BLE_CLIENT_ID])
-    _request_gatt_node_build()
+    _request_gatt_node_build(parent)
     cg.add(parent.register_gatt_node(var))
 
 
@@ -436,7 +438,7 @@ automation.register_simple_action(
 async def ble_write_to_code(config, action_id, template_arg, args):
     parent = await cg.get_variable(config[CONF_ID])
     # The action registers itself as a neutral node in its constructor.
-    _request_gatt_node_build()
+    _request_gatt_node_build(parent)
     var = cg.new_Pvariable(action_id, template_arg, parent)
 
     value = config[CONF_VALUE]
@@ -527,24 +529,23 @@ async def _to_code_esp32(config: ConfigType) -> cg.MockObj:
     cg.add_define("USE_ESP32_BLE_UUID")
     cg.add_define("USE_BLE_CLIENT_LEGACY_ENGINE")
 
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await esp32_ble_tracker.register_client(var, config)
     return var
 
 
-# Sizes the neutral client's node storage; the client itself requests a
-# baseline slot so the define exists on every build that compiles the engine.
+# Sizes each client's node storage, keyed by client so the define is the most
+# nodes any one has. The neutral client requests a baseline slot so the define
+# exists on every build that compiles the engine.
 _request_node_slot = cg.slot_counter("ESPHOME_BLE_CLIENT_MAX_NODES")
 
 
 async def _to_code_gatt(config: ConfigType) -> cg.MockObj:
+    backend = await bluetooth_connection.new_gatt_backend(config)
+    var = await cg.new_component(config)
     # The engine always carries the node surface (the client itself owns the
     # baseline slot).
-    _request_gatt_node_build()
-    backend = await bluetooth_connection.new_gatt_backend(config)
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    _request_gatt_node_build(var)
     cg.add(var.set_backend(backend))
     # Sighting-gated connects: the client listens for the peer's parsed
     # advertisements through the hub.

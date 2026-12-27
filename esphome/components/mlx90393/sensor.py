@@ -123,14 +123,14 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_temperature_compensation(config[CONF_TEMPERATURE_COMPENSATION]))
     cg.add(var.set_hallconf(config[CONF_HALLCONF]))
 
-    sensors = sensor.sub_sensors(config)
-    if await sensors(CONF_X_AXIS, var.set_x_sensor):
+    sensors = sensor.sub_sensors(config, hub=var)
+    if await sensors(CONF_X_AXIS):
         cg.add(var.set_resolution(0, RESOLUTION[config[CONF_X_AXIS][CONF_RESOLUTION]]))
-    if await sensors(CONF_Y_AXIS, var.set_y_sensor):
+    if await sensors(CONF_Y_AXIS):
         cg.add(var.set_resolution(1, RESOLUTION[config[CONF_Y_AXIS][CONF_RESOLUTION]]))
-    if await sensors(CONF_Z_AXIS, var.set_z_sensor):
+    if await sensors(CONF_Z_AXIS):
         cg.add(var.set_resolution(2, RESOLUTION[config[CONF_Z_AXIS][CONF_RESOLUTION]]))
-    if await sensors(CONF_TEMPERATURE, var.set_t_sensor):
+    if await sensors(CONF_TEMPERATURE):
         cg.add(var.set_t_oversampling(config[CONF_TEMPERATURE][CONF_OVERSAMPLING]))
     await cg.add_pin(var.set_drdy_gpio, config.get(CONF_DRDY_PIN))
 

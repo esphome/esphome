@@ -24,15 +24,15 @@ _SWITCHES = {
 # The unit holds the setting, so there is nothing to restore
 CONFIG_SCHEMA = cv.All(
     ECOCOMFORT2_CLIENT_SCHEMA.extend(
-        {
-            cv.Optional(key): switch.switch_schema(
+        cv.indexed_keys(
+            _SWITCHES,
+            switch.switch_schema(
                 switch.ApplySwitch,
                 default_restore_mode="DISABLED",
                 entity_category=ENTITY_CATEGORY_CONFIG,
                 icon="mdi:fan-plus",
-            )
-            for key in _SWITCHES
-        }
+            ),
+        )
     ),
     cv.has_at_least_one_key(*_SWITCHES),
 )

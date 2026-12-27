@@ -228,9 +228,6 @@ class AddressingReliabilityTest : public ::testing::Test {
   void SetUp() override {
     App.~Application();
     new (&App) Application();
-    static char name[] = "addressing-tests";
-    static char friendly_name[] = "";
-    App.pre_setup(name, sizeof(name) - 1, friendly_name, 0);
   }
   void TearDown() override {
     App.~Application();

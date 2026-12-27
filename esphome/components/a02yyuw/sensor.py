@@ -3,7 +3,8 @@ from esphome.components import sensor, uart
 from esphome.const import ICON_ARROW_EXPAND_VERTICAL
 from esphome.types import ConfigType
 
-CODEOWNERS = ["@TH-Braemer"]
+from . import DOMAIN
+
 DEPENDENCIES = ["uart"]
 
 a02yyuw_ns = cg.esphome_ns.namespace("a02yyuw")
@@ -16,9 +17,8 @@ CONFIG_SCHEMA = sensor.sensor_schema(
 ).extend(uart.UART_DEVICE_SCHEMA)
 
 FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
-    "a02yyuw",
+    DOMAIN,
     baud_rate=9600,
-    require_tx=False,
     require_rx=True,
     framing=uart.Framing.F_8N1,
 )

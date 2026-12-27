@@ -11,7 +11,7 @@ void BParasite::dump_child_config() {
   LOG_SENSOR("  ", "Battery Voltage", this->battery_voltage_sensor_);
   LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
   LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
-  LOG_SENSOR("  ", "Soil Moisture", this->soil_moisture_sensor_);
+  LOG_SENSOR("  ", "Soil Moisture", this->moisture_sensor_);
   LOG_SENSOR("  ", "Illuminance", this->illuminance_sensor_);
 }
 
@@ -90,7 +90,7 @@ bool BParasite::parse_device(const ble_device_base::ESPBTDevice &device) {
   PUBLISH_STATE(this->battery_voltage_sensor_, battery_voltage);
   PUBLISH_STATE(this->temperature_sensor_, temp_celsius);
   PUBLISH_STATE(this->humidity_sensor_, humidity_percent);
-  PUBLISH_STATE(this->soil_moisture_sensor_, moisture_percent);
+  PUBLISH_STATE(this->moisture_sensor_, moisture_percent);
   if (this->illuminance_sensor_ != nullptr) {
     if (has_illuminance) {
       this->illuminance_sensor_->publish_state(illuminance);
