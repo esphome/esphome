@@ -37,7 +37,7 @@ TEST(LSM6DSChipIds, KnownChips) {
 
 TEST(LSM6DSChipIds, UnknownIsRejected) {
   for (uint8_t who_am_i : {0x00, 0x68, 0x6D, 0xFF}) {
-    SCOPED_TRACE(who_am_i);
+    SCOPED_TRACE(static_cast<int>(who_am_i));
     EXPECT_EQ(name_of(who_am_i), nullptr);
   }
 }
