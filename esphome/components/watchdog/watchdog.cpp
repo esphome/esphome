@@ -34,9 +34,14 @@ constexpr uint32_t CONFIGURED_TIMEOUT_MS = libretiny::WDT_TIMEOUT_MS;  // what a
 // LibreTiny the only task that opens scopes), so they nest in order
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 uint32_t applied_timeout_ms = CONFIGURED_TIMEOUT_MS;
+#ifdef USE_LN882X
+// Open scopes; only the last one to close restores the boot period
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+uint8_t open_scopes = 0;
+#endif
 
-/// Applies the timeout and restarts the countdown.
-void set_timeout(uint32_t timeout_ms) {
+/// Applies the timeout and restarts the countdown; `boot` restores the period arch_init() set.
+void set_timeout(uint32_t timeout_ms, [[maybe_unused]] bool boot) {
 #ifdef USE_ESP32_TASK_WDT
   esp_task_wdt_config_t wdt_config = {
       .timeout_ms = timeout_ms,
@@ -64,9 +69,8 @@ void set_timeout(uint32_t timeout_ms) {
   timeout_ms = std::min(timeout_ms, libretiny::WDT_MAX_MS);
 #endif
 #ifdef USE_LN882X
-  // lt_wdt_enable() rounds down to a power-of-two period; twice the request rounds it up instead.
-  // The boot timeout is restored as arch_init() set it.
-  if (timeout_ms != CONFIGURED_TIMEOUT_MS) {
+  // lt_wdt_enable() rounds down to a power-of-two period; twice the request rounds it up instead
+  if (!boot) {
     timeout_ms *= 2;
   }
 #endif
@@ -89,8 +93,11 @@ WatchdogManager::WatchdogManager(uint32_t timeout_ms) {
 #endif
   this->saved_timeout_ms_ = applied_timeout_ms;
   applied_timeout_ms = std::max(timeout_ms, applied_timeout_ms);
+#ifdef USE_LN882X
+  open_scopes++;
+#endif
   // Restarts the countdown even when an outer scope already set as long a timeout
-  set_timeout(applied_timeout_ms);
+  set_timeout(applied_timeout_ms, false);
 }
 
 WatchdogManager::~WatchdogManager() {
@@ -98,9 +105,15 @@ WatchdogManager::~WatchdogManager() {
   if (this->saved_timeout_ms_ == 0) {
     return;
   }
-  if (applied_timeout_ms != this->saved_timeout_ms_) {
+#ifdef USE_LN882X
+  // Every scope doubled the period it applied, even one that kept the boot timeout
+  const bool boot = --open_scopes == 0;
+#else
+  const bool boot = false;
+#endif
+  if (boot || applied_timeout_ms != this->saved_timeout_ms_) {
     applied_timeout_ms = this->saved_timeout_ms_;
-    set_timeout(applied_timeout_ms);
+    set_timeout(applied_timeout_ms, boot);
   }
 }
 
