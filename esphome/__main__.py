@@ -2,7 +2,6 @@
 import argparse
 from collections.abc import Callable
 from contextlib import suppress
-import copy
 import functools
 import hashlib
 import importlib
@@ -1005,9 +1004,9 @@ def upload_using_esptool(
         # and partitions included where the target needs them)
         image = native.get_factory_firmware_path()
         if not image.is_file():
-            hint = getattr(native, "missing_image_hint", lambda: None)()
             raise EsphomeError(
-                hint or f"{image} does not exist; compile the configuration first"
+                _missing_image_hint()
+                or f"{image} does not exist; compile the configuration first"
             )
         flash_images = [FlashImage(path=image, offset="0x0")]
     else:
@@ -1257,7 +1256,7 @@ def upload_program(
                 "app image only"
             )
         for flag in ("bootloader", "partition_table", "file"):
-            if getattr(args, flag, None):
+            if getattr(args, flag):
                 raise EsphomeError(
                     "--factory uploads the complete image itself and cannot be "
                     f"combined with --{flag.replace('_', '-')}"
@@ -1290,13 +1289,7 @@ def upload_program(
         raise EsphomeError(
             "The options --partition-table and --bootloader can't be used together."
         )
-    option_string = (
-        "--factory"
-        if factory
-        else "--partition-table"
-        if is_partition_table
-        else "--bootloader"
-    )
+    option_string = "--partition-table" if is_partition_table else "--bootloader"
     if port_type in (PortType.SERIAL, PortType.BOOTSEL) and (
         is_partition_table or is_bootloader
     ):
@@ -1334,6 +1327,8 @@ def upload_program(
     if chosen_platform == CONF_WEB_SERVER:
         if ota_key:
             raise EsphomeError(OTA_KEY_PLATFORM_ERROR)
+        if factory:
+            option_string = "--factory"
         if is_partition_table or is_bootloader or factory:
             raise EsphomeError(
                 f"{option_string} is only supported with the esphome OTA platform; "
@@ -1416,11 +1411,15 @@ def _check_partition_access(ota_conf: ConfigType, option_string: str) -> None:
         )
 
 
+def _missing_image_hint() -> str | None:
+    """The native toolchain's explanation of why it has no image to send."""
+    if native := native_backend():
+        return getattr(native, "missing_image_hint", lambda: None)()
+    return None
+
+
 def _raise_missing_bootloader_hint() -> None:
-    """The native toolchain explains why it has no bootloader image to send."""
-    if (native := native_backend()) and (
-        hint := getattr(native, "missing_image_hint", lambda: None)()
-    ):
+    if hint := _missing_image_hint():
         raise EsphomeError(hint)
 
 
@@ -1474,9 +1473,11 @@ def _upload_via_native_api(
         binary = Path(file) if file is not None else CORE.partition_table_bin
     elif getattr(args, "bootloader", False):
         _check_partition_access(ota_conf, "--bootloader")
-        if file is None:
+        if file is not None:
+            binary = Path(file)
+        else:
             _raise_missing_bootloader_hint()
-        binary = Path(file) if file is not None else CORE.bootloader_bin
+            binary = CORE.bootloader_bin
     else:
         binary = _app_ota_image(args)
 
@@ -1818,6 +1819,9 @@ def command_compile(args: ArgsProtocol, config: ConfigType) -> int | None:
     return 0
 
 
+# Lets the device close the finished upload and reboot before the next --factory
+# step connects; run_ota's connect retries cover the Wi-Fi rejoin after that.
+_OTA_REBOOT_WAIT_SECONDS = 5
 ENV_OTA_KEY = "ESPHOME_OTA_KEY"
 ENV_OTA_PASSWORD = "ESPHOME_OTA_PASSWORD"
 ENV_API_KEY = "ESPHOME_API_KEY"
@@ -1904,7 +1908,7 @@ def command_upload_without_config(args: ArgsProtocol) -> int:
     from esphome import espota2
     from esphome.ota_image import detect_platform, is_factory_image, is_partition_table
 
-    if getattr(args, "factory", False):
+    if args.factory:
         raise EsphomeError(
             "--factory builds the complete image from the device's YAML; "
             "without a configuration there is nothing to compose"
@@ -1989,19 +1993,14 @@ def command_upload_without_config(args: ArgsProtocol) -> int:
     return exit_code
 
 
-# Lets the device close the finished upload and reboot before the next step
-# connects; run_ota's connect retries cover the Wi-Fi rejoin after that.
-OTA_REBOOT_WAIT_SECONDS = 5
-
-
 def _validate_app_image(binary: Path) -> None:
-    if not binary.is_file():
-        raise EsphomeError(
-            f"--factory needs the app image; compile the firmware first (missing: {binary})"
-        )
     try:
         with binary.open("rb") as file:
             magic = file.read(1)
+    except FileNotFoundError as err:
+        raise EsphomeError(
+            f"--factory needs the app image; compile the firmware first (missing: {binary})"
+        ) from err
     except OSError as err:
         raise EsphomeError(f"Cannot read app image '{binary}': {err}") from err
     if magic != bytes([ESP_IMAGE_HEADER_MAGIC]):
@@ -2015,31 +2014,22 @@ def _check_build_signs_the_app(config: ConfigType) -> None:
     outside the build; the device would reject it after the first two steps."""
     from esphome.components import esp32
 
-    signing = esp32.signed_ota_signing(config)
-    if signing == esp32.SIGNED_OTA_SIGNED_EXTERNALLY:
+    remedy = {
+        esp32.SignedOtaSigning.EXTERNAL: (
+            "Send the bootloader and the partition table with --bootloader and "
+            "--partition-table, then the signed app with --file."
+        ),
+        esp32.SignedOtaSigning.EXTERNAL_MULTI_KEY: (
+            "The device also requires a signed bootloader: sign and 4 KiB-pad the "
+            "bootloader and the app, then send the bootloader with --bootloader --file, "
+            "the partition table with --partition-table, and the app with --file."
+        ),
+    }.get(esp32.signed_ota_signing(config))
+    if remedy:
         raise EsphomeError(
             "--factory sends the build's unsigned app image, but this config verifies "
-            "externally signed OTA images. Send the bootloader and the partition table "
-            "with --bootloader and --partition-table, then the signed app with --file."
+            f"externally signed OTA images. {remedy}"
         )
-    if signing == esp32.SIGNED_OTA_SIGNED_EXTERNALLY_MULTI_KEY:
-        raise EsphomeError(
-            "--factory sends the build's unsigned app image, but this config verifies "
-            "externally signed OTA images, and the device also requires a signed bootloader. "
-            "Sign and 4 KiB-pad the bootloader and the app, then send the bootloader with "
-            "--bootloader --file, the partition table with --partition-table, and the app "
-            "with --file."
-        )
-
-
-def _warn_factory_stopped(name: str, completed: list) -> None:
-    done = ", ".join(step[0] for step in completed) or "nothing"
-    _LOGGER.warning(
-        "--factory stopped at the %s step, which may have changed flash; "
-        "completed before it: %s",
-        name,
-        done,
-    )
 
 
 def _upload_factory_image(
@@ -2047,50 +2037,47 @@ def _upload_factory_image(
 ) -> tuple[int, str | None]:
     """Upload the bootloader, the partition table and the app image over OTA, in that
     order, waiting for each reboot; later steps stay on the device the first one reached.
-    The PR description explains why every intermediate state stays bootable."""
+    This order keeps the device bootable after every step."""
     _check_partition_access(_esphome_ota_conf(config) or {}, "--factory")
     _check_build_signs_the_app(config)
     _raise_missing_bootloader_hint()
-    steps = (
-        (
-            "bootloader",
-            {"bootloader": True},
-            CORE.bootloader_bin,
-            _validate_bootloader_binary,
-        ),
-        (
-            "partition table",
-            {"partition_table": True},
-            CORE.partition_table_bin,
-            _validate_partition_table_binary,
-        ),
-        ("app image", {}, _app_ota_image(args), _validate_app_image),
-    )
     # Every image is checked before the first write
-    for _, _, binary, validate in steps:
-        validate(Path(binary))
+    _validate_bootloader_binary(CORE.bootloader_bin)
+    _validate_partition_table_binary(CORE.partition_table_bin)
+    _validate_app_image(_app_ota_image(args))
 
-    for index, (name, overrides, _, _) in enumerate(steps):
-        try:
-            if index:
+    steps = (
+        ("bootloader", {"bootloader": True}),
+        ("partition table", {"partition_table": True}),
+        ("app image", {}),
+    )
+    completed: list[str] = []
+    try:
+        for name, overrides in steps:
+            if completed:
                 _LOGGER.info(
                     "Waiting %d seconds for the device to reboot...",
-                    OTA_REBOOT_WAIT_SECONDS,
+                    _OTA_REBOOT_WAIT_SECONDS,
                 )
-                time.sleep(OTA_REBOOT_WAIT_SECONDS)
-            step_args = copy.copy(args)
-            vars(step_args).update(overrides)
+                time.sleep(_OTA_REBOOT_WAIT_SECONDS)
             exit_code, resolved = _upload_via_native_api(
-                config, network_devices, step_args
+                config,
+                network_devices,
+                argparse.Namespace(**{**vars(args), **overrides}),
             )
-        except BaseException:
-            _warn_factory_stopped(name, steps[:index])
-            raise
-        if exit_code != 0:
-            _warn_factory_stopped(name, steps[:index])
-            return exit_code, None
-        # run_ota returns the address it reached whenever it succeeds
-        network_devices = [resolved]
+            if exit_code != 0:
+                return exit_code, None
+            completed.append(name)
+            # run_ota returns the address it reached whenever it succeeds
+            network_devices = [resolved]
+    finally:
+        if len(completed) < len(steps):
+            _LOGGER.warning(
+                "--factory stopped at the %s step, which may have changed flash; "
+                "completed before it: %s",
+                steps[len(completed)][0],
+                ", ".join(completed) or "nothing",
+            )
     return 0, network_devices[0]
 
 

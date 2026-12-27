@@ -57,6 +57,7 @@ from esphome.const import (
 from esphome.core import CORE, EsphomeError, HexInt
 from esphome.core.config import BOARD_MAX_LENGTH
 from esphome.coroutine import CoroPriority, coroutine_with_priority
+from esphome.enum import StrEnum
 from esphome.espidf.component import IDFComponent, generate_idf_components
 from esphome.espidf.framework import XTENSA_TARGETS
 import esphome.final_validate as fv
@@ -933,23 +934,24 @@ async def _reconcile_unused_idf_features() -> None:
     # bthome_mithermometer).
 
 
-SIGNED_OTA_SIGNED_BY_BUILD = "build"
-SIGNED_OTA_SIGNED_EXTERNALLY = "external"
-SIGNED_OTA_SIGNED_EXTERNALLY_MULTI_KEY = "external_multi_key"
+class SignedOtaSigning(StrEnum):
+    """How a config that verifies OTA images has them signed outside the build."""
+
+    EXTERNAL = "external"
+    # verification_keys: the device also verifies a bootloader OTA
+    EXTERNAL_MULTI_KEY = "external_multi_key"
 
 
-def signed_ota_signing(config: ConfigType) -> str | None:
-    """Return how OTA images are signed for a validated config: None when they are
-    not verified, SIGNED_OTA_SIGNED_BY_BUILD when the build signs them, or one of the
-    external modes. With verification_keys the device also verifies a bootloader OTA."""
+def signed_ota_signing(config: ConfigType) -> SignedOtaSigning | None:
+    """Return how OTA images are signed outside the build for a validated config;
+    None when they are not verified or the build signs them."""
     advanced = config.get(DOMAIN, {}).get(CONF_FRAMEWORK, {}).get(CONF_ADVANCED, {})
-    if (signed_ota := advanced.get(CONF_SIGNED_OTA_VERIFICATION)) is None:
+    signed_ota = advanced.get(CONF_SIGNED_OTA_VERIFICATION)
+    if signed_ota is None or CONF_SIGNING_KEY in signed_ota:
         return None
-    if CONF_SIGNING_KEY in signed_ota:
-        return SIGNED_OTA_SIGNED_BY_BUILD
     if CONF_VERIFICATION_KEYS in signed_ota:
-        return SIGNED_OTA_SIGNED_EXTERNALLY_MULTI_KEY
-    return SIGNED_OTA_SIGNED_EXTERNALLY
+        return SignedOtaSigning.EXTERNAL_MULTI_KEY
+    return SignedOtaSigning.EXTERNAL
 
 
 def _effective_task_wdt_timeout_ms(config: ConfigType) -> int:
