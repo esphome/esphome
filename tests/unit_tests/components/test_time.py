@@ -134,6 +134,10 @@ def test_single_value() -> None:
         # Sunday is 1
         (validate_cron_days_of_week, "MON/2", [2, 4, 6]),
         (validate_cron_days_of_week, "?/3", [1, 4, 7]),
+        # A range with a step
+        (validate_cron_hours, "8-17/3", [8, 11, 14, 17]),
+        (validate_cron_hours, "22-4/2", [0, 2, 4, 22]),
+        (validate_cron_days_of_week, "MON-FRI/2", [2, 4, 6]),
     ],
 )
 def test_step_valid(
@@ -151,6 +155,8 @@ def test_step_valid(
         (validate_cron_hours, "70/5", "offset 70 is out of range"),
         (validate_cron_days_of_week, "0/2", "offset 0 is out of range"),
         (validate_cron_days_of_week, "8/1", "offset 8 is out of range"),
+        (validate_cron_hours, "1-5/0", "repeat must be at least 1, got 0"),
+        (validate_cron_hours, "0-30/2", "30 is out of range"),
     ],
 )
 def test_step_invalid(
