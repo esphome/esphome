@@ -979,6 +979,67 @@ TEST(LightMoveActions, ColorTemperatureMoveDuringTheFadeInOfAnInterlockedTransit
 
 // A change of white or of color brightness that runs when the move starts does not go on through the move's call,
 // which inherits the target
+// The mode shown still has color temperature while it fades out, so the move takes over and stays in it
+TEST(LightMoveActions, ColorTemperatureMoveDuringTheFadeOutOfAModeChangeStaysInTheShownMode) {
+  for (float level : {1.0f, 0.5f}) {
+    SCOPED_TRACE(level);
+    InterlockedRgbwwOutput output;
+    LightState state(&output);
+    state.make_call()
+        .set_state(true)
+        .set_brightness(0.8f)
+        .set_cold_white(level)
+        .set_warm_white(level)
+        .set_transition_length(0)
+        .perform();
+    state.loop();
+    state.make_call().set_rgb(1.0f, 0.0f, 0.0f).set_transition_length(1000).perform();
+    for (int i = 0; i < 6; i++)
+      delay(40);
+    state.loop();
+    const LightColorValues shown = state.get_shown_values();
+    ASSERT_EQ(shown.get_color_mode(), ColorMode::COLD_WARM_WHITE);
+    ASSERT_EQ(state.remote_values.get_color_mode(), ColorMode::RGB);
+    ASSERT_LT(shown.get_state(), 1.0f);
+
+    move_color_temperature(&state, true, 1000);
+    ASSERT_TRUE(state.is_moving(false));
+    EXPECT_EQ(state.remote_values.get_color_mode(), ColorMode::COLD_WARM_WHITE);
+    EXPECT_FLOAT_EQ(state.remote_values.get_warm_white(), level);
+    EXPECT_FLOAT_EQ(state.current_values.get_state(), 1.0f);
+    EXPECT_FLOAT_EQ(state.current_values.get_brightness(), shown.get_brightness() * shown.get_state());
+    wait_a_little(state);
+    state.stop_move();
+    EXPECT_EQ(state.remote_values.get_color_mode(), ColorMode::COLD_WARM_WHITE);
+    EXPECT_FLOAT_EQ(std::max(state.remote_values.get_cold_white(), state.remote_values.get_warm_white()), level);
+  }
+}
+
+// Both modes have color temperature, so only the mode set on the call keeps the shown one
+TEST(LightMoveActions, ColorTemperatureMoveDuringAChangeToACompatibleModeStaysInTheShownMode) {
+  CtAndRgbCtOutput output;
+  LightState state(&output);
+  state.make_call()
+      .set_state(true)
+      .set_brightness(0.8f)
+      .set_color_temperature(300.0f)
+      .set_transition_length(0)
+      .perform();
+  state.loop();
+  state.make_call()
+      .set_color_mode(ColorMode::RGB_COLOR_TEMPERATURE)
+      .set_rgb(1.0f, 0.0f, 0.0f)
+      .set_transition_length(1000)
+      .perform();
+  wait_a_little(state);
+  ASSERT_EQ(state.get_shown_values().get_color_mode(), ColorMode::COLOR_TEMPERATURE);
+
+  move_color_temperature(&state, true, 1000);
+  ASSERT_TRUE(state.is_moving(false));
+  EXPECT_EQ(state.remote_values.get_color_mode(), ColorMode::COLOR_TEMPERATURE);
+  EXPECT_FLOAT_EQ(state.remote_values.get_color_temperature(), 500.0f);
+}
+
 TEST(LightMoveActions, ColorTemperatureMoveDuringALevelChangeHoldsTheShownLevel) {
   struct Level {
     const char *name;

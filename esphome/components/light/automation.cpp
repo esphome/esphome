@@ -123,10 +123,8 @@ void move_color_temperature(LightState *state, bool up, int32_t full_range_ms) {
   LightColorValues start = state->get_shown_values();
   if (!state->remote_values.is_on() || !start.is_on())
     return;
-  // The mode the light shows, which is the target's once a transition between modes has got there
+  // The mode the light shows; a transition to another mode that still fades it out is taken over
   const ColorMode mode = start.get_color_mode();
-  if (mode != state->remote_values.get_color_mode())
-    return;
   if (!(mode & ColorCapability::COLOR_TEMPERATURE) && !(mode & ColorCapability::COLD_WARM_WHITE)) {
     ESP_LOGW(TAG, "'%s': light.move needs a color mode with color temperature", LOG_STR_ARG(state->get_log_name()));
     return;
@@ -161,6 +159,8 @@ void move_color_temperature(LightState *state, bool up, int32_t full_range_ms) {
   // A running change of white or of color brightness would go on to its target through the call, which inherits it:
   // hold the shown levels
   if (state->is_transitioning()) {
+    // The shown mode, or a compatible one lets the call keep the transition's target mode
+    call.set_color_mode(mode);
     if (mode & ColorCapability::WHITE)
       call.set_white(start.get_white());
     if (mode & ColorCapability::RGB)
@@ -168,9 +168,12 @@ void move_color_temperature(LightState *state, bool up, int32_t full_range_ms) {
   }
   // Channels set directly, below full, keep their scale (LightState::follow_color_temperature_() does on the way), so
   // the target has it too: the settled one of remote_values, not the shown, which dips halfway through a transition.
-  // Dark channels stay dark. Channels of a color temperature are at full: nothing to set.
+  // Dark channels stay dark. Channels of a color temperature are at full: nothing to set. A change to another mode
+  // fades only the state, so there the shown channels have the scale, and the target may have none.
   if (mode & ColorCapability::COLD_WARM_WHITE) {
-    const float scale = state->get_channel_scale();
+    const float scale = mode == state->remote_values.get_color_mode()
+                            ? state->get_channel_scale()
+                            : std::max(start.get_cold_white(), start.get_warm_white());
     if (scale < 1.0f) {
       float cold_white;
       float warm_white;
