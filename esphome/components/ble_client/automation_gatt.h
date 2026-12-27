@@ -23,21 +23,15 @@ template<typename... Ts> class BLEClientConnectAction final : public Action<Ts..
   BLEClientConnectAction(BLEClient *ble_client) {
     ble_client_ = ble_client;
     ble_client->add_on_connect_callback([this]() {
-      // An earlier on_connect callback may have disconnected; terminate then ends the chain
+      // An earlier on_connect callback may have disconnected; the idle callback then ends the chain
       if (this->num_running_ != 0 && this->ble_client_->connected())
         this->play_next_tuple_(this->var_);
     });
-    // A connect attempt that dies (or a later disconnect) terminates the
-    // chain - unless a fresh attempt is already in flight, meaning a user
-    // trigger on this same list started this action (an on_disconnect that
-    // reconnects) and the wait belongs to that attempt. Legacy split these:
-    // it aborted on DISCONNECT_EVT, the trigger fired on the later CLOSE_EVT.
-    auto terminate = [this]() {
-      if (this->num_running_ != 0 && this->ble_client_->idle())
+    // Ends the wait before any on_disconnect automation can start this action again.
+    ble_client->add_on_idle_callback([this]() {
+      if (this->num_running_ != 0)
         this->stop_complex();
-    };
-    ble_client->add_on_connect_failed_callback(terminate);
-    ble_client->add_on_disconnect_callback(terminate);
+    });
   }
 
   // not used since we override play_complex_
