@@ -28,6 +28,8 @@ from esphome.components.esp32.gpio_esp32_c5 import esp32_c5_validate_lp_i2c
 from esphome.components.esp32.gpio_esp32_c6 import esp32_c6_validate_lp_i2c
 from esphome.components.esp32.gpio_esp32_p4 import esp32_p4_validate_lp_i2c
 from esphome.components.esp32.gpio_esp32_s31 import esp32_s31_validate_lp_i2c
+from esphome.components.libretiny import get_libretiny_family
+from esphome.components.libretiny.const import FAMILY_RTL8720C
 from esphome.components.zephyr import (
     zephyr_add_overlay,
     zephyr_add_prj_conf,
@@ -43,6 +45,8 @@ from esphome.const import (
     CONF_I2C_ID,
     CONF_INVERTED,
     CONF_LOW_POWER_MODE,
+    CONF_MODE,
+    CONF_NUMBER,
     CONF_SCAN,
     CONF_SCL,
     CONF_SDA,
@@ -53,6 +57,7 @@ from esphome.const import (
     PLATFORM_HOST,
     PLATFORM_NRF52,
     PLATFORM_RP2,
+    PLATFORM_RTL87XX,
     PlatformFramework,
 )
 from esphome.core import (
@@ -77,7 +82,11 @@ IDFI2CBus = i2c_ns.class_("IDFI2CBus", InternalI2CBus, cg.Component)
 ZephyrI2CBus = i2c_ns.class_("ZephyrI2CBus", I2CBus, cg.Component)
 HostI2CBus = i2c_ns.class_("HostI2CBus", I2CBus, cg.Component)
 SoftwareI2CBus = i2c_ns.class_("SoftwareI2CBus", I2CBus, cg.Component)
+RTL87xxI2CBus = i2c_ns.class_("RTL87xxI2CBus", InternalI2CBus, cg.Component)
 I2CDevice = i2c_ns.class_("I2CDevice")
+
+# SCL/SDA pin pairs routed to I2C0 on RTL8720C boards.
+RTL8720C_I2C_PIN_PAIRS = {(2, 3), (11, 12), (15, 16), (19, 20)}
 
 ESP32_I2C_CAPABILITIES = {
     # https://github.com/espressif/esp-idf/blob/master/components/soc/esp32/include/soc/soc_caps.h
@@ -115,11 +124,17 @@ def validate_device(value: Any) -> str:
     return value
 
 
+def _is_rtl8720c() -> bool:
+    return CORE.is_libretiny and get_libretiny_family() == FAMILY_RTL8720C
+
+
 def _bus_declare_type(value: Any) -> ID:
     if CORE.is_esp32:
         return cv.declare_id(IDFI2CBus)(value)
     if CORE.is_libretiny:
-        return cv.declare_id(SoftwareI2CBus)(value)
+        return cv.declare_id(RTL87xxI2CBus if _is_rtl8720c() else SoftwareI2CBus)(
+            value
+        )
     if CORE.using_arduino:
         return cv.declare_id(ArduinoI2CBus)(value)
     if CORE.using_zephyr:
@@ -140,10 +155,26 @@ def _rp2040_i2c_controller(pin: int) -> int:
     return (pin // 2) % 2
 
 
+def _rtl8720c_pin_number(value: Any) -> int:
+    # The LibreTiny pin schema does not allow input+output mode, so validate the pin
+    # as an output pin and keep only its number.
+    if isinstance(value, dict):
+        if CONF_MODE in value or CONF_INVERTED in value:
+            raise cv.Invalid(
+                "This variable only supports pin numbers, not full pin schemas "
+                "(with inverted and mode)."
+            )
+        value = value[CONF_NUMBER]
+    return pins.gpio_output_pin_schema(value)[CONF_NUMBER]
+
+
 def _i2c_pin_number(value: Any) -> Any:
-    # The software bus on LibreTiny drives the pins through the GPIO pin objects and
-    # switches them between input with pull-up and output at runtime.
     if CORE.is_libretiny:
+        if _is_rtl8720c():
+            # The hardware controller uses fixed pin pairs and does not support pin options.
+            return _rtl8720c_pin_number(value)
+        # The software bus on LibreTiny drives the pins through the GPIO pin objects and
+        # switches them between input with pull-up and output at runtime.
         return pins.internal_gpio_input_pullup_pin_schema(value)
     return pins.internal_gpio_pin_number(value)
 
@@ -178,18 +209,36 @@ def _validate_pins_in_bus_domain(config: ConfigType) -> None:
 
 def validate_config(config: ConfigType) -> ConfigType:
     if CORE.is_libretiny:
-        if int(config[CONF_FREQUENCY]) < 1:
-            raise cv.Invalid("The frequency must be at least 1Hz", [CONF_FREQUENCY])
-        # no default pins on LibreTiny, the bus is bit-banged on any two GPIOs
+        # no default pins on LibreTiny
         for key in (CONF_SDA, CONF_SCL):
             if key not in config:
                 raise cv.Invalid(f"'{key}' is required on this platform", [key])
-            if config[key].get(CONF_INVERTED):
-                # the software bus pulls a line low by writing a low level to the pin
+        if _is_rtl8720c():
+            frequency = int(config[CONF_FREQUENCY])
+            if frequency < 1000:
                 raise cv.Invalid(
-                    f"'{CONF_INVERTED}' is not supported on the I2C pins",
-                    [key, CONF_INVERTED],
+                    "The frequency must be at least 1000Hz on RTL8720C",
+                    [CONF_FREQUENCY],
                 )
+            scl = config[CONF_SCL]
+            sda = config[CONF_SDA]
+            if (scl, sda) not in RTL8720C_I2C_PIN_PAIRS:
+                raise cv.Invalid(
+                    f"Invalid I2C pins on RTL8720C: SCL=PA{scl}, SDA=PA{sda}. "
+                    "Supported pairs are SCL PA2/SDA PA3, SCL PA11/SDA PA12, "
+                    "SCL PA15/SDA PA16, and SCL PA19/SDA PA20.",
+                    [CONF_SCL, CONF_SDA],
+                )
+        else:
+            if int(config[CONF_FREQUENCY]) < 1:
+                raise cv.Invalid("The frequency must be at least 1Hz", [CONF_FREQUENCY])
+            for key in (CONF_SDA, CONF_SCL):
+                if config[key].get(CONF_INVERTED):
+                    # the software bus pulls a line low by writing a low level to the pin
+                    raise cv.Invalid(
+                        f"'{CONF_INVERTED}' is not supported on the I2C pins",
+                        [key, CONF_INVERTED],
+                    )
     if CORE.is_nrf52:
         _validate_pins_in_bus_domain(config)
     if CORE.is_rp2:
@@ -262,6 +311,7 @@ CONFIG_SCHEMA = cv.All(
                 nrf52="100kHz",
                 host="50kHz",
                 bk72xx="100kHz",
+                rtl87xx="100kHz",
             ): cv.All(
                 cv.frequency,
                 cv.float_range(min=0, min_included=False),
@@ -289,6 +339,7 @@ CONFIG_SCHEMA = cv.All(
             PLATFORM_ESP32,
             PLATFORM_ESP8266,
             PLATFORM_RP2,
+            PLATFORM_RTL87XX,
             PLATFORM_NRF52,
             PLATFORM_HOST,
         ]
@@ -302,6 +353,8 @@ def _final_validate(config: ConfigType) -> None:
     full_config = fv.full_config.get()[DOMAIN]
     if CORE.using_zephyr and len(full_config) > 1:
         raise cv.Invalid("Second i2c is not implemented on Zephyr yet")
+    if _is_rtl8720c() and len(full_config) > 1:
+        raise cv.Invalid("The maximum number of I2C interfaces for RTL8720C is 1")
     if CORE.is_rp2:
         if len(full_config) > 2:
             raise cv.Invalid(
@@ -422,8 +475,12 @@ async def to_code(config: ConfigType) -> None:
     elif CORE.is_libretiny:
         var = await cg.new_component(config)
 
-        cg.add(var.set_sda_pin(await cg.gpio_pin_expression(config[CONF_SDA])))
-        cg.add(var.set_scl_pin(await cg.gpio_pin_expression(config[CONF_SCL])))
+        if _is_rtl8720c():
+            cg.add(var.set_sda_pin(config[CONF_SDA]))
+            cg.add(var.set_scl_pin(config[CONF_SCL]))
+        else:
+            cg.add(var.set_sda_pin(await cg.gpio_pin_expression(config[CONF_SDA])))
+            cg.add(var.set_scl_pin(await cg.gpio_pin_expression(config[CONF_SCL])))
         cg.add(var.set_frequency(int(config[CONF_FREQUENCY])))
         cg.add(var.set_scan(config[CONF_SCAN]))
         if (timeout := config.get(CONF_TIMEOUT)) is not None:
@@ -599,14 +656,17 @@ _platform_filter = filter_source_files_from_platform(
         "i2c_bus_arduino.cpp": {
             PlatformFramework.ESP8266_ARDUINO,
             PlatformFramework.RP2_ARDUINO,
-            PlatformFramework.RTL87XX_ARDUINO,
             PlatformFramework.LN882X_ARDUINO,
         },
         "i2c_bus_esp_idf.cpp": {
             PlatformFramework.ESP32_ARDUINO,
             PlatformFramework.ESP32_IDF,
         },
-        "i2c_bus_software.cpp": {PlatformFramework.BK72XX_ARDUINO},
+        "i2c_bus_software.cpp": {
+            PlatformFramework.BK72XX_ARDUINO,
+            PlatformFramework.RTL87XX_ARDUINO,
+        },
+        "i2c_bus_rtl87xx.cpp": {PlatformFramework.RTL87XX_ARDUINO},
         "i2c_bus_zephyr.cpp": {PlatformFramework.NRF52_ZEPHYR},
         "i2c_bus_host.cpp": {PlatformFramework.HOST_NATIVE},
     }
@@ -615,6 +675,13 @@ _platform_filter = filter_source_files_from_platform(
 
 def FILTER_SOURCE_FILES() -> list[str]:
     excluded = _platform_filter()
+    # RTL8720C uses the hardware I2C controller; RTL8710B has no I2C hardware.
+    if excluded and CORE.is_libretiny:
+        if _is_rtl8720c():
+            if "i2c_bus_software.cpp" not in excluded:
+                excluded.append("i2c_bus_software.cpp")
+        elif "i2c_bus_rtl87xx.cpp" not in excluded:
+            excluded.append("i2c_bus_rtl87xx.cpp")
     # An empty list means the target isn't known yet. Otherwise the host bus is
     # only kept for the host platform, and it needs Linux i2c-dev
     # (validate_host_config rejects host I2C elsewhere). Leaving it out lets host
