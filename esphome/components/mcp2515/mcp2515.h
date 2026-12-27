@@ -3,18 +3,11 @@
 #include "esphome/components/canbus/canbus.h"
 #include "esphome/components/spi/spi.h"
 #include "esphome/core/component.h"
-#include "esphome/core/helpers.h"
+#include "esphome/core/gpio.h"
 #include "mcp2515_defs.h"
-
-#include <array>
 
 namespace esphome::mcp2515 {
 static const uint32_t SPI_CLOCK = 10000000;  // 10MHz
-
-// How long the loop keeps running continuously after the last received frame. A burst tail
-// arriving right after an empty poll would otherwise wait a full loop interval and overflow the
-// two hardware buffers.
-static constexpr uint32_t RX_DRAIN_IDLE_MS = 50;
 
 static const int N_TXBUFFERS = 3;
 static const int N_RXBUFFERS = 2;
@@ -72,6 +65,8 @@ class MCP2515 final : public canbus::Canbus,
   MCP2515() {};
   void set_mcp_clock(CanClock clock) { this->mcp_clock_ = clock; };
   void set_mcp_mode(const CanctrlReqopMode mode) { this->mcp_mode_ = mode; }
+  void set_interrupt_pin(InternalGPIOPin *pin) { this->interrupt_pin_ = pin; }
+  void dump_config() override;
   canbus::CanStatus get_status() override;
   static const struct TxBnRegs {
     REGISTER CTRL;
@@ -87,17 +82,10 @@ class MCP2515 final : public canbus::Canbus,
   } RXB[N_RXBUFFERS];
 
  protected:
+  InternalGPIOPin *interrupt_pin_{nullptr};
   CanClock mcp_clock_{MCP_8MHZ};
   CanctrlReqopMode mcp_mode_ = CANCTRL_REQOP_NORMAL;
 
-  // Both hardware RX buffers are read in one go and staged here, so they are free again before
-  // the frame callbacks run.
-  std::array<canbus::CanFrame, N_RXBUFFERS> rx_fifo_{};
-  uint32_t last_rx_time_{0};
-  // Runs the loop continuously while frames arrive and for RX_DRAIN_IDLE_MS after the last one
-  HighFrequencyLoopRequester high_freq_;
-  uint8_t rx_fifo_len_{0};
-  uint8_t rx_fifo_pos_{0};
   uint8_t last_error_flags_{0};
 
   bool setup_internal() override;

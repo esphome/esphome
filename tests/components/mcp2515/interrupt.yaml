@@ -1,0 +1,11 @@
+canbus:
+  - platform: mcp2515
+    id: mcp2515_can
+    cs_pin: ${cs_pin}
+    interrupt_pin: ${interrupt_pin}
+    can_id: 4
+    bit_rate: 500kbps
+    on_frame:
+      - can_id: 500
+        then:
+          - logger.log: "frame 500"

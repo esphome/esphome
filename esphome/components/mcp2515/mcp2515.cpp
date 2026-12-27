@@ -1,7 +1,6 @@
 #include "mcp2515.h"
 
 #include <cstring>
-#include "esphome/core/application.h"
 #include "esphome/core/log.h"
 
 namespace esphome::mcp2515 {
@@ -41,9 +40,16 @@ bool MCP2515::setup_internal() {
 
   if (this->set_mode_(this->mcp_mode_) != canbus::ERROR_OK)
     return false;
+  // INT is active low and stays low while a receive flag is set, so a falling edge means a new frame.
+  setup_wake_interrupt(this->interrupt_pin_, this, gpio::INTERRUPT_FALLING_EDGE);
   uint8_t err_flags = this->get_error_flags_();
   ESP_LOGD(TAG, "mcp2515 setup done, error_flags = %02X", err_flags);
   return true;
+}
+
+void MCP2515::dump_config() {
+  canbus::Canbus::dump_config();
+  LOG_PIN("  Interrupt Pin: ", this->interrupt_pin_);
 }
 
 canbus::CanEventFlags MCP2515::get_events() {
@@ -107,7 +113,10 @@ canbus::Error MCP2515::reset_() {
   set_register_(MCP_RXB0CTRL, 0);
   set_register_(MCP_RXB1CTRL, 0);
 
-  set_register_(MCP_CANINTE, CANINTF_RX0IF | CANINTF_RX1IF | CANINTF_ERRIF | CANINTF_MERRF);
+  // ERRIF and MERRF are never cleared, so with the INT pin in use they would hold it low after the first bus error
+  set_register_(MCP_CANINTE, this->interrupt_pin_ != nullptr
+                                 ? CANINTF_RX0IF | CANINTF_RX1IF
+                                 : CANINTF_RX0IF | CANINTF_RX1IF | CANINTF_ERRIF | CANINTF_MERRF);
 
   modify_register_(MCP_RXB0CTRL, RXB_CTRL_RXM_MASK | RXB_0_CTRL_BUKT, RXB_CTRL_RXM_STDEXT | RXB_0_CTRL_BUKT);
   modify_register_(MCP_RXB1CTRL, RXB_CTRL_RXM_MASK, RXB_CTRL_RXM_STDEXT);
@@ -335,38 +344,21 @@ canbus::Error MCP2515::read_message_(RXBn rxbn, struct canbus::CanFrame *frame) 
 }
 
 canbus::Error MCP2515::read_message(struct canbus::CanFrame *frame) {
-  if (this->rx_fifo_pos_ < this->rx_fifo_len_) {
-    *frame = this->rx_fifo_[this->rx_fifo_pos_++];
-    return canbus::ERROR_OK;
-  }
-
-  const uint32_t now = App.get_loop_component_start_time();
-  const uint8_t stat = this->get_status_();
-  if ((stat & STAT_RXIF_MASK) == 0) {
-    if (now - this->last_rx_time_ >= RX_DRAIN_IDLE_MS)
-      this->high_freq_.stop();
+  // INT stays low while a receive flag is set, so a high pin means there is nothing to read.
+  if (this->interrupt_pin_ != nullptr && this->interrupt_pin_->digital_read())
     return canbus::ERROR_NOMSG;
+  canbus::Error rc;
+  uint8_t stat = get_status_();
+
+  if (stat & STAT_RX0IF) {
+    rc = read_message_(RXB0, frame);
+  } else if (stat & STAT_RX1IF) {
+    rc = read_message_(RXB1, frame);
+  } else {
+    rc = canbus::ERROR_NOMSG;
   }
 
-  // With only two hardware buffers, a burst overflows them within one default 16 ms loop interval
-  this->high_freq_.start();
-  this->last_rx_time_ = now;
-
-  this->rx_fifo_len_ = 0;
-  this->rx_fifo_pos_ = 0;
-  if ((stat & STAT_RX0IF) && this->read_message_(RXB0, &this->rx_fifo_[this->rx_fifo_len_]) == canbus::ERROR_OK)
-    this->rx_fifo_len_++;
-  if ((stat & STAT_RX1IF) && this->read_message_(RXB1, &this->rx_fifo_[this->rx_fifo_len_]) == canbus::ERROR_OK)
-    this->rx_fifo_len_++;
-
-  if (this->rx_fifo_len_ == 0) {
-    // A rejected DLC leaves its RXnIF set; do not keep the loop running to retry it
-    this->high_freq_.stop();
-    return canbus::ERROR_FAIL;
-  }
-
-  *frame = this->rx_fifo_[this->rx_fifo_pos_++];
-  return canbus::ERROR_OK;
+  return rc;
 }
 
 bool MCP2515::check_receive_() {

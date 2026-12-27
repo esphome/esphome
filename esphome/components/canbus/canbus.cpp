@@ -106,8 +106,7 @@ bool Canbus::lambda_payload_fits_(const CanPayload &payload, [[maybe_unused]] bo
 }
 
 canbus::Error Canbus::send_frame_(const CanFrame &frame) {
-#ifdef ESPHOME_LOG_HAS_VERBOSE
-  const uint8_t size = frame.payload_length();
+  [[maybe_unused]] const uint8_t size = frame.payload_length();
   if (frame.use_extended_id) {
     ESP_LOGV(TAG, "send extended id=0x%08" PRIx32 " rtr=%s size=%d", frame.can_id,
              frame.remote_transmission_request ? LOG_STR_LITERAL("TRUE") : LOG_STR_LITERAL("FALSE"), size);
@@ -116,7 +115,6 @@ canbus::Error Canbus::send_frame_(const CanFrame &frame) {
              frame.remote_transmission_request ? LOG_STR_LITERAL("TRUE") : LOG_STR_LITERAL("FALSE"), size);
   }
   ESP_LOGV_HEX(TAG, frame.data, size, CAN_FRAME_DATA_LENGTH, "  data=%s");
-#endif
 
   // Drivers take a mutable pointer but do not change the frame
   canbus::Error error = this->send_message(const_cast<CanFrame *>(&frame));
@@ -149,8 +147,7 @@ void Canbus::loop() {
       break;
     }
 
-#ifdef ESPHOME_LOG_HAS_VERBOSE
-    const uint8_t size = can_message.payload_length();
+    [[maybe_unused]] const uint8_t size = can_message.payload_length();
     if (can_message.use_extended_id) {
       ESP_LOGV(TAG, "received can message (#%" PRIu32 ") extended can_id=0x%" PRIx32 " size=%d", message_counter + 1,
                can_message.can_id, size);
@@ -160,7 +157,6 @@ void Canbus::loop() {
     }
 
     ESP_LOGV_HEX(TAG, can_message.data, size, CAN_FRAME_DATA_LENGTH, "  data=%s");
-#endif
     this->frame_callbacks_.call(can_message);
   }
 

@@ -1,8 +1,9 @@
+from esphome import pins
 import esphome.codegen as cg
 from esphome.components import canbus, spi
 from esphome.components.canbus import CanbusComponent
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_MODE
+from esphome.const import CONF_ID, CONF_INTERRUPT_PIN, CONF_MODE
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@mvturnho", "@danielschramm"]
@@ -24,6 +25,7 @@ CONFIG_SCHEMA = canbus.CANBUS_SCHEMA.extend(
         cv.GenerateID(): cv.declare_id(mcp2515),
         cv.Optional(CONF_CLOCK, default="8MHZ"): cv.enum(CAN_CLOCK, upper=True),
         cv.Optional(CONF_MODE, default="NORMAL"): cv.enum(MCP_MODE, upper=True),
+        cv.Optional(CONF_INTERRUPT_PIN): pins.internal_gpio_input_pin_schema,
     }
 ).extend(spi.spi_device_schema(True))
 
@@ -40,3 +42,4 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_mcp_mode(mode))
 
     await spi.register_spi_device(var, config)
+    await cg.add_pin(var.set_interrupt_pin, config.get(CONF_INTERRUPT_PIN))

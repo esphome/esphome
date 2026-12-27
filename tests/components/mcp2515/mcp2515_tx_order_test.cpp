@@ -3,11 +3,10 @@
 #include <array>
 #include <cstdint>
 #include <functional>
-#include <utility>
 #include <vector>
 
 #include "esphome/components/mcp2515/mcp2515.h"
-#include "esphome/core/application.h"
+#include "esphome/core/gpio.h"
 
 namespace esphome::mcp2515::testing {
 
@@ -34,7 +33,7 @@ class TestPin : public GPIOPin {
 // TXP, the highest-numbered one.
 class ChipHardware {
  public:
-  ChipHardware() {
+  explicit ChipHardware(InternalGPIOPin *interrupt_pin = nullptr) {
     this->cs.level = true;
     this->cs.on_write = [this](bool high) {
       this->selected_ = !high;
@@ -63,6 +62,7 @@ class ChipHardware {
     this->spi.call();
     this->chip.set_spi_parent(&this->spi);
     this->chip.set_cs_pin(&this->cs);
+    this->chip.set_interrupt_pin(interrupt_pin);
     this->chip.call();  // setup(): reset, bit rate, filters, normal mode
   }
   ~ChipHardware() { this->chip.spi_teardown(); }
@@ -112,12 +112,6 @@ class ChipHardware {
     this->regs[base + MCP_DATA] = can_id & 0xFF;  // payload echoes the low id bits
     this->regs[MCP_CANINTF] |= rxb->CANINTF_RXnIF;
   }
-  // One main loop pass at the given loop time
-  void loop_at(uint32_t now) {
-    LoopBlockingGuard{nullptr, nullptr, now};  // sets the loop's cached time
-    this->chip.loop();
-  }
-
   MCP2515 chip;
   spi::SPIComponent spi;
   TestPin cs, clk, mosi, miso;
@@ -248,48 +242,52 @@ TEST_F(MCP2515TxOrder, InterleavedSendsKeepTheOrder) {
   EXPECT_EQ(this->hw_.sent, accepted);
 }
 
-// A frame in each hardware buffer: one READ STATUS finds both, both are read before the callbacks run, and they
-// are delivered in buffer order.
-TEST_F(MCP2515TxOrder, DrainsBothRxBuffersInOnePass) {
-  std::vector<std::pair<uint32_t, uint8_t>> received;
-  this->hw_.chip.add_frame_callback([&](const canbus::CanFrame &frame) {
-    EXPECT_EQ(this->hw_.regs[MCP_CANINTF] & (CANINTF_RX0IF | CANINTF_RX1IF), 0);
-    received.emplace_back(frame.can_id, frame.data[0]);
-  });
-
-  this->hw_.receive(0x201, RXB0);
-  this->hw_.receive(0x202, RXB1);
-  const int status_reads_before = this->hw_.read_status_count;
-  this->hw_.loop_at(1000);
-  EXPECT_EQ(received, (std::vector<std::pair<uint32_t, uint8_t>>{{0x201, 0x01}, {0x202, 0x02}}));
-  // one for the batch and one for the empty poll that ends the pass
-  EXPECT_EQ(this->hw_.read_status_count, status_reads_before + 2);
-  this->hw_.loop_at(1000 + RX_DRAIN_IDLE_MS);  // leave the fast loop stopped
+// Delivers every queued frame through the canbus loop, RXB0 before RXB1, and clears both receive flags.
+static void expect_both_buffers_delivered(ChipHardware &hw) {
+  std::vector<uint32_t> received;
+  hw.chip.add_frame_callback([&](const canbus::CanFrame &frame) { received.push_back(frame.can_id); });
+  hw.receive(0x201, RXB0);
+  hw.receive(0x202, RXB1);
+  hw.chip.loop();
+  EXPECT_EQ(received, (std::vector<uint32_t>{0x201, 0x202}));
+  EXPECT_EQ(hw.regs[MCP_CANINTF] & (CANINTF_RX0IF | CANINTF_RX1IF), 0);
 }
 
-// The loop runs continuously from the first frame until RX_DRAIN_IDLE_MS after the last one.
-TEST_F(MCP2515TxOrder, FastLoopHeldAfterTheLastFrame) {
-  this->hw_.receive(0x301, RXB0);
-  this->hw_.loop_at(1000);
-  EXPECT_TRUE(HighFrequencyLoopRequester::is_high_frequency());
-  this->hw_.loop_at(1000 + RX_DRAIN_IDLE_MS - 1);
-  EXPECT_TRUE(HighFrequencyLoopRequester::is_high_frequency());
-  this->hw_.loop_at(1000 + RX_DRAIN_IDLE_MS);
-  EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());
+// Without an interrupt pin the error interrupts stay enabled and READ STATUS is polled, as before.
+TEST_F(MCP2515TxOrder, PollingReceivesFrames) {
+  EXPECT_EQ(this->hw_.regs[MCP_CANINTE], CANINTF_RX0IF | CANINTF_RX1IF | CANINTF_ERRIF | CANINTF_MERRF);
+  expect_both_buffers_delivered(this->hw_);
 }
 
-// A frame whose DLC is over 8 is rejected without clearing its receive flag: no frame is delivered and the loop is
-// not left running to retry it.
-TEST_F(MCP2515TxOrder, BadDlcFrameReleasesTheFastLoop) {
+class MCP2515Interrupt : public ::testing::Test {
+ protected:
+  void SetUp() override { ASSERT_FALSE(this->hw_.chip.is_failed()); }
+  InternalGPIOPin pin_;
+  ChipHardware hw_{&this->pin_};
+};
+
+// INT wakes the loop on a falling edge and only the receive interrupts drive it: the error flags are never cleared,
+// so they would hold INT low after the first bus error.
+TEST_F(MCP2515Interrupt, EnablesOnlyReceiveInterrupts) {
+  EXPECT_EQ(this->hw_.regs[MCP_CANINTE], CANINTF_RX0IF | CANINTF_RX1IF);
+  EXPECT_EQ(this->pin_.get_interrupt_type(), gpio::INTERRUPT_FALLING_EDGE);
+}
+
+// INT is active low; the host pin reads as its inverted flag. A high pin means nothing to read: no READ STATUS.
+TEST_F(MCP2515Interrupt, HighPinSkipsReadStatus) {
+  this->pin_.set_inverted(true);
   std::vector<uint32_t> received;
   this->hw_.chip.add_frame_callback([&](const canbus::CanFrame &frame) { received.push_back(frame.can_id); });
-
-  this->hw_.receive(0x401, RXB0);
-  this->hw_.regs[MCP2515::RXB[RXB0].SIDH + MCP_DLC] = 9;
-  this->hw_.loop_at(1000);
+  this->hw_.receive(0x201, RXB0);
+  const int status_reads_before = this->hw_.read_status_count;
+  this->hw_.chip.loop();
   EXPECT_TRUE(received.empty());
-  EXPECT_EQ(this->hw_.regs[MCP_CANINTF] & CANINTF_RX0IF, CANINTF_RX0IF);
-  EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());
+  EXPECT_EQ(this->hw_.read_status_count, status_reads_before);
+}
+
+TEST_F(MCP2515Interrupt, LowPinReceivesFrames) {
+  this->pin_.set_inverted(false);
+  expect_both_buffers_delivered(this->hw_);
 }
 
 }  // namespace esphome::mcp2515::testing
