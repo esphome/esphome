@@ -42,4 +42,9 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_mcp_mode(mode))
 
     await spi.register_spi_device(var, config)
-    await cg.add_pin(var.set_interrupt_pin, config.get(CONF_INTERRUPT_PIN))
+    # Each build compiles only the receive path its configs use
+    if (interrupt_pin := config.get(CONF_INTERRUPT_PIN)) is not None:
+        cg.add_define("USE_MCP2515_INTERRUPT")
+        await cg.add_pin(var.set_interrupt_pin, interrupt_pin)
+    else:
+        cg.add_define("USE_MCP2515_POLLING")
