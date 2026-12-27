@@ -117,7 +117,7 @@ uint32_t read_number(const std::filesystem::path &path, int base) {
 bool read_id(const std::filesystem::path &path, uint16_t &value) {
   const std::string text = read_attribute(path);
   char *end;
-  const unsigned long number = strtoul(text.c_str(), &end, 16);
+  const auto number = strtoul(text.c_str(), &end, 16);
   if (end == text.c_str()) {
     return false;
   }

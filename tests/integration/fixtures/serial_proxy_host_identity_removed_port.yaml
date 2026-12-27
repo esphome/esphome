@@ -1,5 +1,5 @@
 esphome:
-  name: serial-proxy-host-identity-removed
+  name: serial-proxy-host-id-removed
 
 host:
 
