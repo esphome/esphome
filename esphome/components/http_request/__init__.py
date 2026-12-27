@@ -105,9 +105,12 @@ WATCHDOG_TIMEOUT_MARGIN_MS = 1000
 LIBRETINY_WDT_TIMEOUT_MS = 10000
 # libretiny::WDT_MAX_MS, the longest watchdog period BK72xx and LN882x can hold
 LIBRETINY_WDT_MAX_MS = 0xFFFF
+# LibreTiny resolves the host name before the connect timeout applies, blocking
+# until lwIP gives up: 7s of retries for each of its 2 DNS servers, plus a timer tick
+LIBRETINY_DNS_WORST_CASE_MS = 15000
 # The longest timeout whose derived watchdog still fits in that period
 LIBRETINY_MAX_TIMEOUT_MS = (
-    LIBRETINY_WDT_MAX_MS - WATCHDOG_TIMEOUT_MARGIN_MS
+    LIBRETINY_WDT_MAX_MS - WATCHDOG_TIMEOUT_MARGIN_MS - LIBRETINY_DNS_WORST_CASE_MS
 ) // WATCHDOG_TIMEOUT_MULTIPLIER
 
 
@@ -136,8 +139,10 @@ def default_watchdog_timeout(config: ConfigType) -> None:
     On BK72xx and LN882x `validate_timeout` keeps it within the longest period
     they can hold.
     """
+    dns_ms = 0
     if CORE.is_libretiny:
         platform_ms = LIBRETINY_WDT_TIMEOUT_MS
+        dns_ms = LIBRETINY_DNS_WORST_CASE_MS
     elif CORE.is_esp32:
         esp32.validate_task_wdt_enabled(config, CONF_WATCHDOG_TIMEOUT)
         platform_ms = esp32.effective_task_wdt_timeout_ms()
@@ -155,7 +160,8 @@ def default_watchdog_timeout(config: ConfigType) -> None:
         return
     derived_ms = max(
         config[CONF_TIMEOUT].total_milliseconds * WATCHDOG_TIMEOUT_MULTIPLIER
-        + WATCHDOG_TIMEOUT_MARGIN_MS,
+        + WATCHDOG_TIMEOUT_MARGIN_MS
+        + dns_ms,
         platform_ms,
     )
     config[CONF_WATCHDOG_TIMEOUT] = TimePeriodMilliseconds(milliseconds=derived_ms)

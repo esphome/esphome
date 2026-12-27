@@ -23,12 +23,12 @@ from esphome.core import CORE, TimePeriodMilliseconds
         ("test_esp32_sdkconfig_override.yaml", 30000),
         # explicit value is kept as is
         ("test_esp32_explicit.yaml", 20000),
-        # LibreTiny: stock 4.5s timeout, 3 x 4.5s plus 1s margin
-        ("test_bk72xx_stock.yaml", 14500),
-        # LibreTiny: never below the 10s hardware watchdog
-        ("test_rtl87xx_short.yaml", 10000),
+        # LibreTiny: stock 4.5s timeout, 3 x 4.5s plus 1s margin plus 15s for DNS
+        ("test_bk72xx_stock.yaml", 29500),
+        # LibreTiny: a short timeout still covers the 15s DNS worst case
+        ("test_rtl87xx_short.yaml", 22000),
         ("test_ln882x_explicit.yaml", 30000),
-        # BK72xx and LN882x: the longest timeout, 3 x 21511ms plus 1s margin fits in 65535ms
+        # BK72xx and LN882x: the longest timeout, 3 x 16511ms plus 16s fits in 65535ms
         ("test_bk72xx_max_timeout.yaml", 65533),
         ("test_ln882x_max_timeout.yaml", 65533),
     ],
@@ -75,12 +75,12 @@ def test_explicit_watchdog_rejected_when_platform_disabled(
     ("yaml_file", "message"),
     [
         ("test_bk72xx_explicit_too_long.yaml", "Must be at most 65535ms on bk72xx"),
-        # the watchdog could not cover 3 x 30s plus 1s
-        ("test_bk72xx_long_timeout.yaml", "Must be at most 21511ms on bk72xx"),
-        ("test_ln882x_long_timeout.yaml", "Must be at most 21511ms on ln882x"),
+        # the watchdog could not cover 3 x 30s plus 16s
+        ("test_bk72xx_long_timeout.yaml", "Must be at most 16511ms on bk72xx"),
+        ("test_ln882x_long_timeout.yaml", "Must be at most 16511ms on ln882x"),
         (
             "test_bk72xx_action_timeout_too_long.yaml",
-            "Must be at most 21511ms on bk72xx",
+            "Must be at most 16511ms on bk72xx",
         ),
     ],
 )
