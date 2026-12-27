@@ -72,7 +72,6 @@ ENTITIES: dict[str, tuple[str, dict, Callable[[str], str], cg.MockObj]] = {
         ESP32AgcGainCeiling,
     ),
 }
-RESOLUTION_ICON = "mdi:image-size-select-large"
 # The WIDTHxHEIGHT names, one per ESP32CameraFrameSize in its order; the others are aliases
 RESOLUTION_OPTIONS = [
     size.lower() for size in FRAME_SIZES if re.fullmatch(r"\d+X\d+", size)
@@ -88,9 +87,9 @@ CONFIG_SCHEMA = cv.Schema(
                 icon=icon,
             )
             for key, icon in (
-                *((key, icon) for key, (icon, *_) in ENTITIES.items()),
-                (CONF_RESOLUTION, RESOLUTION_ICON),
-            )
+                {key: icon for key, (icon, *_) in ENTITIES.items()}
+                | {CONF_RESOLUTION: "mdi:image-size-select-large"}
+            ).items()
         },
     }
 )
