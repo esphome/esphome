@@ -386,6 +386,8 @@ bool read_usb_info(const std::filesystem::path &port, HostUsbInfo &info) {
   uint16_t vendor_id;
   uint16_t product_id;
   if (!read_id(device / "idVendor", vendor_id) || !read_id(device / "idProduct", product_id)) {
+    // Also seen when the device is removed during the read
+    ESP_LOGD(TAG, "No USB IDs readable in %s", device.c_str());
     return false;
   }
   info.vendor_id = vendor_id;
