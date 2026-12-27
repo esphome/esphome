@@ -282,7 +282,7 @@ using api::enums::VoiceAssistantEvent;
 using TriggerEvent = voice_assistant::VoiceAssistantEvent;
 using media_player::MediaPlayerState;
 
-// Short, so that a test can wait for it. The scheduler runs on the real clock.
+// Short, so that a test can wait for it.
 static constexpr uint32_t PLAYBACK_START_TIMEOUT_MS = 20;
 
 /// A media player that records what it is asked to play; the test decides when it reports a state.
@@ -431,12 +431,10 @@ class VoiceAssistantStateMachine : public ::testing::Test {
     return static_cast<size_t>(std::count_if(connection.requests.begin(), connection.requests.end(),
                                              [](const auto &request) { return request.start; }));
   }
-  /// How many times the device told Home Assistant to abort its run.
-  size_t aborts() const {
-    size_t count = 0;
-    for (const auto &request : this->connection_.requests)
-      count += request.start ? 0 : 1;
-    return count;
+  /// How many times the device told Home Assistant to abort.
+  std::ptrdiff_t aborts() const {
+    return std::count_if(this->connection_.requests.begin(), this->connection_.requests.end(),
+                         [](const auto &request) { return !request.start; });
   }
   /// Whether the last pipeline the device asked for uses silence detection.
   bool last_pipeline_uses_silence_detection() const {
@@ -707,6 +705,18 @@ TEST_F(VoiceAssistantStateMachine, StopDuringResponseCancelsTheFollowUp) {
   EXPECT_EQ(this->pipelines(), 1);
 }
 
+TEST_F(VoiceAssistantStateMachine, StopWhileTheMicrophoneShutsDownAfterTheCommandAbortsTheRun) {
+  this->start_pipeline();
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_STT_VAD_END);
+  // The loop has not run, so the microphone is still shutting down
+  this->va_.request_stop();
+  this->va_.request_stop();
+  this->run_loop();
+  EXPECT_EQ(this->aborts(), 1);
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_FALSE(this->mic_.is_running());
+}
+
 TEST_F(VoiceAssistantStateMachine, ResponseThatNeverPlaysSkipsTheFollowUp) {
   this->start_pipeline();
   this->respond(true);
@@ -809,15 +819,6 @@ TEST_F(VoiceAssistantStateMachine, StopBeforeTheMicrophoneStreamsAbortsTheRun) {
   this->va_.request_stop();
   this->run_loop();
   EXPECT_EQ(this->aborts(), 1);
-  EXPECT_FALSE(this->va_.is_running());
-}
-
-TEST_F(VoiceAssistantStateMachine, StopWhileTheMicrophoneShutsDownEndsTheRunOnTheDevice) {
-  this->start_pipeline();
-  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_STT_VAD_END);
-  this->va_.request_stop();
-  this->run_loop();
-  EXPECT_EQ(this->aborts(), 0);
   EXPECT_FALSE(this->va_.is_running());
 }
 
@@ -934,6 +935,18 @@ TEST_F(VoiceAssistantStateMachine, StopAfterSubmitAbortsTheRun) {
   EXPECT_TRUE(this->player_.urls.empty());
 }
 
+TEST_F(VoiceAssistantStateMachine, StopRightAfterSubmitAbortsTheRun) {
+  this->start_pipeline();
+  this->va_.request_submit();
+  // The loop has not run, so the microphone is still shutting down
+  this->va_.request_stop();
+  this->run_loop();
+  EXPECT_EQ(this->connection_.audio_ends, 1);
+  EXPECT_EQ(this->aborts(), 1);
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_FALSE(this->mic_.is_running());
+}
+
 TEST_F(VoiceAssistantStateMachine, SubmitRetriesTheEndOfAudioUntilTheConnectionTakesIt) {
   this->start_pipeline();
   this->hear_audio();
@@ -1036,7 +1049,7 @@ TEST_P(SubmitLimit, DoesNotReachTheNextRun) {
   this->run_loop();
   ASSERT_FALSE(this->va_.is_running());
   this->start_pipeline();
-  const size_t aborts = this->aborts();
+  const auto aborts = this->aborts();
 
   delay(SUBMIT_TIMEOUT_MS + 100);
   this->run_loop();

@@ -1,0 +1,2 @@
+packages:
+  aes_ccm: !include ../../test_build_components/common/aes_ccm/aes_ccm.yaml
