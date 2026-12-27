@@ -539,6 +539,10 @@ void PowerDelivery::respond_to_source_caps_(const PdMsg &msg) {
     selected = PdContract{PD_PDO_TYPE_AUGMENTED, request_v, static_cast<uint16_t>(pps_current * 5)};
     position = pps_position;
     rdo = RDO_FLAGS | (static_cast<uint32_t>(request * 5) << 9) | pps_current;
+  } else if (this->pps_ && selected.max_v != request_v) {
+    ESP_LOGW(TAG, "No PPS supply for %.1f V: %s", request * 0.1f,
+             this->spec_revision_ != PD_SPEC_REV_3 ? LOG_STR_LITERAL("source uses PD 2.0")
+                                                   : LOG_STR_LITERAL("no PPS range covers it"));
   }
 #endif
   rdo |= static_cast<uint32_t>(position) << 28;
