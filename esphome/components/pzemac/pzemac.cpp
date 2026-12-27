@@ -27,14 +27,15 @@ static constexpr uint16_t PZEM_REGISTER_ALARM = 9;      // 1 register
 
 // Plausibility limits in raw register units, used to reject garbage frames sent while the meter powers up.
 // Manual sections 1.1-1.5 specify 80-260 V, 0-100 A / 0-23 kW (100 A model), power factor 0.00-1.00 and
-// 45-65 Hz. The voltage and power limits leave headroom so an open-neutral fault on a 230/400 V system
-// is still reported.
-static constexpr uint16_t PZEM_MAX_VOLTAGE = 4500;         // 450.0 V
-static constexpr uint32_t PZEM_MAX_CURRENT = 100000;       // 100.000 A
-static constexpr uint32_t PZEM_MAX_ACTIVE_POWER = 450000;  // 45.0 kW at 450 V / 100 A
-static constexpr uint16_t PZEM_MIN_FREQUENCY = 450;        // 45.0 Hz
-static constexpr uint16_t PZEM_MAX_FREQUENCY = 650;        // 65.0 Hz
-static constexpr uint16_t PZEM_MAX_POWER_FACTOR = 100;     // 1.00
+// 45-65 Hz; section 1.6.1 specifies 0-9999.99 kWh of active energy. The voltage and power limits leave headroom so an
+// open-neutral fault on a 230/400 V system is still reported.
+static constexpr uint16_t PZEM_MAX_VOLTAGE = 4500;           // 450.0 V
+static constexpr uint32_t PZEM_MAX_CURRENT = 100000;         // 100.000 A
+static constexpr uint32_t PZEM_MAX_ACTIVE_POWER = 450000;    // 45.0 kW at 450 V / 100 A
+static constexpr uint32_t PZEM_MAX_ACTIVE_ENERGY = 9999990;  // 9999.99 kWh
+static constexpr uint16_t PZEM_MIN_FREQUENCY = 450;          // 45.0 Hz
+static constexpr uint16_t PZEM_MAX_FREQUENCY = 650;          // 65.0 Hz
+static constexpr uint16_t PZEM_MAX_POWER_FACTOR = 100;       // 1.00
 
 bool PZEMAC::warn_read_failure_(const LogString *message) {
   const uint32_t now = App.get_loop_component_start_time();
@@ -82,20 +83,22 @@ void PZEMAC::on_read_input_registers(uint16_t start_address, std::span<const uin
   // The frequency check follows section 1.5.1; a 0 Hz frame is outside that specified range.
   // The manual does not specify an all-zero measurement frame as a power-loss indication.
   if (raw_voltage > PZEM_MAX_VOLTAGE || raw_current > PZEM_MAX_CURRENT || raw_active_power > PZEM_MAX_ACTIVE_POWER ||
-      raw_frequency < PZEM_MIN_FREQUENCY || raw_frequency > PZEM_MAX_FREQUENCY ||
-      raw_power_factor > PZEM_MAX_POWER_FACTOR || (raw_alarm != 0 && raw_alarm != 0xFFFF)) {
+      raw_active_energy > PZEM_MAX_ACTIVE_ENERGY || raw_frequency < PZEM_MIN_FREQUENCY ||
+      raw_frequency > PZEM_MAX_FREQUENCY || raw_power_factor > PZEM_MAX_POWER_FACTOR ||
+      (raw_alarm != 0 && raw_alarm != 0xFFFF)) {
     if (this->warn_read_failure_(LOG_STR("Ignoring implausible measurement response"))) {
-      ESP_LOGD(TAG, "PZEM AC Addr 0x%02X: Raw V=%u I=%" PRIu32 " P=%" PRIu32 " F=%u PF=%u alarm=0x%04X", this->address_,
-               raw_voltage, raw_current, raw_active_power, raw_frequency, raw_power_factor, raw_alarm);
+      ESP_LOGD(TAG, "PZEM AC Addr 0x%02X: Raw V=%u I=%" PRIu32 " P=%" PRIu32 " E=%" PRIu32 " F=%u PF=%u alarm=0x%04X",
+               this->address_, raw_voltage, raw_current, raw_active_power, raw_active_energy, raw_frequency,
+               raw_power_factor, raw_alarm);
     }
     return;
   }
 
   this->status_clear_warning();
 
-  float voltage = raw_voltage / 10.0f;            // max 6553.5 V
-  float current = raw_current / 1000.0f;          // max 4294967.295 A
-  float active_power = raw_active_power / 10.0f;  // max 429496729.5 W
+  float voltage = raw_voltage / 10.0f;
+  float current = raw_current / 1000.0f;
+  float active_power = raw_active_power / 10.0f;
   float active_energy = static_cast<float>(raw_active_energy);
   float frequency = raw_frequency / 10.0f;
   float power_factor = raw_power_factor / 100.0f;

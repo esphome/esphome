@@ -38,7 +38,8 @@ static std::array<uint16_t, 10> frame_with(const BoundaryCase &test_case) {
 
 TEST(PZEMACTest, AcceptsReadingsAtPlausibilityLimits) {
   const BoundaryCase cases[] = {
-      {0, 4500, 1}, {1, 100000, 2}, {3, 450000, 2}, {7, 450, 1}, {7, 650, 1}, {8, 100, 1}, {9, 0, 1}, {9, 0xFFFF, 1},
+      {0, 4500, 1}, {1, 100000, 2}, {3, 450000, 2}, {5, 9999990, 2}, {7, 450, 1},
+      {7, 650, 1},  {8, 100, 1},    {9, 0, 1},      {9, 0xFFFF, 1},
   };
   for (const auto &test_case : cases) {
     SCOPED_TRACE(::testing::Message() << "register " << test_case.reg << ", raw value " << test_case.raw_value);
@@ -52,7 +53,8 @@ TEST(PZEMACTest, AcceptsReadingsAtPlausibilityLimits) {
 
 TEST(PZEMACTest, RejectsReadingsPastPlausibilityLimits) {
   const BoundaryCase cases[] = {
-      {0, 4501, 1}, {1, 100001, 2}, {3, 450001, 2}, {7, 449, 1}, {7, 651, 1}, {8, 101, 1}, {9, 1, 1},
+      {0, 4501, 1}, {1, 100001, 2}, {3, 450001, 2}, {5, 9999991, 2}, {5, 0xFFFFFFFF, 2},
+      {7, 449, 1},  {7, 651, 1},    {8, 101, 1},    {9, 1, 1},
   };
   for (const auto &test_case : cases) {
     SCOPED_TRACE(::testing::Message() << "register " << test_case.reg << ", raw value " << test_case.raw_value);
