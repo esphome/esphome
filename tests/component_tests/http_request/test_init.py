@@ -2,7 +2,6 @@
 
 from collections.abc import Callable
 from pathlib import Path
-import re
 
 import pytest
 
@@ -10,6 +9,8 @@ from esphome.components import http_request
 from esphome.config import read_config
 from esphome.const import CONF_WATCHDOG_TIMEOUT
 from esphome.core import CORE, TimePeriodMilliseconds
+
+from ..helpers import get_define_value
 
 
 @pytest.mark.parametrize(
@@ -97,27 +98,22 @@ def test_rejected_above_libretiny_watchdog_limit(
     assert message in capsys.readouterr().out
 
 
-def test_lambda_timeout_cap_matches_config_limit() -> None:
-    """The C++ cap on a lambda timeout uses the same numbers as the config check."""
-    components = Path(http_request.__file__).parent.parent
-    hal = (components / "libretiny" / "hal.h").read_text()
-    source = (components / "http_request" / "http_request_arduino.cpp").read_text()
-    wdt_max_ms = int(re.search(r"WDT_MAX_MS = (0x[0-9A-Fa-f]+|\d+);", hal)[1], 0)
-    dns_ms = int(re.search(r"DNS_WORST_CASE_MS = (\d+);", source)[1])
-    write_ms = int(re.search(r"WRITE_WORST_CASE_MS = (\d+);", source)[1])
-    margin_ms, multiplier = map(
-        int,
-        re.search(
-            r"MAX_TIMEOUT_MS =\s*\(libretiny::WDT_MAX_MS - (\d+) - DNS_WORST_CASE_MS"
-            r" - WRITE_WORST_CASE_MS\) / (\d+);",
-            source,
-        ).groups(),
-    )
-    assert wdt_max_ms == http_request.LIBRETINY_WDT_MAX_MS
-    assert dns_ms == http_request.LIBRETINY_DNS_WORST_CASE_MS
-    assert write_ms == http_request.LIBRETINY_WRITE_WORST_CASE_MS
-    assert margin_ms == http_request.WATCHDOG_TIMEOUT_MARGIN_MS
-    assert multiplier == http_request.WATCHDOG_TIMEOUT_MULTIPLIER
-    assert (wdt_max_ms - margin_ms - dns_ms - write_ms) // multiplier == (
-        http_request.LIBRETINY_MAX_TIMEOUT_MS
-    )
+@pytest.mark.parametrize(
+    ("yaml_file", "expected"),
+    [
+        # BK72xx and LN882x cap a lambda timeout at the limit the config check enforces
+        ("test_bk72xx_stock.yaml", str(http_request.LIBRETINY_MAX_TIMEOUT_MS)),
+        ("test_ln882x_explicit.yaml", str(http_request.LIBRETINY_MAX_TIMEOUT_MS)),
+        # RTL87xx has no 16-bit watchdog limit
+        ("test_rtl87xx_short.yaml", None),
+        ("test_esp32_stock.yaml", None),
+    ],
+)
+def test_lambda_timeout_cap_define(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    yaml_file: str,
+    expected: str | None,
+) -> None:
+    generate_main(component_config_path(yaml_file))
+    assert get_define_value("USE_HTTP_REQUEST_MAX_TIMEOUT_MS") == expected

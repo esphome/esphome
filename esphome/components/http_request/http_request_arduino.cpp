@@ -10,7 +10,6 @@
 
 #include "esphome/core/application.h"
 #include "esphome/core/defines.h"
-#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
 
@@ -45,14 +44,9 @@ std::shared_ptr<HttpContainer> HttpRequestArduino::perform(const char *url, cons
   // Only the scheme counts; "https:" later in the URL (a query string) does not make it secure
   bool secure = ESPHOME_strncasecmp_P(url, ESPHOME_PSTR("https:"), 6) == 0;
   container->set_secure(secure);
-#if defined(USE_BK72XX) || defined(USE_LN882X)
-  // The config check cannot see a timeout from a lambda; 3 x timeout + 1 s, the DNS lookup and a stalled
-  // send (10 tries of 1 s in WiFiClient::write) must fit in the watchdog. Kept equal to LIBRETINY_MAX_TIMEOUT_MS in
-  // __init__.py by a test.
-  static constexpr uint32_t DNS_WORST_CASE_MS = 15000;
-  static constexpr uint32_t WRITE_WORST_CASE_MS = 10000;
-  static constexpr uint32_t MAX_TIMEOUT_MS =
-      (libretiny::WDT_MAX_MS - 1000 - DNS_WORST_CASE_MS - WRITE_WORST_CASE_MS) / 3;
+#ifdef USE_HTTP_REQUEST_MAX_TIMEOUT_MS
+  // The config check cannot see a timeout from a lambda
+  static constexpr uint32_t MAX_TIMEOUT_MS = USE_HTTP_REQUEST_MAX_TIMEOUT_MS;
   if (timeout_ms > MAX_TIMEOUT_MS) {
     ESP_LOGW(TAG,
              "Timeout %" PRIu32 "ms cut to %" PRIu32

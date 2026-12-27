@@ -261,6 +261,10 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_tls_buffer_size_rx(config[CONF_TLS_BUFFER_SIZE_RX]))
         cg.add(var.set_tls_buffer_size_tx(config[CONF_TLS_BUFFER_SIZE_TX]))
 
+    if CORE.is_bk72xx or CORE.is_ln882x:
+        # perform() caps a timeout from a lambda, which the config check cannot see
+        cg.add_define("USE_HTTP_REQUEST_MAX_TIMEOUT_MS", LIBRETINY_MAX_TIMEOUT_MS)
+
     if timeout_ms := config.get(CONF_WATCHDOG_TIMEOUT):
         cg.add(var.set_watchdog_timeout(timeout_ms))
 
