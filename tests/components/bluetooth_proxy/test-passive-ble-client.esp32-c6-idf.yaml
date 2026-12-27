@@ -1,0 +1,19 @@
+# A passive proxy next to a ble_client node: USE_BLE_GATT_CLIENT is set but no
+# GATT backend instance exists.
+packages:
+  common: !include common.yaml
+
+esp32_ble_tracker:
+
+bluetooth_proxy:
+  active: false
+
+ble_client:
+  - mac_address: 01:02:03:04:05:06
+    id: test_blec
+    on_connect:
+      - ble_client.ble_write:
+          id: test_blec
+          service_uuid: '1802'
+          characteristic_uuid: '2a06'
+          value: [0x04]
