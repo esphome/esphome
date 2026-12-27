@@ -131,4 +131,28 @@ INSTANTIATE_TEST_SUITE_P(MaxTimeouts, VL53L1XRecoveryTest,
                          ::testing::Values(RecoveryCase{"first_failure", 1}, RecoveryCase{"third_failure", 3}),
                          [](const ::testing::TestParamInfo<RecoveryCase> &info) { return info.param.name; });
 
+// Without an enable pin a failed re-init cannot hold the chip in reset, so update() writes the
+// configuration again before it measures with the chip's power-on settings.
+TEST(VL53L1XSoftRecoveryTest, FailedReInitIsRetriedBeforeTheNextMeasurement) {
+  ChipBus bus;
+  bus.chip.registers[0x00E5] = 0x01;  // booted
+  bus.chip.registers[0x010F] = 0xEA;  // model ID
+  bus.chip.registers[0x0110] = 0xCC;
+  VL53L1XSensor sensor;
+  sensor.set_i2c_bus(&bus);
+  sensor.set_i2c_address(DEFAULT_ADDRESS);
+  sensor.set_max_timeouts(3);
+  sensor.setup();
+  ASSERT_FALSE(sensor.is_failed());
+
+  bus.chip.dead = true;
+  for (int i = 0; i < 3; i++)
+    sensor.update();
+  bus.chip.dead = false;
+  bus.chip.registers[PHASECAL_CONFIG_TIMEOUT_MACROP] = 0x00;
+  sensor.update();
+  EXPECT_EQ(bus.chip.registers[PHASECAL_CONFIG_TIMEOUT_MACROP], LONG_MODE_PHASECAL_TIMEOUT);
+  EXPECT_EQ(bus.chip.power_offs, 0u);
+}
+
 }  // namespace esphome::vl53l1x::testing
