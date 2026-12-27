@@ -92,10 +92,38 @@ float run_step(LightState &state, char step, float brightness, float expected_re
   }
 }
 
-class InspectableTransition : public LightTransitionTransformer {
+class SteppedTransition final : public LightTransitionTransformer {
  public:
-  bool changing_color_mode() const { return this->changing_color_mode_; }
+  // Applies the transition as it stands `elapsed` ms after its start, again if millis() ticked meanwhile
+  LightColorValues apply_at(uint32_t elapsed) {
+    uint32_t now;
+    optional<LightColorValues> values;
+    do {
+      now = millis();
+      this->start_time_ = now - elapsed;
+      values = this->apply();
+    } while (millis() != now);
+    return *values;
+  }
 };
+
+struct Values {
+  ColorMode mode;
+  float state;
+  float brightness;
+  float red;
+  float color_temperature;
+};
+
+LightColorValues make_values(const Values &v) {
+  LightColorValues values;
+  values.set_color_mode(v.mode);
+  values.set_state(v.state);
+  values.set_brightness(v.brightness);
+  values.set_red(v.red);
+  values.set_color_temperature(v.color_temperature);
+  return values;
+}
 
 }  // namespace
 
@@ -230,19 +258,70 @@ TEST(LightStateTransitions, EffectAfterTransitionSeesNoTransformer) {
   EXPECT_EQ(effect.applied_while_transforming, 0);
 }
 
-TEST(LightTransitionTransformer, ResetsColorModeChangeStateOnReuse) {
-  InspectableTransition transformer;
-  EXPECT_TRUE(transformer.can_reuse());
-  LightColorValues start;
-  LightColorValues target;
-  start.set_color_mode(ColorMode::RGB);
-  target.set_color_mode(ColorMode::COLOR_TEMPERATURE);
-  transformer.setup(start, target, 100);
-  ASSERT_TRUE(transformer.changing_color_mode());
+struct TransitionCase {
+  const char *name;
+  Values start;
+  Values target;
+  uint32_t elapsed;
+  Values expected;
+};
 
-  target.set_color_mode(ColorMode::RGB);
-  transformer.setup(start, target, 100);
-  EXPECT_FALSE(transformer.changing_color_mode());
+class LightTransitionOutput : public ::testing::TestWithParam<TransitionCase> {};
+
+// Expected values were captured from the transformer that stored its end and halfway values.
+// Every row runs on a transformer reused after a color mode change that went past halfway.
+TEST_P(LightTransitionOutput, MatchesTheReferenceValues) {
+  const auto &param = GetParam();
+  SteppedTransition transformer;
+  transformer.setup(make_values({ColorMode::RGB, 1.0f, 1.0f, 0.5f, 200.0f}),
+                    make_values({ColorMode::COLOR_TEMPERATURE, 1.0f, 0.6f, 1.0f, 300.0f}), 1000);
+  transformer.apply_at(750);
+
+  transformer.setup(make_values(param.start), make_values(param.target), 1000);
+  LightColorValues values = transformer.apply_at(param.elapsed);
+
+  EXPECT_EQ(values.get_color_mode(), param.expected.mode);
+  EXPECT_NEAR(values.get_state(), param.expected.state, 1e-6f);
+  EXPECT_NEAR(values.get_brightness(), param.expected.brightness, 1e-6f);
+  EXPECT_NEAR(values.get_red(), param.expected.red, 1e-6f);
+  EXPECT_NEAR(values.get_color_temperature(), param.expected.color_temperature, 1e-4f);
+  // LightState reads the target back, so fading off must not change it
+  EXPECT_EQ(transformer.get_target_values(), make_values(param.target));
 }
+
+constexpr Values RGB_ON{ColorMode::RGB, 1.0f, 1.0f, 0.5f, 200.0f};
+constexpr Values RGB_OFF{ColorMode::RGB, 0.0f, 1.0f, 1.0f, 300.0f};
+constexpr Values RGB_DIM_OFF{ColorMode::RGB, 0.0f, 1.0f, 0.2f, 100.0f};
+constexpr Values RGB_TARGET{ColorMode::RGB, 1.0f, 0.8f, 1.0f, 300.0f};
+constexpr Values RGB_LOW{ColorMode::RGB, 1.0f, 0.2f, 0.5f, 200.0f};
+constexpr Values RGB_HIGH{ColorMode::RGB, 1.0f, 0.6f, 1.0f, 300.0f};
+constexpr Values CT_TARGET{ColorMode::COLOR_TEMPERATURE, 1.0f, 0.6f, 1.0f, 300.0f};
+
+INSTANTIATE_TEST_SUITE_P(
+    LightTransitionTransformer, LightTransitionOutput,
+    ::testing::Values(
+        // On to off keeps the start color and only fades the brightness
+        TransitionCase{"OnToOffStart", RGB_ON, RGB_OFF, 0, {ColorMode::RGB, 1.0f, 1.0f, 0.5f, 200.0f}},
+        TransitionCase{"OnToOffQuarter", RGB_ON, RGB_OFF, 250, {ColorMode::RGB, 1.0f, 0.896484375f, 0.5f, 200.0f}},
+        TransitionCase{"OnToOffHalf", RGB_ON, RGB_OFF, 500, {ColorMode::RGB, 1.0f, 0.5f, 0.5f, 200.0f}},
+        TransitionCase{"OnToOffEnd", RGB_ON, RGB_OFF, 1000, {ColorMode::RGB, 1.0f, 0.0f, 0.5f, 200.0f}},
+        // Off to on starts from the target color at zero brightness
+        TransitionCase{
+            "OffToOnQuarter", RGB_DIM_OFF, RGB_TARGET, 250, {ColorMode::RGB, 1.0f, 0.0828125f, 1.0f, 300.0f}},
+        TransitionCase{
+            "OffToOnThreeQuarters", RGB_DIM_OFF, RGB_TARGET, 750, {ColorMode::RGB, 1.0f, 0.7171875f, 1.0f, 300.0f}},
+        // A color mode change fades off in the start mode, then on in the target mode
+        TransitionCase{"ModeChangeFirstHalf", RGB_ON, CT_TARGET, 250, {ColorMode::RGB, 0.5f, 1.0f, 0.5f, 200.0f}},
+        TransitionCase{
+            "ModeChangeHalfway", RGB_ON, CT_TARGET, 500, {ColorMode::COLOR_TEMPERATURE, 1.0f, 1.0f, 0.5f, 200.0f}},
+        TransitionCase{
+            "ModeChangeSecondHalf", RGB_ON, CT_TARGET, 750, {ColorMode::COLOR_TEMPERATURE, 0.5f, 0.6f, 1.0f, 300.0f}},
+        TransitionCase{
+            "ModeChangeEnd", RGB_ON, CT_TARGET, 1000, {ColorMode::COLOR_TEMPERATURE, 1.0f, 0.6f, 1.0f, 300.0f}},
+        // Same mode, both on: a plain fade between the two
+        TransitionCase{
+            "PlainQuarter", RGB_LOW, RGB_HIGH, 250, {ColorMode::RGB, 1.0f, 0.24140625f, 0.5517578125f, 210.3515625f}},
+        TransitionCase{"PlainHalf", RGB_LOW, RGB_HIGH, 500, {ColorMode::RGB, 1.0f, 0.4f, 0.75f, 250.0f}}),
+    [](const ::testing::TestParamInfo<TransitionCase> &info) { return info.param.name; });
 
 }  // namespace esphome::light::testing
