@@ -144,7 +144,8 @@ int ZephyrPreferences::load_setting(const char *name, size_t len, settings_read_
     settings_delete(full_name.c_str());
     return 1;
   }
-  // Bluetooth loads all settings again. A second backend would write this old value over newer ones on every sync.
+  // Bluetooth and Zigbee call settings_load(), which loads these keys again. A second backend would write this
+  // old value over newer ones on every sync.
   if (get_preferences()->find_backend_(*type) != nullptr)
     return 0;
   std::vector<uint8_t> data(len);
