@@ -73,11 +73,22 @@ def test_max_devices_rejected(max_devices: int) -> None:
         usb_devices.CONFIG_SCHEMA({usb_devices.CONF_MAX_DEVICES: max_devices})
 
 
+@pytest.mark.parametrize(
+    ("config_file", "message"),
+    [
+        (
+            "usb_devices_too_many_slots.yaml",
+            "3 device slots configured, but max_devices is 2",
+        ),
+        (
+            "usb_devices_too_many_slots_split.yaml",
+            "4 device slots configured, but max_devices is 2",
+        ),
+    ],
+)
 def test_more_slots_than_max_devices_rejected(
-    capsys: pytest.CaptureFixture[str],
+    config_file: str, message: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    CORE.config_path = Path(
-        "tests/component_tests/usb_devices/usb_devices_too_many_slots.yaml"
-    )
+    CORE.config_path = Path("tests/component_tests/usb_devices") / config_file
     assert read_config({}) is None
-    assert "3 device slots configured, but max_devices is 2" in capsys.readouterr().out
+    assert message in capsys.readouterr().out

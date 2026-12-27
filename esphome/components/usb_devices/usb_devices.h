@@ -43,7 +43,7 @@ class USBDevices final : public PollingComponent {
  public:
   void setup() override;
   void loop() override;
-  void update() override;  // fallback rescan, in case an event was missed
+  void update() override;  // fallback rescan for hubs and for missed connects
   void dump_config() override;
 
 #ifdef USE_SENSOR

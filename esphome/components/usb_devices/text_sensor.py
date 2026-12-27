@@ -36,10 +36,16 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 def _validate_slots(config: ConfigType) -> None:
-    max_devices = fv.get_declaring_config(config[CONF_USB_DEVICES_ID])[CONF_MAX_DEVICES]
-    if len(config[CONF_DEVICES]) > max_devices:
+    hub_id = config[CONF_USB_DEVICES_ID]
+    max_devices = fv.get_declaring_config(hub_id)[CONF_MAX_DEVICES]
+    # Every entry of the same hub adds its slots to one list
+    entries = fv.platform_entries(
+        domain=text_sensor.DOMAIN, platform=DOMAIN, match={CONF_USB_DEVICES_ID: hub_id}
+    )
+    slots = sum(len(entry[CONF_DEVICES]) for entry in entries)
+    if slots > max_devices:
         raise cv.Invalid(
-            f"{len(config[CONF_DEVICES])} device slots configured, but max_devices "
+            f"{slots} device slots configured, but max_devices "
             f"is {max_devices}; raise max_devices or remove slots",
             path=[CONF_DEVICES],
         )

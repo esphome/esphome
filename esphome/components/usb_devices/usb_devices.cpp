@@ -99,11 +99,13 @@ static void read_classes(USBDeviceEntry &entry, const usb_device_desc_t *dev, co
     const size_t total = cfg->wTotalLength;
     for (size_t offset = 0; offset + sizeof(usb_standard_desc_t) <= total;) {
       const auto *desc = reinterpret_cast<const usb_standard_desc_t *>(buf + offset);
-      if (desc->bLength < sizeof(usb_standard_desc_t) || desc->bLength > total - offset)
+      if (desc->bLength < sizeof(usb_standard_desc_t) || desc->bLength > total - offset ||
+          (desc->bDescriptorType == USB_B_DESCRIPTOR_TYPE_INTERFACE && desc->bLength < sizeof(usb_intf_desc_t))) {
+        ESP_LOGW(TAG, "Device at address %u: malformed descriptor at offset %u, interfaces after it ignored",
+                 entry.address, static_cast<unsigned>(offset));
         break;
+      }
       if (desc->bDescriptorType == USB_B_DESCRIPTOR_TYPE_INTERFACE) {
-        if (desc->bLength < sizeof(usb_intf_desc_t))
-          break;
         const auto *intf = reinterpret_cast<const usb_intf_desc_t *>(desc);
         add_class(entry, intf->bInterfaceClass, intf->bInterfaceSubClass, intf->bInterfaceProtocol);
       }
@@ -226,11 +228,8 @@ void USBDevices::client_event_cb(const usb_host_client_event_msg_t *msg, void *a
       }
       break;
     case USB_HOST_CLIENT_EVENT_DEV_GONE:
-      if (self->pending_gone_.size() < USB_DEVICES_MAX_DEVICES) {
-        self->pending_gone_.push_back(msg->dev_gone.dev_hdl);
-      } else {
-        self->rescan_pending_ = true;
-      }
+      // Only reported for the open handles, so it always fits
+      self->pending_gone_.push_back(msg->dev_gone.dev_hdl);
       break;
     default:
       break;
