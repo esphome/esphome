@@ -193,9 +193,6 @@ class PowerDelivery {
   // PHY task only
   uint32_t ams_start_{0};
   uint32_t wait_received_ms_{0};
-  // When the last keepalive was handed to the chip or a request was accepted; moved back after a lost keepalive so
-  // that the next one goes out after PPS_KEEPALIVE_RETRY_MS
-  uint32_t request_sent_ms_{0};
   bool retry_request_pending_{false};
 
  private:
@@ -213,6 +210,9 @@ class PowerDelivery {
   PdContract requested_contract_{};
   PdContract accepted_contract_{};
   uint32_t last_rdo_{0};
+  // When the last keepalive was handed to the chip or a request was accepted; moved back after a lost keepalive so
+  // that the next one goes out after PPS_KEEPALIVE_RETRY_MS
+  uint32_t request_sent_ms_{0};
   // Request that led to the contract in place, repeated to keep a PPS contract alive
   uint32_t contract_rdo_{0};
   // Before source capabilities, follows each received message (at most revision 3), so answers use its revision

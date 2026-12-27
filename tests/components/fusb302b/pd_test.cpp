@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "esphome/components/fusb302b/pd.h"
+#include "esphome/core/hal.h"
 
 namespace esphome::fusb302b::testing {
 
@@ -27,7 +28,6 @@ static constexpr uint8_t PD_EXT_GET_MANUFACTURER_INFO = 0x06;
 
 class FakePhy : public PowerDelivery {
  public:
-  using PowerDelivery::ams_start_;
   using PowerDelivery::can_start_ams_;
   using PowerDelivery::check_ams_;
   using PowerDelivery::check_transition_timeout_;
@@ -41,12 +41,10 @@ class FakePhy : public PowerDelivery {
   using PowerDelivery::pps_keepalive_due_in_;
   using PowerDelivery::pps_keepalive_due_within_;
   using PowerDelivery::pps_keepalive_lost_;
-  using PowerDelivery::request_sent_ms_;
   using PowerDelivery::reset_protocol_;
   using PowerDelivery::retry_request_pending_;
   using PowerDelivery::set_state_and_contract_;
   using PowerDelivery::uses_sink_tx_ok_;
-  using PowerDelivery::wait_received_ms_;
 
   std::vector<PdMsg> sent;
   bool send_ok{true};
@@ -119,12 +117,8 @@ class FakePhy : public PowerDelivery {
     this->clear_contract_();
     this->set_state_(PdState::PD_STATE_ERROR);
   }
-  // Moves the timestamps back instead of waiting
-  void advance_ms(uint32_t ms) {
-    this->ams_start_ -= ms;
-    this->wait_received_ms_ -= ms;
-    this->request_sent_ms_ -= ms;
-  }
+  // delay() moves the test clock on without sleeping
+  void advance_ms(uint32_t ms) { delay(ms); }
 
  protected:
   bool send_message(const PdMsg &msg) override {

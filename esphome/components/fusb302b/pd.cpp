@@ -204,8 +204,7 @@ bool PowerDelivery::pps_keepalive_due_within_(uint32_t ms) const {
 }
 
 void PowerDelivery::check_pps_keepalive_(uint32_t lead_ms) {
-  if (this->state_ != PdState::PD_STATE_EXPLICIT_CONTRACT || this->accepted_contract_.type != PD_PDO_TYPE_AUGMENTED ||
-      this->retry_request_pending_ || this->check_ams_() || !this->pps_keepalive_due_within_(lead_ms))
+  if (this->retry_request_pending_ || this->check_ams_() || !this->pps_keepalive_due_within_(lead_ms))
     return;
   if (!this->can_start_ams_()) {
     // A source that keeps SinkTxNG would otherwise hold the keepalive back until it drops the contract
