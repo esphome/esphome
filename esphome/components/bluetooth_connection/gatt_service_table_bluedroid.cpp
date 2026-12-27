@@ -87,9 +87,10 @@ esp_gatt_status_t BluedroidServiceTable::count_services(esp_gatt_if_t gattc_if, 
   uint16_t secondary = 0;
   auto status =
       esp_ble_gattc_get_attr_count(gattc_if, conn_id, ESP_GATT_DB_PRIMARY_SERVICE, 0x0001, 0xFFFF, 0, &primary);
-  if (status == ESP_GATT_OK)
+  if (status == ESP_GATT_OK) {
     status =
         esp_ble_gattc_get_attr_count(gattc_if, conn_id, ESP_GATT_DB_SECONDARY_SERVICE, 0x0001, 0xFFFF, 0, &secondary);
+  }
   if (status == ESP_GATT_OK)
     *total = primary + secondary;
   return status;
