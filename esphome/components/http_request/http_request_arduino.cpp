@@ -10,6 +10,7 @@
 
 #include "esphome/core/application.h"
 #include "esphome/core/defines.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
 
@@ -44,6 +45,15 @@ std::shared_ptr<HttpContainer> HttpRequestArduino::perform(const char *url, cons
   // Only the scheme counts; "https:" later in the URL (a query string) does not make it secure
   bool secure = ESPHOME_strncasecmp_P(url, ESPHOME_PSTR("https:"), 6) == 0;
   container->set_secure(secure);
+#if defined(USE_BK72XX) || defined(USE_LN882X)
+  // The config check cannot see a timeout from a lambda; 3 x timeout + 1 s must fit in the watchdog
+  static constexpr uint32_t MAX_TIMEOUT_MS = (libretiny::WDT_MAX_MS - 1000) / 3;
+  if (timeout_ms > MAX_TIMEOUT_MS) {
+    ESP_LOGW(TAG, "Timeout %" PRIu32 "ms cut to %" PRIu32 "ms, the longest the watchdog covers", timeout_ms,
+             MAX_TIMEOUT_MS);
+    timeout_ms = MAX_TIMEOUT_MS;
+  }
+#endif
   container->set_watchdog_timeout(this->get_watchdog_timeout(timeout_ms));
 
   watchdog::WatchdogManager wdm(container->get_watchdog_timeout());

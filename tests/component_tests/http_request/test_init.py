@@ -28,9 +28,9 @@ from esphome.core import CORE, TimePeriodMilliseconds
         # LibreTiny: never below the 10s hardware watchdog
         ("test_rtl87xx_short.yaml", 10000),
         ("test_ln882x_explicit.yaml", 30000),
-        # BK72xx and LN882x: 3 x 30s plus 1s margin is capped at the longest period they hold
-        ("test_bk72xx_long_timeout.yaml", 65535),
-        ("test_ln882x_long_timeout.yaml", 65535),
+        # BK72xx and LN882x: the longest timeout, 3 x 21511ms plus 1s margin fits in 65535ms
+        ("test_bk72xx_max_timeout.yaml", 65533),
+        ("test_ln882x_max_timeout.yaml", 65533),
     ],
 )
 def test_watchdog_timeout_default(
@@ -71,10 +71,25 @@ def test_explicit_watchdog_rejected_when_platform_disabled(
     assert "Cannot be set when esp32.watchdog_timeout is 0s" in capsys.readouterr().out
 
 
-def test_explicit_watchdog_rejected_above_bk72xx_limit(
+@pytest.mark.parametrize(
+    ("yaml_file", "message"),
+    [
+        ("test_bk72xx_explicit_too_long.yaml", "Must be at most 65535ms on bk72xx"),
+        # the watchdog could not cover 3 x 30s plus 1s
+        ("test_bk72xx_long_timeout.yaml", "Must be at most 21511ms on bk72xx"),
+        ("test_ln882x_long_timeout.yaml", "Must be at most 21511ms on ln882x"),
+        (
+            "test_bk72xx_action_timeout_too_long.yaml",
+            "Must be at most 21511ms on bk72xx",
+        ),
+    ],
+)
+def test_rejected_above_libretiny_watchdog_limit(
     component_config_path: Callable[[str], Path],
     capsys: pytest.CaptureFixture[str],
+    yaml_file: str,
+    message: str,
 ) -> None:
-    CORE.config_path = component_config_path("test_bk72xx_explicit_too_long.yaml")
+    CORE.config_path = component_config_path(yaml_file)
     assert read_config({}) is None
-    assert "Must be at most 65535ms on bk72xx" in capsys.readouterr().out
+    assert message in capsys.readouterr().out

@@ -105,6 +105,23 @@ WATCHDOG_TIMEOUT_MARGIN_MS = 1000
 LIBRETINY_WDT_TIMEOUT_MS = 10000
 # libretiny::WDT_MAX_MS, the longest watchdog period BK72xx and LN882x can hold
 LIBRETINY_WDT_MAX_MS = 0xFFFF
+# The longest timeout whose derived watchdog still fits in that period
+LIBRETINY_MAX_TIMEOUT_MS = (
+    LIBRETINY_WDT_MAX_MS - WATCHDOG_TIMEOUT_MARGIN_MS
+) // WATCHDOG_TIMEOUT_MULTIPLIER
+
+
+def validate_timeout(value: Any) -> TimePeriodMilliseconds:
+    """Refuse a timeout on BK72xx and LN882x that the watchdog could not cover."""
+    value = cv.positive_time_period_milliseconds(value)
+    if (
+        CORE.is_bk72xx or CORE.is_ln882x
+    ) and value.total_milliseconds > LIBRETINY_MAX_TIMEOUT_MS:
+        raise cv.Invalid(
+            f"Must be at most {LIBRETINY_MAX_TIMEOUT_MS}ms on {CORE.target_platform}, "
+            "the longest request its watchdog can cover"
+        )
+    return value
 
 
 def default_watchdog_timeout(config: ConfigType) -> None:
@@ -114,7 +131,8 @@ def default_watchdog_timeout(config: ConfigType) -> None:
     widened `esp32.watchdog_timeout` or overrode it in sdkconfig_options keeps
     that window during requests.
     When the ESP32 task watchdog is disabled, the request watchdog cannot be set.
-    On BK72xx and LN882x it is capped at the longest period they can hold.
+    On BK72xx and LN882x `validate_timeout` keeps it within the longest period
+    they can hold.
     """
     if CORE.is_libretiny:
         platform_ms = LIBRETINY_WDT_TIMEOUT_MS
@@ -138,8 +156,6 @@ def default_watchdog_timeout(config: ConfigType) -> None:
         + WATCHDOG_TIMEOUT_MARGIN_MS,
         platform_ms,
     )
-    if max_ms is not None:
-        derived_ms = min(derived_ms, max_ms)
     config[CONF_WATCHDOG_TIMEOUT] = TimePeriodMilliseconds(milliseconds=derived_ms)
 
 
@@ -166,9 +182,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_MAX_CONCURRENT_REQUESTS, default=1): cv.int_range(
                 min=1, max=4
             ),
-            cv.Optional(
-                CONF_TIMEOUT, default="4.5s"
-            ): cv.positive_time_period_milliseconds,
+            cv.Optional(CONF_TIMEOUT, default="4.5s"): validate_timeout,
             cv.SplitDefault(CONF_ESP8266_DISABLE_SSL_SUPPORT, esp8266=False): cv.All(
                 cv.only_on_esp8266, cv.boolean
             ),
@@ -305,7 +319,7 @@ HTTP_REQUEST_ACTION_SCHEMA = cv.Schema(
         cv.Optional(CONF_ON_RESPONSE): automation.validate_automation(single=True),
         cv.Optional(CONF_ON_ERROR): automation.validate_automation(single=True),
         cv.Optional(CONF_MAX_RESPONSE_BUFFER_SIZE, default="1kB"): cv.validate_bytes,
-        cv.Optional(CONF_TIMEOUT): cv.templatable(cv.positive_time_period_milliseconds),
+        cv.Optional(CONF_TIMEOUT): cv.templatable(validate_timeout),
     }
 )
 HTTP_REQUEST_GET_ACTION_SCHEMA = automation.maybe_conf(
