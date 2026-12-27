@@ -85,7 +85,6 @@ void BLEClient::attempt_connect_() {
     ESP_LOGW(TAG, "[%s] Connect refused, err=%d", this->address_str_, err);
     this->backoff_.register_failure(this->address_str_);
     this->idle_callbacks_.call();
-    this->defer([this]() { this->connect_failed_callbacks_.call(); });
     return;
   }
   ESP_LOGD(TAG, "[%s] Connecting", this->address_str_);
@@ -151,7 +150,6 @@ void BLEClient::on_connection_state(bool connected, uint16_t mtu, int error) {
       ESP_LOGW(TAG, "[%s] Connect failed, status=%d", this->address_str_, error);
       this->backoff_.register_failure(this->address_str_);
     }
-    this->defer([this]() { this->connect_failed_callbacks_.call(); });
   }
 }
 
@@ -172,7 +170,7 @@ void BLEClient::on_service_discovery_done(int error) {
   }
   if (!this->nodes_.empty() && this->backend_->get_service_table().service_count == 0) {
     // A real GATT peer always exposes at least GAP/GATT: fail the discovery
-    // before CONNECTED so the teardown resolves through connect_failed,
+    // before CONNECTED so the teardown counts as a failed attempt,
     // never a spurious on_disconnect.
     ESP_LOGW(TAG, "[%s] Service table is empty; treating as failed discovery", this->address_str_);
     this->backend_->release_services();

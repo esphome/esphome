@@ -140,6 +140,9 @@ class GattClientListener {
 //   on_pairing_result, reads in on_read_result, notify_characteristic in
 //   on_notify_state, characteristic writes (with and without response) and
 //   descriptor writes in on_write_result.
+// - op_in_flight (only on backends ble_client's neutral engine runs on, so not
+//   in the concept): whether an operation is outstanding; already false when
+//   its result is delivered, because the engine's write queue asks from there.
 template<typename T>
 concept BLEGattConnectionContract = requires(T conn, GattClientListener *listener, const uint8_t *data) {
   conn.set_listener(listener);
