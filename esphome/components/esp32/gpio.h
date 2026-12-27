@@ -11,6 +11,7 @@ namespace esphome::esp32 {
 static_assert(GPIO_NUM_MAX <= 256, "gpio_num_t has too many values for uint8_t");
 static_assert(GPIO_DRIVE_CAP_MAX <= 4, "gpio_drive_cap_t has too many values for 2-bit field");
 
+/// Install the shared GPIO ISR service once. Call this instead of gpio_install_isr_service().
 esp_err_t install_gpio_isr_service();
 
 class ESP32InternalGPIOPin final : public GPIOPin {

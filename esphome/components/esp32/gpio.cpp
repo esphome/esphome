@@ -38,7 +38,8 @@ esp_err_t install_gpio_isr_service() {
   static bool isr_service_installed = false;
   if (!isr_service_installed) {
     esp_err_t res = gpio_install_isr_service(ESP_INTR_FLAG_LEVEL3);
-    if (res != ESP_OK) {
+    // ESP_ERR_INVALID_STATE: code outside ESPHome installed it first (ESP-IDF logs that), handlers still attach.
+    if (res != ESP_OK && res != ESP_ERR_INVALID_STATE) {
       return res;
     }
     isr_service_installed = true;
