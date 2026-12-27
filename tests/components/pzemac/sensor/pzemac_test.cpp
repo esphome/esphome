@@ -84,17 +84,16 @@ TEST(PZEMACTest, DefaultTimeoutBehaviorDoesNotRepublishReadings) {
 TEST(PZEMACTest, EnabledTimeoutRepeatsZerosAndRecovers) {
   Harness h;
   h.meter.set_zero_on_timeout(true);
-  h.meter.set_update_interval(1000);
   h.poll_ok();
 
-  // The host's millis() uses real time. Leave a margin on both sides of the two-interval deadline.
-  std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+  // The host's millis() uses real time, so move the two-interval deadline instead of waiting for it.
   EXPECT_FALSE(h.meter.on_no_response(READ_REQUEST));
   h.expect_updates(1, 1);
   h.expect_valid_readings();
   EXPECT_TRUE(h.meter.status_has_warning());
 
-  std::this_thread::sleep_for(std::chrono::milliseconds(600));
+  h.meter.set_update_interval(1);
+  std::this_thread::sleep_for(std::chrono::milliseconds(10));
   EXPECT_FALSE(h.meter.on_no_response(READ_REQUEST));
   h.expect_updates(2, 1);
   h.expect_zeros();
@@ -106,6 +105,7 @@ TEST(PZEMACTest, EnabledTimeoutRepeatsZerosAndRecovers) {
   EXPECT_FLOAT_EQ(h.energy.value.state, 77881.0f);
 
   // A rejected reply restarts the silence timer without updating any sensor.
+  h.meter.set_update_interval(60000);
   h.meter.on_response(READ_REQUEST, SHORT_RESPONSE);
   h.expect_updates(3, 1);
   EXPECT_TRUE(h.meter.status_has_warning());

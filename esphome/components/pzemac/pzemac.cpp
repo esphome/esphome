@@ -12,7 +12,6 @@ ESPHOME_LOG_TAG(TAG, "pzemac");
 
 static const uint8_t PZEM_CMD_RESET_ENERGY = 0x42;
 static const uint8_t PZEM_REGISTER_COUNT = 10;  // 10x 16-bit registers
-static constexpr uint32_t WARNING_INTERVAL_MS = 5000;
 
 // Register map, see https://github.com/esphome/feature-requests/issues/49#issuecomment-538636809
 // 32-bit values are two registers, low word first.
@@ -24,20 +23,18 @@ static const uint16_t PZEM_REGISTER_ACTIVE_POWER = 3;   // 2 registers, 0.1 W
 static const uint16_t PZEM_REGISTER_ACTIVE_ENERGY = 5;  // 2 registers, 1 Wh
 static const uint16_t PZEM_REGISTER_FREQUENCY = 7;      // 1 register, 0.1 Hz
 static const uint16_t PZEM_REGISTER_POWER_FACTOR = 8;   // 1 register, 0.01
-static const uint16_t PZEM_REGISTER_ALARM = 9;          // 1 register
+static constexpr uint16_t PZEM_REGISTER_ALARM = 9;      // 1 register
 
-// Installation sanity limits, expressed in raw register units.
-// Voltage headroom allows recording an open-neutral fault in a 230/400 V system.
-// Manual sections 1.1-1.5 specify 80-260 V, 0-100 A / 0-23 kW (100 A model),
-// power factor 0.00-1.00 and 45-65 Hz (0.1 Hz per register unit).
-// The 450 V / 45 kW limits below are deliberate headroom for rejecting startup garbage,
-// not rated measurement limits or a guarantee of safe/accurate operation above 260 V.
-static const uint16_t PZEM_MAX_VOLTAGE = 4500;         // 450.0 V
-static const uint32_t PZEM_MAX_CURRENT = 100000;       // 100.000 A
-static const uint32_t PZEM_MAX_ACTIVE_POWER = 450000;  // 45.0 kW at 450 V / 100 A
-static const uint16_t PZEM_MIN_FREQUENCY = 450;        // 45.0 Hz
-static const uint16_t PZEM_MAX_FREQUENCY = 650;        // 65.0 Hz
-static const uint16_t PZEM_MAX_POWER_FACTOR = 100;     // 1.00
+// Plausibility limits in raw register units, used to reject garbage frames sent while the meter powers up.
+// Manual sections 1.1-1.5 specify 80-260 V, 0-100 A / 0-23 kW (100 A model), power factor 0.00-1.00 and
+// 45-65 Hz. The voltage and power limits leave headroom so an open-neutral fault on a 230/400 V system
+// is still reported.
+static constexpr uint16_t PZEM_MAX_VOLTAGE = 4500;         // 450.0 V
+static constexpr uint32_t PZEM_MAX_CURRENT = 100000;       // 100.000 A
+static constexpr uint32_t PZEM_MAX_ACTIVE_POWER = 450000;  // 45.0 kW at 450 V / 100 A
+static constexpr uint16_t PZEM_MIN_FREQUENCY = 450;        // 45.0 Hz
+static constexpr uint16_t PZEM_MAX_FREQUENCY = 650;        // 65.0 Hz
+static constexpr uint16_t PZEM_MAX_POWER_FACTOR = 100;     // 1.00
 
 void PZEMAC::setup() { this->last_reply_time_ = millis(); }
 
@@ -49,11 +46,11 @@ void PZEMAC::note_measurement_reply_() {
 bool PZEMAC::warn_read_failure_(const LogString *message) {
   const uint32_t now = App.get_loop_component_start_time();
   const bool warning_active = this->status_has_warning();
-  if (warning_active && message == this->last_warning_message_ && now - this->last_warning_time_ < WARNING_INTERVAL_MS)
+  if (warning_active && message == this->last_warning_message_ && !this->warning_limiter_.ready(now))
     return false;
 
   this->last_warning_message_ = message;
-  this->last_warning_time_ = now;
+  this->warning_limiter_.mark(now);
   if (warning_active) {
     ESP_LOGW(TAG, "PZEM AC Addr 0x%02X: %s", this->address_, LOG_STR_ARG(message));
   } else {
@@ -176,9 +173,9 @@ bool PZEMAC::on_no_response(std::span<const uint8_t> request_pdu) {
 void PZEMAC::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "PZEMAC:\n"
-                "  Address: 0x%02X",
-                this->address_);
-  ESP_LOGCONFIG(TAG, "  Zero on timeout: %s", YESNO(this->zero_on_timeout_));
+                "  Address: 0x%02X\n"
+                "  Zero on timeout: %s",
+                this->address_, YESNO(this->zero_on_timeout_));
   LOG_SENSOR("", "Voltage", this->voltage_sensor_);
   LOG_SENSOR("", "Current", this->current_sensor_);
   LOG_SENSOR("", "Power", this->power_sensor_);

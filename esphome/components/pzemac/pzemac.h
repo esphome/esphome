@@ -1,6 +1,7 @@
 #pragma once
 
 #include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/modbus/modbus.h"
 
@@ -35,9 +36,11 @@ class PZEMAC final : public PollingComponent, public modbus::ModbusClientDevice 
   void note_measurement_reply_();
   bool warn_read_failure_(const LogString *message);
 
+  static constexpr uint32_t WARNING_INTERVAL_MS = 5000;
+
   const LogString *last_warning_message_{nullptr};
   uint32_t last_reply_time_{0};
-  uint32_t last_warning_time_{0};
+  RateLimiter<WARNING_INTERVAL_MS> warning_limiter_;
   bool zero_on_timeout_{false};
   bool timeout_published_{false};
 };
