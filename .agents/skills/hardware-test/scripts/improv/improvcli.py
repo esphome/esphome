@@ -8,6 +8,7 @@ Credentials come from the secrets file (wifi_ssid, wifi_password) and are never 
 results."""
 
 import argparse
+import os
 import pathlib
 import random
 import sys
@@ -216,6 +217,9 @@ def ask(
 ) -> bool:
     """Send one request and require a reply matching pred; any other nonzero ERROR frame fails it."""
     print(f"== {label}")
+    # IMPROV_GAP: pause first; builds before #23408 drop a frame that starts within 100 ms of the previous one
+    if (gap := float(os.environ.get("IMPROV_GAP", "0"))) > 0:
+        d.pump(gap)
     start = len(d.events)  # before sending, so an immediate reply counts
     t = time.time()
     d.send(cmd, payload, wait=0)

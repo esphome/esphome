@@ -1,0 +1,30 @@
+esphome:
+  name: test
+
+esp8266:
+  board: d1_mini
+
+i2c:
+  sda: GPIO4
+  scl: GPIO5
+
+motion:
+  - platform: bmi270
+    id: moving_imu
+  - platform: bmi270
+    id: still_imu
+    address: 0x69
+    interrupts:
+      no_motion: pin2
+    pin2:
+      output_enabled: true
+
+binary_sensor:
+  - platform: bmi270
+    bmi270_id: still_imu
+    type: no_motion
+    name: Still
+  - platform: bmi270
+    bmi270_id: moving_imu
+    type: any_motion
+    name: Moving

@@ -4,6 +4,7 @@ from collections.abc import Iterator
 import os
 from pathlib import Path
 import time
+from types import ModuleType
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -11,8 +12,21 @@ import platformdirs
 import pytest
 
 from esphome.components.zephyr import framework, framework_helpers, sdk_install
-from esphome.components.zephyr.variants import ZEPHYR_MAINLINE
-from esphome.core import EsphomeError
+from esphome.components.zephyr.variants import (
+    ZEPHYR_MAINLINE,
+    ZephyrVariant,
+    ZephyrVariantResolved,
+    set_variant_core_data,
+)
+import esphome.config_validation as cv
+from esphome.const import (
+    CONF_BOARD,
+    CONF_ENVIRONMENT_VARIABLES,
+    CONF_ESPHOME,
+    KEY_CORE,
+    KEY_FRAMEWORK_VERSION,
+)
+from esphome.core import CORE, EsphomeError
 
 TOOLCHAIN: str = "riscv64-zephyr-elf"
 
@@ -322,3 +336,194 @@ def test_install_toolchain_removes_only_stale_partial_downloads(
     assert not stale_meta.exists()
     assert fresh.exists()
     assert fresh_meta.exists()
+
+
+def test_build_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(framework, "zephyr_manifest", lambda: ZEPHYR_MAINLINE)
+    CORE.data[KEY_CORE] = {KEY_FRAMEWORK_VERSION: cv.Version(4, 5, 0)}
+    assert framework.build_workspace() == (ZEPHYR_MAINLINE, VERSION)
+
+
+def test_build_workspace_without_a_variant(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(framework, "zephyr_manifest", lambda: None)
+    with pytest.raises(EsphomeError, match="no Zephyr variant"):
+        framework.build_workspace()
+
+
+def test_workspace_is_installed_before_the_variants_toolchain(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The workspace first: the toolchain's version is in its zephyr/SDK_VERSION."""
+    family = ModuleType("chipfam_family")
+    family.FAMILY = "chipfam"
+    family.ADDITIONAL_FRAMEWORK_PROJECTS = HALS
+    variant = ZephyrVariant(
+        name="chip1",
+        family_module=family,
+        manifest=ZEPHYR_MAINLINE,
+        toolchain=TOOLCHAIN,
+    )
+    CORE.data[KEY_CORE] = {}
+    set_variant_core_data(
+        ZephyrVariantResolved(variant, ZEPHYR_MAINLINE, cv.Version(4, 5, 0)),
+        {CONF_BOARD: "chip1_dk"},
+        bootloader="",
+    )
+    calls: list[tuple[object, ...]] = []
+    monkeypatch.setattr(
+        framework, "check_and_install", lambda *args: calls.append(("workspace", *args))
+    )
+    monkeypatch.setattr(
+        framework, "install_toolchain", lambda *args: calls.append(("toolchain", *args))
+    )
+
+    framework.install_workspace_and_toolchain()
+
+    assert calls == [
+        ("workspace", ZEPHYR_MAINLINE, VERSION, HALS),
+        ("toolchain", workspace, TOOLCHAIN),
+    ]
+
+
+def test_build_paths_and_env(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """West runs from the workspace with the venv first on PATH and the SDK named."""
+    CORE.build_path = workspace.parent / "build"
+    CORE.config_path = workspace.parent / "test.yaml"
+    CORE.config = {CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: {"PATH": "/configured"}}}
+    monkeypatch.setenv("PATH", "/usr/bin")
+    monkeypatch.setenv("SHELL_ONLY", "1")
+    monkeypatch.setenv(framework._HOME_VAR, "/home/user")
+    python, framework_path = framework.get_build_paths(ZEPHYR_MAINLINE, VERSION)
+    assert framework_path == workspace
+
+    env = framework.get_build_env(python, framework_path, Path("/sdk"), None)
+
+    assert env["PATH"].split(os.pathsep) == [str(python.parent), "/configured"]
+    assert "SHELL_ONLY" not in env
+    assert env[framework._HOME_VAR] == "/home/user"
+    assert env["ZEPHYR_BASE"] == str(workspace / "zephyr")
+    assert env["ZEPHYR_SDK_INSTALL_DIR"] == str(Path("/sdk"))
+    assert env["ZEPHYR_TOOLCHAIN_VARIANT"] == "zephyr"
+    assert env["CCACHE_DISABLE"] == "1"
+
+
+def test_build_env_keeps_west_off_the_user_and_system_settings(
+    workspace: Path,
+) -> None:
+    """West reads its global and system settings from files that don't exist, whatever
+    esphome.environment_variables says, so only the workspace's own settings count."""
+    CORE.build_path = workspace.parent / "build"
+    CORE.config_path = workspace.parent / "test.yaml"
+    CORE.config = {
+        CONF_ESPHOME: {
+            CONF_ENVIRONMENT_VARIABLES: {"WEST_CONFIG_GLOBAL": "/configured"}
+        }
+    }
+    python, framework_path = framework.get_build_paths(ZEPHYR_MAINLINE, VERSION)
+
+    env = framework.get_build_env(python, framework_path, Path("/sdk"), None)
+
+    for name in ("WEST_CONFIG_GLOBAL", "WEST_CONFIG_SYSTEM"):
+        assert Path(env[name]).parent == workspace / ".west"
+        assert not Path(env[name]).exists()
+    assert env["WEST_CONFIG_GLOBAL"] != env["WEST_CONFIG_SYSTEM"]
+
+
+@pytest.mark.parametrize(
+    ("found", "ccache", "roots"),
+    [
+        ({}, None, {}),
+        ({"dtc": "/opt/dtc/bin/dtc"}, None, {"DTC_ROOT": str(Path("/opt/dtc/bin"))}),
+        ({"git": "/opt/git/bin/git"}, None, {"GIT_ROOT": str(Path("/opt/git/bin"))}),
+        ({}, "/opt/cc/ccache", {"CCACHE_ROOT": str(Path("/opt/cc"))}),
+    ],
+)
+def test_build_env_points_cmake_at_its_tools(
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    found: dict[str, str],
+    ccache: str | None,
+    roots: dict[str, str],
+) -> None:
+    """Set only for a tool that is there; Zephyr finds it through <Package>_ROOT."""
+    CORE.build_path = workspace.parent / "build"
+    CORE.config_path = workspace.parent / "test.yaml"
+    CORE.config = {CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: {}}}
+    monkeypatch.setattr(
+        framework.shutil, "which", lambda program, path=None: found.get(program)
+    )
+    python, framework_path = framework.get_build_paths(ZEPHYR_MAINLINE, VERSION)
+
+    env = framework.get_build_env(python, framework_path, Path("/sdk"), ccache)
+
+    assert {k: v for k, v in env.items() if k.endswith("_ROOT")} == roots
+
+
+def test_build_env_keeps_a_configured_tool_root(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A <Package>_ROOT from esphome.environment_variables wins over a tool found."""
+    CORE.build_path = workspace.parent / "build"
+    CORE.config_path = workspace.parent / "test.yaml"
+    CORE.config = {
+        CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: {"DTC_ROOT": "/configured/dtc"}}
+    }
+    monkeypatch.setattr(
+        framework.shutil, "which", lambda program, path=None: f"/usr/bin/{program}"
+    )
+    python, framework_path = framework.get_build_paths(ZEPHYR_MAINLINE, VERSION)
+
+    env = framework.get_build_env(python, framework_path, Path("/sdk"), None)
+
+    assert env["DTC_ROOT"] == "/configured/dtc"
+    assert env["GIT_ROOT"] == str(Path("/usr/bin"))
+
+
+def test_build_env_searches_the_configured_path_first(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tools are looked for where the step looks first, then on the shell's PATH."""
+    CORE.build_path = workspace.parent / "build"
+    CORE.config_path = workspace.parent / "test.yaml"
+    CORE.config = {CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: {"PATH": "/configured"}}}
+    monkeypatch.setenv("PATH", "/usr/bin")
+    searched: list[str | None] = []
+
+    def which(program: str, path: str | None = None) -> None:
+        searched.append(path)
+
+    monkeypatch.setattr(framework.shutil, "which", which)
+    python, framework_path = framework.get_build_paths(ZEPHYR_MAINLINE, VERSION)
+
+    framework.get_build_env(python, framework_path, Path("/sdk"), None)
+
+    assert [path.split(os.pathsep) for path in searched] == [
+        [str(python.parent), "/configured", "/usr/bin"]
+    ] * 2
+
+
+def test_build_env_keeps_the_windows_system_variables(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without SYSTEMROOT Python's platform module waits and sockets fail; PATHEXT
+    differs between shells, so it stays out."""
+    CORE.build_path = workspace.parent / "build"
+    CORE.config_path = workspace.parent / "test.yaml"
+    CORE.config = {CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: {}}}
+    monkeypatch.setattr(
+        framework, "_SHELL_VARS", ("USERPROFILE", "SYSTEMROOT", "TEMP", "TMP")
+    )
+    monkeypatch.setenv("USERPROFILE", "C:/Users/user")
+    monkeypatch.setenv("SYSTEMROOT", "C:/Windows")
+    monkeypatch.setenv("TEMP", "C:/Temp")
+    monkeypatch.delenv("TMP", raising=False)
+    monkeypatch.setenv("PATHEXT", ".COM;.EXE")
+    python, framework_path = framework.get_build_paths(ZEPHYR_MAINLINE, VERSION)
+
+    env = framework.get_build_env(python, framework_path, Path("/sdk"), None)
+
+    assert env["USERPROFILE"] == "C:/Users/user"
+    assert env["SYSTEMROOT"] == "C:/Windows"
+    assert env["TEMP"] == "C:/Temp"
+    assert "TMP" not in env
+    assert "PATHEXT" not in env

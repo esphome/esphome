@@ -39,6 +39,8 @@ _LOGGER = logging.getLogger(__name__)
 
 CODEOWNERS = ["@esphome/core"]
 DOMAIN = "logger"
+_CONSOLE_RX_BUFFER_SIZE = "console_rx_buffer_size"
+_CONSOLE_RX_EMITTED = "console_rx_emitted"
 logger_ns = cg.esphome_ns.namespace("logger")
 LOG_LEVELS = {
     "NONE": cg.global_ns.ESPHOME_LOG_LEVEL_NONE,
@@ -755,11 +757,7 @@ async def _late_logger_init(config: ConfigType) -> None:
         request_log_listener()  # Each on_message automation needs a listener slot
         fn = await automation.build_trigger_callback(args, conf, args)
         level = LOG_LEVEL_SEVERITY.index(conf[CONF_LEVEL])
-        cg.add(
-            log.add_log_callback(
-                cg.nullptr, logger_ns.on_message_callback.template(level, fn)
-            )
-        )
+        cg.add(log.add_log_callback(logger_ns.OnMessageForwarder.template(level, fn)()))
 
 
 def validate_printf(value: ConfigType) -> ConfigType:
@@ -774,7 +772,8 @@ def validate_printf(value: ConfigType) -> ConfigType:
     [cCdiouxXeEfgGaAnpsSZ]              # type
     )
     """
-    matches = re.findall(cfmt, value[CONF_FORMAT], flags=re.VERBOSE)
+    # The flag class matches a space, so "100%% done" would count as "% d"
+    matches = re.findall(cfmt, value[CONF_FORMAT].replace("%%", ""), flags=re.VERBOSE)
     if len(matches) != len(value[CONF_ARGS]):
         raise cv.Invalid(
             f"Found {len(matches)} printf-patterns ({', '.join(matches)}), but {len(value[CONF_ARGS])} args were given!"
@@ -923,8 +922,7 @@ def request_logger_level_listeners() -> None:
     """Request that logger level listeners be compiled in.
 
     Components that need to be notified about log level changes should call this
-    function during their code generation. This enables the add_level_listener()
-    method and compiles in the listener vector.
+    function during their code generation. This enables Logger::add_level_callback().
     """
     cg.add_define("USE_LOGGER_LEVEL_LISTENERS")
 
@@ -932,13 +930,34 @@ def request_logger_level_listeners() -> None:
 _request_log_listener_slot = cg.slot_counter("ESPHOME_LOG_MAX_LISTENERS")
 
 
-def request_console() -> None:
+@coroutine_with_priority(CoroPriority.FINAL)
+async def _emit_console_rx_buffer_size() -> None:
+    data = CORE.data[DOMAIN]
+    data[_CONSOLE_RX_EMITTED] = True
+    cg.add_define(
+        "ESPHOME_LOGGER_CONSOLE_RX_BUFFER_SIZE", data[_CONSOLE_RX_BUFFER_SIZE]
+    )
+
+
+def request_console(rx_buffer_size: int) -> None:
     """Compile in Logger::console_read() and console_write(); call from to_code.
 
-    On ESP32 a USB_CDC logger only has a console where ESP-IDF sets CONFIG_ESP_CONSOLE_USB_CDC (targets with
-    USB OTG); elsewhere, such as the C3, C6 or H2, both do nothing. Host and Zephyr have no console API.
+    rx_buffer_size: bytes the caller lets arrive before it reads; the largest request wins. ESP32 raises it to the
+    driver minimum, and LibreTiny and RP2 USB CDC keep their framework buffers. On ESP32 a USB_CDC logger only has a console
+    where ESP-IDF sets CONFIG_ESP_CONSOLE_USB_CDC (targets with USB OTG); elsewhere, such as the C3, C6 or H2, both
+    do nothing. Host and Zephyr have no console API.
     """
-    cg.add_define("USE_LOGGER_CONSOLE")
+    data = CORE.data.setdefault(DOMAIN, {})
+    if data.get(_CONSOLE_RX_EMITTED):
+        raise ValueError(
+            "request_console() after the buffer size was emitted; call it from to_code"
+        )
+    if _CONSOLE_RX_BUFFER_SIZE not in data:
+        cg.add_define("USE_LOGGER_CONSOLE")
+        CORE.add_job(_emit_console_rx_buffer_size)
+    data[_CONSOLE_RX_BUFFER_SIZE] = max(
+        data.get(_CONSOLE_RX_BUFFER_SIZE, 0), rx_buffer_size
+    )
 
 
 def request_log_listener() -> None:

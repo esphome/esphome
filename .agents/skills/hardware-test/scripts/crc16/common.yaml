@@ -1,0 +1,69 @@
+# crc16 PROGMEM test (esphome#23519): vectors + timing every 45 s; modbus_controller on UART0 (USB bridge), the
+# host is the modbus server (mbsim.py). Logs go over the API (logger off serial).
+esp8266:
+  board: d1_mini
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+api:
+  reboot_timeout: 0s
+ota:
+  - platform: esphome
+logger:
+  baud_rate: 0
+  level: DEBUG
+  logs:
+    sensor: INFO
+    modbus_controller.sensor: INFO
+    modbus_controller: INFO
+esphome:
+  includes:
+    - crc16test.hpp
+uart:
+  id: mb_uart
+  tx_pin: GPIO1
+  rx_pin: GPIO3
+  baud_rate: 9600
+modbus:
+  id: mb
+  uart_id: mb_uart
+modbus_controller:
+  - id: mbc
+    address: 1
+    modbus_id: mb
+    update_interval: 1s
+sensor:
+  - platform: modbus_controller
+    modbus_controller_id: mbc
+    id: h0
+    name: h0
+    register_type: holding
+    address: 0
+    value_type: U_WORD
+    on_raw_value:
+      - lambda: ESP_LOGI("mbt", "H0 %u", (unsigned) x);
+  - platform: modbus_controller
+    modbus_controller_id: mbc
+    id: h1
+    name: h1
+    register_type: holding
+    address: 1
+    value_type: U_WORD
+    on_raw_value:
+      - lambda: ESP_LOGI("mbt", "H1 %u", (unsigned) x);
+  - platform: modbus_controller
+    modbus_controller_id: mbc
+    id: i10
+    name: i10
+    register_type: read
+    address: 10
+    value_type: U_DWORD
+    on_raw_value:
+      - lambda: ESP_LOGI("mbt", "I10 %u", (unsigned) x);
+interval:
+  - interval: 45s
+    then:
+      - lambda: |-
+          crc16test::vectors();
+          crc16test::timing();

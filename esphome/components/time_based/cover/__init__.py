@@ -41,18 +41,24 @@ async def to_code(config: ConfigType) -> None:
     var = await cover.new_cover(config)
     await cg.register_component(var, config)
 
-    await automation.build_automation(
-        var.get_stop_trigger(), [], config[CONF_STOP_ACTION]
+    cg.add(
+        var.set_stop_action(
+            await automation.build_trigger_target([], config[CONF_STOP_ACTION])
+        )
     )
 
     cg.add(var.set_open_duration(config[CONF_OPEN_DURATION]))
-    await automation.build_automation(
-        var.get_open_trigger(), [], config[CONF_OPEN_ACTION]
+    cg.add(
+        var.set_open_action(
+            await automation.build_trigger_target([], config[CONF_OPEN_ACTION])
+        )
     )
 
     cg.add(var.set_close_duration(config[CONF_CLOSE_DURATION]))
-    await automation.build_automation(
-        var.get_close_trigger(), [], config[CONF_CLOSE_ACTION]
+    cg.add(
+        var.set_close_action(
+            await automation.build_trigger_target([], config[CONF_CLOSE_ACTION])
+        )
     )
 
     cg.add(var.set_has_built_in_endstop(config[CONF_HAS_BUILT_IN_ENDSTOP]))

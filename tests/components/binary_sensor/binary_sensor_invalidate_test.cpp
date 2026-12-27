@@ -34,17 +34,6 @@ TEST(BinarySensorInvalidate, RepeatedValuePassesTheFiltersAfterInvalidate) {
   EXPECT_FALSE(sensor.state);
 }
 
-TEST(BinarySensorInvalidate, PendingDelayedOutputIsDropped) {
-  BinarySensor sensor;
-  DelayedOnFilter delayed_on;
-  delayed_on.set_delay([]() -> uint32_t { return 10; });
-  sensor.add_filter(&delayed_on);
-  sensor.publish_state(true);
-  sensor.invalidate_state();
-  run_scheduler_after(30);
-  EXPECT_FALSE(sensor.has_state());
-}
-
 // Mirrors the code generated for `delayed_on_off: 10ms`
 static optional<bool> delayed_on_off_10ms(Filter *filter, bool x) { return delay_output(filter, 10, x); }
 
@@ -130,13 +119,19 @@ TEST(BinarySensorInvalidate, AutorepeatResetFromItsOwnOutputStopsTheRepeat) {
   EXPECT_FALSE(sensor.has_state());
 }
 
+// Mirrors the code generated for `delayed_on: 10ms`
+static optional<bool> delayed_on_10ms(Filter *filter, bool x) {
+  if (x)
+    return delay_output(filter, 10, x);
+  return cancel_and_pass(filter, x);
+}
+
 // A pending output in the first, middle or last filter is dropped
 TEST(BinarySensorInvalidate, EveryFilterInTheChainIsReset) {
   for (int pending = 0; pending < 3; pending++) {
     BinarySensor sensor;
     InvertFilter inverts[3];
-    DelayedOnFilter delayed_on;
-    delayed_on.set_delay([]() -> uint32_t { return 10; });
+    ApplyFilter<delayed_on_10ms> delayed_on;
     for (int i = 0; i < 3; i++)
       sensor.add_filter(i == pending ? static_cast<Filter *>(&delayed_on) : &inverts[i]);
     // Send the value that reaches the delay as true, so it holds an output

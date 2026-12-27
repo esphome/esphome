@@ -132,6 +132,8 @@ bool SenseAirComponent::senseair_write_command_(const uint8_t *command, uint8_t 
   if (response == nullptr) {
     return false;
   }
+  // A lost byte leaves the rest of that reply in the RX buffer; drop it so this reply starts aligned
+  this->discard_available();
   // Write wake up byte required by some S8 sensor models
   this->write_byte(0);
   this->flush();

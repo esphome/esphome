@@ -15,6 +15,7 @@ from pathlib import Path
 import sys
 from unittest.mock import Mock, patch
 
+from hypothesis import settings
 import pytest
 
 from esphome import yaml_util
@@ -26,6 +27,11 @@ here = Path(__file__).parent
 # Configure location of package root
 package_root = here.parent.parent
 sys.path.insert(0, package_root.as_posix())
+
+# No per-example deadline: a loaded CI runner trips it, and HealthCheck.too_slow then
+# allows 30 s of generation instead of 1 s (5 x the deadline, at least 1 s)
+settings.register_profile("esphome", deadline=None)
+settings.load_profile("esphome")
 
 
 @pytest.fixture(autouse=True)

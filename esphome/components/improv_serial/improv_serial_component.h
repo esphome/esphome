@@ -31,6 +31,8 @@ static constexpr size_t FRAME_HEADER_SIZE = 9;
 // take longer; 90 s matches improv_ble's default wifi_timeout.
 static constexpr uint32_t WIFI_CONNECT_TIMEOUT_MS = 30000;
 static constexpr uint32_t WIFI_SWITCH_TIMEOUT_MS = 90000;
+// Attempts given before reporting; one can meet a busy access point or be a hidden network's first try
+static constexpr uint8_t WIFI_CONNECT_ATTEMPT_LIMIT = 2;
 #endif
 
 // The serial frame length field is one byte
@@ -73,11 +75,12 @@ class ImprovSerialComponent final : public Component, public improv_base::Improv
     this->rx_len_ = 0;
   }
 
-  void set_state_(improv::State state);
-  void send_state_byte_(improv::ImprovSerialType type, uint8_t value);
-  void send_response_(std::span<const uint8_t> response);
+  bool send_state_() { return this->send_state_byte_(improv::TYPE_CURRENT_STATE, this->state_); }
+  bool set_state_(improv::State state);
+  bool send_state_byte_(improv::ImprovSerialType type, uint8_t value);
+  bool send_response_(std::span<const uint8_t> response);
 #ifdef USE_WIFI
-  void on_wifi_connect_timeout_();
+  void on_wifi_connect_failed_();
 #endif
 
 #ifdef USE_WEBSERVER
@@ -97,12 +100,14 @@ class ImprovSerialComponent final : public Component, public improv_base::Improv
     return false;
 #endif
   }
-  ESPHOME_ALWAYS_INLINE void write_(const uint8_t *data, size_t len) {
+  ESPHOME_ALWAYS_INLINE bool write_(std::span<const uint8_t> data) {
 #ifdef USE_IMPROV_SERIAL_UART
-    this->uart_->write_array(data, len);
+    this->uart_->write_array(data.data(), data.size());
 #elif defined(USE_LOGGER_CONSOLE)
-    logger::global_logger->console_write(data, len);
+    // A short write means the host stopped reading; the caller drops the rest of the frame
+    return logger::global_logger->console_write(data.data(), data.size()) == data.size();
 #endif
+    return true;
   }
 
 #ifdef USE_IMPROV_SERIAL_UART

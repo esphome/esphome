@@ -104,7 +104,7 @@ class FakeDisplay : public display::Display {
       ADD_FAILURE() << "drawn while the display is busy";
     }
     if (this->draw_delay_us_ != 0) {
-      usleep(this->draw_delay_us_);
+      delayMicroseconds(this->draw_delay_us_);
     }
     display::Display::draw_pixels_internal(x_start, y_start, w, h, ptr, bitness, big_endian, x_offset, y_offset, x_pad);
   }

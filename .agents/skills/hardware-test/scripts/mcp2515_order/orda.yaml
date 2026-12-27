@@ -1,0 +1,69 @@
+# Node A: sends GO (0x7F2) 10 s after boot, floods higher-priority 0x050 frames (N per 16 ms, set by the Pico with
+# 0x7F0) and sends a 0x321 sequence every 100 ms for the Pico's receive check. A W line per refused send at 460800
+# baud stalls the flood, so canbus logs only errors here.
+substitutions:
+  name: mcp-order-a
+packages:
+  c3: !include c3.yaml
+esphome:
+  on_boot:
+    - priority: -100
+      then:
+        - delay: 10s
+        - lambda: |-
+            uint8_t d[1] = {1};
+            ESP_LOGI("flood", "GO sent %d", id(can_bus)->send_data(0x7F2, false, false, d, 1));
+logger:
+  logs:
+    canbus: ERROR
+globals:
+  - id: flood
+    type: uint8_t
+    initial_value: "0"
+  - id: flood_sent
+    type: uint32_t
+    initial_value: "0"
+  - id: flood_busy
+    type: uint32_t
+    initial_value: "0"
+  - id: txseq
+    type: uint16_t
+    initial_value: "0"
+canbus:
+  - id: !extend can_bus
+    rx_queue_len: 256
+    tx_queue_len: 40
+    tx_enqueue_timeout: 0ms
+    max_frames_per_loop: 400
+    on_frame:
+      - can_id: 0x7F0
+        then:
+          - lambda: |-
+              if (!x.empty()) {
+                ESP_LOGI("flood", "FLOOD set %u (sent %u busy %u)", x[0], (unsigned) id(flood_sent), (unsigned) id(flood_busy));
+                id(flood) = x[0];
+                id(flood_sent) = 0;
+                id(flood_busy) = 0;
+              }
+interval:
+  - interval: 16ms
+    then:
+      - lambda: |-
+          uint8_t d[8] = {0x55, 0xAA, 0, 0, 0, 0, 0, 0};
+          for (uint8_t i = 0; i < id(flood); i++) {
+            if (id(can_bus)->send_data(0x050, false, false, d, 8) == canbus::ERROR_OK)
+              id(flood_sent)++;
+            else
+              id(flood_busy)++;
+          }
+  - interval: 100ms
+    then:
+      - lambda: |-
+          uint8_t d[2] = {(uint8_t) (id(txseq) & 0xFF), (uint8_t) (id(txseq) >> 8)};
+          if (id(can_bus)->send_data(0x321, false, false, d, 2) == canbus::ERROR_OK)
+            id(txseq)++;
+  - interval: 10s
+    then:
+      - lambda: |-
+          auto s = id(can_bus)->get_status();
+          ESP_LOGI("flood", "A flood=%u sent=%u busy=%u tx321=%u tec=%u rec=%u bus_off=%d", id(flood), (unsigned) id(flood_sent), (unsigned) id(flood_busy), (unsigned) id(txseq), s.tx_error_counter, s.rx_error_counter, s.bus_off);

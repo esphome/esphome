@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <cstdint>
+#include <mutex>
+#include <thread>
 
 #include "esphome/components/storage/block_device.h"
 
@@ -22,6 +25,9 @@ class FakeDevice : public BlockDevice {
   }
 
   int calls{0};
+  // Each forwarded call makes a sync() from inside itself, as a log callback can, and keeps its result here
+  bool call_from_inside{false};
+  StorageError inner_result{StorageError::STORAGE_ERROR_NONE};
 
  protected:
   StorageError device_read(uint32_t block, uint32_t offset, void *buf, uint32_t len) override { return this->call_(); }
@@ -34,6 +40,8 @@ class FakeDevice : public BlockDevice {
 
   StorageError call_() {
     this->calls++;
+    if (this->call_from_inside)
+      this->inner_result = this->sync();
     return StorageError::STORAGE_ERROR_NONE;
   }
 };
@@ -130,7 +138,7 @@ TEST(BlockDevice, TrimOnlyReachesDevicesThatSupportIt) {
 
 TEST(BlockDevice, NoMediaRejectsEverything) {
   FakeDevice dev(1, 1, BLOCK_FLAG_REMOVABLE);
-  const uint8_t generation = dev.get_media_generation();
+  const uint16_t generation = dev.get_media_generation();
   dev.remove_media();
   EXPECT_FALSE(dev.has_media());
   EXPECT_NE(dev.get_media_generation(), generation);
@@ -146,7 +154,65 @@ TEST(BlockDevice, ErrorNames) {
   EXPECT_STREQ(LOG_STR_ARG(storage_error_to_string(StorageError::STORAGE_ERROR_NONE)), "none");
   EXPECT_STREQ(LOG_STR_ARG(storage_error_to_string(StorageError::STORAGE_ERROR_READ_ONLY)), "read only");
   EXPECT_STREQ(LOG_STR_ARG(storage_error_to_string(StorageError::STORAGE_ERROR_TIMEOUT)), "timeout");
+  EXPECT_STREQ(LOG_STR_ARG(storage_error_to_string(StorageError::STORAGE_ERROR_BUSY)), "busy");
   EXPECT_STREQ(LOG_STR_ARG(storage_error_to_string(static_cast<StorageError>(1))), "unknown");
 }
+
+TEST(BlockDevice, CallFromInsideACallIsBusy) {
+  FakeDevice dev(1, 1, 0);
+  dev.call_from_inside = true;
+  uint8_t buf[4]{};
+  EXPECT_EQ(dev.program(0, 0, buf, sizeof(buf)), NONE);
+  EXPECT_EQ(dev.inner_result, StorageError::STORAGE_ERROR_BUSY);
+  EXPECT_EQ(dev.calls, 1);
+  dev.call_from_inside = false;
+  EXPECT_EQ(dev.sync(), NONE);
+  EXPECT_EQ(dev.calls, 2);
+}
+
+TEST(BlockDevice, CallWhileDriverHoldsTheLockIsBusy) {
+  FakeDevice dev(1, 1, 0);
+  {
+    const std::unique_lock lock{dev.mutex(), std::try_to_lock};
+    ASSERT_TRUE(lock.owns_lock());
+    EXPECT_EQ(dev.sync(), StorageError::STORAGE_ERROR_BUSY);
+    EXPECT_EQ(dev.calls, 0);
+  }
+  EXPECT_EQ(dev.sync(), NONE);
+  EXPECT_EQ(dev.calls, 1);
+}
+
+#ifdef USE_STORAGE_LOCK
+TEST(BlockDevice, CallWaitsWhileAnotherThreadHoldsTheLock) {
+  FakeDevice dev(1, 1, 0);
+  std::atomic<bool> done{false};
+  StorageError result = StorageError::STORAGE_ERROR_IO;
+  std::thread other;
+  {
+    const std::scoped_lock lock{dev.mutex()};
+    other = std::thread([&] {
+      EXPECT_FALSE(dev.held_by_caller());
+      result = dev.sync();
+      done = true;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_FALSE(done);
+    EXPECT_EQ(dev.calls, 0);
+  }
+  other.join();
+  EXPECT_EQ(result, NONE);
+  EXPECT_EQ(dev.calls, 1);
+}
+
+TEST(BlockDevice, LockTakenAgainOnTheSameThreadIsHeld) {
+  FakeDevice dev(1, 1, 0);
+  const std::scoped_lock outer{dev.mutex()};
+  {
+    const std::scoped_lock inner{dev.mutex()};
+    EXPECT_TRUE(dev.held_by_caller());
+  }
+  EXPECT_TRUE(dev.held_by_caller());
+}
+#endif
 
 }  // namespace esphome::storage::testing

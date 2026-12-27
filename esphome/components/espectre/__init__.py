@@ -13,7 +13,7 @@ from esphome.components.esp32.const import (
 )
 from esphome.components.wifi import DOMAIN as WIFI_DOMAIN
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_THRESHOLD, CONF_WINDOW_SIZE
+from esphome.const import CONF_THRESHOLD, CONF_WINDOW_SIZE
 from esphome.core import CORE
 from esphome.types import ConfigType
 
@@ -37,7 +37,7 @@ CONF_LOWPASS_FILTER = "lowpass_filter"
 CONF_HAMPEL_FILTER = "hampel_filter"
 CONF_CUTOFF = "cutoff"
 MOTION_HITS_MIN = 1
-MOTION_HITS_MAX = 20
+MOTION_HITS_MAX = 255
 
 # Fully qualified: a bare espectre:: in main.cpp would clash with the SDK namespace.
 espectre_ns = cg.global_ns.namespace("esphome").namespace("espectre")
@@ -149,20 +149,12 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_MOTION_OFF_HITS): cv.int_range(
                 min=MOTION_HITS_MIN, max=MOTION_HITS_MAX
             ),
-            cv.Optional(CONF_WINDOW_SIZE): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(
-                    min=cv.TimePeriod(milliseconds=1000),
-                    max=cv.TimePeriod(milliseconds=2000),
-                ),
+            cv.Optional(CONF_WINDOW_SIZE): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="1000ms", max="2000ms"
             ),
             cv.Optional(CONF_CSI_TARGET_PPS): cv.int_range(min=1, max=500),
-            cv.Optional(CONF_EVALUATION_INTERVAL): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(
-                    min=cv.TimePeriod(milliseconds=10),
-                    max=cv.TimePeriod(milliseconds=10000),
-                ),
+            cv.Optional(CONF_EVALUATION_INTERVAL): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="10ms", max="10000ms"
             ),
             cv.Optional(CONF_LOWPASS_FILTER): cv.Schema(
                 {
@@ -211,8 +203,7 @@ FINAL_VALIDATE_SCHEMA = final_validate
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, MOTION_HITS_MAX)
     cg.add_define("USE_ESPECTRE")
     cg.add(var.set_detection_algorithm(config[CONF_DETECTION_ALGORITHM]))
     cg.add(var.set_csi_capture_profile(config[CONF_CSI_CAPTURE_PROFILE]))
@@ -251,7 +242,7 @@ async def to_code(config: ConfigType) -> None:
         )
 
     wifi.enable_runtime_roaming_suppression()
-    esp32.add_idf_component(name="francescopace/espectre", ref="3.2.2")
+    esp32.add_idf_component(name="francescopace/espectre", ref="3.2.3")
     esp32.add_idf_sdkconfig_option("CONFIG_ESP_WIFI_CSI_ENABLED", True)
     # CSI is reported once per received transmission, so aggregation hides frames from sensing.
     # Disabling TX aggregation also lets the SDK fix the station TX rate (6.5 Mbps on ESP32).

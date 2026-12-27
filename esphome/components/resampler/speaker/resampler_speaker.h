@@ -10,6 +10,8 @@
 #include "esphome/core/component.h"
 #include "esphome/core/static_task.h"
 
+#include <atomic>
+
 #include <freertos/event_groups.h>
 
 namespace esphome::resampler {
@@ -26,6 +28,8 @@ class ResamplerSpeaker final : public Component, public speaker::Speaker {
   void start() override;
   void stop() override;
   void finish() override;
+  /// @brief Passes the drain on to the output speaker once this speaker's own buffers are empty.
+  void drain() override;
 
   void set_pause_state(bool pause_state) override { this->output_speaker_->set_pause_state(pause_state); }
   bool get_pause_state() const override { return this->output_speaker_->get_pause_state(); }
@@ -60,6 +64,10 @@ class ResamplerSpeaker final : public Component, public speaker::Speaker {
   void set_buffer_duration(uint32_t buffer_duration_ms) { this->buffer_duration_ms_ = buffer_duration_ms; }
 
  protected:
+  bool has_unplayed_audio() const override;
+  /// @brief True while the ring buffer or the resampler task's own buffers may hold audio.
+  bool has_unhandled_writes_() const;
+
   /// @brief Starts the output speaker after setting the resampled stream info. If resampling is required, it starts the
   /// task.
   /// @return ESP_OK if successful,
@@ -90,6 +98,10 @@ class ResamplerSpeaker final : public Component, public speaker::Speaker {
   audio::AudioStreamInfo target_stream_info_;
 
   uint64_t callback_remainder_{0};
+
+  // Ring buffer writes, and the count the task last saw with all its buffers empty
+  std::atomic<uint32_t> ring_writes_{0};
+  std::atomic<uint32_t> drained_ring_writes_{0};
 
   uint32_t buffer_duration_ms_;
   uint32_t state_start_ms_{0};

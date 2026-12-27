@@ -1,0 +1,4 @@
+substitutions: {name: sz66, clk: GPIO14, mosi: GPIO13, miso: GPIO12, cs: GPIO15}
+esp8266:
+  board: d1_mini
+<<: !include size-common.yaml
