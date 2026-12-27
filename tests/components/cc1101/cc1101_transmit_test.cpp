@@ -11,13 +11,12 @@ TEST(CC1101Transmit, WaitsForTheLongestPacket) {
   EXPECT_EQ(hw.state, State::RX);
 }
 
-TEST(CC1101Transmit, DoesNotWaitWhenAPacketIsTooShort) {
+TEST(CC1101Transmit, RefusesAPacketShorterThanTheFixedLength) {
   RadioHardware hw;
   hw.radio.call();
   hw.radio.set_packet_length(8);
-  const uint32_t start = millis();
-  EXPECT_NE(hw.radio.transmit_packet({1, 2, 3, 4}), CC1101Error::NONE);
-  EXPECT_LT(millis() - start, 500u);
+  EXPECT_EQ(hw.radio.transmit_packet({1, 2, 3, 4}), CC1101Error::PARAMS);
+  EXPECT_TRUE(hw.sent.empty());
   EXPECT_EQ(hw.state, State::RX);
 }
 

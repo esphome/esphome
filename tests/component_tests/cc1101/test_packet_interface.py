@@ -65,13 +65,12 @@ def test_radio_valid(radio: dict[str, Any]) -> None:
 @pytest.mark.parametrize(
     ("radio", "message"),
     [
-        ({"packet_mode": False}, "'packet_mode' must be true"),
         ({"packet_length": 8}, "'packet_length' must be 0"),
         ({"sync_mode": "None"}, "needs a 'sync_mode'"),
     ],
 )
 def test_radio_invalid(radio: dict[str, Any], message: str) -> None:
-    """A link cannot use a radio that sends no packets, only fixed ones, or cannot tell when one arrives."""
+    """A link cannot use a radio that sends only fixed packets, or cannot tell when one arrives."""
     with pytest.raises(cv.Invalid, match=message):
         _validate(_radio(**radio))
 

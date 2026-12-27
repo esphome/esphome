@@ -157,36 +157,27 @@ class RadioHardware {
     switch (command) {
       case Command::RES:
       case Command::IDLE:
-        if (this->state == State::TXFIFO_UNDERFLOW)
-          break;
         this->state = State::IDLE;
         this->sfd = false;  // A packet that was arriving is lost
         break;
       case Command::RX:
-        if (this->state == State::TXFIFO_UNDERFLOW)
-          break;
         this->state = State::RX;
         break;
       case Command::FSTXON:
         this->state = State::FSTXON;
         break;
-      case Command::TX: {
-        const uint8_t fixed = this->regs[static_cast<uint8_t>(Register::PKTLEN)];
-        const bool is_variable = (this->regs[static_cast<uint8_t>(Register::PKTCTRL0)] & 0x03) == 1;
-        this->state = !is_variable && this->tx_fifo.size() < fixed ? State::TXFIFO_UNDERFLOW : State::TX;
+      case Command::TX:
+        this->state = State::TX;
         this->send_start_ = millis();
         this->sent.push_back(this->tx_fifo);
         this->tx_fifo.clear();
         break;
-      }
       case Command::FRX:
         this->rx_fifo.clear();
         this->update_gdo0_();
         break;
       case Command::FTX:
         this->tx_fifo.clear();
-        if (this->state == State::TXFIFO_UNDERFLOW)
-          this->state = State::IDLE;
         break;
       case Command::PWD:
         this->state = State::SLEEP;

@@ -613,10 +613,6 @@ bool CC1101Component::wait_for_state_(State target_state, uint32_t timeout_ms) {
     if (s == target_state) {
       return true;
     }
-    if (s == State::TXFIFO_UNDERFLOW) {
-      this->strobe_(Command::FTX);  // Nothing else ends this state
-      return false;
-    }
     App.feed_wdt();
     delayMicroseconds(100);
   }
@@ -741,6 +737,12 @@ CC1101Error CC1101Component::transmit_packet(const uint8_t *data, size_t len) {
     ESP_LOGW(TAG,
              "Cannot transmit packet: long packet TX is not implemented, payload length %u exceeds TX FIFO limit %u",
              static_cast<unsigned>(len), static_cast<unsigned>(TX_FIFO_SIZE));
+    return CC1101Error::PARAMS;
+  }
+  // The chip would run out of bytes and stop in TX FIFO underflow, which only a flush ends
+  if (!variable && len < this->state_.PKTLEN) {
+    ESP_LOGW(TAG, "Cannot transmit packet: payload length %u is shorter than packet_length %u",
+             static_cast<unsigned>(len), static_cast<unsigned>(this->state_.PKTLEN));
     return CC1101Error::PARAMS;
   }
 
