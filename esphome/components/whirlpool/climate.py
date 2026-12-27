@@ -12,7 +12,12 @@ WhirlpoolClimate = whirlpool_ns.class_("WhirlpoolClimate", climate_ir.ClimateIR)
 
 Model = whirlpool_ns.enum("Model")
 MODELS = Model.options(
-    "DG11J1-3A", "DG11J1-91", "HISENSE_ARG", "HITACHI_HCRA31NEWH", prefix="MODEL_"
+    "DG11J1-3A",
+    "DG11J1-91",
+    "HISENSE_ARG",
+    "HITACHI_HCRA31NEWH",
+    "WLP",
+    prefix="MODEL_",
 )
 
 CONFIG_SCHEMA = climate_ir.climate_ir_with_receiver_schema(WhirlpoolClimate).extend(
@@ -30,3 +35,5 @@ async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_WHIRLPOOL_HISENSE_ARG")
     elif config[CONF_MODEL] == "HITACHI_HCRA31NEWH":
         cg.add_define("USE_WHIRLPOOL_HITACHI_HCRA31NEWH")
+    elif config[CONF_MODEL] == "WLP":
+        cg.add_define("USE_WHIRLPOOL_WLP")

@@ -1,5 +1,3 @@
-from typing import Any
-
 import esphome.codegen as cg
 from esphome.components import i2c, sensor
 from esphome.components.const import UNIT_COUNTS
@@ -23,7 +21,6 @@ from esphome.const import (
     STATE_CLASS_MEASUREMENT,
     UNIT_MILLISECOND,
 )
-from esphome.core import EnumValue
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@latonita"]
@@ -60,20 +57,15 @@ INTEGRATION_TIMES = {
 }
 
 
-def validate_integration_time(value: Any) -> EnumValue:
-    value = cv.positive_time_period_milliseconds(value).total_milliseconds
-    return cv.enum(INTEGRATION_TIMES, int=True)(value)
-
-
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(VEML7700Component),
             cv.Optional(CONF_AUTO_MODE, default=True): cv.boolean,
             cv.Optional(CONF_GAIN, default="1/8X"): cv.enum(GAINS, upper=True),
-            cv.Optional(
-                CONF_INTEGRATION_TIME, default="100ms"
-            ): validate_integration_time,
+            cv.Optional(CONF_INTEGRATION_TIME, default="100ms"): cv.time_period_enum(
+                INTEGRATION_TIMES
+            ),
             cv.Optional(CONF_LUX_COMPENSATION, default=True): cv.boolean,
             cv.Optional(CONF_GLASS_ATTENUATION_FACTOR, default=1.0): cv.float_range(
                 min=1.0
@@ -143,14 +135,15 @@ CONFIG_SCHEMA = cv.All(
 async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_AMBIENT_LIGHT, var.set_ambient_light_sensor)
-    await sensors(CONF_AMBIENT_LIGHT_COUNTS, var.set_ambient_light_counts_sensor)
-    await sensors(CONF_FULL_SPECTRUM, var.set_white_sensor)
-    await sensors(CONF_FULL_SPECTRUM_COUNTS, var.set_white_counts_sensor)
-    await sensors(CONF_INFRARED, var.set_infrared_sensor)
-    await sensors(CONF_ACTUAL_GAIN, var.set_actual_gain_sensor)
-    await sensors(CONF_ACTUAL_INTEGRATION_TIME, var.set_actual_integration_time_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_AMBIENT_LIGHT,
+        CONF_AMBIENT_LIGHT_COUNTS,
+        CONF_FULL_SPECTRUM,
+        CONF_FULL_SPECTRUM_COUNTS,
+        CONF_INFRARED,
+        CONF_ACTUAL_GAIN,
+        CONF_ACTUAL_INTEGRATION_TIME,
+    )
 
     cg.add(var.set_enable_automatic_mode(config[CONF_AUTO_MODE]))
     cg.add(var.set_enable_lux_compensation(config[CONF_LUX_COMPENSATION]))

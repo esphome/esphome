@@ -25,10 +25,7 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_TIME_ID): cv.use_id(time.RealTimeClock),
             cv.Optional(CONF_AUTO_CLEAR_ENABLED, default=True): cv.boolean,
             cv.Optional(CONF_DISCONNECT_DELAY, default="5s"): cv.positive_time_period,
-            cv.Optional(CONF_VALIDITY_PERIOD, default="5min"): cv.All(
-                cv.positive_time_period_seconds,
-                cv.Range(max=cv.TimePeriod(seconds=65535)),
-            ),
+            cv.Optional(CONF_VALIDITY_PERIOD, default="5min"): cv.uint16_seconds(),
         }
     )
     .extend(ble_client.BLE_CLIENT_SCHEMA)

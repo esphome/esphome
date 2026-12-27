@@ -53,6 +53,8 @@ static void draw_callback(pngle_t *pngle, uint32_t x, uint32_t y, uint32_t w, ui
   }
 }
 
+static void done_callback(pngle_t *pngle) { static_cast<PngDecoder *>(pngle_get_user_data(pngle))->set_done(); }
+
 PngDecoder::PngDecoder(RuntimeImage *image) : ImageDecoder(image, PNG) {
   {
     RAMAllocator<pngle_t> allocator;
@@ -85,6 +87,7 @@ int PngDecoder::prepare(size_t expected_size) {
   pngle_set_user_data(this->pngle_, this);
   pngle_set_init_callback(this->pngle_, init_callback);
   pngle_set_draw_callback(this->pngle_, draw_callback);
+  pngle_set_done_callback(this->pngle_, done_callback);
   return 0;
 }
 

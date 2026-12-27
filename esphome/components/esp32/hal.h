@@ -16,7 +16,10 @@
 #define PROGMEM
 #endif
 
-namespace esphome::esp32 {}
+namespace esphome::esp32 {
+/// Log the chip and the build options that would save IRAM or flash on it; part of the boot dump_config.
+void log_boot_hints();
+}  // namespace esphome::esp32
 
 namespace esphome {
 

@@ -1,7 +1,11 @@
+#include <atomic>
+#include <chrono>
 #include <gtest/gtest.h>
+#include <thread>
 
 #include "esphome/components/logger/logger.h"
 #include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/preferences.h"
 
@@ -21,6 +25,38 @@ void original_setup() {
   // ========== AUTO GENERATED CODE BEGIN ===========
   // =========== AUTO GENERATED CODE END ============
 }
+
+#ifdef ESPHOME_FAKE_CLOCK  // Not set when clang-tidy checks this file for a real board
+// The real clock plus skipped time. On the main thread delay() skips instead of sleeping, and each read skips a little
+// so a loop that spins until a deadline ends soon. Other threads sleep for real.
+namespace esphome {
+
+static constexpr uint64_t CLOCK_READ_US = 10;
+static std::atomic<uint64_t> skipped_us{0};
+
+static uint64_t now_us() {
+  if (is_main_loop_thread())
+    skipped_us += CLOCK_READ_US;
+  const auto real = std::chrono::steady_clock::now().time_since_epoch();
+  return std::chrono::duration_cast<std::chrono::microseconds>(real).count() + skipped_us;
+}
+
+static void skip_us(uint64_t us) {
+  if (is_main_loop_thread()) {
+    skipped_us += us;
+  } else {
+    std::this_thread::sleep_for(std::chrono::microseconds(us));
+  }
+}
+
+uint32_t micros() { return static_cast<uint32_t>(now_us()); }
+uint32_t millis() { return static_cast<uint32_t>(now_us() / 1000); }
+uint64_t millis_64() { return now_us() / 1000; }
+void delay(uint32_t ms) { skip_us(ms * 1000ULL); }
+void delayMicroseconds(uint32_t us) { skip_us(us); }
+
+}  // namespace esphome
+#endif  // ESPHOME_FAKE_CLOCK
 
 // The loop clock and current component one test moves must not leak into the next, like CORE.reset() in Python
 class ResetAppListener : public ::testing::EmptyTestEventListener {
@@ -54,6 +90,8 @@ void setup() {
   static esphome::logger::Logger test_logger(0);
   test_logger.set_log_level(ESPHOME_LOG_LEVEL);
   test_logger.pre_setup();
+  // As generated code does after the logger: arch init and the MAC suffix in the app name
+  esphome::App.pre_setup();
 
   ::testing::InitGoogleTest();
   ::testing::UnitTest::GetInstance()->listeners().Append(new ResetAppListener);

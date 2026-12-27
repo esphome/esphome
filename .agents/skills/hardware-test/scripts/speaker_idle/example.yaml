@@ -1,0 +1,6 @@
+substitutions:
+  name: spkidle-pr
+  i2s_timeout: never
+  mx_timeout: never
+packages:
+  common: !include common.yaml

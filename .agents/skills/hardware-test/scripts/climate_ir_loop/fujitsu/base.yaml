@@ -1,0 +1,8 @@
+# The ARRAH2E pair only, for a base build without the `model:` option.
+substitutions:
+  name: fujitsu-base
+packages:
+  common: !include common.yaml
+climate:
+  - {platform: fujitsu_general, id: a_tx, name: A TX, transmitter_id: irtx}
+  - {platform: fujitsu_general, id: a_rx, name: A RX, transmitter_id: irtx, receiver_id: irrx}

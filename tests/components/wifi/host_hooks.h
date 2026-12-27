@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstring>
 #include <vector>
 
 #include "esphome/components/wifi/wifi_component.h"
@@ -10,8 +11,15 @@ namespace esphome::wifi::testing {
 struct HostHooks {
   /// What the next scan finds.
   std::vector<WiFiScanResult> scan_results;
+  int scans{0};
   int connects{0};
   WiFiAP last_connect{};
+  /// What the next join start returns.
+  bool connect_ok{true};
+  /// What the station reports; CONNECTED also reports the last joined SSID.
+  WiFiSTAConnectStatus connect_status{WiFiSTAConnectStatus::IDLE};
+  /// What wifi_loop_() returns: true makes loop() refresh the cached connected state.
+  bool events_processed{false};
   /// Times the station was switched off, as restart_adapter() does.
   int station_offs{0};
   /// What the next AP start returns, and how many were tried.
@@ -21,8 +29,27 @@ struct HostHooks {
   std::vector<float> output_powers;
   /// Times wifi_apply_power_save_() ran.
   int power_save_applies{0};
+  /// Driver events the next wifi_loop_() delivers, as the ESP-IDF event queue does.
+  bool sta_connected_event{false};
+  bool sta_disconnected_event{false};
+  bool got_ip_event{false};
+  /// What the driver reports for the station.
+  bssid_t bssid{};
+  network::IPAddresses ip_addresses{};
+  network::IPAddress dns[2]{};
 };
 
 extern HostHooks host_hooks;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+inline WiFiAP make_ap(const char *ssid) {
+  WiFiAP ap;
+  ap.set_ssid(ssid);
+  ap.set_password("password1");
+  return ap;
+}
+
+inline WiFiScanResult make_result(const char *ssid, const bssid_t &bssid) {
+  return WiFiScanResult(bssid, ssid, strlen(ssid), 6, -50, true, false);
+}
 
 }  // namespace esphome::wifi::testing

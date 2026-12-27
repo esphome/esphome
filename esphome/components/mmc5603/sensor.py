@@ -8,10 +8,7 @@ from esphome.const import (
     CONF_FIELD_STRENGTH_Z,
     CONF_HEADING,
     CONF_UPDATE_INTERVAL,
-    ICON_MAGNET,
     ICON_SCREEN_ROTATION,
-    STATE_CLASS_MEASUREMENT,
-    UNIT_MICROTESLA,
 )
 from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
@@ -36,10 +33,7 @@ MMC5603Datarates = {
 
 
 field_strength_schema = sensor.sensor_schema(
-    unit_of_measurement=UNIT_MICROTESLA,
-    icon=ICON_MAGNET,
-    accuracy_decimals=1,
-    state_class=STATE_CLASS_MEASUREMENT,
+    kind=sensor.MAGNETIC_FIELD, accuracy_decimals=1
 )
 heading_schema = sensor.sensor_schema(
     kind=sensor.ANGLE, icon=ICON_SCREEN_ROTATION, accuracy_decimals=1
@@ -75,9 +69,10 @@ async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
 
     cg.add(var.set_datarate(auto_data_rate(config)))
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_FIELD_STRENGTH_X, var.set_x_sensor)
-    await sensors(CONF_FIELD_STRENGTH_Y, var.set_y_sensor)
-    await sensors(CONF_FIELD_STRENGTH_Z, var.set_z_sensor)
-    await sensors(CONF_HEADING, var.set_heading_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_FIELD_STRENGTH_X,
+        CONF_FIELD_STRENGTH_Y,
+        CONF_FIELD_STRENGTH_Z,
+        CONF_HEADING,
+    )
     cg.add_optional(var.set_auto_set_reset, config.get(CONF_AUTO_SET_RESET))

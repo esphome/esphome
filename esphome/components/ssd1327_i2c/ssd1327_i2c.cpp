@@ -17,7 +17,7 @@ void I2CSSD1327::setup() {
 void I2CSSD1327::dump_config() {
   LOG_DISPLAY("", "I2C SSD1327", this);
   LOG_I2C_DEVICE(this);
-  ESP_LOGCONFIG(TAG, "  Model: %s", this->model_str_());
+  ESP_LOGCONFIG(TAG, "  Model: %s", LOG_STR_ARG(this->model_str_()));
   LOG_PIN("  Reset Pin: ", this->reset_pin_);
   LOG_UPDATE_INTERVAL(this);
 }

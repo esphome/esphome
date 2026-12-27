@@ -163,29 +163,21 @@ void MAX31865Sensor::write_config_(uint8_t mask, uint8_t bits, uint8_t start_pos
 }
 
 void MAX31865Sensor::write_register_(uint8_t reg, uint8_t value) {
-  this->enable();
-  this->write_byte(reg |= SPI_WRITE_M);
-  this->write_byte(value);
-  this->disable();
+  reg |= SPI_WRITE_M;
+  this->write_register(reg, value);
   ESP_LOGVV(TAG, "write_register_ 0x%02X: 0x%02X", reg, value);
 }
 
 uint8_t MAX31865Sensor::read_register_(uint8_t reg) {
-  this->enable();
-  this->write_byte(reg);
-  const uint8_t value(this->read_byte());
-  this->disable();
+  const uint8_t value = this->read_register(reg);
   ESP_LOGVV(TAG, "read_register_ 0x%02X: 0x%02X", reg, value);
   return value;
 }
 
 uint16_t MAX31865Sensor::read_register_16_(uint8_t reg) {
-  this->enable();
-  this->write_byte(reg);
-  const uint8_t msb(this->read_byte());
-  const uint8_t lsb(this->read_byte());
-  this->disable();
-  const uint16_t value = encode_uint16(msb, lsb);
+  uint8_t buf[2]{};
+  this->read_registers(reg, buf, sizeof(buf));
+  const uint16_t value = encode_uint16(buf[0], buf[1]);
   ESP_LOGVV(TAG, "read_register_16_ 0x%02X: 0x%04X", reg, value);
   return value;
 }

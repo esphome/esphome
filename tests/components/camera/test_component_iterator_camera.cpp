@@ -2,6 +2,10 @@
 
 #include "esphome/core/component_iterator.h"
 
+#ifdef USE_API_USER_DEFINED_ACTIONS
+#include "esphome/components/api/api_server.h"
+#endif
+
 #ifdef USE_CAMERA
 #include "esphome/components/camera/camera.h"
 
@@ -43,6 +47,13 @@ class CameraRefusingIterator : public ComponentIterator {
 
   int camera_calls{0};
   int camera_refusals{0};
+#ifdef USE_API_USER_DEFINED_ACTIONS
+  // The service state reads global_api_server; give the walk a server with no services
+  struct ApiServerScope {
+    api::APIServer server;
+    ~ApiServerScope() { api::global_api_server = nullptr; }
+  } api_server_scope_;
+#endif
 };
 
 // Far above the fixed number of iterator states
@@ -60,7 +71,8 @@ class ComponentIteratorCameraTest : public ::testing::Test {
 TEST_F(ComponentIteratorCameraTest, RefusedCameraIsReofferedNotSkipped) {
   CameraRefusingIterator it;
   it.camera_refusals = 2;
-  it.begin();
+  // include_internal: the walk never reads the unconstructed codegen entities of test builds
+  it.begin(true);
   // Runs until the camera refuses, which stops the pass
   it.try_advance(BIG_BUDGET);
   EXPECT_EQ(it.camera_calls, 1);

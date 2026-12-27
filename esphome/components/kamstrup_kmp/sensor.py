@@ -21,6 +21,8 @@ from esphome.const import (
 )
 from esphome.types import ConfigType
 
+from . import add_custom_sensor
+
 CODEOWNERS = ["@cfeenstra1024"]
 DEPENDENCIES = ["uart"]
 
@@ -87,9 +89,7 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
     baud_rate=1200,
     require_rx=True,
     require_tx=True,
-    data_bits=8,
-    parity="NONE",
-    stop_bits=2,
+    framing=uart.Framing.F_8N2,
 )
 
 
@@ -97,7 +97,7 @@ async def to_code(config: ConfigType) -> None:
     var = await uart.new_uart_component(config)
 
     # Standard sensors
-    for key in [
+    await sensor.sub_sensors(config, hub=var).each(
         CONF_HEAT_ENERGY,
         CONF_POWER,
         CONF_TEMP1,
@@ -105,15 +105,10 @@ async def to_code(config: ConfigType) -> None:
         CONF_TEMP_DIFF,
         CONF_FLOW,
         CONF_VOLUME,
-    ]:
-        if key not in config:
-            continue
-        conf = config[key]
-        sens = await sensor.new_sensor(conf)
-        cg.add(getattr(var, f"set_{key}_sensor")(sens))
+    )
 
     # Custom sensors
     if CONF_CUSTOM in config:
         for conf in config[CONF_CUSTOM]:
             sens = await sensor.new_sensor(conf)
-            cg.add(var.add_custom_sensor(sens, conf[CONF_COMMAND]))
+            cg.add(add_custom_sensor(var, sens, conf[CONF_COMMAND]))

@@ -352,7 +352,7 @@ def test_platform_declarations_match_decoder(platform: str) -> None:
     ],
 )
 @given(data=st_data())
-@settings(max_examples=25, deadline=None)
+@settings(max_examples=25)
 def test_address_gate_covers_decoder_pattern_languages(
     platform: str, name: str, data
 ) -> None:

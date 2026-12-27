@@ -56,6 +56,9 @@ class RadioHardware {
           case RADIO_SET_PACKETPARAMS:
             this->packet_params = command;
             break;
+          case RADIO_SET_DIOIRQPARAMS:
+            this->dio1_mask = (uint16_t(command[3]) << 8) | command[4];
+            break;
           case RADIO_CLR_IRQSTATUS:
             this->irq &= ~((uint16_t(command[1]) << 8) | command[2]);
             break;
@@ -97,7 +100,7 @@ class RadioHardware {
       }
       return bit;
     };
-    this->dio.on_read = [this]() { return this->irq != 0; };
+    this->dio.on_read = [this]() { return (this->irq & this->dio1_mask) != 0; };
     this->rst.on_write = [this](bool high) {
       if (!high) {
         this->irq = 0;
@@ -128,6 +131,7 @@ class RadioHardware {
   void configure(bool lora, bool rx, bool fixed = false) {
     this->radio.set_modulation(lora ? PACKET_TYPE_LORA : PACKET_TYPE_GFSK);
     this->radio.set_bandwidth(lora ? SX126X_BW_125000 : SX126X_BW_4800);
+    this->radio.set_spreading_factor(7);
     this->radio.set_bitrate(4800);
     this->radio.set_rx_start(rx);
     this->radio.set_payload_length(fixed ? 3 : 0);
@@ -159,6 +163,10 @@ class RadioHardware {
   size_t ends{0};
   unsigned sends{0};
   uint16_t irq{0};
+  // The IRQs routed to DIO1
+  uint16_t dio1_mask{0xFFFF};
+  // The channel power the chip reports, in -0.5 dBm steps
+  uint8_t rssi_inst{0};
   // Called as each command ends, with its opcode
   std::function<void(uint8_t)> on_command;
   bool receiving{false};
@@ -197,6 +205,11 @@ class RadioHardware {
           return 84;
         }
         break;
+      case RADIO_GET_RSSIINST:
+        if (pos == 2) {
+          return this->rssi_inst;
+        }
+        break;
       case RADIO_GET_RXBUFFERSTATUS:
         if (pos == 2) {
           return this->packet.size();
@@ -222,10 +235,22 @@ class RadioHardware {
   uint8_t byte_{0};
 };
 
+class TransmitListener : public SX126xTransmitListener {
+ public:
+  void on_transmit_complete(SX126xError result) override {
+    this->results.push_back(result);
+    if (this->on_complete) {
+      this->on_complete(result);
+    }
+  }
+  std::vector<SX126xError> results;
+  std::function<void(SX126xError)> on_complete;
+};
+
 class PacketListener : public SX126xListener {
  public:
-  void on_packet(const std::vector<uint8_t> &packet, float rssi, float snr) override {
-    this->packets.push_back(packet);
+  void on_packet(std::span<const uint8_t> packet, float rssi, float snr) override {
+    this->packets.emplace_back(packet.begin(), packet.end());
     this->rssi = rssi;
     this->snr = snr;
   }

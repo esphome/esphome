@@ -1,13 +1,10 @@
 # Based on this datasheet:
 # https://www.mouser.ca/datasheet/2/678/AVGO_S_A0002854364_1-2574547.pdf
 
-from typing import Any
-
 import esphome.codegen as cg
 from esphome.components import i2c, sensor
 import esphome.config_validation as cv
 from esphome.const import CONF_GAIN, ICON_LIGHTBULB
-from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
 
 DEPENDENCIES = ["i2c"]
@@ -53,11 +50,6 @@ AMBIENT_LIGHT_GAINS = {
 }
 
 
-def _validate_measurement_rate(value: Any) -> MockObj:
-    value = cv.positive_time_period_milliseconds(value)
-    return cv.enum(MEASUREMENT_RATES, int=True)(value.total_milliseconds)
-
-
 CONFIG_SCHEMA = (
     sensor.sensor_schema(
         APDS9306, kind=sensor.ILLUMINANCE, accuracy_decimals=1, icon=ICON_LIGHTBULB
@@ -68,9 +60,9 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_BIT_WIDTH, default="18"): cv.enum(
                 MEASUREMENT_BIT_WIDTHS, int=True
             ),
-            cv.Optional(
-                CONF_MEASUREMENT_RATE, default="100ms"
-            ): _validate_measurement_rate,
+            cv.Optional(CONF_MEASUREMENT_RATE, default="100ms"): cv.time_period_enum(
+                MEASUREMENT_RATES
+            ),
         }
     )
     .extend(cv.polling_component_schema("60s"))
@@ -79,9 +71,8 @@ CONFIG_SCHEMA = (
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await sensor.new_sensor(config)
-    await cg.register_component(var, config)
-    await i2c.register_i2c_device(var, config)
+    var = await i2c.new_i2c_component(config)
+    await sensor.register_sensor(var, config)
 
     cg.add(var.set_bit_width(config[CONF_BIT_WIDTH]))
     cg.add(var.set_measurement_rate(config[CONF_MEASUREMENT_RATE]))

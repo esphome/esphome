@@ -1,0 +1,6 @@
+# Per-run file: save it as <name>.yaml next to the packages (run.sh uploads NAME.yaml). rcommon.yaml feeds the USB
+# speaker through one resampler; mcommon.yaml puts a router and a mixer in front of it.
+substitutions:
+  name: uaidle-pr
+packages:
+  chain: !include rcommon.yaml

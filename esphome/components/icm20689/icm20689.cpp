@@ -18,18 +18,10 @@ constexpr float gyro_scale(uint8_t range) { return (250.0f * (1U << range)) / 32
 
 }  // namespace
 
-void ICM20689Component::write_register_(uint8_t reg, uint8_t value) {
-  this->enable();
-  this->write_byte(reg & 0x7F);
-  this->write_byte(value);
-  this->disable();
-}
+void ICM20689Component::write_register_(uint8_t reg, uint8_t value) { this->write_register(reg & 0x7F, value); }
 
 void ICM20689Component::read_registers_(uint8_t reg, uint8_t *data, size_t len) {
-  this->enable();
-  this->write_byte(reg | ICM20689_READ_BIT);
-  this->read_array(data, len);
-  this->disable();
+  this->read_registers(reg | ICM20689_READ_BIT, data, len);
 }
 
 void ICM20689Component::setup() {
@@ -109,11 +101,13 @@ bool ICM20689Component::update_data(motion::MotionData &data) {
   data.angular_rate[motion::Y_AXIS] = encode_value<int16_t>(&raw_data[10]) * gyro_factor;
   data.angular_rate[motion::Z_AXIS] = encode_value<int16_t>(&raw_data[12]) * gyro_factor;
 
-  if (!this->temperature_callback_.empty()) {
+#ifdef USE_MOTION_TEMPERATURE_PUBLISHER
+  if (this->temperature_publisher_ != nullptr) {
     // Datasheet formula: temperature (°C) = raw / 326.8 + 25.
     const float temperature = encode_value<int16_t>(&raw_data[6]) / 326.8f + 25.0f;
-    this->temperature_callback_.call(temperature);
+    this->temperature_publisher_(temperature);
   }
+#endif
 
   return true;
 }

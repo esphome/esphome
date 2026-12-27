@@ -1,0 +1,16 @@
+# Symbol check: hlw8012 only, no pulse_counter sensor
+esphome:
+  name: ${name}
+substitutions:
+  name: pc-symcheck-hlw
+esp32:
+  board: pico32
+  framework:
+    type: esp-idf
+logger:
+sensor:
+  - platform: hlw8012
+    sel_pin: GPIO5
+    cf_pin: GPIO23
+    cf1_pin: GPIO4
+    power: {name: p}

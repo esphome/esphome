@@ -1,0 +1,40 @@
+# YAA1FB8 TX, iFeel TX (30 s reports from a template room sensor), RX and the feature switches. `YI Warning` follows
+# status_has_warning() of the iFeel climate; drive.py records it per step.
+sensor:
+  - platform: template
+    id: room
+    name: Room
+    update_interval: never
+binary_sensor:
+  - platform: template
+    name: YI Warning
+    lambda: return id(yi_tx).status_has_warning();
+api:
+  actions:
+    - action: set_room
+      variables:
+        t: float
+      then:
+        - lambda: id(room).publish_state(t);
+    - action: room_nan
+      then:
+        - lambda: id(room).publish_state(NAN);
+climate:
+  - {platform: gree, id: y_tx, name: Y TX, model: yaa1fb8, transmitter_id: irtx}
+  - platform: gree
+    id: yi_tx
+    name: YI TX
+    model: yaa1fb8
+    transmitter_id: irtx
+    sensor: room
+    ifeel: true
+    ifeel_interval: 30s
+  - {platform: gree, id: y_rx, name: Y RX, model: yaa1fb8, transmitter_id: irtx, receiver_id: irrx}
+# fixed boot states, so an interrupted run does not leave features set for the next one (analyze.py assumes 0x2)
+switch:
+  - platform: gree
+    gree_id: y_tx
+    turbo: {name: Y Turbo, restore_mode: ALWAYS_OFF}
+    light: {name: Y Light, restore_mode: ALWAYS_ON}
+    health: {name: Y Health, restore_mode: ALWAYS_OFF}
+    xfan: {name: Y XFan, restore_mode: ALWAYS_OFF}

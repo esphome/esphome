@@ -141,7 +141,7 @@ async def register_ade7953(var: MockObj, config: ConfigType) -> None:
         var.set_use_acc_energy_regs(config.get(CONF_USE_ACCUMULATED_ENERGY_REGISTERS))
     )
 
-    for key in [
+    await sensor.sub_sensors(config, hub=var).each(
         CONF_VOLTAGE,
         CONF_FREQUENCY,
         CONF_CURRENT_A,
@@ -154,9 +154,4 @@ async def register_ade7953(var: MockObj, config: ConfigType) -> None:
         CONF_ACTIVE_POWER_B,
         CONF_REACTIVE_POWER_A,
         CONF_REACTIVE_POWER_B,
-    ]:
-        if key not in config:
-            continue
-        conf = config[key]
-        sens = await sensor.new_sensor(conf)
-        cg.add(getattr(var, f"set_{key}_sensor")(sens))
+    )

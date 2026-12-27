@@ -23,15 +23,12 @@ from esphome.const import (
     CONF_TEMPERATURE,
     CONF_TVOC,
     DEVICE_CLASS_AQI,
-    DEVICE_CLASS_VOLATILE_ORGANIC_COMPOUNDS_PARTS,
     ENTITY_CATEGORY_DIAGNOSTIC,
     ICON_CHEMICAL_WEAPON,
     ICON_MOLECULE_CO2,
     ICON_OMEGA,
-    ICON_RADIATOR,
     STATE_CLASS_MEASUREMENT,
     UNIT_COUNT_DECILITRE,
-    UNIT_PARTS_PER_BILLION,
 )
 from esphome.types import ConfigType
 
@@ -75,13 +72,7 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_PM_2_5UM): _PM_COUNT_SCHEMA,
             cv.Optional(CONF_PM_5_0UM): _PM_COUNT_SCHEMA,
             cv.Optional(CONF_PM_10_0UM): _PM_COUNT_SCHEMA,
-            cv.Optional(CONF_TVOC): sensor.sensor_schema(
-                unit_of_measurement=UNIT_PARTS_PER_BILLION,
-                icon=ICON_RADIATOR,
-                accuracy_decimals=0,
-                device_class=DEVICE_CLASS_VOLATILE_ORGANIC_COMPOUNDS_PARTS,
-                state_class=STATE_CLASS_MEASUREMENT,
-            ),
+            cv.Optional(CONF_TVOC): sensor.sensor_schema(kind=sensor.VOC_PPB),
             cv.Optional(CONF_ECO2): sensor.sensor_schema(
                 kind=sensor.CARBON_DIOXIDE, icon=ICON_MOLECULE_CO2
             ),
@@ -125,30 +116,31 @@ FINAL_VALIDATE_SCHEMA = final_validate
 async def to_code(config: ConfigType) -> None:
     var = await uart.new_uart_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_PM_1_0, var.set_pm_1_0_sensor)
-    await sensors(CONF_PM_2_5, var.set_pm_2_5_sensor)
-    await sensors(CONF_PM_10_0, var.set_pm_10_0_sensor)
-    await sensors(CONF_PM_1_0_STD, var.set_pm_1_0_std_sensor)
-    await sensors(CONF_PM_2_5_STD, var.set_pm_2_5_std_sensor)
-    await sensors(CONF_PM_10_0_STD, var.set_pm_10_0_std_sensor)
-    await sensors(CONF_PM_0_3UM, var.set_pm_0_3um_sensor)
-    await sensors(CONF_PM_0_5UM, var.set_pm_0_5um_sensor)
-    await sensors(CONF_PM_1_0UM, var.set_pm_1_0um_sensor)
-    await sensors(CONF_PM_2_5UM, var.set_pm_2_5um_sensor)
-    await sensors(CONF_PM_5_0UM, var.set_pm_5_0um_sensor)
-    await sensors(CONF_PM_10_0UM, var.set_pm_10_0um_sensor)
-    await sensors(CONF_TVOC, var.set_tvoc_sensor)
-    await sensors(CONF_ECO2, var.set_eco2_sensor)
-    await sensors(CONF_AQI, var.set_aqi_sensor)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
-    await sensors(CONF_HUMIDITY, var.set_humidity_sensor)
-    await sensors(CONF_RAW_TEMPERATURE, var.set_raw_temperature_sensor)
-    await sensors(CONF_RAW_HUMIDITY, var.set_raw_humidity_sensor)
-    await sensors(CONF_RS0, var.set_rs0_sensor)
-    await sensors(CONF_RS2, var.set_rs2_sensor)
-    await sensors(CONF_RS3, var.set_rs3_sensor)
-    await sensors(CONF_ERROR_CODE, var.set_error_code_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_PM_1_0,
+        CONF_PM_2_5,
+        CONF_PM_10_0,
+        CONF_PM_1_0_STD,
+        CONF_PM_2_5_STD,
+        CONF_PM_10_0_STD,
+        CONF_PM_0_3UM,
+        CONF_PM_0_5UM,
+        CONF_PM_1_0UM,
+        CONF_PM_2_5UM,
+        CONF_PM_5_0UM,
+        CONF_PM_10_0UM,
+        CONF_TVOC,
+        CONF_ECO2,
+        CONF_AQI,
+        CONF_TEMPERATURE,
+        CONF_HUMIDITY,
+        CONF_RAW_TEMPERATURE,
+        CONF_RAW_HUMIDITY,
+        CONF_RS0,
+        CONF_RS2,
+        CONF_RS3,
+        CONF_ERROR_CODE,
+    )
 
     await cg.add_pin(var.set_set_pin, config.get(CONF_SET_PIN))
     await cg.add_pin(var.set_reset_pin, config.get(CONF_RESET_PIN))
