@@ -188,6 +188,7 @@ CONF_TEST_PATTERN = "test_pattern"
 CONF_MAX_FRAMERATE = "max_framerate"
 # frame buffer
 CONF_FRAME_BUFFER_LOCATION = "frame_buffer_location"
+CONF_JPEG_BUFFER_SIZE = "jpeg_buffer_size"
 
 # single image capture
 CONF_CAPTURE_DELAY = "capture_delay"
@@ -243,6 +244,15 @@ def validate_jpeg_quality(config: ConfigType) -> ConfigType:
     elif quality < 6 or quality > 63:
         raise cv.Invalid(f"jpeg_quality must be between 6 and 63, got {quality}")
 
+    return config
+
+
+def validate_jpeg_buffer_size(config: ConfigType) -> ConfigType:
+    if CONF_JPEG_BUFFER_SIZE in config and config[CONF_PIXEL_FORMAT] != "JPEG":
+        raise cv.Invalid(
+            f"'{CONF_JPEG_BUFFER_SIZE}' only applies to the JPEG pixel format",
+            path=[CONF_JPEG_BUFFER_SIZE],
+        )
     return config
 
 
@@ -336,6 +346,9 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(
                 CONF_FRAME_BUFFER_LOCATION, default="PSRAM"
             ): validate_fb_location_,
+            cv.Optional(CONF_JPEG_BUFFER_SIZE): cv.All(
+                cv.validate_bytes, cv.int_range(min=1024, max=16 * 1024 * 1024)
+            ),
             cv.Optional(CONF_CAPTURE_DELAY, default="0s"): cv.time_period_range(
                 cv.positive_time_period_milliseconds, max="3s"
             ),
@@ -366,6 +379,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(cv.COMPONENT_SCHEMA),
     validate_jpeg_quality,
+    validate_jpeg_buffer_size,
     validate_awb_wb_mode,
     cv.has_exactly_one_key(CONF_I2C_PINS, CONF_I2C_ID),
 )
@@ -439,6 +453,7 @@ SETTERS = {
     # test pattern
     CONF_TEST_PATTERN: "set_test_pattern",
     CONF_FRAME_BUFFER_LOCATION: "set_frame_buffer_location",
+    CONF_JPEG_BUFFER_SIZE: "set_jpeg_buffer_size",
 }
 
 
