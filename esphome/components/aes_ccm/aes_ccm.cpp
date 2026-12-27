@@ -121,8 +121,11 @@ namespace {
 // CCM (RFC 3610) for one message
 class Ccm {
  public:
+  // A copy of the nonce, so that writing the output cannot change it when the buffers overlap
   Ccm(const uint8_t key[16], const uint8_t *nonce, size_t nonce_len, size_t tag_len)
-      : aes_(key), nonce_(nonce), nonce_len_(nonce_len), tag_len_(tag_len) {}
+      : aes_(key), nonce_len_(nonce_len), tag_len_(tag_len) {
+    memcpy(this->nonce_, nonce, nonce_len);
+  }
 
   static bool sizes_allowed(size_t nonce_len, size_t tag_len) {
     return nonce_len >= 7 && nonce_len <= 13 && tag_len >= 4 && tag_len <= 16 && tag_len % 2 == 0;
@@ -188,7 +191,7 @@ class Ccm {
   }
 
   const Aes128 aes_;
-  const uint8_t *nonce_;
+  uint8_t nonce_[13];
   size_t nonce_len_;
   size_t tag_len_;
 };

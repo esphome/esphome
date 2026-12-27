@@ -12,8 +12,8 @@ void aes128_encrypt_block(const uint8_t key[16], const uint8_t in[16], uint8_t o
 
 /// Returns true only if the tag matches; discard `plaintext` otherwise. A nonce that is not 7 to 13 bytes, or a tag
 /// that is not 4 to 16 bytes and even, is rejected. `aad` may be null if `aad_len` is 0. `plaintext` may be the same
-/// buffer as `ciphertext`, but must not overlap it in another way. Not checked: `ct_len` must be below 65536 and
-/// `aad_len` below 65280.
+/// buffer as `ciphertext`, but must not overlap it in another way; `nonce` may overlap either. Not checked: `ct_len`
+/// must be below 65536 and `aad_len` below 65280.
 bool auth_decrypt(const uint8_t key[16], const uint8_t *nonce, size_t nonce_len, const uint8_t *aad, size_t aad_len,
                   const uint8_t *ciphertext, size_t ct_len, uint8_t *plaintext, const uint8_t *tag, size_t tag_len);
 

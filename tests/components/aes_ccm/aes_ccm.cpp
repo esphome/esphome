@@ -152,6 +152,24 @@ TEST(AesCcm, EncryptsWhenTheTagReusesThePlaintextBuffer) {
   EXPECT_EQ(0, memcmp(buf, v.tag, v.tag_len));
 }
 
+TEST(AesCcm, EncryptsWhenTheNonceIsInTheCiphertextBuffer) {
+  const KnownVector &v = VECTORS[3];
+  uint8_t buf[sizeof(RFC_CIPHERTEXT)];
+  memcpy(buf, v.nonce, v.nonce_len);
+  uint8_t tag[16] = {};
+  ASSERT_TRUE(encrypt_and_tag(v.key, buf, v.nonce_len, v.aad, v.aad_len, v.plaintext, v.ct_len, buf, tag, v.tag_len));
+  EXPECT_EQ(0, memcmp(buf, v.ciphertext, v.ct_len));
+  EXPECT_EQ(0, memcmp(tag, v.tag, v.tag_len));
+}
+
+TEST(AesCcm, DecryptsWhenTheNonceIsInThePlaintextBuffer) {
+  const KnownVector &v = VECTORS[3];
+  uint8_t buf[sizeof(RFC_PLAINTEXT)];
+  memcpy(buf, v.nonce, v.nonce_len);
+  ASSERT_TRUE(auth_decrypt(v.key, buf, v.nonce_len, v.aad, v.aad_len, v.ciphertext, v.ct_len, buf, v.tag, v.tag_len));
+  EXPECT_EQ(0, memcmp(buf, v.plaintext, v.ct_len));
+}
+
 TEST(AesCcm, DecryptsWhatItEncryptedInPlace) {
   // Lengths and AAD around the block borders
   for (size_t aad_len : {0, 1, 14, 15, 30, 31}) {
