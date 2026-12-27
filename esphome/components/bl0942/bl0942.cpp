@@ -38,6 +38,9 @@ static const uint32_t BL0942_REG_MODE_UART_RATE_38400 = 0x300;
 static const uint32_t BL0942_REG_MODE_DEFAULT =
     BL0942_REG_MODE_RESV | BL0942_REG_MODE_CF_EN | BL0942_REG_MODE_CF_CNT_ADD_SEL;
 
+// Direction of the last energy pulse
+static constexpr uint8_t BL0942_STATUS_CF_REVP = 0x01;
+
 static const uint32_t BL0942_REG_SOFT_RESET_MAGIC = 0x5a5a5a;
 static const uint32_t BL0942_REG_USR_WRPROT_MAGIC = 0x55;
 
@@ -136,6 +139,19 @@ void BL0942::setup() {
   this->flush();
 }
 
+// The chip counts the pulses of both directions together. All pulses since the previous packet go to
+// the direction of the last one.
+void BL0942::count_direction_(uint32_t cf_cnt, bool reverse) {
+  // The first packet is only a starting point: the chip may hold an old count of unknown direction
+  if (this->last_cf_cnt_ != BL0942_CF_CNT_UNKNOWN) {
+    // A drop is a chip reset or a wrap, which look the same. Count from zero, as after a reset: that
+    // loses at most one interval at a wrap, where the opposite mistake would add a full counter.
+    const uint32_t pulses = cf_cnt >= this->last_cf_cnt_ ? cf_cnt - this->last_cf_cnt_ : cf_cnt;
+    (reverse ? this->export_cf_cnt_ : this->import_cf_cnt_) += pulses;
+  }
+  this->last_cf_cnt_ = cf_cnt;
+}
+
 void BL0942::received_package_(DataPacket *data) {
   // cf_cnt wraps at 24 bits; total_increasing on the energy sensor handles the
   // wrap (and any spurious chip resets) downstream.
@@ -145,12 +161,15 @@ void BL0942::received_package_(DataPacket *data) {
   float i_rms = (uint24_t) data->i_rms / current_reference_;
   float watt = (int24_t) data->watt / power_reference_;
   float total_energy_consumption = cf_cnt / energy_reference_;
+  this->count_direction_(cf_cnt, data->status & BL0942_STATUS_CF_REVP);
   float frequency = data->frequency != 0 ? 1000000.0f / data->frequency : NAN;
 
   PUBLISH_STATE(this->voltage_sensor_, v_rms);
   PUBLISH_STATE(this->current_sensor_, i_rms);
   PUBLISH_STATE(this->power_sensor_, watt);
   PUBLISH_STATE(this->energy_sensor_, total_energy_consumption);
+  PUBLISH_STATE(this->import_active_energy_sensor_, this->import_cf_cnt_ / this->energy_reference_);
+  PUBLISH_STATE(this->export_active_energy_sensor_, this->export_cf_cnt_ / this->energy_reference_);
   PUBLISH_STATE(this->frequency_sensor_, frequency);
   this->status_clear_warning();
   ESP_LOGV(TAG, "BL0942: U %fV, I %fA, P %fW, Cnt %" PRId32 ", ∫P %fkWh, frequency %fHz, status 0x%08X", v_rms, i_rms,
@@ -173,6 +192,8 @@ void BL0942::dump_config() {  // NOLINT(readability-function-cognitive-complexit
   LOG_SENSOR("", "Current", this->current_sensor_);
   LOG_SENSOR("", "Power", this->power_sensor_);
   LOG_SENSOR("", "Energy", this->energy_sensor_);
+  LOG_SENSOR("", "Import active energy", this->import_active_energy_sensor_);
+  LOG_SENSOR("", "Export active energy", this->export_active_energy_sensor_);
   LOG_SENSOR("", "Frequency", this->frequency_sensor_);
 }
 

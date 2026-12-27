@@ -9,5 +9,9 @@ sensor:
       name: BL0942 Power
     energy:
       name: BL0942 Energy
+    import_active_energy:
+      name: BL0942 Import Energy
+    export_active_energy:
+      name: BL0942 Export Energy
     frequency:
       name: BL0942 Frequency
