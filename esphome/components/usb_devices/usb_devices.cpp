@@ -199,7 +199,10 @@ void USBDevices::setup() {
 }
 
 void USBDevices::dump_config() {
-  ESP_LOGCONFIG(TAG, "USB Devices:");
+  ESP_LOGCONFIG(TAG,
+                "USB Devices:\n"
+                "  Max devices: %u",
+                static_cast<unsigned>(USB_DEVICES_MAX_DEVICES));
   LOG_UPDATE_INTERVAL(this);
 #ifdef USE_SENSOR
   LOG_SENSOR("  ", "Count", this->count_sensor_);
@@ -310,7 +313,7 @@ void USBDevices::add_device_(uint8_t address) {
   if (this->find_address_(address) >= 0)
     return;
   if (this->device_count_ == USB_DEVICES_MAX_DEVICES) {
-    ESP_LOGW(TAG, "Device at address %u skipped: at most %u devices are tracked", address,
+    ESP_LOGW(TAG, "Device at address %u skipped: max_devices is %u", address,
              static_cast<unsigned>(USB_DEVICES_MAX_DEVICES));
     return;
   }

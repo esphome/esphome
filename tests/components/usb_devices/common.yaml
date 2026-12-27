@@ -4,6 +4,7 @@ usb_host:
 usb_devices:
   id: usb_devices_1
   update_interval: 30s
+  max_devices: 4
 
 sensor:
   - platform: usb_devices

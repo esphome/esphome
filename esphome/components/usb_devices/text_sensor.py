@@ -2,9 +2,11 @@ import esphome.codegen as cg
 from esphome.components import text_sensor
 import esphome.config_validation as cv
 from esphome.const import CONF_DEVICES, ENTITY_CATEGORY_DIAGNOSTIC
+import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 from . import (
+    CONF_MAX_DEVICES,
     CONF_USB_DEVICES_ID,
     DOMAIN,
     ICON_USB,
@@ -14,7 +16,7 @@ from . import (
 
 DEPENDENCIES = [DOMAIN]
 
-# Every slot is one text sensor; the C++ side tracks this many devices (USB_DEVICES_MAX_DEVICES)
+# Every slot is one text sensor; the hub's max_devices limits them further
 MAX_DEVICES = 16
 
 CONFIG_SCHEMA = cv.Schema(
@@ -31,6 +33,19 @@ CONFIG_SCHEMA = cv.Schema(
         ),
     }
 )
+
+
+def _validate_slots(config: ConfigType) -> None:
+    max_devices = fv.get_declaring_config(config[CONF_USB_DEVICES_ID])[CONF_MAX_DEVICES]
+    if len(config[CONF_DEVICES]) > max_devices:
+        raise cv.Invalid(
+            f"{len(config[CONF_DEVICES])} device slots configured, but max_devices "
+            f"is {max_devices}; raise max_devices or remove slots",
+            path=[CONF_DEVICES],
+        )
+
+
+FINAL_VALIDATE_SCHEMA = _validate_slots
 
 
 async def to_code(config: ConfigType) -> None:
