@@ -69,8 +69,7 @@ void APIServer::socket_failed_(const LogString *msg) {
 
 void APIServer::setup() {
 #ifdef USE_API_HOMEASSISTANT_IMPORTS
-  if (this->homeassistant_subscribe_publisher_ != nullptr)
-    this->homeassistant_subscribe_publisher_();
+  subscribe_homeassistant_imports();
 #endif
 #ifdef USE_API_NOISE
   // Always reserve the slot: flash preferences are positional on esp8266, so
@@ -422,8 +421,7 @@ void APIServer::dump_config() {
   this->outgoing_conn_.dump_config();
 #endif
 #ifdef USE_API_HOMEASSISTANT_IMPORTS
-  if (this->homeassistant_dump_publisher_ != nullptr)
-    this->homeassistant_dump_publisher_();
+  dump_homeassistant_imports();
 #endif
 }
 

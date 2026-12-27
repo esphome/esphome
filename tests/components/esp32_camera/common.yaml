@@ -25,9 +25,15 @@ esp32_camera:
       mask: 0x40
     - address: 0xFF
       value: 0x01
+  autofocus:
+    mode: AUTO
+    timeout: 1s
 
 esphome:
   on_boot:
+    - priority: -100
+      then:
+        - esp32_camera.trigger_focus: test_camera
     - then:
         - esp32_camera.set_window:
             id: test_camera
