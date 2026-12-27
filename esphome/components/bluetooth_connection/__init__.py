@@ -216,13 +216,13 @@ def consume_gatt_slot(
     return validator
 
 
-def _validate_slot_totals(config: ConfigType) -> ConfigType:
+def _validate_slot_totals(config: ConfigType) -> None:
     # Skipped in testing mode so grouped component builds can co-exist
     # (mirrors esp32_ble.validate_connection_slots).
     if CORE.testing_mode:
-        return config
+        return
     if CORE.target_platform in _STACK_BUDGETS:
-        return config
+        return
     if (cap := HUB_MAX_CONNECTIONS.get(CORE.target_platform)) is None:
         # Any backend platform without a stack budget must carry a cap here
         # or fail loudly, never fail open.
@@ -231,14 +231,13 @@ def _validate_slot_totals(config: ConfigType) -> ConfigType:
                 f"{CORE.target_platform} has a GATT backend but no slot cap "
                 "in HUB_MAX_CONNECTIONS"
             )
-        return config
+        return
     claimed = _get_data().slot_consumers
     if len(claimed) > cap:
         raise cv.Invalid(
             f"{CORE.target_platform} supports at most {cap} GATT client "
             f"connection(s); {len(claimed)} requested by: {', '.join(claimed)}"
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _validate_slot_totals
