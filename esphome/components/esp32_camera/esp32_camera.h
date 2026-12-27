@@ -184,8 +184,8 @@ class ESP32Camera final : public camera::Camera {
   /// After setup(), JPEG output takes a new value on update_camera_parameters(), and frames converted from
   /// another format use it from the next frame on.
   bool set_jpeg_quality(int quality);
-  /// Size of the JPEG frame buffers in bytes, 0 for the driver default (derived from the resolution)
-  void set_jpeg_buffer_size(size_t size) { this->config_.jpeg_buffer_size = size; }
+  /// Size of the JPEG frame buffers in bytes, 0 to work it out from the resolution
+  void set_jpeg_buffer_size(uint32_t size) { this->jpeg_buffer_size_ = size; }
   void set_vertical_flip(bool vertical_flip) { this->vertical_flip_ = vertical_flip; }
   void set_horizontal_mirror(bool horizontal_mirror) { this->horizontal_mirror_ = horizontal_mirror; }
   void set_contrast(int contrast) { this->contrast_ = contrast; }
@@ -325,6 +325,7 @@ class ESP32Camera final : public camera::Camera {
   /* -- framerates */
   uint32_t max_update_interval_{1000};
   uint32_t idle_update_interval_{15000};
+  uint32_t jpeg_buffer_size_{0};  // configured size, 0 when not set
 
   esp_err_t init_error_{ESP_OK};
   bool driver_restart_pending_{false};

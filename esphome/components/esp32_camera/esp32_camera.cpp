@@ -491,10 +491,13 @@ bool ESP32Camera::can_return_image_() const { return this->current_image_.use_co
 // the sensor does not take, config_ follows it.
 bool ESP32Camera::start_driver_(bool restart) {
   if (this->config_.pixel_format == PIXFORMAT_JPEG) {
-    // The driver sizes the JPEG buffer as width * height / 5 when none is given, which cuts off frames at the
-    // smallest sizes. Worked out at every start, as the resolution can change at run time.
+    // A configured size is used as given. Otherwise the driver sizes the JPEG buffer as width * height / 5, which
+    // cuts off frames at the smallest sizes. Worked out at every start, as the resolution can change at run time.
     const resolution_info_t &res = resolution[this->config_.frame_size];
-    this->config_.jpeg_buffer_size = res.width * res.height / 5 < MIN_JPEG_BUFFER_SIZE ? MIN_JPEG_BUFFER_SIZE : 0;
+    uint32_t size = this->jpeg_buffer_size_;
+    if (size == 0 && res.width * res.height / 5 < MIN_JPEG_BUFFER_SIZE)
+      size = MIN_JPEG_BUFFER_SIZE;
+    this->config_.jpeg_buffer_size = size;
   }
   const esp_err_t err = restart ? esp_camera_reconfigure(&this->config_) : esp_camera_init(&this->config_);
   if (err != ESP_OK) {
