@@ -25,7 +25,7 @@ bool BLEClientWriteNode::write(const uint8_t *data, size_t len) {
   char hex_buf[format_hex_pretty_size(BLE_WRITE_MAX_LOG_BYTES)];
   ESP_LOGVV(TAG, "Will write %d bytes: %s", len, format_hex_pretty_to(hex_buf, data, len));
 #endif
-  int err = this->parent()->write_characteristic(this->char_handle_, data, len, this->write_response_);
+  int err = this->parent()->write_characteristic(this->char_handle_, data, len, this->write_response_, this);
   if (err != 0) {
     ESP_LOGE(TAG, "Error writing to characteristic: %d!", err);
     return false;
@@ -60,6 +60,8 @@ bool BLEClientWriteNode::take_write_result_(uint16_t handle, int error) {
     ESP_LOGD(TAG, "Write result for handle 0x%04x ignored, waiting on 0x%04x", handle, this->char_handle_);
     return false;
   }
+  if (!this->parent()->is_result_for(this))
+    return false;  // another action's write to the same characteristic
   if (error != 0) {
     // Continue the chain (legacy parity) but leave a breadcrumb.
     ESP_LOGW(TAG, "Write completed with status %d", error);

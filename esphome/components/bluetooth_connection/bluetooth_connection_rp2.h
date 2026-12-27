@@ -110,6 +110,8 @@ class RP2GattClient final : public Component,
   void set_connection_type(ble_device_base::ConnectionType ct) { this->connection_type_ = ct; }
   void set_relaxed_open(bool relaxed) { this->relaxed_open_ = relaxed; }
   void release_services();
+  /// False again before the result of the operation is delivered.
+  bool op_in_flight() const { return this->op_type_ != OpType::NONE || this->discovery_phase_ != DiscoveryPhase::NONE; }
 
 #ifdef USE_OTA_STATE_LISTENER
   // Drop the connection while an OTA runs (esp32 parity): an active link
@@ -168,9 +170,6 @@ class RP2GattClient final : public Component,
   static void can_write_no_rsp_trampoline(void *context);
   void finish_write_no_rsp_(uint8_t status);
   void release_scan_inhibit_();
-  bool op_in_flight_() const {
-    return this->op_type_ != OpType::NONE || this->discovery_phase_ != DiscoveryPhase::NONE;
-  }
 
   // Group 1: containers / large storage
   ble_device_base::GattClientListener *listener_{nullptr};
