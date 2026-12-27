@@ -50,6 +50,7 @@ static constexpr uint32_t IRQ_USED =
     IRQ_TX_DONE | IRQ_RX_DONE | IRQ_HEADER_ERROR | IRQ_CRC_ERROR | IRQ_TIMEOUT | IRQ_COMMAND_ERROR | IRQ_ERROR;
 static constexpr uint32_t IRQ_ALL = 0x1BF80FFC;
 static constexpr uint32_t IRQ_FAILED = IRQ_COMMAND_ERROR | IRQ_ERROR;
+static constexpr uint32_t IRQ_DAMAGED = IRQ_CRC_ERROR | IRQ_HEADER_ERROR;
 
 static constexpr uint16_t ERROR_IMAGE_CALIBRATION = 1U << 4;
 
@@ -291,12 +292,9 @@ void LR1110::loop() {
     return;
   }
   const uint32_t irq = this->read_irq_();
-  const bool damaged = (irq & (IRQ_CRC_ERROR | IRQ_HEADER_ERROR)) != 0;
-  if ((irq & IRQ_RX_DONE) != 0 && !damaged) {
-    this->read_packet_();
+  if (this->deliver_packet_(irq))
     return;
-  }
-  if (damaged) {
+  if ((irq & IRQ_DAMAGED) != 0) {
     ESP_LOGD(TAG, "Damaged packet dropped");
   }
   this->clear_irq_(irq);
@@ -307,6 +305,13 @@ void LR1110::loop() {
   // After a header error MeshCore's driver restarts too: the next packets may otherwise be read from the wrong place
   if ((irq & IRQ_HEADER_ERROR) != 0 || !this->command_ok_)
     this->resume_();
+}
+
+bool LR1110::deliver_packet_(uint32_t irq) {
+  if ((irq & IRQ_RX_DONE) == 0 || (irq & IRQ_DAMAGED) != 0)
+    return false;
+  this->read_packet_();
+  return true;
 }
 
 void LR1110::read_packet_() {
@@ -389,6 +394,9 @@ LR1110Error LR1110::transmit_packet(const uint8_t *data, size_t len) {
 }
 
 bool LR1110::mode_change_allowed_() {
+  // A received packet that still waits for loop() would be lost when the interrupts are cleared
+  if (this->usable_() && !this->asleep_ && this->irq_pin_->digital_read())
+    this->deliver_packet_(this->read_irq_());
   if (this->usable_())
     return true;
   ESP_LOGW(TAG, "Radio not ready, mode change ignored");

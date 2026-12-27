@@ -87,6 +87,8 @@ class LR1110 final : public Component,
   void clear_irq_(uint32_t irq);
   void write_packet_params_(uint8_t length);
   void resume_();
+  // Reads the packet if the interrupts report an intact one
+  bool deliver_packet_(uint32_t irq);
   void read_packet_();
   bool mode_change_allowed_();
 

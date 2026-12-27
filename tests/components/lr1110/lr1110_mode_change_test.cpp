@@ -1,0 +1,190 @@
+#include <gtest/gtest.h>
+#include <functional>
+#include <vector>
+#include "esphome/components/lr1110/lr1110.h"
+#include "esphome/core/application.h"
+
+namespace esphome::lr1110::testing {
+
+static constexpr uint16_t GET_VERSION = 0x0101;
+static constexpr uint16_t READ_BUFFER = 0x010A;
+static constexpr uint16_t GET_ERRORS = 0x010D;
+static constexpr uint16_t SET_DIO_IRQ_PARAMS = 0x0113;
+static constexpr uint16_t CLEAR_IRQ = 0x0114;
+static constexpr uint16_t GET_RX_BUFFER_STATUS = 0x0203;
+static constexpr uint16_t GET_PACKET_STATUS = 0x0204;
+static constexpr uint32_t IRQ_RX_DONE = 1UL << 3;
+static constexpr uint8_t RX_BUFFER_START = 7;
+
+class TestPin : public GPIOPin {
+ public:
+  void setup() override {}
+  void pin_mode(gpio::Flags flags) override {}
+  gpio::Flags get_flags() const override { return gpio::FLAG_NONE; }
+  size_t dump_summary(char *buffer, size_t len) const override { return snprintf(buffer, len, "test"); }
+  bool digital_read() override { return this->on_read ? this->on_read() : this->level; }
+  void digital_write(bool level) override {
+    this->level = level;
+    if (this->on_write)
+      this->on_write(level);
+  }
+  bool is_internal() override { return false; }
+
+  bool level{false};
+  std::function<bool()> on_read;
+  std::function<void(bool)> on_write;
+};
+
+static uint32_t be32(const std::vector<uint8_t> &bytes, size_t pos) {
+  return encode_uint32(bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]);
+}
+
+// A radio behind the real software SPI adapter. Each chip-select window is one transaction;
+// the window after a query carries its answer behind one status byte, any other window
+// answers with two status bytes and the interrupt flags.
+class RadioHardware {
+ public:
+  RadioHardware() {
+    this->cs.level = true;
+    this->cs.on_write = [this](bool high) {
+      if (!high) {
+        this->selected_ = true;
+        this->window_.clear();
+        this->answering_ = this->pending_query_;
+        this->pending_query_ = 0;
+        this->bit_ = 0;
+        this->byte_ = 0;
+      } else if (this->selected_) {
+        this->selected_ = false;
+        this->end_window_();
+      }
+    };
+    this->miso.on_read = [this]() {
+      EXPECT_TRUE(this->selected_);
+      const bool bit = (this->reply_byte_() >> (7 - this->bit_)) & 1;
+      this->byte_ = (this->byte_ << 1) | this->mosi.level;
+      if (++this->bit_ == 8) {
+        this->window_.push_back(this->byte_);
+        this->byte_ = 0;
+        this->bit_ = 0;
+      }
+      return bit;
+    };
+    this->irq_pin.on_read = [this]() { return (this->irq & this->irq_mask) != 0; };
+    this->spi.set_clk(&this->clk);
+    this->spi.set_mosi(&this->mosi);
+    this->spi.set_miso(&this->miso);
+    // call() runs setup() and marks the bus set up, so it accepts devices
+    this->spi.call();
+    this->radio.set_spi_parent(&this->spi);
+    this->radio.set_cs_pin(&this->cs);
+    this->radio.set_busy_pin(&this->busy);
+    this->radio.set_irq_pin(&this->irq_pin);
+    this->radio.set_rst_pin(&this->rst);
+    this->radio.set_frequency(868300000);
+    this->radio.set_modulation(7, 4, 1, false);
+    this->radio.set_crc_enable(true);
+    this->radio.set_rx_start(true);
+  }
+  ~RadioHardware() {
+    // The reconfigure interval (id 0) must not outlive the radio
+    App.scheduler.cancel_interval(&this->radio, uint32_t{0});
+    this->radio.spi_teardown();
+  }
+
+  LR1110 radio;
+  spi::SPIComponent spi;
+  TestPin cs, busy, irq_pin, rst, clk, mosi, miso;
+  std::vector<uint8_t> packet{0x11, 0x22, 0x33};
+  uint32_t irq{0};
+  uint32_t irq_mask{0};
+
+ protected:
+  void end_window_() {
+    if (this->answering_ != 0 || this->window_.size() < 2)
+      return;
+    const uint16_t opcode = encode_uint16(this->window_[0], this->window_[1]);
+    switch (opcode) {
+      case GET_VERSION:
+      case GET_ERRORS:
+      case GET_RX_BUFFER_STATUS:
+      case GET_PACKET_STATUS:
+        this->pending_query_ = opcode;
+        break;
+      case READ_BUFFER:
+        EXPECT_EQ(this->window_[2], RX_BUFFER_START);
+        this->pending_query_ = opcode;
+        break;
+      case SET_DIO_IRQ_PARAMS:
+        this->irq_mask = be32(this->window_, 2);
+        break;
+      case CLEAR_IRQ:
+        this->irq &= ~be32(this->window_, 2);
+        break;
+      default:
+        break;
+    }
+  }
+
+  uint8_t reply_byte_() const {
+    const size_t pos = this->window_.size();
+    if (this->answering_ == 0)
+      return pos >= 2 && pos < 6 ? static_cast<uint8_t>(this->irq >> (8 * (5 - pos))) : 0;
+    if (pos == 0)
+      return 0;
+    const size_t index = pos - 1;
+    switch (this->answering_) {
+      case GET_VERSION: {
+        // Hardware version, LR1110, firmware 4.1
+        static constexpr uint8_t VERSION[4] = {0x22, 0x01, 0x04, 0x01};
+        return index < 4 ? VERSION[index] : 0;
+      }
+      case GET_RX_BUFFER_STATUS:
+        return index == 0 ? this->packet.size() : RX_BUFFER_START;
+      case GET_PACKET_STATUS: {
+        static constexpr uint8_t STATUS[3] = {80, 40, 84};
+        return index < 3 ? STATUS[index] : 0;
+      }
+      case READ_BUFFER:
+        return index < this->packet.size() ? this->packet[index] : 0;
+      default:
+        return 0;
+    }
+  }
+
+  std::vector<uint8_t> window_;
+  uint16_t pending_query_{0};
+  uint16_t answering_{0};
+  bool selected_{false};
+  uint8_t bit_{0};
+  uint8_t byte_{0};
+};
+
+static std::vector<std::vector<uint8_t>> received;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void on_packet(const ByteView &packet, const float & /*rssi*/, const float & /*snr*/) {
+  received.emplace_back(packet.begin(), packet.end());
+}
+
+using ModeChange = void (LR1110::*)();
+
+class LR1110ModeChange : public ::testing::TestWithParam<ModeChange> {};
+
+// A packet that waits for loop() when the mode changes is delivered, once, not dropped
+TEST_P(LR1110ModeChange, DeliversWaitingPacket) {
+  received.clear();
+  RadioHardware hw;
+  hw.radio.set_on_packet(on_packet);
+  hw.radio.call();
+  ASSERT_FALSE(hw.radio.is_failed());
+  hw.irq = IRQ_RX_DONE;
+  (hw.radio.*GetParam())();
+  hw.radio.loop();
+  EXPECT_EQ(received, (std::vector<std::vector<uint8_t>>{hw.packet}));
+  EXPECT_EQ(hw.irq, 0u);
+}
+
+INSTANTIATE_TEST_SUITE_P(RxStandbySleep, LR1110ModeChange,
+                         ::testing::Values(&LR1110::set_mode_rx, &LR1110::set_mode_standby, &LR1110::set_mode_sleep));
+
+}  // namespace esphome::lr1110::testing
