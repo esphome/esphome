@@ -29,12 +29,7 @@ TEST_P(AggregatorTest, Aggregates) {
   Aggregator<uint32_t> aggr(c.mode);
   for (uint32_t sample : c.samples)
     aggr.add_sample(sample);
-  const float result = aggr.aggregate();
-  if (std::isnan(c.expected)) {
-    EXPECT_TRUE(std::isnan(result));
-  } else {
-    EXPECT_EQ(result, c.expected);  // exact: an average one ULP above every reading must fail
-  }
+  EXPECT_EQ(aggr.aggregate(), c.expected);  // exact: an average one ULP above every reading must fail
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -45,10 +40,19 @@ INSTANTIATE_TEST_SUITE_P(
         AggregatorCase{"AverageOfMaxSamples", SamplingMode::AVG, std::vector<uint32_t>(255, 4095), 4095.0f},
         // ESP32-S31: the 17-bit sum is past 2^24, which a float cannot hold exactly
         AggregatorCase{"AverageOf17BitSamples", SamplingMode::AVG, std::vector<uint32_t>(129, 131071), 131071.0f},
-        AggregatorCase{"AverageOfNoSamples", SamplingMode::AVG, {}, NAN},
         AggregatorCase{"Minimum", SamplingMode::MIN, {7, 3, 9}, 3.0f},
-        AggregatorCase{"MinimumOfNoSamples", SamplingMode::MIN, {}, NAN},
         AggregatorCase{"Maximum", SamplingMode::MAX, {7, 3, 9}, 9.0f}),
     [](const ::testing::TestParamInfo<AggregatorCase> &info) { return info.param.name; });
+
+class AggregatorEmptyTest : public ::testing::TestWithParam<SamplingMode> {};
+
+// No sample at all, as when every read fails, must not look like a reading
+TEST_P(AggregatorEmptyTest, IsNan) {
+  Aggregator<uint32_t> aggr(GetParam());
+  EXPECT_TRUE(std::isnan(aggr.aggregate()));
+}
+
+INSTANTIATE_TEST_SUITE_P(ADC, AggregatorEmptyTest,
+                         ::testing::Values(SamplingMode::AVG, SamplingMode::MIN, SamplingMode::MAX));
 
 }  // namespace esphome::adc::testing
