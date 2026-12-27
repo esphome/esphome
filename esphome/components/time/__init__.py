@@ -126,7 +126,9 @@ def _parse_cron_int(value, special_mapping, message):
         raise cv.Invalid(message.format(value)) from None
 
 
-def _parse_cron_range(part, min_value, max_value, special_mapping):
+def _parse_cron_range(
+    part: str, min_value: int, max_value: int, special_mapping: dict[str, int] | None
+) -> list[int]:
     """Return the values of a range like 1-5 in order; 22-2 wraps around."""
     data = part.split("-")
     if len(data) > 2:
