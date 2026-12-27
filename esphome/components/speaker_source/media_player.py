@@ -68,13 +68,20 @@ _validate_pipeline = media_player.validate_preferred_format(
 def _validate_source_formats(config: ConfigType) -> ConfigType:
     """Check the formats each source may send against the pipeline's speaker."""
     for source in config[CONF_SOURCES]:
-        for sample_rate, bits_per_sample in media_source.get_advertised_formats(source):
-            audio.final_validate_audio_schema(
-                f"media source {source} ({sample_rate} Hz, {bits_per_sample}-bit format)",
-                audio_device=CONF_SPEAKER,
-                bits_per_sample=bits_per_sample,
-                sample_rate=sample_rate,
-            )(config)
+        if (advertised := media_source.get_advertised_formats(source)) is None:
+            continue
+        for sample_rate, bits_per_sample in advertised.formats:
+            try:
+                audio.final_validate_audio_schema(
+                    f"media source {source} ({sample_rate} Hz, {bits_per_sample}-bit format)",
+                    audio_device=CONF_SPEAKER,
+                    bits_per_sample=bits_per_sample,
+                    sample_rate=sample_rate,
+                )(config)
+            except cv.Invalid as exc:
+                if advertised.hint is None:
+                    raise
+                raise cv.Invalid(f"{exc.msg.rstrip('.')}. {advertised.hint}") from exc
     return config
 
 

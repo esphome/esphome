@@ -40,6 +40,13 @@ CODEOWNERS = ["@kahrendt"]
 
 CONF_STATIC_DELAY_ADJUSTABLE = "static_delay_adjustable"
 
+# Added to the speaker_source error when the default format does not fit the pipeline speaker
+_DEFAULT_FORMATS_HINT = (
+    f"This is sendspin's default format, as '{CONF_FORMATS}' is not set. Set '{CONF_FORMATS}' "
+    "to rates the speaker supports, for example "
+    f"'{CONF_FORMATS}: [{{{CONF_SAMPLE_RATE}: 44100, {CONF_BITS_PER_SAMPLE}: 16}}]'."
+)
+
 # Shared by the formats entries and the deprecated top-level keys
 _SAMPLE_RATE = cv.int_range(min=16000, max=192000)
 _BITS_PER_SAMPLE = cv.one_of(16, 24, int=True)
@@ -53,8 +60,10 @@ SendspinMediaSource = sendspin_ns.class_(
 
 
 def _migrate_formats(config: ConfigType) -> ConfigType:
-    """Convert the deprecated top-level sample_rate/bits_per_sample to a formats list."""
+    """Convert the deprecated top-level sample_rate/bits_per_sample to a formats list and register it."""
     has_old = CONF_SAMPLE_RATE in config or CONF_BITS_PER_SAMPLE in config
+    # A rate the user did not write needs a hint to set formats when the speaker cannot play it
+    default_rate = CONF_FORMATS not in config and CONF_SAMPLE_RATE not in config
     if CONF_FORMATS in config:
         if has_old:
             raise cv.Invalid(
@@ -83,6 +92,11 @@ def _migrate_formats(config: ConfigType) -> ConfigType:
         formats
     ):
         raise cv.Invalid(f"Duplicate entry in '{CONF_FORMATS}'", path=[CONF_FORMATS])
+    media_source.register_advertised_formats(
+        config[CONF_ID],
+        [(f[CONF_SAMPLE_RATE], f[CONF_BITS_PER_SAMPLE]) for f in formats],
+        _DEFAULT_FORMATS_HINT if default_rate else None,
+    )
     return config
 
 
@@ -115,10 +129,6 @@ def _resolve_codecs(config: ConfigType) -> ConfigType:
 
 def _register(config: ConfigType) -> ConfigType:
     request_controller_support()
-    media_source.register_advertised_formats(
-        config[CONF_ID],
-        [(f[CONF_SAMPLE_RATE], f[CONF_BITS_PER_SAMPLE]) for f in config[CONF_FORMATS]],
-    )
     register_player_config(
         {
             CONF_CODECS: config[CONF_CODECS],

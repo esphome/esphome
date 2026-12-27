@@ -37,9 +37,7 @@ sendspin:
 media_source:
   - platform: sendspin
     id: sendspin_source
-    formats:
-      - sample_rate: {sample_rate}
-        bits_per_sample: 24
+{source_options}
 
 media_player:
   - platform: speaker_source
@@ -52,13 +50,25 @@ media_player:
 """
 
 
+_SECONDARY_44100 = "    i2s_mode: secondary\n    sample_rate: 44100"
+
+
+def _formats(sample_rate: int, bits_per_sample: int = 24) -> str:
+    return (
+        f"    formats:\n      - sample_rate: {sample_rate}\n"
+        f"        bits_per_sample: {bits_per_sample}"
+    )
+
+
 def _write_config(
-    tmp_path: Path, variant: str, speaker_options: str, sample_rate: int
+    tmp_path: Path, variant: str, speaker_options: str, source_options: str
 ) -> None:
     path = tmp_path / "test.yaml"
     path.write_text(
         _BASE.format(
-            variant=variant, speaker_options=speaker_options, sample_rate=sample_rate
+            variant=variant,
+            speaker_options=speaker_options,
+            source_options=source_options,
         )
     )
     CORE.config_path = path
@@ -94,12 +104,13 @@ def test_format_the_speaker_cannot_play_rejected(
     sample_rate: int,
     limit: int,
 ) -> None:
-    _write_config(tmp_path, variant, speaker_options, sample_rate)
+    _write_config(tmp_path, variant, speaker_options, _formats(sample_rate))
 
     assert read_config({}) is None
     out = capsys.readouterr().out
     assert f"media source sendspin_source ({sample_rate} Hz, 24-bit format)" in out
     assert f"value must be at most {limit}" in out
+    assert "default format" not in out
 
 
 @pytest.mark.parametrize(
@@ -117,6 +128,29 @@ def test_format_the_speaker_cannot_play_rejected(
 def test_format_the_speaker_can_play_accepted(
     tmp_path: Path, variant: str, speaker_options: str, sample_rate: int
 ) -> None:
-    _write_config(tmp_path, variant, speaker_options, sample_rate)
+    _write_config(tmp_path, variant, speaker_options, _formats(sample_rate))
+
+    assert read_config({}) is not None
+
+
+def test_default_format_the_speaker_cannot_play_gives_a_hint(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Without formats, sendspin's 48 kHz default fails on a speaker fixed at 44.1 kHz."""
+    _write_config(tmp_path, "esp32s3", _SECONDARY_44100, "")
+
+    assert read_config({}) is None
+    out = capsys.readouterr().out
+    assert "media source sendspin_source (48000 Hz, 16-bit format)" in out
+    assert "value must be at most 44100. This is sendspin" in out
+    assert (
+        "This is sendspin's default format, as 'formats' is not set. Set 'formats' to "
+        "rates the speaker supports, for example "
+        "'formats: [{sample_rate: 44100, bits_per_sample: 16}]'."
+    ) in out
+
+
+def test_formats_set_for_a_fixed_rate_speaker_accepted(tmp_path: Path) -> None:
+    _write_config(tmp_path, "esp32s3", _SECONDARY_44100, _formats(44100, 16))
 
     assert read_config({}) is not None

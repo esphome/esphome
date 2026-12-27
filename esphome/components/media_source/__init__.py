@@ -21,26 +21,35 @@ MediaSource = media_source_ns.class_("MediaSource")
 
 
 @dataclass
+class AdvertisedFormats:
+    # (sample_rate, bits_per_sample) pairs the source may send to its speaker
+    formats: list[tuple[int, int]]
+    # Added to the error when a format does not fit the speaker, e.g. how to change the formats
+    hint: str | None = None
+
+
+@dataclass
 class MediaSourceData:
-    # (sample_rate, bits_per_sample) pairs each source may send to its speaker, keyed by source id
-    advertised_formats: dict[str, list[tuple[int, int]]] = field(default_factory=dict)
+    advertised_formats: dict[str, AdvertisedFormats] = field(default_factory=dict)
 
 
 _get_data = core_data_accessor(DOMAIN, MediaSourceData)
 
 
-def register_advertised_formats(source_id: ID, formats: list[tuple[int, int]]) -> None:
+def register_advertised_formats(
+    source_id: ID, formats: list[tuple[int, int]], hint: str | None = None
+) -> None:
     """Record the (sample_rate, bits_per_sample) pairs a source may send to its speaker.
 
     Call it from the source's config validation, so a media player's final validation can check
-    them against the speaker. Public API for media source platforms.
+    them against the speaker; ``hint`` is added to that error. Public API for media source platforms.
     """
-    _get_data().advertised_formats[source_id.id] = formats
+    _get_data().advertised_formats[source_id.id] = AdvertisedFormats(formats, hint)
 
 
-def get_advertised_formats(source_id: ID) -> list[tuple[int, int]]:
-    """Return the formats the source registered, or an empty list."""
-    return _get_data().advertised_formats.get(source_id.id, [])
+def get_advertised_formats(source_id: ID) -> AdvertisedFormats | None:
+    """Return what the source registered, or None."""
+    return _get_data().advertised_formats.get(source_id.id)
 
 
 async def register_media_source(var: MockObj, config: ConfigType) -> MockObj:
