@@ -88,8 +88,8 @@ void INA260Component::update() {
     uint16_t raw_power;
     if (!this->status_comm_check(this->read_byte_16(INA260_REGISTER_POWER, &raw_power)))
       return;
-    // Unlike current, power is unsigned and can go above 7FFFh (up to A3D7h, 419.43 W)
-    float power_w = ((raw_power * 10.0f) / 1000.0f);
+    // Unlike current, power is unsigned: it goes up to A3D7h (419.43 W)
+    float power_w = raw_power * 0.01f;
     this->power_sensor_->publish_state(power_w);
   }
 
