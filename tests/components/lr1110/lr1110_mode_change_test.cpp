@@ -81,6 +81,13 @@ class RadioHardware {
       return bit;
     };
     this->irq_pin.on_read = [this]() { return (this->irq & this->irq_mask) != 0; };
+    // A reset clears the interrupt flags, and setup() then restores the configuration
+    this->rst.on_write = [this](bool high) {
+      if (!high) {
+        this->configuration_lost = false;
+        this->irq = 0;
+      }
+    };
     this->spi.set_clk(&this->clk);
     this->spi.set_mosi(&this->mosi);
     this->spi.set_miso(&this->miso);
@@ -112,6 +119,8 @@ class RadioHardware {
   uint16_t last_mode{0};
   // A query the radio answers with CMD_FAIL
   uint16_t rejected_query{0};
+  // The radio reset by itself and refuses SET_RX until it is configured again
+  bool configuration_lost{false};
 
  protected:
   void end_window_() {
@@ -135,9 +144,15 @@ class RadioHardware {
       case CLEAR_IRQ:
         this->irq &= ~be32(this->window_, 2);
         break;
+      case SET_RX:
+        if (this->configuration_lost) {
+          this->irq |= IRQ_COMMAND_ERROR;
+          break;
+        }
+        this->last_mode = opcode;
+        break;
       case SET_SLEEP:
       case SET_STANDBY:
-      case SET_RX:
         this->last_mode = opcode;
         break;
       case SET_TX:
@@ -234,6 +249,21 @@ TEST(LR1110Errors, RejectedQueryStartsTheRecovery) {
   hw.radio.loop();
   EXPECT_TRUE(received.empty());
   EXPECT_TRUE(hw.radio.status_has_warning());
+}
+
+// A radio that reset by itself refuses SET_RX: the recovery starts and configures it again
+TEST(LR1110Errors, RefusedReceiveStartsTheRecovery) {
+  RadioHardware hw;
+  hw.radio.call();
+  ASSERT_FALSE(hw.radio.is_failed());
+  hw.configuration_lost = true;
+  hw.last_mode = 0;
+  hw.radio.set_mode_rx();
+  EXPECT_TRUE(hw.radio.status_has_warning());
+  delay(RECONFIGURE_INTERVAL_MS);
+  App.scheduler.call(millis());
+  EXPECT_EQ(hw.last_mode, SET_RX);
+  EXPECT_FALSE(hw.radio.status_has_warning());
 }
 
 struct ModeCase {

@@ -275,6 +275,9 @@ void LR1110::resume_() {
     this->write_packet_params_(LR1110_MAX_PACKET_SIZE);
     // No timeout, and keep listening after a packet
     this->command_(CMD_SET_RX, std::array<uint8_t, 3>{0xFF, 0xFF, 0xFF});
+    // A radio that reset by itself lost its configuration and refuses this; no interrupt would tell
+    if ((this->read_irq_() & IRQ_COMMAND_ERROR) != 0)
+      this->command_ok_ = false;
   } else if (this->mode_ == LR1110Mode::LR1110_MODE_SLEEP) {
     this->command_(CMD_SET_SLEEP, std::array<uint8_t, 5>{SLEEP_KEEP_CONFIGURATION, 0, 0, 0, 0});
   }
