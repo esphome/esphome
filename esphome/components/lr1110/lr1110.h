@@ -78,7 +78,7 @@ class LR1110 final : public Component,
 
  protected:
   void command_(uint16_t opcode, std::span<const uint8_t> params = {}, std::span<const uint8_t> data = {});
-  // The answer follows in its own chip-select window, after one status byte
+  // The answer follows in its own chip-select window, after a status byte that reports a rejected query
   void query_(uint16_t opcode, std::span<const uint8_t> params, std::span<uint8_t> response);
   // Waits until the radio is ready, then selects it; false skips the command
   bool select_();

@@ -16,10 +16,15 @@ static constexpr uint16_t GET_PACKET_STATUS = 0x0204;
 static constexpr uint16_t SET_SLEEP = 0x011B;
 static constexpr uint16_t SET_STANDBY = 0x011C;
 static constexpr uint16_t SET_RX = 0x0209;
+static constexpr uint16_t SET_TX = 0x020A;
 static constexpr uint32_t RECONFIGURE_INTERVAL_MS = 5000;
+static constexpr uint32_t IRQ_TX_DONE = 1UL << 2;
 static constexpr uint32_t IRQ_RX_DONE = 1UL << 3;
 static constexpr uint32_t IRQ_COMMAND_ERROR = 1UL << 22;
 static constexpr uint8_t RX_BUFFER_START = 7;
+// Command status in bits 3:1 of Stat1
+static constexpr uint8_t STAT1_CMD_FAIL = 0 << 1;
+static constexpr uint8_t STAT1_CMD_DAT = 3 << 1;
 
 class TestPin : public GPIOPin {
  public:
@@ -105,6 +110,8 @@ class RadioHardware {
   uint32_t irq_mask{0};
   // The last command that set the radio's mode
   uint16_t last_mode{0};
+  // A query the radio answers with CMD_FAIL
+  uint16_t rejected_query{0};
 
  protected:
   void end_window_() {
@@ -133,6 +140,9 @@ class RadioHardware {
       case SET_RX:
         this->last_mode = opcode;
         break;
+      case SET_TX:
+        this->irq |= IRQ_TX_DONE;
+        break;
       default:
         break;
     }
@@ -143,7 +153,7 @@ class RadioHardware {
     if (this->answering_ == 0)
       return pos >= 2 && pos < 6 ? static_cast<uint8_t>(this->irq >> (8 * (5 - pos))) : 0;
     if (pos == 0)
-      return 0;
+      return this->answering_ == this->rejected_query ? STAT1_CMD_FAIL : STAT1_CMD_DAT;
     const size_t index = pos - 1;
     switch (this->answering_) {
       case GET_VERSION: {
@@ -212,12 +222,26 @@ TEST(LR1110Errors, ErrorWithAPacketStartsTheRecovery) {
   EXPECT_TRUE(hw.radio.status_has_warning());
 }
 
-struct RecoveryCase {
+// A query the radio rejects is not read as data: the packet is dropped and the recovery starts
+TEST(LR1110Errors, RejectedQueryStartsTheRecovery) {
+  received.clear();
+  RadioHardware hw;
+  hw.radio.set_on_packet(on_packet);
+  hw.radio.call();
+  ASSERT_FALSE(hw.radio.is_failed());
+  hw.rejected_query = GET_RX_BUFFER_STATUS;
+  hw.irq = IRQ_RX_DONE;
+  hw.radio.loop();
+  EXPECT_TRUE(received.empty());
+  EXPECT_TRUE(hw.radio.status_has_warning());
+}
+
+struct ModeCase {
   ModeChange change;
   uint16_t mode_command;
 };
 
-class LR1110ModeAfterRecovery : public ::testing::TestWithParam<RecoveryCase> {};
+class LR1110ModeAfterRecovery : public ::testing::TestWithParam<ModeCase> {};
 
 // A mode change that finds BUSY stuck is not lost: the recovery sets the mode asked for
 TEST_P(LR1110ModeAfterRecovery, SetsTheRequestedMode) {
@@ -235,8 +259,36 @@ TEST_P(LR1110ModeAfterRecovery, SetsTheRequestedMode) {
 }
 
 INSTANTIATE_TEST_SUITE_P(RxStandbySleep, LR1110ModeAfterRecovery,
-                         ::testing::Values(RecoveryCase{&LR1110::set_mode_rx, SET_RX},
-                                           RecoveryCase{&LR1110::set_mode_standby, SET_STANDBY},
-                                           RecoveryCase{&LR1110::set_mode_sleep, SET_SLEEP}));
+                         ::testing::Values(ModeCase{&LR1110::set_mode_rx, SET_RX},
+                                           ModeCase{&LR1110::set_mode_standby, SET_STANDBY},
+                                           ModeCase{&LR1110::set_mode_sleep, SET_SLEEP}));
+
+static LR1110 *replying_radio = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void reply_to_packet(const ByteView &packet, const float & /*rssi*/, const float & /*snr*/) {
+  received.emplace_back(packet.begin(), packet.end());
+  EXPECT_EQ(replying_radio->transmit_packet(packet.data(), packet.size()), LR1110Error::LR1110_ERROR_NONE);
+}
+
+class LR1110ModeAfterReply : public ::testing::TestWithParam<ModeCase> {};
+
+// A reply sent from on_packet while the mode changes does not keep the radio from the mode asked for
+TEST_P(LR1110ModeAfterReply, SetsTheRequestedMode) {
+  received.clear();
+  RadioHardware hw;
+  replying_radio = &hw.radio;
+  hw.radio.set_on_packet(reply_to_packet);
+  hw.radio.call();
+  ASSERT_FALSE(hw.radio.is_failed());
+  hw.irq = IRQ_RX_DONE;
+  (hw.radio.*GetParam().change)();
+  EXPECT_EQ(received, (std::vector<std::vector<uint8_t>>{hw.packet}));
+  EXPECT_EQ(hw.last_mode, GetParam().mode_command);
+}
+
+INSTANTIATE_TEST_SUITE_P(RxStandbySleep, LR1110ModeAfterReply,
+                         ::testing::Values(ModeCase{&LR1110::set_mode_rx, SET_RX},
+                                           ModeCase{&LR1110::set_mode_standby, SET_STANDBY},
+                                           ModeCase{&LR1110::set_mode_sleep, SET_SLEEP}));
 
 }  // namespace esphome::lr1110::testing

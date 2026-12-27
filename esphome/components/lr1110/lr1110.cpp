@@ -59,6 +59,8 @@ static constexpr uint8_t PACKET_TYPE_LORA = 0x02;
 static constexpr uint8_t CALIBRATE_ALL = 0x3F;
 static constexpr uint8_t STANDBY_RC = 0x00;
 static constexpr uint8_t SLEEP_KEEP_CONFIGURATION = 0x01;
+// Command status in bits 3:1 of Stat1; below CMD_OK the radio rejected the command
+static constexpr uint8_t STAT1_CMD_OK = 2;
 static constexpr uint16_t MIN_FIRMWARE_DRIVE_DIO = 0x0306;
 static constexpr uint8_t RAMP_48_US = 0x02;
 static constexpr int8_t LOW_POWER_PA_MAX = 14;
@@ -132,8 +134,10 @@ void LR1110::query_(uint16_t opcode, std::span<const uint8_t> params, std::span<
   this->command_(opcode, params);
   if (!this->select_())
     return;
-  this->transfer_byte(0);
+  const uint8_t stat1 = this->transfer_byte(0);
   this->read_zeros_(response);
+  if (((stat1 >> 1) & 0x07) < STAT1_CMD_OK)
+    this->command_ok_ = false;
 }
 
 void LR1110::read_zeros_(std::span<uint8_t> response) {
@@ -405,8 +409,11 @@ void LR1110::set_mode_(LR1110Mode mode) {
   // Kept before any check, so that the recovery brings the radio into this mode
   this->mode_ = mode;
   // A received packet that still waits for loop() would be lost when the interrupts are cleared
-  if (this->usable_() && !this->asleep_ && this->irq_pin_->digital_read())
+  if (this->usable_() && !this->asleep_ && this->irq_pin_->digital_read()) {
     this->service_irq_();
+    // An on_packet reply wakes a sleeping radio into standby
+    this->mode_ = mode;
+  }
   if (!this->usable_()) {
     ESP_LOGW(TAG, "Radio not ready, mode set once it recovers");
     return;
