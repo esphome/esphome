@@ -72,6 +72,38 @@ def test_hardware_encoder_requires_psram(
         CONFIG_SCHEMA({"type": "hardware"})
 
 
+def _final_validate_with_psram(
+    set_core_config: SetCoreConfigCallable, encoder_type: str, disabled: bool
+) -> None:
+    set_core_config(
+        PlatformFramework.ESP32_IDF,
+        platform_data={KEY_BOARD: "esp32-p4-evboard", KEY_VARIANT: VARIANT_ESP32P4},
+        full_config={"psram": {"disabled": disabled}},
+    )
+    from esphome.components.camera_encoder import FINAL_VALIDATE_SCHEMA
+
+    FINAL_VALIDATE_SCHEMA({"type": encoder_type})
+
+
+@pytest.mark.parametrize(
+    ("encoder_type", "disabled"),
+    [("hardware", False), ("esp32_camera", True)],
+)
+def test_final_validate_accepts_psram_state(
+    set_core_config: SetCoreConfigCallable, encoder_type: str, disabled: bool
+) -> None:
+    """Enabled PSRAM suits the hardware type; the software type does not need it."""
+    _final_validate_with_psram(set_core_config, encoder_type, disabled)
+
+
+def test_hardware_encoder_refuses_disabled_psram(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """PSRAM that is configured but disabled cannot hold the buffers of the codec."""
+    with pytest.raises(cv.Invalid, match="requires PSRAM to be enabled"):
+        _final_validate_with_psram(set_core_config, "hardware", True)
+
+
 @pytest.mark.parametrize(
     "version",
     [cv.Version(5, 5, 5), cv.Version(6, 0, 1), cv.Version(6, 1, 1)],

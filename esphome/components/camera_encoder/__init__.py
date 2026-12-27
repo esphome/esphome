@@ -1,7 +1,7 @@
 from typing import Any
 
 import esphome.codegen as cg
-from esphome.components import esp32
+from esphome.components import esp32, psram
 import esphome.config_validation as cv
 from esphome.const import CONF_BUFFER_SIZE, CONF_ID, CONF_TYPE
 from esphome.types import ConfigType
@@ -119,6 +119,14 @@ CONFIG_SCHEMA = cv.typed_schema(
     },
     default_type=ESP32_CAMERA_ENCODER,
 )
+
+
+def _final_validate(config: ConfigType) -> None:
+    if config[CONF_TYPE] == HARDWARE_ENCODER and not psram.is_enabled():
+        raise cv.Invalid("The hardware JPEG encoder requires PSRAM to be enabled")
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config: ConfigType) -> None:
