@@ -374,10 +374,12 @@ bool TMP102Component::read_alert_state_() {
 #ifdef USE_TMP102_NUMBER
 float TMP102LimitNumber::load_value_(float fallback, bool &corrected) {
   float value = fallback;
+#ifdef USE_TMP102_NUMBER_PREFERENCES
   if (this->restore_value_) {
     this->pref_ = this->make_entity_preference<float>();
     this->pref_.load(&value);
   }
+#endif
   if (!std::isfinite(value) || value < this->traits.get_min_value() || value > this->traits.get_max_value()) {
     ESP_LOGW(TAG, "Invalid restored threshold; using configured value");
     value = fallback;
@@ -386,7 +388,13 @@ float TMP102LimitNumber::load_value_(float fallback, bool &corrected) {
   return value;
 }
 
-bool TMP102LimitNumber::save_value_(float value) { return !this->restore_value_ || this->pref_.save(&value); }
+bool TMP102LimitNumber::save_value_([[maybe_unused]] float value) {
+#ifdef USE_TMP102_NUMBER_PREFERENCES
+  if (this->restore_value_)
+    return this->pref_.save(&value);
+#endif
+  return true;
+}
 
 void TMP102LimitNumber::control(float value) {
   // A chip that failed setup holds nothing the entity could show

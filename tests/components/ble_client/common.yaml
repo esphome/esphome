@@ -15,6 +15,15 @@ ble_client:
           service_uuid: "abcd1234-abcd-1234-abcd-abcd12345678"
           characteristic_uuid: "abcd1235-abcd-1234-abcd-abcd12345678"
           value: [0x04, 0x05, 0x06]
+      - lambda: |-
+          static constexpr uint8_t DATA[] = {0x01, 0x02};
+          uint16_t handle = id(test_blec).find_char_handle(
+              esp32_ble::ESPBTUUID::from_uint16(0x1234), esp32_ble::ESPBTUUID::from_uint16(0x1235), true);
+          if (handle != 0)
+            id(test_blec).write_char(handle, DATA, sizeof(DATA), ESP_GATT_WRITE_TYPE_RSP);
+          handle = id(test_blec).find_char_handle(0x180F, 0x2A19);
+          if (handle != 0)
+            id(test_blec).write_char(handle, DATA, sizeof(DATA));
     on_disconnect:
       - logger.log: BLE client disconnected
     on_passkey_request:

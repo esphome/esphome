@@ -1,0 +1,144 @@
+esphome:
+  name: ua23322cases
+
+packages:
+  common: !include common.yaml
+
+# usb_audio copied to ext/components and instrumented by instrument.py (DBG lines once a second)
+external_components:
+  - source:
+      type: local
+      path: ext/components
+    components: [usb_audio]
+
+interval:
+  - interval: 1s
+    then:
+      - lambda: id(usb_speaker).debug_dump();
+
+button:
+  - platform: template
+    name: Spk restart
+    on_press:
+      - lambda: |-
+          // stop and start right away while the mixer is writing: the START is held behind the write in flight
+          ESP_LOGI("uacase", "restart: stop+start");
+          id(usb_speaker).stop();
+          id(usb_speaker).start();
+  - platform: template
+    name: Spk start-stop
+    on_press:
+      - lambda: |-
+          // start then stop right away during playback: must end STOPPED and stay there until the mixer writes again
+          ESP_LOGI("uacase", "start+stop");
+          id(usb_speaker).start();
+          id(usb_speaker).stop();
+  - platform: template
+    name: Finish mute vol
+    on_press:
+      - lambda: |-
+          // finish() and then a mute and a volume change while the finish padding runs
+          ESP_LOGI("uacase", "finish + mute + volume");
+          id(usb_speaker).finish();
+          id(usb_speaker).set_mute_state(true);
+          id(usb_speaker).set_volume(0.42f);
+          id(usb_speaker).set_mute_state(false);
+  - platform: template
+    name: Spk stop-start-stop
+    on_press:
+      # stop() and start() in one pass, then stop() again on a later loop: a START held behind a write in flight must
+      # be dropped by the second stop(), leaving the speaker STOPPED until the next play()
+      - lambda: |-
+          ESP_LOGI("uacase", "stop+start, then stop");
+          id(usb_speaker).stop();
+          id(usb_speaker).start();
+      - delay: 1ms
+      - lambda: id(usb_speaker).stop();
+  - platform: template
+    name: Held finish
+    on_press:
+      # A volume change makes the hub's worker hold the driver gate for a control request; a helper task's write then
+      # waits at the gate (a write in flight). stop(), start() and finish() in one batch: the START is held behind
+      # that write, and the finish must be held with it, so the speaker ends STOPPED. Run after a stream has ended (the
+      # speaker stays RUNNING); after a fresh boot it is STOPPED, play() only starts it and no write is in flight.
+      - lambda: |-
+          static uint8_t silence[4608] = {};
+          static float vol = 0.5f;
+          vol = vol > 0.6f ? 0.45f : vol + 0.07f;
+          id(usb_speaker).set_volume(vol);
+          vTaskDelay(pdMS_TO_TICKS(2));
+          if (xTaskCreate([](void *) {
+                            size_t n = id(usb_speaker).play(silence, sizeof(silence), pdMS_TO_TICKS(400));
+                            ESP_LOGI("uacase", "held finish: helper write returned %u", (unsigned) n);
+                            vTaskDelete(nullptr);
+                          },
+                          "bgw", 4096, nullptr, 5, nullptr) != pdPASS)
+            ESP_LOGE("uacase", "held finish: helper task not created");
+          vTaskDelay(pdMS_TO_TICKS(2));
+          ESP_LOGI("uacase", "held finish: stop+start+finish");
+          id(usb_speaker).stop();
+          id(usb_speaker).start();
+          id(usb_speaker).finish();
+  - platform: template
+    name: Spk stop-start-finish
+    on_press:
+      # During playback the mixer always has a write in flight: stop, start and finish in one batch hold the START
+      # behind it; the finish must be held too and complete (DBG finish completed) before the mixer restarts it.
+      - lambda: |-
+          ESP_LOGI("uacase", "stop+start+finish");
+          id(usb_speaker).stop();
+          id(usb_speaker).start();
+          id(usb_speaker).finish();
+  # The cases below need a write that straddles the stop: a volume change first makes the hub's worker hold the driver
+  # gate for a control request, so the mixer's write in flight waits at the gate while loop() stops the speaker.
+  - platform: template
+    name: Gate restart
+    on_press:
+      - lambda: |-
+          static float v = 0.5f; v = v > 0.6f ? 0.45f : v + 0.05f;
+          id(usb_speaker).set_volume(v);
+          ESP_LOGI("uacase", "gate: stop, then start");
+          id(usb_speaker).stop();
+      - delay: 1ms
+      - lambda: id(usb_speaker).start();
+  - platform: template
+    name: Gate start-finish
+    on_press:
+      - lambda: |-
+          static float v = 0.5f; v = v > 0.6f ? 0.45f : v + 0.05f;
+          id(usb_speaker).set_volume(v);
+          ESP_LOGI("uacase", "gate: stop, then start+finish");
+          id(usb_speaker).stop();
+      - delay: 1ms
+      - lambda: |-
+          id(usb_speaker).start();
+          id(usb_speaker).finish();
+  - platform: template
+    name: Gate start-stop
+    on_press:
+      - lambda: |-
+          static float v = 0.5f; v = v > 0.6f ? 0.45f : v + 0.05f;
+          id(usb_speaker).set_volume(v);
+          ESP_LOGI("uacase", "gate: stop, then start, then stop");
+          id(usb_speaker).stop();
+      - delay: 1ms
+      - lambda: id(usb_speaker).start();
+      - delay: 1ms
+      - lambda: id(usb_speaker).stop();
+  - platform: template
+    name: Spk finish
+    on_press:
+      # finish() on the usb speaker while the mixer is still writing (no volume change, no stop)
+      - lambda: |-
+          ESP_LOGI("uacase", "finish during playback");
+          id(usb_speaker).finish();
+  - platform: template
+    name: Gate finish
+    on_press:
+      # A volume change holds the driver gate, so the mixer's write is held mid-write; finish() now. The finish must
+      # wait for that write (stored and played), then reach STOPPED.
+      - lambda: |-
+          static float v = 0.5f; v = v > 0.6f ? 0.45f : v + 0.05f;
+          id(usb_speaker).set_volume(v);
+          ESP_LOGI("uacase", "gate: finish while a write is held");
+          id(usb_speaker).finish();

@@ -110,11 +110,9 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add(var.set_wfac_value(config[CONF_WINDOW_CORRECTION_FACTOR]))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_LIGHT, var.set_light_sensor)
-    await sensors(CONF_AMBIENT_LIGHT, var.set_als_sensor)
-    await sensors(CONF_UV_INDEX, var.set_uvi_sensor)
-    await sensors(CONF_UV, var.set_uv_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_LIGHT, CONF_AMBIENT_LIGHT, CONF_UV_INDEX, CONF_UV
+    )
 
     gain = config[CONF_GAIN]
     cg.add(var.set_als_gain_value(gain[CONF_AMBIENT_LIGHT]))

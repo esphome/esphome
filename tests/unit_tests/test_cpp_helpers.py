@@ -11,10 +11,11 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from esphome import codegen as cg, const, cpp_helpers as ch, cpp_types as ct
-from esphome.core import CoroPriority, coroutine_with_priority
+from esphome.core import ID, CoroPriority, coroutine_with_priority
 from esphome.coroutine import FakeAwaitable
 from esphome.cpp_generator import MockObj
 from esphome.cpp_helpers import ComponentSourcePool, register_component_source
+from esphome.types import ConfigType
 from tests.testing_helpers import get_define_value
 
 
@@ -335,6 +336,26 @@ def test_component_counts_include_final_and_waiting_registrations() -> None:
     assert "(2 * HasLoopOverride<foo::Slow>::value)" in looping
 
 
+@pytest.mark.usefixtures("stub_component_codegen")
+def test_component_count_reads_the_type_after_define() -> None:
+    """A LatePvariable registered before define() is counted with its final class."""
+    ch.CORE.component_ids.add("late_comp")
+    late = cg.LatePvariable(
+        ID("late_comp", is_declaration=True, type=cg.esphome_ns.class_("Provisional"))
+    )
+
+    async def registrar() -> None:
+        await ch.register_component(late.var, {})
+        late.define(cg.esphome_ns.class_("FinalComp"))
+
+    ch.CORE.add_job(ch.add_component_counts)
+    ch.CORE.add_job(registrar)
+    ch.CORE.flush_tasks()
+    looping = _looping_count_statement()
+    assert "HasLoopOverride<FinalComp>" in looping
+    assert "Provisional" not in looping
+
+
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("stub_component_codegen")
 async def test_component_count_register_after_emit_raises() -> None:
@@ -366,21 +387,26 @@ def _load_module(
         # register_component looks for the source; an async one is still on the stack.
         ("def new_component(config):\n    return ", "fake_dev"),
         ("async def new_component(config):\n    return await ", "fake_bus"),
+        # No bus: the device calls cg.new_component itself.
+        (None, "fake_dev"),
     ],
 )
 @pytest.mark.asyncio
-async def test_new_bus_component_source_is_the_caller(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, wrapper: str, expected: str
+async def test_new_component_source_is_the_caller(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, wrapper: str | None, expected: str
 ) -> None:
-    bus = _load_module(
-        monkeypatch,
-        "esphome.components.fake_bus",
-        tmp_path / "fake_bus.py",
-        "from esphome import cpp_helpers as ch\n"
-        "async def register_device(var, config):\n"
-        "    pass\n"
-        f"{wrapper}ch.new_bus_component(register_device, config)\n",
-    )
+    if wrapper is None:
+        new_component = cg.new_component
+    else:
+        new_component = _load_module(
+            monkeypatch,
+            "esphome.components.fake_bus",
+            tmp_path / "fake_bus.py",
+            "from esphome import cpp_helpers as ch\n"
+            "async def register_device(var, config):\n"
+            "    pass\n"
+            f"{wrapper}ch.new_bus_component(register_device, config)\n",
+        ).new_component
     dev = _load_module(
         monkeypatch,
         "esphome.components.fake_dev",
@@ -388,18 +414,36 @@ async def test_new_bus_component_source_is_the_caller(
         "async def to_code(new_component, config):\n"
         "    return await new_component(config)\n",
     )
-    base = Mock()
-    base.__str__ = lambda self: "foo.bar"
-    var = Mock(base=base)
+    var = _component_var("foo.bar")
     monkeypatch.setattr(ch, "new_Pvariable", Mock(return_value=var))
     monkeypatch.setattr(ch, "CORE", Mock(component_ids=["foo.bar"]))
     monkeypatch.setattr(ch, "add", Mock())
     monkeypatch.setattr(ch, "App", Mock())
     source = Mock(return_value=1)
     monkeypatch.setattr(ch, "register_component_source", source)
-    result = await dev.to_code(bus.new_component, {const.CONF_ID: "foo.bar"})
+    result = await dev.to_code(new_component, {const.CONF_ID: "foo.bar"})
     assert result is var
     source.assert_called_once_with(expected)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "used_key"),
+    [({}, const.CONF_ID), ({"id_key": const.CONF_OUTPUT_ID}, const.CONF_OUTPUT_ID)],
+)
+@pytest.mark.asyncio
+async def test_new_component_id_key(
+    monkeypatch: pytest.MonkeyPatch, kwargs: dict[str, str], used_key: str
+) -> None:
+    config = {const.CONF_ID: "light.state", const.CONF_OUTPUT_ID: "light.output"}
+    var = _component_var(config[used_key])
+    new_pvariable = Mock(return_value=var)
+    monkeypatch.setattr(ch, "new_Pvariable", new_pvariable)
+    register = AsyncMock(return_value=var)
+    monkeypatch.setattr(ch, "register_component", register)
+    result = await ch.new_component(config, 1, 2, **kwargs)
+    assert result is var
+    new_pvariable.assert_called_once_with(config[used_key], 1, 2)
+    register.assert_awaited_once_with(var, config)
 
 
 @pytest.mark.asyncio
@@ -572,12 +616,19 @@ def test_slot_list_declared_for_two_domains_raises() -> None:
         ch.slot_list("TEST_SLOT_LIST_TWICE", "register_listener", "rc522")
 
 
-_REGS = cg.esphome_ns.namespace("hub").class_("Regs")
+_HUB_NS = cg.esphome_ns.namespace("hub")
+_REGS = _HUB_NS.class_("Regs")
 
 
-def _status_function(define: str | None = "USE_HUB_STATUS") -> ch.HubFunction:
+def _status_function(
+    define: str | None = "USE_HUB_STATUS", direct: MockObj | None = None
+) -> ch.HubFunction:
     return ch.HubFunction(
-        "status", ct.void, [(_REGS.const_ref(), "status")], define=define
+        "status",
+        ct.void,
+        [(_REGS.const_ref(), "status")],
+        define=define,
+        direct=direct,
     )
 
 
@@ -616,8 +667,9 @@ def test_hub_function_one_function_per_hub_in_add_order() -> None:
     assert [d.name for d in ch.CORE.defines].count("USE_HUB_STATUS") == 1
 
 
-def test_hub_function_without_items_emits_nothing() -> None:
-    _status_function()
+@pytest.mark.parametrize("direct", [None, _HUB_NS.publish_status])
+def test_hub_function_without_items_emits_nothing(direct: MockObj | None) -> None:
+    _status_function(direct=direct)
     ch.CORE.flush_tasks()
     assert _after_includes() == []
     assert _main() == []
@@ -718,13 +770,70 @@ def test_hub_function_bool_rejects_statements() -> None:
         fn.add(cg.MockObj("reader", "->"), cg.statement(cg.MockObj("f")()))
 
 
-def test_hub_functions_with_one_name_on_one_hub_raise() -> None:
+def test_hub_function_direct_defines_the_declared_function() -> None:
+    """The body goes into the component's own function; no setter call and no static function."""
+    fn = _status_function(direct=_HUB_NS.publish_status)
     hub = cg.MockObj("hub_a", "->")
-    for fn in (_status_function(), _status_function(define=None)):
-        fn.add(hub, cg.MockObj("x", "->").publish_state(1))
-    with pytest.raises(
-        ValueError, match="two functions named esphome__hub_a__status_fn"
+    for index, var in enumerate(("x", "y")):
+        fn.add(hub, cg.MockObj(var, "->").publish_state(fn.param("status")[index]))
+    ch.CORE.flush_tasks()
+    assert _after_includes() == [
+        (
+            "void hub::publish_status(const hub::Regs & esphome__arg_status) {\n"
+            "  x->publish_state(esphome__arg_status[0]);\n"
+            "  y->publish_state(esphome__arg_status[1]);\n}"
+        )
+    ]
+    assert _main() == []
+    assert not ch.CORE.global_statements
+    assert [d.name for d in ch.CORE.defines] == ["USE_HUB_STATUS"]
+
+
+@pytest.mark.parametrize(
+    ("second_type", "second_has_items", "message"),
+    [
+        ("Hub", False, "one hub, but the .* has hub_a, hub_b"),
+        ("Hub", True, "one hub, but the .* has hub_a, hub_b"),
+        ("Hub<2>", False, "one hub, but the .* has hub_a, hub_b"),
+        ("OtherHub", True, "two functions named hub::publish_status"),
+    ],
+)
+def test_hub_function_direct_refuses_a_second_hub(
+    second_type: str, second_has_items: bool, message: str
+) -> None:
+    """A second hub would publish to the first one's children, even with none of its own."""
+    fn = _status_function(direct=_HUB_NS.publish_status)
+    for name, type_, has_items in (
+        ("hub_a", "Hub", True),
+        ("hub_b", second_type, second_has_items),
     ):
+        hub = cg.MockObj(name, "->")
+        ch.CORE.register_variable(ID(name, type=_HUB_NS.class_(type_)), hub)
+        if has_items:
+            fn.add(hub, cg.MockObj("x", "->").publish_state(1))
+    with pytest.raises(ValueError, match=message):
+        ch.CORE.flush_tasks()
+
+
+def test_hub_function_direct_needs_a_define() -> None:
+    with pytest.raises(ValueError, match="direct needs a define"):
+        _status_function(define=None, direct=_HUB_NS.publish_status)
+
+
+@pytest.mark.parametrize(
+    ("direct", "name"),
+    [
+        (None, "esphome__hub_a__status_fn"),
+        (_HUB_NS.publish_status, "hub::publish_status"),
+    ],
+)
+def test_hub_functions_with_one_name_on_one_hub_raise(
+    direct: MockObj | None, name: str
+) -> None:
+    hub = cg.MockObj("hub_a", "->")
+    for _ in range(2):
+        _status_function(direct=direct).add(hub, cg.MockObj("x", "->").publish_state(1))
+    with pytest.raises(ValueError, match=f"two functions named {name}"):
         ch.CORE.flush_tasks()
 
 
@@ -849,3 +958,41 @@ async def test_publish_children_publishes_only_configured_children() -> None:
             "  ::bs_a->publish_state(esphome__arg_status[0]);\n}"
         )
     ]
+
+
+async def _emit_component(
+    create: Callable[[ConfigType], Awaitable[MockObj]], *args: Any
+) -> tuple[MockObj, list[str]]:
+    """Run ``create`` on a fresh CORE and return the var and the statements it added."""
+    ch.CORE.reset()
+    id_ = ID("comp", is_declaration=True, type=ct.Component)
+    ch.CORE.component_ids.add("comp")
+    var = await create({const.CONF_ID: id_, const.CONF_SETUP_PRIORITY: 800.0}, *args)
+    statements = [str(s) for s in ch.CORE.main_statements]
+    ch.CORE.flush_tasks()  # run the source table job register_component queued
+    return var, statements
+
+
+async def _two_line_form(config: ConfigType, *args: Any) -> MockObj:
+    var = cg.new_Pvariable(config[const.CONF_ID], *args)
+    await cg.register_component(var, config)
+    return var
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "args",
+    [
+        (),
+        (42, cg.RawExpression("&foo")),
+        (cg.TemplateArguments(cg.uint8),),
+    ],
+    ids=["no-args", "ctor-args", "template-args"],
+)
+async def test_new_component_matches_two_line_form(args: tuple[Any, ...]) -> None:
+    expected_var, expected = await _emit_component(_two_line_form, *args)
+    var, statements = await _emit_component(cg.new_component, *args)
+    assert statements == expected
+    assert str(var) == str(expected_var)
+    assert str(var.base.type) == str(expected_var.base.type)
+    assert any("App.register_component_(comp" in s for s in statements)

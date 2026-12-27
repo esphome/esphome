@@ -5,7 +5,8 @@ Application::loop() component-phase cadence from scheduler wake timing.
 
 Setup:
 - loop_interval_ left at its default (16 ms → ~62 Hz component phase).
-- Scheduler interval at 5 ms (well under the old loop_interval_/2 = 8 ms floor).
+- Scheduler interval and an ``interval:`` poller at 5 ms (well under the old
+  loop_interval_/2 = 8 ms floor).
 
 Before the decoupling fix the ``std::max(next_schedule, delay_time / 2)`` floor
 clamped the sleep to ~8 ms whenever any scheduler item was due sooner than

@@ -73,7 +73,7 @@ enum OutputSwitch {
 class MR24HPC1Component final : public Component,
                                 public uart::UARTDevice {  // The class name must be the name defined by text_sensor.py
 #ifdef USE_TEXT_SENSOR
-  SUB_TEXT_SENSOR(heartbeat_state)
+  SUB_TEXT_SENSOR(heart_beat)
   SUB_TEXT_SENSOR(product_model)
   SUB_TEXT_SENSOR(product_id)
   SUB_TEXT_SENSOR(hardware_model)

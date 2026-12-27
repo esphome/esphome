@@ -20,7 +20,7 @@ class FakeFs : public Filesystem {
   FsError init_error{FsError::FS_ERROR_NONE};
   FsError close_error{FsError::FS_ERROR_NONE};
   FsError format_error{FsError::FS_ERROR_NONE};
-  std::function<void()> on_format;  // Stands in for a log callback that runs during a format
+  std::function<void(const char *hook)> in_hook;  // Stands in for a log callback that runs inside a hook
   int mounts{0};
   int formats{0};
   int closes{0};
@@ -35,17 +35,18 @@ class FakeFs : public Filesystem {
   FsError fs_init(uint8_t max_files, uint8_t max_dirs) override {
     this->open_.resize(max_files);
     this->dir_pos_.resize(max_dirs);
+    this->hook_("init");
     return this->init_error;
   }
   FsError fs_mount() override {
     this->mounts++;
+    this->hook_("mount");
     return this->has_filesystem ? FsError::FS_ERROR_NONE : FsError::FS_ERROR_NO_FILESYSTEM;
   }
-  void fs_unmount() override {}
+  void fs_unmount() override { this->hook_("unmount"); }
   FsError fs_format() override {
     this->formats++;
-    if (this->on_format)
-      this->on_format();
+    this->hook_("format");
     if (this->format_error != FsError::FS_ERROR_NONE)
       return this->format_error;
     this->files.clear();
@@ -53,6 +54,7 @@ class FakeFs : public Filesystem {
     return FsError::FS_ERROR_NONE;
   }
   FsError fs_open(uint8_t slot, const char *path, uint8_t flags) override {
+    this->hook_("open");
     auto it = this->files.find(path);
     if (it == this->files.end()) {
       if (!(flags & OPEN_CREATE))
@@ -75,6 +77,7 @@ class FakeFs : public Filesystem {
     return static_cast<int32_t>(n);
   }
   int32_t fs_write(uint8_t slot, const void *buf, uint32_t len) override {
+    this->hook_("write");
     auto &f = this->open_[slot];
     auto &data = this->files[f.path];
     if (data.size() < f.pos + len)
@@ -102,6 +105,7 @@ class FakeFs : public Filesystem {
   }
   FsError fs_close(uint8_t slot) override {
     this->closes++;
+    this->hook_("close");
     return this->close_error;
   }
   FsError fs_open_dir(uint8_t slot, const char *path) override {
@@ -135,6 +139,11 @@ class FakeFs : public Filesystem {
   FsError fs_space(uint64_t &total, uint64_t &free) override {
     total = free = 0;
     return FsError::FS_ERROR_NONE;
+  }
+
+  void hook_(const char *hook) {
+    if (this->in_hook)
+      this->in_hook(hook);
   }
 
   std::vector<Open> open_;

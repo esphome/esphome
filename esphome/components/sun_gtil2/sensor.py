@@ -41,10 +41,11 @@ CONFIG_SCHEMA = cv.All(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_SUN_GTIL2_ID])
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_AC_VOLTAGE, hub.set_ac_voltage_sensor)
-    await sensors(CONF_DC_VOLTAGE, hub.set_dc_voltage_sensor)
-    await sensors(CONF_AC_POWER, hub.set_ac_power_sensor)
-    await sensors(CONF_DC_POWER, hub.set_dc_power_sensor)
-    await sensors(CONF_LIMITER_POWER, hub.set_limiter_power_sensor)
-    await sensors(CONF_TEMPERATURE, hub.set_temperature_sensor)
+    await sensor.sub_sensors(config, hub=hub).each(
+        CONF_AC_VOLTAGE,
+        CONF_DC_VOLTAGE,
+        CONF_AC_POWER,
+        CONF_DC_POWER,
+        CONF_LIMITER_POWER,
+        CONF_TEMPERATURE,
+    )

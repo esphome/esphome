@@ -33,7 +33,7 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await cover.new_cover(config)
+    var = await cover.new_cover(config, preferences=False)
     await cg.register_component(var, config)
 
     await cg.add_variable(var.set_source, config[CONF_SOURCE_ID])

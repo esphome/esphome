@@ -68,6 +68,25 @@ TEST_F(Jsnsr04tTest, Ajsr04mHasLowerMinimum) {
   EXPECT_FLOAT_EQ(this->published_[0], 0.201f);
 }
 
+TEST_F(Jsnsr04tTest, Ajsr04mAcceptsSumWithoutHeader) {
+  this->sut_.set_model(AJ_SR04M);
+  this->feed_({0xFF, 0x04, 0x6E, 0x72});
+  ASSERT_EQ(this->published_.size(), 1u);
+  EXPECT_FLOAT_EQ(this->published_[0], 1.134f);
+}
+
+TEST_F(Jsnsr04tTest, Jsnsr04tRejectsSumWithoutHeader) {
+  this->feed_({0xFF, 0x04, 0x6E, 0x72});
+  EXPECT_TRUE(this->published_.empty());
+}
+
+TEST_F(Jsnsr04tTest, Ajsr04mRejectsOtherChecksums) {
+  this->sut_.set_model(AJ_SR04M);
+  this->feed_({0xFF, 0x04, 0x6E, 0x73});
+  this->feed_({0xFF, 0x04, 0x6E, 0x70});
+  EXPECT_TRUE(this->published_.empty());
+}
+
 TEST_F(Jsnsr04tTest, GarbageBeforeHeaderIsSkipped) {
   this->feed_({0x01, 0x02, 0x7F});
   this->feed_(frame(1000));

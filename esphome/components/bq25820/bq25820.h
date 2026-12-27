@@ -82,7 +82,6 @@ class BQ25820Component final : public PollingComponent, public i2c::I2CDevice {
 #endif
 
  protected:
-  BQ25820Config load_config_() const;
   bool watchdog_enabled_() const;
   bool write_config_registers_();
   /// Writes the configuration, then polls again once the ADC has converted

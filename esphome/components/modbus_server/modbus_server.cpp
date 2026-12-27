@@ -192,9 +192,7 @@ modbus::ResponseStatus ModbusServer::on_write_registers(uint16_t start_address,
   if (this->server_registers_.empty())
     return ExceptionCode::ILLEGAL_FUNCTION;
 
-  auto for_each_register =
-      [this, start_address,
-       &registers](const std::function<bool(ServerRegister *, uint16_t register_offset)> &callback) -> bool {
+  auto for_each_register = [this, start_address, &registers](const auto &callback) {
     uint16_t register_offset = 0;
     for (uint32_t current_address = start_address; current_address < start_address + registers.size();) {
       bool ok = false;
