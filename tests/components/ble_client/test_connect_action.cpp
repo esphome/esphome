@@ -49,7 +49,10 @@ class ConnectActionTest : public ::testing::Test {
     this->loop();
   }
   // Runs deferred callbacks, as the main loop does after the backend's events.
-  void loop() { App.scheduler.call(millis()); }
+  void loop() {
+    App.scheduler.call(millis());
+    App.scheduler.call(millis());
+  }
   void link_up() {
     this->client_.on_connection_state(true, 23, 0);
     this->client_.on_service_discovery_done(0);
@@ -61,6 +64,7 @@ class ConnectActionTest : public ::testing::Test {
   // Registered before the actions, as an on_disconnect trigger can be with more than one ble_client.
   bool registered_ = [this] {
     this->client_.add_on_disconnect_callback([this]() {
+      this->continued_before_on_disconnect_ = this->after_disconnect_.runs;
       if (this->reconnect_ != nullptr)
         this->reconnect_->play();
       if (this->disconnect_again_)
@@ -74,6 +78,7 @@ class ConnectActionTest : public ::testing::Test {
   BLEClientDisconnectAction<> disconnect_{&this->client_};
   CountAction after_disconnect_;
   ActionList<> disconnect_actions_;
+  int continued_before_on_disconnect_{-1};
   bool disconnect_again_{false};  // on_disconnect also cancels its own reconnect
 };
 
@@ -134,6 +139,7 @@ TEST_F(ConnectActionTest, DisconnectContinuesAfterATeardownAndACancelledAttempt)
   EXPECT_EQ(this->after_disconnect_.runs, 0);
   this->link_down();
   this->loop();
+  EXPECT_EQ(this->continued_before_on_disconnect_, 0);  // on_disconnect runs first, as on ESP32
   EXPECT_EQ(this->after_disconnect_.runs, 1);
 
   this->client_.connect();
