@@ -52,6 +52,10 @@ enum ST25RRegister : uint8_t {
   ST25R_REG_UNDERSHOOT_CONF2 = 0x73,
 };
 
+// IO_CONF2 bits that depend on the bus
+static constexpr uint8_t IO_CONF2_MISO_PULL_DOWNS = 0x18;  // SPI only
+static constexpr uint8_t IO_CONF2_IO_DRV_LVL = 0x04;       // Recommended for I2C
+
 enum ST25RCommand : uint8_t {
   ST25R_CMD_SET_DEFAULT = 0xC1,
   ST25R_CMD_CLEAR_FIFO = 0xC3,
@@ -72,6 +76,9 @@ class ST25R : public PollingComponent, public nfc::Nfcc {
     STATE_WUPA,
     STATE_ANTICOL,
   };
+
+  /// @param io_conf2 IO_CONF2 bits the transport needs
+  explicit ST25R(uint8_t io_conf2) : io_conf2_(io_conf2) {}
 
   void setup() override;
   void dump_config() override;
@@ -124,6 +131,7 @@ class ST25R : public PollingComponent, public nfc::Nfcc {
   nfc::NfcTagUid scan_uid_;
   uint32_t last_state_change_{0};
   State state_{STATE_IDLE};
+  uint8_t io_conf2_;
   uint8_t rf_power_{15};
   uint8_t miss_count_{0};
   uint8_t irq_status_{0};
