@@ -152,6 +152,19 @@ TEST_F(ConnectActionTest, DisconnectContinuesAfterATeardownAndACancelledAttempt)
   EXPECT_EQ(this->after_disconnect_.runs, 3);
 }
 
+TEST_F(ConnectActionTest, EveryWaitOfADisconnectActionContinues) {
+  this->disconnect_actions_.add_actions({&this->disconnect_, &this->after_disconnect_});
+  this->client_.connect();
+  this->link_up();
+  this->loop();
+  this->disconnect_actions_.play();
+  this->disconnect_actions_.play();
+  this->link_down();
+  this->loop();
+  EXPECT_EQ(this->after_disconnect_.runs, 2);
+  EXPECT_FALSE(this->disconnect_.is_running());
+}
+
 TEST_F(ConnectActionTest, DisconnectStartedFromOnDisconnectWaitsForItsOwnTeardown) {
   this->disconnect_actions_.add_actions({&this->disconnect_, &this->after_disconnect_});
   this->client_.connect();
