@@ -769,9 +769,11 @@ void SEN6XComponent::store_voc_state_if_due_() {
 
 // A safe reboot (OTA, restart) reads the state once more, so the next boot resumes from it rather than from the
 // last 2 hour save. The preferences syncer writes it to flash in on_shutdown(), which runs after every
-// on_safe_shutdown().
+// on_safe_shutdown(). Deep sleep runs it on every wake cycle too, so it saves only after 2 hours of uptime: short
+// cycles write nothing and resume from the state restored at boot, and flash sees at most one extra write per
+// 2 hours.
 void SEN6XComponent::on_safe_shutdown() {
-  if (!this->can_read_voc_state_())
+  if (!this->can_read_voc_state_() || millis_64() < VOC_STATE_STORE_INTERVAL)
     return;
   // Drop the poll chain, and give a command it may have just sent time to finish
   this->cancel_timeout(TIMEOUT_POLL);
