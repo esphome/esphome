@@ -23,7 +23,6 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     family_module=stm32_family,
     manifest=ZEPHYR_MAINLINE,
     # xiao_stm32c5 leaves clk48, the RNG's clock, off in 4.5.0
-    default_versions={"zephyr": cv.Version(4, 5, 1)},
     min_versions={"zephyr": cv.Version(4, 5, 1)},
     toolchain="arm-zephyr-eabi",
     # Not st,stm32-window-watchdog: it can't hold the timeouts hal.cpp asks for
