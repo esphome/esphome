@@ -171,9 +171,12 @@ bool MitsubishiCN105::update() {
         ESP_LOGW(TAG, "Function settings 0x%02X timed out", this->installer_read_code_);
       }
 
+      // Remote room temperature uses a separate packet and can wait until the installer operation finishes.
+      const bool climate_command_pending =
+          this->pending_updates_.any() && !this->pending_updates_.contains_only(PropertyId::REMOTE_TEMPERATURE);
       if (this->installer_read_code_ == FUNCTION_SETTINGS_PART1) {
         this->installer_page1_valid_ = received;
-        if (!this->installer_verify_ && this->pending_updates_.any()) {
+        if (!this->installer_verify_ && climate_command_pending) {
           ESP_LOGW(TAG, "Installer operation cancelled: climate command pending");
           this->finish_installer_operation_(received);
           return false;
@@ -198,7 +201,7 @@ bool MitsubishiCN105::update() {
       }
 
       if (this->installer_function_ != 0) {
-        if (pages_valid && !this->pending_updates_.any() && this->prepare_installer_write_()) {
+        if (pages_valid && !climate_command_pending && this->prepare_installer_write_()) {
           this->set_state_(State::STATE_WRITING_INSTALLER_SETTINGS);
           return false;
         }

@@ -264,6 +264,7 @@ struct InstallerWriteCase {
   InstallerFault fault{InstallerFault::INSTALLER_FAULT_NONE};
   uint8_t mode{RAW_MODE_AUTO};
   uint8_t current_value{2};
+  bool remote_temperature_update{false};
 };
 
 class MitsubishiCN105InstallerWriteTests : public ::testing::TestWithParam<InstallerWriteCase> {};
@@ -306,6 +307,8 @@ TEST_P(MitsubishiCN105InstallerWriteTests, FreshReadModifyWriteAndVerify) {
     default:
       break;
   }
+  if (param.remote_temperature_update)
+    ctx.sut.set_remote_temperature(28.5f);
   push_installer_page(ctx.uart, pages[0]);
   tick(110);
   EXPECT_TRUE(ctx.uart.tx.empty());
@@ -380,6 +383,19 @@ TEST_P(MitsubishiCN105InstallerWriteTests, FreshReadModifyWriteAndVerify) {
   } else {
     EXPECT_TRUE(ctx.uart.tx.empty());
     EXPECT_EQ(send_deferred_status_request(ctx, readback_start + 4001), 0x02);
+    if (param.remote_temperature_update) {
+      ctx.uart.tx.clear();
+      push_settings_response(ctx.uart, true, param.mode);
+      ctx.sut.set_current_time(readback_start + 4002);
+      ctx.sut.update();
+      EXPECT_TRUE(ctx.uart.tx.empty());
+      ctx.sut.set_current_time(readback_start + 4003);
+      ctx.sut.update();
+      ASSERT_EQ(ctx.uart.tx.size(), 22);
+      EXPECT_EQ(ctx.uart.tx[1], 0x41);
+      EXPECT_EQ(ctx.uart.tx[5], 0x07);  // Send the remote temperature after installer readback.
+      EXPECT_EQ(ctx.uart.tx[8], 0xB9);  // 28.5 °C.
+    }
   }
 }
 
@@ -388,6 +404,7 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values(InstallerWriteCase{101}, InstallerWriteCase{125}, InstallerWriteCase{163},
                       InstallerWriteCase{125, false},
                       InstallerWriteCase{125, true, InstallerFault::INSTALLER_FAULT_NONE, RAW_MODE_AUTO, 0},
+                      InstallerWriteCase{125, true, InstallerFault::INSTALLER_FAULT_NONE, RAW_MODE_AUTO, 2, true},
                       InstallerWriteCase{125, true, InstallerFault::INSTALLER_FAULT_CHANGED},
                       InstallerWriteCase{125, true, InstallerFault::INSTALLER_FAULT_ABSENT},
                       InstallerWriteCase{125, true, InstallerFault::INSTALLER_FAULT_ZERO},

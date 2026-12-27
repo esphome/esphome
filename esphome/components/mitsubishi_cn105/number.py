@@ -7,6 +7,7 @@ from esphome.components import number
 import esphome.config_validation as cv
 from esphome.const import CONF_CODE, CONF_MODE, CONF_NAME, ENTITY_CATEGORY_CONFIG
 import esphome.final_validate as fv
+from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType
 
 from . import (
@@ -40,7 +41,10 @@ _SETTING_SCHEMA = number.number_schema(
 )
 
 
+@schema_extractor("scalar_values")
 def _expand_all(value: Any) -> Any:
+    if value is SCHEMA_EXTRACT:
+        return ("all",)
     if value == "all":
         return [
             {CONF_CODE: code, CONF_NAME: f"Installer Function {code}"}
