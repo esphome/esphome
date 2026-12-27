@@ -2549,7 +2549,7 @@ async def build_callback_automation(
     elif listeners is not None and forwarder is not None:
         # Its filter lives in C++, so a listener would drop it
         raise ValueError(
-            f"{forwarder} cannot be a listener; describe its filter with params, forward and when"
+            f"{forwarder} cannot be a listener; drop it and give its filter as params, forward and when"
         )
     params = args if params is None else params
     if listeners is not None and not _same_types(params, listeners.parameters):
