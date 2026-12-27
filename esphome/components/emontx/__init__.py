@@ -2,7 +2,7 @@ from esphome import automation
 import esphome.codegen as cg
 from esphome.components import uart
 import esphome.config_validation as cv
-from esphome.const import CONF_COMMAND, CONF_ID as CONF_ID, CONF_ON_DATA, CONF_UART_ID
+from esphome.const import CONF_COMMAND, CONF_ON_DATA, CONF_UART_ID
 from esphome.types import ConfigType
 
 AUTO_LOAD = ["json"]
