@@ -506,13 +506,13 @@ void SerialProxy::fill_identity_([[maybe_unused]] IdentityScratch &scratch, api:
 #ifdef USE_SERIAL_PROXY_HOST_UART
   // The define is global, so a port on another kind of UART also gets here
   if (this->host_uart_ != nullptr) {
-    // Whether a missing port is a USB port is unknown, but only USB has a way to say that
-    // nothing is connected, which lets clients leave the port out
-    if (!this->host_uart_->is_connected()) {
-      msg.source = api::enums::SERIAL_PROXY_IDENTITY_SOURCE_USB;
-      return;
-    }
     if (!this->host_uart_->get_usb_info(scratch)) {
+      // Checked after the lookup, so that a device removed during it is not taken for a port
+      // that is not on USB. Whether a missing port is a USB port is unknown, but only USB has
+      // a way to say that nothing is connected, which lets clients leave the port out.
+      if (!this->host_uart_->is_connected()) {
+        msg.source = api::enums::SERIAL_PROXY_IDENTITY_SOURCE_USB;
+      }
       return;
     }
     msg.source = api::enums::SERIAL_PROXY_IDENTITY_SOURCE_USB;
