@@ -43,6 +43,7 @@ class BLEClient : public Component,
     backend->set_listener(this);
   }
   void set_address(uint64_t address);
+  uint64_t get_address() const { return this->address_; }
   void set_auto_connect(bool auto_connect) { this->auto_connect_ = auto_connect; }
   void set_enabled(bool enabled);
   const char *address_str() const { return this->address_str_; }

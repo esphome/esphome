@@ -8,6 +8,10 @@ ble_client:
             service_uuid: '1802'
             characteristic_uuid: '2a06'
             value: [0x04, 0x05, 0x06]
+        - lambda: |-
+            // Both engines provide the address
+            uint64_t address = id(test_blec).get_address();
+            ESP_LOGD("test", "Connected to %08X", (unsigned) address);
     on_disconnect:
       then:
         # Reconnect from the disconnect trigger: the connect action must

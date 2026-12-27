@@ -23,7 +23,8 @@ template<typename... Ts> class BLEClientConnectAction final : public Action<Ts..
   BLEClientConnectAction(BLEClient *ble_client) {
     ble_client_ = ble_client;
     ble_client->add_on_connect_callback([this]() {
-      if (this->num_running_ != 0)
+      // An earlier on_connect callback may have disconnected; terminate then ends the chain
+      if (this->num_running_ != 0 && this->ble_client_->connected())
         this->play_next_tuple_(this->var_);
     });
     // A connect attempt that dies (or a later disconnect) terminates the
