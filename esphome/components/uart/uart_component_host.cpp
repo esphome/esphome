@@ -113,6 +113,18 @@ uint32_t read_number(const std::filesystem::path &path, int base) {
   return strtoul(read_attribute(path).c_str(), nullptr, base);
 }
 
+// False for a missing or unreadable attribute, as when the device goes away during the read
+bool read_id(const std::filesystem::path &path, uint16_t &value) {
+  const std::string text = read_attribute(path);
+  char *end;
+  const unsigned long number = strtoul(text.c_str(), &end, 16);
+  if (end == text.c_str()) {
+    return false;
+  }
+  value = number;
+  return true;
+}
+
 }  // namespace
 
 namespace esphome::uart {
@@ -371,8 +383,13 @@ bool read_usb_info(const std::filesystem::path &port, HostUsbInfo &info) {
     interface = interface.parent_path();
   }
   const fs::path device = interface.parent_path();
-  info.vendor_id = read_number(device / "idVendor", 16);
-  info.product_id = read_number(device / "idProduct", 16);
+  uint16_t vendor_id;
+  uint16_t product_id;
+  if (!read_id(device / "idVendor", vendor_id) || !read_id(device / "idProduct", product_id)) {
+    return false;
+  }
+  info.vendor_id = vendor_id;
+  info.product_id = product_id;
   info.bcd_device = read_number(device / "bcdDevice", 16);
   info.interface_number = read_number(interface / "bInterfaceNumber", 16);
   info.interface_class = read_number(interface / "bInterfaceClass", 16);

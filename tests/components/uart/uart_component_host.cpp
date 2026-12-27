@@ -81,6 +81,22 @@ TEST_F(HostUsbInfoTest, PortOutsideUsbHasNoInfo) {
   EXPECT_EQ(info.vendor_id, 0);
 }
 
+// A device that goes away while it is read loses its attributes
+class HostUsbInfoMissingIdTest : public HostUsbInfoTest, public ::testing::WithParamInterface<const char *> {};
+
+TEST_P(HostUsbInfoMissingIdTest, MissingIdHasNoInfo) {
+  fs::remove(this->device_ / GetParam());
+  HostUsbInfo info;
+  info.vendor_id = 0x1234;
+  EXPECT_FALSE(read_usb_info(this->interface_, info));
+  EXPECT_EQ(info.vendor_id, 0x1234);
+  EXPECT_EQ(info.product_id, 0);
+  EXPECT_EQ(info.interface_number, 0);
+  EXPECT_EQ(info.manufacturer, "");
+}
+
+INSTANTIATE_TEST_SUITE_P(MissingIds, HostUsbInfoMissingIdTest, ::testing::Values("idVendor", "idProduct"));
+
 }  // namespace esphome::uart::testing
 
 #endif  // USE_HOST
