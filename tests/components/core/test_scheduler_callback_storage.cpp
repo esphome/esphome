@@ -4,11 +4,9 @@
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <functional>
 #include <memory>
 #include <string>
-#include <thread>
 
 namespace esphome::core::testing {
 
@@ -25,7 +23,7 @@ static_assert(!SchedulerCallback::FITS_INLINE<Words<SchedulerCallback::INLINE_WO
 static_assert(!SchedulerCallback::FITS_INLINE<decltype([s = std::string()]() { (void) s; })>);
 
 static void run_due(Scheduler &scheduler) {
-  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  delay(5);
   scheduler.call(millis());
 }
 
