@@ -161,6 +161,8 @@ TEST_F(DS248xTest, PowerLossWithFailedConfigureSendsNothingOnTheWire) {
   EXPECT_FALSE(this->hub_.ow_reset(presence));
   EXPECT_EQ(this->bus_.one_wire_commands, commands);
   EXPECT_TRUE(this->hub_.is_recovery_pending());
+  EXPECT_TRUE(this->hub_.status_has_warning());
+  EXPECT_FALSE(this->hub_.is_failed());
 }
 
 }  // namespace esphome::ds248x::testing
