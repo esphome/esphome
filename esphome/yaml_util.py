@@ -93,21 +93,28 @@ def _raise_invalid(message: str) -> None:
     raise Invalid(message)
 
 
-class Sensitive:
-    """Marker base for validated values masked in user-visible YAML output."""
+class _SecretNameMixin:
+    """The ``!secret`` name a value was loaded from, kept per field because
+    secrets that share a value collide in the value-keyed ``_SECRET_VALUES``.
+    """
 
     __slots__ = ()
 
     @property
     def secret_name(self) -> str | None:
-        # Slot-backed on SensitiveStr/Int/Float; __dict__ when mixed into
-        # other types via add_class_to_obj. None for plain marked values.
+        # Slot-backed on SensitiveStr/Float, __dict__ elsewhere; None when unset.
         return getattr(self, "_secret_name", None)
 
     @secret_name.setter
     def secret_name(self, value: str | None) -> None:
         # pylint: disable=attribute-defined-outside-init,assigning-non-slot
         self._secret_name = value
+
+
+class Sensitive(_SecretNameMixin):
+    """Marker base for validated values masked in user-visible YAML output."""
+
+    __slots__ = ()
 
 
 class SensitiveStr(Sensitive, str):
@@ -140,7 +147,7 @@ class SensitiveHexInt(core.HexInt, SensitiveInt):
     """Keep hexadecimal formatting and code generation for sensitive integers."""
 
 
-class ESPHomeDataBase:
+class ESPHomeDataBase(_SecretNameMixin):
     @property
     def esp_range(self):
         return getattr(self, "_esp_range", None)
@@ -156,15 +163,6 @@ class ESPHomeDataBase:
         return DocumentLocation(
             start.document, start.line + self.content_offset, start.column
         )
-
-    @property
-    def secret_name(self) -> str | None:
-        return getattr(self, "_secret_name", None)
-
-    @secret_name.setter
-    def secret_name(self, value: str) -> None:
-        # pylint: disable=attribute-defined-outside-init
-        self._secret_name = value
 
     def from_node(self, node):
         # pylint: disable=attribute-defined-outside-init
@@ -1424,11 +1422,7 @@ def secret_name_of(value: Any) -> str | None:
     Duck-typed on purpose: re-imported yaml_util copies (test suite, add-ons)
     have their own class objects but the same ``secret_name`` accessor.
     """
-    try:
-        name = value.secret_name
-    except AttributeError:
-        return None
-    return name if isinstance(name, str) else None
+    return getattr(value, "secret_name", None)
 
 
 def is_secret(value):
@@ -1609,7 +1603,7 @@ class ESPHomeDumper(yaml.SafeDumper):
         return node
 
     def represent_secret(self, value):
-        name = secret_name_of(value) or _SECRET_VALUES[str(value)]
+        name = is_secret(value)
         if _EMITTED_SECRET_NAMES is not None:
             _EMITTED_SECRET_NAMES.add(name)
         return self.represent_scalar(tag="!secret", value=name)
@@ -1721,7 +1715,7 @@ class ESPHomeDumper(yaml.SafeDumper):
         _LOGGER.warning(
             "%s value matches secret '%s'; written as !secret, dropping the %s tag",
             tag,
-            _SECRET_VALUES[str(value)],
+            is_secret(value),
             tag,
         )
         return self.represent_secret(value)

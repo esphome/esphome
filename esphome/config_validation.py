@@ -615,28 +615,22 @@ class SensitiveValidator:
         # idempotent; bool is an int subclass and must stay bool.
         if isinstance(validated, (Sensitive, bool)):
             return validated
-        # The inner validator returns a fresh scalar, so carry the per-field
-        # !secret name across the re-wrap; without it, secrets sharing a
-        # value collide in the value-keyed _SECRET_VALUES on dump.
-        secret_name = secret_name_of(value)
         if isinstance(validated, str):
             wrapped = SensitiveStr(validated)
-            wrapped.secret_name = secret_name
-            return wrapped
-        if isinstance(validated, int):
+        elif isinstance(validated, int):
             wrapped = (
-                SensitiveHexInt(validated)
-                if isinstance(validated, HexInt)
-                else SensitiveInt(validated)
-            )
-            wrapped.secret_name = secret_name
-            return wrapped
-        if isinstance(validated, Lambda):
+                SensitiveHexInt if isinstance(validated, HexInt) else SensitiveInt
+            )(validated)
+        elif isinstance(validated, Lambda):
             # Marked, not masked: the dumper keeps the lambda representer.
             wrapped = add_class_to_obj(validated, Sensitive)
-            wrapped.secret_name = secret_name
-            return wrapped
-        return validated
+        else:
+            return validated
+        # The inner validator returns a fresh value, so carry the per-field
+        # !secret name across the re-wrap; without it, secrets sharing a
+        # value collide in the value-keyed _SECRET_VALUES on dump.
+        wrapped.secret_name = secret_name_of(value)
+        return wrapped
 
     def __repr__(self) -> str:
         # Mirror the inner validator's repr so ``build_language_schema``'s
