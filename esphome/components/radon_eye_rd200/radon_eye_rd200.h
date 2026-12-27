@@ -15,15 +15,12 @@
 
 #ifdef USE_BLE_CLIENT_GATT_NODES
 
+// One of the two engine headers resolves per build.
+#include "esphome/components/ble_client/ble_client.h"
+#include "esphome/components/ble_client/ble_client_gatt.h"
 #include "esphome/components/ble_client/ble_client_node.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/core/component.h"
-
-#ifdef USE_ESP32
-#include "esphome/components/ble_client/ble_client.h"
-#else
-#include "esphome/components/ble_client/ble_client_gatt.h"
-#endif
 
 namespace esphome::radon_eye_rd200 {
 

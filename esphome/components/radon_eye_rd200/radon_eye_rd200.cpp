@@ -16,25 +16,23 @@ using ble_device_base::ESPBTUUID;
 // V1 (RD200 firmware < 2.0) exposes a vendor service; V2 (>= 2.0) moved to
 // Bluetooth-base (16-bit) UUIDs with a different command byte and payload
 // layout.
-static const char *const SERVICE_UUID_V1 = "00001523-1212-efde-1523-785feabcd123";
-static const char *const WRITE_CHARACTERISTIC_UUID_V1 = "00001524-1212-efde-1523-785feabcd123";
-static const char *const READ_CHARACTERISTIC_UUID_V1 = "00001525-1212-efde-1523-785feabcd123";
-static const uint8_t WRITE_COMMAND_V1 = 0x50;
+static constexpr const char *SERVICE_UUID_V1 = "00001523-1212-efde-1523-785feabcd123";
+static constexpr const char *WRITE_CHARACTERISTIC_UUID_V1 = "00001524-1212-efde-1523-785feabcd123";
+static constexpr const char *READ_CHARACTERISTIC_UUID_V1 = "00001525-1212-efde-1523-785feabcd123";
+static constexpr uint8_t WRITE_COMMAND_V1 = 0x50;
 
-static const uint16_t SERVICE_UUID_V2 = 0x1523;
-static const uint16_t WRITE_CHARACTERISTIC_UUID_V2 = 0x1524;
-static const uint16_t READ_CHARACTERISTIC_UUID_V2 = 0x1525;
-static const uint8_t WRITE_COMMAND_V2 = 0x40;
+static constexpr uint16_t SERVICE_UUID_V2 = 0x1523;
+static constexpr uint16_t WRITE_CHARACTERISTIC_UUID_V2 = 0x1524;
+static constexpr uint16_t READ_CHARACTERISTIC_UUID_V2 = 0x1525;
+static constexpr uint8_t WRITE_COMMAND_V2 = 0x40;
 
 // Minimum notification payload carrying all three measurements.
-static const uint16_t MESSAGE_MIN_LEN_V1 = 20;
-static const uint16_t MESSAGE_MIN_LEN_V2 = 68;
+static constexpr uint16_t MESSAGE_MIN_LEN_V1 = 20;
+static constexpr uint16_t MESSAGE_MIN_LEN_V2 = 68;
 
 RadonEyeRD200::RadonEyeRD200() : PollingComponent(10000) {}
 
 void RadonEyeRD200::update() {
-  if (this->parent()->connected())
-    return;
   if (!this->parent()->enabled) {
     ESP_LOGW(TAG, "Reconnecting to device");
     this->parent()->set_enabled(true);
@@ -101,7 +99,7 @@ void RadonEyeRD200::on_notify_state(uint16_t handle, bool enabled, int error) {
   if (!enabled) {
     return;
   }
-  static const uint8_t ENABLE_NOTIFY[2] = {0x01, 0x00};
+  static constexpr uint8_t ENABLE_NOTIFY[2] = {0x01, 0x00};
   if (this->parent()->write_descriptor(this->cccd_handle_, ENABLE_NOTIFY, sizeof(ENABLE_NOTIFY)) != 0) {
     this->parent()->set_enabled(false);
   }
