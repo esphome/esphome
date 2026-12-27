@@ -227,8 +227,10 @@ def test_duplicate_format_rejected(set_core_config: SetCoreConfigCallable) -> No
         )
 
 
-def test_old_keys_migrate_to_formats(set_core_config: SetCoreConfigCallable) -> None:
-    """Deprecated top-level sample_rate/bits_per_sample become a single formats entry."""
+def test_old_keys_migrate_to_formats(
+    set_core_config: SetCoreConfigCallable, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Deprecated top-level sample_rate/bits_per_sample become a single formats entry, with a warning."""
     set_core_config(PlatformFramework.ESP32_IDF)
 
     config = CONFIG_SCHEMA(
@@ -240,6 +242,7 @@ def test_old_keys_migrate_to_formats(set_core_config: SetCoreConfigCallable) -> 
     )
 
     assert config["formats"] == [{"sample_rate": 96000, "bits_per_sample": 24}]
+    assert "'sample_rate' and 'bits_per_sample' are deprecated" in caplog.text
 
 
 def test_both_formats_and_old_keys_rejected(

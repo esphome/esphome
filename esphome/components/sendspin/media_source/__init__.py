@@ -39,6 +39,10 @@ CODEOWNERS = ["@kahrendt"]
 
 CONF_STATIC_DELAY_ADJUSTABLE = "static_delay_adjustable"
 
+# Shared by the formats entries and the deprecated top-level keys
+_SAMPLE_RATE = cv.int_range(min=16000, max=192000)
+_BITS_PER_SAMPLE = cv.one_of(16, 24, int=True)
+
 
 SendspinMediaSource = sendspin_ns.class_(
     "SendspinMediaSource",
@@ -140,18 +144,14 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_FIXED_DELAY, default="0us"): cv.time_period_range(
                 cv.positive_time_period_microseconds, max="10000us"
             ),
-            cv.Optional(CONF_SAMPLE_RATE): cv.int_range(min=16000, max=192000),
-            cv.Optional(CONF_BITS_PER_SAMPLE): cv.one_of(16, 24, int=True),
+            cv.Optional(CONF_SAMPLE_RATE): _SAMPLE_RATE,
+            cv.Optional(CONF_BITS_PER_SAMPLE): _BITS_PER_SAMPLE,
             cv.Optional(CONF_FORMATS): cv.All(
                 cv.ensure_list(
                     cv.Schema(
                         {
-                            cv.Required(CONF_SAMPLE_RATE): cv.int_range(
-                                min=16000, max=192000
-                            ),
-                            cv.Required(CONF_BITS_PER_SAMPLE): cv.one_of(
-                                16, 24, int=True
-                            ),
+                            cv.Required(CONF_SAMPLE_RATE): _SAMPLE_RATE,
+                            cv.Required(CONF_BITS_PER_SAMPLE): _BITS_PER_SAMPLE,
                         }
                     )
                 ),
