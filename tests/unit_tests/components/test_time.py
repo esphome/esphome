@@ -144,6 +144,7 @@ def test_single_value() -> None:
         (validate_cron_seconds, "50-10/5", [0, 5, 10, 50, 55]),
         (validate_cron_seconds, "58-2/2", [0, 2, 58]),
         (validate_cron_seconds, "55-60/5", [55, 60]),
+        (validate_cron_seconds, "60-10/5", [0, 5, 10]),
     ],
 )
 def test_step_valid(

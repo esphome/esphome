@@ -173,8 +173,8 @@ def _parse_cron_part(
         if "-" in offset:
             # A range with a step, like 0-30/5
             values = _parse_cron_range(offset, min_value, max_value, special_mapping)
-            if values[0] > values[-1] and LEAP_SECOND in values[1:]:
-                # The leap second is not counted, so 50-10/5 gives 0, 5 and 10
+            if values[0] > values[-1] and LEAP_SECOND in values:
+                # The leap second is not counted, so 50-10/5 and 60-10/5 give 0, 5 and 10
                 values.remove(LEAP_SECOND)
         else:
             offset_n = min_value
