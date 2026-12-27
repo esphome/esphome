@@ -32,15 +32,19 @@ def test_hub_without_entities(generate_main: Callable[[str], str]) -> None:
     assert _slot_counts() == ["0"]
 
 
-@pytest.mark.parametrize(
-    ("slots", "valid"),
-    [(0, False), (1, True), (16, True), (17, False)],
-)
-def test_device_slot_limits(slots: int, valid: bool) -> None:
-    devices = [{CONF_NAME: f"USB Device {i + 1}"} for i in range(slots)]
-    schema = usb_devices_text_sensor.CONFIG_SCHEMA.schema[CONF_DEVICES]
-    if valid:
-        assert len(schema(devices)) == slots
-    else:
-        with pytest.raises(cv.Invalid):
-            schema(devices)
+def _devices(slots: int) -> list[dict[str, str]]:
+    return [{CONF_NAME: f"USB Device {i + 1}"} for i in range(slots)]
+
+
+DEVICES_SCHEMA = usb_devices_text_sensor.CONFIG_SCHEMA.schema[CONF_DEVICES]
+
+
+@pytest.mark.parametrize("slots", [1, 16])
+def test_device_slot_limits_accepted(slots: int) -> None:
+    assert len(DEVICES_SCHEMA(_devices(slots))) == slots
+
+
+@pytest.mark.parametrize("slots", [0, 17])
+def test_device_slot_limits_rejected(slots: int) -> None:
+    with pytest.raises(cv.Invalid):
+        DEVICES_SCHEMA(_devices(slots))
