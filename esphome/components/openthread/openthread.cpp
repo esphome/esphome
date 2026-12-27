@@ -6,6 +6,7 @@
 #include <openthread/cli.h>
 #include <openthread/instance.h>
 #include <openthread/ip6.h>
+#include <openthread/link.h>
 #include <openthread/logging.h>
 #include <openthread/netdata.h>
 #include <openthread/tasklet.h>
@@ -378,6 +379,90 @@ void OpenThreadComponent::on_factory_reset(void (*callback)()) {
 #endif
 }
 
+#if CONFIG_OPENTHREAD_MTD
+#ifdef ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT
+static constexpr uint32_t RESPONSE_POLL_ID = 0;
+// OpenThread's own period when it expects a response (DataPollSender::kFastPollPeriod)
+static constexpr uint32_t RESPONSE_POLL_PERIOD_MS = 188;
+// OpenThread's default number of fast polls (DataPollSender::kDefaultFastPolls)
+static constexpr uint8_t RESPONSE_POLL_COUNT = 8;
+static constexpr uint8_t RESPONSE_QUICK_FETCH_NONE = 0xFF;
+
+uint8_t OpenThreadComponent::register_response_quick_fetch(InstanceCallback<bool()> response_fetched) {
+  if (this->response_quick_fetches_.size() >= ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT) {
+    ESP_LOGE(TAG, "More response quick fetches registered than reserved");
+    return RESPONSE_QUICK_FETCH_NONE;
+  }
+  this->response_quick_fetches_.push_back(response_fetched);
+  return static_cast<uint8_t>(this->response_quick_fetches_.size() - 1);
+}
+
+// Like OpenThread's RequestFastPolls(): polls go on while any slot waits
+void OpenThreadComponent::start_response_quick_fetch(uint8_t slot) {
+  // A sleepy child hears what waits at its parent only when it polls; a short poll period needs no extra polls
+  if (slot >= this->response_quick_fetches_.size() || this->poll_period_ <= RESPONSE_POLL_PERIOD_MS)
+    return;
+  const bool polling = this->response_polls_waiting_ != 0;
+  this->response_polls_waiting_ |= 1u << slot;
+  // A request while polling only refills the count
+  this->remaining_response_polls_ = RESPONSE_POLL_COUNT;
+  if (!polling) {
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERY_VERBOSE
+    this->response_polls_sent_ = 0;
+#endif
+    this->schedule_response_poll_();
+  }
+}
+
+void OpenThreadComponent::stop_response_quick_fetch(uint8_t slot) {
+  if (slot >= this->response_quick_fetches_.size() || (this->response_polls_waiting_ & (1u << slot)) == 0)
+    return;
+  this->response_polls_waiting_ &= ~(1u << slot);
+  if (this->response_polls_waiting_ == 0)
+    this->stop_response_polls_();
+}
+
+void OpenThreadComponent::stop_response_polls_() {
+  this->cancel_timeout(RESPONSE_POLL_ID);
+  this->response_polls_waiting_ = 0;
+  this->remaining_response_polls_ = 0;
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERY_VERBOSE
+  ESP_LOGVV(TAG, "%u response polls sent", this->response_polls_sent_);
+#endif
+}
+
+// A timeout, since an interval starts at a random offset; like OpenThread, each poll is a full period after
+// the previous one
+void OpenThreadComponent::schedule_response_poll_() {
+  this->set_timeout(RESPONSE_POLL_ID, RESPONSE_POLL_PERIOD_MS, [this]() { this->send_response_poll_(); });
+}
+
+void OpenThreadComponent::send_response_poll_() {
+  for (size_t slot = 0; slot < this->response_quick_fetches_.size(); slot++) {
+    const auto &fetched = this->response_quick_fetches_[slot];
+    if ((this->response_polls_waiting_ & (1u << slot)) != 0 && fetched.is_set() && fetched.invoke())
+      this->response_polls_waiting_ &= ~(1u << slot);
+  }
+  if (this->response_polls_waiting_ == 0) {
+    this->stop_response_polls_();
+    return;
+  }
+  // A failure is logged by OpenThread, and the next poll or the poll period covers it. A busy lock skips this
+  // poll, but it still counts, so polling always ends.
+  if (auto lock = InstanceLock::try_acquire(0))
+    (void) otLinkSendDataRequest(lock.get_instance());
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERY_VERBOSE
+  this->response_polls_sent_++;
+#endif
+  if (--this->remaining_response_polls_ != 0) {
+    this->schedule_response_poll_();
+  } else {
+    this->stop_response_polls_();
+  }
+}
+#endif
+#endif
+
 void OpenThreadComponent::apply_poll_period(uint32_t poll_period) {
 #if CONFIG_OPENTHREAD_MTD
   // MAX_POLL_PERIOD in __init__.py; the schema cannot check lambda values
@@ -388,6 +473,11 @@ void OpenThreadComponent::apply_poll_period(uint32_t poll_period) {
     poll_period = MAX_POLL_PERIOD_MS;
   }
   this->set_poll_period(poll_period);
+#ifdef ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT
+  // A short poll period or rx-on needs no response polls, and OpenThread refuses a poll while rx-on
+  if (poll_period <= RESPONSE_POLL_PERIOD_MS && this->response_polls_waiting_ != 0)
+    this->stop_response_polls_();
+#endif
   if (!this->is_lock_initialized()) {
     // The action may run before the stack is up, e.g. from a restore mode; setup() applies the stored value.
     ESP_LOGD(TAG, "Not (yet) ready to apply");

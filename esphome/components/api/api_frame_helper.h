@@ -117,6 +117,9 @@ class APIFrameHelper {
   virtual APIError read_packet(ReadPacketBuffer *buffer) = 0;
   bool can_write_without_blocking() { return this->state_ == State::DATA && this->overflow_buf_.empty(); }
   int getpeername(struct sockaddr *addr, socklen_t *addrlen) { return socket_->getpeername(addr, addrlen); }
+#ifdef USE_API_RESPONSE_QUICK_FETCH
+  bool all_sent_acked() const { return this->socket_->all_sent_acked(); }
+#endif
   void close() {
     if (this->state_ == State::CLOSED)
       return;
