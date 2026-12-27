@@ -526,6 +526,7 @@
 #define USE_SWITCH
 #define USE_SWITCH_PREFERENCES
 #define USE_SWITCH_STORAGE
+#define USE_SX126X_CC1101_FRAMING
 #define USE_SX126X_PACKET_TRIGGER
 #define USE_SX127X_LONG_PACKET
 #define SX127X_LONG_PACKET_BUFFER_SIZE 1024
@@ -944,6 +945,7 @@
 // The high-speed USB port only exists on the ESP32-P4
 #ifdef USE_ESP32_VARIANT_ESP32P4
 #define USE_USB_HOST_FULL_SPEED_ONLY
+#define USE_USB_HOST_JTAG_PORT
 #endif
 // usb_host_uac supports only these variants
 #if defined(USE_ESP32_VARIANT_ESP32P4) || defined(USE_ESP32_VARIANT_ESP32S2) || defined(USE_ESP32_VARIANT_ESP32S3) || \
