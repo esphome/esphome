@@ -16,9 +16,9 @@ namespace esphome {
 
 /// Where an EventPool keeps its free list slots and its objects.
 enum class EventPoolStorage : uint8_t {
-  /// Objects from internal RAM, free list slots inside the pool.
+  /// Objects from RAMAllocator, free list slots inside the pool.
   EVENT_POOL_STORAGE_INLINE,
-  /// Objects from internal RAM, free list slot array from word_only_alloc().
+  /// Objects from RAMAllocator, free list slot array from word_only_alloc().
   EVENT_POOL_STORAGE_WORD_ONLY_SLOTS,
   /// Slot array and objects from the word-only heap. Objects are zeroed a word at a time when first created and
   /// never constructed, destroyed or given release(): a reused object keeps what its last user stored, so set every
@@ -41,7 +41,10 @@ enum class EventPoolStorage : uint8_t {
 //  - Avoids needing release() on the producer path after a failed push(),
 //    preserving the SPSC contract on the internal free list
 // @tparam STORAGE See EventPoolStorage. With word-only slots, check slots_allocated() (or warm()) before use.
-template<class T, uint8_t SIZE, EventPoolStorage STORAGE = EventPoolStorage::EVENT_POOL_STORAGE_INLINE>
+// @tparam RAM_FLAGS RAMAllocator flags for the objects; not used by EVENT_POOL_STORAGE_WORD_ONLY. The indices stay in
+// the pool itself, since the original ESP32 has no atomic operations in PSRAM.
+template<class T, uint8_t SIZE, EventPoolStorage STORAGE = EventPoolStorage::EVENT_POOL_STORAGE_INLINE,
+         uint8_t RAM_FLAGS = RAMAllocator<T>::ALLOC_INTERNAL>
 class EventPool {
   static constexpr bool HEAP_SLOTS = STORAGE != EventPoolStorage::EVENT_POOL_STORAGE_INLINE;
   static constexpr bool WORD_ONLY = STORAGE == EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY;
@@ -60,7 +63,7 @@ class EventPool {
     // In practice, this is typically ensured by destroying the pool only during
     // component shutdown when all producer/consumer threads have been stopped.
     T *event;
-    RAMAllocator<T> allocator(RAMAllocator<T>::ALLOC_INTERNAL);
+    RAMAllocator<T> allocator(RAM_FLAGS);
     while ((event = this->free_list_.pop()) != nullptr) {
       if constexpr (WORD_ONLY) {
         free(event);  // NOLINT(cppcoreguidelines-no-malloc)
@@ -146,8 +149,7 @@ class EventPool {
       if (event == nullptr)
         return nullptr;
     } else {
-      // Use internal RAM for better performance
-      RAMAllocator<T> allocator(RAMAllocator<T>::ALLOC_INTERNAL);
+      RAMAllocator<T> allocator(RAM_FLAGS);
       event = allocator.allocate(1);
       if (event == nullptr) {
         // Memory allocation failed

@@ -48,6 +48,12 @@ static constexpr EventPoolStorage BLE_EVENT_POOL_STORAGE = BLE_QUEUE_HEAP_SLOTS
                                                                ? EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY_SLOTS
                                                                : EventPoolStorage::EVENT_POOL_STORAGE_INLINE;
 #endif
+#ifdef USE_PSRAM
+// Up to 8 KB of events, filled by the Bluetooth task and never by an interrupt; internal RAM if PSRAM has no room
+static constexpr uint8_t BLE_EVENT_POOL_RAM = RAMAllocator<PooledBLEEvent>::NONE;
+#else
+static constexpr uint8_t BLE_EVENT_POOL_RAM = RAMAllocator<PooledBLEEvent>::ALLOC_INTERNAL;
+#endif
 // Handlers can be slower than the stack refills the queue (VERY_VERBOSE UART logs, heavy GATT traffic)
 static constexpr uint8_t MAX_EVENTS_PER_LOOP = 32;
 // Loop passes that empty a full queue
@@ -280,7 +286,8 @@ class ESP32BLE final : public Component {
   //  1. Prevents leaking a pool slot (the Nth allocate succeeds but push fails)
   //  2. Avoids needing release() on the producer path after a failed push(),
   //     preserving the SPSC contract on the pool's internal free list
-  esphome::EventPool<PooledBLEEvent, MAX_BLE_QUEUE_SIZE - 1, BLE_EVENT_POOL_STORAGE> ble_event_pool_;
+  esphome::EventPool<PooledBLEEvent, MAX_BLE_QUEUE_SIZE - 1, BLE_EVENT_POOL_STORAGE, BLE_EVENT_POOL_RAM>
+      ble_event_pool_;
 
   // 4-byte aligned members
 #ifdef USE_ESP32_BLE_ADVERTISING
