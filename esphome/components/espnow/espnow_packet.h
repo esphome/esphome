@@ -34,25 +34,25 @@ static_assert(ESPNOW_MAX_DATA_LEN <= ESP_NOW_MAX_DATA_LEN,
               "espnow max_payload_size beyond 250 bytes requires an ESP-IDF with ESP-NOW v2 support (5.4+)");
 #endif
 
-/// Holds the record but is used like a pointer to it, so an action that waits keeps its own packet's values.
-/// Only rssi and timestamp are set, the rest is zero.
-class ESPNowRxCtrl {
- public:
-  ESPNowRxCtrl(const WifiPacketRxControl &received) {
-    this->value_.rssi = received.rssi;
-    this->value_.timestamp = received.timestamp;
-  }
-  rx_ctrl_t *operator->() const { return &this->value_; }
-  operator rx_ctrl_t *() const { return &this->value_; }
-
- protected:
-  mutable rx_ctrl_t value_{};  // Mutable, as a pointer member of a const info would allow
-};
-
 struct ESPNowRecvInfo {
   uint8_t src_addr[ESP_NOW_ETH_ALEN]; /**< Source address of ESPNOW packet */
   uint8_t des_addr[ESP_NOW_ETH_ALEN]; /**< Destination address of ESPNOW packet */
-  ESPNowRxCtrl rx_ctrl;               /**< Rx control info of ESPNOW packet */
+  rx_ctrl_t *rx_ctrl{&this->record_}; /**< Rx control info of ESPNOW packet; only rssi and timestamp are set */
+
+  ESPNowRecvInfo() = default;
+  /// A copy has its own record, so an action that waits keeps its packet's values.
+  ESPNowRecvInfo(const ESPNowRecvInfo &other) { *this = other; }
+  ESPNowRecvInfo &operator=(const ESPNowRecvInfo &other) {
+    if (this != &other) {
+      memcpy(this->src_addr, other.src_addr, ESP_NOW_ETH_ALEN);
+      memcpy(this->des_addr, other.des_addr, ESP_NOW_ETH_ALEN);
+      this->record_ = other.record_;
+    }
+    return *this;
+  }
+
+ protected:
+  rx_ctrl_t record_{};
 };
 
 using send_callback_t = std::function<void(esp_err_t)>;
@@ -114,9 +114,11 @@ class ESPNowPacket {
   esp_now_packet_type_t type() const { return this->type_; }
   ESPNowRecvInfo get_receive_info() const {
     const auto &receive = this->packet_.receive;
-    ESPNowRecvInfo info{.src_addr = {}, .des_addr = {}, .rx_ctrl = receive.rx_ctrl};
+    ESPNowRecvInfo info;
     memcpy(info.src_addr, receive.src_addr, ESP_NOW_ETH_ALEN);
     memcpy(info.des_addr, receive.des_addr, ESP_NOW_ETH_ALEN);
+    info.rx_ctrl->rssi = receive.rx_ctrl.rssi;
+    info.rx_ctrl->timestamp = receive.rx_ctrl.timestamp;
     return info;
   }
 };
