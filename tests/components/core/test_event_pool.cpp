@@ -289,9 +289,7 @@ TYPED_TEST(EventPoolLifecycle, ConstructsOnceReleasesEachReturnDestroysAtTheEnd)
 template<EventPoolStorage STORAGE, uint8_t... FLAGS> int flags_used() {
   esphome::EventPool<FlagsItem, 2, STORAGE, FLAGS...> pool;
   last_ram_flags = -1;
-  FlagsItem *item = pool.allocate();
-  EXPECT_NE(item, nullptr);
-  pool.release(item);
+  EXPECT_TRUE(pool.warm());
   return last_ram_flags;
 }
 
