@@ -222,7 +222,7 @@ class MipiSpi : public display::Display,
 
 #ifdef USE_MIPI_SPI_POWER_MODE
   void apply_power_mode_() {
-    if (!this->is_ready() || this->power_mode_pending_ || this->power_mode_ == this->requested_power_mode_)
+    if (this->power_mode_pending_ || this->power_mode_ == this->requested_power_mode_)
       return;
 
     uint8_t command;
