@@ -1,4 +1,5 @@
+packages:
+  espnow: !include common.yaml
+
 psram:
   mode: octal
-
-<<: !include common.yaml
