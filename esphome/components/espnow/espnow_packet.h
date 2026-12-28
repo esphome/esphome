@@ -37,7 +37,7 @@ static_assert(ESPNOW_MAX_DATA_LEN <= ESP_NOW_MAX_DATA_LEN,
 struct ESPNowRecvInfo {
   uint8_t src_addr[ESP_NOW_ETH_ALEN]; /**< Source address of ESPNOW packet */
   uint8_t des_addr[ESP_NOW_ETH_ALEN]; /**< Destination address of ESPNOW packet */
-  rx_ctrl_t *rx_ctrl;                 /**< Rx control info of ESPNOW packet */
+  rx_ctrl_t *rx_ctrl;                 /**< Rx control info of ESPNOW packet; only rssi and timestamp are set */
 };
 
 using send_callback_t = std::function<void(esp_err_t)>;
@@ -65,7 +65,6 @@ class ESPNowPacket {
 
     this->packet_.receive.rx_ctrl.rssi = rssi;
     this->packet_.receive.rx_ctrl.timestamp = timestamp;
-    this->packet_.receive.info.rx_ctrl = reinterpret_cast<rx_ctrl_t *>(&this->packet_.receive.rx_ctrl);
   }
 
   void load_sent_data(const uint8_t *mac_addr, esp_now_send_status_t status) {
@@ -97,7 +96,15 @@ class ESPNowPacket {
   esp_now_packet_type_t type_;
 
   esp_now_packet_type_t type() const { return this->type_; }
-  const ESPNowRecvInfo &get_receive_info() const { return this->packet_.receive.info; }
+  /// Fills `rx_ctrl`, which the returned info points to: only rssi and timestamp are kept, the rest is zero.
+  ESPNowRecvInfo get_receive_info(rx_ctrl_t &rx_ctrl) const {
+    rx_ctrl = {};
+    rx_ctrl.rssi = this->packet_.receive.rx_ctrl.rssi;
+    rx_ctrl.timestamp = this->packet_.receive.rx_ctrl.timestamp;
+    ESPNowRecvInfo info = this->packet_.receive.info;
+    info.rx_ctrl = &rx_ctrl;
+    return info;
+  }
 };
 
 class ESPNowSendPacket {
