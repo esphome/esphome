@@ -110,8 +110,8 @@ size_t RingBuffer::write_without_replacement(const void *data, size_t len, TickT
     const TickType_t elapsed = xTaskGetTickCount() - start;
     const TickType_t remaining = elapsed < ticks_to_wait ? ticks_to_wait - elapsed : 0;
     if (!xRingbufferSend(this->handle_(), bytes + written, chunk, remaining)) {
-      // Couldn't fit the chunk, write what will fit
-      const size_t free = std::min(this->free(), chunk);
+      // Couldn't fit the chunk, write what will fit in whole frames
+      const size_t free = std::min(this->free(), chunk) / WRITE_ALIGNMENT * WRITE_ALIGNMENT;
       if (free > 0 && xRingbufferSend(this->handle_(), bytes + written, free, 0))
         written += free;
       break;

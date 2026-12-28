@@ -69,7 +69,7 @@ class RingBuffer {
    * the function will wait up to `ticks_to_wait` FreeRTOS ticks before writing as much as possible.
    * With partial writes enabled, the data is sent in chunks of at most MAX_SEND_CHUNK bytes (and at most the
    * capacity), because ESP-IDF copies each send with interrupts off. All chunks share the one wait; once it runs
-   * out, what fits of the current chunk is written.
+   * out, what fits of the current chunk is written, rounded down to a multiple of WRITE_ALIGNMENT bytes.
    *
    * @param data Pointer to data for writing
    * @param len Number of bytes to write
@@ -114,6 +114,10 @@ class RingBuffer {
   /// Largest single send. ESP-IDF copies it with interrupts off. It must be a whole number of 2, 3, 4, 6 and
   /// 8-byte frames: readers count partial writes in whole frames, so a cut frame drifts their timing.
   static constexpr size_t MAX_SEND_CHUNK = 3840;
+  /// A partial write that runs out of time stops at a multiple of this, a whole number of 1 to 4, 6, 8 and
+  /// 12-byte frames, for the same reason.
+  static constexpr size_t WRITE_ALIGNMENT = 24;
+  static_assert(MAX_SEND_CHUNK % WRITE_ALIGNMENT == 0, "a full chunk must also be whole frames");
 
   static std::unique_ptr<RingBuffer> create(size_t len, MemoryPreference preference = MemoryPreference::EXTERNAL_FIRST);
 
