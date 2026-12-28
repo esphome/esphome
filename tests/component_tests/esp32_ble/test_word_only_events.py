@@ -19,7 +19,7 @@ GATE = "USE_ESP32_BLE_WORD_ONLY_EVENTS"
     [
         # 87 events with the heap block header; the queue's two slot arrays are reserved
         pytest.param("esp32", "", 88, {GATE: 87 * 88}, 2 * (352 + 4), id="esp32"),
-        # With PSRAM the events stay put, but the longer queue's slot arrays are still word-only
+        # With PSRAM the events go to PSRAM, but the longer queue's slot arrays are still word-only
         pytest.param("esp32", "psram:\n", 100, {}, 2 * (400 + 4), id="esp32_psram"),
         # Other variants have no word-only heap
         pytest.param("esp32s3", "", 88, {}, 0, id="esp32s3"),
