@@ -33,7 +33,7 @@ TEST(HostUartPortError, FailingPortIsLoggedOncePerInterval) {
   const std::string log = ::testing::internal::GetCapturedStdout();
   logger::global_logger->set_baud_rate(baud_rate);
 
-  EXPECT_EQ(count_of(log, "Port error"), 1u) << log;
+  EXPECT_EQ(count_of(log, "Port /dev/null error"), 1u) << log;
 }
 
 }  // namespace esphome::uart::testing

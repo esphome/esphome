@@ -316,7 +316,7 @@ void HostUartComponent::update_error_(const std::string &error) {
     this->first_error_ = error;
   }
   if (this->error_log_.allow(App.get_loop_component_start_time())) {
-    ESP_LOGE(TAG, "Port error: %s", error.c_str());
+    ESP_LOGE(TAG, "Port %s error: %s", this->port_name_.c_str(), error.c_str());
   }
 }
 
