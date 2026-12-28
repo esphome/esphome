@@ -1,0 +1,43 @@
+# ESP32-P4 base: UART0 is the logger, so UART1-4 come first and the LP UART is the fifth entry (port 5).
+# Set name and step (lpt::step(id(lp), id(hp)) or lpt::retest(id(lp))).
+esphome:
+  name: ${name}
+  includes:
+    - lpt.hpp
+    - retest.hpp
+esp32:
+  variant: esp32p4
+  board: esp32-p4-evboard
+  engineering_sample: true
+  framework:
+    type: esp-idf
+logger:
+  hardware_uart: UART0
+  level: DEBUG
+interval:
+  - interval: 3s
+    startup_delay: 8s
+    then:
+      - lambda: |-
+          static bool more = true;
+          if (more) more = ${step};
+uart:
+  - id: hp
+    tx_pin: 20
+    rx_pin: 21
+    baud_rate: 115200
+    rx_buffer_size: 2048
+  - id: hp2
+    tx_pin: 22
+    baud_rate: 9600
+  - id: hp3
+    tx_pin: 23
+    baud_rate: 9600
+  - id: hp4
+    tx_pin: 32
+    baud_rate: 9600
+  - id: lp
+    tx_pin: 14
+    rx_pin: 15
+    baud_rate: 115200
+    rx_buffer_size: 2048

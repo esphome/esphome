@@ -200,21 +200,20 @@ def _parse_platform_version(value: Any) -> str:
 
 # The default/recommended arduino framework version
 #  - https://github.com/earlephilhower/arduino-pico/releases
-RECOMMENDED_ARDUINO_FRAMEWORK_VERSION = cv.Version(6, 1, 1)
+RECOMMENDED_ARDUINO_FRAMEWORK_VERSION = cv.Version(6, 5, 0)
 
 # The raspberrypi platform version to use for arduino frameworks
 #  - https://github.com/maxgerhardt/platform-raspberrypi/tags
-# develop-branch commit carrying the arduino-pico 6.1.0 update; it predates
-# 6.1.1, so the boards that release adds have no board JSON on it yet; replace
-# with a release tag when one is cut
-RECOMMENDED_ARDUINO_PLATFORM_VERSION = "5d4561a05e3b212660ac6fdd3fbfb328d1988aa1"
+# develop-branch commit whose board JSON matches arduino-pico 6.5.0 (CYW43 pin
+# flags, RP2040 at 200 MHz); replace with a release tag when one is cut
+RECOMMENDED_ARDUINO_PLATFORM_VERSION = "b106a2793bfc7d17ad6914f17bc8c8e2ddafb723"
 
 
 def _arduino_check_versions(value: ConfigType) -> ConfigType:
     value = value.copy()
     lookups = {
-        "dev": (cv.Version(6, 1, 1), "https://github.com/earlephilhower/arduino-pico"),
-        "latest": (cv.Version(6, 1, 1), None),
+        "dev": (cv.Version(6, 5, 0), "https://github.com/earlephilhower/arduino-pico"),
+        "latest": (cv.Version(6, 5, 0), None),
         "recommended": (RECOMMENDED_ARDUINO_FRAMEWORK_VERSION, None),
     }
 
@@ -307,9 +306,8 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Optional(CONF_VARIANT): cv.one_of(*VARIANTS, upper=True),
             cv.Optional(CONF_FRAMEWORK, default={}): ARDUINO_FRAMEWORK_SCHEMA,
-            cv.Optional(CONF_WATCHDOG_TIMEOUT, default="8388ms"): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(max=cv.TimePeriod(milliseconds=8388)),
+            cv.Optional(CONF_WATCHDOG_TIMEOUT, default="8388ms"): cv.time_period_range(
+                cv.positive_time_period_milliseconds, max="8388ms"
             ),
             cv.Optional(CONF_ENABLE_FULL_PRINTF, default=False): cv.boolean,
         }
@@ -325,6 +323,7 @@ CONFIG_SCHEMA = cv.All(
 @coroutine_with_priority(CoroPriority.PLATFORM)
 async def to_code(config: ConfigType) -> None:
     cg.add(rp2_ns.setup_preferences())
+    cg.add_define("USE_PREFERENCE_SLOT_SEARCH")
 
     # Allow LDF to properly discover dependency including those in preprocessor
     # conditionals
@@ -340,6 +339,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_NATIVE_64BIT_TIME")
     cg.set_cpp_standard("gnu++20")
     cg.add_define("ESPHOME_BOARD", config[CONF_BOARD])
+    cg.add_define("ESPHOME_MANUFACTURER", "Raspberry Pi")
     variant = config[CONF_VARIANT]
     cg.add_build_flag(f"-DUSE_RP2040_VARIANT_{variant}")
     cg.add_define("ESPHOME_VARIANT", VARIANT_FRIENDLY[variant])
@@ -374,6 +374,10 @@ async def to_code(config: ConfigType) -> None:
         for symbol in ("vprintf", "printf", "fprintf"):
             cg.add_build_flag(f"-Wl,--wrap={symbol}")
 
+    # strftime() and mktime() reload TZ, and newlib's parser links the scanf engine.
+    # ESPHome never sets TZ, so the reload is skipped. See tzset_stubs.cpp.
+    cg.add_build_flag("-Wl,--wrap=_tzset_unlocked")
+
     cg.add_platformio_option("board_build.core", "earlephilhower")
     # In testing mode, use all flash for sketch to allow linking grouped component tests.
     # Real RP2040 hardware uses 1MB filesystem + 1MB sketch, but CI tests may combine
@@ -382,7 +386,7 @@ async def to_code(config: ConfigType) -> None:
         "board_build.filesystem_size", "0m" if CORE.testing_mode else "1m"
     )
 
-    ver: cv.Version = CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION]
+    ver = CORE.framework_version
     cg.add_define(
         "USE_ARDUINO_VERSION_CODE",
         cg.RawExpression(f"VERSION_CODE({ver.major}, {ver.minor}, {ver.patch})"),

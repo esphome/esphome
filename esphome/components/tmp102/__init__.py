@@ -8,7 +8,7 @@ import esphome.codegen as cg
 from esphome.components import i2c, sensor
 from esphome.components.const import CONF_CONVERSION_RATE
 import esphome.config_validation as cv
-from esphome.core import CORE
+from esphome.core import core_data_accessor
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -54,10 +54,7 @@ class TMP102Data:
     number_parents: dict[str, bool] = field(default_factory=dict)
 
 
-def _get_data() -> TMP102Data:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = TMP102Data()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, TMP102Data)
 
 
 def add_number_parent(parent_id: object, extended: bool) -> None:

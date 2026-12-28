@@ -1,4 +1,9 @@
 #include "web_server_base.h"
+
+#include <cstring>
+
+#include "esphome/core/helpers.h"
+
 #if defined(USE_NETWORK) && !defined(USE_ZEPHYR) && !defined(USE_HOST)
 
 namespace esphome::web_server_base {
@@ -25,10 +30,15 @@ static bool __attribute__((noinline)) is_request_origin_allowed(AsyncWebServerRe
     host_len = 0;
   return is_origin_allowed(origin, origin_len, host, host_len, allowed);
 #else
-  const AsyncWebHeader *origin = request->getHeader("Origin");
+  // Names copied to the stack: the library's flash-string lookup copies them to the heap instead
+  static constexpr char ORIGIN[] PROGMEM = "Origin";
+  static constexpr char HOST[] PROGMEM = "Host";
+  char name[sizeof(ORIGIN)];
+  static_assert(sizeof(HOST) <= sizeof(name));
+  const AsyncWebHeader *origin = request->getHeader(ESPHOME_strncpy_P(name, ORIGIN, sizeof(name)));
   if (origin == nullptr)
     return true;
-  const AsyncWebHeader *host = request->getHeader("Host");
+  const AsyncWebHeader *host = request->getHeader(ESPHOME_strncpy_P(name, HOST, sizeof(name)));
   return is_origin_allowed(origin->value().c_str(), origin->value().length(),
                            host != nullptr ? host->value().c_str() : nullptr,
                            host != nullptr ? host->value().length() : 0, allowed);
@@ -48,15 +58,32 @@ bool GuardMiddlewareHandler::check_auth_(AsyncWebServerRequest *request) {
 #if USE_ESP32 || defined(USE_WEBSERVER_AUTH_DIGEST)
   bool success = request->authenticate(credentials.username, credentials.password);
 #else
-  bool success = request->authenticate(credentials.basic_auth_hash);
+  // Checked here, not with the library's authenticate()/requestAuthentication(): those also link its
+  // Digest code, since the scheme is only known at run time there
+  const String &challenge = request->authChallenge();
+  const size_t hash_len = strlen(credentials.basic_auth_hash);
+  const bool success = request->authType() == AsyncAuthType::AUTH_BASIC && challenge.length() == hash_len &&
+                       constant_time_equals(reinterpret_cast<const uint8_t *>(challenge.c_str()),
+                                            reinterpret_cast<const uint8_t *>(credentials.basic_auth_hash), hash_len);
 #endif
   if (!success) {
 #if USE_ESP32
     request->requestAuthentication();
-#elif defined(USE_WEBSERVER_AUTH_DIGEST)
+#else
+    // Every upload or body chunk is checked; the first rejection already answered.
+    if (request->isSent())
+      return false;
+    // ESPAsyncWebServer holds a response until the whole body has arrived, so a rejected upload
+    // would be read to the end first. A paused request sends its response at once.
+    request->pause();
+#ifdef USE_WEBSERVER_AUTH_DIGEST
     request->requestAuthentication(nullptr, true);
 #else
-    request->requestAuthentication(nullptr, false);
+    // The challenge the library sent, with the strings kept in flash on ESP8266
+    AsyncWebServerResponse *response = request->beginResponse(401);
+    response->addHeader(String(F("WWW-Authenticate")), String(F("Basic realm=\"Login Required\"")));
+    request->send(response);
+#endif
 #endif
   }
   return success;
@@ -122,10 +149,32 @@ void WebServerBase::add_handler(AsyncWebHandler *handler) {
 }
 
 void WebServerBase::add_handler_without_auth(AsyncWebHandler *handler) {
-  this->handlers_.push_back(handler);
-  if (this->server_ != nullptr) {
-    this->server_->addHandler(handler);
+  if (this->server_ == nullptr) {
+#ifdef USE_WEBSERVER_BASE_PENDING_HANDLER
+    if (this->pending_handler_ == nullptr) {
+      this->pending_handler_ = handler;
+      return;
+    }
+#endif
+    // Nowhere for it to wait: create the server now, after the waiting handler to keep the order
+    this->create_server_();
   }
+  this->server_->addHandler(handler);
+}
+
+void WebServerBase::create_server_() {
+  this->server_ = new AsyncWebServer(this->port_);
+#if defined(USE_ESP32) && defined(USE_WEBSERVER_SSL)
+  this->server_->set_ssl_credentials(this->ssl_certificate_, this->ssl_private_key_);
+#endif
+  // All content is controlled and created by user - so allowing all origins is fine here.
+  // NOTE: Currently 1 header. If more are added, update in __init__.py:
+  //   cg.add_define("WEB_SERVER_DEFAULT_HEADERS_COUNT", 1)
+  DefaultHeaders::Instance().addHeader(ESPHOME_F("Access-Control-Allow-Origin"), ESPHOME_F("*"));
+#ifdef USE_WEBSERVER_BASE_PENDING_HANDLER
+  if (this->pending_handler_ != nullptr)
+    this->server_->addHandler(this->pending_handler_);
+#endif
 }
 
 }  // namespace esphome::web_server_base

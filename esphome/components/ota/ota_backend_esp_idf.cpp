@@ -6,6 +6,7 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/log.h"
 
+#include <esp_idf_version.h>
 #include <esp_ota_ops.h>
 #include <sdkconfig.h>
 #include <spi_flash_mmap.h>
@@ -62,32 +63,26 @@ OTAResponseTypes IDFOTABackend::begin(size_t image_size, ota::OTAType ota_type) 
     return OTA_RESPONSE_ERROR_NO_UPDATE_PARTITION;
   }
 
-  // Both lazy-erase paths below replace esp_ota_begin()'s blocking full erase.
+  // esp_ota_resume() plus erase_ahead_() replaces esp_ota_begin()'s blocking full erase.
   // Size check replaces the one that erase performed (0 = unknown size,
   // e.g. web_server uploads).
   if (image_size != 0 && image_size > this->partition_->size) {
     return OTA_RESPONSE_ERROR_ESP32_NOT_ENOUGH_SPACE;
   }
   this->written_ = 0;
-  esp_err_t err;
-#ifdef USE_OTA_BLOCK_ERASE_AHEAD
   this->erased_end_ = 0;
   // Unlike esp_ota_begin(), esp_ota_resume() does not reject a running app in
   // ESP_OTA_IMG_PENDING_VERIFY; that state is unreachable here because the app
   // was marked valid at boot (esp32/hal.cpp) or just above under USE_OTA_ROLLBACK.
-  // erase_size 0 (!= OTA_WITH_SEQUENTIAL_WRITES) means no erase; erase_ahead_() handles it
-  err = esp_ota_resume(this->partition_, 0, 0, &this->update_handle_);
+  // erase_size 0 means no erase; erase_ahead_() erases as the data arrives
+  esp_err_t err = esp_ota_resume(this->partition_, 0, 0, &this->update_handle_);
 #if (defined(CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE) || defined(CONFIG_BOOTLOADER_APP_ROLLBACK)) && \
     ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 0)
   // esp_ota_begin() does this on IDF 5.5+; esp_ota_resume() does not. Prevents
-  // booting a half-written slot after a crash mid-OTA. Not available on the
-  // 5.3.3/5.4.2 backports, whose esp_ota_begin() did not invalidate either.
+  // booting a half-written slot after a crash mid-OTA.
   if (err == ESP_OK) {
     esp_ota_invalidate_inactive_ota_data_slot();
   }
-#endif
-#else
-  err = esp_ota_begin(this->partition_, OTA_WITH_SEQUENTIAL_WRITES, &this->update_handle_);
 #endif
 
   if (err != ESP_OK) {
@@ -140,12 +135,10 @@ OTAResponseTypes IDFOTABackend::write(uint8_t *data, size_t len) {
   if (this->written_ + len > this->partition_->size) {
     return OTA_RESPONSE_ERROR_ESP32_NOT_ENOUGH_SPACE;
   }
-#ifdef USE_OTA_BLOCK_ERASE_AHEAD
   OTAResponseTypes erase_result = this->erase_ahead_(len);
   if (erase_result != OTA_RESPONSE_OK) {
     return erase_result;
   }
-#endif
   esp_err_t err = esp_ota_write(this->update_handle_, data, len);
   this->md5_.add(data, len);
   if (err != ESP_OK) {
@@ -153,7 +146,7 @@ OTAResponseTypes IDFOTABackend::write(uint8_t *data, size_t len) {
     if (err == ESP_ERR_OTA_VALIDATE_FAILED) {
       return OTA_RESPONSE_ERROR_MAGIC;
     } else if (err == ESP_ERR_INVALID_SIZE) {
-      // Sequential-writes fallback: IDF's lazy erase reports overflow here
+      // Writing past the end of the partition
       return OTA_RESPONSE_ERROR_ESP32_NOT_ENOUGH_SPACE;
     } else if (err == ESP_ERR_FLASH_OP_TIMEOUT || err == ESP_ERR_FLASH_OP_FAIL) {
       return OTA_RESPONSE_ERROR_WRITING_FLASH;
@@ -164,7 +157,6 @@ OTAResponseTypes IDFOTABackend::write(uint8_t *data, size_t len) {
   return OTA_RESPONSE_OK;
 }
 
-#ifdef USE_OTA_BLOCK_ERASE_AHEAD
 OTAResponseTypes IDFOTABackend::erase_ahead_(size_t len) {
   const size_t end = this->written_ + len;
   if (this->erased_end_ >= end) {
@@ -184,7 +176,6 @@ OTAResponseTypes IDFOTABackend::erase_ahead_(size_t len) {
   this->erased_end_ = erase_to;
   return OTA_RESPONSE_OK;
 }
-#endif
 
 OTAResponseTypes IDFOTABackend::end() {
   if (this->md5_set_) {
@@ -280,9 +271,7 @@ void IDFOTABackend::abort() {
   esp_ota_abort(this->update_handle_);
   this->update_handle_ = 0;
   this->written_ = 0;
-#ifdef USE_OTA_BLOCK_ERASE_AHEAD
   this->erased_end_ = 0;
-#endif
 }
 
 }  // namespace esphome::ota

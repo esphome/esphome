@@ -1,4 +1,5 @@
 import esphome.codegen as cg
+from esphome.components.logger import request_log_listener
 from tests.testing_helpers import ComponentManifestOverride
 
 
@@ -11,6 +12,10 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
 
     async def to_code_testing(config):
         cg.add_define("USE_SERIAL_PROXY")
-        cg.add_define("SERIAL_PROXY_COUNT", 0)
+        # The port hold and the tap it silences, for the hold tests
+        cg.add_define("USE_SERIAL_PROXY_HOLD")
+        cg.add_define("USE_SERIAL_PROXY_TAP")
+        # A hold test subscribes a client from a log callback
+        request_log_listener()
 
     manifest.to_code = to_code_testing

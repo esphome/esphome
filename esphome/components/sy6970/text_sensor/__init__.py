@@ -7,9 +7,9 @@ from .. import (
     BUS_STATUS,
     CHARGE_STATUS,
     CONF_SY6970_ID,
+    DATA_PUBLISHER,
     REGISTERS,
     SY6970Component,
-    publish_children,
     sy6970_ns,
 )
 
@@ -32,7 +32,7 @@ CONFIG_SCHEMA = cv.Schema(
 def _status_string(table: str, index: cg.MockObj) -> cg.MockObj:
     """The string at ``index`` in the hub's PROGMEM_STRING_TABLE ``table``."""
     strings = sy6970_ns.namespace(table)
-    return strings.get_progmem_str(index, strings.LAST_INDEX)
+    return strings.get_progmem_str(index)
 
 
 STATES = {
@@ -47,4 +47,6 @@ STATES = {
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_SY6970_ID])
 
-    await publish_children(hub, text_sensor.sub_text_sensors(config), STATES)
+    await DATA_PUBLISHER.publish_children(
+        hub, text_sensor.sub_text_sensors(config), STATES
+    )

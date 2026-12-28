@@ -136,7 +136,7 @@ TEST(VevorDtxTest, PublishesDecodedValues) {
   hub.set_humidity_sensor(&humidity);
   hub.set_wind_speed_sensor(&wind_speed);
   hub.set_wind_gust_sensor(&wind_gust);
-  hub.set_wind_direction_sensor(&wind_direction);
+  hub.set_wind_direction_degrees_sensor(&wind_direction);
   hub.set_rain_sensor(&rain);
   hub.set_uv_index_sensor(&uv_index);
   hub.set_illuminance_sensor(&illuminance);

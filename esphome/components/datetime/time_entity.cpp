@@ -33,23 +33,16 @@ void TimeEntity::publish_state() {
 #endif
 }
 
-void TimeCall::validate_() {
-  if (this->hour_.has_value() && this->hour_ > 23) {
-    ESP_LOGE(TAG, "Hour must be between 0 and 23");
-    this->hour_.reset();
-  }
-  if (this->minute_.has_value() && this->minute_ > 59) {
-    ESP_LOGE(TAG, "Minute must be between 0 and 59");
-    this->minute_.reset();
-  }
-  if (this->second_.has_value() && this->second_ > 59) {
-    ESP_LOGE(TAG, "Second must be between 0 and 59");
-    this->second_.reset();
-  }
+bool TimeCall::validate_() {
+  // Nothing set, for example a string that did not parse
+  if (!this->hour_.has_value() && !this->minute_.has_value() && !this->second_.has_value())
+    return false;
+  return validate_time(this->hour_, this->minute_, this->second_);
 }
 
 void TimeCall::perform() {
-  this->validate_();
+  if (!this->validate_())
+    return;
   ESP_LOGV(TAG, "'%s' - Setting", LOG_STR_ARG(this->parent_->get_log_name()));
   if (this->hour_.has_value()) {
     ESP_LOGV(TAG, " Hour: %d", *this->hour_);
@@ -98,7 +91,7 @@ void TimeEntityRestoreState::apply(TimeEntity *time) {
 static const int MAX_TIMESTAMP_DRIFT = 900;  // how far can the clock drift before we consider
                                              // there has been a drastic time synchronization
 
-void OnTimeTrigger::loop() {
+void OnTimeBase::loop() {
   if (!this->parent_->has_state()) {
     return;
   }
@@ -126,7 +119,7 @@ void OnTimeTrigger::loop() {
         break;
 
       if (this->matches_(*this->last_check_)) {
-        this->trigger();
+        this->fire();
         break;
       }
     }
@@ -139,10 +132,10 @@ void OnTimeTrigger::loop() {
   }
 
   if (this->matches_(time))
-    this->trigger();
+    this->fire();
 }
 
-bool OnTimeTrigger::matches_(const ESPTime &time) const {
+bool OnTimeBase::matches_(const ESPTime &time) const {
   return time.is_valid() && time.hour == this->parent_->hour && time.minute == this->parent_->minute &&
          time.second == this->parent_->second;
 }

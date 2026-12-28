@@ -15,9 +15,9 @@ using namespace esphome::select;
 MQTTSelectComponent::MQTTSelectComponent(Select *select) : select_(select) {}
 
 void MQTTSelectComponent::setup() {
-  this->subscribe(this->command_topic_source_(), [this](const std::string &topic, const std::string &state) {
+  this->subscribe(this->command_topic_source_(), [this](StringRef topic, StringRef state) {
     auto call = this->select_->make_call();
-    call.set_option(state);
+    call.set_option(state.c_str(), state.size());
     call.perform();
   });
   this->select_->add_on_state_callback([this](size_t index) { this->publish_state(this->select_->option_at(index)); });

@@ -44,6 +44,8 @@ inline BaseType_t xQueuePeek(QueueHandle_t queue, void *item, TickType_t /*ticks
   return pdTRUE;
 }
 
+inline UBaseType_t uxQueueMessagesWaiting(QueueHandle_t queue) { return queue->items.size(); }
+
 inline BaseType_t xQueueReceive(QueueHandle_t queue, void *item, TickType_t ticks) {
   if (xQueuePeek(queue, item, ticks) != pdTRUE)
     return pdFALSE;

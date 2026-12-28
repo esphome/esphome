@@ -51,12 +51,12 @@ class RD03DComponent final : public Component, public uart::UARTDevice {
   void dump_config() override;
 
 #ifdef USE_SENSOR
-  void set_x_sensor(uint8_t target, sensor::Sensor *sensor) { this->targets_[target].x = sensor; }
-  void set_y_sensor(uint8_t target, sensor::Sensor *sensor) { this->targets_[target].y = sensor; }
-  void set_speed_sensor(uint8_t target, sensor::Sensor *sensor) { this->targets_[target].speed = sensor; }
-  void set_distance_sensor(uint8_t target, sensor::Sensor *sensor) { this->targets_[target].distance = sensor; }
-  void set_resolution_sensor(uint8_t target, sensor::Sensor *sensor) { this->targets_[target].resolution = sensor; }
-  void set_angle_sensor(uint8_t target, sensor::Sensor *sensor) { this->targets_[target].angle = sensor; }
+  SUB_SENSOR_INDEXED(target_x, targets_, x)
+  SUB_SENSOR_INDEXED(target_y, targets_, y)
+  SUB_SENSOR_INDEXED(target_speed, targets_, speed)
+  SUB_SENSOR_INDEXED(target_distance, targets_, distance)
+  SUB_SENSOR_INDEXED(target_resolution, targets_, resolution)
+  SUB_SENSOR_INDEXED(target_angle, targets_, angle)
 #endif
 #ifdef USE_BINARY_SENSOR
   void set_target_binary_sensor(uint8_t target, binary_sensor::BinarySensor *sensor) {

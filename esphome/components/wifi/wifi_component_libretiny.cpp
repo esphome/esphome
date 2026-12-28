@@ -182,11 +182,8 @@ bool WiFiComponent::wifi_sta_pre_setup_() {
 bool WiFiComponent::wifi_apply_power_save_() {
   bool success = WiFi.setSleep(this->power_save_ != WIFI_POWER_SAVE_NONE);
 #ifdef USE_WIFI_POWER_SAVE_LISTENERS
-  if (success) {
-    for (auto *listener : this->power_save_listeners_) {
-      listener->on_wifi_power_save(this->power_save_);
-    }
-  }
+  if (success)
+    this->power_save_callbacks_.call(this->power_save_);
 #endif
   return success;
 }
@@ -284,7 +281,7 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
   if (status != WL_CONNECTED) {
 #ifdef USE_RTL87XX
     ESP_LOGW(TAG, "WiFi.begin failed: %d (%s)", status,
-             LOG_STR_ARG(JoinErrorStrings::get_log_str(wifi_get_last_error(), JoinErrorStrings::LAST_INDEX)));
+             LOG_STR_ARG(JoinErrorStrings::get_log_str(wifi_get_last_error())));
 #else
     ESP_LOGW(TAG, "WiFi.begin failed: %d", status);
 #endif

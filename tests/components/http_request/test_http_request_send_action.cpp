@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cstring>
+#include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -57,6 +59,8 @@ class FakeHttpRequest : public HttpRequestComponent {
                                        const std::vector<std::string> &lower_case_collect_headers,
                                        uint32_t timeout_ms) override {
     this->begins++;
+    this->request_url = url;
+    this->request_body = body;
     if (this->refuse)
       return nullptr;
     auto container = std::make_shared<FakeContainer>();
@@ -70,6 +74,8 @@ class FakeHttpRequest : public HttpRequestComponent {
   }
 
   int begins{0};
+  std::string request_url;
+  std::string request_body;
   bool refuse{false};
   int pending_polls{2};
   uint32_t poll_delay_ms{0};
@@ -113,6 +119,38 @@ class CountAction : public Action<> {
   int *count_;
 };
 
+// What the on_response and on_error callbacks saw; callbacks are plain functions, so this is static
+struct Results {
+  int responses{0};
+  int errors{0};
+  std::string body;
+  // Run after the count, as further actions of the automation would be
+  std::function<void()> after_response;
+  std::function<void()> after_error;
+};
+
+Results &results() {
+  static Results state;
+  return state;
+}
+
+void count_response(const std::shared_ptr<HttpContainer> & /*response*/) {
+  results().responses++;
+  if (results().after_response)
+    results().after_response();
+}
+
+void store_body(const std::shared_ptr<HttpContainer> & /*response*/, std::string &body) {
+  results().responses++;
+  results().body = body;
+}
+
+void count_error() {
+  results().errors++;
+  if (results().after_error)
+    results().after_error();
+}
+
 class HttpRequestSendActionTest : public ::testing::Test {
  protected:
   void SetUp() override {
@@ -121,6 +159,9 @@ class HttpRequestSendActionTest : public ::testing::Test {
     this->action_.set_max_response_buffer_size(1024);
     this->automation_.add_actions({&this->action_, &this->next_});
     url_stop() = UrlStop{&this->automation_};
+    results() = Results{};
+    this->action_.set_on_response(count_response);
+    this->action_.set_on_error(count_error);
   }
 
   // One pass of the main loop
@@ -136,7 +177,7 @@ class HttpRequestSendActionTest : public ::testing::Test {
 
   void capture_response_() {
     this->action_.set_capture_response([]() { return true; });
-    this->with_body_.add_action(&this->store_body_);
+    this->action_.set_on_response_with_body(store_body);
   }
 
   FakeHttpRequest http_;
@@ -146,27 +187,9 @@ class HttpRequestSendActionTest : public ::testing::Test {
   Trigger<> trigger_;
   Automation<> automation_{&this->trigger_};
 
-  int responses_{0};
-  int errors_{0};
-  std::string body_;
-  Automation<std::shared_ptr<HttpContainer>> on_response_{this->action_.get_success_trigger()};
-  LambdaAction<std::shared_ptr<HttpContainer>> count_response_{
-      [this](const std::shared_ptr<HttpContainer> &) { this->responses_++; }};
-  Automation<> on_error_{this->action_.get_error_trigger()};
-  CountAction count_error_{&this->errors_};
-  Automation<std::shared_ptr<HttpContainer>, std::string &> with_body_{
-      this->action_.get_success_trigger_with_response()};
-  LambdaAction<std::shared_ptr<HttpContainer>, std::string &> store_body_{
-      [this](const std::shared_ptr<HttpContainer> &, std::string &body) {
-        this->responses_++;
-        this->body_ = body;
-      }};
-
- public:
-  HttpRequestSendActionTest() {
-    this->on_response_.add_action(&this->count_response_);
-    this->on_error_.add_action(&this->count_error_);
-  }
+  int &responses_{results().responses};
+  int &errors_{results().errors};
+  std::string &body_{results().body};
 };
 
 TEST_F(HttpRequestSendActionTest, ChainWaitsForTheResponse) {
@@ -275,9 +298,7 @@ TEST_F(HttpRequestSendActionTest, StopEndsRequestsWithoutTriggers) {
 }
 
 TEST_F(HttpRequestSendActionTest, StopFromOnResponseDropsTheRest) {
-  LambdaAction<std::shared_ptr<HttpContainer>> stop{
-      [this](const std::shared_ptr<HttpContainer> &) { this->automation_.stop(); }};
-  this->on_response_.add_action(&stop);
+  results().after_response = [this]() { this->automation_.stop(); };
   this->trigger_.trigger();
   this->trigger_.trigger();
   this->run_until_idle_();
@@ -290,13 +311,12 @@ TEST_F(HttpRequestSendActionTest, StopFromOnResponseDropsTheRest) {
 // A script in mode restart that executes itself from on_response
 TEST_F(HttpRequestSendActionTest, RestartFromOnResponseContinuesOnlyTheNewRun) {
   int restarts = 0;
-  LambdaAction<std::shared_ptr<HttpContainer>> restart{[this, &restarts](const std::shared_ptr<HttpContainer> &) {
+  results().after_response = [this, &restarts]() {
     if (restarts++ == 0) {
       this->automation_.stop();
       this->trigger_.trigger();
     }
-  }};
-  this->on_response_.add_action(&restart);
+  };
   this->trigger_.trigger();
   this->loop_();
   this->loop_();
@@ -313,14 +333,13 @@ TEST_F(HttpRequestSendActionTest, RestartFromOnResponseContinuesOnlyTheNewRun) {
 }
 
 TEST_F(HttpRequestSendActionTest, RestartFromOnErrorContinuesOnlyTheNewRun) {
-  LambdaAction<> restart{[this]() {
+  results().after_error = [this]() {
     if (this->http_.refuse) {
       this->http_.refuse = false;
       this->automation_.stop();
       this->trigger_.trigger();
     }
-  }};
-  this->on_error_.add_action(&restart);
+  };
   this->http_.refuse = true;
   this->trigger_.trigger();
   EXPECT_EQ(this->errors_, 1);
@@ -336,11 +355,10 @@ TEST_F(HttpRequestSendActionTest, RestartFromOnErrorContinuesOnlyTheNewRun) {
 
 TEST_F(HttpRequestSendActionTest, TriggerFromOnResponseStartsAtOnce) {
   int retriggers = 0;
-  LambdaAction<std::shared_ptr<HttpContainer>> again{[this, &retriggers](const std::shared_ptr<HttpContainer> &) {
+  results().after_response = [this, &retriggers]() {
     if (retriggers++ == 0)
       this->trigger_.trigger();
-  }};
-  this->on_response_.add_action(&again);
+  };
   this->trigger_.trigger();
   this->loop_();
   this->loop_();
@@ -608,5 +626,88 @@ TEST_F(HttpRequestSendActionTest, MaxConcurrentRequestsKeepsTheQueueLimit) {
   EXPECT_EQ(this->responses_, 6);
   EXPECT_EQ(this->next_count_, 8);
 }
+
+// NOLINTBEGIN(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
+// An action that posts to a URL built from the first argument, as the reference arg tests check it after the JSON
+template<typename... Ts> struct JsonActionHarness {
+  FakeHttpRequest http;
+  HttpRequestSendAction<Ts...> action{&http};
+  Trigger<Ts...> trigger;
+  Automation<Ts...> automation{&trigger};
+
+  explicit JsonActionHarness(std::string (*url)(Ts...)) {
+    this->action.set_url(url);
+    this->action.set_method([](Ts...) -> const char * { return "POST"; });
+    this->automation.add_action(&this->action);
+  }
+  // Raw storage that outlives the action, which constructs and destroys the entries itself
+  template<size_t N> void json_storage() {
+    using Entry = typename HttpRequestSendAction<Ts...>::JsonEntry;
+    alignas(Entry) static unsigned char raw[sizeof(Entry) * N];
+    this->action.set_json_storage(std::span<Entry>(reinterpret_cast<Entry *>(raw), N));
+  }
+};
+
+static std::string arg_url(std::string &s) { return "http://example.invalid/" + s; }
+
+TEST_F(HttpRequestSendActionTest, JsonEntriesBuildTheBody) {
+  using Entry = HttpRequestSendAction<>::JsonEntry;
+  alignas(Entry) static unsigned char raw[sizeof(Entry) * 2];
+  this->action_.set_json_storage(std::span<Entry>(reinterpret_cast<Entry *>(raw), 2));
+  this->action_.add_json("key", std::string("value"));
+  this->action_.add_json("dynamic", []() -> std::string { return "x"; });
+  this->trigger_.trigger();
+  EXPECT_EQ(this->http_.request_body, R"({"key":"value","dynamic":"x"})");
+}
+
+// The lambda gets the trigger's arguments, by value and by const reference
+TEST(HttpRequestSendActionJson, JsonLambdaGetsTheTriggerArgs) {
+  JsonActionHarness<int, const std::string &> h{
+      [](int, const std::string &) -> std::string { return "http://example.invalid/"; }};
+  h.action.set_json([](int x, const std::string &s, JsonObject root) {
+    root["x"] = x;
+    root["s"] = s;
+  });
+  h.trigger.trigger(7, std::string("a"));
+  EXPECT_EQ(h.http.request_body, R"({"x":7,"s":"a"})");
+}
+
+// The JSON gets copies of mutable reference args, so changing one does not change the URL read after it
+TEST(HttpRequestSendActionJson, JsonLambdaDoesNotChangeReferenceArgs) {
+  JsonActionHarness<std::string &> h{arg_url};
+  h.action.set_json([](std::string &s, JsonObject root) {
+    s += '!';
+    root["s"] = s;
+  });
+  std::string arg = "a";
+  h.trigger.trigger(arg);
+  EXPECT_EQ(h.http.request_body, R"({"s":"a!"})");
+  EXPECT_EQ(h.http.request_url, "http://example.invalid/a");
+}
+
+TEST(HttpRequestSendActionJson, JsonEntryDoesNotChangeReferenceArgs) {
+  JsonActionHarness<std::string &> h{arg_url};
+  h.json_storage<1>();
+  h.action.add_json("s", [](std::string &s) -> std::string {
+    s += '!';
+    return s;
+  });
+  std::string arg = "a";
+  h.trigger.trigger(arg);
+  EXPECT_EQ(h.http.request_body, R"({"s":"a!"})");
+  EXPECT_EQ(h.http.request_url, "http://example.invalid/a");
+}
+
+// A string linked from a reference arg, not copied into the document, stays alive until the body is serialized;
+// the host build's address sanitizer catches it otherwise
+TEST(HttpRequestSendActionJson, LinkedReferenceArgLivesThroughSerialize) {
+  JsonActionHarness<std::string &> h{[](std::string &) -> std::string { return "http://example.invalid/"; }};
+  h.action.set_json([](std::string &s, JsonObject root) { root["s"] = JsonString(s.c_str(), s.size(), true); });
+  std::string arg(64, 'a');  // longer than the small string buffer, so the copy is on the heap
+  h.trigger.trigger(arg);
+  EXPECT_EQ(h.http.request_body, R"({"s":")" + arg + R"("})");
+}
+
+// NOLINTEND(clang-analyzer-cplusplus.NewDeleteLeaks)
 
 }  // namespace esphome::http_request::testing

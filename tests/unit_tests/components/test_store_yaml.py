@@ -21,6 +21,7 @@ from esphome.components.store_yaml import (
     _final_validate,
     _gather_files,
     _generate_redacted_files,
+    _int_text,
     _iter_nodes,
     _pack_envelope,
     _read_files_verbatim,
@@ -28,6 +29,7 @@ from esphome.components.store_yaml import (
     _symlink_descriptions,
     _uncaptured_note,
     unpack_envelope,
+    write_recovered_files,
 )
 import esphome.config_validation as cv
 from esphome.core import CORE, EsphomeError, Lambda
@@ -112,10 +114,10 @@ def _redact(
     )
 
 
-def _run_final_validate(full_config: dict, config: dict) -> dict:
+def _run_final_validate(full_config: dict, config: dict) -> None:
     token = fv.full_config.set(full_config)
     try:
-        return _final_validate(config)
+        _final_validate(config)
     finally:
         fv.full_config.reset(token)
 
@@ -396,6 +398,15 @@ def test_redacted_inline_value_becomes_secret_ref(
         ),
         pytest.param(
             {
+                "base.yaml": 'keeloq:\n  - manufacturer_key: "0x0011223344556677"\n',
+                "entry.yaml": "<<: !include base.yaml\nkeeloq:\n  - serial: 0x1234500\n",
+            },
+            API_KEY,
+            "keeloq.manufacturer_key in base.yaml",
+            id="manufacturer_key_shadowed_by_a_merge",
+        ),
+        pytest.param(
+            {
                 "pkg.yaml": "packet_transport:\n  encryption: old_key_123\n",
                 "entry.yaml": "packages:\n  p: !include pkg.yaml\n"
                 "packet_transport:\n  encryption: !secret new_key\n",
@@ -504,6 +515,41 @@ def test_redacted_inline_value_becomes_secret_ref(
             {},
             "URL with credentials",
             id="second_url_in_a_scalar",
+        ),
+        pytest.param(
+            {
+                "entry.yaml": 'x: !lambda \'use("gfonts://Roboto@700", "https://bob:hunter2@other");\'\n'
+            },
+            {},
+            "URL with credentials",
+            id="url_beside_gfonts_shorthand",
+        ),
+        *(
+            pytest.param(
+                {"entry.yaml": f'x: "{scheme}://bob:hunter2@host"\n'},
+                {},
+                "URL with credentials",
+                id=f"scheme_ending_in_gfonts_{scheme}",
+            )
+            for scheme in ("web+gfonts", "x-gfonts", "a.gfonts", "mygfonts")
+        ),
+        pytest.param(
+            {
+                "entry.yaml": "substitutions:\n  gfonts: https\n"
+                'x: "$gfonts://bob:hunter2@host/font.ttf"\n'
+            },
+            {},
+            "URL with credentials",
+            id="substitution_named_gfonts_as_scheme",
+        ),
+        pytest.param(
+            {
+                "entry.yaml": "substitutions:\n  prefix: web+\n"
+                'x: "${prefix}gfonts://bob:hunter2@host"\n'
+            },
+            {},
+            "URL with credentials",
+            id="substitution_before_gfonts_scheme",
         ),
         pytest.param(
             {
@@ -871,6 +917,15 @@ def test_redacted_fails_closed(
         ),
         pytest.param(
             {
+                "fp.yaml": "fingerprint_grow:\n  password: !secret fp_password\n",
+                "secrets.yaml": "fp_password: '0x12345678'\n",
+            },
+            {"fingerprint_grow": {"password": SensitiveHexInt(0x12345678)}},
+            {"fp.yaml": "password: !secret 'fp_password'"},
+            id="int_secret_written_as_quoted_hex",
+        ),
+        pytest.param(
+            {
                 "entry.yaml": "packages:\n  base:\n    api:\n      actions:\n"
                 "        - action: login\n          variables:\n"
                 "            password: string\n"
@@ -976,6 +1031,21 @@ def test_redacted_fails_closed(
             },
             id="lambda_reading_an_entity_is_kept",
         ),
+        pytest.param(
+            {"entry.yaml": 'font:\n  - file: "gfonts://Roboto@700"\n'},
+            {},
+            {"entry.yaml": "gfonts://Roboto@700"},
+            id="gfonts_shorthand_is_kept",
+        ),
+        pytest.param(
+            {
+                "entry.yaml": "substitutions:\n  family: Roboto\n"
+                'font:\n  - file: "gfonts://${family}@bold"\n'
+            },
+            {},
+            {"entry.yaml": "gfonts://${family}@bold"},
+            id="gfonts_shorthand_with_substitution_is_kept",
+        ),
     ],
 )
 def test_redacted_hides_credentials(
@@ -1002,6 +1072,44 @@ def test_redacted_shared_text_keeps_substring_scan(
     }
     with pytest.raises(EsphomeError, match="embedded"):
         _redact(project, files, config)
+
+
+@pytest.mark.parametrize("int_first", [True, False])
+def test_redacted_hex_secret_not_shared_with_a_string_credential(
+    project: Path, int_first: bool
+) -> None:
+    """A string credential with the decimal text of a quoted hex secret is not
+    restored as that hex secret, whichever is collected first."""
+    fp = ("fingerprint_grow", {"password": SensitiveHexInt(0x12345678)})
+    mqtt = ("mqtt", {"password": SensitiveStr("305419896")})
+    config = dict([fp, mqtt] if int_first else [mqtt, fp])
+    files = {
+        "fp.yaml": "fingerprint_grow:\n  password: !secret fp_password\n",
+        "mqtt.yaml": "mqtt:\n  password: '305419896'\n",
+        "secrets.yaml": "fp_password: '0x12345678'\n",
+    }
+    out = _redact(project, files, config)
+    assert b"305419896" not in out["mqtt.yaml"]
+    assert "fp_password" not in out["mqtt.yaml"].decode()
+
+
+def test_redacted_hex_secret_also_loaded_by_scalar_include_fails(project: Path) -> None:
+    """A quoted hex secret used again as an included integer cannot be swapped there,
+    so redaction stops rather than store the number."""
+    hex_pw = {"password": SensitiveHexInt(0x12345678)}
+    files = {
+        "entry.yaml": "fingerprint_grow:\n  - password: !secret fp_password\n"
+        "  - password: !include pw.yaml\n",
+        "pw.yaml": "0x12345678\n",
+        "secrets.yaml": "fp_password: '0x12345678'\n",
+    }
+    with pytest.raises(EsphomeError, match="cannot be confirmed redacted"):
+        _redact(project, files, {"fingerprint_grow": [hex_pw, hex_pw]})
+
+
+def test_int_text_rejects_a_hex_string_too_long_for_decimal() -> None:
+    """A long hex string cv.int_ accepts but str() cannot convert is not an integer."""
+    assert _int_text("0x" + "f" * 3600) is None
 
 
 def test_redacted_symlinked_package_loads_relative_to_its_name(
@@ -1223,7 +1331,7 @@ def test_unpack_envelope_rejects(blob: bytes, match: str) -> None:
 def test_final_validate_requires_a_key(api: dict, ok: bool) -> None:
     config = {CONF_ALLOW_UNENCRYPTED: False}
     if ok:
-        assert _run_final_validate({"api": api}, config) is config
+        _run_final_validate({"api": api}, config)
         return
     with pytest.raises(cv.Invalid, match="requires API encryption"):
         _run_final_validate({"api": api}, config)
@@ -1240,7 +1348,7 @@ def test_final_validate_allows_unencrypted_with_escape_hatch(
     caplog: pytest.LogCaptureFixture, include_secrets: bool, expected: str
 ) -> None:
     config = {CONF_ALLOW_UNENCRYPTED: True, "include_secrets": include_secrets}
-    assert _run_final_validate({"api": {}}, config) is config
+    _run_final_validate({"api": {}}, config)
     assert expected in caplog.text
 
 
@@ -1310,3 +1418,45 @@ def test_credential_words_cover_every_sensitive_key() -> None:
         if not any(w in k for w in store_yaml._CREDENTIAL_WORDS)
     }
     assert not unnamed, f"add a word for {sorted(unnamed)} to _CREDENTIAL_WORDS"
+
+
+def test_write_recovered_files_keeps_files_from_above(tmp_path: Path) -> None:
+    """A `..` file keeps its place relative to the main YAML, inside the folder."""
+    out = tmp_path / "out"
+    written = write_recovered_files(
+        {
+            "dev.yaml": b"a",
+            "secrets.yaml": b"b",
+            "../../common/wifi.yaml": b"c",
+            "a/../../x.yaml": b"d",
+        },
+        out,
+    )
+    root = out.resolve()
+    assert written == [
+        root / "dev" / "dev" / "dev.yaml",
+        root / "dev" / "dev" / "secrets.yaml",
+        root / "common" / "wifi.yaml",
+        root / "dev" / "x.yaml",
+    ]
+    assert [p.read_bytes() for p in written] == [b"a", b"b", b"c", b"d"]
+
+
+def test_write_recovered_files_refuses_two_files_on_one_path(tmp_path: Path) -> None:
+    """A stored file that lands on the main YAML's path fails instead of replacing it."""
+    with pytest.raises(EsphomeError, match="would both be written"):
+        write_recovered_files(
+            {"kitchen.yaml": b"main", "../kitchen/kitchen.yaml": b"package"}, tmp_path
+        )
+    assert (tmp_path / "kitchen" / "kitchen.yaml").read_bytes() == b"main"
+
+
+@pytest.mark.parametrize("main", ["", ".."])
+def test_write_recovered_files_refuses_paths_outside_the_folder(
+    tmp_path: Path, main: str
+) -> None:
+    """A main path that leaves no folder name cannot let a `..` file climb out."""
+    out = tmp_path / "out"
+    with pytest.raises(EsphomeError, match="outside"):
+        write_recovered_files({main: b"main", "../escaped.yaml": b"x"}, out)
+    assert not (tmp_path / "escaped.yaml").exists()

@@ -6,7 +6,7 @@ from esphome.core import HexInt
 from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
 
-AUTO_LOAD = ["ble_device_base"]
+AUTO_LOAD = ["aes_ccm", "ble_device_base"]
 DOMAIN = "xiaomi_ble"
 
 xiaomi_ble_ns = cg.esphome_ns.namespace("xiaomi_ble")

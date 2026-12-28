@@ -9,58 +9,31 @@ from esphome.const import (
     CONF_SPEED,
     CONF_X,
     CONF_Y,
-    DEVICE_CLASS_DISTANCE,
     DEVICE_CLASS_SPEED,
     STATE_CLASS_MEASUREMENT,
-    UNIT_DEGREES,
-    UNIT_MILLIMETER,
 )
 from esphome.types import ConfigType
 
-from . import CONF_RD03D_ID, RD03DComponent
+from . import CONF_RD03D_ID, TARGET_KEYS, RD03DComponent
 
 DEPENDENCIES = ["rd03d"]
-
-MAX_TARGETS = 3
 
 UNIT_MILLIMETER_PER_SECOND = "mm/s"
 
 TARGET_SCHEMA = cv.Schema(
     {
-        cv.Optional(CONF_X): sensor.sensor_schema(
-            unit_of_measurement=UNIT_MILLIMETER,
-            accuracy_decimals=0,
-            device_class=DEVICE_CLASS_DISTANCE,
-            state_class=STATE_CLASS_MEASUREMENT,
-        ),
-        cv.Optional(CONF_Y): sensor.sensor_schema(
-            unit_of_measurement=UNIT_MILLIMETER,
-            accuracy_decimals=0,
-            device_class=DEVICE_CLASS_DISTANCE,
-            state_class=STATE_CLASS_MEASUREMENT,
-        ),
+        cv.Optional(CONF_X): sensor.sensor_schema(kind=sensor.DISTANCE_MM),
+        cv.Optional(CONF_Y): sensor.sensor_schema(kind=sensor.DISTANCE_MM),
         cv.Optional(CONF_SPEED): sensor.sensor_schema(
             unit_of_measurement=UNIT_MILLIMETER_PER_SECOND,
             accuracy_decimals=0,
             device_class=DEVICE_CLASS_SPEED,
             state_class=STATE_CLASS_MEASUREMENT,
         ),
-        cv.Optional(CONF_DISTANCE): sensor.sensor_schema(
-            unit_of_measurement=UNIT_MILLIMETER,
-            accuracy_decimals=0,
-            device_class=DEVICE_CLASS_DISTANCE,
-            state_class=STATE_CLASS_MEASUREMENT,
-        ),
-        cv.Optional(CONF_RESOLUTION): sensor.sensor_schema(
-            unit_of_measurement=UNIT_MILLIMETER,
-            accuracy_decimals=0,
-            device_class=DEVICE_CLASS_DISTANCE,
-            state_class=STATE_CLASS_MEASUREMENT,
-        ),
+        cv.Optional(CONF_DISTANCE): sensor.sensor_schema(kind=sensor.DISTANCE_MM),
+        cv.Optional(CONF_RESOLUTION): sensor.sensor_schema(kind=sensor.DISTANCE_MM),
         cv.Optional(CONF_ANGLE): sensor.sensor_schema(
-            unit_of_measurement=UNIT_DEGREES,
-            accuracy_decimals=1,
-            state_class=STATE_CLASS_MEASUREMENT,
+            kind=sensor.ANGLE, accuracy_decimals=1
         ),
     }
 )
@@ -73,32 +46,21 @@ CONFIG_SCHEMA = cv.Schema(
             state_class=STATE_CLASS_MEASUREMENT,
         ),
     }
-).extend({cv.Optional(f"target_{i + 1}"): TARGET_SCHEMA for i in range(MAX_TARGETS)})
+).extend(cv.indexed_keys(TARGET_KEYS, TARGET_SCHEMA))
 
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_RD03D_ID])
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TARGET_COUNT, hub.set_target_count_sensor)
-
-    for i in range(MAX_TARGETS):
-        if target_config := config.get(f"target_{i + 1}"):
-            if x_config := target_config.get(CONF_X):
-                sens = await sensor.new_sensor(x_config)
-                cg.add(hub.set_x_sensor(i, sens))
-            if y_config := target_config.get(CONF_Y):
-                sens = await sensor.new_sensor(y_config)
-                cg.add(hub.set_y_sensor(i, sens))
-            if speed_config := target_config.get(CONF_SPEED):
-                sens = await sensor.new_sensor(speed_config)
-                cg.add(hub.set_speed_sensor(i, sens))
-            if distance_config := target_config.get(CONF_DISTANCE):
-                sens = await sensor.new_sensor(distance_config)
-                cg.add(hub.set_distance_sensor(i, sens))
-            if resolution_config := target_config.get(CONF_RESOLUTION):
-                sens = await sensor.new_sensor(resolution_config)
-                cg.add(hub.set_resolution_sensor(i, sens))
-            if angle_config := target_config.get(CONF_ANGLE):
-                sens = await sensor.new_sensor(angle_config)
-                cg.add(hub.set_angle_sensor(i, sens))
+    sensors = sensor.sub_sensors(config, hub=hub)
+    await sensors(CONF_TARGET_COUNT)
+    await sensors.indexed(
+        TARGET_KEYS,
+        CONF_X,
+        CONF_Y,
+        CONF_SPEED,
+        CONF_DISTANCE,
+        CONF_RESOLUTION,
+        CONF_ANGLE,
+        prefix="target",
+    )

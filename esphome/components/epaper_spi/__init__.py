@@ -2,10 +2,15 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from esphome.core import CORE
+import esphome.codegen as cg
+from esphome.core import core_data_accessor
 
 CODEOWNERS = ["@esphome/core"]
 DOMAIN = "epaper_spi"
+
+register_enable_pin = cg.slot_list(
+    "EPAPER_SPI_ENABLE_PIN_COUNT", "register_enable_pin", DOMAIN
+)
 
 # The source file that every model needs.
 BASE_SOURCE_FILE = "epaper_spi.cpp"
@@ -16,10 +21,7 @@ class EpaperSpiData:
     needed_sources: set[str] = field(default_factory=set)
 
 
-def _get_data() -> EpaperSpiData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = EpaperSpiData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, EpaperSpiData)
 
 
 def register_sources(sources: Iterable[str]) -> None:

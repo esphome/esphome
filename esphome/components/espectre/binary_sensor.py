@@ -27,6 +27,6 @@ CONFIG_SCHEMA = cv.All(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_ESPECTRE_ID])
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
-    await binary_sensors(CONF_MOTION, hub.set_motion_binary_sensor)
-    await binary_sensors(CONF_CALIBRATING, hub.set_calibrating_binary_sensor)
+    await binary_sensor.sub_binary_sensors(config, hub=hub).each(
+        CONF_MOTION, CONF_CALIBRATING
+    )

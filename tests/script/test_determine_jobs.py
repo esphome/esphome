@@ -637,49 +637,127 @@ def test_compute_integration_test_buckets_empty() -> None:
     assert buckets == []
 
 
-def test_compute_integration_test_buckets_below_threshold() -> None:
-    """A small explicit list (<= threshold) => single 1/1 bucket with that list."""
-    files = [f"tests/integration/test_{name}.py" for name in ("c", "a", "b")]
-    run, buckets = determine_jobs._compute_integration_test_buckets(False, files)
+def _buckets(
+    all_files: list[str],
+    durations: dict[str, float],
+    run_all: bool,
+    selected: list[str] | None = None,
+) -> list[dict]:
+    """Compute buckets against a fixed set of test files and recorded durations."""
+    with (
+        patch.object(
+            determine_jobs, "all_integration_test_files", return_value=all_files
+        ),
+        patch.object(
+            determine_jobs, "load_integration_durations", return_value=durations
+        ),
+    ):
+        run, buckets = determine_jobs._compute_integration_test_buckets(
+            run_all, selected or []
+        )
     assert run is True
-    assert buckets == [{"name": "1/1", "tests": sorted(files)}]
+    return buckets
+
+
+def _slices(buckets: list[dict]) -> dict[str, int]:
+    return {f: b["slice"] for b in buckets for f in b["tests"]}
+
+
+def test_compute_integration_test_buckets_below_threshold() -> None:
+    """A small explicit list (<= threshold) => one 1/1 job with that list."""
+    files = [f"tests/integration/test_{name}.py" for name in ("c", "a", "b")]
+    buckets = _buckets(files, {}, False, files)
+    assert [(b["name"], b["tests"]) for b in buckets] == [("1/1", sorted(files))]
 
 
 def test_compute_integration_test_buckets_at_threshold_stays_single() -> None:
-    """Exactly INTEGRATION_TESTS_SPLIT_THRESHOLD files => still one bucket
+    """Exactly INTEGRATION_TESTS_SPLIT_THRESHOLD files => still one job
     (the split kicks in only when count is strictly greater than threshold)."""
     files = [
         f"tests/integration/test_{i:02d}.py"
         for i in range(determine_jobs.INTEGRATION_TESTS_SPLIT_THRESHOLD)
     ]
-    run, buckets = determine_jobs._compute_integration_test_buckets(False, files)
-    assert run is True
+    buckets = _buckets(files, {}, False, files)
+    assert [(b["name"], b["tests"]) for b in buckets] == [("1/1", sorted(files))]
+
+
+def test_compute_integration_test_buckets_small_run_restores_heaviest_slice() -> None:
+    """A single small job restores the slice holding most of its test time."""
+    files = [f"tests/integration/test_{i:02d}.py" for i in range(20)]
+    durations = dict.fromkeys(files, 100.0)
+    heavy, light = files[0], files[1]
+    durations[heavy] = 300.0
+    full = _slices(_buckets(files, durations, True))
+    assert full[heavy] != full[light]
+    buckets = _buckets(files, durations, False, [heavy, light])
     assert len(buckets) == 1
-    assert buckets[0]["name"] == "1/1"
-    assert buckets[0]["tests"] == sorted(files)
+    assert buckets[0]["slice"] == full[heavy]
 
 
 def test_compute_integration_test_buckets_just_over_threshold_splits() -> None:
     """One file over the threshold fans out fully when the weights demand it."""
     n = determine_jobs.INTEGRATION_TESTS_SPLIT_THRESHOLD + 1
     files = [f"tests/integration/test_{i:02d}.py" for i in range(n)]
-    with patch.object(
-        determine_jobs,
-        "load_integration_durations",
-        return_value=dict.fromkeys(files, 200.0),
-    ):
-        run, buckets = determine_jobs._compute_integration_test_buckets(False, files)
-    assert run is True
+    buckets = _buckets(files, dict.fromkeys(files, 200.0), False, files)
     # threshold+1 files x 200s caps at the maximum bucket count.
     n_buckets = determine_jobs.INTEGRATION_TESTS_SPLIT_BUCKETS
     assert [b["name"] for b in buckets] == [
         f"{i + 1}/{n_buckets}" for i in range(n_buckets)
     ]
+    assert [b["slice"] for b in buckets] == list(range(n_buckets))
     union = sorted(path for b in buckets for path in b["tests"])
     assert union == sorted(files)
     # Equal weights => bucket sizes are balanced (difference at most 1).
     sizes = [len(b["tests"]) for b in buckets]
     assert max(sizes) - min(sizes) <= 1
+
+
+def test_compute_integration_test_buckets_full_run_one_slice_per_bucket() -> None:
+    """A full run saves slice i from bucket i."""
+    files = [f"tests/integration/test_{i:03d}.py" for i in range(40)]
+    durations = {f: 20.0 + (i % 7) * 15.0 for i, f in enumerate(files)}
+    buckets = _buckets(files, durations, True)
+    assert [b["slice"] for b in buckets] == list(range(len(buckets)))
+    assert sorted(f for b in buckets for f in b["tests"]) == files
+
+
+def test_compute_integration_test_buckets_partial_run_restores_its_slices() -> None:
+    """Each partial-run job holds tests of one full-run bucket and restores that
+    bucket's slice, so no job needs a second slice."""
+    files = [f"tests/integration/test_{i:03d}.py" for i in range(40)]
+    durations = {f: 20.0 + (i % 7) * 15.0 for i, f in enumerate(files)}
+    full = _slices(_buckets(files, durations, True))
+    selected = files[::3]
+    buckets = _buckets(files, durations, False, selected)
+    assert len(buckets) > 1
+    assert len({b["slice"] for b in buckets}) == len(buckets)
+    for b in buckets:
+        assert {full[f] for f in b["tests"]} == {b["slice"]}
+    assert sorted(f for b in buckets for f in b["tests"]) == sorted(selected)
+
+
+def test_compute_integration_test_buckets_new_file_keeps_recorded_slices() -> None:
+    """A test file a pull request adds has no recorded duration; it must not move
+    the recorded files off the slices dev's full run saved for them."""
+    files = [f"tests/integration/test_{i:03d}.py" for i in range(40)]
+    durations = {f: 20.0 + (i % 7) * 15.0 for i, f in enumerate(files)}
+    before = _slices(_buckets(files, durations, True))
+    added = "tests/integration/test_000_new.py"
+    after = _slices(_buckets(sorted([*files, added]), durations, True))
+    assert {f: after[f] for f in files} == before
+    assert added in after
+
+
+def test_compute_integration_test_buckets_deleted_file_keeps_recorded_slices() -> None:
+    """A recorded test file a pull request deletes stays in the layout as a
+    placeholder, so the remaining files keep their slices; it is not run."""
+    files = [f"tests/integration/test_{i:03d}.py" for i in range(40)]
+    durations = {f: 20.0 + (i % 7) * 15.0 for i, f in enumerate(files)}
+    before = _slices(_buckets(files, durations, True))
+    deleted = files[5]
+    remaining = [f for f in files if f != deleted]
+    after = _slices(_buckets(remaining, durations, True))
+    assert after == {f: before[f] for f in remaining}
 
 
 def test_compute_integration_test_buckets_run_all_with_empty_glob_disables_run() -> (
@@ -842,6 +920,29 @@ def test_determine_integration_tests_changed_test_file() -> None:
         assert test_files == ["tests/integration/test_syslog.py"]
 
 
+def test_determine_integration_tests_deleted_test_file_skipped() -> None:
+    """A test file the PR deletes is in the diff but must not be handed to pytest."""
+    with (
+        patch.object(
+            determine_jobs,
+            "changed_files",
+            return_value=[
+                "tests/integration/test_syslog.py",
+                "tests/integration/test_removed_by_this_pr.py",
+            ],
+        ),
+        patch.object(determine_jobs, "get_fixture_to_test_files", return_value={}),
+        patch.object(
+            determine_jobs,
+            "get_integration_test_files_for_components",
+            return_value=[],
+        ),
+    ):
+        run_all, test_files = determine_jobs.determine_integration_tests()
+        assert run_all is False
+        assert test_files == ["tests/integration/test_syslog.py"]
+
+
 def test_determine_integration_tests_changed_fixture_yaml() -> None:
     """Test that changing a fixture YAML runs the corresponding test file."""
     with (
@@ -988,6 +1089,44 @@ def test_should_run_import_time_with_branch() -> None:
     with patch.object(determine_jobs, "changed_files") as mock_changed:
         mock_changed.return_value = []
         determine_jobs.should_run_import_time("release")
+        mock_changed.assert_called_once_with("release")
+
+
+@pytest.mark.parametrize(
+    ("changed_files", "expected_result"),
+    [
+        # The platforms that pin the board package versions trigger
+        (["esphome/components/esp32/__init__.py"], True),
+        (["esphome/components/esp32/boards.py"], True),
+        (["esphome/components/rp2/__init__.py"], True),
+        (["esphome/components/rp2/generate_boards.py"], True),
+        # The generators trigger
+        (["script/generate-esp32-boards.py"], True),
+        (["script/generate-rp2-boards.py"], True),
+        # Mixed: any triggering file is enough
+        (["README.md", "esphome/components/rp2/boards.py"], True),
+        # Other components, similarly named ones and unrelated files don't trigger
+        (["esphome/components/esp32_ble/__init__.py"], False),
+        (["esphome/components/rp2040_pwm/output.py"], False),
+        (["tests/components/rp2/test.rp2040-ard.yaml"], False),
+        (["esphome/core/config.py"], False),
+        ([".agents/skills/hardware-test/SKILL.md"], False),
+        ([], False),
+    ],
+)
+def test_should_run_board_lists(
+    changed_files: list[str], expected_result: bool
+) -> None:
+    """Test should_run_board_lists function."""
+    with patch.object(determine_jobs, "changed_files", return_value=changed_files):
+        assert determine_jobs.should_run_board_lists() == expected_result
+
+
+def test_should_run_board_lists_with_branch() -> None:
+    """Test should_run_board_lists with branch argument."""
+    with patch.object(determine_jobs, "changed_files") as mock_changed:
+        mock_changed.return_value = []
+        determine_jobs.should_run_board_lists("release")
         mock_changed.assert_called_once_with("release")
 
 
@@ -1322,18 +1461,20 @@ def test_esp_idf_infra_changed(changed_files: list[str], expected: bool) -> None
     assert determine_jobs._esp_idf_infra_changed(changed_files) is expected
 
 
-def test_integration_ccache_restores_every_bucket_slice() -> None:
-    """ci.yml restores one ccache slice per full-run bucket; a bucket count
-    change without a matching restore step would leave a slice unread."""
+def test_integration_ccache_restores_and_saves_the_bucket_slice() -> None:
+    """ci.yml restores and saves exactly the slice determine-jobs names per job."""
     repo_root = Path(__file__).resolve().parents[2]
     workflow = yaml.safe_load((repo_root / ".github/workflows/ci.yml").read_text())
-    keys = [
-        step["with"]["restore-keys"]
-        for step in workflow["jobs"]["integration-tests"]["steps"]
-        if step.get("name", "").startswith("Restore integration ccache (slice")
+    steps = workflow["jobs"]["integration-tests"]["steps"]
+    ccache = [
+        step["with"]
+        for step in steps
+        if step.get("uses", "").startswith("actions/cache/")
+        and step.get("with", {}).get("path") == "${{ env.INTEGRATION_CCACHE_PATH }}"
     ]
-    buckets = determine_jobs.INTEGRATION_TESTS_SPLIT_BUCKETS
-    assert keys == [f"integration-ccache-v1-{i}-" for i in range(buckets)]
+    slice_key = "integration-ccache-v1-${{ matrix.bucket.slice }}-"
+    assert [c["key"] for c in ccache] == [slice_key + "${{ github.run_id }}"] * 2
+    assert ccache[0]["restore-keys"] == slice_key
 
 
 def test_esp_idf_infra_trigger_paths_exist() -> None:
@@ -1418,6 +1559,11 @@ def test_count_changed_cpp_files_with_branch() -> None:
         (["esphome/core/helpers.cpp"], (True, [])),
         # Core Python change runs everything too
         (["esphome/core/config.py"], (True, [])),
+        # Shared by every C++ test build
+        (["script/build_helpers.py"], (True, [])),
+        (["script/cpp_unit_test.py"], (True, [])),
+        (["tests/components/main.cpp"], (True, [])),
+        (["tests/testing_helpers.py", "README.md"], (True, [])),
         # Component C++ change: component plus dependents with C++ tests
         (["esphome/components/time/posix_tz.cpp"], (False, ["sntp", "time"])),
         # Component Python change shapes the host build (defines, source
@@ -2780,6 +2926,16 @@ def test_should_run_benchmarks_host_platform_change() -> None:
             )
 
 
+def test_should_run_benchmarks_logger_change() -> None:
+    """Test benchmarks trigger on logger changes, which the core logger benchmarks run through."""
+    with patch.object(
+        determine_jobs,
+        "changed_files",
+        return_value=["esphome/components/logger/log_buffer.h"],
+    ):
+        assert determine_jobs.should_run_benchmarks() is True
+
+
 def test_should_run_benchmarks_benchmark_infra_change() -> None:
     """Test benchmarks trigger on benchmark infrastructure changes."""
     for infra_file in [
@@ -2823,15 +2979,15 @@ def test_python_import_benchmarked_components_imports_real_components() -> None:
 def test_should_run_benchmarks_python_import_benchmarked_component() -> None:
     """A Python change in a component the import benchmark loads runs benchmarks.
 
-    logger has no C++ benchmark, so before this a change to its __init__.py
-    skipped the Python import benchmark that times it.
+    ota has no C++ benchmark, so without this a change to its __init__.py
+    would skip the Python import benchmark that times it.
     """
     for changed, expected in [
-        ("esphome/components/logger/__init__.py", True),
-        ("esphome/components/logger/select/__init__.py", True),
+        ("esphome/components/ota/__init__.py", True),
+        ("esphome/components/ota/sub/__init__.py", True),
         ("esphome/components/mqtt/__init__.py", True),
-        ("esphome/components/logger/logger.cpp", False),
-        ("tests/components/logger/common.yaml", False),
+        ("esphome/components/ota/ota_backend.cpp", False),
+        ("tests/components/ota/common.yaml", False),
         ("esphome/components/wifi/__init__.py", False),
     ]:
         with (
@@ -2839,7 +2995,7 @@ def test_should_run_benchmarks_python_import_benchmarked_component() -> None:
             patch.object(
                 determine_jobs,
                 "python_import_benchmarked_components",
-                return_value=frozenset({"logger", "mqtt"}),
+                return_value=frozenset({"ota", "mqtt"}),
             ),
         ):
             assert determine_jobs.should_run_benchmarks() is expected, changed
@@ -3365,16 +3521,90 @@ def test_main_force_all_off_uses_detection(
     mock_should_run_clang_tidy.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    ("event_name", "force_all", "detected", "expected"),
+    [
+        # Pull requests follow the changed files
+        ("pull_request", False, False, False),
+        ("pull_request", False, True, True),
+        # Pushes, the merge queue and ci-run-all always check the board lists
+        ("push", False, False, True),
+        ("merge_group", False, False, True),
+        ("pull_request", True, False, True),
+    ],
+)
+def test_main_board_lists_output(
+    mock_determine_integration_tests: Mock,
+    mock_should_run_clang_tidy: Mock,
+    mock_should_run_clang_format: Mock,
+    mock_should_run_python_linters: Mock,
+    mock_should_run_import_time: Mock,
+    mock_should_run_device_builder: Mock,
+    mock_esp32_platformio_components_to_test: Mock,
+    mock_determine_cpp_unit_tests: Mock,
+    mock_changed_files: Mock,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    event_name: str,
+    force_all: bool,
+    detected: bool,
+    expected: bool,
+) -> None:
+    """main() emits board_lists from detection on pull requests, true otherwise."""
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event_name)
+
+    mock_determine_integration_tests.return_value = (False, [])
+    mock_should_run_clang_tidy.return_value = False
+    mock_should_run_clang_format.return_value = False
+    mock_should_run_python_linters.return_value = False
+    mock_should_run_import_time.return_value = False
+    mock_should_run_device_builder.return_value = False
+    mock_esp32_platformio_components_to_test.return_value = []
+    mock_determine_cpp_unit_tests.return_value = (False, [])
+    mock_changed_files.return_value = []
+
+    argv = ["determine-jobs.py"] + (["--force-all"] if force_all else [])
+    with (
+        patch("sys.argv", argv),
+        patch.object(
+            determine_jobs, "should_run_board_lists", return_value=detected
+        ) as mock_board_lists,
+        patch.object(determine_jobs, "get_changed_components", return_value=[]),
+        patch.object(
+            determine_jobs, "filter_component_and_test_files", return_value=False
+        ),
+        patch.object(
+            determine_jobs, "get_components_with_dependencies", return_value=[]
+        ),
+        patch.object(
+            determine_jobs,
+            "detect_memory_impact_config",
+            return_value={"should_run": "false"},
+        ),
+        patch.object(
+            determine_jobs, "create_intelligent_batches", return_value=([], {})
+        ),
+        patch.object(determine_jobs, "should_run_benchmarks", return_value=False),
+    ):
+        determine_jobs.main()
+
+    output = json.loads(capsys.readouterr().out)
+    assert output["board_lists"] is expected
+    # Detection is only consulted for pull requests without --force-all
+    assert mock_board_lists.called is (event_name == "pull_request" and not force_all)
+
+
 # Every platform the memory impact analysis can select must produce an ELF that
 # find_elf_path knows how to locate. The analysis fails the job when it cannot
 # find one, so a platform with an unknown layout would turn a clean build red.
 _MEMORY_IMPACT_ELF_LAYOUTS = {
-    # Native ESP-IDF toolchain (the esp32 default): <build>/build/firmware.elf
-    "esp32-c6-idf": "build/firmware.elf",
-    "esp32-idf": "build/firmware.elf",
-    "esp32-c3-idf": "build/firmware.elf",
-    "esp32-s2-idf": "build/firmware.elf",
-    "esp32-s3-idf": "build/firmware.elf",
+    # Native ESP-IDF toolchain (the esp32 default): <build>/build/<name>.elf
+    "esp32-c6-idf": "build/{name}.elf",
+    "esp32-idf": "build/{name}.elf",
+    "esp32-c3-idf": "build/{name}.elf",
+    "esp32-s2-idf": "build/{name}.elf",
+    "esp32-s3-idf": "build/{name}.elf",
     # PlatformIO: <build>/.pioenvs/<name>/firmware.elf
     "esp8266-ard": ".pioenvs/{name}/firmware.elf",
     "rp2040-ard": ".pioenvs/{name}/firmware.elf",
@@ -3600,9 +3830,7 @@ def test_windows_build_matrix_harness_change_lists_every_leg(changed: str) -> No
 def test_compute_integration_test_buckets_no_durations_full_fanout() -> None:
     """Without recorded durations the fan-out stays at the maximum."""
     files = [f"tests/integration/test_{i:03d}.py" for i in range(15)]
-    with patch.object(determine_jobs, "load_integration_durations", return_value={}):
-        run, buckets = determine_jobs._compute_integration_test_buckets(False, files)
-    assert run is True
+    buckets = _buckets(files, {}, False, files)
     assert len(buckets) == determine_jobs.INTEGRATION_TESTS_SPLIT_BUCKETS
     assert sorted(f for b in buckets for f in b["tests"]) == files
 
@@ -3610,16 +3838,9 @@ def test_compute_integration_test_buckets_no_durations_full_fanout() -> None:
 def test_compute_integration_test_buckets_adaptive_count() -> None:
     """A small recorded total weight collapses to one bucket above the threshold."""
     files = [f"tests/integration/test_{i:03d}.py" for i in range(15)]
-    with patch.object(
-        determine_jobs,
-        "load_integration_durations",
-        return_value=dict.fromkeys(files, 10.0),
-    ):
-        run, buckets = determine_jobs._compute_integration_test_buckets(False, files)
-    assert run is True
+    buckets = _buckets(files, dict.fromkeys(files, 10.0), False, files)
     # 15 files x 10s recorded = 150s, under the per-bucket weight target.
-    assert [b["name"] for b in buckets] == ["1/1"]
-    assert buckets[0]["tests"] == files
+    assert [(b["name"], b["tests"], b["slice"]) for b in buckets] == [("1/1", files, 0)]
 
 
 def test_compute_integration_test_buckets_duration_weighted() -> None:
@@ -3628,11 +3849,7 @@ def test_compute_integration_test_buckets_duration_weighted() -> None:
     durations = dict.fromkeys(files, 10.0)
     durations[files[0]] = 600.0
     durations[files[1]] = 600.0
-    with patch.object(
-        determine_jobs, "load_integration_durations", return_value=durations
-    ):
-        run, buckets = determine_jobs._compute_integration_test_buckets(False, files)
-    assert run is True
+    buckets = _buckets(files, durations, False, files)
     assert len(buckets) >= 2
     heavy_buckets = [b for b in buckets if set(files[:2]) & set(b["tests"])]
     assert len(heavy_buckets) == 2, "heavy files should land in different buckets"

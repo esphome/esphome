@@ -55,10 +55,12 @@ void LightState::setup() {
   auto call = this->make_call();
   LightStateRTCState recovered{};
   bool restored = false;
+#ifdef USE_LIGHT_PREFERENCES
   if (this->save_enabled_) {
     this->rtc_ = this->make_entity_preference<LightStateRTCState>();
     restored = this->rtc_.load(&recovered);
   }
+#endif
   if (this->state_callback_) {
     this->state_callback_(recovered, restored);
     this->state_callback_ = nullptr;  // One-shot — no longer needed
@@ -83,20 +85,34 @@ void LightState::setup() {
   call.set_color_temperature_if_supported(recovered.color_temp);
   call.set_cold_white_if_supported(recovered.cold_white);
   call.set_warm_white_if_supported(recovered.warm_white);
-  if (recovered.state && recovered.effect != 0) {
+  if (recovered.state && recovered.effect != 0 && this->supports_effects()) {
     call.set_effect(recovered.effect);
   } else {
 #ifdef USE_LIGHT_RESUME_EFFECT
     // An off light cannot start its effect now; keep it for the first turn-on instead
-    this->previous_effect_index_ = recovered.effect;
+    this->previous_effect_index_ = this->supports_effects() ? recovered.effect : 0;
 #endif  // USE_LIGHT_RESUME_EFFECT
-    call.set_transition_length_if_supported(0);
+    // Not set_transition_length_if_supported(): without a known color mode it would leave the default transition,
+    // a fade that only runs from loop(). perform() drops a 0 transition, also for lights without transitions.
+    call.set_transition_length(0);
   }
   call.perform();
+#ifdef USE_LIGHT_WRITE_ON_SETUP
+  // Otherwise the output is first written from loop(), which only runs once every component is set up. A restored
+  // effect is first applied there, once whatever it uses is set up.
+  if (this->write_on_setup_)
+    this->write_start_up_state();
+#endif  // USE_LIGHT_WRITE_ON_SETUP
 }
 void LightState::dump_config() {
   ESP_LOGCONFIG(TAG, "Light '%s'", LOG_STR_ARG(this->get_log_name()));
   auto traits = this->get_traits();
+#ifndef USE_LIGHT_BRIGHTNESS
+  // Every light in this build is declared on/off only, so brightness and color requests are dropped
+  if (traits.supports_color_capability(ColorCapability::BRIGHTNESS)) {
+    ESP_LOGE(TAG, "  Has brightness but is LightType.BINARY");
+  }
+#else
   if (traits.supports_color_capability(ColorCapability::BRIGHTNESS)) {
 #ifdef USE_LIGHT_GAMMA_LUT
     // Read the stored gamma * 100 directly so dump_config does not pull in get_gamma_correct()
@@ -123,6 +139,7 @@ void LightState::dump_config() {
                   "  Max Mireds: %.1f",
                   traits.get_min_mireds(), traits.get_max_mireds());
   }
+#endif
 }
 void LightState::loop() {
   this->apply_effect_and_transformer_();
@@ -137,7 +154,7 @@ void LightState::apply_effect_and_transformer_() {
   }
 
   // Apply transformer (if any)
-  if (this->transformer_ != nullptr) {
+  if (this->is_transformer_running_()) {
     auto values = this->transformer_->apply();
     this->is_transformer_active_ = true;
     if (values.has_value()) {
@@ -158,11 +175,14 @@ void LightState::apply_effect_and_transformer_() {
 #endif
 
     if (finished) {
+#ifdef USE_LIGHT_CALLER_ID
+      CallerIdScope caller_id_scope(*this, this->transformer_caller_id_);
+#endif
       // if the transition has written directly to the output, current_values is outdated, so update it
       this->current_values = this->transformer_->get_target_values();
       this->transformer_->stop();
       this->is_transformer_active_ = false;
-      this->transformer_ = nullptr;
+      this->end_transformer_();
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
       if (this->transition_publish_enabled_) {
         // Report the end state from remote_values; a flash's stop() left publishing to us
@@ -170,11 +190,7 @@ void LightState::apply_effect_and_transformer_() {
         this->publish_state();
       }
 #endif
-      if (this->target_state_reached_listeners_) {
-        for (auto *listener : *this->target_state_reached_listeners_) {
-          listener->on_light_target_state_reached();
-        }
-      }
+      this->target_state_reached_callback_.call();
 
       // Disable loop if idle (no transformer and no effect)
       this->disable_loop_if_idle_();
@@ -193,9 +209,12 @@ void LightState::write_if_pending_() {
 
 bool LightState::set_external_state(const LightColorValues &values) {
   // Either would write its own values over the reported ones
-  if (this->next_write_ || this->transformer_ != nullptr) {
+  if (this->next_write_ || this->is_transformer_running_()) {
     return false;
   }
+#ifdef USE_LIGHT_CALLER_ID
+  CallerIdScope caller_id_scope(*this, LightCallerId::LIGHT_CALLER_ID_NONE);
+#endif
   const bool had_effect = this->active_effect_index_ != 0;
   this->stop_effect_();  // schedules no write, unlike a call that sets effect 0
   if (!had_effect && values == this->remote_values && values == this->current_values) {
@@ -205,21 +224,14 @@ bool LightState::set_external_state(const LightColorValues &values) {
   this->remote_values = values;
   // Reached at once, as after an instant call, and told before the publish like there: an
   // automation run by the publish may change the light again, and its own call reports that
-  if (this->target_state_reached_listeners_) {
-    for (auto *listener : *this->target_state_reached_listeners_) {
-      listener->on_light_target_state_reached();
-    }
-  }
+  this->target_state_reached_callback_.call();
   this->publish_state();
   return true;
 }
 
-void LightState::publish_state() {
-  if (this->remote_values_listeners_) {
-    for (auto *listener : *this->remote_values_listeners_) {
-      listener->on_light_remote_values_update();
-    }
-  }
+// Flattened so the listener loop runs inline here, not in the call_all copy the other lists share
+__attribute__((flatten)) void LightState::publish_state() {
+  this->remote_values_callback_.call();
 #if defined(USE_LIGHT) && defined(USE_CONTROLLER_REGISTRY)
   ControllerRegistry::notify_light_update(this);
 #endif
@@ -235,16 +247,10 @@ StringRef LightState::get_effect_name() {
 }
 
 void LightState::add_remote_values_listener(LightRemoteValuesListener *listener) {
-  if (!this->remote_values_listeners_) {
-    this->remote_values_listeners_ = make_unique<std::vector<LightRemoteValuesListener *>>();
-  }
-  this->remote_values_listeners_->push_back(listener);
+  this->remote_values_callback_.add([listener]() { listener->on_light_remote_values_update(); });
 }
 void LightState::add_target_state_reached_listener(LightTargetStateReachedListener *listener) {
-  if (!this->target_state_reached_listeners_) {
-    this->target_state_reached_listeners_ = make_unique<std::vector<LightTargetStateReachedListener *>>();
-  }
-  this->target_state_reached_listeners_->push_back(listener);
+  this->target_state_reached_callback_.add([listener]() { listener->on_light_target_state_reached(); });
 }
 
 void LightState::current_values_as_brightness(float *brightness) {
@@ -377,6 +383,7 @@ float LightState::gamma_uncorrect_lut(float value) const {
 
 void LightState::start_effect_(uint32_t effect_index) {
   this->stop_effect_();
+#ifdef USE_LIGHT_EFFECTS
   if (effect_index == 0)
     return;
 
@@ -385,6 +392,7 @@ void LightState::start_effect_(uint32_t effect_index) {
   effect->start_internal();
   // Enable loop while effect is active
   this->enable_loop();
+#endif
 }
 LightEffect *LightState::get_active_effect_() {
   if (this->active_effect_index_ == 0) {
@@ -398,27 +406,51 @@ void LightState::stop_effect_() {
   if (effect != nullptr) {
     effect->stop();
   }
+#ifdef USE_LIGHT_EFFECTS
   this->active_effect_index_ = 0;
+#endif
   // Disable loop if idle (no effect and no transformer)
   this->disable_loop_if_idle_();
 }
 
+#ifdef USE_LIGHT_BRIGHTNESS
 void LightState::start_transition_(const LightColorValues &target, uint32_t length, bool set_remote_values) {
-  this->transformer_ = this->output_->create_default_transition();
+  if (this->transformer_ == nullptr || !this->transformer_->can_reuse()) {
+    this->transformer_ = this->output_->create_default_transition();
+  }
+  this->transformer_running_ = true;
+#ifdef USE_LIGHT_CALLER_ID
+  this->transformer_caller_id_ = this->call_caller_id_;
+#endif
   this->transformer_->setup(this->current_values, target, length);
   this->set_transformer_remote_values_(target, set_remote_values);
   // Enable loop while transition is active
   this->enable_loop();
 }
 
+void LightState::end_transformer_() {
+  this->transformer_running_ = false;
+  if (this->transformer_ != nullptr && !this->transformer_->can_reuse()) {
+    this->transformer_.reset();
+  }
+}
+#endif  // USE_LIGHT_BRIGHTNESS
+
 void LightState::start_flash_(const LightColorValues &target, uint32_t length, bool set_remote_values) {
   LightColorValues end_colors = this->remote_values;
   // If starting a flash if one is already happening, set end values to end values of current flash
   // Hacky but works
-  if (this->transformer_ != nullptr)
+  if (this->is_transformer_running_())
     end_colors = this->transformer_->get_start_values();
 
+  // A kept transition is freed here and created again by the next transition
   this->transformer_ = make_unique<LightFlashTransformer>(*this);
+#ifdef USE_LIGHT_CALLER_ID
+  this->transformer_caller_id_ = this->call_caller_id_;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
+  this->transformer_running_ = true;
+#endif
   this->transformer_->setup(end_colors, target, length);
   this->set_transformer_remote_values_(target, set_remote_values);
   // Enable loop while flash is active
@@ -427,7 +459,7 @@ void LightState::start_flash_(const LightColorValues &target, uint32_t length, b
 
 void LightState::set_immediately_(const LightColorValues &target, bool set_remote_values) {
   this->is_transformer_active_ = false;
-  this->transformer_ = nullptr;
+  this->end_transformer_();
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
   this->transition_publish_enabled_ = false;
 #endif
@@ -441,7 +473,7 @@ void LightState::set_immediately_(const LightColorValues &target, bool set_remot
 
 void LightState::disable_loop_if_idle_() {
   // Only disable loop if both transformer and effect are inactive, and no pending writes
-  if (this->transformer_ == nullptr && this->get_active_effect_() == nullptr && !this->next_write_) {
+  if (!this->is_transformer_running_() && this->get_active_effect_() == nullptr && !this->next_write_) {
     this->disable_loop();
   }
 }
@@ -458,6 +490,7 @@ void LightState::set_transformer_remote_values_(const LightColorValues &target, 
 }
 #endif
 
+#ifdef USE_LIGHT_PREFERENCES
 void LightState::save_remote_values_() {
   if (!this->save_enabled_)
     return;
@@ -479,5 +512,6 @@ void LightState::save_remote_values_() {
   saved.effect = static_cast<uint32_t>(this->active_effect_index_);  // the saved layout stays uint32_t
   this->rtc_.save(&saved);
 }
+#endif
 
 }  // namespace esphome::light

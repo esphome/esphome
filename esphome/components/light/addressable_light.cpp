@@ -15,6 +15,10 @@ float AddressableLightState::get_estimated_current_ma() const {
 
 void AddressableLightState::loop() {
   this->apply_effect_and_transformer_();
+  this->limit_and_write_();
+}
+
+void AddressableLightState::limit_and_write_() {
   if (this->next_write_)
     static_cast<AddressableLight *>(this->output_)->limit_power_();
   this->write_if_pending_();
@@ -144,14 +148,15 @@ void AddressableLight::call_setup() {
 }
 
 std::unique_ptr<LightTransformer> AddressableLight::create_default_transition() {
-  return make_unique<AddressableLightTransformer>(*this);
+  return make_unique<DefaultAddressableLightTransformer>(*this);
 }
 
 Color color_from_light_color_values(LightColorValues val) {
   auto r = to_uint8_scale(val.get_color_brightness() * val.get_red());
   auto g = to_uint8_scale(val.get_color_brightness() * val.get_green());
   auto b = to_uint8_scale(val.get_color_brightness() * val.get_blue());
-  auto w = to_uint8_scale(val.get_white());
+  // White keeps its default of 100% in RGB mode, where it must not count as the strongest channel
+  uint8_t w = val.get_color_mode() == ColorMode::RGB ? 0 : to_uint8_scale(val.get_white());
   return Color(r, g, b, w);
 }
 
@@ -169,6 +174,14 @@ void AddressableLight::update_state(LightState *state) {
 }
 
 void AddressableLightTransformer::start() {
+  this->last_transition_progress_ = 0.0f;
+
+  // Uniformity scan is deferred to the first apply() call. start() can run before the underlying
+  // LED output's setup() has allocated its frame buffer (e.g. on_boot at priority > HARDWARE
+  // triggering a transition), and reading through ESPColorView would deref a null buffer.
+  this->uniform_start_scanned_ = false;
+  this->uniform_start_is_uniform_ = false;
+
   // don't try to transition over running effects.
   if (this->light_.is_effect_active())
     return;
@@ -179,12 +192,6 @@ void AddressableLightTransformer::start() {
   // our transition will handle brightness, disable brightness in correction.
   this->light_.correction_.set_local_brightness(255);
   this->target_color_ *= to_uint8_scale(end_values.get_brightness() * end_values.get_state());
-
-  // Uniformity scan is deferred to the first apply() call. start() can run before the underlying
-  // LED output's setup() has allocated its frame buffer (e.g. on_boot at priority > HARDWARE
-  // triggering a transition), and reading through ESPColorView would deref a null buffer.
-  this->uniform_start_scanned_ = false;
-  this->uniform_start_is_uniform_ = false;
 }
 
 inline constexpr uint8_t subtract_scaled_difference(uint8_t a, uint8_t b, int32_t scale) {
