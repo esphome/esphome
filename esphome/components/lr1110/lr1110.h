@@ -130,6 +130,8 @@ class LR1110 final : public Component,
   bool rx_boosted_gain_{false};
   bool command_ok_{true};
   bool asleep_{false};
+  // The scheduler cannot say whether a timeout waits
+  bool rx_check_pending_{false};
 };
 
 }  // namespace esphome::lr1110

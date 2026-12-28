@@ -23,6 +23,7 @@ static constexpr uint32_t MAX_INTERVAL_OFFSET_MS = RECONFIGURE_INTERVAL_MS / 2;
 static constexpr uint32_t BUSY_TIMEOUT_MS = 100;
 static constexpr uint32_t IRQ_TX_DONE = 1UL << 2;
 static constexpr uint32_t IRQ_RX_DONE = 1UL << 3;
+static constexpr uint32_t IRQ_HEADER_ERROR = 1UL << 6;
 static constexpr uint32_t IRQ_COMMAND_ERROR = 1UL << 22;
 static constexpr uint8_t RX_BUFFER_START = 7;
 // Command status in bits 3:1 of Stat1
@@ -488,8 +489,8 @@ INSTANTIATE_TEST_SUITE_P(ReceiveSendStandby, LR1110AfterWake,
 static void refuse_receive(RadioHardware &hw) {
   hw.configuration_lost = true;
   hw.radio.set_mode_rx();
-  // Found by the receive check
-  run_for(2 * BUSY_TIMEOUT_MS);
+  // Found by the receive check. Waiting longer could let the recovery run before the test looks at the warning.
+  run_until([&hw]() { return hw.radio.status_has_warning(); }, 2 * BUSY_TIMEOUT_MS);
 }
 
 static void fail_send(RadioHardware &hw) {
@@ -523,9 +524,10 @@ TEST_P(LR1110EveryFailure, StartsTheRecovery) {
   RadioHardware hw;
   hw.radio.call();
   ASSERT_FALSE(hw.radio.is_failed());
+  // Cleared first: the recovery may start at once, as the scheduler picks the start of its interval at random
+  hw.last_mode = 0;
   GetParam()(hw);
   EXPECT_TRUE(hw.radio.status_has_warning());
-  hw.last_mode = 0;
   run_for(MAX_INTERVAL_OFFSET_MS + 3 * BUSY_TIMEOUT_MS);
   EXPECT_EQ(hw.resets, 2u);
   EXPECT_EQ(hw.last_mode, SET_RX);
@@ -535,5 +537,44 @@ TEST_P(LR1110EveryFailure, StartsTheRecovery) {
 INSTANTIATE_TEST_SUITE_P(Failures, LR1110EveryFailure,
                          ::testing::Values(&refuse_receive, &fail_send, &reject_packet_read, &report_radio_error,
                                            &stick_busy));
+
+static void receive_header_error(RadioHardware &hw) {
+  hw.irq = IRQ_HEADER_ERROR;
+  hw.radio.loop();
+}
+
+static void set_rx_again(RadioHardware &hw) { hw.radio.set_mode_rx(); }
+
+// Repeats action() every 20 ms while the scheduler runs, until done() or the time is up; returns done()
+static bool repeat_until(RadioHardware &hw, Action action, const std::function<bool()> &done, uint32_t max_ms) {
+  const uint32_t start = millis();
+  while (!done() && millis() - start < max_ms) {
+    action(hw);
+    delay(20);
+    App.scheduler.call(millis());
+  }
+  return done();
+}
+
+class LR1110CallsAfterRecovery : public ::testing::TestWithParam<Action> {};
+
+// Calls that each go back to receive, coming faster than the receive check waits, do not put the check off:
+// the warning clears and the working radio is not configured again
+TEST_P(LR1110CallsAfterRecovery, ClearTheWarning) {
+  RadioHardware hw;
+  hw.radio.call();
+  ASSERT_FALSE(hw.radio.is_failed());
+  fail_send(hw);
+  ASSERT_TRUE(hw.radio.status_has_warning());
+  // The recovery configured the radio and went back to receive; its check now waits
+  ASSERT_TRUE(run_until([&hw]() { return hw.resets == 2; }, MAX_INTERVAL_OFFSET_MS + 2 * BUSY_TIMEOUT_MS));
+  EXPECT_TRUE(repeat_until(hw, GetParam(), [&hw]() { return !hw.radio.status_has_warning(); }, 2 * BUSY_TIMEOUT_MS));
+  repeat_until(hw, GetParam(), []() { return false; }, RECONFIGURE_INTERVAL_MS);
+  EXPECT_EQ(hw.resets, 2u);
+  EXPECT_FALSE(hw.radio.status_has_warning());
+}
+
+INSTANTIATE_TEST_SUITE_P(SendSetRxHeaderError, LR1110CallsAfterRecovery,
+                         ::testing::Values(&send_packet, &set_rx_again, &receive_header_error));
 
 }  // namespace esphome::lr1110::testing

@@ -269,8 +269,6 @@ const LogString *LR1110::check_errors_(bool after_image_calibration) {
 }
 
 void LR1110::resume_() {
-  // A check still waiting belongs to an earlier SET_RX
-  this->cancel_timeout(RX_CHECK_TIMEOUT_ID);
   this->command_(CMD_SET_STANDBY, std::array{STANDBY_RC});
   // Left set, an interrupt would make the next send report a busy radio
   this->clear_irq_(IRQ_ALL);
@@ -279,13 +277,24 @@ void LR1110::resume_() {
     // No timeout, and keep listening after a packet
     this->command_(CMD_SET_RX, std::array<uint8_t, 3>{0xFF, 0xFF, 0xFF});
     if (this->command_ok_) {
-      // The radio stays busy until the TCXO runs, so it is checked later instead of waiting here
-      this->set_timeout(RX_CHECK_TIMEOUT_ID, this->busy_timeout_ms_(), [this]() { this->check_rx_(); });
+      // The radio stays busy until the TCXO runs, so it is checked later instead of waiting here. A check that
+      // already waits reads the flags of this SET_RX too, as they were cleared above; restarting it would let
+      // calls that keep coming put it off for good.
+      if (!this->rx_check_pending_) {
+        this->rx_check_pending_ = true;
+        this->set_timeout(RX_CHECK_TIMEOUT_ID, this->busy_timeout_ms_(), [this]() {
+          this->rx_check_pending_ = false;
+          this->check_rx_();
+        });
+      }
       return;
     }
   } else if (this->mode_ == LR1110Mode::LR1110_MODE_SLEEP) {
     this->command_(CMD_SET_SLEEP, std::array<uint8_t, 5>{SLEEP_KEEP_CONFIGURATION, 0, 0, 0, 0});
   }
+  // A check still waiting would wake a sleeping radio, and the result below already covers it
+  this->cancel_timeout(RX_CHECK_TIMEOUT_ID);
+  this->rx_check_pending_ = false;
   this->finish_resume_();
 }
 
