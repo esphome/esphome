@@ -1047,10 +1047,11 @@ static void append_frame(RawTimings &timings, const std::array<uint8_t, 8> &byte
   timings.push_back(620);
 }
 
-// The message YAW1F sends after every command and YAA1FB8 third, after its 40 ms gap
-static void append_fixed_followup(RawTimings &timings) {
+// The message YAW1F sends after every command and YAA1FB8/YAG1FB3 third, after its 40 ms gap. byte2 is the YAG1FB3
+// low target temperature.
+static void append_fixed_followup(RawTimings &timings, uint8_t byte2 = 0) {
   timings.push_back(-40000);
-  append_frame(timings, {0x00, 0x00, 0x00, 0xA0, 0x00, 0x00, 0x00, 0xA0}, 4500, 19980);
+  append_frame(timings, {0x00, 0x00, byte2, 0xA0, 0x00, 0x00, 0x00, 0xA0}, 4500, 19980);
 }
 
 static void append_report(RawTimings &timings, uint8_t report) {
@@ -1228,12 +1229,12 @@ TEST(GreeYAA1FB8, IFeelReportMatchesCapture) {
 
 class GreeYAA1FB8TransmitTest : public GreeTransmitTest {
  protected:
-  RawTimings expected_(const GreeState &command, const GreeState &second, uint8_t report) {
+  RawTimings expected_(const GreeState &command, const GreeState &second, uint8_t report, uint8_t third_byte2 = 0) {
     RawTimings timings;
     append_frame(timings, command, 4500, 19980);
     timings.push_back(-40000);
     append_frame(timings, second, 4500, 19980);
-    append_fixed_followup(timings);
+    append_fixed_followup(timings, third_byte2);
     if (report != 0) {
       timings.push_back(-200000);
       append_report(timings, report);
@@ -1334,9 +1335,10 @@ TEST(GreeYAA1FB8, ReceiveUsesTheSecondMessageForTheFanSpeed) {
 }
 
 // A receiver idle longer than the 40 ms gaps captures the three messages together
-static RawTimings yaa1fb8_capture(const GreeState &command, const GreeState &second) {
+static RawTimings yaa1fb8_capture(const GreeState &command, const GreeState &second, Model model = GREE_YAA1FB8,
+                                  uint8_t low_temp_byte = 0) {
   remote_base::RemoteTransmitData data;
-  GreeProtocol(GREE_YAA1FB8).encode(&data, command, second);
+  GreeProtocol(model).encode(&data, command, second, 0, low_temp_byte);
   return data.get_data();
 }
 
@@ -1431,12 +1433,6 @@ TEST(GreeYAA1FB8, AdvertisesFiveFanSpeedsAndVerticalSwingOnly) {
   EXPECT_FALSE(traits.supports_swing_mode(climate::CLIMATE_SWING_BOTH));
 }
 
-static RawTimings yag1fb3_capture(const GreeState &command, const GreeState &second, uint8_t low_temp_byte = 0) {
-  remote_base::RemoteTransmitData data;
-  GreeProtocol(GREE_YAG1FB3).encode(&data, command, second, 0, low_temp_byte);
-  return data.get_data();
-}
-
 TEST(GreeYAG1FB3, TraitsAdvertiseLowTempSixFansBothSwingAxesAndEco) {
   GreeClimate device;
   device.set_model(GREE_YAG1FB3);
@@ -1505,10 +1501,10 @@ TEST(GreeYAG1FB3, EncodeFanSpeedsDryClampSwingAndEco) {
   device.make_call().perform();
   const GreeState expected_cmd = with_checksum({0x1A, 0x08, 0x20, 0x50, 0x00, 0xC0, 0x00, 0x00});
   const GreeState expected_second = with_checksum({0x1A, 0x08, 0x20, 0x70, 0x00, 0x00, 0x10, 0x00});
-  EXPECT_EQ(transmitter.last_raw, yag1fb3_capture(expected_cmd, expected_second));
+  EXPECT_EQ(transmitter.last_raw, yaa1fb8_capture(expected_cmd, expected_second, GREE_YAG1FB3));
 }
 
-TEST(GreeYAG1FB3, TransmitEncodesLowTempWithRoundingAndClampingAndIFeel) {
+TEST_F(GreeYAA1FB8TransmitTest, Yag1fb3SendsLowTargetsRoundedAndClampedInTheThirdMessage) {
   struct LowTempCase {
     float target;
     uint8_t expected_third_byte2;
@@ -1520,36 +1516,20 @@ TEST(GreeYAG1FB3, TransmitEncodesLowTempWithRoundingAndClampingAndIFeel) {
       {15.4f, 0x80},  // rounded to 15 C
       {16.0f, 0x00},  // standard range
   };
-  for (const auto &test : CASES) {
-    EXPECT_EQ(GreeClimateCodec::encode_yag1fb3_low_temp(
-                  static_cast<uint8_t>(roundf(clamp<float>(test.target, GREE_LOW_TEMP_MIN, GREE_TEMP_MAX)))),
-              test.expected_third_byte2);
-  }
-
-  GreeClimate device;
-  CapturingTransmitter transmitter;
-  device.set_transmitter(&transmitter);
-  device.set_model(GREE_YAG1FB3);
-  device.set_ifeel_interval(120);
-  device.current_temperature = 19.6f;
-  device.mode = climate::CLIMATE_MODE_HEAT;
-  device.target_temperature = 14.6f;  // rounds to 15 C
-  device.fan_mode = climate::CLIMATE_FAN_MIDDLE;
-  device.swing_mode = climate::CLIMATE_SWING_HORIZONTAL;
-  device.make_call().perform();
-
+  this->climate_.set_ifeel_interval(120);
+  this->climate_.current_temperature = 19.6f;
+  this->climate_.mode = climate::CLIMATE_MODE_HEAT;
+  this->climate_.fan_mode = climate::CLIMATE_FAN_MIDDLE;
+  this->climate_.swing_mode = climate::CLIMATE_SWING_HORIZONTAL;
+  // Below 16 C the command carries 16 C; only the third message changes
   const GreeState cmd = with_checksum({0x7C, 0x00, 0x20, 0x50, 0x10, 0xC4, 0x00, 0x00});
   const GreeState second = with_checksum({0x7C, 0x00, 0x20, 0x70, 0x00, 0x00, 0x40, 0x00});
-  RawTimings expected;
-  append_frame(expected, cmd, 4500, 19980);
-  expected.push_back(-40000);
-  append_frame(expected, second, 4500, 19980);
-  expected.push_back(-40000);
-  append_frame(expected, {0x00, 0x00, 0x80, 0xA0, 0x00, 0x00, 0x00, 0xA0}, 4500, 19980);
-  expected.push_back(-200000);
-  append_report(expected, 20);
-  expected.push_back(0);
-  EXPECT_EQ(transmitter.last_raw, expected);
+  for (const auto &test : CASES) {
+    SCOPED_TRACE(test.target);
+    this->climate_.target_temperature = test.target;
+    this->transmit_(GREE_YAG1FB3);
+    EXPECT_EQ(this->transmitter_.last_raw, this->expected_(cmd, second, 20, test.expected_third_byte2));
+  }
 }
 
 TEST(GreeYAG1FB3, ReceiveSplitAndCombinedCaptures) {
@@ -1572,7 +1552,7 @@ TEST(GreeYAG1FB3, ReceiveSplitAndCombinedCaptures) {
   // Switching to HEAT clears ECO preset; normal fixed third frame is ignored
   const GreeState heat_cmd = with_checksum({0x3C, 0x06, 0x20, 0x50, 0x00, 0xC0, 0x00, 0x00});
   const GreeState heat_second = with_checksum({0x3C, 0x06, 0x20, 0x70, 0x00, 0x00, 0x40, 0x00});
-  ASSERT_TRUE(receive_raw(device, yag1fb3_capture(heat_cmd, heat_second, 0x60)));  // 13 C
+  ASSERT_TRUE(receive_raw(device, yaa1fb8_capture(heat_cmd, heat_second, GREE_YAG1FB3, 0x60)));  // 13 C
   EXPECT_EQ(device.mode, climate::CLIMATE_MODE_HEAT);
   EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_NONE);
   EXPECT_EQ(device.fan_mode, climate::CLIMATE_FAN_MIDDLE);
@@ -1580,7 +1560,8 @@ TEST(GreeYAG1FB3, ReceiveSplitAndCombinedCaptures) {
   EXPECT_FALSE(receive(device, GREE_YAG1FB3, {0x00, 0x00, 0x00, 0xA0, 0x00, 0x00, 0x00, 0xA0}));
 
   // Invalid low-temp nibble (> 8) rejected without overwriting existing state
-  EXPECT_FALSE(GreeClimateCodec::decode_yag1fb3_third({0x00, 0x00, 0x90, 0xA0, 0x00, 0x00, 0x00, 0xA0}).has_value());
+  EXPECT_FALSE(GreeClimateCodec::decode_fixed_followup(GREE_YAG1FB3, {0x00, 0x00, 0x90, 0xA0, 0x00, 0x00, 0x00, 0xA0})
+                   .has_value());
   EXPECT_FALSE(receive(device, GREE_YAG1FB3, {0x00, 0x00, 0x90, 0xA0, 0x00, 0x00, 0x00, 0xA0}));
   EXPECT_EQ(device.mode, climate::CLIMATE_MODE_HEAT);
   EXPECT_FLOAT_EQ(device.target_temperature, 13.0f);
@@ -1607,7 +1588,7 @@ TEST(GreeYAG1FB3, FahrenheitKeepsLowTempEncodingBelowSixteen) {
   device.make_call().perform();
   const GreeState expected_cmd = with_checksum({0x0C, 0x00, 0x20, 0x50, 0x00, 0xC0, 0x00, 0x00});
   const GreeState expected_second = with_checksum({0x0C, 0x00, 0x20, 0x70, 0x00, 0x00, 0x00, 0x00});
-  EXPECT_EQ(transmitter.last_raw, yag1fb3_capture(expected_cmd, expected_second, 0x30));
+  EXPECT_EQ(transmitter.last_raw, yaa1fb8_capture(expected_cmd, expected_second, GREE_YAG1FB3, 0x30));
 }
 
 TEST(GreeYAG1FB3, EcoPresetClearedOutsideCoolAndRememberedOnReturn) {

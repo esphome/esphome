@@ -81,6 +81,8 @@ async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_GREE_YAA1FB8")
     if config[CONF_MODEL] == "yag1fb3":
         cg.add_define("USE_GREE_YAG1FB3")
+    if config[CONF_MODEL] in ("yaa1fb8", "yag1fb3"):
+        cg.add_define("USE_GREE_YAA1FB8_FAMILY")
     if config[CONF_IFEEL]:
         cg.add_define("USE_GREE_IFEEL")
         interval = config.get(CONF_IFEEL_INTERVAL, cv.TimePeriod(minutes=2))

@@ -168,16 +168,16 @@ class GreeProtocol {
   /// message for 8..15 C targets.
   void encode(remote_base::RemoteTransmitData *data, const GreeState &state, const GreeState &second = {},
               uint8_t ifeel_temperature = 0, uint8_t low_temp_byte = 0) const;
-#if defined(USE_GREE_YAA1FB8) || defined(USE_GREE_YAG1FB3)
+#ifdef USE_GREE_YAA1FB8_FAMILY
   /// Write an iFeel report on its own, as the remote sends it between commands.
   static void encode_ifeel_report(remote_base::RemoteTransmitData *data, uint8_t temperature);
 #endif
 #ifdef USE_GREE_RECEIVER
   /// Read a command. A YAA1FB8/YAG1FB3 capture can also hold the second and third messages; the exact fan speed from
-  /// the second is stored in exact_fan and any YAG1FB3 low target temperature (8..15 C) from the third in low_temp.
+  /// the second is stored in exact_fan and the YAG1FB3 low target temperature (8..15 C, or 0) from the third in
+  /// low_temp.
   optional<GreeState> decode(remote_base::RemoteReceiveData data,
-                             optional<climate::ClimateFanMode> *exact_fan = nullptr,
-                             optional<uint8_t> *low_temp = nullptr) const;
+                             optional<climate::ClimateFanMode> *exact_fan = nullptr, uint8_t *low_temp = nullptr) const;
 #endif
 
   static uint8_t calculate_checksum(const GreeState &state);
@@ -192,7 +192,7 @@ class GreeProtocol {
 class GreeClimateCodec {
  public:
   static GreeState encode(Model model, const GreeClimateData &data);
-#if defined(USE_GREE_YAA1FB8) || defined(USE_GREE_YAG1FB3)
+#ifdef USE_GREE_YAA1FB8_FAMILY
   /// The YAA1FB8/YAG1FB3 second message: bytes 0 to 2 of the command, and the fan speed in all five steps.
   static GreeState encode_yaa1fb8_second(const GreeState &state, climate::ClimateFanMode fan_mode);
 #endif
@@ -208,14 +208,14 @@ class GreeClimateCodec {
 #ifdef USE_GREE_RECEIVER
   /// Decode a frame whose checksum the protocol layer already checked.
   static optional<GreeClimateData> decode(Model model, const GreeState &state);
-#if defined(USE_GREE_YAA1FB8) || defined(USE_GREE_YAG1FB3)
+#ifdef USE_GREE_YAA1FB8_FAMILY
   /// The fan mode from a YAA1FB8/YAG1FB3 second message, or nothing when it is not one.
   static optional<climate::ClimateFanMode> decode_yaa1fb8_second(const GreeState &state);
 #endif
-#ifdef USE_GREE_YAG1FB3
-  /// Validate a YAG1FB3 third message; returns 0 for the normal fixed frame, 8..15 for a low target temperature, or
-  /// nothing when invalid.
-  static optional<uint8_t> decode_yag1fb3_third(const GreeState &state);
+#ifdef USE_GREE_YAA1FB8_FAMILY
+  /// Validate the fixed message that follows a command; returns 0 for the plain message, 8..15 for a YAG1FB3 low
+  /// target temperature, or nothing when it is not that message.
+  static optional<uint8_t> decode_fixed_followup(Model model, const GreeState &state);
 #endif
 #endif
 
