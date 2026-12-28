@@ -539,4 +539,46 @@ TEST_F(CommandPacer, CommandsBehindDroppedAddtGetTheirFullSecond) {
   EXPECT_EQ(this->nextion_.queue_size(), 20u);
 }
 
+// The display sent its 0xFE, but an ESP that was busy for more than 1 s has not read it yet. The waveform is kept, and
+// its value goes out once the 0xFE is handled.
+TEST_F(CommandPacer, UnreadReadyKeepsTheWaveform) {
+  this->nextion_.set_command_spacing(1);
+  this->waveform_.add_value(20);
+  start_loop_pass_at(1000);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+
+  this->uart_.send_from_display("\xFE");
+  start_loop_pass_at(2500);
+  send_pending(this->nextion_);
+  read_answers(this->nextion_);
+  handle_answers(this->nextion_);
+
+  // Only a command ends with 0xFF, so the recorder sees the value and the command as one entry
+  this->nextion_.send_command("vis b0,1");
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", std::string{20} + "vis b0,1"}));
+}
+
+// 16 commands and an addt go out, and the display answers nothing. When the waveform is dropped after 1 s, the first
+// command is not taken as lost right behind it, only after another second.
+TEST_F(CommandPacer, DroppedWaveformStartsANewSecond) {
+  this->nextion_.set_command_spacing(1);
+  for (uint32_t i = 0; i < 16; i++) {
+    start_loop_pass_at(1000 + i);
+    this->nextion_.send_command("vis b0,1");
+  }
+  start_loop_pass_at(1016);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->nextion_.send_command("vis b1,1");
+
+  // The waveform is dropped at 2016 ms. At 3015 ms all 17 commands are still queued, at 3016 ms the first is removed.
+  for (uint32_t now = 1017; now <= 3015; now++) {
+    start_loop_pass_at(now);
+    send_pending(this->nextion_);
+  }
+  EXPECT_EQ(this->nextion_.queue_size(), 17u);
+  start_loop_pass_at(3016);
+  send_pending(this->nextion_);
+  EXPECT_EQ(this->nextion_.queue_size(), 16u);
+}
+
 }  // namespace esphome::nextion::testing
