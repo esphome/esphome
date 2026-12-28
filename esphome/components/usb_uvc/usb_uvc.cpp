@@ -41,9 +41,10 @@ void UVCCamera::setup() {
     this->mark_failed(LOG_STR("Failed to allocate the format list"));
     return;
   }
-  // Opening and closing a stream are control transfers that take up to seconds, so they run off the main loop
+  // Opening and closing a stream are control transfers that take up to seconds, so they run off the main loop. The
+  // stack is in PSRAM, which the frame buffers need anyway; the task never writes to flash.
   if (!this->worker_.create(&UVCCamera::worker_task, "usb_uvc", WORKER_TASK_STACK_SIZE, this, WORKER_TASK_PRIORITY,
-                            false)) {
+                            true)) {
     this->mark_failed(LOG_STR("Failed to create the worker task"));
     return;
   }
