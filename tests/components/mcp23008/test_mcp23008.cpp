@@ -8,7 +8,9 @@
 
 namespace esphome::mcp23008::testing {
 
+using mcp23x08_base::MCP23X08_GPPU;
 using mcp23x08_base::MCP23X08_IOCON;
+using mcp23x08_base::MCP23X08_IODIR;
 using Writes = std::vector<std::pair<uint8_t, uint8_t>>;
 
 static constexpr uint8_t IOCON_SEQOP = 0x20;
@@ -111,6 +113,28 @@ TEST_F(MCP23008Test, ReadWarningClearsAfterSuccessfulRead) {
   this->bus_.fail = false;
   this->component_.digital_read(0);
   EXPECT_FALSE(this->component_.status_has_warning());
+}
+
+// A pull-up left on by an earlier configuration is turned off for a plain input. The chip keeps GPPU across an MCU
+// reboot, so it is not enough to only set the bit for pull-up inputs.
+TEST_F(MCP23008Test, PlainInputClearsAPullUpLeftOn) {
+  this->bus_.regs[MCP23X08_GPPU] = 0x03;
+  this->component_.setup();
+  ASSERT_FALSE(this->component_.is_failed());
+
+  this->component_.pin_mode(0, gpio::FLAG_INPUT);
+
+  EXPECT_EQ(this->bus_.regs[MCP23X08_IODIR] & 0x01, 0x01);
+  EXPECT_EQ(this->bus_.regs[MCP23X08_GPPU], 0x02);
+}
+
+TEST_F(MCP23008Test, PullUpInputSetsThePullUp) {
+  this->component_.setup();
+  ASSERT_FALSE(this->component_.is_failed());
+
+  this->component_.pin_mode(2, gpio::FLAG_INPUT | gpio::FLAG_PULLUP);
+
+  EXPECT_EQ(this->bus_.regs[MCP23X08_GPPU], 0x04);
 }
 
 }  // namespace esphome::mcp23008::testing

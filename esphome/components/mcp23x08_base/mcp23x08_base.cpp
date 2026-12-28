@@ -20,6 +20,7 @@ void MCP23X08Base::pin_mode(uint8_t pin, gpio::Flags flags) {
   uint8_t gppu = mcp23x08_base::MCP23X08_GPPU;
   if (flags == gpio::FLAG_INPUT) {
     this->update_reg(pin, true, iodir);
+    this->update_reg(pin, false, gppu);
   } else if (flags == (gpio::FLAG_INPUT | gpio::FLAG_PULLUP)) {
     this->update_reg(pin, true, iodir);
     this->update_reg(pin, true, gppu);
