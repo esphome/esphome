@@ -11,6 +11,8 @@ namespace {
 
 constexpr bssid_t BSSID_A = {0x02, 0x00, 0x00, 0x00, 0x00, 0x0A};
 constexpr bssid_t BSSID_B = {0x02, 0x00, 0x00, 0x00, 0x00, 0x0B};
+constexpr bssid_t BSSID_C = {0x02, 0x00, 0x00, 0x00, 0x00, 0x0C};
+constexpr bssid_t BSSID_D = {0x02, 0x00, 0x00, 0x00, 0x00, 0x0D};
 // Longer than any attempt is given, so the attempt in progress fails
 constexpr uint32_t ATTEMPT_TIMEOUT_MS = 120000;
 
@@ -59,10 +61,10 @@ class WiFiRetryPhaseTest : public ::testing::Test {
   }
 
   /// Rounds the device spends on a refusing A before it picks B, at most `limit`.
-  int rounds_until_other_(int limit) {
+  int rounds_until_other_(int limit, const std::vector<WiFiScanResult> &results = {make_result("home", BSSID_B),
+                                                                                   make_result("home", BSSID_A)}) {
     int rounds = 0;
-    while (rounds < limit &&
-           this->scan_and_refuse_({make_result("home", BSSID_B), make_result("home", BSSID_A)}) == BSSID_A)
+    while (rounds < limit && this->scan_and_refuse_(results) == BSSID_A)
       rounds++;
     return rounds;
   }
@@ -195,7 +197,7 @@ TEST_F(WiFiRetryPhaseTest, PreferredAccessPointIsStillFirstAfterAnOutage) {
   this->add_network_(make_ap("home"));
 
   for (int i = 1; i <= 10; i++) {
-    this->scan_({make_result("neighbour", {0x02, 0x00, 0x00, 0x00, 0x00, 0x0C})});
+    this->scan_({make_result("neighbour", BSSID_C)});
     // The missing access point is tried as a hidden network, until the adapter restarts
     for (int attempts = 0; attempts < 5 && host_hooks.station_offs < i; attempts++)
       this->wifi_.retry_connect();
@@ -212,7 +214,7 @@ TEST_F(WiFiRetryPhaseTest, AccessPointsWithTheSamePriorityTakeTurns) {
   this->add_network_(make_ap("home"));
   const std::vector<WiFiScanResult> results = {make_result("home", BSSID_A), make_result("home", BSSID_B)};
   // An access point that is not seen again keeps its priority, so the list is not cleared
-  this->wifi_.set_sta_priority({0x02, 0x00, 0x00, 0x00, 0x00, 0x0C}, 0);
+  this->wifi_.set_sta_priority(BSSID_C, 0);
 
   for (int i = 0; i < 20; i++) {
     const bssid_t first = this->scan_and_refuse_(results);
@@ -257,6 +259,20 @@ TEST_F(WiFiRetryPhaseTest, ConnectionResetsTheRefusalsOfThePreferredAccessPoint)
 
   // A gets its configured priority and both rounds back, as after a boot
   EXPECT_EQ(this->rounds_until_other_(300), 2);
+}
+
+TEST_F(WiFiRetryPhaseTest, EntriesFromOlderScansDoNotStopTheAccessPointsTakingTurns) {
+  this->add_preferred_and_other_(100);
+  this->wifi_.set_sta_priority(BSSID_C, -127);
+  this->wifi_.set_sta_priority(BSSID_D, 0);
+  // A is listed first, so it wins a tie
+  const std::vector<WiFiScanResult> results = {make_result("home", BSSID_A), make_result("home", BSSID_B)};
+  // Both refuse for long enough to reach the lowest priority
+  for (int i = 0; i < 300; i++)
+    this->scan_and_refuse_(results);
+
+  // B accepts again, so it must still get its turn
+  EXPECT_LE(this->rounds_until_other_(300, results), 2);
 }
 
 TEST_F(WiFiRetryPhaseTest, ConnectAttemptsCountJoinsThatStart) {

@@ -2346,14 +2346,22 @@ void WiFiComponent::log_and_adjust_priority_for_failed_connect_() {
   if (is_last_attempt) {
     int8_t floor = old_priority;
     if (this->retry_phase_ == WiFiRetryPhase::SCAN_CONNECTING && old_priority < configured_priority) {
-      // Seen in the scan and already failed since the last connection: drop below every other access point, so
-      // one that keeps refusing does not hold off the others for one round per point of its priority
-      for (const auto &pri : this->sta_priorities_)
-        floor = std::min(floor, pri.priority);
+      // Seen in the scan and already failed since the last connection: drop below every other access point in the
+      // scan, so one that keeps refusing does not hold off the others for one round per point of its priority
+      for (const auto &res : this->scan_result_) {
+        if (res.get_matches())
+          floor = std::min(floor, res.get_priority());
+      }
     }
     // Clamp to int8_t::min to prevent overflow
     new_priority = (floor > std::numeric_limits<int8_t>::min()) ? (floor - 1) : std::numeric_limits<int8_t>::min();
     this->set_sta_priority(failed_bssid.value(), new_priority);
+    if (old_priority == std::numeric_limits<int8_t>::min()) {
+      // Already at the minimum, so it cannot drop below the others and would win every tie on signal strength;
+      // start again from the configured priorities. Entries from older scans could stop the check below.
+      ESP_LOGD(TAG, "Clearing BSSID priorities (failed at minimum)");
+      this->clear_all_bssid_priorities_();
+    }
   }
   char bssid_s[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
   format_mac_addr_upper(failed_bssid.value().data(), bssid_s);
