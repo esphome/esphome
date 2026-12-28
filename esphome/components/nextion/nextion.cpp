@@ -91,7 +91,9 @@ bool Nextion::send_command_(const std::string &command) {
     // The next loop pass can be up to loop_interval away; a timeout sends the command once the spacing has elapsed
     uint32_t wait_ms = this->command_pacer_.remaining(now);
 #ifdef USE_ESP8266
-    wait_ms = std::max(wait_ms, this->rx_quiet_wait_ms_());
+    // Only with this display's spacing above 0: another display can enable the feature
+    if (this->command_pacer_.get_spacing() > 0)
+      wait_ms = std::max(wait_ms, this->rx_quiet_wait_ms_());
 #endif  // USE_ESP8266
     if (wait_ms > 0) {
       ESP_LOGN(TAG, "Command spacing: delaying '%s'", command.c_str());
