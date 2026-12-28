@@ -22,6 +22,9 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_LIGHT_PREFERENCES")
         # Color modes and transitions, compiled in unless every light is on/off only
         cg.add_define("USE_LIGHT_BRIGHTNESS")
+        # Every optional flag of LightState, so the layout test sees the fullest flag byte
+        cg.add_define("USE_LIGHT_TRANSITION_PUBLISH_INTERVAL")
+        cg.add_define("USE_LIGHT_RESUME_EFFECT")
 
     manifest.to_code = to_code_testing
     manifest.dependencies = manifest.dependencies + ["json"]

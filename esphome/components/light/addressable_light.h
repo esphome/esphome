@@ -217,4 +217,14 @@ class AddressableLightTransformer : public LightTransformer {
 #endif
 };
 
+/// The transition AddressableLight creates by default, kept by LightState for the next transition.
+/// Subclasses of AddressableLightTransformer are not reused, so their own state starts fresh each time.
+class DefaultAddressableLightTransformer final : public AddressableLightTransformer {
+ public:
+  using AddressableLightTransformer::AddressableLightTransformer;
+#ifdef USE_LIGHT_BRIGHTNESS
+  bool can_reuse() const override { return true; }
+#endif
+};
+
 }  // namespace esphome::light

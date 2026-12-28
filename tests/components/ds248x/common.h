@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "esphome/components/ds248x/ds248x.h"
@@ -55,6 +56,9 @@ class FakeDS2482 final : public i2c::I2CBus {
   uint8_t config() const { return this->config_; }
   // The next 1-Wire command keeps 1WB set until a device reset; cleared once used
   bool stick_busy{false};
+  // The first status read after the next 1-Wire command shows 1WB and returns this much later, as if another task ran
+  // in between; cleared once used
+  uint32_t hold_up_ms{0};
   // Status reads that show only 1WB after each 1-Wire command, before the result
   unsigned busy_reads{0};
   // ROM addresses of the devices on the wire. They only answer a reset and a search.
@@ -103,6 +107,7 @@ class FakeDS2482 final : public i2c::I2CBus {
           this->status_ = this->triplet_((arg & 0x80) != 0);
         }
         this->busy_reads_left_ = this->busy_reads;
+        this->pending_hold_up_ms_ = std::exchange(this->hold_up_ms, 0);
         if (this->stick_busy) {
           this->busy_ = true;
           this->stick_busy = false;
@@ -133,6 +138,10 @@ class FakeDS2482 final : public i2c::I2CBus {
   uint8_t read_register_() {
     switch (this->pointer_) {
       case DS248X_POINTER_STATUS:
+        if (this->pending_hold_up_ms_ != 0) {
+          delay(std::exchange(this->pending_hold_up_ms_, 0));
+          return this->status_ | DS248X_STATUS_BUSY;
+        }
         if (this->busy_reads_left_ != 0) {
           this->busy_reads_left_--;
           return DS248X_STATUS_BUSY;
@@ -154,6 +163,7 @@ class FakeDS2482 final : public i2c::I2CBus {
   uint8_t config_{0};
   uint8_t data_{0};
   bool busy_{false};
+  uint32_t pending_hold_up_ms_{0};
   unsigned busy_reads_left_{0};
   std::vector<uint64_t> searching_;
   unsigned search_bit_{0};
