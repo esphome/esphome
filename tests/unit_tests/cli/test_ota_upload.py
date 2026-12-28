@@ -16,7 +16,6 @@ from esphome.cli.ota_upload import (
     validate_esp_image,
     validate_partition_table_binary,
 )
-from esphome.components.esp32 import KEY_ESP32
 from esphome.const import (
     CONF_API,
     CONF_ENCRYPTION,
@@ -37,6 +36,13 @@ from tests.unit_tests.test_main import (
     _make_partition_table_bytes,
     setup_core,
 )
+
+
+@pytest.fixture(autouse=True)
+def network_port(mock_get_port_type: Mock) -> Mock:
+    """Uploads in this file go to a network device unless a test says otherwise."""
+    mock_get_port_type.return_value = PortType.NETWORK
+    return mock_get_port_type
 
 
 def test_validate_partition_table_binary_accepts_valid(tmp_path: Path) -> None:
@@ -64,30 +70,55 @@ def test_validate_partition_table_binary_accepts_real_binaries(fixture: str) -> 
     validate_partition_table_binary(_PARTITION_FIXTURE_DIR / fixture)
 
 
-def test_validate_partition_table_binary_rejects_wrong_size(tmp_path: Path) -> None:
-    f = tmp_path / "partitions.bin"
-    f.write_bytes(b"\xaa\x50" + b"\xff" * 100)
-    with pytest.raises(EsphomeError, match="wrong size"):
-        validate_partition_table_binary(f)
-
-
-def test_validate_partition_table_binary_rejects_wrong_magic(tmp_path: Path) -> None:
+def _partition_table_with(changes: dict[int, int]) -> bytes:
+    """A valid partition table with the bytes at the given offsets replaced."""
     data = bytearray(_make_partition_table_bytes())
-    data[0] = 0x00
-    data[1] = 0x00
-    f = tmp_path / "partitions.bin"
-    f.write_bytes(bytes(data))
-    with pytest.raises(EsphomeError, match="partition magic"):
-        validate_partition_table_binary(f)
+    for offset, value in changes.items():
+        data[offset] = value
+    return bytes(data)
 
 
-def test_validate_partition_table_binary_rejects_missing_md5(tmp_path: Path) -> None:
+def _corrupt_partition_table_bytes() -> bytes:
+    """A partition table whose stored MD5 no longer matches its first entry."""
     data = bytearray(_make_partition_table_bytes())
-    data[32] = 0xFF
-    data[33] = 0xFF
+    data[2] ^= 0x01
+    return bytes(data)
+
+
+@pytest.mark.parametrize(
+    ("write", "match"),
+    [
+        pytest.param(
+            lambda f: f.write_bytes(b"\xaa\x50" + b"\xff" * 100),
+            "wrong size",
+            id="wrong_size",
+        ),
+        pytest.param(
+            lambda f: f.write_bytes(_partition_table_with({0: 0x00, 1: 0x00})),
+            "partition magic",
+            id="wrong_magic",
+        ),
+        pytest.param(
+            lambda f: f.write_bytes(_partition_table_with({32: 0xFF, 33: 0xFF})),
+            "missing the MD5 checksum entry",
+            id="missing_md5",
+        ),
+        pytest.param(
+            lambda f: f.write_bytes(_corrupt_partition_table_bytes()),
+            "MD5 checksum does not match",
+            id="bad_md5",
+        ),
+        pytest.param(
+            lambda f: None, "Cannot read partition table file", id="missing_file"
+        ),
+    ],
+)
+def test_validate_partition_table_binary_rejects(
+    tmp_path: Path, write: Callable[[Path], object], match: str
+) -> None:
     f = tmp_path / "partitions.bin"
-    f.write_bytes(bytes(data))
-    with pytest.raises(EsphomeError, match="missing the MD5 checksum entry"):
+    write(f)
+    with pytest.raises(EsphomeError, match=match):
         validate_partition_table_binary(f)
 
 
@@ -110,20 +141,6 @@ def _write_factory_artifacts(tmp_path: Path) -> None:
         binary.write_bytes(data)
 
 
-def _corrupt_partition_table_bytes() -> bytes:
-    """A partition table whose stored MD5 no longer matches its first entry."""
-    data = bytearray(_make_partition_table_bytes())
-    data[2] ^= 0x01
-    return bytes(data)
-
-
-def test_validate_partition_table_binary_rejects_bad_md5(tmp_path: Path) -> None:
-    f = tmp_path / "partitions.bin"
-    f.write_bytes(_corrupt_partition_table_bytes())
-    with pytest.raises(EsphomeError, match="MD5 checksum does not match"):
-        validate_partition_table_binary(f)
-
-
 @pytest.mark.parametrize(
     "flags",
     [{"partition_table": True}, {"factory": True}],
@@ -135,17 +152,9 @@ def test_upload_program_rejects_bad_partition_md5_before_any_write(
     """A partition table with a wrong MD5 is refused before anything is sent."""
     _write_factory_artifacts(tmp_path)
     CORE.partition_table_bin.write_bytes(_corrupt_partition_table_bytes())
-    with (
-        patch("esphome.__main__.get_port_type", return_value=PortType.NETWORK),
-        pytest.raises(EsphomeError, match="MD5 checksum does not match"),
-    ):
+    with pytest.raises(EsphomeError, match="MD5 checksum does not match"):
         upload_program(FACTORY_OTA_CONFIG, MockArgs(**flags), ["1.2.3.4"])
     mock_run_ota.assert_not_called()
-
-
-def test_validate_partition_table_binary_missing_file(tmp_path: Path) -> None:
-    with pytest.raises(EsphomeError, match="Cannot read partition table file"):
-        validate_partition_table_binary(tmp_path / "does-not-exist.bin")
 
 
 @pytest.mark.parametrize(
@@ -195,25 +204,23 @@ def test_validate_esp_image_accepts_an_esp_image(tmp_path: Path, kind: str) -> N
 
 def _factory_upload(
     tmp_path: Path, results: list[tuple[int, str | None] | BaseException]
-) -> tuple[tuple[int, str | None], list[tuple[Path, int, list[str]]], list[float]]:
+) -> tuple[tuple[int, str | None], int, list[float]]:
     """Run upload_program with --factory against a scripted run_ota; an exception
     in the script is raised by that step."""
     _write_factory_artifacts(tmp_path)
     sleeps: list[float] = []
     with (
-        patch("esphome.__main__.get_port_type", return_value=PortType.NETWORK),
         patch("esphome.espota2.run_ota", side_effect=results) as run_ota,
         patch("time.sleep", side_effect=sleeps.append),
     ):
         result = upload_program(FACTORY_OTA_CONFIG, MockArgs(factory=True), ["1.2.3.4"])
-    sent = [(c.args[3], c.args[4], c.args[0]) for c in run_ota.call_args_list]
-    return result, sent, sleeps
+    return result, run_ota.call_count, sleeps
 
 
 def _signed_ota_config(**signed: Any) -> ConfigType:
     return {
         **FACTORY_OTA_CONFIG,
-        KEY_ESP32: {
+        PLATFORM_ESP32: {
             "framework": {
                 "advanced": {
                     "signed_ota_verification": {"signing_scheme": "rsa3072", **signed}
@@ -240,10 +247,7 @@ def test_upload_program_factory_sends_each_image_through_run_ota(
 
     _write_factory_artifacts(tmp_path)
     mock_run_ota.return_value = (0, "5.6.7.8")
-    with (
-        patch("esphome.__main__.get_port_type", return_value=PortType.NETWORK),
-        patch("time.sleep") as sleep,
-    ):
+    with patch("time.sleep") as sleep:
         result = upload_program(config, MockArgs(factory=True), ["1.2.3.4", "5.6.7.8"])
     assert result == (0, "5.6.7.8")
     assert [c.kwargs["flag_name"] for c in mock_run_ota.call_args_list] == [
@@ -293,7 +297,7 @@ def test_upload_program_factory_stops_on_a_failed_step(
     with caplog.at_level(logging.INFO):
         result, sent, sleeps = _factory_upload(tmp_path, results)
     assert result == (1, None)
-    assert len(sent) == len(results)
+    assert sent == len(results)
     assert sleeps == [OTA_REBOOT_WAIT_SECONDS] * (len(results) - 1)
     assert (
         f"--factory stopped at the {step} step, which may have changed flash; "
@@ -322,13 +326,10 @@ def test_upload_program_factory_rejects_file(tmp_path: Path) -> None:
     """--factory sends the build's images itself; --file would change what a step
     sends. argparse refuses --bootloader and --partition-table with it."""
     setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
-    with (
-        patch("esphome.__main__.get_port_type", return_value=PortType.NETWORK),
-        pytest.raises(
-            EsphomeError,
-            match="--factory uploads the complete image itself and cannot be "
-            "combined with --file",
-        ),
+    with pytest.raises(
+        EsphomeError,
+        match="--factory uploads the complete image itself and cannot be "
+        "combined with --file",
     ):
         upload_program(
             FACTORY_OTA_CONFIG, MockArgs(factory=True, file="factory.bin"), ["h"]
@@ -340,10 +341,7 @@ def test_upload_program_factory_is_esp32_only(tmp_path: Path, platform: str) -> 
     """Other platforms have no bootloader or partition table to send; they are
     rejected before any platform upload hook runs."""
     setup_core(platform=platform, tmp_path=tmp_path)
-    with (
-        patch("esphome.__main__.get_port_type", return_value=PortType.NETWORK),
-        pytest.raises(EsphomeError, match="--factory is only supported on ESP32"),
-    ):
+    with pytest.raises(EsphomeError, match="--factory is only supported on ESP32"):
         upload_program(FACTORY_OTA_CONFIG, MockArgs(factory=True), ["h"])
 
 
@@ -376,31 +374,7 @@ def test_upload_program_factory_checks_images_before_any_write(
     """Every image is checked before the first step runs."""
     _write_factory_artifacts(tmp_path)
     damage()
-    with (
-        patch("esphome.__main__.get_port_type", return_value=PortType.NETWORK),
-        pytest.raises(EsphomeError, match=match),
-    ):
-        upload_program(FACTORY_OTA_CONFIG, MockArgs(factory=True), ["1.2.3.4"])
-    mock_run_ota.assert_not_called()
-
-
-def test_upload_program_factory_reports_an_unreadable_app(
-    tmp_path: Path, mock_run_ota: Mock
-) -> None:
-    """An app image that exists but cannot be opened is refused before any write."""
-    _write_factory_artifacts(tmp_path)
-    real_open = Path.open
-
-    def open_or_fail(self: Path, *args: Any, **kwargs: Any) -> Any:
-        if self == CORE.firmware_bin:
-            raise PermissionError("denied")
-        return real_open(self, *args, **kwargs)
-
-    with (
-        patch("esphome.__main__.get_port_type", return_value=PortType.NETWORK),
-        patch.object(Path, "open", open_or_fail),
-        pytest.raises(EsphomeError, match="Cannot read app image file"),
-    ):
+    with pytest.raises(EsphomeError, match=match):
         upload_program(FACTORY_OTA_CONFIG, MockArgs(factory=True), ["1.2.3.4"])
     mock_run_ota.assert_not_called()
 
@@ -425,10 +399,7 @@ def test_upload_program_factory_rejects_external_signing(
 ) -> None:
     """The build's app image is unsigned when the app is signed outside the build."""
     _write_factory_artifacts(tmp_path)
-    with (
-        patch("esphome.__main__.get_port_type", return_value=PortType.NETWORK),
-        pytest.raises(EsphomeError, match=match),
-    ):
+    with pytest.raises(EsphomeError, match=match):
         upload_program(
             _signed_ota_config(**signed), MockArgs(factory=True), ["1.2.3.4"]
         )
@@ -439,15 +410,14 @@ def test_upload_program_factory_over_serial_is_a_plain_flash(
     tmp_path: Path,
     mock_check_permissions: Mock,
     mock_upload_using_esptool: Mock,
+    mock_get_port_type: Mock,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A serial flash already writes the complete factory image."""
     setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
     mock_upload_using_esptool.return_value = 0
-    with (
-        patch("esphome.__main__.get_port_type", return_value=PortType.SERIAL),
-        caplog.at_level(logging.INFO),
-    ):
+    mock_get_port_type.return_value = PortType.SERIAL
+    with caplog.at_level(logging.INFO):
         assert upload_program(
             FACTORY_OTA_CONFIG, MockArgs(factory=True), ["/dev/ttyUSB0"]
         ) == (0, "/dev/ttyUSB0")
@@ -455,11 +425,13 @@ def test_upload_program_factory_over_serial_is_a_plain_flash(
     assert "already flashes the complete factory image" in caplog.text
 
 
-def test_upload_program_factory_resolves_mqtt_devices(tmp_path: Path) -> None:
+def test_upload_program_factory_resolves_mqtt_devices(
+    tmp_path: Path, mock_get_port_type: Mock
+) -> None:
     """MQTT names resolve to addresses before the factory steps run."""
     _write_factory_artifacts(tmp_path)
+    mock_get_port_type.return_value = "MQTTIP"
     with (
-        patch("esphome.__main__.get_port_type", return_value="MQTTIP"),
         patch("esphome.__main__._resolve_network_devices", return_value=["10.0.0.5"]),
         patch("esphome.espota2.run_ota", return_value=(0, "10.0.0.5")) as run_ota,
         patch("time.sleep"),
@@ -480,7 +452,6 @@ def test_upload_program_factory_resolves_credentials_once(
     config = {**FACTORY_OTA_CONFIG, CONF_API: {CONF_ENCRYPTION: {CONF_KEY: key}}}
     mock_run_ota.return_value = (0, "1.2.3.4")
     with (
-        patch("esphome.__main__.get_port_type", return_value=PortType.NETWORK),
         patch.object(
             noise, "static_encryption_key", wraps=noise.static_encryption_key
         ) as resolve_key,

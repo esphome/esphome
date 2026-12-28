@@ -213,13 +213,6 @@ def mock_no_serial_ports() -> Generator[Mock]:
 
 
 @pytest.fixture
-def mock_get_port_type() -> Generator[Mock]:
-    """Mock get_port_type for testing."""
-    with patch("esphome.__main__.get_port_type") as mock:
-        yield mock
-
-
-@pytest.fixture
 def mock_run_miniterm() -> Generator[Mock]:
     """Mock run_miniterm for testing."""
     with patch("esphome.__main__.run_miniterm") as mock:
@@ -3010,7 +3003,7 @@ _PARTITION_TABLE_LEN = 0xC00
 
 
 def _make_partition_table_bytes() -> bytes:
-    """Build a minimal partition table image accepted by _validate_partition_table_binary."""
+    """Build a minimal partition table image accepted by validate_partition_table_binary."""
     table = bytearray(b"\xff" * _PARTITION_TABLE_LEN)
     # First entry: ESP_PARTITION_MAGIC (0x50AA) little-endian -> bytes 0xAA, 0x50.
     table[0] = 0xAA
@@ -3158,7 +3151,7 @@ def test_upload_program_ota_partition_table_invalid_file(
 
 
 def _make_bootloader_bytes() -> bytes:
-    """Build a minimal bootloader image accepted by _validate_esp_image."""
+    """Build a minimal bootloader image accepted by validate_esp_image."""
     table = bytearray(b"\xff")
     # Starts with: ESP_IMAGE_HEADER_MAGIC (0xE9)
     table[0] = 0xE9
@@ -3628,8 +3621,7 @@ def test_upload_program_unrelated_ota_platform_ignored(
 ) -> None:
     """OTA list entries that are neither esphome nor web_server are ignored.
 
-    Covers the false branch in _choose_ota_platform's filter loop and the
-    no-match branch in upload_via_native_api's lookup loop.
+    Covers the false branch in _choose_ota_platform's filter loop.
     """
     setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
     mock_get_port_type.return_value = "NETWORK"

@@ -112,6 +112,13 @@ def mock_upload_using_esptool() -> Generator[Mock]:
 
 
 @pytest.fixture
+def mock_get_port_type() -> Generator[Mock]:
+    """Mock get_port_type for testing."""
+    with patch("esphome.__main__.get_port_type") as mock:
+        yield mock
+
+
+@pytest.fixture
 def mock_run_ota() -> Generator[Mock]:
     """Mock espota2.run_ota for testing."""
     with patch("esphome.espota2.run_ota") as mock:

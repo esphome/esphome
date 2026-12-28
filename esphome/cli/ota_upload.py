@@ -72,15 +72,11 @@ def _check_partition_access(ota_conf: ConfigType, option_string: str) -> None:
         )
 
 
-def _missing_image_hint() -> str | None:
-    """The native toolchain's explanation of why it has no image to send."""
-    if native := native_backend():
-        return getattr(native, "missing_image_hint", lambda: None)()
-    return None
-
-
 def _raise_missing_bootloader_hint() -> None:
-    if hint := _missing_image_hint():
+    """Raise the native toolchain's explanation of why it has no image to send."""
+    if (native := native_backend()) and (
+        hint := getattr(native, "missing_image_hint", lambda: None)()
+    ):
         raise EsphomeError(hint)
 
 
