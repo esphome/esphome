@@ -20,27 +20,33 @@ namespace esphome::esp32_camera {
 
 class ESP32Camera;
 
+// Each value is the driver's framesize_t, so set_frame_size() only casts it.
 enum ESP32CameraFrameSize {
-  ESP32_CAMERA_SIZE_160X120,    // QQVGA
-  ESP32_CAMERA_SIZE_176X144,    // QCIF
-  ESP32_CAMERA_SIZE_240X176,    // HQVGA
-  ESP32_CAMERA_SIZE_320X240,    // QVGA
-  ESP32_CAMERA_SIZE_400X296,    // CIF
-  ESP32_CAMERA_SIZE_640X480,    // VGA
-  ESP32_CAMERA_SIZE_800X600,    // SVGA
-  ESP32_CAMERA_SIZE_1024X768,   // XGA
-  ESP32_CAMERA_SIZE_1280X1024,  // SXGA
-  ESP32_CAMERA_SIZE_1600X1200,  // UXGA
-  ESP32_CAMERA_SIZE_1920X1080,  // FHD
-  ESP32_CAMERA_SIZE_720X1280,   // PHD
-  ESP32_CAMERA_SIZE_864X1536,   // P3MP
-  ESP32_CAMERA_SIZE_2048X1536,  // QXGA
-  ESP32_CAMERA_SIZE_2560X1440,  // QHD
-  ESP32_CAMERA_SIZE_2560X1600,  // WQXGA
-  ESP32_CAMERA_SIZE_1080X1920,  // PFHD
-  ESP32_CAMERA_SIZE_2560X1920,  // QSXGA
-  ESP32_CAMERA_SIZE_1280X720,   // HD
-  ESP32_CAMERA_SIZE_2592X1944,  // 5MP
+  ESP32_CAMERA_SIZE_160X120 = FRAMESIZE_QQVGA,
+  ESP32_CAMERA_SIZE_176X144 = FRAMESIZE_QCIF,
+  ESP32_CAMERA_SIZE_240X176 = FRAMESIZE_HQVGA,
+  ESP32_CAMERA_SIZE_320X240 = FRAMESIZE_QVGA,
+  ESP32_CAMERA_SIZE_400X296 = FRAMESIZE_CIF,
+  ESP32_CAMERA_SIZE_640X480 = FRAMESIZE_VGA,
+  ESP32_CAMERA_SIZE_800X600 = FRAMESIZE_SVGA,
+  ESP32_CAMERA_SIZE_1024X768 = FRAMESIZE_XGA,
+  ESP32_CAMERA_SIZE_1280X1024 = FRAMESIZE_SXGA,
+  ESP32_CAMERA_SIZE_1600X1200 = FRAMESIZE_UXGA,
+  ESP32_CAMERA_SIZE_1920X1080 = FRAMESIZE_FHD,
+  ESP32_CAMERA_SIZE_720X1280 = FRAMESIZE_P_HD,
+  ESP32_CAMERA_SIZE_864X1536 = FRAMESIZE_P_3MP,
+  ESP32_CAMERA_SIZE_2048X1536 = FRAMESIZE_QXGA,
+  ESP32_CAMERA_SIZE_2560X1440 = FRAMESIZE_QHD,
+  ESP32_CAMERA_SIZE_2560X1600 = FRAMESIZE_WQXGA,
+  ESP32_CAMERA_SIZE_1080X1920 = FRAMESIZE_P_FHD,
+  ESP32_CAMERA_SIZE_2560X1920 = FRAMESIZE_QSXGA,
+  ESP32_CAMERA_SIZE_1280X720 = FRAMESIZE_HD,
+  ESP32_CAMERA_SIZE_2592X1944 = FRAMESIZE_5MP,
+  ESP32_CAMERA_SIZE_96X96 = FRAMESIZE_96X96,
+  ESP32_CAMERA_SIZE_128X128 = FRAMESIZE_128X128,
+  ESP32_CAMERA_SIZE_240X240 = FRAMESIZE_240X240,
+  ESP32_CAMERA_SIZE_320X320 = FRAMESIZE_320X320,
+  ESP32_CAMERA_SIZE_480X320 = FRAMESIZE_HVGA,
 };
 
 enum ESP32CameraPixelFormat {
@@ -100,6 +106,12 @@ enum ESP32SpecialEffect {
   ESP32_SPECIAL_EFFECT_GREEN_TINT = 4U,
   ESP32_SPECIAL_EFFECT_BLUE_TINT = 5U,
   ESP32_SPECIAL_EFFECT_SEPIA = 6U,
+};
+
+enum class AutofocusState : uint8_t {
+  AUTOFOCUS_STATE_UNSUPPORTED,  // no sensor yet, or one without autofocus
+  AUTOFOCUS_STATE_SUPPORTED,    // firmware not loaded since the driver started
+  AUTOFOCUS_STATE_LOADED,
 };
 
 enum class FramebufferTaskState : uint8_t {
@@ -178,6 +190,8 @@ class ESP32Camera final : public camera::Camera {
   /// After setup(), JPEG output takes a new value on update_camera_parameters(), and frames converted from
   /// another format use it from the next frame on.
   bool set_jpeg_quality(int quality);
+  /// Size of the JPEG frame buffers in bytes, 0 to work it out from the resolution
+  void set_jpeg_buffer_size(uint32_t size) { this->jpeg_buffer_size_ = size; }
   void set_vertical_flip(bool vertical_flip) { this->vertical_flip_ = vertical_flip; }
   void set_horizontal_mirror(bool horizontal_mirror) { this->horizontal_mirror_ = horizontal_mirror; }
   void set_contrast(int contrast) { this->contrast_ = contrast; }
@@ -215,6 +229,13 @@ class ESP32Camera final : public camera::Camera {
     this->capture_callback_.add(std::forward<F>(callback));
   }
 #endif  // USE_ESP32_CAMERA_CAPTURE
+#ifdef USE_ESP32_CAMERA_AUTOFOCUS
+  /// Run one autofocus cycle (OV5640 only). False when the sensor has no autofocus, the camera driver is not
+  /// running, the autofocus firmware fails to load, or the focus fails or does not settle in time.
+  bool trigger_focus();
+  /// True when the sensor has autofocus; meant for lambdas.
+  bool supports_autofocus() const { return this->af_state_ != AutofocusState::AUTOFOCUS_STATE_UNSUPPORTED; }
+#endif  // USE_ESP32_CAMERA_AUTOFOCUS
 
   /* public API (derivated) */
   void setup() override;
@@ -268,6 +289,11 @@ class ESP32Camera final : public camera::Camera {
   bool start_framebuffer_task_();
   void release_current_image_(bool return_frame);
   void restart_driver_step_();
+#ifdef USE_ESP32_CAMERA_AUTOFOCUS
+  void init_autofocus_();
+  /// Upload the autofocus firmware, which blocks for a few seconds; the caller raises the task watchdog.
+  bool load_autofocus_();
+#endif
 #ifdef USE_ESP32_CAMERA_CAPTURE
   void cancel_capture_();
   bool advance_capture_(uint32_t now, uint8_t requesters);
@@ -317,9 +343,13 @@ class ESP32Camera final : public camera::Camera {
   /* -- framerates */
   uint32_t max_update_interval_{1000};
   uint32_t idle_update_interval_{15000};
+  uint32_t jpeg_buffer_size_{0};  // configured size, 0 when not set
 
   esp_err_t init_error_{ESP_OK};
   bool driver_restart_pending_{false};
+#ifdef USE_ESP32_CAMERA_AUTOFOCUS
+  AutofocusState af_state_{AutofocusState::AUTOFOCUS_STATE_UNSUPPORTED};
+#endif
   std::atomic<FramebufferTaskState> task_state_{FramebufferTaskState::FRAMEBUFFER_TASK_STATE_STOPPED};
   std::shared_ptr<ESP32CameraImage> current_image_;
   std::atomic<uint8_t> single_requesters_{0};
