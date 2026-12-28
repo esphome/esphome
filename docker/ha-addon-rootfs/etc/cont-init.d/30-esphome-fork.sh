@@ -15,6 +15,10 @@ if bashio::config.has_value 'esphome_fork'; then
     username="${BASH_REMATCH[2]:-esphome}"
     repository="${BASH_REMATCH[4]:-esphome}"
     ref="${BASH_REMATCH[5]}"
+  elif [[ "$esphome_fork" =~ ^pull/([0-9]+)/head$ ]]; then
+    username="esphome"
+    repository="esphome"
+    ref="pull/${BASH_REMATCH[1]}/head"
   else
     bashio::exit.nok "Invalid esphome_fork format: $esphome_fork"
   fi
