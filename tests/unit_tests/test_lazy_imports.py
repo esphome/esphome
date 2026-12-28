@@ -69,6 +69,8 @@ PLATFORM_HEAVY_MODULES = (
     "esphome.mqtt",
     "esphome.ota_image",
     "esphome.upload_targets",
+    "esphome.web_server_logs",
+    "esphome.web_server_ota",
     "esphome.zeroconf",
 )
 
