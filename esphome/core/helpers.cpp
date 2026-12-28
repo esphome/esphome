@@ -84,6 +84,7 @@ static const FlashCallbackRecordHead *next_record(const FlashCallbackRecordHead 
 __attribute__((cold)) void install_flash_callbacks(const void *records, size_t count) {
   const auto *record = static_cast<const FlashCallbackRecordHead *>(records);
   do {
+    const auto *next = next_record(record);
     // A LazyCallbackManager is only its block pointer
     auto *&block = *static_cast<CallbackBlockHeader **>(record->manager);
     CallbackBlockHeader *heap_block = block;
@@ -99,7 +100,7 @@ __attribute__((cold)) void install_flash_callbacks(const void *records, size_t c
       } while (--remaining != 0);
       ::operator delete(heap_block);
     }
-    record = next_record(record);
+    record = next;
   } while (--count != 0);
 }
 
