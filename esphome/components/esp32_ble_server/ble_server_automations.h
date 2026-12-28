@@ -27,52 +27,52 @@ template<typename T, typename V, typename... Xs> void apply_value(T *target, con
   }
 }
 
-#ifdef USE_ESP32_BLE_SERVER_SET_VALUE_ACTION
 template<typename... Ts> class BLECharacteristicSetValueAction final : public Action<Ts...> {
  public:
   BLECharacteristicSetValueAction(BLECharacteristic *characteristic) : parent_(characteristic) {}
   TEMPLATABLE_BYTES(buffer)
   void play(const Ts &...x) override {
-    // With the original arguments, as the lambda may change one passed by reference (climate on_control's ClimateCall&)
+    // With the original arguments, as the lambda may change a referenced one (climate on_control's ClimateCall&)
     apply_value(this->parent_, this->buffer_, x...);
-    if constexpr (sizeof...(Ts) != 0) {
-      if (!this->buffer_.is_static())
-        this->keep_args_(x...);
+    // The last action to run decides later reads and notifies: a constant stays as set, a lambda runs again
+    if (this->buffer_.is_static()) {
+      this->parent_->clear_on_read();
+      return;
     }
-    // The last action to run provides the value for later reads and notifies
+    if constexpr (sizeof...(Ts) != 0)
+      this->keep_args_(x...);
     this->parent_->on_read([this](uint16_t id) { this->update_(); });
   }
 
  protected:
-  using Args = std::tuple<std::decay_t<Ts>...>;
+  using Args = std::tuple<stored_trigger_arg_t<Ts>...>;
+  struct NoArgs {};
 
   void keep_args_(const Ts &...x) {
     // Assigning reuses the memory of a string or vector argument
-    if constexpr (std::is_assignable_v<Args &, std::tuple<const Ts &...>>) {
+    if constexpr (requires { *this->args_ = std::tie(x...); }) {
       if (this->args_ != nullptr) {
-        *this->args_ = std::tuple<const Ts &...>(x...);
+        *this->args_ = std::tie(x...);
         return;
       }
     }
     this->args_ = std::make_unique<Args>(x...);
   }
 
+  // Only for a lambda
   void update_() {
     if constexpr (sizeof...(Ts) == 0) {
-      apply_value(this->parent_, this->buffer_);
-    } else if (this->buffer_.is_static()) {
-      this->parent_->set_value(this->buffer_.data(), this->buffer_.size());
+      this->parent_->set_value(this->buffer_.value());
     } else {
       // Not const, for a lambda that takes a non-const reference. See #17142.
-      std::apply([this](auto &...x) { apply_value(this->parent_, this->buffer_, x...); }, *this->args_);
+      std::apply([this](auto &...x) { this->parent_->set_value(this->buffer_.value(x...)); }, *this->args_);
     }
   }
 
   BLECharacteristic *parent_;
   // Arguments of the last run, only for a lambda
-  std::unique_ptr<Args> args_;
+  [[no_unique_address]] std::conditional_t<sizeof...(Ts) != 0, std::unique_ptr<Args>, NoArgs> args_;
 };
-#endif  // USE_ESP32_BLE_SERVER_SET_VALUE_ACTION
 
 #ifdef USE_ESP32_BLE_SERVER_NOTIFY_ACTION
 template<typename... Ts> class BLECharacteristicNotifyAction final : public Action<Ts...> {
