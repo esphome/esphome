@@ -504,8 +504,12 @@ void ESP32Camera::update_camera_parameters() {
 #endif
   /* update test pattern */
   s->set_colorbar(s, this->test_pattern_);
+#ifdef USE_ESP32_CAMERA_WINDOW
+  // The window's readout address depends on mirror and flip
+  this->apply_window_();
+#endif
 #ifdef USE_ESP32_CAMERA_SENSOR_REGISTERS
-  // Written on every pass, as the setters above may change the same registers
+  // Written on every pass, as the setters and the window above may change the same registers
   if (s->set_reg == nullptr) {
     ESP_LOGW(TAG, "The sensor has no register access");
   } else {
@@ -516,10 +520,6 @@ void ESP32Camera::update_camera_parameters() {
       }
     }
   }
-#endif
-#ifdef USE_ESP32_CAMERA_WINDOW
-  // The window's readout address depends on mirror and flip
-  this->apply_window_();
 #endif
 }
 
