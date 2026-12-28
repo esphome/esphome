@@ -25,11 +25,12 @@ namespace esphome::esp32 {
 
 ESPHOME_LOG_TAG(TAG, "preferences");
 
-// A value waiting for the flash write.
+// A saved value. It stays after sync() writes it, for the next save(), until a sync() finds it was not saved again.
 struct NVSData {
   NVSData *next;
   uint32_t key;
   uint16_t len;
+  bool pending;  // Not written to flash yet
   uint8_t data[];
 };
 
@@ -116,28 +117,25 @@ static esp_err_t nvs_read_value(uint32_t handle, uint32_t key, char *key_name, u
   return nvs_read_blob(handle, key_name, out, len);
 }
 
-static NVSData *s_pending_save{nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static NVSData *s_saves{nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 // Returns the link that points at the entry for key, or the null link at the end of the list.
-static NVSData **find_pending(uint32_t key) {
-  NVSData **link = &s_pending_save;
+static NVSData **find_save(uint32_t key) {
+  NVSData **link = &s_saves;
   while (*link != nullptr && (*link)->key != key)
     link = &(*link)->next;
   return link;
 }
 
-// Values are taken off the list before they are written, so a log callback can save() during the write.
-static NVSData *take_pending(NVSData **link) {
+static void remove_save(NVSData **link) {
   NVSData *save = *link;
   *link = save->next;
-  return save;
+  RAMAllocator<NVSData>().deallocate(save, 1);
 }
 
-static void free_pending(NVSData *save) { RAMAllocator<NVSData>().deallocate(save, 1); }
-
-static void clear_pending() {
-  while (s_pending_save != nullptr)
-    free_pending(take_pending(&s_pending_save));
+static void clear_saves() {
+  while (s_saves != nullptr)
+    remove_save(&s_saves);
 }
 
 // RTC memory backend for preferences requested with in_flash=false. Survives deep sleep and
@@ -482,7 +480,7 @@ bool ESP32PreferenceBackend::save(const uint8_t *data, size_t len) {
   if (this->storage == PreferenceStorage::PREFERENCE_STORAGE_RTC)
     return rtc_pref_save(RtcStore{}, this->rtc_offset, this->key, this->length_words * 4u, data, len);
 #endif
-  NVSData **link = find_pending(this->key);
+  NVSData **link = find_save(this->key);
   NVSData *save = *link;
   if (save == nullptr || save->len != len) {
     // PSRAM when there is some; a failure keeps the value that is already waiting
@@ -498,7 +496,8 @@ bool ESP32PreferenceBackend::save(const uint8_t *data, size_t len) {
     save->len = len;
   }
   memcpy(save->data, data, len);
-  ESP_LOGVV(TAG, "s_pending_save: key: %" PRIu32 ", len: %zu", this->key, len);
+  save->pending = true;
+  ESP_LOGVV(TAG, "save: key: %" PRIu32 ", len: %zu", this->key, len);
   return true;
 }
 
@@ -514,8 +513,8 @@ bool ESP32PreferenceBackend::load(uint8_t *data, size_t len) {
   if (this->storage == PreferenceStorage::PREFERENCE_STORAGE_RTC)
     return rtc_pref_load(RtcStore{}, this->rtc_offset, this->key, this->length_words * 4u, data, len);
 #endif
-  // A value not written yet is newer than the stored one
-  if (const NVSData *save = *find_pending(this->key); save != nullptr) {
+  // A value in the list is at least as new as the stored one
+  if (const NVSData *save = *find_save(this->key); save != nullptr) {
     if (save->len != len)
       return false;
     memcpy(data, save->data, len);
@@ -675,11 +674,11 @@ ESPPreferenceObject ESP32Preferences::make_rtc_preference_(size_t length, uint32
 #endif  // USE_ESP32_RTC_PREFERENCES_STORAGE
 
 bool ESP32Preferences::sync() {
-  if (s_pending_save == nullptr)
+  if (s_saves == nullptr)
     return true;
   // No handle after reset() or a failed open, both already logged
   if (this->nvs_handle == 0) {
-    clear_pending();
+    clear_saves();
     return false;
   }
 
@@ -687,14 +686,15 @@ bool ESP32Preferences::sync() {
   esp_err_t last_err = ESP_OK;
   uint32_t last_key = 0;
 
-  // Only as many as wait now, or a log callback that saves on every write would never let this end
-  size_t count = 0;
-  for (const NVSData *save = s_pending_save; save != nullptr; save = save->next)
-    count++;
-  for (; count > 0 && s_pending_save != nullptr; count--) {
-    NVSData *save = take_pending(&s_pending_save);
+  for (NVSData **link = &s_saves; *link != nullptr;) {
+    NVSData *save = *link;
+    if (!save->pending) {
+      remove_save(link);
+      continue;
+    }
     bool changed;
     esp_err_t err = this->write_if_changed_(*save, &changed);
+    save->pending = false;
     if (err != ESP_OK) {
       failed++;
       last_err = err;
@@ -704,8 +704,10 @@ bool ESP32Preferences::sync() {
     } else {
       cached++;
     }
-    free_pending(save);
+    link = &save->next;
   }
+  if (s_saves == nullptr)
+    return true;  // Nothing was waiting, only old entries were freed
 
   if (failed > 0) {
     ESP_LOGE(TAG, "Writing %d items: %d cached, %d written, %d failed. Last error=%s for key=%" PRIu32,
@@ -770,31 +772,25 @@ esp_err_t ESP32Preferences::write_if_changed_(const NVSData &save, bool *changed
 bool ESP32Preferences::sync_key(uint32_t key) {
   if (this->nvs_handle == 0)
     return false;
-  NVSData **link = find_pending(key);
-  if (*link == nullptr)
+  NVSData **link = find_save(key);
+  if (*link == nullptr || !(*link)->pending)
     return true;
-  NVSData *save = take_pending(link);
+  // On failure the save stays queued, so the global sync retries it
   bool changed;
-  esp_err_t err = this->write_if_changed_(*save, &changed);
+  esp_err_t err = this->write_if_changed_(**link, &changed);
   if (err == ESP_OK && changed)
     err = nvs_commit(this->nvs_handle);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "Writing key %" PRIu32 " failed: %s", key, esp_err_to_name(err));
-    // Queued again so the global sync retries it, unless a newer value waits by now
-    link = find_pending(key);
-    if (*link == nullptr) {
-      save->next = nullptr;
-      *link = save;
-      return false;
-    }
+    return false;
   }
-  free_pending(save);
-  return err == ESP_OK;
+  remove_save(link);
+  return true;
 }
 
 bool ESP32Preferences::reset() {
   ESP_LOGD(TAG, "Erasing storage");
-  clear_pending();
+  clear_saves();
 #ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
   // Invalidate RTC-backed preferences too (checksum will no longer match). current_rtc_offset_ is
   // deliberately left alone: existing backends keep pointing at their allocated slots, and reset()
