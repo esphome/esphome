@@ -11,6 +11,7 @@ import pytest
 from esphome.components.time import (
     DAYS_OF_WEEK_FIELD,
     HOURS_FIELD,
+    SECONDS_FIELD,
     _load_tzdata,
     _parse_cron_part,
     validate_tz,
@@ -18,6 +19,7 @@ from esphome.components.time import (
 import esphome.config_validation as cv
 
 validate_cron_hours = HOURS_FIELD.validator()
+validate_cron_seconds = SECONDS_FIELD.validator()
 validate_cron_days_of_week = DAYS_OF_WEEK_FIELD.validator()
 
 
@@ -134,6 +136,15 @@ def test_single_value() -> None:
         # Sunday is 1
         (validate_cron_days_of_week, "MON/2", [2, 4, 6]),
         (validate_cron_days_of_week, "?/3", [1, 4, 7]),
+        # A range with a step
+        (validate_cron_hours, "8-17/3", [8, 11, 14, 17]),
+        (validate_cron_hours, "22-4/2", [0, 2, 4, 22]),
+        (validate_cron_days_of_week, "MON-FRI/2", [2, 4, 6]),
+        # A wrapped range of seconds skips the leap second
+        (validate_cron_seconds, "50-10/5", [0, 5, 10, 50, 55]),
+        (validate_cron_seconds, "58-2/2", [0, 2, 58]),
+        (validate_cron_seconds, "55-60/5", [55, 60]),
+        (validate_cron_seconds, "60-10/5", [0, 5, 10]),
     ],
 )
 def test_step_valid(
@@ -151,6 +162,8 @@ def test_step_valid(
         (validate_cron_hours, "70/5", "offset 70 is out of range"),
         (validate_cron_days_of_week, "0/2", "offset 0 is out of range"),
         (validate_cron_days_of_week, "8/1", "offset 8 is out of range"),
+        (validate_cron_hours, "1-5/0", "repeat must be at least 1, got 0"),
+        (validate_cron_hours, "0-30/2", "30 is out of range"),
     ],
 )
 def test_step_invalid(
