@@ -94,3 +94,4 @@ async def to_code(config: ConfigType) -> None:
         int(1000 / idle_framerate) if idle_framerate else 0,
     )
     await setup_entity(var, config, "camera")
+    cg.add_define("USE_USB_UVC")
