@@ -60,7 +60,7 @@ def test_ifeel_emits_its_defines_and_the_default_interval(
     component_config_path: Callable[[str], Path],
 ) -> None:
     main_cpp = generate_main(component_config_path("yaa1fb8_ifeel.yaml"))
-    assert {"USE_GREE_IFEEL", "USE_GREE_YAA1FB8"} <= {
+    assert {"USE_GREE_IFEEL", "USE_GREE_YAA1FB8_FAMILY"} <= {
         define.name for define in CORE.defines
     }
     assert "yaa1fb8_climate->set_ifeel_interval(120);" in main_cpp

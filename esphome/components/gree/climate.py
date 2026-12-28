@@ -77,8 +77,6 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_use_fahrenheit(True))
     if config[CONF_MODEL] == "yaw1f":
         cg.add_define("USE_GREE_YAW1F")
-    if config[CONF_MODEL] == "yaa1fb8":
-        cg.add_define("USE_GREE_YAA1FB8")
     if config[CONF_MODEL] == "yag1fb3":
         cg.add_define("USE_GREE_YAG1FB3")
     if config[CONF_MODEL] in ("yaa1fb8", "yag1fb3"):

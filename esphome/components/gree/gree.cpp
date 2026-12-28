@@ -709,9 +709,13 @@ bool GreeClimate::get_feature_state(GreeFeature feature) const {
   return this->feature_bits_ & gree_feature_bit(feature);
 }
 
-#if defined(USE_GREE_FEATURE_SWITCH) || defined(USE_GREE_IFEEL)
+#if defined(USE_GREE_FEATURE_SWITCH) || defined(USE_GREE_IFEEL) || defined(USE_GREE_YAG1FB3)
 void GreeClimate::setup() {
   climate_ir::ClimateIR::setup();
+#ifdef USE_GREE_YAG1FB3
+  // A restored ECO preset is the user's choice for COOL
+  this->eco_remembered_ = this->preset == climate::CLIMATE_PRESET_ECO;
+#endif
 #ifdef USE_GREE_IFEEL
   if (this->ifeel_interval_s_ != 0)
     this->set_interval(this->ifeel_interval_s_ * 1000U, [this]() { this->transmit_ifeel_report_(); });
@@ -805,34 +809,15 @@ void GreeClimate::control(const climate::ClimateCall &call) {
   }
 #ifdef USE_GREE_YAG1FB3
   if (this->model_ == GREE_YAG1FB3) {
-    const auto target_mode = call.get_mode().value_or(this->mode);
-    if (const auto preset = call.get_preset(); preset.has_value()) {
-      if (target_mode == climate::CLIMATE_MODE_COOL) {
-        this->eco_remembered_ = (*preset == climate::CLIMATE_PRESET_ECO);
-      } else {
-        if (this->mode == climate::CLIMATE_MODE_COOL) {
-          this->eco_remembered_ =
-              (*preset == climate::CLIMATE_PRESET_ECO && this->preset == climate::CLIMATE_PRESET_ECO);
-        } else if (*preset != climate::CLIMATE_PRESET_ECO) {
-          this->eco_remembered_ = false;
-        }
-        if (*preset == climate::CLIMATE_PRESET_ECO) {
-          climate::ClimateCall adjusted(call);
-          adjusted.set_preset(climate::CLIMATE_PRESET_NONE);
-          climate_ir::ClimateIR::control(adjusted);
-          return;
-        }
-      }
-    } else if (call.get_mode().has_value()) {
-      if (this->mode == climate::CLIMATE_MODE_COOL && target_mode != climate::CLIMATE_MODE_COOL) {
-        this->eco_remembered_ = (this->preset == climate::CLIMATE_PRESET_ECO);
-        if (this->eco_remembered_)
-          this->preset = climate::CLIMATE_PRESET_NONE;
-      } else if (this->mode != climate::CLIMATE_MODE_COOL && target_mode == climate::CLIMATE_MODE_COOL &&
-                 this->eco_remembered_) {
-        this->preset = climate::CLIMATE_PRESET_ECO;
-      }
-    }
+    // ECO works only in COOL. Chosen in another mode, it is kept and applied on the next switch to COOL.
+    if (const auto preset = call.get_preset(); preset.has_value())
+      this->eco_remembered_ = *preset == climate::CLIMATE_PRESET_ECO;
+    const bool eco = this->eco_remembered_ && call.get_mode().value_or(this->mode) == climate::CLIMATE_MODE_COOL;
+    // ClimateIR::control() applies the preset in the call, so it gets a copy carrying the preset in effect
+    climate::ClimateCall adjusted(call);
+    adjusted.set_preset(eco ? climate::CLIMATE_PRESET_ECO : climate::CLIMATE_PRESET_NONE);
+    climate_ir::ClimateIR::control(adjusted);
+    return;
   }
 #endif
   climate_ir::ClimateIR::control(call);
@@ -861,6 +846,7 @@ void GreeClimate::transmit_state() {
   climate_data.ifeel = this->ifeel_interval_s_ != 0 && this->mode != climate::CLIMATE_MODE_OFF;
 #endif
 #ifdef USE_GREE_YAG1FB3
+  // DRY runs at step 1. Only the frames carry it: the user's fan speed stays published so it comes back after DRY.
   if (this->model_ == GREE_YAG1FB3 && this->mode == climate::CLIMATE_MODE_DRY)
     climate_data.fan_mode = climate::CLIMATE_FAN_QUIET;
 #endif

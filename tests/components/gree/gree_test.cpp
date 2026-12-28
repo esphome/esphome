@@ -4,6 +4,7 @@
 #include <cmath>
 #include "common.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/preferences.h"
 
 namespace esphome::gree::testing {
 
@@ -1502,6 +1503,8 @@ TEST(GreeYAG1FB3, EncodeFanSpeedsDryClampSwingAndEco) {
   const GreeState expected_cmd = with_checksum({0x1A, 0x08, 0x20, 0x50, 0x00, 0xC0, 0x00, 0x00});
   const GreeState expected_second = with_checksum({0x1A, 0x08, 0x20, 0x70, 0x00, 0x00, 0x10, 0x00});
   EXPECT_EQ(transmitter.last_raw, yaa1fb8_capture(expected_cmd, expected_second, GREE_YAG1FB3));
+  // The user's fan speed stays published, so it comes back when leaving DRY
+  EXPECT_EQ(device.fan_mode, climate::CLIMATE_FAN_HIGH);
 }
 
 TEST_F(GreeYAA1FB8TransmitTest, Yag1fb3SendsLowTargetsRoundedAndClampedInTheThirdMessage) {
@@ -1645,12 +1648,16 @@ TEST(GreeYAG1FB3, EcoPresetClearedOutsideCoolAndRememberedOnReturn) {
   device.make_call().set_mode(climate::CLIMATE_MODE_COOL).perform();
   EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_ECO);
 
-  // Explicit ECO while already outside COOL normalizes to NONE and omits the ECO bit
-  device.make_call().set_mode(climate::CLIMATE_MODE_HEAT).perform();
+  // Explicit ECO while already outside COOL publishes NONE and omits the ECO bit, but is remembered
+  device.make_call().set_mode(climate::CLIMATE_MODE_HEAT).set_preset(climate::CLIMATE_PRESET_NONE).perform();
   device.make_call().set_preset(climate::CLIMATE_PRESET_ECO).perform();
   EXPECT_EQ(device.mode, climate::CLIMATE_MODE_HEAT);
   EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_NONE);
   EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[7] & GREE_ECO_BIT, 0);
+  // ... and applied on the next switch to COOL
+  device.make_call().set_mode(climate::CLIMATE_MODE_COOL).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_ECO);
+  EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[7] & GREE_ECO_BIT, GREE_ECO_BIT);
 
   // Explicit NONE while outside COOL clears remembered ECO so returning to COOL stays NONE
   device.make_call().set_mode(climate::CLIMATE_MODE_COOL).set_preset(climate::CLIMATE_PRESET_ECO).perform();
@@ -1660,6 +1667,30 @@ TEST(GreeYAG1FB3, EcoPresetClearedOutsideCoolAndRememberedOnReturn) {
   device.make_call().set_preset(climate::CLIMATE_PRESET_NONE).perform();
   device.make_call().set_mode(climate::CLIMATE_MODE_COOL).perform();
   EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_NONE);
+}
+
+TEST(GreeYAG1FB3, RestoredEcoIsKeptInCoolAndRememberedOutsideIt) {
+  if (global_preferences != nullptr)
+    global_preferences->reset();
+  CapturingTransmitter transmitter;
+  GreeClimate saved;
+  saved.set_transmitter(&transmitter);
+  saved.set_model(GREE_YAG1FB3);
+  static_cast<Component &>(saved).setup();
+  saved.make_call().set_mode(climate::CLIMATE_MODE_COOL).set_preset(climate::CLIMATE_PRESET_ECO).perform();
+
+  // A device booting with the saved COOL + ECO state keeps ECO as the user's choice for COOL
+  GreeClimate device;
+  device.set_transmitter(&transmitter);
+  device.set_model(GREE_YAG1FB3);
+  static_cast<Component &>(device).setup();
+  ASSERT_EQ(device.preset, climate::CLIMATE_PRESET_ECO);
+  device.make_call().set_target_temperature(23.0f).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_ECO);
+  device.make_call().set_mode(climate::CLIMATE_MODE_HEAT).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_NONE);
+  device.make_call().set_mode(climate::CLIMATE_MODE_COOL).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_ECO);
 }
 
 }  // namespace esphome::gree::testing

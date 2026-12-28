@@ -31,7 +31,6 @@ def test_model_emits_its_define(
     "define",
     [
         "USE_GREE_YAW1F",
-        "USE_GREE_YAA1FB8",
         "USE_GREE_YAG1FB3",
         "USE_GREE_YAA1FB8_FAMILY",
         "USE_GREE_IFEEL",

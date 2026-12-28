@@ -239,7 +239,7 @@ class GreeClimate final : public climate_ir::ClimateIR {
                               {climate::CLIMATE_SWING_OFF, climate::CLIMATE_SWING_VERTICAL,
                                climate::CLIMATE_SWING_HORIZONTAL, climate::CLIMATE_SWING_BOTH}) {}
 
-#if defined(USE_GREE_FEATURE_SWITCH) || defined(USE_GREE_IFEEL)
+#if defined(USE_GREE_FEATURE_SWITCH) || defined(USE_GREE_IFEEL) || defined(USE_GREE_YAG1FB3)
   void setup() override;
 #endif
 #ifdef USE_GREE_IFEEL
