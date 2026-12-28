@@ -90,14 +90,19 @@ class BLECharacteristic final {
   BLEService *service_{};
   ESPBTUUID uuid_;
   esp_gatt_char_prop_t properties_;
+
+  enum State : uint8_t {
+    FAILED = 0x00,
+    INIT,
+    CREATING,
+    CREATING_DEPENDENTS,
+    CREATED,
+  } state_{INIT};
+
   uint16_t handle_{0xFFFF};
 
   std::vector<uint8_t> value_;
   BLEDescriptor *descriptors_{nullptr};
-
-  // One bit per connection id, which the Bluetooth stack keeps below its connection limit (9)
-  uint16_t subscribed_clients_{0};
-  uint16_t indicate_clients_{0};  // Asked for an indication, not a notification
 
   void set_property_bit_(esp_gatt_char_prop_t bit, bool value);
 
@@ -120,15 +125,9 @@ class BLECharacteristic final {
   // Allocated when one is set, as most characteristics use neither
   std::unique_ptr<Callbacks> callbacks_;
 
+  // One bit per connection id, the stack's link index (at most 10 links)
+  uint16_t subscribed_clients_{0};
   esp_gatt_perm_t permissions_;
-
-  enum State : uint8_t {
-    FAILED = 0x00,
-    INIT,
-    CREATING,
-    CREATING_DEPENDENTS,
-    CREATED,
-  } state_{INIT};
 };
 
 }  // namespace esphome::esp32_ble_server

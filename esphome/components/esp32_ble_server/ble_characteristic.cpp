@@ -52,8 +52,7 @@ void BLECharacteristic::set_value(const std::string &buffer) {
 }
 
 void BLECharacteristic::notify() {
-  if (this->service_ == nullptr || this->service_->get_server() == nullptr ||
-      this->service_->get_server()->get_connected_client_count() == 0)
+  if (this->subscribed_clients_ == 0)
     return;
 
   const uint16_t *clients = this->service_->get_server()->get_clients();
@@ -62,17 +61,10 @@ void BLECharacteristic::notify() {
   for (uint8_t i = 0; i < client_count; i++) {
     uint16_t client = clients[i];
     size_t length = this->value_.size();
-    // Find the client in the list of clients to notify
     if ((this->subscribed_clients_ & (1 << client)) == 0)
       continue;
-    bool require_ack = (this->indicate_clients_ & (1 << client)) != 0;
-    // TODO: Remove this block when INDICATE acknowledgment is supported
-    if (require_ack) {
-      ESP_LOGW(TAG, "INDICATE acknowledgment is not yet supported (i.e. it works as a NOTIFY)");
-      require_ack = false;
-    }
     esp_err_t err = esp_ble_gatts_send_indicate(this->service_->get_server()->get_gatts_if(), client, this->handle_,
-                                                length, this->value_.data(), require_ack);
+                                                length, this->value_.data(), false);
     if (err != ESP_OK) {
       ESP_LOGE(TAG, "esp_ble_gatts_send_indicate failed %d", err);
       return;
@@ -87,10 +79,11 @@ void BLECharacteristic::add_descriptor(BLEDescriptor *descriptor) {
       if (value.size() != 2)
         return;
       uint16_t cccd = encode_uint16(value[1], value[0]);
-      bool notify = (cccd & 1) != 0;
-      bool indicate = (cccd & 2) != 0;
-      assign_bits(this->subscribed_clients_, 1 << conn_id, notify || indicate);
-      assign_bits(this->indicate_clients_, 1 << conn_id, indicate);
+      // Bit 0 asks for notifications, bit 1 for indications
+      assign_bits(this->subscribed_clients_, 1 << conn_id, (cccd & 3) != 0);
+      if ((cccd & 2) != 0) {
+        ESP_LOGW(TAG, "INDICATE acknowledgment is not yet supported (i.e. it works as a NOTIFY)");
+      }
     });
   }
   BLEDescriptor **end = &this->descriptors_;
@@ -205,7 +198,7 @@ void BLECharacteristic::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt
   switch (event) {
     case ESP_GATTS_DISCONNECT_EVT: {
       // A later connection can get the same id; it subscribes again with its own security
-      assign_bits(this->subscribed_clients_, 1 << param->disconnect.conn_id, false);
+      this->subscribed_clients_ &= ~(1 << param->disconnect.conn_id);
       break;
     }
     case ESP_GATTS_ADD_CHAR_EVT: {
@@ -336,7 +329,7 @@ void BLECharacteristic::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt
 
   for (auto *descriptor = this->descriptors_; descriptor != nullptr; descriptor = descriptor->next_) {
     const bool creating = descriptor->is_creating();
-    descriptor->gatts_event_handler(event, gatts_if, param);
+    descriptor->gatts_event_handler(event, param, this);
     // Descriptors with the same UUID are created in this order, one event each
     if (creating && descriptor->is_created())
       break;
