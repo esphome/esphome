@@ -25,6 +25,8 @@ class BLEDescriptor {
   BLEDescriptor(ESPBTUUID uuid, uint16_t max_len, esp_gatt_perm_t permissions);
   virtual ~BLEDescriptor();
   void do_create(BLECharacteristic *characteristic);
+  /// The stack dropped its copy of the value; the next do_create() hands it over again.
+  void do_delete() { this->state_ = INIT; }
   ESPBTUUID get_uuid() const { return this->uuid_; }
 
   void set_value(const uint8_t *data, size_t length);
@@ -43,6 +45,9 @@ class BLEDescriptor {
   }
 
  protected:
+  /// Give the value to the Bluetooth stack, which answers reads from its own copy.
+  void publish_value_();
+
   BLECharacteristic *characteristic_{nullptr};
   ESPBTUUID uuid_;
   uint16_t handle_{0xFFFF};
