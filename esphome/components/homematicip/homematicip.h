@@ -147,7 +147,7 @@ class HomematicIP final : public Component {
 
   void update_airtime_();
   bool can_reply_();
-  bool can_request_(bool is_command);
+  bool can_request_(uint32_t reserved_ms);  // For what is more urgent
   bool send_(const Frame &frame, Airtime &airtime);
   /// These encrypt, so they require prepare_counter_().
   Frame seal_(const Device &device, Content content, std::span<const uint8_t> payload) {

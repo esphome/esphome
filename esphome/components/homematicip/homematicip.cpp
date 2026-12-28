@@ -49,8 +49,10 @@ static constexpr uint32_t FRAME_OVERHEAD = 15;
 static constexpr uint32_t MAX_AIRTIME_MS = 35700;
 // A device that gets no reply repeats its message for some seconds, and reacts late to its buttons meanwhile
 static constexpr uint32_t RESERVED_FOR_REPLIES_MS = 15000;
+// Some messages need an answer as well, also after too many commands
+static constexpr uint32_t RESERVED_FOR_ANSWERS_MS = 2700;
 // Many devices, or recorded frames, can cause any number of replies and status requests
-static constexpr uint32_t RESERVED_FOR_COMMANDS_MS = 5700;
+static constexpr uint32_t RESERVED_FOR_COMMANDS_MS = 3000;
 static constexpr uint32_t AIRTIME_SLOT_MS = 5 * 60 * 1000;
 
 // The counter limit is written to flash once for so many frames. A restart skips the rest of them.
@@ -167,13 +169,13 @@ bool HomematicIP::can_reply_() {
   this->update_airtime_();
   const uint32_t replies = this->reply_airtime_.used();
   return replies < RESERVED_FOR_REPLIES_MS ||
-         replies + this->request_airtime_.used() < MAX_AIRTIME_MS - RESERVED_FOR_COMMANDS_MS;
+         replies + this->request_airtime_.used() < MAX_AIRTIME_MS - RESERVED_FOR_ANSWERS_MS - RESERVED_FOR_COMMANDS_MS;
 }
 
-bool HomematicIP::can_request_(bool is_command) {
+bool HomematicIP::can_request_(uint32_t reserved_ms) {
   this->update_airtime_();
   const uint32_t requests = this->request_airtime_.used();
-  return requests < MAX_AIRTIME_MS - RESERVED_FOR_REPLIES_MS - (is_command ? 0 : RESERVED_FOR_COMMANDS_MS) &&
+  return requests < MAX_AIRTIME_MS - RESERVED_FOR_REPLIES_MS - reserved_ms &&
          requests + this->reply_airtime_.used() < MAX_AIRTIME_MS;
 }
 
@@ -289,6 +291,7 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, uint32_t n
     device.failures_ = 0;  // What was requested meanwhile can be sent now
     if (this->exchange_.device == &device)
       this->fail_exchange_();
+    device.failures_ = 0;  // It did not fail, but was interrupted
     device.verified_ = false;
   }
   if (!device.verified_)
@@ -394,7 +397,10 @@ bool HomematicIP::start_exchange_(uint32_t now) {
     if (task == Task::TASK_NONE || (task >= Task::TASK_COMMAND && !device->retry_.ready(now)))
       continue;
     const bool is_command = device->is_requested_(Task::TASK_COMMAND);
-    if (!this->can_request_(is_command) || !this->prepare_counter_()) {
+    uint32_t reserved_ms = 0;
+    if (task != Task::TASK_ANSWER)
+      reserved_ms = RESERVED_FOR_ANSWERS_MS + (is_command ? 0 : RESERVED_FOR_COMMANDS_MS);
+    if (!this->can_request_(reserved_ms) || !this->prepare_counter_()) {
       device->requested_ = static_cast<uint8_t>(Task::TASK_STATUS);  // The rest would come too late
       if (is_command) {
         this->report_failure_(
