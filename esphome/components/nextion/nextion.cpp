@@ -1445,11 +1445,13 @@ void Nextion::add_addt_command_to_queue(NextionComponentBase *component) {
   if ((!this->is_setup() && !this->connection_state_.ignore_is_setup_) || this->is_sleeping())
     return;
 
+#ifdef USE_NEXTION_COMMAND_SPACING
   // An entry that still waits takes the new values along. A second one would send an addt for no values.
   for (auto *nb : this->waveform_queue_) {
     if (nb->component == component && nb->queue_time == 0)
       return;
   }
+#endif  // USE_NEXTION_COMMAND_SPACING
 
   RAMAllocator<nextion::NextionQueue> allocator;
   nextion::NextionQueue *nextion_queue = allocator.allocate(1);
