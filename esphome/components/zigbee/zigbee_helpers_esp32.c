@@ -7,7 +7,8 @@
 #include "esp_log.h"
 static const char *TAG = "zigbee.helpers";
 
-ezb_err_t check_attr_type(ezb_zcl_attr_desc_t attr_desc, uint16_t cluster_id, uint16_t attr_id, uint8_t attr_type) {
+static ezb_err_t check_attr_type(ezb_zcl_attr_desc_t attr_desc, uint16_t cluster_id, uint16_t attr_id,
+                                 uint8_t attr_type) {
   uint8_t type = ezb_zcl_attr_desc_get_type(attr_desc);
   if (type != attr_type) {
     ESP_LOGE(TAG, "Attribute 0x%04X in cluster 0x%04X has different type (0x%04X) than specified (0x%04X)", attr_id,
