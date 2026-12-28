@@ -39,7 +39,7 @@ std::array<uint8_t, MIC_SIZE> encrypt(const Key &key, std::span<const uint8_t, s
 }
 
 Frame::Frame(uint8_t control, uint32_t source, uint32_t destination, size_t offset, std::span<const uint8_t> payload) {
-  if (payload.size() > MAX_SIZE - offset)
+  if (payload.empty() || payload.size() > MAX_SIZE - offset)  // A frame without a payload is not received
     return;
   this->data_[0] = control;
   this->data_[2] = VERSION_AND_HOPS;
