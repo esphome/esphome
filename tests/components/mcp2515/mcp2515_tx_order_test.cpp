@@ -371,4 +371,28 @@ TEST_F(MCP2515Interrupt, LowPinIsReadWithoutANewEdge) {
   EXPECT_EQ(this->hw_.regs[MCP_CANINTF] & (CANINTF_RX0IF | CANINTF_RX1IF), 0);
 }
 
+// A pass that stops at max_frames_per_loop leaves INT low, which brings no new falling edge: the pass wakes the loop
+// again itself until the pin goes high.
+TEST_F(MCP2515Interrupt, PinStillLowAfterAPassWakesTheLoop) {
+  this->pin_.set_inverted(false);
+  this->hw_.chip.set_max_frames_per_loop(1);
+  std::vector<uint32_t> received;
+  this->hw_.chip.add_frame_callback([&](const canbus::CanFrame &frame) { received.push_back(frame.can_id); });
+  this->hw_.receive(0x201, RXB0);
+  this->hw_.receive(0x202, RXB1);
+  wake_request_take();
+
+  this->hw_.loop();
+  EXPECT_EQ(received, (std::vector<uint32_t>{0x201}));
+  EXPECT_TRUE(wake_request_take());
+
+  this->hw_.loop();
+  EXPECT_EQ(received, (std::vector<uint32_t>{0x201, 0x202}));
+  EXPECT_TRUE(wake_request_take());
+
+  this->pin_.set_inverted(true);  // both flags cleared: INT goes high
+  this->hw_.loop();
+  EXPECT_FALSE(wake_request_take());
+}
+
 }  // namespace esphome::mcp2515::testing

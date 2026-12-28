@@ -56,6 +56,14 @@ void MCP2515::dump_config() {
   canbus::Canbus::dump_config();
   LOG_PIN("  Interrupt Pin: ", this->interrupt_pin_);
 }
+
+void MCP2515::loop() {
+  canbus::Canbus::loop();
+  // A pass that stopped at max_frames_per_loop leaves INT low, and a low pin brings no new falling edge, so wake the
+  // loop again at once instead of sleeping while both buffers overflow.
+  if (this->interrupt_pin_ != nullptr && !this->interrupt_pin_->digital_read())
+    App.wake_loop_threadsafe();
+}
 #endif
 
 canbus::CanEventFlags MCP2515::get_events() {

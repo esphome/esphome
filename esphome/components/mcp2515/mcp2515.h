@@ -75,6 +75,7 @@ class MCP2515 final : public canbus::Canbus,
 #ifdef USE_MCP2515_INTERRUPT
   void set_interrupt_pin(InternalGPIOPin *pin) { this->interrupt_pin_ = pin; }
   void dump_config() override;
+  void loop() override;
 #endif
   canbus::CanStatus get_status() override;
   static const struct TxBnRegs {
