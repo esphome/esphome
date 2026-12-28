@@ -1162,8 +1162,8 @@ void Nextion::process_nextion_commands_() {
 void Nextion::purge_stale_queue_entries_() {
   const uint32_t ms = App.get_loop_component_start_time();
 
-  if (this->max_q_age_ms_ > 0 && !this->nextion_queue_.empty() &&
-      ms - this->nextion_queue_.front()->queue_time > this->max_q_age_ms_) {
+  // Every entry is checked: after a display restart, bkcmd=3 is put in front of older commands that still wait
+  if (this->max_q_age_ms_ > 0) {
 #ifdef USE_NEXTION_COMMAND_SPACING
     size_t unsent = 0;
 #endif  // USE_NEXTION_COMMAND_SPACING
@@ -1184,7 +1184,7 @@ void Nextion::purge_stale_queue_entries_() {
         it = this->nextion_queue_.erase(it);
 
       } else {
-        break;
+        ++it;
       }
     }
 #ifdef USE_NEXTION_COMMAND_SPACING
