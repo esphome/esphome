@@ -9,6 +9,7 @@
 
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 
 namespace esphome::usb_uvc {
 
@@ -28,22 +29,9 @@ static constexpr size_t MAX_LOGGED_FORMATS = 24;
 static constexpr uint8_t MAX_CAMERAS_PER_DEVICE = 4;
 static constexpr uint32_t STATS_INTERVAL_MS = 10000;
 
-static const LogString *format_name(enum uvc_host_stream_format format) {
-  switch (format) {
-    case UVC_VS_FORMAT_MJPEG:
-      return LOG_STR("MJPEG");
-    case UVC_VS_FORMAT_YUY2:
-      return LOG_STR("YUY2");
-    case UVC_VS_FORMAT_H264:
-      return LOG_STR("H264");
-    case UVC_VS_FORMAT_H265:
-      return LOG_STR("H265");
-    case UVC_VS_FORMAT_NV12:
-      return LOG_STR("NV12");
-    default:
-      return LOG_STR("other");
-  }
-}
+// Indexed by uvc_host_stream_format; UVC_VS_FORMAT_DEFAULT and unknown values log as "other"
+PROGMEM_STRING_TABLE(FormatStrings, "other", "MJPEG", "YUY2", "H264", "H265", "NV12");
+static_assert(UVC_VS_FORMAT_MJPEG == 1 && UVC_VS_FORMAT_NV12 == 5, "FormatStrings must follow uvc_host_stream_format");
 
 void UVCCamera::setup() {
   this->reusable_image_ = std::make_shared<UVCImage>();
@@ -195,8 +183,8 @@ bool UVCCamera::log_formats_(uint8_t address, uint8_t index) {
   ESP_LOGD(TAG, "Camera %u at address %u, formats:", index, address);
   for (size_t i = 0; i < size; i++) {
     const auto &f = this->formats_[i];
-    ESP_LOGD(TAG, "  %s %ux%u, default %.1f fps", LOG_STR_ARG(format_name(f.format)), f.h_res, f.v_res,
-             f.default_interval != 0 ? 10000000.0f / static_cast<float>(f.default_interval) : 0.0f);
+    ESP_LOGD(TAG, "  %s %ux%u, default %.1f fps", LOG_STR_ARG(FormatStrings::get_log_str(f.format, 0)), f.h_res,
+             f.v_res, f.default_interval != 0 ? 10000000.0f / static_cast<float>(f.default_interval) : 0.0f);
   }
   return true;
 }
