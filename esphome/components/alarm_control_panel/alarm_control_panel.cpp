@@ -44,10 +44,12 @@ void AlarmControlPanel::publish_state(AlarmControlPanelState state) {
     if (prev_state == ACP_STATE_TRIGGERED) {
       this->cleared_callback_.call();
     }
+#ifdef USE_ALARM_CONTROL_PANEL_PREFERENCES
     if (state == this->desired_state_) {
       // only store when in the desired state
       this->pref_.save(&state);
     }
+#endif
   }
 }
 

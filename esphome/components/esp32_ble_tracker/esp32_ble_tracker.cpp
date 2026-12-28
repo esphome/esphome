@@ -24,7 +24,7 @@
 #endif
 
 #ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
-#include <esp_coexist.h>
+#include <private/esp_coexist_internal.h>
 #endif
 
 #if defined(USE_WIFI_AP) && defined(USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW)
@@ -637,14 +637,13 @@ void ESP32BLETracker::log_unexpected_state_(const char *operation, ScannerState 
 static uint8_t coex_ble_priority_holds = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 #endif
 
+// Calls the scheduler from IDF's private/esp_coexist_internal.h directly, as IDF's own BT controllers do;
+// esp_coex_status_bit_set/clear() only add an argument check, with error strings in DRAM. If IDF renames
+// these, the build fails and the public wrappers are the fallback.
 void coex_ble_priority_acquire() {
 #ifndef CONFIG_BT_CONTROLLER_DISABLED
-  if (coex_ble_priority_holds++ == 0) {
-    esp_err_t err = esp_coex_status_bit_set(ESP_COEX_ST_TYPE_BLE, ESP_COEX_BLE_ST_MESH_CONFIG);
-    if (err != ESP_OK) {
-      ESP_LOGW(TAG, "Setting BLE coexistence priority failed: %d", err);
-    }
-  }
+  if (coex_ble_priority_holds++ == 0)
+    coex_schm_status_bit_set(ESP_COEX_ST_TYPE_BLE, ESP_COEX_BLE_ST_MESH_CONFIG);
 #endif
 }
 
@@ -652,13 +651,8 @@ void coex_ble_priority_release() {
 #ifndef CONFIG_BT_CONTROLLER_DISABLED
   if (coex_ble_priority_holds == 0)
     return;
-  coex_ble_priority_holds--;
-  if (coex_ble_priority_holds == 0) {
-    esp_err_t err = esp_coex_status_bit_clear(ESP_COEX_ST_TYPE_BLE, ESP_COEX_BLE_ST_MESH_CONFIG);
-    if (err != ESP_OK) {
-      ESP_LOGW(TAG, "Clearing BLE coexistence priority failed: %d", err);
-    }
-  }
+  if (--coex_ble_priority_holds == 0)
+    coex_schm_status_bit_clear(ESP_COEX_ST_TYPE_BLE, ESP_COEX_BLE_ST_MESH_CONFIG);
 #endif
 }
 #endif

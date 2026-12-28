@@ -86,8 +86,7 @@ void APIConnection::read_message_(uint32_t msg_size, uint32_t msg_type, const ui
 #ifdef HAS_PROTO_MESSAGE_DUMP
       this->log_receive_message_(LOG_STR("on_ping_request"));
 #endif
-      PingResponse resp;
-      this->send_or_fatal_(resp);
+      this->on_ping_request();
       break;
     }
     case PingResponse::MESSAGE_TYPE: {

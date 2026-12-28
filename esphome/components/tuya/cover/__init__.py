@@ -54,7 +54,9 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config):
-    var = await cover.new_cover(config)
+    var = await cover.new_cover(
+        config, preferences=config[CONF_RESTORE_MODE] != "NO_RESTORE"
+    )
     await cg.register_component(var, config)
 
     cg.add_optional(var.set_control_id, config.get(CONF_CONTROL_DATAPOINT))

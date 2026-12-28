@@ -34,6 +34,7 @@ from esphome.components.openthread import (
     _validate,
     _validate_border_router,
     _validate_platform,
+    request_connect_state_listener,
 )
 from esphome.components.openthread.const import (
     CONF_BACKBONE,
@@ -123,6 +124,23 @@ def _run_final_validation(
         _final_validate(otbr_config)
     finally:
         fv.full_config.reset(token)
+
+
+def test_connect_state_listener_slots_are_counted() -> None:
+    request_connect_state_listener()
+    request_connect_state_listener()
+    CORE.flush_tasks()
+    assert "USE_OPENTHREAD_CONNECT_STATE_LISTENERS" in {d.name for d in CORE.defines}
+    assert get_define_value("ESPHOME_OPENTHREAD_CONNECT_STATE_MAX_LISTENERS") == "2"
+
+
+def test_no_connect_state_listener_emits_no_defines(
+    generate_main: Callable[[str | Path], str],
+) -> None:
+    generate_main(CONFIG_DIR / "no_custom_header.yaml")
+    names = {d.name for d in CORE.defines}
+    assert "USE_OPENTHREAD_CONNECT_STATE_LISTENERS" not in names
+    assert "ESPHOME_OPENTHREAD_CONNECT_STATE_MAX_LISTENERS" not in names
 
 
 def test_plain_openthread_uses_the_srp_client(
@@ -465,11 +483,32 @@ def test_border_router_backbone_codegen(
     assert ("USE_OPENTHREAD_RCP_UART" in defines) is rcp
     assert sdkconfig[radio] is True
     assert ("USE_OPENTHREAD_BACKBONE_ETHERNET" in defines) is ethernet_backbone
+    assert ("USE_ETHERNET_CONNECT_STATE_LISTENERS" in defines) is ethernet_backbone
     assert get_define_value("ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS") == (
-        "1" if ethernet_backbone else "0"
+        "1" if ethernet_backbone else None
     )
     assert ("USE_WIFI_CONNECT_STATE_LISTENERS" in defines) is not ethernet_backbone
     assert (sdkconfig.get("CONFIG_ESP_COEX_SW_COEXIST_ENABLE") is True) is coexistence
+
+
+@pytest.mark.parametrize(
+    ("config_file", "ppp_support"),
+    [
+        ("border_router_rcp_ethernet.yaml", False),
+        ("border_router_rcp_ethernet_p4.yaml", True),
+    ],
+    ids=["esp32", "esp32p4"],
+)
+def test_border_router_matches_the_prebuilt_library_netif_layout(
+    generate_main: Callable[[str | Path], str],
+    config_file: str,
+    ppp_support: bool,
+) -> None:
+    """Only the ESP32-P4 build of ESP-IDF's border router library expects lwIP built with PPP support."""
+    generate_main(CONFIG_DIR / config_file)
+
+    sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
+    assert (sdkconfig.get("CONFIG_LWIP_PPP_SUPPORT") is True) is ppp_support
 
 
 SHORT_TLV = "0e080000000000010000000300001435060004001fffe0"
