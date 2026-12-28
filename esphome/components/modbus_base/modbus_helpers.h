@@ -133,10 +133,10 @@ enum class Take : uint8_t {
   TAKE_FRAME,
 };
 
-/// Finds the RTU frame at the start of frame: by the length its function code gives, else by
-/// find_frame_end_by_crc(). BAD when the CRC fails at the known length, or none checks within MAX_FRAME_SIZE.
-/// replies: frame holds what a server sends; else what a client sends. *frame_length is set for FRAME.
-Take take_rtu_frame(const uint8_t *frame, size_t size, bool replies, CrcMatch match, uint16_t *frame_length);
+/// Finds the RTU frame at the start of frame: by length, which the caller gets from server_frame_length() or
+/// client_frame_length(), else by find_frame_end_by_crc() for a function code without a known length. BAD when the
+/// CRC fails at the known length, or none checks within MAX_FRAME_SIZE. *frame_length is set for FRAME.
+Take take_rtu_frame(const uint8_t *frame, size_t size, uint16_t length, CrcMatch match, uint16_t *frame_length);
 
 // Returns true if pdu is a complete transaction whose shape is consistent with its function code.
 // Unlike *_pdu_length(), `size` here is the exact PDU length: a size mismatch is non-conformant.
