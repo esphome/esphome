@@ -7,7 +7,9 @@ modem times out. It then answers *100# with a one-line reply and *101# with a re
 text continues on the next line, as nju mobile (Orange PL) does. The text for *103# has an
 empty line and an "OK" line, which must be kept. An SMS notice after the unfinished
 reply to *106#, or between the two lines of the reply to *107#, is not part of the text,
-and each SMS is still read.
+and each SMS is still read. A call that cuts off the reply to *108#, and a line of the reply
+to *109# that is too long for the line buffer, drop that reply with a warning, and the reply
+to *110# still arrives.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ EXPECTED = [
     "on_ussd_received text=Your plan.|1.Balance: 0.00, valid 25 days.",
     "on_ussd_received text=Menu||OK|1.Top up",
     "on_ussd_received text=Line one|line two",
+    "on_ussd_received text=After the drops",
 ]
 
 
@@ -39,7 +42,7 @@ async def test_uart_mock_sim800l_ussd(
     waiter = LineWaiter()
     async with run_compiled(yaml_config, line_callback=waiter.callback):
         await waiter.wait_count(
-            "on_ussd_received text=", 4, 30, "USSD replies not received"
+            "on_ussd_received text=", 5, 30, "USSD replies not received"
         )
         await waiter.wait_count(
             "on_sms_received from=+48600100200 text=Top up done",
@@ -56,4 +59,5 @@ async def test_uart_mock_sim800l_ussd(
     assert seen == EXPECTED
     assert waiter.count("Check ussd code: '+CUSD: 2'") == 1
     assert waiter.count("USSD reply too long") == 1
-    assert waiter.count("USSD reply incomplete") == 2
+    assert waiter.count("USSD reply incomplete") == 4
+    assert waiter.count("Incoming call from +48600100300") == 1

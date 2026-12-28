@@ -17,11 +17,7 @@ void Sim800LComponent::update() {
       // A reply that never came must not block the restart below
       this->expect_ack_ = false;
     }
-    if (this->state_ == STATE_CHECK_USSD && this->ussd_collecting_) {
-      ESP_LOGW(TAG, "USSD reply incomplete, dropped");
-      this->ussd_collecting_ = false;
-      this->ussd_reply_.clear();
-    }
+    this->drop_ussd_reply_();
     this->state_ = STATE_INIT;
     this->write(26);
     // The module may have restarted, enable DTMF detection again
@@ -70,6 +66,15 @@ void Sim800LComponent::update() {
   }
 }
 
+bool Sim800LComponent::drop_ussd_reply_() {
+  if (this->state_ != STATE_CHECK_USSD || !this->ussd_collecting_)
+    return false;
+  ESP_LOGW(TAG, "USSD reply incomplete, dropped");
+  this->ussd_collecting_ = false;
+  this->ussd_reply_.clear();
+  return true;
+}
+
 void Sim800LComponent::send_cmd_(const std::string &message) {
   ESP_LOGV(TAG, "S: %s - %d", message.c_str(), this->state_);
   this->watch_dog_ = 0;
@@ -89,6 +94,7 @@ void Sim800LComponent::parse_cmd_(std::string message) {
   if (this->state_ != STATE_RECEIVE_SMS) {
     if (message == "RING") {
       // Incoming call...
+      this->drop_ussd_reply_();
       this->state_ = STATE_PARSE_CLIP;
       this->expect_ack_ = false;
     } else if (message == "NO CARRIER") {
@@ -504,8 +510,11 @@ void Sim800LComponent::loop() {
     }
     if (line != nullptr) {
       this->parse_cmd_(line);
-    } else {
+    } else if (this->line_reader_.overflowed()) {
       this->line_reader_.log_if_overflowed(TAG);
+      // The rest of the text would arrive without the dropped line
+      if (this->drop_ussd_reply_())
+        this->state_ = STATE_RECEIVED_USSD;
     }
   });
   // While a reply is due, only update() on its interval may run the watchdog
