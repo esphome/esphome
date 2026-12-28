@@ -872,7 +872,6 @@ async def ble_server_characteristic_set_value(config, action_id, template_arg, a
     paren = await cg.get_variable(config[CONF_ID])
     var = cg.new_Pvariable(action_id, template_arg, paren)
     await set_value_buffer(var, config[CONF_VALUE], args)
-    cg.add_define("USE_ESP32_BLE_SERVER_SET_VALUE_ACTION")
     return var
 
 

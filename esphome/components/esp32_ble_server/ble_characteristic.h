@@ -72,11 +72,12 @@ class BLECharacteristic final {
   template<typename F> void on_read(F &&callback) {
     this->on_read_callback_ = Callback<void(uint16_t)>::create(std::forward<F>(callback));
   }
+  void clear_on_read() { this->on_read_callback_ = {}; }
   /// Connection id the read callback gets when no client is reading.
   static constexpr uint16_t NO_CONNECTION = 0xFFFF;
-  /// Lets the read callback update the value before a notify.
+  /// Lets the read callback update the value before a notify, unless no client is subscribed.
   void refresh_value() {
-    if (this->on_read_callback_.fn_ != nullptr)
+    if (this->on_read_callback_.fn_ != nullptr && !this->clients_to_notify_.empty())
       this->on_read_callback_.call(NO_CONNECTION);
   }
 

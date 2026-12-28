@@ -60,8 +60,11 @@ void BLEDescriptor::set_value(const uint8_t *data, size_t length) {
   this->value_.attr_len = length;
   if (length != 0)  // An empty constant is a nullptr table
     memcpy(this->value_.attr_value, data, length);
-  if (this->state_ == CREATED)
+  if (this->state_ == CREATED) {
     this->publish_value_();
+  } else if (this->state_ == CREATING) {
+    this->state_ = CREATING_CHANGED;
+  }
 }
 
 void BLEDescriptor::publish_value_() {
@@ -83,9 +86,10 @@ void BLEDescriptor::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_
           this->characteristic_->get_service()->get_handle() == param->add_char_descr.service_handle &&
           this->characteristic_ == this->characteristic_->get_service()->get_last_created_characteristic()) {
         this->handle_ = param->add_char_descr.attr_handle;
+        const bool changed = this->state_ == CREATING_CHANGED;
         this->state_ = CREATED;
-        if (this->value_.attr_len != 0)
-          this->publish_value_();  // The value may have changed since do_create()
+        if (changed)
+          this->publish_value_();
       }
       break;
     }
