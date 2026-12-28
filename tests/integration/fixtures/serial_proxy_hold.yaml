@@ -1,0 +1,79 @@
+esphome:
+  name: serial-proxy-hold
+  build_flags:
+    # No component requests the hold or a tap in this config
+    - "-DUSE_SERIAL_PROXY_HOLD"
+    - "-DUSE_SERIAL_PROXY_TAP"
+  on_boot:
+    - lambda: |-
+        // Wants nothing itself, so it is observed only while a client's session is in PROTOCOL mode
+        class IdleTap : public serial_proxy::SerialProxyTap {
+         public:
+          void on_device_rx(const uint8_t *data, size_t len) override {}
+          void on_client_tx(const uint8_t *data, size_t len) override {}
+          bool tap_needs_port() const override { return false; }
+          void on_protocol_enabled() override {}
+          void on_protocol_disabled() override {}
+          void on_device_disconnected() override {}
+        };
+        static IdleTap tap;
+        id(proxy).set_tap(&tap);
+
+host:
+
+api:
+
+logger:
+  level: DEBUG
+
+external_components:
+  - source:
+      type: local
+      path: EXTERNAL_COMPONENT_PATH
+    components: [uart_mock]
+
+# Dummy uart entry to satisfy serial_proxy's dependency on uart;
+# the bus the proxy reads is the uart_mock component below
+uart:
+  baud_rate: 115200
+  port: /dev/null
+
+uart_mock:
+  id: mock_uart
+  baud_rate: 115200
+
+serial_proxy:
+  - id: proxy
+    uart_id: mock_uart
+    name: Mock Port
+    port_type: TTL
+
+globals:
+  - id: hold
+    type: serial_proxy::SerialProxyHold
+
+button:
+  - platform: template
+    name: Hold
+    on_press:
+      - lambda: |-
+          id(hold) = id(proxy).try_hold("test");
+          ESP_LOGI("test", "hold attempt: held=%d", id(proxy).is_held());
+  - platform: template
+    name: Kill Then Hold
+    on_press:
+      - lambda: |-
+          // In one step, so the proxy's loop() cannot drop the dead subscriber first
+          const bool observed = id(proxy).tap_is_observed();
+          id(proxy).get_api_connection()->on_fatal_error();
+          id(hold) = id(proxy).try_hold("test");
+          const bool held = id(proxy).is_held();
+          const bool subscribed = id(proxy).get_api_connection() != nullptr;
+          ESP_LOGI("test", "hold over dead client: observed=%d held=%d subscribed=%d", observed, held, subscribed);
+  - platform: template
+    name: Release
+    on_press:
+      - lambda: |-
+          id(hold).release();
+          // The hold hides the mode, so only now does this show that the session's mode is gone
+          ESP_LOGI("test", "released: held=%d observed=%d", id(proxy).is_held(), id(proxy).tap_is_observed());
