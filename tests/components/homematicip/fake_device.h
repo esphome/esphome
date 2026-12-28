@@ -59,6 +59,8 @@ struct FakeDevice {
   void receive(const Bytes &packet, uint32_t now);
   void loop(uint32_t now);
   void request_pairing();
+  /// Asks for the counter of the access point.
+  void request_counter() { this->send(Content::CONTENT_COUNTER, {0, 3, 0, 0, 0, 0}, 0); }
   void send(Content content, const Bytes &payload, uint32_t at);
   // As after a reset by hand
   void forget() {
@@ -123,7 +125,7 @@ struct Radio : public packet_interface::PacketInterface {
       for (auto &frame : this->on_air)
         frame.lost = true;
     }
-    const uint32_t end = this->now + (packet.size() + 15) * 8 / 10 + 1;
+    const uint32_t end = this->now + airtime_us(packet.size()) / 1000 + 1;
     int &lose = from_access_point ? this->lose_from_access_point : this->lose_from_device;
     const bool lost = collision || lose > 0 || std::uniform_real_distribution<>(0, 1)(this->random) < this->loss;
     lose -= lose > 0;

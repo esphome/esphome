@@ -5,8 +5,8 @@
 
 namespace esphome::homematicip::testing {
 
-static constexpr uint32_t BOSCH_LIGHT_CONTROL = 355;
-static constexpr uint32_t OTHER_TYPE = 288;
+static constexpr uint16_t BOSCH_LIGHT_CONTROL = 355;
+static constexpr uint16_t OTHER_TYPE = 288;
 static constexpr uint8_t CHANNEL = 3;
 
 struct FakeSwitch : public FakeDevice {
@@ -596,24 +596,51 @@ TEST_F(HomematicIPTest, RepliesWhenTheDeviceListens) {
   EXPECT_TRUE(this->relay_->state);
 }
 
-// As when the counter is saved first
-TEST_F(HomematicIPTest, DoesNotReplyTooLate) {
+// Writing to flash would make the reply late, so the main loop saves the next block of counters before it is needed
+TEST_F(HomematicIPTest, SavesTheCounterOutsideTheReplies) {
   this->pair_();
-  this->clock_.timestamp = 0;  // Still unknown after the restart, so it is read each time
-  this->restart_();
-  this->run_(1000);
+  auto preference = global_preferences->make_preference<uint32_t>(fnv1a_hash("homematicip") ^ ACCESS_POINT, true);
+  uint32_t saved = 0, before = 0;
+  ASSERT_TRUE(preference.load(&before));
   this->radio_.sent.clear();
-  this->clock_.delay_ms = 20;
-  this->switch_.send(Content::CONTENT_COUNTER, {0, 3, 0, 0, 0, 0}, 0);
-  this->run_(100);
-  EXPECT_TRUE(this->radio_.sent.empty());
+  const auto has_counter = [](const Bytes &packet) { return packet.size() > 6; };  // Not only an acknowledgement
+  for (int i = 0; i < 60; i++) {  // More than a block, without the main loop
+    this->switch_.request_counter();
+    this->run_(100, false);
+  }
+  ASSERT_TRUE(preference.load(&saved));
+  EXPECT_EQ(saved, before);
+  EXPECT_GE(std::ranges::count_if(this->radio_.sent, has_counter), 25);
+  EXPECT_LE(std::ranges::count_if(this->radio_.sent, has_counter), 50);
+  this->run_(1);
+  ASSERT_TRUE(preference.load(&saved));
+  EXPECT_GT(saved, before);
+  this->radio_.sent.clear();
+  this->switch_.request_counter();
+  this->run_(100, false);
+  ASSERT_EQ(this->radio_.sent.size(), 1u);
+  EXPECT_TRUE(has_counter(this->radio_.sent[0]));
+  this->expect_unique_counters_();
+}
+
+// Half a block ahead, so no reply goes without a counter
+TEST_F(HomematicIPTest, EveryCounterRequestGetsACounter) {
+  this->pair_();
+  this->radio_.sent.clear();
+  for (int i = 0; i < 120; i++) {
+    this->switch_.request_counter();
+    this->run_(100);
+  }
+  EXPECT_EQ(this->radio_.sent.size(), 120u);
+  EXPECT_TRUE(std::ranges::all_of(this->radio_.sent, [](const Bytes &packet) { return packet.size() > 6; }));
+  this->expect_unique_counters_();
 }
 
 TEST_F(HomematicIPTest, ASlowClockDoesNotDelayReplies) {
   this->pair_();
   this->radio_.sent.clear();
   this->clock_.delay_ms = 20;
-  this->switch_.send(Content::CONTENT_COUNTER, {0, 3, 0, 0, 0, 0}, 0);
+  this->switch_.request_counter();
   this->run_(100);
   EXPECT_EQ(this->radio_.sent.size(), 1u);
 }
@@ -715,7 +742,7 @@ TEST_F(HomematicIPTest, KnowsTheStateWhenTheDeviceIsBack) {
 TEST_F(HomematicIPTest, TellsADeviceItsCounter) {
   this->pair_();
   this->switch_.knows_counter = false;
-  this->switch_.send(Content::CONTENT_COUNTER, {0, 3, 0, 0, 0, 0}, 0);
+  this->switch_.request_counter();
   this->run_(1000);
   EXPECT_TRUE(this->switch_.knows_counter);
   EXPECT_EQ(this->switch_.counter_requests, 1);  // Only the one from pairing
@@ -753,7 +780,7 @@ TEST_F(HomematicIPTest, SendsNothingEncryptedIfTheCounterCannotBeSaved) {
   EXPECT_TRUE(this->switch_.relay);
   this->restart_();
   this->radio_.sent.clear();
-  this->switch_.send(Content::CONTENT_COUNTER, {0, 3, 0, 0, 0, 0}, 0);
+  this->switch_.request_counter();
   this->control_(false, 100);
   this->control_(false, 100);
   this->preferences_.work_again();
@@ -825,15 +852,15 @@ TEST_F(HomematicIPTest, KeepsToTheDutyCycleInAnyHour) {
   this->replay_(recorded, 2000, 60);  // First as many replies as possible
   while (this->radio_.now - start < 9000000)
     this->control_(!this->switch_.relay, 200);
-  const auto airtime_us = [this](size_t i) { return (this->radio_.sent[i].size() + 15) * 800; };
+  const auto sent_us = [this](size_t i) { return airtime_us(this->radio_.sent[i].size()); };
   uint32_t in_hour = 0, most = 0, at_once = 0;
   for (size_t first = 0, last = 0; last < this->radio_.sent.size(); last++) {
-    in_hour += airtime_us(last);
+    in_hour += sent_us(last);
     while (this->radio_.sent_at[last] - this->radio_.sent_at[first] >= 3600000)
-      in_hour -= airtime_us(first++);
+      in_hour -= sent_us(first++);
     most = std::max(most, in_hour);
     if (this->radio_.sent_at[last] - start < 600000)
-      at_once += airtime_us(last);
+      at_once += sent_us(last);
   }
   EXPECT_LE(most, 36000000u);
   EXPECT_GE(at_once, 30000000u);  // Many devices can need it at the same time
@@ -880,7 +907,7 @@ TEST_F(HomematicIPTest, CommandsLeaveAirtimeForReplies) {
 // clock, or a board that replaces this one uses some again.
 TEST_F(HomematicIPTest, RepliesThatAreNotSentDoNotUseUpCounters) {
   this->pair_();
-  this->switch_.send(Content::CONTENT_COUNTER, {0, 3, 0, 0, 0, 0}, 0);
+  this->switch_.request_counter();
   const Bytes recorded = to_packet(this->switch_.last);
   this->run_(500);
   this->restart_();

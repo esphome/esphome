@@ -23,7 +23,7 @@ enum class Task : uint8_t {
   TASK_STATUS = 8,
 };
 
-using Command = StaticVector<uint8_t, 6>;  // Its kind, a channel and parameters
+using Command = StaticVector<uint8_t, 3>;  // Its kind, a channel and a parameter
 
 /// What a device reports: values, each of a type and from a channel.
 struct Status {
@@ -45,7 +45,7 @@ struct Status {
 /// The connection to a device. Its entities send commands and get what it reports.
 class Device final {
  public:
-  Device(uint32_t address, uint32_t type, uint8_t channel) : address_(address), type_(type), channel_(channel) {}
+  Device(uint32_t address, uint16_t type, uint8_t channel) : address_(address), type_(type), channel_(channel) {}
 
   uint8_t state_channel() const { return this->channel_; }
   uint8_t command_channel() const { return this->channel_ + 1; }
@@ -69,11 +69,11 @@ class Device final {
   }
 
   const uint32_t address_;  // The device gets it when it is paired
-  const uint32_t type_;     // Of the model, which the device sends when it asks to be paired
   Command command_;         // Until the device confirms it
   uint32_t counter_{0};     // Of the last frame that is certain to be from the device
   /// A counter of this side that the device has to send back, which no earlier recording can contain. 0 if not asked.
   uint32_t challenge_{0};
+  const uint16_t type_;  // Of the model, which the device sends when it asks to be paired
   const uint8_t channel_;
   uint8_t requested_{0};
   uint8_t sequence_{0};         // Of the last message to the device, which its answer contains
@@ -143,6 +143,8 @@ class HomematicIP final : public Component {
   void continue_exchange_(uint32_t now);
   void finish_exchange_(bool accepted);
   void fail_exchange_();
+  /// Ends the exchange. What else was requested stays requested, and with repeat also its own task.
+  Device &release_exchange_(bool repeat);
   void report_failure_(Device &device, const LogString *failure);
   Task current_task_(const Device &device) const {
     return this->exchange_.device == &device ? this->exchange_.task : Task::TASK_NONE;
@@ -153,14 +155,17 @@ class HomematicIP final : public Component {
   bool can_reply_();
   bool can_request_(uint32_t reserved_ms);  // For what is more urgent
   bool send_(const Frame &frame, Airtime &airtime);
-  /// These encrypt, so they require prepare_counter_().
+  /// These encrypt, so they require has_counter_().
   Frame seal_(const Device &device, Content content, std::span<const uint8_t> payload) {
     return Frame::encrypted(this->address_, device.address_, content, payload, this->counter_++, this->network_key_);
   }
   Frame make_counter_(Device &device, uint8_t kind, uint32_t last_counter);
   Frame make_task_(Device &device, Task task);
   Frame make_reply_(Device &device, const Frame &frame);
-  bool prepare_counter_();  // False while there is no counter that is certain to be new
+  /// False while there is no counter that is certain to be new. Never writes to flash, so a reply stays in time.
+  bool has_counter_() const { return this->counter_ < this->counter_limit_; }
+  /// Moves the counter to the time once it is known, and saves the next block of counters before they are needed.
+  void reserve_counters_();
 
   packet_interface::PacketInterface *interface_;
   time::RealTimeClock *clock_;
@@ -173,7 +178,7 @@ class HomematicIP final : public Component {
   Airtime reply_airtime_;
   Airtime request_airtime_;
   const Key network_key_;
-  optional<Frame> pairing_reply_;
+  Frame pairing_reply_;  // Empty if there is none
   Exchange exchange_;
   Pairing pairing_{};
   ESPPreferenceObject preference_;
