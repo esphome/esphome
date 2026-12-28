@@ -605,7 +605,7 @@ class MipiSpiBuffer
     MipiSpi<BUFFERTYPE, BUFFERPIXEL, IS_BIG_ENDIAN, DISPLAYPIXEL, BUS_TYPE, WIDTH, HEIGHT, OFFSET_WIDTH, OFFSET_HEIGHT,
             PAD_WIDTH, PAD_HEIGHT, MADCTL, HAS_HARDWARE_ROTATION>::dump_config();
     esph_log_config(TAG,
-                    "  Rotation: %d鎺砛n"
+                    "  Rotation: %d°\n"
                     "  Buffer pixels: %d bits\n"
                     "  Buffer fraction: 1/%d\n"
                     "  Buffer bytes: %zu\n"
