@@ -1,0 +1,2 @@
+packages:
+  homematicip: !include ../../test_build_components/common/homematicip/homematicip.yaml

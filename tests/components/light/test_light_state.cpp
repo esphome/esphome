@@ -237,6 +237,35 @@ TEST(LightState, FlashRestoreAndExternalStateDoNotRetainCallerId) {
   EXPECT_EQ(state.get_caller_id(), LightCallerId::LIGHT_CALLER_ID_NONE);
 }
 
+TEST(LightState, TaggedFlashKeepsItsCallerIdUntilRestored) {
+  BrightnessOutput output;
+  LightState state(&output);
+  state.setup();
+  state.loop();
+  state.make_call().set_state(true).set_transition_length(0).perform();
+  state.loop();
+  std::vector<LightCallerId> published_caller_ids;
+  state.add_remote_values_callback([&]() { published_caller_ids.push_back(state.get_caller_id()); });
+
+  state.make_call()
+      .set_brightness(0.4f)
+      .set_flash_length(50)
+      .set_caller_id(LightCallerId::LIGHT_CALLER_ID_ZIGBEE)
+      .perform();
+  ASSERT_TRUE(state.is_transitioning());
+  EXPECT_EQ(state.get_caller_id(), LightCallerId::LIGHT_CALLER_ID_ZIGBEE);
+  for (int i = 0; i < 40 && state.is_transitioning(); i++) {
+    delay(5);
+    state.loop();
+  }
+
+  ASSERT_FALSE(state.is_transitioning());
+  // The flash start and its restore both come from the tagged call
+  EXPECT_EQ(published_caller_ids,
+            (std::vector<LightCallerId>{LightCallerId::LIGHT_CALLER_ID_ZIGBEE, LightCallerId::LIGHT_CALLER_ID_ZIGBEE}));
+  EXPECT_EQ(state.get_caller_id(), LightCallerId::LIGHT_CALLER_ID_NONE);
+}
+
 TEST(LightCall, UntaggedTurnOnDoesNotInheritTransitionCallerId) {
   BrightnessOutput output;
   LightState state(&output);
