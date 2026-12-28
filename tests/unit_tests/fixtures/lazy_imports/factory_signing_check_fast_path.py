@@ -10,12 +10,12 @@ import sys
 
 from _leak_report import print_leaked_modules
 
-from esphome.__main__ import _check_build_signs_the_app
+from esphome.cli.ota_upload import check_build_signs_the_app
 from esphome.core import EsphomeError
 
-_check_build_signs_the_app({})
+check_build_signs_the_app({})
 try:
-    _check_build_signs_the_app(
+    check_build_signs_the_app(
         {
             "esp32": {
                 "framework": {

@@ -57,6 +57,10 @@ BUNDLE_HEAVY_MODULES = ("esphome.bundle", "tarfile")
 # still uses both).
 CACHE_HIT_HEAVY_MODULES = ("esphome.yaml_util", "yaml")
 
+# The OTA upload code and the image checks it uses load only for an upload,
+# never from a bare ``import esphome.__main__``.
+UPLOAD_HEAVY_MODULES = ("esphome.cli.ota_upload", "esphome.ota_image")
+
 # Stdlib modules deferred out of the dispatch fast path: a cache-hit
 # upload/logs run never writes a file (tempfile), spawns a process
 # (subprocess), parses a URL (urllib.parse), or prints a serial
@@ -118,7 +122,9 @@ def test_main_module_does_not_import_heavy_modules() -> None:
     caught, which the dispatch fixture (whose setup pre-imports them and
     pops before dispatch) structurally cannot do.
     """
-    leaked = _leaked_heavy_modules("esphome.__main__", extra=STDLIB_FAST_PATH_MODULES)
+    leaked = _leaked_heavy_modules(
+        "esphome.__main__", extra=UPLOAD_HEAVY_MODULES + STDLIB_FAST_PATH_MODULES
+    )
     assert not leaked, (
         f"esphome.__main__ imports heavy modules at top level: {leaked}. "
         "Import them lazily inside the command that needs them instead; "
@@ -135,6 +141,7 @@ def test_watched_heavy_modules_exist() -> None:
         + BUNDLE_HEAVY_MODULES
         + CACHE_HIT_HEAVY_MODULES
         + STDLIB_FAST_PATH_MODULES
+        + UPLOAD_HEAVY_MODULES
     ):
         assert importlib.util.find_spec(module) is not None, (
             f"{module} no longer resolves; update the heavy-module lists"

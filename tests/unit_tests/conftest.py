@@ -98,6 +98,27 @@ def setup_core(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
+def mock_check_permissions() -> Generator[Mock]:
+    """Mock check_permissions for testing."""
+    with patch("esphome.__main__.check_permissions") as mock:
+        yield mock
+
+
+@pytest.fixture
+def mock_upload_using_esptool() -> Generator[Mock]:
+    """Mock upload_using_esptool for testing."""
+    with patch("esphome.__main__.upload_using_esptool") as mock:
+        yield mock
+
+
+@pytest.fixture
+def mock_run_ota() -> Generator[Mock]:
+    """Mock espota2.run_ota for testing."""
+    with patch("esphome.espota2.run_ota") as mock:
+        yield mock
+
+
+@pytest.fixture
 def mock_write_file_if_changed() -> Generator[Mock, None, None]:
     """Mock write_file_if_changed for storage_json."""
     with patch("esphome.storage_json.write_file_if_changed") as mock:
