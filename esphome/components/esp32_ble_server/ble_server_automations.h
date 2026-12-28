@@ -6,8 +6,12 @@
 
 #include "esphome/core/automation.h"
 
-#include <vector>
 #include <functional>
+#include <optional>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+#include <vector>
 
 #ifdef USE_ESP32
 
@@ -35,8 +39,8 @@ class BLECharacteristicSetValueActionManager {
     static BLECharacteristicSetValueActionManager instance;
     return &instance;
   }
-  void set_listener(BLECharacteristic *characteristic, const std::function<void()> &pre_notify_listener);
-  bool has_listener(BLECharacteristic *characteristic) { return this->find_listener_(characteristic) != nullptr; }
+  /// Makes owner the characteristic's active action; returns false if it already is.
+  bool set_listener(BLECharacteristic *characteristic, const void *owner, std::function<void()> &&pre_notify_listener);
   void emit_pre_notify(BLECharacteristic *characteristic) {
     for (const auto &entry : this->listeners_) {
       if (entry.characteristic == characteristic) {
@@ -49,12 +53,10 @@ class BLECharacteristicSetValueActionManager {
  private:
   struct ListenerEntry {
     BLECharacteristic *characteristic;
+    const void *owner;
     std::function<void()> pre_notify_listener;
   };
   std::vector<ListenerEntry> listeners_;
-
-  ListenerEntry *find_listener_(BLECharacteristic *characteristic);
-  void remove_listener_(BLECharacteristic *characteristic);
 };
 
 template<typename... Ts> class BLECharacteristicSetValueAction final : public Action<Ts...> {
@@ -62,25 +64,24 @@ template<typename... Ts> class BLECharacteristicSetValueAction final : public Ac
   BLECharacteristicSetValueAction(BLECharacteristic *characteristic) : parent_(characteristic) {}
   TEMPLATABLE_BYTES(buffer)
   void play(const Ts &...x) override {
-    // If the listener is already set, do nothing
-    if (BLECharacteristicSetValueActionManager::get_instance()->has_listener(this->parent_))
-      return;
-    // Set initial value
-    apply_value(this->parent_, this->buffer_, x...);
-    // Set the listener for read events
-    // ``mutable`` keeps by-copy captures non-const for triggers passing args by reference
-    // (e.g. climate on_control's ClimateCall&). See #17142.
-    this->parent_->on_read([this, x...](uint16_t id) mutable {
-      // Set the value of the characteristic every time it is read
-      apply_value(this->parent_, this->buffer_, x...);
-    });
-    // Set the listener in the global manager so only one BLECharacteristicSetValueAction is set for each characteristic
-    BLECharacteristicSetValueActionManager::get_instance()->set_listener(
-        this->parent_, [this, x...]() mutable { apply_value(this->parent_, this->buffer_, x...); });
+    this->args_.emplace(x...);
+    this->update_();
+    // The last action to run provides the value for later reads and notifies
+    if (BLECharacteristicSetValueActionManager::get_instance()->set_listener(this->parent_, this,
+                                                                             [this]() { this->update_(); })) {
+      this->parent_->on_read([this](uint16_t id) { this->update_(); });
+    }
   }
 
  protected:
+  void update_() {
+    // Not const, for triggers passing args by reference (e.g. climate on_control's ClimateCall&). See #17142.
+    std::apply([this](auto &...x) { apply_value(this->parent_, this->buffer_, x...); }, *this->args_);
+  }
+
   BLECharacteristic *parent_;
+  // Arguments of the last run
+  std::optional<std::tuple<std::decay_t<Ts>...>> args_;
 };
 #endif  // USE_ESP32_BLE_SERVER_SET_VALUE_ACTION
 
