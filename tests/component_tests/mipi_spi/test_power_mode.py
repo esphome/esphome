@@ -78,7 +78,9 @@ def test_condition_alone_opts_into_the_power_mode_cpp(
 
     assert "USE_MIPI_SPI_POWER_MODE" in _defines()
     for mode in ("POWER_MODE_SLEEP", "POWER_MODE_DISPLAY_OFF", "POWER_MODE_ON"):
-        assert f"return ::panel->is_power_mode(mipi_spi::PowerMode::{mode});" in main_cpp
+        assert (
+            f"return ::panel->is_power_mode(mipi_spi::PowerMode::{mode});" in main_cpp
+        )
 
 
 def test_action_alone_opts_into_the_power_mode_cpp(

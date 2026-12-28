@@ -1,7 +1,7 @@
+from dataclasses import dataclass, field
 import importlib
 import logging
 import pkgutil
-from dataclasses import dataclass, field
 
 from esphome import automation, pins
 import esphome.codegen as cg
@@ -124,7 +124,9 @@ def _power_mode_targeted(config: ConfigType) -> bool:
     The action and the condition register into the same list, so either one on its
     own is enough to opt the display in.
     """
-    return any(target.id == config[CONF_ID].id for target in _get_data().power_mode_targets)
+    return any(
+        target.id == config[CONF_ID].id for target in _get_data().power_mode_targets
+    )
 
 
 DISPLAY_18BIT = "18bit"
