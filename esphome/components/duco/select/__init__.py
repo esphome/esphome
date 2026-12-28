@@ -1,7 +1,7 @@
 import esphome.codegen as cg
 from esphome.components import select
 import esphome.config_validation as cv
-from esphome.const import ENTITY_CATEGORY_CONFIG, CONF_ADDRESS, CONF_MODE
+from esphome.const import CONF_ADDRESS, CONF_MODE, ENTITY_CATEGORY_CONFIG
 from esphome.types import ConfigType
 
 from .. import (
@@ -62,9 +62,7 @@ CONFIG_SCHEMA = cv.Any(
                 ).extend(cv.polling_component_schema("60s")),
             }
         ),
-        cv.has_at_least_one_key(
-            CONF_MODE, CONF_BYPASS, CONF_ADAPTIVE_BYPASS
-        ),
+        cv.has_at_least_one_key(CONF_MODE, CONF_BYPASS, CONF_ADAPTIVE_BYPASS),
     ),
 )
 
