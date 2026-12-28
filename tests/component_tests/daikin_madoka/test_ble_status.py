@@ -1,12 +1,15 @@
 """BLE status callback wiring for Daikin Madoka climate controllers."""
 
+import pytest
+
 from esphome.__main__ import generate_cpp_contents
 from esphome.config import validate_config
 from esphome.core import CORE
 from tests.component_tests.helpers import get_define_value
 
 
-def test_shutdown_callback_without_polling() -> None:
+@pytest.mark.parametrize("climate_id", ["madoka", "h"])
+def test_shutdown_callback_without_polling(climate_id: str) -> None:
     """Stack shutdown must reach Madoka even when no poll will run."""
     cfg = validate_config(
         {
@@ -18,7 +21,7 @@ def test_shutdown_callback_without_polling() -> None:
             "climate": [
                 {
                     "platform": "daikin_madoka",
-                    "id": "madoka",
+                    "id": climate_id,
                     "name": "Madoka",
                     "ble_client_id": "controller",
                     "update_interval": "never",
@@ -33,6 +36,6 @@ def test_shutdown_callback_without_polling() -> None:
     # One handler for the tracker, one for Madoka. A callback without a slot is dropped.
     assert get_define_value("ESPHOME_ESP32_BLE_BLE_STATUS_EVENT_HANDLER_COUNT") == "2"
     assert (
-        "auto *h = madoka; radio->add_ble_status_event_callback("
+        f"auto *h = ::{climate_id}; ::radio->add_ble_status_event_callback("
         in CORE.cpp_main_section
     )
