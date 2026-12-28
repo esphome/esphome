@@ -235,6 +235,10 @@ class ESP32Camera final : public camera::Camera {
   /// Byte order of RGB565 frames fed to the JPEG encoder, big endian by default
   void set_rgb565_big_endian(bool big_endian) { this->rgb565_big_endian_ = big_endian; }
 #endif
+#ifdef USE_ESP32_CAMERA_FORMAT_CONVERSION
+  /// Let the ESP32-S3 camera hardware convert the YUV422 the sensor sends
+  void set_format_conversion(camera_conv_mode_t conversion) { this->config_.conv_mode = conversion; }
+#endif
 #ifdef USE_ESP32_CAMERA_AUTOFOCUS
   /// Run one autofocus cycle (OV5640 only). False when the sensor has no autofocus, the camera driver is not
   /// running, the autofocus firmware fails to load, or the focus fails or does not settle in time.

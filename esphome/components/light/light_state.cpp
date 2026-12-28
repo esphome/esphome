@@ -154,7 +154,7 @@ void LightState::apply_effect_and_transformer_() {
   }
 
   // Apply transformer (if any)
-  if (this->transformer_ != nullptr) {
+  if (this->is_transformer_running_()) {
     auto values = this->transformer_->apply();
     this->is_transformer_active_ = true;
     if (values.has_value()) {
@@ -179,7 +179,7 @@ void LightState::apply_effect_and_transformer_() {
       this->current_values = this->transformer_->get_target_values();
       this->transformer_->stop();
       this->is_transformer_active_ = false;
-      this->transformer_ = nullptr;
+      this->end_transformer_();
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
       if (this->transition_publish_enabled_) {
         // Report the end state from remote_values; a flash's stop() left publishing to us
@@ -206,7 +206,7 @@ void LightState::write_if_pending_() {
 
 bool LightState::set_external_state(const LightColorValues &values) {
   // Either would write its own values over the reported ones
-  if (this->next_write_ || this->transformer_ != nullptr) {
+  if (this->next_write_ || this->is_transformer_running_()) {
     return false;
   }
   const bool had_effect = this->active_effect_index_ != 0;
@@ -407,22 +407,38 @@ void LightState::stop_effect_() {
   this->disable_loop_if_idle_();
 }
 
+#ifdef USE_LIGHT_BRIGHTNESS
 void LightState::start_transition_(const LightColorValues &target, uint32_t length, bool set_remote_values) {
-  this->transformer_ = this->output_->create_default_transition();
+  if (this->transformer_ == nullptr || !this->transformer_->can_reuse()) {
+    this->transformer_ = this->output_->create_default_transition();
+  }
+  this->transformer_running_ = true;
   this->transformer_->setup(this->current_values, target, length);
   this->set_transformer_remote_values_(target, set_remote_values);
   // Enable loop while transition is active
   this->enable_loop();
 }
 
+void LightState::end_transformer_() {
+  this->transformer_running_ = false;
+  if (this->transformer_ != nullptr && !this->transformer_->can_reuse()) {
+    this->transformer_.reset();
+  }
+}
+#endif  // USE_LIGHT_BRIGHTNESS
+
 void LightState::start_flash_(const LightColorValues &target, uint32_t length, bool set_remote_values) {
   LightColorValues end_colors = this->remote_values;
   // If starting a flash if one is already happening, set end values to end values of current flash
   // Hacky but works
-  if (this->transformer_ != nullptr)
+  if (this->is_transformer_running_())
     end_colors = this->transformer_->get_start_values();
 
+  // A kept transition is freed here and created again by the next transition
   this->transformer_ = make_unique<LightFlashTransformer>(*this);
+#ifdef USE_LIGHT_BRIGHTNESS
+  this->transformer_running_ = true;
+#endif
   this->transformer_->setup(end_colors, target, length);
   this->set_transformer_remote_values_(target, set_remote_values);
   // Enable loop while flash is active
@@ -431,7 +447,7 @@ void LightState::start_flash_(const LightColorValues &target, uint32_t length, b
 
 void LightState::set_immediately_(const LightColorValues &target, bool set_remote_values) {
   this->is_transformer_active_ = false;
-  this->transformer_ = nullptr;
+  this->end_transformer_();
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
   this->transition_publish_enabled_ = false;
 #endif
@@ -445,7 +461,7 @@ void LightState::set_immediately_(const LightColorValues &target, bool set_remot
 
 void LightState::disable_loop_if_idle_() {
   // Only disable loop if both transformer and effect are inactive, and no pending writes
-  if (this->transformer_ == nullptr && this->get_active_effect_() == nullptr && !this->next_write_) {
+  if (!this->is_transformer_running_() && this->get_active_effect_() == nullptr && !this->next_write_) {
     this->disable_loop();
   }
 }
