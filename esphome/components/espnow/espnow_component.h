@@ -7,8 +7,8 @@
 #if defined(USE_ESP32) || defined(USE_ESP8266)
 
 #include "esphome/core/event_pool.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/lock_free_queue.h"
-#include "esphome/core/word_access.h"
 #include "esphome/core/word_only_features.h"
 #include "espnow_packet.h"
 #include "espnow_types.h"
@@ -98,6 +98,7 @@ static constexpr size_t ESPNOW_PACKET_WORDS = sizeof(ESPNowPacket) / sizeof(uint
 // The type and the send report
 static constexpr size_t ESPNOW_SENT_WORDS = 1 + (sizeof(ESPNowPacket::packet_.sent) + 3) / sizeof(uint32_t);
 static_assert(offsetof(ESPNowPacket, type_) == 0 && offsetof(ESPNowPacket, packet_) == sizeof(uint32_t));
+static_assert(ESPNOW_SENT_WORDS * sizeof(uint32_t) <= offsetof(ESPNowPacket, packet_.receive.data));
 static_assert(sizeof(ESPNowPacket) <= ESPNOW_MAX_DATA_LEN + 33 && MAX_ESP_NOW_RECEIVE_QUEUE_SIZE == 16,
               "update ESPNOW_PACKET_OVERHEAD and ESPNOW_RECEIVE_PACKETS in __init__.py");
 #else

@@ -17,6 +17,7 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/word_access.h"
 #include "esphome/core/progmem.h"
 
 #ifdef USE_WIFI

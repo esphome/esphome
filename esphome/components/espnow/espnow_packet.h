@@ -63,6 +63,7 @@ class ESPNowPacket {
 
     this->packet_.receive.rx_ctrl.rssi = rssi;
     this->packet_.receive.rx_ctrl.timestamp = timestamp;
+    this->packet_.receive.info.rx_ctrl = nullptr;  // Set by get_receive_info()
   }
 
   void load_sent_data(const uint8_t *mac_addr, esp_now_send_status_t status) {
