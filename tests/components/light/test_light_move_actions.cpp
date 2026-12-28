@@ -341,6 +341,74 @@ TEST(LightMoveActions, MoveAtItsLimitLeavesAFadeAtThatLimitAlone) {
   }
 }
 
+// A move that takes over a color fade holds the color shown, so light.stop does not jump to the fade's target. A later
+// turn-on with only a color comes out at the brightness, as without the move.
+TEST(LightMoveActions, StopOfAMoveOverAColorFadeKeepsTheColorShown) {
+  RgbOutput output;
+  LightState state(&output);
+  start_red_to_blue(state, 0.6f);
+  delay(500);
+  state.loop();
+  ASSERT_TRUE(state.is_transitioning());
+  const float red = output.red;
+  const float blue = output.blue;
+  ASSERT_GT(red, 0.1f);
+  ASSERT_GT(blue, 0.1f);
+
+  move_brightness(&state, true, 100000, 0.01f, 1.0f);
+  state.loop();
+  EXPECT_NEAR(output.red, red, 0.01f);
+  EXPECT_NEAR(output.blue, blue, 0.01f);
+  wait_a_little(state);
+  const float shown_red = output.red;
+  const float shown_blue = output.blue;
+  state.stop_move();
+  state.loop();
+  EXPECT_FALSE(state.is_transitioning());
+  EXPECT_NEAR(output.red, shown_red, 0.001f);
+  EXPECT_NEAR(output.blue, shown_blue, 0.001f);
+  EXPECT_NEAR(output.red / output.blue, red / blue, 0.01f);
+
+  state.make_call().set_rgb(1.0f, 0.0f, 0.0f).set_transition_length(0).perform();
+  state.loop();
+  EXPECT_FLOAT_EQ(state.remote_values.get_color_brightness(), 1.0f);
+  EXPECT_FLOAT_EQ(output.red, state.remote_values.get_brightness());
+}
+
+// With white channels the brightness is shared, so the dip of the color is held in the color brightness instead
+TEST(LightMoveActions, StopOfAMoveOverAColorFadeWithWhiteKeepsTheLevelsShown) {
+  ColdWarmWhiteOutput output(ColorMode::RGB_COLD_WARM_WHITE);
+  LightState state(&output);
+  state.make_call()
+      .set_state(true)
+      .set_brightness(0.6f)
+      .set_color_brightness(1.0f)
+      .set_rgb(1.0f, 0.0f, 0.0f)
+      .set_cold_white(1.0f)
+      .set_warm_white(0.0f)
+      .set_transition_length(0)
+      .perform();
+  state.loop();
+  state.make_call().set_rgb(0.0f, 0.0f, 1.0f).set_transition_length(1000).perform();
+  delay(500);
+  state.loop();
+  ASSERT_TRUE(state.is_transitioning());
+  float red, green, blue, cold, warm;
+  state.current_values.as_rgbww(&red, &green, &blue, &cold, &warm);
+  ASSERT_GT(red, 0.1f);
+  ASSERT_GT(blue, 0.1f);
+
+  move_brightness(&state, true, 100000, 0.01f, 1.0f);
+  state.stop_move();
+  state.loop();
+  EXPECT_FALSE(state.is_transitioning());
+  float held_red, held_green, held_blue, held_cold, held_warm;
+  state.current_values.as_rgbww(&held_red, &held_green, &held_blue, &held_cold, &held_warm);
+  EXPECT_NEAR(held_red, red, 0.01f);
+  EXPECT_NEAR(held_blue, blue, 0.01f);
+  EXPECT_NEAR(held_cold, cold, 0.01f);
+}
+
 TEST(LightMoveActions, RepeatedMoveRestartsFromWhereTheLightIsAtTheNewSpeed) {
   BrightnessOutput output;
   LightState state(&output);
