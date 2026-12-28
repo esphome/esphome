@@ -60,6 +60,19 @@ void BLEDescriptor::set_value(const uint8_t *data, size_t length) {
   this->value_.attr_len = length;
   if (length != 0)  // An empty constant is a nullptr table
     memcpy(this->value_.attr_value, data, length);
+  if (this->state_ == CREATED)
+    this->publish_value_();
+}
+
+void BLEDescriptor::publish_value_() {
+  if (this->value_.attr_len == 0) {
+    ESP_LOGW(TAG, "The Bluetooth stack cannot change a value to empty; clients keep the old one");
+    return;
+  }
+  esp_err_t err = esp_ble_gatts_set_attr_value(this->handle_, this->value_.attr_len, this->value_.attr_value);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "esp_ble_gatts_set_attr_value failed: %d", err);
+  }
 }
 
 void BLEDescriptor::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if,
@@ -71,6 +84,8 @@ void BLEDescriptor::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_
           this->characteristic_ == this->characteristic_->get_service()->get_last_created_characteristic()) {
         this->handle_ = param->add_char_descr.attr_handle;
         this->state_ = CREATED;
+        if (this->value_.attr_len != 0)
+          this->publish_value_();  // The value may have changed since do_create()
       }
       break;
     }

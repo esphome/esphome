@@ -104,6 +104,12 @@ void BLECharacteristic::remove_descriptor(BLEDescriptor *descriptor) {
                            this->descriptors_.end());
 }
 
+void BLECharacteristic::do_delete() {
+  this->clients_to_notify_.clear();
+  for (auto *descriptor : this->descriptors_)
+    descriptor->do_delete();
+}
+
 void BLECharacteristic::do_create(BLEService *service) {
   this->service_ = service;
   esp_attr_control_t control;
