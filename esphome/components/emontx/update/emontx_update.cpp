@@ -476,9 +476,10 @@ void EmonTxUpdate::apply_check_(CheckResult *result) {
     this->update_info_.summary = std::move(offer.summary);
     this->update_info_.firmware_url = std::move(offer.firmware_url);
     this->offer_sha256_ = offer.sha256;
-    ESP_LOGD(TAG, "Latest version: %s", this->update_info_.latest_version.c_str());
     this->status_clear_error();
     this->publish_offer_state_();
+    // Logged only now: a logger.on_message automation could start a flash, whose state the offer would overwrite
+    ESP_LOGD(TAG, "Latest version: %s", this->update_info_.latest_version.c_str());
   }
   delete result;
 }
