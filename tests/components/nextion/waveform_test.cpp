@@ -229,6 +229,26 @@ TEST_F(NextionWaveform, WaitingAddtTakesLaterValuesAlong) {
   EXPECT_EQ(this->uart_.commands.size(), 3u);
 }
 
+// One addt announces at most 255 values. With wave_max_length above 255, values that do not fit into the waiting addt
+// get one of their own, so none are left behind without an addt.
+TEST_F(NextionWaveform, ValuesBeyond255GetTheirOwnAddt) {
+  this->nextion_.set_command_spacing(10);
+  this->loop_at_(2000);
+  this->nextion_.send_command("vis b0,1");
+  for (int i = 0; i < 200; i++)
+    this->waveform_.add_value(20);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  for (int i = 0; i < 100; i++)
+    this->waveform_.add_value(40);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+
+  this->loop_at_(2010);
+  EXPECT_EQ(this->uart_.commands.back(), "addt 1,0,255");
+  this->send_ready_for_data_();
+  this->loop_at_(2020);
+  EXPECT_EQ(this->uart_.commands.back(), std::string(200, 20) + std::string(55, 40) + "addt 1,0,45");
+}
+
 // After about 49.7 days the millisecond clock wraps to 0. An addt that goes out at 0 ms still holds the next command
 // back until the display sends 0xFE.
 TEST_F(NextionWaveform, AddtSentWhenClockWrapsHoldsCommands) {
