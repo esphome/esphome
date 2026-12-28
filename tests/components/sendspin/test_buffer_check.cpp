@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include "buffer_check.h"
+#include "esphome/components/sendspin/media_source/buffer_check.h"
 
 namespace esphome::sendspin_::testing {
 
