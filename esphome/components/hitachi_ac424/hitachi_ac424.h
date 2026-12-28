@@ -5,6 +5,8 @@
 
 namespace esphome::hitachi_ac424 {
 
+const uint16_t HITACHI_AC424_LDR_MARK = 29784;
+const uint16_t HITACHI_AC424_LDR_SPACE = 49290;
 const uint16_t HITACHI_AC424_HDR_MARK = 3416;   // ac
 const uint16_t HITACHI_AC424_HDR_SPACE = 1604;  // ac
 const uint16_t HITACHI_AC424_BIT_MARK = 463;
