@@ -547,15 +547,16 @@ bool ESP32Camera::start_driver_(bool restart) {
     return false;
   }
   this->init_error_ = ESP_OK;
-  if (sensor_t *s = esp_camera_sensor_get(); s != nullptr) {
+  sensor_t *s = esp_camera_sensor_get();
+  if (s != nullptr)
     this->config_.frame_size = s->status.framesize;
-#ifdef USE_ESP32_CAMERA_RESOLUTION_SELECT
-    if (s->status.framesize < FRAMESIZE_INVALID)
-      this->resolution_select_->publish_state(s->status.framesize);
-#endif
-  }
 #ifdef USE_ESP32_CAMERA_AUTOFOCUS
   this->init_autofocus_();
+#endif
+#ifdef USE_ESP32_CAMERA_RESOLUTION_SELECT
+  // Last, so an on_value automation already sees the new autofocus state and window
+  if (s != nullptr && s->status.framesize < FRAMESIZE_INVALID)
+    this->resolution_select_->publish_state(s->status.framesize);
 #endif
   return true;
 }
@@ -703,14 +704,14 @@ void ESP32Camera::restart_driver_step_() {
   xQueueReset(this->framebuffer_get_queue_);
   xQueueReset(this->framebuffer_return_queue_);
   this->driver_restart_pending_ = false;
-  if (!this->start_driver_(true)) {
-    this->status_set_error();
-    return;
-  }
 #ifdef USE_ESP32_CAMERA_WINDOW
   // The window is in pixels of the old frame size
   this->window_ = {};
 #endif
+  if (!this->start_driver_(true)) {
+    this->status_set_error();
+    return;
+  }
   this->update_camera_parameters();
   // A failed task start counts as a failed restart: the next update_camera_parameters() tries again
   if (!this->start_framebuffer_task_()) {
