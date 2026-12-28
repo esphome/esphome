@@ -135,6 +135,15 @@ class LightFlashTransformer : public LightTransformer {
 
   bool is_finished() override { return this->begun_lightstate_restore_ && LightTransformer::is_finished(); }
 
+#ifdef USE_LIGHT_MOVE
+  // A strip draws the flash itself and leaves `current` at the values before it
+  LightColorValues get_reached_values(const LightColorValues &current) override {
+    if (this->transformer_ != nullptr)
+      return this->transformer_->get_reached_values(current);
+    return this->begun_lightstate_restore_ ? this->get_start_values() : this->get_target_values();
+  }
+#endif
+
  protected:
   LightState &state_;
   std::unique_ptr<LightTransformer> transformer_{nullptr};

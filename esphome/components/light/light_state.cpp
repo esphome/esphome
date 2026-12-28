@@ -581,6 +581,11 @@ void LightState::start_flash_(const LightColorValues &target, uint32_t length, b
   // Hacky but works
   if (this->is_transformer_running_())
     end_colors = this->transformer_->get_start_values();
+#ifdef USE_LIGHT_MOVE
+  // A move comes back to where it got, as light.stop leaves it
+  if (this->move_ != LightMoveKind::LIGHT_MOVE_KIND_NONE)
+    end_colors = this->current_values;
+#endif
 
   // A kept transition is freed here and created again by the next transition
   this->transformer_ = make_unique<LightFlashTransformer>(*this);
