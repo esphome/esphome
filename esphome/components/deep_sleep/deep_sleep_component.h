@@ -34,13 +34,15 @@ enum WakeupPinMode {
 };
 #endif
 
-#if defined(USE_BK72XX)
+#if defined(USE_BK72XX) || (defined(USE_ESP32) && SOC_GPIO_SUPPORT_DEEPSLEEP_WAKEUP)
 struct WakeUpPinItem {
   InternalGPIOPin *wakeup_pin;
   WakeupPinMode wakeup_pin_mode;
+#ifdef USE_BK72XX
   bool wakeup_level;
+#endif
 };
-#endif  // USE_BK72XX
+#endif  // USE_BK72XX || (USE_ESP32 && SOC_GPIO_SUPPORT_DEEPSLEEP_WAKEUP)
 
 #ifdef USE_ESP32
 #if SOC_PM_SUPPORT_EXT1_WAKEUP
@@ -112,6 +114,19 @@ class Ext1WakeCallback final : public PriorityComponent<PRIORITY_BITS> {
 };
 #endif
 
+#if defined(USE_ESP32) && SOC_GPIO_SUPPORT_DEEPSLEEP_WAKEUP
+/// Calls Fn once on boot when the device was woken from deep sleep by GPIO wakeup pin PIN.
+template<auto Fn, uint32_t PRIORITY_BITS, uint8_t PIN>
+class GpioWakeCallback final : public PriorityComponent<PRIORITY_BITS> {
+ public:
+  void setup() override {
+    if (primary_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO && (esp_sleep_get_gpio_wakeup_status() & (1ULL << PIN))) {
+      Fn();
+    }
+  }
+};
+#endif
+
 #endif  // USE_DEEP_SLEEP_ON_WAKE
 
 /** This component allows setting up the node to go into deep sleep mode to conserve battery.
@@ -128,7 +143,12 @@ class DeepSleepComponent final : public Component {
   /// Set the sleep duration to end at the next hour:minute:second local time on the clock.
   void set_sleep_until(time::RealTimeClock *clock, uint8_t hour, uint8_t minute, uint8_t second);
 #endif
-#if defined(USE_ESP32)
+#if defined(USE_ESP32) && SOC_GPIO_SUPPORT_DEEPSLEEP_WAKEUP
+  SLOT_LIST_REQUIRES(DEEP_SLEEP_WAKEUP_PIN_COUNT)
+  void add_wakeup_pin(InternalGPIOPin *wakeup_pin, WakeupPinMode wakeup_pin_mode = WAKEUP_PIN_MODE_IGNORE) {
+    this->wakeup_pins_.push_back(WakeUpPinItem{wakeup_pin, wakeup_pin_mode});
+  }
+#elif defined(USE_ESP32)
   /** Set the pin to wake up to on the ESP32 once it's in deep sleep mode.
    * Use the inverted property to set the wakeup level.
    */
@@ -199,8 +219,10 @@ class DeepSleepComponent final : public Component {
   optional<uint64_t> sleep_duration_;
 
 #ifdef USE_ESP32
+#if !SOC_GPIO_SUPPORT_DEEPSLEEP_WAKEUP
   InternalGPIOPin *wakeup_pin_{nullptr};
   WakeupPinMode wakeup_pin_mode_{WAKEUP_PIN_MODE_IGNORE};
+#endif
 
 #if SOC_PM_SUPPORT_EXT1_WAKEUP
   optional<Ext1Wakeup> ext1_wakeup_;
@@ -214,7 +236,7 @@ class DeepSleepComponent final : public Component {
   optional<uint32_t> run_duration_;
   bool next_enter_deep_sleep_{false};
   bool prevent_{false};
-#ifdef USE_BK72XX
+#if defined(USE_BK72XX) || (defined(USE_ESP32) && SOC_GPIO_SUPPORT_DEEPSLEEP_WAKEUP)
   // Last, so the inline storage does not push the other members past short load offsets
   [[no_unique_address]] SlotList<WakeUpPinItem, DEEP_SLEEP_WAKEUP_PIN_COUNT> wakeup_pins_;
 #endif
