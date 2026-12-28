@@ -2263,7 +2263,8 @@ void WiFiComponent::clear_all_bssid_priorities_() {
 /// This function identifies which BSSID was attempted (from scan results or config),
 /// decreases its priority to discourage future attempts, and logs the change. The priority
 /// drops by 1. An access point that a scan found and that already failed since the last
-/// connection drops below every other tracked access point instead.
+/// connection drops below the lowest stored priority instead. A failure at the minimum
+/// priority (-128) clears all stored priorities, so the configured ones apply again.
 ///
 /// The priority degradation system ensures that failed BSSIDs are automatically sorted
 /// lower in subsequent scans, naturally cycling through different APs without explicit
