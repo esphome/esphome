@@ -69,7 +69,8 @@ TEST(GreeFeatureSwitch, DisabledRestoreSetupUsesParentStateWithoutTransmit) {
   }
 }
 
-TEST(GreeFeatureSwitch, LegacySetupRestoresAllSwitchesInOneTransmission) {
+// A boot frame would resend the saved climate state, so restored switches wait for the next change.
+TEST(GreeFeatureSwitch, LegacySetupRestoresSwitchesWithoutTransmitUntilNextChange) {
   CapturingTransmitter transmitter;
   GreeClimate device;
   FeatureSwitch<GREE_FEATURE_TURBO> turbo;
@@ -81,11 +82,15 @@ TEST(GreeFeatureSwitch, LegacySetupRestoresAllSwitchesInOneTransmission) {
 
   setup_climate(device, GREE_YAN, transmitter);
 
-  EXPECT_EQ(transmitter.send_count, 1U);
+  EXPECT_EQ(transmitter.send_count, 0U);
   EXPECT_TRUE(turbo.state);
   EXPECT_FALSE(light.state);
   EXPECT_TRUE(device.get_feature_state(GREE_FEATURE_TURBO));
   EXPECT_FALSE(device.get_feature_state(GREE_FEATURE_LIGHT));
+
+  device.make_call().set_mode(climate::CLIMATE_MODE_COOL).perform();
+
+  EXPECT_EQ(transmitter.send_count, 1U);
   const GreeState transmitted = transmitter.frame(GREE_YAN);
   EXPECT_EQ(transmitted[2] & (GREE_MODE_BIT_TURBO | GREE_MODE_BIT_LIGHT), GREE_MODE_BIT_TURBO);
 }
