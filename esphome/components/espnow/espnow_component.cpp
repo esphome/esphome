@@ -262,13 +262,14 @@ void ESPNowComponent::loop() {
   // Process received packets
   ESPNowPacket *pooled;
   while ((pooled = this->receive_packet_queue_.pop()) != nullptr) {
-    ESPNowPacket *packet = pooled;
 #ifdef USE_ESPNOW_WORD_ONLY_PACKETS
     // Handlers read bytes, which 32-bit-only memory does not allow. A send report leaves the received data alone,
     // which actions after an espnow.send in on_receive still read.
-    packet = &this->current_packet_;
+    ESPNowPacket *packet = &this->current_packet_;
     const bool sent = static_cast<uint8_t>(word_load(pooled)) == ESPNowPacket::SENT;
     word_copy(packet, pooled, sent ? ESPNOW_SENT_WORDS : ESPNOW_PACKET_WORDS);
+#else
+    ESPNowPacket *packet = pooled;
 #endif
     switch (packet->type_) {
       case ESPNowPacket::RECEIVED: {
