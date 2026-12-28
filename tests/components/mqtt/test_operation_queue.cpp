@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <cstring>
 #include <string>
 
 #include "esphome/components/mqtt/mqtt_operation_queue.h"
