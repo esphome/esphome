@@ -221,12 +221,12 @@ template<typename... Ts> class DelayAction : public Action<Ts...> {
 
     if constexpr (HAS_MUTABLE_REF_ARG) {
       // A delay lambda may change a T & argument; capture first so the next actions get the value from before it.
-      auto f = make_callback_(x...);
+      auto f = make_callback(x...);
       this->start_(this->delay_.value(x...), std::move(f));
     } else {
       // value() takes its own copy of the arguments; free it before the capture copies them again.
       const uint32_t delay = this->delay_.value(x...);
-      this->start_(delay, make_callback_(x...));
+      this->start_(delay, make_callback(x...));
     }
   }
 
@@ -243,7 +243,7 @@ template<typename... Ts> class DelayAction : public Action<Ts...> {
   // drops const, so moving the lambda into the scheduler moves a std::string instead of copying it again. `mutable`
   // passes copies of non-const reference args (e.g. std::string&) to play_next_(const Ts&...) as lvalues.
   // The timer's key is this action, so the scheduler passes it back and the capture is only the arguments.
-  static auto make_callback_(const Ts &...x) {
+  static auto make_callback(const Ts &...x) {
     return [... x = x](SchedulerCallback::Key key) mutable {
       reinterpret_cast<DelayAction *>(key.value)->play_next_(x...);  // NOLINT(performance-no-int-to-ptr)
     };
