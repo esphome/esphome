@@ -197,8 +197,14 @@ def _full_duplex_stream_limits(config: ConfigType) -> tuple[ConfigType, str] | N
         return None
     sample_rate = config[CONF_SAMPLE_RATE]
     channels = config[CONF_NUM_CHANNELS]
+    # A generated id is not in the user's config, so name the speaker only by an id they wrote
+    device = (
+        f"speaker '{config[CONF_ID]}'"
+        if config[CONF_ID].is_manual
+        else "the i2s_audio speaker"
+    )
     reason = (
-        f"speaker '{config[CONF_ID]}' is on a '{CONF_FULL_DUPLEX}' I2S bus (fixed at {sample_rate} Hz, "
+        f"{device} is on a '{CONF_FULL_DUPLEX}' I2S bus (fixed at {sample_rate} Hz, "
         f"{channels} channel{'s' if channels > 1 else ''})"
     )
     return (

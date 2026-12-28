@@ -317,10 +317,22 @@ def test_default_channels_fit_the_speaker(
     assert set(map(int, _CHANNELS_RE.findall(main_cpp))) == expected
 
 
-def test_unnamed_full_duplex_speaker_plays_only_its_configured_rate(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("id_line", "speaker_ref", "speaker"),
+    [
+        pytest.param("    id: spk\n", "speaker: spk", "speaker 'spk'", id="named"),
+        # A speaker without an id only gets its generated name after its limits are registered
+        pytest.param("", "speaker:", "the i2s_audio speaker", id="unnamed"),
+    ],
+)
+def test_full_duplex_refusal_names_the_speaker(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    id_line: str,
+    speaker_ref: str,
+    speaker: str,
 ) -> None:
-    """A speaker without an id only gets its name after its limits are registered, and is still narrowed."""
+    """The error names the speaker by the id the user wrote, and never by a generated one."""
     path = tmp_path / "test.yaml"
     path.write_text(
         _BASE.format(
@@ -330,12 +342,13 @@ def test_unnamed_full_duplex_speaker_plays_only_its_configured_rate(
             bus_options="    full_duplex: true",
             microphone=_DUPLEX_MICROPHONE,
         )
-        .replace("    id: spk\n", "")
-        .replace("speaker: spk", "speaker:")
+        .replace("    id: spk\n", id_line)
+        .replace("speaker: spk", speaker_ref)
     )
     CORE.config_path = path
 
     assert read_config({}) is None
-    assert "is on a 'full_duplex' I2S bus (fixed at 16000 Hz, 1 channel)" in (
-        capsys.readouterr().out
+    assert (
+        f"because {speaker} is on a 'full_duplex' I2S bus (fixed at 16000 Hz, 1 channel)"
+        in capsys.readouterr().out
     )
