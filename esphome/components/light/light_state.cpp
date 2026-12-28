@@ -255,6 +255,12 @@ LightColorValues LightState::get_shown_values() {
   return this->transformer_->get_reached_values(this->current_values);
 }
 
+const LightColorValues &LightState::get_end_values() const {
+  if (!this->is_transformer_running_())
+    return this->remote_values;
+  return this->transformer_->get_end_values(this->remote_values);
+}
+
 void LightState::perform_move(LightCall &call, const LightColorValues &start) {
   this->current_values = start;
   call.move_ = LightCall::MOVE_BRIGHTNESS;
@@ -503,9 +509,16 @@ void LightState::start_flash_(const LightColorValues &target, uint32_t length, b
   if (this->is_transformer_running_())
     end_colors = this->transformer_->get_start_values();
 #ifdef USE_LIGHT_MOVE
-  // A move comes back to where it got, as light.stop leaves it
-  if (this->moving_)
+  // A move comes back to where it got, as light.stop leaves it: off at 0%, and saved
+  if (this->moving_) {
     end_colors = this->current_values;
+    if (end_colors.get_brightness() == 0.0f)
+      end_colors.set_state(false);
+#ifdef USE_LIGHT_PREFERENCES
+    this->remote_values = end_colors;
+    this->save_remote_values_();
+#endif
+  }
 #endif
 
   // A kept transition is freed here and created again by the next transition

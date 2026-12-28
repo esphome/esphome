@@ -1098,4 +1098,54 @@ TEST(LightMoveActions, MoveDuringAFlashStartsFromWhatTheFlashShows) {
   EXPECT_FLOAT_EQ(brightness(state), reached);
 }
 
+// The flash leads back to 20%: a move up at the flash's 100% holds it there, and a stop keeps it
+TEST(LightMoveActions, UpDuringAFlashAtTheLimitHoldsTheFlashBrightness) {
+  BrightnessOutput output;
+  LightState state(&output);
+  turn_on_at(state, 0.2f);
+  state.make_call().set_brightness(1.0f).set_flash_length(10000).perform();
+  state.loop();
+  ASSERT_FLOAT_EQ(brightness(state), 1.0f);
+
+  move_brightness(&state, true, 1000, 0.01f, 1.0f);
+  EXPECT_TRUE(state.is_moving());
+  state.stop_move();
+  EXPECT_FALSE(state.is_transitioning());
+  state.loop();
+  EXPECT_FLOAT_EQ(brightness(state), 1.0f);
+  EXPECT_FLOAT_EQ(state.remote_values.get_brightness(), 1.0f);
+}
+
+// A flash before the first frame of a move up from off at 0% comes back to off, as a stop there does
+TEST(LightMoveActions, FlashAtTheStartOfAMoveFromOffAtZeroComesBackOff) {
+  BrightnessOutput output;
+  LightState state(&output);
+  state.setup();
+  state.loop();
+
+  move_brightness(&state, true, 1000, 0.0f, 1.0f);
+  state.make_call().set_brightness(1.0f).set_flash_length(40).perform();
+  finish(state);
+  EXPECT_FALSE(state.current_values.is_on());
+  EXPECT_FALSE(state.remote_values.is_on());
+}
+
+// A flash ends the move where a stop would, and saves it as a stop does
+TEST(LightMoveActions, FlashDuringAMoveSavesWhereTheMoveGot) {
+  BrightnessOutput output;
+  LightState state(&output);
+  state.set_save_enabled(true);
+  state.setup();
+  turn_on_at(state, 0.5f);
+
+  move_brightness(&state, false, 1000, 0.0f, 1.0f);
+  wait_a_little(state);
+  const float reached = brightness(state);
+  ASSERT_LT(reached, 0.5f);
+  state.make_call().set_brightness(1.0f).set_flash_length(40).perform();
+  const Restored restored = restore();
+  EXPECT_TRUE(restored.on);
+  EXPECT_FLOAT_EQ(restored.brightness, reached);
+}
+
 }  // namespace esphome::light::testing
