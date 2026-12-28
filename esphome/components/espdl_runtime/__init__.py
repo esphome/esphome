@@ -143,6 +143,9 @@ class _Flatbuffer:
         self._payload = payload
 
     def _read(self, fmt: str, pos: int) -> int:
+        # unpack_from would take a negative position from the end
+        if pos < 0:
+            raise struct.error("position before the start of the model")
         return struct.unpack_from(fmt, self._payload, pos)[0]
 
     def _follow(self, pos: int) -> int:
@@ -180,30 +183,23 @@ class _Flatbuffer:
 def _has_per_channel_weights(payload: bytes) -> bool:
     """Whether any weight of the model has an exponent per channel."""
     model = _Flatbuffer(payload)
-    try:
-        # Model.graph.initializer[].exponents
-        if (graph := model.field(model.root(), 7)) is None:
-            return False
-        return any(
-            (exponents := model.field(tensor, 13)) is not None
-            and model.length(exponents) > 1
-            for tensor in model.tables(graph, 2)
-        )
-    except struct.error:
-        # Not a flatbuffer this can read, so there is nothing to tell from it
-        return False
+    # Model.graph.initializer[].exponents
+    if (graph := model.field(model.root(), 7)) is None:
+        raise struct.error("the model has no graph")
+    return any(
+        (exponents := model.field(tensor, 13)) is not None
+        and model.length(exponents) > 1
+        for tensor in model.tables(graph, 2)
+    )
 
 
 def _export_target(payload: bytes) -> str | None:
     """The target in the model's metadata, None for a model that records none."""
     model = _Flatbuffer(payload)
-    try:
-        # Model.metadata_props[], each a key and a value
-        for entry in model.tables(model.root(), 8):
-            if model.string(entry, 0) == TARGET_PROPERTY:
-                return model.string(entry, 1).lower()
-    except struct.error:
-        pass
+    # Model.metadata_props[], each a key and a value
+    for entry in model.tables(model.root(), 8):
+        if model.string(entry, 0) == TARGET_PROPERTY:
+            return model.string(entry, 1).lower()
     return None
 
 
@@ -232,8 +228,16 @@ def _check_chip(data: bytes, variant: str, name: str = "") -> None:
     if variant not in BLOCK_LAYOUT_VARIANTS + PLAIN_LAYOUT_VARIANTS:
         raise cv.Invalid(f"ESP-DL does not support the {variant}")
     payload = _payload(data)
+    try:
+        per_channel = _has_per_channel_weights(payload)
+        target = _export_target(payload)
+    except struct.error as err:
+        raise cv.Invalid(
+            "The ESP-DL model is damaged: its contents cannot be read",
+            path=[CONF_MODEL],
+        ) from err
     # What the model records wins over what its file is called
-    if (target := _export_target(payload)) is not None:
+    if target is not None:
         source = "esp-ppq target"
     else:
         target, source = _target_in_name(name), "file name target"
@@ -245,16 +249,12 @@ def _check_chip(data: bytes, variant: str, name: str = "") -> None:
         exported_for = "the ESP32-S3 or ESP32-P4"
     # The ESP32-S3 reads blocks like the ESP32-P4, but its kernels refuse an
     # exponent per channel, which newer esp-ppq writes for the ESP32-P4
-    elif variant == "ESP32S3" and _has_per_channel_weights(payload):
+    elif variant == "ESP32S3" and per_channel:
         exported_for = "a chip such as the ESP32-P4"
     else:
         # An ESP32-S3 export loads on these too and only rounds differently.
         # Not an error: older esp-ppq writes one exponent per tensor for them.
-        if (
-            target is None
-            and variant in ("ESP32P4", "ESP32S31")
-            and not _has_per_channel_weights(payload)
-        ):
+        if target is None and variant in ("ESP32P4", "ESP32S31") and not per_channel:
             _LOGGER.warning(
                 "The weights of this ESP-DL model have one exponent per tensor. If "
                 "it was exported for the ESP32-S3, export it for the %s. To record "

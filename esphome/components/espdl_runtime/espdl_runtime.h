@@ -38,6 +38,7 @@ struct ModelSpec {
 };
 
 /// @brief Fills the model's input tensor from a payload that is not a raw copy of it.
+/// The runtime logs nothing when a method returns false, so the implementation says why.
 class InputPipeline {
  public:
   virtual ~InputPipeline() = default;

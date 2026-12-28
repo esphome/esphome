@@ -26,8 +26,10 @@ EspdlRuntime::~EspdlRuntime() = default;
 void EspdlRuntime::setup() {
   // Waits even on the main task: before the first load no inference holds the lock for long.
   LockGuard lock(this->mutex_);
+  // Not mark_failed(): load_model() may succeed later, and a failed component's deferred
+  // on_result calls are dropped.
   if (!this->load_locked_())
-    this->mark_failed(LOG_STR("Model did not load"));
+    this->status_set_error(LOG_STR("Model did not load"));
 }
 
 bool EspdlRuntime::lock_(std::unique_lock<Mutex> &lock) {
@@ -65,6 +67,9 @@ bool EspdlRuntime::load_locked_() {
   const size_t free_after = heap_caps_get_free_size(MALLOC_CAP_8BIT);
   this->heap_used_ = free_before > free_after ? free_before - free_after : 0;
   this->loaded_.store(1, std::memory_order_release);
+  // Deferred: the status belongs to the main loop, and any task may load.
+  if (this->status_has_error())
+    this->defer([this]() { this->status_clear_error(); });
 #ifdef USE_ESPDL_RUNTIME_DEBUG
   if (this->debug_) {
     // Profiling runs every layer, so it needs the lock of an inference.

@@ -48,17 +48,20 @@ def _flatbuffer(value: dict | list | str) -> tuple[bytes, int]:
     return bytes(head), start
 
 
-def _exported(exponents: int = 1, target: str | None = None) -> bytes:
+def _exported(
+    exponents: int = 1, target: str | None = None, layout: str = "(N/16)HWC16"
+) -> bytes:
     """A model file with one weight, and the target in its metadata."""
-    model = {7: {2: [{13: [-7] * exponents}]}}
+    weight = {7: f"layout ==> {layout}", 13: [-7] * exponents}
+    model = {7: {2: [weight]}}
     if target is not None:
         model[8] = [{0: "other", 1: "value"}, {0: "espdl_target", 1: target}]
     data, start = _flatbuffer(model)
     return _model(struct.pack("<I", 4 + start) + data)
 
 
-BLOCK = _model(b" layout ==> (N/16) ")
-PLAIN = _model(b" layout ==> NHWC ")
+BLOCK = _exported()
+PLAIN = _exported(layout="NHWC")
 
 
 @pytest.mark.parametrize("magic", [b"EDL1", b"EDL2"])
@@ -150,7 +153,9 @@ def test_check_chip_warns_about_a_possible_esp32s3_export(
 def test_check_chip_accepts_a_recorded_target(
     caplog: pytest.LogCaptureFixture, target: str, variant: str
 ) -> None:
-    espdl_runtime._check_chip(_exported(target=target), variant)
+    layout = "NHWC" if variant == "ESP32" else "(N/16)HWC16"
+
+    espdl_runtime._check_chip(_exported(target=target, layout=layout), variant)
 
     assert not caplog.text
 
@@ -180,7 +185,7 @@ def test_check_chip_rejects_another_recorded_target(target: str, variant: str) -
 )
 def test_check_chip_accepts_a_file_name(name: str, variant: str) -> None:
     plain = variant in espdl_runtime.PLAIN_LAYOUT_VARIANTS
-    data = _model(b" layout ==> NHWC ") if plain else _exported()
+    data = PLAIN if plain else BLOCK
 
     espdl_runtime._check_chip(data, variant, name)
 
@@ -202,6 +207,21 @@ def test_recorded_target_wins_over_the_file_name() -> None:
     data = _exported(target="esp32s3")
 
     espdl_runtime._check_chip(data, "ESP32S3", "digits_esp32p4.espdl")
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b" layout ==> NHWC ",  # not a flatbuffer
+        bytes(8),  # no graph
+        struct.pack("<I", 999),  # points past the end
+        struct.pack("<Ii", 4, 1000),  # points before the start
+        BLOCK[16:56],  # an export cut short, with a header that agrees
+    ],
+)
+def test_check_chip_rejects_a_damaged_model(payload: bytes) -> None:
+    with pytest.raises(cv.Invalid, match="damaged"):
+        espdl_runtime._check_chip(_model(payload), "ESP32S3")
 
 
 def test_check_chip_rejects_per_channel_weights_on_the_esp32s3() -> None:
