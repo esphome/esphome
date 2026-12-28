@@ -27,6 +27,7 @@ from .. import (
     CONF_SENDSPIN_ID,
     DEFAULT_CHANNELS,
     DEFAULT_CODECS,
+    KEY_ADVERTISED_FORMATS,
     MEMORY_LOCATIONS,
     OPUS_SAMPLE_RATE,
     SendspinHub,
@@ -106,7 +107,6 @@ def _migrate_formats(config: ConfigType) -> ConfigType:
         config[CONF_ID],
         media_source.AdvertisedFormats(
             formats=[(f[CONF_SAMPLE_RATE], f[CONF_BITS_PER_SAMPLE]) for f in formats],
-            # The same list as the player config, so a speaker_source fitting the default narrows both
             channels=config[CONF_CHANNELS],
             hint=_DEFAULT_FORMATS_HINT if default_rate else None,
             channels_hint=_CHANNELS_HINT,
@@ -149,7 +149,9 @@ def _register(config: ConfigType) -> ConfigType:
         {
             CONF_CODECS: config[CONF_CODECS],
             CONF_FORMATS: config[CONF_FORMATS],
-            CONF_CHANNELS: config[CONF_CHANNELS],
+            KEY_ADVERTISED_FORMATS: media_source.get_advertised_formats(
+                config[CONF_ID]
+            ),
             CONF_BUFFER_SIZE: config[CONF_BUFFER_SIZE],
             CONF_INITIAL_STATIC_DELAY: config[CONF_INITIAL_STATIC_DELAY],
             CONF_FIXED_DELAY: config[CONF_FIXED_DELAY],

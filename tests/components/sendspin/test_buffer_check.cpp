@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include "esphome/components/audio/audio.h"
 #include "esphome/components/sendspin/media_source/buffer_check.h"
 
 namespace esphome::sendspin_::testing {
@@ -27,7 +28,7 @@ class BufferCheckTest : public ::testing::TestWithParam<BufferCase> {};
 
 TEST_P(BufferCheckTest, ComparesAgainstAdvertisedShare) {
   const BufferCase &c = GetParam();
-  const uint32_t needed = pcm_buffer_bytes(c.sample_rate, c.channels, c.bit_depth, MIN_BUFFER_MS);
+  const uint32_t needed = audio::AudioStreamInfo(c.bit_depth, c.channels, c.sample_rate).ms_to_bytes(MIN_BUFFER_MS);
 
   EXPECT_EQ(needed > advertised_buffer_bytes(c.buffer_size), c.too_small);
   // The suggested size is the smallest one whose advertised share holds the audio

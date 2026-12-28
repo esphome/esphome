@@ -146,6 +146,7 @@ def test_format_the_speaker_cannot_play_rejected(
             48000,
             id="secondary_fixed_rate",
         ),
+        pytest.param("esp32s3", _SECONDARY_44100, 44100, id="secondary_44100"),
     ],
 )
 def test_format_the_speaker_can_play_accepted(
@@ -173,12 +174,6 @@ def test_default_format_the_speaker_cannot_play_gives_a_hint(
     ) in out
 
 
-def test_formats_set_for_a_fixed_rate_speaker_accepted(tmp_path: Path) -> None:
-    _write_config(tmp_path, "esp32s3", _SECONDARY_44100, _formats(44100, 16))
-
-    assert read_config({}) is not None
-
-
 _SPDIF = "    spdif_mode: true\n    use_apll: true\n    channel: stereo\n    sample_rate: 48000"
 
 
@@ -189,45 +184,52 @@ def _channels_hint(channels: str) -> str:
     )
 
 
-@pytest.mark.parametrize(
-    ("channels", "accepted"),
-    [
-        pytest.param("[1]", False, id="mono"),
-        pytest.param("[2, 1]", False, id="stereo_and_mono"),
-        pytest.param("[2]", True, id="stereo"),
-    ],
-)
-def test_channels_checked_against_the_speaker(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], channels: str, accepted: bool
-) -> None:
-    """An SPDIF speaker plays only stereo, so a source set to send mono is rejected with the hint."""
+def test_channels_the_speaker_plays_accepted(tmp_path: Path) -> None:
+    """An SPDIF speaker plays only stereo, which the source is set to send."""
     _write_config(
-        tmp_path, "esp32s2", _SPDIF, f"{_formats(48000, 16)}\n    channels: {channels}"
+        tmp_path, "esp32s2", _SPDIF, f"{_formats(48000, 16)}\n    channels: [2]"
     )
 
-    assert (read_config({}) is not None) is accepted
-    out = capsys.readouterr().out
-    assert ("media source sendspin_source (1-channel format)" in out) is not accepted
-    assert (_channels_hint("[2]") in out) is not accepted
+    assert read_config({}) is not None
 
 
 @pytest.mark.parametrize(
-    ("variant", "speaker_options", "source_options", "full_duplex", "refused", "hint"),
+    (
+        "variant",
+        "speaker_options",
+        "source_options",
+        "full_duplex",
+        "channels",
+        "refused",
+        "hint",
+    ),
     [
         pytest.param(
             "esp32s2",
             _SPDIF,
             _formats(48000, 16),
             False,
+            "[2, 1]",
             "1-channel",
             "[2]",
             id="stereo_only_spdif",
+        ),
+        pytest.param(
+            "esp32s2",
+            _SPDIF,
+            _formats(48000, 16),
+            False,
+            "[1]",
+            "1-channel",
+            "[2]",
+            id="mono_into_stereo_only_spdif",
         ),
         pytest.param(
             "esp32s3",
             _MONO_16000,
             _formats(16000, 16),
             True,
+            "[2, 1]",
             "2-channel",
             "[1]",
             id="mono_only_full_duplex",
@@ -241,6 +243,7 @@ def test_channels_hint_names_the_counts_the_speaker_supports(
     speaker_options: str,
     source_options: str,
     full_duplex: bool,
+    channels: str,
     refused: str,
     hint: str,
 ) -> None:
@@ -248,7 +251,7 @@ def test_channels_hint_names_the_counts_the_speaker_supports(
         tmp_path,
         variant,
         speaker_options,
-        f"{source_options}\n    channels: [2, 1]",
+        f"{source_options}\n    channels: {channels}",
         full_duplex=full_duplex,
     )
 

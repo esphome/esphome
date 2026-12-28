@@ -173,58 +173,34 @@ def test_advertised_formats(
     assert formats == expected
 
 
-def test_multi_format_opus_in_codec_list(
+def _formats_config(*formats: tuple[int, int], **kwargs: Any) -> ConfigType:
+    return {
+        "sendspin_id": "sendspin_hub",
+        "formats": [
+            {"sample_rate": sample_rate, "bits_per_sample": bits_per_sample}
+            for sample_rate, bits_per_sample in formats
+        ],
+        **kwargs,
+    }
+
+
+@pytest.mark.parametrize(
+    ("formats", "expected"),
+    [
+        # Opus stays when any format is 48 kHz, even if others aren't
+        pytest.param([(96000, 24), (48000, 24)], ["flac", "opus", "pcm"], id="one_48k"),
+        pytest.param([(96000, 24), (44100, 24)], ["flac", "pcm"], id="no_48k"),
+    ],
+)
+def test_multi_format_default_codecs(
     set_core_config: SetCoreConfigCallable,
+    formats: list[tuple[int, int]],
+    expected: list[str],
 ) -> None:
-    """Opus stays in the codec list when any format is 48 kHz, even if others aren't."""
+    """Opus is in the default codec list only when a format is 48 kHz."""
     set_core_config(PlatformFramework.ESP32_IDF)
 
-    config = CONFIG_SCHEMA(
-        {
-            "sendspin_id": "sendspin_hub",
-            "formats": [
-                {"sample_rate": 96000, "bits_per_sample": 24},
-                {"sample_rate": 48000, "bits_per_sample": 24},
-            ],
-        }
-    )
-
-    assert config[CONF_CODECS] == ["flac", "opus", "pcm"]
-
-
-def test_multi_format_no_48k_drops_opus(
-    set_core_config: SetCoreConfigCallable,
-) -> None:
-    """With no 48 kHz format, Opus leaves the default codec list."""
-    set_core_config(PlatformFramework.ESP32_IDF)
-
-    config = CONFIG_SCHEMA(
-        {
-            "sendspin_id": "sendspin_hub",
-            "formats": [
-                {"sample_rate": 96000, "bits_per_sample": 24},
-                {"sample_rate": 44100, "bits_per_sample": 24},
-            ],
-        }
-    )
-
-    assert config[CONF_CODECS] == ["flac", "pcm"]
-
-
-def test_duplicate_format_rejected(set_core_config: SetCoreConfigCallable) -> None:
-    """Identical rate/bits entries in formats are redundant."""
-    set_core_config(PlatformFramework.ESP32_IDF)
-
-    with pytest.raises(cv.Invalid, match="Duplicate entry"):
-        CONFIG_SCHEMA(
-            {
-                "sendspin_id": "sendspin_hub",
-                "formats": [
-                    {"sample_rate": 48000, "bits_per_sample": 16},
-                    {"sample_rate": 48000, "bits_per_sample": 16},
-                ],
-            }
-        )
+    assert CONFIG_SCHEMA(_formats_config(*formats))[CONF_CODECS] == expected
 
 
 def test_old_keys_migrate_to_formats(
@@ -245,44 +221,44 @@ def test_old_keys_migrate_to_formats(
     assert "'sample_rate' and 'bits_per_sample' are deprecated" in caplog.text
 
 
-def test_both_formats_and_old_keys_rejected(
-    set_core_config: SetCoreConfigCallable,
-) -> None:
-    """Using the new and old keys together is ambiguous."""
-    set_core_config(PlatformFramework.ESP32_IDF)
-
-    with pytest.raises(cv.Invalid, match="Cannot use both"):
-        CONFIG_SCHEMA(
-            {
-                "sendspin_id": "sendspin_hub",
-                "sample_rate": 48000,
-                "formats": [{"sample_rate": 48000, "bits_per_sample": 16}],
-            }
-        )
-
-
-def test_duplicate_channels_rejected(set_core_config: SetCoreConfigCallable) -> None:
-    """A repeated channel count has no meaning in a preference order."""
-    set_core_config(PlatformFramework.ESP32_IDF)
-
-    with pytest.raises(cv.Invalid, match="contains duplicate items"):
-        CONFIG_SCHEMA(_media_source_config(channels=[2, 2]))
-
-
 @pytest.mark.parametrize(
-    "config",
+    ("config", "match"),
     [
-        pytest.param(_media_source_config(sample_rate=192001), id="formats"),
+        # Identical rate/bits entries are redundant
         pytest.param(
-            {"sendspin_id": "sendspin_hub", "sample_rate": 192001}, id="deprecated_key"
+            _formats_config((48000, 16), (48000, 16)),
+            "Duplicate entry",
+            id="duplicate_format",
+        ),
+        # Using the new and old keys together is ambiguous
+        pytest.param(
+            _formats_config((48000, 16), sample_rate=48000),
+            "Cannot use both",
+            id="formats_and_old_keys",
+        ),
+        # A repeated channel count has no meaning in a preference order
+        pytest.param(
+            _media_source_config(channels=[2, 2]),
+            "contains duplicate items",
+            id="duplicate_channels",
+        ),
+        # 192 kHz is the highest sample rate the media source accepts
+        pytest.param(
+            _media_source_config(sample_rate=192001),
+            "must be at most 192000",
+            id="formats_above_192k",
+        ),
+        pytest.param(
+            {"sendspin_id": "sendspin_hub", "sample_rate": 192001},
+            "must be at most 192000",
+            id="deprecated_key_above_192k",
         ),
     ],
 )
-def test_sample_rate_above_192_khz_rejected(
-    set_core_config: SetCoreConfigCallable, config: ConfigType
+def test_invalid_formats_rejected(
+    set_core_config: SetCoreConfigCallable, config: ConfigType, match: str
 ) -> None:
-    """192 kHz is the highest sample rate the media source accepts."""
     set_core_config(PlatformFramework.ESP32_IDF)
 
-    with pytest.raises(cv.Invalid, match="must be at most 192000"):
+    with pytest.raises(cv.Invalid, match=match):
         CONFIG_SCHEMA(config)

@@ -128,7 +128,7 @@ def _validate_source_formats(config: ConfigType) -> ConfigType:
                 sample_rate=sample_rate,
             )
         if advertised.fit_channels:
-            advertised.channels[:] = _fit_default_channels(config, source, advertised)
+            advertised.channels = _fit_default_channels(config, source, advertised)
             continue
         hint = _channels_hint(config, advertised.channels_hint)
         for channels in advertised.channels:

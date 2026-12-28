@@ -133,9 +133,10 @@ def _primary_clock_limit(config: ConfigType) -> int:
     multiple = config[CONF_MCLK_MULTIPLE]
     if config[CONF_USE_APLL] and variant in _APLL_VARIANTS:
         return _APLL_MAX_HZ // (2 * multiple)
+    # Only the ESP32-P4 accepts engineering_sample
     source_hz = (
         _XTAL_HZ
-        if variant == VARIANT_ESP32P4 and esp32.is_engineering_sample()
+        if esp32.is_engineering_sample()
         else _DEFAULT_SOURCE_HZ.get(variant, 160_000_000)
     )
     return math.ceil(source_hz / (1.99 * multiple)) - 1
@@ -190,17 +191,26 @@ def _set_stream_limits(config: ConfigType) -> ConfigType:
     return config
 
 
-def _full_duplex_stream_limits(config: ConfigType) -> ConfigType:
+def _full_duplex_stream_limits(config: ConfigType) -> tuple[ConfigType, str] | None:
     """On a full duplex bus the stream must have the configured rate and channel count, which clock the bus."""
     if not bus_is_full_duplex(config[CONF_I2S_AUDIO_ID]):
-        return config
-    return {
-        **config,
-        audio.CONF_MIN_SAMPLE_RATE: config[CONF_SAMPLE_RATE],
-        audio.CONF_MAX_SAMPLE_RATE: config[CONF_SAMPLE_RATE],
-        audio.CONF_MIN_CHANNELS: config[CONF_NUM_CHANNELS],
-        audio.CONF_MAX_CHANNELS: config[CONF_NUM_CHANNELS],
-    }
+        return None
+    sample_rate = config[CONF_SAMPLE_RATE]
+    channels = config[CONF_NUM_CHANNELS]
+    reason = (
+        f"speaker '{config[CONF_ID]}' is on a '{CONF_FULL_DUPLEX}' I2S bus (fixed at {sample_rate} Hz, "
+        f"{channels} channel{'s' if channels > 1 else ''})"
+    )
+    return (
+        {
+            **config,
+            audio.CONF_MIN_SAMPLE_RATE: sample_rate,
+            audio.CONF_MAX_SAMPLE_RATE: sample_rate,
+            audio.CONF_MIN_CHANNELS: channels,
+            audio.CONF_MAX_CHANNELS: channels,
+        },
+        reason,
+    )
 
 
 def _select_speaker_class(config: ConfigType) -> ConfigType:

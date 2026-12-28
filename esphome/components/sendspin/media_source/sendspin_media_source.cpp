@@ -203,7 +203,8 @@ void SendspinMediaSource::check_buffer_size_() {
     return;
   }
   const sendspin::PlayerRoleConfig &config = this->parent_->get_player_config();
-  const uint32_t needed = pcm_buffer_bytes(info->sample_rate, info->channels, info->bit_depth, config.min_buffer_ms);
+  const uint32_t needed =
+      audio::AudioStreamInfo(info->bit_depth, info->channels, info->sample_rate).ms_to_bytes(config.min_buffer_ms);
   if (needed > advertised_buffer_bytes(config.audio_buffer_capacity)) {
     ESP_LOGW(TAG, "buffer_size %u too small for %u Hz/%u-bit/%u ch, needs at least %u; playback may stutter",
              static_cast<unsigned>(config.audio_buffer_capacity), static_cast<unsigned>(info->sample_rate),

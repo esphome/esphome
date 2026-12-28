@@ -6,8 +6,8 @@ from tests.testing_helpers import ComponentManifestOverride
 
 
 def override_manifest(manifest: ComponentManifestOverride) -> None:
-    # The hub and media source need sendspin-cpp and ESP-IDF; the tests use only buffer_check.h
-    manifest.dependencies = []
+    # The hub and media source need sendspin-cpp and ESP-IDF; the tests use buffer_check.h and AudioStreamInfo
+    manifest.dependencies = ["audio"]
     manifest.auto_load = []
     manifest.resources = [
         FileResource("esphome.components.sendspin", "media_source/buffer_check.h")

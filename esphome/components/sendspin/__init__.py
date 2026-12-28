@@ -80,6 +80,8 @@ CONF_PRESENT = "present"
 STATIC_PAIRING_CODE_DIGITS = 8
 
 CONF_FORMATS = "formats"
+# The player config's media_source.AdvertisedFormats, which holds the channel counts to advertise
+KEY_ADVERTISED_FORMATS = "advertised_formats"
 
 
 def _validate_static_pairing_code(value: Any) -> str:
@@ -160,11 +162,6 @@ MEMORY_LOCATIONS = [MEMORY_PSRAM, MEMORY_INTERNAL]
 MEMORY_LOCATION_ENUM = {
     MEMORY_PSRAM: SendspinMemoryLocation.PREFER_EXTERNAL,
     MEMORY_INTERNAL: SendspinMemoryLocation.PREFER_INTERNAL,
-}
-
-# Sample rates a codec is limited to; codecs not listed accept every configured rate.
-CODEC_RATE_CONSTRAINTS: dict[str, set[int]] = {
-    CODEC_OPUS: {OPUS_SAMPLE_RATE},
 }
 
 # Trailing underscore avoids clashing with sendspin-cpp's global `sendspin` namespace.
@@ -644,20 +641,20 @@ async def to_code(config: ConfigType) -> None:
     if data.player_support:
         cg.add_define("USE_SENDSPIN_PLAYER", True)
 
-        # One entry per combination (format, codec, channel), in preference order. A codec is
-        # skipped for formats whose rate it does not support (see CODEC_RATE_CONSTRAINTS), and Opus is
-        # only decoded to 16 bits per sample, so its entries can repeat across formats and are dropped.
+        # One entry per combination (format, codec, channel), in preference order. Opus is skipped for
+        # formats other than 48 kHz and only decoded to 16 bits per sample, so its entries can repeat
+        # across formats and are dropped.
         player_cfg = data.player_config
+        # A speaker_source media player may have narrowed the default channel counts there
+        player_channels = player_cfg[KEY_ADVERTISED_FORMATS].channels
         audio_formats: dict[tuple[str, int, int, int], None] = {}
         for fmt in player_cfg[CONF_FORMATS]:
             sample_rate = fmt[CONF_SAMPLE_RATE]
             for codec in player_cfg[CONF_CODECS]:
-                if (
-                    allowed := CODEC_RATE_CONSTRAINTS.get(codec)
-                ) is not None and sample_rate not in allowed:
+                if codec == CODEC_OPUS and sample_rate != OPUS_SAMPLE_RATE:
                     continue
                 bit_depth = 16 if codec == CODEC_OPUS else fmt[CONF_BITS_PER_SAMPLE]
-                for channels in player_cfg[CONF_CHANNELS]:
+                for channels in player_channels:
                     audio_formats[(codec, channels, sample_rate, bit_depth)] = None
 
         audio_format_structs = [
