@@ -21,16 +21,11 @@ TEST(ImageFill, NormalizesAfterInversion) {
   EXPECT_FLOAT_EQ(normalized_value(255, false, 127.5f, 127.5f), 1.0f);
 }
 
-TEST(ImageFill, AddsTheZeroPointAfterRounding) {
-  // 1 / 2 rounds away from zero to 1; adding -128 first would round -127.5 to -128
-  EXPECT_EQ(quantized_value(1.0f, 2.0f, -128, -128, 127), -127);
-}
-
 TEST(ImageFill, SaturatesAtTheLimitsOfTheTensorType) {
-  EXPECT_EQ(quantized_value(1.0f, 1e-30f, -128, -128, 127), 127);
-  EXPECT_EQ(quantized_value(-1.0f, 1e-30f, 0, 0, 255), 0);
+  EXPECT_EQ(scaled_value(1.0f, 1e-30f, -128, -128, 127), 255.0f);
+  EXPECT_EQ(scaled_value(-1.0f, 1e-30f, 0, 0, 255), 0.0f);
   // A zero scale counts as 1
-  EXPECT_EQ(quantized_value(7.0f, 0.0f, 0, 0, 255), 7);
+  EXPECT_EQ(scaled_value(7.0f, 0.0f, 0, 0, 255), 7.0f);
 }
 
 TEST(ImageFill, LeavesHalvesForTheRuntimeToRound) {

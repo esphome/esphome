@@ -4,7 +4,6 @@
 // runtime header, so it is unit tested on the host.
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
@@ -22,12 +21,6 @@ inline float scaled_value(float value, float scale, int zero_point, int min_valu
   // Saturate before rounding, as a very small scale gives a value that does not fit an integer.
   return std::clamp(value / (scale != 0.0f ? scale : 1.0f), static_cast<float>(min_value - zero_point),
                     static_cast<float>(max_value - zero_point));
-}
-
-/// The quantized form of `value`, rounded and clamped as TFLite's quantize kernel does.
-inline int quantized_value(float value, float scale, int zero_point, int min_value, int max_value) {
-  // The zero point is added after rounding.
-  return static_cast<int>(std::lround(scaled_value(value, scale, zero_point, min_value, max_value))) + zero_point;
 }
 
 /// Gray level of an RGB888 pixel (Rec. 601 weights, integer arithmetic).
