@@ -51,7 +51,7 @@ _DEFAULT_FORMATS_HINT = (
 # Added to the speaker_source error when a channel count does not fit the pipeline speaker
 _CHANNELS_HINT = (
     f"'{CONF_CHANNELS}' lists the channel counts sendspin may send; set it to the ones the speaker "
-    f"supports, for example '{CONF_CHANNELS}: [2]'."
+    f"supports, here '{CONF_CHANNELS}: {{channels}}'."
 )
 
 # Shared by the formats entries and the deprecated top-level keys

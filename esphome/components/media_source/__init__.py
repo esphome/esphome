@@ -28,7 +28,8 @@ class AdvertisedFormats:
     channels: list[int]
     # Added to the error when a format does not fit the speaker, e.g. how to change the formats
     hint: str | None = None
-    # Added to the error when a channel count does not fit the speaker
+    # Added to the error when a channel count does not fit the speaker; ``{channels}`` is replaced by the
+    # counts the speaker supports, as a YAML list
     channels_hint: str | None = None
     # The user did not set the channel counts: the media player removes the ones its speaker does not
     # support from ``channels`` in place instead of refusing them, so the source's own reference to

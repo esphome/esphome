@@ -25,7 +25,8 @@ i2s_audio:
   - id: i2s_bus
     i2s_lrclk_pin: 4
     i2s_bclk_pin: 5
-
+{bus_options}
+{microphone}
 speaker:
   - platform: i2s_audio
     id: spk
@@ -52,6 +53,20 @@ media_player:
 """
 
 
+# The microphone a full duplex bus needs; its format matches _MONO_16000
+_DUPLEX_MICROPHONE = """
+microphone:
+  - platform: i2s_audio
+    id: mic
+    i2s_audio_id: i2s_bus
+    i2s_din_pin: 7
+    adc_type: external
+    sample_rate: 16000
+    bits_per_sample: 16bit
+    channel: left
+"""
+_MONO_16000 = "    sample_rate: 16000\n    bits_per_sample: 16bit\n    channel: left"
+
 _SECONDARY_44100 = "    i2s_mode: secondary\n    sample_rate: 44100"
 
 
@@ -63,7 +78,11 @@ def _formats(sample_rate: int, bits_per_sample: int = 24) -> str:
 
 
 def _write_config(
-    tmp_path: Path, variant: str, speaker_options: str, source_options: str
+    tmp_path: Path,
+    variant: str,
+    speaker_options: str,
+    source_options: str,
+    full_duplex: bool = False,
 ) -> None:
     path = tmp_path / "test.yaml"
     path.write_text(
@@ -71,6 +90,8 @@ def _write_config(
             variant=variant,
             speaker_options=speaker_options,
             source_options=source_options,
+            bus_options="    full_duplex: true" if full_duplex else "",
+            microphone=_DUPLEX_MICROPHONE if full_duplex else "",
         )
     )
     CORE.config_path = path
@@ -161,10 +182,11 @@ def test_formats_set_for_a_fixed_rate_speaker_accepted(tmp_path: Path) -> None:
 _SPDIF = "    spdif_mode: true\n    use_apll: true\n    channel: stereo\n    sample_rate: 48000"
 
 
-_CHANNELS_HINT = (
-    "'channels' lists the channel counts sendspin may send; set it to the ones the speaker "
-    "supports, for example 'channels: [2]'."
-)
+def _channels_hint(channels: str) -> str:
+    return (
+        "'channels' lists the channel counts sendspin may send; set it to the ones the speaker "
+        f"supports, here 'channels: {channels}'."
+    )
 
 
 @pytest.mark.parametrize(
@@ -186,7 +208,85 @@ def test_channels_checked_against_the_speaker(
     assert (read_config({}) is not None) is accepted
     out = capsys.readouterr().out
     assert ("media source sendspin_source (1-channel format)" in out) is not accepted
-    assert (_CHANNELS_HINT in out) is not accepted
+    assert (_channels_hint("[2]") in out) is not accepted
+
+
+@pytest.mark.parametrize(
+    ("variant", "speaker_options", "source_options", "full_duplex", "refused", "hint"),
+    [
+        pytest.param(
+            "esp32s2",
+            _SPDIF,
+            _formats(48000, 16),
+            False,
+            "1-channel",
+            "[2]",
+            id="stereo_only_spdif",
+        ),
+        pytest.param(
+            "esp32s3",
+            _MONO_16000,
+            _formats(16000, 16),
+            True,
+            "2-channel",
+            "[1]",
+            id="mono_only_full_duplex",
+        ),
+    ],
+)
+def test_channels_hint_names_the_counts_the_speaker_supports(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    variant: str,
+    speaker_options: str,
+    source_options: str,
+    full_duplex: bool,
+    refused: str,
+    hint: str,
+) -> None:
+    _write_config(
+        tmp_path,
+        variant,
+        speaker_options,
+        f"{source_options}\n    channels: [2, 1]",
+        full_duplex=full_duplex,
+    )
+
+    assert read_config({}) is None
+    out = capsys.readouterr().out
+    assert f"media source sendspin_source ({refused} format)" in out
+    assert _channels_hint(hint) in out
+
+
+@pytest.mark.parametrize(
+    ("full_duplex", "sample_rate", "accepted"),
+    [
+        pytest.param(True, 48000, False, id="full_duplex_other_rate"),
+        pytest.param(True, 16000, True, id="full_duplex_bus_rate"),
+        pytest.param(False, 48000, True, id="not_full_duplex_other_rate"),
+    ],
+)
+def test_full_duplex_speaker_plays_only_its_configured_rate(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    full_duplex: bool,
+    sample_rate: int,
+    accepted: bool,
+) -> None:
+    """A full duplex bus is clocked at the configured rate, so a source format at another rate is refused."""
+    _write_config(
+        tmp_path,
+        "esp32s3",
+        _MONO_16000,
+        _formats(sample_rate, 16),
+        full_duplex=full_duplex,
+    )
+
+    assert (read_config({}) is not None) is accepted
+    assert (
+        f"media source sendspin_source ({sample_rate} Hz, 16-bit format)"
+        in capsys.readouterr().out
+    ) is not accepted
 
 
 _CHANNELS_RE = re.compile(r"\.channels = (\d+),")

@@ -80,23 +80,38 @@ def _check_source(
         raise cv.Invalid(f"{exc.msg.rstrip('.')}. {hint}") from exc
 
 
+def _supported_channels(config: ConfigType, counts: list[int]) -> list[int]:
+    """Return the channel counts in ``counts`` that the pipeline's speaker supports."""
+    supported = []
+    for channels in counts:
+        try:
+            _check_source(config, "media source", None, channels=channels)
+        except cv.Invalid:
+            continue
+        supported.append(channels)
+    return supported
+
+
+def _channels_hint(config: ConfigType, hint: str | None) -> str | None:
+    """Fill the source's channels hint with the counts the speaker supports."""
+    if hint is None:
+        return None
+    # Every audio component handles one or two channels
+    supported = _supported_channels(config, [2, 1])
+    return hint.format(channels=f"[{', '.join(map(str, supported))}]")
+
+
 def _fit_default_channels(
     config: ConfigType, source: ID, advertised: media_source.AdvertisedFormats
 ) -> list[int]:
     """Return the source's default channel counts that the pipeline's speaker supports."""
-    supported = []
-    for channels in advertised.channels:
-        try:
-            _check_source(config, f"media source {source}", None, channels=channels)
-        except cv.Invalid:
-            continue
-        supported.append(channels)
-    if not supported:
-        raise cv.Invalid(
-            f"The speaker supports none of the default channel counts {advertised.channels} of "
-            f"media source {source}. {advertised.channels_hint or ''}".rstrip()
-        )
-    return supported
+    if supported := _supported_channels(config, advertised.channels):
+        return supported
+    hint = _channels_hint(config, advertised.channels_hint)
+    raise cv.Invalid(
+        f"The speaker supports none of the default channel counts {advertised.channels} of "
+        f"media source {source}. {hint or ''}".rstrip()
+    )
 
 
 def _validate_source_formats(config: ConfigType) -> ConfigType:
@@ -115,11 +130,12 @@ def _validate_source_formats(config: ConfigType) -> ConfigType:
         if advertised.fit_channels:
             advertised.channels[:] = _fit_default_channels(config, source, advertised)
             continue
+        hint = _channels_hint(config, advertised.channels_hint)
         for channels in advertised.channels:
             _check_source(
                 config,
                 f"media source {source} ({channels}-channel format)",
-                advertised.channels_hint,
+                hint,
                 channels=channels,
             )
     return config

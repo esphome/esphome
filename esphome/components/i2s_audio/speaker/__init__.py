@@ -46,6 +46,7 @@ from .. import (
     CONF_USE_APLL,
     I2SAudioOut,
     add_speaker_dma_defines,
+    bus_is_full_duplex,
     bus_is_shared,
     i2s_audio_component_schema,
     i2s_audio_ns,
@@ -163,6 +164,7 @@ def _set_stream_limits(config: ConfigType) -> ConfigType:
     # so those streams are accepted rather than forcing an upstream conversion.
     min_bits_per_sample = 8
     max_bits_per_sample = 32
+    audio.register_stream_limits_resolver(config[CONF_ID], _full_duplex_stream_limits)
 
     if config[CONF_I2S_MODE] == CONF_PRIMARY:
         # Primary mode can reconfigure the bus to the incoming sample rate and channel count.
@@ -186,6 +188,19 @@ def _set_stream_limits(config: ConfigType) -> ConfigType:
         )(config)
 
     return config
+
+
+def _full_duplex_stream_limits(config: ConfigType) -> ConfigType:
+    """On a full duplex bus the stream must have the configured rate and channel count, which clock the bus."""
+    if not bus_is_full_duplex(config[CONF_I2S_AUDIO_ID]):
+        return config
+    return {
+        **config,
+        audio.CONF_MIN_SAMPLE_RATE: config[CONF_SAMPLE_RATE],
+        audio.CONF_MAX_SAMPLE_RATE: config[CONF_SAMPLE_RATE],
+        audio.CONF_MIN_CHANNELS: config[CONF_NUM_CHANNELS],
+        audio.CONF_MAX_CHANNELS: config[CONF_NUM_CHANNELS],
+    }
 
 
 def _select_speaker_class(config: ConfigType) -> ConfigType:
@@ -296,7 +311,7 @@ def _final_validate(config: ConfigType) -> None:
 
     if (
         config[CONF_I2S_MODE] == CONF_PRIMARY
-        and fv.get_declaring_config(config[CONF_I2S_AUDIO_ID])[CONF_FULL_DUPLEX]
+        and bus_is_full_duplex(config[CONF_I2S_AUDIO_ID])
         and config[CONF_SAMPLE_RATE] > (limit := _primary_clock_limit(config))
     ):
         # A full duplex bus is clocked at the configured rate; elsewhere the stream's rate is used

@@ -13,11 +13,12 @@ from esphome.components.esp32 import (
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BITS_PER_SAMPLE,
+    CONF_ID,
     CONF_NUM_CHANNELS,
     CONF_SAMPLE_RATE,
     CONF_SIZE,
 )
-from esphome.core import core_data_accessor
+from esphome.core import ID, core_data_accessor
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -75,6 +76,10 @@ class AudioData:
     flac: FlacOptions = field(default_factory=FlacOptions)
     mp3: Mp3Options = field(default_factory=Mp3Options)
     opus: OpusOptions = field(default_factory=OpusOptions)
+    # Device ID -> the function that returns the device's config with its final stream limits
+    stream_limits_resolvers: dict[str, Callable[[ConfigType], ConfigType]] = field(
+        default_factory=dict
+    )
 
 
 _get_data = core_data_accessor(DOMAIN, AudioData)
@@ -226,6 +231,18 @@ def set_stream_limits(
     return set_limits_in_config
 
 
+def register_stream_limits_resolver(
+    device_id: ID, resolver: Callable[[ConfigType], ConfigType]
+) -> None:
+    """Let an audio device narrow its stream limits when other components check them.
+
+    For limits that depend on configuration only known in final validation, such as the device's bus. Call it from
+    the device's config validation. ``final_validate_audio_schema`` passes the device's config to ``resolver`` and
+    checks against the config it returns, which must be a copy when it changes anything.
+    """
+    _get_data().stream_limits_resolvers[device_id.id] = resolver
+
+
 def final_validate_audio_schema(
     name: str,
     *,
@@ -255,6 +272,12 @@ def final_validate_audio_schema(
 
     def validate_audio_compatibility(audio_config: ConfigType) -> ConfigType:
         audio_schema = {}
+        if (
+            resolver := _get_data().stream_limits_resolvers.get(
+                audio_config[CONF_ID].id
+            )
+        ) is not None:
+            audio_config = resolver(audio_config)
 
         if bits_per_sample is not cv.UNDEFINED:
             try:
