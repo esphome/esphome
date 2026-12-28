@@ -1224,6 +1224,9 @@ TEST(FUSB302BPd, CapabilitiesThatNoLongerCoverPpsContractFallBackTo5V) {
     // Every request after the new capabilities, the one for them included
     for (size_t i = 1; i < pd.sent.size(); i++)
       EXPECT_NE(pd.sent[i].data_objects[0] >> 28, 3u);
+    // The 5 V request got no answer either, so the source is at default power
+    EXPECT_EQ(pd.get_state(), PdState::PD_STATE_PD_TIMEOUT);
+    EXPECT_EQ(pd.contract().value, PackedContract::from(DEFAULT_CONTRACT).value);
   }
 }
 
@@ -1231,8 +1234,8 @@ TEST(FUSB302BPd, FallbackTo5VIsAnsweredLikeAnyRequest) {
   struct Case {
     const char *name;
     void (*answer)(FakePhy &pd);
-    bool pps;
-    float voltage;
+    PdState state;
+    PdContract contract;
     int request_failures;
   };
   static constexpr Case CASES[] = {
@@ -1241,9 +1244,16 @@ TEST(FUSB302BPd, FallbackTo5VIsAnsweredLikeAnyRequest) {
          pd.receive(PD_CNTRL_ACCEPT, 5);
          pd.receive(PD_CNTRL_PS_RDY, 6);
        },
-       false, 5.0f, 1},
+       PdState::PD_STATE_EXPLICIT_CONTRACT, PdContract{PD_PDO_TYPE_FIXED_SUPPLY, 100, 300}, 1},
       // Not followed by another one; the source returns to default power on its own
-      {"rejected", [](FakePhy &pd) { pd.receive(PD_CNTRL_REJECT, 5); }, true, 7.4f, 2},
+      {"rejected", [](FakePhy &pd) { pd.receive(PD_CNTRL_REJECT, 5); }, PdState::PD_STATE_PD_TIMEOUT, DEFAULT_CONTRACT,
+       2},
+      {"no answer",
+       [](FakePhy &pd) {
+         pd.advance_ms(2001);
+         pd.check_ams_();
+       },
+       PdState::PD_STATE_PD_TIMEOUT, DEFAULT_CONTRACT, 2},
   };
   for (const auto &c : CASES) {
     SCOPED_TRACE(c.name);
@@ -1258,9 +1268,8 @@ TEST(FUSB302BPd, FallbackTo5VIsAnsweredLikeAnyRequest) {
     ASSERT_EQ(pd.sent.size(), 3u);
     EXPECT_EQ(pd.sent[2].data_objects[0], REQUEST_5V_3A);
     c.answer(pd);
-    EXPECT_EQ(pd.get_state(), PdState::PD_STATE_EXPLICIT_CONTRACT);
-    EXPECT_EQ(pd.contract().is_pps(), c.pps);
-    EXPECT_FLOAT_EQ(pd.contract().voltage(), c.voltage);
+    EXPECT_EQ(pd.get_state(), c.state);
+    EXPECT_EQ(pd.contract().value, PackedContract::from(c.contract).value);
     EXPECT_EQ(pd.request_failures, c.request_failures);
     EXPECT_FALSE(pd.retry_request_pending_);
     pd.advance_ms(15000);

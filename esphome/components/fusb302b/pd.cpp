@@ -282,27 +282,31 @@ bool PowerDelivery::send_request_() {
 }
 
 void PowerDelivery::request_failed_() {
+#ifdef USE_FUSB302B_PPS
+  if (this->fallback_rdo_ != 0 && this->last_rdo_ != this->fallback_rdo_) {
+    this->on_request_failed();
+    // USB PD 8.3.3.2.8: a contract that is not in the newest capabilities is invalid and the source returns to default
+    // power. vSafe5V is requested instead, through the repeat after Wait, so it waits for SinkTxOk and send failures.
+    ESP_LOGW(TAG, "Requesting 5 V instead");
+    this->last_rdo_ = this->fallback_rdo_;
+    this->requested_contract_ =
+        PdContract{PD_PDO_TYPE_FIXED_SUPPLY, 100, static_cast<uint16_t>(this->last_rdo_ & 0x3FF)};
+    this->wait_retries_ = 0;
+    this->retry_request_pending_ = true;
+    this->wait_received_ms_ = millis();
+    return;
+  }
+  this->fallback_rdo_ = 0;
+  // The 5 V request for a PPS contract the source no longer offers ended without a contract, so the source is back at
+  // default power
+  if (this->state_ == PdState::PD_STATE_EXPLICIT_CONTRACT && this->accepted_contract_.type == PD_PDO_TYPE_AUGMENTED &&
+      (this->contract_rdo_ >> 28) == 0)
+    this->set_state_and_contract_(PdState::PD_STATE_PD_TIMEOUT, DEFAULT_CONTRACT);
+#endif
   // A contract already in place stays valid. Without one, report that negotiation is over at default power.
   if (this->state_ == PdState::PD_STATE_DEFAULT_CONTRACT)
     this->set_state_(PdState::PD_STATE_PD_TIMEOUT);
   this->on_request_failed();
-#ifdef USE_FUSB302B_PPS
-  if (this->fallback_rdo_ == 0)
-    return;
-  // The 5 V request itself ended without a contract; the source returns to default power on its own
-  if (this->last_rdo_ == this->fallback_rdo_) {
-    this->fallback_rdo_ = 0;
-    return;
-  }
-  // USB PD 8.3.3.2.8: a contract that is not in the newest capabilities is invalid and the source returns to default
-  // power. vSafe5V is requested instead, through the repeat after Wait, so it waits for SinkTxOk and send failures.
-  ESP_LOGW(TAG, "Requesting 5 V instead");
-  this->last_rdo_ = this->fallback_rdo_;
-  this->requested_contract_ = PdContract{PD_PDO_TYPE_FIXED_SUPPLY, 100, static_cast<uint16_t>(this->last_rdo_ & 0x3FF)};
-  this->wait_retries_ = 0;
-  this->retry_request_pending_ = true;
-  this->wait_received_ms_ = millis();
-#endif
 }
 
 void PowerDelivery::check_transition_timeout_() {
