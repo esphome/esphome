@@ -165,6 +165,7 @@ class VoiceAssistantTestRingBuffer {
     this->bytes.insert(this->bytes.end(), bytes, bytes + len);
     return len;
   }
+  void set_write_alignment(uint8_t /*bytes*/) {}
 
   std::vector<uint8_t> bytes;
 };
