@@ -80,6 +80,17 @@ class Device final {
   RateLimiter<2500> retry_;  // Of a command that it ignored, as it may be busy
 };
 
+/// How long the radio sent in the last hour, in slots of 5 minutes: the current one and all that are partly in the hour
+class Airtime final {
+ public:
+  void add(uint32_t ms) { this->slots_ms_[0] += ms; }
+  void start_slot();
+  uint32_t used() const;
+
+ protected:
+  std::array<uint16_t, 13> slots_ms_{};
+};
+
 /// An access point for Homematic IP devices. A device that asks to be paired gets the network key, encrypted with the
 /// key on its label. Each side ignores frames that do not count up. It learns the other's counter by sending its own.
 class HomematicIP final : public Component {
@@ -113,7 +124,7 @@ class HomematicIP final : public Component {
     Device *device{nullptr};
     Label label;
     uint32_t deadline{0};          // When it cannot join any more
-    uint32_t counter{UINT32_MAX};  // The device counts from this one if it accepts the key
+    uint32_t counter{UINT32_MAX};  // The lowest one that it was given to count from
   };
 
   void receive_(std::span<const uint8_t> packet);
@@ -134,8 +145,10 @@ class HomematicIP final : public Component {
   }
   uint32_t number_(const Device &device) const { return device.address_ - this->address_; }
 
-  bool has_airtime_(uint32_t limit_ms);  // Whether less than that was used in the last hour
-  bool send_(const Frame &frame);
+  void update_airtime_();
+  bool can_reply_();
+  bool can_request_(bool is_command);
+  bool send_(const Frame &frame, Airtime &airtime);
   /// These encrypt, so they require prepare_counter_().
   Frame seal_(const Device &device, Content content, std::span<const uint8_t> payload) {
     return Frame::encrypted(this->address_, device.address_, content, payload, this->counter_++, this->network_key_);
@@ -153,7 +166,8 @@ class HomematicIP final : public Component {
   uint32_t pairing_reply_at_{0};
   uint32_t last_received_{0};
   uint32_t airtime_slot_started_{0};
-  std::array<uint16_t, 13> airtime_ms_{};  // Of the current slot and all that are partly in the last hour
+  Airtime reply_airtime_;
+  Airtime request_airtime_;
   const Key network_key_;
   optional<Frame> pairing_reply_;
   Exchange exchange_;

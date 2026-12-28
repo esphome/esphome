@@ -797,6 +797,22 @@ TEST_F(HomematicIPTest, KeepsToTheDutyCycleInAnyHour) {
   EXPECT_EQ(this->relay_->state, on);
 }
 
+// Else a device repeats its message, and reacts late to its button meanwhile
+TEST_F(HomematicIPTest, CommandsLeaveAirtimeForReplies) {
+  this->pair_();
+  for (int i = 0; i < 6000; i++) {
+    this->relay_->control(i % 2 == 0);
+    this->run_(300);
+  }
+  for (int i = 0; i < 60; i++) {
+    this->radio_.sent.clear();
+    this->switch_.switch_by_hand(i % 2 == 0);
+    this->run_(100);
+    ASSERT_FALSE(this->radio_.sent.empty()) << i;
+    this->run_(10000);
+  }
+}
+
 TEST_F(HomematicIPTest, RepliesLeaveAirtimeForCommands) {
   this->pair_();
   const Bytes recorded = this->switch_.switch_by_hand(false);
