@@ -2,6 +2,7 @@ import esphome.codegen as cg
 from esphome.components import modbus, tcp_uart, uart
 from esphome.components.const import CONF_ROLE
 from esphome.components.tcp_uart import CONF_TCP_UART_ID
+from esphome.components.uart.bridge import CONF_PEER_ID
 import esphome.config_validation as cv
 from esphome.const import CONF_DEBUG, CONF_ID, CONF_UART_ID
 from esphome.core import CORE
@@ -45,8 +46,10 @@ CONFIG_SCHEMA = cv.All(
 
 def _final_validate(config: ConfigType) -> None:
     # A second reader would take the other's replies, and the first reader answers for the wrong unit.
-    # Only uart_id is scanned: tcp_uart's own sensor platforms name the link by tcp_uart_id.
-    uart.claim_exclusive(config, DOMAIN, CONF_TCP_UART_ID, scan_keys=(CONF_UART_ID,))
+    # tcp_uart_id is not scanned: tcp_uart's own sensor platforms name the link by it. A bridge names it by peer_id.
+    uart.claim_exclusive(
+        config, DOMAIN, CONF_TCP_UART_ID, scan_keys=(CONF_UART_ID, CONF_PEER_ID)
+    )
     want = config[CONF_ROLE]
     full = fv.full_config.get()
     if want == "client" and uart.is_multi_client(config[CONF_TCP_UART_ID]):

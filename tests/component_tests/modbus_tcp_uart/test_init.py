@@ -11,6 +11,7 @@ from esphome import config_validation as cv
 from esphome.components import modbus_tcp_uart, uart
 from esphome.components.const import CONF_ROLE
 from esphome.components.tcp_uart import CONF_TCP_UART_ID
+from esphome.components.uart.bridge import CONF_PEER_ID
 from esphome.const import CONF_ID, CONF_UART_ID, PlatformFramework
 from esphome.core import ID, TimePeriod
 from esphome.types import ConfigType
@@ -50,11 +51,19 @@ def test_a_second_adapter_on_one_link_is_rejected(
         modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(_adapter("second"))
 
 
+@pytest.mark.parametrize(
+    ("domain", "entry"),
+    [
+        ("senseair", {CONF_UART_ID: ID("link")}),
+        # A bridge can name the link as either end.
+        ("bridge", {CONF_UART_ID: ID("pins"), CONF_PEER_ID: ID("link")}),
+    ],
+)
 def test_a_device_reading_the_link_directly_is_rejected(
-    set_core_config: SetCoreConfigCallable,
+    set_core_config: SetCoreConfigCallable, domain: str, entry: ConfigType
 ) -> None:
-    _set(set_core_config, senseair=[{CONF_UART_ID: ID("link")}])
-    with pytest.raises(cv.Invalid, match="also used by 'senseair'"):
+    _set(set_core_config, **{domain: [entry]})
+    with pytest.raises(cv.Invalid, match=f"also used by '{domain}'"):
         modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(_adapter("first"))
 
 
