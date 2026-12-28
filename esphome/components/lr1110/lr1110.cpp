@@ -3,6 +3,7 @@
 #include "esphome/core/gpio.h"
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
+#include <algorithm>
 #include <cinttypes>
 #include <cstring>
 
@@ -71,6 +72,8 @@ static constexpr uint32_t BUSY_TIMEOUT_MS = 100;
 static constexpr uint32_t RECONFIGURE_INTERVAL_ID = 0;
 static constexpr uint32_t RECONFIGURE_INTERVAL_MS = 5000;
 static constexpr uint32_t RX_CHECK_TIMEOUT_ID = 1;
+// How often the receive check looks again while a newer SET_RX keeps the radio busy
+static constexpr uint32_t RX_CHECK_RETRY_MS = 20;
 
 // Indexed by LR1110Error
 PROGMEM_STRING_TABLE(LR1110ErrorStrings, "none", "radio not ready", "invalid length", "radio busy", "timeout",
@@ -280,12 +283,10 @@ void LR1110::resume_() {
       // The radio stays busy until the TCXO runs, so it is checked later instead of waiting here. A check that
       // already waits reads the flags of this SET_RX too, as they were cleared above; restarting it would let
       // calls that keep coming put it off for good.
-      if (!this->rx_check_pending_) {
-        this->rx_check_pending_ = true;
-        this->set_timeout(RX_CHECK_TIMEOUT_ID, this->busy_timeout_ms_(), [this]() {
-          this->rx_check_pending_ = false;
-          this->check_rx_();
-        });
+      if (this->rx_check_tries_ == 0) {
+        // Enough tries to cover the TCXO start of one newer SET_RX
+        this->rx_check_tries_ = std::min<uint32_t>(this->tcxo_delay_steps_ / 32 / RX_CHECK_RETRY_MS + 2, UINT8_MAX);
+        this->schedule_rx_check_(this->busy_timeout_ms_());
       }
       return;
     }
@@ -294,11 +295,22 @@ void LR1110::resume_() {
   }
   // A check still waiting would wake a sleeping radio, and the result below already covers it
   this->cancel_timeout(RX_CHECK_TIMEOUT_ID);
-  this->rx_check_pending_ = false;
+  this->rx_check_tries_ = 0;
   this->finish_resume_();
 }
 
+void LR1110::schedule_rx_check_(uint32_t delay_ms) {
+  this->set_timeout(RX_CHECK_TIMEOUT_ID, delay_ms, [this]() { this->check_rx_(); });
+}
+
 void LR1110::check_rx_() {
+  // A newer SET_RX may still be starting the TCXO: look again soon instead of blocking the loop. The last try
+  // waits for BUSY as any command does, so a radio that stays busy still starts the recovery.
+  if (--this->rx_check_tries_ != 0 && this->busy_pin_->digital_read()) {
+    this->schedule_rx_check_(RX_CHECK_RETRY_MS);
+    return;
+  }
+  this->rx_check_tries_ = 0;
   // A radio that reset by itself lost its configuration and refuses SET_RX; no interrupt would tell
   if ((this->read_irq_() & IRQ_COMMAND_ERROR) != 0)
     this->command_ok_ = false;

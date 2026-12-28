@@ -98,6 +98,7 @@ class LR1110 final : public Component,
   void write_packet_params_(uint8_t length);
   // Brings the radio into mode_, or starts the recovery if a command fails
   void resume_();
+  void schedule_rx_check_(uint32_t delay_ms);
   // Reads whether the radio refused the last SET_RX, once it is ready
   void check_rx_();
   // Clears the warning if the radio is in mode_, otherwise starts the recovery unless it already runs
@@ -130,8 +131,8 @@ class LR1110 final : public Component,
   bool rx_boosted_gain_{false};
   bool command_ok_{true};
   bool asleep_{false};
-  // The scheduler cannot say whether a timeout waits
-  bool rx_check_pending_{false};
+  // Tries left to the waiting receive check, 0 when none waits; the scheduler cannot say whether a timeout waits
+  uint8_t rx_check_tries_{0};
 };
 
 }  // namespace esphome::lr1110

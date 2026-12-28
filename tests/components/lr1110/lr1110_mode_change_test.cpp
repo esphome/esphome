@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <functional>
 #include <string>
 #include <vector>
@@ -412,6 +413,51 @@ TEST_P(LR1110ReceiveCheck, DoesNotWaitForTheRadio) {
 }
 
 INSTANTIATE_TEST_SUITE_P(SetRxAndSend, LR1110ReceiveCheck, ::testing::Values(&set_rx, &send_from_receive));
+
+// A TCXO that starts in 200 ms: 32 steps per millisecond
+static constexpr uint32_t TCXO_MS = 200;
+static constexpr uint32_t TCXO_BUSY_TIMEOUT_MS = BUSY_TIMEOUT_MS + TCXO_MS;
+static constexpr uint32_t BUSY_UNTIL_RESET = UINT32_MAX;
+
+struct BusyAtCheckCase {
+  // How long BUSY stays high after SET_RX, as while a newer SET_RX starts the TCXO
+  uint32_t busy_ms;
+  // IRQ_COMMAND_ERROR when the radio refused SET_RX
+  uint32_t irq;
+  bool expect_warning;
+  // Whether the check blocks the loop to wait for BUSY
+  bool expect_wait;
+};
+
+class LR1110BusyAtCheck : public ::testing::TestWithParam<BusyAtCheckCase> {};
+
+// A receive check that finds the radio busy looks again later instead of waiting, up to its limit
+TEST_P(LR1110BusyAtCheck, LooksAgainWithoutWaiting) {
+  RadioHardware hw;
+  hw.radio.set_tcxo(0, TCXO_MS * 32);
+  hw.radio.call();
+  ASSERT_FALSE(hw.radio.is_failed());
+  hw.radio.set_mode_rx();
+  const uint32_t rx_time = millis();
+  const uint32_t busy_ms = GetParam().busy_ms;
+  hw.busy.on_read = [&hw, rx_time, busy_ms]() { return hw.resets == 1 && millis() - rx_time < busy_ms; };
+  hw.irq |= GetParam().irq;
+  uint32_t longest = 0;
+  while (!hw.radio.status_has_warning() && millis() - rx_time < 3 * TCXO_BUSY_TIMEOUT_MS + TCXO_MS) {
+    delay(10);
+    const uint32_t before = millis();
+    App.scheduler.call(before);
+    longest = std::max(longest, millis() - before);
+  }
+  EXPECT_EQ(hw.radio.status_has_warning(), GetParam().expect_warning);
+  EXPECT_EQ(longest >= BUSY_TIMEOUT_MS / 2, GetParam().expect_wait) << longest << " ms";
+}
+
+INSTANTIATE_TEST_SUITE_P(ReadyRefusedStuck, LR1110BusyAtCheck,
+                         ::testing::Values(BusyAtCheckCase{TCXO_BUSY_TIMEOUT_MS + TCXO_MS / 2, 0, false, false},
+                                           BusyAtCheckCase{TCXO_BUSY_TIMEOUT_MS + TCXO_MS / 2, IRQ_COMMAND_ERROR, true,
+                                                           false},
+                                           BusyAtCheckCase{BUSY_UNTIL_RESET, 0, true, true}));
 
 class LR1110BusyAtSend : public ::testing::TestWithParam<ModeChange> {};
 
