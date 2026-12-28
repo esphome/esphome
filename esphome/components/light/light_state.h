@@ -120,6 +120,8 @@ class LightState : public EntityBase, public Component {
 #ifdef USE_LIGHT_MOVE
   /// The values shown now; differs from current_values during an addressable light's own transition.
   LightColorValues get_shown_values();
+  /// The values the light is left at once the running transformer ends: a flash's are those it restores.
+  const LightColorValues &get_end_values() const;
   /// Perform `call` (a transition) as a linear move from `start`, usually get_shown_values(). `kind` is the
   /// attribute it moves; stop_move() freezes only that one.
   void perform_move(LightCall &call, const LightColorValues &start, LightMoveKind kind);
