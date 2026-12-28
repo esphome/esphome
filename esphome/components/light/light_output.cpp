@@ -4,7 +4,7 @@
 namespace esphome::light {
 
 std::unique_ptr<LightTransformer> LightOutput::create_default_transition() {
-  return make_unique<LightTransitionTransformer>();
+  return make_unique<DefaultLightTransitionTransformer>();
 }
 
 }  // namespace esphome::light

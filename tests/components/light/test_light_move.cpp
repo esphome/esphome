@@ -273,6 +273,19 @@ TEST(LightMove, ShownValuesOfAnAddressableTransitionAreOfTheLastFrame) {
   EXPECT_GT(state.get_shown_values().get_brightness(), shown);
 }
 
+// The light keeps a finished transition for the next one; what it reached is not shown any more
+TEST(LightMove, ShownValuesIgnoreAFinishedAddressableTransition) {
+  NullStrip strip;
+  LightState state(&strip);
+  strip.setup_state(&state);
+  turn_on_at(state, 0.2f);
+
+  state.make_call().set_brightness(1.0f).set_transition_length(20).perform();
+  finish(state);
+  turn_on_at(state, 0.4f);
+  EXPECT_FLOAT_EQ(state.get_shown_values().get_brightness(), 0.4f);
+}
+
 TEST(LightMove, MoveFromAnAddressableTurnOnStartsWhereItGot) {
   NullStrip strip;
   LightState state(&strip);
