@@ -293,15 +293,79 @@ def register_artwork_preference(config: ConfigType) -> int:
     return len(preferences) - 1
 
 
+# How sendspin-cpp 0.10.0 sizes its inbound ring from the player's buffer_size (derive_inbound_ring_bytes()). The
+# visualizer and artwork roles only enlarge the ring, so without them this is the smallest it gets.
+_RING_ITEM_HEADER_BYTES = 8  # SharedRingLayout::ITEM_HEADER_BYTES
+_INBOUND_ITEM_HEADER_BYTES = 32  # sizeof(InboundItemHeader)
+_AEAD_TAG_BYTES = 16
+_MAX_MESSAGE_BYTES = 65520 + _AEAD_TAG_BYTES  # one Noise frame
+_JSON_MESSAGE_BYTES = 16384 + _AEAD_TAG_BYTES
+# 20 ms Opus frames of 160 bytes, each with its 13-byte chunk header and 59 bytes of ring overhead
+_AUDIO_STORED_BYTES_PER_SECOND = (160 + 13 + 59) * 50
+_STATE_BYTES_PER_SECOND = 1024
+_TIME_BURST_SIZE = 8
+_TIME_BURST_INTERVAL_MS = 9000
+_TIME_REPLY_STORED_BYTES = 312
+
+
+def _ring_align(n: int) -> int:
+    return (n + 3) & ~3
+
+
+def _ring_item_stored_bytes(message_bytes: int) -> int:
+    return _RING_ITEM_HEADER_BYTES + _ring_align(
+        _INBOUND_ITEM_HEADER_BYTES + message_bytes
+    )
+
+
+def advertised_buffer_capacity(buffer_size: int) -> int:
+    """The buffer_capacity sendspin-cpp advertises to the server for this buffer_size.
+
+    Two thirds of buffer_size, the rest covering what each chunk costs beyond its audio, capped at the largest message
+    one item of the inbound ring holds: half the ring, which is buffer_size plus the traffic budgeted to arrive while
+    audio is held (PlayerRole::Impl::advertised_buffer_capacity()).
+    """
+    share = buffer_size * 2 // 3
+    largest_message = max(
+        _JSON_MESSAGE_BYTES, min(share + _AEAD_TAG_BYTES, _MAX_MESSAGE_BYTES)
+    )
+    hold_seconds = -(-buffer_size // _AUDIO_STORED_BYTES_PER_SECOND)
+    bursts = hold_seconds * 1000 // _TIME_BURST_INTERVAL_MS + 2 if hold_seconds else 0
+    ring = _ring_align(
+        buffer_size
+        + hold_seconds * _STATE_BYTES_PER_SECOND
+        + bursts * _TIME_BURST_SIZE * _TIME_REPLY_STORED_BYTES
+        + 2 * _ring_item_stored_bytes(largest_message)
+    )
+    largest_item = (
+        _ring_align(ring // 2) - _RING_ITEM_HEADER_BYTES - _INBOUND_ITEM_HEADER_BYTES
+    )
+    return min(share, largest_item)
+
+
+def _smallest_buffer_size(needed: int) -> int:
+    """The smallest buffer_size whose advertised capacity holds `needed` bytes."""
+    low, high = needed, 2 * needed
+    while advertised_buffer_capacity(high) < needed:
+        high *= 2
+    while low < high:
+        middle = (low + high) // 2
+        if advertised_buffer_capacity(middle) >= needed:
+            high = middle
+        else:
+            low = middle + 1
+    return low
+
+
 def buffer_size_warnings(
     buffer_size: int, audio_formats: Iterable[tuple[str, int, int, int]]
 ) -> list[str]:
     """Warn for each advertised (codec, channels, sample_rate, bit_depth) whose MIN_BUFFER_MS of audio does not fit.
 
-    sendspin-cpp advertises two thirds of buffer_size to the server; the rest covers what each chunk costs beyond its
-    audio. Raw PCM size, so it is exact for PCM and the worst case for FLAC; Opus is far smaller and skipped.
+    Checked against advertised_buffer_capacity(). Raw PCM size, so it is exact for PCM and the worst case for FLAC;
+    Opus is far smaller and skipped.
     """
-    advertised = buffer_size * 2 // 3
+    advertised = advertised_buffer_capacity(buffer_size)
     warnings: dict[tuple[int, int, int], str] = {}
     for codec, channels, sample_rate, bit_depth in audio_formats:
         if codec == CODEC_OPUS:
@@ -310,7 +374,7 @@ def buffer_size_warnings(
         if needed > advertised:
             warnings[(sample_rate, bit_depth, channels)] = (
                 f"{CONF_BUFFER_SIZE} {buffer_size} too small for {sample_rate} Hz/{bit_depth}-bit/{channels} ch, "
-                f"needs at least {(needed * 3 + 1) // 2}; playback may stutter"
+                f"needs at least {_smallest_buffer_size(needed)}; playback may stutter"
             )
     return list(warnings.values())
 

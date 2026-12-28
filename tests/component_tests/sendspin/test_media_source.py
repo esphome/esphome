@@ -13,7 +13,12 @@ from typing import Any
 import pytest
 
 from esphome import config_validation as cv
-from esphome.components.sendspin import CONF_CODECS, _get_data, buffer_size_warnings
+from esphome.components.sendspin import (
+    CONF_CODECS,
+    _get_data,
+    advertised_buffer_capacity,
+    buffer_size_warnings,
+)
 from esphome.components.sendspin.media_source import CONFIG_SCHEMA
 from esphome.const import PlatformFramework
 from esphome.types import ConfigType
@@ -273,11 +278,26 @@ def test_invalid_formats_rejected(
             [("flac", 2, 192000, 24), ("pcm", 2, 192000, 24)],
             [
                 (
-                    "buffer_size 600000 too small for 192000 Hz/24-bit/2 ch, needs at least 864000; "
+                    "buffer_size 600000 too small for 192000 Hz/24-bit/2 ch, needs at least 915065; "
                     "playback may stutter"
                 )
             ],
             id="size_600000_at_192k_24_bit",
+        ),
+        # Two thirds is 576000, but the ring's largest item caps the advertisement at 548416
+        pytest.param(
+            864000,
+            [("pcm", 2, 192000, 24)],
+            [
+                (
+                    "buffer_size 864000 too small for 192000 Hz/24-bit/2 ch, needs at least 915065; "
+                    "playback may stutter"
+                )
+            ],
+            id="size_864000_capped_by_the_ring",
+        ),
+        pytest.param(
+            915065, [("pcm", 2, 192000, 24)], [], id="recommended_size_at_192k_24_bit"
         ),
         pytest.param(
             1000000, [("flac", 2, 192000, 24)], [], id="default_size_at_192k_24_bit"
@@ -294,8 +314,23 @@ def test_buffer_size_warnings(
     audio_formats: list[tuple[str, int, int, int]],
     expected: list[str],
 ) -> None:
-    """The two thirds of buffer_size advertised to the server must hold 500 ms of each format."""
+    """The capacity advertised to the server must hold 500 ms of each format."""
     assert buffer_size_warnings(buffer_size, audio_formats) == expected
+
+
+@pytest.mark.parametrize(
+    ("buffer_size", "expected"),
+    [
+        # Two thirds of a small buffer
+        pytest.param(300000, 200000, id="two_thirds"),
+        # Half the inbound ring sendspin-cpp derives for 864000 bytes: 1096912
+        pytest.param(864000, 548416, id="ring_item_cap"),
+        pytest.param(1000000, 623808, id="default_size"),
+    ],
+)
+def test_advertised_buffer_capacity(buffer_size: int, expected: int) -> None:
+    """What sendspin-cpp advertises: two thirds of buffer_size, capped at the inbound ring's largest item."""
+    assert advertised_buffer_capacity(buffer_size) == expected
 
 
 def test_default_channels_not_written_into_the_config(
