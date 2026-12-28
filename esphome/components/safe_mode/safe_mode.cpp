@@ -19,6 +19,9 @@
 #include <esp_ota_ops.h>
 #include <esp_system.h>
 #include <esp_image_format.h>
+#ifdef USE_OTA_PARTITIONS
+#include "esphome/components/ota/ota_backend_esp_idf.h"
+#endif
 #endif
 #endif
 
@@ -129,7 +132,12 @@ void SafeModeComponent::confirm_app_image_() {
   // for the next boot, not the running one. After an OTA update those differ:
   // the new image is already selected, and marking it valid before it has ever
   // booted would disable rollback protection for that update.
+#ifdef USE_OTA_PARTITIONS
+  // After a partition table update in this boot, esp_ota_get_running_partition() returns a freed descriptor
+  if (ota::get_running_app_partition() == esp_ota_get_boot_partition()) {
+#else
   if (esp_ota_get_running_partition() == esp_ota_get_boot_partition()) {
+#endif
     esp_ota_mark_app_valid_cancel_rollback();
   }
 #endif

@@ -1,8 +1,9 @@
+from dataclasses import dataclass, field
 import importlib
 import logging
 import pkgutil
 
-from esphome import pins
+from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import display, spi
 from esphome.components.const import (
@@ -45,6 +46,7 @@ from esphome.const import (
     CONF_ID,
     CONF_INIT_SEQUENCE,
     CONF_INVERT_COLORS,
+    CONF_MODE,
     CONF_MODEL,
     CONF_RESET_PIN,
     CONF_ROTATION,
@@ -52,6 +54,7 @@ from esphome.const import (
     CONF_TRANSFORM,
     CONF_WIDTH,
 )
+from esphome.core import CORE, ID
 from esphome.cpp_generator import MockObjClass, TemplateArguments
 from esphome.final_validate import full_config
 from esphome.types import ConfigType
@@ -99,6 +102,31 @@ for module_info in pkgutil.iter_modules(models.__path__):
     importlib.import_module(f".models.{module_info.name}", package=__package__)
 
 MODELS = DriverChip.get_models()
+
+
+def _power_mode_wake_delay(model: DriverChip) -> int:
+    """Milliseconds a panel needs after a power mode command, 0 when unverified."""
+    return model.get_default("sleep_wake_delay", 0)
+
+
+@dataclass
+class MipiSpiData:
+    power_mode_targets: list[ID] = field(default_factory=list)
+
+
+def _get_data() -> MipiSpiData:
+    return CORE.data.setdefault(DOMAIN, MipiSpiData())
+
+
+def _power_mode_targeted(config: ConfigType) -> bool:
+    """Whether anything asks this display for a power mode.
+
+    The action and the condition register into the same list, so either one on its
+    own is enough to opt the display in.
+    """
+    return any(
+        target.id == config[CONF_ID].id for target in _get_data().power_mode_targets
+    )
 
 
 DISPLAY_18BIT = "18bit"
@@ -300,8 +328,13 @@ CONFIG_SCHEMA = customise_schema
 
 
 def _final_validate(config: ConfigType) -> None:
-    global_config = full_config.get()
     model = MODELS[config[CONF_MODEL]]
+    if not _power_mode_wake_delay(model) and _power_mode_targeted(config):
+        raise cv.Invalid(
+            f"Panel power modes are not supported by {config[CONF_MODEL]}",
+            path=[CONF_MODEL],
+        )
+    global_config = full_config.get()
 
     from esphome.components.lvgl import DOMAIN as LVGL_DOMAIN
 
@@ -388,6 +421,47 @@ def get_instance(config: ConfigType) -> tuple[MockObjClass, list]:
     return MipiSpi, templateargs
 
 
+PowerMode = mipi_spi_ns.enum("PowerMode", is_class=True)
+POWER_MODES = {
+    "ON": PowerMode.POWER_MODE_ON,
+    "DISPLAY_OFF": PowerMode.POWER_MODE_OFF,
+    "SLEEP": PowerMode.POWER_MODE_SLEEP,
+}
+
+# The action and the condition take the same keys -- a display and a mode -- so
+# they share one schema and cannot drift apart.
+POWER_MODE_SCHEMA = cv.Schema(
+    {
+        cv.Required(CONF_ID): cv.use_id(MipiSpi),
+        cv.Required(CONF_MODE): cv.enum(POWER_MODES, upper=True),
+    }
+)
+
+
+def _register_power_mode_target(config: ConfigType) -> ConfigType:
+    # IDs are resolved only after the regular action/condition schemas run.
+    _get_data().power_mode_targets.append(config[CONF_ID])
+    return config
+
+
+# Both go through the target-registering schema: reading the mode registers the
+# target just like setting it does, so a config that only ever asks the question
+# still gets the panel support checked.
+POWER_MODE_TARGETED_SCHEMA = cv.All(POWER_MODE_SCHEMA, _register_power_mode_target)
+
+automation.register_apply_action(
+    "mipi_spi.set_power_mode",
+    POWER_MODE_TARGETED_SCHEMA,
+    automation.ApplyField(CONF_MODE, "set_power_mode", PowerMode),
+)
+
+automation.register_apply_condition(
+    "mipi_spi.is_power_mode",
+    POWER_MODE_TARGETED_SCHEMA,
+    automation.ApplyCall("is_power_mode({})", ((CONF_MODE, PowerMode),)),
+)
+
+
 async def to_code(config: ConfigType) -> None:
     model = MODELS[config[CONF_MODEL]]
     var_id = config[CONF_ID]
@@ -397,6 +471,12 @@ async def to_code(config: ConfigType) -> None:
     table = cg.shared_progmem_array("mipi_spi_init_sequence", cg.uint8, init_sequence)
     cg.add(var.set_init_sequence(table, len(init_sequence)))
     cg.add(var.set_model(config[CONF_MODEL]))
+    if _power_mode_targeted(config):
+        # set_power_mode()/is_power_mode() are compiled in only when an action or
+        # a condition asks for them; validation has already refused a panel that
+        # cannot do it.
+        cg.add_define("USE_MIPI_SPI_POWER_MODE")
+        cg.add(var.set_sleep_wake_delay(_power_mode_wake_delay(model)))
     for pin in config.get(CONF_ENABLE_PIN, ()):
         cg.add(register_enable_pin(var, await cg.gpio_pin_expression(pin)))
 

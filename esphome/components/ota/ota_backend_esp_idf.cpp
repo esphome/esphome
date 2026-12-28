@@ -78,8 +78,16 @@ OTAResponseTypes IDFOTABackend::begin_app_(size_t image_size) {
   esp_ota_mark_app_valid_cancel_rollback();
 #endif
 
-  this->partition_ = esp_ota_get_next_update_partition(nullptr);
-  if (this->partition_ == nullptr) {
+  // Not esp_ota_get_next_update_partition(nullptr): after a partition table update in this boot it starts
+  // from IDF's freed descriptor of the running app, could pick the running slot, and esp_ota_resume()
+  // compares against the same freed descriptor, so it would not refuse it.
+  const esp_partition_t *running = get_running_app_partition();
+  if (running == nullptr) {
+    ESP_LOGE(TAG, "Running app partition not found");
+    return OTA_RESPONSE_ERROR_NO_UPDATE_PARTITION;
+  }
+  this->partition_ = esp_ota_get_next_update_partition(running);
+  if (this->partition_ == nullptr || this->partition_->address == running->address) {
     return OTA_RESPONSE_ERROR_NO_UPDATE_PARTITION;
   }
 
