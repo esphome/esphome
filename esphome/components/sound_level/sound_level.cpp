@@ -164,12 +164,12 @@ bool SoundLevelComponent::start_() {
   this->ring_buffer_.reset();  // Reset pointer to any previous ring buffer allocation
   const size_t ring_buffer_size =
       (stream_info.ms_to_bytes(RING_BUFFER_DURATION_MS) / bytes_per_frame) * bytes_per_frame;
-  std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = ring_buffer::RingBuffer::create(ring_buffer_size);
+  std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer =
+      ring_buffer::RingBuffer::create(ring_buffer_size, bytes_per_frame);
   if (temp_ring_buffer == nullptr) {
     this->status_momentary_error(15000);
     return false;
   }
-  temp_ring_buffer->set_write_alignment(static_cast<uint8_t>(bytes_per_frame));
 
   // Zero-copy source that reads directly from the ring buffer's internal storage. Frame-aligned reads
   // ensure multi-channel frames are never split across the ring buffer's wrap boundary.

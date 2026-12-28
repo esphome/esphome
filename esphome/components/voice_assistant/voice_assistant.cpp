@@ -187,12 +187,11 @@ bool VoiceAssistant::allocate_buffers_() {
 
   if (this->audio_source_ == nullptr) {
     std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer =
-        ring_buffer::RingBuffer::create(this->ring_buffer_size_());
+        ring_buffer::RingBuffer::create(this->ring_buffer_size_(), sizeof(int16_t));
     if (temp_ring_buffer == nullptr) {
       ESP_LOGE(TAG, "Could not allocate ring buffer");
       return false;
     }
-    temp_ring_buffer->set_write_alignment(sizeof(int16_t));
     // Zero-copy source that reads directly from the ring buffer; frame-aligned to never split an int16 sample.
     this->audio_source_ = audio::RingBufferAudioSource::create(temp_ring_buffer, SEND_BUFFER_SIZE, sizeof(int16_t));
     if (this->audio_source_ == nullptr) {
@@ -205,12 +204,11 @@ bool VoiceAssistant::allocate_buffers_() {
   // Second microphone channel
   if ((this->mic_source2_ != nullptr) && (this->audio_source2_ == nullptr)) {
     std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer =
-        ring_buffer::RingBuffer::create(this->ring_buffer_size_());
+        ring_buffer::RingBuffer::create(this->ring_buffer_size_(), sizeof(int16_t));
     if (temp_ring_buffer == nullptr) {
       ESP_LOGE(TAG, "Could not allocate second ring buffer");
       return false;
     }
-    temp_ring_buffer->set_write_alignment(sizeof(int16_t));
     this->audio_source2_ = audio::RingBufferAudioSource::create(temp_ring_buffer, SEND_BUFFER_SIZE, sizeof(int16_t));
     if (this->audio_source2_ == nullptr) {
       ESP_LOGE(TAG, "Could not allocate second audio source");

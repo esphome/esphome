@@ -373,14 +373,12 @@ void ResamplerSpeaker::resample_task(void *params) {
 
     if (err == ESP_OK) {
       std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = ring_buffer::RingBuffer::create(
-          this_resampler->audio_stream_info_.ms_to_bytes(this_resampler->buffer_duration_ms_));
+          this_resampler->audio_stream_info_.ms_to_bytes(this_resampler->buffer_duration_ms_),
+          this_resampler->audio_stream_info_.frames_to_bytes(1));
 
       if (temp_ring_buffer == nullptr) {
         err = ESP_ERR_NO_MEM;
       } else {
-        // Set before play() can see the buffer; partial writes then stay whole frames
-        temp_ring_buffer->set_write_alignment(
-            static_cast<uint8_t>(this_resampler->audio_stream_info_.frames_to_bytes(1)));
         this_resampler->ring_buffer_ = temp_ring_buffer;
         resampler->add_source(this_resampler->ring_buffer_);
 

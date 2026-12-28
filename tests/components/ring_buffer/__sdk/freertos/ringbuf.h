@@ -30,14 +30,11 @@ inline std::vector<Send> sends;
 inline std::vector<TickType_t> waits;
 inline std::function<void()> on_wait;
 inline unsigned free_queries = 0;
-inline unsigned capacity_queries = 0;
 inline void reset() {
   sends.clear();
   waits.clear();
   on_wait = {};
   free_queries = 0;
-  capacity_queries = 0;
-  tick_queries = 0;
   now = 0;
 }
 }  // namespace ringbuf_test
@@ -83,10 +80,7 @@ inline void vRingbufferReturnItem(RingbufHandle_t state, void *item) {
   state->leased = 0;
 }
 // A byte buffer's largest item is its whole capacity
-inline size_t xRingbufferGetMaxItemSize(RingbufHandle_t state) {
-  ++ringbuf_test::capacity_queries;
-  return state->capacity;
-}
+inline size_t xRingbufferGetMaxItemSize(RingbufHandle_t state) { return state->capacity; }
 inline size_t xRingbufferGetCurFreeSize(RingbufHandle_t state) {
   ++ringbuf_test::free_queries;
   return state->capacity - state->used;

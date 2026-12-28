@@ -67,10 +67,10 @@ class RingBuffer {
    *
    * The provided data is written to the ring buffer. If not enough space is available,
    * the function will wait up to `ticks_to_wait` FreeRTOS ticks before writing as much as possible.
-   * With partial writes enabled, larger data is sent in chunks of at most MAX_SEND_CHUNK bytes (and at most the
+   * With partial writes enabled, the data is sent in chunks of at most MAX_SEND_CHUNK bytes (and at most the
    * capacity), because ESP-IDF copies each send with interrupts off. All chunks share the one wait; once it runs
-   * out, what fits of the current chunk is written. Chunks and that last write are whole frames of the size given
-   * to set_write_alignment(); when not even one frame fits in the buffer, nothing is written.
+   * out, what fits of the current chunk is written. Chunks and that last write are whole frames of the write alignment
+   * given to create(); when not even one frame fits in the buffer, nothing is written.
    *
    * @param data Pointer to data for writing
    * @param len Number of bytes to write
@@ -116,12 +116,18 @@ class RingBuffer {
   /// frames, so a full chunk keeps every audio frame size whole.
   static constexpr size_t MAX_SEND_CHUNK = 3840;
 
-  /// Frame size in bytes that partial writes keep whole (default 1, any byte). Audio writers count what a
-  /// partial write returns in whole frames, so a cut frame drifts their timing.
-  void set_write_alignment(uint8_t bytes) { this->write_alignment_ = bytes; }
   uint8_t get_write_alignment() const { return this->write_alignment_; }
 
-  static std::unique_ptr<RingBuffer> create(size_t len, MemoryPreference preference = MemoryPreference::EXTERNAL_FIRST);
+  /**
+   * @brief Creates a ring buffer.
+   *
+   * @param len Capacity in bytes
+   * @param write_alignment Frame size in bytes that partial writes keep whole (1 for any byte). Audio writers
+   *        count what a partial write returns in whole frames, so a cut frame drifts their timing.
+   * @param preference Which RAM to allocate the storage from first
+   */
+  static std::unique_ptr<RingBuffer> create(size_t len, uint8_t write_alignment = 1,
+                                            MemoryPreference preference = MemoryPreference::EXTERNAL_FIRST);
 
  protected:
   /// @brief Discards data from the ring buffer.
@@ -133,8 +139,6 @@ class RingBuffer {
   RingbufHandle_t handle_() const { return const_cast<StaticRingbuffer_t *>(&this->structure_); }
 
   size_t capacity_() const { return xRingbufferGetMaxItemSize(this->handle_()); }
-  /// Sends what fits of the data now, in whole frames, without waiting; returns the bytes sent.
-  size_t send_what_fits_(const uint8_t *data, size_t len);
 
   StaticRingbuffer_t structure_;
   uint8_t *storage_{nullptr};
