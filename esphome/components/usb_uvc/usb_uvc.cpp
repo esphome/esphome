@@ -6,7 +6,6 @@
 #include <cinttypes>
 
 #include <esp_heap_caps.h>
-#include <memory>
 
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
@@ -53,6 +52,13 @@ void UVCCamera::setup() {
     this->mark_failed(LOG_STR("Failed to create the frame queue"));
     return;
   }
+  // Used by the worker only; allocated once, so that connects and retries do not use the heap
+  this->formats_ = RAMAllocator<uvc_host_frame_info_t>(RAMAllocator<uvc_host_frame_info_t>::ALLOC_EXTERNAL)
+                       .allocate(MAX_LOGGED_FORMATS);
+  if (this->formats_ == nullptr) {
+    this->mark_failed(LOG_STR("Failed to allocate the format list"));
+    return;
+  }
   // Opening and closing a stream are control transfers that take up to seconds, so they run off the main loop
   if (!this->worker_.create(&UVCCamera::worker_task, "usb_uvc", WORKER_TASK_STACK_SIZE, this, WORKER_TASK_PRIORITY,
                             false)) {
@@ -70,6 +76,11 @@ void UVCCamera::setup() {
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "uvc_host_install failed: %s", esp_err_to_name(err));
     this->mark_failed(LOG_STR("Failed to install the UVC driver"));
+    // The worker only waits for a camera, and none will come
+    if (this->worker_.deallocate()) {
+      vQueueDelete(this->frame_queue_);
+      this->frame_queue_ = nullptr;
+    }
     return;
   }
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
@@ -106,7 +117,8 @@ void UVCCamera::driver_event_cb(const uvc_host_driver_event_data_t *event, void 
   // One event for each camera in the device; the worker goes through them itself
   if (event->type != UVC_HOST_DRIVER_EVENT_DEVICE_CONNECTED || event->device_connected.uvc_stream_index != 0)
     return;
-  self->connected_address_.store(event->device_connected.dev_addr);
+  const uint8_t address = event->device_connected.dev_addr;
+  self->connected_addresses_[address / 32].fetch_or(1UL << (address % 32));
   xTaskNotifyGive(self->worker_.get_handle());
 }
 
@@ -144,41 +156,44 @@ bool UVCCamera::frame_cb(const uvc_host_frame_t *frame, void *ctx) {
   return false;
 }
 
+uint8_t UVCCamera::take_connected_address_() {
+  for (size_t i = 0; i < this->connected_addresses_.size(); i++) {
+    const uint32_t bits = this->connected_addresses_[i].load();
+    if (bits == 0)
+      continue;
+    const uint8_t bit = __builtin_ctz(bits);
+    this->connected_addresses_[i].fetch_and(~(1UL << bit));
+    return i * 32 + bit;
+  }
+  return 0;
+}
+
 void UVCCamera::worker_task(void *param) {
   auto *self = static_cast<UVCCamera *>(param);
-  uint8_t retry_address = 0;
-  uint8_t attempts = 0;
   while (true) {
-    ulTaskNotifyTake(pdTRUE, retry_address != 0 ? pdMS_TO_TICKS(OPEN_RETRY_MS) : portMAX_DELAY);
     if (self->state_.load() == StreamState::STREAM_STATE_CLOSING) {
       self->close_stream_();
       self->state_.store(StreamState::STREAM_STATE_IDLE);
     }
-    if (self->state_.load() == StreamState::STREAM_STATE_IDLE) {
-      const uint8_t connected = self->connected_address_.exchange(0);
-      const uint8_t address = connected != 0 ? connected : retry_address;
-      if (address == 0)
-        continue;
-      if (self->open_stream_(address)) {
-        attempts = connected != 0 ? 1 : attempts + 1;
-        retry_address = attempts < MAX_OPEN_ATTEMPTS ? address : 0;
-      } else if (connected == 0 || self->state_.load() != StreamState::STREAM_STATE_IDLE) {
-        // Open, or gone. Another device that is not the camera leaves the next attempt in place.
-        retry_address = 0;
-      }
+    // The other cameras stay marked while one streams, and are tried when it is gone
+    uint8_t address;
+    if (self->state_.load() == StreamState::STREAM_STATE_IDLE && (address = self->take_connected_address_()) != 0) {
+      for (uint8_t attempt = 1; self->open_stream_(address) && attempt < MAX_OPEN_ATTEMPTS; attempt++)
+        vTaskDelay(pdMS_TO_TICKS(OPEN_RETRY_MS));
+      continue;
     }
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
   }
 }
 
 bool UVCCamera::log_formats_(uint8_t address, uint8_t index) {
-  auto list = std::make_unique<uvc_host_frame_info_t[]>(MAX_LOGGED_FORMATS);
   size_t size = MAX_LOGGED_FORMATS;
-  if (uvc_host_get_frame_list(address, index, reinterpret_cast<uvc_host_frame_info_t(*)[]>(list.get()), &size) !=
+  if (uvc_host_get_frame_list(address, index, reinterpret_cast<uvc_host_frame_info_t(*)[]>(this->formats_), &size) !=
       ESP_OK)
     return false;
   ESP_LOGD(TAG, "Camera %u at address %u, formats:", index, address);
   for (size_t i = 0; i < size; i++) {
-    const auto &f = list[i];
+    const auto &f = this->formats_[i];
     ESP_LOGD(TAG, "  %s %ux%u, default %.1f fps", LOG_STR_ARG(format_name(f.format)), f.h_res, f.v_res,
              f.default_interval != 0 ? 10000000.0f / static_cast<float>(f.default_interval) : 0.0f);
   }
@@ -283,7 +298,8 @@ void UVCCamera::loop() {
     // The driver does not close a stream that has a frame out
     this->frame_wanted_.store(false);
     // Asked for but not received: ask again once the camera is back. Streams keep asking by themselves.
-    this->single_requesters_ |= this->pending_requesters_ & ~this->stream_requesters_.load();
+    this->single_requesters_ |= this->pending_single_requesters_;
+    this->pending_single_requesters_ = 0;
     this->pending_requesters_ = 0;
     uvc_host_frame_t *frame;
     if (xQueueReceive(this->frame_queue_, &frame, 0) == pdTRUE)
@@ -299,6 +315,7 @@ void UVCCamera::loop() {
       this->reusable_image_->set_frame(frame, this->pending_requesters_);
       this->current_image_ = this->reusable_image_;
       this->pending_requesters_ = 0;
+      this->pending_single_requesters_ = 0;
       this->frames_published_++;
       this->bytes_published_ += frame->data_len;
       this->status_clear_warning();
@@ -321,7 +338,8 @@ void UVCCamera::loop() {
     return;
   if (now - this->last_request_ < 1000U / this->framerate_)
     return;
-  this->pending_requesters_ = this->single_requesters_.exchange(0) | this->stream_requesters_.load();
+  this->pending_single_requesters_ = this->single_requesters_.exchange(0);
+  this->pending_requesters_ = this->pending_single_requesters_ | this->stream_requesters_.load();
   this->last_request_ = now;
   this->frame_wanted_.store(true);
 }

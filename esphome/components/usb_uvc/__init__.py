@@ -1,7 +1,7 @@
 """USB webcams (USB Video Class, MJPEG) as a camera entity."""
 
 import esphome.codegen as cg
-from esphome.components import esp32, usb_host
+from esphome.components import esp32, psram, usb_host
 from esphome.components.const import (
     CONF_FRAME_BUFFER_COUNT,
     CONF_FRAMERATE,
@@ -65,6 +65,16 @@ CONFIG_SCHEMA = cv.All(
     ).extend(cv.COMPONENT_SCHEMA),
     _request_usb_resources,
 )
+
+
+def _final_validate(config: ConfigType) -> None:
+    if not psram.is_enabled():
+        raise cv.Invalid(
+            "usb_uvc needs PSRAM for its frame buffers, but psram is disabled"
+        )
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config: ConfigType) -> None:
