@@ -590,7 +590,8 @@ def _final_validate(config: ConfigType) -> None:
                 "OpenThread Border Router requires Wi-Fi 'enable_on_boot: true'."
             )
         if _get_rcp(config) is not None:
-            if full_config.get("uart") is not None:
+            # Virtual/external UART components (e.g. usb_uart) auto-load uart with an empty list
+            if full_config.get("uart"):
                 raise cv.Invalid(
                     "OpenThread RCP uses ESP-IDF's dedicated Spinel UART driver and "
                     "cannot currently be combined with the ESPHome UART component."
