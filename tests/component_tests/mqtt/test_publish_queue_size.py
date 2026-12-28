@@ -84,15 +84,15 @@ mqtt:
 
 
 @pytest.mark.parametrize(
-    ("queue", "expected"), [("  publish_queue_size: 128\n", "128"), ("", None)]
+    ("queue", "expected"), [("  publish_queue_size: 128\n", "128"), ("", "29")]
 )
 def test_define(
     generate_main: Callable[[str | Path], str],
     tmp_path: Path,
     queue: str,
-    expected: str | None,
+    expected: str,
 ) -> None:
-    """The size reaches the C++ define, and without the option there is none."""
+    """The size reaches the C++ define, and without the option it is the default."""
     path = tmp_path / "test.yaml"
     path.write_text(CONFIG.format(queue=queue))
     generate_main(path)

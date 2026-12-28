@@ -120,6 +120,9 @@ CONF_TLS = "tls"
 CONF_SSL_FINGERPRINTS = "ssl_fingerprints"
 CONF_IDF_SEND_ASYNC = "idf_send_async"
 CONF_PUBLISH_QUEUE_SIZE = "publish_queue_size"
+DEFAULT_PUBLISH_QUEUE_SIZE = 29
+# sizeof(QueuedOperation) / 4 in mqtt_operation_queue.h, which checks it
+QUEUED_OPERATION_WORDS = 3
 CONF_SUB_DEVICE_TOPICS = "sub_device_topics"
 CONF_WAIT_FOR_CONNECTION = "wait_for_connection"
 CONF_PERSIST_SUBSCRIPTIONS = "persist_subscriptions"
@@ -1046,8 +1049,15 @@ async def to_code(config):
 
     if CONF_IDF_SEND_ASYNC in config and config[CONF_IDF_SEND_ASYNC]:
         cg.add_define("USE_MQTT_IDF_ENQUEUE")
-        if (queue_size := config.get(CONF_PUBLISH_QUEUE_SIZE)) is not None:
-            cg.add_define("MQTT_PUBLISH_QUEUE_SIZE", queue_size)
+        queue_size = config.get(CONF_PUBLISH_QUEUE_SIZE, DEFAULT_PUBLISH_QUEUE_SIZE)
+        cg.add_define("MQTT_PUBLISH_QUEUE_SIZE", queue_size)
+        # The ring keeps one slot empty
+        words = (queue_size + 1) * QUEUED_OPERATION_WORDS
+        cg.add(
+            var.set_publish_queue_buffer(
+                cg.word_only_buffer(config[CONF_ID], words, psram=True)
+            )
+        )
     # end esp-idf
 
     if fingerprints := config.get(CONF_SSL_FINGERPRINTS):

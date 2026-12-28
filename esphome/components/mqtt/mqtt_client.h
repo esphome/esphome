@@ -221,6 +221,9 @@ class MQTTClientComponent final : public Component {
 #ifdef USE_ESP32
   void set_transport(MQTTTransport transport) { this->mqtt_backend_.set_transport(transport); }
   void set_ws_path(const char *path) { this->mqtt_backend_.set_ws_path(path); }
+#ifdef USE_MQTT_IDF_ENQUEUE
+  void set_publish_queue_buffer(uint32_t *buffer) { this->mqtt_backend_.set_publish_queue_buffer(buffer); }
+#endif
 #endif
   const Availability &get_availability();
 

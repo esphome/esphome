@@ -15,6 +15,7 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/lock_free_queue.h"
 #include "esphome/core/event_pool.h"
+#include "mqtt_operation_queue.h"
 #include "mqtt_subscription_fingerprint.h"
 
 namespace esphome::mqtt {
@@ -55,87 +56,12 @@ struct Event {
   }
 };
 
-enum MqttQueueTypeT : uint8_t {
-  MQTT_QUEUE_TYPE_NONE = 0,
-  MQTT_QUEUE_TYPE_SUBSCRIBE,
-  MQTT_QUEUE_TYPE_UNSUBSCRIBE,
-  MQTT_QUEUE_TYPE_PUBLISH,
-};
-
-struct QueueElement {
-  char *topic;
-  char *payload;
-  uint16_t payload_len;  // MQTT max payload is 64KiB
-  uint8_t type : 2;
-  uint8_t qos : 2;  // QoS only needs values 0-2
-  uint8_t retain : 1;
-  uint8_t reserved : 3;  // Reserved for future use
-
-  QueueElement() : topic(nullptr), payload(nullptr), payload_len(0), qos(0), retain(0), reserved(0) {}
-
-  // Helper to set topic/payload (uses RAMAllocator)
-  bool set_data(const char *topic_str, const char *payload_data, size_t len) {
-    // Check payload size limit (MQTT max is 64KiB)
-    if (len > std::numeric_limits<uint16_t>::max()) {
-      return false;
-    }
-
-    // Use RAMAllocator with default flags (tries external RAM first, falls back to internal)
-    RAMAllocator<char> allocator;
-
-    // Allocate and copy topic
-    size_t topic_len = strlen(topic_str) + 1;
-    topic = allocator.allocate(topic_len);
-    if (!topic)
-      return false;
-    memcpy(topic, topic_str, topic_len);
-
-    if (payload_data && len) {
-      payload = allocator.allocate(len);
-      if (!payload) {
-        allocator.deallocate(topic, topic_len);
-        topic = nullptr;
-        return false;
-      }
-      memcpy(payload, payload_data, len);
-      payload_len = static_cast<uint16_t>(len);
-    } else {
-      payload = nullptr;
-      payload_len = 0;
-    }
-    return true;
-  }
-
-  // Helper to release (uses RAMAllocator)
-  void release() {
-    RAMAllocator<char> allocator;
-    if (topic) {
-      allocator.deallocate(topic, strlen(topic) + 1);
-      topic = nullptr;
-    }
-    if (payload) {
-      allocator.deallocate(payload, payload_len);
-      payload = nullptr;
-    }
-    payload_len = 0;
-  }
-};
-
 class MQTTBackendESP32 final : public MQTTBackend {
  public:
   static constexpr size_t MQTT_BUFFER_SIZE = 4096;
   static constexpr size_t TASK_STACK_SIZE = 3072;
   static constexpr size_t TASK_STACK_SIZE_TLS = 4096;  // Larger stack for TLS operations
   static constexpr ssize_t TASK_PRIORITY = 5;
-#ifdef MQTT_PUBLISH_QUEUE_SIZE
-  // publish_queue_size operations can be outstanding, counting the one being sent and queued subscribes;
-  // the ring keeps one slot empty, so it is one longer.
-  // About 24 bytes a slot: a ring pointer, a pool pointer and a 12-byte QueueElement on the heap
-  // (16 bytes with allocator overhead).
-  static constexpr uint8_t MQTT_QUEUE_LENGTH = MQTT_PUBLISH_QUEUE_SIZE + 1;
-#else
-  static constexpr uint8_t MQTT_QUEUE_LENGTH = 30;
-#endif
   static constexpr uint8_t MQTT_EVENT_QUEUE_LENGTH = 32;  // Inbound events from broker
   static constexpr uint32_t EVENT_DRAIN_BUDGET_MS = 10;
   static constexpr uint8_t MQTT_EVENT_POOL_SIZE = MQTT_EVENT_QUEUE_LENGTH - 1;
@@ -243,6 +169,9 @@ class MQTTBackendESP32 final : public MQTTBackend {
 
   void loop() final;
 
+#ifdef USE_MQTT_IDF_ENQUEUE
+  void set_publish_queue_buffer(uint32_t *buffer) { this->publish_queue_.set_buffer(buffer); }
+#endif
 #ifdef USE_MQTT_TLS
   // The certificates are string literals from code generation, so only the pointers are kept
   void set_ca_certificate(const char *cert) { this->ca_certificate_ = cert; }
@@ -330,9 +259,9 @@ class MQTTBackendESP32 final : public MQTTBackend {
   const char *ws_path_{nullptr};
 #if defined(USE_MQTT_IDF_ENQUEUE)
   static void esphome_mqtt_task(void *params);
-  // Pool sized to queue capacity (SIZE-1) — see mqtt_event_pool_ comment.
-  EventPool<struct QueueElement, MQTT_QUEUE_LENGTH - 1> mqtt_outbound_pool_;
-  NotifyingLockFreeQueue<struct QueueElement, MQTT_QUEUE_LENGTH> mqtt_queue_;
+  // publish_queue_size operations, counting the one being sent and queued subscribes
+  OperationQueue<MQTT_PUBLISH_QUEUE_SIZE> publish_queue_;
+  uint16_t publish_dropped_{0};  // main loop only
   TaskHandle_t task_handle_{nullptr};
   // Only the task writes, so no atomic read-modify-write is needed
   void count_lost_subscribe_() {
