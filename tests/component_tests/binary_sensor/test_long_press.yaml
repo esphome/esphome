@@ -1,0 +1,30 @@
+---
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+
+logger:
+
+binary_sensor:
+  - platform: gpio
+    id: button_a
+    pin: GPIO32
+    on_short_click:
+      - logger.log: a short
+    on_long_press:
+      - min_length: 1500ms
+        then:
+          - logger.log: a long
+  - platform: gpio
+    id: button_b
+    pin: GPIO33
+    on_long_press:
+      - logger.log: b long
+    on_multi_click:
+      - timing:
+          - ON for at most 1s
+          - OFF for at least 0.25s
+        then:
+          - logger.log: b single

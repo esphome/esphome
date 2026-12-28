@@ -761,6 +761,11 @@ _CALLBACK_AUTOMATIONS = (
 )
 
 
+def request_client_mtu() -> None:
+    """Compile in BLEServer::get_client_mtu() and per-client ATT MTU tracking."""
+    cg.add_define("USE_ESP32_BLE_SERVER_CLIENT_MTU")
+
+
 def _uses_security(config: ConfigType) -> bool:
     """Whether the server config needs the GAP security handler."""
     if (
