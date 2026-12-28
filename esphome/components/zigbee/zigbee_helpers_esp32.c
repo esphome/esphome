@@ -11,22 +11,31 @@ ezb_err_t esphome_zb_cluster_add_or_update_attr(uint16_t cluster_id, ezb_zcl_clu
                                                 uint16_t attr_id, uint8_t attr_type, uint8_t attr_access,
                                                 void *value_p) {
   ezb_zcl_attr_desc_t attr_desc = ezb_zcl_cluster_get_attr_desc(cluster_desc, attr_id, EZB_ZCL_STD_MANUF_CODE);
+  ezb_err_t ret;
   if (attr_desc != NULL) {
-    ezb_err_t ret;
     ret = ezb_zcl_attr_desc_set_value(attr_desc, value_p);
     if (ret == EZB_ERR_NONE && attr_access > 0) {
       ret = ezb_zcl_attr_desc_set_access(attr_desc, attr_access);
     }
-    return ret;
+  } else {
+    if (attr_access > 0)
+      return ezb_zcl_cluster_desc_add_manuf_attr(cluster_desc, attr_id, attr_type, attr_access, EZB_ZCL_STD_MANUF_CODE,
+                                                 value_p);
+    ret = esphome_zb_cluster_add_attr(cluster_id, cluster_desc, attr_id, value_p);
+    if (ret != EZB_ERR_NONE) {
+      // the cluster helpers only add attributes from the ZCL definition of the cluster
+      ESP_LOGE(TAG, "Attribute 0x%04X not added to cluster 0x%04X (error %d); a custom attribute needs 'access'",
+               attr_id, cluster_id, ret);
+    } else {
+      attr_desc = ezb_zcl_cluster_get_attr_desc(cluster_desc, attr_id, EZB_ZCL_STD_MANUF_CODE);
+    }
   }
-  if (attr_access > 0)
-    return ezb_zcl_cluster_desc_add_manuf_attr(cluster_desc, attr_id, attr_type, attr_access, EZB_ZCL_STD_MANUF_CODE,
-                                               value_p);
-  ezb_err_t ret = esphome_zb_cluster_add_attr(cluster_id, cluster_desc, attr_id, value_p);
-  if (ret != EZB_ERR_NONE) {
-    // the cluster helpers only add attributes from the ZCL definition of the cluster
-    ESP_LOGE(TAG, "Attribute 0x%04X not added to cluster 0x%04X (error %d); a custom attribute needs 'access'", attr_id,
-             cluster_id, ret);
+  if (attr_desc != NULL) {
+    uint8_t type = ezb_zcl_attr_desc_get_type(attr_desc);
+    if (type != attr_type) {
+      ESP_LOGE(TAG, "Attribute 0x%04X in cluster 0x%04X has different type (0x%04X) than specified (0x%04X)", attr_id,
+               cluster_id, type, attr_type);
+    }
   }
   return ret;
 }
