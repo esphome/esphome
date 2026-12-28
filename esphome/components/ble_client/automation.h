@@ -330,17 +330,26 @@ template<typename... Ts> class BLEClientConnectAction final : public Action<Ts..
     if (this->num_running_ == 0)
       return;
     if (event == ESP_GATTC_SEARCH_CMPL_EVT) {
-      this->parent()->run_later([this]() { this->play_next_tuple_(this->var_); });
-    } else if (event == ESP_GATTC_DISCONNECT_EVT && this->node_state == espbt::ClientState::DISCONNECTING) {
-      // In any other state the event belongs to the previous link
+      this->parent()->run_later([this]() {
+        // The link may have closed before this runs
+        if (this->node_state == espbt::ClientState::ESTABLISHED)
+          this->play_next_tuple_(this->var_);
+      });
+    } else if (event == ESP_GATTC_CLOSE_EVT && this->waiting_) {
+      // Not waiting yet: on_disconnect started this run from the same event
       this->stop_complex();
     }
   }
 
   // Some failures send no event. INIT (Bluetooth disabled), DISCONNECTING and IDLE all mean no attempt is running.
   void loop() override {
-    if (this->num_running_ != 0 && this->node_state <= espbt::ClientState::IDLE)
+    if (this->num_running_ == 0)
+      return;
+    if (this->node_state <= espbt::ClientState::IDLE) {
       this->stop_complex();
+    } else {
+      this->waiting_ = true;
+    }
   }
 
   // not used since we override play_complex_
@@ -357,6 +366,7 @@ template<typename... Ts> class BLEClientConnectAction final : public Action<Ts..
         return;
     }
     this->num_running_++;
+    this->waiting_ = false;
     if (this->node_state == espbt::ClientState::ESTABLISHED) {
       this->play_next_(x...);
     } else {
@@ -368,6 +378,7 @@ template<typename... Ts> class BLEClientConnectAction final : public Action<Ts..
  private:
   BLEClient *ble_client_;
   std::tuple<Ts...> var_{};
+  bool waiting_{false};  // loop() has seen the current run
 };
 
 template<typename... Ts> class BLEClientDisconnectAction final : public Action<Ts...>, public BLEClientServicelessNode {
