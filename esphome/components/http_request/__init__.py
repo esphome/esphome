@@ -415,9 +415,7 @@ async def http_request_action_to_code(
             response_args = [response, *args]
             setter = var.set_on_response
         callback = await automation.build_trigger_callback(
-            automation.owning_args(response_args, response_conf),
-            response_conf,
-            params=response_args,
+            response_args, response_conf, params=response_args
         )
         cg.add(setter(callback))
 
