@@ -161,7 +161,7 @@ void ZigbeeLight::schedule_call_() {
 void ZigbeeLight::make_call_() {
   this->call_pending_ = false;
 #ifdef USE_LIGHT_BRIGHTNESS
-  this->next_call_.set_transition_length(100);  // Zigbee sends a new state every 100 ms
+  this->next_call_.set_transition_length_if_supported(100);  // Zigbee sends a new state every 100 ms
 #endif
   this->next_call_.set_caller_id(light::LightCallerId::LIGHT_CALLER_ID_ZIGBEE);
   this->synchronizing_from_zigbee_ = true;
@@ -254,6 +254,9 @@ void ZigbeeLight::apply_ct_(uint16_t ct) {
     this->set_attr_requested_ = true;
     return;
   }
+  auto values = this->light_state_->get_reported_values();
+  if (values.get_color_mode() == light::ColorMode::RGB && !this->next_call_.has_brightness())
+    this->next_call_.set_brightness(values.get_brightness() * values.get_color_brightness());
   this->next_call_.set_color_temperature(convert_color_temp(ct));
   this->next_call_.set_color_mode_if_supported(light::ColorMode::COLD_WARM_WHITE);
   this->next_call_.set_color_mode_if_supported(light::ColorMode::COLOR_TEMPERATURE);
