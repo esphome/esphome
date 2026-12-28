@@ -29,7 +29,6 @@ from esphome.const import (
     CONF_DISCOVER_IP,
     CONF_ENCRYPTION,
     CONF_ESPHOME,
-    CONF_KEY,
     CONF_LEVEL,
     CONF_LOG,
     CONF_LOG_TOPIC,
@@ -38,13 +37,10 @@ from esphome.const import (
     CONF_MQTT,
     CONF_NAME_ADD_MAC_SUFFIX,
     CONF_OTA,
-    CONF_PASSWORD,
     CONF_PLATFORM,
     CONF_PLATFORMIO_OPTIONS,
-    CONF_PORT,
     CONF_SUBSTITUTIONS,
     CONF_TOPIC,
-    CONF_VERSION,
     CONF_WEB_SERVER,
     CONF_WIFI,
     ENV_NOGITIGNORE,
@@ -328,7 +324,7 @@ def choose_upload_log_host(
                 # Logs can stream over a network transport via the native API
                 # or the web_server HTTP SSE feed.
                 network_logging = has_api() or has_web_server_logging()
-                # ensure IP adresses are used first
+                # ensure IP addresses are used first
                 if is_ip_address(CORE.address) and (
                     (purpose == Purpose.LOGGING and network_logging)
                     or (purpose == Purpose.UPLOADING and has_ota())
@@ -472,13 +468,20 @@ def has_api() -> bool:
 def has_ota() -> bool:
     """Check if any network OTA upload is available.
 
-    True if the config exposes either ``platform: esphome`` (native API
-    OTA) or ``platform: web_server`` (HTTP OTA). Both reach the device
-    over the same network stack, so the OTA discovery path treats them
-    interchangeably; ``upload_program`` picks the actual transport based
-    on ``--ota-platform`` and what's configured.
+    True if the config exposes ``platform: esphome`` (native API OTA),
+    ``platform: web_server`` (HTTP OTA), or a network OTA that the target
+    platform uploads to itself (nRF52 SMP over UDP). The OTA discovery path
+    treats them interchangeably; ``upload_program`` picks the actual transport.
     """
-    return has_native_ota() or has_web_server_ota()
+    return has_native_ota() or has_web_server_ota() or has_platform_network_ota()
+
+
+def has_platform_network_ota() -> bool:
+    """Check if the target platform's ``has_network_ota`` hook reports a network OTA."""
+    if (target := CORE.target_platform) is None:
+        return False
+    hook = platform_hooks.get_platform_hook(target, "has_network_ota")
+    return hook is not None and hook(CORE.config)
 
 
 def has_native_ota() -> bool:
@@ -502,13 +505,11 @@ def has_web_server_logging() -> bool:
     """Check if logs can be streamed over the web_server HTTP SSE endpoint.
 
     The ``web_server`` component exposes a ``/events`` Server-Sent Events
-    stream that carries ``event: log`` frames. This requires version 2+ (the
-    v1 UI has no ``/events`` endpoint) and the ``log`` option enabled (default).
+    stream that carries ``event: log`` frames. This requires the ``log`` option
+    enabled (default).
     """
     web_conf = CORE.config.get(CONF_WEB_SERVER)
     if web_conf is None:
-        return False
-    if web_conf.get(CONF_VERSION, 2) == 1:
         return False
     return web_conf.get(CONF_LOG, True)
 
@@ -800,6 +801,7 @@ def write_cpp(config: ConfigType) -> int:
 def generate_cpp_contents(config: ConfigType) -> None:
     from esphome import yaml_util
     from esphome.config import iter_component_configs
+    from esphome.cpp_helpers import emit_empty_slot_lists
 
     _LOGGER.info("Generating C++ source...")
 
@@ -807,6 +809,8 @@ def generate_cpp_contents(config: ConfigType) -> None:
         if component.to_code is not None:
             coro = _wrap_to_code(name, component, yaml_util)
             CORE.add_job(coro, conf)
+    # after every to_code, so it sees each slot request
+    CORE.add_job(emit_empty_slot_lists)
 
     CORE.flush_tasks()
 
@@ -869,13 +873,13 @@ def compile_program(args: ArgsProtocol, config: ConfigType) -> int:
         if rc != 0:
             return rc
 
-        # Create factory.bin, ota.bin, and firmware.elf copy
+        # Create factory.bin and ota.bin
         if not toolchain.create_factory_bin():
             # A build whose factory image could not be produced must not
             # exit 0; downloads would serve an image from an older build.
             return 1
         toolchain.create_ota_bin()
-        toolchain.create_elf_copy()
+        toolchain.check_elf()
         from esphome.build_helpers.idedata import warn_if_idedata_missing
 
         warn_if_idedata_missing(toolchain.get_idedata)
@@ -1236,6 +1240,10 @@ def upload_program(
     host = devices[0]
     port_type = get_port_type(host)
     ota_key = getattr(args, "ota_key", None)
+    if factory := getattr(args, "factory", False):
+        from esphome.cli.ota_upload import check_factory_args
+
+        check_factory_args(args)
     if ota_key and port_type in (PortType.SERIAL, PortType.BOOTSEL):
         _LOGGER.warning(
             "The presented OTA key only applies to network uploads; ignored for %s",
@@ -1260,10 +1268,6 @@ def upload_program(
     # _resolve_network_devices(). Only SERIAL and BOOTSEL are non-OTA upload paths.
     is_partition_table = getattr(args, "partition_table", False)
     is_bootloader = getattr(args, "bootloader", False)
-    if is_partition_table and is_bootloader:
-        raise EsphomeError(
-            "The options --partition-table and --bootloader can't be used together."
-        )
     option_string = "--partition-table" if is_partition_table else "--bootloader"
     if port_type in (PortType.SERIAL, PortType.BOOTSEL) and (
         is_partition_table or is_bootloader
@@ -1280,6 +1284,8 @@ def upload_program(
 
     if port_type == PortType.SERIAL:
         check_permissions(host)
+        if factory:
+            _LOGGER.info("A serial upload already flashes the complete factory image")
 
         exit_code = 1
         if CORE.is_esp32 or CORE.is_esp8266:
@@ -1300,14 +1306,20 @@ def upload_program(
     if chosen_platform == CONF_WEB_SERVER:
         if ota_key:
             raise EsphomeError(OTA_KEY_PLATFORM_ERROR)
-        if is_partition_table or is_bootloader:
+        if factory:
+            option_string = "--factory"
+        if is_partition_table or is_bootloader or factory:
             raise EsphomeError(
                 f"{option_string} is only supported with the esphome OTA platform; "
                 "the web_server OTA path can only update the firmware image."
             )
         return _upload_via_web_server(config, network_devices, _app_ota_image(args))
 
-    return _upload_via_native_api(config, network_devices, args)
+    from esphome.cli import ota_upload
+
+    if factory:
+        return ota_upload.upload_factory_image(config, network_devices, args)
+    return ota_upload.upload_via_native_api(config, network_devices, args)
 
 
 def _ota_upload_platforms(config: ConfigType) -> dict[str, None]:
@@ -1371,95 +1383,6 @@ def _app_ota_image(args: ArgsProtocol) -> Path:
     return ota_image(binary) if ota_image is not None else binary
 
 
-def _upload_via_native_api(
-    config: ConfigType, network_devices: list[str], args: ArgsProtocol
-) -> tuple[int, str | None]:
-    ota_conf = _esphome_ota_conf(config) or {}
-
-    from esphome import espota2
-    from esphome.components.noise import static_encryption_key
-
-    remote_port = int(ota_conf[CONF_PORT])
-    password = ota_conf.get(CONF_PASSWORD)
-    # Fail closed: an encryption block whose key did not resolve must never
-    # fall back to a plaintext upload
-    noise_psk = None
-    old_noise_psk = None
-    plaintext_fallback = False
-    allow_plaintext_upload = False
-    if ota_key := getattr(args, "ota_key", None):
-        # The user presents a key the device still runs instead of the
-        # configured one (a key change in progress); an explicit key never
-        # downgrades to plaintext
-        noise_psk = ota_key
-    elif (encryption_conf := ota_conf.get(CONF_ENCRYPTION)) is not None:
-        noise_psk = encryption_conf.get(CONF_KEY)
-        allow_plaintext_upload = bool(
-            encryption_conf.get(espota2.CONF_ALLOW_PLAINTEXT_UPLOAD)
-        )
-        if not noise_psk:
-            raise EsphomeError(
-                "OTA encryption is configured but no key was resolved; "
-                "set the key under 'ota: encryption:' or 'api: encryption:'"
-            )
-        # Ensure the key is a string, as required by the underlying OTA implementation.
-        # It arrives here as a SensitiveStr which aioesphomeapi rejects.
-        noise_psk = str(noise_psk)
-        if old_key := encryption_conf.get(espota2.CONF_OLD_KEY):
-            old_noise_psk = str(old_key)
-    elif api_key := static_encryption_key(config.get(CONF_API) or {}):
-        # Remove before 2027.3.0: the api key is tried, falling back to plaintext
-        noise_psk = str(api_key)
-        plaintext_fallback = True
-
-    def check_partition_access(option_string: str) -> None:
-        if not ota_conf.get("allow_partition_access"):
-            raise EsphomeError(
-                f"The option {option_string} requires 'allow_partition_access: true' on the "
-                "esphome OTA platform in the device's YAML configuration. Add it, recompile, "
-                f"flash a build with the option enabled, and then retry {option_string}."
-            )
-
-    ota_type = espota2.OTA_TYPE_UPDATE_APP
-    file = getattr(args, "file", None)
-    if getattr(args, "partition_table", False):
-        # Fail fast if the resolved ESPHome OTA config does not enable allow_partition_access.
-        # The device-side handshake also rejects this with "Device only supports app updates",
-        # but checking here surfaces the misconfiguration before opening a network connection.
-        check_partition_access("--partition-table")
-        binary = Path(file) if file is not None else CORE.partition_table_bin
-        ota_type = espota2.OTA_TYPE_UPDATE_PARTITION_TABLE
-    elif getattr(args, "bootloader", False):
-        check_partition_access("--bootloader")
-        if (
-            file is None
-            and (native := native_backend())
-            and (hint := getattr(native, "missing_image_hint", lambda: None)())
-        ):
-            raise EsphomeError(hint)
-        binary = Path(file) if file is not None else CORE.bootloader_bin
-        ota_type = espota2.OTA_TYPE_UPDATE_BOOTLOADER
-    else:
-        binary = _app_ota_image(args)
-
-    if ota_type == espota2.OTA_TYPE_UPDATE_PARTITION_TABLE:
-        _validate_partition_table_binary(binary)
-    if ota_type == espota2.OTA_TYPE_UPDATE_BOOTLOADER:
-        _validate_bootloader_binary(binary)
-
-    return espota2.run_ota(
-        network_devices,
-        remote_port,
-        password,
-        binary,
-        ota_type,
-        noise_psk,
-        plaintext_fallback=plaintext_fallback,
-        allow_plaintext_upload=allow_plaintext_upload,
-        old_noise_psk=old_noise_psk,
-    )
-
-
 def _old_key_notice(config: ConfigType) -> None:
     """After `run`, whose image was just built from this config; a plain
     `upload` may send a stale image that still carries the previous key."""
@@ -1498,82 +1421,6 @@ def _show_logs_via_web_server(config: ConfigType, network_devices: list[str]) ->
 
     port, username, password = get_web_server_connection(config)
     return web_server_logs.run_logs(network_devices, port, username, password)
-
-
-# Layout of esp_partition_info_t on flash. Each entry is 32 bytes, leading with a
-# 16-bit little-endian magic. ESP-IDF defines ESP_PARTITION_MAGIC = 0x50AA (stored as
-# bytes 0xAA, 0x50) for partition entries and ESP_PARTITION_MAGIC_MD5 = 0xEBEB for the
-# trailing checksum entry. Padding past the last entry is 0xFF. The full table is
-# exactly ESP_PARTITION_TABLE_MAX_LEN bytes.
-_PARTITION_TABLE_MAX_LEN = 0xC00
-_ESP_PARTITION_MAGIC = 0x50AA
-_ESP_PARTITION_MAGIC_MD5 = 0xEBEB
-_ESP_IMAGE_HEADER_MAGIC = 0xE9
-
-
-def _validate_partition_table_binary(binary: Path) -> None:
-    """Validate that ``binary`` looks like an ESP32 partition table image.
-
-    Catches common mistakes (wrong file, truncated build output, swapped --file path)
-    before opening a network connection so the failure mode is a clear local error
-    instead of a post-handshake device rejection.
-    """
-    try:
-        data = binary.read_bytes()
-    except OSError as err:
-        raise EsphomeError(
-            f"Cannot read partition table file '{binary}': {err}"
-        ) from err
-
-    if len(data) != _PARTITION_TABLE_MAX_LEN:
-        raise EsphomeError(
-            f"Partition table file '{binary}' has wrong size: expected "
-            f"{_PARTITION_TABLE_MAX_LEN} bytes, got {len(data)}. "
-            "Pass the partition table image (e.g. partitions.bin / partition-table.bin), "
-            "not the firmware image."
-        )
-
-    first_magic = data[0] | (data[1] << 8)
-    if first_magic != _ESP_PARTITION_MAGIC:
-        raise EsphomeError(
-            f"Partition table file '{binary}' does not start with the expected "
-            f"partition magic 0x{_ESP_PARTITION_MAGIC:04X} (got 0x{first_magic:04X}). "
-            "This file does not look like an ESP32 partition table."
-        )
-
-    # The MD5 checksum entry is required: without it the device-side
-    # esp_partition_table_verify will accept the table but the bootloader will
-    # refuse to boot from it. Scan the 32-byte entries for the MD5 magic.
-    if not any(
-        (data[off] | (data[off + 1] << 8)) == _ESP_PARTITION_MAGIC_MD5
-        for off in range(0, _PARTITION_TABLE_MAX_LEN, 32)
-    ):
-        raise EsphomeError(
-            f"Partition table file '{binary}' is missing the MD5 checksum entry. "
-            "Regenerate the partition table with gen_esp32part.py or rebuild the project."
-        )
-
-
-def _validate_bootloader_binary(binary: Path) -> None:
-    """Validate that ``binary`` looks like an ESP32 bootloader image."""
-    try:
-        data = binary.read_bytes()
-    except OSError as err:
-        raise EsphomeError(f"Cannot read bootloader file '{binary}': {err}") from err
-
-    if not data:
-        raise EsphomeError(
-            f"Bootloader file '{binary}' is empty. "
-            "This file does not look like an ESP32 bootloader."
-        )
-
-    first_magic = data[0]
-    if first_magic != _ESP_IMAGE_HEADER_MAGIC:
-        raise EsphomeError(
-            f"Bootloader file '{binary}' does not start with the expected "
-            f"image header magic 0x{_ESP_IMAGE_HEADER_MAGIC:02X} (got 0x{first_magic:02X}). "
-            "This file does not look like an ESP32 bootloader."
-        )
 
 
 def _should_subscribe_states(args: ArgsProtocol) -> bool:
@@ -1673,7 +1520,7 @@ def command_wizard(args: ArgsProtocol) -> int | None:
 
 def command_config(args: ArgsProtocol, config: ConfigType) -> int | None:
     from esphome import yaml_util
-    from esphome.config import strip_default_ids
+    from esphome.config import mark_sensitive_user_values, strip_default_ids
 
     if getattr(args, "no_defaults", False):
         user_config = getattr(config, "user_config", None)
@@ -1683,74 +1530,46 @@ def command_config(args: ArgsProtocol, config: ConfigType) -> int | None:
                 "unavailable; falling back to the validated configuration."
             )
         else:
+            if not args.show_secrets:
+                # The snapshot predates validation, so it has no cv.sensitive marks.
+                mark_sensitive_user_values(user_config, config)
             config = user_config
     elif not CORE.verbose:
         config = strip_default_ids(config)
     output = yaml_util.dump(config, args.show_secrets)
     if not args.show_secrets:
-        output = _redact_with_legacy_fallback(output)
+        output = _redact_substitutions(output)
     if not CORE.quiet:
         safe_print(output)
     _LOGGER.info("Configuration is valid!")
     return 0
 
 
-# Legacy substring redaction fallback for unmigrated schemas; removed in
-# 2026.12.0 once canonical sensitive fields are tagged. The lookahead skips
-# values that already render themselves: ``\033[8m`` (SensitiveStr wrap),
-# ``!secret`` (preserves the user-friendly tag), ``!lambda`` (multi-line
-# block; first line is structural). The fragment must either start the
-# field name or follow ``_`` so the warning names a real field; this avoids
-# false positives like ``monkey:`` matching the ``key`` fragment.
-_LEGACY_REDACTION_RE = re.compile(
-    r"(?P<key>\b(?:\w+_)?(?:password|key|psk|ssid))\: "
-    r"(?!\\033\[8m|!secret\b|!lambda\b)(?P<val>.+)"
+# Substitution keys are user-named with no schema behind them, so values in
+# the top-level ``substitutions:`` block cannot be marked with cv.sensitive.
+# Redact the secret-shaped ones by name, including punctuated keys such as
+# ``mqtt-password`` or ``wifi.password``; ``\b`` keeps ``monkey`` unmatched. The
+# lookahead skips values that already render themselves: ``\033[8m``
+# (SensitiveStr wrap), ``!secret`` and ``!lambda``.
+_SUBSTITUTION_REDACTION_RE = re.compile(
+    r"^(?P<prefix>[\s-]+[^\s:]*?\b(?:\w+_)?(?:password|key|psk|ssid)): "
+    r"(?!\\033\[8m|!secret\b|!lambda\b)(?P<val>.+)",
+    re.IGNORECASE,
 )
-_LEGACY_REDACTION_REMOVAL = "2026.12.0"
 
 
-def _redact_with_legacy_fallback(output: str) -> str:
-    unmarked: set[str] = set()
-    # Track the top-level ``substitutions:`` block. Its keys are arbitrary
-    # user-chosen names with no schema validator, so the ``cv.sensitive(...)``
-    # migration named in the warning can't be applied to them. Their values are
-    # still redacted, but emitting the (unactionable) deprecation warning would
-    # only confuse users.
+def _redact_substitutions(output: str) -> str:
     in_substitutions = False
-
     lines = output.split("\n")
     for i, line in enumerate(lines):
         # A non-indented, non-blank line is a top-level key that opens or
         # closes the substitutions block.
         if line and not line[0].isspace():
             in_substitutions = line.startswith(f"{CONF_SUBSTITUTIONS}:")
-        m = _LEGACY_REDACTION_RE.search(line)
-        if m is None:
             continue
-        key = m.group("key")
-        if not in_substitutions:
-            # Public keys (e.g. wireguard's peer_public_key) are not secret;
-            # redacting them and telling maintainers to mark them cv.sensitive
-            # would be wrong on both counts. Substitution keys are user-named
-            # with no schema behind them, so anything secret-shaped there
-            # (public or not) stays conservatively redacted.
-            if "public" in key.split("_"):
-                continue
-            unmarked.add(key)
-        lines[i] = (
-            f"{line[: m.start()]}{key}: "
-            f"\\033[8m{m.group('val')}\\033[28m{line[m.end() :]}"
-        )
-    output = "\n".join(lines)
-    for key in sorted(unmarked):
-        _LOGGER.warning(
-            "Field '%s' is being redacted by a legacy substring heuristic. "
-            "Mark this field's schema validator with cv.sensitive(...) for "
-            "deterministic redaction; the heuristic will be removed in %s.",
-            key,
-            _LEGACY_REDACTION_REMOVAL,
-        )
-    return output
+        if in_substitutions and (m := _SUBSTITUTION_REDACTION_RE.match(line)):
+            lines[i] = f"{m.group('prefix')}: \\033[8m{m.group('val')}\\033[28m"
+    return "\n".join(lines)
 
 
 def command_config_hash(args: ArgsProtocol, config: ConfigType) -> int | None:
@@ -1788,6 +1607,8 @@ def command_compile(args: ArgsProtocol, config: ConfigType) -> int | None:
 
 
 ENV_OTA_KEY = "ESPHOME_OTA_KEY"
+ENV_OTA_PASSWORD = "ESPHOME_OTA_PASSWORD"
+ENV_API_KEY = "ESPHOME_API_KEY"
 OTA_KEY_PLATFORM_ERROR = (
     f"--prompt-ota-key and {ENV_OTA_KEY} only apply to the {CONF_ESPHOME} OTA "
     "platform; to flash by serial instead, name the port with --device"
@@ -1822,21 +1643,27 @@ def _read_ota_key(args: ArgsProtocol, config: ConfigType) -> None:
     )
     if chosen == CONF_WEB_SERVER:
         raise EsphomeError(OTA_KEY_PLATFORM_ERROR)
-    from esphome.components.noise import validate_encryption_key
-    from esphome.config_validation import Invalid
-
     if serial_target:
         _LOGGER.warning(
             "The presented OTA key only applies to network uploads; ignored for %s",
             ", ".join(devices),
         )
         return
+    args.ota_key = _present_ota_key(prompt, env_key)
+
+
+def _present_ota_key(prompt: bool, env_key: str | None) -> str:
+    """The key from the prompt or from ESPHOME_OTA_KEY, refused when malformed
+    so a bad key never turns into a plaintext upload."""
+    from esphome.components.noise import validate_encryption_key
+    from esphome.config_validation import Invalid
+
     key = read_secret_line("OTA encryption key: ") if prompt else env_key
     try:
         validate_encryption_key(key)
     except Invalid as err:
         raise EsphomeError(f"Invalid OTA encryption key: {err}") from err
-    args.ota_key = key
+    return key
 
 
 def command_upload(args: ArgsProtocol, config: ConfigType) -> int | None:
@@ -1854,6 +1681,10 @@ def command_upload(args: ArgsProtocol, config: ConfigType) -> int | None:
     else:
         _LOGGER.warning("Failed to upload to %s", devices)
     return exit_code
+
+
+def _is_network_device(device: str) -> bool:
+    return device not in ("OTA", "SERIAL") and get_port_type(device) == PortType.NETWORK
 
 
 def command_discover(args: ArgsProtocol, config: ConfigType) -> int | None:
@@ -1959,6 +1790,46 @@ def command_clean_all(args: ArgsProtocol) -> int | None:
 
 def command_version(args: ArgsProtocol) -> int | None:
     safe_print(f"Version: {const.__version__}")
+    return 0
+
+
+def command_recover_yaml(args: ArgsProtocol) -> int:
+    """Download the YAML that store_yaml put on a device into a new folder."""
+    import asyncio
+
+    from esphome.api_client import async_recover_yaml
+    from esphome.components.store_yaml import (
+        SECRETS_SKELETON_HEADER,
+        UNCAPTURED_NOTE_PATH,
+        decode_stored_yaml,
+        write_recovered_files,
+    )
+
+    device = args.device
+    if not _is_network_device(device):
+        raise EsphomeError("--device must be an IP address or a hostname")
+    out_dir = Path(args.output or f"{device}-recovered")
+    if out_dir.exists() and (not out_dir.is_dir() or any(out_dir.iterdir())):
+        raise EsphomeError(
+            f"'{out_dir}' is not an empty folder; choose a new folder with --output"
+        )
+    key = args.env_api_key
+    if key is None:
+        key = read_secret_line("API encryption key (empty if the device has none): ")
+    addresses: list[str] = []
+    _add_network_device(device, addresses)
+    blob = asyncio.run(async_recover_yaml(addresses, args.api_port, key or None))
+    files = decode_stored_yaml(blob)
+    written = write_recovered_files(files, out_dir)
+    safe_print(f"Recovered {len(written)} files into {out_dir}:")
+    for path in written:
+        safe_print(f"  {path}")
+    safe_print(f"The main configuration is {written[0]}.")
+    for path, content in zip(written, files.values(), strict=True):
+        if content.startswith(SECRETS_SKELETON_HEADER.encode()):
+            safe_print(f"Fill in the values in {path} before you install it.")
+    if UNCAPTURED_NOTE_PATH in files:
+        safe_print(f"{UNCAPTURED_NOTE_PATH} lists files that were not stored.")
     return 0
 
 
@@ -2135,6 +2006,7 @@ def command_analyze_memory(args: ArgsProtocol, config: ConfigType) -> int:
     Compilation is fast if sources haven't changed (just relinking).
     """
     from esphome.analyze_memory.cli import MemoryAnalyzerCLI
+    from esphome.analyze_memory.helpers import describe_auto_ids
     from esphome.analyze_memory.ram_strings import RamStringsAnalyzer
 
     # Refuse an unsupported toolchain before paying for a full compile
@@ -2210,6 +2082,7 @@ def command_analyze_memory(args: ArgsProtocol, config: ConfigType) -> int:
         readelf_path,
         external_components,
         idedata=idedata,
+        id_labels=describe_auto_ids(config),
     )
     analyzer.analyze()
 
@@ -2238,10 +2111,22 @@ def command_analyze_memory(args: ArgsProtocol, config: ConfigType) -> int:
     return 0
 
 
+def command_rotate_key(args: ArgsProtocol, config: ConfigType) -> int | None:
+    from esphome.cli.rotate_key import command_rotate_key as run
+
+    return run(args, config)
+
+
 def command_rename(args: ArgsProtocol, config: ConfigType) -> int | None:
     from esphome.cli.rename import command_rename as run
 
     return run(args, config)
+
+
+def command_prune(args: ArgsProtocol) -> int | None:
+    from esphome.cli.prune import command_prune as run
+
+    return run(args)
 
 
 PRE_CONFIG_ACTIONS = {
@@ -2251,6 +2136,8 @@ PRE_CONFIG_ACTIONS = {
     "vscode": command_vscode,
     "update-all": command_update_all,
     "clean-all": command_clean_all,
+    "prune": command_prune,
+    "recover-yaml": command_recover_yaml,
 }
 
 POST_CONFIG_ACTIONS = {
@@ -2264,6 +2151,7 @@ POST_CONFIG_ACTIONS = {
     "clean-mqtt": command_clean_mqtt,
     "idedata": command_idedata,
     "rename": command_rename,
+    "rotate-key": command_rotate_key,
     "discover": command_discover,
     "analyze-memory": command_analyze_memory,
     "bundle": command_bundle,
@@ -2325,6 +2213,16 @@ ARGUMENT_HELP_PROMPT_OTA_KEY = (
     "a terminal; it is never taken from the command line. A calling program "
     f"can hand the key over in the {ENV_OTA_KEY} environment variable instead."
 )
+
+
+def _tcp_port(value: str) -> int:
+    try:
+        port = int(value)
+    except ValueError:
+        port = 0
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError(f"{value!r} is not a port from 1 to 65535")
+    return port
 
 
 def parse_args(argv):
@@ -2460,11 +2358,28 @@ def parse_args(argv):
 
     parser_upload = subparsers.add_parser(
         "upload",
-        help="Validate the configuration and upload the latest binary.",
+        help="Validate the configuration and upload the latest binary, upload "
+        "a prebuilt image named by --file to the device named by --device, "
+        "or with --factory upload the complete factory image over the air.",
         parents=[mqtt_options],
     )
     parser_upload.add_argument(
-        "configuration", help="Your YAML configuration file(s).", nargs="+"
+        "configuration",
+        help="Your YAML configuration file(s). Optional when --file and --device "
+        "name a prebuilt image and the device to send it to.",
+        nargs="*",
+    )
+    parser_upload.add_argument(
+        "--ota-port",
+        type=_tcp_port,
+        help="The device's OTA port, if a configuration file is not given. "
+        "Defaults to the platform's port, read from the image named by --file.",
+    )
+    parser_upload.add_argument(
+        "--ota-password",
+        help="The device's OTA password, if it has one and a configuration file "
+        f"is not given. The {ENV_OTA_PASSWORD} environment variable keeps it out "
+        "of the shell history.",
     )
     parser_upload.add_argument(
         "--device",
@@ -2491,18 +2406,26 @@ def parse_args(argv):
         ),
     )
     parser_upload.add_argument(
-        "--partition-table",
-        help="Upload as partition table (OTA).",
-        action="store_true",
-    )
-    parser_upload.add_argument(
         "--prompt-ota-key",
         action="store_true",
         help=ARGUMENT_HELP_PROMPT_OTA_KEY,
     )
-    parser_upload.add_argument(
+    upload_image_type = parser_upload.add_mutually_exclusive_group()
+    upload_image_type.add_argument(
+        "--partition-table",
+        help="Upload as partition table (OTA).",
+        action="store_true",
+    )
+    upload_image_type.add_argument(
         "--bootloader",
         help="Upload as bootloader (OTA).",
+        action="store_true",
+    )
+    upload_image_type.add_argument(
+        "--factory",
+        help="Upload the complete factory image (bootloader, partition table "
+        "and app) over the air. Requires 'allow_partition_access: true' "
+        "on the esphome OTA platform in the device's YAML configuration.",
         action="store_true",
     )
 
@@ -2603,6 +2526,25 @@ def parse_args(argv):
 
     subparsers.add_parser("version", help="Print the ESPHome version and exit.")
 
+    parser_recover_yaml = subparsers.add_parser(
+        "recover-yaml",
+        help="Download the YAML configuration stored on a device by store_yaml. "
+        f"The API encryption key is read from {ENV_API_KEY} or asked for.",
+    )
+    parser_recover_yaml.add_argument(
+        "--device", required=True, help="The device's IP address or hostname."
+    )
+    parser_recover_yaml.add_argument(
+        "--output",
+        help="New folder for the files. Defaults to <device>-recovered.",
+    )
+    parser_recover_yaml.add_argument(
+        "--api-port",
+        type=int,
+        default=6053,
+        help="The device's API port. Default: %(default)s.",
+    )
+
     parser_clean = subparsers.add_parser(
         "clean", help="Delete all temporary build files."
     )
@@ -2618,6 +2560,21 @@ def parse_args(argv):
     )
     parser_clean_all.add_argument(
         "configuration", help="Your YAML file or configuration directory.", nargs="*"
+    )
+
+    parser_prune = subparsers.add_parser(
+        "prune",
+        help="Remove what this ESPHome version no longer builds with by default: "
+        "the ESP-IDF, ESP8266 Arduino and nRF Connect SDK versions other than "
+        "the recommended ones, with the toolchains and Python environments "
+        "those do not use; what PlatformIO installed for ESP32, ESP8266 and "
+        "nRF52; other versions of the RP2 and LibreTiny platforms; and the "
+        "PlatformIO download cache.",
+    )
+    parser_prune.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="List what would be removed without removing it.",
     )
 
     # The dashboard moved to ESPHome Device Builder; the command is kept only to
@@ -2660,6 +2617,37 @@ def parse_args(argv):
         "configuration", help="Your YAML configuration file.", nargs=1
     )
     parser_rename.add_argument("name", help="The new name for the device.", type=str)
+
+    parser_rotate_key = subparsers.add_parser(
+        "rotate-key",
+        help=(
+            "Change the OTA encryption key over the air: write a new key to the "
+            "yaml, build with it, upload with the current key, confirm."
+        ),
+        parents=[mqtt_options],
+    )
+    parser_rotate_key.add_argument(
+        "configuration", help="Your YAML configuration file.", nargs=1
+    )
+    parser_rotate_key.add_argument(
+        "--device",
+        action="append",
+        help=ARGUMENT_HELP_DEVICE,
+    )
+    parser_rotate_key.add_argument(
+        "--prompt-new-key",
+        action="store_true",
+        help=(
+            "Ask for the new key instead of generating one; read without echo, "
+            "or as one line from stdin when that is not a terminal."
+        ),
+    )
+    parser_rotate_key.add_argument(
+        "-y",
+        "--yes",
+        action="store_true",
+        help="Do not ask for confirmation when the api encryption key changes too.",
+    )
 
     parser_analyze_memory = subparsers.add_parser(
         "analyze-memory",
@@ -2813,6 +2801,26 @@ def run_esphome(argv):
     # Taken out of the environment before any command runs, so no build
     # tool inherits a key a calling program handed over
     args.env_ota_key = os.environ.pop(ENV_OTA_KEY, None)
+    args.env_ota_password = os.environ.pop(ENV_OTA_PASSWORD, None)
+    args.env_api_key = os.environ.pop(ENV_API_KEY, None)
+    if args.env_api_key is not None and args.command != "recover-yaml":
+        _LOGGER.warning(
+            "%s is set but the %s command does not use it", ENV_API_KEY, args.command
+        )
+    if args.env_ota_password is not None:
+        if args.command != "upload":
+            _LOGGER.warning(
+                "%s is set but the %s command does not use it",
+                ENV_OTA_PASSWORD,
+                args.command,
+            )
+        elif args.configuration:
+            # The config's own OTA password applies
+            _LOGGER.warning(
+                "%s is set but an upload with a configuration does not use it",
+                ENV_OTA_PASSWORD,
+            )
+            args.env_ota_password = None
     if args.command in ("upload", "run"):
         # One key is one device's; several configs run in child processes
         # that would never see it
@@ -2839,6 +2847,24 @@ def run_esphome(argv):
 
     _LOGGER.info("ESPHome %s", const.__version__)
 
+    if args.command == "upload":
+        if not args.configuration:
+            try:
+                from esphome.cli.ota_upload import command_upload_without_config
+
+                return command_upload_without_config(args)
+            except EsphomeError as e:
+                _LOGGER.error(e, exc_info=args.verbose)
+                return 1
+        if args.ota_port is not None or args.ota_password is not None:
+            # The config's own OTA settings apply; quietly ignoring these
+            # would send the wrong password or port
+            _LOGGER.error(
+                "--ota-port and --ota-password only apply to an upload "
+                "without a configuration"
+            )
+            return 1
+
     # Multiple configurations: use subprocesses to avoid state leakage
     # between compilations (e.g., LVGL touchscreen state in module globals)
     if len(args.configuration) > 1:
@@ -2863,6 +2889,12 @@ def run_esphome(argv):
     # and rewrite conf_path to the extracted YAML config. The suffix check
     # stays inline so the ordinary run never imports esphome.bundle.
     if conf_path.name.lower().endswith(BUNDLE_EXTENSION):
+        if args.command == "rotate-key":
+            # The edits would land in the extracted copy, which the next run replaces
+            _LOGGER.error(
+                "rotate-key edits the yaml; run it on the source configuration"
+            )
+            return 1
         from esphome.bundle import prepare_bundle_for_compile
 
         _LOGGER.info("Extracting config bundle %s...", conf_path)
@@ -2911,8 +2943,10 @@ def run_esphome(argv):
         config = read_config(
             command_line_substitutions,
             skip_external_update=skip_external,
-            # Snapshot only needed by `esphome config --no-defaults`.
-            snapshot_user_config=getattr(args, "no_defaults", False),
+            # `esphome config --no-defaults` prints it; rotate-key edits the
+            # source lines it keeps
+            snapshot_user_config=getattr(args, "no_defaults", False)
+            or args.command == "rotate-key",
         )
         if config is None:
             return 2

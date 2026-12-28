@@ -1,0 +1,33 @@
+# Node B: two local nodes 0x20 (full odtest object set) and 0x21 on one bus, so per-node filtering needs no third
+# board. `-s bad missing|dup` makes the hub fail its setup on a bad handler, `-s overflow 8` adds entries past the
+# request_od() declaration.
+substitutions:
+  name: canopen-od-b
+  bad: none
+  overflow: "0"
+packages:
+  node: !include c3-node.yaml
+canopen:
+  - id: node_b
+    canbus_id: can_bus
+    node_id: 0x20
+    heartbeat_interval: 500ms
+    device_name: peer b
+    on_nmt_state_change:
+      - lambda: ESP_LOGI("pb", "OWN20 NMT %s t=%u", LOG_STR_ARG(canopen::nmt_state_to_string(state)), (unsigned) millis());
+  - id: node_b21
+    canbus_id: can_bus
+    node_id: 0x21
+    heartbeat_interval: 500ms
+    device_name: peer b21
+    on_nmt_state_change:
+      - lambda: ESP_LOGI("pb", "OWN21 NMT %s t=%u", LOG_STR_ARG(canopen::nmt_state_to_string(state)), (unsigned) millis());
+odtest:
+  - id: odt20
+    canopen_id: node_b
+    bad: ${bad}
+    overflow: ${overflow}
+  - id: odt21
+    canopen_id: node_b21
+    full: false
+    value_2100: 0x21212121

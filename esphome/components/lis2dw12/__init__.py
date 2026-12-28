@@ -1,9 +1,9 @@
 from esphome import automation
 import esphome.codegen as cg
+from esphome.components.const import CONF_ON_DOUBLE_TAP, CONF_ON_TAP
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_CALIBRATION,
-    CONF_ID,
     CONF_MIRROR_X,
     CONF_MIRROR_Y,
     CONF_OFFSET_X,
@@ -24,10 +24,8 @@ CONF_LIS2DW12_ID = "lis2dw12_id"
 
 CONF_MIRROR_Z = "mirror_z"
 CONF_ON_ACTIVE = "on_active"
-CONF_ON_DOUBLE_TAP = "on_double_tap"
 CONF_ON_FREEFALL = "on_freefall"
 CONF_ON_ORIENTATION = "on_orientation"
-CONF_ON_TAP = "on_tap"
 
 CONF_LOW_NOISE = "low_noise"
 CONF_FILTER_BANDWIDTH = "filter_bandwidth"
@@ -141,8 +139,7 @@ LIS2DW12_SENSOR_SCHEMA = cv.Schema(
 
 
 async def to_code_base(config: ConfigType) -> MockObj:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     cg.add(var.set_range(config[CONF_RANGE]))
     cg.add(var.set_power_mode(config[CONF_POWER_MODE]))

@@ -4,11 +4,9 @@ import esphome.config_validation as cv
 from esphome.const import CONF_TARGET, DEVICE_CLASS_OCCUPANCY
 from esphome.types import ConfigType
 
-from . import CONF_RD03D_ID, RD03DComponent
+from . import CONF_RD03D_ID, TARGET_KEYS, RD03DComponent
 
 DEPENDENCIES = ["rd03d"]
-
-MAX_TARGETS = 3
 
 CONFIG_SCHEMA = cv.Schema(
     {
@@ -18,22 +16,16 @@ CONFIG_SCHEMA = cv.Schema(
         ),
     }
 ).extend(
-    {
-        cv.Optional(f"target_{i + 1}"): binary_sensor.binary_sensor_schema(
-            device_class=DEVICE_CLASS_OCCUPANCY,
-        )
-        for i in range(MAX_TARGETS)
-    }
+    cv.indexed_keys(
+        TARGET_KEYS,
+        binary_sensor.binary_sensor_schema(device_class=DEVICE_CLASS_OCCUPANCY),
+    )
 )
 
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_RD03D_ID])
 
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
-    await binary_sensors(CONF_TARGET, hub.set_target_binary_sensor)
-
-    for i in range(MAX_TARGETS):
-        if target_config := config.get(f"target_{i + 1}"):
-            sens = await binary_sensor.new_binary_sensor(target_config)
-            cg.add(hub.set_target_binary_sensor(i, sens))
+    binary_sensors = binary_sensor.sub_binary_sensors(config, hub=hub)
+    await binary_sensors(CONF_TARGET)
+    await binary_sensors.indexed(TARGET_KEYS, prefix="target")

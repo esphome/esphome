@@ -8,7 +8,6 @@ from esphome.const import (
     CONF_FRAGMENTATION,
     CONF_FREE,
     CONF_LOOP_TIME,
-    DEVICE_CLASS_FREQUENCY,
     ENTITY_CATEGORY_DIAGNOSTIC,
     ICON_COUNTER,
     ICON_TIMER,
@@ -17,18 +16,31 @@ from esphome.const import (
     PLATFORM_RTL87XX,
     STATE_CLASS_MEASUREMENT,
     UNIT_BYTES,
-    UNIT_HERTZ,
     UNIT_MILLISECOND,
-    UNIT_PERCENT,
 )
 from esphome.types import ConfigType
 
-from . import CONF_DEBUG_ID, FILTER_SOURCE_FILES, DebugComponent  # noqa: F401  pylint: disable=unused-import
+from . import CONF_DEBUG_ID, DebugComponent
 
 DEPENDENCIES = ["debug"]
 
 CONF_MIN_FREE = "min_free"
 CONF_PSRAM = "psram"
+CONF_PSRAM_BLOCK = "psram_block"
+CONF_PSRAM_MIN_FREE = "psram_min_free"
+
+# Shared by all PSRAM sensors so their requirements and metadata stay in sync.
+PSRAM_SENSOR_SCHEMA = cv.All(
+    cv.only_on_esp32,
+    cv.requires_component(PSRAM_DOMAIN),
+    sensor.sensor_schema(
+        unit_of_measurement=UNIT_BYTES,
+        icon=ICON_COUNTER,
+        accuracy_decimals=0,
+        entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+        state_class=STATE_CLASS_MEASUREMENT,
+    ),
+)
 
 CONFIG_SCHEMA = {
     cv.GenerateID(CONF_DEBUG_ID): cv.use_id(DebugComponent),
@@ -53,11 +65,10 @@ CONFIG_SCHEMA = {
             msg="This feature is only available on ESP8266 and ESP32",
         ),
         sensor.sensor_schema(
-            unit_of_measurement=UNIT_PERCENT,
+            kind=sensor.PERCENT,
             icon=ICON_COUNTER,
             accuracy_decimals=1,
             entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-            state_class=STATE_CLASS_MEASUREMENT,
         ),
     ),
     cv.Optional(CONF_MIN_FREE): cv.All(
@@ -81,25 +92,15 @@ CONFIG_SCHEMA = {
         entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
         state_class=STATE_CLASS_MEASUREMENT,
     ),
-    cv.Optional(CONF_PSRAM): cv.All(
-        cv.only_on_esp32,
-        cv.requires_component(PSRAM_DOMAIN),
-        sensor.sensor_schema(
-            unit_of_measurement=UNIT_BYTES,
-            icon=ICON_COUNTER,
-            accuracy_decimals=0,
-            entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-            state_class=STATE_CLASS_MEASUREMENT,
-        ),
-    ),
+    cv.Optional(CONF_PSRAM): PSRAM_SENSOR_SCHEMA,
+    cv.Optional(CONF_PSRAM_BLOCK): PSRAM_SENSOR_SCHEMA,
+    cv.Optional(CONF_PSRAM_MIN_FREE): PSRAM_SENSOR_SCHEMA,
     cv.Optional(CONF_CPU_FREQUENCY): cv.All(
         sensor.sensor_schema(
-            unit_of_measurement=UNIT_HERTZ,
+            kind=sensor.FREQUENCY,
             icon="mdi:speedometer",
             accuracy_decimals=0,
-            device_class=DEVICE_CLASS_FREQUENCY,
             entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-            state_class=STATE_CLASS_MEASUREMENT,
         ),
     ),
 }
@@ -108,11 +109,14 @@ CONFIG_SCHEMA = {
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_DEBUG_ID])
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_FREE, hub.set_free_sensor)
-    await sensors(CONF_BLOCK, hub.set_block_sensor)
-    await sensors(CONF_FRAGMENTATION, hub.set_fragmentation_sensor)
-    await sensors(CONF_MIN_FREE, hub.set_min_free_sensor)
-    await sensors(CONF_LOOP_TIME, hub.set_loop_time_sensor)
-    await sensors(CONF_PSRAM, hub.set_psram_sensor)
-    await sensors(CONF_CPU_FREQUENCY, hub.set_cpu_frequency_sensor)
+    await sensor.sub_sensors(config, hub=hub).each(
+        CONF_FREE,
+        CONF_BLOCK,
+        CONF_FRAGMENTATION,
+        CONF_MIN_FREE,
+        CONF_LOOP_TIME,
+        CONF_PSRAM,
+        CONF_PSRAM_BLOCK,
+        CONF_PSRAM_MIN_FREE,
+        CONF_CPU_FREQUENCY,
+    )

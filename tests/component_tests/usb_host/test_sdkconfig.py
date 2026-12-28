@@ -1,0 +1,74 @@
+"""Tests for the usb_host sdkconfig defaults."""
+
+from collections.abc import Callable
+
+from esphome.components.esp32 import RawSdkconfigValue
+from esphome.components.esp32.const import KEY_ESP32, KEY_SDKCONFIG_OPTIONS
+from esphome.core import CORE
+
+
+def test_usb_host_uses_default_control_transfer_size(
+    generate_main: Callable[[str], str],
+) -> None:
+    """usb_host retains its existing 1024-byte default."""
+    generate_main("tests/component_tests/usb_host/usb_host.yaml")
+
+    assert (
+        CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS][
+            "CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE"
+        ]
+        == 1024
+    )
+
+
+def test_usb_host_respects_explicit_control_transfer_size(
+    generate_main: Callable[[str], str],
+) -> None:
+    """An explicit sdkconfig option takes precedence over the component default."""
+    generate_main(
+        "tests/component_tests/usb_host/usb_host_control_transfer_override.yaml"
+    )
+
+    value = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS][
+        "CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE"
+    ]
+    assert isinstance(value, RawSdkconfigValue)
+    assert value.value == "4096"
+
+
+def test_usb_host_hubs_set_port_reset_recovery(
+    generate_main: Callable[[str], str],
+) -> None:
+    """With hubs enabled, a hub port waits 100 ms after a reset."""
+    generate_main("tests/component_tests/usb_host/usb_host_hubs.yaml")
+
+    options = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
+    assert options["CONFIG_USB_HOST_HUBS_SUPPORTED"] is True
+    assert options["CONFIG_USB_HOST_EXT_PORT_RESET_RECOVERY_DELAY_MS"] == 100
+
+
+def test_usb_host_without_hubs_keeps_port_reset_recovery(
+    generate_main: Callable[[str], str],
+) -> None:
+    """Without hubs the ESP-IDF default is left alone."""
+    generate_main("tests/component_tests/usb_host/usb_host.yaml")
+
+    assert (
+        "CONFIG_USB_HOST_EXT_PORT_RESET_RECOVERY_DELAY_MS"
+        not in CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
+    )
+
+
+def test_usb_host_hubs_respect_explicit_port_reset_recovery(
+    generate_main: Callable[[str], str],
+) -> None:
+    """An explicit sdkconfig option takes precedence over the hub default."""
+    generate_main(
+        "tests/component_tests/usb_host/usb_host_hubs_reset_recovery_override.yaml"
+    )
+
+    value = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS][
+        "CONFIG_USB_HOST_EXT_PORT_RESET_RECOVERY_DELAY_MS"
+    ]
+    assert isinstance(value, RawSdkconfigValue)
+    assert value.value == "250"

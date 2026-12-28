@@ -16,7 +16,7 @@ static constexpr uint8_t NBITS_DATA = NBITS_ADDRESS + NBITS_COMMAND /*+ NBITS_CO
 /*
 ByronSX Protocol
 Each transmitted packet appears to consist of thirteen bits of PWM encoded
-data. Each bit period of aprox 1ms consists of a transmitter OFF period
+data. Each bit period of approx 1ms consists of a transmitter OFF period
 followed by a transmitter ON period. The 'on' and 'off' periods are either
 short (approx 332us) or long (664us).
 
@@ -56,7 +56,9 @@ void ByronSXProtocol::encode(RemoteTransmitData *dst, const ByronSXData &data) {
 
   out_data = data.address;
   out_data <<= NBITS_COMMAND;
-  out_data |= data.command;
+  // The command field is 4 bits. The default command 0x10 (match any command) has bit 4 set,
+  // which would otherwise land on the lowest address bit.
+  out_data |= data.command & ((1U << NBITS_COMMAND) - 1);
 
   ESP_LOGV(TAG, "Send ByronSX: out_data %03" PRIx32, out_data);
 

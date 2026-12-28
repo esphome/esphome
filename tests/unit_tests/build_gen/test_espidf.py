@@ -39,15 +39,28 @@ def _reset_core(tmp_path: Path) -> None:
 
 
 def _write_project_description(
-    tmp_path: Path, components: dict[str, str], idf_path: str = "/idf"
+    tmp_path: Path, components: dict[str, str], idf_path: Path | None = None
 ) -> None:
-    """Stub a project_description.json with the given component_name -> dir map."""
+    """Stub a project_description.json with the given component_name -> dir map.
+
+    Dirs under ``/idf/components`` are created in a temporary ESP-IDF tree.
+    """
+    idf = idf_path or tmp_path / "idf"
+    components = {
+        name: str(idf / dir_.removeprefix("/idf/"))
+        if dir_.startswith("/idf/components/")
+        else dir_
+        for name, dir_ in components.items()
+    }
+    for dir_ in components.values():
+        if Path(dir_).is_relative_to(idf):
+            Path(dir_).mkdir(parents=True, exist_ok=True)
     build_dir = tmp_path / "build"
     build_dir.mkdir(exist_ok=True)
     (build_dir / "project_description.json").write_text(
         json.dumps(
             {
-                "idf_path": idf_path,
+                "idf_path": str(idf),
                 "build_component_info": {
                     name: {"dir": dir_} for name, dir_ in components.items()
                 },
@@ -104,6 +117,23 @@ def test_get_available_components_keeps_only_idf_tree_components(
     from esphome.build_gen.espidf import get_available_components
 
     assert sorted(get_available_components()) == ["esp_lcd", "freertos"]
+
+
+def test_get_available_components_keeps_overridden_builtins(tmp_path: Path) -> None:
+    """A built-in overridden by a local path stays in the cached list."""
+    idf = tmp_path / "idf"
+    (idf / "components" / "nvs_flash").mkdir(parents=True)
+    _write_project_description(
+        tmp_path,
+        {
+            "nvs_flash": f"{tmp_path}/override/nvs_flash",
+            "my_component": f"{tmp_path}/override/my_component",
+        },
+        idf_path=idf,
+    )
+    from esphome.build_gen.espidf import get_available_components
+
+    assert get_available_components() == ["nvs_flash"]
 
 
 def test_codegen_and_configure_writes_render_the_same_cmakelists(
@@ -682,8 +712,7 @@ def test_get_component_cmakelists_quotes_link_flags() -> None:
     content = get_component_cmakelists()
     assert (
         "target_link_options(${COMPONENT_LIB} PUBLIC\n"
-        '    "-Wl,--defsym=a=1"\n'
-        '    "-Wl,--gc-sections"\n'
+        '    "-Wl,--defsym=a=1,--gc-sections"\n'
         ")"
     ) in content
 
@@ -720,18 +749,21 @@ def test_mixed_entry_routes_each_flag(entry: str) -> None:
     ) in component
 
 
-def test_split_linker_flags_keep_their_order() -> None:
-    """Linker flags from one entry stay in the order written; a group must
-    open before it closes."""
-    CORE.build_flags = {"-Wl,--start-group -Wl,-lfoo -Wl,--end-group"}
+def test_linker_groups_stay_whole() -> None:
+    """The linker flags of one entry stay in the order written, joined into
+    one -Wl, flag, so CMake does not drop the markers of a second group as
+    repeated options."""
+    CORE.build_flags = {
+        "-Wl,--start-group -Wl,-lfoo -Wl,--end-group",
+        "-Wl,--start-group -Wl,-lbar -Wl,--end-group",
+    }
     from esphome.build_gen.espidf import get_component_cmakelists
 
     content = get_component_cmakelists()
     assert (
         "target_link_options(${COMPONENT_LIB} PUBLIC\n"
-        '    "-Wl,--start-group"\n'
-        '    "-Wl,-lfoo"\n'
-        '    "-Wl,--end-group"\n'
+        '    "-Wl,--start-group,-lbar,--end-group"\n'
+        '    "-Wl,--start-group,-lfoo,--end-group"\n'
         ")"
     ) in content
 
@@ -766,29 +798,37 @@ def test_dropped_flag_warns_once_per_entry(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A flag that native ESP-IDF does not pass on is named in one warning
-    per entry, however often the project files are written."""
+    per entry, however often the project files are written. A flag holding
+    ';' is dropped too, as CMake would split it into two."""
     with (
         patch("esphome.build_gen.espidf.get_esp32_variant", return_value="ESP32"),
         patch.object(CORE, "name", "test"),
         patch.object(
             CORE,
             "build_flags",
-            {"-DFOO=1 -fno-rtti", "-DBAR=2 -fno-rtti", "-O2"},
+            {
+                "-DFOO=1 -fno-rtti",
+                "-DBAR=2 -fno-rtti",
+                "-O2",
+                "-DA=1;-O2",
+                "-std=gnu++23",
+            },
         ),
-        caplog.at_level(logging.WARNING, logger="esphome.build_gen.espidf"),
+        caplog.at_level(logging.WARNING, logger="esphome.framework_helpers"),
     ):
         from esphome.build_gen.espidf import (
             get_component_cmakelists,
             get_project_cmakelists,
         )
 
-        CORE.data.setdefault(KEY_ESP32, {}).pop("warned_build_flags", None)
         for _ in range(2):
             get_project_cmakelists(minimal=True)
             get_component_cmakelists()
 
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert warnings == [
+        "Build flag '-DA=1;-O2' is ignored: CMake splits arguments at ';'"
+    ] + [
         (
             f"Build flag '-fno-rtti' in '{entry}' is ignored: native "
             "ESP-IDF builds only pass -D, -W and -Wl, flags"
@@ -798,7 +838,11 @@ def test_dropped_flag_warns_once_per_entry(
         (
             "Build flag '-O2' is ignored: native ESP-IDF builds only pass -D, -W "
             "and -Wl, flags"
-        )
+        ),
+        (
+            "Build flag '-std=gnu++23' is ignored: native ESP-IDF builds only pass "
+            "-D, -W and -Wl, flags"
+        ),
     ]
 
 

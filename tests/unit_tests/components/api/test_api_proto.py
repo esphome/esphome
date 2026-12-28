@@ -69,9 +69,11 @@ NEW_CAPABILITY_FIELDS: dict[str, dict[str, int]] = {
         "serial_proxies": 4,
         "wizard": 5,
         "sendspin": 6,
+        "crash_report": 8,
     },
     "WizardCapabilities": {"configured": 1},
     "SendspinCapabilities": {"feature_flags": 1, "client_id": 2},
+    "CrashReportCapabilities": {"flags": 1},
     "BluetoothProxyCapabilities": {
         "feature_flags": 1,
         "mac_address": 2,
@@ -351,14 +353,14 @@ def test_capability_message_fields_keep_their_wire_numbers() -> None:
 
 def test_device_capabilities_rpc_requires_authentication() -> None:
     """The `device_capabilities` RPC must not set
-    `option (needs_authentication) = false;` (or set it to anything at all).
-    Leaving it unset makes it inherit needs_authentication = true, keeping
+    `option (needs_setup_connection) = false;` (or set it to anything at all).
+    Leaving it unset makes it inherit needs_setup_connection = true, keeping
     capability data behind authentication (and encryption, when configured).
     """
     body = _extract_rpc_body(PROTO_TEXT, "device_capabilities")
-    assert "needs_authentication" not in body, (
-        "rpc device_capabilities sets a `needs_authentication` option in "
-        "api.proto. It must stay unset so it inherits needs_authentication = "
+    assert "needs_setup_connection" not in body, (
+        "rpc device_capabilities sets a `needs_setup_connection` option in "
+        "api.proto. It must stay unset so it inherits needs_setup_connection = "
         "true; otherwise device capability data could be requested over an "
         "unauthenticated connection."
     )
@@ -442,10 +444,10 @@ def test_wizard_messages_are_compiled_out_without_a_wizard() -> None:
 
 def test_device_wizard_rpc_requires_authentication() -> None:
     """The wizard is only served on an authenticated connection, so the rpc
-    must not set `needs_authentication` and inherits the default of true.
+    must not set `needs_setup_connection` and inherits the default of true.
     """
     body = _extract_rpc_body(PROTO_TEXT, "device_wizard")
-    assert "needs_authentication" not in body
+    assert "needs_setup_connection" not in body
 
 
 def test_sendspin_pairing_token_messages_keep_their_wire_ids() -> None:
@@ -475,13 +477,59 @@ def test_sendspin_pairing_token_response_fields_keep_their_wire_numbers() -> Non
 
 def test_sendspin_pairing_token_rpc_requires_authentication() -> None:
     """The pairing token is a long-lived secret, so the rpc must not set
-    `needs_authentication` and inherits the default of true.
+    `needs_setup_connection` and inherits the default of true.
     """
     body = _extract_rpc_body(PROTO_TEXT, "sendspin_pairing_token")
-    assert "needs_authentication" not in body
+    assert "needs_setup_connection" not in body
 
 
 # ==================== Group C: advertised API version ====================
+
+
+def test_crash_report_messages_keep_their_wire_ids() -> None:
+    """Message ids are part of the wire protocol and must not change."""
+    for message, expected in (
+        ("CrashReportRequest", 163),
+        ("CrashReportResponse", 164),
+    ):
+        body = _extract_proto_message(PROTO_TEXT, message)
+        match = re.search(r"option \(id\) = (\d+);", body)
+        assert match is not None, f"{message} is missing `option (id)`"
+        assert int(match.group(1)) == expected, (
+            f"{message} has id {match.group(1)}, expected {expected}"
+        )
+
+
+def test_crash_report_response_fields_keep_their_wire_numbers() -> None:
+    """Clients decode the response purely by field number."""
+    for message, fields in (
+        (
+            "CrashReportResponse",
+            (
+                ("flags", 1),
+                ("reason", 2),
+                ("pc", 3),
+                ("cause", 4),
+                ("fault_address", 5),
+                ("build_time", 6),
+                ("crashed_core", 7),
+                ("cores", 8),
+            ),
+        ),
+        ("CrashReportCore", (("core", 1), ("backtrace", 2))),
+    ):
+        body = _extract_proto_message(PROTO_TEXT, message)
+        for field_name, number in fields:
+            line = _field_declaration_line(body, field_name)
+            assert re.search(rf"\b{field_name}\s*=\s*{number}\b", line), (
+                f"{field_name} in {message} is no longer field number {number}"
+            )
+
+
+def test_crash_report_rpc_requires_authentication() -> None:
+    """The rpc inherits the default of needs_setup_connection = true."""
+    body = _extract_rpc_body(PROTO_TEXT, "crash_report")
+    assert "needs_setup_connection" not in body
 
 
 def test_api_version_minor_is_at_least_15() -> None:

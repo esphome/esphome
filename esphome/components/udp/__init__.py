@@ -1,4 +1,4 @@
-from ipaddress import IPv4Address, IPv6Address
+from ipaddress import IPv4Address, IPv6Address, IPv6Network
 from typing import Any
 
 from esphome import automation
@@ -16,7 +16,7 @@ from esphome.components.packet_transport import (
 )
 import esphome.config_validation as cv
 from esphome.const import CONF_DATA, CONF_ID, CONF_PORT, CONF_TRIGGER_ID
-from esphome.core import ID
+from esphome.core import CORE, ID
 from esphome.cpp_generator import MockObj, TemplateArgsType
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -31,7 +31,7 @@ udp_ns = cg.esphome_ns.namespace("udp")
 UDPComponent = udp_ns.class_("UDPComponent", cg.Component)
 trigger_argname = "data"
 # Listener callback type (non-owning span from UDP component)
-listener_args = cg.std_span.template(cg.uint8.operator("const"))
+listener_args = cg.byte_span
 listener_argtype = [(listener_args, trigger_argname)]
 # Automation/trigger type (owned vector, safe for deferred actions like delay)
 trigger_args = cg.std_vector.template(cg.uint8)
@@ -42,6 +42,8 @@ CONF_LISTEN_ADDRESS = "listen_address"
 CONF_UDP_ID = "udp_id"
 CONF_LISTEN_PORT = "listen_port"
 CONF_BROADCAST_PORT = "broadcast_port"
+# The default listen address, which means listen on any address
+_LISTEN_ANY = "255.255.255.255"
 
 UDP_SCHEMA = cv.Schema(
     {
@@ -123,6 +125,18 @@ def _ipv6_addresses(config: ConfigType) -> list[IPv6Address]:
     return [addr for addr in config[CONF_ADDRESSES] if addr.version == 6]
 
 
+_UNIQUE_LOCAL = IPv6Network("fc00::/7")
+# Multicast scopes up to realm-local (3) stay inside a Thread mesh
+_MAX_MESH_MULTICAST_SCOPE = 3
+
+
+def _needs_routable_source(addr: IPv6Address) -> bool:
+    """Whether the destination is off the Thread mesh, so a mesh-local source would be rejected."""
+    if addr.is_multicast:
+        return (addr.packed[1] & 0x0F) > _MAX_MESH_MULTICAST_SCOPE
+    return not addr.is_link_local and addr not in _UNIQUE_LOCAL
+
+
 def _require_ipv6_for_ipv6_addresses(config: ConfigType) -> ConfigType:
     if _ipv6_addresses(config) or config[CONF_LISTEN_ADDRESS].version == 6:
         network.require_ipv6("udp")(config)
@@ -131,6 +145,22 @@ def _require_ipv6_for_ipv6_addresses(config: ConfigType) -> ConfigType:
 
 def _has_ipv4_address(config: ConfigType) -> bool:
     return any(addr.version == 4 for addr in config[CONF_ADDRESSES])
+
+
+def _require_ipv4_for_ipv4_addresses(config: ConfigType) -> ConfigType:
+    listen = config[CONF_LISTEN_ADDRESS]
+    # Listening on any address needs no IPv4 when IPv4 is off; an IPv4-mapped
+    # destination is sent as IPv4, so it does
+    if (
+        _has_ipv4_address(config)
+        or any(
+            addr.version == 6 and addr.ipv4_mapped is not None
+            for addr in config[CONF_ADDRESSES]
+        )
+        or (listen.version == 4 and str(listen) != _LISTEN_ANY)
+    ):
+        network.require_ipv4("udp")(config)
+    return config
 
 
 def _consume_udp_sockets(config: ConfigType) -> ConfigType:
@@ -155,9 +185,7 @@ CONFIG_SCHEMA = cv.All(
                     }
                 ),
             ),
-            cv.Optional(
-                CONF_LISTEN_ADDRESS, default="255.255.255.255"
-            ): _listen_address,
+            cv.Optional(CONF_LISTEN_ADDRESS, default=_LISTEN_ANY): _listen_address,
             cv.Optional(CONF_ADDRESSES, default=["255.255.255.255"]): cv.ensure_list(
                 _address
             ),
@@ -171,7 +199,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(RELOCATED),
     _consume_udp_sockets,
-    network.require_ipv4("udp"),
+    _require_ipv4_for_ipv4_addresses,
     _require_ipv6_for_ipv6_addresses,
 )
 
@@ -185,8 +213,7 @@ async def register_udp_client(var: MockObj, config: ConfigType) -> MockObj:
 async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_UDP")
     cg.add_global(udp_ns.using)
-    var = cg.new_Pvariable(config[CONF_ID])
-    var = await cg.register_component(var, config)
+    var = await cg.new_component(config)
     conf_port = config[CONF_PORT]
     if isinstance(conf_port, int):
         cg.add(var.set_listen_port(conf_port))
@@ -194,20 +221,33 @@ async def to_code(config: ConfigType) -> None:
     else:
         cg.add(var.set_listen_port(conf_port[CONF_LISTEN_PORT]))
         cg.add(var.set_broadcast_port(conf_port[CONF_BROADCAST_PORT]))
-    if (listen_address := str(config[CONF_LISTEN_ADDRESS])) != "255.255.255.255":
+    if (listen_address := str(config[CONF_LISTEN_ADDRESS])) != _LISTEN_ANY:
         cg.add(var.set_listen_address(listen_address))
     if ipv6_addresses := _ipv6_addresses(config):
         cg.add_define("USE_UDP_IPV6_SEND")
         cg.add(var.set_ipv6_send(any(addr.is_multicast for addr in ipv6_addresses)))
         if not _has_ipv4_address(config):
             cg.add(var.set_ipv4_send(False))
+        # Thread on Zephyr cannot pick a routable source for an unbound socket
+        if (
+            CORE.using_zephyr
+            and "openthread" in CORE.loaded_integrations
+            and any(_needs_routable_source(addr) for addr in ipv6_addresses)
+        ):
+            cg.add_define("USE_UDP_OMR_SOURCE")
+            cg.add(var.set_omr_source())
     # Shared flash table ended by nullptr, so the component stores only a pointer.
     if addresses := [str(addr) for addr in config[CONF_ADDRESSES]]:
         cg.add(
             var.set_addresses(
                 cg.shared_progmem_array(
                     "udp_addresses", cg.const_char_ptr, [*addresses, cg.nullptr]
-                )
+                ),
+                cg.static_storage(
+                    config[CONF_ID],
+                    UDPComponent.class_("SockaddrEntry"),
+                    len(addresses),
+                ),
             )
         )
     for conf in config.get(CONF_ON_RECEIVE, []):

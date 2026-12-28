@@ -5,10 +5,10 @@ import os
 import re
 import subprocess
 
-# ESPHome marks ISR code IRAM_ATTR, which on LibreTiny maps to a per-family
-# section routed into RAM-executable memory (see esphome/core/hal.h). The
-# input section name is always .sram.text; only the output section it lands
-# in differs per family.
+# ESPHome marks ISR code IRAM_ATTR, which on LibreTiny puts each function in
+# its own .sram.text.<n> input section (see esphome/components/libretiny/hal.h).
+# *(.sram.text*) routes them into RAM-executable memory; only the output
+# section they land in differs per family.
 #
 # This script is NOT loaded on BK72xx (IRAM_ATTR is a no-op there; the SDK
 # masks FIQ+IRQ around flash writes). On the remaining families:
@@ -16,12 +16,15 @@ import subprocess
 # - RTL8710B: stock linker has KEEP(*(.image2.ram.text*)) in .ram_image2.text,
 #   but ltchiptool's AmebaZ elf2bin (soc/ambz/binary.py) does NOT list
 #   .ram_image2.text in sections_ram, so code there is silently dropped from
-#   the flashed image. Inject KEEP(*(.sram.text*)) at the top of
+#   the flashed image. Inject *(.sram.text*) at the top of
 #   .ram_image2.data (which IS extracted) instead.
 # - LN882H: stock linker has no glob for ".sram.text", so we inject
-#   KEEP(*(.sram.text*)) into ".flash_copysection" (> RAM0 AT> FLASH)
+#   *(.sram.text*) into ".flash_copysection" (> RAM0 AT> FLASH)
 #   immediately after KEEP(*(.vectors)), so the vector table stays at
 #   __copysection_ram0_start (0x20000000) for correct Cortex-M4 VTOR alignment.
+#
+# No KEEP: each IRAM_ATTR function has its own input section (hal.h), so
+# --gc-sections drops the ones nothing references.
 #
 # All families also get a post-link summary showing where IRAM_ATTR landed.
 
@@ -29,9 +32,9 @@ import subprocess
 _MARKER = "/* esphome .sram.text */"
 # Strong assignments (not PROVIDE) so the symbols are always emitted in the
 # ELF; PROVIDE symbols with no references can be garbage-collected.
-_KEEP_LINE = (
+_SRAM_TEXT_LINE = (
     "    __esphome_sram_text_start = .; "
-    "KEEP(*(.sram.text*)) "
+    "*(.sram.text*) "
     "__esphome_sram_text_end = .; "
     + _MARKER + "\n"
 )
@@ -81,12 +84,12 @@ KNOWN_VARIANTS = frozenset({
 })
 
 
-def _inject_keep(host_section):
-    """Return a patcher that injects _KEEP_LINE after `host_section` match."""
+def _inject_sram_text(host_section):
+    """Return a patcher that injects _SRAM_TEXT_LINE after `host_section` match."""
     def patch(content):
         if _MARKER in content:
             return content
-        return host_section.sub(r"\1" + _KEEP_LINE, content, count=1)
+        return host_section.sub(r"\1" + _SRAM_TEXT_LINE, content, count=1)
     return patch
 
 
@@ -94,8 +97,8 @@ def _inject_keep(host_section):
 # - RTL8720C: stock linker already consumes *(.sram.text*) into .ram.code_text.
 # - BK72xx (all): SDK masks FIQ+IRQ around flash writes, IRAM_ATTR is no-op.
 _PATCHERS_BY_VARIANT = {
-    "LN882H": (_inject_keep(_LN_COPY),),
-    "RTL8710B": (_inject_keep(_AMBZ_DATA),),
+    "LN882H": (_inject_sram_text(_LN_COPY),),
+    "RTL8710B": (_inject_sram_text(_AMBZ_DATA),),
 }
 
 

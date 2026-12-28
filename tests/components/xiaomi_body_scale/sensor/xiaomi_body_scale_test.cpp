@@ -1,9 +1,7 @@
+#include "esphome/core/hal.h"
 #include "../common.h"
 
 #include <gtest/gtest.h>
-
-#include <chrono>
-#include <thread>
 
 namespace esphome::xiaomi_body_scale::testing {
 
@@ -27,6 +25,17 @@ TEST(XiaomiBodyScale, HighImpedancePacketCompletesTheMeasurement) {
   EXPECT_TRUE(h.stabilized.state);
 }
 
+TEST(XiaomiBodyScale, S400ProNoWeightMarkerIsTheHighImpedancePacket) {
+  Harness h(SCALE_PRO, KEY_PRO);
+  ASSERT_TRUE(h.scale.parse_device(advert(SCALE_PRO, PRO_PACKET_2)));
+  EXPECT_FLOAT_EQ(h.impedance_high.state, 498.0f);
+  EXPECT_FLOAT_EQ(h.profile_id.state, 1.0f);
+  // 0x7FF is not a 204.7 kg reading, and the 50 kHz impedance is left untouched
+  EXPECT_FALSE(h.weight.has_state());
+  EXPECT_FALSE(h.impedance_low.has_state());
+  EXPECT_TRUE(h.stabilized.state);
+}
+
 TEST(XiaomiBodyScale, StabilizedClearsAfterOneSecond) {
   Harness h(SCALE_A, KEY_A);
   ASSERT_TRUE(h.scale.parse_device(advert(SCALE_A, PACKET_2)));
@@ -34,7 +43,7 @@ TEST(XiaomiBodyScale, StabilizedClearsAfterOneSecond) {
   const uint32_t start = millis();
   while (h.stabilized.state && millis() - start < 2000) {
     App.scheduler.call(millis());
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    delay(10);
   }
   EXPECT_FALSE(h.stabilized.state);
   EXPECT_GE(millis() - start, 900u);

@@ -1,5 +1,3 @@
-import logging
-
 from esphome import automation
 from esphome.automation import maybe_simple_id
 import esphome.codegen as cg
@@ -21,7 +19,6 @@ from esphome.const import (
     CONF_TILT,
     CONF_TILT_COMMAND_TOPIC,
     CONF_TILT_STATE_TOPIC,
-    CONF_TRIGGER_ID,
     DEVICE_CLASS_AWNING,
     DEVICE_CLASS_BLIND,
     DEVICE_CLASS_CURTAIN,
@@ -63,8 +60,6 @@ DEVICE_CLASSES = [
 ]
 DOMAIN = "cover"
 
-_LOGGER = logging.getLogger(__name__)
-
 cover_ns = cg.esphome_ns.namespace("cover")
 
 Cover = cover_ns.class_("Cover", cg.EntityBase)
@@ -84,15 +79,6 @@ COVER_OPERATIONS = CoverOperation.options(
 )
 validate_cover_operation = cv.enum(COVER_OPERATIONS, upper=True)
 
-# Actions
-CoverOpenedTrigger = cover_ns.class_(
-    "CoverOpenedTrigger", automation.Trigger.template()
-)
-CoverClosedTrigger = cover_ns.class_(
-    "CoverClosedTrigger", automation.Trigger.template()
-)
-CoverTrigger = cover_ns.class_("CoverTrigger", automation.Trigger.template())
-
 # Cover-specific constants
 CONF_ON_CLOSED = "on_closed"
 CONF_ON_OPENED = "on_opened"
@@ -100,14 +86,31 @@ CONF_ON_OPENING = "on_opening"
 CONF_ON_CLOSING = "on_closing"
 CONF_STOP_TILT = "stop_tilt"
 
-TRIGGERS = {
-    CONF_ON_OPEN: CoverOpenedTrigger,  # Deprecated, use on_opened
-    CONF_ON_OPENED: CoverOpenedTrigger,
-    CONF_ON_CLOSED: CoverClosedTrigger,
-    CONF_ON_CLOSING: CoverTrigger.template(CoverOperation.COVER_OPERATION_CLOSING),
-    CONF_ON_OPENING: CoverTrigger.template(CoverOperation.COVER_OPERATION_OPENING),
-    CONF_ON_IDLE: CoverTrigger.template(CoverOperation.COVER_OPERATION_IDLE),
+# The cover member and value each trigger fires on entering.
+_STATE_TRIGGERS = {
+    CONF_ON_OPENED: ("position", COVER_OPEN),
+    CONF_ON_CLOSED: ("position", COVER_CLOSED),
+    CONF_ON_CLOSING: ("current_operation", CoverOperation.COVER_OPERATION_CLOSING),
+    CONF_ON_OPENING: ("current_operation", CoverOperation.COVER_OPERATION_OPENING),
+    CONF_ON_IDLE: ("current_operation", CoverOperation.COVER_OPERATION_IDLE),
 }
+
+
+def _state_automation(
+    conf_key: str, member: str, value: SafeExpType
+) -> automation.GroupedAutomation:
+    return automation.GroupedAutomation(
+        conf_key,
+        lambda cover: getattr(cover, member) == value,
+        automation.CHANGE_TRIGGER.entered,
+    )
+
+
+# Each runs once, on the publish that enters its state; a first publish counts as entering.
+_STATE_AUTOMATIONS = tuple(
+    _state_automation(conf_key, member, value)
+    for conf_key, (member, value) in _STATE_TRIGGERS.items()
+)
 
 
 _COVER_SCHEMA = (
@@ -136,14 +139,12 @@ _COVER_SCHEMA = (
             cv.Optional(CONF_TILT_STATE_TOPIC): cv.All(
                 cv.requires_component("mqtt"), cv.subscribe_topic
             ),
-            **{
-                cv.Optional(conf): automation.validate_automation(
-                    {
-                        cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(trigger_class),
-                    }
-                )
-                for conf, trigger_class in TRIGGERS.items()
-            },
+            **cv.indexed_keys(_STATE_TRIGGERS, automation.validate_automation({})),
+            # Removed in 2026.12.0 - kept to provide helpful error message
+            cv.Optional(CONF_ON_OPEN): cv.invalid(
+                "The 'on_open' trigger was removed in ESPHome 2026.12.0, "
+                "use 'on_opened' instead."
+            ),
         }
     )
 )
@@ -194,14 +195,9 @@ def cover_schema(
 async def setup_cover_core_(var: MockObj, config: ConfigType) -> None:
     setup_device_class(config)
 
-    if CONF_ON_OPEN in config:
-        _LOGGER.warning(
-            "'on_open' is deprecated, use 'on_opened'. Will be removed in 2026.8.0"
-        )
-    for trigger_conf in TRIGGERS:
-        for conf in config.get(trigger_conf, []):
-            trigger = cg.new_Pvariable(conf[CONF_TRIGGER_ID], var)
-            await automation.build_automation(trigger, [], conf)
+    await automation.build_grouped_callback_automations(
+        var, config, "add_on_state_callback", _STATE_AUTOMATIONS
+    )
 
     mqtt_ = await entity_helpers.setup_entity_integrations(var, config)
     if mqtt_ is not None:
@@ -220,7 +216,12 @@ async def setup_cover_core_(var: MockObj, config: ConfigType) -> None:
             cg.add(mqtt_.set_custom_tilt_command_topic(tilt_command_topic))
 
 
-async def register_cover(var: MockObj, config: ConfigType) -> None:
+async def register_cover(
+    var: MockObj, config: ConfigType, *, preferences: bool = True
+) -> None:
+    """Register a cover; pass preferences=False when it never calls restore_state_()."""
+    if preferences:
+        cg.add_define("USE_COVER_PREFERENCES")
     if not CORE.has_id(config[CONF_ID]):
         var = cg.Pvariable(config[CONF_ID], var)
     queue_entity_register("cover", config)
@@ -228,9 +229,11 @@ async def register_cover(var: MockObj, config: ConfigType) -> None:
     await setup_cover_core_(var, config)
 
 
-async def new_cover(config: ConfigType, *args: SafeExpType) -> MockObj:
+async def new_cover(
+    config: ConfigType, *args: SafeExpType, preferences: bool = True
+) -> MockObj:
     var = cg.new_Pvariable(config[CONF_ID], *args)
-    await register_cover(var, config)
+    await register_cover(var, config, preferences=preferences)
     return var
 
 

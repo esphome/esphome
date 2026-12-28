@@ -69,9 +69,11 @@ void ClimateIR::control(const climate::ClimateCall &call) {
   auto target_temperature = call.get_target_temperature();
   if (target_temperature.has_value())
     this->target_temperature = *target_temperature;
-  auto fan_mode = call.get_fan_mode();
-  if (fan_mode.has_value())
-    this->fan_mode = fan_mode;
+  if (call.has_custom_fan_mode()) {
+    this->set_custom_fan_mode_(call.get_custom_fan_mode());
+  } else if (call.get_fan_mode().has_value()) {
+    this->set_fan_mode_(*call.get_fan_mode());
+  }
   auto swing_mode = call.get_swing_mode();
   if (swing_mode.has_value())
     this->swing_mode = *swing_mode;
@@ -93,6 +95,21 @@ void ClimateIR::dump_config() {
                 YESNO(this->modes_.count(climate::CLIMATE_MODE_HEAT)),
                 YESNO(this->modes_.count(climate::CLIMATE_MODE_COOL)),
                 YESNO(this->modes_.count(climate::CLIMATE_MODE_HEAT_COOL)));
+}
+
+int find_ir_code_index(const IRCode *table, size_t count, uint8_t key, bool match_code) {
+  for (size_t i = 0; i < count; i++) {
+    if (progmem_read_byte(match_code ? &table[i].code : &table[i].value) == key)
+      return static_cast<int>(i);
+  }
+  return -1;
+}
+
+uint8_t lookup_ir_code(const IRCode *table, size_t count, uint8_t key, bool match_code, uint8_t fallback) {
+  const int index = find_ir_code_index(table, count, key, match_code);
+  if (index < 0)
+    return fallback;
+  return progmem_read_byte(match_code ? &table[index].value : &table[index].code);
 }
 
 }  // namespace esphome::climate_ir

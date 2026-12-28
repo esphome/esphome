@@ -113,7 +113,7 @@ async def to_code(config):
             milliseconds=SCHEDULER_DONT_RUN
         )
     await cg.register_component(var, component_config)
-    await select.register_select(var, config, options=options)
+    await select.register_select(var, config, options=options, fixed_options=True)
 
     if CONF_LAMBDA in config:
         lambda_ = await cg.process_lambda(
@@ -121,7 +121,10 @@ async def to_code(config):
         )
         cg.add(var.set_lambda(lambda_))
 
-    if CONF_SET_ACTION in config:
-        await automation.build_automation(
-            var.get_set_trigger(), [(cg.StringRef, "x")], config[CONF_SET_ACTION]
+    if (set_action := config.get(CONF_SET_ACTION)) is not None:
+        args = [(cg.StringRef, "x")]
+        cg.add(
+            var.set_set_action(
+                await automation.build_trigger_callback(args, set_action, args)
+            )
         )

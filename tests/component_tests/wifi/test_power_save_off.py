@@ -44,3 +44,27 @@ def test_call_after_wifi_codegen_raises(
 
     with pytest.raises(EsphomeError, match="before wifi generates its code"):
         wifi.force_power_save_off("too late")
+
+
+def test_forced_off_default_mode_is_dropped_silently(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The ESP32 LIGHT default is not applied, and nothing warns about a mode the user never set."""
+    wifi.force_power_save_off("the platform cannot sleep")
+
+    main_cpp = generate_main(component_config_path("esp32_idf.yaml"))
+
+    assert "set_power_save_mode(" not in main_cpp
+    assert "is not applied" not in caplog.text
+
+
+def test_default_mode_applied_without_reasons(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """Without a reason the ESP32 LIGHT default is applied as before."""
+    main_cpp = generate_main(component_config_path("esp32_idf.yaml"))
+
+    assert "set_power_save_mode(wifi::WIFI_POWER_SAVE_LIGHT)" in main_cpp

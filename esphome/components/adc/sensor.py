@@ -18,14 +18,10 @@ from esphome.config_helpers import filter_source_files_from_platform
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ATTENUATION,
-    CONF_ID,
     CONF_NUMBER,
     CONF_PIN,
     CONF_RAW,
-    DEVICE_CLASS_VOLTAGE,
     PLATFORM_NRF52,
-    STATE_CLASS_MEASUREMENT,
-    UNIT_VOLT,
     PlatformFramework,
 )
 from esphome.core import CORE
@@ -110,13 +106,7 @@ CONF_NRF_SAADC = "nrf_saadc"
 adc_dt_spec = cg.global_ns.class_("adc_dt_spec")
 
 CONFIG_SCHEMA = cv.All(
-    sensor.sensor_schema(
-        ADCSensor,
-        unit_of_measurement=UNIT_VOLT,
-        accuracy_decimals=2,
-        device_class=DEVICE_CLASS_VOLTAGE,
-        state_class=STATE_CLASS_MEASUREMENT,
-    )
+    sensor.sensor_schema(ADCSensor, kind=sensor.VOLTAGE, accuracy_decimals=2)
     .extend(
         {
             cv.Required(CONF_PIN): validate_adc_pin,
@@ -154,8 +144,7 @@ def _overlay_io_channels() -> str:
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await sensor.register_sensor(var, config)
 
     if config[CONF_PIN] == "VCC":

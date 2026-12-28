@@ -1,0 +1,134 @@
+# substitutions: name. Six touch hubs on simulated chips, rdm6300 on UART0 loopback; log over the API.
+esphome:
+  name: ${name}
+  includes:
+    - touchsim.hpp
+  on_boot:
+    - priority: 950
+      then:
+        - lambda: |-
+            id(cap)->set_i2c_bus(&touchsim::bus);
+            id(mpr)->set_i2c_bus(&touchsim::bus);
+            id(lsf)->set_i2c_bus(&touchsim::bus);
+            id(sx)->set_i2c_bus(&touchsim::bus);
+            id(bsf)->set_sdo_pin(&touchsim::sdo);
+            id(bsf)->set_scl_pin(&touchsim::scl);
+    - priority: -100
+      then:
+        - lambda: |-
+            USC0(0) |= (1 << UCLBE);
+            ESP_LOGI("sim", "UART0 loopback on");
+
+esp8266:
+  board: d1_mini
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+api:
+  reboot_timeout: 0s
+  on_client_connected:
+    - if:
+        condition:
+          lambda: return !id(started);
+        then:
+          - lambda: id(started) = true;
+          - delay: 3s
+          - script.execute: run_all
+
+ota:
+  - platform: esphome
+
+logger:
+  baud_rate: 0
+  level: DEBUG
+
+globals:
+  - id: started
+    type: bool
+    initial_value: "false"
+
+i2c:
+  sda: GPIO4
+  scl: GPIO5
+  scan: false
+
+uart:
+  id: rfid_uart
+  tx_pin: GPIO1
+  rx_pin: GPIO3
+  baud_rate: 9600
+
+rdm6300:
+  id: rdm
+  uart_id: rfid_uart
+  on_tag:
+    - lambda: 'ESP_LOGI("ev", "rdm on_tag %u", (unsigned) x);'
+
+cap1188:
+  id: cap
+  address: 0x29
+  allow_multiple_touches: true
+
+mpr121:
+  id: mpr
+  address: 0x5A
+
+ttp229_lsf:
+  id: lsf
+  address: 0x57
+
+ttp229_bsf:
+  id: bsf
+  sdo_pin: GPIO12
+  scl_pin: GPIO14
+
+sx1509:
+  id: sx
+  address: 0x3E
+  keypad:
+    key_rows: 2
+    key_columns: 2
+
+binary_sensor: !include binary_sensors.yaml
+
+script:
+  - id: rdm_send
+    parameters:
+      frame: string
+    then:
+      - uart.write:
+          id: rfid_uart
+          data: !lambda |-
+            std::vector<uint8_t> v{0x02};
+            v.insert(v.end(), frame.begin(), frame.end());
+            v.push_back(0x03);
+            return v;
+  - id: run_all
+    then:
+      - lambda: 'ESP_LOGI("sim", "START");'
+      - lambda: 'touchsim::set_state("single", 0x01, 0x001, 0x0001, 0x0001, 0, 0);'
+      - delay: 600ms
+      - lambda: 'touchsim::set_state("multi", 0x09, 0x821, 0x0101, 0x8100, 1, 1);'
+      - delay: 600ms
+      - lambda: 'touchsim::set_state("highest", 0x80, 0x800, 0x8000, 0x8000, 1, 0);'
+      - delay: 600ms
+      - lambda: 'touchsim::set_state("released", 0, 0, 0, 0, -1, -1);'
+      - delay: 600ms
+      - lambda: 'touchsim::set_state("mixed", 0x88, 0x020, 0x8100, 0x0001, 0, 1);'
+      - delay: 600ms
+      - lambda: 'touchsim::set_state("released2", 0, 0, 0, 0, -1, -1);'
+      - delay: 600ms
+      # rdm6300: card A twice, card B, a bad checksum frame
+      - script.execute: {id: rdm_send, frame: "011234567809"}
+      - delay: 600ms
+      - script.execute: {id: rdm_send, frame: "011234567809"}
+      - delay: 600ms
+      - script.execute: {id: rdm_send, frame: "01000ABCDE69"}
+      - delay: 600ms
+      - script.execute: {id: rdm_send, frame: "011234567808"}
+      - delay: 1s
+      - lambda: |-
+          ESP_LOGI("sim", "DONE i2c reads=%u writes=%u bsf_frames=%u free_heap=%u", (unsigned) touchsim::bus.reads,
+                   (unsigned) touchsim::bus.writes, (unsigned) touchsim::bsf_frames, (unsigned) ESP.getFreeHeap());

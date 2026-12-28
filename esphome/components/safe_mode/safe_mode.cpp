@@ -3,6 +3,9 @@
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
+#ifdef USE_PREFERENCE_SLOT_SEARCH
+#include "esphome/core/preferences_rtc.h"
+#endif
 #include "esphome/core/util.h"
 
 #include <cerrno>
@@ -173,8 +176,6 @@ bool SafeModeComponent::get_safe_mode_pending() {
 void SafeModeComponent::restart_in_safe_mode() {
   ESP_LOGI(TAG, "Restarting in safe mode");
   this->set_safe_mode_pending(true);
-  // Let MQTT settle a bit
-  delay(100);  // NOLINT
   App.safe_reboot();
 }
 
@@ -240,6 +241,9 @@ bool SafeModeComponent::should_enter_safe_mode(uint8_t num_attempts, uint32_t en
 #endif
 
   this->status_set_error();
+#ifdef USE_PREFERENCE_SLOT_SEARCH
+  rtc_pref_set_safe_mode(true);
+#endif
   this->set_timeout(enable_time, []() {
     ESP_LOGW(TAG, "Timeout, restarting");
     App.reboot();

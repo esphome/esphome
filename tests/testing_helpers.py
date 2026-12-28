@@ -75,11 +75,14 @@ def set_testing_manifest(domain: str, manifest: ComponentManifestOverride) -> No
     _replace_component_manifest(domain, manifest)
 
 
-def add_defines_to_code(manifest: ComponentManifestOverride, *defines: str) -> None:
+def add_defines_to_code(
+    manifest: ComponentManifestOverride, *defines: str, **valued_defines: Any
+) -> None:
     """Keep the component's real ``to_code`` and add the given defines after it.
 
     For host test and benchmark builds of code that is gated on a platform
-    define, such as loops that only exist on boards with PSRAM.
+    define, such as loops that only exist on boards with PSRAM. Keyword
+    arguments add defines with a value.
     """
     from esphome import codegen as cg
 
@@ -90,7 +93,25 @@ def add_defines_to_code(manifest: ComponentManifestOverride, *defines: str) -> N
         await original_to_code(config)
         for define in defines:
             cg.add_define(define)
+        for name, value in valued_defines.items():
+            cg.add_define(name, value)
 
     if hasattr(original_to_code, "priority"):
         to_code.priority = original_to_code.priority
     manifest.to_code = to_code
+
+
+def get_define_value(name: str) -> str | None:
+    """Rendered value of a CORE define, or None when absent.
+
+    Values are codegen expressions (IntLiteral); they are compared rendered.
+    A value-less define (e.g. USE_BK72XX_BLE) is present but renders as the
+    string "None", while an absent define returns the None object — easy to
+    conflate in assertions, so use this helper for valued defines only.
+    """
+    from esphome.core import CORE
+
+    for define in CORE.defines:
+        if define.name == name:
+            return str(define.value)
+    return None

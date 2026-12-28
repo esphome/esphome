@@ -2,6 +2,10 @@ from dataclasses import dataclass
 
 from esphome import automation
 import esphome.codegen as cg
+from esphome.components.ble_device_base.server_automation import (
+    register_server_apply_action,
+)
+from esphome.components.const import CONF_ACCEPT, CONF_ON_NUMERIC_COMPARISON_REQUEST
 from esphome.components.nrf52.framework import (
     bluetooth_west_projects,
     include_west_project,
@@ -9,13 +13,15 @@ from esphome.components.nrf52.framework import (
 from esphome.components.zephyr import zephyr_add_prj_conf
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, Framework
-from esphome.core import CORE, CoroPriority, coroutine_with_priority
+from esphome.core import CORE, CoroPriority, core_data_accessor, coroutine_with_priority
 from esphome.types import ConfigType
 
 # BLE LE Data Length Extension maximum LL PDU payload (BLE spec)
 _DLE_MAX_PDU = 251
 
 DOMAIN = "zephyr_ble_server"
+
+CONF_MAX_BONDS = "max_bonds"
 
 
 @dataclass
@@ -24,10 +30,7 @@ class _BLEServerData:
     mtu_emitted: bool = False
 
 
-def _get_data() -> _BLEServerData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = _BLEServerData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, _BLEServerData)
 
 
 @coroutine_with_priority(CoroPriority.FINAL)
@@ -54,8 +57,6 @@ def request_ble_l2cap_mtu(l2cap_mtu: int) -> None:
 zephyr_ble_server_ns = cg.esphome_ns.namespace("zephyr_ble_server")
 BLEServer = zephyr_ble_server_ns.class_("BLEServer", cg.Component)
 
-CONF_ON_NUMERIC_COMPARISON_REQUEST = "on_numeric_comparison_request"
-CONF_ACCEPT = "accept"
 
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
@@ -64,8 +65,10 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(
                 CONF_ON_NUMERIC_COMPARISON_REQUEST
             ): automation.validate_automation({}),
+            cv.Optional(CONF_MAX_BONDS): cv.int_range(min=1, max=8),
         }
     ).extend(cv.COMPONENT_SCHEMA),
+    cv.key_requires(CONF_MAX_BONDS, CONF_ON_NUMERIC_COMPARISON_REQUEST),
     cv.only_with_framework(Framework.ZEPHYR),
 )
 
@@ -94,6 +97,9 @@ async def to_code(config: ConfigType) -> None:
         zephyr_add_prj_conf("BT_SETTINGS", True)
         zephyr_add_prj_conf("BT_SMP_SC_ONLY", True)
         zephyr_add_prj_conf("BT_KEYS_OVERWRITE_OLDEST", True)
+        # A pairing attempt takes a place before it is confirmed. The extra one keeps it
+        # from removing a bond; ble_server.cpp frees it again after a new bond.
+        zephyr_add_prj_conf("BT_MAX_PAIRED", config.get(CONF_MAX_BONDS, 1) + 1)
         request_ble_l2cap_mtu(65)  # BT_SMP Kconfig default and range minimum
     # Pairing confirmation is the user's automation, so in safe mode new pairings
     # are rejected (ble_server.cpp) and only bonded hosts can connect
@@ -109,8 +115,9 @@ BLE_NUMERIC_COMPARISON_REPLY_ACTION_SCHEMA = cv.Schema(
 )
 
 
-automation.register_apply_action(
+register_server_apply_action(
     "ble_server.numeric_comparison_reply",
+    lambda: CORE.using_zephyr,
     BLE_NUMERIC_COMPARISON_REPLY_ACTION_SCHEMA,
     automation.ApplyField(CONF_ACCEPT, "numeric_comparison_reply", cg.bool_),
 )

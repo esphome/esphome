@@ -2,11 +2,13 @@
 
 #include <arpa/inet.h>
 #include <cerrno>
+#include <chrono>
 #include <csignal>
 #include <cstdint>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -78,7 +80,7 @@ class UartTcpClient : public ::testing::Test {
     this->bridge_.set_port(ntohs(addr.sin_port));
     // A zero interval lets a dropped link retry on the next pass.
     this->bridge_.set_reconnect_interval(0);
-    this->bridge_.set_connected_sensor(&this->sensor_);
+    this->bridge_.set_connected_binary_sensor(&this->sensor_);
     this->tick(0);
     this->bridge_.setup();
   }
@@ -94,10 +96,10 @@ class UartTcpClient : public ::testing::Test {
     this->now_ += elapsed_ms;
     LoopBlockingGuard dispatch{nullptr, nullptr, this->now_};
   }
-  // One main loop pass that started elapsed_ms after the previous one: select()
-  // marks readable sockets, then the component runs.
+  // One main loop pass that started elapsed_ms after the previous one.
   void pass(uint32_t elapsed_ms = 16) {
-    internal::wakeable_delay(5);
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));  // loopback needs a moment
+    internal::wakeable_delay(0);                                // marks readable sockets
     this->tick(elapsed_ms);
     this->bridge_.loop();
   }

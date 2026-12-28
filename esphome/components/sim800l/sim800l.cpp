@@ -12,6 +12,11 @@ const char ASCII_LF = 0x0A;
 
 void Sim800LComponent::update() {
   if (this->watch_dog_++ == 2) {
+    if (this->expect_ack_) {
+      ESP_LOGW(TAG, "No reply in state %d, restarting", this->state_);
+      // A reply that never came must not block the restart below
+      this->expect_ack_ = false;
+    }
     this->state_ = STATE_INIT;
     this->write(26);
     // The module may have restarted, enable DTMF detection again
@@ -84,6 +89,9 @@ void Sim800LComponent::parse_cmd_(std::string message) {
         this->call_state_ = 6;
         this->call_disconnected_callback_.call();
       }
+      // Only the final result of ATD or ATA; otherwise unsolicited, e.g. before the OK of ATH
+      if (this->state_ != STATE_DIALING2 && this->state_ != STATE_ATA_SENT)
+        return;
     } else if (message.starts_with("+DTMF:")) {
       // Unsolicited DTMF key report: "+DTMF: <key>[,<duration>]"
       size_t start = message.find_first_not_of(' ', 6);
@@ -133,11 +141,6 @@ void Sim800LComponent::parse_cmd_(std::string message) {
         if (message == "RING") {
           // Incoming call...
           this->state_ = STATE_PARSE_CLIP;
-        } else if (message == "NO CARRIER") {
-          if (this->call_state_ != 6) {
-            this->call_state_ = 6;
-            this->call_disconnected_callback_.call();
-          }
         } else if (message.starts_with("+CUSD:")) {
           // Incoming USSD MESSAGE
           this->state_ = STATE_CHECK_USSD;
@@ -200,12 +203,11 @@ void Sim800LComponent::parse_cmd_(std::string message) {
       ESP_LOGD(TAG, "Check ussd code: '%s'", message.c_str());
       if (message.starts_with("+CUSD:")) {
         this->state_ = STATE_RECEIVED_USSD;
-        this->ussd_ = "";
         size_t start = 10;
         size_t end = message.find_last_of(',');
         if (end > start) {
-          this->ussd_ = message.substr(start + 1, end - start - 2);
-          this->ussd_received_callback_.call(this->ussd_);
+          // Not stored in ussd_: send_ussd() from a listener would overwrite the text the others receive
+          this->ussd_received_callback_.call(message.substr(start + 1, end - start - 2));
         }
       }
       // Otherwise we receive another OK, we do nothing just wait polling to continuously check for SMS
@@ -468,7 +470,8 @@ void Sim800LComponent::loop() {
       this->line_reader_.log_if_overflowed(TAG);
     }
   });
-  if (state_ == STATE_INIT && this->registered_ &&
+  // While a reply is due, only update() on its interval may run the watchdog
+  if (state_ == STATE_INIT && this->registered_ && !this->expect_ack_ &&
       (this->call_state_ != 6  // A call is in progress
        || this->send_pending_ || this->dial_pending_ || this->connect_pending_ || this->disconnect_pending_)) {
     this->update();
@@ -506,8 +509,7 @@ void Sim800LComponent::disconnect() { this->disconnect_pending_ = true; }
 void Sim800LComponent::set_registered_(bool registered) {
   this->registered_ = registered;
 #ifdef USE_BINARY_SENSOR
-  if (this->registered_binary_sensor_ != nullptr)
-    this->registered_binary_sensor_->publish_state(registered);
+  PUBLISH_STATE(this->registered_binary_sensor_, registered);
 #endif
 }
 

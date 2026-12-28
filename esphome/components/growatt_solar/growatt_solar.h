@@ -74,34 +74,23 @@ class GrowattSolar final : public PollingComponent, public modbus::ModbusClientD
 
   void set_protocol_version(GrowattProtocolVersion protocol_version) { this->protocol_version_ = protocol_version; }
 
-  void set_inverter_status_sensor(sensor::Sensor *sensor) { this->inverter_status_ = sensor; }
+  SUB_SENSOR(inverter_status)
 
-  void set_grid_frequency_sensor(sensor::Sensor *sensor) { this->grid_frequency_sensor_ = sensor; }
-  void set_grid_active_power_sensor(sensor::Sensor *sensor) { this->grid_active_power_sensor_ = sensor; }
-  void set_pv_active_power_sensor(sensor::Sensor *sensor) { this->pv_active_power_sensor_ = sensor; }
+  // Grid and PV totals; the per-phase and per-string values are the indexed setters below
+  SUB_SENSOR(frequency)
+  SUB_SENSOR(active_power)
+  SUB_SENSOR(pv_active_power)
 
-  void set_today_production_sensor(sensor::Sensor *sensor) { this->today_production_ = sensor; }
-  void set_total_energy_production_sensor(sensor::Sensor *sensor) { this->total_energy_production_ = sensor; }
-  void set_inverter_module_temp_sensor(sensor::Sensor *sensor) { this->inverter_module_temp_ = sensor; }
+  SUB_SENSOR(energy_production_day)
+  SUB_SENSOR(total_energy_production)
+  SUB_SENSOR(inverter_module_temp)
 
-  void set_voltage_sensor(uint8_t phase, sensor::Sensor *voltage_sensor) {
-    this->phases_[phase].voltage_sensor_ = voltage_sensor;
-  }
-  void set_current_sensor(uint8_t phase, sensor::Sensor *current_sensor) {
-    this->phases_[phase].current_sensor_ = current_sensor;
-  }
-  void set_active_power_sensor(uint8_t phase, sensor::Sensor *active_power_sensor) {
-    this->phases_[phase].active_power_sensor_ = active_power_sensor;
-  }
-  void set_voltage_sensor_pv(uint8_t pv, sensor::Sensor *voltage_sensor) {
-    this->pvs_[pv].voltage_sensor_ = voltage_sensor;
-  }
-  void set_current_sensor_pv(uint8_t pv, sensor::Sensor *current_sensor) {
-    this->pvs_[pv].current_sensor_ = current_sensor;
-  }
-  void set_active_power_sensor_pv(uint8_t pv, sensor::Sensor *active_power_sensor) {
-    this->pvs_[pv].active_power_sensor_ = active_power_sensor;
-  }
+  SUB_SENSOR_INDEXED(voltage, phases_, voltage_sensor_)
+  SUB_SENSOR_INDEXED(current, phases_, current_sensor_)
+  SUB_SENSOR_INDEXED(active_power, phases_, active_power_sensor_)
+  SUB_SENSOR_INDEXED(pv_voltage, pvs_, voltage_sensor_)
+  SUB_SENSOR_INDEXED(pv_current, pvs_, current_sensor_)
+  SUB_SENSOR_INDEXED(pv_active_power, pvs_, active_power_sensor_)
 
  protected:
   struct GrowattPhase {
@@ -115,16 +104,6 @@ class GrowattSolar final : public PollingComponent, public modbus::ModbusClientD
     sensor::Sensor *active_power_sensor_{nullptr};
   } pvs_[2];
 
-  sensor::Sensor *inverter_status_{nullptr};
-
-  sensor::Sensor *grid_frequency_sensor_{nullptr};
-  sensor::Sensor *grid_active_power_sensor_{nullptr};
-
-  sensor::Sensor *pv_active_power_sensor_{nullptr};
-
-  sensor::Sensor *today_production_{nullptr};
-  sensor::Sensor *total_energy_production_{nullptr};
-  sensor::Sensor *inverter_module_temp_{nullptr};
   GrowattProtocolVersion protocol_version_;
 };
 

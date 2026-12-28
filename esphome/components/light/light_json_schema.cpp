@@ -20,8 +20,8 @@ static ProgmemStr get_color_mode_json_str(ColorMode mode) {
   unsigned bit = ColorModeBitPolicy::to_bit(mode);
   if (bit == 0)
     return nullptr;
-  // bit is 1-9 for valid modes, so bit-1 is always valid (0-8). LAST_INDEX fallback never used.
-  return ColorModeStrings::get_progmem_str(bit - 1, ColorModeStrings::LAST_INDEX);
+  // bit is 1-9 for valid modes, so bit-1 is always valid (0-8)
+  return ColorModeStrings::get_progmem_str(bit - 1);
 }
 
 void LightJSONSchema::dump_json(LightState &state, JsonObject root) {
@@ -41,7 +41,7 @@ void LightJSONSchema::dump_json(LightState &state, JsonObject root) {
   }
 
   if (color_mode & ColorCapability::ON_OFF)
-    root[ESPHOME_F("state")] = (values.get_state() != 0.0f) ? "ON" : "OFF";
+    root[ESPHOME_F("state")] = (values.get_state() != 0.0f) ? ESPHOME_F("ON") : ESPHOME_F("OFF");
   if (color_mode & ColorCapability::BRIGHTNESS)
     root[ESPHOME_F("brightness")] = to_uint8_scale(values.get_brightness());
 

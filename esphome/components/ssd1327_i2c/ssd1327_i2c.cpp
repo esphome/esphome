@@ -9,17 +9,15 @@ void I2CSSD1327::setup() {
   this->init_reset_();
 
   auto err = this->write(nullptr, 0);
-  if (err != i2c::ERROR_OK) {
-    this->mark_failed(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
+  if (!this->setup_check(err == i2c::ERROR_OK))
     return;
-  }
 
   SSD1327::setup();
 }
 void I2CSSD1327::dump_config() {
   LOG_DISPLAY("", "I2C SSD1327", this);
   LOG_I2C_DEVICE(this);
-  ESP_LOGCONFIG(TAG, "  Model: %s", this->model_str_());
+  ESP_LOGCONFIG(TAG, "  Model: %s", LOG_STR_ARG(this->model_str_()));
   LOG_PIN("  Reset Pin: ", this->reset_pin_);
   LOG_UPDATE_INTERVAL(this);
 }

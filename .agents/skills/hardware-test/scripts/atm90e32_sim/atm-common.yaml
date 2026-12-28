@@ -1,0 +1,191 @@
+# Package: three atm90e32 hubs on a fake ATM90E32 (atmsim.hpp), scenarios in atmrun.hpp. No Wi-Fi. The platform
+# wrappers (atm32.yaml, atm66.yaml) set the platform and the pad substitutions; the bus and CS pads are never driven.
+# Judge from the serial log (COUNT, MALLOC, TS, SN lines, ALLDONE at the end).
+esphome:
+  name: ${name}
+  includes: [atmsim.hpp, atmrun.hpp]
+  platformio_options:
+    build_flags: -Wl,--wrap=malloc
+  on_boot:
+    - priority: 1001
+      then:
+        - lambda: |-
+            atmsim::install(id(spibus));
+            static atmsim::CsPin cs0("fakecs0"), cs1("fakecs1"), cs2("fakecs2");
+            id(hub0)->set_cs_pin(&cs0);
+            id(hub1)->set_cs_pin(&cs1);
+            id(hub2)->set_cs_pin(&cs2);
+logger:
+  level: DEBUG
+  tx_buffer_size: 1024
+  logs:
+    sensor: INFO
+spi:
+  id: spibus
+  interface: software
+  clk_pin: ${clk}
+  mosi_pin: ${mosi}
+  miso_pin: ${miso}
+interval:
+  - interval: 100ms
+    then:
+      - lambda: |-
+          static atm90e32::ATM90E32Component *const hubs[3] = {id(hub0), id(hub1), id(hub2)};
+          atmrun::tick(hubs);
+sensor:
+  - platform: atm90e32
+    id: hub0
+    cs_pin: ${cs0}
+    line_frequency: 60Hz
+    update_interval: never
+    thresholds:
+      current_peak: 30A
+    phase_a:
+      voltage:
+        name: h0a voltage
+      current:
+        name: h0a current
+      power:
+        name: h0a power
+    phase_b:
+      voltage:
+        name: h0b voltage
+      current:
+        name: h0b current
+      power:
+        name: h0b power
+    phase_c:
+      voltage:
+        name: h0c voltage
+      current:
+        name: h0c current
+      power:
+        name: h0c power
+    frequency:
+      name: h0 freq
+  - platform: atm90e32
+    id: hub1
+    cs_pin: ${cs1}
+    line_frequency: 60Hz
+    update_interval: never
+    thresholds:
+      current_peak: 30A
+    phase_a:
+      voltage:
+        name: h1a voltage
+      current:
+        name: h1a current
+      power:
+        name: h1a power
+    phase_b:
+      voltage:
+        name: h1b voltage
+      current:
+        name: h1b current
+      power:
+        name: h1b power
+    phase_c:
+      voltage:
+        name: h1c voltage
+      current:
+        name: h1c current
+      power:
+        name: h1c power
+    frequency:
+      name: h1 freq
+  - platform: atm90e32
+    id: hub2
+    cs_pin: ${cs2}
+    line_frequency: 60Hz
+    update_interval: never
+    thresholds:
+      current_peak: 30A
+    phase_a:
+      voltage:
+        name: h2a voltage
+      current:
+        name: h2a current
+      power:
+        name: h2a power
+      reactive_power:
+        name: h2a reactive_power
+      apparent_power:
+        name: h2a apparent_power
+      power_factor:
+        name: h2a power_factor
+      forward_active_energy:
+        name: h2a forward_active_energy
+      reverse_active_energy:
+        name: h2a reverse_active_energy
+      phase_angle:
+        name: h2a phase_angle
+      harmonic_power:
+        name: h2a harmonic_power
+      peak_current:
+        name: h2a peak_current
+    phase_b:
+      voltage:
+        name: h2b voltage
+      current:
+        name: h2b current
+      power:
+        name: h2b power
+      reactive_power:
+        name: h2b reactive_power
+      apparent_power:
+        name: h2b apparent_power
+      power_factor:
+        name: h2b power_factor
+      forward_active_energy:
+        name: h2b forward_active_energy
+      reverse_active_energy:
+        name: h2b reverse_active_energy
+      phase_angle:
+        name: h2b phase_angle
+      harmonic_power:
+        name: h2b harmonic_power
+      peak_current:
+        name: h2b peak_current
+    phase_c:
+      voltage:
+        name: h2c voltage
+      current:
+        name: h2c current
+      power:
+        name: h2c power
+      reactive_power:
+        name: h2c reactive_power
+      apparent_power:
+        name: h2c apparent_power
+      power_factor:
+        name: h2c power_factor
+      forward_active_energy:
+        name: h2c forward_active_energy
+      reverse_active_energy:
+        name: h2c reverse_active_energy
+      phase_angle:
+        name: h2c phase_angle
+      harmonic_power:
+        name: h2c harmonic_power
+      peak_current:
+        name: h2c peak_current
+    frequency:
+      name: h2 freq
+    chip_temperature:
+      name: h2 temp
+text_sensor:
+  - platform: atm90e32
+    id: hub1
+    frequency_status:
+      name: h1 freq status
+  - platform: atm90e32
+    id: hub2
+    phase_status:
+      phase_a:
+        name: h2 status A
+      phase_b:
+        name: h2 status B
+      phase_c:
+        name: h2 status C
+    frequency_status:
+      name: h2 freq status

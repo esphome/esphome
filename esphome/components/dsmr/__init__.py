@@ -11,7 +11,9 @@ from esphome.const import (
     CONF_RX_BUFFER_SIZE,
     CONF_UART_ID,
 )
+from esphome.core import CORE
 import esphome.final_validate as fv
+from esphome.helpers import IS_MACOS
 from esphome.types import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
@@ -71,8 +73,8 @@ async def to_code(config: ConfigType) -> None:
     decryption_key = config.get(CONF_DECRYPTION_KEY)
     if decryption_key is None:
         decryption_key = cg.nullptr
-    var = cg.new_Pvariable(
-        config[CONF_ID],
+    await cg.new_component(
+        config,
         uart_component,
         config[CONF_CRC_CHECK],
         config[CONF_MAX_TELEGRAM_LENGTH],
@@ -81,13 +83,20 @@ async def to_code(config: ConfigType) -> None:
         request_pin,
         decryption_key,
     )
-    await cg.register_component(var, config)
 
     cg.add_build_flag("-DDSMR_GAS_MBUS_ID=" + str(config[CONF_GAS_MBUS_ID]))
     cg.add_build_flag("-DDSMR_WATER_MBUS_ID=" + str(config[CONF_WATER_MBUS_ID]))
     cg.add_build_flag("-DDSMR_THERMAL_MBUS_ID=" + str(config[CONF_THERMAL_MBUS_ID]))
 
-    cg.add_library("esphome/dsmr_parser", "1.10.0")
+    cg.add_library("esphome/dsmr_parser", "1.13.0")
+
+    # On the host the AES-GCM backend comes from the system mbedtls
+    if CORE.is_host:
+        if IS_MACOS:
+            # macOS needs special handling for Homebrew mbedtls
+            cg.add_build_flag("-I/opt/homebrew/opt/mbedtls/include")
+            cg.add_build_flag("-L/opt/homebrew/opt/mbedtls/lib")
+        cg.add_build_flag("-lmbedcrypto")
 
 
 def final_validate(config: ConfigType) -> None:

@@ -3,6 +3,9 @@
 #include "esphome/core/log.h"
 #include "esphome/core/application.h"
 #include "esphome/components/network/util.h"
+#ifdef USE_UDP_OMR_SOURCE
+#include "esphome/components/openthread/openthread.h"
+#endif
 #include "udp_component.h"
 
 namespace esphome::udp {
@@ -12,10 +15,6 @@ static constexpr uint32_t NETWORK_POLL_ID = 0;
 static constexpr uint32_t NETWORK_POLL_INTERVAL_MS = 1000;
 
 void UDPComponent::setup() {
-  size_t address_count = 0;
-  for (const char *const *it = this->addresses_; it != nullptr && *it != nullptr; it++)
-    address_count++;
-  this->sockaddrs_.init(address_count);
   for (const char *const *it = this->addresses_; it != nullptr && *it != nullptr; it++) {
     const char *address = *it;
     SockaddrEntry entry{};
@@ -29,6 +28,7 @@ void UDPComponent::setup() {
   }
   // set up broadcast socket
   if (this->should_broadcast_) {
+#if USE_NETWORK_IPV4
 #ifdef USE_UDP_IPV6_SEND
     if (this->ipv4_send_)
 #endif
@@ -50,6 +50,7 @@ void UDPComponent::setup() {
         this->status_set_warning(LOG_STR("Socket unable to set broadcast"));
       }
     }
+#endif  // USE_NETWORK_IPV4
 #ifdef USE_UDP_IPV6_SEND
     if (this->ipv6_send_) {
       this->send_socket_v6_ = socket::socket_udp_send(AF_INET6, IPPROTO_IP);
@@ -64,6 +65,11 @@ void UDPComponent::setup() {
     }
 #endif
   }
+#ifdef USE_UDP_OMR_SOURCE
+  // set_omr_source() asked for the bind; without a send socket there is nothing to bind
+  if (this->send_socket_v6_ == nullptr)
+    this->poll_pending_ &= ~POLL_SRC_BIND;
+#endif
   // create listening socket if we either want to subscribe to providers, or need to listen
   // for ping key broadcasts.
   if (this->should_listen_) {
@@ -91,10 +97,13 @@ void UDPComponent::setup() {
         ESP_LOGW(TAG, "Failed to clear IPV6_V6ONLY: errno %d", errno);
         this->status_set_warning(LOG_STR("IPv4 datagrams may not be received"));
       }
-#else
+#elif USE_NETWORK_IPV4
       // Must stay IPv4: raw lwIP can have USE_NETWORK_IPV6 without IPv6 sockets
       server_len = socket::set_sockaddr((struct sockaddr *) &server, sizeof(server), "0.0.0.0", this->listen_port_);
       this->listen_socket_ = socket::socket_udp_loop_monitored(AF_INET, IPPROTO_IP);
+#else
+      // IPv4 off without IPv6 sockets leaves nothing to listen on; keep the compiler's flow analysis happy
+      server_len = 0;
 #endif
     }
     if (this->listen_socket_ == nullptr) {
@@ -148,7 +157,7 @@ bool UDPComponent::network_poll_() {
       this->poll_pending_ &= ~POLL_JOIN;
       this->poll_failed_ &= ~POLL_JOIN;
     } else {
-      this->set_poll_warning_(POLL_JOIN, LOG_STR("Failed to join multicast group"));
+      this->set_poll_warning_(POLL_JOIN, LOG_STR("Failed to join multicast group"), errno);
       ok = false;
     }
   }
@@ -163,7 +172,7 @@ bool UDPComponent::network_poll_() {
       this->poll_pending_ &= ~POLL_BIND;
       this->poll_failed_ &= ~POLL_BIND;
     } else {
-      this->set_poll_warning_(POLL_BIND, LOG_STR("Unable to bind socket"));
+      this->set_poll_warning_(POLL_BIND, LOG_STR("Unable to bind socket"), errno);
       ok = false;
     }
   }
@@ -177,8 +186,31 @@ bool UDPComponent::network_poll_() {
       this->poll_pending_ &= ~POLL_MCAST_IF;
       this->poll_failed_ &= ~POLL_MCAST_IF;
     } else {
-      this->set_poll_warning_(POLL_MCAST_IF, LOG_STR("Failed to set IPv6 multicast interface"));
+      this->set_poll_warning_(POLL_MCAST_IF, LOG_STR("Failed to set IPv6 multicast interface"), errno);
       ok = false;
+    }
+  }
+#endif
+#ifdef USE_UDP_OMR_SOURCE
+  if (this->poll_pending_ & POLL_SRC_BIND) {
+    // An unbound socket picks a mesh-local source that global destinations reject; bind the OMR address
+    auto *ot = openthread::global_openthread_component;
+    auto omr = ot != nullptr ? ot->get_omr_address() : std::nullopt;
+    if (!omr.has_value()) {
+      // Nothing failed yet, so there is no errno to report
+      this->set_poll_warning_(POLL_SRC_BIND, LOG_STR("No routable IPv6 source address"), 0);
+      ok = false;
+    } else {
+      struct sockaddr_in6 src{};
+      src.sin6_family = AF_INET6;
+      memcpy(&src.sin6_addr, omr->mFields.m8, sizeof(src.sin6_addr));
+      if (this->send_socket_v6_->bind((struct sockaddr *) &src, sizeof(src)) == 0) {
+        this->poll_pending_ &= ~POLL_SRC_BIND;
+        this->poll_failed_ &= ~POLL_SRC_BIND;
+      } else {
+        this->set_poll_warning_(POLL_SRC_BIND, LOG_STR("Unable to bind the OMR source address"), errno);
+        ok = false;
+      }
     }
   }
 #endif
@@ -191,12 +223,16 @@ bool UDPComponent::network_poll_() {
   return true;
 }
 
-void UDPComponent::set_poll_warning_(PollStep step, const LogString *what) {
+void UDPComponent::set_poll_warning_(PollStep step, const LogString *what, int err) {
   // Log the first failure of each step only; the poll keeps retrying every second
   if (this->poll_failed_ & step)
     return;
   this->poll_failed_ |= step;
-  ESP_LOGW(TAG, "%s. Error %d", LOG_STR_ARG(what), errno);
+  if (err != 0) {
+    ESP_LOGW(TAG, "%s. Error %d", LOG_STR_ARG(what), err);
+  } else {
+    ESP_LOGW(TAG, "%s", LOG_STR_ARG(what));
+  }
   // One warning bit: only a warning raised here is cleared on success, one from setup() stays
   if (!this->status_has_warning()) {
     this->status_set_warning(what);
@@ -211,10 +247,18 @@ void UDPComponent::loop() {
   }
   // One byte more than the largest packet, as a read cuts a longer datagram to fit and so cannot report it
   std::array<uint8_t, MAX_PACKET_SIZE + 1> buf;
+  struct sockaddr_storage source;
   for (;;) {
     if (!this->listen_socket_->ready())
       break;
-    auto len = this->listen_socket_->read(buf.data(), buf.size());
+    socklen_t source_len = sizeof(source);
+    auto len =
+        this->listen_socket_->recvfrom(buf.data(), buf.size(), reinterpret_cast<sockaddr *>(&source), &source_len);
+    if (len < 0 && errno != EWOULDBLOCK && errno != EAGAIN) {
+      // The raw lwIP socket consumes a packet whose source address it cannot convert
+      ESP_LOGD(TAG, "Read failed: errno %d", errno);
+      break;
+    }
     if (len <= 0)
       break;
     size_t packet_len = static_cast<size_t>(len);
@@ -223,7 +267,9 @@ void UDPComponent::loop() {
       continue;
     }
     ESP_LOGV(TAG, "Received packet of length %zu", packet_len);
+    this->rx_source_ = reinterpret_cast<sockaddr *>(&source);
     this->packet_listeners_.call(std::span<const uint8_t>(buf.data(), packet_len));
+    this->rx_source_ = nullptr;
   }
 }
 
@@ -258,11 +304,33 @@ bool UDPComponent::send_packet(const uint8_t *data, size_t size) {
       ESP_LOGV(TAG, "Egress interface not set yet, multicast packet dropped");
       continue;
     }
+#ifdef USE_UDP_OMR_SOURCE
+    // Zephyr registers the socket on its first sendto() and bind() then fails with EISCONN, so even
+    // mesh-scope destinations wait for the routable one
+    if (v6 && (this->poll_pending_ & POLL_SRC_BIND)) {
+      if ((this->poll_failed_ & POLL_SEND_HELD) == 0) {
+        this->poll_failed_ |= POLL_SEND_HELD;
+        ESP_LOGW(TAG, "IPv6 sends are held until a Thread border router provides an OMR address. "
+                      "Put mesh-only destinations in a separate udp block to send them without waiting");
+      }
+      ESP_LOGV(TAG, "IPv6 source not bound yet, packet dropped");
+      continue;
+    }
+#endif
+#if USE_NETWORK_IPV4
     socket::UDPSendSocket *sock = v6 ? this->send_socket_v6_.get() : this->broadcast_socket_.get();
     socklen_t sockaddr_size = v6 ? sizeof(sockaddr_in6) : sizeof(sockaddr_in);
 #else
+    socket::UDPSendSocket *sock = this->send_socket_v6_.get();
+    socklen_t sockaddr_size = sizeof(sockaddr_in6);
+#endif
+#elif USE_NETWORK_IPV4
     socket::UDPSendSocket *sock = this->broadcast_socket_.get();
     socklen_t sockaddr_size = sizeof(sockaddr_in);
+#else
+    // IPv4 off without IPv6 sending: validation leaves no address to send to
+    socket::UDPSendSocket *sock = nullptr;
+    socklen_t sockaddr_size = 0;
 #endif
     if (sock == nullptr) {
       ESP_LOGW(TAG, "Broadcast socket not initialized");

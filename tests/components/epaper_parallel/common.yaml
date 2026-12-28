@@ -1,0 +1,24 @@
+tps65185:
+  id: epd_pmic
+  i2c_id: i2c_bus
+  wakeup_pin: GPIO11
+  pwrup_pin: GPIO12
+  vcom_ctrl_pin: GPIO13
+  power_good_pin: GPIO14
+  vcom: 1.56V
+
+display:
+  - platform: epaper_parallel
+    id: epd_display
+    model: lilygo-t5-s3-pro
+    tps65185_id: epd_pmic
+    # The shared I2C bus uses GPIO8
+    data_pins: [5, 6, 7, 15, 16, 17, 18, 10]
+    oe_pin: GPIO1
+    mode_pin: GPIO2
+    full_update_every: 5
+    rotation: 90
+    transform:
+      mirror_x: true
+    lambda: |-
+      it.filled_rectangle(0, 0, it.get_width() / 2, it.get_height(), Color::BLACK);

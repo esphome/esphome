@@ -50,7 +50,7 @@ inline void cancel_timers(EmonTx *emontx) {
   App.scheduler.call(millis());
 }
 
-// Lets timeouts due within duration_ms run; the scheduler reads the real clock
+// Lets timeouts due within duration_ms run
 inline void run_timers(uint32_t duration_ms) {
   App.scheduler.call(millis());
   delay(duration_ms);  // NOLINT - test only

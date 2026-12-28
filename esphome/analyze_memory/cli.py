@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import heapq
+import json
 from operator import itemgetter
 from pathlib import Path
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from . import (
     _COMPONENT_API,
@@ -23,22 +24,47 @@ from . import (
 from .toolchain import find_elf_path, find_idedata_path, idedata_candidates
 
 if TYPE_CHECKING:
-    from . import ComponentMemory
+    from . import ComponentMemory, StringLiteral
 
 
-def _format_pstorage_name(name: str) -> str:
-    """Format a __pstorage symbol as 'storage for {id}'."""
+def _format_pstorage_name(name: str, labels: Mapping[str, str] | None = None) -> str:
+    """Format a __pstorage symbol as 'storage for {id}', or its label from the config."""
     if not name.endswith(_PSTORAGE_SUFFIX):
         return name
     prefix = name[: -len(_PSTORAGE_SUFFIX)]
     # Strip component namespace prefix: {component}__{id} -> {id}
     dunder_pos = prefix.find("__")
     var_id = prefix[dunder_pos + 2 :] if dunder_pos != -1 else prefix
+    if labels and (label := labels.get(var_id)):
+        return f"storage for {var_id}: {label}"
     return f"storage for {var_id}"
+
+
+def _truncate_name(name: str, limit: int) -> str:
+    """Cut a name to *limit* characters with "...".
+
+    Storage lines lose the middle, keeping the id and the end of the YAML path.
+    """
+    if len(name) <= limit:
+        return name
+    if name.startswith("storage for "):
+        # Keep "storage for <id>: " whole when it leaves room for the path's end
+        head = name.find(": ") + 2
+        if not 2 <= head <= limit - 13:
+            head = (limit - 3) // 2
+        return f"{name[:head]}...{name[len(name) - (limit - 3 - head) :]}"
+    return f"{name[: limit - 3]}..."
 
 
 class MemoryAnalyzerCLI(MemoryAnalyzer):
     """Memory analyzer with CLI-specific report generation."""
+
+    def __init__(
+        self, *args: Any, id_labels: Mapping[str, str] | None = None, **kwargs: Any
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        # Generated id -> what it is and where in the YAML, from describe_auto_ids()
+        self.id_labels: Mapping[str, str] = id_labels or {}
 
     # Symbol size threshold for detailed analysis
     SYMBOL_SIZE_THRESHOLD: int = (
@@ -46,6 +72,8 @@ class MemoryAnalyzerCLI(MemoryAnalyzer):
     )
     # Lower threshold for RAM symbols (RAM is more constrained)
     RAM_SYMBOL_SIZE_THRESHOLD: int = 24
+    # String literals listed per component in the RAM strings report
+    STRINGS_PER_COMPONENT: int = 10
     # Number of top symbols to show in the largest symbols report
     TOP_SYMBOLS_LIMIT: int = 30
     # Width for symbol name display in top symbols report
@@ -165,7 +193,7 @@ class MemoryAnalyzerCLI(MemoryAnalyzer):
 
         Placement new storage symbols are formatted as "storage for {id}".
         """
-        display_name = _format_pstorage_name(demangled)
+        display_name = _format_pstorage_name(demangled, self.id_labels)
         section_label = ""
         if section in RAM_SECTIONS:
             section_label = f" [{section[1:]}]"  # .data -> [data], .bss -> [bss]
@@ -187,22 +215,91 @@ class MemoryAnalyzerCLI(MemoryAnalyzer):
 
         lines.append("")
         lines.append(f"Top {self.TOP_SYMBOLS_LIMIT} Largest Symbols:")
-        # Calculate truncation limit from column width (leaving room for "...")
-        truncate_limit = self.COL_TOP_SYMBOL_NAME - 3
         for i, (_, demangled, size, section, component) in enumerate(top_symbols):
             # Format section label
             section_label = f"[{section[1:]}]" if section else ""
             # Format storage symbols readably
-            display_name = _format_pstorage_name(demangled)
-            # Truncate if too long
-            demangled_display = (
-                f"{display_name[:truncate_limit]}..."
-                if len(display_name) > self.COL_TOP_SYMBOL_NAME
-                else display_name
+            demangled_display = _truncate_name(
+                _format_pstorage_name(demangled, self.id_labels),
+                self.COL_TOP_SYMBOL_NAME,
             )
             lines.append(
                 f"{i + 1:>2}. {size:>7,} B {section_label:<8} {demangled_display:<{self.COL_TOP_SYMBOL_NAME}} {component}"
             )
+
+    def _add_unnamed_constants_analysis(self, lines: list[str]) -> None:
+        """Add the unnamed constants (ESP8266 .rodata in RAM) section."""
+        self._add_section_header(lines, "Unnamed Constants in RAM (.rodata)")
+        total_size = sum(c.size for c in self._unnamed_constants)
+        lines.append(
+            f"Total: {len(self._unnamed_constants)} constant(s), {total_size:,} B. "
+            "GCC copies these into objects built from constant initializers;"
+        )
+        lines.append(
+            "PROGMEM tables, assigned fields or a user-provided constructor avoid the copy."
+        )
+        lines.append("")
+        for constant in self._unnamed_constants:
+            kind = "switch table" if constant.jump_table else "constant"
+            lines.append(
+                f"{constant.size:>6,} B {kind:<12} {constant.component} ({constant.source_file})"
+            )
+            lines.extend(
+                f"{'':>9} used by {self._demangle_symbol(function)}"
+                for function in constant.functions
+            )
+            if constant.strings:
+                # Escaped, so control characters in a literal can't disturb the terminal
+                shown = ", ".join(
+                    json.dumps(text[:40]) for text in constant.strings[:4]
+                )
+                more = ", ..." if len(constant.strings) > 4 else ""
+                lines.append(f"{'':>9} points to {shown}{more}")
+            elif constant.data and not constant.jump_table:
+                more = " ..." if constant.size > len(constant.data) else ""
+                lines.append(f"{'':>9} bytes: {constant.data.hex(' ')}{more}")
+        lines.append("")
+
+    def _add_string_literals_analysis(self, lines: list[str]) -> None:
+        """Add the string literals in .rodata section, by component."""
+        where = " in RAM" if self.rodata_in_ram else ""
+        self._add_section_header(lines, f"String Literals{where} (.rodata)")
+        total_size = sum(s.size for s in self._string_literals)
+        total = f"Total: {len(self._string_literals)} string(s), {total_size:,} B."
+        if self.rodata_in_ram:
+            total += " LOG_STR, ESPHOME_F or a PROGMEM table keeps a literal in flash."
+        lines.append(total)
+        lines.append(
+            "Only literals whose user is known are counted; one used by several components is "
+            "listed under each and charged to none."
+        )
+        lines.append("")
+        by_component: dict[str, list[StringLiteral]] = defaultdict(list)
+        for literal in self._string_literals:
+            for component in literal.users:
+                by_component[component].append(literal)
+        totals = {c: sum(s.size for s in ls) for c, ls in by_component.items()}
+        for component, literals in sorted(
+            by_component.items(), key=lambda x: (-totals[x[0]], x[0])
+        ):
+            comp_total = totals[component]
+            lines.append(f"{component} ({comp_total:,} B, {len(literals)} strings):")
+            for literal in literals[: self.STRINGS_PER_COMPONENT]:
+                text = json.dumps(literal.text)
+                if len(text) > 50:
+                    text = f'{text[:47]}..."'
+                users = sorted(
+                    self._demangle_symbol(u) for u in literal.users[component]
+                )
+                used_by = users[0][:60] + (
+                    f" (+{len(users) - 1})" if len(users) > 1 else ""
+                )
+                lines.append(f"  {literal.size:>5,} B {text:<50} {used_by}")
+            if len(literals) > self.STRINGS_PER_COMPONENT:
+                lines.append(
+                    f"  ... and {len(literals) - self.STRINGS_PER_COMPONENT} more"
+                )
+        lines.append("")
 
     def _add_cswtch_analysis(self, lines: list[str]) -> None:
         """Add CSWTCH (GCC switch table lookup) analysis section."""
@@ -394,6 +491,22 @@ class MemoryAnalyzerCLI(MemoryAnalyzer):
             f"{total_flash:>{self.COL_TOTAL_FLASH - 2},} B | {total_ram:>{self.COL_TOTAL_RAM - 2},} B"
         )
 
+        if self.rodata_in_ram:
+            lines.append("")
+            lines.append(
+                "ESP8266 keeps .rodata in RAM, so constants are counted in RAM (data)."
+            )
+
+        unattributed_text, unattributed_rodata = self.get_unattributed_flash()
+        if unattributed_flash := unattributed_text + unattributed_rodata:
+            parts = [f".text: {unattributed_text:,} B"]
+            if unattributed_rodata:
+                parts.append(f".rodata: {unattributed_rodata:,} B")
+            lines.append("")
+            lines.append(
+                f"Unattributed flash: {unattributed_flash:,} B ({' | '.join(parts)})"
+            )
+
         # Show unattributed RAM (SDK/framework overhead)
         unattributed_bss, unattributed_data, unattributed_total = (
             self.get_unattributed_ram()
@@ -408,6 +521,16 @@ class MemoryAnalyzerCLI(MemoryAnalyzer):
                     f"  .bss: {unattributed_bss:,} B | .data: {unattributed_data:,} B"
                 )
 
+        # RAM without symbols, charged to components from the linker map
+        if unnamed_ram := self.get_unnamed_ram():
+            lines.append("")
+            lines.append(
+                f"RAM without symbols, charged by the linker map: "
+                f"{self._unnamed_ram.total():,} B"
+            )
+            for obj, section, component, size in unnamed_ram[:10]:
+                lines.append(f"  {size:>6,} B [{section[1:]}] {obj} -> {component}")
+        elif unattributed_total > 0:
             # Show SDK symbol breakdown if available
             sdk_by_lib = self.get_sdk_ram_by_library()
             if sdk_by_lib:
@@ -645,17 +768,18 @@ class MemoryAnalyzerCLI(MemoryAnalyzer):
                 for _symbol, demangled, size, section in large_ram_syms[:10]:
                     # Format section label consistently by stripping leading dot
                     section_label = section.lstrip(".") if section else ""
-                    display_name = _format_pstorage_name(demangled)
-                    # Add ellipsis if name is truncated
-                    display_name = (
-                        f"{display_name[:70]}..."
-                        if len(display_name) > 70
-                        else display_name
+                    display_name = _truncate_name(
+                        _format_pstorage_name(demangled, self.id_labels), 73
                     )
                     lines.append(f"    {size:>6,} B [{section_label}] {display_name}")
                 if len(large_ram_syms) > 10:
                     lines.append(f"    ... and {len(large_ram_syms) - 10} more")
             lines.append("")
+
+        if self._unnamed_constants:
+            self._add_unnamed_constants_analysis(lines)
+        if self._string_literals:
+            self._add_string_literals_analysis(lines)
 
         # CSWTCH (GCC switch table) analysis
         if self._cswtch_symbols:
@@ -727,8 +851,8 @@ def main():
     if len(sys.argv) < 2:
         print("Usage: python -m esphome.analyze_memory <build_directory>")
         print("\nAnalyze memory usage from an ESPHome build directory.")
-        print("The build directory should contain firmware.elf and idedata will be")
-        print("loaded from ~/.esphome/.internal/idedata/<device>.json")
+        print("The build directory must hold a compiled firmware ELF; idedata is read")
+        print("from ~/.esphome/.internal/idedata/<device>.json")
         print("\nExamples:")
         print("  python -m esphome.analyze_memory ~/.esphome/build/my-device")
         print("  python -m esphome.analyze_memory .esphome/build/my-device")
@@ -738,7 +862,6 @@ def main():
     build_dir = sys.argv[1]
 
     # Load build directory
-    import json
 
     from esphome.platformio.toolchain import IDEData
 

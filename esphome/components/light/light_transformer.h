@@ -32,6 +32,12 @@ class LightTransformer {
   /// This will be called after transition is finished.
   virtual void stop() {}
 
+#ifdef USE_LIGHT_BRIGHTNESS
+  /// Whether this transformer can be set up again after it has started.
+  /// Subclasses returning true must reset all state in setup() or start().
+  virtual bool can_reuse() const { return false; }
+#endif
+
   const LightColorValues &get_start_values() const { return this->start_values_; }
 
   const LightColorValues &get_target_values() const { return this->target_values_; }

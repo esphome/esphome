@@ -25,7 +25,13 @@ static const bt_data SD[] = {
 #endif
 };
 
+// Zephyr 4.0 replaced BT_LE_ADV_CONN with one-time advertising, which is restarted from bt_conn_cb.recycled
+// once the connection object is free again. Older SDKs restart advertising on their own.
+#ifdef BT_LE_ADV_CONN_FAST_2
+const bt_le_adv_param *const ADV_PARAM = BT_LE_ADV_CONN_FAST_2;
+#else
 const bt_le_adv_param *const ADV_PARAM = BT_LE_ADV_CONN;
+#endif
 
 static void advertise(k_work *work) {
   int rc = bt_le_adv_stop();
@@ -38,7 +44,7 @@ static void advertise(k_work *work) {
   const auto &app_name = App.get_name();
   const size_t name_len =
       truncate_name_to(name, sizeof(name), app_name.c_str(), app_name.length(),
-                       App.is_name_add_mac_suffix_enabled() ? MAC_ADDRESS_SUFFIX_WITH_SEPARATOR_LEN : 0);
+                       Application::is_name_add_mac_suffix_enabled() ? MAC_ADDRESS_SUFFIX_WITH_SEPARATOR_LEN : 0);
   const uint8_t name_type = name_len < app_name.length() ? BT_DATA_NAME_SHORTENED : BT_DATA_NAME_COMPLETE;
   static constexpr uint8_t FLAGS[] = {BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR};
   const bt_data ad[] = {
@@ -68,7 +74,7 @@ void BLEServer::connected(bt_conn *conn, uint8_t err) {
   }
 #endif
   conn = bt_conn_ref(conn);
-  global_ble_server->defer([conn]() { global_ble_server->conn_ = conn; });
+  global_ble_server->defer([conn]() { global_ble_server->set_conn_(conn); });
 }
 
 void BLEServer::disconnected(bt_conn *conn, uint8_t reason) {
@@ -77,13 +83,35 @@ void BLEServer::disconnected(bt_conn *conn, uint8_t reason) {
   bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));
 
   ESP_LOGI(TAG, "Disconnected from %s (reason 0x%02x)", addr, reason);
-  global_ble_server->defer([]() {
-    if (global_ble_server->conn_) {
-      bt_conn_unref(global_ble_server->conn_);
+  conn = bt_conn_ref(conn);
+  global_ble_server->defer([conn]() {
+    if (global_ble_server->conn_ == conn) {
+      bt_conn_unref(conn);
       global_ble_server->conn_ = nullptr;
     }
+    bt_conn_unref(conn);
   });
+#ifndef BT_LE_ADV_CONN_FAST_2
   k_work_submit(&advertise_work);
+#endif
+}
+
+#ifdef BT_LE_ADV_CONN_FAST_2
+// Advertising cannot start while all connection objects are in use, so wait until one is returned to the pool
+static void recycled() { k_work_submit(&advertise_work); }
+#endif
+
+void BLEServer::set_conn_(bt_conn *conn) {
+  // The disconnect may have run first; deferred callbacks are not ordered on this platform.
+  bt_conn_info info;
+  if (bt_conn_get_info(conn, &info) != 0 || info.state != BT_CONN_STATE_CONNECTED) {
+    bt_conn_unref(conn);
+    return;
+  }
+  if (this->conn_ != nullptr) {
+    bt_conn_unref(this->conn_);
+  }
+  this->conn_ = conn;
 }
 
 #ifdef CONFIG_BT_SMP
@@ -109,12 +137,39 @@ static void security_changed(bt_conn *conn, bt_security_t level, bt_security_err
   }
 }
 
+struct BondCount {
+  const bt_addr_le_t *keep;
+  bt_addr_le_t other;
+  uint8_t count;
+};
+
+static void count_bond(const bt_bond_info *info, void *user_data) {
+  auto *bonds = static_cast<BondCount *>(user_data);
+  bonds->count++;
+  if (bonds->keep == nullptr || !bt_addr_le_eq(&info->addr, bonds->keep))
+    bt_addr_le_copy(&bonds->other, &info->addr);
+}
+
+// Keep one place free, so that the next pairing attempt does not remove a bond before it is confirmed
+static void free_bond_place(const bt_addr_le_t *keep) {
+  BondCount bonds{.keep = keep};
+  bt_foreach_bond(BT_ID_DEFAULT, count_bond, &bonds);
+  if (bonds.count < CONFIG_BT_MAX_PAIRED)
+    return;
+  int err = bt_unpair(BT_ID_DEFAULT, &bonds.other);
+  if (err) {
+    ESP_LOGE(TAG, "Cannot remove the old bond (err %d)", err);
+  }
+}
+
 static void pairing_complete(bt_conn *conn, bool bonded) {
   char addr[BT_ADDR_LE_STR_LEN];
 
   bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));
 
   ESP_LOGD(TAG, "Pairing completed: %s, bonded: %d", addr, bonded);
+  if (bonded)
+    free_bond_place(bt_conn_get_dst(conn));
 }
 
 static void pairing_failed(bt_conn *conn, bt_security_err reason) {
@@ -216,6 +271,9 @@ void BLEServer::setup() {
   static bt_conn_cb conn_callbacks = {
       .connected = connected,
       .disconnected = disconnected,
+#ifdef BT_LE_ADV_CONN_FAST_2
+      .recycled = recycled,
+#endif
 #ifdef CONFIG_BT_SMP
       .identity_resolved = identity_resolved,
       .security_changed = security_changed,
@@ -252,6 +310,8 @@ void BLEServer::setup() {
   if (err) {
     ESP_LOGE(TAG, "Cannot load settings, err: %d", err);
   }
+  // All places are taken when an earlier configuration allowed more bonds
+  free_bond_place(nullptr);
 #endif
   k_work_submit(&advertise_work);
 }

@@ -46,6 +46,21 @@ from esphome.types import ConfigType
             id="different_manufacturer",
         ),
         pytest.param(
+            {
+                "id": "a",
+                "vid": 0x303A,
+                "pid": 0x4001,
+                "interface_description": "Zigbee",
+            },
+            {
+                "id": "b",
+                "vid": 0x303A,
+                "pid": 0x4001,
+                "interface_description": "Thread",
+            },
+            id="different_interface_description",
+        ),
+        pytest.param(
             {"id": "a", "vid": 0x303A, "pid": 0, "product": "ZBT-2"},
             {"id": "b", "vid": 0x303A, "pid": 0x4001, "product": "ZWA-2"},
             id="wildcard_pid_separated_by_product",
@@ -81,6 +96,16 @@ def test_disjoint_clients_are_accepted(first: ConfigType, second: ConfigType) ->
             id="identical_filters",
         ),
         pytest.param(
+            {"id": "a", "vid": 0x303A, "pid": 0x4001},
+            {
+                "id": "b",
+                "vid": 0x303A,
+                "pid": 0x4001,
+                "interface_description": "Zigbee",
+            },
+            id="unfiltered_shadows_interface_filtered",
+        ),
+        pytest.param(
             {"id": "a", "vid": 0, "pid": 0},
             {"id": "b", "vid": 0x303A, "pid": 0x4001, "product": "ZBT-2"},
             id="zero_ids_match_every_device",
@@ -114,13 +139,11 @@ def test_every_pair_is_compared_not_just_neighbours() -> None:
         validate_usb_clients(configs)
 
 
-def _run_final_validate(
-    devices: list[ConfigType], uarts: list[ConfigType]
-) -> ConfigType:
+def _run_final_validate(devices: list[ConfigType], uarts: list[ConfigType]) -> None:
     config = {"id": "usb_host", "devices": devices}
     token = fv.full_config.set({"usb_host": config, "usb_uart": uarts})
     try:
-        return _final_validate(config)
+        _final_validate(config)
     finally:
         fv.full_config.reset(token)
 

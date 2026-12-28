@@ -79,12 +79,14 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     # The first configured output is the default active output on boot.
     speakers = config[CONF_OUTPUT_SPEAKERS]
-    cg.add(var.set_output_count(len(speakers)))
+    storage = cg.static_storage(
+        config[CONF_ID], speaker.Speaker.operator("ptr"), len(speakers)
+    )
+    cg.add(var.set_output_storage(storage))
     for spk_id in speakers:
         await cg.add_variable(var.add_output, spk_id)
 

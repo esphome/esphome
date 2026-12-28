@@ -1,0 +1,18 @@
+substitutions:
+  name: ch32
+  mono_platform: monochromatic
+  step: '0.05'
+esp32:
+  board: esp32-s3-devkitc-1
+  variant: esp32s3
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+output:
+  - platform: ledc
+    id: out_mono
+    pin: GPIO4
+packages:
+  common: !include chcommon.yaml
