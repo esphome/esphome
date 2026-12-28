@@ -194,6 +194,12 @@ OTAResponseTypes IDFOTABackend::update_partition_table_() {
     return validate_result;
   }
 
+#ifdef USE_OTA_ROLLBACK
+  // Confirm now, before anything is written or unloaded: with anti-rollback, confirming reads the secure version
+  // through esp_ota_get_running_partition(), whose cached descriptor esp_partition_unload_all() frees
+  confirm_running_app();
+#endif
+
   // ERROR severity so the warning shows up in default log filters; any failure past this point
   // can leave the device unbootable until it is recovered with a serial flash.
   ESP_LOGE(TAG, "Starting partition table update.\n"
@@ -358,6 +364,15 @@ const esp_partition_t *get_running_app_partition() {
   get_running_app_position(offset, size);
   return size == 0 ? nullptr : find_app_partition_at(offset, size);
 }
+
+#ifdef USE_OTA_ROLLBACK
+void confirm_running_app() {
+  const esp_partition_t *running = get_running_app_partition();
+  if (running != nullptr && running == esp_ota_get_boot_partition()) {
+    esp_ota_mark_app_valid_cancel_rollback();
+  }
+}
+#endif
 
 }  // namespace esphome::ota
 
