@@ -78,7 +78,9 @@ void LightCall::perform() {
   LightColorValues v = this->validate_();
   // Any call counts as newer, even one that changes nothing
   this->parent_->called_ = true;
-  const uint32_t caller_id_generation = this->parent_->set_caller_id_(this->caller_id_);
+#ifdef USE_LIGHT_CALLER_ID
+  LightState::CallerIdScope caller_id_scope(*this->parent_, this->caller_id_);
+#endif
   const bool publish = this->get_publish_();
 
   if (publish) {

@@ -1,4 +1,5 @@
 import esphome.codegen as cg
+from esphome.components.light import enable_caller_id
 from tests.testing_helpers import ComponentManifestOverride
 
 
@@ -21,6 +22,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         # Every optional flag of LightState, so the layout test sees the fullest flag byte
         cg.add_define("USE_LIGHT_TRANSITION_PUBLISH_INTERVAL")
         cg.add_define("USE_LIGHT_RESUME_EFFECT")
+        enable_caller_id()
 
     manifest.to_code = to_code_testing
     manifest.dependencies = manifest.dependencies + ["json"]
