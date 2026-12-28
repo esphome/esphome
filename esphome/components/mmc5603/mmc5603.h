@@ -31,6 +31,7 @@ class MMC5603Component final : public PollingComponent, public i2c::I2CDevice {
 
   MMC5603Datarate datarate_{MMC5603_DATARATE_75_0_HZ};
   bool auto_set_reset_{true};
+  bool read_pending_{false};
 };
 
 }  // namespace esphome::mmc5603

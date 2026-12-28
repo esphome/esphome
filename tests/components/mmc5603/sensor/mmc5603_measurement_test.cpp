@@ -58,6 +58,23 @@ TEST_F(MMC5603MeasurementTest, NothingIsPublishedWhenTheMeasurementIsNotDone) {
   EXPECT_TRUE(this->sut_.status_has_warning());
 }
 
+TEST_F(MMC5603MeasurementTest, UpdateWhileTheReadIsPendingDoesNotRestartTheMeasurement) {
+  // An update_interval shorter than the measurement time polls again before the read
+  this->sut_.update();
+  this->sut_.update();
+  EXPECT_EQ(this->bus_.measurements_started, 1u);
+
+  this->run_scheduler();
+  ASSERT_TRUE(this->x_.has_state());
+  EXPECT_FLOAT_EQ(this->x_.state, 10.0f);
+  EXPECT_FALSE(this->sut_.status_has_warning());
+
+  // Once the read has run, the next update starts a new measurement
+  this->sut_.update();
+  EXPECT_EQ(this->bus_.measurements_started, 2u);
+  this->run_scheduler();
+}
+
 }  // namespace
 
 }  // namespace esphome::mmc5603::testing

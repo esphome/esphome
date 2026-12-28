@@ -28,6 +28,7 @@ class MeasuringBus final : public i2c::I2CBus {
       this->pointer_ = data[0];
       if (size > 1 && this->pointer_ == CONTROL0 && (data[1] & TAKE_MEAS_M) != 0) {
         this->measuring_ = true;
+        this->measurements_started++;
         this->started_ = millis();
         this->registers[STATUS1] &= ~MEAS_M_DONE;
       }
@@ -55,6 +56,7 @@ class MeasuringBus final : public i2c::I2CBus {
   std::array<uint8_t, 256> registers{};
   std::array<uint8_t, 9> result{};
   bool completes{true};
+  uint32_t measurements_started{0};
 
  protected:
   uint8_t pointer_{0};

@@ -70,11 +70,18 @@ void MMC5603Component::dump_config() {
 }
 
 void MMC5603Component::update() {
+  // Starting another measurement would clear Meas_m_done before the pending read sees it.
+  if (this->read_pending_)
+    return;
   uint8_t ctrl0 = (this->auto_set_reset_) ? 0x21 : 0x01;
   if (!this->status_comm_check(this->write_byte(MMC56X3_CTRL0_REG, ctrl0)))
     return;
   // The output registers hold the new data only once the measurement is done.
-  this->set_timeout(MMC56X3_MEASUREMENT_TIME_MS, [this]() { this->read_measurement_(); });
+  this->read_pending_ = true;
+  this->set_timeout(MMC56X3_MEASUREMENT_TIME_MS, [this]() {
+    this->read_pending_ = false;
+    this->read_measurement_();
+  });
 }
 
 void MMC5603Component::read_measurement_() {
