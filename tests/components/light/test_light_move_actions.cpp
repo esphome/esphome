@@ -1827,6 +1827,38 @@ TEST(LightMoveActions, FlashDuringAMoveRestoresWhereTheMoveGot) {
   EXPECT_FLOAT_EQ(brightness(state), reached);
 }
 
+// A flash ends a move as light.stop does: where it got is saved, though a flash itself saves nothing
+TEST(LightMoveActions, FlashDuringAMoveToZeroSavesWhereTheMoveGot) {
+  BrightnessOutput output;
+  LightState state(&output);
+  state.set_save_enabled(true);
+  state.setup();
+  turn_on_at(state, 0.5f);
+  move_brightness(&state, false, 1000, 0.0f, 1.0f);
+  wait_a_little(state);
+  const float reached = brightness(state);
+  ASSERT_LT(reached, 0.5f);
+  state.make_call().set_brightness(1.0f).set_flash_length(40).perform();
+  finish(state);
+  EXPECT_FLOAT_EQ(brightness(state), reached);
+
+  const Restored restored = restore();
+  EXPECT_TRUE(restored.restored);
+  EXPECT_FLOAT_EQ(restored.brightness, reached);
+}
+
+// And a move that is still at 0% leaves the light off, not on and dark
+TEST(LightMoveActions, FlashDuringAMoveAtZeroLeavesTheLightOff) {
+  BrightnessOutput output;
+  LightState state(&output);
+  state.loop();
+  move_brightness(&state, true, 1000, 0.0f, 1.0f);
+  state.make_call().set_state(true).set_brightness(1.0f).set_flash_length(40).perform();
+  finish(state);
+  EXPECT_FALSE(state.remote_values.is_on());
+  EXPECT_FALSE(state.current_values.is_on());
+}
+
 // The same for the color a move holds over a color fade
 TEST(LightMoveActions, FlashDuringAMoveOverAColorFadeRestoresTheColorShown) {
   RgbOutput output;
@@ -1840,6 +1872,27 @@ TEST(LightMoveActions, FlashDuringAMoveOverAColorFadeRestoresTheColorShown) {
   wait_a_little(state);
   const LightColorValues reached = state.current_values;
   state.make_call().set_brightness(1.0f).set_rgb(0.0f, 1.0f, 0.0f).set_flash_length(40).perform();
+  finish(state);
+  EXPECT_EQ(state.current_values, reached);
+  EXPECT_EQ(state.remote_values, reached);
+}
+
+// The same for a color temperature move
+TEST(LightMoveActions, FlashDuringAColorTemperatureMoveRestoresWhereTheMoveGot) {
+  ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
+  LightState state(&output);
+  state.make_call()
+      .set_state(true)
+      .set_brightness(0.5f)
+      .set_color_temperature(153.0f)
+      .set_transition_length(0)
+      .perform();
+  state.loop();
+  move_color_temperature(&state, true, 1000);
+  wait_a_little(state);
+  const LightColorValues reached = state.current_values;
+  ASSERT_GT(reached.get_warm_white(), 0.0f);
+  state.make_call().set_brightness(1.0f).set_flash_length(40).perform();
   finish(state);
   EXPECT_EQ(state.current_values, reached);
   EXPECT_EQ(state.remote_values, reached);
