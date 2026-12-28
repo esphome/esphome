@@ -20,6 +20,12 @@ static constexpr size_t MIPI_SPI_MAX_CMD_LOG_BYTES = 64;
 // Command codes for MIPI SPI displays. Not all currently used, kept here for reference.
 static constexpr uint8_t SW_RESET_CMD = 0x01;
 static constexpr uint8_t SLEEP_OUT = 0x11;
+#ifdef USE_MIPI_SPI_POWER_MODE
+static constexpr uint8_t SLEEP_IN = 0x10;
+static constexpr uint8_t DISPLAY_OFF = 0x28;
+
+enum class PowerMode : uint8_t { ON, DISPLAY_OFF, SLEEP };
+#endif
 static constexpr uint8_t NORON = 0x13;
 static constexpr uint8_t INVERT_OFF = 0x20;
 static constexpr uint8_t INVERT_ON = 0x21;
@@ -105,6 +111,23 @@ class MipiSpi : public display::Display,
   void update() override { this->stop_poller(); }
   void draw_pixel_at(int x, int y, Color color) override {}
   void set_model(const char *model) { this->model_ = model; }
+  void set_sleep_wake_delay(uint16_t delay_ms) {
+#ifdef USE_MIPI_SPI_POWER_MODE
+    this->sleep_wake_delay_ms_ = delay_ms;
+#endif
+  }
+
+#ifdef USE_MIPI_SPI_POWER_MODE
+  void set_power_mode(PowerMode mode) {
+    if (!this->is_ready() || this->sleep_wake_delay_ms_ == 0)
+      return;
+    this->requested_power_mode_ = mode;
+    this->apply_power_mode_();
+  }
+  bool is_power_mode(PowerMode mode) const {
+    return !this->power_mode_pending_ && this->power_mode_ == mode;
+  }
+#endif
   void set_reset_pin(GPIOPin *reset_pin) { this->reset_pin_ = reset_pin; }
   SLOT_LIST(GPIOPin, enable_pins_, register_enable_pin, MIPI_SPI_ENABLE_PIN_COUNT)
   void set_dc_pin(GPIOPin *dc_pin) { this->dc_pin_ = dc_pin; }
@@ -115,7 +138,7 @@ class MipiSpi : public display::Display,
   void set_brightness(uint8_t brightness) override {
     this->brightness_ = brightness;
     // Before setup the stored value is applied by reset_params_()
-    if (this->is_ready())
+    if (this->is_ready() && this->can_write_panel_())
       this->write_command_(BRIGHTNESS, brightness);
   }
   void set_rotation(display::DisplayRotation rotation) override {
@@ -190,11 +213,71 @@ class MipiSpi : public display::Display,
   }
 
  protected:
+  bool can_write_panel_() const {
+#ifdef USE_MIPI_SPI_POWER_MODE
+    return !this->power_mode_pending_ && this->power_mode_ != PowerMode::SLEEP;
+#else
+    return true;
+#endif
+  }
+
+#ifdef USE_MIPI_SPI_POWER_MODE
+  void apply_power_mode_() {
+    if (this->power_mode_pending_ || this->power_mode_ == this->requested_power_mode_)
+      return;
+
+    if (this->power_mode_ == PowerMode::SLEEP) {
+      this->write_command_(SLEEP_OUT);
+      this->power_mode_pending_ = true;
+      this->set_timeout("power_mode", this->sleep_wake_delay_ms_, [this]() {
+        this->power_mode_pending_ = false;
+        this->power_mode_ = PowerMode::DISPLAY_OFF;
+        this->reset_params_();
+        this->apply_power_mode_();
+      });
+      return;
+    }
+
+    if (this->requested_power_mode_ == PowerMode::ON) {
+      this->write_command_(DISPLAY_ON);
+      this->power_mode_ = PowerMode::ON;
+      return;
+    }
+
+    if (this->power_mode_ == PowerMode::ON) {
+      this->write_command_(DISPLAY_OFF);
+      this->power_mode_ = PowerMode::DISPLAY_OFF;
+    }
+
+    if (this->requested_power_mode_ == PowerMode::SLEEP) {
+      this->power_mode_pending_ = true;
+      this->set_timeout("power_mode", 10, [this]() {
+        if (this->requested_power_mode_ != PowerMode::SLEEP) {
+          this->power_mode_pending_ = false;
+          this->apply_power_mode_();
+          return;
+        }
+        this->write_command_(SLEEP_IN);
+        this->power_mode_ = PowerMode::SLEEP;
+        this->set_timeout("power_mode", this->sleep_wake_delay_ms_, [this]() {
+          this->power_mode_pending_ = false;
+          this->apply_power_mode_();
+        });
+      });
+    }
+  }
+
+  PowerMode power_mode_{PowerMode::ON};
+  PowerMode requested_power_mode_{PowerMode::ON};
+  uint16_t sleep_wake_delay_ms_{0};
+  bool power_mode_pending_{false};
+#endif
+
   // Drawing operations
 
   void draw_pixels_internal(int x_start, int y_start, int w, int h, const uint8_t *ptr, display::ColorBitness bitness,
                             bool big_endian, int x_offset, int y_offset, int x_pad) override {
-    if (this->is_failed())
+    if (this->is_failed() || !this->can_write_panel_())
       return;
     if (w <= 0 || h <= 0)
       return;
@@ -277,7 +360,7 @@ class MipiSpi : public display::Display,
 
   // write changed parameters to the display
   void reset_params_() {
-    if (!this->is_ready())
+    if (!this->is_ready() || !this->can_write_panel_())
       return;
     this->write_command_(this->invert_colors_ ? INVERT_ON : INVERT_OFF);
     if (this->brightness_.has_value())
@@ -551,7 +634,7 @@ class MipiSpiBuffer
 #if ESPHOME_LOG_LEVEL == ESPHOME_LOG_LEVEL_VERBOSE
     auto now = millis();
 #endif
-    if (this->is_failed()) {
+    if (this->is_failed() || !this->can_write_panel_()) {
       return;
     }
     // for updates with a small buffer, we repeatedly call the writer_ function, clipping the height to a fraction of
@@ -671,7 +754,7 @@ class MipiSpiBuffer
                                                    x_pad);
       return;
     }
-    if (this->is_failed() || w <= 0 || h <= 0)
+    if (this->is_failed() || !this->can_write_panel_() || w <= 0 || h <= 0)
       return;
     if (!this->is_native_block_(bitness, big_endian)) {
       display::Display::draw_pixels_internal(x_start, y_start, w, h, ptr, bitness, big_endian, x_offset, y_offset,

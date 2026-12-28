@@ -1,0 +1,27 @@
+psram:
+  mode: octal
+
+spi:
+  type: quad
+  clk_pin: GPIO12
+  data_pins: [GPIO11, GPIO13, GPIO14, GPIO9]
+
+display:
+  - platform: mipi_spi
+    id: lcd
+    model: ES3C35P
+    show_test_card: true
+
+script:
+  - id: test_modes
+    then:
+      - mipi_spi.set_power_mode:
+          id: lcd
+          mode: display_off
+      - mipi_spi.set_power_mode:
+          id: lcd
+          mode: sleep
+      - delay: 250ms
+      - mipi_spi.set_power_mode:
+          id: lcd
+          mode: "on"

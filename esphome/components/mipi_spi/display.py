@@ -2,7 +2,7 @@ import importlib
 import logging
 import pkgutil
 
-from esphome import pins
+from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import display, spi
 from esphome.components.const import (
@@ -45,6 +45,7 @@ from esphome.const import (
     CONF_ID,
     CONF_INIT_SEQUENCE,
     CONF_INVERT_COLORS,
+    CONF_MODE,
     CONF_MODEL,
     CONF_RESET_PIN,
     CONF_ROTATION,
@@ -52,15 +53,17 @@ from esphome.const import (
     CONF_TRANSFORM,
     CONF_WIDTH,
 )
+from esphome.core import CORE, ID, Lambda
 from esphome.cpp_generator import MockObjClass, TemplateArguments
 from esphome.final_validate import full_config
-from esphome.types import ConfigType
+from esphome.types import ConfigType, TemplateArgsType
 
 from . import CONF_BUS_MODE, CONF_SPI_16, DOMAIN, models, register_enable_pin
 
 DEPENDENCIES = ["spi"]
 
 LOGGER = logging.getLogger(DOMAIN)
+KEY_POWER_MODE_TARGETS = "power_mode_targets"
 mipi_spi_ns = cg.esphome_ns.namespace("mipi_spi")
 MipiSpi = mipi_spi_ns.class_("MipiSpi", display.Display, cg.Component, spi.SPIDevice)
 MipiSpiBuffer = mipi_spi_ns.class_(
@@ -99,6 +102,12 @@ for module_info in pkgutil.iter_modules(models.__path__):
     importlib.import_module(f".models.{module_info.name}", package=__package__)
 
 MODELS = DriverChip.get_models()
+# MIPI DCS power modes verified for these controllers, with wake delays in ms.
+POWER_MODE_WAKE_DELAYS = {"ST77922": 120}
+
+
+def _power_mode_wake_delay(model: DriverChip) -> int:
+    return POWER_MODE_WAKE_DELAYS.get(model.get_default("controller"), 0)
 
 
 DISPLAY_18BIT = "18bit"
@@ -300,8 +309,16 @@ CONFIG_SCHEMA = customise_schema
 
 
 def _final_validate(config: ConfigType) -> None:
-    global_config = full_config.get()
+    targets = CORE.data.get(DOMAIN, {}).get(KEY_POWER_MODE_TARGETS, ())
     model = MODELS[config[CONF_MODEL]]
+    if not _power_mode_wake_delay(model) and any(
+        target.id == config[CONF_ID].id for target in targets
+    ):
+        raise cv.Invalid(
+            f"Panel power modes are not supported by {config[CONF_MODEL]}",
+            path=[CONF_MODEL],
+        )
+    global_config = full_config.get()
 
     from esphome.components.lvgl import DOMAIN as LVGL_DOMAIN
 
@@ -388,6 +405,50 @@ def get_instance(config: ConfigType) -> tuple[MockObjClass, list]:
     return MipiSpi, templateargs
 
 
+PowerMode = mipi_spi_ns.enum("PowerMode", is_class=True)
+POWER_MODES = {
+    "ON": PowerMode.ON,
+    "DISPLAY_OFF": PowerMode.DISPLAY_OFF,
+    "SLEEP": PowerMode.SLEEP,
+}
+
+
+def _register_power_mode_target(config: ConfigType) -> ConfigType:
+    # IDs are resolved only after the regular action schemas run.
+    targets = CORE.data.setdefault(DOMAIN, {}).setdefault(KEY_POWER_MODE_TARGETS, [])
+    targets.append(config[CONF_ID])
+    return config
+
+
+@automation.register_action(
+    "mipi_spi.set_power_mode",
+    automation.StatelessLambdaAction,
+    cv.All(
+        cv.Schema(
+            {
+                cv.Required(CONF_ID): cv.use_id(MipiSpi),
+                cv.Required(CONF_MODE): cv.enum(POWER_MODES, upper=True),
+            }
+        ),
+        _register_power_mode_target,
+    ),
+    synchronous=True,
+)
+async def set_power_mode_to_code(
+    config: ConfigType,
+    action_id: ID,
+    template_arg: cg.TemplateArguments,
+    args: TemplateArgsType,
+) -> cg.MockObj:
+    cg.add_define("USE_MIPI_SPI_POWER_MODE")
+    parent = await cg.get_variable(config[CONF_ID])
+    statement = cg.statement(parent.set_power_mode(config[CONF_MODE]))
+    action = await cg.process_lambda(Lambda(str(statement)), args, return_type=cg.void)
+    return automation.new_lambda_pvariable(
+        action_id, action, automation.StatelessLambdaAction, template_arg
+    )
+
+
 async def to_code(config: ConfigType) -> None:
     model = MODELS[config[CONF_MODEL]]
     var_id = config[CONF_ID]
@@ -397,6 +458,8 @@ async def to_code(config: ConfigType) -> None:
     table = cg.shared_progmem_array("mipi_spi_init_sequence", cg.uint8, init_sequence)
     cg.add(var.set_init_sequence(table, len(init_sequence)))
     cg.add(var.set_model(config[CONF_MODEL]))
+    if sleep_wake_delay := _power_mode_wake_delay(model):
+        cg.add(var.set_sleep_wake_delay(sleep_wake_delay))
     for pin in config.get(CONF_ENABLE_PIN, ()):
         cg.add(register_enable_pin(var, await cg.gpio_pin_expression(pin)))
 
