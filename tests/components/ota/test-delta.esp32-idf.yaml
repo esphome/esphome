@@ -7,6 +7,7 @@ http_request:
 ota:
   - platform: esphome
     allow_delta: true
+    allow_partition_access: true
   - platform: http_request
 
 update:

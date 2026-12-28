@@ -2254,6 +2254,13 @@ ARGUMENT_HELP_PROMPT_OTA_KEY = (
 )
 
 
+def _non_empty(value: str) -> str:
+    # An unset shell variable gives "", which would otherwise read as the option not given
+    if not value:
+        raise argparse.ArgumentTypeError("must not be empty")
+    return value
+
+
 def _tcp_port(value: str) -> int:
     try:
         port = int(value)
@@ -2447,6 +2454,7 @@ def parse_args(argv):
     parser_upload.add_argument(
         "--delta-from",
         metavar="BASE_BIN",
+        type=_non_empty,
         help="Send only a patch against BASE_BIN, the firmware the device runs (needs allow_delta: true).",
     )
     parser_upload.add_argument(

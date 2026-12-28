@@ -9286,6 +9286,13 @@ def test_upload_without_config_refuses_delta_from(
     assert "--delta-from needs the device's YAML configuration" in caplog.text
 
 
+def test_parse_args_delta_from_empty(capsys: pytest.CaptureFixture[str]) -> None:
+    """An empty --delta-from is an error, not the same as leaving the option out."""
+    with pytest.raises(SystemExit):
+        parse_args(["esphome", "upload", "device.yaml", "--delta-from", ""])
+    assert "--delta-from: must not be empty" in capsys.readouterr().err
+
+
 @pytest.mark.usefixtures("esp32_firmware")
 def test_upload_program_delta_base_is_the_uploaded_file(
     mock_run_ota: Mock,
