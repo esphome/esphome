@@ -47,7 +47,7 @@ class ProbeLightState final : public LightState {
   using LightState::LightState;
   const LightTransformer *transformer() const { return this->transformer_.get(); }
   size_t next_write_offset() const {
-    return reinterpret_cast<const char *>(&this->next_write_) - reinterpret_cast<const char *>(this);
+    return reinterpret_cast<uintptr_t>(&this->next_write_) - reinterpret_cast<uintptr_t>(this);
   }
 };
 
@@ -95,7 +95,7 @@ float run_step(LightState &state, char step, float brightness, float expected_re
 class SteppedTransition final : public LightTransitionTransformer {
  public:
   // Applies the transition as it stands `elapsed` ms after its start, again if millis() ticked meanwhile
-  LightColorValues apply_at(uint32_t elapsed) {
+  optional<LightColorValues> apply_at(uint32_t elapsed) {
     uint32_t now;
     optional<LightColorValues> values;
     do {
@@ -103,7 +103,7 @@ class SteppedTransition final : public LightTransitionTransformer {
       this->start_time_ = now - elapsed;
       values = this->apply();
     } while (millis() != now);
-    return *values;
+    return values;
   }
 };
 
@@ -277,10 +277,12 @@ TEST_P(LightTransitionOutput, MatchesTheReferenceValues) {
   ASSERT_TRUE(transformer.can_reuse());
   transformer.setup(make_values({ColorMode::RGB, 1.0f, 1.0f, 0.5f, 200.0f}),
                     make_values({ColorMode::COLOR_TEMPERATURE, 1.0f, 0.6f, 1.0f, 300.0f}), 1000);
-  transformer.apply_at(750);
+  ASSERT_TRUE(transformer.apply_at(750).has_value());
 
   transformer.setup(make_values(param.start), make_values(param.target), 1000);
-  LightColorValues values = transformer.apply_at(param.elapsed);
+  const optional<LightColorValues> result = transformer.apply_at(param.elapsed);
+  ASSERT_TRUE(result.has_value());
+  const LightColorValues &values = result.value();
 
   EXPECT_EQ(values.get_color_mode(), param.expected.mode);
   EXPECT_NEAR(values.get_state(), param.expected.state, 1e-6f);
