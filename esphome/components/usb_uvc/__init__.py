@@ -60,7 +60,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_IDLE_FRAMERATE, default="0.1 fps"): cv.All(
                 cv.framerate, cv.Range(min=0, max=1)
             ),
-            cv.Optional(CONF_FRAME_BUFFER_COUNT, default=3): cv.int_range(min=2, max=4),
+            cv.Optional(CONF_FRAME_BUFFER_COUNT, default=2): cv.int_range(min=2, max=4),
         }
     ).extend(cv.COMPONENT_SCHEMA),
     _request_usb_resources,

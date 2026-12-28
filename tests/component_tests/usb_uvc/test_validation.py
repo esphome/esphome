@@ -22,7 +22,7 @@ def test_defaults(set_core_config: SetCoreConfigCallable) -> None:
     assert config[CONF_RESOLUTION] == [640, 480]
     assert config[CONF_FRAMERATE] == 15
     assert config[CONF_IDLE_FRAMERATE] == pytest.approx(0.1)
-    assert config[CONF_FRAME_BUFFER_COUNT] == 3
+    assert config[CONF_FRAME_BUFFER_COUNT] == 2
     assert config[usb_host.CONF_VID] == 0
 
 
