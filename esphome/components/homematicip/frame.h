@@ -35,7 +35,7 @@ class Frame {
   static Frame plain(uint32_t source, uint32_t destination, Content content, std::span<const uint8_t> payload) {
     return Frame(static_cast<uint8_t>(content), source, destination, HEADER_SIZE, payload);
   }
-  /// The counter is part of the nonce, so never use one twice with the same key, also not after a restart.
+  /// The counter is part of the nonce, so never use one twice with the same key, not even after a restart.
   static Frame encrypted(uint32_t source, uint32_t destination, Content content, std::span<const uint8_t> payload,
                          uint32_t counter, const Key &network_key);
 

@@ -33,7 +33,7 @@ struct PairingRequest {
 };
 
 using PairingAccept = std::array<uint8_t, 45>;
-/// The payload of the reply to a request. Whoever knows the key on the label can read it, also later from a recording.
+/// The payload of the reply to a request. Whoever knows the key on the label can read it, even later from a recording.
 /// From then on, the device has that address, and its frames count from that counter, which must be higher than any
 /// that it used with this network key before. The random bytes become a nonce and one half of a key, so they must be
 /// new each time.
