@@ -197,6 +197,7 @@ static const std::vector<uint8_t> CRC_ENDS_IN_ZERO = {0x49, 0x02, 0xAA, 0x51};
 static const std::vector<uint8_t> ONE_DATA_BYTE = {0x49, 0xC1};
 static const std::vector<uint8_t> REPLY = {0x49, 0x02, 0xAA, 0xBB};
 static const std::vector<uint8_t> REPLY_AND_CRC_LOW = {0x49, 0x02, 0xAA, 0xBB, 0xD4};
+static const std::vector<uint8_t> REPLY_AND_CRC = {0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F};
 static const std::vector<uint8_t> BROADCAST_WRITE = {0x06, 0x00, 0x01, 0x00, 0x05};
 static const std::vector<uint8_t> OTHER_DEVICE = {0x49, 0x01, 0xCC};
 static const std::vector<uint8_t> ZERO = {0x00};
@@ -213,28 +214,26 @@ TEST(ModbusUnknownFunction, ClientFindsResponseEnd) {
       {"crc ends in zero", rtu_frame(0x02, CRC_ENDS_IN_ZERO), {}, {}, {CRC_ENDS_IN_ZERO}},
       {"one data byte", rtu_frame(0x02, ONE_DATA_BYTE), {}, {}, {ONE_DATA_BYTE}},
       {"pause before the trailing zero", without_last(rtu_frame(0x02, CRC_ENDS_IN_ZERO)), ZERO, {}, {CRC_ENDS_IN_ZERO}},
-      // Two zeros are stray bytes: the reply is taken without them, and they are cleared with a warning.
-      {"two zeros glued on", join(rtu_frame(0x02, REPLY), TWO_ZEROS), {}, {}, {REPLY}},
-      {"two zeros before the quiet line", rtu_frame(0x02, REPLY), TWO_ZEROS, {}, {REPLY}},
       {"two zeros after the quiet line", rtu_frame(0x02, REPLY), {}, TWO_ZEROS, {REPLY}},
       {"noise glued on", join(rtu_frame(0x02, REPLY), NOISE), {}, {}, {REPLY}},
-      // The frame from device 3 is parsed on its own (and is unexpected, so it is only logged).
+      // The CRC moves off 0 at the next frame's address and does not check again at its end, so the frame from
+      // device 3 is parsed on its own (and is unexpected, so it is only logged).
       {"another frame glued on", join(rtu_frame(0x02, REPLY), rtu_frame(0x03, OTHER_DEVICE)), {}, {}, {REPLY}},
-      // Known limit: one 0x00 behind a frame looks exactly like a CRC that ends in 0x00, so it is taken in, as is
-      // the address of a broadcast right behind the frame.
+      // Known limit: a 0x00 behind a frame keeps the CRC at 0, so stray zeros before the quiet line are taken in, as
+      // is the address of a broadcast right behind the frame.
       {"one zero glued on", join(rtu_frame(0x02, REPLY), ZERO), {}, {}, {REPLY_AND_CRC_LOW}},
+      {"two zeros glued on", join(rtu_frame(0x02, REPLY), TWO_ZEROS), {}, {}, {REPLY_AND_CRC}},
+      {"two zeros before the quiet line", rtu_frame(0x02, REPLY), TWO_ZEROS, {}, {REPLY_AND_CRC}},
       {"broadcast glued on",
        join(rtu_frame(0x02, REPLY), rtu_frame(0x00, BROADCAST_WRITE)),
        {},
        {},
        {REPLY_AND_CRC_LOW}},
-      // Known limit: a frame whose CRC ends in 0x00 plus one stray 0x00 has the same bytes as the frame 02 49 02 AA
-      // with CRC 51 55 plus two stray zeros, and two zeros are taken as stray.
       {"crc ends in zero, then one zero",
        {0x02, 0x49, 0x02, 0xAA, 0x51, 0x55, 0x00, 0x00},
        {},
        {},
-       {{0x49, 0x02, 0xAA}}},
+       {{0x49, 0x02, 0xAA, 0x51, 0x55}}},
   };
   for (const QuietLineCase &c : cases) {
     SCOPED_TRACE(c.name);
@@ -263,8 +262,9 @@ TEST(ModbusUnknownFunction, ClientFindsResponseEnd) {
   }
 }
 
-// The same rule for a request to a server hub, which answers ILLEGAL_FUNCTION once it takes the request. Stray bytes
-// left behind the request hold the reply until a new frame arrives, which drops it.
+// The same rule for a request to a server hub, which answers ILLEGAL_FUNCTION once it takes the request. Stray zeros
+// are taken into the request; other stray bytes left behind it hold the reply until a new frame arrives, which drops
+// it.
 struct ServerQuietLineCase {
   const char *name;
   std::vector<uint8_t> first_read;
@@ -278,7 +278,7 @@ TEST(ModbusUnknownFunction, ServerFindsRequestEnd) {
   const ServerQuietLineCase cases[] = {
       {"crc ends in zero", rtu_frame(0x02, CRC_ENDS_IN_ZERO), {}, reply},
       {"pause before the trailing zero", without_last(rtu_frame(0x02, CRC_ENDS_IN_ZERO)), ZERO, reply},
-      {"two zeros glued on", join(rtu_frame(0x02, REPLY), TWO_ZEROS), {}, {}},
+      {"two zeros glued on", join(rtu_frame(0x02, REPLY), TWO_ZEROS), {}, reply},
       {"noise glued on", join(rtu_frame(0x02, REPLY), NOISE), {}, {}},
   };
   for (const ServerQuietLineCase &c : cases) {
@@ -302,8 +302,8 @@ TEST(ModbusUnknownFunction, ServerFindsRequestEnd) {
   }
 }
 
-// A frame whose CRC ends in 0x00, split right before that byte: the first read already passes the CRC, but the
-// buffer ends there, so the hub waits for the quiet line and then takes the frame whole.
+// A frame whose CRC ends in 0x00, split right before that byte: the first read already passes the CRC, but a frame
+// without a known length is only taken once the line is quiet, so it is taken whole.
 TEST(ModbusUnknownFunction, ClientWaitsWhenReadSplitsBeforeTrailingZero) {
   InjectableUART uart;
   TestClientHub hub;
@@ -321,7 +321,7 @@ TEST(ModbusUnknownFunction, ClientWaitsWhenReadSplitsBeforeTrailingZero) {
 
   uart.inject_bytes(ZERO);
   hub.loop();
-  EXPECT_TRUE(device.responses.empty());  // a stray 0x00 could still follow
+  EXPECT_TRUE(device.responses.empty());  // the line is not quiet yet
 
   hub.go_quiet();
   hub.loop();

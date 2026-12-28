@@ -862,17 +862,19 @@ TEST(ModbusServerPduPayload, ExceptionOfWriteYieldsExceptionCode) {
 
 // --- find_frame_end_by_crc ------------------------------------------------
 
-TEST(ModbusFindFrameEndByCrc, FirstMatch) {
-  // 02 49 02 AA BB with CRC D4 8F, then two 0x00 that keep the CRC at 0: it checks after 7, 8 and 9 bytes.
-  const uint8_t frame[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00, 0x00};
-  EXPECT_EQ(find_frame_end_by_crc(frame, sizeof(frame)), 7);
+TEST(ModbusFindFrameEndByCrc, LastMatch) {
+  // 02 49 02 AA BB with CRC D4 8F, then two 0x00 that keep the CRC at 0 and a byte that moves it off: it checks after
+  // 7, 8 and 9 bytes.
+  const uint8_t frame[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00, 0x00, 0x03};
+  EXPECT_EQ(find_frame_end_by_crc(frame, sizeof(frame)), 9);
+  EXPECT_EQ(find_frame_end_by_crc(frame, 7), 7);
   EXPECT_EQ(find_frame_end_by_crc(frame, 6), 0);  // the CRC is not in yet
   EXPECT_EQ(find_frame_end_by_crc(frame, 3), 0);  // shorter than the shortest frame
 }
 
 // --- take_rtu_frame ---------------------------------------------------------
 
-TEST(ModbusTakeRtuFrame, KnownLengthOrFirstCrcMatch) {
+TEST(ModbusTakeRtuFrame, KnownLengthOrLastCrcMatch) {
   // 01 03 02 12 34 B5 33: a reply to a one-register read; as a request, function 3 asks for 8 bytes.
   const uint8_t read_reply[] = {0x01, 0x03, 0x02, 0x12, 0x34, 0xB5, 0x33, 0x01, 0x03};
   const uint8_t bad_crc[] = {0x01, 0x03, 0x02, 0x12, 0x34, 0xB5, 0x34};
@@ -911,20 +913,21 @@ TEST(ModbusTakeRtuFrame, KnownLengthOrFirstCrcMatch) {
       {read_reply, sizeof(read_reply), CLIENT, BUSY, Take::TAKE_BAD, 0},  // the CRC fails at 8
       {bad_crc, sizeof(bad_crc), SERVER, BUSY, Take::TAKE_BAD, 0},
       {exception, sizeof(exception), SERVER, BUSY, Take::TAKE_FRAME, 5},
-      {unknown, 7, SERVER, BUSY, Take::TAKE_NEED_MORE, 0},  // a 0x00 may still follow
+      {unknown, 7, SERVER, BUSY, Take::TAKE_NEED_MORE, 0},  // a length that is not known waits for the line
       {unknown, 7, CLIENT, IDLE, Take::TAKE_FRAME, 7},
-      {unknown, 8, SERVER, BUSY, Take::TAKE_NEED_MORE, 0},
-      {unknown, 8, SERVER, IDLE, Take::TAKE_FRAME, 8},  // one 0x00 is taken in: it may end the CRC
-      {unknown, 9, SERVER, IDLE, Take::TAKE_FRAME, 7},  // two are stray bytes, left to be cleared
-      {unknown, sizeof(unknown), SERVER, BUSY, Take::TAKE_FRAME, 7},
+      {unknown, 8, SERVER, IDLE, Take::TAKE_FRAME, 8},  // a 0x00 keeps the CRC at 0, so it is taken in
+      {unknown, 9, SERVER, IDLE, Take::TAKE_FRAME, 9},
+      {unknown, sizeof(unknown), SERVER, BUSY, Take::TAKE_NEED_MORE, 0},
+      {unknown, sizeof(unknown), SERVER, IDLE, Take::TAKE_FRAME, 9},
       {unknown, 3, CLIENT, IDLE, Take::TAKE_BAD, 0},        // shorter than the shortest frame
       {unknown, 6, CLIENT, BUSY, Take::TAKE_NEED_MORE, 0},  // no CRC checks yet
       {unknown, 6, CLIENT, IDLE, Take::TAKE_BAD, 0},
-      {then_noise, sizeof(then_noise), SERVER, BUSY, Take::TAKE_FRAME, 7},
-      {then_zero, sizeof(then_zero), SERVER, BUSY, Take::TAKE_FRAME, 8},
+      {then_noise, sizeof(then_noise), SERVER, IDLE, Take::TAKE_FRAME, 7},
+      {then_zero, sizeof(then_zero), SERVER, IDLE, Take::TAKE_FRAME, 8},
       {zero_crc, 5, SERVER, BUSY, Take::TAKE_NEED_MORE, 0},  // checks here, but its last byte is still to come
+      {zero_crc, 5, SERVER, IDLE, Take::TAKE_FRAME, 5},
       {zero_crc, 6, SERVER, IDLE, Take::TAKE_FRAME, 6},
-      {zero_crc, sizeof(zero_crc), SERVER, BUSY, Take::TAKE_FRAME, 6},
+      {zero_crc, sizeof(zero_crc), SERVER, IDLE, Take::TAKE_FRAME, 6},
       {no_crc, MAX_FRAME_SIZE - 1, CLIENT, BUSY, Take::TAKE_NEED_MORE, 0},
       {no_crc, MAX_FRAME_SIZE, CLIENT, BUSY, Take::TAKE_BAD, 0},  // a full buffer does not wait for the line
   };

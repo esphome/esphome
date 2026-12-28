@@ -107,12 +107,13 @@ uint16_t find_frame_end_by_crc(const uint8_t *frame, size_t size) {
   // The Modbus CRC keeps its running state in the returned value, so seed once and extend one byte at a time
   // instead of recomputing the whole prefix for every candidate length.
   uint16_t crc = crc16(frame, MIN_FRAME_SIZE - 1);
+  uint16_t found = 0;
   for (size_t len = MIN_FRAME_SIZE; len <= max_len; len++) {
     crc = crc16(&frame[len - 1], 1, crc);
     if (crc == 0)
-      return static_cast<uint16_t>(len);
+      found = static_cast<uint16_t>(len);
   }
-  return 0;
+  return found;
 }
 
 bool is_server_pdu_standard(const uint8_t *pdu, size_t size) {

@@ -233,7 +233,8 @@ TEST_F(MonitorServer, UnknownFunctionIsSeen) {
 }
 
 // Back-to-back frames on a shared bus after a request without a known length: the request to another device, its
-// reply and a request to a local device arrive in one read with no quiet line between them, and each is handled.
+// reply and a request to a local device arrive in one read with no quiet line between them. Once the line is quiet,
+// each is handled: the last CRC match of the first frame does not reach into the next.
 TEST_F(MonitorServer, BackToBackFramesAfterUnknownFunctionAreHandled) {
   RegisterDevice device(0x02);
   this->hub_.register_device(&device);
@@ -242,6 +243,8 @@ TEST_F(MonitorServer, BackToBackFramesAfterUnknownFunctionAreHandled) {
   this->uart_.inject_frame(0x05, custom);
   this->uart_.inject_frame(0x05, custom_reply);
   this->receive_(0x02, READ);
+  EXPECT_TRUE(this->seen_.empty());
+  this->pause_();
   ASSERT_EQ(this->seen_.size(), 2u);
   EXPECT_EQ(this->seen_[0].pdu, vec(custom));
   EXPECT_EQ(this->seen_[1].pdu, vec(READ));
