@@ -109,6 +109,20 @@ def _power_mode_wake_delay(model: DriverChip) -> int:
     return model.get_default("sleep_wake_delay", 0)
 
 
+def _power_mode_targets() -> tuple[ID, ...]:
+    """Every display an action or condition asks for a power mode, by id."""
+    return tuple(CORE.data.get(DOMAIN, {}).get(KEY_POWER_MODE_TARGETS, ()))
+
+
+def _power_mode_targeted(config: ConfigType) -> bool:
+    """Whether anything asks this display for a power mode.
+
+    The action and the condition register into the same list, so either one on its
+    own is enough to opt the display in.
+    """
+    return any(target.id == config[CONF_ID].id for target in _power_mode_targets())
+
+
 DISPLAY_18BIT = "18bit"
 DISPLAY_16BIT = "16bit"
 
@@ -308,11 +322,8 @@ CONFIG_SCHEMA = customise_schema
 
 
 def _final_validate(config: ConfigType) -> None:
-    targets = CORE.data.get(DOMAIN, {}).get(KEY_POWER_MODE_TARGETS, ())
     model = MODELS[config[CONF_MODEL]]
-    if not _power_mode_wake_delay(model) and any(
-        target.id == config[CONF_ID].id for target in targets
-    ):
+    if not _power_mode_wake_delay(model) and _power_mode_targeted(config):
         raise cv.Invalid(
             f"Panel power modes are not supported by {config[CONF_MODEL]}",
             path=[CONF_MODEL],
@@ -411,7 +422,9 @@ POWER_MODES = {
     "SLEEP": PowerMode.POWER_MODE_SLEEP,
 }
 
-POWER_MODE_ACTION_SCHEMA = cv.Schema(
+# The action and the condition take the same keys -- a display and a mode -- so
+# they share one schema and cannot drift apart.
+POWER_MODE_SCHEMA = cv.Schema(
     {
         cv.Required(CONF_ID): cv.use_id(MipiSpi),
         cv.Required(CONF_MODE): cv.enum(POWER_MODES, upper=True),
@@ -420,13 +433,17 @@ POWER_MODE_ACTION_SCHEMA = cv.Schema(
 
 POWER_MODE_BUILDER = automation.apply_action_builder(
     "mipi_spi.set_power_mode",
-    POWER_MODE_ACTION_SCHEMA,
+    POWER_MODE_SCHEMA,
     automation.ApplyField(CONF_MODE, "set_power_mode", PowerMode),
+)
+
+POWER_MODE_CHECK = automation.ApplyCall(
+    "is_power_mode({})", ((CONF_MODE, PowerMode),)
 )
 
 
 def _register_power_mode_target(config: ConfigType) -> ConfigType:
-    # IDs are resolved only after the regular action schemas run.
+    # IDs are resolved only after the regular action/condition schemas run.
     targets = CORE.data.setdefault(DOMAIN, {}).setdefault(KEY_POWER_MODE_TARGETS, [])
     targets.append(config[CONF_ID])
     return config
@@ -435,7 +452,7 @@ def _register_power_mode_target(config: ConfigType) -> ConfigType:
 @automation.register_action(
     "mipi_spi.set_power_mode",
     automation.ApplyAction,
-    cv.All(POWER_MODE_ACTION_SCHEMA, _register_power_mode_target),
+    cv.All(POWER_MODE_SCHEMA, _register_power_mode_target),
     synchronous=True,
 )
 async def set_power_mode_to_code(
@@ -444,9 +461,16 @@ async def set_power_mode_to_code(
     template_arg: cg.TemplateArguments,
     args: TemplateArgsType,
 ) -> cg.MockObj:
-    # The power mode C++ is only compiled in when an action asks for it
-    cg.add_define("USE_MIPI_SPI_POWER_MODE")
     return await POWER_MODE_BUILDER(config, action_id, template_arg, args)
+
+
+# Reading the mode registers the target just like setting it does, so a config
+# that only ever asks the question still gets the panel support checked.
+automation.register_apply_condition(
+    "mipi_spi.is_power_mode",
+    cv.All(POWER_MODE_SCHEMA, _register_power_mode_target),
+    POWER_MODE_CHECK,
+)
 
 
 async def to_code(config: ConfigType) -> None:
@@ -460,6 +484,11 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_model(config[CONF_MODEL]))
     if sleep_wake_delay := _power_mode_wake_delay(model):
         cg.add(var.set_sleep_wake_delay(sleep_wake_delay))
+    if _power_mode_targeted(config):
+        # set_power_mode()/is_power_mode() are compiled in only when an action or
+        # a condition asks for them; validation has already refused a panel that
+        # cannot do it.
+        cg.add_define("USE_MIPI_SPI_POWER_MODE")
     for pin in config.get(CONF_ENABLE_PIN, ()):
         cg.add(register_enable_pin(var, await cg.gpio_pin_expression(pin)))
 

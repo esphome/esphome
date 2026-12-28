@@ -1,0 +1,35 @@
+esphome:
+  name: es3c35p-action-only
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+
+spi:
+  type: quad
+  clk_pin: 12
+  data_pins: [11, 13, 14, 9]
+
+display:
+  - platform: mipi_spi
+    id: panel
+    model: ES3C35P
+    show_test_card: true
+
+script:
+  - id: cycle_modes
+    then:
+      - mipi_spi.set_power_mode:
+          id: panel
+          mode: display_off
+      - mipi_spi.set_power_mode:
+          id: panel
+          mode: sleep
+      - delay: 250ms
+      - mipi_spi.set_power_mode:
+          id: panel
+          mode: "on"
