@@ -1,5 +1,7 @@
 #pragma once
 
+#include <new>
+
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 #include "light_color_values.h"
@@ -16,47 +18,50 @@ class LightTransitionTransformer : public LightTransformer {
       this->start_values_ = LightColorValues(this->target_values_);
       this->start_values_.set_brightness(0.0f);
     }
-
-    // When turning light off from on state, use source state and only decrease brightness to zero. Use a second
-    // variable for transition end state, as overwriting target_values breaks LightState logic.
-    if (this->start_values_.is_on() && !this->target_values_.is_on()) {
-      this->end_values_ = LightColorValues(this->start_values_);
-      this->end_values_.set_brightness(0.0f);
-    } else {
-      this->end_values_ = LightColorValues(this->target_values_);
-    }
-
-    // When changing color mode, go through off state, as color modes are orthogonal and there can't be two active.
-    if (this->start_values_.get_color_mode() != this->end_values_.get_color_mode()) {
-      this->changing_color_mode_ = true;
-      this->intermediate_values_ = this->start_values_;
-      this->intermediate_values_.set_state(false);
-    }
   }
 
+  // The end and halfway values are built here from the stored start and target, which keeps the transformer small.
   optional<LightColorValues> apply() override {
     float p = this->get_progress_();
+    const LightColorValues *start = &this->start_values_;
+    const LightColorValues *end = &this->target_values_;
+    // Left unbuilt unless a case below needs it, so the usual case does not fill a LightColorValues each step
+    union Scratch {
+      Scratch() {}
+      LightColorValues values;
+    } scratch;
 
-    // Halfway through, when intermediate state (off) is reached, flip it to the target, but remain off.
-    if (this->changing_color_mode_ && p > 0.5f &&
-        this->intermediate_values_.get_color_mode() != this->end_values_.get_color_mode()) {
-      this->intermediate_values_ = this->end_values_;
-      this->intermediate_values_.set_state(false);
+    if (!this->target_values_.is_on() && this->start_values_.is_on()) {
+      // When turning light off from on state, keep the start state and only decrease brightness to zero. The
+      // target values stay as they are, as overwriting them breaks LightState logic.
+      end = new (&scratch.values) LightColorValues(this->start_values_);
+      scratch.values.set_brightness(0.0f);
+    } else if (this->start_values_.get_color_mode() != this->target_values_.get_color_mode()) {
+      // When changing color mode, go through off state, as color modes are orthogonal and there can't be two active.
+      // The first half fades the start values off, the second half fades the target values on. Halfway is off.
+      if (p <= 0.5f) {
+        end = new (&scratch.values) LightColorValues(this->start_values_);
+        scratch.values.set_state(false);
+        p *= 2;
+      } else {
+        start = new (&scratch.values) LightColorValues(this->target_values_);
+        scratch.values.set_state(false);
+        p = (p - 0.5f) * 2;
+      }
     }
 
-    LightColorValues &start = this->changing_color_mode_ && p > 0.5f ? this->intermediate_values_ : this->start_values_;
-    LightColorValues &end = this->changing_color_mode_ && p < 0.5f ? this->intermediate_values_ : this->end_values_;
-    if (this->changing_color_mode_)
-      p = p < 0.5f ? p * 2 : (p - 0.5f) * 2;
-
     float v = LightTransformer::smoothed_progress(p);
-    return LightColorValues::lerp(start, end, v);
+    return LightColorValues::lerp(*start, *end, v);
   }
+};
 
- protected:
-  LightColorValues end_values_{};
-  LightColorValues intermediate_values_{};
-  bool changing_color_mode_{false};
+/// The transition LightOutput creates by default, kept by LightState for the next transition.
+/// Subclasses of LightTransitionTransformer are not reused, so their own state starts fresh each time.
+class DefaultLightTransitionTransformer final : public LightTransitionTransformer {
+ public:
+#ifdef USE_LIGHT_BRIGHTNESS
+  bool can_reuse() const override { return true; }
+#endif
 };
 
 class LightFlashTransformer : public LightTransformer {

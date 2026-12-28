@@ -266,9 +266,7 @@ class GreeClimate final : public climate_ir::ClimateIR {
 
 #ifdef USE_GREE_FEATURE_SWITCH
   void publish_feature_state_(GreeFeature feature);
-#ifdef USE_GREE_RECEIVER
   void publish_feature_states_();
-#endif
 
   std::array<switch_::Switch *, 4> feature_switches_{};
 #endif

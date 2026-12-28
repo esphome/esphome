@@ -737,7 +737,20 @@ bool GreeClimate::get_feature_state(GreeFeature feature) const {
 
 #if defined(USE_GREE_FEATURE_SWITCH) || defined(USE_GREE_IFEEL) || defined(USE_GREE_YAG1FB3)
 void GreeClimate::setup() {
-  climate_ir::ClimateIR::setup();
+  // Loaded before the switches, so saved values keep their slots on ESP8266 and RP2040
+  auto restore = this->restore_state_();
+#ifdef USE_GREE_FEATURE_SWITCH
+  // Read before the climate publishes its restored state, which an on_state automation may transmit from. Nothing is
+  // sent at boot; the restored states go out with the next frame.
+  for (size_t feature = 0; feature < this->feature_switches_.size(); feature++) {
+    auto *feature_switch = this->feature_switches_[feature];
+    if (feature_switch == nullptr)
+      continue;
+    if (auto initial = feature_switch->get_initial_write_state())
+      assign_bits(this->feature_bits_, gree_feature_bit(static_cast<GreeFeature>(feature)), *initial);
+  }
+#endif
+  this->setup_(restore);
 #ifdef USE_GREE_YAG1FB3
   // A restored ECO preset is the user's choice for COOL
   this->eco_remembered_ = this->preset == climate::CLIMATE_PRESET_ECO;
@@ -747,20 +760,7 @@ void GreeClimate::setup() {
     this->set_interval(this->ifeel_interval_s_ * 1000U, [this]() { this->transmit_ifeel_report_(); });
 #endif
 #ifdef USE_GREE_FEATURE_SWITCH
-  // Apply every restored switch without sending: a boot frame would also resend the saved climate state, which may
-  // switch the unit off. The next change sends them. Models that receive feature state have restoring disabled, so
-  // their switches show the current feature bits instead.
-  for (size_t feature = 0; feature < this->feature_switches_.size(); feature++) {
-    auto *feature_switch = this->feature_switches_[feature];
-    if (feature_switch == nullptr)
-      continue;
-    if (auto initial = feature_switch->get_initial_state_with_restore_mode()) {
-      // What control() would hand the switch's apply body
-      assign_bits(this->feature_bits_, gree_feature_bit(static_cast<GreeFeature>(feature)),
-                  *initial != feature_switch->is_inverted());
-    }
-    this->publish_feature_state_(static_cast<GreeFeature>(feature));
-  }
+  this->publish_feature_states_();
 #endif
 }
 #endif
@@ -812,12 +812,10 @@ void GreeClimate::publish_feature_state_(GreeFeature feature) {
   PUBLISH_STATE(this->feature_switches_[static_cast<uint8_t>(feature)], this->get_feature_state(feature));
 }
 
-#ifdef USE_GREE_RECEIVER
 void GreeClimate::publish_feature_states_() {
   for (size_t feature = 0; feature < this->feature_switches_.size(); feature++)
     this->publish_feature_state_(static_cast<GreeFeature>(feature));
 }
-#endif
 #endif  // USE_GREE_FEATURE_SWITCH
 
 void GreeClimate::control(const climate::ClimateCall &call) {

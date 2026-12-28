@@ -67,8 +67,7 @@ TEST(GreeFeatureSwitch, DisabledRestoreSetupUsesParentStateWithoutTransmit) {
   }
 }
 
-// A boot frame would resend the saved climate state, so restored switches wait for the next change.
-TEST(GreeFeatureSwitch, LegacySetupRestoresSwitchesWithoutTransmitUntilNextChange) {
+TEST(GreeFeatureSwitch, RestoredSwitchesAreSentWithTheNextFrameNotAtBoot) {
   CapturingTransmitter transmitter;
   GreeClimate device;
   FeatureSwitch<GREE_FEATURE_TURBO> turbo;
@@ -77,20 +76,59 @@ TEST(GreeFeatureSwitch, LegacySetupRestoresSwitchesWithoutTransmitUntilNextChang
   FeatureSwitch<GREE_FEATURE_LIGHT> light;
   light.set_restore_mode(switch_::SWITCH_RESTORE_DEFAULT_OFF);
   device.register_feature_switch(GREE_FEATURE_LIGHT, &light);
+  FeatureSwitch<GREE_FEATURE_XFAN> xfan;
+  xfan.set_inverted(true);
+  xfan.set_restore_mode(switch_::SWITCH_ALWAYS_OFF);
+  device.register_feature_switch(GREE_FEATURE_XFAN, &xfan);
 
   setup_climate(device, GREE_YAN, transmitter);
 
   EXPECT_EQ(transmitter.send_count, 0U);
+  EXPECT_TRUE(turbo.has_state());
   EXPECT_TRUE(turbo.state);
+  EXPECT_TRUE(light.has_state());
   EXPECT_FALSE(light.state);
+  EXPECT_TRUE(xfan.has_state());
+  EXPECT_FALSE(xfan.state);
   EXPECT_TRUE(device.get_feature_state(GREE_FEATURE_TURBO));
   EXPECT_FALSE(device.get_feature_state(GREE_FEATURE_LIGHT));
+  EXPECT_TRUE(device.get_feature_state(GREE_FEATURE_XFAN));
 
   device.make_call().set_mode(climate::CLIMATE_MODE_COOL).perform();
 
   EXPECT_EQ(transmitter.send_count, 1U);
   const GreeState transmitted = transmitter.frame(GREE_YAN);
-  EXPECT_EQ(transmitted[2] & (GREE_MODE_BIT_TURBO | GREE_MODE_BIT_LIGHT), GREE_MODE_BIT_TURBO);
+  EXPECT_EQ(transmitted[2] & (GREE_MODE_BIT_TURBO | GREE_MODE_BIT_LIGHT | GREE_MODE_BIT_XFAN),
+            GREE_MODE_BIT_TURBO | GREE_MODE_BIT_XFAN);
+}
+
+TEST(GreeFeatureSwitch, CommandFromTheRestoredClimateStateCarriesTheRestoredSwitches) {
+  CapturingTransmitter transmitter;
+  GreeClimate before_reboot;
+  setup_climate(before_reboot, GREE_YAN, transmitter);
+  before_reboot.make_call().set_mode(climate::CLIMATE_MODE_COOL).perform();
+  ASSERT_EQ(transmitter.send_count, 1U);
+
+  // Set up by hand: initialize_climate() would clear the values before_reboot saved
+  GreeClimate device;
+  hub = &device;
+  device.set_model(GREE_YAN);
+  device.set_transmitter(&transmitter);
+  FeatureSwitch<GREE_FEATURE_TURBO> turbo;
+  turbo.set_restore_mode(switch_::SWITCH_ALWAYS_ON);
+  device.register_feature_switch(GREE_FEATURE_TURBO, &turbo);
+  bool commanded = false;
+  device.add_on_state_callback([&](climate::Climate & /*climate*/) {
+    if (commanded)
+      return;
+    commanded = true;
+    device.make_call().set_mode(climate::CLIMATE_MODE_HEAT).perform();
+  });
+  static_cast<Component &>(device).call();
+
+  ASSERT_TRUE(commanded);
+  EXPECT_EQ(transmitter.send_count, 2U);
+  EXPECT_TRUE(transmitter.frame(GREE_YAN)[2] & GREE_MODE_BIT_TURBO);
 }
 
 // An on_boot action can turn a switch on before the climate has restored its state; that sends nothing, and the
