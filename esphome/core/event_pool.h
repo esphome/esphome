@@ -18,7 +18,7 @@ namespace esphome {
 enum class EventPoolStorage : uint8_t {
   /// Objects from RAMAllocator, free list slots inside the pool.
   EVENT_POOL_STORAGE_INLINE,
-  /// Objects from RAMAllocator, free list slot array from word_only_alloc().
+  /// Objects from RAMAllocator, free list slot array from the heap (see LockFreeQueue's HEAP_SLOTS).
   EVENT_POOL_STORAGE_WORD_ONLY_SLOTS,
   /// Slot array and objects from the word-only heap. Objects are zeroed a word at a time when first created and
   /// never constructed, destroyed or given release(): a reused object keeps what its last user stored, so set every
@@ -165,7 +165,7 @@ class EventPool {
   // SIZE + 1 slots so all SIZE objects fit when the pool is fully drained
   // (the ring reserves one slot); otherwise the last release() of a
   // completely returned pool would drop, permanently orphaning one object.
-  LockFreeQueue<T, static_cast<uint8_t>(SIZE + 1), HEAP_SLOTS> free_list_;  // Free events ready for reuse
+  LockFreeQueue<T, static_cast<uint8_t>(SIZE + 1), HEAP_SLOTS, RAM_FLAGS> free_list_;  // Free events ready for reuse
   uint8_t total_created_;  // Total events created (high water mark, max 254)
 };
 

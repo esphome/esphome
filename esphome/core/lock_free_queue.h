@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <type_traits>
 
+#include "esphome/core/helpers.h"
 #include "esphome/core/word_access.h"
 
 #ifdef USE_ESP32
@@ -93,10 +94,19 @@ template<typename T> using AtomicIndex = PlainAtomic<T>;
 template<typename T> using AtomicIndex = std::atomic<T>;
 #endif
 
-// Slot array in a word_only_alloc() buffer, freed with the queue
-template<class T, uint8_t SIZE> struct HeapSlots {
-  T **slots{word_only_alloc<T *>(SIZE)};
-  HeapSlots() = default;
+// Slot array freed with the queue: from word_only_alloc() on the original ESP32 or with ALLOC_INTERNAL, else from
+// RAMAllocator
+template<class T, uint8_t SIZE, uint8_t RAM_FLAGS> struct HeapSlots {
+  T **slots;
+  HeapSlots() {
+#ifndef USE_ESP32_VARIANT_ESP32
+    if constexpr (RAM_FLAGS != RAMAllocator<T *>::ALLOC_INTERNAL) {
+      this->slots = RAMAllocator<T *>(RAM_FLAGS).allocate(SIZE);
+      return;
+    }
+#endif
+    this->slots = word_only_alloc<T *>(SIZE);
+  }
   HeapSlots(const HeapSlots &) = delete;
   HeapSlots &operator=(const HeapSlots &) = delete;
   ~HeapSlots() { free(this->slots); }  // NOLINT(cppcoreguidelines-no-malloc)
@@ -106,9 +116,11 @@ template<class T, uint8_t SIZE> struct HeapSlots {
 }  // namespace lockfree_internal
 
 // Base lock-free queue without task notification
-// @tparam HEAP_SLOTS Keep the slot array in a word_only_alloc() heap buffer instead of inside the queue; check
+// @tparam HEAP_SLOTS Keep the slot array in a heap buffer (see HeapSlots) instead of inside the queue; check
 //                    slots_allocated() before use, the queue must not be used when it is false
-template<class T, uint8_t SIZE, bool HEAP_SLOTS = false> class LockFreeQueue {
+// @tparam SLOT_RAM_FLAGS RAMAllocator flags for the HEAP_SLOTS buffer; not used on the original ESP32
+template<class T, uint8_t SIZE, bool HEAP_SLOTS = false, uint8_t SLOT_RAM_FLAGS = RAMAllocator<T *>::ALLOC_INTERNAL>
+class LockFreeQueue {
  public:
   LockFreeQueue() : dropped_count_(0), head_(0), tail_(0) {}
 
@@ -215,7 +227,7 @@ template<class T, uint8_t SIZE, bool HEAP_SLOTS = false> class LockFreeQueue {
 
  protected:
   // With HEAP_SLOTS the slots are only ever accessed as whole pointers
-  std::conditional_t<HEAP_SLOTS, lockfree_internal::HeapSlots<T, SIZE>, T *[SIZE]> buffer_ {};
+  std::conditional_t<HEAP_SLOTS, lockfree_internal::HeapSlots<T, SIZE, SLOT_RAM_FLAGS>, T *[SIZE]> buffer_ {};
   // Atomic: written by producer (push/increment), read+reset by consumer (get_and_reset)
   lockfree_internal::AtomicIndex<uint16_t> dropped_count_;  // 65535 max - more than enough for drop tracking
   // Atomic: written by consumer (pop), read by producer (push) to check if full

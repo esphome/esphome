@@ -259,8 +259,14 @@ TYPED_TEST(EventPoolLifecycle, ConstructsOnceReleasesEachReturnDestroysAtTheEnd)
   EXPECT_EQ(lifecycle_counts().destroyed, 2);
 }
 
-TEST(LockFreeQueueWordSlots, FifoAcrossWrapAround) {
-  esphome::LockFreeQueue<PoolItem, 4, true> q;
+template<typename Queue> class LockFreeQueueHeapSlots : public ::testing::Test {};
+using HeapSlotQueues =
+    ::testing::Types<esphome::LockFreeQueue<PoolItem, 4, true>,
+                     esphome::LockFreeQueue<PoolItem, 4, true, esphome::RAMAllocator<PoolItem *>::NONE>>;
+TYPED_TEST_SUITE(LockFreeQueueHeapSlots, HeapSlotQueues);
+
+TYPED_TEST(LockFreeQueueHeapSlots, FifoAcrossWrapAround) {
+  TypeParam q;
   ASSERT_TRUE(q.slots_allocated());
   PoolItem v[6];
   for (int round = 0; round < 2; round++) {

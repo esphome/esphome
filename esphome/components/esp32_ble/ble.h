@@ -32,8 +32,8 @@ namespace esphome::esp32_ble {
 
 // Set by esp32_ble/__init__.py
 static constexpr uint8_t MAX_BLE_QUEUE_SIZE = ESPHOME_ESP32_BLE_QUEUE_SIZE;
-#ifdef USE_ESP32_VARIANT_ESP32
-// The queue and pool slot arrays go to the 32-bit-only IRAM heap when it has room
+#if defined(USE_ESP32_VARIANT_ESP32) || defined(USE_PSRAM)
+// The queue and pool slot arrays go to the original ESP32's 32-bit-only IRAM heap when it has room, else to PSRAM
 static constexpr bool BLE_QUEUE_HEAP_SLOTS = true;
 #else
 static constexpr bool BLE_QUEUE_HEAP_SLOTS = false;
@@ -279,7 +279,7 @@ class ESP32BLE final : public Component {
 #endif
 
   // Large objects (size depends on template parameters, but typically aligned to 4 bytes)
-  esphome::LockFreeQueue<PooledBLEEvent, MAX_BLE_QUEUE_SIZE, BLE_QUEUE_HEAP_SLOTS> ble_events_;
+  esphome::LockFreeQueue<PooledBLEEvent, MAX_BLE_QUEUE_SIZE, BLE_QUEUE_HEAP_SLOTS, BLE_EVENT_POOL_RAM> ble_events_;
   // Pool sized to queue capacity (SIZE-1) because LockFreeQueue<T,N> is a ring
   // buffer that holds N-1 elements (one slot distinguishes full from empty).
   // This guarantees allocate() returns nullptr before push() can fail, which:
