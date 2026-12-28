@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <array>
+#include <cstring>
 #include <string>
 #include <type_traits>
 
@@ -45,6 +47,29 @@ TEST(JsonParse, StringRefReadsOnlyItsLength) {
 
   JsonDocument doc = parse_json(ref);
   EXPECT_EQ(doc["value"].as<int>(), 42);
+}
+
+// A view cut inside a value, as at the response buffer limit, fails instead of reading past its end
+TEST(JsonParse, StringRefCutInsideAValueFails) {
+  const char buf[] = R"({"value":42})";
+  const StringRef ref(buf, 10);
+  EXPECT_FALSE(parse_json(ref, [](JsonObject) { return true; }));
+  EXPECT_TRUE(parse_json(ref).isNull());
+}
+
+// The view's bytes need no terminator after them
+TEST(JsonParse, StringRefWithoutTerminator) {
+  const std::array<char, 12> buf{'{', '"', 'v', 'a', 'l', 'u', 'e', '"', ':', '4', '2', '}'};
+  const StringRef ref(buf.data(), buf.size());
+  EXPECT_EQ(parse_json(ref)["value"].as<int>(), 42);
+}
+
+// The returned document keeps its own copy of the strings, so it outlives the buffer
+TEST(JsonParse, DocumentOutlivesTheStringRefBuffer) {
+  char buf[] = R"({"name":"abc"})";
+  JsonDocument doc = parse_json(StringRef(buf, sizeof(buf) - 1));
+  std::memset(buf, 'x', sizeof(buf) - 1);
+  EXPECT_STREQ(doc["name"].as<const char *>(), "abc");
 }
 
 TEST(JsonParse, EmptyStringRefFails) {

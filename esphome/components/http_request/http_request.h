@@ -625,6 +625,8 @@ template<typename... Ts> class HttpRequestSendAction final : public Action<Ts...
   void set_json(json_func_t json_func) { this->json_func_ = json_func; }
 
 #ifdef USE_HTTP_REQUEST_RESPONSE
+  /// The body is a view into the receive buffer, which is freed when the callback returns: copy it
+  /// into a std::string to keep it for later.
   void set_on_response_with_body(void (*callback)(const std::shared_ptr<HttpContainer> &, const StringRef &,
                                                   const Ts &...)) {
     this->on_response_with_body_ = callback;
