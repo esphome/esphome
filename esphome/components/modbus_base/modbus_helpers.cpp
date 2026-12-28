@@ -117,7 +117,7 @@ uint16_t find_frame_end_by_crc(const uint8_t *frame, size_t size, CrcMatch match
   return found;
 }
 
-Take take_rtu_frame(const uint8_t *frame, size_t size, bool replies, CrcMatch match, uint16_t *frame_length) {
+Take take_rtu_frame(const uint8_t *frame, size_t size, uint16_t length, CrcMatch match, uint16_t *frame_length) {
   *frame_length = 0;
   if (size < 2)
     return Take::TAKE_NEED_MORE;
@@ -127,7 +127,6 @@ Take take_rtu_frame(const uint8_t *frame, size_t size, bool replies, CrcMatch ma
       return Take::TAKE_FRAME;
     return size < MAX_FRAME_SIZE ? Take::TAKE_NEED_MORE : Take::TAKE_BAD;
   }
-  const uint16_t length = replies ? server_frame_length(frame, size) : client_frame_length(frame, size);
   if (size < length)
     return Take::TAKE_NEED_MORE;
   if (crc16(frame, length) != 0)
