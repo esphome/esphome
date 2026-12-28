@@ -63,8 +63,15 @@ sensor:
     filter_remaining:
       name: Filter Time Remaining
     flow_level:
-      name: Flow Level
-      update_interval: 5s
+      - name: Flow Level
+        update_interval: 5s
+      - name: Flow Level Bathroom
+        address: 2
+      - name: Flow Level Bedroom
+        address: 3
+    flow_level_request:
+      - name: Flow Level Request Bathroom
+        address: 2
     time_remaining:
       - name: Mode Time Remaining
         update_interval: 5s

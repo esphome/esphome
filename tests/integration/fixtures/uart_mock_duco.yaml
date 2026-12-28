@@ -9,6 +9,10 @@ esphome:
       - component.update: humidity
       - component.update: filter_remaining
       - component.update: flow_level
+      - component.update: flow_level_node_2
+      - component.update: flow_level_node_3
+      - component.update: flow_level_request_node_2
+      - component.update: flow_level_request_node_3
       - component.update: time_remaining
       - component.update: time_remaining_node_2
       - component.update: time_remaining_node_3
@@ -110,7 +114,10 @@ uart_mock:
               } else if (function == 0x0c && d[0] == 0x02) {
                 std::vector<uint8_t> status(20, 0);
                 status[0] = d[1] < sizeof(modes) ? modes[d[1]] : 0;
-                status[2] = 45;
+                static constexpr uint8_t FLOWS[] = {0, 45, 70, 0};
+                static constexpr uint8_t FLOW_REQUESTS[] = {0, 0, 10, 20};
+                status[2] = d[1] < sizeof(FLOWS) ? FLOWS[d[1]] : 0;
+                status[5] = d[1] < sizeof(FLOW_REQUESTS) ? FLOW_REQUESTS[d[1]] : 0;
                 // Node 1 retains the escaped AA 55 sequence used to test byte stuffing.
                 static constexpr uint16_t TIMES[] = {0, 21930, 600, 0, 3600};
                 const uint16_t remaining = d[1] < sizeof(TIMES) / sizeof(TIMES[0]) ? TIMES[d[1]] : 0;
@@ -331,10 +338,20 @@ sensor:
       id: filter_remaining
       name: Filter Remaining
       update_interval: never
+    # Single-entry form: defaults to the box node
     flow_level:
       id: flow_level
       name: Flow Level
       update_interval: never
+    flow_level_request:
+      - id: flow_level_request_node_2
+        name: Flow Level Request Node 2
+        address: 2
+        update_interval: never
+      - id: flow_level_request_node_3
+        name: Flow Level Request Node 3
+        address: 3
+        update_interval: never
     time_remaining:
       - id: time_remaining
         name: Time Remaining
@@ -371,3 +388,14 @@ sensor:
       id: temperature_eha
       name: Temperature EHA
       update_interval: never
+  # List form with addresses
+  - platform: duco
+    flow_level:
+      - id: flow_level_node_2
+        name: Flow Level Node 2
+        address: 2
+        update_interval: never
+      - id: flow_level_node_3
+        name: Flow Level Node 3
+        address: 3
+        update_interval: never
