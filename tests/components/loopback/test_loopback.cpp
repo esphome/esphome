@@ -14,6 +14,10 @@ static TickType_t xTaskGetTickCount() {
   static TickType_t ticks;
   return ticks++;
 }
+struct StaticQueue_t {};
+static QueueHandle_t xQueueCreateStatic(UBaseType_t length, UBaseType_t item_size, uint8_t *, StaticQueue_t *) {
+  return xQueueCreate(length, item_size);
+}
 static void vQueueDelete(QueueHandle_t queue) { delete queue; }
 // NOLINTEND(readability-identifier-naming)
 // The header skipped its body, because USE_ESP32 was not yet defined. The test needs no task.

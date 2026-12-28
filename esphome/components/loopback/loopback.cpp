@@ -17,7 +17,12 @@ static constexpr uint32_t HISTORY_MARGIN_DECISECONDS = 1;
 
 void LoopbackSpeaker::setup() {
   this->ring_ = RAMAllocator<uint8_t>().make_unique_array_for_overwrite(RING_SIZE);
-  this->played_queue_ = xQueueCreate(64, sizeof(Played));
+  // Tasks fill and drain the queue, so its storage can be in PSRAM, like the history.
+  this->played_storage_ = RAMAllocator<uint8_t>().make_unique_array_for_overwrite(PLAYED_QUEUE_LENGTH * sizeof(Played));
+  if (this->played_storage_) {
+    this->played_queue_ = xQueueCreateStatic(PLAYED_QUEUE_LENGTH, sizeof(Played), this->played_storage_.get(),
+                                             &this->played_queue_buffer_);
+  }
   this->output_->add_audio_output_callback([this](uint32_t frames, int64_t end_us) {
     this->on_played_(frames, end_us);
     this->audio_output_callback_(frames, end_us);
@@ -37,6 +42,7 @@ void LoopbackSpeaker::release_reference_() {
     vQueueDelete(this->played_queue_);
     this->played_queue_ = nullptr;
   }
+  this->played_storage_.reset();
   this->ring_.reset();
 }
 

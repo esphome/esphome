@@ -85,12 +85,15 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   /// Copies data into the history before the output sees it. Returns how many bytes may be played.
   size_t stage_(const uint8_t *data, size_t length);
   static constexpr uint32_t RING_SIZE = 131072;
+  static constexpr size_t PLAYED_QUEUE_LENGTH = 64;
   speaker::Speaker *output_;
   LoopbackMicrophone *mic_;
   const uint32_t rate_;
   RAMUniquePtr<uint8_t[]> ring_;
   Mutex mutex_;
   StaticTask microphone_task_;
+  RAMUniquePtr<uint8_t[]> played_storage_;
+  StaticQueue_t played_queue_buffer_;
   QueueHandle_t played_queue_{};
   uint32_t committed_{};
   uint32_t played_{};
