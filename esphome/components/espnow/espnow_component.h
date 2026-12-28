@@ -8,6 +8,7 @@
 
 #include "esphome/core/event_pool.h"
 #include "esphome/core/lock_free_queue.h"
+#include "esphome/core/word_access.h"
 #include "esphome/core/word_only_features.h"
 #include "espnow_packet.h"
 #include "espnow_types.h"
@@ -89,16 +90,12 @@ class ESPNowBroadcastHandler {
   virtual bool on_broadcast(const ESPNowRecvInfo &info, const uint8_t *data, uint16_t size) = 0;
 };
 
-#ifdef USE_PSRAM
-// Internal RAM if PSRAM has no room
+// PSRAM when there is some, else internal RAM
 static constexpr uint8_t ESPNOW_POOL_RAM = RAMAllocator<uint8_t>::NONE;
-#else
-static constexpr uint8_t ESPNOW_POOL_RAM = RAMAllocator<uint8_t>::ALLOC_INTERNAL;
-#endif
 #ifdef USE_ESPNOW_WORD_ONLY_PACKETS
 static constexpr EventPoolStorage ESPNOW_RECEIVE_STORAGE = EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY;
 static constexpr size_t ESPNOW_PACKET_WORDS = sizeof(ESPNowPacket) / sizeof(uint32_t);
-static_assert(sizeof(ESPNowPacket) <= ESPNOW_MAX_DATA_LEN + 36 && MAX_ESP_NOW_RECEIVE_QUEUE_SIZE == 16,
+static_assert(sizeof(ESPNowPacket) <= ESPNOW_MAX_DATA_LEN + 33 && MAX_ESP_NOW_RECEIVE_QUEUE_SIZE == 16,
               "update ESPNOW_PACKET_OVERHEAD and ESPNOW_RECEIVE_PACKETS in __init__.py");
 #else
 static constexpr EventPoolStorage ESPNOW_RECEIVE_STORAGE = EventPoolStorage::EVENT_POOL_STORAGE_INLINE;
@@ -185,6 +182,8 @@ class ESPNowComponent final : public Component {
   void on_wifi_connect_state_(StringRef ssid, std::span<const uint8_t, 6> bssid);
 #endif
   void enable_();
+  /// Radio driver callbacks: fill a pooled packet and queue it for loop().
+  template<typename F> void queue_packet_(F &&fill);
   void send_();
 
   std::vector<ESPNowUnknownPeerHandler *> unknown_peer_handlers_;

@@ -15,8 +15,8 @@ GATE = "USE_ESPNOW_WORD_ONLY_PACKETS"
 @pytest.mark.parametrize(
     ("variant", "extra", "options", "features"),
     [
-        # 15 packets of the payload, 36 bytes of packet fields and the heap block header, in whole words
-        pytest.param("esp32", "", "", {GATE: 15 * 292}, id="esp32"),
+        # 15 packets with the heap block header, and the free list's slot array
+        pytest.param("esp32", "", "", {GATE: 15 * 292 + 68}, id="esp32"),
         pytest.param("esp32", "psram:\n", "", {}, id="esp32_psram"),
         pytest.param("esp32", "", "  max_payload_size: 1470\n", {}, id="esp32_v2"),
         pytest.param("esp32s3", "", "", {}, id="esp32s3"),

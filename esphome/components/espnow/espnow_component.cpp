@@ -72,30 +72,29 @@ const LogString *espnow_error_to_str(esp_err_t error) {
 // pools are sized to the queue capacity (SIZE-1), so allocate() returns nullptr
 // before push() can find the ring full.
 // NOLINTBEGIN(clang-analyzer-unix.Malloc)
-void ESPNowComponent::send_reported(const uint8_t *mac_addr, esp_now_send_status_t status) {
-  // Allocate an event from the pool
+template<typename F> void ESPNowComponent::queue_packet_(F &&fill) {
   ESPNowPacket *packet = this->receive_packet_pool_.allocate();
   if (packet == nullptr) {
     // No events available - queue is full or we're out of memory
     this->receive_packet_queue_.increment_dropped_count();
-    this->enable_loop_soon_any_context();
-    return;
-  }
-
+  } else {
 #ifdef USE_ESPNOW_WORD_ONLY_PACKETS
-  ESPNowPacket built;
-  built.load_sent_data(mac_addr, status);
-  word_copy(packet, &built, ESPNOW_PACKET_WORDS);
+    ESPNowPacket built;
+    fill(built);
+    word_copy(packet, &built, ESPNOW_PACKET_WORDS);
 #else
-  packet->load_sent_data(mac_addr, status);
+    fill(*packet);
 #endif
-
-  // Push always succeeds: pool is sized to queue capacity (SIZE-1), so if
-  // allocate() returned non-null, the queue cannot be full.
-  this->receive_packet_queue_.push(packet);
-
-  // Re-enable and wake the main loop to process the ESP-NOW send event
+    // Push always succeeds: pool is sized to queue capacity (SIZE-1), so if
+    // allocate() returned non-null, the queue cannot be full.
+    this->receive_packet_queue_.push(packet);
+  }
+  // Re-enable and wake the main loop to process the packet or log the drop
   this->enable_loop_soon_any_context();
+}
+
+void ESPNowComponent::send_reported(const uint8_t *mac_addr, esp_now_send_status_t status) {
+  this->queue_packet_([&](ESPNowPacket &packet) { packet.load_sent_data(mac_addr, status); });
 }
 
 void ESPNowComponent::packet_received(const uint8_t *src_addr, const uint8_t *des_addr, const uint8_t *data, int size,
@@ -109,30 +108,8 @@ void ESPNowComponent::packet_received(const uint8_t *src_addr, const uint8_t *de
     this->enable_loop_soon_any_context();
     return;
   }
-
-  // Allocate an event from the pool
-  ESPNowPacket *packet = this->receive_packet_pool_.allocate();
-  if (packet == nullptr) {
-    // No events available - queue is full or we're out of memory
-    this->receive_packet_queue_.increment_dropped_count();
-    this->enable_loop_soon_any_context();
-    return;
-  }
-
-#ifdef USE_ESPNOW_WORD_ONLY_PACKETS
-  ESPNowPacket built;
-  built.load_received_data(src_addr, des_addr, data, size, rssi, timestamp);
-  word_copy(packet, &built, ESPNOW_PACKET_WORDS);
-#else
-  packet->load_received_data(src_addr, des_addr, data, size, rssi, timestamp);
-#endif
-
-  // Push always succeeds: pool is sized to queue capacity (SIZE-1), so if
-  // allocate() returned non-null, the queue cannot be full.
-  this->receive_packet_queue_.push(packet);
-
-  // Re-enable and wake the main loop to process the ESP-NOW receive event
-  this->enable_loop_soon_any_context();
+  this->queue_packet_(
+      [&](ESPNowPacket &packet) { packet.load_received_data(src_addr, des_addr, data, size, rssi, timestamp); });
 }
 // NOLINTEND(clang-analyzer-unix.Malloc)
 
@@ -178,6 +155,12 @@ bool ESPNowComponent::is_wifi_enabled() {
 }
 
 void ESPNowComponent::setup() {
+#ifdef USE_ESPNOW_WORD_ONLY_PACKETS
+  if (!this->receive_packet_pool_.slots_allocated()) {
+    this->mark_failed(LOG_STR("Out of memory"));
+    return;
+  }
+#endif
 #if defined(USE_WIFI) && defined(USE_WIFI_CONNECT_STATE_LISTENERS)
   if (wifi::global_wifi_component != nullptr) {
     wifi::global_wifi_component->add_connect_state_callback(
@@ -278,13 +261,12 @@ void ESPNowComponent::loop() {
   // Process received packets
   ESPNowPacket *pooled;
   while ((pooled = this->receive_packet_queue_.pop()) != nullptr) {
+    ESPNowPacket *packet = pooled;
 #ifdef USE_ESPNOW_WORD_ONLY_PACKETS
     // Handlers read bytes, which 32-bit-only memory does not allow
     ESPNowPacket copy;
     word_copy(&copy, pooled, ESPNOW_PACKET_WORDS);
-    ESPNowPacket *packet = &copy;
-#else
-    ESPNowPacket *packet = pooled;
+    packet = &copy;
 #endif
     switch (packet->type_) {
       case ESPNowPacket::RECEIVED: {

@@ -87,10 +87,12 @@ CONF_MAX_PAYLOAD_SIZE = "max_payload_size"
 # packet buffers, whose static RAM cost is proportional to it (~8 KB at 250
 # bytes, ~44 KB at 1470).
 ESPNOW_PAYLOAD_V1 = 250
-# Most that ESPNowPacket adds to the payload, and MAX_ESP_NOW_RECEIVE_QUEUE_SIZE - 1 on ESP32
-ESPNOW_PACKET_OVERHEAD = 36
-ESPNOW_RECEIVE_PACKETS = 15
 ESPNOW_PAYLOAD_V2 = 1470
+
+# Most that ESPNowPacket adds to the payload, and MAX_ESP_NOW_RECEIVE_QUEUE_SIZE - 1 on ESP32
+ESPNOW_PACKET_OVERHEAD = 33
+ESPNOW_RECEIVE_PACKETS = 15
+WORD_ONLY_PACKETS = "USE_ESPNOW_WORD_ONLY_PACKETS"
 
 # Config-time cap for action payloads. The per-device limit is the
 # ``max_payload_size`` option, which the action schema cannot see; send()
@@ -272,10 +274,14 @@ async def to_code(config: ConfigType) -> None:
         # Copied through the stack to be read, so not for v2 payloads
         if (payload := config[CONF_MAX_PAYLOAD_SIZE]) <= ESPNOW_PAYLOAD_V1:
             cg.word_only_feature(
-                "USE_ESPNOW_WORD_ONLY_PACKETS",
+                WORD_ONLY_PACKETS,
                 payload + ESPNOW_PACKET_OVERHEAD,
                 count=ESPNOW_RECEIVE_PACKETS,
                 psram=True,
+            )
+            # The pool's free list, one slot longer
+            cg.word_only_feature(
+                WORD_ONLY_PACKETS, (ESPNOW_RECEIVE_PACKETS + 1) * 4, psram=True
             )
 
     if WIFI_DOMAIN in CORE.config:

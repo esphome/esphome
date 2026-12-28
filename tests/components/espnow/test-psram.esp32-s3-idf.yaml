@@ -1,0 +1,4 @@
+psram:
+  mode: octal
+
+<<: !include common.yaml
