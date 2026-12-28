@@ -130,12 +130,12 @@ class LightState : public EntityBase, public Component {
   void stop_move();
   /// Whether a move of this kind is running.
   bool is_moving(LightMoveKind kind) const { return this->move_ == kind; }
-#endif
-
   /// The cold and warm white levels for a color temperature: the stronger one at full level, gamma-uncorrected like
-  /// every other channel value.
+  /// every other channel value. The formula of LightCall::transform_parameters_(), which keeps its own copy so that
+  /// builds without light.move do not pay for a call.
   void color_temperature_to_cwww(float color_temperature, float min_mireds, float max_mireds, float *cold_white,
                                  float *warm_white) const;
+#endif
 
   // ========== INTERNAL METHODS ==========
   // (In most use cases you won't need these)

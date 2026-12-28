@@ -327,7 +327,6 @@ void LightState::follow_color_temperature_() {
   this->current_values.set_cold_white(cold_white * scale);
   this->current_values.set_warm_white(warm_white * scale);
 }
-#endif
 
 void LightState::color_temperature_to_cwww(float color_temperature, float min_mireds, float max_mireds,
                                            float *cold_white, float *warm_white) const {
@@ -337,6 +336,7 @@ void LightState::color_temperature_to_cwww(float color_temperature, float min_mi
   *cold_white = this->gamma_uncorrect_lut(cw_fraction / max_cw_ww);
   *warm_white = this->gamma_uncorrect_lut(ww_fraction / max_cw_ww);
 }
+#endif
 
 // Flattened so the listener loop runs inline here, not in the call_all copy the other lists share
 __attribute__((flatten)) void LightState::publish_state() {

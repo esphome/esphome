@@ -627,6 +627,14 @@ TEST(LightMoveActions, ColorTemperatureNeedsALightThatIsOnWithColorTemperature) 
   move_color_temperature(&rgb_state, true, 1000);
   EXPECT_FALSE(rgb_state.called_since_clear());
 
+  BrightnessOutput mono;
+  LightState mono_state(&mono);
+  turn_on_at(mono_state, 1.0f);
+  mono_state.clear_called();
+  move_color_temperature(&mono_state, true, 1000);
+  EXPECT_FALSE(mono_state.called_since_clear());
+  EXPECT_FALSE(mono_state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE));
+
   ColdWarmWhiteOutput cwww(ColorMode::COLD_WARM_WHITE);
   LightState off(&cwww);
   off.loop();
