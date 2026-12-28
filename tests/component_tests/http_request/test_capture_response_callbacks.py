@@ -4,9 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 import re
 
-BODY_PARAM = re.compile(
-    r"const std::remove_cvref_t<(?:esphome::)?StringRef> & body"
-)
+BODY_PARAM = re.compile(r"const std::remove_cvref_t<(?:esphome::)?StringRef> & body")
 
 
 def _callback_functions(main_cpp: str) -> list[str]:
