@@ -175,6 +175,9 @@ void LightState::apply_effect_and_transformer_() {
 #endif
 
     if (finished) {
+#ifdef USE_LIGHT_CALLER_ID
+      CallerIdScope caller_id_scope(*this, this->transformer_caller_id_);
+#endif
       // if the transition has written directly to the output, current_values is outdated, so update it
       this->current_values = this->transformer_->get_target_values();
       this->transformer_->stop();
@@ -209,6 +212,9 @@ bool LightState::set_external_state(const LightColorValues &values) {
   if (this->next_write_ || this->is_transformer_running_()) {
     return false;
   }
+#ifdef USE_LIGHT_CALLER_ID
+  CallerIdScope caller_id_scope(*this, LightCallerId::LIGHT_CALLER_ID_NONE);
+#endif
   const bool had_effect = this->active_effect_index_ != 0;
   this->stop_effect_();  // schedules no write, unlike a call that sets effect 0
   if (!had_effect && values == this->remote_values && values == this->current_values) {
@@ -413,6 +419,9 @@ void LightState::start_transition_(const LightColorValues &target, uint32_t leng
     this->transformer_ = this->output_->create_default_transition();
   }
   this->transformer_running_ = true;
+#ifdef USE_LIGHT_CALLER_ID
+  this->transformer_caller_id_ = this->call_caller_id_;
+#endif
   this->transformer_->setup(this->current_values, target, length);
   this->set_transformer_remote_values_(target, set_remote_values);
   // Enable loop while transition is active
@@ -436,6 +445,9 @@ void LightState::start_flash_(const LightColorValues &target, uint32_t length, b
 
   // A kept transition is freed here and created again by the next transition
   this->transformer_ = make_unique<LightFlashTransformer>(*this);
+#ifdef USE_LIGHT_CALLER_ID
+  this->transformer_caller_id_ = this->call_caller_id_;
+#endif
 #ifdef USE_LIGHT_BRIGHTNESS
   this->transformer_running_ = true;
 #endif
