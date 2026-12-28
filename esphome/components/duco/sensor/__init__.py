@@ -18,6 +18,7 @@ from esphome.const import (
 from esphome.types import ConfigType
 
 from .. import (
+    BOX_NODE,
     CONF_DUCO_ID,
     DUCO_COMPONENT_SCHEMA,
     DucoDevice,
@@ -41,8 +42,6 @@ CONF_TIME_REMAINING = "time_remaining"
 
 DucoSensor = duco_ns.class_("DucoSensor", DucoDevice, sensor.Sensor)
 DucoReading = duco_ns.enum("DucoReading", is_class=True)
-
-BOX_NODE = 1
 
 
 def _schema(update_interval: str = "60s", **kwargs) -> cv.Schema:
@@ -106,11 +105,13 @@ SENSORS = {
     ),
     CONF_TIME_REMAINING: (
         DucoReading.DUCO_READING_TIME_REMAINING,
-        BOX_NODE,
-        _schema(
-            unit_of_measurement=UNIT_SECOND,
-            accuracy_decimals=0,
-            device_class=DEVICE_CLASS_DURATION,
+        None,
+        cv.ensure_list(
+            _schema(
+                unit_of_measurement=UNIT_SECOND,
+                accuracy_decimals=0,
+                device_class=DEVICE_CLASS_DURATION,
+            ).extend({cv.Optional(CONF_ADDRESS, default=BOX_NODE): cv.int_range(1, 68)})
         ),
     ),
     CONF_TEMPERATURE_ODA: (
