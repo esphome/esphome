@@ -546,11 +546,29 @@ bool Nextion::must_wait_for_waveform_() {
 
   // Sent again, the addt could meet a late 0xFE, so its entry is removed. The values stay in the sensor's buffer and
   // go out with its next update. The next addt waits for the next pass.
-  ESP_LOGW(TAG, "No 0xFE after 1 s, remove waveform ID %d/ch %d", nb->component->get_component_id(),
-           nb->component->get_wave_channel_id());
-  this->release_queue_entry_(nb);
+  NextionComponentBase *component = nb->component;
+  ESP_LOGW(TAG, "No 0xFE after 1 s, remove waveform ID %d/ch %d", component->get_component_id(),
+           component->get_wave_channel_id());
   this->waveform_queue_.pop();
+  // Values added while it was out were counted against it. If the entries of this sensor that still wait cannot carry
+  // them all, the entry waits again behind them, in the slot the pop freed.
+  const size_t capacity = this->waiting_addt_capacity_(component);
+  if (capacity > 0 && capacity < component->get_wave_buffer_size()) {
+    nb->queue_time = 0;
+    this->waveform_queue_.push(nb);
+  } else {
+    this->release_queue_entry_(nb);
+  }
   return true;
+}
+
+size_t Nextion::waiting_addt_capacity_(const NextionComponentBase *component) const {
+  size_t waiting = 0;
+  for (auto *nb : this->waveform_queue_) {
+    if (nb->component == component && nb->queue_time == 0)
+      waiting++;
+  }
+  return waiting * MAX_ADDT_VALUES;
 }
 #endif  // USE_NEXTION_WAVEFORM
 
@@ -1636,13 +1654,12 @@ void Nextion::add_addt_command_to_queue(NextionComponentBase *component) {
     return;
 
 #ifdef USE_NEXTION_COMMAND_SPACING
-  // Entries that still wait take the new values along, up to 255 each. Another one would send an addt for no values.
-  size_t waiting = 0;
-  for (auto *nb : this->waveform_queue_) {
-    if (nb->component == component && nb->queue_time == 0)
-      waiting++;
-  }
-  if (waiting * MAX_ADDT_VALUES >= component->get_wave_buffer_size())
+  // Entries that still wait take the new values along, up to 255 each, and an addt that is out takes the count it
+  // announced. Another entry would send an addt for no values.
+  size_t covered = this->waiting_addt_capacity_(component);
+  if (this->is_addt_sent_() && this->waveform_queue_.front()->component == component)
+    covered += this->addt_count_;
+  if (covered >= component->get_wave_buffer_size())
     return;
 #endif  // USE_NEXTION_COMMAND_SPACING
 

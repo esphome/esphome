@@ -1508,6 +1508,9 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
 
   /// is_addt_sent_(), but removes the entry of an addt whose 0xFE is taken as lost, see MAX_ANSWER_WAIT_MS
   bool must_wait_for_waveform_();
+
+  /// How many values the entries of this sensor that wait in waveform_queue_ can announce, 255 each
+  size_t waiting_addt_capacity_(const NextionComponentBase *component) const;
 #endif  // USE_NEXTION_WAVEFORM
 
   /**

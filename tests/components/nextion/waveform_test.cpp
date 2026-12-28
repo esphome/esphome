@@ -249,6 +249,61 @@ TEST_F(NextionWaveform, ValuesBeyond255GetTheirOwnAddt) {
   EXPECT_EQ(this->uart_.commands.back(), std::string(200, 20) + std::string(55, 40) + "addt 1,0,45");
 }
 
+// An addt that is out takes the values it announced. Values added meanwhile need one more entry, not one per update,
+// so the four waveform slots stay free for other sensors.
+TEST_F(NextionWaveform, ValuesAddedWhileAddtIsOutNeedOneEntry) {
+  WaveformSensor third(2);
+  this->nextion_.set_command_spacing(10);
+  this->loop_at_(2000);
+  for (int i = 0; i < 255; i++)
+    this->waveform_.add_value(20);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->loop_at_(2010);
+  EXPECT_EQ(this->uart_.commands.back(), "addt 1,0,255");
+
+  this->waveform_.add_value(30);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->waveform_.add_value(40);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->other_waveform_.add_value(50);
+  this->nextion_.add_addt_command_to_queue(&this->other_waveform_);
+  third.add_value(60);
+  this->nextion_.add_addt_command_to_queue(&third);
+
+  this->send_ready_for_data_();
+  this->loop_at_(2020);
+  EXPECT_EQ(this->uart_.commands.back(), std::string(255, 20) + "addt 1,0,2");
+  this->send_ready_for_data_();
+  this->loop_at_(2030);
+  EXPECT_EQ(this->uart_.commands.back(), std::string("\x1E\x28") + "addt 1,1,1");
+  this->send_ready_for_data_();
+  this->loop_at_(2040);
+  EXPECT_EQ(this->uart_.commands.back(), std::string("\x32") + "addt 1,2,1");
+}
+
+// An addt that gets no 0xFE is removed, but values added while it was out still get an addt when the entries that
+// wait cannot carry them all
+TEST_F(NextionWaveform, DroppedAddtLeavesAnEntryForTheValuesAddedMeanwhile) {
+  this->nextion_.set_command_spacing(10);
+  this->loop_at_(2000);
+  for (int i = 0; i < 255; i++)
+    this->waveform_.add_value(20);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->loop_at_(2010);
+  EXPECT_EQ(this->uart_.commands.back(), "addt 1,0,255");
+  for (int i = 0; i < 45; i++)
+    this->waveform_.add_value(40);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+
+  // Removed at 3010 ms, and the waiting entry goes out with the next pass
+  this->loop_at_(3010);
+  this->loop_at_(3020);
+  EXPECT_EQ(this->uart_.commands.back(), "addt 1,0,255");
+  this->send_ready_for_data_();
+  this->loop_at_(3030);
+  EXPECT_EQ(this->uart_.commands.back(), std::string(255, 20) + "addt 1,0,45");
+}
+
 // After about 49.7 days the millisecond clock wraps to 0. An addt that goes out at 0 ms still holds the next command
 // back until the display sends 0xFE.
 TEST_F(NextionWaveform, AddtSentWhenClockWrapsHoldsCommands) {
