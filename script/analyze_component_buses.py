@@ -87,7 +87,6 @@ ISOLATED_COMPONENTS = {
     "ecocomfort2": "Needs esp32_ble with io_capability: none and sc_bond, which a merged esp32_ble: block overrides",
     "ethernet": "Defines ethernet: which conflicts with wifi: used by most components",
     "ethernet_info": "Related to ethernet component which conflicts with wifi",
-    "gps": "TinyGPSPlus library declares millis() function that creates ambiguity with ESPHome millis() macro when merged with components using millis() in lambdas",
     "hdmi_cec": "Drives hardware timer 1 on the ESP8266, which the esp8266 component refuses to share with lightwaverf and opentherm",
     "lvgl": "Defines multiple SDL displays on host platform that conflict when merged with other display configs",
     "lightwaverf": "Drives hardware timer 1 on the ESP8266, which the esp8266 component refuses to share with hdmi_cec and opentherm",
@@ -97,6 +96,7 @@ ISOLATED_COMPONENTS = {
     "opentherm": "Drives hardware timer 1 on the ESP8266, which the esp8266 component refuses to share with hdmi_cec and lightwaverf",
     "matrix_keypad": "Needs isolation due to keypad",
     "microphone": "Defines PDM microphone requiring I2S port 0 - conflicts with micro_wake_word PDM mic when merged",
+    "mipi_csi": "Merged with mipi_dsi's test it fails the execute_from_psram check",
     "mipi_rgb": "RGB display occupies many GPIOs (including ones used by the shared i2c bus) that conflict when merged with other bus components",
     "modbus_controller": "Defines multiple modbus buses for testing client/server functionality - conflicts with package modbus bus",
     "modem": "Cellular-only node with api - grouping with wifi-bearing components hides that case",
@@ -107,8 +107,10 @@ ISOLATED_COMPONENTS = {
     "tinyusb_keyboard": "Depends on tinyusb which conflicts with usb_host",
     "uart_mux": "Depends on tinyusb which conflicts with usb_host",
     "usb_cdc_acm": "Depends on tinyusb which conflicts with usb_host",
+    "virtual_uart": "Defines two UARTs of its own - merged with a package uart bus, uart_id of other components is ambiguous",
     "web_server_idf": "Its HTTPS variant (test-ssl) can't be merged with web_server or captive_portal, and grouped runs skip variants",
     "brizlabs_led_string": "Takes SPI2_HOST for itself, which the shared spi: test bus also uses",
+    "vl53l4cx": "Rejects sharing its I2C bus with vl53l0x, vl53l1x or vl6180x, which grouping puts on the same i2c_bus",
 }
 
 

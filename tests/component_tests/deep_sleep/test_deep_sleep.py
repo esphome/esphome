@@ -20,9 +20,14 @@ from esphome.components.esp32 import (
     VARIANT_ESP32P4,
     VARIANT_ESP32S31,
 )
-from esphome.const import CONF_WAKEUP_PIN, PlatformFramework
+from esphome.const import CONF_SLEEP_DURATION, CONF_WAKEUP_PIN, PlatformFramework
+from esphome.core import CORE
 
+from ..helpers import callback_function, constructed, function_body
 from ..types import SetCoreConfigCallable
+
+# Bit pattern of 700.0f, the on_wake setup priority
+PRIORITY_700_BITS = "0x442F0000"
 
 
 def test_deep_sleep_setup(generate_main):
@@ -57,41 +62,52 @@ def test_deep_sleep_run_duration_simple(generate_main):
     assert "deepsleep->set_run_duration(10000);" in main_cpp
 
 
-def test_deep_sleep_on_wake_trigger(generate_main):
+def test_deep_sleep_on_wake_callback(generate_main) -> None:
+    """A component-level on_wake builds a WakeCallback on a function taking the wakeup cause."""
+    main_cpp = generate_main("tests/component_tests/deep_sleep/test_deep_sleep3.yaml")
+
+    var = "deep_sleep_wakecallback_id"
+    function = callback_function(main_cpp, var)
+    assert (
+        constructed(main_cpp, var)
+        == f"deep_sleep::WakeCallback<{function}, {PRIORITY_700_BITS}>()"
+    )
+    assert (
+        f"static void {function}(const std::remove_cvref_t<deep_sleep::WakeupCause> & cause)"
+        in main_cpp
+    )
+    assert "cause %d" in function_body(main_cpp, function)
+
+
+def test_deep_sleep_ext1_on_wake_callbacks(generate_main) -> None:
     """
-    When deep sleep is configured with a component-level on_wake automation,
-    a WakeTrigger component should be registered with the wakeup cause as
-    the automation argument.
+    Each esp32_ext1_wakeup pin with an on_wake automation gets its own
+    Ext1WakeCallback with the pin number, and all pins (including the legacy
+    bare-pin shorthand) contribute to the ext1 wakeup mask.
     """
     main_cpp = generate_main("tests/component_tests/deep_sleep/test_deep_sleep3.yaml")
 
-    assert "deep_sleep::WakeTrigger();" in main_cpp
-    assert "Automation<deep_sleep::WakeupCause>" in main_cpp
-
-
-def test_deep_sleep_ext1_on_wake_triggers(generate_main):
-    """
-    Each esp32_ext1_wakeup pin with an on_wake automation should get its own
-    Ext1WakeTrigger with the pin number, and all pins (including the legacy
-    bare-pin shorthand) should contribute to the ext1 wakeup mask.
-    """
-    main_cpp = generate_main("tests/component_tests/deep_sleep/test_deep_sleep3.yaml")
-
-    assert "deep_sleep::Ext1WakeTrigger(2);" in main_cpp
-    assert "deep_sleep::Ext1WakeTrigger(4);" in main_cpp
-    # GPIO13 has no on_wake, so no trigger is created for it
-    assert "deep_sleep::Ext1WakeTrigger(13)" not in main_cpp
+    for var, pin, text in (
+        ("deep_sleep_ext1wakecallback_id", 2, "left"),
+        ("deep_sleep_ext1wakecallback_id_2", 4, "right"),
+    ):
+        function = callback_function(main_cpp, var)
+        assert (
+            constructed(main_cpp, var)
+            == f"deep_sleep::Ext1WakeCallback<{function}, {PRIORITY_700_BITS}, {pin}>()"
+        )
+        assert text in function_body(main_cpp, function)
+    # GPIO13 has no on_wake, so no callback is created for it
+    assert len(re.findall(r"new\(\w+\) deep_sleep::Ext1WakeCallback<", main_cpp)) == 2
     # mask covers GPIO2, GPIO4 and GPIO13
     assert ".mask = 8212," in main_cpp
 
 
-def test_deep_sleep_no_on_wake_no_triggers(generate_main):
-    """
-    Without any on_wake automations, no wake trigger code should be generated.
-    """
+def test_deep_sleep_no_on_wake_no_callbacks(generate_main) -> None:
+    """Without any on_wake automations, no wake callback code is generated."""
     main_cpp = generate_main("tests/component_tests/deep_sleep/test_deep_sleep1.yaml")
 
-    assert "WakeTrigger" not in main_cpp
+    assert "WakeCallback" not in main_cpp
 
 
 def test_deep_sleep_run_duration_dictionary(generate_main):
@@ -167,16 +183,39 @@ def test_deep_sleep_esp32_wakeup_pin_mode_without_wakeup_pin_rejected(
         deep_sleep.CONFIG_SCHEMA(config)
 
 
-@pytest.mark.parametrize(
-    "platform", [PlatformFramework.ESP8266_ARDUINO, PlatformFramework.NRF52_ZEPHYR]
-)
 def test_deep_sleep_wakeup_pin_rejected_on_unsupported_platform(
-    set_core_config: SetCoreConfigCallable, platform: PlatformFramework
+    set_core_config: SetCoreConfigCallable,
 ) -> None:
     """wakeup_pin is rejected where the C++ component has no wakeup pin support."""
-    set_core_config(platform)
+    set_core_config(PlatformFramework.ESP8266_ARDUINO)
     with pytest.raises(cv.Invalid, match="only available on"):
         deep_sleep.CONFIG_SCHEMA({CONF_WAKEUP_PIN: "GPIO4"})
+
+
+def test_deep_sleep_nrf52_wakeup_pin_with_sleep_duration_rejected(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """The pin wakes the nRF52 only from power off, which a duration rules out."""
+    set_core_config(PlatformFramework.NRF52_ZEPHYR)
+    config = {CONF_WAKEUP_PIN: [{"pin": "P0.6"}], CONF_SLEEP_DURATION: "50s"}
+    with pytest.raises(cv.Invalid, match="only works without 'sleep_duration'") as exc:
+        deep_sleep.validate_config(config)
+    assert exc.value.path == [CONF_WAKEUP_PIN]
+
+
+@pytest.mark.parametrize("zigbee", [True, False])
+def test_deep_sleep_nrf52_wakeup_pin_with_zigbee_rejected(
+    set_core_config: SetCoreConfigCallable, zigbee: bool
+) -> None:
+    """Zigbee builds never power off, so the pin could not wake them."""
+    set_core_config(PlatformFramework.NRF52_ZEPHYR)
+    config = {CONF_WAKEUP_PIN: [{"pin": "P0.6"}]}
+    if not zigbee:
+        deep_sleep.FINAL_VALIDATE_SCHEMA(config)
+        return
+    CORE.loaded_integrations.add("zigbee")
+    with pytest.raises(cv.Invalid, match="together with 'zigbee'"):
+        deep_sleep.FINAL_VALIDATE_SCHEMA(config)
 
 
 def test_deep_sleep_esp32_multiple_wakeup_pins_rejected(
@@ -405,3 +444,17 @@ def test_deep_sleep_ext1_wakeup_rejected_on_variant_without_ext1(
     }
     with pytest.raises(cv.Invalid, match="Wakeup from ext1"):
         deep_sleep.CONFIG_SCHEMA(config)
+
+
+@pytest.mark.parametrize(
+    ("config_file", "count"),
+    [("test_deep_sleep_bk72xx_timer.yaml", 0), ("test_deep_sleep_bk72xx_pins.yaml", 2)],
+)
+def test_bk72xx_wakeup_pin_count(
+    generate_main: Callable[[str | Path], str], config_file: str, count: int
+) -> None:
+    """The BK72xx wake-up pin list is sized to the configured pins."""
+    main_cpp = generate_main(f"tests/component_tests/deep_sleep/{config_file}")
+    defines = {define.name: define.value for define in CORE.defines}
+    assert str(defines["DEEP_SLEEP_WAKEUP_PIN_COUNT"]) == str(count)
+    assert main_cpp.count("deepsleep->add_wakeup_pin(") == count

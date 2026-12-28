@@ -1,0 +1,27 @@
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+uart:
+  - id: bridged_default
+    tx_pin: GPIO17
+    rx_pin: GPIO16
+    baud_rate: 9600
+  - id: bridged_set
+    tx_pin: GPIO4
+    rx_pin: GPIO5
+    baud_rate: 9600
+    rx_full_threshold: 20
+  - id: not_bridged
+    tx_pin: GPIO18
+    rx_pin: GPIO19
+    baud_rate: 9600
+
+bridge:
+  - platform: uart
+    uart_id: bridged_default
+    peer_id: bridged_set

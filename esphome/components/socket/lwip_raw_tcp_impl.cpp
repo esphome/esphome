@@ -48,6 +48,50 @@ static inline void yield_to_sys() {}
 #define LWIP_LOG(msg, ...)
 #endif
 
+// Append pb to an unread chain. Without MEMP_MEM_MALLOC (RP2) every pbuf holds a fixed pool slot, so each one that
+// fits is copied into the tail's free space, keeping slot use bounded by the window.
+static void queue_rx(pbuf *&head, pbuf *pb) {
+#if MEMP_MEM_MALLOC
+  if (head == nullptr) {
+    head = pb;
+  } else {
+    pbuf_cat(head, pb);
+  }
+#else
+  pbuf *tail = nullptr;
+  for (pbuf *p = head; p != nullptr; p = p->next) {
+    p->tot_len += pb->tot_len;
+    tail = p;
+  }
+  // pb is a chain when lwIP releases out-of-order segments; each pbuf's tot_len already counts the ones after it
+  while (pb != nullptr) {
+    pbuf *q = pb;
+    pb = pb->next;
+    q->next = nullptr;
+    if (tail != nullptr && pbuf_get_allocsrc(tail) == PBUF_TYPE_ALLOC_SRC_MASK_STD_MEMP_PBUF_POOL && tail->ref == 1) {
+      // A pool pbuf's buffer follows its struct (SIZEOF_STRUCT_PBUF and PBUF_POOL_BUFSIZE_ALIGNED in pbuf.c)
+      auto *buf = reinterpret_cast<uint8_t *>(tail) + LWIP_MEM_ALIGN_SIZE(sizeof(pbuf));
+      auto *buf_end = buf + LWIP_MEM_ALIGN_SIZE(PBUF_POOL_BUFSIZE);
+      auto *data_end = static_cast<uint8_t *>(tail->payload) + tail->len;
+      if (q->len > buf_end - data_end && q->len <= buf_end - buf - tail->len) {
+        // The payload can sit near the end: lwIP moves it forward when it trims an overlapping segment
+        memmove(buf, tail->payload, tail->len);
+        tail->payload = buf;
+        data_end = buf + tail->len;
+      }
+      if (q->len <= buf_end - data_end) {
+        memcpy(data_end, q->payload, q->len);
+        tail->len += q->len;
+        pbuf_free(q);
+        continue;
+      }
+    }
+    (tail == nullptr ? head : tail->next) = q;
+    tail = q;
+  }
+#endif
+}
+
 // Clear arg, recv, and err callbacks, then abort a connected PCB.
 // Only valid for full tcp_pcb (not tcp_pcb_listen).
 // Must be called before destroying the object that tcp_arg points to —
@@ -124,12 +168,18 @@ int LWIPRawCommon::bind(const struct sockaddr *name, socklen_t addrlen) {
 
 int LWIPRawCommon::close() {
   LWIP_LOCK();
+  return this->close_pcb_();
+}
+
+int LWIPRawCommon::close_pcb_() {
   if (this->pcb_ == nullptr) {
     errno = ECONNRESET;
     return -1;
   }
   LWIP_LOG("tcp_close(%p)", this->pcb_);
-  err_t err = pcb_detach_close(this->pcb_);
+  // A listen pcb is the smaller tcp_pcb_listen: tcp_recv()/tcp_err() and tcp_abort() would touch fields it lacks,
+  // and tcp_close() frees it at once with no callbacks to come
+  err_t err = this->pcb_->state == LISTEN ? tcp_close(this->pcb_) : pcb_detach_close(this->pcb_);
   this->pcb_ = nullptr;
   if (err != ERR_OK) {
     LWIP_LOG("  -> err %d", err);
@@ -156,6 +206,10 @@ int LWIPRawCommon::shutdown(int how) {
     errno = EINVAL;
     return -1;
   }
+  // lwIP closes the pcb for both directions and frees it at once when received bytes are unread (it sends a RST),
+  // so forget it as close() does; a later close() must not touch freed memory
+  if (shut_rx && shut_tx)
+    return this->close_pcb_();
   LWIP_LOG("tcp_shutdown(%p shut_rx=%d shut_tx=%d)", this->pcb_, shut_rx ? 1 : 0, shut_tx ? 1 : 0);
   err_t err = tcp_shutdown(this->pcb_, shut_rx, shut_tx);
   if (err != ERR_OK) {
@@ -435,13 +489,7 @@ err_t LWIPRawImpl::recv_fn(struct pbuf *pb, err_t err) {
     this->rx_closed_ = true;
     return ERR_OK;
   }
-  if (this->rx_buf_ == nullptr) {
-    // no need to copy because lwIP gave control of it to us
-    this->rx_buf_ = pb;
-    this->rx_buf_offset_ = 0;
-  } else {
-    pbuf_cat(this->rx_buf_, pb);
-  }
+  queue_rx(this->rx_buf_, pb);
   // Wake the main loop immediately so it can process the received data.
   esphome::wake_loop_any_context();
   return ERR_OK;
@@ -672,7 +720,10 @@ ssize_t LWIPRawImpl::writev(const struct iovec *iov, int iovcnt) {
 
 // ---- LWIPRawListenImpl methods ----
 
-LWIPRawListenImpl::~LWIPRawListenImpl() {
+// close() leaves pcb_ null, so the base destructor has nothing to abort
+LWIPRawListenImpl::~LWIPRawListenImpl() { this->close(); }
+
+int LWIPRawListenImpl::close() {
   LWIP_LOCK();
   // Abort any queued PCBs that were never accepted by the main loop.
   for (uint8_t i = 0; i < this->accepted_socket_count_; i++) {
@@ -687,26 +738,8 @@ LWIPRawListenImpl::~LWIPRawListenImpl() {
     }
   }
   this->accepted_socket_count_ = 0;
-  // Listen PCBs must use tcp_close(), not tcp_abort().
-  // tcp_abandon() asserts pcb->state != LISTEN and would access
-  // fields that don't exist in the smaller tcp_pcb_listen struct.
-  // Don't use pcb_detach_close() here — tcp_recv()/tcp_err() also access
-  // fields that only exist in the full tcp_pcb, not tcp_pcb_listen.
-  // tcp_close() on a listen PCB is synchronous (frees immediately),
-  // so there are no async callbacks to worry about.
-  // Close here and null pcb_ so the base destructor skips tcp_abort.
-  if (this->pcb_ != nullptr) {
-    tcp_close(this->pcb_);
-    this->pcb_ = nullptr;
-  }
-}
-
-void LWIPRawListenImpl::init() {
-  LWIP_LOCK();
-  LWIP_LOG("init(%p)", this->pcb_);
-  tcp_arg(this->pcb_, this);
-  tcp_accept(this->pcb_, LWIPRawListenImpl::s_accept_fn);
-  tcp_err(this->pcb_, LWIPRawListenImpl::s_err_fn);
+  // Closing a closed listener is a no-op, as on the fd-based sockets
+  return this->pcb_ == nullptr ? 0 : this->close_pcb_();
 }
 
 void LWIPRawListenImpl::s_err_fn(void *arg, err_t err) {
@@ -735,21 +768,16 @@ err_t LWIPRawListenImpl::s_queued_recv_fn(void *arg, struct tcp_pcb *pcb, struct
   // Without this, lwip's default tcp_recv_null handler would ACK and drop the data,
   // causing the API handshake to silently fail (client sends Hello, server never sees it).
   (void) pcb;
-  auto *entry = reinterpret_cast<QueuedPcb *>(arg);
   if (pb == nullptr || err != ERR_OK) {
-    // Remote closed or error
+    // Remote closed (the pcb is now in CLOSE_WAIT, which accept() reads) or error
     if (pb != nullptr) {
       pbuf_free(pb);
     }
-    entry->rx_closed = true;
     return ERR_OK;
   }
-  // Buffer the data — tcp_recved() is deferred to read() after accept() creates the socket.
-  if (entry->rx_buf == nullptr) {
-    entry->rx_buf = pb;
-  } else {
-    pbuf_cat(entry->rx_buf, pb);
-  }
+  auto *entry = reinterpret_cast<QueuedPcb *>(arg);
+  // Buffered until accept(); tcp_recved() is deferred to read() once the socket exists
+  queue_rx(entry->rx_buf, pb);
   return ERR_OK;
 }
 
@@ -789,7 +817,7 @@ std::unique_ptr<LWIPRawImpl> LWIPRawListenImpl::accept(struct sockaddr *addr, so
     // Create socket wrapper on the main loop (not in accept callback) to avoid
     // heap allocation in IRQ context on RP2040. Transfer any data received while queued.
     auto sock = make_unique<LWIPRawImpl>(this->family_, entry.pcb);
-    sock->init(entry.rx_buf, entry.rx_closed);
+    sock->init(entry.rx_buf, entry.pcb->state == CLOSE_WAIT);
     if (addr != nullptr) {
       sock->getpeername(addr, addrlen);
     }
@@ -848,7 +876,7 @@ err_t LWIPRawListenImpl::accept_fn_(struct tcp_pcb *newpcb, err_t err) {
   // Store the raw PCB — LWIPRawImpl creation is deferred to the main-loop accept().
   // This avoids heap allocation in this callback, which is unsafe from IRQ context on RP2040.
   uint8_t idx = this->accepted_socket_count_++;
-  this->accepted_pcbs_[idx] = {newpcb, nullptr, false};
+  this->accepted_pcbs_[idx] = {newpcb, nullptr};
   // Register temporary callbacks so that while the PCB is queued:
   // - err: nulls our pointer if the connection errors (RST, timeout)
   // - recv: buffers any data that arrives before accept() creates the LWIPRawImpl
@@ -889,19 +917,31 @@ std::unique_ptr<Socket> socket_loop_monitored(int domain, int type, int protocol
   return socket(domain, type, protocol);
 }
 
-std::unique_ptr<ListenSocket> socket_listen(int domain, int type, int protocol) {
+bool LWIPRawListenImpl::open(int domain, int type, int protocol, bool monitor_loop) {
+  this->close();  // an open listener would leak its pcb, still pointing back at this
   if (type != SOCK_STREAM) {
     ESP_LOGE(TAG, "Use socket_udp() for UDP sockets on this platform");
     errno = EPROTOTYPE;
-    return nullptr;
+    return false;
   }
   LWIP_LOCK();
-  auto *pcb = tcp_new();
-  if (pcb == nullptr)
+  this->pcb_ = tcp_new();
+  if (this->pcb_ == nullptr) {
+    errno = ENOMEM;
+    return false;
+  }
+  this->family_ = (sa_family_t) domain;
+  tcp_arg(this->pcb_, this);
+  tcp_accept(this->pcb_, LWIPRawListenImpl::s_accept_fn);
+  tcp_err(this->pcb_, LWIPRawListenImpl::s_err_fn);
+  return true;
+}
+
+std::unique_ptr<ListenSocket> socket_listen(int domain, int type, int protocol) {
+  auto sock = make_unique<LWIPRawListenImpl>();
+  if (!sock->open(domain, type, protocol, false))
     return nullptr;
-  auto *sock = new LWIPRawListenImpl((sa_family_t) domain, pcb);  // NOLINT(cppcoreguidelines-owning-memory)
-  sock->init();
-  return std::unique_ptr<ListenSocket>{sock};
+  return sock;
 }
 
 std::unique_ptr<ListenSocket> socket_listen_loop_monitored(int domain, int type, int protocol) {

@@ -103,7 +103,7 @@ class Switch : public EntityBase {
   }
 
   /** Returns the initial state of the switch, as persisted previously,
-    or empty if never persisted.
+    or empty if never persisted (always empty when no switch in the build restores).
    */
   optional<bool> get_initial_state();
 
@@ -144,11 +144,12 @@ class Switch : public EntityBase {
    */
   virtual void write_state(bool state) = 0;
 
-  // Pointer first (4 bytes)
+#ifdef USE_SWITCH_PREFERENCES
   ESPPreferenceObject rtc_;
+#endif
 
-  // LazyCallbackManager (4 bytes on 32-bit - nullptr when empty)
-  LazyCallbackManager<void(bool)> state_callback_{};
+  // 4 bytes on 32-bit (8 bytes with MQTT)
+  EntityCallbackManager<void(bool)> state_callback_{};
 
   // Small types grouped together
   Deduplicator<bool> publish_dedup_;  // 3 bytes (bool has_value_ + bool value_unknown_ + bool last_value_)

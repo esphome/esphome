@@ -140,39 +140,40 @@ FINAL_VALIDATE_SCHEMA = modbus.final_validate_modbus_device("pzem6l24", role="cl
 async def to_code(config: ConfigType) -> None:
     var = await modbus.new_modbus_client_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors("voltage_a", var.set_voltage_a_sensor)
-    await sensors("voltage_b", var.set_voltage_b_sensor)
-    await sensors("voltage_c", var.set_voltage_c_sensor)
-    await sensors("current_a", var.set_current_a_sensor)
-    await sensors("current_b", var.set_current_b_sensor)
-    await sensors("current_c", var.set_current_c_sensor)
-    await sensors("active_power_a", var.set_active_power_a_sensor)
-    await sensors("active_power_b", var.set_active_power_b_sensor)
-    await sensors("active_power_c", var.set_active_power_c_sensor)
-    await sensors("reactive_power_a", var.set_reactive_power_a_sensor)
-    await sensors("reactive_power_b", var.set_reactive_power_b_sensor)
-    await sensors("reactive_power_c", var.set_reactive_power_c_sensor)
-    await sensors("apparent_power_a", var.set_apparent_power_a_sensor)
-    await sensors("apparent_power_b", var.set_apparent_power_b_sensor)
-    await sensors("apparent_power_c", var.set_apparent_power_c_sensor)
-    await sensors("power_factor_a", var.set_power_factor_a_sensor)
-    await sensors("power_factor_b", var.set_power_factor_b_sensor)
-    await sensors("power_factor_c", var.set_power_factor_c_sensor)
-    await sensors("active_energy_a", var.set_active_energy_a_sensor)
-    await sensors("active_energy_b", var.set_active_energy_b_sensor)
-    await sensors("active_energy_c", var.set_active_energy_c_sensor)
-    await sensors("reactive_energy_a", var.set_reactive_energy_a_sensor)
-    await sensors("reactive_energy_b", var.set_reactive_energy_b_sensor)
-    await sensors("reactive_energy_c", var.set_reactive_energy_c_sensor)
-    await sensors("apparent_energy_a", var.set_apparent_energy_a_sensor)
-    await sensors("apparent_energy_b", var.set_apparent_energy_b_sensor)
-    await sensors("apparent_energy_c", var.set_apparent_energy_c_sensor)
-    await sensors(CONF_FREQUENCY, var.set_frequency_sensor)
-    await sensors(CONF_TOTAL_ACTIVE_POWER, var.set_total_active_power_sensor)
-    await sensors(CONF_TOTAL_REACTIVE_POWER, var.set_total_reactive_power_sensor)
-    await sensors(CONF_TOTAL_APPARENT_POWER, var.set_total_apparent_power_sensor)
-    await sensors(CONF_TOTAL_POWER_FACTOR, var.set_total_power_factor_sensor)
-    await sensors(CONF_TOTAL_ACTIVE_ENERGY, var.set_total_active_energy_sensor)
-    await sensors(CONF_TOTAL_REACTIVE_ENERGY, var.set_total_reactive_energy_sensor)
-    await sensors(CONF_TOTAL_APPARENT_ENERGY, var.set_total_apparent_energy_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        "voltage_a",
+        "voltage_b",
+        "voltage_c",
+        "current_a",
+        "current_b",
+        "current_c",
+        "active_power_a",
+        "active_power_b",
+        "active_power_c",
+        "reactive_power_a",
+        "reactive_power_b",
+        "reactive_power_c",
+        "apparent_power_a",
+        "apparent_power_b",
+        "apparent_power_c",
+        "power_factor_a",
+        "power_factor_b",
+        "power_factor_c",
+        "active_energy_a",
+        "active_energy_b",
+        "active_energy_c",
+        "reactive_energy_a",
+        "reactive_energy_b",
+        "reactive_energy_c",
+        "apparent_energy_a",
+        "apparent_energy_b",
+        "apparent_energy_c",
+        CONF_FREQUENCY,
+        CONF_TOTAL_ACTIVE_POWER,
+        CONF_TOTAL_REACTIVE_POWER,
+        CONF_TOTAL_APPARENT_POWER,
+        CONF_TOTAL_POWER_FACTOR,
+        CONF_TOTAL_ACTIVE_ENERGY,
+        CONF_TOTAL_REACTIVE_ENERGY,
+        CONF_TOTAL_APPARENT_ENERGY,
+    )

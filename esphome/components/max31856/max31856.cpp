@@ -3,6 +3,7 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include <cmath>
+#include <cstring>
 
 namespace esphome::max31856 {
 
@@ -156,43 +157,23 @@ void MAX31856Sensor::set_noise_filter_() {
 }
 
 void MAX31856Sensor::write_register_(uint8_t reg, uint8_t value) {
-  ESP_LOGVV(TAG, "write_register_ raw reg=0x%02X value=0x%02X", reg, value);
   reg |= SPI_WRITE_M;
-  ESP_LOGVV(TAG, "write_register_ masked reg=0x%02X value=0x%02X", reg, value);
-  this->enable();
-  ESP_LOGVV(TAG, "write_byte reg=0x%02X", reg);
-  this->write_byte(reg);
-  ESP_LOGVV(TAG, "write_byte value=0x%02X", value);
-  this->write_byte(value);
-  this->disable();
+  this->write_register(reg, value);
   ESP_LOGV(TAG, "write_register_ 0x%02X: 0x%02X", reg, value);
 }
 
 uint8_t MAX31856Sensor::read_register_(uint8_t reg) {
-  ESP_LOGVV(TAG, "read_register_ 0x%02X", reg);
-  this->enable();
-  ESP_LOGVV(TAG, "write_byte reg=0x%02X", reg);
-  this->write_byte(reg);
-  const uint8_t value(this->read_byte());
-  ESP_LOGVV(TAG, "read_byte value=0x%02X", value);
-  this->disable();
+  const uint8_t value = this->read_register(reg);
   ESP_LOGV(TAG, "read_register_ reg=0x%02X: value=0x%02X", reg, value);
   return value;
 }
 
 uint32_t MAX31856Sensor::read_register24_(uint8_t reg) {
-  ESP_LOGVV(TAG, "read_register_24_ 0x%02X", reg);
-  this->enable();
-  ESP_LOGVV(TAG, "write_byte reg=0x%02X", reg);
-  this->write_byte(reg);
-  const uint8_t msb(this->read_byte());
-  ESP_LOGVV(TAG, "read_byte msb=0x%02X", msb);
-  const uint8_t mid(this->read_byte());
-  ESP_LOGVV(TAG, "read_byte mid=0x%02X", mid);
-  const uint8_t lsb(this->read_byte());
-  ESP_LOGVV(TAG, "read_byte lsb=0x%02X", lsb);
-  this->disable();
-  const uint32_t value = encode_uint24(msb, mid, lsb);
+  // memset, not `{}`: GCC copies the zeros from .rodata, which is RAM on ESP8266
+  uint8_t buf[3];
+  memset(buf, 0, sizeof(buf));
+  this->read_registers(reg, buf, sizeof(buf));
+  const uint32_t value = encode_uint24(buf[0], buf[1], buf[2]);
   ESP_LOGV(TAG, "read_register_24_ reg=0x%02X: value=0x%06" PRIX32, reg, value);
   return value;
 }

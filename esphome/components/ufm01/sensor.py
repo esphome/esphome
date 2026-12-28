@@ -45,7 +45,6 @@ CONFIG_SCHEMA = cv.Schema(
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_UFM01_ID])
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_ACCUMULATED_FLOW, hub.set_accumulated_flow_sensor)
-    await sensors(CONF_FLOW, hub.set_flow_sensor)
-    await sensors(CONF_TEMPERATURE, hub.set_temperature_sensor)
+    await sensor.sub_sensors(config, hub=hub).each(
+        CONF_ACCUMULATED_FLOW, CONF_FLOW, CONF_TEMPERATURE
+    )

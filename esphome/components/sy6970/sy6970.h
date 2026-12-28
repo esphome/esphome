@@ -22,8 +22,9 @@ static const uint8_t SY6970_REG_FORCE_DPDM = 0x09;              // Force DPDM de
 static const uint8_t SY6970_REG_BOOST_CONTROL = 0x0A;           // Boost mode voltage/current
 static const uint8_t SY6970_REG_STATUS = 0x0B;                  // System status (bus, charge status)
 static const uint8_t SY6970_REG_FAULT = 0x0C;                   // Fault status (NTC)
-static const uint8_t SY6970_REG_VINDPM_STATUS = 0x0D;           // Input voltage limit status (also sys voltage)
+static const uint8_t SY6970_REG_VINDPM_STATUS = 0x0D;           // Absolute input voltage limit
 static const uint8_t SY6970_REG_BATV = 0x0E;                    // Battery voltage
+static const uint8_t SY6970_REG_SYSV = 0x0F;                    // System voltage
 static const uint8_t SY6970_REG_VBUS_VOLTAGE = 0x11;            // VBUS voltage
 static const uint8_t SY6970_REG_CHARGE_CURRENT_MONITOR = 0x12;  // Charge current
 static const uint8_t SY6970_REG_INPUT_VOLTAGE_LIMIT = 0x13;     // Input voltage limit
@@ -75,8 +76,13 @@ enum I2CWatchdogTimeout {
 
 // Structure to hold all register data read in one transaction
 struct SY6970Data {
-  uint8_t registers[21];  // Registers 0x00-0x14 (includes unused 0x0F, 0x10)
+  uint8_t registers[21];  // Registers 0x00-0x14
 };
+
+/// VBUS voltage in mV from REG11; 0 while VBUS_GD (bit 7) shows no input, as the ADC then reads its 2.6 V offset
+inline uint16_t vbus_voltage_mv(uint8_t reg) {
+  return (reg & 0x80) != 0 ? VBUS_BASE_MV + (reg & 0x7F) * VBUS_STEP_MV : 0;
+}
 
 inline bool is_charging(uint8_t charge_status) {
   return charge_status == CHARGE_STATUS_PRE_CHARGE || charge_status == CHARGE_STATUS_FAST_CHARGE;

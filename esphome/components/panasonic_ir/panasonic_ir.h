@@ -35,7 +35,7 @@ class PanasonicIrClimate final : public climate_ir::ClimateIR {
   /// Set the vertical vane from the select: 0 is auto (swing vertical), 1 (highest) to 5 (lowest) are fixed positions.
   void set_vane_position(size_t index);
 #ifdef USE_SELECT
-  SUB_SELECT(vane)
+  SUB_SELECT(vane_position)
 #endif
 
  protected:

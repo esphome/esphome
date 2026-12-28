@@ -2,7 +2,7 @@
 
 #include "esphome/core/component.h"
 #include "esphome/components/i2c/i2c.h"
-#include "esphome/core/automation.h"
+#include "esphome/core/helpers.h"
 
 #ifdef USE_BINARY_SENSOR
 #include "esphome/components/binary_sensor/binary_sensor.h"
@@ -118,6 +118,14 @@ enum class OrientationXY : uint8_t {
   PORTRAIT_UPSIDE_DOWN = 0b01,
   LANDSCAPE_LEFT = 0b10,
   LANDSCAPE_RIGHT = 0b11,
+};
+
+enum class MotionEvent : uint8_t {
+  MOTION_EVENT_TAP,
+  MOTION_EVENT_DOUBLE_TAP,
+  MOTION_EVENT_ACTIVE,
+  MOTION_EVENT_FREEFALL,
+  MOTION_EVENT_ORIENTATION,
 };
 
 union Orientation {
@@ -243,11 +251,12 @@ class MSA3xxComponent final : public PollingComponent, public i2c::I2CDevice {
   SUB_TEXT_SENSOR(orientation_z)
 #endif
 
-  Trigger<> *get_tap_trigger() { return &this->tap_trigger_; }
-  Trigger<> *get_double_tap_trigger() { return &this->double_tap_trigger_; }
-  Trigger<> *get_orientation_trigger() { return &this->orientation_trigger_; }
-  Trigger<> *get_freefall_trigger() { return &this->freefall_trigger_; }
-  Trigger<> *get_active_trigger() { return &this->active_trigger_; }
+#ifdef USE_MSA3XX_MOTION_CALLBACK
+  /// Called with each motion event the sensor reports
+  template<typename F> void add_on_motion_callback(F &&callback) {
+    this->motion_callback_.add(std::forward<F>(callback));
+  }
+#endif
 
  protected:
   Model model_{Model::MSA311};
@@ -278,6 +287,7 @@ class MSA3xxComponent final : public PollingComponent, public i2c::I2CDevice {
     uint32_t last_tap_ms{0};
     uint32_t last_double_tap_ms{0};
     uint32_t last_action_ms{0};
+    uint32_t last_freefall_ms{0};
 
     bool never_published{true};
   } status_{};
@@ -292,16 +302,13 @@ class MSA3xxComponent final : public PollingComponent, public i2c::I2CDevice {
 
   int64_t twos_complement_(uint64_t value, uint8_t bits);
 
-  //
-  // Actons / Triggers
-  //
-  Trigger<> tap_trigger_;
-  Trigger<> double_tap_trigger_;
-  Trigger<> orientation_trigger_;
-  Trigger<> freefall_trigger_;
-  Trigger<> active_trigger_;
+#ifdef USE_MSA3XX_MOTION_CALLBACK
+  LazyCallbackManager<void(MotionEvent)> motion_callback_;
+#endif
 
-  void process_motions_(RegMotionInterrupt old);
+  void process_motions_();
+  void binary_event_debounce_(bool state, uint32_t now, uint32_t &last_ms, MotionEvent event, uint32_t cooldown_ms,
+                              void *bs, const char *desc);
 };
 
 }  // namespace esphome::msa3xx

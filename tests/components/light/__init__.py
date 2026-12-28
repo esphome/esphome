@@ -1,4 +1,5 @@
 import esphome.codegen as cg
+from esphome.components.light import enable_caller_id
 from tests.testing_helpers import ComponentManifestOverride
 
 
@@ -12,6 +13,16 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_LIGHT_GAMMA_LUT")
         # The current estimate and limit of addressable lights
         cg.add_define("USE_LIGHT_POWER_ESTIMATION")
+        # write_on_setup's flag and its write in setup()
+        cg.add_define("USE_LIGHT_WRITE_ON_SETUP")
+        # The tests attach effects with add_effects()
+        cg.add_define("USE_LIGHT_EFFECTS")
+        # Color modes and transitions, compiled in unless every light is on/off only
+        cg.add_define("USE_LIGHT_BRIGHTNESS")
+        enable_caller_id()
+        # Every optional flag of LightState, so the layout test sees the fullest flag byte
+        cg.add_define("USE_LIGHT_TRANSITION_PUBLISH_INTERVAL")
+        cg.add_define("USE_LIGHT_RESUME_EFFECT")
 
     manifest.to_code = to_code_testing
     manifest.dependencies = manifest.dependencies + ["json"]

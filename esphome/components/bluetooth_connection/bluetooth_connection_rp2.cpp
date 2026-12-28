@@ -535,6 +535,8 @@ void RP2GattClient::handle_event_(const RP2GattEvent &event) {
         this->state_ = EngineState::READY;
         // Scanning resumes and runs alongside the established connection.
         this->release_scan_inhibit_();
+        // The first exchange on the link: only now is it established
+        this->listener_->on_link_open(true);
         this->listener_->on_connection_state(true, this->mtu_, 0);
       }
       break;
@@ -580,10 +582,13 @@ void RP2GattClient::handle_connected_(uint8_t status, uint16_t con_handle) {
   }
   if (status != 0) {
     ESP_LOGW(TAG, "[%u] Connect failed, status=0x%02x", this->engine_index_, status);
+    if (status == ERROR_CODE_CONNECTION_FAILED_TO_BE_ESTABLISHED)
+      this->listener_->on_link_open(false);
     this->fail_connection_(status);
     return;
   }
   if (this->cancel_requested_) {
+    // No link-open report: BTstack may still follow with a 0x3e disconnect, so an earlier strike stays
     // A disconnect request raced the connection complete and lost; finish
     // the teardown instead of reporting a connection nobody wants.
     this->con_handle_ = con_handle;
@@ -684,6 +689,10 @@ void RP2GattClient::handle_disconnected_(uint8_t reason) {
     return;
   }
   ESP_LOGV(TAG, "[%u] Disconnected, reason=0x%02x", this->engine_index_, reason);
+  if (this->state_ == EngineState::MTU_EXCHANGE) {
+    // BTstack reports a failed establish as a connection followed by a 0x3e disconnect
+    this->listener_->on_link_open(reason != ERROR_CODE_CONNECTION_FAILED_TO_BE_ESTABLISHED);
+  }
   this->fail_connection_(reason);
 }
 
@@ -954,13 +963,12 @@ int RP2GattClient::try_gap_connect_() {
       // consumes the fast interval without a discovery phase), so there is no
       // post-connect update procedure to race or silently lose; sustained
       // FAST intervals also starve WiFi on the shared CYW43 radio.
-      // Without-cache runs FAST for discovery and steps down in
-      // finish_discovery_.
-      bool cached = this->connection_type_ == ble_device_base::ConnectionType::V3_WITH_CACHE;
+      // Without-cache runs FAST for discovery unless the hub relaxed this peripheral.
+      bool medium = this->relaxed_open_ || this->connection_type_ == ble_device_base::ConnectionType::V3_WITH_CACHE;
       gap_set_connection_parameters(CONN_SCAN_INTERVAL, CONN_SCAN_WINDOW,
-                                    cached ? MEDIUM_MIN_CONN_INTERVAL : FAST_MIN_CONN_INTERVAL,
-                                    cached ? MEDIUM_MAX_CONN_INTERVAL : FAST_MAX_CONN_INTERVAL, 0,
-                                    cached ? MEDIUM_CONN_TIMEOUT : FAST_CONN_TIMEOUT, CONN_CE_MIN, CONN_CE_MAX);
+                                    medium ? MEDIUM_MIN_CONN_INTERVAL : FAST_MIN_CONN_INTERVAL,
+                                    medium ? MEDIUM_MAX_CONN_INTERVAL : FAST_MAX_CONN_INTERVAL, 0,
+                                    medium ? MEDIUM_CONN_TIMEOUT : FAST_CONN_TIMEOUT, CONN_CE_MIN, CONN_CE_MAX);
       status = gap_connect(this->peer_addr_, this->peer_addr_type_);
       if (status == 0) {
         connect_owner = this;

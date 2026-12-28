@@ -4,63 +4,53 @@
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
+#ifdef USE_ESP32_CAMERA_AUTOFOCUS
+#include <esp_camera_af.h>
+#include "esphome/components/watchdog/watchdog.h"
+#endif
 
 #include <freertos/task.h>
 
 namespace esphome::esp32_camera {
 
 ESPHOME_LOG_TAG(TAG, "esp32_camera");
+
+static constexpr size_t MIN_JPEG_BUFFER_SIZE = 8 * 1024;
 static constexpr size_t FRAMEBUFFER_TASK_STACK_SIZE = 1792;
 #if ESPHOME_LOG_LEVEL < ESPHOME_LOG_LEVEL_VERBOSE
 static constexpr uint32_t FRAME_LOG_INTERVAL_MS = 60000;
 #endif
+static constexpr uint8_t JPEG_QUALITY_MIN = 6;
+static constexpr uint8_t JPEG_QUALITY_MAX = 63;
 #ifdef USE_ESP32_CAMERA_CAPTURE
 // Below the 5 s snapshot timeout of esp32_camera_web_server, at least 1 s after the longest capture_delay
 static constexpr uint32_t CAPTURE_TIMEOUT_MS = 4000;
 #endif
+#ifdef USE_ESP32_CAMERA_AUTOFOCUS
+// Manual unless an autofocus: block says otherwise, so a trigger_focus action alone starts nothing at boot
+#ifdef USE_ESP32_CAMERA_AUTOFOCUS_CONTINUOUS
+static constexpr bool AF_CONTINUOUS = true;
+#else
+static constexpr bool AF_CONTINUOUS = false;
+#endif
+// Bounds the waits for the autofocus firmware and for a focus to finish, the driver fixes the other waits
+static constexpr uint32_t AF_TIMEOUT_MS = ESP32_CAMERA_AF_TIMEOUT_MS;
+#endif  // USE_ESP32_CAMERA_AUTOFOCUS
 
-static const char *frame_size_to_str(framesize_t size) {
-  switch (size) {
-    case FRAMESIZE_QQVGA:
-      return "160x120 (QQVGA)";
-    case FRAMESIZE_QCIF:
-      return "176x155 (QCIF)";
-    case FRAMESIZE_HQVGA:
-      return "240x176 (HQVGA)";
-    case FRAMESIZE_QVGA:
-      return "320x240 (QVGA)";
-    case FRAMESIZE_CIF:
-      return "400x296 (CIF)";
-    case FRAMESIZE_VGA:
-      return "640x480 (VGA)";
-    case FRAMESIZE_SVGA:
-      return "800x600 (SVGA)";
-    case FRAMESIZE_XGA:
-      return "1024x768 (XGA)";
-    case FRAMESIZE_SXGA:
-      return "1280x1024 (SXGA)";
-    case FRAMESIZE_UXGA:
-      return "1600x1200 (UXGA)";
-    case FRAMESIZE_FHD:
-      return "1920x1080 (FHD)";
-    case FRAMESIZE_P_HD:
-      return "720x1280 (P_HD)";
-    case FRAMESIZE_P_3MP:
-      return "864x1536 (P_3MP)";
-    case FRAMESIZE_QXGA:
-      return "2048x1536 (QXGA)";
-    case FRAMESIZE_QHD:
-      return "2560x1440 (QHD)";
-    case FRAMESIZE_WQXGA:
-      return "2560x1600 (WQXGA)";
-    case FRAMESIZE_P_FHD:
-      return "1080x1920 (P_FHD)";
-    case FRAMESIZE_QSXGA:
-      return "2560x1920 (QSXGA)";
-    default:
-      return "UNKNOWN";
-  }
-}
+#ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
+static constexpr int8_t SENSOR_OPTION_UNSET = INT8_MIN;
+
+struct SensorOptionSetter {
+  int (*sensor_t::*setter)(sensor_t *, int);
+  const char *name;
+};
+// Indexed by ESP32SensorOption; a sensor that lacks a feature leaves its function pointer unset
+static constexpr SensorOptionSetter SENSOR_OPTION_SETTERS[ESP32_SENSOR_OPTION_COUNT] = {
+    {&sensor_t::set_whitebal, "awb"},    {&sensor_t::set_awb_gain, "awb_gain"}, {&sensor_t::set_sharpness, "sharpness"},
+    {&sensor_t::set_denoise, "denoise"}, {&sensor_t::set_lenc, "lenc"},         {&sensor_t::set_bpc, "bpc"},
+    {&sensor_t::set_wpc, "wpc"},         {&sensor_t::set_dcw, "dcw"},           {&sensor_t::set_raw_gma, "raw_gamma"},
+};
+#endif
 
 static const char *pixel_format_to_str(pixformat_t format) {
   switch (format) {
@@ -99,10 +89,7 @@ void ESP32Camera::setup() {
   this->last_update_ = millis();
 
   /* initialize camera */
-  esp_err_t err = esp_camera_init(&this->config_);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "esp_camera_init failed: %s", esp_err_to_name(err));
-    this->init_error_ = err;
+  if (!this->start_driver_(false)) {
     this->mark_failed();
     return;
   }
@@ -113,14 +100,10 @@ void ESP32Camera::setup() {
   /* initialize RTOS */
   this->framebuffer_get_queue_ = xQueueCreate(1, sizeof(camera_fb_t *));
   this->framebuffer_return_queue_ = xQueueCreate(1, sizeof(camera_fb_t *));
-  xTaskCreatePinnedToCore(&ESP32Camera::framebuffer_task,
-                          "framebuffer_task",           // name
-                          FRAMEBUFFER_TASK_STACK_SIZE,  // stack size
-                          this,                         // task pv params
-                          1,                            // priority
-                          nullptr,                      // handle
-                          1                             // core
-  );
+  if (!this->start_framebuffer_task_()) {
+    this->mark_failed(LOG_STR("Failed to create the framebuffer task"));
+    return;
+  }
 }
 
 void ESP32Camera::dump_config() {
@@ -140,14 +123,19 @@ void ESP32Camera::dump_config() {
                 conf.pin_d3, conf.pin_d4, conf.pin_d5, conf.pin_d6, conf.pin_d7, conf.pin_vsync, conf.pin_href,
                 conf.pin_pclk, conf.pin_xclk, conf.xclk_freq_hz, conf.pin_sccb_sda, conf.pin_sccb_scl, conf.pin_reset);
 
-  ESP_LOGCONFIG(TAG, "  Resolution: %s", frame_size_to_str(this->config_.frame_size));
+  const resolution_info_t &res = resolution[this->config_.frame_size];
+  ESP_LOGCONFIG(TAG, "  Resolution: %ux%u", res.width, res.height);
   ESP_LOGCONFIG(TAG, "  Pixel Format: %s", pixel_format_to_str(this->config_.pixel_format));
+#ifdef USE_ESP32_CAMERA_FORMAT_CONVERSION
+  // The define is only set for the one conversion there is
+  ESP_LOGCONFIG(TAG, "  Hardware Conversion: YUV422 to RGB565");
+#endif
 #ifdef USE_ESP32_CAMERA_CAPTURE
   ESP_LOGCONFIG(TAG, "  Capture Delay: %u ms", this->capture_delay_);
 #endif
 
-  if (this->is_failed()) {
-    ESP_LOGE(TAG, "  Setup Failed: %s", esp_err_to_name(this->init_error_));
+  if (this->init_error_ != ESP_OK) {
+    ESP_LOGE(TAG, "  Init Failed: %s", esp_err_to_name(this->init_error_));
     return;
   }
 
@@ -157,6 +145,8 @@ void ESP32Camera::dump_config() {
     return;
   }
   auto st = s->status;
+  // The sensor's quality is only used for JPEG output; converted frames use the configured one
+  const uint8_t quality = conf.pixel_format == PIXFORMAT_JPEG ? st.quality : conf.jpeg_quality;
   ESP_LOGCONFIG(TAG,
                 "  JPEG Quality: %u\n"
                 "  Framebuffer Count: %u\n"
@@ -168,11 +158,11 @@ void ESP32Camera::dump_config() {
                 "  Horizontal Mirror: %s\n"
                 "  Special Effect: %u\n"
                 "  White Balance Mode: %u",
-                st.quality, conf.fb_count, this->config_.fb_location == CAMERA_FB_IN_PSRAM ? "PSRAM" : "DRAM",
-                st.contrast, st.brightness, st.saturation, ONOFF(st.vflip), ONOFF(st.hmirror), st.special_effect,
-                st.wb_mode);
-  // ESP_LOGCONFIG(TAG, "  Auto White Balance: %u", st.awb);
-  // ESP_LOGCONFIG(TAG, "  Auto White Balance Gain: %u", st.awb_gain);
+                quality, conf.fb_count, this->config_.fb_location == CAMERA_FB_IN_PSRAM ? "PSRAM" : "DRAM", st.contrast,
+                st.brightness, st.saturation, ONOFF(st.vflip), ONOFF(st.hmirror), st.special_effect, st.wb_mode);
+  if (conf.jpeg_buffer_size != 0) {
+    ESP_LOGCONFIG(TAG, "  JPEG Buffer Size: %u bytes", (unsigned) conf.jpeg_buffer_size);
+  }
   ESP_LOGCONFIG(TAG,
                 "  Auto Exposure Control: %u\n"
                 "  Auto Exposure Control 2: %u\n"
@@ -182,18 +172,41 @@ void ESP32Camera::dump_config() {
                 "  AGC Gain: %u\n"
                 "  Gain Ceiling: %u",
                 st.aec, st.aec2, st.ae_level, st.aec_value, st.agc, st.agc_gain, st.gainceiling);
-  // ESP_LOGCONFIG(TAG, "  BPC: %u", st.bpc);
-  // ESP_LOGCONFIG(TAG, "  WPC: %u", st.wpc);
-  // ESP_LOGCONFIG(TAG, "  RAW_GMA: %u", st.raw_gma);
-  // ESP_LOGCONFIG(TAG, "  Lens Correction: %u", st.lenc);
-  // ESP_LOGCONFIG(TAG, "  DCW: %u", st.dcw);
+#ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
+  // Only the configured ones: the driver's status does not track settings the sensor runs automatically
+  for (uint8_t i = 0; i < ESP32_SENSOR_OPTION_COUNT; i++) {
+    if (this->sensor_options_[i] == SENSOR_OPTION_UNSET)
+      continue;
+    if (s->*SENSOR_OPTION_SETTERS[i].setter == nullptr) {
+      ESP_LOGCONFIG(TAG, "  %s: not supported by this sensor", SENSOR_OPTION_SETTERS[i].name);
+    } else {
+      ESP_LOGCONFIG(TAG, "  %s: %d", SENSOR_OPTION_SETTERS[i].name, this->sensor_options_[i]);
+    }
+  }
+#endif
   ESP_LOGCONFIG(TAG, "  Test Pattern: %s", YESNO(st.colorbar));
+#ifdef USE_ESP32_CAMERA_AUTOFOCUS
+  // Auto mode loads the firmware at start, so "not loaded" there means the load failed
+  ESP_LOGCONFIG(TAG, "  Autofocus: %s (%s)",
+                !this->supports_autofocus()                                 ? LOG_STR_LITERAL("not available")
+                : this->af_state_ == AutofocusState::AUTOFOCUS_STATE_LOADED ? LOG_STR_LITERAL("loaded")
+                                                                            : LOG_STR_LITERAL("not loaded"),
+                AF_CONTINUOUS ? LOG_STR_LITERAL("auto") : LOG_STR_LITERAL("manual"));
+#endif
 #ifdef USE_ESP32_CAMERA_WINDOW
   this->dump_window_config_(s);
 #endif
 }
 
 void ESP32Camera::loop() {
+  if (this->driver_restart_pending_) {
+    this->restart_driver_step_();
+    return;
+  }
+  // The driver is down after a failed start, there is nothing to fetch
+  if (this->init_error_ != ESP_OK)
+    return;
+
   // Fast path: skip all work when truly idle
   // (no current image, no pending requests, and not time for idle request yet)
   const uint32_t now = App.get_loop_component_start_time();
@@ -208,23 +221,8 @@ void ESP32Camera::loop() {
   }
 
   // check if we can return the image
-  if (this->can_return_image_()) {
-    // return image
-#ifdef USE_ESP32_CAMERA_JPEG_CONVERSION
-    if (this->config_.pixel_format != PIXFORMAT_JPEG && this->config_.jpeg_quality > 0) {
-      // for non-JPEG format, we need to free the data and raw buffer
-      auto *jpg_buf = this->current_image_->get_data_buffer();
-      free(jpg_buf);  // NOLINT(cppcoreguidelines-no-malloc)
-      auto *fb = this->current_image_->get_raw_buffer();
-      this->fb_allocator_.deallocate(fb, 1);
-    } else
-#endif
-    {
-      auto *fb = this->current_image_->get_raw_buffer();
-      xQueueSend(this->framebuffer_return_queue_, &fb, portMAX_DELAY);
-    }
-    this->current_image_.reset();
-  }
+  if (this->can_return_image_())
+    this->release_current_image_(true);
 
   // Check if we should fetch a new image
   if (!this->has_requested_image_())
@@ -265,7 +263,7 @@ void ESP32Camera::loop() {
 #endif
 
 #ifdef USE_ESP32_CAMERA_JPEG_CONVERSION
-  if (this->config_.pixel_format != PIXFORMAT_JPEG && this->config_.jpeg_quality > 0) {
+  if (this->config_.pixel_format != PIXFORMAT_JPEG) {
     // for non-JPEG format, we need to convert the frame to JPEG
     uint8_t *jpg_buf;
     size_t jpg_buf_len;
@@ -334,6 +332,9 @@ void ESP32Camera::loop() {
 
 /* ---------------- constructors ---------------- */
 ESP32Camera::ESP32Camera() {
+#ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
+  this->sensor_options_.fill(SENSOR_OPTION_UNSET);
+#endif
   this->config_.pin_pwdn = -1;
   this->config_.pin_reset = -1;
   this->config_.pin_xclk = -1;
@@ -377,62 +378,21 @@ void ESP32Camera::set_i2c_id(i2c::InternalI2CBus *i2c_bus) {
 
 /* set image parameters */
 void ESP32Camera::set_frame_size(ESP32CameraFrameSize size) {
-  switch (size) {
-    case ESP32_CAMERA_SIZE_160X120:
-      this->config_.frame_size = FRAMESIZE_QQVGA;
-      break;
-    case ESP32_CAMERA_SIZE_176X144:
-      this->config_.frame_size = FRAMESIZE_QCIF;
-      break;
-    case ESP32_CAMERA_SIZE_240X176:
-      this->config_.frame_size = FRAMESIZE_HQVGA;
-      break;
-    case ESP32_CAMERA_SIZE_320X240:
-      this->config_.frame_size = FRAMESIZE_QVGA;
-      break;
-    case ESP32_CAMERA_SIZE_400X296:
-      this->config_.frame_size = FRAMESIZE_CIF;
-      break;
-    case ESP32_CAMERA_SIZE_640X480:
-      this->config_.frame_size = FRAMESIZE_VGA;
-      break;
-    case ESP32_CAMERA_SIZE_800X600:
-      this->config_.frame_size = FRAMESIZE_SVGA;
-      break;
-    case ESP32_CAMERA_SIZE_1024X768:
-      this->config_.frame_size = FRAMESIZE_XGA;
-      break;
-    case ESP32_CAMERA_SIZE_1280X1024:
-      this->config_.frame_size = FRAMESIZE_SXGA;
-      break;
-    case ESP32_CAMERA_SIZE_1600X1200:
-      this->config_.frame_size = FRAMESIZE_UXGA;
-      break;
-    case ESP32_CAMERA_SIZE_1920X1080:
-      this->config_.frame_size = FRAMESIZE_FHD;
-      break;
-    case ESP32_CAMERA_SIZE_720X1280:
-      this->config_.frame_size = FRAMESIZE_P_HD;
-      break;
-    case ESP32_CAMERA_SIZE_864X1536:
-      this->config_.frame_size = FRAMESIZE_P_3MP;
-      break;
-    case ESP32_CAMERA_SIZE_2048X1536:
-      this->config_.frame_size = FRAMESIZE_QXGA;
-      break;
-    case ESP32_CAMERA_SIZE_2560X1440:
-      this->config_.frame_size = FRAMESIZE_QHD;
-      break;
-    case ESP32_CAMERA_SIZE_2560X1600:
-      this->config_.frame_size = FRAMESIZE_WQXGA;
-      break;
-    case ESP32_CAMERA_SIZE_1080X1920:
-      this->config_.frame_size = FRAMESIZE_P_FHD;
-      break;
-    case ESP32_CAMERA_SIZE_2560X1920:
-      this->config_.frame_size = FRAMESIZE_QSXGA;
-      break;
+  this->config_.frame_size = static_cast<framesize_t>(size);
+}
+bool ESP32Camera::set_jpeg_quality(int quality) {
+  // 0 is only the configuration value for "no conversion", it is no quality to apply
+#ifdef USE_ESP32_CAMERA_JPEG_CONVERSION
+  const bool in_use = true;
+#else
+  const bool in_use = this->config_.pixel_format == PIXFORMAT_JPEG;
+#endif
+  if (quality == 0 ? in_use : (quality < JPEG_QUALITY_MIN || quality > JPEG_QUALITY_MAX)) {
+    ESP_LOGE(TAG, "JPEG quality %d is not valid, use %u to %u", quality, JPEG_QUALITY_MIN, JPEG_QUALITY_MAX);
+    return false;
   }
+  this->config_.jpeg_quality = quality;
+  return true;
 }
 void ESP32Camera::set_pixel_format(ESP32CameraPixelFormat format) {
   switch (format) {
@@ -492,7 +452,16 @@ void ESP32Camera::stop_stream(camera::CameraRequester requester) {
 void ESP32Camera::request_image(camera::CameraRequester requester) { this->single_requesters_ |= (1U << requester); }
 camera::CameraImageReader *ESP32Camera::create_image_reader() { return new ESP32CameraImageReader; }
 void ESP32Camera::update_camera_parameters() {
+  // A failed setup() is final, a restart is already on its way and ends by applying everything
+  if (this->is_failed() || this->driver_restart_pending_)
+    return;
   sensor_t *s = esp_camera_sensor_get();
+  // Another frame size, or a driver that is down after a failed start, needs the driver started again.
+  // Before setup() there is neither a sensor nor an error, and set_frame_size() only has to store the size.
+  if (this->init_error_ != ESP_OK || (s != nullptr && s->status.framesize != this->config_.frame_size)) {
+    this->driver_restart_pending_ = true;
+    return;
+  }
   if (s == nullptr) {
     return;
   }
@@ -503,6 +472,9 @@ void ESP32Camera::update_camera_parameters() {
   s->set_brightness(s, this->brightness_);
   s->set_saturation(s, this->saturation_);
   s->set_special_effect(s, (int) this->special_effect_);  // 0 to 6
+  // Other formats are converted in loop(), which reads the quality for every frame
+  if (this->config_.pixel_format == PIXFORMAT_JPEG)
+    s->set_quality(s, this->config_.jpeg_quality);
   /* update exposure */
   s->set_exposure_ctrl(s, (bool) this->aec_mode_);
   s->set_aec2(s, this->aec2_);            // 0 = disable , 1 = enable
@@ -514,6 +486,22 @@ void ESP32Camera::update_camera_parameters() {
   s->set_gainceiling(s, (gainceiling_t) this->agc_gain_ceiling_);
   /* update white balance mode */
   s->set_wb_mode(s, (int) this->wb_mode_);  // 0 to 4
+#ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
+  /* update the configured sensor options */
+  for (uint8_t i = 0; i < ESP32_SENSOR_OPTION_COUNT; i++) {
+    const int8_t value = this->sensor_options_[i];
+    if (value == SENSOR_OPTION_UNSET)
+      continue;
+    const auto setter = s->*SENSOR_OPTION_SETTERS[i].setter;
+    if (setter == nullptr) {
+      ESP_LOGW(TAG, "The sensor has no '%s' setting", SENSOR_OPTION_SETTERS[i].name);
+    } else if (const int ret = setter(s, value);
+               // The OV7725 returns its new AWB state, so only a negative AWB result is a failure
+               i == ESP32_SENSOR_OPTION_AWB ? ret < 0 : ret != 0) {
+      ESP_LOGW(TAG, "The sensor rejected '%s'", SENSOR_OPTION_SETTERS[i].name);
+    }
+  }
+#endif
   /* update test pattern */
   s->set_colorbar(s, this->test_pattern_);
 #ifdef USE_ESP32_CAMERA_WINDOW
@@ -525,6 +513,195 @@ void ESP32Camera::update_camera_parameters() {
 /* ---------------- Internal methods ---------------- */
 bool ESP32Camera::has_requested_image_() const { return this->single_requesters_ || this->stream_requesters_; }
 bool ESP32Camera::can_return_image_() const { return this->current_image_.use_count() == 1; }
+// Starts the driver with config_, or stops and starts it again when restart is set. The driver lowers a frame size
+// the sensor does not take, config_ follows it.
+bool ESP32Camera::start_driver_(bool restart) {
+  if (this->config_.pixel_format == PIXFORMAT_JPEG) {
+    // A configured size is used as given, and so is a custom size set in the driver's sdkconfig. Otherwise the
+    // driver sizes the JPEG buffer as width * height / 5, which cuts off frames at the smallest sizes. Worked out
+    // at every start, as the resolution can change at run time.
+    uint32_t size = this->jpeg_buffer_size_;
+#ifdef CONFIG_CAMERA_JPEG_MODE_FRAME_SIZE_AUTO
+    const resolution_info_t &res = resolution[this->config_.frame_size];
+    if (size == 0 && res.width * res.height / 5 < MIN_JPEG_BUFFER_SIZE)
+      size = MIN_JPEG_BUFFER_SIZE;
+#endif
+    this->config_.jpeg_buffer_size = size;
+  }
+  const esp_err_t err = restart ? esp_camera_reconfigure(&this->config_) : esp_camera_init(&this->config_);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "esp_camera_init failed: %s", esp_err_to_name(err));
+    this->init_error_ = err;
+    return false;
+  }
+  this->init_error_ = ESP_OK;
+  if (sensor_t *s = esp_camera_sensor_get(); s != nullptr)
+    this->config_.frame_size = s->status.framesize;
+#ifdef USE_ESP32_CAMERA_AUTOFOCUS
+  this->init_autofocus_();
+#endif
+  return true;
+}
+#ifdef USE_ESP32_CAMERA_AUTOFOCUS
+void ESP32Camera::init_autofocus_() {
+  // The sensor lost the firmware with the driver restart
+  if (!esp_camera_af_is_supported(esp_camera_sensor_get())) {
+    this->af_state_ = AutofocusState::AUTOFOCUS_STATE_UNSUPPORTED;
+    ESP_LOGW(TAG, "Sensor has no autofocus");
+    return;
+  }
+  this->af_state_ = AutofocusState::AUTOFOCUS_STATE_SUPPORTED;
+  // Loading blocks for seconds, so manual mode leaves it to the first trigger_focus()
+  if (AF_CONTINUOUS) {
+    // The upload outlasts the default task watchdog
+    watchdog::WatchdogManager wdm(ESP32_CAMERA_AF_WATCHDOG_MS);
+    this->load_autofocus_();
+  }
+}
+bool ESP32Camera::load_autofocus_() {
+  sensor_t *s = esp_camera_sensor_get();
+  // Loading the firmware and starting the continuous focus both block, so they are separate steps with
+  // the watchdog fed in between
+  App.feed_wdt();
+  esp_camera_af_config_t af_config{};
+  af_config.mode = ESP_CAMERA_AF_MODE_MANUAL;
+  af_config.timeout_ms = AF_TIMEOUT_MS;
+  esp_err_t err = esp_camera_af_init(s, &af_config);
+  App.feed_wdt();
+  if (AF_CONTINUOUS && err == ESP_OK) {
+    err = esp_camera_af_set_mode(s, ESP_CAMERA_AF_MODE_AUTO);
+    App.feed_wdt();
+  }
+  if (err != ESP_OK) {
+    // The state stays supported, so the next trigger_focus() tries again
+    ESP_LOGW(TAG, "Autofocus init failed: %s", esp_err_to_name(err));
+    return false;
+  }
+  this->af_state_ = AutofocusState::AUTOFOCUS_STATE_LOADED;
+  return true;
+}
+bool ESP32Camera::trigger_focus() {
+  // After a failed restart the driver is down and the state below is stale
+  if (!this->supports_autofocus() || this->driver_restart_pending_ || this->init_error_ != ESP_OK)
+    return false;
+  // One scope covers the firmware upload and the trigger
+  watchdog::WatchdogManager wdm(ESP32_CAMERA_AF_WATCHDOG_MS);
+  if (this->af_state_ != AutofocusState::AUTOFOCUS_STATE_LOADED && !this->load_autofocus_())
+    return false;
+  // The driver waits up to 2 s twice for the sensor to acknowledge, then the lens is still moving
+  sensor_t *s = esp_camera_sensor_get();
+  App.feed_wdt();
+  esp_err_t err = esp_camera_af_trigger(s);
+  App.feed_wdt();
+  if (err == ESP_OK) {
+    esp_camera_af_status_t status{};
+    err = esp_camera_af_wait(s, AF_TIMEOUT_MS, &status);
+    App.feed_wdt();
+    if (err == ESP_OK && !status.focused)
+      err = ESP_FAIL;
+  }
+  // The OV5640 firmware takes a single focus command in place of the continuous one, so an auto mode that
+  // was configured has to be started again
+  if (AF_CONTINUOUS) {
+    const esp_err_t resume = esp_camera_af_set_mode(s, ESP_CAMERA_AF_MODE_AUTO);
+    App.feed_wdt();
+    if (resume != ESP_OK) {
+      ESP_LOGW(TAG, "Continuous autofocus could not be resumed: %s", esp_err_to_name(resume));
+    }
+  }
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Autofocus trigger failed: %s", esp_err_to_name(err));
+  } else {
+    ESP_LOGD(TAG, "Autofocus done");
+  }
+  return err == ESP_OK;
+}
+#endif  // USE_ESP32_CAMERA_AUTOFOCUS
+
+bool ESP32Camera::start_framebuffer_task_() {
+  this->task_state_.store(FramebufferTaskState::FRAMEBUFFER_TASK_STATE_RUNNING);
+  if (xTaskCreatePinnedToCore(&ESP32Camera::framebuffer_task,
+                              "framebuffer_task",           // name
+                              FRAMEBUFFER_TASK_STACK_SIZE,  // stack size
+                              this,                         // task pv params
+                              1,                            // priority
+                              nullptr,                      // handle
+                              1                             // core
+                              ) != pdPASS) {
+    this->task_state_.store(FramebufferTaskState::FRAMEBUFFER_TASK_STATE_STOPPED);
+    this->init_error_ = ESP_ERR_NO_MEM;
+    return false;
+  }
+  return true;
+}
+// Frees what the current image holds. The camera frame goes back to the driver only when return_frame is set.
+void ESP32Camera::release_current_image_(bool return_frame) {
+#ifdef USE_ESP32_CAMERA_JPEG_CONVERSION
+  // Must match the check that made the image; jpeg_quality can change in between, the format cannot
+  if (this->config_.pixel_format != PIXFORMAT_JPEG) {
+    // for non-JPEG format, we need to free the data and raw buffer
+    auto *jpg_buf = this->current_image_->get_data_buffer();
+    free(jpg_buf);  // NOLINT(cppcoreguidelines-no-malloc)
+    auto *fb = this->current_image_->get_raw_buffer();
+    this->fb_allocator_.deallocate(fb, 1);
+  } else
+#endif
+  {
+    if (return_frame) {
+      auto *fb = this->current_image_->get_raw_buffer();
+      xQueueSend(this->framebuffer_return_queue_, &fb, portMAX_DELAY);
+    }
+  }
+  this->current_image_.reset();
+}
+// One loop pass of a driver restart: wait for the readers of the last image, end the framebuffer task, then start
+// the driver again with the new frame size. A failed start is logged and leaves the camera down.
+void ESP32Camera::restart_driver_step_() {
+  // The driver frees all frame buffers, so nothing may keep reading one
+  if (this->current_image_) {
+    if (!this->can_return_image_())
+      return;
+    this->release_current_image_(false);
+  }
+#ifdef USE_ESP32_CAMERA_CAPTURE
+  this->cancel_capture_();
+  this->finish_ended_capture_();
+#endif
+
+  // Only this thread moves RUNNING to STOPPING, and the task only ends once it sees STOPPING
+  if (this->task_state_.load() == FramebufferTaskState::FRAMEBUFFER_TASK_STATE_RUNNING)
+    this->task_state_.store(FramebufferTaskState::FRAMEBUFFER_TASK_STATE_STOPPING);
+  if (this->task_state_.load() != FramebufferTaskState::FRAMEBUFFER_TASK_STATE_STOPPED) {
+    // The task ends once it gets a frame back: drop the one it hands over and send an empty one
+    camera_fb_t *fb = nullptr;
+    while (xQueueReceive(this->framebuffer_get_queue_, &fb, 0) == pdTRUE) {
+      // dropped
+    }
+    fb = nullptr;
+    xQueueSend(this->framebuffer_return_queue_, &fb, 0);
+    return;
+  }
+
+  // The task is gone, the queues only hold frames of the old buffers
+  xQueueReset(this->framebuffer_get_queue_);
+  xQueueReset(this->framebuffer_return_queue_);
+  this->driver_restart_pending_ = false;
+  if (!this->start_driver_(true)) {
+    this->status_set_error();
+    return;
+  }
+#ifdef USE_ESP32_CAMERA_WINDOW
+  // The window is in pixels of the old frame size
+  this->window_ = {};
+#endif
+  this->update_camera_parameters();
+  // A failed task start counts as a failed restart: the next update_camera_parameters() tries again
+  if (!this->start_framebuffer_task_()) {
+    this->status_set_error(LOG_STR("Failed to create the framebuffer task"));
+    return;
+  }
+  this->status_clear_error();
+}
 #ifdef USE_ESP32_CAMERA_CAPTURE
 void ESP32Camera::cancel_capture_() {
   if (this->capture_state_ == CaptureState::CAPTURE_STATE_WAITING ||
@@ -604,8 +781,14 @@ void ESP32Camera::framebuffer_task(void *pv) {
     }
     // return is no-op for config with 1 fb
     xQueueReceive(that->framebuffer_return_queue_, &framebuffer, portMAX_DELAY);
+    // The driver is being stopped and its frames are about to go away
+    if (that->task_state_.load() == FramebufferTaskState::FRAMEBUFFER_TASK_STATE_STOPPING)
+      break;
     esp_camera_fb_return(framebuffer);
   }
+  that->task_state_.store(FramebufferTaskState::FRAMEBUFFER_TASK_STATE_STOPPED);
+  App.wake_loop_threadsafe();
+  vTaskDelete(nullptr);
 }
 
 /* ---------------- ESP32CameraImageReader class ----------- */

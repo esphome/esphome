@@ -23,27 +23,21 @@ validate_frequency = cv.All(cv.frequency, cv.float_range(min=1.0e-6))
 # skips the setter when the config equals it.
 DEFAULT_FREQUENCY = 1000.0
 
-CONFIG_SCHEMA = cv.All(
-    output.FLOAT_OUTPUT_SCHEMA.extend(
-        {
-            cv.Required(CONF_ID): cv.declare_id(ESP8266PWM),
-            cv.Required(CONF_PIN): cv.All(
-                pins.internal_gpio_output_pin_schema, valid_pwm_pin
-            ),
-            cv.Optional(CONF_FREQUENCY, default=DEFAULT_FREQUENCY): validate_frequency,
-        }
-    ).extend(cv.COMPONENT_SCHEMA),
-    cv.require_framework_version(
-        esp8266_arduino=cv.Version(2, 4, 0),
-    ),
-)
+CONFIG_SCHEMA = output.FLOAT_OUTPUT_SCHEMA.extend(
+    {
+        cv.Required(CONF_ID): cv.declare_id(ESP8266PWM),
+        cv.Required(CONF_PIN): cv.All(
+            pins.internal_gpio_output_pin_schema, valid_pwm_pin
+        ),
+        cv.Optional(CONF_FREQUENCY, default=DEFAULT_FREQUENCY): validate_frequency,
+    }
+).extend(cv.COMPONENT_SCHEMA)
 
 
 async def to_code(config: ConfigType) -> None:
     require_waveform()
 
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await output.register_output(var, config)
 
     await cg.add_pin(var.set_pin, config[CONF_PIN])

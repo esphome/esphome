@@ -40,34 +40,22 @@ void BMP581SPIComponent::activate_interface() {
 // https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bmp581-ds004.pdf
 
 bool BMP581SPIComponent::bmp_read_byte(uint8_t a_register, uint8_t *data) {
-  this->enable();
-  this->transfer_byte(a_register | BMP_SPI_READ);
-  *data = this->transfer_byte(0);
-  this->disable();
+  *data = this->read_register(a_register | BMP_SPI_READ);
   return true;
 }
 
 bool BMP581SPIComponent::bmp_write_byte(uint8_t a_register, uint8_t data) {
-  this->enable();
-  this->transfer_byte(a_register & BMP_SPI_WRITE);
-  this->transfer_byte(data);
-  this->disable();
+  this->write_register(a_register & BMP_SPI_WRITE, data);
   return true;
 }
 
 bool BMP581SPIComponent::bmp_read_bytes(uint8_t a_register, uint8_t *data, size_t len) {
-  this->enable();
-  this->transfer_byte(a_register | BMP_SPI_READ);
-  this->read_array(data, len);
-  this->disable();
+  this->read_registers(a_register | BMP_SPI_READ, data, len);
   return true;
 }
 
 bool BMP581SPIComponent::bmp_write_bytes(uint8_t a_register, uint8_t *data, size_t len) {
-  this->enable();
-  this->transfer_byte(a_register & BMP_SPI_WRITE);
-  this->write_array(data, len);
-  this->disable();
+  this->write_registers(a_register & BMP_SPI_WRITE, data, len);
   return true;
 }
 }  // namespace esphome::bmp581_spi

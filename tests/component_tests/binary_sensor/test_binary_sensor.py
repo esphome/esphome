@@ -18,7 +18,7 @@ def test_binary_sensor_is_setup(generate_main):
 
     # Then
     assert "static gpio::GPIOBinarySensor *const" in main_cpp
-    assert "App.register_binary_sensor" in main_cpp
+    assert "esphome::app_lists::APP_BINARY_SENSOR_LIST PROGMEM = {" in main_cpp
 
 
 def test_binary_sensor_sets_mandatory_fields(generate_main):
@@ -33,7 +33,10 @@ def test_binary_sensor_sets_mandatory_fields(generate_main):
     )
 
     # Then
-    assert 'App.register_binary_sensor(bs_1, ESPHOME_PSTR("test bs1"),' in main_cpp
+    assert (
+        'esphome::Application::configure_binary_sensor(bs_1, ESPHOME_PSTR("test bs1"),'
+        in main_cpp
+    )
     assert "bs_1->set_pin(" in main_cpp
 
 
@@ -85,3 +88,19 @@ def test_delayed_on_off_shorthand(generate_main) -> None:
         assert re.search(
             rf"static uint32_t {fn}\(\) {{\n(.*\n)?  static uint32_t n = 0;", main_cpp
         )
+
+
+def test_delayed_on_and_off(generate_main) -> None:
+    """Only the delayed value waits; the other drops the pending output and passes."""
+    main_cpp = generate_main(
+        "tests/component_tests/binary_sensor/test_delayed_on_off.yaml"
+    )
+
+    assert (
+        "  if (x) return binary_sensor::delay_output(filter, 20, x);\n"
+        "  return binary_sensor::cancel_and_pass(filter, x);\n"
+    ) in main_cpp
+    assert (
+        "  if (!x) return binary_sensor::delay_output(filter, 30, x);\n"
+        "  return binary_sensor::cancel_and_pass(filter, x);\n"
+    ) in main_cpp

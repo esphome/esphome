@@ -63,6 +63,7 @@ MODEL_FEATURES = {
     "yaa": ALL_FEATURES,
     "yac": ALL_FEATURES,
     "yac1fb9": ALL_FEATURES,
+    "yaa1fb8": ALL_FEATURES,
     "yb1fa": ALL_FEATURES - {CONF_HEALTH},
     "yx1ff": frozenset({CONF_LIGHT}),
 }
