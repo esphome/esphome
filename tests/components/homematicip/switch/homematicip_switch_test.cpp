@@ -20,6 +20,10 @@ struct FakeSwitch : public FakeDevice {
     } else {
       this->relay = command[2] != 0;
     }
+    if (this->hidden > 0) {
+      this->hidden--;
+      return {0x01, 0x80, 5, 8, 0};
+    }
     return {0x01, 0x80, 4, 8, this->state()};
   }
   // Someone presses a button on the device, which it reports
@@ -31,6 +35,7 @@ struct FakeSwitch : public FakeDevice {
 
   bool relay{false};
   int ignored{0};
+  int hidden{0};  // Answers that do not include the relay
 };
 
 class HomematicIPTest : public AccessPointTest {
@@ -429,6 +434,16 @@ TEST_F(HomematicIPTest, RepeatsACommandThatChangedNothing) {
     EXPECT_EQ(this->relay_->state, on);
   }
   EXPECT_EQ(this->switch_.commands, 6);
+}
+
+TEST_F(HomematicIPTest, RepeatsACommandWhoseAnswerDoesNotShowTheRelay) {
+  this->pair_();
+  this->switch_.ignored = this->switch_.hidden = 1;
+  this->relay_->control(true);
+  this->run_(5000);
+  EXPECT_TRUE(this->switch_.relay);
+  EXPECT_TRUE(this->relay_->state);
+  EXPECT_EQ(this->switch_.commands, 2);
 }
 
 // Before or after the answer to that one, which is not repeated then

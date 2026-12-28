@@ -14,11 +14,12 @@ class HomematicIPSwitch final : public switch_::Switch {
     auto value = status.find(VALUE_TYPE_BINARY, this->device_->state_channel());
     if (value.empty())  // The answer to a command has only the other channel
       value = status.find(VALUE_TYPE_BINARY, this->device_->command_channel());
-    if (value.empty())
-      return false;
-    const bool state = (value[0] & VALUE_ON_MASK) != 0;
-    this->publish_state(state);
-    return status.is_answer && !status.command.empty() && state != (status.command[2] != 0);
+    const bool state = !value.empty() && (value[0] & VALUE_ON_MASK) != 0;
+    if (!value.empty())
+      this->publish_state(state);
+    // An answer without the state does not confirm the command either
+    return status.is_answer && !status.message.empty() && !status.command.empty() &&
+           (value.empty() || state != (status.command[2] != 0));
   }
 
  protected:
