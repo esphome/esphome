@@ -374,8 +374,8 @@ bool MQTTBackendESP32::enqueue_(MqttQueueTypeT type, const char *topic, int qos,
     return false;
   }
   this->publish_queue_.push(operation);
-  // An unsubscribe() before the task exists is sent once connected
-  if (this->task_handle_ != nullptr)
+  // While not connected the task would discard it; CONNECTED wakes the task to send what is queued
+  if (this->is_connected_)
     xTaskNotifyGive(this->task_handle_);
   return true;
 }
