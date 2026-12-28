@@ -1,0 +1,9 @@
+esphome:
+  name: test
+
+rp2:
+  board: rpipico
+
+packages:
+  ethernet: !include ../../../components/ethernet/common-manual-ip-setter-rp2.yaml
+  setter: !include ../../../components/ethernet/common-manual-ip-setter.yaml
