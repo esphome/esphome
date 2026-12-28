@@ -65,14 +65,16 @@ class BLECharacteristic final {
   bool is_created();
   bool is_failed();
 
-  /// A lambda that captures only `this` is stored without the heap; a larger one is never freed, so set it once.
   template<typename F> void on_write(F &&callback) {
-    this->on_write_callback_ = Callback<void(std::span<const uint8_t>, uint16_t)>::create(std::forward<F>(callback));
+    replace_callback(this->on_write_callback_, std::forward<F>(callback));
   }
   template<typename F> void on_read(F &&callback) {
-    this->on_read_callback_ = Callback<void(uint16_t)>::create(std::forward<F>(callback));
+    replace_callback(this->on_read_callback_, std::forward<F>(callback));
   }
-  void clear_on_read() { this->on_read_callback_ = {}; }
+  void clear_on_read() {
+    this->on_read_callback_.free_if_boxed();
+    this->on_read_callback_ = {};
+  }
   /// Connection id the read callback gets when no client is reading.
   static constexpr uint16_t NO_CONNECTION = 0xFFFF;
   /// Lets the read callback update the value before a notify, unless no client is subscribed.

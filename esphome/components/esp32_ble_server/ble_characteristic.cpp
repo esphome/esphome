@@ -12,6 +12,8 @@ namespace esphome::esp32_ble_server {
 ESPHOME_LOG_TAG(TAG, "esp32_ble_server.characteristic");
 
 BLECharacteristic::~BLECharacteristic() {
+  this->on_write_callback_.free_if_boxed();
+  this->on_read_callback_.free_if_boxed();
   for (auto *descriptor : this->descriptors_) {
     delete descriptor;  // NOLINT(cppcoreguidelines-owning-memory)
   }

@@ -18,6 +18,17 @@ using namespace bytebuffer;
 
 class BLECharacteristic;
 
+/// Store a callable in a slot whose owner frees it with free_if_boxed(). One that captures only `this` needs no heap.
+template<typename... Ts, typename F> void replace_callback(Callback<void(Ts...)> &slot, F &&callback) {
+  using CallbackType = Callback<void(Ts...)>;
+  slot.free_if_boxed();
+  if constexpr (CallbackType::template fits_inline<F>()) {
+    slot = CallbackType::create(std::forward<F>(callback));
+  } else {
+    slot = CallbackType::create_boxed(std::forward<F>(callback));
+  }
+}
+
 // Base class for BLE descriptors
 class BLEDescriptor {
  public:
@@ -39,9 +50,8 @@ class BLEDescriptor {
   bool is_created() { return this->state_ == CREATED; }
   bool is_failed() { return this->state_ == FAILED; }
 
-  /// A lambda that captures only `this` is stored without the heap; a larger one is never freed, so set it once.
   template<typename F> void on_write(F &&callback) {
-    this->on_write_callback_ = Callback<void(std::span<const uint8_t>, uint16_t)>::create(std::forward<F>(callback));
+    replace_callback(this->on_write_callback_, std::forward<F>(callback));
   }
 
  protected:

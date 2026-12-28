@@ -25,7 +25,10 @@ BLEDescriptor::BLEDescriptor(ESPBTUUID uuid, uint16_t max_len, esp_gatt_perm_t p
   this->value_.attr_value = descriptor_allocator.allocate(max_len);
 }
 
-BLEDescriptor::~BLEDescriptor() { free(this->value_.attr_value); }  // NOLINT
+BLEDescriptor::~BLEDescriptor() {
+  this->on_write_callback_.free_if_boxed();
+  free(this->value_.attr_value);  // NOLINT
+}
 
 void BLEDescriptor::do_create(BLECharacteristic *characteristic) {
   this->characteristic_ = characteristic;
