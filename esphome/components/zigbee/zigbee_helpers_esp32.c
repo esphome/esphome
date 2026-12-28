@@ -30,9 +30,9 @@ ezb_err_t esphome_zb_cluster_add_or_update_attr(uint16_t cluster_id, ezb_zcl_clu
       if (ret == EZB_ERR_NONE && attr_access > 0) {
         ret = ezb_zcl_attr_desc_set_access(attr_desc, attr_access);
       }
-    }
-    if (ret != EZB_ERR_NONE) {
-      ESP_LOGE(TAG, "Error during setup of attribute 0x%04X in cluster 0x%04X (error %d)", attr_id, cluster_id, ret);
+      if (ret != EZB_ERR_NONE) {
+        ESP_LOGE(TAG, "Error during setup of attribute 0x%04X in cluster 0x%04X (error %d)", attr_id, cluster_id, ret);
+      }
     }
     return ret;
   }
@@ -54,7 +54,7 @@ ezb_err_t esphome_zb_cluster_add_or_update_attr(uint16_t cluster_id, ezb_zcl_clu
   }
 
   if (attr_desc != NULL) {
-    check_attr_type(attr_desc, cluster_id, attr_id, attr_type);
+    ret = check_attr_type(attr_desc, cluster_id, attr_id, attr_type);
   }
   return ret;
 }
