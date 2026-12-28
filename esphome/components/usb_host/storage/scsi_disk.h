@@ -86,6 +86,7 @@ class ScsiDisk : public storage::BlockDevice {
   bool size_warned_{false};
   bool sync_unsupported_{false};
   bool ignore_residue_{false};
+  /// Not asked again until the device is ready, so that it cannot keep it from getting ready
   bool mode_sense_failed_{false};
   bool unsynced_{false};
   /// The device was reset while it could still hold data in its cache; the next sync reports it

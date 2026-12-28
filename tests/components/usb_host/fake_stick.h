@@ -58,7 +58,8 @@ class FakeStick : public ScsiDisk {
   bool was_reset{false};  // The next command is refused with "reset occurred"
   bool write_protected{false};
   bool has_mode_sense{true};
-  bool silent_mode_sense{false};  // Does not answer a request for its mode pages
+  bool swap_at_mode_sense{false};  // Refuses the first request for its mode pages with "media changed"
+  bool silent_mode_sense{false};   // Does not answer a request for its mode pages
   bool has_sync{true};
   uint8_t sync_error{0};       // The code that refuses a sync
   uint8_t sense_length{18};    // How much of the sense data the device sends

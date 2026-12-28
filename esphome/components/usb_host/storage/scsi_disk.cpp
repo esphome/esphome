@@ -145,20 +145,25 @@ uint32_t ScsiDisk::probe_() {
 bool ScsiDisk::is_write_protected_() {
   if (this->mode_sense_failed_)
     return false;
-  uint8_t mode[MODE_LENGTH]{};
-  const uint8_t mode_command[6] = {CMD_MODE_SENSE, 0, MODE_ALL_PAGES, 0, sizeof(mode), 0};
-  uint32_t received = 0;
-  const CommandResult result = this->command_(mode_command, mode, nullptr, sizeof(mode), PROBE_TIMEOUT_MS, received);
-  // A device that does not tell refuses the first write
-  if (result == CommandResult::COMMAND_RESULT_CHECK) {
+  const uint8_t mode_command[6] = {CMD_MODE_SENSE, 0, MODE_ALL_PAGES, 0, MODE_LENGTH, 0};
+  // A second time when the answer to the first is that the media was changed
+  for (int attempt = 0; attempt != 2; attempt++) {
+    uint8_t mode[MODE_LENGTH]{};
+    uint32_t received = 0;
+    const CommandResult result = this->command_(mode_command, mode, nullptr, sizeof(mode), PROBE_TIMEOUT_MS, received);
+    if (result == CommandResult::COMMAND_RESULT_OK)
+      return received >= MODE_HEADER_LENGTH && (mode[2] & MODE_WRITE_PROTECT) != 0;
+    if (result == CommandResult::COMMAND_RESULT_FAILED) {
+      ESP_LOGD(STORAGE_TAG, "Write protection unknown");
+      this->mode_sense_failed_ = true;
+      break;
+    }
     Sense sense{};
-    this->request_sense_(sense, PROBE_TIMEOUT_MS);
-  } else if (result == CommandResult::COMMAND_RESULT_FAILED) {
-    ESP_LOGD(STORAGE_TAG, "Write protection unknown");
-    this->mode_sense_failed_ = true;
+    if (!this->request_sense_(sense, PROBE_TIMEOUT_MS) || sense.code != SENSE_CODE_MEDIA_CHANGED)
+      break;
   }
-  return result == CommandResult::COMMAND_RESULT_OK && received >= MODE_HEADER_LENGTH &&
-         (mode[2] & MODE_WRITE_PROTECT) != 0;
+  // A device that does not tell refuses the first write
+  return false;
 }
 
 CommandResult ScsiDisk::read_geometry_(bool read_only) {
@@ -187,6 +192,7 @@ CommandResult ScsiDisk::read_geometry_(bool read_only) {
   this->geometry_.flags = storage::BLOCK_FLAG_REMOVABLE | (read_only ? storage::BLOCK_FLAG_READ_ONLY : 0);
   this->unsynced_ = false;
   this->writes_lost_ = false;
+  this->mode_sense_failed_ = false;
   this->media_changed_();
   this->set_warning(false);
   ESP_LOGI(STORAGE_TAG, "Ready, %" PRIu32 " MiB%s", static_cast<uint32_t>(this->get_capacity() >> 20),
@@ -385,21 +391,21 @@ StorageError ScsiDisk::device_program(uint32_t block, uint32_t offset, const voi
 }
 
 StorageError ScsiDisk::device_sync() {
-  if (this->sync_unsupported_)
-    return StorageError::STORAGE_ERROR_NONE;
-  const uint8_t sync_command[10] = {CMD_SYNCHRONIZE_CACHE};
-  // One attempt: after a failure the device can have dropped the data, and a second one would then succeed
-  const StorageError err = this->run_(sync_command, nullptr, nullptr, 0, 1);
-  const bool lost = std::exchange(this->writes_lost_, false);
-  if (err == StorageError::STORAGE_ERROR_NONE) {
-    this->unsynced_ = false;
-    return lost ? StorageError::STORAGE_ERROR_IO : err;
+  StorageError err = StorageError::STORAGE_ERROR_NONE;
+  if (!this->sync_unsupported_) {
+    const uint8_t sync_command[10] = {CMD_SYNCHRONIZE_CACHE};
+    // One attempt: after a failure the device can have dropped the data, and a second one would then succeed
+    err = this->run_(sync_command, nullptr, nullptr, 0, 1);
+    if (err == StorageError::STORAGE_ERROR_INVALID) {
+      // The command is optional
+      this->sync_unsupported_ = true;
+      err = StorageError::STORAGE_ERROR_NONE;
+    }
   }
-  if (err != StorageError::STORAGE_ERROR_INVALID)
-    return err;
-  // The command is optional; a device without it has no cache to write out
-  this->sync_unsupported_ = true;
-  return StorageError::STORAGE_ERROR_NONE;
+  // This call reports whatever happened to the earlier writes
+  this->unsynced_ = false;
+  const bool lost = std::exchange(this->writes_lost_, false);
+  return lost && err == StorageError::STORAGE_ERROR_NONE ? StorageError::STORAGE_ERROR_IO : err;
 }
 
 }  // namespace esphome::usb_host

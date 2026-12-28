@@ -260,7 +260,25 @@ TEST(ScsiDisk, SyncReportsWritesLostInAReset) {
   EXPECT_EQ(stick.program(1, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_NONE);
   stick.was_reset = true;
   EXPECT_EQ(stick.sync(), StorageError::STORAGE_ERROR_IO);
+  stick.was_reset = true;
+  EXPECT_EQ(stick.read(1, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_NONE);
   EXPECT_EQ(stick.sync(), StorageError::STORAGE_ERROR_NONE);
+}
+
+TEST(ScsiDisk, ReportsLostWritesWithoutASyncCommand) {
+  FakeStick stick;
+  stick.has_sync = false;
+  stick.plug_in();
+  stick.run_probe();
+  uint8_t data[512]{};
+  // The second time, the driver knows that the device does not have the command
+  for (int i = 0; i != 2; i++) {
+    EXPECT_EQ(stick.program(1, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_NONE);
+    stick.was_reset = true;
+    EXPECT_EQ(stick.program(2, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_NONE);
+    EXPECT_EQ(stick.sync(), StorageError::STORAGE_ERROR_IO);
+    EXPECT_EQ(stick.sync(), StorageError::STORAGE_ERROR_NONE);
+  }
 }
 
 TEST(ScsiDisk, ReportsWriteProtection) {
@@ -281,6 +299,17 @@ TEST(ScsiDisk, ReportsWriteProtection) {
   EXPECT_EQ(reader.program(1, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_NONE);
 }
 
+// A locked card that replaces another one just before the driver asks
+TEST(ScsiDisk, ReportsWriteProtectionOfASwappedCard) {
+  FakeStick reader;
+  reader.write_protected = true;
+  reader.swap_at_mode_sense = true;
+  reader.plug_in();
+  EXPECT_EQ(reader.run_probe(1), 0u);
+  EXPECT_TRUE(reader.get_geometry().flags & storage::BLOCK_FLAG_READ_ONLY);
+  EXPECT_EQ(reader.mode_senses, 1);
+}
+
 TEST(ScsiDisk, WorksWithoutTheWriteProtection) {
   uint8_t data[512]{};
   for (const bool silent : {false, true}) {
@@ -292,12 +321,10 @@ TEST(ScsiDisk, WorksWithoutTheWriteProtection) {
     EXPECT_TRUE(stick.has_media());
     EXPECT_EQ(stick.get_geometry().flags, storage::BLOCK_FLAG_REMOVABLE);
     EXPECT_EQ(stick.program(1, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_NONE);
-    // A device that did not answer is not asked again
-    const int asked = stick.mode_senses;
     stick.swap_media();
     EXPECT_EQ(stick.read(1, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_NO_MEDIA);
     EXPECT_EQ(stick.run_probe(), 0u);
-    EXPECT_EQ(stick.mode_senses, silent ? asked : asked + 1);
+    EXPECT_TRUE(stick.has_media());
   }
 }
 

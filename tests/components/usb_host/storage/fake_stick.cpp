@@ -92,6 +92,10 @@ void FakeStick::start_command_() {
     default:
       break;
   }
+  if (command[0] == 0x1A && this->swap_at_mode_sense) {
+    this->swap_at_mode_sense = false;
+    this->attention = true;
+  }
   if (this->attention) {
     this->attention = false;
     this->refuse_(6, 0x28);
