@@ -68,6 +68,7 @@ class UartSsh final : public Component, public uart::UARTDevice {
   friend struct UartSshCallbacks;
 
   /// Loads the P-384 host key, or makes and stores one on first boot, and publishes its public key.
+  void fail_setup_();
   bool init_host_key_();
   void accept_();
   void start_session_(std::unique_ptr<socket::Socket> client);
@@ -139,6 +140,12 @@ class UartSsh final : public Component, public uart::UARTDevice {
   std::atomic<uint8_t> session_open_{0};
   std::atomic<uint8_t> task_done_{0};
   std::atomic<uint8_t> task_abort_{0};
+  // After the client's EOF, once its input is all on the UART, the task asks the main loop to stop reading the UART,
+  // and the main loop answers when it has.
+  static constexpr uint8_t UART_RX_ON = 0;
+  static constexpr uint8_t UART_RX_STOPPING = 1;
+  static constexpr uint8_t UART_RX_OFF = 2;
+  std::atomic<uint8_t> uart_rx_{UART_RX_ON};
 };
 
 }  // namespace esphome::uart_ssh

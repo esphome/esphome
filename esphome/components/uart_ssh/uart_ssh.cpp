@@ -119,22 +119,22 @@ void UartSsh::setup() {
   this->from_uart_ = xStreamBufferCreate(STREAM_BUFFER_SIZE, 1);
   if (this->to_uart_ == nullptr || this->from_uart_ == nullptr) {
     ESP_LOGE(TAG, "Out of memory");
-    this->mark_failed();
+    this->fail_setup_();
     return;
   }
   if (wolfSSH_Init() != WS_SUCCESS) {
-    this->mark_failed(LOG_STR("wolfSSH init failed"));
+    ESP_LOGE(TAG, "wolfSSH init failed");
+    this->fail_setup_();
     return;
   }
   this->ctx_ = wolfSSH_CTX_new(WOLFSSH_ENDPOINT_SERVER, nullptr);
   if (this->ctx_ == nullptr) {
-    // The message form of mark_failed() allocates.
     ESP_LOGE(TAG, "Out of memory");
-    this->mark_failed();
+    this->fail_setup_();
     return;
   }
   if (!this->init_host_key_()) {
-    this->mark_failed(LOG_STR("Host key unavailable"));
+    this->fail_setup_();  // init_host_key_() logged why.
     return;
   }
   wolfSSH_SetIORecv(this->ctx_, UartSshCallbacks::recv);
@@ -143,6 +143,22 @@ void UartSsh::setup() {
   wolfSSH_SetUserAuthTypes(this->ctx_, UartSshCallbacks::user_auth_types);
   wolfSSH_CTX_SetChannelReqExecCb(this->ctx_, UartSshCallbacks::refuse_channel_request);
   wolfSSH_CTX_SetChannelReqSubsysCb(this->ctx_, UartSshCallbacks::refuse_channel_request);
+}
+
+void UartSsh::fail_setup_() {
+  // A failed component never runs again: give back what setup took. The message form of mark_failed() allocates, and
+  // setup may have run out of memory.
+  if (this->ctx_ != nullptr) {
+    wolfSSH_CTX_free(this->ctx_);
+    this->ctx_ = nullptr;
+  }
+  for (StreamBufferHandle_t *buffer : {&this->to_uart_, &this->from_uart_}) {
+    if (*buffer != nullptr) {
+      vStreamBufferDelete(*buffer);
+      *buffer = nullptr;
+    }
+  }
+  this->mark_failed();
 }
 
 bool UartSsh::init_host_key_() {
@@ -276,7 +292,8 @@ void UartSsh::start_session_(std::unique_ptr<socket::Socket> client) {
   wolfSSH_SetIOWriteCtx(this->ssh_, this);
   wolfSSH_SetUserAuthCtx(this->ssh_, this);
   wolfSSH_SetChannelReqCtx(this->ssh_, this);
-  // Bytes a previous session left behind are not this client's.
+  // Bytes a previous session left behind are not this client's. After a clean end there is no UART output among them:
+  // what the UART sends once the session closes waits in the UART.
   xStreamBufferReset(this->to_uart_);
   xStreamBufferReset(this->from_uart_);
   this->request_refused_ = false;
@@ -292,6 +309,7 @@ void UartSsh::start_session_(std::unique_ptr<socket::Socket> client) {
   this->session_open_.store(0, std::memory_order_relaxed);
   this->task_abort_.store(0, std::memory_order_relaxed);
   this->task_done_.store(0, std::memory_order_relaxed);
+  this->uart_rx_.store(UART_RX_ON, std::memory_order_relaxed);
   this->session_start_ms_ = millis();
   this->handshake_deadline_ms_ = this->session_start_ms_ + PREAUTH_TIMEOUT_MS;
   this->state_ = SessionState::SESSION_STATE_ACTIVE;
@@ -417,17 +435,44 @@ void UartSsh::bridge_() {
   size_t out_off = 0;
   bool stalled = false;  // wolfSSH holds output the socket could not take yet.
   bool eof = false;      // The client sent EOF; what it sent before is still delivered.
+  bool closing = false;  // After EOF, the input is all on the UART: send the UART output read so far, then the exit.
   bool exit_sent = false;
   bool keying = false;            // A key exchange is under way; only reading the socket moves it on.
+  bool poll = false;              // After EOF, with nothing to read: the next pass reads the socket.
   size_t eof_pending = SIZE_MAX;  // After EOF: input still waiting for the UART.
   uint32_t last_progress = millis();
   while (!this->task_abort_.load(std::memory_order_relaxed)) {
     bool progress = false;
     bool waited = false;  // A call above waited on the socket, so the loop does not spin.
     size_t space = xStreamBufferSpacesAvailable(this->to_uart_);
+    size_t pending = xStreamBufferBytesAvailable(this->to_uart_);
+    if (pending != 0) {
+      // Input a paced pump pass left behind needs the next pass soon, whatever the loop interval: the client is
+      // throttled meanwhile, and after its EOF the session waits for it. Once a pass, so the loop never spins.
+      App.wake_loop_threadsafe();
+    }
+    if (eof) {
+      // The UART taking the input counts, even while the client's window holds output up.
+      progress = pending < eof_pending;
+      eof_pending = pending;
+    }
+    if (eof && !closing && pending == 0) {
+      // Checked on every pass: output held up can keep the read below from running. The peek reads only wolfSSH's
+      // buffer, and reports a key exchange rather than a drained channel.
+      int left = wolfSSH_stream_peek(this->ssh_, nullptr, 1);
+      if (left <= 0 && left != WS_REKEYING) {
+        // The input is all on the UART: UART output from here on waits in the UART for the next session, and what was
+        // read before still goes out.
+        closing = true;
+        this->uart_rx_.store(UART_RX_STOPPING, std::memory_order_release);
+        App.wake_loop_threadsafe();
+        progress = true;
+      }
+    }
 
-    // UART to SSH first, so output does not wait behind a read with nothing to take.
-    for (size_t pass = 0; pass < 4 && !eof && !stalled; pass++) {
+    // UART to SSH first, so output does not wait behind a read with nothing to take. It goes on after the client's
+    // EOF, which closes only the client's side.
+    for (size_t pass = 0; pass < 4 && !exit_sent && !stalled; pass++) {
       if (out_len == 0) {
         out_off = 0;
         out_len = xStreamBufferReceive(this->from_uart_, out, sizeof(out), 0);
@@ -462,9 +507,10 @@ void UartSsh::bridge_() {
     // so a close, an EOF, a window adjustment or a key exchange gets through.
     int ret;
     int err = WS_SUCCESS;
-    if (stalled || exit_sent || keying || space == 0) {
+    if (stalled || exit_sent || keying || poll || space == 0) {
       ret = wolfSSH_worker(this->ssh_, nullptr);
       keying = false;
+      poll = false;
       stalled = wolfSSH_get_error(this->ssh_) == WS_WANT_WRITE;
       err = error_code(this->ssh_, ret);
       if (err == WS_SUCCESS || err == WS_CHAN_RXD) {
@@ -481,7 +527,7 @@ void UartSsh::bridge_() {
       }
       WOLFSSH_CHANNEL *channel = wolfSSH_ChannelNext(this->ssh_, nullptr);
       if (err == WS_SUCCESS && !eof && channel != nullptr && wolfSSH_ChannelGetEof(channel) != 0) {
-        // The worker took the client's EOF, and wolfSSH answered it: send nothing more.
+        // The worker took the client's EOF.
         eof = true;
         progress = true;
       }
@@ -491,13 +537,15 @@ void UartSsh::bridge_() {
         // only with no output held up, so the window adjustment a read sends cannot block after it took the bytes.
         WOLFSSH_CHANNEL *channel = wolfSSH_ChannelNext(this->ssh_, nullptr);
         ret = channel != nullptr ? wolfSSH_ChannelRead(channel, in, std::min(space, sizeof(in))) : 0;
-        size_t pending = ret == 0 ? xStreamBufferBytesAvailable(this->to_uart_) : 0;
-        if (ret == 0 && pending != 0) {
-          // The exit waits until the UART has taken all the input; a slow UART is not a stalled client.
-          progress = pending < eof_pending;
-          eof_pending = pending;
-          vTaskDelay(pdMS_TO_TICKS(SESSION_WAIT_SLICE_MS));
-          waited = true;
+        // Once closing, the UART output read before is sent above as the window allows, after the main loop has
+        // stopped reading the UART. A client that never opens its window times out below.
+        bool flushing = closing && (out_len != 0 || this->uart_rx_.load(std::memory_order_acquire) != UART_RX_OFF ||
+                                    xStreamBufferBytesAvailable(this->from_uart_) != 0);
+        if (ret == 0 && (!closing || flushing)) {
+          // The exit waits until the UART has taken all the input; a slow UART is not a stalled client. Meanwhile the
+          // worker, which waits on the socket, takes window adjustments and the client's close; reads alternate with
+          // it, so neither starves the other.
+          poll = true;
         } else if (ret == 0) {
           // The exit status and channel close let the client exit cleanly; then read until it closes too.
           // wolfSSH stops at the first of its messages the socket does not take, so they are sent whole.
@@ -517,6 +565,7 @@ void UartSsh::bridge_() {
         xStreamBufferSend(this->to_uart_, in, static_cast<size_t>(ret), 0);
         App.wake_loop_threadsafe();
         progress = true;
+        stalled = wolfSSH_get_error(this->ssh_) == WS_WANT_WRITE;  // The read's window adjustment may be held.
       } else {
         err = error_code(this->ssh_, ret);
         if (err == WS_WANT_WRITE) {
@@ -609,7 +658,12 @@ void UartSsh::pump_uart_() {
     room -= got;
     this->last_write_ms_ = App.get_loop_component_start_time();
   }
-  // UART to SSH: what the stream buffer has no room for stays in the UART.
+  // UART to SSH: what the stream buffer has no room for stays in the UART, as does everything once the session closes.
+  if (this->uart_rx_.load(std::memory_order_acquire) != UART_RX_ON) {
+    // Tell the task nothing more is coming, so it can send the exit once it has sent what it has.
+    this->uart_rx_.store(UART_RX_OFF, std::memory_order_release);
+    return;
+  }
   while (true) {
     size_t want =
         std::min({static_cast<size_t>(this->available()), xStreamBufferSpacesAvailable(this->from_uart_), sizeof(buf)});
@@ -636,6 +690,10 @@ void UartSsh::loop() {
 #ifdef USE_BINARY_SENSOR
     PUBLISH_STATE(this->connected_binary_sensor_, true);
 #endif
+  }
+  if (done) {
+    // The task sends nothing more: UART output stays in the UART for the next session.
+    this->uart_rx_.store(UART_RX_OFF, std::memory_order_relaxed);
   }
   if (this->opened_) {
     this->pump_uart_();
