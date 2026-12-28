@@ -16,6 +16,15 @@ static constexpr size_t PARTITION_TABLE_BUFFER_SIZE = ESP_PARTITION_TABLE_MAX_LE
 void get_running_app_position(uint32_t &offset, size_t &size);
 #endif
 
+/// The running app partition, or nullptr if the partition table no longer lists it. After a partition table
+/// update in this boot, esp_ota_get_running_partition() still returns its cached descriptor, which was freed,
+/// so with partition access the partition is looked up again by address.
+#ifdef USE_OTA_PARTITIONS
+const esp_partition_t *get_running_app_partition();
+#else
+inline const esp_partition_t *get_running_app_partition() { return esp_ota_get_running_partition(); }
+#endif
+
 class IDFOTABackend final {
  public:
   OTAResponseTypes begin(size_t image_size, ota::OTAType ota_type = ota::OTA_TYPE_UPDATE_APP);
