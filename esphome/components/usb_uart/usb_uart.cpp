@@ -144,6 +144,8 @@ void USBUartChannelBase::write_array(const uint8_t *data, size_t len) {
   this->parent_->start_output(this);
 }
 
+bool USBUartChannelBase::is_connected() { return this->initialised_.load() && this->parent_->is_connected(); }
+
 uart::UARTFlushResult USBUartChannelBase::flush() {
   // Spin until the output queue is drained and the last USB transfer completes.
   // Safe to call from the main loop only.
@@ -716,6 +718,8 @@ bool USBUartComponent::run_config_machine_() {
     channel->input_started_.store(false);
     channel->output_started_.store(false);
     this->start_input(channel);
+    // Send what was written while the channel was being set up
+    this->start_output(channel);
   }
   // A pending reload sends the line settings again, so it reports instead
   if (channel != nullptr && this->cfg_mode_ != ConfigMode::CONFIG_MODE_MODEM && !channel->reload_pending_) {

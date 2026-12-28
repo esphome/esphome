@@ -59,6 +59,7 @@ class USBAudioStream {
 struct USBAudioEvent {
   enum class Type : uint8_t {
     CONNECTED,
+    QUEUE_OPEN,  // The worker queue was full.
     // The driver reports disconnects through the device callback, not the driver callback.
     DISCONNECTED,
     OPENED,
@@ -91,6 +92,14 @@ class USBAudioComponent : public Component {
 
   void register_speaker(USBAudioStream *speaker) { this->endpoint_(Endpoint::SPEAKER).platform = speaker; }
   void register_microphone(USBAudioStream *microphone) { this->endpoint_(Endpoint::MICROPHONE).platform = microphone; }
+
+  /// Main loop only. An open speaker is available even while idle.
+  /// If the initial open and the idle retry both fail, the speaker stays unavailable. A playback request or a
+  /// reconnect retries the open. A permanent stream-start failure keeps the speaker unavailable until it reconnects.
+  bool is_speaker_available() const {
+    const auto &speaker = this->endpoint_(Endpoint::SPEAKER);
+    return speaker.handle.load() != nullptr && !speaker.start_rejected;
+  }
 
   /// Start streaming as soon as the device is connected; the platform hears back through on_stream_state().
   void resume(Endpoint endpoint);
@@ -232,6 +241,7 @@ class USBAudioComponent : public Component {
   std::atomic<bool> driver_busy_{false};
   std::atomic<uint8_t> driver_users_{0};
   bool uac_installed_{false};
+  bool speaker_open_retry_allowed_{false};
 };
 
 }  // namespace esphome::usb_audio

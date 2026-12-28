@@ -78,6 +78,9 @@ void LightCall::perform() {
   LightColorValues v = this->validate_();
   // Any call counts as newer, even one that changes nothing
   this->parent_->called_ = true;
+#ifdef USE_LIGHT_CALLER_ID
+  LightState::CallerIdScope caller_id_scope(*this->parent_, this->caller_id_);
+#endif
   const bool publish = this->get_publish_();
 
   if (publish) {
@@ -176,9 +179,11 @@ void LightCall::perform() {
   if (publish) {
     this->parent_->publish_state();
   }
+#ifdef USE_LIGHT_PREFERENCES
   if (this->get_save_()) {
     this->parent_->save_remote_values_();
   }
+#endif
 }
 
 void LightCall::log_and_clear_unsupported_(FieldFlags flag, const LogString *feature, bool use_color_mode_log) {

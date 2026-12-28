@@ -1,6 +1,6 @@
 import esphome.codegen as cg
 from esphome.components import binary_sensor
-from esphome.components.const import CONF_TAP
+from esphome.components.const import CONF_DOUBLE_TAP, CONF_TAP
 import esphome.config_validation as cv
 from esphome.const import CONF_ACTIVE, CONF_NAME, DEVICE_CLASS_VIBRATION, ICON_VIBRATE
 from esphome.types import ConfigType
@@ -10,7 +10,6 @@ from . import CONF_LIS2DW12_ID, LIS2DW12_SENSOR_SCHEMA
 CODEOWNERS = ["@latonita"]
 DEPENDENCIES = ["lis2dw12"]
 
-CONF_DOUBLE_TAP = "double_tap"
 CONF_FREEFALL = "freefall"
 
 ICON_DOUBLE_TAP = "mdi:gesture-double-tap"
