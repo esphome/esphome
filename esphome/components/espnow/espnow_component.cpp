@@ -17,8 +17,8 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
-#include "esphome/core/word_access.h"
 #include "esphome/core/progmem.h"
+#include "esphome/core/word_access.h"
 
 #ifdef USE_WIFI
 #include "esphome/components/wifi/wifi_component.h"
@@ -73,25 +73,44 @@ const LogString *espnow_error_to_str(esp_err_t error) {
 // pools are sized to the queue capacity (SIZE-1), so allocate() returns nullptr
 // before push() can find the ring full.
 // NOLINTBEGIN(clang-analyzer-unix.Malloc)
-template<typename F> void ESPNowComponent::queue_packet_(F &&fill) {
-  ESPNowPacket *packet = this->receive_packet_pool_.allocate();
+void ESPNowComponent::push_packet_(ESPNowPacket *packet) {
   if (packet == nullptr) {
     // No events available - queue is full or we're out of memory
     this->receive_packet_queue_.increment_dropped_count();
   } else {
-#ifdef USE_ESPNOW_WORD_ONLY_PACKETS
-    ESPNowPacket built;
-    fill(built);
-    word_copy(packet, &built, ESPNOW_PACKET_WORDS);
-#else
-    fill(*packet);
-#endif
     // Push always succeeds: pool is sized to queue capacity (SIZE-1), so if
     // allocate() returned non-null, the queue cannot be full.
     this->receive_packet_queue_.push(packet);
   }
   // Re-enable and wake the main loop to process the packet or log the drop
   this->enable_loop_soon_any_context();
+}
+
+#ifdef USE_ESPNOW_WORD_ONLY_PACKETS
+// word_copy() is always inlined; this keeps one copy of it
+static __attribute__((noinline)) void copy_packet(ESPNowPacket *dst, const ESPNowPacket *src, size_t words) {
+  word_copy(dst, src, words);
+}
+
+void ESPNowComponent::store_packet_(const ESPNowPacket &built) {
+  ESPNowPacket *packet = this->receive_packet_pool_.allocate();
+  if (packet != nullptr)
+    copy_packet(packet, &built, ESPNOW_PACKET_WORDS);
+  this->push_packet_(packet);
+}
+#endif
+
+template<typename F> void ESPNowComponent::queue_packet_(F &&fill) {
+#ifdef USE_ESPNOW_WORD_ONLY_PACKETS
+  ESPNowPacket built;
+  fill(built);
+  this->store_packet_(built);
+#else
+  ESPNowPacket *packet = this->receive_packet_pool_.allocate();
+  if (packet != nullptr)
+    fill(*packet);
+  this->push_packet_(packet);
+#endif
 }
 
 void ESPNowComponent::send_reported(const uint8_t *mac_addr, esp_now_send_status_t status) {
@@ -263,11 +282,24 @@ void ESPNowComponent::loop() {
   ESPNowPacket *pooled;
   while ((pooled = this->receive_packet_queue_.pop()) != nullptr) {
 #ifdef USE_ESPNOW_WORD_ONLY_PACKETS
-    // Handlers read bytes, which 32-bit-only memory does not allow. A send report leaves the received data alone,
-    // which actions after an espnow.send in on_receive still read.
-    ESPNowPacket *packet = &this->current_packet_;
+    // Handlers read bytes, which 32-bit-only memory does not allow
+    ESPNowPacket copy;
+    ESPNowPacket *packet = &copy;
     const bool sent = static_cast<uint8_t>(word_load(pooled)) == ESPNowPacket::SENT;
-    word_copy(packet, pooled, sent ? ESPNOW_SENT_WORDS : ESPNOW_PACKET_WORDS);
+#ifdef USE_ESPNOW_KEEP_RECEIVED_PACKET
+    // Actions after one that waits still read the data, so it outlives this call; allocated with the first packet
+    if (!sent) {
+      if (this->received_packet_ == nullptr)
+        this->received_packet_ = RAMAllocator<ESPNowPacket>(RAMAllocator<ESPNowPacket>::ALLOC_INTERNAL).allocate(1);
+      if (this->received_packet_ == nullptr) {
+        this->receive_packet_queue_.increment_dropped_count();
+        this->receive_packet_pool_.release(pooled);
+        continue;
+      }
+      packet = this->received_packet_;
+    }
+#endif
+    copy_packet(packet, pooled, sent ? ESPNOW_SENT_WORDS : ESPNOW_PACKET_WORDS);
 #else
     ESPNowPacket *packet = pooled;
 #endif
@@ -345,7 +377,7 @@ void ESPNowComponent::loop() {
   // Log dropped received packets periodically
   uint16_t received_dropped = this->receive_packet_queue_.get_and_reset_dropped_count();
   if (received_dropped > 0) {
-    ESP_LOGW(TAG, "Dropped %u received packets (queue full or oversized frame)", received_dropped);
+    ESP_LOGW(TAG, "Dropped %u received packets (queue full, out of memory or oversized frame)", received_dropped);
   }
 
   // Log dropped send packets periodically

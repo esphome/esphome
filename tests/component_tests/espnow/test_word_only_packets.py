@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from esphome import word_only_features
+from esphome.core import CORE
 
 GATE = "USE_ESPNOW_WORD_ONLY_PACKETS"
 
@@ -39,3 +40,41 @@ def test_word_only_packets(
     )
     generate_main(config)
     assert word_only_features.costs(32 * 1024)[0] == features
+
+
+@pytest.mark.parametrize(
+    ("handlers", "kept"),
+    [
+        pytest.param("", False, id="no_handler"),
+        pytest.param("  on_receive:\n    - logger.log: got\n", False, id="sync"),
+        pytest.param("  on_receive:\n    - delay: 1s\n", True, id="on_receive"),
+        pytest.param("  on_broadcast:\n    - delay: 1s\n", True, id="on_broadcast"),
+        pytest.param(
+            "  on_unknown_peer:\n    - delay: 1s\n", True, id="on_unknown_peer"
+        ),
+        pytest.param(
+            "  on_receive:\n    - logger.log: got\n"
+            "    - if:\n        condition:\n          lambda: return true;\n"
+            "        then:\n          - espnow.send:\n"
+            "              address: 11:22:33:44:55:66\n              data: hi\n",
+            True,
+            id="nested_send",
+        ),
+    ],
+)
+def test_received_packet_kept_for_waiting_actions(
+    generate_main: Callable[[str | Path], str],
+    tmp_path: Path,
+    handlers: str,
+    kept: bool,
+) -> None:
+    """Only a handler with an action that waits needs the packet after it returns."""
+    config = tmp_path / "test.yaml"
+    config.write_text(
+        "esphome:\n  name: test\n\nesp32:\n  variant: esp32\n"
+        "  framework: {type: esp-idf, version: 6.1.1}\n\nlogger:\n\n"
+        f"espnow:\n  channel: 1\n{handlers}"
+    )
+    generate_main(config)
+    defines = {define.name for define in CORE.defines}
+    assert ("USE_ESPNOW_KEEP_RECEIVED_PACKET" in defines) is kept

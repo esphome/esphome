@@ -283,6 +283,18 @@ async def to_code(config: ConfigType) -> None:
             cg.word_only_feature(
                 WORD_ONLY_PACKETS, (ESPNOW_RECEIVE_PACKETS + 1) * 4, psram=True
             )
+            # Actions that wait read the packet after the handler has returned
+            if automation.has_non_synchronous_actions(
+                [
+                    config.get(key)
+                    for key in (
+                        CONF_ON_RECEIVE,
+                        CONF_ON_BROADCAST,
+                        CONF_ON_UNKNOWN_PEER,
+                    )
+                ]
+            ):
+                cg.add_define("USE_ESPNOW_KEEP_RECEIVED_PACKET")
 
     if WIFI_DOMAIN in CORE.config:
         # Track the Wi-Fi channel via connect events instead of polling every loop

@@ -98,7 +98,6 @@ static constexpr size_t ESPNOW_PACKET_WORDS = sizeof(ESPNowPacket) / sizeof(uint
 // The type and the send report
 static constexpr size_t ESPNOW_SENT_WORDS = 1 + (sizeof(ESPNowPacket::packet_.sent) + 3) / sizeof(uint32_t);
 static_assert(offsetof(ESPNowPacket, type_) == 0 && offsetof(ESPNowPacket, packet_) == sizeof(uint32_t));
-static_assert(ESPNOW_SENT_WORDS * sizeof(uint32_t) <= offsetof(ESPNowPacket, packet_.receive.data));
 static_assert(sizeof(ESPNowPacket) <= ESPNOW_MAX_DATA_LEN + 33 && MAX_ESP_NOW_RECEIVE_QUEUE_SIZE == 16,
               "update ESPNOW_PACKET_OVERHEAD and ESPNOW_RECEIVE_PACKETS in __init__.py");
 #else
@@ -188,6 +187,11 @@ class ESPNowComponent final : public Component {
   void enable_();
   /// Radio driver callbacks: fill a pooled packet and queue it for loop().
   template<typename F> void queue_packet_(F &&fill);
+#ifdef USE_ESPNOW_WORD_ONLY_PACKETS
+  void store_packet_(const ESPNowPacket &built);
+#endif
+  /// Queue a pooled packet for loop(), or count a drop if it is null.
+  void push_packet_(ESPNowPacket *packet);
   void send_();
 
   std::vector<ESPNowUnknownPeerHandler *> unknown_peer_handlers_;
@@ -211,8 +215,8 @@ class ESPNowComponent final : public Component {
       send_packet_pool_{};
   ESPNowSendPacket *current_send_packet_{nullptr};  // Currently sending packet, nullptr if none
 
-#ifdef USE_ESPNOW_WORD_ONLY_PACKETS
-  ESPNowPacket current_packet_;  // Copy of the last pooled packet handled
+#if defined(USE_ESPNOW_WORD_ONLY_PACKETS) && defined(USE_ESPNOW_KEEP_RECEIVED_PACKET)
+  ESPNowPacket *received_packet_{nullptr};  // Copy of the last received packet
 #endif
 
   uint8_t wifi_channel_{0};
