@@ -10,7 +10,7 @@ namespace esphome::homematicip {
 static constexpr uint8_t PAIRING_REQUEST = 0x10;
 static constexpr uint8_t PAIRING_ACCEPT = 0x20;
 static constexpr uint8_t PAIRING_CONFIRMATION = 0x30;
-static constexpr uint8_t VIA_LABEL_KEY = 2;
+static constexpr uint8_t VIA_LABEL_KEY = 2;  // The second one of an accept: which key protects the network key
 
 // Where the parts of a request start
 static constexpr size_t REQUEST_SGTIN = 1;
@@ -20,7 +20,7 @@ static constexpr size_t REQUEST_KEY_PART = 32;
 static constexpr size_t REQUEST_SIZE = 40;
 
 optional<Label> Label::parse(const std::string &code) {
-  // 4 characters, "SG", 24 hexadecimal digits, "DLK" and 32 of them
+  // 4 characters, "SG", 24 hexadecimal digits, "DLK", 32 hexadecimal digits
   Label label;
   if (code.size() < 65 || code.compare(4, 2, "SG") != 0 || code.compare(30, 3, "DLK") != 0 ||
       parse_hex(&code[6], 24, label.sgtin.data(), label.sgtin.size()) != 24 ||
@@ -30,10 +30,9 @@ optional<Label> Label::parse(const std::string &code) {
 }
 
 optional<PairingRequest> PairingRequest::parse(const Frame &frame) {
-  if (frame.is_acknowledgement() || frame.is_encrypted() || frame.content() != Content::CONTENT_NETWORK_MANAGEMENT)
-    return {};
   const auto payload = frame.payload();
-  if (payload.size() < REQUEST_SIZE || payload[0] != PAIRING_REQUEST)
+  if (frame.is_encrypted() || frame.content() != Content::CONTENT_NETWORK_MANAGEMENT || payload.size() < REQUEST_SIZE ||
+      payload[0] != PAIRING_REQUEST)
     return {};
   return PairingRequest{.sgtin = payload.subspan<REQUEST_SGTIN, 12>(),
                         .type = encode_value<uint32_t>(&payload[REQUEST_TYPE]),

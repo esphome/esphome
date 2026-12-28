@@ -8,35 +8,20 @@
 
 namespace esphome::homematicip::testing {
 
-TEST(HomematicIPFrame, DecodesWhatItEncoded) {
-  const Bytes payload{0x86, 0x01, 0x02, 0x04, 0xC8};
-  const Frame sent =
-      Frame::encrypted(ACCESS_POINT, DEVICE, Content::CONTENT_APPLICATION, payload, 0xA0000001, NETWORK_KEY);
-  Frame received;
-  ASSERT_TRUE(received.decode(to_packet(sent)));
-  EXPECT_TRUE(received.is_encrypted());
-  EXPECT_FALSE(received.is_acknowledgement());
-  EXPECT_EQ(received.source(), ACCESS_POINT);
-  EXPECT_EQ(received.destination(), DEVICE);
-  EXPECT_EQ(received.counter(), 0xA0000001);
-  EXPECT_FALSE(std::ranges::equal(received.payload(), payload));
-  ASSERT_TRUE(received.decrypt(NETWORK_KEY));
-  EXPECT_TRUE(std::ranges::equal(received.payload(), payload));
-}
-
-// Scrambled, encrypted and made up with another implementation: a press of button 1 with the counter 1000
+// Scrambled, encrypted and made up with another implementation: a press of button 1 with the counter 1800000000
 TEST(HomematicIPFrame, DecryptsAKnownFrame) {
-  const Bytes packet{0x66, 0x42, 0x90, 0x09, 0xA6, 0xA3, 0x6D, 0x7D, 0x0F, 0xEB, 0xC7,
-                     0xA0, 0x94, 0x3D, 0x90, 0xF8, 0x01, 0x11, 0x8D, 0x36, 0x5D};
+  const Bytes packet{0x66, 0x42, 0x90, 0x09, 0xA6, 0xA3, 0x6D, 0x7D, 0x0F, 0x80, 0x15,
+                     0x23, 0xFF, 0x22, 0x00, 0x91, 0x15, 0x6C, 0x72, 0xF5, 0xF1};
   Frame frame;
   ASSERT_TRUE(frame.decode(packet));
   EXPECT_EQ(frame.source(), 0x654321u);
   EXPECT_EQ(frame.destination(), 0x123456u);
-  EXPECT_EQ(frame.counter(), 1000u);
+  EXPECT_EQ(frame.counter(), 1800000000u);
   ASSERT_TRUE(frame.decrypt(NETWORK_KEY));
   const Bytes payload{0x88, 0x07, 0x01, 0x05};
   EXPECT_TRUE(std::ranges::equal(frame.payload(), payload));
-  const Frame sent = Frame::encrypted(0x654321, 0x123456, Content::CONTENT_APPLICATION, payload, 1000, NETWORK_KEY);
+  const Frame sent =
+      Frame::encrypted(0x654321, 0x123456, Content::CONTENT_APPLICATION, payload, 1800000000, NETWORK_KEY);
   EXPECT_EQ(to_packet(sent), packet);
   EXPECT_EQ(to_packet(Frame::acknowledgement(sent)), (Bytes{0x13, 0xAC, 0xA9, 0x97, 0x47, 0x15}));
 }
@@ -44,8 +29,8 @@ TEST(HomematicIPFrame, DecryptsAKnownFrame) {
 // The same frame when it also acknowledges another one, which is not part of the encryption
 TEST(HomematicIPFrame, CanAcknowledgeAnotherOne) {
   Frame frame;
-  ASSERT_TRUE(frame.decode(Bytes{0x66, 0x43, 0x91, 0x08, 0xA7, 0xA2, 0x6C, 0x7C, 0x0E, 0xEA, 0xC6,
-                                 0xA1, 0x95, 0x3C, 0x91, 0xF9, 0x00, 0x10, 0x8C, 0x37, 0x5C}));
+  ASSERT_TRUE(frame.decode(Bytes{0x66, 0x43, 0x91, 0x08, 0xA7, 0xA2, 0x6C, 0x7C, 0x0E, 0x81, 0x14,
+                                 0x22, 0xFE, 0x23, 0x01, 0x90, 0x14, 0x6D, 0x73, 0xF4, 0xF0}));
   EXPECT_TRUE(frame.acknowledges());
   EXPECT_TRUE(frame.decrypt(NETWORK_KEY));
 }
@@ -73,7 +58,7 @@ TEST(HomematicIPFrame, RefusesOtherFrames) {
   EXPECT_FALSE(frame.decode(make_packet(0, 0, 9)));
   EXPECT_FALSE(frame.decode(make_packet(0x10, 0, 17)));
   EXPECT_FALSE(frame.decode(make_packet(0x10, 0, 16)));
-  EXPECT_FALSE(frame.decrypt(NETWORK_KEY));  // Not even then
+  EXPECT_FALSE(frame.decrypt(NETWORK_KEY));  // Too short for that
   EXPECT_FALSE(frame.decode(make_packet(0, 0, 62)));
   EXPECT_FALSE(frame.decode(make_packet(0, 0, 100)));
   EXPECT_FALSE(frame.decode(Bytes(5)));
@@ -93,10 +78,12 @@ TEST(HomematicIPFrame, EveryChangedByteIsNoticed) {
 
 // Its addresses are where other frames have their flags
 TEST(HomematicIPFrame, AnAcknowledgementIsOnlyThat) {
-  const Frame acknowledged = Frame::plain(0x7FFFFF, 0x7FFFFF, Content::CONTENT_APPLICATION, Bytes{1});
+  const Frame acknowledged = Frame::plain(0x7FFFFF, 0x7EFFFF, Content::CONTENT_APPLICATION, Bytes{1});
   Frame frame;
   ASSERT_TRUE(frame.decode(to_packet(Frame::acknowledgement(acknowledged))));
   EXPECT_TRUE(frame.is_acknowledgement());
+  EXPECT_EQ(frame.source(), 0x7EFFFFu);
+  EXPECT_EQ(frame.destination(), 0x7FFFFFu);
   EXPECT_FALSE(frame.is_encrypted());
   EXPECT_FALSE(frame.acknowledges());
   EXPECT_FALSE(frame.decrypt(NETWORK_KEY));
@@ -131,7 +118,8 @@ TEST(HomematicIPFrame, CutsOffWhatDoesNotFit) {
   EXPECT_TRUE(std::ranges::equal(frame.payload(), std::span(payload).first(44)));
 }
 
-// All as recorded, from a light switch, a thermostat and a shutter
+// As recorded, except for the sequence numbers, from a light switch, a shutter, a thermostat, a window contact and a
+// floor heating actuator
 TEST(HomematicIPStatus, FindsTheValues) {
   const auto find = [](const Bytes &message, uint8_t type, uint8_t channel) {
     const auto value = find_value(message, type, channel);
@@ -152,14 +140,22 @@ TEST(HomematicIPStatus, FindsTheValues) {
   EXPECT_EQ(find(thermostat, 13, 8), Bytes{1});
   const Bytes power{0x85, 1, 0, 0x80, 9, 7, 0, 1, 0x1B, 0x0E, 0x3F, 0, 0xA7, 0x8C, 0x0F, 0xFE};
   EXPECT_EQ(find(power, 9, 7).size(), 10u);
-  // The size of type 6 is not known, so what follows is not either
+  const Bytes contact{0x05, 1, 0, 0x80, 2, 1, 0xC8, 3, 0, 0x1B, 6, 0, 0};
+  EXPECT_EQ(find(contact, 2, 1), Bytes{0xC8});
+  EXPECT_EQ(find(contact, 3, 0), Bytes{0x1B});
+  const Bytes valves{0x85, 7, 0, 0x80, 2, 1, 0, 6, 1, 0x80, 6, 2, 0x60};
+  EXPECT_EQ(find(valves, 2, 1), Bytes{0});
+  EXPECT_EQ(find(valves, 6, 2), Bytes{0x60});
+  // The size of type 22 is not known, so what follows is not either
   const Bytes unknown{0x85, 1, 0, 0x80, 0, 0, 1, 4, 6, 0, 0, 0x16, 0, 7, 0, 0};
   EXPECT_EQ(find(unknown, 0, 0), (Bytes{1, 4}));
-  EXPECT_EQ(find(unknown, 6, 0), Bytes{});
-  EXPECT_EQ(find(unknown, 0, 7), Bytes{});
-  EXPECT_EQ(find({0x85, 1, 0, 0x80, 200, 1, 1}, 200, 1), Bytes{});
+  EXPECT_EQ(find(unknown, 6, 0), Bytes{0});
+  EXPECT_EQ(find(unknown, 22, 0), Bytes{});
+  // Made up, with a known one behind it
+  EXPECT_EQ(find({0x85, 1, 0, 0x80, 22, 0, 8, 3, 0xC8}, 8, 3), Bytes{});
+  EXPECT_EQ(find({0x85, 1, 0, 0x80, 200, 0, 8, 3, 0xC8}, 8, 3), Bytes{});
   // Cut off, without reading what is behind it
-  for (const Bytes &whole : {light, shutter, thermostat, power}) {
+  for (const Bytes &whole : {light, shutter, thermostat, power, contact, valves}) {
     for (size_t size = 0; size < whole.size(); size++) {
       const Bytes part(whole.begin(), whole.begin() + size);
       for (uint8_t type = 0; type < 22; type++) {

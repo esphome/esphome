@@ -22,8 +22,8 @@ enum class Content : uint8_t {
 };
 
 /// A frame as the radio sends it, except for the scrambling. It has 3 bytes of flags, the source and the destination.
-/// An encrypted frame goes on with a counter and an integrity code. The payload is last. An acknowledgement is only its
-/// destination and its source, as in the acknowledged frame.
+/// An encrypted frame goes on with a counter and an integrity code. The payload is last. An acknowledgement is only the
+/// two addresses, copied from the frame that it answers, so its destination comes first.
 class Frame {
  public:
   static constexpr size_t MAX_SIZE = 61;
@@ -37,11 +37,12 @@ class Frame {
   static Frame encrypted(uint32_t source, uint32_t destination, Content content, std::span<const uint8_t> payload,
                          uint32_t counter, const Key &network_key);
 
-  /// Takes a packet from the radio. False for frames that are not meant for direct reception, such as routed ones.
+  /// Takes a packet from the radio. False if its size is wrong or its kind not supported: fragments, cyclic or routed
+  /// frames, and those with a longer integrity code.
   bool decode(std::span<const uint8_t> packet);
   /// The packet for the radio, written to the buffer. Empty if there is no frame.
   std::span<const uint8_t> encode(std::span<uint8_t, MAX_SIZE> buffer) const;
-  /// Decrypts the payload. False if the integrity code does not match the key, or if the frame is not encrypted.
+  /// Decrypts the payload. If false, discard the frame: it was not encrypted, was changed, or has another key.
   bool decrypt(const Key &network_key);
 
   bool is_acknowledgement() const { return this->size_ == ACKNOWLEDGEMENT_SIZE; }

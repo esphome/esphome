@@ -24,7 +24,7 @@ struct Label {
 /// A device asks for the network key. The spans point into the frame.
 struct PairingRequest {
   std::span<const uint8_t, 12> sgtin;
-  uint32_t type;  // Of the model
+  uint32_t type;  // Which model it is
   std::span<const uint8_t, 4> nonce;
   std::span<const uint8_t, 8> key_part;
 
