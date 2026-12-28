@@ -45,7 +45,7 @@ IsoDep::Result IsoDep::transceive_(std::span<const uint8_t> frame, uint32_t time
   return Result::OK;
 }
 
-bool IsoDep::activate() {
+bool IsoDep::activate_() {
   // RATS: this reader accepts frames of 64 bytes, card identifier 0
   static constexpr uint8_t RATS[] = {0xE0, 0x50};
   static constexpr uint8_t FRAME_SIZES[] = {16, 24, 32, 40, 48, 64};
@@ -125,7 +125,7 @@ bool IsoDep::send_block_(std::span<const uint8_t> block, uint32_t start) {
   }
 }
 
-size_t IsoDep::exchange(std::span<const uint8_t> apdu, std::span<uint8_t> response) {
+size_t IsoDep::exchange_(std::span<const uint8_t> apdu, std::span<uint8_t> response) {
   if (apdu.empty())
     return 0;
   const uint32_t start = millis();

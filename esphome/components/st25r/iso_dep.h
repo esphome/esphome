@@ -23,9 +23,9 @@ class IsoDep {
                                   uint32_t timeout_ms) = 0;
 
   /// Send RATS and take the frame size and waiting time from the answer
-  bool activate();
+  bool activate_();
   /// @return the length of the response, or 0 on failure
-  size_t exchange(std::span<const uint8_t> apdu, std::span<uint8_t> response);
+  size_t exchange_(std::span<const uint8_t> apdu, std::span<uint8_t> response);
 
  private:
   enum class Result : uint8_t { OK, DAMAGED, SILENT };

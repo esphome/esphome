@@ -32,11 +32,11 @@ static const Bytes SILENCE{};
 // Answers each frame with the next queued one
 class FakeTag : public IsoDep {
  public:
-  using IsoDep::activate;
+  using IsoDep::activate_;
 
   Bytes send(const Bytes &apdu, size_t capacity = 256) {
     Bytes response(capacity);
-    response.resize(this->exchange(apdu, response));
+    response.resize(this->exchange_(apdu, response));
     return response;
   }
 
@@ -71,7 +71,7 @@ class IsoDepTest : public ::testing::Test {
   // Frame size 16 leaves 13 bytes for data in each block
   void activate_(const Bytes &ats = {0x02, 0x00}) {
     this->tag_.answers = {with_crc(ats)};
-    ASSERT_TRUE(this->tag_.activate());
+    ASSERT_TRUE(this->tag_.activate_());
     this->tag_.sent.clear();
     this->tag_.timeouts.clear();
   }
@@ -86,14 +86,14 @@ TEST_F(IsoDepTest, CrcMatchesPublishedFrames) {
 
 TEST_F(IsoDepTest, ActivationSendsRats) {
   this->tag_.answers = {with_crc({0x05, 0x78, 0x80, 0x70, 0x02})};
-  EXPECT_TRUE(this->tag_.activate());
+  EXPECT_TRUE(this->tag_.activate_());
   EXPECT_EQ(this->tag_.sent, (std::vector<Bytes>{{0xE0, 0x50}}));
 }
 
 TEST_F(IsoDepTest, ActivationFailsWithoutGoodAnswer) {
   for (const Bytes &answer : {SILENCE, damaged({0x02, 0x00}), with_crc({0x05, 0x78})}) {
     this->tag_.answers = {answer};
-    EXPECT_FALSE(this->tag_.activate());
+    EXPECT_FALSE(this->tag_.activate_());
   }
 }
 
@@ -109,7 +109,7 @@ TEST_F(IsoDepTest, StartUpGuardTimeIsKept) {
   // Guard time exponent 8: 302 us * 2^8 = 77 ms, rounded up
   this->tag_.answers = {with_crc({0x05, 0x78, 0x80, 0x78, 0x02})};
   const uint32_t start = millis();
-  EXPECT_TRUE(this->tag_.activate());
+  EXPECT_TRUE(this->tag_.activate_());
   EXPECT_EQ(millis() - start, 78u);
 }
 

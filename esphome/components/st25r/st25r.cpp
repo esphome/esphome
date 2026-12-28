@@ -283,7 +283,7 @@ void ST25R::handle_iso_dep_tag_() {
   }
   // A busy tag can put stray bits on the field. The chip drops them and keeps listening.
   this->write_register(ST25R_REG_EMD_SUP_CONF, EMD_SUP_ISO_DEP);
-  if (!this->activate()) {
+  if (!this->activate_()) {
     ESP_LOGW(TAG, "ISO-DEP activation failed");
     this->write_register(ST25R_REG_EMD_SUP_CONF, EMD_SUP_DEFAULT);
     return;
@@ -301,7 +301,7 @@ size_t ST25R::send_apdu(std::span<const uint8_t> apdu, std::span<uint8_t> respon
     ESP_LOGW(TAG, "send_apdu() only works inside on_iso_dep_tag");
     return 0;
   }
-  return this->exchange(apdu, response);
+  return this->exchange_(apdu, response);
 }
 
 bool ST25R::iso_dep_transceive(std::span<const uint8_t> frame, std::span<uint8_t> response, size_t &response_len,
