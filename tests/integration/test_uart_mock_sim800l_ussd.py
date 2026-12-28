@@ -2,7 +2,8 @@
 
 A model of the module answers *102# with "+CUSD: 2", which has no text and must not crash
 the parser or fire the trigger, and *104# with a text over the size limit, which is dropped
-with a warning. It then answers *100# with a one-line reply and *101# with a reply whose
+with a warning. The reply to *105# is cut off, so it is dropped with a warning once the
+modem times out. It then answers *100# with a one-line reply and *101# with a reply whose
 text continues on the next line, as nju mobile (Orange PL) does. The text for *103# has an
 empty line and an "OK" line, which must be kept.
 """
@@ -46,3 +47,4 @@ async def test_uart_mock_sim800l_ussd(
     assert seen == EXPECTED
     assert waiter.count("Check ussd code: '+CUSD: 2'") == 1
     assert waiter.count("USSD reply too long") == 1
+    assert waiter.count("USSD reply incomplete") == 1

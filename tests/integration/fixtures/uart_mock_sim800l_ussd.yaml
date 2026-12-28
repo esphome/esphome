@@ -23,9 +23,9 @@ uart:
 
 # A model of a registered SIM800L without echo. *100# is answered on one line; *101# on two,
 # as nju mobile (Orange PL) does, with a space before the data coding scheme. *102# is answered
-# without a text, as when the network ends the session, and *104# with a text over the size limit;
-# the next code is then sent from a script, because on_ussd_received does not fire. The text for
-# *103# has an empty line and an "OK" line.
+# without a text, as when the network ends the session, *104# with a text over the size limit
+# and *105# with a text that is cut off; the next code is then sent from a script, because
+# on_ussd_received does not fire. The text for *103# has an empty line and an "OK" line.
 uart_mock:
   id: mock_uart
   baud_rate: 9600
@@ -62,6 +62,9 @@ uart_mock:
                 for (int i = 0; i < 6; i++)
                   reply += "\r\n" + std::string(200, 'x');
                 reply += "\", 15\r\n";
+                id(send_next).execute("*105#");
+              } else if (cmd == "AT+CUSD=1, \"*105#\"") {
+                reply = "OK\r\n+CUSD: 0, \"Cut off\r\nhere\r\n";
                 id(send_next).execute("*100#");
               }
               id(mock_uart).inject_to_rx_buffer(std::vector<uint8_t>(reply.begin(), reply.end()));

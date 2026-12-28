@@ -17,6 +17,11 @@ void Sim800LComponent::update() {
       // A reply that never came must not block the restart below
       this->expect_ack_ = false;
     }
+    if (this->state_ == STATE_CHECK_USSD && this->ussd_collecting_) {
+      ESP_LOGW(TAG, "USSD reply incomplete, dropped");
+      this->ussd_collecting_ = false;
+      this->ussd_reply_.clear();
+    }
     this->state_ = STATE_INIT;
     this->write(26);
     // The module may have restarted, enable DTMF detection again
