@@ -650,13 +650,9 @@ template<typename... Ts> class HttpRequestSendAction final : public Action<Ts...
   void set_on_error(void (*callback)(const Ts &...)) { this->on_error_ = callback; }
 #endif
 
+  // The schema caps the size so it fits the 31-bit field and the terminator byte does not wrap
   void set_max_response_buffer_size(size_t max_response_buffer_size) {
-#ifdef USE_HTTP_REQUEST_RESPONSE_COPY
-    // Saturate into the narrower field: a size that large cannot be allocated either way
-    this->max_response_buffer_size_ = std::min<size_t>(max_response_buffer_size, SIZE_MAX >> 1);
-#else
     this->max_response_buffer_size_ = max_response_buffer_size;
-#endif
   }
 
   void play_complex(const Ts &...x) override {

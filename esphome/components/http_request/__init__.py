@@ -99,6 +99,8 @@ WATCHDOG_TIMEOUT_MULTIPLIER = 3
 # Headroom over the exact worst case so a fully stalled open does not land on
 # the watchdog deadline.
 WATCHDOG_TIMEOUT_MARGIN_MS = 1000
+# The size is stored in 31 bits, and the buffer gets one more byte for the NUL terminator
+MAX_RESPONSE_BUFFER_SIZE = 2**31 - 1
 
 
 def default_watchdog_timeout(config: ConfigType) -> None:
@@ -274,7 +276,9 @@ HTTP_REQUEST_ACTION_SCHEMA = cv.Schema(
         cv.Optional(CONF_CAPTURE_RESPONSE, default=False): cv.boolean,
         cv.Optional(CONF_ON_RESPONSE): automation.validate_automation(single=True),
         cv.Optional(CONF_ON_ERROR): automation.validate_automation(single=True),
-        cv.Optional(CONF_MAX_RESPONSE_BUFFER_SIZE, default="1kB"): cv.validate_bytes,
+        cv.Optional(CONF_MAX_RESPONSE_BUFFER_SIZE, default="1kB"): cv.All(
+            cv.validate_bytes, cv.int_range(max=MAX_RESPONSE_BUFFER_SIZE)
+        ),
         cv.Optional(CONF_TIMEOUT): cv.templatable(cv.positive_time_period_milliseconds),
     }
 )
