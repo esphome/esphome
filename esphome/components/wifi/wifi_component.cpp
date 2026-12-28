@@ -1602,7 +1602,7 @@ void WiFiComponent::start_scanning() {
 /// WHY PRIORITY MUST BE CHECKED FIRST:
 /// The priority field tracks connection failure history via priority degradation:
 /// - Initial priority: 0.0 (from config or default)
-/// - Each connection failure: priority -= 1.0 (becomes -1.0, -2.0, -3.0, etc.)
+/// - Each connection failure: priority goes down (becomes -1.0, -2.0, -3.0, etc.)
 /// - Failed BSSIDs sorted lower → naturally try different BSSID on next scan
 ///
 /// This enables automatic BSSID cycling for various real-world failure scenarios:
@@ -2288,7 +2288,9 @@ void WiFiComponent::clear_priorities_if_all_min_() {
 
 /// Log failed connection attempt and decrease BSSID priority to avoid repeated failures
 /// This function identifies which BSSID was attempted (from scan results or config),
-/// decreases its priority by 1.0 to discourage future attempts, and logs the change.
+/// decreases its priority to discourage future attempts, and logs the change. The priority
+/// drops by 1. For an access point that a scan found, it drops by 1, 2, 4, ... until it
+/// reaches the lowest configured priority.
 ///
 /// The priority degradation system ensures that failed BSSIDs are automatically sorted
 /// lower in subsequent scans, naturally cycling through different APs without explicit
@@ -2334,17 +2336,26 @@ void WiFiComponent::log_and_adjust_priority_for_failed_connect_() {
   bool is_last_attempt = (this->num_retried_ + 1 >= max_retries);
 
   // Decrease priority only on last attempt to avoid false positives from transient failures
-  int8_t old_priority = this->get_sta_priority(failed_bssid.value());
-  if (const WiFiAP *config = this->get_selected_sta_(); config && !this->has_sta_priority(failed_bssid.value())) {
-    // A successful connection clears the list, so start from the configured priority again
-    old_priority = config->get_priority();
-  }
+  const WiFiAP *selected = this->get_selected_sta_();
+  const int8_t configured_priority = selected ? selected->get_priority() : 0;
+  // A successful connection clears the list, so start from the configured priority again
+  const int8_t old_priority =
+      this->has_sta_priority(failed_bssid.value()) ? this->get_sta_priority(failed_bssid.value()) : configured_priority;
   int8_t new_priority = old_priority;
 
   if (is_last_attempt) {
-    // Decrease priority, but clamp to int8_t::min to prevent overflow
-    new_priority =
-        (old_priority > std::numeric_limits<int8_t>::min()) ? (old_priority - 1) : std::numeric_limits<int8_t>::min();
+    int8_t lowest_priority = configured_priority;
+    for (const auto &ap : this->sta_)
+      lowest_priority = std::min(lowest_priority, ap.get_priority());
+    if (this->retry_phase_ == WiFiRetryPhase::SCAN_CONNECTING && old_priority > lowest_priority) {
+      // Lower it by 1, 2, 4, ... so that a preferred access point that is visible but keeps refusing soon gives way.
+      // The next step is one more than all steps so far.
+      const int lowered_by = std::max(configured_priority - old_priority, 0);
+      new_priority = std::max<int>(old_priority - lowered_by - 1, lowest_priority);
+    } else if (old_priority > std::numeric_limits<int8_t>::min()) {
+      // Not seen in a scan, or no longer preferred
+      new_priority = old_priority - 1;
+    }
     this->set_sta_priority(failed_bssid.value(), new_priority);
   }
   char bssid_s[MAC_ADDRESS_PRETTY_BUFFER_SIZE];

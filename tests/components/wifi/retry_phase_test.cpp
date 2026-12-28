@@ -29,6 +29,17 @@ class WiFiRetryPhaseTest : public ::testing::Test {
     this->wifi_.check_scanning_finished();
   }
 
+  /// Runs a scan, then refuses both attempts at the chosen access point. Returns that access point.
+  bssid_t scan_and_refuse_(const std::vector<WiFiScanResult> &results) {
+    this->scan_(results);
+    const bssid_t chosen = host_hooks.last_connect.get_bssid();
+    this->wifi_.retry_connect();
+    this->wifi_.retry_connect();
+    // The adapter restarted; this ends the cooldown
+    this->wifi_.retry_connect();
+    return chosen;
+  }
+
   WiFiComponent *previous_global_{global_wifi_component};
   WiFiComponent wifi_;
 };
@@ -147,6 +158,55 @@ TEST_F(WiFiRetryPhaseTest, ConfiguredPriorityStillAppliesAfterTheConnectionIsLos
   EXPECT_EQ(this->wifi_.get_sta_priority(BSSID_A), 99);
   this->scan_({make_result("home", BSSID_B), make_result("home", BSSID_A)});
   EXPECT_EQ(host_hooks.last_connect.get_bssid(), BSSID_A);
+}
+
+TEST_F(WiFiRetryPhaseTest, RepeatedRefusalsLowerTheConfiguredPriorityFaster) {
+  WiFiAP pinned = make_ap("home");
+  pinned.set_bssid(BSSID_A);
+  pinned.set_priority(100);
+  this->add_network_(pinned);
+  this->add_network_(make_ap("home"));
+  const std::vector<WiFiScanResult> results = {make_result("home", BSSID_A), make_result("home", BSSID_B)};
+
+  for (int priority : {99, 97, 93, 85, 69, 37, 0, -1}) {
+    ASSERT_EQ(this->scan_and_refuse_(results), BSSID_A);
+    ASSERT_EQ(this->wifi_.get_sta_priority(BSSID_A), priority);
+  }
+
+  EXPECT_EQ(this->scan_and_refuse_(results), BSSID_B);
+}
+
+TEST_F(WiFiRetryPhaseTest, PreferredAccessPointIsStillFirstAfterAnOutage) {
+  WiFiAP pinned = make_ap("home");
+  pinned.set_bssid(BSSID_A);
+  pinned.set_priority(100);
+  this->add_network_(pinned);
+  this->add_network_(make_ap("home"));
+
+  for (int i = 1; i <= 10; i++) {
+    this->scan_({make_result("neighbour", {0x02, 0x00, 0x00, 0x00, 0x00, 0x0C})});
+    // The missing access point is tried as a hidden network, until the adapter restarts
+    for (int attempts = 0; attempts < 5 && host_hooks.station_offs < i; attempts++)
+      this->wifi_.retry_connect();
+    ASSERT_EQ(host_hooks.station_offs, i);
+    this->wifi_.retry_connect();
+  }
+  ASSERT_LT(this->wifi_.get_sta_priority(BSSID_A), 100);
+
+  this->scan_({make_result("home", BSSID_B), make_result("home", BSSID_A)});
+  EXPECT_EQ(host_hooks.last_connect.get_bssid(), BSSID_A);
+}
+
+TEST_F(WiFiRetryPhaseTest, AccessPointsWithTheSamePriorityTakeTurns) {
+  this->add_network_(make_ap("home"));
+  const std::vector<WiFiScanResult> results = {make_result("home", BSSID_A), make_result("home", BSSID_B)};
+  // An access point that is not seen again keeps its priority, so the list is not cleared
+  this->wifi_.set_sta_priority({0x02, 0x00, 0x00, 0x00, 0x00, 0x0C}, 0);
+
+  for (int i = 0; i < 20; i++) {
+    const bssid_t first = this->scan_and_refuse_(results);
+    EXPECT_NE(this->scan_and_refuse_(results), first);
+  }
 }
 
 TEST_F(WiFiRetryPhaseTest, ConnectAttemptsCountJoinsThatStart) {
