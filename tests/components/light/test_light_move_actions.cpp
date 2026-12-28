@@ -400,6 +400,24 @@ TEST(LightMoveActions, StopOfAMoveOverAColorFadeKeepsTheColorShown) {
   EXPECT_FLOAT_EQ(output.red, state.remote_values.get_brightness());
 }
 
+// A turn-off keeps the brightness of 100% as its target: that is no fade at the limit, and the color gets back to full
+TEST(LightMoveActions, MoveUpOverATurnOffDuringAColorFadeReachesFullColor) {
+  RgbOutput output;
+  LightState state(&output);
+  start_red_to_blue(state, 1.0f);
+  delay(500);
+  state.loop();
+  ASSERT_TRUE(state.is_transitioning());
+  state.make_call().set_state(false).set_transition_length(1000).perform();
+
+  move_brightness(&state, true, 100, 0.01f, 1.0f);
+  finish(state);
+  state.loop();
+  EXPECT_FLOAT_EQ(state.remote_values.get_brightness(), 1.0f);
+  EXPECT_FLOAT_EQ(state.remote_values.get_color_brightness(), 1.0f);
+  EXPECT_NEAR(std::max(output.red, output.blue), 1.0f, 0.01f);
+}
+
 // With white channels the brightness is shared, so the dip of the color is held in the color brightness instead
 TEST(LightMoveActions, StopOfAMoveOverAColorFadeWithWhiteKeepsTheLevelsShown) {
   ColdWarmWhiteOutput output(ColorMode::RGB_COLD_WARM_WHITE);
