@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <vector>
 
 #include "esphome/components/light/addressable_light.h"
 #include "esphome/components/light/automation.h"
@@ -271,6 +272,28 @@ TEST(LightMove, ShownValuesOfAnAddressableTransitionAreOfTheLastFrame) {
   EXPECT_FLOAT_EQ(state.get_shown_values().get_brightness(), shown);
   wait_a_little(state);
   EXPECT_GT(state.get_shown_values().get_brightness(), shown);
+}
+
+// The turn-off at the end of a move to 0% is still the move's doing
+TEST(LightMove, AMoveToOffKeepsItsCallerIdToTheEnd) {
+  BrightnessOutput output;
+  LightState state(&output);
+  turn_on_at(state, 0.2f);
+  std::vector<LightCallerId> published;
+  state.add_remote_values_callback([&]() { published.push_back(state.get_caller_id()); });
+
+  auto call = state.make_call();
+  call.set_state(true).set_brightness(0.0f).set_transition_length(20);
+  call.set_caller_id(LightCallerId::LIGHT_CALLER_ID_ZIGBEE);
+  state.perform_move(call, state.get_shown_values(), LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS);
+  EXPECT_EQ(state.get_caller_id(), LightCallerId::LIGHT_CALLER_ID_ZIGBEE);
+  finish(state);
+
+  EXPECT_FALSE(state.remote_values.is_on());
+  // The start of the move and the turn-off
+  EXPECT_EQ(published,
+            (std::vector<LightCallerId>{LightCallerId::LIGHT_CALLER_ID_ZIGBEE, LightCallerId::LIGHT_CALLER_ID_ZIGBEE}));
+  EXPECT_EQ(state.get_caller_id(), LightCallerId::LIGHT_CALLER_ID_NONE);
 }
 
 // The light keeps a finished transition for the next one; what it reached is not shown any more

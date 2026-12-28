@@ -6,6 +6,7 @@
 #include "esphome/core/preferences.h"
 #include "esphome/core/string_ref.h"
 #include "light_call.h"
+#include "light_caller_id.h"
 #include "esp_color_correction.h"
 #include "light_color_values.h"
 #include "light_effect.h"
@@ -102,6 +103,14 @@ class LightState : public EntityBase, public Component {
   bool called_since_clear() const { return this->called_; }
   void clear_called() { this->called_ = false; }
   LightCall make_call();
+#ifdef USE_LIGHT_CALLER_ID
+  /// Return the caller ID associated with the current call or active transition.
+  LightCallerId get_caller_id() const {
+    if (this->call_caller_id_ != NO_ACTIVE_CALL)
+      return this->call_caller_id_;
+    return this->is_transitioning() ? this->transformer_caller_id_ : LightCallerId::LIGHT_CALLER_ID_NONE;
+  }
+#endif
 
   /// Take over the state of a light mirrored from elsewhere: current and target values at once,
   /// published but not written or saved; a running effect stops. False while a write is pending or
@@ -388,6 +397,26 @@ class LightState : public EntityBase, public Component {
   friend class AddressableLight;
   friend class LightFlashTransformer;
 
+#ifdef USE_LIGHT_CALLER_ID
+  /// Value of call_caller_id_ while no call or transition end is running
+  static constexpr LightCallerId NO_ACTIVE_CALL = static_cast<LightCallerId>(0xFF);
+
+  class CallerIdScope {
+   public:
+    CallerIdScope(LightState &state, LightCallerId caller_id)
+        : state_(state), previous_caller_id_(state.call_caller_id_) {
+      this->state_.call_caller_id_ = caller_id;
+    }
+    ~CallerIdScope() { this->state_.call_caller_id_ = this->previous_caller_id_; }
+    CallerIdScope(const CallerIdScope &) = delete;
+    CallerIdScope &operator=(const CallerIdScope &) = delete;
+
+   private:
+    LightState &state_;
+    LightCallerId previous_caller_id_;
+  };
+#endif
+
   /// Internal method to start an effect with the given index
   void start_effect_(uint32_t effect_index);
   /// Internal method to get the currently active effect
@@ -542,6 +571,10 @@ class LightState : public EntityBase, public Component {
   /// Whether setup() writes the initial state; the output must be set up before the light.
   bool write_on_setup_ : 1 {false};
 #endif  // USE_LIGHT_WRITE_ON_SETUP
+#ifdef USE_LIGHT_CALLER_ID
+  LightCallerId call_caller_id_{NO_ACTIVE_CALL};
+  LightCallerId transformer_caller_id_{LightCallerId::LIGHT_CALLER_ID_NONE};
+#endif
 };
 
 }  // namespace esphome::light
