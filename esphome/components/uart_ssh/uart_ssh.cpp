@@ -373,13 +373,17 @@ void UartSsh::run_session_() {
     this->end_(LOG_STR("socket setup failed"), true, WS_SUCCESS);
     return;
   }
-  // Best effort: keepalive drops a client that disappears without closing, even when the console is quiet.
-  if (this->sock_->setsockopt(IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes)) != 0 ||
-      this->sock_->setsockopt(SOL_SOCKET, SO_KEEPALIVE, &yes, sizeof(yes)) != 0 ||
-      this->sock_->setsockopt(IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle)) != 0 ||
-      this->sock_->setsockopt(IPPROTO_TCP, TCP_KEEPINTVL, &interval, sizeof(interval)) != 0 ||
-      this->sock_->setsockopt(IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof(count)) != 0) {
-    ESP_LOGV(TAG, "Nodelay/keepalive not fully applied");
+  if (this->sock_->setsockopt(IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes)) != 0) {
+    ESP_LOGV(TAG, "Nodelay not applied");
+  }
+  // Keepalive drops a client that disappears without closing, even when the console is quiet; without it, such a
+  // client holds the session until the device restarts.
+  err = this->sock_->setsockopt(SOL_SOCKET, SO_KEEPALIVE, &yes, sizeof(yes));
+  err |= this->sock_->setsockopt(IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
+  err |= this->sock_->setsockopt(IPPROTO_TCP, TCP_KEEPINTVL, &interval, sizeof(interval));
+  err |= this->sock_->setsockopt(IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof(count));
+  if (err != 0) {
+    ESP_LOGW(TAG, "Keepalive not fully applied: errno %d", errno);
   }
   this->session_open_.store(1, std::memory_order_release);
   App.wake_loop_threadsafe();
@@ -452,6 +456,11 @@ void UartSsh::bridge_() {
       // The UART taking the input counts.
       progress = pending < eof_pending;
       eof_pending = pending;
+      // Output is nobody's now: keep dropping it, so what sends on the UART never blocks on it and stops taking the
+      // input.
+      out_len = 0;
+      while (xStreamBufferReceive(this->from_uart_, out, sizeof(out), 0) != 0) {
+      }
     }
 
     // UART to SSH first, so output does not wait behind a read with nothing to take.
@@ -625,7 +634,7 @@ void UartSsh::finish_session_() {
 void UartSsh::pump_uart_() {
   // SSH to UART, paced so a slow UART leaves the input in the stream buffer, and the SSH window throttles the client.
   uint8_t buf[READ_CHUNK];
-  // At most a stream buffer's worth per pass, so one pass never writes for long.
+  // At most UART_WRITE_PER_LOOP per pass, so one pass never writes for long.
   size_t room = std::min(this->parent_->paced_write_room(this->last_write_ms_), UART_WRITE_PER_LOOP);
   while (room > 0) {
     size_t got = xStreamBufferReceive(this->to_uart_, buf, std::min(room, sizeof(buf)), 0);

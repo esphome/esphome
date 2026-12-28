@@ -67,8 +67,9 @@ class UartSsh final : public Component, public uart::UARTDevice {
  protected:
   friend struct UartSshCallbacks;
 
-  /// Loads the P-384 host key, or makes and stores one on first boot, and publishes its public key.
+  /// Frees what setup() took and marks the component failed.
   void fail_setup_();
+  /// Loads the P-384 host key, or makes and stores one on first boot, and publishes its public key.
   bool init_host_key_();
   void accept_();
   void start_session_(std::unique_ptr<socket::Socket> client);
