@@ -74,11 +74,6 @@ static constexpr uint8_t default_feature_bits(Model model) {
 // YAA1FB8 and YAG1FB3 send a command, a second message with the exact fan speed and a fixed third message
 static constexpr bool is_yaa1fb8_family(Model model) { return model == GREE_YAA1FB8 || model == GREE_YAG1FB3; }
 
-// YAG1FB3 frames carry fan step 1 in DRY; a receiver keeps the fan speed chosen before, as transmit_state() does
-static constexpr bool keeps_fan_mode(Model model, climate::ClimateMode mode) {
-  return model == GREE_YAG1FB3 && mode == climate::CLIMATE_MODE_DRY;
-}
-
 static constexpr bool has_sleep_preset(Model model) {
   return model == GREE_YX1FF || model == GREE_YAC1FB9 || model == GREE_YAA1FB8;
 }
@@ -152,6 +147,12 @@ static constexpr uint8_t GREE_TIMER_TENS_HOUR_MASK = 0x60;
 static constexpr uint8_t GREE_TIMER_HOURS_MASK = 0x0F;
 static constexpr uint8_t GREE_BYTE5_FIXED_MASK = 0xB8;
 static constexpr uint8_t GREE_BYTE5_FIXED_VALUE = 0x20;
+
+// YAG1FB3 frames carry fan step 1 in DRY; a receiver keeps the fan speed chosen before, as transmit_state() does.
+// Reads the frame's mode bits, which a power-off frame keeps; the second message repeats byte 0 of the command.
+static constexpr bool keeps_fan_mode(Model model, const GreeState &state) {
+  return model == GREE_YAG1FB3 && (state[0] & GREE_MODE_MASK) == GREE_MODE_DRY;
+}
 
 static bool read_frame(remote_base::RemoteReceiveData &data, GreeState &frame, const GreeFrameSpaces &spaces) {
   return data.expect_item(GREE_HEADER_MARK, spaces.header) && data.expect_bytes<GREE_BIT_TIMINGS>(frame.data(), 4) &&
@@ -911,7 +912,7 @@ bool GreeClimate::on_receive(remote_base::RemoteReceiveData data) {
       ESP_LOGV(TAG, "YAA1FB8/YAG1FB3 second message dropped: fan speed invalid");
       return false;
     }
-    if (!keeps_fan_mode(this->model_, this->mode))
+    if (!keeps_fan_mode(this->model_, *state))
       this->fan_mode = fan_mode;
     this->publish_state();
     return true;
@@ -951,7 +952,7 @@ bool GreeClimate::on_receive(remote_base::RemoteReceiveData data) {
     target = low_temp;
 #endif
   this->target_temperature = target;
-  if (!keeps_fan_mode(this->model_, decoded->mode)) {
+  if (!keeps_fan_mode(this->model_, *state)) {
     this->fan_mode = decoded->fan_mode;
 #ifdef USE_GREE_YAA1FB8_FAMILY
     if (exact_fan.has_value())

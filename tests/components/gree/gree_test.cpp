@@ -59,7 +59,7 @@ TEST(GreeClimateTest, FahrenheitHalfStepsCoverEveryWholeDegreeInRange) {
 }
 
 TEST(GreeClimateTest, FahrenheitHalfStepsHandleNonFiniteTarget) {
-  // transmit_state() can run from setup() via restore_state_(), when the target may still be NaN.
+  // The target can still be NaN, for example before a saved state is restored.
   EXPECT_EQ(0, fahrenheit_half_steps(NAN));
 }
 #endif  // USE_GREE_FAHRENHEIT
@@ -1749,6 +1749,16 @@ TEST(GreeYAG1FB3, ReceivedDryKeepsTheChosenFanSpeed) {
   ASSERT_TRUE(receive_raw(combined, yaa1fb8_capture(cmd, second, GREE_YAG1FB3)));
   EXPECT_EQ(combined.mode, climate::CLIMATE_MODE_DRY);
   EXPECT_EQ(combined.fan_mode, climate::CLIMATE_FAN_HIGH);
+
+  // A power-off frame that keeps the DRY mode bits keeps the fan speed too
+  GreeState off_cmd = cmd;
+  off_cmd[0] &= ~GREE_MODE_ON;
+  off_cmd = with_checksum(off_cmd);
+  ASSERT_TRUE(receive(split, GREE_YAG1FB3, off_cmd));
+  ASSERT_TRUE(
+      receive(split, GREE_YAG1FB3, GreeClimateCodec::encode_yaa1fb8_second(off_cmd, climate::CLIMATE_FAN_QUIET)));
+  EXPECT_EQ(split.mode, climate::CLIMATE_MODE_OFF);
+  EXPECT_EQ(split.fan_mode, climate::CLIMATE_FAN_HIGH);
 }
 
 }  // namespace esphome::gree::testing
