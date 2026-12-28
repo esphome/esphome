@@ -17,6 +17,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/string_ref.h"
 
 namespace esphome::http_request {
 
@@ -624,7 +625,7 @@ template<typename... Ts> class HttpRequestSendAction final : public Action<Ts...
   void set_json(json_func_t json_func) { this->json_func_ = json_func; }
 
 #ifdef USE_HTTP_REQUEST_RESPONSE
-  void set_on_response_with_body(void (*callback)(const std::shared_ptr<HttpContainer> &, std::string &,
+  void set_on_response_with_body(void (*callback)(const std::shared_ptr<HttpContainer> &, const StringRef &,
                                                   const Ts &...)) {
     this->on_response_with_body_ = callback;
   }
@@ -724,15 +725,17 @@ template<typename... Ts> class HttpRequestSendAction final : public Action<Ts...
     }
 #ifdef USE_HTTP_REQUEST_RESPONSE
     else if (request.capture) {
-      std::string response_body;
-      if (request.buf != nullptr)
-        response_body.assign(reinterpret_cast<char *>(request.buf), request.read_index);
-      request.free_buffer();
+      StringRef response_body;
+      if (request.buf != nullptr) {
+        request.buf[request.read_index] = '\0';
+        response_body = StringRef(reinterpret_cast<const char *>(request.buf), request.read_index);
+      }
       if (this->on_response_with_body_ != nullptr) {
         std::apply([this, &container,
                     &response_body](auto &...args) { this->on_response_with_body_(container, response_body, args...); },
                    request.args);
       }
+      request.free_buffer();
     }
 #endif
 #ifdef USE_HTTP_REQUEST_ON_RESPONSE
@@ -756,7 +759,7 @@ template<typename... Ts> class HttpRequestSendAction final : public Action<Ts...
   StaticFixedVector<JsonEntry> json_;
   json_func_t json_func_{nullptr};
 #ifdef USE_HTTP_REQUEST_RESPONSE
-  void (*on_response_with_body_)(const std::shared_ptr<HttpContainer> &, std::string &, const Ts &...){nullptr};
+  void (*on_response_with_body_)(const std::shared_ptr<HttpContainer> &, const StringRef &, const Ts &...){nullptr};
 #endif
 #ifdef USE_HTTP_REQUEST_ON_RESPONSE
   void (*on_response_)(const std::shared_ptr<HttpContainer> &, const Ts &...){nullptr};
