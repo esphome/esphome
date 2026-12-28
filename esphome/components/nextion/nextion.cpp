@@ -69,10 +69,14 @@ bool Nextion::send_command_(const std::string &command) {
 
 #ifdef USE_NEXTION_COMMAND_SPACING
   const uint32_t now = App.get_loop_component_start_time();
-  if (!this->connection_state_.ignore_is_setup_ && !this->command_pacer_.can_send(now)) {
-    ESP_LOGN(TAG, "Command spacing: delaying '%s'", command.c_str());
-    this->plan_pacer_wake_(this->command_pacer_.remaining(now));
-    return false;
+  if (!this->connection_state_.ignore_is_setup_) {
+    // The next loop pass can be up to loop_interval away; a timeout sends the command once the spacing has elapsed
+    const uint32_t wait_ms = this->command_pacer_.remaining(now);
+    if (wait_ms > 0) {
+      ESP_LOGN(TAG, "Command spacing: delaying '%s'", command.c_str());
+      this->plan_pacer_wake_(wait_ms);
+      return false;
+    }
   }
 #endif  // USE_NEXTION_COMMAND_SPACING
 
@@ -85,7 +89,7 @@ bool Nextion::send_command_(const std::string &command) {
 #ifdef USE_NEXTION_COMMAND_SPACING
   // Mark sent immediately after writing to UART. The pacer enforces inter-command
   // spacing from the transmit side. Marking on ACK (0x01) would leave last_command_time_
-  // at zero indefinitely, making can_send() always return true and spacing a no-op.
+  // at zero indefinitely, making remaining() always return 0 and spacing a no-op.
   // ignore_is_setup_ commands (setup/init sequence) bypass spacing intentionally.
   if (!this->connection_state_.ignore_is_setup_) {
     this->command_pacer_.mark_sent(now);
@@ -483,17 +487,10 @@ void Nextion::process_pending_in_queue_() {
       break;
     }
 
-    // The next loop pass can be up to loop_interval away; a timeout sends the command once the spacing has elapsed
-    const uint32_t now = App.get_loop_component_start_time();
-    const uint32_t wait_ms = this->command_pacer_.remaining(now);
-    if (wait_ms > 0) {
-      this->plan_pacer_wake_(wait_ms);
-      break;
-    }
-
     if (!this->send_command_(item->pending_command)) {
-      break;  // Unexpected send failure, stop
+      break;  // Spacing not elapsed, so a wake-up is planned, or not set up: stop
     }
+    const uint32_t now = App.get_loop_component_start_time();
     // With nothing unanswered ahead of it, the display gets its full second for this entry, however long it waited,
     // behind an addt for example
     if (unanswered == 0)
@@ -530,6 +527,13 @@ bool Nextion::must_wait_for_waveform_() {
   return true;
 }
 #endif  // USE_NEXTION_WAVEFORM
+
+bool Nextion::must_hold_new_command_() const {
+  // Sending now would overtake commands that are still waiting or end up in a waveform; with a spacing above 0, it
+  // also waits behind 16 queued commands. process_pending_in_queue_() counts sent entries only.
+  return this->has_unsent_commands_() || this->is_addt_sent_() ||
+         (this->limits_unanswered_() && this->nextion_queue_.size() >= MAX_UNANSWERED_COMMANDS);
+}
 
 bool Nextion::has_unhandled_answers_() {
   return this->available() > 0 || this->command_data_.find(reinterpret_cast<const char *>(COMMAND_DELIMITER), 0,
@@ -569,7 +573,8 @@ bool Nextion::must_wait_for_answers_(size_t &unanswered) {
 
 void Nextion::plan_pacer_wake_(uint32_t wait_ms) {
   // A wake-up that is already planned is never late, because the time the next command may go out only moves
-  // later; if it comes early, it plans again
+  // later; if it comes early, it plans again. A flag instead of a named timeout: replacing that timeout on every held
+  // send would queue a new scheduler item each loop pass.
   if (this->connection_state_.pacer_wake_planned_) {
     return;
   }
@@ -1388,11 +1393,8 @@ void Nextion::add_no_result_to_queue_with_command_(const std::string &variable_n
   ESP_LOGV(TAG, "Queue NORESULT '%s': %s", variable_name.c_str(), command.c_str());
 
 #ifdef USE_NEXTION_COMMAND_SPACING
-  // Sending now would overtake commands that are still waiting or end up in a waveform, so only send when
-  // nothing is waiting and no addt is out; with a spacing above 0, also wait behind 16 queued commands.
-  // process_pending_in_queue_() transmits the rest in order and counts sent entries only.
-  if (this->has_unsent_commands_() || this->is_addt_sent_() ||
-      (this->limits_unanswered_() && this->nextion_queue_.size() >= MAX_UNANSWERED_COMMANDS)) {
+  // process_pending_in_queue_() transmits held commands in order
+  if (this->must_hold_new_command_()) {
     this->add_no_result_to_queue_with_pending_command_(variable_name, command);
     return;
   }
@@ -1559,13 +1561,8 @@ void Nextion::add_to_get_queue(NextionComponentBase *component) {
   std::string command = "get " + component->get_variable_name_to_send();
 
 #ifdef USE_NEXTION_COMMAND_SPACING
-  // Only send right away when nothing is waiting and no addt is out, otherwise this command would
-  // overtake the ones still queued or end up in a waveform; with a spacing above 0, also wait behind 16
-  // queued commands. Anything not sent here keeps its command for process_pending_in_queue_() to transmit
-  // in order.
-  if (this->has_unsent_commands_() || this->is_addt_sent_() ||
-      (this->limits_unanswered_() && this->nextion_queue_.size() >= MAX_UNANSWERED_COMMANDS) ||
-      !this->send_command_(command)) {
+  // Anything not sent here keeps its command for process_pending_in_queue_() to transmit in order
+  if (this->must_hold_new_command_() || !this->send_command_(command)) {
     nextion_queue->pending_command = std::move(command);
   }
   this->nextion_queue_.push_back(nextion_queue);

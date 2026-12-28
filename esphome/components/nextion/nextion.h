@@ -54,14 +54,10 @@ class NextionCommandPacer {
   uint8_t get_spacing() const { return spacing_ms_; }
 
   /**
-   * @brief Check if enough time has passed to send the next command.
+   * @brief Milliseconds until the next command may be sent, 0 if one may go out now.
    * @param now Current timestamp in milliseconds (use App.get_loop_component_start_time()
    *            for consistency with the rest of the queue timing).
-   * @return true if the spacing interval has elapsed since the last command was sent.
    */
-  bool can_send(uint32_t now) const { return this->remaining(now) == 0; }
-
-  /// Milliseconds until can_send(now) allows the next command, 0 if it allows one now
   uint32_t remaining(uint32_t now) const {
     const uint32_t elapsed = now - this->last_command_time_;
     return elapsed >= this->spacing_ms_ ? 0 : this->spacing_ms_ - elapsed;
@@ -71,7 +67,7 @@ class NextionCommandPacer {
    * @brief Record the transmit timestamp for the most recently sent command.
    * @param now Current timestamp in milliseconds, as returned by
    *            App.get_loop_component_start_time(). Must use the same clock
-   *            source as can_send() to avoid unsigned underflow.
+   *            source as remaining() to avoid unsigned underflow.
    */
   void mark_sent(uint32_t now) { last_command_time_ = now; }
 
@@ -1475,6 +1471,9 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   /// are removed as lost after 1 s without answers, lowering `unanswered`.
   bool must_wait_for_answers_(size_t &unanswered);
 
+  /// Whether a new command must wait in the queue instead of going out right away
+  bool must_hold_new_command_() const;
+
   /// Whether the display sent something that loop() has not read or handled yet
   bool has_unhandled_answers_();
 
@@ -1561,7 +1560,7 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
     uint8_t nextion_reports_is_setup_ : 1;  ///< Nextion has reported successful initialization
     uint8_t is_updating_ : 1;               ///< TFT firmware update is currently in progress
     uint8_t auto_wake_on_touch_ : 1;        ///< Display should wake automatically on touch (default: true)
-    uint8_t pacer_wake_planned_ : 1;        ///< A timeout to send held-back commands is planned
+    uint8_t pacer_wake_planned_ : 1;        ///< A timeout to send held-back commands is planned, see plan_pacer_wake_()
     uint8_t reserved_ : 1;                  ///< Reserved bit for a future flag addition
   } connection_state_{};                    ///< Zero-initialized status flags (all start as false)
 
