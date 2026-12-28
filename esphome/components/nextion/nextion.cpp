@@ -1,5 +1,6 @@
 #include "nextion.h"
 
+#include <algorithm>
 #include <cinttypes>
 #include <cstring>
 #include <new>
@@ -1643,8 +1644,9 @@ void Nextion::check_pending_waveform_() {
                     component->get_wave_channel_id(), buffer_to_send);
   // If spacing or setup state blocks the send, the next loop iteration tries again. Once sent, the entry stays at the
   // front of waveform_queue_ until 0xFE (values sent), 0x12 (invalid ID) or must_wait_for_waveform_() removes it.
+  // queue_time 0 means not sent, so an addt sent when the clock wraps to 0 stores 1.
   if (this->send_command_(command))
-    nb->queue_time = App.get_loop_component_start_time();
+    nb->queue_time = std::max<uint32_t>(App.get_loop_component_start_time(), 1);
 }
 #endif  // USE_NEXTION_WAVEFORM
 
