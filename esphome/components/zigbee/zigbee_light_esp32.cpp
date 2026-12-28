@@ -28,6 +28,7 @@ void ZigbeeLight::setup() {
   auto values = this->light_state_->remote_values;
   light::LightTraits traits = this->light_state_->get_traits();
   bool onoff = traits.supports_color_capability(light::ColorCapability::ON_OFF);
+#ifdef USE_LIGHT_BRIGHTNESS
   bool level = traits.supports_color_capability(light::ColorCapability::BRIGHTNESS);
   bool color = traits.supports_color_mode(light::ColorMode::RGB);
   bool ct = traits.supports_color_mode(light::ColorMode::COLOR_TEMPERATURE) ||
@@ -36,17 +37,21 @@ void ZigbeeLight::setup() {
   if (!color && traits.supports_color_capability(light::ColorCapability::RGB)) {
     ESP_LOGW(TAG, "color / warm/cold white not exposed over Zigbee; set color_interlock: true");
   }
+#endif
   if (!onoff) {
     ESP_LOGE(TAG, "Light must at least support ON_OFF capability to be added as Zigbee light");
     this->mark_failed();
     return;
   }
-  // on_off endpoint is already set up, update device id for others
+#ifdef USE_LIGHT_BRIGHTNESS
+  // update device id
   if (level && (color || ct)) {
     this->zb_->update_device_id(this->endpoint_id_, EZB_ZHA_COLOR_DIMMABLE_LIGHT_DEVICE_ID);
   } else if (level) {
     this->zb_->update_device_id(this->endpoint_id_, EZB_ZHA_DIMMABLE_LIGHT_DEVICE_ID);
-  } else {
+  } else
+#endif
+  {
     this->zb_->update_device_id(this->endpoint_id_, EZB_ZHA_ON_OFF_LIGHT_DEVICE_ID);
   }
 
@@ -56,6 +61,7 @@ void ZigbeeLight::setup() {
   this->zb_->add_attr(&this->on_off_forwarder_, this->endpoint_id_, EZB_ZCL_CLUSTER_ID_ON_OFF, EZB_ZCL_CLUSTER_SERVER,
                       EZB_ZCL_ATTR_ON_OFF_ON_OFF_ID, 0, 0, 0, value);
 
+#ifdef USE_LIGHT_BRIGHTNESS
   // setup level cluster
   if (level) {
     this->level_forwarder_ =
@@ -131,6 +137,7 @@ void ZigbeeLight::setup() {
                           EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_TEMP_PHYSICAL_MAX_MIREDS_ID, 0, 0, 0, max_ct);
     }
   }
+#endif
   if (this->force_report_) {
     this->report();
   }
@@ -153,8 +160,10 @@ void ZigbeeLight::schedule_call_() {
 
 void ZigbeeLight::make_call_() {
   this->call_pending_ = false;
+#ifdef USE_LIGHT_BRIGHTNESS
   this->next_call_.set_transition_length(0);  // Set to 0 for now. zigbee sends a new state every 100 ms
   this->next_call_.set_caller_id(light::LightCallerId::LIGHT_CALLER_ID_ZIGBEE);
+#endif
   this->synchronizing_from_zigbee_ = true;
   this->next_call_.perform();
   this->synchronizing_from_zigbee_ = false;
@@ -167,6 +176,7 @@ void ZigbeeLight::apply_on_off_(bool on) {
     return;
   }
   this->next_call_.set_state(on);
+#ifdef USE_LIGHT_BRIGHTNESS
   if (!on) {
     // the zigbee sdk always sets brightness to the minimum while turning off (fade out).
     // Afterwards the attribute restores the previous level, but the application is not notified.
@@ -190,9 +200,11 @@ void ZigbeeLight::apply_on_off_(bool on) {
     esp_zigbee_lock_release();
   }
   this->cancel_timeout(RECOVER_LEVEL_RETRY_TIMEOUT_ID);
+#endif
   this->schedule_call_();
 }
 
+#ifdef USE_LIGHT_BRIGHTNESS
 void ZigbeeLight::apply_level_(uint8_t level) {
   if (this->block_zigbee_) {
     this->set_attr_requested_ = true;
@@ -243,13 +255,13 @@ void ZigbeeLight::apply_ct_(uint16_t ct) {
   this->next_call_.set_color_mode_if_supported(light::ColorMode::COLOR_TEMPERATURE);
   this->schedule_call_();
 }
+#endif
 
 void ZigbeeLight::set_attr_internal() {
   this->set_attr_requested_ = true;
   this->block_zigbee_ = true;  // prevent race conditions
   this->enable_loop();
   auto values = this->light_state_->get_reported_values();
-  const auto color_mode = values.get_color_mode();
   bool on = values.is_on();
   if (this->zb_->is_started() && esp_zigbee_lock_acquire(10 / portTICK_PERIOD_MS)) {
     // the sdk internal state machine can only be stopped by sending local zigbee commands. We need to check
@@ -293,6 +305,8 @@ void ZigbeeLight::set_attr_internal() {
           }
         }
       }
+
+#ifdef USE_LIGHT_BRIGHTNESS
       if (this->level_forwarder_ &&
           ezb_zcl_get_cluster_desc(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_CLUSTER_SERVER) != NULL) {
         ezb_zcl_attr_desc_t current_time =
@@ -340,9 +354,12 @@ void ZigbeeLight::set_attr_internal() {
           }
         }
       }
+#endif
     }
     ezb_zcl_set_attr_value(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_ON_OFF, EZB_ZCL_CLUSTER_SERVER,
                            EZB_ZCL_ATTR_ON_OFF_ON_OFF_ID, EZB_ZCL_STD_MANUF_CODE, &on, false);
+#ifdef USE_LIGHT_BRIGHTNESS
+    const auto color_mode = values.get_color_mode();
     if (this->level_forwarder_ && color_mode & light::ColorCapability::BRIGHTNESS) {
       float brightness = values.get_brightness();
       if (color_mode & light::ColorCapability::RGB) {
@@ -382,6 +399,7 @@ void ZigbeeLight::set_attr_internal() {
       ezb_zcl_set_attr_value(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
                              EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_MODE_ID, EZB_ZCL_STD_MANUF_CODE, &mode, false);
     }
+#endif
     // cleared before report_() so it can disable the loop
     // when the report has to wait for join
     this->set_attr_requested_ = false;
@@ -411,6 +429,7 @@ void ZigbeeLight::report_internal(bool has_lock) {
     cmd.cmd_ctrl.cluster_id = EZB_ZCL_CLUSTER_ID_ON_OFF;
     cmd.payload.attr_id = EZB_ZCL_ATTR_ON_OFF_ON_OFF_ID;
     ezb_zcl_report_attr_cmd_req(&cmd);
+#ifdef USE_LIGHT_BRIGHTNESS
     if (this->level_forwarder_) {
       cmd.cmd_ctrl.cluster_id = EZB_ZCL_CLUSTER_ID_LEVEL;
       cmd.payload.attr_id = EZB_ZCL_ATTR_LEVEL_CURRENT_LEVEL_ID;
@@ -428,6 +447,7 @@ void ZigbeeLight::report_internal(bool has_lock) {
       cmd.payload.attr_id = EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_TEMPERATURE_MIREDS_ID;
       ezb_zcl_report_attr_cmd_req(&cmd);
     }
+#endif
     this->report_requested_ = false;
     if (!has_lock) {
       esp_zigbee_lock_release();

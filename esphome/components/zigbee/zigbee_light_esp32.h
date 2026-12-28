@@ -33,23 +33,29 @@ class ZigbeeLight final : public ZigbeeEntityBase, public light::LightRemoteValu
   void set_attr_internal() override;
   void report_internal(bool has_lock) override;
   void apply_on_off_(bool on);
+#ifdef USE_LIGHT_BRIGHTNESS
   void apply_level_(uint8_t level);
   void apply_x_(uint16_t x);
   void apply_y_(uint16_t y);
   void apply_ct_(uint16_t ct);
   void apply_color_();
+#endif
   ZigbeeOnValueForwarder<bool, ZigbeeLight> on_off_forwarder_;
+#ifdef USE_LIGHT_BRIGHTNESS
   ZigbeeOnValueForwarder<uint8_t, ZigbeeLight> *level_forwarder_{nullptr};
   ZigbeeOnValueForwarder<uint16_t, ZigbeeLight> *x_forwarder_{nullptr};
   ZigbeeOnValueForwarder<uint16_t, ZigbeeLight> *y_forwarder_{nullptr};
   ZigbeeOnValueForwarder<uint16_t, ZigbeeLight> *ct_forwarder_{nullptr};
+#endif
   light::LightState *light_state_;
   light::LightCall next_call_ = light::LightCall(nullptr);
   bool synchronizing_from_zigbee_{false};
   bool call_pending_{false};
   bool block_zigbee_{false};
+#ifdef USE_LIGHT_BRIGHTNESS
   uint16_t x_{0xFFFF};
   uint16_t y_{0xFFFF};
+#endif
 };
 
 }  // namespace esphome::zigbee
