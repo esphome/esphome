@@ -120,6 +120,22 @@ class HomematicIPTest : public AccessPointTest {
   std::vector<Status> statuses_;
 };
 
+// The reply waits a little, and must not go to a device whose code is not the selected one any more
+TEST_F(HomematicIPTest, ANewCodeCancelsTheReplyForTheLastOne) {
+  this->start_();
+  this->run_(5000);  // Until the status requests at the start are over
+  this->hub_->pair(1, QR_CODE);
+  this->switch_.request_pairing();
+  this->run_(100);  // Received, and the reply waits
+  this->hub_->pair(1, QR_CODE_2);
+  this->run_(1000);
+  EXPECT_FALSE(this->switch_.paired);
+  this->hub_->pair(1, QR_CODE);  // Still possible
+  this->switch_.request_pairing();
+  this->run_(1000);
+  EXPECT_TRUE(this->switch_.paired);
+}
+
 TEST_F(HomematicIPTest, PairsADeviceThatAsks) {
   this->pair_();
   EXPECT_EQ(this->switch_.network_key, NETWORK_KEY);

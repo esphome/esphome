@@ -228,6 +228,7 @@ void HomematicIP::pair(uint32_t number, const std::string &code) {
   }
   ESP_LOGI(TAG, "Device %" PRIu32 ": waiting for it to ask to be paired, and for no other", number);
   this->pairing_ = {.device = *device, .label = *label, .deadline = millis() + PAIRING_TIME_MS};
+  this->pairing_reply_ = {};  // It may be for another device, which would get the same address
 }
 
 void HomematicIP::accept_pairing_(const Frame &frame, const PairingRequest &request, uint32_t now) {
