@@ -165,9 +165,15 @@ def _power_key_timings(config: ConfigType) -> ConfigType:
         *model_times, switch_off_minimum = defaults
         for key, default in zip(keys, model_times, strict=True):
             power_key.setdefault(key, cv.positive_time_period_milliseconds(default))
-        if power_key[CONF_SWITCH_ON_TIME] >= cv.positive_time_period_milliseconds(
-            switch_off_minimum
-        ):
+        off_minimum = cv.positive_time_period_milliseconds(switch_off_minimum)
+        # A shorter hold never switches off a hung modem
+        if power_key[CONF_SWITCH_OFF_TIME] < off_minimum:
+            raise cv.Invalid(
+                f"{CONF_SWITCH_OFF_TIME} must be at least {switch_off_minimum}, the "
+                f"{config[CONF_MODEL]}'s shortest hold that switches it off",
+                path=[CONF_POWER_KEY, CONF_SWITCH_OFF_TIME],
+            )
+        if power_key[CONF_SWITCH_ON_TIME] >= off_minimum:
             raise cv.Invalid(
                 f"{CONF_SWITCH_ON_TIME} must be shorter than {switch_off_minimum}, the "
                 f"{config[CONF_MODEL]}'s shortest hold that switches it off",

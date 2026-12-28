@@ -1,6 +1,7 @@
 #ifdef USE_ESP32
 #include "modem_component.h"
 #include "at_reply.h"
+#include "power_key.h"
 #include "soc/soc_caps.h"
 #include <driver/uart.h>
 
@@ -79,9 +80,6 @@ static constexpr uint8_t SIM_RESTART_MAX_BACKOFF = 5;  // 60 s << 5 = 32 min
 // longer wait only delayed the resync on a SIM7080G
 static constexpr uint16_t MODEM_RESTART_WAIT_MS = 10000;
 #ifdef USE_MODEM_POWER_KEY
-// A modem that stays silent through this many presses in a row may be hung, which a short press does not change, so
-// the next press is preceded by a hold long enough to switch it off
-static constexpr uint8_t POWER_KEY_OFF_EVERY = 3;
 // After the hold that switches it off, the hardware design guides ask for 2 s (SIM7000, SIM7080) before the next press
 static constexpr uint32_t POWER_KEY_OFF_WAIT_MS = 3000;
 #endif
@@ -637,7 +635,6 @@ ModemState ModemComponent::compute_next_state_() {
       this->reset_sim_wait_();
 #ifdef USE_MODEM_POWER_KEY
       // and its presses afresh, probing before it presses in case the modem was switched on meanwhile
-      this->power_key_press_due_ = false;
       this->power_key_presses_ = 0;
 #endif
 #ifdef USE_MODEM_PIN_CODE
@@ -670,20 +667,6 @@ ModemState ModemComponent::compute_next_state_() {
 }
 
 ModemState ModemComponent::handle_state_enabling_() {
-#ifdef USE_MODEM_POWER_KEY
-  // The last probe pass got no answer; run_task_() keeps quiet while the modem boots, then this state probes again
-  if (this->power_key_press_due_) {
-    this->power_key_press_due_ = false;
-    // A later press waited out the probe backoff, during which a slow modem may have finished booting (or a send_at()
-    // got an answer): one that answers now is not pressed, since the third press would switch it off
-    if (this->power_key_presses_ != 0 && this->at_reply_("AT", PROBE_TIMEOUT_MS) != command_result::TIMEOUT) {
-      this->power_key_presses_ = 0;
-    } else {
-      this->press_power_key_();
-      return ModemState::MODEM_STATE_ENABLING;
-    }
-  }
-#endif
   // With echo on (SIM7670G after power-up), the modem sends esp_modem's PPP probe back and the detection takes it for
   // a PPP reply; in PPP or CMUX these bytes are dropped as a bad frame
   this->at_reply_("ATE0", ECHO_OFF_TIMEOUT_MS);
@@ -756,13 +739,11 @@ ModemState ModemComponent::handle_state_enabling_() {
           this->answered_ = false;  // silent for minutes, so the wiring hint applies again
         }
 #ifdef USE_MODEM_POWER_KEY
-        // A modem that starts switched off is the usual case at boot, so the first press goes out at once; the later
-        // ones wait like the probes do
-        this->power_key_press_due_ = true;
-        return this->retry_(ModemState::MODEM_STATE_ENABLING, this->power_key_presses_ == 0 ? 0 : delay_ms);
-#else
-        return this->retry_(ModemState::MODEM_STATE_ENABLING, delay_ms);
+        // This pass found it silent at every rate, as a modem that is switched off is at boot, so the press goes out
+        // now; the boot wait runs alongside the probe backoff, so the next pass comes no earlier than without the key
+        this->press_power_key_();
 #endif
+        return this->retry_(ModemState::MODEM_STATE_ENABLING, delay_ms);
       }
       ESP_LOGD(TAG, "Modem responded at baud %d", this->current_baud_rate_);
       break;
@@ -1090,6 +1071,8 @@ ModemState ModemComponent::handle_state_disconnecting_() {
       return ModemState::MODEM_STATE_DISABLED;
     }
     this->power_key_presses_ = 0;
+    // The sync leaves esp_modem's mode unknown, which would make the step below exit data mode for nothing
+    this->dce_->set_mode(modem_mode::RESUME_COMMAND_MODE);
 #else
     return ModemState::MODEM_STATE_DISABLED;
 #endif
@@ -1288,16 +1271,23 @@ ModemState ModemComponent::restart_for_sim_(uint32_t now) {
 
 #ifdef USE_MODEM_POWER_KEY
 void ModemComponent::hold_power_key_(uint32_t ms) {
+  // Once on_shutdown() released the key it stays released, or a press would be held through the restart
+  if (this->shutting_down_.load()) {
+    return;
+  }
   this->power_key_pin_->digital_write(true);
-  delay(ms);  // NOLINT: at least ms, on the modem task
+  // on_shutdown() may have run between the check and the write
+  if (!this->shutting_down_.load()) {
+    delay(ms);  // NOLINT: at least ms, on the modem task
+  }
   this->power_key_pin_->digital_write(false);
 }
 
 void ModemComponent::press_power_key_() {
   // A press that switches a modem on is shorter than the hold that switches it off, so it cannot switch off a modem
-  // that is only slow to boot; the count runs 1 to POWER_KEY_OFF_EVERY and starts over
-  this->power_key_presses_ = this->power_key_presses_ % POWER_KEY_OFF_EVERY + 1;
-  if (this->power_key_presses_ == POWER_KEY_OFF_EVERY) {
+  // that is only slow to boot
+  this->power_key_presses_ = next_power_key_press(this->power_key_presses_);
+  if (power_key_hold_before(this->power_key_presses_)) {
     ESP_LOGW(TAG, "Modem still not responding; holding the power key %u ms to switch it off", this->power_key_off_ms_);
     this->hold_power_key_(this->power_key_off_ms_);
     delay(POWER_KEY_OFF_WAIT_MS);  // NOLINT

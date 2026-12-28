@@ -99,7 +99,10 @@ class ModemComponent : public Component {
   void dump_config() override;
 #ifdef USE_MODEM_POWER_KEY
   // A restart in the middle of a press or hold must not leave the key held through the next boot
-  void on_shutdown() override { this->power_key_pin_->digital_write(false); }
+  void on_shutdown() override {
+    this->shutting_down_.store(1);
+    this->power_key_pin_->digital_write(false);
+  }
 #endif
   float get_setup_priority() const override { return setup_priority::WIFI + 1; }  // Just before Wi-Fi
 
@@ -338,6 +341,10 @@ class ModemComponent : public Component {
   // Set by the UART task with urc_line_; until loop() has published it, new lines are dropped
   std::atomic<uint8_t> urc_pending_{0};
 #endif
+#ifdef USE_MODEM_POWER_KEY
+  // Set by on_shutdown(); the task holds the key no more after it
+  std::atomic<uint8_t> shutting_down_{0};
+#endif
 #ifdef USE_MODEM_POLL
   // Set by the task with the poll_ answers below; until loop() has published them, polls are skipped
   std::atomic<uint8_t> poll_unpublished_{0};
@@ -356,8 +363,7 @@ class ModemComponent : public Component {
   uint8_t sim_polls_{0};      // failed SIM status reads in this attempt
   uint8_t sim_restarts_{0};   // restarts since the SIM was last READY
 #ifdef USE_MODEM_POWER_KEY
-  uint8_t power_key_presses_{0};     // task only; presses since the modem last answered, 1 to POWER_KEY_OFF_EVERY
-  bool power_key_press_due_{false};  // task only; ENABLING presses the key before its next probe
+  uint8_t power_key_presses_{0};  // task only; presses since the modem last answered, 1 to POWER_KEY_OFF_EVERY
 #endif
 #ifdef USE_MODEM_POLL
   uint8_t poll_rssi_{CSQ_UNKNOWN};  // raw AT+CSQ answers

@@ -155,3 +155,26 @@ def test_boot_time_range(boot_time: str, valid: bool) -> None:
     else:
         with pytest.raises(Invalid, match="must be at least"):
             _validate_boot_time(boot_time)
+
+
+def _sim7070_hold(switch_off_time: str) -> dict:
+    return {
+        CONF_MODEL: "SIM7070",
+        CONF_POWER_KEY: {
+            CONF_PIN: 32,
+            CONF_SWITCH_ON_TIME: _ms("200ms"),
+            CONF_SWITCH_OFF_TIME: _ms(switch_off_time),
+        },
+    }
+
+
+def test_hold_below_the_models_switch_off_minimum_is_refused() -> None:
+    """A hold shorter than the SIM7070's 1.2 s never switches off a hung modem."""
+    with pytest.raises(Invalid, match="switch_off_time must be at least 1200ms"):
+        _power_key_timings(_sim7070_hold("1199ms"))
+
+
+def test_hold_at_the_models_switch_off_minimum_is_accepted() -> None:
+    power_key = _power_key_timings(_sim7070_hold("1200ms"))[CONF_POWER_KEY]
+
+    assert power_key[CONF_SWITCH_OFF_TIME] == _ms("1200ms")
