@@ -4,26 +4,21 @@ from collections.abc import Callable
 from pathlib import Path
 import re
 
+from tests.component_tests.helpers import (
+    constructed,
+    delayed_automation,
+    function_body,
+    static_function_body,
+)
+
 BODY_PARAM = re.compile(r"const std::remove_cvref_t<(?:esphome::)?StringRef> & body")
+OWNING_TYPES = "std::shared_ptr<http_request::HttpContainer>, std::string"
 
 
-def _callback_functions(main_cpp: str) -> list[str]:
-    functions = re.findall(
-        r"->set_on_response_with_body\((\w+)\);",
-        main_cpp,
-    )
-    assert len(functions) == 3
-    return functions
-
-
-def _static_function(main_cpp: str, name: str) -> str:
-    match = re.search(
-        rf"static void {name}\(([^)]*)\) \{{(.*?)\n\}}",
-        main_cpp,
-        re.DOTALL,
-    )
+def _params(main_cpp: str, name: str) -> str:
+    match = re.search(rf"static void {name}\(([^)]*)\)", main_cpp)
     assert match is not None, f"missing static function {name}"
-    return match[1], match[2]
+    return match[1]
 
 
 def test_capture_response_callbacks_use_string_ref(
@@ -31,20 +26,24 @@ def test_capture_response_callbacks_use_string_ref(
     component_config_path: Callable[[str], Path],
 ) -> None:
     main_cpp = generate_main(component_config_path("capture_response_callbacks.yaml"))
-    sync_body, deferred_body, nested_async_body = _callback_functions(main_cpp)
+    functions = re.findall(r"->set_on_response_with_body\((\w+)\);", main_cpp)
+    assert len(functions) == 3
+    sync_body, deferred_body, nested_async_body = functions
 
-    for name in (sync_body, deferred_body, nested_async_body):
-        params, _ = _static_function(main_cpp, name)
-        assert BODY_PARAM.search(params), f"{name}({params})"
+    for name in functions:
+        assert BODY_PARAM.search(_params(main_cpp, name)), name
 
-    owning_body_automation = re.compile(
-        r"new\(\w+\) Automation<std::shared_ptr<http_request::HttpContainer>, std::string>\(\)"
-    )
-    assert len(owning_body_automation.findall(main_cpp)) == 2
-    for name in (deferred_body, nested_async_body):
-        _, body = _static_function(main_cpp, name)
-        assert "->trigger(response, body);" in body, body
-
-    _, sync_function_body = _static_function(main_cpp, sync_body)
+    # Synchronous: the lambda runs on the StringRef, no Automation copies it
+    sync_function_body = static_function_body(main_cpp, sync_body)
     assert "Automation<" not in sync_function_body
     assert "->trigger(" not in sync_function_body
+
+    # Deferring: the Automation keeps a std::string copy of the body
+    delayed_automation(main_cpp, deferred_body, "response, body", OWNING_TYPES)
+
+    match = re.fullmatch(
+        r"\n  ::(\w+)->trigger\(response, body\);",
+        function_body(main_cpp, nested_async_body),
+    )
+    assert match is not None, nested_async_body
+    assert constructed(main_cpp, match[1]) == f"Automation<{OWNING_TYPES}>()"

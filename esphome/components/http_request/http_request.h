@@ -725,11 +725,8 @@ template<typename... Ts> class HttpRequestSendAction final : public Action<Ts...
     }
 #ifdef USE_HTTP_REQUEST_RESPONSE
     else if (request.capture) {
-      StringRef response_body;
-      if (request.buf != nullptr) {
-        request.buf[request.read_index] = '\0';
-        response_body = StringRef(reinterpret_cast<const char *>(request.buf), request.read_index);
-      }
+      request.buf[request.read_index] = '\0';
+      StringRef response_body(reinterpret_cast<const char *>(request.buf), request.read_index);
       if (this->on_response_with_body_ != nullptr) {
         std::apply([this, &container,
                     &response_body](auto &...args) { this->on_response_with_body_(container, response_body, args...); },

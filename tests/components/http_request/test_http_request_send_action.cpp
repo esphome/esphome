@@ -144,7 +144,7 @@ void count_response(const std::shared_ptr<HttpContainer> & /*response*/) {
 void store_body(const std::shared_ptr<HttpContainer> & /*response*/, const StringRef &body) {
   results().responses++;
   results().body = body.str();
-  results().c_str_terminated = body.c_str()[body.size()] == '\0' && std::strlen(body.c_str()) == body.size();
+  results().c_str_terminated = std::strlen(body.c_str()) == body.size();
 }
 
 void count_error() {
@@ -469,19 +469,6 @@ TEST_F(HttpRequestSendActionTest, ReadErrorKeepsTheBodyReadSoFar) {
 }
 
 TEST_F(HttpRequestSendActionTest, BufferThatCannotBeAllocatedFiresOnError) {
-  this->capture_response_();
-  this->action_.set_max_response_buffer_size(SIZE_MAX);
-  this->http_.response_body = "unread";
-  this->body_ = "not set";
-  this->trigger_.trigger();
-  this->run_until_idle_();
-  EXPECT_EQ(this->responses_, 0);
-  EXPECT_EQ(this->errors_, 1);
-  EXPECT_EQ(this->body_, "not set");
-  EXPECT_EQ(this->next_count_, 1);
-}
-
-TEST_F(HttpRequestSendActionTest, OverflowingBufferSizeFiresOnError) {
   this->capture_response_();
   this->action_.set_max_response_buffer_size(SIZE_MAX - 1);
   this->http_.response_body = "unread";

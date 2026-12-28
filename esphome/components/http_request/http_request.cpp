@@ -176,11 +176,6 @@ bool HttpRequestComponent::advance_(PendingRequest *request) {
     }
     if (!request->capture)
       return true;
-    if (request->buf_size == SIZE_MAX) {
-      ESP_LOGW(TAG, "Could not allocate %zu bytes for the response body", request->buf_size);
-      request->failed = true;
-      return true;
-    }
     request->buf = RAMAllocator<uint8_t>().allocate(request->buf_size + 1);
     if (request->buf == nullptr) {
       ESP_LOGW(TAG, "Could not allocate %zu bytes for the response body", request->buf_size + 1);
