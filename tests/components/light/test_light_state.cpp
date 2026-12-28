@@ -268,7 +268,8 @@ struct TransitionCase {
 
 class LightTransitionOutput : public ::testing::TestWithParam<TransitionCase> {};
 
-// Expected values were captured from the transformer that stored its end and halfway values.
+// Expected values were captured from the transformer that stored its end and halfway values, except at the
+// halfway point of a color mode change, which is now off.
 // Every row runs on a transformer reused after a color mode change that went past halfway.
 TEST_P(LightTransitionOutput, MatchesTheReferenceValues) {
   const auto &param = GetParam();
@@ -312,9 +313,13 @@ INSTANTIATE_TEST_SUITE_P(
         TransitionCase{
             "OffToOnThreeQuarters", RGB_DIM_OFF, RGB_TARGET, 750, {ColorMode::RGB, 1.0f, 0.7171875f, 1.0f, 300.0f}},
         // A color mode change fades off in the start mode, then on in the target mode
+        TransitionCase{"ModeChangeStart", RGB_ON, CT_TARGET, 0, {ColorMode::RGB, 1.0f, 1.0f, 0.5f, 200.0f}},
         TransitionCase{"ModeChangeFirstHalf", RGB_ON, CT_TARGET, 250, {ColorMode::RGB, 0.5f, 1.0f, 0.5f, 200.0f}},
+        // Halfway and the frames next to it are off, not the start values at full level
+        TransitionCase{"ModeChangeBeforeHalfway", RGB_ON, CT_TARGET, 499, {ColorMode::RGB, 0.0f, 1.0f, 0.5f, 200.0f}},
+        TransitionCase{"ModeChangeHalfway", RGB_ON, CT_TARGET, 500, {ColorMode::RGB, 0.0f, 1.0f, 0.5f, 200.0f}},
         TransitionCase{
-            "ModeChangeHalfway", RGB_ON, CT_TARGET, 500, {ColorMode::COLOR_TEMPERATURE, 1.0f, 1.0f, 0.5f, 200.0f}},
+            "ModeChangeAfterHalfway", RGB_ON, CT_TARGET, 501, {ColorMode::COLOR_TEMPERATURE, 0.0f, 0.6f, 1.0f, 300.0f}},
         TransitionCase{
             "ModeChangeSecondHalf", RGB_ON, CT_TARGET, 750, {ColorMode::COLOR_TEMPERATURE, 0.5f, 0.6f, 1.0f, 300.0f}},
         TransitionCase{

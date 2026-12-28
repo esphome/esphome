@@ -35,17 +35,18 @@ class LightTransitionTransformer : public LightTransformer {
       end = &scratch;
     } else if (this->start_values_.get_color_mode() != this->target_values_.get_color_mode()) {
       // When changing color mode, go through off state, as color modes are orthogonal and there can't be two active.
-      // The first half fades the start values off, the second half fades the target values on.
-      if (p < 0.5f) {
+      // The first half fades the start values off, the second half fades the target values on. Halfway is off.
+      if (p <= 0.5f) {
         scratch = this->start_values_;
         scratch.set_state(false);
         end = &scratch;
-      } else if (p > 0.5f) {
+        p *= 2;
+      } else {
         scratch = this->target_values_;
         scratch.set_state(false);
         start = &scratch;
+        p = (p - 0.5f) * 2;
       }
-      p = p < 0.5f ? p * 2 : (p - 0.5f) * 2;
     }
 
     float v = LightTransformer::smoothed_progress(p);
