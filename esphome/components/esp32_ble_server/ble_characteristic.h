@@ -5,6 +5,7 @@
 #include "esphome/components/bytebuffer/bytebuffer.h"
 #include "esphome/core/helpers.h"
 
+#include <memory>
 #include <vector>
 #include <span>
 #include <utility>
@@ -66,21 +67,23 @@ class BLECharacteristic final {
   bool is_failed();
 
   template<typename F> void on_write(F &&callback) {
-    replace_callback(this->on_write_callback_, std::forward<F>(callback));
+    replace_callback(this->get_callbacks_().on_write, std::forward<F>(callback));
   }
   template<typename F> void on_read(F &&callback) {
-    replace_callback(this->on_read_callback_, std::forward<F>(callback));
+    replace_callback(this->get_callbacks_().on_read, std::forward<F>(callback));
   }
   void clear_on_read() {
-    this->on_read_callback_.free_if_boxed();
-    this->on_read_callback_ = {};
+    if (this->callbacks_ != nullptr) {
+      this->callbacks_->on_read.free_if_boxed();
+      this->callbacks_->on_read = {};
+    }
   }
   /// Connection id the read callback gets when no client is reading.
   static constexpr uint16_t NO_CONNECTION = 0xFFFF;
   /// Lets the read callback update the value before a notify, unless no client is subscribed.
   void refresh_value() {
-    if (this->on_read_callback_.fn_ != nullptr && !this->clients_to_notify_.empty())
-      this->on_read_callback_.call(NO_CONNECTION);
+    if (this->subscribed_clients_ != 0)
+      this->call_on_read_(NO_CONNECTION);
   }
 
  protected:
@@ -90,21 +93,32 @@ class BLECharacteristic final {
   uint16_t handle_{0xFFFF};
 
   std::vector<uint8_t> value_;
-  std::vector<BLEDescriptor *> descriptors_;
+  BLEDescriptor *descriptors_{nullptr};
 
-  struct ClientNotificationEntry {
-    uint16_t conn_id;
-    bool indicate;  // true = indicate, false = notify
-  };
-  std::vector<ClientNotificationEntry> clients_to_notify_;
-
-  void remove_client_from_notify_list_(uint16_t conn_id);
-  ClientNotificationEntry *find_client_in_notify_list_(uint16_t conn_id);
+  // One bit per connection id, which the Bluetooth stack keeps below its connection limit (9)
+  uint16_t subscribed_clients_{0};
+  uint16_t indicate_clients_{0};  // Asked for an indication, not a notification
 
   void set_property_bit_(esp_gatt_char_prop_t bit, bool value);
 
-  Callback<void(std::span<const uint8_t>, uint16_t)> on_write_callback_{};
-  Callback<void(uint16_t)> on_read_callback_{};
+  struct Callbacks {
+    Callback<void(std::span<const uint8_t>, uint16_t)> on_write{};
+    Callback<void(uint16_t)> on_read{};
+    ~Callbacks() {
+      this->on_write.free_if_boxed();
+      this->on_read.free_if_boxed();
+    }
+  };
+  Callbacks &get_callbacks_() {
+    if (this->callbacks_ == nullptr)
+      this->callbacks_ = std::make_unique<Callbacks>();
+    return *this->callbacks_;
+  }
+  void call_on_read_(uint16_t conn_id);
+  void call_on_write_(uint16_t conn_id);
+
+  // Allocated when one is set, as most characteristics use neither
+  std::unique_ptr<Callbacks> callbacks_;
 
   esp_gatt_perm_t permissions_;
 

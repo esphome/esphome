@@ -58,6 +58,8 @@ class BLEDescriptor {
   /// Give the value to the Bluetooth stack, which answers reads from its own copy.
   void publish_value_();
 
+  friend class BLECharacteristic;
+  BLEDescriptor *next_{nullptr};  // In the characteristic's list
   BLECharacteristic *characteristic_{nullptr};
   ESPBTUUID uuid_;
   uint16_t handle_{0xFFFF};
