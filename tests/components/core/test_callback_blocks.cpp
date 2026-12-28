@@ -50,12 +50,13 @@ TEST_F(CallbackBlocksTest, FlashThenRuntimeAddsCopyOnce) {
 TEST_F(CallbackBlocksTest, InstallKeepsCallbacksAddedBefore) {
   Block block = make_block();
   TestManager manager;
-  manager.add([](int x) { calls.push_back(1000 + x); });
+  for (int i = 1; i <= 3; i++)
+    manager.add([i](int x) { calls.push_back(i * 1000 + x); });
   install_listener_block(manager, block);
   EXPECT_FALSE(manager.block()->is_flash());
-  EXPECT_EQ(manager.size(), 3u);
+  EXPECT_EQ(manager.size(), 5u);
   manager.call(4);
-  EXPECT_EQ(calls, (std::vector<int>{104, 204, 1004}));
+  EXPECT_EQ(calls, (std::vector<int>{104, 204, 1004, 2004, 3004}));
   EXPECT_EQ(block.header.size_and_flag, CallbackBlockHeader::FLASH | 2u);
 }
 
@@ -68,10 +69,11 @@ TEST_F(CallbackBlocksTest, InstallsConsecutiveRecords) {
   TestManager first, second;
   records.a.manager = &first;
   records.b.manager = &second;
+  first.add([](int x) { calls.push_back(1000 + x); });  // The next record is still found after this one merges
   install_flash_callbacks(&records, 2);
   first.call(5);
   second.call(6);
-  EXPECT_EQ(calls, (std::vector<int>{105, 205, 206}));
+  EXPECT_EQ(calls, (std::vector<int>{105, 205, 1005, 206}));
 }
 
 TEST_F(CallbackBlocksTest, DestructorLeavesTheFlashBlockAlone) {

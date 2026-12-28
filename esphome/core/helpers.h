@@ -2326,7 +2326,7 @@ struct alignas(void *) CallbackBlockHeader {
   uint32_t size() const { return this->size_and_flag & ~FLASH; }
   bool is_flash() const { return this->size_and_flag & FLASH; }
 };
-/// Append a callback to a LazyCallbackManager block (may be null), reallocating it.
+/// Append a callback, which must not be part of `block`, to a LazyCallbackManager block (may be null), reallocating it.
 void callback_block_append(CallbackBlockHeader *&block, const void *callback);
 
 template<typename... X> class LazyCallbackManager;
@@ -2343,7 +2343,7 @@ struct FlashCallbackRecordHead {
   CallbackBlockHeader header;
 };
 
-/// Install the blocks of `count` consecutive records on their managers.
+/// Install the blocks of `count` (at least one) consecutive records on their managers.
 void install_flash_callbacks(const void *records, size_t count);
 
 /// A generated listener function's parameter: a reference as it is, a value by const reference.

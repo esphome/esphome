@@ -57,39 +57,22 @@ __attribute__((noinline, cold)) void *callback_manager_grow(void *data, uint16_t
 // One Callback: its function and context. LazyCallbackManager asserts the size.
 static constexpr size_t CALLBACK_SIZE = 2 * sizeof(void *);
 
-/// A new heap block: the callbacks of `block` (may be null), then `count` more. Frees neither source.
-__attribute__((noinline, cold)) static CallbackBlockHeader *copy_callback_block(const CallbackBlockHeader *block,
-                                                                                const void *callbacks, size_t count) {
-  const uint32_t size = block ? block->size() : 0;
-  ESPHOME_DEBUG_ASSERT(size + count < CallbackBlockHeader::FLASH);
-  auto *copy =
-      static_cast<CallbackBlockHeader *>(::operator new(sizeof(CallbackBlockHeader) + (size + count) * CALLBACK_SIZE));
-  auto *dest = reinterpret_cast<uint8_t *>(copy + 1);
-  if (block)
-    progmem_memcpy(dest, block + 1, size * CALLBACK_SIZE);
-  progmem_memcpy(dest + size * CALLBACK_SIZE, callbacks, count * CALLBACK_SIZE);
-  copy->size_and_flag = size + count;
-  return copy;
-}
-
 __attribute__((noinline, cold)) void callback_block_append(CallbackBlockHeader *&block, const void *callback) {
   CallbackBlockHeader *old = block;
-  block = copy_callback_block(old, callback, 1);
-  if (old && !old->is_flash())
-    ::operator delete(old);
-}
-
-/// Install `flash_block`, keeping callbacks the manager already has after it.
-static void install_flash_block(CallbackBlockHeader *&manager_block, const CallbackBlockHeader *flash_block) {
-  CallbackBlockHeader *heap_block = manager_block;
-  if (heap_block == nullptr) {
-    manager_block = const_cast<CallbackBlockHeader *>(flash_block);  // FLASH marks it as never written or freed
-    return;
+  const uint32_t size = old ? old->size() : 0;
+  ESPHOME_DEBUG_ASSERT(size + 1 < CallbackBlockHeader::FLASH);
+  const size_t old_bytes = size * CALLBACK_SIZE;
+  auto *grown =
+      static_cast<CallbackBlockHeader *>(::operator new(sizeof(CallbackBlockHeader) + old_bytes + CALLBACK_SIZE));
+  auto *dest = reinterpret_cast<uint8_t *>(grown + 1);
+  if (old) {
+    progmem_memcpy(dest, old + 1, old_bytes);
+    if (!old->is_flash())
+      ::operator delete(old);
   }
-  // Added by an external component's generated code; each manager has only one flash block
-  ESPHOME_DEBUG_ASSERT(!heap_block->is_flash());
-  manager_block = copy_callback_block(flash_block, heap_block + 1, heap_block->size());
-  ::operator delete(heap_block);
+  __builtin_memcpy(dest + old_bytes, callback, CALLBACK_SIZE);
+  grown->size_and_flag = size + 1;
+  block = grown;
 }
 
 /// The record after `record`, which follows its callbacks.
@@ -100,11 +83,24 @@ static const FlashCallbackRecordHead *next_record(const FlashCallbackRecordHead 
 
 __attribute__((cold)) void install_flash_callbacks(const void *records, size_t count) {
   const auto *record = static_cast<const FlashCallbackRecordHead *>(records);
-  for (size_t i = 0; i < count; i++) {
+  do {
     // A LazyCallbackManager is only its block pointer
-    install_flash_block(*static_cast<CallbackBlockHeader **>(record->manager), &record->header);
+    auto *&block = *static_cast<CallbackBlockHeader **>(record->manager);
+    CallbackBlockHeader *heap_block = block;
+    block = const_cast<CallbackBlockHeader *>(&record->header);  // FLASH marks it as never written or freed
+    if (heap_block != nullptr) {
+      // Added by an external component's generated code: these run after the flash callbacks
+      ESPHOME_DEBUG_ASSERT(!heap_block->is_flash());  // Each manager has only one flash block
+      const auto *callback = reinterpret_cast<const uint8_t *>(heap_block + 1);
+      uint32_t remaining = heap_block->size_and_flag;  // At least one
+      do {
+        callback_block_append(block, callback);
+        callback += CALLBACK_SIZE;
+      } while (--remaining != 0);
+      ::operator delete(heap_block);
+    }
     record = next_record(record);
-  }
+  } while (--count != 0);
 }
 
 static const uint16_t CRC16_A001_LE_LUT_L[] PROGMEM = {0x0000, 0xc0c1, 0xc181, 0x0140, 0xc301, 0x03c0, 0x0280, 0xc241,
