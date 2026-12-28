@@ -119,6 +119,7 @@ class RingBuffer {
   /// Frame size in bytes that partial writes keep whole (default 1, any byte). Audio writers count what a
   /// partial write returns in whole frames, so a cut frame drifts their timing.
   void set_write_alignment(uint8_t bytes) { this->write_alignment_ = bytes; }
+  uint8_t get_write_alignment() const { return this->write_alignment_; }
 
   static std::unique_ptr<RingBuffer> create(size_t len, MemoryPreference preference = MemoryPreference::EXTERNAL_FIRST);
 

@@ -254,7 +254,9 @@ esp_err_t SourceSpeaker::start_() {
       (this->audio_stream_info_.ms_to_bytes(this->buffer_duration_ms_) / bytes_per_frame) * bytes_per_frame;
   if (this->audio_source_ == nullptr) {
     std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->ring_buffer_.lock();
-    if (temp_ring_buffer == nullptr) {
+    // A writer still blocked in play() keeps the old buffer alive; a new frame size needs a new buffer because the
+    // alignment of a buffer another task can write to must not change.
+    if (temp_ring_buffer == nullptr || temp_ring_buffer->get_write_alignment() != bytes_per_frame) {
       temp_ring_buffer = ring_buffer::RingBuffer::create(ring_buffer_size);
       if (temp_ring_buffer != nullptr)
         temp_ring_buffer->set_write_alignment(static_cast<uint8_t>(bytes_per_frame));
