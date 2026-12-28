@@ -60,6 +60,11 @@ class LibreTinyUARTComponent final : public UARTComponent, public Component {
     return this->is_failed();
   }
 
+#ifdef USE_LIBRETINY_VARIANT_RTL8710B
+  /// Turns RX back on after the core's configure(), which turns it off (also inside begin())
+  void enable_rx_();
+#endif
+
 #if defined(USE_UART_LOAD_SETTINGS) && (defined(USE_LN882X) || defined(USE_RTL87XX))
   /// Puts framing the core does not apply back to what the port runs (LN882x: 8N1; Realtek: 7 or 8 data bits),
   /// so the getters match the port

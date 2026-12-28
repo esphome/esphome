@@ -112,6 +112,9 @@ bool LibreTinyUARTComponent::open_hardware_port_([[maybe_unused]] pin_size_t tx_
 #else
   hardware->begin(this->baud_rate_, this->get_config());
 #endif
+#ifdef USE_LIBRETINY_VARIANT_RTL8710B
+  this->enable_rx_();
+#endif
 #if defined(USE_UART_LOAD_SETTINGS) && (defined(USE_LN882X) || defined(USE_RTL87XX))
   // Framing from the YAML or from a change made while a break held the port is not applied either
   this->keep_supported_framing_();
@@ -303,10 +306,30 @@ bool LibreTinyUARTComponent::set_tx_break(bool enable) {
 #endif
 
 // Kept last: a log call past line 255 needs a literal for its line number, which would grow every build
-#if defined(USE_UART_LOAD_SETTINGS) && defined(USE_LIBRETINY_VARIANT_RTL8710B)
-// The SDK's headers bring in CMSIS assembly clang cannot parse, so the line status register is read at its address:
+#ifdef USE_LIBRETINY_VARIANT_RTL8710B
+// The SDK's headers bring in CMSIS assembly clang cannot parse, so its UARTs are used at their addresses:
 // UART0, UART1 and the log UART, in LibreTiny's port order (as in its port/printf.c).
 static constexpr uintptr_t RTL8710B_UART_BASES[] = {0x40040000, 0x40040400, 0x40003000};
+
+// SDK functions in ROM (rtl8711b_uart.h), declared here for the same reason
+extern "C" __attribute__((long_call)) void UART_RxCmd(void *uart, uint32_t new_state);
+extern "C" __attribute__((long_call)) void UART_INTConfig(void *uart, uint32_t uart_it, uint32_t new_state);
+static constexpr uint32_t RTL8710B_ENABLE = 1;
+static constexpr uint32_t RTL8710B_UART_IER_ERBI = 1u << 0;  // received data available interrupt
+
+// The core's configure() resets the UART, which turns off RX and its interrupt that begin() turned on
+// (https://github.com/libretiny-eu/libretiny/issues/470): turn them back on the way begin() does.
+void LibreTinyUARTComponent::enable_rx_() {
+  if (this->rx_pin_ == nullptr)
+    return;
+  // NOLINTNEXTLINE(performance-no-int-to-ptr) - MMIO base
+  void *uart = reinterpret_cast<void *>(RTL8710B_UART_BASES[this->hardware_idx_]);
+  UART_RxCmd(uart, RTL8710B_ENABLE);
+  UART_INTConfig(uart, RTL8710B_UART_IER_ERBI, RTL8710B_ENABLE);
+}
+#endif
+
+#if defined(USE_UART_LOAD_SETTINGS) && defined(USE_LIBRETINY_VARIANT_RTL8710B)
 static constexpr uintptr_t RTL8710B_UART_LSR_OFFSET = 0x14;
 static constexpr uint32_t RTL8710B_UART_LSR_TEMT = 1u << 6;  // FIFO and shift register empty
 
@@ -419,6 +442,9 @@ void LibreTinyUARTComponent::load_settings(bool dump_config) {
 #else
   // Changes the settings in place, on the pins setup() chose
   hardware->configure(this->baud_rate_, this->get_config());
+#ifdef USE_LIBRETINY_VARIANT_RTL8710B
+  this->enable_rx_();
+#endif
 #endif
 #if defined(USE_LN882X) || defined(USE_RTL87XX)
   // After the change: the warning could run a log automation that closes the port
