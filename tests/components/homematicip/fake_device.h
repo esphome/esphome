@@ -385,12 +385,12 @@ class AccessPointTest : public ::testing::Test {
   void start_() { this->hub_->call(); }
   void run_(uint32_t ms, bool with_main_loop = true) {
     for (uint32_t i = 0; i < ms; i++) {
-      const LoopBlockingGuard guard{nullptr, nullptr, millis()};
-      delay(1);  // Another component can take that long before a frame arrives in the same pass of the main loop
+      delay(1);
       this->radio_.now = millis();
       this->radio_.step();
       for (FakeDevice *device : this->radio_.devices)
         device->loop(this->radio_.now);
+      const LoopBlockingGuard guard{nullptr, nullptr, millis()};  // As in the main loop, after the radio's one
       if (with_main_loop)
         this->hub_->loop();
     }

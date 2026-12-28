@@ -438,7 +438,7 @@ void HomematicIP::continue_exchange_(uint32_t now) {
 }
 
 void HomematicIP::loop() {
-  const uint32_t now = millis();  // Not the start of this pass, as a message may have arrived since
+  const uint32_t now = App.get_loop_component_start_time();
   if (!this->pairing_reply_.has_value()) {
     this->continue_exchange_(now);
   } else if (reached(now, this->pairing_reply_at_)) {
