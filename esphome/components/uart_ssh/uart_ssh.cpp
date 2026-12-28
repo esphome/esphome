@@ -646,7 +646,7 @@ void UartSsh::pump_uart_() {
     this->last_write_ms_ = App.get_loop_component_start_time();
   }
   // UART to SSH: what the stream buffer has no room for stays in the UART until it has. After the client's EOF the
-  // task takes no more; what is left is dropped once the session ends.
+  // task drops what arrives here, so this keeps reading and the sender never blocks.
   while (true) {
     size_t want =
         std::min({static_cast<size_t>(this->available()), xStreamBufferSpacesAvailable(this->from_uart_), sizeof(buf)});
@@ -683,6 +683,7 @@ void UartSsh::loop() {
   }
   bool done = this->task_done_.load(std::memory_order_acquire);
   if (!this->opened_ && this->session_open_.load(std::memory_order_acquire)) {
+    this->discard_uart_();  // What arrived since the last pass of the handshake is not the client's either.
     this->opened_ = true;
     ESP_LOGI(TAG, "Session opened for '%s' in %" PRIu32 "ms", this->user_, this->handshake_ms_);
 #ifdef USE_BINARY_SENSOR
