@@ -184,7 +184,7 @@ void Rfc2217Client::write_array(const uint8_t *data, size_t len) {
     this->send_tx_();
   }
   // A debug sequence may write to this UART, so the bytes are queued first. It sees them also when dropped.
-  this->debug_tx_(data, len);
+  this->debug_bytes_(uart::UART_DIRECTION_TX, data, len);
 }
 
 void Rfc2217Client::send_tx_() {
