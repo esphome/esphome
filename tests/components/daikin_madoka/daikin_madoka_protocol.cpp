@@ -370,6 +370,8 @@ TEST(DaikinMadokaSetpoint, DistinguishesUnsupportedProfilesFromMissingAndExpired
   const auto unsupported = SetpointConfig::from_reply(setpoint_reply(3, 0, 20, 24), heat, cool);
   EXPECT_TRUE(unsupported.is_unsupported(heat, cool));
   EXPECT_FALSE(unsupported.encode(std::nullopt, std::nullopt, heat, cool, true).has_value());
+  EXPECT_FALSE(unsupported.encode(21, std::nullopt, heat, cool).has_value());
+  EXPECT_FALSE(unsupported.encode(std::nullopt, 23, heat, cool).has_value());
   EXPECT_FALSE(SetpointConfig{}.is_unsupported(NAN, NAN));
   EXPECT_FALSE(SetpointConfig{}.is_unsupported(20, NAN));
   EXPECT_FALSE(read_profile(setpoint_reply(2, 0, 25, 20)).is_unsupported(25, 20));

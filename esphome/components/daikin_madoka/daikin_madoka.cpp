@@ -74,13 +74,17 @@ void DaikinMadoka::control(const ClimateCall &call) {
         setpoint_args = *encoded;
       } else {
         // The rejected target must neither start the unit nor prevent OFF or a fan change.
+        const bool unsupported =
+            this->setpoints_.is_unsupported(this->target_temperature_low, this->target_temperature_high);
         if (mode_opt && mode_opt != CLIMATE_MODE_OFF) {
-          if (this->setpoints_.is_unsupported(this->target_temperature_low, this->target_temperature_high)) {
+          if (unsupported) {
             ESP_LOGW(TAG, "Unsupported setpoint profile, skipping requested mode and power-on");
           } else {
             ESP_LOGW(TAG, "Invalid or stale target, skipping requested mode and power-on");
           }
           mode_opt.reset();
+        } else if (unsupported) {
+          ESP_LOGW(TAG, "Unsupported setpoint profile, ignoring target");
         } else {
           ESP_LOGW(TAG, "Invalid target or missing setpoint profile");
         }
