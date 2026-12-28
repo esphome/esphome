@@ -9,7 +9,7 @@ class BParasite final : public ble_device_base::ESPBTDeviceListener {
   SUB_SENSOR(battery_voltage)
   SUB_SENSOR(temperature)
   SUB_SENSOR(humidity)
-  SUB_SENSOR(soil_moisture)
+  SUB_SENSOR(moisture)
   SUB_SENSOR(illuminance)
 
  public:

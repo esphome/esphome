@@ -196,8 +196,7 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await sensor.register_sensor(var, config)
 
     if process_std_dev := config.get(CONF_PROCESS_STD_DEV):
@@ -229,5 +228,4 @@ async def to_code(config: ConfigType) -> None:
         else:
             cg.add(var.add_source(source))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_STD_DEV, var.set_std_dev_sensor)
+    await sensor.sub_sensors(config, hub=var)(CONF_STD_DEV)

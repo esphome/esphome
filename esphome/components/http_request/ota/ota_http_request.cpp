@@ -4,6 +4,7 @@
 
 #include "esphome/core/application.h"
 #include "esphome/core/defines.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
 #include "esphome/components/md5/md5.h"
@@ -84,7 +85,8 @@ void OtaHttpRequestComponent::cleanup_(ota::OTABackendPtr backend, const std::sh
 
 uint8_t OtaHttpRequestComponent::do_ota_() {
   uint8_t buf[OtaHttpRequestComponent::HTTP_RECV_BUFFER + 1];
-  uint32_t last_progress = 0;
+  static constexpr uint32_t PROGRESS_LOG_INTERVAL_MS = 1000;
+  RateLimiter<PROGRESS_LOG_INTERVAL_MS> progress_log;
   uint32_t update_start_time = millis();
   md5::MD5Digest md5_receive;
   char md5_receive_str[33];
@@ -173,9 +175,7 @@ uint8_t OtaHttpRequestComponent::do_ota_() {
       }
     }
 
-    uint32_t now = millis();
-    if ((now - last_progress > 1000) or (container->get_bytes_read() == container->content_length)) {
-      last_progress = now;
+    if (progress_log.allow(millis()) || container->get_bytes_read() == container->content_length) {
       float percentage = container->get_bytes_read() * 100.0f / container->content_length;
       ESP_LOGD(TAG, "Progress: %0.1f%%", percentage);
 #ifdef USE_OTA_STATE_LISTENER

@@ -20,6 +20,16 @@ CONF_LD2450_ID = "ld2450_id"
 CONF_LINK_TIMEOUT = "link_timeout"
 CONF_POLYGON_ZONE_ID = "polygon_zone_id"
 CONF_POLYGON_ZONES = "polygon_zones"
+CONF_XY = "xy"
+
+TARGET_KEYS = cv.numbered_keys("target_{}", 3)
+ZONE_KEYS = cv.numbered_keys("zone_{}", 3)
+
+
+def uses_target_xy(config: ConfigType) -> bool:
+    """Whether an ld2450 text_sensor config has an xy sensor on any target."""
+    return any(CONF_XY in config.get(target, {}) for target in TARGET_KEYS)
+
 
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
@@ -28,12 +38,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_THROTTLE): cv.invalid(
                 f"{CONF_THROTTLE} has been removed; use per-sensor filters, instead"
             ),
-            cv.Optional(CONF_LINK_TIMEOUT, default="5s"): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(
-                    min=cv.TimePeriod(seconds=1),
-                    max=cv.TimePeriod(hours=1),
-                ),
+            cv.Optional(CONF_LINK_TIMEOUT, default="5s"): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="1s", max="1h"
             ),
             cv.Optional(CONF_ON_DATA): automation.validate_automation({}),
         }

@@ -1,14 +1,31 @@
 #include "bmi270.h"
 #include "bmi270_config.h"
+#include "bmi270_legacy_config.h"
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/progmem.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace esphome::bmi270 {
 
 #ifdef USE_BMI270_BMM150
 using namespace bmm150;  // NOLINT - sole consumer of the BMM150 aux-device definitions
+#endif
+
+#ifdef USE_BMI270_STANDARD_CONFIG
+const BMI270ConfigVariant BMI270_STANDARD_VARIANT PROGMEM{
+    .file = BMI270_STANDARD_CONFIG_FILE,
+    .size = sizeof(BMI270_STANDARD_CONFIG_FILE),
+};
+#endif
+#ifdef USE_BMI270_LEGACY_CONFIG
+const BMI270ConfigVariant BMI270_LEGACY_VARIANT PROGMEM{
+    .file = BMI270_LEGACY_CONFIG_FILE,
+    .size = sizeof(BMI270_LEGACY_CONFIG_FILE),
+};
 #endif
 
 ESPHOME_LOG_TAG(TAG, "bmi270");
@@ -22,7 +39,7 @@ static constexpr size_t MAX_I2C_BUFFER_SIZE = 32;
 static constexpr size_t MAX_I2C_BUFFER_SIZE = 256;
 #endif
 
-bool BMI270Component::load_config_file_() {
+bool BMI270Component::load_config_file_(const BMI270ConfigVariant &variant) {
   // The config port is only reachable with advanced power save off
   if (!this->write_byte(BMI270_REG_PWR_CONF, BMI270_PWR_CONF_ADV_POWER_SAVE_OFF))
     return false;
@@ -30,7 +47,9 @@ bool BMI270Component::load_config_file_() {
   if (!this->write_byte(BMI270_REG_INIT_CTRL, BMI270_INIT_CTRL_LOAD_START))
     return false;
 
-  constexpr size_t cfg_len = sizeof(BMI270_CONFIG_FILE);
+  const uint8_t *config_file = variant.file;
+  const size_t cfg_len = variant.size;
+
   // The register byte goes first, so each burst is copied once and sent with write()
   uint8_t buf[1 + MAX_I2C_BUFFER_SIZE];
   buf[0] = BMI270_REG_INIT_DATA;
@@ -43,7 +62,7 @@ bool BMI270Component::load_config_file_() {
       return false;
 
     size_t burst = clamp_at_most(cfg_len - index, MAX_I2C_BUFFER_SIZE);
-    progmem_memcpy(buf + 1, BMI270_CONFIG_FILE + index, burst);
+    progmem_memcpy(buf + 1, config_file + index, burst);
     if (this->write(buf, burst + 1) != i2c::ERROR_OK)
       return false;
 
@@ -75,7 +94,9 @@ void BMI270Component::setup() {
     return;
   delay(20);
 
-  if (!this->setup_check(this->load_config_file_(), LOG_STR("Config file upload failed")))
+  const auto &settings = progmem_load(this->settings_);
+  const auto &variant = progmem_load(settings.variant);
+  if (!this->setup_check(this->load_config_file_(variant), LOG_STR("Config file upload failed")))
     return;
 
   // Normal filter bandwidth; performance mode for the accelerometer, noise and filter performance for the gyroscope
@@ -83,17 +104,18 @@ void BMI270Component::setup() {
       this->accel_odr_ | (BMI270_CONF_BWP_NORMAL << BMI270_CONF_BWP_SHIFT) | BMI270_ACC_CONF_PERF_MODE;
   const uint8_t gyr_conf = this->gyro_odr_ | (BMI270_CONF_BWP_NORMAL << BMI270_CONF_BWP_SHIFT) |
                            BMI270_GYR_CONF_NOISE_PERF | BMI270_GYR_CONF_FILTER_PERF;
+  uint8_t pwr_ctrl = BMI270_PWR_CTRL_ACC_EN | BMI270_PWR_CTRL_GYR_EN;
+#ifdef USE_MOTION_TEMPERATURE_PUBLISHER
+  if (this->temperature_publisher_ != nullptr)
+    pwr_ctrl |= BMI270_PWR_CTRL_TEMP_EN;
+#endif
   if (!this->setup_check(this->write_byte(BMI270_REG_ACC_CONF, acc_conf) &&
                          this->write_byte(BMI270_REG_ACC_RANGE, this->accel_range_) &&
                          this->write_byte(BMI270_REG_GYR_CONF, gyr_conf) &&
                          this->write_byte(BMI270_REG_GYR_RANGE, this->gyro_range_) &&
-                         this->write_byte(BMI270_REG_PWR_CTRL, BMI270_PWR_CTRL_IMU)))
+                         this->write_byte(BMI270_REG_PWR_CTRL, pwr_ctrl)))
     return;
   delay(5);
-
-  // Advanced power save stays off; FIFO self-wakeup on
-  if (!this->setup_check(this->write_byte(BMI270_REG_PWR_CONF, BMI270_PWR_CONF_FIFO_SELF_WAKEUP)))
-    return;
 
 #ifdef USE_BMI270_BMM150
   // A missing magnetometer only disables magnetometer reporting
@@ -105,6 +127,34 @@ void BMI270Component::setup() {
     }
   }
 #endif
+
+  // The features only start once the accelerometer is on; advanced power save goes last,
+  // so the feature writes run with it off
+  if (!this->setup_check(this->setup_features_(settings) && this->write_byte(BMI270_REG_PWR_CONF, settings.pwr_conf)))
+    return;
+}
+
+bool BMI270Component::setup_features_(const BMI270Settings &settings) {
+  uint8_t page = 0;  // No feature is on page 0, so the first row sets FEAT_PAGE
+  for (uint8_t i = 0; i < settings.feature_row_count; i++) {
+    const auto &row = progmem_load(&settings.feature_rows[i]);
+    if (row.page != page) {
+      if (!this->write_byte(BMI270_REG_FEAT_PAGE, row.page))
+        return false;
+      page = row.page;
+    }
+    if (!this->write_byte_16_le(row.reg, row.word))
+      return false;
+  }
+
+  // Feature interrupts to INT_STATUS_0 and the pins. The soft reset leaves these registers, and
+  // INT_MAP_DATA with the data ready interrupts, at zero, so only the ones set need a write.
+  for (uint8_t i = 0; i < 2; i++) {
+    if ((settings.int_map[i] != 0 && !this->write_byte(BMI270_REG_INT1_MAP_FEAT + i, settings.int_map[i])) ||
+        (settings.io_ctrl[i] != 0 && !this->write_byte(BMI270_REG_INT1_IO_CTRL + i, settings.io_ctrl[i])))
+      return false;
+  }
+  return true;
 }
 
 #ifdef USE_BMI270_BMM150
@@ -173,7 +223,7 @@ const LogString *BMI270Component::setup_magnetometer_() {
   if (!(this->write_byte(BMI270_REG_AUX_IF_CONF, BMI270_AUX_IF_CONF_FCU_WRITE_EN | BMI270_AUX_IF_CONF_MAN_RD_BURST_8 |
                                                      BMI270_AUX_IF_CONF_RD_BURST_8) &&
         this->write_byte(BMI270_REG_AUX_RD_ADDR, BMM150_REG_DATA_X_LSB) &&
-        this->write_byte(BMI270_REG_PWR_CTRL, BMI270_PWR_CTRL_IMU | BMI270_PWR_CTRL_AUX_EN)))
+        this->update_register(BMI270_REG_PWR_CTRL, BMI270_PWR_CTRL_AUX_EN, BMI270_PWR_CTRL_AUX_EN)))
     return LOG_STR("auto-burst mode");
   return nullptr;
 }
@@ -266,7 +316,59 @@ bool BMI270Component::update_data(motion::MotionData &data) {
     this->magnetometer_publisher_(mag_data);
   }
 #endif
+#if defined(USE_BMI270_FEATURE_STATUS) || (defined(USE_MOTION_TAP) && defined(USE_BMI270_LEGACY_CONFIG))
+  static constexpr uint8_t INT_STATUS_0_OFFS = BMI270_REG_INT_STATUS_0 - BMI270_REG_DATA_8;
+  static constexpr uint8_t FEAT_ACT_OFFS = BMI270_REG_FEAT_ACT - BMI270_REG_DATA_8;
+  const uint8_t status = raw_data[INT_STATUS_0_OFFS];
+  const uint8_t activity = raw_data[FEAT_ACT_OFFS];
+#endif
+#ifdef USE_BMI270_FEATURE_STATUS
+  if (this->feature_status_publisher_ != nullptr)
+    this->feature_status_publisher_(status, activity);
+#endif
+#if defined(USE_MOTION_TAP) && defined(USE_BMI270_LEGACY_CONFIG)
+  // On a sensor with the standard file this bit is the wrist wear feature, which stays off
+  if ((status & BMI270_INT_STATUS_TAP) != 0)
+    this->report_taps_(activity);
+#endif
   return true;
 }
+
+#if defined(USE_MOTION_TAP) && defined(USE_BMI270_LEGACY_CONFIG)
+void BMI270Component::report_taps_(uint8_t activity) {
+  // The chip does not report the side of a tap
+  const uint8_t axis = progmem_read_byte(&this->settings_->tap_axis);
+  if ((activity & BMI270_SINGLE_TAP) != 0)
+    this->report_tap_(axis, false);
+  if ((activity & BMI270_DOUBLE_TAP) != 0)
+    this->report_double_tap_(axis, false);
+  if ((activity & BMI270_TRIPLE_TAP) != 0)
+    this->report_triple_tap_(axis, false);
+}
+
+void BMI270Component::set_tap_threshold(float threshold_g) {
+  // Before setup() the settings already hold the configured threshold
+  if (!this->is_ready())
+    return;
+  // Clamped as a float, since a large value would overflow an integer first; fmax turns NaN into 0
+  const float requested = std::round(threshold_g * BMI270_TAP_STEPS_PER_G);
+  const float clamped = std::fmin(std::fmax(requested, 0.0f), static_cast<float>(BMI270_TAP_THRESHOLD_MAX));
+  const auto steps = static_cast<uint16_t>(clamped);
+  if (requested != clamped) {
+    ESP_LOGW(TAG, "Tap threshold %.3fg is out of range, using %u steps", threshold_g, steps);
+  }
+  const uint8_t pwr_conf = progmem_read_byte(&this->settings_->pwr_conf);
+  // Feature registers are written with advanced power save off, as in setup()
+  bool ok = this->write_byte(BMI270_REG_PWR_CONF, pwr_conf & ~BMI270_PWR_CONF_ADV_POWER_SAVE);
+  delay(1);
+  ok = ok && this->write_byte(BMI270_REG_FEAT_PAGE, BMI270_TAP_2_PAGE) &&
+       this->write_byte_16_le(BMI270_REG_TAP_2, steps);
+  // Restore power save even when the threshold write failed
+  ok = this->write_byte(BMI270_REG_PWR_CONF, pwr_conf) && ok;
+  if (!this->status_comm_result(ok, LOG_STR("Failed to set tap threshold")))
+    return;
+  ESP_LOGD(TAG, "Tap threshold set to %u steps", steps);
+}
+#endif
 
 }  // namespace esphome::bmi270

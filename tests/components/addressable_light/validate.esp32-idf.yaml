@@ -1,0 +1,9 @@
+substitutions:
+  pin: GPIO2
+
+packages:
+  addressable_light: !include common.yaml
+
+display:
+  - id: !extend addressable_light_display
+    update_interval: never

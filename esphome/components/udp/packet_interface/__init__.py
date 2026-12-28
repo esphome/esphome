@@ -76,7 +76,7 @@ def _udp_config(full_config: ConfigType, config: ConfigType) -> ConfigType:
     )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     if (peer := _peer(_udp_config(fv.full_config.get(), config), config)) is None:
         check_broadcast_link(config)
     elif CONF_ADDRESSING in config:
@@ -85,7 +85,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
             f"'{CONF_ADDRESSING}' is only for broadcast or multicast",
             path=[CONF_ADDRESSING],
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

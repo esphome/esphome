@@ -44,11 +44,9 @@ static constexpr size_t MAX_RECORD_SIZE = TAG_SIZE + WORD_SIZE;
 static constexpr size_t SECTION_HEADER_SIZE = 3;
 static constexpr size_t MAX_STRING_LENGTH = 255;
 static constexpr uint32_t DEFAULT_UPDATE_INTERVAL_MS = 15000;
-static constexpr uint32_t REQUEST_INTERVAL_MS = 5000;
 static constexpr uint32_t RETRY_DELAY_MS = 1000;
 static constexpr uint32_t RETRY_TIMER_ID = 0;
 static constexpr uint32_t TIMEOUT_CHECK_INTERVAL_MS = 1000;
-static constexpr uint32_t WARNING_INTERVAL_MS = 60000;
 // How long the interface may refuse every packet before it is reported
 static constexpr uint32_t REFUSED_WARNING_MS = 60000;
 
@@ -632,7 +630,7 @@ void EntityTransport::receive_data_(std::span<const uint8_t> packet, uint32_t di
 
 void EntityTransport::request_dictionary_(uint32_t dictionary_id) {
   uint32_t now = App.get_loop_component_start_time();
-  if (this->request_sent_ && now - this->last_request_ms_ < REQUEST_INTERVAL_MS)
+  if (!this->dictionary_request_.ready(now))
     return;
   uint8_t packet[HEADER_SIZE] = {PACKET_REQUEST};
   put_uint32(packet + 1, dictionary_id);
@@ -641,21 +639,13 @@ void EntityTransport::request_dictionary_(uint32_t dictionary_id) {
     ESP_LOGV(TAG, "Request for dictionary %08" PRIX32 " not accepted", dictionary_id);
     return;
   }
-  this->request_sent_ = true;
-  this->last_request_ms_ = now;
+  this->dictionary_request_.mark(now);
   ESP_LOGD(TAG, "Requested dictionary %08" PRIX32, dictionary_id);
 }
 
 // Dropped packets point to a device with other firmware or a fault, and may arrive steadily, so warn only now and then
 bool EntityTransport::warning_due_(DropReason reason) {
-  uint32_t now = App.get_loop_component_start_time();
-  auto index = static_cast<uint8_t>(reason);
-  uint8_t bit = 1 << index;
-  if ((this->warned_ & bit) != 0 && now - this->last_warning_ms_[index] < WARNING_INTERVAL_MS)
-    return false;
-  this->warned_ |= bit;
-  this->last_warning_ms_[index] = now;
-  return true;
+  return this->drop_warnings_[static_cast<uint8_t>(reason)].allow(App.get_loop_component_start_time());
 }
 
 // A newly connected or restarted peer needs the dictionary and every state; while it is lost, its entities have no

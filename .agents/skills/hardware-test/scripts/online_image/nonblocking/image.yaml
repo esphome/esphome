@@ -1,0 +1,27 @@
+# One online_image entity img_${i}; OIS/OIF/OIE lines carry the (0,0) pixel and the loop gap for oidrive.py.
+image:
+  - platform: online_image
+    id: img_${i}
+    url: ${url_base}/c0.png
+    format: PNG
+    type: RGB565
+    buffer_size: 4096
+    update_interval: ${interval}
+    on_download_started:
+      - lambda: 'ESP_LOGI("oi", "OIS ${i}");'
+    on_download_finished:
+      # a blocking update() calls these before the sampler runs again, so count the time since its last sample
+      - lambda: |-
+          Color c = id(img_${i}).get_pixel(0, 0);
+          uint32_t g = id(gap), d = millis() - id(gap_at);
+          if (id(gap_at) != 0 && d > g) g = d;
+          ESP_LOGI("oi", "OIF ${i} cached=%d px=%02x%02x%02x gap=%u", (int) cached, c.r, c.g, c.b, (unsigned) g);
+          id(gap) = 0;
+          id(gap_at) = millis();
+    on_error:
+      - lambda: |-
+          uint32_t g = id(gap), d = millis() - id(gap_at);
+          if (id(gap_at) != 0 && d > g) g = d;
+          ESP_LOGI("oi", "OIE ${i} gap=%u", (unsigned) g);
+          id(gap) = 0;
+          id(gap_at) = millis();

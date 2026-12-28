@@ -437,12 +437,13 @@ async def test_host_ota_deflate(
             await dev.ota(None, None, "fallback to TCP failed")
         assert used == [False], "blocked UDP did not fall back to TCP"
 
-        # A device error mid upload surfaces at once, not as a 160 s timeout
+        # A device error mid upload surfaces at once, not as a 160 s timeout; the
+        # unknown error it sends over UDP gets one retry over TCP, which fails too
         with _udp_mode(monkeypatch) as used, monkeypatch.context() as m:
             m.setattr(zlib, "compress", _corrupt_compress)
             async with asyncio.timeout(30):
                 await dev.refused_ota(None, None, "corrupt stream over UDP accepted")
-        assert used == [True]
+        assert used == [True, False]
 
 
 @pytest.mark.asyncio

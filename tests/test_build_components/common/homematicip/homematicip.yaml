@@ -1,0 +1,7 @@
+# Builds the message formats on their own, without a radio. The source path is relative to the build directory
+# (tests/test_build_components/build/).
+external_components:
+  - source: ../common/homematicip/components
+    components: [homematicip_test]
+
+homematicip_test:

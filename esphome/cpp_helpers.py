@@ -22,6 +22,7 @@ from esphome.core import (
 )
 from esphome.coroutine import FakeAwaitable
 from esphome.cpp_generator import (
+    AFTER_ALL_JOBS,
     AssignmentExpression,
     BinOpExpression,
     HexIntLiteral,
@@ -31,14 +32,22 @@ from esphome.cpp_generator import (
     add,
     add_define,
     add_global,
+    define_function,
     get_variable,
     new_Pvariable,
+    progmem_lookup_table,
+    register_indexed_string,
     statement,
     static_function,
 )
 from esphome.cpp_types import App
-from esphome.helpers import cpp_string_escape
-from esphome.types import ConfigFragmentType, ConfigType, Expression, TemplateArgsType
+from esphome.types import (
+    ConfigFragmentType,
+    ConfigType,
+    Expression,
+    SafeExpType,
+    TemplateArgsType,
+)
 from esphome.util import Registry, RegistryEntry
 
 if TYPE_CHECKING:
@@ -70,17 +79,14 @@ _get_source_pool = core_data_accessor(_COMPONENT_SOURCE_DOMAIN, ComponentSourceP
 
 _REGISTERED_COMPONENTS_DOMAIN = "registered_components"
 
-# Below every finite priority, so the job runs only once every other job,
-# including FINAL ones and to_code tasks pushed down by waiting, is done.
-_AFTER_ALL_JOBS = float("-inf")
-
 
 @dataclass
 class _RegisteredComponents:
-    """C++ type of each register_component() call, which sizes App.components_
-    and App.looping_components_."""
+    """The id of each register_component() call, which sizes App.components_ and
+    App.looping_components_; its type is read when the counts are emitted, after any
+    LatePvariable.define()."""
 
-    types: list[str] = field(default_factory=list)
+    ids: list[ID] = field(default_factory=list)
     emitted: bool = False
 
 
@@ -89,18 +95,18 @@ _get_registered_components = core_data_accessor(
 )
 
 
-@coroutine_with_priority(_AFTER_ALL_JOBS)
+@coroutine_with_priority(AFTER_ALL_JOBS)
 async def add_component_counts() -> None:
     """Emit ESPHOME_COMPONENT_COUNT and ESPHOME_LOOPING_COMPONENT_COUNT from the
     components actually registered; declared but unregistered ids take no slot."""
     registered = _get_registered_components()
     registered.emitted = True
-    add_define("ESPHOME_COMPONENT_COUNT", len(registered.types))
+    add_define("ESPHOME_COMPONENT_COUNT", len(registered.ids))
     # Exact looping count, summed per type at C++ compile time. HasLoopOverride<T>
     # handles an ambiguous &T::loop from multiple inheritance.
     terms = [
         f"({count} * HasLoopOverride<{cpp_type}>::value)"
-        for cpp_type, count in Counter(registered.types).items()
+        for cpp_type, count in Counter(str(id_.type) for id_ in registered.ids).items()
     ] or ["0"]
     constexpr_expr = " + \\\n  ".join(terms)
     add_global(
@@ -128,66 +134,45 @@ def _ensure_source_table_registered() -> None:
     CORE.add_job(_generate_component_source_table)
 
 
+def _warn_too_many_sources(name: str) -> int:
+    if not CORE.testing_mode:
+        _LOGGER.warning(
+            "Too many unique component source names (max %d), "
+            "'%s' will show as '<unknown>'",
+            _MAX_COMPONENT_SOURCES,
+            name,
+        )
+    return 0
+
+
 def register_component_source(name: str) -> int:
     """Register a component source name and return its 1-based index.
 
     Deduplicates: multiple components from the same source share one index.
     """
-    if not name:
-        return 0
-    pool = _get_source_pool()
-    if name in pool.sources:
-        return pool.sources[name]
-    idx = len(pool.sources) + 1
-    if idx > _MAX_COMPONENT_SOURCES:
-        if not CORE.testing_mode:
-            _LOGGER.warning(
-                "Too many unique component source names (max %d), "
-                "'%s' will show as '<unknown>'",
-                _MAX_COMPONENT_SOURCES,
-                name,
-            )
-        return 0
-    pool.sources[name] = idx
-    _ensure_source_table_registered()
+    if idx := register_indexed_string(
+        name,
+        _get_source_pool().sources,
+        _MAX_COMPONENT_SOURCES,
+        "component source",
+        overflow=_warn_too_many_sources,
+    ):
+        _ensure_source_table_registered()
     return idx
 
 
 def _generate_source_table_code(
-    table_var: str,
-    lookup_fn: str,
-    strings: dict[str, int],
+    table_var: str, lookup_fn: str, strings: dict[str, int]
 ) -> str:
-    """Generate C++ PROGMEM table + LogString* lookup for component sources.
-
-    Same pattern as entity_helpers._generate_category_code but returns
-    const LogString* instead of const char* (needed for LOG_STR_ARG).
-    """
-    if not strings:
-        return ""
-
-    sorted_strings = sorted(strings.items(), key=lambda x: x[1])
-    count = len(sorted_strings)
-
-    # Emit individual PROGMEM char arrays so string data lives in flash on ESP8266
-    lines: list[str] = []
-    var_names: list[str] = []
-    for i, (s, _) in enumerate(sorted_strings):
-        var_name = f"{table_var}_STR_{i}"
-        var_names.append(var_name)
-        lines.append(
-            f"static const char {var_name}[] PROGMEM = {cpp_string_escape(s)};"
-        )
-
-    entries = ", ".join(var_names)
-    lines.append(f"static const char *const {table_var}[] PROGMEM = {{{entries}}};")
-    lines.append(f"const LogString *{lookup_fn}(uint8_t index) {{")
-    cond = "index == 0" if count >= 255 else f"index == 0 || index > {count}"
-    lines.append(f'  if ({cond}) return LOG_STR("<unknown>");')
-    lines.append("  return reinterpret_cast<const LogString *>(")
-    lines.append(f"    progmem_read_ptr(&{table_var}[index - 1]));")
-    lines.append("}")
-    return "\n".join(lines) + "\n"
+    """C++ PROGMEM table + ``const LogString *`` lookup (for LOG_STR_ARG) of component sources."""
+    return progmem_lookup_table(
+        table_var,
+        lookup_fn,
+        strings,
+        return_type="const LogString *",
+        fallback='LOG_STR("<unknown>")',
+        progmem_strings=True,
+    )
 
 
 @coroutine_with_priority(CoroPriority.FINAL)
@@ -351,6 +336,10 @@ class HubFunction:
     ``add`` in ``to_code`` and passed to the ``set_<name>_publisher()`` that ``HUB_PUBLISHER`` declares.
     A hub without items keeps ``nullptr``. ``void`` items are statements or expressions; ``bool`` items
     are expressions that all run (no short-circuit), and the function returns whether any was true.
+
+    ``direct`` names a function the hub's header declares in its namespace (``my_ns.publish_status``);
+    the items become its body and the hub calls it under ``define``. Only one hub may exist. Name
+    entities with ``parent_ref``: names of the namespace hide plain ids.
     """
 
     def __init__(
@@ -360,14 +349,18 @@ class HubFunction:
         parameters: TemplateArgsType,
         *,
         define: str | None = None,
+        direct: MockObj | None = None,
     ) -> None:
         if str(return_type) not in ("void", "bool"):
             raise ValueError(f"HubFunction '{name}' returns void or bool")
+        if direct is not None and define is None:
+            raise ValueError(f"HubFunction '{name}': direct needs a define")
         self._name = name
         self._return_type = return_type
         self._returns_bool = str(return_type) == "bool"
         self._parameters = [(type_, _arg(arg)) for type_, arg in parameters]
         self._define = define
+        self._direct = direct
 
         @coroutine_with_priority(CoroPriority.FINAL)
         async def emit_job() -> None:
@@ -410,6 +403,23 @@ class HubFunction:
             RawStatement(f"return {any_};"),
         ]
 
+    def _check_only_hub(self, hub: str) -> None:
+        """A second hub, even one without items, would publish to this one's children."""
+        if (hub_id := CORE.variable_ids.get(hub)) is None:
+            return
+        # Without template arguments, which may differ between hubs of one class
+        type_ = str(hub_id.type).partition("<")[0]
+        hubs = [
+            name
+            for name, id_ in CORE.variable_ids.items()
+            if str(id_.type).partition("<")[0] == type_
+        ]
+        if len(hubs) > 1:
+            raise ValueError(
+                f"HubFunction '{self._name}': {self._direct} serves one hub, but the "
+                f"configuration has {', '.join(hubs)}"
+            )
+
     def _emit(self) -> None:
         state = self._state()
         state.emitted = True
@@ -417,14 +427,17 @@ class HubFunction:
             add_define(self._define)
         names = _hub_function_data().names
         for hub, items in state.hubs.values():
-            name = f"esphome__{hub}__{self._name}_fn"
+            name = str(self._direct or f"esphome__{hub}__{self._name}_fn")
             if name in names:
                 raise ValueError(f"HubFunction: two functions named {name}")
             names.add(name)
-            fn = static_function(
-                name, self._return_type, self._parameters, self._body(items)
-            )
-            add(getattr(hub, f"set_{self._name}_publisher")(fn))
+            body = self._body(items)
+            if self._direct is not None:
+                self._check_only_hub(str(hub))
+                define_function(name, self._return_type, self._parameters, body)
+            else:
+                fn = static_function(name, self._return_type, self._parameters, body)
+                add(getattr(hub, f"set_{self._name}_publisher")(fn))
 
     async def publish_children(
         self,
@@ -589,23 +602,31 @@ async def register_component(var, config):
     else:
         add(App.register_component_(var))
 
-    registered.types.append(str(var.base.type))
+    registered.ids.append(var.base)
 
+    return var
+
+
+async def new_component(
+    config: ConfigType, *args: SafeExpType, id_key: str = CONF_ID
+) -> MockObj:
+    """Create the component declared by ``config[id_key]`` and register it; extra args go to the constructor."""
+    var = new_Pvariable(config[id_key], *args)
+    await register_component(var, config)
     return var
 
 
 async def new_bus_component(
     register_device: Callable[[MockObj, ConfigType], Awaitable[None]],
     config: ConfigType,
-    *args: Any,
+    *args: SafeExpType,
 ) -> MockObj:
     """Create a component, register it and attach it to its bus.
 
     Extra args go to the constructor. Bus wrappers must be plain functions
     returning this coroutine, so the component source stays their caller.
     """
-    var = new_Pvariable(config[CONF_ID], *args)
-    await register_component(var, config)
+    var = await new_component(config, *args)
     await register_device(var, config)
     return var
 

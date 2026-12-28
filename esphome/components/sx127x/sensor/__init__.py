@@ -52,9 +52,8 @@ CONFIG_SCHEMA = cv.All(
             cv.GenerateID(): cv.declare_id(SX127xSensor),
             cv.GenerateID(CONF_SX127X_ID): cv.use_id(SX127x),
             # Sampled from loop(), so not more often than the main loop runs
-            cv.Optional(CONF_SAMPLE_INTERVAL, default="100ms"): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(min=cv.TimePeriod(milliseconds=20)),
+            cv.Optional(CONF_SAMPLE_INTERVAL, default="100ms"): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="20ms"
             ),
             cv.Required(CONF_NOISE_FLOOR): sensor.sensor_schema(
                 unit_of_measurement=UNIT_DECIBEL_MILLIWATT,
@@ -70,12 +69,11 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(
-        config[CONF_ID],
+    var = await cg.new_component(
+        config,
         await sensor.new_sensor(config[CONF_NOISE_FLOOR]),
         config[CONF_SAMPLE_INTERVAL].total_milliseconds,
     )
-    await cg.register_component(var, config)
     await cg.register_parented(var, config[CONF_SX127X_ID])
     count = min(MAX_SAMPLES, _intervals(config) + 1)
     cg.add(var.set_sample_storage(cg.static_storage(config[CONF_ID], cg.int16, count)))

@@ -1,9 +1,11 @@
+import esphome.codegen as cg
 from esphome.components import select
 import esphome.config_validation as cv
-from esphome.const import ENTITY_CATEGORY_CONFIG
+from esphome.const import ENTITY_CATEGORY_CONFIG, CONF_ADDRESS, CONF_MODE
 from esphome.types import ConfigType
 
 from .. import (
+    BOX_NODE,
     CONF_DUCO_ID,
     DUCO_COMPONENT_SCHEMA,
     DucoDevice,
@@ -40,13 +42,18 @@ CONF_ADAPTIVE_BYPASS = "adaptive_bypass"
 BYPASS_OPTIONS = ["AUTO", "OPEN", "CLOSED"]
 ADAPTIVE_BYPASS_OPTIONS = ["ON", "OFF"]
 
-MODE_SCHEMA = select.select_schema(DucoSelect).extend(cv.polling_component_schema("3s"))
+MODE_SCHEMA = (
+    select.select_schema(DucoSelect)
+    .extend({cv.Optional(CONF_ADDRESS, default=BOX_NODE): cv.int_range(1, 68)})
+    .extend(cv.polling_component_schema("3s"))
+)
 
 CONFIG_SCHEMA = cv.Any(
     MODE_SCHEMA.extend(DUCO_COMPONENT_SCHEMA),
     cv.All(
         DUCO_COMPONENT_SCHEMA.extend(
             {
+                cv.Optional(CONF_MODE): cv.ensure_list(MODE_SCHEMA),
                 cv.Optional(CONF_BYPASS): select.select_schema(
                     DucoParameterSelect, entity_category=ENTITY_CATEGORY_CONFIG
                 ).extend(cv.polling_component_schema("60s")),
@@ -55,7 +62,9 @@ CONFIG_SCHEMA = cv.Any(
                 ).extend(cv.polling_component_schema("60s")),
             }
         ),
-        cv.has_at_least_one_key(CONF_BYPASS, CONF_ADAPTIVE_BYPASS),
+        cv.has_at_least_one_key(
+            CONF_MODE, CONF_BYPASS, CONF_ADAPTIVE_BYPASS
+        ),
     ),
 )
 
@@ -66,13 +75,26 @@ async def to_code(config: ConfigType) -> None:
             bypass_config, 0x10, options=BYPASS_OPTIONS, fixed_options=True
         )
         await register_duco_device(var, bypass_config, config[CONF_DUCO_ID])
+
     if (adaptive_config := config.get(CONF_ADAPTIVE_BYPASS)) is not None:
         var = await select.new_select(
-            adaptive_config, 0x11, options=ADAPTIVE_BYPASS_OPTIONS, fixed_options=True
+            adaptive_config,
+            0x11,
+            options=ADAPTIVE_BYPASS_OPTIONS,
+            fixed_options=True,
         )
         await register_duco_device(var, adaptive_config, config[CONF_DUCO_ID])
-    if CONF_BYPASS not in config and CONF_ADAPTIVE_BYPASS not in config:
+
+    if CONF_MODE in config:
+        mode_configs = config[CONF_MODE]
+    elif CONF_BYPASS not in config and CONF_ADAPTIVE_BYPASS not in config:
+        mode_configs = [config]
+    else:
+        mode_configs = []
+
+    for entity_config in mode_configs:
         var = await select.new_select(
-            config, options=DUCO_MODE_OPTIONS, fixed_options=True
+            entity_config, options=DUCO_MODE_OPTIONS, fixed_options=True
         )
-        await register_duco_device(var, config, config[CONF_DUCO_ID])
+        cg.add(var.set_address(entity_config[CONF_ADDRESS]))
+        await register_duco_device(var, entity_config, config[CONF_DUCO_ID])

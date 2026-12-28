@@ -20,7 +20,7 @@ void ATM90E26Component::update() {
   PUBLISH_STATE(this->power_factor_sensor_, this->get_power_factor_());
   PUBLISH_STATE(this->forward_active_energy_sensor_, this->get_forward_active_energy_());
   PUBLISH_STATE(this->reverse_active_energy_sensor_, this->get_reverse_active_energy_());
-  PUBLISH_STATE(this->freq_sensor_, this->get_frequency_());
+  PUBLISH_STATE(this->frequency_sensor_, this->get_frequency_());
   this->status_clear_warning();
 }
 
@@ -125,7 +125,7 @@ void ATM90E26Component::dump_config() {
   LOG_SENSOR("  ", "PF A", this->power_factor_sensor_);
   LOG_SENSOR("  ", "Active Forward Energy A", this->forward_active_energy_sensor_);
   LOG_SENSOR("  ", "Active Reverse Energy A", this->reverse_active_energy_sensor_);
-  LOG_SENSOR("  ", "Frequency", this->freq_sensor_);
+  LOG_SENSOR("  ", "Frequency", this->frequency_sensor_);
 }
 
 uint16_t ATM90E26Component::read16_(uint8_t a_register) {

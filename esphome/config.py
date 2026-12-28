@@ -942,17 +942,21 @@ class MetadataValidationStep(ConfigValidationStep):
                 return
             for i, part_conf in enumerate(self.conf):
                 path = self.path + [i]
-                result.add_validation_step(
-                    SchemaValidationStep(self.domain, path, part_conf, self.comp)
+                schema_step = SchemaValidationStep(
+                    self.domain, path, part_conf, self.comp
                 )
-                result.add_validation_step(FinalValidateValidationStep(path, self.comp))
+                result.add_validation_step(schema_step)
+                result.add_validation_step(
+                    FinalValidateValidationStep(path, self.comp, schema_step)
+                )
 
             return
 
+        schema_step = SchemaValidationStep(self.domain, self.path, self.conf, self.comp)
+        result.add_validation_step(schema_step)
         result.add_validation_step(
-            SchemaValidationStep(self.domain, self.path, self.conf, self.comp)
+            FinalValidateValidationStep(self.path, self.comp, schema_step)
         )
-        result.add_validation_step(FinalValidateValidationStep(self.path, self.comp))
 
 
 class AddDynamicAutoLoadsValidationStep(ConfigValidationStep):
@@ -996,6 +1000,7 @@ class SchemaValidationStep(ConfigValidationStep):
         self.path = path
         self.conf = conf
         self.comp = comp
+        self.validated: ConfigType | None = None
 
     def run(self, result: Config) -> None:
         token = path_context.set(self.path)
@@ -1013,10 +1018,12 @@ class SchemaValidationStep(ConfigValidationStep):
                 validated["platform"] = platform_val
                 validated.move_to_end("platform", last=False)
                 result.set_by_path(self.path, validated)
+                self.validated = validated
             elif self.comp.config_schema is not None:
                 schema = cv.Schema(self.comp.config_schema)
                 validated = schema(self.conf)
                 result.set_by_path(self.path, validated)
+                self.validated = validated
 
         path_context.reset(token)
 
@@ -1218,19 +1225,57 @@ class FinalValidateValidationStep(ConfigValidationStep):
     # Has to happen after ID pass validated
     priority = -20.0
 
-    def __init__(self, path: ConfigPath, comp: ComponentManifest) -> None:
+    def __init__(
+        self,
+        path: ConfigPath,
+        comp: ComponentManifest,
+        schema_step: SchemaValidationStep,
+    ) -> None:
         self.path = path
         self.comp = comp
+        self.schema_step = schema_step
+
+    def _current_path(self, result: Config) -> ConfigPath | None:
+        """Find this step's config where it is now.
+
+        Another component's final validation may merge, reorder or drop entries
+        of a list, so an entry that declares an ID is found again by that ID, not
+        by the index it had. Returns None when no entry has the ID any more: it
+        was merged into another entry, whose own step validates the result. An
+        entry without a declared ID keeps its old index.
+        """
+        if not isinstance(self.path[-1], int):
+            return self.path
+        validated = self.schema_step.validated
+        entry_id = validated.get(CONF_ID) if isinstance(validated, dict) else None
+        parent_path = self.path[:-1]
+        entries = result.get_nested_item(parent_path, raise_error=True)
+        # A use_id reference under CONF_ID is shared by entries, so it can't find one
+        if isinstance(entry_id, core.ID) and entry_id.is_declaration:
+            for index, entry in enumerate(entries):
+                if isinstance(entry, dict) and entry.get(CONF_ID) == entry_id:
+                    return [*parent_path, index]
+            return None
+        if self.path[-1] >= len(entries):
+            # A component bug, not a user error: raise so it escapes catch_error
+            raise IndexError(
+                f"{'.'.join(map(str, self.path))} has no ID and was removed "
+                "during final validation"
+            )
+        return self.path
 
     def run(self, result: Config) -> None:
         if result.errors:
             # If result already has errors, skip this step
             return
 
+        if (path := self._current_path(result)) is None:
+            return
+
         token = fv.full_config.set(result)
 
-        conf = result.get_nested_item(self.path)
-        with result.catch_error(self.path):
+        conf = result.get_nested_item(path)
+        with result.catch_error(path):
             if self.comp.final_validate_schema is not None:
                 self.comp.final_validate_schema(conf)
 

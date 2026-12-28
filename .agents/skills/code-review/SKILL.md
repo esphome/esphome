@@ -84,6 +84,12 @@ performance nit, because it fragments a small shared heap. Flag:
   on retries, re-armed timeouts and hot-path `defer`; a `set_interval` set up
   once in `setup()` is a single allocation. `[this]` plus two 4-byte values, or
   plus a member function pointer, fits.
+- An `ESPPreferenceObject` member that only some configs create (behind `restore: true`, `restore_value` or a
+  restore mode) without `#ifdef USE_<NAME>_PREFERENCES` around the member and its `make_entity_preference()`,
+  `load()` and `save()` calls, with `to_code` adding the define on the same condition, `defines.h` listing it,
+  and a restoring C++ unit test adding it in its `override_manifest`. Entity platforms pass `preferences=` to
+  `register_<x>()` / `new_<x>()` instead: check that a platform that never restores passes `False`. Each member
+  costs 8 bytes in every build that never restores.
 
 ## C++ conventions
 
@@ -119,6 +125,15 @@ performance nit, because it fragments a small shared heap. Flag:
   runtime setter can replace, which the call checks before `perform()` applies it.
 - Callback registration methods must be templated (`template<typename F>`), not
   typed as `std::function`, so lightweight forwarders avoid a heap allocation.
+- No new listener interfaces (a base class with a virtual `on_*` method), and no new
+  subscribers to the old ones. Subscribers go in a `StaticCallbackManager` sized by
+  `cg.slot_counter()` and register with `bind_method<&MyComponent::on_x_>(this)`. A base
+  class inside `#if` is the usual sign of the old pattern.
+- A lambda that only forwards its arguments to a method (`[this](StringRef a, int b) {
+  this->on_x_(a, b); }`) repeats the hub's signature and breaks when it changes; it should
+  be `bind_method<&MyComponent::on_x_>(this)`.
+- New registration names follow `add_<kind>_callback()` in C++ and
+  `<component>.request_<kind>_listener()` in Python, without a component prefix.
 - Two-space indent, `using` over `typedef`, wrap at 120 columns.
 
 ## Use the existing helper
@@ -133,7 +148,7 @@ helper; `AGENTS.md` section 4 and the `component-codegen` skill have the detail.
 | set warning / `return` around an earlier step of a multi-step poll | `if (!this->status_comm_check(ok)) return;` |
 | warning set, but no `status_comm_result` or `status_clear_warning` on the success path | the last step uses `status_comm_result(ok)`, or the warning never clears; check early returns too ("device off", a failure that only publishes `NAN`) |
 | hand-written `set_x_sensor()` plus `x_sensor_` member | `SUB_SENSOR(x)`, `SUB_BINARY_SENSOR`, `SUB_TEXT_SENSOR`, `SUB_SWITCH`, ... |
-| `if CONF_X in config: s = await sensor.new_sensor(config[CONF_X])` plus setter | `sensors = sensor.sub_sensors(config)` then `await sensors(CONF_X, hub.set_x_sensor)` |
+| `if CONF_X in config: s = await sensor.new_sensor(config[CONF_X])` plus setter | `sensors = sensor.sub_sensors(config, hub=hub)` then `await sensors(CONF_X)` (calls `hub.set_x_sensor`) |
 | hand-written `{"a": MyEnum.MY_ENUM_A, ...}` dict | `MyEnum.options("a", "b", prefix="MY_ENUM_")` |
 | loops on `available()` / `read_byte()` | UART `read_available(on_byte)`, `discard_available()`, `LineReader<N>`, `FrameReader<N, HEADER...>`, `LengthFrameReader<N, FrameFormat<...>...>` |
 | hand-rolled CRC, checksum or bit loop | `crc8`, `crc16`, `xor_bytes`, `sum16_bytes`, `encode_uint16`, ... (`esphome/core/helpers.h`) |
@@ -318,8 +333,12 @@ leave alone.
   the default combination is never built.
 - No `!extend` or `!remove` in a `test.*.yaml`; add a standalone entity with its own id instead
   (`component-tests` skill).
+- No real sleep in a C++ unit test (`sleep_for()`, `usleep()`, a `steady_clock` deadline) unless it waits for a socket
+  or another thread: `delay()` returns at once there, so a long one is fine.
 - No `#ifdef USE_HOST` test hooks in production headers, and an `__init__.py` in every new
   `tests/component_tests/<c>/`.
+- Python tests pass on Linux, macOS and Windows: expected paths built with `Path`, not typed with `/`, and no
+  mix of resolved and unresolved paths (`component-tests` skill).
 - A change to device behaviour (a driver, a bus, a platform, a fix for a fault
   seen on a device) needs a hardware test report on a head that includes the
   last change to device code. Either form is fine:
