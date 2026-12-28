@@ -49,9 +49,9 @@ static constexpr size_t MAX_ADDT_VALUES = 255;
 // texts can still overflow it.
 static constexpr size_t MAX_UNANSWERED_COMMANDS = 16;
 // A sent command still unanswered this long after it went out is taken as lost and dropped with the older ones. An
-// answer cannot be told from a later one, so a late answer would go to the next command: this is long enough for a
-// display that is busy for a while, for example building a page, to answer in time.
-static constexpr uint32_t MAX_COMMAND_ANSWER_WAIT_MS = 3000;
+// answer cannot be told from a later one, so an answer later than this goes to the next command until the queue lines
+// up again. A longer wait keeps the values wrong for good once any query repeats faster than it.
+static constexpr uint32_t MAX_COMMAND_ANSWER_WAIT_MS = 1000;
 #ifdef USE_NEXTION_WAVEFORM
 // The 0xFE for an addt is taken as lost once the addt went out this long ago and the display has answered nothing for
 // this long, and with a spacing above 0, once the commands sent before it are answered or dropped. A page build keeps
@@ -606,7 +606,7 @@ void Nextion::drop_lost_commands_() {
     NextionQueue *lost = this->nextion_queue_.front();
     NextionComponentBase *component = lost->component;
     if (component != nullptr) {
-      ESP_LOGV(TAG, "No answer after 3 s, remove '%s'", component->get_variable_name().c_str());
+      ESP_LOGV(TAG, "No answer after 1 s, remove '%s'", component->get_variable_name().c_str());
       if (is_sleep_wake_command(component))
         this->is_sleeping_ = false;
     }
@@ -614,7 +614,7 @@ void Nextion::drop_lost_commands_() {
     this->nextion_queue_.pop_front();
     dropped++;
   }
-  ESP_LOGW(TAG, "No answer after 3 s, dropped %zu commands", dropped);
+  ESP_LOGW(TAG, "No answer after 1 s, dropped %zu commands", dropped);
   this->finish_setup_if_answered_();
 }
 

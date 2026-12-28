@@ -52,9 +52,9 @@ TEST_F(NextionDisplayRestart, LostSetupAnswerStillEndsSetup) {
   EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"vis b0,1"});
 }
 
-// With a command_spacing above 0, the entry whose answer was lost is dropped 3 s after it went out, and the setup ends
+// With a command_spacing above 0, the entry whose answer was lost is dropped 1 s after it went out, and the setup ends
 // then, without waiting for max_queue_age
-TEST_F(NextionDisplayRestart, LostSetupAnswerEndsSetupAfter3s) {
+TEST_F(NextionDisplayRestart, LostSetupAnswerEndsSetupAfter1s) {
   bool setup_done = false;
   this->nextion_.add_setup_state_callback([&setup_done]() { setup_done = true; });
   this->nextion_.set_command_spacing(10);
@@ -66,7 +66,7 @@ TEST_F(NextionDisplayRestart, LostSetupAnswerEndsSetupAfter3s) {
   this->loop_at_(1630);
   EXPECT_FALSE(this->nextion_.is_setup());
 
-  this->loop_at_(4630);
+  this->loop_at_(2630);
   EXPECT_EQ(this->nextion_.queue_size(), 0u);
   EXPECT_TRUE(this->nextion_.is_setup());
   EXPECT_TRUE(setup_done);
