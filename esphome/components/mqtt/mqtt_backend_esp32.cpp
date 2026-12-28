@@ -368,14 +368,15 @@ bool MQTTBackendESP32::enqueue_(MqttQueueTypeT type, const char *topic, int qos,
   operation.type = type;
   operation.qos = qos;
   operation.retain = retain;
-  // No task, and maybe no buffer, until initialize_() succeeds; unsubscribe() can be called before that
-  if (this->task_handle_ == nullptr || this->publish_queue_.full() || !operation.set_data(topic, payload, len)) {
+  if (!this->publish_queue_.has_buffer() || this->publish_queue_.full() || !operation.set_data(topic, payload, len)) {
     // Counted here, logged in loop()
     this->publish_dropped_++;
     return false;
   }
   this->publish_queue_.push(operation);
-  xTaskNotifyGive(this->task_handle_);
+  // An unsubscribe() before the task exists is sent once connected
+  if (this->task_handle_ != nullptr)
+    xTaskNotifyGive(this->task_handle_);
   return true;
 }
 #endif  // USE_MQTT_IDF_ENQUEUE

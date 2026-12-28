@@ -12,7 +12,7 @@ class OperationQueueTest : public ::testing::Test {
   static constexpr uint8_t SLOTS = 4;
   void SetUp() override { this->queue_.set_buffer(this->buffer_); }
 
-  bool push(const char *topic, const char *payload) {
+  bool push_(const char *topic, const char *payload) {
     QueuedOperation operation{};
     operation.type = MQTT_QUEUE_TYPE_PUBLISH;
     operation.qos = 2;
@@ -23,7 +23,7 @@ class OperationQueueTest : public ::testing::Test {
     return true;
   }
   // Takes the oldest operation as "topic=payload", or "" when the queue is empty.
-  std::string take() {
+  std::string take_() {
     QueuedOperation operation;
     if (!this->queue_.pop(operation))
       return "";
@@ -41,24 +41,24 @@ class OperationQueueTest : public ::testing::Test {
 
 TEST_F(OperationQueueTest, KeepsOrderAcrossTheWrap) {
   for (int round = 0; round < 5; round++) {
-    EXPECT_TRUE(this->push("a", "1"));
-    EXPECT_TRUE(this->push("b", "22"));
-    EXPECT_EQ(this->take(), "a=1");
-    EXPECT_EQ(this->take(), "b=22");
-    EXPECT_EQ(this->take(), "");
+    EXPECT_TRUE(this->push_("a", "1"));
+    EXPECT_TRUE(this->push_("b", "22"));
+    EXPECT_EQ(this->take_(), "a=1");
+    EXPECT_EQ(this->take_(), "b=22");
+    EXPECT_EQ(this->take_(), "");
   }
 }
 
 TEST_F(OperationQueueTest, RefusesWhenFull) {
-  EXPECT_TRUE(this->push("a", "1"));
-  EXPECT_TRUE(this->push("b", "2"));
-  EXPECT_TRUE(this->push("c", "3"));
-  EXPECT_FALSE(this->push("d", "4"));
-  EXPECT_EQ(this->take(), "a=1");
-  EXPECT_TRUE(this->push("d", "4"));
-  EXPECT_EQ(this->take(), "b=2");
-  EXPECT_EQ(this->take(), "c=3");
-  EXPECT_EQ(this->take(), "d=4");
+  EXPECT_TRUE(this->push_("a", "1"));
+  EXPECT_TRUE(this->push_("b", "2"));
+  EXPECT_TRUE(this->push_("c", "3"));
+  EXPECT_FALSE(this->push_("d", "4"));
+  EXPECT_EQ(this->take_(), "a=1");
+  EXPECT_TRUE(this->push_("d", "4"));
+  EXPECT_EQ(this->take_(), "b=2");
+  EXPECT_EQ(this->take_(), "c=3");
+  EXPECT_EQ(this->take_(), "d=4");
 }
 
 TEST_F(OperationQueueTest, EmptyAndOversizedPayloads) {
