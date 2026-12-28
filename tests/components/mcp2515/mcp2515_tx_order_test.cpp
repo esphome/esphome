@@ -317,7 +317,7 @@ class MCP2515Interrupt : public ::testing::Test {
  protected:
   void SetUp() override { ASSERT_FALSE(this->hw_.chip.is_failed()); }
   void TearDown() override { expect_fast_loop_released(this->hw_); }
-  InternalGPIOPin pin_;
+  InternalGPIOPin pin_{};
   ChipHardware hw_{&this->pin_};
 };
 
@@ -325,7 +325,9 @@ class MCP2515Interrupt : public ::testing::Test {
 // so they would hold INT low after the first bus error.
 TEST_F(MCP2515Interrupt, EnablesOnlyReceiveInterrupts) {
   EXPECT_EQ(this->hw_.regs[MCP_CANINTE], CANINTF_RX0IF | CANINTF_RX1IF);
+#ifdef USE_HOST  // clang-tidy also compiles this file for ESP32, whose pin does not record the type
   EXPECT_EQ(this->pin_.get_interrupt_type(), gpio::INTERRUPT_FALLING_EDGE);
+#endif
 }
 
 // INT is active low; the host pin reads as its inverted flag. A high pin means nothing to read: no READ STATUS.
