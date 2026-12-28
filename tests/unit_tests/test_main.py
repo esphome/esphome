@@ -9254,6 +9254,31 @@ def test_upload_program_delta_from_bad_base_fails(mock_run_ota: Mock) -> None:
 
 
 @pytest.mark.usefixtures("esp32_firmware")
+@pytest.mark.parametrize(
+    ("target", "error"),
+    [
+        ("esphome.delta_patch.make_patch", ImportError("No module named 'bsdiff4'")),
+        ("esphome.delta_upload.tempfile.TemporaryDirectory", OSError("no space left")),
+    ],
+    ids=["missing_dependency", "no_temp_folder"],
+)
+def test_upload_program_delta_from_patch_error_is_an_esphome_error(
+    mock_run_ota: Mock,
+    target: str,
+    error: Exception,
+) -> None:
+    """With --delta-from, a missing dependency or full temp folder is an upload error, not a traceback."""
+    with (
+        patch("esphome.delta_patch.make_patch", return_value=b"PATCH"),
+        patch(target, side_effect=error),
+        pytest.raises(EsphomeError, match="Could not make the delta patch") as exc,
+    ):
+        upload_program(DELTA_CONFIG, MockArgs(delta_from="base.bin"), ["192.168.1.100"])
+    assert exc.value.__cause__ is error
+    mock_run_ota.assert_not_called()
+
+
+@pytest.mark.usefixtures("esp32_firmware")
 def test_upload_program_allow_delta_partition_table_is_sent_as_is(
     mock_run_ota: Mock,
     tmp_path: Path,

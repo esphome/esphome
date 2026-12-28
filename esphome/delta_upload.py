@@ -91,7 +91,12 @@ def _upload_delta(
             patch_path.write_bytes(patch)
         except (EsphomeError, ImportError, MemoryError, OSError) as err:
             if explicit:
-                raise
+                if isinstance(err, EsphomeError):
+                    raise
+                # The CLI reports only EsphomeError without a traceback
+                raise EsphomeError(
+                    f"Could not make the delta patch ({type(err).__name__}): {err}"
+                ) from err
             _LOGGER.warning("No delta patch (%s); uploading the full image", err)
             return None
         _LOGGER.info(
