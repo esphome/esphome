@@ -441,7 +441,7 @@ async def set_power_mode_to_code(
     args: TemplateArgsType,
 ) -> cg.MockObj:
     cg.add_define("USE_MIPI_SPI_POWER_MODE")
-    parent = await cg.get_variable(config[CONF_ID])
+    parent = automation.parent_ref(await cg.get_variable(config[CONF_ID]))
     statement = cg.statement(parent.set_power_mode(config[CONF_MODE]))
     action = await cg.process_lambda(Lambda(str(statement)), args, return_type=cg.void)
     return automation.new_lambda_pvariable(

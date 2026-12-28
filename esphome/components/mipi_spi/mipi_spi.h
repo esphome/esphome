@@ -252,6 +252,7 @@ class MipiSpi : public display::Display,
       this->set_timeout("power_mode", 10, [this]() {
         if (this->requested_power_mode_ != PowerMode::SLEEP) {
           this->power_mode_pending_ = false;
+          this->reset_params_();
           this->apply_power_mode_();
           return;
         }
@@ -504,6 +505,7 @@ class MipiSpi : public display::Display,
    */
   void write_to_display_(int x_start, int y_start, int w, int h, const BUFFERTYPE *ptr, int x_offset, int y_offset,
                          int x_pad) {
+    if (!this->can_write_panel_()) return;
     this->set_addr_window_(x_start, y_start, x_start + w - 1, y_start + h - 1);
     this->enable();
     ptr += y_offset * (x_offset + w + x_pad) + x_offset;
