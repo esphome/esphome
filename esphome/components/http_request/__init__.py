@@ -108,8 +108,8 @@ LIBRETINY_WDT_MAX_MS = 0xFFFF
 # LibreTiny resolves the host name before the connect timeout applies, blocking
 # until lwIP gives up: 7s of retries for each of its 2 DNS servers, plus a timer tick
 LIBRETINY_DNS_WORST_CASE_MS = 15000
-# LibreTiny's WiFiClient write() waits for a stalled send in 10 tries of 1s,
-# whatever the timeout, so a request body can hold the loop this long
+# A request body that keeps moving may send this long beyond `timeout` before
+# DeadlineWiFiClient stops it (SEND_CAP_EXTRA_MS in http_request_arduino.cpp)
 LIBRETINY_WRITE_WORST_CASE_MS = 10000
 # Time a LibreTiny request can block beyond 3 x timeout
 LIBRETINY_EXTRA_MS = LIBRETINY_DNS_WORST_CASE_MS + LIBRETINY_WRITE_WORST_CASE_MS

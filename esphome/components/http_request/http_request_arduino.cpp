@@ -144,7 +144,7 @@ std::shared_ptr<HttpContainer> HttpRequestArduino::perform(const char *url, cons
   container->client_.collectHeaders(header_keys, index);
 
   App.feed_wdt();
-  container->status_code = container->client_.sendRequest(method, body.c_str());
+  container->status_code = container->client_.sendRequest(method, (uint8_t *) body.data(), body.size());
   App.feed_wdt();
   if (container->status_code < 0) {
 #if defined(USE_ESP8266) && defined(USE_HTTP_REQUEST_ESP8266_HTTPS)
@@ -439,20 +439,28 @@ void HttpContainerArduino::end() {
 }
 
 #ifdef USE_LIBRETINY
+// LIBRETINY_WRITE_WORST_CASE_MS in __init__.py, the time the request watchdog leaves a send beyond the timeout
+static constexpr uint32_t SEND_CAP_EXTRA_MS = 10000;
+
 size_t DeadlineWiFiClient::write(const uint8_t *buf, size_t size) {
   const int fd = this->fd();
   if (fd < 0)
     return WiFiClient::write(buf, size);  // marks the write as failed
+  const uint32_t cap_ms = this->send_timeout_ms_ + SEND_CAP_EXTRA_MS;
   const uint32_t start = millis();
+  uint32_t last_progress = start;
   size_t written = 0;
   while (written < size) {
-    const uint32_t elapsed = millis() - start;
-    if (elapsed >= this->send_timeout_ms_) {
-      ESP_LOGW(TAG, "Send stopped after %" PRIu32 "ms with %zu of %zu bytes sent", this->send_timeout_ms_, written,
-               size);
+    const uint32_t now = millis();
+    const uint32_t idle_ms = now - last_progress;
+    const uint32_t elapsed = now - start;
+    if (idle_ms >= this->send_timeout_ms_ || elapsed >= cap_ms) {
+      const bool stalled = idle_ms >= this->send_timeout_ms_;
+      ESP_LOGW(TAG, "Send stopped after %" PRIu32 "ms %s, %zu of %zu bytes sent", stalled ? idle_ms : elapsed,
+               stalled ? LOG_STR_LITERAL("with no progress") : LOG_STR_LITERAL("in total"), written, size);
       break;
     }
-    const uint32_t wait_ms = this->send_timeout_ms_ - elapsed;
+    const uint32_t wait_ms = std::min(this->send_timeout_ms_ - idle_ms, cap_ms - elapsed);
     fd_set fdset;
     FD_ZERO(&fdset);
     FD_SET(fd, &fdset);
@@ -464,6 +472,7 @@ size_t DeadlineWiFiClient::write(const uint8_t *buf, size_t size) {
     const int res = lwip_send(fd, buf + written, size - written, MSG_DONTWAIT);
     if (res > 0) {
       written += res;
+      last_progress = millis();
     } else if (res < 0 && errno != EAGAIN) {
       break;  // the caller sees the short write and closes the connection
     }
