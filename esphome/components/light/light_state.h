@@ -95,7 +95,7 @@ class LightState : public EntityBase, public Component {
   }
 
   /// True from the call that starts a transition or flash until it reaches its target.
-  bool is_transitioning() const { return this->transformer_ != nullptr; }
+  bool is_transitioning() const { return this->is_transformer_running_(); }
 
   /// True once a call is performed after clear_called(), so an output can tell whether a call came
   /// after something it noted. Every call that changes the light reaches update_state() within a loop pass.
@@ -365,8 +365,18 @@ class LightState : public EntityBase, public Component {
   LightEffect *get_active_effect_();
   /// Internal method to stop the current effect (if one is active).
   void stop_effect_();
+#ifdef USE_LIGHT_BRIGHTNESS
   /// Internal method to start a transition to the target color with the given length.
   void start_transition_(const LightColorValues &target, uint32_t length, bool set_remote_values);
+
+  /// End the running transformer: keep a reusable one in transformer_ for the next transition, free others.
+  void end_transformer_();
+  bool is_transformer_running_() const { return this->transformer_running_; }
+#else
+  // Only flash exists without brightness, and its transformer is freed when it ends
+  void end_transformer_() { this->transformer_ = nullptr; }
+  bool is_transformer_running_() const { return this->transformer_ != nullptr; }
+#endif
 
   /// Internal method to start a flash for the specified amount of time.
   void start_flash_(const LightColorValues &target, uint32_t length, bool set_remote_values);
@@ -402,7 +412,8 @@ class LightState : public EntityBase, public Component {
 
   /// Store the output to allow effects to have more access.
   LightOutput *output_;
-  /// The currently active transformer for this light (transition/flash).
+  /// The running transformer (transition/flash), or the last reusable transition kept for the next one.
+  /// Only valid as the running one while is_transformer_running_() is true.
   std::unique_ptr<LightTransformer> transformer_{nullptr};
 #ifdef USE_LIGHT_EFFECTS
   /// List of effects for this light.
@@ -469,6 +480,10 @@ class LightState : public EntityBase, public Component {
   bool next_write_{true};  // a plain bool: it is the most written flag, and still shares the index's word
   // for effects, true if a transformer (transition) is active.
   bool is_transformer_active_ : 1 {false};
+#ifdef USE_LIGHT_BRIGHTNESS
+  /// True from the call that starts a transition or flash until it ends; transformer_ may outlive it.
+  bool transformer_running_ : 1 {false};
+#endif
   bool called_ : 1 {false};  // see called_since_clear()
   /// Whether this light persists its state to preferences at all.
   bool save_enabled_ : 1 {false};
