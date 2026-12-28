@@ -663,12 +663,7 @@ void Nextion::process_nextion_commands_() {
         ESP_LOGN(TAG, "this->nextion_queue_.empty() %s", YESNO(this->nextion_queue_.empty()));
 
         this->remove_from_q_();
-        if (!this->is_setup_) {
-          if (this->nextion_queue_.empty()) {
-            this->is_setup_ = true;
-            this->setup_callback_.call();
-          }
-        }
+        this->finish_setup_if_answered_();
         break;
       case 0x02:  // invalid Component ID or name was used
         ESP_LOGW(TAG, "Invalid component ID/name");
@@ -1052,6 +1047,15 @@ void Nextion::purge_stale_queue_entries_() {
         ++it;
       }
     }
+    // A lost answer to a setup command leaves no answer that would end the setup
+    this->finish_setup_if_answered_();
+  }
+}
+
+void Nextion::finish_setup_if_answered_() {
+  if (!this->is_setup_ && this->connection_state_.sent_setup_commands_ && this->nextion_queue_.empty()) {
+    this->is_setup_ = true;
+    this->setup_callback_.call();
   }
 }
 

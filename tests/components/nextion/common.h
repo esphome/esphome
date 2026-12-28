@@ -71,8 +71,8 @@ class NextionTest : public ::testing::Test {
     this->nextion_.loop();
   }
 
-  /// The display connects, reports its start and answers the setup commands, all before 2000 ms
-  void connect_display_() {
+  /// The display connects and reports its start, and the setup commands go out at 1620 ms
+  void start_display_() {
     // The first pass sends "connect", and a pass more than 500 ms later reads the display's answer
     this->loop_at_(1000);
     this->uart_.send_from_display("comok 1,0,NX4832T035_011R,52,0,0,0");
@@ -82,7 +82,11 @@ class NextionTest : public ::testing::Test {
     this->uart_.send_display_ready();
     this->loop_at_(1610);
     this->loop_at_(1620);
+  }
 
+  /// The display connects, reports its start and answers the setup commands, all before 2000 ms
+  void connect_display_() {
+    this->start_display_();
     for (size_t i = this->nextion_.queue_size(); i > 0; i--)
       this->uart_.send_success_answer();
     this->loop_at_(1630);
