@@ -6,7 +6,6 @@
 
 #include <atomic>
 #include <string>
-#include <cstring>
 #include <utility>
 #include <mqtt_client.h>
 #include <freertos/FreeRTOS.h>
@@ -226,6 +225,10 @@ class MQTTBackendESP32 final : public MQTTBackend {
 
   // Link state seen by the MQTT task, so loop() can catch a dropped DISCONNECTED
   std::atomic<LinkState> task_link_state_{LinkState::LINK_STATE_DISCONNECTED};
+#if defined(USE_MQTT_IDF_ENQUEUE)
+  // Main loop only; here because it fills a 2-byte gap
+  uint16_t publish_dropped_{0};
+#endif
 
   esp_mqtt_client_config_t mqtt_cfg_{};
 
@@ -259,9 +262,8 @@ class MQTTBackendESP32 final : public MQTTBackend {
   const char *ws_path_{nullptr};
 #if defined(USE_MQTT_IDF_ENQUEUE)
   static void esphome_mqtt_task(void *params);
-  // publish_queue_size operations, counting the one being sent and queued subscribes
+  // publish_queue_size operations, counting queued subscribes and the one the task is sending
   OperationQueue<MQTT_PUBLISH_QUEUE_SIZE> publish_queue_;
-  uint16_t publish_dropped_{0};  // main loop only
   TaskHandle_t task_handle_{nullptr};
   // Only the task writes, so no atomic read-modify-write is needed
   void count_lost_subscribe_() {

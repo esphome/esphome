@@ -4,7 +4,9 @@
 #ifdef USE_ESP32
 
 #include <algorithm>
+#include <cstring>
 #include <string>
+#include <utility>
 #include <esp_idf_version.h>
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
@@ -335,20 +337,20 @@ void MQTTBackendESP32::esphome_mqtt_task(void *params) {
 
     // A copy, as the slot may be in 32-bit-only memory
     QueuedOperation operation;
-    while (this_mqtt->publish_queue_.front(operation)) {
+    while (this_mqtt->publish_queue_.pop(operation)) {
       if (this_mqtt->connected()) {
         switch (operation.type) {
           case MQTT_QUEUE_TYPE_SUBSCRIBE:
-            if (esp_mqtt_client_subscribe(this_mqtt->handler_.get(), operation.topic, operation.qos) == -1)
+            if (esp_mqtt_client_subscribe(this_mqtt->handler_.get(), operation.topic(), operation.qos) == -1)
               this_mqtt->count_lost_subscribe_();
             break;
 
           case MQTT_QUEUE_TYPE_UNSUBSCRIBE:
-            esp_mqtt_client_unsubscribe(this_mqtt->handler_.get(), operation.topic);
+            esp_mqtt_client_unsubscribe(this_mqtt->handler_.get(), operation.topic());
             break;
 
           case MQTT_QUEUE_TYPE_PUBLISH:
-            esp_mqtt_client_publish(this_mqtt->handler_.get(), operation.topic, operation.payload,
+            esp_mqtt_client_publish(this_mqtt->handler_.get(), operation.topic(), operation.payload(),
                                     operation.payload_len, operation.qos, operation.retain);
             break;
         }
@@ -356,19 +358,18 @@ void MQTTBackendESP32::esphome_mqtt_task(void *params) {
         this_mqtt->count_lost_subscribe_();
       }
       operation.release();
-      this_mqtt->publish_queue_.pop();
     }
   }
 }
 
 bool MQTTBackendESP32::enqueue_(MqttQueueTypeT type, const char *topic, int qos, bool retain, const char *payload,
                                 size_t len) {
-  QueuedOperation operation;
+  QueuedOperation operation{};
   operation.type = type;
   operation.qos = qos;
   operation.retain = retain;
   if (this->publish_queue_.full() || !operation.set_data(topic, payload, len)) {
-    // Only counted here and logged in loop(): with MQTT logging, a log line per drop would cause more drops
+    // Counted here, logged in loop()
     this->publish_dropped_++;
     return false;
   }
