@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <string>
 
@@ -13,17 +14,27 @@ namespace esphome::core::testing {
 
 namespace {
 
-// Counts copies; a move is free, like a std::string body
+// Counts copies, and the most bodies holding a value at once; a move is free, like a std::string body
 struct Body {
   static inline int copies = 0;
-  Body() = default;
-  explicit Body(int value) : value(value) {}
-  Body(const Body &other) : value(other.value) { copies++; }
-  Body(Body &&other) noexcept = default;
+  static inline int live = 0;
+  static inline int peak = 0;
+  Body() { add_live(); }
+  explicit Body(int value) : value(value) { add_live(); }
+  Body(const Body &other) : value(other.value) {
+    copies++;
+    add_live();
+  }
+  Body(Body &&other) noexcept : value(other.value) { other.owns = false; }
   Body &operator=(const Body &) = delete;
   Body &operator=(Body &&) = delete;
-  ~Body() = default;
+  ~Body() {
+    if (this->owns)
+      live--;
+  }
+  static void add_live() { peak = std::max(peak, ++live); }
   int value{0};
+  bool owns{true};
 };
 
 template<typename T> class RecordBodyAction : public Action<T> {
@@ -92,25 +103,53 @@ TYPED_TEST_SUITE(DelayActionCopyTest, BodyArgs);
 TYPED_TEST(DelayActionCopyTest, CopiesTheArgumentOnceIntoTheDelay) {
   using Arg = typename TypeParam::Arg;
   DelayAction<Arg> delay;
-  delay.set_delay([](Arg) -> uint32_t { return 1; });
+  // By value on purpose: the lambda must match the delay's uint32_t (*)(Arg) function pointer type
+  delay.set_delay([](Arg) -> uint32_t { return 1; });  // NOLINT(performance-unnecessary-value-param)
   RecordBodyAction<Arg> next;
   ActionList<Arg> list;
   list.add_action(&delay);
   list.add_action(&next);
 
   Body::copies = 0;
+  Body::peak = 0;
   {
     Body arg{42};
     list.play(arg);
   }
   // Moving the timer callback into the scheduler must not copy the argument again
   EXPECT_EQ(Body::copies, TypeParam::COPIES);
+  // The original and the captured copy; the copy for the delay's own value() is freed before the capture
+  EXPECT_EQ(Body::peak, 2);
   esphome::delay(5);
   App.scheduler.call(millis());
 
   EXPECT_EQ(next.runs, 1);
   EXPECT_EQ(next.value, 42);
   EXPECT_EQ(Body::copies, TypeParam::COPIES);
+  App.scheduler.trim_freelist();
+}
+
+// On a non-const reference the capture comes first, so a delay lambda that changes the argument does not change what
+// the next action gets
+TEST(DelayActionTest, DelayLambdaChangingAReferenceArgumentRunsAfterTheCapture) {
+  DelayAction<Body &> delay;
+  delay.set_delay([](Body &x) -> uint32_t {
+    x.value = 7;
+    return 1;
+  });
+  RecordBodyAction<Body &> next;
+  ActionList<Body &> list;
+  list.add_action(&delay);
+  list.add_action(&next);
+
+  Body arg{42};
+  list.play(arg);
+  esphome::delay(5);
+  App.scheduler.call(millis());
+
+  EXPECT_EQ(arg.value, 7);
+  EXPECT_EQ(next.runs, 1);
+  EXPECT_EQ(next.value, 42);
   App.scheduler.trim_freelist();
 }
 
