@@ -432,7 +432,9 @@ void ESPNowComponent::send_() {
   }
 
   this->current_send_packet_ = packet;
-  esp_err_t err = platform::send(packet->address_, packet->data_, packet->size_);
+  // esp32_hosted accepts a send while disabled but never reports it
+  esp_err_t err = this->state_ == ESPNOW_STATE_ENABLED ? platform::send(packet->address_, packet->data_, packet->size_)
+                                                       : ESP_ERR_ESPNOW_NOT_INIT;
   if (err != ESP_OK) {
     char addr_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
     format_mac_addr_upper(packet->address_, addr_buf);
