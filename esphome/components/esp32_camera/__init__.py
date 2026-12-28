@@ -12,7 +12,12 @@ from esphome.components.const import (
     CONF_PIXEL_FORMAT,
     CONF_WINDOW,
 )
-from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
+from esphome.components.esp32 import (
+    VARIANT_ESP32S3,
+    add_idf_component,
+    add_idf_sdkconfig_option,
+    only_on_variant,
+)
 from esphome.components.psram import DOMAIN as psram_domain
 from esphome.config_helpers import filter_source_files_from_defines
 import esphome.config_validation as cv
@@ -182,6 +187,9 @@ ENUM_SPECIAL_EFFECT = ESP32SpecialEffect.options(
 )
 
 camera_fb_location_t = cg.global_ns.enum("camera_fb_location_t")
+ENUM_FORMAT_CONVERSION = {
+    "YUV422_TO_RGB565": cg.global_ns.YUV422_TO_RGB565,
+}
 AF_DEFAULT_TIMEOUT_MS = 2000
 AUTOFOCUS_SCHEMA = cv.Schema(
     {
@@ -244,6 +252,9 @@ CONF_JPEG_BUFFER_SIZE = "jpeg_buffer_size"
 CONF_CAPTURE_DELAY = "capture_delay"
 CONF_ON_CAPTURE_START = "on_capture_start"
 CONF_ON_CAPTURE_END = "on_capture_end"
+
+# hardware format conversion (ESP32-S3)
+CONF_FORMAT_CONVERSION = "format_conversion"
 
 # autofocus (OV5640)
 CONF_AUTOFOCUS = "autofocus"
@@ -386,6 +397,10 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Optional(CONF_PIXEL_FORMAT, default="JPEG"): cv.enum(
                 PIXEL_FORMATS, upper=True
+            ),
+            cv.Optional(CONF_FORMAT_CONVERSION): cv.All(
+                only_on_variant(supported=[VARIANT_ESP32S3]),
+                cv.enum(ENUM_FORMAT_CONVERSION, upper=True),
             ),
             cv.Optional(CONF_JPEG_QUALITY, default=0): cv.Any(
                 cv.one_of(0), cv.int_range(*JPEG_QUALITY_RANGE)
@@ -533,6 +548,12 @@ def _final_validate(config: ConfigType) -> None:
             f"Non-JPEG pixel formats require the '{psram_domain}' component for JPEG conversion"
         )
 
+    if CONF_FORMAT_CONVERSION in config and config[CONF_PIXEL_FORMAT] != "YUV422":
+        raise cv.Invalid(
+            f"'{CONF_FORMAT_CONVERSION}' converts what the sensor sends, set '{CONF_PIXEL_FORMAT}: YUV422'",
+            path=[CONF_FORMAT_CONVERSION],
+        )
+
     if CONF_I2C_PINS not in config:
         return
     fconf = fv.full_config.get()
@@ -660,6 +681,11 @@ async def to_code(config: ConfigType) -> None:
                 window[CONF_HEIGHT],
             )
         )
+
+    if (conversion := config.get(CONF_FORMAT_CONVERSION)) is not None:
+        cg.add_define("USE_ESP32_CAMERA_FORMAT_CONVERSION")
+        cg.add(var.set_format_conversion(conversion))
+        add_idf_sdkconfig_option("CONFIG_CAMERA_CONVERTER_ENABLED", True)
 
     # Set without an autofocus: block too, for a trigger_focus action alone
     af_timeout_ms = AF_DEFAULT_TIMEOUT_MS

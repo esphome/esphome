@@ -134,6 +134,10 @@ void ESP32Camera::dump_config() {
   const resolution_info_t &res = resolution[this->config_.frame_size];
   ESP_LOGCONFIG(TAG, "  Resolution: %ux%u", res.width, res.height);
   ESP_LOGCONFIG(TAG, "  Pixel Format: %s", pixel_format_to_str(this->config_.pixel_format));
+#ifdef USE_ESP32_CAMERA_FORMAT_CONVERSION
+  // The define is only set for the one conversion there is
+  ESP_LOGCONFIG(TAG, "  Hardware Conversion: YUV422 to RGB565");
+#endif
 #ifdef USE_ESP32_CAMERA_CAPTURE
   ESP_LOGCONFIG(TAG, "  Capture Delay: %u ms", this->capture_delay_);
 #endif
