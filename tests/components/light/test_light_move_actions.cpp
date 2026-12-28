@@ -1310,6 +1310,31 @@ TEST(LightMoveActions, BrightnessMoveWithoutAColorTemperatureRangeKeepsTheStored
   EXPECT_FLOAT_EQ(std::max(output.cold, output.warm), 1.0f);
 }
 
+// Move and stop in one loop pass, halfway through a fade that dims both channels
+TEST(LightMoveActions, ColorTemperatureMoveStoppedBeforeItsFirstFrameDoesNotKeepTheDip) {
+  ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
+  LightState state(&output);
+  state.make_call()
+      .set_state(true)
+      .set_brightness(1.0f)
+      .set_color_temperature(153.0f)
+      .set_transition_length(0)
+      .perform();
+  state.loop();
+  state.make_call().set_color_temperature(500.0f).set_transition_length(1000).perform();
+  delay(480);
+  state.loop();
+  const LightColorValues shown = state.get_shown_values();
+  ASSERT_LT(std::max(shown.get_cold_white(), shown.get_warm_white()), 0.9f);
+
+  move_color_temperature(&state, true, 2000);
+  ASSERT_TRUE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE));
+  state.stop_move();
+  state.loop();
+  EXPECT_FLOAT_EQ(state.get_channel_scale(), 1.0f);
+  EXPECT_FLOAT_EQ(std::max(output.cold, output.warm), 1.0f);
+}
+
 // ---- Triggers ----
 
 TEST(LightMoveActions, TriggersFromOffAreOnTurnOnAndOnStateOnce) {
