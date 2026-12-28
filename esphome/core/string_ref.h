@@ -257,7 +257,7 @@ class StringRef {
   std::string substr(size_type pos = 0, size_type count = std::string::npos) const {
     if (pos >= len_)
       return std::string();
-    size_type actual_count = (count == std::string::npos || pos + count > len_) ? len_ - pos : count;
+    size_type actual_count = count > len_ - pos ? len_ - pos : count;
     return std::string(base_ + pos, actual_count);
   }
 

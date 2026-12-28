@@ -370,4 +370,13 @@ TEST(StringRefStringConversion, BracedFormsAndStringViewOverloadsStillCompile) {
   EXPECT_EQ(overloaded(ref), 1);
 }
 
+// A count that makes pos + count wrap past SIZE_MAX is clamped to the end, as std::string does.
+TEST(StringRefSubstr, CountThatWrapsIsClampedToTheEnd) {
+  const std::string text = "a:23456789";
+  const StringRef ref(text);
+  EXPECT_EQ(ref.substr(4, ref.find(':') - 4), text.substr(4, text.find(':') - 4));
+  EXPECT_EQ(ref.substr(4, std::string::npos - 1), "456789");
+  EXPECT_EQ(ref.substr(9, 2), "9");
+}
+
 }  // namespace esphome::core::testing
