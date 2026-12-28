@@ -288,7 +288,8 @@ class SerialProxy final : public uart::UARTDevice, public Component {
   /// dead is dropped first.
   ///
   /// Main loop only. A holder that works on the port from a task takes the hold here before
-  /// starting the task and drops it from the main loop after the task ends. The previous user's
+  /// starting the task and drops it from the main loop after the task ends. Only a UART that may be
+  /// used from a task allows that; usb_uart does not, so its holder stays on the main loop. The previous user's
   /// bytes may still be in the TX buffer: flush() before changing a UART setting. Its unread
   /// replies may still be waiting too: discard what is available before the first exchange. Before
   /// releasing, the holder flushes and restores any UART setting it changed (baud rate,
