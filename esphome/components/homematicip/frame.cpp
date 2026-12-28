@@ -17,7 +17,7 @@ static constexpr uint8_t VERSION_AND_HOPS = 0x8E;
 static constexpr uint8_t SCRAMBLE_START = 0x76;
 static constexpr uint8_t SCRAMBLE_OFFSET = 0xDC;
 
-std::array<uint8_t, MIC_SIZE> encrypt(const Key &key, const Nonce &nonce, std::span<uint8_t> data) {
+std::array<uint8_t, MIC_SIZE> encrypt(const Key &key, std::span<const uint8_t, 13> nonce, std::span<uint8_t> data) {
   std::array<uint8_t, MIC_SIZE> mic;
   // Cannot fail, as it only refuses other sizes of the nonce and the integrity code
   aes_ccm::encrypt_and_tag(key.data(), nonce.data(), nonce.size(), nullptr, 0, data.data(), data.size(), data.data(),
@@ -48,7 +48,7 @@ Frame Frame::encrypted(uint32_t source, uint32_t destination, Content content, s
     return frame;
   put_be32(&frame.data_[COUNTER_OFFSET], counter);
   const auto data = std::span(frame.data_).first(frame.size_).subspan(SECURED_HEADER_SIZE);
-  std::ranges::copy(encrypt(network_key, frame.nonce_(), data), &frame.data_[MIC_OFFSET]);
+  std::ranges::copy(encrypt(network_key, std::span(frame.data_).first<MIC_OFFSET>(), data), &frame.data_[MIC_OFFSET]);
   return frame;
 }
 
@@ -87,18 +87,13 @@ std::span<const uint8_t> Frame::encode(std::span<uint8_t, MAX_SIZE> buffer) cons
 bool Frame::decrypt(const Key &network_key) {
   if (!this->is_encrypted() || this->size_ <= SECURED_HEADER_SIZE)
     return false;
-  const Nonce nonce = this->nonce_();
-  uint8_t *payload = &this->data_[SECURED_HEADER_SIZE];
-  return aes_ccm::auth_decrypt(network_key.data(), nonce.data(), nonce.size(), nullptr, 0, payload,
-                               this->size_ - SECURED_HEADER_SIZE, payload, &this->data_[MIC_OFFSET], MIC_SIZE);
-}
-
-// The header and the counter. Whether the frame acknowledges another one is not protected.
-Nonce Frame::nonce_() const {
+  // The nonce is the header and the counter. Whether the frame acknowledges another one is not protected.
   Nonce nonce;
   std::copy_n(this->data_.begin(), nonce.size(), nonce.begin());
   nonce[1] &= ~FLAG_ACKNOWLEDGES;
-  return nonce;
+  uint8_t *payload = &this->data_[SECURED_HEADER_SIZE];
+  return aes_ccm::auth_decrypt(network_key.data(), nonce.data(), nonce.size(), nullptr, 0, payload,
+                               this->size_ - SECURED_HEADER_SIZE, payload, &this->data_[MIC_OFFSET], MIC_SIZE);
 }
 
 std::span<const uint8_t> Frame::payload() const {

@@ -74,13 +74,12 @@ class Frame {
   uint32_t address_(size_t offset) const {
     return encode_uint24(this->data_[offset], this->data_[offset + 1], this->data_[offset + 2]);
   }
-  Nonce nonce_() const;
 
   std::array<uint8_t, MAX_SIZE> data_{};
   uint8_t size_{0};
 };
 
 /// Encrypts data in place and returns the integrity code. Never use a nonce twice with the same key.
-std::array<uint8_t, MIC_SIZE> encrypt(const Key &key, const Nonce &nonce, std::span<uint8_t> data);
+std::array<uint8_t, MIC_SIZE> encrypt(const Key &key, std::span<const uint8_t, 13> nonce, std::span<uint8_t> data);
 
 }  // namespace esphome::homematicip
