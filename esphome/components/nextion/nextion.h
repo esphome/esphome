@@ -1575,7 +1575,7 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
     uint8_t is_updating_ : 1;               ///< TFT firmware update is currently in progress
     uint8_t auto_wake_on_touch_ : 1;        ///< Display should wake automatically on touch (default: true)
     uint8_t pacer_wake_planned_ : 1;        ///< A timeout to send held-back commands is planned, see plan_pacer_wake_()
-    uint8_t reserved_ : 1;                  ///< Reserved bit for a future flag addition
+    uint8_t rx_since_addt_ : 1;             ///< The display sent a byte after the addt went out
   } connection_state_{};                    ///< Zero-initialized status flags (all start as false)
 
   /// Sends bkcmd=3 and the configured brightness, wake-up page, touch timeout and wake on touch, and the start page

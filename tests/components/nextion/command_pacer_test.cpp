@@ -590,6 +590,7 @@ TEST_F(CommandPacer, ShiftAfterLostAnswersEndsWhenQueriesPause) {
 struct AddtEndCase {
   const char *name;
   uint32_t first_pass_ms;
+  uint32_t end_ms;
   void (*end_waveform)(RecordingUART &uart, Nextion &nextion);
 };
 
@@ -601,8 +602,9 @@ TEST_P(CommandPacerBehindAddt, CommandsGetTheirFull1s) {
   this->hold_20_queries_behind_addt_();
   GetParam().end_waveform(this->uart_, this->nextion_);
 
-  // Loop passes follow 1 ms apart. 16 queries go out by about 2005 ms, then sending waits for the first answer.
-  this->run_passes_(GetParam().first_pass_ms, 2100);
+  // Loop passes follow 1 ms apart. 16 queries go out within about 5 ms of the end, then sending waits for the first
+  // answer.
+  this->run_passes_(GetParam().first_pass_ms, GetParam().end_ms);
 
   // The first query went out about 0.1 s ago, so all 20 are still queued
   EXPECT_EQ(this->uart_.commands.size(), 1u + 16u);
@@ -613,15 +615,15 @@ INSTANTIATE_TEST_SUITE_P(
     AddtEnds, CommandPacerBehindAddt,
     ::testing::Values(
         // 10 ms before the second runs out the display sends 0xFE, so the values go out and the queries may follow
-        AddtEndCase{"Ready", 1990,
+        AddtEndCase{"Ready", 1990, 2100,
                     [](RecordingUART &uart, Nextion &nextion) {
                       set_loop_time(1990);
                       uart.send_from_display("\xFE");
                       read_answers(nextion);
                       handle_answers(nextion);
                     }},
-        // The display never sends 0xFE and the waveform is dropped at 2000 ms
-        AddtEndCase{"Dropped", 1001, [](RecordingUART &, Nextion &) {}}),
+        // The display never sends anything and the waveform is dropped after 5 s of silence, at 6000 ms
+        AddtEndCase{"Dropped", 5001, 6100, [](RecordingUART &, Nextion &) {}}),
     [](const ::testing::TestParamInfo<AddtEndCase> &info) { return std::string(info.param.name); });
 
 // The display sent its 0xFE, but an ESP that was busy for more than 1 s has not read it yet. The waveform is kept, and
@@ -644,7 +646,8 @@ TEST_F(CommandPacer, UnreadReadyKeepsTheWaveform) {
 }
 
 // 15 commands and an addt go out, and the display answers nothing. The display reaches the addt only after the
-// commands, so the waveform waits until they are taken as lost 1 s after they went out, and is dropped after them.
+// commands, so the waveform waits until they are taken as lost 1 s after they went out. Then it waits for the rest of
+// its 5 s of silence and is dropped.
 TEST_F(CommandPacer, WaveformWaitsForTheCommandsAheadOfIt) {
   this->nextion_.set_command_spacing(1);
   this->send_burst_(1000, 15);
@@ -658,9 +661,13 @@ TEST_F(CommandPacer, WaveformWaitsForTheCommandsAheadOfIt) {
   EXPECT_EQ(this->uart_.commands.size(), 16u);
   EXPECT_EQ(this->nextion_.queue_size(), 2u);
 
-  // At 2014 ms the last of the burst is taken as lost, at 2015 ms the addt is 1 s old and the waveform is dropped, and
-  // "vis b1,1" goes out next
-  this->run_passes_(2014, 2017);
+  // At 2014 ms the last of the burst is taken as lost. The display stays silent, so the addt is kept until 6015 ms.
+  this->run_passes_(2014, 6015);
+  EXPECT_EQ(this->uart_.commands.size(), 16u);
+  EXPECT_EQ(this->nextion_.queue_size(), 1u);
+
+  // At 6015 ms the waveform is dropped, and "vis b1,1" goes out next
+  this->run_passes_(6015, 6017);
   EXPECT_EQ(this->uart_.commands.size(), 17u);
   EXPECT_EQ(this->nextion_.queue_size(), 1u);
 }

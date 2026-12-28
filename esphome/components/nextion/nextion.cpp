@@ -57,6 +57,9 @@ static constexpr uint32_t MAX_COMMAND_ANSWER_WAIT_MS = 1000;
 // this long, and with a spacing above 0, once the commands sent before it are answered or dropped. A page build keeps
 // an NSPanel's display silent for about 300 ms.
 static constexpr uint32_t MAX_ANSWER_WAIT_MS = 1000;
+// While the display has sent nothing since the addt went out, it has not run the addt yet: a page build can keep it
+// silent for seconds, and a command sent then would end up in the waveform. The entry is kept that long at most.
+static constexpr uint32_t MAX_SILENT_ADDT_WAIT_MS = 5000;
 #endif  // USE_NEXTION_WAVEFORM
 #ifdef USE_ESP8266
 // The software UART of the ESP8266 cannot receive while it sends a byte, so a command sent while the display sends a
@@ -551,8 +554,10 @@ bool Nextion::must_wait_for_waveform_() {
     return true;
   NextionQueue *nb = this->waveform_queue_.front();
   const uint32_t now = App.get_loop_component_start_time();
-  if (now - nb->queue_time < MAX_ANSWER_WAIT_MS || now - this->last_answer_time_ < MAX_ANSWER_WAIT_MS ||
-      this->has_unhandled_answers_())
+  const uint32_t sent_ms_ago = now - nb->queue_time;
+  if (sent_ms_ago < MAX_ANSWER_WAIT_MS ||
+      (!this->connection_state_.rx_since_addt_ && sent_ms_ago < MAX_SILENT_ADDT_WAIT_MS) ||
+      now - this->last_answer_time_ < MAX_ANSWER_WAIT_MS || this->has_unhandled_answers_())
     return true;
 
   // Sent again, the addt could meet a late 0xFE, so its entry is removed. The values stay in the sensor's buffer and
@@ -777,6 +782,9 @@ void Nextion::process_serial_() {
 #if defined(USE_ESP8266) && defined(USE_NEXTION_COMMAND_SPACING)
     this->last_rx_ms_ = millis();
 #endif  // defined(USE_ESP8266) && defined(USE_NEXTION_COMMAND_SPACING)
+#if defined(USE_NEXTION_COMMAND_SPACING) && defined(USE_NEXTION_WAVEFORM)
+    this->connection_state_.rx_since_addt_ = true;
+#endif  // USE_NEXTION_COMMAND_SPACING && USE_NEXTION_WAVEFORM
   });
 }
 
@@ -1746,6 +1754,9 @@ void Nextion::check_pending_waveform_() {
     // queue_time 0 means not sent, so an addt sent when the clock wraps to 0 stores the millisecond before it
     const uint32_t now = App.get_loop_component_start_time();
     nb->queue_time = now == 0 ? UINT32_MAX : now;
+#ifdef USE_NEXTION_COMMAND_SPACING
+    this->connection_state_.rx_since_addt_ = false;
+#endif  // USE_NEXTION_COMMAND_SPACING
   }
 }
 #endif  // USE_NEXTION_WAVEFORM
