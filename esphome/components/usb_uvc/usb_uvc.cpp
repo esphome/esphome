@@ -60,12 +60,7 @@ void UVCCamera::setup() {
     this->worker_.deallocate();
     return;
   }
-  if (this->idle_update_interval_ != 0) {
-    this->set_interval(this->idle_update_interval_, [this]() {
-      if (!this->has_requested_image_())
-        this->request_image(camera::IDLE);
-    });
-  }
+  this->setup_idle_requests_();
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
   this->set_interval(STATS_INTERVAL_MS, [this]() { this->log_stats_(); });
 #endif
@@ -299,8 +294,7 @@ void UVCCamera::loop() {
       this->bytes_published_ += frame->data_len;
 #endif
       this->status_clear_warning();
-      for (uint8_t i = 0; i < this->listener_count_; i++)
-        this->listeners_[i]->on_camera_image(this->current_image_);
+      this->publish_image_(this->current_image_);
       return;
     }
   }
@@ -311,45 +305,6 @@ void UVCCamera::loop() {
   this->pending_requesters_ = this->single_requesters_.exchange(0) | this->stream_requesters_.load();
   this->frame_wanted_.store(1);
 }
-
-void UVCCamera::request_image(camera::CameraRequester requester) {
-  this->single_requesters_ |= (1U << requester);
-  App.wake_loop_threadsafe();
-}
-
-void UVCCamera::start_stream(camera::CameraRequester requester) {
-  this->defer([this]() {
-    for (uint8_t i = 0; i < this->listener_count_; i++)
-      this->listeners_[i]->on_stream_start();
-  });
-  this->stream_requesters_ |= (1U << requester);
-  App.wake_loop_threadsafe();
-}
-
-void UVCCamera::stop_stream(camera::CameraRequester requester) {
-  this->defer([this]() {
-    for (uint8_t i = 0; i < this->listener_count_; i++)
-      this->listeners_[i]->on_stream_stop();
-  });
-  this->stream_requesters_ &= ~(1U << requester);
-}
-
-void UVCImageReader::set_image(std::shared_ptr<camera::CameraImage> image) {
-  this->image_ = std::move(image);
-  this->offset_ = 0;
-}
-
-size_t UVCImageReader::available() const {
-  if (!this->image_)
-    return 0;
-  return this->image_->get_data_length() - this->offset_;
-}
-
-uint8_t *UVCImageReader::peek_data_buffer() { return this->image_->get_data_buffer() + this->offset_; }
-
-void UVCImageReader::consume_data(size_t consumed) { this->offset_ += consumed; }
-
-void UVCImageReader::return_image() { this->image_.reset(); }
 
 }  // namespace esphome::usb_uvc
 
