@@ -252,9 +252,26 @@ def _check_chip(data: bytes, variant: str, name: str = "") -> None:
     elif variant == "ESP32S3" and per_channel:
         exported_for = "a chip such as the ESP32-P4"
     else:
+        if target is not None:
+            return
+        per_channel_chip = variant in ("ESP32P4", "ESP32S31")
+        # Only per-channel weights identify an export without a layout tag
+        if not (
+            PLAIN_LAYOUT.search(data)
+            or BLOCK_LAYOUT.search(data)
+            or (per_channel_chip and per_channel)
+        ):
+            _LOGGER.warning(
+                "Could not verify which chip this ESP-DL model was exported for, "
+                "so it may not work on the %s. To record the target in the model, "
+                "pass metadata_props={'%s': '%s'} to esp-ppq",
+                variant,
+                TARGET_PROPERTY,
+                variant.lower(),
+            )
         # An ESP32-S3 export loads on these too and only rounds differently.
         # Not an error: older esp-ppq writes one exponent per tensor for them.
-        if target is None and variant in ("ESP32P4", "ESP32S31") and not per_channel:
+        elif per_channel_chip and not per_channel:
             _LOGGER.warning(
                 "The weights of this ESP-DL model have one exponent per tensor. If "
                 "it was exported for the ESP32-S3, export it for the %s. To record "

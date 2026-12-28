@@ -224,6 +224,32 @@ def test_check_chip_rejects_a_damaged_model(payload: bytes) -> None:
         espdl_runtime._check_chip(_model(payload), "ESP32S3")
 
 
+@pytest.mark.parametrize(
+    ("exponents", "variant", "name", "warns"),
+    [
+        (1, "ESP32", "digits.espdl", True),
+        (1, "ESP32S3", "digits.espdl", True),
+        (1, "ESP32P4", "digits.espdl", True),
+        # Per-channel weights are what an ESP32-P4 export looks like
+        (4, "ESP32P4", "digits.espdl", False),
+        (1, "ESP32S3", "digits_esp32s3.espdl", False),
+    ],
+)
+def test_check_chip_warns_when_it_cannot_tell_the_target(
+    caplog: pytest.LogCaptureFixture,
+    exponents: int,
+    variant: str,
+    name: str,
+    warns: bool,
+) -> None:
+    data = _exported(exponents, layout="something new")
+
+    espdl_runtime._check_chip(data, variant, name)
+
+    assert ("Could not verify" in caplog.text) is warns
+    assert len(caplog.records) == int(warns)
+
+
 def test_check_chip_rejects_per_channel_weights_on_the_esp32s3() -> None:
     espdl_runtime._check_chip(_exported(1), "ESP32S3")
     espdl_runtime._check_chip(_exported(4), "ESP32P4")
