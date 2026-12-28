@@ -50,7 +50,7 @@ class OneWireBus {
   /// @param now App.get_loop_component_start_time()
   void search_again(uint32_t now);
 
-  bool is_searching() const { return this->search_pass_ != SearchPass::NONE; }
+  bool is_searching() const { return this->search_pass_ != SearchPass::SEARCH_PASS_NONE; }
 
   /// The number of devices that can be used. During a search, get_devices() can contain more, not confirmed yet.
   size_t get_device_count() const { return this->is_searching() ? this->known_count_ : this->devices_.size(); }
@@ -59,15 +59,15 @@ class OneWireBus {
   const LogString *get_model_str(uint8_t model);
 
  protected:
-  enum class SearchPass : uint8_t { NONE, FIRST, CONFIRM };
-  enum class SearchResult : uint8_t { MORE, DONE, FAILED };
+  enum class SearchPass : uint8_t { SEARCH_PASS_NONE, SEARCH_PASS_FIRST, SEARCH_PASS_CONFIRM };
+  enum class SearchResult : uint8_t { SEARCH_RESULT_MORE, SEARCH_RESULT_DONE, SEARCH_RESULT_FAILED };
 
   static constexpr uint32_t SEARCH_AGAIN_INTERVAL_MS = 30000;
 
   std::vector<uint64_t> devices_;
   RateLimiter<SEARCH_AGAIN_INTERVAL_MS> search_again_limit_;
   // State of search_again(). An index is below 255, so all counts fit.
-  SearchPass search_pass_{SearchPass::NONE};
+  SearchPass search_pass_{SearchPass::SEARCH_PASS_NONE};
   uint8_t expected_count_{0};
   uint8_t known_count_{0};       ///< Devices before the search
   uint8_t first_pass_count_{0};  ///< Devices after the first pass
