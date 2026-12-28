@@ -11,7 +11,7 @@
 #include "esphome/core/log.h"
 #include "mdns_component.h"
 // wifi_component.h is pulled in transitively by mdns_component.h when
-// USE_MDNS_WIFI_LISTENER is defined.
+// USE_MDNS_EVENT_DRIVEN_POLLING is defined.
 
 namespace esphome::mdns {
 
@@ -94,7 +94,6 @@ static void register_esp8266(MDNSComponent *, StaticVector<MDNSService, MDNS_SER
 
 #ifdef USE_MDNS_EVENT_DRIVEN_POLLING
 void MDNSComponent::poll_() {
-#ifdef USE_MDNS_WIFI_LISTENER
   // MDNS.update() can suspend the loop in UdpContext::sendTimeout() while a send is
   // failing (radio off-channel during a roam scan, or mid reconnect); an incoming
   // packet then re-enters LEAmDNS from lwIP and corrupts shared UdpContext state.
@@ -103,7 +102,6 @@ void MDNSComponent::poll_() {
   auto *wifi = wifi::global_wifi_component;
   if (wifi->is_roaming() || (!wifi->is_connected() && !wifi->is_ap_active()))
     return;
-#endif
   mdns_responder.update_guarded();
 }
 #endif
@@ -114,26 +112,13 @@ void MDNSComponent::setup() {
   this->disable_loop();
 #endif
   this->setup_buffers_and_register_(register_esp8266);
-#ifdef USE_MDNS_WIFI_LISTENER
-  // LEAmDNS restarts on every netif status change, the fallback AP coming up included, which brings
-  // no IP state event; open the window on the same event. Unconditional here is safe:
-  // setup_priority::AFTER_CONNECTION guarantees the network is up.
-  wifi::global_wifi_component->add_ip_state_callback(bind_method<&MDNSComponent::on_ip_state_>(this));
+#ifdef USE_MDNS_EVENT_DRIVEN_POLLING
+  // LEAmDNS restarts on every netif status change (an address, the fallback AP coming up); open the
+  // window on the same event. Unconditional here is safe: AFTER_CONNECTION means the network is up.
   LwipIntf::statusChangeCB([this](netif *) { this->start_polling_window_(); });
   this->start_polling_window_();
 #endif
 }
-
-#ifdef USE_MDNS_WIFI_LISTENER
-void MDNSComponent::on_ip_state_(const network::IPAddresses &ips, const network::IPAddress &,
-                                 const network::IPAddress &) {
-  // IP listener only fires on acquisition (not loss), so any notification is a fresh
-  // IP worth re-arming for. start_polling_window_() is idempotent.
-  if (ips[0].is_set()) {
-    this->start_polling_window_();
-  }
-}
-#endif
 
 void MDNSComponent::on_shutdown() {
   mdns_responder.close_guarded();

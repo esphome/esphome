@@ -6,11 +6,13 @@
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/progmem.h"
-// On ESP8266 and RP2040 the MDNS.update() polling window in loop() is armed by
-// IP state listener events on whichever network interface is configured.
-#if (defined(USE_ESP8266) || defined(USE_RP2)) && \
-    ((defined(USE_WIFI) && defined(USE_WIFI_IP_STATE_LISTENERS)) || \
-     (defined(USE_ETHERNET) && defined(USE_ETHERNET_IP_STATE_LISTENERS)))
+// On ESP8266 and RP2040 the MDNS.update() polling window in loop() is armed by netif status
+// changes (ESP8266) or IP state listener events on whichever network interface is configured (RP2040).
+#if defined(USE_ESP8266) && defined(USE_WIFI)
+#include "esphome/components/wifi/wifi_component.h"
+#define USE_MDNS_EVENT_DRIVEN_POLLING
+#elif defined(USE_RP2) && ((defined(USE_WIFI) && defined(USE_WIFI_IP_STATE_LISTENERS)) || \
+                           (defined(USE_ETHERNET) && defined(USE_ETHERNET_IP_STATE_LISTENERS)))
 #include "esphome/components/network/ip_address.h"
 #define USE_MDNS_EVENT_DRIVEN_POLLING
 #if defined(USE_WIFI) && defined(USE_WIFI_IP_STATE_LISTENERS)
@@ -143,8 +145,10 @@ class MDNSComponent final : public Component {
 #ifdef USE_MDNS_ACTIVE_INTERFACE_LISTENER
   void on_active_interface_(network::NetworkInterface interface);
 #endif
-#ifdef USE_MDNS_EVENT_DRIVEN_POLLING
+#if defined(USE_RP2) && defined(USE_MDNS_EVENT_DRIVEN_POLLING)
   void on_ip_state_(const network::IPAddresses &ips, const network::IPAddress &dns1, const network::IPAddress &dns2);
+#endif
+#ifdef USE_MDNS_EVENT_DRIVEN_POLLING
   /// Arm a fresh MDNS_POLL_WINDOW_MS polling window; re-arming moves the end of the window.
   void start_polling_window_();
   /// Platform-specific: one MDNS.update() pass.
