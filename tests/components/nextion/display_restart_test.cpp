@@ -169,6 +169,25 @@ TEST_F(NextionDisplayRestart, UnsentCommandIsKept) {
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "vis b1,1", "thup=0"}));
 }
 
+// bkcmd=3 goes in front of a command that still waits. Once that command is older than max_queue_age it is dropped,
+// although bkcmd=3 in front of it is not old yet.
+TEST_F(NextionDisplayRestart, OldCommandBehindSetupCommandIsDropped) {
+  this->nextion_.set_command_spacing(250);
+  this->nextion_.set_max_queue_age(200);
+  this->connect_display_();
+  this->uart_.commands.clear();
+  this->loop_at_(2000);
+  this->nextion_.send_command("vis b0,1");
+  this->nextion_.send_command("vis b1,1");
+
+  // The display restarts at 2100 ms. At 2210 ms "vis b1,1" is 210 ms old, and at 2250 ms the spacing would let it out.
+  this->send_startup_();
+  this->loop_at_(2100);
+  this->loop_at_(2210);
+  this->loop_at_(2250);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "thup=0"}));
+}
+
 // The setup commands go out even when commands that wait for command_spacing fill the queue up to max_queue_size
 TEST_F(NextionDisplayRestart, FullQueueKeepsTheSetupCommands) {
   this->nextion_.set_command_spacing(100);
