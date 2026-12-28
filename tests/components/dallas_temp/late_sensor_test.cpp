@@ -92,8 +92,11 @@ class FakeBus final : public one_wire::OneWireBus {
   int reset_int() override {
     this->state_ = State::ROM_COMMAND;
     for (auto *device : this->devices) {
-      if (device->written && device->resets_until_lost >= 0 && device->resets_until_lost-- == 0)
+      if (!device->written || device->resets_until_lost < 0)
+        continue;
+      if (device->resets_until_lost == 0)
         device->present = false;
+      device->resets_until_lost--;
     }
     return std::any_of(this->devices.begin(), this->devices.end(), [](auto *d) { return d->present; }) ? 1 : 0;
   }
