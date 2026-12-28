@@ -69,7 +69,10 @@ bool EmonTxUpdate::validate_firmware_() {
 }
 
 void EmonTxUpdate::enter_bootloader_() {
-  // emon32-fw asks to confirm 'e' with 'y', then writes the bootloader key and resets (src/configuration.c)
+  // emon32-fw asks to confirm 'e' with 'y', then writes the bootloader key and resets (src/configuration.c).
+  // The line feed ends any input left by the hub, and the gap lets a command it just sent finish.
+  this->uart_write_("\n", 1);
+  delay(COMMAND_GAP_MS);  // NOLINT
   ESP_LOGI(TAG, "Sending bootloader entry step 1 ('e')");
   this->uart_write_("e\r\n", 3);
   delay(500);  // NOLINT

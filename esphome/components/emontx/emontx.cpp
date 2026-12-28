@@ -8,8 +8,6 @@ namespace esphome::emontx {
 ESPHOME_LOG_TAG(TAG, "emontx");
 
 static constexpr uint32_t UNLOCK_ID = 0;
-// The emonTx joins bytes received while a command is pending into that command, so the next one waits
-static constexpr uint32_t COMMAND_GAP_MS = 250;
 
 #ifdef USE_EMONTX_VERSION
 static constexpr uint32_t VERSION_REQUEST_ID = 1;

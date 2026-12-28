@@ -21,6 +21,8 @@ namespace esphome::emontx {
 
 /// Maximum line length in characters
 static constexpr size_t MAX_LINE_LENGTH = 1024;
+/// The emonTx joins bytes received while a command is pending into that command, so the next one waits
+static constexpr uint32_t COMMAND_GAP_MS = 250;
 
 enum class LockOnReboot : uint8_t {
   LOCK_ON_REBOOT_NEVER,
