@@ -51,9 +51,11 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_BH1745_ID])
-    sensors = sensor.sub_sensors(config, hub=hub)
-    await sensors(CONF_RED_CHANNEL, hub.set_red_counts_sensor)
-    await sensors(CONF_GREEN_CHANNEL, hub.set_green_counts_sensor)
-    await sensors(CONF_BLUE_CHANNEL, hub.set_blue_counts_sensor)
-    await sensors(CONF_CLEAR_CHANNEL, hub.set_clear_counts_sensor)
-    await sensors.each(CONF_ILLUMINANCE, CONF_COLOR_TEMPERATURE)
+    await sensor.sub_sensors(config, hub=hub).each(
+        CONF_RED_CHANNEL,
+        CONF_GREEN_CHANNEL,
+        CONF_BLUE_CHANNEL,
+        CONF_CLEAR_CHANNEL,
+        CONF_ILLUMINANCE,
+        CONF_COLOR_TEMPERATURE,
+    )

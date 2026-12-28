@@ -63,8 +63,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_pack_voltage(BATTERY_VOLTAGE_OPTIONS[config[CONF_VOLTAGE]]))
 
     sensors = sensor.sub_sensors(config, hub=var)
-    await sensors(CONF_BATTERY_VOLTAGE, var.set_voltage_sensor)
-    await sensors(CONF_BATTERY_LEVEL, var.set_battery_remaining_sensor)
+    await sensors.each(CONF_BATTERY_VOLTAGE, CONF_BATTERY_LEVEL)
 
     if await sensors(CONF_TEMPERATURE):
         b_constant = config[CONF_TEMPERATURE][CONF_B_CONSTANT]

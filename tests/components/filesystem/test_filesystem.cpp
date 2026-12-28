@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -210,6 +211,22 @@ TEST_F(FilesystemTest, UnmountAfterMediaChangeWritesNothing) {
   this->fs_.unmount();
   EXPECT_FALSE(this->fs_.is_mounted());
   EXPECT_EQ(this->fs_.closes, 0);
+}
+
+TEST_F(FilesystemTest, CallWhileDeviceIsInUseIsBusyAndMountsLater) {
+  this->disk_.eject();
+  this->fs_.call();
+  this->disk_.insert();
+  {
+    // As a log callback while the driver works on the device from its loop()
+    const std::unique_lock lock{this->disk_.mutex(), std::try_to_lock};
+    ASSERT_TRUE(lock.owns_lock());
+    FileInfo info;
+    EXPECT_EQ(this->fs_.stat("/a", info), FsError::FS_ERROR_BUSY);
+    EXPECT_EQ(this->fs_.mounts, 0);
+  }
+  EXPECT_TRUE(this->fs_.open("/a", OPEN_WRITE | OPEN_CREATE));
+  EXPECT_EQ(this->fs_.mounts, 1);
 }
 
 TEST_F(FilesystemTest, FailedMountNotRetriedOnSameMedia) {

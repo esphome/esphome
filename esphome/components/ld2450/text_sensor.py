@@ -58,8 +58,7 @@ CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2450_ID])
     text_sensors = text_sensor.sub_text_sensors(config, hub=hub)
-    await text_sensors(CONF_VERSION)
-    await text_sensors(CONF_MAC_ADDRESS, hub.set_mac_text_sensor)
+    await text_sensors.each(CONF_VERSION, CONF_MAC_ADDRESS)
     if uses_target_xy(config):
         cg.add_define("USE_LD2450_TARGET_XY")
     await text_sensors.indexed(TARGET_KEYS, CONF_DIRECTION, CONF_XY, prefix="target")

@@ -69,7 +69,7 @@ void Ecocomfort2Hub::dump_config() {
   LOG_BINARY_SENSOR("  ", "Boost", this->boost_binary_sensor_);
 #endif
 #ifdef USE_TEXT_SENSOR
-  LOG_TEXT_SENSOR("  ", "Firmware", this->firmware_text_sensor_);
+  LOG_TEXT_SENSOR("  ", "Firmware", this->version_text_sensor_);
 #endif
 #ifdef USE_ECOCOMFORT2_SETTINGS
 #ifdef USE_NUMBER
@@ -234,7 +234,7 @@ void Ecocomfort2Hub::on_paired_() {
     this->sync_clock_();
 #endif
 #ifdef USE_TEXT_SENSOR
-  if (this->firmware_text_sensor_ != nullptr && this->char_handle_info_ != 0)
+  if (this->version_text_sensor_ != nullptr && this->char_handle_info_ != 0)
     this->read_char_(this->char_handle_info_);
 #endif
   this->update();
@@ -308,7 +308,7 @@ void Ecocomfort2Hub::on_info_(const uint8_t *data, uint16_t len) {
   snprintf(version, sizeof(version), "%u.%u.%u", data[0] >> 4, field >> 6, field & 0x3F);
   ESP_LOGD(TAG, "[%s] Firmware %s", this->parent_->address_str(), version);
 #ifdef USE_TEXT_SENSOR
-  PUBLISH_STATE(this->firmware_text_sensor_, version);
+  PUBLISH_STATE(this->version_text_sensor_, version);
 #endif
 }
 

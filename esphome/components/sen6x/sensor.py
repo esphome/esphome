@@ -2,7 +2,7 @@ from esphome import automation
 from esphome.automation import maybe_simple_id
 import esphome.codegen as cg
 from esphome.components import i2c, sensirion_common, sensor
-from esphome.components.const import CONF_NOX_INDEX, CONF_VOC_INDEX
+from esphome.components.const import CONF_NOX_INDEX, CONF_P, CONF_VOC_INDEX
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ALGORITHM_TUNING,
@@ -33,6 +33,7 @@ from esphome.const import (
     CONF_PMC_10_0,
     CONF_STARTUP_DELAY,
     CONF_STD_INITIAL,
+    CONF_STORE_BASELINE,
     CONF_TEMPERATURE,
     CONF_TEMPERATURE_COMPENSATION,
     CONF_TIME_CONSTANT,
@@ -51,7 +52,6 @@ from esphome.types import ConfigType
 
 CONF_TEMPERATURE_ACCELERATION = "temperature_acceleration"
 CONF_K = "k"
-CONF_P = "p"
 CONF_T1 = "t1"
 CONF_T2 = "t2"
 
@@ -196,6 +196,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_STARTUP_DELAY, default="60s"): cv.time_period_range(
                 cv.positive_time_period_milliseconds, max="1h"
             ),
+            cv.Optional(CONF_STORE_BASELINE, default=True): cv.boolean,
             cv.Optional(CONF_TEMPERATURE_COMPENSATION): cv.Schema(
                 {
                     cv.Optional(CONF_OFFSET, default=0): cv.float_range(
@@ -231,6 +232,10 @@ async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_SEN6X_NUMBER_CONCENTRATION")
 
     cg.add(var.set_startup_delay(config[CONF_STARTUP_DELAY]))
+    # Only the VOC algorithm has a state the device can hand out and take back
+    if config[CONF_STORE_BASELINE] and CONF_VOC_INDEX in config:
+        cg.add_define("USE_SEN6X_PREFERENCES")
+        cg.add(var.set_store_baseline(True))
 
     if (comp := config.get(CONF_TEMPERATURE_COMPENSATION)) is not None:
         cg.add(
@@ -250,8 +255,7 @@ async def to_code(config: ConfigType) -> None:
             )
         )
 
-    sensors = sensor.sub_sensors(config, hub=var)
-    await sensors.each(
+    await sensor.sub_sensors(config, hub=var).each(
         CONF_PM_1_0,
         CONF_PM_2_5,
         CONF_PM_4_0,
@@ -263,11 +267,11 @@ async def to_code(config: ConfigType) -> None:
         CONF_PMC_10_0,
         CONF_TEMPERATURE,
         CONF_HUMIDITY,
+        CONF_VOC_INDEX,
+        CONF_NOX_INDEX,
+        CONF_CO2,
+        CONF_FORMALDEHYDE,
     )
-    await sensors(CONF_VOC_INDEX, var.set_voc_sensor)
-    await sensors(CONF_NOX_INDEX, var.set_nox_sensor)
-    await sensors(CONF_CO2)
-    await sensors(CONF_FORMALDEHYDE, var.set_hcho_sensor)
 
     for key, setter in (
         (CONF_VOC_INDEX, "set_voc_algorithm_tuning"),

@@ -3,7 +3,7 @@ import functools
 from typing import Any
 
 from esphome import config_validation as cv
-from esphome.automation import Trigger, validate_automation
+from esphome.automation import validate_automation
 from esphome.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
 from esphome.components.mapping import mapping_class
 from esphome.components.time import RealTimeClock
@@ -49,7 +49,6 @@ from .defines import (
     VALUE_ON_UPDATE,
     VALUE_ON_VALUE,
     get_remapped_uses,
-    is_press_event,
 )
 from .helpers import CONF_IF_NAN, validate_printf
 from .layout import (
@@ -60,14 +59,13 @@ from .layout import (
     layout_validator,
 )
 from .lv_validation import lv_color, lv_font, lv_gradient, lv_image, opacity
-from .lvcode import UPDATE_EVENT, LvglComponent, lv_event_t_ptr
+from .lvcode import UPDATE_EVENT, LvglComponent
 from .types import (
     LV_EVENT,
     LVEncoderListener,
     LvType,
     lv_group_t,
     lv_obj_t,
-    lv_point_t,
     lv_pseudo_button_t,
     lv_style_t,
 )
@@ -459,26 +457,8 @@ def automation_schema(typ: LvType) -> dict[Any, Any]:
     events = df.LV_EVENT_TRIGGERS + df.SWIPE_TRIGGERS
     if typ.has_on_value:
         events = events + (CONF_ON_VALUE, CONF_ON_UPDATE)
-    args = typ.get_arg_type()
-
-    def get_trigger_args(event):
-        result = args.copy()
-        if is_press_event(event):
-            result.append(lv_point_t)
-        result.append(lv_event_t_ptr)
-        return result
-
     return {
-        **{
-            cv.Optional(event): _lazy_validate_automation(
-                {
-                    cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(
-                        Trigger.template(*get_trigger_args(event))
-                    ),
-                }
-            )
-            for event in events
-        },
+        **{cv.Optional(event): _lazy_validate_automation({}) for event in events},
         cv.Optional(CONF_ON_BOOT): _lazy_validate_automation(
             {cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(StartupCallback)}
         ),
@@ -530,8 +510,8 @@ def base_update_schema(widget_type: WidgetType | LvType, parts):
 
 
 # Memoize obj_dict() the same way _OBJ_SCHEMA_CACHE memoizes obj_schema().
-# automation_schema(w.w_type) builds fresh Trigger.template(...) objects on
-# every call, so without this cache _theme_schema pays that cost per widget
+# automation_schema(w.w_type) builds fresh automation validators on every
+# call, so without this cache _theme_schema pays that cost per widget
 # per validation. Callers must treat the returned dict as immutable. The
 # _theme_schema caller spreads it into a fresh dict, which is safe; the
 # obj_schema caller passes it directly to cv.Schema(...) -- voluptuous stores

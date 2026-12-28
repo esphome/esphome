@@ -1,0 +1,22 @@
+esphome:
+  name: test
+
+esp32:
+  variant: esp32s3
+  framework:
+    type: esp-idf
+
+usb_host:
+
+usb_devices:
+  max_devices: 2
+
+text_sensor:
+  - platform: usb_devices
+    devices:
+      - name: USB Device 1
+      - name: USB Device 2
+  - platform: usb_devices
+    devices:
+      - name: USB Device 3
+      - name: USB Device 4

@@ -69,12 +69,12 @@ void BMI160Component::dump_config() {
   ESP_LOGCONFIG(TAG, "BMI160:");
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Acceleration X", this->accel_x_sensor_);
-  LOG_SENSOR("  ", "Acceleration Y", this->accel_y_sensor_);
-  LOG_SENSOR("  ", "Acceleration Z", this->accel_z_sensor_);
-  LOG_SENSOR("  ", "Gyro X", this->gyro_x_sensor_);
-  LOG_SENSOR("  ", "Gyro Y", this->gyro_y_sensor_);
-  LOG_SENSOR("  ", "Gyro Z", this->gyro_z_sensor_);
+  LOG_SENSOR("  ", "Acceleration X", this->acceleration_x_sensor_);
+  LOG_SENSOR("  ", "Acceleration Y", this->acceleration_y_sensor_);
+  LOG_SENSOR("  ", "Acceleration Z", this->acceleration_z_sensor_);
+  LOG_SENSOR("  ", "Gyro X", this->gyroscope_x_sensor_);
+  LOG_SENSOR("  ", "Gyro Y", this->gyroscope_y_sensor_);
+  LOG_SENSOR("  ", "Gyro Z", this->gyroscope_z_sensor_);
   LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
 }
 
@@ -107,15 +107,15 @@ void BMI160Component::update() {
            "gyro={x=%.3f °/s, y=%.3f °/s, z=%.3f °/s}, temp=%.3f°C",
            accel_x, accel_y, accel_z, gyro_x, gyro_y, gyro_z, temperature);
 
-  PUBLISH_STATE(this->accel_x_sensor_, accel_x);
-  PUBLISH_STATE(this->accel_y_sensor_, accel_y);
-  PUBLISH_STATE(this->accel_z_sensor_, accel_z);
+  PUBLISH_STATE(this->acceleration_x_sensor_, accel_x);
+  PUBLISH_STATE(this->acceleration_y_sensor_, accel_y);
+  PUBLISH_STATE(this->acceleration_z_sensor_, accel_z);
 
   PUBLISH_STATE(this->temperature_sensor_, temperature);
 
-  PUBLISH_STATE(this->gyro_x_sensor_, gyro_x);
-  PUBLISH_STATE(this->gyro_y_sensor_, gyro_y);
-  PUBLISH_STATE(this->gyro_z_sensor_, gyro_z);
+  PUBLISH_STATE(this->gyroscope_x_sensor_, gyro_x);
+  PUBLISH_STATE(this->gyroscope_y_sensor_, gyro_y);
+  PUBLISH_STATE(this->gyroscope_z_sensor_, gyro_z);
 }
 
 }  // namespace esphome::bmi160

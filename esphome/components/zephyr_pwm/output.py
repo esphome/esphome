@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Any
 
-from esphome import pins
+from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import output
 from esphome.components.nrf52.const import DEFAULT_PWM, VARIANT_PWM, VariantPWM
@@ -188,12 +188,23 @@ async def to_code(config: ConfigType) -> None:
     zephyr_add_overlay_builder(_overlay_pwm)
 
     pin_inverted = pin.get(CONF_INVERTED, False)
-    var = cg.new_Pvariable(
-        config[CONF_ID],
+    var = await cg.new_component(
+        config,
         cg.RawExpression(f"DEVICE_DT_GET_OR_NULL(DT_NODELABEL({pwm_block.label}))"),
         channel_id,
         pin_inverted,
         pwm_block.period_ns,
     )
-    await cg.register_component(var, config)
     await output.register_output(var, config)
+
+
+automation.register_apply_action(
+    "output.zephyr_pwm.set_frequency",
+    cv.Schema(
+        {
+            cv.Required(CONF_ID): cv.use_id(ZephyrPWMChannel),
+            cv.Required(CONF_FREQUENCY): cv.templatable(validate_frequency),
+        }
+    ),
+    automation.ApplyField(CONF_FREQUENCY, "update_frequency", cg.float_),
+)

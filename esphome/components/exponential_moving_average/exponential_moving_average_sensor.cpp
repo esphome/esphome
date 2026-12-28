@@ -1,6 +1,7 @@
 #include "exponential_moving_average_sensor.h"
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 
 #include <cmath>
 
@@ -8,15 +9,11 @@ namespace esphome::exponential_moving_average {
 
 ESPHOME_LOG_TAG(TAG, "exponential_moving_average");
 
+// Indexed by TimeWeighting
+PROGMEM_STRING_TABLE(TimeWeightingStrings, "new", "previous", "linear");
+
 const LogString *time_weighting_to_string(TimeWeighting weighting) {
-  switch (weighting) {
-    case TIME_WEIGHTING_PREVIOUS:
-      return LOG_STR("previous");
-    case TIME_WEIGHTING_LINEAR:
-      return LOG_STR("linear");
-    default:
-      return LOG_STR("new");
-  }
+  return TimeWeightingStrings::get_log_str(weighting, TIME_WEIGHTING_NEW);
 }
 
 ScaledDuration scale_duration(uint32_t ms) {
@@ -30,6 +27,7 @@ ScaledDuration scale_duration(uint32_t ms) {
 }
 
 void ExponentialMovingAverageSensor::setup() {
+#ifdef USE_EXPONENTIAL_MOVING_AVERAGE_PREFERENCES
   if (this->restore_) {
     this->pref_ = this->make_entity_preference<float>();
     float restored;
@@ -38,6 +36,7 @@ void ExponentialMovingAverageSensor::setup() {
       this->publish_state(restored);
     }
   }
+#endif
   const uint32_t now = App.get_loop_component_start_time();
   this->last_update_ = now;
   this->source_->add_on_state_callback(
@@ -109,8 +108,10 @@ void ExponentialMovingAverageSensor::process_(float value, uint32_t now) {
 void ExponentialMovingAverageSensor::publish_and_save_(float value) {
   this->accumulator_ = value;
   this->publish_state(value);
+#ifdef USE_EXPONENTIAL_MOVING_AVERAGE_PREFERENCES
   if (this->restore_)
     this->pref_.save(&value);
+#endif
 }
 
 }  // namespace esphome::exponential_moving_average
