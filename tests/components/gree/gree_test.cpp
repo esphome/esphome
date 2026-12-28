@@ -1685,6 +1685,11 @@ TEST(GreeYAG1FB3, RestoredEcoIsKeptInCoolAndRememberedOutsideIt) {
   device.set_model(GREE_YAG1FB3);
   static_cast<Component &>(device).setup();
   ASSERT_EQ(device.preset, climate::CLIMATE_PRESET_ECO);
+  // A HEAT state received from the remote keeps the choice for COOL
+  ASSERT_TRUE(receive(device, GREE_YAG1FB3, with_checksum({0x0C, 0x06, 0x20, 0x50, 0x00, 0xC0, 0x00, 0x00})));
+  ASSERT_EQ(device.mode, climate::CLIMATE_MODE_HEAT);
+  device.make_call().set_mode(climate::CLIMATE_MODE_COOL).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_ECO);
   device.make_call().set_target_temperature(23.0f).perform();
   EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_ECO);
   device.make_call().set_mode(climate::CLIMATE_MODE_HEAT).perform();
