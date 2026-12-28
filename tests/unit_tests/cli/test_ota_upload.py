@@ -355,7 +355,7 @@ def test_upload_program_factory_is_esp32_only(tmp_path: Path, platform: str) -> 
         ),
         pytest.param(
             lambda: Path(CORE.firmware_bin).unlink(),
-            "Cannot read app image file",
+            "--factory needs the app image; compile the firmware first",
             id="missing_app",
         ),
         pytest.param(

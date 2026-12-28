@@ -315,6 +315,10 @@ def upload_factory_image(
     check_build_signs_the_app(config)
     _raise_missing_bootloader_hint()
     app = _app_ota_image(args)
+    if not app.is_file():
+        raise EsphomeError(
+            f"--factory needs the app image; compile the firmware first (missing: {app})"
+        )
     # Every image is checked before the first write
     validate_esp_image(CORE.bootloader_bin, "bootloader")
     validate_partition_table_binary(CORE.partition_table_bin)
