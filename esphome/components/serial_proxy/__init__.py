@@ -105,6 +105,7 @@ def request_hold() -> None:
 
 async def to_code(config: ConfigType) -> None:
     var = await uart.new_uart_component(config)
+    uart.request_load_settings()
     # The API addresses a proxy by its index in the constant App list
     cg.add(var.set_instance_index(app_lists.add_to_list("SERIAL_PROXY", var)))
     cg.add(var.set_name(config[CONF_NAME]))
