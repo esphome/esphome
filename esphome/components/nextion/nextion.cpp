@@ -558,7 +558,7 @@ bool Nextion::must_wait_for_answers_(size_t &unanswered) {
     // Taken as lost and removed like an expired entry, so it neither blocks nor counts against the next burst
     NextionComponentBase *component = oldest->component;
     if (component != nullptr) {
-      ESP_LOGV(TAG, "No answer after 1 s, remove '%s'", component->get_variable_name().c_str());
+      ESP_LOGW(TAG, "No answer after 1 s, remove '%s'", component->get_variable_name().c_str());
       if (is_sleep_wake_command(component))
         this->is_sleeping_ = false;
     }
@@ -1162,11 +1162,18 @@ void Nextion::purge_stale_queue_entries_() {
 
   if (this->max_q_age_ms_ > 0 && !this->nextion_queue_.empty() &&
       ms - this->nextion_queue_.front()->queue_time > this->max_q_age_ms_) {
+#ifdef USE_NEXTION_COMMAND_SPACING
+    size_t unsent = 0;
+#endif  // USE_NEXTION_COMMAND_SPACING
     for (auto it = this->nextion_queue_.begin(); it != this->nextion_queue_.end();) {
       if (ms - (*it)->queue_time > this->max_q_age_ms_) {
         NextionComponentBase *component = (*it)->component;
         ESP_LOGV(TAG, "Remove old queue '%s':'%s'", LOG_STR_ARG(component->get_queue_type_string()),
                  component->get_variable_name().c_str());
+#ifdef USE_NEXTION_COMMAND_SPACING
+        if (!(*it)->pending_command.empty())
+          unsent++;
+#endif  // USE_NEXTION_COMMAND_SPACING
 
         if (is_sleep_wake_command(component)) {
           this->is_sleeping_ = false;
@@ -1178,6 +1185,11 @@ void Nextion::purge_stale_queue_entries_() {
         break;
       }
     }
+#ifdef USE_NEXTION_COMMAND_SPACING
+    if (unsent > 0) {
+      ESP_LOGW(TAG, "Dropped %zu old commands that were never sent", unsent);
+    }
+#endif  // USE_NEXTION_COMMAND_SPACING
   }
 }
 
