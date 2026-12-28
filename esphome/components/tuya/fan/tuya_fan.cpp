@@ -136,6 +136,11 @@ void TuyaFan::set_string_(uint8_t datapoint_id, const char *value) {
 }
 
 void TuyaFan::control(const fan::FanCall &call) {
+  // A call that turns the fan off writes only the switch datapoint: the boot restore performs OFF together with the
+  // saved speed and direction, and an MCU may start the fan when it receives a speed
+  const auto requested_state = call.get_state();
+  const bool turning_off = this->switch_id_.has_value() && requested_state.has_value() && !*requested_state;
+
   auto switch_id = this->switch_id_;
   if (switch_id.has_value()) {
     auto state = call.get_state();
@@ -144,7 +149,7 @@ void TuyaFan::control(const fan::FanCall &call) {
     }
   }
   auto osc_id = this->oscillation_id_;
-  if (osc_id.has_value()) {
+  if (osc_id.has_value() && !turning_off) {
     auto oscillating = call.get_oscillating();
     if (oscillating.has_value()) {
       if (this->oscillation_type_ == TuyaDatapointType::ENUM) {
@@ -156,7 +161,7 @@ void TuyaFan::control(const fan::FanCall &call) {
     }
   }
   auto dir_id = this->direction_id_;
-  if (dir_id.has_value()) {
+  if (dir_id.has_value() && !turning_off) {
     auto direction = call.get_direction();
     if (direction.has_value()) {
       bool enable = *direction == fan::FanDirection::REVERSE;
@@ -164,7 +169,7 @@ void TuyaFan::control(const fan::FanCall &call) {
     }
   }
   auto spd_id = this->speed_id_;
-  if (spd_id.has_value()) {
+  if (spd_id.has_value() && !turning_off) {
     auto speed = call.get_speed();
     if (speed.has_value()) {
       if (this->speed_type_ == TuyaDatapointType::ENUM) {
