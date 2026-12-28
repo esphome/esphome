@@ -59,6 +59,18 @@ static void move_to(LightState *state, LightCall &call, const LightColorValues &
   state->perform_move(call, start, kind);
 }
 
+// Halfway between two colors the RGB is dim, and a call would bring it back to full: put it at full and return the
+// level it had, for the caller to fold into a brightness.
+static float take_rgb_level(LightState *state, LightColorValues &values) {
+  const float level = std::max(values.get_red(), std::max(values.get_green(), values.get_blue()));
+  if (!(values.get_color_mode() & ColorCapability::RGB) || !state->is_transitioning() || level <= 0.0f || level >= 1.0f)
+    return 1.0f;
+  values.set_red(values.get_red() / level);
+  values.set_green(values.get_green() / level);
+  values.set_blue(values.get_blue() / level);
+  return level;
+}
+
 void move_brightness(LightState *state, bool up, int32_t full_range_ms, float min_brightness, float max_brightness) {
   if (!state->get_traits().supports_color_capability(ColorCapability::BRIGHTNESS)) {
     ESP_LOGW(TAG, "'%s': light.move needs brightness control", LOG_STR_ARG(state->get_log_name()));
@@ -92,18 +104,12 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
         }
       }
     }
-    // Halfway between two colors the RGB is dim too, and the call would bring it back to full: hold it at full and
-    // fold the dip into the brightness, or with white channels lit by it into the color brightness
-    const float rgb_level = std::max(start.get_red(), std::max(start.get_green(), start.get_blue()));
-    if ((shown_mode & ColorCapability::RGB) && state->is_transitioning() && rgb_level > 0.0f && rgb_level < 1.0f) {
-      start.set_red(start.get_red() / rgb_level);
-      start.set_green(start.get_green() / rgb_level);
-      start.set_blue(start.get_blue() / rgb_level);
-      if (shown_mode == ColorMode::RGB && !fade_at_limit) {
-        start.set_brightness(start.get_brightness() * rgb_level);
-      } else {
-        start.set_color_brightness(start.get_color_brightness() * rgb_level);
-      }
+    // Fold the dip of a color fade into the brightness, or with white channels lit by it into the color brightness
+    const float rgb_level = take_rgb_level(state, start);
+    if (shown_mode == ColorMode::RGB && !fade_at_limit) {
+      start.set_brightness(start.get_brightness() * rgb_level);
+    } else {
+      start.set_color_brightness(start.get_color_brightness() * rgb_level);
     }
     // A fading-in state (interlocked RGB to white) is a fraction: fold it into the brightness. From below the minimum
     // the move starts at it, as dim_relative() does, or a stop early in a turn-on leaves the light on but dark
@@ -188,6 +194,8 @@ void move_color_temperature(LightState *state, bool up, int32_t full_range_ms) {
   // into the brightness, so the move holds what is shown, not the full brightness
   start.set_brightness(start.get_brightness() * start.get_state());
   start.set_state(true);
+  // The white channels share the brightness, so the dip of a color fade goes into the color brightness
+  start.set_color_brightness(start.get_color_brightness() * take_rgb_level(state, start));
   if (up ? from >= target : from <= target) {
     if (state->is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE))
       state->stop_move();
@@ -197,15 +205,17 @@ void move_color_temperature(LightState *state, bool up, int32_t full_range_ms) {
   // Hold the brightness where it is shown, not at the target of a brightness move that runs; state, as a brightness of
   // 0 alone turns the light off
   call.set_state(true).set_brightness(start.get_brightness()).set_color_temperature(target);
-  // A running change of white or of color brightness would go on to its target through the call, which inherits it:
-  // hold the shown levels
+  // A running change of white or of the color would go on to its target through the call, which inherits it: hold what
+  // is shown
   if (state->is_transitioning()) {
     // The shown mode, or a compatible one lets the call keep the transition's target mode
     call.set_color_mode(mode);
     if (mode & ColorCapability::WHITE)
       call.set_white(start.get_white());
-    if (mode & ColorCapability::RGB)
-      call.set_color_brightness(start.get_color_brightness());
+    if (mode & ColorCapability::RGB) {
+      call.set_color_brightness(start.get_color_brightness())
+          .set_rgb(start.get_red(), start.get_green(), start.get_blue());
+    }
   }
   // Channels set directly, below full, keep their scale (LightState::follow_color_temperature_() does on the way), so
   // the target has it too: the settled one of remote_values, not the shown, which dips halfway through a transition.

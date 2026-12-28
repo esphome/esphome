@@ -409,6 +409,45 @@ TEST(LightMoveActions, StopOfAMoveOverAColorFadeWithWhiteKeepsTheLevelsShown) {
   EXPECT_NEAR(held_cold, cold, 0.01f);
 }
 
+// The same for a color temperature move: the color stays as shown while the white channels change
+TEST(LightMoveActions, StopOfAColorTemperatureMoveOverAColorFadeKeepsTheColorShown) {
+  ColdWarmWhiteOutput output(ColorMode::RGB_COLD_WARM_WHITE);
+  LightState state(&output);
+  state.make_call()
+      .set_state(true)
+      .set_brightness(0.6f)
+      .set_color_brightness(1.0f)
+      .set_rgb(1.0f, 0.0f, 0.0f)
+      .set_cold_white(1.0f)
+      .set_warm_white(0.0f)
+      .set_transition_length(0)
+      .perform();
+  state.loop();
+  state.make_call().set_rgb(0.0f, 0.0f, 1.0f).set_transition_length(1000).perform();
+  delay(500);
+  state.loop();
+  ASSERT_TRUE(state.is_transitioning());
+  float red, green, blue;
+  state.current_values.as_rgb(&red, &green, &blue);
+  ASSERT_GT(red, 0.1f);
+  ASSERT_GT(blue, 0.1f);
+
+  move_color_temperature(&state, true, 2000);
+  delay(500);
+  state.loop();
+  ASSERT_TRUE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE));
+  float held_red, held_green, held_blue;
+  state.current_values.as_rgb(&held_red, &held_green, &held_blue);
+  EXPECT_NEAR(held_red, red, 0.01f);
+  EXPECT_NEAR(held_blue, blue, 0.01f);
+  state.stop_move();
+  state.loop();
+  EXPECT_FALSE(state.is_transitioning());
+  state.current_values.as_rgb(&held_red, &held_green, &held_blue);
+  EXPECT_NEAR(held_red, red, 0.01f);
+  EXPECT_NEAR(held_blue, blue, 0.01f);
+}
+
 TEST(LightMoveActions, RepeatedMoveRestartsFromWhereTheLightIsAtTheNewSpeed) {
   BrightnessOutput output;
   LightState state(&output);
