@@ -188,13 +188,36 @@ class RequestTrackingCamera : public Camera {
       this->listeners_[i]->on_camera_image(image);
   }
   /// Called on the main loop after the listeners heard that a stream started or stopped.
-  virtual void on_stream_change_(bool started) {}
+  virtual void on_stream_change(bool started) {}
+
+  /// Main loop: records who the frame about to be asked for is for.
+  void take_requests_() {
+    this->pending_single_requesters_ = this->single_requesters_.exchange(0);
+    this->pending_requesters_ = this->pending_single_requesters_ | this->stream_requesters_.load();
+  }
+  /// Main loop: the frame asked for arrived; returns who it is for.
+  uint8_t complete_request_() {
+    const uint8_t requesters = this->pending_requesters_;
+    this->pending_requesters_ = 0;
+    this->pending_single_requesters_ = 0;
+    return requesters;
+  }
+  /// Main loop: the frame asked for will not come. The single images go to the next frame, also for a requester
+  /// that streams too; streams ask again by themselves.
+  void cancel_request_() {
+    this->single_requesters_ |= this->pending_single_requesters_;
+    this->pending_requesters_ = 0;
+    this->pending_single_requesters_ = 0;
+  }
 
   CameraListener **listeners_{nullptr};
   uint32_t idle_update_interval_;
   std::atomic<uint8_t> single_requesters_{0};
   std::atomic<uint8_t> stream_requesters_{0};
   uint8_t listener_count_{0};
+  /// Who the frame asked for is for, and which of them asked for a single image
+  uint8_t pending_requesters_{0};
+  uint8_t pending_single_requesters_{0};
 };
 
 }  // namespace esphome::camera

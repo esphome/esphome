@@ -25,6 +25,8 @@ static constexpr uint8_t MAX_OPEN_ATTEMPTS = 3;
 static constexpr int NUMBER_OF_URBS = 3;
 static constexpr size_t MAX_LOGGED_FORMATS = 24;
 static constexpr uint32_t STATS_INTERVAL_MS = 10000;
+// A stream that delivers no frame asked for in this time is reported
+static constexpr uint32_t STALL_TIMEOUT_MS = 5000;
 
 // Indexed by uvc_host_stream_format; UVC_VS_FORMAT_DEFAULT and unknown values log as "other"
 PROGMEM_STRING_TABLE(FormatStrings, "other", "MJPEG", "YUY2", "H264", "H265", "NV12");
@@ -172,13 +174,22 @@ void UVCCamera::worker_task(void *param) {
   }
 }
 
+// Worker task
+static void close_stream(uvc_host_stream_hdl_t stream) {
+  const esp_err_t err = uvc_host_stream_close(stream);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Closing the stream failed: %s", esp_err_to_name(err));
+  }
+}
+
 void UVCCamera::log_formats_(uint8_t address, uint8_t index) {
   size_t size = MAX_LOGGED_FORMATS;
   if (uvc_host_get_frame_list(address, index, reinterpret_cast<uvc_host_frame_info_t(*)[]>(this->formats_), &size) !=
       ESP_OK)
     return;
-  ESP_LOGD(TAG, "No MJPEG %ux%u at %u fps on camera %u at address %u; it offers:", this->width_, this->height_,
-           this->framerate_, index, address);
+  // The driver reports a camera with other IDs the same way as one without the format
+  ESP_LOGD(TAG, "Camera %u at address %u is not %04X:%04X (0000 is any) with MJPEG %ux%u at %u fps; it offers:", index,
+           address, this->vid_, this->pid_, this->width_, this->height_, this->framerate_);
   for (size_t i = 0; i < size; i++) {
     const auto &f = this->formats_[i];
     ESP_LOGD(TAG, "  %s %ux%u, default %.1f fps", LOG_STR_ARG(FormatStrings::get_log_str(f.format, 0)), f.h_res,
@@ -224,7 +235,7 @@ bool UVCCamera::open_stream_(uint8_t address, uint8_t index) {
       this->enable_loop_soon_any_context();
       return false;
     }
-    uvc_host_stream_close(stream);
+    close_stream(stream);
   } else if (!retry) {
     this->log_formats_(address, index);
   }
@@ -235,10 +246,7 @@ bool UVCCamera::open_stream_(uint8_t address, uint8_t index) {
 
 // Worker task; the main loop holds no frame
 void UVCCamera::close_stream_() {
-  const esp_err_t err = uvc_host_stream_close(this->stream_);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Closing the stream failed: %s", esp_err_to_name(err));
-  }
+  close_stream(this->stream_);
   this->stream_ = nullptr;
   ESP_LOGI(TAG, "Camera disconnected; %" PRIu32 " frames sent, %" PRIu32 " transfer errors", this->frames_published_,
            this->transfer_errors_.load());
@@ -250,13 +258,25 @@ void UVCCamera::loop() {
     // Logged here: the list of formats can fill the buffer for logs of other tasks, and the error would be dropped
     const esp_err_t err = this->open_error_.exchange(ESP_OK);
     if (err != ESP_OK) {
-      ESP_LOGE(TAG, "Opening MJPEG %ux%u at %u fps failed: %s", this->width_, this->height_, this->framerate_,
-               esp_err_to_name(err));
+      ESP_LOGE(TAG, "Opening %04X:%04X MJPEG %ux%u at %u fps failed: %s", this->vid_, this->pid_, this->width_,
+               this->height_, this->framerate_, esp_err_to_name(err));
       this->status_set_warning();
     }
     // The worker enables the loop again after opening a stream
     this->disable_loop();
     return;
+  }
+
+  // Checked on every pass, so that the warning of a failed open also goes once the stream runs
+  const uint32_t now = App.get_loop_component_start_time();
+  if (this->frame_wanted_.load() != 0 && now - this->frame_requested_at_ >= STALL_TIMEOUT_MS) {
+    if (!this->status_has_warning()) {
+      ESP_LOGW(TAG, "No frame from the camera for %" PRIu32 " s; %" PRIu32 " transfer errors since boot",
+               STALL_TIMEOUT_MS / 1000, this->transfer_errors_.load());
+      this->status_set_warning();
+    }
+  } else {
+    this->status_clear_warning();
   }
 
   // Hand the frame back once every reader has released it
@@ -271,9 +291,8 @@ void UVCCamera::loop() {
     // The driver does not close a stream that has a frame out. A frame callback that already saw frame_wanted_ can
     // still try to keep a frame after this, so the slot stays closed until the next stream opens.
     this->frame_wanted_.store(0);
-    // Asked for but not received: ask again once the camera is back. Streams keep asking by themselves.
-    this->single_requesters_ |= static_cast<uint8_t>(this->pending_requesters_ & ~this->stream_requesters_.load());
-    this->pending_requesters_ = 0;
+    // Asked for but not received: ask again once the camera is back
+    this->cancel_request_();
     uvc_host_frame_t *frame = this->held_frame_.exchange(this->closed_marker_());
     if (frame != nullptr)
       uvc_host_frame_return(this->stream_, frame);
@@ -285,15 +304,14 @@ void UVCCamera::loop() {
   if (!this->current_image_) {
     uvc_host_frame_t *frame = this->held_frame_.exchange(nullptr);
     if (frame != nullptr) {
-      ESP_LOGVV(TAG, "Frame of %zu bytes for requesters 0x%02X", frame->data_len, this->pending_requesters_);
-      this->reusable_image_->set_frame(frame, this->pending_requesters_);
+      const uint8_t requesters = this->complete_request_();
+      ESP_LOGVV(TAG, "Frame of %zu bytes for requesters 0x%02X", frame->data_len, requesters);
+      this->reusable_image_->set_frame(frame, requesters);
       this->current_image_ = this->reusable_image_;
-      this->pending_requesters_ = 0;
       this->frames_published_++;
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
       this->bytes_published_ += frame->data_len;
 #endif
-      this->status_clear_warning();
       this->publish_image_(this->current_image_);
       return;
     }
@@ -302,7 +320,8 @@ void UVCCamera::loop() {
   if (this->current_image_ || this->frame_wanted_.load() != 0 || this->held_frame_.load() != nullptr ||
       !this->has_requested_image_())
     return;
-  this->pending_requesters_ = this->single_requesters_.exchange(0) | this->stream_requesters_.load();
+  this->take_requests_();
+  this->frame_requested_at_ = now;
   this->frame_wanted_.store(1);
 }
 

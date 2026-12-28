@@ -98,6 +98,8 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   uvc_host_stream_hdl_t stream_{nullptr};
   uvc_host_frame_info_t *formats_{nullptr};
   uint32_t frames_published_{0};
+  /// When the main loop last set frame_wanted_
+  uint32_t frame_requested_at_{0};
   std::atomic<uint32_t> transfer_errors_{0};
   /// One bit for each camera (address and index in the device) that arrived and was not tried yet
   std::array<std::atomic<uint32_t>, MAX_ADDRESSES / ADDRESSES_PER_WORD> connected_cameras_{};
@@ -109,8 +111,6 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   uint16_t height_;
   uint8_t framerate_;
   uint8_t frame_buffers_;
-  /// Who the requested frame is for
-  uint8_t pending_requesters_{0};
   std::atomic<StreamState> state_{StreamState::STREAM_STATE_IDLE};
   /// Set by the main loop to ask for one frame, cleared by the frame callback when it keeps one
   std::atomic<uint8_t> frame_wanted_{0};

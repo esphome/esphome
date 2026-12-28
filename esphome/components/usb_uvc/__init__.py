@@ -33,6 +33,13 @@ usb_uvc_ns = cg.esphome_ns.namespace("usb_uvc")
 UVCCamera = usb_uvc_ns.class_("UVCCamera", cg.Component, cg.EntityBase)
 
 
+def _validate_resolution(value: list[int]) -> list[int]:
+    """The camera stores each dimension in 16 bits."""
+    if max(value) > 0xFFFF:
+        raise cv.Invalid("width and height must be at most 65535")
+    return value
+
+
 def _request_usb_resources(config: ConfigType) -> ConfigType:
     usb_host.request_control_transfer_size(CONTROL_TRANSFER_SIZE)
     usb_host.request_periodic_fifo(in_bytes=MAX_PACKET_SIZE)
@@ -48,7 +55,9 @@ CONFIG_SCHEMA = cv.All(
             # 0 takes the first camera that is plugged in
             cv.Optional(usb_host.CONF_VID, default=0): cv.hex_uint16_t,
             cv.Optional(CONF_PID, default=0): cv.hex_uint16_t,
-            cv.Optional(CONF_RESOLUTION, default="640x480"): cv.dimensions,
+            cv.Optional(CONF_RESOLUTION, default="640x480"): cv.All(
+                cv.dimensions, _validate_resolution
+            ),
             cv.Optional(
                 CONF_FRAMERATE, default="15 fps"
             ): camera.WHOLE_FRAMERATE_SCHEMA,

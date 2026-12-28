@@ -129,7 +129,7 @@ class MipiCsiCamera final : public camera::RequestTrackingCamera {
   /// Reads back the format the driver settled on, which the JPEG encoder has to match exactly.
   bool read_back_format_();
 #ifdef USE_MIPI_CSI_STREAM_CALLBACK
-  void on_stream_change_(bool started) override { this->stream_callback_.call(started); }
+  void on_stream_change(bool started) override { this->stream_callback_.call(started); }
 #endif
 
   static void capture_task(void *param);
@@ -164,8 +164,6 @@ class MipiCsiCamera final : public camera::RequestTrackingCamera {
   /// The sensor output that needs no conversion for the configured pixel format
   uint8_t sensor_format_;
   int8_t xclk_pin_{-1};
-  /// Requesters recorded when the frame currently being captured was asked for.
-  uint8_t pending_requesters_{0};
   /// Set by the main loop to ask the capture task for one frame, cleared by the task when done.
   std::atomic<bool> frame_wanted_{false};
 };

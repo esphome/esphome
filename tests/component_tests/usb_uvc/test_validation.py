@@ -76,6 +76,8 @@ def test_requires_high_performance_networking(
         (CONF_FRAMERATE, "0 fps"),
         (CONF_IDLE_FRAMERATE, "2 fps"),
         (CONF_FRAME_BUFFER_COUNT, 1),
+        (CONF_RESOLUTION, "65536x480"),
+        (CONF_RESOLUTION, "640x65536"),
     ],
 )
 def test_rejects(
@@ -84,6 +86,14 @@ def test_rejects(
     set_variant(set_core_config, VARIANT_ESP32P4)
     with pytest.raises(cv.Invalid):
         usb_uvc.CONFIG_SCHEMA({CONF_NAME: "Camera", key: value})
+
+
+def test_accepts_the_largest_resolution(set_core_config: SetCoreConfigCallable) -> None:
+    set_variant(set_core_config, VARIANT_ESP32P4)
+    config = usb_uvc.CONFIG_SCHEMA(
+        {CONF_NAME: "Camera", CONF_RESOLUTION: "65535x65535"}
+    )
+    assert config[CONF_RESOLUTION] == [65535, 65535]
 
 
 def test_accepts_enabled_psram(set_core_config: SetCoreConfigCallable) -> None:

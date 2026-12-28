@@ -463,13 +463,11 @@ void MipiCsiCamera::loop() {
       if (length == 0) {
         // Encoding failed. Hand the one-shot requests back so the clients waiting for a still image
         // are served by the next frame instead of waiting forever. Streams ask again on their own.
-        this->single_requesters_ |= static_cast<uint8_t>(this->pending_requesters_ & ~this->stream_requesters_.load());
-        this->pending_requesters_ = 0;
+        this->cancel_request_();
         return;
       }
-      this->reusable_image_->set_frame(this->encoder_.get_output_buffer(), length, this->pending_requesters_);
+      this->reusable_image_->set_frame(this->encoder_.get_output_buffer(), length, this->complete_request_());
       this->current_image_ = this->reusable_image_;
-      this->pending_requesters_ = 0;
       this->publish_image_(this->current_image_);
 #ifdef USE_MIPI_CSI_IMAGE_CALLBACK
       this->image_callback_.call(CameraImageData{this->current_image_->get_data_buffer(), length});
@@ -486,7 +484,7 @@ void MipiCsiCamera::loop() {
   if (now - this->last_request_ < 1000U / this->framerate_)
     return;
 
-  this->pending_requesters_ = this->single_requesters_.exchange(0) | this->stream_requesters_.load();
+  this->take_requests_();
   this->last_request_ = now;
   this->frame_wanted_.store(true);
 }
