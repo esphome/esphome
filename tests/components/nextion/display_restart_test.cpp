@@ -183,11 +183,29 @@ TEST_F(NextionDisplayRestart, FullQueueKeepsTheSetupCommands) {
   this->loop_at_(2010);
   this->nextion_.send_command("vis b2,1");
 
+  // b0 is out and answered, b1 and b2 wait: the queue is full
   this->send_startup_();
   for (uint32_t now = 2020; now <= 2500; now += 10)
     this->loop_at_(now);
   EXPECT_EQ(this->uart_.commands,
             (std::vector<std::string>{"vis b0,1", "bkcmd=3", "vis b1,1", "vis b2,1", "dim=50", "thup=0"}));
+}
+
+// A sleep=1 that still waits when the display restarts is dropped, so the display stays awake and gets its settings
+TEST_F(NextionDisplayRestart, WaitingSleepCommandIsDropped) {
+  this->nextion_.set_command_spacing(100);
+  this->connect_display_();
+  this->uart_.commands.clear();
+  this->loop_at_(2000);
+  this->nextion_.send_command("vis b0,1");
+  this->nextion_.sleep(true);
+
+  this->send_startup_();
+  this->loop_at_(2010);
+  this->loop_at_(2100);
+  this->loop_at_(2200);
+  EXPECT_FALSE(this->nextion_.is_sleeping());
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "thup=0"}));
 }
 
 // A value that changed while the display slept waits until it is awake. A restart wakes it too.

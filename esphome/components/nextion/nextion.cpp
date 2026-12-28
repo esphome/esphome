@@ -383,14 +383,17 @@ void Nextion::handle_display_restart_() {
   // It starts awake, and it will not answer the commands sent before
   const bool was_sleeping = this->is_sleeping_;
   this->is_sleeping_ = false;
-  while (!this->nextion_queue_.empty()) {
-    NextionQueue *nb = this->nextion_queue_.front();
-    // The queue is in transmit order, so this entry and those behind it still wait to be sent
-    if (nb != nullptr && !nb->pending_command.empty())
-      break;
+  for (auto it = this->nextion_queue_.begin(); it != this->nextion_queue_.end();) {
+    NextionQueue *nb = *it;
+    // Commands that still wait are kept, except sleep=1: it would go out before dim and thup, and a sleeping display
+    // does not run those
+    if (nb != nullptr && !nb->pending_command.empty() && nb->pending_command != "sleep=1") {
+      ++it;
+      continue;
+    }
     if (nb != nullptr)
       this->release_queue_entry_(nb);
-    this->nextion_queue_.pop_front();
+    it = this->nextion_queue_.erase(it);
   }
 #ifdef USE_NEXTION_WAVEFORM
   // Nor will it send 0xFE for an addt. The values stay in the sensors' buffers and go out with their next update.
