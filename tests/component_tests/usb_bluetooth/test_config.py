@@ -188,9 +188,6 @@ def test_realtek_needs_a_max_packet_size_of_512(
     write_firmware(tmp_path)
     if packet_size is not None:
         usb_host.CONFIG_SCHEMA({usb_host.CONF_MAX_PACKET_SIZE: packet_size})
-        CORE.data.setdefault(usb_host.DOMAIN, {})[usb_host.CONF_MAX_PACKET_SIZE] = (
-            packet_size
-        )
     config = {"realtek": {"firmware": "fw.bin"}} if with_realtek else {}
     if accepted:
         validate(config)
