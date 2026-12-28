@@ -238,6 +238,12 @@ TEST(ScsiDisk, ReportsDataThatWasLostLater) {
   EXPECT_EQ(stick.program(1, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_IO);
   stick.deferred_error = true;
   EXPECT_EQ(stick.sync(), StorageError::STORAGE_ERROR_IO);
+  // A read of another file can be the one that gets the error, and the sync still reports it
+  EXPECT_EQ(stick.program(1, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_NONE);
+  stick.deferred_error = true;
+  EXPECT_EQ(stick.read(2, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_IO);
+  EXPECT_EQ(stick.sync(), StorageError::STORAGE_ERROR_IO);
+  EXPECT_EQ(stick.sync(), StorageError::STORAGE_ERROR_NONE);
 }
 
 // A device that was reset can have dropped writes that it reported as stored

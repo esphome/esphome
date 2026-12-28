@@ -335,6 +335,9 @@ StorageError ScsiDisk::run_(std::span<const uint8_t> command, uint8_t *in, const
         ESP_LOGW(STORAGE_TAG, "The device was reset, so data written before can be lost");
         this->writes_lost_ = true;
       }
+      // The command that gets this error can belong to another user than the write that it is about
+      if (sense.deferred && this->unsynced_)
+        this->writes_lost_ = true;
       if (sense.key == SENSE_DATA_PROTECT)
         return StorageError::STORAGE_ERROR_READ_ONLY;
       if (command[0] == CMD_SYNCHRONIZE_CACHE && sense.key == SENSE_ILLEGAL_REQUEST && !sense.deferred &&

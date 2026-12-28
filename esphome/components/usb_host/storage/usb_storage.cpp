@@ -4,6 +4,7 @@
     defined(USE_ESP32_VARIANT_ESP32S31) || defined(USE_ESP32_VARIANT_ESP32H4)
 
 #include <algorithm>
+#include <bit>
 #include <mutex>
 
 #include "esphome/core/hal.h"
@@ -55,6 +56,8 @@ void USBStorage::loop() {
   USBClient::loop();
 }
 
+static bool is_bulk_packet_size(uint16_t size) { return size >= 8 && size <= 512 && std::has_single_bit(size); }
+
 bool USBStorage::find_interface_() {
   const usb_config_desc_t *config;
   const esp_err_t err = usb_host_get_active_config_descriptor(this->device_handle_, &config);
@@ -88,9 +91,10 @@ bool USBStorage::find_interface_() {
       }
     }
   }
-  if (this->in_endpoint_ == 0 || this->out_endpoint_ == 0 || this->packet_size_ == 0 || out_packet_size == 0)
+  if (this->in_endpoint_ == 0 || this->out_endpoint_ == 0 || !is_bulk_packet_size(this->packet_size_) ||
+      !is_bulk_packet_size(out_packet_size))
     return false;
-  // Whole packets in both directions. A bulk packet is 8 to 512 bytes, so 512 is a multiple of all of them
+  // Whole packets in both directions; 512 is a multiple of all sizes
   const uint32_t packets = MAX_PACKETS * std::min(this->packet_size_, out_packet_size);
   this->max_bulk_size_ = std::min<uint32_t>(BULK_BUFFER_SIZE, packets - packets % 512);
   return true;
