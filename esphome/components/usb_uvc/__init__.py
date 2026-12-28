@@ -25,9 +25,9 @@ USB_HOST_UVC_VERSION = "2.6.1"
 # The configuration descriptor of a webcam is about 1 to 3 KB; a device whose descriptor does not fit is not
 # enumerated at all
 CONTROL_TRANSFER_SIZE = 4096
-# The largest packet the driver takes from a camera (MAX_MPS_IN) at full speed, and of one packet at high speed
-MAX_PACKET_SIZE_FULL_SPEED = 596
-MAX_PACKET_SIZE_HIGH_SPEED = 1024
+# The largest packet the driver takes from a camera at full speed (MAX_MPS_IN). It fits every port, and leaves room for
+# the 1024 bytes of a high-speed packet on the high-speed port of the ESP32-P4.
+MAX_PACKET_SIZE = 596
 
 usb_uvc_ns = cg.esphome_ns.namespace("usb_uvc")
 UVCCamera = usb_uvc_ns.class_("UVCCamera", cg.Component, cg.EntityBase)
@@ -42,15 +42,7 @@ def _whole_framerate(value: float) -> float:
 
 def _request_usb_resources(config: ConfigType) -> ConfigType:
     usb_host.request_control_transfer_size(CONTROL_TRANSFER_SIZE)
-    full_speed = esp32.get_esp32_variant() in (
-        esp32.VARIANT_ESP32S2,
-        esp32.VARIANT_ESP32S3,
-    )
-    usb_host.request_periodic_fifo(
-        in_bytes=MAX_PACKET_SIZE_FULL_SPEED
-        if full_speed
-        else MAX_PACKET_SIZE_HIGH_SPEED
-    )
+    usb_host.request_periodic_fifo(in_bytes=MAX_PACKET_SIZE)
     return config
 
 

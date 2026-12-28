@@ -3,7 +3,7 @@
 import pytest
 
 from esphome import config_validation as cv
-from esphome.components import usb_host, usb_uvc
+from esphome.components import esp32, usb_host, usb_uvc
 from esphome.components.const import (
     CONF_FRAME_BUFFER_COUNT,
     CONF_FRAMERATE,
@@ -34,15 +34,48 @@ def test_asks_usb_host_for_a_larger_control_transfer(
     assert usb_host.control_transfer_size() == usb_uvc.CONTROL_TRANSFER_SIZE
 
 
-def test_asks_usb_host_for_room_for_the_packets_on_the_s3(
+def _largest_in_packet() -> int:
+    """The largest IN packet that fits the split usb_host picks."""
+    if (split := usb_host.fifo_split()) is None:
+        geometry = (
+            usb_host.FIFO_GEOMETRY_FULL_SPEED
+            if usb_host._get_data().jtag_port
+            else usb_host.FIFO_GEOMETRY[esp32.get_esp32_variant()]
+        )
+        split = geometry.bias_split(None)
+    return (split[0] - usb_host.FIFO_RX_STATUS_LINES) * usb_host.FIFO_LINE_BYTES
+
+
+@pytest.mark.parametrize(
+    ("variant", "jtag_port"),
+    [(VARIANT_ESP32S3, False), (VARIANT_ESP32P4, True)],
+)
+@pytest.mark.parametrize("camera_first", [False, True])
+def test_full_speed_port_has_room_for_the_packets(
     set_core_config: SetCoreConfigCallable,
+    variant: str,
+    jtag_port: bool,
+    camera_first: bool,
 ) -> None:
-    set_variant(set_core_config, VARIANT_ESP32S3)
-    # The default split has room for a packet of 408 bytes
-    assert usb_host.fifo_split() is None
+    set_variant(set_core_config, variant)
+    schemas = [
+        lambda: usb_host.CONFIG_SCHEMA({usb_host.CONF_JTAG_PORT: jtag_port}),
+        lambda: usb_uvc.CONFIG_SCHEMA({CONF_NAME: "Camera"}),
+    ]
+    for validate in reversed(schemas) if camera_first else schemas:
+        validate()
+    assert _largest_in_packet() >= usb_uvc.MAX_PACKET_SIZE
+
+
+# 1024 bytes is the largest packet of USB 2.0, so also of a speaker next to the camera
+@pytest.mark.parametrize("speaker_bytes", [0, 512, 516, 1024])
+def test_high_speed_port_has_room_for_a_high_speed_packet(
+    set_core_config: SetCoreConfigCallable, speaker_bytes: int
+) -> None:
+    set_variant(set_core_config, VARIANT_ESP32P4)
     usb_uvc.CONFIG_SCHEMA({CONF_NAME: "Camera"})
-    rx, _, _ = usb_host.fifo_split()
-    assert (rx - usb_host.FIFO_RX_STATUS_LINES) * usb_host.FIFO_LINE_BYTES >= 596
+    usb_host.request_periodic_fifo(out_bytes=speaker_bytes)
+    assert _largest_in_packet() >= 1024
 
 
 @pytest.mark.parametrize(
