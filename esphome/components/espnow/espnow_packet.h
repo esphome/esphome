@@ -35,9 +35,9 @@ static_assert(ESPNOW_MAX_DATA_LEN <= ESP_NOW_MAX_DATA_LEN,
 #endif
 
 struct ESPNowRecvInfo {
-  uint8_t src_addr[ESP_NOW_ETH_ALEN]; /**< Source address of ESPNOW packet */
-  uint8_t des_addr[ESP_NOW_ETH_ALEN]; /**< Destination address of ESPNOW packet */
-  rx_ctrl_t *rx_ctrl{&this->record_}; /**< Rx control info of ESPNOW packet; only rssi and timestamp are set */
+  uint8_t src_addr[ESP_NOW_ETH_ALEN];       /**< Source address of ESPNOW packet */
+  uint8_t des_addr[ESP_NOW_ETH_ALEN];       /**< Destination address of ESPNOW packet */
+  rx_ctrl_t *const rx_ctrl{&this->record_}; /**< Rx control info of ESPNOW packet; only rssi and timestamp are set */
 
   ESPNowRecvInfo() = default;
   /// A copy has its own record, so an action that waits keeps its packet's values.
@@ -51,7 +51,7 @@ struct ESPNowRecvInfo {
     return *this;
   }
 
- protected:
+ private:
   rx_ctrl_t record_{};
 };
 

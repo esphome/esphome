@@ -12,6 +12,10 @@ espnow:
           - format_hex_pretty(data, size).c_str()
           - info.rx_ctrl->rssi
           - (unsigned) info.rx_ctrl->timestamp
+    - delay: 1ms
+    - lambda: |-
+        auto *ctrl = info.rx_ctrl;
+        ESP_LOGD("espnow", "RSSI after a delay: %d", ctrl->rssi);
     - espnow.send:
         address: 11:22:33:44:55:66
         data: "Hello from ESPHome"
