@@ -6,6 +6,7 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/log.h"
 
+#include <cinttypes>
 #include <esp_idf_version.h>
 #include <esp_ota_ops.h>
 #include <sdkconfig.h>
@@ -88,7 +89,13 @@ OTAResponseTypes IDFOTABackend::begin_app_(size_t image_size) {
     return OTA_RESPONSE_ERROR_NO_UPDATE_PARTITION;
   }
   this->partition_ = esp_ota_get_next_update_partition(running);
-  if (this->partition_ == nullptr || this->partition_->address == running->address) {
+  if (this->partition_ == nullptr) {
+    return OTA_RESPONSE_ERROR_NO_UPDATE_PARTITION;
+  }
+  // Erasing a slot that shares any byte with the running app would erase running code
+  if (ranges_overlap(this->partition_->address, this->partition_->size, running->address, running->size)) {
+    ESP_LOGE(TAG, "Update partition at 0x%" PRIX32 " overlaps the running app at 0x%" PRIX32, this->partition_->address,
+             running->address);
     return OTA_RESPONSE_ERROR_NO_UPDATE_PARTITION;
   }
 #else
