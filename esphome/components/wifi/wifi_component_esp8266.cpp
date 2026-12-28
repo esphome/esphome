@@ -15,6 +15,7 @@
 
 extern "C" {
 #include "lwip/err.h"
+#include "lwip/igmp.h"
 #include "lwip/dns.h"
 #include "lwip/dhcp.h"
 #include "lwip/apps/sntp.h"
@@ -43,27 +44,18 @@ enum class ESP8266WiFiSTAState : uint8_t {
   ERROR_FAILED,     // Connection failed (auth, timeout, etc.)
 };
 
-/*
-  lwip v2 needs to be notified of IP changes, see also
-  https://github.com/d-a-v/Arduino/blob/0e7d21e17144cfc5f53c016191daca8723e89ee8/libraries/ESP8266WiFi/src/ESP8266WiFiSTA.cpp#L251
- */
-#undef netif_set_addr  // need to call lwIP-v1.4 netif_set_addr()
-#undef netif_set_down  // need to call lwIP-v1.4 netif_set_down()
-extern "C" {
-struct netif *eagle_lwip_getif(int netif_index);
-void netif_set_addr(struct netif *netif, const ip4_addr_t *ip, const ip4_addr_t *netmask, const ip4_addr_t *gw);
-void netif_set_down(struct netif *netif);
-};
-
-// The SDK can free its WiFi connection nodes before taking a netif down, on a lost STA connection
-// or when the soft-AP is turned off, letting lwIP timers (e.g. IGMP reports armed by mDNS) transmit
-// into the dead driver and crash in cnx_node_search; taking the netif down first makes the glue
-// drop such frames (#18308).
-static void netif_down(int netif_index) {
-  struct netif *iface = eagle_lwip_getif(netif_index);
-  if (iface != nullptr)
-    netif_set_down(iface);
+#ifdef USE_WIFI_AP
+// The SDK frees the soft-AP netif when the AP is turned off, but the lwIP glue keeps a pointer to it. Drop the
+// multicast groups first, so no IGMP report that mDNS armed is sent through freed memory.
+static void stop_ap_igmp() {
+  for (netif *intf = netif_list; intf != nullptr; intf = intf->next) {
+    if (intf->num == SOFTAP_IF) {
+      igmp_stop(intf);
+      igmp_start(intf);  // keeps the all-systems group, which must stay the first entry
+    }
+  }
 }
+#endif
 
 bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
   uint8_t current_mode = wifi_get_opmode();
@@ -86,7 +78,9 @@ bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
     ESP_LOGV(TAG, "Enabling AP");
   } else if (!target_ap && current_ap) {
     ESP_LOGV(TAG, "Disabling AP");
-    netif_down(SOFTAP_IF);
+#ifdef USE_WIFI_AP
+    stop_ap_igmp();
+#endif
   }
 
   ETS_UART_INTR_DISABLE();
@@ -138,6 +132,27 @@ bool WiFiComponent::wifi_apply_power_save_() {
     this->power_save_callbacks_.call(this->power_save_);
 #endif
   return success;
+}
+
+/*
+  lwip v2 needs to be notified of IP changes, see also
+  https://github.com/d-a-v/Arduino/blob/0e7d21e17144cfc5f53c016191daca8723e89ee8/libraries/ESP8266WiFi/src/ESP8266WiFiSTA.cpp#L251
+ */
+#undef netif_set_addr  // need to call lwIP-v1.4 netif_set_addr()
+#undef netif_set_down  // need to call lwIP-v1.4 netif_set_down()
+extern "C" {
+struct netif *eagle_lwip_getif(int netif_index);
+void netif_set_addr(struct netif *netif, const ip4_addr_t *ip, const ip4_addr_t *netmask, const ip4_addr_t *gw);
+void netif_set_down(struct netif *netif);
+};
+
+// The SDK can free its WiFi connection node before taking the STA netif down, letting lwIP
+// timers (e.g. IGMP reports armed by mDNS) transmit into the dead driver and crash in
+// cnx_node_search; taking the netif down first makes the glue drop such frames (#18308).
+static void sta_netif_down() {
+  struct netif *iface = eagle_lwip_getif(STATION_IF);
+  if (iface != nullptr)
+    netif_set_down(iface);
 }
 
 bool WiFiComponent::wifi_sta_ip_config_(const optional<ManualIP> &manual_ip) {
@@ -512,7 +527,7 @@ void WiFiComponent::wifi_event_callback(System_Event_t *event) {
         global_wifi_component->sta_state_ = static_cast<uint8_t>(ESP8266WiFiSTAState::ERROR_FAILED);
       }
       global_wifi_component->error_from_callback_ = true;
-      netif_down(STATION_IF);
+      sta_netif_down();
 #ifdef USE_WIFI_CONNECT_STATE_LISTENERS
       global_wifi_component->pending_.disconnect = true;
 #endif
@@ -526,7 +541,7 @@ void WiFiComponent::wifi_event_callback(System_Event_t *event) {
       // https://lbsfilm.at/blog/wpa2-authenticationmode-downgrade-in-espressif-microprocessors
       if (it.old_mode != AUTH_OPEN && it.new_mode == AUTH_OPEN) {
         ESP_LOGW(TAG, "Potential Authmode downgrade detected, disconnecting");
-        netif_down(STATION_IF);
+        sta_netif_down();
         wifi_station_disconnect();
         global_wifi_component->error_from_callback_ = true;
       }
@@ -714,7 +729,7 @@ bool WiFiComponent::wifi_disconnect_() {
   bool ret = true;
   // Only call disconnect if interface is up
   if (wifi_get_opmode() & WIFI_STA) {
-    netif_down(STATION_IF);
+    sta_netif_down();
     ret = wifi_station_disconnect();
   }
   station_config conf{};
