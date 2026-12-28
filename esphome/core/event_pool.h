@@ -20,7 +20,7 @@ enum class EventPoolStorage : uint8_t {
   EVENT_POOL_STORAGE_INLINE,
   /// Objects from RAMAllocator, free list slot array in 32-bit-only RAM or PSRAM (LockFreeQueue's HEAP_SLOTS).
   EVENT_POOL_STORAGE_WORD_ONLY_SLOTS,
-  /// Slot array and objects from the word-only heap. Objects are zeroed a word at a time when first created and
+  /// Slot array as above, objects from the word-only heap. Objects are zeroed a word at a time when first created and
   /// never constructed, destroyed or given release(): a reused object keeps what its last user stored, so set every
   /// field read. T must be trivial, whole words and word aligned, and the caller may touch an object only through
   /// word_load(), word_store() or word_copy().
@@ -41,9 +41,9 @@ enum class EventPoolStorage : uint8_t {
 //  - Avoids needing release() on the producer path after a failed push(),
 //    preserving the SPSC contract on the internal free list
 // @tparam STORAGE See EventPoolStorage. With heap slots, check slots_allocated() (or warm()) before use.
-// @tparam RAM_FLAGS RAMAllocator flags for the objects; not used by EVENT_POOL_STORAGE_WORD_ONLY. Allow PSRAM only for
-// a T without atomics, which the original ESP32 does not have there (the pool's own indices stay inside it), that no
-// interrupt touches while the flash cache is off.
+// @tparam RAM_FLAGS RAMAllocator flags for the objects, not for the slot array; not used by
+// EVENT_POOL_STORAGE_WORD_ONLY. Allow PSRAM only for a T without atomics, which the original ESP32 does not have there
+// (the pool's own indices stay inside it), that no interrupt touches while the flash cache is off.
 template<class T, uint8_t SIZE, EventPoolStorage STORAGE = EventPoolStorage::EVENT_POOL_STORAGE_INLINE,
          uint8_t RAM_FLAGS = RAMAllocator<T>::ALLOC_INTERNAL>
 class EventPool {
