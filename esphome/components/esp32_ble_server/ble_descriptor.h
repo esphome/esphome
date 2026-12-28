@@ -37,7 +37,7 @@ class BLEDescriptor {
   bool is_created() { return this->state_ == CREATED; }
   bool is_failed() { return this->state_ == FAILED; }
 
-  /// A lambda that captures only `this` is stored without the heap.
+  /// A lambda that captures only `this` is stored without the heap; a larger one is never freed, so set it once.
   template<typename F> void on_write(F &&callback) {
     this->on_write_callback_ = Callback<void(std::span<const uint8_t>, uint16_t)>::create(std::forward<F>(callback));
   }
