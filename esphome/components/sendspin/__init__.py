@@ -28,6 +28,7 @@ from esphome.const import (
     CONF_MICROPHONE,
     CONF_MODEL,
     CONF_NAME,
+    CONF_NUM_CHANNELS,
     CONF_PROJECT,
     CONF_SAMPLE_RATE,
     CONF_SOURCE,
@@ -664,10 +665,13 @@ async def to_code(config: ConfigType) -> None:
         # Configures the player role. Each configured codec is advertised for mono and stereo at the
         # configured sample rate and bits per sample, except Opus, which sendspin-cpp only decodes to
         # 16 bits per sample. The order is a preference order, both for the codecs themselves and for
-        # stereo over mono.
+        # stereo over mono. A configured channel count advertises only that one, so the server sends
+        # that layout (for a mono speaker it mixes both channels instead of the device dropping one).
         player_cfg = data.player_config
         sample_rate = player_cfg[CONF_SAMPLE_RATE]
         bits_per_sample = player_cfg[CONF_BITS_PER_SAMPLE]
+        num_channels = player_cfg.get(CONF_NUM_CHANNELS)
+        channel_counts = (num_channels,) if num_channels is not None else (2, 1)
 
         def _audio_format(codec: str, channels: int) -> cg.StructInitializer:
             return cg.StructInitializer(
@@ -681,7 +685,7 @@ async def to_code(config: ConfigType) -> None:
         audio_format_structs = [
             _audio_format(codec, channels)
             for codec in player_cfg[CONF_CODECS]
-            for channels in (2, 1)
+            for channels in channel_counts
         ]
 
         psram_stack = player_cfg.get(CONF_TASK_STACK_IN_PSRAM, False)
