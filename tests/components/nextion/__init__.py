@@ -1,4 +1,5 @@
 import esphome.codegen as cg
+from esphome.components.logger import request_log_listener
 from esphome.types import ConfigType
 from tests.testing_helpers import ComponentManifestOverride
 
@@ -24,5 +25,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_NEXTION_MAX_QUEUE_SIZE")
         cg.add_define("USE_NEXTION_WAVEFORM")
         cg.add_define("USE_NEXTION_COMMAND_SPACING")
+        # The tests read the warnings the component logs
+        request_log_listener()
 
     manifest.to_code = to_code_testing

@@ -1031,11 +1031,15 @@ void Nextion::purge_stale_queue_entries_() {
 
   // Every entry is checked: after a display restart, bkcmd=3 is put in front of older commands that still wait
   if (this->max_q_age_ms_ > 0) {
+    size_t unanswered_setup = 0;
     for (auto it = this->nextion_queue_.begin(); it != this->nextion_queue_.end();) {
       if (ms - (*it)->queue_time > this->max_q_age_ms_) {
         NextionComponentBase *component = (*it)->component;
         ESP_LOGV(TAG, "Remove old queue '%s':'%s'", LOG_STR_ARG(component->get_queue_type_string()),
                  component->get_variable_name().c_str());
+        // Only the setup commands can be queued before the setup ends
+        if (!this->is_setup_)
+          unanswered_setup++;
 
         if (is_sleep_wake_command(component)) {
           this->is_sleeping_ = false;
@@ -1047,9 +1051,12 @@ void Nextion::purge_stale_queue_entries_() {
         ++it;
       }
     }
-    // A lost answer to a setup command leaves no answer that would end the setup
-    this->finish_setup_if_answered_();
+    if (unanswered_setup > 0) {
+      ESP_LOGW(TAG, "No answer to %zu setup commands", unanswered_setup);
+    }
   }
+  // A lost or failed answer to the last setup command leaves no 0x01 that would end the setup
+  this->finish_setup_if_answered_();
 }
 
 void Nextion::finish_setup_if_answered_() {

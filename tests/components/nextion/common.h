@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include "esphome/components/logger/logger.h"
 #include "esphome/components/nextion/nextion.h"
 #include "esphome/components/uart/uart_component.h"
 #include "esphome/core/application.h"
@@ -58,6 +59,33 @@ class RecordingUART : public uart::UARTComponent {
 
   std::string current_;
   std::string received_;
+};
+
+/// Collects what the component logs at warning level and above
+class WarningLog {
+ public:
+  WarningLog() : previous_(logger::global_logger) {
+    this->logger_.pre_setup();
+    this->logger_.set_log_level(ESPHOME_LOG_LEVEL_WARN);
+    this->logger_.add_log_callback([this](uint8_t /*level*/, const char * /*tag*/, const char *message, size_t len) {
+      this->lines.emplace_back(message, len);
+    });
+  }
+  ~WarningLog() { logger::global_logger = this->previous_; }
+
+  /// The logged lines that contain `text`
+  size_t count(const std::string &text) const {
+    size_t found = 0;
+    for (const auto &line : this->lines)
+      found += line.find(text) != std::string::npos;
+    return found;
+  }
+
+  std::vector<std::string> lines;
+
+ protected:
+  logger::Logger *previous_;
+  logger::Logger logger_{0};
 };
 
 /// Runs Nextion::loop() at chosen times against a RecordingUART
