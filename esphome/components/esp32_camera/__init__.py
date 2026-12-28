@@ -69,6 +69,16 @@ INITIAL_STATE_PUBLISHER = cg.HubFunction(
 )
 
 
+def set_initial_state(
+    hub: MockObj,
+    var: MockObj,
+    state: SafeExpType,
+    helper: MockObj = esp32_camera_ns.publish_initial_state,
+) -> None:
+    """Give ``var`` its start state through ``helper``, which keeps a state an on_boot action already set."""
+    INITIAL_STATE_PUBLISHER.add(hub, helper(automation.parent_ref(var), state))
+
+
 def one_platform_per_camera(domain: str) -> Callable[[ConfigType], ConfigType]:
     """Refuse a second ``domain`` platform block for the same camera, which would set up its entities twice."""
     return fv.unique_platform_key(

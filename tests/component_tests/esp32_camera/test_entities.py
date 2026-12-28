@@ -136,17 +136,21 @@ def test_entities_codegen(
     path.write_text(BASE + ENTITIES_YAML + resolution)
     main_cpp = generate_main(path)
 
-    # The start states come from the camera configuration, inverted switches included
+    # The start states come from the camera configuration, inverted switches included; a state an
+    # earlier on_boot action set is kept, also for a switch
     initial_states = function_body(main_cpp, "esp32_camera::publish_initial_states")
     for line in (
-        "::flip->restore(false);",
-        "::mirror->restore(false);",
-        "::contrast->publish_state(1);",
-        "::quality->publish_state(10);",
-        "::wb->publish_state(static_cast<size_t>(2));",
-        "::ceiling->publish_state(static_cast<size_t>(2));",
+        "esp32_camera::restore_initial_state(::flip, false);",
+        "esp32_camera::restore_initial_state(::mirror, false);",
+        "esp32_camera::publish_initial_state(::contrast, 1);",
+        "esp32_camera::publish_initial_state(::quality, 10);",
+        "esp32_camera::publish_initial_state(::wb, static_cast<size_t>(2));",
+        "esp32_camera::publish_initial_state(::ceiling, static_cast<size_t>(2));",
     ):
         assert line in initial_states, line
+    # A plain publish or restore would overwrite a state an on_boot action at the same priority set first
+    assert "->publish_state(" not in initial_states
+    assert "->restore(" not in initial_states
     for line in (
         "::cam->apply_setting((&esp32_camera::ESP32Camera::set_vertical_flip), state);",
         (

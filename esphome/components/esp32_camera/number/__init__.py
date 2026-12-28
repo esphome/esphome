@@ -1,4 +1,3 @@
-from esphome import automation
 import esphome.codegen as cg
 from esphome.components import number
 from esphome.components.const import CONF_JPEG_QUALITY
@@ -18,12 +17,12 @@ from .. import (
     CONF_ESP32_CAMERA_ID,
     CONF_SATURATION,
     DOMAIN,
-    INITIAL_STATE_PUBLISHER,
     JPEG_QUALITY_RANGE,
     apply_setting,
     entities_schema,
     get_camera,
     one_platform_per_camera,
+    set_initial_state,
 )
 
 DEPENDENCIES = ["esp32_camera"]
@@ -83,6 +82,4 @@ async def to_code(config: ConfigType) -> None:
         )
         if var is None:
             continue
-        INITIAL_STATE_PUBLISHER.add(
-            hub, automation.parent_ref(var).publish_state(camera[key])
-        )
+        set_initial_state(hub, var, camera[key])

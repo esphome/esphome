@@ -1,7 +1,6 @@
 from collections.abc import Callable
 import re
 
-from esphome import automation
 import esphome.codegen as cg
 from esphome.components import select
 from esphome.const import CONF_RESOLUTION
@@ -19,7 +18,6 @@ from .. import (
     ENUM_SPECIAL_EFFECT,
     ENUM_WB_MODE,
     FRAME_SIZES,
-    INITIAL_STATE_PUBLISHER,
     ESP32AgcGainCeiling,
     ESP32CameraFrameSize,
     ESP32GainControlMode,
@@ -29,6 +27,7 @@ from .. import (
     entities_schema,
     get_camera,
     one_platform_per_camera,
+    set_initial_state,
 )
 
 DEPENDENCIES = ["esp32_camera"]
@@ -104,9 +103,7 @@ async def to_code(config: ConfigType) -> None:
             continue
         # A size_t picks the index overload; a bare 0 could also be a null option name
         initial = StaticCastExpression(cg.size_t, list(table).index(camera[key]))
-        INITIAL_STATE_PUBLISHER.add(
-            hub, automation.parent_ref(var).publish_state(initial)
-        )
+        set_initial_state(hub, var, initial)
     if CONF_RESOLUTION in config:
         cg.add_define("USE_ESP32_CAMERA_RESOLUTION_SELECT")
         # The camera publishes the size the driver runs at after each start, which can be a smaller one
