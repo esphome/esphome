@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
@@ -115,8 +116,7 @@ class PowerDelivery {
   void set_request_voltage(float voltage) {
     // Written so that NaN ends up at the minimum
     voltage = voltage >= MIN_REQUEST_VOLTAGE ? std::min<float>(voltage, MAX_REQUEST_VOLTAGE) : MIN_REQUEST_VOLTAGE;
-    // Positive here, so adding 0.5 rounds like lround() without pulling it in
-    this->request_voltage_ = static_cast<uint16_t>(voltage * 10.0f + 0.5f);
+    this->request_voltage_ = static_cast<uint16_t>(lroundf(voltage * 10.0f));
   }
   float get_request_voltage() const { return this->request_voltage_ / 10.0f; }
 #ifdef USE_FUSB302B_PPS
