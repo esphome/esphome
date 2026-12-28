@@ -80,6 +80,19 @@ def _final_validate(config: ConfigType) -> None:
 FINAL_VALIDATE_SCHEMA = _final_validate
 
 
+def _bridged_wire_ms(full: ConfigType, link_id: str, byte_count: int) -> int:
+    """Time byte_count bytes take on the slowest serial line bridged to this link, 0 without one."""
+    return math.ceil(
+        max(
+            (
+                uart.wire_time_ms(peer, byte_count) or 0
+                for peer in bridged_peers(full, link_id)
+            ),
+            default=0,
+        )
+    )
+
+
 def _reply_timeout_ms(full: ConfigType, link_id: str) -> int:
     """Server: room for one transaction ahead of a forwarded request on a client hub, then its own.
 
@@ -91,18 +104,11 @@ def _reply_timeout_ms(full: ConfigType, link_id: str) -> int:
         for link in full.get(DOMAIN) or []
         if link[CONF_ROLE] == "client"
     }
-    wire_ms = max(
-        (
-            uart.wire_time_ms(peer, 2 * MAX_RTU_FRAME_SIZE) or 0
-            for peer in bridged_peers(full, link_id)
-        ),
-        default=0,
-    )
     # One second for the reply path, as without a client hub.
     return (
         DEFAULT_REPLY_TIMEOUT_MS
         + 2 * modbus.longest_client_wait_ms(full, tcp_links)
-        + math.ceil(wire_ms)
+        + _bridged_wire_ms(full, link_id, 2 * MAX_RTU_FRAME_SIZE)
     )
 
 
@@ -117,6 +123,11 @@ async def to_code(config: ConfigType) -> None:
         cg.add(
             var.set_reply_timeout(_reply_timeout_ms(CORE.config, str(config[CONF_ID])))
         )
+        # The turnaround delay after a broadcast starts once a bridge has sent the whole broadcast.
+        if wire_ms := _bridged_wire_ms(
+            CORE.config, str(config[CONF_ID]), MAX_RTU_FRAME_SIZE
+        ):
+            cg.add(var.set_broadcast_line_time(wire_ms))
         if units := modbus.server_addresses(CORE.config, str(config[CONF_ID])):
             arr = cg.shared_progmem_array(
                 "modbus_tcp_uart_units", cg.uint8, cg.ArrayInitializer(*units)

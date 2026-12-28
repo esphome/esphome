@@ -177,6 +177,7 @@ def test_served_units_are_kept_in_flash(
         main_cpp,
     )
     assert "set_reply_timeout(1000)" in main_cpp
+    assert "set_broadcast_line_time" not in main_cpp
 
 
 def test_a_link_without_a_hub_creates_no_hub(
@@ -201,11 +202,12 @@ def test_a_server_link_with_several_connections_can_be_bridged(
 
 
 @pytest.mark.parametrize(
-    ("baud_rate", "timeout_ms"),
+    ("baud_rate", "timeout_ms", "broadcast_ms"),
     [
-        # 1 s, plus 2 x 256 bytes of 10 bits: 2133.3 ms at 2400 baud, 533.3 ms at 9600 baud
-        (2400, 3134),
-        (9600, 1534),
+        # 1 s, plus 2 x 256 bytes of 10 bits: 2133.3 ms at 2400 baud, 533.3 ms at 9600 baud.
+        # A broadcast of 256 bytes takes half of that.
+        (2400, 3134, 1067),
+        (9600, 1534, 267),
     ],
 )
 def test_reply_timeout_waits_for_the_bridged_serial_line(
@@ -214,6 +216,7 @@ def test_reply_timeout_waits_for_the_bridged_serial_line(
     tmp_path: Path,
     baud_rate: int,
     timeout_ms: int,
+    broadcast_ms: int,
 ) -> None:
     # A slow line behind a bridge: a reply that ends after the timeout would go to the next client.
     config = component_config_path("bridge_several_clients.yaml").read_text()
@@ -222,3 +225,4 @@ def test_reply_timeout_waits_for_the_bridged_serial_line(
     main_cpp = generate_main(path)
 
     assert f"set_reply_timeout({timeout_ms})" in main_cpp
+    assert f"set_broadcast_line_time({broadcast_ms})" in main_cpp

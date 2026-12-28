@@ -227,7 +227,7 @@ void ModbusTcpUart::read_parent_() {
           }
           // Nothing answers a broadcast, so the next request waits out a turnaround delay. A bridge reads this link
           // without frame gaps and would send both requests as one frame.
-          if (this->broadcast_ && now - this->request_ms_ < BROADCAST_TURNAROUND_MS) {
+          if (this->broadcast_ && now - this->request_ms_ < BROADCAST_TURNAROUND_MS + this->broadcast_line_ms_) {
             used = 0;
             break;
           }

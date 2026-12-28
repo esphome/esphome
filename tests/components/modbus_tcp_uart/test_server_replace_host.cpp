@@ -415,6 +415,26 @@ TEST(ModbusTcpUartServer, ARequestAfterABroadcastWaitsForTheTurnaroundDelay) {
   EXPECT_EQ(link.available(), sizeof(PDU_REG1) + 3);
 }
 
+TEST(ModbusTcpUartServer, ARequestAfterABroadcastAlsoWaitsForTheBridgedLine) {
+  Pipe pipe;
+  ServerLink link(&pipe);
+  link.set_broadcast_line_time(1000);
+  link.push(5, 0, PDU, sizeof(PDU));
+  uint8_t taken[16];
+  ASSERT_TRUE(link.read_array(taken, link.available()));
+  // 1000 ms on: the bridge is still sending the broadcast.
+  link.push(6, 1, PDU_REG1, sizeof(PDU_REG1));
+  link.expire();
+  link.deliver();
+  EXPECT_EQ(link.available(), 0u);
+  EXPECT_FALSE(link.pending());
+  // 2000 ms on: past the line time and the turnaround delay.
+  link.expire();
+  link.deliver();
+  EXPECT_EQ(link.txn(), 6);
+  EXPECT_EQ(link.available(), sizeof(PDU_REG1) + 3);
+}
+
 TEST(ModbusTcpUartServer, RequestToAUnitNoServerAnswersGetsAGatewayException) {
   static const uint8_t UNITS[] = {1};
   const uint8_t write[] = {0x06, 0x00, 0x01, 0x00, 0x55};

@@ -15,6 +15,7 @@ namespace esphome::modbus_tcp_uart {
 
 static constexpr uint32_t DROP_LOG_INTERVAL_MS = 5000;
 // Server: how long a request waits after a broadcast, the top of the serial line turnaround delay (100 to 200 ms).
+// A bridged serial line adds the time a broadcast takes on it.
 static constexpr uint32_t BROADCAST_TURNAROUND_MS = 200;
 
 /// RTU toward the reader, Modbus TCP on a tcp_uart. Client: a response must match the request's transaction id.
@@ -24,6 +25,8 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<modbus_base::MAX_FRAME_S
   ModbusTcpUart(tcp_uart::TcpUart *parent, bool server) : parent_(parent), server_(server) {}
 
   void set_reply_timeout(uint32_t ms) { this->reply_timeout_ms_ = ms; }
+  // Server: how long a broadcast takes on the slowest serial line bridged to this link.
+  void set_broadcast_line_time(uint32_t ms) { this->broadcast_line_ms_ = ms; }
   // Server: the units that the server devices on the hub answer. The array is in PROGMEM.
   void set_units(const uint8_t *units, uint8_t count) {
     this->units_ = units;
@@ -65,6 +68,7 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<modbus_base::MAX_FRAME_S
   RateLimiter<DROP_LOG_INTERVAL_MS> fault_log_;
   // Server: how long the next request waits for the reply.
   uint32_t reply_timeout_ms_{0};
+  uint32_t broadcast_line_ms_{0};
   // Server: when the last request was handed to the hub.
   uint32_t request_ms_{0};
   uint16_t txn_{0};
