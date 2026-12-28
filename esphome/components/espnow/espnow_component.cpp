@@ -234,7 +234,10 @@ void ESPNowComponent::disable() {
     return;
 
   ESP_LOGD(TAG, "Disabling");
+  const bool initialized = this->state_ == ESPNOW_STATE_ENABLED;
   this->state_ = ESPNOW_STATE_DISABLED;
+  if (!initialized)
+    return;  // Setup or enable_() failed; the driver crashes when it is not running
 
   esp_err_t err = platform::deinit();
   if (err != ESP_OK) {
