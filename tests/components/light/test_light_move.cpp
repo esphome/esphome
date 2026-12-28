@@ -266,8 +266,7 @@ TEST(LightMove, ShownValuesOfAnAddressableTransitionAreOfTheLastFrame) {
   wait_a_little(state);
   const float shown = state.get_shown_values().get_brightness();
   ASSERT_GT(shown, 0.2f);
-  for (int i = 0; i < 3; i++)  // no loop(): the strip is not updated
-    delay(40);
+  delay(120);  // no loop(): the strip is not updated
   EXPECT_FLOAT_EQ(state.get_shown_values().get_brightness(), shown);
   wait_a_little(state);
   EXPECT_GT(state.get_shown_values().get_brightness(), shown);
