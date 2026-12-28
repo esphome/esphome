@@ -6,9 +6,9 @@
 #include <vector>
 
 #include "esphome/core/hal.h"
-#include "fake_stick.h"
+#include "../fake_stick.h"
 
-namespace esphome::usb_storage::testing {
+namespace esphome::usb_host::testing {
 
 using storage::StorageError;
 
@@ -176,7 +176,7 @@ TEST(ScsiDisk, RefusesWhatItDoesNotSupport) {
   FakeStick cd_drive;
   cd_drive.type = 5;
   cd_drive.plug_in();
-  EXPECT_EQ(cd_drive.run_probe(), 0u);
+  EXPECT_EQ(cd_drive.run_probe(1), FakeStick::PROBE_NOT_A_DISK);
   EXPECT_FALSE(cd_drive.has_media());
 
   FakeStick large_blocks{512, 8192, 16};
@@ -238,6 +238,67 @@ TEST(ScsiDisk, ReportsDataThatWasLostLater) {
   EXPECT_EQ(stick.program(1, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_IO);
   stick.deferred_error = true;
   EXPECT_EQ(stick.sync(), StorageError::STORAGE_ERROR_IO);
+}
+
+// A device that was reset can have dropped writes that it reported as stored
+TEST(ScsiDisk, SyncReportsWritesLostInAReset) {
+  FakeStick stick;
+  stick.plug_in();
+  stick.run_probe();
+  uint8_t data[512]{};
+  EXPECT_EQ(stick.program(1, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_NONE);
+  stick.was_reset = true;
+  EXPECT_EQ(stick.program(2, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_NONE);
+  EXPECT_EQ(stick.sync(), StorageError::STORAGE_ERROR_IO);
+  // Once
+  EXPECT_EQ(stick.sync(), StorageError::STORAGE_ERROR_NONE);
+  // With everything stored before the reset, nothing is lost
+  stick.was_reset = true;
+  EXPECT_EQ(stick.read(1, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_NONE);
+  EXPECT_EQ(stick.sync(), StorageError::STORAGE_ERROR_NONE);
+  // The sync itself can be the first command after the reset
+  EXPECT_EQ(stick.program(1, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_NONE);
+  stick.was_reset = true;
+  EXPECT_EQ(stick.sync(), StorageError::STORAGE_ERROR_IO);
+  EXPECT_EQ(stick.sync(), StorageError::STORAGE_ERROR_NONE);
+}
+
+TEST(ScsiDisk, ReportsWriteProtection) {
+  FakeStick reader;
+  reader.write_protected = true;
+  reader.plug_in();
+  EXPECT_EQ(reader.run_probe(), 0u);
+  EXPECT_TRUE(reader.get_geometry().flags & storage::BLOCK_FLAG_READ_ONLY);
+  uint8_t data[512]{};
+  EXPECT_EQ(reader.program(1, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_READ_ONLY);
+  EXPECT_EQ(reader.read(1, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_NONE);
+  // The next card can be written
+  reader.write_protected = false;
+  reader.attention = true;
+  EXPECT_EQ(reader.read(1, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_NO_MEDIA);
+  EXPECT_EQ(reader.run_probe(), 0u);
+  EXPECT_EQ(reader.get_geometry().flags, storage::BLOCK_FLAG_REMOVABLE);
+  EXPECT_EQ(reader.program(1, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_NONE);
+}
+
+TEST(ScsiDisk, WorksWithoutTheWriteProtection) {
+  uint8_t data[512]{};
+  for (const bool silent : {false, true}) {
+    FakeStick stick;
+    stick.has_mode_sense = false;
+    stick.silent_mode_sense = silent;
+    stick.plug_in();
+    EXPECT_EQ(stick.run_probe(), 0u);
+    EXPECT_TRUE(stick.has_media());
+    EXPECT_EQ(stick.get_geometry().flags, storage::BLOCK_FLAG_REMOVABLE);
+    EXPECT_EQ(stick.program(1, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_NONE);
+    // A device that did not answer is not asked again
+    const int asked = stick.mode_senses;
+    stick.swap_media();
+    EXPECT_EQ(stick.read(1, 0, data, sizeof(data)), StorageError::STORAGE_ERROR_NO_MEDIA);
+    EXPECT_EQ(stick.run_probe(), 0u);
+    EXPECT_EQ(stick.mode_senses, silent ? asked : asked + 1);
+  }
 }
 
 TEST(ScsiDisk, NoticesAnotherCard) {
@@ -313,4 +374,4 @@ TEST(ScsiDisk, UnpluggedDevice) {
   EXPECT_FALSE(stick.has_media());
 }
 
-}  // namespace esphome::usb_storage::testing
+}  // namespace esphome::usb_host::testing

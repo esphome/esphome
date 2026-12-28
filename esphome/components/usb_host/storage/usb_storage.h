@@ -14,7 +14,7 @@
 #include "esphome/components/usb_host/usb_host.h"
 #include "scsi_disk.h"
 
-namespace esphome::usb_storage {
+namespace esphome::usb_host {
 
 /** A USB mass storage device, such as a stick or a card reader.
  *
@@ -25,9 +25,9 @@ namespace esphome::usb_storage {
  * Only control requests, which are used to recover from an error, also need the USB host library that the main loop
  * runs, so a wait on the main loop runs it.
  */
-class USBStorage final : public ScsiDisk, public usb_host::USBClient {
+class USBStorage final : public ScsiDisk, public USBClient {
  public:
-  using usb_host::USBClient::USBClient;
+  using USBClient::USBClient;
 
   void setup() override;
   void loop() override;
@@ -77,6 +77,6 @@ class USBStorage final : public ScsiDisk, public usb_host::USBClient {
   std::atomic<bool> warning_changed_{false};
 };
 
-}  // namespace esphome::usb_storage
+}  // namespace esphome::usb_host
 
 #endif

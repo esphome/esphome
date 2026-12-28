@@ -1,4 +1,4 @@
-#include "fake_stick.h"
+#include "../fake_stick.h"
 
 #include <gtest/gtest.h>
 
@@ -8,7 +8,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 
-namespace esphome::usb_storage::testing {
+namespace esphome::usb_host::testing {
 
 static constexpr uint32_t MAX_BULK = 8192;
 
@@ -97,6 +97,11 @@ void FakeStick::start_command_() {
     this->refuse_(6, 0x28);
     return;
   }
+  if (this->was_reset) {
+    this->was_reset = false;
+    this->refuse_(6, 0x29);
+    return;
+  }
   if (!this->has_card) {
     this->refuse_(2, 0x3A);
     return;
@@ -113,6 +118,14 @@ void FakeStick::start_command_() {
   }
   switch (command[0]) {
     case 0x00:  // TEST UNIT READY
+      return;
+    case 0x1A:  // MODE SENSE
+      this->mode_senses++;
+      if (this->has_mode_sense) {
+        this->data_[2] = this->write_protected ? 0x80 : 0;
+      } else {
+        this->refuse_(5, 0x20);
+      }
       return;
     case 0x25:  // READ CAPACITY
       put_be32(&this->data_[0], this->block_count - 1 + this->last_block_offset);
@@ -141,7 +154,7 @@ void FakeStick::start_command_() {
   ASSERT_LE(first + count, this->block_count);
   if (this->broken || this->take_(Fault::FAULT_MEDIUM_ERROR)) {
     this->refuse_(3, 0x11);
-  } else if (command[0] == 0x2A && this->take_(Fault::FAULT_WRITE_PROTECT)) {
+  } else if (command[0] == 0x2A && (this->write_protected || this->take_(Fault::FAULT_WRITE_PROTECT))) {
     this->refuse_(7, 0x27);
   } else if (command[0] == 0x28) {
     memcpy(this->data_.data(), this->block(first), this->length_);
@@ -160,6 +173,7 @@ TransferResult FakeStick::transfer(bool in, uint32_t len, uint32_t timeout_ms) {
     return TransferResult::TRANSFER_RESULT_FAILED;
   const bool started = this->phase_ != Phase::PHASE_COMMAND;
   if (this->silent || (started && this->silent_capacity && this->command_block_[0] == 0x25) ||
+      (started && this->silent_mode_sense && this->command_block_[0] == 0x1A) ||
       (started && this->take_(Fault::FAULT_NO_ANSWER))) {
     delay(timeout_ms);
     return TransferResult::TRANSFER_RESULT_FAILED;
@@ -201,8 +215,15 @@ TransferResult FakeStick::move_data_(bool in, uint32_t len) {
     return this->stall_(in);
   }
   uint32_t part = std::min(len, left);
-  if (this->command_block_[0] == 0x03 && this->sense_length < part) {
-    part = this->sense_length;
+  // Replies that are shorter than what was asked for
+  uint32_t reply_length = this->length_;
+  if (this->command_block_[0] == 0x03) {
+    reply_length = this->sense_length;
+  } else if (this->command_block_[0] == 0x1A) {
+    reply_length = 4;
+  }
+  if (reply_length < part) {
+    part = reply_length;
     this->phase_ = Phase::PHASE_STATUS;
     this->residue_ = left - part;
   }
@@ -270,4 +291,4 @@ void FakeStick::reset_transport() {
   this->clear_halt(false);
 }
 
-}  // namespace esphome::usb_storage::testing
+}  // namespace esphome::usb_host::testing

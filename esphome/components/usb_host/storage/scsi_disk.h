@@ -5,7 +5,7 @@
 
 #include "esphome/components/storage/block_device.h"
 
-namespace esphome::usb_storage {
+namespace esphome::usb_host {
 
 enum class TransferResult : uint8_t {
   TRANSFER_RESULT_OK,
@@ -53,12 +53,17 @@ class ScsiDisk : public storage::BlockDevice {
 
   /// Start with a new device that has whole packets of in_packet_size and takes max_bulk bytes per transfer.
   void start_device_(uint16_t in_packet_size, uint32_t max_bulk);
-  /// One attempt to get the device ready. Returns the time until the next one, 0 when there is nothing more to do.
+  /// The result of probe_() for a device that is no disk
+  static constexpr uint32_t PROBE_NOT_A_DISK = UINT32_MAX;
+
+  /// One attempt to get the device ready. Returns the time until the next one, 0 when it is ready, or
+  /// PROBE_NOT_A_DISK.
   uint32_t probe_();
   void drop_media_();
 
   /// Reports whether the command worked; has_media() tells whether the media can be used.
-  CommandResult read_geometry_();
+  CommandResult read_geometry_(bool read_only);
+  bool is_write_protected_();
   /// drop_media_() during a transfer
   void lose_media_();
   /// Run a command with a data phase into in or from out; one of them is nullptr. received is the length of the data
@@ -81,6 +86,10 @@ class ScsiDisk : public storage::BlockDevice {
   bool size_warned_{false};
   bool sync_unsupported_{false};
   bool ignore_residue_{false};
+  bool mode_sense_failed_{false};
+  bool unsynced_{false};
+  /// The device was reset while it could still hold data in its cache; the next sync reports it
+  bool writes_lost_{false};
 };
 
-}  // namespace esphome::usb_storage
+}  // namespace esphome::usb_host

@@ -7,10 +7,10 @@ esp32:
     type: esp-idf
 
 storage:
-  - platform: usb_storage
+  - platform: usb_host
     id: any_stick
     vid: 0x4321
-  - platform: usb_storage
+  - platform: usb_host
     id: my_stick
     vid: 0x1234
     pid: 0x5678

@@ -1,4 +1,4 @@
-"""Tests for the validation and code generation of usb_storage."""
+"""Tests for the validation and code generation of the storage platform."""
 
 from collections.abc import Callable
 
@@ -8,7 +8,7 @@ from esphome import config_validation as cv
 from esphome.components.const import CONF_PID
 from esphome.components.esp32 import VARIANT_ESP32P4
 from esphome.components.usb_host import CONF_VID
-from esphome.components.usb_storage.storage import CONFIG_SCHEMA, FINAL_VALIDATE_SCHEMA
+from esphome.components.usb_host.storage import CONFIG_SCHEMA, FINAL_VALIDATE_SCHEMA
 from esphome.config import Config
 from esphome.const import (
     CONF_ID,
@@ -25,7 +25,7 @@ from tests.component_tests.types import SetCoreConfigCallable
 
 def _entry(name: str, **filters: int | str) -> ConfigType:
     return {
-        CONF_PLATFORM: "usb_storage",
+        CONF_PLATFORM: "usb_host",
         CONF_ID: ID(name),
         CONF_VID: 0,
         CONF_PID: 0,
@@ -34,10 +34,10 @@ def _entry(name: str, **filters: int | str) -> ConfigType:
 
 
 def test_filters_are_passed_to_the_client(generate_main: Callable[[str], str]) -> None:
-    main_cpp = generate_main("tests/component_tests/usb_storage/usb_storage.yaml")
+    main_cpp = generate_main("tests/component_tests/usb_host/usb_host_storage.yaml")
 
-    assert "usb_storage::USBStorage(0x4321, 0x00)" in main_cpp
-    assert "usb_storage::USBStorage(0x1234, 0x5678)" in main_cpp
+    assert "usb_host::USBStorage(0x4321, 0x00)" in main_cpp
+    assert "usb_host::USBStorage(0x1234, 0x5678)" in main_cpp
     assert 'my_stick->set_product_filter(u"Card Reader")' in main_cpp
     assert "any_stick->set_product_filter(" not in main_cpp
 
@@ -88,5 +88,5 @@ def test_needs_esp_idf_6(
     if valid:
         CONFIG_SCHEMA({CONF_ID: "stick"})
         return
-    with pytest.raises(cv.Invalid, match="usb_storage requires ESP-IDF 6.0.0"):
+    with pytest.raises(cv.Invalid, match="USB storage requires ESP-IDF 6.0.0"):
         CONFIG_SCHEMA({CONF_ID: "stick"})

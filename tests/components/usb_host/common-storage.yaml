@@ -1,9 +1,9 @@
 storage:
-  - platform: usb_storage
+  - platform: usb_host
     id: usb_stick
     vid: 0x1234
     pid: 0x5678
-  - platform: usb_storage
+  - platform: usb_host
     id: usb_card_reader
     vid: 0x1234
     pid: 0x5679

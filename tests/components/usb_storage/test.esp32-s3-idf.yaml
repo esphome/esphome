@@ -1,2 +1,0 @@
-packages:
-  usb_storage: !include common.yaml

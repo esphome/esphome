@@ -9,9 +9,9 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
-namespace esphome::usb_storage {
+namespace esphome::usb_host {
 
-ESPHOME_LOG_TAG(TAG, "usb_storage");
+ESPHOME_LOG_TAG(STORAGE_TAG, "usb_host.storage");
 
 static constexpr size_t BULK_BUFFER_SIZE = 8192;
 static constexpr uint32_t MAX_PACKETS = 127;  // The most the USB controller takes in one transfer
@@ -30,7 +30,7 @@ void USBStorage::setup() {
   this->control_done_ = xSemaphoreCreateBinary();
   if (this->bulk_done_ == nullptr || this->control_done_ == nullptr ||
       usb_host_transfer_alloc(BULK_BUFFER_SIZE, 0, &this->bulk_transfer_) != ESP_OK ||
-      usb_host_transfer_alloc(usb_host::SETUP_PACKET_SIZE, 0, &this->control_transfer_) != ESP_OK) {
+      usb_host_transfer_alloc(SETUP_PACKET_SIZE, 0, &this->control_transfer_) != ESP_OK) {
     this->mark_failed(LOG_STR("Transfer alloc failed"));
     return;
   }
@@ -42,9 +42,9 @@ void USBStorage::setup() {
 }
 
 void USBStorage::dump_config() {
-  ESP_LOGCONFIG(TAG, "USB storage:");
+  ESP_LOGCONFIG(STORAGE_TAG, "USB storage:");
   USBClient::dump_config();
-  this->dump_geometry_(TAG);
+  this->dump_geometry_(STORAGE_TAG);
 }
 
 void USBStorage::loop() {
@@ -57,8 +57,11 @@ void USBStorage::loop() {
 
 bool USBStorage::find_interface_() {
   const usb_config_desc_t *config;
-  if (usb_host_get_active_config_descriptor(this->device_handle_, &config) != ESP_OK)
+  const esp_err_t err = usb_host_get_active_config_descriptor(this->device_handle_, &config);
+  if (err != ESP_OK) {
+    ESP_LOGW(STORAGE_TAG, "Descriptor not read: %s", esp_err_to_name(err));
     return false;
+  }
   bool found = false;
   this->in_endpoint_ = this->out_endpoint_ = 0;
   uint16_t out_packet_size = 0;
@@ -95,13 +98,13 @@ bool USBStorage::find_interface_() {
 
 void USBStorage::on_connected() {
   if (!this->find_interface_()) {
-    ESP_LOGD(TAG, "Not a storage device");
+    ESP_LOGD(STORAGE_TAG, "Not a storage device");
     this->disconnect();
     return;
   }
   const esp_err_t err = usb_host_interface_claim(this->handle_, this->device_handle_, this->interface_, 0);
   if (err != ESP_OK) {
-    ESP_LOGW(TAG, "Interface %u not claimed: %s", this->interface_, esp_err_to_name(err));
+    ESP_LOGW(STORAGE_TAG, "Interface %u not claimed: %s", this->interface_, esp_err_to_name(err));
     this->disconnect();
     return;
   }
@@ -127,13 +130,13 @@ void USBStorage::on_disconnected() {
     if (this->control_pending_ && this->wait_done_(this->control_done_, CONTROL_TIMEOUT_MS))
       this->control_pending_ = false;
     if (this->has_media()) {
-      ESP_LOGI(TAG, "Removed");
+      ESP_LOGI(STORAGE_TAG, "Removed");
       this->drop_media_();
     }
     this->mutex_.unlock();
     const esp_err_t err = usb_host_interface_release(this->handle_, this->device_handle_, this->interface_);
     if (err != ESP_OK) {
-      ESP_LOGW(TAG, "Interface %u not released: %s", this->interface_, esp_err_to_name(err));
+      ESP_LOGW(STORAGE_TAG, "Interface %u not released: %s", this->interface_, esp_err_to_name(err));
     }
     this->claimed_ = false;
   }
@@ -152,8 +155,13 @@ void USBStorage::probe_step_() {
     if (lock.owns_lock())
       next = this->probe_();
   }
-  if (next != 0)
+  if (next == PROBE_NOT_A_DISK) {
+    // Leave it, and try the other devices behind a hub
+    this->disconnect();
+    this->enable_loop();
+  } else if (next != 0) {
     this->probe_in_(next);
+  }
 }
 
 void USBStorage::on_media_lost() {
@@ -211,11 +219,14 @@ TransferResult USBStorage::transfer(bool in, uint32_t len, uint32_t timeout_ms) 
   transfer->bEndpointAddress = endpoint;
   transfer->num_bytes = static_cast<int>(len);
   xSemaphoreTake(this->bulk_done_, 0);
-  if (usb_host_transfer_submit(transfer) != ESP_OK)
+  const esp_err_t err = usb_host_transfer_submit(transfer);
+  if (err != ESP_OK) {
+    ESP_LOGW(STORAGE_TAG, "Transfer not sent: %s", esp_err_to_name(err));
     return TransferResult::TRANSFER_RESULT_FAILED;
+  }
   if (!this->wait_done_(this->bulk_done_, timeout_ms)) {
-    ESP_LOGW(TAG, "No answer from the device");
-    // The transfer comes back once the endpoint is flushed
+    ESP_LOGW(STORAGE_TAG, "No answer from the device");
+    // The transfer comes back once the endpoint is flushed. Its buffer is in use until then, so there is no time limit
     usb_host_endpoint_halt(this->device_handle_, endpoint);
     usb_host_endpoint_flush(this->device_handle_, endpoint);
     xSemaphoreTake(this->bulk_done_, portMAX_DELAY);
@@ -260,7 +271,7 @@ bool USBStorage::control_request_(uint8_t type, uint8_t request, uint16_t index)
   setup->wIndex = index;
   transfer->device_handle = this->device_handle_;
   transfer->bEndpointAddress = 0;
-  transfer->num_bytes = usb_host::SETUP_PACKET_SIZE;
+  transfer->num_bytes = SETUP_PACKET_SIZE;
   xSemaphoreTake(this->control_done_, 0);
   esp_err_t err = usb_host_transfer_submit_control(this->handle_, transfer);
   if (err != ESP_OK) {
@@ -274,7 +285,7 @@ bool USBStorage::control_request_(uint8_t type, uint8_t request, uint16_t index)
   }
   if (!this->wait_done_(this->control_done_, CONTROL_TIMEOUT_MS)) {
     // Also happens when another task waits here while the main loop is busy. The answer can still come
-    ESP_LOGW(TAG, "No answer to request 0x%02X", request);
+    ESP_LOGW(STORAGE_TAG, "No answer to request 0x%02X", request);
     this->control_pending_ = true;
     this->reset_needed_ = true;
     return false;
@@ -284,26 +295,30 @@ bool USBStorage::control_request_(uint8_t type, uint8_t request, uint16_t index)
 
 bool USBStorage::clear_halt(bool in) {
   const uint8_t endpoint = in ? this->in_endpoint_ : this->out_endpoint_;
-  usb_host_endpoint_halt(this->device_handle_, endpoint);
-  usb_host_endpoint_flush(this->device_handle_, endpoint);
-  // The request below makes the device start again with DATA0
-  usb_host_endpoint_reset_data_toggle(this->device_handle_, endpoint);
-  usb_host_endpoint_clear(this->device_handle_, endpoint);
+  // The library logs an error. The request below makes the device start again with DATA0
+  if (usb_host_endpoint_halt(this->device_handle_, endpoint) != ESP_OK ||
+      usb_host_endpoint_flush(this->device_handle_, endpoint) != ESP_OK ||
+      usb_host_endpoint_reset_data_toggle(this->device_handle_, endpoint) != ESP_OK ||
+      usb_host_endpoint_clear(this->device_handle_, endpoint) != ESP_OK)
+    return false;
   // The feature number of ENDPOINT_HALT is 0
-  return this->control_request_(usb_host::USB_DIR_OUT | usb_host::USB_TYPE_STANDARD | usb_host::USB_RECIP_ENDPOINT,
-                                USB_B_REQUEST_CLEAR_FEATURE, endpoint);
+  return this->control_request_(USB_DIR_OUT | USB_TYPE_STANDARD | USB_RECIP_ENDPOINT, USB_B_REQUEST_CLEAR_FEATURE,
+                                endpoint);
 }
 
 void USBStorage::reset_transport() {
   if (!this->usable_.load())
     return;
   this->reset_needed_ = false;
-  this->control_request_(usb_host::USB_DIR_OUT | usb_host::USB_TYPE_CLASS | usb_host::USB_RECIP_INTERFACE,
-                         REQUEST_RESET, this->interface_);
-  this->clear_halt(true);
-  this->clear_halt(false);
+  bool ok = this->control_request_(USB_DIR_OUT | USB_TYPE_CLASS | USB_RECIP_INTERFACE, REQUEST_RESET, this->interface_);
+  ok &= this->clear_halt(true);
+  ok &= this->clear_halt(false);
+  // Some devices refuse one of these and still work, so the next command shows whether it helped
+  if (!ok) {
+    ESP_LOGD(STORAGE_TAG, "Reset not completed");
+  }
 }
 
-}  // namespace esphome::usb_storage
+}  // namespace esphome::usb_host
 
 #endif

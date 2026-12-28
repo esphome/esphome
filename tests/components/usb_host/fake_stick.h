@@ -3,9 +3,9 @@
 #include <cstdint>
 #include <vector>
 
-#include "esphome/components/usb_storage/scsi_disk.h"
+#include "esphome/components/usb_host/storage/scsi_disk.h"
 
-namespace esphome::usb_storage::testing {
+namespace esphome::usb_host::testing {
 
 enum class Fault : uint8_t {
   FAULT_NONE,
@@ -34,6 +34,8 @@ class FakeStick : public ScsiDisk {
  public:
   explicit FakeStick(uint16_t packet_size = 512, uint32_t block_size = 512, uint32_t block_count = 1024);
 
+  using ScsiDisk::PROBE_NOT_A_DISK;
+
   void plug_in();
   void unplug();
   void swap_media();
@@ -53,6 +55,10 @@ class FakeStick : public ScsiDisk {
   bool present{false};
   bool has_card{true};
   bool attention{false};  // The next command is refused with "media changed"
+  bool was_reset{false};  // The next command is refused with "reset occurred"
+  bool write_protected{false};
+  bool has_mode_sense{true};
+  bool silent_mode_sense{false};  // Does not answer a request for its mode pages
   bool has_sync{true};
   uint8_t sync_error{0};       // The code that refuses a sync
   uint8_t sense_length{18};    // How much of the sense data the device sends
@@ -62,6 +68,7 @@ class FakeStick : public ScsiDisk {
   uint8_t type{0};
   int not_ready{0};  // This many commands are refused while the device starts up
   int syncs{0};
+  int mode_senses{0};
   int resets{0};
   int media_lost{0};
   bool warning{false};
@@ -101,4 +108,4 @@ class FakeStick : public ScsiDisk {
   bool halted_[2]{};
 };
 
-}  // namespace esphome::usb_storage::testing
+}  // namespace esphome::usb_host::testing
