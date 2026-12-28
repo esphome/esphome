@@ -381,6 +381,7 @@ void Nextion::send_setup_commands_() {
 void Nextion::handle_display_restart_() {
   ESP_LOGW(TAG, "Display restarted");
   // It starts awake, and it will not answer the commands sent before
+  const bool was_sleeping = this->is_sleeping_;
   this->is_sleeping_ = false;
   while (!this->nextion_queue_.empty()) {
     NextionQueue *nb = this->nextion_queue_.front();
@@ -400,6 +401,12 @@ void Nextion::handle_display_restart_() {
   // The display can have received part of a command while it started. End it, or bkcmd=3 becomes part of it.
   this->write_array(COMMAND_DELIMITER, DELIMITER_SIZE);
   this->send_setup_commands_();
+
+  if (was_sleeping) {
+    // As after 0x87: values that changed while it slept go out now
+    this->wake_callback_.call();
+    this->all_components_send_state_(false);
+  }
 }
 
 void Nextion::loop() {
@@ -1190,7 +1197,9 @@ uint16_t Nextion::recv_ret_string_(std::string &response, uint32_t timeout, bool
 // Allocates a queue entry owning a bare NO_RESULT component; nullptr when the queue is full or memory is out
 NextionQueue *Nextion::make_no_result_entry_(const std::string &variable_name) {
 #ifdef USE_NEXTION_MAX_QUEUE_SIZE
-  if (this->max_queue_size_ > 0 && this->nextion_queue_.size() >= this->max_queue_size_) {
+  // The few setup commands are never dropped: after a restart of the display, commands that wait can fill the queue
+  if (this->max_queue_size_ > 0 && this->nextion_queue_.size() >= this->max_queue_size_ &&
+      !this->connection_state_.ignore_is_setup_) {
     ESP_LOGW(TAG, "Queue full (%zu), drop: %s", this->nextion_queue_.size(), variable_name.c_str());
     return nullptr;
   }

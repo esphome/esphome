@@ -76,10 +76,10 @@ TEST_F(NextionDisplayRestart, SetupCommandsDoNotJoinACutCommand) {
   this->connect_display_();
   this->uart_.commands.clear();
 
-  this->uart_.write_array(reinterpret_cast<const uint8_t *>("0.txt"), 5);
+  this->uart_.write_array(reinterpret_cast<const uint8_t *>("t0.txt=\"ab"), 10);
   this->send_startup_();
   this->loop_at_(2000);
-  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"0.txt", "bkcmd=3", "thup=0"}));
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"t0.txt=\"ab", "bkcmd=3", "thup=0"}));
 }
 
 // -5 is 0x71 0xFB and six 0xFF. When it is read in two parts, its last 0xFF stand before the next value.
@@ -167,6 +167,47 @@ TEST_F(NextionDisplayRestart, UnsentCommandIsKept) {
   this->loop_at_(2100);
   this->loop_at_(2200);
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "vis b1,1", "thup=0"}));
+}
+
+// The setup commands go out even when commands that wait for command_spacing fill the queue up to max_queue_size
+TEST_F(NextionDisplayRestart, FullQueueKeepsTheSetupCommands) {
+  this->nextion_.set_command_spacing(100);
+  this->nextion_.set_max_queue_size(2);
+  this->nextion_.set_brightness(0.5f);
+  this->connect_display_();
+  this->uart_.commands.clear();
+  this->loop_at_(2000);
+  this->nextion_.send_command("vis b0,1");
+  this->nextion_.send_command("vis b1,1");
+  this->uart_.send_success_answer();
+  this->loop_at_(2010);
+  this->nextion_.send_command("vis b2,1");
+
+  this->send_startup_();
+  for (uint32_t now = 2020; now <= 2500; now += 10)
+    this->loop_at_(now);
+  EXPECT_EQ(this->uart_.commands,
+            (std::vector<std::string>{"vis b0,1", "bkcmd=3", "vis b1,1", "vis b2,1", "dim=50", "thup=0"}));
+}
+
+// A value that changed while the display slept waits until it is awake. A restart wakes it too.
+TEST_F(NextionDisplayRestart, SleepingDisplayGetsTheValuesThatWaited) {
+  class WaitingSensor : public NextionComponentBase {
+   public:
+    WaitingSensor() { this->needs_to_send_update_ = true; }
+    void send_state_to_nextion() override { this->sent++; }
+    int sent{0};
+  } waiting;
+  int wakes = 0;
+  this->nextion_.register_sensor_component(&waiting);
+  this->nextion_.add_wake_state_callback([&wakes]() { wakes++; });
+  this->connect_display_();
+  this->nextion_.sleep(true);
+
+  this->send_startup_();
+  this->loop_at_(2000);
+  EXPECT_EQ(waiting.sent, 1);
+  EXPECT_EQ(wakes, 1);
 }
 
 // A display that slept before the restart is awake after it, so commands go out again
