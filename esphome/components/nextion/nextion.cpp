@@ -39,7 +39,8 @@ static constexpr size_t DELIMITER_SIZE = sizeof(COMMAND_DELIMITER);
 #ifdef USE_NEXTION_COMMAND_SPACING
 // While the display builds a page it reads nothing, so every command sent then waits in its serial buffer of
 // about 1 KB. With a command_spacing above 0, sending pauses at this many unanswered commands and each answer lets
-// the next one out. 16 commands of a typical 30 bytes fill about half of the buffer.
+// the next one out. It counts commands, not bytes: 16 commands of a typical 30 bytes fill about half of the buffer,
+// but 16 long texts can still overflow it.
 static constexpr size_t MAX_UNANSWERED_COMMANDS = 16;
 // A page build keeps the display silent for about 300 ms. An answer is taken as lost only when its command was
 // queued this long ago and the display has answered nothing for this long. At most one is taken as lost in that time.
@@ -463,7 +464,7 @@ bool Nextion::must_wait_for_answers_(size_t &unanswered) {
   while (unanswered >= MAX_UNANSWERED_COMMANDS) {
     NextionQueue *oldest = this->nextion_queue_.front();
     if (oldest == nullptr)
-      return false;
+      return true;
     // Only a sent entry can have lost its answer; one still waiting goes out first, in order
     if (!oldest->pending_command.empty() || now - oldest->queue_time < MAX_ANSWER_WAIT_MS)
       return true;
