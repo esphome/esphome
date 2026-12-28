@@ -1467,8 +1467,11 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   /// Whether the limit of 16 unanswered commands and the removal of lost answers apply: only with a spacing above 0
   bool limits_unanswered_() const { return this->command_pacer_.get_spacing() > 0; }
 
-  /// Whether sending waits because `unanswered` sent commands reach the limit. Older front entries queued 1 s ago
-  /// are removed as lost after 1 s without answers, lowering `unanswered`.
+  /// Whether the front entry went out, was queued 1 s ago and the display has answered nothing for 1 s
+  bool is_front_answer_lost_(uint32_t now) const;
+
+  /// Whether sending waits because `unanswered` sent commands reach the limit. Once the front entry was queued 1 s ago
+  /// and the display has answered nothing for 1 s, all `unanswered` entries are removed as lost.
   bool must_wait_for_answers_(size_t &unanswered);
 
   /// Whether a new command must wait in the queue instead of going out right away
@@ -1571,6 +1574,9 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   void handle_display_restart_();
   void process_nextion_commands_();
   void process_serial_();
+  /// Reads and handles what the display sent, then drops expired queue entries; loop() and the pacer wake-up do it
+  /// before they send
+  void read_answers_and_purge_();
   /// Drop queue entries older than max_q_age_ms_. Called from loop() so it also runs when the
   /// display sends no data at all (disconnected or asleep), which would otherwise grow the queue
   /// without bound.

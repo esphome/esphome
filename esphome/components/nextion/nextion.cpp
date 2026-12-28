@@ -44,8 +44,8 @@ static constexpr size_t DELIMITER_SIZE = sizeof(COMMAND_DELIMITER);
 // texts can still overflow it.
 static constexpr size_t MAX_UNANSWERED_COMMANDS = 16;
 // The 0xFE for an addt is taken as lost once the addt went out this long ago and the display has answered nothing for
-// this long. The answer to a command is taken as lost the same way, counted from when it was queued, and at most one
-// in this time. A page build keeps an NSPanel's display silent for about 300 ms.
+// this long. The answer to a command is taken as lost the same way, counted from when it was queued, and then all
+// unanswered commands are taken as lost together. A page build keeps an NSPanel's display silent for about 300 ms.
 static constexpr uint32_t MAX_ANSWER_WAIT_MS = 1000;
 #endif  // USE_NEXTION_COMMAND_SPACING
 
@@ -430,6 +430,12 @@ void Nextion::handle_display_restart_() {
   }
 }
 
+void Nextion::read_answers_and_purge_() {
+  this->process_serial_();             // Receive serial data
+  this->process_nextion_commands_();   // Process nextion return commands
+  this->purge_stale_queue_entries_();  // Drop expired entries even when the display sends no data
+}
+
 void Nextion::loop() {
   if (!this->check_connect_() || this->connection_state_.is_updating_)
     return;
@@ -437,9 +443,7 @@ void Nextion::loop() {
   if (this->connection_state_.nextion_reports_is_setup_ && !this->connection_state_.sent_setup_commands_)
     this->send_setup_commands_();
 
-  this->process_serial_();             // Receive serial data
-  this->process_nextion_commands_();   // Process nextion return commands
-  this->purge_stale_queue_entries_();  // Drop expired entries even when the display sends no data
+  this->read_answers_and_purge_();
 
   if (!this->connection_state_.nextion_reports_is_setup_) {
     if (this->started_ms_ == 0)
@@ -478,6 +482,10 @@ void Nextion::process_pending_in_queue_() {
 #ifdef USE_NEXTION_MAX_COMMANDS_PER_LOOP
     if (++commands_sent > this->max_commands_per_loop_) {
       ESP_LOGV(TAG, "Pending cmds: loop limit reached, deferring");
+      // The next one waits for the spacing, as if send_command_() had held it back
+      const uint32_t wait_ms = this->command_pacer_.remaining(App.get_loop_component_start_time());
+      if (wait_ms > 0)
+        this->plan_pacer_wake_(wait_ms);
       break;
     }
 #endif  // USE_NEXTION_MAX_COMMANDS_PER_LOOP
@@ -532,9 +540,11 @@ bool Nextion::must_wait_for_waveform_() {
 
 bool Nextion::must_hold_new_command_() const {
   // Sending now would overtake commands that are still waiting or end up in a waveform; with a spacing above 0, it
-  // also waits behind 16 queued commands. process_pending_in_queue_() counts sent entries only.
+  // also waits behind 16 queued commands, or until the lost answers ahead of it are removed.
+  // process_pending_in_queue_() counts sent entries only.
   return this->has_unsent_commands_() || this->is_addt_sent_() ||
-         (this->limits_unanswered_() && this->nextion_queue_.size() >= MAX_UNANSWERED_COMMANDS);
+         (this->limits_unanswered_() && (this->nextion_queue_.size() >= MAX_UNANSWERED_COMMANDS ||
+                                         this->is_front_answer_lost_(App.get_loop_component_start_time())));
 }
 
 bool Nextion::has_unhandled_answers_() {
@@ -542,35 +552,40 @@ bool Nextion::has_unhandled_answers_() {
                                                            DELIMITER_SIZE) != std::string::npos;
 }
 
+bool Nextion::is_front_answer_lost_(uint32_t now) const {
+  if (this->nextion_queue_.empty())
+    return false;
+  // Only a sent entry can have lost its answer; one still waiting goes out first, in order. An answer in the last
+  // second shows the display is still working through its buffer.
+  const NextionQueue *oldest = this->nextion_queue_.front();
+  return oldest != nullptr && oldest->pending_command.empty() && now - oldest->queue_time >= MAX_ANSWER_WAIT_MS &&
+         now - this->last_answer_time_ >= MAX_ANSWER_WAIT_MS;
+}
+
 bool Nextion::must_wait_for_answers_(size_t &unanswered) {
   const uint32_t now = App.get_loop_component_start_time();
-  while (unanswered >= MAX_UNANSWERED_COMMANDS) {
-    NextionQueue *oldest = this->nextion_queue_.front();
-    if (oldest == nullptr)
-      return true;
-    // Only a sent entry can have lost its answer; one still waiting goes out first, in order
-    if (!oldest->pending_command.empty() || now - oldest->queue_time < MAX_ANSWER_WAIT_MS)
-      return true;
-    // An answer in the last second shows the display is still working through its buffer
-    if (now - this->last_answer_time_ < MAX_ANSWER_WAIT_MS)
-      return true;
-    // An answer the display already sent may still wait unread; loop() reads and handles it first
-    if (this->has_unhandled_answers_())
-      return true;
-    // Taken as lost and removed like an expired entry, so it neither blocks nor counts against the next burst
-    NextionComponentBase *component = oldest->component;
-    if (component != nullptr) {
-      ESP_LOGW(TAG, "No answer after 1 s, remove '%s'", component->get_variable_name().c_str());
-      if (is_sleep_wake_command(component))
-        this->is_sleeping_ = false;
+  // An answer the display already sent may still wait unread; loop() reads and handles it first
+  if (unanswered > 0 && this->is_front_answer_lost_(now) && !this->has_unhandled_answers_()) {
+    // Answers come in order, so after 1 s without any, every sent entry is taken as lost and removed like an expired
+    // one. Removing only the oldest would hand the next answer to the entry whose answer was lost after it.
+    while (!this->nextion_queue_.empty()) {
+      NextionQueue *lost = this->nextion_queue_.front();
+      if (lost == nullptr || !lost->pending_command.empty())
+        break;
+      NextionComponentBase *component = lost->component;
+      if (component != nullptr) {
+        ESP_LOGW(TAG, "No answer after 1 s, remove '%s'", component->get_variable_name().c_str());
+        if (is_sleep_wake_command(component))
+          this->is_sleeping_ = false;
+      }
+      this->release_queue_entry_(lost);
+      this->nextion_queue_.pop_front();
+      unanswered--;
     }
-    this->release_queue_entry_(oldest);
-    this->nextion_queue_.pop_front();
-    unanswered--;
     // The next one can be taken as lost only after another second, so none is removed soon after it went out
     this->last_answer_time_ = now;
   }
-  return false;
+  return unanswered >= MAX_UNANSWERED_COMMANDS;
 }
 
 void Nextion::plan_pacer_wake_(uint32_t wait_ms) {
@@ -583,6 +598,8 @@ void Nextion::plan_pacer_wake_(uint32_t wait_ms) {
   this->connection_state_.pacer_wake_planned_ = true;
   this->set_timeout(wait_ms, [this]() {
     this->connection_state_.pacer_wake_planned_ = false;
+    // As loop() does: answers that came meanwhile and expired entries are handled before anything is sent
+    this->read_answers_and_purge_();
     this->process_pending_in_queue_();
   });
 }
