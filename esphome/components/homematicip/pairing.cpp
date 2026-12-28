@@ -1,6 +1,6 @@
 #include "pairing.h"
 
-#include <algorithm>
+#include <cstring>
 
 #include "esphome/core/helpers.h"
 
@@ -22,7 +22,7 @@ static constexpr size_t REQUEST_SIZE = 40;
 optional<Label> Label::parse(const std::string &code) {
   // 4 characters, "SG", 24 hexadecimal digits, "DLK", 32 hexadecimal digits
   Label label;
-  if (code.size() < 65 || code.compare(4, 2, "SG") != 0 || code.compare(30, 3, "DLK") != 0 ||
+  if (code.size() < 65 || memcmp(&code[4], "SG", 2) != 0 || memcmp(&code[30], "DLK", 3) != 0 ||
       parse_hex(&code[6], 24, label.sgtin.data(), label.sgtin.size()) != 24 ||
       parse_hex(&code[33], 32, label.key.data(), label.key.size()) != 32)
     return {};
@@ -42,26 +42,30 @@ optional<PairingRequest> PairingRequest::parse(const Frame &frame) {
 
 static Nonce pairing_nonce(const Sgtin &sgtin, std::span<const uint8_t, 4> value) {
   Nonce nonce;
-  std::copy(value.begin(), value.end(), std::copy(sgtin.begin() + 3, sgtin.end(), nonce.begin()));
+  memcpy(&nonce[0], &sgtin[3], 9);
+  memcpy(&nonce[9], value.data(), 4);
   return nonce;
 }
 
 PairingAccept make_pairing_accept(const Label &label, const PairingRequest &request, const Key &network_key,
                                   uint32_t address, uint32_t counter, std::span<const uint8_t, 12> random) {
   // From byte 2: nonce, inner integrity code, own part of the one-time key, network key, address, counter, outer code
-  PairingAccept accept{PAIRING_ACCEPT, VIA_LABEL_KEY};
+  PairingAccept accept;  // Filled below, as an initial value would take up RAM on the ESP8266
+  accept[0] = PAIRING_ACCEPT;
+  accept[1] = VIA_LABEL_KEY;
   const auto nonce = std::span(accept).subspan<2, 4>();
   const auto own_part = std::span(accept).subspan<10, 8>();
   const auto key = std::span(accept).subspan<18, 16>();
-  std::ranges::copy(random.first<4>(), nonce.begin());
-  std::ranges::copy(random.last<8>(), own_part.begin());
-  std::ranges::copy(network_key, key.begin());
+  memcpy(nonce.data(), random.data(), 4);
+  memcpy(own_part.data(), &random[4], 8);
+  memcpy(key.data(), network_key.data(), 16);
   // The network key is encrypted with a one-time key, of which each side made up one half, and then with the label's
   Key one_time_key;
-  std::ranges::copy(own_part, std::ranges::copy(request.key_part, one_time_key.begin()).out);
-  std::ranges::copy(encrypt(one_time_key, pairing_nonce(label.sgtin, request.nonce), key), &accept[6]);
+  memcpy(&one_time_key[0], request.key_part.data(), 8);
+  memcpy(&one_time_key[8], own_part.data(), 8);
+  memcpy(&accept[6], encrypt(one_time_key, pairing_nonce(label.sgtin, request.nonce), key).data(), 4);
   put_be32(put_be24(&accept[34], address), counter);
-  std::ranges::copy(encrypt(label.key, pairing_nonce(label.sgtin, nonce), key), &accept[41]);
+  memcpy(&accept[41], encrypt(label.key, pairing_nonce(label.sgtin, nonce), key).data(), 4);
   return accept;
 }
 
