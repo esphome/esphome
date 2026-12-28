@@ -268,6 +268,11 @@ void LightState::stop_move() {
   if (this->move_ == LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS) {
     // Brightness 0 is set too, or the light turns on later at the move's target
     call.set_state(shown.get_brightness() > 0.0f).set_brightness(shown.get_brightness());
+    // With lit RGB the move brings dimmed white channels back to full on its way: hold them where they are shown
+    const ColorMode mode = shown.get_color_mode();
+    if ((mode & ColorCapability::COLD_WARM_WHITE) && (shown.get_cold_white() != this->remote_values.get_cold_white() ||
+                                                      shown.get_warm_white() != this->remote_values.get_warm_white()))
+      call.set_color_mode(mode).set_cold_white(shown.get_cold_white()).set_warm_white(shown.get_warm_white());
   } else {
     call.set_color_temperature(shown.get_color_temperature());
     const ColorMode mode = shown.get_color_mode();

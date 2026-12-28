@@ -1092,6 +1092,72 @@ TEST(LightMoveActions, BrightnessMoveOverAColorTemperatureTransitionKeepsLitRgb)
   }
 }
 
+// A stop holds the white channels where the move has brought them so far, with RGB lit too: they do not jump to the
+// full level the move was taking them to
+struct StopDuringWhiteRecoveryCase {
+  const char *name;
+  void (*start_fade)(LightState &state, float brightness);
+};
+
+static void start_rgbww_color_temperature_fade_with_lit_rgb(LightState &state, float brightness) {
+  state.make_call()
+      .set_state(true)
+      .set_brightness(brightness)
+      .set_color_brightness(1.0f)
+      .set_rgb(1.0f, 0.0f, 0.0f)
+      .set_color_temperature(153.0f)
+      .set_transition_length(0)
+      .perform();
+  state.loop();
+  state.make_call().set_color_temperature(500.0f).set_transition_length(1000).perform();
+}
+
+static void start_white_fade_with_dark_rgb(LightState &state, float brightness) {
+  state.make_call()
+      .set_state(true)
+      .set_brightness(brightness)
+      .set_color_brightness(0.0f)
+      .set_rgb(1.0f, 0.0f, 0.0f)
+      .set_cold_white(1.0f)
+      .set_warm_white(0.0f)
+      .set_transition_length(0)
+      .perform();
+  state.loop();
+  state.make_call().set_cold_white(0.0f).set_warm_white(1.0f).set_transition_length(1000).perform();
+}
+
+TEST(LightMoveActions, StopOfABrightnessMoveOverAWhiteFadeHoldsTheWhiteChannels) {
+  static const StopDuringWhiteRecoveryCase CASES[] = {
+      {"color temperature fade, rgb lit", start_rgbww_color_temperature_fade_with_lit_rgb},
+      {"channel fade, rgb lit", start_white_fade_with_lit_rgb},
+      {"channel fade, rgb dark", start_white_fade_with_dark_rgb},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    ColdWarmWhiteOutput output(ColorMode::RGB_COLD_WARM_WHITE);
+    LightState state(&output);
+    c.start_fade(state, 0.5f);
+    delay(320);
+    state.loop();
+    ASSERT_TRUE(state.is_transitioning());
+    ASSERT_LT(std::max(state.get_shown_values().get_cold_white(), state.get_shown_values().get_warm_white()), 0.9f);
+
+    move_brightness(&state, true, 4000, 0.01f, 1.0f);
+    for (int i = 0; i < 5; i++)
+      wait_a_little(state);
+    ASSERT_TRUE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS));
+    const float cold = output.cold;
+    const float warm = output.warm;
+    ASSERT_LT(std::max(cold, warm), 0.9f);
+
+    state.stop_move();
+    state.loop();
+    EXPECT_NEAR(output.cold, cold, 0.02f);
+    EXPECT_NEAR(output.warm, warm, 0.02f);
+    EXPECT_FALSE(state.is_transitioning());
+  }
+}
+
 // Between two color temperatures the stored one is not what the channels show, with a gamma table
 TEST(LightMoveActions, BrightnessMoveOverAColorTemperatureTransitionKeepsTheColorTemperatureShown) {
   ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
