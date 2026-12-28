@@ -256,6 +256,8 @@ esp_err_t SourceSpeaker::start_() {
     std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->ring_buffer_.lock();
     if (temp_ring_buffer == nullptr) {
       temp_ring_buffer = ring_buffer::RingBuffer::create(ring_buffer_size);
+      if (temp_ring_buffer != nullptr)
+        temp_ring_buffer->set_write_alignment(static_cast<uint8_t>(bytes_per_frame));
       this->ring_buffer_ = temp_ring_buffer;
     }
 

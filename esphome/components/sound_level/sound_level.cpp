@@ -169,6 +169,7 @@ bool SoundLevelComponent::start_() {
     this->status_momentary_error(15000);
     return false;
   }
+  temp_ring_buffer->set_write_alignment(static_cast<uint8_t>(bytes_per_frame));
 
   // Zero-copy source that reads directly from the ring buffer's internal storage. Frame-aligned reads
   // ensure multi-channel frames are never split across the ring buffer's wrap boundary.

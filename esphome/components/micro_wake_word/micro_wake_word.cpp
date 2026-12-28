@@ -176,6 +176,7 @@ void MicroWakeWord::inference_task(void *params) {
       if (temp_ring_buffer == nullptr) {
         xEventGroupSetBits(this_mww->event_group_, EventGroupBits::ERROR_MEMORY);
       } else {
+        temp_ring_buffer->set_write_alignment(static_cast<uint8_t>(bytes_per_frame));
         audio_source = audio::RingBufferAudioSource::create(temp_ring_buffer, max_fill_bytes,
                                                             static_cast<uint8_t>(bytes_per_frame));
         if (audio_source == nullptr) {

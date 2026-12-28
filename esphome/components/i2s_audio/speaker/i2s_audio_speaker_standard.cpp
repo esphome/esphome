@@ -137,6 +137,8 @@ void I2SAudioSpeaker::run_speaker_task() {
     memset(staging_buffer, 0, dma_buffer_bytes);
 
     std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = ring_buffer::RingBuffer::create(ring_buffer_size);
+    if (temp_ring_buffer != nullptr)
+      temp_ring_buffer->set_write_alignment(static_cast<uint8_t>(source_alignment));
     audio_source = audio::RingBufferAudioSource::create(temp_ring_buffer, dma_buffer_input_bytes,
                                                         static_cast<uint8_t>(source_alignment));
 
