@@ -32,8 +32,8 @@ namespace esphome::esp32_ble {
 
 // Set by esp32_ble/__init__.py
 static constexpr uint8_t MAX_BLE_QUEUE_SIZE = ESPHOME_ESP32_BLE_QUEUE_SIZE;
-#ifdef USE_ESP32_VARIANT_ESP32
-// The queue and pool slot arrays go to the 32-bit-only IRAM heap when it has room
+#if defined(USE_ESP32_VARIANT_ESP32) || defined(USE_PSRAM)
+// Queue and pool slot arrays: 32-bit-only IRAM (or DRAM) on the original ESP32, PSRAM on the other variants
 static constexpr bool BLE_QUEUE_HEAP_SLOTS = true;
 #else
 static constexpr bool BLE_QUEUE_HEAP_SLOTS = false;
