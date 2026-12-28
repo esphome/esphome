@@ -3335,7 +3335,7 @@ def test_upload_program_ota_partition_table_invalid_file(
 
 
 def _make_bootloader_bytes() -> bytes:
-    """Build a minimal bootloader image accepted by _validate_bootloader_binary."""
+    """Build a minimal bootloader image accepted by _validate_esp_image."""
     table = bytearray(b"\xff")
     # Starts with: ESP_IMAGE_HEADER_MAGIC (0xE9)
     table[0] = 0xE9
@@ -7870,12 +7870,20 @@ def test_command_run_rejects_serial_device_with_skip_bootloader(
     mock_write.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "flags",
+    [
+        pytest.param({"bootloader": True}, id="bootloader"),
+        pytest.param({"factory": True}, id="factory"),
+    ],
+)
 def test_upload_program_ota_bootloader_skip_tree_names_the_flag(
     mock_run_ota: Mock,
     mock_get_port_type: Mock,
     tmp_path: Path,
+    flags: dict[str, bool],
 ) -> None:
-    """OTA --bootloader on a skip tree errors before picking the binary."""
+    """OTA --bootloader or --factory on a skip tree errors before picking the binary."""
     setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path, name="test")
     CORE.data[KEY_ESP32] = {KEY_VARIANT: "ESP32"}
     CORE.toolchain = Toolchain.ESP_IDF
@@ -7896,9 +7904,8 @@ def test_upload_program_ota_bootloader_skip_tree_names_the_flag(
             }
         ]
     }
-    args = MockArgs(bootloader=True)
     with pytest.raises(EsphomeError, match="compiled with --skip-bootloader"):
-        upload_program(config, args, ["192.168.1.100"])
+        upload_program(config, MockArgs(**flags), ["192.168.1.100"])
     mock_run_ota.assert_not_called()
 
 
