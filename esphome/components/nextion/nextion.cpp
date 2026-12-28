@@ -568,20 +568,23 @@ bool Nextion::must_wait_for_answers_(size_t &unanswered) {
   if (unanswered > 0 && this->is_front_answer_lost_(now) && !this->has_unhandled_answers_()) {
     // Answers come in order, so after 1 s without any, every sent entry is taken as lost and removed like an expired
     // one. Removing only the oldest would hand the next answer to the entry whose answer was lost after it.
+    size_t dropped = 0;
     while (!this->nextion_queue_.empty()) {
       NextionQueue *lost = this->nextion_queue_.front();
       if (lost == nullptr || !lost->pending_command.empty())
         break;
       NextionComponentBase *component = lost->component;
       if (component != nullptr) {
-        ESP_LOGW(TAG, "No answer after 1 s, remove '%s'", component->get_variable_name().c_str());
+        ESP_LOGV(TAG, "No answer after 1 s, remove '%s'", component->get_variable_name().c_str());
         if (is_sleep_wake_command(component))
           this->is_sleeping_ = false;
       }
       this->release_queue_entry_(lost);
       this->nextion_queue_.pop_front();
       unanswered--;
+      dropped++;
     }
+    ESP_LOGW(TAG, "No answer after 1 s, dropped %zu commands", dropped);
     // The next one can be taken as lost only after another second, so none is removed soon after it went out
     this->last_answer_time_ = now;
   }
