@@ -26,6 +26,8 @@ uart:
 # without a text, as when the network ends the session, *104# with a text over the size limit
 # and *105# with a text that is cut off; the next code is then sent from a script, because
 # on_ussd_received does not fire. The text for *103# has an empty line and an "OK" line.
+# An SMS notice comes after the unfinished reply to *106# and between the two lines of the
+# reply to *107#; each notice stores one SMS, which AT+CMGL lists until AT+CMGD deletes it.
 uart_mock:
   id: mock_uart
   baud_rate: 9600
@@ -43,8 +45,15 @@ uart_mock:
               }
               std::string cmd = line;
               line.clear();
+              static int sms_stored = 0;
+              const std::string notice = "\r\n+CMTI: \"SM\",4\r\n";
               std::string reply = "OK\r\n";
-              if (cmd == "AT+CREG?") {
+              if (cmd == "AT+CMGL=\"ALL\"" && sms_stored > 0) {
+                reply = "+CMGL: 4,\"REC UNREAD\",\"+48600100200\",\"\",\"26/01/01,12:00:00+04\"\r\n"
+                        "Top up done\r\n\r\nOK\r\n";
+              } else if (cmd.starts_with("AT+CMGD=")) {
+                sms_stored--;
+              } else if (cmd == "AT+CREG?") {
                 reply = "+CREG: 0,1\r\nOK\r\n";
               } else if (cmd == "AT+CSQ") {
                 reply = "+CSQ: 18,0\r\nOK\r\n";
@@ -65,7 +74,14 @@ uart_mock:
                 id(send_next).execute("*105#");
               } else if (cmd == "AT+CUSD=1, \"*105#\"") {
                 reply = "OK\r\n+CUSD: 0, \"Cut off\r\nhere\r\n";
+                id(send_next).execute("*106#");
+              } else if (cmd == "AT+CUSD=1, \"*106#\"") {
+                reply = "OK\r\n+CUSD: 0, \"Credit 7.00\"\r\n" + notice;
+                sms_stored++;
                 id(send_next).execute("*100#");
+              } else if (cmd == "AT+CUSD=1, \"*107#\"") {
+                reply = "OK\r\n+CUSD: 0, \"Line one\r\n" + notice + "line two\", 15\r\n";
+                sms_stored++;
               }
               id(mock_uart).inject_to_rx_buffer(std::vector<uint8_t>(reply.begin(), reply.end()));
             }
@@ -102,3 +118,13 @@ sim800l:
         then:
           - sim800l.send_ussd:
               ussd: "*103#"
+    - if:
+        condition:
+          lambda: 'return ussd.starts_with("Menu");'
+        then:
+          - sim800l.send_ussd:
+              ussd: "*107#"
+  on_sms_received:
+    - logger.log:
+        format: "on_sms_received from=%s text=%s"
+        args: [sender.c_str(), message.c_str()]

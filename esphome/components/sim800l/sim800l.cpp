@@ -220,6 +220,12 @@ void Sim800LComponent::parse_cmd_(std::string message) {
         }
         this->ussd_reply_ = message.substr(quote + 1);
         this->ussd_collecting_ = true;
+      } else if (message.starts_with("+CMTI:")) {
+        // SMS notice, not part of the text; the next poll reads the SMS with AT+CMGL.
+        // Drop the empty line the module sends before it.
+        if (this->ussd_reply_.ends_with('\n'))
+          this->ussd_reply_.pop_back();
+        break;
       } else if (this->ussd_collecting_) {
         if (this->ussd_reply_.size() + 1 + message.size() > SIM800L_MAX_USSD_LENGTH) {
           ESP_LOGW(TAG, "USSD reply too long, dropped");
