@@ -1563,12 +1563,27 @@ TEST(GreeYAG1FB3, ReceiveSplitAndCombinedCaptures) {
   EXPECT_FALSE(receive(device, GREE_YAG1FB3, {0x00, 0x00, 0x00, 0xA0, 0x00, 0x00, 0x00, 0xA0}));
 
   // Invalid low-temp nibble (> 8) rejected without overwriting existing state
-  EXPECT_FALSE(GreeClimateCodec::decode_fixed_followup(GREE_YAG1FB3, {0x00, 0x00, 0x90, 0xA0, 0x00, 0x00, 0x00, 0xA0})
-                   .has_value());
+  EXPECT_FALSE(GreeClimateCodec::decode_fixed_followup({0x00, 0x00, 0x90, 0xA0, 0x00, 0x00, 0x00, 0xA0}).has_value());
   EXPECT_FALSE(receive(device, GREE_YAG1FB3, {0x00, 0x00, 0x90, 0xA0, 0x00, 0x00, 0x00, 0xA0}));
   EXPECT_EQ(device.mode, climate::CLIMATE_MODE_HEAT);
   EXPECT_FLOAT_EQ(device.target_temperature, 13.0f);
 }
+
+// On a shared receiver with a short idle, the YAG1FB3 third message for an 8 C target arrives on its own
+class GreeLowTargetThirdMessageTest : public ::testing::TestWithParam<Model> {};
+
+TEST_P(GreeLowTargetThirdMessageTest, LeavesTheClimateUnchanged) {
+  GreeClimate device;
+  device.set_model(GetParam());
+  device.mode = climate::CLIMATE_MODE_COOL;
+  device.target_temperature = 26;
+  EXPECT_FALSE(receive(device, GetParam(), {0x00, 0x00, 0x10, 0xA0, 0x00, 0x00, 0x00, 0xA0}));
+  EXPECT_EQ(device.mode, climate::CLIMATE_MODE_COOL);
+  EXPECT_FLOAT_EQ(device.target_temperature, 26.0f);
+}
+
+INSTANTIATE_TEST_SUITE_P(GreeFixedMessageModels, GreeLowTargetThirdMessageTest,
+                         ::testing::Values(GREE_YAA1FB8, GREE_YAW1F));
 
 TEST(GreeYAG1FB3, FahrenheitKeepsLowTempEncodingBelowSixteen) {
   CapturingTransmitter transmitter;

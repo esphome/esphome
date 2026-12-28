@@ -156,16 +156,12 @@ static bool read_frame(remote_base::RemoteReceiveData &data, GreeState &frame, c
 }
 
 #if defined(USE_GREE_YAW1F) || defined(USE_GREE_YAA1FB8_FAMILY)
-// The fixed message; YAG1FB3 may also carry a low target temperature in the high nibble of byte 2.
-// Not inlined: decode() and decode_legacy() both call it, and two copies cost flash on the other models.
-static bool __attribute__((noinline)) is_fixed_followup(Model model, const GreeState &state) {
-  uint8_t byte2 = state[2];
-#ifdef USE_GREE_YAG1FB3
-  if (model == GREE_YAG1FB3)
-    byte2 = low_nibble(byte2);
-#endif
+// The fixed message. YAG1FB3 may carry a low target temperature in the high nibble of byte 2; the other models
+// accept that form too, so a YAG1FB3 remote heard on a shared receiver does not read as a command.
+// Not inlined: decode() and decode_legacy() both call it, and two copies cost flash.
+static bool __attribute__((noinline)) is_fixed_followup(const GreeState &state) {
   return state[3] == GREE_FIXED_FOLLOWUP_BYTE && state[7] == GREE_FIXED_FOLLOWUP_BYTE &&
-         (state[0] | state[1] | byte2 | state[4] | state[5] | state[6]) == 0;
+         (state[0] | state[1] | low_nibble(state[2]) | state[4] | state[5] | state[6]) == 0;
 }
 #endif
 
@@ -173,7 +169,7 @@ static bool __attribute__((noinline)) is_fixed_followup(Model model, const GreeS
 // GreeClimate reads the YAA1FB8/YAG1FB3 0x70 message for fan speed and the YAG1FB3 third message for low temp first.
 static bool is_auxiliary_frame(Model model, const GreeState &state) {
 #if defined(USE_GREE_YAW1F) || defined(USE_GREE_YAA1FB8_FAMILY)
-  if ((model == GREE_YAW1F || is_yaa1fb8_family(model)) && is_fixed_followup(model, state))
+  if ((model == GREE_YAW1F || is_yaa1fb8_family(model)) && is_fixed_followup(state))
     return true;
 #endif
 #ifdef USE_GREE_YAA1FB8_FAMILY
@@ -308,7 +304,7 @@ optional<GreeState> GreeProtocol::decode(remote_base::RemoteReceiveData data,
   if (this->model_ == GREE_YAW1F && data.is_valid(1)) {
     GreeState followup{};
     if (!data.expect_space(GREE_FOLLOWUP_SPACE) || !read_frame(data, followup, spaces) ||
-        !is_fixed_followup(this->model_, followup)) {
+        !is_fixed_followup(followup)) {
       ESP_LOGV(TAG, "YAW1F frame dropped: second message invalid");
       return {};
     }
@@ -327,10 +323,10 @@ optional<GreeState> GreeProtocol::decode(remote_base::RemoteReceiveData data,
     const bool third_read =
         fan_mode.has_value() && data.expect_space(GREE_FOLLOWUP_SPACE) && read_frame(data, third, spaces);
 #ifdef USE_GREE_YAG1FB3
-    const auto third_temp = third_read ? GreeClimateCodec::decode_fixed_followup(this->model_, third) : nullopt;
+    const auto third_temp = third_read ? GreeClimateCodec::decode_fixed_followup(third) : nullopt;
     const bool third_valid = third_temp.has_value();
 #else
-    const bool third_valid = third_read && is_fixed_followup(this->model_, third);
+    const bool third_valid = third_read && is_fixed_followup(third);
 #endif
     if (!third_valid) {
       ESP_LOGV(TAG, "YAA1FB8/YAG1FB3 frame dropped: second or third message invalid");
@@ -339,7 +335,7 @@ optional<GreeState> GreeProtocol::decode(remote_base::RemoteReceiveData data,
     if (exact_fan != nullptr)
       *exact_fan = fan_mode;
 #ifdef USE_GREE_YAG1FB3
-    if (low_temp != nullptr)
+    if (low_temp != nullptr && this->model_ == GREE_YAG1FB3)
       *low_temp = *third_temp;
 #endif
   }
@@ -488,8 +484,8 @@ optional<climate::ClimateFanMode> GreeClimateCodec::decode_yaa1fb8_second(const 
 #endif
 
 #ifdef USE_GREE_YAG1FB3
-optional<uint8_t> GreeClimateCodec::decode_fixed_followup(Model model, const GreeState &state) {
-  if (!is_fixed_followup(model, state))
+optional<uint8_t> GreeClimateCodec::decode_fixed_followup(const GreeState &state) {
+  if (!is_fixed_followup(state))
     return {};
   const uint8_t step = high_nibble(state[2]);
   if (step > GREE_TEMP_MIN - GREE_LOW_TEMP_MIN)
@@ -917,7 +913,7 @@ bool GreeClimate::on_receive(remote_base::RemoteReceiveData data) {
 #ifdef USE_GREE_YAG1FB3
   // The third message carries low target temperatures (8..15 C) on YAG1FB3; the codec rejects any other third message
   if (this->model_ == GREE_YAG1FB3) {
-    if (const uint8_t third_temp = GreeClimateCodec::decode_fixed_followup(this->model_, *state).value_or(0)) {
+    if (const uint8_t third_temp = GreeClimateCodec::decode_fixed_followup(*state).value_or(0)) {
       this->target_temperature = third_temp;
       this->publish_state();
       return true;

@@ -215,7 +215,7 @@ class GreeClimateCodec {
 #ifdef USE_GREE_YAG1FB3
   /// Validate the fixed message that follows a command; returns 0 for the plain message, 8..15 for a YAG1FB3 low
   /// target temperature, or nothing when it is not that message.
-  static optional<uint8_t> decode_fixed_followup(Model model, const GreeState &state);
+  static optional<uint8_t> decode_fixed_followup(const GreeState &state);
 #endif
 #endif
 
