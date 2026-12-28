@@ -122,7 +122,8 @@ void HostUartComponent::setup() {
     return;
   }
   fcntl(this->file_descriptor_, F_SETFL, 0);
-  struct termios options;
+  // Zeroed, since tcgetattr() leaves it untouched for a path that is not a terminal
+  struct termios options{};
   tcgetattr(this->file_descriptor_, &options);
   cfmakeraw(&options);
   options.c_cflag &= ~CRTSCTS;
