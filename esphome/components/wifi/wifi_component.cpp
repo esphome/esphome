@@ -2264,7 +2264,8 @@ void WiFiComponent::clear_all_bssid_priorities_() {
 /// decreases its priority to discourage future attempts, and logs the change. The priority
 /// drops by 1. An access point that a scan found and that already failed since the last
 /// connection drops below the lowest stored priority instead. A failure at the minimum
-/// priority (-128) clears all stored priorities, so the configured ones apply again.
+/// priority (-128) of an access point a scan picked clears all stored priorities, so the
+/// configured ones apply again; outside a scan it stays at the minimum.
 ///
 /// The priority degradation system ensures that failed BSSIDs are automatically sorted
 /// lower in subsequent scans, naturally cycling through different APs without explicit
@@ -2323,9 +2324,10 @@ void WiFiComponent::log_and_adjust_priority_for_failed_connect_() {
   int8_t new_priority = old_priority;
 
   if (is_last_attempt) {
-    if (old_priority == std::numeric_limits<int8_t>::min()) {
-      // It cannot drop below the others any more and would win every tie on signal strength, so start again from
-      // the configured priorities
+    if (old_priority == std::numeric_limits<int8_t>::min() && this->retry_phase_ == WiFiRetryPhase::SCAN_CONNECTING) {
+      // The scan picked it, so every access point it found is at the minimum too and this one would win every tie on
+      // signal strength: start again from the configured priorities. Outside a scan it stays at the minimum, since
+      // a network that is out of range says nothing about the others.
       ESP_LOGD(TAG, "Clearing BSSID priorities (at minimum)");
       this->clear_all_bssid_priorities_();
     } else {

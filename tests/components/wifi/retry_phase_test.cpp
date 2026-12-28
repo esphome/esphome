@@ -31,12 +31,14 @@ class WiFiRetryPhaseTest : public ::testing::Test {
     this->wifi_.check_scanning_finished();
   }
 
-  /// Runs a scan, then refuses both attempts at the chosen access point. Returns that access point.
+  /// Runs a scan, then refuses every attempt until the adapter restarts: both at the chosen access point and any at
+  /// networks missing from the scan. Returns the chosen access point.
   bssid_t scan_and_refuse_(const std::vector<WiFiScanResult> &results) {
     this->scan_(results);
     const bssid_t chosen = host_hooks.last_connect.get_bssid();
-    this->wifi_.retry_connect();
-    this->wifi_.retry_connect();
+    const int restarts = host_hooks.station_offs;
+    for (int attempts = 0; attempts < 10 && host_hooks.station_offs == restarts; attempts++)
+      this->wifi_.retry_connect();
     // The adapter restarted; this ends the cooldown
     this->wifi_.retry_connect();
     return chosen;
@@ -274,6 +276,21 @@ TEST_F(WiFiRetryPhaseTest, EntriesFromOlderScansDoNotStopTheAccessPointsTakingTu
   // B accepts again, so it must still get its turn
   EXPECT_LE(this->rounds_until_other_(300, results), 2);
 }
+
+class WiFiMissingFallbackTest : public WiFiRetryPhaseTest, public ::testing::WithParamInterface<int8_t> {};
+
+// A refuses, B accepts, and the last-resort network C is out of range, so it is tried as hidden every round
+TEST_P(WiFiMissingFallbackTest, MissingFallbackDoesNotClearTheOtherPenalties) {
+  this->add_preferred_and_other_(100);
+  WiFiAP fallback = make_ap("backup");
+  fallback.set_bssid(BSSID_C);
+  fallback.set_priority(GetParam());
+  this->add_network_(fallback);
+
+  EXPECT_EQ(this->rounds_until_other_(20), 2);
+}
+
+INSTANTIATE_TEST_SUITE_P(Priorities, WiFiMissingFallbackTest, ::testing::Values(-128, -127, -100));
 
 TEST_F(WiFiRetryPhaseTest, ConnectAttemptsCountJoinsThatStart) {
   const WiFiAP home = make_ap("home");
