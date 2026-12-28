@@ -68,7 +68,7 @@ void ZigbeeLight::setup() {
         new ZigbeeOnValueForwarder<uint8_t, ZigbeeLight>(this, EZB_ZCL_ATTR_TYPE_UINT8, &ZigbeeLight::apply_level_);
     this->zb_->add_cluster(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_CLUSTER_SERVER);
     float brightness = values.get_brightness();
-    if (values.get_color_mode() & light::ColorCapability::RGB) {
+    if (values.get_color_mode() == light::ColorMode::RGB) {
       brightness *= values.get_color_brightness();
     }
     uint8_t level_value = brightness_to_level(brightness);
@@ -194,7 +194,8 @@ void ZigbeeLight::apply_on_off_(bool on) {
         ezb_zcl_attr_desc_get_value(current_level, &lvl);
         float brightness = level_to_brightness(lvl);
         this->next_call_.set_brightness(brightness);
-        this->next_call_.set_color_brightness_if_supported(1.0f);
+        if (this->x_forwarder_)
+          this->next_call_.set_color_brightness_if_supported(1.0f);
       }
     }
     esp_zigbee_lock_release();
@@ -212,7 +213,8 @@ void ZigbeeLight::apply_level_(uint8_t level) {
   }
   float brightness = level_to_brightness(level);
   this->next_call_.set_brightness(brightness);
-  this->next_call_.set_color_brightness_if_supported(1.0f);
+  if (this->x_forwarder_)
+    this->next_call_.set_color_brightness_if_supported(1.0f);
   this->schedule_call_();
 }
 
@@ -362,7 +364,7 @@ void ZigbeeLight::set_attr_internal() {
     const auto color_mode = values.get_color_mode();
     if (this->level_forwarder_ && color_mode & light::ColorCapability::BRIGHTNESS) {
       float brightness = values.get_brightness();
-      if (color_mode & light::ColorCapability::RGB) {
+      if (color_mode == light::ColorMode::RGB) {
         brightness *= values.get_color_brightness();
       }
       uint8_t level = brightness_to_level(brightness);
