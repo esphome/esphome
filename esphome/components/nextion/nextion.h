@@ -1506,6 +1506,8 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   /// Fixed-size ring buffer for waveform queue. Nextion supports at most 4 waveform
   /// channels (IDs 0-3), so 4 entries is both the correct maximum and a safe default.
   StaticRingBuffer<NextionQueue *, 4> waveform_queue_;
+  /// The number of values the addt at the front of waveform_queue_ announced; only that one can be out
+  uint8_t addt_count_{0};
 #endif  // USE_NEXTION_WAVEFORM
   uint16_t recv_ret_string_(std::string &response, uint32_t timeout, bool recv_flag);
   void all_components_send_state_(bool force_update = false);
