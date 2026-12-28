@@ -245,6 +245,16 @@ def _add_wolfssh() -> None:
     # UART has none to read.
     cg.add_build_flag("-DNO_TERMIOS")
     cg.add_build_flag("-DNO_RSA")
+    # Post-quantum key exchange: mlkem768x25519-sha256, OpenSSH's default. The NIST-curve hybrids are left out: OpenSSH
+    # offers neither, and the P-256 one would run the slower generic code. ML-KEM-1024 stays in, unused: the bundled
+    # settings define WOLFSSL_KYBER1024, and wolfSSL then fails to build with ML-KEM-1024 left out.
+    add_idf_sdkconfig_option("CONFIG_ESP_WOLFSSL_ENABLE_MLKEM", True)
+    for flag in (
+        "WOLFSSL_NO_ML_KEM_512",
+        "WOLFSSH_NO_NISTP256_MLKEM768_SHA256",
+        "WOLFSSH_NO_NISTP384_MLKEM1024_SHA384",
+    ):
+        cg.add_build_flag(f"-D{flag}")
     add_idf_sdkconfig_option("CONFIG_WOLFSSL_ALLOW_TLS13", False)
     add_idf_sdkconfig_option("CONFIG_WOLFSSL_HAVE_ALPN", False)
     add_idf_sdkconfig_option("CONFIG_WOLFSSL_HAVE_TLS_EXTENSIONS", False)

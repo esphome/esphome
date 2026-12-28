@@ -14,6 +14,7 @@ from esphome.components.esp32 import (
     KEY_COMPONENTS,
     KEY_ESP32,
     KEY_PATH,
+    KEY_SDKCONFIG_OPTIONS,
     KEY_SRC_CMAKE,
     KEY_VARIANT,
     VARIANT_ESP32C2,
@@ -265,6 +266,15 @@ def test_generates_setup_code(
             == f'set({name.upper()}_ROOT "{root.as_posix()}")\nidf_component_register()\n'
         )
         assert (component / "include" / "user_settings.h").is_file()
+    # Post-quantum key exchange, without ML-KEM-512 or the NIST-curve hybrids, which OpenSSH does not use.
+    assert CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS][
+        "CONFIG_ESP_WOLFSSL_ENABLE_MLKEM"
+    ]
+    assert {
+        "-DWOLFSSL_NO_ML_KEM_512",
+        "-DWOLFSSH_NO_NISTP256_MLKEM768_SHA256",
+        "-DWOLFSSH_NO_NISTP384_MLKEM1024_SHA384",
+    } <= CORE.build_flags
 
 
 def _variant_config(set_core_config: SetCoreConfigCallable, variant: str) -> ConfigType:

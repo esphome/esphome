@@ -96,7 +96,8 @@ class UartSsh final : public Component, public uart::UARTDevice {
   // How long the task waits on the socket before it checks the UART and for shutdown.
   static constexpr uint32_t HANDSHAKE_WAIT_SLICE_MS = 100;
   static constexpr uint32_t SESSION_WAIT_SLICE_MS = 10;
-  static constexpr uint32_t SESSION_TASK_STACK_SIZE = 8192;
+  // An ML-KEM key exchange peaks at about 10.3 KB on an ESP32-S3.
+  static constexpr uint32_t SESSION_TASK_STACK_SIZE = 12288;
   // The main loop's for the handshake, so the login's crypto is not starved. The open session then drops to idle
   // priority: busy moving data, it must not leave other tasks that wake only the main loop's core to run on.
   static constexpr uint8_t HANDSHAKE_TASK_PRIORITY = 1;
