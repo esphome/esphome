@@ -218,13 +218,13 @@ void EmonTxUpdate::flash_task_fn(void *param) {
   vTaskPrioritySet(nullptr, FLASH_TASK_PRIORITY);
 
   self->enter_bootloader_();
-  bool ok = self->do_flash_();
+  const FlashResult result = self->do_flash_();
 
-  if (ok) {
+  if (result == FlashResult::FLASH_RESULT_SUCCEEDED) {
     ESP_LOGI(TAG, "Firmware flash complete - emonTx rebooting into new firmware");
     self->post_flash_event_(FlashEvent::KIND_SUCCEEDED, 100);
   } else {
-    ESP_LOGE(TAG, "Firmware flash FAILED. The emonTx may have no working firmware now: flash it again.");
+    ESP_LOGE(TAG, "%s", LOG_STR_ARG(flash_failure_message(result)));
     self->post_flash_event_(FlashEvent::KIND_FAILED, 0);
   }
 

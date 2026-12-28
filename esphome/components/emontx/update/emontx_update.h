@@ -16,6 +16,7 @@
 #include "esphome/components/ota/ota_backend.h"
 #endif
 #include "../emontx.h"
+#include "flash_result.h"
 #include "manifest.h"
 #include "esp_partition.h"
 
@@ -23,7 +24,7 @@ namespace esphome::emontx {
 
 /// Posted by the flash task, handled in loop(). Copied by value through the queue.
 struct FlashEvent {
-  /// KIND_ABORTED: given up before the emonTx was touched. KIND_FAILED: the emonTx may have no firmware left.
+  /// KIND_ABORTED: given up before bootloader entry. KIND_FAILED: given up after it.
   enum Kind : uint8_t { KIND_PROGRESS, KIND_CLAIM_UART, KIND_SUCCEEDED, KIND_ABORTED, KIND_FAILED } kind;
   uint8_t progress;
   const LogString *error;  // why, for KIND_ABORTED
@@ -89,7 +90,7 @@ class EmonTxUpdate final : public update::UpdateEntity, public PollingComponent 
   /// Checks the size and the ARM vector table of the staged image, without touching the SAMD21.
   bool validate_firmware_();
   void enter_bootloader_();
-  bool do_flash_();
+  FlashResult do_flash_();
 
   /// Auto-baud, binary mode and version query. Fills ver_out with the version string.
   bool samba_init_(char *ver_out, size_t ver_size);

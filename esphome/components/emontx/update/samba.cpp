@@ -83,7 +83,7 @@ void EmonTxUpdate::enter_bootloader_() {
   delay(this->bootloader_timeout_);  // NOLINT
 }
 
-bool EmonTxUpdate::do_flash_() {
+FlashResult EmonTxUpdate::do_flash_() {
   const size_t fw_size = this->staged_size_;
   const uint32_t pages_needed = (fw_size + SAMD21_PAGE_SIZE - 1) / SAMD21_PAGE_SIZE;
   ESP_LOGI(TAG, "Flashing %zu bytes -> %" PRIu32 " pages (%" PRIu32 " rows)", fw_size, pages_needed,
@@ -92,7 +92,7 @@ bool EmonTxUpdate::do_flash_() {
   char ver[64];
   if (!this->samba_init_(ver, sizeof(ver))) {
     ESP_LOGE(TAG, "SAM-BA init failed");
-    return false;
+    return FlashResult::FLASH_RESULT_FAILED_UNTOUCHED;
   }
   ESP_LOGI(TAG, "SAM-BA version: %s", ver);
   this->post_flash_event_(FlashEvent::KIND_PROGRESS, 20);
@@ -101,7 +101,7 @@ bool EmonTxUpdate::do_flash_() {
   uint32_t ctrlb = 0;
   if (!this->samba_read_word_(NVM_BASE + NVM_REG_CTRLB, ctrlb)) {
     ESP_LOGE(TAG, "Failed to read NVM CTRLB");
-    return false;
+    return FlashResult::FLASH_RESULT_FAILED_UNTOUCHED;
   }
   this->samba_write_word_(NVM_BASE + NVM_REG_CTRLB, ctrlb | NVM_CTRLB_CACHE_BIT | NVM_CTRLB_MANW_BIT);
 
@@ -111,13 +111,13 @@ bool EmonTxUpdate::do_flash_() {
   ESP_LOGD(TAG, "Erasing row 0 (addr 0x%08" PRIX32 ")", SAMD21_APP_ADDR);
   if (!this->nvm_erase_row_(SAMD21_APP_ADDR)) {
     ESP_LOGE(TAG, "Row erase failed at page 0");
-    return false;
+    return FlashResult::FLASH_RESULT_FAILED_ERASED;
   }
   // The erase command has no reply either, and everything below relies on this word being blank
   uint32_t first_word;
   if (!this->samba_read_word_(SAMD21_APP_ADDR, first_word) || first_word != 0xFFFFFFFF) {
     ESP_LOGE(TAG, "Row 0 is not blank after its erase");
-    return false;
+    return FlashResult::FLASH_RESULT_FAILED_ERASED;
   }
   uint8_t page_data[SAMD21_PAGE_SIZE];
   for (uint32_t done = 0; done < pages_needed; done++) {
@@ -127,18 +127,18 @@ bool EmonTxUpdate::do_flash_() {
       ESP_LOGD(TAG, "Erasing row %" PRIu32 " (addr 0x%08" PRIX32 ")", page / SAMD21_PAGES_PER_ROW, row_byte_addr);
       if (!this->nvm_erase_row_(row_byte_addr)) {
         ESP_LOGE(TAG, "Row erase failed at page %" PRIu32, page);
-        return false;
+        return FlashResult::FLASH_RESULT_FAILED_ERASED;
       }
     }
 
     // A word write has no reply, so a lost one goes unnoticed: check all other pages before the page
     // that makes the bootloader start the application
     if (page == 0 && !this->verify_pages_(1, pages_needed - 1)) {
-      return false;
+      return FlashResult::FLASH_RESULT_FAILED_ERASED;
     }
 
     if (!this->read_staged_(static_cast<size_t>(page) * SAMD21_PAGE_SIZE, page_data, SAMD21_PAGE_SIZE)) {
-      return false;
+      return FlashResult::FLASH_RESULT_FAILED_ERASED;
     }
 
     ESP_LOGD(TAG, "Writing page %" PRIu32 " / %" PRIu32 " (row %" PRIu32 ")", page, pages_needed - 1,
@@ -148,7 +148,7 @@ bool EmonTxUpdate::do_flash_() {
       if (page == 0) {
         this->nvm_erase_row_(SAMD21_APP_ADDR);  // it may have been written all the same
       }
-      return false;
+      return FlashResult::FLASH_RESULT_FAILED_ERASED;
     }
 
     if (done % 64 == 0) {
@@ -160,7 +160,7 @@ bool EmonTxUpdate::do_flash_() {
   if (!this->verify_pages_(0, 1)) {
     // Blank again, so that the bootloader does not start this application
     this->nvm_erase_row_(SAMD21_APP_ADDR);
-    return false;
+    return FlashResult::FLASH_RESULT_FAILED_ERASED;
   }
 
   ESP_LOGI(TAG, "All pages written and verified - resetting SAMD21");
@@ -174,13 +174,13 @@ bool EmonTxUpdate::do_flash_() {
     uint8_t answer;
     // Its version starts with 'v'; anything else comes from the application starting
     if (!this->uart_read_bytes_(&answer, 1, 300) || answer != 'v') {
-      return true;
+      return FlashResult::FLASH_RESULT_SUCCEEDED;
     }
     ESP_LOGW(TAG, "The emonTx is still in its bootloader after the reset (attempt %u of %u)", attempt,
              SAMBA_READ_ATTEMPTS);
   }
   ESP_LOGE(TAG, "The emonTx did not leave its bootloader: reset it by hand");
-  return false;
+  return FlashResult::FLASH_RESULT_FAILED_ERASED;
 }
 
 bool EmonTxUpdate::read_staged_(size_t offset, uint8_t *buf, size_t len) {
