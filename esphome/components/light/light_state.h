@@ -427,8 +427,6 @@ class LightState : public EntityBase, public Component {
   /// The running transformer (transition/flash), or the last reusable transition kept for the next one.
   /// Only valid as the running one while is_transformer_running_() is true.
   std::unique_ptr<LightTransformer> transformer_{nullptr};
-  /// One restartable transition kept for reuse after completion or interruption.
-  std::unique_ptr<LightTransformer> cached_transformer_{nullptr};
 #ifdef USE_LIGHT_EFFECTS
   /// List of effects for this light.
   ConstVector<LightEffect *> effects_;
