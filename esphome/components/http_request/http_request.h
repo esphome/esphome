@@ -765,7 +765,7 @@ template<typename... Ts> class HttpRequestSendAction final : public Action<Ts...
   void (*on_error_)(const Ts &...){nullptr};
 #endif
 
-  size_t max_response_buffer_size_{SIZE_MAX};
+  size_t max_response_buffer_size_{1000};  // matches the "1kB" schema default
 };
 
 }  // namespace esphome::http_request
