@@ -68,6 +68,12 @@ TYPED_TEST(EventPool, AllocateUpToCapacityThenNull) {
   EXPECT_EQ(pool.allocate(), nullptr);
 }
 
+TYPED_TEST(EventPool, KeepsNoMoreThanItsFreeList) {
+  using Pool = typename TestFixture::template Pool<4>;
+  constexpr bool heap_slots = TypeParam::value != EventPoolStorage::EVENT_POOL_STORAGE_INLINE;
+  EXPECT_EQ(sizeof(Pool), sizeof(LockFreeQueue<PoolItem, 5, heap_slots>));
+}
+
 TYPED_TEST(EventPool, FullDrainRetainsEveryObject) {
   // Pins the SIZE + 1 free-list sizing: a fully returned pool must hold all
   // SIZE objects. With a SIZE-slot ring (capacity SIZE - 1) the last release()
@@ -80,7 +86,7 @@ TYPED_TEST(EventPool, FullDrainRetainsEveryObject) {
     pool.release(item);
 
   // Every object must be allocatable again — no orphan, no new creation
-  // (total_created_ is already at SIZE, so a lost object would surface as a
+  // (the created count is already at SIZE, so a lost object would surface as a
   // nullptr on the fourth allocation).
   std::set<PoolItem *> seen;
   for (int i = 0; i < 4; i++) {

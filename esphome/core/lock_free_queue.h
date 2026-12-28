@@ -93,6 +93,14 @@ template<typename T> using AtomicIndex = PlainAtomic<T>;
 template<typename T> using AtomicIndex = std::atomic<T>;
 #endif
 
+// Out of line, as a 16-bit atomic read-modify-write is a long compare-and-swap loop on Xtensa and drops are rare
+__attribute__((noinline)) inline void count_drop(AtomicIndex<uint16_t> &count) {
+  count.fetch_add(1, std::memory_order_relaxed);
+}
+__attribute__((noinline)) inline uint16_t take_drops(AtomicIndex<uint16_t> &count) {
+  return count.exchange(0, std::memory_order_relaxed);
+}
+
 // Slot array in a word_only_alloc() buffer, freed with the queue
 template<class T, uint8_t SIZE> struct HeapSlots {
   T **slots{word_only_alloc<T *>(SIZE)};
@@ -155,7 +163,7 @@ template<class T, uint8_t SIZE, bool HEAP_SLOTS = false> class LockFreeQueue {
 
     if (next_tail == head_before) {
       // Buffer full
-      dropped_count_.fetch_add(1, std::memory_order_relaxed);
+      lockfree_internal::count_drop(this->dropped_count_);
       return false;
     }
 
@@ -201,10 +209,10 @@ template<class T, uint8_t SIZE, bool HEAP_SLOTS = false> class LockFreeQueue {
     // Since drops are rare, avoid the exchange in the common case.
     if (dropped_count_.load(std::memory_order_relaxed) == 0)
       return 0;
-    return dropped_count_.exchange(0, std::memory_order_relaxed);
+    return lockfree_internal::take_drops(this->dropped_count_);
   }
 
-  void increment_dropped_count() { dropped_count_.fetch_add(1, std::memory_order_relaxed); }
+  void increment_dropped_count() { lockfree_internal::count_drop(this->dropped_count_); }
 
   bool empty() const { return head_.load(std::memory_order_acquire) == tail_.load(std::memory_order_acquire); }
 
