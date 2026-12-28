@@ -246,4 +246,18 @@ TEST_F(NextionWaveform, WaitingAddtTakesLaterValuesAlong) {
   EXPECT_EQ(this->uart_.commands.size(), 3u);
 }
 
+// After about 49.7 days the millisecond clock wraps to 0. An addt that goes out at 0 ms still holds the next command
+// back until the display sends 0xFE.
+TEST_F(NextionWaveform, AddtSentWhenClockWrapsHoldsCommands) {
+  this->waveform_.add_value(20);
+  this->loop_at_(0);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->nextion_.send_command("vis b0,1");
+  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,1"});
+
+  this->send_ready_for_data_();
+  this->loop_at_(10);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", std::string{20} + "vis b0,1"}));
+}
+
 }  // namespace esphome::nextion::testing
