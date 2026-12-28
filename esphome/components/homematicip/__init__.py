@@ -1,6 +1,7 @@
 """An access point for Homematic IP devices, which are paired with the key on their label."""
 
 import hmac
+import re
 
 from esphome import automation, preferences
 import esphome.codegen as cg
@@ -9,10 +10,12 @@ from esphome.components.packet_interface import (
     CONF_MAX_PACKET_SIZE,
     CONF_PACKET_INTERFACE,
     PacketInterface,
+    final_validate_interface,
     interface_has_layer,
     interface_layers,
 )
 from esphome.components.packet_interface.layers import CONF_ADDRESSING, STACK_ORDER
+from esphome.config import iter_ids
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_CODE,
@@ -22,7 +25,8 @@ from esphome.const import (
     CONF_NUMBER,
     CONF_TIME_ID,
 )
-from esphome.core import HexInt
+from esphome.core import HexInt, Lambda
+import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 AUTO_LOAD = ["aes_ccm"]
@@ -35,6 +39,10 @@ CONF_NETWORK_KEY = "network_key"
 
 MAX_DEVICES = 255
 MAX_PACKET_SIZE = 61
+PAIR_ACTION = "homematicip.pair"
+# The text of a QR code, as Label::parse() in pairing.cpp reads it: 4 characters, "SG", 24 hexadecimal digits, "DLK"
+# and 32 hexadecimal digits. More may follow.
+_CODE_PATTERN = re.compile(rb".{4}SG[0-9A-Fa-f]{24}DLK[0-9A-Fa-f]{32}", re.DOTALL)
 # The type of a device, which the log shows when it asks to be paired, and the channel that reports its state. The next
 # channel takes the commands. The verbose log shows what a device sends.
 MODELS = {
@@ -79,6 +87,15 @@ CONFIG_SCHEMA = cv.Schema(
 ).extend(cv.COMPONENT_SCHEMA)
 
 
+def _validate_code(value: object) -> str:
+    value = cv.string_strict(value)
+    if not _CODE_PATTERN.match(value.encode()):
+        raise cv.Invalid(
+            "Not the text of a Homematic IP QR code, which has 'SG', 24 hexadecimal digits, 'DLK' and 32 more"
+        )
+    return value
+
+
 def _final_validate(config: ConfigType) -> None:
     interface = config[CONF_PACKET_INTERFACE]
     layers = (CONF_ADDRESSING, *(kind.key for kind in STACK_ORDER))
@@ -90,9 +107,23 @@ def _final_validate(config: ConfigType) -> None:
             f"Homematic IP needs a '{CONF_MAX_PACKET_SIZE}' of at least {MAX_PACKET_SIZE} and no layers such as '{CONF_ADDRESSING}'",
             path=[CONF_PACKET_INTERFACE],
         )
+    numbers = {device[CONF_NUMBER] for device in config[CONF_DEVICES]}
+    full_config = fv.full_config.get()
+    for _, path in iter_ids(full_config):
+        if path[-2:] != [PAIR_ACTION, CONF_ID]:
+            continue
+        action = full_config.get_config_for_path(path[:-1])
+        number = action[CONF_NUMBER]
+        if not isinstance(number, Lambda) and number not in numbers:
+            raise cv.Invalid(
+                f"Device {number} is not in the '{CONF_DEVICES}' of '{DOMAIN}'",
+                path=[cv.ROOT_CONFIG_PATH, *path[:-1], CONF_NUMBER],
+            )
 
 
-FINAL_VALIDATE_SCHEMA = _final_validate
+FINAL_VALIDATE_SCHEMA = cv.All(
+    final_validate_interface(CONF_PACKET_INTERFACE), _final_validate
+)
 
 
 async def to_code(config: ConfigType) -> None:
@@ -113,15 +144,16 @@ async def to_code(config: ConfigType) -> None:
         cg.add(_register_device(hub, var))
 
 
+PAIR_SCHEMA = cv.Schema(
+    {
+        cv.GenerateID(): cv.use_id(HomematicIP),
+        cv.Required(CONF_NUMBER): cv.templatable(cv.int_range(1, MAX_DEVICES)),
+        cv.Required(CONF_CODE): cv.templatable(cv.sensitive(_validate_code)),
+    }
+)
 automation.register_apply_action(
-    "homematicip.pair",
-    cv.Schema(
-        {
-            cv.GenerateID(): cv.use_id(HomematicIP),
-            cv.Required(CONF_NUMBER): cv.templatable(cv.int_range(1, MAX_DEVICES)),
-            cv.Required(CONF_CODE): cv.templatable(cv.sensitive(cv.string_strict)),
-        }
-    ),
+    PAIR_ACTION,
+    PAIR_SCHEMA,
     automation.ApplyCall(
         "pair({}, {})", ((CONF_NUMBER, cg.uint32), (CONF_CODE, cg.std_string))
     ),
