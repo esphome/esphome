@@ -943,7 +943,11 @@ TEST_F(HomematicIPTest, ARecordedRequestDoesNotKeepThePairingOpen) {
   this->radio_.sent.clear();
   this->radio_.waiting.emplace_back(0, request);
   this->run_(500);
-  EXPECT_TRUE(this->radio_.sent.empty());
+  for (const Bytes &packet : this->radio_.sent) {
+    Frame frame;
+    ASSERT_TRUE(frame.decode(packet));
+    EXPECT_TRUE(frame.is_acknowledgement() || frame.is_encrypted());  // No key
+  }
 }
 
 TEST_F(HomematicIPTest, DoesNotPairAnotherModel) {

@@ -83,8 +83,9 @@ void HomematicIP::setup() {
 
 void HomematicIP::dump_config() {
   ESP_LOGCONFIG(TAG, "Homematic IP:\n  Address: 0x%06" PRIX32, this->address_);
-  if (this->counter_ == 0)
+  if (this->counter_ == 0) {
     ESP_LOGW(TAG, "  No commands are sent until the time is known");
+  }
 }
 
 bool HomematicIP::prepare_counter_() {
@@ -326,6 +327,7 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
   }
   if (is_ignored) {
     device.retry_.mark(now);  // Meanwhile, the others get their turn
+    this->exchange_.step = Step::STEP_ANSWER;
     this->fail_exchange_();
   } else if (is_answer) {
     this->finish_exchange_(type == TYPE_STATUS || message[2] < ANSWER_ERROR);
@@ -389,7 +391,7 @@ bool HomematicIP::start_exchange_(uint32_t now) {
     Device *device = this->devices_[this->next_device_];
     this->next_device_ = (this->next_device_ + 1) % this->devices_.size();
     const Task task = device->next_task_();
-    if (task == Task::TASK_NONE || !device->retry_.ready(now))
+    if (task == Task::TASK_NONE || (task >= Task::TASK_COMMAND && !device->retry_.ready(now)))
       continue;
     const bool is_command = device->is_requested_(Task::TASK_COMMAND);
     if (!this->can_request_(is_command) || !this->prepare_counter_()) {
