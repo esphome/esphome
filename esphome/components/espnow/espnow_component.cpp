@@ -244,7 +244,7 @@ void ESPNowComponent::disable() {
     ESP_LOGE(TAG, "Deinit failed: %s", esp_err_to_name(err));
   }
   // The driver no longer reports the packet in flight, and loop() sends nothing until it is finished
-  if (this->current_send_packet_ != nullptr && this->send_report_.load(std::memory_order_relaxed) == 0)
+  if (this->send_report_.load(std::memory_order_relaxed) == 0)
     this->send_reported(ESP_NOW_SEND_FAIL);
 }
 
@@ -314,7 +314,6 @@ void ESPNowComponent::finish_send_(esp_err_t status) {
   ESPNowSendPacket *packet = this->current_send_packet_;
   if (packet == nullptr)
     return;
-  this->current_send_packet_ = nullptr;  // Before the callback, which may call disable()
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
   char addr_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
   format_mac_addr_upper(packet->address_, addr_buf);
@@ -324,6 +323,7 @@ void ESPNowComponent::finish_send_(esp_err_t status) {
     packet->callback_(status);
   }
   this->send_packet_pool_.release(packet);
+  this->current_send_packet_ = nullptr;  // Reset current packet after sending
 }
 
 void ESPNowComponent::loop() {
@@ -332,8 +332,9 @@ void ESPNowComponent::loop() {
     // After the pop, so a report older than the packet is handled first. The next report can only follow the next
     // send_(), so a separate load and store lose none.
     if (const uint8_t report = this->send_report_.load(std::memory_order_acquire); report != 0) {
-      this->send_report_.store(0, std::memory_order_relaxed);
       this->finish_send_(report - 1);
+      // After the callback, so a disable() in it does not report the packet again
+      this->send_report_.store(0, std::memory_order_relaxed);
     }
     if (packet == nullptr)
       break;
