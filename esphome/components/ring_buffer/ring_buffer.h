@@ -69,7 +69,8 @@ class RingBuffer {
    * the function will wait up to `ticks_to_wait` FreeRTOS ticks before writing as much as possible.
    * With partial writes enabled, the data is sent in chunks of at most MAX_SEND_CHUNK bytes (and at most the
    * capacity), because ESP-IDF copies each send with interrupts off. All chunks share the one wait; once it runs
-   * out, what fits of the current chunk is written, rounded down to a multiple of WRITE_ALIGNMENT bytes.
+   * out, what fits of the current chunk is written. Chunks and that last write are whole frames of the size given
+   * to set_write_alignment(); when not even one frame fits in the buffer, nothing is written.
    *
    * @param data Pointer to data for writing
    * @param len Number of bytes to write
@@ -111,13 +112,13 @@ class RingBuffer {
     INTERNAL_FIRST,  // Internal RAM preferred, fall back to external
   };
 
-  /// Largest single send. ESP-IDF copies it with interrupts off. It must be a whole number of 2, 3, 4, 6 and
-  /// 8-byte frames: readers count partial writes in whole frames, so a cut frame drifts their timing.
+  /// Largest single send. ESP-IDF copies it with interrupts off. It is a whole number of 1 to 4, 6 and 8-byte
+  /// frames, so a full chunk keeps every audio frame size whole.
   static constexpr size_t MAX_SEND_CHUNK = 3840;
-  /// A partial write that runs out of time stops at a multiple of this, a whole number of 1 to 4, 6, 8 and
-  /// 12-byte frames, for the same reason.
-  static constexpr size_t WRITE_ALIGNMENT = 24;
-  static_assert(MAX_SEND_CHUNK % WRITE_ALIGNMENT == 0, "a full chunk must also be whole frames");
+
+  /// Frame size in bytes that partial writes keep whole (default 1, any byte). Audio writers count what a
+  /// partial write returns in whole frames, so a cut frame drifts their timing.
+  void set_write_alignment(uint8_t bytes) { this->write_alignment_ = bytes; }
 
   static std::unique_ptr<RingBuffer> create(size_t len, MemoryPreference preference = MemoryPreference::EXTERNAL_FIRST);
 
@@ -130,9 +131,11 @@ class RingBuffer {
   // xRingbufferCreateStatic() returns the static structure itself as the handle
   RingbufHandle_t handle_() const { return const_cast<StaticRingbuffer_t *>(&this->structure_); }
 
+  size_t capacity_() const { return xRingbufferGetMaxItemSize(this->handle_()); }
+
   StaticRingbuffer_t structure_;
   uint8_t *storage_{nullptr};
-  size_t size_{0};
+  uint8_t write_alignment_{1};
 };
 
 }  // namespace esphome::ring_buffer

@@ -79,6 +79,8 @@ inline void vRingbufferReturnItem(RingbufHandle_t state, void *item) {
   state->used -= state->leased;
   state->leased = 0;
 }
+// A byte buffer's largest item is its whole capacity
+inline size_t xRingbufferGetMaxItemSize(RingbufHandle_t state) { return state->capacity; }
 inline size_t xRingbufferGetCurFreeSize(RingbufHandle_t state) {
   ++ringbuf_test::free_queries;
   return state->capacity - state->used;

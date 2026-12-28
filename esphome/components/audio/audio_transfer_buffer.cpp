@@ -216,6 +216,8 @@ std::unique_ptr<RingBufferAudioSource> RingBufferAudioSource::create(
   if (ring_buffer == nullptr || max_fill_bytes == 0 || alignment_bytes == 0 || alignment_bytes > MAX_ALIGNMENT_BYTES) {
     return nullptr;
   }
+  // The writers into this buffer keep a write that runs out of time to whole frames
+  ring_buffer->set_write_alignment(alignment_bytes);
   return std::unique_ptr<RingBufferAudioSource>(
       new RingBufferAudioSource(std::move(ring_buffer), max_fill_bytes, alignment_bytes));
 }

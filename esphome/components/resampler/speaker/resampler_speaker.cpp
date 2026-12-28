@@ -378,6 +378,9 @@ void ResamplerSpeaker::resample_task(void *params) {
       if (temp_ring_buffer == nullptr) {
         err = ESP_ERR_NO_MEM;
       } else {
+        // play() can write before the resampler builds its source, which sets the frame size too
+        temp_ring_buffer->set_write_alignment(
+            static_cast<uint8_t>(this_resampler->audio_stream_info_.frames_to_bytes(1)));
         this_resampler->ring_buffer_ = temp_ring_buffer;
         resampler->add_source(this_resampler->ring_buffer_);
 

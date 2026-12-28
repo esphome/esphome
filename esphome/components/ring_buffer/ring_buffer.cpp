@@ -12,29 +12,28 @@ ESPHOME_LOG_TAG(TAG, "ring_buffer");
 RingBuffer::~RingBuffer() {
   // create() only builds the ring buffer once storage_ is allocated
   if (this->storage_ != nullptr) {
+    const size_t size = this->capacity_();
     vRingbufferDelete(this->handle_());
     RAMAllocator<uint8_t> allocator;
-    allocator.deallocate(this->storage_, this->size_);
+    allocator.deallocate(this->storage_, size);
   }
 }
 
 std::unique_ptr<RingBuffer> RingBuffer::create(size_t len, MemoryPreference preference) {
   std::unique_ptr<RingBuffer> rb = make_unique<RingBuffer>();
 
-  rb->size_ = len;
-
   const uint8_t type = (preference == MemoryPreference::INTERNAL_FIRST) ? RAMAllocator<uint8_t>::PREFER_INTERNAL
                                                                         : RAMAllocator<uint8_t>::NONE;
 
   RAMAllocator<uint8_t> allocator(type);
-  rb->storage_ = allocator.allocate(rb->size_);
+  rb->storage_ = allocator.allocate(len);
   if (rb->storage_ == nullptr) {
     return nullptr;
   }
 
   // handle_() assumes the returned handle is &structure_; NULL means the arguments were rejected
-  if (xRingbufferCreateStatic(rb->size_, RINGBUF_TYPE_BYTEBUF, rb->storage_, &rb->structure_) != rb->handle_()) {
-    allocator.deallocate(rb->storage_, rb->size_);
+  if (xRingbufferCreateStatic(len, RINGBUF_TYPE_BYTEBUF, rb->storage_, &rb->structure_) != rb->handle_()) {
+    allocator.deallocate(rb->storage_, len);
     rb->storage_ = nullptr;
     return nullptr;
   }
@@ -99,8 +98,12 @@ size_t RingBuffer::write_without_replacement(const void *data, size_t len, TickT
     return xRingbufferSend(this->handle_(), data, len, ticks_to_wait) ? len : 0;
 
   // ESP-IDF copies a send with interrupts off, so send at most MAX_SEND_CHUNK bytes at a time. It also rejects a
-  // send larger than the buffer without waiting, so a chunk never exceeds the capacity.
-  const size_t max_chunk = std::min(MAX_SEND_CHUNK, this->size_);
+  // send larger than the buffer without waiting, so a chunk never exceeds the capacity. Chunks are whole frames.
+  const size_t alignment = this->write_alignment_;
+  const size_t max_chunk = std::min(MAX_SEND_CHUNK, this->capacity_()) / alignment * alignment;
+  // Not even one frame fits
+  if (max_chunk == 0)
+    return 0;
   const auto *bytes = static_cast<const uint8_t *>(data);
   const TickType_t start = xTaskGetTickCount();
   size_t written = 0;
@@ -111,7 +114,7 @@ size_t RingBuffer::write_without_replacement(const void *data, size_t len, TickT
     const TickType_t remaining = elapsed < ticks_to_wait ? ticks_to_wait - elapsed : 0;
     if (!xRingbufferSend(this->handle_(), bytes + written, chunk, remaining)) {
       // Couldn't fit the chunk, write what will fit in whole frames
-      const size_t free = std::min(this->free(), chunk) / WRITE_ALIGNMENT * WRITE_ALIGNMENT;
+      const size_t free = std::min(this->free(), chunk) / alignment * alignment;
       if (free > 0 && xRingbufferSend(this->handle_(), bytes + written, free, 0))
         written += free;
       break;

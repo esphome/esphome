@@ -56,15 +56,17 @@ struct FallbackCase {
   size_t capacity;
   size_t freed;
   size_t length;
+  uint8_t alignment;
   size_t written;
   std::vector<size_t> sends;
 };
 
 class RingBufferFallback : public RingBufferWrites, public ::testing::WithParamInterface<FallbackCase> {};
 
-TEST_P(RingBufferFallback, SpentWaitWritesWholeFramesOfTheFreeSpace) {
+TEST_P(RingBufferFallback, SpentWaitWritesWhatFitsInWholeFrames) {
   const auto &param = GetParam();
   auto buffer = filled(param.capacity);
+  buffer->set_write_alignment(param.alignment);
   std::vector<uint8_t> discarded(param.freed);
   ASSERT_EQ(buffer->read(discarded.data(), discarded.size()), param.freed);
   ringbuf_test::reset();
@@ -83,12 +85,17 @@ TEST_P(RingBufferFallback, SpentWaitWritesWholeFramesOfTheFreeSpace) {
 }
 
 INSTANTIATE_TEST_SUITE_P(Writes, RingBufferFallback,
-                         ::testing::Values(FallbackCase{48, 24, 96, 24, {48, 24}},
-                                           // Free space that is not whole frames is rounded down
-                                           FallbackCase{48, 30, 96, 24, {48, 24}}, FallbackCase{48, 10, 96, 0, {48}},
-                                           // 22.05 kHz 24-bit stereo, 100 ms: half the buffer freed is 1102.5
-                                           // frames, the write stops at 1100
-                                           FallbackCase{13230, 6615, 30000, 6600, {3840, 3840, 2760}}));
+                         ::testing::Values(
+                             // Byte writers, such as a file reader, get every free byte
+                             FallbackCase{8, 3, 10, 1, 3, {8, 3}}, FallbackCase{48, 30, 96, 1, 30, {48, 30}},
+                             FallbackCase{48, 10, 96, 1, 10, {48, 10}},
+                             // Free space that is not whole frames is rounded down
+                             FallbackCase{48, 24, 96, 24, 24, {48, 24}}, FallbackCase{48, 30, 96, 24, 24, {48, 24}},
+                             FallbackCase{48, 10, 96, 24, 0, {48}}, FallbackCase{48, 10, 96, 6, 6, {48, 6}},
+                             // 22.05 kHz 24-bit stereo, 100 ms: half the buffer freed is 1102.5 frames of 6 bytes,
+                             // the write stops at 1102
+                             FallbackCase{13230, 6615, 30000, 6, 6612, {3840, 3840, 2772}},
+                             FallbackCase{13230, 6615, 30000, 24, 6600, {3840, 3840, 2760}}));
 
 TEST_F(RingBufferWrites, AtomicOversizedWriteStillFailsWithoutConsumingData) {
   auto buffer = this->filled_();
@@ -136,6 +143,7 @@ TEST_F(RingBufferWrites, PartialWritesAndWrapPreserveEveryByte) {
 struct ChunkCase {
   size_t capacity;
   size_t length;
+  uint8_t alignment;
   size_t written;
   std::vector<size_t> sends;
 };
@@ -145,6 +153,7 @@ class RingBufferChunks : public RingBufferWrites, public ::testing::WithParamInt
 TEST_P(RingBufferChunks, LargeWriteIsSentInCappedChunks) {
   const auto &param = GetParam();
   auto buffer = RingBuffer::create(param.capacity);
+  buffer->set_write_alignment(param.alignment);
   std::vector<uint8_t> input(param.length);
   for (size_t i = 0; i < input.size(); ++i)
     input[i] = i * 7;
@@ -159,14 +168,19 @@ TEST_P(RingBufferChunks, LargeWriteIsSentInCappedChunks) {
 }
 
 INSTANTIATE_TEST_SUITE_P(Writes, RingBufferChunks,
-                         ::testing::Values(ChunkCase{16384, 3840, 3840, {3840}},
-                                           ChunkCase{16384, 10000, 10000, {3840, 3840, 2320}},
-                                           ChunkCase{16384, 16384, 16384, {3840, 3840, 3840, 3840, 1024}},
-                                           // Full after two chunks: the third is cut to whole frames of the
-                                           // free space
-                                           ChunkCase{8192, 10000, 8184, {3840, 3840, 2320, 504}},
-                                           // A buffer smaller than the cap sends at most its capacity at a time
-                                           ChunkCase{8, 20, 8, {8, 8}}));
+                         ::testing::Values(ChunkCase{16384, 3840, 1, 3840, {3840}},
+                                           ChunkCase{16384, 10000, 1, 10000, {3840, 3840, 2320}},
+                                           ChunkCase{16384, 16384, 1, 16384, {3840, 3840, 3840, 3840, 1024}},
+                                           // Full after two chunks: the third is cut to the free space, in
+                                           // whole frames
+                                           ChunkCase{8192, 10000, 1, 8192, {3840, 3840, 2320, 512}},
+                                           ChunkCase{8192, 10000, 6, 8190, {3840, 3840, 2320, 510}},
+                                           ChunkCase{8192, 10000, 24, 8184, {3840, 3840, 2320, 504}},
+                                           // A buffer smaller than the cap sends at most its capacity at a time,
+                                           // in whole frames
+                                           ChunkCase{8, 20, 1, 8, {8, 8}}, ChunkCase{8, 20, 6, 6, {6, 6}},
+                                           // Not even one frame fits: nothing is written, and the write returns
+                                           ChunkCase{8, 20, 24, 0, {}}));
 
 TEST_F(RingBufferWrites, ChunksShareOneWaitBudget) {
   auto buffer = RingBuffer::create(8192);
@@ -180,18 +194,30 @@ TEST_F(RingBufferWrites, ChunksShareOneWaitBudget) {
   EXPECT_EQ(ringbuf_test::waits, (std::vector<TickType_t>{20, 15, 10}));
 }
 
-TEST_F(RingBufferWrites, SpentWaitBudgetWritesWhatFits) {
+struct SpentBudgetCase {
+  uint8_t alignment;
+  size_t written;
+};
+
+class RingBufferSpentBudget : public RingBufferWrites, public ::testing::WithParamInterface<SpentBudgetCase> {};
+
+TEST_P(RingBufferSpentBudget, WritesWhatFits) {
   auto buffer = RingBuffer::create(8192);
+  buffer->set_write_alignment(GetParam().alignment);
   std::vector<uint8_t> drained(RingBuffer::MAX_SEND_CHUNK);
   ringbuf_test::on_wait = [&]() {
     ringbuf_test::now += 25;
     EXPECT_EQ(buffer->read(drained.data(), drained.size()), drained.size());
   };
   const std::vector<uint8_t> data(16000);
-  // 7680 fit at once; the wait frees 3840 for the third chunk, then the spent budget writes 504 of the 512 free
-  EXPECT_EQ(buffer->write_without_replacement(data.data(), data.size(), 20), 7680 + 3840 + 504);
+  // 7680 fit at once; the wait frees 3840 for the third chunk, then the spent budget writes whole frames of the 512
+  // free
+  EXPECT_EQ(buffer->write_without_replacement(data.data(), data.size(), 20), 7680 + 3840 + GetParam().written);
   EXPECT_EQ(ringbuf_test::waits, std::vector<TickType_t>{20});
   EXPECT_EQ(ringbuf_test::sends.back().ticks, 0);
 }
+
+INSTANTIATE_TEST_SUITE_P(Writes, RingBufferSpentBudget,
+                         ::testing::Values(SpentBudgetCase{1, 512}, SpentBudgetCase{6, 510}, SpentBudgetCase{24, 504}));
 }  // namespace esphome::ring_buffer
 #endif  // USE_HOST
