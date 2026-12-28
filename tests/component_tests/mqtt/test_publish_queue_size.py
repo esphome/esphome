@@ -84,18 +84,22 @@ mqtt:
 
 
 @pytest.mark.parametrize(
-    ("queue", "expected"), [("  publish_queue_size: 128\n", "128"), ("", "29")]
+    ("queue", "expected"), [("  publish_queue_size: 128\n", 128), ("", 29)]
 )
 def test_define(
     generate_main: Callable[[str | Path], str],
     tmp_path: Path,
     queue: str,
-    expected: str,
+    expected: int,
 ) -> None:
-    """The size reaches the C++ define, and without the option it is the default."""
+    """The size reaches the C++ define and the buffer, two words a slot; without the option it is the default."""
     path = tmp_path / "test.yaml"
     path.write_text(CONFIG.format(queue=queue))
-    generate_main(path)
+    main_cpp = generate_main(path)
     defines = {d.name: str(d.value) for d in CORE.defines}
-    assert defines.get("MQTT_PUBLISH_QUEUE_SIZE") == expected
+    assert defines.get("MQTT_PUBLISH_QUEUE_SIZE") == str(expected)
+    assert (
+        f"set_publish_queue_buffer(esphome::word_only_alloc<uint32_t>({expected * 2}))"
+        in main_cpp
+    )
     assert "USE_MQTT_IDF_ENQUEUE" in defines
