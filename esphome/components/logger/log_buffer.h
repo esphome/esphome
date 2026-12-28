@@ -13,9 +13,21 @@ namespace esphome::logger {
 static constexpr uint16_t MAX_HEADER_SIZE = 128;
 // Shortest tag the header always keeps
 static constexpr size_t MAX_TAG_LENGTH = 32;
-// Longest thread name in the header; FreeRTOS task names fit in 16 bytes, the size of TaskLogMessage::thread_name
+// Longest thread name in the header, the size of the buffer the name is stored in; FreeRTOS task names fit in 16 bytes,
+// the size of TaskLogMessage::thread_name
 #if defined(USE_ESP32) || defined(USE_LIBRETINY)
 static constexpr size_t MAX_THREAD_NAME_LENGTH = 16;
+#elif defined(USE_ZEPHYR)
+// "0x" + 2 hex digits per byte + '\0'
+static constexpr size_t MAX_POINTER_REPRESENTATION = 2 + sizeof(void *) * 2 + 1;
+// Zephyr names are CONFIG_THREAD_MAX_NAME_LEN bytes, cut at MAX_TAG_LENGTH; without CONFIG_THREAD_NAME the thread
+// prints as a pointer
+#ifdef CONFIG_THREAD_NAME
+static constexpr size_t MAX_THREAD_NAME_LENGTH =
+    CONFIG_THREAD_MAX_NAME_LEN < MAX_TAG_LENGTH ? CONFIG_THREAD_MAX_NAME_LEN : MAX_TAG_LENGTH;
+#else
+static constexpr size_t MAX_THREAD_NAME_LENGTH = MAX_POINTER_REPRESENTATION;
+#endif
 #else
 static constexpr size_t MAX_THREAD_NAME_LENGTH = MAX_TAG_LENGTH;
 #endif

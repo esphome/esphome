@@ -439,7 +439,9 @@ def maybe_empty_debug(value: ConfigType | None) -> ConfigType:
 
 
 def validate_port(value):
-    if not re.match(r"^/(?:[^/]+/)[^/]+$", value):
+    value = cv.string(value)
+    # Any depth, e.g. /dev/serial/by-id/...
+    if not re.match(r"^/(?:[^/]+/)+[^/]+$", value):
         raise cv.Invalid("Port must be a valid device path")
     return value
 
@@ -775,8 +777,7 @@ async def to_code(config):
     cg.add_global(uart_ns.using)
     # A hardware UART is configured; uart can also be loaded only for virtual UARTs
     cg.add_define("USE_UART_HARDWARE")
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     cg.add(var.set_baud_rate(config[CONF_BAUD_RATE]))
 
@@ -821,6 +822,11 @@ async def to_code(config):
     # ESP8266: Enable the Arduino Serial objects that setup() may pick for these pins
     if CORE.is_esp8266:
         from esphome.components.esp8266.const import enable_serial, enable_serial1
+        from esphome.components.esp8266.gpio import request_pin_initial_level
+
+        if (tx_pin := config.get(CONF_TX_PIN)) is not None:
+            # TX idles high; the default start level, off, is a break that lasts until setup()
+            request_pin_initial_level(tx_pin, True)
 
         tx_num = config[CONF_TX_PIN][CONF_NUMBER] if CONF_TX_PIN in config else None
         rx_num = config[CONF_RX_PIN][CONF_NUMBER] if CONF_RX_PIN in config else None

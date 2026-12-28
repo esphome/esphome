@@ -3,7 +3,8 @@
 #include "esphome/core/defines.h"
 #if !defined(USE_ESP32) && defined(USE_ARDUINO)
 
-#include <ESPAsyncWebServer.h>
+// For ESPAsyncWebServer.h, which is included there with its deprecation warning silenced
+#include "web_server_base.h"
 
 #include <atomic>
 #include <cstddef>

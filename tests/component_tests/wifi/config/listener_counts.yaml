@@ -1,0 +1,36 @@
+---
+esphome:
+  name: test
+
+esp8266:
+  board: d1_mini
+
+wifi:
+  ssid: test
+  password: testtest
+
+api:
+
+mdns:
+
+sensor:
+  - platform: wifi_signal
+    name: Signal
+  - platform: wifi_info
+    channel:
+      name: Channel
+
+text_sensor:
+  - platform: wifi_info
+    ssid:
+      name: SSID
+    bssid:
+      name: BSSID
+    ip_address:
+      name: IP
+    dns_address:
+      name: DNS
+    scan_results:
+      name: Scan
+    power_save_mode:
+      name: Power save

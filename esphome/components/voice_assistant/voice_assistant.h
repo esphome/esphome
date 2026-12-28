@@ -313,9 +313,16 @@ class VoiceAssistant final : public Component {
     this->event_callback_.call(event);
 #endif
   }
+  /// Whether the client that queued a deferred event is still the subscribed one
+  bool is_current_client_(uint8_t generation) const {
+    return (this->api_client_ != nullptr) && (generation == this->client_generation_);
+  }
   void defer_event_(VoiceAssistantEvent event) {
 #ifdef USE_VOICE_ASSISTANT_EVENT_CALLBACK
-    this->defer([this, event]() { this->event_callback_.call(event); });
+    this->defer([this, event, generation = this->client_generation_]() {
+      if (this->is_current_client_(generation))
+        this->event_callback_.call(event);
+    });
 #endif
   }
   void fire_text_event_(VoiceAssistantEvent event, const std::string &text) {
@@ -325,13 +332,18 @@ class VoiceAssistant final : public Component {
   }
   void defer_text_event_(VoiceAssistantEvent event, std::string text) {
 #ifdef USE_VOICE_ASSISTANT_TEXT_EVENT_CALLBACK
-    this->defer([this, event, text = std::move(text)]() { this->text_event_callback_.call(event, text); });
+    this->defer([this, event, text = std::move(text), generation = this->client_generation_]() {
+      if (this->is_current_client_(generation))
+        this->text_event_callback_.call(event, text);
+    });
 #endif
   }
   void defer_error_(std::string code, std::string message) {
 #ifdef USE_VOICE_ASSISTANT_ERROR_CALLBACK
-    this->defer(
-        [this, code = std::move(code), message = std::move(message)]() { this->error_callback_.call(code, message); });
+    this->defer([this, code = std::move(code), message = std::move(message), generation = this->client_generation_]() {
+      if (this->is_current_client_(generation))
+        this->error_callback_.call(code, message);
+    });
 #endif
   }
   // Literals: this plus two pointers fits the scheduler's inline storage, no heap box
@@ -352,6 +364,11 @@ class VoiceAssistant final : public Component {
   }
   /// Mark Home Assistant's run as over and drop the RUN_END fallback timer
   void end_run_();
+  /// Return to idle after the client of the current pipeline is gone, also from a microphone shutdown that is
+  /// already running
+  void stop_pipeline_without_client_();
+  /// Stop what the previous client left running, its response included, before a new client gets the device
+  void abandon_replaced_client_();
   /// Stop a playing or queued response and tell Home Assistant when the TTS stream is still open
   void cancel_response_();
   bool start_udp_socket_();
@@ -461,6 +478,8 @@ class VoiceAssistant final : public Component {
   bool use_wake_word_;
   uint8_t noise_suppression_level_;
   uint8_t auto_gain_;
+  // Changes whenever api_client_ does, so a deferred event of an earlier subscription is dropped
+  uint8_t client_generation_{0};
   bool continuous_{false};
   // A pipeline was requested and on_end has not fired for it yet
   bool end_pending_{false};
@@ -469,6 +488,8 @@ class VoiceAssistant final : public Component {
   // Set by each local start; a conversation that Home Assistant starts first uses the default
   bool silence_detection_{true};
   bool continue_conversation_{false};
+  // A new client replaced a stale one; on_client_connected waits until the old pipeline is idle
+  bool client_connected_pending_{false};
   bool udp_socket_running_{false};
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
   bool wake_word_audio_requested_{false};

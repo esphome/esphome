@@ -105,4 +105,11 @@ TEST(AddressableLightTransformer, ResetsProgressOnReuse) {
   EXPECT_FLOAT_EQ(transformer.last_transition_progress(), 0.0f);
 }
 
+// Only the core default is kept between transitions; a subclass is freed after each one, as before
+TEST(AddressableLightTransformer, OnlyTheDefaultIsReused) {
+  BufferedStrip strip(ChannelColors{0, 1, 2}, 1);
+  EXPECT_TRUE(strip.create_default_transition()->can_reuse());
+  EXPECT_FALSE(InspectableAddressableTransformer(strip).can_reuse());
+}
+
 }  // namespace esphome::light::testing

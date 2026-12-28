@@ -57,6 +57,12 @@ struct SavedNoisePsk {
 bool load_saved_noise_psk(noise::psk_t &out);
 #endif
 
+#ifdef USE_API_HOMEASSISTANT_IMPORTS
+// Bodies generated from the homeassistant component's entities, one line each
+void subscribe_homeassistant_imports();
+void dump_homeassistant_imports();
+#endif
+
 class APIServer final : public Component
 #ifdef USE_CAMERA
     ,
@@ -284,11 +290,6 @@ class APIServer final : public Component
   /// Measure again the subscriptions whose entity id is this buffer, after the wizard wrote a new id into it.
   void update_state_subscription_entity_id(const char *entity_id);
 #endif
-#ifdef USE_API_HOMEASSISTANT_IMPORTS
-  // Generated: subscribes the imported Home Assistant entities, and prints their dumps
-  HUB_PUBLISHER(homeassistant_subscribe)
-  HUB_PUBLISHER(homeassistant_dump)
-#endif
 #endif
 #ifdef USE_API_USER_DEFINED_ACTIONS
   const std::vector<UserServiceDescriptor *> &get_user_services() const { return this->user_services_; }
@@ -343,6 +344,10 @@ class APIServer final : public Component
 #endif
   // Remove a disconnected client by index. Swaps with the last populated slot and resets it.
   void __attribute__((noinline)) remove_client_(uint8_t client_index);
+#ifdef USE_API_IDLE_LOOP_OFF
+  // Turns the loop off when nothing is pending, with a timeout for the next timed check
+  void idle_loop_off_(uint32_t now);
+#endif
 
 #ifdef USE_PROVISIONING
   // True while a configured provisioning window is still pending (the device is

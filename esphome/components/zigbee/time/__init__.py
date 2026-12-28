@@ -65,8 +65,7 @@ async def to_code(config: ConfigType) -> None:
         CORE.add_job(_add_time_zephyr, config)
     if CORE.is_esp32:
         zb = await cg.get_variable(config[CONF_ZIGBEE_ID])
-        var = cg.new_Pvariable(config[CONF_ID], zb, get_first_ep_num())
-        await cg.register_component(var, config)
+        var = await cg.new_component(config, zb, get_first_ep_num())
         await time_.register_time(var, config)
 
 

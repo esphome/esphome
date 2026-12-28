@@ -132,8 +132,7 @@ static Result run(const std::string &label, const std::vector<Setter> &setters, 
 
 TEST(BMI270Harness22778, AllScenarios) {
   ASSERT_NE(std::getenv("BMI_OUT"), nullptr);
-  logger::global_logger->add_log_callback(nullptr, [](void *, uint8_t level, const char *tag, const char *msg,
-                                                      size_t len) {
+  logger::global_logger->add_log_callback([](uint8_t level, const char *tag, const char *msg, size_t len) {
     std::string s(msg, len);
     // drop the colour/header prefix up to the tag's closing bracket
     auto p = s.find("]: ");
