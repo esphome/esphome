@@ -69,18 +69,24 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
     return;  // off, or fading out
   LightColorValues start = state->get_shown_values();
   const bool shown_on = start.is_on();
+  float white_scale = 1.0f;
   if (shown_on) {
     // Halfway between two color temperatures both channels are dim: fold that into the brightness too, or the move
-    // holds it and the light never gets back to full
+    // holds it and the light never gets back to full. Lit RGB shares the brightness and would drop with it: there the
+    // move brings the channels back to full on its way
     const LightColorValues &settled = state->remote_values;
     if ((start.get_color_mode() & ColorCapability::COLD_WARM_WHITE) &&
         start.get_color_mode() == settled.get_color_mode()) {
       const float level = std::max(start.get_cold_white(), start.get_warm_white());
       const float full = std::max(settled.get_cold_white(), settled.get_warm_white());
       if (level > 0.0f && level < full) {
-        start.set_brightness(start.get_brightness() * level / full);
-        start.set_cold_white(start.get_cold_white() * full / level);
-        start.set_warm_white(start.get_warm_white() * full / level);
+        white_scale = full / level;
+        if (!(start.get_color_mode() & ColorCapability::RGB) || start.get_color_brightness() == 0.0f) {
+          start.set_brightness(start.get_brightness() / white_scale);
+          start.set_cold_white(start.get_cold_white() * white_scale);
+          start.set_warm_white(start.get_warm_white() * white_scale);
+          white_scale = 1.0f;
+        }
       }
     }
     // A fading-in state (interlocked RGB to white) is a fraction: fold it into the brightness. From below the minimum
@@ -121,7 +127,7 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
       call.set_color_temperature(
           state->get_shown_color_temperature(start, traits.get_min_mireds(), traits.get_max_mireds()));
       if (!(mode & ColorCapability::COLOR_TEMPERATURE))
-        call.set_cold_white(start.get_cold_white()).set_warm_white(start.get_warm_white());
+        call.set_cold_white(start.get_cold_white() * white_scale).set_warm_white(start.get_warm_white() * white_scale);
     }
     if (mode & ColorCapability::WHITE)
       call.set_white(start.get_white());

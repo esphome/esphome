@@ -979,6 +979,41 @@ TEST(LightMoveActions, BrightnessMoveOverAColorTemperatureTransitionDoesNotJumpA
   EXPECT_FLOAT_EQ(std::max(output.cold, output.warm), 1.0f);
 }
 
+// With RGB lit too, the brightness is shared: RGB stays as it is, and the white channels get back to full by the end
+TEST(LightMoveActions, BrightnessMoveOverAColorTemperatureTransitionKeepsLitRgb) {
+  for (const bool rgb_lit : {true, false}) {
+    SCOPED_TRACE(rgb_lit);
+    ColdWarmWhiteOutput output(ColorMode::RGB_COLD_WARM_WHITE);
+    LightState state(&output);
+    state.make_call()
+        .set_state(true)
+        .set_brightness(0.5f)
+        .set_color_brightness(rgb_lit ? 1.0f : 0.0f)
+        .set_rgb(1.0f, 0.0f, 0.0f)
+        .set_cold_white(1.0f)
+        .set_warm_white(0.0f)
+        .set_transition_length(0)
+        .perform();
+    state.loop();
+    state.make_call().set_cold_white(0.0f).set_warm_white(1.0f).set_transition_length(1000).perform();
+    for (int i = 0; i < 8; i++)
+      delay(40);
+    state.loop();
+    ASSERT_TRUE(state.is_transitioning());
+    const LightColorValues shown = state.get_shown_values();
+    const float dip = std::max(shown.get_cold_white(), shown.get_warm_white());
+    ASSERT_LT(dip, 0.9f);
+
+    move_brightness(&state, true, 2000, 0.01f, 1.0f);
+    const LightColorValues held = state.current_values;
+    EXPECT_FLOAT_EQ(held.get_brightness(), rgb_lit ? 0.5f : 0.5f * dip);
+    EXPECT_FLOAT_EQ(held.get_brightness() * held.get_cold_white(), shown.get_brightness() * shown.get_cold_white());
+    EXPECT_FLOAT_EQ(held.get_brightness() * held.get_warm_white(), shown.get_brightness() * shown.get_warm_white());
+    finish(state);
+    EXPECT_FLOAT_EQ(std::max(output.cold, output.warm), 1.0f);
+  }
+}
+
 // Between two color temperatures the stored one is not what the channels show, with a gamma table
 TEST(LightMoveActions, BrightnessMoveOverAColorTemperatureTransitionKeepsTheColorTemperatureShown) {
   ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
