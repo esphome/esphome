@@ -62,7 +62,7 @@ static void move_to(LightState *state, LightCall &call, const LightColorValues &
 // Halfway between two colors the RGB is dim, and a call would bring it back to full: put it at full and return the
 // level it had, for the caller to fold into a brightness.
 static float take_rgb_level(LightState *state, LightColorValues &values) {
-  const float level = std::max(values.get_red(), std::max(values.get_green(), values.get_blue()));
+  const float level = std::max({values.get_red(), values.get_green(), values.get_blue()});
   if (!(values.get_color_mode() & ColorCapability::RGB) || !state->is_transitioning() || level <= 0.0f || level >= 1.0f)
     return 1.0f;
   values.set_red(values.get_red() / level);
