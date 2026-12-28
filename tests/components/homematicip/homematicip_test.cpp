@@ -1,6 +1,8 @@
 #ifdef USE_HOST
 #include "common.h"
 
+#include <numeric>
+
 #include "esphome/components/homematicip/pairing.h"
 #include "esphome/components/homematicip/status.h"
 
@@ -70,8 +72,12 @@ TEST(HomematicIPFrame, RefusesOtherFrames) {
     EXPECT_FALSE(frame.decode(make_packet(0, flags, 18))) << int(flags);
   EXPECT_FALSE(frame.decode(make_packet(0, 0, 9)));
   EXPECT_FALSE(frame.decode(make_packet(0x10, 0, 17)));
+  EXPECT_FALSE(frame.decode(make_packet(0x10, 0, 16)));
+  EXPECT_FALSE(frame.decrypt(NETWORK_KEY));  // Not even then
   EXPECT_FALSE(frame.decode(make_packet(0, 0, 62)));
+  EXPECT_FALSE(frame.decode(make_packet(0, 0, 100)));
   EXPECT_FALSE(frame.decode(Bytes(5)));
+  EXPECT_FALSE(frame.decode({}));
 }
 
 TEST(HomematicIPFrame, EveryChangedByteIsNoticed) {
@@ -85,15 +91,44 @@ TEST(HomematicIPFrame, EveryChangedByteIsNoticed) {
   }
 }
 
-TEST(HomematicIPFrame, RejectsWrongSizesAndRoutedFrames) {
+// Its addresses are where other frames have their flags
+TEST(HomematicIPFrame, AnAcknowledgementIsOnlyThat) {
+  const Frame acknowledged = Frame::plain(0x7FFFFF, 0x7FFFFF, Content::CONTENT_APPLICATION, Bytes{1});
   Frame frame;
-  EXPECT_FALSE(frame.decode({}));
-  EXPECT_FALSE(frame.decode(Bytes(5)));
-  EXPECT_FALSE(frame.decode(Bytes(Frame::MAX_SIZE + 1)));
-  Bytes packet = to_packet(Frame::plain(DEVICE, ACCESS_POINT, Content::CONTENT_NETWORK_MANAGEMENT, Bytes{1, 2, 3}));
-  EXPECT_TRUE(frame.decode(packet));
-  packet[1] ^= 0x18;  // The routing flags; the scrambling changes the bytes after it, but not their number
-  EXPECT_FALSE(frame.decode(packet));
+  ASSERT_TRUE(frame.decode(to_packet(Frame::acknowledgement(acknowledged))));
+  EXPECT_TRUE(frame.is_acknowledgement());
+  EXPECT_FALSE(frame.is_encrypted());
+  EXPECT_FALSE(frame.acknowledges());
+  EXPECT_FALSE(frame.decrypt(NETWORK_KEY));
+  EXPECT_TRUE(frame.payload().empty());
+}
+
+TEST(HomematicIPFrame, APlainFrameIsNotDecrypted) {
+  const Bytes payload(20, 7);
+  Frame frame = Frame::plain(DEVICE, ACCESS_POINT, Content::CONTENT_NETWORK_MANAGEMENT, payload);
+  EXPECT_FALSE(frame.decrypt(NETWORK_KEY));
+  EXPECT_TRUE(std::ranges::equal(frame.payload(), payload));
+}
+
+TEST(HomematicIPFrame, NoFrameHasNothingInIt) {
+  Frame frame;
+  EXPECT_TRUE(to_packet(frame).empty());
+  EXPECT_TRUE(frame.payload().empty());
+  EXPECT_FALSE(frame.decrypt(NETWORK_KEY));
+  Frame empty = Frame::encrypted(DEVICE, ACCESS_POINT, Content::CONTENT_NETWORK_MANAGEMENT, {}, 1, NETWORK_KEY);
+  EXPECT_FALSE(empty.decrypt(NETWORK_KEY));
+}
+
+TEST(HomematicIPFrame, CutsOffWhatDoesNotFit) {
+  Bytes payload(100);
+  std::iota(payload.begin(), payload.end(), 0);
+  Frame frame;
+  ASSERT_TRUE(frame.decode(to_packet(Frame::plain(DEVICE, ACCESS_POINT, Content::CONTENT_APPLICATION, payload))));
+  EXPECT_TRUE(std::ranges::equal(frame.payload(), std::span(payload).first(52)));
+  ASSERT_TRUE(frame.decode(
+      to_packet(Frame::encrypted(DEVICE, ACCESS_POINT, Content::CONTENT_APPLICATION, payload, 1, NETWORK_KEY))));
+  ASSERT_TRUE(frame.decrypt(NETWORK_KEY));
+  EXPECT_TRUE(std::ranges::equal(frame.payload(), std::span(payload).first(44)));
 }
 
 // All as recorded, from a light switch, a thermostat and a shutter

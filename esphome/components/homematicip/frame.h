@@ -30,7 +30,7 @@ class Frame {
 
   Frame() = default;
   static Frame acknowledgement(const Frame &frame);
-  // Both take only what fits: up to 52 bytes, or 44 if encrypted
+  // Both cut off a payload that does not fit: it has up to 52 bytes, or 44 if encrypted
   static Frame plain(uint32_t source, uint32_t destination, Content content, std::span<const uint8_t> payload) {
     return Frame(static_cast<uint8_t>(content), source, destination, HEADER_SIZE, payload);
   }
@@ -39,19 +39,21 @@ class Frame {
 
   /// Takes a packet from the radio. False for frames that are not meant for direct reception, such as routed ones.
   bool decode(std::span<const uint8_t> packet);
-  /// The packet for the radio, written to the buffer.
+  /// The packet for the radio, written to the buffer. Empty if there is no frame.
   std::span<const uint8_t> encode(std::span<uint8_t, MAX_SIZE> buffer) const;
-  /// Decrypts the payload of an encrypted frame. False if the integrity code does not match the key.
+  /// Decrypts the payload. False if the integrity code does not match the key, or if the frame is not encrypted.
   bool decrypt(const Key &network_key);
 
   bool is_acknowledgement() const { return this->size_ == ACKNOWLEDGEMENT_SIZE; }
-  bool is_encrypted() const { return (this->data_[0] & SECURITY_MASK) != 0; }
+  // An acknowledgement has no flags, and so no content or counter either
+  bool is_encrypted() const { return !this->is_acknowledgement() && (this->data_[0] & SECURITY_MASK) != 0; }
   /// The sender also acknowledges the frame it received before, instead of sending an acknowledgement of its own.
-  bool acknowledges() const { return (this->data_[1] & FLAG_ACKNOWLEDGES) != 0; }
+  bool acknowledges() const { return !this->is_acknowledgement() && (this->data_[1] & FLAG_ACKNOWLEDGES) != 0; }
   Content content() const { return static_cast<Content>(this->data_[0] & CONTENT_MASK); }
   uint32_t source() const { return this->address_(3); }
   uint32_t destination() const { return this->address_(this->is_acknowledgement() ? 0 : 6); }
   uint32_t counter() const { return encode_value<uint32_t>(&this->data_[COUNTER_OFFSET]); }
+  /// Empty for an acknowledgement.
   std::span<const uint8_t> payload() const;
 
  protected:
