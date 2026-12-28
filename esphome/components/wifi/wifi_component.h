@@ -830,8 +830,6 @@ class WiFiComponent final : public Component {
   void log_and_adjust_priority_for_failed_connect_();
   /// Clear all BSSID priority penalties after successful connection (stale after disconnect)
   void clear_all_bssid_priorities_();
-  /// Clear BSSID priority tracking if all priorities are at minimum (saves memory)
-  void clear_priorities_if_all_min_();
   /// Advance to next target (AP/SSID) within current phase, or increment retry counter
   /// Called when staying in the same phase after a failed connection attempt
   void advance_to_next_target_or_increment_retry_();

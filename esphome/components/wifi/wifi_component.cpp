@@ -2259,33 +2259,6 @@ void WiFiComponent::clear_all_bssid_priorities_() {
   }
 }
 
-/// Clear BSSID priority tracking if all priorities are at minimum (saves memory)
-/// At minimum priority, all BSSIDs are equally bad, so priority tracking is useless
-/// Called after failed connection attempts
-void WiFiComponent::clear_priorities_if_all_min_() {
-  if (this->sta_priorities_.empty()) {
-    return;
-  }
-
-  int8_t first_priority = this->sta_priorities_[0].priority;
-
-  // Only clear if all priorities have been decremented to the minimum value
-  // At this point, all BSSIDs have been equally penalized and priority info is useless
-  if (first_priority != std::numeric_limits<int8_t>::min()) {
-    return;
-  }
-
-  for (const auto &pri : this->sta_priorities_) {
-    if (pri.priority != first_priority) {
-      return;  // Not all same, nothing to do
-    }
-  }
-
-  // All priorities are at minimum - clear the vector to save memory and reset
-  ESP_LOGD(TAG, "Clearing BSSID priorities (all at minimum)");
-  this->clear_all_bssid_priorities_();
-}
-
 /// Log failed connection attempt and decrease BSSID priority to avoid repeated failures
 /// This function identifies which BSSID was attempted (from scan results or config),
 /// decreases its priority to discourage future attempts, and logs the change. The priority
@@ -2339,38 +2312,34 @@ void WiFiComponent::log_and_adjust_priority_for_failed_connect_() {
   const WiFiAP *selected = this->get_selected_sta_();
   const int8_t configured_priority = selected ? selected->get_priority() : 0;
   // A successful connection clears the list, so start from the configured priority again
-  const int8_t old_priority =
-      this->has_sta_priority(failed_bssid.value()) ? this->get_sta_priority(failed_bssid.value()) : configured_priority;
+  int8_t old_priority = configured_priority;
+  int8_t floor = std::numeric_limits<int8_t>::max();
+  for (const auto &pri : this->sta_priorities_) {
+    if (pri.bssid == failed_bssid.value())
+      old_priority = pri.priority;
+    floor = std::min(floor, pri.priority);
+  }
   int8_t new_priority = old_priority;
 
   if (is_last_attempt) {
-    int8_t floor = old_priority;
-    if (this->retry_phase_ == WiFiRetryPhase::SCAN_CONNECTING && old_priority < configured_priority) {
-      // Seen in the scan and already failed since the last connection: drop below every other access point in the
-      // scan, so one that keeps refusing does not hold off the others for one round per point of its priority
-      for (const auto &res : this->scan_result_) {
-        if (res.get_matches())
-          floor = std::min(floor, res.get_priority());
-      }
-    }
-    // Clamp to int8_t::min to prevent overflow
-    new_priority = (floor > std::numeric_limits<int8_t>::min()) ? (floor - 1) : std::numeric_limits<int8_t>::min();
-    this->set_sta_priority(failed_bssid.value(), new_priority);
     if (old_priority == std::numeric_limits<int8_t>::min()) {
-      // Already at the minimum, so it cannot drop below the others and would win every tie on signal strength;
-      // start again from the configured priorities. Entries from older scans could stop the check below.
-      ESP_LOGD(TAG, "Clearing BSSID priorities (failed at minimum)");
+      // It cannot drop below the others any more and would win every tie on signal strength, so start again from
+      // the configured priorities
+      ESP_LOGD(TAG, "Clearing BSSID priorities (at minimum)");
       this->clear_all_bssid_priorities_();
+    } else {
+      // Seen in the scan and already failed since the last connection: drop below every other access point, so one
+      // that keeps refusing does not hold off the others for one round per point of its priority
+      if (this->retry_phase_ != WiFiRetryPhase::SCAN_CONNECTING || old_priority >= configured_priority)
+        floor = old_priority;
+      new_priority = std::max<int>(floor - 1, std::numeric_limits<int8_t>::min());
+      this->set_sta_priority(failed_bssid.value(), new_priority);
     }
   }
   char bssid_s[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
   format_mac_addr_upper(failed_bssid.value().data(), bssid_s);
   ESP_LOGD(TAG, "Failed " LOG_SECRET("'%s'") " " LOG_SECRET("(%s)") ", priority %d → %d", ssid != nullptr ? ssid : "",
            bssid_s, old_priority, new_priority);
-
-  // After adjusting priority, check if all priorities are now at minimum
-  // If so, clear the vector to save memory and reset for fresh start
-  this->clear_priorities_if_all_min_();
 }
 
 /// Handle target advancement or retry counter increment when staying in the same phase
