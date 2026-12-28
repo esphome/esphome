@@ -10,7 +10,9 @@ namespace esphome::light {
 
 class LightTransitionTransformer : public LightTransformer {
  public:
+#ifdef USE_LIGHT_BRIGHTNESS
   bool can_reuse() const override { return true; }
+#endif
 
   void start() override {
     // When turning light on from off state, use target state and only increase brightness from zero.
