@@ -58,6 +58,7 @@ OTAResponseTypes IDFOTABackend::begin(size_t image_size, ota::OTAType ota_type) 
   esp_ota_mark_app_valid_cancel_rollback();
 #endif
 
+#ifdef USE_OTA_PARTITIONS
   // Not esp_ota_get_next_update_partition(nullptr): after a partition table update in this boot it starts
   // from IDF's freed descriptor of the running app, could pick the running slot, and esp_ota_resume()
   // compares against the same freed descriptor, so it would not refuse it.
@@ -70,6 +71,13 @@ OTAResponseTypes IDFOTABackend::begin(size_t image_size, ota::OTAType ota_type) 
   if (this->partition_ == nullptr || this->partition_->address == running->address) {
     return OTA_RESPONSE_ERROR_NO_UPDATE_PARTITION;
   }
+#else
+  // Nothing unloads the partition list without partition access, so IDF's cached descriptor stays valid
+  this->partition_ = esp_ota_get_next_update_partition(nullptr);
+  if (this->partition_ == nullptr) {
+    return OTA_RESPONSE_ERROR_NO_UPDATE_PARTITION;
+  }
+#endif
 
   // esp_ota_resume() plus erase_ahead_() replaces esp_ota_begin()'s blocking full erase.
   // Size check replaces the one that erase performed (0 = unknown size,

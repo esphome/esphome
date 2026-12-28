@@ -134,7 +134,8 @@ void SafeModeComponent::confirm_app_image_() {
   // booted would disable rollback protection for that update.
 #ifdef USE_OTA_PARTITIONS
   // After a partition table update in this boot, esp_ota_get_running_partition() returns a freed descriptor
-  if (ota::get_running_app_partition() == esp_ota_get_boot_partition()) {
+  const esp_partition_t *running = ota::get_running_app_partition();
+  if (running != nullptr && running == esp_ota_get_boot_partition()) {
 #else
   if (esp_ota_get_running_partition() == esp_ota_get_boot_partition()) {
 #endif
