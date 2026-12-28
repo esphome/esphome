@@ -75,4 +75,15 @@ void UARTComponent::write_array_progmem(const uint8_t *data, size_t len) {
 }
 #endif
 
+#if defined(USE_UART_LOAD_SETTINGS) && defined(USE_LIBRETINY)
+void UARTComponent::load_settings(bool /*dump_config*/) {
+  static bool warned = false;
+  if (!warned) {
+    warned = true;
+    // The base class has no name; the baud rate tells which UART it is
+    ESP_LOGW(TAG, "UART at %" PRIu32 " baud cannot load new settings; they are not changed", this->baud_rate_);
+  }
+}
+#endif
+
 }  // namespace esphome::uart
