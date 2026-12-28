@@ -382,10 +382,8 @@ GreeState GreeClimateCodec::encode(Model model, const GreeClimateData &data) {
   const uint8_t vertical_swing = GreeClimateCodec::encode_vertical_swing(data.swing_mode);
   const uint8_t horizontal_swing = GreeClimateCodec::encode_horizontal_swing(data.swing_mode);
 
-  const climate::ClimateFanMode effective_fan =
-      (model == GREE_YAG1FB3 && data.mode == climate::CLIMATE_MODE_DRY) ? climate::CLIMATE_FAN_QUIET : data.fan_mode;
   state[0] =
-      GreeClimateCodec::encode_fan_mode(model, effective_fan) | GreeClimateCodec::encode_operation_mode(data.mode);
+      GreeClimateCodec::encode_fan_mode(model, data.fan_mode) | GreeClimateCodec::encode_operation_mode(data.mode);
   const uint8_t target_temperature = clamp<uint8_t>(data.target_temperature, GREE_TEMP_MIN, GREE_TEMP_MAX);
   state[1] = target_temperature - GREE_TEMP_MIN;
   state[2] = data.feature_bits & supported_feature_mask(model);
@@ -844,6 +842,8 @@ void GreeClimate::control(const climate::ClimateCall &call) {
         if (this->mode == climate::CLIMATE_MODE_COOL) {
           this->eco_remembered_ =
               (*preset == climate::CLIMATE_PRESET_ECO && this->preset == climate::CLIMATE_PRESET_ECO);
+        } else if (*preset != climate::CLIMATE_PRESET_ECO) {
+          this->eco_remembered_ = false;
         }
         if (*preset == climate::CLIMATE_PRESET_ECO) {
           climate::ClimateCall adjusted(call);
@@ -894,21 +894,21 @@ void GreeClimate::transmit_state() {
   // The remote clears the iFeel flag in the command that turns the unit off
   climate_data.ifeel = this->ifeel_interval_s_ != 0 && this->mode != climate::CLIMATE_MODE_OFF;
 #endif
+#ifdef USE_GREE_YAG1FB3
+  if (this->model_ == GREE_YAG1FB3 && this->mode == climate::CLIMATE_MODE_DRY)
+    climate_data.fan_mode = climate::CLIMATE_FAN_QUIET;
+#endif
   const GreeState state = GreeClimateCodec::encode(this->model_, climate_data);
   GreeState second{};
   uint8_t ifeel_temperature = 0;
   uint8_t low_temp_byte = 0;
-#ifdef USE_GREE_YAA1FB8
-  if (this->model_ == GREE_YAA1FB8)
+#if defined(USE_GREE_YAA1FB8) || defined(USE_GREE_YAG1FB3)
+  if (this->model_ == GREE_YAA1FB8 || this->model_ == GREE_YAG1FB3)
     second = GreeClimateCodec::encode_yaa1fb8_second(state, climate_data.fan_mode);
 #endif
 #ifdef USE_GREE_YAG1FB3
-  if (this->model_ == GREE_YAG1FB3) {
-    const climate::ClimateFanMode effective_fan =
-        (this->mode == climate::CLIMATE_MODE_DRY) ? climate::CLIMATE_FAN_QUIET : climate_data.fan_mode;
-    second = GreeClimateCodec::encode_yaa1fb8_second(state, effective_fan);
+  if (this->model_ == GREE_YAG1FB3)
     low_temp_byte = GreeClimateCodec::encode_yag1fb3_low_temp(climate_data.target_temperature);
-  }
 #endif
 #ifdef USE_GREE_IFEEL
   // Before transmit(), which clears the transmitter's buffer: the log line could run an automation that sends IR

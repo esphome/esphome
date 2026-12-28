@@ -1670,6 +1670,15 @@ TEST(GreeYAG1FB3, EcoPresetClearedOutsideCoolAndRememberedOnReturn) {
   EXPECT_EQ(device.mode, climate::CLIMATE_MODE_HEAT);
   EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_NONE);
   EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[7] & GREE_ECO_BIT, 0);
+
+  // Explicit NONE while outside COOL clears remembered ECO so returning to COOL stays NONE
+  device.make_call().set_mode(climate::CLIMATE_MODE_COOL).set_preset(climate::CLIMATE_PRESET_ECO).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_ECO);
+  device.make_call().set_mode(climate::CLIMATE_MODE_HEAT).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_NONE);
+  device.make_call().set_preset(climate::CLIMATE_PRESET_NONE).perform();
+  device.make_call().set_mode(climate::CLIMATE_MODE_COOL).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_NONE);
 }
 
 }  // namespace esphome::gree::testing
