@@ -508,6 +508,78 @@ TEST(GreeClimateCodec, OtherModelsTransmitStateRegression) {
   EXPECT_EQ(GreeClimateCodec::encode(GREE_YAG, source), (GreeState{0x69, 0x06, 0x60, 0x50, 0x01, 0x40, 0x00, 0xD0}));
 }
 
+static_assert(sizeof(HorizontalDirections) == 1);
+static_assert(sizeof(VerticalDirections) == 1);
+
+TEST(GreeClimateCodec, DefaultVanePositionsAreSentWhileNotSwinging) {
+  GreeClimateData source{climate::CLIMATE_MODE_COOL, 22, climate::CLIMATE_FAN_MEDIUM, climate::CLIMATE_SWING_OFF,
+                         climate::CLIMATE_PRESET_NONE};
+  source.horizontal_default = GREE_HDIR_MRIGHT;
+  source.vertical_default = GREE_VDIR_MDOWN;
+
+  EXPECT_EQ(GreeClimateCodec::encode(GREE_YAN, source), (GreeState{0x29, 0x06, 0x00, 0x50, 0x05, 0x20, 0x00, 0xB0}));
+  EXPECT_EQ(GreeClimateCodec::encode(GREE_YAA1FB8, source),
+            (GreeState{0x39, 0x06, 0x00, 0x50, 0x05, 0xC0, 0x00, 0x50}));
+
+  // YAC puts both vane defaults in byte 4 and keeps byte 5 unchanged (0x20); swing stays off.
+  const GreeState yac = GreeClimateCodec::encode(GREE_YAC, source);
+  EXPECT_EQ(yac[4], 0x55);
+  EXPECT_EQ(yac[5], 0x20);
+  EXPECT_EQ(yac[0] & 0x40, 0);
+  EXPECT_EQ(GreeProtocol::calculate_checksum(yac), yac[GREE_STATE_FRAME_SIZE - 1]);
+
+  // YAA and YAC1FB9 merge the vertical default into byte 4's low nibble while leaving byte 5 (0x20, no iFeel bit)
+  // untouched.
+  const GreeState yaa = GreeClimateCodec::encode(GREE_YAA, source);
+  EXPECT_EQ(yaa[4], 0x05);
+  EXPECT_EQ(yaa[5], 0x20);
+  EXPECT_EQ(GreeProtocol::calculate_checksum(yaa), yaa[GREE_STATE_FRAME_SIZE - 1]);
+  const GreeState yac1fb9 = GreeClimateCodec::encode(GREE_YAC1FB9, source);
+  EXPECT_EQ(yac1fb9[4], 0x05);
+  EXPECT_EQ(yac1fb9[5], 0x20);
+  EXPECT_EQ(GreeProtocol::calculate_checksum(yac1fb9), yac1fb9[GREE_STATE_FRAME_SIZE - 1]);
+
+  // Verify middle (0x04) specifically does not set iFeel (0x04) in byte 5 on YAA/YAC1FB9, and auto stays 0x00/0x20.
+  source.vertical_default = GREE_VDIR_MIDDLE;
+  for (const Model model : {GREE_YAA, GREE_YAC1FB9}) {
+    const GreeState mid = GreeClimateCodec::encode(model, source);
+    EXPECT_EQ(mid[4], 0x04);
+    EXPECT_EQ(mid[5], 0x20);
+  }
+  source.vertical_default = GREE_VDIR_AUTO;
+  for (const Model model : {GREE_YAA, GREE_YAC1FB9}) {
+    const GreeState auto_v = GreeClimateCodec::encode(model, source);
+    EXPECT_EQ(auto_v[4], 0x00);
+    EXPECT_EQ(auto_v[5], 0x20);
+  }
+  source.vertical_default = GREE_VDIR_MDOWN;
+
+  // YAG and YAW1F put both vane defaults in byte 4 and keep their model byte 5.
+  EXPECT_EQ(GreeClimateCodec::encode(GREE_YAG, source)[4], 0x55);
+  EXPECT_EQ(GreeClimateCodec::encode(GREE_YAW1F, source)[4], 0x55);
+
+  // A swinging axis overrides its default; the other axis keeps it.
+  source.swing_mode = climate::CLIMATE_SWING_VERTICAL;
+  const GreeState swinging_v = GreeClimateCodec::encode(GREE_YAC, source);
+  EXPECT_EQ(swinging_v[4], 0x51);
+  EXPECT_EQ(swinging_v[5], 0x20);
+  EXPECT_EQ(swinging_v[0] & 0x40, 0x40);
+
+  source.swing_mode = climate::CLIMATE_SWING_HORIZONTAL;
+  const GreeState swinging_h = GreeClimateCodec::encode(GREE_YAC, source);
+  EXPECT_EQ(swinging_h[4], 0x15);
+  EXPECT_EQ(swinging_h[5], 0x20);
+  EXPECT_EQ(swinging_h[0] & 0x40, 0);
+
+  // Auto defaults reproduce the previous frames.
+  source.swing_mode = climate::CLIMATE_SWING_OFF;
+  source.horizontal_default = GREE_HDIR_AUTO;
+  source.vertical_default = GREE_VDIR_AUTO;
+  const GreeState auto_yac = GreeClimateCodec::encode(GREE_YAC, source);
+  EXPECT_EQ(auto_yac[4], 0x00);
+  EXPECT_EQ(auto_yac[5], 0x20);
+}
+
 TEST(GreeClimateCodec, LegacyModelsClimateStateRoundTrip) {
   struct LegacyCase {
     Model model;
@@ -1138,6 +1210,16 @@ TEST_F(GreeTransmitTest, ExistingModelsKeepTheirBytesAndSingleMessageFraming) {
     EXPECT_EQ(this->transmitter_.last_carrier_frequency, 38000U);
   }
   EXPECT_EQ(this->transmitter_.send_count, 7U);
+}
+
+TEST_F(GreeTransmitTest, DirectionDefaultsReachTransmittedFrame) {
+  this->climate_.set_horizontal_default(HORIZONTAL_DIRECTION_MIDDLE);
+  this->climate_.set_vertical_default(VERTICAL_DIRECTION_UP);
+  this->transmit_(GREE_YAC);
+  const GreeState frame = this->transmitter_.frame(GREE_YAC);
+  EXPECT_EQ(frame[4], 0x42);
+  EXPECT_EQ(frame[5], 0x20);
+  EXPECT_EQ(frame[7], GreeProtocol::calculate_checksum(frame));
 }
 
 // Frames captured from a YAA1FB8 remote with iFeel on: the command, then the second message.
