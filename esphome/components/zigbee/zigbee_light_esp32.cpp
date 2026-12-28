@@ -161,7 +161,7 @@ void ZigbeeLight::schedule_call_() {
 void ZigbeeLight::make_call_() {
   this->call_pending_ = false;
 #ifdef USE_LIGHT_BRIGHTNESS
-  this->next_call_.set_transition_length(0);  // Set to 0 for now. zigbee sends a new state every 100 ms
+  this->next_call_.set_transition_length(100);  // Zigbee sends a new state every 100 ms
 #endif
   this->next_call_.set_caller_id(light::LightCallerId::LIGHT_CALLER_ID_ZIGBEE);
   this->synchronizing_from_zigbee_ = true;
