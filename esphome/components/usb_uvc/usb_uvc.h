@@ -27,7 +27,6 @@ class UVCImage final : public camera::CameraImage {
     this->requesters_ = requesters;
   }
   uvc_host_frame_t *get_frame() const { return this->frame_; }
-  uint8_t get_requesters() const { return this->requesters_; }
 
   uint8_t *get_data_buffer() override { return this->frame_->data; }
   size_t get_data_length() override { return this->frame_->data_len; }
@@ -101,11 +100,13 @@ class UVCCamera final : public camera::Camera {
   bool open_stream_(uint8_t address, uint8_t index);
   void close_stream_();
   void log_formats_(uint8_t address, uint8_t index);
-  void release_image_();
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
   void log_stats_();
   uint32_t stats_frames_{0};
   uint32_t stats_bytes_{0};
+  uint32_t bytes_published_{0};
+  std::atomic<uint32_t> overflows_{0};
+  std::atomic<uint32_t> underflows_{0};
 #endif
   /// Never a real frame: the address of the slot itself
   uvc_host_frame_t *closed_marker_() { return reinterpret_cast<uvc_host_frame_t *>(&this->held_frame_); }
@@ -128,13 +129,8 @@ class UVCCamera final : public camera::Camera {
   uvc_host_stream_hdl_t stream_{nullptr};
   uvc_host_frame_info_t *formats_{nullptr};
   uint32_t idle_update_interval_;
-  uint32_t last_request_{0};
-  uint32_t last_idle_request_{0};
   uint32_t frames_published_{0};
-  uint32_t bytes_published_{0};
   std::atomic<uint32_t> transfer_errors_{0};
-  std::atomic<uint32_t> overflows_{0};
-  std::atomic<uint32_t> underflows_{0};
   /// One bit for each camera (address and index in the device) that arrived and was not tried yet
   std::array<std::atomic<uint32_t>, MAX_ADDRESSES / ADDRESSES_PER_WORD> connected_cameras_{};
   /// Why the last attempt to open the stream failed, for the main loop to log
@@ -146,9 +142,8 @@ class UVCCamera final : public camera::Camera {
   uint8_t framerate_;
   uint8_t frame_buffers_;
   uint8_t listener_count_{0};
-  /// Who the requested frame is for: streams and single images, and the single images alone
+  /// Who the requested frame is for
   uint8_t pending_requesters_{0};
-  uint8_t pending_single_requesters_{0};
   std::atomic<StreamState> state_{StreamState::STREAM_STATE_IDLE};
   std::atomic<uint8_t> single_requesters_{0};
   std::atomic<uint8_t> stream_requesters_{0};

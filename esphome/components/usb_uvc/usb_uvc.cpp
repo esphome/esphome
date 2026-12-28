@@ -61,6 +61,12 @@ void UVCCamera::setup() {
     this->worker_.deallocate();
     return;
   }
+  if (this->idle_update_interval_ != 0) {
+    this->set_interval(this->idle_update_interval_, [this]() {
+      if (!this->has_requested_image_())
+        this->request_image(camera::IDLE);
+    });
+  }
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
   this->set_interval(STATS_INTERVAL_MS, [this]() { this->log_stats_(); });
 #endif
@@ -112,12 +118,14 @@ void UVCCamera::stream_event_cb(const uvc_host_stream_event_data_t *event, void 
       self->disconnected_.store(1);
       App.wake_loop_threadsafe();
       break;
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
     case UVC_HOST_FRAME_BUFFER_OVERFLOW:
       self->overflows_++;
       break;
     case UVC_HOST_FRAME_BUFFER_UNDERFLOW:
       self->underflows_++;
       break;
+#endif
     default:
       break;
   }
@@ -242,13 +250,7 @@ void UVCCamera::close_stream_() {
            this->transfer_errors_.load());
 }
 
-void UVCCamera::release_image_() {
-  uvc_host_frame_return(this->stream_, this->current_image_->get_frame());
-  this->current_image_.reset();
-}
-
 void UVCCamera::loop() {
-  const uint32_t now = App.get_loop_component_start_time();
   const StreamState state = this->state_.load();
   if (state != StreamState::STREAM_STATE_STREAMING) {
     // Logged here: the list of formats can fill the buffer for logs of other tasks, and the error would be dropped
@@ -264,8 +266,10 @@ void UVCCamera::loop() {
   }
 
   // Hand the frame back once every reader has released it
-  if (this->current_image_ && this->current_image_.use_count() == 2)
-    this->release_image_();
+  if (this->current_image_ && this->current_image_.use_count() == 2) {
+    uvc_host_frame_return(this->stream_, this->current_image_->get_frame());
+    this->current_image_.reset();
+  }
 
   if (this->disconnected_.load()) {
     if (this->current_image_)
@@ -274,8 +278,7 @@ void UVCCamera::loop() {
     // still try to keep a frame after this, so the slot stays closed until the next stream opens.
     this->frame_wanted_.store(0);
     // Asked for but not received: ask again once the camera is back. Streams keep asking by themselves.
-    this->single_requesters_ |= this->pending_single_requesters_;
-    this->pending_single_requesters_ = 0;
+    this->single_requesters_ |= static_cast<uint8_t>(this->pending_requesters_ & ~this->stream_requesters_.load());
     this->pending_requesters_ = 0;
     uvc_host_frame_t *frame = this->held_frame_.exchange(this->closed_marker_());
     if (frame != nullptr)
@@ -288,35 +291,25 @@ void UVCCamera::loop() {
   if (!this->current_image_) {
     uvc_host_frame_t *frame = this->held_frame_.exchange(nullptr);
     if (frame != nullptr) {
+      ESP_LOGVV(TAG, "Frame of %zu bytes for requesters 0x%02X", frame->data_len, this->pending_requesters_);
       this->reusable_image_->set_frame(frame, this->pending_requesters_);
       this->current_image_ = this->reusable_image_;
       this->pending_requesters_ = 0;
-      this->pending_single_requesters_ = 0;
       this->frames_published_++;
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
       this->bytes_published_ += frame->data_len;
+#endif
       this->status_clear_warning();
-      ESP_LOGV(TAG, "Frame of %zu bytes for requesters 0x%02X", frame->data_len,
-               this->current_image_->get_requesters());
       for (uint8_t i = 0; i < this->listener_count_; i++)
         this->listeners_[i]->on_camera_image(this->current_image_);
       return;
     }
   }
 
-  if (!this->has_requested_image_() && this->idle_update_interval_ != 0 &&
-      now - this->last_idle_request_ >= this->idle_update_interval_) {
-    this->last_idle_request_ = now;
-    this->request_image(camera::IDLE);
-  }
-
   if (this->current_image_ || this->frame_wanted_.load() != 0 || this->held_frame_.load() != nullptr ||
       !this->has_requested_image_())
     return;
-  if (now - this->last_request_ < 1000U / this->framerate_)
-    return;
-  this->pending_single_requesters_ = this->single_requesters_.exchange(0);
-  this->pending_requesters_ = this->pending_single_requesters_ | this->stream_requesters_.load();
-  this->last_request_ = now;
+  this->pending_requesters_ = this->single_requesters_.exchange(0) | this->stream_requesters_.load();
   this->frame_wanted_.store(1);
 }
 
