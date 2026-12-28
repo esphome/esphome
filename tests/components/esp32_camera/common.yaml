@@ -66,20 +66,8 @@ switch:
       name: Camera test pattern
 
 number:
-  # jpeg_quality is in test.esp32-idf.yaml, the RGB565 test does not convert to JPEG
-  - platform: esp32_camera
-    contrast:
-      name: Camera contrast
-    brightness:
-      name: Camera brightness
-    saturation:
-      name: Camera saturation
-    ae_level:
-      name: Camera ae level
-    aec_value:
-      name: Camera aec value
-    agc_value:
-      name: Camera agc value
+  # The esp32_camera numbers are in test.esp32-idf.yaml, with jpeg_quality, which the RGB565 test
+  # does not convert to JPEG
   - platform: template
     id: camera_jpeg_quality
     name: Camera JPEG Quality
