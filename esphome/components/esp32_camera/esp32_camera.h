@@ -240,7 +240,8 @@ class ESP32Camera final : public camera::Camera {
 #endif  // USE_ESP32_CAMERA_CAPTURE
 #ifdef USE_ESP32_CAMERA_SENSOR_REGISTERS
   /// Registers written every time the camera parameters are applied, for options the component does not
-  /// model. They are written after the other settings, so they win over them, and before the window.
+  /// model. They are written after the other settings and the window, so they win over them. A window set or
+  /// cleared at run time does not write them again; they win again at the next parameter update.
   void set_sensor_registers(const SensorRegister *registers, uint8_t count) {
     this->sensor_registers_ = registers;
     this->sensor_register_count_ = count;
