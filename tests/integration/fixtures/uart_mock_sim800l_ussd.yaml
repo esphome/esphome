@@ -3,7 +3,7 @@ esphome:
   on_boot:
     # Sent once the modem is registered
     - sim800l.send_ussd:
-        ussd: "*100#"
+        ussd: "*102#"
 
 host:
 api:
@@ -22,7 +22,9 @@ uart:
   port: /dev/null
 
 # A model of a registered SIM800L without echo. *100# is answered on one line; *101# on two,
-# as nju mobile (Orange PL) does, with a space before the data coding scheme.
+# as nju mobile (Orange PL) does, with a space before the data coding scheme. *102# is answered
+# without a text, as when the network ends the session; the next code is then sent from a script,
+# because on_ussd_received does not fire.
 uart_mock:
   id: mock_uart
   baud_rate: 9600
@@ -48,9 +50,20 @@ uart_mock:
                 reply = "OK\r\n+CUSD: 0, \"Balance 5.00, valid 30 days\", 15\r\n";
               } else if (cmd == "AT+CUSD=1, \"*101#\"") {
                 reply = "OK\r\n+CUSD: 0, \"Your plan.\r\n1.Balance: 0.00, valid 25 days.\", 15\r\n";
+              } else if (cmd == "AT+CUSD=1, \"*102#\"") {
+                reply = "OK\r\n+CUSD: 2\r\n";
+                id(send_next).execute();
               }
               id(mock_uart).inject_to_rx_buffer(std::vector<uint8_t>(reply.begin(), reply.end()));
             }
+
+script:
+  - id: send_next
+    then:
+      # Lets the modem's reply be parsed first
+      - delay: 100ms
+      - sim800l.send_ussd:
+          ussd: "*100#"
 
 sim800l:
   id: modem
