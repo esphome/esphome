@@ -86,4 +86,45 @@ TEST_F(QueuedScriptIntTest, QueuedRunsGetTheirArgumentsInOrder) {
   EXPECT_EQ(this->hold_.runs, (std::vector<std::tuple<int>>{{1}, {2}, {3}, {4}}));
 }
 
+// Counts copies; a move is free, like a std::string parameter
+struct CopyCounter {
+  static inline int copies = 0;
+  CopyCounter() = default;
+  CopyCounter(const CopyCounter & /*other*/) { copies++; }
+  CopyCounter(CopyCounter &&) noexcept = default;
+  CopyCounter &operator=(const CopyCounter &) = default;
+  CopyCounter &operator=(CopyCounter &&) noexcept = default;
+  ~CopyCounter() = default;
+};
+
+class CountHoldAction : public Action<CopyCounter> {
+ public:
+  void play_complex(const CopyCounter & /*x*/) override {
+    this->num_running_++;
+    this->runs++;
+  }
+  void release() { this->play_next_(CopyCounter{}); }
+  int runs{0};
+
+ protected:
+  void play(const CopyCounter & /*x*/) override {}
+};
+
+TEST(QueuedScriptCopyTest, QueuedArgumentIsMovedNotCopied) {
+  QueueingScript<CopyCounter> script;
+  script.set_max_runs(2);
+  Automation<CopyCounter> automation{&script};
+  CountHoldAction hold;
+  automation.add_action(&hold);
+
+  CopyCounter::copies = 0;
+  script.execute(CopyCounter{});
+  script.execute(CopyCounter{});  // queued
+  hold.release();
+  script.loop();
+
+  EXPECT_EQ(hold.runs, 2);
+  EXPECT_EQ(CopyCounter::copies, 0);
+}
+
 }  // namespace esphome::script::testing
