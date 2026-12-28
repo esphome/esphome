@@ -96,9 +96,7 @@ def test_action_alone_opts_into_the_power_mode_cpp(
     main_cpp = generate_main(component_fixture_path("power_mode_action.yaml"))
 
     assert "USE_MIPI_SPI_POWER_MODE" in _defines()
-    assert (
-        "::panel->set_power_mode(mipi_spi::PowerMode::POWER_MODE_SLEEP);" in main_cpp
-    )
+    assert "::panel->set_power_mode(mipi_spi::PowerMode::POWER_MODE_SLEEP);" in main_cpp
 
 
 def test_untargeted_panel_gets_no_power_mode_cpp(

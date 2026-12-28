@@ -437,9 +437,7 @@ POWER_MODE_BUILDER = automation.apply_action_builder(
     automation.ApplyField(CONF_MODE, "set_power_mode", PowerMode),
 )
 
-POWER_MODE_CHECK = automation.ApplyCall(
-    "is_power_mode({})", ((CONF_MODE, PowerMode),)
-)
+POWER_MODE_CHECK = automation.ApplyCall("is_power_mode({})", ((CONF_MODE, PowerMode),))
 
 
 def _register_power_mode_target(config: ConfigType) -> ConfigType:
