@@ -218,7 +218,6 @@ bool LightState::set_external_state(const LightColorValues &values) {
   const bool had_effect = this->active_effect_index_ != 0;
   this->stop_effect_();  // schedules no write, unlike a call that sets effect 0
   if (!had_effect && values == this->remote_values && values == this->current_values) {
-    this->clear_caller_id_(caller_id_generation);
     return true;  // nothing new to tell
   }
   this->current_values = values;
@@ -227,7 +226,6 @@ bool LightState::set_external_state(const LightColorValues &values) {
   // automation run by the publish may change the light again, and its own call reports that
   this->target_state_reached_callback_.call();
   this->publish_state();
-  this->clear_caller_id_(caller_id_generation);
   return true;
 }
 

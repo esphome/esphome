@@ -184,10 +184,6 @@ void LightCall::perform() {
     this->parent_->save_remote_values_();
   }
 #endif
-  if (this->parent_->transformer_ == nullptr ||
-      this->parent_->transformer_caller_id_generation_ != caller_id_generation) {
-    this->parent_->clear_caller_id_(caller_id_generation);
-  }
 }
 
 void LightCall::log_and_clear_unsupported_(FieldFlags flag, const LogString *feature, bool use_color_mode_log) {

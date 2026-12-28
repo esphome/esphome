@@ -17,6 +17,7 @@ from esphome.components.esp32 import (
     require_mbedtls_tls_extras,
     require_vfs_select,
 )
+from esphome.components.light import enable_caller_id
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ACCURACY_DECIMALS,
@@ -627,6 +628,7 @@ async def add_number(entity: cg.MockObj, config: ConfigType) -> None:
 
 async def add_light(entity: cg.MockObj, config: ConfigType) -> None:
     await _add_attribute_entity(entity, config, CONF_ZIGBEE_LIGHT)
+    enable_caller_id()
     # level and color control clusters are added in setup
     cg.add_define("USE_ZB_CLUSTER_LEVEL")
     cg.add_define("USE_ZB_CLUSTER_COLOR_CONTROL")

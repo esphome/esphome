@@ -11,7 +11,7 @@ static constexpr uint32_t RECOVER_LEVEL_RETRY_TIMEOUT_ID = 0;
 ESPHOME_LOG_TAG(TAG, "zigbee.light");
 
 void ZigbeeLight::on_light_remote_values_update() {
-  if (this->light_state_->get_caller_id() == light::ZIGBEE_CALLER_ID) {
+  if (this->light_state_->get_caller_id() == light::LightCallerId::LIGHT_CALLER_ID_ZIGBEE) {
     if (this->force_report_) {
       this->report();
     }
@@ -154,7 +154,7 @@ void ZigbeeLight::schedule_call_() {
 void ZigbeeLight::make_call_() {
   this->call_pending_ = false;
   this->next_call_.set_transition_length(0);  // Set to 0 for now. zigbee sends a new state every 100 ms
-  this->next_call_.set_caller_id(light::ZIGBEE_CALLER_ID);
+  this->next_call_.set_caller_id(light::LightCallerId::LIGHT_CALLER_ID_ZIGBEE);
   this->synchronizing_from_zigbee_ = true;
   this->next_call_.perform();
   this->synchronizing_from_zigbee_ = false;

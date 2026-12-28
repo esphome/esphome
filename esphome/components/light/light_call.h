@@ -19,12 +19,9 @@ class LightTraits;
  *
  * Light state changes are tracked using a bitfield flags_ to minimize memory usage.
  * Each possible light property has a flag indicating whether it has been set.
- * This design keeps LightCall at ~60 bytes to minimize heap fragmentation on
+ * This design keeps LightCall at ~56 bytes to minimize heap fragmentation on
  * ESP8266 and other memory-constrained devices.
  */
-
-// caller IDs
-static constexpr uint8_t ZIGBEE_CALLER_ID = 1;
 
 class LightCall {
  public:

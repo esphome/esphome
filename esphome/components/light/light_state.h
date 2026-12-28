@@ -433,16 +433,6 @@ class LightState : public EntityBase, public Component {
   /// Disable loop if neither transformer nor effect is active
   void disable_loop_if_idle_();
 
-  uint32_t set_caller_id_(uint8_t caller_id) {
-    this->caller_id_ = caller_id;
-    return ++this->caller_id_generation_;
-  }
-  void clear_caller_id_(uint32_t generation) {
-    if (this->caller_id_generation_ == generation) {
-      this->caller_id_ = 0;
-    }
-  }
-
   /// Schedule a write to the light output and enable the loop to process it
   void schedule_write_() {
     this->next_write_ = true;
