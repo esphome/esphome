@@ -104,8 +104,9 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
         }
       }
     }
-    // Fold the dip of a color fade into the brightness, which the next turn-on sets again. What would take it below
-    // min_brightness, or dim white channels lit by it, goes into the color brightness
+    // Fold the dip of a color fade into the brightness, which the next turn-on sets again; it stops at min_brightness
+    // below. Never into the color brightness, where each takeover would dim it further: with white channels lit by the
+    // brightness, or at the limit, the color steps up to full instead
     const float rgb_level = take_rgb_level(state, start);
     if (rgb_level < 1.0f) {
       float white_level = 0.0f;
@@ -114,12 +115,8 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
       } else if ((shown_mode & ColorCapability::WHITE) || (shown_mode & ColorCapability::COLOR_TEMPERATURE)) {
         white_level = start.get_white();
       }
-      const float shown_brightness = start.get_brightness() * start.get_state();
-      float brightness_fold = 1.0f;
-      if (!fade_at_limit && white_level == 0.0f && shown_brightness > 0.0f)
-        brightness_fold = std::min(std::max(rgb_level, min_brightness / shown_brightness), 1.0f);
-      start.set_brightness(start.get_brightness() * brightness_fold);
-      start.set_color_brightness(start.get_color_brightness() * rgb_level / brightness_fold);
+      if (!fade_at_limit && white_level == 0.0f)
+        start.set_brightness(start.get_brightness() * rgb_level);
     }
     // A fading-in state (interlocked RGB to white) is a fraction: fold it into the brightness. From below the minimum
     // the move starts at it, as dim_relative() does, or a stop early in a turn-on leaves the light on but dark
@@ -205,8 +202,8 @@ void move_color_temperature(LightState *state, bool up, int32_t full_range_ms) {
   // into the brightness, so the move holds what is shown, not the full brightness
   start.set_brightness(start.get_brightness() * start.get_state());
   start.set_state(true);
-  // The white channels share the brightness, so the dip of a color fade goes into the color brightness
-  start.set_color_brightness(start.get_color_brightness() * take_rgb_level(state, start));
+  // The white channels share the brightness, so the color steps up to full from the dip of a color fade
+  take_rgb_level(state, start);
   if (up ? from >= target : from <= target) {
     if (state->is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE))
       state->stop_move();
