@@ -97,14 +97,23 @@ size_t RingBuffer::write_without_replacement(const void *data, size_t len, TickT
   if (!write_partial)
     return xRingbufferSend(this->handle_(), data, len, ticks_to_wait) ? len : 0;
 
-  // ESP-IDF copies a send with interrupts off, so send at most MAX_SEND_CHUNK bytes at a time. It also rejects a
-  // send larger than the buffer without waiting, so a chunk never exceeds the capacity. Chunks are whole frames.
+  const auto *bytes = static_cast<const uint8_t *>(data);
+  // Most writes fit in one send, which gets the whole wait. ESP-IDF rejects a send larger than the buffer without
+  // waiting, so only that case goes on to the chunks below.
+  if (len <= MAX_SEND_CHUNK) {
+    if (xRingbufferSend(this->handle_(), data, len, ticks_to_wait))
+      return len;
+    if (len <= this->capacity_())
+      return this->send_what_fits_(bytes, len);
+  }
+
+  // ESP-IDF copies a send with interrupts off, so send at most MAX_SEND_CHUNK bytes at a time, and never more than
+  // the capacity. Chunks are whole frames.
   const size_t alignment = this->write_alignment_;
   const size_t max_chunk = std::min(MAX_SEND_CHUNK, this->capacity_()) / alignment * alignment;
   // Not even one frame fits
   if (max_chunk == 0)
     return 0;
-  const auto *bytes = static_cast<const uint8_t *>(data);
   const TickType_t start = xTaskGetTickCount();
   size_t written = 0;
   while (written < len) {
@@ -113,15 +122,18 @@ size_t RingBuffer::write_without_replacement(const void *data, size_t len, TickT
     const TickType_t elapsed = xTaskGetTickCount() - start;
     const TickType_t remaining = elapsed < ticks_to_wait ? ticks_to_wait - elapsed : 0;
     if (!xRingbufferSend(this->handle_(), bytes + written, chunk, remaining)) {
-      // Couldn't fit the chunk, write what will fit in whole frames
-      const size_t free = std::min(this->free(), chunk) / alignment * alignment;
-      if (free > 0 && xRingbufferSend(this->handle_(), bytes + written, free, 0))
-        written += free;
+      written += this->send_what_fits_(bytes + written, chunk);
       break;
     }
     written += chunk;
   }
   return written;
+}
+
+size_t RingBuffer::send_what_fits_(const uint8_t *data, size_t len) {
+  const size_t alignment = this->write_alignment_;
+  const size_t free = std::min(this->free(), len) / alignment * alignment;
+  return free > 0 && xRingbufferSend(this->handle_(), data, free, 0) ? free : 0;
 }
 
 size_t RingBuffer::available() const {

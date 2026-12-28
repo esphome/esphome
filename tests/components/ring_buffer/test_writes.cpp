@@ -29,8 +29,10 @@ TEST_F(RingBufferWrites, OversizedFullWriteReachesTheWaitPath) {
   const uint8_t data[96]{};
   EXPECT_EQ(buffer->write_without_replacement(data, sizeof(data), 20), 0);
   EXPECT_EQ(ringbuf_test::waits, std::vector<TickType_t>{20});
-  ASSERT_FALSE(ringbuf_test::sends.empty());
-  EXPECT_EQ(ringbuf_test::sends.front().length, 48);
+  // ESP-IDF rejects the whole write without waiting, so the capped send still gets the whole wait
+  ASSERT_EQ(ringbuf_test::sends.size(), 2);
+  EXPECT_EQ(ringbuf_test::sends[0].length, 96);
+  EXPECT_EQ(ringbuf_test::sends[1].length, 48);
   EXPECT_EQ(buffer->available(), 48);
 }
 
@@ -86,12 +88,17 @@ TEST_P(RingBufferFallback, SpentWaitWritesWhatFitsInWholeFrames) {
 
 INSTANTIATE_TEST_SUITE_P(Writes, RingBufferFallback,
                          ::testing::Values(
-                             // Byte writers, such as a file reader, get every free byte
-                             FallbackCase{8, 3, 10, 1, 3, {8, 3}}, FallbackCase{48, 30, 96, 1, 30, {48, 30}},
-                             FallbackCase{48, 10, 96, 1, 10, {48, 10}},
+                             // A write that fits one send waits in that send, then writes what fits
+                             FallbackCase{4096, 1000, 3000, 1, 1000, {3000, 1000}},
+                             FallbackCase{4096, 1000, 3000, 6, 996, {3000, 996}},
+                             // Byte writers, such as a file reader, get every free byte. A write larger than the
+                             // buffer is rejected at once and then sent capped at the capacity.
+                             FallbackCase{8, 3, 10, 1, 3, {10, 8, 3}}, FallbackCase{48, 30, 96, 1, 30, {96, 48, 30}},
+                             FallbackCase{48, 10, 96, 1, 10, {96, 48, 10}},
                              // Free space that is not whole frames is rounded down
-                             FallbackCase{48, 24, 96, 24, 24, {48, 24}}, FallbackCase{48, 30, 96, 24, 24, {48, 24}},
-                             FallbackCase{48, 10, 96, 24, 0, {48}}, FallbackCase{48, 10, 96, 6, 6, {48, 6}},
+                             FallbackCase{48, 24, 96, 24, 24, {96, 48, 24}},
+                             FallbackCase{48, 30, 96, 24, 24, {96, 48, 24}}, FallbackCase{48, 10, 96, 24, 0, {96, 48}},
+                             FallbackCase{48, 10, 96, 6, 6, {96, 48, 6}},
                              // 22.05 kHz 24-bit stereo, 100 ms: half the buffer freed is 1102.5 frames of 6 bytes,
                              // the write stops at 1102
                              FallbackCase{13230, 6615, 30000, 6, 6612, {3840, 3840, 2772}},
@@ -112,8 +119,11 @@ TEST_F(RingBufferWrites, NormalWriteKeepsTheFastPath) {
   const uint8_t data[]{1, 2, 3};
   EXPECT_EQ(buffer->write_without_replacement(data, sizeof(data), 20), sizeof(data));
   EXPECT_EQ(ringbuf_test::free_queries, 0);
+  EXPECT_EQ(ringbuf_test::capacity_queries, 0);
+  EXPECT_EQ(ringbuf_test::tick_queries, 0);
   EXPECT_TRUE(ringbuf_test::waits.empty());
   ASSERT_EQ(ringbuf_test::sends.size(), 1);
+  EXPECT_EQ(ringbuf_test::sends.front().ticks, 20);
 }
 
 TEST_F(RingBufferWrites, NonblockingAndEmptyWritesDoNotWait) {
@@ -178,9 +188,10 @@ INSTANTIATE_TEST_SUITE_P(Writes, RingBufferChunks,
                                            ChunkCase{8192, 10000, 24, 8184, {3840, 3840, 2320, 504}},
                                            // A buffer smaller than the cap sends at most its capacity at a time,
                                            // in whole frames
-                                           ChunkCase{8, 20, 1, 8, {8, 8}}, ChunkCase{8, 20, 6, 6, {6, 6}},
-                                           // Not even one frame fits: nothing is written, and the write returns
-                                           ChunkCase{8, 20, 24, 0, {}}));
+                                           ChunkCase{8, 20, 1, 8, {20, 8, 8}}, ChunkCase{8, 20, 6, 6, {20, 6, 6}},
+                                           // Not even one frame fits: nothing more is written, and the write
+                                           // returns
+                                           ChunkCase{8, 20, 24, 0, {20}}));
 
 TEST_F(RingBufferWrites, ChunksShareOneWaitBudget) {
   auto buffer = RingBuffer::create(8192);

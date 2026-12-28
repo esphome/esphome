@@ -67,7 +67,7 @@ class RingBuffer {
    *
    * The provided data is written to the ring buffer. If not enough space is available,
    * the function will wait up to `ticks_to_wait` FreeRTOS ticks before writing as much as possible.
-   * With partial writes enabled, the data is sent in chunks of at most MAX_SEND_CHUNK bytes (and at most the
+   * With partial writes enabled, larger data is sent in chunks of at most MAX_SEND_CHUNK bytes (and at most the
    * capacity), because ESP-IDF copies each send with interrupts off. All chunks share the one wait; once it runs
    * out, what fits of the current chunk is written. Chunks and that last write are whole frames of the size given
    * to set_write_alignment(); when not even one frame fits in the buffer, nothing is written.
@@ -133,6 +133,8 @@ class RingBuffer {
   RingbufHandle_t handle_() const { return const_cast<StaticRingbuffer_t *>(&this->structure_); }
 
   size_t capacity_() const { return xRingbufferGetMaxItemSize(this->handle_()); }
+  /// Sends what fits of the data now, in whole frames, without waiting; returns the bytes sent.
+  size_t send_what_fits_(const uint8_t *data, size_t len);
 
   StaticRingbuffer_t structure_;
   uint8_t *storage_{nullptr};
