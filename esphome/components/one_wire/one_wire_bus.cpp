@@ -35,6 +35,10 @@ bool IRAM_ATTR OneWireBus::select(uint64_t address) {
 }
 
 void OneWireBus::search() {
+  if (this->is_searching()) {
+    App.scheduler.cancel_timeout(this);
+    this->search_pass_ = SearchPass::SEARCH_PASS_NONE;
+  }
   this->devices_.clear();
 
   this->reset_search();
@@ -67,7 +71,7 @@ void OneWireBus::search_again(uint32_t now) {
   if (this->is_searching() || this->devices_.size() >= this->expected_count_ || !this->search_again_limit_.allow(now))
     return;
   this->known_count_ = this->devices_.size();
-  this->start_search_pass_(SearchPass::FIRST);
+  this->start_search_pass_(SearchPass::SEARCH_PASS_FIRST);
 }
 
 void OneWireBus::start_search_pass_(SearchPass pass) {
@@ -83,41 +87,45 @@ void OneWireBus::schedule_search_step_() {
 
 void OneWireBus::search_step_() {
   const SearchResult result = this->search_next_device_();
-  if (result == SearchResult::MORE) {
+  if (result == SearchResult::SEARCH_RESULT_MORE) {
     this->schedule_search_step_();
     return;
   }
   const size_t count = this->devices_.size();
   // search_int() also returns 0 when a transfer failed, so a short result can look complete. Search twice.
-  if (result == SearchResult::DONE && this->search_pass_ == SearchPass::FIRST && count != this->known_count_) {
+  if (result == SearchResult::SEARCH_RESULT_DONE && this->search_pass_ == SearchPass::SEARCH_PASS_FIRST &&
+      count != this->known_count_) {
     this->first_pass_count_ = count;
-    this->start_search_pass_(SearchPass::CONFIRM);
+    this->start_search_pass_(SearchPass::SEARCH_PASS_CONFIRM);
     return;
   }
-  if (result == SearchResult::FAILED || count != this->first_pass_count_)
+  if (result == SearchResult::SEARCH_RESULT_FAILED || count != this->first_pass_count_)
     this->devices_.erase(this->devices_.begin() + this->known_count_, this->devices_.end());
-  this->search_pass_ = SearchPass::NONE;
+  this->search_pass_ = SearchPass::SEARCH_PASS_NONE;
 }
 
 OneWireBus::SearchResult OneWireBus::search_next_device_() {
   if (!this->reset_())
-    return SearchResult::FAILED;
+    return SearchResult::SEARCH_RESULT_FAILED;
   this->write8(ONE_WIRE_ROM_SEARCH);
   const uint64_t address = this->search_int();
-  if (address == 0)
-    return this->search_position_ < this->devices_.size() ? SearchResult::FAILED : SearchResult::DONE;
+  if (address == 0) {
+    return this->search_position_ < this->devices_.size() ? SearchResult::SEARCH_RESULT_FAILED
+                                                          : SearchResult::SEARCH_RESULT_DONE;
+  }
   // A device that is left out would shift the ones behind it
   if (!check_address_crc(address))
-    return SearchResult::FAILED;
+    return SearchResult::SEARCH_RESULT_FAILED;
   if (this->search_position_ == this->devices_.size()) {
     this->devices_.push_back(address);
   } else if (this->devices_[this->search_position_] != address) {
     ESP_LOGW(TAG, "Search result does not match the known devices, adding none. "
                   "A restart may assign indexes to other devices");
-    return SearchResult::FAILED;
+    return SearchResult::SEARCH_RESULT_FAILED;
   }
   // Nobody waits for a device behind the last expected one
-  return ++this->search_position_ == this->expected_count_ ? SearchResult::DONE : SearchResult::MORE;
+  return ++this->search_position_ == this->expected_count_ ? SearchResult::SEARCH_RESULT_DONE
+                                                           : SearchResult::SEARCH_RESULT_MORE;
 }
 
 bool OneWireBus::skip() {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "light_color_values.h"
+#include "light_caller_id.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/string_ref.h"
 
@@ -146,6 +147,13 @@ class LightCall {
   LightCall &set_publish(bool publish);
   /// Set whether this light call should trigger a save state to recover them at startup..
   LightCall &set_save(bool save);
+#ifdef USE_LIGHT_CALLER_ID
+  /// Set the caller ID carried with the resulting light values.
+  LightCall &set_caller_id(LightCallerId caller_id) {
+    this->caller_id_ = caller_id;
+    return *this;
+  }
+#endif
 
   // Getter methods to check if values are set
   bool has_state() const { return (flags_ & FLAG_HAS_STATE) != 0; }
@@ -251,6 +259,9 @@ class LightCall {
   uint16_t flags_{FLAG_PUBLISH | FLAG_SAVE};  // Tracks which values are set
   ColorMode color_mode_;
   bool state_;
+#ifdef USE_LIGHT_CALLER_ID
+  LightCallerId caller_id_{LightCallerId::LIGHT_CALLER_ID_NONE};
+#endif
 };
 
 }  // namespace light
