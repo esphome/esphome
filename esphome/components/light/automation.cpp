@@ -121,7 +121,7 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
     }
     // Nothing to change, unless a fade leads away from the limit (a color fade at the limit goes on); a flash leads to
     // the values it restores
-    const LightColorValues &end = state->get_end_values();
+    const LightColorValues end = state->get_end_values();
     if (!state->is_transitioning() || (end.is_on() && at_limit(end.get_brightness())))
       return;
     // Hold a fade the other way where it is, as a move light.stop can end

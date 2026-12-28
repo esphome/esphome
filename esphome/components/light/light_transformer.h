@@ -37,7 +37,7 @@ class LightTransformer {
   /// Where the transformation has got to; `current` is right unless apply() writes the output itself.
   virtual LightColorValues get_reached_values(const LightColorValues &current) { return current; }
   /// Where the light is left once this ends; `remote` is right unless it restores other values.
-  virtual const LightColorValues &get_end_values(const LightColorValues &remote) const { return remote; }
+  virtual LightColorValues get_end_values(const LightColorValues &remote) const { return remote; }
 #endif
 
 #ifdef USE_LIGHT_BRIGHTNESS

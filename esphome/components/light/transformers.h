@@ -142,7 +142,7 @@ class LightFlashTransformer : public LightTransformer {
       return this->transformer_->get_reached_values(current);
     return this->begun_lightstate_restore_ ? this->get_start_values() : this->get_target_values();
   }
-  const LightColorValues &get_end_values(const LightColorValues & /*remote*/) const override {
+  LightColorValues get_end_values(const LightColorValues & /*remote*/) const override {
     return this->get_start_values();
   }
 #endif

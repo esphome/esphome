@@ -255,7 +255,7 @@ LightColorValues LightState::get_shown_values() {
   return this->transformer_->get_reached_values(this->current_values);
 }
 
-const LightColorValues &LightState::get_end_values() const {
+LightColorValues LightState::get_end_values() const {
   if (!this->is_transformer_running_())
     return this->remote_values;
   return this->transformer_->get_end_values(this->remote_values);
