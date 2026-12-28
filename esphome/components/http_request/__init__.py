@@ -412,7 +412,7 @@ async def http_request_action_to_code(
             setter = var.set_on_response_with_body_copy
         elif capture_response:
             # The body slot is compiled with USE_HTTP_REQUEST_RESPONSE, set above
-            response_args = [response, (cg.StringRef, "body"), *args]
+            response_args = [response, (cg.StringRef.const_ref(), "body"), *args]
             setter = var.set_on_response_with_body
         else:
             cg.add_define("USE_HTTP_REQUEST_ON_RESPONSE")

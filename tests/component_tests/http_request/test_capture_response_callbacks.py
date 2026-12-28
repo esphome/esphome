@@ -11,7 +11,11 @@ from tests.component_tests.helpers import (
     static_function_body,
 )
 
-VIEW_PARAM = re.compile(r"const std::remove_cvref_t<(?:esphome::)?StringRef> & body")
+VIEW_PARAM = re.compile(r"const (?:esphome::)?StringRef & body")
+# A user lambda takes the view by const reference, so assigning to body fails to compile
+LAMBDA_VIEW_PARAM = re.compile(
+    r"\[\]\([^)]*const (?:esphome::)?StringRef & body\) -> void"
+)
 COPY_PARAM = "std::string & body"
 COPY_TYPES = "std::shared_ptr<http_request::HttpContainer>, std::string &"
 
@@ -34,6 +38,7 @@ def test_capture_response_callbacks(
     sync_function_body = static_function_body(main_cpp, sync_body)
     assert "Automation<" not in sync_function_body
     assert "->trigger(" not in sync_function_body
+    assert LAMBDA_VIEW_PARAM.search(sync_function_body)
 
     # Deferring: the body arrives as a std::string made after the receive buffer is freed, and the
     # Automation keeps the only other copy

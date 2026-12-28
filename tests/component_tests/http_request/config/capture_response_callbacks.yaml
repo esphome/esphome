@@ -24,6 +24,7 @@ button:
                 format: "Sync body: %s"
                 args:
                   - body.c_str()
+            - lambda: 'ESP_LOGD("test", "Sync body: %zu bytes", body.size());'
   - platform: template
     id: deferred_body
     on_press:
