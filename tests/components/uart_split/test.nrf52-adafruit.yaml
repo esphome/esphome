@@ -1,0 +1,16 @@
+uart:
+  - id: uart_bus
+    tx_pin: P1.08
+    rx_pin: P1.09
+    baud_rate: 9600
+
+packages:
+  uart_split: !include common.yaml
+
+# Both overloads of load_settings() must resolve.
+interval:
+  - interval: 60s
+    then:
+      - lambda: |-
+          id(bus).load_settings();
+          id(bus).load_settings(false);

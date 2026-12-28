@@ -125,7 +125,7 @@ void UartSplitOutput::copy_settings() {
   this->rx_timeout_ = parent->get_rx_timeout();
 }
 
-#if defined(USE_ESP8266) || defined(USE_ESP32)
+#ifdef USE_UART_LOAD_SETTINGS
 void UartSplitOutput::load_settings(bool dump_config) {
   if (!this->load_settings_warned_) {
     this->load_settings_warned_ = true;

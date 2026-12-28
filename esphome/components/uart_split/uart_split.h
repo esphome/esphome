@@ -43,7 +43,7 @@ class UartSplitOutput final : public uart::VirtualUARTComponent<RX_BUFFER_SIZE> 
   size_t available_for_write() override;
   uart::UARTFlushResult flush() override;
   bool is_connected() override;
-#if defined(USE_ESP8266) || defined(USE_ESP32)
+#ifdef USE_UART_LOAD_SETTINGS
   using VirtualUARTComponent::load_settings;
   void load_settings(bool dump_config) override;
 #endif
@@ -54,7 +54,7 @@ class UartSplitOutput final : public uart::VirtualUARTComponent<RX_BUFFER_SIZE> 
   bool mirror_tx_{false};
   bool dropping_{false};
   bool write_drop_logged_{false};
-#if defined(USE_ESP8266) || defined(USE_ESP32)
+#ifdef USE_UART_LOAD_SETTINGS
   bool load_settings_warned_{false};
 #endif
 };
