@@ -1301,8 +1301,10 @@ void ModemComponent::press_power_key_() {
     ESP_LOGW(TAG, "Modem still not responding; holding the power key %u ms to switch it off", this->power_key_off_ms_);
     this->hold_power_key_(this->power_key_off_ms_);
     delay(POWER_KEY_OFF_WAIT_MS);  // NOLINT
-    // or during the hold and the wait after it
-    if (this->power_key_stopping_()) {
+    // A disable() during the hold or the wait after it sends no press, but still waits for the boot the hold may
+    // have started, so DISCONNECTING sends nothing to a booting modem
+    if (power_key_action_after_hold(this->power_key_stopping_()) == PowerKeyAction::POWER_KEY_ACTION_BOOT_WAIT) {
+      this->keep_quiet_(this->power_key_boot_ms_);
       return;
     }
   }

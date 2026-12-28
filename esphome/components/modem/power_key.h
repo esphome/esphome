@@ -13,6 +13,7 @@ enum class PowerKeyAction : uint8_t {
   POWER_KEY_ACTION_NONE,  // the modem is being disabled or the device is shutting down, so it stays switched off
   POWER_KEY_ACTION_PRESS,
   POWER_KEY_ACTION_HOLD_THEN_PRESS,  // switch a hung modem off first
+  POWER_KEY_ACTION_BOOT_WAIT,        // no press, but wait for the boot a hold may have started
 };
 
 /// The number of the next press, 1 to POWER_KEY_OFF_EVERY, after `presses` presses in a row without an answer
@@ -25,6 +26,12 @@ constexpr PowerKeyAction power_key_action(uint8_t press, bool stopping) {
     return PowerKeyAction::POWER_KEY_ACTION_NONE;
   return press == POWER_KEY_OFF_EVERY ? PowerKeyAction::POWER_KEY_ACTION_HOLD_THEN_PRESS
                                       : PowerKeyAction::POWER_KEY_ACTION_PRESS;
+}
+
+/// What follows the hold: the press, or once `stopping` is set, only the boot wait, since the hold also switches on
+/// a modem that was off
+constexpr PowerKeyAction power_key_action_after_hold(bool stopping) {
+  return stopping ? PowerKeyAction::POWER_KEY_ACTION_BOOT_WAIT : PowerKeyAction::POWER_KEY_ACTION_PRESS;
 }
 
 }  // namespace esphome::modem

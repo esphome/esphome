@@ -41,4 +41,10 @@ TEST(ModemPowerKey, NoHoldAfterADisableDuringTheFourthPass) {
   EXPECT_EQ(power_key_action(POWER_KEY_OFF_EVERY, true), PowerKeyAction::POWER_KEY_ACTION_NONE);
 }
 
+TEST(ModemPowerKey, BootWaitAfterADisableDuringTheHold) {
+  // The hold switches on a modem that was off, so a disable() during it waits for the boot instead of pressing
+  EXPECT_EQ(power_key_action_after_hold(false), PowerKeyAction::POWER_KEY_ACTION_PRESS);
+  EXPECT_EQ(power_key_action_after_hold(true), PowerKeyAction::POWER_KEY_ACTION_BOOT_WAIT);
+}
+
 }  // namespace esphome::modem::testing
