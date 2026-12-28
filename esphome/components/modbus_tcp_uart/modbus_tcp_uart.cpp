@@ -89,7 +89,7 @@ void ModbusTcpUart::write_array(const uint8_t *data, size_t len) {
   if (len == 0) {
     return;
   }
-  this->debug_tx_(data, len);
+  this->debug_bytes_(uart::UART_DIRECTION_TX, data, len);
   // The new request is still buffered, so this write answers the previous one.
   if (this->server_ && this->available() != 0) {
     note(this->drop_log_, LOG_STR("Reply to the previous request, dropped"));
