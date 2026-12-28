@@ -1,7 +1,11 @@
 substitutions:
   dout_pin: GPIO16
+  task_stack_in_psram: "true"
 
 packages:
   i2s_audio: !include ../../test_build_components/common/i2s_audio/esp32-s3-idf.yaml
+
+psram:
+  mode: octal
 
 <<: !include common.yaml

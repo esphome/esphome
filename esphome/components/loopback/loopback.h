@@ -5,6 +5,7 @@
 #include "esphome/components/microphone/microphone.h"
 #include "esphome/components/speaker/speaker.h"
 #include "esphome/core/component.h"
+#include "esphome/core/static_task.h"
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
@@ -62,6 +63,7 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   float get_volume() override { return this->output_->get_volume(); }
   void set_mute_state(bool mute) override { this->output_->set_mute_state(mute); }
   bool get_mute_state() override { return this->output_->get_mute_state(); }
+  void set_task_stack_in_psram(bool task_stack_in_psram) { this->task_stack_in_psram_ = task_stack_in_psram; }
 
  protected:
   bool has_unplayed_audio() const override { return !this->output_->is_played_out() && !this->output_->is_stopped(); }
@@ -88,6 +90,7 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   const uint32_t rate_;
   RAMUniquePtr<uint8_t[]> ring_;
   Mutex mutex_;
+  StaticTask microphone_task_;
   QueueHandle_t played_queue_{};
   uint32_t committed_{};
   uint32_t played_{};
@@ -95,6 +98,7 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   uint8_t width_{};
   uint8_t channels_{};
   bool rate_matches_{};
+  bool task_stack_in_psram_{};
   std::atomic<uint8_t> audible_{1};
   std::atomic<uint32_t> lost_{};
   uint32_t partial_writes_{};

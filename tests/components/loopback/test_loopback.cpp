@@ -3,20 +3,26 @@
 
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
+#include "esphome/core/static_task.h"
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 
 // The test drives the microphone clock one block at a time.
 #define USE_ESP32
-#define pdPASS pdTRUE
 // NOLINTBEGIN(readability-identifier-naming) - These stubs must match the FreeRTOS API.
 static TickType_t xTaskGetTickCount() {
   static TickType_t ticks;
   return ticks++;
 }
 static void vQueueDelete(QueueHandle_t queue) { delete queue; }
-static BaseType_t xTaskCreate(void (*)(void *), const char *, unsigned, void *, unsigned, void *) { return pdPASS; }
 // NOLINTEND(readability-identifier-naming)
+// The header skipped its body, because USE_ESP32 was not yet defined. The test needs no task.
+namespace esphome {
+class StaticTask {
+ public:
+  bool create(void (*)(void *), const char *, uint32_t, void *, unsigned, bool) { return true; }
+};
+}  // namespace esphome
 // NOLINTNEXTLINE(bugprone-suspicious-include): exercise production code with the host FreeRTOS double.
 #include "esphome/components/loopback/loopback.cpp"
 

@@ -1,5 +1,5 @@
 import esphome.codegen as cg
-from esphome.components import audio, microphone, speaker
+from esphome.components import audio, microphone, psram, speaker
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BITS_PER_SAMPLE,
@@ -8,6 +8,7 @@ from esphome.const import (
     CONF_NUM_CHANNELS,
     CONF_OUTPUT_SPEAKER,
     CONF_SAMPLE_RATE,
+    CONF_TASK_STACK_IN_PSRAM,
     PLATFORM_ESP32,
 )
 from esphome.core.entity_helpers import inherit_property_from
@@ -46,6 +47,7 @@ CONFIG_SCHEMA = cv.All(
                     cv.Required(CONF_ID): cv.declare_id(LoopbackMicrophone),
                 }
             ),
+            cv.Optional(CONF_TASK_STACK_IN_PSRAM): psram.validate_task_stack_in_psram,
         }
     ).extend(cv.COMPONENT_SCHEMA),
     cv.only_on([PLATFORM_ESP32]),
@@ -83,3 +85,6 @@ async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID], output, mic, config[CONF_SAMPLE_RATE])
     await cg.register_component(var, config)
     await speaker.register_speaker(var, config)
+    if config.get(CONF_TASK_STACK_IN_PSRAM):
+        cg.add(var.set_task_stack_in_psram(True))
+        psram.request_external_task_stack()

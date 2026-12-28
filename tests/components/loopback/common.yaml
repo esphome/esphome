@@ -11,6 +11,7 @@ speaker:
     id: loopback_speaker_id
     output_speaker: loopback_i2s_speaker_id
     sample_rate: 48000
+    task_stack_in_psram: ${task_stack_in_psram}
     microphone:
       id: loopback_microphone_id
   # A passthrough resampler output sets its width at runtime.

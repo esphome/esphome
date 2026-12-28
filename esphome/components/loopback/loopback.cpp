@@ -23,7 +23,7 @@ void LoopbackSpeaker::setup() {
     this->audio_output_callback_(frames, end_us);
   });
   if (!this->ring_ || !this->played_queue_ ||
-      xTaskCreate(microphone_task, "loopback_mic", 8192, this, 3, nullptr) != pdPASS) {
+      !this->microphone_task_.create(microphone_task, "loopback_mic", 8192, this, 3, this->task_stack_in_psram_)) {
     ESP_LOGE(TAG, "Cannot start playback reference");
     this->status_set_error();
     // Audio still passes through. Nothing would drain the queue, so stop filling it.
