@@ -25,9 +25,10 @@ std::array<uint8_t, MIC_SIZE> encrypt(const Key &key, const Nonce &nonce, std::s
   return mic;
 }
 
-Frame::Frame(uint8_t control, uint32_t source, uint32_t destination, size_t offset, std::span<const uint8_t> payload)
-    : data_{control, 0, VERSION_AND_HOPS} {
-  payload = payload.first(std::min(payload.size(), MAX_SIZE - offset));
+Frame::Frame(uint8_t control, uint32_t source, uint32_t destination, size_t offset, std::span<const uint8_t> payload) {
+  if (payload.size() > MAX_SIZE - offset)
+    return;
+  this->data_ = {control, 0, VERSION_AND_HOPS};
   this->size_ = offset + payload.size();
   put_be24(put_be24(&this->data_[3], source), destination);
   std::ranges::copy(payload, &this->data_[offset]);
@@ -43,6 +44,8 @@ Frame Frame::acknowledgement(const Frame &frame) {
 Frame Frame::encrypted(uint32_t source, uint32_t destination, Content content, std::span<const uint8_t> payload,
                        uint32_t counter, const Key &network_key) {
   Frame frame(SECURITY_4_BYTE_MIC | static_cast<uint8_t>(content), source, destination, SECURED_HEADER_SIZE, payload);
+  if (frame.size_ == 0)
+    return frame;
   put_be32(&frame.data_[COUNTER_OFFSET], counter);
   const auto data = std::span(frame.data_).first(frame.size_).subspan(SECURED_HEADER_SIZE);
   std::ranges::copy(encrypt(network_key, frame.nonce_(), data), &frame.data_[MIC_OFFSET]);

@@ -8,7 +8,7 @@
 
 namespace esphome::homematicip::testing {
 
-// Scrambled, encrypted and made up with another implementation: a press of button 1 with the counter 1800000000
+// Made up and encrypted with Python cryptography: a press of button 1 with the counter 1800000000
 TEST(HomematicIPFrame, DecryptsAKnownFrame) {
   const Bytes packet{0x66, 0x42, 0x90, 0x09, 0xA6, 0xA3, 0x6D, 0x7D, 0x0F, 0x80, 0x15,
                      0x23, 0xFF, 0x22, 0x00, 0x91, 0x15, 0x6C, 0x72, 0xF5, 0xF1};
@@ -106,16 +106,26 @@ TEST(HomematicIPFrame, NoFrameHasNothingInIt) {
   EXPECT_FALSE(empty.decrypt(NETWORK_KEY));
 }
 
-TEST(HomematicIPFrame, CutsOffWhatDoesNotFit) {
-  Bytes payload(100);
+TEST(HomematicIPFrame, RefusesAPayloadThatDoesNotFit) {
+  Bytes payload(52);
   std::iota(payload.begin(), payload.end(), 0);
+  const auto make_plain = [&payload] {
+    return to_packet(Frame::plain(DEVICE, ACCESS_POINT, Content::CONTENT_APPLICATION, payload));
+  };
+  const auto make_encrypted = [&payload] {
+    return to_packet(Frame::encrypted(DEVICE, ACCESS_POINT, Content::CONTENT_APPLICATION, payload, 1, NETWORK_KEY));
+  };
   Frame frame;
-  ASSERT_TRUE(frame.decode(to_packet(Frame::plain(DEVICE, ACCESS_POINT, Content::CONTENT_APPLICATION, payload))));
-  EXPECT_TRUE(std::ranges::equal(frame.payload(), std::span(payload).first(52)));
-  ASSERT_TRUE(frame.decode(
-      to_packet(Frame::encrypted(DEVICE, ACCESS_POINT, Content::CONTENT_APPLICATION, payload, 1, NETWORK_KEY))));
+  ASSERT_TRUE(frame.decode(make_plain()));
+  EXPECT_TRUE(std::ranges::equal(frame.payload(), payload));
+  payload.resize(53);
+  EXPECT_TRUE(make_plain().empty());
+  payload.resize(45);
+  EXPECT_TRUE(make_encrypted().empty());
+  payload.resize(44);
+  ASSERT_TRUE(frame.decode(make_encrypted()));
   ASSERT_TRUE(frame.decrypt(NETWORK_KEY));
-  EXPECT_TRUE(std::ranges::equal(frame.payload(), std::span(payload).first(44)));
+  EXPECT_TRUE(std::ranges::equal(frame.payload(), payload));
 }
 
 // As recorded, except for the sequence numbers, from a light switch, a shutter, a thermostat, a window contact and a
@@ -222,7 +232,7 @@ TEST(HomematicIPPairing, ReadsARequest) {
   EXPECT_FALSE(is_request(make_plain(Content::CONTENT_NETWORK_MANAGEMENT)));
 }
 
-// Encrypted with another implementation. A recorded one would give away the network key.
+// Encrypted with Python cryptography. A recorded one would give away the network key.
 TEST(HomematicIPPairing, GivesTheNetworkKeyToADevice) {
   const Bytes payload = make_request();
   const Frame frame = Frame::plain(DEVICE, ACCESS_POINT, Content::CONTENT_NETWORK_MANAGEMENT, payload);
