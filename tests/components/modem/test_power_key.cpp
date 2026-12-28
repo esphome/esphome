@@ -12,7 +12,7 @@ static std::vector<bool> holds_for(int presses) {
   uint8_t press = 0;
   for (int i = 0; i < presses; i++) {
     press = next_power_key_press(press);
-    holds.push_back(power_key_hold_before(press));
+    holds.push_back(power_key_action(press, false) == PowerKeyAction::POWER_KEY_ACTION_HOLD_THEN_PRESS);
   }
   return holds;
 }
@@ -26,6 +26,19 @@ TEST(ModemPowerKey, CountStartsOverAfterTheHold) {
   EXPECT_EQ(next_power_key_press(0), 1);
   EXPECT_EQ(next_power_key_press(3), 4);
   EXPECT_EQ(next_power_key_press(4), 1);
+}
+
+TEST(ModemPowerKey, NoPressAfterADisableDuringASilentPass) {
+  // disable() during passes 1 to 3 leaves a switched-off modem off
+  for (uint8_t press = 1; press < POWER_KEY_OFF_EVERY; press++) {
+    EXPECT_EQ(power_key_action(press, false), PowerKeyAction::POWER_KEY_ACTION_PRESS);
+    EXPECT_EQ(power_key_action(press, true), PowerKeyAction::POWER_KEY_ACTION_NONE);
+  }
+}
+
+TEST(ModemPowerKey, NoHoldAfterADisableDuringTheFourthPass) {
+  EXPECT_EQ(power_key_action(POWER_KEY_OFF_EVERY, false), PowerKeyAction::POWER_KEY_ACTION_HOLD_THEN_PRESS);
+  EXPECT_EQ(power_key_action(POWER_KEY_OFF_EVERY, true), PowerKeyAction::POWER_KEY_ACTION_NONE);
 }
 
 }  // namespace esphome::modem::testing

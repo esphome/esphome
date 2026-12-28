@@ -9,10 +9,22 @@ namespace esphome::modem {
 // off a hung modem comes after that pass has failed too, before the 4th press in a row without an answer
 static constexpr uint8_t POWER_KEY_OFF_EVERY = 4;
 
+enum class PowerKeyAction : uint8_t {
+  POWER_KEY_ACTION_NONE,  // the modem is being disabled or the device is shutting down, so it stays switched off
+  POWER_KEY_ACTION_PRESS,
+  POWER_KEY_ACTION_HOLD_THEN_PRESS,  // switch a hung modem off first
+};
+
 /// The number of the next press, 1 to POWER_KEY_OFF_EVERY, after `presses` presses in a row without an answer
 constexpr uint8_t next_power_key_press(uint8_t presses) { return presses % POWER_KEY_OFF_EVERY + 1; }
 
-/// Whether the press numbered `press` is preceded by the hold that switches the modem off
-constexpr bool power_key_hold_before(uint8_t press) { return press == POWER_KEY_OFF_EVERY; }
+/// What a probe pass that found the modem silent does with the key for the press numbered `press`; `stopping` is set
+/// once the modem is to be disabled or the device is shutting down
+constexpr PowerKeyAction power_key_action(uint8_t press, bool stopping) {
+  if (stopping)
+    return PowerKeyAction::POWER_KEY_ACTION_NONE;
+  return press == POWER_KEY_OFF_EVERY ? PowerKeyAction::POWER_KEY_ACTION_HOLD_THEN_PRESS
+                                      : PowerKeyAction::POWER_KEY_ACTION_PRESS;
+}
 
 }  // namespace esphome::modem

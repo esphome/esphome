@@ -247,6 +247,8 @@ class ModemComponent : public Component {
   }
 #ifdef USE_MODEM_POWER_KEY
   void hold_power_key_(uint32_t ms);
+  /// The modem is to be disabled or the device is shutting down, so the key is not pressed
+  bool power_key_stopping_() const;
   /// Press the key to switch the modem on, after a hold that switches it off every POWER_KEY_OFF_EVERY presses
   void press_power_key_();
 #endif

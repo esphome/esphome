@@ -1283,14 +1283,28 @@ void ModemComponent::hold_power_key_(uint32_t ms) {
   this->power_key_pin_->digital_write(false);
 }
 
+bool ModemComponent::power_key_stopping_() const {
+  return this->target_state_.load() == ModemState::MODEM_STATE_DISABLED || this->shutting_down_.load();
+}
+
 void ModemComponent::press_power_key_() {
   // A press that switches a modem on is shorter than the hold that switches it off, so it cannot switch off a modem
   // that is only slow to boot
-  this->power_key_presses_ = next_power_key_press(this->power_key_presses_);
-  if (power_key_hold_before(this->power_key_presses_)) {
+  const uint8_t press = next_power_key_press(this->power_key_presses_);
+  const PowerKeyAction action = power_key_action(press, this->power_key_stopping_());
+  // A disable() during the probe pass leaves a switched-off modem off; DISCONNECTING handles the rest
+  if (action == PowerKeyAction::POWER_KEY_ACTION_NONE) {
+    return;
+  }
+  this->power_key_presses_ = press;
+  if (action == PowerKeyAction::POWER_KEY_ACTION_HOLD_THEN_PRESS) {
     ESP_LOGW(TAG, "Modem still not responding; holding the power key %u ms to switch it off", this->power_key_off_ms_);
     this->hold_power_key_(this->power_key_off_ms_);
     delay(POWER_KEY_OFF_WAIT_MS);  // NOLINT
+    // or during the hold and the wait after it
+    if (this->power_key_stopping_()) {
+      return;
+    }
   }
   ESP_LOGI(TAG, "Pressing the power key (%u ms); waiting %u ms for the modem to boot", this->power_key_on_ms_,
            this->power_key_boot_ms_);
