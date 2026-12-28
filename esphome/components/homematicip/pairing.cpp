@@ -18,6 +18,14 @@ static constexpr size_t REQUEST_TYPE = 15;
 static constexpr size_t REQUEST_NONCE = 24;
 static constexpr size_t REQUEST_KEY_PART = 32;
 static constexpr size_t REQUEST_SIZE = 40;
+// And of an accept
+static constexpr size_t ACCEPT_NONCE = 2;
+static constexpr size_t ACCEPT_INNER_MIC = 6;
+static constexpr size_t ACCEPT_OWN_PART = 10;
+static constexpr size_t ACCEPT_KEY = 18;
+static constexpr size_t ACCEPT_ADDRESS = 34;
+static constexpr size_t ACCEPT_OUTER_MIC = 41;
+static_assert(ACCEPT_OUTER_MIC + MIC_SIZE == std::tuple_size_v<PairingAccept>);
 
 optional<Label> Label::parse(const std::string &code) {
   // 4 characters, "SG", 24 hexadecimal digits, "DLK", 32 hexadecimal digits
@@ -34,7 +42,7 @@ optional<PairingRequest> PairingRequest::parse(const Frame &frame) {
   if (frame.is_encrypted() || frame.content() != Content::CONTENT_NETWORK_MANAGEMENT || payload.size() < REQUEST_SIZE ||
       payload[0] != PAIRING_REQUEST)
     return {};
-  return PairingRequest{.sgtin = payload.subspan<REQUEST_SGTIN, 12>(),
+  return PairingRequest{.sgtin = payload.subspan<REQUEST_SGTIN, std::tuple_size_v<Sgtin>>(),
                         .type = encode_value<uint32_t>(&payload[REQUEST_TYPE]),
                         .nonce = payload.subspan<REQUEST_NONCE, 4>(),
                         .key_part = payload.subspan<REQUEST_KEY_PART, 8>()};
@@ -53,9 +61,9 @@ PairingAccept make_pairing_accept(const Label &label, const PairingRequest &requ
   PairingAccept accept;  // Filled below, as an initial value would take up RAM on the ESP8266
   accept[0] = PAIRING_ACCEPT;
   accept[1] = VIA_LABEL_KEY;
-  const auto nonce = std::span(accept).subspan<2, 4>();
-  const auto own_part = std::span(accept).subspan<10, 8>();
-  const auto key = std::span(accept).subspan<18, 16>();
+  const auto nonce = std::span(accept).subspan<ACCEPT_NONCE, 4>();
+  const auto own_part = std::span(accept).subspan<ACCEPT_OWN_PART, 8>();
+  const auto key = std::span(accept).subspan<ACCEPT_KEY, 16>();
   memcpy(nonce.data(), random.data(), 4);
   memcpy(own_part.data(), &random[4], 8);
   memcpy(key.data(), network_key.data(), 16);
@@ -63,9 +71,10 @@ PairingAccept make_pairing_accept(const Label &label, const PairingRequest &requ
   Key one_time_key;
   memcpy(&one_time_key[0], request.key_part.data(), 8);
   memcpy(&one_time_key[8], own_part.data(), 8);
-  memcpy(&accept[6], encrypt(one_time_key, pairing_nonce(label.sgtin, request.nonce), key).data(), 4);
-  put_be32(put_be24(&accept[34], address), counter);
-  memcpy(&accept[41], encrypt(label.key, pairing_nonce(label.sgtin, nonce), key).data(), 4);
+  memcpy(&accept[ACCEPT_INNER_MIC], encrypt(one_time_key, pairing_nonce(label.sgtin, request.nonce), key).data(),
+         MIC_SIZE);
+  put_be32(put_be24(&accept[ACCEPT_ADDRESS], address), counter);
+  memcpy(&accept[ACCEPT_OUTER_MIC], encrypt(label.key, pairing_nonce(label.sgtin, nonce), key).data(), MIC_SIZE);
   return accept;
 }
 

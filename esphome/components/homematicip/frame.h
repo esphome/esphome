@@ -71,6 +71,7 @@ class Frame {
   static constexpr uint8_t FLAG_ACKNOWLEDGES = 0x01;
 
   Frame(uint8_t control, uint32_t source, uint32_t destination, size_t offset, std::span<const uint8_t> payload);
+  size_t header_size_() const { return this->is_encrypted() ? SECURED_HEADER_SIZE : HEADER_SIZE; }
   uint32_t address_(size_t offset) const {
     return encode_uint24(this->data_[offset], this->data_[offset + 1], this->data_[offset + 2]);
   }
@@ -80,6 +81,7 @@ class Frame {
 };
 
 /// Encrypts data in place and returns the integrity code. Never use a nonce twice with the same key.
-std::array<uint8_t, MIC_SIZE> encrypt(const Key &key, std::span<const uint8_t, 13> nonce, std::span<uint8_t> data);
+std::array<uint8_t, MIC_SIZE> encrypt(const Key &key, std::span<const uint8_t, std::tuple_size_v<Nonce>> nonce,
+                                      std::span<uint8_t> data);
 
 }  // namespace esphome::homematicip
