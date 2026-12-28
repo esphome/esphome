@@ -9,6 +9,8 @@
 #include "esphome/components/network/util.h"
 
 #ifdef USE_OTA_DELTA
+#include "esphome/components/ota/ota_backend.h"
+
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
 #endif
@@ -224,8 +226,13 @@ void HttpRequestUpdate::update_task(void *params) {
             // Null when missing or not an array; a named local, so the loop does not iterate a temporary
             JsonArray deltas = ota[ESPHOME_F("delta")].as<JsonArray>();
             if (!deltas.isNull()) {
+              // Held while the running app is read: a partition table update unloads the partition descriptors,
+              // and after an aborted one the running partition is unknown until reboot
+              ota::UpdateLock lock;
+              const esp_partition_t *running_part = lock.try_acquire() ? esp_ota_get_running_partition() : nullptr;
               uint8_t running[32];
-              esp_err_t err = esp_partition_get_sha256(esp_ota_get_running_partition(), running);
+              esp_err_t err =
+                  running_part == nullptr ? ESP_ERR_INVALID_STATE : esp_partition_get_sha256(running_part, running);
               if (err != ESP_OK) {
                 ESP_LOGW(TAG, "Delta patches skipped: cannot read the running firmware's hash (%s)",
                          esp_err_to_name(err));

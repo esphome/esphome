@@ -27,6 +27,9 @@ OTAResponseTypes IDFOTABackend::begin(size_t image_size, ota::OTAType ota_type) 
   // delta_base_ is set only for a delta update; the backend is made new for each update
   if (ota_type == ota::OTA_TYPE_UPDATE_APP_DELTA) {
     this->delta_base_ = esp_ota_get_running_partition();
+    // Null after an aborted partition table update in this boot: refuse, so the sender falls back to the full image
+    if (this->delta_base_ == nullptr)
+      return OTA_RESPONSE_ERROR_DELTA_PATCH;
     ota_type = ota::OTA_TYPE_UPDATE_APP;
   }
 #endif
