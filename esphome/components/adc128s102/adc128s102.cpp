@@ -16,16 +16,17 @@ void ADC128S102::dump_config() {
 }
 
 uint16_t ADC128S102::read_data(uint8_t channel) {
-  uint8_t control = channel << 3;
+  const uint8_t control = channel << 3;
+  // Each 16-clock frame returns the conversion of the channel selected in the previous frame,
+  // so select the channel in the first frame and read its result in the second.
+  // Word aligned so ESP-IDF DMA uses the buffer in place.
+  alignas(4) uint8_t buffer[4] = {control, 0x00, control, 0x00};
 
   this->enable();
-  uint8_t adc_primary_byte = this->transfer_byte(control);
-  uint8_t adc_secondary_byte = this->transfer_byte(0x00);
+  this->transfer_array(buffer, sizeof(buffer));
   this->disable();
 
-  uint16_t digital_value = encode_uint16(adc_primary_byte, adc_secondary_byte);
-
-  return digital_value;
+  return encode_uint16(buffer[2], buffer[3]);
 }
 
 }  // namespace esphome::adc128s102
