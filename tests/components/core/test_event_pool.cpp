@@ -90,6 +90,8 @@ TYPED_TEST(EventPool, ReusesEveryObjectAcrossThreads) {
       PoolItem *item = handed_over.pop();
       pool.release(item);
       released += item != nullptr;
+      if (item == nullptr)
+        std::this_thread::yield();
     }
   });
   std::set<PoolItem *> seen;
@@ -98,6 +100,8 @@ TYPED_TEST(EventPool, ReusesEveryObjectAcrossThreads) {
     PoolItem *item = pool.allocate();
     allocated += handed_over.push(item);
     seen.insert(item);
+    if (item == nullptr)
+      std::this_thread::yield();
   }
   consumer.join();
   EXPECT_EQ(released, CYCLES);
