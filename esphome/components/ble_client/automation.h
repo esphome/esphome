@@ -327,13 +327,19 @@ template<typename... Ts> class BLEClientConnectAction final : public Action<Ts..
     ble_client_ = ble_client;
   }
   void on_gattc_event(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if, esp_ble_gattc_cb_param_t *param) override {
-    if (event == ESP_GATTC_SEARCH_CMPL_EVT && this->num_running_ != 0)
+    if (this->num_running_ == 0)
+      return;
+    if (event == ESP_GATTC_SEARCH_CMPL_EVT) {
       this->parent()->run_later([this]() { this->play_next_tuple_(this->var_); });
+    } else if (event == ESP_GATTC_DISCONNECT_EVT && this->node_state == espbt::ClientState::DISCONNECTING) {
+      // In any other state the event belongs to the previous link
+      this->stop_complex();
+    }
   }
 
-  // Stop on the state, not on an event: one can belong to the previous link, and some failures send none.
+  // Some failures send no event. INIT (Bluetooth disabled), DISCONNECTING and IDLE all mean no attempt is running.
   void loop() override {
-    if (this->num_running_ != 0 && this->node_state == espbt::ClientState::IDLE)
+    if (this->num_running_ != 0 && this->node_state <= espbt::ClientState::IDLE)
       this->stop_complex();
   }
 
