@@ -1,6 +1,8 @@
 """Tests for checking the formats a pipeline's media sources advertise against its speaker."""
 
+from collections.abc import Callable
 from pathlib import Path
+import re
 
 import pytest
 
@@ -159,23 +161,54 @@ def test_formats_set_for_a_fixed_rate_speaker_accepted(tmp_path: Path) -> None:
 _SPDIF = "    spdif_mode: true\n    use_apll: true\n    channel: stereo\n    sample_rate: 48000"
 
 
+_CHANNELS_HINT = (
+    "'channels' lists the channel counts sendspin may send; set it to the ones the speaker "
+    "supports, for example 'channels: [2]'."
+)
+
+
 @pytest.mark.parametrize(
     ("channels", "accepted"),
     [
         pytest.param("[1]", False, id="mono"),
-        pytest.param("[2, 1]", False, id="default"),
+        pytest.param("[2, 1]", False, id="stereo_and_mono"),
         pytest.param("[2]", True, id="stereo"),
     ],
 )
 def test_channels_checked_against_the_speaker(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], channels: str, accepted: bool
 ) -> None:
-    """An SPDIF speaker plays only stereo, so a source that may send mono is rejected."""
+    """An SPDIF speaker plays only stereo, so a source set to send mono is rejected with the hint."""
     _write_config(
         tmp_path, "esp32s2", _SPDIF, f"{_formats(48000, 16)}\n    channels: {channels}"
     )
 
     assert (read_config({}) is not None) is accepted
-    assert (
-        "media source sendspin_source (1-channel format)" in capsys.readouterr().out
-    ) is not accepted
+    out = capsys.readouterr().out
+    assert ("media source sendspin_source (1-channel format)" in out) is not accepted
+    assert (_CHANNELS_HINT in out) is not accepted
+
+
+_CHANNELS_RE = re.compile(r"\.channels = (\d+),")
+
+
+@pytest.mark.parametrize(
+    ("variant", "speaker_options", "expected"),
+    [
+        pytest.param("esp32s2", _SPDIF, {2}, id="stereo_only_spdif"),
+        pytest.param("esp32s3", "", {1, 2}, id="primary_stereo_and_mono"),
+    ],
+)
+def test_default_channels_fit_the_speaker(
+    tmp_path: Path,
+    generate_main: Callable[[str | Path], str],
+    variant: str,
+    speaker_options: str,
+    expected: set[int],
+) -> None:
+    """Without 'channels', sendspin advertises the default counts its speaker supports."""
+    _write_config(tmp_path, variant, speaker_options, _formats(48000, 16))
+
+    main_cpp = generate_main(tmp_path / "test.yaml")
+
+    assert set(map(int, _CHANNELS_RE.findall(main_cpp))) == expected

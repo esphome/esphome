@@ -121,6 +121,8 @@ CODECS = {
 
 # Opus only supports 48 kHz audio, so it is left out of the default list at other rates.
 DEFAULT_CODECS = [CODEC_FLAC, CODEC_OPUS, CODEC_PCM]
+# A speaker_source media player removes the counts its speaker cannot play from this default
+DEFAULT_CHANNELS = [2, 1]
 OPUS_SAMPLE_RATE = 48000
 
 # The source role's limits, matching SourceRoleConfig in sendspin-cpp.

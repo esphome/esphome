@@ -19,6 +19,7 @@ from esphome.const import (
     CONF_SPEAKER,
     CONF_VOLUME,
 )
+from esphome.core import ID
 from esphome.types import ConfigType
 
 AUTO_LOAD = ["audio"]
@@ -79,6 +80,25 @@ def _check_source(
         raise cv.Invalid(f"{exc.msg.rstrip('.')}. {hint}") from exc
 
 
+def _fit_default_channels(
+    config: ConfigType, source: ID, advertised: media_source.AdvertisedFormats
+) -> list[int]:
+    """Return the source's default channel counts that the pipeline's speaker supports."""
+    supported = []
+    for channels in advertised.channels:
+        try:
+            _check_source(config, f"media source {source}", None, channels=channels)
+        except cv.Invalid:
+            continue
+        supported.append(channels)
+    if not supported:
+        raise cv.Invalid(
+            f"The speaker supports none of the default channel counts {advertised.channels} of "
+            f"media source {source}. {advertised.channels_hint or ''}".rstrip()
+        )
+    return supported
+
+
 def _validate_source_formats(config: ConfigType) -> ConfigType:
     """Check the formats and channel counts each source may send against the pipeline's speaker."""
     for source in config[CONF_SOURCES]:
@@ -92,6 +112,9 @@ def _validate_source_formats(config: ConfigType) -> ConfigType:
                 bits_per_sample=bits_per_sample,
                 sample_rate=sample_rate,
             )
+        if advertised.fit_channels:
+            advertised.channels[:] = _fit_default_channels(config, source, advertised)
+            continue
         for channels in advertised.channels:
             _check_source(
                 config,

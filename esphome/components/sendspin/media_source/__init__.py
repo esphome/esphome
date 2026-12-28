@@ -25,6 +25,7 @@ from .. import (
     CONF_FORMATS,
     CONF_INITIAL_STATIC_DELAY,
     CONF_SENDSPIN_ID,
+    DEFAULT_CHANNELS,
     DEFAULT_CODECS,
     MEMORY_LOCATIONS,
     OPUS_SAMPLE_RATE,
@@ -93,6 +94,9 @@ def _migrate_formats(config: ConfigType) -> ConfigType:
             }
         ]
 
+    if fit_channels := CONF_CHANNELS not in config:
+        config[CONF_CHANNELS] = list(DEFAULT_CHANNELS)
+
     formats = config[CONF_FORMATS]
     if len({(f[CONF_SAMPLE_RATE], f[CONF_BITS_PER_SAMPLE]) for f in formats}) != len(
         formats
@@ -102,9 +106,11 @@ def _migrate_formats(config: ConfigType) -> ConfigType:
         config[CONF_ID],
         media_source.AdvertisedFormats(
             formats=[(f[CONF_SAMPLE_RATE], f[CONF_BITS_PER_SAMPLE]) for f in formats],
+            # The same list as the player config, so a speaker_source fitting the default narrows both
             channels=config[CONF_CHANNELS],
             hint=_DEFAULT_FORMATS_HINT if default_rate else None,
             channels_hint=_CHANNELS_HINT,
+            fit_channels=fit_channels,
         ),
     )
     return config
@@ -186,7 +192,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_CODECS): cv.All(
                 cv.ensure_list(cv.enum(CODECS, lower=True)), cv.Length(min=1)
             ),
-            cv.Optional(CONF_CHANNELS, default=[2, 1]): cv.All(
+            # Without it, DEFAULT_CHANNELS less the counts the speaker_source speaker cannot play
+            cv.Optional(CONF_CHANNELS): cv.All(
                 cv.ensure_list(cv.one_of(1, 2, int=True)),
                 cv.Length(min=1),
                 cv.Unique(),

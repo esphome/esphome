@@ -30,6 +30,10 @@ class AdvertisedFormats:
     hint: str | None = None
     # Added to the error when a channel count does not fit the speaker
     channels_hint: str | None = None
+    # The user did not set the channel counts: the media player removes the ones its speaker does not
+    # support from ``channels`` in place instead of refusing them, so the source's own reference to
+    # that list holds the result in to_code
+    fit_channels: bool = False
 
 
 @dataclass
