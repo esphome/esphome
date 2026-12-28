@@ -240,6 +240,8 @@ void ZigbeeLight::apply_color_() {
   if (this->x_ < 0xFFFF && this->y_ < 0xFFFF) {
     float r, g, b;
     if (xy_to_rgb(this->x_, this->y_, r, g, b)) {
+      if (this->light_state_->get_reported_values().get_color_mode() != light::ColorMode::RGB)
+        this->next_call_.set_color_brightness(1.0f);
       this->next_call_.set_rgb(r, g, b);
       this->next_call_.set_color_mode_if_supported(light::ColorMode::RGB);
       this->schedule_call_();
