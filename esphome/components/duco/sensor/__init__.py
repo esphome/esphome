@@ -18,6 +18,7 @@ from esphome.const import (
 from esphome.types import ConfigType
 
 from .. import (
+    BOX_NODE,
     CONF_DUCO_ID,
     DUCO_COMPONENT_SCHEMA,
     DucoDevice,
@@ -33,6 +34,7 @@ UNIT_DAYS = "d"
 CONF_BYPASS = "bypass"
 CONF_FILTER_REMAINING = "filter_remaining"
 CONF_FLOW_LEVEL = "flow_level"
+CONF_FLOW_LEVEL_REQUEST = "flow_level_request"
 CONF_TEMPERATURE_EHA = "temperature_eha"
 CONF_TEMPERATURE_ETA = "temperature_eta"
 CONF_TEMPERATURE_ODA = "temperature_oda"
@@ -42,8 +44,6 @@ CONF_TIME_REMAINING = "time_remaining"
 DucoSensor = duco_ns.class_("DucoSensor", DucoDevice, sensor.Sensor)
 DucoReading = duco_ns.enum("DucoReading", is_class=True)
 
-BOX_NODE = 1
-
 
 def _schema(update_interval: str = "60s", **kwargs) -> cv.Schema:
     return sensor.sensor_schema(
@@ -51,10 +51,17 @@ def _schema(update_interval: str = "60s", **kwargs) -> cv.Schema:
     ).extend(cv.polling_component_schema(update_interval))
 
 
-def _node_schema(**kwargs) -> cv.All:
+def _node_schema(
+    min_address: int = 0, default_address: int | None = None, **kwargs
+) -> cv.All:
     """A list of sensors, one per node address."""
+    address = (
+        cv.Required(CONF_ADDRESS)
+        if default_address is None
+        else cv.Optional(CONF_ADDRESS, default=default_address)
+    )
     return cv.ensure_list(
-        _schema(**kwargs).extend({cv.Required(CONF_ADDRESS): cv.int_range(0, 68)})
+        _schema(**kwargs).extend({address: cv.int_range(min_address, 68)})
     )
 
 
@@ -101,13 +108,27 @@ SENSORS = {
     ),
     CONF_FLOW_LEVEL: (
         DucoReading.DUCO_READING_FLOW_LEVEL,
-        BOX_NODE,
-        _schema(unit_of_measurement=UNIT_PERCENT, accuracy_decimals=0),
+        None,
+        _node_schema(
+            min_address=BOX_NODE,
+            default_address=BOX_NODE,
+            unit_of_measurement=UNIT_PERCENT,
+            accuracy_decimals=0,
+        ),
+    ),
+    CONF_FLOW_LEVEL_REQUEST: (
+        DucoReading.DUCO_READING_FLOW_LEVEL_REQUEST,
+        None,
+        _node_schema(
+            min_address=BOX_NODE, unit_of_measurement=UNIT_PERCENT, accuracy_decimals=0
+        ),
     ),
     CONF_TIME_REMAINING: (
         DucoReading.DUCO_READING_TIME_REMAINING,
-        BOX_NODE,
-        _schema(
+        None,
+        _node_schema(
+            min_address=BOX_NODE,
+            default_address=BOX_NODE,
             unit_of_measurement=UNIT_SECOND,
             accuracy_decimals=0,
             device_class=DEVICE_CLASS_DURATION,
