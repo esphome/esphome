@@ -92,3 +92,21 @@ def test_more_slots_than_max_devices_rejected(
     CORE.config_path = Path("tests/component_tests/usb_devices") / config_file
     assert read_config({}) is None
     assert message in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "config_file",
+    [
+        "usb_devices_two_count_sensors.yaml",
+        "usb_devices_two_count_sensors_default_id.yaml",
+    ],
+)
+def test_second_sensor_entry_rejected(
+    config_file: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    CORE.config_path = Path("tests/component_tests/usb_devices") / config_file
+    assert read_config({}) is None
+    assert (
+        "Only one usb_devices sensor platform entry is allowed per hub"
+        in capsys.readouterr().out
+    )
