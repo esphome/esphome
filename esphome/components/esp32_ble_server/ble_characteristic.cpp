@@ -12,8 +12,6 @@ namespace esphome::esp32_ble_server {
 ESPHOME_LOG_TAG(TAG, "esp32_ble_server.characteristic");
 
 BLECharacteristic::~BLECharacteristic() {
-  this->on_write_callback_.free_if_boxed();
-  this->on_read_callback_.free_if_boxed();
   for (auto *descriptor : this->descriptors_) {
     delete descriptor;  // NOLINT(cppcoreguidelines-owning-memory)
   }
@@ -104,6 +102,16 @@ void BLECharacteristic::add_descriptor(BLEDescriptor *descriptor) {
 void BLECharacteristic::remove_descriptor(BLEDescriptor *descriptor) {
   this->descriptors_.erase(std::remove(this->descriptors_.begin(), this->descriptors_.end(), descriptor),
                            this->descriptors_.end());
+}
+
+void BLECharacteristic::call_on_read_(uint16_t conn_id) {
+  if (this->callbacks_ != nullptr && this->callbacks_->on_read.fn_ != nullptr)
+    this->callbacks_->on_read.call(conn_id);
+}
+
+void BLECharacteristic::call_on_write_(uint16_t conn_id) {
+  if (this->callbacks_ != nullptr && this->callbacks_->on_write.fn_ != nullptr)
+    this->callbacks_->on_write.call(this->value_, conn_id);
 }
 
 void BLECharacteristic::do_delete() {
@@ -214,9 +222,7 @@ void BLECharacteristic::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt
       if (!param->read.need_rsp)
         break;  // For some reason you can request a read but not want a response
 
-      if (this->on_read_callback_.fn_ != nullptr) {
-        this->on_read_callback_.call(param->read.conn_id);
-      }
+      this->call_on_read_(param->read.conn_id);
 
       // Use the client-supplied offset for long reads; short reads always start at 0.
       // The Bluedroid stack truncates ATT_READ_RSP / ATT_READ_BLOB_RSP to MTU-1, so we
@@ -299,9 +305,7 @@ void BLECharacteristic::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt
       }
 
       if (!param->write.is_prep) {
-        if (this->on_write_callback_.fn_ != nullptr) {
-          this->on_write_callback_.call(this->value_, param->write.conn_id);
-        }
+        this->call_on_write_(param->write.conn_id);
       }
 
       break;
@@ -312,9 +316,7 @@ void BLECharacteristic::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt
       if (this->value_.empty())
         break;
       if (param->exec_write.exec_write_flag == ESP_GATT_PREP_WRITE_EXEC) {
-        if (this->on_write_callback_.fn_ != nullptr) {
-          this->on_write_callback_.call(this->value_, param->exec_write.conn_id);
-        }
+        this->call_on_write_(param->exec_write.conn_id);
       }
       esp_err_t err = esp_ble_gatts_send_response(gatts_if, param->exec_write.conn_id, param->exec_write.trans_id,
                                                   ESP_GATT_OK, nullptr);
