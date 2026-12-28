@@ -1,34 +1,34 @@
-# I2C bus and camera pins for the ESP32-S3 test target.
+# I2C bus for camera sensor
 psram:
-  mode: octal
+  mode: quad
 
 i2c:
   - id: i2c_camera_bus
-    sda: 8
-    scl: 9
+    sda: 1
+    scl: 2
     frequency: 400kHz
 
 esp32_camera:
   id: test_camera
   name: ESP32 Camera
   data_pins:
-    - number: 4
-    - number: 5
-    - number: 6
-    - number: 7
-    - number: 10
     - number: 11
     - number: 12
     - number: 13
-  vsync_pin: 14
-  href_pin: 15
-  pixel_clock_pin: 16
+    - number: 14
+    - number: 15
+    - number: 16
+    - number: 17
+    - number: 18
+  vsync_pin: 6
+  href_pin: 7
+  pixel_clock_pin: 5
   external_clock:
-    pin: 17
+    pin: 4
     frequency: 20MHz
   i2c_id: i2c_camera_bus
-  reset_pin: 18
-  power_down_pin: 19
+  reset_pin: 21
+  power_down_pin: 38
   resolution: 640x480
   jpeg_quality: 10
   frame_buffer_location: PSRAM
@@ -37,3 +37,7 @@ esp32_camera:
     then:
       - lambda: |-
           ESP_LOGD("main", "image len=%d, data=%c", image.length, image.data[0]);
+  on_stream_start:
+    - logger.log: Stream started
+  on_stream_stop:
+    - logger.log: Stream stopped

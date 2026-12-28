@@ -36,13 +36,11 @@ enum UARTFlowControl : uint8_t {
   UART_FLOW_CONTROL_XON_XOFF,
 };
 
-#ifdef USE_UART_DEBUGGER
 enum UARTDirection : uint8_t {
   UART_DIRECTION_RX,
   UART_DIRECTION_TX,
   UART_DIRECTION_BOTH,
 };
-#endif
 
 const LogString *parity_to_str(UARTParityOptions parity);
 
@@ -208,6 +206,9 @@ class UARTComponent {
   // Microseconds that chars characters take at the baud rate, rounded down and capped at UINT32_MAX. A baud rate
   // of 0 counts as 1.
   uint32_t wire_time_us(size_t chars) const;
+
+  // The Modbus RTU frame gap: 3.5 characters, at least 1750 us, rounded up so it never ends early.
+  uint32_t frame_gap_us() const;
 
   // Set the baud rate for UART communication.
   // @param baud_rate Baud rate in bits per second.
