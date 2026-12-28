@@ -67,6 +67,10 @@ extern "C" void esphome_wake_ota_component_any_context() {
 }
 
 void ESPHomeOTAComponent::setup() {
+#ifdef USE_OTA_PARTITIONS
+  // First, before any early return: the first call fills a cache that other tasks then only read
+  ota::get_running_app_position(this->running_app_offset_, this->running_app_size_);
+#endif
 #ifdef USE_OTA_ENCRYPTION_PROVISIONED
   // Safe mode never constructs the api server, so read the key it saved
   noise::psk_t psk;
@@ -120,10 +124,6 @@ void ESPHomeOTAComponent::setup() {
   // Filter fast-select wakes to this listener only. If the sock lookup returns nullptr,
   // no wakes fire and loop() falls back to the self-disable safety net.
   esphome_fast_select_set_ota_listener_sock(esphome_lwip_get_sock(this->server_.get_fd()));
-#endif
-
-#ifdef USE_OTA_PARTITIONS
-  ota::get_running_app_position(this->running_app_offset_, this->running_app_size_);
 #endif
 }
 

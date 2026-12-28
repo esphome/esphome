@@ -14,6 +14,13 @@ namespace esphome::ota {
 static constexpr size_t PARTITION_TABLE_BUFFER_SIZE = ESP_PARTITION_TABLE_MAX_LEN;  // 0xC00
 
 void get_running_app_position(uint32_t &offset, size_t &size);
+/// Fills the running app position cache. Call from setup() on the main loop, before anything that can reach
+/// get_running_app_position() from another task is registered, so those calls only read the cache.
+inline void prime_running_app_position() {
+  uint32_t offset;
+  size_t size;
+  get_running_app_position(offset, size);
+}
 #endif
 
 /// The running app partition, or nullptr if the partition table no longer lists it. After a partition table
