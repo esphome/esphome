@@ -176,8 +176,9 @@ void UVCCamera::worker_task(void *param) {
       self->state_.store(StreamState::STREAM_STATE_IDLE);
     }
     // The other cameras stay marked while one streams, and are tried when it is gone
-    uint8_t address;
-    if (self->state_.load() == StreamState::STREAM_STATE_IDLE && (address = self->take_connected_address_()) != 0) {
+    const bool idle = self->state_.load() == StreamState::STREAM_STATE_IDLE;
+    const uint8_t address = idle ? self->take_connected_address_() : 0;
+    if (address != 0) {
       for (uint8_t attempt = 1; self->open_stream_(address) && attempt < MAX_OPEN_ATTEMPTS; attempt++)
         vTaskDelay(pdMS_TO_TICKS(OPEN_RETRY_MS));
       continue;
