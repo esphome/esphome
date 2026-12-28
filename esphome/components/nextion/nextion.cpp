@@ -597,6 +597,7 @@ void Nextion::drop_lost_commands_() {
     dropped++;
   }
   ESP_LOGW(TAG, "No answer after 3 s, dropped %zu commands", dropped);
+  this->finish_setup_if_answered_();
 }
 
 void Nextion::plan_pacer_wake_(uint32_t wait_ms) {

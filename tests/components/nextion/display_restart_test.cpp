@@ -49,6 +49,26 @@ TEST_F(NextionDisplayRestart, LostSetupAnswerStillEndsSetup) {
   EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"vis b0,1"});
 }
 
+// With a command_spacing above 0, the entry whose answer was lost is dropped 3 s after it went out, and the setup ends
+// then, without waiting for max_queue_age
+TEST_F(NextionDisplayRestart, LostSetupAnswerEndsSetupAfter3s) {
+  bool setup_done = false;
+  this->nextion_.add_setup_state_callback([&setup_done]() { setup_done = true; });
+  this->nextion_.set_command_spacing(10);
+  this->nextion_.set_brightness(0.5f);
+  this->start_display_();
+  ASSERT_GT(this->nextion_.queue_size(), 1u);
+  for (size_t i = this->nextion_.queue_size(); i > 1; i--)
+    this->uart_.send_success_answer();
+  this->loop_at_(1630);
+  EXPECT_FALSE(this->nextion_.is_setup());
+
+  this->loop_at_(4630);
+  EXPECT_EQ(this->nextion_.queue_size(), 0u);
+  EXPECT_TRUE(this->nextion_.is_setup());
+  EXPECT_TRUE(setup_done);
+}
+
 // A display that restarts while the ESP keeps running falls back to its defaults: it no longer answers commands that
 // succeed, and brightness and touch settings are gone. It gets the setup commands again, but not the start page.
 TEST_F(NextionDisplayRestart, SetupCommandsAreSentAgain) {
