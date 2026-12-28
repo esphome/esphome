@@ -399,6 +399,22 @@ TEST(ModbusTcpUartServer, BroadcastIsNotAnswered) {
   EXPECT_FALSE(link.pending());
 }
 
+TEST(ModbusTcpUartServer, ARequestAfterABroadcastWaitsForTheTurnaroundDelay) {
+  Pipe pipe;
+  ServerLink link(&pipe);
+  link.push(5, 0, PDU, sizeof(PDU));
+  uint8_t taken[16];
+  ASSERT_TRUE(link.read_array(taken, link.available()));
+  // A bridge would still be collecting the broadcast and send both as one frame.
+  link.push(6, 1, PDU_REG1, sizeof(PDU_REG1));
+  EXPECT_EQ(link.available(), 0u);
+  EXPECT_FALSE(link.pending());
+  link.expire();
+  link.deliver();
+  EXPECT_EQ(link.txn(), 6);
+  EXPECT_EQ(link.available(), sizeof(PDU_REG1) + 3);
+}
+
 TEST(ModbusTcpUartServer, RequestToAUnitNoServerAnswersGetsAGatewayException) {
   static const uint8_t UNITS[] = {1};
   const uint8_t write[] = {0x06, 0x00, 0x01, 0x00, 0x55};
@@ -411,6 +427,7 @@ TEST(ModbusTcpUartServer, RequestToAUnitNoServerAnswersGetsAGatewayException) {
   ASSERT_TRUE(link.read_array(taken, link.available()));
   EXPECT_FALSE(link.drop_logged());
   EXPECT_EQ(pipe.n_, 0u);
+  link.expire();
   link.push(4, 5, PDU, sizeof(PDU));
   EXPECT_EQ(link.available(), 0u);
   EXPECT_FALSE(link.pending());

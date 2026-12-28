@@ -225,6 +225,12 @@ void ModbusTcpUart::read_parent_() {
             this->clear_tx_();
             this->txn_pending_ = false;
           }
+          // Nothing answers a broadcast, so the next request waits out a turnaround delay. A bridge reads this link
+          // without frame gaps and would send both requests as one frame.
+          if (this->broadcast_ && now - this->request_ms_ < BROADCAST_TURNAROUND_MS) {
+            used = 0;
+            break;
+          }
           // The hub would read a request whose CRC also checks before its end as two frames, or wait for another
           // device's reply, and none is on this link. A gateway answers at once, so the client need not wait out its
           // timeout.
@@ -249,6 +255,7 @@ void ModbusTcpUart::read_parent_() {
             break;
           }
           this->request_ms_ = now;
+          this->broadcast_ = frame.unit == modbus_base::BROADCAST_ADDRESS;
           // Address 0 is a broadcast. Nothing answers it.
           if (frame.unit != modbus_base::BROADCAST_ADDRESS) {
             this->txn_ = frame.txn;

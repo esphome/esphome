@@ -14,6 +14,8 @@ class TcpUart;
 namespace esphome::modbus_tcp_uart {
 
 static constexpr uint32_t DROP_LOG_INTERVAL_MS = 5000;
+// Server: how long a request waits after a broadcast, the top of the serial line turnaround delay (100 to 200 ms).
+static constexpr uint32_t BROADCAST_TURNAROUND_MS = 200;
 
 /// RTU toward the reader, Modbus TCP on a tcp_uart. Client: a response must match the request's transaction id.
 /// Server: one request at a time; the reply gets its transaction id.
@@ -79,6 +81,8 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<modbus_base::MAX_FRAME_S
   bool server_ : 1;
   // Client: a request was sent. Server: a request was delivered.
   bool txn_pending_ : 1 {false};
+  // Server: the last request was a broadcast.
+  bool broadcast_ : 1 {false};
   uint8_t tx_[modbus_base::MAX_FRAME_SIZE]{};
 };
 

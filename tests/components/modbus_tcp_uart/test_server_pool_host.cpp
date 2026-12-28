@@ -162,8 +162,8 @@ TEST_F(ModbusTcpUartSharedPort, ARequestBehindABroadcastOutlastsASlowLoop) {
   this->passes(3);
   ASSERT_TRUE(this->hub_takes());
 
-  // The next loop pass comes after more than the turn timeout.
-  this->at(1150);
+  // The next loop pass comes after more than the turn timeout and the broadcast turnaround delay.
+  this->at(1250);
   this->passes(3);
   ASSERT_TRUE(this->hub_takes());
   this->hub_answers();
