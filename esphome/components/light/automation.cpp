@@ -72,13 +72,13 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
   const bool shown_on = start.is_on();
   float white_scale = 1.0f;
   if (shown_on) {
+    const LightColorValues &settled = state->remote_values;
+    const ColorMode shown_mode = start.get_color_mode();
+    const bool fade_at_limit = at_limit(start.get_brightness()) && at_limit(settled.get_brightness());
     // Halfway between two color temperatures both channels are dim: fold that into the brightness too, or the move
     // holds it and the light never gets back to full. Lit RGB shares the brightness and would drop with it: there the
     // move brings the channels back to full on its way. Not at the limit, where the fade goes on
-    const LightColorValues &settled = state->remote_values;
-    if ((start.get_color_mode() & ColorCapability::COLD_WARM_WHITE) &&
-        start.get_color_mode() == settled.get_color_mode() &&
-        !(at_limit(start.get_brightness()) && at_limit(settled.get_brightness()))) {
+    if ((shown_mode & ColorCapability::COLD_WARM_WHITE) && shown_mode == settled.get_color_mode() && !fade_at_limit) {
       const float level = std::max(start.get_cold_white(), start.get_warm_white());
       const float full = std::max(settled.get_cold_white(), settled.get_warm_white());
       if (level > 0.0f && level < full) {
@@ -89,6 +89,19 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
           start.set_warm_white(start.get_warm_white() * white_scale);
           white_scale = 1.0f;
         }
+      }
+    }
+    // Halfway between two colors the RGB is dim too, and the call would bring it back to full: hold it at full and
+    // fold the dip into the brightness, or with white channels lit by it into the color brightness
+    const float rgb_level = std::max(start.get_red(), std::max(start.get_green(), start.get_blue()));
+    if ((shown_mode & ColorCapability::RGB) && state->is_transitioning() && rgb_level > 0.0f && rgb_level < 1.0f) {
+      start.set_red(start.get_red() / rgb_level);
+      start.set_green(start.get_green() / rgb_level);
+      start.set_blue(start.get_blue() / rgb_level);
+      if (shown_mode == ColorMode::RGB && !fade_at_limit) {
+        start.set_brightness(start.get_brightness() * rgb_level);
+      } else {
+        start.set_color_brightness(start.get_color_brightness() * rgb_level);
       }
     }
     // A fading-in state (interlocked RGB to white) is a fraction: fold it into the brightness. From below the minimum
@@ -116,7 +129,7 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
   // A timed move to 0% stays on until it gets there; an instant one turns off explicitly, which stops an effect
   call.set_state(full_range_ms > 0 || target > 0.0f);
   call.set_brightness(target);
-  // Hold what a running transition shows, or a stop jumps to its target; RGB is not held, the call renormalises it
+  // Hold what a running transition shows, or a stop jumps to its target
   const ColorMode mode = start.get_color_mode();
   if (shown_on && state->is_transitioning()) {
     // The shown mode, or a hint of 0 or a compatible mode lets the call keep the transition's target mode
@@ -128,8 +141,10 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
     }
     if (mode & ColorCapability::WHITE)
       call.set_white(start.get_white());
-    if (mode & ColorCapability::RGB)
-      call.set_color_brightness(start.get_color_brightness());
+    if (mode & ColorCapability::RGB) {
+      call.set_color_brightness(start.get_color_brightness())
+          .set_rgb(start.get_red(), start.get_green(), start.get_blue());
+    }
   }
   // Saved when it ends or stops, so a reset on the way does not restore on at 0%
   if (target == 0.0f && full_range_ms > 0)

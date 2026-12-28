@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -475,9 +476,44 @@ TEST(LightMove, MoveDuringAnAddressableColorTransitionKeepsTheColorBrightness) {
       move_brightness(&state, true, 100, 0.01f, 1.0f);
       EXPECT_NEAR(state.remote_values.get_color_brightness(), color_brightness, 0.001f);
       finish(state);
-      EXPECT_NEAR(strip.drawn_color().blue, color_brightness * 255.0f, 3.0f);
+      // The color shown when the move took over, at full
+      const Color end = strip.drawn_color();
+      EXPECT_GT(end.red, 10);
+      EXPECT_GT(end.blue, 10);
+      EXPECT_NEAR(std::max(end.red, end.blue), color_brightness * 255.0f, 3.0f);
     }
   }
+}
+
+// light.stop keeps the color the strip showed when the move took over, not the transition's target
+TEST(LightMove, StopOfAMoveOverAnAddressableColorTransitionKeepsTheColorShown) {
+  BufferedStrip strip;
+  LightState state(&strip);
+  strip.setup_state(&state);
+  state.make_call().set_state(true).set_brightness(0.6f).set_rgb(1.0f, 0.0f, 0.0f).set_transition_length(0).perform();
+  state.loop();
+  state.make_call().set_rgb(0.0f, 0.0f, 1.0f).set_transition_length(1000).perform();
+  for (int i = 0; i < 12; i++)
+    wait_a_little(state);
+  ASSERT_TRUE(state.is_transitioning());
+  const Color drawn = strip.drawn_color();
+  ASSERT_GT(drawn.red, 10);
+  ASSERT_GT(drawn.blue, 10);
+  float red, green, blue;
+  state.get_shown_values().as_rgb(&red, &green, &blue);
+
+  move_brightness(&state, true, 100000, 0.01f, 1.0f);
+  state.loop();
+  wait_a_little(state);
+  state.stop_move();
+  state.loop();
+  EXPECT_FALSE(state.is_transitioning());
+  float held_red, held_green, held_blue;
+  state.current_values.as_rgb(&held_red, &held_green, &held_blue);
+  EXPECT_NEAR(held_red, red, 0.01f);
+  EXPECT_NEAR(held_blue, blue, 0.01f);
+  const Color held = strip.drawn_color();
+  EXPECT_NEAR(static_cast<float>(held.red) / held.blue, static_cast<float>(drawn.red) / drawn.blue, 0.05f);
 }
 
 // A partition that starts with a monochromatic light reports BRIGHTNESS, but draws color on its RGB LEDs
@@ -521,7 +557,7 @@ TEST(LightMove, RepeatedMovesOverAnAddressableColorTransitionKeepFullColorBright
   state.make_call().set_state(true).set_transition_length(0).perform();
   state.loop();
   EXPECT_NEAR(state.remote_values.get_color_brightness(), 1.0f, 0.001f);
-  EXPECT_NEAR(strip.drawn_color().blue, 255.0f, 3.0f);
+  EXPECT_NEAR(std::max(strip.drawn_color().red, strip.drawn_color().blue), 255.0f, 3.0f);
 }
 
 TEST(LightMove, MoveToZeroTurnsTheLightOffAtTheEnd) {
