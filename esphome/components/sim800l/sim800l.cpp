@@ -75,6 +75,12 @@ bool Sim800LComponent::drop_ussd_reply_() {
   return true;
 }
 
+void Sim800LComponent::drop_notice_blank_line_() {
+  // The module sends an empty line before an unsolicited notice; it is not part of a USSD text
+  if (this->ussd_reply_.ends_with('\n'))
+    this->ussd_reply_.pop_back();
+}
+
 void Sim800LComponent::send_cmd_(const std::string &message) {
   ESP_LOGV(TAG, "S: %s - %d", message.c_str(), this->state_);
   this->watch_dog_ = 0;
@@ -103,8 +109,10 @@ void Sim800LComponent::parse_cmd_(std::string message) {
         this->call_disconnected_callback_.call();
       }
       // Only the final result of ATD or ATA; otherwise unsolicited, e.g. before the OK of ATH
-      if (this->state_ != STATE_DIALING2 && this->state_ != STATE_ATA_SENT)
+      if (this->state_ != STATE_DIALING2 && this->state_ != STATE_ATA_SENT) {
+        this->drop_notice_blank_line_();
         return;
+      }
     } else if (message.starts_with("+DTMF:")) {
       // Unsolicited DTMF key report: "+DTMF: <key>[,<duration>]"
       size_t start = message.find_first_not_of(' ', 6);
@@ -113,6 +121,7 @@ void Sim800LComponent::parse_cmd_(std::string message) {
         ESP_LOGD(TAG, "DTMF received: %s", key.c_str());
         this->dtmf_received_callback_.call(key);
       }
+      this->drop_notice_blank_line_();
       return;
     }
   }
@@ -227,10 +236,8 @@ void Sim800LComponent::parse_cmd_(std::string message) {
         this->ussd_reply_ = message.substr(quote + 1);
         this->ussd_collecting_ = true;
       } else if (message.starts_with("+CMTI:")) {
-        // SMS notice, not part of the text; the next poll reads the SMS with AT+CMGL.
-        // Drop the empty line the module sends before it.
-        if (this->ussd_reply_.ends_with('\n'))
-          this->ussd_reply_.pop_back();
+        // SMS notice, not part of the text; the next poll reads the SMS with AT+CMGL
+        this->drop_notice_blank_line_();
         break;
       } else if (this->ussd_collecting_) {
         if (this->ussd_reply_.size() + 1 + message.size() > SIM800L_MAX_USSD_LENGTH) {

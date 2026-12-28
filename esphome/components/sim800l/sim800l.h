@@ -96,6 +96,7 @@ class Sim800LComponent final : public uart::UARTDevice, public PollingComponent 
   void set_registered_(bool registered);
   /// Warn about and drop a USSD reply still being collected; true if there was one.
   bool drop_ussd_reply_();
+  void drop_notice_blank_line_();
 
   std::string sender_;
   std::string message_;

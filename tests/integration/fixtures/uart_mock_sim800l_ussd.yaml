@@ -29,7 +29,8 @@ uart:
 # An SMS notice comes after the unfinished reply to *106# and between the two lines of the
 # reply to *107#; each notice stores one SMS, which AT+CMGL lists until AT+CMGD deletes it.
 # A call (RING) cuts off the reply to *108#, and the reply to *109# has a line longer than the
-# line buffer; both are dropped, and *110# is then answered normally.
+# line buffer; both are dropped, and *110# is then answered normally. A call that ends
+# (NO CARRIER) and a DTMF key come between the lines of the reply to *111#.
 uart_mock:
   id: mock_uart
   baud_rate: 9600
@@ -92,6 +93,8 @@ uart_mock:
                 id(send_next).execute("*110#");
               } else if (cmd == "AT+CUSD=1, \"*110#\"") {
                 reply = "OK\r\n+CUSD: 0, \"After the drops\", 15\r\n";
+              } else if (cmd == "AT+CUSD=1, \"*111#\"") {
+                reply = "OK\r\n+CUSD: 0, \"Calls\r\n\r\nNO CARRIER\r\nand\r\n\r\n+DTMF: 5\r\nkeys\", 15\r\n";
               }
               id(mock_uart).inject_to_rx_buffer(std::vector<uint8_t>(reply.begin(), reply.end()));
             }
@@ -140,6 +143,12 @@ sim800l:
         then:
           - sim800l.send_ussd:
               ussd: "*108#"
+    - if:
+        condition:
+          lambda: 'return ussd.starts_with("After the drops");'
+        then:
+          - sim800l.send_ussd:
+              ussd: "*111#"
   on_sms_received:
     - logger.log:
         format: "on_sms_received from=%s text=%s"
