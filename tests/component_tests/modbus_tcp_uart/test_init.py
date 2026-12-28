@@ -139,10 +139,10 @@ def test_reply_timeout_outlasts_two_transactions_on_a_client_hub() -> None:
         "modbus": [_client_hub("rtu", "pins"), _hub("tcp", "inbound", "server")],
     }
     # 1 s for the reply, plus 2 x (0.6 s + 2 s): the transaction ahead and this one
-    assert modbus_tcp_uart._reply_timeout_ms(full) == 6200
+    assert modbus_tcp_uart._reply_timeout_ms(full, "inbound") == 6200
     assert (
         modbus_tcp_uart._reply_timeout_ms(
-            {"modbus": [_hub("tcp", "inbound", "server")]}
+            {"modbus": [_hub("tcp", "inbound", "server")]}, "inbound"
         )
         == 1000
     )
@@ -160,9 +160,9 @@ def test_reply_timeout_skips_a_client_hub_on_a_client_link() -> None:
             _hub("tcp", "inbound", "server"),
         ],
     }
-    assert modbus_tcp_uart._reply_timeout_ms(full) == 1000
+    assert modbus_tcp_uart._reply_timeout_ms(full, "inbound") == 1000
     full["modbus"].append(_client_hub("rtu", "pins"))
-    assert modbus_tcp_uart._reply_timeout_ms(full) == 6200
+    assert modbus_tcp_uart._reply_timeout_ms(full, "inbound") == 6200
 
 
 def test_served_units_are_kept_in_flash(
@@ -198,3 +198,27 @@ def test_a_server_link_with_several_connections_can_be_bridged(
     main_cpp = generate_main(component_config_path("bridge_several_clients.yaml"))
 
     assert "uart::UARTBridge" in main_cpp
+
+
+@pytest.mark.parametrize(
+    ("baud_rate", "timeout_ms"),
+    [
+        # 1 s, plus 2 x 256 bytes of 10 bits: 2133.3 ms at 2400 baud, 533.3 ms at 9600 baud
+        (2400, 3134),
+        (9600, 1534),
+    ],
+)
+def test_reply_timeout_waits_for_the_bridged_serial_line(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    tmp_path: Path,
+    baud_rate: int,
+    timeout_ms: int,
+) -> None:
+    # A slow line behind a bridge: a reply that ends after the timeout would go to the next client.
+    config = component_config_path("bridge_several_clients.yaml").read_text()
+    path = tmp_path / "bridge.yaml"
+    path.write_text(config.replace("baud_rate: 9600", f"baud_rate: {baud_rate}"))
+    main_cpp = generate_main(path)
+
+    assert f"set_reply_timeout({timeout_ms})" in main_cpp

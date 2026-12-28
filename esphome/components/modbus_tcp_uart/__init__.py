@@ -1,8 +1,10 @@
+import math
+
 import esphome.codegen as cg
 from esphome.components import modbus, tcp_uart, uart
 from esphome.components.const import CONF_ROLE
 from esphome.components.tcp_uart import CONF_TCP_UART_ID
-from esphome.components.uart.bridge import CONF_PEER_ID
+from esphome.components.uart.bridge import CONF_PEER_ID, bridged_peers
 import esphome.config_validation as cv
 from esphome.const import CONF_DEBUG, CONF_ID, CONF_UART_ID
 from esphome.core import CORE
@@ -16,6 +18,8 @@ DOMAIN = "modbus_tcp_uart"
 MULTI_CONF = True
 
 DEFAULT_REPLY_TIMEOUT_MS = 1000
+# Address, PDU and CRC
+MAX_RTU_FRAME_SIZE = modbus.MAX_PDU_SIZE + 3
 
 modbus_tcp_uart_ns = cg.esphome_ns.namespace("modbus_tcp_uart")
 ModbusTcpUart = modbus_tcp_uart_ns.class_(
@@ -76,16 +80,30 @@ def _final_validate(config: ConfigType) -> None:
 FINAL_VALIDATE_SCHEMA = _final_validate
 
 
-def _reply_timeout_ms(full: ConfigType) -> int:
-    """Server: room for one transaction ahead of a forwarded request on a client hub, then its own."""
+def _reply_timeout_ms(full: ConfigType, link_id: str) -> int:
+    """Server: room for one transaction ahead of a forwarded request on a client hub, then its own.
+
+    A bridge from this link to a serial line also waits for a whole request and a whole reply on that line.
+    """
     # A client hub on a client link only talks Modbus TCP, never on a bridge path.
     tcp_links = {
         str(link[CONF_ID])
         for link in full.get(DOMAIN) or []
         if link[CONF_ROLE] == "client"
     }
-    # One second for the frames and the reply path, as without a client hub.
-    return DEFAULT_REPLY_TIMEOUT_MS + 2 * modbus.longest_client_wait_ms(full, tcp_links)
+    wire_ms = max(
+        (
+            uart.wire_time_ms(peer, 2 * MAX_RTU_FRAME_SIZE) or 0
+            for peer in bridged_peers(full, link_id)
+        ),
+        default=0,
+    )
+    # One second for the reply path, as without a client hub.
+    return (
+        DEFAULT_REPLY_TIMEOUT_MS
+        + 2 * modbus.longest_client_wait_ms(full, tcp_links)
+        + math.ceil(wire_ms)
+    )
 
 
 async def to_code(config: ConfigType) -> None:
@@ -96,7 +114,9 @@ async def to_code(config: ConfigType) -> None:
         cg.add_global(uart.uart_ns.using)
         await uart.debug_to_code(debug, var)
     if server:
-        cg.add(var.set_reply_timeout(_reply_timeout_ms(CORE.config)))
+        cg.add(
+            var.set_reply_timeout(_reply_timeout_ms(CORE.config, str(config[CONF_ID])))
+        )
         if units := modbus.server_addresses(CORE.config, str(config[CONF_ID])):
             arr = cg.shared_progmem_array(
                 "modbus_tcp_uart_units", cg.uint8, cg.ArrayInitializer(*units)
