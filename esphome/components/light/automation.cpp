@@ -59,16 +59,25 @@ static void move_to(LightState *state, LightCall &call, const LightColorValues &
   state->perform_move(call, start, kind);
 }
 
-// Halfway between two colors the RGB is dim, and a call would bring it back to full: put it at full and return the
-// level it had, for the caller to fold into a brightness.
-static float take_rgb_level(LightState *state, LightColorValues &values) {
+// Halfway between two colors the RGB is dim, and a call would bring it back to full: hold it at full and fold the dip
+// into the brightness, which the next turn-on sets again. Never into the color brightness, where each takeover would
+// dim it further: with white channels lit by the brightness, or without `dim`, the color steps up to full instead.
+static void fold_rgb_dip(LightState *state, LightColorValues &values, bool dim) {
+  const ColorMode mode = values.get_color_mode();
   const float level = std::max({values.get_red(), values.get_green(), values.get_blue()});
-  if (!(values.get_color_mode() & ColorCapability::RGB) || !state->is_transitioning() || level <= 0.0f || level >= 1.0f)
-    return 1.0f;
+  if (!(mode & ColorCapability::RGB) || !state->is_transitioning() || level <= 0.0f || level >= 1.0f)
+    return;
   values.set_red(values.get_red() / level);
   values.set_green(values.get_green() / level);
   values.set_blue(values.get_blue() / level);
-  return level;
+  float white_level = 0.0f;
+  if (mode & ColorCapability::COLD_WARM_WHITE) {
+    white_level = std::max(values.get_cold_white(), values.get_warm_white());
+  } else if ((mode & ColorCapability::WHITE) || (mode & ColorCapability::COLOR_TEMPERATURE)) {
+    white_level = values.get_white();
+  }
+  if (dim && white_level == 0.0f)
+    values.set_brightness(values.get_brightness() * level);
 }
 
 void move_brightness(LightState *state, bool up, int32_t full_range_ms, float min_brightness, float max_brightness) {
@@ -105,20 +114,8 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
         }
       }
     }
-    // Fold the dip of a color fade into the brightness, which the next turn-on sets again; it stops at min_brightness
-    // below. Never into the color brightness, where each takeover would dim it further: with white channels lit by the
-    // brightness, or at the limit, the color steps up to full instead
-    const float rgb_level = take_rgb_level(state, start);
-    if (rgb_level < 1.0f) {
-      float white_level = 0.0f;
-      if (shown_mode & ColorCapability::COLD_WARM_WHITE) {
-        white_level = std::max(start.get_cold_white(), start.get_warm_white());
-      } else if ((shown_mode & ColorCapability::WHITE) || (shown_mode & ColorCapability::COLOR_TEMPERATURE)) {
-        white_level = start.get_white();
-      }
-      if (!fade_at_limit && white_level == 0.0f)
-        start.set_brightness(start.get_brightness() * rgb_level);
-    }
+    // Not at the limit, where the fade goes on
+    fold_rgb_dip(state, start, !fade_at_limit);
     // A fading-in state (interlocked RGB to white) is a fraction: fold it into the brightness. From below the minimum
     // the move starts at it, as dim_relative() does, or a stop early in a turn-on leaves the light on but dark
     start.set_brightness(std::max(start.get_brightness() * start.get_state(), min_brightness));
@@ -193,7 +190,7 @@ void move_color_temperature(LightState *state, bool up, int32_t full_range_ms) {
   }
   // Up is more mireds (warmer), as MoveMode Up of the Move Color Temperature command in the Color Control cluster of
   // the Zigbee Cluster Library (07-5123) and the Matter Application Cluster specification
-  const float target = up ? max_mireds : min_mireds;
+  float target = up ? max_mireds : min_mireds;
   const float shown = state->get_shown_color_temperature(start, min_mireds, max_mireds);
   // Not a number: from the far end, the whole range
   const float from = std::isfinite(shown) ? clamp(shown, min_mireds, max_mireds) : (up ? min_mireds : max_mireds);
@@ -202,12 +199,23 @@ void move_color_temperature(LightState *state, bool up, int32_t full_range_ms) {
   // into the brightness, so the move holds what is shown, not the full brightness
   start.set_brightness(start.get_brightness() * start.get_state());
   start.set_state(true);
-  // The white channels share the brightness, so the color steps up to full from the dip of a color fade
-  take_rgb_level(state, start);
+  fold_rgb_dip(state, start, true);
   if (up ? from >= target : from <= target) {
-    if (state->is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE))
+    if (state->is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE)) {
       state->stop_move();
-    return;
+      return;
+    }
+    // Nothing to change, unless a fade or a flash leads to another color temperature
+    const LightColorValues end = state->get_end_values();
+    const ColorMode end_mode = end.get_color_mode();
+    if (!state->is_transitioning() ||
+        (!(end_mode & ColorCapability::COLOR_TEMPERATURE) && !(end_mode & ColorCapability::COLD_WARM_WHITE)))
+      return;
+    // Less than 1 mired is rounding; not a number changes nothing either
+    if (!(std::fabs(state->get_shown_color_temperature(end, min_mireds, max_mireds) - from) >= 1.0f))
+      return;
+    // Hold it where it is, as a move light.stop can end
+    target = from;
   }
   auto call = state->make_call();
   // Hold the brightness where it is shown, not at the target of a brightness move that runs; state, as a brightness of

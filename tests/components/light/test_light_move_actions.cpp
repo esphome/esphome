@@ -2086,4 +2086,77 @@ TEST(LightMoveActions, ColorTemperatureMoveDuringAFlashOfALightThatIsOffDoesNoth
   EXPECT_TRUE(state.is_transitioning());
 }
 
+// At its limit, the flash leads back to another color temperature: the move holds the one shown, and a stop keeps it
+TEST(LightMoveActions, ColorTemperatureMoveAtItsLimitHoldsWhatAFlashShows) {
+  ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
+  LightState state(&output);
+  state.make_call()
+      .set_state(true)
+      .set_brightness(0.5f)
+      .set_color_temperature(153.0f)
+      .set_transition_length(0)
+      .perform();
+  state.loop();
+  state.make_call().set_color_temperature(500.0f).set_flash_length(10000).perform();
+  state.loop();
+  ASSERT_FLOAT_EQ(state.current_values.get_color_temperature(), 500.0f);
+
+  move_color_temperature(&state, true, 1000);
+  EXPECT_TRUE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE));
+  state.stop_move();
+  state.loop();
+  EXPECT_FALSE(state.is_transitioning());
+  EXPECT_FLOAT_EQ(state.current_values.get_color_temperature(), 500.0f);
+  EXPECT_FLOAT_EQ(state.remote_values.get_color_temperature(), 500.0f);
+}
+
+// A fade of only the brightness has nothing for a color temperature move at its limit to change
+TEST(LightMoveActions, ColorTemperatureMoveAtItsLimitLeavesABrightnessFadeAlone) {
+  ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
+  LightState state(&output);
+  state.make_call()
+      .set_state(true)
+      .set_brightness(0.2f)
+      .set_color_temperature(500.0f)
+      .set_transition_length(0)
+      .perform();
+  state.loop();
+  state.make_call().set_brightness(1.0f).set_transition_length(400).perform();
+  wait_a_little(state);
+
+  move_color_temperature(&state, true, 1000);
+  EXPECT_FALSE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE));
+  finish(state);
+  EXPECT_FLOAT_EQ(brightness(state), 1.0f);
+}
+
+// With the white channels dark, the dip of a color fade goes into the brightness, so the light does not jump
+TEST(LightMoveActions, ColorTemperatureMoveOverAColorFadeWithDarkWhiteKeepsTheColorShown) {
+  ColdWarmWhiteOutput output(ColorMode::RGB_COLD_WARM_WHITE);
+  LightState state(&output);
+  state.make_call()
+      .set_state(true)
+      .set_brightness(0.6f)
+      .set_rgb(1.0f, 0.0f, 0.0f)
+      .set_cold_white(0.0f)
+      .set_warm_white(0.0f)
+      .set_transition_length(0)
+      .perform();
+  state.loop();
+  state.make_call().set_rgb(0.0f, 0.0f, 1.0f).set_transition_length(1000).perform();
+  delay(500);
+  state.loop();
+  ASSERT_TRUE(state.is_transitioning());
+  const float before = shown_color(state);
+  ASSERT_LT(before, 0.4f);
+
+  move_color_temperature(&state, true, 2000);
+  state.loop();
+  EXPECT_NEAR(shown_color(state), before, 0.01f);
+  state.stop_move();
+  state.loop();
+  EXPECT_NEAR(shown_color(state), before, 0.01f);
+  EXPECT_FLOAT_EQ(state.current_values.get_color_brightness(), 1.0f);
+}
+
 }  // namespace esphome::light::testing
