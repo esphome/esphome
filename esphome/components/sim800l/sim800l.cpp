@@ -226,10 +226,7 @@ void Sim800LComponent::parse_cmd_(std::string message) {
         this->ussd_reply_ += '\n';
         this->ussd_reply_ += message;
       } else {
-        // Otherwise we receive another OK, we do nothing just wait polling to continuously check for SMS
-        if (message == "OK")
-          this->state_ = STATE_INIT;
-        break;
+        break;  // Unrelated line, keep waiting for the reply
       }
       // Ends with the closing quote, a comma and the data coding scheme: '", 15'
       size_t end = this->ussd_reply_.rfind("\",");
