@@ -12,7 +12,7 @@ class HomematicIPSwitch final : public switch_::Switch {
 
   bool on_status(const Status &status) {
     auto value = status.find(VALUE_TYPE_BINARY, this->device_->state_channel());
-    if (value.empty())  // The answer to a command has only the other channel
+    if (value.empty() && status.is_reply())  // The answer to a command has only the other channel
       value = status.find(VALUE_TYPE_BINARY, this->device_->command_channel());
     const bool state = !value.empty() && (value[0] & VALUE_ON_MASK) != 0;
     if (!value.empty())

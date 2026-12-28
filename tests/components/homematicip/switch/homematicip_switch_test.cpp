@@ -446,6 +446,57 @@ TEST_F(HomematicIPTest, RepeatsACommandWhoseAnswerDoesNotShowTheRelay) {
   EXPECT_EQ(this->switch_.commands, 2);
 }
 
+TEST_F(HomematicIPTest, RepeatsAConfirmedCommandThatChangedNothing) {
+  this->pair_();
+  this->switch_.only_confirms = true;
+  this->switch_.ignored = 1;
+  this->control_(true, 8000);
+  EXPECT_TRUE(this->switch_.relay);
+  EXPECT_TRUE(this->relay_->state);
+  EXPECT_EQ(this->switch_.commands, 2);
+  // But not forever
+  this->switch_.ignored = 100;
+  this->control_(false, 60000);
+  EXPECT_TRUE(this->relay_->state);
+  EXPECT_EQ(this->switch_.commands, 4);
+  EXPECT_EQ(this->lost_commands_(), 1);
+}
+
+TEST_F(HomematicIPTest, AReportOfTheOtherChannelIsNoState) {
+  this->pair_();
+  this->report_({0x02, 0x80, 8, 3, 0x42, 4, 0x42});
+  EXPECT_TRUE(this->relay_->state);
+  this->report_({0x02, 0x80, 8, 4, 0});
+  EXPECT_TRUE(this->relay_->state);
+}
+
+TEST_F(HomematicIPTest, AConfirmedCommandIsNotRepeatedMuchLater) {
+  this->pair_();
+  this->switch_.only_confirms = true;
+  // Until the airtime is used up
+  for (int i = 0; i < 2000 && this->relay_->state == this->switch_.relay && this->lost_commands_() == 0; i++)
+    this->control_(!this->switch_.relay, 1500);
+  const bool by_hand = !this->switch_.relay;
+  this->switch_.switch_by_hand(by_hand);
+  this->switch_.commands = 0;
+  this->run_(2 * 3600000);
+  EXPECT_EQ(this->switch_.commands, 0);
+  EXPECT_EQ(this->switch_.relay, by_hand);
+  EXPECT_EQ(this->relay_->state, by_hand);
+}
+
+TEST_F(HomematicIPTest, ANewerCommandDoesNotHideAnAnswer) {
+  this->pair_();
+  this->relay_->control(true);
+  this->run_until_([this] { return this->switch_.commands == 1; });
+  this->relay_->control(false);
+  this->run_(20);
+  this->out_of_reach_();
+  this->run_(60000);
+  EXPECT_TRUE(this->switch_.relay);
+  EXPECT_TRUE(this->relay_->state);
+}
+
 // Before or after the answer to that one, which is not repeated then
 TEST_F(HomematicIPTest, ANewCommandReplacesAnIgnoredOne) {
   this->pair_();
@@ -548,11 +599,23 @@ TEST_F(HomematicIPTest, RepliesWhenTheDeviceListens) {
 // As when the counter is saved first
 TEST_F(HomematicIPTest, DoesNotReplyTooLate) {
   this->pair_();
+  this->clock_.timestamp = 0;  // Still unknown after the restart, so it is read each time
+  this->restart_();
+  this->run_(1000);
   this->radio_.sent.clear();
   this->clock_.delay_ms = 20;
   this->switch_.send(Content::CONTENT_COUNTER, {0, 3, 0, 0, 0, 0}, 0);
   this->run_(100);
   EXPECT_TRUE(this->radio_.sent.empty());
+}
+
+TEST_F(HomematicIPTest, ASlowClockDoesNotDelayReplies) {
+  this->pair_();
+  this->radio_.sent.clear();
+  this->clock_.delay_ms = 20;
+  this->switch_.send(Content::CONTENT_COUNTER, {0, 3, 0, 0, 0, 0}, 0);
+  this->run_(100);
+  EXPECT_EQ(this->radio_.sent.size(), 1u);
 }
 
 // Once, and also while a command waits to be repeated

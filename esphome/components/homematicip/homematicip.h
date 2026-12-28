@@ -31,6 +31,10 @@ struct Status {
   std::span<const uint8_t> find(uint8_t type, uint8_t channel) const {
     return find_value(this->message, type, channel);
   }
+  /// Whether the device was asked for it, also if there is a newer command.
+  bool is_reply() const { return this->message.size() > 2 && (this->message[2] & STATUS_IS_REPLY) != 0; }
+
+  static constexpr uint8_t STATUS_IS_REPLY = 0x20;  // To the message with the same sequence number
   std::span<const uint8_t> message;
   /// The last one, if the device did not confirm it yet
   Command command;

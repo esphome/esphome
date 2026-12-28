@@ -29,8 +29,6 @@ static constexpr uint8_t TYPE_STATUS_REQUEST = 33;
 static constexpr uint8_t ANSWER_ERROR = 0x80;
 static constexpr uint8_t ANSWER_OK = 0;
 
-static constexpr uint8_t STATUS_IS_ANSWER = 0x20;  // To the message with the same sequence number
-
 static constexpr uint32_t REPLY_DELAY_MS = 6;   // Devices expect the reply to a frame 7 to 13 ms after it
 static constexpr uint32_t REPLY_WINDOW_MS = 8;  // After that, it is too late
 // Leaves the device the time to send what it has to say before the next command
@@ -91,11 +89,14 @@ void HomematicIP::dump_config() {
 }
 
 bool HomematicIP::prepare_counter_() {
-  if (const ESPTime time = this->clock_->utcnow(); !this->clock_used_ && time.is_valid()) {
-    // Far less than one frame is sent per second, so the time is ahead of the counters of a board that this one
-    // replaces. The devices then accept its frames without being paired again.
-    this->counter_ = std::max(this->counter_, static_cast<uint32_t>(time.timestamp));
-    this->clock_used_ = true;
+  if (!this->clock_used_) {  // Otherwise a slow clock would delay each reply that needs a counter
+    const ESPTime time = this->clock_->utcnow();
+    if (time.is_valid()) {
+      // Far less than one frame is sent per second, so the time is ahead of the counters of a board that this one
+      // replaces. The devices then accept its frames without being paired again.
+      this->counter_ = std::max(this->counter_, static_cast<uint32_t>(time.timestamp));
+      this->clock_used_ = true;
+    }
   }
   if (this->counter_ < this->counter_limit_)
     return true;
@@ -320,7 +321,7 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
   const uint8_t type = message[0] & TYPE_MASK;
   const Task task = this->current_task_(device);
   const bool is_answer = (task == Task::TASK_COMMAND || task == Task::TASK_STATUS) && message[1] == device.sequence_ &&
-                         (type == TYPE_ANSWER || (type == TYPE_STATUS && (message[2] & STATUS_IS_ANSWER) != 0));
+                         (type == TYPE_ANSWER || (type == TYPE_STATUS && (message[2] & Status::STATUS_IS_REPLY) != 0));
   bool is_ignored = false;
   if (type == TYPE_STATUS) {
     // Not to a command that still waits
@@ -331,6 +332,7 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
   if (is_ignored) {
     device.retry_.mark(now);  // Meanwhile, the others get their turn
     this->exchange_.step = Step::STEP_ANSWER;
+    this->exchange_.task = Task::TASK_COMMAND;  // Also if only the status after it showed this
     this->fail_exchange_();
   } else if (is_answer) {
     this->finish_exchange_(type == TYPE_STATUS || message[2] < ANSWER_ERROR);
@@ -396,7 +398,8 @@ bool HomematicIP::start_exchange_(uint32_t now) {
     const Task task = device->next_task_();
     if (task == Task::TASK_NONE || (task >= Task::TASK_COMMAND && !device->retry_.ready(now)))
       continue;
-    const bool is_command = device->is_requested_(Task::TASK_COMMAND);
+    // Also until a status shows whether it was carried out. Otherwise it could be repeated much later.
+    const bool is_command = !device->command_.empty();
     uint32_t reserved_ms = 0;
     if (task != Task::TASK_ANSWER)
       reserved_ms = RESERVED_FOR_ANSWERS_MS + (is_command ? 0 : RESERVED_FOR_COMMANDS_MS);
