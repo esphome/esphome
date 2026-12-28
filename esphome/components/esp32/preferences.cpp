@@ -9,7 +9,7 @@
 #include <esp_system.h>
 #include <nvs_flash.h>
 #include <soc/soc_caps.h>
-#include <cstdlib>
+#include <cstddef>
 #include <cstring>
 
 #ifdef USE_ESP32_NVS_PLAINTEXT_MIGRATION
@@ -25,12 +25,12 @@ namespace esphome::esp32 {
 
 ESPHOME_LOG_TAG(TAG, "preferences");
 
-// A value waiting for the flash write, in one malloc block.
+// A value waiting for the flash write. The values are packed one after the other in one heap block.
 struct NVSData {
-  NVSData *next;
   uint32_t key;
-  size_t len;
+  uint16_t len;
   uint8_t data[];
+  static size_t size_for(size_t len) { return (offsetof(NVSData, data) + len + 3) & ~size_t{3}; }
 };
 
 // The NVS namespace for ESPHome's preferences.
@@ -116,25 +116,35 @@ static esp_err_t nvs_read_value(uint32_t handle, uint32_t key, char *key_name, u
   return nvs_read_blob(handle, key_name, out, len);
 }
 
-static NVSData *s_pending_save{nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
+static uint8_t *s_pending_save{nullptr};
+static size_t s_pending_size{0};
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
-// Returns the link that points at the entry for key, or the null link at the end of the list.
-static NVSData **find_pending(uint32_t key) {
-  NVSData **link = &s_pending_save;
-  while (*link != nullptr && (*link)->key != key)
-    link = &(*link)->next;
-  return link;
-}
+static NVSData *pending_at(size_t pos) { return reinterpret_cast<NVSData *>(s_pending_save + pos); }
 
-static void remove_pending(NVSData **link) {
-  NVSData *save = *link;
-  *link = save->next;
-  free(save);  // NOLINT(cppcoreguidelines-no-malloc)
+static NVSData *find_pending(uint32_t key) {
+  for (size_t pos = 0; pos < s_pending_size;) {
+    NVSData *save = pending_at(pos);
+    if (save->key == key)
+      return save;
+    pos += NVSData::size_for(save->len);
+  }
+  return nullptr;
 }
 
 static void clear_pending() {
-  while (s_pending_save != nullptr)
-    remove_pending(&s_pending_save);
+  RAMAllocator<uint8_t>().deallocate(s_pending_save, s_pending_size);
+  s_pending_save = nullptr;
+  s_pending_size = 0;
+}
+
+// Does not free an empty block: save() still needs it
+static void remove_pending(NVSData *save) {
+  auto *start = reinterpret_cast<uint8_t *>(save);
+  const size_t size = NVSData::size_for(save->len);
+  s_pending_size -= size;
+  memmove(start, start + size, s_pending_save + s_pending_size - start);
 }
 
 // RTC memory backend for preferences requested with in_flash=false. Survives deep sleep and
@@ -473,21 +483,29 @@ static void migration_log_result() {
 #endif  // USE_ESP32_NVS_PLAINTEXT_MIGRATION
 
 bool ESP32PreferenceBackend::save(const uint8_t *data, size_t len) {
-  if (!this->is_valid())
+  if (!this->is_valid() || len > UINT16_MAX)
     return false;
 #ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
   if (this->storage == PreferenceStorage::PREFERENCE_STORAGE_RTC)
     return rtc_pref_save(RtcStore{}, this->rtc_offset, this->key, this->length_words * 4u, data, len);
 #endif
-  NVSData **link = find_pending(this->key);
-  NVSData *next = *link == nullptr ? nullptr : (*link)->next;
-  // A failed realloc keeps the value that is already waiting
-  auto *save = static_cast<NVSData *>(realloc(*link, sizeof(NVSData) + len));  // NOLINT(cppcoreguidelines-no-malloc)
-  if (save == nullptr)
-    return false;
-  *save = {.next = next, .key = this->key, .len = len};
+  NVSData *save = find_pending(this->key);
+  if (save == nullptr || save->len != len) {
+    // PSRAM when there is some; a failure keeps the values that are already waiting
+    uint8_t *block = RAMAllocator<uint8_t>().reallocate(s_pending_save, s_pending_size + NVSData::size_for(len));
+    if (block == nullptr) {
+      ESP_LOGE(TAG, "No memory to save key %" PRIu32 ", length=%zu", this->key, len);
+      return false;
+    }
+    s_pending_save = block;
+    // Look it up again, the block may have moved
+    if (save != nullptr)
+      remove_pending(find_pending(this->key));
+    save = pending_at(s_pending_size);
+    *save = {.key = this->key, .len = static_cast<uint16_t>(len)};
+    s_pending_size += NVSData::size_for(len);
+  }
   memcpy(save->data, data, len);
-  *link = save;
   ESP_LOGVV(TAG, "s_pending_save: key: %" PRIu32 ", len: %zu", this->key, len);
   return true;
 }
@@ -505,7 +523,7 @@ bool ESP32PreferenceBackend::load(uint8_t *data, size_t len) {
     return rtc_pref_load(RtcStore{}, this->rtc_offset, this->key, this->length_words * 4u, data, len);
 #endif
   // A value not written yet is newer than the stored one
-  if (const NVSData *save = *find_pending(this->key); save != nullptr) {
+  if (const NVSData *save = find_pending(this->key); save != nullptr) {
     if (save->len != len)
       return false;
     memcpy(data, save->data, len);
@@ -677,8 +695,9 @@ bool ESP32Preferences::sync() {
   esp_err_t last_err = ESP_OK;
   uint32_t last_key = 0;
 
-  while (s_pending_save != nullptr) {
-    const NVSData &save = *s_pending_save;
+  for (size_t pos = 0; pos < s_pending_size;) {
+    const NVSData &save = *pending_at(pos);
+    pos += NVSData::size_for(save.len);
     bool changed;
     esp_err_t err = this->write_if_changed_(save, &changed);
     if (err != ESP_OK) {
@@ -690,8 +709,8 @@ bool ESP32Preferences::sync() {
     } else {
       cached++;
     }
-    remove_pending(&s_pending_save);
   }
+  clear_pending();
 
   if (failed > 0) {
     ESP_LOGE(TAG, "Writing %d items: %d cached, %d written, %d failed. Last error=%s for key=%" PRIu32,
@@ -756,19 +775,21 @@ esp_err_t ESP32Preferences::write_if_changed_(const NVSData &save, bool *changed
 bool ESP32Preferences::sync_key(uint32_t key) {
   if (this->nvs_handle == 0)
     return false;
-  NVSData **link = find_pending(key);
-  if (*link == nullptr)
+  NVSData *save = find_pending(key);
+  if (save == nullptr)
     return true;
   // On failure the save stays queued, so the global sync retries it
   bool changed;
-  esp_err_t err = this->write_if_changed_(**link, &changed);
+  esp_err_t err = this->write_if_changed_(*save, &changed);
   if (err == ESP_OK && changed)
     err = nvs_commit(this->nvs_handle);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "Writing key %" PRIu32 " failed: %s", key, esp_err_to_name(err));
     return false;
   }
-  remove_pending(link);
+  remove_pending(save);
+  if (s_pending_size == 0)
+    clear_pending();
   return true;
 }
 
