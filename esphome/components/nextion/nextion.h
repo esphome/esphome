@@ -1565,6 +1565,11 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
     uint8_t reserved_ : 1;                  ///< Reserved bit for a future flag addition
   } connection_state_{};                    ///< Zero-initialized status flags (all start as false)
 
+  /// Sends bkcmd=3 and the configured brightness, wake-up page, touch timeout and wake on touch, and the start page
+  /// the first time
+  void send_setup_commands_();
+  /// The display restarted while this device kept running and has lost those settings
+  void handle_display_restart_();
   void process_nextion_commands_();
   void process_serial_();
   /// Drop queue entries older than max_q_age_ms_. Called from loop() so it also runs when the
@@ -1575,6 +1580,7 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   uint8_t wake_up_page_ = 255;
 #ifdef USE_NEXTION_CONF_START_UP_PAGE
   uint8_t start_up_page_ = 255;
+  bool start_up_page_sent_ = false;
 #endif  // USE_NEXTION_CONF_START_UP_PAGE
   bool auto_wake_on_touch_ = true;
 
