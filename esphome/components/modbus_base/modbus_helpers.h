@@ -136,7 +136,25 @@ enum class Take : uint8_t {
 /// Finds the RTU frame at the start of frame: by length, which the caller gets from server_frame_length() or
 /// client_frame_length(), else by find_frame_end_by_crc() for a function code without a known length. BAD when the
 /// CRC fails at the known length, or none checks within MAX_FRAME_SIZE. *frame_length is set for FRAME.
-Take take_rtu_frame(const uint8_t *frame, size_t size, uint16_t length, CrcMatch match, uint16_t *frame_length);
+/// Always inlined: each caller knows its match at compile time, and a call costs more flash than the body.
+ESPHOME_ALWAYS_INLINE inline Take take_rtu_frame(const uint8_t *frame, size_t size, uint16_t length, CrcMatch match,
+                                                 uint16_t *frame_length) {
+  *frame_length = 0;
+  if (size < 2)
+    return Take::TAKE_NEED_MORE;
+  if (is_function_code_unknown_length(frame[1])) {
+    *frame_length = find_frame_end_by_crc(frame, size, match);
+    if (*frame_length != 0)
+      return Take::TAKE_FRAME;
+    return size < MAX_FRAME_SIZE ? Take::TAKE_NEED_MORE : Take::TAKE_BAD;
+  }
+  if (size < length)
+    return Take::TAKE_NEED_MORE;
+  if (crc16(frame, length) != 0)
+    return Take::TAKE_BAD;
+  *frame_length = length;
+  return Take::TAKE_FRAME;
+}
 
 // Returns true if pdu is a complete transaction whose shape is consistent with its function code.
 // Unlike *_pdu_length(), `size` here is the exact PDU length: a size mismatch is non-conformant.
