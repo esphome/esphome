@@ -69,6 +69,12 @@ class TestServerHub : public ModbusServerHub {
   }
 };
 
+// Keeps the real tx_blocked(), so a reply waits while stray bytes are still in the receive buffer.
+class QuietServerHub : public ModbusServerHub {
+ public:
+  void go_quiet() { this->last_modbus_byte_ -= 1000000; }
+};
+
 }  // namespace
 
 // The frame-length parsers have explicit cases for exactly these 13 codes; every other value - the
@@ -257,7 +263,8 @@ TEST(ModbusUnknownFunction, ClientFindsResponseEnd) {
   }
 }
 
-// The same rule for a request to a server hub, which answers ILLEGAL_FUNCTION once it takes the request.
+// The same rule for a request to a server hub, which answers ILLEGAL_FUNCTION once it takes the request. Stray bytes
+// left behind the request hold the reply until a new frame arrives, which drops it.
 struct ServerQuietLineCase {
   const char *name;
   std::vector<uint8_t> first_read;
@@ -271,13 +278,13 @@ TEST(ModbusUnknownFunction, ServerFindsRequestEnd) {
   const ServerQuietLineCase cases[] = {
       {"crc ends in zero", rtu_frame(0x02, CRC_ENDS_IN_ZERO), {}, reply},
       {"pause before the trailing zero", without_last(rtu_frame(0x02, CRC_ENDS_IN_ZERO)), ZERO, reply},
-      {"two zeros glued on", join(rtu_frame(0x02, REPLY), TWO_ZEROS), {}, reply},
-      {"noise glued on", join(rtu_frame(0x02, REPLY), NOISE), {}, reply},
+      {"two zeros glued on", join(rtu_frame(0x02, REPLY), TWO_ZEROS), {}, {}},
+      {"noise glued on", join(rtu_frame(0x02, REPLY), NOISE), {}, {}},
   };
   for (const ServerQuietLineCase &c : cases) {
     SCOPED_TRACE(c.name);
     InjectableUART uart;
-    TestServerHub hub;
+    QuietServerHub hub;
     hub.set_uart_parent(&uart);
     hub.setup();
     SilentServerDevice device;
