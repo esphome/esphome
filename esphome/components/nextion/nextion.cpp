@@ -1155,7 +1155,8 @@ void Nextion::process_nextion_commands_() {
 #endif  // USE_NEXTION_COMMAND_SPACING
         auto &nb = this->waveform_queue_.front();
         auto *component = nb->component;
-        size_t buffer_to_send = component->get_wave_buffer_size() < 255 ? component->get_wave_buffer_size() : 255;
+        // Exactly the count the addt announced: values added since then wait for the next addt
+        const size_t buffer_to_send = std::min<size_t>(this->addt_count_, component->get_wave_buffer_size());
         this->write_array(component->get_wave_buffer().data(), static_cast<int>(buffer_to_send));
         ESP_LOGN(TAG, "Send waveform: component id %d, waveform id %d, size %zu", component->get_component_id(),
                  component->get_wave_channel_id(), buffer_to_send);
@@ -1647,26 +1648,35 @@ void Nextion::add_addt_command_to_queue(NextionComponentBase *component) {
 }
 
 void Nextion::check_pending_waveform_() {
-  if (this->waveform_queue_.empty())
-    return;
 #ifdef USE_NEXTION_COMMAND_SPACING
   // A second addt would land where the display expects the values, and one sent now would overtake waiting commands
   if (this->is_addt_sent_() || this->has_unsent_commands_())
     return;
 #endif  // USE_NEXTION_COMMAND_SPACING
 
+  // An entry whose values an earlier addt took along would send an addt for no values
+  while (!this->waveform_queue_.empty() && this->waveform_queue_.front()->component->get_wave_buffer_size() == 0) {
+    this->release_queue_entry_(this->waveform_queue_.front());
+    this->waveform_queue_.pop();
+  }
+  if (this->waveform_queue_.empty())
+    return;
+
   auto *nb = this->waveform_queue_.front();
   auto *component = nb->component;
-  size_t buffer_to_send = component->get_wave_buffer_size() < 255 ? component->get_wave_buffer_size() : 255;
+  const uint8_t buffer_to_send = std::min<size_t>(component->get_wave_buffer_size(), 255);
 
   char command[24];  // "addt " + uint8 + "," + uint8 + "," + uint8 + null = max 17 chars
-  buf_append_printf(command, sizeof(command), 0, "addt %u,%u,%zu", component->get_component_id(),
+  buf_append_printf(command, sizeof(command), 0, "addt %u,%u,%u", component->get_component_id(),
                     component->get_wave_channel_id(), buffer_to_send);
   // If spacing or setup state blocks the send, the next loop iteration tries again. Once sent, the entry stays at the
   // front of waveform_queue_ until 0xFE (values sent), 0x12 (invalid ID) or must_wait_for_waveform_() removes it.
-  // queue_time 0 means not sent, so an addt sent when the clock wraps to 0 stores 1.
-  if (this->send_command_(command))
-    nb->queue_time = std::max<uint32_t>(App.get_loop_component_start_time(), 1);
+  if (this->send_command_(command)) {
+    this->addt_count_ = buffer_to_send;
+    // queue_time 0 means not sent, so an addt sent when the clock wraps to 0 stores the millisecond before it
+    const uint32_t now = App.get_loop_component_start_time();
+    nb->queue_time = now == 0 ? UINT32_MAX : now;
+  }
 }
 #endif  // USE_NEXTION_WAVEFORM
 

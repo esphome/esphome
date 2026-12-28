@@ -236,10 +236,48 @@ TEST_F(NextionWaveform, AddtSentWhenClockWrapsHoldsCommands) {
   this->loop_at_(0);
   this->nextion_.add_addt_command_to_queue(&this->waveform_);
   this->nextion_.send_command("vis b0,1");
+  // Another pass in the same millisecond does not take the addt as sent long ago
+  this->loop_at_(0);
   EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,1"});
 
   this->send_ready_for_data_();
   this->loop_at_(10);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", std::string{20} + "vis b0,1"}));
+}
+
+// A value added after the addt went out is not written with the values the addt announced: the display would take the
+// extra byte as the start of the next command. It goes out with the next addt.
+TEST_F(NextionWaveform, ValueAddedDuringHandshakeWaitsForTheNextAddt) {
+  this->waveform_.add_value(20);
+  this->loop_at_(2000);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->waveform_.add_value(40);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,1"});
+
+  this->send_ready_for_data_();
+  this->loop_at_(2010);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", std::string{20} + "addt 1,0,1"}));
+
+  this->send_ready_for_data_();
+  this->nextion_.send_command("vis b0,1");
+  this->loop_at_(2020);
+  EXPECT_EQ(this->uart_.commands,
+            (std::vector<std::string>{"addt 1,0,1", std::string{20} + "addt 1,0,1", std::string{40} + "vis b0,1"}));
+}
+
+// An entry whose values an earlier addt already took along sends no addt for 0 values
+TEST_F(NextionWaveform, EntryWithoutValuesSendsNoAddt) {
+  this->waveform_.add_value(20);
+  this->loop_at_(2000);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+
+  this->send_ready_for_data_();
+  this->loop_at_(2010);
+  this->uart_.send_from_display("\xFD");
+  this->loop_at_(2020);
+  this->nextion_.send_command("vis b0,1");
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", std::string{20} + "vis b0,1"}));
 }
 
