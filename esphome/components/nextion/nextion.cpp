@@ -1212,6 +1212,7 @@ void Nextion::purge_stale_queue_entries_() {
 #ifdef USE_NEXTION_COMMAND_SPACING
     size_t unsent = 0;
 #endif  // USE_NEXTION_COMMAND_SPACING
+    size_t unanswered_setup = 0;
     for (auto it = this->nextion_queue_.begin(); it != this->nextion_queue_.end();) {
       if (ms - (*it)->queue_time > this->max_q_age_ms_) {
         NextionComponentBase *component = (*it)->component;
@@ -1221,6 +1222,9 @@ void Nextion::purge_stale_queue_entries_() {
         if (!(*it)->pending_command.empty())
           unsent++;
 #endif  // USE_NEXTION_COMMAND_SPACING
+        // Only the setup commands can be queued before the setup ends
+        if (!this->is_setup_)
+          unanswered_setup++;
 
         if (is_sleep_wake_command(component)) {
           this->is_sleeping_ = false;
@@ -1237,9 +1241,12 @@ void Nextion::purge_stale_queue_entries_() {
       ESP_LOGW(TAG, "Dropped %zu old commands that were never sent", unsent);
     }
 #endif  // USE_NEXTION_COMMAND_SPACING
-    // A lost answer to a setup command leaves no answer that would end the setup
-    this->finish_setup_if_answered_();
+    if (unanswered_setup > 0) {
+      ESP_LOGW(TAG, "No answer to %zu setup commands", unanswered_setup);
+    }
   }
+  // A lost or failed answer to the last setup command leaves no 0x01 that would end the setup
+  this->finish_setup_if_answered_();
 }
 
 void Nextion::finish_setup_if_answered_() {

@@ -27,7 +27,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         # The waveform tests need wave_channel_id and max_commands_per_loop
         cg.add_define("USE_NEXTION_MAX_COMMANDS_PER_LOOP")
         cg.add_define("USE_NEXTION_WAVEFORM")
-        # The pacer tests read the warning logged when lost commands are dropped
+        # The tests read the warnings the component logs
         request_log_listener()
 
     manifest.to_code = to_code_testing

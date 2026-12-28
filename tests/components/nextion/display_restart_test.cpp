@@ -28,6 +28,7 @@ class NextionDisplayRestart : public NextionTest {
 // The answer to one setup command is lost. Once its entry is older than max_queue_age it is dropped, and the display is
 // set up anyway; before, it stayed without updates until a restart.
 TEST_F(NextionDisplayRestart, LostSetupAnswerStillEndsSetup) {
+  WarningLog log;
   bool setup_done = false;
   this->nextion_.add_setup_state_callback([&setup_done]() { setup_done = true; });
   this->nextion_.set_brightness(0.5f);
@@ -43,6 +44,8 @@ TEST_F(NextionDisplayRestart, LostSetupAnswerStillEndsSetup) {
   EXPECT_EQ(this->nextion_.queue_size(), 0u);
   EXPECT_TRUE(this->nextion_.is_setup());
   EXPECT_TRUE(setup_done);
+  // A setup the display did not confirm shows in the log
+  EXPECT_EQ(log.count("No answer to 1 setup commands"), 1u);
 
   this->uart_.commands.clear();
   this->nextion_.send_command("vis b0,1");
@@ -67,6 +70,20 @@ TEST_F(NextionDisplayRestart, LostSetupAnswerEndsSetupAfter3s) {
   EXPECT_EQ(this->nextion_.queue_size(), 0u);
   EXPECT_TRUE(this->nextion_.is_setup());
   EXPECT_TRUE(setup_done);
+}
+
+// With max_queue_age 0 nothing expires. An error answer to the last setup command still ends the setup.
+TEST_F(NextionDisplayRestart, ErrorAnswerToLastSetupCommandEndsSetup) {
+  this->nextion_.set_max_queue_age(0);
+  this->nextion_.set_brightness(0.5f);
+  this->start_display_();
+  ASSERT_GT(this->nextion_.queue_size(), 1u);
+  for (size_t i = this->nextion_.queue_size(); i > 1; i--)
+    this->uart_.send_success_answer();
+  this->uart_.send_from_display(std::string(1, '\x00'));
+  this->loop_at_(1630);
+  EXPECT_EQ(this->nextion_.queue_size(), 0u);
+  EXPECT_TRUE(this->nextion_.is_setup());
 }
 
 // A display that restarts while the ESP keeps running falls back to its defaults: it no longer answers commands that

@@ -2,7 +2,6 @@
 
 #include <set>
 
-#include "esphome/components/logger/logger.h"
 #include "esphome/core/hal.h"
 
 namespace esphome::nextion::testing {
@@ -29,33 +28,6 @@ class NumberedSensor : public NextionComponentBase {
 
  protected:
   int number_;
-};
-
-/// Collects what the component logs at warning level and above
-class WarningLog {
- public:
-  WarningLog() : previous_(logger::global_logger) {
-    this->logger_.pre_setup();
-    this->logger_.set_log_level(ESPHOME_LOG_LEVEL_WARN);
-    this->logger_.add_log_callback([this](uint8_t /*level*/, const char * /*tag*/, const char *message, size_t len) {
-      this->lines.emplace_back(message, len);
-    });
-  }
-  ~WarningLog() { logger::global_logger = this->previous_; }
-
-  /// The logged lines that contain `text`
-  size_t count(const std::string &text) const {
-    size_t found = 0;
-    for (const auto &line : this->lines)
-      found += line.find(text) != std::string::npos;
-    return found;
-  }
-
-  std::vector<std::string> lines;
-
- protected:
-  logger::Logger *previous_;
-  logger::Logger logger_{0};
 };
 
 class CommandPacer : public NextionTest {
