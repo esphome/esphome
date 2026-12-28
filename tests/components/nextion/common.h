@@ -1,5 +1,6 @@
 #pragma once
 
+#include <list>
 #include <new>
 #include <string>
 #include <vector>
@@ -11,6 +12,42 @@
 #include "esphome/core/application.h"
 
 namespace esphome::nextion::testing {
+
+// Explicit instantiation skips access checks, which lets the tests reach the queue and run the steps of loop() and the
+// answer handlers one at a time without making them public on the component
+template<std::list<NextionQueue *> Nextion::*Q, void (Nextion::*N)(int), void (Nextion::*S)(const std::string &),
+         void (Nextion::*R)(NextionQueue *), bool NextionBase::*U, bool (Nextion::*RQ)(bool), void (Nextion::*PP)(),
+         void (Nextion::*RS)(bool), void (Nextion::*PS)(), void (Nextion::*PC)()>
+struct NextionAccess {
+  friend std::list<NextionQueue *> &queue(Nextion &nextion) { return nextion.*Q; }
+  friend void numeric_return(Nextion &nextion, int value) { (nextion.*N)(value); }
+  friend void string_return(Nextion &nextion, const std::string &value) { (nextion.*S)(value); }
+  friend void release_queue_entry(Nextion &nextion, NextionQueue *entry) { (nextion.*R)(entry); }
+  friend void mark_setup(Nextion &nextion) { nextion.*U = true; }
+  friend bool remove_from_q(Nextion &nextion, bool report_empty) { return (nextion.*RQ)(report_empty); }
+  friend void process_pending(Nextion &nextion) { (nextion.*PP)(); }
+  friend void clear_queue(Nextion &nextion) { (nextion.*RS)(false); }
+  friend void read_answers(Nextion &nextion) { (nextion.*PS)(); }
+  friend void handle_answers(Nextion &nextion) { (nextion.*PC)(); }
+};
+std::list<NextionQueue *> &queue(Nextion &nextion);
+void numeric_return(Nextion &nextion, int value);
+void string_return(Nextion &nextion, const std::string &value);
+void release_queue_entry(Nextion &nextion, NextionQueue *entry);
+void mark_setup(Nextion &nextion);
+bool remove_from_q(Nextion &nextion, bool report_empty);
+void process_pending(Nextion &nextion);
+void clear_queue(Nextion &nextion);
+void read_answers(Nextion &nextion);
+void handle_answers(Nextion &nextion);
+template struct NextionAccess<&Nextion::nextion_queue_, &Nextion::set_numeric_return_, &Nextion::set_string_return_,
+                              &Nextion::release_queue_entry_, &Nextion::is_setup_, &Nextion::remove_from_q_,
+                              &Nextion::process_pending_in_queue_, &Nextion::reset_, &Nextion::process_serial_,
+                              &Nextion::process_nextion_commands_>;
+
+/// Sets the loop clock the component reads through App.get_loop_component_start_time(), as the main loop does at the
+/// start of a component's loop(). The guard only publishes the time; it does not restore it on destruction.
+inline void set_loop_time(uint32_t now_ms) { LoopBlockingGuard clock{nullptr, nullptr, now_ms}; }
 
 /// Records each command the component writes, and holds what a test makes the display send until it is read
 class RecordingUART : public uart::UARTComponent {
