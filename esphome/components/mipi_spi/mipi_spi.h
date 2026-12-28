@@ -26,7 +26,7 @@ static constexpr uint8_t DISPLAY_OFF = 0x28;
 // Scheduler id for a power transition
 static constexpr uint32_t POWER_MODE_TIMER_ID = 0;
 
-enum class PowerMode : uint8_t { POWER_MODE_ON, POWER_MODE_DISPLAY_OFF, POWER_MODE_SLEEP };
+enum class PowerMode : uint8_t { POWER_MODE_ON, POWER_MODE_OFF, POWER_MODE_SLEEP };
 #endif
 static constexpr uint8_t NORON = 0x13;
 static constexpr uint8_t INVERT_OFF = 0x20;
@@ -229,7 +229,7 @@ class MipiSpi : public display::Display,
     uint16_t wait_ms = 0;
     if (this->power_mode_ == PowerMode::POWER_MODE_SLEEP) {
       command = SLEEP_OUT;
-      this->power_mode_ = PowerMode::POWER_MODE_DISPLAY_OFF;
+      this->power_mode_ = PowerMode::POWER_MODE_OFF;
       wait_ms = this->sleep_wake_delay_ms_;
     } else if (this->requested_power_mode_ == PowerMode::POWER_MODE_ON) {
       command = DISPLAY_ON;
@@ -237,7 +237,7 @@ class MipiSpi : public display::Display,
     } else if (this->power_mode_ == PowerMode::POWER_MODE_ON) {
       // ST77922 DISPOFF has no required delay before the next command.
       command = DISPLAY_OFF;
-      this->power_mode_ = PowerMode::POWER_MODE_DISPLAY_OFF;
+      this->power_mode_ = PowerMode::POWER_MODE_OFF;
     } else {
       command = SLEEP_IN;
       this->power_mode_ = PowerMode::POWER_MODE_SLEEP;

@@ -424,7 +424,7 @@ def get_instance(config: ConfigType) -> tuple[MockObjClass, list]:
 PowerMode = mipi_spi_ns.enum("PowerMode", is_class=True)
 POWER_MODES = {
     "ON": PowerMode.POWER_MODE_ON,
-    "DISPLAY_OFF": PowerMode.POWER_MODE_DISPLAY_OFF,
+    "DISPLAY_OFF": PowerMode.POWER_MODE_OFF,
     "SLEEP": PowerMode.POWER_MODE_SLEEP,
 }
 
