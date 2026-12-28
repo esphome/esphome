@@ -285,7 +285,8 @@ void LightState::stop_move() {
 float LightState::get_shown_color_temperature(const LightColorValues &values, float min_mireds,
                                               float max_mireds) const {
   const ColorMode mode = values.get_color_mode();
-  if (!(mode & ColorCapability::COLD_WARM_WHITE))
+  // Without configured channel temperatures both limits are 0, and there is nothing to convert
+  if (!(mode & ColorCapability::COLD_WARM_WHITE) || !(max_mireds > min_mireds))
     return values.get_color_temperature();
   // A move of color temperature keeps the scale of the channels it started from: the stronger one is at that scale
   const float scale = std::max(values.get_cold_white(), values.get_warm_white());

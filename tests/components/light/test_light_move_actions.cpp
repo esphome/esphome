@@ -1209,6 +1209,34 @@ TEST(LightMoveActions, BrightnessMoveDuringAColorTemperatureMoveHoldsTheColorTem
   EXPECT_FLOAT_EQ(mireds(state), shown);
 }
 
+// cwww and rgbww lights may leave out the temperatures of their channels: both limits are 0 then
+TEST(LightMoveActions, BrightnessMoveWithoutAColorTemperatureRangeKeepsTheStoredOne) {
+  ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE, 0.0f, 0.0f);
+  LightState state(&output);
+  LightColorValues values;
+  values.set_color_mode(ColorMode::COLD_WARM_WHITE);
+  values.set_color_temperature(300.0f);
+  values.set_cold_white(0.5f);
+  values.set_warm_white(0.5f);
+  EXPECT_FLOAT_EQ(state.get_shown_color_temperature(values, 0.0f, 0.0f), 300.0f);
+
+  state.make_call()
+      .set_state(true)
+      .set_brightness(0.5f)
+      .set_cold_white(1.0f)
+      .set_warm_white(0.0f)
+      .set_transition_length(0)
+      .perform();
+  state.loop();
+  state.make_call().set_cold_white(0.0f).set_warm_white(1.0f).set_transition_length(1000).perform();
+  delay(320);
+  state.loop();
+  ASSERT_TRUE(state.is_transitioning());
+  move_brightness(&state, true, 1000, 0.01f, 1.0f);
+  finish(state);
+  EXPECT_FLOAT_EQ(std::max(output.cold, output.warm), 1.0f);
+}
+
 // ---- Triggers ----
 
 TEST(LightMoveActions, TriggersFromOffAreOnTurnOnAndOnStateOnce) {

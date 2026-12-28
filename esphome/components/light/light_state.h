@@ -117,7 +117,7 @@ class LightState : public EntityBase, public Component {
   /// The color temperature `values` show. A light on cold/warm white channels without native color temperature can have
   /// its channels set directly, and then they carry the color temperature, not values.get_color_temperature(): it is
   /// derived from their (gamma-corrected) mix, the inverse of the color temperature to channels formula. Falls back to
-  /// the stored color temperature when both channels are dark.
+  /// the stored color temperature when both channels are dark, or without a valid range.
   float get_shown_color_temperature(const LightColorValues &values, float min_mireds, float max_mireds) const;
   /// The level the cold/warm white channels are set to, which a move of color temperature keeps: the stronger one. It
   /// is read from remote_values, the settled target, so the dip of a normal transition between two color temperatures,
