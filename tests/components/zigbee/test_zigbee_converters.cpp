@@ -1,0 +1,138 @@
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <limits>
+
+#include "esphome/components/zigbee/zigbee_converters.h"
+
+namespace esphome::zigbee::testing {
+
+TEST(ZigbeeConverters, LevelToBrightness) {
+  struct TestCase {
+    uint8_t level;
+    float brightness;
+  };
+  for (const TestCase test : {
+           TestCase{0, std::numeric_limits<float>::min()},
+           TestCase{1, std::numeric_limits<float>::min()},
+           TestCase{128, 127.0f / 253.0f},
+           TestCase{254, 253.0f / 253.0f},
+       }) {
+    EXPECT_FLOAT_EQ(level_to_brightness(test.level), test.brightness);
+  }
+  EXPECT_TRUE(std::isnan(level_to_brightness(255)));
+}
+
+TEST(ZigbeeConverters, BrightnessToLevel) {
+  struct TestCase {
+    float brightness;
+    uint8_t level;
+  };
+  for (const TestCase test : {
+           TestCase{0.0f, 1},
+           TestCase{0.25f, 64},
+           TestCase{0.5f, 128},
+           TestCase{1.0f, 254},
+       }) {
+    EXPECT_EQ(brightness_to_level(test.brightness), test.level);
+  }
+  EXPECT_EQ(brightness_to_level(std::numeric_limits<float>::quiet_NaN()), 255);
+}
+
+TEST(ZigbeeConverters, FloatColorTemperature) {
+  struct TestCase {
+    float mireds;
+    uint16_t expected;
+  };
+  for (const TestCase test : {
+           TestCase{0.0f, 0},
+           TestCase{0.999f, 0},
+           TestCase{1.0f, 1},
+           TestCase{250.6f, 251},
+           TestCase{65279.0f, 65279},
+           TestCase{65279.1f, 0},
+       }) {
+    EXPECT_EQ(convert_color_temp(test.mireds), test.expected);
+  }
+  EXPECT_EQ(convert_color_temp(std::numeric_limits<float>::quiet_NaN()), 0);
+}
+
+TEST(ZigbeeConverters, ZigbeeColorTemperature) {
+  EXPECT_TRUE(std::isnan(convert_color_temp(static_cast<uint16_t>(0))));
+  EXPECT_TRUE(std::isnan(convert_color_temp(static_cast<uint16_t>(0xFFFF))));
+  EXPECT_FLOAT_EQ(convert_color_temp(static_cast<uint16_t>(1)), 1.0f);
+  EXPECT_FLOAT_EQ(convert_color_temp(static_cast<uint16_t>(65279)), 65279.0f);
+}
+
+TEST(ZigbeeConverters, GetColorTemperature) {
+  EXPECT_EQ(get_color_temp(0.0f, 0.0f, 150.0f, 500.0f), 0);
+  EXPECT_EQ(get_color_temp(-1.0f, 1.0f, 150.0f, 500.0f), 0);
+  EXPECT_EQ(get_color_temp(1.0f, 0.0f, 150.0f, 500.0f), 500);
+  EXPECT_EQ(get_color_temp(0.0f, 1.0f, 150.0f, 500.0f), 150);
+  EXPECT_EQ(get_color_temp(1.0f, 1.0f, 150.0f, 500.0f), 325);
+}
+
+TEST(ZigbeeConverters, GetColorMode) {
+  EXPECT_EQ(get_color_mode(light::ColorMode::RGB), 0x01);
+  EXPECT_EQ(get_color_mode(light::ColorMode::RGB_COLOR_TEMPERATURE), 0x01);
+  EXPECT_EQ(get_color_mode(light::ColorMode::COLOR_TEMPERATURE), 0x02);
+  EXPECT_EQ(get_color_mode(light::ColorMode::COLD_WARM_WHITE), 0x02);
+  EXPECT_EQ(get_color_mode(light::ColorMode::BRIGHTNESS), 0x01);
+}
+
+TEST(ZigbeeConverters, RgbToXy) {
+  uint16_t x = 0;
+  uint16_t y = 0;
+
+  EXPECT_TRUE(rgb_to_xy(0.0f, 0.0f, 0.0f, x, y));
+  EXPECT_EQ(x, 0);
+  EXPECT_EQ(y, 0);
+
+  EXPECT_TRUE(rgb_to_xy(1.0f, 0.0f, 0.0f, x, y));
+  EXPECT_NEAR(x, 45904, 20);
+  EXPECT_NEAR(y, 19502, 200);
+
+  uint16_t clamped_x = 0;
+  uint16_t clamped_y = 0;
+  EXPECT_TRUE(rgb_to_xy(-1.0f, 2.0f, -1.0f, clamped_x, clamped_y));
+  EXPECT_TRUE(rgb_to_xy(0.0f, 1.0f, 0.0f, x, y));
+  EXPECT_EQ(clamped_x, x);
+  EXPECT_EQ(clamped_y, y);
+}
+
+TEST(ZigbeeConverters, XyToRgbRejectsZeroY) {
+  float red = 0.25f;
+  float green = 0.5f;
+  float blue = 0.75f;
+  EXPECT_FALSE(xy_to_rgb(32768, 0, red, green, blue));
+  EXPECT_FLOAT_EQ(red, 0.25f);
+  EXPECT_FLOAT_EQ(green, 0.5f);
+  EXPECT_FLOAT_EQ(blue, 0.75f);
+}
+
+TEST(ZigbeeConverters, RgbXyRoundTrip) {
+  struct TestCase {
+    float red;
+    float green;
+    float blue;
+  };
+  for (const TestCase test : {
+           TestCase{1.0f, 0.0f, 0.0f},
+       }) {
+    uint16_t x = 0;
+    uint16_t y = 0;
+    ASSERT_TRUE(rgb_to_xy(test.red, test.green, test.blue, x, y));
+
+    float red = 0.0f;
+    float green = 0.0f;
+    float blue = 0.0f;
+    ASSERT_TRUE(xy_to_rgb(x, y, red, green, blue));
+
+    // The 16-bit xy encoding introduces small conversion error, especially for saturated colors.
+    EXPECT_NEAR(red, test.red, 0.03f);
+    EXPECT_NEAR(green, test.green, 0.03f);
+    EXPECT_NEAR(blue, test.blue, 0.03f);
+  }
+}
+
+}  // namespace esphome::zigbee::testing

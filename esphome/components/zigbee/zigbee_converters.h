@@ -5,7 +5,6 @@
 #ifdef USE_LIGHT
 
 // Functions are not esp32 specific. Remove once other platforms need them
-#ifdef USE_ESP32
 #ifdef USE_LIGHT_BRIGHTNESS
 
 #include "esphome/components/light/color_mode.h"
@@ -37,7 +36,6 @@ bool rgb_to_xy(float red, float green, float blue, uint16_t &x, uint16_t &y);
 // CIE xy as 16-bit values while ESPHome expects normalized RGB channels.
 bool xy_to_rgb(uint16_t zb_x, uint16_t zb_y, float &red, float &green, float &blue);
 }  // namespace esphome::zigbee
-#endif
 #endif
 #endif
 #endif
