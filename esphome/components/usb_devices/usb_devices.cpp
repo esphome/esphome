@@ -42,8 +42,10 @@ ESPHOME_LOG_TAG(TAG, "usb_devices");
 // Home Assistant does not accept states longer than 255 characters
 static constexpr size_t LINE_SIZE = 256;
 static constexpr size_t CLASSES_SIZE = 128;
-// Room for a connect and a disconnect of every tracked device between two loop() calls
-static constexpr int EVENT_QUEUE_SIZE = 2 * USB_DEVICES_MAX_DEVICES;
+// Arrivals are reported for every device, tracked or not, so room for a connect and a disconnect of every device
+// the bus can hold (one host channel each, 16 on the ESP32-P4) between two loop() calls
+static constexpr int BUS_MAX_DEVICES = 16;
+static constexpr int EVENT_QUEUE_SIZE = 2 * BUS_MAX_DEVICES;
 // USB device addresses are 1 to 127
 static constexpr size_t USB_MAX_ADDRESSES = 127;
 static constexpr uint32_t RESCAN_TIMEOUT_ID = 0;
@@ -118,29 +120,39 @@ static void read_classes(USBDeviceEntry &entry, const usb_device_desc_t *dev, co
   if (dev->bDeviceClass == USB_CLASS_HUB)
     add_class(entry, USB_CLASS_HUB, 0, 0);
   if (cfg != nullptr) {
-    int offset = 0;
-    const auto *desc = reinterpret_cast<const usb_standard_desc_t *>(cfg);
-    while ((desc = usb_parse_next_descriptor_of_type(desc, cfg->wTotalLength, USB_B_DESCRIPTOR_TYPE_INTERFACE,
-                                                     &offset)) != nullptr) {
-      const auto *intf = reinterpret_cast<const usb_intf_desc_t *>(desc);
-      add_class(entry, intf->bInterfaceClass, intf->bInterfaceSubClass, intf->bInterfaceProtocol);
+    // Walked by hand: the esp-usb helper does not check that a descriptor's bLength fits in the bytes left
+    const auto *buf = reinterpret_cast<const uint8_t *>(cfg);
+    const size_t total = cfg->wTotalLength;
+    for (size_t offset = 0; offset + sizeof(usb_standard_desc_t) <= total;) {
+      const auto *desc = reinterpret_cast<const usb_standard_desc_t *>(buf + offset);
+      if (desc->bLength < sizeof(usb_standard_desc_t) || desc->bLength > total - offset ||
+          (desc->bDescriptorType == USB_B_DESCRIPTOR_TYPE_INTERFACE && desc->bLength < sizeof(usb_intf_desc_t))) {
+        ESP_LOGW(TAG, "Device at address %u: malformed descriptor at offset %u, interfaces after it ignored",
+                 entry.address, static_cast<unsigned>(offset));
+        break;
+      }
+      if (desc->bDescriptorType == USB_B_DESCRIPTOR_TYPE_INTERFACE) {
+        const auto *intf = reinterpret_cast<const usb_intf_desc_t *>(desc);
+        add_class(entry, intf->bInterfaceClass, intf->bInterfaceSubClass, intf->bInterfaceProtocol);
+      }
+      offset += desc->bLength;
     }
   }
   if (entry.class_bits == 0 && entry.other_class == 0 && dev->bDeviceClass != USB_CLASS_PER_INTERFACE)
     add_class(entry, dev->bDeviceClass, dev->bDeviceSubClass, dev->bDeviceProtocol);
 }
 
-// Appends a UTF-16 string descriptor as ASCII. Control characters (some devices pad with NULs) and the no-break
+// Copies a UTF-16 string descriptor as ASCII. Control characters (some devices pad with NULs) and the no-break
 // space become one space, without leading or trailing spaces; other characters become '?'.
-static size_t append_string(char *buf, size_t size, size_t pos, const usb_str_desc_t *desc) {
+static size_t copy_string(char *buf, size_t size, const usb_str_desc_t *desc) {
+  size_t pos = 0;
   if (desc == nullptr || desc->bLength <= 2)
     return pos;
-  const size_t start = pos;
   const size_t chars = (desc->bLength - 2) / 2;
   for (size_t i = 0; i < chars && pos + 1 < size; i++) {
     const uint16_t c = desc->wData[i];
     if (c <= ' ' || c == 0x00A0) {
-      if (pos > start && buf[pos - 1] != ' ')
+      if (pos > 0 && buf[pos - 1] != ' ')
         buf[pos++] = ' ';
     } else {
       buf[pos++] = c < 127 ? static_cast<char>(c) : '?';
@@ -155,8 +167,8 @@ static size_t append_string(char *buf, size_t size, size_t pos, const usb_str_de
 // The product string, with the manufacturer in front when the product does not contain it
 static void read_name(USBDeviceEntry &entry, const usb_device_info_t &info) {
   char product[USB_DEVICES_NAME_SIZE] = "";
-  append_string(product, sizeof(product), 0, info.str_desc_product);
-  size_t pos = append_string(entry.name, sizeof(entry.name), 0, info.str_desc_manufacturer);
+  copy_string(product, sizeof(product), info.str_desc_product);
+  size_t pos = copy_string(entry.name, sizeof(entry.name), info.str_desc_manufacturer);
   if (pos > 0 && strstr(product, entry.name) != nullptr)
     pos = 0;
   if (pos > 0 && product[0] != '\0' && pos + 1 < sizeof(entry.name))
@@ -215,7 +227,10 @@ void USBDevices::setup() {
 }
 
 void USBDevices::dump_config() {
-  ESP_LOGCONFIG(TAG, "USB Devices:");
+  ESP_LOGCONFIG(TAG,
+                "USB Devices:\n"
+                "  Max devices: %u",
+                static_cast<unsigned>(USB_DEVICES_MAX_DEVICES));
   LOG_UPDATE_INTERVAL(this);
   if (this->client_ != nullptr) {
     for (uint8_t index : HOST_CONTROLLERS) {
@@ -246,11 +261,8 @@ void USBDevices::client_event_cb(const usb_host_client_event_msg_t *msg, void *a
       }
       break;
     case USB_HOST_CLIENT_EVENT_DEV_GONE:
-      if (self->pending_gone_.size() < USB_DEVICES_MAX_DEVICES) {
-        self->pending_gone_.push_back(msg->dev_gone.dev_hdl);
-      } else {
-        self->rescan_pending_ = true;
-      }
+      // Only reported for the open handles, so it always fits
+      self->pending_gone_.push_back(msg->dev_gone.dev_hdl);
       break;
     default:
       break;
@@ -358,7 +370,7 @@ void USBDevices::add_device_(uint8_t address) {
   if (this->find_address_(address) >= 0)
     return;
   if (this->device_count_ == USB_DEVICES_MAX_DEVICES) {
-    ESP_LOGW(TAG, "Device at address %u skipped: at most %u devices are tracked", address,
+    ESP_LOGW(TAG, "Device at address %u skipped: max_devices is %u", address,
              static_cast<unsigned>(USB_DEVICES_MAX_DEVICES));
     return;
   }

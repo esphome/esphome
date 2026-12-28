@@ -19,10 +19,6 @@
 
 namespace esphome::usb_devices {
 
-/// Devices tracked at the same time, hubs included; also the largest number of device slots. Every connected device
-/// holds a host channel of the USB controller (8 on the ESP32-S2 and S3, 16 on the ESP32-P4), so no more can be
-/// connected at once.
-static constexpr size_t USB_DEVICES_MAX_DEVICES = 16;
 static constexpr size_t USB_DEVICES_NAME_SIZE = 64;
 
 struct USBDeviceEntry {
@@ -47,7 +43,7 @@ class USBDevices final : public PollingComponent {
  public:
   void setup() override;
   void loop() override;
-  void update() override;  // fallback rescan, in case an event was missed
+  void update() override;  // fallback rescan for hubs and for missed connects
   void dump_config() override;
 
 #ifdef USE_SENSOR
@@ -76,6 +72,7 @@ class USBDevices final : public PollingComponent {
 
   usb_host_client_handle_t client_{nullptr};
   // Sorted: devices first, hubs last, each group by address
+  // Sized by max_devices (USB_DEVICES_MAX_DEVICES), hubs included
   std::array<USBDeviceEntry, USB_DEVICES_MAX_DEVICES> devices_;
   // Filled by the event callback, handled at the end of the same loop() call
   StaticVector<usb_device_handle_t, USB_DEVICES_MAX_DEVICES> pending_gone_;
