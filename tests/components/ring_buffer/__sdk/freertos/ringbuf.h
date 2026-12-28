@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FreeRTOS.h"
+#include "task.h"
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
@@ -34,6 +35,7 @@ inline void reset() {
   waits.clear();
   on_wait = {};
   free_queries = 0;
+  now = 0;
 }
 }  // namespace ringbuf_test
 
@@ -52,6 +54,8 @@ inline BaseType_t xRingbufferSend(RingbufHandle_t state, const void *data, size_
     ringbuf_test::waits.push_back(ticks);
     if (ringbuf_test::on_wait)
       ringbuf_test::on_wait();
+    if (length > state->capacity - state->used)
+      ringbuf_test::now += ticks;  // timed out
   }
   if (length > state->capacity - state->used)
     return 0;

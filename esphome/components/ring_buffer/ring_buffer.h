@@ -4,6 +4,7 @@
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/ringbuf.h>
+#include <freertos/task.h>
 
 #include <cinttypes>
 #include <memory>
@@ -66,8 +67,9 @@ class RingBuffer {
    *
    * The provided data is written to the ring buffer. If not enough space is available,
    * the function will wait up to `ticks_to_wait` FreeRTOS ticks before writing as much as possible.
-   * With partial writes enabled, a block larger than the capacity is handled as one of the capacity: it waits
-   * until the whole capacity is free or the wait runs out, then writes what fits.
+   * With partial writes enabled, the data is sent in chunks of at most MAX_SEND_CHUNK bytes (and at most the
+   * capacity), because ESP-IDF copies each send with interrupts off. All chunks share the one wait; once it runs
+   * out, what fits of the current chunk is written.
    *
    * @param data Pointer to data for writing
    * @param len Number of bytes to write
@@ -108,6 +110,10 @@ class RingBuffer {
     EXTERNAL_FIRST,  // External RAM preferred, fall back to internal (default)
     INTERNAL_FIRST,  // Internal RAM preferred, fall back to external
   };
+
+  /// Largest single send. ESP-IDF copies it with interrupts off; 3840 bytes is a whole number of 16, 24 and
+  /// 32-bit mono and stereo frames.
+  static constexpr size_t MAX_SEND_CHUNK = 3840;
 
   static std::unique_ptr<RingBuffer> create(size_t len, MemoryPreference preference = MemoryPreference::EXTERNAL_FIRST);
 

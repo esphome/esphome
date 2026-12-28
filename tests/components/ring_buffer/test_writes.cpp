@@ -103,5 +103,65 @@ TEST_F(RingBufferWrites, PartialWritesAndWrapPreserveEveryByte) {
   }
   EXPECT_EQ(output, input);
 }
+
+struct ChunkCase {
+  size_t capacity;
+  size_t length;
+  size_t written;
+  std::vector<size_t> sends;
+};
+
+class RingBufferChunks : public RingBufferWrites, public ::testing::WithParamInterface<ChunkCase> {};
+
+TEST_P(RingBufferChunks, LargeWriteIsSentInCappedChunks) {
+  const auto &param = GetParam();
+  auto buffer = RingBuffer::create(param.capacity);
+  std::vector<uint8_t> input(param.length);
+  for (size_t i = 0; i < input.size(); ++i)
+    input[i] = i * 7;
+  EXPECT_EQ(buffer->write_without_replacement(input.data(), input.size()), param.written);
+  std::vector<size_t> lengths;
+  for (const auto &send : ringbuf_test::sends)
+    lengths.push_back(send.length);
+  EXPECT_EQ(lengths, param.sends);
+  std::vector<uint8_t> output(param.written);
+  ASSERT_EQ(buffer->read(output.data(), output.size()), param.written);
+  EXPECT_EQ(output, std::vector<uint8_t>(input.begin(), input.begin() + param.written));
+}
+
+INSTANTIATE_TEST_SUITE_P(Writes, RingBufferChunks,
+                         ::testing::Values(ChunkCase{16384, 3840, 3840, {3840}},
+                                           ChunkCase{16384, 10000, 10000, {3840, 3840, 2320}},
+                                           ChunkCase{16384, 16384, 16384, {3840, 3840, 3840, 3840, 1024}},
+                                           // Full after two chunks: the third is cut to the free space
+                                           ChunkCase{8192, 10000, 8192, {3840, 3840, 2320, 512}},
+                                           // A buffer smaller than the cap sends at most its capacity at a time
+                                           ChunkCase{8, 20, 8, {8, 8}}));
+
+TEST_F(RingBufferWrites, ChunksShareOneWaitBudget) {
+  auto buffer = RingBuffer::create(8192);
+  std::vector<uint8_t> drained(RingBuffer::MAX_SEND_CHUNK);
+  ringbuf_test::on_wait = [&]() {
+    ringbuf_test::now += 5;
+    EXPECT_EQ(buffer->read(drained.data(), drained.size()), drained.size());
+  };
+  const std::vector<uint8_t> data(16000);
+  EXPECT_EQ(buffer->write_without_replacement(data.data(), data.size(), 20), data.size());
+  EXPECT_EQ(ringbuf_test::waits, (std::vector<TickType_t>{20, 15, 10}));
+}
+
+TEST_F(RingBufferWrites, SpentWaitBudgetWritesWhatFits) {
+  auto buffer = RingBuffer::create(8192);
+  std::vector<uint8_t> drained(RingBuffer::MAX_SEND_CHUNK);
+  ringbuf_test::on_wait = [&]() {
+    ringbuf_test::now += 25;
+    EXPECT_EQ(buffer->read(drained.data(), drained.size()), drained.size());
+  };
+  const std::vector<uint8_t> data(16000);
+  // 7680 fit at once; the wait frees 3840 for the third chunk, then the spent budget leaves the 512 free bytes
+  EXPECT_EQ(buffer->write_without_replacement(data.data(), data.size(), 20), 7680 + 3840 + 512);
+  EXPECT_EQ(ringbuf_test::waits, std::vector<TickType_t>{20});
+  EXPECT_EQ(ringbuf_test::sends.back().ticks, 0);
+}
 }  // namespace esphome::ring_buffer
 #endif  // USE_HOST

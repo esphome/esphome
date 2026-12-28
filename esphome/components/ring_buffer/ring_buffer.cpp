@@ -95,21 +95,30 @@ size_t RingBuffer::write(const void *data, size_t len) {
 
 size_t RingBuffer::write_without_replacement(const void *data, size_t len, TickType_t ticks_to_wait,
                                              bool write_partial) {
-  // ESP-IDF rejects a send larger than the buffer without waiting, so cap a partial write at the capacity
-  if (write_partial)
-    len = std::min(len, this->size_);
-  if (!xRingbufferSend(this->handle_(), data, len, ticks_to_wait)) {
-    if (!write_partial) {
-      return 0;  // Not enough space available and not allowed to write partial data
+  if (!write_partial)
+    return xRingbufferSend(this->handle_(), data, len, ticks_to_wait) ? len : 0;
+
+  // ESP-IDF copies a send with interrupts off, so send at most MAX_SEND_CHUNK bytes at a time. It also rejects a
+  // send larger than the buffer without waiting, so a chunk never exceeds the capacity.
+  const size_t max_chunk = std::min(MAX_SEND_CHUNK, this->size_);
+  const auto *bytes = static_cast<const uint8_t *>(data);
+  const TickType_t start = xTaskGetTickCount();
+  size_t written = 0;
+  while (written < len) {
+    const size_t chunk = std::min(len - written, max_chunk);
+    // The chunks share one wait budget
+    const TickType_t elapsed = xTaskGetTickCount() - start;
+    const TickType_t remaining = elapsed < ticks_to_wait ? ticks_to_wait - elapsed : 0;
+    if (!xRingbufferSend(this->handle_(), bytes + written, chunk, remaining)) {
+      // Couldn't fit the chunk, write what will fit
+      const size_t free = std::min(this->free(), chunk);
+      if (free > 0 && xRingbufferSend(this->handle_(), bytes + written, free, 0))
+        written += free;
+      break;
     }
-    // Couldn't fit all the data, write what will fit
-    size_t free = std::min(this->free(), len);
-    if (xRingbufferSend(this->handle_(), data, free, 0)) {
-      return free;
-    }
-    return 0;
+    written += chunk;
   }
-  return len;
+  return written;
 }
 
 size_t RingBuffer::available() const {
