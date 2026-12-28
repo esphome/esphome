@@ -18,6 +18,7 @@
 #endif
 
 #include <array>
+#include <atomic>
 #include <map>
 #include <memory>
 #include <string>
@@ -92,16 +93,21 @@ class ESPNowBroadcastHandler {
 
 // PSRAM when there is some, else internal RAM
 static constexpr uint8_t ESPNOW_POOL_RAM = RAMAllocator<uint8_t>::NONE;
+#ifdef USE_ESPNOW_WORD_ONLY_SLOTS
+static constexpr bool ESPNOW_HEAP_SLOTS = true;
+static constexpr EventPoolStorage ESPNOW_SEND_STORAGE = EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY_SLOTS;
+static_assert(MAX_ESP_NOW_RECEIVE_QUEUE_SIZE == 16 && MAX_ESP_NOW_SEND_QUEUE_SIZE == 16,
+              "update ESPNOW_QUEUE_SLOTS in __init__.py");
+#else
+static constexpr bool ESPNOW_HEAP_SLOTS = false;
+static constexpr EventPoolStorage ESPNOW_SEND_STORAGE = EventPoolStorage::EVENT_POOL_STORAGE_INLINE;
+#endif
 #ifdef USE_ESPNOW_WORD_ONLY_PACKETS
 static constexpr EventPoolStorage ESPNOW_RECEIVE_STORAGE = EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY;
-static constexpr size_t ESPNOW_PACKET_WORDS = sizeof(ESPNowPacket) / sizeof(uint32_t);
-// The type and the send report
-static constexpr size_t ESPNOW_SENT_WORDS = 1 + (sizeof(ESPNowPacket::packet_.sent) + 3) / sizeof(uint32_t);
-static_assert(offsetof(ESPNowPacket, type_) == 0 && offsetof(ESPNowPacket, packet_) == sizeof(uint32_t));
-static_assert(sizeof(ESPNowPacket) <= ESPNOW_MAX_DATA_LEN + 33 && MAX_ESP_NOW_RECEIVE_QUEUE_SIZE == 16,
+static_assert(sizeof(ESPNowPacket) <= ESPNOW_MAX_DATA_LEN + 29 && MAX_ESP_NOW_RECEIVE_QUEUE_SIZE == 16,
               "update ESPNOW_PACKET_OVERHEAD and ESPNOW_RECEIVE_PACKETS in __init__.py");
 #else
-static constexpr EventPoolStorage ESPNOW_RECEIVE_STORAGE = EventPoolStorage::EVENT_POOL_STORAGE_INLINE;
+static constexpr EventPoolStorage ESPNOW_RECEIVE_STORAGE = ESPNOW_SEND_STORAGE;
 #endif
 
 class ESPNowComponent final : public Component {
@@ -174,10 +180,10 @@ class ESPNowComponent final : public Component {
   void register_broadcast_handler(ESPNowBroadcastHandler *handler) { this->broadcast_handlers_.push_back(handler); }
 
   // Entry points for the radio driver callbacks in espnow_platform_*.cpp; they run outside the main loop and
-  // only queue the event
+  // only record the event
   void packet_received(const uint8_t *src_addr, const uint8_t *des_addr, const uint8_t *data, int size, int8_t rssi,
                        uint32_t timestamp);
-  void send_reported(const uint8_t *mac_addr, esp_now_send_status_t status);
+  void send_reported(esp_now_send_status_t status);
 
  protected:
 #if defined(USE_WIFI) && defined(USE_WIFI_CONNECT_STATE_LISTENERS)
@@ -185,13 +191,9 @@ class ESPNowComponent final : public Component {
   void on_wifi_connect_state_(StringRef ssid, std::span<const uint8_t, 6> bssid);
 #endif
   void enable_();
-  /// Radio driver callbacks: fill a pooled packet and queue it for loop().
-  template<typename F> void queue_packet_(F &&fill);
-#ifdef USE_ESPNOW_WORD_ONLY_PACKETS
-  void store_packet_(const ESPNowPacket &built);
-#endif
-  /// Queue a pooled packet for loop(), or count a drop if it is null.
-  void push_packet_(ESPNowPacket *packet);
+  void handle_received_(ESPNowPacket &packet);
+  /// Finish the packet in flight, if any.
+  void finish_send_(esp_err_t status);
   void send_();
 
   std::vector<ESPNowUnknownPeerHandler *> unknown_peer_handlers_;
@@ -201,23 +203,20 @@ class ESPNowComponent final : public Component {
   std::vector<ESPNowPeer> peers_{};
 
   uint8_t own_address_[ESP_NOW_ETH_ALEN]{0};
-  LockFreeQueue<ESPNowPacket, MAX_ESP_NOW_RECEIVE_QUEUE_SIZE> receive_packet_queue_{};
+  // Status + 1 of the packet in flight once it is known, else 0
+  std::atomic<uint8_t> send_report_{0};
+  LockFreeQueue<ESPNowPacket, MAX_ESP_NOW_RECEIVE_QUEUE_SIZE, ESPNOW_HEAP_SLOTS> receive_packet_queue_{};
   // Pool sized to queue capacity (SIZE-1) because LockFreeQueue<T,N> is a ring
   // buffer that holds N-1 elements. This guarantees allocate() returns nullptr
   // before push() can fail, preventing a pool slot leak.
   EventPool<ESPNowPacket, MAX_ESP_NOW_RECEIVE_QUEUE_SIZE - 1, ESPNOW_RECEIVE_STORAGE, ESPNOW_POOL_RAM>
       receive_packet_pool_{};
 
-  LockFreeQueue<ESPNowSendPacket, MAX_ESP_NOW_SEND_QUEUE_SIZE> send_packet_queue_{};
+  LockFreeQueue<ESPNowSendPacket, MAX_ESP_NOW_SEND_QUEUE_SIZE, ESPNOW_HEAP_SLOTS> send_packet_queue_{};
   // Pool sized to queue capacity (SIZE-1) — see receive_packet_pool_ comment.
-  EventPool<ESPNowSendPacket, MAX_ESP_NOW_SEND_QUEUE_SIZE - 1, EventPoolStorage::EVENT_POOL_STORAGE_INLINE,
-            ESPNOW_POOL_RAM>
+  EventPool<ESPNowSendPacket, MAX_ESP_NOW_SEND_QUEUE_SIZE - 1, ESPNOW_SEND_STORAGE, ESPNOW_POOL_RAM>
       send_packet_pool_{};
   ESPNowSendPacket *current_send_packet_{nullptr};  // Currently sending packet, nullptr if none
-
-#if defined(USE_ESPNOW_WORD_ONLY_PACKETS) && defined(USE_ESPNOW_KEEP_RECEIVED_PACKET)
-  ESPNowPacket *received_packet_{nullptr};  // Copy of the last received packet
-#endif
 
   uint8_t wifi_channel_{0};
   ESPNowState state_{ESPNOW_STATE_OFF};
