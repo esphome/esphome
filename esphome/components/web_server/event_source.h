@@ -50,7 +50,7 @@ class AsyncEventSourceResponse : public web_server_base::AsyncStreamResponse {
   friend class AsyncEventSource;
 
  public:
-  bool try_send_nodefer(const char *message, size_t message_len, const char *event = nullptr, uint32_t id = 0,
+  bool try_send_nodefer(const char *message, size_t message_len, ESPHOME_PGM_P event = nullptr, uint32_t id = 0,
                         uint32_t reconnect = 0);
   // detail_all events go out while entities are still being listed; state events wait until listing is done
   void deferrable_send_state(void *source, bool detail_all, message_generator_t *message_generator);
@@ -144,7 +144,7 @@ class AsyncEventSource {
  public:
   AsyncEventSource() = default;
   void handle_request(AsyncWebServerRequest *request, WebServer *ws);
-  void try_send_nodefer(const char *message, size_t message_len, const char *event = nullptr, uint32_t id = 0,
+  void try_send_nodefer(const char *message, size_t message_len, ESPHOME_PGM_P event = nullptr, uint32_t id = 0,
                         uint32_t reconnect = 0);
   // State events to every session; each session's own listing sends the detail_all events
   void deferrable_send_state(void *source, message_generator_t *message_generator);

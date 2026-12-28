@@ -42,6 +42,8 @@ CONF_LISTEN_ADDRESS = "listen_address"
 CONF_UDP_ID = "udp_id"
 CONF_LISTEN_PORT = "listen_port"
 CONF_BROADCAST_PORT = "broadcast_port"
+# The default listen address, which means listen on any address
+_LISTEN_ANY = "255.255.255.255"
 
 UDP_SCHEMA = cv.Schema(
     {
@@ -145,6 +147,22 @@ def _has_ipv4_address(config: ConfigType) -> bool:
     return any(addr.version == 4 for addr in config[CONF_ADDRESSES])
 
 
+def _require_ipv4_for_ipv4_addresses(config: ConfigType) -> ConfigType:
+    listen = config[CONF_LISTEN_ADDRESS]
+    # Listening on any address needs no IPv4 when IPv4 is off; an IPv4-mapped
+    # destination is sent as IPv4, so it does
+    if (
+        _has_ipv4_address(config)
+        or any(
+            addr.version == 6 and addr.ipv4_mapped is not None
+            for addr in config[CONF_ADDRESSES]
+        )
+        or (listen.version == 4 and str(listen) != _LISTEN_ANY)
+    ):
+        network.require_ipv4("udp")(config)
+    return config
+
+
 def _consume_udp_sockets(config: ConfigType) -> ConfigType:
     """Reserve the listen socket plus one send socket per address family in use."""
     from esphome.components import socket
@@ -167,9 +185,7 @@ CONFIG_SCHEMA = cv.All(
                     }
                 ),
             ),
-            cv.Optional(
-                CONF_LISTEN_ADDRESS, default="255.255.255.255"
-            ): _listen_address,
+            cv.Optional(CONF_LISTEN_ADDRESS, default=_LISTEN_ANY): _listen_address,
             cv.Optional(CONF_ADDRESSES, default=["255.255.255.255"]): cv.ensure_list(
                 _address
             ),
@@ -183,7 +199,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(RELOCATED),
     _consume_udp_sockets,
-    network.require_ipv4("udp"),
+    _require_ipv4_for_ipv4_addresses,
     _require_ipv6_for_ipv6_addresses,
 )
 
@@ -205,7 +221,7 @@ async def to_code(config: ConfigType) -> None:
     else:
         cg.add(var.set_listen_port(conf_port[CONF_LISTEN_PORT]))
         cg.add(var.set_broadcast_port(conf_port[CONF_BROADCAST_PORT]))
-    if (listen_address := str(config[CONF_LISTEN_ADDRESS])) != "255.255.255.255":
+    if (listen_address := str(config[CONF_LISTEN_ADDRESS])) != _LISTEN_ANY:
         cg.add(var.set_listen_address(listen_address))
     if ipv6_addresses := _ipv6_addresses(config):
         cg.add_define("USE_UDP_IPV6_SEND")

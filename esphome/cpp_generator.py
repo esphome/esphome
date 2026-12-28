@@ -22,6 +22,7 @@ from esphome.core import (
     TimePeriodMinutes,
     TimePeriodNanoseconds,
     TimePeriodSeconds,
+    coroutine_with_priority,
 )
 from esphome.helpers import (
     cpp_string_escape,
@@ -788,11 +789,104 @@ def progmem_lookup_table(
     return "\n".join(lines) + "\n"
 
 
-def _owned_static_name(owner: ID, suffix: str, type_: "MockObjClass") -> tuple[ID, str]:
+def _check_buffer_owner(owner: ID) -> None:
     if not isinstance(owner, ID) or owner.type is None:
         raise EsphomeError(f"Buffer owner '{owner}' must be the owning component's ID")
+
+
+def _owned_static_name(owner: ID, suffix: str, type_: "MockObjClass") -> tuple[ID, str]:
+    _check_buffer_owner(owner)
     base = unique_global_id(f"{owner.id}_{suffix}", type_)
     return base, _pstorage_name(owner.type, base)
+
+
+def _psram_enabled() -> bool:
+    # Same condition as the USE_PSRAM define: psram is configured and not disabled
+    return not CORE.config.get("psram", {"disabled": True}).get("disabled")
+
+
+def word_only_heap_used(*, psram: bool = False) -> bool:
+    """Whether ``word_only_buffer(..., psram=psram)`` allocates from the word-only heap."""
+    if psram and _psram_enabled():
+        return False
+    if not CORE.is_esp32:
+        return False
+    from esphome.components.esp32 import VARIANT_ESP32, get_esp32_variant
+
+    return get_esp32_variant() == VARIANT_ESP32
+
+
+def word_only_buffer(owner: ID, words: int, *, psram: bool = False) -> "MockObj":
+    """A ``uint32_t`` buffer of ``words`` words that is only ever accessed a whole word at a time.
+
+    On the original ESP32 it is ``esphome::word_only_alloc<uint32_t>(words)``, which takes the 32-bit-only
+    IRAM heap when it has room and internal DRAM otherwise; it is nullptr if both are full, which callers
+    must check. It counts as ``word_only_reserve()`` once, so emit the returned expression once (pass it to one
+    setter): every copy in the generated code allocates again. Elsewhere, or for a PSRAM buffer, it is
+    ``static_buffer(owner, uint32_t, words, psram=psram)``. ``words`` is an int, worked out in Python, so the
+    memory it takes can be counted.
+    """
+    _check_buffer_owner(owner)
+    if not isinstance(words, int):
+        raise TypeError(
+            f"word_only_buffer() takes the size in words as an int, got {words!r}"
+        )
+    # Checked before the path is chosen, so every target rejects it the same way
+    if words < 1:
+        raise ValueError(f"word_only_buffer() needs at least one word, got {words}")
+    uint32 = MockObj("uint32_t", "::")
+    if word_only_heap_used(psram=psram):
+        word_only_reserve(words * 4, psram=psram)
+        # Qualified: generated IDs share the global namespace
+        return MockObj("esphome::word_only_alloc", "::").template(uint32)(words)
+    return static_buffer(owner, uint32, words, psram=psram)
+
+
+def _word_only_features_apply(nbytes: int, count: int, psram: bool) -> bool:
+    # Checked on every platform, so a bad size fails at codegen, not after the link
+    for name, value in (("nbytes", nbytes), ("count", count)):
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise TypeError(f"{name} must be a non-negative int, got {value!r}")
+    return CORE.using_toolchain_esp_idf and word_only_heap_used(psram=psram)
+
+
+def word_only_feature(
+    define: str, nbytes: int, *, count: int = 1, psram: bool = False
+) -> None:
+    """Set ``define`` only when the IRAM left after the code holds ``count`` more ``word_only_alloc()`` blocks of
+    ``nbytes`` bytes each, after every ``word_only_reserve()`` and the features requested before it.
+
+    Native ESP-IDF builds on the original ESP32 only (not with ``psram=True`` when PSRAM is on), and always on in
+    testing mode there; never set elsewhere. The build decides from the linked firmware and rebuilds once if the
+    answer changed. Repeated calls for one define add up. C++ includes ``esphome/core/word_only_features.h``.
+
+    The code and data ``define`` gates must not change the linked IRAM use (no ``IRAM_ATTR`` code, no static IRAM
+    data): the decision is measured with the previous answer compiled in. A rebuild that breaks this only warns.
+    """
+    # The define goes through the generated header and is read back from it
+    if not isinstance(define, str) or not re.fullmatch(
+        r"[A-Za-z_][A-Za-z0-9_]*", define
+    ):
+        raise TypeError(f"define must be a C identifier, got {define!r}")
+    from esphome import word_only_features
+
+    if not _word_only_features_apply(nbytes, count, psram):
+        if CORE.using_toolchain_esp_idf and word_only_heap_used():
+            # Left out only for PSRAM: the define must stay off, whatever other requests for it say
+            word_only_features.exclude(define)
+        return
+    word_only_features.add_feature(define, nbytes, count)
+
+
+def word_only_reserve(nbytes: int, *, count: int = 1, psram: bool = False) -> None:
+    """Count ``count`` ``word_only_alloc()`` blocks of ``nbytes`` bytes each that are always allocated; they come
+    ahead of every ``word_only_feature()``. ``word_only_buffer()`` does this itself.
+    """
+    if not _word_only_features_apply(nbytes, count, psram):
+        return
+    from esphome import word_only_features
+
+    word_only_features.add_reserved(nbytes, count)
 
 
 def static_buffer(
@@ -816,8 +910,7 @@ def static_buffer(
             "A PSRAM buffer can only be aligned to 4 bytes, the heap alignment"
         )
     base, name = _owned_static_name(owner, "buffer", type_)
-    # Same condition as the USE_PSRAM define: psram is configured and not disabled
-    if psram and not CORE.config.get("psram", {"disabled": True}).get("disabled"):
+    if psram and _psram_enabled():
         return MockObj(f"psram_buffer<{type_}>({size})", ".")
     prefix = "" if align is None else f"alignas({align}) "
     CORE.add_global(RawStatement(f"{prefix}static {type_} {name}[{size}];"))
@@ -993,6 +1086,18 @@ def Pvariable(id_: ID, rhs: SafeExpType, type_: "MockObj" = None) -> "MockObj":
     if type_ is not None:
         id_.type = type_
 
+    _emit_pvariable(id_, rhs, CORE.add_global, CORE.add)
+    CORE.register_variable(id_, obj)
+    return obj
+
+
+def _emit_pvariable(
+    id_: ID,
+    rhs: SafeExpType,
+    add_global_: Callable[[Expression | Statement], object],
+    add_: Callable[[Expression | Statement], object],
+) -> None:
+    """Emit the storage, declaration and construction of the pointer variable ``id_``."""
     if isinstance(rhs, MockObj) and rhs.is_new_expr:
         # For 'new' allocations, use placement new into static storage
         # to avoid heap fragmentation on embedded devices.
@@ -1016,14 +1121,14 @@ def Pvariable(id_: ID, rhs: SafeExpType, type_: "MockObj" = None) -> "MockObj":
 
         address = f"reinterpret_cast<{pointer_type} *>({storage_name})"
         # Declare aligned byte array for the object storage
-        CORE.add_global(
+        add_global_(
             RawStatement(
                 f"alignas({actual_type}) static unsigned char {storage_name}[sizeof({actual_type})];"
             )
         )
         # Pointer declaration uses id_.type to preserve the declared base-class
         # pointer type for downstream callers (polymorphism through base ptr).
-        CORE.add_global(
+        add_global_(
             AssignmentExpression(
                 f"static {pointer_type}",
                 "*const ",
@@ -1032,18 +1137,75 @@ def Pvariable(id_: ID, rhs: SafeExpType, type_: "MockObj" = None) -> "MockObj":
             )
         )
         placement_new = CallExpression(f"new({id_.id}) {actual_type}", *call_expr.args)
-        CORE.add(ExpressionStatement(placement_new))
+        add_(ExpressionStatement(placement_new))
         CORE.data.setdefault(_STATIC_POINTER_IDS, set()).add(id_.id)
         CORE.data.setdefault(_STATIC_POINTER_ADDRESSES, {})[id_.id] = address
     else:
         decl = VariableDeclarationExpression(id_.type, "*", id_, static=True)
-        CORE.add_global(decl)
-        CORE.add(AssignmentExpression(None, None, id_, rhs))
+        add_global_(decl)
+        add_(AssignmentExpression(None, None, id_, rhs))
         if (address := static_pointer_address(rhs)) is not None:
             CORE.data[_STATIC_POINTER_ADDRESSES][id_.id] = address
 
-    CORE.register_variable(id_, obj)
-    return obj
+
+class _StatementSlot(Statement):
+    """A place for statements that are added later."""
+
+    __slots__ = ("statements",)
+
+    def __init__(self) -> None:
+        self.statements: list[Statement] = []
+
+    def add(self, expression: Expression | Statement) -> None:
+        self.statements.append(statement(expression))
+
+    def __str__(self) -> str:
+        return "\n".join(str(item).rstrip() for item in self.statements)
+
+
+class LatePvariable:
+    """A pointer variable registered now, so other code can refer to ``var``, and created by
+    ``define()`` in the place it was declared, once its class is known."""
+
+    def __init__(self, id_: ID) -> None:
+        self.id = id_
+        self.var = MockObj(id_, "->")
+        # Global declarations that must come before the variable can be added here
+        self.global_slot = _StatementSlot()
+        self._main_slot = _StatementSlot()
+        CORE.add_global(self.global_slot)
+        CORE.add(self._main_slot)
+        CORE.register_variable(id_, self.var)
+        # define() always places it in static storage; until then it has no address
+        CORE.data.setdefault(_STATIC_POINTER_IDS, set()).add(id_.id)
+        CORE.add_job(_require_late_defined, self)
+
+    def define(self, type_: "MockObjClass", *args: SafeExpType) -> None:
+        """Create the variable as ``type_`` with the constructor arguments ``args``."""
+        if static_pointer_address(self.var) is not None:
+            raise EsphomeError(f"{self.id} was already defined")
+        self.id.type = type_
+        _emit_pvariable(
+            self.id, type_.new(*args), self.global_slot.add, self._main_slot.add
+        )
+
+
+# Below every finite priority, so the job runs only once every other job,
+# including FINAL ones and to_code tasks pushed down by waiting, is done.
+AFTER_ALL_JOBS = float("-inf")
+
+
+@coroutine_with_priority(AFTER_ALL_JOBS)
+async def _require_late_defined(late: LatePvariable) -> None:
+    if static_pointer_address(late.var) is None:
+        raise no_static_address_error(late.var)
+
+
+def no_static_address_error(var: SafeExpType) -> EsphomeError:
+    """The error for a variable whose static address is still unknown when it is emitted."""
+    return EsphomeError(
+        f"{var} has no static address: it was declared with LatePvariable but never defined"
+    )
 
 
 _STATIC_POINTER_IDS = "static_pointer_ids"
@@ -1092,23 +1254,45 @@ def new_Pvariable(id_: ID, *args: SafeExpType) -> "MockObj":
     return Pvariable(id_, rhs)
 
 
+def _function_signature(
+    name: str, return_type: SafeExpType, parameters: TemplateArgsType
+) -> str:
+    return f"{safe_exp(return_type)} {name}({ParameterListExpression(*parameters)})"
+
+
+def _add_function_body(signature: str, body: list[str | Statement]) -> None:
+    lines = indent("\n".join(map(str, body)))
+    add_global_after_includes(RawStatement(f"{signature} {{\n{lines}\n}}"))
+
+
+def define_function(
+    name: str,
+    return_type: SafeExpType,
+    parameters: TemplateArgsType,
+    body: list[str | Statement],
+) -> None:
+    """Define the declared function ``name`` after the user includes, where every id is in scope.
+
+    A name in a namespace (``my_ns::publish``) must match a header's declaration or the build fails.
+    """
+    _add_function_body(_function_signature(name, return_type, parameters), body)
+
+
 def declare_static_function(
     name: str,
     return_type: SafeExpType,
     parameters: TemplateArgsType,
+    add_global_: Callable[[Statement], object] | None = None,
 ) -> Callable[[list[str | Statement]], RawExpression]:
     """Declare ``static <return_type> <name>(parameters)`` now; return the function that emits the body later.
 
     The body goes after the user includes, where every id is in scope.
     """
-    signature = (
-        f"static {safe_exp(return_type)} {name}({ParameterListExpression(*parameters)})"
-    )
-    add_global(RawStatement(f"{signature};"))
+    signature = f"static {_function_signature(name, return_type, parameters)}"
+    (add_global_ or add_global)(RawStatement(f"{signature};"))
 
     def define(body: list[str | Statement]) -> RawExpression:
-        lines = indent("\n".join(map(str, body)))
-        add_global_after_includes(RawStatement(f"{signature} {{\n{lines}\n}}"))
+        _add_function_body(signature, body)
         return RawExpression(name)
 
     return define
@@ -1119,11 +1303,16 @@ def static_function(
     return_type: SafeExpType,
     parameters: TemplateArgsType,
     body: list[str | Statement],
+    add_global_: Callable[[Statement], object] | None = None,
 ) -> RawExpression:
     """Emit ``static <return_type> <name>(parameters) { body }`` at global scope and return an
     expression naming it, for use as a template argument or a function pointer.
+
+    The declaration goes with the other globals, or to ``add_global_`` (e.g. a ``LatePvariable``'s
+    place), so a template argument can name the function at once; the body goes after the user
+    includes, where every id and everything those headers declare is in scope.
     """
-    return declare_static_function(name, return_type, parameters)(body)
+    return declare_static_function(name, return_type, parameters, add_global_)(body)
 
 
 @dataclass
@@ -1146,7 +1335,7 @@ def shared_static_function(
     ``share=False`` always emits a new function, for user lambda code that may keep ``static`` state.
     """
     if not share:
-        return _new_static_function(name, return_type, parameters, body)
+        return new_static_function(name, return_type, parameters, body)
     data: SharedStaticFunctions = CORE.data.setdefault(
         "shared_static_function", SharedStaticFunctions()
     )
@@ -1156,20 +1345,22 @@ def shared_static_function(
         "\n".join(map(str, body)),
     )
     if (fn := data.functions.get(key)) is None:
-        fn = data.functions[key] = _new_static_function(
+        fn = data.functions[key] = new_static_function(
             name, return_type, parameters, body
         )
     return fn
 
 
-def _new_static_function(
+def new_static_function(
     name: str,
     return_type: SafeExpType,
     parameters: TemplateArgsType,
     body: list[str | Statement],
+    add_global_: Callable[[Statement], object] | None = None,
 ) -> RawExpression:
+    """``static_function`` under a name made unique against every registered id."""
     id_ = unique_global_id(name, None)
-    fn = static_function(id_.id, return_type, parameters, body)
+    fn = static_function(id_.id, return_type, parameters, body, add_global_)
     CORE.register_variable(id_, fn)
     return fn
 

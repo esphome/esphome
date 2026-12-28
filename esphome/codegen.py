@@ -12,6 +12,7 @@ from esphome.cpp_generator import (  # noqa: F401
     ArrayInitializer,
     Expression,
     FlashStringLiteral,
+    LatePvariable,
     LineComment,
     LogStringLiteral,
     MockObj,
@@ -40,6 +41,7 @@ from esphome.cpp_generator import (  # noqa: F401
     is_static_pointer,
     is_template,
     new_Pvariable,
+    new_static_function,
     new_variable,
     process_lambda,
     progmem_array,
@@ -59,6 +61,10 @@ from esphome.cpp_generator import (  # noqa: F401
     unique_global_id,
     variable,
     with_local_variable,
+    word_only_buffer,
+    word_only_feature,
+    word_only_heap_used,
+    word_only_reserve,
 )
 from esphome.cpp_helpers import (  # noqa: F401
     HubFunction,
