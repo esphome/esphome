@@ -29,8 +29,8 @@ namespace esphome::espnow {
 ESPHOME_LOG_TAG(TAG, "espnow");
 
 static constexpr uint32_t SEND_RESULT_TIMEOUT_ID = 0;
-// Longer than the driver's retries for a peer that does not answer
-static constexpr uint32_t SEND_RESULT_TIMEOUT_MS = 500;
+// Results for a peer that does not answer were seen up to 588 ms late. Only a lost result waits this long.
+static constexpr uint32_t SEND_RESULT_TIMEOUT_MS = 2000;
 
 ESPNowComponent *global_esp_now = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
