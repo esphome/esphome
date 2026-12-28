@@ -8,13 +8,10 @@ namespace esphome::tflite_model_loader {
 
 ESPHOME_LOG_TAG(TAG, "tflite_model_loader");
 
-// TFLite Micro casts into the model, whose buffers are aligned to 16 bytes.
-static constexpr size_t MODEL_ALIGNMENT = 16;
-
 bool InflatedModel::inflate(const uint8_t *compressed, size_t compressed_size, size_t model_size) {
   this->reset();
-  this->storage_ = RAMAllocator<uint8_t>().make_unique_array_for_overwrite(model_size + MODEL_ALIGNMENT - 1);
-  if (!this->storage_) {
+  uint8_t *start = this->buffer_.allocate(model_size);
+  if (start == nullptr) {
     ESP_LOGE(TAG, "Failed to allocate %zu bytes for the inflated model", model_size);
     return false;
   }
@@ -25,8 +22,6 @@ bool InflatedModel::inflate(const uint8_t *compressed, size_t compressed_size, s
     this->reset();
     return false;
   }
-  const auto address = reinterpret_cast<uintptr_t>(this->storage_.get());
-  uint8_t *start = this->storage_.get() + (MODEL_ALIGNMENT - address % MODEL_ALIGNMENT) % MODEL_ALIGNMENT;
 
   tinfl_init(state.get());
   size_t consumed = compressed_size;
@@ -39,7 +34,6 @@ bool InflatedModel::inflate(const uint8_t *compressed, size_t compressed_size, s
     this->reset();
     return false;
   }
-  this->data_ = start;
   return true;
 }
 

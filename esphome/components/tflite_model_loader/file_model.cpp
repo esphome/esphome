@@ -14,8 +14,6 @@ namespace esphome::tflite_model_loader {
 
 ESPHOME_LOG_TAG(TAG, "tflite_model_loader");
 
-// TFLite Micro casts into the model, whose buffers are aligned to 16 bytes.
-static constexpr size_t MODEL_ALIGNMENT = 16;
 static constexpr size_t READ_CHUNK_SIZE = 16 * 1024;
 
 bool FileModel::read(const char *path, size_t model_size) {
@@ -33,14 +31,12 @@ bool FileModel::read(const char *path, size_t model_size) {
     fclose(file);
     return false;
   }
-  this->storage_ = RAMAllocator<uint8_t>().make_unique_array_for_overwrite(model_size + MODEL_ALIGNMENT - 1);
-  if (!this->storage_) {
+  uint8_t *start = this->buffer_.allocate(model_size);
+  if (start == nullptr) {
     ESP_LOGE(TAG, "Failed to allocate %zu bytes for the model", model_size);
     fclose(file);
     return false;
   }
-  const auto address = reinterpret_cast<uintptr_t>(this->storage_.get());
-  uint8_t *start = this->storage_.get() + (MODEL_ALIGNMENT - address % MODEL_ALIGNMENT) % MODEL_ALIGNMENT;
   // A slow card can take seconds for a whole model, so the watchdog is fed between chunks.
   size_t length = 0;
   while (length < model_size) {
@@ -57,7 +53,6 @@ bool FileModel::read(const char *path, size_t model_size) {
     this->reset();
     return false;
   }
-  this->data_ = start;
   return true;
 }
 
