@@ -139,3 +139,39 @@ def test_advertised_bit_depths(
         ("PCM", 2, bits_per_sample),
         ("PCM", 1, bits_per_sample),
     ]
+
+
+@pytest.mark.parametrize(
+    ("config_file", "channels"),
+    [
+        ("media_source_defaults.yaml", [2, 1]),
+        ("media_source_num_channels_1.yaml", [1]),
+        ("media_source_num_channels_2.yaml", [2]),
+    ],
+)
+def test_advertised_channels(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    config_file: str,
+    channels: list[int],
+) -> None:
+    """num_channels limits every codec to that channel count; unset keeps stereo first, then mono."""
+    main_cpp = generate_main(component_config_path(config_file))
+
+    formats = [
+        (codec, int(advertised))
+        for codec, advertised, _ in AUDIO_FORMAT_RE.findall(main_cpp)
+    ]
+    assert formats == [
+        (codec, count) for codec in ("FLAC", "OPUS", "PCM") for count in channels
+    ]
+
+
+def test_num_channels_rejects_other_counts(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """Only mono and stereo are supported."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+
+    with pytest.raises(cv.Invalid):
+        CONFIG_SCHEMA(_media_source_config(num_channels=3))
