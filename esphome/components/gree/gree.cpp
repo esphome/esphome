@@ -865,7 +865,7 @@ void GreeClimate::transmit_state() {
   climate_data.ifeel = this->ifeel_interval_s_ != 0 && this->mode != climate::CLIMATE_MODE_OFF;
 #endif
 #ifdef USE_GREE_YAG1FB3
-  // DRY runs at step 1. Only the frames carry it: the user's fan speed stays published so it comes back after DRY.
+  // DRY runs at fan step 1. Only the frames carry it; the published fan speed is left unchanged.
   if (this->model_ == GREE_YAG1FB3 && this->mode == climate::CLIMATE_MODE_DRY)
     climate_data.fan_mode = climate::CLIMATE_FAN_QUIET;
 #endif
