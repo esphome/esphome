@@ -4,9 +4,11 @@
 
 #include <cstdint>
 #include <initializer_list>
+#include <string>
 #include <vector>
 
 #include "esphome/components/i2c/i2c_bus.h"
+#include "esphome/components/logger/logger.h"
 #include "esphome/components/sen5x/sen5x.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
@@ -58,6 +60,32 @@ inline std::vector<uint8_t> frame(uint16_t cmd, std::initializer_list<uint16_t> 
   }
   return out;
 }
+
+// Keeps every line logged while it exists
+class LogCapture {
+ public:
+  LogCapture() : previous_(logger::global_logger) {
+    this->logger_.pre_setup();
+    this->logger_.set_log_level(ESPHOME_LOG_LEVEL_DEBUG);
+    this->logger_.add_log_callback([this](uint8_t /*level*/, const char * /*tag*/, const char *message, size_t len) {
+      this->lines_.emplace_back(message, len);
+    });
+  }
+  ~LogCapture() { logger::global_logger = this->previous_; }
+
+  bool contains(const std::string &text) const {
+    for (const auto &line : this->lines_) {
+      if (line.find(text) != std::string::npos)
+        return true;
+    }
+    return false;
+  }
+
+ private:
+  std::vector<std::string> lines_;
+  logger::Logger *previous_;
+  logger::Logger logger_{0};
+};
 
 struct Fixture {
   SensirionBus bus;
