@@ -8,10 +8,19 @@ import esphome.config_validation as cv
 _modulation = cv.enum(MODULATION, upper=False)
 
 
-@pytest.mark.parametrize("modulation", ["2-FSK", "GFSK", "ASK/OOK"])
-def test_manchester_valid(modulation: str) -> None:
-    """Manchester is accepted with the modulations the CC1101 supports it on."""
-    config = {"modulation_type": _modulation(modulation), "manchester": True}
+@pytest.mark.parametrize(
+    ("modulation", "manchester"),
+    [
+        ("2-FSK", True),
+        ("GFSK", True),
+        ("ASK/OOK", True),
+        ("4-FSK", False),
+        ("MSK", False),
+    ],
+)
+def test_manchester_valid(modulation: str, manchester: bool) -> None:
+    """Manchester is accepted where the CC1101 supports it; 4-FSK and MSK stay valid without it."""
+    config = {"modulation_type": _modulation(modulation), "manchester": manchester}
     assert _validate_manchester(config) is config
 
 
