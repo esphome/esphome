@@ -147,18 +147,27 @@ bool DallasTemperatureSensor::configure_() {
     this->bus_->write8(this->scratch_pad_[3]);  // low alarm temp
     this->bus_->write8(res);
 
+    this->store_pending_ = true;
+
     // The bus does not report a lost write
     if (!this->read_scratch_pad_() || !this->check_scratch_pad_())
       return false;
-    if (((this->scratch_pad_[4] ^ res) & RESOLUTION_MASK) == 0) {
-      // write value to EEPROM
-      this->send_command_(DALLAS_COMMAND_COPY_SCRATCH_PAD);
-    } else {
+    if (((this->scratch_pad_[4] ^ res) & RESOLUTION_MASK) != 0) {
       // It can still measure, but it needs the time for its own resolution
       this->resolution_ = 9 + ((this->scratch_pad_[4] & RESOLUTION_MASK) >> 5);
       ESP_LOGW(TAG, "'%s': The sensor did not accept the resolution, using %u bits", LOG_STR_ARG(this->get_log_name()),
                this->resolution_);
+      this->store_pending_ = false;
     }
+  }
+  // Also reached when an earlier attempt wrote the resolution and failed after that
+  if (this->store_pending_) {
+    // write value to EEPROM
+    if (!this->send_command_(DALLAS_COMMAND_COPY_SCRATCH_PAD)) {
+      this->status_set_warning(LOG_STR("storing resolution failed"));
+      return false;
+    }
+    this->store_pending_ = false;
   }
   this->configured_ = true;
   return true;

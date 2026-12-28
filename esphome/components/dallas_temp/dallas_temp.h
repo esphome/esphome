@@ -19,6 +19,7 @@ class DallasTemperatureSensor final : public PollingComponent, public sensor::Se
   uint8_t resolution_;
   uint8_t scratch_pad_[9] = {0};
   bool configured_{false};
+  bool store_pending_{false};  ///< The resolution was written, but not copied to the EEPROM yet
 
   /// Get the number of milliseconds we have to wait for the conversion phase.
   uint16_t millis_to_wait_for_conversion_() const;

@@ -34,6 +34,8 @@ struct FakeDS18B20 {
   uint32_t eeprom_start_ms{0};
   unsigned disturbed_eeprom{0};  ///< Conversions that started before the EEPROM write was done
   bool present{true};
+  int resets_until_lost{-1};  ///< Presence pulses after a write until the contact is lost, -1 for never
+  bool written{false};
   bool reads_zeros{false};  ///< As if the data line was shorted after the reset
 };
 
@@ -54,6 +56,7 @@ class FakeBus final : public one_wire::OneWireBus {
         if (++this->position_ == 3) {
           const uint8_t writable = this->selected_->writable;
           this->selected_->config = (this->selected_->config & ~writable) | (val & writable);
+          this->selected_->written = true;
           this->state_ = State::IDLE;
         }
         break;
@@ -88,6 +91,10 @@ class FakeBus final : public one_wire::OneWireBus {
 
   int reset_int() override {
     this->state_ = State::ROM_COMMAND;
+    for (auto *device : this->devices) {
+      if (device->written && device->resets_until_lost >= 0 && device->resets_until_lost-- == 0)
+        device->present = false;
+    }
     return std::any_of(this->devices.begin(), this->devices.end(), [](auto *d) { return d->present; }) ? 1 : 0;
   }
   void reset_search() override {
@@ -213,6 +220,42 @@ TEST_F(LateSensor, FoundLaterWithTheConfiguredResolution) {
   this->cycle_({&sensor});
   EXPECT_EQ(this->a_.eeprom_writes, 1u);
   EXPECT_EQ(this->a_.conversions, 2u);
+}
+
+// The next attempt reads the new resolution, but it is not in the EEPROM yet
+TEST_F(LateSensor, ResolutionIsStoredAfterTheReadBackFailed) {
+  this->a_.present = true;
+  this->a_.resets_until_lost = 0;
+  TestSensor sensor(this->bus_);
+  this->boot_({&sensor});
+  EXPECT_EQ(this->a_.config, 0x1F);
+  EXPECT_EQ(this->a_.eeprom_writes, 0u);
+  this->a_.present = true;
+  this->cycle_({&sensor});
+  EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
+  EXPECT_EQ(this->a_.eeprom_writes, 1u);
+  EXPECT_EQ(this->a_.disturbed_eeprom, 0u);
+  this->cycle_({&sensor});
+  EXPECT_EQ(this->a_.eeprom_writes, 1u);
+}
+
+TEST_F(LateSensor, ResolutionIsStoredAfterTheCopyFailed) {
+  TestSensor sensor(this->bus_);
+  sensor.sensor.set_address(this->a_.address);
+  this->boot_({&sensor});
+  this->a_.present = true;
+  this->a_.resets_until_lost = 1;
+  this->cycle_({&sensor});
+  EXPECT_EQ(this->a_.config, 0x1F);
+  EXPECT_EQ(this->a_.eeprom_writes, 0u);
+  EXPECT_EQ(sensor.publications, 1u);
+  EXPECT_TRUE(std::isnan(sensor.sensor.state));
+  EXPECT_TRUE(sensor.sensor.status_has_warning());
+  this->a_.present = true;
+  this->cycle_({&sensor});
+  EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
+  EXPECT_FALSE(sensor.sensor.status_has_warning());
+  EXPECT_EQ(this->a_.eeprom_writes, 1u);
 }
 
 // Such a sensor converts at its own resolution. After the time for 9 bits it still holds the previous value.
