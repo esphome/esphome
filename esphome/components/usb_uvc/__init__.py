@@ -1,7 +1,7 @@
 """USB webcams (USB Video Class, MJPEG) as a camera entity."""
 
 import esphome.codegen as cg
-from esphome.components import esp32, network, psram, usb_host
+from esphome.components import camera, esp32, network, psram, usb_host
 from esphome.components.const import (
     CONF_FRAME_BUFFER_COUNT,
     CONF_FRAMERATE,
@@ -33,13 +33,6 @@ usb_uvc_ns = cg.esphome_ns.namespace("usb_uvc")
 UVCCamera = usb_uvc_ns.class_("UVCCamera", cg.Component, cg.EntityBase)
 
 
-def _whole_framerate(value: float) -> int:
-    """A UVC frame interval is set as a whole number of frames per second here."""
-    if value != int(value):
-        raise cv.Invalid("framerate must be a whole number of fps")
-    return int(value)
-
-
 def _request_usb_resources(config: ConfigType) -> ConfigType:
     usb_host.request_control_transfer_size(CONTROL_TRANSFER_SIZE)
     usb_host.request_periodic_fifo(in_bytes=MAX_PACKET_SIZE)
@@ -56,12 +49,12 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(usb_host.CONF_VID, default=0): cv.hex_uint16_t,
             cv.Optional(CONF_PID, default=0): cv.hex_uint16_t,
             cv.Optional(CONF_RESOLUTION, default="640x480"): cv.dimensions,
-            cv.Optional(CONF_FRAMERATE, default="15 fps"): cv.All(
-                cv.framerate, cv.Range(min=1, max=60), _whole_framerate
-            ),
-            cv.Optional(CONF_IDLE_FRAMERATE, default="0.1 fps"): cv.All(
-                cv.framerate, cv.Range(min=0, max=1)
-            ),
+            cv.Optional(
+                CONF_FRAMERATE, default="15 fps"
+            ): camera.WHOLE_FRAMERATE_SCHEMA,
+            cv.Optional(
+                CONF_IDLE_FRAMERATE, default="0.1 fps"
+            ): camera.IDLE_FRAMERATE_SCHEMA,
             cv.Optional(CONF_FRAME_BUFFER_COUNT, default=2): cv.int_range(min=2, max=4),
         }
     ).extend(cv.COMPONENT_SCHEMA),
@@ -83,7 +76,6 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_CAMERA")
     esp32.add_idf_component(name="espressif/usb_host_uvc", ref=USB_HOST_UVC_VERSION)
     width, height = config[CONF_RESOLUTION]
-    idle_framerate = config[CONF_IDLE_FRAMERATE]
     var = await cg.new_component(
         config,
         config[usb_host.CONF_VID],
@@ -92,8 +84,7 @@ async def to_code(config: ConfigType) -> None:
         height,
         config[CONF_FRAMERATE],
         config[CONF_FRAME_BUFFER_COUNT],
-        # 0 turns the idle requests off
-        int(1000 / idle_framerate) if idle_framerate else 0,
+        camera.idle_update_interval(config[CONF_IDLE_FRAMERATE]),
     )
     await setup_entity(var, config, "camera")
     cg.add_define("USE_USB_UVC")
