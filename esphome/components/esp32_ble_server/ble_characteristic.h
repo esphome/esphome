@@ -71,7 +71,16 @@ class BLECharacteristic final {
         std::make_unique<std::function<void(std::span<const uint8_t>, uint16_t)>>(std::move(callback));
   }
   void on_read(std::function<void(uint16_t)> &&callback) {
-    this->on_read_callback_ = std::make_unique<std::function<void(uint16_t)>>(std::move(callback));
+    if (this->on_read_callback_ != nullptr) {
+      *this->on_read_callback_ = std::move(callback);
+    } else {
+      this->on_read_callback_ = std::make_unique<std::function<void(uint16_t)>>(std::move(callback));
+    }
+  }
+  /// Lets the read callback update the value before a notify.
+  void refresh_value() {
+    if (this->on_read_callback_ != nullptr)
+      (*this->on_read_callback_)(0);
   }
 
  protected:

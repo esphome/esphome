@@ -6,12 +6,9 @@
 
 #include "esphome/core/automation.h"
 
-#include <functional>
 #include <optional>
 #include <tuple>
 #include <type_traits>
-#include <utility>
-#include <vector>
 
 #ifdef USE_ESP32
 
@@ -31,34 +28,6 @@ template<typename T, typename V, typename... Xs> void apply_value(T *target, con
 }
 
 #ifdef USE_ESP32_BLE_SERVER_SET_VALUE_ACTION
-// Class to make sure only one BLECharacteristicSetValueAction is active at a time for each characteristic
-class BLECharacteristicSetValueActionManager {
- public:
-  // Singleton pattern
-  static BLECharacteristicSetValueActionManager *get_instance() {
-    static BLECharacteristicSetValueActionManager instance;
-    return &instance;
-  }
-  /// Makes owner the characteristic's active action; returns false if it already is.
-  bool set_listener(BLECharacteristic *characteristic, const void *owner, std::function<void()> &&pre_notify_listener);
-  void emit_pre_notify(BLECharacteristic *characteristic) {
-    for (const auto &entry : this->listeners_) {
-      if (entry.characteristic == characteristic) {
-        entry.pre_notify_listener();
-        break;
-      }
-    }
-  }
-
- private:
-  struct ListenerEntry {
-    BLECharacteristic *characteristic;
-    const void *owner;
-    std::function<void()> pre_notify_listener;
-  };
-  std::vector<ListenerEntry> listeners_;
-};
-
 template<typename... Ts> class BLECharacteristicSetValueAction final : public Action<Ts...> {
  public:
   BLECharacteristicSetValueAction(BLECharacteristic *characteristic) : parent_(characteristic) {}
@@ -67,10 +36,7 @@ template<typename... Ts> class BLECharacteristicSetValueAction final : public Ac
     this->args_.emplace(x...);
     this->update_();
     // The last action to run provides the value for later reads and notifies
-    if (BLECharacteristicSetValueActionManager::get_instance()->set_listener(this->parent_, this,
-                                                                             [this]() { this->update_(); })) {
-      this->parent_->on_read([this](uint16_t id) { this->update_(); });
-    }
+    this->parent_->on_read([this](uint16_t id) { this->update_(); });
   }
 
  protected:
@@ -90,11 +56,7 @@ template<typename... Ts> class BLECharacteristicNotifyAction final : public Acti
  public:
   BLECharacteristicNotifyAction(BLECharacteristic *characteristic) : parent_(characteristic) {}
   void play(const Ts &...x) override {
-#ifdef USE_ESP32_BLE_SERVER_SET_VALUE_ACTION
-    // Call the pre-notify event
-    BLECharacteristicSetValueActionManager::get_instance()->emit_pre_notify(this->parent_);
-#endif
-    // Notify the characteristic
+    this->parent_->refresh_value();
     this->parent_->notify();
   }
 
