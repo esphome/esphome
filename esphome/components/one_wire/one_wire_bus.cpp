@@ -109,9 +109,10 @@ OneWireBus::SearchResult OneWireBus::search_next_device_() {
     return SearchResult::SEARCH_RESULT_FAILED;
   this->write8(ONE_WIRE_ROM_SEARCH);
   const uint64_t address = this->search_int();
-  if (address == 0)
+  if (address == 0) {
     return this->search_position_ < this->devices_.size() ? SearchResult::SEARCH_RESULT_FAILED
                                                           : SearchResult::SEARCH_RESULT_DONE;
+  }
   // A device that is left out would shift the ones behind it
   if (!check_address_crc(address))
     return SearchResult::SEARCH_RESULT_FAILED;
