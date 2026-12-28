@@ -15,26 +15,21 @@
 #endif
 #include "usb/usb_host.h"
 
+#include "descriptors.h"
+
 #include <array>
 
 namespace esphome::usb_devices {
 
-static constexpr size_t USB_DEVICES_NAME_SIZE = 64;
-
-struct USBDeviceEntry {
+struct USBDeviceEntry : DeviceDescription {
   // Kept open, without claiming an interface, so the library reports DEV_GONE when the device disappears. Null for
   // a hub: the library never reports a hub's arrival or removal to clients, so hubs are found by rescans and their
   // handle is closed at once, or the library could not free a hub that has gone.
   usb_device_handle_t handle;
   uint16_t vid;
   uint16_t pid;
-  uint16_t class_bits;  // one bit per entry of the class label table
   uint8_t address;
-  uint8_t speed;        // usb_speed_t
-  uint8_t other_class;  // first interface class without a label, 0 when there is none
-  char name[USB_DEVICES_NAME_SIZE];
-
-  bool is_hub() const;
+  uint8_t speed;  // usb_speed_t
 };
 
 /// Lists the USB devices on the bus, also those behind hubs. Uses its own USB Host client, so it works next to
