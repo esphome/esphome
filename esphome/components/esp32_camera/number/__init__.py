@@ -1,3 +1,4 @@
+from esphome import automation
 import esphome.codegen as cg
 from esphome.components import number
 from esphome.components.const import CONF_JPEG_QUALITY
@@ -17,11 +18,12 @@ from .. import (
     CONF_ESP32_CAMERA_ID,
     CONF_SATURATION,
     DOMAIN,
+    INITIAL_STATE_PUBLISHER,
     JPEG_QUALITY_RANGE,
     apply_setting,
     entities_schema,
     get_camera,
-    set_initial_state,
+    one_platform_per_camera,
 )
 
 DEPENDENCIES = ["esp32_camera"]
@@ -44,9 +46,9 @@ CONFIG_SCHEMA = entities_schema(
 )
 
 
-def _final_validate(config: ConfigType) -> None:
+def _final_validate(config: ConfigType) -> ConfigType:
     if CONF_JPEG_QUALITY not in config:
-        return
+        return config
     # A JPEG camera always has a quality; 0 is left only for a format that is not converted
     camera = fv.get_declaring_config(config[CONF_ESP32_CAMERA_ID])
     if camera[CONF_JPEG_QUALITY] == 0:
@@ -55,9 +57,10 @@ def _final_validate(config: ConfigType) -> None:
             f"set '{CONF_JPEG_QUALITY}' on '{DOMAIN}'",
             path=[CONF_JPEG_QUALITY],
         )
+    return config
 
 
-FINAL_VALIDATE_SCHEMA = _final_validate
+FINAL_VALIDATE_SCHEMA = cv.All(one_platform_per_camera(number.DOMAIN), _final_validate)
 
 
 async def to_code(config: ConfigType) -> None:
@@ -80,4 +83,6 @@ async def to_code(config: ConfigType) -> None:
         )
         if var is None:
             continue
-        set_initial_state(hub, var, camera[key])
+        INITIAL_STATE_PUBLISHER.add(
+            hub, automation.parent_ref(var).publish_state(camera[key])
+        )

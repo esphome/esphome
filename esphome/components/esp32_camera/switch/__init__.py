@@ -1,3 +1,4 @@
+from esphome import automation
 from esphome.components import switch
 from esphome.const import CONF_INVERTED
 from esphome.cpp_generator import MockObj
@@ -8,11 +9,11 @@ from .. import (
     CONF_HORIZONTAL_MIRROR,
     CONF_TEST_PATTERN,
     CONF_VERTICAL_FLIP,
+    INITIAL_STATE_PUBLISHER,
     apply_setting,
     entities_schema,
-    esp32_camera_ns,
     get_camera,
-    set_initial_state,
+    one_platform_per_camera,
 )
 
 DEPENDENCIES = ["esp32_camera"]
@@ -28,6 +29,7 @@ ICONS = {
 CONFIG_SCHEMA = entities_schema(
     switch.switch_schema, switch.ApplySwitch, ICONS, default_restore_mode="DISABLED"
 )
+FINAL_VALIDATE_SCHEMA = one_platform_per_camera(switch.DOMAIN)
 
 
 async def to_code(config: ConfigType) -> None:
@@ -44,4 +46,4 @@ async def to_code(config: ConfigType) -> None:
             continue
         # Without a restored state, the camera keeps its configured value
         initial = camera[key] != config[key].get(CONF_INVERTED, False)
-        set_initial_state(hub, var, initial, esp32_camera_ns.restore_initial_state)
+        INITIAL_STATE_PUBLISHER.add(hub, automation.parent_ref(var).restore(initial))

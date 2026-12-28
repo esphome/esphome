@@ -136,16 +136,15 @@ def test_entities_codegen(
     path.write_text(BASE + ENTITIES_YAML + resolution)
     main_cpp = generate_main(path)
 
-    # The start states come from the camera configuration, inverted switches included; a state an
-    # earlier on_boot action set is kept, also for a switch
+    # The start states come from the camera configuration, inverted switches included
     initial_states = function_body(main_cpp, "esp32_camera::publish_initial_states")
     for line in (
-        "esp32_camera::restore_initial_state(::flip, false);",
-        "esp32_camera::restore_initial_state(::mirror, false);",
-        "esp32_camera::publish_initial_state(::contrast, 1);",
-        "esp32_camera::publish_initial_state(::quality, 10);",
-        "esp32_camera::publish_initial_state(::wb, static_cast<size_t>(2));",
-        "esp32_camera::publish_initial_state(::ceiling, static_cast<size_t>(2));",
+        "::flip->restore(false);",
+        "::mirror->restore(false);",
+        "::contrast->publish_state(1);",
+        "::quality->publish_state(10);",
+        "::wb->publish_state(static_cast<size_t>(2));",
+        "::ceiling->publish_state(static_cast<size_t>(2));",
     ):
         assert line in initial_states, line
     for line in (
@@ -181,3 +180,33 @@ def test_no_entities_no_defines(
     defines = {d.name for d in CORE.defines}
     assert "USE_ESP32_CAMERA_INITIAL_STATE" not in defines
     assert "USE_ESP32_CAMERA_RESOLUTION_SELECT" not in defines
+
+
+@pytest.mark.parametrize(
+    ("domain", "first", "second"),
+    [
+        ("switch", "vertical_flip", "horizontal_mirror"),
+        ("number", "contrast", "brightness"),
+        ("select", "wb_mode", "resolution"),
+    ],
+)
+@pytest.mark.parametrize("camera_id", ["", "    esp32_camera_id: cam\n"])
+def test_one_platform_block_per_camera(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    domain: str,
+    first: str,
+    second: str,
+    camera_id: str,
+) -> None:
+    blocks = "".join(
+        f"  - platform: esp32_camera\n{camera_id}    {key}:\n      name: {key}\n"
+        for key in (first, second)
+    )
+    CORE.config_path = tmp_path / "test.yaml"
+    CORE.config_path.write_text(f"{BASE}{domain}:\n{blocks}")
+
+    assert read_config({}) is None
+    assert f"Only one esp32_camera {domain} platform is allowed per camera" in (
+        capsys.readouterr().out
+    )
