@@ -6,7 +6,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/progmem.h"
-// The MDNS.update() polling window opens on netif status changes (ESP8266) or IP state events (RP2040).
+// The MDNS.update() polling window opens on netif status changes (ESP8266) or IP state and AP start events (RP2040).
 #if defined(USE_ESP8266) && defined(USE_WIFI)
 #define USE_MDNS_EVENT_DRIVEN_POLLING
 #elif defined(USE_RP2) && ((defined(USE_WIFI) && defined(USE_WIFI_IP_STATE_LISTENERS)) || \
