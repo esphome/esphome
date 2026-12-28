@@ -159,7 +159,6 @@ bool EmonTxUpdate::start_flash(const std::string &url, const uint8_t *expected_s
     return false;
   }
 
-  ESP_LOGI(TAG, "Flash request received for URL: %s", url.c_str());
   if (!this->acquire_update_lock_()) {
     ESP_LOGW(TAG, "Another update is writing the flash - ignoring flash request");
     return false;
@@ -167,6 +166,8 @@ bool EmonTxUpdate::start_flash(const std::string &url, const uint8_t *expected_s
 
   this->state_before_flash_ = this->state_;
   this->state_ = update::UPDATE_STATE_INSTALLING;
+  // Logged only now: a logger.on_message automation could start another flash from here
+  ESP_LOGI(TAG, "Flash request received for URL: %s", url.c_str());
   this->update_info_.has_progress = true;
   this->update_info_.progress = 0.0f;
   this->publish_state();
