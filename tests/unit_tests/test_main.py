@@ -3342,18 +3342,31 @@ def _make_bootloader_bytes() -> bytes:
     return bytes(table)
 
 
-def test_upload_program_ota_bootloader_with_file_arg(
+@pytest.mark.parametrize(
+    ("bootloader_path", "file_arg"),
+    [
+        pytest.param(lambda tmp_path: tmp_path / "bootloader.bin", str, id="file_arg"),
+        pytest.param(
+            lambda tmp_path: CORE.bootloader_bin, lambda path: None, id="build_dir"
+        ),
+    ],
+)
+def test_upload_program_ota_bootloader(
+    bootloader_path: Callable[[Path], Path],
+    file_arg: Callable[[Path], str | None],
     mock_run_ota: Mock,
     mock_get_port_type: Mock,
     tmp_path: Path,
 ) -> None:
-    """Test upload_program with OTA and bootloader."""
+    """OTA --bootloader sends the --file image, or without one the bootloader
+    the last compile left in the build directory."""
     setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
 
     mock_get_port_type.return_value = "NETWORK"
     mock_run_ota.return_value = (0, "192.168.1.100")
 
-    bootloader_file = tmp_path / "bootloader.bin"
+    bootloader_file = bootloader_path(tmp_path)
+    bootloader_file.parent.mkdir(parents=True, exist_ok=True)
     bootloader_file.write_bytes(_make_bootloader_bytes())
 
     config = {
@@ -3365,7 +3378,7 @@ def test_upload_program_ota_bootloader_with_file_arg(
             }
         ]
     }
-    args = MockArgs(file=str(bootloader_file), bootloader=True)
+    args = MockArgs(file=file_arg(bootloader_file), bootloader=True)
     devices = ["192.168.1.100"]
 
     exit_code, host = upload_program(config, args, devices)
