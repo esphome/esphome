@@ -206,16 +206,18 @@ void BLECharacteristic::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt
       if (!param->read.need_rsp)
         break;  // For some reason you can request a read but not want a response
 
-      if (this->on_read_callback_) {
-        (*this->on_read_callback_)(param->read.conn_id);
-      }
-
       // Use the client-supplied offset for long reads; short reads always start at 0.
       // The Bluedroid stack truncates ATT_READ_RSP / ATT_READ_BLOB_RSP to MTU-1, so we
       // just provide as much data as we have from the requested offset and let the stack
       // handle framing. The client issues subsequent blob reads with increasing offsets
       // until it has received the whole value.
       const uint16_t offset = param->read.is_long ? param->read.offset : 0;
+
+      // Only for the first part of a long read, so the callback does not change the value between parts
+      if (offset == 0 && this->on_read_callback_) {
+        (*this->on_read_callback_)(param->read.conn_id);
+      }
+
       esp_gatt_status_t status = ESP_GATT_OK;
       esp_gatt_rsp_t response;
       response.attr_value.offset = offset;
