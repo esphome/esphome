@@ -201,6 +201,8 @@ inline SerializationBuffer<> build_json(const json_build_t &f) { return build_js
 bool parse_json(const std::string &data, const json_parse_t &f);
 /// Parse JSON from raw bytes and run the provided json parse function if it's valid.
 bool parse_json(const uint8_t *data, size_t len, const json_parse_t &f);
+/// Parse a JSON string in place, without copying it into a std::string.
+bool parse_json(const StringRef &data, const json_parse_t &f);
 
 /// Parse a JSON string and return the root JsonDocument (or an unbound object on error)
 JsonDocument parse_json(const uint8_t *data, size_t len);
@@ -208,6 +210,8 @@ JsonDocument parse_json(const uint8_t *data, size_t len);
 inline JsonDocument parse_json(const std::string &data) {
   return parse_json(reinterpret_cast<const uint8_t *>(data.c_str()), data.size());
 }
+/// Parse a JSON string in place, without copying it into a std::string.
+JsonDocument parse_json(const StringRef &data);
 
 /// The allocator a JsonBuilder uses by default (PSRAM first when available)
 ArduinoJson::Allocator *heap_json_allocator();

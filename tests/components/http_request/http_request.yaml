@@ -107,6 +107,11 @@ esphome:
                   format: "After delay, body still: %s"
                   args:
                     - body.c_str()
+              - lambda: |-
+                  json::parse_json(body, [](JsonObject root) -> bool {
+                    ESP_LOGD("test", "Parsed body key: %s", root["key"].as<const char *>());
+                    return true;
+                  });
               # Regression test for esphome/esphome#16224: a light.turn_on action
               # nested inside on_response with capture_response: true puts
               # `std::string &` into the trigger's Ts..., which exposed a codegen
