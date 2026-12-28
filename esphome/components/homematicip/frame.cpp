@@ -6,16 +6,20 @@
 
 namespace esphome::homematicip {
 
-static constexpr uint8_t SECURITY_4_BYTE_MIC = 0x10;   // In the first header byte
-static constexpr uint8_t FRAGMENTED_OR_CYCLIC = 0xC0;  // Also there
-static constexpr uint8_t ROUTED_MASK = 0x78;           // In the second one
-static constexpr uint8_t VERSION_AND_HOPS = 0x8E;      // The third one: protocol version 8, up to 7 hops
+// First header byte
+static constexpr uint8_t SECURITY_4_BYTE_MIC = 0x10;
+static constexpr uint8_t FRAGMENTED_OR_CYCLIC = 0xC0;
+// Second
+static constexpr uint8_t ROUTED_MASK = 0x78;
+// Third: protocol version 8, up to 7 hops
+static constexpr uint8_t VERSION_AND_HOPS = 0x8E;
 
 static constexpr uint8_t SCRAMBLE_START = 0x76;
 static constexpr uint8_t SCRAMBLE_OFFSET = 0xDC;
 
 std::array<uint8_t, MIC_SIZE> encrypt(const Key &key, const Nonce &nonce, std::span<uint8_t> data) {
   std::array<uint8_t, MIC_SIZE> mic;
+  // Cannot fail, as it only refuses other sizes of the nonce and the integrity code
   aes_ccm::encrypt_and_tag(key.data(), nonce.data(), nonce.size(), nullptr, 0, data.data(), data.size(), data.data(),
                            mic.data(), mic.size());
   return mic;

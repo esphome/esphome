@@ -14,7 +14,7 @@ static constexpr uint8_t FORMAT_MASK = 0x03;  // Of the flags
 static constexpr uint8_t FORMAT_ONE_CHANNEL = 1;
 static constexpr uint8_t FORMAT_ONE_TYPE = 2;
 // Bytes of a value by its type, 0 if not known
-static const uint8_t VALUE_SIZES[] PROGMEM = {2, 3, 1, 0, 3, 0, 0, 0, 1, 10, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 3};
+static constexpr uint8_t VALUE_SIZES[] PROGMEM = {2, 3, 1, 1, 3, 0, 1, 0, 1, 10, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 3};
 
 std::span<const uint8_t> find_value(std::span<const uint8_t> status, uint8_t type, uint8_t channel) {
   if (status.size() <= HEADER_SIZE)
