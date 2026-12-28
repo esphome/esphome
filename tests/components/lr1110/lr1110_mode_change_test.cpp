@@ -130,6 +130,8 @@ class RadioHardware {
   bool refuse_rx{false};
   // BUSY goes high at SET_RX, as while the TCXO starts, until the test lowers it
   bool busy_after_rx{false};
+  // SET_TX never reports the end of the send
+  bool tx_fails{false};
   uint32_t resets{0};
 
  protected:
@@ -168,7 +170,8 @@ class RadioHardware {
         this->last_mode = opcode;
         break;
       case SET_TX:
-        this->irq |= IRQ_TX_DONE;
+        if (!this->tx_fails)
+          this->irq |= IRQ_TX_DONE;
         break;
       default:
         break;
@@ -441,5 +444,96 @@ TEST_P(LR1110PacketLength, DeliversThePacket) {
 INSTANTIATE_TEST_SUITE_P(EmptyShortLongest, LR1110PacketLength,
                          ::testing::Values(std::vector<uint8_t>{}, std::vector<uint8_t>{0x11},
                                            std::vector<uint8_t>(LR1110_MAX_PACKET_SIZE, 0x5A)));
+
+static constexpr uint8_t SEND_DATA[1] = {0x42};
+
+using Action = void (*)(RadioHardware &);
+
+static void receive_packet(RadioHardware &hw) {
+  hw.irq = IRQ_RX_DONE;
+  hw.radio.loop();
+  EXPECT_EQ(received, (std::vector<std::vector<uint8_t>>{hw.packet}));
+}
+
+static void send_packet(RadioHardware &hw) {
+  EXPECT_EQ(hw.radio.transmit_packet(SEND_DATA, sizeof(SEND_DATA)), LR1110Error::LR1110_ERROR_NONE);
+}
+
+static void change_to_standby(RadioHardware &hw) {
+  hw.radio.set_mode_standby();
+  EXPECT_EQ(hw.last_mode, SET_STANDBY);
+}
+
+class LR1110AfterWake : public ::testing::TestWithParam<Action> {};
+
+// Right after sleep and set_mode_rx, before the receive check runs, the radio already counts as awake
+TEST_P(LR1110AfterWake, WorksBeforeTheReceiveCheck) {
+  received.clear();
+  RadioHardware hw;
+  hw.radio.set_on_packet(on_packet);
+  hw.radio.call();
+  ASSERT_FALSE(hw.radio.is_failed());
+  hw.radio.set_mode_sleep();
+  ASSERT_EQ(hw.last_mode, SET_SLEEP);
+  hw.radio.set_mode_rx();
+  ASSERT_EQ(hw.last_mode, SET_RX);
+  GetParam()(hw);
+  run_for(2 * BUSY_TIMEOUT_MS);
+  EXPECT_FALSE(hw.radio.status_has_warning());
+}
+
+INSTANTIATE_TEST_SUITE_P(ReceiveSendStandby, LR1110AfterWake,
+                         ::testing::Values(&receive_packet, &send_packet, &change_to_standby));
+
+static void refuse_receive(RadioHardware &hw) {
+  hw.configuration_lost = true;
+  hw.radio.set_mode_rx();
+  // Found by the receive check
+  run_for(2 * BUSY_TIMEOUT_MS);
+}
+
+static void fail_send(RadioHardware &hw) {
+  hw.tx_fails = true;
+  EXPECT_EQ(hw.radio.transmit_packet(SEND_DATA, sizeof(SEND_DATA)), LR1110Error::LR1110_ERROR_TIMEOUT);
+  hw.tx_fails = false;
+}
+
+static void reject_packet_read(RadioHardware &hw) {
+  hw.rejected_query = GET_RX_BUFFER_STATUS;
+  hw.irq = IRQ_RX_DONE;
+  hw.radio.loop();
+  hw.rejected_query = 0;
+}
+
+static void report_radio_error(RadioHardware &hw) {
+  hw.irq = IRQ_COMMAND_ERROR;
+  hw.radio.loop();
+}
+
+static void stick_busy(RadioHardware &hw) {
+  hw.busy.level = true;
+  hw.radio.set_mode_rx();
+  hw.busy.level = false;
+}
+
+class LR1110EveryFailure : public ::testing::TestWithParam<Action> {};
+
+// Every failure that sets the warning also starts the recovery, which configures the radio again
+TEST_P(LR1110EveryFailure, StartsTheRecovery) {
+  RadioHardware hw;
+  hw.radio.call();
+  ASSERT_FALSE(hw.radio.is_failed());
+  GetParam()(hw);
+  EXPECT_TRUE(hw.radio.status_has_warning());
+  hw.last_mode = 0;
+  run_for(MAX_INTERVAL_OFFSET_MS + 3 * BUSY_TIMEOUT_MS);
+  EXPECT_EQ(hw.resets, 2u);
+  EXPECT_EQ(hw.last_mode, SET_RX);
+  EXPECT_FALSE(hw.radio.status_has_warning());
+}
+
+INSTANTIATE_TEST_SUITE_P(Failures, LR1110EveryFailure,
+                         ::testing::Values(&refuse_receive, &fail_send, &reject_packet_read, &report_radio_error,
+                                           &stick_busy));
 
 }  // namespace esphome::lr1110::testing
