@@ -201,8 +201,6 @@ inline SerializationBuffer<> build_json(const json_build_t &f) { return build_js
 bool parse_json(const std::string &data, const json_parse_t &f);
 /// Parse JSON from raw bytes and run the provided json parse function if it's valid.
 bool parse_json(const uint8_t *data, size_t len, const json_parse_t &f);
-/// Parse a JSON string in place, without copying it into a std::string.
-bool parse_json(const StringRef &data, const json_parse_t &f);
 
 /// Parse a JSON string and return the root JsonDocument (or an unbound object on error)
 JsonDocument parse_json(const uint8_t *data, size_t len);
@@ -210,8 +208,17 @@ JsonDocument parse_json(const uint8_t *data, size_t len);
 inline JsonDocument parse_json(const std::string &data) {
   return parse_json(reinterpret_cast<const uint8_t *>(data.c_str()), data.size());
 }
+// The StringRef overloads take exactly a StringRef: a JsonVariant or a braced list converts to both
+// StringRef and std::string, and must keep resolving to the std::string overloads.
 /// Parse a JSON string in place, without copying it into a std::string.
-JsonDocument parse_json(const StringRef &data);
+template<typename T, std::enable_if_t<std::is_same_v<T, StringRef>, int> = 0>
+bool parse_json(const T &data, const json_parse_t &f) {
+  return parse_json(reinterpret_cast<const uint8_t *>(data.c_str()), data.size(), f);
+}
+/// Parse a JSON string in place, without copying it into a std::string.
+template<typename T, std::enable_if_t<std::is_same_v<T, StringRef>, int> = 0> JsonDocument parse_json(const T &data) {
+  return parse_json(reinterpret_cast<const uint8_t *>(data.c_str()), data.size());
+}
 
 /// The allocator a JsonBuilder uses by default (PSRAM first when available)
 ArduinoJson::Allocator *heap_json_allocator();

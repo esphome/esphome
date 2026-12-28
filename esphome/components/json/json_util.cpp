@@ -2,7 +2,6 @@
 
 #include <cstring>
 #include "esphome/core/log.h"
-#include "esphome/core/string_ref.h"
 
 // ArduinoJson::Allocator is included via ArduinoJson.h in json_util.h
 
@@ -29,16 +28,6 @@ SerializationBuffer<> build_json(JsonBuildRef f) {
 bool parse_json(const std::string &data, const json_parse_t &f) {
   // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
   return parse_json(reinterpret_cast<const uint8_t *>(data.c_str()), data.size(), f);
-}
-
-bool parse_json(const StringRef &data, const json_parse_t &f) {
-  // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
-  return parse_json(reinterpret_cast<const uint8_t *>(data.c_str()), data.size(), f);
-}
-
-JsonDocument parse_json(const StringRef &data) {
-  // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
-  return parse_json(reinterpret_cast<const uint8_t *>(data.c_str()), data.size());
 }
 
 bool parse_json(const uint8_t *data, size_t len, const json_parse_t &f) {
