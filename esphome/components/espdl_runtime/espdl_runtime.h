@@ -18,7 +18,6 @@
 #include <memory>
 #include <mutex>
 #include <utility>
-#include <vector>
 
 namespace dl {
 class Model;
@@ -67,8 +66,6 @@ class EspdlRuntime final : public Component {
   void set_max_internal_size(int size) { this->max_internal_size_ = size; }
   void set_param_copy(bool copy) { this->param_copy_ = copy; }
   void set_debug(bool debug) { this->debug_ = debug; }
-  /// Does nothing: callers that also drive TFLite runtimes need it to build.
-  void debug_test_parameters(const std::vector<std::vector<uint8_t>> &) {}
 
   /// @return false (logged) when the model did not load, or is busy on the main task.
   bool load_model();
