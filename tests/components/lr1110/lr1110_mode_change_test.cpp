@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 #include <functional>
+#include <string>
 #include <vector>
+#include "esphome/components/logger/logger.h"
 #include "esphome/components/lr1110/lr1110.h"
 #include "esphome/core/application.h"
 
@@ -24,6 +26,7 @@ static constexpr uint32_t BUSY_TIMEOUT_MS = 100;
 static constexpr uint32_t IRQ_TX_DONE = 1UL << 2;
 static constexpr uint32_t IRQ_RX_DONE = 1UL << 3;
 static constexpr uint32_t IRQ_HEADER_ERROR = 1UL << 6;
+static constexpr uint32_t IRQ_CRC_ERROR = 1UL << 7;
 static constexpr uint32_t IRQ_COMMAND_ERROR = 1UL << 22;
 static constexpr uint8_t RX_BUFFER_START = 7;
 // Command status in bits 3:1 of Stat1
@@ -123,6 +126,8 @@ class RadioHardware {
   uint32_t irq_mask{0};
   // The last command that set the radio's mode
   uint16_t last_mode{0};
+  // SET_SLEEP was the last window; any later window, such as the wake-up, wakes the radio
+  bool asleep{false};
   // A query the radio answers with CMD_FAIL
   uint16_t rejected_query{0};
   // The radio reset by itself and refuses SET_RX until it is configured again
@@ -140,6 +145,7 @@ class RadioHardware {
     if (this->answering_ != 0 || this->window_.size() < 2)
       return;
     const uint16_t opcode = encode_uint16(this->window_[0], this->window_[1]);
+    this->asleep = opcode == SET_SLEEP;
     switch (opcode) {
       case GET_VERSION:
       case GET_ERRORS:
@@ -576,5 +582,36 @@ TEST_P(LR1110CallsAfterRecovery, ClearTheWarning) {
 
 INSTANTIATE_TEST_SUITE_P(SendSetRxHeaderError, LR1110CallsAfterRecovery,
                          ::testing::Values(&send_packet, &set_rx_again, &receive_header_error));
+
+class LR1110SleepFromLog : public ::testing::TestWithParam<uint32_t> {};
+
+// A logger callback that puts the radio to sleep on the line about a damaged packet leaves it asleep
+TEST_P(LR1110SleepFromLog, StaysAsleep) {
+  logger::Logger *const previous = logger::global_logger;
+  logger::Logger log{0};
+  log.pre_setup();
+  log.set_log_level(ESPHOME_LOG_LEVEL_DEBUG);
+  RadioHardware hw;
+  hw.radio.call();
+  ASSERT_FALSE(hw.radio.is_failed());
+  bool slept = false;
+  log.add_log_callback([&hw, &slept](uint8_t, const char *, const char *message, size_t len) {
+    if (!slept && std::string(message, len).find("Damaged packet") != std::string::npos) {
+      slept = true;
+      hw.radio.set_mode_sleep();
+    }
+  });
+  hw.irq = GetParam();
+  hw.radio.loop();
+  logger::global_logger = previous;
+  EXPECT_TRUE(slept);
+  EXPECT_TRUE(hw.asleep);
+  EXPECT_EQ(hw.irq, 0u);
+  EXPECT_FALSE(hw.radio.status_has_warning());
+}
+
+INSTANTIATE_TEST_SUITE_P(CrcHeaderBoth, LR1110SleepFromLog,
+                         ::testing::Values(IRQ_CRC_ERROR, IRQ_HEADER_ERROR, IRQ_CRC_ERROR | IRQ_HEADER_ERROR,
+                                           IRQ_RX_DONE | IRQ_CRC_ERROR));
 
 }  // namespace esphome::lr1110::testing

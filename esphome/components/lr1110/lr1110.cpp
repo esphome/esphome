@@ -347,17 +347,19 @@ void LR1110::service_irq_() {
     this->read_packet_();
     return;
   }
-  if ((irq & IRQ_DAMAGED) != 0) {
-    ESP_LOGD(TAG, "Damaged packet dropped");
-  }
   this->clear_irq_(irq);
-  if ((irq & IRQ_FAILED) != 0) {
-    ESP_LOGW(TAG, "Radio error, interrupts 0x%08" PRIX32, irq);
+  if ((irq & IRQ_FAILED) != 0)
     this->command_ok_ = false;
-  }
   // After a header error MeshCore's driver restarts too: the next packets may otherwise be read from the wrong place
   if ((irq & IRQ_HEADER_ERROR) != 0 || !this->command_ok_)
     this->resume_();
+  // Logged last: a logger callback may change the mode, and nothing here may undo that
+  if ((irq & IRQ_DAMAGED) != 0) {
+    ESP_LOGD(TAG, "Damaged packet dropped");
+  }
+  if ((irq & IRQ_FAILED) != 0) {
+    ESP_LOGW(TAG, "Radio error, interrupts 0x%08" PRIX32, irq);
+  }
 }
 
 void LR1110::read_packet_() {
