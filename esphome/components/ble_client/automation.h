@@ -366,7 +366,8 @@ template<typename... Ts> class BLEClientConnectAction final : public Action<Ts..
         return;
     }
     this->num_running_++;
-    this->waiting_ = false;
+    // A connect while closing is refused, so that run ends with the closing link
+    this->waiting_ = this->node_state == espbt::ClientState::DISCONNECTING;
     if (this->node_state == espbt::ClientState::ESTABLISHED) {
       this->play_next_(x...);
     } else {
@@ -378,7 +379,7 @@ template<typename... Ts> class BLEClientConnectAction final : public Action<Ts..
  private:
   BLEClient *ble_client_;
   std::tuple<Ts...> var_{};
-  bool waiting_{false};  // loop() has seen the current run
+  bool waiting_{false};  // The next CLOSE_EVT ends the current run
 };
 
 template<typename... Ts> class BLEClientDisconnectAction final : public Action<Ts...>, public BLEClientServicelessNode {
