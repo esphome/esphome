@@ -3,7 +3,6 @@
 
 #include <ESP8266mDNS.h>
 #include <LwipIntf.h>
-#include <lwip/netif.h>
 #include "esphome/components/wifi/wifi_component.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
@@ -100,11 +99,6 @@ void MDNSComponent::poll_() {
   auto *wifi = wifi::global_wifi_component;
   if (wifi->is_roaming() || (!wifi->is_connected() && !wifi->is_ap_active()))
     return;
-  // Sends also stall on a station link that is up before its address (with the fallback AP on)
-  for (netif *intf = netif_list; intf != nullptr; intf = intf->next) {
-    if (netif_is_up(intf) && ip4_addr_isany_val(*netif_ip4_addr(intf)))
-      return;
-  }
   mdns_responder.update_guarded();
 }
 #endif
