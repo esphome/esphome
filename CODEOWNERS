@@ -131,6 +131,7 @@ esphome/components/canopen/* @mrk-its
 esphome/components/cap1188/* @mreditor97
 esphome/components/captive_portal/* @esphome/core
 esphome/components/cc1101/* @gabest11 @lygris
+esphome/components/cc1101/packet_interface/* @RaHehl
 esphome/components/ccs811/* @habbie
 esphome/components/cd74hc4067/* @asoehlke
 esphome/components/cdc_acm_uart/* @kbx81
