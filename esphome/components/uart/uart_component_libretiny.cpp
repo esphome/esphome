@@ -112,16 +112,18 @@ bool LibreTinyUARTComponent::open_hardware_port_([[maybe_unused]] pin_size_t tx_
 #else
   hardware->begin(this->baud_rate_, this->get_config());
 #endif
+  // begin() returns nothing: pins it rejects leave the port without its buffer, which operator bool
+  // reports (LibreTiny cores/common/arduino/libraries/api/Serial/Serial.h)
+  const bool opened = static_cast<bool>(*hardware);
 #ifdef USE_LIBRETINY_VARIANT_RTL8710B
-  this->enable_rx_();
+  if (opened)
+    this->enable_rx_();
 #endif
 #if defined(USE_UART_LOAD_SETTINGS) && (defined(USE_LN882X) || defined(USE_RTL87XX))
   // Framing from the YAML or from a change made while a break held the port is not applied either
   this->keep_supported_framing_();
 #endif
-  // begin() returns nothing: pins it rejects leave the port without its buffer, which operator bool
-  // reports (LibreTiny cores/common/arduino/libraries/api/Serial/Serial.h)
-  return static_cast<bool>(*hardware);
+  return opened;
 }
 
 void LibreTinyUARTComponent::setup() {
