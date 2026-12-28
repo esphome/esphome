@@ -312,8 +312,10 @@ bool LibreTinyUARTComponent::set_tx_break(bool enable) {
 static constexpr uintptr_t RTL8710B_UART_BASES[] = {0x40040000, 0x40040400, 0x40003000};
 
 // SDK functions in ROM (rtl8711b_uart.h), declared here for the same reason
+// NOLINTBEGIN(readability-identifier-naming,clang-diagnostic-unknown-attributes) - SDK names, ARM-only attribute
 extern "C" __attribute__((long_call)) void UART_RxCmd(void *uart, uint32_t new_state);
 extern "C" __attribute__((long_call)) void UART_INTConfig(void *uart, uint32_t uart_it, uint32_t new_state);
+// NOLINTEND(readability-identifier-naming,clang-diagnostic-unknown-attributes)
 static constexpr uint32_t RTL8710B_ENABLE = 1;
 static constexpr uint32_t RTL8710B_UART_IER_ERBI = 1u << 0;  // received data available interrupt
 
