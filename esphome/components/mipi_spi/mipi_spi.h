@@ -124,9 +124,7 @@ class MipiSpi : public display::Display,
     this->requested_power_mode_ = mode;
     this->apply_power_mode_();
   }
-  bool is_power_mode(PowerMode mode) const {
-    return !this->power_mode_pending_ && this->power_mode_ == mode;
-  }
+  bool is_power_mode(PowerMode mode) const { return !this->power_mode_pending_ && this->power_mode_ == mode; }
 #endif
   void set_reset_pin(GPIOPin *reset_pin) { this->reset_pin_ = reset_pin; }
   SLOT_LIST(GPIOPin, enable_pins_, register_enable_pin, MIPI_SPI_ENABLE_PIN_COUNT)
