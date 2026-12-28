@@ -76,7 +76,9 @@ OTAResponseTypes IDFOTABackend::begin_app_(size_t image_size) {
   // If we're starting an OTA, the current boot is good enough - mark it valid
   // to prevent rollback and allow the OTA to proceed even if the safe mode
   // timer hasn't expired yet.
-  esp_ota_mark_app_valid_cancel_rollback();
+  if (!partitions_unloaded()) {
+    esp_ota_mark_app_valid_cancel_rollback();
+  }
 #endif
 
 #ifdef USE_OTA_PARTITIONS

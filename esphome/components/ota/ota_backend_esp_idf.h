@@ -32,10 +32,17 @@ const esp_partition_t *get_running_app_partition();
 inline const esp_partition_t *get_running_app_partition() { return esp_ota_get_running_partition(); }
 #endif
 
-#if defined(USE_OTA_PARTITIONS) && defined(USE_OTA_ROLLBACK)
+#ifdef USE_OTA_ROLLBACK
+#ifdef USE_OTA_PARTITIONS
 /// Marks the running app valid if it is also the boot partition. Marking acts on the partition selected for the
 /// next boot, so after an app update this does nothing rather than confirm an image that has never booted.
 void confirm_running_app();
+/// True once a partition table update unloaded the partition list in this boot. Until the reboot, confirming reads
+/// ESP-IDF's freed running descriptor and would mark the newly selected boot slot valid, so nothing confirms.
+bool partitions_unloaded();
+#else
+constexpr bool partitions_unloaded() { return false; }
+#endif
 #endif
 
 class IDFOTABackend final {

@@ -18,6 +18,11 @@ namespace esphome::ota {
 
 ESPHOME_LOG_TAG(TAG, "ota");
 
+#ifdef USE_OTA_ROLLBACK
+static bool s_partitions_unloaded = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+bool partitions_unloaded() { return s_partitions_unloaded; }
+#endif
+
 // Wraps esp_partition_find/_get/_next/_release. Returns nullptr if no APP partition at `address`
 // is at least `min_size` bytes.
 static const esp_partition_t *find_app_partition_at(uint32_t address, size_t min_size) {
@@ -195,8 +200,9 @@ OTAResponseTypes IDFOTABackend::update_partition_table_() {
   }
 
 #ifdef USE_OTA_ROLLBACK
-  // Confirm now, before anything is written or unloaded: with anti-rollback, confirming reads the secure version
-  // through esp_ota_get_running_partition(), whose cached descriptor esp_partition_unload_all() frees
+  // Confirm now, before anything is written or unloaded: nothing confirms after the unload (see
+  // partitions_unloaded()), so this keeps the app confirmed if the update fails after that point. On success,
+  // esp_ota_set_boot_partition() leaves the selected slot pending until it boots and is confirmed again.
   confirm_running_app();
 #endif
 
@@ -263,6 +269,9 @@ OTAResponseTypes IDFOTABackend::update_partition_table_() {
   }
 #ifdef OTA_PARTITION_TABLE_CALLBACK_COUNT
   partition_table_callbacks.call();
+#endif
+#ifdef USE_OTA_ROLLBACK
+  s_partitions_unloaded = true;
 #endif
   // unload first, then null the member pointer; if abort() ran between the two steps it would
   // see a freed pointer. esp_partition_unload_all() invalidates partition_table_part_ too, so
@@ -367,6 +376,9 @@ const esp_partition_t *get_running_app_partition() {
 
 #ifdef USE_OTA_ROLLBACK
 void confirm_running_app() {
+  if (s_partitions_unloaded) {
+    return;
+  }
   const esp_partition_t *running = get_running_app_partition();
   if (running != nullptr && running == esp_ota_get_boot_partition()) {
     esp_ota_mark_app_valid_cancel_rollback();
