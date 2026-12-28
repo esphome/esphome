@@ -87,6 +87,9 @@ CONF_MAX_PAYLOAD_SIZE = "max_payload_size"
 # packet buffers, whose static RAM cost is proportional to it (~8 KB at 250
 # bytes, ~44 KB at 1470).
 ESPNOW_PAYLOAD_V1 = 250
+# Most that ESPNowPacket adds to the payload, and MAX_ESP_NOW_RECEIVE_QUEUE_SIZE - 1 on ESP32
+ESPNOW_PACKET_OVERHEAD = 36
+ESPNOW_RECEIVE_PACKETS = 15
 ESPNOW_PAYLOAD_V2 = 1470
 
 # Config-time cap for action payloads. The per-device limit is the
@@ -266,6 +269,14 @@ async def to_code(config: ConfigType) -> None:
         from esphome.components.esp32 import include_builtin_idf_component
 
         include_builtin_idf_component("esp_wifi")
+        # Copied through the stack to be read, so not for v2 payloads
+        if (payload := config[CONF_MAX_PAYLOAD_SIZE]) <= ESPNOW_PAYLOAD_V1:
+            cg.word_only_feature(
+                "USE_ESPNOW_WORD_ONLY_PACKETS",
+                payload + ESPNOW_PACKET_OVERHEAD,
+                count=ESPNOW_RECEIVE_PACKETS,
+                psram=True,
+            )
 
     if WIFI_DOMAIN in CORE.config:
         # Track the Wi-Fi channel via connect events instead of polling every loop

@@ -42,6 +42,7 @@ struct ESPNowRecvInfo {
 
 using send_callback_t = std::function<void(esp_err_t)>;
 
+/// Trivial, so the pool can keep it in 32-bit-only memory (USE_ESPNOW_WORD_ONLY_PACKETS).
 class ESPNowPacket {
  public:
   // NOLINTNEXTLINE(readability-identifier-naming)
@@ -49,9 +50,6 @@ class ESPNowPacket {
     RECEIVED,
     SENT,
   };
-
-  // Default constructor for pre-allocation in pool
-  ESPNowPacket() {}
 
   void release() {}
 
@@ -65,7 +63,6 @@ class ESPNowPacket {
 
     this->packet_.receive.rx_ctrl.rssi = rssi;
     this->packet_.receive.rx_ctrl.timestamp = timestamp;
-    this->packet_.receive.info.rx_ctrl = reinterpret_cast<rx_ctrl_t *>(&this->packet_.receive.rx_ctrl);
   }
 
   void load_sent_data(const uint8_t *mac_addr, esp_now_send_status_t status) {
@@ -73,10 +70,6 @@ class ESPNowPacket {
     memcpy(this->packet_.sent.address, mac_addr, ESP_NOW_ETH_ALEN);
     this->packet_.sent.status = status;
   }
-
-  // Disable copy to prevent double-delete
-  ESPNowPacket(const ESPNowPacket &) = delete;
-  ESPNowPacket &operator=(const ESPNowPacket &) = delete;
 
   union {
     // NOLINTNEXTLINE(readability-identifier-naming)
@@ -97,7 +90,12 @@ class ESPNowPacket {
   esp_now_packet_type_t type_;
 
   esp_now_packet_type_t type() const { return this->type_; }
-  const ESPNowRecvInfo &get_receive_info() const { return this->packet_.receive.info; }
+  /// rx_ctrl points into this packet.
+  ESPNowRecvInfo get_receive_info() {
+    ESPNowRecvInfo info = this->packet_.receive.info;
+    info.rx_ctrl = reinterpret_cast<rx_ctrl_t *>(&this->packet_.receive.rx_ctrl);
+    return info;
+  }
 };
 
 class ESPNowSendPacket {

@@ -82,7 +82,13 @@ void ESPNowComponent::send_reported(const uint8_t *mac_addr, esp_now_send_status
     return;
   }
 
+#ifdef USE_ESPNOW_WORD_ONLY_PACKETS
+  ESPNowPacket built;
+  built.load_sent_data(mac_addr, status);
+  word_copy(packet, &built, ESPNOW_PACKET_WORDS);
+#else
   packet->load_sent_data(mac_addr, status);
+#endif
 
   // Push always succeeds: pool is sized to queue capacity (SIZE-1), so if
   // allocate() returned non-null, the queue cannot be full.
@@ -113,7 +119,13 @@ void ESPNowComponent::packet_received(const uint8_t *src_addr, const uint8_t *de
     return;
   }
 
+#ifdef USE_ESPNOW_WORD_ONLY_PACKETS
+  ESPNowPacket built;
+  built.load_received_data(src_addr, des_addr, data, size, rssi, timestamp);
+  word_copy(packet, &built, ESPNOW_PACKET_WORDS);
+#else
   packet->load_received_data(src_addr, des_addr, data, size, rssi, timestamp);
+#endif
 
   // Push always succeeds: pool is sized to queue capacity (SIZE-1), so if
   // allocate() returned non-null, the queue cannot be full.
@@ -264,8 +276,16 @@ void ESPNowComponent::apply_wifi_channel() {
 
 void ESPNowComponent::loop() {
   // Process received packets
-  ESPNowPacket *packet = this->receive_packet_queue_.pop();
-  while (packet != nullptr) {
+  ESPNowPacket *pooled;
+  while ((pooled = this->receive_packet_queue_.pop()) != nullptr) {
+#ifdef USE_ESPNOW_WORD_ONLY_PACKETS
+    // Handlers read bytes, which 32-bit-only memory does not allow
+    ESPNowPacket copy;
+    word_copy(&copy, pooled, ESPNOW_PACKET_WORDS);
+    ESPNowPacket *packet = &copy;
+#else
+    ESPNowPacket *packet = pooled;
+#endif
     switch (packet->type_) {
       case ESPNowPacket::RECEIVED: {
         const ESPNowRecvInfo info = packet->get_receive_info();
@@ -329,8 +349,7 @@ void ESPNowComponent::loop() {
         break;
     }
     // Return the packet to the pool
-    this->receive_packet_pool_.release(packet);
-    packet = this->receive_packet_queue_.pop();
+    this->receive_packet_pool_.release(pooled);
   }
 
   // Process sending packet queue

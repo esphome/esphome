@@ -8,6 +8,7 @@
 
 #include "esphome/core/event_pool.h"
 #include "esphome/core/lock_free_queue.h"
+#include "esphome/core/word_only_features.h"
 #include "espnow_packet.h"
 #include "espnow_types.h"
 
@@ -87,6 +88,21 @@ class ESPNowBroadcastHandler {
   /// @return true if the packet was handled, false otherwise
   virtual bool on_broadcast(const ESPNowRecvInfo &info, const uint8_t *data, uint16_t size) = 0;
 };
+
+#ifdef USE_PSRAM
+// Internal RAM if PSRAM has no room
+static constexpr uint8_t ESPNOW_POOL_RAM = RAMAllocator<uint8_t>::NONE;
+#else
+static constexpr uint8_t ESPNOW_POOL_RAM = RAMAllocator<uint8_t>::ALLOC_INTERNAL;
+#endif
+#ifdef USE_ESPNOW_WORD_ONLY_PACKETS
+static constexpr EventPoolStorage ESPNOW_RECEIVE_STORAGE = EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY;
+static constexpr size_t ESPNOW_PACKET_WORDS = sizeof(ESPNowPacket) / sizeof(uint32_t);
+static_assert(sizeof(ESPNowPacket) <= ESPNOW_MAX_DATA_LEN + 36 && MAX_ESP_NOW_RECEIVE_QUEUE_SIZE == 16,
+              "update ESPNOW_PACKET_OVERHEAD and ESPNOW_RECEIVE_PACKETS in __init__.py");
+#else
+static constexpr EventPoolStorage ESPNOW_RECEIVE_STORAGE = EventPoolStorage::EVENT_POOL_STORAGE_INLINE;
+#endif
 
 class ESPNowComponent final : public Component {
  public:
@@ -182,11 +198,14 @@ class ESPNowComponent final : public Component {
   // Pool sized to queue capacity (SIZE-1) because LockFreeQueue<T,N> is a ring
   // buffer that holds N-1 elements. This guarantees allocate() returns nullptr
   // before push() can fail, preventing a pool slot leak.
-  EventPool<ESPNowPacket, MAX_ESP_NOW_RECEIVE_QUEUE_SIZE - 1> receive_packet_pool_{};
+  EventPool<ESPNowPacket, MAX_ESP_NOW_RECEIVE_QUEUE_SIZE - 1, ESPNOW_RECEIVE_STORAGE, ESPNOW_POOL_RAM>
+      receive_packet_pool_{};
 
   LockFreeQueue<ESPNowSendPacket, MAX_ESP_NOW_SEND_QUEUE_SIZE> send_packet_queue_{};
   // Pool sized to queue capacity (SIZE-1) — see receive_packet_pool_ comment.
-  EventPool<ESPNowSendPacket, MAX_ESP_NOW_SEND_QUEUE_SIZE - 1> send_packet_pool_{};
+  EventPool<ESPNowSendPacket, MAX_ESP_NOW_SEND_QUEUE_SIZE - 1, EventPoolStorage::EVENT_POOL_STORAGE_INLINE,
+            ESPNOW_POOL_RAM>
+      send_packet_pool_{};
   ESPNowSendPacket *current_send_packet_{nullptr};  // Currently sending packet, nullptr if none
 
   uint8_t wifi_channel_{0};
