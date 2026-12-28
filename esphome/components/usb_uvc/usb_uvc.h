@@ -59,11 +59,10 @@ class UVCImageReader final : public camera::CameraImageReader {
 // USB addresses are 1 to 127
 static constexpr size_t MAX_ADDRESSES = 128;
 
-/// What the worker task is doing with the stream. Only the worker moves it away from STREAMING, CLOSING and OPENING;
+/// What the worker task is doing with the stream. The worker opens a stream from IDLE and moves CLOSING back to IDLE;
 /// the main loop moves it from STREAMING to CLOSING.
 enum class StreamState : uint8_t {
   STREAM_STATE_IDLE,
-  STREAM_STATE_OPENING,
   STREAM_STATE_STREAMING,
   STREAM_STATE_CLOSING,
 };

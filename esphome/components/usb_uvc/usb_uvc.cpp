@@ -191,7 +191,6 @@ bool UVCCamera::log_formats_(uint8_t address, uint8_t index) {
 
 // Worker task
 bool UVCCamera::open_stream_(uint8_t address) {
-  this->state_.store(StreamState::STREAM_STATE_OPENING);
   this->disconnected_.store(false);
   uvc_host_stream_config_t config{};
   config.event_cb = &UVCCamera::stream_event_cb;
@@ -205,11 +204,9 @@ bool UVCCamera::open_stream_(uint8_t address) {
   config.vs_format.fps = this->framerate_;
   config.vs_format.format = UVC_VS_FORMAT_MJPEG;
   config.advanced.number_of_frame_buffers = this->frame_buffers_;
-  // 0 takes the frame size the camera reports for the format
-  config.advanced.frame_size = 0;
+  // frame_size 0 takes the frame size the camera reports for the format, urb_size 0 the driver's default
   config.advanced.frame_heap_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
   config.advanced.number_of_urbs = NUMBER_OF_URBS;
-  config.advanced.urb_size = 0;
 
   uvc_host_stream_hdl_t stream = nullptr;
   esp_err_t err = ESP_ERR_NOT_FOUND;
@@ -222,27 +219,23 @@ bool UVCCamera::open_stream_(uint8_t address) {
     if (err != ESP_ERR_NOT_FOUND)
       break;
   }
-  if (err != ESP_OK) {
-    this->open_error_.store(err);
-    this->state_.store(StreamState::STREAM_STATE_IDLE);
-    this->enable_loop_soon_any_context();
-    // The camera is gone, is not the configured one, or does not have the format
-    return err != ESP_ERR_NOT_FOUND;
-  }
-  err = uvc_host_stream_start(stream);
-  if (err != ESP_OK) {
+  // The camera is gone, is not the configured one, or does not have the format
+  const bool retry = err != ESP_ERR_NOT_FOUND;
+  if (err == ESP_OK) {
+    err = uvc_host_stream_start(stream);
+    if (err == ESP_OK) {
+      this->stream_ = stream;
+      this->state_.store(StreamState::STREAM_STATE_STREAMING);
+      ESP_LOGI(TAG, "Streaming MJPEG %ux%u at %u fps from camera %u at address %u", this->width_, this->height_,
+               this->framerate_, index, address);
+      this->enable_loop_soon_any_context();
+      return false;
+    }
     uvc_host_stream_close(stream);
-    this->open_error_.store(err);
-    this->state_.store(StreamState::STREAM_STATE_IDLE);
-    this->enable_loop_soon_any_context();
-    return true;
   }
-  this->stream_ = stream;
-  this->state_.store(StreamState::STREAM_STATE_STREAMING);
-  ESP_LOGI(TAG, "Streaming MJPEG %ux%u at %u fps from camera %u at address %u", this->width_, this->height_,
-           this->framerate_, index, address);
+  this->open_error_.store(err);
   this->enable_loop_soon_any_context();
-  return false;
+  return retry;
 }
 
 // Worker task; the main loop holds no frame
