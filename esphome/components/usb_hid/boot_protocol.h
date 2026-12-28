@@ -15,10 +15,16 @@ using Report = std::array<uint8_t, REPORT_SIZE>;
 
 // Key codes of the HID usage page "Keyboard"
 static constexpr uint8_t KEY_A = 0x04;
+static constexpr uint8_t KEY_CAPS_LOCK = 0x39;
+static constexpr uint8_t KEY_NUM_LOCK = 0x53;
 static constexpr uint8_t KEY_LEFT_CONTROL = 0xE0;
 
+// Lock keys that are on, as in the LED report of a boot keyboard
+static constexpr uint8_t LOCK_NUM = 0x01;
+static constexpr uint8_t LOCK_CAPS = 0x02;
+
 /// The ASCII character of a key on a US keyboard, 0 when it has none
-uint8_t key_to_ascii(uint8_t key, uint8_t modifiers);
+uint8_t key_to_ascii(uint8_t key, uint8_t modifiers, uint8_t locks);
 
 /** Call on_change(key, pressed) for each difference between two keyboard reports.
  *

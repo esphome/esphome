@@ -53,9 +53,19 @@ TEST(BootProtocol, KeyToAscii) {
       {0x04, RIGHT_ALT | LEFT_SHIFT, 0},
   };
   for (const auto &c : cases) {
-    EXPECT_EQ(key_to_ascii(c.key, c.modifiers), static_cast<uint8_t>(c.expected))
+    EXPECT_EQ(key_to_ascii(c.key, c.modifiers, LOCK_NUM), static_cast<uint8_t>(c.expected))
         << "key " << static_cast<int>(c.key) << " modifiers " << static_cast<int>(c.modifiers);
   }
+}
+
+TEST(BootProtocol, LockKeys) {
+  EXPECT_EQ(key_to_ascii(0x04, 0, LOCK_CAPS), 'A');
+  EXPECT_EQ(key_to_ascii(0x04, LEFT_SHIFT, LOCK_CAPS), 'a');
+  EXPECT_EQ(key_to_ascii(0x1E, 0, LOCK_CAPS), '1');  // Letters only
+  EXPECT_EQ(key_to_ascii(0x59, 0, LOCK_CAPS), 0);    // Keypad 1 without Num Lock
+  EXPECT_EQ(key_to_ascii(0x63, 0, 0), 0);
+  EXPECT_EQ(key_to_ascii(0x57, 0, 0), '+');  // The other keys of the keypad do not change
+  EXPECT_EQ(key_to_ascii(0x58, 0, 0), '\r');
 }
 
 static std::string changes(const Report &last, const Report &report) {

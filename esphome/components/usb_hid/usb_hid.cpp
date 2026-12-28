@@ -67,7 +67,8 @@ void USBHID::dump_config() {
 void USBHID::driver_event_cb(hid_host_device_handle_t handle, hid_host_driver_event_t event, void *arg) {
   if (event != HID_HOST_DRIVER_EVENT_CONNECTED)
     return;
-  const HIDRequest request{.handle = handle, .interface = nullptr};
+  const HIDRequest request{
+      .handle = handle, .interface = nullptr, .connection = 0, .type = HIDRequestType::HID_REQUEST_TYPE_OPEN};
   if (xQueueSend(static_cast<USBHID *>(arg)->requests_, &request, 0) != pdTRUE) {
     ESP_LOGW(TAG, "Too many devices at once, one is ignored");
   }
@@ -100,8 +101,7 @@ void USBHID::interface_event_cb(hid_host_device_handle_t handle, hid_host_interf
     }
     case HID_HOST_INTERFACE_EVENT_TRANSFER_ERROR: {
       // The driver stops reading after an error
-      const HIDRequest request{.handle = handle, .interface = interface};
-      if (xQueueSend(self->requests_, &request, 0) != pdTRUE) {
+      if (!self->queue_request_(HIDRequestType::HID_REQUEST_TYPE_RESTART, *interface)) {
         ESP_LOGW(TAG, "Restart after a read error was dropped");
       }
       break;
@@ -114,8 +114,17 @@ void USBHID::interface_event_cb(hid_host_device_handle_t handle, hid_host_interf
   }
 }
 
+bool USBHID::queue_request_(HIDRequestType type, HIDInterface &interface) {
+  const HIDRequest request{
+      .handle = interface.handle, .interface = &interface, .connection = interface.connection, .type = type};
+  return xQueueSend(this->requests_, &request, 0) == pdTRUE;
+}
+
 void USBHID::disconnected_(HIDInterface &interface) {
-  // The driver frees the device after this. Its transfers have ended, so a request of the worker ends at once.
+  // The driver frees the device after this. Its transfers have ended, so a request of the worker ends at once, and the
+  // notification ends its pause between two attempts.
+  interface.gone.store(true);
+  xTaskNotifyGive(this->worker_.get_handle());
   while (interface.busy.load())
     vTaskDelay(1);
   // Frees the interface in the driver
@@ -134,10 +143,16 @@ void USBHID::worker_task(void *param) {
   while (true) {
     if (xQueueReceive(self->requests_, &request, portMAX_DELAY) != pdTRUE)
       continue;
-    if (request.interface == nullptr) {
-      self->open_(request.handle);
-    } else {
-      self->restart_(*request.interface);
+    switch (request.type) {
+      case HIDRequestType::HID_REQUEST_TYPE_OPEN:
+        self->open_(request.handle);
+        break;
+      case HIDRequestType::HID_REQUEST_TYPE_RESTART:
+        self->restart_(*request.interface, request.connection);
+        break;
+      case HIDRequestType::HID_REQUEST_TYPE_LEDS:
+        self->set_leds_(*request.interface, request.connection);
+        break;
     }
   }
 }
@@ -173,19 +188,25 @@ void USBHID::open_(hid_host_device_handle_t handle) {
     }
     interface->handle = handle;
     interface->protocol = protocol;
+    interface->connection++;
     interface->restarts.store(0);
+    interface->gone.store(false);
     interface->busy.store(true);
     interface->in_use.store(true);
   }
   esp_err_t err = start_reading(*interface);
   for (uint8_t attempt = 1; attempt != SETUP_ATTEMPTS && err != ESP_OK; attempt++) {
     // After a timeout, the driver refuses a new request until the answer to the last one is in
-    vTaskDelay(pdMS_TO_TICKS(RESTART_DELAY_MS));
+    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(RESTART_DELAY_MS));
+    if (interface->gone.load())
+      break;
     err = start_reading(*interface);
   }
   if (err == ESP_OK) {
     ESP_LOGI(TAG, "%s %04X:%04X connected", LOG_STR_ARG(protocol_name(interface->protocol)), info.VID, info.PID);
-  } else {
+    if (interface->protocol == HID_PROTOCOL_KEYBOARD)
+      this->write_leds_(*interface);
+  } else if (!interface->gone.load()) {
     ESP_LOGW(TAG, "Setting up %04X:%04X failed: %s. Plug it in again to retry", info.VID, info.PID,
              esp_err_to_name(err));
     interface->failed.store(true);
@@ -210,12 +231,32 @@ esp_err_t USBHID::start_reading(const HIDInterface &interface) {
 }
 
 // Worker task
-void USBHID::restart_(HIDInterface &interface) {
+void USBHID::write_leds_(const HIDInterface &interface) {
+  // A keyboard without LEDs refuses this, so an error does not matter
+  uint8_t leds = this->locks_.load();
+  hid_class_request_set_report(interface.handle, HID_REPORT_TYPE_OUTPUT, 0, &leds, sizeof(leds));
+}
+
+// Worker task
+void USBHID::set_leds_(HIDInterface &interface, uint32_t connection) {
+  {
+    LockGuard lock(this->driver_mutex_);
+    if (!interface.in_use.load() || interface.connection != connection || interface.failed.load())
+      return;
+    interface.busy.store(true);
+  }
+  this->write_leds_(interface);
+  interface.busy.store(false);
+}
+
+// Worker task
+void USBHID::restart_(HIDInterface &interface, uint32_t connection) {
   // A device that is being unplugged also fails to read; give the driver time to notice
   vTaskDelay(pdMS_TO_TICKS(RESTART_DELAY_MS));
   // Halting and starting the endpoint does not wait for the device, so the main loop can wait for this
   LockGuard lock(this->driver_mutex_);
-  if (!interface.in_use.load())
+  // Another device can be in this place by now
+  if (!interface.in_use.load() || interface.connection != connection)
     return;
   if (interface.restarts.fetch_add(1) == MAX_RESTARTS) {
     ESP_LOGW(TAG, "%s: too many read errors. Plug it in again to use it",
@@ -276,9 +317,24 @@ void USBHID::key_changed_(uint8_t key, uint8_t modifiers, bool pressed) {
 #ifdef USB_HID_ON_KEY_PRESS_COUNT
   this->key_press_.trigger(key, modifiers);
 #endif
-  const uint8_t character = key_to_ascii(key, modifiers);
+  if (key == KEY_CAPS_LOCK) {
+    this->toggle_lock_(LOCK_CAPS);
+  } else if (key == KEY_NUM_LOCK) {
+    this->toggle_lock_(LOCK_NUM);
+  }
+  const uint8_t character = key_to_ascii(key, modifiers, this->locks_.load());
   if (character != 0)
     this->send_key_(character);
+}
+
+void USBHID::toggle_lock_(uint8_t lock) {
+  this->locks_.store(this->locks_.load() ^ lock);
+  for (auto &interface : this->interfaces_) {
+    if (interface.in_use.load() && interface.protocol == HID_PROTOCOL_KEYBOARD &&
+        !this->queue_request_(HIDRequestType::HID_REQUEST_TYPE_LEDS, interface)) {
+      ESP_LOGW(TAG, "The LEDs of a keyboard were not changed");
+    }
+  }
 }
 
 void USBHID::handle_mouse_(const Report &last, const Report &report) {

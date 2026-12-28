@@ -34,6 +34,10 @@ struct HIDInterface {
   USBHID *parent{nullptr};
   hid_host_device_handle_t handle{nullptr};
   std::atomic<bool> in_use{false};
+  /// Counts the devices that used this place, so that a late request does not reach the next one
+  uint32_t connection{0};
+  /// The device is gone, so the worker must stop
+  std::atomic<bool> gone{false};
   /// The worker makes requests to the device, so the driver must not free it
   std::atomic<bool> busy{false};
   /// The worker could not set the device up
@@ -46,10 +50,18 @@ struct HIDInterface {
   Report report{};  ///< The last one
 };
 
+enum class HIDRequestType : uint8_t {
+  HID_REQUEST_TYPE_OPEN,
+  HID_REQUEST_TYPE_RESTART,  ///< Start again after a read error
+  HID_REQUEST_TYPE_LEDS,
+};
+
 struct HIDRequest {
   hid_host_device_handle_t handle;
-  /// The interface to start again after a read error, nullptr for a new one
+  /// nullptr for a new one
   HIDInterface *interface;
+  uint32_t connection;
+  HIDRequestType type;
 };
 
 /// Keyboards and mice on the USB host port, read with the HID boot protocol.
@@ -90,10 +102,14 @@ class USBHID final : public Component, public key_provider::KeyProvider {
   void open_(hid_host_device_handle_t handle);
   /// Set the device up for the boot protocol and start reading
   static esp_err_t start_reading(const HIDInterface &interface);
-  void restart_(HIDInterface &interface);
+  void restart_(HIDInterface &interface, uint32_t connection);
+  void set_leds_(HIDInterface &interface, uint32_t connection);
+  void write_leds_(const HIDInterface &interface);
+  bool queue_request_(HIDRequestType type, HIDInterface &interface);
   void disconnected_(HIDInterface &interface);
 
   void handle_report_(HIDInterface &interface, const Report &report);
+  void toggle_lock_(uint8_t lock);
   void handle_mouse_(const Report &last, const Report &report);
   void key_changed_(uint8_t key, uint8_t modifiers, bool pressed);
   void flush_motion_();
@@ -105,6 +121,8 @@ class USBHID final : public Component, public key_provider::KeyProvider {
   /// Held while the driver handles events, which can free a device
   Mutex driver_mutex_;
   HighFrequencyLoopRequester high_freq_;
+  /// LOCK_NUM and LOCK_CAPS, shared by all keyboards. Set by the main loop.
+  std::atomic<uint8_t> locks_{LOCK_NUM};
   uint32_t last_report_{0};
   /// Mouse motion of the reports handled in this loop
   int motion_x_{0};
