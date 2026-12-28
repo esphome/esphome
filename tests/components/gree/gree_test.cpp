@@ -628,6 +628,167 @@ TEST(GreeYAC1FB9, ReceivedSleepPresetUpdatesClimate) {
   EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_NONE);
 }
 
+TEST(GreeYAC1FB9, VerticalSwingPositionsMatchRemoteVaneNibble) {
+  // Values captured from a YAW1F9 remote, in the order the remote cycles through them.
+  constexpr uint8_t positions[] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x09, 0x0B};
+  for (const uint8_t position : positions) {
+    SCOPED_TRACE(static_cast<int>(position));
+    GreeClimateData data{climate::CLIMATE_MODE_COOL,   26,
+                         climate::CLIMATE_FAN_AUTO,    climate::CLIMATE_SWING_OFF,
+                         climate::CLIMATE_PRESET_NONE, GREE_MODE_BIT_LIGHT};
+    data.vertical_swing_position = position;
+    data.has_vertical_swing_position = true;
+
+    const GreeState state = GreeClimateCodec::encode(GREE_YAC1FB9, data);
+    EXPECT_EQ(state[4], position);
+    EXPECT_EQ((state[0] & 0x40) != 0, gree_is_vertical_swing_position(position));
+    EXPECT_TRUE(GreeProtocol::valid_checksum(state));
+  }
+}
+
+TEST(GreeClimate, SetVerticalSwingPositionTransmitsVaneAndUpdatesSwingMode) {
+  CapturingTransmitter transmitter;
+  GreeClimate device;
+  device.set_model(GREE_YAC1FB9);
+  device.set_transmitter(&transmitter);
+  device.enable_vertical_swing_select();
+  device.mode = climate::CLIMATE_MODE_COOL;
+  device.target_temperature = 26;
+  device.fan_mode = climate::CLIMATE_FAN_AUTO;
+
+  device.set_vertical_swing_position(GREE_VDIR_MDOWN);
+  GreeState frame = transmitter.frame(GREE_YAC1FB9);
+  EXPECT_EQ(frame[4], GREE_VDIR_MDOWN);
+  EXPECT_EQ(frame[0] & 0x40, 0);
+  EXPECT_EQ(device.swing_mode, climate::CLIMATE_SWING_OFF);
+
+  device.set_vertical_swing_position(GREE_VDIR_SWING_UP);
+  frame = transmitter.frame(GREE_YAC1FB9);
+  EXPECT_EQ(frame[4], GREE_VDIR_SWING_UP);
+  EXPECT_NE(frame[0] & 0x40, 0);
+  EXPECT_EQ(device.swing_mode, climate::CLIMATE_SWING_VERTICAL);
+}
+
+TEST(GreeClimate, ReceivedVerticalSwingPositionIsStored) {
+  GreeClimateData data{climate::CLIMATE_MODE_COOL,   26,
+                       climate::CLIMATE_FAN_AUTO,    climate::CLIMATE_SWING_OFF,
+                       climate::CLIMATE_PRESET_NONE, GREE_MODE_BIT_LIGHT};
+  data.vertical_swing_position = GREE_VDIR_SWING_MIDDLE;
+  data.has_vertical_swing_position = true;
+
+  GreeClimate device;
+  device.set_model(GREE_YAC1FB9);
+  EXPECT_TRUE(receive(device, GREE_YAC1FB9, GreeClimateCodec::encode(GREE_YAC1FB9, data)));
+  EXPECT_EQ(device.get_vertical_swing_position(), GREE_VDIR_SWING_MIDDLE);
+  EXPECT_EQ(device.swing_mode, climate::CLIMATE_SWING_VERTICAL);
+}
+
+TEST(GreeClimate, VerticalSwingFlagWithoutVanePositionSelectsFullSwing) {
+  // Legacy YAC1FB9 frames can signal vertical swing in byte 0 only, leaving the vane nibble zero.
+  GreeClimateData data{climate::CLIMATE_MODE_COOL,   26,
+                       climate::CLIMATE_FAN_AUTO,    climate::CLIMATE_SWING_VERTICAL,
+                       climate::CLIMATE_PRESET_NONE, GREE_MODE_BIT_LIGHT};
+  const GreeState state = GreeClimateCodec::encode(GREE_YAC1FB9, data);
+  EXPECT_EQ(state[4], 0);
+  EXPECT_NE(state[0] & 0x40, 0);
+
+  const auto decoded = decode_climate_state(GREE_YAC1FB9, state);
+  EXPECT_EQ(decoded.swing_mode, climate::CLIMATE_SWING_VERTICAL);
+  EXPECT_EQ(decoded.vertical_swing_position, GREE_VDIR_SWING);
+}
+
+TEST(GreeYAC1FB9, HorizontalSwingDecodesWithVanePosition) {
+  GreeClimateData data{climate::CLIMATE_MODE_COOL,   26,
+                       climate::CLIMATE_FAN_AUTO,    climate::CLIMATE_SWING_BOTH,
+                       climate::CLIMATE_PRESET_NONE, GREE_MODE_BIT_LIGHT};
+  data.vertical_swing_position = GREE_VDIR_SWING;
+  data.has_vertical_swing_position = true;
+
+  const GreeState state = GreeClimateCodec::encode(GREE_YAC1FB9, data);
+  EXPECT_EQ(state[4], GREE_VDIR_SWING | (GREE_HDIR_SWING << 4));
+  EXPECT_EQ(decode_climate_state(GREE_YAC1FB9, state).swing_mode, climate::CLIMATE_SWING_BOTH);
+
+  data.swing_mode = climate::CLIMATE_SWING_HORIZONTAL;
+  data.vertical_swing_position = GREE_VDIR_MIDDLE;
+  const GreeState horizontal = GreeClimateCodec::encode(GREE_YAC1FB9, data);
+  EXPECT_EQ(horizontal[4], GREE_VDIR_MIDDLE | (GREE_HDIR_SWING << 4));
+  const auto decoded = decode_climate_state(GREE_YAC1FB9, horizontal);
+  EXPECT_EQ(decoded.swing_mode, climate::CLIMATE_SWING_HORIZONTAL);
+  EXPECT_EQ(decoded.vertical_swing_position, GREE_VDIR_MIDDLE);
+}
+
+TEST(GreeYB1FA, PartialSwingPositionsKeepTheirVaneNibble) {
+  GreeClimateData data{climate::CLIMATE_MODE_COOL,   20,
+                       climate::CLIMATE_FAN_AUTO,    climate::CLIMATE_SWING_VERTICAL,
+                       climate::CLIMATE_PRESET_NONE, GREE_MODE_BIT_LIGHT};
+  data.vertical_swing_position = GREE_VDIR_SWING_UP;
+  data.has_vertical_swing_position = true;
+
+  const GreeState swinging = GreeClimateCodec::encode(GREE_YB1FA, data);
+  EXPECT_EQ(swinging[4], GREE_VDIR_SWING_UP);
+  EXPECT_NE(swinging[0] & 0x40, 0);
+  EXPECT_EQ(decode_climate_state(GREE_YB1FA, swinging).vertical_swing_position, GREE_VDIR_SWING_UP);
+
+  data.swing_mode = climate::CLIMATE_SWING_OFF;
+  data.vertical_swing_position = GREE_VDIR_MIDDLE;
+  const GreeState fixed = GreeClimateCodec::encode(GREE_YB1FA, data);
+  EXPECT_EQ(fixed[4], GREE_VDIR_MIDDLE);
+  EXPECT_EQ(fixed[0] & 0x40, 0);
+  EXPECT_EQ(decode_climate_state(GREE_YB1FA, fixed).vertical_swing_position, GREE_VDIR_MIDDLE);
+}
+
+static RawTimings append_gree_message(RawTimings raw, Model model, const GreeState &state, uint32_t gap) {
+  while (!raw.empty() && raw.back() == 0)
+    raw.pop_back();
+  raw.push_back(-static_cast<int32_t>(gap));
+  RawTimings message = encode_signal(model, state);
+  while (!message.empty() && message.back() == 0)
+    message.pop_back();
+  raw.insert(raw.end(), message.begin(), message.end());
+  return raw;
+}
+
+TEST(GreeYAC1FB9, AcceptsYaw1f9RepeatAndFollowupMessages) {
+  GreeClimateData data{climate::CLIMATE_MODE_COOL,   26,
+                       climate::CLIMATE_FAN_AUTO,    climate::CLIMATE_SWING_OFF,
+                       climate::CLIMATE_PRESET_NONE, GREE_MODE_BIT_LIGHT};
+  data.vertical_swing_position = GREE_VDIR_SWING_DOWN;
+  data.has_vertical_swing_position = true;
+  const GreeState primary = GreeClimateCodec::encode(GREE_YAC1FB9, data);
+
+  // The YAW1F9 repeats the command once and then sends its fixed follow-up message.
+  GreeState repeat = primary;
+  repeat[3] = 0x60;
+  repeat[7] = GreeProtocol::calculate_checksum(repeat);
+  GreeState followup{};
+  followup[3] = followup[7] = 0xA0;
+
+  RawTimings raw = encode_signal(GREE_YAC1FB9, primary);
+  raw = append_gree_message(raw, GREE_YAC1FB9, repeat, 40000);
+  raw = append_gree_message(raw, GREE_YAC1FB9, followup, 40000);
+  raw.push_back(0);
+
+  GreeClimate device;
+  device.set_model(GREE_YAC1FB9);
+  EXPECT_TRUE(receive_raw(device, raw));
+  EXPECT_EQ(device.get_vertical_swing_position(), GREE_VDIR_SWING_DOWN);
+  EXPECT_EQ(device.swing_mode, climate::CLIMATE_SWING_VERTICAL);
+}
+
+TEST(GreeYAC1FB9, RejectsStandaloneFollowupMessage) {
+  GreeState followup{};
+  followup[3] = followup[7] = 0xA0;
+
+  // The protocol decoder accepts the checksummed frame; the codec rejects it as an auxiliary message.
+  EXPECT_FALSE(GreeClimateCodec::decode(GREE_YAC1FB9, followup).has_value());
+
+  GreeClimate device;
+  device.set_model(GREE_YAC1FB9);
+  device.mode = climate::CLIMATE_MODE_COOL;
+  EXPECT_FALSE(receive(device, GREE_YAC1FB9, followup));
+  EXPECT_EQ(device.mode, climate::CLIMATE_MODE_COOL);
+}
+
 TEST(GreeYX1FF, ClimateStateRoundTrip) {
   constexpr std::array<climate::ClimateMode, 6> modes{
       climate::CLIMATE_MODE_OFF, climate::CLIMATE_MODE_HEAT_COOL, climate::CLIMATE_MODE_COOL,

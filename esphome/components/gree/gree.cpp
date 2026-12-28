@@ -18,8 +18,9 @@ static constexpr uint16_t GREE_FRAME_TIMINGS = 139;
 static constexpr uint16_t GREE_REPORT_TIMINGS = 35;
 
 static constexpr uint8_t GREE_SWING_AUTO_MASK = 0x40;
-#if defined(USE_GREE_YAW1F) || defined(USE_GREE_YAA1FB8)
-// The fixed message YAW1F sends second and YAA1FB8 third: 00 00 00 A0 | 00 00 00 A0.
+#if defined(USE_GREE_YAW1F) || defined(USE_GREE_YAA1FB8) || defined(USE_GREE_RECEIVER)
+// The fixed message YAW1F sends second, YAA1FB8 third and a YAW1F9 remote sends after its YAC1FB9 repeat:
+// 00 00 00 A0 | 00 00 00 A0.
 static constexpr uint8_t GREE_FIXED_FOLLOWUP_BYTE = 0xA0;
 #endif
 
@@ -150,12 +151,22 @@ static bool read_frame(remote_base::RemoteReceiveData &data, GreeState &frame, c
          data.expect_bytes<GREE_BIT_TIMINGS>(frame.data() + 4, 4) && data.expect_mark(GREE_BIT_MARK);
 }
 
-#if defined(USE_GREE_YAW1F) || defined(USE_GREE_YAA1FB8)
 static bool is_fixed_followup(const GreeState &state) {
   return state[3] == GREE_FIXED_FOLLOWUP_BYTE && state[7] == GREE_FIXED_FOLLOWUP_BYTE &&
          (state[0] | state[1] | state[2] | state[4] | state[5] | state[6]) == 0;
 }
-#endif
+
+// A YAW1F9 remote repeats its YAC1FB9 command with 0x60 in the high nibble of byte 3; the low-nibble
+// flags (Fahrenheit, half degree) and every other byte are unchanged.
+static bool is_yac1fb9_repeat(const GreeState &primary, const GreeState &repeat) {
+  if (repeat[3] != (0x60 | (primary[3] & 0x0F)))
+    return false;
+  for (uint8_t pos = 0; pos < GREE_STATE_FRAME_SIZE - 1; pos++) {
+    if (pos != 3 && repeat[pos] != primary[pos])
+      return false;
+  }
+  return true;
+}
 
 // YAC sends a 0x70 follow-up frame and YAW1F and YAA1FB8 a fixed message; none of them carries climate state.
 // GreeClimate reads the YAA1FB8 0x70 message for its fan speed before it gets here.
@@ -168,6 +179,8 @@ static bool is_auxiliary_frame(Model model, const GreeState &state) {
   if (model == GREE_YAA1FB8 && is_yaa1fb8_second(state))
     return true;
 #endif
+  if (model == GREE_YAC1FB9 && is_fixed_followup(state))
+    return true;
   return model == GREE_YAC && (state[3] & 0xF0) == 0x70;
 }
 
@@ -184,10 +197,8 @@ static bool is_valid_timer(const GreeState &state) {
 }
 
 static bool is_valid_vertical_swing(bool automatic, uint8_t position) {
-  if (automatic) {
-    return position == GREE_VDIR_SWING || position == GREE_VDIR_SWING_DOWN || position == GREE_VDIR_SWING_MIDDLE ||
-           position == GREE_VDIR_SWING_UP;
-  }
+  if (automatic)
+    return gree_is_vertical_swing_position(position);
   return position == GREE_VDIR_MANUAL || (position >= GREE_VDIR_UP && position <= GREE_VDIR_DOWN);
 }
 
@@ -303,6 +314,31 @@ optional<GreeState> GreeProtocol::decode(remote_base::RemoteReceiveData data,
   }
 #endif
 
+  // The YAW1F9 remote used with YAC1FB9 units repeats the command once (bit 4 of byte 3 set) and then
+  // sends the fixed 00 00 00 A0 message. Consume them here when the receiver idle is long enough to
+  // capture them, so neither is mistaken for a new climate state.
+  if (this->model_ == GREE_YAC1FB9 && data.is_valid(1)) {
+    GreeState trailing{};
+    if (!data.expect_space(GREE_FOLLOWUP_SPACE) || !read_frame(data, trailing, spaces) ||
+        !GreeProtocol::valid_checksum(trailing)) {
+      ESP_LOGV(TAG, "YAC1FB9 frame dropped: trailing message invalid");
+      return {};
+    }
+    if (!is_fixed_followup(trailing)) {
+      if (!is_yac1fb9_repeat(state, trailing)) {
+        ESP_LOGV(TAG, "YAC1FB9 frame dropped: trailing message is not a repeat");
+        return {};
+      }
+      if (data.is_valid(1)) {
+        if (!data.expect_space(GREE_FOLLOWUP_SPACE) || !read_frame(data, trailing, spaces) ||
+            !is_fixed_followup(trailing)) {
+          ESP_LOGV(TAG, "YAC1FB9 frame dropped: follow-up message invalid");
+          return {};
+        }
+      }
+    }
+  }
+
 #ifdef USE_GREE_YAA1FB8
   // With a receiver idle longer than the 40 ms gaps, the second and third messages arrive in the same capture
   if (this->model_ == GREE_YAA1FB8 && data.is_valid(1)) {
@@ -349,7 +385,16 @@ bool GreeProtocol::valid_checksum(const GreeState &state) {
 
 GreeState GreeClimateCodec::encode(Model model, const GreeClimateData &data) {
   GreeState state{0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00};
+  // The raw vane position is the source of truth so it survives temperature, mode and fan changes.
+  // Callers that do not provide one keep the previous swing_mode-derived behaviour.
+#ifdef USE_GREE_VERTICAL_SWING_SELECT
+  const uint8_t vertical_swing = data.has_vertical_swing_position
+                                     ? (data.vertical_swing_position & 0x0F)
+                                     : GreeClimateCodec::encode_vertical_swing(data.swing_mode);
+#else
   const uint8_t vertical_swing = GreeClimateCodec::encode_vertical_swing(data.swing_mode);
+#endif
+  const bool vertical_swinging = gree_is_vertical_swing_position(vertical_swing);
   const uint8_t horizontal_swing = GreeClimateCodec::encode_horizontal_swing(data.swing_mode);
 
   state[0] =
@@ -368,17 +413,20 @@ GreeState GreeClimateCodec::encode(Model model, const GreeClimateData &data) {
       state[2] |= GREE_MODEL_A_BIT;
     if (model == GREE_YX1FF && data.fan_mode == climate::CLIMATE_FAN_HIGH)
       state[2] |= GREE_FAN_TURBO_BIT;
-    if (vertical_swing == GREE_VDIR_SWING) {
+    if (vertical_swinging) {
       state[0] |= GREE_SWING_AUTO_MASK;
       // YX1FF repeats the automatic swing value in both nibbles, while YB1FA only uses the vertical field.
-      state[4] = model == GREE_YX1FF ? GREE_YX1FF_VANE_SWING : GREE_VDIR_SWING;
+      state[4] = model == GREE_YX1FF ? GREE_YX1FF_VANE_SWING : vertical_swing;
+    } else if (model == GREE_YB1FA) {
+      // Fixed positions still have to be sent; bit 6 above only marks the moving ones.
+      state[4] = vertical_swing;
     }
   }
 
   if (model == GREE_YAG || model == GREE_YAW1F) {
     state[2] |= 0x60;
     state[5] = model == GREE_YAW1F ? 0x80 : 0x40;
-    if (vertical_swing == GREE_VDIR_SWING || horizontal_swing == GREE_HDIR_SWING)
+    if (vertical_swinging || horizontal_swing == GREE_HDIR_SWING)
       state[0] |= GREE_SWING_AUTO_MASK;
   }
 
@@ -388,14 +436,20 @@ GreeState GreeClimateCodec::encode(Model model, const GreeClimateData &data) {
 
   if (model == GREE_YAA || model == GREE_YAC || model == GREE_YAC1FB9) {
     state[6] = 0x20;
-    if (vertical_swing == GREE_VDIR_SWING)
+    if (vertical_swinging)
       state[0] |= GREE_SWING_AUTO_MASK;
   }
+
+#ifdef USE_GREE_VERTICAL_SWING_SELECT
+  // YAC1FB9 uses the same vane/horizontal nibbles. Without a select its byte 4 stays zero, as before.
+  if (model == GREE_YAC1FB9 && data.has_vertical_swing_position)
+    state[4] = vertical_swing | (horizontal_swing << 4);
+#endif
 
 #ifdef USE_GREE_YAA1FB8
   if (model == GREE_YAA1FB8) {
     state[5] = GREE_YAA1FB8_BYTE5 | (data.ifeel ? GREE_IFEEL_BIT : 0);
-    if (vertical_swing == GREE_VDIR_SWING)
+    if (vertical_swinging)
       state[0] |= GREE_SWING_AUTO_MASK;
   }
 #endif
@@ -535,10 +589,16 @@ optional<GreeClimateData> GreeClimateCodec::decode_legacy(Model model, const Gre
     case GREE_GENERIC:
     case GREE_YAN:
     case GREE_YAA:
-    case GREE_YAC1FB9:
-    default:
       // ESPHome's YAN transmitter stores automatic vertical swing in byte 4, while YAA/YAC1FB9 use bit 6.
       // Accept either representation so branded remotes using the standard GREE layout are handled as well.
+      swing_vertical = (state[0] & GREE_SWING_AUTO_MASK) || is_valid_vertical_swing(true, vertical);
+      break;
+    case GREE_YAC1FB9:
+      // YAC1FB9 keeps horizontal swing in the high nibble of byte 4.
+      swing_vertical = (state[0] & GREE_SWING_AUTO_MASK) || is_valid_vertical_swing(true, vertical);
+      swing_horizontal = horizontal == GREE_HDIR_SWING;
+      break;
+    default:
       swing_vertical = (state[0] & GREE_SWING_AUTO_MASK) || is_valid_vertical_swing(true, vertical);
       break;
   }
@@ -553,6 +613,11 @@ optional<GreeClimateData> GreeClimateCodec::decode_legacy(Model model, const Gre
       .feature_bits = static_cast<uint8_t>(state[2] & supported_feature_mask(model)),
       .fahrenheit = static_cast<bool>(state[3] & GREE_FAHRENHEIT_BIT),
       .half_degree = static_cast<bool>(state[3] & GREE_TEMP_HALF_DEGREE_BIT),
+#ifdef USE_GREE_VERTICAL_SWING_SELECT
+      // Some remotes signal vertical swing only in byte 0 and leave the vane nibble at zero.
+      .vertical_swing_position = swing_vertical && vertical == GREE_VDIR_AUTO ? GREE_VDIR_SWING : vertical,
+      .has_vertical_swing_position = true,
+#endif
   };
 
   if (swing_vertical && swing_horizontal) {
@@ -599,6 +664,11 @@ optional<GreeClimateData> GreeClimateCodec::decode_model_a(Model model, const Gr
       .feature_bits = static_cast<uint8_t>(state[2] & supported_feature_mask(model)),
       .fahrenheit = static_cast<bool>(state[3] & GREE_FAHRENHEIT_BIT),
       .half_degree = static_cast<bool>(state[3] & GREE_TEMP_HALF_DEGREE_BIT),
+#ifdef USE_GREE_VERTICAL_SWING_SELECT
+      // Keep the raw nibble so partial-swing positions survive; for YX1FF 0x11 becomes GREE_VDIR_SWING.
+      .vertical_swing_position = static_cast<uint8_t>(state[4] & 0x0F),
+      .has_vertical_swing_position = true,
+#endif
   };
 
   if (power)
@@ -659,12 +729,18 @@ bool GreeClimate::get_feature_state(GreeFeature feature) const {
   return this->feature_bits_ & gree_feature_bit(feature);
 }
 
-#if defined(USE_GREE_FEATURE_SWITCH) || defined(USE_GREE_IFEEL)
+#if defined(USE_GREE_FEATURE_SWITCH) || defined(USE_GREE_IFEEL) || defined(USE_GREE_VERTICAL_SWING_SELECT)
 void GreeClimate::setup() {
   climate_ir::ClimateIR::setup();
 #ifdef USE_GREE_IFEEL
   if (this->ifeel_interval_s_ != 0)
     this->set_interval(this->ifeel_interval_s_ * 1000U, [this]() { this->transmit_ifeel_report_(); });
+#endif
+#ifdef USE_GREE_VERTICAL_SWING_SELECT
+  // ClimateIR restores swing_mode, but the raw vane position is what actually gets transmitted.
+  if (this->vertical_swing_position_ == GREE_VDIR_AUTO &&
+      (this->swing_mode == climate::CLIMATE_SWING_VERTICAL || this->swing_mode == climate::CLIMATE_SWING_BOTH))
+    this->vertical_swing_position_ = GREE_VDIR_SWING;
 #endif
 #ifdef USE_GREE_FEATURE_SWITCH
   // Apply every restored switch, then send one frame. Models that receive feature state have restoring disabled,
@@ -684,6 +760,9 @@ void GreeClimate::setup() {
   }
   if (restored)
     this->transmit_state();
+#endif
+#ifdef USE_GREE_VERTICAL_SWING_SELECT
+  this->notify_vertical_swing_listener_();
 #endif
 }
 #endif
@@ -753,10 +832,63 @@ void GreeClimate::control(const climate::ClimateCall &call) {
     this->publish_feature_state_(GREE_FEATURE_TURBO);
 #endif
   }
+#ifdef USE_GREE_VERTICAL_SWING_SELECT
+  // The select entity owns the raw vane position, so mirror climate swing changes into it before transmitting.
+  bool swing_changed = false;
+  if (auto swing_mode = call.get_swing_mode(); swing_mode.has_value()) {
+    swing_changed = true;
+    if (*swing_mode == climate::CLIMATE_SWING_VERTICAL || *swing_mode == climate::CLIMATE_SWING_BOTH) {
+      // Keep an already selected moving position instead of replacing a partial swing with full swing.
+      if (!gree_is_vertical_swing_position(this->vertical_swing_position_))
+        this->vertical_swing_position_ = GREE_VDIR_SWING;
+    } else if (gree_is_vertical_swing_position(this->vertical_swing_position_)) {
+      this->vertical_swing_position_ = GREE_VDIR_AUTO;
+    }
+  }
+#endif
   climate_ir::ClimateIR::control(call);
+#ifdef USE_GREE_VERTICAL_SWING_SELECT
+  if (swing_changed)
+    this->notify_vertical_swing_listener_();
+#endif
 }
 
+#ifdef USE_GREE_VERTICAL_SWING_SELECT
+void GreeClimate::set_vertical_swing_position(uint8_t position) {
+  this->vertical_swing_position_ = position & 0x0F;
+
+  // Keep the climate swing mode consistent while preserving an independently selected horizontal swing.
+  if (gree_is_vertical_swing_position(this->vertical_swing_position_)) {
+    this->swing_mode =
+        (this->swing_mode == climate::CLIMATE_SWING_HORIZONTAL || this->swing_mode == climate::CLIMATE_SWING_BOTH)
+            ? climate::CLIMATE_SWING_BOTH
+            : climate::CLIMATE_SWING_VERTICAL;
+  } else if (this->swing_mode == climate::CLIMATE_SWING_BOTH) {
+    this->swing_mode = climate::CLIMATE_SWING_HORIZONTAL;
+  } else if (this->swing_mode == climate::CLIMATE_SWING_VERTICAL) {
+    this->swing_mode = climate::CLIMATE_SWING_OFF;
+  }
+
+  this->transmit_state();
+  this->publish_state();
+  this->notify_vertical_swing_listener_();
+}
+
+void GreeClimate::notify_vertical_swing_listener_() {
+  if (this->vertical_swing_listener_ != nullptr)
+    this->vertical_swing_listener_->on_vertical_swing_position(this->vertical_swing_position_);
+}
+#endif
+
 void GreeClimate::transmit_state() {
+#ifdef USE_GREE_VERTICAL_SWING_SELECT
+  uint8_t vertical_swing = this->vertical_swing_position_;
+  // A restored climate swing selection has no raw position yet; use full swing instead of "Default".
+  if (vertical_swing == GREE_VDIR_AUTO &&
+      (this->swing_mode == climate::CLIMATE_SWING_VERTICAL || this->swing_mode == climate::CLIMATE_SWING_BOTH))
+    vertical_swing = GREE_VDIR_SWING;
+#endif
+
   GreeClimateData climate_data{
       .mode = this->mode,
       .target_temperature =
@@ -765,6 +897,11 @@ void GreeClimate::transmit_state() {
       .swing_mode = this->swing_mode,
       .preset = this->preset.value_or(climate::CLIMATE_PRESET_NONE),
       .feature_bits = this->feature_bits_,
+#ifdef USE_GREE_VERTICAL_SWING_SELECT
+      .vertical_swing_position = vertical_swing,
+      // Climates without a select keep the previous swing_mode-only encoding.
+      .has_vertical_swing_position = this->has_vertical_swing_select_,
+#endif
   };
 #ifdef USE_GREE_FAHRENHEIT
   if (this->use_fahrenheit_) {
@@ -843,8 +980,14 @@ bool GreeClimate::on_receive(remote_base::RemoteReceiveData data) {
   this->swing_mode = decoded->swing_mode;
   this->preset = decoded->preset;
   this->feature_bits_ = decoded->feature_bits;
+#ifdef USE_GREE_VERTICAL_SWING_SELECT
+  this->vertical_swing_position_ = decoded->vertical_swing_position;
+#endif
 #ifdef USE_GREE_FEATURE_SWITCH
   this->publish_feature_states_();
+#endif
+#ifdef USE_GREE_VERTICAL_SWING_SELECT
+  this->notify_vertical_swing_listener_();
 #endif
   this->publish_state();
   return true;
