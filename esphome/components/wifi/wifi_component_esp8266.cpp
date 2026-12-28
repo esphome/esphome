@@ -15,6 +15,7 @@
 
 extern "C" {
 #include "lwip/err.h"
+#include "lwip/igmp.h"
 #include "lwip/dns.h"
 #include "lwip/dhcp.h"
 #include "lwip/init.h"  // LWIP_VERSION_
@@ -51,6 +52,19 @@ enum class ESP8266WiFiSTAState : uint8_t {
   ERROR_FAILED,     // Connection failed (auth, timeout, etc.)
 };
 
+#if defined(USE_WIFI_AP) && LWIP_VERSION_MAJOR != 1
+// The SDK frees the soft-AP netif when the AP is turned off, but the lwIP glue keeps a pointer to it. Drop the
+// multicast groups first, so no IGMP report that mDNS armed is sent through freed memory.
+static void stop_ap_igmp() {
+  for (netif *intf = netif_list; intf != nullptr; intf = intf->next) {
+    if (intf->num == SOFTAP_IF) {
+      igmp_stop(intf);
+      igmp_start(intf);  // keeps the all-systems group, which must stay the first entry
+    }
+  }
+}
+#endif
+
 bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
   uint8_t current_mode = wifi_get_opmode();
   bool current_sta = current_mode & 0b01;
@@ -72,6 +86,9 @@ bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
     ESP_LOGV(TAG, "Enabling AP");
   } else if (!target_ap && current_ap) {
     ESP_LOGV(TAG, "Disabling AP");
+#if defined(USE_WIFI_AP) && LWIP_VERSION_MAJOR != 1
+    stop_ap_igmp();
+#endif
   }
 
   ETS_UART_INTR_DISABLE();
