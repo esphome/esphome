@@ -183,7 +183,10 @@ class RequestTrackingCamera : public Camera {
   /// Call from setup(): starts the idle requests.
   void setup_idle_requests_();
   bool has_requested_image_() const { return this->single_requesters_ != 0 || this->stream_requesters_ != 0; }
-  void publish_image_(const std::shared_ptr<CameraImage> &image);
+  void publish_image_(const std::shared_ptr<CameraImage> &image) {
+    for (uint8_t i = 0; i < this->listener_count_; i++)
+      this->listeners_[i]->on_camera_image(image);
+  }
   /// Called on the main loop after the listeners heard that a stream started or stopped.
   virtual void on_stream_change_(bool started) {}
 

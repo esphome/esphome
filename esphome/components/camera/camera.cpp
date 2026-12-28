@@ -78,9 +78,4 @@ void RequestTrackingCamera::stop_stream(CameraRequester requester) {
   this->stream_requesters_ &= ~(1U << requester);
 }
 
-void RequestTrackingCamera::publish_image_(const std::shared_ptr<CameraImage> &image) {
-  for (uint8_t i = 0; i < this->listener_count_; i++)
-    this->listeners_[i]->on_camera_image(image);
-}
-
 }  // namespace esphome::camera
