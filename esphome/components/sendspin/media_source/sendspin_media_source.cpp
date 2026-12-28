@@ -1,5 +1,4 @@
 #include "sendspin_media_source.h"
-#include "buffer_check.h"
 
 #if defined(USE_ESP_IDF) && defined(USE_SENDSPIN_CONTROLLER) && defined(USE_SENDSPIN_PLAYER)
 
@@ -181,7 +180,6 @@ size_t SendspinMediaSource::on_audio_output(std::span<const uint8_t> pcm, const 
 
 // THREAD CONTEXT: Main loop (PlayerRoleListener lifecycle callback)
 void SendspinMediaSource::on_stream_start() {
-  this->check_buffer_size_();
   // A stream/start for a stream already playing only changes its format, which each audio write carries
   if (this->get_state() != media_source::MediaSourceState::IDLE) {
     return;
@@ -191,24 +189,6 @@ void SendspinMediaSource::on_stream_start() {
     this->pending_start_ = true;
     // Request the orchestrator to start this source
     this->request_play_uri_("sendspin://current");
-  }
-}
-
-// THREAD CONTEXT: Main loop. Warns when the part of buffer_size the player advertises to the server cannot hold
-// the min_buffer_ms of audio it asks the server to keep ahead, at the format the stream just announced. Raw PCM
-// size, so it is exact for PCM and the worst case for FLAC; Opus is far smaller and skipped.
-void SendspinMediaSource::check_buffer_size_() {
-  const auto info = this->player_role_->stream_info();
-  if (!info.has_value() || info->codec == sendspin::SendspinCodecFormat::OPUS) {
-    return;
-  }
-  const sendspin::PlayerRoleConfig &config = this->parent_->get_player_config();
-  const uint32_t needed =
-      audio::AudioStreamInfo(info->bit_depth, info->channels, info->sample_rate).ms_to_bytes(config.min_buffer_ms);
-  if (needed > advertised_buffer_bytes(config.audio_buffer_capacity)) {
-    ESP_LOGW(TAG, "buffer_size %u too small for %u Hz/%u-bit/%u ch, needs at least %u; playback may stutter",
-             static_cast<unsigned>(config.audio_buffer_capacity), static_cast<unsigned>(info->sample_rate),
-             info->bit_depth, info->channels, static_cast<unsigned>(buffer_size_for(needed)));
   }
 }
 

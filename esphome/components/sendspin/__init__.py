@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 import logging
 from typing import Any
@@ -126,6 +127,8 @@ DEFAULT_CODECS = [CODEC_FLAC, CODEC_OPUS, CODEC_PCM]
 # A speaker_source media player removes the counts its speaker cannot play from this default
 DEFAULT_CHANNELS = [2, 1]
 OPUS_SAMPLE_RATE = 48000
+# The audio sendspin-cpp asks the server to keep buffered ahead (PlayerRoleConfig::DEFAULT_MIN_BUFFER_MS)
+MIN_BUFFER_MS = 500
 
 # The source role's limits, matching SourceRoleConfig in sendspin-cpp.
 SOURCE_BITS_PER_SAMPLE = (16, 24, 32)
@@ -288,6 +291,28 @@ def register_artwork_preference(config: ConfigType) -> int:
         )
     preferences.append(config)
     return len(preferences) - 1
+
+
+def buffer_size_warnings(
+    buffer_size: int, audio_formats: Iterable[tuple[str, int, int, int]]
+) -> list[str]:
+    """Warn for each advertised (codec, channels, sample_rate, bit_depth) whose MIN_BUFFER_MS of audio does not fit.
+
+    sendspin-cpp advertises two thirds of buffer_size to the server; the rest covers what each chunk costs beyond its
+    audio. Raw PCM size, so it is exact for PCM and the worst case for FLAC; Opus is far smaller and skipped.
+    """
+    advertised = buffer_size * 2 // 3
+    warnings: dict[tuple[int, int, int], str] = {}
+    for codec, channels, sample_rate, bit_depth in audio_formats:
+        if codec == CODEC_OPUS:
+            continue
+        needed = MIN_BUFFER_MS * ((bit_depth + 7) // 8) * channels * sample_rate // 1000
+        if needed > advertised:
+            warnings[(sample_rate, bit_depth, channels)] = (
+                f"{CONF_BUFFER_SIZE} {buffer_size} too small for {sample_rate} Hz/{bit_depth}-bit/{channels} ch, "
+                f"needs at least {(needed * 3 + 1) // 2}; playback may stutter"
+            )
+    return list(warnings.values())
 
 
 def register_player_config(config: ConfigType) -> None:
@@ -668,6 +693,11 @@ async def to_code(config: ConfigType) -> None:
             for codec, channels, sample_rate, bit_depth in audio_formats
         ]
 
+        for warning in buffer_size_warnings(
+            player_cfg[CONF_BUFFER_SIZE], audio_formats
+        ):
+            _LOGGER.warning(warning)
+
         psram_stack = player_cfg.get(CONF_TASK_STACK_IN_PSRAM, False)
         if psram_stack:
             psram.request_external_task_stack()
@@ -678,6 +708,7 @@ async def to_code(config: ConfigType) -> None:
             ("fixed_delay_us", player_cfg[CONF_FIXED_DELAY]),
             # The released YAML key name is kept for compatibility.
             ("initial_output_delay_ms", player_cfg[CONF_INITIAL_STATIC_DELAY]),
+            ("min_buffer_ms", MIN_BUFFER_MS),
             ("psram_stack", psram_stack),
         ]
         if (decode_memory := player_cfg.get(CONF_DECODE_MEMORY)) is not None:

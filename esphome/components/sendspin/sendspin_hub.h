@@ -321,7 +321,6 @@ class SendspinHub final : public Component,
 #ifdef USE_SENDSPIN_PLAYER
   void set_listener(sendspin::PlayerRoleListener *listener) { this->player_listener_ = listener; }
   void set_player_config(const sendspin::PlayerRoleConfig &config) { this->player_config_ = config; }
-  const sendspin::PlayerRoleConfig &get_player_config() const { return this->player_config_; }
 
   /// @brief Child components call this to get the PlayerRole instance after setup, so they can push updates to it.
   sendspin::PlayerRole *get_player_role();

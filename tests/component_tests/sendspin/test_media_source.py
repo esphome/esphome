@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from esphome import config_validation as cv
-from esphome.components.sendspin import CONF_CODECS, _get_data
+from esphome.components.sendspin import CONF_CODECS, _get_data, buffer_size_warnings
 from esphome.components.sendspin.media_source import CONFIG_SCHEMA
 from esphome.const import PlatformFramework
 from esphome.types import ConfigType
@@ -262,3 +262,37 @@ def test_invalid_formats_rejected(
 
     with pytest.raises(cv.Invalid, match=match):
         CONFIG_SCHEMA(config)
+
+
+@pytest.mark.parametrize(
+    ("buffer_size", "audio_formats", "expected"),
+    [
+        # 576000 bytes needed, but only 400000 of 600000 are advertised
+        pytest.param(
+            600000,
+            [("flac", 2, 192000, 24), ("pcm", 2, 192000, 24)],
+            [
+                (
+                    "buffer_size 600000 too small for 192000 Hz/24-bit/2 ch, needs at least 864000; "
+                    "playback may stutter"
+                )
+            ],
+            id="size_600000_at_192k_24_bit",
+        ),
+        pytest.param(
+            1000000, [("flac", 2, 192000, 24)], [], id="default_size_at_192k_24_bit"
+        ),
+        pytest.param(
+            1000000, [("pcm", 2, 48000, 16)], [], id="default_size_at_48k_16_bit"
+        ),
+        # Opus is far smaller than raw PCM
+        pytest.param(1000, [("opus", 2, 48000, 16)], [], id="opus_skipped"),
+    ],
+)
+def test_buffer_size_warnings(
+    buffer_size: int,
+    audio_formats: list[tuple[str, int, int, int]],
+    expected: list[str],
+) -> None:
+    """The two thirds of buffer_size advertised to the server must hold 500 ms of each format."""
+    assert buffer_size_warnings(buffer_size, audio_formats) == expected
