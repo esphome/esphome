@@ -17,11 +17,6 @@ static constexpr size_t MODBUS_MAX_LOG_BYTES = 64;
 
 static constexpr uint32_t US_PER_MS = 1000;
 
-// Minimum interframe delay per the Modbus spec (fixed 1750us above 19200 baud)
-static constexpr uint32_t MODBUS_MIN_FRAME_DELAY_US = 1750;
-// The interframe delay is 3.5 characters, counted here in half characters
-static constexpr size_t MODBUS_FRAME_DELAY_HALF_CHARS = 7;
-
 // Diagnostics only: the backdated byte stamp can precede last_send_ (echo, or noise during our own
 // send), where an unsigned wrap would print ~4.29e9.
 static uint32_t us_since_send(uint32_t last_modbus_byte, uint32_t last_send) {
@@ -36,8 +31,7 @@ void Modbus::setup() {
 
   // 3.5 characters on the wire (Standard modbus frame delay). RTU specifies 11 bits per character but
   // 8N1 is 10, so the UART's framing sets the length.
-  this->frame_delay_us_ =
-      std::max(MODBUS_MIN_FRAME_DELAY_US, this->parent_->wire_time_us(MODBUS_FRAME_DELAY_HALF_CHARS) / 2 + 1);
+  this->frame_delay_us_ = this->parent_->frame_gap_us();
 
   // When rx_full_threshold is configured (non-zero), the UART has a hardware FIFO with a
   // meaningful threshold (e.g., ESP32 native UART), so we can calculate a precise delay.
