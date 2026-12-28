@@ -47,7 +47,7 @@ class BLEDescriptor {
   }
 
  protected:
-  /// Give the value to the Bluetooth stack, which answers reads from its own copy.
+  /// Give the value to the Bluetooth stack, which answers reads from its own copy. Empty without the set_value action.
   void publish_value_();
 
   BLECharacteristic *characteristic_{nullptr};

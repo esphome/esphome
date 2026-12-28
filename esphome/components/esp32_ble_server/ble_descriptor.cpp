@@ -68,6 +68,7 @@ void BLEDescriptor::set_value(const uint8_t *data, size_t length) {
 }
 
 void BLEDescriptor::publish_value_() {
+#ifdef USE_ESP32_BLE_SERVER_DESCRIPTOR_SET_VALUE_ACTION
   if (this->value_.attr_len == 0) {
     ESP_LOGW(TAG, "The Bluetooth stack cannot change a value to empty; clients keep the old one");
     return;
@@ -76,6 +77,7 @@ void BLEDescriptor::publish_value_() {
   if (err != ESP_OK) {
     ESP_LOGW(TAG, "esp_ble_gatts_set_attr_value failed: %d", err);
   }
+#endif
 }
 
 void BLEDescriptor::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if,
