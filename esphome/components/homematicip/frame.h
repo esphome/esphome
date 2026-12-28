@@ -31,7 +31,7 @@ class Frame {
 
   Frame() = default;
   static Frame acknowledgement(const Frame &frame);
-  // Both give no frame if the payload does not fit: it has up to 52 bytes, or 44 if encrypted
+  // Both give no frame if the payload is empty or does not fit: it has up to 52 bytes, or 44 if encrypted
   static Frame plain(uint32_t source, uint32_t destination, Content content, std::span<const uint8_t> payload) {
     return Frame(static_cast<uint8_t>(content), source, destination, HEADER_SIZE, payload);
   }
