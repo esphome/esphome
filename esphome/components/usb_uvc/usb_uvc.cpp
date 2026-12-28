@@ -174,6 +174,22 @@ void UVCCamera::worker_task(void *param) {
   }
 }
 
+// A busy or halted control pipe, a transfer that timed out or failed on the bus, or frame buffers that did not fit
+// yet. A missing camera or format (NOT_FOUND), a request the camera stalls (NOT_SUPPORTED) and bad arguments do not
+// change on another attempt.
+static bool is_transient(esp_err_t err) {
+  switch (err) {
+    case ESP_FAIL:
+    case ESP_ERR_NO_MEM:
+    case ESP_ERR_INVALID_STATE:
+    case ESP_ERR_INVALID_RESPONSE:
+    case ESP_ERR_TIMEOUT:
+      return true;
+    default:
+      return false;
+  }
+}
+
 // Worker task
 static void close_stream(uvc_host_stream_hdl_t stream) {
   const esp_err_t err = uvc_host_stream_close(stream);
@@ -220,8 +236,6 @@ bool UVCCamera::open_stream_(uint8_t address, uint8_t index) {
 
   uvc_host_stream_hdl_t stream = nullptr;
   esp_err_t err = uvc_host_stream_open(&config, STREAM_OPEN_TIMEOUT_MS, &stream);
-  // The camera is gone, is not the configured one, or does not have the format
-  const bool retry = err != ESP_ERR_NOT_FOUND;
   if (err == ESP_OK) {
     err = uvc_host_stream_start(stream);
     if (err == ESP_OK) {
@@ -236,12 +250,13 @@ bool UVCCamera::open_stream_(uint8_t address, uint8_t index) {
       return false;
     }
     close_stream(stream);
-  } else if (!retry) {
+  } else if (err == ESP_ERR_NOT_FOUND) {
+    // The camera is gone, is not the configured one, or does not have the format
     this->log_formats_(address, index);
   }
   this->open_error_.store(err);
   this->enable_loop_soon_any_context();
-  return retry;
+  return is_transient(err);
 }
 
 // Worker task; the main loop holds no frame
