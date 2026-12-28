@@ -77,7 +77,11 @@ void HomematicIP::setup() {
     device->request_(Task::TASK_STATUS);
 }
 
-void HomematicIP::dump_config() { ESP_LOGCONFIG(TAG, "Homematic IP:\n  Address: 0x%06" PRIX32, this->address_); }
+void HomematicIP::dump_config() {
+  ESP_LOGCONFIG(TAG, "Homematic IP:\n  Address: 0x%06" PRIX32, this->address_);
+  if (this->counter_ == 0)
+    ESP_LOGW(TAG, "  Nothing is sent until the time is known");
+}
 
 bool HomematicIP::prepare_counter_() {
   if (const ESPTime time = this->clock_->utcnow(); !this->clock_used_ && time.is_valid()) {
@@ -208,7 +212,7 @@ void HomematicIP::pair(uint32_t number, const std::string &code) {
     ESP_LOGE(TAG, "Device %" PRIu32 " is not in the configuration, or this is not the text of its QR code", number);
     return;
   }
-  ESP_LOGI(TAG, "Device %" PRIu32 ": waiting for it to ask to be paired", number);
+  ESP_LOGI(TAG, "Device %" PRIu32 ": waiting for it to ask to be paired, and for no other", number);
   this->pairing_ = {.device = *device, .label = *label, .deadline = millis() + PAIRING_TIME_MS};
 }
 
@@ -239,8 +243,11 @@ void HomematicIP::receive_from_device_(Device &device, Frame &frame, uint32_t no
   const bool repeated = device.verified_ && counter == device.counter_;
   this->last_received_ = now;
   // Also to a repeated frame, as the device missed the first reply. One that cannot be sent would use up a counter.
-  if (this->has_airtime_(MAX_REPLY_AIRTIME_MS))
+  if (this->has_airtime_(MAX_REPLY_AIRTIME_MS)) {
     this->schedule_reply_(this->make_reply_(device, frame), now + REPLY_DELAY_MS);
+  } else if (this->request_log_.allow(now)) {
+    ESP_LOGW(TAG, "No reply sent, as the airtime for replies is used up");
+  }
   if (!repeated)
     this->received_ = {.device = &device, .frame = frame};
 }
@@ -336,8 +343,8 @@ void HomematicIP::fail_exchange_() {
       device.failures_ = 0;
       // It acknowledged the last request, but its answer did not come, or showed that nothing had changed
       const bool has_received = this->exchange_.step == Step::STEP_ANSWER;
-      this->report_failure_(
-          device, has_received ? LOG_STR_LITERAL("it did not carry out a request") : LOG_STR_LITERAL("no reply"));
+      this->report_failure_(device, has_received ? LOG_STR_LITERAL("it did not carry out a request")
+                                                 : LOG_STR_LITERAL("no reply, or the channel was busy"));
       return;
     }
     device.request_(this->exchange_.task);

@@ -52,6 +52,9 @@ button:
       - homematicip.pair:
           number: 1
           code: XX01SG3014F711A000000000000001DLK00112233445566778899AABBCCDDEEFF
+  - platform: template
+    name: Pair kitchen light
+    on_press:
       - homematicip.pair:
           number: !lambda return 2;
           code: !lambda return "XX01SG3014F711A000000000000002DLKFFEEDDCCBBAA99887766554433221100";
