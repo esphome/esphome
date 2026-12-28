@@ -2282,67 +2282,61 @@ void WiFiComponent::clear_all_bssid_priorities_() {
 /// Single failures don't necessarily mean the AP is bad - two genuine failures provide
 /// higher confidence before degrading priority and skipping the BSSID in future scans.
 void WiFiComponent::log_and_adjust_priority_for_failed_connect_() {
-  // Determine which BSSID we tried to connect to
-  optional<bssid_t> failed_bssid;
-
-  if (this->retry_phase_ == WiFiRetryPhase::SCAN_CONNECTING && !this->scan_result_.empty()) {
-    // Scan-based phase: always use best result (index 0)
-    failed_bssid = this->scan_result_[0].get_bssid();
-  } else if (const WiFiAP *config = this->get_selected_sta_(); config && config->has_bssid()) {
-    // Config has specific BSSID (fast_connect or user-specified)
-    failed_bssid = config->get_bssid();
-  }
-
-  if (!failed_bssid.has_value()) {
-    return;  // No BSSID to penalize
-  }
-
-  // Get SSID for logging (use pointer to avoid copy)
-  const char *ssid = nullptr;
-  if (this->retry_phase_ == WiFiRetryPhase::SCAN_CONNECTING && !this->scan_result_.empty()) {
+  // Determine which BSSID we tried to connect to:
+  // the best scan result (index 0) while scanning, otherwise the config's BSSID (fast_connect or user-specified)
+  const WiFiAP *config = this->get_selected_sta_();
+  const bool scanning = this->retry_phase_ == WiFiRetryPhase::SCAN_CONNECTING;
+  const bssid_t *failed_bssid = nullptr;
+  const char *ssid = "";
+  if (scanning && !this->scan_result_.empty()) {
+    failed_bssid = &this->scan_result_[0].get_bssid();
     ssid = this->scan_result_[0].ssid_.c_str();
-  } else if (const WiFiAP *config = this->get_selected_sta_()) {
+  } else if (config != nullptr) {
+    if (config->has_bssid())
+      failed_bssid = &config->get_bssid();
     ssid = config->ssid_.c_str();
   }
 
-  // Only decrease priority on the last attempt for this phase
-  // This prevents false positives from transient WiFi stack issues
-  uint8_t max_retries = get_max_retries_for_phase(this->retry_phase_);
-  bool is_last_attempt = (this->num_retried_ + 1 >= max_retries);
+  if (failed_bssid == nullptr) {
+    return;  // No BSSID to penalize
+  }
 
-  // Decrease priority only on last attempt to avoid false positives from transient failures
-  const WiFiAP *selected = this->get_selected_sta_();
-  const int8_t configured_priority = selected ? selected->get_priority() : 0;
+  // Decrease priority only on the last attempt for this phase, to avoid false positives from transient
+  // WiFi stack issues
+  const bool is_last_attempt = this->num_retried_ + 1 >= get_max_retries_for_phase(this->retry_phase_);
+
+  const int8_t configured_priority = config ? config->get_priority() : 0;
   // A successful connection clears the list, so start from the configured priority again
   int8_t old_priority = configured_priority;
   int8_t floor = std::numeric_limits<int8_t>::max();
   for (const auto &pri : this->sta_priorities_) {
-    if (pri.bssid == failed_bssid.value())
+    if (pri.bssid == *failed_bssid)
       old_priority = pri.priority;
     floor = std::min(floor, pri.priority);
   }
   int8_t new_priority = old_priority;
 
   if (is_last_attempt) {
-    if (old_priority == std::numeric_limits<int8_t>::min() && this->retry_phase_ == WiFiRetryPhase::SCAN_CONNECTING) {
+    if (old_priority == std::numeric_limits<int8_t>::min() && scanning) {
       // The scan picked it, so every access point it found is at the minimum too and this one would win every tie on
       // signal strength: start again from the configured priorities. Outside a scan it stays at the minimum, since
       // a network that is out of range says nothing about the others.
       ESP_LOGD(TAG, "Clearing BSSID priorities (at minimum)");
       this->clear_all_bssid_priorities_();
+      new_priority = configured_priority;
     } else {
       // Seen in the scan and already failed since the last connection: drop below every other access point, so one
       // that keeps refusing does not hold off the others for one round per point of its priority
-      if (this->retry_phase_ != WiFiRetryPhase::SCAN_CONNECTING || old_priority >= configured_priority)
+      if (!scanning || old_priority >= configured_priority)
         floor = old_priority;
       new_priority = std::max<int>(floor - 1, std::numeric_limits<int8_t>::min());
-      this->set_sta_priority(failed_bssid.value(), new_priority);
+      this->set_sta_priority(*failed_bssid, new_priority);
     }
   }
   char bssid_s[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
-  format_mac_addr_upper(failed_bssid.value().data(), bssid_s);
-  ESP_LOGD(TAG, "Failed " LOG_SECRET("'%s'") " " LOG_SECRET("(%s)") ", priority %d → %d", ssid != nullptr ? ssid : "",
-           bssid_s, old_priority, new_priority);
+  format_mac_addr_upper(failed_bssid->data(), bssid_s);
+  ESP_LOGD(TAG, "Failed " LOG_SECRET("'%s'") " " LOG_SECRET("(%s)") ", priority %d → %d", ssid, bssid_s, old_priority,
+           new_priority);
 }
 
 /// Handle target advancement or retry counter increment when staying in the same phase
