@@ -104,6 +104,8 @@ TEST(HomematicIPFrame, HandlesNoFrameAndNoPayload) {
   EXPECT_FALSE(frame.decrypt(NETWORK_KEY));
   Frame empty = Frame::encrypted(DEVICE, ACCESS_POINT, Content::CONTENT_NETWORK_MANAGEMENT, {}, 1, NETWORK_KEY);
   EXPECT_FALSE(empty.decrypt(NETWORK_KEY));
+  EXPECT_TRUE(to_packet(empty).empty());
+  EXPECT_TRUE(to_packet(Frame::plain(DEVICE, ACCESS_POINT, Content::CONTENT_APPLICATION, {})).empty());
 }
 
 TEST(HomematicIPFrame, RefusesAPayloadThatDoesNotFit) {
@@ -162,6 +164,8 @@ TEST(HomematicIPStatus, FindsTheValues) {
   EXPECT_EQ(find(unknown, 0, 0), (Bytes{1, 4}));
   EXPECT_EQ(find(unknown, 6, 0), Bytes{0});
   EXPECT_EQ(find(unknown, 22, 0), Bytes{});
+  // Format 3 is not defined
+  EXPECT_EQ(find({0x85, 1, 0x03, 0x80, 8, 3, 0x42}, 8, 3), Bytes{});
   // Made up, with a known one behind it
   EXPECT_EQ(find({0x85, 1, 0, 0x80, 23, 0, 8, 3, 0xC8}, 8, 3), Bytes{});
   // Cut off, without reading what is behind it

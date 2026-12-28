@@ -20,6 +20,8 @@ std::span<const uint8_t> find_value(std::span<const uint8_t> status, uint8_t typ
   if (status.size() <= HEADER_SIZE)
     return {};
   const uint8_t format = status[2] & FORMAT_MASK;
+  if (format > FORMAT_ONE_TYPE)  // Format 3 is not defined
+    return {};
   const bool is_one_type = format == FORMAT_ONE_TYPE, is_one_channel = format == FORMAT_ONE_CHANNEL;
   size_t i = is_one_type || is_one_channel ? HEADER_SIZE + 1 : HEADER_SIZE;
   while (i + 1 < status.size()) {
