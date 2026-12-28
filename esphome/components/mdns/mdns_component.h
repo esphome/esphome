@@ -179,7 +179,7 @@ class MDNSComponent final : public Component {
   StaticVector<MDNSService, MDNS_SERVICE_COUNT> services_{};
 #endif
 #if defined(USE_RP2) && defined(USE_MDNS_EVENT_DRIVEN_POLLING)
-  // RP2040 defers MDNS.begin() until the first IP-up event; this tracks that.
+  // RP2040 defers MDNS.begin() until the first IP or AP start
   bool initialized_{false};
 #endif
 #ifdef USE_MDNS_EVENT_DRIVEN_POLLING
