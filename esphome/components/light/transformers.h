@@ -1,5 +1,7 @@
 #pragma once
 
+#include <new>
+
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 #include "light_color_values.h"
@@ -23,26 +25,27 @@ class LightTransitionTransformer : public LightTransformer {
     float p = this->get_progress_();
     const LightColorValues *start = &this->start_values_;
     const LightColorValues *end = &this->target_values_;
-    LightColorValues scratch;
+    // Left unbuilt unless a case below needs it, so the usual case does not fill a LightColorValues each step
+    union Scratch {
+      Scratch() {}
+      LightColorValues values;
+    } scratch;
 
-    if (this->start_values_.is_on() && !this->target_values_.is_on()) {
+    if (!this->target_values_.is_on() && this->start_values_.is_on()) {
       // When turning light off from on state, keep the start state and only decrease brightness to zero. The
       // target values stay as they are, as overwriting them breaks LightState logic.
-      scratch = this->start_values_;
-      scratch.set_brightness(0.0f);
-      end = &scratch;
+      end = new (&scratch.values) LightColorValues(this->start_values_);
+      scratch.values.set_brightness(0.0f);
     } else if (this->start_values_.get_color_mode() != this->target_values_.get_color_mode()) {
       // When changing color mode, go through off state, as color modes are orthogonal and there can't be two active.
       // The first half fades the start values off, the second half fades the target values on. Halfway is off.
       if (p <= 0.5f) {
-        scratch = this->start_values_;
-        scratch.set_state(false);
-        end = &scratch;
+        end = new (&scratch.values) LightColorValues(this->start_values_);
+        scratch.values.set_state(false);
         p *= 2;
       } else {
-        scratch = this->target_values_;
-        scratch.set_state(false);
-        start = &scratch;
+        start = new (&scratch.values) LightColorValues(this->target_values_);
+        scratch.values.set_state(false);
         p = (p - 0.5f) * 2;
       }
     }
