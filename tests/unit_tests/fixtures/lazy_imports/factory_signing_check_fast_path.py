@@ -2,7 +2,7 @@
 
 Executed as a subprocess by test_lazy_imports.py: heavy module names come
 in on argv, the ones found in sys.modules afterwards go out on stdout.
-The check reads the esp32 signing options through esphome.ota_image; if
+The check reads the esp32 signing options through esphome.signed_ota; if
 someone moves it back into the esp32 package, this reports the leak.
 """
 

@@ -66,12 +66,12 @@ from esphome.helpers import (
     rmtree,
     write_file_if_changed,
 )
-from esphome.ota_image import (
+from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
+from esphome.signed_ota import (
     CONF_SIGNED_OTA_VERIFICATION,
     CONF_SIGNING_KEY,
     CONF_VERIFICATION_KEYS,
 )
-from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType
 from esphome.writer import clean_build, clean_cmake_cache
 

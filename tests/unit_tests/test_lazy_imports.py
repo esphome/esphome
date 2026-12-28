@@ -395,7 +395,25 @@ def test_factory_signing_check_does_not_import_heavy_modules(
     )
     assert not leaked, (
         f"the --factory signing check pulls in heavy modules: {leaked}. "
-        "Keep the signing options and their reader in esphome.ota_image."
+        "Keep the signing options and their reader in esphome.signed_ota."
+    )
+
+
+def test_esp32_component_does_not_import_upload_modules() -> None:
+    """Every ESP32 config loads the esp32 package; it shares only the signing
+    option names with the upload, never the OTA upload code or image checks.
+    """
+    check = (
+        "import sys; import esphome.components.esp32; "
+        f"print(','.join(m for m in {UPLOAD_HEAVY_MODULES!r} if m in sys.modules))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", check], capture_output=True, text=True, check=True
+    )
+    leaked = result.stdout.strip()
+    assert not leaked, (
+        f"importing the esp32 component pulls in upload modules: {leaked}. "
+        "Import the signing option names from esphome.signed_ota."
     )
 
 

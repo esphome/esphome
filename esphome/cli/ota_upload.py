@@ -34,12 +34,11 @@ from esphome.ota_image import (
     ESP_IMAGE_HEADER_MAGIC,
     ESP_PARTITION_MAGIC,
     ESP_PARTITION_MAGIC_MD5,
-    SignedOtaSigning,
     detect_platform,
     is_factory_image,
     is_partition_table,
-    signed_ota_signing,
 )
+from esphome.signed_ota import SignedOtaSigning, signed_ota_signing
 from esphome.types import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
