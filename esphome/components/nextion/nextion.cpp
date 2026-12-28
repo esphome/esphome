@@ -519,7 +519,8 @@ bool Nextion::must_wait_for_waveform_() {
 
   // Sent again, the addt could meet a late 0xFE, so its entry is removed. The values stay in the sensor's buffer and
   // go out with its next update. The next addt waits for the next pass.
-  ESP_LOGV(TAG, "No 0xFE after 1 s, remove waveform");
+  ESP_LOGW(TAG, "No 0xFE after 1 s, remove waveform ID %d/ch %d", nb->component->get_component_id(),
+           nb->component->get_wave_channel_id());
   this->release_queue_entry_(nb);
   this->waveform_queue_.pop();
   // An unanswered command can be taken as lost only after another second
