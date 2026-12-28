@@ -278,10 +278,11 @@ TEST(LightMoveActions, MoveAtItsLimitHoldsATransitionTheOtherWay) {
   EXPECT_GT(brightness(state), 0.9f);
 }
 
+// shared_ptr, as LightOutput has no virtual destructor and unique_ptr would delete through it
 // A fade whose own brightness is already at the limit has nothing for the move to change: it goes on to its target
 struct AtLimitFadeCase {
   const char *name;
-  std::unique_ptr<LightOutput> (*make_output)();
+  std::shared_ptr<LightOutput> (*make_output)();
   void (*start_fade)(LightState &state, float brightness);
   bool up;
   float brightness;
@@ -324,12 +325,12 @@ static void start_color_temperature_fade(LightState &state, float brightness) {
   state.make_call().set_color_temperature(500.0f).set_transition_length(1000).perform();
 }
 
-static std::unique_ptr<LightOutput> make_rgb() { return std::make_unique<RgbOutput>(); }
-static std::unique_ptr<LightOutput> make_rgb_cwww() {
-  return std::make_unique<ColdWarmWhiteOutput>(ColorMode::RGB_COLD_WARM_WHITE);
+static std::shared_ptr<LightOutput> make_rgb() { return std::make_shared<RgbOutput>(); }
+static std::shared_ptr<LightOutput> make_rgb_cwww() {
+  return std::make_shared<ColdWarmWhiteOutput>(ColorMode::RGB_COLD_WARM_WHITE);
 }
-static std::unique_ptr<LightOutput> make_ct() {
-  return std::make_unique<ColdWarmWhiteOutput>(ColorMode::COLOR_TEMPERATURE);
+static std::shared_ptr<LightOutput> make_ct() {
+  return std::make_shared<ColdWarmWhiteOutput>(ColorMode::COLOR_TEMPERATURE);
 }
 
 TEST(LightMoveActions, MoveAtItsLimitLeavesAFadeAtThatLimitAlone) {
