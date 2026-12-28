@@ -111,8 +111,8 @@ class RingBuffer {
     INTERNAL_FIRST,  // Internal RAM preferred, fall back to external
   };
 
-  /// Largest single send. ESP-IDF copies it with interrupts off; 3840 bytes is a whole number of 16, 24 and
-  /// 32-bit mono and stereo frames.
+  /// Largest single send. ESP-IDF copies it with interrupts off. It must be a whole number of 2, 3, 4, 6 and
+  /// 8-byte frames: readers count partial writes in whole frames, so a cut frame drifts their timing.
   static constexpr size_t MAX_SEND_CHUNK = 3840;
 
   static std::unique_ptr<RingBuffer> create(size_t len, MemoryPreference preference = MemoryPreference::EXTERNAL_FIRST);
