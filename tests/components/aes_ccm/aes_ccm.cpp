@@ -192,31 +192,31 @@ TEST(AesCcm, EncryptsKnownVectors) {
 }
 
 TEST(AesCcm, EncryptsWhenTheTagReusesThePlaintextBuffer) {
-  const KnownVector &v = VECTORS[3];
   uint8_t buf[sizeof(RFC_PLAINTEXT)];
-  memcpy(buf, v.plaintext, v.ct_len);
+  memcpy(buf, RFC_PLAINTEXT, sizeof(buf));
   uint8_t out[sizeof(RFC_CIPHERTEXT)] = {};
-  ASSERT_TRUE(encrypt_and_tag(v.key, v.nonce, v.nonce_len, v.aad, v.aad_len, buf, v.ct_len, out, buf, v.tag_len));
-  EXPECT_EQ(0, memcmp(out, v.ciphertext, v.ct_len));
-  EXPECT_EQ(0, memcmp(buf, v.tag, v.tag_len));
+  ASSERT_TRUE(encrypt_and_tag(RFC_KEY, RFC_NONCE, sizeof(RFC_NONCE), RFC_AAD, sizeof(RFC_AAD), buf, sizeof(buf), out,
+                              buf, sizeof(RFC_TAG)));
+  EXPECT_EQ(0, memcmp(out, RFC_CIPHERTEXT, sizeof(out)));
+  EXPECT_EQ(0, memcmp(buf, RFC_TAG, sizeof(RFC_TAG)));
 }
 
 TEST(AesCcm, EncryptsWhenTheNonceIsInTheCiphertextBuffer) {
-  const KnownVector &v = VECTORS[3];
   uint8_t buf[sizeof(RFC_CIPHERTEXT)];
-  memcpy(buf, v.nonce, v.nonce_len);
-  uint8_t tag[16] = {};
-  ASSERT_TRUE(encrypt_and_tag(v.key, buf, v.nonce_len, v.aad, v.aad_len, v.plaintext, v.ct_len, buf, tag, v.tag_len));
-  EXPECT_EQ(0, memcmp(buf, v.ciphertext, v.ct_len));
-  EXPECT_EQ(0, memcmp(tag, v.tag, v.tag_len));
+  memcpy(buf, RFC_NONCE, sizeof(RFC_NONCE));
+  uint8_t tag[sizeof(RFC_TAG)] = {};
+  ASSERT_TRUE(encrypt_and_tag(RFC_KEY, buf, sizeof(RFC_NONCE), RFC_AAD, sizeof(RFC_AAD), RFC_PLAINTEXT,
+                              sizeof(RFC_PLAINTEXT), buf, tag, sizeof(tag)));
+  EXPECT_EQ(0, memcmp(buf, RFC_CIPHERTEXT, sizeof(buf)));
+  EXPECT_EQ(0, memcmp(tag, RFC_TAG, sizeof(tag)));
 }
 
 TEST(AesCcm, DecryptsWhenTheNonceIsInThePlaintextBuffer) {
-  const KnownVector &v = VECTORS[3];
   uint8_t buf[sizeof(RFC_PLAINTEXT)];
-  memcpy(buf, v.nonce, v.nonce_len);
-  ASSERT_TRUE(auth_decrypt(v.key, buf, v.nonce_len, v.aad, v.aad_len, v.ciphertext, v.ct_len, buf, v.tag, v.tag_len));
-  EXPECT_EQ(0, memcmp(buf, v.plaintext, v.ct_len));
+  memcpy(buf, RFC_NONCE, sizeof(RFC_NONCE));
+  ASSERT_TRUE(auth_decrypt(RFC_KEY, buf, sizeof(RFC_NONCE), RFC_AAD, sizeof(RFC_AAD), RFC_CIPHERTEXT,
+                           sizeof(RFC_CIPHERTEXT), buf, RFC_TAG, sizeof(RFC_TAG)));
+  EXPECT_EQ(0, memcmp(buf, RFC_PLAINTEXT, sizeof(buf)));
 }
 
 TEST(AesCcm, DecryptsWhatItEncryptedInPlace) {
