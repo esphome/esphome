@@ -93,6 +93,15 @@ def test_accepts_enabled_psram(set_core_config: SetCoreConfigCallable) -> None:
     usb_uvc.FINAL_VALIDATE_SCHEMA(config)
 
 
+def test_rejects_the_jtag_port(set_core_config: SetCoreConfigCallable) -> None:
+    set_variant(set_core_config, VARIANT_ESP32P4)
+    usb_host.CONFIG_SCHEMA({usb_host.CONF_JTAG_PORT: True})
+    config = usb_uvc.CONFIG_SCHEMA({CONF_NAME: "Camera"})
+    fv.full_config.get()["psram"] = {CONF_DISABLED: False}
+    with pytest.raises(cv.Invalid, match="full-speed port"):
+        usb_uvc.FINAL_VALIDATE_SCHEMA(config)
+
+
 def test_rejects_disabled_psram(set_core_config: SetCoreConfigCallable) -> None:
     set_variant(set_core_config, VARIANT_ESP32P4)
     config = usb_uvc.CONFIG_SCHEMA({CONF_NAME: "Camera"})

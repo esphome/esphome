@@ -25,8 +25,8 @@ USB_HOST_UVC_VERSION = "2.6.1"
 # The configuration descriptor of a webcam is about 1 to 3 KB; a device whose descriptor does not fit is not
 # enumerated at all
 CONTROL_TRANSFER_SIZE = 4096
-# The largest packet the driver takes from a camera at full speed (MAX_MPS_IN). It fits every port, and leaves room for
-# the 1024 bytes of a high-speed packet on the high-speed port of the ESP32-P4.
+# The largest packet the driver takes from a camera on the S2 and S3 (MAX_MPS_IN). On the high-speed port of the
+# ESP32-P4 the FIFO still leaves room for the 1024 bytes of a high-speed packet.
 MAX_PACKET_SIZE = 596
 
 usb_uvc_ns = cg.esphome_ns.namespace("usb_uvc")
@@ -66,6 +66,13 @@ def _final_validate(config: ConfigType) -> None:
     if not psram.is_enabled():
         raise cv.Invalid(
             "usb_uvc needs PSRAM for its frame buffers, but psram is disabled"
+        )
+    # On the P4 the driver takes packets of up to 4096 bytes, sized for the high-speed port, and has no setting to
+    # limit them; a full-speed webcam would get its 1023-byte packets, which do not fit the full-speed controller.
+    if usb_host.uses_jtag_port():
+        raise cv.Invalid(
+            f"usb_uvc does not work on the full-speed port; remove "
+            f"'{usb_host.CONF_JTAG_PORT}' from usb_host"
         )
 
 
