@@ -67,10 +67,8 @@ class RingBuffer {
    *
    * The provided data is written to the ring buffer. If not enough space is available,
    * the function will wait up to `ticks_to_wait` FreeRTOS ticks before writing as much as possible.
-   * With partial writes enabled, the data is sent in chunks of at most MAX_SEND_CHUNK bytes (and at most the
-   * capacity), because ESP-IDF copies each send with interrupts off. All chunks share the one wait; once it runs
-   * out, what fits of the current chunk is written. Chunks and that last write are whole frames of the write alignment
-   * given to create(); when not even one frame fits in the buffer, nothing is written.
+   * Partial writes go in chunks of whole frames (see create()), all within the one wait; once it runs out, what fits
+   * is written.
    *
    * @param data Pointer to data for writing
    * @param len Number of bytes to write
@@ -112,8 +110,7 @@ class RingBuffer {
     INTERNAL_FIRST,  // Internal RAM preferred, fall back to external
   };
 
-  /// Largest single send. ESP-IDF copies it with interrupts off. It is a whole number of 1 to 4, 6 and 8-byte
-  /// frames, so a full chunk keeps every audio frame size whole.
+  /// Largest single send, as ESP-IDF copies it with interrupts off; a whole number of 1 to 4, 6 and 8-byte frames
   static constexpr size_t MAX_SEND_CHUNK = 3840;
 
   uint8_t get_write_alignment() const { return this->write_alignment_; }
@@ -122,8 +119,7 @@ class RingBuffer {
    * @brief Creates a ring buffer.
    *
    * @param len Capacity in bytes
-   * @param write_alignment Frame size in bytes that partial writes keep whole (1 for any byte). Audio writers
-   *        count what a partial write returns in whole frames, so a cut frame drifts their timing.
+   * @param write_alignment Frame size in bytes that partial writes keep whole (1 for any byte)
    * @param preference Which RAM to allocate the storage from first
    */
   static std::unique_ptr<RingBuffer> create(size_t len, uint8_t write_alignment = 1,

@@ -98,29 +98,25 @@ size_t RingBuffer::write_without_replacement(const void *data, size_t len, TickT
   if (!write_partial)
     return xRingbufferSend(this->handle_(), data, len, ticks_to_wait) ? len : 0;
 
-  // ESP-IDF copies a send with interrupts off, so send at most MAX_SEND_CHUNK bytes at a time. It also rejects a
-  // send larger than the buffer without waiting, so a chunk never exceeds the capacity. Chunks are whole frames.
+  // ESP-IDF copies a send with interrupts off and rejects one larger than the buffer, so send whole frames in
+  // chunks of at most MAX_SEND_CHUNK bytes and the capacity, all within the one wait
   const size_t alignment = this->write_alignment_;
   const size_t max_chunk = std::min(MAX_SEND_CHUNK, this->capacity_()) / alignment * alignment;
-  // Not even one frame fits
-  if (max_chunk == 0)
-    return 0;
   const auto *bytes = static_cast<const uint8_t *>(data);
-  const TickType_t start = xTaskGetTickCount();
+  TimeOut_t timeout;
+  vTaskSetTimeOutState(&timeout);
   size_t written = 0;
-  while (written < len) {
-    const size_t chunk = std::min(len - written, max_chunk);
-    // The chunks share one wait budget
-    const TickType_t elapsed = xTaskGetTickCount() - start;
-    const TickType_t remaining = elapsed < ticks_to_wait ? ticks_to_wait - elapsed : 0;
-    if (!xRingbufferSend(this->handle_(), bytes + written, chunk, remaining)) {
-      // Couldn't fit the chunk, write what will fit in whole frames
-      const size_t free = std::min(this->free(), chunk) / alignment * alignment;
-      if (free > 0 && xRingbufferSend(this->handle_(), bytes + written, free, 0))
-        written += free;
+  while (written < len && max_chunk > 0) {
+    size_t chunk = std::min(len - written, max_chunk);
+    if (!xRingbufferSend(this->handle_(), bytes + written, chunk, ticks_to_wait)) {
+      // Out of time: write what fits now
+      chunk = std::min(this->free(), chunk) / alignment * alignment;
+      if (chunk > 0 && xRingbufferSend(this->handle_(), bytes + written, chunk, 0))
+        written += chunk;
       break;
     }
     written += chunk;
+    xTaskCheckForTimeOut(&timeout, &ticks_to_wait);  // leaves the remaining wait, 0 once it ran out
   }
   return written;
 }
