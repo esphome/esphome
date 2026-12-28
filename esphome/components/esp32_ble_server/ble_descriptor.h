@@ -63,6 +63,7 @@ class BLEDescriptor {
     FAILED = 0x00,
     INIT,
     CREATING,
+    CREATING_CHANGED,  // set_value() ran after do_create()
     CREATED,
   } state_{INIT};
 };
