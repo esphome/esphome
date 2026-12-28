@@ -42,29 +42,10 @@ bool MCP2515::setup_internal() {
 
   if (this->set_mode_(this->mcp_mode_) != canbus::ERROR_OK)
     return false;
-#ifdef USE_MCP2515_INTERRUPT
-  // INT is active low; a falling edge wakes the loop, which reads while the pin stays low.
-  setup_wake_interrupt(this->interrupt_pin_, this, gpio::INTERRUPT_FALLING_EDGE);
-#endif
   uint8_t err_flags = this->get_error_flags_();
   ESP_LOGD(TAG, "mcp2515 setup done, error_flags = %02X", err_flags);
   return true;
 }
-
-#ifdef USE_MCP2515_INTERRUPT
-void MCP2515::dump_config() {
-  canbus::Canbus::dump_config();
-  LOG_PIN("  Interrupt Pin: ", this->interrupt_pin_);
-}
-
-void MCP2515::loop() {
-  canbus::Canbus::loop();
-  // A pass that stopped at max_frames_per_loop leaves INT low, and a low pin brings no new falling edge, so wake the
-  // loop again at once instead of sleeping while both buffers overflow.
-  if (this->interrupt_pin_ != nullptr && !this->interrupt_pin_->digital_read())
-    App.wake_loop_threadsafe();
-}
-#endif
 
 canbus::CanEventFlags MCP2515::get_events() {
   uint8_t events = 0;
@@ -127,13 +108,7 @@ canbus::Error MCP2515::reset_() {
   set_register_(MCP_RXB0CTRL, 0);
   set_register_(MCP_RXB1CTRL, 0);
 
-  uint8_t interrupts = CANINTF_RX0IF | CANINTF_RX1IF | CANINTF_ERRIF | CANINTF_MERRF;
-#ifdef USE_MCP2515_INTERRUPT
-  // ERRIF and MERRF are never cleared, so with the INT pin in use they would hold it low after the first bus error
-  if (this->interrupt_pin_ != nullptr)
-    interrupts = CANINTF_RX0IF | CANINTF_RX1IF;
-#endif
-  set_register_(MCP_CANINTE, interrupts);
+  set_register_(MCP_CANINTE, CANINTF_RX0IF | CANINTF_RX1IF | CANINTF_ERRIF | CANINTF_MERRF);
 
   modify_register_(MCP_RXB0CTRL, RXB_CTRL_RXM_MASK | RXB_0_CTRL_BUKT, RXB_CTRL_RXM_STDEXT | RXB_0_CTRL_BUKT);
   modify_register_(MCP_RXB1CTRL, RXB_CTRL_RXM_MASK, RXB_CTRL_RXM_STDEXT);
@@ -359,35 +334,17 @@ canbus::Error MCP2515::read_message_(RXBn rxbn, struct canbus::CanFrame *frame) 
 }
 
 canbus::Error MCP2515::read_message(struct canbus::CanFrame *frame) {
-#ifdef USE_MCP2515_INTERRUPT
-  // INT stays low while a receive flag is set, so a high pin means there is nothing to read. The level is checked on
-  // every call: a frame that arrives before the last flag is cleared brings no new falling edge.
-  if (this->interrupt_pin_ != nullptr && this->interrupt_pin_->digital_read())
-    return canbus::ERROR_NOMSG;
-#endif
   const uint8_t stat = this->get_status_();
-#ifdef USE_MCP2515_POLLING
-  this->update_fast_loop_(stat);
-#endif
+  const uint32_t now = App.get_loop_component_start_time();
+  if (stat & STAT_RXIF_MASK)
+    this->last_rx_time_ = now;
+  this->high_freq_.set(now - this->last_rx_time_ < RX_DRAIN_IDLE_MS);
   if (stat & STAT_RX0IF)
     return this->read_message_(RXB0, frame);
   if (stat & STAT_RX1IF)
     return this->read_message_(RXB1, frame);
   return canbus::ERROR_NOMSG;
 }
-
-#ifdef USE_MCP2515_POLLING
-void MCP2515::update_fast_loop_(uint8_t stat) {
-#ifdef USE_MCP2515_INTERRUPT
-  if (this->interrupt_pin_ != nullptr)
-    return;
-#endif
-  const uint32_t now = App.get_loop_component_start_time();
-  if (stat & STAT_RXIF_MASK)
-    this->last_rx_time_ = now;
-  this->high_freq_.set(now - this->last_rx_time_ < RX_DRAIN_IDLE_MS);
-}
-#endif
 
 bool MCP2515::check_receive_() {
   uint8_t res = get_status_();

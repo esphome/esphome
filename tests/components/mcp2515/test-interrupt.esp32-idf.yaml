@@ -1,7 +1,0 @@
-substitutions:
-  cs_pin: GPIO5
-  interrupt_pin: GPIO4
-
-packages:
-  spi: !include ../../test_build_components/common/spi/esp32-idf.yaml
-  mcp2515: !include interrupt.yaml

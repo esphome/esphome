@@ -3,18 +3,15 @@
 #include "esphome/components/canbus/canbus.h"
 #include "esphome/components/spi/spi.h"
 #include "esphome/core/component.h"
-#include "esphome/core/gpio.h"
 #include "esphome/core/helpers.h"
 #include "mcp2515_defs.h"
 
 namespace esphome::mcp2515 {
 static const uint32_t SPI_CLOCK = 10000000;  // 10MHz
 
-#ifdef USE_MCP2515_POLLING
-// Without the INT pin, the loop runs continuously from a received frame until this long after the last one: the two
-// hardware buffers overflow within one default 16 ms loop interval on a busy bus.
+// The loop runs continuously from a received frame until this long after the last one: the two hardware buffers
+// overflow within one default 16 ms loop interval on a busy bus.
 static constexpr uint32_t RX_DRAIN_IDLE_MS = 50;
-#endif
 
 static const int N_TXBUFFERS = 3;
 static const int N_RXBUFFERS = 2;
@@ -72,11 +69,6 @@ class MCP2515 final : public canbus::Canbus,
   MCP2515() {};
   void set_mcp_clock(CanClock clock) { this->mcp_clock_ = clock; };
   void set_mcp_mode(const CanctrlReqopMode mode) { this->mcp_mode_ = mode; }
-#ifdef USE_MCP2515_INTERRUPT
-  void set_interrupt_pin(InternalGPIOPin *pin) { this->interrupt_pin_ = pin; }
-  void dump_config() override;
-  void loop() override;
-#endif
   canbus::CanStatus get_status() override;
   static const struct TxBnRegs {
     REGISTER CTRL;
@@ -92,19 +84,12 @@ class MCP2515 final : public canbus::Canbus,
   } RXB[N_RXBUFFERS];
 
  protected:
-#ifdef USE_MCP2515_INTERRUPT
-  InternalGPIOPin *interrupt_pin_{nullptr};
-#endif
-#ifdef USE_MCP2515_POLLING
   uint32_t last_rx_time_{0};
-#endif
   CanClock mcp_clock_{MCP_8MHZ};
   CanctrlReqopMode mcp_mode_ = CANCTRL_REQOP_NORMAL;
 
   uint8_t last_error_flags_{0};
-#ifdef USE_MCP2515_POLLING
   HighFrequencyLoopRequester high_freq_;
-#endif
 
   bool setup_internal() override;
   canbus::CanEventFlags get_events() override;
@@ -127,9 +112,6 @@ class MCP2515 final : public canbus::Canbus,
   canbus::Error send_message(struct canbus::CanFrame *frame) override;
   canbus::Error read_message_(RXBn rxbn, struct canbus::CanFrame *frame);
   canbus::Error read_message(struct canbus::CanFrame *frame) override;
-#ifdef USE_MCP2515_POLLING
-  void update_fast_loop_(uint8_t stat);
-#endif
   bool check_receive_();
   bool check_error_();
   uint8_t get_error_flags_();
