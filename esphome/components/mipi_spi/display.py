@@ -102,12 +102,10 @@ for module_info in pkgutil.iter_modules(models.__path__):
     importlib.import_module(f".models.{module_info.name}", package=__package__)
 
 MODELS = DriverChip.get_models()
-# MIPI DCS power modes verified for these controllers, with wake delays in ms.
-POWER_MODE_WAKE_DELAYS = {"ST77922": 120}
 
 
 def _power_mode_wake_delay(model: DriverChip) -> int:
-    return POWER_MODE_WAKE_DELAYS.get(model.get_default("controller"), 0)
+    return model.get_default("sleep_wake_delay", 0)
 
 
 DISPLAY_18BIT = "18bit"
@@ -407,9 +405,9 @@ def get_instance(config: ConfigType) -> tuple[MockObjClass, list]:
 
 PowerMode = mipi_spi_ns.enum("PowerMode", is_class=True)
 POWER_MODES = {
-    "ON": PowerMode.ON,
-    "DISPLAY_OFF": PowerMode.DISPLAY_OFF,
-    "SLEEP": PowerMode.SLEEP,
+    "ON": PowerMode.POWER_MODE_ON,
+    "DISPLAY_OFF": PowerMode.POWER_MODE_DISPLAY_OFF,
+    "SLEEP": PowerMode.POWER_MODE_SLEEP,
 }
 
 
