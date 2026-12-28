@@ -120,8 +120,9 @@ inline size_t write_mbap(uint8_t *dst, uint16_t txn, uint8_t unit, const uint8_t
 /// (at most modbus_base::MAX_FRAME_SIZE) whose CRC checks. A 0x00 right behind a frame keeps the CRC at 0, so it is
 /// taken into it. replies: buf holds what a server sends; else what a client sends. *frame_len is set for FRAME.
 inline Take take_rtu(const uint8_t *buf, size_t len, bool replies, uint16_t *frame_len) {
-  return modbus_base::helpers::take_rtu_frame(buf, len, replies, modbus_base::helpers::CrcMatch::CRC_MATCH_LAST,
-                                              frame_len);
+  namespace helpers = modbus_base::helpers;
+  const uint16_t length = replies ? helpers::server_frame_length(buf, len) : helpers::client_frame_length(buf, len);
+  return helpers::take_rtu_frame(buf, len, length, helpers::CrcMatch::CRC_MATCH_LAST, frame_len);
 }
 
 }  // namespace esphome::modbus_tcp_uart
