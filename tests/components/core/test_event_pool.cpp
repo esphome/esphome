@@ -4,10 +4,12 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <set>
+#include <thread>
 #include <type_traits>
 
 namespace esphome {
@@ -72,6 +74,43 @@ TYPED_TEST(EventPool, KeepsNoMoreThanItsFreeList) {
   using Pool = typename TestFixture::template Pool<4>;
   constexpr bool heap_slots = TypeParam::value != EventPoolStorage::EVENT_POOL_STORAGE_INLINE;
   EXPECT_EQ(sizeof(Pool), sizeof(LockFreeQueue<PoolItem, 5, heap_slots>));
+}
+
+TYPED_TEST(EventPool, ReusesEveryObjectAcrossThreads) {
+  static constexpr int CYCLES = 20000;  // Wraps the free list thousands of times
+  typename TestFixture::template Pool<4> pool;
+  LockFreeQueue<PoolItem, 5> handed_over;
+  // Ends the loops if an object is lost
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  const auto running = [&]() { return std::chrono::steady_clock::now() < deadline; };
+
+  int released = 0;
+  std::thread consumer([&]() {
+    while (released < CYCLES && running()) {
+      PoolItem *item = handed_over.pop();
+      pool.release(item);
+      released += item != nullptr;
+    }
+  });
+  std::set<PoolItem *> seen;
+  int allocated = 0;
+  while (allocated < CYCLES && running()) {
+    PoolItem *item = pool.allocate();
+    allocated += handed_over.push(item);
+    seen.insert(item);
+  }
+  consumer.join();
+  EXPECT_EQ(released, CYCLES);
+
+  seen.erase(nullptr);
+  std::set<PoolItem *> reused;
+  for (int i = 0; i < 4; i++)
+    reused.insert(pool.allocate());
+  EXPECT_EQ(reused.count(nullptr), 0u);
+  EXPECT_EQ(reused.size(), 4u);
+  EXPECT_EQ(pool.allocate(), nullptr);
+  seen.insert(reused.begin(), reused.end());
+  EXPECT_EQ(seen.size(), 4u);
 }
 
 TYPED_TEST(EventPool, FullDrainRetainsEveryObject) {
