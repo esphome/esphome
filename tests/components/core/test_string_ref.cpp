@@ -4,6 +4,7 @@
 
 #include <iterator>
 #include <string>
+#include <string_view>  // NOLINT
 #include <vector>
 
 namespace esphome::core::testing {
