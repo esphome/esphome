@@ -101,7 +101,7 @@ void MDNSComponent::on_active_interface_(network::NetworkInterface interface) {
 void MDNSComponent::start_polling_window_() {
   static_assert(MDNS_POLL_WINDOW_MS < INT16_MAX, "poll_window_end_ holds 16 bits of millis()");
   this->poll_window_end_ = static_cast<uint16_t>(millis() + MDNS_POLL_WINDOW_MS);
-  // Also called from the lwIP interface callback on ESP8266, outside the main loop
+  // ESP8266 also calls this from lwIP, outside the main loop
   this->enable_loop_soon_any_context();
 }
 

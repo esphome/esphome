@@ -3,15 +3,12 @@
 
 #include <ESP8266mDNS.h>
 #include <LwipIntf.h>
-#include "esphome/components/network/ip_address.h"
-#include "esphome/components/network/util.h"
+#include "esphome/components/wifi/wifi_component.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "mdns_component.h"
-// wifi_component.h is pulled in transitively by mdns_component.h when
-// USE_MDNS_EVENT_DRIVEN_POLLING is defined.
 
 namespace esphome::mdns {
 
@@ -113,8 +110,7 @@ void MDNSComponent::setup() {
 #endif
   this->setup_buffers_and_register_(register_esp8266);
 #ifdef USE_MDNS_EVENT_DRIVEN_POLLING
-  // LEAmDNS restarts on every netif status change (an address, the fallback AP coming up); open the
-  // window on the same event. Unconditional here is safe: AFTER_CONNECTION means the network is up.
+  // LEAmDNS restarts on every netif change (a new address, the fallback AP); poll after each one
   LwipIntf::statusChangeCB([this](netif *) { this->start_polling_window_(); });
   this->start_polling_window_();
 #endif
