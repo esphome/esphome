@@ -195,6 +195,8 @@ class MicroWakeWord final : public Component
   // Only the reference microphone callback writes the partial block.
   PlaybackBlock playback_block_{};
   size_t playback_fill_{};
+  // Only the inference task uses this block. It is too large for the stack of that task.
+  PlaybackBlock inference_block_{};
   int64_t next_capture_us_{};
   unsigned silent_blocks_{};
   bool playback_source_started_{};
