@@ -1548,6 +1548,72 @@ def test_perform_ota_partition_access_error_names_partition_table_flag(
         )
 
 
+@pytest.mark.usefixtures("mock_time")
+@pytest.mark.parametrize(
+    "ota_type",
+    [espota2.OTA_TYPE_UPDATE_BOOTLOADER, espota2.OTA_TYPE_UPDATE_PARTITION_TABLE],
+    ids=["bootloader", "partition_table"],
+)
+@pytest.mark.parametrize(
+    ("features", "match"),
+    [
+        pytest.param(
+            [bytes([espota2.RESPONSE_HEADER_OK])],
+            r"extended OTA protocol that --factory requires.*"
+            r"regular OTA \(without --factory\), then retry\.",
+            id="legacy_protocol",
+        ),
+        pytest.param(
+            [bytes([espota2.RESPONSE_FEATURE_FLAGS]), bytes([0])],
+            r"so --factory cannot be used.*"
+            r"upload \(without --factory\), then retry --factory\.",
+            id="no_partition_access",
+        ),
+    ],
+)
+def test_perform_ota_capability_error_names_the_given_flag(
+    mock_socket: Mock,
+    mock_file: io.BytesIO,
+    ota_type: int,
+    features: list[bytes],
+    match: str,
+) -> None:
+    """A step of a combined upload names the flag that was given, not the one
+    that sends its image type alone."""
+    mock_socket.recv.side_effect = [
+        bytes([espota2.RESPONSE_OK]),
+        bytes([espota2.OTA_VERSION_2_0]),
+        *features,
+    ]
+    with pytest.raises(espota2.OTAError, match=match) as err:
+        espota2.perform_ota(
+            mock_socket,
+            "testpass",
+            mock_file,
+            "test.bin",
+            ota_type,
+            flag_name="--factory",
+        )
+    assert "--bootloader" not in str(err.value)
+    assert "--partition-table" not in str(err.value)
+
+
+@pytest.mark.usefixtures("mock_socket_constructor", "mock_resolve_ip")
+def test_run_ota_passes_the_flag_name_to_perform_ota(
+    firmware_file: Path, mock_perform_ota: Mock
+) -> None:
+    """run_ota hands the caller's flag name to every attempt."""
+    assert espota2.run_ota(
+        "test.local",
+        3232,
+        None,
+        firmware_file,
+        espota2.OTA_TYPE_UPDATE_BOOTLOADER,
+        flag_name="--factory",
+    ) == (0, "192.168.1.100")
+    assert mock_perform_ota.call_args.kwargs["flag_name"] == "--factory"
+
+
 def test_check_error_detects_errors_when_expect_is_none() -> None:
     """check_error must surface device error bytes even when expect is None.
 
