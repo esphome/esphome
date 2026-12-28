@@ -23,7 +23,7 @@ enum class Task : uint8_t {
   TASK_STATUS = 8,
 };
 
-using Command = StaticVector<uint8_t, 6>;
+using Command = StaticVector<uint8_t, 6>;  // Its kind, a channel and parameters
 
 /// What a device reports: values, each of a type and from a channel.
 struct Status {
@@ -47,6 +47,7 @@ class Device final {
   uint8_t command_channel() const { return this->channel_ + 1; }
   /// Sent as soon as possible. Replaces a command that was not sent yet, as a device has only one thing to control.
   template<size_t N> void send_command(const uint8_t (&command)[N]) {
+    this->retry_.reset();
     this->command_ = StaticVector<uint8_t, N>(std::begin(command), std::end(command));  // It has to fit
     this->request_(Task::TASK_COMMAND);
   }
@@ -65,17 +66,18 @@ class Device final {
 
   const uint32_t address_;  // The device gets it when it is paired
   const uint32_t type_;     // Of the model, which the device sends when it asks to be paired
-  const uint8_t channel_;
-  Command command_;      // Until the device confirms it
-  uint32_t counter_{0};  // Of the last frame that is certain to be from the device
-  /// The own counter that the device has to send back, which a recorded frame cannot contain. 0 if not asked.
+  Command command_;         // Until the device confirms it
+  uint32_t counter_{0};     // Of the last frame that is certain to be from the device
+  /// A counter of this side that the device has to send back, which no earlier recording can contain. 0 if not asked.
   uint32_t challenge_{0};
+  const uint8_t channel_;
   uint8_t requested_{0};
   uint8_t sequence_{0};         // Of the last message to the device, which its answer contains
   uint8_t answer_sequence_{0};  // Of the message from the device that has to be answered
   uint8_t failures_{0};
   /// It sent the challenge back since the last failure. Before, frames may be recordings, and it may ignore commands.
   bool verified_{false};
+  RateLimiter<2500> retry_;  // Of a command that it ignored, as it may be busy
 };
 
 /// An access point for Homematic IP devices. A device that asks to be paired gets the network key, encrypted with the
@@ -95,7 +97,7 @@ class HomematicIP final : public Component {
   SLOT_LIST(Device, devices_, register_device, HOMEMATICIP_DEVICE_COUNT)
 
  protected:
-  enum class Step : uint8_t { STEP_SEND, STEP_ACKNOWLEDGEMENT, STEP_ANSWER };
+  enum class Step : uint8_t { STEP_SEND, STEP_BUSY, STEP_ACKNOWLEDGEMENT, STEP_ANSWER };
   /// A frame that is sent until the device acknowledges it, and then waits for its answer.
   struct Exchange {
     Device *device{nullptr};
@@ -114,17 +116,11 @@ class HomematicIP final : public Component {
     uint32_t counter{UINT32_MAX};  // The device counts from this one if it accepts the key
   };
 
-  /// A message that is handled after the reply to it.
-  struct Received {
-    Device *device{nullptr};
-    Frame frame;
-  };
-
   void receive_(std::span<const uint8_t> packet);
   void receive_pairing_request_(const Frame &frame, uint32_t now);
   void receive_from_device_(Device &device, Frame &frame, uint32_t now);
-  void handle_received_(uint32_t now);
-  void receive_application_(Device &device, std::span<const uint8_t> message);
+  void handle_message_(Device &device, const Frame &frame, uint32_t now);
+  void receive_application_(Device &device, std::span<const uint8_t> message, uint32_t now);
   void receive_acknowledgement_(const Device &device, uint32_t now);
 
   void accept_pairing_(const Frame &frame, const PairingRequest &request, uint32_t now);
@@ -132,13 +128,12 @@ class HomematicIP final : public Component {
   void continue_exchange_(uint32_t now);
   void finish_exchange_(bool accepted);
   void fail_exchange_();
-  void report_failure_(Device &device, const char *failure);
+  void report_failure_(Device &device, const LogString *failure);
   Task current_task_(const Device &device) const {
     return this->exchange_.device == &device ? this->exchange_.task : Task::TASK_NONE;
   }
   uint32_t number_(const Device &device) const { return device.address_ - this->address_; }
 
-  void schedule_reply_(const Frame &frame, uint32_t at);
   bool has_airtime_(uint32_t limit_ms);  // Whether less than that was used in the last hour
   bool send_(const Frame &frame);
   /// These encrypt, so they require prepare_counter_().
@@ -155,17 +150,15 @@ class HomematicIP final : public Component {
   const uint32_t address_;
   uint32_t counter_{0};        // Of the next frame. 0 if not known yet.
   uint32_t counter_limit_{0};  // All counters below it may have been used, also before a restart
-  uint32_t reply_at_{0};
+  uint32_t pairing_reply_at_{0};
   uint32_t last_received_{0};
   uint32_t airtime_slot_started_{0};
   std::array<uint16_t, 13> airtime_ms_{};  // Of the current slot and all that are partly in the last hour
   const Key network_key_;
-  optional<Frame> reply_;
-  Received received_;
+  optional<Frame> pairing_reply_;
   Exchange exchange_;
   Pairing pairing_{};
   ESPPreferenceObject preference_;
-  HighFrequencyLoopRequester high_freq_;
   RateLimiter<1000> request_log_;
   RateLimiter<10000> save_retry_;
   uint8_t next_device_{0};

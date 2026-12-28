@@ -12,6 +12,8 @@ namespace esphome::homematicip {
 
 ESPHOME_LOG_TAG(TAG, "homematicip");
 
+static constexpr uint32_t PREF_HASH = fnv1a_hash("homematicip");
+
 // The second payload byte of counter frames; the last counter of the other side follows
 static constexpr uint8_t COUNTER_REPLY = 1;
 static constexpr uint8_t COUNTER_REQUEST = 3;
@@ -29,8 +31,8 @@ static constexpr uint8_t ANSWER_OK = 0;
 
 static constexpr uint8_t STATUS_IS_ANSWER = 0x20;  // To the message with the same sequence number
 
-static constexpr uint32_t REPLY_DELAY_MS = 6;  // Devices expect the reply to a frame 7 to 13 ms after it
-static constexpr uint32_t REPLY_WINDOW_MS = 8;
+static constexpr uint32_t REPLY_DELAY_MS = 6;   // Devices expect the reply to a frame 7 to 13 ms after it
+static constexpr uint32_t REPLY_WINDOW_MS = 8;  // After that, it is too late
 // Leaves the device the time to send what it has to say before the next command
 static constexpr uint32_t QUIET_MS = 90;
 static constexpr uint32_t PAIRING_DELAY_MS = 170;           // A router repeats a request to be paired in the meantime
@@ -66,7 +68,7 @@ bool Device::publish_(std::span<const uint8_t> message, bool is_answer) {
 
 void HomematicIP::setup() {
   // With another network key, and so another address, all counters are new
-  this->preference_ = global_preferences->make_preference<uint32_t>(fnv1_hash("homematicip") ^ this->address_, true);
+  this->preference_ = global_preferences->make_preference<uint32_t>(PREF_HASH ^ this->address_, true);
   if (this->preference_.load(&this->counter_limit_))
     this->counter_ = this->counter_limit_;
   this->interface_->add_packet_interface_listener(
@@ -80,7 +82,7 @@ void HomematicIP::setup() {
 void HomematicIP::dump_config() {
   ESP_LOGCONFIG(TAG, "Homematic IP:\n  Address: 0x%06" PRIX32, this->address_);
   if (this->counter_ == 0)
-    ESP_LOGW(TAG, "  Nothing is sent until the time is known");
+    ESP_LOGW(TAG, "  No commands are sent until the time is known");
 }
 
 bool HomematicIP::prepare_counter_() {
@@ -142,12 +144,6 @@ Frame HomematicIP::make_reply_(Device &device, const Frame &frame) {
   return Frame::acknowledgement(frame);
 }
 
-void HomematicIP::schedule_reply_(const Frame &frame, uint32_t at) {
-  this->reply_ = frame;
-  this->reply_at_ = at;
-  this->high_freq_.set(true);
-}
-
 bool HomematicIP::has_airtime_(uint32_t limit_ms) {
   const uint32_t now = App.get_loop_component_start_time();
   while (now - this->airtime_slot_started_ >= AIRTIME_SLOT_MS) {
@@ -174,7 +170,6 @@ void HomematicIP::receive_(std::span<const uint8_t> packet) {
   if (!frame.decode(packet))
     return;
   const uint32_t now = millis();
-  this->handle_received_(now);
   if (!frame.is_acknowledgement() && !frame.is_encrypted()) {
     this->receive_pairing_request_(frame, now);
     return;
@@ -218,20 +213,21 @@ void HomematicIP::pair(uint32_t number, const std::string &code) {
 
 void HomematicIP::accept_pairing_(const Frame &frame, const PairingRequest &request, uint32_t now) {
   Pairing &pairing = this->pairing_;
-  // The device will count from the own counter, which is set to the time first. Saving it takes too long for a reply.
+  // The device will count from the next counter of this side, which is set to the time first
   this->clock_used_ = false;
   std::array<uint8_t, 12> random;
-  if (!this->clock_->utcnow().is_valid() || !random_bytes(random.data(), random.size()) || !this->prepare_counter_()) {
-    ESP_LOGW(TAG, "Cannot pair a device without the time, random numbers and a saved counter");
+  if (!this->has_airtime_(MAX_REPLY_AIRTIME_MS) || !this->clock_->utcnow().is_valid() ||
+      !random_bytes(random.data(), random.size()) || !this->prepare_counter_()) {
+    ESP_LOGW(TAG, "Cannot pair a device without airtime, the time, random numbers and a saved counter");
     return;
   }
   // Ahead of what the device used when it was paired before
-  pairing.counter = std::max(this->counter_, pairing.device->counter_ + 1);
-  const auto accept = make_pairing_accept(pairing.label, request, this->network_key_, pairing.device->address_,
-                                          pairing.counter, random);
-  // If it cannot be sent, the device asks again
-  this->schedule_reply_(Frame::plain(this->address_, frame.source(), Content::CONTENT_NETWORK_MANAGEMENT, accept),
-                        now + PAIRING_DELAY_MS);
+  const uint32_t counter = std::max(this->counter_, pairing.device->counter_ + 1);
+  pairing.counter = std::min(pairing.counter, counter);  // The device may confirm any of the replies
+  const auto accept =
+      make_pairing_accept(pairing.label, request, this->network_key_, pairing.device->address_, counter, random);
+  this->pairing_reply_ = Frame::plain(this->address_, frame.source(), Content::CONTENT_NETWORK_MANAGEMENT, accept);
+  this->pairing_reply_at_ = now + PAIRING_DELAY_MS;
 }
 
 void HomematicIP::receive_from_device_(Device &device, Frame &frame, uint32_t now) {
@@ -244,26 +240,28 @@ void HomematicIP::receive_from_device_(Device &device, Frame &frame, uint32_t no
   this->last_received_ = now;
   // Also to a repeated frame, as the device missed the first reply. One that cannot be sent would use up a counter.
   if (this->has_airtime_(MAX_REPLY_AIRTIME_MS)) {
-    this->schedule_reply_(this->make_reply_(device, frame), now + REPLY_DELAY_MS);
+    const Frame reply = this->make_reply_(device, frame);
+    // Waits here, as the next pass of the main loop can be too late, and so can the entities, which publish and log
+    if (const uint32_t passed = millis() - now; passed < REPLY_DELAY_MS)
+      delay(REPLY_DELAY_MS - passed);
+    if (millis() - now >= REPLY_DELAY_MS + REPLY_WINDOW_MS || !this->send_(reply)) {
+      ESP_LOGW(TAG, "No reply sent in time, as a counter was saved or the radio was busy");
+      this->airtime_ms_[0] += 30;  // It may have used up a counter, and these must stay behind the clock
+    }
   } else if (this->request_log_.allow(now)) {
     ESP_LOGW(TAG, "No reply sent, as the airtime for replies is used up");
   }
   if (!repeated)
-    this->received_ = {.device = &device, .frame = frame};
+    this->handle_message_(device, frame, now);
 }
 
-// Entities publish and log what they get, which can take longer than a device waits for its reply
-void HomematicIP::handle_received_(uint32_t now) {
-  if (this->received_.device == nullptr)
-    return;
-  const Received received = std::exchange(this->received_, {});
-  Device &device = *received.device;
-  const Frame &frame = received.frame;
+void HomematicIP::handle_message_(Device &device, const Frame &frame, uint32_t now) {
   const uint32_t counter = frame.counter();
   const auto payload = frame.payload();
-  if (confirms_pairing(frame)) {
-    // A lower counter is that of a recording from an earlier pairing
-    if (this->pairing_.device == &device && counter >= this->pairing_.counter) {
+  // A lower counter is that of a recording from an earlier pairing
+  const bool is_paired = this->pairing_.device == &device && counter >= this->pairing_.counter;
+  if (is_paired || confirms_pairing(frame)) {  // The confirmation may be lost
+    if (is_paired) {
       ESP_LOGI(TAG, "Device %" PRIu32 ": paired", this->number_(device));
       this->pairing_ = {};
     }
@@ -286,10 +284,15 @@ void HomematicIP::handle_received_(uint32_t now) {
   if (frame.acknowledges())
     this->receive_acknowledgement_(device, now);
   if (frame.content() == Content::CONTENT_APPLICATION && payload.size() > 2)
-    this->receive_application_(device, payload);
+    this->receive_application_(device, payload, now);
 }
 
-void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> message) {
+void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> message, uint32_t now) {
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
+  char message_hex[2 * Frame::MAX_SIZE + 1];
+  ESP_LOGV(TAG, "Device %" PRIu32 " sent %s", this->number_(device),
+           format_hex_to(message_hex, message.data(), message.size()));
+#endif
   const uint8_t type = message[0] & TYPE_MASK;
   const Task task = this->current_task_(device);
   const bool is_answer = (task == Task::TASK_COMMAND || task == Task::TASK_STATUS) && message[1] == device.sequence_ &&
@@ -301,9 +304,12 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
   } else if (is_answer && task == Task::TASK_COMMAND) {
     device.request_(Task::TASK_STATUS);  // This answer does not show what the command did
   }
-  // An ignored command is sent again after the timeout, as the device may be busy
-  if (is_answer && !is_ignored)
+  if (is_ignored) {
+    device.retry_.mark(now);  // Meanwhile, the others get their turn
+    this->fail_exchange_();
+  } else if (is_answer) {
     this->finish_exchange_(type == TYPE_STATUS || message[2] < ANSWER_ERROR);
+  }
   if ((message[0] & ANSWER_REQUESTED) != 0) {
     device.answer_sequence_ = message[1];
     device.request_(Task::TASK_ANSWER);
@@ -312,7 +318,7 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
 
 void HomematicIP::receive_acknowledgement_(const Device &device, uint32_t now) {
   Exchange &exchange = this->exchange_;
-  if (this->current_task_(device) == Task::TASK_NONE || exchange.step == Step::STEP_ANSWER)
+  if (this->current_task_(device) == Task::TASK_NONE || exchange.step != Step::STEP_ACKNOWLEDGEMENT)
     return;
   this->last_received_ = now;
   if (exchange.task == Task::TASK_ANSWER) {
@@ -330,21 +336,20 @@ void HomematicIP::finish_exchange_(bool accepted) {
   if (device.requested_ == 0)
     device.failures_ = 0;
   if (!accepted)
-    this->report_failure_(device, LOG_STR_LITERAL("it refused a request"));
+    this->report_failure_(device, LOG_STR("it refused a request"));
 }
 
 void HomematicIP::fail_exchange_() {
   Device &device = *std::exchange(this->exchange_.device, nullptr);
   // Without an answer, the device sends its message again
   if (this->exchange_.task != Task::TASK_ANSWER) {
-    device.verified_ = false;  // It may have forgotten the counter
     if (++device.failures_ == MAX_FAILURES) {
       // Contact starts again when the device sends something, or with the next command
       device.failures_ = 0;
       // It acknowledged the last request, but its answer did not come, or showed that nothing had changed
       const bool has_received = this->exchange_.step == Step::STEP_ANSWER;
-      this->report_failure_(device, has_received ? LOG_STR_LITERAL("it did not carry out a request")
-                                                 : LOG_STR_LITERAL("no reply, or the channel was busy"));
+      this->report_failure_(device, has_received ? LOG_STR("it did not carry out a request")
+                                                 : LOG_STR("no reply, or the channel was busy"));
       return;
     }
     device.request_(this->exchange_.task);
@@ -352,8 +357,8 @@ void HomematicIP::fail_exchange_() {
   device.requested_ |= this->exchange_.others;
 }
 
-void HomematicIP::report_failure_(Device &device, const char *failure) {
-  ESP_LOGW(TAG, "Device %" PRIu32 ": %s", this->number_(device), failure);
+void HomematicIP::report_failure_(Device &device, const LogString *failure) {
+  ESP_LOGW(TAG, "Device %" PRIu32 ": %s", this->number_(device), LOG_STR_ARG(failure));
   if (!device.is_requested_(Task::TASK_COMMAND))  // Which is still to come
     device.publish_({}, true);
 }
@@ -364,16 +369,16 @@ bool HomematicIP::start_exchange_(uint32_t now) {
     Device *device = this->devices_[this->next_device_];
     this->next_device_ = (this->next_device_ + 1) % this->devices_.size();
     const Task task = device->next_task_();
-    if (task == Task::TASK_NONE)
+    if (task == Task::TASK_NONE || !device->retry_.ready(now))
       continue;
     const bool is_command = device->is_requested_(Task::TASK_COMMAND);
     // A command needs up to 200 ms for all its tries
     if (!this->has_airtime_(is_command ? MAX_AIRTIME_MS - 200 : MAX_AIRTIME_MS / 2) || !this->prepare_counter_()) {
       device->requested_ = static_cast<uint8_t>(Task::TASK_STATUS);  // The rest would come too late
-      if (is_command)
+      if (is_command) {
         this->report_failure_(
-            *device,
-            LOG_STR_LITERAL("command dropped, as the time or a saved counter is missing, or the airtime used up"));
+            *device, LOG_STR("command dropped, as the time or a saved counter is missing, or the airtime used up"));
+      }
       continue;
     }
     this->exchange_ = {.device = device, .frame = this->make_task_(*device, task), .at = now, .task = task};
@@ -390,38 +395,34 @@ void HomematicIP::continue_exchange_(uint32_t now) {
     return;
   if (exchange.step == Step::STEP_SEND) {
     // If the channel is busy, this counts as a lost frame, but leaves it more time
-    const uint32_t timeout = this->send_(exchange.frame) ? ACKNOWLEDGEMENT_TIMEOUT_MS : BUSY_TIMEOUT_MS;
+    const bool is_sent = this->send_(exchange.frame);
     exchange.sends++;
-    exchange.step = Step::STEP_ACKNOWLEDGEMENT;
-    exchange.at = millis() + timeout;
-  } else if (exchange.step == Step::STEP_ACKNOWLEDGEMENT && exchange.sends < MAX_SENDS) {
+    exchange.step = is_sent ? Step::STEP_ACKNOWLEDGEMENT : Step::STEP_BUSY;
+    exchange.at = millis() + (is_sent ? ACKNOWLEDGEMENT_TIMEOUT_MS : BUSY_TIMEOUT_MS);
+  } else if (exchange.step != Step::STEP_ANSWER && exchange.sends < MAX_SENDS) {
     // The same frame again, which the device recognizes if only its reply was lost
     exchange.step = Step::STEP_SEND;
     exchange.at = now + random_uint32() % ACKNOWLEDGEMENT_TIMEOUT_MS;
   } else {
+    if (exchange.task != Task::TASK_ANSWER)
+      exchange.device->verified_ = false;  // It may have forgotten the counter
     this->fail_exchange_();
   }
 }
 
 void HomematicIP::loop() {
   const uint32_t now = App.get_loop_component_start_time();
-  if (this->reply_.has_value()) {
-    if (reached(now, this->reply_at_ + REPLY_WINDOW_MS)) {
-      ESP_LOGW(TAG, "No reply sent in time, as the main loop or the radio was busy, or the airtime used up");
-      this->reply_.reset();
-    } else if (reached(now, this->reply_at_) && this->send_(*this->reply_)) {
-      this->reply_.reset();
-    }
-  } else {
-    this->handle_received_(now);
+  if (!this->pairing_reply_.has_value()) {
     this->continue_exchange_(now);
+  } else if (reached(now, this->pairing_reply_at_)) {
+    this->send_(*this->pairing_reply_);  // If it cannot be sent, the device asks again
+    this->pairing_reply_.reset();
   }
   if (this->pairing_.device != nullptr && reached(now, this->pairing_.deadline)) {
     ESP_LOGW(TAG, "Device %" PRIu32 ": not paired in time, check its code and the radio settings",
              this->number_(*this->pairing_.device));
     this->pairing_ = {};
   }
-  this->high_freq_.set(this->reply_.has_value() || this->exchange_.device != nullptr);  // Replies are due within ms
 }
 
 }  // namespace esphome::homematicip

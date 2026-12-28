@@ -105,6 +105,7 @@ struct Radio : public packet_interface::PacketInterface {
   Radio() : PacketInterface(Frame::MAX_SIZE) {}
   bool send_to_interface(const packet_interface::PacketBuffer &data,
                          const packet_interface::PacketMetaData & /*meta_data*/) override {
+    this->now = millis();  // The hub waits before it replies
     if (this->jammed || this->is_busy())
       return false;
     Bytes packet(data.size());

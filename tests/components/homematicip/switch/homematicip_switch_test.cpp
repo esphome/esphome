@@ -187,6 +187,21 @@ TEST_F(HomematicIPTest, ANewCommandReplacesAnIgnoredOne) {
   EXPECT_FALSE(this->relay_->state);
 }
 
+TEST_F(HomematicIPTest, ANewCommandDoesNotWaitForAnIgnoredOne) {
+  this->pair_();
+  this->relay_->control(true);
+  this->run_(1000);
+  this->switch_.ignored = 1;
+  this->relay_->control(false);
+  this->run_(500);
+  EXPECT_TRUE(this->relay_->state);
+  this->relay_->control(false);  // Someone tries again
+  this->run_(500);
+  EXPECT_FALSE(this->switch_.relay);
+  this->run_(10000);
+  EXPECT_EQ(this->switch_.commands, 3);
+}
+
 TEST_F(HomematicIPTest, GivesUpIfADeviceIgnoresEveryCommand) {
   this->pair_();
   this->statuses_.clear();
@@ -439,16 +454,27 @@ TEST_F(HomematicIPTest, DoesNotReplyTooLate) {
     EXPECT_NE(packet.size(), 6u);
 }
 
-TEST_F(HomematicIPTest, WarnsWhenTheMainLoopIsTooSlowToReply) {
+// Other components can take longer than a device waits
+TEST_F(HomematicIPTest, RepliesBeforeTheNextPassOfTheMainLoop) {
+  this->pair_();
+  this->radio_.sent.clear();
+  this->switch_.switch_by_hand(true);
+  for (int i = 0; i < 50; i++) {
+    delay(1);
+    this->radio_.now = millis();
+    this->radio_.step();
+  }
+  EXPECT_EQ(this->radio_.sent.size(), 1u);
+}
+
+TEST_F(HomematicIPTest, WarnsWhenItCannotReply) {
   this->pair_();
   this->switch_.switch_by_hand(true);
-  while (!HighFrequencyLoopRequester::is_high_frequency())  // Until a reply is due
-    this->run_(1);
-  delay(20);
+  this->radio_.jammed = true;
   const uint32_t baud_rate = logger::global_logger->get_baud_rate();
   logger::global_logger->set_baud_rate(115200);
   ::testing::internal::CaptureStdout();
-  this->run_(1);
+  this->run_(50);
   EXPECT_NE(::testing::internal::GetCapturedStdout().find("No reply sent in time"), std::string::npos);
   logger::global_logger->set_baud_rate(baud_rate);
 }
@@ -574,7 +600,6 @@ TEST_F(HomematicIPTest, GivesUpWhenTheChannelStaysBusy) {
   this->radio_.jammed = true;
   this->relay_->control(true);
   this->run_(20000);
-  EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());
   this->radio_.jammed = false;
   this->run_(5000);
   EXPECT_FALSE(this->switch_.relay);
@@ -670,6 +695,44 @@ TEST_F(HomematicIPTest, ReplaysDoNotUseUpCounters) {
   }
   EXPECT_GT(last, first);
   EXPECT_LT(last - first, 1100u);  // In an hour, however many are replayed
+}
+
+// The channel is busy whenever a reply is due, so none of them uses airtime
+TEST_F(HomematicIPTest, RepliesThatAreNotSentDoNotUseUpCounters) {
+  this->pair_();
+  this->switch_.send(Content::CONTENT_COUNTER, {0, 3, 0, 0, 0, 0}, 0);
+  const Bytes recorded = to_packet(this->switch_.last);
+  this->run_(500);
+  this->restart_();
+  this->switch_.paired = false;  // Out of reach
+  this->switch_.next_request = this->switch_.send_again = 0;
+  this->run_(10000);
+  this->radio_.jammed = true;
+  for (int i = 0; i < 80000; i++) {  // For an hour
+    this->radio_.waiting.emplace_back(0, recorded);
+    this->run_(45);
+  }
+  this->radio_.jammed = false;
+  this->switch_.paired = true;
+  this->run_(500);
+  this->relay_->control(true);
+  this->run_(5000);
+  ASSERT_TRUE(this->switch_.relay);
+  EXPECT_LT(this->switch_.other_counter, this->clock_.timestamp_now());  // Else a new board would use some again
+}
+
+// Anyone can send one, also when the frame is still waiting for the channel
+TEST_F(HomematicIPTest, AnAcknowledgementOnlyCountsAfterTheFrame) {
+  this->pair_();
+  const Frame other = Frame::plain(ACCESS_POINT, DEVICE, Content::CONTENT_APPLICATION, Bytes{1});
+  this->radio_.jammed = true;
+  this->relay_->control(true);
+  this->run_(10);
+  this->radio_.waiting.emplace_back(0, to_packet(Frame::acknowledgement(other)));
+  this->run_(50);
+  this->radio_.jammed = false;
+  this->run_(1000);
+  EXPECT_TRUE(this->switch_.relay);
 }
 
 TEST_F(HomematicIPTest, ACommandDuringTheLastTryOfAnotherIsCarriedOut) {
@@ -808,6 +871,25 @@ TEST_F(HomematicIPTest, ATypoDoesNotEndThePairing) {
   EXPECT_TRUE(this->switch_.paired);
 }
 
+TEST_F(HomematicIPTest, IsPairedAlthoughTheConfirmationIsLost) {
+  this->start_();
+  this->hub_->pair(1, QR_CODE);
+  this->switch_.next_request = 1;
+  while (!this->switch_.paired)
+    this->run_(1);
+  this->radio_.lose_from_device = 100;
+  this->run_(1500);
+  this->switch_.send_again = 0;  // It gave up
+  this->radio_.lose_from_device = 0;
+  const uint32_t baud_rate = logger::global_logger->get_baud_rate();
+  logger::global_logger->set_baud_rate(115200);
+  ::testing::internal::CaptureStdout();
+  this->switch_.switch_by_hand(true);
+  this->run_(1000);
+  EXPECT_NE(::testing::internal::GetCapturedStdout().find("Device 1: paired"), std::string::npos);
+  logger::global_logger->set_baud_rate(baud_rate);
+}
+
 TEST_F(HomematicIPTest, ARecordedConfirmationDoesNotEndThePairing) {
   this->start_();
   this->hub_->pair(1, QR_CODE);
@@ -826,6 +908,26 @@ TEST_F(HomematicIPTest, ARecordedConfirmationDoesNotEndThePairing) {
   this->switch_.next_request = this->radio_.now + 1;
   this->run_(15000);
   EXPECT_TRUE(this->switch_.paired);
+}
+
+// The device confirms the first reply, and a second one is made meanwhile
+TEST_F(HomematicIPTest, ARecordedRequestDoesNotKeepThePairingOpen) {
+  this->start_();
+  this->switch_.request_pairing(0);
+  const Bytes request = this->radio_.waiting.back().second;
+  this->run_(3000);
+  this->hub_->pair(1, QR_CODE);
+  this->radio_.waiting.emplace_back(0, request);
+  while (!this->switch_.paired)
+    this->run_(1);
+  this->clock_.timestamp++;
+  this->run_(30);
+  this->radio_.waiting.emplace_back(0, request);
+  this->run_(5000);
+  this->radio_.sent.clear();
+  this->radio_.waiting.emplace_back(0, request);
+  this->run_(500);
+  EXPECT_TRUE(this->radio_.sent.empty());
 }
 
 TEST_F(HomematicIPTest, DoesNotPairAnotherModel) {
@@ -1036,6 +1138,19 @@ TEST_F(HomematicIPTwoDevicesTest, ReplaysDoNotUseUpTheAirtimeForCommands) {
   }
 }
 
+// Anyone can record a request to be paired, and send it while the code is entered
+TEST_F(HomematicIPTwoDevicesTest, RecordedRequestsLeaveAirtimeForCommands) {
+  this->pair_();
+  this->hub_->pair(255, QR_CODE_2);
+  for (int i = 0; i < 1000; i++) {
+    this->switch_2_.request_pairing(0);
+    this->run_(285);
+  }
+  this->relay_->control(true);
+  this->run_(5000);
+  EXPECT_TRUE(this->switch_.relay);
+}
+
 TEST_F(HomematicIPTwoDevicesTest, OneOutOfReachDoesNotHoldUpTheOther) {
   this->pair_();
   for (int i = 0; i < 30; i++) {
@@ -1048,6 +1163,24 @@ TEST_F(HomematicIPTwoDevicesTest, OneOutOfReachDoesNotHoldUpTheOther) {
     }
   }
   EXPECT_FALSE(this->relay_2_->state);
+}
+
+TEST_F(HomematicIPTwoDevicesTest, OneThatIgnoresACommandDoesNotHoldUpTheOther) {
+  this->radio_.devices.push_back(&this->switch_2_);
+  this->pair_();
+  this->hub_->pair(255, QR_CODE_2);
+  this->switch_2_.next_request = this->radio_.now + 1;
+  this->run_(15000);
+  ASSERT_TRUE(this->switch_2_.paired);
+  this->switch_.ignored = 1;
+  this->relay_->control(true);
+  this->relay_2_->control(true);
+  this->run_(1000);
+  EXPECT_TRUE(this->switch_2_.relay);
+  EXPECT_FALSE(this->switch_.relay);
+  this->run_(3000);
+  EXPECT_TRUE(this->switch_.relay);
+  EXPECT_TRUE(this->relay_->state);
 }
 
 TEST_F(HomematicIPTwoDevicesTest, TheFirstOneDoesNotHoldUpTheSecond) {

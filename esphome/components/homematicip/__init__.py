@@ -2,7 +2,7 @@
 
 import hmac
 
-from esphome import automation
+from esphome import automation, preferences
 import esphome.codegen as cg
 from esphome.components import time
 from esphome.components.packet_interface import (
@@ -35,7 +35,8 @@ CONF_NETWORK_KEY = "network_key"
 
 MAX_DEVICES = 255
 MAX_PACKET_SIZE = 61
-# The type of a device, which the log shows when it asks to be paired, and the channel that reports its state
+# The type of a device, which the log shows when it asks to be paired, and the channel that reports its state. The next
+# channel takes the commands. The verbose log shows what a device sends.
 MODELS = {
     "bosch-light-control": (355, 3),
 }
@@ -62,7 +63,7 @@ CONFIG_SCHEMA = cv.Schema(
         cv.GenerateID(): cv.declare_id(HomematicIP),
         cv.GenerateID(CONF_PACKET_INTERFACE): cv.use_id(PacketInterface),
         cv.GenerateID(CONF_TIME_ID): cv.use_id(time.RealTimeClock),
-        cv.Required(CONF_NETWORK_KEY): cv.sensitive(cv.bind_key),
+        cv.Required(CONF_NETWORK_KEY): cv.bind_key(name="Network key"),
         cv.Required(CONF_DEVICES): cv.All(
             cv.ensure_list(
                 {
@@ -104,6 +105,7 @@ async def to_code(config: ConfigType) -> None:
     hub = await cg.new_component(
         config, interface, clock, HexInt(address), cg.ArrayInitializer(*network_key)
     )
+    preferences.reserve_preferences(1, 4, in_flash=True)
     for device in config[CONF_DEVICES]:
         device_address = HexInt(address + device[CONF_NUMBER])
         type_, channel = MODELS[device[CONF_MODEL]]
