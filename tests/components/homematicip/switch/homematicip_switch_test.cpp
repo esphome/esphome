@@ -403,6 +403,29 @@ TEST_F(HomematicIPTest, RepliesWhenTheDeviceListens) {
   EXPECT_LE(this->radio_.sent_at[0] - end, 13u);
 }
 
+struct SlowEntity {
+  bool on_status(const Status & /*status*/) {
+    delay(20);
+    return false;
+  }
+};
+
+// As when it logs a lot
+TEST_F(HomematicIPTest, RepliesBeforeAnEntityTakesTooLong) {
+  SlowEntity slow;
+  this->add_entity_(this->device_.get(), &slow);
+  this->pair_();
+  this->radio_.sent.clear();
+  this->radio_.sent_at.clear();
+  this->switch_.switch_by_hand(true);
+  this->run_(1);
+  const uint32_t end = this->radio_.busy_until;
+  this->run_(100);
+  ASSERT_EQ(this->radio_.sent.size(), 1u);
+  EXPECT_LE(this->radio_.sent_at[0] - end, 13u);
+  EXPECT_TRUE(this->relay_->state);
+}
+
 TEST_F(HomematicIPTest, DoesNotReplyTooLate) {
   this->pair_();
   this->switch_.switch_by_hand(true);

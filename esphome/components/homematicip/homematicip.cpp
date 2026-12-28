@@ -170,6 +170,7 @@ void HomematicIP::receive_(std::span<const uint8_t> packet) {
   if (!frame.decode(packet))
     return;
   const uint32_t now = millis();
+  this->handle_received_(now);
   if (!frame.is_acknowledgement() && !frame.is_encrypted()) {
     this->receive_pairing_request_(frame, now);
     return;
@@ -240,9 +241,18 @@ void HomematicIP::receive_from_device_(Device &device, Frame &frame, uint32_t no
   // Also to a repeated frame, as the device missed the first reply. One that cannot be sent would use up a counter.
   if (this->has_airtime_(MAX_REPLY_AIRTIME_MS))
     this->schedule_reply_(this->make_reply_(device, frame), now + REPLY_DELAY_MS);
-  if (repeated)
-    return;
+  if (!repeated)
+    this->received_ = {.device = &device, .frame = frame};
+}
 
+// Entities publish and log what they get, which can take longer than a device waits for its reply
+void HomematicIP::handle_received_(uint32_t now) {
+  if (this->received_.device == nullptr)
+    return;
+  const Received received = std::exchange(this->received_, {});
+  Device &device = *received.device;
+  const Frame &frame = received.frame;
+  const uint32_t counter = frame.counter();
   const auto payload = frame.payload();
   if (confirms_pairing(frame)) {
     // A lower counter is that of a recording from an earlier pairing
@@ -396,6 +406,7 @@ void HomematicIP::loop() {
       this->reply_.reset();
     }
   } else {
+    this->handle_received_(now);
     this->continue_exchange_(now);
   }
   if (this->pairing_.device != nullptr && reached(now, this->pairing_.deadline)) {
