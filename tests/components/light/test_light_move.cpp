@@ -711,4 +711,21 @@ TEST(LightMove, StopAtZeroBrightnessTurnsTheLightOff) {
   EXPECT_FALSE(state.current_values.is_on());
 }
 
+// A move during a strip's flash takes over from what the LEDs show, not from the values before the flash
+TEST(LightMove, MoveDuringAnAddressableFlashStartsFromWhatTheFlashShows) {
+  BufferedStrip strip;
+  LightState state(&strip);
+  strip.setup_state(&state);
+  turn_on_at(state, 0.2f);
+  state.make_call().set_brightness(1.0f).set_flash_length(10000).perform();
+  wait_a_little(state);
+  ASSERT_GT(strip.drawn(), 0.9f);
+
+  move_to(state, 0.0f, 10000);
+  EXPECT_GT(state.current_values.get_brightness(), 0.9f);
+  wait_a_little(state);
+  state.loop();
+  EXPECT_GT(state.current_values.get_brightness(), 0.9f);
+}
+
 }  // namespace esphome::light::testing

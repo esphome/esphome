@@ -1033,4 +1033,69 @@ TEST(LightMoveActions, MoveToAnotherLimitIsSavedAtTheStart) {
   EXPECT_FLOAT_EQ(restored.brightness, 0.9f);
 }
 
+// ---- Flash ----
+
+// A flash during a move comes back to where the move got, not to where it began or was going
+TEST(LightMoveActions, FlashDuringAMoveRestoresWhereTheMoveGot) {
+  BrightnessOutput output;
+  LightState state(&output);
+  turn_on_at(state, 0.2f);
+
+  move_brightness(&state, true, 1000, 0.01f, 1.0f);
+  wait_a_little(state);
+  const float reached = brightness(state);
+  ASSERT_GT(reached, 0.2f);
+  state.make_call().set_brightness(1.0f).set_flash_length(40).perform();
+  EXPECT_FALSE(state.is_moving());
+  finish(state);
+  EXPECT_FLOAT_EQ(brightness(state), reached);
+  EXPECT_FLOAT_EQ(state.remote_values.get_brightness(), reached);
+
+  // The move ended with the flash: a stop does not jump
+  state.stop_move();
+  state.loop();
+  EXPECT_FLOAT_EQ(brightness(state), reached);
+}
+
+// The same for the color a move holds over a color fade
+TEST(LightMoveActions, FlashDuringAMoveOverAColorFadeRestoresTheColorShown) {
+  RgbOutput output;
+  LightState state(&output);
+  state.make_call().set_state(true).set_brightness(0.5f).set_rgb(1.0f, 0.0f, 0.0f).set_transition_length(0).perform();
+  state.loop();
+  state.make_call().set_rgb(0.0f, 0.0f, 1.0f).set_transition_length(1000).perform();
+  wait_a_little(state);
+
+  move_brightness(&state, true, 1000, 0.01f, 1.0f);
+  wait_a_little(state);
+  const LightColorValues reached = state.current_values;
+  state.make_call().set_brightness(1.0f).set_rgb(0.0f, 1.0f, 0.0f).set_flash_length(40).perform();
+  finish(state);
+  EXPECT_EQ(state.current_values, reached);
+  EXPECT_EQ(state.remote_values, reached);
+}
+
+// A move during a flash takes over from what the flash shows; the flash does not come back
+TEST(LightMoveActions, MoveDuringAFlashStartsFromWhatTheFlashShows) {
+  BrightnessOutput output;
+  LightState state(&output);
+  turn_on_at(state, 0.2f);
+  state.make_call().set_brightness(1.0f).set_flash_length(10000).perform();
+  state.loop();
+  ASSERT_FLOAT_EQ(brightness(state), 1.0f);
+
+  move_brightness(&state, false, 1000, 0.01f, 1.0f);
+  EXPECT_TRUE(state.is_moving());
+  wait_a_little(state);
+  const float reached = brightness(state);
+  EXPECT_LT(reached, 1.0f);
+  EXPECT_GT(reached, 0.8f);
+
+  state.stop_move();
+  EXPECT_FALSE(state.is_transitioning());
+  EXPECT_FLOAT_EQ(state.remote_values.get_brightness(), reached);
+  state.loop();
+  EXPECT_FLOAT_EQ(brightness(state), reached);
+}
+
 }  // namespace esphome::light::testing
