@@ -712,7 +712,10 @@ void GreeClimate::set_feature_state(GreeFeature feature, bool enabled) {
     this->fan_mode = climate::CLIMATE_FAN_HIGH;
 
   assign_bits(this->feature_bits_, bit, enabled);
-  this->transmit_state();
+  // Before setup(), for example from on_boot, the climate state is not restored yet; setup() then applies the
+  // restored switch states, which the next change sends.
+  if (this->is_ready())
+    this->transmit_state();
 #ifdef USE_GREE_FEATURE_SWITCH
   this->publish_feature_state_(feature);
 #endif
