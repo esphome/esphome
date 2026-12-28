@@ -157,8 +157,13 @@ static bool read_frame(remote_base::RemoteReceiveData &data, GreeState &frame, c
 
 #if defined(USE_GREE_YAW1F) || defined(USE_GREE_YAA1FB8_FAMILY)
 // The fixed message; YAG1FB3 may also carry a low target temperature in the high nibble of byte 2.
-static bool is_fixed_followup(Model model, const GreeState &state) {
-  const uint8_t byte2 = model == GREE_YAG1FB3 ? low_nibble(state[2]) : state[2];
+// Not inlined: decode() and decode_legacy() both call it, and two copies cost flash on the other models.
+static bool __attribute__((noinline)) is_fixed_followup(Model model, const GreeState &state) {
+  uint8_t byte2 = state[2];
+#ifdef USE_GREE_YAG1FB3
+  if (model == GREE_YAG1FB3)
+    byte2 = low_nibble(byte2);
+#endif
   return state[3] == GREE_FIXED_FOLLOWUP_BYTE && state[7] == GREE_FIXED_FOLLOWUP_BYTE &&
          (state[0] | state[1] | byte2 | state[4] | state[5] | state[6]) == 0;
 }
@@ -319,18 +324,24 @@ optional<GreeState> GreeProtocol::decode(remote_base::RemoteReceiveData data,
                              GreeProtocol::valid_checksum(second) &&
                              std::equal(state.begin(), state.begin() + 3, second.begin());
     const auto fan_mode = second_read ? GreeClimateCodec::decode_yaa1fb8_second(second) : nullopt;
-    const auto third_temp =
-        fan_mode.has_value() && data.expect_space(GREE_FOLLOWUP_SPACE) && read_frame(data, third, spaces)
-            ? GreeClimateCodec::decode_fixed_followup(this->model_, third)
-            : nullopt;
-    if (!third_temp.has_value()) {
+    const bool third_read =
+        fan_mode.has_value() && data.expect_space(GREE_FOLLOWUP_SPACE) && read_frame(data, third, spaces);
+#ifdef USE_GREE_YAG1FB3
+    const auto third_temp = third_read ? GreeClimateCodec::decode_fixed_followup(this->model_, third) : nullopt;
+    const bool third_valid = third_temp.has_value();
+#else
+    const bool third_valid = third_read && is_fixed_followup(this->model_, third);
+#endif
+    if (!third_valid) {
       ESP_LOGV(TAG, "YAA1FB8/YAG1FB3 frame dropped: second or third message invalid");
       return {};
     }
     if (exact_fan != nullptr)
       *exact_fan = fan_mode;
+#ifdef USE_GREE_YAG1FB3
     if (low_temp != nullptr)
       *low_temp = *third_temp;
+#endif
   }
 #endif
 
@@ -395,7 +406,7 @@ GreeState GreeClimateCodec::encode(Model model, const GreeClimateData &data) {
   }
 
   // YAC, like YAG, keeps vertical swing in the low nibble of byte 4; the byte 0 swing flag alone is not enough.
-  if (model == GREE_YAC || model == GREE_YAG || model == GREE_YAW1F || model == GREE_YAG1FB3)
+  if (model == GREE_YAC || model == GREE_YAG || model == GREE_YAW1F)
     state[4] = vertical_swing | (horizontal_swing << 4);
 
   if (model == GREE_YAA || model == GREE_YAC || model == GREE_YAC1FB9) {
@@ -407,7 +418,15 @@ GreeState GreeClimateCodec::encode(Model model, const GreeClimateData &data) {
 #ifdef USE_GREE_YAA1FB8_FAMILY
   if (is_yaa1fb8_family(model)) {
     state[5] = GREE_YAA1FB8_BYTE5 | (data.ifeel ? GREE_IFEEL_BIT : 0);
-    if (vertical_swing == GREE_VDIR_SWING || (model == GREE_YAG1FB3 && horizontal_swing == GREE_HDIR_SWING))
+    if (vertical_swing == GREE_VDIR_SWING)
+      state[0] |= GREE_SWING_AUTO_MASK;
+  }
+#endif
+#ifdef USE_GREE_YAG1FB3
+  // YAG1FB3 also has horizontal swing, kept like YAC in byte 4
+  if (model == GREE_YAG1FB3) {
+    state[4] = vertical_swing | (horizontal_swing << 4);
+    if (horizontal_swing == GREE_HDIR_SWING)
       state[0] |= GREE_SWING_AUTO_MASK;
   }
 #endif
@@ -468,7 +487,7 @@ optional<climate::ClimateFanMode> GreeClimateCodec::decode_yaa1fb8_second(const 
 }
 #endif
 
-#ifdef USE_GREE_YAA1FB8_FAMILY
+#ifdef USE_GREE_YAG1FB3
 optional<uint8_t> GreeClimateCodec::decode_fixed_followup(Model model, const GreeState &state) {
   if (!is_fixed_followup(model, state))
     return {};

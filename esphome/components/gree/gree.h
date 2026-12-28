@@ -212,7 +212,7 @@ class GreeClimateCodec {
   /// The fan mode from a YAA1FB8/YAG1FB3 second message, or nothing when it is not one.
   static optional<climate::ClimateFanMode> decode_yaa1fb8_second(const GreeState &state);
 #endif
-#ifdef USE_GREE_YAA1FB8_FAMILY
+#ifdef USE_GREE_YAG1FB3
   /// Validate the fixed message that follows a command; returns 0 for the plain message, 8..15 for a YAG1FB3 low
   /// target temperature, or nothing when it is not that message.
   static optional<uint8_t> decode_fixed_followup(Model model, const GreeState &state);
