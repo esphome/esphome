@@ -21,7 +21,8 @@ class HttpRequestArduino;
 
 #ifdef USE_LIBRETINY
 /// LibreTiny's write() starts its 10 one-second retries again after every partial send, so a server that
-/// keeps reading slowly holds the loop far past any timeout. This one stops the whole send at a deadline.
+/// keeps reading slowly holds the loop far past any timeout. This one waits for the socket itself and stops the
+/// whole send at a deadline.
 class DeadlineWiFiClient final : public WiFiClient {
  public:
   using WiFiClient::write;

@@ -13,6 +13,14 @@
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
 
+#ifdef USE_LIBRETINY
+// Without the compatibility macros, which would replace names such as write()
+#undef LWIP_COMPAT_SOCKETS
+#define LWIP_COMPAT_SOCKETS 0  // NOLINT
+#include <lwip/sockets.h>
+#include <cerrno>
+#endif
+
 // Include BearSSL error constants for TLS failure diagnostics
 #ifdef USE_ESP8266
 #include <bearssl/bearssl_ssl.h>
@@ -432,21 +440,33 @@ void HttpContainerArduino::end() {
 
 #ifdef USE_LIBRETINY
 size_t DeadlineWiFiClient::write(const uint8_t *buf, size_t size) {
-  // Small pieces, so the base write() returns between them and the deadline is checked
-  static constexpr size_t PIECE_SIZE = 1024;
+  const int fd = this->fd();
+  if (fd < 0)
+    return WiFiClient::write(buf, size);  // marks the write as failed
   const uint32_t start = millis();
   size_t written = 0;
   while (written < size) {
-    if (millis() - start >= this->send_timeout_ms_) {
+    const uint32_t elapsed = millis() - start;
+    if (elapsed >= this->send_timeout_ms_) {
       ESP_LOGW(TAG, "Send stopped after %" PRIu32 "ms with %zu of %zu bytes sent", this->send_timeout_ms_, written,
                size);
       break;
     }
-    const size_t piece = std::min(size - written, PIECE_SIZE);
-    const size_t sent = WiFiClient::write(buf + written, piece);
-    written += sent;
-    if (sent < piece)
-      break;  // the base write() stalled for 10s or the connection failed
+    const uint32_t wait_ms = this->send_timeout_ms_ - elapsed;
+    fd_set fdset;
+    FD_ZERO(&fdset);
+    FD_SET(fd, &fdset);
+    struct timeval tv = {static_cast<time_t>(wait_ms / 1000), static_cast<suseconds_t>((wait_ms % 1000) * 1000)};
+    if (lwip_select(fd + 1, nullptr, &fdset, nullptr, &tv) < 0)
+      break;
+    if (!FD_ISSET(fd, &fdset))
+      continue;
+    const int res = lwip_send(fd, buf + written, size - written, MSG_DONTWAIT);
+    if (res > 0) {
+      written += res;
+    } else if (res < 0 && errno != EAGAIN) {
+      break;  // the caller sees the short write and closes the connection
+    }
   }
   return written;
 }
