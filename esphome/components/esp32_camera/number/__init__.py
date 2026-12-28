@@ -1,7 +1,9 @@
+import esphome.codegen as cg
 from esphome.components import number
 from esphome.components.const import CONF_JPEG_QUALITY
 import esphome.config_validation as cv
 from esphome.const import CONF_BRIGHTNESS, CONF_CONTRAST
+from esphome.cpp_generator import BinOpExpression, MockObj, StaticCastExpression
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -16,7 +18,7 @@ from .. import (
     CONF_SATURATION,
     DOMAIN,
     JPEG_QUALITY_RANGE,
-    ESP32Camera,
+    apply_setting,
     entities_schema,
     get_camera,
     set_initial_state,
@@ -60,6 +62,11 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 async def to_code(config: ConfigType) -> None:
     hub, camera = await get_camera(config)
+    # NumberCall does not enforce the step; round so the published state is what the sensor got
+    value = MockObj("value")
+    rounded_value = StaticCastExpression(
+        cg.int_, BinOpExpression(value, "=", cg.std_ns.round(value))
+    )
     numbers = number.sub_numbers(config, parent=hub)
     for key, (_, (minimum, maximum)) in ENTITIES.items():
         var = await numbers(
@@ -68,12 +75,8 @@ async def to_code(config: ConfigType) -> None:
             min_value=minimum,
             max_value=maximum,
             step=1,
-            # NumberCall does not enforce the step; round so the published state is what the sensor got
-            apply=(
-                f"apply_setting(&{ESP32Camera}::set_{key}, "
-                "static_cast<int>(value = std::round(value)))"
-            ),
+            apply=apply_setting(f"set_{key}", rounded_value),
             publish="after",
         )
         if var is not None:
-            set_initial_state(hub, var, "publish_state", camera[key])
+            set_initial_state(hub, var, camera[key])

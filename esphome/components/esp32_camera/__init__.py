@@ -41,9 +41,9 @@ from esphome.const import (
 )
 from esphome.core import CORE, ID, TimePeriod
 from esphome.core.entity_helpers import setup_entity
-from esphome.cpp_generator import MockObj, MockObjClass
+from esphome.cpp_generator import MockObj, MockObjClass, UnaryOpExpression
 import esphome.final_validate as fv
-from esphome.types import ConfigType, TemplateArgsType
+from esphome.types import ConfigType, SafeExpType, TemplateArgsType
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -65,17 +65,19 @@ INITIAL_STATE_PUBLISHER = cg.HubFunction(
 
 
 def set_initial_state(
-    hub: MockObj, var: MockObj, setter: str, value: Any, otherwise: str | None = None
+    hub: MockObj,
+    var: MockObj,
+    state: SafeExpType,
+    helper: MockObj = esp32_camera_ns.publish_initial_state,
 ) -> None:
-    """Give ``var`` its start state with ``setter(value)``, unless an earlier on_boot action already set one.
+    """Give ``var`` its start state through ``helper``, which keeps a state an on_boot action already set."""
+    INITIAL_STATE_PUBLISHER.add(hub, helper(automation.parent_ref(var), state))
 
-    In that case ``otherwise()`` is called instead, when given.
-    """
-    ref = automation.parent_ref(var)
-    statement = f"if (!{ref}->has_state()) {getattr(ref, setter)(value)};"
-    if otherwise is not None:
-        statement += f" else {getattr(ref, otherwise)()};"
-    INITIAL_STATE_PUBLISHER.add(hub, cg.RawStatement(statement))
+
+def apply_setting(setter: str, value: SafeExpType) -> str:
+    """The ``apply=`` call that runs ``ESP32Camera::<setter>(value)`` and sends the settings to the sensor."""
+    member = UnaryOpExpression("&", ESP32Camera.static_(setter))
+    return str(MockObj("apply_setting")(member, value))
 
 
 # Triggers

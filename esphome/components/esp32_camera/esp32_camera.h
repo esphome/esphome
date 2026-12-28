@@ -27,6 +27,22 @@ class ESP32Camera;
 #ifdef USE_ESP32_CAMERA_INITIAL_STATE
 /// Gives the switch, number and select entities their start states; generated from their configuration
 void publish_initial_states();
+
+/// Publish the start state of a number or select, unless an earlier on_boot action already set one
+template<typename E, typename T> void publish_initial_state(E *entity, T state) {
+  if (!entity->has_state())
+    entity->publish_state(state);
+}
+
+/// Drive a switch to its restored state, or \p state without one, unless an earlier on_boot action already set
+/// one. get_initial_state() still opens the saved state then, so a RESTORE_* mode saves later changes.
+template<typename S> void restore_initial_state(S *entity, bool state) {
+  if (!entity->has_state()) {
+    entity->restore(state);
+  } else {
+    entity->get_initial_state();
+  }
+}
 #endif
 
 // Each value is the driver's framesize_t, so set_frame_size() only casts it.

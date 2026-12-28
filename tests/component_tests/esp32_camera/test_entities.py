@@ -161,21 +161,24 @@ def test_entities_codegen(
     # The start states come from the camera configuration, inverted switches included; a state an
     # earlier on_boot action set is kept, also for a switch
     for line in (
-        "if (!::flip->has_state()) ::flip->restore(false); else ::flip->get_initial_state();",
-        "if (!::mirror->has_state()) ::mirror->restore(false); else ::mirror->get_initial_state();",
-        "if (!::contrast->has_state()) ::contrast->publish_state(1);",
-        "if (!::quality->has_state()) ::quality->publish_state(10);",
-        "if (!::wb->has_state()) ::wb->publish_state(size_t{2});",
-        "if (!::ceiling->has_state()) ::ceiling->publish_state(size_t{2});",
+        "esp32_camera::restore_initial_state(::flip, false);",
+        "esp32_camera::restore_initial_state(::mirror, false);",
+        "esp32_camera::publish_initial_state(::contrast, 1);",
+        "esp32_camera::publish_initial_state(::quality, 10);",
+        "esp32_camera::publish_initial_state(::wb, static_cast<size_t>(2));",
+        "esp32_camera::publish_initial_state(::ceiling, static_cast<size_t>(2));",
         "void esp32_camera::publish_initial_states() {",
-        "::cam->apply_setting(&esp32_camera::ESP32Camera::set_vertical_flip, state);",
-        "::cam->apply_setting(&esp32_camera::ESP32Camera::set_contrast, static_cast<int>(value = std::round(value)));",
+        "::cam->apply_setting((&esp32_camera::ESP32Camera::set_vertical_flip), state);",
         (
-            "::cam->apply_setting(&esp32_camera::ESP32Camera::set_jpeg_quality, "
-            "static_cast<int>(value = std::round(value)));"
+            "::cam->apply_setting((&esp32_camera::ESP32Camera::set_contrast), "
+            "static_cast<int>((value = std::round(value))));"
         ),
         (
-            "::cam->apply_setting(&esp32_camera::ESP32Camera::set_wb_mode, "
+            "::cam->apply_setting((&esp32_camera::ESP32Camera::set_jpeg_quality), "
+            "static_cast<int>((value = std::round(value))));"
+        ),
+        (
+            "::cam->apply_setting((&esp32_camera::ESP32Camera::set_wb_mode), "
             "static_cast<esp32_camera::ESP32WhiteBalanceMode>(index));"
         ),
     ):

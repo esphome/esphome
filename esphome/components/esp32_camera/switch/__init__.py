@@ -1,5 +1,6 @@
 from esphome.components import switch
 from esphome.const import CONF_INVERTED
+from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
 
 from .. import (
@@ -7,8 +8,9 @@ from .. import (
     CONF_HORIZONTAL_MIRROR,
     CONF_TEST_PATTERN,
     CONF_VERTICAL_FLIP,
-    ESP32Camera,
+    apply_setting,
     entities_schema,
+    esp32_camera_ns,
     get_camera,
     set_initial_state,
 )
@@ -35,12 +37,11 @@ async def to_code(config: ConfigType) -> None:
         var = await switches(
             key,
             None,
-            apply=f"apply_setting(&{ESP32Camera}::set_{key}, state)",
+            apply=apply_setting(f"set_{key}", MockObj("state")),
             publish="after",
         )
         if var is None:
             continue
-        # Without a restored state, the camera keeps its configured value. A state an on_boot action set
-        # first is kept; get_initial_state() still opens the saved state, so a RESTORE_* mode saves changes.
+        # Without a restored state, the camera keeps its configured value
         initial = camera[key] != config[key].get(CONF_INVERTED, False)
-        set_initial_state(hub, var, "restore", initial, otherwise="get_initial_state")
+        set_initial_state(hub, var, initial, esp32_camera_ns.restore_initial_state)
