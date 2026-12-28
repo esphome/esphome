@@ -130,7 +130,8 @@ float Emc2101Component::get_internal_temperature() {
     this->status_set_warning();
     return NAN;
   }
-  return temperature;
+  // two's complement, 1 °C steps
+  return static_cast<int8_t>(temperature);
 }
 
 float Emc2101Component::get_external_temperature() {
