@@ -798,6 +798,11 @@ void Nextion::process_nextion_commands_() {
 #ifdef USE_NEXTION_WAVEFORM
         if (this->waveform_queue_.empty()) {
           ESP_LOGW(TAG, "Waveform ID/ch used but no sensor queued");
+#ifdef USE_NEXTION_COMMAND_SPACING
+        } else if (!this->is_addt_sent_()) {
+          // It belongs to an addt whose entry is gone, not to the one that still waits at the front
+          ESP_LOGW(TAG, "Unexpected 0x12 ignored");
+#endif  // USE_NEXTION_COMMAND_SPACING
         } else {
           auto &nb = this->waveform_queue_.front();
           NextionComponentBase *component = nb->component;
@@ -1594,8 +1599,8 @@ void Nextion::check_pending_waveform_() {
   if (this->waveform_queue_.empty())
     return;
 #ifdef USE_NEXTION_COMMAND_SPACING
-  // A second addt would land where the display expects the values
-  if (this->is_addt_sent_())
+  // A second addt would land where the display expects the values, and one sent now would overtake waiting commands
+  if (this->is_addt_sent_() || this->has_unsent_commands_())
     return;
 #endif  // USE_NEXTION_COMMAND_SPACING
 
