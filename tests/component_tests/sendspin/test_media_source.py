@@ -296,3 +296,12 @@ def test_buffer_size_warnings(
 ) -> None:
     """The two thirds of buffer_size advertised to the server must hold 500 ms of each format."""
     assert buffer_size_warnings(buffer_size, audio_formats) == expected
+
+
+def test_default_channels_not_written_into_the_config(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """The default depends on the speaker, so the printed config must not pin it as if the user set it."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+
+    assert "channels" not in CONFIG_SCHEMA(_media_source_config())

@@ -95,9 +95,6 @@ def _migrate_formats(config: ConfigType) -> ConfigType:
             }
         ]
 
-    if fit_channels := CONF_CHANNELS not in config:
-        config[CONF_CHANNELS] = list(DEFAULT_CHANNELS)
-
     formats = config[CONF_FORMATS]
     if len({(f[CONF_SAMPLE_RATE], f[CONF_BITS_PER_SAMPLE]) for f in formats}) != len(
         formats
@@ -107,10 +104,10 @@ def _migrate_formats(config: ConfigType) -> ConfigType:
         config[CONF_ID],
         media_source.AdvertisedFormats(
             formats=[(f[CONF_SAMPLE_RATE], f[CONF_BITS_PER_SAMPLE]) for f in formats],
-            channels=config[CONF_CHANNELS],
+            channels=list(config.get(CONF_CHANNELS, DEFAULT_CHANNELS)),
             hint=_DEFAULT_FORMATS_HINT if default_rate else None,
             channels_hint=_CHANNELS_HINT,
-            fit_channels=fit_channels,
+            fit_channels=CONF_CHANNELS not in config,
         ),
     )
     return config

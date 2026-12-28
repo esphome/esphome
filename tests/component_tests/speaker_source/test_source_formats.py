@@ -315,3 +315,27 @@ def test_default_channels_fit_the_speaker(
     main_cpp = generate_main(tmp_path / "test.yaml")
 
     assert set(map(int, _CHANNELS_RE.findall(main_cpp))) == expected
+
+
+def test_unnamed_full_duplex_speaker_plays_only_its_configured_rate(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A speaker without an id only gets its name after its limits are registered, and is still narrowed."""
+    path = tmp_path / "test.yaml"
+    path.write_text(
+        _BASE.format(
+            variant="esp32s3",
+            speaker_options=_MONO_16000,
+            source_options=_formats(48000, 16),
+            bus_options="    full_duplex: true",
+            microphone=_DUPLEX_MICROPHONE,
+        )
+        .replace("    id: spk\n", "")
+        .replace("speaker: spk", "speaker:")
+    )
+    CORE.config_path = path
+
+    assert read_config({}) is None
+    assert "is on a 'full_duplex' I2S bus (fixed at 16000 Hz, 1 channel)" in (
+        capsys.readouterr().out
+    )

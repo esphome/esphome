@@ -76,10 +76,11 @@ class AudioData:
     flac: FlacOptions = field(default_factory=FlacOptions)
     mp3: Mp3Options = field(default_factory=Mp3Options)
     opus: OpusOptions = field(default_factory=OpusOptions)
-    # Device ID -> the function that narrows the device's stream limits, see register_stream_limits_resolver
-    stream_limits_resolvers: dict[
-        str, Callable[[ConfigType], tuple[ConfigType, str] | None]
-    ] = field(default_factory=dict)
+    # (device ID, the function that narrows its stream limits), see register_stream_limits_resolver. A list of ID
+    # objects, as an unnamed device's ID only gets its name after config validation
+    stream_limits_resolvers: list[
+        tuple[ID, Callable[[ConfigType], tuple[ConfigType, str] | None]]
+    ] = field(default_factory=list)
 
 
 _get_data = core_data_accessor(DOMAIN, AudioData)
@@ -241,7 +242,7 @@ def register_stream_limits_resolver(
     returns None to keep the limits, or a copy of the config with narrower limits and the reason for them, which
     is added to a channel or sample rate error.
     """
-    _get_data().stream_limits_resolvers[device_id.id] = resolver
+    _get_data().stream_limits_resolvers.append((device_id, resolver))
 
 
 def final_validate_audio_schema(
@@ -274,11 +275,16 @@ def final_validate_audio_schema(
     def validate_audio_compatibility(audio_config: ConfigType) -> ConfigType:
         audio_schema = {}
         reason = None
-        if (
-            resolver := _get_data().stream_limits_resolvers.get(
-                audio_config[CONF_ID].id
-            )
-        ) is not None and (narrowed := resolver(audio_config)) is not None:
+        device_id = audio_config[CONF_ID].id
+        resolver = next(
+            (
+                resolver
+                for registered_id, resolver in _get_data().stream_limits_resolvers
+                if registered_id.id == device_id
+            ),
+            None,
+        )
+        if resolver is not None and (narrowed := resolver(audio_config)) is not None:
             audio_config, reason = narrowed
 
         def narrowed_error(error_string: str) -> str:
