@@ -1713,4 +1713,42 @@ TEST(GreeYAG1FB3, RestoredEcoIsKeptInCoolAndRememberedOutsideIt) {
   EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_ECO);
 }
 
+// YAA1FB8 builds without YAG1FB3 accept any low target step in the third message; a YAG1FB3 climate in the same
+// build must not change that.
+TEST(GreeYAA1FB8, CombinedCaptureAcceptsAnyThirdMessageStepInEveryBuild) {
+  GreeClimate device;
+  device.set_model(GREE_YAA1FB8);
+  device.mode = climate::CLIMATE_MODE_OFF;
+  EXPECT_TRUE(
+      receive_raw(device, yaa1fb8_capture({0x39, 0x0A, 0x60, 0x50, 0x02, 0xC4, 0x00, 0x90},
+                                          {0x39, 0x0A, 0x60, 0x70, 0x00, 0x00, 0x40, 0x10}, GREE_YAA1FB8, 0x90)));
+  EXPECT_EQ(device.mode, climate::CLIMATE_MODE_COOL);
+  EXPECT_EQ(device.target_temperature, 26);
+}
+
+// DRY frames carry fan step 1; the fan speed chosen before is kept, as transmit_state() keeps it
+TEST(GreeYAG1FB3, ReceivedDryKeepsTheChosenFanSpeed) {
+  const GreeClimateData dry{
+      .mode = climate::CLIMATE_MODE_DRY, .target_temperature = 24, .fan_mode = climate::CLIMATE_FAN_QUIET};
+  const GreeState cmd = GreeClimateCodec::encode(GREE_YAG1FB3, dry);
+  const GreeState second = GreeClimateCodec::encode_yaa1fb8_second(cmd, climate::CLIMATE_FAN_QUIET);
+
+  GreeClimate split;
+  split.set_model(GREE_YAG1FB3);
+  split.mode = climate::CLIMATE_MODE_COOL;
+  split.fan_mode = climate::CLIMATE_FAN_HIGH;
+  ASSERT_TRUE(receive(split, GREE_YAG1FB3, cmd));
+  ASSERT_TRUE(receive(split, GREE_YAG1FB3, second));
+  EXPECT_EQ(split.mode, climate::CLIMATE_MODE_DRY);
+  EXPECT_EQ(split.fan_mode, climate::CLIMATE_FAN_HIGH);
+
+  GreeClimate combined;
+  combined.set_model(GREE_YAG1FB3);
+  combined.mode = climate::CLIMATE_MODE_COOL;
+  combined.fan_mode = climate::CLIMATE_FAN_HIGH;
+  ASSERT_TRUE(receive_raw(combined, yaa1fb8_capture(cmd, second, GREE_YAG1FB3)));
+  EXPECT_EQ(combined.mode, climate::CLIMATE_MODE_DRY);
+  EXPECT_EQ(combined.fan_mode, climate::CLIMATE_FAN_HIGH);
+}
+
 }  // namespace esphome::gree::testing

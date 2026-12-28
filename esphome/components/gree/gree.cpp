@@ -74,6 +74,11 @@ static constexpr uint8_t default_feature_bits(Model model) {
 // YAA1FB8 and YAG1FB3 send a command, a second message with the exact fan speed and a fixed third message
 static constexpr bool is_yaa1fb8_family(Model model) { return model == GREE_YAA1FB8 || model == GREE_YAG1FB3; }
 
+// YAG1FB3 frames carry fan step 1 in DRY; a receiver keeps the fan speed chosen before, as transmit_state() does
+static constexpr bool keeps_fan_mode(Model model, climate::ClimateMode mode) {
+  return model == GREE_YAG1FB3 && mode == climate::CLIMATE_MODE_DRY;
+}
+
 static constexpr bool has_sleep_preset(Model model) {
   return model == GREE_YX1FF || model == GREE_YAC1FB9 || model == GREE_YAA1FB8;
 }
@@ -320,13 +325,15 @@ optional<GreeState> GreeProtocol::decode(remote_base::RemoteReceiveData data,
                              GreeProtocol::valid_checksum(second) &&
                              std::equal(state.begin(), state.begin() + 3, second.begin());
     const auto fan_mode = second_read ? GreeClimateCodec::decode_yaa1fb8_second(second) : nullopt;
-    const bool third_read =
-        fan_mode.has_value() && data.expect_space(GREE_FOLLOWUP_SPACE) && read_frame(data, third, spaces);
+    bool third_valid = fan_mode.has_value() && data.expect_space(GREE_FOLLOWUP_SPACE) &&
+                       read_frame(data, third, spaces) && is_fixed_followup(third);
 #ifdef USE_GREE_YAG1FB3
-    const auto third_temp = third_read ? GreeClimateCodec::decode_fixed_followup(third) : nullopt;
-    const bool third_valid = third_temp.has_value();
-#else
-    const bool third_valid = third_read && is_fixed_followup(third);
+    // Only YAG1FB3 limits the low target step, so YAA1FB8 accepts the same captures in every build
+    optional<uint8_t> third_temp;
+    if (third_valid && this->model_ == GREE_YAG1FB3) {
+      third_temp = GreeClimateCodec::decode_fixed_followup(third);
+      third_valid = third_temp.has_value();
+    }
 #endif
     if (!third_valid) {
       ESP_LOGV(TAG, "YAA1FB8/YAG1FB3 frame dropped: second or third message invalid");
@@ -335,7 +342,7 @@ optional<GreeState> GreeProtocol::decode(remote_base::RemoteReceiveData data,
     if (exact_fan != nullptr)
       *exact_fan = fan_mode;
 #ifdef USE_GREE_YAG1FB3
-    if (low_temp != nullptr && this->model_ == GREE_YAG1FB3)
+    if (low_temp != nullptr && third_temp.has_value())
       *low_temp = *third_temp;
 #endif
   }
@@ -904,7 +911,8 @@ bool GreeClimate::on_receive(remote_base::RemoteReceiveData data) {
       ESP_LOGV(TAG, "YAA1FB8/YAG1FB3 second message dropped: fan speed invalid");
       return false;
     }
-    this->fan_mode = fan_mode;
+    if (!keeps_fan_mode(this->model_, this->mode))
+      this->fan_mode = fan_mode;
     this->publish_state();
     return true;
   }
@@ -943,11 +951,13 @@ bool GreeClimate::on_receive(remote_base::RemoteReceiveData data) {
     target = low_temp;
 #endif
   this->target_temperature = target;
-  this->fan_mode = decoded->fan_mode;
+  if (!keeps_fan_mode(this->model_, decoded->mode)) {
+    this->fan_mode = decoded->fan_mode;
 #ifdef USE_GREE_YAA1FB8_FAMILY
-  if (exact_fan.has_value())
-    this->fan_mode = exact_fan;
+    if (exact_fan.has_value())
+      this->fan_mode = exact_fan;
 #endif
+  }
   this->swing_mode = decoded->swing_mode;
   this->preset = decoded->preset;
 #ifdef USE_GREE_YAG1FB3
