@@ -212,6 +212,7 @@ optional<ProcessedOutput> EspdlRuntime::run_inference(const uint8_t *src_data, s
     result = tflite_output_processor::process_output(scores, count, this->output_processing_, this->scale_factor_,
                                                      this->debug_);
   }
+  // process_output() logs why a result is invalid.
   if (!result.valid)
     return {};
   // Deferred, so the callbacks run on the main loop with no lock held, whichever task ran the model.
