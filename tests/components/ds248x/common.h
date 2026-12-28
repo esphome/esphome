@@ -4,6 +4,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <utility>
+#include <vector>
 
 #include "esphome/components/ds248x/ds248x.h"
 #include "esphome/components/ds248x/ds248x_one_wire_bus.h"
@@ -54,6 +56,13 @@ class FakeDS2482 final : public i2c::I2CBus {
   uint8_t config() const { return this->config_; }
   // The next 1-Wire command keeps 1WB set until a device reset; cleared once used
   bool stick_busy{false};
+  // The first status read after the next 1-Wire command shows 1WB and returns this much later, as if another task ran
+  // in between; cleared once used
+  uint32_t hold_up_ms{0};
+  // Status reads that show only 1WB after each 1-Wire command, before the result
+  unsigned busy_reads{0};
+  // ROM addresses of the devices on the wire. They only answer a reset and a search.
+  std::vector<uint64_t> devices;
 
  protected:
   void command_(const uint8_t *data, size_t size) {
@@ -89,8 +98,16 @@ class FakeDS2482 final : public i2c::I2CBus {
         this->one_wire_commands++;
         if (data[0] == DS248X_COMMAND_READBYTE)
           this->data_ = this->wire_bytes[this->byte_reads++ % 8];
-        // No devices on the wire: no presence pulse, and a triplet reads both bits as 1
-        this->status_ = data[0] == DS248X_COMMAND_TRIPLET ? DS248X_STATUS_SBR | DS248X_STATUS_TSB : 0;
+        this->status_ = 0;
+        if (data[0] == DS248X_COMMAND_RESETWIRE) {
+          this->searching_ = this->devices;
+          this->search_bit_ = 0;
+          this->status_ = this->devices.empty() ? 0 : DS248X_STATUS_PPD;
+        } else if (data[0] == DS248X_COMMAND_TRIPLET) {
+          this->status_ = this->triplet_((arg & 0x80) != 0);
+        }
+        this->busy_reads_left_ = this->busy_reads;
+        this->pending_hold_up_ms_ = std::exchange(this->hold_up_ms, 0);
         if (this->stick_busy) {
           this->busy_ = true;
           this->stick_busy = false;
@@ -102,9 +119,33 @@ class FakeDS2482 final : public i2c::I2CBus {
     }
   }
 
-  uint8_t read_register_() const {
+  // Reads a bit and its complement, writes the direction, and drops the devices with the other bit
+  uint8_t triplet_(bool direction) {
+    const uint64_t mask = uint64_t{1} << (this->search_bit_++ % 64);
+    bool id_bit = true;
+    bool complement = true;
+    for (const uint64_t device : this->searching_) {
+      id_bit &= (device & mask) != 0;
+      complement &= (device & mask) == 0;
+    }
+    if (id_bit || complement)
+      direction = id_bit;
+    std::erase_if(this->searching_, [&](uint64_t device) { return ((device & mask) != 0) != direction; });
+    return (id_bit ? DS248X_STATUS_SBR : 0) | (complement ? DS248X_STATUS_TSB : 0) |
+           (direction ? DS248X_STATUS_DIR : 0);
+  }
+
+  uint8_t read_register_() {
     switch (this->pointer_) {
       case DS248X_POINTER_STATUS:
+        if (this->pending_hold_up_ms_ != 0) {
+          delay(std::exchange(this->pending_hold_up_ms_, 0));
+          return this->status_ | DS248X_STATUS_BUSY;
+        }
+        if (this->busy_reads_left_ != 0) {
+          this->busy_reads_left_--;
+          return DS248X_STATUS_BUSY;
+        }
         return this->status_ | (this->busy_ ? DS248X_STATUS_BUSY : 0);
       case DS248X_POINTER_CONFIG:
         return this->config_;
@@ -122,6 +163,10 @@ class FakeDS2482 final : public i2c::I2CBus {
   uint8_t config_{0};
   uint8_t data_{0};
   bool busy_{false};
+  uint32_t pending_hold_up_ms_{0};
+  unsigned busy_reads_left_{0};
+  std::vector<uint64_t> searching_;
+  unsigned search_bit_{0};
 };
 
 class TestHub : public DS248xComponent {
