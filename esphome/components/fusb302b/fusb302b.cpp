@@ -285,12 +285,15 @@ void FUSB302B::run_task_() {
     // Waits for a pending Wait retry to end in a contract or a failure, so the two sequences never overlap
     if (this->request_pending_ && !this->retry_request_pending_ && !this->check_ams_()) {
       this->request_pending_ = false;
+      bool restart = true;
 #ifdef USE_FUSB302B_PPS
       // Once the capabilities are asked for, restarting would only put them off; they are compared with the newest
       // voltage anyway. Waiting for the source to send them on its own is cut short as before.
-      if (!this->waiting_for_source_caps_ || this->source_cap_step_ == SourceCapStep::SOURCE_CAP_STEP_WAIT)
+      restart = !this->waiting_for_source_caps_ || this->source_cap_step_ == SourceCapStep::SOURCE_CAP_STEP_WAIT;
 #endif
+      if (restart) {
         this->start_negotiation_();
+      }
     }
     this->check_source_caps_();
 #ifdef USE_FUSB302B_PPS
