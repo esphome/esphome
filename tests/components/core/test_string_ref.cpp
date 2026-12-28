@@ -4,6 +4,7 @@
 
 #include <iterator>
 #include <string>
+#include <vector>
 
 namespace esphome::core::testing {
 
@@ -322,13 +323,6 @@ TEST_P(StringRefStdMembers, AtReadsTheSameByteAsTheIndexOperator) {
   }
 }
 
-TEST_P(StringRefStdMembers, BindsToStringView) {
-  std::string_view view = this->ref_;  // NOLINT
-  EXPECT_EQ(view.data(), this->ref_.data());
-  EXPECT_EQ(view.size(), this->expected_.size());
-  EXPECT_EQ(view, this->expected_);
-}
-
 INSTANTIATE_TEST_SUITE_P(Haystacks, StringRefStdMembers, ::testing::ValuesIn(HAYSTACKS));
 
 TEST(StringRefStdMembers, ComparePastTheEndComparesAnEmptyString) {
@@ -338,19 +332,41 @@ TEST(StringRefStdMembers, ComparePastTheEndComparesAnEmptyString) {
   EXPECT_EQ(ref.compare(4, 1, StringRef("abc"), 9), 0);
 }
 
-static size_t view_size(std::string_view v) { return v.size(); }  // NOLINT
-
-TEST(StringRefStdMembers, NullViewBindsToEmptyStringView) {
+TEST(StringRefStdMembers, NullViewIsEmpty) {
   const StringRef null_ref(static_cast<const char *>(nullptr), 0);
-  std::string_view view = null_ref;  // NOLINT
-  EXPECT_TRUE(view.empty());
-  EXPECT_EQ(view_size(StringRef("abcd", 2)), 2u);
   EXPECT_EQ(null_ref.rfind("a"), std::string::npos);
   EXPECT_EQ(null_ref.rfind(""), 0u);
   EXPECT_EQ(null_ref.find_last_not_of("a"), std::string::npos);
   EXPECT_FALSE(null_ref.ends_with('a'));
   EXPECT_TRUE(null_ref.ends_with(""));
   EXPECT_EQ(null_ref.compare(0, 1, ""), 0);
+}
+
+// StringRef converts to std::string only. A second conversion to a string view type makes list initialization pick
+// std::string's explicit string_view constructor (an error on GCC) and makes the overload pair below ambiguous.
+struct BracedMember {
+  std::string text;
+};
+static std::string take_string(const std::string &s) { return s; }
+static int overloaded(const std::string & /*s*/) { return 1; }
+static int overloaded(std::string_view /*v*/) { return 2; }  // NOLINT
+
+TEST(StringRefStringConversion, BracedFormsAndStringViewOverloadsStillCompile) {
+  const StringRef ref("abcdef", 3);
+  std::string copy_list = {ref};
+  EXPECT_EQ(copy_list, "abc");
+  std::string assigned;
+  assigned = {ref};
+  EXPECT_EQ(assigned, "abc");
+  auto make = [&ref]() -> std::string { return {ref}; };
+  EXPECT_EQ(make(), "abc");
+  EXPECT_EQ(take_string({ref}), "abc");
+  std::vector<std::string> list;
+  list.push_back({ref});
+  EXPECT_EQ(list.at(0), "abc");
+  BracedMember member{{ref}};
+  EXPECT_EQ(member.text, "abc");
+  EXPECT_EQ(overloaded(ref), 1);
 }
 
 }  // namespace esphome::core::testing

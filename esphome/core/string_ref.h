@@ -118,7 +118,6 @@ class StringRef {
   const uint8_t *byte() const { return reinterpret_cast<const uint8_t *>(base_); }
 
   operator std::string() const { return str(); }
-  constexpr operator std::string_view() const { return {base_, len_}; }  // NOLINT
 
   /// Compare (compatible with std::string::compare)
   int compare(const StringRef &other) const {
