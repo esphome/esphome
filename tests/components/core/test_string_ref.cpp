@@ -294,7 +294,7 @@ TEST_P(StringRefStdMembers, AffixesAndCompareMatchStdString) {
   for (const char *needle_text : NEEDLES) {
     const std::string needle = needle_text;
     const StringRef needle_ref(needle);
-    SCOPED_TRACE("haystack '" + exp + "' needle '" + needle + "'");
+    SCOPED_TRACE(::testing::Message() << "haystack '" << exp << "' needle '" << needle << "'");
     EXPECT_EQ(ref.ends_with(needle_ref), exp.ends_with(needle));
     EXPECT_EQ(ref.ends_with(needle_text), exp.ends_with(needle_text));
     EXPECT_EQ(ref.ends_with(needle), exp.ends_with(needle));
