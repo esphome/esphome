@@ -400,7 +400,13 @@ async def http_request_action_to_code(
 
     response = (cg.std_shared_ptr.template(HttpContainer), "response")
     if (response_conf := config.get(CONF_ON_RESPONSE)) is not None:
-        if capture_response:
+        if capture_response and automation.has_non_synchronous_actions(response_conf):
+            # An automation that defers keeps its own copy of the body, so it gets a std::string made after
+            # the receive buffer is freed, not a view into the buffer it would copy while both are alive
+            cg.add_define("USE_HTTP_REQUEST_RESPONSE_COPY")
+            response_args = [response, (cg.std_string_ref, "body"), *args]
+            setter = var.set_on_response_with_body_copy
+        elif capture_response:
             # The body slot is compiled with USE_HTTP_REQUEST_RESPONSE, set above
             response_args = [response, (cg.StringRef, "body"), *args]
             setter = var.set_on_response_with_body

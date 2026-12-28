@@ -632,6 +632,14 @@ template<typename... Ts> class HttpRequestSendAction final : public Action<Ts...
     this->on_response_with_body_ = callback;
   }
 #endif
+#ifdef USE_HTTP_REQUEST_RESPONSE_COPY
+  /// For an automation that keeps the body past the callback: the receive buffer is freed before the callback
+  /// runs, so the copy the automation keeps is the only one alive besides this std::string.
+  void set_on_response_with_body_copy(void (*callback)(const std::shared_ptr<HttpContainer> &, std::string &,
+                                                       const Ts &...)) {
+    this->on_response_with_body_copy_ = callback;
+  }
+#endif
 #ifdef USE_HTTP_REQUEST_ON_RESPONSE
   void set_on_response(void (*callback)(const std::shared_ptr<HttpContainer> &, const Ts &...)) {
     this->on_response_ = callback;
@@ -727,9 +735,18 @@ template<typename... Ts> class HttpRequestSendAction final : public Action<Ts...
     }
 #ifdef USE_HTTP_REQUEST_RESPONSE
     else if (request.capture) {
-      request.buf[request.read_index] = '\0';
-      StringRef response_body(reinterpret_cast<const char *>(request.buf), request.read_index);
+#ifdef USE_HTTP_REQUEST_RESPONSE_COPY
+      if (this->on_response_with_body_copy_ != nullptr) {
+        std::string response_body(reinterpret_cast<const char *>(request.buf), request.read_index);
+        request.free_buffer();
+        std::apply([this, &container, &response_body](
+                       auto &...args) { this->on_response_with_body_copy_(container, response_body, args...); },
+                   request.args);
+      }
+#endif
       if (this->on_response_with_body_ != nullptr) {
+        request.buf[request.read_index] = '\0';
+        StringRef response_body(reinterpret_cast<const char *>(request.buf), request.read_index);
         std::apply([this, &container,
                     &response_body](auto &...args) { this->on_response_with_body_(container, response_body, args...); },
                    request.args);
@@ -759,6 +776,9 @@ template<typename... Ts> class HttpRequestSendAction final : public Action<Ts...
   json_func_t json_func_{nullptr};
 #ifdef USE_HTTP_REQUEST_RESPONSE
   void (*on_response_with_body_)(const std::shared_ptr<HttpContainer> &, const StringRef &, const Ts &...){nullptr};
+#endif
+#ifdef USE_HTTP_REQUEST_RESPONSE_COPY
+  void (*on_response_with_body_copy_)(const std::shared_ptr<HttpContainer> &, std::string &, const Ts &...){nullptr};
 #endif
 #ifdef USE_HTTP_REQUEST_ON_RESPONSE
   void (*on_response_)(const std::shared_ptr<HttpContainer> &, const Ts &...){nullptr};

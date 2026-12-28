@@ -82,6 +82,9 @@ class FakeHttpRequest : public HttpRequestComponent {
   std::string response_body;
   std::vector<std::shared_ptr<FakeContainer>> containers;
 
+  // The only request in flight, as the tests that use this send one
+  const PendingRequest *request() const { return this->requests_; }
+
  protected:
   std::shared_ptr<HttpContainer> perform(const char *url, const char *method, const std::string &body,
                                          const std::vector<Header> &request_headers,
@@ -125,6 +128,9 @@ struct Results {
   int errors{0};
   std::string body;
   bool c_str_terminated{false};
+  // Set by the tests that check the receive buffer from inside the callback
+  const FakeHttpRequest *http{nullptr};
+  bool buffer_freed{false};
   // Run after the count, as further actions of the automation would be
   std::function<void()> after_response;
   std::function<void()> after_error;
@@ -145,6 +151,12 @@ void store_body(const std::shared_ptr<HttpContainer> & /*response*/, const Strin
   results().responses++;
   results().body = body.str();
   results().c_str_terminated = std::strlen(body.c_str()) == body.size();
+}
+
+void store_body_copy(const std::shared_ptr<HttpContainer> & /*response*/, std::string &body) {
+  results().responses++;
+  results().body = body;
+  results().buffer_freed = results().http->request()->buf == nullptr;
 }
 
 void count_error() {
@@ -382,6 +394,20 @@ TEST_F(HttpRequestSendActionTest, CapturedBodyIsReadAcrossPasses) {
   EXPECT_EQ(this->responses_, 1);
   EXPECT_EQ(this->body_, std::string(900, 'a'));
   EXPECT_TRUE(results().c_str_terminated);
+  EXPECT_EQ(this->next_count_, 1);
+}
+
+// An automation that defers keeps a copy of the body, so the receive buffer must be gone by then
+TEST_F(HttpRequestSendActionTest, CopiedBodyFreesTheBufferBeforeTheCallback) {
+  this->action_.set_capture_response([]() { return true; });
+  this->action_.set_on_response_with_body_copy(store_body_copy);
+  results().http = &this->http_;
+  this->http_.response_body = std::string(900, 'c');
+  this->trigger_.trigger();
+  this->run_until_idle_();
+  EXPECT_EQ(this->responses_, 1);
+  EXPECT_EQ(this->body_, std::string(900, 'c'));
+  EXPECT_TRUE(results().buffer_freed);
   EXPECT_EQ(this->next_count_, 1);
 }
 
