@@ -514,7 +514,7 @@ TEST(ModbusTcpUartServer, APduLongerThanItsFunctionIsSkipped) {
   EXPECT_EQ(link.available(), 5u + 3);
 }
 
-TEST(ModbusTcpUartServer, AnUnknownFunctionWithACrcInsideIsSkipped) {
+TEST(ModbusTcpUartServer, AnUnknownFunctionWithACrcInsideGetsAGatewayException) {
   // A custom request with its CRC, then a register write to unit 2: the hub would read two frames.
   const uint8_t custom[] = {0x41, 0xAA, 0xBB};
   const uint8_t write[] = {0x06, 0x00, 0x01, 0x00, 0x05};
@@ -527,10 +527,38 @@ TEST(ModbusTcpUartServer, AnUnknownFunctionWithACrcInsideIsSkipped) {
   EXPECT_FALSE(link.pending());
   EXPECT_EQ(link.available(), 0u);
   EXPECT_TRUE(link.drop_logged());
+  // Transaction 7, protocol 0, length 3, unit 1, then function 0x41 | 0x80 and exception 0x0A.
+  const uint8_t exception[] = {0x00, 0x07, 0x00, 0x00, 0x00, 0x03, 0x01, 0xC1, 0x0A};
+  ASSERT_EQ(pipe.n_, sizeof(exception));
+  EXPECT_TRUE(std::equal(exception, exception + sizeof(exception), pipe.buf_));
 
   link.push(8, 1, custom, sizeof(custom));
   EXPECT_TRUE(link.pending());
   EXPECT_EQ(link.available(), sizeof(custom) + 3);
+}
+
+TEST(ModbusTcpUartServer, AnUnknownFunctionWhoseCrcEndsInZeroGetsAGatewayException) {
+  // Unit 1 and 41 00 10 have CRC 0x0050: the frame also checks without its last byte, 0x00.
+  const uint8_t custom[] = {0x41, 0x00, 0x10};
+  Pipe pipe;
+  ServerLink link(&pipe);
+  link.push(7, 1, custom, sizeof(custom));
+  EXPECT_FALSE(link.pending());
+  EXPECT_EQ(link.available(), 0u);
+  const uint8_t exception[] = {0x00, 0x07, 0x00, 0x00, 0x00, 0x03, 0x01, 0xC1, 0x0A};
+  ASSERT_EQ(pipe.n_, sizeof(exception));
+  EXPECT_TRUE(std::equal(exception, exception + sizeof(exception), pipe.buf_));
+}
+
+TEST(ModbusTcpUartServer, AOneBytePduWhoseCrcEndsInZeroIsPassedOn) {
+  // Unit 2 and 3E have CRC 0x0081. 02 3E 81 is shorter than any frame the hub checks, so it reads one frame.
+  const uint8_t custom[] = {0x3E};
+  Pipe pipe;
+  ServerLink link(&pipe);
+  link.push(7, 2, custom, sizeof(custom));
+  EXPECT_TRUE(link.pending());
+  EXPECT_EQ(link.available(), sizeof(custom) + 3);
+  EXPECT_EQ(pipe.n_, 0u);
 }
 
 }  // namespace

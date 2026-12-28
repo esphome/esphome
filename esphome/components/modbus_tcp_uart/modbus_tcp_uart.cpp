@@ -203,10 +203,11 @@ void ModbusTcpUart::read_parent_() {
         break;
       }
       case Take::TAKE_FRAME: {
-        if (!mbap_pdu_length_matches(frame, this->server_ ? frame.unit : this->unit_, !this->server_)) {
+        if (!mbap_pdu_length_matches(frame, !this->server_)) {
           note(this->drop_log_, LOG_STR("PDU length does not match its function code, frame skipped"));
           break;
         }
+        const bool whole = mbap_rtu_frame_whole(frame, this->server_ ? frame.unit : this->unit_);
         if (this->server_) {
           // One request at a time, until the last one is answered or overdue. A request the reader has started
           // stays until its tail is read, so the next one never joins its first bytes.
@@ -224,19 +225,27 @@ void ModbusTcpUart::read_parent_() {
             this->clear_tx_();
             this->txn_pending_ = false;
           }
-          // The hub would wait for another device's reply to it, and none is on this link. A gateway answers at once,
-          // so the client need not wait out its timeout.
-          if (frame.unit != modbus_base::BROADCAST_ADDRESS && this->units_ != nullptr &&
-              !this->serves_unit_(frame.unit)) {
-            const bool answered =
-                this->reply_exception_(frame, modbus_base::ExceptionCode::GATEWAY_TARGET_DEVICE_FAILED_TO_RESPOND);
+          // The hub would read a request whose CRC also checks before its end as two frames, or wait for another
+          // device's reply, and none is on this link. A gateway answers at once, so the client need not wait out its
+          // timeout.
+          const bool no_server = this->units_ != nullptr && !this->serves_unit_(frame.unit);
+          if (frame.unit != modbus_base::BROADCAST_ADDRESS && (!whole || no_server)) {
+            const LogString *why =
+                whole ? LOG_STR("No server for unit") : LOG_STR("Request with a CRC that also checks inside, unit");
+            const bool answered = this->reply_exception_(
+                frame, whole ? modbus_base::ExceptionCode::GATEWAY_TARGET_DEVICE_FAILED_TO_RESPOND
+                             : modbus_base::ExceptionCode::GATEWAY_PATH_UNAVAILABLE);
             if (answered) {
               if (this->drop_log_.allow(now)) {
-                ESP_LOGW(TAG, "No server for unit %u, answered with a gateway exception", frame.unit);
+                ESP_LOGW(TAG, "%s %u, answered with a gateway exception", LOG_STR_ARG(why), frame.unit);
               }
             } else if (this->fault_log_.allow(now)) {
-              ESP_LOGW(TAG, "No server for unit %u, could not answer, request dropped", frame.unit);
+              ESP_LOGW(TAG, "%s %u, could not answer, request dropped", LOG_STR_ARG(why), frame.unit);
             }
+            break;
+          }
+          if (!whole) {
+            note(this->drop_log_, LOG_STR("Broadcast with a CRC that also checks inside, dropped"));
             break;
           }
           this->request_ms_ = now;
@@ -265,6 +274,10 @@ void ModbusTcpUart::read_parent_() {
         // An exception reply sets the top bit of the request's function code.
         if ((frame.pdu[0] & modbus_base::FUNCTION_CODE_MASK) != this->function_) {
           note(this->drop_log_, LOG_STR("Response for another function, dropped"));
+          break;
+        }
+        if (!whole) {
+          note(this->drop_log_, LOG_STR("Response with a CRC that also checks inside, dropped"));
           break;
         }
         // [TCP 4.4.1.3] The client discards the response's unit. The hub expects the address it asked.
