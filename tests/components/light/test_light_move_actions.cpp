@@ -307,6 +307,9 @@ static std::shared_ptr<LightOutput> make_rgb_cwww() {
 static std::shared_ptr<LightOutput> make_ct() {
   return std::make_shared<ColdWarmWhiteOutput>(ColorMode::COLOR_TEMPERATURE);
 }
+static std::shared_ptr<LightOutput> make_cwww() {
+  return std::make_shared<ColdWarmWhiteOutput>(ColorMode::COLD_WARM_WHITE);
+}
 
 TEST(LightMoveActions, MoveAtItsLimitLeavesAFadeAtThatLimitAlone) {
   static const AtLimitFadeCase CASES[] = {
@@ -316,6 +319,8 @@ TEST(LightMoveActions, MoveAtItsLimitLeavesAFadeAtThatLimitAlone) {
       {"rgb + white down at the minimum", make_rgb_cwww, start_white_fade_with_lit_rgb, false, 0.1f, 0.1f},
       {"color temperature up at 100%", make_ct, start_color_temperature_fade, true, 1.0f, 0.01f},
       {"color temperature down at the minimum", make_ct, start_color_temperature_fade, false, 0.1f, 0.1f},
+      {"cold/warm white up at 100%", make_cwww, start_color_temperature_fade, true, 1.0f, 0.01f},
+      {"cold/warm white down at the minimum", make_cwww, start_color_temperature_fade, false, 0.1f, 0.1f},
   };
   for (const auto &c : CASES) {
     SCOPED_TRACE(c.name);

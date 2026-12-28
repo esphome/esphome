@@ -67,16 +67,19 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
   const bool wants_on = state->remote_values.is_on();
   if (!wants_on && !up)
     return;  // off, or fading out
+  float target = up ? max_brightness : min_brightness;
+  auto at_limit = [up, target](float brightness) { return up ? brightness >= target : brightness <= target; };
   LightColorValues start = state->get_shown_values();
   const bool shown_on = start.is_on();
   float white_scale = 1.0f;
   if (shown_on) {
     // Halfway between two color temperatures both channels are dim: fold that into the brightness too, or the move
     // holds it and the light never gets back to full. Lit RGB shares the brightness and would drop with it: there the
-    // move brings the channels back to full on its way
+    // move brings the channels back to full on its way. Not at the limit, where the fade goes on
     const LightColorValues &settled = state->remote_values;
     if ((start.get_color_mode() & ColorCapability::COLD_WARM_WHITE) &&
-        start.get_color_mode() == settled.get_color_mode()) {
+        start.get_color_mode() == settled.get_color_mode() &&
+        !(at_limit(start.get_brightness()) && at_limit(settled.get_brightness()))) {
       const float level = std::max(start.get_cold_white(), start.get_warm_white());
       const float full = std::max(settled.get_cold_white(), settled.get_warm_white());
       if (level > 0.0f && level < full) {
@@ -98,8 +101,6 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
   }
   start.set_state(true);
   const float from = start.get_brightness();
-  float target = up ? max_brightness : min_brightness;
-  auto at_limit = [up, target](float brightness) { return up ? brightness >= target : brightness <= target; };
   if (at_limit(from)) {
     // Already at this limit: a move the other way must not go on
     if (state->is_moving(LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS)) {
