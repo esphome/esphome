@@ -146,7 +146,7 @@ void UartSplitOutput::write_array(const uint8_t *data, size_t len) {
     }
     return;
   }
-  this->debug_tx_(data, len);
+  this->debug_bytes_(uart::UART_DIRECTION_TX, data, len);
   this->split_->hand_on_received(this);
   this->split_->parent()->write_array(data, len);
   this->split_->mirror_tx(this, data, len);
