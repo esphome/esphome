@@ -23,7 +23,7 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values(
         // emonlock, no power, or busy past the bootloader timeout: nothing was erased
         FlashFailureCase{"BootloaderNeverAnswers", FlashResult::FLASH_RESULT_FAILED_UNTOUCHED,
-                         "Firmware flash FAILED before erasing; the emonTx keeps its old firmware."},
+                         "Firmware flash FAILED before erasing; this attempt changed nothing on the emonTx."},
         FlashFailureCase{"FailedAfterErase", FlashResult::FLASH_RESULT_FAILED_ERASED,
                          "Firmware flash FAILED. The emonTx may have no working firmware now: flash it again."}),
     [](const ::testing::TestParamInfo<FlashFailureCase> &info) { return std::string(info.param.name); });
