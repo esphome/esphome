@@ -14,6 +14,9 @@ static constexpr int64_t BLOCK_US = 10000;
 static constexpr int64_t CALLBACK_MARGIN_US = 30000;
 // History kept beyond the output's backlog, in tenths of a second. Covers the rendering delay.
 static constexpr uint32_t HISTORY_MARGIN_DECISECONDS = 1;
+// On the core of the wake word inference task, both tasks compete and reference blocks get lost when playback starts.
+// Set `task_core: 0` on micro_wake_word to keep them apart.
+static constexpr BaseType_t MICROPHONE_TASK_CORE = portNUM_PROCESSORS > 1 ? 1 : tskNO_AFFINITY;
 
 void LoopbackSpeaker::setup() {
   this->ring_ = RAMAllocator<uint8_t>().make_unique_array_for_overwrite(RING_SIZE);
@@ -28,7 +31,8 @@ void LoopbackSpeaker::setup() {
     this->audio_output_callback_(frames, end_us);
   });
   if (!this->ring_ || !this->played_queue_ ||
-      !this->microphone_task_.create(microphone_task, "loopback_mic", 8192, this, 3, this->task_stack_in_psram_)) {
+      !this->microphone_task_.create(microphone_task, "loopback_mic", 8192, this, 3, this->task_stack_in_psram_,
+                                     MICROPHONE_TASK_CORE)) {
     ESP_LOGE(TAG, "Cannot start playback reference");
     this->status_set_error();
     // Audio still passes through. Nothing would drain the queue, so stop filling it.

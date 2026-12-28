@@ -9,6 +9,8 @@
 
 // The test drives the microphone clock one block at a time.
 #define USE_ESP32
+#define portNUM_PROCESSORS 2
+#define tskNO_AFFINITY 0x7FFFFFFF
 // NOLINTBEGIN(readability-identifier-naming) - These stubs must match the FreeRTOS API.
 static TickType_t xTaskGetTickCount() {
   static TickType_t ticks;
@@ -24,7 +26,7 @@ static void vQueueDelete(QueueHandle_t queue) { delete queue; }
 namespace esphome {
 class StaticTask {
  public:
-  bool create(void (*)(void *), const char *, uint32_t, void *, unsigned, bool) { return true; }
+  bool create(void (*)(void *), const char *, uint32_t, void *, unsigned, bool, BaseType_t) { return true; }
 };
 }  // namespace esphome
 // NOLINTNEXTLINE(bugprone-suspicious-include): exercise production code with the host FreeRTOS double.
