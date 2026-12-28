@@ -37,6 +37,7 @@ class BLEDescriptor {
   void gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_ble_gatts_cb_param_t *param);
 
   bool is_created() { return this->state_ == CREATED; }
+  bool is_creating() const { return this->state_ == CREATING || this->state_ == CREATING_CHANGED; }
   bool is_failed() { return this->state_ == FAILED; }
 
   // Direct callback registration - only allocates when callback is set
