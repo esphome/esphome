@@ -18,10 +18,6 @@ namespace esphome::ota {
 
 ESPHOME_LOG_TAG(TAG, "ota");
 
-static inline bool check_overlap(uint32_t a_offset, size_t a_size, uint32_t b_offset, size_t b_size) {
-  return (a_offset + a_size > b_offset && b_offset + b_size > a_offset);
-}
-
 // Wraps esp_partition_find/_get/_next/_release. Returns nullptr if no APP partition at `address`
 // is at least `min_size` bytes.
 static const esp_partition_t *find_app_partition_at(uint32_t address, size_t min_size) {
@@ -85,6 +81,16 @@ OTAResponseTypes IDFOTABackend::validate_new_partition_table_(uint32_t running_a
   for (int i = 0; i < num_partitions; i++) {
     const esp_partition_info_t *new_part = &new_partition_table[i];
     if (new_part->type == ESP_PARTITION_TYPE_APP) {
+      // esp_partition_table_verify() only checks flash bounds; an app OTA would erase the slots it overlaps
+      for (int j = 0; j < i; j++) {
+        const esp_partition_info_t *other = &new_partition_table[j];
+        if (other->type == ESP_PARTITION_TYPE_APP &&
+            ranges_overlap(new_part->pos.offset, new_part->pos.size, other->pos.offset, other->pos.size)) {
+          ESP_LOGE(TAG, "New app partitions at 0x%" PRIX32 " and 0x%" PRIX32 " overlap", other->pos.offset,
+                   new_part->pos.offset);
+          return OTA_RESPONSE_ERROR_PARTITION_TABLE_VERIFY;
+        }
+      }
       app_partitions_found++;
       if (new_part->pos.size >= running_app_size) {
         if (new_part->pos.offset == running_app_offset) {
@@ -92,7 +98,7 @@ OTAResponseTypes IDFOTABackend::validate_new_partition_table_(uint32_t running_a
             new_app_part_index = i;
           }
         } else if (new_app_part_index_with_copy == -1 &&
-                   !check_overlap(running_app_offset, running_app_size, new_part->pos.offset, running_app_size)) {
+                   !ranges_overlap(running_app_offset, running_app_size, new_part->pos.offset, running_app_size)) {
           // esp_partition_copy writes into a registered partition; need one at this offset in the
           // current table.
           const esp_partition_t *p = find_app_partition_at(new_part->pos.offset, running_app_size);
@@ -105,7 +111,8 @@ OTAResponseTypes IDFOTABackend::validate_new_partition_table_(uint32_t running_a
     } else if (new_part->type == ESP_PARTITION_TYPE_DATA) {
       if (new_part->subtype == ESP_PARTITION_SUBTYPE_DATA_OTA) {
         otadata_partition_found = true;
-        otadata_overlap = check_overlap(running_app_offset, running_app_size, new_part->pos.offset, new_part->pos.size);
+        otadata_overlap =
+            ranges_overlap(running_app_offset, running_app_size, new_part->pos.offset, new_part->pos.size);
       } else if (new_part->subtype == ESP_PARTITION_SUBTYPE_DATA_NVS &&
                  strncmp(reinterpret_cast<const char *>(new_part->label), "nvs", sizeof(new_part->label)) == 0) {
         nvs_partition_found = true;
