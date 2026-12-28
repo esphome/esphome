@@ -43,10 +43,15 @@ static constexpr size_t DELIMITER_SIZE = sizeof(COMMAND_DELIMITER);
 // one out. It counts commands, not bytes: 16 commands of a typical 30 bytes fill about half of the buffer, but 16 long
 // texts can still overflow it.
 static constexpr size_t MAX_UNANSWERED_COMMANDS = 16;
+// A sent command still unanswered this long after it went out is taken as lost and dropped with the older ones. An
+// answer cannot be told from a later one, so a late answer would go to the next command: this is long enough for a
+// display that is busy for a while, for example building a page, to answer in time.
+static constexpr uint32_t MAX_COMMAND_ANSWER_WAIT_MS = 3000;
+#ifdef USE_NEXTION_WAVEFORM
 // The 0xFE for an addt is taken as lost once the addt went out this long ago and the display has answered nothing for
-// this long. The answer to a command is taken as lost the same way, counted from when it was queued, and then all
-// unanswered commands are taken as lost together. A page build keeps an NSPanel's display silent for about 300 ms.
+// this long. A page build keeps an NSPanel's display silent for about 300 ms.
 static constexpr uint32_t MAX_ANSWER_WAIT_MS = 1000;
+#endif  // USE_NEXTION_WAVEFORM
 #endif  // USE_NEXTION_COMMAND_SPACING
 
 void Nextion::setup() {
@@ -463,6 +468,9 @@ void Nextion::loop() {
 
 #ifdef USE_NEXTION_COMMAND_SPACING
 void Nextion::process_pending_in_queue_() {
+  if (this->limits_unanswered_())
+    this->drop_lost_commands_();
+
 #ifdef USE_NEXTION_WAVEFORM
   if (this->must_wait_for_waveform_())
     return;
@@ -490,20 +498,16 @@ void Nextion::process_pending_in_queue_() {
     }
 #endif  // USE_NEXTION_MAX_COMMANDS_PER_LOOP
 
-    // No wake-up: loop() calls this on each pass, so an answer or the age of the oldest entry lets the next one out.
-    // Only entries before this one are removed, so the loop stays valid.
-    if (this->limits_unanswered_() && this->must_wait_for_answers_(unanswered)) {
+    // No wake-up: loop() calls this on each pass, so an answer or the drop of lost ones lets the next one out
+    if (this->limits_unanswered_() && unanswered >= MAX_UNANSWERED_COMMANDS) {
       break;
     }
 
     if (!this->send_command_(item->pending_command)) {
       break;  // Spacing not elapsed, so a wake-up is planned, or not set up: stop
     }
-    const uint32_t now = App.get_loop_component_start_time();
-    // With nothing unanswered ahead of it, the display gets its full second for this entry, however long it waited,
-    // behind an addt for example
-    if (unanswered == 0)
-      this->last_answer_time_ = now;
+    // From now on its age counts toward MAX_COMMAND_ANSWER_WAIT_MS and max_queue_age
+    item->queue_time = App.get_loop_component_start_time();
     item->pending_command.clear();
     unanswered++;
     ESP_LOGVV(TAG, "Pending cmd sent: %s", item->component->get_variable_name().c_str());
@@ -532,16 +536,14 @@ bool Nextion::must_wait_for_waveform_() {
            nb->component->get_wave_channel_id());
   this->release_queue_entry_(nb);
   this->waveform_queue_.pop();
-  // An unanswered command can be taken as lost only after another second
-  this->last_answer_time_ = now;
   return true;
 }
 #endif  // USE_NEXTION_WAVEFORM
 
 bool Nextion::must_hold_new_command_() const {
   // Sending now would overtake commands that are still waiting or end up in a waveform; with a spacing above 0, it
-  // also waits behind 16 queued commands, or until the lost answers ahead of it are removed.
-  // process_pending_in_queue_() counts sent entries only.
+  // also waits behind 16 queued commands, or until the lost commands ahead of it are dropped, so their late answers
+  // cannot go to it. process_pending_in_queue_() counts sent entries only.
   return this->has_unsent_commands_() || this->is_addt_sent_() ||
          (this->limits_unanswered_() && (this->nextion_queue_.size() >= MAX_UNANSWERED_COMMANDS ||
                                          this->is_front_answer_lost_(App.get_loop_component_start_time())));
@@ -555,40 +557,32 @@ bool Nextion::has_unhandled_answers_() {
 bool Nextion::is_front_answer_lost_(uint32_t now) const {
   if (this->nextion_queue_.empty())
     return false;
-  // Only a sent entry can have lost its answer; one still waiting goes out first, in order. An answer in the last
-  // second shows the display is still working through its buffer.
+  // Only a sent entry can have lost its answer; one still waiting goes out first, in order
   const NextionQueue *oldest = this->nextion_queue_.front();
-  return oldest != nullptr && oldest->pending_command.empty() && now - oldest->queue_time >= MAX_ANSWER_WAIT_MS &&
-         now - this->last_answer_time_ >= MAX_ANSWER_WAIT_MS;
+  return oldest != nullptr && oldest->pending_command.empty() && now - oldest->queue_time >= MAX_COMMAND_ANSWER_WAIT_MS;
 }
 
-bool Nextion::must_wait_for_answers_(size_t &unanswered) {
-  const uint32_t now = App.get_loop_component_start_time();
+void Nextion::drop_lost_commands_() {
   // An answer the display already sent may still wait unread; loop() reads and handles it first
-  if (unanswered > 0 && this->is_front_answer_lost_(now) && !this->has_unhandled_answers_()) {
-    // Answers come in order, so after 1 s without any, every sent entry is taken as lost and removed like an expired
-    // one. Removing only the oldest would hand the next answer to the entry whose answer was lost after it.
-    size_t dropped = 0;
-    while (!this->nextion_queue_.empty()) {
-      NextionQueue *lost = this->nextion_queue_.front();
-      if (lost == nullptr || !lost->pending_command.empty())
-        break;
-      NextionComponentBase *component = lost->component;
-      if (component != nullptr) {
-        ESP_LOGV(TAG, "No answer after 1 s, remove '%s'", component->get_variable_name().c_str());
-        if (is_sleep_wake_command(component))
-          this->is_sleeping_ = false;
-      }
-      this->release_queue_entry_(lost);
-      this->nextion_queue_.pop_front();
-      unanswered--;
-      dropped++;
+  const uint32_t now = App.get_loop_component_start_time();
+  if (!this->is_front_answer_lost_(now) || this->has_unhandled_answers_())
+    return;
+  // Entries go out in queue order, so the ones that reached the age are at the front. Answers come in order too, so
+  // an entry is dropped with every older one, whether or not other answers came in between.
+  size_t dropped = 0;
+  while (this->is_front_answer_lost_(now)) {
+    NextionQueue *lost = this->nextion_queue_.front();
+    NextionComponentBase *component = lost->component;
+    if (component != nullptr) {
+      ESP_LOGV(TAG, "No answer after 3 s, remove '%s'", component->get_variable_name().c_str());
+      if (is_sleep_wake_command(component))
+        this->is_sleeping_ = false;
     }
-    ESP_LOGW(TAG, "No answer after 1 s, dropped %zu commands", dropped);
-    // The next one can be taken as lost only after another second, so none is removed soon after it went out
-    this->last_answer_time_ = now;
+    this->release_queue_entry_(lost);
+    this->nextion_queue_.pop_front();
+    dropped++;
   }
-  return unanswered >= MAX_UNANSWERED_COMMANDS;
+  ESP_LOGW(TAG, "No answer after 3 s, dropped %zu commands", dropped);
 }
 
 void Nextion::plan_pacer_wake_(uint32_t wait_ms) {
@@ -635,7 +629,9 @@ bool Nextion::remove_from_q_(bool report_empty) {
              this->nextion_queue_.size());
     return false;
   }
+#ifdef USE_NEXTION_WAVEFORM
   this->last_answer_time_ = App.get_loop_component_start_time();
+#endif  // USE_NEXTION_WAVEFORM
 #endif  // USE_NEXTION_COMMAND_SPACING
 
   ESP_LOGN(TAG, "Removed: %s", component->get_variable_name().c_str());
@@ -696,9 +692,9 @@ void Nextion::deliver_queue_response_(const LogString *response_name, const Next
                qtype);
     }
 
-#ifdef USE_NEXTION_COMMAND_SPACING
+#if defined(USE_NEXTION_COMMAND_SPACING) && defined(USE_NEXTION_WAVEFORM)
     this->last_answer_time_ = App.get_loop_component_start_time();
-#endif  // USE_NEXTION_COMMAND_SPACING
+#endif  // USE_NEXTION_COMMAND_SPACING && USE_NEXTION_WAVEFORM
     this->release_queue_entry_(nb);
     this->nextion_queue_.erase(it);
     return;
@@ -1649,8 +1645,10 @@ void Nextion::add_addt_command_to_queue(NextionComponentBase *component) {
 
 void Nextion::check_pending_waveform_() {
 #ifdef USE_NEXTION_COMMAND_SPACING
-  // A second addt would land where the display expects the values, and one sent now would overtake waiting commands
-  if (this->is_addt_sent_() || this->has_unsent_commands_())
+  // A second addt would land where the display expects the values, and one sent now would overtake waiting commands.
+  // With nothing waiting, every entry is a sent one, so the addt also waits behind 16 unanswered commands.
+  if (this->is_addt_sent_() || this->has_unsent_commands_() ||
+      (this->limits_unanswered_() && this->nextion_queue_.size() >= MAX_UNANSWERED_COMMANDS))
     return;
 #endif  // USE_NEXTION_COMMAND_SPACING
 

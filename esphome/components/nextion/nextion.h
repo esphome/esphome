@@ -1457,9 +1457,6 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
 
 #ifdef USE_NEXTION_COMMAND_SPACING
   NextionCommandPacer command_pacer_{0};
-  /// When an answer from the display last removed a queue entry, an entry was last taken as lost, or a held-back
-  /// command went out with nothing unanswered ahead of it
-  uint32_t last_answer_time_{0};
 
   /// Plans a timeout in wait_ms that sends held-back commands and waveforms as loop() does, unless one is planned
   void plan_pacer_wake_(uint32_t wait_ms);
@@ -1467,12 +1464,11 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   /// Whether the limit of 16 unanswered commands and the removal of lost answers apply: only with a spacing above 0
   bool limits_unanswered_() const { return this->command_pacer_.get_spacing() > 0; }
 
-  /// Whether the front entry went out, was queued 1 s ago and the display has answered nothing for 1 s
+  /// Whether the front entry went out at least MAX_COMMAND_ANSWER_WAIT_MS ago and is still unanswered
   bool is_front_answer_lost_(uint32_t now) const;
 
-  /// Whether sending waits because `unanswered` sent commands reach the limit. Once the front entry was queued 1 s ago
-  /// and the display has answered nothing for 1 s, all `unanswered` entries are removed as lost.
-  bool must_wait_for_answers_(size_t &unanswered);
+  /// Drops the sent entries that are unanswered MAX_COMMAND_ANSWER_WAIT_MS after they went out, with the older ones
+  void drop_lost_commands_();
 
   /// Whether a new command must wait in the queue instead of going out right away
   bool must_hold_new_command_() const;
@@ -1507,6 +1503,9 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   }
 
 #ifdef USE_NEXTION_WAVEFORM
+  /// When an answer from the display last removed an entry from nextion_queue_
+  uint32_t last_answer_time_{0};
+
   /// is_addt_sent_(), but removes the entry of an addt whose 0xFE is taken as lost, see MAX_ANSWER_WAIT_MS
   bool must_wait_for_waveform_();
 #endif  // USE_NEXTION_WAVEFORM

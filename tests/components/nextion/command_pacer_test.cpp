@@ -1,8 +1,62 @@
 #include "common.h"
 
+#include <set>
+
+#include "esphome/components/logger/logger.h"
 #include "esphome/core/hal.h"
 
 namespace esphome::nextion::testing {
+
+/// A sensor whose value the display sends back as its own number, which records every value it gets
+class NumberedSensor : public NextionComponentBase {
+ public:
+  explicit NumberedSensor(int number) : number_(number) {
+    this->set_variable_name(std::string{"n"} + char('0' + number));
+  }
+  NextionQueueType get_queue_type() const override { return NextionQueueType::SENSOR; }
+  void set_state_from_int(int state_value, bool publish, bool send_to_nextion) override {
+    if (state_value == this->number_) {
+      this->right++;
+    } else {
+      this->wrong++;
+      this->last_wrong_ms = App.get_loop_component_start_time();
+    }
+  }
+
+  int right{0};
+  int wrong{0};
+  uint32_t last_wrong_ms{0};
+
+ protected:
+  int number_;
+};
+
+/// Collects what the component logs at warning level and above
+class WarningLog {
+ public:
+  WarningLog() : previous_(logger::global_logger) {
+    this->logger_.pre_setup();
+    this->logger_.set_log_level(ESPHOME_LOG_LEVEL_WARN);
+    this->logger_.add_log_callback([this](uint8_t /*level*/, const char * /*tag*/, const char *message, size_t len) {
+      this->lines.emplace_back(message, len);
+    });
+  }
+  ~WarningLog() { logger::global_logger = this->previous_; }
+
+  /// The logged lines that contain `text`
+  size_t count(const std::string &text) const {
+    size_t found = 0;
+    for (const auto &line : this->lines)
+      found += line.find(text) != std::string::npos;
+    return found;
+  }
+
+  std::vector<std::string> lines;
+
+ protected:
+  logger::Logger *previous_;
+  logger::Logger logger_{0};
+};
 
 class CommandPacer : public NextionTest {
  protected:
@@ -69,6 +123,52 @@ class CommandPacer : public NextionTest {
       this->nextion_.add_to_get_queue(&this->sensor_);
   }
 
+  /// From 1000 ms on, one of the 4 numbered sensors is queried every 400 ms in turn, except from pause_from_ms to
+  /// pause_to_ms, until end_ms. Loop passes follow 1 ms apart. The display answers each query late_ms after it went
+  /// out, in order, except the queries counted in `lost` (0 is the first one that went out).
+  void query_every_400ms_(uint32_t late_ms, const std::set<size_t> &lost, uint32_t end_ms, uint32_t pause_from_ms = 0,
+                          uint32_t pause_to_ms = 0) {
+    this->nextion_.set_command_spacing(10);
+    std::vector<uint32_t> sent_ms;
+    std::vector<int> numbers;
+    size_t next_answer = 0;
+    size_t queried = 0;
+    for (uint32_t now = 1000; now < end_ms; now++) {
+      set_loop_time(now);
+      for (; next_answer < sent_ms.size() && sent_ms[next_answer] + late_ms <= now; next_answer++) {
+        if (lost.count(next_answer) == 0)
+          numeric_return(this->nextion_, numbers[next_answer]);
+      }
+      if ((now - 1000) % 400 == 0 && (now < pause_from_ms || now >= pause_to_ms))
+        this->nextion_.add_to_get_queue(&this->numbered_[queried++ % 4]);
+      process_pending(this->nextion_);
+      for (size_t i = sent_ms.size(); i < this->uart_.commands.size(); i++) {
+        sent_ms.push_back(now);
+        numbers.push_back(this->uart_.commands[i].back() - '0');  // "get n2.val" asks n2 for 2
+      }
+    }
+  }
+
+  int right_values_() const {
+    int right = 0;
+    for (const auto &sensor : this->numbered_)
+      right += sensor.right;
+    return right;
+  }
+  int wrong_values_() const {
+    int wrong = 0;
+    for (const auto &sensor : this->numbered_)
+      wrong += sensor.wrong;
+    return wrong;
+  }
+  uint32_t last_wrong_ms_() const {
+    uint32_t last = 0;
+    for (const auto &sensor : this->numbered_)
+      last = std::max(last, sensor.last_wrong_ms);
+    return last;
+  }
+
+  NumberedSensor numbered_[4]{NumberedSensor(0), NumberedSensor(1), NumberedSensor(2), NumberedSensor(3)};  // the same
   QueriedSensor sensor_;        // outlives the queue, which TearDown() clears
   WaveformSensor waveform_{0};  // the same
   size_t answered_{0};          // commands answered by answer_all_sent_()
@@ -151,12 +251,13 @@ TEST_F(CommandPacer, HeldBackWaveformIsSentByWakeUp) {
 
   set_loop_time(millis());
   this->nextion_.send_command("page 1");
+  this->waveform_.add_value(20);
   this->nextion_.add_addt_command_to_queue(&this->waveform_);
   EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"page 1"});
 
-  // Component 1, channel 0, no values yet
+  // Component 1, channel 0, one value
   run_wake_up();
-  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"page 1", "addt 1,0,0"}));
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"page 1", "addt 1,0,1"}));
 }
 
 // While the display builds a page it reads nothing, so every command sent then waits in its serial buffer of
@@ -211,6 +312,22 @@ TEST_F(CommandPacer, NewCommandWaitsWhile16AreUnanswered) {
   EXPECT_EQ(this->uart_.commands.back(), "vis b1,1");
 }
 
+// An addt is a command too: it waits while 16 commands are unanswered, and goes out once one is answered
+TEST_F(CommandPacer, AddtWaitsWhile16AreUnanswered) {
+  this->nextion_.set_command_spacing(1);
+  this->send_burst_(1000, 16);
+  this->waveform_.add_value(20);
+  set_loop_time(1016);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->run_passes_(1017, 1100);
+  EXPECT_EQ(this->uart_.commands.size(), 16u);
+
+  remove_from_q(this->nextion_, true);
+  set_loop_time(1100);
+  process_pending(this->nextion_);
+  EXPECT_EQ(this->uart_.commands.back(), "addt 1,0,1");
+}
+
 // What fills the 16 unanswered slots, and how the display answers the first of them
 struct LostAnswerCase {
   const char *name;
@@ -220,12 +337,10 @@ struct LostAnswerCase {
 
 class CommandPacerLostAnswer : public CommandPacer, public ::testing::WithParamInterface<LostAnswerCase> {};
 
-// An answer can be lost, for example when the display reports a full buffer (0x24) or restarts on its own.
-// Sending then waits until the oldest unanswered command was queued 1 s ago and the display has answered nothing
-// for 1 s. After that every unanswered command is taken as lost and leaves the queue, so the next answer cannot go to
-// an entry whose answer was lost. A value the display sends after a query is an answer too, so it keeps the next
-// command waiting the same way.
-TEST_P(CommandPacerLostAnswer, LostAnswersHoldSendingAtMost1s) {
+// An answer can be lost, for example when the display reports a full buffer (0x24) or restarts on its own. A command
+// still unanswered 3 s after it went out is taken as lost and leaves the queue, so it no longer counts toward the 16.
+// Answers to other commands meanwhile do not change that. A value the display sends after a query is an answer too.
+TEST_P(CommandPacerLostAnswer, LostAnswersAreDroppedAfter3s) {
   this->nextion_.set_command_spacing(1);
 
   // From 1000 ms on, 16 commands or queries go out 1 ms apart, and two more commands wait
@@ -244,18 +359,21 @@ TEST_P(CommandPacerLostAnswer, LostAnswersHoldSendingAtMost1s) {
   process_pending(this->nextion_);
   EXPECT_EQ(this->uart_.commands.size(), 17u);
 
-  // At 2001 ms the second one was queued 1 s ago, but the display answered only 0.5 s ago, so "vis b2,1" waits
-  set_loop_time(2001);
+  // At 4000 ms the second one went out 2999 ms ago, so "vis b2,1" still waits
+  set_loop_time(4000);
   process_pending(this->nextion_);
   EXPECT_EQ(this->uart_.commands.size(), 17u);
+  EXPECT_EQ(this->nextion_.queue_size(), 17u);
 
-  // At 2500 ms the display has answered nothing for 1 s, so all 16 unanswered ones are taken as lost and "vis b2,1"
-  // goes out. Its entry is the only one left for the next answer.
-  set_loop_time(2500);
+  // At 4001 ms it is taken as lost, and "vis b2,1" goes out
+  set_loop_time(4001);
   process_pending(this->nextion_);
   EXPECT_EQ(this->uart_.commands.size(), 18u);
   EXPECT_EQ(this->uart_.commands.back(), "vis b2,1");
-  EXPECT_EQ(this->nextion_.queue_size(), 1u);
+
+  // By 4015 ms all 15 unanswered ones of the burst are gone; the two that went out later stay
+  this->run_passes_(4002, 4016);
+  EXPECT_EQ(this->nextion_.queue_size(), 2u);
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -268,7 +386,7 @@ INSTANTIATE_TEST_SUITE_P(
                                      [](Nextion &nextion) { numeric_return(nextion, 5); }}),
     [](const ::testing::TestParamInfo<LostAnswerCase> &info) { return std::string(info.param.name); });
 
-// An ESP that was busy for more than 1 s has not yet read what the display sent meanwhile. No command is taken
+// An ESP that was busy for more than 3 s has not yet read what the display sent meanwhile. No command is taken
 // as lost while an answer still waits to be read or handled, because that answer may be its own.
 TEST_F(CommandPacer, UnreadAnswerKeepsItsCommand) {
   this->nextion_.set_command_spacing(1);
@@ -278,9 +396,9 @@ TEST_F(CommandPacer, UnreadAnswerKeepsItsCommand) {
   set_loop_time(1016);
   this->nextion_.send_command("vis b1,1");
 
-  // The display answered the first command, but at 2500 ms the answer is still in the UART
+  // The display answered the first command, but at 4500 ms the answer is still in the UART
   this->uart_.send_success_answer();
-  set_loop_time(2500);
+  set_loop_time(4500);
   process_pending(this->nextion_);
   EXPECT_EQ(this->nextion_.queue_size(), 17u);
 
@@ -289,11 +407,12 @@ TEST_F(CommandPacer, UnreadAnswerKeepsItsCommand) {
   process_pending(this->nextion_);
   EXPECT_EQ(this->nextion_.queue_size(), 17u);
 
-  // Handling the answer removes the first command, and "vis b1,1" goes out
+  // Handling the answer removes the first command. The other 15 are older than 3 s and taken as lost, and
+  // "vis b1,1" goes out.
   handle_answers(this->nextion_);
   process_pending(this->nextion_);
   EXPECT_EQ(this->uart_.commands.size(), 17u);
-  EXPECT_EQ(this->nextion_.queue_size(), 16u);
+  EXPECT_EQ(this->nextion_.queue_size(), 1u);
 }
 
 // A display without command_spacing, or with 0ms, is not held to 16 unanswered commands, and no command is taken as
@@ -355,8 +474,8 @@ TEST_F(CommandPacer, SwitchingToNoSpacingLiftsTheLimitForWaitingCommands) {
   EXPECT_EQ(this->uart_.commands.size(), 20u);
 }
 
-// A slow display answers a long burst one command at a time. While its answers keep coming, no command is taken
-// as lost, although the oldest ones were queued more than 1 s ago, so each answer removes its own command.
+// A slow display answers a long burst one command at a time, each within 3 s of when it went out, so no command is
+// taken as lost, although the oldest ones were queued more than 1 s ago, and each answer removes its own command.
 TEST_F(CommandPacer, SlowAnswersDuringLongBurstRemoveNothing) {
   this->nextion_.set_command_spacing(1);
 
@@ -385,7 +504,7 @@ TEST_F(CommandPacer, SlowAnswersDuringLongBurstRemoveNothing) {
 }
 
 // A page that takes longer than 1 s to go out is answered as usual. A new command during it waits behind the
-// page's commands and removes none of them, although the oldest were queued more than 1 s ago.
+// page's commands and removes none of them.
 TEST_F(CommandPacer, NewCommandDuringLongPageRemovesNothing) {
   this->nextion_.set_command_spacing(50);
 
@@ -408,7 +527,8 @@ TEST_F(CommandPacer, NewCommandDuringLongPageRemovesNothing) {
   EXPECT_EQ(this->nextion_.queue_size(), 0u);
 }
 
-// An answer lost earlier must not switch the limit off for the next page: its entry is taken as lost and removed
+// An answer lost earlier must not switch the limit off for the next page: its entry counts toward the 16 until it is
+// 3 s old, and is then removed
 TEST_F(CommandPacer, LostAnswerFromEarlierKeepsTheLimit) {
   this->nextion_.set_command_spacing(1);
 
@@ -417,60 +537,69 @@ TEST_F(CommandPacer, LostAnswerFromEarlierKeepsTheLimit) {
   this->nextion_.send_command("dim=50");
 
   // At 3000 ms a page queues 30 commands, and the display answers none of them while it builds the page.
-  // Loop passes follow 1 ms apart for 300 ms.
+  // Loop passes follow 1 ms apart up to 4000 ms.
   set_loop_time(3000);
   for (int i = 0; i < 30; i++)
     this->nextion_.send_command("vis b0,1");
-  this->run_passes_(3001, 3301);
+  this->run_passes_(3001, 4000);
 
-  // Only 16 of the page's commands went out. The queue holds them and the 14 that wait; the old entry is gone.
+  // With the lost one, 16 are unanswered: 15 of the page's commands went out
+  EXPECT_EQ(this->uart_.commands.size(), 1u + 15u);
+  EXPECT_EQ(this->nextion_.queue_size(), 31u);
+
+  // At 4000 ms the lost one is 3 s old and leaves the queue, and one more of the page's commands goes out
+  set_loop_time(4000);
+  process_pending(this->nextion_);
   EXPECT_EQ(this->uart_.commands.size(), 1u + 16u);
   EXPECT_EQ(this->nextion_.queue_size(), 30u);
 }
 
-// After a full buffer (0x24) the answers to 16 commands are lost. Once the display answers again, a page goes out
-// as fast as without the loss instead of waiting 1 s for the lost answers.
-TEST_F(CommandPacer, PageAfterLostAnswersIsNotSlowedDown) {
+// A display that stays silent: each pass drops the commands that went out at least 3 s ago, and logs one warning
+// with their number. Their names are logged at verbose level only.
+TEST_F(CommandPacer, SilentDisplayLogsOneWarningPerDrop) {
+  WarningLog log;
   this->nextion_.set_command_spacing(1);
 
-  // From 1000 ms on, 16 commands go out 1 ms apart, and all their answers are lost
+  // From 1000 ms on, 16 commands go out 1 ms apart, and the display answers none of them
   this->send_burst_(1000, 16);
 
-  // At 3000 ms a page queues 48 commands. Loop passes follow 1 ms apart, and at the start of each the display
-  // answers every command sent before it.
-  set_loop_time(3000);
-  for (int i = 0; i < 48; i++)
-    this->nextion_.send_command("vis b1,1");
-  this->answered_ = 16;  // the 16 lost ones never get an answer
-  for (uint32_t now = 3001; now <= 3048; now++)
-    this->answer_and_send_at_(now);
+  // A pass at 4007 ms drops the 8 that went out by 1007 ms, and one at 4100 ms the other 8
+  set_loop_time(4007);
+  process_pending(this->nextion_);
+  EXPECT_EQ(this->nextion_.queue_size(), 8u);
+  set_loop_time(4100);
+  process_pending(this->nextion_);
+  EXPECT_EQ(this->nextion_.queue_size(), 0u);
 
-  // One command per loop pass: the last of the 48 goes out by 3048 ms, not 1 s later
-  EXPECT_EQ(this->uart_.commands.size(), 16u + 48u);
+  EXPECT_EQ(log.count("No answer after 3 s, dropped 8 commands"), 2u);
+  EXPECT_EQ(log.count("No answer"), 2u);
 }
 
-// A display that stays silent loses all unanswered commands at once, at most once per second, so a backlog queued
-// before the first loss goes out at most 16 commands per second while the display answers nothing
-TEST_F(CommandPacer, SilentDisplayLosesAllUnansweredCommandsAtOnce) {
-  this->nextion_.set_command_spacing(1);
+// The display is busy and answers each query late, while new queries go out every 400 ms. An answer up to 3 s late
+// still reaches the sensor that asked for it; none is taken as lost.
+class CommandPacerLateAnswers : public CommandPacer, public ::testing::WithParamInterface<uint32_t> {};
 
-  // From 1000 ms on, 16 commands go out 1 ms apart. At 1016 ms 20 more are queued and wait. The display answers none.
-  this->send_burst_(1000, 16);
-  set_loop_time(1016);
-  for (int i = 0; i < 20; i++)
-    this->nextion_.send_command("vis b1,1");
-  EXPECT_EQ(this->uart_.commands.size(), 16u);
+TEST_P(CommandPacerLateAnswers, LateAnswersReachTheRightSensors) {
+  // 30 queries from 1000 ms to 12600 ms, answered GetParam() ms after each went out
+  this->query_every_400ms_(GetParam(), {}, 13000);
 
-  // From 2016 ms on, loop passes follow 1 ms apart. The first takes all 16 commands as lost, and 16 of the backlog go
-  // out. The next loss is due 1 s later, at 3016 ms.
-  this->run_passes_(2016, 3016);
-  EXPECT_EQ(this->uart_.commands.size(), 32u);
-  EXPECT_EQ(this->nextion_.queue_size(), 20u);
+  EXPECT_EQ(this->wrong_values_(), 0);
+  // All but the ones whose answer is still due at 13000 ms
+  EXPECT_GE(this->right_values_(), 30 - static_cast<int>(GetParam() / 400) - 1);
+}
 
-  set_loop_time(3016);
-  process_pending(this->nextion_);
-  EXPECT_EQ(this->uart_.commands.size(), 33u);
-  EXPECT_EQ(this->nextion_.queue_size(), 4u);
+INSTANTIATE_TEST_SUITE_P(Late, CommandPacerLateAnswers, ::testing::Values(1500u, 2500u));
+
+// The answers to 3 queries are lost. While queries keep going out every 400 ms, each answer goes to the oldest entry
+// and the lost ones never reach 3 s: a number answer carries no name, so this cannot be told from late answers. Once
+// the queries pause for longer than 3 s, the entries left over are taken as lost, and the values are right again.
+TEST_F(CommandPacer, ShiftAfterLostAnswersEndsWhenQueriesPause) {
+  // Queries from 1000 ms on, a pause from 4000 ms to 8000 ms, and queries again up to 13000 ms
+  this->query_every_400ms_(50, {3, 4, 5}, 13000, 4000, 8000);
+
+  EXPECT_LT(this->last_wrong_ms_(), 8000u);
+  // The 13 queries from 8000 ms on all get their own value
+  EXPECT_GE(this->right_values_(), 13);
 }
 
 // When the waveform ends: either the display answers the addt with 0xFE, or it never does and the waveform is dropped
@@ -483,8 +612,8 @@ struct AddtEndCase {
 class CommandPacerBehindAddt : public CommandPacer, public ::testing::WithParamInterface<AddtEndCase> {};
 
 // Queries that waited behind an addt were queued long ago, and the display had nothing to answer meanwhile. When they
-// go out, it still gets its full second. A query taken as lost earlier would put each later value on the next sensor.
-TEST_P(CommandPacerBehindAddt, CommandsGetTheirFullSecond) {
+// go out, their 3 s count from then. A query taken as lost earlier would put each later value on the next sensor.
+TEST_P(CommandPacerBehindAddt, CommandsGetTheirFull3s) {
   this->hold_20_queries_behind_addt_();
   GetParam().end_waveform(this->uart_, this->nextion_);
 
@@ -530,21 +659,23 @@ TEST_F(CommandPacer, UnreadReadyKeepsTheWaveform) {
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", std::string{20} + "vis b0,1"}));
 }
 
-// 16 commands and an addt go out, and the display answers nothing. When the waveform is dropped after 1 s, the
-// commands are not taken as lost right behind it, only after another second.
-TEST_F(CommandPacer, DroppedWaveformStartsANewSecond) {
+// 16 commands and an addt go out, and the display answers nothing. Dropping the waveform after 1 s drops none of the
+// commands: they are taken as lost 3 s after they went out.
+TEST_F(CommandPacer, DroppedWaveformKeepsTheCommands) {
   this->nextion_.set_command_spacing(1);
-  this->send_burst_(1000, 16);
-  set_loop_time(1016);
+  this->send_burst_(1000, 15);
+  this->waveform_.add_value(20);
+  set_loop_time(1015);
   this->nextion_.add_addt_command_to_queue(&this->waveform_);
   this->nextion_.send_command("vis b1,1");
 
-  // The waveform is dropped at 2016 ms. At 3015 ms all 17 commands are still queued. At 3016 ms the 16 that went out
-  // are removed, and "vis b1,1" goes out.
-  this->run_passes_(1017, 3016);
-  EXPECT_EQ(this->nextion_.queue_size(), 17u);
-  set_loop_time(3016);
-  process_pending(this->nextion_);
+  // The waveform is dropped at 2015 ms, and "vis b1,1" goes out as the 16th unanswered command
+  this->run_passes_(1016, 3999);
+  EXPECT_EQ(this->uart_.commands.size(), 17u);
+  EXPECT_EQ(this->nextion_.queue_size(), 16u);
+
+  // From 4000 ms on the 15 of the burst are taken as lost
+  this->run_passes_(3999, 4015);
   EXPECT_EQ(this->nextion_.queue_size(), 1u);
 }
 

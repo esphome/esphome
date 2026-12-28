@@ -1,4 +1,5 @@
 import esphome.codegen as cg
+from esphome.components.logger import request_log_listener
 from esphome.types import ConfigType
 from tests.testing_helpers import ComponentManifestOverride
 
@@ -26,5 +27,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         # The waveform tests need wave_channel_id and max_commands_per_loop
         cg.add_define("USE_NEXTION_MAX_COMMANDS_PER_LOOP")
         cg.add_define("USE_NEXTION_WAVEFORM")
+        # The pacer tests read the warning logged when lost commands are dropped
+        request_log_listener()
 
     manifest.to_code = to_code_testing
