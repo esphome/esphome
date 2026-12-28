@@ -12,7 +12,7 @@ import platform
 import re
 import sys
 import time
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 # Note: Do not import modules from esphome.components here, as this would
 # cause them to be loaded before external components are processed, resulting
@@ -65,6 +65,8 @@ from esphome.ota_image import (
     ESP_IMAGE_HEADER_MAGIC,
     ESP_PARTITION_MAGIC,
     ESP_PARTITION_MAGIC_MD5,
+    SignedOtaSigning,
+    signed_ota_signing,
 )
 from esphome.stacktrace import LogLineProcessor
 from esphome.types import ConfigType
@@ -1255,12 +1257,12 @@ def upload_program(
                 "--factory is only supported on ESP32; other platforms update the "
                 "app image only"
             )
-        for flag in ("bootloader", "partition_table", "file"):
-            if getattr(args, flag):
-                raise EsphomeError(
-                    "--factory uploads the complete image itself and cannot be "
-                    f"combined with --{flag.replace('_', '-')}"
-                )
+        # argparse already refuses --bootloader and --partition-table with it
+        if getattr(args, "file", None) is not None:
+            raise EsphomeError(
+                "--factory uploads the complete image itself and cannot be "
+                "combined with --file"
+            )
     if ota_key and port_type in (PortType.SERIAL, PortType.BOOTSEL):
         _LOGGER.warning(
             "The presented OTA key only applies to network uploads; ignored for %s",
@@ -1285,10 +1287,6 @@ def upload_program(
     # _resolve_network_devices(). Only SERIAL and BOOTSEL are non-OTA upload paths.
     is_partition_table = getattr(args, "partition_table", False)
     is_bootloader = getattr(args, "bootloader", False)
-    if is_partition_table and is_bootloader:
-        raise EsphomeError(
-            "The options --partition-table and --bootloader can't be used together."
-        )
     option_string = "--partition-table" if is_partition_table else "--bootloader"
     if port_type in (PortType.SERIAL, PortType.BOOTSEL) and (
         is_partition_table or is_bootloader
@@ -1423,11 +1421,42 @@ def _raise_missing_bootloader_hint() -> None:
         raise EsphomeError(hint)
 
 
-def _upload_via_native_api(
-    config: ConfigType, network_devices: list[str], args: ArgsProtocol
-) -> tuple[int, str | None]:
-    ota_conf = _esphome_ota_conf(config) or {}
+class _NativeOtaSession(NamedTuple):
+    """The esphome OTA platform's port and credentials, resolved once per upload."""
 
+    port: int
+    password: str | None
+    noise_psk: str | None
+    plaintext_fallback: bool
+    allow_plaintext_upload: bool
+    old_noise_psk: str | None
+
+    def run_ota(
+        self,
+        network_devices: list[str],
+        binary: Path,
+        ota_type: int,
+        flag_name: str | None = None,
+    ) -> tuple[int, str | None]:
+        from esphome import espota2
+
+        return espota2.run_ota(
+            network_devices,
+            self.port,
+            self.password,
+            binary,
+            ota_type,
+            self.noise_psk,
+            plaintext_fallback=self.plaintext_fallback,
+            allow_plaintext_upload=self.allow_plaintext_upload,
+            old_noise_psk=self.old_noise_psk,
+            flag_name=flag_name,
+        )
+
+
+def _native_ota_session(
+    config: ConfigType, ota_conf: ConfigType, args: ArgsProtocol
+) -> _NativeOtaSession:
     from esphome import espota2
     from esphome.components.noise import static_encryption_key
 
@@ -1463,6 +1492,21 @@ def _upload_via_native_api(
         # Remove before 2027.3.0: the api key is tried, falling back to plaintext
         noise_psk = str(api_key)
         plaintext_fallback = True
+    return _NativeOtaSession(
+        remote_port,
+        password,
+        noise_psk,
+        plaintext_fallback,
+        allow_plaintext_upload,
+        old_noise_psk,
+    )
+
+
+def _upload_via_native_api(
+    config: ConfigType, network_devices: list[str], args: ArgsProtocol
+) -> tuple[int, str | None]:
+    ota_conf = _esphome_ota_conf(config) or {}
+    session = _native_ota_session(config, ota_conf, args)
 
     file = getattr(args, "file", None)
     if getattr(args, "partition_table", False):
@@ -1481,19 +1525,7 @@ def _upload_via_native_api(
     else:
         binary = _app_ota_image(args)
 
-    ota_type = _esphome_ota_type(args, binary)
-
-    return espota2.run_ota(
-        network_devices,
-        remote_port,
-        password,
-        binary,
-        ota_type,
-        noise_psk,
-        plaintext_fallback=plaintext_fallback,
-        allow_plaintext_upload=allow_plaintext_upload,
-        old_noise_psk=old_noise_psk,
-    )
+    return session.run_ota(network_devices, binary, _esphome_ota_type(args, binary))
 
 
 def _old_key_notice(config: ConfigType) -> None:
@@ -1551,7 +1583,7 @@ def _esphome_ota_type(args: ArgsProtocol, binary: Path) -> int:
         _validate_partition_table_binary(binary)
         return espota2.OTA_TYPE_UPDATE_PARTITION_TABLE
     if getattr(args, "bootloader", False):
-        _validate_bootloader_binary(binary)
+        _validate_esp_image(binary, "bootloader")
         return espota2.OTA_TYPE_UPDATE_BOOTLOADER
     return espota2.OTA_TYPE_UPDATE_APP
 
@@ -1614,25 +1646,26 @@ def _validate_partition_table_binary(binary: Path) -> None:
         )
 
 
-def _validate_bootloader_binary(binary: Path) -> None:
-    """Validate that ``binary`` looks like an ESP32 bootloader image."""
+def _validate_esp_image(binary: Path, kind: str) -> None:
+    """Validate that ``binary`` looks like an ESP32 ``kind`` image (bootloader or
+    app image), which both start with the image header magic."""
     try:
-        data = binary.read_bytes()
+        with binary.open("rb") as file:
+            magic = file.read(1)
     except OSError as err:
-        raise EsphomeError(f"Cannot read bootloader file '{binary}': {err}") from err
+        raise EsphomeError(f"Cannot read {kind} file '{binary}': {err}") from err
 
-    if not data:
+    if not magic:
         raise EsphomeError(
-            f"Bootloader file '{binary}' is empty. "
-            "This file does not look like an ESP32 bootloader."
+            f"{kind.capitalize()} file '{binary}' is empty. "
+            f"This file does not look like an ESP32 {kind}."
         )
 
-    first_magic = data[0]
-    if first_magic != ESP_IMAGE_HEADER_MAGIC:
+    if magic[0] != ESP_IMAGE_HEADER_MAGIC:
         raise EsphomeError(
-            f"Bootloader file '{binary}' does not start with the expected "
-            f"image header magic 0x{ESP_IMAGE_HEADER_MAGIC:02X} (got 0x{first_magic:02X}). "
-            "This file does not look like an ESP32 bootloader."
+            f"{kind.capitalize()} file '{binary}' does not start with the expected "
+            f"image header magic 0x{ESP_IMAGE_HEADER_MAGIC:02X} (got 0x{magic[0]:02X}). "
+            f"This file does not look like an ESP32 {kind}."
         )
 
 
@@ -1930,11 +1963,6 @@ def command_upload_without_config(args: ArgsProtocol) -> int:
         raise EsphomeError(
             f"Without a configuration, only the {CONF_ESPHOME} OTA platform can be used"
         )
-    if args.partition_table and args.bootloader:
-        raise EsphomeError(
-            "The options --partition-table and --bootloader can't be used together."
-        )
-
     noise_psk = None
     if args.prompt_ota_key or args.env_ota_key is not None:
         noise_psk = _present_ota_key(args.prompt_ota_key, args.env_ota_key)
@@ -1993,38 +2021,20 @@ def command_upload_without_config(args: ArgsProtocol) -> int:
     return exit_code
 
 
-def _validate_app_image(binary: Path) -> None:
-    try:
-        with binary.open("rb") as file:
-            magic = file.read(1)
-    except FileNotFoundError as err:
-        raise EsphomeError(
-            f"--factory needs the app image; compile the firmware first (missing: {binary})"
-        ) from err
-    except OSError as err:
-        raise EsphomeError(f"Cannot read app image '{binary}': {err}") from err
-    if magic != bytes([ESP_IMAGE_HEADER_MAGIC]):
-        raise EsphomeError(
-            f"App image '{binary}' does not look like an ESP32 app image"
-        )
-
-
 def _check_build_signs_the_app(config: ConfigType) -> None:
     """--factory sends the build output, which is unsigned when the app is signed
     outside the build; the device would reject it after the first two steps."""
-    from esphome.components import esp32
-
     remedy = {
-        esp32.SignedOtaSigning.EXTERNAL: (
+        SignedOtaSigning.EXTERNAL: (
             "Send the bootloader and the partition table with --bootloader and "
             "--partition-table, then the signed app with --file."
         ),
-        esp32.SignedOtaSigning.EXTERNAL_MULTI_KEY: (
+        SignedOtaSigning.EXTERNAL_MULTI_KEY: (
             "The device also requires a signed bootloader: sign and 4 KiB-pad the "
             "bootloader and the app, then send the bootloader with --bootloader --file, "
             "the partition table with --partition-table, and the app with --file."
         ),
-    }.get(esp32.signed_ota_signing(config))
+    }.get(signed_ota_signing(config))
     if remedy:
         raise EsphomeError(
             "--factory sends the build's unsigned app image, but this config verifies "
@@ -2038,32 +2048,40 @@ def _upload_factory_image(
     """Upload the bootloader, the partition table and the app image over OTA, in that
     order, waiting for each reboot; later steps stay on the device the first one reached.
     This order keeps the device bootable after every step."""
-    _check_partition_access(_esphome_ota_conf(config) or {}, "--factory")
+    from esphome import espota2
+
+    ota_conf = _esphome_ota_conf(config) or {}
+    _check_partition_access(ota_conf, "--factory")
     _check_build_signs_the_app(config)
     _raise_missing_bootloader_hint()
+    app = _app_ota_image(args)
     # Every image is checked before the first write
-    _validate_bootloader_binary(CORE.bootloader_bin)
+    _validate_esp_image(CORE.bootloader_bin, "bootloader")
     _validate_partition_table_binary(CORE.partition_table_bin)
-    _validate_app_image(_app_ota_image(args))
+    _validate_esp_image(app, "app image")
+    session = _native_ota_session(config, ota_conf, args)
 
     steps = (
-        ("bootloader", {"bootloader": True}),
-        ("partition table", {"partition_table": True}),
-        ("app image", {}),
+        ("bootloader", CORE.bootloader_bin, espota2.OTA_TYPE_UPDATE_BOOTLOADER),
+        (
+            "partition table",
+            CORE.partition_table_bin,
+            espota2.OTA_TYPE_UPDATE_PARTITION_TABLE,
+        ),
+        ("app image", app, espota2.OTA_TYPE_UPDATE_APP),
     )
+
     completed: list[str] = []
     try:
-        for name, overrides in steps:
+        for name, binary, ota_type in steps:
             if completed:
                 _LOGGER.info(
                     "Waiting %d seconds for the device to reboot...",
                     _OTA_REBOOT_WAIT_SECONDS,
                 )
                 time.sleep(_OTA_REBOOT_WAIT_SECONDS)
-            exit_code, resolved = _upload_via_native_api(
-                config,
-                network_devices,
-                argparse.Namespace(**{**vars(args), **overrides}),
+            exit_code, resolved = session.run_ota(
+                network_devices, binary, ota_type, flag_name="--factory"
             )
             if exit_code != 0:
                 return exit_code, None
@@ -2800,21 +2818,22 @@ def parse_args(argv):
         ),
     )
     parser_upload.add_argument(
-        "--partition-table",
-        help="Upload as partition table (OTA).",
-        action="store_true",
-    )
-    parser_upload.add_argument(
         "--prompt-ota-key",
         action="store_true",
         help=ARGUMENT_HELP_PROMPT_OTA_KEY,
     )
-    parser_upload.add_argument(
+    upload_image_type = parser_upload.add_mutually_exclusive_group()
+    upload_image_type.add_argument(
+        "--partition-table",
+        help="Upload as partition table (OTA).",
+        action="store_true",
+    )
+    upload_image_type.add_argument(
         "--bootloader",
         help="Upload as bootloader (OTA).",
         action="store_true",
     )
-    parser_upload.add_argument(
+    upload_image_type.add_argument(
         "--factory",
         help="Upload the complete factory image (bootloader, partition table "
         "and app) over the air. Requires 'allow_partition_access: true' "

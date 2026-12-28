@@ -11,6 +11,8 @@ from __future__ import annotations
 import struct
 
 from esphome.const import (
+    CONF_ADVANCED,
+    CONF_FRAMEWORK,
     PLATFORM_BK72XX,
     PLATFORM_ESP32,
     PLATFORM_ESP8266,
@@ -18,6 +20,8 @@ from esphome.const import (
     PLATFORM_RP2,
     PLATFORM_RTL87XX,
 )
+from esphome.enum import StrEnum
+from esphome.types import ConfigType
 
 # First byte of an ESP32 or ESP8266 app or bootloader image
 ESP_IMAGE_HEADER_MAGIC = 0xE9
@@ -117,3 +121,32 @@ def detect_platform(image: bytes) -> str | None:
     ) or _has_rp2350_block(image):
         return PLATFORM_RP2
     return None
+
+
+# Options under the esp32 component's 'framework: advanced: signed_ota_verification:';
+# the component imports the names so the upload path never loads it
+CONF_SIGNED_OTA_VERIFICATION = "signed_ota_verification"
+CONF_SIGNING_KEY = "signing_key"
+CONF_VERIFICATION_KEYS = "verification_keys"
+
+
+class SignedOtaSigning(StrEnum):
+    """How a config that verifies OTA images has them signed outside the build."""
+
+    EXTERNAL = "external"
+    # verification_keys: the device also verifies a bootloader OTA
+    EXTERNAL_MULTI_KEY = "external_multi_key"
+
+
+def signed_ota_signing(config: ConfigType) -> SignedOtaSigning | None:
+    """Return how OTA images are signed outside the build for a validated config;
+    None when they are not verified or the build signs them."""
+    advanced = (
+        config.get(PLATFORM_ESP32, {}).get(CONF_FRAMEWORK, {}).get(CONF_ADVANCED, {})
+    )
+    signed_ota = advanced.get(CONF_SIGNED_OTA_VERIFICATION)
+    if signed_ota is None or CONF_SIGNING_KEY in signed_ota:
+        return None
+    if CONF_VERIFICATION_KEYS in signed_ota:
+        return SignedOtaSigning.EXTERNAL_MULTI_KEY
+    return SignedOtaSigning.EXTERNAL

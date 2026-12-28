@@ -57,7 +57,6 @@ from esphome.const import (
 from esphome.core import CORE, EsphomeError, HexInt
 from esphome.core.config import BOARD_MAX_LENGTH
 from esphome.coroutine import CoroPriority, coroutine_with_priority
-from esphome.enum import StrEnum
 from esphome.espidf.component import IDFComponent, generate_idf_components
 from esphome.espidf.framework import XTENSA_TARGETS
 import esphome.final_validate as fv
@@ -66,6 +65,11 @@ from esphome.helpers import (
     path_define_flag,
     rmtree,
     write_file_if_changed,
+)
+from esphome.ota_image import (
+    CONF_SIGNED_OTA_VERIFICATION,
+    CONF_SIGNING_KEY,
+    CONF_VERIFICATION_KEYS,
 )
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType
@@ -137,13 +141,10 @@ CONF_MIGRATE_PLAINTEXT = "migrate_plaintext"
 CONF_MINIMUM_CHIP_REVISION = "minimum_chip_revision"
 CONF_NVS_ENCRYPTION = "nvs_encryption"
 CONF_RELEASE = "release"
-CONF_SIGNED_OTA_VERIFICATION = "signed_ota_verification"
-CONF_SIGNING_KEY = "signing_key"
 CONF_SIGNING_SCHEME = "signing_scheme"
 CONF_SRAM1_AS_IRAM = "sram1_as_iram"
 CONF_SUBTYPE = "subtype"
 CONF_VERIFICATION_KEY = "verification_key"
-CONF_VERIFICATION_KEYS = "verification_keys"
 
 ARDUINO_FRAMEWORK_NAME = "framework-arduinoespressif32"
 ARDUINO_FRAMEWORK_PKG = f"pioarduino/{ARDUINO_FRAMEWORK_NAME}"
@@ -932,26 +933,6 @@ async def _reconcile_unused_idf_features() -> None:
     # CONFIG_MBEDTLS_GCM_SUPPORT_NON_AES_CIPHER stays on: with hardware AES its
     # software fallback is also the only path PSA AES-CCM has (xiaomi_ble,
     # bthome_mithermometer).
-
-
-class SignedOtaSigning(StrEnum):
-    """How a config that verifies OTA images has them signed outside the build."""
-
-    EXTERNAL = "external"
-    # verification_keys: the device also verifies a bootloader OTA
-    EXTERNAL_MULTI_KEY = "external_multi_key"
-
-
-def signed_ota_signing(config: ConfigType) -> SignedOtaSigning | None:
-    """Return how OTA images are signed outside the build for a validated config;
-    None when they are not verified or the build signs them."""
-    advanced = config.get(DOMAIN, {}).get(CONF_FRAMEWORK, {}).get(CONF_ADVANCED, {})
-    signed_ota = advanced.get(CONF_SIGNED_OTA_VERIFICATION)
-    if signed_ota is None or CONF_SIGNING_KEY in signed_ota:
-        return None
-    if CONF_VERIFICATION_KEYS in signed_ota:
-        return SignedOtaSigning.EXTERNAL_MULTI_KEY
-    return SignedOtaSigning.EXTERNAL
 
 
 def _effective_task_wdt_timeout_ms(config: ConfigType) -> int:

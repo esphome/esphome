@@ -32,7 +32,7 @@ from esphome.__main__ import (
     _should_subscribe_states,
     _split_network_devices,
     _unresolved_default_error,
-    _validate_bootloader_binary,
+    _validate_esp_image,
     _validate_partition_table_binary,
     _wrap_to_code,
     check_permissions,
@@ -1701,6 +1701,7 @@ RUN_OTA_DEFAULT_KWARGS = {
     "plaintext_fallback": False,
     "allow_plaintext_upload": False,
     "old_noise_psk": None,
+    "flag_name": None,
 }
 
 
@@ -3258,25 +3259,49 @@ def test_validate_partition_table_binary_missing_file(tmp_path: Path) -> None:
         _validate_partition_table_binary(tmp_path / "does-not-exist.bin")
 
 
-def test_validate_bootloader_binary_rejects_wrong_magic(tmp_path: Path) -> None:
-    data = bytearray(_make_bootloader_bytes())
-    data[0] = 0x00
-    f = tmp_path / "bootloader.bin"
-    f.write_bytes(bytes(data))
-    with pytest.raises(EsphomeError, match="magic"):
-        _validate_bootloader_binary(f)
+@pytest.mark.parametrize(
+    ("kind", "name"), [("bootloader", "Bootloader"), ("app image", "App image")]
+)
+@pytest.mark.parametrize(
+    ("write", "error"),
+    [
+        pytest.param(
+            lambda f: f.write_bytes(b"\x00app"),
+            "{name} file '{path}' does not start with the expected image header "
+            "magic 0xE9 (got 0x00). This file does not look like an ESP32 {kind}.",
+            id="wrong_magic",
+        ),
+        pytest.param(
+            lambda f: f.write_bytes(b""),
+            "{name} file '{path}' is empty. "
+            "This file does not look like an ESP32 {kind}.",
+            id="empty",
+        ),
+        pytest.param(
+            lambda f: None, "Cannot read {kind} file '{path}': ", id="missing"
+        ),
+    ],
+)
+def test_validate_esp_image_rejects(
+    tmp_path: Path,
+    kind: str,
+    name: str,
+    write: Callable[[Path], object],
+    error: str,
+) -> None:
+    """The bootloader and the app image share one check and its messages."""
+    f = tmp_path / "image.bin"
+    write(f)
+    with pytest.raises(EsphomeError) as err:
+        _validate_esp_image(f, kind)
+    assert str(err.value).startswith(error.format(name=name, kind=kind, path=f))
 
 
-def test_validate_bootloader_binary_missing_file(tmp_path: Path) -> None:
-    with pytest.raises(EsphomeError, match="Cannot read bootloader file"):
-        _validate_bootloader_binary(tmp_path / "does-not-exist.bin")
-
-
-def test_validate_bootloader_binary_rejects_empty_file(tmp_path: Path) -> None:
-    f = tmp_path / "bootloader.bin"
-    f.write_bytes(b"")
-    with pytest.raises(EsphomeError, match="is empty"):
-        _validate_bootloader_binary(f)
+@pytest.mark.parametrize("kind", ["bootloader", "app image"])
+def test_validate_esp_image_accepts_an_esp_image(tmp_path: Path, kind: str) -> None:
+    f = tmp_path / "image.bin"
+    f.write_bytes(_make_bootloader_bytes())
+    _validate_esp_image(f, kind)
 
 
 def test_upload_program_ota_partition_table_invalid_file(
@@ -3358,33 +3383,48 @@ def test_upload_program_ota_bootloader_with_file_arg(
     )
 
 
-def test_upload_program_ota_partition_table_and_bootloader_options(
+@pytest.mark.parametrize(
+    ("flags", "error"),
+    [
+        (
+            ["--partition-table", "--bootloader"],
+            "argument --bootloader: not allowed with argument --partition-table",
+        ),
+        (
+            ["--bootloader", "--factory"],
+            "argument --factory: not allowed with argument --bootloader",
+        ),
+        (
+            ["--partition-table", "--factory"],
+            "argument --factory: not allowed with argument --partition-table",
+        ),
+    ],
+    ids=["partition_table_bootloader", "bootloader_factory", "partition_table_factory"],
+)
+@pytest.mark.parametrize(
+    "target",
+    [["device.yaml"], ["--file", "fw.bin", "--device", "1.2.3.4"]],
+    ids=["config", "no_config"],
+)
+def test_upload_refuses_more_than_one_image_type(
+    flags: list[str],
+    error: str,
+    target: list[str],
     mock_run_ota: Mock,
-    mock_get_port_type: Mock,
-    tmp_path: Path,
+    capsys: CaptureFixture[str],
 ) -> None:
-    """--partition-table and --bootloader can't be used together."""
-    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
+    """--partition-table, --bootloader and --factory exclude each other on the
+    command line, before any configuration is read."""
+    from esphome.__main__ import run_esphome
 
-    mock_get_port_type.return_value = "NETWORK"
-
-    config = {
-        CONF_OTA: [
-            {
-                CONF_PLATFORM: CONF_ESPHOME,
-                CONF_PORT: 3232,
-                "allow_partition_access": True,
-            }
-        ]
-    }
-    args = MockArgs(file="partitions.bin", partition_table=True, bootloader=True)
-    devices = ["192.168.1.100"]
-
-    with pytest.raises(
-        EsphomeError,
-        match="--partition-table and --bootloader",
+    with (
+        patch("esphome.config.read_config") as read_config,
+        pytest.raises(SystemExit) as exit_info,
     ):
-        upload_program(config, args, devices)
+        run_esphome(["esphome", "upload", *target, *flags])
+    assert exit_info.value.code == 2
+    assert error in capsys.readouterr().err
+    read_config.assert_not_called()
     mock_run_ota.assert_not_called()
 
 
@@ -8686,17 +8726,6 @@ def test_upload_without_config_sends_a_partition_table_or_bootloader(
             "Cannot read firmware file 'missing.bin'",
         ),
         (
-            [
-                "--file",
-                "fw.bin",
-                "--device",
-                "1.2.3.4",
-                "--partition-table",
-                "--bootloader",
-            ],
-            "can't be used together",
-        ),
-        (
             ["--factory", "--file", "fw.bin", "--device", "1.2.3.4"],
             "--factory builds the complete image",
         ),
@@ -8712,7 +8741,6 @@ def test_upload_without_config_sends_a_partition_table_or_bootloader(
         "web-server",
         "file-missing",
         "partition-table-missing",
-        "partition-table-and-bootloader",
         "factory",
     ],
 )
@@ -8872,21 +8900,18 @@ def test_upload_with_config_ignores_the_password_environment(
 
 def _factory_upload(
     tmp_path: Path, results: list[tuple[int, str | None] | BaseException]
-) -> tuple[tuple[int, str | None], list[tuple[bool, bool, list[str]]], list[float]]:
-    """Run upload_program with --factory against a scripted _upload_via_native_api;
-    an exception in the script is raised by that step."""
+) -> tuple[tuple[int, str | None], list[tuple[Path, int, list[str]]], list[float]]:
+    """Run upload_program with --factory against a scripted run_ota; an exception
+    in the script is raised by that step."""
     _write_factory_artifacts(tmp_path)
     sleeps: list[float] = []
     with (
         patch("esphome.__main__.get_port_type", return_value=PortType.NETWORK),
-        patch("esphome.__main__._upload_via_native_api", side_effect=results) as upload,
+        patch("esphome.espota2.run_ota", side_effect=results) as run_ota,
         patch("time.sleep", side_effect=sleeps.append),
     ):
         result = upload_program(FACTORY_OTA_CONFIG, MockArgs(factory=True), ["1.2.3.4"])
-    sent = [
-        (c.args[2].bootloader, c.args[2].partition_table, c.args[1])
-        for c in upload.call_args_list
-    ]
+    sent = [(c.args[3], c.args[4], c.args[0]) for c in run_ota.call_args_list]
     return result, sent, sleeps
 
 
@@ -8926,6 +8951,9 @@ def test_upload_program_factory_sends_each_image_through_run_ota(
     ):
         result = upload_program(config, MockArgs(factory=True), ["1.2.3.4", "5.6.7.8"])
     assert result == (0, "5.6.7.8")
+    assert [c.kwargs["flag_name"] for c in mock_run_ota.call_args_list] == [
+        "--factory"
+    ] * 3
     assert [
         (c.args[0], c.args[1], c.args[3], c.args[4])
         for c in mock_run_ota.call_args_list
@@ -8995,21 +9023,21 @@ def test_upload_program_factory_warns_when_a_step_raises(
     ) in caplog.text
 
 
-@pytest.mark.parametrize(
-    "override",
-    [{"bootloader": True}, {"partition_table": True}, {"file": "factory.bin"}],
-)
-def test_upload_program_factory_rejects_single_type_flags(
-    tmp_path: Path, override: dict[str, Any]
-) -> None:
-    """--factory composes all steps itself; the single-type flags and --file
-    would change what the steps upload."""
+def test_upload_program_factory_rejects_file(tmp_path: Path) -> None:
+    """--factory sends the build's images itself; --file would change what a step
+    sends. argparse refuses --bootloader and --partition-table with it."""
     setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
     with (
         patch("esphome.__main__.get_port_type", return_value=PortType.NETWORK),
-        pytest.raises(EsphomeError, match="cannot be combined with"),
+        pytest.raises(
+            EsphomeError,
+            match="--factory uploads the complete image itself and cannot be "
+            "combined with --file",
+        ),
     ):
-        upload_program(FACTORY_OTA_CONFIG, MockArgs(factory=True, **override), ["h"])
+        upload_program(
+            FACTORY_OTA_CONFIG, MockArgs(factory=True, file="factory.bin"), ["h"]
+        )
 
 
 @pytest.mark.parametrize("platform", [PLATFORM_ESP8266, "rp2040", "nrf52"])
@@ -9034,7 +9062,7 @@ def test_upload_program_factory_is_esp32_only(tmp_path: Path, platform: str) -> 
         ),
         pytest.param(
             lambda: Path(CORE.firmware_bin).unlink(),
-            "--factory needs the app image",
+            "Cannot read app image file",
             id="missing_app",
         ),
         pytest.param(
@@ -9076,7 +9104,7 @@ def test_upload_program_factory_reports_an_unreadable_app(
     with (
         patch("esphome.__main__.get_port_type", return_value=PortType.NETWORK),
         patch.object(Path, "open", open_or_fail),
-        pytest.raises(EsphomeError, match="Cannot read app image"),
+        pytest.raises(EsphomeError, match="Cannot read app image file"),
     ):
         upload_program(FACTORY_OTA_CONFIG, MockArgs(factory=True), ["1.2.3.4"])
     mock_run_ota.assert_not_called()
@@ -9138,14 +9166,40 @@ def test_upload_program_factory_resolves_mqtt_devices(tmp_path: Path) -> None:
     with (
         patch("esphome.__main__.get_port_type", return_value="MQTTIP"),
         patch("esphome.__main__._resolve_network_devices", return_value=["10.0.0.5"]),
-        patch(
-            "esphome.__main__._upload_via_native_api", return_value=(0, "10.0.0.5")
-        ) as upload,
+        patch("esphome.espota2.run_ota", return_value=(0, "10.0.0.5")) as run_ota,
         patch("time.sleep"),
     ):
         result = upload_program(FACTORY_OTA_CONFIG, MockArgs(factory=True), ["MQTTIP"])
     assert result == (0, "10.0.0.5")
-    assert [c.args[1] for c in upload.call_args_list] == [["10.0.0.5"]] * 3
+    assert [c.args[0] for c in run_ota.call_args_list] == [["10.0.0.5"]] * 3
+
+
+def test_upload_program_factory_resolves_credentials_once(
+    tmp_path: Path, mock_run_ota: Mock
+) -> None:
+    """The OTA port and key are worked out once and every step sends with them."""
+    from esphome.components import noise
+
+    _write_factory_artifacts(tmp_path)
+    key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+    config = {**FACTORY_OTA_CONFIG, CONF_API: {CONF_ENCRYPTION: {CONF_KEY: key}}}
+    mock_run_ota.return_value = (0, "1.2.3.4")
+    with (
+        patch("esphome.__main__.get_port_type", return_value=PortType.NETWORK),
+        patch.object(
+            noise, "static_encryption_key", wraps=noise.static_encryption_key
+        ) as resolve_key,
+        patch("time.sleep"),
+    ):
+        assert upload_program(config, MockArgs(factory=True), ["1.2.3.4"]) == (
+            0,
+            "1.2.3.4",
+        )
+    resolve_key.assert_called_once()
+    assert [
+        (c.args[1], c.args[5], c.kwargs["plaintext_fallback"])
+        for c in mock_run_ota.call_args_list
+    ] == [(3232, key, True)] * 3
 
 
 def test_run_esphome_warns_for_a_password_another_command_ignores(

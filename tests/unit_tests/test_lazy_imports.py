@@ -376,6 +376,22 @@ def test_yaml_util_does_not_import_heavy_modules() -> None:
     )
 
 
+def test_factory_signing_check_does_not_import_heavy_modules(
+    fixture_path: Path,
+    probe_env: dict[str, str],
+) -> None:
+    """``upload --factory`` checks how the config signs OTA images; that read
+    must not load the esp32 component package or the validation stack.
+    """
+    leaked = _leaked_from_fixture(
+        fixture_path, probe_env, "factory_signing_check_fast_path.py"
+    )
+    assert not leaked, (
+        f"the --factory signing check pulls in heavy modules: {leaked}. "
+        "Keep the signing options and their reader in esphome.ota_image."
+    )
+
+
 def test_upload_command_path_does_not_import_heavy_modules(
     fixture_path: Path,
     probe_env: dict[str, str],
