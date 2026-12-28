@@ -70,6 +70,7 @@ static constexpr uint32_t BOOT_TIMEOUT_MS = 500;
 static constexpr uint32_t BUSY_TIMEOUT_MS = 100;
 static constexpr uint32_t RECONFIGURE_INTERVAL_ID = 0;
 static constexpr uint32_t RECONFIGURE_INTERVAL_MS = 5000;
+static constexpr uint32_t RX_CHECK_TIMEOUT_ID = 1;
 
 // Indexed by LR1110Error
 PROGMEM_STRING_TABLE(LR1110ErrorStrings, "none", "radio not ready", "invalid length", "radio busy", "timeout",
@@ -268,6 +269,8 @@ const LogString *LR1110::check_errors_(bool after_image_calibration) {
 }
 
 void LR1110::resume_() {
+  // A check still waiting belongs to an earlier SET_RX
+  this->cancel_timeout(RX_CHECK_TIMEOUT_ID);
   this->command_(CMD_SET_STANDBY, std::array{STANDBY_RC});
   // Left set, an interrupt would make the next send report a busy radio
   this->clear_irq_(IRQ_ALL);
@@ -275,12 +278,25 @@ void LR1110::resume_() {
     this->write_packet_params_(LR1110_MAX_PACKET_SIZE);
     // No timeout, and keep listening after a packet
     this->command_(CMD_SET_RX, std::array<uint8_t, 3>{0xFF, 0xFF, 0xFF});
-    // A radio that reset by itself lost its configuration and refuses this; no interrupt would tell
-    if ((this->read_irq_() & IRQ_COMMAND_ERROR) != 0)
-      this->command_ok_ = false;
+    if (this->command_ok_) {
+      // The radio stays busy until the TCXO runs, so it is checked later instead of waiting here
+      this->set_timeout(RX_CHECK_TIMEOUT_ID, this->busy_timeout_ms_(), [this]() { this->check_rx_(); });
+      return;
+    }
   } else if (this->mode_ == LR1110Mode::LR1110_MODE_SLEEP) {
     this->command_(CMD_SET_SLEEP, std::array<uint8_t, 5>{SLEEP_KEEP_CONFIGURATION, 0, 0, 0, 0});
   }
+  this->finish_resume_();
+}
+
+void LR1110::check_rx_() {
+  // A radio that reset by itself lost its configuration and refuses SET_RX; no interrupt would tell
+  if ((this->read_irq_() & IRQ_COMMAND_ERROR) != 0)
+    this->command_ok_ = false;
+  this->finish_resume_();
+}
+
+void LR1110::finish_resume_() {
   if (this->command_ok_) {
     // Before the warning clears: a logger callback may send, and schedule a new recovery
     this->asleep_ = this->mode_ == LR1110Mode::LR1110_MODE_SLEEP;
@@ -288,6 +304,9 @@ void LR1110::resume_() {
     this->status_comm_result(true);
     return;
   }
+  // The warning is set exactly while the recovery runs; restarting it would retry sooner than its interval
+  if (this->status_has_warning())
+    return;
   this->status_comm_result(false);
   // Nothing else would bring a node back that only listens
   this->set_interval(RECONFIGURE_INTERVAL_ID, RECONFIGURE_INTERVAL_MS, [this]() {
@@ -340,14 +359,15 @@ void LR1110::read_packet_() {
   const uint8_t length = buffer_status[0];
   // Trigger arguments are only valid during the call, so the packet can stay on the stack
   alignas(4) std::array<uint8_t, LR1110_MAX_PACKET_SIZE> packet;
-  // The start of the packet moves on with every packet received
-  this->query_(CMD_READ_BUFFER, std::array{buffer_status[1], length}, std::span(packet).first(length));
+  // The start of the packet moves on with every packet received. A packet without payload is not read:
+  // the radio may reject a read of no bytes
+  if (length != 0)
+    this->query_(CMD_READ_BUFFER, std::array{buffer_status[1], length}, std::span(packet).first(length));
   this->clear_irq_(IRQ_ALL);
   if (!this->command_ok_) {
     this->resume_();
     return;
   }
-  this->status_clear_warning();
 
   const float rssi = packet_status[0] / -2.0f;
   const float snr = static_cast<int8_t>(packet_status[1]) / 4.0f;
@@ -364,9 +384,12 @@ LR1110Error LR1110::transmit_packet(const uint8_t *data, size_t len) {
     result = LR1110Error::LR1110_ERROR_INVALID_LENGTH;
   } else if (!this->usable_()) {
     result = LR1110Error::LR1110_ERROR_NOT_READY;
-  } else if (!this->asleep_ && this->wait_while_busy_(this->busy_timeout_ms_()) && this->irq_pin_->digital_read()) {
+  } else if (!this->asleep_ && !this->wait_while_busy_(this->busy_timeout_ms_())) {
+    // The commands below are then skipped without waiting again, and the send reports the failure
+    this->command_ok_ = false;
+  } else if (!this->asleep_ && this->irq_pin_->digital_read()) {
     // A received packet waits for loop(), and sending would overwrite it. BUSY first: the radio may still
-    // be lowering the pin after the last clear. If BUSY stays high, the first command reports it.
+    // be lowering the pin after the last clear.
     result = LR1110Error::LR1110_ERROR_BUSY;
   }
   if (result != LR1110Error::LR1110_ERROR_NONE) {

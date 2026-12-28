@@ -98,6 +98,10 @@ class LR1110 final : public Component,
   void write_packet_params_(uint8_t length);
   // Brings the radio into mode_, or starts the recovery if a command fails
   void resume_();
+  // Reads whether the radio refused the last SET_RX, once it is ready
+  void check_rx_();
+  // Clears the warning if the radio is in mode_, otherwise starts the recovery unless it already runs
+  void finish_resume_();
   // Reads the interrupts and handles them: delivers an intact packet, or restarts after an error
   void service_irq_();
   void read_packet_();

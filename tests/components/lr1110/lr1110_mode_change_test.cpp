@@ -18,6 +18,9 @@ static constexpr uint16_t SET_STANDBY = 0x011C;
 static constexpr uint16_t SET_RX = 0x0209;
 static constexpr uint16_t SET_TX = 0x020A;
 static constexpr uint32_t RECONFIGURE_INTERVAL_MS = 5000;
+// The scheduler starts an interval after a random share of at most half its period
+static constexpr uint32_t MAX_INTERVAL_OFFSET_MS = RECONFIGURE_INTERVAL_MS / 2;
+static constexpr uint32_t BUSY_TIMEOUT_MS = 100;
 static constexpr uint32_t IRQ_TX_DONE = 1UL << 2;
 static constexpr uint32_t IRQ_RX_DONE = 1UL << 3;
 static constexpr uint32_t IRQ_COMMAND_ERROR = 1UL << 22;
@@ -86,6 +89,7 @@ class RadioHardware {
       if (!high) {
         this->configuration_lost = false;
         this->irq = 0;
+        this->resets++;
       }
     };
     this->spi.set_clk(&this->clk);
@@ -104,8 +108,9 @@ class RadioHardware {
     this->radio.set_rx_start(true);
   }
   ~RadioHardware() {
-    // The reconfigure interval (id 0) must not outlive the radio
+    // The reconfigure interval (id 0) and the receive check (id 1) must not outlive the radio
     App.scheduler.cancel_interval(&this->radio, uint32_t{0});
+    App.scheduler.cancel_timeout(&this->radio, uint32_t{1});
     this->radio.spi_teardown();
   }
 
@@ -121,6 +126,11 @@ class RadioHardware {
   uint16_t rejected_query{0};
   // The radio reset by itself and refuses SET_RX until it is configured again
   bool configuration_lost{false};
+  // The radio refuses SET_RX even after it is configured again
+  bool refuse_rx{false};
+  // BUSY goes high at SET_RX, as while the TCXO starts, until the test lowers it
+  bool busy_after_rx{false};
+  uint32_t resets{0};
 
  protected:
   void end_window_() {
@@ -136,6 +146,7 @@ class RadioHardware {
         break;
       case READ_BUFFER:
         EXPECT_EQ(this->window_[2], RX_BUFFER_START);
+        this->read_length_ = this->window_[3];
         this->pending_query_ = opcode;
         break;
       case SET_DIO_IRQ_PARAMS:
@@ -145,10 +156,11 @@ class RadioHardware {
         this->irq &= ~be32(this->window_, 2);
         break;
       case SET_RX:
-        if (this->configuration_lost) {
+        if (this->configuration_lost || this->refuse_rx) {
           this->irq |= IRQ_COMMAND_ERROR;
           break;
         }
+        this->busy.level = this->busy_after_rx;
         this->last_mode = opcode;
         break;
       case SET_SLEEP:
@@ -167,8 +179,11 @@ class RadioHardware {
     const size_t pos = this->window_.size();
     if (this->answering_ == 0)
       return pos >= 2 && pos < 6 ? static_cast<uint8_t>(this->irq >> (8 * (5 - pos))) : 0;
+    // Like a radio that may reject a read of no bytes
+    const bool rejected =
+        this->answering_ == this->rejected_query || (this->answering_ == READ_BUFFER && this->read_length_ == 0);
     if (pos == 0)
-      return this->answering_ == this->rejected_query ? STAT1_CMD_FAIL : STAT1_CMD_DAT;
+      return rejected ? STAT1_CMD_FAIL : STAT1_CMD_DAT;
     const size_t index = pos - 1;
     switch (this->answering_) {
       case GET_VERSION: {
@@ -192,10 +207,30 @@ class RadioHardware {
   std::vector<uint8_t> window_;
   uint16_t pending_query_{0};
   uint16_t answering_{0};
+  uint8_t read_length_{0};
   bool selected_{false};
   uint8_t bit_{0};
   uint8_t byte_{0};
 };
+
+// Runs the scheduler for this long
+static void run_for(uint32_t ms) {
+  const uint32_t start = millis();
+  while (millis() - start < ms) {
+    delay(10);
+    App.scheduler.call(millis());
+  }
+}
+
+// Runs the scheduler until done() or the time is up; returns done()
+static bool run_until(const std::function<bool()> &done, uint32_t max_ms) {
+  const uint32_t start = millis();
+  while (!done() && millis() - start < max_ms) {
+    delay(10);
+    App.scheduler.call(millis());
+  }
+  return done();
+}
 
 static std::vector<std::vector<uint8_t>> received;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -259,11 +294,28 @@ TEST(LR1110Errors, RefusedReceiveStartsTheRecovery) {
   hw.configuration_lost = true;
   hw.last_mode = 0;
   hw.radio.set_mode_rx();
+  run_for(2 * BUSY_TIMEOUT_MS);
   EXPECT_TRUE(hw.radio.status_has_warning());
-  delay(RECONFIGURE_INTERVAL_MS);
-  App.scheduler.call(millis());
+  run_for(MAX_INTERVAL_OFFSET_MS + 2 * BUSY_TIMEOUT_MS);
   EXPECT_EQ(hw.last_mode, SET_RX);
   EXPECT_FALSE(hw.radio.status_has_warning());
+}
+
+// A radio that keeps refusing SET_RX is configured again once per interval, not sooner
+TEST(LR1110Errors, RefusedReceiveRetriesOncePerInterval) {
+  RadioHardware hw;
+  hw.radio.call();
+  ASSERT_FALSE(hw.radio.is_failed());
+  hw.refuse_rx = true;
+  hw.radio.set_mode_rx();
+  // setup() reset the radio once; the first retry resets it again
+  ASSERT_TRUE(run_until([&hw]() { return hw.resets == 2; }, MAX_INTERVAL_OFFSET_MS + 2 * BUSY_TIMEOUT_MS));
+  // A new interval would start again within its random first share
+  run_for(MAX_INTERVAL_OFFSET_MS + 2 * BUSY_TIMEOUT_MS);
+  EXPECT_EQ(hw.resets, 2u);
+  run_for(RECONFIGURE_INTERVAL_MS - MAX_INTERVAL_OFFSET_MS);
+  EXPECT_EQ(hw.resets, 3u);
+  EXPECT_TRUE(hw.radio.status_has_warning());
 }
 
 struct ModeCase {
@@ -320,5 +372,74 @@ INSTANTIATE_TEST_SUITE_P(RxStandbySleep, LR1110ModeAfterReply,
                          ::testing::Values(ModeCase{&LR1110::set_mode_rx, SET_RX},
                                            ModeCase{&LR1110::set_mode_standby, SET_STANDBY},
                                            ModeCase{&LR1110::set_mode_sleep, SET_SLEEP}));
+
+using ReturnToReceive = void (*)(LR1110 &);
+
+static void set_rx(LR1110 &radio) { radio.set_mode_rx(); }
+
+static void send_from_receive(LR1110 &radio) {
+  static constexpr uint8_t DATA[1] = {0x42};
+  EXPECT_EQ(radio.transmit_packet(DATA, sizeof(DATA)), LR1110Error::LR1110_ERROR_NONE);
+}
+
+class LR1110ReceiveCheck : public ::testing::TestWithParam<ReturnToReceive> {};
+
+// SET_RX keeps the radio busy while the TCXO starts; going back to receive does not wait for it
+TEST_P(LR1110ReceiveCheck, DoesNotWaitForTheRadio) {
+  RadioHardware hw;
+  hw.radio.call();
+  ASSERT_FALSE(hw.radio.is_failed());
+  hw.busy_after_rx = true;
+  const uint32_t start = millis();
+  GetParam()(hw.radio);
+  EXPECT_LT(millis() - start, BUSY_TIMEOUT_MS / 2);
+  EXPECT_FALSE(hw.radio.status_has_warning());
+  // The radio is checked once it is ready
+  hw.busy.level = false;
+  run_for(2 * BUSY_TIMEOUT_MS);
+  EXPECT_EQ(hw.last_mode, SET_RX);
+  EXPECT_FALSE(hw.radio.status_has_warning());
+}
+
+INSTANTIATE_TEST_SUITE_P(SetRxAndSend, LR1110ReceiveCheck, ::testing::Values(&set_rx, &send_from_receive));
+
+class LR1110BusyAtSend : public ::testing::TestWithParam<ModeChange> {};
+
+// A send that finds BUSY stuck high waits for it once, not again at its first command
+TEST_P(LR1110BusyAtSend, WaitsOnce) {
+  RadioHardware hw;
+  hw.radio.call();
+  ASSERT_FALSE(hw.radio.is_failed());
+  (hw.radio.*GetParam())();
+  hw.busy.level = true;
+  static constexpr uint8_t DATA[1] = {0x42};
+  const uint32_t start = millis();
+  EXPECT_EQ(hw.radio.transmit_packet(DATA, sizeof(DATA)), LR1110Error::LR1110_ERROR_COMMAND);
+  EXPECT_LT(millis() - start, BUSY_TIMEOUT_MS * 3 / 2);
+  EXPECT_TRUE(hw.radio.status_has_warning());
+}
+
+INSTANTIATE_TEST_SUITE_P(RxStandby, LR1110BusyAtSend,
+                         ::testing::Values(&LR1110::set_mode_rx, &LR1110::set_mode_standby));
+
+class LR1110PacketLength : public ::testing::TestWithParam<std::vector<uint8_t>> {};
+
+// Every payload length is delivered; a packet without payload is not read, which a radio may reject
+TEST_P(LR1110PacketLength, DeliversThePacket) {
+  received.clear();
+  RadioHardware hw;
+  hw.radio.set_on_packet(on_packet);
+  hw.radio.call();
+  ASSERT_FALSE(hw.radio.is_failed());
+  hw.packet = GetParam();
+  hw.irq = IRQ_RX_DONE;
+  hw.radio.loop();
+  EXPECT_EQ(received, (std::vector<std::vector<uint8_t>>{hw.packet}));
+  EXPECT_FALSE(hw.radio.status_has_warning());
+}
+
+INSTANTIATE_TEST_SUITE_P(EmptyShortLongest, LR1110PacketLength,
+                         ::testing::Values(std::vector<uint8_t>{}, std::vector<uint8_t>{0x11},
+                                           std::vector<uint8_t>(LR1110_MAX_PACKET_SIZE, 0x5A)));
 
 }  // namespace esphome::lr1110::testing
