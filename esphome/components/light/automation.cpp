@@ -93,7 +93,7 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
     }
     // Halfway between two colors the RGB is dim too, and the call would bring it back to full: hold it at full and
     // fold the dip into the brightness, or with white channels lit by it into the color brightness
-    const float rgb_level = std::max(start.get_red(), std::max(start.get_green(), start.get_blue()));
+    const float rgb_level = std::max({start.get_red(), start.get_green(), start.get_blue()});
     if ((shown_mode & ColorCapability::RGB) && state->is_transitioning() && rgb_level > 0.0f && rgb_level < 1.0f) {
       start.set_red(start.get_red() / rgb_level);
       start.set_green(start.get_green() / rgb_level);
