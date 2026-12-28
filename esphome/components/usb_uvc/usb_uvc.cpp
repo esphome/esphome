@@ -25,8 +25,6 @@ static constexpr uint32_t OPEN_RETRY_MS = 2000;
 static constexpr uint8_t MAX_OPEN_ATTEMPTS = 3;
 static constexpr int NUMBER_OF_URBS = 3;
 static constexpr size_t MAX_LOGGED_FORMATS = 24;
-// A webcam for face recognition is two cameras in one device: color and infrared, in any order
-static constexpr uint8_t MAX_CAMERAS_PER_DEVICE = 4;
 static constexpr uint32_t STATS_INTERVAL_MS = 10000;
 
 // Indexed by uvc_host_stream_format; UVC_VS_FORMAT_DEFAULT and unknown values log as "other"
@@ -102,11 +100,13 @@ void UVCCamera::dump_config() {
 // Driver task: only record the camera; the worker opens the stream
 void UVCCamera::driver_event_cb(const uvc_host_driver_event_data_t *event, void *ctx) {
   auto *self = static_cast<UVCCamera *>(ctx);
-  // One event for each camera in the device; the worker goes through them itself
-  if (event->type != UVC_HOST_DRIVER_EVENT_DEVICE_CONNECTED || event->device_connected.uvc_stream_index != 0)
+  // One event for each camera in the device
+  if (event->type != UVC_HOST_DRIVER_EVENT_DEVICE_CONNECTED ||
+      event->device_connected.uvc_stream_index >= MAX_CAMERAS_PER_DEVICE)
     return;
   const uint8_t address = event->device_connected.dev_addr;
-  self->connected_addresses_[address / 32].fetch_or(1UL << (address % 32));
+  self->connected_cameras_[address / ADDRESSES_PER_WORD].fetch_or(
+      1UL << ((address % ADDRESSES_PER_WORD) * MAX_CAMERAS_PER_DEVICE + event->device_connected.uvc_stream_index));
   xTaskNotifyGive(self->worker_.get_handle());
 }
 
@@ -144,16 +144,18 @@ bool UVCCamera::frame_cb(const uvc_host_frame_t *frame, void *ctx) {
   return false;
 }
 
-uint8_t UVCCamera::take_connected_address_() {
-  for (size_t i = 0; i < this->connected_addresses_.size(); i++) {
-    const uint32_t bits = this->connected_addresses_[i].load();
+bool UVCCamera::take_connected_camera_(uint8_t &address, uint8_t &index) {
+  for (size_t i = 0; i < this->connected_cameras_.size(); i++) {
+    const uint32_t bits = this->connected_cameras_[i].load();
     if (bits == 0)
       continue;
     const uint8_t bit = __builtin_ctz(bits);
-    this->connected_addresses_[i].fetch_and(~(1UL << bit));
-    return i * 32 + bit;
+    this->connected_cameras_[i].fetch_and(~(1UL << bit));
+    address = i * ADDRESSES_PER_WORD + bit / MAX_CAMERAS_PER_DEVICE;
+    index = bit % MAX_CAMERAS_PER_DEVICE;
+    return true;
   }
-  return 0;
+  return false;
 }
 
 void UVCCamera::worker_task(void *param) {
@@ -164,10 +166,10 @@ void UVCCamera::worker_task(void *param) {
       self->state_.store(StreamState::STREAM_STATE_IDLE);
     }
     // The other cameras stay marked while one streams, and are tried when it is gone
-    const bool idle = self->state_.load() == StreamState::STREAM_STATE_IDLE;
-    const uint8_t address = idle ? self->take_connected_address_() : 0;
-    if (address != 0) {
-      for (uint8_t attempt = 1; self->open_stream_(address) && attempt < MAX_OPEN_ATTEMPTS; attempt++)
+    uint8_t address;
+    uint8_t index;
+    if (self->state_.load() == StreamState::STREAM_STATE_IDLE && self->take_connected_camera_(address, index)) {
+      for (uint8_t attempt = 1; self->open_stream_(address, index) && attempt < MAX_OPEN_ATTEMPTS; attempt++)
         vTaskDelay(pdMS_TO_TICKS(OPEN_RETRY_MS));
       continue;
     }
@@ -175,22 +177,22 @@ void UVCCamera::worker_task(void *param) {
   }
 }
 
-bool UVCCamera::log_formats_(uint8_t address, uint8_t index) {
+void UVCCamera::log_formats_(uint8_t address, uint8_t index) {
   size_t size = MAX_LOGGED_FORMATS;
   if (uvc_host_get_frame_list(address, index, reinterpret_cast<uvc_host_frame_info_t(*)[]>(this->formats_), &size) !=
       ESP_OK)
-    return false;
-  ESP_LOGD(TAG, "Camera %u at address %u, formats:", index, address);
+    return;
+  ESP_LOGD(TAG, "No MJPEG %ux%u at %u fps on camera %u at address %u; it offers:", this->width_, this->height_,
+           this->framerate_, index, address);
   for (size_t i = 0; i < size; i++) {
     const auto &f = this->formats_[i];
     ESP_LOGD(TAG, "  %s %ux%u, default %.1f fps", LOG_STR_ARG(FormatStrings::get_log_str(f.format, 0)), f.h_res,
              f.v_res, f.default_interval != 0 ? 10000000.0f / static_cast<float>(f.default_interval) : 0.0f);
   }
-  return true;
 }
 
 // Worker task
-bool UVCCamera::open_stream_(uint8_t address) {
+bool UVCCamera::open_stream_(uint8_t address, uint8_t index) {
   this->disconnected_.store(false);
   uvc_host_stream_config_t config{};
   config.event_cb = &UVCCamera::stream_event_cb;
@@ -199,6 +201,7 @@ bool UVCCamera::open_stream_(uint8_t address) {
   config.usb.dev_addr = address;
   config.usb.vid = this->vid_;
   config.usb.pid = this->pid_;
+  config.usb.uvc_stream_index = index;
   config.vs_format.h_res = this->width_;
   config.vs_format.v_res = this->height_;
   config.vs_format.fps = this->framerate_;
@@ -209,22 +212,16 @@ bool UVCCamera::open_stream_(uint8_t address) {
   config.advanced.number_of_urbs = NUMBER_OF_URBS;
 
   uvc_host_stream_hdl_t stream = nullptr;
-  esp_err_t err = ESP_ERR_NOT_FOUND;
-  uint8_t index = 0;
-  for (; index < MAX_CAMERAS_PER_DEVICE; index++) {
-    if (!this->log_formats_(address, index))
-      break;
-    config.usb.uvc_stream_index = index;
-    err = uvc_host_stream_open(&config, STREAM_OPEN_TIMEOUT_MS, &stream);
-    if (err != ESP_ERR_NOT_FOUND)
-      break;
-  }
+  esp_err_t err = uvc_host_stream_open(&config, STREAM_OPEN_TIMEOUT_MS, &stream);
   // The camera is gone, is not the configured one, or does not have the format
   const bool retry = err != ESP_ERR_NOT_FOUND;
   if (err == ESP_OK) {
     err = uvc_host_stream_start(stream);
     if (err == ESP_OK) {
       this->stream_ = stream;
+      // The other cameras of this device are not tried while it streams; it is unplugged when the stream ends
+      this->connected_cameras_[address / ADDRESSES_PER_WORD].fetch_and(
+          ~(((1UL << MAX_CAMERAS_PER_DEVICE) - 1) << ((address % ADDRESSES_PER_WORD) * MAX_CAMERAS_PER_DEVICE)));
       this->state_.store(StreamState::STREAM_STATE_STREAMING);
       ESP_LOGI(TAG, "Streaming MJPEG %ux%u at %u fps from camera %u at address %u", this->width_, this->height_,
                this->framerate_, index, address);
@@ -232,6 +229,8 @@ bool UVCCamera::open_stream_(uint8_t address) {
       return false;
     }
     uvc_host_stream_close(stream);
+  } else if (!retry) {
+    this->log_formats_(address, index);
   }
   this->open_error_.store(err);
   this->enable_loop_soon_any_context();
