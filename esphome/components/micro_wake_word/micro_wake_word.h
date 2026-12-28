@@ -187,6 +187,9 @@ class MicroWakeWord final : public Component
   microphone::MicrophoneSource *playback_source_{};
   WakeWordModel *playback_target_{};
   WakeWordModel *playback_model_{};
+  static constexpr size_t PLAYBACK_QUEUE_LENGTH = 8;
+  RAMUniquePtr<uint8_t[]> playback_storage_;
+  StaticQueue_t playback_queue_buffer_;
   QueueHandle_t playback_queue_{};
   FrontendState playback_frontend_{};
   // Only the reference microphone callback writes the partial block.

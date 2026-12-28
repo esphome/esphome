@@ -128,7 +128,13 @@ void MicroWakeWord::setup() {
 
 #ifdef USE_MICRO_WAKE_WORD_PLAYBACK
   if (this->playback_source_ != nullptr) {
-    this->playback_queue_ = xQueueCreate(8, sizeof(PlaybackBlock));
+    // Tasks fill and drain the queue, so its storage can be in PSRAM.
+    this->playback_storage_ =
+        RAMAllocator<uint8_t>().make_unique_array_for_overwrite(PLAYBACK_QUEUE_LENGTH * sizeof(PlaybackBlock));
+    if (this->playback_storage_) {
+      this->playback_queue_ = xQueueCreateStatic(PLAYBACK_QUEUE_LENGTH, sizeof(PlaybackBlock),
+                                                 this->playback_storage_.get(), &this->playback_queue_buffer_);
+    }
     if (this->playback_queue_ != nullptr &&
         FrontendPopulateState(&this->frontend_config_, &this->playback_frontend_, 16000)) {
       this->playback_source_->add_data_callback(
@@ -138,6 +144,7 @@ void MicroWakeWord::setup() {
       if (this->playback_queue_ != nullptr)
         vQueueDelete(this->playback_queue_);
       this->playback_queue_ = nullptr;
+      this->playback_storage_.reset();
     }
   }
 #endif
