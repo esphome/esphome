@@ -37,6 +37,11 @@ static const char *raw_command_name(const char *command, const char *name) {
 static constexpr uint8_t COMMAND_DELIMITER[3] = {0xFF, 0xFF, 0xFF};
 static constexpr size_t DELIMITER_SIZE = sizeof(COMMAND_DELIMITER);
 
+#ifdef USE_NEXTION_WAVEFORM
+// The most values one addt can announce
+static constexpr size_t MAX_ADDT_VALUES = 255;
+#endif  // USE_NEXTION_WAVEFORM
+
 #if defined(USE_NEXTION_COMMAND_SPACING) && defined(USE_NEXTION_WAVEFORM)
 // The 0xFE for an addt is taken as lost once the addt went out this long ago and the display has answered nothing for
 // this long. A page build keeps an NSPanel's display silent for about 300 ms.
@@ -1449,11 +1454,14 @@ void Nextion::add_addt_command_to_queue(NextionComponentBase *component) {
     return;
 
 #ifdef USE_NEXTION_COMMAND_SPACING
-  // An entry that still waits takes the new values along. A second one would send an addt for no values.
+  // Entries that still wait take the new values along, up to 255 each. Another one would send an addt for no values.
+  size_t waiting = 0;
   for (auto *nb : this->waveform_queue_) {
     if (nb->component == component && nb->queue_time == 0)
-      return;
+      waiting++;
   }
+  if (waiting * MAX_ADDT_VALUES >= component->get_wave_buffer_size())
+    return;
 #endif  // USE_NEXTION_COMMAND_SPACING
 
   RAMAllocator<nextion::NextionQueue> allocator;
@@ -1492,7 +1500,7 @@ void Nextion::check_pending_waveform_() {
 
   auto *nb = this->waveform_queue_.front();
   auto *component = nb->component;
-  const uint8_t buffer_to_send = std::min<size_t>(component->get_wave_buffer_size(), 255);
+  const uint8_t buffer_to_send = std::min(component->get_wave_buffer_size(), MAX_ADDT_VALUES);
 
   char command[24];  // "addt " + uint8 + "," + uint8 + "," + uint8 + null = max 17 chars
   buf_append_printf(command, sizeof(command), 0, "addt %u,%u,%u", component->get_component_id(),
