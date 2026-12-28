@@ -69,7 +69,7 @@ TEST(GreeFeatureSwitch, DisabledRestoreSetupUsesParentStateWithoutTransmit) {
   }
 }
 
-TEST(GreeFeatureSwitch, LegacySetupRestoresAllSwitchesInOneTransmission) {
+TEST(GreeFeatureSwitch, RestoredSwitchesAreSentWithTheNextFrameNotAtBoot) {
   CapturingTransmitter transmitter;
   GreeClimate device;
   FeatureSwitch<GREE_FEATURE_TURBO> turbo;
@@ -78,16 +78,29 @@ TEST(GreeFeatureSwitch, LegacySetupRestoresAllSwitchesInOneTransmission) {
   FeatureSwitch<GREE_FEATURE_LIGHT> light;
   light.set_restore_mode(switch_::SWITCH_RESTORE_DEFAULT_OFF);
   device.register_feature_switch(GREE_FEATURE_LIGHT, &light);
+  FeatureSwitch<GREE_FEATURE_XFAN> xfan;
+  xfan.set_inverted(true);
+  xfan.set_restore_mode(switch_::SWITCH_ALWAYS_OFF);
+  device.register_feature_switch(GREE_FEATURE_XFAN, &xfan);
 
   setup_climate(device, GREE_YAN, transmitter);
 
-  EXPECT_EQ(transmitter.send_count, 1U);
+  EXPECT_EQ(transmitter.send_count, 0U);
   EXPECT_TRUE(turbo.state);
   EXPECT_FALSE(light.state);
+  EXPECT_FALSE(xfan.state);
   EXPECT_TRUE(device.get_feature_state(GREE_FEATURE_TURBO));
   EXPECT_FALSE(device.get_feature_state(GREE_FEATURE_LIGHT));
+  EXPECT_TRUE(device.get_feature_state(GREE_FEATURE_XFAN));
+
+  auto call = device.make_call();
+  call.set_mode(climate::CLIMATE_MODE_COOL);
+  call.perform();
+
+  EXPECT_EQ(transmitter.send_count, 1U);
   const GreeState transmitted = transmitter.frame(GREE_YAN);
-  EXPECT_EQ(transmitted[2] & (GREE_MODE_BIT_TURBO | GREE_MODE_BIT_LIGHT), GREE_MODE_BIT_TURBO);
+  EXPECT_EQ(transmitted[2] & (GREE_MODE_BIT_TURBO | GREE_MODE_BIT_LIGHT | GREE_MODE_BIT_XFAN),
+            GREE_MODE_BIT_TURBO | GREE_MODE_BIT_XFAN);
 }
 
 TEST(GreeFeatureSwitch, UnsupportedModelFeatureDoesNotTransmitAndRestoresState) {

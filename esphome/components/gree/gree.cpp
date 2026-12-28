@@ -667,23 +667,17 @@ void GreeClimate::setup() {
     this->set_interval(this->ifeel_interval_s_ * 1000U, [this]() { this->transmit_ifeel_report_(); });
 #endif
 #ifdef USE_GREE_FEATURE_SWITCH
-  // Apply every restored switch, then send one frame. Models that receive feature state have restoring disabled,
-  // so their switches show the current feature bits instead.
-  bool restored = false;
-  for (size_t feature = 0; feature < this->feature_switches_.size(); feature++) {
-    auto *feature_switch = this->feature_switches_[feature];
+  // Nothing is sent at boot; the restored states go out with the next frame. Models that receive feature state have
+  // restoring disabled, so their switches show the current feature bits instead.
+  for (size_t i = 0; i < this->feature_switches_.size(); i++) {
+    auto *feature_switch = this->feature_switches_[i];
     if (feature_switch == nullptr)
       continue;
-    if (auto initial = feature_switch->get_initial_state_with_restore_mode()) {
-      // What control() would hand the switch's apply body
-      assign_bits(this->feature_bits_, gree_feature_bit(static_cast<GreeFeature>(feature)),
-                  *initial != feature_switch->is_inverted());
-      restored = true;
-    }
-    this->publish_feature_state_(static_cast<GreeFeature>(feature));
+    const auto feature = static_cast<GreeFeature>(i);
+    if (auto initial = feature_switch->get_initial_write_state())
+      assign_bits(this->feature_bits_, gree_feature_bit(feature), *initial);
+    this->publish_feature_state_(feature);
   }
-  if (restored)
-    this->transmit_state();
 #endif
 }
 #endif
