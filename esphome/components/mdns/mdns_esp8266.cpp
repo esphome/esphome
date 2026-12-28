@@ -2,6 +2,7 @@
 #if defined(USE_ESP8266) && defined(USE_ARDUINO) && defined(USE_MDNS)
 
 #include <ESP8266mDNS.h>
+#include <LwipIntf.h>
 #include "esphome/components/network/ip_address.h"
 #include "esphome/components/network/util.h"
 #include "esphome/core/application.h"
@@ -114,10 +115,11 @@ void MDNSComponent::setup() {
 #endif
   this->setup_buffers_and_register_(register_esp8266);
 #ifdef USE_MDNS_WIFI_LISTENER
-  // LEAmDNS's own LwipIntf::statusChangeCB drives _restart() on netif changes; we just
-  // arm the window around the initial probe/announce and each reconnect. Unconditional
-  // here is safe: setup_priority::AFTER_CONNECTION guarantees the network is up.
+  // LEAmDNS restarts on every netif status change, the fallback AP coming up included, which brings
+  // no IP state event; open the window on the same event. Unconditional here is safe:
+  // setup_priority::AFTER_CONNECTION guarantees the network is up.
   wifi::global_wifi_component->add_ip_state_callback(bind_method<&MDNSComponent::on_ip_state_>(this));
+  LwipIntf::statusChangeCB([this](netif *) { this->start_polling_window_(); });
   this->start_polling_window_();
 #endif
 }
