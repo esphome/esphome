@@ -93,7 +93,7 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   StaticTask worker_;
   std::shared_ptr<UVCImage> reusable_image_;
   std::shared_ptr<UVCImage> current_image_;
-  /// The frame the callback kept for the main loop. CLOSED while the stream closes, so that no frame is kept then.
+  /// The frame the callback kept for the main loop; closed_marker_() while the stream closes, so none is kept then.
   std::atomic<uvc_host_frame_t *> held_frame_{nullptr};
   uvc_host_stream_hdl_t stream_{nullptr};
   uvc_host_frame_info_t *formats_{nullptr};
