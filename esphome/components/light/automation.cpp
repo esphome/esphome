@@ -87,7 +87,7 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
   if (shown_on) {
     const LightColorValues &settled = state->remote_values;
     const ColorMode shown_mode = start.get_color_mode();
-    const bool fade_at_limit = at_limit(start.get_brightness()) && at_limit(settled.get_brightness());
+    const bool fade_at_limit = wants_on && at_limit(start.get_brightness()) && at_limit(settled.get_brightness());
     // Halfway between two color temperatures both channels are dim: fold that into the brightness too, or the move
     // holds it and the light never gets back to full. Lit RGB shares the brightness and would drop with it: there the
     // move brings the channels back to full on its way. Not at the limit, where the fade goes on
