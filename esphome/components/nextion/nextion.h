@@ -1582,6 +1582,8 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   /// display sends no data at all (disconnected or asleep), which would otherwise grow the queue
   /// without bound.
   void purge_stale_queue_entries_();
+  /// Marks the display set up once the setup commands are sent and no queue entry waits for an answer
+  void finish_setup_if_answered_();
   uint16_t touch_sleep_timeout_ = 0;
   uint8_t wake_up_page_ = 255;
 #ifdef USE_NEXTION_CONF_START_UP_PAGE
