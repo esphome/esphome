@@ -1,0 +1,38 @@
+wifi:
+  ssid: MySSID
+  password: password1
+
+http_request:
+
+tflite_http_runtime:
+  - id: downloaded_model
+    url: https://example.com/model.tflite
+    file: $component_dir/model.tflite
+    on_result:
+      - lambda: 'ESP_LOGD("test", "%zu outputs", id(downloaded_model).output_count());'
+  - id: second_model
+    url: https://github.com/user/repo/blob/main/model.tflite
+    file: $component_dir/model.tflite
+    tensor_arena_size: 32KB
+
+button:
+  - platform: template
+    name: Run a downloaded model
+    on_press:
+      - tflite_http_runtime.run:
+          id: downloaded_model
+          data: |-
+            static uint8_t input[16];
+            return {input, sizeof(input)};
+          on_error:
+            - logger.log: failed
+      - lambda: |-
+          struct Zones final : public tflite_http_runtime::ModelListener {
+            std::span<const uint8_t> get_model_input() override { return this->data; }
+            bool on_model_result() override { return ++this->done < 3; }
+            void on_model_end(bool succeeded) override {}
+            uint8_t data[16]{};
+            int done{0};
+          };
+          static Zones zones;
+          id(second_model).run(&zones);

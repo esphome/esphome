@@ -1,0 +1,4 @@
+packages:
+  tflite_http_runtime: !include common.yaml
+
+psram:
