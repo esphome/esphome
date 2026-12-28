@@ -336,9 +336,14 @@ def validate_jpeg_conversion_options(config: ConfigType) -> ConfigType:
             "which has no color to subsample",
             path=[CONF_JPEG_CHROMA_SUBSAMPLING],
         )
-    if CONF_RGB565_BYTE_ORDER in config and config[CONF_PIXEL_FORMAT] != "RGB565":
+    # The encoder gets RGB565 frames from the sensor, or from the ESP32-S3 converting them
+    encodes_rgb565 = (
+        config[CONF_PIXEL_FORMAT] == "RGB565"
+        or config.get(CONF_FORMAT_CONVERSION) == "YUV422_TO_RGB565"
+    )
+    if CONF_RGB565_BYTE_ORDER in config and not encodes_rgb565:
         raise cv.Invalid(
-            f"'{CONF_RGB565_BYTE_ORDER}' only applies to the RGB565 pixel format",
+            f"'{CONF_RGB565_BYTE_ORDER}' only applies to RGB565 frames",
             path=[CONF_RGB565_BYTE_ORDER],
         )
     return config
