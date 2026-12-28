@@ -10,7 +10,8 @@ from esphome.components.const import (
     CONF_IDLE_FRAMERATE,
 )
 from esphome.components.esp32 import VARIANT_ESP32P4, VARIANT_ESP32S3
-from esphome.const import CONF_NAME, CONF_RESOLUTION
+from esphome.const import CONF_DISABLED, CONF_NAME, CONF_RESOLUTION
+import esphome.final_validate as fv
 from tests.component_tests.types import SetCoreConfigCallable
 from tests.component_tests.usb_host import set_variant
 
@@ -93,3 +94,25 @@ def test_rejects(
     set_variant(set_core_config, VARIANT_ESP32P4)
     with pytest.raises(cv.Invalid):
         usb_uvc.CONFIG_SCHEMA({CONF_NAME: "Camera", key: value})
+
+
+@pytest.mark.parametrize(
+    ("psram_config", "accepted"),
+    [({CONF_DISABLED: False}, True), ({CONF_DISABLED: True}, False)],
+)
+def test_needs_psram_that_is_enabled(
+    set_core_config: SetCoreConfigCallable,
+    psram_config: dict[str, bool],
+    accepted: bool,
+) -> None:
+    set_variant(set_core_config, VARIANT_ESP32P4)
+    config = usb_uvc.CONFIG_SCHEMA({CONF_NAME: "Camera"})
+    token = fv.full_config.set({"psram": psram_config})
+    try:
+        if accepted:
+            usb_uvc.FINAL_VALIDATE_SCHEMA(config)
+        else:
+            with pytest.raises(cv.Invalid, match="psram is disabled"):
+                usb_uvc.FINAL_VALIDATE_SCHEMA(config)
+    finally:
+        fv.full_config.reset(token)
