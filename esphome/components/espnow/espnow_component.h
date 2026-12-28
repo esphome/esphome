@@ -205,6 +205,7 @@ class ESPNowComponent final : public Component {
   uint8_t own_address_[ESP_NOW_ETH_ALEN]{0};
   // Status + 1 of the packet in flight once it is known, else 0
   std::atomic<uint8_t> send_report_{0};
+  bool send_interrupted_{false};  // disable() ran while current_send_packet_ was in flight
   LockFreeQueue<ESPNowPacket, MAX_ESP_NOW_RECEIVE_QUEUE_SIZE, ESPNOW_HEAP_SLOTS> receive_packet_queue_{};
   // Pool sized to queue capacity (SIZE-1) because LockFreeQueue<T,N> is a ring
   // buffer that holds N-1 elements. This guarantees allocate() returns nullptr
