@@ -9,8 +9,6 @@ ESPHOME_LOG_TAG(TAG, "uart");
 
 // Bits on the line per byte where the framing is not set, as on USB CDC
 static constexpr uint8_t DEFAULT_FRAME_BITS = 10;
-// Keeps the pacing product in 32 bits up to about 10 Mbaud.
-static constexpr uint32_t MAX_PACE_SPAN_MS = 4000;
 // Up to this many characters of 12 bits, the wire time product fits in 32 bits.
 static constexpr size_t MAX_WIRE_TIME_CHARS_32 = UINT32_MAX / (12 * 1000000);
 // Fixed above 19200 baud.
