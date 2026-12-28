@@ -140,6 +140,8 @@ class RadioHardware {
   // SET_TX never reports the end of the send
   bool tx_fails{false};
   uint32_t resets{0};
+  // When the radio last accepted SET_RX
+  uint32_t rx_time{0};
 
  protected:
   void end_window_() {
@@ -172,6 +174,7 @@ class RadioHardware {
         }
         this->busy.level = this->busy_after_rx;
         this->last_mode = opcode;
+        this->rx_time = millis();
         break;
       case SET_SLEEP:
       case SET_STANDBY:
@@ -597,37 +600,61 @@ static void receive_header_error(RadioHardware &hw) {
 
 static void set_rx_again(RadioHardware &hw) { hw.radio.set_mode_rx(); }
 
-// Repeats action() every 20 ms while the scheduler runs, until done() or the time is up; returns done()
-static bool repeat_until(RadioHardware &hw, Action action, const std::function<bool()> &done, uint32_t max_ms) {
+// Repeats action() every gap_ms while the scheduler runs, until done() or the time is up; returns done()
+static bool repeat_until(RadioHardware &hw, Action action, uint32_t gap_ms, const std::function<bool()> &done,
+                         uint32_t max_ms) {
   const uint32_t start = millis();
   while (!done() && millis() - start < max_ms) {
     action(hw);
-    delay(20);
+    delay(gap_ms);
     App.scheduler.call(millis());
   }
   return done();
 }
 
-class LR1110CallsAfterRecovery : public ::testing::TestWithParam<Action> {};
+struct CallsAfterRecoveryCase {
+  Action action;
+  // How long BUSY stays high after each SET_RX, so that the next call waits for it
+  uint32_t tcxo_ms;
+  uint32_t gap_ms;
+  uint32_t clear_within_ms;
+};
+
+class LR1110CallsAfterRecovery : public ::testing::TestWithParam<CallsAfterRecoveryCase> {};
 
 // Calls that each go back to receive, coming faster than the receive check waits, do not put the check off:
 // the warning clears and the working radio is not configured again
 TEST_P(LR1110CallsAfterRecovery, ClearTheWarning) {
+  const CallsAfterRecoveryCase &param = GetParam();
   RadioHardware hw;
+  hw.radio.set_tcxo(0, param.tcxo_ms * 32);
   hw.radio.call();
   ASSERT_FALSE(hw.radio.is_failed());
   fail_send(hw);
   ASSERT_TRUE(hw.radio.status_has_warning());
   // The recovery configured the radio and went back to receive; its check now waits
   ASSERT_TRUE(run_until([&hw]() { return hw.resets == 2; }, MAX_INTERVAL_OFFSET_MS + 2 * BUSY_TIMEOUT_MS));
-  EXPECT_TRUE(repeat_until(hw, GetParam(), [&hw]() { return !hw.radio.status_has_warning(); }, 2 * BUSY_TIMEOUT_MS));
-  repeat_until(hw, GetParam(), []() { return false; }, RECONFIGURE_INTERVAL_MS);
+  hw.busy.on_read = [&hw, tcxo_ms = param.tcxo_ms]() { return millis() - hw.rx_time < tcxo_ms; };
+  EXPECT_TRUE(repeat_until(
+      hw, param.action, param.gap_ms, [&hw]() { return !hw.radio.status_has_warning(); }, param.clear_within_ms));
+  repeat_until(hw, param.action, param.gap_ms, []() { return false; }, RECONFIGURE_INTERVAL_MS);
   EXPECT_EQ(hw.resets, 2u);
   EXPECT_FALSE(hw.radio.status_has_warning());
 }
 
+// With the slowest TCXO each call waits for the SET_RX of the one before, so the check gets few loop turns.
+// It still ends within the time the check allows: BUSY timeout and two TCXO starts, plus a margin.
+static constexpr uint32_t SLOW_TCXO_MS = 500;
+static constexpr uint32_t SLOW_TCXO_CLEAR_MS = 3 * BUSY_TIMEOUT_MS + 2 * SLOW_TCXO_MS;
 INSTANTIATE_TEST_SUITE_P(SendSetRxHeaderError, LR1110CallsAfterRecovery,
-                         ::testing::Values(&send_packet, &set_rx_again, &receive_header_error));
+                         ::testing::Values(CallsAfterRecoveryCase{&send_packet, 0, 20, 2 * BUSY_TIMEOUT_MS},
+                                           CallsAfterRecoveryCase{&set_rx_again, 0, 20, 2 * BUSY_TIMEOUT_MS},
+                                           CallsAfterRecoveryCase{&receive_header_error, 0, 20, 2 * BUSY_TIMEOUT_MS},
+                                           CallsAfterRecoveryCase{&send_packet, SLOW_TCXO_MS, 20, SLOW_TCXO_CLEAR_MS},
+                                           CallsAfterRecoveryCase{&send_packet, SLOW_TCXO_MS, 50, SLOW_TCXO_CLEAR_MS},
+                                           CallsAfterRecoveryCase{&set_rx_again, SLOW_TCXO_MS, 20, SLOW_TCXO_CLEAR_MS},
+                                           CallsAfterRecoveryCase{&set_rx_again, SLOW_TCXO_MS, 50,
+                                                                  SLOW_TCXO_CLEAR_MS}));
 
 class LR1110SleepFromLog : public ::testing::TestWithParam<uint32_t> {};
 

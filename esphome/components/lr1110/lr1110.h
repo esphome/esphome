@@ -119,6 +119,8 @@ class LR1110 final : public Component,
   uint32_t transmit_timeout_steps_{0};
   uint16_t preamble_size_{8};
   uint16_t firmware_version_{0};
+  // The low bits of millis() when the waiting receive check was scheduled; it spans less than 2 s
+  uint16_t rx_check_start_{0};
   std::array<uint8_t, 4> modulation_{};
   std::array<uint8_t, 8> rf_switch_{};
   uint8_t hardware_version_{0};
@@ -131,8 +133,8 @@ class LR1110 final : public Component,
   bool rx_boosted_gain_{false};
   bool command_ok_{true};
   bool asleep_{false};
-  // Tries left to the waiting receive check, 0 when none waits; the scheduler cannot say whether a timeout waits
-  uint8_t rx_check_tries_{0};
+  // Whether a receive check waits; the scheduler cannot say whether a timeout waits
+  bool rx_check_waiting_{false};
 };
 
 }  // namespace esphome::lr1110

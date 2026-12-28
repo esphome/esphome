@@ -283,9 +283,9 @@ void LR1110::resume_() {
       // The radio stays busy until the TCXO runs, so it is checked later instead of waiting here. A check that
       // already waits reads the flags of this SET_RX too, as they were cleared above; restarting it would let
       // calls that keep coming put it off for good.
-      if (this->rx_check_tries_ == 0) {
-        // Enough tries to cover the TCXO start of one newer SET_RX
-        this->rx_check_tries_ = std::min<uint32_t>(this->tcxo_delay_steps_ / 32 / RX_CHECK_RETRY_MS + 2, UINT8_MAX);
+      if (!this->rx_check_waiting_) {
+        this->rx_check_waiting_ = true;
+        this->rx_check_start_ = millis();
         this->schedule_rx_check_(this->busy_timeout_ms_());
       }
       return;
@@ -295,7 +295,7 @@ void LR1110::resume_() {
   }
   // A check still waiting would wake a sleeping radio, and the result below already covers it
   this->cancel_timeout(RX_CHECK_TIMEOUT_ID);
-  this->rx_check_tries_ = 0;
+  this->rx_check_waiting_ = false;
   this->finish_resume_();
 }
 
@@ -304,13 +304,16 @@ void LR1110::schedule_rx_check_(uint32_t delay_ms) {
 }
 
 void LR1110::check_rx_() {
-  // A newer SET_RX may still be starting the TCXO: look again soon instead of blocking the loop. The last try
-  // waits for BUSY as any command does, so a radio that stays busy still starts the recovery.
-  if (--this->rx_check_tries_ != 0 && this->busy_pin_->digital_read()) {
+  // A newer SET_RX may still be starting the TCXO: look again soon instead of blocking the loop, for as long as
+  // that start takes. Limited by time, as calls that each wait for BUSY can make every try a long loop turn.
+  // After that the check waits for BUSY as any command does, so a radio that stays busy still starts the recovery.
+  const uint16_t elapsed = static_cast<uint16_t>(millis()) - this->rx_check_start_;
+  if (elapsed < this->busy_timeout_ms_() + this->tcxo_delay_steps_ / 32 + RX_CHECK_RETRY_MS &&
+      this->busy_pin_->digital_read()) {
     this->schedule_rx_check_(RX_CHECK_RETRY_MS);
     return;
   }
-  this->rx_check_tries_ = 0;
+  this->rx_check_waiting_ = false;
   // A radio that reset by itself lost its configuration and refuses SET_RX; no interrupt would tell
   if ((this->read_irq_() & IRQ_COMMAND_ERROR) != 0)
     this->command_ok_ = false;
