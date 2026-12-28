@@ -178,6 +178,15 @@ TEST_F(CommandPacer, HeldBackCommandIsSentWhenSpacingHasPassed) {
   EXPECT_FALSE(App.scheduler.next_schedule_in(millis()).has_value());
 }
 
+// soft_reset() ignores a held-back send, so rest goes out even within the spacing
+TEST_F(CommandPacer, SoftResetIsNotHeldBack) {
+  this->nextion_.set_command_spacing(100);
+  set_loop_time(millis());
+  this->nextion_.send_command("page 1");
+  this->nextion_.soft_reset();
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"page 1", "rest"}));
+}
+
 class CommandPacerWakeUpChain : public CommandPacer, public ::testing::WithParamInterface<uint16_t> {};
 
 // A command the pacer holds back right when it is queued, such as one from Home Assistant, plans the wake-up itself and

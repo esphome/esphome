@@ -8,7 +8,15 @@ namespace esphome::nextion {
 ESPHOME_LOG_TAG(TAG, "nextion");
 
 // Sleep safe commands
-void Nextion::soft_reset() { this->send_command_("rest"); }
+void Nextion::soft_reset() {
+  if (!this->is_setup())
+    return;
+  // Sent at once, like the setup commands: a held-back rest is not queued, and the display restarts anyway
+  const bool ignore = this->connection_state_.ignore_is_setup_;
+  this->connection_state_.ignore_is_setup_ = true;
+  this->send_command_("rest");
+  this->connection_state_.ignore_is_setup_ = ignore;
+}
 
 void Nextion::set_wake_up_page(uint8_t wake_up_page) {
   this->wake_up_page_ = wake_up_page;
