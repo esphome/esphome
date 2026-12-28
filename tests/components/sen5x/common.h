@@ -16,7 +16,7 @@ namespace esphome::sen5x::testing {
 
 static constexpr uint8_t ADDRESS = 0x69;
 
-// Keeps every write and answers reads with zero words, each followed by its CRC.
+// Keeps every write, fails writes of fail_cmd and answers reads with zero words, each followed by its CRC.
 class SensirionBus final : public i2c::I2CBus {
  public:
   i2c::ErrorCode write_readv(uint8_t address, const uint8_t *data, size_t size, uint8_t *out,
@@ -24,6 +24,8 @@ class SensirionBus final : public i2c::I2CBus {
     EXPECT_EQ(address, ADDRESS);
     if (size >= 2) {
       this->writes.emplace_back(data, data + size);
+      if ((data[0] << 8 | data[1]) == this->fail_cmd)
+        return i2c::ERROR_NOT_ACKNOWLEDGED;
     }
     for (size_t i = 0; i + 3 <= out_size; i += 3) {
       out[i] = 0;
@@ -43,6 +45,7 @@ class SensirionBus final : public i2c::I2CBus {
   }
 
   std::vector<std::vector<uint8_t>> writes;
+  uint16_t fail_cmd{0};  // writes of this command are not acknowledged
 };
 
 // A command followed by its data words, each with its CRC, as the chip expects it on the bus
