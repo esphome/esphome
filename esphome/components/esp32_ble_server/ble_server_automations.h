@@ -6,7 +6,7 @@
 
 #include "esphome/core/automation.h"
 
-#include <optional>
+#include <memory>
 #include <tuple>
 #include <type_traits>
 
@@ -33,21 +33,44 @@ template<typename... Ts> class BLECharacteristicSetValueAction final : public Ac
   BLECharacteristicSetValueAction(BLECharacteristic *characteristic) : parent_(characteristic) {}
   TEMPLATABLE_BYTES(buffer)
   void play(const Ts &...x) override {
-    this->args_.emplace(x...);
-    this->update_();
+    // With the original arguments, as the lambda may change one passed by reference (climate on_control's ClimateCall&)
+    apply_value(this->parent_, this->buffer_, x...);
+    if constexpr (sizeof...(Ts) != 0) {
+      if (!this->buffer_.is_static())
+        this->keep_args_(x...);
+    }
     // The last action to run provides the value for later reads and notifies
     this->parent_->on_read([this](uint16_t id) { this->update_(); });
   }
 
  protected:
+  using Args = std::tuple<std::decay_t<Ts>...>;
+
+  void keep_args_(const Ts &...x) {
+    // Assigning reuses the memory of a string or vector argument
+    if constexpr (std::is_assignable_v<Args &, std::tuple<const Ts &...>>) {
+      if (this->args_ != nullptr) {
+        *this->args_ = std::tuple<const Ts &...>(x...);
+        return;
+      }
+    }
+    this->args_ = std::make_unique<Args>(x...);
+  }
+
   void update_() {
-    // Not const, for triggers passing args by reference (e.g. climate on_control's ClimateCall&). See #17142.
-    std::apply([this](auto &...x) { apply_value(this->parent_, this->buffer_, x...); }, *this->args_);
+    if constexpr (sizeof...(Ts) == 0) {
+      apply_value(this->parent_, this->buffer_);
+    } else if (this->buffer_.is_static()) {
+      this->parent_->set_value(this->buffer_.data(), this->buffer_.size());
+    } else {
+      // Not const, for a lambda that takes a non-const reference. See #17142.
+      std::apply([this](auto &...x) { apply_value(this->parent_, this->buffer_, x...); }, *this->args_);
+    }
   }
 
   BLECharacteristic *parent_;
-  // Arguments of the last run
-  std::optional<std::tuple<std::decay_t<Ts>...>> args_;
+  // Arguments of the last run, only for a lambda
+  std::unique_ptr<Args> args_;
 };
 #endif  // USE_ESP32_BLE_SERVER_SET_VALUE_ACTION
 
