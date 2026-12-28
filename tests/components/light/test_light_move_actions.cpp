@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <functional>
+#include <memory>
 #include <string>
 
 #include "esphome/components/light/automation.h"
@@ -275,6 +276,87 @@ TEST(LightMoveActions, MoveAtItsLimitHoldsATransitionTheOtherWay) {
   finish(state);
   EXPECT_TRUE(state.current_values.is_on());
   EXPECT_GT(brightness(state), 0.9f);
+}
+
+// A fade whose own brightness is already at the limit has nothing for the move to change: it goes on to its target
+struct AtLimitFadeCase {
+  const char *name;
+  std::unique_ptr<LightOutput> (*make_output)();
+  void (*start_fade)(LightState &state, float brightness);
+  bool up;
+  float brightness;
+  float min_brightness;
+};
+
+void start_red_to_blue(LightState &state, float brightness) {
+  state.make_call()
+      .set_state(true)
+      .set_brightness(brightness)
+      .set_rgb(1.0f, 0.0f, 0.0f)
+      .set_transition_length(0)
+      .perform();
+  state.loop();
+  state.make_call().set_rgb(0.0f, 0.0f, 1.0f).set_transition_length(1000).perform();
+}
+
+void start_white_fade_with_lit_rgb(LightState &state, float brightness) {
+  state.make_call()
+      .set_state(true)
+      .set_brightness(brightness)
+      .set_color_brightness(1.0f)
+      .set_rgb(1.0f, 0.0f, 0.0f)
+      .set_cold_white(1.0f)
+      .set_warm_white(0.0f)
+      .set_transition_length(0)
+      .perform();
+  state.loop();
+  state.make_call().set_cold_white(0.0f).set_warm_white(1.0f).set_transition_length(1000).perform();
+}
+
+void start_color_temperature_fade(LightState &state, float brightness) {
+  state.make_call()
+      .set_state(true)
+      .set_brightness(brightness)
+      .set_color_temperature(153.0f)
+      .set_transition_length(0)
+      .perform();
+  state.loop();
+  state.make_call().set_color_temperature(500.0f).set_transition_length(1000).perform();
+}
+
+std::unique_ptr<LightOutput> make_rgb() { return std::make_unique<RgbOutput>(); }
+std::unique_ptr<LightOutput> make_rgb_cwww() {
+  return std::make_unique<ColdWarmWhiteOutput>(ColorMode::RGB_COLD_WARM_WHITE);
+}
+std::unique_ptr<LightOutput> make_ct() { return std::make_unique<ColdWarmWhiteOutput>(ColorMode::COLOR_TEMPERATURE); }
+
+TEST(LightMoveActions, MoveAtItsLimitLeavesAFadeAtThatLimitAlone) {
+  static const AtLimitFadeCase CASES[] = {
+      {"rgb up at 100%", make_rgb, start_red_to_blue, true, 1.0f, 0.01f},
+      {"rgb down at the minimum", make_rgb, start_red_to_blue, false, 0.1f, 0.1f},
+      {"rgb + white up at 100%", make_rgb_cwww, start_white_fade_with_lit_rgb, true, 1.0f, 0.01f},
+      {"rgb + white down at the minimum", make_rgb_cwww, start_white_fade_with_lit_rgb, false, 0.1f, 0.1f},
+      {"color temperature up at 100%", make_ct, start_color_temperature_fade, true, 1.0f, 0.01f},
+      {"color temperature down at the minimum", make_ct, start_color_temperature_fade, false, 0.1f, 0.1f},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    auto output = c.make_output();
+    LightState state(output.get());
+    c.start_fade(state, c.brightness);
+    for (int i = 0; i < 8; i++)
+      delay(40);
+    state.loop();
+    ASSERT_TRUE(state.is_transitioning());
+    const LightColorValues target = state.remote_values;
+    state.clear_called();
+
+    move_brightness(&state, c.up, 1000, c.min_brightness, 1.0f);
+    EXPECT_FALSE(state.called_since_clear());
+    EXPECT_FALSE(state.is_moving());
+    finish(state);
+    EXPECT_TRUE(state.current_values == target);
+  }
 }
 
 TEST(LightMoveActions, RepeatedMoveRestartsFromWhereTheLightIsAtTheNewSpeed) {

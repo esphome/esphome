@@ -104,7 +104,9 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
       state->stop_move();
       return;
     }
-    if (!state->is_transitioning())
+    // Nothing to change, unless a fade leads away from the limit (a color fade at the limit goes on)
+    const float settled = state->remote_values.get_brightness();
+    if (!state->is_transitioning() || (wants_on && (up ? settled >= target : settled <= target)))
       return;
     // Hold a fade the other way where it is, as a move light.stop can end
     target = from;
