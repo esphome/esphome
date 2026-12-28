@@ -84,7 +84,7 @@ class UartSsh final : public Component, public uart::UARTDevice {
   /// Main loop: frees what the task left, after it is done.
   void finish_session_();
   void pump_uart_();
-  void discard_uart_();
+  void discard_uart_(size_t limit = UART_DISCARD_PER_LOOP);
 
   static constexpr size_t READ_CHUNK = 128;
   static constexpr size_t WRITE_CHUNK = 256;

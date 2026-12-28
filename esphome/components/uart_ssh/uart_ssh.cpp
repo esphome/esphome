@@ -657,11 +657,11 @@ void UartSsh::pump_uart_() {
   }
 }
 
-void UartSsh::discard_uart_() {
+void UartSsh::discard_uart_(size_t limit) {
   // With no session open the UART output is nobody's: dropping it lets each session start from nothing, and keeps
   // whatever sends on the UART from waiting on a full buffer.
   uint8_t buf[READ_CHUNK];
-  size_t left = UART_DISCARD_PER_LOOP;
+  size_t left = limit;
   while (left > 0) {
     size_t want = std::min({static_cast<size_t>(this->available()), sizeof(buf), left});
     if (want == 0 || !this->read_array(buf, want)) {
@@ -683,7 +683,8 @@ void UartSsh::loop() {
   }
   bool done = this->task_done_.load(std::memory_order_acquire);
   if (!this->opened_ && this->session_open_.load(std::memory_order_acquire)) {
-    this->discard_uart_();  // What arrived since the last pass of the handshake is not the client's either.
+    // All of it, not one pass's worth: anything left over would reach the client as old output.
+    this->discard_uart_(this->available());
     this->opened_ = true;
     ESP_LOGI(TAG, "Session opened for '%s' in %" PRIu32 "ms", this->user_, this->handshake_ms_);
 #ifdef USE_BINARY_SENSOR
