@@ -61,6 +61,7 @@ from esphome.core import (
     ID,
     CoroPriority,
     Lambda,
+    TimePeriod,
     core_data_accessor,
     coroutine,
     coroutine_with_priority,
@@ -1189,11 +1190,14 @@ SymphonyData, SymphonyBinarySensor, SymphonyTrigger, _, SymphonyDumper = (
 
 
 # Raw
-def validate_raw_alternating(value):
+def validate_raw_alternating(
+    value: list[int | TimePeriod],
+) -> list[int | TimePeriod]:
     assert isinstance(value, list)
     last_negative = None
     for i, val in enumerate(value):
-        this_negative = val < 0
+        micros = val.total_microseconds if isinstance(val, TimePeriod) else val
+        this_negative = micros < 0
         if i != 0 and this_negative == last_negative:
             raise cv.Invalid(
                 f"Values must alternate between being positive and negative, please see index {i - 1} and {i}",
