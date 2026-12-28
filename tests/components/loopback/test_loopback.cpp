@@ -9,9 +9,9 @@
 
 // The test drives the microphone clock one block at a time.
 #define USE_ESP32
-#define portNUM_PROCESSORS 2
-#define tskNO_AFFINITY 0x7FFFFFFF
 // NOLINTBEGIN(readability-identifier-naming) - These stubs must match the FreeRTOS API.
+static constexpr BaseType_t portNUM_PROCESSORS = 2;
+static constexpr BaseType_t tskNO_AFFINITY = 0x7FFFFFFF;
 static TickType_t xTaskGetTickCount() {
   static TickType_t ticks;
   return ticks++;
