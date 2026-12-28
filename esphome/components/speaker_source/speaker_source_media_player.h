@@ -112,7 +112,7 @@ struct PipelineContext {
   size_t playlist_index{0};
   RepeatMode repeat_mode{REPEAT_OFF};
   // Whether the speaker has played audio since it last started
-  std::atomic<bool> speaker_played{false};
+  std::atomic<uint8_t> speaker_played{0};
   uint32_t playlist_delay_ms{0};
 
   // When non-empty, playlist_index indexes into these vectors
