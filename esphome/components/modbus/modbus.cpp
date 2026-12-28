@@ -95,7 +95,7 @@ void ModbusClientHub::expire_waiting_() {
 
 bool Modbus::timeout_() {
   // If the response frame is finished (including interframe delay) - we timeout.
-  // The same silence ends a frame whose function code has no known length (take_rtu_frame).
+  // The same silence ends a frame without a known length that may still grow (take_rtu_frame).
   // The long_rx_buffer_delay accounts for long responses (larger than the UART rx_full_threshold) to avoid timeouts
   // when the buffer is filling the back half of the response. The latch decides, not the current size:
   // parsing a leading frame can shrink the buffer below the threshold while the rest is still streaming.

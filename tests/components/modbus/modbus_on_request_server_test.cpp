@@ -232,6 +232,25 @@ TEST_F(MonitorServer, UnknownFunctionIsSeen) {
   EXPECT_EQ(this->seen_[0].pdu, vec(pdu));
 }
 
+// Back-to-back frames on a shared bus after a request without a known length: the request to another device, its
+// reply and a request to a local device arrive in one read with no quiet line between them, and each is handled.
+TEST_F(MonitorServer, BackToBackFramesAfterUnknownFunctionAreHandled) {
+  RegisterDevice device(0x02);
+  this->hub_.register_device(&device);
+  const uint8_t custom[] = {0x49, 0x01};
+  const uint8_t custom_reply[] = {0x49, 0x02, 0xAA, 0xBB};
+  this->uart_.inject_frame(0x05, custom);
+  this->uart_.inject_frame(0x05, custom_reply);
+  this->receive_(0x02, READ);
+  ASSERT_EQ(this->seen_.size(), 2u);
+  EXPECT_EQ(this->seen_[0].pdu, vec(custom));
+  EXPECT_EQ(this->seen_[1].pdu, vec(READ));
+  ASSERT_EQ(this->paired_.size(), 2u);
+  EXPECT_EQ(this->paired_[0].response, vec(custom_reply));
+  EXPECT_EQ(this->paired_[1].response, vec(LOCAL_READ_REPLY));
+  EXPECT_EQ(this->uart_.written.size(), LOCAL_READ_REPLY_FRAME);
+}
+
 // The reply of another device is reported raw with the request it answers, which holds the start address
 // the reply lacks.
 TEST_F(MonitorServer, PeerResponseIsSeenWithItsRequest) {

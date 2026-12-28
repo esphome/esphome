@@ -124,25 +124,39 @@ enum class Take : uint8_t {
   TAKE_FRAME,
 };
 
+/// Length of the frame at the start of frame whose CRC checks first, from MIN_FRAME_SIZE up to size (at most
+/// MAX_FRAME_SIZE). 0 if none.
+uint16_t find_frame_end_by_crc(const uint8_t *frame, size_t size);
+
 /// Finds the RTU frame at the start of frame. A known length comes from server_frame_length() or
-/// client_frame_length(). A function code without a known length has no field that says where the frame ends, so
-/// it ends where the line goes quiet: NEED_MORE until idle, then the whole buffer is the frame (at most
-/// MAX_FRAME_SIZE). BAD when the CRC fails. *frame_length is set for FRAME.
+/// client_frame_length(). Without one, the frame ends at the first length whose CRC checks, plus one byte when
+/// exactly one 0x00 follows: a CRC that ends in 0x00 checks one byte early, and a 0x00 keeps the CRC at 0. While
+/// the buffer ends in that match or its zeros, more may follow, so it waits for a quiet line (idle) or a full
+/// buffer. BAD when no CRC checks by then, or the CRC fails at the known length. *frame_length is set for FRAME.
 /// Always inlined: with two callers a call still costs more flash than the body.
 ESPHOME_ALWAYS_INLINE inline Take take_rtu_frame(const uint8_t *frame, size_t size, uint16_t length, bool idle,
                                                  uint16_t *frame_length) {
   *frame_length = 0;
   if (size < 2)
     return Take::TAKE_NEED_MORE;
+  const bool waiting = !idle && size < MAX_FRAME_SIZE;
   if (is_function_code_unknown_length(frame[1])) {
-    if (!idle && size < MAX_FRAME_SIZE)
+    length = find_frame_end_by_crc(frame, size);
+    if (length == 0)
+      return waiting ? Take::TAKE_NEED_MORE : Take::TAKE_BAD;
+    size_t end = length;
+    while (end < size && frame[end] == 0x00)
+      end++;
+    if (end == size && waiting)
       return Take::TAKE_NEED_MORE;
-    length = static_cast<uint16_t>(std::min(size, size_t(MAX_FRAME_SIZE)));
-    if (length < MIN_FRAME_SIZE)
-      return Take::TAKE_BAD;
-  } else if (size < length) {
-    return Take::TAKE_NEED_MORE;
+    // Two or more zeros are stray bytes behind the frame: they stay in the buffer and are dropped as garbage.
+    if (end - length == 1 && length < MAX_FRAME_SIZE)
+      length++;
+    *frame_length = length;
+    return Take::TAKE_FRAME;
   }
+  if (size < length)
+    return Take::TAKE_NEED_MORE;
   if (crc16(frame, length) != 0)
     return Take::TAKE_BAD;
   *frame_length = length;
