@@ -69,9 +69,11 @@ void ClimateIR::control(const climate::ClimateCall &call) {
   auto target_temperature = call.get_target_temperature();
   if (target_temperature.has_value())
     this->target_temperature = *target_temperature;
-  auto fan_mode = call.get_fan_mode();
-  if (fan_mode.has_value())
-    this->fan_mode = fan_mode;
+  if (call.has_custom_fan_mode()) {
+    this->set_custom_fan_mode_(call.get_custom_fan_mode());
+  } else if (call.get_fan_mode().has_value()) {
+    this->set_fan_mode_(*call.get_fan_mode());
+  }
   auto swing_mode = call.get_swing_mode();
   if (swing_mode.has_value())
     this->swing_mode = *swing_mode;

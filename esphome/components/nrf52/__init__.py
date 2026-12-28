@@ -250,6 +250,15 @@ def set_framework(config: ConfigType) -> ConfigType:
     minimum = MIN_SDK_NRF_VERSIONS.get(get_nrf52_variant())
     if minimum is not None:
         _check_min_sdk_version(config, minimum)
+    # The PlatformIO build looks the board up by its ESPHome name
+    if (
+        CORE.using_toolchain_platformio
+        and zephyr_data()[KEY_BOARD] != config[CONF_BOARD]
+    ):
+        raise cv.Invalid(
+            f"Board {config[CONF_BOARD]} is not supported by PlatformIO",
+            path=[CONF_TOOLCHAIN],
+        )
     if CONF_VERSION not in config[CONF_FRAMEWORK]:
         if CORE.using_toolchain_platformio:
             default_version = RECOMMENDED_PLATFORMIO_VERSION
@@ -567,6 +576,11 @@ async def to_code(config: ConfigType) -> None:
     variant = get_nrf52_variant()
     cg.add_define("ESPHOME_VARIANT", variant)
     cg.add_build_flag(f"-DUSE_NRF52_VARIANT_{variant}")
+
+    # strftime() and mktime() reload TZ, and the C library's TZ parser links the scanf engine.
+    # ESPHome never sets TZ, so the reload is skipped. See tzset_stubs.cpp.
+    cg.add_build_flag("-Wl,--wrap=_tzset_unlocked")
+
     if variant in VARIANTS_NRF54L:
         # The entropy driver runs on the CRACEN crypto unit, which needs Nordic's PSA crypto
         include_west_project("mbedtls")
