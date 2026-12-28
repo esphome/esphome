@@ -23,9 +23,8 @@ static constexpr uint8_t SLEEP_OUT = 0x11;
 #ifdef USE_MIPI_SPI_POWER_MODE
 static constexpr uint8_t SLEEP_IN = 0x10;
 static constexpr uint8_t DISPLAY_OFF = 0x28;
-static constexpr uint32_t POWER_MODE_TIMER_ID = 0;
 
-enum class PowerMode : uint8_t { POWER_MODE_ON, POWER_MODE_DISPLAY_OFF, POWER_MODE_SLEEP };
+enum class PowerMode : uint8_t { ON, DISPLAY_OFF, SLEEP };
 #endif
 static constexpr uint8_t NORON = 0x13;
 static constexpr uint8_t INVERT_OFF = 0x20;
@@ -120,12 +119,12 @@ class MipiSpi : public display::Display,
 
 #ifdef USE_MIPI_SPI_POWER_MODE
   void set_power_mode(PowerMode mode) {
-    if (this->sleep_wake_delay_ms_ == 0)
+    if (!this->is_ready() || this->sleep_wake_delay_ms_ == 0)
       return;
     this->requested_power_mode_ = mode;
-    if (this->is_ready())
-      this->apply_power_mode_();
+    this->apply_power_mode_();
   }
+  bool is_power_mode(PowerMode mode) const { return !this->power_mode_pending_ && this->power_mode_ == mode; }
 #endif
   void set_reset_pin(GPIOPin *reset_pin) { this->reset_pin_ = reset_pin; }
   SLOT_LIST(GPIOPin, enable_pins_, register_enable_pin, MIPI_SPI_ENABLE_PIN_COUNT)
@@ -202,9 +201,6 @@ class MipiSpi : public display::Display,
     this->reset_params_();
     // Marks init as done, so later commands log at verbose level instead of debug
     this->init_sequence_len_ = 0;
-#ifdef USE_MIPI_SPI_POWER_MODE
-    this->apply_power_mode_();
-#endif
   }
 
   void dump_config() override {
@@ -228,41 +224,41 @@ class MipiSpi : public display::Display,
     if (this->power_mode_pending_ || this->power_mode_ == this->requested_power_mode_)
       return;
 
-    if (this->power_mode_ == PowerMode::POWER_MODE_SLEEP) {
+    if (this->power_mode_ == PowerMode::SLEEP) {
       this->write_command_(SLEEP_OUT);
       this->power_mode_pending_ = true;
-      this->set_timeout(POWER_MODE_TIMER_ID, this->sleep_wake_delay_ms_, [this]() {
+      this->set_timeout("power_mode", this->sleep_wake_delay_ms_, [this]() {
         this->power_mode_pending_ = false;
-        this->power_mode_ = PowerMode::POWER_MODE_DISPLAY_OFF;
+        this->power_mode_ = PowerMode::DISPLAY_OFF;
         this->reset_params_();
         this->apply_power_mode_();
       });
       return;
     }
 
-    if (this->requested_power_mode_ == PowerMode::POWER_MODE_ON) {
+    if (this->requested_power_mode_ == PowerMode::ON) {
       this->write_command_(DISPLAY_ON);
-      this->power_mode_ = PowerMode::POWER_MODE_ON;
+      this->power_mode_ = PowerMode::ON;
       return;
     }
 
-    if (this->power_mode_ == PowerMode::POWER_MODE_ON) {
+    if (this->power_mode_ == PowerMode::ON) {
       this->write_command_(DISPLAY_OFF);
-      this->power_mode_ = PowerMode::POWER_MODE_DISPLAY_OFF;
+      this->power_mode_ = PowerMode::DISPLAY_OFF;
     }
 
-    if (this->requested_power_mode_ == PowerMode::POWER_MODE_SLEEP) {
+    if (this->requested_power_mode_ == PowerMode::SLEEP) {
       this->power_mode_pending_ = true;
-      this->set_timeout(POWER_MODE_TIMER_ID, 10, [this]() {
-        if (this->requested_power_mode_ != PowerMode::POWER_MODE_SLEEP) {
+      this->set_timeout("power_mode", 10, [this]() {
+        if (this->requested_power_mode_ != PowerMode::SLEEP) {
           this->power_mode_pending_ = false;
           this->reset_params_();
           this->apply_power_mode_();
           return;
         }
         this->write_command_(SLEEP_IN);
-        this->power_mode_ = PowerMode::POWER_MODE_SLEEP;
-        this->set_timeout(POWER_MODE_TIMER_ID, this->sleep_wake_delay_ms_, [this]() {
+        this->power_mode_ = PowerMode::SLEEP;
+        this->set_timeout("power_mode", this->sleep_wake_delay_ms_, [this]() {
           this->power_mode_pending_ = false;
           this->apply_power_mode_();
         });
@@ -270,8 +266,8 @@ class MipiSpi : public display::Display,
     }
   }
 
-  PowerMode power_mode_{PowerMode::POWER_MODE_ON};
-  PowerMode requested_power_mode_{PowerMode::POWER_MODE_ON};
+  PowerMode power_mode_{PowerMode::ON};
+  PowerMode requested_power_mode_{PowerMode::ON};
   uint16_t sleep_wake_delay_ms_{0};
   bool power_mode_pending_{false};
 #endif

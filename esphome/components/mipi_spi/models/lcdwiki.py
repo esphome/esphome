@@ -42,7 +42,7 @@ ES3C35P = DriverChip(
     cs_pin=10,
     reset_delay=120,
     no_slpout=True,  # SLPOUT is in the init sequence, the panel needs 120ms after it
-    sleep_wake_delay=120,
+    controller="ST77922",
     requires={"psram"},
     initsequence=(
         (0xF1, 0x00),
