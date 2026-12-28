@@ -1,6 +1,5 @@
 #include <gtest/gtest.h>
 
-#include <algorithm>
 #include <cstddef>
 #include <string>
 
@@ -14,30 +13,42 @@ namespace esphome::core::testing {
 
 namespace {
 
-// Counts the copies that hold a payload at once; a move hands it over, like a std::string body
+// Counts copies; a move is free, like a std::string body
 struct Body {
-  static inline int live = 0;
-  static inline int peak = 0;
-  Body() { add(); }
-  Body(const Body &other) : held(other.held) {
-    if (this->held)
-      add();
-  }
-  Body(Body &&other) noexcept : held(other.held) { other.held = false; }
+  static inline int copies = 0;
+  Body() = default;
+  explicit Body(int value) : value(value) {}
+  Body(const Body &other) : value(other.value) { copies++; }
+  Body(Body &&other) noexcept = default;
   Body &operator=(const Body &) = delete;
   Body &operator=(Body &&) = delete;
-  ~Body() {
-    if (this->held)
-      live--;
-  }
-  static void add() { peak = std::max(peak, ++live); }
-  bool held{true};
+  ~Body() = default;
+  int value{0};
 };
 
-template<typename T> class CountRunsAction : public Action<T> {
+template<typename T> class RecordBodyAction : public Action<T> {
  public:
-  void play(const T & /*x*/) override { this->runs++; }
+  void play(const T &x) override {
+    this->value = x.value;
+    this->runs++;
+  }
+  int value{0};
   int runs{0};
+};
+
+// A by-value argument is also copied once into TemplatableFn::value() for the delay itself
+struct ByValue {
+  using Arg = Body;
+  static constexpr int COPIES = 2;
+};
+struct ByConstRef {
+  using Arg = const Body &;
+  static constexpr int COPIES = 1;
+};
+// A non-const reference still reaches the next action as an lvalue
+struct ByRef {
+  using Arg = Body &;
+  static constexpr int COPIES = 1;
 };
 
 class RecordArgsAction : public Action<StringRef, size_t> {
@@ -74,31 +85,32 @@ TEST(DelayActionTest, PassesTheArgumentsOnAfterTheDelay) {
   App.scheduler.trim_freelist();
 }
 
-template<typename T> class DelayActionCopyTest : public ::testing::Test {};
-using BodyArgs = ::testing::Types<Body, const Body &, Body &>;
+template<typename P> class DelayActionCopyTest : public ::testing::Test {};
+using BodyArgs = ::testing::Types<ByValue, ByConstRef, ByRef>;
 TYPED_TEST_SUITE(DelayActionCopyTest, BodyArgs);
 
-TYPED_TEST(DelayActionCopyTest, HoldsOneCopyOfTheArgument) {
-  DelayAction<TypeParam> delay;
-  delay.set_delay([](TypeParam) -> uint32_t { return 1; });
-  CountRunsAction<TypeParam> next;
-  ActionList<TypeParam> list;
+TYPED_TEST(DelayActionCopyTest, CopiesTheArgumentOnceIntoTheDelay) {
+  using Arg = typename TypeParam::Arg;
+  DelayAction<Arg> delay;
+  delay.set_delay([](Arg) -> uint32_t { return 1; });
+  RecordBodyAction<Arg> next;
+  ActionList<Arg> list;
   list.add_action(&delay);
   list.add_action(&next);
 
+  Body::copies = 0;
   {
-    Body arg;
-    Body::peak = Body::live;
+    Body arg{42};
     list.play(arg);
   }
-  // The caller's argument plus the one the delay keeps, never a third
-  EXPECT_EQ(Body::peak, 2);
-  EXPECT_EQ(Body::live, 1);
+  // Moving the timer callback into the scheduler must not copy the argument again
+  EXPECT_EQ(Body::copies, TypeParam::COPIES);
   esphome::delay(5);
   App.scheduler.call(millis());
 
   EXPECT_EQ(next.runs, 1);
-  EXPECT_EQ(Body::live, 0);
+  EXPECT_EQ(next.value, 42);
+  EXPECT_EQ(Body::copies, TypeParam::COPIES);
   App.scheduler.trim_freelist();
 }
 

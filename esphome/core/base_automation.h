@@ -219,17 +219,16 @@ template<typename... Ts> class DelayAction : public Action<Ts...> {
     // Users should set max_runs on parallel scripts to limit concurrent executions.
     // Issue #10264: This is a workaround for parallel script delays interfering with each other.
 
-    // Evaluated first: value() takes its arguments by value, so its copies are gone before the capture is made.
-    const uint32_t delay = this->delay_.value(x...);
     // Arguments are captured by value, as the original references may be gone when the delay ends. The init-capture
     // drops const, so moving the lambda into the scheduler moves a std::string instead of copying it again. `mutable`
-    // passes the copies of non-const reference args (e.g. std::string&) to play_next_(const Ts&...) as lvalues.
+    // passes copies of non-const reference args (e.g. std::string&) to play_next_(const Ts&...) as lvalues.
     // The timer's key is this action, so the scheduler passes it back and the capture is only the arguments.
     auto f = [... x = x](SchedulerCallback::Key key) mutable {
       reinterpret_cast<DelayAction *>(key.value)->play_next_(x...);  // NOLINT(performance-no-int-to-ptr)
     };
     // The owner is the running script (if any), so the blocking warning can name it; it propagates across
     // chained delays. Read after the delay is evaluated, so it is not held across that call.
+    const uint32_t delay = this->delay_.value(x...);
     App.scheduler.set_timer_common_(/* owner= */ App.get_current_source(), Scheduler::SchedulerItem::TIMEOUT,
                                     Scheduler::NameType::SELF_POINTER, /* key= */ Scheduler::name_key(this), delay,
                                     std::move(f), /* skip_cancel= */ this->num_running_ > 1);
