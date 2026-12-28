@@ -9,9 +9,6 @@
 #include <atomic>
 #include <memory>
 
-#include <freertos/FreeRTOS.h>
-#include <freertos/queue.h>
-
 #include "esphome/components/camera/camera.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
@@ -110,6 +107,8 @@ class UVCCamera final : public camera::Camera {
   uint32_t stats_frames_{0};
   uint32_t stats_bytes_{0};
 #endif
+  /// Never a real frame: the address of the slot itself
+  uvc_host_frame_t *closed_marker_() { return reinterpret_cast<uvc_host_frame_t *>(&this->held_frame_); }
   bool has_requested_image_() const { return this->single_requesters_ != 0 || this->stream_requesters_ != 0; }
 
   /// Takes the camera with the lowest address and index that was not tried yet; false when there is none
@@ -124,7 +123,8 @@ class UVCCamera final : public camera::Camera {
   std::shared_ptr<UVCImage> reusable_image_;
   std::shared_ptr<UVCImage> current_image_;
   camera::CameraListener **listeners_{nullptr};
-  QueueHandle_t frame_queue_{nullptr};
+  /// The frame the callback kept for the main loop. CLOSED while the stream closes, so that no frame is kept then.
+  std::atomic<uvc_host_frame_t *> held_frame_{nullptr};
   uvc_host_stream_hdl_t stream_{nullptr};
   uvc_host_frame_info_t *formats_{nullptr};
   uint32_t idle_update_interval_;
@@ -153,8 +153,8 @@ class UVCCamera final : public camera::Camera {
   std::atomic<uint8_t> single_requesters_{0};
   std::atomic<uint8_t> stream_requesters_{0};
   /// Set by the main loop to ask for one frame, cleared by the frame callback when it keeps one
-  std::atomic<bool> frame_wanted_{false};
-  std::atomic<bool> disconnected_{false};
+  std::atomic<uint8_t> frame_wanted_{0};
+  std::atomic<uint8_t> disconnected_{0};
 };
 
 }  // namespace esphome::usb_uvc

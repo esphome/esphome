@@ -33,11 +33,6 @@ static_assert(UVC_VS_FORMAT_MJPEG == 1 && UVC_VS_FORMAT_NV12 == 5, "FormatString
 
 void UVCCamera::setup() {
   this->reusable_image_ = std::make_shared<UVCImage>();
-  this->frame_queue_ = xQueueCreate(1, sizeof(uvc_host_frame_t *));
-  if (this->frame_queue_ == nullptr) {
-    this->mark_failed(LOG_STR("Failed to create the frame queue"));
-    return;
-  }
   // Used by the worker only; allocated once, so that connects and retries do not use the heap
   this->formats_ = RAMAllocator<uvc_host_frame_info_t>(RAMAllocator<uvc_host_frame_info_t>::ALLOC_EXTERNAL)
                        .allocate(MAX_LOGGED_FORMATS);
@@ -63,10 +58,7 @@ void UVCCamera::setup() {
     ESP_LOGE(TAG, "uvc_host_install failed: %s", esp_err_to_name(err));
     this->mark_failed(LOG_STR("Failed to install the UVC driver"));
     // The worker only waits for a camera, and none will come
-    if (this->worker_.deallocate()) {
-      vQueueDelete(this->frame_queue_);
-      this->frame_queue_ = nullptr;
-    }
+    this->worker_.deallocate();
     return;
   }
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
@@ -117,7 +109,7 @@ void UVCCamera::stream_event_cb(const uvc_host_stream_event_data_t *event, void 
       self->transfer_errors_++;
       break;
     case UVC_HOST_DEVICE_DISCONNECTED:
-      self->disconnected_.store(true);
+      self->disconnected_.store(1);
       App.wake_loop_threadsafe();
       break;
     case UVC_HOST_FRAME_BUFFER_OVERFLOW:
@@ -134,12 +126,13 @@ void UVCCamera::stream_event_cb(const uvc_host_stream_event_data_t *event, void 
 // Driver task: keep a frame only when the main loop asked for one; the others go straight back to the driver
 bool UVCCamera::frame_cb(const uvc_host_frame_t *frame, void *ctx) {
   auto *self = static_cast<UVCCamera *>(ctx);
-  if (!self->frame_wanted_.load() || frame->data_len == 0)
+  if (self->frame_wanted_.load() == 0 || frame->data_len == 0)
     return true;
-  auto *held = const_cast<uvc_host_frame_t *>(frame);
-  if (xQueueSend(self->frame_queue_, &held, 0) != pdTRUE)
+  // Fails while the main loop still has a frame, or once the stream is closing
+  uvc_host_frame_t *empty = nullptr;
+  if (!self->held_frame_.compare_exchange_strong(empty, const_cast<uvc_host_frame_t *>(frame)))
     return true;
-  self->frame_wanted_.store(false);
+  self->frame_wanted_.store(0);
   App.wake_loop_threadsafe();
   return false;
 }
@@ -193,7 +186,8 @@ void UVCCamera::log_formats_(uint8_t address, uint8_t index) {
 
 // Worker task
 bool UVCCamera::open_stream_(uint8_t address, uint8_t index) {
-  this->disconnected_.store(false);
+  this->disconnected_.store(0);
+  this->held_frame_.store(nullptr);
   uvc_host_stream_config_t config{};
   config.event_cb = &UVCCamera::stream_event_cb;
   config.frame_cb = &UVCCamera::frame_cb;
@@ -276,14 +270,15 @@ void UVCCamera::loop() {
   if (this->disconnected_.load()) {
     if (this->current_image_)
       return;
-    // The driver does not close a stream that has a frame out
-    this->frame_wanted_.store(false);
+    // The driver does not close a stream that has a frame out. A frame callback that already saw frame_wanted_ can
+    // still try to keep a frame after this, so the slot stays closed until the next stream opens.
+    this->frame_wanted_.store(0);
     // Asked for but not received: ask again once the camera is back. Streams keep asking by themselves.
     this->single_requesters_ |= this->pending_single_requesters_;
     this->pending_single_requesters_ = 0;
     this->pending_requesters_ = 0;
-    uvc_host_frame_t *frame;
-    if (xQueueReceive(this->frame_queue_, &frame, 0) == pdTRUE)
+    uvc_host_frame_t *frame = this->held_frame_.exchange(this->closed_marker_());
+    if (frame != nullptr)
       uvc_host_frame_return(this->stream_, frame);
     this->state_.store(StreamState::STREAM_STATE_CLOSING);
     xTaskNotifyGive(this->worker_.get_handle());
@@ -291,8 +286,8 @@ void UVCCamera::loop() {
   }
 
   if (!this->current_image_) {
-    uvc_host_frame_t *frame;
-    if (xQueueReceive(this->frame_queue_, &frame, 0) == pdTRUE) {
+    uvc_host_frame_t *frame = this->held_frame_.exchange(nullptr);
+    if (frame != nullptr) {
       this->reusable_image_->set_frame(frame, this->pending_requesters_);
       this->current_image_ = this->reusable_image_;
       this->pending_requesters_ = 0;
@@ -314,7 +309,7 @@ void UVCCamera::loop() {
     this->request_image(camera::IDLE);
   }
 
-  if (this->current_image_ || this->frame_wanted_.load() || uxQueueMessagesWaiting(this->frame_queue_) != 0 ||
+  if (this->current_image_ || this->frame_wanted_.load() != 0 || this->held_frame_.load() != nullptr ||
       !this->has_requested_image_())
     return;
   if (now - this->last_request_ < 1000U / this->framerate_)
@@ -322,7 +317,7 @@ void UVCCamera::loop() {
   this->pending_single_requesters_ = this->single_requesters_.exchange(0);
   this->pending_requesters_ = this->pending_single_requesters_ | this->stream_requesters_.load();
   this->last_request_ = now;
-  this->frame_wanted_.store(true);
+  this->frame_wanted_.store(1);
 }
 
 void UVCCamera::request_image(camera::CameraRequester requester) {
