@@ -100,7 +100,7 @@ DIAL_SCHEMA = cv.Schema(
         cv.Optional(CONF_ALGORITHM, default="radial_profile"): cv.one_of(
             *ALGORITHMS, lower=True
         ),
-        cv.Optional(CONF_SCALE, default=1.0): cv.positive_not_null_float,
+        cv.Optional(CONF_SCALE, default=1.0): cv.float_range(min=1e-38, max=3.4e38),
         cv.Optional(CONF_CROP_X, default=0): cv.int_range(min=0),
         cv.Optional(CONF_CROP_Y, default=0): cv.int_range(min=0),
         cv.Optional(CONF_CROP_W, default=64): cv.positive_not_null_int,
@@ -119,7 +119,7 @@ DIAL_SCHEMA = cv.Schema(
         ),
         cv.Optional(CONF_DEADZONE_DIAMETER, default=0.0): cv.float_range(min=0.0),
         cv.Optional(CONF_AUTO_CONTRAST, default=True): cv.boolean,
-        cv.Optional(CONF_CONTRAST, default=1.0): cv.float_range(min=0.0),
+        cv.Optional(CONF_CONTRAST, default=1.0): cv.float_range(min=0.0, max=3.4e38),
         cv.Optional(CONF_TARGET_COLOR): cv.All(
             cv.hex_int, cv.int_range(min=0, max=0xFFFFFF)
         ),

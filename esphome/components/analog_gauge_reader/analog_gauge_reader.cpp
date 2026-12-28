@@ -17,8 +17,6 @@ namespace esphome::analog_gauge_reader {
 
 ESPHOME_LOG_TAG(TAG, "analog_gauge_reader");
 
-static constexpr float DECIMAL_PRECISION = 10000.0f;  // 4 decimal places (10^4)
-
 void AnalogGaugeReader::setup() {
   this->camera_->add_listener(this);
   // The loop only has work between a request and its frame.
@@ -30,13 +28,10 @@ void AnalogGaugeReader::setup() {
 #ifdef USE_ANALOG_GAUGE_READER_COLOR
   buffers_allocated = buffers_allocated && this->scratch_buffer_ != nullptr;
 #endif
-  if (!buffers_allocated) {
-    this->mark_failed(LOG_STR("Could not allocate the dial buffers"));
-    return;
-  }
-
-  if (!this->detector_.reserve(this->max_crop_w_, this->max_crop_h_)) {
-    this->mark_failed(LOG_STR("Could not allocate the detector buffers"));
+  // mark_failed() without a message: storing one would allocate on an exhausted heap.
+  if (!buffers_allocated || !this->detector_.reserve(this->max_crop_w_, this->max_crop_h_)) {
+    ESP_LOGE(TAG, "Could not allocate the %s buffers", buffers_allocated ? "detector" : "dial");
+    this->mark_failed();
     return;
   }
   // The decoder keeps the decoded frame in PSRAM when it can.
@@ -191,9 +186,7 @@ bool AnalogGaugeReader::process_image_(const uint8_t *data, size_t len) {
     this->readings_.push_back({&dial, val, display_angle, result.confidence});
   }
 
-  // Round away float noise; stacked digits keep the finest dial's resolution.
   float total_value = 0.0f;
-  float precision = DECIMAL_PRECISION;
 #ifdef USE_ANALOG_GAUGE_READER_STACKED_DIGITS
   total_value = combine_stacked_digits(this->readings_.data(), this->readings_.size(), this->order_.data(),
                                        this->phase_.data(), this->digits_.data());
@@ -201,7 +194,9 @@ bool AnalogGaugeReader::process_image_(const uint8_t *data, size_t len) {
     ESP_LOGE(TAG, "Stacked dial values cannot be combined; dropping this frame");
     return false;
   }
-  precision = 1.0f / this->readings_[this->order_[0]].dial->scale;
+  // Round away float noise at the finest dial's resolution.
+  const float precision = 1.0f / this->readings_[this->order_[0]].dial->scale;
+  total_value = roundf(total_value * precision) / precision;
   for (size_t i = 0; i < this->readings_.size(); i++)
     PUBLISH_STATE(this->readings_[i].dial->value_sensor, static_cast<float>(this->digits_[i]));
 #else
@@ -215,7 +210,6 @@ bool AnalogGaugeReader::process_image_(const uint8_t *data, size_t len) {
     PUBLISH_STATE(r.dial->confidence_sensor, r.confidence);
   }
 
-  total_value = roundf(total_value * precision) / precision;
   PUBLISH_STATE(this->value_sensor_, total_value);
   return true;
 }
