@@ -728,4 +728,22 @@ TEST(LightMove, MoveDuringAnAddressableFlashStartsFromWhatTheFlashShows) {
   EXPECT_GT(state.current_values.get_brightness(), 0.9f);
 }
 
+// During a strip flash's fade back, the shown values start from the flash, not from the values before it
+TEST(LightMove, ShownValuesOfAnAddressableFlashFadingBackStartFromTheFlash) {
+  BufferedStrip strip;
+  LightState state(&strip);
+  strip.setup_state(&state);
+  state.set_flash_transition_length(400);
+  turn_on_at(state, 0.2f);
+  state.make_call().set_brightness(1.0f).set_flash_length(1000).perform();
+  const uint32_t start = millis();
+  while (millis() - start < 680) {
+    delay(20);
+    state.loop();
+  }
+  ASSERT_TRUE(state.is_transitioning());
+  ASSERT_GT(strip.drawn(), 0.5f);
+  EXPECT_GT(state.get_shown_values().get_brightness(), 0.5f);
+}
+
 }  // namespace esphome::light::testing

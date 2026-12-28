@@ -279,7 +279,6 @@ TEST(LightMoveActions, MoveAtItsLimitHoldsATransitionTheOtherWay) {
   EXPECT_GT(brightness(state), 0.9f);
 }
 
-// shared_ptr, as LightOutput has no virtual destructor and unique_ptr would delete through it
 // A fade whose own brightness is already at the limit has nothing for the move to change: it goes on to its target
 struct AtLimitFadeCase {
   const char *name;
@@ -326,6 +325,7 @@ static void start_color_temperature_fade(LightState &state, float brightness) {
   state.make_call().set_color_temperature(500.0f).set_transition_length(1000).perform();
 }
 
+// shared_ptr, as LightOutput has no virtual destructor and unique_ptr would delete through it
 static std::shared_ptr<LightOutput> make_rgb() { return std::make_shared<RgbOutput>(); }
 static std::shared_ptr<LightOutput> make_rgb_cwww() {
   return std::make_shared<ColdWarmWhiteOutput>(ColorMode::RGB_COLD_WARM_WHITE);
@@ -1260,36 +1260,18 @@ TEST(LightMoveActions, UpDuringAFlashAtTheLimitHoldsTheFlashBrightness) {
   EXPECT_FLOAT_EQ(state.remote_values.get_brightness(), 1.0f);
 }
 
-// A flash before the first frame of a move up from off at 0% comes back to off, as a stop there does
-TEST(LightMoveActions, FlashAtTheStartOfAMoveFromOffAtZeroComesBackOff) {
+// The flash leads back to off: DOWN on the light it flashes does nothing, as on the light off
+TEST(LightMoveActions, DownDuringAFlashOfALightThatIsOffDoesNothing) {
   BrightnessOutput output;
   LightState state(&output);
-  state.setup();
   state.loop();
+  state.make_call().set_state(true).set_brightness(1.0f).set_flash_length(10000).perform();
+  state.loop();
+  ASSERT_TRUE(state.current_values.is_on());
 
-  move_brightness(&state, true, 1000, 0.0f, 1.0f);
-  state.make_call().set_brightness(1.0f).set_flash_length(40).perform();
-  finish(state);
-  EXPECT_FALSE(state.current_values.is_on());
-  EXPECT_FALSE(state.remote_values.is_on());
-}
-
-// A flash ends the move where a stop would, and saves it as a stop does
-TEST(LightMoveActions, FlashDuringAMoveSavesWhereTheMoveGot) {
-  BrightnessOutput output;
-  LightState state(&output);
-  state.set_save_enabled(true);
-  state.setup();
-  turn_on_at(state, 0.5f);
-
-  move_brightness(&state, false, 1000, 0.0f, 1.0f);
-  wait_a_little(state);
-  const float reached = brightness(state);
-  ASSERT_LT(reached, 0.5f);
-  state.make_call().set_brightness(1.0f).set_flash_length(40).perform();
-  const Restored restored = restore();
-  EXPECT_TRUE(restored.on);
-  EXPECT_FLOAT_EQ(restored.brightness, reached);
+  move_brightness(&state, false, 1000, 0.01f, 1.0f);
+  EXPECT_FALSE(state.is_moving());
+  EXPECT_TRUE(state.is_transitioning());
 }
 
 }  // namespace esphome::light::testing

@@ -19,6 +19,8 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_LIGHT_EFFECTS")
         # Linear moves, LightState::perform_move() and stop_move()
         cg.add_define("USE_LIGHT_MOVE")
+        # A move during a strip flash's fade back
+        cg.add_define("USE_LIGHT_FLASH_TRANSITION_LENGTH")
         # The move tests save and restore the light
         cg.add_define("USE_LIGHT_PREFERENCES")
         # Color modes and transitions, compiled in unless every light is on/off only
