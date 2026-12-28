@@ -188,3 +188,13 @@ def test_a_link_without_a_hub_creates_no_hub(
 
     assert "modbus_tcp_uart::ModbusTcpUart" in main_cpp
     assert "modbus::Modbus" not in main_cpp
+
+
+def test_a_server_link_with_several_connections_can_be_bridged(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    # The link sends each reply to the client that asked, so a bridge to RS485 may serve several clients.
+    main_cpp = generate_main(component_config_path("bridge_several_clients.yaml"))
+
+    assert "uart::UARTBridge" in main_cpp
