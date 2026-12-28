@@ -25,3 +25,11 @@ script:
       - mipi_spi.set_power_mode:
           id: lcd
           mode: "on"
+      # Waking from sleep is deferred by the panel's wake delay, so the mode is
+      # polled until it settles rather than read once.
+      - wait_until:
+          condition:
+            mipi_spi.is_power_mode:
+              id: lcd
+              mode: "on"
+          timeout: 500ms

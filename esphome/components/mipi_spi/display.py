@@ -56,7 +56,7 @@ from esphome.const import (
 from esphome.core import CORE, ID
 from esphome.cpp_generator import MockObjClass, TemplateArguments
 from esphome.final_validate import full_config
-from esphome.types import ConfigType, TemplateArgsType
+from esphome.types import ConfigType
 
 from . import CONF_BUS_MODE, CONF_SPI_16, DOMAIN, models, register_enable_pin
 
@@ -431,14 +431,6 @@ POWER_MODE_SCHEMA = cv.Schema(
     }
 )
 
-POWER_MODE_BUILDER = automation.apply_action_builder(
-    "mipi_spi.set_power_mode",
-    POWER_MODE_SCHEMA,
-    automation.ApplyField(CONF_MODE, "set_power_mode", PowerMode),
-)
-
-POWER_MODE_CHECK = automation.ApplyCall("is_power_mode({})", ((CONF_MODE, PowerMode),))
-
 
 def _register_power_mode_target(config: ConfigType) -> ConfigType:
     # IDs are resolved only after the regular action/condition schemas run.
@@ -447,27 +439,21 @@ def _register_power_mode_target(config: ConfigType) -> ConfigType:
     return config
 
 
-@automation.register_action(
+# Both go through the target-registering schema: reading the mode registers the
+# target just like setting it does, so a config that only ever asks the question
+# still gets the panel support checked.
+POWER_MODE_TARGETED_SCHEMA = cv.All(POWER_MODE_SCHEMA, _register_power_mode_target)
+
+automation.register_apply_action(
     "mipi_spi.set_power_mode",
-    automation.ApplyAction,
-    cv.All(POWER_MODE_SCHEMA, _register_power_mode_target),
-    synchronous=True,
+    POWER_MODE_TARGETED_SCHEMA,
+    automation.ApplyField(CONF_MODE, "set_power_mode", PowerMode),
 )
-async def set_power_mode_to_code(
-    config: ConfigType,
-    action_id: ID,
-    template_arg: cg.TemplateArguments,
-    args: TemplateArgsType,
-) -> cg.MockObj:
-    return await POWER_MODE_BUILDER(config, action_id, template_arg, args)
 
-
-# Reading the mode registers the target just like setting it does, so a config
-# that only ever asks the question still gets the panel support checked.
 automation.register_apply_condition(
     "mipi_spi.is_power_mode",
-    cv.All(POWER_MODE_SCHEMA, _register_power_mode_target),
-    POWER_MODE_CHECK,
+    POWER_MODE_TARGETED_SCHEMA,
+    automation.ApplyCall("is_power_mode({})", ((CONF_MODE, PowerMode),)),
 )
 
 
