@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <memory>
@@ -1031,6 +1032,90 @@ TEST(LightMoveActions, MoveToAnotherLimitIsSavedAtTheStart) {
   move_brightness(&state, true, 1000, 0.0f, 0.9f);
   const Restored restored = restore();
   EXPECT_FLOAT_EQ(restored.brightness, 0.9f);
+}
+
+// ---- The dip of a color fade ----
+
+namespace {
+
+class RgbwOutput : public LightOutput {
+ public:
+  LightTraits get_traits() override {
+    LightTraits traits;
+    traits.set_supported_color_modes({ColorMode::RGB_WHITE});
+    return traits;
+  }
+  void write_state(LightState *state) override {}
+};
+
+// The stronger of the red and blue levels shown
+float shown_color(LightState &state) {
+  float red, green, blue;
+  state.current_values.as_rgb(&red, &green, &blue);
+  return std::max(red, blue);
+}
+
+// Turn the light on red at `brightness` and fade it to blue, stopped halfway
+void halfway_to_blue(LightState &state, float brightness, ColorMode mode) {
+  auto call = state.make_call();
+  call.set_state(true).set_brightness(brightness).set_rgb(1.0f, 0.0f, 0.0f).set_transition_length(0);
+  if (mode == ColorMode::RGB_WHITE)
+    call.set_white(0.0f);
+  call.perform();
+  state.loop();
+  state.make_call().set_rgb(0.0f, 0.0f, 1.0f).set_transition_length(1000).perform();
+  delay(500);
+  state.loop();
+}
+
+}  // namespace
+
+// Each takeover holds its dip in the brightness, not in a color brightness that the next one dims again
+TEST(LightMoveActions, MovesOverRgbwColorFadesDoNotCompoundTheDip) {
+  RgbwOutput output;
+  LightState state(&output);
+  for (int i = 0; i < 5; i++) {
+    halfway_to_blue(state, 1.0f, ColorMode::RGB_WHITE);
+    ASSERT_TRUE(state.is_transitioning());
+    move_brightness(&state, false, 5000, 0.01f, 1.0f);
+    wait_a_little(state);
+    state.stop_move();
+  }
+  state.make_call().set_state(true).set_brightness(1.0f).set_rgb(1.0f, 0.0f, 0.0f).set_transition_length(0).perform();
+  state.loop();
+  EXPECT_FLOAT_EQ(state.current_values.get_color_brightness(), 1.0f);
+  EXPECT_FLOAT_EQ(shown_color(state), 1.0f);
+}
+
+TEST(LightMoveActions, MoveUpOverAnRgbwColorFadeReachesFullColor) {
+  RgbwOutput output;
+  LightState state(&output);
+  halfway_to_blue(state, 0.5f, ColorMode::RGB_WHITE);
+  ASSERT_LT(shown_color(state), 0.4f);
+  move_brightness(&state, true, 200, 0.01f, 1.0f);
+  finish(state);
+  EXPECT_FLOAT_EQ(shown_color(state), 1.0f);
+}
+
+// The dip of an RGB fade near min_brightness is not raised to it: a move down does not brighten the light
+TEST(LightMoveActions, MoveDownOverAnRgbColorFadeNearTheMinimumDoesNotBrighten) {
+  struct Case {
+    float min_brightness, max_brightness, brightness;
+  };
+  for (const Case &c : {Case{0.2f, 0.8f, 0.22f}, Case{0.1f, 1.0f, 0.15f}}) {
+    SCOPED_TRACE(c.brightness);
+    RgbOutput output;
+    LightState state(&output);
+    halfway_to_blue(state, c.brightness, ColorMode::RGB);
+    const float before = shown_color(state);
+    ASSERT_LT(before, c.min_brightness);
+    move_brightness(&state, false, 5000, c.min_brightness, c.max_brightness);
+    state.loop();
+    EXPECT_NEAR(shown_color(state), before, 0.01f);
+    state.stop_move();
+    state.loop();
+    EXPECT_NEAR(shown_color(state), before, 0.01f);
+  }
 }
 
 // ---- Flash ----
