@@ -18,6 +18,9 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
     # command_spacing is configured. Define it here so the C++ unit test build
     # compiles those paths.
     async def to_code_testing(config: ConfigType) -> None:
+        # The display restart tests need start_up_page and wave_channel_id
+        cg.add_define("USE_NEXTION_CONF_START_UP_PAGE")
+        cg.add_define("USE_NEXTION_WAVEFORM")
         cg.add_define("USE_NEXTION_COMMAND_SPACING")
 
     manifest.to_code = to_code_testing

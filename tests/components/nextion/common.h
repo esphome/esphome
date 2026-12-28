@@ -1,0 +1,97 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "esphome/components/nextion/nextion.h"
+#include "esphome/components/uart/uart_component.h"
+#include "esphome/core/application.h"
+
+namespace esphome::nextion::testing {
+
+/// Records each command the component writes, and holds what a test makes the display send until it is read
+class RecordingUART : public uart::UARTComponent {
+ public:
+  void write_array(const uint8_t *data, size_t len) override {
+    for (size_t i = 0; i < len; i++) {
+      if (data[i] != 0xFF) {
+        this->current_ += static_cast<char>(data[i]);
+      } else if (!this->current_.empty()) {
+        // The first of the three 0xFF bytes ends the command
+        this->commands.push_back(this->current_);
+        this->current_.clear();
+      }
+    }
+  }
+  bool peek_byte(uint8_t *data) override {
+    if (this->received_.empty())
+      return false;
+    *data = static_cast<uint8_t>(this->received_[0]);
+    return true;
+  }
+  bool read_array(uint8_t *data, size_t len) override {
+    if (this->received_.size() < len)
+      return false;
+    this->received_.copy(reinterpret_cast<char *>(data), len);
+    this->received_.erase(0, len);
+    return true;
+  }
+  size_t available() override { return this->received_.size(); }
+  uart::UARTFlushResult flush() override { return uart::UARTFlushResult::UART_FLUSH_RESULT_SUCCESS; }
+#if defined(USE_ESP8266) || defined(USE_ESP32)
+  void load_settings(bool dump_config) override {}
+#endif  // defined(USE_ESP8266) || defined(USE_ESP32)
+
+  /// The display sends these bytes and the three 0xFF that end each message
+  void send_from_display(const std::string &message) { this->received_ += message + "\xFF\xFF\xFF"; }
+  /// The display answers a command with success
+  void send_success_answer() { this->send_from_display("\x01"); }
+  /// The display sends 0x88 when it is ready after a start; some pages send it when they open
+  void send_display_ready() { this->send_from_display("\x88"); }
+
+  std::vector<std::string> commands;
+
+ protected:
+  void check_logger_conflict() override {}
+
+  std::string current_;
+  std::string received_;
+};
+
+/// Runs Nextion::loop() at chosen times against a RecordingUART
+class NextionTest : public ::testing::Test {
+ protected:
+  void SetUp() override { this->nextion_.set_uart_parent(&this->uart_); }
+
+  /// One loop pass of the component at the given time
+  void loop_at_(uint32_t now_ms) {
+    LoopBlockingGuard clock{nullptr, nullptr, now_ms};
+    this->nextion_.loop();
+  }
+
+  /// The display connects, reports its start and answers the setup commands, all before 2000 ms
+  void connect_display_() {
+    // The first pass sends "connect", and a pass more than 500 ms later reads the display's answer
+    this->loop_at_(1000);
+    this->uart_.send_from_display("comok 1,0,NX4832T035_011R,52,0,0,0");
+    this->loop_at_(1600);
+
+    // One pass reads the 0x88, the next sends the setup commands
+    this->uart_.send_display_ready();
+    this->loop_at_(1610);
+    this->loop_at_(1620);
+
+    for (size_t i = this->nextion_.queue_size(); i > 0; i--)
+      this->uart_.send_success_answer();
+    this->loop_at_(1630);
+    ASSERT_TRUE(this->nextion_.is_setup());
+    ASSERT_EQ(this->nextion_.queue_size(), 0u);
+  }
+
+  RecordingUART uart_;
+  Nextion nextion_;
+};
+
+}  // namespace esphome::nextion::testing

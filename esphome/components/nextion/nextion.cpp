@@ -343,38 +343,71 @@ void Nextion::print_queue_members_() {
 }
 #endif
 
+void Nextion::send_setup_commands_() {
+  this->connection_state_.ignore_is_setup_ = true;
+  this->connection_state_.sent_setup_commands_ = true;
+  this->send_command_("bkcmd=3");  // Always, returns 0x00 to 0x23 result of serial command.
+  // The display answers it too. Its entry goes ahead of commands that still wait to be sent.
+  NextionQueue *entry = this->make_no_result_entry_("bkcmd");
+  if (entry != nullptr)
+    this->nextion_queue_.push_front(entry);
+
+  if (this->brightness_.has_value()) {
+    this->set_backlight_brightness(this->brightness_.value());
+  }
+
+#ifdef USE_NEXTION_CONF_START_UP_PAGE
+  // Check if a startup page has been set and send the command, only once: a page that sends the startup bytes when it
+  // opens would otherwise be opened again and again
+  if (this->start_up_page_ != 255 && !this->start_up_page_sent_) {
+    this->start_up_page_sent_ = true;
+    this->goto_page(this->start_up_page_);
+  }
+#endif  // USE_NEXTION_CONF_START_UP_PAGE
+
+  if (this->wake_up_page_ != 255) {
+    this->set_wake_up_page(this->wake_up_page_);
+  }
+
+  if (this->touch_sleep_timeout_ != 0) {
+    this->set_touch_sleep_timeout(this->touch_sleep_timeout_);
+  }
+
+  this->set_auto_wake_on_touch(this->connection_state_.auto_wake_on_touch_);
+
+  this->connection_state_.ignore_is_setup_ = false;
+}
+
+void Nextion::handle_display_restart_() {
+  ESP_LOGW(TAG, "Display restarted");
+  // It starts awake, and it will not answer the commands sent before
+  this->is_sleeping_ = false;
+  while (!this->nextion_queue_.empty()) {
+    NextionQueue *nb = this->nextion_queue_.front();
+    // The queue is in transmit order, so this entry and those behind it still wait to be sent
+    if (nb != nullptr && !nb->pending_command.empty())
+      break;
+    if (nb != nullptr)
+      this->release_queue_entry_(nb);
+    this->nextion_queue_.pop_front();
+  }
+#ifdef USE_NEXTION_WAVEFORM
+  // Nor will it send 0xFE for an addt. The values stay in the sensors' buffers and go out with their next update.
+  for (auto *nb : this->waveform_queue_)
+    this->release_queue_entry_(nb);
+  this->waveform_queue_.clear();
+#endif  // USE_NEXTION_WAVEFORM
+  // The display can have received part of a command while it started. End it, or bkcmd=3 becomes part of it.
+  this->write_array(COMMAND_DELIMITER, DELIMITER_SIZE);
+  this->send_setup_commands_();
+}
+
 void Nextion::loop() {
   if (!this->check_connect_() || this->connection_state_.is_updating_)
     return;
 
-  if (this->connection_state_.nextion_reports_is_setup_ && !this->connection_state_.sent_setup_commands_) {
-    this->connection_state_.ignore_is_setup_ = true;
-    this->connection_state_.sent_setup_commands_ = true;
-    this->send_command_("bkcmd=3");  // Always, returns 0x00 to 0x23 result of serial command.
-
-    if (this->brightness_.has_value()) {
-      this->set_backlight_brightness(this->brightness_.value());
-    }
-
-#ifdef USE_NEXTION_CONF_START_UP_PAGE
-    // Check if a startup page has been set and send the command
-    if (this->start_up_page_ != 255) {
-      this->goto_page(this->start_up_page_);
-    }
-#endif  // USE_NEXTION_CONF_START_UP_PAGE
-
-    if (this->wake_up_page_ != 255) {
-      this->set_wake_up_page(this->wake_up_page_);
-    }
-
-    if (this->touch_sleep_timeout_ != 0) {
-      this->set_touch_sleep_timeout(this->touch_sleep_timeout_);
-    }
-
-    this->set_auto_wake_on_touch(this->connection_state_.auto_wake_on_touch_);
-
-    this->connection_state_.ignore_is_setup_ = false;
-  }
+  if (this->connection_state_.nextion_reports_is_setup_ && !this->connection_state_.sent_setup_commands_)
+    this->send_setup_commands_();
 
   this->process_serial_();             // Receive serial data
   this->process_nextion_commands_();   // Process nextion return commands
@@ -546,6 +579,24 @@ void Nextion::process_serial_() {
     this->command_data_.append(reinterpret_cast<const char *>(data), len);
   });
 }
+
+// The display sends 0x00 0x00 0x00 when it starts. Switching its power can put other bytes on the line before them, so
+// only the end of the message counts. An 0x88 alone does not show a start, because some pages send it when they open.
+static bool is_startup_message(const char *message, size_t length) {
+  // A 0xFF in front is the end of a message that was read in two parts, for example of a negative value
+  while (length > 0 && *message == '\xFF') {
+    message++;
+    length--;
+  }
+  if (length < 3)
+    return false;
+  // Touch events, values and custom components carry data that can end the same way
+  const uint8_t event = message[0];
+  if ((event >= 0x65 && event <= 0x71) || (event >= 0x90 && event <= 0x93))
+    return false;
+  return message[length - 3] == 0 && message[length - 2] == 0 && message[length - 1] == 0;
+}
+
 // nextion.tech/instruction-set/
 void Nextion::process_nextion_commands_() {
   if (this->command_data_.empty()) {
@@ -576,6 +627,13 @@ void Nextion::process_nextion_commands_() {
            static_cast<uint8_t>(this->command_data_[to_process_length + DELIMITER_SIZE]) == 0xFF) {
       ++to_process_length;
       ESP_LOGN(TAG, "Add 0xFF");
+    }
+
+    if (is_startup_message(this->command_data_.data(), to_process_length)) {
+      if (this->connection_state_.sent_setup_commands_)
+        this->handle_display_restart_();
+      this->command_data_.erase(0, to_process_length + DELIMITER_SIZE);
+      continue;
     }
 
     const uint8_t nextion_event = this->command_data_[0];

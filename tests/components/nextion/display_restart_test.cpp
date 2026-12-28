@@ -1,0 +1,185 @@
+#include "common.h"
+
+#include <algorithm>
+
+namespace esphome::nextion::testing {
+
+/// A sensor the component asks for its value with "get"
+class RecordingSensor : public NextionComponentBase {
+ public:
+  explicit RecordingSensor(const std::string &name) { this->set_variable_name(name); }
+  NextionQueueType get_queue_type() const override { return NextionQueueType::SENSOR; }
+  void set_state_from_int(int state_value, bool publish, bool send_to_nextion) override {
+    this->values.push_back(state_value);
+  }
+
+  std::vector<int> values;
+};
+
+class NextionDisplayRestart : public NextionTest {
+ protected:
+  /// What the display sends when it starts: 0x00 0x00 0x00, then 0x88 when it is ready
+  void send_startup_() {
+    this->uart_.send_from_display(std::string(3, '\0'));
+    this->uart_.send_display_ready();
+  }
+};
+
+// A display that restarts while the ESP keeps running falls back to its defaults: it no longer answers commands that
+// succeed, and brightness and touch settings are gone. It gets the setup commands again, but not the start page.
+TEST_F(NextionDisplayRestart, SetupCommandsAreSentAgain) {
+  this->nextion_.set_brightness(0.5f);
+  this->nextion_.set_start_up_page(2);
+  this->connect_display_();
+  EXPECT_EQ(std::count(this->uart_.commands.begin(), this->uart_.commands.end(), "page 2"), 1);
+  this->uart_.commands.clear();
+
+  this->send_startup_();
+  this->loop_at_(2000);
+  this->loop_at_(2010);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"bkcmd=3", "dim=50", "thup=0"}));
+}
+
+// When the power of the display is switched, other bytes reach the line before its startup bytes. The first one can
+// look like an event, here 0xFE.
+TEST_F(NextionDisplayRestart, BytesBeforeStartupBytesAreAccepted) {
+  this->connect_display_();
+  uint32_t now = 2000;
+  for (const std::string &noise : {std::string(1, '\0'), std::string("\xFE"), std::string("\x3F\xD7"),
+                                   std::string("\xFF\xFF\xA5\xA5\x01\x00\xF7\x00\x01\x00", 10)}) {
+    SCOPED_TRACE(::testing::PrintToString(noise));
+    this->uart_.commands.clear();
+    this->uart_.send_from_display(noise + std::string(3, '\0'));
+    this->loop_at_(now++);
+    EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"bkcmd=3", "thup=0"}));
+  }
+}
+
+// A value, a touch event and a custom sensor can end with 0x00 0x00 0x00 too
+TEST_F(NextionDisplayRestart, DataThatEndsWithZerosIsNoRestart) {
+  RecordingSensor zero("n0.val");
+  this->connect_display_();
+  this->loop_at_(2000);
+  this->nextion_.add_to_get_queue(&zero);
+  this->uart_.commands.clear();
+
+  this->uart_.send_from_display(std::string("\x71\x00\x00\x00\x00", 5));
+  this->uart_.send_from_display(std::string("\x65\x00\x00\x00", 4));
+  this->uart_.send_from_display(std::string("\x91temp\x00\x05\x00\x00\x00", 10));
+  this->loop_at_(2010);
+  EXPECT_EQ(zero.values, std::vector<int>{0});
+  EXPECT_TRUE(this->uart_.commands.empty());
+}
+
+// The display received only part of a command while it started. bkcmd=3 must not become part of that command.
+TEST_F(NextionDisplayRestart, SetupCommandsDoNotJoinACutCommand) {
+  this->connect_display_();
+  this->uart_.commands.clear();
+
+  this->uart_.write_array(reinterpret_cast<const uint8_t *>("0.txt"), 5);
+  this->send_startup_();
+  this->loop_at_(2000);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"0.txt", "bkcmd=3", "thup=0"}));
+}
+
+// -5 is 0x71 0xFB and six 0xFF. When it is read in two parts, its last 0xFF stand before the next value.
+TEST_F(NextionDisplayRestart, NegativeValueReadInTwoPartsIsNoRestart) {
+  this->connect_display_();
+  this->loop_at_(2000);
+  this->uart_.commands.clear();
+
+  this->uart_.send_from_display("\x71\xFB\xFF");
+  this->loop_at_(2010);
+  this->uart_.send_from_display(std::string("\xFF\xFF\x71\x05\x00\x00\x00", 7));
+  this->loop_at_(2020);
+  EXPECT_TRUE(this->uart_.commands.empty());
+}
+
+// Some pages send 0x88 when they open. That is no restart, so a brightness set meanwhile stays.
+TEST_F(NextionDisplayRestart, ReadyAloneSendsNothing) {
+  this->nextion_.set_brightness(0.5f);
+  this->connect_display_();
+  this->nextion_.set_backlight_brightness(0.8f);
+  this->uart_.commands.clear();
+
+  this->uart_.send_display_ready();
+  this->loop_at_(2000);
+  this->loop_at_(2010);
+  EXPECT_TRUE(this->uart_.commands.empty());
+}
+
+// The display never answers the queries it received before the restart. The value it sends for a later query must
+// reach the sensor that asked for it.
+TEST_F(NextionDisplayRestart, ValueReachesTheSensorThatAsked) {
+  RecordingSensor lost("n0.val");
+  RecordingSensor also_lost("n1.val");
+  RecordingSensor after("n2.val");
+  this->connect_display_();
+  this->loop_at_(2000);
+  this->nextion_.add_to_get_queue(&lost);
+  this->nextion_.add_to_get_queue(&also_lost);
+
+  this->send_startup_();
+  this->loop_at_(2010);
+  this->nextion_.add_to_get_queue(&after);
+
+  // The display answers bkcmd=3 and thup=0 with success, and "get n2.val" with 7
+  this->uart_.send_success_answer();
+  this->uart_.send_success_answer();
+  this->uart_.send_from_display(std::string("\x71\x07\x00\x00\x00", 5));
+  this->loop_at_(2020);
+  EXPECT_TRUE(lost.values.empty());
+  EXPECT_TRUE(also_lost.values.empty());
+  EXPECT_EQ(after.values, std::vector<int>{7});
+}
+
+// The display has also forgotten an addt it received before the restart. Its waveform is dropped, and the addt does not
+// go out again.
+TEST_F(NextionDisplayRestart, WaveformIsDropped) {
+  RecordingSensor waveform("wave");
+  waveform.set_component_id(1);
+  waveform.set_wave_channel_id(0);
+  this->connect_display_();
+  this->loop_at_(2000);
+  this->nextion_.add_addt_command_to_queue(&waveform);
+  this->uart_.commands.clear();
+
+  this->send_startup_();
+  this->loop_at_(2010);
+  this->loop_at_(2020);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"bkcmd=3", "thup=0"}));
+}
+
+// A command that still waits for command_spacing has not reached the display, so it stays queued and goes out after
+// bkcmd=3
+TEST_F(NextionDisplayRestart, UnsentCommandIsKept) {
+  this->nextion_.set_command_spacing(100);
+  this->connect_display_();
+  this->uart_.commands.clear();
+  this->loop_at_(2000);
+  this->nextion_.send_command("vis b0,1");
+  this->nextion_.send_command("vis b1,1");
+
+  this->send_startup_();
+  this->loop_at_(2010);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3"}));
+
+  this->loop_at_(2100);
+  this->loop_at_(2200);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "vis b1,1", "thup=0"}));
+}
+
+// A display that slept before the restart is awake after it, so commands go out again
+TEST_F(NextionDisplayRestart, DisplayIsAwakeAfterRestart) {
+  this->nextion_.set_brightness(0.5f);
+  this->connect_display_();
+  this->nextion_.sleep(true);
+  this->uart_.commands.clear();
+
+  this->send_startup_();
+  this->loop_at_(2000);
+  EXPECT_FALSE(this->nextion_.is_sleeping());
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"bkcmd=3", "dim=50", "thup=0"}));
+}
+
+}  // namespace esphome::nextion::testing
