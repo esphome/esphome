@@ -1245,8 +1245,8 @@ void Nextion::purge_stale_queue_entries_() {
         if (!(*it)->pending_command.empty())
           unsent++;
 #endif  // USE_NEXTION_COMMAND_SPACING
-        // Only the setup commands can be queued before the setup ends
-        if (!this->is_setup_)
+        // Also after a display restart, when the setup commands are sent again
+        if (component->is_setup_command())
           unanswered_setup++;
 
         if (is_sleep_wake_command(component)) {
@@ -1447,6 +1447,7 @@ NextionQueue *Nextion::make_no_result_entry_(const std::string &variable_name) {
   }
   new (nextion_queue->component) nextion::NextionComponentBase;
   nextion_queue->component->set_variable_name(variable_name);
+  nextion_queue->component->set_setup_command(this->connection_state_.ignore_is_setup_);
   nextion_queue->queue_time = App.get_loop_component_start_time();
   return nextion_queue;
 }

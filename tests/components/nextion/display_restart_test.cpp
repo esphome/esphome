@@ -72,6 +72,29 @@ TEST_F(NextionDisplayRestart, LostSetupAnswerEndsSetupAfter1s) {
   EXPECT_TRUE(setup_done);
 }
 
+// After a display restart, setup commands that get no answer are reported like in the first setup. A command sent
+// after the setup is not counted.
+TEST_F(NextionDisplayRestart, LostSetupAnswerAfterRestartIsReported) {
+  WarningLog log;
+  this->nextion_.set_brightness(0.5f);
+  this->connect_display_();
+
+  this->send_startup_();
+  this->loop_at_(2000);
+  ASSERT_EQ(this->nextion_.queue_size(), 3u);
+  // Only bkcmd=3 is answered
+  this->uart_.send_success_answer();
+  this->loop_at_(2010);
+  this->nextion_.send_command("vis b0,1");
+  ASSERT_EQ(this->nextion_.queue_size(), 3u);
+
+  // The default max_queue_age is 8 s
+  this->loop_at_(10100);
+  EXPECT_EQ(this->nextion_.queue_size(), 0u);
+  EXPECT_TRUE(this->nextion_.is_setup());
+  EXPECT_EQ(log.count("No answer to 2 setup commands"), 1u);
+}
+
 // With max_queue_age 0 nothing expires. An error answer to the last setup command still ends the setup.
 TEST_F(NextionDisplayRestart, ErrorAnswerToLastSetupCommandEndsSetup) {
   this->nextion_.set_max_queue_age(0);
