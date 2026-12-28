@@ -54,7 +54,8 @@ static constexpr size_t MAX_UNANSWERED_COMMANDS = 16;
 static constexpr uint32_t MAX_COMMAND_ANSWER_WAIT_MS = 3000;
 #ifdef USE_NEXTION_WAVEFORM
 // The 0xFE for an addt is taken as lost once the addt went out this long ago and the display has answered nothing for
-// this long. A page build keeps an NSPanel's display silent for about 300 ms.
+// this long, and with a spacing above 0, once the commands sent before it are answered or dropped. A page build keeps
+// an NSPanel's display silent for about 300 ms.
 static constexpr uint32_t MAX_ANSWER_WAIT_MS = 1000;
 #endif  // USE_NEXTION_WAVEFORM
 #endif  // USE_NEXTION_COMMAND_SPACING
@@ -473,8 +474,12 @@ void Nextion::loop() {
 
 #ifdef USE_NEXTION_COMMAND_SPACING
 void Nextion::process_pending_in_queue_() {
-  if (this->limits_unanswered_())
+  if (this->limits_unanswered_()) {
     this->drop_lost_commands_();
+    // An unread answer kept the lost ones, and a late answer to them would go to the next command sent
+    if (this->is_front_answer_lost_(App.get_loop_component_start_time()))
+      return;
+  }
 
 #ifdef USE_NEXTION_WAVEFORM
   if (this->must_wait_for_waveform_())
@@ -528,7 +533,11 @@ bool Nextion::must_wait_for_waveform_() {
   if (!this->is_addt_sent_())
     return false;
 
-  // The addt can wait in the display's buffer behind commands it is still answering
+  // The addt can wait in the display's buffer behind commands it is still answering. With a spacing above 0, the
+  // commands sent before it get their MAX_COMMAND_ANSWER_WAIT_MS, and nothing went out after it.
+  const NextionQueue *oldest = this->nextion_queue_.empty() ? nullptr : this->nextion_queue_.front();
+  if (this->limits_unanswered_() && oldest != nullptr && oldest->pending_command.empty())
+    return true;
   NextionQueue *nb = this->waveform_queue_.front();
   const uint32_t now = App.get_loop_component_start_time();
   if (now - nb->queue_time < MAX_ANSWER_WAIT_MS || now - this->last_answer_time_ < MAX_ANSWER_WAIT_MS ||

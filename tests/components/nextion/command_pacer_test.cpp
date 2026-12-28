@@ -136,7 +136,7 @@ class CommandPacer : public NextionTest {
     for (uint32_t now = 1000; now < end_ms; now++) {
       set_loop_time(now);
       for (; next_answer < sent_ms.size() && sent_ms[next_answer] + late_ms <= now; next_answer++) {
-        if (lost.count(next_answer) == 0)
+        if (!lost.contains(next_answer))
           numeric_return(this->nextion_, numbers[next_answer]);
       }
       if ((now - 1000) % 400 == 0 && (now < pause_from_ms || now >= pause_to_ms))
@@ -659,9 +659,9 @@ TEST_F(CommandPacer, UnreadReadyKeepsTheWaveform) {
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", std::string{20} + "vis b0,1"}));
 }
 
-// 16 commands and an addt go out, and the display answers nothing. Dropping the waveform after 1 s drops none of the
-// commands: they are taken as lost 3 s after they went out.
-TEST_F(CommandPacer, DroppedWaveformKeepsTheCommands) {
+// 15 commands and an addt go out, and the display answers nothing. The display reaches the addt only after the
+// commands, so the waveform waits until they are taken as lost 3 s after they went out, and is dropped with them.
+TEST_F(CommandPacer, WaveformWaitsForTheCommandsAheadOfIt) {
   this->nextion_.set_command_spacing(1);
   this->send_burst_(1000, 15);
   this->waveform_.add_value(20);
@@ -669,14 +669,41 @@ TEST_F(CommandPacer, DroppedWaveformKeepsTheCommands) {
   this->nextion_.add_addt_command_to_queue(&this->waveform_);
   this->nextion_.send_command("vis b1,1");
 
-  // The waveform is dropped at 2015 ms, and "vis b1,1" goes out as the 16th unanswered command
-  this->run_passes_(1016, 3999);
-  EXPECT_EQ(this->uart_.commands.size(), 17u);
-  EXPECT_EQ(this->nextion_.queue_size(), 16u);
+  // From 4000 ms on the burst is taken as lost, one each ms. Until its last one goes at 4014 ms, "vis b1,1" waits.
+  this->run_passes_(1016, 4014);
+  EXPECT_EQ(this->uart_.commands.size(), 16u);
+  EXPECT_EQ(this->nextion_.queue_size(), 2u);
 
-  // From 4000 ms on the 15 of the burst are taken as lost
-  this->run_passes_(3999, 4015);
+  // At 4014 ms the last of the burst is taken as lost and the waveform is dropped, and "vis b1,1" goes out next
+  this->run_passes_(4014, 4016);
+  EXPECT_EQ(this->uart_.commands.size(), 17u);
   EXPECT_EQ(this->nextion_.queue_size(), 1u);
+}
+
+// A query waits because the one ahead of it is 3 s old, but an answer not handled yet keeps that one queued. The
+// query still waits: if the old answer was lost, the next one would go to the old query.
+TEST_F(CommandPacer, QueryWaitsWhileLostOneIsKept) {
+  this->nextion_.set_command_spacing(10);
+  this->nextion_.set_max_commands_per_loop(1);
+  set_loop_time(1000);
+  this->nextion_.add_to_get_queue(&this->numbered_[0]);
+
+  set_loop_time(4000);
+  this->nextion_.add_to_get_queue(&this->numbered_[1]);
+  // Two touch events: with max_commands_per_loop: 1, the second one waits unhandled for the next pass
+  this->uart_.send_from_display(std::string("\x65\x00\x01\x01", 4));
+  this->uart_.send_from_display(std::string("\x65\x00\x01\x01", 4));
+  read_answers(this->nextion_);
+  handle_answers(this->nextion_);
+  process_pending(this->nextion_);
+  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"get n0"});
+
+  // Once it is handled, the lost query is dropped and the next one goes out
+  set_loop_time(4010);
+  read_answers(this->nextion_);
+  handle_answers(this->nextion_);
+  process_pending(this->nextion_);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"get n0", "get n1"}));
 }
 
 }  // namespace esphome::nextion::testing
