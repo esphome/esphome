@@ -381,9 +381,9 @@ file does, and it is the authority when they disagree. The most useful starting 
         sets, `is_failed()` in `loop()` (core stops calling it), a value the config validation already limits, a
         `default:` in a `switch` over every value of an `enum class` the component sets itself (keep it when the
         value is cast from bus data).
-    *   **No code or tests for made-up cases:** do not handle, unit test or bench test a situation no real
-        configuration has, such as a log listener or `logger` `on_message` automation that calls back into the
-        component that is logging. "Do not raise" in the `code-review` skill lists more of them.
+    *   **No code or tests for hypothetical log listeners:** do not handle or test a `logger` `on_message` automation
+        or log callback that calls back into the component that is logging, such as one that saves a preference while
+        it is written. This is only about log listeners; judge other unlikely cases on their own.
     *   **Entities belong to the main loop:** almost everything, including `setup()`, `loop()` and every entity,
         runs only on the main loop and is not thread-safe. Code on another task or in a network callback gets work
         onto the loop through the scheduler (`defer()`, `set_timeout()`), including RP2's lwIP callbacks, which run in a
