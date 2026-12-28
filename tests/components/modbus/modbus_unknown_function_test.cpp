@@ -29,15 +29,27 @@ class CustomRecordingDevice : public ModbusClientDevice {
 // Every handler keeps its ILLEGAL_FUNCTION default; the hub's dispatch is what is under test.
 class SilentServerDevice : public ModbusServerDevice {};
 
-// Shows whether a parsed frame left any of its bytes behind in the receive buffer.
+// Records every response PDU, whatever its function code.
+class RawRecordingDevice : public ModbusClientDevice {
+ public:
+  using ModbusClientDevice::ModbusClientDevice;
+  void on_response(std::span<const uint8_t> request_pdu, std::span<const uint8_t> response_pdu) override {
+    this->responses.push_back(vec(response_pdu));
+  }
+  std::vector<std::vector<uint8_t>> responses;
+};
+
+// Moves the last received byte far into the past, so the next loop finds the line quiet.
 class TestClientHub : public ModbusClientHub {
  public:
+  void go_quiet() { this->last_modbus_byte_ -= 1000000; }
   bool rx_buffer_empty() const { return this->rx_buffer_.empty(); }
 };
 
 // Drives full client frames through the server hub's receive path (same shape as the broadcast tests).
 class TestServerHub : public ModbusServerHub {
  public:
+  void go_quiet() { this->last_modbus_byte_ -= 1000000; }
   bool tx_blocked() override { return false; }
 
   // Builds a complete client frame (address + FC + data + CRC) and runs the full receive-side parser.
@@ -51,6 +63,7 @@ class TestServerHub : public ModbusServerHub {
     uint16_t crc = crc16(this->rx_buffer_.data(), this->rx_buffer_.size());
     this->rx_buffer_.push_back(crc & 0xFF);
     this->rx_buffer_.push_back(crc >> 8);
+    this->last_modbus_byte_ = this->last_receive_check_ - 1000000;  // the line has gone quiet
     this->parse_modbus_frames();
     return this->rx_buffer_.empty();
   }
@@ -115,7 +128,7 @@ TEST(ModbusUnknownFunction, BroadcastableClassification) {
 // scan the parser assumes a 4-byte frame, fails the CRC, and the response never reaches the device.
 TEST(ModbusUnknownFunction, ClientParsesUnknownLengthResponse) {
   InjectableUART uart;
-  ModbusClientHub hub;
+  TestClientHub hub;
   hub.set_uart_parent(&uart);
   hub.setup();  // computes frame timing from the baud rate
   CustomRecordingDevice device(&hub, 0x02);
@@ -127,7 +140,9 @@ TEST(ModbusUnknownFunction, ClientParsesUnknownLengthResponse) {
 
   const uint8_t response_pdu[] = {0x49, 0x02, 0xAA, 0xBB};
   uart.inject_frame(0x02, response_pdu);
-  hub.loop();  // receive + parse + match + dispatch
+  hub.loop();  // receive
+  hub.go_quiet();
+  hub.loop();  // parse + match + dispatch
 
   ASSERT_EQ(device.responses.size(), 1u);
   EXPECT_EQ(device.requests[0], std::vector<uint8_t>(request, request + sizeof(request)));
@@ -150,169 +165,149 @@ TEST(ModbusUnknownFunction, ServerRepliesIllegalFunctionToUnknownLengthRequest) 
   const uint8_t data[] = {0x02, 0xAA, 0xBB};
   ASSERT_TRUE(hub.run_receive_parser_for_test(0x02, 0x49, data));
 
-  // Expected reply: address + FC with exception flag + ILLEGAL_FUNCTION + CRC.
-  std::vector<uint8_t> expected = {0x02, 0xC9, 0x01};
-  uint16_t crc = crc16(expected.data(), expected.size());
-  expected.push_back(crc & 0xFF);
-  expected.push_back(crc >> 8);
-  EXPECT_EQ(uart.written, expected);
+  // Address + FC with exception flag + ILLEGAL_FUNCTION.
+  const uint8_t illegal_function[] = {0xC9, 0x01};
+  EXPECT_EQ(uart.written, rtu_frame(0x02, illegal_function));
 }
 
-// After the CRC's low byte the running CRC equals its high byte, so a frame whose CRC ends in 0x00 already
-// matches one byte early. Frame 02 49 02 AA 51 has CRC 0x0055, sent low byte first: its last byte is 0x00.
-// The reply must still reach the device whole, with nothing left in the buffer.
-TEST(ModbusUnknownFunction, ClientTakesWholeResponseWhoseCrcEndsInZero) {
+// A function code without a known length has no field that says where its frame ends, so the frame ends where the
+// line goes quiet. Each case is one read, a quiet line, a second read, and a quiet line again.
+struct QuietLineCase {
+  const char *name;
+  std::vector<uint8_t> first_read;
+  std::vector<uint8_t> after_quiet;
+  std::vector<std::vector<uint8_t>> responses;
+};
+
+static std::vector<uint8_t> join(std::vector<uint8_t> a, std::span<const uint8_t> b) {
+  a.insert(a.end(), b.begin(), b.end());
+  return a;
+}
+
+// 02 49 02 AA 51 has CRC 0x0055 and 02 49 C1 has 0x0026, both sent low byte first, so each frame ends in 0x00 and its
+// CRC already checks one byte early. 00 06 00 01 00 05 is a broadcast write of register 1.
+static const std::vector<uint8_t> CRC_ENDS_IN_ZERO = {0x49, 0x02, 0xAA, 0x51};
+static const std::vector<uint8_t> ONE_DATA_BYTE = {0x49, 0xC1};
+static const std::vector<uint8_t> REPLY = {0x49, 0x02, 0xAA, 0xBB};
+static const std::vector<uint8_t> BROADCAST_WRITE = {0x06, 0x00, 0x01, 0x00, 0x05};
+static const std::vector<uint8_t> OTHER_DEVICE = {0x49, 0x01, 0xCC};
+static const std::vector<uint8_t> STRAY_ZEROS = {0x00, 0x00};
+
+TEST(ModbusUnknownFunction, ClientTakesResponseWhenLineGoesQuiet) {
+  const QuietLineCase cases[] = {
+      {"crc ends in zero", rtu_frame(0x02, CRC_ENDS_IN_ZERO), {}, {CRC_ENDS_IN_ZERO}},
+      {"one data byte", rtu_frame(0x02, ONE_DATA_BYTE), {}, {ONE_DATA_BYTE}},
+      // Cleared with a warning on their own, not taken into the reply.
+      {"stray zeros after the reply", rtu_frame(0x02, REPLY), STRAY_ZEROS, {REPLY}},
+      // Without a quiet line between them the bytes are one frame, and its CRC fails: cleared with a warning.
+      {"broadcast without a gap", join(rtu_frame(0x02, REPLY), rtu_frame(0x00, BROADCAST_WRITE)), {}, {}},
+      {"two frames without a gap", join(rtu_frame(0x02, REPLY), rtu_frame(0x03, OTHER_DEVICE)), {}, {}},
+  };
+  for (const QuietLineCase &c : cases) {
+    SCOPED_TRACE(c.name);
+    InjectableUART uart;
+    TestClientHub hub;
+    hub.set_uart_parent(&uart);
+    hub.setup();
+    RawRecordingDevice device(&hub, 0x02);
+    const uint8_t request[] = {0x49, 0x01};
+    ASSERT_TRUE(device.queue_pdu(request));
+    hub.loop();  // transmit
+
+    uart.inject_bytes(c.first_read);
+    hub.loop();
+    hub.go_quiet();
+    hub.loop();
+    uart.inject_bytes(c.after_quiet);
+    hub.loop();
+    hub.go_quiet();
+    hub.loop();
+
+    EXPECT_EQ(device.responses, c.responses);
+    EXPECT_TRUE(hub.rx_buffer_empty());
+  }
+}
+
+// The same rule for a request to a server hub, which answers ILLEGAL_FUNCTION once it takes the request.
+struct ServerQuietLineCase {
+  const char *name;
+  std::vector<uint8_t> first_read;
+  std::vector<uint8_t> after_quiet;
+  std::vector<uint8_t> written;
+};
+
+TEST(ModbusUnknownFunction, ServerTakesRequestWhenLineGoesQuiet) {
+  const uint8_t illegal_function[] = {0xC9, 0x01};
+  const ServerQuietLineCase cases[] = {
+      {"crc ends in zero", rtu_frame(0x02, CRC_ENDS_IN_ZERO), {}, rtu_frame(0x02, illegal_function)},
+      {"stray zeros after the request", rtu_frame(0x02, REPLY), STRAY_ZEROS, rtu_frame(0x02, illegal_function)},
+      {"broadcast without a gap", join(rtu_frame(0x02, REPLY), rtu_frame(0x00, BROADCAST_WRITE)), {}, {}},
+  };
+  for (const ServerQuietLineCase &c : cases) {
+    SCOPED_TRACE(c.name);
+    InjectableUART uart;
+    TestServerHub hub;
+    hub.set_uart_parent(&uart);
+    hub.setup();
+    SilentServerDevice device;
+    device.set_address(0x02);
+    hub.register_device(&device);
+
+    uart.inject_bytes(c.first_read);
+    hub.loop();
+    hub.go_quiet();
+    hub.loop();
+    uart.inject_bytes(c.after_quiet);
+    hub.loop();
+    hub.go_quiet();
+    hub.loop();
+
+    EXPECT_EQ(uart.written, c.written);
+  }
+}
+
+// A reply split across two reads right before its trailing 0x00, as a slow board can read it: the first read
+// already passes the CRC, but the line is not quiet yet, so the hub waits and then takes the reply whole.
+TEST(ModbusUnknownFunction, ClientWaitsForQuietLineWhenReadSplitsBeforeTrailingZero) {
   InjectableUART uart;
   TestClientHub hub;
   hub.set_uart_parent(&uart);
   hub.setup();
-  CustomRecordingDevice device(&hub, 0x02);
-
+  RawRecordingDevice device(&hub, 0x02);
   const uint8_t request[] = {0x49, 0x01};
   ASSERT_TRUE(device.queue_pdu(request));
   hub.loop();  // transmit
 
-  const uint8_t frame_without_crc[] = {0x02, 0x49, 0x02, 0xAA, 0x51};
-  ASSERT_EQ(crc16(frame_without_crc, sizeof(frame_without_crc)) >> 8, 0x00);
-  const uint8_t response_pdu[] = {0x49, 0x02, 0xAA, 0x51};
-  uart.inject_frame(0x02, response_pdu);
-  hub.loop();  // receive + parse + match + dispatch
+  const std::vector<uint8_t> frame = rtu_frame(0x02, CRC_ENDS_IN_ZERO);
+  const std::span<const uint8_t> wire(frame);
+  uart.inject_bytes(wire.first(wire.size() - 1));
+  hub.loop();
+  uart.inject_bytes(wire.last(1));
+  hub.loop();
+  EXPECT_TRUE(device.responses.empty());
 
-  ASSERT_EQ(device.responses.size(), 1u);
-  EXPECT_EQ(device.responses[0], std::vector<uint8_t>(response_pdu, response_pdu + sizeof(response_pdu)));
+  hub.go_quiet();
+  hub.loop();
+  EXPECT_EQ(device.responses, std::vector<std::vector<uint8_t>>{CRC_ENDS_IN_ZERO});
   EXPECT_TRUE(hub.rx_buffer_empty());
 }
 
-// The same frame as a request to a server hub. It must be taken whole: a byte left in the buffer holds the
-// device's ILLEGAL_FUNCTION reply back and then drops it, so the client would get no answer.
-TEST(ModbusUnknownFunction, ServerAnswersRequestWhoseCrcEndsInZero) {
-  InjectableUART uart;
-  ModbusServerHub hub;
-  hub.set_uart_parent(&uart);
-  hub.setup();
-
-  SilentServerDevice device;
-  device.set_address(0x02);
-  hub.register_device(&device);
-
-  const uint8_t frame_without_crc[] = {0x02, 0x49, 0x02, 0xAA, 0x51};
-  ASSERT_EQ(crc16(frame_without_crc, sizeof(frame_without_crc)) >> 8, 0x00);
-  const uint8_t request_pdu[] = {0x49, 0x02, 0xAA, 0x51};
-  uart.inject_frame(0x02, request_pdu);
-  hub.loop();  // receive + parse + reply
-
-  // Expected reply: address + FC with exception flag + ILLEGAL_FUNCTION + CRC.
-  std::vector<uint8_t> expected = {0x02, 0xC9, 0x01};
-  uint16_t crc = crc16(expected.data(), expected.size());
-  expected.push_back(crc & 0xFF);
-  expected.push_back(crc >> 8);
-  EXPECT_EQ(uart.written, expected);
-}
-
-// A reply with a single data byte: frame 02 49 C1 has CRC 0x0026, sent low byte first: 26 00. After the CRC's low
-// byte the running CRC equals its high byte 0x00, so the frame already checks after 4 bytes, the first length the
-// scan tries for an unknown function code. The scan goes on from there, so the reply must still reach the device
-// whole, with nothing left in the buffer.
-TEST(ModbusUnknownFunction, ClientTakesWholeOneDataByteResponseWhoseCrcEndsInZero) {
+// A function code with a known length does not wait for a quiet line: the reply is taken in the loop that reads it.
+TEST(ModbusUnknownFunction, ClientTakesKnownLengthResponseWithoutWaiting) {
   InjectableUART uart;
   TestClientHub hub;
   hub.set_uart_parent(&uart);
   hub.setup();
-  CustomRecordingDevice device(&hub, 0x02);
-
-  const uint8_t request[] = {0x49, 0x01};
+  RawRecordingDevice device(&hub, 0x02);
+  const uint8_t request[] = {0x03, 0x00, 0x00, 0x00, 0x01};
   ASSERT_TRUE(device.queue_pdu(request));
   hub.loop();  // transmit
 
-  const uint8_t frame_without_crc[] = {0x02, 0x49, 0xC1};
-  ASSERT_EQ(crc16(frame_without_crc, sizeof(frame_without_crc)), 0x0026);
-  const uint8_t response_pdu[] = {0x49, 0xC1};
-  uart.inject_frame(0x02, response_pdu);
-  hub.loop();  // receive + parse + match + dispatch
+  const std::vector<uint8_t> reply = {0x03, 0x02, 0x12, 0x34};
+  uart.inject_frame(0x02, reply);
+  hub.loop();
 
-  ASSERT_EQ(device.responses.size(), 1u);
-  EXPECT_EQ(device.responses[0], std::vector<uint8_t>(response_pdu, response_pdu + sizeof(response_pdu)));
-  EXPECT_TRUE(hub.rx_buffer_empty());
-}
-
-// The scan takes the last length whose CRC checks, and a 0x00 behind a frame keeps the CRC at 0. So two stray 0x00
-// in the same read as a reply are both taken into the frame: the device gets the PDU with both CRC bytes at its end,
-// and no byte is left for the hub to clear with a warning.
-TEST(ModbusUnknownFunction, ClientTakesStrayZerosBehindResponseIntoFrame) {
-  InjectableUART uart;
-  TestClientHub hub;
-  hub.set_uart_parent(&uart);
-  hub.setup();
-  CustomRecordingDevice device(&hub, 0x02);
-
-  const uint8_t request[] = {0x49, 0x01};
-  ASSERT_TRUE(device.queue_pdu(request));
-  hub.loop();  // transmit
-
-  // Frame 02 49 02 AA BB has CRC 0x8FD4, sent low byte first: D4 8F.
-  const uint8_t frame_without_crc[] = {0x02, 0x49, 0x02, 0xAA, 0xBB};
-  ASSERT_EQ(crc16(frame_without_crc, sizeof(frame_without_crc)), 0x8FD4);
-  const uint8_t response_pdu[] = {0x49, 0x02, 0xAA, 0xBB};
-  const uint8_t stray_zeros[] = {0x00, 0x00};
-  uart.inject_frame(0x02, response_pdu);
-  uart.inject_bytes(stray_zeros);
-  hub.loop();  // receive all in one read + parse + match + dispatch
-
-  ASSERT_EQ(device.responses.size(), 1u);
-  const std::vector<uint8_t> pdu_and_crc = {0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F};
-  EXPECT_EQ(device.responses[0], pdu_and_crc);
-  EXPECT_TRUE(hub.rx_buffer_empty());
-}
-
-// The same bytes as a request to a server hub. Both stray 0x00 are taken into the frame, so no byte is left to hold
-// the device's ILLEGAL_FUNCTION reply back.
-TEST(ModbusUnknownFunction, ServerAnswersRequestFollowedByStrayZeros) {
-  InjectableUART uart;
-  ModbusServerHub hub;
-  hub.set_uart_parent(&uart);
-  hub.setup();
-
-  SilentServerDevice device;
-  device.set_address(0x02);
-  hub.register_device(&device);
-
-  const uint8_t request_pdu[] = {0x49, 0x02, 0xAA, 0xBB};
-  const uint8_t stray_zeros[] = {0x00, 0x00};
-  uart.inject_frame(0x02, request_pdu);
-  uart.inject_bytes(stray_zeros);
-  hub.loop();  // receive all in one read + parse + reply
-
-  // Expected reply: address + FC with exception flag + ILLEGAL_FUNCTION + CRC.
-  std::vector<uint8_t> expected = {0x02, 0xC9, 0x01};
-  uint16_t crc = crc16(expected.data(), expected.size());
-  expected.push_back(crc & 0xFF);
-  expected.push_back(crc >> 8);
-  EXPECT_EQ(uart.written, expected);
-}
-
-// A second frame in the same read starts with a non-zero address, which moves the CRC off 0, and here no later
-// length checks. So only the reply is taken: the device gets its PDU unchanged, and the hub then parses the frame
-// from device 3 on its own, which leaves nothing in the buffer.
-TEST(ModbusUnknownFunction, ClientTakesOnlyFirstOfTwoFramesInOneRead) {
-  InjectableUART uart;
-  TestClientHub hub;
-  hub.set_uart_parent(&uart);
-  hub.setup();
-  CustomRecordingDevice device(&hub, 0x02);
-
-  const uint8_t request[] = {0x49, 0x01};
-  ASSERT_TRUE(device.queue_pdu(request));
-  hub.loop();  // transmit
-
-  const uint8_t response_pdu[] = {0x49, 0x02, 0xAA, 0xBB};
-  const uint8_t other_device_pdu[] = {0x49, 0x01, 0xCC};
-  uart.inject_frame(0x02, response_pdu);
-  uart.inject_frame(0x03, other_device_pdu);
-  hub.loop();  // receive both frames in one read + parse + match + dispatch
-
-  ASSERT_EQ(device.responses.size(), 1u);
-  EXPECT_EQ(device.responses[0], std::vector<uint8_t>(response_pdu, response_pdu + sizeof(response_pdu)));
-  EXPECT_TRUE(hub.rx_buffer_empty());
+  EXPECT_EQ(device.responses, std::vector<std::vector<uint8_t>>{reply});
 }
 
 }  // namespace esphome::modbus::testing

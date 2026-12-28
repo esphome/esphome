@@ -95,6 +95,7 @@ void ModbusClientHub::expire_waiting_() {
 
 bool Modbus::timeout_() {
   // If the response frame is finished (including interframe delay) - we timeout.
+  // The same silence ends a frame whose function code has no known length (take_rtu_frame).
   // The long_rx_buffer_delay accounts for long responses (larger than the UART rx_full_threshold) to avoid timeouts
   // when the buffer is filling the back half of the response. The latch decides, not the current size:
   // parsing a leading frame can shrink the buffer below the threshold while the rest is still streaming.
@@ -235,8 +236,8 @@ bool Modbus::parse_modbus_server_frame_() {
   uint16_t frame_length;
   const uint8_t *rx = this->rx_buffer_.data();
   const size_t rx_size = this->rx_buffer_.size();
-  const helpers::Take take = helpers::take_rtu_frame(rx, rx_size, helpers::server_frame_length(rx, rx_size),
-                                                     helpers::CrcMatch::CRC_MATCH_LAST, &frame_length);
+  const helpers::Take take =
+      helpers::take_rtu_frame(rx, rx_size, helpers::server_frame_length(rx, rx_size), this->timeout_(), &frame_length);
   if (take != helpers::Take::TAKE_FRAME)
     return take == helpers::Take::TAKE_NEED_MORE;
 
@@ -261,8 +262,8 @@ bool ModbusServerHub::parse_modbus_client_frame_() {
   uint16_t frame_length;
   const uint8_t *rx = this->rx_buffer_.data();
   const size_t rx_size = this->rx_buffer_.size();
-  const helpers::Take take = helpers::take_rtu_frame(rx, rx_size, helpers::client_frame_length(rx, rx_size),
-                                                     helpers::CrcMatch::CRC_MATCH_LAST, &frame_length);
+  const helpers::Take take =
+      helpers::take_rtu_frame(rx, rx_size, helpers::client_frame_length(rx, rx_size), this->timeout_(), &frame_length);
   if (take != helpers::Take::TAKE_FRAME)
     return take == helpers::Take::TAKE_NEED_MORE;
 

@@ -227,6 +227,7 @@ TEST_F(MonitorServer, LargestRequestIsSeenWhole) {
 TEST_F(MonitorServer, UnknownFunctionIsSeen) {
   const uint8_t pdu[] = {0x49, 0x02, 0xAA, 0xBB};
   this->receive_(0x05, pdu);
+  this->pause_();  // a function code without a known length ends where the line goes quiet
   ASSERT_EQ(this->seen_.size(), 1u);
   EXPECT_EQ(this->seen_[0].pdu, vec(pdu));
 }

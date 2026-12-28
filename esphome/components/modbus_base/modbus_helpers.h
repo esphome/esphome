@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <span>
@@ -117,39 +118,31 @@ inline uint16_t client_frame_length(const uint8_t *frame, size_t size) {
   return client_pdu_length(frame + 1, size - 1) + 3;
 }
 
-/// Which length find_frame_end_by_crc() returns when the CRC checks at several.
-enum class CrcMatch : uint8_t {
-  CRC_MATCH_FIRST,
-  CRC_MATCH_LAST,
-};
-
-/// Length of the frame at the start of frame whose CRC checks, for a function code without a known length: the
-/// first or last match from MIN_FRAME_SIZE up to size (at most MAX_FRAME_SIZE). 0 if none.
-uint16_t find_frame_end_by_crc(const uint8_t *frame, size_t size, CrcMatch match);
-
 enum class Take : uint8_t {
   TAKE_NEED_MORE,
   TAKE_BAD,
   TAKE_FRAME,
 };
 
-/// Finds the RTU frame at the start of frame: by length, which the caller gets from server_frame_length() or
-/// client_frame_length(), else by find_frame_end_by_crc() for a function code without a known length. BAD when the
-/// CRC fails at the known length, or none checks within MAX_FRAME_SIZE. *frame_length is set for FRAME.
-/// Always inlined: each caller knows its match at compile time, and a call costs more flash than the body.
-ESPHOME_ALWAYS_INLINE inline Take take_rtu_frame(const uint8_t *frame, size_t size, uint16_t length, CrcMatch match,
+/// Finds the RTU frame at the start of frame. A known length comes from server_frame_length() or
+/// client_frame_length(). A function code without a known length has no field that says where the frame ends, so
+/// it ends where the line goes quiet: NEED_MORE until idle, then the whole buffer is the frame (at most
+/// MAX_FRAME_SIZE). BAD when the CRC fails. *frame_length is set for FRAME.
+/// Always inlined: with two callers a call still costs more flash than the body.
+ESPHOME_ALWAYS_INLINE inline Take take_rtu_frame(const uint8_t *frame, size_t size, uint16_t length, bool idle,
                                                  uint16_t *frame_length) {
   *frame_length = 0;
   if (size < 2)
     return Take::TAKE_NEED_MORE;
   if (is_function_code_unknown_length(frame[1])) {
-    *frame_length = find_frame_end_by_crc(frame, size, match);
-    if (*frame_length != 0)
-      return Take::TAKE_FRAME;
-    return size < MAX_FRAME_SIZE ? Take::TAKE_NEED_MORE : Take::TAKE_BAD;
-  }
-  if (size < length)
+    if (!idle && size < MAX_FRAME_SIZE)
+      return Take::TAKE_NEED_MORE;
+    length = static_cast<uint16_t>(std::min(size, size_t(MAX_FRAME_SIZE)));
+    if (length < MIN_FRAME_SIZE)
+      return Take::TAKE_BAD;
+  } else if (size < length) {
     return Take::TAKE_NEED_MORE;
+  }
   if (crc16(frame, length) != 0)
     return Take::TAKE_BAD;
   *frame_length = length;
