@@ -42,6 +42,18 @@ class CountingTransitionOutput final : public BrightnessOutput {
   bool reusable_;
 };
 
+// Like an external transformer: a subclass of the core transition that does not override can_reuse()
+class SubclassTransition final : public LightTransitionTransformer {};
+
+class SubclassTransitionOutput final : public BrightnessOutput {
+ public:
+  std::unique_ptr<LightTransformer> create_default_transition() override {
+    this->transition_creations++;
+    return make_unique<SubclassTransition>();
+  }
+  uint32_t transition_creations{0};
+};
+
 class ProbeLightState final : public LightState {
  public:
   using LightState::LightState;
@@ -231,6 +243,39 @@ INSTANTIATE_TEST_SUITE_P(LightStateTransitions, LightStateTransitionSequence,
                                            SequenceCase{"NotReusable", "TIT", false, 0, 2, false}),
                          [](const ::testing::TestParamInfo<SequenceCase> &info) { return info.param.name; });
 
+TEST(LightStateTransitions, KeepsTheDefaultTransitionAfterItEnds) {
+  BrightnessOutput output;
+  ProbeLightState state(&output);
+  state.setup();
+  state.loop();
+
+  state.turn_on().set_brightness(0.5f).set_transition_length(100).perform();
+  const LightTransformer *first = state.transformer();
+  run_to_end(state);
+  ASSERT_EQ(state.transformer(), first);
+  EXPECT_TRUE(first->can_reuse());
+
+  state.turn_on().set_brightness(0.25f).set_transition_length(100).perform();
+  EXPECT_EQ(state.transformer(), first);
+}
+
+TEST(LightStateTransitions, FreesASubclassedTransitionAfterItEnds) {
+  SubclassTransitionOutput output;
+  ProbeLightState state(&output);
+  state.setup();
+  state.loop();
+
+  state.turn_on().set_brightness(0.5f).set_transition_length(100).perform();
+  ASSERT_NE(state.transformer(), nullptr);
+  EXPECT_FALSE(state.transformer()->can_reuse());
+  run_to_end(state);
+  EXPECT_EQ(state.transformer(), nullptr);
+
+  state.turn_on().set_brightness(0.25f).set_transition_length(100).perform();
+  run_to_end(state);
+  EXPECT_EQ(output.transition_creations, 2u);
+}
+
 // The running flag shares the existing flag byte after next_write_, so LightState does not grow.
 TEST(LightStateLayout, FlagsShareOneByteAtTheEnd) {
   BrightnessOutput output;
@@ -274,7 +319,6 @@ class LightTransitionOutput : public ::testing::TestWithParam<TransitionCase> {}
 TEST_P(LightTransitionOutput, MatchesTheReferenceValues) {
   const auto &param = GetParam();
   SteppedTransition transformer;
-  ASSERT_TRUE(transformer.can_reuse());
   transformer.setup(make_values({ColorMode::RGB, 1.0f, 1.0f, 0.5f, 200.0f}),
                     make_values({ColorMode::COLOR_TEMPERATURE, 1.0f, 0.6f, 1.0f, 300.0f}), 1000);
   ASSERT_TRUE(transformer.apply_at(750).has_value());

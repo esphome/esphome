@@ -10,10 +10,6 @@ namespace esphome::light {
 
 class LightTransitionTransformer : public LightTransformer {
  public:
-#ifdef USE_LIGHT_BRIGHTNESS
-  bool can_reuse() const override { return true; }
-#endif
-
   void start() override {
     // When turning light on from off state, use target state and only increase brightness from zero.
     if (!this->start_values_.is_on() && this->target_values_.is_on()) {
@@ -54,6 +50,15 @@ class LightTransitionTransformer : public LightTransformer {
     float v = LightTransformer::smoothed_progress(p);
     return LightColorValues::lerp(*start, *end, v);
   }
+};
+
+/// The transition LightOutput creates by default, kept by LightState for the next transition.
+/// Subclasses of LightTransitionTransformer are not reused, so their own state starts fresh each time.
+class DefaultLightTransitionTransformer final : public LightTransitionTransformer {
+ public:
+#ifdef USE_LIGHT_BRIGHTNESS
+  bool can_reuse() const override { return true; }
+#endif
 };
 
 class LightFlashTransformer : public LightTransformer {

@@ -199,9 +199,6 @@ class AddressableLightTransformer : public LightTransformer {
  public:
   AddressableLightTransformer(AddressableLight &light) : light_(light) {}
 
-#ifdef USE_LIGHT_BRIGHTNESS
-  bool can_reuse() const override { return true; }
-#endif
   void start() override;
   optional<LightColorValues> apply() override;
 
@@ -212,6 +209,16 @@ class AddressableLightTransformer : public LightTransformer {
   Color uniform_start_color_{};
   bool uniform_start_scanned_{false};
   bool uniform_start_is_uniform_{false};
+};
+
+/// The transition AddressableLight creates by default, kept by LightState for the next transition.
+/// Subclasses of AddressableLightTransformer are not reused, so their own state starts fresh each time.
+class DefaultAddressableLightTransformer final : public AddressableLightTransformer {
+ public:
+  using AddressableLightTransformer::AddressableLightTransformer;
+#ifdef USE_LIGHT_BRIGHTNESS
+  bool can_reuse() const override { return true; }
+#endif
 };
 
 }  // namespace esphome::light
