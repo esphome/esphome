@@ -15,6 +15,10 @@ void DeepSleepComponent::setup() {
 #ifdef USE_BK72XX
   this->setup_wakeup_pins_();
 #endif
+#ifdef USE_NRF52
+  // Early, so that the pull has settled when the pin is read
+  this->setup_wakeup_pin_();
+#endif
   this->schedule_sleep_();
 }
 
