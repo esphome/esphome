@@ -47,8 +47,8 @@ bool OneWireDevice::check_address_or_index_(bool find_late) {
 }
 
 bool OneWireDevice::find_late_address_() {
-  // Found by an earlier search, maybe one that another device started
-  if (this->select_address_())
+  // Already set, or found by an earlier search, maybe one that another device started
+  if (this->address_ != 0 || this->select_address_())
     return true;
   if (this->index_ == INDEX_NOT_SET && this->bus_->get_device_count() != 0) {
     // Another search cannot make the choice clear
