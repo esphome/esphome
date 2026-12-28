@@ -96,10 +96,11 @@ async def to_code(config: ConfigType) -> None:
             apply=apply_setting(f"set_{key}", StaticCastExpression(enum, index)),
             publish="after",
         )
-        if var is not None:
-            # A size_t picks the index overload; a bare 0 could also be a null option name
-            initial = StaticCastExpression(cg.size_t, list(table).index(camera[key]))
-            set_initial_state(hub, var, initial)
+        if var is None:
+            continue
+        # A size_t picks the index overload; a bare 0 could also be a null option name
+        initial = StaticCastExpression(cg.size_t, list(table).index(camera[key]))
+        set_initial_state(hub, var, initial)
     if CONF_RESOLUTION in config:
         cg.add_define("USE_ESP32_CAMERA_RESOLUTION_SELECT")
         # The camera publishes the size the driver runs at after each start, which can be a smaller one

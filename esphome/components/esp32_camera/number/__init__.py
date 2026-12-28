@@ -78,5 +78,6 @@ async def to_code(config: ConfigType) -> None:
             apply=apply_setting(f"set_{key}", rounded_value),
             publish="after",
         )
-        if var is not None:
-            set_initial_state(hub, var, camera[key])
+        if var is None:
+            continue
+        set_initial_state(hub, var, camera[key])

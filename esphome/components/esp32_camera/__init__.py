@@ -342,11 +342,8 @@ def validate_jpeg_quality(config: ConfigType) -> ConfigType:
         if pixel_format == "JPEG":
             config[CONF_JPEG_QUALITY] = 10
         # For pixel formats other than JPEG, the valid 0 means no conversion
-    elif not JPEG_QUALITY_RANGE[0] <= quality <= JPEG_QUALITY_RANGE[1]:
-        raise cv.Invalid(
-            f"jpeg_quality must be between {JPEG_QUALITY_RANGE[0]} and "
-            f"{JPEG_QUALITY_RANGE[1]}, got {quality}"
-        )
+    elif quality < 6 or quality > 63:
+        raise cv.Invalid(f"jpeg_quality must be between 6 and 63, got {quality}")
 
     return config
 

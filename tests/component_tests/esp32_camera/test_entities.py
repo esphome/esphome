@@ -8,31 +8,9 @@ import pytest
 from esphome.components.esp32_camera.select import ENTITIES, RESOLUTION_OPTIONS
 from esphome.config import read_config
 from esphome.core import CORE
+from tests.component_tests.helpers import function_body
 
-BASE = """
-esphome:
-  name: test
-esp32:
-  board: esp32cam
-logger:
-psram:
-i2c:
-  id: camera_bus
-  sda: 26
-  scl: 27
-esp32_camera:
-  id: cam
-  name: Camera
-  data_pins: [5, 18, 19, 21, 36, 39, 34, 35]
-  vsync_pin: 25
-  href_pin: 23
-  pixel_clock_pin: 22
-  external_clock:
-    pin: 0
-    frequency: 20MHz
-  i2c_id: camera_bus
-  power_down_pin: 32
-"""
+from .test_capture_delay import BASE
 
 NUMBER = """
 number:
@@ -160,6 +138,7 @@ def test_entities_codegen(
 
     # The start states come from the camera configuration, inverted switches included; a state an
     # earlier on_boot action set is kept, also for a switch
+    initial_states = function_body(main_cpp, "esp32_camera::publish_initial_states")
     for line in (
         "esp32_camera::restore_initial_state(::flip, false);",
         "esp32_camera::restore_initial_state(::mirror, false);",
@@ -167,7 +146,9 @@ def test_entities_codegen(
         "esp32_camera::publish_initial_state(::quality, 10);",
         "esp32_camera::publish_initial_state(::wb, static_cast<size_t>(2));",
         "esp32_camera::publish_initial_state(::ceiling, static_cast<size_t>(2));",
-        "void esp32_camera::publish_initial_states() {",
+    ):
+        assert line in initial_states, line
+    for line in (
         "::cam->apply_setting((&esp32_camera::ESP32Camera::set_vertical_flip), state);",
         (
             "::cam->apply_setting((&esp32_camera::ESP32Camera::set_contrast), "
