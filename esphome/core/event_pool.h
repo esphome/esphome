@@ -40,7 +40,8 @@ enum class EventPoolStorage : uint8_t {
 //    leaks a pool slot (the element is never returned to the pool)
 //  - Avoids needing release() on the producer path after a failed push(),
 //    preserving the SPSC contract on the internal free list
-// @tparam STORAGE See EventPoolStorage. With heap slots, check slots_allocated() (or warm()) before use.
+// @tparam STORAGE See EventPoolStorage. With heap slots, check slots_allocated() (or warm()) before use, and do not use
+// the pool from an interrupt that runs with the flash cache off, whatever RAM_FLAGS says.
 // @tparam RAM_FLAGS RAMAllocator flags for the objects, not for the slot array; not used by
 // EVENT_POOL_STORAGE_WORD_ONLY. Allow PSRAM only for a T without atomics, which the original ESP32 does not have there
 // (the pool's own indices stay inside it), that no interrupt touches while the flash cache is off.
