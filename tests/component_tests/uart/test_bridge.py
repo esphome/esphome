@@ -67,16 +67,32 @@ def test_rejects_a_uart_that_serves_several_clients(
     assert err.value.path == [key]
 
 
+@pytest.mark.parametrize("hops", [1, 2])
 def test_rejects_a_uart_that_passes_on_one_that_serves_several_clients(
-    set_core_config: SetCoreConfigCallable,
+    set_core_config: SetCoreConfigCallable, hops: int
 ) -> None:
     _set_config(set_core_config, uart_full_config(_THREE_UARTS))
-    uart.mark_multi_client(ID("uart_2"))
+    uart.mark_multi_client(ID("tcp_line"))
     # As uart_split does for its outputs.
-    uart.inherit_settings(ID("uart_1"), ID("uart_2"))
+    uart.inherit_settings(ID("uart_2"), ID("tcp_line"))
+    uart.inherit_settings(ID("uart_1"), ID("uart_2") if hops == 2 else ID("tcp_line"))
     with pytest.raises(cv.Invalid, match="serve one client") as err:
         _final_validate(_bridge_config("uart_0", "uart_1"))
     assert err.value.path == [CONF_PEER_ID]
+
+
+@pytest.mark.parametrize("router", ["uart_1", "uart_2"])
+def test_accepts_a_uart_that_routes_the_replies_of_one_that_serves_several_clients(
+    set_core_config: SetCoreConfigCallable, router: str
+) -> None:
+    _set_config(set_core_config, uart_full_config(_THREE_UARTS))
+    uart.mark_multi_client(ID("tcp_line"))
+    # As a Modbus TCP gateway does: it sends each reply to the client that asked.
+    uart.inherit_settings(
+        ID("uart_2"), ID("tcp_line"), routes_replies=router == "uart_2"
+    )
+    uart.inherit_settings(ID("uart_1"), ID("uart_2"), routes_replies=router == "uart_1")
+    _final_validate(_bridge_config("uart_0", "uart_1"))
 
 
 _CDC_ACM_YAML = """
