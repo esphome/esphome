@@ -83,6 +83,7 @@ class UartSsh final : public Component, public uart::UARTDevice {
   /// Main loop: frees what the task left, after it is done.
   void finish_session_();
   void pump_uart_();
+  void discard_uart_();
 
   static constexpr size_t READ_CHUNK = 128;
   static constexpr size_t WRITE_CHUNK = 256;
@@ -90,6 +91,7 @@ class UartSsh final : public Component, public uart::UARTDevice {
   static constexpr size_t STREAM_BUFFER_SIZE = 1024;
   // 512 bytes per 16 ms loop pass keeps up with 256000 baud.
   static constexpr size_t UART_WRITE_PER_LOOP = 512;
+  static constexpr size_t UART_DISCARD_PER_LOOP = 1024;  // Bounds a loop pass; more waits for the next.
   // Until the client offers an authorized key, with time for its prompt about an unknown host key.
   static constexpr uint32_t PREAUTH_TIMEOUT_MS = 30000;
   // OpenSSH's LoginGraceTime: room for the client's passphrase prompt.
@@ -140,12 +142,6 @@ class UartSsh final : public Component, public uart::UARTDevice {
   std::atomic<uint8_t> session_open_{0};
   std::atomic<uint8_t> task_done_{0};
   std::atomic<uint8_t> task_abort_{0};
-  // After the client's EOF, once its input is all on the UART, the task asks the main loop to stop reading the UART,
-  // and the main loop answers when it has.
-  static constexpr uint8_t UART_RX_ON = 0;
-  static constexpr uint8_t UART_RX_STOPPING = 1;
-  static constexpr uint8_t UART_RX_OFF = 2;
-  std::atomic<uint8_t> uart_rx_{UART_RX_ON};
 };
 
 }  // namespace esphome::uart_ssh
