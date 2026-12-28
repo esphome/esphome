@@ -222,6 +222,13 @@ TEST(ModbusUnknownFunction, ClientFindsResponseEnd) {
        {},
        {},
        {REPLY_AND_CRC_LOW}},
+      // Known limit: a frame whose CRC ends in 0x00 plus one stray 0x00 has the same bytes as the frame 02 49 02 AA
+      // with CRC 51 55 plus two stray zeros, and two zeros are taken as stray.
+      {"crc ends in zero, then one zero",
+       {0x02, 0x49, 0x02, 0xAA, 0x51, 0x55, 0x00, 0x00},
+       {},
+       {},
+       {{0x49, 0x02, 0xAA}}},
   };
   for (const QuietLineCase &c : cases) {
     SCOPED_TRACE(c.name);
