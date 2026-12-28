@@ -1,14 +1,13 @@
 psram:
   mode: octal
 
-spi:
-  type: quad
-  clk_pin: GPIO12
-  data_pins: [GPIO11, GPIO13, GPIO14, GPIO9]
+packages:
+  spi: !include ../../test_build_components/common/qspi/esp32-s3-idf.yaml
 
 display:
   - platform: mipi_spi
     id: lcd
+    spi_id: quad_spi
     model: ES3C35P
     show_test_card: true
 

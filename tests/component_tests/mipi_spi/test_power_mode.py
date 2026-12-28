@@ -35,7 +35,7 @@ def _defines() -> set[str]:
     return {define.name for define in CORE.defines}
 
 
-def test_power_modes_validate_the_target_model():
+def test_power_modes_validate_the_target_model() -> None:
     """Keep unsupported displays valid unless a power action targets them."""
     target = ID("target")
     _register_power_mode_target({CONF_ID: target})
@@ -60,18 +60,12 @@ def test_untargeted_unsupported_display_stays_valid(
 
 
 @pytest.mark.parametrize("model", ["ES3C35P", "ES3C35P-NS"])
-def test_st77922_presets_share_wake_timing(model):
+def test_st77922_presets_share_wake_timing(model: str) -> None:
     """Both board presets inherit the ST77922 capability."""
     assert _power_mode_wake_delay(MODELS[model]) == 120
 
 
-@pytest.mark.parametrize(
-    "enumerated",
-    ["POWER_MODE_SLEEP", "POWER_MODE_DISPLAY_OFF", "POWER_MODE_ON"],
-    ids=["sleep", "display_off", "on"],
-)
 def test_condition_alone_opts_into_the_power_mode_cpp(
-    enumerated: str,
     generate_main: Callable[[str | Path], str],
     component_fixture_path: Callable[[str], Path],
 ) -> None:
@@ -83,9 +77,8 @@ def test_condition_alone_opts_into_the_power_mode_cpp(
     main_cpp = generate_main(component_fixture_path("power_mode_condition.yaml"))
 
     assert "USE_MIPI_SPI_POWER_MODE" in _defines()
-    assert (
-        f"return ::panel->is_power_mode(mipi_spi::PowerMode::{enumerated});" in main_cpp
-    )
+    for mode in ("POWER_MODE_SLEEP", "POWER_MODE_DISPLAY_OFF", "POWER_MODE_ON"):
+        assert f"return ::panel->is_power_mode(mipi_spi::PowerMode::{mode});" in main_cpp
 
 
 def test_action_alone_opts_into_the_power_mode_cpp(
