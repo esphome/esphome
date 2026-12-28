@@ -267,11 +267,7 @@ void LightState::stop_move() {
   call.set_transition_length(0);
   if (this->move_ == LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS) {
     // Brightness 0 is set too, or the light turns on later at the move's target
-    if (shown.get_brightness() > 0.0f) {
-      call.set_state(true).set_brightness(shown.get_brightness());
-    } else {
-      call.set_state(false).set_brightness(0.0f);
-    }
+    call.set_state(shown.get_brightness() > 0.0f).set_brightness(shown.get_brightness());
   } else {
     call.set_color_temperature(shown.get_color_temperature());
     const ColorMode mode = shown.get_color_mode();

@@ -224,7 +224,11 @@ LightColorValues AddressableLightTransformer::get_reached_values(const LightColo
   // Whatever the color mode, as color_from_light_color_values() draws them
   const float from = start.get_state() * start.get_brightness();
   const float to = end.get_state() * end.get_brightness();
-  auto fade = [&](float a, float b) { return std::lerp(from * a, to * b, progress) / brightness; };
+  // Not std::lerp: its NaN and infinity handling costs flash, and these values are finite
+  auto fade = [&](float a, float b) {
+    const float s = from * a;
+    return (s + progress * (to * b - s)) / brightness;
+  };
   // Averaged by brightness, so halfway between two colors the dip stays in RGB: a move holds the color brightness
   const float start_color = start.get_color_brightness();
   const float end_color = end.get_color_brightness();
@@ -248,11 +252,12 @@ optional<LightColorValues> AddressableLightTransformer::apply() {
   // When running an output-buffer modifying effect, don't try to transition individual LEDs, but instead just fade the
   // LightColorValues. write_state() then picks up the change in brightness, and the color change is picked up by the
   // effects which respect it.
+  const bool effect_active = this->light_.is_effect_active();
 #ifdef USE_LIGHT_MOVE
   // Kept for get_reached_values(): the effect may have stopped since
-  this->applied_values_ = this->light_.is_effect_active();
+  this->applied_values_ = effect_active;
 #endif
-  if (this->light_.is_effect_active())
+  if (effect_active)
     return LightColorValues::lerp(this->get_start_values(), this->get_target_values(), smoothed_progress);
 
   // Use a specialized transition for addressable lights: instead of using a unified transition for

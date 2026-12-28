@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <functional>
+#include <memory>
 #include <string>
 
 #include "esphome/components/light/automation.h"
@@ -252,6 +253,88 @@ TEST(LightMoveActions, MoveAtItsLimitHoldsATransitionTheOtherWay) {
   EXPECT_GT(brightness(state), 0.9f);
 }
 
+// A fade whose own brightness is already at the limit has nothing for the move to change: it goes on to its target
+struct AtLimitFadeCase {
+  const char *name;
+  std::unique_ptr<LightOutput> (*make_output)();
+  void (*start_fade)(LightState &state, float brightness);
+  bool up;
+  float brightness;
+  float min_brightness;
+};
+
+static void start_red_to_blue(LightState &state, float brightness) {
+  state.make_call()
+      .set_state(true)
+      .set_brightness(brightness)
+      .set_rgb(1.0f, 0.0f, 0.0f)
+      .set_transition_length(0)
+      .perform();
+  state.loop();
+  state.make_call().set_rgb(0.0f, 0.0f, 1.0f).set_transition_length(1000).perform();
+}
+
+static void start_white_fade_with_lit_rgb(LightState &state, float brightness) {
+  state.make_call()
+      .set_state(true)
+      .set_brightness(brightness)
+      .set_color_brightness(1.0f)
+      .set_rgb(1.0f, 0.0f, 0.0f)
+      .set_cold_white(1.0f)
+      .set_warm_white(0.0f)
+      .set_transition_length(0)
+      .perform();
+  state.loop();
+  state.make_call().set_cold_white(0.0f).set_warm_white(1.0f).set_transition_length(1000).perform();
+}
+
+static void start_color_temperature_fade(LightState &state, float brightness) {
+  state.make_call()
+      .set_state(true)
+      .set_brightness(brightness)
+      .set_color_temperature(153.0f)
+      .set_transition_length(0)
+      .perform();
+  state.loop();
+  state.make_call().set_color_temperature(500.0f).set_transition_length(1000).perform();
+}
+
+static std::unique_ptr<LightOutput> make_rgb() { return std::make_unique<RgbOutput>(); }
+static std::unique_ptr<LightOutput> make_rgb_cwww() {
+  return std::make_unique<ColdWarmWhiteOutput>(ColorMode::RGB_COLD_WARM_WHITE);
+}
+static std::unique_ptr<LightOutput> make_ct() {
+  return std::make_unique<ColdWarmWhiteOutput>(ColorMode::COLOR_TEMPERATURE);
+}
+
+TEST(LightMoveActions, MoveAtItsLimitLeavesAFadeAtThatLimitAlone) {
+  static const AtLimitFadeCase CASES[] = {
+      {"rgb up at 100%", make_rgb, start_red_to_blue, true, 1.0f, 0.01f},
+      {"rgb down at the minimum", make_rgb, start_red_to_blue, false, 0.1f, 0.1f},
+      {"rgb + white up at 100%", make_rgb_cwww, start_white_fade_with_lit_rgb, true, 1.0f, 0.01f},
+      {"rgb + white down at the minimum", make_rgb_cwww, start_white_fade_with_lit_rgb, false, 0.1f, 0.1f},
+      {"color temperature up at 100%", make_ct, start_color_temperature_fade, true, 1.0f, 0.01f},
+      {"color temperature down at the minimum", make_ct, start_color_temperature_fade, false, 0.1f, 0.1f},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    auto output = c.make_output();
+    LightState state(output.get());
+    c.start_fade(state, c.brightness);
+    delay(320);
+    state.loop();
+    ASSERT_TRUE(state.is_transitioning());
+    const LightColorValues target = state.remote_values;
+    state.clear_called();
+
+    move_brightness(&state, c.up, 1000, c.min_brightness, 1.0f);
+    EXPECT_FALSE(state.called_since_clear());
+    EXPECT_FALSE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS));
+    finish(state);
+    EXPECT_TRUE(state.current_values == target);
+  }
+}
+
 TEST(LightMoveActions, RepeatedMoveRestartsFromWhereTheLightIsAtTheNewSpeed) {
   BrightnessOutput output;
   LightState state(&output);
@@ -393,17 +476,21 @@ TEST(LightMoveActions, NeedsBrightnessControl) {
   EXPECT_FALSE(state.called_since_clear());
 }
 
+// Starts a 1 s change from RGB to white on an interlocked light and writes it after `wait_ms`
+static void start_interlocked_rgb_to_white(LightState &state, uint32_t wait_ms) {
+  state.make_call().set_state(true).set_brightness(0.8f).set_rgb(1.0f, 0.0f, 0.0f).set_transition_length(0).perform();
+  state.loop();
+  state.make_call().set_color_temperature(300.0f).set_transition_length(1000).perform();
+  delay(wait_ms);
+  state.loop();
+}
+
 // The second half of an interlocked RGB to white transition fades the white in: a move that takes over starts at the
 // brightness shown, and does not fade the state in on the way
 TEST(LightMoveActions, BrightnessMoveDuringTheFadeInOfAnInterlockedTransitionHoldsTheShownBrightness) {
   InterlockedRgbwwOutput output;
   LightState state(&output);
-  state.make_call().set_state(true).set_brightness(0.8f).set_rgb(1.0f, 0.0f, 0.0f).set_transition_length(0).perform();
-  state.loop();
-  state.make_call().set_color_temperature(300.0f).set_transition_length(1000).perform();
-  for (int i = 0; i < 16; i++)
-    delay(40);
-  state.loop();
+  start_interlocked_rgb_to_white(state, 640);
   const LightColorValues shown = state.get_shown_values();
   ASSERT_EQ(shown.get_color_mode(), ColorMode::COLD_WARM_WHITE);
   ASSERT_GT(shown.get_state(), 0.0f);
@@ -424,66 +511,53 @@ TEST(LightMoveActions, BrightnessMoveDuringTheFadeInOfAnInterlockedTransitionHol
 
 // A change of white or of color brightness that runs when the move starts does not go on through the move's call,
 // which inherits the target
-TEST(LightMoveActions, BrightnessMoveDuringAWhiteChangeHoldsTheShownWhite) {
-  ColdWarmWhiteOutput output(ColorMode::RGB_COLOR_TEMPERATURE);
-  LightState state(&output);
-  state.make_call()
-      .set_state(true)
-      .set_brightness(1.0f)
-      .set_white(0.2f)
-      .set_color_temperature(300.0f)
-      .set_transition_length(0)
-      .perform();
-  state.loop();
-  state.make_call().set_white(1.0f).set_transition_length(1000).perform();
-  wait_a_little(state);
-  wait_a_little(state);
-  const float white = state.get_shown_values().get_white();
-  ASSERT_GT(white, 0.2f);
-  ASSERT_LT(white, 1.0f);
+struct HeldChannelCase {
+  const char *name;
+  void (*set_up)(LightCall &call);  // at 20%
+  void (*raise)(LightCall &call);   // to 100%
+  float (*get)(const LightColorValues &values);
+};
 
-  move_brightness(&state, false, 1000, 0.0f, 1.0f);
-  ASSERT_TRUE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS));
-  EXPECT_FLOAT_EQ(state.remote_values.get_white(), white);
-  state.stop_move();
-  EXPECT_FLOAT_EQ(state.remote_values.get_white(), white);
-}
+TEST(LightMoveActions, BrightnessMoveDuringAChannelChangeHoldsTheShownChannel) {
+  static const HeldChannelCase CASES[] = {
+      {"white", [](LightCall &call) { call.set_white(0.2f).set_color_temperature(300.0f); },
+       [](LightCall &call) { call.set_white(1.0f); }, [](const LightColorValues &v) { return v.get_white(); }},
+      {"color brightness", [](LightCall &call) { call.set_color_brightness(0.2f).set_rgb(1.0f, 0.0f, 0.0f); },
+       [](LightCall &call) { call.set_color_brightness(1.0f); },
+       [](const LightColorValues &v) { return v.get_color_brightness(); }},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    ColdWarmWhiteOutput output(ColorMode::RGB_COLOR_TEMPERATURE);
+    LightState state(&output);
+    auto call = state.make_call();
+    call.set_state(true).set_brightness(1.0f).set_transition_length(0);
+    c.set_up(call);
+    call.perform();
+    state.loop();
+    auto change = state.make_call();
+    change.set_transition_length(1000);
+    c.raise(change);
+    change.perform();
+    wait_a_little(state);
+    wait_a_little(state);
+    const float shown = c.get(state.get_shown_values());
+    ASSERT_GT(shown, 0.2f);
+    ASSERT_LT(shown, 1.0f);
 
-TEST(LightMoveActions, BrightnessMoveDuringAColorBrightnessChangeHoldsTheShownColorBrightness) {
-  ColdWarmWhiteOutput output(ColorMode::RGB_COLOR_TEMPERATURE);
-  LightState state(&output);
-  state.make_call()
-      .set_state(true)
-      .set_brightness(1.0f)
-      .set_color_brightness(0.2f)
-      .set_rgb(1.0f, 0.0f, 0.0f)
-      .set_transition_length(0)
-      .perform();
-  state.loop();
-  state.make_call().set_color_brightness(1.0f).set_transition_length(1000).perform();
-  wait_a_little(state);
-  wait_a_little(state);
-  const float color_brightness = state.get_shown_values().get_color_brightness();
-  ASSERT_GT(color_brightness, 0.2f);
-  ASSERT_LT(color_brightness, 1.0f);
-
-  move_brightness(&state, false, 1000, 0.0f, 1.0f);
-  ASSERT_TRUE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS));
-  EXPECT_FLOAT_EQ(state.remote_values.get_color_brightness(), color_brightness);
-  state.stop_move();
-  EXPECT_FLOAT_EQ(state.remote_values.get_color_brightness(), color_brightness);
+    move_brightness(&state, false, 1000, 0.0f, 1.0f);
+    ASSERT_TRUE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS));
+    EXPECT_FLOAT_EQ(c.get(state.remote_values), shown);
+    state.stop_move();
+    EXPECT_FLOAT_EQ(c.get(state.remote_values), shown);
+  }
 }
 
 // The fade-out half of an interlocked change between RGB and white: the move stays in the mode shown
 TEST(LightMoveActions, BrightnessMoveDuringTheFadeOutOfAnInterlockedTransitionStaysInTheShownMode) {
   InterlockedRgbwwOutput output;
   LightState state(&output);
-  state.make_call().set_state(true).set_brightness(0.8f).set_rgb(1.0f, 0.0f, 0.0f).set_transition_length(0).perform();
-  state.loop();
-  state.make_call().set_color_temperature(300.0f).set_transition_length(1000).perform();
-  for (int i = 0; i < 6; i++)
-    delay(40);
-  state.loop();
+  start_interlocked_rgb_to_white(state, 240);
   const LightColorValues shown = state.get_shown_values();
   ASSERT_EQ(shown.get_color_mode(), ColorMode::RGB);
   ASSERT_EQ(state.remote_values.get_color_mode(), ColorMode::COLD_WARM_WHITE);
@@ -941,8 +1015,7 @@ TEST(LightMoveActions, BrightnessMoveOverAColorTemperatureTransitionDoesNotJumpA
       .perform();
   state.loop();
   state.make_call().set_color_temperature(500.0f).set_transition_length(1000).perform();
-  for (int i = 0; i < 8; i++)
-    delay(40);
+  delay(320);
   state.loop();
   ASSERT_TRUE(state.is_transitioning());
   const LightColorValues shown = state.get_shown_values();
@@ -996,8 +1069,7 @@ TEST(LightMoveActions, BrightnessMoveOverAColorTemperatureTransitionKeepsLitRgb)
         .perform();
     state.loop();
     state.make_call().set_cold_white(0.0f).set_warm_white(1.0f).set_transition_length(1000).perform();
-    for (int i = 0; i < 8; i++)
-      delay(40);
+    delay(320);
     state.loop();
     ASSERT_TRUE(state.is_transitioning());
     const LightColorValues shown = state.get_shown_values();

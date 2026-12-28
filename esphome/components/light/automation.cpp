@@ -99,14 +99,16 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
   start.set_state(true);
   const float from = start.get_brightness();
   float target = up ? max_brightness : min_brightness;
-  if (up ? from >= target : from <= target) {
+  auto at_limit = [up, target](float brightness) { return up ? brightness >= target : brightness <= target; };
+  if (at_limit(from)) {
     // Already at this limit: a move the other way must not go on
     if (state->is_moving(LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS)) {
       state->stop_move();
       return;
     }
-    // A color temperature move holds the brightness: nothing fades, and it runs on
-    if (!state->is_transitioning() || state->is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE))
+    // Nothing to change, unless a fade leads away from the limit (a color fade or a color temperature move at the
+    // limit goes on)
+    if (!state->is_transitioning() || (wants_on && at_limit(state->remote_values.get_brightness())))
       return;
     // Hold a fade the other way where it is, as a move light.stop can end
     target = from;
