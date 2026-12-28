@@ -103,3 +103,12 @@ def test_define(
         in main_cpp
     )
     assert "USE_MQTT_IDF_ENQUEUE" in defines
+
+
+def test_buffer_in_psram(
+    generate_main: Callable[[str | Path], str], tmp_path: Path
+) -> None:
+    """With PSRAM the ring goes there."""
+    path = tmp_path / "test.yaml"
+    path.write_text(CONFIG.format(queue="\npsram:\n"))
+    assert "set_publish_queue_buffer(psram_buffer<uint32_t>(58))" in generate_main(path)
