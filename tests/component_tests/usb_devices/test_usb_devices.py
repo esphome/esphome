@@ -114,3 +114,21 @@ def test_host_channels_without_device_slots_pass_the_slot_check() -> None:
 def test_text_sensor_needs_an_entity() -> None:
     with pytest.raises(cv.Invalid, match="at least one"):
         usb_devices_text_sensor.CONFIG_SCHEMA({})
+
+
+@pytest.mark.parametrize(
+    "config_file",
+    [
+        "usb_devices_two_count_sensors.yaml",
+        "usb_devices_two_count_sensors_default_id.yaml",
+    ],
+)
+def test_second_sensor_entry_rejected(
+    config_file: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    CORE.config_path = Path("tests/component_tests/usb_devices") / config_file
+    assert read_config({}) is None
+    assert (
+        "Only one usb_devices sensor platform entry is allowed per hub"
+        in capsys.readouterr().out
+    )

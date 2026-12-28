@@ -5,12 +5,10 @@
 
 #include "esphome/core/log.h"
 
-#include "usb/usb_helpers.h"
 #include "hal/usb_dwc_ll.h"
 
 #include <algorithm>
 #include <cstdio>
-#include <cstring>
 #include <iterator>
 
 namespace esphome::usb_devices {
@@ -50,133 +48,11 @@ static constexpr int EVENT_QUEUE_SIZE = 2 * BUS_MAX_DEVICES;
 static constexpr size_t USB_MAX_ADDRESSES = 127;
 static constexpr uint32_t RESCAN_TIMEOUT_ID = 0;
 static constexpr uint32_t RESCAN_DELAY_MS = 1000;
-// HID interface with the boot subclass: protocol 1 is a keyboard, 2 a mouse
-static constexpr uint8_t HID_SUBCLASS_BOOT = 0x01;
-static constexpr uint8_t HID_PROTOCOL_KEYBOARD = 0x01;
-static constexpr uint8_t HID_PROTOCOL_MOUSE = 0x02;
-
-// Bits of USBDeviceEntry::class_bits, in the order the labels are shown
-enum ClassBit : uint8_t {
-  CLASS_BIT_KEYBOARD,
-  CLASS_BIT_MOUSE,
-  CLASS_BIT_HID,
-  CLASS_BIT_AUDIO,
-  CLASS_BIT_SERIAL,
-  CLASS_BIT_PRINTER,
-  CLASS_BIT_MASS_STORAGE,
-  CLASS_BIT_HUB,
-  CLASS_BIT_SMART_CARD,
-  CLASS_BIT_VIDEO,
-  CLASS_BIT_WIRELESS,
-  CLASS_BIT_VENDOR,
-  CLASS_BIT_COUNT,
-};
 
 static constexpr const char *CLASS_LABELS[CLASS_BIT_COUNT] = {
     "Keyboard",     "Mouse", "HID",        "Audio", "Serial / CDC",         "Printer",
     "Mass Storage", "Hub",   "Smart Card", "Video", "Bluetooth / Wireless", "Vendor-specific",
 };
-
-struct ClassCode {
-  uint8_t code;
-  uint8_t bit;
-};
-
-static constexpr ClassCode CLASS_CODES[] = {
-    {USB_CLASS_AUDIO, CLASS_BIT_AUDIO},
-    {USB_CLASS_COMM, CLASS_BIT_SERIAL},
-    {USB_CLASS_HID, CLASS_BIT_HID},
-    {USB_CLASS_PRINTER, CLASS_BIT_PRINTER},
-    {USB_CLASS_MASS_STORAGE, CLASS_BIT_MASS_STORAGE},
-    {USB_CLASS_HUB, CLASS_BIT_HUB},
-    {USB_CLASS_CDC_DATA, CLASS_BIT_SERIAL},
-    {USB_CLASS_CSCID, CLASS_BIT_SMART_CARD},
-    {USB_CLASS_VIDEO, CLASS_BIT_VIDEO},
-    {USB_CLASS_WIRELESS_CONTROLLER, CLASS_BIT_WIRELESS},
-    {USB_CLASS_VENDOR_SPEC, CLASS_BIT_VENDOR},
-};
-
-bool USBDeviceEntry::is_hub() const { return (this->class_bits & (1u << CLASS_BIT_HUB)) != 0; }
-
-static void add_class(USBDeviceEntry &entry, uint8_t code, uint8_t subclass, uint8_t protocol) {
-  if (code == USB_CLASS_HID && subclass == HID_SUBCLASS_BOOT &&
-      (protocol == HID_PROTOCOL_KEYBOARD || protocol == HID_PROTOCOL_MOUSE)) {
-    entry.class_bits |= 1u << (protocol == HID_PROTOCOL_KEYBOARD ? CLASS_BIT_KEYBOARD : CLASS_BIT_MOUSE);
-    return;
-  }
-  for (const auto &c : CLASS_CODES) {
-    if (c.code == code) {
-      entry.class_bits |= 1u << c.bit;
-      return;
-    }
-  }
-  if (entry.other_class == 0)
-    entry.other_class = code;
-}
-
-// All interface descriptors, not only the device class: composite devices report class 0 or 0xEF on device
-// level and have their functions in the interfaces.
-static void read_classes(USBDeviceEntry &entry, const usb_device_desc_t *dev, const usb_config_desc_t *cfg) {
-  if (dev->bDeviceClass == USB_CLASS_HUB)
-    add_class(entry, USB_CLASS_HUB, 0, 0);
-  if (cfg != nullptr) {
-    // Walked by hand: the esp-usb helper does not check that a descriptor's bLength fits in the bytes left
-    const auto *buf = reinterpret_cast<const uint8_t *>(cfg);
-    const size_t total = cfg->wTotalLength;
-    for (size_t offset = 0; offset + sizeof(usb_standard_desc_t) <= total;) {
-      const auto *desc = reinterpret_cast<const usb_standard_desc_t *>(buf + offset);
-      if (desc->bLength < sizeof(usb_standard_desc_t) || desc->bLength > total - offset ||
-          (desc->bDescriptorType == USB_B_DESCRIPTOR_TYPE_INTERFACE && desc->bLength < sizeof(usb_intf_desc_t))) {
-        ESP_LOGW(TAG, "Device at address %u: malformed descriptor at offset %u, interfaces after it ignored",
-                 entry.address, static_cast<unsigned>(offset));
-        break;
-      }
-      if (desc->bDescriptorType == USB_B_DESCRIPTOR_TYPE_INTERFACE) {
-        const auto *intf = reinterpret_cast<const usb_intf_desc_t *>(desc);
-        add_class(entry, intf->bInterfaceClass, intf->bInterfaceSubClass, intf->bInterfaceProtocol);
-      }
-      offset += desc->bLength;
-    }
-  }
-  if (entry.class_bits == 0 && entry.other_class == 0 && dev->bDeviceClass != USB_CLASS_PER_INTERFACE)
-    add_class(entry, dev->bDeviceClass, dev->bDeviceSubClass, dev->bDeviceProtocol);
-}
-
-// Copies a UTF-16 string descriptor as ASCII. Control characters (some devices pad with NULs) and the no-break
-// space become one space, without leading or trailing spaces; other characters become '?'.
-static size_t copy_string(char *buf, size_t size, const usb_str_desc_t *desc) {
-  size_t pos = 0;
-  if (desc == nullptr || desc->bLength <= 2)
-    return pos;
-  const size_t chars = (desc->bLength - 2) / 2;
-  for (size_t i = 0; i < chars && pos + 1 < size; i++) {
-    const uint16_t c = desc->wData[i];
-    if (c <= ' ' || c == 0x00A0) {
-      if (pos > 0 && buf[pos - 1] != ' ')
-        buf[pos++] = ' ';
-    } else {
-      buf[pos++] = c < 127 ? static_cast<char>(c) : '?';
-    }
-  }
-  while (pos > 0 && buf[pos - 1] == ' ')
-    pos--;
-  buf[pos] = '\0';
-  return pos;
-}
-
-// The product string, with the manufacturer in front when the product does not contain it
-static void read_name(USBDeviceEntry &entry, const usb_device_info_t &info) {
-  char product[USB_DEVICES_NAME_SIZE] = "";
-  copy_string(product, sizeof(product), info.str_desc_product);
-  size_t pos = copy_string(entry.name, sizeof(entry.name), info.str_desc_manufacturer);
-  if (pos > 0 && strstr(product, entry.name) != nullptr)
-    pos = 0;
-  if (pos > 0 && product[0] != '\0' && pos + 1 < sizeof(entry.name))
-    entry.name[pos++] = ' ';
-  snprintf(entry.name + pos, sizeof(entry.name) - pos, "%s", product);
-  if (entry.name[0] == '\0')
-    snprintf(entry.name, sizeof(entry.name), "%s", entry.is_hub() ? "USB Hub" : "Unknown device");
-}
 
 static const char *speed_label(uint8_t speed) {
   switch (speed) {
@@ -406,8 +282,14 @@ void USBDevices::add_device_(uint8_t address) {
   entry.pid = dev->idProduct;
   entry.address = address;
   entry.speed = static_cast<uint8_t>(info.speed);
-  read_classes(entry, dev, cfg);
-  read_name(entry, info);
+  const int malformed =
+      read_classes(entry, reinterpret_cast<const uint8_t *>(dev), reinterpret_cast<const uint8_t *>(cfg));
+  if (malformed >= 0) {
+    ESP_LOGW(TAG, "Device at address %u: malformed descriptor at offset %d, interfaces after it ignored", address,
+             malformed);
+  }
+  read_name(entry, reinterpret_cast<const uint8_t *>(info.str_desc_manufacturer),
+            reinterpret_cast<const uint8_t *>(info.str_desc_product));
   if (entry.is_hub()) {
     this->close_(handle, address);
     entry.handle = nullptr;
