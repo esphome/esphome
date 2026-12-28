@@ -9,6 +9,7 @@ sensor:
     type: SEN69C
     i2c_id: i2c_bus
     startup_delay: 30s
+    store_baseline: true
     temperature_compensation:
       offset: -2.5
       normalized_offset_slope: 0.01
