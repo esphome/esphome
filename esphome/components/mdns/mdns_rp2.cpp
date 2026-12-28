@@ -79,17 +79,11 @@ void MDNSComponent::setup() {
   // AFTER_CONNECTION priority means the network may already be up; the listener only
   // fires on subsequent changes, so seed the current state.
   {
-    auto *wifi = wifi::global_wifi_component;
-    const auto ips = wifi->wifi_sta_ip_addresses();
+    const auto ips = wifi::global_wifi_component->wifi_sta_ip_addresses();
     if (ips[0].is_set()) {
-      this->on_ip_state_(ips, wifi->get_dns_address(0), wifi->get_dns_address(1));
+      this->on_ip_state_(ips, wifi::global_wifi_component->get_dns_address(0),
+                         wifi::global_wifi_component->get_dns_address(1));
     }
-#ifdef USE_WIFI_AP_START_LISTENERS
-    // The AP can start while setup waits for the station, before the callback above exists
-    else if (wifi->is_ap_active()) {
-      this->begin_or_restart_();
-    }
-#endif
   }
 #endif
 #ifdef USE_MDNS_ETHERNET_LISTENER
