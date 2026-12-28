@@ -313,3 +313,8 @@ def test_request_client_mtu_adds_define(
     request_client_mtu()
 
     assert "USE_ESP32_BLE_SERVER_CLIENT_MTU" in {d.name for d in CORE.defines}
+
+
+def test_characteristic_set_value_owns_its_arguments() -> None:
+    """It evaluates the value again on later reads, so it must not get borrowed trigger arguments."""
+    assert not ACTION_REGISTRY["ble_server.characteristic.set_value"].synchronous
