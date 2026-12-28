@@ -224,4 +224,26 @@ TEST_F(NextionWaveform, UnhandledReadyKeepsTheWaveform) {
   EXPECT_EQ(this->waveform_.get_wave_buffer_size(), 0u);
 }
 
+// Each update of a waveform sensor asks for an addt. While one still waits behind commands, it takes the later values
+// along, and no second addt follows for values that are already out.
+TEST_F(NextionWaveform, WaitingAddtTakesLaterValuesAlong) {
+  this->nextion_.set_command_spacing(10);
+  this->loop_at_(2000);
+  this->nextion_.send_command("vis b0,1");
+  this->nextion_.send_command("vis b1,1");
+  this->waveform_.add_value(20);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->waveform_.add_value(40);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+
+  this->loop_at_(2010);
+  this->loop_at_(2020);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "vis b1,1", "addt 1,0,2"}));
+
+  this->send_ready_for_data_();
+  this->loop_at_(2030);
+  this->loop_at_(2040);
+  EXPECT_EQ(this->uart_.commands.size(), 3u);
+}
+
 }  // namespace esphome::nextion::testing
