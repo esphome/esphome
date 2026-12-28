@@ -133,6 +133,8 @@ class MDNSComponent final : public Component {
 #endif
 #if defined(USE_MDNS_WIFI_LISTENER) || defined(USE_MDNS_ETHERNET_LISTENER)
   void on_ip_state_(const network::IPAddresses &ips, const network::IPAddress &dns1, const network::IPAddress &dns2);
+  /// Start LEAmDNS on the first call, restart it after that, and poll while it probes.
+  void begin_or_restart_();
 #endif
 #ifdef USE_MDNS_EVENT_DRIVEN_POLLING
   /// Arm a fresh MDNS_POLL_WINDOW_MS polling window; re-arming moves the end of the window.

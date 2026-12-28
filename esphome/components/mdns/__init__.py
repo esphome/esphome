@@ -234,12 +234,13 @@ async def to_code(config: ConfigType) -> None:
         elif CORE.is_rp2:
             cg.add_library("LEAmDNS", None)
 
-        # RP2040 opens the MDNS.update() window from IP state events; ESP8266 uses the netif callback
+        # RP2040 opens the MDNS.update() window from IP state and AP start events; ESP8266 uses the netif callback
         if CORE.is_rp2:
             if "wifi" in CORE.config:
                 from esphome.components import wifi
 
                 wifi.request_ip_state_listener()
+                wifi.request_ap_start_listener()
             if "ethernet" in CORE.config:
                 from esphome.components import ethernet
 

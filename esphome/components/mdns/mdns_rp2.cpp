@@ -74,6 +74,10 @@ void MDNSComponent::setup() {
   // one on_ip_state_() handler serves both.
 #ifdef USE_MDNS_WIFI_LISTENER
   wifi::global_wifi_component->add_ip_state_callback(bind_method<&MDNSComponent::on_ip_state_>(this));
+#ifdef USE_WIFI_AP_START_LISTENERS
+  // arduino-pico never tells LEAmDNS that the fallback AP came up
+  wifi::global_wifi_component->add_ap_start_callback(bind_method<&MDNSComponent::begin_or_restart_>(this));
+#endif
   // AFTER_CONNECTION priority means the network may already be up; the listener only
   // fires on subsequent changes, so seed the current state.
   {
@@ -99,9 +103,12 @@ void MDNSComponent::setup() {
 void MDNSComponent::on_ip_state_(const network::IPAddresses &ips, const network::IPAddress &,
                                  const network::IPAddress &) {
   // Listener only fires on IP acquisition (not loss); every event is a fresh IP.
-  if (!ips[0].is_set()) {
-    return;
+  if (ips[0].is_set()) {
+    this->begin_or_restart_();
   }
+}
+
+void MDNSComponent::begin_or_restart_() {
   if (!this->initialized_) {
     this->setup_buffers_and_register_(register_rp2);
     this->initialized_ = true;
