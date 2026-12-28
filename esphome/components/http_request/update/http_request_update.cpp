@@ -9,9 +9,8 @@
 #include "esphome/components/network/util.h"
 
 #ifdef USE_OTA_DELTA
-#include "esphome/components/ota/ota_backend.h"
+#include "esphome/components/ota/ota_backend_esp_idf.h"
 
-#include <esp_ota_ops.h>
 #include <esp_partition.h>
 #endif
 
@@ -186,8 +185,7 @@ void HttpRequestUpdate::update_task(void *params) {
     bool valid = false;
     {  // Scope to ensure JsonDocument is destroyed before deallocating buffer
 #ifdef USE_OTA_DELTA
-      valid = json::parse_json(data, read_index, [result](JsonObject root) -> bool {
-        auto *info = &result->info;
+      valid = json::parse_json(data, read_index, [info, result](JsonObject root) -> bool {
 #else
       valid = json::parse_json(data, read_index, [info](JsonObject root) -> bool {
 #endif
@@ -225,32 +223,35 @@ void HttpRequestUpdate::update_task(void *params) {
 #ifdef USE_OTA_DELTA
             // Null when missing or not an array; a named local, so the loop does not iterate a temporary
             JsonArray deltas = ota[ESPHOME_F("delta")].as<JsonArray>();
-            if (!deltas.isNull()) {
-              // Held while the running app is read: a partition table update unloads the partition descriptors,
-              // and after an aborted one the running partition is unknown until reboot
+            HttpRequestUpdate *self = result->update;
+            if (!deltas.isNull() && !self->running_sha256_read_) {
+              // Read once, as the running app does not change until reboot. The lock keeps a partition table
+              // update from freeing the partition descriptors during the read.
               ota::UpdateLock lock;
-              const esp_partition_t *running_part = lock.try_acquire() ? esp_ota_get_running_partition() : nullptr;
-              uint8_t running[32];
-              esp_err_t err =
-                  running_part == nullptr ? ESP_ERR_INVALID_STATE : esp_partition_get_sha256(running_part, running);
+              const esp_partition_t *running_part = lock.try_acquire() ? ota::get_running_app_partition() : nullptr;
+              esp_err_t err = running_part == nullptr ? ESP_ERR_INVALID_STATE
+                                                      : esp_partition_get_sha256(running_part, self->running_sha256_);
               if (err != ESP_OK) {
                 ESP_LOGW(TAG, "Delta patches skipped: cannot read the running firmware's hash (%s)",
                          esp_err_to_name(err));
               } else {
-                for (JsonObject d : deltas) {
-                  const char *from_hex = d[ESPHOME_F("from_sha256")].as<const char *>();
-                  uint8_t from[sizeof(running)];
-                  if (from_hex == nullptr || !d[ESPHOME_F("path")].is<const char *>() ||
-                      !d[ESPHOME_F("md5")].is<const char *>() || strlen(from_hex) != 2 * sizeof(from) ||
-                      !parse_hex(from_hex, from, sizeof(from))) {
-                    ESP_LOGW(TAG, "Skipping a malformed delta entry");
-                    continue;
-                  }
-                  if (memcmp(from, running, sizeof(running)) == 0) {
-                    result->delta_url = d[ESPHOME_F("path")].as<std::string>();
-                    result->delta_md5 = d[ESPHOME_F("md5")].as<std::string>();
-                    break;
-                  }
+                self->running_sha256_read_ = true;
+              }
+            }
+            if (!deltas.isNull() && self->running_sha256_read_) {
+              for (JsonObject d : deltas) {
+                const char *from_hex = d[ESPHOME_F("from_sha256")].as<const char *>();
+                uint8_t from[sizeof(self->running_sha256_)];
+                if (from_hex == nullptr || !d[ESPHOME_F("path")].is<const char *>() ||
+                    !d[ESPHOME_F("md5")].is<const char *>() || strlen(from_hex) != 2 * sizeof(from) ||
+                    !parse_hex(from_hex, from, sizeof(from))) {
+                  ESP_LOGW(TAG, "Skipping a malformed delta entry");
+                  continue;
+                }
+                if (memcmp(from, self->running_sha256_, sizeof(from)) == 0) {
+                  result->delta_url = d[ESPHOME_F("path")].as<std::string>();
+                  result->delta_md5 = d[ESPHOME_F("md5")].as<std::string>();
+                  break;
                 }
               }
             }

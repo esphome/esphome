@@ -105,6 +105,7 @@ class HttpRequestUpdate final : public update::UpdateEntity,
 #ifdef USE_OTA_DELTA
   std::string delta_url_;
   std::string delta_md5_;
+  uint8_t running_sha256_[32];  // The running app's hash, read on the update task at the first delta check
 #endif
 #ifdef USE_ESP32
   TaskResult *task_result_{nullptr};  // set while a check runs on the update task
@@ -123,6 +124,9 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   void end_check_(TaskResult *result);
 
   bool source_url_owned_{false};  // source_url_ was copied by a run-time setter; sits in the padding above
+#ifdef USE_OTA_DELTA
+  bool running_sha256_read_{false};  // running_sha256_ holds the hash
+#endif
   const char *source_url_{nullptr};
 };
 

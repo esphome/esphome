@@ -171,8 +171,8 @@ OTAResponseTypes IDFOTABackend::update_partition_table_() {
     return OTA_RESPONSE_ERROR_PARTITION_TABLE_VERIFY;
   }
 
-  // Without a valid running-app size we cannot compute overlap or copy bounds. zero indicates
-  // esp_ota_get_running_partition() failed (e.g. cache unloaded by a previous aborted OTA).
+  // Without a valid running-app size we cannot compute overlap or copy bounds. Zero means the
+  // running app could not be read when the position was first cached.
   uint32_t running_app_offset;
   size_t running_app_size;
   get_running_app_position(running_app_offset, running_app_size);
@@ -202,9 +202,9 @@ OTAResponseTypes IDFOTABackend::update_partition_table_() {
   const esp_partition_info_t *new_partition_table = reinterpret_cast<const esp_partition_info_t *>(this->buf_);
 
   if (plan.copy_dest_part != nullptr) {
-    // Resolve the source via running_app_offset rather than esp_ota_get_running_partition() in
-    // case a prior aborted partition-table OTA called esp_partition_unload_all() in this boot,
-    // which leaves esp_ota_get_running_partition() returning nullptr.
+    // Resolve the source via running_app_offset rather than esp_ota_get_running_partition(): after
+    // a prior aborted partition-table OTA called esp_partition_unload_all() in this boot, that
+    // returns its cached descriptor, which was freed.
     const esp_partition_t *running_app_part = find_app_partition_at(running_app_offset, running_app_size);
     if (running_app_part == nullptr) {
       ESP_LOGE(TAG, "Cannot resolve running app partition at address 0x%" PRIX32, running_app_offset);
@@ -302,7 +302,8 @@ OTAResponseTypes IDFOTABackend::register_and_validate_partition_table_part_() {
 
 // Process-scoped cache. Cannot be a backend member: backends are per-connection but the cache
 // must outlive a connection that called esp_partition_unload_all(), after which
-// esp_ota_get_running_partition() no longer returns valid data.
+// esp_ota_get_running_partition() returns a freed descriptor. update_partition_table_() fills it
+// before it unloads anything.
 static bool s_running_app_initialized = false;    // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static uint32_t s_running_app_cached_offset = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static size_t s_running_app_cached_size = 0;      // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -342,6 +343,13 @@ void get_running_app_position(uint32_t &offset, size_t &size) {
 
   offset = s_running_app_cached_offset;
   size = s_running_app_cached_size;
+}
+
+const esp_partition_t *get_running_app_partition() {
+  uint32_t offset;
+  size_t size;
+  get_running_app_position(offset, size);
+  return size == 0 ? nullptr : find_app_partition_at(offset, size);
 }
 
 }  // namespace esphome::ota
