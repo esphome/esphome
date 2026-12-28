@@ -189,9 +189,6 @@ class ESPNowComponent final : public Component {
   EventPool<ESPNowSendPacket, MAX_ESP_NOW_SEND_QUEUE_SIZE - 1> send_packet_pool_{};
   ESPNowSendPacket *current_send_packet_{nullptr};  // Currently sending packet, nullptr if none
 
-  // The last received packet's. Not on loop()'s stack: actions after an espnow.send in on_receive still read it
-  rx_ctrl_t rx_ctrl_{};
-
   uint8_t wifi_channel_{0};
   ESPNowState state_{ESPNOW_STATE_OFF};
 

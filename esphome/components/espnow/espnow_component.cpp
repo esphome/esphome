@@ -268,7 +268,7 @@ void ESPNowComponent::loop() {
   while (packet != nullptr) {
     switch (packet->type_) {
       case ESPNowPacket::RECEIVED: {
-        const ESPNowRecvInfo info = packet->get_receive_info(this->rx_ctrl_);
+        const ESPNowRecvInfo info = packet->get_receive_info();
         if (!platform::peer_exists(info.src_addr)) {
           bool handled = false;
           for (auto *handler : this->unknown_peer_handlers_) {
