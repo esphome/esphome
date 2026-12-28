@@ -61,6 +61,7 @@ TEST_F(SCD4XDataReadyTest, Status0x8000MeansNotReady) {
   EXPECT_FALSE(this->co2_.has_state());
   EXPECT_FALSE(this->temperature_.has_state());
   EXPECT_FALSE(this->humidity_.has_state());
+  EXPECT_TRUE(this->sut_.status_has_warning());
 }
 
 }  // namespace
