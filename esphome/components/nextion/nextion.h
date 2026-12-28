@@ -1457,16 +1457,35 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   NextionCommandPacer command_pacer_{0};
 
   /**
-   * @brief Process any commands in the queue that are pending due to command spacing
+   * @brief Process any commands in the queue that are pending due to command spacing or a waveform transfer
    *
    * This method checks if the first item in the nextion_queue_ has a pending command
    * that was previously blocked by command spacing. If spacing now allows and a
    * pending command exists, it attempts to send the command. Once successfully sent,
    * the pending command is cleared and the queue item continues normal processing.
    *
-   * Called from loop() to retry sending commands that were delayed by spacing.
+   * Called from loop() to retry sending commands that were delayed by spacing, then the addt of a waiting waveform.
    */
   void process_pending_in_queue_();
+
+  /// Whether an addt went out and the display has not answered it with 0xFE yet. The display takes the bytes after its
+  /// 0xFE as waveform values, so nothing else may go out before them.
+  bool is_addt_sent_() const {
+#ifdef USE_NEXTION_WAVEFORM
+    // queue_time is 0 until the addt goes out
+    return !this->waveform_queue_.empty() && this->waveform_queue_.front()->queue_time != 0;
+#else
+    return false;
+#endif  // USE_NEXTION_WAVEFORM
+  }
+
+#ifdef USE_NEXTION_WAVEFORM
+  /// When an answer from the display last removed an entry from nextion_queue_
+  uint32_t last_answer_time_{0};
+
+  /// is_addt_sent_(), but removes the entry of an addt whose 0xFE is taken as lost, see MAX_ANSWER_WAIT_MS
+  bool must_wait_for_waveform_();
+#endif  // USE_NEXTION_WAVEFORM
 
   /**
    * @brief Whether the queue still holds a command that has not reached the wire.
@@ -1550,7 +1569,7 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   /**
    * @brief Add a command to the Nextion queue with a pending command for retry
    *
-   * This method creates a queue entry for a command that was blocked by command spacing.
+   * This method creates a queue entry for a command that was blocked by command spacing or a waveform transfer.
    * The command string is stored in the queue item's pending_command field so it can
    * be retried later when spacing allows. This ensures commands are not lost when
    * sent too quickly.

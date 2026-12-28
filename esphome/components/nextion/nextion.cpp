@@ -36,6 +36,12 @@ static const char *raw_command_name(const char *command, const char *name) {
 static constexpr uint8_t COMMAND_DELIMITER[3] = {0xFF, 0xFF, 0xFF};
 static constexpr size_t DELIMITER_SIZE = sizeof(COMMAND_DELIMITER);
 
+#if defined(USE_NEXTION_COMMAND_SPACING) && defined(USE_NEXTION_WAVEFORM)
+// The 0xFE for an addt is taken as lost once the addt went out this long ago and the display has answered nothing for
+// this long. A page build keeps an NSPanel's display silent for about 300 ms.
+static constexpr uint32_t MAX_ANSWER_WAIT_MS = 1000;
+#endif  // USE_NEXTION_COMMAND_SPACING && USE_NEXTION_WAVEFORM
+
 void Nextion::setup() {
   this->is_setup_ = false;
   this->connection_state_.ignore_is_setup_ = true;
@@ -393,16 +399,16 @@ void Nextion::loop() {
 
 #ifdef USE_NEXTION_COMMAND_SPACING
   this->process_pending_in_queue_();
-#ifdef USE_NEXTION_WAVEFORM
-  if (!this->waveform_queue_.empty()) {
-    this->check_pending_waveform_();
-  }
-#endif  // USE_NEXTION_WAVEFORM
 #endif  // USE_NEXTION_COMMAND_SPACING
 }
 
 #ifdef USE_NEXTION_COMMAND_SPACING
 void Nextion::process_pending_in_queue_() {
+#ifdef USE_NEXTION_WAVEFORM
+  if (this->must_wait_for_waveform_())
+    return;
+#endif  // USE_NEXTION_WAVEFORM
+
 #ifdef USE_NEXTION_MAX_COMMANDS_PER_LOOP
   size_t commands_sent = 0;
 #endif  // USE_NEXTION_MAX_COMMANDS_PER_LOOP
@@ -430,7 +436,31 @@ void Nextion::process_pending_in_queue_() {
     item->pending_command.clear();
     ESP_LOGVV(TAG, "Pending cmd sent: %s", item->component->get_variable_name().c_str());
   }
+
+#ifdef USE_NEXTION_WAVEFORM
+  this->check_pending_waveform_();
+#endif  // USE_NEXTION_WAVEFORM
 }
+
+#ifdef USE_NEXTION_WAVEFORM
+bool Nextion::must_wait_for_waveform_() {
+  if (!this->is_addt_sent_())
+    return false;
+
+  // The addt can wait in the display's buffer behind commands it is still answering
+  NextionQueue *nb = this->waveform_queue_.front();
+  const uint32_t now = App.get_loop_component_start_time();
+  if (now - nb->queue_time < MAX_ANSWER_WAIT_MS || now - this->last_answer_time_ < MAX_ANSWER_WAIT_MS)
+    return true;
+
+  // Sent again, the addt could meet a late 0xFE, so its entry is removed. The values stay in the sensor's buffer and
+  // go out with its next update. The next addt waits for the next pass.
+  ESP_LOGV(TAG, "No 0xFE after 1 s, remove waveform");
+  this->release_queue_entry_(nb);
+  this->waveform_queue_.pop();
+  return true;
+}
+#endif  // USE_NEXTION_WAVEFORM
 #endif  // USE_NEXTION_COMMAND_SPACING
 
 bool Nextion::remove_from_q_(bool report_empty) {
@@ -460,6 +490,9 @@ bool Nextion::remove_from_q_(bool report_empty) {
              this->nextion_queue_.size());
     return false;
   }
+#ifdef USE_NEXTION_WAVEFORM
+  this->last_answer_time_ = App.get_loop_component_start_time();
+#endif  // USE_NEXTION_WAVEFORM
 #endif  // USE_NEXTION_COMMAND_SPACING
 
   ESP_LOGN(TAG, "Removed: %s", component->get_variable_name().c_str());
@@ -520,6 +553,9 @@ void Nextion::deliver_queue_response_(const LogString *response_name, const Next
                qtype);
     }
 
+#if defined(USE_NEXTION_COMMAND_SPACING) && defined(USE_NEXTION_WAVEFORM)
+    this->last_answer_time_ = App.get_loop_component_start_time();
+#endif  // USE_NEXTION_COMMAND_SPACING && USE_NEXTION_WAVEFORM
     this->release_queue_entry_(nb);
     this->nextion_queue_.erase(it);
     return;
@@ -937,6 +973,13 @@ void Nextion::process_nextion_commands_() {
           ESP_LOGE(TAG, "No waveforms queued");
           break;
         }
+#ifdef USE_NEXTION_COMMAND_SPACING
+        if (!this->is_addt_sent_()) {
+          // It belongs to an addt whose entry is gone, not to the one that still waits at the front
+          ESP_LOGW(TAG, "Unexpected 0xFE ignored");
+          break;
+        }
+#endif  // USE_NEXTION_COMMAND_SPACING
         auto &nb = this->waveform_queue_.front();
         auto *component = nb->component;
         size_t buffer_to_send = component->get_wave_buffer_size() < 255 ? component->get_wave_buffer_size() : 255;
@@ -1196,9 +1239,9 @@ void Nextion::add_no_result_to_queue_with_command_(const std::string &variable_n
   ESP_LOGV(TAG, "Queue NORESULT '%s': %s", variable_name.c_str(), command.c_str());
 
 #ifdef USE_NEXTION_COMMAND_SPACING
-  // Sending now would overtake commands that are still waiting, so only send when
-  // nothing is waiting. process_pending_in_queue_() transmits the rest in order.
-  if (this->has_unsent_commands_()) {
+  // Sending now would overtake commands that are still waiting or end up in a waveform, so only send when
+  // nothing is waiting and no addt is out. process_pending_in_queue_() transmits the rest in order.
+  if (this->has_unsent_commands_() || this->is_addt_sent_()) {
     this->add_no_result_to_queue_with_pending_command_(variable_name, command);
     return;
   }
@@ -1365,10 +1408,10 @@ void Nextion::add_to_get_queue(NextionComponentBase *component) {
   std::string command = "get " + component->get_variable_name_to_send();
 
 #ifdef USE_NEXTION_COMMAND_SPACING
-  // Only send right away when nothing is waiting, otherwise this command would
-  // overtake the ones still queued. Anything not sent here keeps its command for
-  // process_pending_in_queue_() to transmit in order.
-  if (this->has_unsent_commands_() || !this->send_command_(command)) {
+  // Only send right away when nothing is waiting and no addt is out, otherwise this command would
+  // overtake the ones still queued or end up in a waveform. Anything not sent here keeps its command
+  // for process_pending_in_queue_() to transmit in order.
+  if (this->has_unsent_commands_() || this->is_addt_sent_() || !this->send_command_(command)) {
     nextion_queue->pending_command = std::move(command);
   }
   this->nextion_queue_.push_back(nextion_queue);
@@ -1400,7 +1443,6 @@ void Nextion::add_addt_command_to_queue(NextionComponentBase *component) {
   new (nextion_queue) nextion::NextionQueue;
 
   nextion_queue->component = component;
-  nextion_queue->queue_time = App.get_loop_component_start_time();
 
   if (!this->waveform_queue_.push(nextion_queue)) {
     ESP_LOGW(TAG, "Waveform queue full, drop");
@@ -1414,6 +1456,11 @@ void Nextion::add_addt_command_to_queue(NextionComponentBase *component) {
 void Nextion::check_pending_waveform_() {
   if (this->waveform_queue_.empty())
     return;
+#ifdef USE_NEXTION_COMMAND_SPACING
+  // A second addt would land where the display expects the values
+  if (this->is_addt_sent_())
+    return;
+#endif  // USE_NEXTION_COMMAND_SPACING
 
   auto *nb = this->waveform_queue_.front();
   auto *component = nb->component;
@@ -1422,10 +1469,10 @@ void Nextion::check_pending_waveform_() {
   char command[24];  // "addt " + uint8 + "," + uint8 + "," + uint8 + null = max 17 chars
   buf_append_printf(command, sizeof(command), 0, "addt %u,%u,%zu", component->get_component_id(),
                     component->get_wave_channel_id(), buffer_to_send);
-  // If spacing or setup state blocks the send, leave the entry at the front
-  // of waveform_queue_ for retry on the next loop iteration via
-  // check_pending_waveform_(). Only pop on a successful send.
-  this->send_command_(command);
+  // If spacing or setup state blocks the send, the next loop iteration tries again. Once sent, the entry stays at the
+  // front of waveform_queue_ until 0xFE (values sent), 0x12 (invalid ID) or must_wait_for_waveform_() removes it.
+  if (this->send_command_(command))
+    nb->queue_time = App.get_loop_component_start_time();
 }
 #endif  // USE_NEXTION_WAVEFORM
 

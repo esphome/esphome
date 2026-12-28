@@ -1,0 +1,180 @@
+#include "common.h"
+
+namespace esphome::nextion::testing {
+
+/// A sensor the component asks for its value with "get"
+class QueriedSensor : public NextionComponentBase {
+ public:
+  NextionQueueType get_queue_type() const override { return NextionQueueType::SENSOR; }
+};
+
+/// A sensor that draws a waveform; its values go out after the display has answered the addt command with 0xFE
+class WaveformSensor : public NextionComponentBase {
+ public:
+  explicit WaveformSensor(uint8_t channel) {
+    this->set_component_id(1);
+    this->set_wave_channel_id(channel);
+  }
+  NextionQueueType get_queue_type() const override { return NextionQueueType::WAVEFORM_SENSOR; }
+  void add_value(uint8_t value) { this->wave_buffer_.push_back(value); }
+};
+
+class NextionWaveform : public NextionTest {
+ protected:
+  void SetUp() override {
+    NextionTest::SetUp();
+    this->connect_display_();
+    this->uart_.commands.clear();
+  }
+
+  /// The display is ready for the waveform values
+  void send_ready_for_data_() { this->uart_.send_from_display("\xFE"); }
+
+  WaveformSensor waveform_{0};
+  WaveformSensor other_waveform_{1};
+};
+
+// The display takes the bytes after its 0xFE as waveform values. Commands and queries queued after the addt wait until
+// the values are out, so they cannot end up in the waveform.
+TEST_F(NextionWaveform, CommandsWaitUntilValuesAreSent) {
+  this->nextion_.set_command_spacing(10);
+  this->waveform_.add_value(20);
+  this->waveform_.add_value(40);
+  QueriedSensor queried;
+  queried.set_variable_name("n0.val");
+
+  // At 2000 ms the addt for component 1, channel 0 and 2 values goes out
+  this->loop_at_(2000);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+
+  // 20 ms later the spacing has passed, but the display has not sent 0xFE yet, so a query and a command wait
+  this->loop_at_(2020);
+  this->nextion_.add_to_get_queue(&queried);
+  this->nextion_.send_command("vis b0,1");
+  this->loop_at_(2030);
+  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,2"});
+
+  // The display sends 0xFE: the values 20 and 40 go out, then the query. Only a command ends with 0xFF, so the
+  // recorder sees the values and the query as one entry.
+  this->send_ready_for_data_();
+  this->loop_at_(2040);
+  this->loop_at_(2050);
+  EXPECT_EQ(this->uart_.commands,
+            (std::vector<std::string>{"addt 1,0,2", std::string{20, 40} + "get n0.val", "vis b0,1"}));
+}
+
+// The display refuses an addt with 0x12 when the waveform does not exist, and the waiting command goes out
+TEST_F(NextionWaveform, CommandsFollowAfterInvalidWaveform) {
+  this->waveform_.add_value(20);
+  this->loop_at_(2000);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->nextion_.send_command("vis b0,1");
+  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,1"});
+
+  this->uart_.send_from_display("\x12");
+  this->loop_at_(2010);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", "vis b0,1"}));
+}
+
+// The display reports with 0xFD that it has all values. By then the next addt is out, and it does not go out again.
+TEST_F(NextionWaveform, TransferDoneDoesNotRepeatTheNextAddt) {
+  this->waveform_.add_value(20);
+  this->other_waveform_.add_value(40);
+  this->loop_at_(2000);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->nextion_.add_addt_command_to_queue(&this->other_waveform_);
+
+  // The value 20 goes out, and the second addt right behind it
+  this->send_ready_for_data_();
+  this->loop_at_(2010);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", std::string{20} + "addt 1,1,1"}));
+
+  this->uart_.send_from_display("\xFD");
+  this->loop_at_(2020);
+  EXPECT_EQ(this->uart_.commands.size(), 2u);
+}
+
+// A second addt would end up where the display expects the values, so the addt goes out once. After 1 s without 0xFE
+// its entry is removed and the waiting command goes out with the next pass.
+TEST_F(NextionWaveform, AddtIsSentOnceAndDroppedAfter1s) {
+  this->waveform_.add_value(20);
+  this->loop_at_(2000);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->nextion_.send_command("vis b0,1");
+
+  for (uint32_t now = 2010; now <= 3000; now += 10)
+    this->loop_at_(now);
+  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,1"});
+
+  this->loop_at_(3010);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", "vis b0,1"}));
+  // The value stays in the sensor's buffer for its next update
+  EXPECT_EQ(this->waveform_.get_wave_buffer_size(), 1u);
+}
+
+// The addt can wait in the display's buffer behind commands it is still answering, so it is dropped only once the
+// display has answered nothing for 1 s
+TEST_F(NextionWaveform, AddtWaitsWhileDisplayAnswersEarlierCommands) {
+  this->waveform_.add_value(20);
+  this->loop_at_(2000);
+  this->nextion_.send_command("page 1");
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->nextion_.send_command("vis b0,1");
+
+  // The display answers "page 1" at 2800 ms, so the addt still waits at 3780 ms, 1.78 s after it went out. If it were
+  // dropped there, the command would go out at 3790 ms.
+  this->uart_.send_success_answer();
+  this->loop_at_(2800);
+  this->loop_at_(3780);
+  this->loop_at_(3790);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"page 1", "addt 1,0,1"}));
+
+  // At 3800 ms the display has answered nothing for 1 s
+  this->loop_at_(3800);
+  this->loop_at_(3810);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"page 1", "addt 1,0,1", "vis b0,1"}));
+}
+
+// The display can still send the 0xFE of a dropped addt. The next addt waits one pass, and a 0xFE that comes before it
+// is out does not send its values.
+TEST_F(NextionWaveform, LateReadyDoesNotSendTheNextWaveform) {
+  this->waveform_.add_value(20);
+  this->other_waveform_.add_value(40);
+  this->loop_at_(2000);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->nextion_.add_addt_command_to_queue(&this->other_waveform_);
+
+  // The first addt is dropped at 3000 ms, and the second does not go out in the same pass
+  this->loop_at_(3000);
+  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,1"});
+
+  // The 0xFE for the first comes late. The second addt goes out, and its value waits for its own 0xFE.
+  this->send_ready_for_data_();
+  this->loop_at_(3010);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", "addt 1,1,1"}));
+  EXPECT_EQ(this->other_waveform_.get_wave_buffer_size(), 1u);
+
+  this->send_ready_for_data_();
+  this->loop_at_(3020);
+  EXPECT_EQ(this->other_waveform_.get_wave_buffer_size(), 0u);
+}
+
+// A display without command_spacing, in a firmware where another display has it: nothing else holds back the commands
+// that waited behind an addt, so max_commands_per_loop has to keep them from filling the display's buffer in one pass
+TEST_F(NextionWaveform, BacklogBehindWaveformKeepsCommandsPerLoop) {
+  this->nextion_.set_max_commands_per_loop(5);
+  this->waveform_.add_value(20);
+  this->loop_at_(2000);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  for (int i = 0; i < 20; i++)
+    this->nextion_.send_command("vis b0,1");
+  EXPECT_EQ(this->uart_.commands.size(), 1u);
+
+  this->send_ready_for_data_();
+  this->loop_at_(2010);
+  EXPECT_EQ(this->uart_.commands.size(), 1u + 5u);
+  this->loop_at_(2020);
+  EXPECT_EQ(this->uart_.commands.size(), 1u + 10u);
+}
+
+}  // namespace esphome::nextion::testing

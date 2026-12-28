@@ -19,5 +19,8 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
     # compiles those paths.
     async def to_code_testing(config: ConfigType) -> None:
         cg.add_define("USE_NEXTION_COMMAND_SPACING")
+        # The waveform tests need wave_channel_id and max_commands_per_loop
+        cg.add_define("USE_NEXTION_MAX_COMMANDS_PER_LOOP")
+        cg.add_define("USE_NEXTION_WAVEFORM")
 
     manifest.to_code = to_code_testing
