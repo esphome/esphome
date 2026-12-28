@@ -43,10 +43,11 @@ struct HIDInterface {
   /// The worker could not set the device up
   std::atomic<bool> failed{false};
   hid_protocol_t protocol{HID_PROTOCOL_NONE};
-  /// Restarts since the last report
-  std::atomic<uint8_t> restarts{0};
+  /// Read errors since the last report
+  std::atomic<uint8_t> read_errors{0};
   // Main loop only
   bool format_warned{false};
+  bool restart_needed{false};
   Report report{};  ///< The last one
 };
 
@@ -101,7 +102,7 @@ class USBHID final : public Component, public key_provider::KeyProvider {
 
   void open_(hid_host_device_handle_t handle);
   /// Set the device up for the boot protocol and start reading
-  static esp_err_t start_reading(const HIDInterface &interface);
+  esp_err_t start_reading_(const HIDInterface &interface);
   void restart_(HIDInterface &interface, uint32_t connection);
   void set_leds_(HIDInterface &interface, uint32_t connection);
   void write_leds_(const HIDInterface &interface);
@@ -113,6 +114,7 @@ class USBHID final : public Component, public key_provider::KeyProvider {
   void handle_mouse_(const Report &last, const Report &report);
   void key_changed_(uint8_t key, uint8_t modifiers, bool pressed);
   void flush_motion_();
+  void keep_loop_fast_();
 
   StaticTask worker_;
   std::array<HIDInterface, MAX_INTERFACES> interfaces_{};
@@ -123,7 +125,7 @@ class USBHID final : public Component, public key_provider::KeyProvider {
   HighFrequencyLoopRequester high_freq_;
   /// LOCK_NUM and LOCK_CAPS, shared by all keyboards. Set by the main loop.
   std::atomic<uint8_t> locks_{LOCK_NUM};
-  uint32_t last_report_{0};
+  uint32_t last_activity_{0};
   /// Mouse motion of the reports handled in this loop
   int motion_x_{0};
   int motion_y_{0};
