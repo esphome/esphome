@@ -443,6 +443,11 @@ void Nextion::process_pending_in_queue_() {
 }
 
 #ifdef USE_NEXTION_WAVEFORM
+bool Nextion::has_unhandled_answers_() {
+  return this->available() > 0 || this->command_data_.find(reinterpret_cast<const char *>(COMMAND_DELIMITER), 0,
+                                                           DELIMITER_SIZE) != std::string::npos;
+}
+
 bool Nextion::must_wait_for_waveform_() {
   if (!this->is_addt_sent_())
     return false;
@@ -450,7 +455,8 @@ bool Nextion::must_wait_for_waveform_() {
   // The addt can wait in the display's buffer behind commands it is still answering
   NextionQueue *nb = this->waveform_queue_.front();
   const uint32_t now = App.get_loop_component_start_time();
-  if (now - nb->queue_time < MAX_ANSWER_WAIT_MS || now - this->last_answer_time_ < MAX_ANSWER_WAIT_MS)
+  if (now - nb->queue_time < MAX_ANSWER_WAIT_MS || now - this->last_answer_time_ < MAX_ANSWER_WAIT_MS ||
+      this->has_unhandled_answers_())
     return true;
 
   // Sent again, the addt could meet a late 0xFE, so its entry is removed. The values stay in the sensor's buffer and
@@ -667,6 +673,11 @@ void Nextion::process_nextion_commands_() {
 #ifdef USE_NEXTION_WAVEFORM
         if (this->waveform_queue_.empty()) {
           ESP_LOGW(TAG, "Waveform ID/ch used but no sensor queued");
+#ifdef USE_NEXTION_COMMAND_SPACING
+        } else if (!this->is_addt_sent_()) {
+          // It belongs to an addt whose entry is gone, not to the one that still waits at the front
+          ESP_LOGW(TAG, "Unexpected 0x12 ignored");
+#endif  // USE_NEXTION_COMMAND_SPACING
         } else {
           auto &nb = this->waveform_queue_.front();
           NextionComponentBase *component = nb->component;
@@ -1457,8 +1468,8 @@ void Nextion::check_pending_waveform_() {
   if (this->waveform_queue_.empty())
     return;
 #ifdef USE_NEXTION_COMMAND_SPACING
-  // A second addt would land where the display expects the values
-  if (this->is_addt_sent_())
+  // A second addt would land where the display expects the values, and one sent now would overtake waiting commands
+  if (this->is_addt_sent_() || this->has_unsent_commands_())
     return;
 #endif  // USE_NEXTION_COMMAND_SPACING
 

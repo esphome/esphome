@@ -177,4 +177,51 @@ TEST_F(NextionWaveform, BacklogBehindWaveformKeepsCommandsPerLoop) {
   EXPECT_EQ(this->uart_.commands.size(), 1u + 10u);
 }
 
+// The display can also refuse a dropped addt late, with 0x12. The next addt still goes out.
+TEST_F(NextionWaveform, LateRefusalKeepsTheNextWaveform) {
+  this->waveform_.add_value(20);
+  this->other_waveform_.add_value(40);
+  this->loop_at_(2000);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->nextion_.add_addt_command_to_queue(&this->other_waveform_);
+  this->loop_at_(3000);  // drops the first addt
+
+  this->uart_.send_from_display("\x12");
+  this->loop_at_(3010);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", "addt 1,1,1"}));
+}
+
+// max_commands_per_loop leaves commands for the next pass. An addt queued after them must not overtake them, because
+// one of them can open the page the waveform is on.
+TEST_F(NextionWaveform, AddtGoesOutAfterOlderCommands) {
+  this->nextion_.set_max_commands_per_loop(1);
+  this->waveform_.add_value(20);
+  this->other_waveform_.add_value(40);
+  this->loop_at_(2000);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->nextion_.send_command("vis b0,1");
+  this->nextion_.send_command("page 1");
+  this->nextion_.add_addt_command_to_queue(&this->other_waveform_);
+
+  this->uart_.send_from_display("\x12");
+  this->loop_at_(2010);
+  this->loop_at_(2020);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", "vis b0,1", "page 1", "addt 1,1,1"}));
+}
+
+// With max_commands_per_loop: 1 a touch event can keep a 0xFE for the next pass. The waveform is not dropped meanwhile.
+TEST_F(NextionWaveform, UnhandledReadyKeepsTheWaveform) {
+  this->nextion_.set_max_commands_per_loop(1);
+  this->waveform_.add_value(20);
+  this->loop_at_(2000);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+
+  this->uart_.send_from_display(std::string("\x65\x00\x01\x01", 4));
+  this->send_ready_for_data_();
+  this->loop_at_(3000);
+  EXPECT_EQ(this->waveform_.get_wave_buffer_size(), 1u);
+  this->loop_at_(3010);
+  EXPECT_EQ(this->waveform_.get_wave_buffer_size(), 0u);
+}
+
 }  // namespace esphome::nextion::testing

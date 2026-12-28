@@ -1483,6 +1483,9 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   /// When an answer from the display last removed an entry from nextion_queue_
   uint32_t last_answer_time_{0};
 
+  /// Whether the display sent something that loop() has not read or handled yet
+  bool has_unhandled_answers_();
+
   /// is_addt_sent_(), but removes the entry of an addt whose 0xFE is taken as lost, see MAX_ANSWER_WAIT_MS
   bool must_wait_for_waveform_();
 #endif  // USE_NEXTION_WAVEFORM
