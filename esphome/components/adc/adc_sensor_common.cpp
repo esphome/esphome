@@ -42,8 +42,9 @@ template<typename T> float Aggregator<T>::aggregate() {
 
   if (this->mode_ == SamplingMode::AVG) {
     // Whole and fractional parts apart: a 17-bit sum can be too large for a float to hold exactly
-    return static_cast<float>(this->aggr_ / this->samples_) +
-           static_cast<float>(this->aggr_ % this->samples_) / this->samples_;
+    const auto whole = this->aggr_ / this->samples_;
+    const auto rest = this->aggr_ % this->samples_;
+    return static_cast<float>(whole) + static_cast<float>(rest) / this->samples_;
   }
 
   return static_cast<float>(this->aggr_);
