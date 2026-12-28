@@ -1,3 +1,14 @@
+// The host test manifest supplies these; clang-tidy does not.
+#ifndef USE_ZIGBEE
+#define USE_ZIGBEE
+#endif
+#ifndef USE_LIGHT
+#define USE_LIGHT
+#endif
+#ifndef USE_LIGHT_BRIGHTNESS
+#define USE_LIGHT_BRIGHTNESS
+#endif
+
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -16,7 +27,7 @@ TEST(ZigbeeConverters, LevelToBrightness) {
            TestCase{0, std::numeric_limits<float>::min()},
            TestCase{1, std::numeric_limits<float>::min()},
            TestCase{128, 127.0f / 253.0f},
-           TestCase{254, 253.0f / 253.0f},
+           TestCase{254, 1.0f},
        }) {
     EXPECT_FLOAT_EQ(level_to_brightness(test.level), test.brightness);
   }
@@ -111,28 +122,19 @@ TEST(ZigbeeConverters, XyToRgbRejectsZeroY) {
 }
 
 TEST(ZigbeeConverters, RgbXyRoundTrip) {
-  struct TestCase {
-    float red;
-    float green;
-    float blue;
-  };
-  for (const TestCase test : {
-           TestCase{1.0f, 0.0f, 0.0f},
-       }) {
-    uint16_t x = 0;
-    uint16_t y = 0;
-    ASSERT_TRUE(rgb_to_xy(test.red, test.green, test.blue, x, y));
+  uint16_t x = 0;
+  uint16_t y = 0;
+  ASSERT_TRUE(rgb_to_xy(1.0f, 0.0f, 0.0f, x, y));
 
-    float red = 0.0f;
-    float green = 0.0f;
-    float blue = 0.0f;
-    ASSERT_TRUE(xy_to_rgb(x, y, red, green, blue));
+  float red = 0.0f;
+  float green = 0.0f;
+  float blue = 0.0f;
+  ASSERT_TRUE(xy_to_rgb(x, y, red, green, blue));
 
-    // The 16-bit xy encoding introduces small conversion error, especially for saturated colors.
-    EXPECT_NEAR(red, test.red, 0.03f);
-    EXPECT_NEAR(green, test.green, 0.03f);
-    EXPECT_NEAR(blue, test.blue, 0.03f);
-  }
+  // The 16-bit xy encoding introduces small conversion error, especially for saturated colors.
+  EXPECT_NEAR(red, 1.0f, 0.03f);
+  EXPECT_NEAR(green, 0.0f, 0.03f);
+  EXPECT_NEAR(blue, 0.0f, 0.03f);
 }
 
 }  // namespace esphome::zigbee::testing

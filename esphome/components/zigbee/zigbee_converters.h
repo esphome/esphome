@@ -4,7 +4,6 @@
 #ifdef USE_ZIGBEE
 #ifdef USE_LIGHT
 
-// Functions are not esp32 specific. Remove once other platforms need them
 #ifdef USE_LIGHT_BRIGHTNESS
 
 #include "esphome/components/light/color_mode.h"
