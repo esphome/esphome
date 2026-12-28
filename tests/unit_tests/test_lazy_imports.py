@@ -57,6 +57,10 @@ BUNDLE_HEAVY_MODULES = ("esphome.bundle", "tarfile")
 # still uses both).
 CACHE_HIT_HEAVY_MODULES = ("esphome.yaml_util", "yaml")
 
+# The OTA upload code and the image checks it uses load only for an upload,
+# never from a bare ``import esphome.__main__``.
+UPLOAD_HEAVY_MODULES = ("esphome.cli.ota_upload", "esphome.ota_image")
+
 # Stdlib modules deferred out of the dispatch fast path: a cache-hit
 # upload/logs run never writes a file (tempfile), spawns a process
 # (subprocess), parses a URL (urllib.parse), or prints a serial
@@ -118,7 +122,9 @@ def test_main_module_does_not_import_heavy_modules() -> None:
     caught, which the dispatch fixture (whose setup pre-imports them and
     pops before dispatch) structurally cannot do.
     """
-    leaked = _leaked_heavy_modules("esphome.__main__", extra=STDLIB_FAST_PATH_MODULES)
+    leaked = _leaked_heavy_modules(
+        "esphome.__main__", extra=UPLOAD_HEAVY_MODULES + STDLIB_FAST_PATH_MODULES
+    )
     assert not leaked, (
         f"esphome.__main__ imports heavy modules at top level: {leaked}. "
         "Import them lazily inside the command that needs them instead; "
@@ -135,6 +141,7 @@ def test_watched_heavy_modules_exist() -> None:
         + BUNDLE_HEAVY_MODULES
         + CACHE_HIT_HEAVY_MODULES
         + STDLIB_FAST_PATH_MODULES
+        + UPLOAD_HEAVY_MODULES
     ):
         assert importlib.util.find_spec(module) is not None, (
             f"{module} no longer resolves; update the heavy-module lists"
@@ -373,6 +380,40 @@ def test_yaml_util_does_not_import_heavy_modules() -> None:
         f"esphome.yaml_util imports heavy modules at top level: {leaked}. "
         "The upload/logs fast path skips validation; importing the "
         "validation stack anyway defeats the validated-config cache."
+    )
+
+
+def test_factory_signing_check_does_not_import_heavy_modules(
+    fixture_path: Path,
+    probe_env: dict[str, str],
+) -> None:
+    """``upload --factory`` checks how the config signs OTA images; that read
+    must not load the esp32 component package or the validation stack.
+    """
+    leaked = _leaked_from_fixture(
+        fixture_path, probe_env, "factory_signing_check_fast_path.py"
+    )
+    assert not leaked, (
+        f"the --factory signing check pulls in heavy modules: {leaked}. "
+        "Keep the signing options and their reader in esphome.signed_ota."
+    )
+
+
+def test_esp32_component_does_not_import_upload_modules() -> None:
+    """Every ESP32 config loads the esp32 package; it shares only the signing
+    option names with the upload, never the OTA upload code or image checks.
+    """
+    check = (
+        "import sys; import esphome.components.esp32; "
+        f"print(','.join(m for m in {UPLOAD_HEAVY_MODULES!r} if m in sys.modules))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", check], capture_output=True, text=True, check=True
+    )
+    leaked = result.stdout.strip()
+    assert not leaked, (
+        f"importing the esp32 component pulls in upload modules: {leaked}. "
+        "Import the signing option names from esphome.signed_ota."
     )
 
 
