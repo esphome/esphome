@@ -2,6 +2,10 @@
 #ifdef USE_ZIGBEE
 #ifdef USE_LIGHT
 
+// remove once other users need those functions
+#ifdef USE_ESP32
+#ifdef USE_LIGHT_BRIGHTNESS
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -120,5 +124,7 @@ bool xy_to_rgb(uint16_t zb_x, uint16_t zb_y, float &red, float &green, float &bl
 }
 
 }  // namespace esphome::zigbee
+#endif
+#endif
 #endif
 #endif

@@ -3,12 +3,14 @@
 #include "esphome/core/defines.h"
 #ifdef USE_ZIGBEE
 #ifdef USE_LIGHT
+
+// Functions are not esp32 specific. Remove once other platforms need them
+#ifdef USE_ESP32
 #ifdef USE_LIGHT_BRIGHTNESS
+
 #include "esphome/components/light/color_mode.h"
-#endif
 
 namespace esphome::zigbee {
-#ifdef USE_LIGHT_BRIGHTNESS
 // convertion between float 0.0 - 1.0 scale and Zigbee uint8_t scale 1 - 254 with 255 = NaN.
 // theoretically 1 should map to the minimum brightness the light can still show, so should
 // set this to 0+eps.
@@ -34,7 +36,8 @@ bool rgb_to_xy(float red, float green, float blue, uint16_t &x, uint16_t &y);
 // This follows Home Assistant's color_xy_to_RGB() conversion. Zigbee provides
 // CIE xy as 16-bit values while ESPHome expects normalized RGB channels.
 bool xy_to_rgb(uint16_t zb_x, uint16_t zb_y, float &red, float &green, float &blue);
-#endif
 }  // namespace esphome::zigbee
+#endif
+#endif
 #endif
 #endif
