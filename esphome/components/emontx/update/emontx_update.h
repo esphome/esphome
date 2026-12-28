@@ -24,8 +24,16 @@ namespace esphome::emontx {
 
 /// Posted by the flash task, handled in loop(). Copied by value through the queue.
 struct FlashEvent {
-  /// KIND_ABORTED: given up before bootloader entry. KIND_FAILED: given up after it.
-  enum Kind : uint8_t { KIND_PROGRESS, KIND_CLAIM_UART, KIND_SUCCEEDED, KIND_ABORTED, KIND_FAILED } kind;
+  /// KIND_ABORTED: given up before bootloader entry. KIND_FAILED_UNTOUCHED: given up after it, before the first
+  /// erase. KIND_FAILED: given up after the first erase.
+  enum Kind : uint8_t {
+    KIND_PROGRESS,
+    KIND_CLAIM_UART,
+    KIND_SUCCEEDED,
+    KIND_ABORTED,
+    KIND_FAILED_UNTOUCHED,
+    KIND_FAILED,
+  } kind;
   uint8_t progress;
   const LogString *error;  // why, for KIND_ABORTED
 };
@@ -91,6 +99,8 @@ class EmonTxUpdate final : public update::UpdateEntity, public PollingComponent 
   bool validate_firmware_();
   void enter_bootloader_();
   FlashResult do_flash_();
+  /// Resets the SAMD21 out of its bootloader. False when the bootloader still answers.
+  bool reset_samd21_();
 
   /// Auto-baud, binary mode and version query. Fills ver_out with the version string.
   bool samba_init_(char *ver_out, size_t ver_size);

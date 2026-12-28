@@ -101,6 +101,7 @@ FlashResult EmonTxUpdate::do_flash_() {
   uint32_t ctrlb = 0;
   if (!this->samba_read_word_(NVM_BASE + NVM_REG_CTRLB, ctrlb)) {
     ESP_LOGE(TAG, "Failed to read NVM CTRLB");
+    this->reset_samd21_();  // the bootloader answered, so the application is stopped
     return FlashResult::FLASH_RESULT_FAILED_UNTOUCHED;
   }
   this->samba_write_word_(NVM_BASE + NVM_REG_CTRLB, ctrlb | NVM_CTRLB_CACHE_BIT | NVM_CTRLB_MANW_BIT);
@@ -165,6 +166,10 @@ FlashResult EmonTxUpdate::do_flash_() {
 
   ESP_LOGI(TAG, "All pages written and verified - resetting SAMD21");
   this->post_flash_event_(FlashEvent::KIND_PROGRESS, 95);
+  return this->reset_samd21_() ? FlashResult::FLASH_RESULT_SUCCEEDED : FlashResult::FLASH_RESULT_FAILED_ERASED;
+}
+
+bool EmonTxUpdate::reset_samd21_() {
   // The reset has no reply either: a bootloader that still answers has not seen it
   for (uint8_t attempt = 1; attempt <= SAMBA_READ_ATTEMPTS; attempt++) {
     this->samba_write_word_(ARM_AIRCR_ADDR, ARM_AIRCR_RESET);
@@ -174,13 +179,13 @@ FlashResult EmonTxUpdate::do_flash_() {
     uint8_t answer;
     // Its version starts with 'v'; anything else comes from the application starting
     if (!this->uart_read_bytes_(&answer, 1, 300) || answer != 'v') {
-      return FlashResult::FLASH_RESULT_SUCCEEDED;
+      return true;
     }
     ESP_LOGW(TAG, "The emonTx is still in its bootloader after the reset (attempt %u of %u)", attempt,
              SAMBA_READ_ATTEMPTS);
   }
   ESP_LOGE(TAG, "The emonTx did not leave its bootloader: reset it by hand");
-  return FlashResult::FLASH_RESULT_FAILED_ERASED;
+  return false;
 }
 
 bool EmonTxUpdate::read_staged_(size_t offset, uint8_t *buf, size_t len) {

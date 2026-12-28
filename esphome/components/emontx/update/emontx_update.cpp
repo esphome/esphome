@@ -112,10 +112,13 @@ void EmonTxUpdate::loop() {
       this->end_flash_(update::UPDATE_STATE_NO_UPDATE);
     } else {
       this->status_set_error(LOG_STR("Firmware flash failed"));
-      // The emonTx may no longer have a working application; its version comes back when it answers again
-      this->update_info_.current_version.clear();
-      if (this->update_info_.firmware_url.empty()) {
-        this->update_info_.latest_version.clear();  // it only mirrored the installed version
+      // After an erase the emonTx may no longer have a working application; its version comes back when it
+      // answers again
+      if (event.kind == FlashEvent::KIND_FAILED) {
+        this->update_info_.current_version.clear();
+        if (this->update_info_.firmware_url.empty()) {
+          this->update_info_.latest_version.clear();  // it only mirrored the installed version
+        }
       }
       this->end_flash_(this->state_before_flash_);
     }
@@ -225,7 +228,9 @@ void EmonTxUpdate::flash_task_fn(void *param) {
     self->post_flash_event_(FlashEvent::KIND_SUCCEEDED, 100);
   } else {
     ESP_LOGE(TAG, "%s", LOG_STR_ARG(flash_failure_message(result)));
-    self->post_flash_event_(FlashEvent::KIND_FAILED, 0);
+    self->post_flash_event_(result == FlashResult::FLASH_RESULT_FAILED_UNTOUCHED ? FlashEvent::KIND_FAILED_UNTOUCHED
+                                                                                 : FlashEvent::KIND_FAILED,
+                            0);
   }
 
   vTaskDelete(nullptr);
