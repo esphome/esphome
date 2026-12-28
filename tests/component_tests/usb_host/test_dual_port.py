@@ -92,6 +92,8 @@ def test_dual_port_sizes_each_port(
     out_bytes: int,
     expected: tuple,
 ) -> None:
+    # espressif/usb ignores fifo_settings_custom with two root ports. 1024 bytes is more than the
+    # high-speed controller's default 512 bytes of periodic TX, so one port alone would get a custom split.
     set_variant(set_core_config, VARIANT_ESP32P4, IDF_6_0)
     usb_host.CONFIG_SCHEMA({usb_host.CONF_DUAL_PORT: True})
     usb_host.request_periodic_fifo(in_bytes=in_bytes, out_bytes=out_bytes)
