@@ -76,7 +76,9 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
     ESP_LOGW(TAG, "'%s': light.move needs brightness control", LOG_STR_ARG(state->get_log_name()));
     return;
   }
-  const bool wants_on = state->remote_values.is_on();
+  // During a flash, the values it restores, not its own
+  const LightColorValues settled = state->get_end_values();
+  const bool wants_on = settled.is_on();
   if (!wants_on && !up)
     return;  // off, or fading out
   float target = up ? max_brightness : min_brightness;
@@ -85,7 +87,6 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
   const bool shown_on = start.is_on();
   float white_scale = 1.0f;
   if (shown_on) {
-    const LightColorValues &settled = state->remote_values;
     const ColorMode shown_mode = start.get_color_mode();
     const bool fade_at_limit = wants_on && at_limit(start.get_brightness()) && at_limit(settled.get_brightness());
     // Halfway between two color temperatures both channels are dim: fold that into the brightness too, or the move
@@ -122,7 +123,7 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
     // the move starts at it, as dim_relative() does, or a stop early in a turn-on leaves the light on but dark
     start.set_brightness(std::max(start.get_brightness() * start.get_state(), min_brightness));
   } else {
-    start = state->remote_values;
+    start = settled;
     start.set_brightness(min_brightness);
   }
   start.set_state(true);
@@ -134,9 +135,8 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
       return;
     }
     // Nothing to change, unless a fade leads away from the limit (a color fade or a color temperature move at the
-    // limit goes on); a flash leads to the values it restores
-    const LightColorValues end = state->get_end_values();
-    if (!state->is_transitioning() || (end.is_on() && at_limit(end.get_brightness())))
+    // limit goes on)
+    if (!state->is_transitioning() || (wants_on && at_limit(settled.get_brightness())))
       return;
     // Hold a fade the other way where it is, as a move light.stop can end
     target = from;
