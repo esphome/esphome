@@ -176,7 +176,7 @@ void move_color_temperature(LightState *state, bool up, int32_t full_range_ms) {
   // On as shown too: a turn-on that has not been applied yet is not a light that is on, and a move would ramp the
   // brightness of its target
   LightColorValues start = state->get_shown_values();
-  if (!state->remote_values.is_on() || !start.is_on())
+  if (!state->get_end_values().is_on() || !start.is_on())
     return;
   // The mode the light shows; a transition to another mode that still fades it out is taken over
   const ColorMode mode = start.get_color_mode();

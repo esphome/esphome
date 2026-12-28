@@ -2067,4 +2067,23 @@ TEST(LightMoveActions, DownDuringAFlashOfALightThatIsOffDoesNothing) {
   EXPECT_TRUE(state.is_transitioning());
 }
 
+// The same for a color temperature move
+TEST(LightMoveActions, ColorTemperatureMoveDuringAFlashOfALightThatIsOffDoesNothing) {
+  ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
+  LightState state(&output);
+  state.loop();
+  state.make_call()
+      .set_state(true)
+      .set_brightness(1.0f)
+      .set_color_temperature(153.0f)
+      .set_flash_length(10000)
+      .perform();
+  state.loop();
+  ASSERT_TRUE(state.current_values.is_on());
+
+  move_color_temperature(&state, true, 1000);
+  EXPECT_FALSE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE));
+  EXPECT_TRUE(state.is_transitioning());
+}
+
 }  // namespace esphome::light::testing
