@@ -74,7 +74,9 @@ void Sim800LComponent::send_cmd_(const std::string &message) {
 }
 
 void Sim800LComponent::parse_cmd_(std::string message) {
-  if (message.empty())
+  // A line of a USSD text may be empty or "OK"
+  const bool ussd_text = this->state_ == STATE_CHECK_USSD && this->ussd_collecting_;
+  if (message.empty() && !ussd_text)
     return;
 
   ESP_LOGV(TAG, "R: %s - %d", message.c_str(), this->state_);
@@ -126,8 +128,9 @@ void Sim800LComponent::parse_cmd_(std::string message) {
         return;
       }
     }
-  } else if (ok && (this->state_ != STATE_PARSE_SMS_RESPONSE && this->state_ != STATE_CHECK_CALL &&
-                    this->state_ != STATE_RECEIVE_SMS && this->state_ != STATE_DIALING2)) {
+  } else if (ok && !ussd_text &&
+             (this->state_ != STATE_PARSE_SMS_RESPONSE && this->state_ != STATE_CHECK_CALL &&
+              this->state_ != STATE_RECEIVE_SMS && this->state_ != STATE_DIALING2)) {
     ESP_LOGW(TAG, "Received unexpected OK. Ignoring");
     return;
   }
@@ -213,6 +216,13 @@ void Sim800LComponent::parse_cmd_(std::string message) {
         this->ussd_reply_ = message.substr(quote + 1);
         this->ussd_collecting_ = true;
       } else if (this->ussd_collecting_) {
+        if (this->ussd_reply_.size() + 1 + message.size() > SIM800L_MAX_USSD_LENGTH) {
+          ESP_LOGW(TAG, "USSD reply too long, dropped");
+          this->ussd_collecting_ = false;
+          this->ussd_reply_.clear();
+          this->state_ = STATE_RECEIVED_USSD;
+          break;
+        }
         this->ussd_reply_ += '\n';
         this->ussd_reply_ += message;
       } else {

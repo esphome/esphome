@@ -17,6 +17,8 @@
 namespace esphome::sim800l {
 
 const uint16_t SIM800L_READ_BUFFER_LENGTH = 1024;
+// Total text of a USSD reply; the network sends far less, so more means the closing quote was lost
+const uint16_t SIM800L_MAX_USSD_LENGTH = 1024;
 
 enum State {
   STATE_IDLE = 0,

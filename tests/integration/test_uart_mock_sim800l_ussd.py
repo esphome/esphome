@@ -1,8 +1,10 @@
 """sim800l passes on USSD replies of one or several lines and survives one without text.
 
 A model of the module answers *102# with "+CUSD: 2", which has no text and must not crash
-the parser or fire the trigger. It then answers *100# with a one-line reply and *101# with
-a reply whose text continues on the next line, as nju mobile (Orange PL) does.
+the parser or fire the trigger, and *104# with a text over the size limit, which is dropped
+with a warning. It then answers *100# with a one-line reply and *101# with a reply whose
+text continues on the next line, as nju mobile (Orange PL) does. The text for *103# has an
+empty line and an "OK" line, which must be kept.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ EVENT = re.compile(r"\]: (on_ussd_received .*)$")
 EXPECTED = [
     "on_ussd_received text=Balance 5.00, valid 30 days",
     "on_ussd_received text=Your plan.|1.Balance: 0.00, valid 25 days.",
+    "on_ussd_received text=Menu||OK|1.Top up",
 ]
 
 
@@ -32,7 +35,7 @@ async def test_uart_mock_sim800l_ussd(
     waiter = LineWaiter()
     async with run_compiled(yaml_config, line_callback=waiter.callback):
         await waiter.wait_count(
-            "on_ussd_received text=", 2, 25, "USSD replies not received"
+            "on_ussd_received text=", 3, 25, "USSD replies not received"
         )
 
     seen = [
@@ -42,3 +45,4 @@ async def test_uart_mock_sim800l_ussd(
     ]
     assert seen == EXPECTED
     assert waiter.count("Check ussd code: '+CUSD: 2'") == 1
+    assert waiter.count("USSD reply too long") == 1
