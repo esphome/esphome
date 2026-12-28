@@ -95,6 +95,9 @@ static constexpr uint8_t ESPNOW_POOL_RAM = RAMAllocator<uint8_t>::NONE;
 #ifdef USE_ESPNOW_WORD_ONLY_PACKETS
 static constexpr EventPoolStorage ESPNOW_RECEIVE_STORAGE = EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY;
 static constexpr size_t ESPNOW_PACKET_WORDS = sizeof(ESPNowPacket) / sizeof(uint32_t);
+// The type and the send report
+static constexpr size_t ESPNOW_SENT_WORDS = 1 + (sizeof(ESPNowPacket::packet_.sent) + 3) / sizeof(uint32_t);
+static_assert(offsetof(ESPNowPacket, type_) == 0 && offsetof(ESPNowPacket, packet_) == sizeof(uint32_t));
 static_assert(sizeof(ESPNowPacket) <= ESPNOW_MAX_DATA_LEN + 33 && MAX_ESP_NOW_RECEIVE_QUEUE_SIZE == 16,
               "update ESPNOW_PACKET_OVERHEAD and ESPNOW_RECEIVE_PACKETS in __init__.py");
 #else
@@ -206,6 +209,10 @@ class ESPNowComponent final : public Component {
             ESPNOW_POOL_RAM>
       send_packet_pool_{};
   ESPNowSendPacket *current_send_packet_{nullptr};  // Currently sending packet, nullptr if none
+
+#ifdef USE_ESPNOW_WORD_ONLY_PACKETS
+  ESPNowPacket current_packet_;  // Copy of the last pooled packet handled
+#endif
 
   uint8_t wifi_channel_{0};
   ESPNowState state_{ESPNOW_STATE_OFF};

@@ -271,7 +271,7 @@ async def to_code(config: ConfigType) -> None:
         from esphome.components.esp32 import include_builtin_idf_component
 
         include_builtin_idf_component("esp_wifi")
-        # Copied through the stack to be read, so not for v2 payloads
+        # Built on the Wi-Fi task's stack, so not for v2 payloads
         if (payload := config[CONF_MAX_PAYLOAD_SIZE]) <= ESPNOW_PAYLOAD_V1:
             cg.word_only_feature(
                 WORD_ONLY_PACKETS,

@@ -71,6 +71,9 @@ class ESPNowPacket {
     this->packet_.sent.status = status;
   }
 
+  // First, so it is in the low byte of the packet's first word
+  esp_now_packet_type_t type_;
+
   union {
     // NOLINTNEXTLINE(readability-identifier-naming)
     struct received_data {
@@ -86,8 +89,6 @@ class ESPNowPacket {
       esp_now_send_status_t status;
     } sent;
   } packet_;
-
-  esp_now_packet_type_t type_;
 
   esp_now_packet_type_t type() const { return this->type_; }
   /// rx_ctrl points into this packet.
