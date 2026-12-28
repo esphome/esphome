@@ -39,8 +39,7 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await output.register_output(var, config)
 
     await cg.add_pin(var.set_pin, config.get(CONF_PIN))

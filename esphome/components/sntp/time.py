@@ -105,9 +105,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("SNTP_SERVER_COUNT", len(servers))
 
     # One string literal argument per server
-    var = cg.new_Pvariable(config[CONF_ID], *servers)
-
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, *servers)
     await time_.register_time(var, config)
 
     if CORE.is_esp8266 and len(servers) > 1:

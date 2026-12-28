@@ -179,10 +179,7 @@ void MQTTClientComponent::setup() {
 #endif
 #ifdef USE_LOGGER
   if (this->is_log_message_enabled() && logger::global_logger != nullptr) {
-    logger::global_logger->add_log_callback(
-        this, [](void *self, uint8_t level, const char *tag, const char *message, size_t message_len) {
-          static_cast<MQTTClientComponent *>(self)->on_log(level, tag, message, message_len);
-        });
+    logger::global_logger->add_log_callback(bind_method<&MQTTClientComponent::on_log>(this));
 #ifdef USE_MQTT_CRASH_LOG
     // `esphome logs` announces itself here, like an API client's log subscription, and the record stays
     // loggable until the next boot, so the offer does too. A log topic that drops errors would swallow the
@@ -428,11 +425,7 @@ void MQTTClientComponent::check_dnslookup_() {
   ESP_LOGD(TAG, "Resolved broker IP address to %s", this->ip_.str_to(ip_buf));
   this->start_connect_();
 }
-#if defined(USE_ESP8266) && LWIP_VERSION_MAJOR == 1
-void MQTTClientComponent::dns_found_callback(const char *name, ip_addr_t *ipaddr, void *callback_arg) {
-#else
 void MQTTClientComponent::dns_found_callback(const char *name, const ip_addr_t *ipaddr, void *callback_arg) {
-#endif
   auto *a_this = (MQTTClientComponent *) callback_arg;
   if (ipaddr == nullptr) {
     a_this->dns_resolve_error_ = true;

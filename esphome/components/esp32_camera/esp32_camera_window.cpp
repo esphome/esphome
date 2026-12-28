@@ -71,16 +71,20 @@ static const char *sensor_name(sensor_t *sensor) {
   return info != nullptr ? info->name : "unknown sensor";
 }
 
-/// The OV2640's mode writes clear the colour bar bit, so it is set again after them.
-static void restore_test_pattern(sensor_t *sensor) {
-  if (sensor->id.PID == OV2640_PID && sensor->status.colorbar)
+/// The OV2640's mode writes clear the colour bar bit and turn DCW on, so both are set again after them.
+static void restore_mode_overrides(sensor_t *sensor) {
+  if (sensor->id.PID != OV2640_PID)
+    return;
+  if (sensor->status.colorbar)
     sensor->set_colorbar(sensor, 1);
+  if (!sensor->status.dcw)
+    sensor->set_dcw(sensor, 0);
 }
 
 /// Restores the full readout the driver wants for the current frame size, so windows do not nest.
 static bool restore_full_readout(sensor_t *sensor) {
   const int ret = sensor->set_framesize(sensor, sensor->status.framesize);
-  restore_test_pattern(sensor);
+  restore_mode_overrides(sensor);
   if (ret != 0) {
     ESP_LOGE(TAG, "Restoring the full readout failed with %d", ret);
     return false;
@@ -291,7 +295,7 @@ static bool set_ov2640_window(sensor_t *sensor, const Window &window, int frame_
   const int ret =
       sensor->set_res_raw(sensor, ov2640_mode_for(sensor->status.framesize), 0, 0, 0, crop.offset_x + offset_x,
                           crop.offset_y + offset_y, width, height, output_x, output_y, false, false);
-  restore_test_pattern(sensor);
+  restore_mode_overrides(sensor);
   if (ret != 0) {
     ESP_LOGE(TAG, "Cropping to offset %d,%d size %dx%d failed with %d", crop.offset_x + offset_x,
              crop.offset_y + offset_y, width, height, ret);
@@ -397,6 +401,8 @@ bool ESP32Camera::set_window(int offset_x, int offset_y, int width, int height) 
   const resolution_info_t frame = resolution[sensor->status.framesize];
   if (!window_output_supported(sensor)) {
     ESP_LOGE(TAG, "%s can only read out a window with JPEG output; set pixel_format to JPEG", sensor_name(sensor));
+    // A configured window that cannot be applied is not shown or retried after later setting changes
+    this->window_ = {};
     return false;
   }
   const Window window{offset_x, offset_y, width, height};
@@ -416,6 +422,12 @@ bool ESP32Camera::reset_window() {
   sensor_t *sensor = this->window_sensor_();
   if (sensor == nullptr)
     return false;
+  // An OV2640 without JPEG output takes no window, so there is none to clear. With hardware conversion its
+  // set_framesize() would also switch the sensor to the converted format, which the converter cannot take.
+  if (!window_output_supported(sensor)) {
+    this->window_ = {};
+    return true;
+  }
 
   // set_framesize() programs the full readout again; the next captures drain stale frames on their own.
   if (!restore_full_readout(sensor))
