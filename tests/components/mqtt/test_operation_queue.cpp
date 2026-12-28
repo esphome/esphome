@@ -71,4 +71,14 @@ TEST_F(OperationQueueTest, EmptyAndOversizedPayloads) {
   operation.release();
 }
 
+TEST_F(OperationQueueTest, KeepsBinaryAndLargestPayloads) {
+  for (const std::string &payload : {std::string("a\0b\0", 4), std::string(65535, 'x')}) {
+    QueuedOperation operation{};
+    ASSERT_TRUE(operation.set_data("topic", payload.data(), payload.size()));
+    EXPECT_STREQ(operation.topic(), "topic");
+    EXPECT_EQ(std::string(operation.payload(), operation.payload_len), payload);
+    operation.release();
+  }
+}
+
 }  // namespace esphome::mqtt::testing
