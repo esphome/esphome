@@ -19,6 +19,20 @@ namespace esphome::http_request {
 
 class HttpRequestArduino;
 
+#ifdef USE_LIBRETINY
+/// LibreTiny's write() starts its 10 one-second retries again after every partial send, so a server that
+/// keeps reading slowly holds the loop far past any timeout. This one stops the whole send at a deadline.
+class DeadlineWiFiClient final : public WiFiClient {
+ public:
+  using WiFiClient::write;
+  size_t write(const uint8_t *buf, size_t size) override;
+  void set_send_timeout(uint32_t send_timeout_ms) { this->send_timeout_ms_ = send_timeout_ms; }
+
+ protected:
+  uint32_t send_timeout_ms_{0};
+};
+#endif
+
 /// State machine for decoding chunked transfer encoding on Arduino
 enum class ChunkedState : uint8_t {
   CHUNK_HEADER,      ///< Reading hex digits of chunk size
@@ -37,7 +51,7 @@ class HttpContainerArduino : public HttpContainer {
  protected:
   friend class HttpRequestArduino;
 #ifdef USE_LIBRETINY
-  WiFiClient tcp_client_{};  // declared first so it is destroyed after client_, whose destructor stops it
+  DeadlineWiFiClient tcp_client_{};  // declared first so it is destroyed after client_, whose destructor stops it
 #endif
   HTTPClient client_{};
 

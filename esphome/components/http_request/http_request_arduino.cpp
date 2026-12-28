@@ -100,6 +100,7 @@ std::shared_ptr<HttpContainer> HttpRequestArduino::perform(const char *url, cons
     ESP_LOGE(TAG, "HTTPS is not supported on LibreTiny");
     return nullptr;
   }
+  container->tcp_client_.set_send_timeout(timeout_ms);
   bool status = container->client_.begin(container->tcp_client_, url);
 #endif
 
@@ -428,6 +429,28 @@ void HttpContainerArduino::end() {
   watchdog::WatchdogManager wdm(this->get_watchdog_timeout());
   this->client_.end();
 }
+
+#ifdef USE_LIBRETINY
+size_t DeadlineWiFiClient::write(const uint8_t *buf, size_t size) {
+  // Small pieces, so the base write() returns between them and the deadline is checked
+  static constexpr size_t PIECE_SIZE = 1024;
+  const uint32_t start = millis();
+  size_t written = 0;
+  while (written < size) {
+    if (millis() - start >= this->send_timeout_ms_) {
+      ESP_LOGW(TAG, "Send stopped after %" PRIu32 "ms with %zu of %zu bytes sent", this->send_timeout_ms_, written,
+               size);
+      break;
+    }
+    const size_t piece = std::min(size - written, PIECE_SIZE);
+    const size_t sent = WiFiClient::write(buf + written, piece);
+    written += sent;
+    if (sent < piece)
+      break;  // the base write() stalled for 10s or the connection failed
+  }
+  return written;
+}
+#endif
 
 }  // namespace esphome::http_request
 
