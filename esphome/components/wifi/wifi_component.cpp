@@ -2289,8 +2289,8 @@ void WiFiComponent::clear_priorities_if_all_min_() {
 /// Log failed connection attempt and decrease BSSID priority to avoid repeated failures
 /// This function identifies which BSSID was attempted (from scan results or config),
 /// decreases its priority to discourage future attempts, and logs the change. The priority
-/// drops by 1. For an access point that a scan found, it drops by 1, 2, 4, ... until it
-/// reaches the lowest configured priority.
+/// drops by 1. An access point that a scan found and that already failed since the last
+/// connection drops below every other tracked access point instead.
 ///
 /// The priority degradation system ensures that failed BSSIDs are automatically sorted
 /// lower in subsequent scans, naturally cycling through different APs without explicit
@@ -2344,18 +2344,15 @@ void WiFiComponent::log_and_adjust_priority_for_failed_connect_() {
   int8_t new_priority = old_priority;
 
   if (is_last_attempt) {
-    int8_t lowest_priority = configured_priority;
-    for (const auto &ap : this->sta_)
-      lowest_priority = std::min(lowest_priority, ap.get_priority());
-    if (this->retry_phase_ == WiFiRetryPhase::SCAN_CONNECTING && old_priority > lowest_priority) {
-      // Lower it by 1, 2, 4, ... so that a preferred access point that is visible but keeps refusing soon gives way.
-      // The next step is one more than all steps so far.
-      const int lowered_by = std::max(configured_priority - old_priority, 0);
-      new_priority = std::max<int>(old_priority - lowered_by - 1, lowest_priority);
-    } else if (old_priority > std::numeric_limits<int8_t>::min()) {
-      // Not seen in a scan, or no longer preferred
-      new_priority = old_priority - 1;
+    int8_t floor = old_priority;
+    if (this->retry_phase_ == WiFiRetryPhase::SCAN_CONNECTING && old_priority < configured_priority) {
+      // Seen in the scan and already failed since the last connection: drop below every other access point, so
+      // one that keeps refusing does not hold off the others for one round per point of its priority
+      for (const auto &pri : this->sta_priorities_)
+        floor = std::min(floor, pri.priority);
     }
+    // Clamp to int8_t::min to prevent overflow
+    new_priority = (floor > std::numeric_limits<int8_t>::min()) ? (floor - 1) : std::numeric_limits<int8_t>::min();
     this->set_sta_priority(failed_bssid.value(), new_priority);
   }
   char bssid_s[MAC_ADDRESS_PRETTY_BUFFER_SIZE];

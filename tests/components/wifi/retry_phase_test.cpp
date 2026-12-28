@@ -40,6 +40,33 @@ class WiFiRetryPhaseTest : public ::testing::Test {
     return chosen;
   }
 
+  /// Adds A (pinned, with the priority) and B (same SSID, any access point).
+  void add_preferred_and_other_(int8_t priority) {
+    WiFiAP pinned = make_ap("home");
+    pinned.set_bssid(BSSID_A);
+    pinned.set_priority(priority);
+    this->add_network_(pinned);
+    this->add_network_(make_ap("home"));
+  }
+
+  /// Connects to the access point the scan picks, then loses the connection.
+  void connect_then_lose_() {
+    this->scan_({make_result("home", BSSID_B), make_result("home", BSSID_A)});
+    host_hooks.connect_status = WiFiSTAConnectStatus::CONNECTED;
+    this->wifi_.check_connecting_finished(millis());
+    host_hooks.connect_status = WiFiSTAConnectStatus::IDLE;
+    this->wifi_.retry_connect();
+  }
+
+  /// Rounds the device spends on a refusing A before it picks B, at most `limit`.
+  int rounds_until_other_(int limit) {
+    int rounds = 0;
+    while (rounds < limit &&
+           this->scan_and_refuse_({make_result("home", BSSID_B), make_result("home", BSSID_A)}) == BSSID_A)
+      rounds++;
+    return rounds;
+  }
+
   WiFiComponent *previous_global_{global_wifi_component};
   WiFiComponent wifi_;
 };
@@ -160,22 +187,6 @@ TEST_F(WiFiRetryPhaseTest, ConfiguredPriorityStillAppliesAfterTheConnectionIsLos
   EXPECT_EQ(host_hooks.last_connect.get_bssid(), BSSID_A);
 }
 
-TEST_F(WiFiRetryPhaseTest, RepeatedRefusalsLowerTheConfiguredPriorityFaster) {
-  WiFiAP pinned = make_ap("home");
-  pinned.set_bssid(BSSID_A);
-  pinned.set_priority(100);
-  this->add_network_(pinned);
-  this->add_network_(make_ap("home"));
-  const std::vector<WiFiScanResult> results = {make_result("home", BSSID_A), make_result("home", BSSID_B)};
-
-  for (int priority : {99, 97, 93, 85, 69, 37, 0, -1}) {
-    ASSERT_EQ(this->scan_and_refuse_(results), BSSID_A);
-    ASSERT_EQ(this->wifi_.get_sta_priority(BSSID_A), priority);
-  }
-
-  EXPECT_EQ(this->scan_and_refuse_(results), BSSID_B);
-}
-
 TEST_F(WiFiRetryPhaseTest, PreferredAccessPointIsStillFirstAfterAnOutage) {
   WiFiAP pinned = make_ap("home");
   pinned.set_bssid(BSSID_A);
@@ -207,6 +218,45 @@ TEST_F(WiFiRetryPhaseTest, AccessPointsWithTheSamePriorityTakeTurns) {
     const bssid_t first = this->scan_and_refuse_(results);
     EXPECT_NE(this->scan_and_refuse_(results), first);
   }
+}
+
+struct RefusalCase {
+  const char *name;
+  int8_t priority;
+  /// Connections to A lost before the refusals start: 0 is a fresh boot.
+  int losses;
+  /// Rounds on A before B is tried.
+  int rounds_on_preferred;
+};
+
+class WiFiRefusalTest : public WiFiRetryPhaseTest, public ::testing::WithParamInterface<RefusalCase> {};
+
+// A stays visible but refuses every attempt, so the device must move on to B
+TEST_P(WiFiRefusalTest, RefusingPreferredAccessPointIsLeftWithinTwoRounds) {
+  const RefusalCase &c = GetParam();
+  this->add_preferred_and_other_(c.priority);
+  for (int i = 0; i < c.losses; i++)
+    this->connect_then_lose_();
+
+  EXPECT_EQ(this->rounds_until_other_(300), c.rounds_on_preferred);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Refusals, WiFiRefusalTest,
+    ::testing::Values(RefusalCase{"boot_priority_100", 100, 0, 2}, RefusalCase{"boot_priority_10", 10, 0, 2},
+                      RefusalCase{"boot_priority_1", 1, 0, 1}, RefusalCase{"lost_priority_100", 100, 1, 1},
+                      RefusalCase{"lost_priority_127", 127, 1, 1}, RefusalCase{"lost_twice_priority_100", 100, 2, 1}),
+    [](const ::testing::TestParamInfo<RefusalCase> &info) { return info.param.name; });
+
+TEST_F(WiFiRetryPhaseTest, ConnectionResetsTheRefusalsOfThePreferredAccessPoint) {
+  this->add_preferred_and_other_(100);
+  ASSERT_EQ(this->rounds_until_other_(300), 2);
+  // B accepts, then drops the device while A still refuses
+  this->connect_then_lose_();
+  ASSERT_EQ(host_hooks.last_connect.get_bssid(), BSSID_B);
+
+  // A gets its configured priority and both rounds back, as after a boot
+  EXPECT_EQ(this->rounds_until_other_(300), 2);
 }
 
 TEST_F(WiFiRetryPhaseTest, ConnectAttemptsCountJoinsThatStart) {
