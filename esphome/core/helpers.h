@@ -2342,6 +2342,8 @@ struct FlashCallbackRecordHead {
   void *manager;
   CallbackBlockHeader header;
 };
+// install_flash_callbacks() steps over a record's callbacks to the next one
+static_assert(sizeof(FlashCallbackRecord<void(), 3>) == sizeof(FlashCallbackRecordHead) + 3 * sizeof(Callback<void()>));
 
 /// Install the blocks of `count` (at least one) consecutive records on their managers.
 void install_flash_callbacks(const void *records, size_t count);
