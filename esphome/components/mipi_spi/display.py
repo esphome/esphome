@@ -53,7 +53,7 @@ from esphome.const import (
     CONF_TRANSFORM,
     CONF_WIDTH,
 )
-from esphome.core import CORE, ID, Lambda
+from esphome.core import CORE, ID
 from esphome.cpp_generator import MockObjClass, TemplateArguments
 from esphome.final_validate import full_config
 from esphome.types import ConfigType, TemplateArgsType
@@ -102,12 +102,11 @@ for module_info in pkgutil.iter_modules(models.__path__):
     importlib.import_module(f".models.{module_info.name}", package=__package__)
 
 MODELS = DriverChip.get_models()
-# MIPI DCS power modes verified for these controllers, with wake delays in ms.
-POWER_MODE_WAKE_DELAYS = {"ST77922": 120}
 
 
 def _power_mode_wake_delay(model: DriverChip) -> int:
-    return POWER_MODE_WAKE_DELAYS.get(model.get_default("controller"), 0)
+    """Milliseconds a panel needs after a power mode command, 0 when unverified."""
+    return model.get_default("sleep_wake_delay", 0)
 
 
 DISPLAY_18BIT = "18bit"
@@ -407,10 +406,23 @@ def get_instance(config: ConfigType) -> tuple[MockObjClass, list]:
 
 PowerMode = mipi_spi_ns.enum("PowerMode", is_class=True)
 POWER_MODES = {
-    "ON": PowerMode.ON,
-    "DISPLAY_OFF": PowerMode.DISPLAY_OFF,
-    "SLEEP": PowerMode.SLEEP,
+    "ON": PowerMode.POWER_MODE_ON,
+    "DISPLAY_OFF": PowerMode.POWER_MODE_DISPLAY_OFF,
+    "SLEEP": PowerMode.POWER_MODE_SLEEP,
 }
+
+POWER_MODE_ACTION_SCHEMA = cv.Schema(
+    {
+        cv.Required(CONF_ID): cv.use_id(MipiSpi),
+        cv.Required(CONF_MODE): cv.enum(POWER_MODES, upper=True),
+    }
+)
+
+POWER_MODE_BUILDER = automation.apply_action_builder(
+    "mipi_spi.set_power_mode",
+    POWER_MODE_ACTION_SCHEMA,
+    automation.ApplyField(CONF_MODE, "set_power_mode", PowerMode),
+)
 
 
 def _register_power_mode_target(config: ConfigType) -> ConfigType:
@@ -422,16 +434,8 @@ def _register_power_mode_target(config: ConfigType) -> ConfigType:
 
 @automation.register_action(
     "mipi_spi.set_power_mode",
-    automation.StatelessLambdaAction,
-    cv.All(
-        cv.Schema(
-            {
-                cv.Required(CONF_ID): cv.use_id(MipiSpi),
-                cv.Required(CONF_MODE): cv.enum(POWER_MODES, upper=True),
-            }
-        ),
-        _register_power_mode_target,
-    ),
+    automation.ApplyAction,
+    cv.All(POWER_MODE_ACTION_SCHEMA, _register_power_mode_target),
     synchronous=True,
 )
 async def set_power_mode_to_code(
@@ -440,13 +444,9 @@ async def set_power_mode_to_code(
     template_arg: cg.TemplateArguments,
     args: TemplateArgsType,
 ) -> cg.MockObj:
+    # The power mode C++ is only compiled in when an action asks for it
     cg.add_define("USE_MIPI_SPI_POWER_MODE")
-    parent = automation.parent_ref(await cg.get_variable(config[CONF_ID]))
-    statement = cg.statement(parent.set_power_mode(config[CONF_MODE]))
-    action = await cg.process_lambda(Lambda(str(statement)), args, return_type=cg.void)
-    return automation.new_lambda_pvariable(
-        action_id, action, automation.StatelessLambdaAction, template_arg
-    )
+    return await POWER_MODE_BUILDER(config, action_id, template_arg, args)
 
 
 async def to_code(config: ConfigType) -> None:
