@@ -342,7 +342,13 @@ bool EmonTxUpdate::stage_firmware_(http_request::HttpContainer *container, size_
   size_t image_end = 0;
   esp_image_metadata_t meta = {};
   const esp_partition_pos_t pos = {.offset = part->address, .size = part->size};
-  if (esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &pos, &meta) == ESP_OK) {
+  const esp_err_t verify_err = esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &pos, &meta);
+  if (verify_err != ESP_OK && verify_err != ESP_ERR_IMAGE_INVALID) {
+    // Out of memory or MMU pages says nothing about the slot: staging could erase the tail of a valid rollback image
+    ESP_LOGE(TAG, "Could not check the app image in partition '%s': %s", part->label, esp_err_to_name(verify_err));
+    return false;
+  }
+  if (verify_err == ESP_OK) {
     image_end = meta.image_len;
 #if defined(USE_OTA_SIGNED_VERIFICATION_MULTI_KEY)
     // The signature sector follows the image, padded to 4 KB, and is not part of image_len
