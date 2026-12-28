@@ -1,7 +1,7 @@
 """USB webcams (USB Video Class, MJPEG) as a camera entity."""
 
 import esphome.codegen as cg
-from esphome.components import esp32, psram, usb_host
+from esphome.components import esp32, network, psram, usb_host
 from esphome.components.const import (
     CONF_FRAME_BUFFER_COUNT,
     CONF_FRAMERATE,
@@ -33,16 +33,18 @@ usb_uvc_ns = cg.esphome_ns.namespace("usb_uvc")
 UVCCamera = usb_uvc_ns.class_("UVCCamera", cg.Component, cg.EntityBase)
 
 
-def _whole_framerate(value: float) -> float:
+def _whole_framerate(value: float) -> int:
     """A UVC frame interval is set as a whole number of frames per second here."""
     if value != int(value):
         raise cv.Invalid("framerate must be a whole number of fps")
-    return value
+    return int(value)
 
 
 def _request_usb_resources(config: ConfigType) -> ConfigType:
     usb_host.request_control_transfer_size(CONTROL_TRANSFER_SIZE)
     usb_host.request_periodic_fifo(in_bytes=MAX_PACKET_SIZE)
+    # Streams send whole frames; the default lwIP buffers cap them well below the frame rate
+    network.require_high_performance_networking()
     return config
 
 
@@ -88,7 +90,7 @@ async def to_code(config: ConfigType) -> None:
         config[CONF_PID],
         width,
         height,
-        int(config[CONF_FRAMERATE]),
+        config[CONF_FRAMERATE],
         config[CONF_FRAME_BUFFER_COUNT],
         # 0 turns the idle requests off
         int(1000 / idle_framerate) if idle_framerate else 0,
