@@ -128,6 +128,15 @@ TEST_F(RequestTrackingCameraTest, StreamStartAndStopReachListenersOnTheMainLoop)
   EXPECT_FALSE(this->camera_->last_started);
 }
 
+TEST_F(RequestTrackingCameraTest, PublishedImageReachesCallbacksAndListeners) {
+  int called = 0;
+  this->camera_->add_image_callback([&called](const std::shared_ptr<CameraImage> &) { called++; });
+  this->camera_->publish_image_(nullptr);
+  EXPECT_EQ(called, 1);
+  EXPECT_EQ(this->first_.images, 1);
+  EXPECT_EQ(this->second_.images, 1);
+}
+
 TEST_F(RequestTrackingCameraTest, CancelledSingleRequestGoesToTheNextFrame) {
   this->camera_->request_image(WEB_REQUESTER);
   this->camera_->take_requests_();

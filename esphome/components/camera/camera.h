@@ -5,6 +5,7 @@
 
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
+#include "esphome/core/defines.h"
 #include "esphome/core/entity_base.h"
 #include "esphome/core/helpers.h"
 
@@ -158,6 +159,10 @@ class Camera : public EntityBase, public Component {
   Camera();
   /// Add a listener to receive camera events
   virtual void add_listener(CameraListener *listener) = 0;
+#ifdef ESPHOME_CAMERA_IMAGE_CALLBACK_COUNT
+  /// Call `callback` on the main loop with every new image; its to_code calls camera.request_image_listener().
+  template<typename F> void add_image_callback(F &&callback) { this->image_callbacks_.add(std::forward<F>(callback)); }
+#endif
   /// Returns a new camera image reader that keeps track of the JPEG data in the camera image.
   virtual CameraImageReader *create_image_reader() = 0;
   // Connection, camera or web server requests one new JPEG image.
@@ -171,6 +176,16 @@ class Camera : public EntityBase, public Component {
   static Camera *instance();
 
  protected:
+  /// Camera implementations call this on the main loop for every image they deliver.
+  void call_image_callbacks_(const std::shared_ptr<CameraImage> &image) {
+#ifdef ESPHOME_CAMERA_IMAGE_CALLBACK_COUNT
+    this->image_callbacks_.call(image);
+#endif
+  }
+#ifdef ESPHOME_CAMERA_IMAGE_CALLBACK_COUNT
+  StaticCallbackManager<ESPHOME_CAMERA_IMAGE_CALLBACK_COUNT, void(const std::shared_ptr<CameraImage> &)>
+      image_callbacks_;
+#endif
   // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
   static Camera *global_camera;
 };
@@ -196,6 +211,7 @@ class RequestTrackingCamera : public Camera {
   void publish_image_(const std::shared_ptr<CameraImage> &image) {
     for (uint8_t i = 0; i < this->listener_count_; i++)
       this->listeners_[i]->on_camera_image(image);
+    this->call_image_callbacks_(image);
   }
   /// Called on the main loop after the listeners heard that a stream started or stopped.
   virtual void on_stream_change(bool started) {}

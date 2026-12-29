@@ -13,6 +13,13 @@ PixelFormat = camera_ns.enum("PixelFormat")
 
 Decoder = camera_ns.class_("Decoder")
 
+_request_image_listener_slot = cg.slot_counter("ESPHOME_CAMERA_IMAGE_CALLBACK_COUNT")
+
+
+def request_image_listener() -> None:
+    """Reserve a slot for one Camera::add_image_callback() subscriber."""
+    _request_image_listener_slot()
+
 
 def whole_framerate(value: Any) -> int:
     """Validate a frame rate that must be a whole number, from 1 to 60 fps."""

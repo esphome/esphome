@@ -19,7 +19,7 @@
 namespace esphome::camera_image {
 
 /// An ``image`` platform that requests camera frames and decodes them into its buffer.
-class CameraImage final : public PollingComponent, public runtime_image::RuntimeImage, public camera::CameraListener {
+class CameraImage final : public PollingComponent, public runtime_image::RuntimeImage {
  public:
   CameraImage(camera::Camera *camera, int width, int height, runtime_image::ImageFormat format, image::ImageType type,
               image::Transparency transparency, image::Image *placeholder, bool is_big_endian, uint32_t request_timeout,
@@ -28,8 +28,6 @@ class CameraImage final : public PollingComponent, public runtime_image::Runtime
   void setup() override;
   void update() override;
   void dump_config() override;
-
-  void on_camera_image(const std::shared_ptr<camera::CameraImage> &image) override;
 
   template<typename F> void add_on_image_callback(F &&callback) {
     this->on_image_callback_.add(std::forward<F>(callback));
@@ -40,6 +38,7 @@ class CameraImage final : public PollingComponent, public runtime_image::Runtime
   }
 
  protected:
+  void on_camera_image_(const std::shared_ptr<camera::CameraImage> &image);
   bool decode_frame_(const uint8_t *data, size_t length);
 #ifdef USE_CAMERA_IMAGE_TRANSFORM
   bool apply_transform_();

@@ -35,7 +35,7 @@ CameraImage::CameraImage(camera::Camera *camera, int width, int height, runtime_
 }
 
 void CameraImage::setup() {
-  this->camera_->add_listener(this);
+  this->camera_->add_image_callback(bind_method<&CameraImage::on_camera_image_>(this));
 
 #ifdef USE_CAMERA_IMAGE_TRANSFORM
   // A crop only copies rows in place, so only a rotation needs scratch memory.
@@ -63,10 +63,10 @@ void CameraImage::update() {
   this->camera_->request_image(camera::COMPONENT_REQUESTER);
 }
 
-void CameraImage::on_camera_image(const std::shared_ptr<camera::CameraImage> &image) {
+void CameraImage::on_camera_image_(const std::shared_ptr<camera::CameraImage> &image) {
   if (this->is_failed())
     return;
-  // The camera notifies every listener for every frame; only the frame this
+  // The camera notifies every subscriber for every frame; only the frame this
   // component asked for may clear the pending request. A frame captured for the
   // API, web server or RTSP server would otherwise be decoded here while the
   // frame requested for this component is dropped.

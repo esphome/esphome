@@ -5,7 +5,7 @@ from struct import pack, unpack
 
 from esphome import automation
 import esphome.codegen as cg
-from esphome.components import esp32_camera, runtime_image
+from esphome.components import camera, esp32_camera, runtime_image
 from esphome.components.const import CONF_WINDOW
 from esphome.components.image import CONF_ALPHA_CHANNEL, CONF_TRANSPARENCY, add_metadata
 from esphome.components.psram import DOMAIN as PSRAM_DOMAIN
@@ -257,6 +257,7 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_CAMERA_IMAGE")
+    camera.request_image_listener()
 
     settings = await runtime_image.process_runtime_image_config(config)
 

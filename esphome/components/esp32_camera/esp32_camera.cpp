@@ -335,6 +335,7 @@ void ESP32Camera::loop() {
   for (auto *listener : this->listeners_) {
     listener->on_camera_image(this->current_image_);
   }
+  this->call_image_callbacks_(this->current_image_);
   this->last_update_ = now;
 }
 
