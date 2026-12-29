@@ -4,6 +4,7 @@
 
 #include "esphome/components/climate_ir/climate_ir.h"
 #include "esphome/core/defines.h"
+#include "esphome/core/helpers.h"
 #ifdef USE_GREE_FEATURE_SWITCH
 #include "esphome/components/switch/switch.h"
 #endif
@@ -104,6 +105,10 @@ static constexpr uint8_t GREE_TEMP_HALF_DEGREE_BIT = 0x04;  // Half a degree Cel
 /// Return k = 2 * temp_field + half_degree_bit (0..28) for a Celsius target. The unit displays
 /// trunc(celsius_to_fahrenheit(GREE_TEMP_MIN + k / 2)), so k is the smallest value that shows the target in F.
 uint8_t fahrenheit_half_steps(float target_celsius);
+#endif
+
+#ifdef USE_GREE_IFEEL
+static constexpr uint32_t GREE_IFEEL_MIN_REPORT_INTERVAL_MS = 10000;
 #endif
 
 // Model-specific meanings for the same bit positions on YB1FA/YX1FF.
@@ -272,15 +277,20 @@ class GreeClimate final : public climate_ir::ClimateIR {
 #endif
 
 #ifdef USE_GREE_IFEEL
-  void transmit_ifeel_report_();
+  void reset_ifeel_();
+  void transmit_ifeel_report_(bool force);
 #endif
 
 #ifdef USE_GREE_IFEEL
+  RateLimiter<GREE_IFEEL_MIN_REPORT_INTERVAL_MS> ifeel_rate_limiter_;
   // 0 when this climate does not use iFeel
   uint16_t ifeel_interval_s_{0};
 #endif
   Model model_{};
   uint8_t feature_bits_{0};
+#ifdef USE_GREE_IFEEL
+  uint8_t last_ifeel_temp_{0};
+#endif
 #ifdef USE_GREE_YAG1FB3
   bool eco_remembered_{false};
 #endif
