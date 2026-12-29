@@ -373,7 +373,8 @@ void HomematicIP::fail_exchange_() {
   Device &device = *this->exchange_.device;
   // Without an answer, the device sends its message again
   const bool repeat = this->exchange_.task != Task::TASK_ANSWER;
-  if (!repeat || ++device.failures_ < MAX_FAILURES) {
+  // The attempts for a command that was replaced meanwhile do not count for the new one
+  if (!repeat || device.is_requested_(Task::TASK_COMMAND) || ++device.failures_ < MAX_FAILURES) {
     this->release_exchange_(repeat);
     return;
   }

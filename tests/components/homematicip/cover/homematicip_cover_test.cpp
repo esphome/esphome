@@ -247,6 +247,23 @@ TEST_F(CoverTest, SendsAnIgnoredCommandAgainAfterAnotherIgnoredOne) {
   EXPECT_EQ(this->shutter_.commands, 3);
 }
 
+// The attempts that fail while the stop already waits are those of the move
+TEST_F(CoverTest, AStopHasAllItsAttemptsAlsoWhileAMoveFails) {
+  this->pair_(this->shutter_);
+  this->move_(0);
+  this->run_(3000);
+  this->radio_.lose_from_access_point = 4;
+  this->move_(0.1f);
+  this->run_(100);
+  this->stop_();
+  this->shutter_.ignored = 1;
+  this->run_(10000);
+  EXPECT_EQ(this->shutter_.received.back(), (Bytes{3, 4}));
+  EXPECT_EQ(this->shutter_.ignored, 0);
+  EXPECT_GT(this->shutter_.level, 100);
+  EXPECT_EQ(this->shutter_.commands, 3);
+}
+
 TEST_F(CoverTest, SendsAPositionOnceAlsoIfItIsThereAlready) {
   this->pair_(this->shutter_);
   this->move_(1);
@@ -322,8 +339,11 @@ TEST_F(CoverTest, Calibrates) {
   this->pair_(this->shutter_);
   this->move_(0.3f);
   this->run_(15000);
+  this->shutter_.only_confirms = true;  // As recorded. The hub then asks for its state.
   this->device_->calibrate();
-  this->run_(3000);
+  this->run_(500);
+  EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_OPENING);
+  this->run_(2500);
   EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_OPENING);
   EXPECT_FLOAT_EQ(this->cover_->position, 0.5f);  // Not known
   this->run_until_([this] { return this->shutter_.calibration == 2; });
