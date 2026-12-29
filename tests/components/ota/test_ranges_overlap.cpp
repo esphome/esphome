@@ -39,6 +39,8 @@ INSTANTIATE_TEST_SUITE_P(Cases, RangesOverlap,
                              // Adjacent, a ends where b starts
                              OverlapCase{0x10000, SLOT, 0x10000 + SLOT, SLOT, false},
                              // Disjoint with a gap
-                             OverlapCase{0x10000, 0x10000, 0x40000, 0x10000, false}));
+                             OverlapCase{0x10000, 0x10000, 0x40000, 0x10000, false},
+                             // The end of b wraps past 32 bits, so a 32-bit sum would miss the overlap
+                             OverlapCase{0xFFFFF000, 0x800, 0xFFFFE000, 0x2000, true}));
 
 }  // namespace esphome::ota::testing
