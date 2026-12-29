@@ -40,6 +40,8 @@ uint16_t DallasTemperatureSensor::millis_to_wait_for_conversion_() const {
   }
 }
 
+bool DallasTemperatureSensor::is_ds18s20_() const { return (this->address_ & 0xff) == DALLAS_MODEL_DS18S20; }
+
 uint8_t DallasTemperatureSensor::sensor_resolution_() const {
   return 9 + ((this->scratch_pad_[4] & RESOLUTION_MASK) >> 5);
 }
@@ -97,7 +99,7 @@ void DallasTemperatureSensor::start_conversion_() {
       this->publish_state(NAN);
       return;
     }
-    if ((this->address_ & 0xff) != DALLAS_MODEL_DS18S20 && this->sensor_resolution_() != this->resolution_) {
+    if (!this->is_ds18s20_() && this->sensor_resolution_() != this->resolution_) {
       // Lost with the power, or changed by set_resolution()
       this->configured_ = false;
       if (this->sensor_resolution_() > this->resolution_) {
@@ -135,15 +137,10 @@ bool DallasTemperatureSensor::configure_() {
   if (!this->read_scratch_pad_())
     return false;
 
-  if ((this->address_ & 0xff) == DALLAS_MODEL_DS18S20) {
-    // DS18S20 doesn't support resolution.
+  if (this->is_ds18s20_()) {
     ESP_LOGW(TAG, "DS18S20 doesn't support setting resolution");
-    this->configured_ = true;
-    return true;
-  }
-
-  // Only the resolution bits, the other ones differ between models
-  if (this->sensor_resolution_() != this->resolution_) {
+  } else if (this->sensor_resolution_() != this->resolution_) {
+    // Only the resolution bits, the other ones differ between models
     if (!this->send_command_(DALLAS_COMMAND_WRITE_SCRATCH_PAD)) {
       this->status_set_warning(LOG_STR("setting resolution failed"));
       return false;
@@ -209,7 +206,7 @@ bool DallasTemperatureSensor::check_scratch_pad_() {
 
 float DallasTemperatureSensor::get_temp_c_() {
   int16_t temp = encode_value_le<int16_t>(this->scratch_pad_);
-  if ((this->address_ & 0xff) == DALLAS_MODEL_DS18S20) {
+  if (this->is_ds18s20_()) {
     if (this->scratch_pad_[7] == 0) {
       return NAN;
     }

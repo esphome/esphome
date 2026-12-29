@@ -26,6 +26,8 @@ class DallasTemperatureSensor final : public PollingComponent, public sensor::Se
 
   /// Get the number of milliseconds we have to wait for the conversion phase.
   uint16_t millis_to_wait_for_conversion_() const;
+  /// The DS18S20 has a fixed resolution and its own temperature format.
+  bool is_ds18s20_() const;
   /// Get the resolution from the scratch pad that was read last.
   uint8_t sensor_resolution_() const;
   /// Set the resolution, as soon as the sensor answers and again if it was lost. Returns false to try again.
