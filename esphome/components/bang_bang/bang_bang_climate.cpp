@@ -126,8 +126,11 @@ void BangBangClimate::compute_state_() {
     }
   } else {
     // neither too hot nor too cold -> in range
-    if (this->supports_cool_ && this->supports_heat_ && this->mode == climate::CLIMATE_MODE_HEAT_COOL) {
-      // if supports both ends and both cooling and heating enabled, go to idle action
+    if ((this->supports_cool_ && this->supports_heat_ && this->mode == climate::CLIMATE_MODE_HEAT_COOL) ||
+        (this->action == climate::CLIMATE_ACTION_HEATING && this->mode != climate::CLIMATE_MODE_HEAT) ||
+        (this->action == climate::CLIMATE_ACTION_COOLING && this->mode != climate::CLIMATE_MODE_COOL)) {
+      // if supports both ends and both cooling and heating enabled, go to idle action;
+      // also stop the running action if the mode was changed and no longer allows it
       target_action = climate::CLIMATE_ACTION_IDLE;
     } else {
       // else use current mode and don't change (hysteresis)
