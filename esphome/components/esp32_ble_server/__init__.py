@@ -865,7 +865,8 @@ async def to_code(config):
         ),
         validate_set_value_action,
     ),
-    synchronous=True,
+    # Keeps the trigger arguments to evaluate the value again on every read and notify
+    synchronous=False,
 )
 async def ble_server_characteristic_set_value(config, action_id, template_arg, args):
     paren = await cg.get_variable(config[CONF_ID])
