@@ -17,6 +17,7 @@
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/stream_buffer.h>
+#include <freertos/task.h>
 
 #include <atomic>
 #include <cstddef>
@@ -73,7 +74,7 @@ class UartSsh final : public Component, public uart::UARTDevice {
   bool init_host_key_();
   void accept_();
   void start_session_(std::unique_ptr<socket::Socket> client);
-  /// Runs the session; it owns ssh_ and sock_ until it sets task_done_.
+  /// Runs the session; it owns ssh_ and sock_ until it sets task_done_, then waits to be deleted.
   static void session_task(void *arg);
   void run_session_();
   /// Moves the open session's data until it ends.
@@ -81,7 +82,7 @@ class UartSsh final : public Component, public uart::UARTDevice {
   /// Records why the session ended, for the main loop to log once the task is done. Task only.
   void end_(const LogString *reason, bool failed, int err);
   int session_io_(uint8_t *buf, size_t size, bool write);
-  /// Main loop: frees what the task left, after it is done.
+  /// Main loop: deletes the task and frees what it left, once it is done and suspended.
   void finish_session_();
   void pump_uart_();
   void discard_uart_(size_t limit = UART_DISCARD_PER_LOOP);
@@ -118,6 +119,7 @@ class UartSsh final : public Component, public uart::UARTDevice {
   std::unique_ptr<socket::Socket> sock_;
   WOLFSSH_CTX *ctx_{nullptr};
   WOLFSSH *ssh_{nullptr};
+  TaskHandle_t task_{nullptr};
   // SSH to UART, written by the task; UART to SSH, read by the task.
   StreamBufferHandle_t to_uart_{nullptr};
   StreamBufferHandle_t from_uart_{nullptr};

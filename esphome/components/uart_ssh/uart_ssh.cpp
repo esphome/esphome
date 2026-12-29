@@ -314,12 +314,12 @@ void UartSsh::start_session_(std::unique_ptr<socket::Socket> client) {
   // The software crypto takes hundreds of milliseconds, at login and at every key re-exchange: keep it off the main
   // loop.
 #if CONFIG_FREERTOS_UNICORE
-  BaseType_t created =
-      xTaskCreate(&UartSsh::session_task, "uart_ssh", SESSION_TASK_STACK_SIZE, this, HANDSHAKE_TASK_PRIORITY, nullptr);
+  BaseType_t created = xTaskCreate(&UartSsh::session_task, "uart_ssh", SESSION_TASK_STACK_SIZE, this,
+                                   HANDSHAKE_TASK_PRIORITY, &this->task_);
 #else
   // The main loop runs on core 1; on core 0 the session never takes its time.
   BaseType_t created = xTaskCreatePinnedToCore(&UartSsh::session_task, "uart_ssh", SESSION_TASK_STACK_SIZE, this,
-                                               HANDSHAKE_TASK_PRIORITY, nullptr, 0);
+                                               HANDSHAKE_TASK_PRIORITY, &this->task_, 0);
 #endif
   if (created != pdPASS) {
     this->end_(LOG_STR("could not start the session task"), true, WS_SUCCESS);
@@ -333,7 +333,9 @@ void UartSsh::session_task(void *arg) {
   // Everything the task wrote is visible to the main loop once it sees the flag.
   self->task_done_.store(1, std::memory_order_release);
   App.wake_loop_threadsafe();
-  vTaskDelete(nullptr);
+  // The main loop deletes it: a task that deletes itself is freed by the idle task, which a fast loop never lets run
+  // on a single core.
+  vTaskSuspend(nullptr);
 }
 
 void UartSsh::end_(const LogString *reason, bool failed, int err) {
@@ -623,6 +625,10 @@ void UartSsh::finish_session_() {
     this->sock_->close();
     this->sock_.reset();
   }
+  if (this->task_ != nullptr) {
+    vTaskDelete(this->task_);
+    this->task_ = nullptr;
+  }
   if (this->opened_) {
     ESP_LOGI(TAG, "Session closed");
 #ifdef USE_BINARY_SENSOR
@@ -683,7 +689,8 @@ void UartSsh::loop() {
     case SessionState::SESSION_STATE_ACTIVE:
       break;
   }
-  bool done = this->task_done_.load(std::memory_order_acquire);
+  // Only once suspended: the task may still be on its way there, and deleting it there could leave a lock held.
+  bool done = this->task_done_.load(std::memory_order_acquire) && eTaskGetState(this->task_) == eSuspended;
   if (!this->opened_ && this->session_open_.load(std::memory_order_acquire)) {
     // All of it, not one pass's worth: anything left over would reach the client as old output.
     this->discard_uart_(this->available());
