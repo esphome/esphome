@@ -201,6 +201,7 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   bool heartbeat_{true};
   bool datapoint_ack_{false};
   bool send_only_{false};  // MCU never replies: no heartbeat, no init, writes sent once
+  bool expects_mcu_reports() const override { return !this->send_only_; }
   LengthFrameReader<MAX_FRAME_SIZE, TuyaFrame> reader_;
 };
 
