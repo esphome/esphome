@@ -348,6 +348,15 @@ def test_unfilled_reservation_fails_the_component_count() -> None:
 
 
 @pytest.mark.usefixtures("stub_component_codegen")
+def test_reservation_after_the_component_count_fails() -> None:
+    """A place reserved after the count is emitted would never be checked, so it fails at once."""
+    ch.CORE.add_job(ch.add_component_counts)
+    ch.CORE.flush_tasks()
+    with pytest.raises(ValueError, match="reserved after ESPHOME_COMPONENT_COUNT"):
+        ch.reserve_component_registration()
+
+
+@pytest.mark.usefixtures("stub_component_codegen")
 def test_looping_component_count_without_components_is_zero() -> None:
     """With no components the constexpr is still valid C++ (`= 0;`, not `= ;`)."""
     ch.CORE.add_job(ch.add_component_counts)
