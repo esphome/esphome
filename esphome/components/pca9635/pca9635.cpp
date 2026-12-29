@@ -35,8 +35,8 @@ void PCA9635Component::setup() {
 
   // Clear all PWM registers before enabling the outputs. The chip keeps its registers over an
   // MCU-only reset, so without this a channel could stay on while the cache believes it is 0.
-  static const uint8_t zero_pwm[16] = {0};
-  if (!this->setup_check(this->write_bytes(PCA9635_PWM_AUTOINC, zero_pwm, sizeof(zero_pwm)),
+  static constexpr uint8_t ZERO_PWM[16] = {};
+  if (!this->setup_check(this->write_bytes(PCA9635_PWM_AUTOINC, ZERO_PWM, sizeof(ZERO_PWM)),
                          LOG_STR("PCA9635: PWM clear failed")))
     return;
 
