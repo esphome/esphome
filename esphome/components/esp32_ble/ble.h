@@ -280,7 +280,9 @@ class ESP32BLE final : public Component {
   //  1. Prevents leaking a pool slot (the Nth allocate succeeds but push fails)
   //  2. Avoids needing release() on the producer path after a failed push(),
   //     preserving the SPSC contract on the pool's internal free list
-  esphome::EventPool<PooledBLEEvent, MAX_BLE_QUEUE_SIZE - 1, BLE_EVENT_POOL_STORAGE> ble_event_pool_;
+  // Up to 8 KB of events, in PSRAM when there is some; no interrupt touches them.
+  esphome::EventPool<PooledBLEEvent, MAX_BLE_QUEUE_SIZE - 1, BLE_EVENT_POOL_STORAGE, RAMAllocator<PooledBLEEvent>::NONE>
+      ble_event_pool_;
 
   // 4-byte aligned members
 #ifdef USE_ESP32_BLE_ADVERTISING
