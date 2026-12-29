@@ -690,7 +690,13 @@ void UartSsh::loop() {
       break;
   }
   // Only once suspended: the task may still be on its way there, and deleting it there could leave a lock held.
-  bool done = this->task_done_.load(std::memory_order_acquire) && eTaskGetState(this->task_) == eSuspended;
+  bool done = false;
+  if (this->task_done_.load(std::memory_order_acquire)) {
+    done = eTaskGetState(this->task_) == eSuspended;
+    // Its wake may already be used up: come back soon rather than after a whole loop interval.
+    if (!done)
+      App.wake_loop_threadsafe();
+  }
   if (!this->opened_ && this->session_open_.load(std::memory_order_acquire)) {
     // All of it, not one pass's worth: anything left over would reach the client as old output.
     this->discard_uart_(this->available());
