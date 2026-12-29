@@ -20,9 +20,10 @@ namespace esphome::wifi {
 
 ESPHOME_LOG_TAG(TAG, "wifi_pico_w");
 
-// Whether the station is joined; cyw43_wifi_link_status() reports CYW43_LINK_JOIN from the start of a join.
-// Set in the driver's context.
-static volatile bool s_sta_joined = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// How far the station's join is; cyw43_wifi_link_status() reports CYW43_LINK_JOIN from the start of a join.
+enum class StaJoin : uint8_t { STA_JOIN_NONE, STA_JOIN_STARTED, STA_JOIN_DONE };
+// Also written in the driver's context.
+static volatile StaJoin s_sta_join{};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 // Check if STA is fully connected (WiFi joined + has IP address).
 // Do NOT use WiFi.status() or WiFi.connected() for this — in AP-only mode they
@@ -31,7 +32,7 @@ static volatile bool s_sta_joined = false;  // NOLINT(cppcoreguidelines-avoid-no
 static bool wifi_sta_connected() {
   int link = cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA);
   IPAddress local = WiFi.localIP();
-  if (link == CYW43_LINK_JOIN && s_sta_joined && local.isSet()) {
+  if (link == CYW43_LINK_JOIN && s_sta_join == StaJoin::STA_JOIN_DONE && local.isSet()) {
     // Verify the IP is a real STA IP, not the AP's IP leaking through
     IPAddress ap_ip = WiFi.softAPIP();
     if (local == ap_ip) {
@@ -110,8 +111,8 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
 #endif
 
   // Use beginNoBlock to avoid WiFi.begin()'s wait loop of up to 20 seconds. CYW43::begin() normally
-  // returns while the join is still running; s_sta_joined tells when it is done.
-  s_sta_joined = false;
+  // returns while the join is still running; s_sta_join tells when it is done.
+  s_sta_join = StaJoin::STA_JOIN_STARTED;
   auto ret =
       WiFi.beginNoBlock(ap.ssid_.c_str(), ap.password_.c_str(), ap.has_bssid() ? ap.get_bssid().data() : nullptr);
   return ret != WL_IDLE_STATUS;
@@ -263,6 +264,7 @@ bool WiFiComponent::wifi_disconnect_() {
   // beginAP() enters AP-only mode (IP 192.168.42.1) instead of AP_STA mode
   // (IP 192.168.4.1). In AP-only mode, _beginInternal() redirects all subsequent
   // STA connect attempts to beginAP(), creating an infinite loop.
+  s_sta_join = StaJoin::STA_JOIN_NONE;
   cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
   return true;
 }
@@ -414,15 +416,25 @@ extern "C" void __wrap_cyw43_cb_process_async_event(void *cb_data, const cyw43_a
     }
   }
 #endif
+  using esphome::wifi::s_sta_join;
+  using esphome::wifi::StaJoin;
   const uint32_t before = cyw43_state.wifi_join_state;
   __real_cyw43_cb_process_async_event(cb_data, ev);
+  if (ev->event_type == CYW43_EV_DISASSOC && s_sta_join == StaJoin::STA_JOIN_STARTED && before == JOIN_STATE_ACTIVE) {
+    // begin() left the old AP and the new join has had no answer yet, so this is the old link's end. The
+    // driver has just cleared the new join's state for it.
+    cyw43_state.wifi_join_state = JOIN_STATE_ACTIVE;
+    return;
+  }
   const uint32_t state = cyw43_state.wifi_join_state;
-  if (cyw43_state.pend_rejoin || (state & JOIN_STATE_KIND_MASK) != JOIN_STATE_ACTIVE) {
-    // Lost, failed, or the driver is about to join again on its own
-    esphome::wifi::s_sta_joined = false;
+  if (cyw43_state.pend_rejoin) {
+    // The driver is about to join again on its own
+    s_sta_join = StaJoin::STA_JOIN_STARTED;
+  } else if (state != before && (state & JOIN_STATE_KIND_MASK) != JOIN_STATE_ACTIVE) {
+    s_sta_join = StaJoin::STA_JOIN_NONE;
   } else if (before != JOIN_STATE_ACTIVE && state == JOIN_STATE_ACTIVE) {
     // The event that completes the last step clears the steps again
-    esphome::wifi::s_sta_joined = true;
+    s_sta_join = StaJoin::STA_JOIN_DONE;
   }
 }
 // NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
