@@ -1,3 +1,5 @@
+from esphome import automation
+from esphome.automation import maybe_simple_id
 import esphome.codegen as cg
 from esphome.components import i2c, sensirion_common, sensor
 from esphome.components.const import (
@@ -11,6 +13,7 @@ from esphome.const import (
     CONF_COMPENSATION,
     CONF_GAIN_FACTOR,
     CONF_GATING_MAX_DURATION_MINUTES,
+    CONF_ID,
     CONF_INDEX_OFFSET,
     CONF_LEARNING_TIME_GAIN_HOURS,
     CONF_LEARNING_TIME_OFFSET_HOURS,
@@ -148,4 +151,20 @@ async def to_code(config: ConfigType) -> None:
         "Sensirion Gas Index Algorithm",
         None,
         "https://github.com/Sensirion/arduino-gas-index-algorithm.git#3.2.3",
+    )
+
+
+SGP4X_ACTION_SCHEMA = maybe_simple_id(
+    {
+        cv.Required(CONF_ID): cv.use_id(SGP4xComponent),
+    }
+)
+
+
+for _name, _call in (
+    ("sgp4x.stop_measurement", "stop_measurement()"),
+    ("sgp4x.start_measurement", "start_measurement()"),
+):
+    automation.register_apply_action(
+        _name, SGP4X_ACTION_SCHEMA, automation.ApplyCall(_call)
     )

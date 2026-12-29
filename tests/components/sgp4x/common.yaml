@@ -1,5 +1,6 @@
 sensor:
   - platform: sgp4x
+    id: gas_sensor
     i2c_id: i2c_bus
     voc_index:
       name: VOC Index
@@ -21,3 +22,12 @@ sensor:
         std_initial: 50
         gain_factor: 230
     update_interval: 5s
+
+button:
+  - platform: template
+    name: Restart measurements
+    on_press:
+      - sgp4x.stop_measurement: gas_sensor
+      - delay: 2s
+      - sgp4x.start_measurement:
+          id: gas_sensor
