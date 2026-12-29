@@ -92,7 +92,6 @@ void MicroWakeWord::process_playback_(uint32_t microphone_ms) {
       this->playback_model_->restart_playback_stream();
       this->playback_failed_ = false;
       this->playback_above_ = false;
-      this->playback_matched_ = false;
     }
     this->next_sequence_ = block.sequence + 1;
     if (this->playback_failed_)
@@ -108,7 +107,6 @@ void MicroWakeWord::process_playback_(uint32_t microphone_ms) {
         continue;
       if (!this->playback_model_->perform_streaming_inference(features)) {
         ESP_LOGE(TAG, "Playback inference failed");
-        this->playback_matched_ = false;
         this->playback_failed_ = true;
         break;
       }
