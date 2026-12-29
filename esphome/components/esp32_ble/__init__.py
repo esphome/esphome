@@ -835,7 +835,7 @@ async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_ESP32_BLE_GATTC_HANDLE_ORDER")
         _wrap_bluedroid_symbols("gatt_client_handle_server_rsp")
 
-    # Bluedroid ends the link whose handle a failed LE connection reports, which can be a live link
+    # Bluedroid ends the link whose handle a failed LE connection reports, which can be a live link or a waiting open
     # (see bluedroid_conn_fail_handle.cpp); every ESP-IDF release so far. It needs no Bluedroid headers.
     if _has_gatt_client(CORE.config):
         cg.add_define("USE_ESP32_BLE_BLUEDROID_CONN_FAIL_HANDLE")
