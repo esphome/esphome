@@ -72,6 +72,11 @@ def test_define_only_when_used(
 ) -> None:
     generate_main(component_config_path("move_stop_actions.yaml"))
     assert any(d.name == "USE_LIGHT_MOVE" for d in CORE.defines)
+    assert any(d.name == "USE_LIGHT_MOVE_COLOR_TEMPERATURE" for d in CORE.defines)
+    CORE.reset()
+    generate_main(component_config_path("move_brightness_actions.yaml"))
+    assert any(d.name == "USE_LIGHT_MOVE" for d in CORE.defines)
+    assert not any(d.name == "USE_LIGHT_MOVE_COLOR_TEMPERATURE" for d in CORE.defines)
     CORE.reset()
     generate_main(component_config_path("dim_relative_actions.yaml"))
     assert not any(d.name == "USE_LIGHT_MOVE" for d in CORE.defines)

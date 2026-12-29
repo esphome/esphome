@@ -519,6 +519,7 @@ async def light_move_to_code(
             *move_args, limits[CONF_MIN_BRIGHTNESS], limits[CONF_MAX_BRIGHTNESS]
         )
     else:
+        cg.add_define("USE_LIGHT_MOVE_COLOR_TEMPERATURE")
         move = light_ns.move_color_temperature(*move_args)
     return automation.apply_statements_action(
         action_id, template_arg, args, [f"{move};"]

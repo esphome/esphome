@@ -130,6 +130,7 @@ class LightState : public EntityBase, public Component {
   /// derived from their (gamma-corrected) mix, the inverse of the color temperature to channels formula. Falls back to
   /// the stored color temperature when both channels are dark, or without a valid range.
   float get_shown_color_temperature(const LightColorValues &values, float min_mireds, float max_mireds) const;
+#ifdef USE_LIGHT_MOVE_COLOR_TEMPERATURE
   /// The level the cold/warm white channels are set to, which a move of color temperature keeps: the stronger one. It
   /// is read from remote_values, the settled target, so the dip of a normal transition between two color temperatures,
   /// (0.5, 0.5) halfway, is not taken for a scale. Channels set directly, below full, have their level there; the
@@ -137,6 +138,7 @@ class LightState : public EntityBase, public Component {
   float get_channel_scale() const {
     return std::max(this->remote_values.get_cold_white(), this->remote_values.get_warm_white());
   }
+#endif
   /// Freeze a running move's attribute where it is; does nothing when no move runs.
   void stop_move();
   /// Whether a move of this kind is running.
@@ -472,7 +474,7 @@ class LightState : public EntityBase, public Component {
   void save_remote_values_();
 #endif
 
-#ifdef USE_LIGHT_MOVE
+#ifdef USE_LIGHT_MOVE_COLOR_TEMPERATURE
   /// During a move of color temperature on cold/warm white channels, set the channels from the color temperature, at
   /// the scale the move started with.
   void follow_color_temperature_();

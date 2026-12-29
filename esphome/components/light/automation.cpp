@@ -179,6 +179,7 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
   move_to(state, call, start, LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS, from, target, 1.0f, full_range_ms);
 }
 
+#ifdef USE_LIGHT_MOVE_COLOR_TEMPERATURE
 void move_color_temperature(LightState *state, bool up, int32_t full_range_ms) {
   // On as shown too: a turn-on that has not been applied yet is not a light that is on, and a move would ramp the
   // brightness of its target
@@ -253,6 +254,7 @@ void move_color_temperature(LightState *state, bool up, int32_t full_range_ms) {
   move_to(state, call, start, LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE, from, target, max_mireds - min_mireds,
           full_range_ms);
 }
+#endif  // USE_LIGHT_MOVE_COLOR_TEMPERATURE
 #endif
 
 }  // namespace esphome::light
