@@ -207,7 +207,7 @@ void Tuya::register_listener_(uint8_t datapoint_id, Callback<void(const TuyaData
 
 void Tuya::log_unknown_datapoint_(uint8_t datapoint_id) const {
   if (this->expects_mcu_reports()) {
-    this->log_unknown_datapoint_(datapoint_id);
+    ESP_LOGW(TAG, "Setting unknown datapoint %u", datapoint_id);
   } else {
     ESP_LOGV(TAG, "Setting datapoint %u without MCU report", datapoint_id);
   }
