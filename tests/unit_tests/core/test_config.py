@@ -47,6 +47,7 @@ from esphome.core.config import (
     loop_wdt_limits_ms,
     make_app_name_cpp,
     preload_core_config,
+    suspend_loop_enabled,
     valid_include,
     valid_project_name,
     validate_area_config,
@@ -366,6 +367,13 @@ def test_debug_scheduler_enabled(enabled: bool) -> None:
     """Components ask core whether debug_scheduler is on instead of reading its config."""
     CORE.config = {CONF_ESPHOME: {CONF_DEBUG_SCHEDULER: enabled}}
     assert debug_scheduler_enabled() is enabled
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_suspend_loop_enabled(enabled: bool) -> None:
+    """Components ask core whether suspend_loop is on instead of reading its config."""
+    CORE.config = {CONF_ESPHOME: {CONF_SUSPEND_LOOP: enabled}}
+    assert suspend_loop_enabled() is enabled
 
 
 @pytest.mark.parametrize(

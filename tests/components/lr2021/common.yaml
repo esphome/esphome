@@ -57,3 +57,10 @@ packet_interface:
   - platform: lr2021
     id: lr2021_link
     max_packet_size: 255
+
+sensor:
+  - platform: lr2021
+    sample_interval: 50ms
+    update_interval: 15s
+    noise_floor:
+      name: Noise floor

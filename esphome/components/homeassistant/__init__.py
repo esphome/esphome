@@ -15,14 +15,6 @@ CODEOWNERS = ["@OttoWinter", "@esphome/core"]
 DOMAIN = "homeassistant"
 homeassistant_ns = cg.esphome_ns.namespace("homeassistant")
 
-# The API server subscribes the imported entities in its setup() and prints their dumps
-IMPORT_SUBSCRIBE = cg.HubFunction(
-    "homeassistant_subscribe", cg.void, [], define="USE_API_HOMEASSISTANT_IMPORTS"
-)
-IMPORT_DUMP = cg.HubFunction(
-    "homeassistant_dump", cg.void, [], define="USE_API_HOMEASSISTANT_IMPORTS"
-)
-
 
 def validate_entity_domain(
     platform: str, supported_domains: Iterable[str]
@@ -54,10 +46,10 @@ HOME_ASSISTANT_IMPORT_SCHEMA = HOME_ASSISTANT_IMPORT_CONTROL_SCHEMA.extend(
 )
 
 
-def final_validate_entity_id(config: ConfigType) -> ConfigType:
+def final_validate_entity_id(config: ConfigType) -> None:
     """Without an entity_id, the entity must be a wizard input, as Home Assistant then supplies it."""
     if CONF_ENTITY_ID in config:
-        return config
+        return
     from esphome.components.api import wizard
 
     if config[CONF_ID].id not in wizard.wizard_input_ids(
@@ -66,7 +58,6 @@ def final_validate_entity_id(config: ConfigType) -> ConfigType:
         raise cv.Invalid(
             f"{CONF_ENTITY_ID} is required unless this entity is a wizard input"
         )
-    return config
 
 
 @dataclass
@@ -115,8 +106,12 @@ def setup_home_assistant_entity(
 
 async def register_home_assistant_import(var: MockObj) -> None:
     """Attach an imported entity to the API server, which subscribes it and prints its dump."""
-    from esphome.components.api import DOMAIN as API_DOMAIN
+    from esphome.components.api import (
+        DOMAIN as API_DOMAIN,
+        DUMP_HOMEASSISTANT_IMPORTS,
+        SUBSCRIBE_HOMEASSISTANT_IMPORTS,
+    )
 
     api = await cg.get_variable(CORE.config[API_DOMAIN][CONF_ID])
-    IMPORT_SUBSCRIBE.add(api, parent_ref(var).subscribe())
-    IMPORT_DUMP.add(api, parent_ref(var).dump_config())
+    SUBSCRIBE_HOMEASSISTANT_IMPORTS.add(api, parent_ref(var).subscribe())
+    DUMP_HOMEASSISTANT_IMPORTS.add(api, parent_ref(var).dump_config())

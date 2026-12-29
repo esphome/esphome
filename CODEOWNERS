@@ -28,6 +28,7 @@ esphome/components/ade7953_spi/* @angelnu
 esphome/components/ads1118/* @solomondg1
 esphome/components/ads131m0x/* @Nawo
 esphome/components/ads1xxx/* @bdraco
+esphome/components/aes_ccm/* @RaHehl
 esphome/components/ags10/* @mak-42
 esphome/components/aic3204/* @kbx81
 esphome/components/airthings_ble/* @jeromelaban
@@ -130,6 +131,7 @@ esphome/components/canopen/* @mrk-its
 esphome/components/cap1188/* @mreditor97
 esphome/components/captive_portal/* @esphome/core
 esphome/components/cc1101/* @gabest11 @lygris
+esphome/components/cc1101/packet_interface/* @RaHehl
 esphome/components/ccs811/* @habbie
 esphome/components/cd74hc4067/* @asoehlke
 esphome/components/cdc_acm_uart/* @kbx81
@@ -229,6 +231,7 @@ esphome/components/esp32_power_management/* @rwrozelle
 esphome/components/esp32_rmt/* @jesserockz
 esphome/components/esp32_rmt_led_strip/* @jesserockz
 esphome/components/esp32_ulp/* @swoboda1337
+esphome/components/esp32_wifi/* @esphome/core
 esphome/components/esp8266/* @esphome/core
 esphome/components/esp_ldo/* @clydebarrow
 esphome/components/espectre/* @francescopace
@@ -249,6 +252,7 @@ esphome/components/fatfs/* @clydebarrow
 esphome/components/feedback/* @ianchi
 esphome/components/file/* @esphome/core
 esphome/components/filesystem/* @clydebarrow
+esphome/components/filesystem/image/* @clydebarrow
 esphome/components/filter_lifetime/* @tuct
 esphome/components/fingerprint_grow/* @alexborro @loongyh @OnFreund
 esphome/components/font/* @clydebarrow @esphome/core
@@ -298,7 +302,7 @@ esphome/components/hlw8032/* @rici4kubicek
 esphome/components/hm3301/* @freekode
 esphome/components/hmac_md5/* @dwmw2
 esphome/components/hmac_sha256/* @dwmw2
-esphome/components/hoermann_hcp/* @zweckj
+esphome/components/hoermann_hcp/* @burmistrzak @zweckj
 esphome/components/homeassistant/* @esphome/core @OttoWinter
 esphome/components/homeassistant/button/* @jesserockz
 esphome/components/homeassistant/light/* @egormanga
@@ -306,6 +310,7 @@ esphome/components/homeassistant/number/* @landonr
 esphome/components/homeassistant/select/* @jesserockz
 esphome/components/homeassistant/switch/* @Links2004
 esphome/components/homeassistant/text/* @jesserockz
+esphome/components/homematicip/* @RaHehl
 esphome/components/honeywell_hih_i2c/* @Benichou34
 esphome/components/honeywellabp/* @RubyBailey
 esphome/components/honeywellabp2_i2c/* @jpfaff
@@ -390,6 +395,7 @@ esphome/components/logger/* @esphome/core
 esphome/components/logger/select/* @clydebarrow
 esphome/components/lp5562/* @DennisGaida
 esphome/components/lps22/* @nagisa
+esphome/components/lr1110/* @venglin
 esphome/components/lr2021/* @clydebarrow
 esphome/components/lr2021/packet_interface/* @clydebarrow
 esphome/components/lsm6ds/* @clydebarrow
@@ -454,6 +460,7 @@ esphome/components/mlx90393/* @functionpointer
 esphome/components/mlx90614/* @jesserockz
 esphome/components/mmc5603/* @benhoff
 esphome/components/mmc5983/* @agoode
+esphome/components/modbus_base/* @Bascht74
 esphome/components/modbus_client/* @exciton
 esphome/components/modbus_controller/* @martgras
 esphome/components/modbus_controller/binary_sensor/* @martgras
@@ -487,6 +494,7 @@ esphome/components/nextion/text_sensor/* @senexcrenshaw
 esphome/components/nfc/* @jesserockz @kbx81
 esphome/components/noblex/* @AGalfra
 esphome/components/noise/* @esphome/core
+esphome/components/nor_flash/* @clydebarrow
 esphome/components/npi19/* @bakerkj
 esphome/components/npm1300/* @tomaszduda23
 esphome/components/nrf52/* @tomaszduda23
@@ -512,6 +520,7 @@ esphome/components/pcf8563/* @KoenBreeman
 esphome/components/pcm1863/* @anabolyc
 esphome/components/pcm5122/* @remcom
 esphome/components/pd_pioneer_ir/* @martinsah
+esphome/components/period_delta/* @clydebarrow
 esphome/components/pi4ioe5v6408/* @jesserockz
 esphome/components/pid/* @OttoWinter
 esphome/components/pioneer_wt/* @martinsah
@@ -737,11 +746,13 @@ esphome/components/tuya/switch/* @jesserockz
 esphome/components/tuya/text_sensor/* @dentra
 esphome/components/tuya/water_heater/* @iago-veiga
 esphome/components/uart/* @esphome/core
+esphome/components/uart/bridge/* @Bascht74
 esphome/components/uart/button/* @ssieb
 esphome/components/uart/event/* @eoasmxd
 esphome/components/uart/packet_interface/* @clydebarrow
 esphome/components/uart/packet_transport/* @clydebarrow
 esphome/components/uart_mux/* @kbx81
+esphome/components/uart_ssh/* @candrews
 esphome/components/uart_tcp/* @Bascht74
 esphome/components/udp/* @clydebarrow
 esphome/components/udp/packet_interface/* @clydebarrow
@@ -754,10 +765,11 @@ esphome/components/update/* @jesserockz
 esphome/components/uponor_smatrix/* @kroimon
 esphome/components/usb_audio/* @ab-tools
 esphome/components/usb_cdc_acm/* @kbx81
+esphome/components/usb_devices/* @martijnbuts
 esphome/components/usb_host/* @clydebarrow
 esphome/components/usb_uart/* @clydebarrow
 esphome/components/valve/* @esphome/core
-esphome/components/vbus/* @ssieb
+esphome/components/vbus/* @labodj @ssieb
 esphome/components/veml3235/* @kbx81
 esphome/components/veml6040/* @aalaei
 esphome/components/veml7700/* @latonita

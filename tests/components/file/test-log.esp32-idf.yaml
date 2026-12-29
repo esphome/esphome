@@ -17,6 +17,7 @@ file:
       level: INFO
       time_id: sntp_time
       max_size: 16KB
+      sync_interval: 5s
   - id: file_log_uptime
     filesystem_id: file_fat
     path: /uptime.log

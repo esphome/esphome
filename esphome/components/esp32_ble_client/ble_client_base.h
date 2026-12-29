@@ -40,7 +40,12 @@ class BLEClientBase : public espbt::ESPBTClient, public Component {
   bool gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
                            esp_ble_gattc_cb_param_t *param) override;
   void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) override;
+  /// Open now; the tracker calls this when it promotes the client. Lambdas and other components call
+  /// request_connect() instead.
   void connect() override;
+  /// Connect when the tracker next promotes, one open at a time: an open queued in Bluedroid behind
+  /// another can leave the classic ESP32 unable to connect or scan until reboot.
+  void request_connect();
   esp_err_t pair();
   void disconnect() override;
   void ble_before_disabled_event_handler() override;
@@ -62,13 +67,11 @@ class BLEClientBase : public espbt::ESPBTClient, public Component {
   void set_auto_connect(bool auto_connect) { this->auto_connect_ = auto_connect; }
 
   virtual void set_address(uint64_t address) {
+    // The flag belongs to the old peer, and a link that is already up to the new one sends no CONNECT_EVT.
+    if (address != this->address_)
+      this->paired_ = false;
     this->address_ = address;
-    this->remote_bda_[0] = (address >> 40) & 0xFF;
-    this->remote_bda_[1] = (address >> 32) & 0xFF;
-    this->remote_bda_[2] = (address >> 24) & 0xFF;
-    this->remote_bda_[3] = (address >> 16) & 0xFF;
-    this->remote_bda_[4] = (address >> 8) & 0xFF;
-    this->remote_bda_[5] = (address >> 0) & 0xFF;
+    ble_device_base::uint64_to_mac_msb_first(address, this->remote_bda_);
     if (address == 0) {
       this->address_str_[0] = '\0';
     } else {

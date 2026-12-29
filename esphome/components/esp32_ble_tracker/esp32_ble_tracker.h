@@ -345,6 +345,10 @@ class ESP32BLETracker final : public Component,
   // Group 4: 1-byte types (enums, uint8_t, bool)
   uint8_t app_id_{0};
   uint8_t scan_start_fail_count_{0};
+#ifdef ESPHOME_ESP32_BLE_TRACKER_CLIENT_COUNT
+  /// Index in clients_ of the last client promoted to connect.
+  uint8_t last_promoted_{0};
+#endif
   /// Version counter for loop() fast-path optimization. Incremented when:
   /// - Scanner state changes (via set_scanner_state_())
   /// - Any registered client's state changes (clients hold pointer to this counter)
@@ -374,9 +378,10 @@ class ESP32BLETracker final : public Component,
   enum class ScanTimeoutState : uint8_t {
     INACTIVE,       // No timeout monitoring
     MONITORING,     // Actively monitoring for timeout
-    EXCEEDED_WAIT,  // Timeout exceeded, waiting one loop before reboot
+    EXCEEDED_WAIT,  // Timeout exceeded, waiting for esp32_ble to drain its queue before reboot
   };
   ScanTimeoutState scan_timeout_state_{ScanTimeoutState::INACTIVE};
+  uint8_t scan_timeout_grace_passes_{0};
   uint32_t scan_start_time_{0};
   /// Precomputed timeout value: scan_duration_ * 2000
   uint32_t scan_timeout_ms_{0};

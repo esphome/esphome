@@ -2,6 +2,7 @@
 #include "esphome/core/log.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 
 namespace esphome::light {
@@ -148,7 +149,7 @@ void AddressableLight::call_setup() {
 }
 
 std::unique_ptr<LightTransformer> AddressableLight::create_default_transition() {
-  return make_unique<AddressableLightTransformer>(*this);
+  return make_unique<DefaultAddressableLightTransformer>(*this);
 }
 
 Color color_from_light_color_values(LightColorValues val) {
@@ -174,6 +175,17 @@ void AddressableLight::update_state(LightState *state) {
 }
 
 void AddressableLightTransformer::start() {
+  this->last_transition_progress_ = 0.0f;
+
+  // Uniformity scan is deferred to the first apply() call. start() can run before the underlying
+  // LED output's setup() has allocated its frame buffer (e.g. on_boot at priority > HARDWARE
+  // triggering a transition), and reading through ESPColorView would deref a null buffer.
+  this->uniform_start_scanned_ = false;
+  this->uniform_start_is_uniform_ = false;
+#ifdef USE_LIGHT_MOVE
+  this->applied_values_ = false;
+#endif
+
   // don't try to transition over running effects.
   if (this->light_.is_effect_active())
     return;
@@ -184,17 +196,60 @@ void AddressableLightTransformer::start() {
   // our transition will handle brightness, disable brightness in correction.
   this->light_.correction_.set_local_brightness(255);
   this->target_color_ *= to_uint8_scale(end_values.get_brightness() * end_values.get_state());
-
-  // Uniformity scan is deferred to the first apply() call. start() can run before the underlying
-  // LED output's setup() has allocated its frame buffer (e.g. on_boot at priority > HARDWARE
-  // triggering a transition), and reading through ESPColorView would deref a null buffer.
-  this->uniform_start_scanned_ = false;
-  this->uniform_start_is_uniform_ = false;
 }
 
 inline constexpr uint8_t subtract_scaled_difference(uint8_t a, uint8_t b, int32_t scale) {
   return uint8_t(int32_t(a) - (((int32_t(a) - int32_t(b)) * scale) / 256));
 }
+
+#ifdef USE_LIGHT_MOVE
+LightColorValues AddressableLightTransformer::get_reached_values(const LightColorValues &current) {
+  if (this->light_.is_effect_active() || this->applied_values_)
+    return current;  // apply() returned the values
+  // Nothing drawn yet
+  if (!this->uniform_start_scanned_)
+    return this->start_values_;
+  // apply() fades on from dark and off to dark
+  LightColorValues start = this->start_values_;
+  LightColorValues end = this->target_values_;
+  if (!start.is_on() && end.is_on()) {
+    start = end;
+    start.set_brightness(0.0f);
+  } else if (start.is_on() && !end.is_on()) {
+    end = start;
+    end.set_brightness(0.0f);
+  }
+  // The last frame written, not the clock: a delayed strip update shows less
+  const float progress = this->last_transition_progress_;
+  LightColorValues reached = LightColorValues::lerp(start, end, progress);
+  const float brightness = reached.get_brightness();
+  if (brightness <= 0.0f)
+    return reached;
+  // apply() fades the levels drawn, brightness included; lerp() fades each factor, and their product is another level.
+  // Whatever the color mode, as color_from_light_color_values() draws them
+  const float from = start.get_state() * start.get_brightness();
+  const float to = end.get_state() * end.get_brightness();
+  // Not std::lerp: its NaN and infinity handling costs flash, and these values are finite
+  auto fade = [&](float a, float b) {
+    const float s = from * a;
+    return (s + progress * (to * b - s)) / brightness;
+  };
+  // Averaged by brightness, so halfway between two colors the dip stays in RGB: a move holds the color brightness
+  const float start_color = start.get_color_brightness();
+  const float end_color = end.get_color_brightness();
+  const float color_brightness = fade(start_color, end_color);
+  reached.set_color_brightness(color_brightness);
+  if (color_brightness > 0.0f) {
+    reached.set_red(fade(start_color * start.get_red(), end_color * end.get_red()) / color_brightness);
+    reached.set_green(fade(start_color * start.get_green(), end_color * end.get_green()) / color_brightness);
+    reached.set_blue(fade(start_color * start.get_blue(), end_color * end.get_blue()) / color_brightness);
+  }
+  if (reached.get_color_mode() != ColorMode::RGB) {
+    reached.set_white(fade(start.get_color_mode() == ColorMode::RGB ? 0.0f : start.get_white(), end.get_white()));
+  }
+  return reached;
+}
+#endif
 
 optional<LightColorValues> AddressableLightTransformer::apply() {
   float smoothed_progress = LightTransformer::smoothed_progress(this->get_progress_());
@@ -202,7 +257,12 @@ optional<LightColorValues> AddressableLightTransformer::apply() {
   // When running an output-buffer modifying effect, don't try to transition individual LEDs, but instead just fade the
   // LightColorValues. write_state() then picks up the change in brightness, and the color change is picked up by the
   // effects which respect it.
-  if (this->light_.is_effect_active())
+  const bool effect_active = this->light_.is_effect_active();
+#ifdef USE_LIGHT_MOVE
+  // Kept for get_reached_values(): the effect may have stopped since
+  this->applied_values_ = effect_active;
+#endif
+  if (effect_active)
     return LightColorValues::lerp(this->get_start_values(), this->get_target_values(), smoothed_progress);
 
   // Use a specialized transition for addressable lights: instead of using a unified transition for

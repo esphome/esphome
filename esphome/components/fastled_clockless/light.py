@@ -7,6 +7,8 @@ from esphome.const import (
     CONF_NUM_LEDS,
     CONF_PIN,
     CONF_RGB_ORDER,
+    PLATFORM_ESP32,
+    PLATFORM_ESP8266,
     Framework,
 )
 from esphome.types import ConfigType
@@ -49,6 +51,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Required(CONF_PIN): pins.internal_gpio_output_pin_number,
         }
     ),
+    cv.only_on([PLATFORM_ESP32, PLATFORM_ESP8266]),
     cv.only_with_framework(
         frameworks=Framework.ARDUINO,
         suggestions={
@@ -57,12 +60,6 @@ CONFIG_SCHEMA = cv.All(
                 "light/esp32_rmt_led_strip",
             )
         },
-    ),
-    cv.require_framework_version(
-        esp8266_arduino=cv.Version(2, 7, 4),
-        esp32_arduino=cv.Version(99, 0, 0),
-        max_version=True,
-        extra_message="Please see note on documentation for FastLED",
     ),
     cv.only_when(CONF_RGB_ORDER, CONF_CHIPSET, "NEOPIXEL", negate=True),
 )

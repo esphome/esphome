@@ -146,7 +146,6 @@ void BLEClientBase::connect() {
     return;
   }
   ESP_LOGI(TAG, "[%d] [%s] 0x%02x Connecting", this->connection_index_, this->address_str_, this->remote_addr_type_);
-  this->paired_ = false;
   // A registration whose event never arrived must not block this connection's release.
   this->services_released_ = false;
   this->pending_notify_regs_ = 0;
@@ -170,6 +169,15 @@ void BLEClientBase::connect() {
   // Open the connection
   auto ret = esp_ble_gattc_open(this->gattc_if_, this->remote_bda_, this->remote_addr_type_, true);
   this->handle_connection_result_(ret);
+}
+
+void BLEClientBase::request_connect() {
+  if (this->state() == espbt::ClientState::IDLE && this->gattc_if_ != ESP_GATT_IF_NONE) {
+    this->set_state(espbt::ClientState::DISCOVERED);
+  } else if (this->state() != espbt::ClientState::DISCOVERED) {
+    // Logs why it cannot start.
+    this->connect();
+  }
 }
 
 esp_err_t BLEClientBase::pair() { return esp_ble_set_encryption(this->remote_bda_, ESP_BLE_SEC_ENCRYPT); }
@@ -418,6 +426,9 @@ bool BLEClientBase::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_
         return false;
       this->log_gattc_lifecycle_event_("CONNECT");
       this->conn_id_ = param->connect.conn_id;
+      // A new link starts unencrypted. Not cleared in connect(): an open on a link that is still up and
+      // encrypted sends no CONNECT_EVT, and pair() does nothing on it.
+      this->paired_ = false;
       // Start MTU negotiation immediately as recommended by ESP-IDF examples
       // (gatt_client, ble_throughput) which call esp_ble_gattc_send_mtu_req in
       // ESP_GATTC_CONNECT_EVT instead of waiting for ESP_GATTC_OPEN_EVT.
