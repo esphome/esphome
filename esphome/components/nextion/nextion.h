@@ -1511,7 +1511,7 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
 #ifdef USE_NEXTION_WAVEFORM
     // queue_time is 0 until the addt goes out
     return !this->waveform_queue_.empty() && this->waveform_queue_.front()->queue_time != 0;
-#else
+#else   // USE_NEXTION_WAVEFORM
     return false;
 #endif  // USE_NEXTION_WAVEFORM
   }

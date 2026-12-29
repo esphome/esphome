@@ -231,6 +231,26 @@ TEST_F(NextionWaveform, LateReadyDoesNotSendTheNextWaveform) {
   EXPECT_EQ(this->other_waveform_.get_wave_buffer_size(), 0u);
 }
 
+// Without a spacing nothing paces the commands that waited behind an addt: all 200 go out in one pass, none before the
+// values and in the order they were queued. Only max_commands_per_loop or a spacing spreads them, see the next test.
+TEST_F(NextionWaveform, LargeBacklogBehindWaveformGoesOutInOnePass) {
+  this->waveform_.add_value(20);
+  this->loop_at_(2000);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  std::vector<std::string> expected{"addt 1,0,1"};
+  for (int i = 0; i < 200; i++) {
+    expected.push_back(std::string("n0.val=") + static_cast<char>('0' + i % 10));
+    this->nextion_.send_command(expected.back().c_str());
+  }
+  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,1"});
+
+  // The recorder sees the value and the first command as one entry
+  expected[1] = std::string{20} + expected[1];
+  this->send_ready_for_data_();
+  this->loop_at_(2010);
+  EXPECT_EQ(this->uart_.commands, expected);
+}
+
 // A display without command_spacing, in a firmware where another display has it: nothing else holds back the commands
 // that waited behind an addt, so max_commands_per_loop has to keep them from filling the display's buffer in one pass
 TEST_F(NextionWaveform, BacklogBehindWaveformKeepsCommandsPerLoop) {

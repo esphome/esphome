@@ -233,17 +233,6 @@ void Nextion::release_queue_entry_(NextionQueue *nb) {
   RAMAllocator<NextionQueue>().deallocate(nb, 1);
 }
 
-void Nextion::reset_(bool reset_nextion) {
-  this->discard_available();
-  for (auto *entry : this->nextion_queue_) {
-    this->release_queue_entry_(entry);
-  }
-  this->nextion_queue_.clear();
-#ifdef USE_NEXTION_WAVEFORM
-  this->clear_waveform_queue_();
-#endif  // USE_NEXTION_WAVEFORM
-}
-
 #ifdef USE_NEXTION_WAVEFORM
 void Nextion::pop_waveform_entry_() {
   this->release_queue_entry_(this->waveform_queue_.front());
@@ -256,6 +245,17 @@ void Nextion::clear_waveform_queue_() {
   this->waveform_queue_.clear();
 }
 #endif  // USE_NEXTION_WAVEFORM
+
+void Nextion::reset_(bool reset_nextion) {
+  this->discard_available();
+  for (auto *entry : this->nextion_queue_) {
+    this->release_queue_entry_(entry);
+  }
+  this->nextion_queue_.clear();
+#ifdef USE_NEXTION_WAVEFORM
+  this->clear_waveform_queue_();
+#endif  // USE_NEXTION_WAVEFORM
+}
 
 void Nextion::dump_config() {
   ESP_LOGCONFIG(TAG, "Nextion:");
