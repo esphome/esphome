@@ -1474,19 +1474,19 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
 #ifdef USE_NEXTION_WAVEFORM
     // queue_time is 0 until the addt goes out
     return !this->waveform_queue_.empty() && this->waveform_queue_.front()->queue_time != 0;
-#else
+#else   // USE_NEXTION_WAVEFORM
     return false;
 #endif  // USE_NEXTION_WAVEFORM
   }
 
 #ifdef USE_NEXTION_WAVEFORM
-  /// When an answer from the display last removed an entry from nextion_queue_
-  uint32_t last_answer_time_{0};
+  /// When the waveform values last went out
+  uint32_t values_sent_time_{0};
 
   /// Whether the display sent something that loop() has not read or handled yet
   bool has_unhandled_answers_();
 
-  /// is_addt_sent_(), but removes the entry of an addt whose 0xFE is taken as lost, see MAX_ANSWER_WAIT_MS
+  /// is_addt_sent_(), but removes the entry of an addt whose 0xFE is taken as lost, see MAX_ADDT_WAIT_MS
   bool must_wait_for_waveform_();
 
   /// How many values the entries of this sensor that wait in waveform_queue_ can announce, 255 each
@@ -1509,8 +1509,10 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   /// Fixed-size ring buffer for waveform queue. Nextion supports at most 4 waveform
   /// channels (IDs 0-3), so 4 entries is both the correct maximum and a safe default.
   StaticRingBuffer<NextionQueue *, 4> waveform_queue_;
-  /// The number of values the addt at the front of waveform_queue_ announced; only that one can be out
-  uint8_t addt_count_{0};
+  /// Releases the entry at the front of waveform_queue_ and removes it
+  void pop_waveform_entry_();
+  /// The display sent 0xFE: the values the addt announced go out
+  void send_waveform_values_();
 #endif  // USE_NEXTION_WAVEFORM
   uint16_t recv_ret_string_(std::string &response, uint32_t timeout, bool recv_flag);
   void all_components_send_state_(bool force_update = false);
@@ -1538,7 +1540,7 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
    * @brief Status flags for Nextion display state management
    *
    * Uses bitfields to pack multiple boolean states into a single byte,
-   * saving 5 bytes of RAM compared to individual bool variables.
+   * saving 6 bytes of RAM compared to individual bool variables.
    */
   struct {
     uint8_t is_connected_ : 1;              ///< Connection established with Nextion display
@@ -1547,8 +1549,13 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
     uint8_t nextion_reports_is_setup_ : 1;  ///< Nextion has reported successful initialization
     uint8_t is_updating_ : 1;               ///< TFT firmware update is currently in progress
     uint8_t auto_wake_on_touch_ : 1;        ///< Display should wake automatically on touch (default: true)
-    uint8_t reserved_ : 2;                  ///< Reserved bits for future flag additions
+    uint8_t waveform_done_pending_ : 1;     ///< Waveform values went out and their 0xFD has not come yet
+    uint8_t reserved_ : 1;                  ///< Reserved bit for future flag additions
   } connection_state_{};                    ///< Zero-initialized status flags (all start as false)
+#ifdef USE_NEXTION_WAVEFORM
+  /// The number of values the addt at the front of waveform_queue_ announced; only that one can be out
+  uint8_t addt_count_{0};
+#endif  // USE_NEXTION_WAVEFORM
 
   void process_nextion_commands_();
   void process_serial_();
