@@ -153,7 +153,6 @@ void Tuya::set_numeric_datapoint_value_(uint8_t datapoint_id, TuyaDatapointType 
       return;
   }
   this->send_datapoint_write(datapoint_id, datapoint_type, data, length, forced);
-  this->log_unknown_datapoint_(datapoint_id);
 }
 
 void Tuya::set_raw_datapoint_value_(uint8_t datapoint_id, const std::vector<uint8_t> &value, bool forced) {
@@ -170,7 +169,6 @@ void Tuya::set_raw_datapoint_value_(uint8_t datapoint_id, const std::vector<uint
     return;
   }
   this->send_datapoint_write(datapoint_id, TuyaDatapointType::RAW, value.data(), value.size(), forced);
-  this->log_unknown_datapoint_(datapoint_id);
 }
 
 void Tuya::set_string_datapoint_value_(uint8_t datapoint_id, const char *value, size_t len, bool forced) {
@@ -188,7 +186,6 @@ void Tuya::set_string_datapoint_value_(uint8_t datapoint_id, const char *value, 
   }
   this->send_datapoint_write(datapoint_id, TuyaDatapointType::STRING, reinterpret_cast<const uint8_t *>(value), len,
                              forced);
-  this->log_unknown_datapoint_(datapoint_id);
 }
 
 void Tuya::register_listener_(uint8_t datapoint_id, Callback<void(const TuyaDatapoint &)> func, bool reported_only) {
