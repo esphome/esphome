@@ -7,6 +7,8 @@ logger:
 time:
   - platform: homeassistant
     id: ha_time
+    on_time_sync:
+      - lambda: id(sync_tz_offset).publish_state(time::get_global_tz().std_offset_seconds);
 
 sensor:
   # Exposes the standard offset of the effective timezone so the test can
@@ -18,3 +20,9 @@ sensor:
     update_interval: 100ms
     lambda: |-
       return time::get_global_tz().std_offset_seconds;
+  # The offset in effect while the time sync callbacks run
+  - platform: template
+    name: "Sync TZ Offset"
+    id: sync_tz_offset
+    accuracy_decimals: 0
+    update_interval: never

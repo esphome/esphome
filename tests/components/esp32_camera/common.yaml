@@ -1,6 +1,15 @@
 # ESP32 camera hardware configuration comes from the camera package
 esp32_camera:
   capture_delay: 500ms
+  awb: true
+  awb_gain: true
+  sharpness: 1
+  denoise: 2
+  lenc: true
+  bpc: true
+  wpc: true
+  dcw: false
+  raw_gamma: false
   on_capture_start:
     - logger.log: Capture start
   on_capture_end:
@@ -10,9 +19,15 @@ esp32_camera:
     offset_y: 80
     width: 320
     height: 240
+  autofocus:
+    mode: AUTO
+    timeout: 1s
 
 esphome:
   on_boot:
+    - priority: -100
+      then:
+        - esp32_camera.trigger_focus: test_camera
     - then:
         - esp32_camera.set_window:
             id: test_camera
@@ -37,7 +52,22 @@ esphome:
             id: camera_resolution
             option: !lambda "return id(camera_resolution).current_option().str();"
 
+switch:
+  - platform: esp32_camera
+    vertical_flip:
+      name: Camera vertical flip
+      restore_mode: RESTORE_DEFAULT_ON
+    horizontal_mirror:
+      name: Camera horizontal mirror
+      inverted: true
+    aec2:
+      name: Camera aec2
+    test_pattern:
+      name: Camera test pattern
+
 number:
+  # The esp32_camera numbers are in test.esp32-idf.yaml, with jpeg_quality, which the RGB565 test
+  # does not convert to JPEG
   - platform: template
     id: camera_jpeg_quality
     name: Camera JPEG Quality
@@ -54,6 +84,19 @@ number:
             id(test_camera).update_camera_parameters();
 
 select:
+  - platform: esp32_camera
+    special_effect:
+      name: Camera special effect
+    wb_mode:
+      name: Camera wb mode
+    aec_mode:
+      name: Camera aec mode
+    agc_mode:
+      name: Camera agc mode
+    agc_gain_ceiling:
+      name: Camera agc gain ceiling
+    resolution:
+      name: Camera resolution select
   - platform: template
     id: camera_resolution
     name: Camera Resolution

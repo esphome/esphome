@@ -236,16 +236,33 @@ template<typename... Ts> class DelayActionBase : public Action<Ts...> {
   void stop() override { App.scheduler.cancel_timeout(this); }
 
  protected:
-  /// Starts the delay `self->wait_value_(x...)`, then calls `self->continue_(x...)`.
-  template<class Self> void ESPHOME_ALWAYS_INLINE wait_(Self *self, const Ts &...x) {
-    // Captured by value before the duration is evaluated, so a duration lambda can't change them. `mutable` passes
-    // the copies on as lvalues. The scheduler passes the key (this action) back.
-    SchedulerCallback f([x...](SchedulerCallback::Key key) mutable {
+  template<typename T>
+  static constexpr bool IS_MUTABLE_REF = std::is_lvalue_reference_v<T> && !std::is_const_v<std::remove_reference_t<T>>;
+  static constexpr bool HAS_MUTABLE_REF_ARG = (... || IS_MUTABLE_REF<Ts>);
+
+  // Arguments are captured by value, as the original references may be gone when the delay ends. The init-capture
+  // drops const, so moving the lambda into the scheduler moves a std::string instead of copying it again. `mutable`
+  // passes copies of non-const reference args (e.g. std::string&) to continue_(const Ts&...) as lvalues.
+  // The timer's key is this action, so the scheduler passes it back and the capture is only the arguments.
+  template<class Self> static auto make_callback(const Ts &...x) {
+    return [... x = x](SchedulerCallback::Key key) mutable {
       auto *base = reinterpret_cast<DelayActionBase *>(key.value);  // NOLINT(performance-no-int-to-ptr)
       static_cast<Self *>(base)->continue_(x...);
-    });
-    const uint32_t delay = self->wait_value_(x...);
-    this->schedule_(std::move(f), delay);
+    };
+  }
+
+  /// Starts the delay `self->wait_value_(x...)`, then calls `self->continue_(x...)`.
+  template<class Self> void ESPHOME_ALWAYS_INLINE wait_(Self *self, const Ts &...x) {
+    if constexpr (HAS_MUTABLE_REF_ARG) {
+      // A delay lambda may change a T & argument; capture first so the next actions get the value from before it.
+      SchedulerCallback f(make_callback<Self>(x...));
+      const uint32_t delay = self->wait_value_(x...);
+      this->schedule_(std::move(f), delay);
+    } else {
+      // wait_value_() takes its own copy of the arguments; free it before the capture copies them again.
+      const uint32_t delay = self->wait_value_(x...);
+      this->schedule_(SchedulerCallback(make_callback<Self>(x...)), delay);
+    }
   }
   /// Where a plain delay resumes: the rest of the list.
   void continue_(const Ts &...x) { this->play_next_(x...); }
