@@ -169,8 +169,12 @@ bool ZHLT01Climate::on_receive(remote_base::RemoteReceiveData data) {
     } else if ((ir_message[7] & 0xE1) == AC1_FAN_SILENT) {
       this->preset = climate::CLIMATE_PRESET_SLEEP;
       this->fan_mode = climate::CLIMATE_FAN_LOW;
-    } else if (const auto entry = find_ir_code(FANS, ir_message[7] & 0xE1, true)) {
-      this->fan_mode = static_cast<climate::ClimateFanMode>(entry->value);
+    } else {
+      // Neither turbo nor silent is set, so the remote has no preset on
+      this->preset = climate::CLIMATE_PRESET_NONE;
+      if (const auto entry = find_ir_code(FANS, ir_message[7] & 0xE1, true)) {
+        this->fan_mode = static_cast<climate::ClimateFanMode>(entry->value);
+      }
     }
 
     // AC Mode
