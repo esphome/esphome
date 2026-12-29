@@ -71,7 +71,7 @@ class HttpRequestUpdateTest : public ::testing::Test {
   static void begin_check(HttpRequestUpdate &update, TaskResult &result) { update.begin_check_(&result); }
   static void end_check(HttpRequestUpdate &update, TaskResult &result) { update.end_check_(&result); }
   static std::string merge_url(std::string path, const char *source) {
-    HttpRequestUpdate::merge_url(path, source);
+    http_request::merge_url(path, source);
     return path;
   }
   // The device's own manifest download, whatever decides whether a check needs one

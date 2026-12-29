@@ -61,6 +61,9 @@ static const LogString *install_failed() { return LOG_STR("Failed to install fir
 
 // Completes a downloaded manifest's fields: the firmware URL relative to the manifest, and this build's version
 static void finish_info(update::UpdateInfo &info, const char *source_url) {
+#ifdef USE_OTA_DELTA
+  merge_url(info.firmware_url, source_url);
+#else
   const char *url = info.firmware_url.c_str();
   if (url[0] != '\0' && strncmp(url, "http://", 7) != 0 && strncmp(url, "https://", 8) != 0) {
     const size_t source_len = strlen(source_url);
@@ -76,6 +79,7 @@ static void finish_info(update::UpdateInfo &info, const char *source_url) {
     }
     info.firmware_url.insert(0, source_url, prefix_len);
   }
+#endif
   // This build's version, for comparing with the manifest's
 #ifdef ESPHOME_PROJECT_VERSION
   info.current_version = ESPHOME_PROJECT_VERSION;
@@ -391,7 +395,6 @@ void HttpRequestUpdate::update_task(void *params) {
     }
 
 #ifdef USE_OTA_DELTA
-    merge_url(info->firmware_url, source_url);
     merge_url(result->delta_url, source_url);
 #endif
     finish_info(*info, source_url);
