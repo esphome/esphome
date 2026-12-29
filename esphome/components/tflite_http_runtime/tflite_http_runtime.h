@@ -100,6 +100,8 @@ class TFLiteHttpRuntime final : public Component {
   static void task(void *param);
   /// On the task: the whole run. Returns only when it failed; otherwise the main loop deletes the waiting task.
   void execute_();
+  /// On the task: let the main loop continue in this phase.
+  void hand_over_(Phase phase);
   bool load_();
   /// On the main loop: pass the next input to the task, or end the run.
   void request_input_();
@@ -137,36 +139,47 @@ template<typename... Ts> class RunAction final : public Action<Ts...>, public Mo
     this->num_running_++;
     if (this->parent_->run(this)) {
       this->args_.emplace(x...);
+      this->run_stops_ = this->stops_;
       return;
     }
-    this->on_error_.play(x...);
-    this->play_next_(x...);
+    this->finish_(false, x...);
   }
   void play(const Ts &...x) override { /* ignore - see play_complex */ }
 
-  // stop() is not overridden: a started run still ends and frees its memory, and nothing follows it.
+  /// A started run still ends and frees its memory, but nothing follows it.
+  void stop() override {
+    this->stops_++;
+    this->on_error_.stop();
+  }
+
   std::span<const uint8_t> get_model_input() override {
+    if (this->run_stops_ != this->stops_)
+      return {};  // what stopped the action may have freed the data
     return std::apply([this](auto &...args) { return this->data_.value(args...); }, *this->args_);
   }
   void on_model_end(bool succeeded) override {
     // Moved out first: the actions below may start the next run.
     auto args = std::move(*this->args_);
     this->args_.reset();
-    if (this->num_running_ == 0)
-      return;  // stopped
-    std::apply(
-        [this, succeeded](auto &...args) {
-          if (!succeeded)
-            this->on_error_.play(args...);
-          this->play_next_(args...);
-        },
-        args);
+    if (this->run_stops_ == this->stops_)
+      std::apply([this, succeeded](auto &...args) { this->finish_(succeeded, args...); }, args);
   }
 
  protected:
+  void finish_(bool succeeded, const Ts &...x) {
+    const uint32_t stops = this->stops_;
+    if (!succeeded)
+      this->on_error_.play(x...);
+    // on_error may have stopped the action, and even restarted it: that invocation is not over yet.
+    if (stops == this->stops_)
+      this->play_next_(x...);
+  }
+
   TFLiteHttpRuntime *parent_;
   ActionList<Ts...> on_error_;
   optional<std::tuple<stored_trigger_arg_t<Ts>...>> args_;
+  uint32_t stops_{0};      // how often the action was stopped
+  uint32_t run_stops_{0};  // stops_ when the run in progress started
 };
 
 }  // namespace esphome::tflite_http_runtime

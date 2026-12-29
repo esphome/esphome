@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cinttypes>
 #include <esp_heap_caps.h>
+#include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
@@ -39,7 +40,7 @@ void TFLiteHttpRuntime::setup() {
 void TFLiteHttpRuntime::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "TFLite HTTP Runtime:\n"
-                "  URL: %s",
+                "  URL: " LOG_SECRET("%s"),
                 this->url_);
 }
 
@@ -80,8 +81,9 @@ void TFLiteHttpRuntime::loop() {
       if (!this->free_memory_())
         break;
       this->disable_loop();
-      this->phase_.store(Phase::PHASE_IDLE, std::memory_order_release);
+      // Logged while still ENDED: a logger automation could otherwise start a run before the listener is told.
       ESP_LOGD(TAG, "Memory freed; %zu bytes of PSRAM free", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+      this->phase_.store(Phase::PHASE_IDLE, std::memory_order_release);
       // Last, so that the listener can start the next run.
       this->listener_->on_model_end(this->succeeded_);
       break;
@@ -121,16 +123,21 @@ bool TFLiteHttpRuntime::free_memory_() {
 void TFLiteHttpRuntime::task(void *param) {
   auto *self = static_cast<TFLiteHttpRuntime *>(param);
   self->execute_();
-  self->phase_.store(Phase::PHASE_ENDED, std::memory_order_release);
+  self->hand_over_(Phase::PHASE_ENDED);
   // The main loop deletes the task.
   while (true)
     vTaskSuspend(nullptr);
 }
 
+void TFLiteHttpRuntime::hand_over_(Phase phase) {
+  this->phase_.store(phase, std::memory_order_release);
+  App.wake_loop_threadsafe();  // the loop may be sleeping for its whole interval
+}
+
 void TFLiteHttpRuntime::execute_() {
   if (!this->load_())
     return;
-  this->phase_.store(Phase::PHASE_INPUT, std::memory_order_release);
+  this->hand_over_(Phase::PHASE_INPUT);
   while (true) {
     // The main loop deletes the task here at the end of a run, so nothing on this stack may own memory.
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
@@ -138,7 +145,7 @@ void TFLiteHttpRuntime::execute_() {
     if (!this->runtime_.run(this->input_.data(), this->input_.size()))
       return;  // the reason is already logged
     ESP_LOGD(TAG, "Inference took %" PRIu32 " ms", millis() - start);
-    this->phase_.store(Phase::PHASE_RESULT, std::memory_order_release);
+    this->hand_over_(Phase::PHASE_RESULT);
   }
 }
 

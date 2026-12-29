@@ -44,7 +44,15 @@ def test_other_urls_are_kept() -> None:
     assert thr._validate_model_url(url) == url
 
 
-@pytest.mark.parametrize("url", ["https://example.com/model.bin", "model.tflite"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.com/model.bin",
+        "model.tflite",
+        "ftp://example.com/model.tflite",
+        "file:///tmp/model.tflite",
+    ],
+)
 def test_url_must_be_a_model(url: str) -> None:
     with pytest.raises(cv.Invalid):
         thr._validate_model_url(url)
@@ -86,3 +94,9 @@ def test_arena_seed_covers_the_peak() -> None:
     assert (
         thr._arena_seed(MODEL) >= thr.estimate_tensor_arena(MODEL).peak_activation_bytes
     )
+
+
+def test_on_error_cannot_wait() -> None:
+    assert thr._validate_synchronous([{"logger.log": {}}]) == [{"logger.log": {}}]
+    with pytest.raises(cv.Invalid, match="on_error"):
+        thr._validate_synchronous([{"logger.log": {}}, {"delay": "1s"}])

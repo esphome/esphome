@@ -60,6 +60,8 @@ InputSpan = cg.std_ns.class_("span").template(cg.uint8.operator("const"))
 def _validate_model_url(value: object) -> str:
     value = cv.url(value)
     parsed = urlparse(value)
+    if parsed.scheme not in ("http", "https"):
+        raise cv.Invalid("The URL must start with http:// or https://")
     if parsed.hostname == "github.com" and "/blob/" in parsed.path:
         # The link of the web page that shows the file; the file itself is served here.
         parsed = parsed._replace(
@@ -134,6 +136,15 @@ def _final_validate(config: ConfigType) -> None:
 FINAL_VALIDATE_SCHEMA = _final_validate
 
 
+def _validate_synchronous(actions: ConfigType) -> ConfigType:
+    if automation.has_non_synchronous_actions(actions):
+        raise cv.Invalid(
+            f"Actions that wait (delay, wait_until, script.wait, ...) are not allowed in "
+            f"{CONF_ON_ERROR}: the actions after this one would not wait for them"
+        )
+    return actions
+
+
 @automation.register_action(
     "tflite_http_runtime.run",
     RunAction,
@@ -141,7 +152,9 @@ FINAL_VALIDATE_SCHEMA = _final_validate
         {
             cv.GenerateID(): cv.use_id(TFLiteHttpRuntime),
             cv.Required(CONF_DATA): cv.returning_lambda,
-            cv.Optional(CONF_ON_ERROR): automation.validate_action_list,
+            cv.Optional(CONF_ON_ERROR): cv.All(
+                automation.validate_action_list, _validate_synchronous
+            ),
         }
     ),
     synchronous=False,
