@@ -389,6 +389,8 @@ void HomematicIP::fail_exchange_() {
   if (this->exchange_.task == Task::TASK_STATUS)
     device.requested_ &= ~static_cast<uint8_t>(Task::TASK_STATUS);  // Of its other channels
   device.failures_ = 0;
+  if (device.verified_)  // It only ignored a command
+    device.requested_ |= this->exchange_.others;
   // It acknowledged the last request, but its answer did not come, or showed that nothing had changed
   const bool has_received = this->exchange_.step == Step::STEP_ANSWER;
   if (!has_received)

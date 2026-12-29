@@ -51,7 +51,10 @@ struct FakeDevice {
   /// The flags and values of a status, without its number.
   virtual Bytes status() = 0;
   /// The one that it sends when this channel is asked for.
-  virtual Bytes channel_status(uint8_t channel) { return this->status(); }
+  virtual Bytes channel_status(uint8_t channel) {
+    EXPECT_EQ(channel, 3);
+    return this->status();
+  }
   /// Carries out a command. Returns the flags and values of the answer.
   virtual Bytes command(const Bytes &command) = 0;
   void report(Bytes status) {

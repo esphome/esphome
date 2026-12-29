@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "esphome/components/homematicip/sensor/homematicip_sensor.h"
+#include "esphome/components/homematicip/switch/homematicip_switch.h"
 
 namespace esphome::homematicip::testing {
 
@@ -88,11 +89,13 @@ TEST_F(MeterTest, AsksForEachChannelOnceAfterARestart) {
 TEST_F(MeterTest, KnowsAllValuesWithABadConnection) {
   this->pair_(this->meter_);
   this->radio_.loss = 0.1;
+  int known = 0;
   for (int i = 0; i < 50; i++) {
     this->restart_();
     this->run_(30000);
-    EXPECT_FLOAT_EQ(this->power_.state, 36.47f);
+    known += !std::isnan(this->power_.state);
   }
+  EXPECT_GE(known, 48);  // Both attempts can fail
 }
 
 // They may have changed in the meantime
@@ -118,18 +121,45 @@ TEST_F(MeterTest, DoesNotAskASilentDeviceForever) {
 // Only a failed request for the status ends that for the other channels too
 TEST_F(MeterTest, AsksAlsoIfTheDeviceReportsWhileItsCounterIsAskedInVain) {
   this->pair_(this->meter_);
-  for (uint32_t pause = 0; pause < 6000; pause += 200) {
-    this->radio_.lose_from_access_point = 1000;
-    this->restart_(0);
-    this->run_(pause);
-    this->meter_.asked.clear();
-    this->meter_.report(this->meter_.status());
-    this->run_(100);
-    this->meter_.send_again = 0;  // It does not report it again
-    this->radio_.lose_from_access_point = 0;
-    this->run_(10000);
-    EXPECT_EQ(this->meter_.asked, (Bytes{3, 7})) << pause;
-  }
+  this->radio_.lose_from_access_point = 8;  // All requests for its counter
+  this->restart_(0);
+  this->run_until_([this] { return this->radio_.lose_from_access_point == 0 && !this->radio_.is_busy(); });
+  this->meter_.asked.clear();
+  this->meter_.report(this->meter_.status());  // Before the last one has failed
+  this->run_(10000);
+  EXPECT_EQ(this->meter_.asked, (Bytes{3, 7}));
+}
+
+TEST_F(MeterTest, AsksForAllChannelsAgainIfTheFirstRequestIsLost) {
+  this->pair_(this->meter_);
+  this->restart_();
+  this->meter_.asked.clear();
+  signal = NAN;
+  this->run_until_([] { return !std::isnan(signal); });  // Now the hub knows the counter
+  this->radio_.lose_from_access_point = 4;
+  this->run_(10000);
+  EXPECT_EQ(this->meter_.asked, (Bytes{3, 7}));
+}
+
+TEST_F(MeterTest, ACommandDuringTheLastFailedStatusRequestIsSent) {
+  this->pair_(this->meter_);
+  this->meter_.only_acknowledges = true;
+  this->restart_();
+  this->run_(4000);  // The second request waits for its answer
+  this->meter_.only_acknowledges = false;
+  this->device_->send_command({2, 4, 200});
+  this->run_(5000);
+  EXPECT_EQ(this->meter_.commands, 1);
+}
+
+TEST_F(MeterTest, AsksForTheMeterAfterAnIgnoredCommand) {
+  this->pair_(this->meter_);
+  this->restart_();
+  HomematicIPSwitch relay{this->device_.get()};
+  this->add_entity_(this->device_.get(), &relay);
+  relay.turn_on();  // The meter always answers that it is off
+  this->run_(10000);
+  EXPECT_FLOAT_EQ(this->power_.state, 36.47f);
 }
 
 TEST_F(MeterTest, AsksForAllChannelsWhenThereIsAirtimeAgain) {

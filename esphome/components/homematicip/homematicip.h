@@ -58,8 +58,10 @@ class Device final {
     this->command_ = StaticVector<uint8_t, N>(std::begin(command), std::end(command));  // It has to fit
     this->request_(Task::TASK_COMMAND);
   }
+#ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
   /// Gets the strength of each signal from the device, and NAN when it does not reply to a request.
   HUB_PUBLISHER(contact, float)
+#endif
   /// An entity returns true if an answer shows that the command was not carried out. The request is then repeated.
   HUB_PUBLISHER_RETURNING(bool, status, const Status &)
 
@@ -67,8 +69,10 @@ class Device final {
   friend class HomematicIP;
   bool publish_(std::span<const uint8_t> message, bool is_answer);
   void publish_contact_(float rssi) {
+#ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
     if (this->contact_publisher_ != nullptr)
       this->contact_publisher_(rssi);
+#endif
   }
   void request_(Task task) {
     if (task == Task::TASK_STATUS)
