@@ -96,6 +96,7 @@ class GattClientListener {
   virtual void on_notify_state(uint16_t handle, bool enabled, int error) {}
   virtual void on_notify_data(uint16_t handle, const uint8_t *data, uint16_t len) {}
   virtual void on_pairing_result(int status) {}
+  virtual void on_rssi_result(int8_t rssi, int error) {}
 };
 
 // The BLEGattConnection op surface, asserted where the alias binds
@@ -121,9 +122,10 @@ class GattClientListener {
 //   that ask for it.
 // - completions: connect and gatt_disconnect land in on_connection_state,
 //   discover_services in on_service_discovery_done, pair in
-//   on_pairing_result, reads in on_read_result, notify_characteristic in
-//   on_notify_state, characteristic writes (with and without response) and
-//   descriptor writes in on_write_result.
+//   on_pairing_result, read_rssi in on_rssi_result, reads in
+//   on_read_result, notify_characteristic in on_notify_state,
+//   characteristic writes (with and without response) and descriptor writes
+//   in on_write_result.
 template<typename T>
 concept BLEGattConnectionContract = requires(T conn, GattClientListener *listener, const uint8_t *data) {
   conn.set_listener(listener);
@@ -138,6 +140,7 @@ concept BLEGattConnectionContract = requires(T conn, GattClientListener *listene
   { conn.notify_characteristic(uint16_t{}, true) } -> std::same_as<int>;
   { conn.pair() } -> std::same_as<int>;
   { conn.update_connection_params(uint16_t{}, uint16_t{}, uint16_t{}, uint16_t{}) } -> std::same_as<int>;
+  { conn.read_rssi() } -> std::same_as<int>;
   { conn.get_service_table() } -> std::same_as<GattServiceTable>;
   { conn.release_services() } -> std::same_as<void>;
   // Connection-type hint for backends that tune parameters by it; others

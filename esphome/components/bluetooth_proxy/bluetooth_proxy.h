@@ -16,6 +16,7 @@
 #include "esphome/components/ble_device_base/ble_hub_impl.h"
 
 #include "esphome/components/bluetooth_connection/bluetooth_connection_hub.h"
+#include "esphome/components/bluetooth_connection/rssi_read_queue.h"
 
 namespace esphome::bluetooth_proxy {
 
@@ -30,6 +31,7 @@ using bluetooth_connection::SERVICES_DONE_PENDING;
 
 #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
 using bluetooth_connection::BluetoothConnection;
+using bluetooth_connection::RssiReadQueue;
 using ble_device_base::ClientState;
 #endif
 
@@ -42,6 +44,7 @@ enum BluetoothProxyFeature : uint32_t {
   FEATURE_RAW_ADVERTISEMENTS = 1 << 5,
   FEATURE_STATE_AND_MODE = 1 << 6,
   FEATURE_CONNECTION_PARAMS_SETTING = 1 << 7,
+  FEATURE_RSSI_READING = 1 << 8,
 };
 
 enum BluetoothProxySubscriptionFlag : uint32_t {
@@ -134,6 +137,7 @@ class BluetoothProxy final : public Component {
   void bluetooth_gatt_send_services(const api::BluetoothGATTGetServicesRequest &msg);
   void bluetooth_gatt_notify(const api::BluetoothGATTNotifyRequest &msg);
   void bluetooth_set_connection_params(const api::BluetoothSetConnectionParamsRequest &msg);
+  void bluetooth_read_rssi(const api::BluetoothReadRSSIRequest &msg);
 #endif
 
   void subscribe_api_connection(api::APIConnection *api_connection, uint32_t flags);
@@ -159,6 +163,7 @@ class BluetoothProxy final : public Component {
   void send_device_pairing(uint64_t address, conn_err_t error = CONN_OK);
   void send_device_unpairing(uint64_t address, conn_err_t error);
   void send_device_clear_cache(uint64_t address, conn_err_t error);
+  void send_device_rssi(uint64_t address, int8_t rssi, conn_err_t error);
 #endif
 
   void bluetooth_scanner_set_mode(bool active);
@@ -196,6 +201,9 @@ class BluetoothProxy final : public Component {
     }
     if (bluetooth_connection::SUPPORTS_CACHE_CLEARING) {
       flags |= BluetoothProxyFeature::FEATURE_CACHE_CLEARING;
+    }
+    if (bluetooth_connection::SUPPORTS_RSSI_READING) {
+      flags |= BluetoothProxyFeature::FEATURE_RSSI_READING;
     }
 #endif
 
@@ -302,6 +310,9 @@ class BluetoothProxy final : public Component {
   /// Tear down every held link; repeat calls are no-ops.
   void disconnect_all_connections_();
 #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
+  /// Start the next requested RSSI read, after ending one that got no reply.
+  void process_rssi_requests_(uint32_t now);
+  void finish_rssi_read_(BluetoothConnection *connection, int8_t rssi, conn_err_t error);
   /// Report a reply we deliberately do not latch, so no drop is silent.
   void log_reply_dropped_(const char *what, uint64_t address);
   /// A latched reply's leading edge; the drain's re-refusals stay quiet.
@@ -331,6 +342,8 @@ class BluetoothProxy final : public Component {
   // Group 3: 4-byte types; paired with hub_ so the 8-aligned messages below
   // start on an even word, closing two alignment holes.
   uint32_t last_advertisement_flush_time_{0};
+  static_assert(BLUETOOTH_PROXY_MAX_CONNECTIONS <= RssiReadQueue::MAX_SLOTS, "RSSI queue too small");
+  RssiReadQueue rssi_queue_;
 #endif
 
 #ifdef USE_BLUETOOTH_PROXY_ADVERTISEMENT_FILTER

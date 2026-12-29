@@ -799,6 +799,17 @@ void APIConnection::read_message_(uint32_t msg_size, uint32_t msg_type, const ui
       break;
     }
 #endif
+#if defined(USE_BLUETOOTH_PROXY) && defined(USE_BLUETOOTH_PROXY_CONNECTIONS)
+    case BluetoothReadRSSIRequest::MESSAGE_TYPE: {
+      BluetoothReadRSSIRequest msg;
+      msg.decode(msg_data, msg_size);
+#ifdef HAS_PROTO_MESSAGE_DUMP
+      this->log_receive_message_(LOG_STR("on_bluetooth_read_rssi_request"), msg);
+#endif
+      bluetooth_proxy::global_bluetooth_proxy->bluetooth_read_rssi(msg);
+      break;
+    }
+#endif
     default:
       break;
   }

@@ -49,6 +49,7 @@ class MinimalConnection {
   int update_connection_params(uint16_t min_interval, uint16_t max_interval, uint16_t latency, uint16_t timeout) {
     return 0;
   }
+  int read_rssi() { return GATT_ERR_NOT_CONNECTED; }
   GattServiceTable get_service_table() { return {}; }
   void release_services() {}
   void set_connection_type(ConnectionType ct) {}

@@ -58,6 +58,7 @@ service APIConnection {
   rpc unsubscribe_bluetooth_le_advertisements(UnsubscribeBluetoothLEAdvertisementsRequest) returns (void) {}
   rpc bluetooth_scanner_set_mode(BluetoothScannerSetModeRequest) returns (void) {}
   rpc bluetooth_set_connection_params(BluetoothSetConnectionParamsRequest) returns (BluetoothSetConnectionParamsResponse) {}
+  rpc bluetooth_read_rssi(BluetoothReadRSSIRequest) returns (BluetoothReadRSSIResponse) {}
 
   rpc subscribe_voice_assistant(SubscribeVoiceAssistantRequest) returns (void) {}
   rpc voice_assistant_get_configuration(VoiceAssistantConfigurationRequest) returns (VoiceAssistantConfigurationResponse) {}
@@ -3173,6 +3174,25 @@ message BluetoothSetConnectionParamsResponse {
 
   uint64 address = 1;
   int32 error = 2;
+}
+
+// ==================== BLUETOOTH CONNECTION RSSI ====================
+message BluetoothReadRSSIRequest {
+  option (id) = 167;
+  option (source) = SOURCE_CLIENT;
+  option (ifdef) = "USE_BLUETOOTH_PROXY_CONNECTIONS";
+
+  uint64 address = 1;
+}
+
+message BluetoothReadRSSIResponse {
+  option (id) = 168;
+  option (source) = SOURCE_SERVER;
+  option (ifdef) = "USE_BLUETOOTH_PROXY_CONNECTIONS";
+
+  uint64 address = 1;
+  sint32 rssi = 2;  // dBm, 127 if the controller has no reading
+  int32 error = 3;
 }
 
 // ==================== SENDSPIN ====================

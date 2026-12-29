@@ -2915,6 +2915,7 @@ FORWARDED_REQUESTS: dict[str, str] = {
     "BluetoothGATTWriteDescriptorRequest": "bluetooth_gatt_write_descriptor",
     "BluetoothGATTWriteRequest": "bluetooth_gatt_write",
     "BluetoothSetConnectionParamsRequest": "bluetooth_set_connection_params",
+    "BluetoothReadRSSIRequest": "bluetooth_read_rssi",
 }
 
 
