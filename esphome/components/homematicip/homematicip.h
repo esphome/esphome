@@ -28,7 +28,8 @@ enum class Task : uint8_t {
 static constexpr uint8_t COMMAND_SET_LEVEL = 2;
 static constexpr uint8_t LEVEL_ON = 200;
 // Its kind, a channel and parameters, such as a level with the time until it is reached and the time it lasts
-using Command = StaticVector<uint8_t, 7>;
+static constexpr size_t MAX_COMMAND_SIZE = 7;
+using Command = StaticVector<uint8_t, MAX_COMMAND_SIZE>;
 
 /// In steps of 0.1 s in the upper 11 bits, times 2 to the power of the lower 5. Never less than the duration.
 constexpr uint16_t encode_duration(uint32_t duration_ms) {

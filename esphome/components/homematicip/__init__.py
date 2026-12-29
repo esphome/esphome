@@ -167,7 +167,7 @@ automation.register_apply_action(
             cv.GenerateID(): cv.use_id(Device),
             cv.Required(CONF_DURATION): cv.templatable(
                 cv.time_period_range(
-                    cv.positive_time_period_milliseconds, min="100ms", max="24h"
+                    cv.positive_time_period_milliseconds, min="1s", max="24h"
                 )
             ),
         }

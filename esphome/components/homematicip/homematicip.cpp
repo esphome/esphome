@@ -130,7 +130,7 @@ Frame HomematicIP::make_counter_(Device &device, uint8_t kind, uint32_t last_cou
 Frame HomematicIP::make_task_(Device &device, Task task) {
   if (task == Task::TASK_COUNTER)
     return this->make_counter_(device, COUNTER_REQUEST, device.counter_);
-  StaticVector<uint8_t, 9> message;  // With the longest command
+  StaticVector<uint8_t, 2 + MAX_COMMAND_SIZE> message;
   if (task == Task::TASK_ANSWER) {
     message = {TYPE_ANSWER, device.answer_sequence_, ANSWER_OK};
   } else if (task == Task::TASK_COMMAND) {
