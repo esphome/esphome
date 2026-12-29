@@ -178,6 +178,8 @@ bool HT16K33CharDisplay::write_frames_(uint8_t length) {
         ram[mark >> 16 & 0xFF] |= mark >> 24;
       } else if (digit == DIGITS_PER_CHIP) {
         // We have reached the end of the chip. This character will be displayed on the next display if present.
+        // Note: this occurs after the check for mark. This is because the mark is displayed before the digit
+        //       That means that a period mark at the last position would be at digit=4 (the 5th position).k
         break;
       } else {  // if (mark == 0) {
         // Extracted character is a normal character, display it at this digit location and increase digit location.
