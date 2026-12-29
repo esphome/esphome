@@ -22,12 +22,23 @@ ESPHOME_LOG_TAG(TAG, "wifi_pico_w");
 
 // How far the station's join is; cyw43_wifi_link_status() reports CYW43_LINK_JOIN from the start of a join.
 // NONE includes a join that is still running.
-// A roam leaves the old AP first: the radio drops a join that starts before it has reported that link as down.
-enum class StaJoin : uint8_t { STA_JOIN_NONE, STA_JOIN_LEAVING, STA_JOIN_LEFT, STA_JOIN_DONE };
+// LEAVING: the radio drops a join that starts before it has reported the old link as down.
+enum class StaJoin : uint8_t { STA_JOIN_NONE, STA_JOIN_LEAVING, STA_JOIN_DONE };
 // About 1.4 s was seen when the old AP was gone
 static constexpr uint32_t LEAVE_TIMEOUT_MS = 5000;
 // Also written in the driver's context.
 static volatile StaJoin s_sta_join{};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// Join that waits for the old link to end
+static optional<WiFiAP> s_pending_join;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static uint32_t s_leave_started = 0;     // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void leave_sta() {
+  if (s_sta_join == StaJoin::STA_JOIN_DONE) {
+    s_sta_join = StaJoin::STA_JOIN_LEAVING;
+    s_leave_started = App.get_loop_component_start_time();
+  }
+  cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
+}
 
 // Check if STA is fully connected (WiFi joined + has IP address).
 // Do NOT use WiFi.status() or WiFi.connected() for this — in AP-only mode they
@@ -59,8 +70,7 @@ bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
       cyw43_wifi_set_up(&cyw43_state, CYW43_ITF_STA, true, CYW43_COUNTRY_WORLDWIDE);
     } else {
       // Leave the STA network so the radio is free for scanning.
-      // Use cyw43_wifi_leave directly to avoid corrupting Arduino framework state.
-      cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
+      this->wifi_disconnect_();
     }
   }
 
@@ -106,11 +116,11 @@ bool WiFiComponent::wifi_apply_power_save_() {
 bool WiFiComponent::wifi_apply_output_power_(float output_power) { return true; }
 
 bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
-  const bool roaming = this->roaming_state_ == RoamingState::CONNECTING;
-  if (roaming && s_sta_join == StaJoin::STA_JOIN_DONE) {
-    // wifi_loop_() joins the new AP once this link is down
-    s_sta_join = StaJoin::STA_JOIN_LEAVING;
-    cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
+  if (s_sta_join == StaJoin::STA_JOIN_DONE)
+    leave_sta();
+  if (s_sta_join == StaJoin::STA_JOIN_LEAVING) {
+    // wifi_loop_() joins once the old link is down
+    s_pending_join = ap;
     return true;
   }
 #ifdef USE_WIFI_MANUAL_IP
@@ -124,9 +134,7 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
   // Use beginNoBlock to avoid WiFi.begin()'s wait loop of up to 20 seconds. CYW43::begin() normally
   // returns while the join is still running; s_sta_join tells when it is done.
   s_sta_join = StaJoin::STA_JOIN_NONE;
-  // wifi_loop_() passes the configured network, so the roam target comes from its own member
-  const bssid_t &bssid = roaming ? this->roaming_target_bssid_ : ap.get_bssid();
-  auto ret = WiFi.beginNoBlock(ap.ssid_.c_str(), ap.password_.c_str(), bssid.data());
+  auto ret = WiFi.beginNoBlock(ap.ssid_.c_str(), ap.password_.c_str(), ap.get_bssid().data());
   return ret != WL_IDLE_STATUS;
 }
 
@@ -161,7 +169,7 @@ const char *get_disconnect_reason_str(uint8_t reason) {
 }
 
 WiFiSTAConnectStatus WiFiComponent::wifi_sta_connect_status_() const {
-  if (s_sta_join == StaJoin::STA_JOIN_LEAVING || s_sta_join == StaJoin::STA_JOIN_LEFT)
+  if (s_pending_join.has_value())
     return WiFiSTAConnectStatus::CONNECTING;
   // Use cyw43_wifi_link_status instead of cyw43_tcpip_link_status because the Arduino
   // framework's __wrap_cyw43_cb_tcpip_init is a no-op — the SDK's internal netif
@@ -278,8 +286,8 @@ bool WiFiComponent::wifi_disconnect_() {
   // beginAP() enters AP-only mode (IP 192.168.42.1) instead of AP_STA mode
   // (IP 192.168.4.1). In AP-only mode, _beginInternal() redirects all subsequent
   // STA connect attempts to beginAP(), creating an infinite loop.
-  s_sta_join = StaJoin::STA_JOIN_NONE;
-  cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
+  s_pending_join.reset();
+  leave_sta();
   return true;
 }
 
@@ -340,17 +348,17 @@ bool WiFiComponent::wifi_loop_() {
 #endif
   }
 
-  if (s_sta_join == StaJoin::STA_JOIN_LEFT ||
-      (s_sta_join == StaJoin::STA_JOIN_LEAVING &&
-       App.get_loop_component_start_time() - this->action_started_ > LEAVE_TIMEOUT_MS)) {
+  if (s_pending_join.has_value() && (s_sta_join != StaJoin::STA_JOIN_LEAVING ||
+                                     App.get_loop_component_start_time() - s_leave_started > LEAVE_TIMEOUT_MS)) {
     if (s_sta_join == StaJoin::STA_JOIN_LEAVING) {
       ESP_LOGD(TAG, "Link still up after leaving, joining anyway");
     }
     s_sta_join = StaJoin::STA_JOIN_NONE;
     this->action_started_ = App.get_loop_component_start_time();  // the join gets its whole timeout
-    const WiFiAP *selected = this->get_selected_sta_();
+    const WiFiAP ap = *s_pending_join;
+    s_pending_join.reset();
     // check_connecting_finished() reports a refused join
-    this->error_from_callback_ = selected == nullptr || !this->wifi_sta_connect_(*selected);
+    this->error_from_callback_ = !this->wifi_sta_connect_(ap);
   }
 
   // Poll for connection state changes
@@ -445,10 +453,10 @@ extern "C" void __wrap_cyw43_cb_process_async_event(void *cb_data, const cyw43_a
 #endif
   const uint32_t before = cyw43_state.wifi_join_state;
   __real_cyw43_cb_process_async_event(cb_data, ev);
-  if (s_sta_join == StaJoin::STA_JOIN_LEAVING || s_sta_join == StaJoin::STA_JOIN_LEFT) {
+  if (s_sta_join == StaJoin::STA_JOIN_LEAVING) {
     // Link down is the last event of the old link
     if (ev->event_type == CYW43_EV_LINK && ev->interface == CYW43_ITF_STA && (ev->flags & 1) == 0)
-      s_sta_join = StaJoin::STA_JOIN_LEFT;
+      s_sta_join = StaJoin::STA_JOIN_NONE;
     return;
   }
   const uint32_t state = cyw43_state.wifi_join_state;
