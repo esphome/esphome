@@ -34,18 +34,15 @@ static const size_t DATA_TIMEOUT_MS = 50;
 #ifdef CONFIG_IDF_TARGET_ESP32P4
 // ESP32-P4 PIE-optimized esp-nn kernels (e.g. depthwise_conv_s8_ch1_pie) require
 // significantly more stack than other variants, causing stack protection faults at 3072.
-static constexpr uint32_t BASE_INFERENCE_TASK_STACK_SIZE = 8192;
+static constexpr uint32_t INFERENCE_TASK_STACK_SIZE = 8192;
+#elif defined(USE_MICRO_WAKE_WORD_PLAYBACK)
+// The playback model runs one call frame of about 0.1 KB above the depth of a microphone model.
+static constexpr uint32_t INFERENCE_TASK_STACK_SIZE = 4096;
 #elif defined(CONFIG_IDF_TARGET_ESP32S3)
 // esp-nn 1.6.0 kernels peak at about 2.9 KB of stack on ESP32-S3 with five models, too close to 3072.
-static constexpr uint32_t BASE_INFERENCE_TASK_STACK_SIZE = 3584;
+static constexpr uint32_t INFERENCE_TASK_STACK_SIZE = 3584;
 #else
-static constexpr uint32_t BASE_INFERENCE_TASK_STACK_SIZE = 3072;
-#endif
-#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
-// The playback model runs one call frame of about 0.1 KB above the depth of a microphone model.
-static constexpr uint32_t INFERENCE_TASK_STACK_SIZE = BASE_INFERENCE_TASK_STACK_SIZE + 512;
-#else
-static constexpr uint32_t INFERENCE_TASK_STACK_SIZE = BASE_INFERENCE_TASK_STACK_SIZE;
+static constexpr uint32_t INFERENCE_TASK_STACK_SIZE = 3072;
 #endif
 static const UBaseType_t INFERENCE_TASK_PRIORITY = 3;
 
