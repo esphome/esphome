@@ -37,6 +37,9 @@ static constexpr bool AF_CONTINUOUS = false;
 static constexpr uint32_t AF_TIMEOUT_MS = ESP32_CAMERA_AF_TIMEOUT_MS;
 #endif  // USE_ESP32_CAMERA_AUTOFOCUS
 
+// The resolution select's options are the driver's sizes in this order, the option index is the framesize_t
+static_assert(FRAMESIZE_INVALID == 25);
+
 #ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
 static constexpr int8_t SENSOR_OPTION_UNSET = INT8_MIN;
 
@@ -87,6 +90,11 @@ void ESP32Camera::setup() {
 
   /* initialize time to now */
   this->last_update_ = millis();
+
+#ifdef USE_ESP32_CAMERA_INITIAL_STATE
+  // The entities' start states, restored switch states included, are sent to the sensor below
+  publish_initial_states();
+#endif
 
   /* initialize camera */
   if (!this->start_driver_(false)) {
@@ -501,6 +509,10 @@ void ESP32Camera::update_camera_parameters() {
       ESP_LOGW(TAG, "The sensor rejected '%s'", SENSOR_OPTION_SETTERS[i].name);
     }
   }
+  // The OV5640 'awb_gain' setter resets the mode to auto. Only a preset is set again: the GC0308's auto mode
+  // turns AWB back on.
+  if (this->wb_mode_ != ESP32_WB_MODE_AUTO)
+    s->set_wb_mode(s, (int) this->wb_mode_);
 #endif
   /* update test pattern */
   s->set_colorbar(s, this->test_pattern_);
@@ -535,10 +547,16 @@ bool ESP32Camera::start_driver_(bool restart) {
     return false;
   }
   this->init_error_ = ESP_OK;
-  if (sensor_t *s = esp_camera_sensor_get(); s != nullptr)
+  sensor_t *s = esp_camera_sensor_get();
+  if (s != nullptr)
     this->config_.frame_size = s->status.framesize;
 #ifdef USE_ESP32_CAMERA_AUTOFOCUS
   this->init_autofocus_();
+#endif
+#ifdef USE_ESP32_CAMERA_RESOLUTION_SELECT
+  // Last, so an on_value automation already sees the new autofocus state and window
+  if (s != nullptr && s->status.framesize < FRAMESIZE_INVALID)
+    this->resolution_select_->publish_state(s->status.framesize);
 #endif
   return true;
 }
@@ -686,14 +704,14 @@ void ESP32Camera::restart_driver_step_() {
   xQueueReset(this->framebuffer_get_queue_);
   xQueueReset(this->framebuffer_return_queue_);
   this->driver_restart_pending_ = false;
-  if (!this->start_driver_(true)) {
-    this->status_set_error();
-    return;
-  }
 #ifdef USE_ESP32_CAMERA_WINDOW
   // The window is in pixels of the old frame size
   this->window_ = {};
 #endif
+  if (!this->start_driver_(true)) {
+    this->status_set_error();
+    return;
+  }
   this->update_camera_parameters();
   // A failed task start counts as a failed restart: the next update_camera_parameters() tries again
   if (!this->start_framebuffer_task_()) {
