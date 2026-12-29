@@ -20,6 +20,8 @@ MULTI_CONF = True
 DEFAULT_REPLY_TIMEOUT_MS = 1000
 # Address, PDU and CRC
 MAX_RTU_FRAME_SIZE = modbus.MAX_PDU_SIZE + 3
+# A uart bridge sends what it reads from this link after 50 ms of quiet (CHUNKED_FRAME_GAP_US).
+BRIDGE_FRAME_GAP_MS = 50
 
 modbus_tcp_uart_ns = cg.esphome_ns.namespace("modbus_tcp_uart")
 ModbusTcpUart = modbus_tcp_uart_ns.class_(
@@ -127,7 +129,7 @@ async def to_code(config: ConfigType) -> None:
         if wire_ms := _bridged_wire_ms(
             CORE.config, str(config[CONF_ID]), MAX_RTU_FRAME_SIZE
         ):
-            cg.add(var.set_broadcast_line_time(wire_ms))
+            cg.add(var.set_broadcast_line_time(BRIDGE_FRAME_GAP_MS + wire_ms))
         if units := modbus.server_addresses(CORE.config, str(config[CONF_ID])):
             arr = cg.shared_progmem_array(
                 "modbus_tcp_uart_units", cg.uint8, cg.ArrayInitializer(*units)

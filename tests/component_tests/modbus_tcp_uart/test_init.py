@@ -205,9 +205,9 @@ def test_a_server_link_with_several_connections_can_be_bridged(
     ("baud_rate", "timeout_ms", "broadcast_ms"),
     [
         # 1 s, plus 2 x 256 bytes of 10 bits: 2133.3 ms at 2400 baud, 533.3 ms at 9600 baud.
-        # A broadcast of 256 bytes takes half of that.
-        (2400, 3134, 1067),
-        (9600, 1534, 267),
+        # A broadcast of 256 bytes takes half of that, after the bridge's 50 ms frame gap.
+        (2400, 3134, 1117),
+        (9600, 1534, 317),
     ],
 )
 def test_reply_timeout_waits_for_the_bridged_serial_line(
