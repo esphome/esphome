@@ -1,7 +1,11 @@
 from pathlib import Path
 
 import esphome.codegen as cg
-from esphome.components.logger import CONF_BOOT_LOG_BUFFER_SIZE, request_log_listener
+from esphome.components.logger import (
+    CONF_BOOT_LOG_BUFFER_SIZE,
+    request_log_listener,
+    request_logger_level_listeners,
+)
 from esphome.const import CONF_ESPHOME, CONF_INCLUDES
 from esphome.core import CORE
 from esphome.loader import FileResource
@@ -30,6 +34,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
             # Two slots: the on_message tests attach two triggers to one logger
             request_log_listener()
             request_log_listener()
+            request_logger_level_listeners()
             # FreeRTOS doubles for the LibreTiny task log buffer test
             cg.add_build_flag(
                 f"-I{CORE.relative_src_path('logger', '__libretiny_sdk')}"

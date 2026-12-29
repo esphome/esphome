@@ -55,7 +55,7 @@
 #ifdef USE_ZWAVE_PROXY
 #include "esphome/components/zwave_proxy/zwave_proxy.h"
 #endif
-#if defined(USE_SENDSPIN) && defined(USE_ESP_IDF)
+#ifdef USE_SENDSPIN
 #include "esphome/components/sendspin/sendspin_hub.h"
 #endif
 #ifdef USE_WATER_HEATER
@@ -75,6 +75,12 @@ namespace esphome::api {
 // Since each message could contain multiple protobuf messages when using packet batching,
 // this limits the number of messages processed, not the number of TCP packets.
 static constexpr uint8_t MAX_MESSAGES_PER_LOOP = 10;
+// Only the idle loop off build reads what loop() returns; elsewhere it folds to a constant
+#ifdef USE_API_IDLE_LOOP_OFF
+static constexpr bool LOOP_REPORTS_WORK = true;
+#else
+static constexpr bool LOOP_REPORTS_WORK = false;
+#endif
 static constexpr uint8_t MAX_PING_RETRIES = 60;
 static constexpr uint16_t PING_RETRY_INTERVAL = 1000;
 // Ping answer grace: 1.5x keepalive, at most 5 min so a vanished client frees its slot
@@ -169,7 +175,6 @@ void APIConnection::start() {
 }
 
 APIConnection::~APIConnection() {
-  this->destroy_active_iterator_();
 #ifdef USE_BLUETOOTH_PROXY
   if (bluetooth_proxy::global_bluetooth_proxy->get_api_connection() == this) {
     bluetooth_proxy::global_bluetooth_proxy->unsubscribe_api_connection(this);
@@ -228,49 +233,22 @@ void APIConnection::upgrade_helper_to_noise_() {
 }
 #endif  // USE_API_NOISE && USE_API_PLAINTEXT
 
-void APIConnection::destroy_active_iterator_() {
-  switch (this->active_iterator_) {
-    case ActiveIterator::LIST_ENTITIES:
-      this->iterator_storage_.list_entities.~ListEntitiesIterator();
-      break;
-    case ActiveIterator::INITIAL_STATE:
-      this->iterator_storage_.initial_state.~InitialStateIterator();
-      break;
-    case ActiveIterator::NONE:
-#ifdef USE_API_CLIENT_SYNCED_TRIGGER
-    case ActiveIterator::CLIENT_SYNCED_PENDING:
-#endif
-      break;
-  }
-  this->active_iterator_ = ActiveIterator::NONE;
-}
-
-void APIConnection::begin_iterator_(ActiveIterator type) {
-  this->destroy_active_iterator_();
-  this->active_iterator_ = type;
-  if (type == ActiveIterator::LIST_ENTITIES) {
-    new (&this->iterator_storage_.list_entities) ListEntitiesIterator(this);
-    this->iterator_storage_.list_entities.begin();
-  } else {
-    new (&this->iterator_storage_.initial_state) InitialStateIterator(this);
-    this->iterator_storage_.initial_state.begin();
-  }
-}
-
-void APIConnection::loop() {
+bool APIConnection::loop() {
   if (this->flags_.next_close) {
     // requested a disconnect - don't close socket here, let APIServer::loop() do it
     // so getpeername() still works for the disconnect trigger
     this->flags_.remove = true;
-    return;
+    return LOOP_REPORTS_WORK;
   }
 
   APIError err = this->helper_->loop();
   if (err != APIError::OK) {
     this->fatal_error_with_log_(LOG_STR("Socket operation failed"), err);
-    return;
+    return LOOP_REPORTS_WORK;
   }
 
+  // Every branch below that does work sets it
+  bool did_work = false;
   const uint32_t now = App.get_loop_component_start_time();
   // Check if socket has data ready before attempting to read.
   // Also try reading if we hit the message limit last time — LWIP's rcvevent
@@ -295,11 +273,11 @@ void APIConnection::loop() {
         // helper on an unprovisioned device
         if (err == APIError::PROTOCOL_SWITCH_TO_NOISE) {
           this->upgrade_helper_to_noise_();
-          return;
+          return LOOP_REPORTS_WORK;
         }
 #endif
         this->fatal_error_with_log_(LOG_STR("Reading failed"), err);
-        return;
+        return LOOP_REPORTS_WORK;
       } else {
         // Only update last_traffic_ after authentication to ensure the
         // handshake timeout is an absolute deadline from connection start.
@@ -310,7 +288,7 @@ void APIConnection::loop() {
         // read a packet
         this->read_message_(buffer.data_len, buffer.type, buffer.data);
         if (this->flags_.remove)
-          return;
+          return LOOP_REPORTS_WORK;
       }
     }
     // If we hit the limit, there may be more data remaining in LWIP's
@@ -318,15 +296,18 @@ void APIConnection::loop() {
     if (message_count == MAX_MESSAGES_PER_LOOP) {
       this->flags_.may_have_remaining_data = true;
     }
+    did_work = true;
   }
 
-  // Process deferred batch if scheduled and timer has expired
-  if (this->flags_.batch_scheduled && now - this->deferred_batch_.batch_start_time >= this->get_batch_delay_ms_()) {
+  // Process deferred batch if it has items and the timer has expired
+  if (!this->deferred_batch_.empty() && now - this->deferred_batch_.batch_start_time >= this->get_batch_delay_ms_()) {
     this->process_batch_();
+    did_work = true;
   }
 
   if (this->active_iterator_ != ActiveIterator::NONE) {
     this->process_active_iterator_();
+    did_work = true;
   }
 
   // Disconnect clients that haven't completed the handshake in time.
@@ -335,12 +316,13 @@ void APIConnection::loop() {
   if (!this->is_authenticated() && now - this->last_traffic_ > HANDSHAKE_TIMEOUT_MS) {
     this->on_fatal_error();
     this->log_client_(ESPHOME_LOG_LEVEL_WARN, LOG_STR("handshake timeout; disconnecting"));
-    return;
+    return LOOP_REPORTS_WORK;
   }
 
   // Keepalive: only call into the cold path when enough time has elapsed.
   // When sent_ping is true, last_traffic_ hasn't been updated so this
   // condition is already satisfied — covers both send-ping and disconnect cases.
+  // Timed, not work: it runs on every pass while a ping waits, and idle_ms_() wakes the loop for it
   if (now - this->last_traffic_ > KEEPALIVE_TIMEOUT_MS) {
     this->check_keepalive_(now);
   }
@@ -348,6 +330,7 @@ void APIConnection::loop() {
 #ifdef USE_API_HOMEASSISTANT_STATES
   if (state_subs_at_ >= 0) {
     this->process_state_subscriptions_();
+    did_work = true;
   }
 #endif
 
@@ -361,8 +344,11 @@ void APIConnection::loop() {
   // Guard inline so the idle hot path pays a compare, not a function call.
   if (this->store_yaml_pos_ != STORE_YAML_IDLE) {
     this->try_send_store_yaml_();
+    did_work = true;
   }
 #endif
+  // did_work comes first so the analyzer sees it read; the constant still folds the result
+  return did_work && LOOP_REPORTS_WORK;
 }
 
 void APIConnection::check_keepalive_(uint32_t now) {
@@ -390,18 +376,61 @@ void APIConnection::check_keepalive_(uint32_t now) {
   }
 }
 
+#ifdef USE_API_IDLE_LOOP_OFF
+uint32_t APIConnection::idle_ms_(uint32_t now) {
+  // A handshake and unsent data have no wake
+  if (!this->is_authenticated() || !this->helper_->can_write_without_blocking())
+    return 0;
+  // loop() acts once the elapsed time is past the limit
+  const uint32_t limit = this->flags_.sent_ping ? KEEPALIVE_DISCONNECT_TIMEOUT : KEEPALIVE_TIMEOUT_MS;
+  const uint32_t elapsed = now - this->last_traffic_;
+  if (elapsed >= limit)
+    return 0;
+  uint32_t wait_ms = limit - elapsed + 1;
+  if (!this->deferred_batch_.empty()) {
+    // loop() sends the batch once the batch delay has passed
+    const uint32_t batch_elapsed = now - this->deferred_batch_.batch_start_time;
+    const uint32_t batch_delay = this->get_batch_delay_ms_();
+    if (batch_elapsed >= batch_delay)
+      return 0;
+    wait_ms = std::min(wait_ms, batch_delay - batch_elapsed);
+  }
+  return wait_ms;
+}
+
+void APIConnection::wake_server_loop_() {
+  if (this->parent_->is_idle())
+    this->parent_->enable_loop_soon_any_context();
+}
+void APIConnection::enable_server_loop_() { this->parent_->enable_loop(); }
+#endif
+
+void APIConnection::on_ping_request() {
+  PingResponse resp;
+  if (this->send_message(resp))
+    return;
+  // A socket or allocation error, not a full buffer, closes the connection; any frame tells the client the link is
+  // alive, so one queued answer covers every ping still waiting
+  if (this->flags_.remove || this->deferred_batch_.contains(nullptr, PingResponse::MESSAGE_TYPE))
+    return;
+  // Buffer full: queue the answer first and make the batch due, so only the buffer delays it, not batch_delay
+  ESP_LOGV(TAG, "Buffer full, ping response queued");
+  this->schedule_message_front_(nullptr, PingResponse::MESSAGE_TYPE, PingResponse::ESTIMATED_SIZE);
+  this->make_batch_due_now_();
+}
+
 void APIConnection::process_active_iterator_() {
   // Caller ensures active_iterator_ != NONE
   if (this->active_iterator_ == ActiveIterator::LIST_ENTITIES) {
-    if (this->iterator_storage_.list_entities.completed()) {
-      this->destroy_active_iterator_();
+    if (this->iterator_.completed()) {
       if (this->flags_.state_subscription) {
         this->begin_iterator_(ActiveIterator::INITIAL_STATE);
       } else {
+        this->active_iterator_ = ActiveIterator::NONE;
         this->finalize_iterator_sync_();
       }
     } else {
-      this->process_iterator_batch_(this->iterator_storage_.list_entities);
+      this->process_iterator_batch_();
     }
 #ifdef USE_API_CLIENT_SYNCED_TRIGGER
   } else if (this->active_iterator_ == ActiveIterator::CLIENT_SYNCED_PENDING) {
@@ -416,14 +445,14 @@ void APIConnection::process_active_iterator_() {
     }
 #endif
   } else {  // INITIAL_STATE
-    if (this->iterator_storage_.initial_state.completed()) {
-      this->destroy_active_iterator_();
+    if (this->iterator_.completed()) {
+      this->active_iterator_ = ActiveIterator::NONE;
       this->finalize_iterator_sync_();
 #ifdef USE_API_CLIENT_SYNCED_TRIGGER
       this->active_iterator_ = ActiveIterator::CLIENT_SYNCED_PENDING;
 #endif
     } else {
-      this->process_iterator_batch_(this->iterator_storage_.initial_state);
+      this->process_iterator_batch_();
     }
   }
 }
@@ -442,12 +471,12 @@ void APIConnection::finalize_iterator_sync_() {
   this->helper_->release_buffers();
 }
 
-void APIConnection::process_iterator_batch_(ComponentIterator &iterator) {
+void APIConnection::process_iterator_batch_() {
   // Budget by remaining batch capacity so a pass cannot overfill the batch;
   // stops early on a refused send and resumes next loop pass
   size_t batch_size = this->deferred_batch_.size();
   if (batch_size < MAX_INITIAL_BATCH_SIZE)
-    iterator.try_advance(MAX_INITIAL_BATCH_SIZE - batch_size);
+    this->iterator_.try_advance(MAX_INITIAL_BATCH_SIZE - batch_size);
 
   // Flush immediately once enough is queued (not guaranteed every pass);
   // partial batches go out via the batch timer or finalize_iterator_sync_()
@@ -456,12 +485,10 @@ void APIConnection::process_iterator_batch_(ComponentIterator &iterator) {
   }
 }
 
-void APIConnection::on_disconnect_request(const DisconnectRequest & /*msg*/) {
+void APIConnection::on_disconnect_request(const DisconnectRequest & /*msg*/, DisconnectResponse & /*resp*/) {
   // The reason is informational; close on the next loop, after the response goes out
   this->log_client_(ESPHOME_LOG_LEVEL_DEBUG, LOG_STR("disconnected"));
   this->flags_.next_close = true;
-  DisconnectResponse resp;
-  this->send_or_fatal_(resp);
 }
 void APIConnection::on_subscribe_logs_request(const SubscribeLogsRequest &msg) {
   this->flags_.log_subscription = msg.level;
@@ -1200,16 +1227,15 @@ void APIConnection::try_send_store_yaml_() {
 #endif
 
 #ifdef USE_HOMEASSISTANT_TIME
-void APIConnection::on_get_time_response(const GetTimeResponse &value) {
+void APIConnection::on_get_time_response(const GetTimeResponse &msg) {
   if (homeassistant::global_homeassistant_time != nullptr) {
-    homeassistant::global_homeassistant_time->set_epoch_time(value.epoch_seconds);
 #if defined(USE_HOMEASSISTANT_TIMEZONE) && defined(USE_TIME_TIMEZONE)
     // Apply only if the sender provided pre-parsed timezone data (Home Assistant 2026.3.0
     // and newer); field presence distinguishes a genuine all-zero UTC timezone from an
     // absent field. Older clients send only the deprecated timezone string, which is no
     // longer decoded; for them the device keeps its codegen-configured timezone.
-    if (value.has_parsed_timezone) {
-      const auto &pt = value.parsed_timezone;
+    if (msg.has_parsed_timezone) {
+      const auto &pt = msg.parsed_timezone;
       time::ParsedTimezone tz{};
       tz.std_offset_seconds = pt.std_offset_seconds;
       tz.dst_offset_seconds = pt.dst_offset_seconds;
@@ -1228,6 +1254,8 @@ void APIConnection::on_get_time_response(const GetTimeResponse &value) {
       time::set_global_tz(tz);
     }
 #endif
+    // Set the time last: it runs the time sync callbacks, which read the local time
+    homeassistant::global_homeassistant_time->set_epoch_time(msg.epoch_seconds);
   }
 }
 #endif
@@ -1241,35 +1269,8 @@ void APIConnection::on_unsubscribe_bluetooth_le_advertisements_request() {
   bluetooth_proxy::global_bluetooth_proxy->unsubscribe_api_connection(this);
 }
 #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
-void APIConnection::on_bluetooth_device_request(const BluetoothDeviceRequest &msg) {
-  bluetooth_proxy::global_bluetooth_proxy->bluetooth_device_request(msg);
-}
-void APIConnection::on_bluetooth_gatt_read_request(const BluetoothGATTReadRequest &msg) {
-  bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_read(msg);
-}
-void APIConnection::on_bluetooth_gatt_write_request(const BluetoothGATTWriteRequest &msg) {
-  bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_write(msg);
-}
-void APIConnection::on_bluetooth_gatt_read_descriptor_request(const BluetoothGATTReadDescriptorRequest &msg) {
-  bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_read_descriptor(msg);
-}
-void APIConnection::on_bluetooth_gatt_write_descriptor_request(const BluetoothGATTWriteDescriptorRequest &msg) {
-  bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_write_descriptor(msg);
-}
-void APIConnection::on_bluetooth_gatt_get_services_request(const BluetoothGATTGetServicesRequest &msg) {
-  bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_send_services(msg);
-}
-
-void APIConnection::on_bluetooth_gatt_notify_request(const BluetoothGATTNotifyRequest &msg) {
-  bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_notify(msg);
-}
-
 void APIConnection::on_subscribe_bluetooth_connections_free_request() {
   bluetooth_proxy::global_bluetooth_proxy->send_connections_free(this);
-}
-
-void APIConnection::on_bluetooth_set_connection_params_request(const BluetoothSetConnectionParamsRequest &msg) {
-  bluetooth_proxy::global_bluetooth_proxy->bluetooth_set_connection_params(msg);
 }
 #endif
 
@@ -1374,7 +1375,7 @@ void APIConnection::on_z_wave_proxy_request(const ZWaveProxyRequest &msg) {
 }
 #endif
 
-#if defined(USE_SENDSPIN) && defined(USE_ESP_IDF)
+#ifdef USE_SENDSPIN
 void APIConnection::on_sendspin_pairing_token_request() {
   SendspinPairingTokenResponse resp;
 #ifdef USE_API_NOISE
@@ -1833,6 +1834,23 @@ void APIConnection::on_update_command_request(const UpdateCommandRequest &msg) {
   }
 }
 #endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+void APIConnection::ask_update_checks_() {
+  // 0 for a client that reads the release notes from the device: an entity whose notes were dropped asks a checker
+  const uint8_t asked = this->is_update_checker() ? this->parent_->update_checker_order(this) + 1 : 0;
+  for (auto *update : App.get_updates())
+    update->begin_client_check(asked);
+}
+
+void APIConnection::on_update_check_result_request(const UpdateCheckResultRequest &msg) {
+  if (!this->is_update_checker())
+    return;  // only a client that said it answers update checks is asked
+  ENTITY_COMMAND_GET(update::UpdateEntity, update, update)
+  const update::ClientCheckResult result{msg.latest_version,  msg.title,         msg.release_url,
+                                         msg.release_summary, msg.firmware_path, msg.request_id};
+  update->on_client_check(result);
+}
+#endif
 
 void APIConnection::try_send_log_message(int level, const char *line, size_t message_len) {
   SubscribeLogsResponse msg;
@@ -1871,6 +1889,7 @@ void APIConnection::complete_authentication_() {
 
 // A flash string on ESP8266, a mergeable literal elsewhere; #undef after the device info reply
 #define PROGMEM_STRING_REF(s) ProgmemStringRef(ESPHOME_PSTR(s), sizeof(s) - 1)
+
 // One flash copy for the hello and device info replies
 static ProgmemStringRef esphome_version_ref() { return PROGMEM_STRING_REF(ESPHOME_VERSION); }
 
@@ -1887,7 +1906,7 @@ void APIConnection::on_hello_request(const HelloRequest &msg) {
 
   HelloResponse resp;
   resp.api_version_major = 1;
-  resp.api_version_minor = 20;
+  resp.api_version_minor = 21;
   // Send only the version string - the client only logs this for debugging and doesn't use it otherwise
   resp.server_info = esphome_version_ref();
   resp.name = StringRef(App.get_name());
@@ -1907,10 +1926,25 @@ void APIConnection::on_hello_request(const HelloRequest &msg) {
     DisconnectRequest req;
     req.reason = enums::DISCONNECT_REASON_PROVISIONING_CLOSED;
     this->send_or_fatal_(req);
+    this->flags_.next_close = true;
     return;
   }
 #endif
 
+#ifdef USE_UPDATE_CLIENT_CHECK
+  // A checker's "no update" answer could hold back an update, so only a client that could install firmware anyway
+  // may be one: a key-verified connection (with a PSK set only those reach the hello), or a plaintext one when an
+  // OTA without a password already accepts any firmware
+  bool may_check = (msg.client_features & CLIENT_FEATURE_UPDATE_CHECKS) != 0;
+#if !defined(USE_UPDATE_CLIENT_CHECK_PLAINTEXT) && defined(USE_API_PLAINTEXT)
+#ifdef USE_API_NOISE
+  may_check = may_check && this->parent_->get_noise_ctx().has_psk();
+#else
+  may_check = false;
+#endif
+#endif
+  this->parent_->set_update_checker(this, may_check);
+#endif
   // Auto-authenticate - password auth was removed in ESPHome 2026.1.0
   this->complete_authentication_();
 
@@ -1927,12 +1961,12 @@ void APIConnection::on_hello_request(const HelloRequest &msg) {
   }
 #endif
 
+#ifdef USE_UPDATE_CLIENT_CHECK
+  if (this->send_or_fatal_(resp))
+    this->ask_update_checks_();  // after the hello reply, which the client reads first
+#else
   this->send_or_fatal_(resp);
-}
-
-void APIConnection::on_ping_request() {
-  PingResponse resp;
-  this->send_or_fatal_(resp);
+#endif
 }
 
 void APIConnection::on_device_info_request() {
@@ -1955,25 +1989,8 @@ void APIConnection::on_device_info_request() {
   App.get_build_time_string(build_time_str);
   resp.compilation_time = StringRef(build_time_str);
 
-#if defined(USE_ESP8266) || defined(USE_ESP32)
-#define ESPHOME_MANUFACTURER "Espressif"
-#elif defined(USE_RP2)
-#define ESPHOME_MANUFACTURER "Raspberry Pi"
-#elif defined(USE_BK72XX)
-#define ESPHOME_MANUFACTURER "Beken"
-#elif defined(USE_LN882X)
-#define ESPHOME_MANUFACTURER "Lightning"
-#elif defined(USE_NRF52)
-#define ESPHOME_MANUFACTURER "Nordic Semiconductor"
-#elif defined(USE_RTL87XX)
-#define ESPHOME_MANUFACTURER "Realtek"
-#elif defined(USE_HOST)
-#define ESPHOME_MANUFACTURER "Host"
-#endif
-
   resp.manufacturer = PROGMEM_STRING_REF(ESPHOME_MANUFACTURER);
   static_assert(sizeof(ESPHOME_MANUFACTURER) - 1 <= 20, "Update max_data_length for manufacturer in api.proto");
-#undef ESPHOME_MANUFACTURER
 
   resp.model = PROGMEM_STRING_REF(ESPHOME_BOARD);
 #ifdef USE_DEEP_SLEEP
@@ -2059,7 +2076,7 @@ void APIConnection::on_device_capabilities_request() {
 #ifdef USE_API_WIZARD
   resp.wizard.configured = true;
 #endif
-#if defined(USE_SENDSPIN) && defined(USE_ESP_IDF)
+#ifdef USE_SENDSPIN
   resp.sendspin.feature_flags = sendspin_::global_sendspin_hub->get_feature_flags();
   resp.sendspin.client_id = sendspin_::global_sendspin_hub->get_client_id();
 #endif
@@ -2207,9 +2224,8 @@ void APIConnection::on_homeassistant_action_response(const HomeassistantActionRe
 }
 #endif
 #ifdef USE_API_NOISE
-void APIConnection::on_noise_encryption_set_key_request([[maybe_unused]] const NoiseEncryptionSetKeyRequest &msg) {
-  NoiseEncryptionSetKeyResponse resp;
-  resp.success = false;
+void APIConnection::on_noise_encryption_set_key_request([[maybe_unused]] const NoiseEncryptionSetKeyRequest &msg,
+                                                        [[maybe_unused]] NoiseEncryptionSetKeyResponse &resp) {
 #ifdef USE_API_NOISE_PSK_FROM_YAML
   // A yaml key cannot be changed at runtime, so no decode or save path is built
   ESP_LOGW(TAG, "Key set in YAML");
@@ -2219,7 +2235,6 @@ void APIConnection::on_noise_encryption_set_key_request([[maybe_unused]] const N
   // such connections are already rejected at hello).
   if (provisioning::global_provisioning_manager != nullptr && provisioning::global_provisioning_manager->closed()) {
     ESP_LOGW(TAG, "Provisioning closed; rejecting key set");
-    this->send_or_fatal_(resp);
     return;
   }
 #endif
@@ -2250,8 +2265,6 @@ void APIConnection::on_noise_encryption_set_key_request([[maybe_unused]] const N
 #endif
   }
 #endif  // USE_API_NOISE_PSK_FROM_YAML
-
-  this->send_or_fatal_(resp);
 }
 #endif
 #ifdef USE_API_HOMEASSISTANT_STATES
@@ -2348,6 +2361,11 @@ bool APIConnection::send_buffer(ProtoWriteBuffer buffer, uint16_t message_type) 
     this->fatal_error_with_log_(LOG_STR("Packet write failed"), err);
     return false;
   }
+#ifdef USE_API_IDLE_LOOP_OFF
+  // What the socket did not take is drained by loop()
+  if (!this->helper_->can_write_without_blocking())
+    this->wake_server_loop_();
+#endif
   // Do not set last_traffic_ on send
   return true;
 }
@@ -2362,11 +2380,14 @@ void APIConnection::on_fatal_error() {
   // Don't close socket here - keep it open so getpeername() works for logging
   // Socket will be closed when client is removed from the list in APIServer::loop()
   this->flags_.remove = true;
+#ifdef USE_API_IDLE_LOOP_OFF
+  this->wake_server_loop_();
+#endif
 }
 
-bool APIConnection::schedule_message_front_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size) {
+void APIConnection::schedule_message_front_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size) {
+  this->start_batch_timer_if_empty_();
   this->deferred_batch_.add_item_front(entity, message_type, estimated_size);
-  return this->schedule_batch_();
 }
 
 bool APIConnection::send_message_smart_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
@@ -2392,23 +2413,11 @@ bool APIConnection::send_message_smart_(EntityBase *entity, uint16_t message_typ
     if (this->flags_.remove) [[unlikely]]
       return false;
   }
-  return this->schedule_message_(entity, message_type, estimated_size, aux_data_index);
-}
-
-bool APIConnection::schedule_batch_() {
-  if (!this->flags_.batch_scheduled) {
-    this->flags_.batch_scheduled = true;
-    this->deferred_batch_.batch_start_time = App.get_loop_component_start_time();
-  }
+  this->schedule_message_(entity, message_type, estimated_size, aux_data_index);
   return true;
 }
 
 void APIConnection::process_batch_() {
-  if (this->deferred_batch_.empty()) {
-    this->flags_.batch_scheduled = false;
-    return;
-  }
-
   // Ensure TCP_NODELAY is on before draining overflow and writing batch data.
   // Log messages enable Nagle (NODELAY off) to coalesce small packets.
   // If Nagle is still on when we try to drain, LWIP holds data in the
@@ -2442,7 +2451,7 @@ void APIConnection::process_batch_() {
 
   if (!this->prepare_first_message_buffer(header_padding, total_estimated_size)) [[unlikely]] {
     this->fatal_out_of_memory_();
-    this->clear_batch_();
+    this->deferred_batch_.clear();
     return;
   }
 
@@ -2457,14 +2466,14 @@ void APIConnection::process_batch_() {
       // Log message after send attempt for VV debugging
       this->log_batch_item_(item);
 #endif
-      this->clear_batch_();
+      this->deferred_batch_.clear();
     } else if (payload_size == 0) {
       // payload_size == 0 with remove set means encoding hit OOM and the
       // connection is being dropped; warn only for a genuinely oversized message
       if (!this->flags_.remove) {
         ESP_LOGW(TAG, "Message too large to send: type=%u", item.message_type);
       }
-      this->clear_batch_();
+      this->deferred_batch_.clear();
     }
     return;
   }
@@ -2518,7 +2527,8 @@ void APIConnection::process_batch_multi_(APIBuffer &shared_buf, size_t num_items
     if (items_processed == 1) {
       remaining_size = MAX_BATCH_PACKET_SIZE;
     }
-    remaining_size -= payload_size;
+    // A first message above that limit leaves no room for others
+    remaining_size -= std::min(remaining_size, payload_size);
     // Calculate where the next message's header padding will start
     // Current buffer size + footer space for this message
     current_offset = shared_buf.size() + footer_size;
@@ -2528,7 +2538,7 @@ void APIConnection::process_batch_multi_(APIBuffer &shared_buf, size_t num_items
     // Add footer space for the last message (for Noise protocol MAC)
     if (footer_size > 0 && !shared_buf.resize(shared_buf.size() + footer_size)) [[unlikely]] {
       this->fatal_out_of_memory_();
-      this->clear_batch_();
+      this->deferred_batch_.clear();
       return;
     }
 
@@ -2548,16 +2558,15 @@ void APIConnection::process_batch_multi_(APIBuffer &shared_buf, size_t num_items
     }
 #endif
 
-    // Partial batch — remove processed items and reschedule
+    // Partial batch: remove processed items; the rest go out on the next loop
     if (items_processed < this->deferred_batch_.size()) {
       this->deferred_batch_.remove_front(items_processed);
-      this->schedule_batch_();
       return;
     }
   }
 
   // All items processed (or none could be processed)
-  this->clear_batch_();
+  this->deferred_batch_.clear();
 }
 
 // Dispatch message encoding based on message_type
@@ -2601,6 +2610,7 @@ uint16_t APIConnection::dispatch_message_(const DeferredBatch::BatchItem &item, 
     case ListEntitiesDoneResponse::MESSAGE_TYPE:
     case DisconnectRequest::MESSAGE_TYPE:
     case PingRequest::MESSAGE_TYPE:
+    case PingResponse::MESSAGE_TYPE:
       func = &try_send_empty_message;
       break;
     default:
@@ -2616,11 +2626,20 @@ uint16_t APIConnection::try_send_empty_message(EntityBase *entity, APIConnection
   ListEntitiesDoneResponse done;
   DisconnectRequest disconnect;
   PingRequest ping;
+  PingResponse pong;
   const ProtoMessage *msg = &done;
-  if (conn->batch_message_type_ == DisconnectRequest::MESSAGE_TYPE) {
-    msg = &disconnect;
-  } else if (conn->batch_message_type_ == PingRequest::MESSAGE_TYPE) {
-    msg = &ping;
+  switch (conn->batch_message_type_) {
+    case DisconnectRequest::MESSAGE_TYPE:
+      msg = &disconnect;
+      break;
+    case PingRequest::MESSAGE_TYPE:
+      msg = &ping;
+      break;
+    case PingResponse::MESSAGE_TYPE:
+      msg = &pong;
+      break;
+    default:
+      break;
   }
 #else
   const void *msg = nullptr;

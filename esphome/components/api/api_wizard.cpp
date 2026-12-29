@@ -78,11 +78,9 @@ const char *wizard_set_input(const WizardInputSetRequest &msg) {
 }
 #endif  // USE_API_WIZARD_INPUTS
 
-void APIConnection::on_device_wizard_request() {
-  DeviceWizardResponse resp;
+void APIConnection::on_device_wizard_request(DeviceWizardResponse &resp) {
   resp.data = API_WIZARD_DATA;
   resp.data_len = API_WIZARD_DATA_SIZE;
-  this->send_or_fatal_(resp);
 }
 
 #ifdef USE_API_WIZARD_INPUTS
@@ -113,6 +111,9 @@ void APIConnection::resend_state_subscriptions(const char *entity_id) {
       // Could not send now: send every subscription again from the loop
       this->parent_->disarm_state_gets();
       this->state_subs_at_ = 0;
+#ifdef USE_API_IDLE_LOOP_OFF
+      this->wake_server_loop_();
+#endif
       return;
     }
     it->mark_sent();

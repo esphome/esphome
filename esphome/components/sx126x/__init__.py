@@ -21,6 +21,8 @@ from esphome.components.const import (
     CONF_SHAPING,
     CONF_SPREADING_FACTOR,
     CONF_SYNC_VALUE,
+    CONF_TCXO_DELAY,
+    CONF_TCXO_VOLTAGE,
 )
 import esphome.config_validation as cv
 from esphome.const import CONF_BUSY_PIN, CONF_DATA, CONF_FREQUENCY
@@ -33,6 +35,7 @@ DEPENDENCIES = ["spi"]
 
 CONF_SX126X_ID = "sx126x_id"
 
+CONF_CC1101_FRAMING = "cc1101_framing"
 CONF_COLD = "cold"
 CONF_CRC_INVERTED = "crc_inverted"
 CONF_CRC_SIZE = "crc_size"
@@ -41,8 +44,7 @@ CONF_CRC_INITIAL = "crc_initial"
 CONF_DIO1_PIN = "dio1_pin"
 CONF_HW_VERSION = "hw_version"
 CONF_RF_SWITCH = "rf_switch"
-CONF_TCXO_VOLTAGE = "tcxo_voltage"
-CONF_TCXO_DELAY = "tcxo_delay"
+CONF_RX_BOOSTED_GAIN = "rx_boosted_gain"
 CONF_WHITENING_ENABLE = "whitening_enable"
 CONF_WHITENING_INITIAL = "whitening_initial"
 
@@ -143,6 +145,8 @@ def validate_raw_data(value: Any) -> bytes | list[int]:
 
 
 MAX_PACKET_SIZE = 255
+# The 64 byte FIFO of a CC1101 without the length byte
+CC1101_MAX_PACKET_SIZE = 63
 # The radio sends packets of 1 to MAX_PACKET_SIZE bytes.
 validate_packet_data = cv.All(validate_raw_data, cv.Length(min=1, max=MAX_PACKET_SIZE))
 
@@ -160,6 +164,24 @@ def validate_config(config: ConfigType) -> ConfigType:
         "250_0kHz",
         "500_0kHz",
     ]
+    # Checked first, so that a missing sync value gets the message that names this option
+    if config[CONF_CC1101_FRAMING]:
+        if config[CONF_MODULATION] != "FSK":
+            raise cv.Invalid(
+                f"'{CONF_CC1101_FRAMING}' needs FSK modulation",
+                path=[CONF_CC1101_FRAMING],
+            )
+        if not config[CONF_SYNC_VALUE]:
+            raise cv.Invalid(
+                f"'{CONF_CC1101_FRAMING}' needs a '{CONF_SYNC_VALUE}', which tells where a packet starts",
+                path=[CONF_SYNC_VALUE],
+            )
+        for key in (CONF_CRC_ENABLE, CONF_PAYLOAD_LENGTH, CONF_WHITENING_ENABLE):
+            if config[key]:
+                raise cv.Invalid(
+                    f"'{CONF_CC1101_FRAMING}' includes the length, CRC and whitening, so '{key}' cannot be set",
+                    path=[key],
+                )
     if config[CONF_MODULATION] == "LORA":
         if config[CONF_BANDWIDTH] not in lora_bws:
             raise cv.Invalid(f"{config[CONF_BANDWIDTH]} is not available with LORA")
@@ -185,6 +207,7 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_BANDWIDTH, default="125_0kHz"): cv.enum(BW),
             cv.Optional(CONF_BITRATE, default=4800): cv.int_range(min=600, max=300000),
             cv.Required(CONF_BUSY_PIN): pins.gpio_input_pin_schema,
+            cv.Optional(CONF_CC1101_FRAMING, default=False): cv.boolean,
             cv.Optional(CONF_CODING_RATE, default="CR_4_5"): cv.enum(CODING_RATE),
             cv.Optional(CONF_CRC_ENABLE, default=False): cv.boolean,
             cv.Optional(CONF_CRC_INVERTED, default=True): cv.boolean,
@@ -214,6 +237,7 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_PREAMBLE_SIZE, default=8): cv.int_range(min=1, max=65535),
             cv.Required(CONF_RST_PIN): pins.gpio_output_pin_schema,
             cv.Optional(CONF_RX_START, default=True): cv.boolean,
+            cv.Optional(CONF_RX_BOOSTED_GAIN, default=False): cv.boolean,
             cv.Required(CONF_RF_SWITCH): cv.boolean,
             cv.Optional(CONF_SHAPING, default="NONE"): cv.enum(SHAPING),
             cv.Optional(CONF_SPREADING_FACTOR, default=7): cv.int_range(min=6, max=12),
@@ -238,15 +262,17 @@ CONFIG_SCHEMA = (
 
 async def to_code(config: ConfigType) -> None:
     var = await spi.new_spi_component(config)
-    if CONF_ON_PACKET in config:
-        await automation.build_automation(
-            var.get_packet_trigger(),
-            [
-                (cg.ByteView, "x"),
-                (cg.float_, "rssi"),
-                (cg.float_, "snr"),
-            ],
-            config[CONF_ON_PACKET],
+    if (on_packet := config.get(CONF_ON_PACKET)) is not None:
+        cg.add_define("USE_SX126X_PACKET_TRIGGER")
+        args = [
+            (cg.ByteView, "x"),
+            (cg.float_, "rssi"),
+            (cg.float_, "snr"),
+        ]
+        cg.add(
+            var.set_on_packet(
+                await automation.build_trigger_callback(args, on_packet, params=args)
+            )
         )
     await cg.add_pin(var.set_dio1_pin, config.get(CONF_DIO1_PIN))
     await cg.add_pin(var.set_rst_pin, config[CONF_RST_PIN])
@@ -267,12 +293,16 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_crc_polynomial(config[CONF_CRC_POLYNOMIAL]))
     cg.add(var.set_crc_initial(config[CONF_CRC_INITIAL]))
     cg.add(var.set_payload_length(config[CONF_PAYLOAD_LENGTH]))
+    if config[CONF_CC1101_FRAMING]:
+        cg.add_define("USE_SX126X_CC1101_FRAMING")
+        cg.add(var.set_cc1101_framing(True))
     cg.add(var.set_preamble_size(config[CONF_PREAMBLE_SIZE]))
     cg.add(var.set_preamble_detect(config[CONF_PREAMBLE_DETECT]))
     cg.add(var.set_coding_rate(config[CONF_CODING_RATE]))
     cg.add(var.set_spreading_factor(config[CONF_SPREADING_FACTOR]))
     cg.add(var.set_sync_value(config[CONF_SYNC_VALUE]))
     cg.add(var.set_rx_start(config[CONF_RX_START]))
+    cg.add(var.set_rx_boosted_gain(config[CONF_RX_BOOSTED_GAIN]))
     cg.add(var.set_rf_switch(config[CONF_RF_SWITCH]))
     cg.add(var.set_tcxo_voltage(config[CONF_TCXO_VOLTAGE]))
     cg.add(var.set_tcxo_delay(config[CONF_TCXO_DELAY]))
