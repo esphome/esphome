@@ -1,0 +1,13 @@
+esphome:
+  name: test
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+
+usb_gamepad:
+  vid: 0x045E
+  pid: 0x028E
+  on_button_press:
+    - lambda: ESP_LOGD("test", "%u", static_cast<uint8_t>(x));
