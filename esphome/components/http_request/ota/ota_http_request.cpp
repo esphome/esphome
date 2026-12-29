@@ -69,12 +69,15 @@ void OtaHttpRequestComponent::flash() {
   uint8_t ota_status = ota::OTA_RESPONSE_ERROR_UNKNOWN;
   if (!delta_url.empty() && this->validate_url_(delta_url)) {
     ota_status = this->do_ota_(&delta_url, &delta_md5);
-    if (ota_status != ota::OTA_RESPONSE_OK) {
+    // A refusal comes after the rebuilt image matched the full image's MD5, so the full image would be refused too
+    if (ota_status != ota::OTA_RESPONSE_OK && ota_status != ota::OTA_RESPONSE_ERROR_SIGNATURE_INVALID &&
+        ota_status != ota::OTA_RESPONSE_ERROR_VERSION_DOWNGRADE) {
       ESP_LOGW(TAG, "Delta update failed (%u): downloading the full image", ota_status);
+      ota_status = this->do_ota_();
     }
-  }
-  if (ota_status != ota::OTA_RESPONSE_OK)
+  } else {
     ota_status = this->do_ota_();
+  }
 #else
   auto ota_status = this->do_ota_();
 #endif
