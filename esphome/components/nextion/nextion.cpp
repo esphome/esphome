@@ -407,10 +407,8 @@ void Nextion::send_setup_commands_() {
   }
 
 #ifdef USE_NEXTION_CONF_START_UP_PAGE
-  // Check if a startup page has been set and send the command, only once: a page that sends the startup bytes when it
-  // opens would otherwise be opened again and again
-  if (this->start_up_page_ != 255 && !this->start_up_page_sent_) {
-    this->start_up_page_sent_ = true;
+  // Check if a startup page has been set and send the command
+  if (this->start_up_page_ != 255) {
     this->goto_page(this->start_up_page_);
   }
 #endif  // USE_NEXTION_CONF_START_UP_PAGE
