@@ -17,7 +17,7 @@ void Sim800LComponent::update() {
       // A reply that never came must not block the restart below
       this->expect_ack_ = false;
     }
-    this->drop_ussd_reply_();
+    this->drop_ussd_reply_(LOG_STR("incomplete"));
     this->state_ = STATE_INIT;
     this->write(26);
     // The module may have restarted, enable DTMF detection again
@@ -66,19 +66,32 @@ void Sim800LComponent::update() {
   }
 }
 
-bool Sim800LComponent::drop_ussd_reply_() {
-  if (this->state_ != STATE_CHECK_USSD || !this->ussd_collecting_)
-    return false;
-  ESP_LOGW(TAG, "USSD reply incomplete, dropped");
-  this->ussd_collecting_ = false;
-  this->ussd_reply_.clear();
-  return true;
+void Sim800LComponent::drop_ussd_reply_(const LogString *reason) {
+  if (this->state_ != STATE_RECEIVE_USSD_TEXT)
+    return;
+  ESP_LOGW(TAG, "USSD reply %s, dropped", LOG_STR_ARG(reason));
+  this->message_.clear();
+  this->state_ = STATE_RECEIVED_USSD;
 }
 
 void Sim800LComponent::drop_notice_blank_line_() {
   // The module sends an empty line before an unsolicited notice; it is not part of a USSD text
-  if (this->ussd_reply_.ends_with('\n'))
-    this->ussd_reply_.pop_back();
+  if (this->state_ == STATE_RECEIVE_USSD_TEXT && this->message_.ends_with('\n'))
+    this->message_.pop_back();
+}
+
+// Position of the closing quote of a USSD text that ends with '", <dcs>', or npos while more is due
+static size_t ussd_text_end(const std::string &reply) {
+  size_t end = reply.rfind('"');
+  if (end == std::string::npos || end + 1 == reply.size() || reply[end + 1] != ',')
+    return std::string::npos;
+  size_t pos = end + 2;
+  while (pos < reply.size() && reply[pos] == ' ')
+    pos++;
+  size_t digits = pos;
+  while (pos < reply.size() && reply[pos] >= '0' && reply[pos] <= '9')
+    pos++;
+  return pos == digits || pos != reply.size() ? std::string::npos : end;
 }
 
 void Sim800LComponent::send_cmd_(const std::string &message) {
@@ -91,7 +104,7 @@ void Sim800LComponent::send_cmd_(const std::string &message) {
 
 void Sim800LComponent::parse_cmd_(std::string message) {
   // A line of a USSD text may be empty or "OK"
-  const bool ussd_text = this->state_ == STATE_CHECK_USSD && this->ussd_collecting_;
+  const bool ussd_text = this->state_ == STATE_RECEIVE_USSD_TEXT;
   if (message.empty() && !ussd_text)
     return;
 
@@ -100,7 +113,7 @@ void Sim800LComponent::parse_cmd_(std::string message) {
   if (this->state_ != STATE_RECEIVE_SMS) {
     if (message == "RING") {
       // Incoming call...
-      this->drop_ussd_reply_();
+      this->drop_ussd_reply_(LOG_STR("incomplete"));
       this->state_ = STATE_PARSE_CLIP;
       this->expect_ack_ = false;
     } else if (message == "NO CARRIER") {
@@ -121,6 +134,10 @@ void Sim800LComponent::parse_cmd_(std::string message) {
         ESP_LOGD(TAG, "DTMF received: %s", key.c_str());
         this->dtmf_received_callback_.call(key);
       }
+      this->drop_notice_blank_line_();
+      return;
+    } else if (ussd_text && message.starts_with("+CMTI:")) {
+      // SMS notice, not part of the text; the next poll reads the SMS with AT+CMGL
       this->drop_notice_blank_line_();
       return;
     }
@@ -167,7 +184,6 @@ void Sim800LComponent::parse_cmd_(std::string message) {
         } else if (message.starts_with("+CUSD:")) {
           // Incoming USSD MESSAGE
           this->state_ = STATE_CHECK_USSD;
-          this->ussd_collecting_ = false;
         }
         break;
       }
@@ -206,7 +222,6 @@ void Sim800LComponent::parse_cmd_(std::string message) {
       break;
     case STATE_SEND_USSD1:
       this->send_cmd_("AT+CUSD=1, \"" + this->ussd_ + "\"");
-      this->ussd_collecting_ = false;
       this->state_ = STATE_SEND_USSD2;
       this->expect_ack_ = true;
       break;
@@ -224,7 +239,8 @@ void Sim800LComponent::parse_cmd_(std::string message) {
         this->write(26);
       }
       break;
-    case STATE_CHECK_USSD: {
+    case STATE_CHECK_USSD:
+    case STATE_RECEIVE_USSD_TEXT: {
       ESP_LOGD(TAG, "Check ussd code: '%s'", message.c_str());
       // Reply: +CUSD: <m>,"<text>",<dcs>; the text may span several lines
       if (message.starts_with("+CUSD:")) {
@@ -233,36 +249,26 @@ void Sim800LComponent::parse_cmd_(std::string message) {
           this->state_ = STATE_RECEIVED_USSD;  // No text, e.g. the network ended the session
           break;
         }
-        this->ussd_reply_ = message.substr(quote + 1);
-        this->ussd_collecting_ = true;
-      } else if (message.starts_with("+CMTI:")) {
-        // SMS notice, not part of the text; the next poll reads the SMS with AT+CMGL
-        this->drop_notice_blank_line_();
-        break;
-      } else if (this->ussd_collecting_) {
-        if (this->ussd_reply_.size() + 1 + message.size() > SIM800L_MAX_USSD_LENGTH) {
-          ESP_LOGW(TAG, "USSD reply too long, dropped");
-          this->ussd_collecting_ = false;
-          this->ussd_reply_.clear();
-          this->state_ = STATE_RECEIVED_USSD;
+        this->message_.assign(message, quote + 1, std::string::npos);
+        this->state_ = STATE_RECEIVE_USSD_TEXT;
+      } else if (ussd_text) {
+        if (this->message_.size() + 1 + message.size() > SIM800L_MAX_USSD_LENGTH) {
+          this->drop_ussd_reply_(LOG_STR("too long"));
           break;
         }
-        this->ussd_reply_ += '\n';
-        this->ussd_reply_ += message;
+        this->message_ += '\n';
+        this->message_ += message;
       } else {
         break;  // Unrelated line, keep waiting for the reply
       }
-      // Ends with the closing quote, a comma and the data coding scheme: '", 15'
-      size_t end = this->ussd_reply_.rfind("\",");
-      size_t dcs = end == std::string::npos ? end : this->ussd_reply_.find_first_not_of(' ', end + 2);
-      if (dcs == std::string::npos || this->ussd_reply_.find_first_not_of("0123456789", dcs) != std::string::npos)
+      size_t end = ussd_text_end(this->message_);
+      if (end == std::string::npos)
         break;  // Closing quote not seen yet
-      this->ussd_collecting_ = false;
       this->state_ = STATE_RECEIVED_USSD;
       // Not stored in ussd_: send_ussd() from a listener would overwrite the text the others receive
-      std::string text = this->ussd_reply_.substr(0, end);
-      this->ussd_reply_.clear();
-      this->ussd_received_callback_.call(text);
+      this->message_.resize(end);
+      this->ussd_received_callback_.call(this->message_);
+      this->message_.clear();
       break;
     }
     case STATE_DDET_SENT:
@@ -520,8 +526,7 @@ void Sim800LComponent::loop() {
     } else if (this->line_reader_.overflowed()) {
       this->line_reader_.log_if_overflowed(TAG);
       // The rest of the text would arrive without the dropped line
-      if (this->drop_ussd_reply_())
-        this->state_ = STATE_RECEIVED_USSD;
+      this->drop_ussd_reply_(LOG_STR("incomplete"));
     }
   });
   // While a reply is due, only update() on its interval may run the watchdog
