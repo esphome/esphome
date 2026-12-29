@@ -44,8 +44,11 @@ esp_err_t IDFOTABackend::delta_read_cb(uint8_t *buf, size_t size, int src_offset
     if (block != self->delta_rbuf_start_) {
       const size_t n = std::min<size_t>(DELTA_IO_SIZE, self->delta_base_->size - block);
       esp_err_t err = esp_partition_read(self->delta_base_, block, self->delta_buf_.get(), n);
-      if (err != ESP_OK)
+      if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Delta update: reading %zu bytes of the running app at 0x%zx failed (%s)", n, block,
+                 esp_err_to_name(err));
         return err;
+      }
       self->delta_rbuf_start_ = block;
     }
     const size_t in = off - block;
