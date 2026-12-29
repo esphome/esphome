@@ -231,7 +231,9 @@ class ESP32BLETracker final : public Component,
   void start_scan();
   // For the start_scan action: in any other state the state machine returns to IDLE on its own
   // and loop() restarts scanning when scan_continuous_ is set, so only an idle scanner starts here.
+  // A pause still stopping is ended first, so that stop reports its on_scan_end and IDLE.
   void start_scan_if_idle() {
+    this->end_same_period_restart_();
     if (this->scanner_state_ == ScannerState::IDLE)
       this->start_scan();
   }

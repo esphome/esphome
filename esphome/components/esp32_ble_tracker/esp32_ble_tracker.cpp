@@ -376,9 +376,11 @@ void ESP32BLETracker::start_scan_(bool first) {
 #endif
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
   this->paused_ = false;
-  this->tx_refused_seen_ = wifi::WiFiComponent::get_tx_refused_count();  // refused before this scan
-  // A new period starts within a scan part; only a scan after a pause or a stop starts a new part.
-  if (static_cast<int32_t>(now - this->pause_phase_end_) >= 0)
+  // Only an explicit start forgets refusals from before; a period restart keeps one still waiting
+  if (first)
+    this->tx_refused_seen_ = wifi::WiFiComponent::get_tx_refused_count();
+  // An explicit start or the end of a pause or stop begins a new scan part; a period restart continues it
+  if (first || static_cast<int32_t>(now - this->pause_phase_end_) >= 0)
     this->pause_phase_end_ = now + vary_scan_pause_time(ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS);
 #endif
 #ifdef USE_ESP32_BLE_DEVICE

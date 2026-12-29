@@ -87,22 +87,22 @@ static err_t counting_linkoutput(struct netif *netif, struct pbuf *p) {
   return err;
 }
 
-// Each Wi-Fi start adds the netif again, which sets linkoutput back, so this runs on every connect. Installing only
-// when it is not ours already keeps the function from wrapping itself.
+// Runs on the TCP/IP thread. Installing only when it is not ours already keeps the function from wrapping itself.
+static esp_err_t swap_linkoutput(void *ctx) {
+  auto *netif = static_cast<struct netif *>(ctx);
+  if (netif->linkoutput != counting_linkoutput) {
+    s_sta_linkoutput = netif->linkoutput;
+    netif->linkoutput = counting_linkoutput;
+  }
+  return ESP_OK;
+}
+
+// Each Wi-Fi start adds the netif again, which sets linkoutput back, so this runs on every connect
 static void install_counting_linkoutput() {
   auto *netif = static_cast<struct netif *>(esp_netif_get_netif_impl(s_sta_netif));
-  if (netif == nullptr)
-    return;
-  esp_netif_tcpip_exec(
-      [](void *ctx) -> esp_err_t {
-        auto *netif = static_cast<struct netif *>(ctx);
-        if (netif->linkoutput != counting_linkoutput) {
-          s_sta_linkoutput = netif->linkoutput;
-          netif->linkoutput = counting_linkoutput;
-        }
-        return ESP_OK;
-      },
-      netif);
+  if (netif == nullptr || esp_netif_tcpip_exec(swap_linkoutput, netif) != ESP_OK) {
+    ESP_LOGW(TAG, "Refused send counter not installed");
+  }
 }
 
 uint32_t WiFiComponent::get_tx_refused_count() { return s_tx_refused.load(std::memory_order_relaxed); }
