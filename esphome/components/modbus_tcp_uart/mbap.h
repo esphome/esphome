@@ -132,7 +132,7 @@ inline size_t write_mbap(uint8_t *dst, uint16_t txn, uint8_t unit, const uint8_t
 inline Take take_rtu(const uint8_t *buf, size_t size, bool replies, uint16_t *frame_len) {
   namespace helpers = modbus_base::helpers;
   const uint16_t length = replies ? helpers::server_frame_length(buf, size) : helpers::client_frame_length(buf, size);
-  return helpers::take_rtu_frame(buf, size, length, helpers::CrcMatch::CRC_MATCH_LAST, frame_len);
+  return helpers::take_rtu_frame(buf, size, length, frame_len);
 }
 
 }  // namespace esphome::modbus_tcp_uart
