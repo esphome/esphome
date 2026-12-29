@@ -302,6 +302,17 @@ TEST_F(CoverTest, SendsAnIgnoredCalibrationAgain) {
   EXPECT_EQ(this->shutter_.commands, 2);
 }
 
+// Whatever the other channel says
+TEST_F(CoverTest, OnlyItsStateConfirmsACalibration) {
+  const Command command{0x87, 3, 6, 1};
+  const auto is_ignored = [&](const Bytes &message) { return this->cover_->on_status({message, command, true}); };
+  EXPECT_FALSE(is_ignored({5, 1, 0x02, 0x40, 0x15, 3, 0xFF, 0xFF, 0x9F}));
+  EXPECT_FALSE(is_ignored({5, 1, 0x02, 0x40, 0x15, 3, 0xFF, 0xFF, 0x9F, 4, 0, 0, 0x30}));
+  EXPECT_TRUE(is_ignored({5, 1, 0x02, 0x40, 0x15, 3, 200, 0xC8, 0x3F, 4, 0, 0, 0x90}));
+  EXPECT_TRUE(is_ignored({5, 1, 0x01, 0x40, 4, 0x15, 0, 0, 0x97}));
+  EXPECT_FALSE(is_ignored({}));  // The command was lost
+}
+
 TEST_F(CoverTest, Calibrates) {
   this->pair_(this->shutter_);
   this->move_(0.5f);

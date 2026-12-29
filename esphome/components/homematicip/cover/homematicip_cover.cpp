@@ -50,16 +50,16 @@ bool HomematicIPCover::on_status(const Status &status) {
                                                              : cover::COVER_OPERATION_CLOSING;
     this->publish_state(false);
   }
+  if (status.command.empty())
+    return false;
+  if (status.command[0] == COMMAND_CALIBRATE)  // Only this channel shows that it moves then
+    return value.empty() ? !status.message.empty() : (value[2] & IS_MOVING) == 0;
   // The answer to a command has only the other channel, and still the target before it, so only its flags tell whether
   // it was carried out. If the shutter has to turn around, they still have the old direction. The device reports its
   // level soon after.
   const auto target = status.find(VALUE_TYPE_SHUTTER, this->device_->command_channel());
-  if (status.command.empty())
-    return false;
   if (target.empty())  // Then it does not confirm the command either
     return !status.message.empty();
-  if (status.command[0] == COMMAND_CALIBRATE)  // Only the first channel shows that it moves then
-    return !value.empty() && (value[2] & IS_MOVING) == 0;
   const bool is_moving = (target[2] & IS_MOVING) != 0;
   if (status.command[0] == COMMAND_STOP)
     return is_moving;
