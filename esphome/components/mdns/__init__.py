@@ -278,7 +278,7 @@ async def to_code(config: ConfigType) -> None:
         # At least one slot: an OpenThread-only config has no predefined interface
         add_idf_sdkconfig_option("CONFIG_MDNS_MAX_INTERFACES", max(1, len(interfaces)))
         if uses_picolibc() and get_esp32_variant() not in XTENSA_VARIANTS:
-            # Measured RISC-V picolibc peak 1,740 B; Xtensa reaches 2,320 B
+            # RISC-V picolibc: measured peak 1,740 B, deepest compiled path 1,984 B. Xtensa reaches 2,320 B.
             set_idf_sdkconfig_default("CONFIG_MDNS_TASK_STACK_SIZE", 3072)
         else:
             # mdns's Kconfig default
