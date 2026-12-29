@@ -1,5 +1,4 @@
 #include "dallas_temp.h"
-#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
@@ -78,9 +77,10 @@ void DallasTemperatureSensor::update() {
     this->abort_update_();
     return;
   }
-  const uint32_t since_copy = millis() - this->copy_started_ms_;
-  if (since_copy < EEPROM_WRITE_MS) {
-    this->set_timeout(CONVERSION_TIMEOUT_ID, EEPROM_WRITE_MS - since_copy, [this] { this->start_conversion_(); });
+  // The full time even if the copy was long ago, which happens at most once per boot
+  if (this->eeprom_busy_) {
+    this->eeprom_busy_ = false;
+    this->set_timeout(CONVERSION_TIMEOUT_ID, EEPROM_WRITE_MS, [this] { this->start_conversion_(); });
   } else {
     this->start_conversion_();
   }
@@ -154,7 +154,7 @@ bool DallasTemperatureSensor::configure_() {
     this->bus_->write8(0x1F | ((this->resolution_ - 9) << 5));
 
     // Only once per boot, the EEPROM would wear out if the sensor loses its resolution again and again
-    this->store_pending_ = this->copy_started_ms_ == 0;
+    this->store_pending_ = !this->stored_;
 
     // The bus does not report a lost write
     if (!this->read_scratch_pad_())
@@ -180,7 +180,8 @@ bool DallasTemperatureSensor::configure_() {
       this->status_set_warning(LOG_STR("storing resolution failed"));
       return false;
     }
-    this->copy_started_ms_ = millis();
+    this->stored_ = true;
+    this->eeprom_busy_ = true;
     this->store_pending_ = false;
   }
   this->resolution_refused_ = false;

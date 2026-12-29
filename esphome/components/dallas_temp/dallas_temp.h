@@ -17,12 +17,13 @@ class DallasTemperatureSensor final : public PollingComponent, public sensor::Se
 
  protected:
   uint8_t resolution_;
+  bool configured_ : 1 {false};
+  bool updating_ : 1 {false};  ///< From update() until the conversion is read, also stops an automation from recursing
+  bool resolution_refused_ : 1 {false};  ///< A write did not change the resolution, the next time it is given up
+  bool store_pending_ : 1 {false};       ///< The resolution was written, but not copied to the EEPROM yet
+  bool stored_ : 1 {false};              ///< The resolution was copied to the EEPROM, which is done once per boot
+  bool eeprom_busy_ : 1 {false};         ///< The next conversion waits until the copy to the EEPROM is done
   uint8_t scratch_pad_[9] = {0};
-  uint32_t copy_started_ms_{0};  ///< Start of the copy to the EEPROM, 0 if there was none
-  bool configured_{false};
-  bool updating_{false};  ///< From update() until the conversion is read, also stops an automation from recursing
-  bool resolution_refused_{false};  ///< A write did not change the resolution, the next time it is given up
-  bool store_pending_{false};       ///< The resolution was written, but not copied to the EEPROM yet
 
   /// Get the number of milliseconds we have to wait for the conversion phase.
   uint16_t millis_to_wait_for_conversion_() const;
