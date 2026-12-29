@@ -1468,8 +1468,15 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   uint32_t last_rx_ms_{0};
 #endif  // USE_ESP8266
 
-  /// Whether the limit of 16 unanswered commands and the removal of lost answers apply: only with a spacing above 0
-  bool limits_unanswered_() const { return this->command_pacer_.get_spacing() > 0; }
+  /// Whether this display has a spacing above 0. Only then the limit of 16 unanswered commands, the removal of lost
+  /// answers and, on ESP8266, the wait for a quiet line apply.
+  bool spacing_enabled_() const { return this->command_pacer_.get_spacing() > 0; }
+
+  /// Milliseconds until the pacer lets the next command out, 0 if it may go out now
+  uint32_t pacer_wait_ms_(uint32_t now);
+
+  /// Whether, with a spacing above 0, the queue holds MAX_UNANSWERED_COMMANDS entries
+  bool unanswered_limit_reached_() const;
 
   /// Whether the front entry went out at least MAX_COMMAND_ANSWER_WAIT_MS ago and is still unanswered
   bool is_front_answer_lost_(uint32_t now) const;
@@ -1541,8 +1548,10 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   /// Fixed-size ring buffer for waveform queue. Nextion supports at most 4 waveform
   /// channels (IDs 0-3), so 4 entries is both the correct maximum and a safe default.
   StaticRingBuffer<NextionQueue *, 4> waveform_queue_;
-  /// The number of values the addt at the front of waveform_queue_ announced; only that one can be out
-  uint8_t addt_count_{0};
+  /// Releases the entry at the front of waveform_queue_ and removes it
+  void pop_waveform_entry_();
+  /// Releases every entry of waveform_queue_ and empties it
+  void clear_waveform_queue_();
   /// The display sent 0xFE: the values the addt announced go out
   void send_waveform_values_();
 #endif  // USE_NEXTION_WAVEFORM
@@ -1584,6 +1593,10 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
     uint8_t pacer_wake_planned_ : 1;        ///< A timeout to send held-back commands is planned, see plan_pacer_wake_()
     uint8_t waveform_done_pending_ : 1;     ///< Waveform values went out and their 0xFD has not come yet
   } connection_state_{};                    ///< Zero-initialized status flags (all start as false)
+#ifdef USE_NEXTION_WAVEFORM
+  /// The number of values the addt at the front of waveform_queue_ announced; only that one can be out
+  uint8_t addt_count_{0};
+#endif  // USE_NEXTION_WAVEFORM
 
   /// Sends bkcmd=3 and the configured brightness, wake-up page, touch timeout and wake on touch, and the start page
   /// the first time
