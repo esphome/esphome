@@ -55,7 +55,7 @@ struct Fixture {
     this->run_scheduled_read();
   }
 
-  // The read is scheduled after the measurement time, about 6 ms here; the host scheduler uses the real clock
+  // The read is scheduled after the measurement time, about 6 ms here
   void run_scheduled_read() {
     delay(20);
     App.scheduler.call(millis());

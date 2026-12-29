@@ -67,7 +67,7 @@ extern "C" uint32_t fdb_calc_crc32(uint32_t crc, const void *buf, size_t size);
 
 /// Declares the `<name>_publisher_` function pointer and `set_<name>_publisher()` that a cg.HubFunction named
 /// `<name>` fills; the pointer stays nullptr when no child added an item, so check it before calling.
-/// Use it in a public section: it ends on `public:`.
+/// Use it in a public section: it ends on `public:`. A hub that exists only once can use `direct=` instead.
 #define HUB_PUBLISHER(name, ...) HUB_PUBLISHER_RETURNING(void, name, __VA_ARGS__)
 /// HUB_PUBLISHER for a cg.HubFunction that returns `ret` (bool: whether any item was true).
 #define HUB_PUBLISHER_RETURNING(ret, name, ...) \
@@ -2218,30 +2218,49 @@ template<typename R, typename... Ts> struct Callback<R(Ts...)> {
     }
   }
 
-  /// Heap home of a callable stored by create_boxed(); the header knows how to free it.
+  /// Heap home of a callable stored by create_boxed(); the header knows how to call and free it.
   struct Box {
     void (*free)(Box *box);
+    R (*invoke)(Box *box, Ts... args);
   };
 
-  /// Store any callable on the heap with a deleter, for an owner that can later free_boxed() it.
+  /// The fn_ of every boxed Callback of this signature, which is how is_boxed() recognises one.
+  static R invoke_boxed(void *ctx, Ts... args) {
+    auto *box = static_cast<Box *>(ctx);
+    return box->invoke(box, std::forward<Ts>(args)...);
+  }
+
+  /// Store any callable on the heap with a deleter, for an owner that can later free it.
   template<typename F> static Callback create_boxed(F &&callable) {
     struct Boxed : Box {
       std::decay_t<F> fn;
     };
-    auto *box = new Boxed{{[](Box *b) { delete static_cast<Boxed *>(b); }},  // NOLINT(cppcoreguidelines-owning-memory)
+    auto *box = new Boxed{{[](Box *b) { delete static_cast<Boxed *>(b); },  // NOLINT(cppcoreguidelines-owning-memory)
+                           [](Box *b, Ts... args) -> R { return invoke_target(static_cast<Boxed *>(b)->fn, args...); }},
                           std::forward<F>(callable)};
-    return {[](void *c, Ts... args) -> R {
-              return invoke_target(static_cast<Boxed *>(static_cast<Box *>(c))->fn, args...);
-            },
-            static_cast<Box *>(box)};
+    return {invoke_boxed, static_cast<Box *>(box)};
   }
 
   // NOLINTEND(performance-unnecessary-value-param)
 
+  /// Whether this Callback was made by create_boxed() and not freed by free_if_boxed().
+  bool is_boxed() const { return this->fn_ == invoke_boxed; }
+
   /// Free the callable of a Callback made by create_boxed(); the Callback must not be called afterwards.
+  /// Leaves is_boxed() true, so prefer free_if_boxed().
   void free_boxed() const {
     auto *box = static_cast<Box *>(this->ctx_);
     box->free(box);
+  }
+
+  /// Free the callable if create_boxed() made it and leave the Callback unset; does nothing otherwise.
+  void free_if_boxed() {
+    if (this->is_boxed()) {
+      // Unset first, so a destructor that reaches this Callback again frees nothing
+      auto *box = static_cast<Box *>(this->ctx_);
+      *this = Callback{};
+      box->free(box);
+    }
   }
 };
 

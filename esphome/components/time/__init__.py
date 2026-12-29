@@ -116,7 +116,9 @@ def detect_tz() -> str | None:
     return ret
 
 
-def _parse_cron_int(value, special_mapping, message):
+def _parse_cron_int(
+    value: str, special_mapping: dict[str, int] | None, message: str
+) -> int:
     special_mapping = special_mapping or {}
     if isinstance(value, str) and value in special_mapping:
         return special_mapping[value]
@@ -126,7 +128,39 @@ def _parse_cron_int(value, special_mapping, message):
         raise cv.Invalid(message.format(value)) from None
 
 
-def _parse_cron_part(part, min_value, max_value, special_mapping):
+# Second 60 exists only for a leap second
+LEAP_SECOND = 60
+
+
+def _parse_cron_range(
+    part: str, min_value: int, max_value: int, special_mapping: dict[str, int] | None
+) -> list[int]:
+    """Return the values of a range like 1-5 in order; 22-2 wraps around."""
+    data = part.split("-")
+    if len(data) > 2:
+        raise cv.Invalid(
+            f"Can't have more than two '-' in range time expression '{part}'"
+        )
+    begin, end = data
+    begin_n = _parse_cron_int(
+        begin, special_mapping, "Number for time range must be integer, got {}"
+    )
+    end_n = _parse_cron_int(
+        end, special_mapping, "Number for time range must be integer, got {}"
+    )
+    for n in (begin_n, end_n):
+        if not min_value <= n <= max_value:
+            raise cv.Invalid(
+                f"Range '{part}': {n} is out of range (min={min_value} max={max_value})"
+            )
+    if end_n < begin_n:
+        return [*range(begin_n, max_value + 1), *range(min_value, end_n + 1)]
+    return list(range(begin_n, end_n + 1))
+
+
+def _parse_cron_part(
+    part: str, min_value: int, max_value: int, special_mapping: dict[str, int] | None
+) -> set[int]:
     if part in ("*", "?"):
         return set(range(min_value, max_value + 1))
     if "/" in part:
@@ -136,47 +170,36 @@ def _parse_cron_part(part, min_value, max_value, special_mapping):
                 f"Can't have more than two '/' in one time expression, got {part}"
             )
         offset, repeat = data
-        offset_n = min_value
-        if offset and offset not in ("*", "?"):
-            offset_n = _parse_cron_int(
-                offset,
-                special_mapping,
-                "Offset for '/' time expression must be an integer, got {}",
-            )
+        if "-" in offset:
+            # A range with a step, like 0-30/5
+            values = _parse_cron_range(offset, min_value, max_value, special_mapping)
+            if values[0] > values[-1] and LEAP_SECOND in values:
+                # The leap second is not counted, so 50-10/5 and 60-10/5 give 0, 5 and 10
+                values.remove(LEAP_SECOND)
+        else:
+            offset_n = min_value
+            if offset and offset not in ("*", "?"):
+                offset_n = _parse_cron_int(
+                    offset,
+                    special_mapping,
+                    "Offset for '/' time expression must be an integer, got {}",
+                )
+            if not min_value <= offset_n <= max_value:
+                raise cv.Invalid(
+                    f"Step '{part}': offset {offset_n} is out of range (min={min_value} max={max_value})"
+                )
+            values = range(offset_n, max_value + 1)
 
         repeat_n = _parse_cron_int(
             repeat, None, "Repeat for '/' time expression must be an integer, got {}"
         )
-        if not min_value <= offset_n <= max_value:
-            raise cv.Invalid(
-                f"Step '{part}': offset {offset_n} is out of range (min={min_value} max={max_value})"
-            )
         if repeat_n < 1:
             raise cv.Invalid(
                 f"Step '{part}': repeat must be at least 1, got {repeat_n}"
             )
-        return set(range(offset_n, max_value + 1, repeat_n))
+        return set(values[::repeat_n])
     if "-" in part:
-        data = part.split("-")
-        if len(data) > 2:
-            raise cv.Invalid(
-                f"Can't have more than two '-' in range time expression '{part}'"
-            )
-        begin, end = data
-        begin_n = _parse_cron_int(
-            begin, special_mapping, "Number for time range must be integer, got {}"
-        )
-        end_n = _parse_cron_int(
-            end, special_mapping, "Number for time range must be integer, got {}"
-        )
-        for n in (begin_n, end_n):
-            if not min_value <= n <= max_value:
-                raise cv.Invalid(
-                    f"Range '{part}': {n} is out of range (min={min_value} max={max_value})"
-                )
-        if end_n < begin_n:
-            return set(range(begin_n, max_value + 1)) | set(range(min_value, end_n + 1))
-        return set(range(begin_n, end_n + 1))
+        return set(_parse_cron_range(part, min_value, max_value, special_mapping))
 
     return {
         _parse_cron_int(
@@ -225,7 +248,7 @@ class CronField(NamedTuple):
         )
 
 
-SECONDS_FIELD = CronField(CONF_SECONDS, "second", 0, 60)
+SECONDS_FIELD = CronField(CONF_SECONDS, "second", 0, LEAP_SECOND)
 MINUTES_FIELD = CronField(CONF_MINUTES, "minute", 0, 59)
 HOURS_FIELD = CronField(CONF_HOURS, "hour", 0, 23)
 DAYS_OF_MONTH_FIELD = CronField(CONF_DAYS_OF_MONTH, "day_of_month", 1, 31)
