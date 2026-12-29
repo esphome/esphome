@@ -103,11 +103,13 @@ TEST_P(WiFiFallbackApFilterTest, ScansInFullJustBeforeTheApOpens) {
   this->wifi_.set_ap(make_ap("fallback"));
   this->wifi_.set_ap_timeout(param.ap_timeout);
   if (param.connected) {
+    // The filter compares with the loop's clock, which stands still here
+    const uint32_t now = App.get_loop_component_start_time();
     host_hooks.scan_results = {make_result("home", BSSID_A)};
     this->wifi_.start_scanning();
-    this->wifi_.check_scanning_finished(millis());
+    this->wifi_.check_scanning_finished(now);
     host_hooks.connect_status = WiFiSTAConnectStatus::CONNECTED;
-    this->wifi_.check_connecting_finished(millis());
+    this->wifi_.check_connecting_finished(now);
     ASSERT_TRUE(this->wifi_.is_connected());
   }
 
