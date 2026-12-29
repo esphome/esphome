@@ -45,7 +45,7 @@ TEST_P(WiFiScanDriverFilterTest, FiltersOnlyWhenOneUsableSsidIsWanted) {
 
 INSTANTIATE_TEST_SUITE_P(
     Networks, WiFiScanDriverFilterTest,
-    ::testing::Values(FilterCase{"OneSsid", {"home"}, false, "home"},
+    ::testing::Values(FilterCase{"NoNetworks", {}, false, ""}, FilterCase{"OneSsid", {"home"}, false, "home"},
                       FilterCase{"LongestSsid", {std::string(32, 'a')}, false, std::string(32, 'a')},
                       FilterCase{"SsidTooLongForTheDriver", {std::string(33, 'a')}, false, ""},
                       FilterCase{"TwoSsids", {"home", "guest"}, false, ""}, FilterCase{"BssidOnly", {""}, false, ""},
