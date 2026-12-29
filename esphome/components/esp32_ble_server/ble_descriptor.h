@@ -25,6 +25,8 @@ class BLEDescriptor {
   BLEDescriptor(ESPBTUUID uuid, uint16_t max_len, esp_gatt_perm_t permissions);
   virtual ~BLEDescriptor();
   void do_create(BLECharacteristic *characteristic);
+  /// The stack dropped its copy of the value; the next do_create() hands it over again.
+  void do_delete() { this->state_ = INIT; }
   ESPBTUUID get_uuid() const { return this->uuid_; }
 
   void set_value(const uint8_t *data, size_t length);
@@ -35,6 +37,7 @@ class BLEDescriptor {
   void gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_ble_gatts_cb_param_t *param);
 
   bool is_created() { return this->state_ == CREATED; }
+  bool is_creating() const { return this->state_ == CREATING || this->state_ == CREATING_CHANGED; }
   bool is_failed() { return this->state_ == FAILED; }
 
   // Direct callback registration - only allocates when callback is set
@@ -44,6 +47,9 @@ class BLEDescriptor {
   }
 
  protected:
+  /// Give the value to the Bluetooth stack, which answers reads from its own copy. Empty without the set_value action.
+  void publish_value_();
+
   BLECharacteristic *characteristic_{nullptr};
   ESPBTUUID uuid_;
   uint16_t handle_{0xFFFF};
@@ -58,6 +64,7 @@ class BLEDescriptor {
     FAILED = 0x00,
     INIT,
     CREATING,
+    CREATING_CHANGED,  // set_value() ran after do_create()
     CREATED,
   } state_{INIT};
 };

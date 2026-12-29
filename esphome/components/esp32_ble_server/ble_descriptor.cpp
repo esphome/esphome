@@ -60,17 +60,39 @@ void BLEDescriptor::set_value(const uint8_t *data, size_t length) {
   this->value_.attr_len = length;
   if (length != 0)  // An empty constant is a nullptr table
     memcpy(this->value_.attr_value, data, length);
+  if (this->state_ == CREATED) {
+    this->publish_value_();
+  } else if (this->state_ == CREATING) {
+    this->state_ = CREATING_CHANGED;
+  }
+}
+
+void BLEDescriptor::publish_value_() {
+#ifdef USE_ESP32_BLE_SERVER_DESCRIPTOR_SET_VALUE_ACTION
+  if (this->value_.attr_len == 0) {
+    ESP_LOGW(TAG, "The Bluetooth stack cannot change a value to empty; clients keep the old one");
+    return;
+  }
+  esp_err_t err = esp_ble_gatts_set_attr_value(this->handle_, this->value_.attr_len, this->value_.attr_value);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "esp_ble_gatts_set_attr_value failed: %d", err);
+  }
+#endif
 }
 
 void BLEDescriptor::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if,
                                         esp_ble_gatts_cb_param_t *param) {
   switch (event) {
     case ESP_GATTS_ADD_CHAR_DESCR_EVT: {
-      if (this->characteristic_ != nullptr && this->uuid_ == ESPBTUUID::from_uuid(param->add_char_descr.descr_uuid) &&
+      if (this->is_creating() && this->characteristic_ != nullptr &&
+          this->uuid_ == ESPBTUUID::from_uuid(param->add_char_descr.descr_uuid) &&
           this->characteristic_->get_service()->get_handle() == param->add_char_descr.service_handle &&
           this->characteristic_ == this->characteristic_->get_service()->get_last_created_characteristic()) {
         this->handle_ = param->add_char_descr.attr_handle;
+        const bool changed = this->state_ == CREATING_CHANGED;
         this->state_ = CREATED;
+        if (changed)
+          this->publish_value_();
       }
       break;
     }
