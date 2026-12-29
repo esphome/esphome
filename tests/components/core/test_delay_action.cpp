@@ -1,9 +1,7 @@
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <cstddef>
 #include <string>
-#include <thread>
 
 #include "esphome/core/application.h"
 #include "esphome/core/automation.h"
@@ -39,7 +37,7 @@ TEST(DelayActionTest, PassesTheArgumentsOnAfterTheDelay) {
 
   list.play(StringRef("115200"), 2);
   EXPECT_EQ(next.runs, 0);
-  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  esphome::delay(5);
   App.scheduler.call(millis());
 
   EXPECT_EQ(next.runs, 1);

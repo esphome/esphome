@@ -17,11 +17,6 @@ static constexpr size_t MODBUS_MAX_LOG_BYTES = 64;
 
 static constexpr uint32_t US_PER_MS = 1000;
 
-// Minimum interframe delay per the Modbus spec (fixed 1750us above 19200 baud)
-static constexpr uint32_t MODBUS_MIN_FRAME_DELAY_US = 1750;
-// The interframe delay is 3.5 characters, counted here in half characters
-static constexpr size_t MODBUS_FRAME_DELAY_HALF_CHARS = 7;
-
 // Diagnostics only: the backdated byte stamp can precede last_send_ (echo, or noise during our own
 // send), where an unsigned wrap would print ~4.29e9.
 static uint32_t us_since_send(uint32_t last_modbus_byte, uint32_t last_send) {
@@ -36,8 +31,7 @@ void Modbus::setup() {
 
   // 3.5 characters on the wire (Standard modbus frame delay). RTU specifies 11 bits per character but
   // 8N1 is 10, so the UART's framing sets the length.
-  this->frame_delay_us_ =
-      std::max(MODBUS_MIN_FRAME_DELAY_US, this->parent_->wire_time_us(MODBUS_FRAME_DELAY_HALF_CHARS) / 2 + 1);
+  this->frame_delay_us_ = this->parent_->frame_gap_us();
 
   // When rx_full_threshold is configured (non-zero), the UART has a hardware FIFO with a
   // meaningful threshold (e.g., ESP32 native UART), so we can calculate a precise delay.
@@ -237,46 +231,19 @@ void ModbusServerHub::parse_modbus_frames() {
     this->clear_rx_buffer_(LOG_STR("timeout after partial response"), true);
 }
 
-// Scans forward from min_length to find a frame boundary by CRC match for unknown-length function codes.
-// Returns the matched frame length, or 0 if no valid CRC was found within MAX_FRAME_SIZE.
-uint16_t Modbus::find_frame_end_by_crc_(uint16_t min_length) const {
-  const uint8_t *raw = &this->rx_buffer_[0];
-  const size_t size = this->rx_buffer_.size();
-  const auto max_len = static_cast<uint16_t>(std::min(size, size_t(MAX_FRAME_SIZE)));
-  if (min_length > max_len)
-    return 0;
-  // The Modbus CRC (poly 0xa001, refin/refout false) keeps its running state in the returned value,
-  // so we seed once over the first min_length bytes and extend one byte at a time instead of
-  // recomputing the whole prefix for every candidate length.
-  uint16_t crc = crc16(raw, min_length);
-  if (crc == 0)
-    return min_length;
-  for (uint16_t len = min_length; len < max_len; len++) {
-    crc = crc16(&raw[len], 1, crc);
-    if (crc == 0)
-      return len + 1;
-  }
-  return 0;
-}
-
 bool Modbus::parse_modbus_server_frame_() {
-  size_t size = this->rx_buffer_.size();
-  uint16_t frame_length = helpers::server_frame_length(this->rx_buffer_.data(), this->rx_buffer_.size());
-
-  if (size < frame_length)
-    return true;
+  uint16_t frame_length;
+  const uint8_t *rx = this->rx_buffer_.data();
+  const size_t rx_size = this->rx_buffer_.size();
+  const helpers::Take take = helpers::take_rtu_frame(rx, rx_size, helpers::server_frame_length(rx, rx_size),
+                                                     helpers::CrcMatch::CRC_MATCH_FIRST, &frame_length);
+  if (take != helpers::Take::TAKE_FRAME)
+    return take == helpers::Take::TAKE_NEED_MORE;
 
   uint8_t address = this->rx_buffer_[0];
   uint8_t function_code = this->rx_buffer_[1];
-
   if (helpers::is_function_code_unknown_length(function_code)) {
-    frame_length = this->find_frame_end_by_crc_(frame_length);
-    if (frame_length == 0)
-      return size < MAX_FRAME_SIZE;  // Continue to parse until we hit max size
     ESP_LOGD(TAG, "Unknown-length function %02X found", function_code);
-  } else {
-    if (crc16(&this->rx_buffer_[0], frame_length) != 0)
-      return false;
   }
 
   // Process before clearing: process_modbus_server_frame (receiving a response or peer message) never sends a reply
@@ -291,23 +258,18 @@ bool Modbus::parse_modbus_server_frame_() {
 }
 
 bool ModbusServerHub::parse_modbus_client_frame_() {
-  size_t size = this->rx_buffer_.size();
-  uint16_t frame_length = helpers::client_frame_length(this->rx_buffer_.data(), this->rx_buffer_.size());
-
-  if (size < frame_length)
-    return true;
+  uint16_t frame_length;
+  const uint8_t *rx = this->rx_buffer_.data();
+  const size_t rx_size = this->rx_buffer_.size();
+  const helpers::Take take = helpers::take_rtu_frame(rx, rx_size, helpers::client_frame_length(rx, rx_size),
+                                                     helpers::CrcMatch::CRC_MATCH_FIRST, &frame_length);
+  if (take != helpers::Take::TAKE_FRAME)
+    return take == helpers::Take::TAKE_NEED_MORE;
 
   uint8_t address = this->rx_buffer_[0];
   uint8_t function_code = this->rx_buffer_[1];
-
   if (helpers::is_function_code_unknown_length(function_code)) {
-    frame_length = this->find_frame_end_by_crc_(frame_length);
-    if (frame_length == 0)
-      return size < MAX_FRAME_SIZE;  // Continue to parse until we hit max size
     ESP_LOGD(TAG, "Unknown-length function %02X found", function_code);
-  } else {
-    if (crc16(&this->rx_buffer_[0], frame_length) != 0)
-      return false;
   }
 
   // Clear before processing: process_modbus_client_frame_ dispatches to a server device which sends

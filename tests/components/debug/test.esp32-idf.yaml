@@ -8,6 +8,10 @@ sensor:
   - platform: debug
     psram:
       name: "Free PSRAM"
+    psram_block:
+      name: "PSRAM Max Block"
+    psram_min_free:
+      name: "PSRAM Min Free"
     fragmentation:
       name: "Heap Fragmentation"
     min_free:
