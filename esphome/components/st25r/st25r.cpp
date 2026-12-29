@@ -64,8 +64,8 @@ void ST25R::update() {
 
   this->tag_found_this_scan_ = false;
   // Only reset_chip_() writes this register, so another value means the chip lost power or is missing
-  if (this->read_register(ST25R_REG_IO_CONF1) != IO_CONF1_MCU_CLK_OFF &&
-      !this->status_comm_result(this->reset_chip_())) {
+  const bool configured = this->read_register(ST25R_REG_IO_CONF1) == IO_CONF1_MCU_CLK_OFF || this->reset_chip_();
+  if (!this->status_comm_result(configured)) {
     this->finalize_scan_();
     return;
   }

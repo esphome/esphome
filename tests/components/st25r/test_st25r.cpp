@@ -16,28 +16,27 @@ class TestReader final : public ST25R {
   TestReader() { this->power_on(); }
 
   void power_on() {
-    this->powered_ = true;
     this->registers_.fill(0);
     this->registers_[ST25R_REG_IC_IDENTITY] = 0x2A;
   }
-  void power_off() { this->powered_ = false; }
+  void set_connected(bool connected) { this->connected_ = connected; }
   uint8_t get_register(uint8_t reg) const { return this->registers_[reg]; }
 
  protected:
-  uint8_t read_register(uint8_t reg) override { return this->powered_ ? this->registers_[reg] : 0xFF; }
+  uint8_t read_register(uint8_t reg) override { return this->connected_ ? this->registers_[reg] : 0xFF; }
   void write_register(uint8_t reg, uint8_t value) override {
-    if (this->powered_)
+    if (this->connected_)
       this->registers_[reg] = value;
   }
   void write_command(uint8_t command) override {
-    if (this->powered_ && command == ST25R_CMD_SET_DEFAULT)
+    if (this->connected_ && command == ST25R_CMD_SET_DEFAULT)
       this->power_on();
   }
   void write_fifo(const uint8_t *data, size_t len) override {}
   void read_fifo(uint8_t *data, size_t len) override {}
 
   std::array<uint8_t, 0x80> registers_;
-  bool powered_;
+  bool connected_{true};
 };
 
 class ST25RTest : public ::testing::Test {
@@ -86,14 +85,25 @@ TEST_F(ST25RTest, PowerLossDuringScanRestoresConfiguration) {
 }
 
 TEST_F(ST25RTest, MissingChipWarnsUntilItReturns) {
-  this->reader_.power_off();
+  this->reader_.set_connected(false);
   this->scan_();
   EXPECT_TRUE(this->reader_.status_has_warning());
 
   this->reader_.power_on();
+  this->reader_.set_connected(true);
   this->scan_();
   EXPECT_FALSE(this->reader_.status_has_warning());
   EXPECT_EQ(this->reader_.get_register(ST25R_REG_TX_DRIVER_CONF), TX_DRIVER_CONF_RF_POWER);
+}
+
+TEST_F(ST25RTest, LostConnectionWithoutPowerLossClearsWarning) {
+  this->reader_.set_connected(false);
+  this->scan_();
+  EXPECT_TRUE(this->reader_.status_has_warning());
+
+  this->reader_.set_connected(true);
+  this->scan_();
+  EXPECT_FALSE(this->reader_.status_has_warning());
 }
 
 }  // namespace esphome::st25r::testing
