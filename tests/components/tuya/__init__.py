@@ -13,5 +13,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_TUYA_MCU_WATCHDOG")
         cg.add_define("USE_TUYA_MCU_WATCHDOG_RESET")
         cg.add_define("USE_UART_TX_BREAK")
+        # the water heater tests set its temperature range, as codegen does on a device
+        cg.add_define("USE_WATER_HEATER_VISUAL_OVERRIDES")
 
     manifest.to_code = to_code_testing

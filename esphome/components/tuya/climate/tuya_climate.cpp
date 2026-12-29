@@ -1,3 +1,5 @@
+#include <cmath>
+
 #include "tuya_climate.h"
 #include "esphome/core/log.h"
 
@@ -193,8 +195,8 @@ void TuyaClimate::control(const climate::ClimateCall &call) {
     ESP_LOGV(TAG, "Setting target temperature: %.1f", target_temperature);
     auto target_temp_dp_id = this->target_temperature_id_;
     if (target_temp_dp_id.has_value()) {
-      this->parent_->set_integer_datapoint_value(*target_temp_dp_id,
-                                                 (int) (target_temperature / this->target_temperature_multiplier_));
+      this->parent_->set_integer_datapoint_value(
+          *target_temp_dp_id, static_cast<int>(std::lround(target_temperature / this->target_temperature_multiplier_)));
     }
   }
 

@@ -92,8 +92,9 @@ void TuyaWaterHeater::control(const water_heater::WaterHeaterCall &call) {
   auto target_temp = call.get_target_temperature();
   if (!std::isnan(target_temp) && this->target_temperature_id_.has_value()) {
     ESP_LOGV(TAG, "Setting target temperature: %.1f", target_temp);
-    this->parent_->set_integer_datapoint_value(*this->target_temperature_id_,
-                                               (int) (target_temp / this->target_temperature_multiplier_));
+    this->parent_->set_integer_datapoint_value(
+        *this->target_temperature_id_,
+        static_cast<int>(std::lround(target_temp / this->target_temperature_multiplier_)));
   }
 }
 
