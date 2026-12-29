@@ -54,6 +54,33 @@ void get_zcl_string(const char *str, uint8_t max_size, uint8_t *storage) {
   }
 }
 
+ezb_err_t ZigbeeComponent::add_attr_(ZigbeeAttributeInterface *attr, uint8_t endpoint_id, uint16_t cluster_id,
+                                     uint8_t role, uint16_t attr_id, uint8_t attr_type, uint8_t attr_access,
+                                     const void *value_p) {
+  ezb_af_ep_desc_t ep_desc = ezb_af_device_get_endpoint_desc(this->dev_desc_, endpoint_id);
+  if (ep_desc == NULL) {
+    ESP_LOGE(TAG, "Endpoint %u: Could not add attribute %u in cluster %u: Endpoint not found", endpoint_id, attr_id,
+             cluster_id);
+    return EZB_ERR_FAIL;
+  }
+  ezb_zcl_cluster_desc_t cluster_desc = ezb_af_endpoint_get_cluster_desc(ep_desc, cluster_id, role);
+  if (cluster_desc == NULL) {
+    ESP_LOGE(TAG, "Endpoint %u: Could not add attribute %u in cluster %u: Cluster not found", endpoint_id, attr_id,
+             cluster_id);
+    return EZB_ERR_FAIL;
+  }
+  ezb_err_t ret =
+      esphome_zb_cluster_add_or_update_attr(cluster_id, cluster_desc, attr_id, attr_type, attr_access, value_p);
+
+  if (attr != nullptr && ret == EZB_ERR_NONE) {
+    this->attributes_[{endpoint_id, cluster_id, role, attr_id}] = attr;
+  } else if (ret != EZB_ERR_NONE) {
+    ESP_LOGE(TAG, "Endpoint %u: Could not add attribute %u in cluster %u (Error: %u)", endpoint_id, attr_id, cluster_id,
+             ret);
+  }
+  return ret;
+}
+
 void ZigbeeComponent::factory_reset() {
   esp_zigbee_lock_acquire(portMAX_DELAY);
   if (this->joined_) {

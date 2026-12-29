@@ -102,9 +102,8 @@ class ZigbeeComponent final : public Component {
   void on_parent_link_failure_();
   void end_parent_link_failures_(uint8_t seq);
   void reset_parent_link_failures_();
-  template<typename T>
   ezb_err_t add_attr_(ZigbeeAttributeInterface *attr, uint8_t endpoint_id, uint16_t cluster_id, uint8_t role,
-                      uint16_t attr_id, uint8_t attr_type, uint8_t attr_access, const T *value_p);
+                      uint16_t attr_id, uint8_t attr_type, uint8_t attr_access, const void *value_p);
   void handle_attribute_(ezb_zcl_message_info_t info, ezb_zcl_attribute_t attribute);
   // attributes_ will be used during operation in zigbee callbacks to update the attribute values and trigger
   // automations
@@ -156,28 +155,6 @@ ezb_err_t ZigbeeComponent::add_attr(ZigbeeAttributeInterface *attr, uint8_t endp
   } else {
     ret = add_attr_(attr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, &value);
   }
-  return ret;
-}
-
-template<typename T>
-ezb_err_t ZigbeeComponent::add_attr_(ZigbeeAttributeInterface *attr, uint8_t endpoint_id, uint16_t cluster_id,
-                                     uint8_t role, uint16_t attr_id, uint8_t attr_type, uint8_t attr_access,
-                                     const T *value_p) {
-  ezb_af_ep_desc_t ep_desc = ezb_af_device_get_endpoint_desc(this->dev_desc_, endpoint_id);
-  if (ep_desc == NULL) {
-    return EZB_ERR_FAIL;
-  }
-  ezb_zcl_cluster_desc_t cluster_desc = ezb_af_endpoint_get_cluster_desc(ep_desc, cluster_id, role);
-  if (cluster_desc == NULL) {
-    return EZB_ERR_FAIL;
-  }
-  ezb_err_t ret =
-      esphome_zb_cluster_add_or_update_attr(cluster_id, cluster_desc, attr_id, attr_type, attr_access, value_p);
-
-  if (attr != nullptr && ret == EZB_ERR_NONE) {
-    this->attributes_[{endpoint_id, cluster_id, role, attr_id}] = attr;
-  }
-
   return ret;
 }
 

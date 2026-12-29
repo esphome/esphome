@@ -566,10 +566,9 @@ def add_zigbee_defines(ep_dict: dict[int, dict]) -> None:
                 cg.add_define(f"USE_ZB_CLUSTER_{cluster_id}")
 
 
-def _initial_value(attr: ConfigType) -> Any:
-    """The attribute's initial value; a finite DOUBLE skips the f suffix of a float literal."""
-    value = attr[CONF_VALUE]
-    if attr[CONF_TYPE] == "DOUBLE" and math.isfinite(value):
+def _value_expression(attr_type: str, value: Any) -> Any:
+    """An attribute's value; a finite DOUBLE skips the f suffix of a float literal."""
+    if attr_type == "DOUBLE" and math.isfinite(value):
         return cg.RawExpression(repr(value))
     return value
 
@@ -580,7 +579,8 @@ async def attributes_to_code(
     cluster_id = CLUSTER_ID.get(cl[CONF_CLUSTER_ID], cl[CONF_CLUSTER_ID])
     role = CLUSTER_ROLE[cl[CONF_ROLE]]
     for attr in cl.get(CONF_ATTRIBUTES, []):
-        template_arg = cg.TemplateArguments(get_c_type(attr[CONF_TYPE]))
+        attr_type = attr[CONF_TYPE]
+        template_arg = cg.TemplateArguments(get_c_type(attr_type))
         if attr.get(CONF_ID) is None:
             cg.add(
                 var.add_attr(
@@ -589,9 +589,9 @@ async def attributes_to_code(
                     cluster_id,
                     role,
                     attr[CONF_ATTRIBUTE_ID],
-                    ATTR_TYPE[attr[CONF_TYPE]],
+                    ATTR_TYPE[attr_type],
                     attr.get(CONF_ACCESS, 0),
-                    _initial_value(attr),
+                    _value_expression(attr_type, attr[CONF_VALUE]),
                 )
             )
             continue
@@ -602,14 +602,16 @@ async def attributes_to_code(
             cluster_id,
             role,
             attr[CONF_ATTRIBUTE_ID],
-            ATTR_TYPE[attr[CONF_TYPE]],
+            ATTR_TYPE[attr_type],
             attr.get(CONF_SCALE, 1),
             attr.get(CONF_MAX_LENGTH, 254),
         )
 
         cg.add(
             attr_var.add_attr(
-                template_arg, attr.get(CONF_ACCESS, 0), _initial_value(attr)
+                template_arg,
+                attr.get(CONF_ACCESS, 0),
+                _value_expression(attr_type, attr[CONF_VALUE]),
             )
         )
         if CONF_REPORT in attr:
@@ -761,7 +763,7 @@ ZIGBEE_SET_ATTR_SCHEMA = cv.All(
 
 
 @automation.register_action(
-    "zigbee.setAttr", automation.ApplyAction, ZIGBEE_SET_ATTR_SCHEMA, synchronous=True
+    "zigbee.set_attr", automation.ApplyAction, ZIGBEE_SET_ATTR_SCHEMA, synchronous=True
 )
 async def zigbee_set_attr_to_code(config, action_id, template_arg, args):
     attr = find_attr(config[CONF_ID])
@@ -771,12 +773,13 @@ async def zigbee_set_attr_to_code(config, action_id, template_arg, args):
     c_type = get_c_type(attr_type)
     if isinstance(value, Lambda):
         # use std::string for lambdas
-        if c_type == cg.const_char_ptr:
+        if attr_type == "STRING":
             c_type = cg.std_string
         value = await automation.call_user_lambda(value, args, c_type)
     else:
         try:
             value = get_cv_by_type(attr_type)(value)
+            value = _value_expression(attr_type, value)
             if attr_type == "STRING":
                 if (length := len(value.encode("utf-8"))) > 254:
                     raise cv.Invalid(

@@ -19,13 +19,16 @@ binary_sensor:
     on_press:
       then:
         - zigbee.report
-        - zigbee.setAttr:
+        - zigbee.set_attr:
             id: zb_str_attr
             value: |-
                return x ? "on" : "off";
-        - zigbee.setAttr:
+        - zigbee.set_attr:
             id: zb_int_attr
             value: 5
+        - zigbee.set_attr:
+            id: zb_int_attr
+            value: !lambda "return x ? 1 : 0;"
 
 sensor:
   - platform: template
