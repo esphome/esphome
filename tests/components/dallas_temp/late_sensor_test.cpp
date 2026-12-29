@@ -36,6 +36,7 @@ struct FakeDS18B20 {
   uint32_t eeprom_start_ms{0};
   unsigned disturbed_eeprom{0};  ///< Conversions that started before the EEPROM write was done
   bool present{true};
+  unsigned lost_writes{0};    ///< Writes to the scratch pad that do not arrive
   int resets_until_lost{-1};  ///< Presence pulses after a write until the contact is lost, -1 for never
   bool written{false};
   bool reads_zeros{false};  ///< As if the data line was shorted after the reset
@@ -56,8 +57,10 @@ class FakeBus final : public one_wire::OneWireBus {
         break;
       case State::WRITE_SCRATCH_PAD:
         if (++this->position_ == 3) {
-          const uint8_t writable = this->selected_->writable;
+          const uint8_t writable = this->selected_->lost_writes == 0 ? this->selected_->writable : 0;
           this->selected_->config = (this->selected_->config & ~writable) | (val & writable);
+          if (this->selected_->lost_writes != 0)
+            this->selected_->lost_writes--;
           this->selected_->written = true;
           this->state_ = State::IDLE;
         }
@@ -211,6 +214,25 @@ TEST_F(LateSensor, MissingSensorPublishesNanOnEveryUpdate) {
   EXPECT_EQ(sensor.publications, 2u);
 }
 
+// As with on_value and component.update. Without the limit here it would never return.
+TEST_F(LateSensor, UpdateFromAnAutomationDoesNotRecurse) {
+  TestSensor sensor(this->bus_), fixed(this->bus_);
+  fixed.sensor.set_address(this->a_.address);
+  for (auto *s : {&sensor, &fixed}) {
+    s->sensor.add_on_state_callback([s](float) {
+      if (s->publications < 5)
+        s->sensor.update();
+    });
+  }
+  this->boot_({&sensor, &fixed});
+  sensor.sensor.update();
+  EXPECT_EQ(sensor.publications, 1u);
+  fixed.sensor.update();
+  EXPECT_EQ(fixed.publications, 1u);
+  sensor.sensor.update();
+  EXPECT_EQ(sensor.publications, 2u);
+}
+
 TEST_F(LateSensor, FoundLaterWithTheConfiguredResolution) {
   TestSensor sensor(this->bus_);
   this->boot_({&sensor});
@@ -341,6 +363,36 @@ TEST_F(LateSensor, SecondUpdateWaitsForTheEeprom) {
   EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
 }
 
+TEST_F(LateSensor, LostWriteOfTheResolutionIsTriedAgain) {
+  this->a_.present = true;
+  this->a_.lost_writes = 1;
+  TestSensor sensor(this->bus_);
+  this->boot_({&sensor});
+  EXPECT_EQ(this->a_.config, 0x7F);
+  this->cycle_({&sensor});
+  EXPECT_EQ(sensor.publications, 1u);
+  EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
+  EXPECT_EQ(this->a_.config, 0x1F);
+  EXPECT_EQ(this->a_.eeprom_writes, 1u);
+}
+
+// The sensor stays at 12 bits, so a conversion takes longer than the update interval
+TEST_F(LateSensor, UpdateDoesNotRestartAConversion) {
+  this->a_.present = true;
+  this->a_.writable = 0;
+  TestSensor sensor(this->bus_);
+  this->boot_({&sensor});
+  for (int i = 0; i < 2; i++) {
+    sensor.sensor.update();
+    App.scheduler.call(millis());
+    delay(WAIT_12_BIT_MS / 2 + 10);
+    App.scheduler.call(millis());
+  }
+  EXPECT_EQ(this->a_.conversions, 1u);
+  EXPECT_EQ(sensor.publications, 1u);
+  EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
+}
+
 // Such a sensor converts at its own resolution. After the time for 9 bits it still holds the previous value.
 TEST_F(LateSensor, SensorThatIgnoresTheResolutionGetsTheTimeItNeeds) {
   TestSensor sensor(this->bus_);
@@ -348,7 +400,8 @@ TEST_F(LateSensor, SensorThatIgnoresTheResolutionGetsTheTimeItNeeds) {
   this->a_.present = true;
   this->a_.writable = 0;
   this->find_({&sensor});
-  EXPECT_EQ(sensor.publications, 1u);  // Only the NaN from before it was found
+  this->cycle_({&sensor});
+  EXPECT_EQ(sensor.publications, 2u);  // NaN from before it was found and after the first attempt
   delay(WAIT_12_BIT_MS);
   App.scheduler.call(millis());
   EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);

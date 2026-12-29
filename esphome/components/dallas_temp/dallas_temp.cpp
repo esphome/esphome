@@ -56,10 +56,15 @@ void DallasTemperatureSensor::dump_config() {
 }
 
 void DallasTemperatureSensor::update() {
+  // A new conversion would discard the running one, and with a short update interval none would ever be read
+  if (this->updating_)
+    return;
+  this->updating_ = true;
   if (this->address_ == 0) {
     if (!this->find_late_address_()) {
       this->status_set_warning(LOG_STR("no sensor selected"));
       this->publish_state(NAN);
+      this->updating_ = false;
       return;
     }
     char address_buf[format_hex_prefixed_size(sizeof(uint64_t))];
@@ -70,6 +75,7 @@ void DallasTemperatureSensor::update() {
   // Not configured if the sensor did not answer in setup() or lost its resolution
   if (!this->configured_ && !this->configure_()) {
     this->publish_state(NAN);
+    this->updating_ = false;
     return;
   }
   const uint32_t since_copy = millis() - this->copy_started_ms_;
@@ -86,6 +92,7 @@ void DallasTemperatureSensor::start_conversion_() {
   this->send_command_(DALLAS_COMMAND_START_CONVERSION);
 
   this->set_timeout(CONVERSION_TIMEOUT_ID, this->millis_to_wait_for_conversion_(), [this] {
+    this->updating_ = false;
     if (!this->read_scratch_pad_() || !this->check_scratch_pad_()) {
       this->publish_state(NAN);
       return;
@@ -170,6 +177,12 @@ bool DallasTemperatureSensor::configure_() {
     if (!this->read_scratch_pad_() || !this->check_scratch_pad_())
       return false;
     if (this->sensor_resolution_() != this->resolution_) {
+      if (!this->resolution_refused_) {
+        // Maybe the write was only lost, so try once more
+        this->resolution_refused_ = true;
+        this->status_set_warning(LOG_STR("setting resolution failed"));
+        return false;
+      }
       // It can still measure, but it needs the time for its own resolution
       this->resolution_ = this->sensor_resolution_();
       ESP_LOGW(TAG, "'%s': The sensor did not accept the resolution, using %u bits", LOG_STR_ARG(this->get_log_name()),
@@ -187,6 +200,7 @@ bool DallasTemperatureSensor::configure_() {
     this->copy_started_ms_ = millis();
     this->store_pending_ = false;
   }
+  this->resolution_refused_ = false;
   this->configured_ = true;
   return true;
 }
