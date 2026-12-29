@@ -36,13 +36,13 @@ void EmonTxUpdate::set_emontx(EmonTx *emontx) {
   // EmonTx decides in its own setup() whether to ask for the version, so register before any setup() runs
   emontx->add_on_version_callback([this](StringRef version) {
     this->update_info_.current_version.assign(version.data(), version.size());
-    if (this->state_ == update::UPDATE_STATE_INSTALLING) {
-      return;
-    }
     // Until a manifest has been read, show the installed version as the latest one: Home Assistant
     // reports an update as available when the latest version is empty
     if (this->update_info_.firmware_url.empty()) {
       this->update_info_.latest_version = this->update_info_.current_version;
+    }
+    if (this->state_ == update::UPDATE_STATE_INSTALLING) {
+      return;
     }
     this->publish_offer_state_();
   });
